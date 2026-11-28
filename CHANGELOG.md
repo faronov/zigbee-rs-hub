@@ -6,7 +6,66 @@ section at the top of its GitHub release notes, above the generated
 install instructions and the list of merged pull requests. A pre-release
 `X.Y.Z-rc.N` uses its own section if there is one, else `X.Y.Z`'s.
 
-## Unreleased
+## 0.4.3 (2026-11-29)
+
+Zigbee2MQTT's `tuya` and `lumi` vendor templates (Tuya plugs, strips,
+relays and knobs; Xiaomi/Aqara buttons and sensors), about 210 KiB freed
+in every S3 image, and a better link to the zigbee-rs NCP. An update
+keeps all data.
+
+### Highlights
+
+- **Tuya devices run Zigbee2MQTT's definitions** (template `tuya`): TS011F
+  plugs, strips and DIN relays, TS004F knobs (Moes, HOBEIAN ZG-101ZD), the
+  Lidl FB21-001 scene remote (#114).
+- **Xiaomi/Aqara devices run Zigbee2MQTT's definitions** (template
+  `lumi`): buttons (WXKG01LM with hold and release, WXKG11LM/12LM, Opple
+  remotes), battery, device temperature, power outage count (#115).
+- **About 210 KiB freed in every S3 image**, with no feature change
+  (#117): with the rest of this release the 8 MB image leaves about
+  199 KiB of its 3 MiB slot free (26 KiB in 0.4.2).
+- **The zigbee-rs NCP** (zigbee-rs `2c841178`, #118, #120): sleepy
+  devices get their requests as soon as they poll (with NCP 0.1.4); the
+  UART line rate is respected, so no spurious retransmissions at
+  115 200 Bd; one request at a time per device, in order, while requests
+  to other devices pipeline up to the NCP's limit; a `BUSY` refusal is
+  retried instead of failing, and a request waiting for its turn has no
+  response timeout; the TX power range is shown and set values are
+  clamped to it (API 1.5); a restore sets a TX power only if one was set;
+  an H2 left in its ROM loader is reset at the hub's start (a known
+  limitation of 0.4.2); the NCP's debug log records are shown.
+
+### Upgrading from 0.4.2
+
+- **Data:** an update keeps `nvs` (Wi-Fi, mode, API token) and the hub's
+  data, as before. The web flasher has the same entries as for 0.4.2.
+- **Update the NCP to zigbee-rs NCP 0.1.4**
+  ([ncp-v0.1.4](https://github.com/faronov/zigbee-rs/releases); now
+  release candidate 2, the final follows): the reports of sleepy
+  children's polls, the TX power range and control (also on the Dongle
+  Max's MG24), fewer retransmissions on the UART, ACKs on time on the
+  MG24, children that left age out, and an APS ACK table that tracks 16
+  frames of the host plus 4 of the stack, never evicts the host's and
+  answers `BUSY` when full (before it, bursts were reported not
+  delivered). The H2 through the web flasher, the Dongle Max's MG24
+  through Settings › Zigbee radio firmware (MG24), as for 0.1.3. Older
+  zigbee-rs NCPs and EmberZNet keep working, without these; bursts to one
+  device are serialized by the hub anyway.
+- **TX power on the Dongle Max's zigbee-rs NCP:** 0.1.4 starts at +8 dBm.
+  In the EU, ETSI EN 300 328's limit of 10 dBm/MHz EIRP allows about
+  11.5 dBm EIRP, by zigbee-rs's estimate about +6 dBm at the radio with
+  the dongle's antenna (about 5 dBi; not published by SONOFF): set the
+  TX power in Settings if you need to comply. The regional limit is the
+  user's responsibility.
+- **A TS004F knob or an Opple remote paired before keeps its mode**
+  (command or event), as in Zigbee2MQTT: change it with its
+  `operation_mode` select or Reconfigure, or remove the device and pair
+  it again.
+- **TX power after a restore:** a backup made by an older hub does not
+  apply its TX power (it cannot tell a set power from a default): set it
+  again in Settings if you had set one.
+- **tbr-bridge 0.2.7** (bridge mode) as in 0.4.2, unchanged (the same
+  bytes).
 
 ### New
 
@@ -30,9 +89,9 @@ install instructions and the list of merged pull requests. A pre-release
   as Zigbee2MQTT does; change it with its `operation_mode` select or
   Reconfigure, or remove the device and pair it again.
 - **About 200 KiB more room in every image**, no feature removed: the
-  8 MB image leaves 221 KiB of its 3 MiB slot free (9 KiB before),
-  room for the vendor templates and online updates. The engine's small
-  maps are sorted vectors (same order and results, a fraction of the
+  8 MB image left 221 KiB of its 3 MiB slot free (9 KiB before; 199 KiB
+  with the rest of this release), room for the vendor templates and
+  online updates. The engine's small maps are sorted vectors (same order and results, a fraction of the
   B-tree code), debug log lines are no longer compiled in (they were
   never written), and mbedTLS is a TLS client only, without Wi-Fi
   Enterprise. Sizes per change: `docs/coordinator-profiles.md`.
@@ -130,6 +189,86 @@ install instructions and the list of merged pull requests. A pre-release
   levels 4 and 5 let the NCP send them, but the firmware logs nothing
   below info: they were dropped, yet counted as `forwarded`. They now go
   into the hub's log at info with `D:` or `T:` before their text.
+
+### Tested on hardware
+
+HIL on hub 7032bcc with #120 (0427cdc, 0da8145), zigbee-rs NCP
+0.1.4-rc.1, then rc.2:
+
+- Thread BR board (lab S3, 4 MB octal image) with the H2: an H2 left in
+  its ROM loader after a flash came back by itself within 10 s of the
+  hub's start (logged; no `hub ncp reset hard`); API 1.5, `tx_power_min`
+  and `tx_power_max` −24…+20 dBm, set values clamped (30 → 20, −40 →
+  −24), the child poll reports negotiated; stable across reboots (crash
+  streak 0; the H2 is not reset when it answers); internal heap minimum
+  free about 118.7 KB (0.4.2: about 120 KB).
+- SONOFF Dongle Max: the MG24 updated to rc.1, then rc.2, through
+  `ncp/update`; the +8 dBm default kept across the updates and across a
+  backup and restore onto the same network; no NCP reset at the hub's
+  start; the sleepy C6 reporting; a read queued for it went out at its
+  next poll; a burst of 30 reads to it: 30 of 30 in request order, none
+  reported not delivered, no evictions, 8.2 s (rc.1 without #120: 56 not
+  delivered, reordered); a mixed burst with groupcasts pipelined (30 of
+  30 in 5.7 s).
+
+### Known limitations
+
+- Not run on hardware: an IKEA remote with old firmware (its binding to
+  group 901, presses, rejoin; the lab's remote was asleep), the leave
+  requests of `devices/remove` and to a removed device that comes back,
+  and requests to two unicast devices pipelining (groupcasts were used).
+- The 8 MB images (and the OTA image store) have not run on an 8 MB board
+  yet. The 4 MB octal image ran with Zigbee on the lab board; the 4 MB
+  quad image ran on a 2 MB quad-PSRAM S3 devkit without a radio, so Zigbee
+  on a quad-PSRAM board is still untested.
+- Resuming a partial interview is tested on the simulated backends only
+  (a failing interview step cannot be forced on hardware).
+- Migration: host-tested on both simulated backends (ZRHP and EZSP) with
+  Zigbee2MQTT and ZHA files. On hardware a Zigbee2MQTT-format import of
+  the Dongle Max's own network ran (preview `same`, names applied, devices
+  complete); an import onto another radio or network and a ZHA import
+  have not. Green Power devices are not imported (commission them again);
+  after a change of the coordinator IEEE some devices keep the old trust
+  center address (prefer a radio that takes the backup's IEEE); Z2M/ZHA
+  per-device settings and external converters are not imported
+  (`docs/migration.md`, Limits).
+- No hub A/B self-update on the 4 MB dev layout; no SoftAP setup (Wi-Fi
+  from the console or the browser console).
+- Of the definitions that use Zigbee2MQTT's vendor templates, 58 of 223
+  (`tuya`) and 99 of 178 (`lumi`) run; the others (e.g. Tuya and Aqara
+  lights, `tuya_light`, `lumi_light`) fall back as before, and the
+  device's diagnostics name what they lack.
+- An rx-on end device restored or imported from a backup becomes a
+  sleepy child of the coordinator (the backup format has no capability).
+- A zigbee-rs NCP 0.1.3 or older may keep a stale child table entry for a
+  device that moved to another network: backups list it, and a restore
+  re-creates it as a partial device (remove it with `devices/remove`).
+  NCP 0.1.4 ages such children out and backs up only live ones.
+- SONOFF Dongle Max: experimental. Ran on the lab unit: the network,
+  joining and interviews, reports, a network backup export and restore
+  onto the same network, the hub name and version, a Zigbee2MQTT-format
+  import of its own network, the 0.4.1 claim refusals and restore, the
+  MG24 firmware update in both directions with the hub on either NCP
+  (above). Not yet run: Ethernet, `stock confirm`, the self-update, installation
+  through SONOFF's web console, a restore or import onto another radio,
+  the recovery claim of 0.4.1. The stock EmberZNet 7.4.5 does not report
+  the APS frame counter: its backups have no TCLK counter, and a restore
+  gives the APS counter a margin of 2²⁰ (note `counters_unknown`). No
+  Green Power; no crash record (`hub/system` `crash` is the S3's); at
+  most 8 groups on the hub's endpoint with SONOFF's NCP (its multicast
+  table; an IKEA remote's group 901 and group 0 count); if the first
+  boot cannot claim SONOFF's `files` partition the hub keeps its data in
+  RAM only (the banner says why). Not offered by the web flasher (its
+  erase option would wipe SONOFF's firmware): use SONOFF's web console or
+  esptool with the two USB parts, after the otadata check.
+- SONOFF Dongle Max, while SONOFF's firmware is still in `ota_0` (USB or
+  web-console install): a hub image in `ota_1` that fails to boot (e.g. an
+  interrupted USB write) makes the bootloader start SONOFF's firmware,
+  which reformats the `files` partition. The hub's devices, names,
+  automations and settings are lost (the Zigbee network stays in the MG24
+  and the devices come back through the NCP import, unnamed). The
+  recovery claim and a hub backup bring back the devices and groups;
+  names, areas, automations and settings have to be set again.
 
 ## 0.4.2 (2026-11-28)
 
