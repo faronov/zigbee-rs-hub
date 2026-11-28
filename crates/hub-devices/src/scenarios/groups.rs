@@ -908,6 +908,30 @@ fn a_request_the_ncp_holds_for_the_next_poll_is_sent_once() {
     );
 }
 
+/// The answer of a sleepy device is due 20 s after its request's APS
+/// outcome, not after the request: a bind delivered 15 s after it went out
+/// is not parked at 25 s, only once 20 s passed since the delivery.
+#[test]
+fn a_sleepy_device_s_response_timeout_runs_from_the_delivery() {
+    use crate::transport::Terminal;
+    let (mut hub, sim) = setup();
+    let t = T0 + 120_000;
+    bind_to_l1(&mut hub, t);
+    let nwk = sim.devices.iter().find(|d| d.ieee == REMOTE).unwrap().nwk;
+    hub.on_child_poll(Some(REMOTE), nwk, false, t + 1_000);
+    assert_eq!(hub.transport.take().len(), 1);
+    let id = hub.transport.last_id().unwrap();
+    hub.drain_events();
+    hub.on_outcome(id, Terminal::Delivered.into(), t + 16_000);
+    hub.tick(t + 26_000);
+    assert!(
+        pending_states(&hub.drain_events()).is_empty(),
+        "still waiting for the answer"
+    );
+    hub.tick(t + 37_000);
+    assert_eq!(pending_states(&hub.drain_events()), ["queued"]);
+}
+
 /// A remote that rejoined under another short address gets what waited
 /// for it there: after the trust center's join, and after a frame that
 /// shows the new address with its IEEE (also inside the ZDO requests

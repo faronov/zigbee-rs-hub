@@ -2624,7 +2624,12 @@ code feels familiar:
   NCP images up to 0.1.1 (by `fw` version) numbered them off by one:
   0xA6/0xA7 no APS ACK, 0xA8 no route, 0xA9 table full. The network map's
   "not delivered" notes use the same texts;
-  `timeout` remains for delivered requests without a response.
+  `timeout` remains for delivered requests without a response (the
+  response timeout, 8 s, 20 s for a sleepy device, runs from the
+  delivery). On ZRHP the NCP
+  takes the requests to one destination in the order they were made: the
+  hub has one it has not answered yet per destination, and sends one it
+  refused as busy again in its place.
   `hub/system` `app.aps` counts `delivered`, `not_delivered`,
   `unconfirmed` next to `accepted`, `busy`, `failed` (refused).
 

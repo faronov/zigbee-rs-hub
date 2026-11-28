@@ -11,8 +11,10 @@
 //!   an NCP resume), at most `max_aps_inflight` (the NCP's capacity, of
 //!   the last session that reported it) not yet answered at once: the NCP
 //!   frees its slot when it hands a request to its stack, not at the
-//!   confirm. The others wait in the pump, in order; one the NCP refuses
-//!   with `BUSY` waits there and goes again ([`BUSY_RETRY`]). Its outcome
+//!   confirm. One request per destination is unanswered at a time, so the
+//!   NCP takes those to one device in submission order; the others wait in
+//!   the pump, in order, and one the NCP refuses with `BUSY` goes back to
+//!   its place among them and again after [`BUSY_RETRY`]. Its outcome
 //!   is emitted at the position of its `EVT_APS_DATA_CONFIRM` among the
 //!   events (the driver completes the request before it passes the event
 //!   on), so it never precedes an indication the NCP sent before it.
@@ -37,9 +39,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use hub_coord::{
-    BackendConfig, CoordError, CoordEvent, CoordStatus, Coordinator, EndpointConfig, EventQueue,
-    Inventory, InventoryDevice, Progress, RadioControl, Reply, Request, RequestId, SessionEvent,
-    Terminal,
+    ApsDst, BackendConfig, CoordError, CoordEvent, CoordStatus, Coordinator, EndpointConfig,
+    EventQueue, Inventory, InventoryDevice, Progress, RadioControl, Reply, Request, RequestId,
+    SessionEvent, Terminal,
 };
 use log::{debug, info, warn};
 use zigbee_zrhp::msg::ids;
@@ -91,6 +93,7 @@ enum Cmd {
         timeout: Duration,
         /// Refused with `BUSY` this many times.
         busy: u8,
+        dst: ApsDst,
     },
     Gp {
         msg_id: u16,
@@ -224,7 +227,7 @@ impl ZrhpCoordinator {
             endpoint_retry: None,
             up: None,
             inflight: Vec::new(),
-            held: VecDeque::new(),
+            held: Vec::new(),
             aps_slots: None,
             busy_until: None,
         };
@@ -261,6 +264,7 @@ impl ZrhpCoordinator {
                 payload,
                 timeout: deadline.unwrap_or(CONFIRM_TIMEOUT),
                 busy: 0,
+                dst: r.dst,
             });
         }
         if state != SessionState::Ready {
@@ -420,7 +424,7 @@ struct Pump {
     up: Option<u32>,
     inflight: Vec<Inflight>,
     /// APS requests waiting, in order, for a slot of the NCP.
-    held: VecDeque<(RequestId, Cmd)>,
+    held: Vec<(RequestId, Cmd)>,
     /// `max_aps_inflight` of the last session that reported it.
     aps_slots: Option<usize>,
     /// After a `BUSY`: no APS request goes out before this.
@@ -474,7 +478,7 @@ impl Pump {
                     return self.done(id, Terminal::Cancelled);
                 }
                 if matches!(cmd, Cmd::Aps { .. }) {
-                    self.held.push_back((id, cmd));
+                    self.held.push((id, cmd));
                     return self.release();
                 }
                 // Control requests wait for no APS slot.
@@ -484,14 +488,24 @@ impl Pump {
         }
     }
 
-    /// Sends the held APS requests, in order, while the NCP has a slot.
+    /// Sends the held APS requests, in order, while the NCP has a slot: to
+    /// a destination with an unanswered request, none (they wait behind it,
+    /// in order); to the others, on.
     fn release(&mut self) -> bool {
         if self.busy_until.is_some_and(|t| Instant::now() < t) {
             return true;
         }
-        while self.aps_slot()
-            && let Some((id, cmd)) = self.held.pop_front()
-        {
+        let mut waiting = Vec::new();
+        let mut i = 0;
+        while i < self.held.len() && self.aps_slot() {
+            if let Cmd::Aps { dst, .. } = self.held[i].1
+                && (waiting.contains(&dst) || self.unanswered(dst))
+            {
+                waiting.push(dst);
+                i += 1;
+                continue;
+            }
+            let (id, cmd) = self.held.remove(i);
             self.shared.queued.fetch_sub(1, Ordering::Relaxed);
             if !self.command(id, cmd) {
                 return false;
@@ -503,11 +517,24 @@ impl Pump {
         true
     }
 
+    /// An APS request to `dst` the NCP has not answered yet.
+    fn unanswered(&self, dst: ApsDst) -> bool {
+        self.inflight.iter().any(|f| {
+            f.done.is_none()
+                && !f.ticket.accepted()
+                && matches!(f.again, Some(Cmd::Aps { dst: d, .. }) if d == dst)
+        })
+    }
+
     /// Whether the NCP takes one more APS request: fewer not yet answered
     /// than its `max_aps_inflight` (none known: no limit).
     fn aps_slot(&self) -> bool {
         self.aps_slots.is_none_or(|n| {
-            self.inflight.iter().filter(|f| f.done.is_none() && !f.ticket.accepted()).count() < n
+            self.inflight
+                .iter()
+                .filter(|f| f.done.is_none() && !f.ticket.accepted())
+                .count()
+                < n
         })
     }
 
@@ -613,13 +640,35 @@ impl Pump {
                     f.done = Some((r, Instant::now()));
                 } else {
                     let f = self.inflight.remove(i);
-                    // The NCP's queue was full: again shortly, first.
-                    if let (Ok(o), Some(Cmd::Aps { payload, timeout, busy })) = (&r, f.again)
+                    // The NCP's queue was full: back to its place (held is
+                    // in submission order), again shortly.
+                    if let (
+                        Ok(o),
+                        Some(Cmd::Aps {
+                            payload,
+                            timeout,
+                            busy,
+                            dst,
+                        }),
+                    ) = (&r, f.again)
                         && o.reply.status() == Status::Busy
                         && busy < BUSY_TRIES
                     {
                         self.shared.queued.fetch_add(1, Ordering::Relaxed);
-                        self.held.push_front((f.id, Cmd::Aps { payload, timeout, busy: busy + 1 }));
+                        let at = self.held.partition_point(|(id, _)| id.0 < f.id.0);
+                        let busy = busy + 1;
+                        self.held.insert(
+                            at,
+                            (
+                                f.id,
+                                Cmd::Aps {
+                                    payload,
+                                    timeout,
+                                    busy,
+                                    dst,
+                                },
+                            ),
+                        );
                         self.busy_until = Some(Instant::now() + BUSY_RETRY);
                         continue;
                     }
@@ -691,6 +740,7 @@ impl Pump {
                 payload,
                 timeout,
                 busy,
+                dst,
             } => {
                 let opts = CallOpts {
                     confirm: Some(Confirm::aps(timeout)),
@@ -709,6 +759,7 @@ impl Pump {
                                 payload,
                                 timeout,
                                 busy,
+                                dst,
                             }),
                         });
                         true
@@ -1237,24 +1288,72 @@ mod tests {
         }
     }
 
-    /// At most `max_aps_inflight` APS requests the NCP has not answered:
-    /// the others wait in the pump. A control request waits for none.
+    /// An APS request to `nwk`, `tag` its second payload byte.
+    fn aps_to(nwk: u16, tag: u8) -> Request {
+        let Request::Aps(mut r) = aps() else {
+            unreachable!()
+        };
+        r.dst = ApsDst::Nwk(nwk);
+        r.payload[1] = tag;
+        Request::Aps(r)
+    }
+
+    /// The destinations of the APS requests the NCP received.
+    fn sent_to(sim: &crate::sim::SimNcp) -> Vec<u16> {
+        sim.with(|s| {
+            s.trace
+                .as_ref()
+                .unwrap()
+                .iter()
+                .filter(|(m, _)| *m == ids::APS_DATA_REQUEST)
+                .map(|(_, p)| u16::from_le_bytes([p[1], p[2]]))
+                .collect()
+        })
+    }
+
+    /// At most `max_aps_inflight` APS requests the NCP has not answered,
+    /// one per destination: a later one to a device waits behind it,
+    /// others go on. A control request waits for none.
     #[test]
     fn unanswered_aps_requests_hold_the_others_but_no_control_request() {
-        use crate::sim::SIM_MAX_APS_INFLIGHT;
         let (hub, sim, mut coord, q) = rig();
         events_until(&q, |e| up(e).is_some());
         sim.with(|s| s.stall = Some(ids::APS_DATA_REQUEST));
-        for _ in 0..SIM_MAX_APS_INFLIGHT + 2 {
-            coord.submit(aps(), None).unwrap();
+        for nwk in [0x1001, 0x1002, 0x1001, 0x1003, 0x1004, 0x1005] {
+            coord.submit(aps_to(nwk, 0), None).unwrap();
         }
-        until_sent(&sim, SIM_MAX_APS_INFLIGHT);
+        until_sent(&sim, 4);
         thread::sleep(Duration::from_millis(200));
-        assert_eq!(sent(&sim, ids::APS_DATA_REQUEST), SIM_MAX_APS_INFLIGHT);
+        assert_eq!(sent_to(&sim), [0x1001, 0x1002, 0x1003, 0x1004]);
         assert_eq!(coord.queued().0, 2);
         let pj = coord.submit(permit_join(), None).unwrap();
         let evs = events_until(&q, |e| done(e, pj));
         assert_eq!(outcomes(&evs), [(pj, Terminal::Done(Reply::None))]);
+        drop(coord);
+        hub.shutdown();
+        sim.stop();
+    }
+
+    /// Requests to one device the NCP refuses as busy are taken in the
+    /// order they were submitted.
+    #[test]
+    fn busy_retries_keep_the_order_to_a_device() {
+        let (hub, sim, mut coord, q) = rig();
+        events_until(&q, |e| up(e).is_some());
+        let taken = Arc::new(Mutex::new(Vec::new()));
+        let t = taken.clone();
+        sim.set_aps_hook(Box::new(move |a| {
+            t.lock().unwrap().push(a.asdu[1]);
+            Vec::new()
+        }));
+        sim.with(|s| s.busy = 2);
+        let reqs: Vec<_> = (0..4)
+            .map(|tag| coord.submit(aps_to(0x1234, tag), None).unwrap())
+            .collect();
+        let evs = events_until(&q, |e| done(e, reqs[3]));
+        assert_eq!(*taken.lock().unwrap(), [0, 1, 2, 3]);
+        let delivered: Vec<_> = reqs.iter().map(|id| (*id, Terminal::Delivered)).collect();
+        assert_eq!(outcomes(&evs), delivered);
         drop(coord);
         hub.shutdown();
         sim.stop();
@@ -1270,13 +1369,18 @@ mod tests {
         events_until(&q, |e| up(e).is_some());
         sim.with(|s| s.aps_confirm_delay = Duration::from_secs(2));
         let t = Instant::now();
-        let mut reqs: Vec<_> = (0..16).map(|_| coord.submit(aps(), None).unwrap()).collect();
+        let mut reqs: Vec<_> = (0..16)
+            .map(|_| coord.submit(aps(), None).unwrap())
+            .collect();
         until_sent(&sim, 16);
         let pj = coord.submit(permit_join(), None).unwrap();
         reqs.push(coord.submit(aps(), None).unwrap());
         let evs = events_until(&q, |e| done(e, pj));
         until_sent(&sim, 17);
-        assert!(t.elapsed() < Duration::from_secs(2), "before the first confirm");
+        assert!(
+            t.elapsed() < Duration::from_secs(2),
+            "before the first confirm"
+        );
         assert_eq!(outcomes(&evs), [(pj, Terminal::Done(Reply::None))]);
         let evs = events_until(&q, |e| done(e, *reqs.last().unwrap()));
         let delivered: Vec<_> = reqs.iter().map(|id| (*id, Terminal::Delivered)).collect();

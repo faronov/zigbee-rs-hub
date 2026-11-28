@@ -112,11 +112,14 @@ install instructions and the list of merged pull requests. A pre-release
   (about 0.1 s at 115 200 Bd). An NCP's own USB keeps the fixed timeout.
 - **No more `BUSY` refusals from a ZRHP NCP under load.** The hub sends at
   most the NCP's `max_aps_inflight` APS requests it has not answered yet
-  (16 on the zigbee-rs NCP); the others wait in the hub, in order, and a
-  request the NCP refuses as busy goes again shortly instead of failing
-  (the `busy` APS counter of `hub/system`). Requests waiting for their
-  delivery (to a sleepy or unreachable device) hold nothing, and control
-  requests (permit join, removal, groups, GP) never wait for APS ones.
+  (16 on the zigbee-rs NCP), and one per device: the NCP takes the
+  requests to a device in the order they were made (on then off, level
+  then colour, Tuya writes), while other devices' go on. A request the NCP
+  refuses as busy goes back to its place and again shortly instead of
+  failing (the `busy` APS counter of `hub/system`). Requests waiting for
+  their delivery (to a sleepy or unreachable device) hold nothing, and
+  control requests (permit join, removal, groups, GP) never wait for APS
+  ones.
 - **The NCP's debug and trace log records are shown.** `network/ncp_log`
   levels 4 and 5 let the NCP send them, but the firmware logs nothing
   below info: they were dropped, yet counted as `forwarded`. They now go
