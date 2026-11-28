@@ -415,8 +415,14 @@ admin job threads ─► NetworkAdmin (blocking allowed)
    counter); exceeding it returns `Busy`.
 6. **In-flight capacity.** Each backend enforces `max_in_flight` for its
    own NCP.
-   - ZRHP keeps today's enforcement (driver credits plus NCP `BUSY`), which
-     keeps the wire unchanged.
+   - ZRHP: the pump holds APS requests beyond the NCP's `max_aps_inflight`
+     not yet answered (the NCP frees its slot when it takes a request, not
+     at the confirm; the capacity of the last session that reported it),
+     and, per destination (NWK, IEEE, group), every request behind one
+     not yet answered, in submission order; control requests do not wait
+     for them. A request the NCP refuses with `BUSY` goes back to its place
+     and again after 100 ms, up to 20 times; the NCP takes the requests to
+     one destination in submission order.
    - EZSP and ZNP hold excess requests in the worker FIFO.
 
 ## 4. ZRHP mapping (`hub_ncp::coord`)
