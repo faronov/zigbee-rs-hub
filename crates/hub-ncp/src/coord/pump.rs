@@ -498,12 +498,16 @@ impl Pump {
         let mut waiting = Vec::new();
         let mut i = 0;
         while i < self.held.len() && self.aps_slot() {
-            if let Cmd::Aps { dst, .. } = self.held[i].1
-                && (waiting.contains(&dst) || self.unanswered(dst))
-            {
-                waiting.push(dst);
-                i += 1;
-                continue;
+            if let Cmd::Aps { dst, .. } = self.held[i].1 {
+                // Each destination once: at most the unanswered ones.
+                let behind = waiting.contains(&dst);
+                if behind || self.unanswered(dst) {
+                    if !behind {
+                        waiting.push(dst);
+                    }
+                    i += 1;
+                    continue;
+                }
             }
             let (id, cmd) = self.held.remove(i);
             self.shared.queued.fetch_sub(1, Ordering::Relaxed);
