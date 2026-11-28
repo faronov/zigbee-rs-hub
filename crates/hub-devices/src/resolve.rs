@@ -27,6 +27,7 @@ pub const HUB_FEATURES: &[&str] = &[
     "match.date_code",
     "template.tuya_metering_zero_debounce",
     "template.tuya",
+    "template.lumi",
 ];
 
 /// A source of definitions (bank + fetched cache, or user uploads). The
@@ -476,6 +477,8 @@ pub struct Resolution {
     pub diagnostics: Vec<String>,
     /// Template `tuya_metering_zero_debounce` ([`crate::templates`]).
     pub metering_zero_debounce: bool,
+    /// Template `lumi` ([`crate::templates::Expansion::lumi`]).
+    pub lumi: u8,
     /// zhc `electricityMeasurementPoll` (template `tuya`,
     /// [`crate::templates::Expansion::poll`]).
     pub electrical_poll: u8,
@@ -530,6 +533,7 @@ fn bound_cluster(e: &EntityDef) -> Option<(u16, bool)> {
     }
     e.triggers.iter().find_map(|t| match t.source {
         TriggerSource::Cmd { cluster, .. } => Some((cluster, false)),
+        TriggerSource::Attr { cluster, .. } => Some((cluster, true)),
         TriggerSource::Tuya { .. } => Some((cl::TUYA, false)),
         TriggerSource::GpCmd(_) => None,
     })
@@ -557,7 +561,7 @@ pub fn default_endpoint(e: &EntityDef, fp: &Fingerprint) -> u8 {
         return ep;
     }
     if let Some(ep) = e.triggers.iter().find_map(|t| match t.source {
-        TriggerSource::Cmd { ep, .. } => ep,
+        TriggerSource::Cmd { ep, .. } | TriggerSource::Attr { ep, .. } => ep,
         _ => None,
     }) {
         return ep;
@@ -812,6 +816,7 @@ pub fn resolve(input: &ResolveInput<'_>) -> Resolution {
         }
         res.configure.extend(d.configure.iter().cloned());
         res.configure.extend(x.configure.iter().cloned());
+        res.lumi |= x.lumi;
         res.electrical_poll |= x.poll;
         res.ignore.extend(d.ignore.iter().copied());
         if d.tuya.is_some() {
