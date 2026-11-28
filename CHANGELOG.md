@@ -110,16 +110,20 @@ install instructions and the list of merged pull requests. A pre-release
   sends ACKs first and holds data while the UART is still busy, and its
   retransmission timeout no longer runs out before the peer could answer
   (about 0.1 s at 115 200 Bd). An NCP's own USB keeps the fixed timeout.
-- **No more `BUSY` refusals from a ZRHP NCP under load.** The hub sends at
-  most the NCP's `max_aps_inflight` APS requests it has not answered yet
-  (16 on the zigbee-rs NCP), and one per device: the NCP takes the
-  requests to a device in the order they were made (on then off, level
-  then colour, Tuya writes), while other devices' go on. A request the NCP
-  refuses as busy goes back to its place and again shortly instead of
-  failing (the `busy` APS counter of `hub/system`). Requests waiting for
-  their delivery (to a sleepy or unreachable device) hold nothing, and
-  control requests (permit join, removal, groups, GP) never wait for APS
-  ones.
+- **No more `BUSY` refusals from a ZRHP NCP under load, and one request at
+  a time per device, in order.** The hub sends at most the NCP's
+  `max_aps_inflight` APS requests it has not answered yet (16 on the
+  zigbee-rs NCP), and to a device one request at a time: the next one
+  once the NCP reported the previous one delivered or not (or its confirm
+  timed out, 60 s), so the NCP takes the requests to a device in the order
+  they were made (on then off, level then colour, Tuya writes), retries
+  included, and holds one frame of the hub's for a sleepy device. Before,
+  30 reads at once to a sleepy device could overflow the NCP's APS ACK
+  table: some were reported not delivered, and their retries arrived out
+  of order. Requests to other devices go on. A request the NCP refuses as
+  busy goes back to its place and again shortly instead of failing (the
+  `busy` APS counter of `hub/system`), and control requests (permit join,
+  removal, groups, GP) never wait for APS ones.
 - **The NCP's debug and trace log records are shown.** `network/ncp_log`
   levels 4 and 5 let the NCP send them, but the firmware logs nothing
   below info: they were dropped, yet counted as `forwarded`. They now go
