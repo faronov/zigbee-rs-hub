@@ -942,7 +942,7 @@ icon of its kind as in Home Assistant and the Zigbee2MQTT frontend: Material
 Design Icons, inline SVG in the text's colour, by device class, else key,
 unit and platform, and by state for open doors, unlocked locks, alarms, low
 batteries and lights that are on) and, one click on a card away, the device page
-`#device/<id>` (model, IEEE, NWK, LQI/RSSI, last seen, power source,
+`#/device/<id>` (model, IEEE, NWK, LQI/RSSI, last seen, power source,
 definition — its model and source, partial when the catalog could not
 translate all of it —, every entity under a section header: sensors,
 controls, events, configuration and diagnostic; rename, re-interview, find definition, bindings, reporting per
@@ -962,7 +962,21 @@ tabs (`#/devices`, …), listed in a sidebar on screens 900 px wide or more
 and, on narrower ones, in a menu that the button ☰ (with the open tab's
 title) opens over the page: each `<div class="tab" data-tab="id" data-title="…">`
 in `<main>` becomes one, in document order, and `onTab[id]` runs when it is
-shown, so a feature adds its own tab without touching the others. The
+shown, so a feature adds its own tab without touching the others. Every
+page is a link to a hash route — `#/<tab>` (`#/converters` and
+`#/automations` too), a device's page `#/device/<id>` (0.4.3's
+`#device/<id>` too), a group's `#/group/<id>`; any other shows Devices —:
+the sidebar, device cards and names, groups, Green Power devices, binding
+targets, the network log's and the map's device names and the back
+arrows open in a new tab with Ctrl/Cmd/Shift, the middle button or "Open
+in new tab", which lands on the page once it connects (after the token
+prompt if needed); a plain click stays in the page (`hashchange`), and
+Back and Forward work. Each tab is a WebSocket session of its own: the
+hub (with PSRAM) serves 7 connections — tabs, Home Assistant, hubctl,
+page loads — and drops the least recently used one for a new one, so a
+tab dropped twice within a minute (reconnected at once in between) says
+too many hub tabs or clients are open and reconnects when asked instead
+of dropping another in turn. The
 rarely used tabs — Converters, Catalog, the ZCL console and Updates — and
 rarely used parts of others — Settings' migration wizard, the device page's
 Diagnostics — are modules (`crates/hub-web/web/ui/<name>.html`: the tab's markup, then its

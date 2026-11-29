@@ -67,6 +67,18 @@ install instructions and the list of merged pull requests. A pre-release
   Material Design Icons (Apache License 2.0), inline SVG in the text's
   colour for light and dark mode, hidden from screen readers. 8 MB image
   +5 472 B.
+- **Every page of the web UI is a link**, so Ctrl/Cmd/Shift-click, the
+  middle button or the browser's "Open in new tab" open it in a new tab;
+  a plain click still stays in the page. The sidebar items, device cards
+  and names, groups, Green Power devices, binding targets, the network
+  log's and the network map's device names, and the back arrows are
+  links to hash routes: `#/devices`, `#/device/<id>`, `#/groups`,
+  `#/group/<id>` (a group's own page), `#/gp`, `#/conv` (or
+  `#/converters`), `#/catalog`, `#/map`, `#/auto` (or `#/automations`),
+  `#/settings`, `#/zcl` and `#/ota`. A link opened in a new tab lands on
+  its page once the page connects (after the token prompt if the browser
+  has no token). Back and Forward work, 0.4.3's `#device/<id>` links
+  still work, and any other address shows Devices. 8 MB image +656 B.
 
 ### Fixes
 
@@ -84,6 +96,13 @@ install instructions and the list of merged pull requests. A pre-release
   pairing again (before, joining opened on one router only did not count),
   and so does a rejoin up to 10 s after joining closed (a device that
   joined at the end of the window).
+- **Too many hub tabs no longer drop each other in turn.** Every web UI
+  tab is a connection of its own, and the hub serves 7 at once (with
+  Home Assistant and hubctl), dropping the least recently used one for a
+  new one. A dropped tab reconnected at once and dropped another tab or
+  Home Assistant, again and again. A tab the hub drops twice within a
+  minute now says that too many hub tabs or clients are open and
+  reconnects when you click Reconnect.
 
 ## 0.4.3 (2026-11-29)
 
