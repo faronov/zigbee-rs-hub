@@ -418,11 +418,16 @@ admin job threads ─► NetworkAdmin (blocking allowed)
    - ZRHP: the pump holds APS requests beyond the NCP's `max_aps_inflight`
      not yet answered (the NCP frees its slot when it takes a request, not
      at the confirm; the capacity of the last session that reported it),
-     and, per destination (NWK, IEEE, group), every request behind one
-     not yet answered, in submission order; control requests do not wait
-     for them. A request the NCP refuses with `BUSY` goes back to its place
-     and again after 100 ms, up to 20 times; the NCP takes the requests to
-     one destination in submission order.
+     and every request behind an earlier one to the same destination, in
+     submission order: to a device (NWK or IEEE unicast) until the earlier
+     one's outcome (`EVT_APS_DATA_CONFIRM`, a refusal, the confirm timeout,
+     a link reset, the driver gone), so the NCP has one request at a time
+     per device (one frame of the hub's in a sleepy child's indirect queue,
+     retries in order); to a group or a broadcast (no APS ACK) until the NCP
+     answered it. Requests to other devices go on up to `max_aps_inflight`;
+     control requests do not wait for them. A request the NCP refuses with
+     `BUSY` goes back to its place and again after 100 ms, up to 20 times;
+     the NCP takes the requests to one destination in submission order.
    - EZSP and ZNP hold excess requests in the worker FIFO.
 
 ## 4. ZRHP mapping (`hub_ncp::coord`)

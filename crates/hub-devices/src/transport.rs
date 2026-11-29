@@ -56,8 +56,9 @@ pub trait ZigbeeTransport {
     }
 
     /// The APS request `id` still waits for its outcome: the NCP may hold
-    /// it for a sleepy child's next poll. `false` when the transport does
-    /// not know.
+    /// it for a sleepy child's next poll, the backend behind an earlier
+    /// request to the same device. `false` when the transport does not
+    /// know.
     fn in_flight(&self, id: RequestId) -> bool {
         let _ = id;
         false

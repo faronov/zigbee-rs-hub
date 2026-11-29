@@ -3150,17 +3150,19 @@ impl<T: ZigbeeTransport> Hub<T> {
         {
             self.aps_done(s.id, Terminal::Unknown(CoordError::Timeout), now);
         }
-        // Request timeouts; a sleepy device's request the NCP still holds
-        // for its next poll has none (its outcome decides, then the answer
-        // has TX_TIMEOUT_SLEEPY_MS): sent again, it would arrive twice.
+        // Request timeouts; a request the transport still holds has none:
+        // the NCP keeps a sleepy device's frame for its next poll, and the
+        // backend sends a device's requests one at a time. Its outcome
+        // decides, then the answer has TX_TIMEOUT_MS (TX_TIMEOUT_SLEEPY_MS):
+        // sent again, it would arrive twice.
         let expired: Vec<(bool, u8)> = self
             .pending
             .iter()
             .filter(|(_, p)| {
-                let sleepy = self.devices.get(&p.device).is_some_and(Device::sleepy);
-                if sleepy && self.transport.in_flight(p.rid) {
+                if self.transport.in_flight(p.rid) {
                     return false;
                 }
+                let sleepy = self.devices.get(&p.device).is_some_and(Device::sleepy);
                 now.saturating_sub(p.sent_at)
                     > if sleepy {
                         TX_TIMEOUT_SLEEPY_MS

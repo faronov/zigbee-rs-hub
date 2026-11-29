@@ -222,9 +222,11 @@ second `SYS_NEGOTIATE` of the session when the first answer shows the
 capability: an NCP without it, 0.1.3 and EmberZNet, never gets the bit).
 The hub takes a report as a frame from the device: seen
 (`last_seen`, available), awake for 5 s, and its queue goes out at once (to
-the short address it polled from); the NCP holds each frame for the
-device's next poll. A report whose ACK had Frame Pending set (the NCP is
-delivering a frame to the device) sends nothing. A sleepy device's request
+the short address it polled from); the hub hands the NCP one of the
+device's frames at a time, the next once the NCP reported the previous
+one delivered or not, and the NCP holds it for the device's next poll. A
+report whose ACK had Frame Pending set (the NCP is delivering a frame to
+the device) sends nothing. A sleepy device's request
 the NCP still holds is never sent again: its response timeout (20 s) runs
 from its delivery, so a device that polls every 30 s or more gets it once. A device that polls but rarely sends (a SONOFF SNZB-01
 button) gets its configure and reads without a press. Reports are hints:
@@ -2626,10 +2628,12 @@ code feels familiar:
   "not delivered" notes use the same texts;
   `timeout` remains for delivered requests without a response (the
   response timeout, 8 s, 20 s for a sleepy device, runs from the
-  delivery). On ZRHP the NCP
-  takes the requests to one destination in the order they were made: the
-  hub has one it has not answered yet per destination, and sends one it
-  refused as busy again in its place.
+  delivery; a request still waiting for it, at the NCP or behind an
+  earlier one to the device, has none, so it is not sent twice). On ZRHP
+  the NCP takes the requests to one device one at a time, in the order
+  they were made: the hub sends the next one once the previous one's
+  outcome is in (its confirm, or a refusal or timeout), and sends one the
+  NCP refused as busy again in its place; requests to other devices go on.
   `hub/system` `app.aps` counts `delivered`, `not_delivered`,
   `unconfirmed` next to `accepted`, `busy`, `failed` (refused).
 

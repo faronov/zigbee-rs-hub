@@ -11,10 +11,13 @@
 //!   an NCP resume), at most `max_aps_inflight` (the NCP's capacity, of
 //!   the last session that reported it) not yet answered at once: the NCP
 //!   frees its slot when it hands a request to its stack, not at the
-//!   confirm. One request per destination is unanswered at a time, so the
-//!   NCP takes those to one device in submission order; the others wait in
-//!   the pump, in order, and one the NCP refuses with `BUSY` goes back to
-//!   its place among them and again after [`BUSY_RETRY`]. Its outcome
+//!   confirm. To a device, one request at a time until its outcome (its
+//!   confirm, or a refusal, timeout or link reset), so the NCP gets them in
+//!   submission order, retries included, and a sleepy child's parent holds
+//!   one frame of the hub's for it; to a group or a broadcast, one not yet
+//!   answered. The others wait in the pump, in order, and one the NCP
+//!   refuses with `BUSY` goes back to its place among them and again after
+//!   [`BUSY_RETRY`]. Its outcome
 //!   is emitted at the position of its `EVT_APS_DATA_CONFIRM` among the
 //!   events (the driver completes the request before it passes the event
 //!   on), so it never precedes an indication the NCP sent before it.
@@ -67,7 +70,8 @@ pub const COMMAND_CAP: usize = 2048;
 
 /// How long an accepted APS request waits for its confirm. The NCP holds a
 /// sleepy child's frame until its next expected poll; past this the
-/// outcome is unknown (the engine's response timeout decides).
+/// outcome is unknown (the engine's response timeout decides) and the
+/// next request to the device goes.
 pub const CONFIRM_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// The pump wakes at least this often to collect timed-out requests.
@@ -407,6 +411,7 @@ fn inventory(inv: crate::inventory::Inventory) -> Inventory {
 struct Inflight {
     id: RequestId,
     ticket: Ticket,
+    dst: ApsDst,
     /// Completed with a confirm: its event has not come through yet.
     done: Option<(Result<Outcome, Error>, Instant)>,
     /// Until the NCP took it: the request, to send again after a `BUSY`.
@@ -489,8 +494,8 @@ impl Pump {
     }
 
     /// Sends the held APS requests, in order, while the NCP has a slot: to
-    /// a destination with an unanswered request, none (they wait behind it,
-    /// in order); to the others, on.
+    /// a destination [`Self::occupied`], none (they wait behind it, in
+    /// order); to the others, on.
     fn release(&mut self) -> bool {
         if self.busy_until.is_some_and(|t| Instant::now() < t) {
             return true;
@@ -499,9 +504,8 @@ impl Pump {
         let mut i = 0;
         while i < self.held.len() && self.aps_slot() {
             if let Cmd::Aps { dst, .. } = self.held[i].1 {
-                // Each destination once: at most the unanswered ones.
                 let behind = waiting.contains(&dst);
-                if behind || self.unanswered(dst) {
+                if behind || self.occupied(dst) {
                     if !behind {
                         waiting.push(dst);
                     }
@@ -521,13 +525,20 @@ impl Pump {
         true
     }
 
-    /// An APS request to `dst` the NCP has not answered yet.
-    fn unanswered(&self, dst: ApsDst) -> bool {
-        self.inflight.iter().any(|f| {
-            f.done.is_none()
-                && !f.ticket.accepted()
-                && matches!(f.again, Some(Cmd::Aps { dst: d, .. }) if d == dst)
-        })
+    /// A request to `dst` holds the later ones. To a device: until its
+    /// outcome (the confirm, a refusal, the confirm timeout, a link reset,
+    /// the driver gone), so the NCP has one at a time for it (one frame in
+    /// a sleepy child's indirect queue) and retries keep their order. To a
+    /// group or a broadcast (no APS ACK): until the NCP answered it.
+    fn occupied(&self, dst: ApsDst) -> bool {
+        let unicast = match dst {
+            ApsDst::Nwk(nwk) => nwk < 0xFFF8,
+            ApsDst::Ieee(_) => true,
+            ApsDst::Group(_) => false,
+        };
+        self.inflight
+            .iter()
+            .any(|f| f.dst == dst && f.done.is_none() && (unicast || !f.ticket.accepted()))
     }
 
     /// Whether the NCP takes one more APS request: fewer not yet answered
@@ -758,6 +769,7 @@ impl Pump {
                         self.inflight.push(Inflight {
                             id,
                             ticket,
+                            dst,
                             done: None,
                             again: Some(Cmd::Aps {
                                 payload,
@@ -1338,24 +1350,67 @@ mod tests {
         sim.stop();
     }
 
+    /// The requests the NCP took, by the tag of [`aps_to`], with the time.
+    fn taken_tags(sim: &crate::sim::SimNcp) -> Arc<Mutex<Vec<(u8, Instant)>>> {
+        let taken = Arc::new(Mutex::new(Vec::new()));
+        let t = taken.clone();
+        sim.set_aps_hook(Box::new(move |a| {
+            t.lock().unwrap().push((a.asdu[1], Instant::now()));
+            Vec::new()
+        }));
+        taken
+    }
+
+    fn tags(taken: &Mutex<Vec<(u8, Instant)>>) -> Vec<u8> {
+        taken.lock().unwrap().iter().map(|(tag, _)| *tag).collect()
+    }
+
+    /// Requests to one device go one at a time, in submission order, each
+    /// once the NCP confirmed the one before (the confirms come later than
+    /// the pump's poll: it would see the NCP's answer before).
+    #[test]
+    fn requests_to_a_device_go_one_at_a_time_after_each_confirm() {
+        let (hub, sim, mut coord, q) = rig();
+        events_until(&q, |e| up(e).is_some());
+        let delay = POLL + Duration::from_millis(50);
+        sim.with(|s| s.aps_confirm_delay = delay);
+        let taken = taken_tags(&sim);
+        let reqs: Vec<_> = (0..30)
+            .map(|tag| coord.submit(aps_to(0x1234, tag), None).unwrap())
+            .collect();
+        let evs = events_until(&q, |e| done(e, reqs[29]));
+        assert_eq!(tags(&taken), (0..30).collect::<Vec<u8>>());
+        for w in taken.lock().unwrap().windows(2) {
+            assert!(w[1].1 - w[0].1 >= delay, "{:?}", w[1].1 - w[0].1);
+        }
+        let delivered: Vec<_> = reqs.iter().map(|id| (*id, Terminal::Delivered)).collect();
+        assert_eq!(outcomes(&evs), delivered);
+        drop(coord);
+        hub.shutdown();
+        sim.stop();
+    }
+
     /// Requests to one device the NCP refuses as busy are taken in the
     /// order they were submitted.
     #[test]
     fn busy_retries_keep_the_order_to_a_device() {
         let (hub, sim, mut coord, q) = rig();
         events_until(&q, |e| up(e).is_some());
-        let taken = Arc::new(Mutex::new(Vec::new()));
-        let t = taken.clone();
-        sim.set_aps_hook(Box::new(move |a| {
-            t.lock().unwrap().push(a.asdu[1]);
-            Vec::new()
-        }));
+        let taken = taken_tags(&sim);
         sim.with(|s| s.busy = 2);
-        let reqs: Vec<_> = (0..4)
+        let reqs: Vec<_> = (0..30)
             .map(|tag| coord.submit(aps_to(0x1234, tag), None).unwrap())
             .collect();
-        let evs = events_until(&q, |e| done(e, reqs[3]));
-        assert_eq!(*taken.lock().unwrap(), [0, 1, 2, 3]);
+        // Busy again halfway.
+        let t = Instant::now();
+        while taken.lock().unwrap().len() < 15 {
+            assert!(t.elapsed() < T);
+            thread::sleep(Duration::from_millis(1));
+        }
+        sim.with(|s| s.busy = 3);
+        let evs = events_until(&q, |e| done(e, reqs[29]));
+        assert_eq!(tags(&taken), (0..30).collect::<Vec<u8>>());
+        assert_eq!(sent(&sim, ids::APS_DATA_REQUEST), 35);
         let delivered: Vec<_> = reqs.iter().map(|id| (*id, Terminal::Delivered)).collect();
         assert_eq!(outcomes(&evs), delivered);
         drop(coord);
@@ -1364,31 +1419,114 @@ mod tests {
     }
 
     /// The NCP frees an APS slot when it takes a request, not at its
-    /// confirm: 16 requests waiting for their confirms (sleepy or
-    /// unreachable devices) hold neither a later APS request nor a
-    /// control request.
+    /// confirm: 16 requests to 16 devices waiting for their confirms
+    /// (sleepy or unreachable devices) hold neither a request to another
+    /// device nor a control request. A second request to one of them waits
+    /// for the first one's confirm.
     #[test]
-    fn unconfirmed_aps_requests_hold_nothing() {
+    fn unconfirmed_aps_requests_hold_only_their_device() {
         let (hub, sim, mut coord, q) = rig();
         events_until(&q, |e| up(e).is_some());
-        sim.with(|s| s.aps_confirm_delay = Duration::from_secs(2));
+        let delay = Duration::from_secs(2);
+        sim.with(|s| s.aps_confirm_delay = delay);
         let t = Instant::now();
         let mut reqs: Vec<_> = (0..16)
-            .map(|_| coord.submit(aps(), None).unwrap())
+            .map(|i| coord.submit(aps_to(0x1000 + i, 0), None).unwrap())
             .collect();
         until_sent(&sim, 16);
+        let second = coord.submit(aps_to(0x1000, 1), None).unwrap();
         let pj = coord.submit(permit_join(), None).unwrap();
-        reqs.push(coord.submit(aps(), None).unwrap());
+        reqs.push(coord.submit(aps_to(0x2000, 0), None).unwrap());
         let evs = events_until(&q, |e| done(e, pj));
         until_sent(&sim, 17);
-        assert!(
-            t.elapsed() < Duration::from_secs(2),
-            "before the first confirm"
-        );
+        assert!(t.elapsed() < delay, "before the first confirm");
         assert_eq!(outcomes(&evs), [(pj, Terminal::Done(Reply::None))]);
-        let evs = events_until(&q, |e| done(e, *reqs.last().unwrap()));
+        assert_eq!(sent_to(&sim).last(), Some(&0x2000));
+        until_sent(&sim, 18);
+        assert!(t.elapsed() >= delay, "after the first confirm");
+        assert_eq!(sent_to(&sim).last(), Some(&0x1000));
+        let evs = events_until(&q, |e| done(e, second));
+        reqs.push(second);
         let delivered: Vec<_> = reqs.iter().map(|id| (*id, Terminal::Delivered)).collect();
         assert_eq!(outcomes(&evs), delivered);
+        drop(coord);
+        hub.shutdown();
+        sim.stop();
+    }
+
+    /// A confirm that does not come holds the device's next request only
+    /// until the confirm timeout: the first one's outcome is unknown, the
+    /// next one goes.
+    #[test]
+    fn a_confirm_timeout_releases_the_device() {
+        let (hub, sim, mut coord, q) = rig();
+        events_until(&q, |e| up(e).is_some());
+        let late = Duration::from_secs(3);
+        sim.with(|s| s.aps_confirm_delay = late);
+        let t = Instant::now();
+        let lost = coord
+            .submit(aps(), Some(Duration::from_millis(600)))
+            .unwrap();
+        let next = coord.submit(aps(), None).unwrap();
+        thread::sleep(2 * POLL);
+        assert_eq!(sent(&sim, ids::APS_DATA_REQUEST), 1);
+        let evs = events_until(&q, |e| done(e, lost));
+        assert_eq!(
+            outcomes(&evs),
+            [(lost, Terminal::Unknown(CoordError::Timeout))]
+        );
+        until_sent(&sim, 2);
+        assert!(t.elapsed() < late, "before the late confirm");
+        let evs = events_until(&q, |e| done(e, next));
+        assert_eq!(outcomes(&evs), [(next, Terminal::Delivered)]);
+        drop(coord);
+        hub.shutdown();
+        sim.stop();
+    }
+
+    /// An NCP restart ends the requests waiting for their confirms
+    /// (outcome unknown) and with them the hold on their devices: those
+    /// behind them go after `Up`, one at a time per device, in order.
+    #[test]
+    fn a_link_reset_releases_every_device() {
+        let (hub, sim, mut coord, q) = rig();
+        let mut evs = Vec::new();
+        collect(&q, &mut evs, |e| e.iter().any(|e| up(e).is_some()));
+        let epoch = evs.iter().find_map(up).unwrap();
+        sim.with(|s| s.aps_confirm_delay = Duration::from_secs(30));
+        let first = [0x1001, 0x1002].map(|nwk| coord.submit(aps_to(nwk, 0), None).unwrap());
+        let behind = [(0x1001, 1), (0x1002, 2), (0x1001, 3)]
+            .map(|(nwk, tag)| coord.submit(aps_to(nwk, tag), None).unwrap());
+        until_sent(&sim, 2);
+        thread::sleep(Duration::from_millis(200));
+        assert_eq!(sent(&sim, ids::APS_DATA_REQUEST), 2);
+        let taken = taken_tags(&sim);
+        sim.with(|s| s.aps_confirm_delay = Duration::from_millis(10));
+        sim.reboot();
+        let mut evs = Vec::new();
+        collect(&q, &mut evs, |e| {
+            first
+                .iter()
+                .chain(&behind)
+                .all(|id| e.iter().any(|e| done(e, *id)))
+        });
+        let at_up = evs
+            .iter()
+            .position(|e| up(e).is_some_and(|e| e != epoch))
+            .expect("a new epoch");
+        for id in first {
+            let (_, t) = outcome(&evs, id);
+            assert!(
+                matches!(t, Terminal::Unknown(e) if *e.meaning() == CoordError::DeliveryUnknown),
+                "{t:?}"
+            );
+        }
+        for id in behind {
+            let (i, t) = outcome(&evs, id);
+            assert_eq!((t, i > at_up), (&Terminal::Delivered, true), "{evs:?}");
+        }
+        assert_eq!(tags(&taken), [1, 2, 3]);
+        assert_eq!(sent_to(&sim)[2..], [0x1001, 0x1002, 0x1001]);
         drop(coord);
         hub.shutdown();
         sim.stop();
