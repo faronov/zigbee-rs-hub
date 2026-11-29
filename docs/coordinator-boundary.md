@@ -93,6 +93,7 @@ pub enum CoordEvent {                     // large variants boxed: bounded slots
     Session(Box<SessionEvent>),           // Up{epoch, info, caps: Arc<Capabilities>} | Down | Incompatible
     Ownership(Box<NetworkOwnership>), NetworkState(NetState), PermitJoin { remaining_s: u32 },
     Indication(ApsIndication), DeviceJoined { ieee: u64, nwk: u16, kind: JoinKind },
+    DeviceAuthorized { ieee: u64, nwk: u16, result: u8 },  // ZRHP EVT_DEVICE_AUTHORIZED: a new device's interview starts
     JoinDenied { ieee: u64, nwk: u16, kind: JoinKind },  // JoinKind: Association | SecuredRejoin | TcRejoin | Direct
     DeviceLeft { ieee: u64, nwk: u16, rejoin: Option<bool>, aged_out: bool }, Gp(Box<GpEvent>),  // aged_out: ZRHP reason 4
     Progress { id: RequestId, p: Progress }, Done { id: RequestId, t: Terminal },
@@ -526,7 +527,8 @@ admin job threads ─► NetworkAdmin (blocking allowed)
   unknown states of restored devices are read after that outcome, so the
   imported devices' interviews go first, as before.
 - Removed devices (`hub_app::removed`): `devices/remove` purges the device
-  on the NCP (`Request::RemoveDevice`; ZRHP: `NWK_REMOVE_DEVICE`, which
+  on the NCP once it confirmed its leave, or at once with `force`
+  (`Request::RemoveDevice`; ZRHP: `NWK_REMOVE_DEVICE`, which
   the zigbee-rs NCP answers `UNSUPPORTED_COMMAND`, then `TBL_INVALIDATE`
   of its `DEVICE` entry, spec 8.3 I5, and the host store's device record;
   EZSP: below) and the app remembers its IEEE in the network record
@@ -534,7 +536,8 @@ admin job threads ─► NetworkAdmin (blocking allowed)
   at once). The import skips a remembered device the inventory still
   lists (a child entry until it ages out, a router neighbor that ignored
   its leave, a removal while the session was down; logged and counted,
-  `AppStatus::removed_skipped`). `CoordEvent::DeviceJoined` and a device
+  `AppStatus::removed_skipped`). `CoordEvent::DeviceJoined` (a new join,
+  or a rejoin while joining is open or just closed) and a device
   created any other way (a device announcement, a migration import, the
   registry) end the entry; `JobOut::Reimport` (form, reset, restore)
   drops them all, `network/registry/clear` with the record. Read with the

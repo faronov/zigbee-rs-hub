@@ -1694,11 +1694,11 @@ fn devices_list(app: &App, sid: u64, rx: &Receiver<String>) -> Vec<String> {
 /// purges what it can (ZRHP: `TBL_INVALIDATE` and the host store's device
 /// record, `NWK_REMOVE_DEVICE` with flags bit2, removal through the parent,
 /// answered `UNSUPPORTED_COMMAND` as by the zigbee-rs NCP; EZSP: an APS
-/// Remove-Device to the router), whether the device was reachable
-/// (Mgmt_Leave_req) or not (`force`). It rejoins with the network key it
-/// holds while joining is closed: asked to leave again, still removed.
-/// Paired again (joining open) it is back as any device, and stays after
-/// a restart.
+/// Remove-Device to the router), whether the device confirmed its leave
+/// or was removed with `force` (the leave request sent without waiting).
+/// It rejoins secured with the network key it holds while joining is
+/// closed: asked to leave again, still removed. Paired again (joining
+/// open) it is back as any device, and stays after a restart.
 #[test]
 fn a_removed_device_is_not_imported_again_until_it_joins() {
     for kind in BOTH {
@@ -1756,11 +1756,7 @@ fn removed_device_stays_removed(kind: Kind, force: bool) {
         }
     }
     let leave = || answered.lock().unwrap().iter().any(|r| r.profile == 0 && r.cluster == 0x0034);
-    if force {
-        assert!(!leave(), "{what}: no Mgmt_Leave_req");
-    } else {
-        wait(&format!("{what}: Mgmt_Leave_req"), leave);
-    }
+    wait(&format!("{what}: Mgmt_Leave_req"), leave);
     let kv = rig.kv.clone();
     let stored = move || kv::with(&*kv, |s| s.get(crate::removed::KEY).map(<[u8]>::to_vec));
     wait(&format!("{what}: remembered"), || stored().is_some());
@@ -1792,7 +1788,7 @@ fn removed_device_stays_removed(kind: Kind, force: bool) {
     let answered = Arc::new(Mutex::new(Vec::new()));
     rig.devices(vec![plug()], answered.clone());
     ok(&call(&rig.app, sid, &rx, 7, json!({"type": "subscribe", "topics": ["network"]})));
-    rig.link.join(PLUG, PLUG_NWK);
+    rig.link.join_as(PLUG, PLUG_NWK, 1, false);
     let leave = || answered.lock().unwrap().iter().filter(|r| r.profile == 0 && r.cluster == 0x0034).count();
     wait(&format!("{what}: asked to leave again"), || leave() == 1);
     let back = loop {
@@ -1840,6 +1836,94 @@ fn removed_device_stays_removed(kind: Kind, force: bool) {
     let (sid, rx) = session(&rig.app);
     wait(&format!("{what}: restored"), || rig.app.status().restored == 1);
     assert_eq!(devices_list(&rig.app, sid, &rx), [plug_id], "{what}");
+    rig.finish();
+}
+
+/// `devices/remove` waits for the device's answer (ZDO Mgmt_Leave_rsp);
+/// without one the device stays, `remove_failed` with the reason, until
+/// `force` removes it at once. A device paired again after a forced
+/// removal is adopted, not asked to leave: a new join the trust center
+/// admitted (also while the host core counts joining closed, e.g. opened
+/// on one router), or a secured rejoin while joining is open or just
+/// closed.
+#[test]
+fn removal_waits_for_the_device_and_a_device_paired_again_is_adopted() {
+    for kind in BOTH {
+        let what = format!("{kind:?}");
+        let plug_id = "zb:5a52530000000001";
+        let mut rig = Rig::new(kind, true);
+        let answered = Arc::new(Mutex::new(Vec::new()));
+        let mut p = plug();
+        p.zdo_silent.insert(0x0034);
+        let devs = Arc::new(Mutex::new(vec![p]));
+        rig.devices_shared(devs.clone(), answered.clone());
+        let (sid, rx) = session(&rig.app);
+        let get = || call(&rig.app, sid, &rx, 2, json!({"type": "devices/get", "device": plug_id}));
+        let leaves = || answered.lock().unwrap().iter().filter(|r| r.profile == 0 && r.cluster == 0x0034).count();
+        rig.link.join(PLUG, PLUG_NWK);
+        wait(&format!("{what}: interviewed"), || state(&rig.app, sid, &rx, SWITCH) == json!(false));
+
+        // No answer within 15 s: kept, the request fails.
+        let t = Instant::now();
+        rig.app.text(sid, json!({"id": 3, "type": "devices/remove", "device": plug_id}).to_string());
+        let r = loop {
+            let f: J = serde_json::from_str(&rx.recv_timeout(T * 3).unwrap()).unwrap();
+            if f["type"] == "result" && f["id"] == 3 {
+                break f;
+            }
+        };
+        assert!(t.elapsed() >= Duration::from_secs(14), "{what}: answered after {:?}", t.elapsed());
+        assert_eq!((&r["success"], &r["error"]["code"]), (&json!(false), &json!("remove_failed")), "{what}: {r}");
+        let d = ok(&get()).clone();
+        assert_eq!((&d["removal"], &d["removal_reason"]), (&json!("remove_failed"), &json!("no_response")), "{what}: {d}");
+        let rm = ok(&call(&rig.app, sid, &rx, 4, json!({"type": "devices/remove", "device": plug_id, "force": true}))).clone();
+        assert_eq!(rm["status"], "removed", "{what}");
+        assert_eq!(get()["error"]["code"], "not_found", "{what}");
+
+        // Paired again with joining closed on the hub: a new join, adopted.
+        wait(&format!("{what}: the forced leave request"), || leaves() == 3);
+        devs.lock().unwrap()[0].zdo_silent.clear();
+        rig.link.join(PLUG, PLUG_NWK);
+        wait(&format!("{what}: adopted"), || get()["result"]["interview"] == "complete");
+        assert_eq!(leaves(), 3, "{what}: not asked to leave");
+
+        // Removed again (it answers now), then joining opens and closes: a
+        // secured rejoin just after is still a pairing.
+        let rm = ok(&call(&rig.app, sid, &rx, 5, json!({"type": "devices/remove", "device": plug_id}))).clone();
+        assert_eq!(rm["status"], "removed", "{what}");
+        ok(&call(&rig.app, sid, &rx, 6, json!({"type": "network/permit_join", "duration_s": 1})));
+        wait(&format!("{what}: joining closed"), || rig.app.status().permit_join_s == 0);
+        thread::sleep(Duration::from_millis(1_200));
+        let n = leaves();
+        rig.link.join_as(PLUG, PLUG_NWK, 1, false);
+        wait(&format!("{what}: adopted after a rejoin"), || get()["success"] == true);
+        thread::sleep(Duration::from_millis(300));
+        assert_eq!(leaves(), n, "{what}: not asked to leave");
+        rig.finish();
+    }
+}
+
+/// With the zigbee-rs NCP the interview of a new device starts when the
+/// NCP reports it authorized (`EVT_DEVICE_AUTHORIZED`, NCP 0.1.5 at its
+/// first announcement), not at its join.
+#[test]
+fn zrhp_a_new_device_is_interviewed_once_the_ncp_authorizes_it() {
+    use zigbee_zrhp::msg::network::EvtDeviceAuthorized;
+    let mut rig = Rig::zrhp(true);
+    let zsim = rig.zsim.clone().unwrap();
+    zsim.with(|s| s.authorize = false);
+    let answered = Arc::new(Mutex::new(Vec::new()));
+    rig.devices(vec![plug()], answered.clone());
+    let (sid, rx) = session(&rig.app);
+    rig.link.join(PLUG, PLUG_NWK);
+    wait("listed", || call(&rig.app, sid, &rx, 2, json!({"type": "devices/get", "device": "zb:5a52530000000001"}))["success"] == true);
+    thread::sleep(Duration::from_millis(1_500));
+    assert!(answered.lock().unwrap().is_empty(), "nothing sent before the authorization");
+    let ev = EvtDeviceAuthorized { nwk: PLUG_NWK, ieee: zigbee_zrhp::types::Ieee::from_u64(PLUG), result: 0, link_key_type: 0 };
+    zsim.inject_event(zigbee_zrhp::msg::ids::EVT_DEVICE_AUTHORIZED, hub_ncp::driver::encode_body(&ev).unwrap());
+    let t = Instant::now();
+    wait("interviewed", || state(&rig.app, sid, &rx, SWITCH) == json!(false));
+    assert!(t.elapsed() < Duration::from_secs(3), "at the authorization, not at the fallback: {:?}", t.elapsed());
     rig.finish();
 }
 

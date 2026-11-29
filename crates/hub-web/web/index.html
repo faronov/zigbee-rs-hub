@@ -413,6 +413,7 @@ const eg=e=>e.category=="diagnostic"?4:e.category?3:e.platform=="event"?2:/senso
  bdg=d=>[d.interview=="complete"?"":el("span",{class:"badge"},d.interview=="partial"?"partial interview":"interviewing"+(d.step?": "+d.step:"")+(d.sleepy?" · "+WK:"")),
   gn(d)?el("span",{class:"badge",title:"No device definition matched: generic support only"},"generic"):"",
   apx(d)?el("span",{class:"badge",title:apx(d)},"approx."):"",
+  d.removal?el("span",{class:"badge bad"},d.removal=="removing"?"removing…":"remove failed"):"",
   el("span",{class:"badge "+(d.available?"ok":"bad")},d.available?"online":"offline")],
  pgId=()=>(/^#device\/(.+)/.exec(location.hash)||[])[1];
 let sy,pgOn,snap;
@@ -452,9 +453,14 @@ function devCard(id,f){
    // What the device reported and the hub made of it (module diag),
    // under these buttons.
    bt("Diagnostics",()=>ui("diag").then(()=>{dgOpen.delete(id)||dgOpen.add(id);renderDev(id)})),
-   bt("Remove",()=>confirm("Remove "+(d.name||id)+" from the network?")?act("devices/remove",{device:id}):Promise.resolve(),"d")),dgOpen.has(id)?dg||dgPanel(id):""]:[],
+   d.removal=="removing"?"":bt("Remove",()=>confirm("Remove "+(d.name||id)+"? The hub asks it to leave the network and removes it once it confirms"+(d.sleepy?", when it next wakes up":"")+".")?act("devices/remove",{device:id,wait:false}):Promise.resolve(),"d")),rmRow(d,id),dgOpen.has(id)?dg||dgPanel(id):""]:[],
   ...c,f&&bOpen.has(id)?bindPanel(id):"",f&&rOpen.has(id)?rp||repPanel(id):"");
 }
+// A removal (API 1.6) waits for the device's answer; failed, the device
+// stays until it is forced out (forgotten without its answer) or kept.
+function rmRow(d,id){const r=(t,...b)=>el("div",{class:"row acts"},t,...b),c=x=>bt(x,()=>act("devices/remove",{device:id,cancel:true}));
+ return d.removal=="removing"?r(el("span",{class:"mut"},"Removing… waiting for the device"+(d.sleepy?"; sleepy devices answer when they wake: "+WK:"")),c("Cancel")):
+  d.removal?r(el("span",{class:"warn"},"Removal failed: "+d.removal_message),bt("Force remove",()=>confirm("Forget "+(d.name||id)+" without its answer? If it stays on the network, it is asked to leave whenever it is heard.")?act("devices/remove",{device:id,force:true}):Promise.resolve(),"d"),c("Keep")):""}
 onTab.devices=()=>{const p=pgId(),o=pgOn;pgOn=p;renderAll();if(p!=o)scrollTo(0,p?0:sy)};
 // Events: the last one and when (the state is its time), — before any.
 function fmt(e,s){

@@ -9,7 +9,7 @@ use crate::gp::bindings::{BindAction, BindTrigger, CreateBinding, ExecutorChoice
 use crate::hub::ApiError;
 
 /// API version (`major.minor`; minors only add fields and types).
-pub const API_VERSION: &str = "1.5";
+pub const API_VERSION: &str = "1.6";
 
 /// Topics of `subscribe`.
 pub const TOPICS: &[&str] = &[
@@ -96,6 +96,13 @@ pub enum Request {
         id: String,
         #[serde(default)]
         force: bool,
+        /// The answer waits for the outcome, or not; by default while the
+        /// leave request is on its way, at most 15 s (API 1.6).
+        #[serde(default)]
+        wait: Option<bool>,
+        /// Ends a removal that waits or failed (API 1.6).
+        #[serde(default)]
+        cancel: bool,
     },
     #[serde(rename = "devices/reinterview")]
     DevicesReinterview {
@@ -362,6 +369,8 @@ impl Request {
             "devices/remove" => R::DevicesRemove {
                 id: take(m, "device")?,
                 force: or_default(m, "force")?,
+                wait: opt(m, "wait")?,
+                cancel: or_default(m, "cancel")?,
             },
             "devices/reinterview" => R::DevicesReinterview {
                 id: take(m, "device")?,

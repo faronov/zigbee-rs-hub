@@ -830,7 +830,7 @@ The device engine (`hub-devices`) runs on the ZRHP host core (`hub-ncp`):
 `ApiServer::pump_events`; `hub-ncp` gained key/value records, PTA
 `coex_enable` following the Wi-Fi state (decision N7, replayed on resume),
 `group_membership`, `remove_device`, `permit_join_on`. All zigbee-rs crates
-are pinned to one revision (master `2c841178`).
+are pinned to one revision (master `25de86d3`, tag ncp-v0.1.5).
 
 **Desktop.** `hubctl --serial … --store hubdata.bin serve [--listen
 127.0.0.1:8099] [--token T] [--hubdata FILE]` runs the application with its WebSocket JSON
@@ -953,7 +953,9 @@ source; logical type, endpoints and clusters) and what the hub made of it
 (definition and layers, catalog definitions this firmware cannot run,
 unknown attributes, Tuya DPs), with the JSON of `devices/diagnostics`,
 the record, entities and states to copy or download — and
-remove with confirmation; back returns to the list where it was), controls for switches and lights (on/off, brightness), numbers,
+remove with confirmation — the device is asked to leave and removed once
+it confirms, "removing…" with Cancel meanwhile, "remove failed" with Force
+remove when it does not answer —; back returns to the list where it was), controls for switches and lights (on/off, brightness), numbers,
 selects and buttons, connection status with automatic reconnect; mobile
 layout, light/dark from `prefers-color-scheme`. The page is split into
 tabs (`#/devices`, …), listed in a sidebar on screens 900 px wide or more

@@ -21,7 +21,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use hub_coord::{
-    BackendConfig, CoordEvent, EVENT_SLOTS, EndpointConfig, EventQueue, NcpInfo, NetChange, NetState, NetworkAdmin,
+    BackendConfig, BackendKind, CoordEvent, JoinKind, EVENT_SLOTS, EndpointConfig, EventQueue, NcpInfo, NetChange, NetState, NetworkAdmin,
     RadioControl, Reply, Request, RequestId, SessionEvent, SessionState as CoordSession, Terminal,
 };
 use hub_devices::api::{ApiExtension, ApiServer, Frame, SessionId};
@@ -539,6 +539,8 @@ struct Runner {
     refreshed: bool,
     /// Permit-join seconds left at the last look.
     permit_left: u32,
+    /// When joining last closed (or expired).
+    permit_closed_at: Option<Millis>,
     /// Maintenance requests and their jobs.
     admin: Admin,
     /// Network administration for the maintenance jobs.
@@ -569,6 +571,15 @@ struct Runner {
 
 /// The session automations send their `request` actions through.
 const AUTOMATIONS_SESSION: SessionId = 1 << 40;
+
+/// How long a new device's interview waits for the zigbee-rs NCP's
+/// `EVT_DEVICE_AUTHORIZED` (older NCPs may not send it), as zigbee-herdsman's
+/// ZRHP adapter.
+const AUTHORIZE_WAIT_MS: Millis = 5_000;
+
+/// A removed device that joins this long after joining closed is still
+/// paired again ([`Runner::joining_open`]).
+const JOIN_GRACE_MS: Millis = 10_000;
 
 /// The wall clock once it is set (SNTP): anything before 2024 is a clock
 /// that still counts from its power-on.
@@ -785,6 +796,7 @@ impl Runner {
             ncp_imported: VecSet::new(),
             refreshed: false,
             permit_left: 0,
+            permit_closed_at: None,
             admin,
             net,
             jobs,
@@ -944,17 +956,32 @@ impl Runner {
                 }
                 self.engine.on_aps_indication(i, now);
             }
+            // A removed device paired again is adopted: a new join (an
+            // association the trust center admitted needs joining open on
+            // the network, also when it was opened on one router only,
+            // which the host core does not count), or a rejoin while
+            // joining is open. A rejoin with the network key it kept while
+            // joining is closed is not a pairing: asked to leave again.
             CoordEvent::DeviceJoined { ieee, nwk, kind } => {
                 if self.removed.contains(ieee) {
-                    if self.engine.transport.permit_join_s() == 0 {
+                    let new = matches!(kind, JoinKind::Association | JoinKind::Direct);
+                    if !new && !self.joining_open(now) {
                         self.remove_again(ieee, nwk, "rejoin", now);
                         return;
                     }
                     self.removed.clear(ieee);
-                    info!("app: removed device {ieee:016x} joined again while joining was open: paired again");
+                    info!("app: removed device {ieee:016x} joined again: paired again");
                 }
                 self.engine.transport.nwk.insert(ieee, nwk);
                 self.engine.on_join(ieee, nwk, kind, now);
+            }
+            CoordEvent::DeviceAuthorized { ieee, nwk, result } => {
+                if result == 2 {
+                    warn!("app: link key verification of {ieee:016x} (0x{nwk:04X}) failed");
+                }
+                if !self.removed.contains(ieee) {
+                    self.engine.on_authorized(ieee, nwk, now);
+                }
             }
             CoordEvent::JoinDenied { ieee, nwk, kind } => {
                 info!("app: {kind:?} of {ieee:016x} (0x{nwk:04X}) denied, joining {}", if self.permit_left == 0 { "closed" } else { "open" });
@@ -986,7 +1013,15 @@ impl Runner {
             CoordEvent::Progress { id, p } => self.outcome(id, p.into(), now),
             CoordEvent::Done { id, t } => self.outcome(id, t.into(), now),
             CoordEvent::Session(s) => match *s {
-                SessionEvent::Up { info, .. } => self.register(&info),
+                // The zigbee-rs NCP reports when the trust center sees a new
+                // device use its network key (0.1.5: at its first
+                // announcement): the interview waits for it, at most as
+                // long as zigbee-herdsman's ZRHP adapter waits; EZSP's
+                // devices are interviewed at their join, as before.
+                SessionEvent::Up { info, caps, .. } => {
+                    self.engine.cfg.authorize_wait_ms = (caps.backend == BackendKind::Zrhp).then_some(AUTHORIZE_WAIT_MS);
+                    self.register(&info)
+                }
                 // The NCP's network is unknown until the next session's
                 // ownership report.
                 SessionEvent::Down | SessionEvent::Incompatible => self.records.observe(None),
@@ -1643,7 +1678,7 @@ impl Runner {
         let Some(ieee) = announced.or(i.src_ieee).filter(|x| self.removed.contains(*x)) else {
             return false;
         };
-        if annce && self.engine.transport.permit_join_s() > 0 {
+        if annce && self.joining_open(now) {
             self.removed.clear(ieee);
             info!("app: removed device {ieee:016x} announced itself while joining was open: paired again");
             return false;
@@ -1759,7 +1794,17 @@ impl Runner {
         if permit_changed(self.permit_left, left) {
             self.engine.network_event(serde_json::json!({"topic": "permit_join", "remaining_s": left}));
         }
+        if self.permit_left > 0 && left == 0 {
+            self.permit_closed_at = Some(self.now());
+        }
         self.permit_left = left;
+    }
+
+    /// Joining is open, or closed less than [`JOIN_GRACE_MS`] ago: the
+    /// events of a device that joined at the end of the window may come
+    /// a little later.
+    fn joining_open(&self, now: Millis) -> bool {
+        self.engine.transport.permit_join_s() > 0 || self.permit_closed_at.is_some_and(|t| now.saturating_sub(t) < JOIN_GRACE_MS)
     }
 
     fn after_input(&mut self) {

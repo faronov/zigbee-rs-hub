@@ -7,12 +7,15 @@
 //!
 //! A removed device that still holds the network key comes back on its
 //! next secured rejoin (EmberZNet and the zigbee-rs NCP since its PR #22
-//! admit it): heard again while joining is closed (a join, a device
+//! admit it): heard again while joining is closed (a rejoin, a device
 //! announcement, a frame naming its IEEE) it is asked to leave again
 //! ([`Removed::ask_again`], at most every [`ASK_AGAIN_MS`]) and stays
-//! removed. A join or an announcement while joining is open is the
-//! operator pairing it again and ends the entry, as does a device created
-//! any other way (a migration import, the registry). Only a new network
+//! removed. The operator pairing it again ends the entry: a new join the
+//! trust center admitted (an association needs joining open on the
+//! network, also when it was opened on one router only, which the host
+//! core does not count), a rejoin or an announcement while joining is
+//! open or closed only seconds ago; so does a device created any other
+//! way (a migration import, the registry). Only a new network
 //! key keeps a device that holds the current one out for good. Forming,
 //! resetting or restoring the network drops them all (the operator
 //! replaced the network's state), as `network/registry/clear` does with
