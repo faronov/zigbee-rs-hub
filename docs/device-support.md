@@ -2628,11 +2628,12 @@ code feels familiar:
   "not delivered" notes use the same texts;
   `timeout` remains for delivered requests without a response (the
   response timeout, 8 s, 20 s for a sleepy device, runs from the
-  delivery). On ZRHP the NCP
-  takes the requests to one device one at a time, in the order they were
-  made: the hub sends the next one once the previous one's outcome is in
-  (its confirm, or a refusal or timeout), and sends one the NCP refused as
-  busy again in its place; requests to other devices go on.
+  delivery; a request still waiting for it, at the NCP or behind an
+  earlier one to the device, has none, so it is not sent twice). On ZRHP
+  the NCP takes the requests to one device one at a time, in the order
+  they were made: the hub sends the next one once the previous one's
+  outcome is in (its confirm, or a refusal or timeout), and sends one the
+  NCP refused as busy again in its place; requests to other devices go on.
   `hub/system` `app.aps` counts `delivered`, `not_delivered`,
   `unconfirmed` next to `accepted`, `busy`, `failed` (refused).
 

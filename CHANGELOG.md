@@ -120,10 +120,12 @@ install instructions and the list of merged pull requests. A pre-release
   included, and holds one frame of the hub's for a sleepy device. Before,
   30 reads at once to a sleepy device could overflow the NCP's APS ACK
   table: some were reported not delivered, and their retries arrived out
-  of order. Requests to other devices go on. A request the NCP refuses as
-  busy goes back to its place and again shortly instead of failing (the
-  `busy` APS counter of `hub/system`), and control requests (permit join,
-  removal, groups, GP) never wait for APS ones.
+  of order. Requests to other devices go on. A request waiting for its
+  turn has no response timeout (it runs from the delivery, as for a sleepy
+  device), so one queued long for a mains device is not sent twice. A
+  request the NCP refuses as busy goes back to its place and again shortly
+  instead of failing (the `busy` APS counter of `hub/system`), and control
+  requests (permit join, removal, groups, GP) never wait for APS ones.
 - **The NCP's debug and trace log records are shown.** `network/ncp_log`
   levels 4 and 5 let the NCP send them, but the firmware logs nothing
   below info: they were dropped, yet counted as `forwarded`. They now go

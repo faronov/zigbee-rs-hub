@@ -668,6 +668,36 @@ fn a_sleepy_devices_announcement_sends_what_waits_for_it() {
     rig.finish();
 }
 
+/// ZRHP sends a device's requests one at a time: those waiting behind the
+/// one before have no response timeout (it runs from the delivery, as for
+/// a sleepy device), so 30 reads queued for a mains device at 300 ms per
+/// frame, the last ones sent after the 8 s timeout, reach it once each.
+#[test]
+fn queued_requests_to_a_mains_device_are_not_sent_twice() {
+    let mut rig = Rig::zrhp(true);
+    let answered = Arc::new(Mutex::new(Vec::new()));
+    rig.devices(vec![plug()], answered.clone());
+    let (sid, rx) = session(&rig.app);
+    rig.link.join(PLUG, PLUG_NWK);
+    wait("the plug's state", || state(&rig.app, sid, &rx, SWITCH) == json!(false));
+    wait("configured (nothing more to the plug)", || {
+        let n = answered.lock().unwrap().len();
+        thread::sleep(Duration::from_millis(500));
+        answered.lock().unwrap().len() == n
+    });
+    answered.lock().unwrap().clear();
+    rig.zsim.as_ref().unwrap().with(|s| s.aps_confirm_delay = Duration::from_millis(300));
+    for id in 0..30 {
+        ok(&call(&rig.app, sid, &rx, 100 + id, json!({"type": "entities/refresh", "uid": SWITCH})));
+    }
+    let reads = || answered.lock().unwrap().iter().filter(|r| r.cluster == 0x0006 && r.payload.get(2) == Some(&0x00)).count();
+    wait("30 reads", || reads() >= 30);
+    // A read sent again would follow the last one.
+    thread::sleep(Duration::from_secs(1));
+    assert_eq!((reads(), answered.lock().unwrap().len()), (30, 30));
+    rig.finish();
+}
+
 /// A remote's button press (On/Off Toggle, client to server), to the hub
 /// endpoint or to `group`.
 fn press(d: &SimDevice, group: Option<u16>) -> ApsIndication {
