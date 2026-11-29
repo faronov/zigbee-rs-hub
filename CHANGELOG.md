@@ -6,6 +6,27 @@ section at the top of its GitHub release notes, above the generated
 install instructions and the list of merged pull requests. A pre-release
 `X.Y.Z-rc.N` uses its own section if there is one, else `X.Y.Z`'s.
 
+## Unreleased
+
+### New
+
+- **Entity icons in the web UI**, as in Home Assistant and the Zigbee2MQTT
+  frontend: every entity on the device cards, the device page and the
+  groups, and every attribute in the reporting panel, has an icon of its
+  kind — a thermometer, a water drop for humidity, CO₂, a molecule for
+  VOC and formaldehyde, signal bars for link quality (coloured as the
+  card's dot), a battery, a bolt for power, a sine wave for voltage,
+  plugs, switches, doors, motion, illuminance, pressure, smoke, leaks,
+  vibration, buttons and actions, locks, bulbs, thermostats, covers, fans,
+  identify and more. Picked by device class, else by key, unit and
+  platform, with what the API already sends. Icons follow the state: an
+  open door, an unlocked lock, a detected alarm (smoke, leak, CO) in red,
+  motion in the accent colour, a low battery and a light that is on in
+  amber. The card's battery emoji is now the same icon. The icons are
+  Material Design Icons (Apache License 2.0), inline SVG in the text's
+  colour for light and dark mode, hidden from screen readers. 8 MB image
+  +5 472 B.
+
 ## 0.4.3 (2026-11-29)
 
 Zigbee2MQTT's `tuya` and `lumi` vendor templates (Tuya plugs, strips,

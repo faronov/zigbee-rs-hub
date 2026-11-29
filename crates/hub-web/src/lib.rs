@@ -21,9 +21,9 @@ pub const INDEX_HTML_GZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/index
 /// Budget of the compressed page in every image variant (raised from
 /// 32 KiB for the 8 MB image's OTA and reporting UI, from 34 KiB for the
 /// device page's event entities and the catalog update before shards;
-/// since then the rare tabs are [`MODULES`]); it counts in the firmware
-/// image.
-pub const PAGE_BUDGET: usize = 36 * 1024;
+/// since then the rare tabs are [`MODULES`]; from 36 KiB for the entity
+/// icons, some 5.3 KiB); it counts in the firmware image.
+pub const PAGE_BUDGET: usize = 40 * 1024;
 
 /// Budgets of the compressed modules (in any variant): Converters,
 /// Catalog, the ZCL console, Updates, the migration wizard, the device
@@ -40,8 +40,9 @@ pub const MODULE_BUDGETS: [(&str, usize); 6] = [
 /// Budget of the page and all its modules, compressed, in every variant
 /// but the developer edition: what the web UI takes of the firmware image
 /// (each file compressed alone costs some 3 KiB more than one page; raised
-/// from 44 KiB for the migration wizard's module).
-pub const TOTAL_BUDGET: usize = 48 * 1024;
+/// from 44 KiB for the migration wizard's module, from 48 KiB for the
+/// entity icons).
+pub const TOTAL_BUDGET: usize = 54 * 1024;
 
 /// [`TOTAL_BUDGET`] of the developer edition ("devtools": feature `dev`,
 /// the `tbr-hub-<ver>-8mb-devtools` and Dongle-M devtools images), with
@@ -634,6 +635,69 @@ eq(apx({definition_model:"TS011F_plug_1"}),"");
 "#
         );
         assert!(node(&js, ""), "approximate definition text");
+    }
+
+    /// Entity icons (`icPick`, run in Node when it is installed): by device
+    /// class, a composite platform, the key, the unit, configuration, the
+    /// platform, else the eye; doors, locks, batteries, binary sensors,
+    /// lights and LQI by state. Every icon drawn is in the set, every one
+    /// in the set is drawn (no dead bytes), and icons are decorative.
+    #[test]
+    fn entity_icons_follow_class_key_unit_and_state() {
+        let page = include_str!("../web/index.html");
+        let (a, b) = (
+            page.find("const ICO={").unwrap(),
+            page.find("const icS=").unwrap(),
+        );
+        let ics = page[b..].lines().next().unwrap().trim_end_matches(',');
+        let js = format!(
+            "{}{ics};\n{}",
+            &page[a..b],
+            r#"
+const eq=(a,b)=>{a=JSON.stringify(a);b=JSON.stringify(b);if(a!==b)throw new Error(a+" != "+b)};
+const seen=new Set,P=(e,st)=>{const r=icPick(e,st===undefined?undefined:{state:st});seen.add(r[0]);return r};
+const S=(key,dc,unit,st,x)=>P(Object.assign({platform:"sensor",key,device_class:dc,unit},x),st),B=(key,dc,st,x)=>P(Object.assign({platform:"binary_sensor",key,device_class:dc},x),st);
+// Device class.
+eq(S("temperature","temperature","°C",21.5),["th",""]);eq(S("humidity","humidity","%",40),["hu",""]);eq(S("soil_moisture","moisture","%"),["hu",""]);
+eq(S("pressure","atmospheric_pressure","hPa"),["ga",""]);eq(S("illuminance","illuminance","lx"),["lx",""]);
+eq(S("voltage","voltage","V"),["sw",""]);eq(S("current","current","A"),["ac",""]);eq(S("power","power","W"),["pw",""]);eq(S("energy","energy","kWh"),["en",""]);
+eq(S("co2","carbon_dioxide","ppm"),["c2",""]);eq(S("voc","volatile_organic_compounds_parts","ppm"),["mo",""]);
+eq(S("rssi","signal_strength","dBm",-70),["sg",""]);eq(S("last_seen","timestamp"),["ck",""]);
+eq(P({platform:"switch",key:"switch",device_class:"outlet"},true),["pl",""]);eq(P({platform:"button",key:"x",device_class:"identify"}),["id",""]);
+// Binary sensors, on and off: an alarm in red, else the accent colour.
+eq(B("contact","door",true),["do","on"]);eq(B("contact","door",false),["dc",""]);eq(B("occupancy","occupancy",true),["mt","on"]);
+eq(B("water_leak","moisture",true),["wa","al"]);eq(B("water_leak","moisture",false),["wa",""]);eq(B("smoke","smoke",true),["sm","al"]);
+eq(B("carbon_monoxide","carbon_monoxide",true),["co","al"]);eq(B("alarm","safety",true),["al","al"]);eq(B("vibration","vibration",true),["vb","on"]);
+eq(B("lock","lock",true),["lo","on"]);eq(B("lock","lock",false),["lk",""]);eq(B("light","light",false),["lx",""]);
+eq(B("battery_low","battery",true,{category:"diagnostic"}),["bl","wn"]);eq(B("battery_low","battery",false),["bt",""]);
+eq(B("x",null,true),["ci","on"]);eq(B("x",null,false),["cr",""]);eq(B("x"),["cr",""]);
+// Battery below 20 % (as the card says low); LQI as the card's dot.
+eq(S("battery","battery","%",15),["bl","wn"]);eq(S("battery","battery","%",80),["bt",""]);eq(S("battery","battery","%"),["bt",""]);
+eq(S("linkquality",null,null,60,{category:"diagnostic"}),["sg","al"]);eq(S("linkquality",null,null,100),["sg","wn"]);eq(S("last_message_lqi",null,null,200),["sg","ok"]);
+// The key: generic and Zigbee2MQTT names.
+eq(S("formaldehyd",null,"mg/m³"),["mo",""]);eq(S("pm25",null,"µg/m³"),["pm",""]);eq(S("device_temperature"),["th",""]);
+eq(P({platform:"event",key:"action"}),["bu",""]);eq(P({platform:"sensor",key:"action"},"single"),["bu",""]);
+eq(P({platform:"select",key:"keypad_lockout",category:"config"}),["lk",""]);eq(P({platform:"number",key:"occupancy_timeout",unit:"s",category:"config"}),["du",""]);
+eq(P({platform:"button",key:"identify"}),["id",""]);eq(P({platform:"sensor",key:"target_distance",unit:"m"}),["ds",""]);
+eq(B("vibration",null,true),["vb","on"]);eq(B("tamper",null,true),["al","al"]);eq(B("contact",null,true),["do","on"]);
+// The unit.
+eq(S("t1",null,"°C"),["th",""]);eq(S("x",null,"ppb"),["mo",""]);eq(S("x",null,"lx"),["lx",""]);eq(S("x",null,"hPa"),["ga",""]);
+eq(S("x",null,"A"),["ac",""]);eq(S("x",null,"W"),["pw",""]);eq(S("x",null,"V"),["sw",""]);eq(S("x",null,"kWh"),["en",""]);eq(S("x",null,"%"),["ga",""]);
+// Platforms (composite ones before the key), configuration, the default.
+eq(P({platform:"light",key:"light"},"on"),["lb","wn"]);eq(P({platform:"light",key:"light"},"off"),["lb",""]);
+eq(P({platform:"lock",key:"lock"},"unlocked"),["lo",""]);eq(P({platform:"lock",key:"lock"},"locked"),["lk",""]);eq(P({platform:"lock",key:"lock"}),["lk",""]);
+eq(P({platform:"select",key:"child_lock"},"UNLOCK"),["lo",""]);eq(P({platform:"select",key:"child_lock"},"LOCK"),["lk",""]);
+eq(P({platform:"cover",key:"cover",device_class:"curtain"},"open"),["cv",""]);eq(P({platform:"climate",key:"thermostat"}),["tt",""]);
+eq(P({platform:"fan",key:"fan"}),["fa",""]);eq(P({platform:"siren",key:"siren"}),["bh",""]);eq(P({platform:"valve",key:"valve"}),["va",""]);
+eq(P({platform:"switch",key:"switch"},true),["ts",""]);eq(P({platform:"select",key:"power_on_behavior"}),["tu",""]);
+eq(P({platform:"number",key:"on_level",category:"config"}),["wr",""]);eq(P({platform:"sensor",key:"x"}),["ey",""]);eq(P({}),["ey",""]);
+// Every icon drawn is in the set, every one in the set drawn.
+for(const n of seen)if(!ICO[n])throw Error("no icon "+n);
+for(const n in ICO)if(!seen.has(n))throw Error("icon "+n+" never drawn");
+eq(icS("th","al"),'<svg class="ic al" viewBox="0 0 24 24" aria-hidden="true"><path d="'+ICO.th+'"/></svg>');eq(icS("ey","").slice(0,17),'<svg class="ic" v');
+"#
+        );
+        assert!(node(&js, ""), "entity icons");
     }
 
     #[test]
