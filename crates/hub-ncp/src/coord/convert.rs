@@ -8,7 +8,7 @@ use zigbee_zrhp::codec::List;
 use zigbee_zrhp::msg::data::{ApsDataRequest, ApsDst, EvtApsDataIndication, indication_flags, tx_options};
 use zigbee_zrhp::msg::gp as wg;
 use zigbee_zrhp::msg::ids;
-use zigbee_zrhp::msg::network::{EvtChildPoll, EvtDeviceJoined, EvtDeviceLeft, EvtNetworkState, EvtPermitJoinState};
+use zigbee_zrhp::msg::network::{EvtChildPoll, EvtDeviceAuthorized, EvtDeviceJoined, EvtDeviceLeft, EvtNetworkState, EvtPermitJoinState};
 use zigbee_zrhp::records::Record;
 use zigbee_zrhp::types::Ieee;
 
@@ -108,6 +108,10 @@ pub fn coord_event(m: &Message) -> Option<CoordEvent> {
                 return Some(CoordEvent::JoinDenied { ieee, nwk, kind });
             }
             CoordEvent::DeviceJoined { ieee, nwk, kind }
+        }
+        ids::EVT_DEVICE_AUTHORIZED => {
+            let e: EvtDeviceAuthorized = m.decode().ok()?;
+            CoordEvent::DeviceAuthorized { ieee: e.ieee.to_u64(), nwk: e.nwk, result: e.result }
         }
         // Flags bit 0: it leaves to rejoin; reason 4: a child of the NCP
         // aged out (an end device missed its timeout, a router child its
@@ -354,7 +358,7 @@ mod tests {
     }
 
     #[test]
-    fn joins_say_how_refusals_leaves_and_child_polls_are_events() {
+    fn joins_say_how_authorizations_refusals_leaves_and_child_polls_are_events() {
         let ev = |msg_id, payload| coord_event(&Message { kind: Kind::Event, msg_id, tid: 1, payload });
         let join = |join_type, decision| {
             let e = EvtDeviceJoined { nwk: 0x1234, ieee: Ieee::from_u64(7), parent_nwk: 0, join_type, capability: 0x80, decision };
@@ -362,6 +366,9 @@ mod tests {
         };
         assert_eq!(join(2, 0), Some(CoordEvent::DeviceJoined { ieee: 7, nwk: 0x1234, kind: JoinKind::TcRejoin }));
         assert_eq!(join(0, 1), Some(CoordEvent::JoinDenied { ieee: 7, nwk: 0x1234, kind: JoinKind::Association }));
+        let e = EvtDeviceAuthorized { nwk: 0x1234, ieee: Ieee::from_u64(7), result: 0, link_key_type: 0 };
+        let authorized = ev(ids::EVT_DEVICE_AUTHORIZED, crate::driver::encode_body(&e).unwrap());
+        assert_eq!(authorized, Some(CoordEvent::DeviceAuthorized { ieee: 7, nwk: 0x1234, result: 0 }));
         let left = |flags, reason| {
             let e = EvtDeviceLeft { nwk: 0x1234, ieee: Ieee::from_u64(7), flags, reason };
             ev(ids::EVT_DEVICE_LEFT, crate::driver::encode_body(&e).unwrap())

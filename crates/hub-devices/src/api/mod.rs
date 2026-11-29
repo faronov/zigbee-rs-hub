@@ -594,16 +594,23 @@ impl ApiServer {
                 hub.events.push(HubEvent::DeviceUpdated(id));
                 r
             }
-            R::DevicesRemove { id, force } if id.starts_with("grp:") => {
+            R::DevicesRemove {
+                id,
+                force,
+                cancel: false,
+                ..
+            } if id.starts_with("grp:") => {
                 let g = u16::from_str_radix(id.get(4..8).unwrap_or(""), 16)
                     .map_err(|_| missing(&id))?;
                 hub.group_delete(g, force, now)?;
                 J::Null
             }
-            R::DevicesRemove { id, force } => {
-                hub.remove_device(&id, force, now)?;
-                J::Null
-            }
+            R::DevicesRemove {
+                id,
+                force,
+                wait,
+                cancel,
+            } => hub.remove_request(&id, force, wait, cancel, now)?,
             R::DevicesReinterview { id } => {
                 hub.reinterview(&id, now)?;
                 json!({"started": true})

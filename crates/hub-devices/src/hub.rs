@@ -35,6 +35,7 @@ pub(crate) mod ikea;
 pub mod import;
 pub(crate) mod lumi;
 pub mod netlog;
+mod remove;
 pub mod zgroups;
 
 /// Hub configuration.
@@ -54,6 +55,11 @@ pub struct HubConfig {
     /// (multicast) table, from the backend's capabilities (`None`: not
     /// known, no limit).
     pub hub_groups_max: Option<u16>,
+    /// A new device's interview waits this long after its join for the
+    /// trust center's `DeviceAuthorized` (the backend reports it: ZRHP),
+    /// unless it announces itself first; `None`: it starts at the join
+    /// (EZSP).
+    pub authorize_wait_ms: Option<Millis>,
 }
 
 /// What the Time cluster (0x000A) server on the hub endpoint reports.
@@ -82,6 +88,7 @@ impl Default for HubConfig {
             gp_group: 0x0B84,
             clock: Clock::default(),
             hub_groups_max: None,
+            authorize_wait_ms: None,
         }
     }
 }
@@ -254,6 +261,8 @@ pub enum Purpose {
     },
     /// A groups, scenes or bindings request (14.9).
     Group(zgroups::ZgOp),
+    /// The Mgmt_Leave_req of a removal ([`remove`]).
+    Remove,
     /// Basic DateCode and SWBuildID read again ([`Hub::refresh_identity`]).
     Identity,
     /// A frame of the application ([`Hub::send_app_zcl`]): no answer
@@ -383,7 +392,10 @@ fn max_tries(purpose: &Purpose, sleepy: bool) -> u8 {
     use InterviewStep::{ActiveEp, Basic, NodeDesc, SimpleDesc};
     match purpose {
         Purpose::Check => 1,
-        Purpose::Interview(NodeDesc) if sleepy => 6,
+        // A mains device's removal has its own deadline; a sleepy device
+        // may wake up several times before the leave reaches it.
+        Purpose::Remove if !sleepy => 2,
+        Purpose::Interview(NodeDesc) | Purpose::Remove if sleepy => 6,
         Purpose::Interview(ActiveEp | SimpleDesc(_) | Basic(_)) if sleepy => 2,
         _ => 3,
     }
@@ -560,6 +572,11 @@ pub struct Hub<T: ZigbeeTransport> {
     pub(crate) netlog: std::collections::VecDeque<netlog::NetEntry>,
     /// Interview and availability details of devices ([`netlog::DevNote`]).
     pub(crate) notes: crate::vecmap::VecMap<String, netlog::DevNote>,
+    /// Removals waiting for their device, or failed ([`remove`]).
+    pub(crate) removals: crate::vecmap::VecMap<String, remove::Removal>,
+    /// New devices whose interview waits for the trust center's
+    /// authorization, until when ([`HubConfig::authorize_wait_ms`]).
+    pub(crate) awaiting_auth: Vec<(String, Millis)>,
 }
 
 /// A cluster command for the application (see [`Hub::app_clusters`]).
@@ -699,6 +716,8 @@ impl<T: ZigbeeTransport> Hub<T> {
             group_table_full: false,
             netlog: std::collections::VecDeque::new(),
             notes: crate::vecmap::VecMap::new(),
+            removals: crate::vecmap::VecMap::new(),
+            awaiting_auth: Vec::new(),
         }
     }
 
@@ -1184,14 +1203,30 @@ impl<T: ZigbeeTransport> Hub<T> {
 
     /// `EVT_DEVICE_JOINED` with an admitted decision.
     pub fn on_device_joined(&mut self, ieee: u64, nwk: u16, now: Millis) {
+        self.device_joined(ieee, nwk, None, now);
+    }
+
+    /// [`Self::on_device_joined`]; `wait`: a new device's interview waits
+    /// this long for the trust center's authorization
+    /// ([`Self::on_authorized`]) or its announcement. A known device that
+    /// joins is on the network: available again, whatever made it
+    /// unavailable.
+    pub(crate) fn device_joined(&mut self, ieee: u64, nwk: u16, wait: Option<Millis>, now: Millis) {
         let id = zigbee_id(ieee);
         if let Some(d) = self.devices.get_mut(&id) {
             d.awake_until = now + AWAKE_AFTER_JOIN_MS;
-            let left = d.left;
+            let back = d.left || !d.available;
             self.renumber(&id, nwk);
-            // A device that had left is back.
-            if left {
+            if back {
                 self.seen(&id, None, None, now);
+            }
+            // Joined again before its authorization: it still waits,
+            // unless it rejoined secured (it holds the network key).
+            if self.awaiting_auth.iter().any(|(x, _)| *x == id) {
+                if wait.is_none() {
+                    self.authorized(&id, now);
+                }
+                return;
             }
             self.on_rejoin(&id, now);
             // Awake: what waits for it goes out (to its new address).
@@ -1204,7 +1239,38 @@ impl<T: ZigbeeTransport> Hub<T> {
         self.devices.insert(id.clone(), d);
         self.nwk_index.insert(nwk, id.clone());
         self.emit(HubEvent::DeviceAdded(id.clone()));
-        self.interview_step(&id, InterviewStep::NodeDesc, now);
+        match wait {
+            Some(w) => self.awaiting_auth.push((id, now + w)),
+            None => self.interview_step(&id, InterviewStep::NodeDesc, now),
+        }
+    }
+
+    /// `EVT_DEVICE_AUTHORIZED`: the trust center saw the device use its
+    /// network key (or verified its link key); a new device's interview
+    /// starts.
+    pub fn on_authorized(&mut self, ieee: u64, nwk: u16, now: Millis) {
+        let id = zigbee_id(ieee);
+        let Some(d) = self.devices.get(&id) else {
+            return;
+        };
+        if nwk < 0xFFF8 && d.nwk().is_some_and(|n| n != nwk) {
+            self.renumber(&id, nwk);
+        }
+        self.authorized(&id, now);
+    }
+
+    /// The interview of a new device that waited for its authorization
+    /// starts: whether it waited.
+    pub(crate) fn authorized(&mut self, id: &str, now: Millis) -> bool {
+        let Some(i) = self.awaiting_auth.iter().position(|(x, _)| x == id) else {
+            return false;
+        };
+        self.awaiting_auth.swap_remove(i);
+        if let Some(d) = self.devices.get_mut(id) {
+            d.awake_until = d.awake_until.max(now + AWAKE_AFTER_RX_MS);
+        }
+        self.interview_step(id, InterviewStep::NodeDesc, now);
+        true
     }
 
     /// Restarts the interview (`devices/reinterview`).
@@ -1504,9 +1570,12 @@ impl<T: ZigbeeTransport> Hub<T> {
                 }
                 // An uplink like any other: heard from, awake, what waits
                 // for it goes out (after the interview's own resumption).
+                // A new device's announcement is its authorization too.
                 self.seen(&did, Some(ind.lqi), Some(ind.rssi), now);
                 self.updated(&did);
-                self.on_rejoin(&did, now);
+                if !self.authorized(&did, now) {
+                    self.on_rejoin(&did, now);
+                }
                 self.flush_queue(&did, now);
             } else {
                 self.on_device_joined(ieee, nwk, now);
@@ -1518,6 +1587,12 @@ impl<T: ZigbeeTransport> Hub<T> {
         };
         if p.device != id {
             self.pending.insert((true, msg.tsn()), p);
+            return;
+        }
+        if p.purpose == Purpose::Remove {
+            if let ZdoMessage::Status { status, .. } = msg {
+                self.removal_answered(id, status, now);
+            }
             return;
         }
         if let Purpose::Group(op) = p.purpose {
@@ -3222,6 +3297,17 @@ impl<T: ZigbeeTransport> Hub<T> {
         for id in ids {
             self.tick_device(&id, now);
         }
+        self.removal_tick(now);
+        // Interviews that waited long enough for the trust center.
+        let due: Vec<String> = self
+            .awaiting_auth
+            .iter()
+            .filter(|(_, t)| now >= *t)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in due {
+            self.authorized(&id, now);
+        }
         self.gp_tick(now);
         self.gp_window_tick(now);
         self.zg_tick(now);
@@ -3279,6 +3365,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             Purpose::GpProbe(nwk) => self.gp_probe_result(*nwk, &[], now),
             Purpose::Group(op) => self.zg_failed(id, op.clone(), err),
             Purpose::Reporting { .. } => self.reporting_failed(id, purpose, Err(err), now),
+            Purpose::Remove => self.removal_request_failed(id, &err, now),
             _ => {}
         }
     }
@@ -3685,42 +3772,18 @@ impl<T: ZigbeeTransport> Hub<T> {
     // ------------------------------------------------------------------
     // Registry operations used by the API.
 
-    /// Removes a device (`devices/remove`): a Zigbee device is asked to
-    /// leave ([`Self::send_mgmt_leave`], unless `force`), then the
-    /// coordinator purges it from its tables ([`Request::RemoveDevice`],
-    /// whatever `force`) and its IEEE goes to [`Self::take_removed`].
+    /// Removes a device (`devices/remove` without waiting for its outcome,
+    /// [`Self::remove_request`]): a Zigbee device is asked to leave and
+    /// removed once it confirms ([`remove`]), or at once with `force`.
     pub fn remove_device(&mut self, id: &str, force: bool, now: Millis) -> Result<(), ApiError> {
-        let d = self
-            .devices
-            .get(id)
-            .ok_or_else(|| ApiError::new("not_found", format!("no device {id}")))?;
-        let extended = d.sleepy() || d.node_desc.is_none();
-        match d.kind.clone() {
-            DeviceKind::Zigbee { ieee, nwk } => {
-                if !force {
-                    self.send_mgmt_leave(ieee, nwk, extended);
-                }
-                let req = Request::RemoveDevice {
-                    ieee,
-                    nwk: Some(nwk),
-                };
-                self.control(req, control::Then::Nothing, None, now);
-                self.nwk_index.remove(&nwk);
-                self.removed.push(ieee);
-            }
-            DeviceKind::Gp { gpd_id } => {
-                let removed = control::GpRemoved::Device(id.to_string());
-                return self.gp_remove(gpd_id, true, removed, now).map(drop);
-            }
-        }
-        self.forget_device(id);
-        Ok(())
+        self.remove_request(id, force, false, false, now).map(drop)
     }
 
     /// ZDO Mgmt_Leave_req (rejoin false, children kept) to `nwk`, sent
-    /// now, whether the engine knows the device or not, also to a sleepy
-    /// one (its parent holds the request until its next poll; a device's
-    /// own queue goes with a removed device): `extended`, the APS extended
+    /// now and not tracked, whether the engine knows the device or not,
+    /// also to a sleepy one (its parent holds the request until its next
+    /// poll; a device's own queue goes with a removed device): a forced
+    /// removal, a removed device heard again. `extended`, the APS extended
     /// timeout of a sleepy or unknown device.
     pub fn send_mgmt_leave(&mut self, ieee: u64, nwk: u16, extended: bool) {
         let tsn = self.next_zdo_tsn();
@@ -3755,6 +3818,8 @@ impl<T: ZigbeeTransport> Hub<T> {
     /// Drops a device, its entities and what waits for it, without network
     /// traffic (a removed device; the hub's records of a network cleared).
     pub fn forget_device(&mut self, id: &str) {
+        self.removal_gone(id);
+        self.awaiting_auth.retain(|(x, _)| x != id);
         if let Some(d) = self.devices.remove(id) {
             for e in &d.entities {
                 self.emit(HubEvent::EntityRemoved(e.uid.clone()));

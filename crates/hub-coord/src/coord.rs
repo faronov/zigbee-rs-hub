@@ -35,6 +35,19 @@ pub enum CoordEvent {
         /// How.
         kind: JoinKind,
     },
+    /// The trust center saw the device use the network key it was given
+    /// (ZRHP `EVT_DEVICE_AUTHORIZED`; the zigbee-rs NCP since 0.1.5 at its
+    /// first authenticated Device_annce, also of a device that never
+    /// exchanges a link key) or verified its unique link key.
+    DeviceAuthorized {
+        /// IEEE.
+        ieee: u64,
+        /// Short address.
+        nwk: u16,
+        /// 0 the network key in use, 1 the unique link key verified, 2 its
+        /// verification failed.
+        result: u8,
+    },
     /// The trust center refused a device's join or rejoin.
     JoinDenied {
         /// IEEE.

@@ -13,6 +13,7 @@ mod merge;
 mod plain;
 mod props;
 mod remotes;
+mod remove;
 mod reporting;
 mod templates;
 mod tuya_plug;

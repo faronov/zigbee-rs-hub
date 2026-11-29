@@ -161,7 +161,10 @@ impl<T: ZigbeeTransport> Hub<T> {
     }
 
     /// A device the trust center admitted: logged (`joined`, `rejoined`
-    /// with the device's rejoin count), then [`Hub::on_device_joined`].
+    /// with the device's rejoin count), then [`Hub::on_device_joined`]; a
+    /// new device's interview waits for its authorization
+    /// ([`crate::hub::HubConfig::authorize_wait_ms`]) unless it rejoined
+    /// secured (it holds the network key).
     pub fn on_join(&mut self, ieee: u64, nwk: u16, kind: JoinKind, now: Millis) {
         let id = zigbee_id(ieee);
         let rejoin = matches!(kind, JoinKind::SecuredRejoin | JoinKind::TcRejoin);
@@ -186,7 +189,11 @@ impl<T: ZigbeeTransport> Hub<T> {
             reason: "",
             rejoin: None,
         });
-        self.on_device_joined(ieee, nwk, now);
+        let wait = self
+            .cfg
+            .authorize_wait_ms
+            .filter(|_| kind != JoinKind::SecuredRejoin);
+        self.device_joined(ieee, nwk, wait, now);
         if known.is_some() {
             self.updated(&id);
         }
@@ -226,7 +233,11 @@ impl<T: ZigbeeTransport> Hub<T> {
     /// dropped it from its child table after a timeout (a router child
     /// routing through others now, a sleeping or moved end device): logged
     /// as `aged_out`, nothing else; its availability stays the usual
-    /// rules' (4.6).
+    /// rules' (4.6). Either ends the device's removal ([`super::remove`]).
+    /// A leave of another short address than the device's is logged only:
+    /// the device rejoined under a new one since (the report of its old
+    /// address came late, e.g. its parent's or its own broadcast after the
+    /// rejoin's join event and announcement), so it is on the network.
     pub fn on_leave(
         &mut self,
         ieee: u64,
@@ -245,6 +256,14 @@ impl<T: ZigbeeTransport> Hub<T> {
                 .unwrap_or(0),
             i => i,
         };
+        let id = zigbee_id(ieee);
+        let stale = nwk < 0xFFF8
+            && self
+                .devices
+                .get(&id)
+                .and_then(Device::nwk)
+                .is_some_and(|n| n != nwk);
+        let removed = removed || (!stale && self.removals.contains_key(&id));
         let aged_out = aged_out && !removed;
         self.net_log(NetEntry {
             at: now,
@@ -265,10 +284,9 @@ impl<T: ZigbeeTransport> Hub<T> {
             },
             rejoin: rejoin.filter(|_| !aged_out),
         });
-        if aged_out {
+        if stale || self.removal_left(&id, now) || aged_out {
             return;
         }
-        let id = zigbee_id(ieee);
         let Some(d) = self.devices.get_mut(&id) else {
             return;
         };
@@ -340,6 +358,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         if self.interview_quirks.contains(&d.id) {
             v["interview_quirk"] = "lumi".into();
         }
+        self.removal_fields(&d.id, &mut v);
         v
     }
 }

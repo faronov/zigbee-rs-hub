@@ -160,6 +160,11 @@ pub struct SimState {
     pub busy: u32,
     /// Delay of `EVT_APS_DATA_CONFIRM` after the request.
     pub aps_confirm_delay: Duration,
+    /// An injected admitted `EVT_DEVICE_JOINED` other than a secured
+    /// rejoin is followed by `EVT_DEVICE_AUTHORIZED` (result 0), as NCP
+    /// 0.1.5 sends it at the device's first announcement (the simulated
+    /// devices do not announce); `false`: an NCP before 0.1.5.
+    pub authorize: bool,
 }
 
 /// A network the simulated NCP hears in an active scan.
@@ -301,6 +306,7 @@ impl SimNcp {
             negotiations: Vec::new(),
             busy: 0,
             aps_confirm_delay: Duration::from_millis(10),
+            authorize: true,
         }));
         let inject = Arc::new(Mutex::new(Vec::new()));
         let sim = Self {
@@ -340,7 +346,22 @@ impl SimNcp {
     /// payload, as if the network produced it (indications, joins, GP
     /// frames).
     pub fn inject_event(&self, msg_id: u16, payload: Vec<u8>) {
-        self.inject.lock().unwrap().push((msg_id, payload));
+        let authorized = (msg_id == ids::EVT_DEVICE_JOINED && self.with(|s| s.authorize))
+            .then(|| <zigbee_zrhp::msg::network::EvtDeviceJoined as zigbee_zrhp::codec::Wire>::read(&mut zigbee_zrhp::codec::Reader::new(&payload)).ok())
+            .flatten()
+            .filter(|j| j.decision == 0 && j.join_type != 1)
+            .map(|j| {
+                let e = zigbee_zrhp::msg::network::EvtDeviceAuthorized { nwk: j.nwk, ieee: j.ieee, result: 0, link_key_type: 0 };
+                let mut b = vec![0u8; 32];
+                let n = zigbee_zrhp::codec::encode_into(&e, &mut b).unwrap();
+                b.truncate(n);
+                b
+            });
+        let mut q = self.inject.lock().unwrap();
+        q.push((msg_id, payload));
+        if let Some(b) = authorized {
+            q.push((ids::EVT_DEVICE_AUTHORIZED, b));
+        }
     }
 
     /// An `EVT_LOG_RECORD` (LOG endpoint: sent once the host grants it

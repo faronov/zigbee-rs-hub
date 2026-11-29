@@ -8,8 +8,42 @@ install instructions and the list of merged pull requests. A pre-release
 
 ## Unreleased
 
+### Highlights
+
+- **Removing a device works as in Zigbee2MQTT**: the hub asks the device
+  to leave and removes it once it confirms; a sleepy device when it next
+  wakes up. If it does not answer, it stays and the hub offers **Force
+  remove**.
+- **Update the NCP to zigbee-rs NCP 0.1.5**
+  ([ncp-v0.1.5](https://github.com/faronov/zigbee-rs/releases/tag/ncp-v0.1.5)):
+  it fixes legacy devices that never exchange a link key, such as the
+  SONOFF SNZB-01 and Xiaomi/Aqara devices, being removed by the NCP about
+  15 s after every join. The hub's zigbee-rs crates move to its commit
+  (`25de86d3`).
+
 ### New
 
+- **Device removal waits for the device** (API 1.6). Remove sends the
+  device a leave request (ZDO Mgmt_Leave_req, no rejoin) and the device
+  shows "removing…" until it answers. A mains device has 15 s. A sleepy
+  device's request waits until it is next heard from (a button press, a
+  report, its poll on NCP 0.1.4 and later), for at least an hour (twice
+  its check-in interval if longer). The device is removed when it
+  confirms, or when the coordinator reports that it left or dropped it
+  from its children. Without an answer, after a refusal or when the
+  request cannot be delivered, the device stays, marked "remove failed"
+  with the reason. The device page then offers **Force remove**, which
+  forgets the device at once (the leave request and the coordinator's
+  removal still go out, without waiting), and **Keep**; Cancel stops a
+  removal that waits. `devices/remove` answers with the outcome (clients
+  that already use it, Home Assistant's "Delete device" and MQTT's
+  `bridge/request/device/remove` included, get the new behaviour); `wait:
+  false` answers at once, `cancel: true` stops a removal, `force: true`
+  removes at once. The device record's `removal` fields say where it is.
+- **A new device's interview starts once the trust center has seen it use
+  the network key** (zigbee-rs NCP 0.1.5's `EVT_DEVICE_AUTHORIZED`, its
+  announcement, or 5 s after the join with an older NCP), not at the join
+  itself, as zigbee-herdsman's ZRHP adapter does. EZSP is unchanged.
 - **Entity icons in the web UI**, as in Home Assistant and the Zigbee2MQTT
   frontend: every entity on the device cards, the device page and the
   groups, and every attribute in the reporting panel, has an icon of its
@@ -26,6 +60,23 @@ install instructions and the list of merged pull requests. A pre-release
   Material Design Icons (Apache License 2.0), inline SVG in the text's
   colour for light and dark mode, hidden from screen readers. 8 MB image
   +5 472 B.
+
+### Fixes
+
+- **A device could show "offline" while its frames kept arriving.** When
+  a device rejoined under a new short address, the report that it had
+  left its old address could arrive after the rejoin (from its parent or
+  its own broadcast). The hub then marked the device "left" although it
+  was on the network, and it stayed "offline" until its next frame; with
+  NCP 0.1.4 removing legacy devices every 15 s this happened after every
+  rejoin. A leave of an address the device no longer has now only goes to
+  the network log. A device that joins or rejoins is available again,
+  whatever made it unavailable.
+- **A removed device that is paired again is adopted, not asked to leave
+  again.** A new join the trust center admitted now always counts as
+  pairing again (before, joining opened on one router only did not count),
+  and so does a rejoin up to 10 s after joining closed (a device that
+  joined at the end of the window).
 
 ## 0.4.3 (2026-11-29)
 
