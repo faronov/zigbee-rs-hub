@@ -256,7 +256,12 @@ with the `tuya` vendor template (#114, e03f1c1): 8 MB 3,136,480 /
 (221.0 KiB left), developer edition 2,919,216 / 2,920,384 B; 4 MB
 2,781,408 / 2,782,576 B (227.8 KiB left); `zrh-donglem` 3,290,176 B.
 With the `lumi` template (#115, +16 KB) the 8 MB image keeps about
-206 KiB. No feature was removed. One change after another (8 MB quad
+206 KiB. Release 0.4.3 (#114, #115, #117 and #118; CI dry run of #118's
+final head 8c583e4; #120 adds about 80 B): 8 MB 2,940,688 / 2,941,856 B
+(~199 KiB left, 93.5 % of the slot), developer edition 2,940,512 /
+2,941,680 B; 4 MB 2,803,968 / 2,805,136 B (~205 KiB left);
+`zrh-donglem` 3,312,544 B (53 % of its 6 MiB slot). No feature was
+removed. One change after another (8 MB quad
 image, local builds on main 227471a):
 
 | Change | Bytes |
