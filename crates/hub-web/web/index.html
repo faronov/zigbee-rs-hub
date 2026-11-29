@@ -23,7 +23,8 @@ main{max-width:1100px;margin:0 auto;padding:1em;display:grid;gap:1em}
 .row{display:flex;flex-wrap:wrap;align-items:center;gap:.5em}
 .devs{display:grid;gap:1em;grid-template-columns:repeat(auto-fill,minmax(min(320px,100%),1fr))}
 .dev .top{display:flex;gap:.5em;align-items:baseline;overflow-wrap:anywhere}
-.dev .top b{flex:1;font-size:1.05em}.top a{flex:1;color:inherit;text-decoration:none}
+.dev .top b{flex:1;font-size:1.05em}.top a{flex:1;color:inherit;text-decoration:none}.top .bk{flex:none}#tabs a,.bk{outline-offset:0}
+.l{color:inherit;text-decoration:none}.l:hover{text-decoration:underline}
 .devs .dev[id]{cursor:pointer}
 .rp{overflow-x:auto}.rp [data-l]::before{content:attr(data-l)": ";color:var(--mut)}
 @media(max-width:800px){.rp table{display:block}.rp tr{display:flex;flex-wrap:wrap;gap:.2em .6em;padding:.4em 0;border-top:1px solid var(--line)}.rp td:nth-child(n+3){flex-basis:100%}.rp .num{flex:1;min-width:0}}
@@ -40,7 +41,7 @@ main{max-width:1100px;margin:0 auto;padding:1em;display:grid;gap:1em}
 .ic{width:1.25em;height:1em;flex:none;display:inline-block;vertical-align:-.125em;fill:currentColor;color:var(--mut)}
 .ic.on{color:var(--acc)}.ic.ok{color:var(--ok)}.ic.wn{color:var(--warn)}.ic.al{color:var(--bad)}.rp .ic{margin-right:.3em}
 button,select,input{font:inherit;color:inherit}
-button{background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:.3em .8em;cursor:pointer}
+button,.bk{background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:.3em .8em;cursor:pointer}
 button.p{background:var(--acc);border-color:var(--acc);color:#fff}
 button.d{color:var(--bad);border-color:var(--bad)}
 button:disabled{opacity:.5;cursor:default}
@@ -63,8 +64,8 @@ pre{white-space:pre-wrap;font-size:.8em;max-height:24em;overflow:auto;background
 .hide{display:none!important}
 #tabs{display:flex;flex-direction:column;position:fixed;z-index:2;top:3em;bottom:0;left:0;width:11em;padding:.5em 0;background:var(--card);border-right:1px solid var(--line);overflow-y:auto}
 .tab{display:grid;gap:1em;min-width:0}
-#tabs button{border:0;border-left:3px solid transparent;border-radius:0;background:none;padding:.55em 1em;color:var(--mut);text-align:left}
-#tabs button.on{color:var(--fg);border-left-color:var(--acc);background:var(--bg)}
+#tabs a{border-left:3px solid transparent;padding:.55em 1em;color:var(--mut);text-decoration:none}
+#tabs a.on{color:var(--fg);border-left-color:var(--acc);background:var(--bg)}
 #mnb,body:not(.in) #tabs{display:none}
 @media(min-width:900px){body.in{padding-left:11em}body.in header{margin-left:-11em}}
 #mnx{display:none;position:fixed;inset:0;z-index:1;background:#0006}
@@ -86,6 +87,7 @@ progress{width:12em}
 </div>
 <nav id="tabs"></nav><div id="mnx"></div>
 <main id="app" class="hide">
+<p id="full" class="card hide"><b class="warn">The hub keeps closing this page's connection.</b> Too many hub tabs or clients? It serves a few at once, Home Assistant included, and drops the least recently used one for a new one. Or a weak link. Close the tabs you do not need; retrying every minute. <button id="rc">Reconnect</button></p>
 <!-- gateway:start -->
 <p id="gsban" class="card hide" style="color:var(--bad)"></p>
 <!-- gateway:end -->
@@ -218,7 +220,7 @@ progress{width:12em}
 const $=s=>document.querySelector(s);
 const el=(t,a={},...c)=>{const e=document.createElement(t);for(const k in a){if(a[k]==null)continue;if(k[0]=="o"&&k[1]=="n")e.addEventListener(k.slice(2),a[k]);else if(k=="class")e.className=a[k];else e.setAttribute(k,a[k])}for(const x of c)if(x!=null)e.append(x);return e};
 const hex=(n,w)=>"0x"+n.toString(16).toUpperCase().padStart(w,"0");
-let ws,rid=0,pend={},devs={},ents={},states={},net={},hub={},pjEnd=0,retry=1000,authed=false,skew=0;
+let ws,rid=0,pend={},devs={},ents={},states={},net={},hub={},pjEnd=0,retry=1000,authed=false,skew=0,drop=0;
 // Tabs: every `<div class="tab" data-tab="id" data-title="Title">` in
 // <main> is a tab (in document order), shown when the hub/info flag
 // `data-need` (if any) is set; `onTab[id]` runs when it is shown, after its
@@ -249,13 +251,20 @@ function ui(n,bg){return UI[n]||(UI[n]=fetch("/ui/"+UIB+"/"+n+".js").then(r=>{if
 // A module's first statement: its build and its tab's markup.
 function uiMod(b,n,h){const t=$("[data-mod="+n+"]");if(b!=UIB||!t)throw uiOld(1);t.innerHTML=h}
 const uiDo=(n,f)=>UI[n]&&UI[n].then(f,()=>{});
+// Routes, in location.hash: #/<tab> (its data-tab, or an alias), a device's
+// page #/device/<id> (0.4.3's #device/<id> too) and a group's #/group/<id>;
+// another one shows the first tab (Devices). Every way there is a link
+// (hr): a plain click stays in the page (hashchange), a modified one (mod:
+// Ctrl/Cmd/Shift, the middle button) is the browser's, a new tab.
+const RA={device:"devices",group:"groups",converters:"conv",automations:"auto"},hr=(t,i)=>"#/"+t+(i!=null?"/"+i:""),route=h=>{const[,k,i]=/^#\/?(\w+)(?:\/(.+))?/.exec(h)||[];return{t:RA[k]||k,d:k=="device"?i:null,g:k=="group"?i:null}},tabOf=(h,ids)=>{const t=route(h).t;return ids.includes(t)?t:ids[0]},mod=e=>e.button||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey;
+// A link to a device's page (if it has one), else the text.
+const dA=(id,t)=>{t=t??gpNm(id);return devs[id]?el("a",{href:hr("device",id),class:"l"},t):t};
 function tabs(u){
  const nav=$("#tabs"),a=document.activeElement,fo=nav.contains(a)&&a.textContent;nav.textContent="";
- const want=(/^#\/(\w+)/.exec(location.hash)||[])[1];
  const tabsAll=[...document.querySelectorAll("main>.tab")],all=tabsAll.filter(t=>!t.dataset.need||hub[t.dataset.need]);
  for(const t of tabsAll)t.classList.add("hide");
- const cur=all.find(t=>t.dataset.tab==want)||all[0];
- for(const t of all){t.classList.toggle("hide",t!=cur);nav.append(el("button",{class:t==cur?"on":null,"aria-current":t==cur?"page":null,onclick:()=>{const h="#/"+t.dataset.tab;if(mnb.offsetParent){mn(0);mnb.focus()}if(location.hash==h)tabs(1);else location.hash=h}},t.dataset.title))}
+ const w=tabOf(location.hash,all.map(t=>t.dataset.tab)),cur=all.find(t=>t.dataset.tab==w);
+ for(const t of all){const h=hr(t.dataset.tab);t.classList.toggle("hide",t!=cur);nav.append(el("a",{href:h,class:t==cur?"on":null,"aria-current":t==cur?"page":null,onclick:e=>{if(mod(e))return;if(mnb.offsetParent){mn(0);mnb.focus()}if(location.hash==h){e.preventDefault();tabs(1)}}},t.dataset.title))}
  for(const b of nav.children)if(b.textContent==fo)b.focus();
  mnb.textContent="☰ "+cur.dataset.title;
  // A module that did not load: why, and Retry (or its tab again).
@@ -272,10 +281,19 @@ function connect(){
  const tok=localStorage.getItem("zrhToken");
  if(!tok){showLogin();return}
  status("connecting…","wait");
- ws=new WebSocket((location.protocol=="https:"?"wss://":"ws://")+location.host+"/api");
+ const w=ws=new WebSocket((location.protocol=="https:"?"wss://":"ws://")+location.host+"/api"),f=$("#full").classList;
  ws.onmessage=e=>{let m;try{m=JSON.parse(e.data)}catch{return}onMsg(m,tok)};
- ws.onclose=()=>{for(const k in pend)pend[k].no(new Error("connection closed"));pend={};authed=false;status("disconnected, retrying…","");setTimeout(connect,retry);retry=Math.min(retry*2,15000)};
+ // A session the hub closes again within a minute, none up 30 s since and
+ // the reconnection in between at the first try (a hub that restarted
+ // refuses some first): one client too many (the hub, with PSRAM, serves 7
+ // connections and drops the least recently used one for a new one, so
+ // each retry drops another tab or Home Assistant in turn), or one too slow
+ // for its queues (weak Wi-Fi). Say so and retry once a minute (#rc: now)
+ // until a session stays up 30 s.
+ setTimeout(()=>{if(ws==w&&authed){drop=0;f.add("hide")}},3e4);
+ ws.onclose=()=>{const a=authed,n=Date.now();for(const k in pend)pend[k].no(new Error("connection closed"));pend={};authed=false;if(a&&n-drop<6e4)f.remove("hide");drop=a?n:0;const s=!f.contains("hide");status(s?"closed by the hub":"disconnected, retrying…","");connect.h=setTimeout(connect,s?6e4:retry);if(!s)retry=Math.min(retry*2,15000)};
 }
+$("#rc").onclick=()=>{if(ws.readyState>1){clearTimeout(connect.h);connect()}};
 function showLogin(){$("#login").classList.remove("hide");$("#app").classList.add("hide");document.body.classList.remove("in");mn(0);status("no token","")}
 $("#lf").onsubmit=e=>{e.preventDefault();localStorage.setItem("zrhToken",$("#tok").value.trim());$("#login").classList.add("hide");connect()};
 function onMsg(m,tok){
@@ -353,10 +371,11 @@ function renderNet(){
   ["NCP firmware",c.fw&&(c.fw+(c.protocol?" · ZRHP "+c.protocol:""))],["NCP IEEE",c.ieee],["NCP board",c.board],["NCP link",c.baud&&c.baud+" baud"+(c.flow_control?", RTS/CTS":"")],
   ["Hub API",hub.api_version&&hub.api_version+" · "+Object.keys(devs).length+" devices, "+Object.values(ents).filter(x=>!x.orphaned).length+" entities"]]);
 }
-// Joins, refusals, rejoins, announcements and leaves, newest first.
+// Joins, refusals, rejoins, announcements and leaves, newest first; a known
+// device's name links to its page.
 let nlog=[];
-function nlDraw(){const u=$("#nlog");u.textContent="";for(const e of nlog.slice().reverse()){const d=devs[e.device];
- u.append(el("li",{},new Date((e.time-skew)*1000).toLocaleTimeString()+" "+(d&&d.name||e.device)+" "+hex(e.nwk,4)+": "+e.event+(e.how&&e.how!="association"?" ("+e.how+")":"")+(e.decision=="denied"?", denied":"")+(e.reason?", "+e.reason.replace("_"," "):"")))}}
+function nlDraw(){const u=$("#nlog");u.textContent="";for(const e of nlog.slice().reverse())
+ u.append(el("li",{},new Date((e.time-skew)*1000).toLocaleTimeString()+" ",dA(e.device)," "+hex(e.nwk,4)+": "+e.event+(e.how&&e.how!="association"?" ("+e.how+")":"")+(e.decision=="denied"?", denied":"")+(e.reason?", "+e.reason.replace("_"," "):"")))}
 function pjTick(){
  clearTimeout(pjTick.h);const left=Math.max(0,Math.round((pjEnd-Date.now())/1000));
  $("#pjt").textContent=left?"open, "+left+" s left":"closed";$("#pjc").classList.toggle("hide",!left);
@@ -365,10 +384,10 @@ function pjTick(){
 $("#pj").onclick=()=>{const d=+$("#pjd").value;act("network/permit_join",{duration_s:d}).then(()=>{pjEnd=Date.now()+d*1000;pjTick()}).catch(()=>{})};
 $("#pjc").onclick=()=>act("network/permit_join",{duration_s:0}).then(()=>{pjEnd=0;pjTick()}).catch(()=>{});
 function ago(t){if(!t)return"never";const s=Math.max(0,Date.now()/1000+skew-t);return s<60?Math.round(s)+" s ago":s<3600?Math.round(s/60)+" min ago":s<86400?Math.round(s/3600)+" h ago":Math.round(s/86400)+" d ago"}
-// The dashboard, or one device's page (#device/<id>): its card in full.
+// The dashboard, or one device's page (#/device/<id>): its card in full.
 // Built before the old list goes: a device page keeps its reporting panel.
 function renderAll(){const p=pgId(),ids=p?devs[p]?[p]:[]:Object.keys(devs).filter(i=>devs[i].group==null).sort((a,b)=>(devs[a].name||a).localeCompare(devs[b].name||b));$("#dash").classList.toggle("hide",!!p);$("#nd").textContent="("+ids.length+")";
- keep($("#devs"),()=>el("section",{id:"devs",class:p?"tab":"devs"},...ids.map(id=>devCard(id,p)),!ids.length&&snap?el("p",{class:"mut"},p?"No device "+p+". ":"No devices yet. Permit join and pair a device.",p?el("a",{href:"#/devices"},"All devices"):""):""));
+ keep($("#devs"),()=>el("section",{id:"devs",class:p?"tab":"devs"},...ids.map(id=>devCard(id,p)),!ids.length&&snap?el("p",{class:"mut"},p?"No device "+p+". ":"No devices yet. Permit join and pair a device.",p?el("a",{href:hr("devices")},"All devices"):""):""));
 // advanced:start
 uiDo("zcl",()=>{if($("#zd").offsetParent)onTab.zcl()})
 // advanced:end
@@ -396,7 +415,8 @@ function pic(d,c){const us=picL(d),i=el("img",{class:"pic"+(c?" "+c:""),alt:"",l
 function findDef(id){ui("catalog").then(()=>ctSerial(async()=>{try{toast(await ctFind(id))}catch(e){toast(e.message)}}),()=>{})}
 // Device cards (#/devices): battery, signal and last seen under the title
 // (in the same place on every card), then sensors and controls; a click
-// outside the controls opens the device page (#device/<id>) with the rest.
+// outside the controls opens the device page (#/device/<id>) with the
+// rest, a modified one in a new tab.
 // Entity groups (HA's categories, and events): 0 sensors, 1 controls,
 // 2 events, 3 config, 4 diagnostic; the card shows the first three.
 const eg=e=>e.category=="diagnostic"?4:e.category?3:e.platform=="event"?2:/sensor/.test(e.platform)?0:1,
@@ -415,7 +435,7 @@ const eg=e=>e.category=="diagnostic"?4:e.category?3:e.platform=="event"?2:/senso
   apx(d)?el("span",{class:"badge",title:apx(d)},"approx."):"",
   d.removal?el("span",{class:"badge bad"},d.removal=="removing"?"removing…":"remove failed"):"",
   el("span",{class:"badge "+(d.available?"ok":"bad")},d.available?"online":"offline")],
- pgId=()=>(/^#device\/(.+)/.exec(location.hash)||[])[1];
+ pgId=()=>route(location.hash).d;
 let sy,pgOn,snap;
 // Live values: battery (s: %, b: low), linkquality, rssi and last seen (t),
 // from the device's entities (updated with every frame), else its record;
@@ -437,10 +457,10 @@ function defLn(d){const l=dL(d),pa=l.some(x=>x.partial),S={fetched:"catalog",sel
   " ("+[...new Set(l.map(x=>S[x.source]||x.source))].join(" + ")+(pa?", partial: generic support for the rest":"")+")"+(apx(d)?" · approx.: "+apx(d):""):"generic only"))}
 // f: the device page (everything, entities grouped), else the card.
 function devCard(id,f){
- const d=devs[id],h="#device/"+id,rp=document.getElementById("rp-"+id),dg=document.getElementById("dg-"+id),c=[];let ul,k;
+ const d=devs[id],h=hr("device",id),rp=document.getElementById("rp-"+id),dg=document.getElementById("dg-"+id),c=[];let ul,k;
  for(const e of dEnts(id))if(f||onCard(e)){if(!ul||f&&eg(e)!==k){k=eg(e);c.push(f?el("h3",{class:"gh"},["Sensors","Controls","Events","Configuration","Diagnostic"][k]):"",ul=el("ul",{class:"ents"}))}ul.append(entRow(e))}
- return el("article",{class:"card dev",id:"d-"+id,onclick:f?null:x=>{x=x.target;if(!x.closest("button,input,select")){sy=scrollY;if(!x.closest("a"))location.hash=h}}},
-  el("div",{class:"top"},f?el("button",{"aria-label":"Back",onclick:()=>sy!=null?history.back():location.hash="#/devices"},"←"):"",pic(d),f?el("b",{},d.name||id):el("a",{href:h},el("b",{},d.name||id)),...bdg(d)),f?"":netLine(id),...f?[
+ return el("article",{class:"card dev",id:"d-"+id,onclick:f?null:e=>{const x=e.target;if(x.closest("button,input,select"))return;if(mod(e)){if(!x.closest("a"))open(h);return}sy=scrollY;if(!x.closest("a"))location.hash=h}},
+  el("div",{class:"top"},f?el("a",{href:hr("devices"),class:"bk","aria-label":"Back",onclick:e=>{if(sy!=null&&!mod(e)){e.preventDefault();history.back()}}},"←"):"",pic(d),f?el("b",{},d.name||id):el("a",{href:h},el("b",{},d.name||id)),...bdg(d)),f?"":netLine(id),...f?[
    // Definition vendor/model (white label first), then the device's own Basic model ID.
    el("div",{class:"mut"},[d.manufacturer,d.model,d.model_id&&d.model_id!=d.model?"("+d.model_id+")":""].filter(Boolean).join(" · ")||"unknown model"),
    el("div",{class:"mut"},(d.ieee||d.src_id||d.id)+(d.nwk!=null?" · NWK "+hex(d.nwk,4):"")),defLn(d),
@@ -877,7 +897,7 @@ function drawMap(m){
  const add=(t,a,txt)=>{const x=document.createElementNS(ns,t);for(const k in a)x.setAttribute(k,a[k]);if(txt!=null)x.textContent=txt;svg.append(x);return x};
  const tip=(x,t)=>x.append(Object.assign(document.createElementNS(ns,"title"),{textContent:t}));
  const col=q=>q==null?"var(--mut)":q>=150?"var(--ok)":q>=80?"var(--warn)":"var(--bad)";
- const label=n=>(devs[n.device]&&devs[n.device].name)||n.name||(n.type=="coordinator"?"coordinator":hex(n.nwk,4));
+ const label=n=>(devs[n.device]&&devs[n.device].name)||n.name||(n.type=="coordinator"?"coordinator":hex(n.nwk,4)),nA=n=>dA(n.device,label(n));
  const sel=N[mpSel]?mpSel:null,near=v=>sel==null||v==sel||adj[sel].includes(v);
  const qs=p=>[p.q[p.a],p.q[p.b]].filter(q=>q!=null),hears=(x,y,p)=>p.q[x]!=null?label(N[x])+" hears "+label(N[y])+": LQI "+p.q[x]:"";
  for(const k in pairs){const p=pairs[k],q=qs(p),lo=q.length?Math.min(...q):null,[x1,y1]=pos[p.a],[x2,y2]=pos[p.b],on=sel==null||p.a==sel||p.b==sel;
@@ -897,13 +917,13 @@ function drawMap(m){
  // Details of the selected device: its links both ways and its routes.
  const dd=$("#mpd");dd.textContent="";
  if(sel!=null){const n=N[sel],t=el("table",{},el("tr",{},...["Neighbour","It hears","Hears it",""].map(h=>el("th",{},h))));
-  for(const v of adj[sel]){const p=pairs[Math.min(sel,v)+"-"+Math.max(sel,v)];t.append(el("tr",{},el("td",{},label(N[v])),el("td",{},p.q[sel]??"–"),el("td",{},p.q[v]??"–"),el("td",{class:"mut"},par[v]==sel?"child":par[sel]==v?"parent":"")))}
+  for(const v of adj[sel]){const p=pairs[Math.min(sel,v)+"-"+Math.max(sel,v)];t.append(el("tr",{},el("td",{},nA(N[v])),el("td",{},p.q[sel]??"–"),el("td",{},p.q[v]??"–"),el("td",{class:"mut"},par[v]==sel?"child":par[sel]==v?"parent":"")))}
   const rt=(m.routes||[]).filter(r=>r.source==sel);
-  dd.append(el("h3",{},label(n)),el("p",{class:n.error?"warn":"mut"},n.type+" · NWK "+hex(n.nwk,4)+(n.ieee?" · "+n.ieee:"")+(n.error?" · "+n.error:"")),t);
+  dd.append(el("h3",{},nA(n)),el("p",{class:n.error?"warn":"mut"},n.type+" · NWK "+hex(n.nwk,4)+(n.ieee?" · "+n.ieee:"")+(n.error?" · "+n.error:"")),t);
   if(rt.length)dd.append(el("p",{class:"mut"},"Routes: "+rt.map(r=>hex(r.dst,4)+(N[r.dst]?" ("+label(N[r.dst])+")":"")+" via "+(N[r.next_hop]?label(N[r.next_hop]):hex(r.next_hop,4))).join("; ")))}
  const t=el("table",{},el("tr",{},el("th",{},"Device"),el("th",{},"Type"),el("th",{},"NWK"),el("th",{},"Best LQI"),el("th",{},"Note")));
  for(const n of m.nodes.slice().sort((a,b)=>(lvl[a.nwk]??99)-(lvl[b.nwk]??99))){const q=Object.values(pairs).filter(p=>p.a==n.nwk||p.b==n.nwk).flatMap(qs);
-  t.append(el("tr",{},el("td",{},n.ieee&&devs["zb:"+n.ieee]?pic(devs["zb:"+n.ieee],"s"):null,label(n)),el("td",{},n.type),el("td",{},hex(n.nwk,4)),el("td",{},q.length?Math.max(...q):"–"),el("td",{class:n.error?"warn":"mut"},n.error||(n.type=="router"&&!n.scanned?"not asked":""))))}
+  t.append(el("tr",{},el("td",{},n.ieee&&devs["zb:"+n.ieee]?pic(devs["zb:"+n.ieee],"s"):null,nA(n)),el("td",{},n.type),el("td",{},hex(n.nwk,4)),el("td",{},q.length?Math.max(...q):"–"),el("td",{class:n.error?"warn":"mut"},n.error||(n.type=="router"&&!n.scanned?"not asked":""))))}
  $("#mpl").textContent="";$("#mpl").append(t);if(m.notes.length)$("#mpl").append(el("p",{class:"mut"},m.notes.join("; ")));
  $("#mpt").textContent=m.nodes.length+" nodes, "+Object.keys(pairs).length+" links · "+ago(m.time)+" · "+(m.duration_ms/1000).toFixed(1)+" s";
 }
@@ -945,7 +965,7 @@ function gpDev(){
  const u=$("#gpl");u.textContent="";$("#gpn").textContent="("+gpD.length+")";$("#gbf").classList.toggle("hide",!gpD.length);
  if(!gpD.length)u.append(el("li",{class:"mut"},"No GP devices yet: open commissioning."));
  for(const d of gpD){const s=d.sink||{},m=s.communication_mode;
-  u.append(el("li",{},el("div",{class:"n"},el("b",{},d.name||d.id),el("div",{class:"mut"},"ID "+d.src_id+" · type "+hex(d.device_id??s.device_id??0,2)+" · security "+d.security_level+" · counter "+d.frame_counter+(m!=null?" · mode "+m+(m==2?" group "+hex(s.group,4):""):"")+" · seen "+ago(d.last_seen))),
+  u.append(el("li",{},el("div",{class:"n"},el("b",{},dA(d.id,d.name||d.id)),el("div",{class:"mut"},"ID "+d.src_id+" · type "+hex(d.device_id??s.device_id??0,2)+" · security "+d.security_level+" · counter "+d.frame_counter+(m!=null?" · mode "+m+(m==2?" group "+hex(s.group,4):""):"")+" · seen "+ago(d.last_seen))),
    (d.warnings||[]).includes("gp_unsecured")?el("span",{class:"badge bad"},"unsecured"):"",
    el("button",{class:"d",onclick:()=>{if(confirm("Remove "+(d.name||d.id)+"?"))act("gp/devices/remove",{device:d.id,send_remove:$("#gpr").checked}).then(()=>{gpLD();gpLB()},()=>{})}},"Remove")))}
  gpForm();
@@ -1002,11 +1022,13 @@ const gEps=()=>geps?Promise.resolve(geps):call("groups/endpoints").then(l=>geps=
 const gName=g=>grps[g]?grps[g].name:"group "+hex(g,4),clN=c=>CLN[c]||hex(c,4);
 onTab.groups=()=>{if(authed)gEps().then(renderGroups,()=>{})};
 const bt=(t,f,c)=>el("button",{class:c,onclick:()=>f().catch(()=>{})},t);
-function renderGroups(){const box=$("#grps");box.textContent="";const l=Object.values(grps);if(!l.length)box.append(el("p",{class:"mut"},"No groups yet."));for(const g of l)box.append(grpCard(g))}
-function grpCard(g){
+// The Groups tab, or one group's page (#/group/<id>).
+function renderGroups(){const box=$("#grps"),p=route(location.hash).g,l=Object.values(grps).filter(g=>!p||g.id==p);box.textContent="";$("#gcf").parentNode.classList.toggle("hide",!!p);
+ if(!l.length&&snap)box.append(el("p",{class:"mut"},p?"No group "+p+". ":"No groups yet.",p?el("a",{href:hr("groups")},"All groups"):""));for(const g of l)box.append(grpCard(g,p))}
+function grpCard(g,f){
  const ul=el("ul",{class:"ents"}),mem=el("ul",{class:"ents"}),sc=el("ul",{class:"ents"}),id=g.id;
  for(const u of Object.keys(ents).filter(u=>ents[u].device==g.device&&ents[u].platform!="scene"))ul.append(entRow(ents[u]));
- for(const m of g.members)mem.append(el("li",{},el("span",{class:"n"},gpNm(m.device)+" ep "+m.endpoint),
+ for(const m of g.members)mem.append(el("li",{},el("span",{class:"n"},dA(m.device)," ep "+m.endpoint),
   el("span",{class:"badge"+(m.state=="ok"?" ok":m.state=="failed"?" bad":""),title:m.error||""},m.queued?m.state+": until it wakes":m.state),
   bt("Remove",()=>act("groups/remove_member",{group:id,device:m.device,endpoint:m.endpoint}))));
  const sel=el("select",{});sel.append(el("option",{value:""},"add member…"));
@@ -1016,7 +1038,7 @@ function grpCard(g){
   sc.append(el("li",{},el("span",{class:"n"},s.name),r.length?el("span",{class:"badge"+(bad?" bad":" ok")},bad||(r.includes("pending")?"storing…":"stored")):"",
    bt("Recall",()=>act("scenes/recall",{group:id,scene:s.id})),bt("Capture",()=>act("scenes/store",{group:id,scene:s.id})),bt("×",()=>act("scenes/remove",{group:id,scene:s.id}),"d")))}
  const sn=el("input",{placeholder:"scene name",size:12});
- return el("article",{class:"card dev"},el("div",{class:"top"},el("b",{},g.name),el("span",{class:"mut"},hex(id,4)),g.deleting?el("span",{class:"badge"},"deleting"):"",g.hub_error?el("span",{class:"badge bad",title:g.hub_error},"hub not in group"):""),
+ return el("article",{class:"card dev"},el("div",{class:"top"},f?el("a",{href:hr("groups"),class:"bk","aria-label":"Back"},"←"):"",f?el("b",{},g.name):el("a",{href:hr("group",id)},el("b",{},g.name)),el("span",{class:"mut"},hex(id,4)),g.deleting?el("span",{class:"badge"},"deleting"):"",g.hub_error?el("span",{class:"badge bad",title:g.hub_error},"hub not in group"):""),
   ul,el("h3",{},"Members"),mem,el("div",{class:"row acts"},sel),el("h3",{},"Scenes"),sc,
   el("div",{class:"row acts"},sn,bt("Store current state",()=>act("scenes/store",{group:id,name:sn.value||undefined}))),
   el("div",{class:"row acts"},bt("Rename",()=>{const n=prompt("Group name",g.name);return n?act("groups/update",{group:id,name:n}):Promise.resolve()}),
@@ -1025,9 +1047,10 @@ function grpCard(g){
 $("#gcf").onsubmit=e=>{e.preventDefault();const i=V("gci");act("groups/create",{name:V("gcn"),group:i?(/^0x/i.test(i)?i:+i):undefined}).then(()=>$("#gcf").reset(),()=>{})};
 // Presets: remote → light.
 const BPR=[["6","On/Off"],["6,8","On/Off + Level"],["6,8,768","On/Off + Level + Color"]];
+// A device's bindings; a target links to its device's or group's page.
 function bindPanel(id){
- const b=binds[id]||{table:[],pending:[]},eps=(geps||[]).filter(e=>e.device==id),tg=t=>t.group!=null?gName(t.group):t.hub?"hub":gpNm(t.device)+" ep "+t.endpoint;
- const ul=el("ul",{class:"ents"}),line=(x,p)=>el("li",{},el("span",{class:"n"},"ep "+x.endpoint+" "+clN(x.cluster)+" → "+tg(x.target)),
+ const b=binds[id]||{table:[],pending:[]},eps=(geps||[]).filter(e=>e.device==id),tg=t=>t.group!=null?[el("a",{href:hr("group",t.group),class:"l"},gName(t.group))]:t.hub?["hub"]:[dA(t.device)," ep "+t.endpoint];
+ const ul=el("ul",{class:"ents"}),line=(x,p)=>el("li",{},el("span",{class:"n"},"ep "+x.endpoint+" "+clN(x.cluster)+" → ",...tg(x.target)),
   p?el("span",{class:"badge"+(p.state=="failed"?" bad":""),title:p.error||""},p.op+" "+(p.state=="queued"?"until it wakes":p.state)):"",
   bt("×",()=>act("bindings/delete",{device:id,endpoint:x.endpoint,cluster:x.cluster,target:x.target})));
  for(const x of b.table)ul.append(line(x));for(const p of b.pending)ul.append(line(p,p));

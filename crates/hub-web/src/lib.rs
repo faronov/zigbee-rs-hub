@@ -637,6 +637,142 @@ eq(apx({definition_model:"TS011F_plug_1"}),"");
         assert!(node(&js, ""), "approximate definition text");
     }
 
+    /// Routes and links (the page's own `route`, `tabOf`, `hr`, `dA` and
+    /// `tabs`, run in Node against a stand-in DOM with the page's tabs,
+    /// when Node is installed): a route shows its page (aliases, a device's
+    /// and a group's page, 0.4.3's `#device/<id>`), an unknown one or a tab
+    /// this hub does not have shows Devices; every tab round-trips through
+    /// its link; the sidebar is links, one of them the current page; a
+    /// plain click on the current one reloads the tab in the page, others
+    /// (and modified clicks) are left to the browser; a known device's name
+    /// links to its page.
+    #[test]
+    fn routes_show_their_page_and_every_page_has_a_link() {
+        let page = include_str!("../web/index.html");
+        let line = |p: &str| page.lines().find(|l| l.starts_with(p)).unwrap_or_else(|| panic!("{p}"));
+        let a = page.find("function tabs(u){").expect("tabs()");
+        let tabs = &page[a..a + page[a..].find("\n}\n").expect("end of tabs()") + 2];
+        let js = format!(
+            "{}\n{}\n{}\n{}\n{tabs}\n{}",
+            r##"
+const E=t=>{const e={tag:t,a:{},k:[],c:new Set,dataset:{},on:{},setAttribute(k,v){this.a[k]=String(v)},append(...x){this.k.push(...x)},
+ addEventListener(k,f){this.on[k]=f},set className(v){this.c=new Set(v.split(" "))},contains:()=>false,focus(){},
+ get children(){return this.k.filter(x=>typeof x!="string")},set textContent(v){this.k=v?[v]:[]},get textContent(){return this.k.map(x=>typeof x=="string"?x:x.textContent).join("")}};
+ e.classList={add:c=>e.c.add(c),toggle:(c,o)=>o?e.c.add(c):e.c.delete(c),contains:c=>e.c.has(c)};return e};
+const P=require("fs").readFileSync(0,"utf8"),TABS=[];
+for(const m of P.matchAll(/<div data-tab="(\w+)" data-title="([^"]+)"([^>]*)>/g)){if(TABS.some(t=>t.dataset.tab==m[1]))continue;
+ const t=E("div"),n=/data-need="(\w+)"/.exec(m[3]),d=/data-mod="(\w+)"/.exec(m[3]);Object.assign(t.dataset,{tab:m[1],title:m[2]},n?{need:n[1]}:{},d?{mod:d[1]}:{});TABS.push(t)}
+const document={createElement:E,activeElement:null,querySelectorAll:()=>TABS},NAV=E("nav"),mnb=E("button"),$=s=>s=="#tabs"?NAV:null;
+let location={hash:""},hub={},devs={"zb:00158d0001000001":{name:"Kitchen plug"}},shown=[];
+const onTab={},ui=()=>Promise.resolve(),mn=()=>{},gpNm=id=>devs[id]&&devs[id].name||id;
+for(const t of TABS)onTab[t.dataset.tab]=()=>shown.push(t.dataset.tab);
+"##,
+            line("const el="),
+            line("const RA="),
+            line("const dA="),
+            r##"
+const eq=(a,b)=>{a=JSON.stringify(a);b=JSON.stringify(b);if(a!==b)throw new Error(a+" != "+b)};
+const D="zb:00158d0001000001",ids=TABS.map(t=>t.dataset.tab);
+eq(ids,["devices","groups","gp","conv","zcl","catalog","map","auto","ota","settings"]);
+// Route → page.
+eq(route("#/devices"),{t:"devices",d:null,g:null});
+eq(route("#/device/"+D),{t:"devices",d:D,g:null});
+eq(route("#device/"+D),{t:"devices",d:D,g:null});
+eq(route("#/group/4097"),{t:"groups",d:null,g:"4097"});
+eq(["#/converters","#/automations","#/conv","#/auto","#/settings/mqtt","#/map"].map(h=>route(h).t),["conv","auto","conv","auto","settings","map"]);
+if(route("#/device/").d||route("#/devices").d||route("#/group/").g)throw Error("no id, no page");
+// Unknown routes, and tabs this hub does not have, show Devices.
+for(const h of["","#","#/","#/nope","#/nope/1","#token","#/zcl"])eq(tabOf(h,ids.filter(t=>t!="zcl")),"devices");
+eq(tabOf("#/device/"+D,ids),"devices");eq(tabOf("#/group/1",ids),"groups");eq(tabOf("#/automations",ids),"auto");
+// Links: every tab, a device's and a group's page round-trip.
+for(const t of ids){eq(hr(t),"#/"+t);eq(tabOf(hr(t),ids),t)}
+eq(hr("device",D),"#/device/"+D);eq(route(hr("device",D)).d,D);eq(route(hr("group",4097)).g,"4097");
+// The sidebar: links to every tab this hub has, one the current page.
+const go=h=>{location.hash=h;shown=[];tabs(1);const l=NAV.children,on=l.filter(x=>x.a["aria-current"]=="page");
+ if(l.some(x=>x.tag!="a")||on.length!=1||!on[0].c.has("on")||l.filter(x=>x.c.has("on")).length!=1)throw Error(h+": one current link");
+ return[on[0].textContent,TABS.filter(t=>!t.c.has("hide")).map(t=>t.dataset.tab).join(),shown.join()]};
+eq(go("#/map"),["Map","map","map"]);
+eq(NAV.children.map(x=>x.a.href),["#/devices","#/groups","#/gp","#/conv","#/catalog","#/map","#/auto","#/settings"]);
+eq(go("#/device/"+D),["Devices","devices","devices"]);
+eq(go("#device/"+D),["Devices","devices","devices"]);
+eq(go("#/group/4097"),["Groups","groups","groups"]);
+eq(go("#/automations"),["Automations","auto","auto"]);
+eq(go("#/nope"),["Devices","devices","devices"]);
+eq(go("#/ota"),["Devices","devices","devices"]);
+hub={ota:true,developer_mode:true};
+eq(go("#/ota"),["Updates","ota",""]);
+eq(NAV.children.map(x=>x.a.href).join(" "),"#/devices #/groups #/gp #/conv #/zcl #/catalog #/map #/auto #/ota #/settings");
+// Clicks: the current link again reloads its tab in the page; another
+// link, or a modified click, is the browser's (no preventDefault).
+const click=(h,x)=>{const ev=Object.assign({button:0,preventDefault(){ev.p=1}},x);shown=[];NAV.children.find(l=>l.a.href==h).on.click(ev);return[!!ev.p,shown.join()]};
+location.hash="#/map";tabs(1);
+eq(click("#/map"),[true,"map"]);
+eq(click("#/groups"),[false,""]);
+for(const x of[{ctrlKey:true},{metaKey:true},{shiftKey:true},{button:1}])eq(click("#/map",x),[false,""]);
+// A known device's name links to its page; another is text.
+const a=dA(D);eq([a.tag,a.a.href,a.c.has("l"),a.textContent],["a","#/device/"+D,true,"Kitchen plug"]);
+eq(dA("zb:00158d00010000ff"),"zb:00158d00010000ff");eq(dA(D,"Plug").textContent,"Plug");
+"##
+        );
+        assert!(node(&js, page), "routes and links");
+    }
+
+    /// Reconnection (the page's own `connect()` and Reconnect, run in Node
+    /// with a fake clock and WebSocket, when Node is installed): a dropped
+    /// session reconnects at once; one dropped again within a minute (the
+    /// least recently used socket purged for another tab, or a client too
+    /// slow for the hub's queues) shows the banner and retries once a
+    /// minute, never for good; a session up 30 s clears it; a hub that
+    /// restarted (the first retries fail) backs off and shows none;
+    /// Reconnect tries now, once.
+    #[test]
+    fn dropped_sessions_retry_and_the_banner_clears() {
+        let page = include_str!("../web/index.html");
+        let a = page.find("function connect(){").expect("connect()");
+        let b = a + page[a..].find("\n$(\"#rc\").onclick=").expect("#rc");
+        let rc = page[b + 1..].lines().next().unwrap();
+        let js = format!(
+            "{}\n{}\n{rc}\n{}",
+            r##"
+let now,T,W,ws,pend={},authed,retry,drop,st;
+const Date={now:()=>now},setTimeout=(f,d)=>T.push({t:now+d,f}),clearTimeout=i=>{if(T[i-1])T[i-1].f=null};
+const run=ms=>{const e=now+ms;for(;;){const x=T.filter(x=>x.f&&x.t<=e).sort((a,b)=>a.t-b.t)[0];if(!x)break;now=x.t;const f=x.f;x.f=null;f()}now=e};
+const C=new Set,full={classList:{add:c=>C.add(c),remove:c=>C.delete(c),contains:c=>C.has(c)}},rcb={};
+const $=s=>s=="#full"?full:rcb,localStorage={getItem:()=>"t"},location={protocol:"http:",host:"hub"},status=s=>st=s,showLogin=()=>{throw Error("login")},onMsg=()=>{};
+function WebSocket(){this.readyState=0;W.push(this)}
+"##,
+            &page[a..b],
+            r##"
+const eq=(a,b,m)=>{a=JSON.stringify(a);b=JSON.stringify(b);if(a!==b)throw new Error((m||"")+": "+a+" != "+b)};
+// A page loaded and connecting; up: auth_ok, down: the hub closes the socket.
+const fresh=()=>{now=1.8e12;T=[];W=[];authed=false;retry=1000;drop=0;C.clear();C.add("hide");connect()},
+ up=()=>{ws.readyState=1;authed=true;retry=1000;st="connected"},down=()=>{ws.readyState=3;ws.onclose()};
+// [banner, status, WebSockets made so far].
+const at=m=>eq([!C.has("hide"),st,W.length],m.slice(1),m[0]);
+// Another tab purges this one, the retry purges it in turn.
+fresh();up();run(100e3);down();at(["a long session dropped: at once",false,"disconnected, retrying…",1]);
+run(1000);eq(W.length,2,"retried at once");up();run(2000);down();at(["dropped again within a minute",true,"closed by the hub",2]);
+run(59e3);at(["no retry before a minute",true,"closed by the hub",2]);
+run(1000);eq(W.length,3,"retried after a minute");up();run(5000);down();at(["dropped again: a minute again, never for good",true,"closed by the hub",3]);
+run(60e3);eq(W.length,4,"and again");down();at(["the hub unreachable: a minute again",true,"closed by the hub",4]);
+// Reconnect: now, and once (the minute's retry is cancelled); not while connected.
+rcb.onclick();eq(W.length,5,"Reconnect");up();rcb.onclick();eq(W.length,5,"Reconnect while connected");
+run(29e3);at(["the banner until a session is up 30 s",true,"connected",5]);
+run(1e3);at(["up 30 s: the banner goes",false,"connected",5]);
+run(60e3);eq(W.length,5,"no retry left over");
+down();at(["dropped after 30 s up: at once again",false,"disconnected, retrying…",5]);
+// A weak link: dropped twice during the snapshot (too slow for the hub's queues), then it stays.
+fresh();up();run(1500);down();at(["the first drop: at once",false,"disconnected, retrying…",1]);
+run(1000);up();run(1500);down();at(["the second",true,"closed by the hub",2]);
+run(60e3);up();run(30e3);at(["it recovers by itself",false,"connected",3]);
+// A hub that restarted: the first retries fail and back off, no banner, even when dropped then.
+fresh();up();run(100e3);down();for(const d of[1000,2000,4000,8000]){run(d);down()}at(["restart: backing off",false,"disconnected, retrying…",5]);
+run(15e3);eq(W.length,6,"backed off to 15 s");up();run(1000);down();at(["dropped after the restart: at once",false,"disconnected, retrying…",6]);
+"##
+        );
+        assert!(node(&js, ""), "reconnection");
+    }
+
     /// Entity icons (`icPick`, run in Node when it is installed): by device
     /// class, a composite platform, the key, the unit, configuration, the
     /// platform, else the eye; doors, locks, batteries, binary sensors,
