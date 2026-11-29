@@ -937,7 +937,11 @@ name, availability; right under the title, in the same place on every card
 and in the device page's order, battery, a signal dot and LQI, RSSI, last
 seen and power source; then the main sensors, controls and events — a
 remote's last action and when — with their live states; subscription to `devices`,
-`entities` and `network`) and, one click on a card away, the device page
+`entities` and `network`; every entity, here and on the device page, with an
+icon of its kind as in Home Assistant and the Zigbee2MQTT frontend: Material
+Design Icons, inline SVG in the text's colour, by device class, else key,
+unit and platform, and by state for open doors, unlocked locks, alarms, low
+batteries and lights that are on) and, one click on a card away, the device page
 `#device/<id>` (model, IEEE, NWK, LQI/RSSI, last seen, power source,
 definition — its model and source, partial when the catalog could not
 translate all of it —, every entity under a section header: sensors,
@@ -1417,4 +1421,6 @@ sensor shows the installed bank.
 
 ## License
 
-MIT OR Apache-2.0, like zigbee-rs.
+MIT OR Apache-2.0, like zigbee-rs. The web UI's entity icons are paths from
+[Material Design Icons](https://pictogrammers.com/library/mdi/) by
+Pictogrammers, Apache License 2.0 (`LICENSE-APACHE`).

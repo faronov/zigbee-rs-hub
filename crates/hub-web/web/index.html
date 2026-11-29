@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>zigbee-rs-hub</title>
+<!-- Entity icons: Material Design Icons by Pictogrammers (pictogrammers.com), Apache License 2.0 -->
 <style>
 :root{--bg:#f4f5f7;--fg:#1d2228;--card:#fff;--mut:#6b7380;--line:#dde1e6;--acc:#2563eb;--ok:#16a34a;--bad:#dc2626;--warn:#d97706}
 @media (prefers-color-scheme:dark){:root{--bg:#121417;--fg:#e6e8eb;--card:#1c1f24;--mut:#9aa3ae;--line:#2d3239;--acc:#60a5fa;--ok:#4ade80;--bad:#f87171;--warn:#fbbf24}}
@@ -36,6 +37,8 @@ main{max-width:1100px;margin:0 auto;padding:1em;display:grid;gap:1em}
 .ents li .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .ents li .v{font-variant-numeric:tabular-nums;text-align:right}
 .ents li.na{opacity:.55}
+.ic{width:1.25em;height:1em;flex:none;display:inline-block;vertical-align:-.125em;fill:currentColor;color:var(--mut)}
+.ic.on{color:var(--acc)}.ic.ok{color:var(--ok)}.ic.wn{color:var(--warn)}.ic.al{color:var(--bad)}.rp .ic{margin-right:.3em}
 button,select,input{font:inherit;color:inherit}
 button{background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:.3em .8em;cursor:pointer}
 button.p{background:var(--acc);border-color:var(--acc);color:#fff}
@@ -423,7 +426,7 @@ function lv(id){const d=devs[id],v={linkquality:d.lqi,rssi:d.rssi,t:d.last_seen}
 // last seen and power source: under the card's title, on the page under the
 // device's facts; a line that wraps between its items only.
 function netLine(id){const d=devs[id],v=lv(id),q=v.linkquality,lo=v.b===true||v.s<20,b=v.s!=null||v.b!=null,n=s=>s.replace(/ /g,"\xa0");
- return el("div",{class:"mut acts",id:"n-"+id},b?el("span",{class:lo?"warn":null},n("🔋"+(v.s!=null?" "+Math.round(v.s)+" %":"")+(lo?" low":""))):"",b?" · ":"",
+ return el("div",{class:"mut acts",id:"n-"+id},b?el("span",{class:lo?"warn":null},ico(lo?"bl":"bt",lo?"wn":""),n((v.s!=null?" "+Math.round(v.s)+" %":"")+(lo?" low":""))):"",b?" · ":"",
   el("span",{class:"dot "+(q>=150?"on":q>=80?"wait":"")})," "+[n("LQI "+(q??"–")),v.rssi!=null&&n("RSSI "+v.rssi+" dBm"),n("seen "+ago(v.t)),d.power].filter(Boolean).join(" · "))}
 // The definition (vendor and model, else its id) and its source, over the
 // generic layer; partial (17.2): the catalog could not translate all of
@@ -465,12 +468,140 @@ function fmt(e,s){
 // out (~25 s) or is queued for a sleepy device: say so, by entity name.
 function cmd(e,command,params,b){const n=e.name||(e.key||"").replace(/_/g," ");if(b)b.disabled=true;
  return call("entities/command",{uid:e.uid,command,params:params||{}}).then(r=>{if(r&&r.status=="queued")toast(n+": queued until the device wakes")}).catch(x=>toast(n+": "+command.replace(/_/g," ")+" failed: "+x.message)).finally(()=>{if(b)b.disabled=false})}
+// Entity icons (device cards and pages, groups, reporting, the battery on
+// the cards): Material Design Icons by Pictogrammers (Apache License 2.0;
+// Home Assistant's set), 24×24 paths, each under its MDI name, drawn in
+// the colour of the text (currentColor) at the Zigbee2MQTT frontend's size
+// and alignment: 1em high in a 1.25em wide box, .125em below the baseline
+// (CSS .ic). Decorative (aria-hidden): the entity's name is next to it.
+const ICO={
+// thermometer
+th:"M15 13V5A3 3 0 0 0 9 5V13A5 5 0 1 0 15 13M12 4A1 1 0 0 1 13 5V8H11V5A1 1 0 0 1 12 4Z",
+// water-percent
+hu:"M12,3.25C12,3.25 6,10 6,14C6,17.32 8.69,20 12,20A6,6 0 0,0 18,14C18,10 12,3.25 12,3.25M14.47,9.97L15.53,11.03L9.53,17.03L8.47,15.97M9.75,10A1.25,1.25 0 0,1 11,11.25A1.25,1.25 0 0,1 9.75,12.5A1.25,1.25 0 0,1 8.5,11.25A1.25,1.25 0 0,1 9.75,10M14.25,14.5A1.25,1.25 0 0,1 15.5,15.75A1.25,1.25 0 0,1 14.25,17A1.25,1.25 0 0,1 13,15.75A1.25,1.25 0 0,1 14.25,14.5Z",
+// gauge
+ga:"M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2M12,4A8,8 0 0,1 20,12C20,14.4 19,16.5 17.3,18C15.9,16.7 14,16 12,16C10,16 8.2,16.7 6.7,18C5,16.5 4,14.4 4,12A8,8 0 0,1 12,4M14,5.89C13.62,5.9 13.26,6.15 13.1,6.54L11.81,9.77L11.71,10C11,10.13 10.41,10.6 10.14,11.26C9.73,12.29 10.23,13.45 11.26,13.86C12.29,14.27 13.45,13.77 13.86,12.74C14.12,12.08 14,11.32 13.57,10.76L13.67,10.5L14.96,7.29L14.97,7.26C15.17,6.75 14.92,6.17 14.41,5.96C14.28,5.91 14.15,5.89 14,5.89M10,6A1,1 0 0,0 9,7A1,1 0 0,0 10,8A1,1 0 0,0 11,7A1,1 0 0,0 10,6M7,9A1,1 0 0,0 6,10A1,1 0 0,0 7,11A1,1 0 0,0 8,10A1,1 0 0,0 7,9M17,9A1,1 0 0,0 16,10A1,1 0 0,0 17,11A1,1 0 0,0 18,10A1,1 0 0,0 17,9Z",
+// brightness-5
+lx:"M12,18A6,6 0 0,1 6,12A6,6 0 0,1 12,6A6,6 0 0,1 18,12A6,6 0 0,1 12,18M20,15.31L23.31,12L20,8.69V4H15.31L12,0.69L8.69,4H4V8.69L0.69,12L4,15.31V20H8.69L12,23.31L15.31,20H20V15.31Z",
+// battery
+bt:"M16.67,4H15V2H9V4H7.33A1.33,1.33 0 0,0 6,5.33V20.67C6,21.4 6.6,22 7.33,22H16.67A1.33,1.33 0 0,0 18,20.67V5.33C18,4.6 17.4,4 16.67,4Z",
+// battery-alert-variant-outline
+bl:"M14 20H6V6H14M14.67 4H13V2H7V4H5.33C4.6 4 4 4.6 4 5.33V20.67C4 21.4 4.6 22 5.33 22H14.67C15.4 22 16 21.4 16 20.67V5.33C16 4.6 15.4 4 14.67 4M21 7H19V13H21V8M21 15H19V17H21V15Z",
+// sine-wave
+sw:"M16.5,21C13.5,21 12.31,16.76 11.05,12.28C10.14,9.04 9,5 7.5,5C4.11,5 4,11.93 4,12H2C2,11.63 2.06,3 7.5,3C10.5,3 11.71,7.25 12.97,11.74C13.83,14.8 15,19 16.5,19C19.94,19 20.03,12.07 20.03,12H22.03C22.03,12.37 21.97,21 16.5,21Z",
+// current-ac
+ac:"M12.43 11C12.28 10.84 10 7 7 7S2.32 10.18 2 11V13H11.57C11.72 13.16 14 17 17 17S21.68 13.82 22 13V11H12.43M7 9C8.17 9 9.18 9.85 10 11H4.31C4.78 10.17 5.54 9 7 9M17 15C15.83 15 14.82 14.15 14 13H19.69C19.22 13.83 18.46 15 17 15Z",
+// flash
+pw:"M7,2V13H10V22L17,10H13L17,2H7Z",
+// lightning-bolt
+en:"M11 15H6L13 1V9H18L11 23V15Z",
+// molecule-co2
+c2:"M5,7A2,2 0 0,0 3,9V15A2,2 0 0,0 5,17H8V15H5V9H8V7H5M11,7A2,2 0 0,0 9,9V15A2,2 0 0,0 11,17H13A2,2 0 0,0 15,15V9A2,2 0 0,0 13,7H11M11,9H13V15H11V9M16,10.5V12H19V13.5H17.5A1.5,1.5 0 0,0 16,15V18H20.5V16.5H17.5V15H19A1.5,1.5 0 0,0 20.5,13.5V12A1.5,1.5 0 0,0 19,10.5H16Z",
+// molecule-co
+co:"M8 7C6.9 7 6 7.9 6 9V15C6 16.11 6.9 17 8 17H11V15H8V9H11V7H8M14 7C12.9 7 12 7.9 12 9V15C12 16.11 12.9 17 14 17H16C17.11 17 18 16.11 18 15V9C18 7.9 17.11 7 16 7H14M14 9H16V15H14V9",
+// molecule
+mo:"M7.27,10L9,7H14.42L15.58,5L15.5,4.5A1.5,1.5 0 0,1 17,3A1.5,1.5 0 0,1 18.5,4.5C18.5,5.21 18,5.81 17.33,5.96L16.37,7.63L17.73,10L18.59,8.5L18.5,8A1.5,1.5 0 0,1 20,6.5A1.5,1.5 0 0,1 21.5,8C21.5,8.71 21,9.3 20.35,9.46L18.89,12L20.62,15C21.39,15.07 22,15.71 22,16.5A1.5,1.5 0 0,1 20.5,18A1.5,1.5 0 0,1 19,16.5V16.24L17.73,14L16.37,16.37L17.33,18.04C18,18.19 18.5,18.79 18.5,19.5A1.5,1.5 0 0,1 17,21A1.5,1.5 0 0,1 15.5,19.5L15.58,19L14.42,17H10.58L9.42,19L9.5,19.5A1.5,1.5 0 0,1 8,21A1.5,1.5 0 0,1 6.5,19.5C6.5,18.79 7,18.19 7.67,18.04L8.63,16.37L4.38,9C3.61,8.93 3,8.29 3,7.5A1.5,1.5 0 0,1 4.5,6A1.5,1.5 0 0,1 6,7.5C6,7.59 6,7.68 6,7.76L7.27,10M10.15,9L8.42,12L10.15,15H14.85L16.58,12L14.85,9H10.15Z",
+// scatter-plot
+pm:"M7,11A3,3 0 0,1 10,14A3,3 0 0,1 7,17A3,3 0 0,1 4,14A3,3 0 0,1 7,11M11,3A3,3 0 0,1 14,6A3,3 0 0,1 11,9A3,3 0 0,1 8,6A3,3 0 0,1 11,3M16.6,14.6C18.25,14.6 19.6,15.94 19.6,17.6A3,3 0 0,1 16.6,20.6C14.94,20.6 13.6,19.25 13.6,17.6A3,3 0 0,1 16.6,14.6Z",
+// signal
+sg:"M3,21H6V18H3M8,21H11V14H8M13,21H16V9H13M18,21H21V3H18V21Z",
+// clock-outline
+ck:"M12,20A8,8 0 0,0 20,12A8,8 0 0,0 12,4A8,8 0 0,0 4,12A8,8 0 0,0 12,20M12,2A10,10 0 0,1 22,12A10,10 0 0,1 12,22C6.47,22 2,17.5 2,12A10,10 0 0,1 12,2M12.5,7V12.25L17,14.92L16.25,16.15L11,13V7H12.5Z",
+// timer-sand
+du:"M6,2H18V8H18V8L14,12L18,16V16H18V22H6V16H6V16L10,12L6,8V8H6V2M16,16.5L12,12.5L8,16.5V20H16V16.5M12,11.5L16,7.5V4H8V7.5L12,11.5M10,6H14V6.75L12,8.75L10,6.75V6Z",
+// arrow-left-right
+ds:"M6.45,17.45L1,12L6.45,6.55L7.86,7.96L4.83,11H19.17L16.14,7.96L17.55,6.55L23,12L17.55,17.45L16.14,16.04L19.17,13H4.83L7.86,16.04L6.45,17.45Z",
+// door-closed
+dc:"M16,11H18V13H16V11M12,3H19C20.11,3 21,3.89 21,5V19H22V21H2V19H10V5C10,3.89 10.89,3 12,3M12,5V19H19V5H12Z",
+// door-open
+do:"M12,3C10.89,3 10,3.89 10,5H3V19H2V21H22V19H21V5C21,3.89 20.11,3 19,3H12M12,5H19V19H12V5M5,11H7V13H5V11Z",
+// walk
+mt:"M14.12,10H19V8.2H15.38L13.38,4.87C13.08,4.37 12.54,4.03 11.92,4.03C11.74,4.03 11.58,4.06 11.42,4.11L6,5.8V11H7.8V7.33L9.91,6.67L6,22H7.8L10.67,13.89L13,17V22H14.8V15.59L12.31,11.05L13.04,8.18M14,3.8C15,3.8 15.8,3 15.8,2C15.8,1 15,0.2 14,0.2C13,0.2 12.2,1 12.2,2C12.2,3 13,3.8 14,3.8Z",
+// smoke-detector
+sm:"M12,18A6,6 0 0,0 18,12C18,8.68 15.31,6 12,6C8.68,6 6,8.68 6,12A6,6 0 0,0 12,18M19,3A2,2 0 0,1 21,5V19A2,2 0 0,1 19,21H5C3.89,21 3,20.1 3,19V5C3,3.89 3.89,3 5,3H19M8,12A4,4 0 0,1 12,8A4,4 0 0,1 16,12A4,4 0 0,1 12,16A4,4 0 0,1 8,12Z",
+// water
+wa:"M12,20A6,6 0 0,1 6,14C6,10 12,3.25 12,3.25C12,3.25 18,10 18,14A6,6 0 0,1 12,20Z",
+// vibrate
+vb:"M16,19H8V5H16M16.5,3H7.5A1.5,1.5 0 0,0 6,4.5V19.5A1.5,1.5 0 0,0 7.5,21H16.5A1.5,1.5 0 0,0 18,19.5V4.5A1.5,1.5 0 0,0 16.5,3M19,17H21V7H19M22,9V15H24V9M3,17H5V7H3M0,15H2V9H0V15Z",
+// alert-circle
+al:"M13,13H11V7H13M13,17H11V15H13M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2Z",
+// gesture-tap
+bu:"M10,9A1,1 0 0,1 11,8A1,1 0 0,1 12,9V13.47L13.21,13.6L18.15,15.79C18.68,16.03 19,16.56 19,17.14V21.5C18.97,22.32 18.32,22.97 17.5,23H11C10.62,23 10.26,22.85 10,22.57L5.1,18.37L5.84,17.6C6.03,17.39 6.3,17.28 6.58,17.28H6.8L10,19V9M11,5A4,4 0 0,1 15,9C15,10.5 14.2,11.77 13,12.46V11.24C13.61,10.69 14,9.89 14,9A3,3 0 0,0 11,6A3,3 0 0,0 8,9C8,9.89 8.39,10.69 9,11.24V12.46C7.8,11.77 7,10.5 7,9A4,4 0 0,1 11,5Z",
+// lock
+lk:"M12,17A2,2 0 0,0 14,15C14,13.89 13.1,13 12,13A2,2 0 0,0 10,15A2,2 0 0,0 12,17M18,8A2,2 0 0,1 20,10V20A2,2 0 0,1 18,22H6A2,2 0 0,1 4,20V10C4,8.89 4.9,8 6,8H7V6A5,5 0 0,1 12,1A5,5 0 0,1 17,6V8H18M12,3A3,3 0 0,0 9,6V8H15V6A3,3 0 0,0 12,3Z",
+// lock-open
+lo:"M18,8A2,2 0 0,1 20,10V20A2,2 0 0,1 18,22H6C4.89,22 4,21.1 4,20V10A2,2 0 0,1 6,8H15V6A3,3 0 0,0 12,3A3,3 0 0,0 9,6H7A5,5 0 0,1 12,1A5,5 0 0,1 17,6V8H18M12,17A2,2 0 0,0 14,15A2,2 0 0,0 12,13A2,2 0 0,0 10,15A2,2 0 0,0 12,17Z",
+// lightbulb
+lb:"M12,2A7,7 0 0,0 5,9C5,11.38 6.19,13.47 8,14.74V17A1,1 0 0,0 9,18H15A1,1 0 0,0 16,17V14.74C17.81,13.47 19,11.38 19,9A7,7 0 0,0 12,2M9,21A1,1 0 0,0 10,22H14A1,1 0 0,0 15,21V20H9V21Z",
+// thermostat
+tt:"M16.95,16.95L14.83,14.83C15.55,14.1 16,13.1 16,12C16,11.26 15.79,10.57 15.43,10L17.6,7.81C18.5,9 19,10.43 19,12C19,13.93 18.22,15.68 16.95,16.95M12,5C13.57,5 15,5.5 16.19,6.4L14,8.56C13.43,8.21 12.74,8 12,8A4,4 0 0,0 8,12C8,13.1 8.45,14.1 9.17,14.83L7.05,16.95C5.78,15.68 5,13.93 5,12A7,7 0 0,1 12,5M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12C22,6.47 17.5,2 12,2Z",
+// window-shutter
+cv:"M3 4H21V8H19V20H17V8H7V20H5V8H3V4M8 9H16V11H8V9M8 12H16V14H8V12M8 15H16V17H8V15M8 18H16V20H8V18Z",
+// fan
+fa:"M12,11A1,1 0 0,0 11,12A1,1 0 0,0 12,13A1,1 0 0,0 13,12A1,1 0 0,0 12,11M12.5,2C17,2 17.11,5.57 14.75,6.75C13.76,7.24 13.32,8.29 13.13,9.22C13.61,9.42 14.03,9.73 14.35,10.13C18.05,8.13 22.03,8.92 22.03,12.5C22.03,17 18.46,17.1 17.28,14.73C16.78,13.74 15.72,13.3 14.79,13.11C14.59,13.59 14.28,14 13.88,14.34C15.87,18.03 15.08,22 11.5,22C7,22 6.91,18.42 9.27,17.24C10.25,16.75 10.69,15.71 10.89,14.79C10.4,14.59 9.97,14.27 9.65,13.87C5.96,15.85 2,15.07 2,11.5C2,7 5.56,6.89 6.74,9.26C7.24,10.25 8.29,10.68 9.22,10.87C9.41,10.39 9.73,9.97 10.14,9.65C8.15,5.96 8.94,2 12.5,2Z",
+// crosshairs
+id:"M3.05,13H1V11H3.05C3.5,6.83 6.83,3.5 11,3.05V1H13V3.05C17.17,3.5 20.5,6.83 20.95,11H23V13H20.95C20.5,17.17 17.17,20.5 13,20.95V23H11V20.95C6.83,20.5 3.5,17.17 3.05,13M12,5A7,7 0 0,0 5,12A7,7 0 0,0 12,19A7,7 0 0,0 19,12A7,7 0 0,0 12,5Z",
+// power-plug
+pl:"M16,7V3H14V7H10V3H8V7H8C7,7 6,8 6,9V14.5L9.5,18V21H14.5V18L18,14.5V9C18,8 17,7 16,7Z",
+// toggle-switch
+ts:"M17,7H7A5,5 0 0,0 2,12A5,5 0 0,0 7,17H17A5,5 0 0,0 22,12A5,5 0 0,0 17,7M17,15A3,3 0 0,1 14,12A3,3 0 0,1 17,9A3,3 0 0,1 20,12A3,3 0 0,1 17,15Z",
+// bullhorn
+bh:"M12,8H4A2,2 0 0,0 2,10V14A2,2 0 0,0 4,16H5V20A1,1 0 0,0 6,21H8A1,1 0 0,0 9,20V16H12L17,20V4L12,8M21.5,12C21.5,13.71 20.54,15.26 19,16V8C20.53,8.75 21.5,10.3 21.5,12Z",
+// valve
+va:"M4 22H2V2H4M22 2H20V22H22M17.24 5.34L13.24 9.34A3 3 0 0 0 9.24 13.34L5.24 17.34L6.66 18.76L10.66 14.76A3 3 0 0 0 14.66 10.76L18.66 6.76Z",
+// wrench
+wr:"M22.7,19L13.6,9.9C14.5,7.6 14,4.9 12.1,3C10.1,1 7.1,0.6 4.7,1.7L9,6L6,9L1.6,4.7C0.4,7.1 0.9,10.1 2.9,12.1C4.8,14 7.5,14.5 9.8,13.6L18.9,22.7C19.3,23.1 19.9,23.1 20.3,22.7L22.6,20.4C23.1,20 23.1,19.3 22.7,19Z",
+// eye
+ey:"M12,9A3,3 0 0,0 9,12A3,3 0 0,0 12,15A3,3 0 0,0 15,12A3,3 0 0,0 12,9M12,17A5,5 0 0,1 7,12A5,5 0 0,1 12,7A5,5 0 0,1 17,12A5,5 0 0,1 12,17M12,4.5C7,4.5 2.73,7.61 1,12C2.73,16.39 7,19.5 12,19.5C17,19.5 21.27,16.39 23,12C21.27,7.61 17,4.5 12,4.5Z",
+// tune
+tu:"M3,17V19H9V17H3M3,5V7H13V5H3M13,21V19H21V17H13V15H11V21H13M7,9V11H3V13H7V15H9V9H7M21,13V11H11V13H21M15,9H17V7H21V5H17V3H15V9Z",
+// circle
+ci:"M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2Z",
+// circle-outline
+cr:"M12,20A8,8 0 0,1 4,12A8,8 0 0,1 12,4A8,8 0 0,1 20,12A8,8 0 0,1 12,20M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2Z",
+};
+// By device class, else a composite platform's own, the key (generic and
+// Zigbee2MQTT names), the unit, configuration (a wrench), the platform;
+// else an eye, as in Home Assistant.
+const ICD={temperature:"th",humidity:"hu",moisture:"hu",pressure:"ga",atmospheric_pressure:"ga",illuminance:"lx",light:"lx",battery:"bt",
+ voltage:"sw",frequency:"sw",current:"ac",power:"pw",power_factor:"pw",energy:"en",carbon_dioxide:"c2",carbon_monoxide:"co",gas:"mo",
+ volatile_organic_compounds:"mo",volatile_organic_compounds_parts:"mo",signal_strength:"sg",timestamp:"ck",duration:"du",door:"dc",
+ window:"dc",opening:"dc",motion:"mt",occupancy:"mt",presence:"mt",smoke:"sm",vibration:"vb",problem:"al",tamper:"al",safety:"al",
+ lock:"lk",outlet:"pl",plug:"pl",switch:"ts",identify:"id"},
+ ICP={light:"lb",cover:"cv",climate:"tt",fan:"fa",lock:"lk",siren:"bh",valve:"va"},
+ ICK=[[/timeout|duration|delay|interval/,"du"],[/temp/,"th"],[/humid|moisture/,"hu"],[/pressure/,"ga"],[/illumin|lux/,"lx"],[/battery/,"bt"],
+  [/linkq|lqi|rssi/,"sg"],[/voltage/,"sw"],[/current$/,"ac"],[/power$/,"pw"],[/energy/,"en"],[/co2/,"c2"],[/^co$|monoxide/,"co"],
+  [/voc|formaldeh|hcho|gas/,"mo"],[/^pm\d/,"pm"],[/action|click|button/,"bu"],[/contact|door|window/,"dc"],
+  [/occupancy|presence|motion/,"mt"],[/smoke/,"sm"],[/leak|water/,"wa"],[/vibration/,"vb"],[/tamper|alarm|fault/,"al"],
+  [/lock/,"lk"],[/identify/,"id"],[/distance/,"ds"]],
+ ICU={"°C":"th","°F":"th","%":"ga",hPa:"ga",kPa:"ga",lx:"lx",ppm:"mo",ppb:"mo","mg/m³":"mo","µg/m³":"pm",W:"pw",kW:"pw",V:"sw",
+  A:"ac",Wh:"en",kWh:"en",dBm:"sg",s:"du",min:"du",h:"du",m:"ds",cm:"ds"},
+ ICQ={binary_sensor:"ci",switch:"ts",number:"tu",select:"tu",text:"tu",button:"bu",event:"bu"};
+// [icon, class] with the state: an open door, an unlocked lock, a leak (a
+// binary moisture sensor), a binary sensor off as a ring; on, a binary
+// sensor in the accent colour (an alarm in red); a low battery (below 20 %,
+// as on the card) and a light that is on amber; LQI coloured as the card's
+// dot.
+function icPick(e,s){
+ const p=e.platform,b=p=="binary_sensor",st=s&&s.state,on=st===true||st=="on",k=e.key||"";
+ let n=ICD[e.device_class]||ICP[p]||(ICK.find(r=>r[0].test(k))||[])[1]||ICU[e.unit]||(e.category=="config"?"wr":ICQ[p])||"ey",c="";
+ if(b&&n=="hu")n="wa";
+ if(n=="dc"&&(b?on:st=="open"))n="do";
+ if(n=="lk"&&(b?on:/^(unl|open)/i.test(st)))n="lo";
+ if(n=="bt"&&(b?on:typeof st=="number"&&st<20)){n="bl";c="wn"}else if(b&&on)c=/^(sm|wa|co|mo|al)$/.test(n)?"al":"on";
+ if(n=="ci"&&!on)n="cr";
+ if(n=="lb"&&on)c="wn";
+ if(n=="sg"&&/lqi|linkq/.test(k)&&typeof st=="number")c=st>=150?"ok":st>=80?"wn":"al";
+ return[n,c]}
+const icS=(n,c)=>'<svg class="ic'+(c?" "+c:"")+'" viewBox="0 0 24 24" aria-hidden="true"><path d="'+ICO[n]+'"/></svg>',
+ ico=(n,c)=>{const d=el("i");d.innerHTML=icS(n,c);return d.firstChild},
+ eIco=(e,s)=>ico(...icPick(e,s));
 function entRow(e){
  const s=states[e.uid],li=el("li",{id:"e-"+e.uid});if(s&&s.available===false)li.className="na";
  // Kept from before the hub restarted, not reported since.
  if(s&&s.attributes&&s.attributes.restored){li.classList.add("rs");li.title="last known value, kept over the hub's restart"}
  const name=e.name||(e.key||"").replace(/_/g," ");
- li.append(el("span",{class:"n",title:e.uid},name));
+ li.append(eIco(e,s),el("span",{class:"n",title:e.uid},name));
  const caps=e.capabilities||{},st=s&&s.state;
  switch(e.platform){
  case"switch":case"light":case"fan":case"siren":{
@@ -513,7 +644,7 @@ function repPanel(id,read,data){const box=el("div",{id:"rp-"+id,class:"rp"},el("
     act("entities/update",{uid:x.uid,part:x.part||"",report:f.checked?"off":m?[+m,+M,...c?[w==w?w:c]:[]]:"default"}).finally(()=>repPanel(id)).catch(()=>{})};
    // Left the row? Asked a tick later: a re-render moving the panel blurs the
    // field (keep() puts the focus back), a refresh replaces the row.
-   t.append(el("tr",{onfocusout:n=>{const w=n.currentTarget;setTimeout(()=>{if(dt&&w.isConnected&&!w.contains(document.activeElement))go()})},onkeydown:n=>{if(dt&&n.key=="Enter")go()}},el("td",{title:x.shared?"shared with "+x.shared.map(u=>(ents[u]||{}).key||u).join(", "):""},(e.name||e.key||x.uid)+(x.part?" "+x.part:"")+(x.shared?" ⇄":"")),el("td",{class:"mut"},hex(x.cluster,4)+"/"+hex(x.attribute,4)),el("td",{"data-l":"hub",title:x.source},rs(x.report)+(o?" *":"")),el("td",{"data-l":"device",title:a?a.status:""},a?a.report?rs(a.report):a.status:"?"),el("td",{},el("div",{class:"row"},...i,el("label",{},f,"off")))))}
+   t.append(el("tr",{onfocusout:n=>{const w=n.currentTarget;setTimeout(()=>{if(dt&&w.isConnected&&!w.contains(document.activeElement))go()})},onkeydown:n=>{if(dt&&n.key=="Enter")go()}},el("td",{title:x.shared?"shared with "+x.shared.map(u=>(ents[u]||{}).key||u).join(", "):""},eIco(e,states[x.uid]),(e.name||e.key||x.uid)+(x.part?" "+x.part:"")+(x.shared?" ⇄":"")),el("td",{class:"mut"},hex(x.cluster,4)+"/"+hex(x.attribute,4)),el("td",{"data-l":"hub",title:x.source},rs(x.report)+(o?" *":"")),el("td",{"data-l":"device",title:a?a.status:""},a?a.report?rs(a.report):a.status:"?"),el("td",{},el("div",{class:"row"},...i,el("label",{},f,"off")))))}
   box.append(t,r.status=="queued"?el("p",{class:"mut"},"Read queued until the device wakes."):r.error?el("p",{class:"mut"},r.error.message):"",bt("Read from device",async()=>repPanel(id,1)))}).catch(e=>box.append(e.message)).then(()=>{const o=document.getElementById("rp-"+id);if(o&&o!=box)keep(o,()=>box)});
  return box}
 // Rows of other entities shown nowhere; the battery and signal line (card)
