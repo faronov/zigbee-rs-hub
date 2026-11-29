@@ -260,7 +260,12 @@ With the `lumi` template (#115, +16 KB) the 8 MB image keeps about
 final head 8c583e4; #120 adds about 80 B): 8 MB 2,940,688 / 2,941,856 B
 (~199 KiB left, 93.5 % of the slot), developer edition 2,940,512 /
 2,941,680 B; 4 MB 2,803,968 / 2,805,136 B (~205 KiB left);
-`zrh-donglem` 3,312,544 B (53 % of its 6 MiB slot). No feature was
+`zrh-donglem` 3,312,544 B (53 % of its 6 MiB slot). Release 0.4.4
+(#121, #122 and #123, about 18 KB more in every image; CI dry run of
+#123's head 73514cf2, the same tree at version 0.4.3): 8 MB 2,958,592 /
+2,959,760 B (~182 KiB left, 94.1 % of the slot), developer edition
+2,958,512 / 2,959,696 B; 4 MB 2,822,368 / 2,823,536 B (~188 KiB left);
+`zrh-donglem` 3,331,072 B (53 % of its 6 MiB slot). No feature was
 removed. One change after another (8 MB quad
 image, local builds on main 227471a):
 

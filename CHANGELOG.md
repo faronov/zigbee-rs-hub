@@ -6,20 +6,72 @@ section at the top of its GitHub release notes, above the generated
 install instructions and the list of merged pull requests. A pre-release
 `X.Y.Z-rc.N` uses its own section if there is one, else `X.Y.Z`'s.
 
-## Unreleased
+## 0.4.4 (2026-11-29)
+
+Device removal as in Zigbee2MQTT, legacy devices that stay on the network
+with zigbee-rs NCP 0.1.5, interviews that start once a device is
+authorized, and entity icons and links in the web UI. An update keeps all
+data.
 
 ### Highlights
 
-- **Removing a device works as in Zigbee2MQTT**: the hub asks the device
-  to leave and removes it once it confirms; a sleepy device when it next
-  wakes up. If it does not answer, it stays and the hub offers **Force
-  remove**.
+- **Removing a device works as in Zigbee2MQTT** (#121): the hub asks the
+  device to leave and removes it once the device confirms. A sleeping
+  device is removed when it next wakes up. A removal that fails (no
+  answer, a refusal) leaves the device in place, and the hub offers
+  **Force remove**. API 1.6; MQTT's `bridge/request/device/remove`
+  answers as Zigbee2MQTT's and takes `force`.
+- **Legacy devices stay on the network** (#121): the SONOFF SNZB-01
+  (WB01), Xiaomi/Aqara and other devices that never ask for a link key of
+  their own were removed by the NCP about 15 s after joining, again after
+  every rejoin. **Update the NCP to zigbee-rs NCP 0.1.5**
+  ([ncp-v0.1.5](https://github.com/faronov/zigbee-rs/releases/tag/ncp-v0.1.5)),
+  which fixes this. The hub's zigbee-rs crates are pinned to its commit
+  (`25de86d3`).
+- **The interview starts when the device is authorized** (zigbee-rs NCP,
+  #121), not at its join, while it may still be joining: faster and more
+  reliable through third-party routers.
+- **Fix: a device no longer shows "offline" while its frames arrive**
+  after a rejoin (#121).
+- **Web UI** (#122, #123): an icon per entity (Material Design Icons).
+  The menu items, devices and groups are real links, so they open in a
+  new tab (`#/device/<id>` and the like). With too many hub tabs open, a
+  dropped tab says so and retries by itself once a minute, instead of
+  dropping the others in turn.
+
+### Upgrading from 0.4.3
+
+- **Data:** an update keeps `nvs` (Wi-Fi, mode, API token) and the hub's
+  data, as before. The web flasher has the same entries as for 0.4.3.
 - **Update the NCP to zigbee-rs NCP 0.1.5**
   ([ncp-v0.1.5](https://github.com/faronov/zigbee-rs/releases/tag/ncp-v0.1.5)):
-  it fixes legacy devices that never exchange a link key, such as the
-  SONOFF SNZB-01 and Xiaomi/Aqara devices, being removed by the NCP about
-  15 s after every join. The hub's zigbee-rs crates move to its commit
-  (`25de86d3`).
+  legacy devices stay on the network, and a device is reported authorized
+  at its announcement, so its interview starts then. The H2 through the
+  web flasher, the Dongle Max's MG24 through Settings › Zigbee radio
+  firmware (MG24) with the release's `efr32mg24-ncp-sonoff-dongle-m.gbl`,
+  as for 0.1.4. Older zigbee-rs NCPs and EmberZNet keep working; with an
+  older zigbee-rs NCP legacy devices keep being removed about 15 s after
+  joining, and a legacy device's interview starts at its announcement or
+  5 s after its join. A device caught in that leave and rejoin loop stays
+  once it next joins; one that stopped rejoining needs to be paired again.
+- **Home Assistant: update the integration to 0.9.0 or later**
+  ([faronov/ha-zigbee-rs-hub](https://github.com/faronov/ha-zigbee-rs-hub);
+  released right after this hub release) for the new removal: it waits
+  for a sleeping device's removal and offers Force remove. Older
+  integrations still work, but "Delete device" of a sleeping device shows
+  an error (the hub still removes the device when it wakes up), and a
+  device that does not answer (dead or out of range) cannot be deleted
+  from Home Assistant until the update.
+- **API clients:** `devices/remove` (API 1.6) answers `{"status":
+  "removed"}` (the device confirmed, or left), `{"status": "removing",
+  "deadline": …}` (still waiting for it: a sleeping device, or no answer
+  within 15 s) or the error `remove_failed` (the device stays; `cancelled`
+  when the removal was cancelled). Before, the device was removed at once.
+  Without `wait` the answer comes within 15 s: treat `removing` as
+  pending, the outcome is the event `device_removal` (topic `devices`).
+  `force: true` still removes at once.
+- **tbr-bridge 0.2.7** (bridge mode) as in 0.4.3, unchanged (the same
+  bytes).
 
 ### New
 
@@ -45,8 +97,8 @@ install instructions and the list of merged pull requests. A pre-release
   (`"removal": "removing"` for a sleeping device, the error with the
   hub's reason). **Home Assistant:** "Delete device" now fails for a
   device that does not answer, and a sleeping device's removal completes
-  when it wakes up; the integration needs a small update for this (and to
-  offer Force remove), released separately.
+  when it wakes up; the integration 0.9.0 handles this and offers Force
+  remove (Upgrading from 0.4.3).
 - **A new device's interview starts once the trust center has seen it use
   the network key** (zigbee-rs NCP 0.1.5's `EVT_DEVICE_AUTHORIZED`, its
   announcement, or 5 s after the join with an older NCP), not at the join
@@ -105,6 +157,16 @@ install instructions and the list of merged pull requests. A pre-release
   link is too weak: the hub also drops a client that falls behind) and
   retries once a minute instead of at once; Reconnect tries now. The
   message goes once a connection stays up 30 s.
+
+### Tested on hardware
+
+**PLACEHOLDER (release 0.4.4): the HIL results go here before the tag
+`hub-v0.4.4`.**
+
+### Known limitations
+
+**PLACEHOLDER (release 0.4.4): the known limitations go here, with the HIL
+results, before the tag `hub-v0.4.4`.**
 
 ## 0.4.3 (2026-11-29)
 
