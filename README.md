@@ -974,9 +974,11 @@ prompt if needed); a plain click stays in the page (`hashchange`), and
 Back and Forward work. Each tab is a WebSocket session of its own: the
 hub (with PSRAM) serves 7 connections — tabs, Home Assistant, hubctl,
 page loads — and drops the least recently used one for a new one, so a
-tab dropped twice within a minute (reconnected at once in between) says
-too many hub tabs or clients are open and reconnects when asked instead
-of dropping another in turn. The
+tab dropped twice within a minute (reconnected at once in between, none
+up 30 s since) says too many hub tabs or clients may be open, or the link
+is weak (the hub also drops a client too slow for its queues), and
+retries once a minute instead of dropping another at once (Reconnect: now)
+until a connection stays up 30 s. The
 rarely used tabs — Converters, Catalog, the ZCL console and Updates — and
 rarely used parts of others — Settings' migration wizard, the device page's
 Diagnostics — are modules (`crates/hub-web/web/ui/<name>.html`: the tab's markup, then its

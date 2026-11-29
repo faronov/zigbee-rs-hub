@@ -87,7 +87,7 @@ progress{width:12em}
 </div>
 <nav id="tabs"></nav><div id="mnx"></div>
 <main id="app" class="hide">
-<p id="full" class="card hide"><b class="warn">The hub closed this page's connection again.</b> Too many hub tabs or clients? It serves a few at once, Home Assistant included, and drops the least recently used one for a new one. Close the tabs you do not need, then <button id="rc">Reconnect</button></p>
+<p id="full" class="card hide"><b class="warn">The hub keeps closing this page's connection.</b> Too many hub tabs or clients? It serves a few at once, Home Assistant included, and drops the least recently used one for a new one. Or a weak link. Close the tabs you do not need; retrying every minute. <button id="rc">Reconnect</button></p>
 <!-- gateway:start -->
 <p id="gsban" class="card hide" style="color:var(--bad)"></p>
 <!-- gateway:end -->
@@ -281,16 +281,19 @@ function connect(){
  const tok=localStorage.getItem("zrhToken");
  if(!tok){showLogin();return}
  status("connecting…","wait");
- ws=new WebSocket((location.protocol=="https:"?"wss://":"ws://")+location.host+"/api");
+ const w=ws=new WebSocket((location.protocol=="https:"?"wss://":"ws://")+location.host+"/api"),f=$("#full").classList;
  ws.onmessage=e=>{let m;try{m=JSON.parse(e.data)}catch{return}onMsg(m,tok)};
- // A session the hub closes again within a minute, the reconnection in
- // between at the first try (a hub that restarted refuses some first): one
- // client too many, most likely. The hub (with PSRAM) serves 7 connections,
- // dropping the least recently used one for a new one: a retry would drop
- // another tab or Home Assistant in turn. Say so, and retry when asked.
- ws.onclose=()=>{const a=authed,n=Date.now();for(const k in pend)pend[k].no(new Error("connection closed"));pend={};authed=false;if(a&&n-drop<6e4){status("closed by the hub","");$("#full").classList.remove("hide");return}drop=a?n:0;status("disconnected, retrying…","");setTimeout(connect,retry);retry=Math.min(retry*2,15000)};
+ // A session the hub closes again within a minute, none up 30 s since and
+ // the reconnection in between at the first try (a hub that restarted
+ // refuses some first): one client too many (the hub, with PSRAM, serves 7
+ // connections and drops the least recently used one for a new one, so
+ // each retry drops another tab or Home Assistant in turn), or one too slow
+ // for its queues (weak Wi-Fi). Say so and retry once a minute (#rc: now)
+ // until a session stays up 30 s.
+ setTimeout(()=>{if(ws==w&&authed){drop=0;f.add("hide")}},3e4);
+ ws.onclose=()=>{const a=authed,n=Date.now();for(const k in pend)pend[k].no(new Error("connection closed"));pend={};authed=false;if(a&&n-drop<6e4)f.remove("hide");drop=a?n:0;const s=!f.contains("hide");status(s?"closed by the hub":"disconnected, retrying…","");connect.h=setTimeout(connect,s?6e4:retry);if(!s)retry=Math.min(retry*2,15000)};
 }
-$("#rc").onclick=()=>{$("#full").classList.add("hide");connect()};
+$("#rc").onclick=()=>{if(ws.readyState>1){clearTimeout(connect.h);connect()}};
 function showLogin(){$("#login").classList.remove("hide");$("#app").classList.add("hide");document.body.classList.remove("in");mn(0);status("no token","")}
 $("#lf").onsubmit=e=>{e.preventDefault();localStorage.setItem("zrhToken",$("#tok").value.trim());$("#login").classList.add("hide");connect()};
 function onMsg(m,tok){

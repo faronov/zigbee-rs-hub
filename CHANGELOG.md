@@ -78,7 +78,7 @@ install instructions and the list of merged pull requests. A pre-release
   `#/settings`, `#/zcl` and `#/ota`. A link opened in a new tab lands on
   its page once the page connects (after the token prompt if the browser
   has no token). Back and Forward work, 0.4.3's `#device/<id>` links
-  still work, and any other address shows Devices. 8 MB image +656 B.
+  still work, and any other address shows Devices. 8 MB image +736 B.
 
 ### Fixes
 
@@ -101,8 +101,10 @@ install instructions and the list of merged pull requests. A pre-release
   Home Assistant and hubctl), dropping the least recently used one for a
   new one. A dropped tab reconnected at once and dropped another tab or
   Home Assistant, again and again. A tab the hub drops twice within a
-  minute now says that too many hub tabs or clients are open and
-  reconnects when you click Reconnect.
+  minute now says that too many hub tabs or clients may be open (or the
+  link is too weak: the hub also drops a client that falls behind) and
+  retries once a minute instead of at once; Reconnect tries now. The
+  message goes once a connection stays up 30 s.
 
 ## 0.4.3 (2026-11-29)
 

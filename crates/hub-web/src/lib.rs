@@ -717,6 +717,62 @@ eq(dA("zb:00158d00010000ff"),"zb:00158d00010000ff");eq(dA(D,"Plug").textContent,
         assert!(node(&js, page), "routes and links");
     }
 
+    /// Reconnection (the page's own `connect()` and Reconnect, run in Node
+    /// with a fake clock and WebSocket, when Node is installed): a dropped
+    /// session reconnects at once; one dropped again within a minute (the
+    /// least recently used socket purged for another tab, or a client too
+    /// slow for the hub's queues) shows the banner and retries once a
+    /// minute, never for good; a session up 30 s clears it; a hub that
+    /// restarted (the first retries fail) backs off and shows none;
+    /// Reconnect tries now, once.
+    #[test]
+    fn dropped_sessions_retry_and_the_banner_clears() {
+        let page = include_str!("../web/index.html");
+        let a = page.find("function connect(){").expect("connect()");
+        let b = a + page[a..].find("\n$(\"#rc\").onclick=").expect("#rc");
+        let rc = page[b + 1..].lines().next().unwrap();
+        let js = format!(
+            "{}\n{}\n{rc}\n{}",
+            r##"
+let now,T,W,ws,pend={},authed,retry,drop,st;
+const Date={now:()=>now},setTimeout=(f,d)=>T.push({t:now+d,f}),clearTimeout=i=>{if(T[i-1])T[i-1].f=null};
+const run=ms=>{const e=now+ms;for(;;){const x=T.filter(x=>x.f&&x.t<=e).sort((a,b)=>a.t-b.t)[0];if(!x)break;now=x.t;const f=x.f;x.f=null;f()}now=e};
+const C=new Set,full={classList:{add:c=>C.add(c),remove:c=>C.delete(c),contains:c=>C.has(c)}},rcb={};
+const $=s=>s=="#full"?full:rcb,localStorage={getItem:()=>"t"},location={protocol:"http:",host:"hub"},status=s=>st=s,showLogin=()=>{throw Error("login")},onMsg=()=>{};
+function WebSocket(){this.readyState=0;W.push(this)}
+"##,
+            &page[a..b],
+            r##"
+const eq=(a,b,m)=>{a=JSON.stringify(a);b=JSON.stringify(b);if(a!==b)throw new Error((m||"")+": "+a+" != "+b)};
+// A page loaded and connecting; up: auth_ok, down: the hub closes the socket.
+const fresh=()=>{now=1.8e12;T=[];W=[];authed=false;retry=1000;drop=0;C.clear();C.add("hide");connect()},
+ up=()=>{ws.readyState=1;authed=true;retry=1000;st="connected"},down=()=>{ws.readyState=3;ws.onclose()};
+// [banner, status, WebSockets made so far].
+const at=m=>eq([!C.has("hide"),st,W.length],m.slice(1),m[0]);
+// Another tab purges this one, the retry purges it in turn.
+fresh();up();run(100e3);down();at(["a long session dropped: at once",false,"disconnected, retrying…",1]);
+run(1000);eq(W.length,2,"retried at once");up();run(2000);down();at(["dropped again within a minute",true,"closed by the hub",2]);
+run(59e3);at(["no retry before a minute",true,"closed by the hub",2]);
+run(1000);eq(W.length,3,"retried after a minute");up();run(5000);down();at(["dropped again: a minute again, never for good",true,"closed by the hub",3]);
+run(60e3);eq(W.length,4,"and again");down();at(["the hub unreachable: a minute again",true,"closed by the hub",4]);
+// Reconnect: now, and once (the minute's retry is cancelled); not while connected.
+rcb.onclick();eq(W.length,5,"Reconnect");up();rcb.onclick();eq(W.length,5,"Reconnect while connected");
+run(29e3);at(["the banner until a session is up 30 s",true,"connected",5]);
+run(1e3);at(["up 30 s: the banner goes",false,"connected",5]);
+run(60e3);eq(W.length,5,"no retry left over");
+down();at(["dropped after 30 s up: at once again",false,"disconnected, retrying…",5]);
+// A weak link: dropped twice during the snapshot (too slow for the hub's queues), then it stays.
+fresh();up();run(1500);down();at(["the first drop: at once",false,"disconnected, retrying…",1]);
+run(1000);up();run(1500);down();at(["the second",true,"closed by the hub",2]);
+run(60e3);up();run(30e3);at(["it recovers by itself",false,"connected",3]);
+// A hub that restarted: the first retries fail and back off, no banner, even when dropped then.
+fresh();up();run(100e3);down();for(const d of[1000,2000,4000,8000]){run(d);down()}at(["restart: backing off",false,"disconnected, retrying…",5]);
+run(15e3);eq(W.length,6,"backed off to 15 s");up();run(1000);down();at(["dropped after the restart: at once",false,"disconnected, retrying…",6]);
+"##
+        );
+        assert!(node(&js, ""), "reconnection");
+    }
+
     /// Entity icons (`icPick`, run in Node when it is installed): by device
     /// class, a composite platform, the key, the unit, configuration, the
     /// platform, else the eye; doors, locks, batteries, binary sensors,
