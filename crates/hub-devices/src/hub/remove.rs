@@ -12,8 +12,12 @@
 //! cannot be delivered, the device stays with `removal: "remove_failed"`
 //! and the reason, until it is removed with `force` (forgotten at once,
 //! the leave and the coordinator's removal sent without waiting), asked
-//! again, the removal is cancelled, or it leaves after all. Kept for this
-//! run only and beside the devices, as [`super::netlog::DevNote`].
+//! again, the removal is cancelled, or it leaves after all. The outcome is
+//! the event `device_removal` (topic `devices`). The API answer waits for
+//! it only while the leave request is on its way, at most
+//! [`REMOVE_WAIT_MS`] (clients time out); then, and at once for a sleeping
+//! device, it says `removing`. Kept for this run only and beside the
+//! devices, as [`super::netlog::DevNote`].
 
 use super::*;
 
@@ -35,8 +39,9 @@ pub(crate) struct Removal {
     /// Why it failed (`no_response`, `refused`, `not_delivered`, `busy`)
     /// and the message.
     failed: Option<(&'static str, String)>,
-    /// API answers waiting for the outcome.
-    answers: Vec<u64>,
+    /// API answers waiting for the outcome, and when one answers
+    /// `removing` instead (`None`: it waits for the outcome).
+    answers: Vec<(u64, Option<Millis>)>,
 }
 
 /// `{"status": s}`, the answers of `devices/remove`.
@@ -59,15 +64,18 @@ fn timeout(d: &Device) -> Millis {
 impl<T: ZigbeeTransport> Hub<T> {
     /// `devices/remove`. `cancel`: the removal waiting or failed ends, the
     /// device stays. `force`: the device goes at once. Otherwise its
-    /// removal starts (or the one waiting goes on); `wait`: the answer
-    /// comes with the outcome (`{"status": "removed"}` or the error
-    /// `remove_failed`), else at once (`{"status": "removing"}` and the
-    /// deadline). A GP device goes with its Sink Table entry.
+    /// removal starts (or the one waiting goes on). The answer is the
+    /// outcome (`{"status": "removed"}`, the error `remove_failed`) or
+    /// `{"status": "removing", "deadline"}`: with `wait` true when the
+    /// outcome comes, false at once; by default it waits while the leave
+    /// request is on its way, at most [`REMOVE_WAIT_MS`], and a request
+    /// queued for a sleeping device answers at once. A GP device goes with
+    /// its Sink Table entry.
     pub fn remove_request(
         &mut self,
         id: &str,
         force: bool,
-        wait: bool,
+        wait: Option<bool>,
         cancel: bool,
         now: Millis,
     ) -> Result<J, ApiError> {
@@ -92,11 +100,24 @@ impl<T: ZigbeeTransport> Hub<T> {
             self.force_remove(id, now);
             return Ok(status("removed"));
         }
-        let ticket = wait.then(|| self.answer_ticket());
-        self.begin_removal(id, ticket.map(control::AnswerTo::ticket), now);
-        if let Some(t) = ticket {
-            return self.answer(t);
+        self.begin_removal(id, now);
+        let sent = self
+            .pending
+            .values()
+            .any(|p| p.device == id && p.purpose == Purpose::Remove);
+        if wait.unwrap_or(sent) {
+            let t = self.answer_ticket();
+            let until = wait.is_none().then_some(now + REMOVE_WAIT_MS);
+            if let Some(r) = self.removals.get_mut(id).filter(|r| r.deadline.is_some()) {
+                r.answers.push((t.ticket(), until));
+                return self.answer(t);
+            }
         }
+        self.removal_answer(id)
+    }
+
+    /// The answer of a removal now: its outcome, else `removing`.
+    fn removal_answer(&self, id: &str) -> Result<J, ApiError> {
         match self.removals.get(id) {
             Some(Removal {
                 failed: Some((_, m)),
@@ -112,15 +133,14 @@ impl<T: ZigbeeTransport> Hub<T> {
     }
 
     /// Asks the device to leave, unless its removal already waits for it.
-    fn begin_removal(&mut self, id: &str, ticket: Option<u64>, now: Millis) {
+    fn begin_removal(&mut self, id: &str, now: Millis) {
         let Some(d) = self.devices.get(id) else {
             return;
         };
         let (Some(ieee), wait) = (d.ieee(), timeout(d)) else {
             return;
         };
-        if let Some(r) = self.removals.get_mut(id).filter(|r| r.deadline.is_some()) {
-            r.answers.extend(ticket);
+        if self.removals.get(id).is_some_and(|r| r.deadline.is_some()) {
             return;
         }
         self.drop_leave(id);
@@ -130,7 +150,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                 since: now,
                 deadline: Some(now + wait),
                 failed: None,
-                answers: ticket.into_iter().collect(),
+                answers: Vec::new(),
             },
         );
         self.updated(id);
@@ -207,6 +227,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         r.since = now;
         r.failed = Some((reason, message.clone()));
         let answers = std::mem::take(&mut r.answers);
+        self.outcome(id, "remove_failed", Some((reason, &message)));
         self.answer_all(answers, Err(ApiError::new("remove_failed", message)));
         self.drop_leave(id);
         self.updated(id);
@@ -254,6 +275,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             return false;
         };
         self.drop_leave(id);
+        self.outcome(id, "cancelled", None);
         let e = ApiError::new("cancelled", "the removal was cancelled");
         self.answer_all(r.answers, Err(e));
         self.updated(id);
@@ -263,11 +285,13 @@ impl<T: ZigbeeTransport> Hub<T> {
     /// The device is forgotten: what waited for its removal is answered.
     pub(crate) fn removal_gone(&mut self, id: &str) {
         if let Some(r) = self.removals.remove(id) {
+            self.outcome(id, "removed", None);
             self.answer_all(r.answers, Ok(status("removed")));
         }
     }
 
-    /// Removals whose device did not answer in time fail.
+    /// Removals whose device did not answer in time fail; answers that
+    /// waited long enough say `removing`.
     pub(crate) fn removal_tick(&mut self, now: Millis) {
         let due: Vec<String> = self
             .removals
@@ -283,6 +307,42 @@ impl<T: ZigbeeTransport> Hub<T> {
             };
             self.removal_failed(&id, "no_response", m.into(), now);
         }
+        let mut late = Vec::new();
+        for (_, r) in self.removals.iter_mut() {
+            let Some(deadline) = r.deadline else {
+                continue;
+            };
+            r.answers.retain(|&(t, until)| {
+                let due = until.is_some_and(|u| now >= u);
+                if due {
+                    late.push((t, deadline));
+                }
+                !due
+            });
+        }
+        for (ticket, deadline) in late {
+            let mut v = status("removing");
+            v["deadline"] = ts(deadline).into();
+            self.events.push(HubEvent::Answer {
+                ticket,
+                result: Ok(v),
+            });
+        }
+    }
+
+    /// The event `device_removal` (topic `devices`): how the removal of
+    /// `id` ended, `removed`, `remove_failed` (with the reason and the
+    /// message) or `cancelled`.
+    fn outcome(&mut self, id: &str, how: &str, failed: Option<(&str, &str)>) {
+        let mut body = json!({"topic": "device_removal", "device": id, "status": how});
+        if let Some((reason, m)) = failed {
+            body["reason"] = reason.into();
+            body["message"] = m.into();
+        }
+        self.emit(HubEvent::App {
+            topic: "devices",
+            body,
+        });
     }
 
     /// The leave request of a removal, queued or waiting for its answer,
@@ -295,8 +355,8 @@ impl<T: ZigbeeTransport> Hub<T> {
             .retain(|_, p| !(p.device == id && p.purpose == Purpose::Remove));
     }
 
-    fn answer_all(&mut self, tickets: Vec<u64>, result: Result<J, ApiError>) {
-        for ticket in tickets {
+    fn answer_all(&mut self, answers: Vec<(u64, Option<Millis>)>, result: Result<J, ApiError>) {
+        for (ticket, _) in answers {
             let result = result.clone();
             self.events.push(HubEvent::Answer { ticket, result });
         }

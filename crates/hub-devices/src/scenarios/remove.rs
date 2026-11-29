@@ -39,7 +39,8 @@ fn remote() -> SimDevice {
         .basic("ACME", "Remote", 0x03)
 }
 
-/// Both devices joined and interviewed at `T0`; an API session.
+/// Both devices joined and interviewed at `T0`; an API session subscribed
+/// to `devices`.
 fn setup() -> (Hub<MockTransport>, Sim, ApiServer, SessionId) {
     let mut hub = hub_with(&[]);
     let mut sim = Sim::default();
@@ -52,6 +53,9 @@ fn setup() -> (Hub<MockTransport>, Sim, ApiServer, SessionId) {
     let mut api = ApiServer::new("hub", "secret");
     let (s, _) = api.connect();
     api.handle_text(&mut hub, s, r#"{"type": "auth", "token": "secret"}"#, T0);
+    let sub = json!({"id": 100, "type": "subscribe", "topics": ["devices"]});
+    api.handle_text(&mut hub, s, &sub.to_string(), T0);
+    api.pump(&mut hub);
     (hub, sim, api, s)
 }
 
@@ -68,13 +72,29 @@ fn send(
         .collect()
 }
 
-/// The deferred answers the API sends now.
-fn answers(api: &mut ApiServer, hub: &mut Hub<MockTransport>) -> Vec<J> {
-    api.pump(hub)
+/// What the API sends now: the deferred answers and the `device_removal`
+/// events.
+fn sent_now(api: &mut ApiServer, hub: &mut Hub<MockTransport>) -> (Vec<J>, Vec<J>) {
+    let frames: Vec<J> = api
+        .pump(hub)
         .iter()
         .map(|(_, f)| serde_json::from_str::<J>(f).unwrap())
+        .collect();
+    let answers = frames
+        .iter()
         .filter(|f| f["type"] == "result")
-        .collect()
+        .cloned()
+        .collect();
+    let outcomes = frames
+        .iter()
+        .filter(|f| f["event"]["topic"] == "device_removal")
+        .map(|f| f["event"].clone())
+        .collect();
+    (answers, outcomes)
+}
+
+fn answers(api: &mut ApiServer, hub: &mut Hub<MockTransport>) -> Vec<J> {
+    sent_now(api, hub).0
 }
 
 fn leaves(sim: &Sim) -> Vec<(ApsDst, Vec<u8>)> {
@@ -95,8 +115,17 @@ fn purged(sim: &Sim, ieee: u64) -> bool {
         .any(|s| matches!(s, Sent::Remove(i) if *i == ieee))
 }
 
-/// A mains device answers the leave request: removed, and the request's
-/// answer says so.
+fn battery(sim: &mut Sim) -> crate::transport::ApsIndication {
+    sim.dev(REMOTE).report(
+        1,
+        0x0001,
+        None,
+        &[(0x0021, TypedValue::uint(ZclType::U8, 180))],
+    )
+}
+
+/// A mains device answers the leave request: removed, the request's
+/// answer says so, and so does the event `device_removal`.
 #[test]
 fn a_mains_device_that_confirms_its_leave_is_removed() {
     let (mut hub, mut sim, mut api, s) = setup();
@@ -127,17 +156,22 @@ fn a_mains_device_that_confirms_its_leave_is_removed() {
         "the coordinator purges it after the answer"
     );
     assert_eq!(hub.take_removed(), [PLUG]);
-    let a = answers(&mut api, &mut hub);
+    let (a, ev) = sent_now(&mut api, &mut hub);
     assert_eq!(a.len(), 1, "{a:?}");
     assert_eq!(
         (a[0]["id"].as_u64(), a[0]["success"].as_bool()),
         (Some(1), Some(true))
     );
     assert_eq!(a[0]["result"]["status"], "removed");
+    assert_eq!(
+        ev,
+        [json!({"topic": "device_removal", "device": IDP, "status": "removed"})]
+    );
 }
 
 /// A sleeping device's leave request waits for it to wake up, first in
-/// its queue; it confirms, then it is removed.
+/// its queue; the request is answered `removing` at once (`wait` true:
+/// with the outcome). It confirms when awake, then it is removed.
 #[test]
 fn a_sleepy_device_is_removed_when_it_wakes_up() {
     let (mut hub, mut sim, mut api, s) = setup();
@@ -155,6 +189,19 @@ fn a_sleepy_device_is_removed_when_it_wakes_up() {
         json!({"id": 2, "type": "devices/remove", "device": IDR}),
         t,
     );
+    let deadline = crate::device::ts(t + 3_600_000);
+    assert_eq!(
+        r[0]["result"],
+        json!({"status": "removing", "deadline": deadline}),
+        "{r:?}"
+    );
+    let r = send(
+        &mut api,
+        &mut hub,
+        s,
+        json!({"id": 3, "type": "devices/remove", "device": IDR, "wait": true}),
+        t,
+    );
     assert!(r.is_empty(), "{r:?}");
     sim.run(&mut hub, t);
     assert!(leaves(&sim).is_empty(), "queued while it sleeps");
@@ -163,19 +210,14 @@ fn a_sleepy_device_is_removed_when_it_wakes_up() {
         (rec["removal"].as_str(), rec["sleepy"].as_bool()),
         (Some("removing"), Some(true))
     );
-    assert_eq!(rec["removal_deadline"], crate::device::ts(t + 3_600_000));
+    assert_eq!(rec["removal_deadline"], deadline);
     hub.tick(t + 1_800_000);
     assert!(answers(&mut api, &mut hub).is_empty(), "it waits");
 
     // A button press: awake, the leave request goes first.
     let wake = t + 1_800_000;
-    let battery = sim.dev(REMOTE).report(
-        1,
-        0x0001,
-        None,
-        &[(0x0021, TypedValue::uint(ZclType::U8, 180))],
-    );
-    hub.on_aps_indication(battery, wake);
+    let b = battery(&mut sim);
+    hub.on_aps_indication(b, wake);
     let first = hub.transport.sent.iter().find_map(|x| match x {
         Sent::Aps(a) if a.dst == ApsDst::Nwk(REMOTE_NWK) => Some(a.cluster),
         _ => None,
@@ -184,26 +226,59 @@ fn a_sleepy_device_is_removed_when_it_wakes_up() {
     sim.run(&mut hub, wake);
     assert!(hub.device(IDR).is_none());
     assert!(purged(&sim, REMOTE));
+    let (a, ev) = sent_now(&mut api, &mut hub);
+    assert_eq!(
+        (a[0]["id"].as_u64(), a[0]["result"]["status"].as_str()),
+        (Some(3), Some("removed"))
+    );
+    assert_eq!(ev[0]["status"], "removed");
+}
+
+/// By default the answer waits only while the leave request is on its
+/// way, at most 15 s: an awake sleepy device that does not answer gets
+/// `removing` then, and its removal goes on.
+#[test]
+fn a_default_answer_waits_at_most_15_s() {
+    let (mut hub, mut sim, mut api, s) = setup();
+    sim.dev(REMOTE).zdo_silent.insert(MGMT_LEAVE_REQ);
+    let t = T0 + 2_000; // awake: it just answered its interview
+    let r = send(
+        &mut api,
+        &mut hub,
+        s,
+        json!({"id": 4, "type": "devices/remove", "device": IDR}),
+        t,
+    );
+    assert!(r.is_empty(), "sent now: it waits: {r:?}");
+    sim.run(&mut hub, t);
+    assert_eq!(leaves(&sim).len(), 1);
+    hub.tick(t + 14_999);
+    assert!(answers(&mut api, &mut hub).is_empty());
+    hub.tick(t + 15_000);
     let a = answers(&mut api, &mut hub);
     assert_eq!(
         (a[0]["id"].as_u64(), a[0]["result"]["status"].as_str()),
-        (Some(2), Some("removed"))
+        (Some(4), Some("removing"))
     );
+    assert_eq!(a[0]["result"]["deadline"], crate::device::ts(t + 3_600_000));
+    assert_eq!(record(&hub, IDR)["removal"], "removing");
 }
 
-/// No answer in time: the device stays with `remove_failed` and the
-/// reason, and the request fails; `force` then removes it at once (the
-/// leave request and the coordinator's removal still go out).
+/// An offline mains device does not answer: within 15 s the device stays
+/// with `remove_failed` and the reason, the request fails, the event says
+/// so; `force` then removes it at once (the leave request and the
+/// coordinator's removal still go out).
 #[test]
-fn a_device_that_does_not_answer_stays_until_it_is_forced_out() {
+fn an_offline_device_stays_until_it_is_forced_out() {
     let (mut hub, mut sim, mut api, s) = setup();
-    sim.dev(PLUG).zdo_silent.insert(MGMT_LEAVE_REQ);
+    sim.dev(PLUG).responsive = false;
+    hub.device_mut(IDP).unwrap().available = false;
     let t = T0 + 60_000;
     send(
         &mut api,
         &mut hub,
         s,
-        json!({"id": 3, "type": "devices/remove", "device": IDP}),
+        json!({"id": 5, "type": "devices/remove", "device": IDP}),
         t,
     );
     sim.run(&mut hub, t);
@@ -218,19 +293,25 @@ fn a_device_that_does_not_answer_stays_until_it_is_forced_out() {
     assert_eq!(rec["removal_reason"], "no_response");
     assert_eq!(rec["removal_message"], "no answer from the device");
     assert!(!purged(&sim, PLUG));
-    let a = answers(&mut api, &mut hub);
+    let (a, ev) = sent_now(&mut api, &mut hub);
     assert_eq!(
         (a[0]["id"].as_u64(), a[0]["success"].as_bool()),
-        (Some(3), Some(false))
+        (Some(5), Some(false))
     );
     assert_eq!(a[0]["error"]["code"], "remove_failed");
+    assert_eq!(
+        ev,
+        [
+            json!({"topic": "device_removal", "device": IDP, "status": "remove_failed", "reason": "no_response", "message": "no answer from the device"})
+        ]
+    );
     assert!(hub.take_removed().is_empty());
 
     let r = send(
         &mut api,
         &mut hub,
         s,
-        json!({"id": 4, "type": "devices/remove", "device": IDP, "force": true}),
+        json!({"id": 6, "type": "devices/remove", "device": IDP, "force": true}),
         t + 20_000,
     );
     assert_eq!(r[0]["result"]["status"], "removed", "{r:?}");
@@ -252,7 +333,7 @@ fn a_refused_removal_completes_when_the_device_leaves() {
         &mut api,
         &mut hub,
         s,
-        json!({"id": 5, "type": "devices/remove", "device": IDP}),
+        json!({"id": 7, "type": "devices/remove", "device": IDP}),
         t,
     );
     sim.run(&mut hub, t);
@@ -281,21 +362,21 @@ fn a_leave_or_child_timeout_completes_a_removal() {
     for aged_out in [false, true] {
         let (mut hub, mut sim, mut api, s) = setup();
         let t = T0 + 120_000;
-        send(
+        let r = send(
             &mut api,
             &mut hub,
             s,
-            json!({"id": 6, "type": "devices/remove", "device": IDR}),
+            json!({"id": 8, "type": "devices/remove", "device": IDR}),
             t,
         );
+        assert_eq!(r[0]["result"]["status"], "removing");
         hub.on_leave(REMOTE, REMOTE_NWK, Some(false), false, aged_out, t + 1_000);
         assert!(hub.device(IDR).is_none(), "aged out {aged_out}");
         sim.run(&mut hub, t + 1_000);
         assert!(purged(&sim, REMOTE));
-        assert_eq!(
-            answers(&mut api, &mut hub)[0]["result"]["status"],
-            "removed"
-        );
+        let (a, ev) = sent_now(&mut api, &mut hub);
+        assert!(a.is_empty(), "answered before: {a:?}");
+        assert_eq!(ev[0]["status"], "removed");
     }
 }
 
@@ -310,7 +391,7 @@ fn a_removal_can_be_cancelled() {
         &mut api,
         &mut hub,
         s,
-        json!({"id": 7, "type": "devices/remove", "device": IDR, "wait": false}),
+        json!({"id": 9, "type": "devices/remove", "device": IDR, "wait": false}),
         t,
     );
     assert_eq!(
@@ -321,7 +402,7 @@ fn a_removal_can_be_cancelled() {
         &mut api,
         &mut hub,
         s,
-        json!({"id": 8, "type": "devices/remove", "device": IDR}),
+        json!({"id": 10, "type": "devices/remove", "device": IDR, "wait": true}),
         t,
     );
     assert!(r.is_empty(), "joins the removal that waits");
@@ -329,23 +410,19 @@ fn a_removal_can_be_cancelled() {
         &mut api,
         &mut hub,
         s,
-        json!({"id": 9, "type": "devices/remove", "device": IDR, "cancel": true}),
+        json!({"id": 11, "type": "devices/remove", "device": IDR, "cancel": true}),
         t + 1,
     );
     assert_eq!(r[0]["result"]["status"], "cancelled");
-    let a = answers(&mut api, &mut hub);
+    let (a, ev) = sent_now(&mut api, &mut hub);
     assert_eq!(
         (a[0]["id"].as_u64(), a[0]["error"]["code"].as_str()),
-        (Some(8), Some("cancelled"))
+        (Some(10), Some("cancelled"))
     );
+    assert_eq!(ev[0]["status"], "cancelled");
     assert_eq!(record(&hub, IDR).get("removal"), None);
-    let battery = sim.dev(REMOTE).report(
-        1,
-        0x0001,
-        None,
-        &[(0x0021, TypedValue::uint(ZclType::U8, 180))],
-    );
-    hub.on_aps_indication(battery, t + 60_000);
+    let b = battery(&mut sim);
+    hub.on_aps_indication(b, t + 60_000);
     sim.run(&mut hub, t + 60_000);
     assert!(leaves(&sim).is_empty());
     assert!(hub.device(IDR).is_some());
@@ -353,7 +430,7 @@ fn a_removal_can_be_cancelled() {
         &mut api,
         &mut hub,
         s,
-        json!({"id": 10, "type": "devices/remove", "device": IDR, "cancel": true}),
+        json!({"id": 12, "type": "devices/remove", "device": IDR, "cancel": true}),
         t + 60_000,
     );
     assert_eq!(r[0]["error"]["code"], "invalid_value");

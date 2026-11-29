@@ -467,9 +467,17 @@ impl Bridge {
             }
             Pending::Response {
                 req,
-                data,
+                mut data,
                 transaction,
             } => {
+                // A removal the device has not confirmed yet (a sleepy
+                // device, until it wakes up): accepted, not done.
+                if ok && req == "device/remove" && v["result"]["status"] == "removing" {
+                    data["removal"] = "removing".into();
+                    let name = data["id"].as_str().unwrap_or_default();
+                    let m = format!("Removing '{name}': waiting for the device to confirm its leave (a sleepy device when it wakes up)");
+                    self.log("info", m);
+                }
                 let body = if ok {
                     Obj::new().with("data", data).with("status", "ok").j()
                 } else {
@@ -659,6 +667,12 @@ impl Bridge {
                 if let Some(id) = ev["id"].as_str() {
                     self.device_removed(id);
                 }
+            }
+            "device_removal" if ev["status"] == "remove_failed" => {
+                let id = ev["device"].as_str().unwrap_or_default();
+                let name = self.names.get(id).unwrap_or(id).to_string();
+                let m = ev["message"].as_str().unwrap_or("failed");
+                self.log("error", format!("Failed to remove '{name}': {m}"));
             }
             "resolution_changed" => {
                 if let Some(id) = ev["device"].as_str() {

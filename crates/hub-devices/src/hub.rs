@@ -3776,7 +3776,8 @@ impl<T: ZigbeeTransport> Hub<T> {
     /// [`Self::remove_request`]): a Zigbee device is asked to leave and
     /// removed once it confirms ([`remove`]), or at once with `force`.
     pub fn remove_device(&mut self, id: &str, force: bool, now: Millis) -> Result<(), ApiError> {
-        self.remove_request(id, force, false, false, now).map(drop)
+        self.remove_request(id, force, Some(false), false, now)
+            .map(drop)
     }
 
     /// ZDO Mgmt_Leave_req (rejoin false, children kept) to `nwk`, sent

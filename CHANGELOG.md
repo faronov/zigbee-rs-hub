@@ -35,11 +35,18 @@ install instructions and the list of merged pull requests. A pre-release
   with the reason. The device page then offers **Force remove**, which
   forgets the device at once (the leave request and the coordinator's
   removal still go out, without waiting), and **Keep**; Cancel stops a
-  removal that waits. `devices/remove` answers with the outcome (clients
-  that already use it, Home Assistant's "Delete device" and MQTT's
-  `bridge/request/device/remove` included, get the new behaviour); `wait:
-  false` answers at once, `cancel: true` stops a removal, `force: true`
-  removes at once. The device record's `removal` fields say where it is.
+  removal that waits. `devices/remove` answers `removed`, `removing` (a
+  sleeping device's request waits for it; also after 15 s without an
+  answer) or the error `remove_failed`, within 15 s by default; `wait`
+  chooses (`true`: the outcome however long, `false`: at once), `cancel:
+  true` stops a removal, `force: true` removes at once. The event
+  `device_removal` and the device record's `removal` fields say how it
+  goes. MQTT's `bridge/request/device/remove` answers like Zigbee2MQTT's
+  (`"removal": "removing"` for a sleeping device, the error with the
+  hub's reason). **Home Assistant:** "Delete device" now fails for a
+  device that does not answer, and a sleeping device's removal completes
+  when it wakes up; the integration needs a small update for this (and to
+  offer Force remove), released separately.
 - **A new device's interview starts once the trust center has seen it use
   the network key** (zigbee-rs NCP 0.1.5's `EVT_DEVICE_AUTHORIZED`, its
   announcement, or 5 s after the join with an older NCP), not at the join

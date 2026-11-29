@@ -96,8 +96,10 @@ pub enum Request {
         id: String,
         #[serde(default)]
         force: bool,
-        /// The answer waits for the outcome (default; API 1.6).
-        wait: bool,
+        /// The answer waits for the outcome, or not; by default while the
+        /// leave request is on its way, at most 15 s (API 1.6).
+        #[serde(default)]
+        wait: Option<bool>,
         /// Ends a removal that waits or failed (API 1.6).
         #[serde(default)]
         cancel: bool,
@@ -367,7 +369,7 @@ impl Request {
             "devices/remove" => R::DevicesRemove {
                 id: take(m, "device")?,
                 force: or_default(m, "force")?,
-                wait: opt(m, "wait")?.unwrap_or(true),
+                wait: opt(m, "wait")?,
                 cancel: or_default(m, "cancel")?,
             },
             "devices/reinterview" => R::DevicesReinterview {

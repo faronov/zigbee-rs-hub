@@ -593,6 +593,68 @@ fn tuya_trv_climate() {
     assert_eq!(tuya.len(), 2, "{tuya:?}");
 }
 
+/// `device/remove` as Zigbee2MQTT's, with a device that sleeps: the
+/// request is accepted at once (`"removal": "removing"`), the device stays
+/// until it wakes up and confirms, then it leaves the bridge. A device
+/// that does not answer: the response is the error within 15 s, and the
+/// log says why.
+#[test]
+fn device_remove_waits_for_the_device() {
+    const REMOTE: u64 = 0x00158d00010000aa;
+    let remote = SimDevice::new(REMOTE, 0x10AA, LogicalType::EndDevice, false, 0x115F)
+        .endpoint(1, 0x0104, 0x0006, &[0x0000, 0x0001], &[0x0006])
+        .basic("LUMI", "lumi.remote.b1acn01", 3);
+    let mut r = Rig::new(cfg(true));
+    r.join(remote);
+    r.join(light());
+    r.take();
+    r.now += 60_000;
+    r.mqtt(
+        "zigbee2mqtt/bridge/request/device/remove",
+        r#"{"id": "lumi.remote.b1acn01", "transaction": 1}"#,
+    );
+    assert_eq!(
+        r.json("zigbee2mqtt/bridge/response/device/remove"),
+        json!({"data": {"id": "lumi.remote.b1acn01", "block": false, "force": false, "removal": "removing"}, "status": "ok", "transaction": 1})
+    );
+    assert!(
+        r.json("zigbee2mqtt/bridge/logging")["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("Removing 'lumi.remote.b1acn01': waiting for the device")
+    );
+    assert!(r.hub.device("zb:00158d00010000aa").is_some());
+    // It wakes up (a button press): asked, it confirms, it is gone.
+    let press = r.sim.dev(REMOTE).ind(1, 0x0104, 0x0006, vec![0x19, 0x01, 0x02]);
+    r.hub.on_aps_indication(press, r.now);
+    r.pump();
+    assert!(r.hub.device("zb:00158d00010000aa").is_none());
+    assert_eq!(
+        r.json("zigbee2mqtt/bridge/event")["type"],
+        "device_leave"
+    );
+
+    // A light that is gone: the error after 15 s.
+    r.sim.dev(LIGHT).responsive = false;
+    r.take();
+    r.mqtt(
+        "zigbee2mqtt/bridge/request/device/remove",
+        r#"{"id": "TRADFRI bulb E27 WS opal 980lm"}"#,
+    );
+    assert!(r.last("zigbee2mqtt/bridge/response/device/remove").is_none(), "it waits");
+    r.hub.tick(r.now + 15_000);
+    r.pump();
+    assert_eq!(
+        r.json("zigbee2mqtt/bridge/response/device/remove"),
+        json!({"data": {}, "status": "error", "error": "no answer from the device"})
+    );
+    assert_eq!(
+        r.json("zigbee2mqtt/bridge/logging"),
+        json!({"level": "error", "message": "Failed to remove 'TRADFRI bulb E27 WS opal 980lm': no answer from the device"})
+    );
+    assert!(r.hub.device("zb:00158d0001000002").is_some());
+}
+
 #[test]
 fn bridge_requests() {
     let mut r = Rig::new(cfg(true));
