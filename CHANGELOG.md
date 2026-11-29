@@ -160,13 +160,99 @@ data.
 
 ### Tested on hardware
 
-**PLACEHOLDER (release 0.4.4): the HIL results go here before the tag
-`hub-v0.4.4`.**
+HIL on hub 9b3ea9b9 (main, this release's code) with zigbee-rs NCP 0.1.5:
+
+- **Thread BR board** (lab S3, 4 MB octal image) **with the H2:**
+  - the H2 updated to NCP 0.1.5; left in its ROM loader, it was reset by
+    the hub after 10 s, and the network resumed in 238 ms;
+  - stable across reboots;
+  - heap minimum free about 118.8 KB (0.4.3: about 118.7 KB).
+- **SONOFF Dongle Max:**
+  - the MG24 updated to NCP 0.1.5, both through Settings › Zigbee radio
+    firmware and through Home Assistant's radio firmware update; the
+    network kept, TX power +8 dBm, range −24…+20 dBm;
+  - removing a device:
+    - force removal: `removed` in 0.1 s;
+    - an awake sleepy device: `removed` in 0.4 s;
+    - a silent device: `removing` at once, then `cancel` → `cancelled`,
+      the device kept;
+  - re-pairing a removed device adopts it;
+  - the interview starts about 0.3 s after the announcement (not the 5 s
+    fallback) and completes 5.3 s after the join;
+  - a device that re-pairs under new addresses stays available;
+  - stable across reboots, the NCP is not reset;
+  - heap minimum free 73.7 KB under load with several clients, 79.7 KB
+    after a reboot.
 
 ### Known limitations
 
-**PLACEHOLDER (release 0.4.4): the known limitations go here, with the HIL
-results, before the tag `hub-v0.4.4`.**
+- **Not run on hardware:**
+  - `remove_failed` of an unreachable mains device (no mains device in
+    the lab);
+  - a legacy device that skips the link-key exchange (the NCP 0.1.5 fix
+    is host-tested; the lab's devices all do the exchange);
+  - a plain rejoin under a new address (only re-pairs ran);
+  - the web UI links in a real browser (only the served page was
+    checked);
+  - as in 0.4.3: an IKEA remote with old firmware (its binding to group
+    901, presses, rejoin), the leave request to a removed device that
+    comes back while joining is closed, and requests to two unicast
+    devices pipelining (groupcasts were used).
+- **Removal is held in memory:** a hub restart drops a pending removal,
+  and the device simply stays.
+- The 8 MB images (and the OTA image store) have not run on an 8 MB board
+  yet. The 4 MB octal image ran with Zigbee on the lab board; the 4 MB
+  quad image ran on a 2 MB quad-PSRAM S3 devkit without a radio, so Zigbee
+  on a quad-PSRAM board is still untested.
+- Resuming a partial interview is tested on the simulated backends only
+  (a failing interview step cannot be forced on hardware).
+- Migration: host-tested on both simulated backends (ZRHP and EZSP) with
+  Zigbee2MQTT and ZHA files. On hardware a Zigbee2MQTT-format import of
+  the Dongle Max's own network ran (preview `same`, names applied, devices
+  complete); an import onto another radio or network and a ZHA import
+  have not. Green Power devices are not imported (commission them again);
+  after a change of the coordinator IEEE some devices keep the old trust
+  center address (prefer a radio that takes the backup's IEEE); Z2M/ZHA
+  per-device settings and external converters are not imported
+  (`docs/migration.md`, Limits).
+- No hub A/B self-update on the 4 MB dev layout; no SoftAP setup (Wi-Fi
+  from the console or the browser console).
+- Of the definitions that use Zigbee2MQTT's vendor templates, 58 of 223
+  (`tuya`) and 99 of 178 (`lumi`) run; the others (e.g. Tuya and Aqara
+  lights, `tuya_light`, `lumi_light`) fall back as before, and the
+  device's diagnostics name what they lack.
+- An rx-on end device restored or imported from a backup becomes a
+  sleepy child of the coordinator (the backup format has no capability).
+- A zigbee-rs NCP 0.1.3 or older may keep a stale child table entry for a
+  device that moved to another network: backups list it, and a restore
+  re-creates it as a partial device (remove it with `devices/remove`).
+  NCP 0.1.4 ages such children out and backs up only live ones.
+- SONOFF Dongle Max: experimental. Ran on the lab unit: the network,
+  joining and interviews, reports, a network backup export and restore
+  onto the same network, the hub name and version, a Zigbee2MQTT-format
+  import of its own network, the 0.4.1 claim refusals and restore, the
+  MG24 firmware update in both directions with the hub on either NCP, also
+  through Home Assistant (above). Not yet run: Ethernet, `stock confirm`,
+  the self-update, installation through SONOFF's web console, a restore or
+  import onto another radio, the recovery claim of 0.4.1. The stock
+  EmberZNet 7.4.5 does not report the APS frame counter: its backups have
+  no TCLK counter, and a restore gives the APS counter a margin of 2²⁰
+  (note `counters_unknown`). No Green Power; no crash record (`hub/system`
+  `crash` is the S3's); at most 8 groups on the hub's endpoint with
+  SONOFF's NCP (its multicast table; an IKEA remote's group 901 and group
+  0 count); if the first boot cannot claim SONOFF's `files` partition the
+  hub keeps its data in RAM only (the banner says why). Not offered by the
+  web flasher (its erase option would wipe SONOFF's firmware): use
+  SONOFF's web console or esptool with the two USB parts, after the
+  otadata check.
+- SONOFF Dongle Max, while SONOFF's firmware is still in `ota_0` (USB or
+  web-console install): a hub image in `ota_1` that fails to boot (e.g. an
+  interrupted USB write) makes the bootloader start SONOFF's firmware,
+  which reformats the `files` partition. The hub's devices, names,
+  automations and settings are lost (the Zigbee network stays in the MG24
+  and the devices come back through the NCP import, unnamed). The
+  recovery claim and a hub backup bring back the devices and groups;
+  names, areas, automations and settings have to be set again.
 
 ## 0.4.3 (2026-11-29)
 
