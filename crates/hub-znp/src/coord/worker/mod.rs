@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use hub_coord::watchdog::{Health, Stuck, Verdict, Watchdog, WatchdogReport};
 use hub_coord::{
     ApsDst, ApsIndication, ApsRequest, BackendConfig, Capabilities, ChannelChange, Child, Code,
     CoordError, CoordEvent, CoordStatus, Coordinator, DiagCounter, Diagnostics, EndpointConfig,
@@ -55,6 +56,10 @@ const TWIN_MS: u64 = 1_000;
 /// counted an association this long after the window closed (as the
 /// app's `JOIN_GRACE_MS`).
 const JOIN_GRACE_MS: u64 = 10_000;
+/// How long Z-Stack boots after a reset before it answers: a CC2652P
+/// stick reports `SYS_RESET_IND` 3.6 to 4.4 s after its reset line
+/// (HIL). A new session after the watchdog's reset waits this long.
+const ZSTACK_BOOT_MS: u64 = 5_000;
 /// The hub's endpoint profile when a frame names none it registered.
 const HA_PROFILE: u16 = 0x0104;
 /// ZDO clusters (Zigbee spec 2.4.3).
@@ -125,6 +130,8 @@ pub(crate) struct Shared {
     pub(crate) status: Mutex<CoordStatus>,
     pub(crate) tx_power: Mutex<Option<i8>>,
     pub(crate) stopped: AtomicBool,
+    /// The watchdog's last report (refreshed once a second).
+    pub(crate) watchdog: Mutex<Option<WatchdogReport>>,
 }
 
 fn initial_status() -> CoordStatus {
@@ -174,6 +181,7 @@ impl ZnpCoordinator {
             status: Mutex::new(initial_status()),
             tx_power: Mutex::new(opts.tx_power),
             stopped: AtomicBool::new(false),
+            watchdog: Mutex::new(None),
         });
         let stack = opts.worker_stack;
         let confirm_timeout = opts.confirm_timeout;
@@ -501,6 +509,19 @@ struct Worker<T: Transport, C: Clock> {
     start: Option<SessionTimes>,
     failed_starts: u32,
     report_at: u64,
+    // NCP health watchdog.
+    wd: Option<Watchdog>,
+    /// The host's (SREQs answered, SREQ timeouts) it last saw.
+    wd_seen: (u32, u32),
+    wd_at: u64,
+    /// A job that holds it ran since its last second.
+    wd_hold: Option<&'static str>,
+    /// The transport's reset line reset the NCP (a session start's or the
+    /// watchdog's).
+    transport_line: bool,
+    /// No new session before this: the NCP boots after the watchdog's
+    /// reset.
+    boot_until: u64,
 }
 
 impl<T: Transport, C: Clock> Worker<T, C> {
@@ -513,6 +534,11 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     ) -> Self {
         let backoff_ms = opts.retry_min.as_millis() as u64;
         let tx_power = opts.tx_power;
+        // The backoff of an earlier run goes on.
+        let wd = opts.watchdog.clone().map(|c| {
+            let kept = opts.watchdog_store.as_ref().and_then(|s| s.load());
+            Watchdog::start(c, host.now_ms(), kept.as_ref())
+        });
         Self {
             host,
             opts,
@@ -563,6 +589,12 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             start: None,
             failed_starts: 0,
             report_at: 0,
+            wd,
+            wd_seen: (0, 0),
+            wd_at: 0,
+            wd_hold: None,
+            transport_line: false,
+            boot_until: 0,
         }
     }
 
@@ -578,6 +610,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             if !self.take_inbox() || self.events.is_closed() {
                 break;
             }
+            self.watchdog_tick();
             if self.lost {
                 self.lose_session();
                 continue;
@@ -629,6 +662,132 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         true
     }
 
+    /// The NCP health watchdog's second ([`hub_coord::watchdog`]): the
+    /// host's SREQ counters, the session and network, the holds; then a
+    /// keepalive (`UTIL_GET_DEVICE_INFO`) or a reset when it says so.
+    /// Only from the loop, never inside a job.
+    fn watchdog_tick(&mut self) {
+        let now = self.now();
+        if self.wd.is_none() || now < self.wd_at {
+            return;
+        }
+        self.wd_at = now + 1000;
+        let c = self.host.counters();
+        let (a0, t0) = std::mem::replace(&mut self.wd_seen, (c.sreq_answers, c.sreq_timeouts));
+        let health = match self.state {
+            SessionState::Ready if self.net == NetState::FormedDown => Health::NotReady,
+            SessionState::Ready => Health::Ready,
+            SessionState::Incompatible | SessionState::Stopped => Health::Exempt,
+            SessionState::Down | SessionState::Negotiating | SessionState::Resuming => {
+                Health::NotReady
+            }
+        };
+        // A job across its NCP reset holds it until the job ends.
+        let pending = self.pending.as_ref().map(|p| match p {
+            Pending::Form(..) => "form",
+            Pending::Leave(_) => "network reset",
+            Pending::Restore(..) => "restore",
+        });
+        let held = self
+            .wd_hold
+            .take()
+            .or(pending)
+            .or_else(|| self.opts.line.as_ref().and_then(|l| l.busy()));
+        let up = self.up;
+        let Some(wd) = self.wd.as_mut() else { return };
+        // Any answer in this second: the NCP's stack runs. Timeouts count
+        // with the session up only (a start pings a Z-Stack that boots).
+        if c.sreq_answers != a0 {
+            wd.answered(now);
+        } else if up {
+            for _ in 0..c.sreq_timeouts.wrapping_sub(t0).min(64) {
+                wd.timed_out(now);
+            }
+        }
+        wd.observe(now, health);
+        match wd.poll(now, held) {
+            Verdict::Ok => {}
+            Verdict::Probe => {
+                let timeout = wd.config().probe_timeout;
+                let answered = match self.host.call_with(&Request::GetDeviceInfo, timeout) {
+                    Ok(_) => true,
+                    Err(e) if is_link_error(&e) => {
+                        self.link_error(&e);
+                        return self.watchdog_publish();
+                    }
+                    Err(HostError::Timeout { .. }) => false,
+                    Err(_) => true,
+                };
+                let now = self.now();
+                if let Some(wd) = self.wd.as_mut() {
+                    wd.probed(now, answered);
+                }
+            }
+            Verdict::Reset(why) => {
+                let ok = self.watchdog_reset(why);
+                let now = self.now();
+                if let Some(wd) = self.wd.as_mut() {
+                    wd.reset_done(now, why, ok);
+                }
+            }
+        }
+        self.watchdog_publish();
+    }
+
+    /// The watchdog's reset: the board's line, else the transport's, else
+    /// `SYS_RESET_REQ`; a new session once Z-Stack booted
+    /// ([`ZSTACK_BOOT_MS`]). `true` when the reset went out.
+    fn watchdog_reset(&mut self, why: Stuck) -> bool {
+        let ok = if let Some(line) = &self.opts.line {
+            warn!("znp: NCP watchdog: {why}; resetting the NCP through its reset line");
+            line.reset()
+                .inspect_err(|e| warn!("znp: NCP watchdog: reset line: {e}"))
+                .is_ok()
+        } else {
+            match self.host.transport_mut().reset_radio() {
+                Ok(true) => {
+                    warn!("znp: NCP watchdog: {why}; reset the NCP through its reset line");
+                    self.transport_line = true;
+                    true
+                }
+                r => {
+                    if let Err(e) = r {
+                        warn!("znp: NCP watchdog: reset line: {e}");
+                    }
+                    warn!("znp: NCP watchdog: {why}; resetting the NCP with SYS_RESET_REQ");
+                    self.host
+                        .send(&Request::ResetReq { soft: true })
+                        .inspect_err(|e| warn!("znp: NCP watchdog: SYS_RESET_REQ: {e}"))
+                        .is_ok()
+                }
+            }
+        };
+        let now = self.now();
+        self.boot_until = now + ZSTACK_BOOT_MS;
+        if self.up {
+            self.lost = true;
+        } else {
+            self.retry_at = now;
+        }
+        ok
+    }
+
+    /// The report for the admin, and the memory kept when it changed (a
+    /// write per reset, and once when a stable NCP ends the streak).
+    fn watchdog_publish(&mut self) {
+        let now = self.now();
+        let line = self.opts.line.is_some() || self.transport_line;
+        let Some(wd) = self.wd.as_mut() else { return };
+        if let Some(m) = wd.take_changed()
+            && let Some(store) = &self.opts.watchdog_store
+        {
+            store.save(&m);
+        }
+        let mut r = wd.report(now);
+        r.reset_line = line;
+        *self.shared.watchdog.lock().unwrap() = Some(r);
+    }
+
     fn stopped(&mut self) {
         self.shared.stopped.store(true, Ordering::SeqCst);
         for m in self.shared.inbox.close() {
@@ -660,7 +819,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         if !self.holding() {
             self.drop_held_requests();
         }
-        if self.now() >= self.retry_at {
+        if self.now() >= self.retry_at.max(self.boot_until) {
             self.start_session();
             if !self.up {
                 self.pending_lost();
@@ -1222,6 +1381,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             d
         };
         let hello = self.host.connect()?;
+        self.transport_line |= hello.attempt == 1;
         if hello.attempt > 0 {
             info!(
                 "znp: the NCP answered after {}",

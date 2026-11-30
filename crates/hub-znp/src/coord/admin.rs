@@ -206,6 +206,10 @@ impl NetworkAdmin for ZnpAdmin {
         *self.shared.tx_power.lock().unwrap()
     }
 
+    fn watchdog(&self) -> Option<hub_coord::watchdog::WatchdogReport> {
+        self.shared.watchdog.lock().unwrap().clone()
+    }
+
     fn coordinator_tables(&self, routes: bool) -> TablesRead {
         match self.run(Op::Tables { routes }) {
             Some(Answer::Tables(t)) => t,

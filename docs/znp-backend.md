@@ -106,6 +106,29 @@ UART failure ends the session: `SessionEvent::Down`, every request on the
 NCP ends `Unknown(DeliveryUnknown)`, and a new session starts at once,
 then with a growing delay (1 s to 30 s).
 
+## NCP health watchdog
+
+As the other backends (`hub_coord::watchdog`, device-support 14.6),
+`ZnpOptions::watchdog`, on by default. Once a second the worker's loop
+(never inside a job) feeds it the SREQs the NCP answered (`sreq_answers`,
+an `RPC_ERROR` too) and those without an SRSP (`sreq_timeouts`; counted
+only with the session up: the pings of a session start meet a Z-Stack
+that boots for about 4 s after a reset), the session and the network
+(`NotReady` while the session is down or not ready, or a stored network
+is not up), and its holds: a formation, a network reset or a restore
+(also across the NCP reset in the middle of the job), an energy scan, a
+channel change, a backup, the board's line busy (`NcpLine::busy`: an NCP
+updater has the UART). Its keepalive is `UTIL_GET_DEVICE_INFO` (the
+stack's state; `SYS_PING` is answered by MT alone). A reset goes through
+`ZnpOptions::line` (the board's reset line), else the transport's
+(`Transport::reset_radio`: a stick's RTS, the board's NCP reset GPIO),
+else `SYS_RESET_REQ`; the new session then waits 5 s
+(`SYS_RESET_IND` came 3.6 to 4.4 s after a CC2652P's reset line), so its
+first ping does not find Z-Stack booting and reset it a second time. Its
+memory (the backoff) is kept across hub restarts through
+`ZnpOptions::watchdog_store` (the app's records, `znp/watchdog`); its
+report is `NetworkAdmin::watchdog` and `network/diagnostics` `watchdog`.
+
 ## Forming and leaving
 
 `form`: refused over a stored network. The NV is cleared
@@ -203,7 +226,7 @@ A confirm that never comes ends the request `Unknown` after
 | TX power | `SYS_SET_TX_POWER`; the operator's value is applied in every session |
 | neighbor and route tables | Mgmt_Lqi_req / Mgmt_Rtg_req to the coordinator (MT ZDO requests), page by page (3 neighbors, 10 routes a page); each page is taken only from the answer with its start index; inactive routes left out |
 | active scan | unsupported (Z-Stack scans for beacons only while it is on no network) |
-| diagnostics | the host's counters (frames, SREQs, timeouts, callbacks, resets, loopbacks, session start times) and the NWK frame counter |
+| diagnostics | the host's counters (frames, SREQs, answered SREQs, timeouts, callbacks, resets, loopbacks, session start times), the NWK frame counter and the watchdog |
 
 Z-Stack reports every ZDO response twice: `ZDP_IncomingData`
 (`zd_profile.c`) posts the raw frame to the MT task

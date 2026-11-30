@@ -66,6 +66,18 @@ fn parse_rtg(p: &[u8]) -> Option<(u8, u8, Vec<Route>)> {
 impl<T: Transport, C: Clock> Worker<T, C> {
     pub(super) fn admin(&mut self, job: Job) {
         let Job { op, slot } = job;
+        // The watchdog judges none of these (nor the NCP resets of a
+        // formation, a network reset or a restore); a scan has the radio
+        // for seconds, a formation for minutes.
+        self.wd_hold = match op {
+            Op::Form(_) => Some("form"),
+            Op::LeaveReset => Some("network reset"),
+            Op::EnergyScan { .. } => Some("scan"),
+            Op::ChangeChannel(_) => Some("channel change"),
+            Op::Backup { .. } => Some("backup"),
+            Op::RestoreCheck(..) | Op::Restore(..) => Some("restore"),
+            _ => self.wd_hold,
+        };
         let answer = match op {
             Op::Form(p) => return self.form_start(p, slot),
             Op::LeaveReset => return self.leave_start(slot),
@@ -155,6 +167,11 @@ impl<T: Transport, C: Clock> Worker<T, C> {
 
     /// The part of a job after its NCP reset, in the new session.
     pub(super) fn resume(&mut self, p: Pending) {
+        self.wd_hold = Some(match p {
+            Pending::Form(..) => "form",
+            Pending::Leave(_) => "network reset",
+            Pending::Restore(..) => "restore",
+        });
         match p {
             Pending::Form(params, slot) => {
                 let r = self.form_finish(params);
@@ -696,6 +713,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     pub(super) fn diagnostics(&mut self) -> Diagnostics {
         let mut d = Diagnostics {
             tx_power_set: self.tx_power,
+            watchdog: self.shared.watchdog.lock().unwrap().clone(),
             ..Diagnostics::default()
         };
         if let Some(n) = self.network {
@@ -754,6 +772,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             (0x0105, "rx_skipped_bytes", c.rx_skipped_bytes),
             (0x0201, "sreqs", c.sreqs),
             (0x0202, "sreq_timeouts", c.sreq_timeouts),
+            (0x0211, "sreq_answers", c.sreq_answers),
             (0x0203, "rpc_errors", c.rpc_errors),
             (0x0204, "stray_srsps", c.stray_srsps),
             (0x0205, "callbacks", c.callbacks),

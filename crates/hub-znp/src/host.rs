@@ -190,6 +190,8 @@ pub struct HostCounters {
     pub rx_bad_header: u32,
     pub rx_skipped_bytes: u32,
     pub sreqs: u32,
+    /// SREQs the NCP answered (an `RPC_ERROR` too).
+    pub sreq_answers: u32,
     pub sreq_timeouts: u32,
     pub rpc_errors: u32,
     /// SRSPs that answered no outstanding SREQ (a late one).
@@ -403,6 +405,7 @@ impl<T: Transport, C: Clock> ZnpHost<T, C> {
                         && req_id == id
                     {
                         self.counters.rpc_errors += 1;
+                        self.counters.sreq_answers += 1;
                         return Err(HostError::NotRecognized {
                             subsystem,
                             id,
@@ -416,6 +419,7 @@ impl<T: Transport, C: Clock> ZnpHost<T, C> {
                     self.counters.stray_srsps += 1;
                     continue;
                 }
+                self.counters.sreq_answers += 1;
                 return Response::decode(&f).map_err(|e| HostError::Malformed {
                     subsystem,
                     id,

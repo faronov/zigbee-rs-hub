@@ -107,6 +107,10 @@ pub struct SimConfig {
     /// How long a BDB formation takes to report the coordinator started
     /// (ms; a noisy channel).
     pub formation_ms: u64,
+    /// How long it boots after a reset (ms): `SYS_RESET_IND` then; frames
+    /// of the host before it are lost (a CC2652P stick: 3.6 to 4.4 s
+    /// after its reset line).
+    pub boot_ms: u64,
 }
 
 impl Default for SimConfig {
@@ -135,6 +139,7 @@ impl Default for SimConfig {
             latency_ms: 20,
             devices: Vec::new(),
             formation_ms: 0,
+            boot_ms: 400,
         }
     }
 }
@@ -178,6 +183,8 @@ pub struct SimZnp {
     hold_confirms: bool,
     held: Vec<Frame>,
     stalled: Option<(u8, u8)>,
+    mute: bool,
+    booting_until: u64,
     removals: Vec<([u8; 8], u16)>,
     resets: u32,
     /// The routing table (destination, status, next hop).
@@ -211,6 +218,8 @@ impl SimZnp {
             hold_confirms: false,
             held: Vec::new(),
             stalled: None,
+            mute: false,
+            booting_until: 0,
             removals: Vec::new(),
             resets: 0,
             routes: Vec::new(),
@@ -489,6 +498,17 @@ impl SimZnp {
     /// The NCP stops answering `(subsystem, id)` (`None`: answers again).
     pub fn stall(&mut self, cmd: Option<(u8, u8)>) {
         self.stalled = cmd;
+    }
+
+    /// A stuck stack: no frame of the host gets an answer (nor has an
+    /// effect), across resets too; it still boots and reports it.
+    pub fn mute(&mut self, on: bool) {
+        self.mute = on;
+    }
+
+    /// The board pulses its reset line.
+    pub fn reset_line(&mut self) {
+        self.reboot(0x01);
     }
 
     /// Sends an indication now.
@@ -778,8 +798,10 @@ impl SimZnp {
             self.osal.insert(nv::STARTUP_OPTION, vec![0]);
         }
         let v = self.cfg.version;
+        let boot = self.cfg.boot_ms;
+        self.booting_until = self.now + boot;
         self.later(
-            400,
+            boot,
             Callback::ResetInd {
                 reason,
                 transport: v.transport,
@@ -929,8 +951,11 @@ impl SimZnp {
 
     /// Handles one frame of the host.
     fn handle(&mut self, f: Frame) {
+        if self.now < self.booting_until {
+            return;
+        }
         self.requests.push((f.subsystem, f.id));
-        if self.stalled == Some((f.subsystem, f.id)) {
+        if self.mute || self.stalled == Some((f.subsystem, f.id)) {
             return;
         }
         let req = match Request::decode(&f) {

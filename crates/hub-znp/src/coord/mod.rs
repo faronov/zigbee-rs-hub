@@ -69,6 +69,21 @@
 //! zigpy-znp and zigbee-herdsman for Z-Stack 3.x.0); more wait in the
 //! queue, in order. Every request except APS data is a barrier.
 //!
+//! # NCP health watchdog
+//!
+//! Once a second the worker's loop (never a job) feeds
+//! [`hub_coord::watchdog`] the SREQs the NCP answered and those that timed
+//! out (with the session up only: not the pings of a start, while
+//! Z-Stack boots for about 4 s after a reset), the session and network
+//! state and its holds: a formation, a network reset, an energy scan, a
+//! channel change, a backup or a restore (also across the NCP reset of
+//! the job), the board's NCP line busy ([`ZnpOptions::line`]). It asks
+//! for a keepalive (`UTIL_GET_DEVICE_INFO`, which the stack answers) or a
+//! reset: through [`ZnpOptions::line`], else the transport's reset line,
+//! else `SYS_RESET_REQ`; the new session waits until the NCP booted, so
+//! its first ping does not reset it again. The backoff survives hub
+//! restarts through [`ZnpOptions::watchdog_store`].
+//!
 //! # Backup and restore
 //!
 //! The export reads the NV (NIB, active key, NWK frame counter of the
@@ -226,6 +241,21 @@ pub struct ZnpOptions {
     pub traffic_hold: Duration,
     /// Where the worker reports the link ([`LinkReport`]).
     pub link: Option<Arc<Mutex<LinkReport>>>,
+    /// The NCP health watchdog ([`hub_coord::watchdog`]; on by default):
+    /// a Z-Stack that stops answering is reset through
+    /// [`line`](Self::line), else the transport's reset line
+    /// ([`Transport::reset_radio`]), else with `SYS_RESET_REQ`; a new
+    /// session follows once it booted.
+    ///
+    /// [`Transport::reset_radio`]: crate::host::Transport::reset_radio
+    pub watchdog: Option<hub_coord::watchdog::WatchdogConfig>,
+    /// The board's reset line to the NCP, for the watchdog; its `busy`
+    /// holds the watchdog while an NCP updater has the UART.
+    pub line: Option<Arc<dyn hub_coord::watchdog::NcpLine>>,
+    /// Where the watchdog keeps its backoff across hub restarts (the
+    /// hub's records, `znp/watchdog`); `None`: every start begins a new
+    /// one.
+    pub watchdog_store: Option<Arc<dyn hub_coord::watchdog::WatchdogStore>>,
 }
 
 impl Default for ZnpOptions {
@@ -249,6 +279,9 @@ impl Default for ZnpOptions {
             traffic: None,
             traffic_hold: Duration::ZERO,
             link: None,
+            watchdog: Some(hub_coord::watchdog::WatchdogConfig::default()),
+            line: None,
+            watchdog_store: None,
         }
     }
 }

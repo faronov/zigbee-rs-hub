@@ -257,16 +257,18 @@ pub trait NetworkAdmin: Send + Sync {        // debug_assert!: never on the app 
 ```
 
 The NCP health watchdog (`hub_coord::watchdog`, device-support 14.6) is
-one decision state machine both backends run once a second on their own
-thread (ZRHP: the lifecycle thread, EZSP: the worker), fed with their
-command counters (answered, unanswered), their session and network state
-and their holds (operations, NCP update, `NcpControl::busy` /
+one decision state machine every backend runs once a second on its own
+thread (ZRHP: the lifecycle thread, EZSP and ZNP: the worker), fed with
+their command counters (answered, unanswered), their session and network
+state and their holds (operations, NCP update, `NcpControl::busy` /
 `NcpLine::busy` of the firmware). It asks for a keepalive or a reset; the
 backend resets through its reset line (ZRHP `NcpControl`, EZSP
-`EzspOptions::line`) or its own soft reset. Its `WatchdogMemory` (the
-backoff streak, the reset count, the last reset) is kept across hub
-restarts: ZRHP in the host store (`zrhp/watchdog`), EZSP through
-`EzspOptions::watchdog_store` (the hub's records, `ezsp/watchdog`).
+`EzspOptions::line`, ZNP `ZnpOptions::line` or the transport's) or its
+own soft reset. Its `WatchdogMemory` (the backoff streak, the reset
+count, the last reset) is kept across hub restarts: ZRHP in the host
+store (`zrhp/watchdog`), EZSP and ZNP through `EzspOptions::watchdog_store`
+/ `ZnpOptions::watchdog_store` (the hub's records, `ezsp/watchdog`,
+`znp/watchdog`).
 
 The OCB JSON stays in hub-app's `ocb.rs`. ZRHP's `Record` ⇄
 `BackupSink`/`RestoreEncoder` conversion moves into the adapter.
