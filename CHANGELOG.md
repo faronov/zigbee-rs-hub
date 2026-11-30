@@ -35,6 +35,13 @@ install instructions and the list of merged pull requests. A pre-release
   list, by another client or by a rule's action, also while the page was
   disconnected) is saved that way, not as it was when Edit was pressed,
   unless `enabled` was changed in the JSON.
+- **Web UI: a device's Bindings panel shows its bindings after a page
+  load** instead of "Not read yet." until the next change. The snapshot
+  of a subscription to both `groups` and `gp` had two `bindings` keys, and
+  the Green Power one replaced the devices'. The Green Power binding
+  records are now `gp_bindings` in the `gp` snapshot; `bindings` is the
+  `groups` topic's, as documented. Home Assistant's integration reads
+  neither.
 
 ## 0.4.4 (2026-11-29)
 

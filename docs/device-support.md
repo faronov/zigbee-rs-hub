@@ -2786,7 +2786,10 @@ API 1.2 added, for the web UI's Green Power tab (all additive):
 - `gp/commissioning/status`: the window, the pending GPDs and the recent
   failures, which were only events before, so a page reload loses nothing;
   the `gp` snapshot carries the same object as `gp_commissioning` (next to
-  `bindings`);
+  `gp_bindings`, the `gp/bindings/list` records; up to hub 0.4.4 they were
+  `bindings`, the key of the `groups` snapshot's binding records (14.9),
+  so a subscription to both topics got two `bindings` keys, and a client
+  kept the GP records where it expected the devices' bindings);
 - `gp/config/get` and the event `gp/config`: the sink configuration was
   write-only; `gp/config` keeps absent fields and validates its values;
 - the hub's own commissioning deadline: `gp/commissioning` is reported for

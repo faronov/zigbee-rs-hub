@@ -116,7 +116,8 @@ impl SnapshotStream {
             list(&mut steps, "bindings", None, Items::GroupBindings);
         }
         if has("gp") {
-            list(&mut steps, "bindings", None, Items::GpBindings);
+            // Not `bindings`: the `groups` topic's key (ZDO binding records).
+            list(&mut steps, "gp_bindings", None, Items::GpBindings);
             steps.push_back(Step::Field("gp_commissioning", Field::GpCommissioning));
         }
         if has("network") {
