@@ -136,6 +136,11 @@ jobs:
           docker build -f firmware/linux/Dockerfile --build-arg VERSION=ci -t zigbee-rs-hub:ci dist
           docker run --rm zigbee-rs-hub:ci --version
           docker run --rm zigbee-rs-hub:ci --radio sim --check-config | grep -x "data_dir: /data"
+          # As an unprivileged user on a new named volume (docs/linux.md, Docker).
+          docker run -d --name zrh-user --user 1000:1000 -v zrh-ci-data:/data zigbee-rs-hub:ci --radio sim
+          for _ in $(seq 30); do docker exec zrh-user test -s /data/token && break; sleep 1; done
+          docker exec zrh-user test -s /data/token || { docker logs zrh-user; exit 1; }
+          docker rm -f zrh-user
       - uses: actions/upload-artifact@v4
         with:
           name: zigbee-rs-hub-linux-x86_64

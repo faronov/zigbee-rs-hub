@@ -7,11 +7,14 @@
 #     -f firmware/linux/Dockerfile --build-arg VERSION=0.5.0 -t ghcr.io/faronov/zigbee-rs-hub:0.5.0 .
 #
 #   docker run -d --name zigbee-rs-hub --restart unless-stopped -p 8080:8080 \
+#     --user 1000:1000 --group-add "$(stat -Lc %g /dev/serial/by-id/usb-…)" \
 #     -v zigbee-rs-hub:/data --device /dev/serial/by-id/usb-…:/dev/zigbee \
 #     ghcr.io/faronov/zigbee-rs-hub --radio /dev/zigbee
 #
-# The Home Assistant add-on (faronov/ha-addons) runs this image with its
-# options in /data/options.json.
+# It runs as root unless started with --user (docs/linux.md, Docker: the
+# device node keeps the host's group, which --group-add gives the user).
+# The Home Assistant add-on (faronov/ha-addons) runs this image as root,
+# with its options in /data/options.json.
 FROM alpine:3.22
 
 ARG TARGETARCH
@@ -28,6 +31,9 @@ LABEL org.opencontainers.image.title="zigbee-rs-hub" \
       io.hass.version="${VERSION}"
 
 COPY bin/${TARGETARCH}${TARGETVARIANT}/zigbee-rs-hub /usr/bin/zigbee-rs-hub
+# /data for --user 1000:1000: a new named volume starts with this owner
+# (root, the default user, writes it too).
+RUN install -d -m 0700 -o 1000 -g 1000 /data
 
 ENV ZRH_DATA_DIR=/data
 VOLUME /data
