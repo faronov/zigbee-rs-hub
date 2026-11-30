@@ -48,12 +48,14 @@ fn pty() -> (File, PathBuf) {
     };
     assert_eq!(r, 0, "openpty: {}", std::io::Error::last_os_error());
     // SAFETY: openpty NUL-terminated the name; the slave descriptor is ours
-    // to close (the daemon opens the path).
+    // to close (the daemon opens the path), and the master's is not to be
+    // inherited by the daemon (it would keep the terminal from hanging up).
     let path = unsafe {
         let p = std::ffi::CStr::from_ptr(name.as_ptr())
             .to_string_lossy()
             .into_owned();
         libc::close(slave);
+        libc::fcntl(master, libc::F_SETFD, libc::FD_CLOEXEC);
         p
     };
     // SAFETY: a descriptor openpty just gave us.
