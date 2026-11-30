@@ -691,6 +691,13 @@ they reach the hub's log (`ncp`) also after the hub restarts on a freshly
 flashed NCP. A reset at the hub's start lost them. A boot without the hub
 (bring-up, no PSRAM) resets the MG24 as before.
 
+**A stuck MG24.** Once the hub runs, the NCP health watchdog of either
+backend (device-support 14.6) resets an MG24 that stops answering through
+GPIO15: a running NCP that answered the probe but whose stack is stuck is
+recovered too. It leaves the MG24 alone while the NCP updater has its UART
+(an update, the Gecko bootloader found at boot) and while the network kept
+before an update goes onto the new firmware.
+
 **Crash guard.** The ZRHP probe (at boot and after a flash) and the
 ZRHP backend's start (until its session is up and 10 s later, at most a
 minute) run armed (NVS `zrh/ncp_zguard`). A boot that finds the marker

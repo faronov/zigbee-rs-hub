@@ -756,3 +756,208 @@ fn a_silent_ncp_is_reset_once_at_the_start() {
     assert!(!hub.reset_if_silent(Duration::ZERO));
     assert_eq!(lines.resets.load(Ordering::SeqCst), 0);
 }
+
+/// The watchdog tests' thresholds: seconds instead of minutes (the
+/// lifecycle runs it once a second).
+fn fast_watchdog() -> hub_coord::watchdog::WatchdogConfig {
+    hub_coord::watchdog::WatchdogConfig {
+        timeouts: 5,
+        timeout_window: Duration::from_secs(30),
+        probe_every: Duration::from_millis(200),
+        probe_timeout: Duration::from_secs(1),
+        probe_misses: 3,
+        not_ready: Duration::from_secs(1),
+        grace: Duration::from_millis(500),
+        backoff_min: Duration::from_secs(5),
+        backoff_max: Duration::from_secs(10),
+        stable: Duration::from_secs(3600),
+    }
+}
+
+/// The reset line of the watchdog tests: counts the resets (when) and
+/// reboots the simulated NCP; `busy` as the Dongle Max's while its NCP
+/// updater has the UART.
+#[derive(Clone, Default)]
+struct WdLines {
+    resets: Arc<std::sync::Mutex<Vec<std::time::Instant>>>,
+    sim: Arc<std::sync::Mutex<Option<SimNcp>>>,
+    busy: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl crate::transport::NcpControl for WdLines {
+    fn reset(&mut self) -> std::io::Result<()> {
+        self.resets.lock().unwrap().push(std::time::Instant::now());
+        if let Some(sim) = self.sim.lock().unwrap().as_ref() {
+            sim.reboot();
+        }
+        Ok(())
+    }
+    fn enter_rom_loader(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn busy(&self) -> Option<&'static str> {
+        self.busy.load(Ordering::SeqCst).then_some("ncp update")
+    }
+}
+
+fn start_watched() -> (Hub, SimNcp, WdLines) {
+    let (hub, sim, lines) = start_watched_on(Store::volatile(), fast_watchdog(), false);
+    assert!(hub.wait_ready(T));
+    (hub, sim, lines)
+}
+
+/// A hub on `store` with `wd`, its NCP `stuck` from the start.
+fn start_watched_on(store: Store, wd: hub_coord::watchdog::WatchdogConfig, stuck: bool) -> (Hub, SimNcp, WdLines) {
+    let (host, ncp) = pipe::pair();
+    let sim = SimNcp::start(ncp);
+    sim.with(|s| s.stuck = stuck);
+    let lines = WdLines::default();
+    *lines.sim.lock().unwrap() = Some(sim.clone());
+    let (rx, tx) = host.split();
+    let mut cfg = HubConfig::default();
+    cfg.driver.lines = vec![Line::BR_DEFAULT];
+    cfg.watchdog = Some(wd);
+    let hub = Hub::start(cfg, rx, tx, Some(Box::new(lines.clone())), store, rng());
+    (hub, sim, lines)
+}
+
+/// The watchdog's memory in the host store.
+fn kept_watchdog(hub: &Hub) -> Option<hub_coord::watchdog::WatchdogMemory> {
+    hub.with_store(|s| s.kv_get(crate::lifecycle::WATCHDOG_KEY).and_then(hub_coord::watchdog::WatchdogMemory::decode))
+}
+
+/// A store as a restarted hub finds it: the watchdog's memory `kept`.
+fn store_with(kept: hub_coord::watchdog::WatchdogMemory) -> Store {
+    let mut store = Store::volatile();
+    store.kv_put(crate::lifecycle::WATCHDOG_KEY, &kept.encode()).unwrap();
+    store
+}
+
+/// The backoff survives hub restarts (a crash loop with a stuck NCP): the
+/// reset is kept in the host store, and a hub started on it waits the
+/// backoff before its first reset instead of resetting at once; a stable
+/// NCP ends the streak, kept once.
+#[test]
+fn watchdog_backoff_survives_a_hub_restart() {
+    let (hub, sim, lines) = start_watched();
+    assert_eq!(kept_watchdog(&hub), None);
+    sim.with(|s| s.stuck = true);
+    let t = std::time::Instant::now();
+    while lines.resets.lock().unwrap().is_empty() && t.elapsed() < Duration::from_secs(20) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let kept = kept_watchdog(&hub).expect("kept at the reset");
+    assert_eq!((kept.level, kept.resets), (1, 1));
+    hub.shutdown();
+    sim.stop();
+
+    // Restarted, the NCP still stuck: not ready after 1 s, but the first
+    // reset waits the backoff (5 s), as the next one would have.
+    let (hub, sim, lines) = start_watched_on(store_with(kept), fast_watchdog(), true);
+    let t = std::time::Instant::now();
+    std::thread::sleep(Duration::from_secs(4));
+    let r = hub.watchdog_report().unwrap();
+    assert!(lines.resets.lock().unwrap().is_empty(), "{r:?}");
+    assert!(r.resets == 1 && r.deferred >= 1 && r.backoff_s > 0, "{r:?}");
+    while lines.resets.lock().unwrap().is_empty() && t.elapsed() < Duration::from_secs(20) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let after = lines.resets.lock().unwrap()[0] - t;
+    assert!(after >= Duration::from_millis(4900), "{after:?}");
+    let kept = kept_watchdog(&hub).unwrap();
+    assert_eq!((kept.level, kept.resets), (2, 2));
+    hub.shutdown();
+    sim.stop();
+
+    // Restarted with a healthy NCP: after the stable period the streak
+    // ends and the backoff starts from the minimum again.
+    let wd = hub_coord::watchdog::WatchdogConfig { stable: Duration::from_secs(2), ..fast_watchdog() };
+    let (hub, sim, lines) = start_watched_on(store_with(kept), wd, false);
+    assert!(hub.wait_ready(T));
+    let t = std::time::Instant::now();
+    while kept_watchdog(&hub).is_some_and(|m| m.level > 0) && t.elapsed() < Duration::from_secs(20) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(kept_watchdog(&hub).map(|m| (m.level, m.resets)), Some((0, 2)));
+    assert_eq!(hub.watchdog_report().unwrap().backoff_s, 0);
+    assert!(lines.resets.lock().unwrap().is_empty());
+    hub.shutdown();
+    sim.stop();
+}
+
+/// A stuck NCP (the link acknowledges, nothing answers): missed
+/// keepalives reset it once through its reset line; still stuck after it,
+/// the next reset waits for the backoff.
+#[test]
+fn watchdog_resets_a_stuck_ncp_once_then_backs_off() {
+    use hub_coord::watchdog::Stuck;
+    let (hub, sim, lines) = start_watched();
+    hub.form(FormRequest::default()).unwrap();
+    sim.with(|s| s.stuck = true);
+    let t = std::time::Instant::now();
+    while lines.resets.lock().unwrap().len() < 2 && t.elapsed() < Duration::from_secs(30) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let resets = lines.resets.lock().unwrap().clone();
+    assert_eq!(resets.len(), 2, "{:?}", hub.watchdog_report());
+    // Three missed keepalives (1 s each).
+    assert!(resets[0] - t < Duration::from_secs(12), "{:?}", resets[0] - t);
+    assert!(resets[1] - resets[0] >= Duration::from_millis(4900), "{:?}", resets[1] - resets[0]);
+    let r = hub.watchdog_report().unwrap();
+    assert_eq!(r.resets, 2);
+    assert!(r.reset_line);
+    // Rebooted and still stuck: no session, held back by the backoff.
+    assert_eq!(r.last_reason, Some(Stuck::NotReady));
+    assert!(r.deferred >= 1, "{r:?}");
+    assert!(r.backoff_s > 0, "{r:?}");
+    hub.shutdown();
+    sim.stop();
+}
+
+/// A healthy network without traffic answers the keepalives: never reset.
+#[test]
+fn watchdog_never_resets_a_quiet_healthy_ncp() {
+    let (hub, sim, lines) = start_watched();
+    hub.form(FormRequest::default()).unwrap();
+    // A keepalive every other second (its answer counts as one).
+    std::thread::sleep(Duration::from_secs(7));
+    let r = hub.watchdog_report().unwrap();
+    assert!(r.probes >= 2, "{r:?}");
+    assert_eq!((r.resets, r.probe_misses, r.timeouts, r.deferred), (0, 0, 0, 0), "{r:?}");
+    assert!(lines.resets.lock().unwrap().is_empty());
+    assert!(sim.state().requests.iter().any(|(id, _)| *id == ids::SYS_GET_STATUS));
+    hub.shutdown();
+    sim.stop();
+}
+
+/// While an NCP image is staged (the S3's H2), or while an NCP updater
+/// has the NCP's lines (the Dongle Max's Gecko bootloader), a silent NCP
+/// is not reset.
+#[test]
+fn watchdog_holds_during_an_ncp_update() {
+    let (hub, sim, lines) = start_watched();
+    sim.with(|s| s.stuck = true);
+    let h = hub.clone();
+    std::thread::spawn(move || {
+        let (img, data) = image(0x0001_0100, 5000);
+        let _ = h.fw_update(&img, &mut SliceSource(data));
+    });
+    std::thread::sleep(Duration::from_secs(5));
+    let r = hub.watchdog_report().unwrap();
+    assert_eq!(r.held, Some("ncp update"), "{r:?}");
+    assert!(matches!(hub.status().fw, FwState::Staging { .. }), "{:?}", hub.status().fw);
+    assert_eq!(r.resets, 0);
+    assert!(lines.resets.lock().unwrap().is_empty());
+    hub.shutdown();
+    sim.stop();
+
+    let (hub, sim, lines) = start_watched();
+    lines.busy.store(true, Ordering::SeqCst);
+    sim.with(|s| s.stuck = true);
+    std::thread::sleep(Duration::from_secs(5));
+    let r = hub.watchdog_report().unwrap();
+    assert_eq!((r.held, r.resets), (Some("ncp update"), 0), "{r:?}");
+    assert!(lines.resets.lock().unwrap().is_empty());
+    hub.shutdown();
+    sim.stop();
+}

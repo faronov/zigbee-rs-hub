@@ -25,6 +25,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use hub_coord::RegistryState;
+use hub_coord::watchdog::{Health, Hold, Holds, Stuck, Verdict, Watchdog, WatchdogConfig, WatchdogMemory, WatchdogReport};
 use log::{error, info, warn};
 use zigbee_zrhp::codec::List;
 use zigbee_zrhp::msg::data::{ApsDataRequest, EvtApsDataConfirm};
@@ -95,12 +96,33 @@ impl ResumePolicy {
 }
 
 /// Hub settings.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct HubConfig {
     /// Link driver.
     pub driver: DriverConfig,
     /// Resume.
     pub resume: ResumePolicy,
+    /// The NCP health watchdog ([`hub_coord::watchdog`]; on by default):
+    /// an NCP that stops answering is reset through the [`NcpControl`]
+    /// (its reset line), else with `SYS_RESET`. `None`: off; always off
+    /// with [`ResumePolicy::read_only`].
+    pub watchdog: Option<WatchdogConfig>,
+}
+
+impl Default for HubConfig {
+    fn default() -> Self {
+        Self { driver: DriverConfig::default(), resume: ResumePolicy::default(), watchdog: Some(WatchdogConfig::default()) }
+    }
+}
+
+/// Host store key of the NCP health watchdog's [`WatchdogMemory`] (its
+/// backoff across hub restarts; backend scope).
+pub const WATCHDOG_KEY: &str = "zrhp/watchdog";
+
+/// The watchdog and the driver's health counters it last saw.
+struct WatchdogState {
+    wd: Watchdog,
+    seen: (u32, u32),
 }
 
 /// Network as the NCP reports it (`NWK_GET_INFO`).
@@ -275,6 +297,10 @@ struct Inner {
     registry: Mutex<RegistryState>,
     /// The NCP's log in the hub's.
     log: ncplog::NcpLog,
+    /// The NCP health watchdog, when it runs.
+    watchdog: Option<Mutex<WatchdogState>>,
+    /// Operations it judges nothing during (backup, restore, …).
+    holds: Holds,
 }
 
 /// The running hub core. Cheap to clone.
@@ -298,6 +324,12 @@ impl Hub {
             rng(&mut cookie);
         }
         let (client, events) = driver::start(cfg.driver, rx, tx, u32::from_le_bytes(cookie));
+        // A read-only observer never resets the NCP it shares. The backoff
+        // of an earlier run goes on (a hub that keeps restarting does not
+        // reset the NCP at every start).
+        let watchdog = cfg.watchdog.filter(|_| cfg.resume.adopt || cfg.resume.init_network).map(|c| {
+            Watchdog::start(c, 0, store.kv_get(WATCHDOG_KEY).and_then(WatchdogMemory::decode).as_ref())
+        });
         let status = HubStatus {
             session: SessionState::Down,
             ncp: None,
@@ -336,6 +368,8 @@ impl Hub {
             closed: std::sync::atomic::AtomicBool::new(false),
             registry: Mutex::new(registry),
             log: ncplog::NcpLog::new(log_level),
+            watchdog: watchdog.map(|wd| Mutex::new(WatchdogState { wd, seen: (0, 0) })),
+            holds: Holds::default(),
         });
         let hub = Hub { inner };
         let worker = hub.clone();
@@ -440,40 +474,171 @@ impl Hub {
 
     fn run(self, events: Receiver<DriverEvent>) {
         for ev in events {
-            match ev {
-                DriverEvent::SessionUp(session) => {
-                    let t0 = Instant::now();
-                    match self.resume(&session) {
-                        Ok(()) => {
-                            self.inner.client.resume_done();
-                            *self.inner.resumed_cookie.lock().unwrap() = session.ready.as_ref().map(|r| r.ncp_cookie);
-                            self.update(|s| {
-                                s.resumes += 1;
-                                s.last_resume = t0.elapsed();
-                            });
-                            info!("hub: resumed in {:?}", t0.elapsed());
-                        }
-                        Err(Error::LinkReset | Error::Closed) => {
-                            warn!("hub: session lost during resume; waiting for the next one");
-                        }
-                        Err(e) => {
-                            self.note_error(format!("resume: {e}"));
-                            self.inner.client.resume_done();
-                        }
-                    }
-                }
-                DriverEvent::Event(m) => {
-                    self.on_event(&m);
-                    self.inner.subscribers.lock().unwrap().retain_mut(|s| s(&m));
-                }
-                DriverEvent::Request(m) => self.on_ncp_request(&m),
-                DriverEvent::Incompatible(why) => self.note_error(format!("NCP incompatible: {why}")),
-                DriverEvent::PeerReset { .. } | DriverEvent::LinkLost { .. } | DriverEvent::LinkUp(_) => {
-                    self.update(|_| {});
-                }
-                DriverEvent::Stopped => break,
+            if !self.on_driver_event(ev) {
+                break;
             }
         }
+    }
+
+    /// One driver event; `false` once the driver stopped.
+    fn on_driver_event(&self, ev: DriverEvent) -> bool {
+        match ev {
+            DriverEvent::SessionUp(session) => {
+                let t0 = Instant::now();
+                match self.resume(&session) {
+                    Ok(()) => {
+                        self.inner.client.resume_done();
+                        *self.inner.resumed_cookie.lock().unwrap() = session.ready.as_ref().map(|r| r.ncp_cookie);
+                        self.update(|s| {
+                            s.resumes += 1;
+                            s.last_resume = t0.elapsed();
+                        });
+                        info!("hub: resumed in {:?}", t0.elapsed());
+                    }
+                    Err(Error::LinkReset | Error::Closed) => {
+                        warn!("hub: session lost during resume; waiting for the next one");
+                    }
+                    Err(e) => {
+                        self.note_error(format!("resume: {e}"));
+                        self.inner.client.resume_done();
+                    }
+                }
+            }
+            DriverEvent::Event(m) => {
+                self.on_event(&m);
+                self.inner.subscribers.lock().unwrap().retain_mut(|s| s(&m));
+            }
+            DriverEvent::Request(m) => self.on_ncp_request(&m),
+            DriverEvent::Incompatible(why) => self.note_error(format!("NCP incompatible: {why}")),
+            DriverEvent::PeerReset { .. } | DriverEvent::LinkLost { .. } | DriverEvent::LinkUp(_) => {
+                self.update(|_| {});
+            }
+            DriverEvent::Tick => self.watchdog_tick(),
+            DriverEvent::Stopped => return false,
+        }
+        true
+    }
+
+    fn now_ms(&self) -> u64 {
+        self.inner.started.elapsed().as_millis() as u64
+    }
+
+    /// The watchdog's second ([`DriverEvent::Tick`], [`hub_coord::watchdog`]):
+    /// the driver's counters, the session and network, the holds; then a
+    /// keepalive (`SYS_GET_STATUS`) or a reset when it says so. On this
+    /// thread: a keepalive to a stuck NCP holds the NCP's events back, of
+    /// which a stuck NCP sends none.
+    fn watchdog_tick(&self) {
+        let Some(wd) = &self.inner.watchdog else { return };
+        let health = self.watchdog_health();
+        let held = self.watchdog_held();
+        let (responses, timeouts) = self.inner.client.health();
+        let now = self.now_ms();
+        let (verdict, probe_timeout) = {
+            let mut w = wd.lock().unwrap();
+            let (r0, t0) = std::mem::replace(&mut w.seen, (responses, timeouts));
+            // Any answer in this second: the NCP's request handler runs.
+            if responses != r0 {
+                w.wd.answered(now);
+            } else {
+                for _ in 0..timeouts.wrapping_sub(t0).min(64) {
+                    w.wd.timed_out(now);
+                }
+            }
+            w.wd.observe(now, health);
+            (w.wd.poll(now, held), w.wd.config().probe_timeout)
+        };
+        match verdict {
+            Verdict::Ok => {}
+            Verdict::Probe => {
+                let answered = match self.inner.client.call_empty(ids::SYS_GET_STATUS, CallOpts::timeout(probe_timeout)) {
+                    Ok(_) | Err(Error::Status(_)) => Some(true),
+                    Err(Error::Timeout) if self.inner.client.state() == SessionState::Ready => Some(false),
+                    // The session's end, not the NCP's silence.
+                    Err(_) => None,
+                };
+                if let Some(a) = answered {
+                    wd.lock().unwrap().wd.probed(self.now_ms(), a);
+                }
+            }
+            Verdict::Reset(why) => {
+                let ok = self.watchdog_reset(why);
+                wd.lock().unwrap().wd.reset_done(self.now_ms(), why, ok);
+            }
+        }
+        // A write per reset, and once when a stable NCP ends the streak.
+        let changed = wd.lock().unwrap().wd.take_changed();
+        if let Some(m) = changed {
+            let mut store = self.inner.store.lock().unwrap();
+            if !self.inner.closed.load(std::sync::atomic::Ordering::SeqCst)
+                && let Err(e) = store.kv_put(WATCHDOG_KEY, &m.encode())
+            {
+                warn!("hub: NCP watchdog: its backoff not stored: {e}");
+            }
+        }
+    }
+
+    /// The session ready, and the hub's network up when it runs one.
+    fn watchdog_health(&self) -> Health {
+        match self.inner.client.state() {
+            SessionState::Stopped | SessionState::Incompatible => Health::Exempt,
+            SessionState::Ready => {
+                let (state, ours) = {
+                    let s = self.inner.status.lock().unwrap();
+                    (s.network_state, matches!(s.ownership, Ownership::Owned | Ownership::Unknown))
+                };
+                let stored = self.inner.store.lock().unwrap().state().network.is_some();
+                if self.inner.policy.init_network && stored && ours && state != 2 { Health::NotReady } else { Health::Ready }
+            }
+            _ => Health::NotReady,
+        }
+    }
+
+    /// Why the watchdog judges nothing now: an operation's hold, an NCP
+    /// image being staged or activated, a trial image not confirmed (a
+    /// reset rolls it back), the lines taken by an NCP updater.
+    fn watchdog_held(&self) -> Option<&'static str> {
+        if let Some(why) = self.inner.holds.current() {
+            return Some(why);
+        }
+        {
+            let s = self.inner.status.lock().unwrap();
+            if matches!(s.fw, FwState::Staging { .. } | FwState::Activated { .. }) {
+                return Some("ncp update");
+            }
+            if fw::running(&s.slots).is_some_and(|r| r.state == slot_state::RUNNING_TRIAL) {
+                return Some("trial image");
+            }
+        }
+        self.inner.control.lock().unwrap().as_ref().and_then(|c| c.busy())
+    }
+
+    /// The watchdog's reset: the reset line, else `SYS_RESET` (which an
+    /// NCP whose request handler is stuck may not take). `true` when it
+    /// went out.
+    fn watchdog_reset(&self, why: Stuck) -> bool {
+        let mut control = self.inner.control.lock().unwrap();
+        if let Some(c) = control.as_mut() {
+            warn!("hub: NCP watchdog: {why}; resetting the NCP through its reset line");
+            return c.reset().inspect_err(|e| warn!("hub: NCP watchdog: reset line: {e}")).is_ok();
+        }
+        drop(control);
+        warn!("hub: NCP watchdog: {why}; resetting the NCP with SYS_RESET (no reset line)");
+        self.inner.client.call(&SysReset { mode: 0, confirm: 0 }, CallOpts::timeout(Duration::from_secs(5))).is_ok()
+    }
+
+    /// The NCP health watchdog's report (`network/diagnostics`); `None`
+    /// when it is off.
+    pub fn watchdog_report(&self) -> Option<WatchdogReport> {
+        let wd = self.inner.watchdog.as_ref()?;
+        let mut r = wd.lock().unwrap().wd.report(self.now_ms());
+        r.reset_line = self.inner.control.lock().unwrap().is_some();
+        Some(r)
+    }
+
+    /// Holds the NCP health watchdog for `why` while the guard lives.
+    pub fn watchdog_hold(&self, why: &'static str) -> Hold<'_> {
+        self.inner.holds.hold(why)
     }
 
     fn opts(&self, timeout: Duration) -> CallOpts {
@@ -963,6 +1128,7 @@ impl Hub {
         if self.status().network_state != 0 {
             return Err(Error::Status(Status::AlreadyExists));
         }
+        let _hold = self.watchdog_hold("form");
         let rng = &self.inner.rng;
         let pan_id = req.pan_id.unwrap_or_else(|| loop {
             let mut b = [0u8; 2];

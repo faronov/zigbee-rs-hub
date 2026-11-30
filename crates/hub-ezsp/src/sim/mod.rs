@@ -309,6 +309,7 @@ pub struct SimNcp {
     holding: bool,
     busy_sends: u32,
     stall: Option<u16>,
+    mute: bool,
     random: u16,
     /// Callbacks sent just before the next response.
     early: Vec<Callback>,
@@ -382,6 +383,7 @@ impl SimNcp {
             holding: false,
             busy_sends: 0,
             stall: None,
+            mute: false,
             random: 0x1234,
             early: Vec::new(),
             permit: 0,
@@ -508,6 +510,13 @@ impl SimNcp {
         self.stall = frame_id;
     }
 
+    /// A stuck stack: no command gets a response (nor has an effect),
+    /// across resets too, while ASH still acknowledges frames and answers
+    /// RST.
+    pub fn mute(&mut self, on: bool) {
+        self.mute = on;
+    }
+
     /// The highest NWK frame counter the NCP held with its network up
     /// before its last reset: every counter its frames may have used then.
     pub fn nwk_counter_high_at_reset(&self) -> Option<u32> {
@@ -626,7 +635,7 @@ impl SimNcp {
         }
         self.last_sequence = h.sequence;
         self.commands.push(h.frame_id);
-        if self.stall == Some(h.frame_id) {
+        if self.mute || self.stall == Some(h.frame_id) {
             return;
         }
         if h.frame_id == id::VERSION {

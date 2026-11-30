@@ -338,6 +338,17 @@ pub struct EzspOptions {
     /// Where the worker reports the link ([`LinkReport`]), for a console
     /// or a status page of the firmware.
     pub link: Option<Arc<Mutex<LinkReport>>>,
+    /// The NCP health watchdog ([`hub_coord::watchdog`]; on by default):
+    /// an NCP that stops answering is reset through [`line`](Self::line),
+    /// else with a new session (its ASH reset restarts the NCP).
+    pub watchdog: Option<hub_coord::watchdog::WatchdogConfig>,
+    /// The board's reset line to the NCP (the Dongle Max's GPIO15), for
+    /// the watchdog; its `busy` holds the watchdog while an NCP updater
+    /// has the UART.
+    pub line: Option<Arc<dyn hub_coord::watchdog::NcpLine>>,
+    /// Where the watchdog keeps its backoff across hub restarts (the
+    /// hub's store); `None`: every start begins a new one.
+    pub watchdog_store: Option<Arc<dyn hub_coord::watchdog::WatchdogStore>>,
 }
 
 impl Default for EzspOptions {
@@ -359,6 +370,9 @@ impl Default for EzspOptions {
             traffic: None,
             traffic_hold: Duration::ZERO,
             link: None,
+            watchdog: Some(hub_coord::watchdog::WatchdogConfig::default()),
+            line: None,
+            watchdog_store: None,
         }
     }
 }

@@ -90,6 +90,9 @@ pub struct SimState {
     pub crash_trial: bool,
     /// Swallow requests with this ID (no response) while set.
     pub stall: Option<u16>,
+    /// A stuck stack: every request swallowed (no response), a reboot
+    /// included, while the link still acknowledges frames.
+    pub stuck: bool,
     /// Retry-cache hits served.
     pub retries_served: u32,
     /// Payloads of every `APS_DATA_REQUEST`.
@@ -275,6 +278,7 @@ impl SimNcp {
             prev: 0,
             crash_trial: false,
             stall: None,
+            stuck: false,
             retries_served: 0,
             aps: Vec::new(),
             log: Vec::new(),
@@ -509,7 +513,7 @@ impl SimNcp {
                                     if let Some(t) = s.trace.as_mut().filter(|_| !m.header.retry) {
                                         t.push((id, m.payload.to_vec()));
                                     }
-                                    s.stall == Some(id)
+                                    s.stuck || s.stall == Some(id)
                                 });
                                 if stalled {
                                     continue;

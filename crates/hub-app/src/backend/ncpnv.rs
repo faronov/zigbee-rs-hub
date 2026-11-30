@@ -37,6 +37,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use hub_coord::watchdog::{WatchdogMemory, WatchdogStore};
 use hub_coord::{
     BackendKind, CoordStatus, NetworkIdentity, NetworkOwnership, OwnerTag, OwnershipModel,
     RegistryState, SessionState,
@@ -266,6 +267,11 @@ impl NcpNvRecords {
         self.store.lock().unwrap_or_else(|p| p.into_inner())
     }
 
+    /// The backend-scoped key of the NCP health watchdog's memory.
+    fn watchdog_key(&self) -> String {
+        format!("{}/watchdog", self.backend.as_str())
+    }
+
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|p| p.into_inner())
     }
@@ -322,6 +328,27 @@ impl NcpNvRecords {
                 self.close_traffic();
             }
             RegistryState::Untagged | RegistryState::Unverified => self.close_traffic(),
+        }
+    }
+}
+
+impl std::fmt::Debug for NcpNvRecords {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NcpNvRecords").field("backend", &self.backend).finish_non_exhaustive()
+    }
+}
+
+/// The NCP health watchdog's backoff across hub restarts
+/// (`<backend>/watchdog`, written at each reset).
+impl WatchdogStore for NcpNvRecords {
+    fn load(&self) -> Option<WatchdogMemory> {
+        self.store().kv_get(&self.watchdog_key()).and_then(WatchdogMemory::decode)
+    }
+
+    fn save(&self, m: &WatchdogMemory) {
+        let key = self.watchdog_key();
+        if let Err(e) = self.store().kv_put(&key, &m.encode()) {
+            warn!("hub: {key}: {e}");
         }
     }
 }

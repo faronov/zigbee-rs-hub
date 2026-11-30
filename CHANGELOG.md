@@ -8,6 +8,28 @@ install instructions and the list of merged pull requests. A pre-release
 
 ## Unreleased
 
+### New
+
+- **NCP health watchdog** (S3 with the H2, Dongle Max on ZRHP and on
+  EmberZNet): an NCP whose link still answers but whose Zigbee stack is
+  stuck is reset. Since 0.4.2 the Dongle Max keeps a running zigbee-rs NCP
+  at the hub's start (for its boot log), and the S3 resets only an H2 that
+  does not answer at all, so such an NCP stayed stuck until a power cycle.
+  The hub now watches objective signals: 5 requests in a row the NCP did
+  not answer (within 2 min), 3 keepalives in a row unanswered (a cheap
+  status request after a minute without any answer, so a quiet network
+  without devices answers them and is never reset), or the session or the
+  network not up for 5 minutes. It resets through the board's reset line
+  (the H2's EN, the MG24's GPIO15), else the backend's own reset; the
+  first reset at once, then at least 5 minutes apart, doubling up to once
+  an hour; the backoff is kept across hub restarts, so a hub that keeps
+  restarting does not reset the NCP at every start. Never during an NCP update or the Gecko bootloader, a trial NCP
+  image, a backup, restore, network reset, formation, scan or channel
+  change, the restore onto a freshly flashed MG24, in bridge mode or
+  `hub rom`. Each reset is in the hub's log, in `network/diagnostics`
+  (`watchdog`: resets, the last reason, the backoff, what holds it) and
+  in the network log (`ncp_reset`).
+
 ### Fixes
 
 - **Edit loads the whole automation into the form.** Up to 0.4.4 the
@@ -35,6 +57,13 @@ install instructions and the list of merged pull requests. A pre-release
   list, by another client or by a rule's action, also while the page was
   disconnected) is saved that way, not as it was when Edit was pressed,
   unless `enabled` was changed in the JSON.
+- **Web UI: a device's Bindings panel shows its bindings after a page
+  load** instead of "Not read yet." until the next change. The snapshot
+  of a subscription to both `groups` and `gp` had two `bindings` keys, and
+  the Green Power one replaced the devices'. The Green Power binding
+  records are now `gp_bindings` in the `gp` snapshot; `bindings` is the
+  `groups` topic's, as documented. Home Assistant's integration reads
+  neither.
 
 ## 0.4.4 (2026-11-29)
 

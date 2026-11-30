@@ -696,7 +696,7 @@ Phase 1 sets `FC_CHECKPOINTS | RETRY_CACHE`, not `HOST_TABLES`
 | Mode | What runs |
 |---|---|
 | **bridge** (default; no NVS key) | `tbr-bridge` (0.2.7) unchanged: same USB identity and ports, CDC 0 bridge, console on CDC 1 |
-| **hub** | `hub-ncp` on UART1 (921 600 + RTS/CTS, IRAM ISR, 16 KiB RX ring), H2 EN/BOOT on GPIO7/8; CDC 0 idle; console on CDC 1 with `hub …` commands; the bridge commands that touch the H2 UART or EN/BOOT are refused. An H2 that has not answered 10 s after the hub's start (left in its ROM loader by a flash cut short) gets one EN pulse with BOOT released, logged; never when it answered, after `hub rom`, or over an NCP image being activated |
+| **hub** | `hub-ncp` on UART1 (921 600 + RTS/CTS, IRAM ISR, 16 KiB RX ring), H2 EN/BOOT on GPIO7/8; CDC 0 idle; console on CDC 1 with `hub …` commands; the bridge commands that touch the H2 UART or EN/BOOT are refused. An H2 that has not answered 10 s after the hub's start (left in its ROM loader by a flash cut short) gets one EN pulse with BOOT released, logged; never when it answered, after `hub rom`, or over an NCP image being activated. Later the NCP health watchdog resets an H2 that stops answering (device-support 14.6) |
 
 Console additions: `mode`, `mode bridge|hub` (persisted in NVS `hub/mode`,
 reboot), `mode hub once` (one boot in hub mode, any later reset returns to
@@ -1042,9 +1042,9 @@ blank lines and `//` comment lines in the script and style; `src/minify.rs`,
 which refuses constructs it cannot keep intact) and the modules alike, gzips
 each at build time (deterministic, pure Rust, no node toolchain) and derives
 strong ETags and the build hash (in every image variant the page must stay
-within 36 KiB gzipped, `hub_web::PAGE_BUDGET`, each module within its
+within 46 KiB gzipped, `hub_web::PAGE_BUDGET`, each module within its
 `MODULE_BUDGETS` entry and the page with all its modules within
-`TOTAL_BUDGET`, 44 KiB — `DEV_TOTAL_BUDGET`, 64 KiB, in the developer
+`TOTAL_BUDGET`, 62 KiB — `DEV_TOTAL_BUDGET`, 76 KiB, in the developer
 edition, devtools —, checked by the crate's tests, which also run every module in
 Node in one scope with the page); the hub answers
 `Content-Encoding: gzip`, `Cache-Control: no-cache` for the page and `304` on a matching

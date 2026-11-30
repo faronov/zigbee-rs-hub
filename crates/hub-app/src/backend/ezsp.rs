@@ -34,6 +34,10 @@ impl Backend {
         // Requests made while the records wait for a new session's network
         // wait with them (the app refuses new ones once they decided).
         opts.traffic_hold = records.traffic_hold();
+        // The NCP health watchdog's backoff survives hub restarts.
+        if opts.watchdog_store.is_none() {
+            opts.watchdog_store = Some(records.clone());
+        }
         Backend {
             coordinator: Box::new(move |cfg, events| {
                 let (coord, admin) =

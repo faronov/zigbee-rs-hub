@@ -158,6 +158,106 @@ fn a_device_removed_while_its_snapshot_is_sent_leaves_valid_json() {
     assert_eq!(devices[0]["id"], ids[0].as_str());
 }
 
+/// The keys of a snapshot's `event` object in order, duplicates kept
+/// (`serde_json::Value` keeps only the last of a duplicated key).
+fn event_keys(text: &str) -> Vec<String> {
+    use serde::de::{Deserializer, IgnoredAny, MapAccess, Visitor};
+    struct Keys(Vec<String>);
+    impl<'de> serde::Deserialize<'de> for Keys {
+        fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+            struct V;
+            impl<'de> Visitor<'de> for V {
+                type Value = Keys;
+                fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                    f.write_str("an object")
+                }
+                fn visit_map<A: MapAccess<'de>>(self, mut m: A) -> Result<Keys, A::Error> {
+                    let mut keys = Vec::new();
+                    while let Some(k) = m.next_key::<String>()? {
+                        m.next_value::<IgnoredAny>()?;
+                        keys.push(k);
+                    }
+                    Ok(Keys(keys))
+                }
+            }
+            d.deserialize_map(V)
+        }
+    }
+    #[derive(serde::Deserialize)]
+    struct Msg {
+        event: Keys,
+    }
+    serde_json::from_str::<Msg>(text).unwrap().event.0
+}
+
+#[test]
+fn snapshot_of_groups_and_gp_has_each_topics_bindings_once() {
+    let mut hub = hub_with(&["gp-zigbee-rs-switch"]);
+    let mut api = ApiServer::new("hub", "t");
+    let (s, _) = api.connect();
+    api.handle_text(&mut hub, s, r#"{"type": "auth", "token": "t"}"#, T0);
+    let mut sim = Sim::default();
+    sim.devices.push(light());
+    sim.join(&mut hub, 0x0017880100aabbcc, T0);
+    let gpd = crate::gp::types::GpdId::SrcId(0x00F4_0003);
+    let record = crate::gp::types::GpSinkRecord {
+        gpd_id: gpd,
+        device_id: 2,
+        communication_mode: 2,
+        group: 0x0B84,
+        assigned_alias: 0xFFFF,
+        flags: 0,
+        security_level: 0,
+        key_type: 0,
+        key: None,
+        frame_counter: 1,
+        groupcast_radius: 0,
+    };
+    let ev = crate::gp::types::GpEvent::Commissioned {
+        gpd_id: gpd,
+        device_id: 0x02,
+        flags: 0,
+        record,
+    };
+    hub.on_gp_event(ev, T0);
+    let r = call(
+        &mut api,
+        &mut hub,
+        s,
+        1,
+        json!({"type": "gp/bindings/create", "gpd": "gp:00f40003", "trigger": {"command_id": 0x22},
+               "target": {"device": "zb:0017880100aabbcc", "endpoint": 11},
+               "action": {"cluster": 6, "command": 2, "payload": {"mode": "fixed", "bytes": []}}, "executor": "hub"}),
+    );
+    assert_eq!(r["result"]["state"], "active", "{r}");
+    hub.zg_request(
+        "bindings/create",
+        &json!({"device": "zb:0017880100aabbcc", "endpoint": 11, "cluster": 6, "target": {"group": 1}}),
+        T0,
+    )
+    .unwrap();
+
+    let sub = r#"{"id":2,"type":"subscribe","topics":["gp","groups"]}"#;
+    let out = api.handle_text(&mut hub, s, sub, T0);
+    let keys = event_keys(&out[1]);
+    let mut unique = keys.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(unique.len(), keys.len(), "duplicate keys: {keys:?}");
+    let snap: J = serde_json::from_str(&out[1]).unwrap();
+    // `bindings`: the groups topic's binding records (14.9), as before.
+    let zdo = snap["event"]["bindings"].as_array().unwrap();
+    assert_eq!(zdo.len(), 1, "{zdo:?}");
+    assert_eq!(zdo[0]["device"], "zb:0017880100aabbcc");
+    assert_eq!(zdo[0]["pending"][0]["target"]["group"], 1);
+    // `gp_bindings`: the GP binding records (`gp/bindings/list`).
+    let gp = snap["event"]["gp_bindings"].as_array().unwrap();
+    assert_eq!(gp.len(), 1, "{gp:?}");
+    assert_eq!(gp[0]["gpd"], "gp:00f40003");
+    assert_eq!(gp[0]["executor"], "hub");
+    assert_eq!(snap["event"]["gp_commissioning"]["open"], false);
+}
+
 #[test]
 fn auth_subscribe_snapshot_deltas_and_commands() {
     let mut hub = hub_with(&["innr-sp120"]);

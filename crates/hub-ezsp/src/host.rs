@@ -335,6 +335,10 @@ impl EventReceiver {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HostStats {
     pub commands: u32,
+    /// Commands the NCP answered (`invalidCommand` too).
+    pub responses: u32,
+    /// Commands without a response within [`HostConfig::command_timeout`].
+    pub timeouts: u32,
     pub callbacks: u32,
     pub dropped_callbacks: u32,
     pub ncp_overflows: u32,
@@ -635,6 +639,7 @@ impl<T: Transport, C: Clock> EzspHost<T, C> {
         loop {
             match self.pump_until(deadline)? {
                 Some(Step::Done(r)) => {
+                    self.stats.responses += 1;
                     return match r {
                         Ok(Response::InvalidCommand { reason }) => {
                             Err(HostError::InvalidCommand { frame_id, reason })
@@ -644,7 +649,10 @@ impl<T: Transport, C: Clock> EzspHost<T, C> {
                 }
                 Some(Step::Failed(r)) => return Err(HostError::Link(r)),
                 Some(Step::Connected { .. }) => {}
-                None => return Err(HostError::Timeout { frame_id }),
+                None => {
+                    self.stats.timeouts += 1;
+                    return Err(HostError::Timeout { frame_id });
+                }
             }
         }
     }

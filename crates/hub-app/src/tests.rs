@@ -1727,3 +1727,59 @@ fn last_values_are_kept_over_a_restart() {
     assert!(sys["result"]["app"]["last_values"][1].is_u64(), "{sys}");
     app.shutdown();
 }
+
+/// The NCP health watchdog resets a stuck NCP through its reset line: the
+/// network log has the coordinator's `ncp_reset` (also as the
+/// `device_network` event), and `network/diagnostics` counts it.
+#[test]
+fn watchdog_reset_is_logged_and_counted() {
+    struct Lines(SimNcp);
+    impl hub_ncp::transport::NcpControl for Lines {
+        fn reset(&mut self) -> std::io::Result<()> {
+            self.0.with(|s| s.stuck = false);
+            self.0.reboot();
+            Ok(())
+        }
+        fn enter_rom_loader(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let (host, ncp_end) = pipe::pair();
+    let sim = SimNcp::start(ncp_end);
+    let (rx, tx) = host.split();
+    let mut hc = HubConfig::default();
+    hc.driver.lines = vec![Line::BR_DEFAULT];
+    hc.watchdog = Some(hub_coord::watchdog::WatchdogConfig {
+        probe_every: Duration::from_millis(200),
+        probe_timeout: Duration::from_millis(300),
+        grace: Duration::from_millis(500),
+        ..Default::default()
+    });
+    let ncp = Ncp::start(hc, rx, tx, Some(Box::new(Lines(sim.clone()))), Store::volatile(), rng());
+    assert!(ncp.wait_ready(T));
+    let app = App::start(ncp.clone(), cfg());
+    assert!(app.wait(T, |s| s.endpoint_registered));
+    let (sid, rx) = session(&app);
+    ok(&call(&app, sid, &rx, 1, json!({"type": "subscribe", "topics": ["network"]})));
+    sim.with(|s| s.stuck = true);
+    let event = loop {
+        let f: J = serde_json::from_str(&rx.recv_timeout(Duration::from_secs(20)).unwrap()).unwrap();
+        if f["event"]["topic"] == "device_network" {
+            break f["event"].clone();
+        }
+    };
+    let info = call(&app, sid, &rx, 2, json!({"type": "hub/info"}));
+    let coordinator = format!("zb:{}", ok(&info)["coordinator_ieee"].as_str().unwrap());
+    assert_eq!((&event["event"], &event["reason"], &event["nwk"]), (&json!("ncp_reset"), &json!("keepalive"), &json!(0)), "{event}");
+    assert_eq!(event["device"], coordinator.as_str());
+    let log = call(&app, sid, &rx, 3, json!({"type": "network/events"}));
+    assert!(ok(&log).as_array().unwrap().iter().any(|e| e["event"] == "ncp_reset"), "{log}");
+    assert!(ncp.wait_ready(T));
+    let d = call(&app, sid, &rx, 4, json!({"type": "network/diagnostics"}));
+    let w = &ok(&d)["watchdog"];
+    assert_eq!((&w["resets"], &w["last_reason"], &w["reset_line"]), (&json!(1), &json!("keepalive"), &json!(true)), "{w}");
+    assert_eq!(w["backoff_s"].as_u64().map(|s| s > 200), Some(true), "{w}");
+    stop(&app);
+    ncp.shutdown();
+    sim.stop();
+}

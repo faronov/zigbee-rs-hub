@@ -549,6 +549,9 @@ struct Runner {
     jobs: Sender<Input>,
     /// NCP cookie `hub/info` `maintenance` was computed for.
     maintenance_for: Option<u32>,
+    /// The NCP health watchdog's resets (in all runs) at the last look:
+    /// the ones after the first look go into the network log.
+    ncp_resets: Option<u32>,
     /// NCP cookie the hub endpoint's group memberships were replayed in.
     groups_for: Option<u32>,
     /// The catalog store and its downloads.
@@ -801,6 +804,7 @@ impl Runner {
             net,
             jobs,
             maintenance_for: None,
+            ncp_resets: None,
             groups_for: None,
             catalog: service,
             automations: Automations::default(),
@@ -1475,6 +1479,14 @@ impl Runner {
             s.session_up = ready;
             s.network_up = ready && st.network_state == NetState::Up;
             s.jobs = self.admin.jobs_running();
+        }
+        // The NCP health watchdog's resets go into the network log (its
+        // count includes earlier runs').
+        if let Some(w) = self.net.watchdog()
+            && self.ncp_resets.replace(w.resets).is_some_and(|n| n != w.resets)
+        {
+            let reason = w.last_reason.map_or("", |r| r.as_str());
+            self.engine.on_ncp_reset(self.engine.cfg.coordinator_ieee, reason, now);
         }
         let cookie = st.epoch;
         if ready && self.maintenance_for != cookie {

@@ -77,5 +77,19 @@
     "enabled": false
   },
   "tx_power_set": null,
-  "unsupported": []
+  "unsupported": [],
+  "watchdog": {
+    "backoff_s": 0,
+    "deferred": 0,
+    "failed": 0,
+    "held": null,
+    "last_reason": null,
+    "last_reset_s": null,
+    "not_ready_s": null,
+    "probe_misses": 0,
+    "probes": 0,
+    "reset_line": false,
+    "resets": 0,
+    "timeouts": 0
+  }
 }

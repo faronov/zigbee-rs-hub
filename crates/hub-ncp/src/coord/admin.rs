@@ -194,6 +194,10 @@ impl NetworkAdmin for ZrhpAdmin {
         self.hub.set_tx_power(dbm).map_err(coord_error)
     }
 
+    fn watchdog(&self) -> Option<hub_coord::watchdog::WatchdogReport> {
+        self.hub.watchdog_report()
+    }
+
     fn tx_power_setting(&self) -> Option<i8> {
         self.hub.stored_tx_power()
     }
@@ -381,6 +385,7 @@ impl NetworkAdmin for ZrhpAdmin {
             tx_power_set: ncp.stored_tx_power(),
             ezsp_hashed_tclk: Some(ncp.ncp_has(caps::EZSP_HASHED_TCLK)),
             ncp_log: self.ncp_log(None).ok(),
+            watchdog: ncp.watchdog_report(),
             unsupported,
             errors,
         }

@@ -157,6 +157,13 @@ unsupported EZSP version is reported `Session::Incompatible` (queued
 requests end `Unknown(LinkDown)`, new APS requests are refused) and tried
 every 30 s.
 
+A stuck NCP whose ASH layer still acknowledges frames (commands without a
+response, `networkState` keepalives unanswered, the network `formed_down`
+or no session for minutes) is reset by the NCP health watchdog
+(device-support 14.6, from the worker's loop, never inside a job): through
+`EzspOptions::line` (the Dongle Max's GPIO15), then a new session, whose
+ASH reset restarts the NCP also without a line.
+
 ## Configuration values
 
 Set before `networkInit`, in this order (`DEFAULT_CONFIG`). The tables come
@@ -545,8 +552,8 @@ export and restore for the keys it used.
 The EmberZNet counters (`readCounters`, or `readAndClearCounters` with
 reset) by name, the NWK frame counter, and host counters: ASH frames,
 retransmissions, ACKs, NAKs, CRC and other bad frames, discarded and stale
-RSTACKs, XOFF; EZSP commands, callbacks, callbacks with trailing bytes, bad
-frames and unexpected responses; NCP overflows, sessions, failed starts,
+RSTACKs, XOFF; EZSP commands, command timeouts, callbacks, callbacks with
+trailing bytes, bad frames and unexpected responses; NCP overflows, sessions, failed starts,
 devices left, route records, GP frames ignored; the UART driver's overruns
 and line errors (`Transport::line_errors`); and the last session start,
 phase by phase (`start_ms`, `start_reset_ms`, `start_version_ms`,
