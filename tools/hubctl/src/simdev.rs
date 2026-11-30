@@ -359,15 +359,16 @@ impl Control {
                     parent_of_new_node_id: 0,
                 })
             }),
-            // Z-Stack reports no refused join; a secured rejoin does not
-            // pass the trust center (the device announces itself).
+            // Z-Stack reports no refused join. It reports a join and a
+            // rejoin alike (`ZDO_TC_DEV_IND`, a secured rejoin too), then
+            // the device announces itself; the backend takes it for a join
+            // only while joining is open (`docs/znp-backend.md`).
             Ncp::Znp(_) if denied => {}
             Ncp::Znp(sim) => sim.ncp(|n| {
-                if how == 1 {
+                n.add_device(ieee.to_le_bytes(), nwk, false, Some(0));
+                n.callback(hub_znp::command::Callback::TcDevice { nwk, ieee: ieee.to_le_bytes(), parent: 0 });
+                if how != 0 {
                     n.announce(ieee.to_le_bytes(), nwk, 0x8E, 1);
-                } else {
-                    n.add_device(ieee.to_le_bytes(), nwk, false, Some(0));
-                    n.callback(hub_znp::command::Callback::TcDevice { nwk, ieee: ieee.to_le_bytes(), parent: 0 });
                 }
             }),
         }

@@ -13,8 +13,8 @@ Koenkk's Z-Stack 3.x.0 coordinator 20250321) from `hubctl` on a Mac: the
 session, forming, resuming, permit join, groups, TX power, energy scan,
 channel change, tables, backup, and a restore onto the stick ("On a
 CC2652P stick" below). No device has joined it yet. In no firmware image
-yet: the TI-radio boards (SLZB-06, SONOFF Dongle-MP10, UZG-01 with a
-remote radio) need their board profiles first ("In the firmware").
+yet: the TI-radio boards (SLZB-06, -06p7, SONOFF Dongle-MP10, UZG-01 with
+a remote radio) need an image with it first ("In the firmware").
 
 ## Targets
 
@@ -306,7 +306,8 @@ ID, PAN ID, key); the report gives the NWK frame counter read back.
 - **hub-app feature `znp`** (`dep:hub-znp`): `Backend::znp(transport,
   clock, ZnpOptions, store)` builds the backend with `NcpNvRecords`
   (records in the hub's own store, the TX power the operator set, the
-  shared traffic flag), as `Backend::ezsp`. With only `znp` the app links
+  shared traffic flag, the watchdog's memory `znp/watchdog`), as
+  `Backend::ezsp`. With only `znp` the app links
   no hub-ncp, zigbee-zrhp or hub-ezsp (CI checks the tree).
 - **`tests_backends` and the migration tests run on every backend**
   (`cargo test -p hub-app --features ezsp,znp`): join, interview, partial
@@ -315,8 +316,12 @@ ID, PAN ID, key); the report gives the NWK frame counter read back.
   (a Zigbee2MQTT Z-Stack backup with its TCLK seed restored onto the
   simulated stick), and ZNP's own: a backup restored onto a new stick
   (IEEE rewritten, keys and the seed written, the device's link key the
-  backup's) and a stick reset (the session resumes, traffic flows; after
-  a reset into another network nothing queued goes out).
+  backup's), a stick reset (the session resumes, traffic flows; after
+  a reset into another network nothing queued goes out), and the join
+  kinds: with joining closed an admission is a rejoin (logged and counted
+  as one; a removed device is asked to leave again), with joining open a
+  join, also through a router the backend opened joining on while the
+  hub's own window is closed.
 - **hubctl**: `--backend znp --sim [--sim-devices] serve` (the simulated
   stick with a network and three devices in its address manager) and
   `--backend znp --serial PATH [--baud N] [--no-reset] [--znp-trace]
@@ -332,9 +337,13 @@ ID, PAN ID, key); the report gives the NWK frame counter read back.
 `zrh-gateway` and `zrh-donglem` have a feature `znp` (in no image): it
 compiles the backend in, and the setting `ncp backend znp` (console) then
 starts the hub on it over the board's NCP UART without asking the NCP,
-the board's NCP reset line as the hardware reset. The images of boards
-with a TI radio will turn it on once their board profiles exist (pins of
-the SLZB-06 family, Dongle-MP10); the Dongle-M has an MG24 and keeps
+the board's NCP reset line as the hardware reset and the NCP health
+watchdog's (`znp::BoardLine`; held while an NCP updater has the UART,
+`ncp::watchdog_hold`). The images of boards
+with a TI radio will turn it on: the SLZB-06 family's profile exists
+(`hub_core::profile::SLZB_06`, untested; its image `zrh-slzb06` runs EZSP
+for the EFR32 models), an image for its TI models (SLZB-06, -06p7) and a
+Dongle-MP10 profile are follow-ups; the Dongle-M has an MG24 and keeps
 EZSP/ZRHP. `tbr-hub` (Thread BR board) does not link hub-znp.
 
 Size on the classic ESP32 (`zrh-donglem`, release, ESP-IDF 5.5.1):

@@ -96,7 +96,9 @@ simulated NCP:
                             true} (a new plug whose interview ends partial),
                             sim/announce {device, nwk}, sim/leave {device,
                             rejoin, aged_out (ZRHP: the child timed out)}
-                            (every backend)
+                            (every backend; Z-Stack does not say how, the ZNP
+                            backend reports a join while joining is open,
+                            else a secured rejoin)
   --sim-z2m-devices         instead: form on channel 15 and join four simulated
                             devices (sensor, light, plug, remote) that answer
                             the interview and commands and report; the remote

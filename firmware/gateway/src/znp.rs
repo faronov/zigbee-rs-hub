@@ -1,7 +1,8 @@
 //! The NCP UART as the ZNP backend's transport (feature `znp`): a TI
 //! Z-Stack 3.x.0 coordinator (`docs/znp-backend.md`) on the board's NCP
 //! UART, chosen with the setting `ncp backend znp`; the board's NCP reset
-//! line is the backend's hardware reset.
+//! line is the backend's hardware reset and the NCP health watchdog's
+//! ([`BoardLine`]).
 
 use std::io;
 use std::time::Duration;
@@ -62,5 +63,23 @@ impl Transport for BackendPort {
     fn line_errors(&self) -> LineErrors {
         use std::sync::atomic::Ordering::Relaxed;
         LineErrors { overruns: uart::OVERRUNS.load(Relaxed), errors: uart::LINE_ERRORS.load(Relaxed) }
+    }
+}
+
+/// The board's NCP reset line for the ZNP backend's NCP health watchdog;
+/// held while an NCP updater has the UART ([`crate::ncp::watchdog_hold`]).
+#[derive(Debug)]
+pub struct BoardLine;
+
+impl hub_coord::watchdog::NcpLine for BoardLine {
+    fn reset(&self) -> io::Result<()> {
+        if !uart::parked() {
+            lines::reset_to_app();
+        }
+        Ok(())
+    }
+
+    fn busy(&self) -> Option<&'static str> {
+        crate::ncp::watchdog_hold()
     }
 }

@@ -15,7 +15,9 @@ use super::{Backend, NcpNvRecords};
 impl Backend {
     /// The ZNP backend on `transport` (the radio's UART) and `clock`, with
     /// the hub's records in `store`. The TX power the operator set in an
-    /// earlier run (`znp/tx_power`) is applied unless `opts` sets one.
+    /// earlier run (`znp/tx_power`) is applied unless `opts` sets one; the
+    /// NCP health watchdog keeps its backoff in the records
+    /// (`znp/watchdog`) unless `opts` names another store.
     ///
     /// # Panics
     ///
@@ -33,6 +35,11 @@ impl Backend {
         // vouched for (the worker closes it when a session ends or starts).
         opts.traffic = Some(records.traffic());
         opts.traffic_hold = records.traffic_hold();
+        // The NCP health watchdog's backoff survives hub restarts
+        // (`znp/watchdog`).
+        if opts.watchdog_store.is_none() {
+            opts.watchdog_store = Some(records.clone());
+        }
         Backend {
             coordinator: Box::new(move |cfg, events| {
                 let (coord, admin) = ZnpCoordinator::start(transport, clock, opts, cfg, events).expect("ZNP worker thread");

@@ -151,7 +151,12 @@ pub fn start(board: &BoardProfile) -> Option<App> {
         #[cfg(feature = "znp")]
         BackendKind::Znp => {
             let port = crate::znp::BackendPort::from_claim(claim);
-            let opts = hub_znp::coord::ZnpOptions { baud: board.uart.line.baud, flow_control: board.uart.line.flow, ..Default::default() };
+            let opts = hub_znp::coord::ZnpOptions {
+                baud: board.uart.line.baud,
+                flow_control: board.uart.line.flow,
+                line: Some(Arc::new(crate::znp::BoardLine)),
+                ..Default::default()
+            };
             Backend::znp(port, hub_znp::SystemClock::default(), opts, store)
         }
         _ => {

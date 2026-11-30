@@ -42,6 +42,19 @@ fn plug() -> SimDevice {
         .attr(1, 0x0006, 0x0000, TypedValue::new(ZclType::BOOL, ZclValue::Bool(Some(false))))
 }
 
+#[cfg(feature = "znp")]
+const REPEATER: u64 = 0x5A52_5300_0000_0021;
+#[cfg(feature = "znp")]
+const REPEATER_NWK: u16 = 0x5A21;
+
+/// A router that joining can be opened on.
+#[cfg(feature = "znp")]
+fn repeater() -> SimDevice {
+    SimDevice::new(REPEATER, REPEATER_NWK, LogicalType::Router, true, 0x1234)
+        .endpoint(1, 0x0104, 0x0008, &[0x0000, 0x0003], &[])
+        .basic("zigbee-rs", "SIM-REPEATER", 1)
+}
+
 /// A simulated NCP as the suite drives it.
 trait SimLink: Send + Sync {
     /// Unicasts to a short address the NCP sent since the last call.
@@ -272,22 +285,14 @@ impl SimLink for Znp {
         self.sim.ncp(|n| n.incoming(i.src_nwk, i.src_ep, i.dst_ep, i.profile, i.cluster, i.group, &i.payload, i.lqi));
     }
 
-    /// Z-Stack reports a trust center join (`ZDO_TC_DEV_IND`, as an
-    /// association: it does not say how) and no refused one; a secured
-    /// rejoin (`how` 1) does not pass the trust center, the device
-    /// announces itself.
+    /// Z-Stack reports no refused join, and a join and a rejoin alike
+    /// (`ZDO_TC_DEV_IND`, here with the coordinator as the parent; after a
+    /// rejoin the device announces itself): the backend reports a join
+    /// within a joining window, else a secured rejoin.
     fn join_as(&self, ieee: u64, nwk: u16, how: u8, denied: bool) {
-        if denied {
-            return;
+        if !denied {
+            self.sim.ncp(|n| znp_admit(n, ieee, nwk, 0, how != 0));
         }
-        self.sim.ncp(|n| {
-            if how == 1 {
-                n.announce(ieee.to_le_bytes(), nwk, 0x8E, 1);
-            } else {
-                n.add_device(ieee.to_le_bytes(), nwk, false, Some(0));
-                n.callback(hub_znp::command::Callback::TcDevice { nwk, ieee: ieee.to_le_bytes(), parent: 0 });
-            }
-        });
     }
 
     fn leave(&self, ieee: u64, nwk: u16) {
@@ -300,6 +305,18 @@ impl SimLink for Znp {
 
     fn groups(&self) -> Vec<u16> {
         self.sim.ncp(|n| n.groups(1))
+    }
+}
+
+/// The Z-Stack trust center admits `ieee` (as `nwk`, through `parent`):
+/// its address manager entry, `ZDO_TC_DEV_IND`, and with `annce` the
+/// device's announcement.
+#[cfg(feature = "znp")]
+fn znp_admit(n: &mut hub_znp::sim::SimZnp, ieee: u64, nwk: u16, parent: u16, annce: bool) {
+    n.add_device(ieee.to_le_bytes(), nwk, false, Some(0));
+    n.callback(hub_znp::command::Callback::TcDevice { nwk, ieee: ieee.to_le_bytes(), parent });
+    if annce {
+        n.announce(ieee.to_le_bytes(), nwk, 0x8E, 1);
     }
 }
 
@@ -650,6 +667,52 @@ fn joins_refusals_rejoins_announcements_and_leaves_are_logged() {
         assert_eq!(get().get("unavailable_since"), None, "{kind:?}");
         rig.finish();
     }
+}
+
+/// ZNP: Z-Stack's trust center reports a join and a rejoin alike
+/// (`ZDO_TC_DEV_IND`). With joining closed nothing can associate: the
+/// backend reports a rejoin, logged as one (`rejoined`, `secured`) and
+/// counted for a known device; with joining open, a join (`association`).
+#[cfg(feature = "znp")]
+#[test]
+fn znp_an_admission_while_joining_is_closed_is_a_rejoin() {
+    const NEWCOMER: u64 = 0x5A52_5300_0000_0022;
+    let mut rig = Rig::new(Kind::Znp, true);
+    let answered = Arc::new(Mutex::new(Vec::new()));
+    let devs = Arc::new(Mutex::new(vec![plug()]));
+    rig.devices_shared(devs.clone(), answered);
+    let (sid, rx) = session(&rig.app);
+    let get = || ok(&call(&rig.app, sid, &rx, 2, json!({"type": "devices/get", "device": "zb:5a52530000000001"}))).clone();
+    let log = || ok(&call(&rig.app, sid, &rx, 3, json!({"type": "network/events"}))).as_array().unwrap().clone();
+
+    // A device the hub does not know yet (it was in the network before).
+    rig.link.join(PLUG, PLUG_NWK);
+    wait("the plug's state", || state(&rig.app, sid, &rx, SWITCH) == json!(false));
+    // It rejoins under a new address, then announces itself.
+    devs.lock().unwrap()[0].nwk = 0x5A11;
+    rig.link.join_as(PLUG, 0x5A11, 1, false);
+    wait("the rejoin and the announcement", || log().len() == 3);
+    // Joining open: a new device joins.
+    ok(&call(&rig.app, sid, &rx, 4, json!({"type": "network/permit_join", "duration_s": 60})));
+    rig.link.join(NEWCOMER, 0x5A22);
+    wait("the join", || log().len() == 4);
+
+    let l = log();
+    let pick = |e: &J| (e["event"].clone(), e["how"].clone(), e["device"].clone());
+    let plug_id = json!("zb:5a52530000000001");
+    assert_eq!(
+        l.iter().map(pick).collect::<Vec<_>>(),
+        [
+            (json!("rejoined"), json!("secured"), plug_id.clone()),
+            (json!("rejoined"), json!("secured"), plug_id.clone()),
+            (json!("announced"), J::Null, plug_id.clone()),
+            (json!("joined"), json!("association"), json!("zb:5a52530000000022")),
+        ],
+        "{l:?}"
+    );
+    assert_eq!((l[1]["nwk"].as_u64(), l[1]["prev_nwk"].as_u64()), (Some(0x5A11), Some(u64::from(PLUG_NWK))));
+    assert_eq!(get()["rejoins"], json!(1));
+    rig.finish();
 }
 
 /// A child the ZRHP NCP dropped after a timeout (`EVT_DEVICE_LEFT` reason
@@ -2080,13 +2143,9 @@ fn removed_device_stays_removed(kind: Kind, force: bool) {
             break f["event"].clone();
         }
     };
-    // Z-Stack: a secured rejoin does not pass the trust center, the hub
-    // hears the device's announcement.
-    #[cfg(feature = "znp")]
-    let via = if kind == Kind::Znp { "announce" } else { "rejoin" };
-    #[cfg(not(feature = "znp"))]
-    let via = "rejoin";
-    assert_eq!((back["device"].as_str(), back["via"].as_str()), (Some(plug_id), Some(via)), "{what}: {back}");
+    // Z-Stack's trust center reports the rejoin as it reports a join; with
+    // joining closed the ZNP backend says rejoin.
+    assert_eq!((back["device"].as_str(), back["via"].as_str()), (Some(plug_id), Some("rejoin")), "{what}: {back}");
     match kind {
         Kind::Zrhp => {
             let zsim = rig.zsim.clone().unwrap();
@@ -2182,7 +2241,24 @@ fn removal_waits_for_the_device_and_a_device_paired_again_is_adopted() {
         // Paired again with joining closed on the hub: a new join, adopted.
         wait(&format!("{what}: the forced leave request"), || leaves() == 3);
         devs.lock().unwrap()[0].zdo_silent.clear();
-        rig.link.join(PLUG, PLUG_NWK);
+        match kind {
+            // Z-Stack reports a join and a rejoin alike: the ZNP backend
+            // takes this one for a join because it came through the router
+            // the backend opened joining on (the hub's own window, which
+            // the host core counts, stays closed).
+            #[cfg(feature = "znp")]
+            Kind::Znp => {
+                devs.lock().unwrap().push(repeater());
+                rig.link.join(REPEATER, REPEATER_NWK);
+                let target = format!("zb:{REPEATER:016x}");
+                let listed = || call(&rig.app, sid, &rx, 7, json!({"type": "devices/get", "device": target}))["success"] == true;
+                wait(&format!("{what}: the router listed"), listed);
+                ok(&call(&rig.app, sid, &rx, 8, json!({"type": "network/permit_join", "duration_s": 60, "target": target})));
+                assert_eq!(rig.app.status().permit_join_s, 0, "{what}");
+                rig.znp.as_ref().unwrap().ncp(|n| znp_admit(n, PLUG, PLUG_NWK, REPEATER_NWK, false));
+            }
+            _ => rig.link.join(PLUG, PLUG_NWK),
+        }
         wait(&format!("{what}: adopted"), || get()["result"]["interview"] == "complete");
         assert_eq!(leaves(), 3, "{what}: not asked to leave");
 
