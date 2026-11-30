@@ -1,0 +1,24 @@
+# SMLIGHT SLZB-06 family (untested board profile, hub_core::profile::SLZB_06):
+# classic ESP32 without PSRAM, 16 MB flash, LAN8720 Ethernet. Applied after
+# firmware/gateway/sdkconfig.defaults and firmware/gateway/sdkconfig.no-psram.
+#
+# The image boots from the hub's own second-stage bootloader (built with
+# it, flashed with the partition table over USB): flash DIO at 40 MHz, the
+# safe mode for any module, and no minimum chip revision.
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_ESPTOOLPY_FLASHMODE_DIO=y
+CONFIG_ESPTOOLPY_FLASHFREQ_40M=y
+
+# The partition table is firmware/slzb06/partitions.csv, made with
+# tools/make-partition-table.sh (as firmware/hub's): A/B app slots of
+# 6 MiB and the `files` region, claimed blank at the first boot.
+
+# Console and logs on UART0 (the board's USB bridge).
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+CONFIG_ESP_CONSOLE_UART_BAUDRATE=115200
+
+# Internal EMAC + LAN8720 (RMII, 50 MHz in on GPIO0); configured at run
+# time from the board profile.
+CONFIG_ETH_USE_ESP32_EMAC=y
+
+CONFIG_APP_PROJECT_VER="zrh-slzb06-0.4.4"

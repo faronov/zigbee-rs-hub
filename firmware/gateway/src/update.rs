@@ -3,7 +3,8 @@
 //! into the other app slot of SONOFF's table with ESP-IDF's OTA functions
 //! (sequential writes: each sector is erased as it is reached), is checked
 //! (image header, chip, appended SHA-256 by `esp_ota_end`, the upload's
-//! SHA-256, a `zrh-donglem` image) and selected in `otadata`; the client
+//! SHA-256, an image of the running one's family: `zrh-donglem`,
+//! `zrh-slzb06`) and selected in `otadata`; the client
 //! then reboots the hub (`hub/reboot`, which saves the registry first).
 //!
 //! The hub runs from `ota_1` after its installation, so **its first update
@@ -31,8 +32,6 @@ use sha2::{Digest, Sha256};
 
 /// Largest decoded chunk.
 pub const CHUNK_MAX: usize = 4096;
-/// Version prefix of this firmware's images (`CONFIG_APP_PROJECT_VER`).
-pub const IMAGE_PREFIX: &str = "zrh-donglem";
 
 struct Upload {
     handle: sys::esp_ota_handle_t,
@@ -197,9 +196,12 @@ fn end() -> Result<J, ApiError> {
         e => return Err(esp_err("the image is not valid for this chip (esp_ota_end)", e)),
     }
     let (project, version) = app_in(up.part).unwrap_or_default();
-    if !version.starts_with(IMAGE_PREFIX) {
-        warn!("firmware: {project} {version} is not a {IMAGE_PREFIX} image: not selected");
-        return Err(err("unsupported", format!("{project} {version} is not a {IMAGE_PREFIX} image; not selected")));
+    // The running image's family (`zrh-donglem`, `zrh-slzb06`):
+    // `CONFIG_APP_PROJECT_VER` up to the version.
+    let family = crate::esp::app_family();
+    if !version.starts_with(&format!("{family}-")) {
+        warn!("firmware: {project} {version} is not a {family} image: not selected");
+        return Err(err("unsupported", format!("{project} {version} is not a {family} image; not selected")));
     }
     match unsafe { sys::esp_ota_set_boot_partition(up.part) } {
         sys::ESP_OK => {}

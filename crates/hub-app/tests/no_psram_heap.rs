@@ -1,0 +1,301 @@
+//! The app's heap under the no-PSRAM limits (`hub_core::resources`,
+//! `docs/no-psram.md`): the ZRHP backend on its simulated NCP, a network of
+//! simulated plugs, lights and sensors joined and interviewed, an API
+//! session's snapshot. Counted with this test binary's own allocator, on
+//! the host (64-bit: pointers and `usize` take twice the bytes of the
+//! classic ESP32, so the device needs less than measured here).
+
+#![cfg(feature = "zrhp")]
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
+use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use hub_app::{App, AppConfig, Backend};
+use hub_core::resources::Resources;
+use hub_devices::testutil::sim::SimDevice;
+use hub_devices::transport::{ApsDst, ApsRequest, TxOptions};
+use hub_devices::zcl::{TypedValue, ZclType, ZclValue};
+use hub_devices::zdo::LogicalType;
+use hub_ncp::lifecycle::{FormRequest, Hub as Ncp, HubConfig, Rng};
+use hub_ncp::sim::SimNcp;
+use hub_ncp::store::Store;
+use hub_ncp::transport::{Line, pipe};
+use serde_json::{Value as J, json};
+use zigbee_zrhp::codec::{Reader, Wire};
+use zigbee_zrhp::msg::data::{ApsDataRequest, ApsDst as Dst};
+use zigbee_zrhp::msg::ids;
+use zigbee_zrhp::msg::network::EvtDeviceJoined;
+use zigbee_zrhp::types::Ieee;
+
+struct Counting;
+
+static LIVE: AtomicIsize = AtomicIsize::new(0);
+static PEAK: AtomicIsize = AtomicIsize::new(0);
+
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        let live = LIVE.fetch_add(l.size() as isize, Ordering::SeqCst) + l.size() as isize;
+        PEAK.fetch_max(live, Ordering::SeqCst);
+        unsafe { System.alloc(l) }
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        LIVE.fetch_sub(l.size() as isize, Ordering::SeqCst);
+        unsafe { System.dealloc(p, l) }
+    }
+}
+
+#[global_allocator]
+static A: Counting = Counting;
+
+const T: Duration = Duration::from_secs(20);
+
+/// The tests of this binary one at a time (one heap counter).
+static SERIAL: Mutex<()> = Mutex::new(());
+
+fn rng() -> Rng {
+    let n = Arc::new(AtomicU32::new(7));
+    Arc::new(move |buf: &mut [u8]| {
+        for b in buf {
+            *b = (n.fetch_add(0x9E37_79B9, Ordering::Relaxed) >> 11) as u8;
+        }
+    })
+}
+
+fn session(app: &App) -> (u64, Receiver<String>) {
+    let (tx, rx) = mpsc::channel();
+    let sid = app.connect(Box::new(tx)).unwrap();
+    rx.recv_timeout(T).unwrap();
+    app.text(sid, json!({"type": "auth", "token": "secret"}).to_string());
+    let ok: J = serde_json::from_str(&rx.recv_timeout(T).unwrap()).unwrap();
+    assert_eq!(ok["type"], "auth_ok", "{ok}");
+    (sid, rx)
+}
+
+fn call(app: &App, sid: u64, rx: &Receiver<String>, id: u64, mut body: J) -> J {
+    body["id"] = id.into();
+    app.text(sid, body.to_string());
+    loop {
+        let f: J = serde_json::from_str(&rx.recv_timeout(T).unwrap()).unwrap();
+        if f["type"] == "result" && f["id"] == id {
+            return f;
+        }
+    }
+}
+
+/// A plug with metering (router), a colour light (router) or a
+/// temperature/humidity sensor (end device).
+fn device(i: u16) -> SimDevice {
+    let ieee = 0x5A52_5300_0001_0000 | u64::from(i);
+    let nwk = 0x1000 + i;
+    match i % 3 {
+        0 => SimDevice::new(ieee, nwk, LogicalType::Router, true, 0x1234)
+            .endpoint(1, 0x0104, 0x0051, &[0x0000, 0x0003, 0x0004, 0x0005, 0x0006, 0x0702, 0x0B04], &[])
+            .basic("zigbee-rs", "SIM-PLUG-M", 1)
+            .attr(1, 0x0006, 0x0000, TypedValue::new(ZclType::BOOL, ZclValue::Bool(Some(false))))
+            .attr(1, 0x0702, 0x0000, TypedValue::uint(ZclType::U48, 1234))
+            .attr(1, 0x0B04, 0x050B, TypedValue::new(ZclType::I16, ZclValue::Int(42))),
+        1 => SimDevice::new(ieee, nwk, LogicalType::Router, true, 0x1234)
+            .endpoint(11, 0x0104, 0x010D, &[0x0000, 0x0003, 0x0004, 0x0005, 0x0006, 0x0008, 0x0300], &[])
+            .basic("zigbee-rs", "SIM-LIGHT", 1)
+            .attr(11, 0x0006, 0x0000, TypedValue::new(ZclType::BOOL, ZclValue::Bool(Some(true))))
+            .attr(11, 0x0008, 0x0000, TypedValue::uint(ZclType::U8, 128))
+            .attr(11, 0x0300, 0x0007, TypedValue::uint(ZclType::U16, 300))
+            .attr(11, 0x0300, 0x0008, TypedValue::uint(ZclType::ENUM8, 2)),
+        _ => SimDevice::new(ieee, nwk, LogicalType::EndDevice, true, 0x1234)
+            .endpoint(1, 0x0104, 0x0302, &[0x0000, 0x0001, 0x0003, 0x0402, 0x0405], &[])
+            .basic("zigbee-rs", "SIM-TH", 3)
+            .attr(1, 0x0001, 0x0021, TypedValue::uint(ZclType::U8, 180))
+            .attr(1, 0x0402, 0x0000, TypedValue::new(ZclType::I16, ZclValue::Int(2150)))
+            .attr(1, 0x0405, 0x0000, TypedValue::uint(ZclType::U16, 4500)),
+    }
+}
+
+fn join(sim: &SimNcp, d: &SimDevice) {
+    let ev = EvtDeviceJoined { nwk: d.nwk, ieee: Ieee::from_u64(d.ieee), parent_nwk: 0, join_type: 0, capability: 0x8E, decision: 0 };
+    sim.inject_event(ids::EVT_DEVICE_JOINED, hub_ncp::driver::encode_body(&ev).unwrap());
+}
+
+/// The simulated devices answer the hub's unicasts through the simulated NCP.
+fn pump(sim: SimNcp, devs: Arc<Mutex<Vec<SimDevice>>>, stop: Arc<AtomicBool>) -> thread::JoinHandle<()> {
+    thread::spawn(move || {
+        while !stop.load(Ordering::SeqCst) {
+            // The simulator's own records are not the hub's memory.
+            let raw = sim.with(|s| {
+                s.requests = Vec::new();
+                s.log = Vec::new();
+                std::mem::take(&mut s.aps)
+            });
+            for p in raw {
+                let Ok(r) = ApsDataRequest::read(&mut Reader::new(&p)) else { continue };
+                let Dst::Nwk(nwk) = r.dst else { continue };
+                let req = ApsRequest {
+                    dst: ApsDst::Nwk(nwk),
+                    dst_ep: r.dst_ep,
+                    src_ep: r.src_ep,
+                    profile: r.profile,
+                    cluster: r.cluster,
+                    payload: r.asdu.to_vec(),
+                    options: TxOptions::default(),
+                };
+                let inds = {
+                    let mut devs = devs.lock().unwrap();
+                    let Some(d) = devs.iter_mut().find(|d| d.nwk == nwk) else { continue };
+                    d.answer(&req)
+                };
+                for i in inds {
+                    let p = hub_ncp::sim::indication(i.src_nwk, i.src_ieee.unwrap_or(0), i.src_ep, i.dst_ep, i.profile, i.cluster, &i.payload);
+                    sim.inject_event(ids::EVT_APS_DATA_INDICATION, p);
+                }
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+    })
+}
+
+/// The simulated devices themselves (their descriptors and attributes),
+/// measured the same way: subtracted from the app's count.
+fn sim_devices_bytes(n: u16) -> isize {
+    let before = live();
+    let v: Vec<SimDevice> = (0..n).map(device).collect();
+    let bytes = live() - before;
+    drop(v);
+    bytes
+}
+
+fn interviewed(app: &App, sid: u64, rx: &Receiver<String>) -> usize {
+    let list = call(app, sid, rx, 900, json!({"type": "devices/list"}));
+    list["result"].as_array().map_or(0, |a| a.iter().filter(|d| d["interview"] == "complete").count())
+}
+
+fn live() -> isize {
+    LIVE.load(Ordering::SeqCst)
+}
+
+struct Net {
+    sim: SimNcp,
+    ncp: Ncp,
+    app: App,
+    stop: Arc<AtomicBool>,
+    pump: Option<thread::JoinHandle<()>>,
+}
+
+impl Net {
+    /// The app with the no-PSRAM profile's limits on a formed network whose
+    /// `n` simulated devices answer it (not joined yet).
+    fn start(n: u16) -> Net {
+        let r = Resources::no_psram();
+        let (host, ncp_end) = pipe::pair();
+        let sim = SimNcp::start(ncp_end);
+        let (rx_end, tx_end) = host.split();
+        let mut hc = HubConfig::default();
+        hc.driver.lines = vec![Line::BR_DEFAULT];
+        let ncp = Ncp::start(hc, rx_end, tx_end, None, Store::volatile(), rng());
+        assert!(ncp.wait_ready(T));
+        ncp.form(FormRequest { channel_mask: 1 << 15, ..FormRequest::default() }).unwrap();
+        let cfg = AppConfig {
+            api_token: "secret".into(),
+            builtin_catalog: r.builtin_catalog,
+            kept_map_bytes: r.kept_map_bytes,
+            max_devices: r.max_devices,
+            diag_frames: r.diag_frames,
+            ..AppConfig::default()
+        };
+        let app = App::start_backend(Backend::zrhp(ncp.clone()), cfg, None);
+        assert!(app.wait(T, |s| s.endpoint_registered));
+        let devs = Arc::new(Mutex::new((0..n).map(device).collect::<Vec<_>>()));
+        let stop = Arc::new(AtomicBool::new(false));
+        let pump = Some(pump(sim.clone(), devs, stop.clone()));
+        Net { sim, ncp, app, stop, pump }
+    }
+
+    fn finish(mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(p) = self.pump.take() {
+            p.join().unwrap();
+        }
+        assert!(self.app.shutdown());
+        self.ncp.shutdown();
+        self.sim.stop();
+    }
+}
+
+fn wait_interviewed(app: &App, sid: u64, rx: &Receiver<String>, n: usize) {
+    let t = Instant::now();
+    while interviewed(app, sid, rx) < n {
+        assert!(t.elapsed() < Duration::from_secs(120), "{} of {n} interviewed", interviewed(app, sid, rx));
+        thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// What the app holds with the profile's device limit reached: the heap
+/// per interviewed device and the peak of a second client's snapshot.
+#[test]
+fn devices_and_a_snapshot_fit_the_no_psram_budget() {
+    let _serial = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+    let n = Resources::no_psram().max_devices.unwrap() as u16;
+    let before = live();
+    let net = Net::start(n);
+    let (sid, rx) = session(&net.app);
+    thread::sleep(Duration::from_millis(300));
+    let started = live() - before - sim_devices_bytes(n);
+    for i in 0..n {
+        join(&net.sim, &device(i));
+    }
+    wait_interviewed(&net.app, sid, &rx, usize::from(n));
+    // Reads after the interview, registry writes.
+    thread::sleep(Duration::from_secs(2));
+    let with_devices = live() - before - sim_devices_bytes(n);
+    let per_device = (with_devices - started) / n as isize;
+
+    // A second client's snapshot (the web UI next to Home Assistant).
+    let base = live();
+    PEAK.store(base, Ordering::SeqCst);
+    let (sid2, rx2) = session(&net.app);
+    let sub = call(&net.app, sid2, &rx2, 1, json!({"type": "subscribe", "topics": ["devices", "entities", "groups"]}));
+    assert_eq!(sub["success"], true, "{sub}");
+    let snap = rx2.recv_timeout(T).unwrap();
+    let snapshot_peak = PEAK.load(Ordering::SeqCst) - base;
+    eprintln!(
+        "no-PSRAM profile, host (64-bit) heap: app started {started} B; {n} devices {with_devices} B ({per_device} B per device); \
+         snapshot of {} B, peak +{snapshot_peak} B",
+        snap.len()
+    );
+    // Host bounds (64-bit; a 32-bit hub needs about two thirds:
+    // docs/no-psram.md has both).
+    assert!(per_device < 24 * 1024, "{per_device} B per device");
+    assert!(snapshot_peak < 4 * snap.len() as isize, "snapshot peak {snapshot_peak} B");
+    drop((rx, rx2, snap));
+    net.finish();
+}
+
+/// At the device limit joining is refused and a device that joins anyway
+/// is not added.
+#[test]
+fn the_device_limit_refuses_joining_and_further_devices() {
+    let _serial = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+    let n = Resources::no_psram().max_devices.unwrap() as u16;
+    let net = Net::start(n + 1);
+    let (sid, rx) = session(&net.app);
+    let open = call(&net.app, sid, &rx, 1, json!({"type": "network/permit_join", "duration_s": 60}));
+    assert_eq!(open["success"], true, "{open}");
+    for i in 0..n {
+        join(&net.sim, &device(i));
+    }
+    wait_interviewed(&net.app, sid, &rx, usize::from(n));
+    let refused = call(&net.app, sid, &rx, 2, json!({"type": "network/permit_join", "duration_s": 60}));
+    assert_eq!(refused["success"], false, "{refused}");
+    assert_eq!(refused["error"]["code"], "device_limit", "{refused}");
+    // Closing stays possible.
+    let close = call(&net.app, sid, &rx, 3, json!({"type": "network/permit_join", "duration_s": 0}));
+    assert_eq!(close["success"], true, "{close}");
+    // Through a router still open.
+    join(&net.sim, &device(n));
+    thread::sleep(Duration::from_millis(500));
+    let list = call(&net.app, sid, &rx, 4, json!({"type": "devices/list"}));
+    assert_eq!(list["result"].as_array().map(Vec::len), Some(usize::from(n)), "{list}");
+    net.finish();
+}

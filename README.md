@@ -152,9 +152,11 @@ started**: on the lab N4R8 board a Quad image left ~35 KB of internal heap
 and crashed as soon as clients connected, since the application's data and
 the Wi-Fi/lwIP buffers otherwise live in PSRAM. The hub core keeps the
 Zigbee network (NCP session, host store); the web page, `/api` (HTTP 503,
-`psram_missing`) and the console's `info` say which image to flash. An
-application mode on internal RAM alone needs about 100 KB less memory and
-is future work.
+`psram_missing`) and the console's `info` say which image to flash.
+Classic ESP32 gateways without PSRAM (SMLIGHT SLZB-06, untested) get images
+built without PSRAM support, whose application runs from internal RAM in
+the experimental no-PSRAM profile (`docs/no-psram.md`: limits,
+measurements, what is missing).
 
 The 4 MB app still has a 2,944 KiB slot and no hub A/B update; this change
 adds neither SoftAP nor Zigbee OTA. Release **0.2.0** predates these

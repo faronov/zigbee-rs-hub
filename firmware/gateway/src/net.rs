@@ -10,6 +10,8 @@
 //!   (SONOFF's NVS stays as it is).
 //! - Whenever some interface has an address or none has any more, the
 //!   callback given to [`start`] runs (the hub's HTTP server, SNTP).
+//! - Without PSRAM (the no-PSRAM profile) a board with Ethernet runs on
+//!   Ethernet only: the station would not fit next to the driver.
 
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -130,6 +132,7 @@ pub fn start(parts: NetParts, on_up: impl Fn(bool) + Send + Sync + 'static) {
                 s.eth_ip = ip;
             })
         });
+        info!("ethernet started; {}", crate::esp::memory_report());
     }
     let pending = Pending { modem: parts.modem, sys_loop, has_eth };
     match settings::get("wifi_ssid") {
@@ -158,6 +161,15 @@ pub fn configure(ssid: &str, pass: &str) -> Result<(), String> {
 }
 
 fn spawn(p: Pending, ssid: String, pass: String) {
+    // Without PSRAM the station (54 KiB of internal RAM, measured) and the
+    // Ethernet driver do not fit next to the hub together: a board with
+    // Ethernet runs on Ethernet only (docs/no-psram.md).
+    if cfg!(not(esp_idf_spiram)) && p.has_eth {
+        info!("wifi: off (no PSRAM: Ethernet only); credentials for {ssid:?} kept");
+        update(|s| s.wifi = "off (no PSRAM: Ethernet only)".into());
+        *PENDING.lock().unwrap() = Some(p);
+        return;
+    }
     let spawned = std::thread::Builder::new().name("wifi".into()).stack_size(6144).spawn(move || {
         if p.has_eth {
             wait_for_fallback();
@@ -209,6 +221,7 @@ fn wifi(modem: Modem<'static>, sys_loop: EspSystemEventLoop, mut ssid: String, p
         wifi.start()?;
         Ok::<_, EspError>(wifi)
     })?;
+    info!("wifi: station started; {}", crate::esp::memory_report());
     // Mains powered: modem sleep (the default) holds frames to the hub
     // until the next DTIM beacon, adding 100-300 ms and lost pings.
     esp!(unsafe { esp_idf_svc::sys::esp_wifi_set_ps(esp_idf_svc::sys::wifi_ps_type_t_WIFI_PS_NONE) })?;

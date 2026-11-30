@@ -1,7 +1,8 @@
 //! zigbee-rs-hub gateway firmware for host boards described by a
 //! [`BoardProfile`]: the SONOFF Dongle Max (Dongle-M: classic ESP32 +
 //! EFR32MG24 with SONOFF's EmberZNet NCP or, once the hub replaced it, the
-//! zigbee-rs ZRHP NCP; Ethernet). The Thread BR board
+//! zigbee-rs ZRHP NCP; Ethernet) and, untested, the SMLIGHT SLZB-06 family
+//! (classic ESP32 without PSRAM, LAN8720, EmberZNet). The Thread BR board
 //! keeps its own firmware (`firmware/hub`); what both need from ESP-IDF
 //! for the hub application is shared (`firmware/espapp`).
 //!
@@ -31,8 +32,10 @@
 //!    SONOFF's application in `ota_0` ([`slots`]).
 //!
 //! `restart bringup` boots once without the hub: the bring-up console
-//! with the MG24 probes ([`ezsp`], [`gecko`]). Without PSRAM the hub does
-//! not start either (a page says why).
+//! with the MG24 probes ([`ezsp`], [`gecko`]). An image built for PSRAM
+//! that finds none does not start the hub either (a page says why); an
+//! image built without PSRAM support (`firmware/slzb06`) runs it in the
+//! no-PSRAM profile (`docs/no-psram.md`), its HTTP server started at boot.
 //!
 //! The stock partition table stays. No Bluetooth (off in sdkconfig, its
 //! RAM stays with the heap) and no network access to the MG24 UART.
@@ -142,6 +145,9 @@ pub fn run(profile: &'static BoardProfile) -> ! {
     for line in esp::boot_report(&board) {
         info!("{line}");
     }
+    if board.untested {
+        warn!("{}: untested board profile (pins from vendor sources, not run on a unit)", board.name);
+    }
     if let Some(p) = cpanic::last() {
         warn!("last ESP-IDF panic: {p}");
     }
@@ -168,6 +174,7 @@ pub fn run(profile: &'static BoardProfile) -> ! {
     } else if !app_allowed {
         error!("{}", no_psram());
     } else {
+        info!("before the hub: {}", esp::memory_report());
         hub::start(&board);
     }
     info!("{}", esp::memory_report());
@@ -188,6 +195,14 @@ pub fn run(profile: &'static BoardProfile) -> ! {
         ),
         Err(e) => error!("peripherals: {e}"),
     }
+    // Without PSRAM the server's 8 KiB stack and sessions come from the
+    // internal heap: taken now, while it is in one piece (at the first
+    // address Wi-Fi's start had left no block that large). It listens on
+    // every interface; the network's coming up only starts SNTP then.
+    if cfg!(not(esp_idf_spiram)) && app_allowed && hub::APP.get().is_some() {
+        unsafe { esp_idf_svc::sys::esp_netif_init() };
+        start_server(app_allowed);
+    }
     led::start(&board);
     // Only a bootloader with app rollback puts an image on trial
     // (PENDING_VERIFY); then this confirms it once the core runs. Anything
@@ -206,17 +221,26 @@ fn no_psram() -> String {
 /// interface for the rest of the boot). Runs on a short-lived thread: the
 /// caller is the Ethernet or Wi-Fi thread, whose stacks are small.
 fn on_network(up: bool, app_allowed: bool) {
-    let spawned = std::thread::Builder::new().name("net-up".into()).stack_size(8192).spawn(move || network_changed(up, app_allowed));
+    // Without PSRAM the server runs already: SNTP only, a smaller stack.
+    let stack = if cfg!(esp_idf_spiram) { 8192 } else { 4096 };
+    let spawned = std::thread::Builder::new().name("net-up".into()).stack_size(stack).spawn(move || network_changed(up, app_allowed));
     if let Err(e) = spawned {
         warn!("network: {e}");
     }
 }
 
 fn network_changed(up: bool, app_allowed: bool) {
-    static SERVER: std::sync::Mutex<bool> = std::sync::Mutex::new(false);
     zrh_espapp::logs::network_changed(up);
+    if up {
+        start_server(app_allowed);
+    }
+}
+
+/// The HTTP server (web UI, API), once per boot.
+fn start_server(app_allowed: bool) {
+    static SERVER: std::sync::Mutex<bool> = std::sync::Mutex::new(false);
     let mut started = SERVER.lock().unwrap();
-    if !up || *started {
+    if *started {
         return;
     }
     let server = match (hub::APP.get().cloned(), app_allowed) {
@@ -229,7 +253,7 @@ fn network_changed(up: bool, app_allowed: bool) {
             // Runs for the rest of the boot.
             std::mem::forget(s);
             *started = true;
-            info!("api: http://<address>/ (web UI), ws://<address>/api");
+            info!("api: http://<address>/ (web UI), ws://<address>/api; {}", esp::memory_report());
         }
         Err(e) => warn!("api server: {e}"),
     }

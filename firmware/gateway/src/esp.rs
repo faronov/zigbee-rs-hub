@@ -132,16 +132,28 @@ fn files_text() -> String {
     }
 }
 
-/// The running image's version (`zrh-donglem-0.3.0` → `0.3.0`): the release
-/// version, which this library crate's own version is not.
-pub fn app_version() -> String {
+/// The running image's `CONFIG_APP_PROJECT_VER` split at its version:
+/// `zrh-donglem-0.3.0` → (`zrh-donglem`, `0.3.0`).
+fn app_project_version() -> (String, String) {
     let desc = unsafe { &*sys::esp_app_get_description() };
     let v = unsafe { CStr::from_ptr(desc.version.as_ptr()) }.to_string_lossy().into_owned();
     let start = v.char_indices().find(|&(i, c)| c.is_ascii_digit() && (i == 0 || v[..i].ends_with('-'))).map(|(i, _)| i);
     match start {
-        Some(i) => v[i..].to_owned(),
-        None => v,
+        Some(i) => (v[..i].trim_end_matches('-').to_owned(), v[i..].to_owned()),
+        None => (String::new(), v),
     }
+}
+
+/// The running image's version (`zrh-donglem-0.3.0` → `0.3.0`): the release
+/// version, which this library crate's own version is not.
+pub fn app_version() -> String {
+    app_project_version().1
+}
+
+/// The running image's family (`zrh-donglem-0.3.0` → `zrh-donglem`): the
+/// self-update takes images of the same family only.
+pub fn app_family() -> String {
+    app_project_version().0
 }
 
 /// The boot report (log and `info`).
@@ -183,12 +195,14 @@ pub fn boot_report(board: &BoardProfile) -> Vec<String> {
     out
 }
 
-/// Free heap, largest block, internal and PSRAM.
+/// Free heap, largest block, internal and PSRAM (and the Rust heap of a
+/// no-PSRAM image).
 pub fn memory_report() -> String {
-    unsafe {
-        let internal = sys::heap_caps_get_free_size(sys::MALLOC_CAP_INTERNAL);
-        let largest = sys::heap_caps_get_largest_free_block(sys::MALLOC_CAP_INTERNAL);
-        let min = sys::heap_caps_get_minimum_free_size(sys::MALLOC_CAP_INTERNAL);
+    let caps = zrh_espapp::logs::INTERNAL_CAPS;
+    let mut s = unsafe {
+        let internal = sys::heap_caps_get_free_size(caps);
+        let largest = sys::heap_caps_get_largest_free_block(caps);
+        let min = sys::heap_caps_get_minimum_free_size(caps);
         let psram = sys::heap_caps_get_free_size(sys::MALLOC_CAP_SPIRAM);
         let psram_total = sys::heap_caps_get_total_size(sys::MALLOC_CAP_SPIRAM);
         format!(
@@ -199,5 +213,33 @@ pub fn memory_report() -> String {
             psram / 1024,
             psram_total / 1024
         )
+    };
+    if let Some((live, peak, blocks)) = zrh_espapp::alloc::rust_heap() {
+        s += &format!(", Rust heap {} KiB in {blocks} blocks (peak {} KiB)", live / 1024, peak / 1024);
     }
+    s
+}
+
+/// `mem` on the console: the internal heap in bytes (free, minimum since
+/// boot or `mem reset`, largest block, by capability), the Rust heap.
+pub fn mem_text() -> String {
+    let caps = |c: u32| unsafe { (sys::heap_caps_get_free_size(c), sys::heap_caps_get_total_size(c)) };
+    let mut info = sys::multi_heap_info_t::default();
+    unsafe { sys::heap_caps_get_info(&mut info, sys::MALLOC_CAP_INTERNAL | sys::MALLOC_CAP_8BIT) };
+    let (dram, dram_total) = caps(sys::MALLOC_CAP_INTERNAL | sys::MALLOC_CAP_8BIT);
+    let (dma, _) = caps(sys::MALLOC_CAP_DMA);
+    let (exec, exec_total) = caps(sys::MALLOC_CAP_EXEC);
+    let mut s = format!(
+        "internal 8-bit: free {dram} of {dram_total} B, min {} B, largest {} B, {} allocated in {} blocks, {} free blocks\r\n\
+         DMA-capable free {dma} B; IRAM (32-bit only) free {exec} of {exec_total} B\r\n",
+        unsafe { sys::heap_caps_get_minimum_free_size(sys::MALLOC_CAP_INTERNAL | sys::MALLOC_CAP_8BIT) },
+        info.largest_free_block,
+        info.total_allocated_bytes,
+        info.allocated_blocks,
+        info.free_blocks,
+    );
+    if let Some((live, peak, blocks)) = zrh_espapp::alloc::rust_heap() {
+        s += &format!("Rust heap: {live} B in {blocks} blocks, peak {peak} B\r\n");
+    }
+    s
 }

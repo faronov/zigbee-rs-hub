@@ -8,6 +8,7 @@
 //! |---|---|---|---|---|---|
 //! | [`THREAD_BR`] | ESP32-S3 | ESP32-H2 | Wi-Fi (W5500 optional) | TinyUSB CDC | 8 MB (4 MB samples) / 2–8 MB |
 //! | [`DONGLE_M`] | ESP32-D0WDR2-V3 | EFR32MG24 | IP101 RMII Ethernet, Wi-Fi | UART0 (CP2102N) | 16 MB / 2 MB |
+//! | [`SLZB_06`] (untested) | classic ESP32 | EFR32MG21/MG24 (EZSP), CC2652P/P7 (ZNP, later) | LAN8720 RMII Ethernet, Wi-Fi | UART0 (USB bridge) | 16 MB / none |
 //!
 //! Sources: [`board`](crate::board) for the Thread BR board (`firmware/hub`
 //! still uses those constants directly). SONOFF Dongle Max (Dongle-M): the
@@ -20,6 +21,11 @@
 //! D0WDR2-V3 in-package PSRAM pins (ESP-IDF v5.5.1
 //! `esp_psram_impl_quad.c`: CLK GPIO6, CS GPIO16); the unit's eFuses read
 //! with hwlab `esprom` (flash on GPIO6–11, VDD_SDIO from the GPIO12 strap).
+//! SMLIGHT SLZB-06 family: xyzroe/XZG `src/const/hw.cpp` (board
+//! "SLZB-06": LAN8720 at address 1, PHY power GPIO16, MDC 23, MDIO 18,
+//! `ETH_CLOCK_GPIO0_IN`; radio TX 17, RX 5, reset 33, BSL 32; button 35
+//! idle high; UART switch GPIO4, driven low for the ESP32) and `main.cpp`
+//! (the switch's level); not checked on a unit.
 
 use core::fmt;
 
@@ -43,7 +49,8 @@ impl HostChip {
 
     /// Pins the firmware must never touch: SPI flash and quad PSRAM. On the
     /// ESP32 that is GPIO6–11 plus GPIO16, the chip select of the
-    /// D0WDR2-V3's in-package PSRAM (its clock shares GPIO6).
+    /// D0WDR2-V3's in-package PSRAM (its clock shares GPIO6); a board
+    /// without PSRAM may use GPIO16 ([`BoardProfile::is_reserved`]).
     pub const fn reserved_pins(self) -> &'static [u8] {
         match self {
             HostChip::Esp32 => &[6, 7, 8, 9, 10, 11, 16],
@@ -94,6 +101,10 @@ pub enum NcpChip {
     Esp32H2,
     /// Silicon Labs EFR32MG24.
     Efr32Mg24,
+    /// Silicon Labs EFR32MG21 (64 KB RAM: EmberZNet only).
+    Efr32Mg21,
+    /// TI CC2652P/P7 (Z-Stack ZNP).
+    Cc2652,
 }
 
 /// A host output driving a line of the board.
@@ -228,6 +239,8 @@ impl NcpControl {
 pub enum Phy {
     /// IC Plus IP101GA/GRI.
     Ip101,
+    /// Microchip LAN8720A.
+    Lan8720,
 }
 
 /// Ethernet.
@@ -296,6 +309,11 @@ pub enum FlashLayout {
     /// `ota_0`, the hub in `ota_1` (6 MiB each); the hub's data go into
     /// the `files` region once claimed ([`dongle_files`](crate::layout::dongle_files)).
     DongleStock16,
+    /// The hub's own 16 MB table for a classic ESP32 gateway
+    /// (`firmware/slzb06/partitions.csv`): A/B app slots of 6 MiB and a
+    /// `files` region with the Dongle-M's map, claimed blank at the first
+    /// boot.
+    Gateway16,
 }
 
 /// Memory of the host module.
@@ -336,6 +354,11 @@ pub struct BoardProfile {
     pub memory: Memory,
     /// 4-wire PTA between host Wi-Fi and the NCP radio.
     pub pta: bool,
+    /// A switch that connects the NCP's UART to the host or to the board's
+    /// USB bridge: asserted from the first instructions (the host's).
+    pub uart_mux: Option<Output>,
+    /// Not run on a unit yet: pins from vendor sources only.
+    pub untested: bool,
 }
 
 const MIB: u32 = 1024 * 1024;
@@ -378,6 +401,8 @@ pub const THREAD_BR: BoardProfile = {
         console: Console::TinyUsbCdc,
         memory: Memory { flash: 8 * MIB, psram: 2 * MIB, layout: FlashLayout::Production8 },
         pta: true,
+        uart_mux: None,
+        untested: false,
     }
 };
 
@@ -428,10 +453,56 @@ pub const DONGLE_M: BoardProfile = BoardProfile {
     console: Console::Uart0,
     memory: Memory { flash: 16 * MIB, psram: 2 * MIB, layout: FlashLayout::DongleStock16 },
     pta: false,
+    uart_mux: None,
+    untested: false,
+};
+
+/// SMLIGHT SLZB-06 family on its classic ESP32 without PSRAM (SLZB-06M:
+/// EFR32MG21, SLZB-06Mg24: EFR32MG24 with EmberZNet; SLZB-06/-06p7: TI
+/// CC2652P/P7, ZNP once the hub has the backend). **Untested**: the pins
+/// are XZG's (module docs), no unit has run the hub.
+pub const SLZB_06: BoardProfile = BoardProfile {
+    id: "slzb-06",
+    name: "SMLIGHT SLZB-06 (untested)",
+    host: HostChip::Esp32,
+    ncp: NcpChip::Efr32Mg21,
+    uart: NcpUart {
+        port: 1,
+        tx: 17,
+        rx: 5,
+        // No RTS/CTS; the radio firmware may use XON/XOFF (ASH handles it).
+        rts: None,
+        cts: None,
+        line: LineSpec { baud: 115_200, flow: false },
+        fallback: None,
+    },
+    control: NcpControl {
+        reset: Some(Output::low(33)),
+        reset_ms: 100,
+        // The radio's bootloader entry (Gecko bootloader GPIO activation,
+        // or the TI ROM bootloader backdoor), held low across a reset.
+        loader: NcpLoader::GeckoUart { boot: Output::low(32), baud: 115_200, setup_ms: 100, release_ms: 500 },
+    },
+    ethernet: Ethernet::Rmii {
+        phy: Phy::Lan8720,
+        mdc: 23,
+        mdio: 18,
+        clk_in_gpio0: true,
+        power: Some(Output::high(16)),
+        phy_addr: 1,
+    },
+    // Two discrete LEDs on GPIO12 (the MTDI strap) and GPIO14: not driven.
+    led: Led::None,
+    button: Some(Input { gpio: 35, active_low: true, pull_up: false }),
+    console: Console::Uart0,
+    memory: Memory { flash: 16 * MIB, psram: 0, layout: FlashLayout::Gateway16 },
+    pta: false,
+    uart_mux: Some(Output::low(4)),
+    untested: true,
 };
 
 /// All profiles.
-pub const ALL: [&BoardProfile; 2] = [&THREAD_BR, &DONGLE_M];
+pub const ALL: [&BoardProfile; 3] = [&THREAD_BR, &DONGLE_M, &SLZB_06];
 
 /// Look a profile up by [`BoardProfile::id`].
 pub fn by_id(id: &str) -> Option<&'static BoardProfile> {
@@ -567,6 +638,16 @@ impl BoardProfile {
         if let Some(b) = self.button {
             f(b.gpio, false);
         }
+        if let Some(m) = self.uart_mux {
+            f(m.gpio, true);
+        }
+    }
+
+    /// Whether `gpio` is flash or PSRAM ([`HostChip::reserved_pins`]); on
+    /// a classic ESP32 without PSRAM GPIO16 is free.
+    pub fn is_reserved(&self, gpio: u8) -> bool {
+        let psram_cs = self.host == HostChip::Esp32 && gpio == 16;
+        self.host.reserved_pins().contains(&gpio) && !(psram_cs && self.memory.psram == 0)
     }
 
     /// Check the wiring against the host chip: conflicts, flash/PSRAM pins,
@@ -588,7 +669,7 @@ impl BoardProfile {
                 Some(Issue::NotInput(g))
             } else if seen & bit != 0 {
                 Some(Issue::Conflict(g))
-            } else if self.host.reserved_pins().contains(&g)
+            } else if self.is_reserved(g)
                 || (usb && matches!(g, 19 | 20))
                 || (uart0 && self.host.uart0_pins().contains(&g))
             {
@@ -720,6 +801,26 @@ mod tests {
         p.apply("reset_od=0 flow=0 fallback=none").unwrap();
         assert_eq!(p.control.reset, Some(Output::low(7)));
         assert!(!p.uart.line.flow && p.uart.fallback.is_none());
+    }
+
+    #[test]
+    fn slzb_06_is_an_untested_gateway_without_psram() {
+        let p = SLZB_06;
+        assert!(p.untested && !DONGLE_M.untested && !THREAD_BR.untested);
+        assert_eq!(p.memory.psram, 0);
+        assert_eq!(p.memory.layout, FlashLayout::Gateway16);
+        // GPIO16 powers its PHY: free without in-package PSRAM, the
+        // D0WDR2-V3's PSRAM chip select on the Dongle-M.
+        assert!(!p.is_reserved(16) && DONGLE_M.is_reserved(16));
+        assert_eq!(p.ethernet, Ethernet::Rmii { phy: Phy::Lan8720, mdc: 23, mdio: 18, clk_in_gpio0: true, power: Some(Output::high(16)), phy_addr: 1 });
+        assert_eq!((p.uart.tx, p.uart.rx, p.uart.line.baud), (17, 5, 115_200));
+        assert_eq!(p.uart_mux, Some(Output::low(4)));
+        // The LEDs sit on the MTDI strap: the profile drives none.
+        assert_eq!(p.led, Led::None);
+        assert!(p.straps().all(|s| !matches!(s, Strap::FlashVoltage(_))));
+        // The UART switch is one of the profile's lines.
+        let mut d = p;
+        assert_eq!(d.apply("rx=4"), Err(OverrideError::Wiring(Issue::Conflict(4))));
     }
 
     #[test]

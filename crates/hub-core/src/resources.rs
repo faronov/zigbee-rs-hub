@@ -1,9 +1,12 @@
 //! Buffer limits from the memory the module has, detected at boot by every
 //! image. PSRAM changes buffering, not Zigbee device support or the flash
-//! layout. Without PSRAM (a module without it, or an image built for the
-//! other PSRAM interface) the firmware does not start the application yet
-//! (it needs about 100 KB more internal RAM than is left); the reduced
-//! limits are for that future internal-RAM mode.
+//! layout.
+//!
+//! Without PSRAM: an image built without PSRAM support (the **no-PSRAM
+//! profile**, classic ESP32 gateways such as the SMLIGHT SLZB-06,
+//! `docs/no-psram.md`) runs the application from internal RAM with the
+//! [`Resources::no_psram`] limits; an image built for PSRAM that finds none
+//! (the other PSRAM interface, a faulty module) does not start it.
 
 /// Limits of one boot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,66 +39,119 @@ pub struct Resources {
     /// `network/topology` without a scan); a larger one goes only to the
     /// session that asked for it. Below `ws_client_bytes`: the reply may
     /// go to a client with frames queued (30 routers and 50 end devices
-    /// make about 77 KB).
+    /// make about 77 KB). 0: no map is kept.
     pub kept_map_bytes: usize,
+    /// Devices the hub holds at most (`None`: no limit). Without PSRAM
+    /// every device lives in internal RAM (`docs/no-psram.md`, measured
+    /// per device).
+    pub max_devices: Option<usize>,
+    /// Frames kept per device for `devices/diagnostics`.
+    pub diag_frames: usize,
+    /// Stack of the application thread (gateway firmware).
+    pub app_stack: usize,
+    /// Stack of a maintenance job's thread (network map, backup), while it
+    /// runs (gateway firmware).
+    pub admin_stack: usize,
+    /// Stack of the ZRHP host core's driver thread (`None`: the core's
+    /// default, 32 KiB; gateway firmware).
+    pub zrhp_driver_stack: Option<usize>,
+    /// Internal heap the MQTT bridge needs free to start (with
+    /// [`heap_guard`](Self::heap_guard)).
+    pub mqtt_min_free: usize,
+    /// Joining opens only with this much internal heap free (`None`:
+    /// always): the margin the hub keeps plus one more device.
+    pub join_min_free: Option<usize>,
 }
 
 impl Resources {
+    /// With PSRAM (any size).
+    pub const PSRAM: Resources = Resources {
+        psram_bytes: 0,
+        http_sockets: 7,
+        http_lru_purge: true,
+        ws_client_bytes: 128 * 1024,
+        ws_total_bytes: 384 * 1024,
+        snapshot_chunk_bytes: 8 * 1024,
+        builtin_catalog: true,
+        mqtt_queue_bytes: 64 * 1024,
+        mqtt_devices_bytes: 256 * 1024,
+        heap_guard: false,
+        ota_streams: 4,
+        kept_map_bytes: 96 * 1024,
+        max_devices: None,
+        diag_frames: 50,
+        app_stack: 40 * 1024,
+        admin_stack: 12 * 1024,
+        zrhp_driver_stack: None,
+        mqtt_min_free: 64 * 1024,
+        join_min_free: None,
+    };
+
+    /// The no-PSRAM profile: everything in the classic ESP32's ~290 KiB of
+    /// internal heap, with Wi-Fi or Ethernet, lwIP and the drivers
+    /// (`docs/no-psram.md` has the measurements behind each value).
+    pub const NO_PSRAM: Resources = Resources {
+        psram_bytes: 0,
+        // One browser, one integration and a short HTTP request.
+        http_sockets: 3,
+        http_lru_purge: false,
+        ws_client_bytes: 16 * 1024,
+        ws_total_bytes: 32 * 1024,
+        snapshot_chunk_bytes: 4 * 1024,
+        builtin_catalog: false,
+        mqtt_queue_bytes: 12 * 1024,
+        mqtt_devices_bytes: 16 * 1024,
+        heap_guard: true,
+        ota_streams: 1,
+        // The map goes only to the session that asked for it.
+        kept_map_bytes: 0,
+        max_devices: Some(NO_PSRAM_MAX_DEVICES),
+        diag_frames: 8,
+        // Measured high water: 22.5 KB at idle (40 KiB with PSRAM).
+        app_stack: 32 * 1024,
+        admin_stack: 12 * 1024,
+        // Measured high water: ~4 KB of the default 32 KiB.
+        zrhp_driver_stack: Some(12 * 1024),
+        mqtt_min_free: 48 * 1024,
+        // A 40 KiB margin plus a device (~14 KB on the ESP32, measured).
+        join_min_free: Some(56 * 1024),
+    };
+
+    /// The limits for `psram_bytes` of PSRAM (0: [`Self::NO_PSRAM`]).
     pub const fn for_psram(psram_bytes: usize) -> Self {
-        if psram_bytes == 0 {
-            Self {
-                psram_bytes,
-                // One browser, one integration and a short HTTP request.
-                http_sockets: 3,
-                http_lru_purge: false,
-                ws_client_bytes: 16 * 1024,
-                ws_total_bytes: 32 * 1024,
-                snapshot_chunk_bytes: 4 * 1024,
-                builtin_catalog: false,
-                mqtt_queue_bytes: 12 * 1024,
-                mqtt_devices_bytes: 16 * 1024,
-                heap_guard: true,
-                ota_streams: 1,
-                kept_map_bytes: 8 * 1024,
-            }
-        } else {
-            Self {
-                psram_bytes,
-                http_sockets: 7,
-                http_lru_purge: true,
-                ws_client_bytes: 128 * 1024,
-                ws_total_bytes: 384 * 1024,
-                snapshot_chunk_bytes: 8 * 1024,
-                builtin_catalog: true,
-                mqtt_queue_bytes: 64 * 1024,
-                mqtt_devices_bytes: 256 * 1024,
-                heap_guard: false,
-                ota_streams: 4,
-                kept_map_bytes: 96 * 1024,
-            }
-        }
+        let base = if psram_bytes == 0 { Self::NO_PSRAM } else { Self::PSRAM };
+        Self { psram_bytes, ..base }
+    }
+
+    /// The no-PSRAM profile.
+    pub const fn no_psram() -> Self {
+        Self::NO_PSRAM
     }
 
     pub const fn internal_fallback(self) -> bool {
         self.psram_bytes == 0
     }
 
-    /// `hub/system` `memory_mode`.
+    /// `hub/system` `memory_mode`: `psram` or `no-psram`.
     pub const fn memory_mode(self) -> &'static str {
-        if self.internal_fallback() { "internal-fallback" } else { "psram" }
+        if self.internal_fallback() { "no-psram" } else { "psram" }
     }
 }
+
+/// Devices of the no-PSRAM profile (see [`Resources::max_devices`]).
+pub const NO_PSRAM_MAX_DEVICES: usize = 16;
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn missing_psram_reduces_buffering_and_keeps_sessions() {
+    fn missing_psram_selects_the_no_psram_profile() {
         let fallback = Resources::for_psram(0);
         let normal = Resources::for_psram(2 * 1024 * 1024);
+        assert_eq!(fallback, Resources::no_psram());
         assert!(fallback.internal_fallback());
-        assert_eq!(fallback.memory_mode(), "internal-fallback");
+        assert_eq!(fallback.memory_mode(), "no-psram");
         assert!(!fallback.builtin_catalog);
         assert!(!fallback.http_lru_purge && normal.http_lru_purge);
         assert!(fallback.heap_guard && !normal.heap_guard);
@@ -104,6 +160,24 @@ mod tests {
         assert!(fallback.mqtt_queue_bytes < normal.mqtt_queue_bytes);
         assert!(fallback.ota_streams >= 1 && fallback.ota_streams < normal.ota_streams);
         assert!(fallback.kept_map_bytes < normal.kept_map_bytes);
+        // Internal RAM bounds what the hub holds; PSRAM does not.
+        assert_eq!(fallback.max_devices, Some(NO_PSRAM_MAX_DEVICES));
+        assert_eq!(normal.max_devices, None);
+        assert!(fallback.diag_frames < normal.diag_frames);
+        assert!(fallback.app_stack < normal.app_stack);
+        assert!(fallback.zrhp_driver_stack.is_some() && normal.zrhp_driver_stack.is_none());
+        assert!(fallback.join_min_free.is_some() && normal.join_min_free.is_none());
+    }
+
+    #[test]
+    fn the_psram_profile_keeps_the_limits_it_always_had() {
+        let r = Resources::for_psram(2 * 1024 * 1024);
+        assert_eq!(
+            (r.http_sockets, r.ws_client_bytes, r.ws_total_bytes, r.snapshot_chunk_bytes, r.ota_streams, r.kept_map_bytes),
+            (7, 128 * 1024, 384 * 1024, 8 * 1024, 4, 96 * 1024)
+        );
+        assert_eq!((r.mqtt_queue_bytes, r.mqtt_devices_bytes, r.diag_frames), (64 * 1024, 256 * 1024, 50));
+        assert_eq!((r.app_stack, r.admin_stack, r.mqtt_min_free), (40 * 1024, 12 * 1024, 64 * 1024));
     }
 
     #[test]

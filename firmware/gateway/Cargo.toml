@@ -49,4 +49,4 @@ dev = ["hub-web/dev", "hub-app/dev"]
 embuild = "0.33"
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(esp32)", "cfg(esp32s3)"] }
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(esp32)", "cfg(esp32s3)", "cfg(esp_idf_heap_task_tracking)", "cfg(esp_idf_spiram)"] }

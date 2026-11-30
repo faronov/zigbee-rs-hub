@@ -1,0 +1,14 @@
+# zigbee-rs-hub for the SMLIGHT SLZB-06 family: a classic ESP32 without PSRAM
+# with 16 MB flash (hub_core::profile::FlashLayout::Gateway16). Two app
+# slots (A/B self-update, `firmware/*`) of 6 MiB like the Dongle-M's, and
+# `files`: the hub's data region with the Dongle-M's map
+# (hub_core::layout::dongle_files: claim record, `hubdata` window with the
+# journal and the catalog, Zigbee OTA image store, NCP firmware image).
+# A small NVS: its page cache is internal RAM.
+# Name,   Type, SubType,  Offset,   Size
+nvs,      data, nvs,      0x9000,   0x6000
+otadata,  data, ota,      0xF000,   0x2000
+phy_init, data, phy,      0x11000,  0x1000
+ota_0,    app,  ota_0,    0x20000,  0x600000
+ota_1,    app,  ota_1,    0x620000, 0x600000
+files,    data, 0x83,     0xC20000, 0x3A0000

@@ -137,7 +137,7 @@ impl Transport for Esp {
 }
 
 fn internal_free() -> usize {
-    unsafe { sys::heap_caps_get_free_size(sys::MALLOC_CAP_INTERNAL) }
+    unsafe { sys::heap_caps_get_free_size(crate::logs::INTERNAL_CAPS) }
 }
 
 fn stack_free() -> usize {
@@ -158,7 +158,7 @@ pub fn start(app: &hub_app::App, r: &hub_core::resources::Resources, settings: A
         // Without PSRAM the Rust heap is internal RAM, shared with Wi-Fi and
         // the engine: the bridge starts only with room to spare.
         heap_free: r.heap_guard.then_some(internal_free as fn() -> usize),
-        min_free: 64 * 1024,
+        min_free: r.mqtt_min_free,
     };
     #[cfg(not(feature = "mqtt-lite"))]
     let factory: hub_mqtt::TransportFactory = Arc::new(|| Box::new(Esp::default()) as Box<dyn Transport>);

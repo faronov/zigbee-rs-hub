@@ -1,11 +1,11 @@
 [workspace]
 resolver = "2"
-members = ["crates/hub-core", "crates/hub-vecmap", "crates/hub-store", "crates/hub-coord", "crates/hub-ncp", "crates/hub-devices", "crates/hub-ota", "crates/hub-app", "crates/hub-web", "crates/hub-mqtt", "crates/hub-ezsp", "crates/hub-host", "crates/zdef", "crates/zdefc", "crates/zdefc-wasm", "tools/hubctl", "firmware/bridge", "firmware/espapp", "firmware/hub", "firmware/gateway", "firmware/donglem", "firmware/linux"]
+members = ["crates/hub-core", "crates/hub-vecmap", "crates/hub-store", "crates/hub-coord", "crates/hub-ncp", "crates/hub-devices", "crates/hub-ota", "crates/hub-app", "crates/hub-web", "crates/hub-mqtt", "crates/hub-ezsp", "crates/hub-host", "crates/zdef", "crates/zdefc", "crates/zdefc-wasm", "tools/hubctl", "firmware/bridge", "firmware/espapp", "firmware/hub", "firmware/gateway", "firmware/donglem", "firmware/slzb06", "firmware/linux"]
 # Host-side `cargo test` at the root only builds the portable crates, the
 # desktop tool and the Linux daemon (`firmware/linux`); the ESP firmware is
-# built from `firmware/bridge`, `firmware/hub` and `firmware/donglem`
-# (Xtensa toolchain, see README; `firmware/espapp` and `firmware/gateway`
-# are their shared libraries).
+# built from `firmware/bridge`, `firmware/hub`, `firmware/donglem` and
+# `firmware/slzb06` (Xtensa toolchain, see README; `firmware/espapp` and
+# `firmware/gateway` are their shared libraries).
 default-members = ["crates/hub-core", "crates/hub-vecmap", "crates/hub-store", "crates/hub-coord", "crates/hub-ncp", "crates/hub-devices", "crates/hub-ota", "crates/hub-app", "crates/hub-web", "crates/hub-mqtt", "crates/hub-ezsp", "crates/hub-host", "crates/zdef", "crates/zdefc", "tools/hubctl", "firmware/linux"]
 
 [workspace.package]

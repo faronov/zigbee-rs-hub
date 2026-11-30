@@ -302,6 +302,10 @@ impl<T: ZigbeeTransport> Hub<T> {
             .map(|(_, p)| p);
         let id = gpd_id.device_id();
         let fresh = !self.devices.contains_key(&id);
+        if fresh && self.full() {
+            self.full_refused += 1;
+            return;
+        }
         let level = record.security_level;
         let mut g = fp_from_payload(gpd_id, device_id, payload.as_deref(), level);
         if payload.is_none() {

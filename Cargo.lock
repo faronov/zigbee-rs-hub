@@ -3443,3 +3443,13 @@ dependencies = [
  "sha2",
  "zrh-espapp",
 ]
+
+[[package]]
+name = "zrh-slzb06"
+version = "0.4.4"
+dependencies = [
+ "embuild",
+ "esp-idf-svc",
+ "hub-core",
+ "zrh-gateway",
+]
