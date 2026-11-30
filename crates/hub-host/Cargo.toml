@@ -26,6 +26,11 @@ hub-devices = { workspace = true, optional = true }
 hub-ota = { workspace = true, optional = true }
 zigbee-zrhp = { workspace = true, optional = true }
 
+[dev-dependencies]
+# The server's tests: an app on the simulated ZRHP NCP.
+hub-app = { workspace = true, features = ["zrhp"] }
+hub-ncp = { workspace = true, features = ["sim"] }
+
 [features]
 default = []
 # The simulated devices behind the simulated NCPs (`--sim-devices`,

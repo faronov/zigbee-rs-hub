@@ -4,10 +4,14 @@
 //! modules on `/ui/<build>/<name>.js`, the web tools on `/zdefc/…` (the
 //! paths the firmware serves), and [`ws_call`], a minimal client.
 //!
-//! One thread per connection. A WebSocket connection's thread reads with a
-//! short timeout and sends the app's frames in between; a peer that stops
-//! reading is dropped by the write timeout, a silent one by the app's
-//! keepalive pings.
+//! One thread per connection. A request head must arrive whole within
+//! [`ServerOptions::head_timeout`] (a peer that sends part of one and waits
+//! is closed then), and one address holds at most
+//! [`ServerOptions::max_per_ip`] connections, so a few slow or stuck
+//! clients cannot take every connection. A WebSocket connection's thread
+//! reads with a short timeout and sends the app's frames in between; a peer
+//! that stops reading is dropped by the write timeout, a silent one by the
+//! app's keepalive pings.
 //!
 //! Home Assistant ingress ([`ServerOptions::trusted_proxy`]): a WebSocket
 //! upgrade that carries `X-Ingress-Path` and comes from the Supervisor's
@@ -15,11 +19,12 @@
 //! user), as an in-process session is; any other connection authenticates
 //! with the token.
 
-use std::io::{self, Write};
+use std::collections::HashMap;
+use std::io::{self, Read, Write};
 use std::net::{IpAddr, TcpListener, TcpStream};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -34,8 +39,15 @@ pub struct ServerOptions {
     /// The Home Assistant Supervisor's ingress proxy (`172.30.32.2` in an
     /// add-on): its WebSocket upgrades with `X-Ingress-Path` need no token.
     pub trusted_proxy: Option<IpAddr>,
-    /// Connections served at once; more are closed at once.
+    /// Connections served at once; more are refused (503).
     pub max_connections: usize,
+    /// Connections from one address at once; more are refused (503). The
+    /// trusted proxy's are not counted: every Home Assistant user comes
+    /// through it.
+    pub max_per_ip: usize,
+    /// A request head that has not arrived whole this long after the
+    /// connection was accepted closes it (408).
+    pub head_timeout: Duration,
     /// A WebSocket peer that takes no frame for this long is dropped.
     pub write_timeout: Duration,
 }
@@ -45,9 +57,108 @@ impl Default for ServerOptions {
         Self {
             trusted_proxy: None,
             max_connections: 64,
+            max_per_ip: 16,
+            head_timeout: Duration::from_secs(5),
             write_timeout: Duration::from_secs(30),
         }
     }
+}
+
+/// The longest request head taken.
+const HEAD_MAX: usize = 8 * 1024;
+
+/// A request head as it arrived.
+#[derive(Debug, PartialEq, Eq)]
+enum Head {
+    /// Up to its empty line, and what followed in the same reads.
+    Complete(Vec<u8>),
+    /// Not whole by the deadline.
+    TimedOut,
+    /// Longer than [`HEAD_MAX`].
+    TooLarge,
+    /// The peer closed the connection first.
+    Closed,
+}
+
+/// Reads a request head until `deadline`: plain reads under one deadline
+/// for the whole head (a peer that trickles bytes gains nothing).
+fn read_head(stream: &mut TcpStream, deadline: Instant) -> io::Result<Head> {
+    let mut buf = Vec::with_capacity(1024);
+    let mut chunk = [0u8; 1024];
+    loop {
+        if buf.windows(4).any(|w| w == b"\r\n\r\n") {
+            return Ok(Head::Complete(buf));
+        }
+        if buf.len() >= HEAD_MAX {
+            return Ok(Head::TooLarge);
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Ok(Head::TimedOut);
+        }
+        stream.set_read_timeout(Some(left))?;
+        match stream.read(&mut chunk) {
+            Ok(0) => return Ok(Head::Closed),
+            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock
+                        | io::ErrorKind::TimedOut
+                        | io::ErrorKind::Interrupted
+                ) => {}
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// A connection's stream with the bytes read before the WebSocket
+/// handshake (the request head) in front: the handshake reads them first.
+struct Prefixed {
+    pre: Vec<u8>,
+    pos: usize,
+    stream: TcpStream,
+}
+
+impl Prefixed {
+    /// The connection.
+    fn stream(&self) -> &TcpStream {
+        &self.stream
+    }
+}
+
+impl Read for Prefixed {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.pos < self.pre.len() {
+            let n = buf.len().min(self.pre.len() - self.pos);
+            buf[..n].copy_from_slice(&self.pre[self.pos..self.pos + n]);
+            self.pos += n;
+            return Ok(n);
+        }
+        self.stream.read(buf)
+    }
+}
+
+impl Write for Prefixed {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.stream.write(buf)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.stream.flush()
+    }
+}
+
+/// Answers `status` without a body and closes (best effort: never waits
+/// for a peer that does not read).
+fn refuse(stream: &TcpStream, status: &str) {
+    let _ = stream.set_nonblocking(true);
+    let _ = (&*stream).write_all(
+        format!(
+            "HTTP/1.1 {status}\r\nConnection: close\r\nRetry-After: 1\r\nContent-Length: 0\r\n\r\n"
+        )
+        .as_bytes(),
+    );
+    let _ = stream.shutdown(std::net::Shutdown::Both);
 }
 
 fn timed_out(e: &tungstenite::Error) -> bool {
@@ -70,20 +181,15 @@ fn through_ingress(head: &str, peer: Option<IpAddr>, opts: &ServerOptions) -> bo
         && head.lines().any(|l| l.starts_with("x-ingress-path:"))
 }
 
-/// A plain HTTP request (no WebSocket upgrade): the web UI on `/` and
-/// `/ui/…`, the web tools on `/zdefc/…`.
-fn http_page(app: &App, stream: &mut TcpStream, opts: &ServerOptions) -> io::Result<Next> {
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-    let mut buf = [0u8; 4096];
-    let mut n = 0;
-    while n < buf.len() {
-        n = stream.peek(&mut buf)?;
-        if n == 0 || buf[..n].windows(4).any(|w| w == b"\r\n\r\n") {
-            break;
-        }
-        thread::sleep(Duration::from_millis(5));
-    }
-    let head = String::from_utf8_lossy(&buf[..n]).to_ascii_lowercase();
+/// A plain HTTP request (no WebSocket upgrade) of `head`: the web UI on
+/// `/` and `/ui/…`, the web tools on `/zdefc/…`.
+fn http_page(
+    app: &App,
+    stream: &mut TcpStream,
+    head: &[u8],
+    opts: &ServerOptions,
+) -> io::Result<Next> {
+    let head = String::from_utf8_lossy(head).to_ascii_lowercase();
     if head
         .lines()
         .any(|l| l.starts_with("upgrade:") && l.contains("websocket"))
@@ -161,9 +267,6 @@ fn http_page(app: &App, stream: &mut TcpStream, opts: &ServerOptions) -> io::Res
             "HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
         )?;
     }
-    // Consume the peeked request: closing a socket with unread input
-    // resets it, which cuts large responses (the web tools) short.
-    let _ = io::Read::read(stream, &mut buf[..n]);
     stream.write_all(&resp)?;
     let _ = stream.shutdown(std::net::Shutdown::Write);
     Ok(Next::Served)
@@ -203,12 +306,31 @@ impl SessionSink for Sink {
 /// One connection: the web UI, or text frames to the app and the app's
 /// frames back.
 fn connection(app: App, mut stream: TcpStream, opts: &ServerOptions, stop: &AtomicBool) {
+    let deadline = Instant::now() + opts.head_timeout;
     let peer = stream
         .peer_addr()
         .map(|a| a.to_string())
         .unwrap_or_default();
     let _ = stream.set_nodelay(true);
-    let trusted = match http_page(&app, &mut stream, opts) {
+    let _ = stream.set_write_timeout(Some(opts.write_timeout));
+    let buf = match read_head(&mut stream, deadline) {
+        Ok(Head::Complete(buf)) => buf,
+        Ok(Head::TimedOut) => {
+            log::debug!("http {peer}: no request within {:?}", opts.head_timeout);
+            return refuse(&stream, "408 Request Timeout");
+        }
+        Ok(Head::TooLarge) => return refuse(&stream, "431 Request Header Fields Too Large"),
+        Ok(Head::Closed) => return,
+        Err(e) => {
+            log::debug!("http {peer}: {e}");
+            return;
+        }
+    };
+    let end = buf
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .map_or(buf.len(), |i| i + 4);
+    let trusted = match http_page(&app, &mut stream, &buf[..end], opts) {
         Ok(Next::Served) => return,
         Ok(Next::Upgrade { trusted }) => trusted,
         Err(e) => {
@@ -216,7 +338,18 @@ fn connection(app: App, mut stream: TcpStream, opts: &ServerOptions, stop: &Atom
             return;
         }
     };
-    let mut ws = match tungstenite::accept(stream) {
+    // The handshake reads the head again from the buffer; what is left of
+    // the deadline bounds anything more it waits for.
+    let left = deadline
+        .saturating_duration_since(Instant::now())
+        .max(Duration::from_millis(1));
+    let _ = stream.set_read_timeout(Some(left));
+    let prefixed = Prefixed {
+        pre: buf,
+        pos: 0,
+        stream,
+    };
+    let mut ws = match tungstenite::accept(prefixed) {
         Ok(ws) => ws,
         Err(e) => {
             log::warn!("ws {peer}: handshake: {e}");
@@ -225,8 +358,8 @@ fn connection(app: App, mut stream: TcpStream, opts: &ServerOptions, stop: &Atom
     };
     let _ = ws
         .get_ref()
+        .stream()
         .set_read_timeout(Some(Duration::from_millis(20)));
-    let _ = ws.get_ref().set_write_timeout(Some(opts.write_timeout));
     let (tx, rx) = mpsc::channel::<Out>();
     let open = Arc::new(AtomicBool::new(true));
     let sink = Box::new(Sink {
@@ -316,26 +449,28 @@ pub fn run(
 ) -> io::Result<()> {
     listener.set_nonblocking(true)?;
     let opts = Arc::new(opts);
-    let active = Arc::new(AtomicUsize::new(0));
+    let slots = Arc::new(Slots::default());
+    let mut refused = Refused::default();
     loop {
         if stop.load(Ordering::Relaxed) || until.is_some_and(|t| Instant::now() >= t) {
             return Ok(());
         }
         match listener.accept() {
             Ok((stream, peer)) => {
-                stream.set_nonblocking(false)?;
-                if active.load(Ordering::Relaxed) >= opts.max_connections {
-                    log::warn!("{peer}: refused, {} connections open", opts.max_connections);
+                let ip = peer.ip();
+                let counted = opts.trusted_proxy != Some(ip);
+                let Some(slot) = slots.take(ip, counted, &opts) else {
+                    refuse(&stream, "503 Service Unavailable");
+                    refused.note(&peer, &opts);
                     continue;
-                }
-                active.fetch_add(1, Ordering::Relaxed);
-                let (app, o, s, a) = (app.clone(), opts.clone(), stop.clone(), active.clone());
+                };
+                stream.set_nonblocking(false)?;
+                let (app, o, s) = (app.clone(), opts.clone(), stop.clone());
                 let spawned = thread::Builder::new().name("http".into()).spawn(move || {
                     connection(app, stream, &o, &s);
-                    a.fetch_sub(1, Ordering::Relaxed);
+                    drop(slot);
                 });
                 if let Err(e) = spawned {
-                    active.fetch_sub(1, Ordering::Relaxed);
                     log::warn!("{peer}: no thread: {e}");
                 }
             }
@@ -348,6 +483,83 @@ pub fn run(
                 log::warn!("accept: {e}");
                 thread::sleep(Duration::from_millis(500));
             }
+        }
+    }
+}
+
+/// The connections open, in all and by address.
+#[derive(Default)]
+struct Slots {
+    active: AtomicUsize,
+    by_ip: Mutex<HashMap<IpAddr, usize>>,
+}
+
+impl Slots {
+    /// A slot for a connection from `ip` (`counted`: against its address's
+    /// limit too); `None` when the server or the address is full.
+    fn take(self: &Arc<Self>, ip: IpAddr, counted: bool, opts: &ServerOptions) -> Option<Slot> {
+        let mut by_ip = self.by_ip.lock().unwrap_or_else(|p| p.into_inner());
+        if self.active.load(Ordering::Relaxed) >= opts.max_connections {
+            return None;
+        }
+        if counted {
+            let n = by_ip.entry(ip).or_insert(0);
+            if *n >= opts.max_per_ip {
+                return None;
+            }
+            *n += 1;
+        }
+        self.active.fetch_add(1, Ordering::Relaxed);
+        Some(Slot {
+            slots: self.clone(),
+            ip: counted.then_some(ip),
+        })
+    }
+}
+
+/// A connection's slot, given back when it ends.
+struct Slot {
+    slots: Arc<Slots>,
+    ip: Option<IpAddr>,
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        let mut by_ip = self.slots.by_ip.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(ip) = self.ip
+            && let Some(n) = by_ip.get_mut(&ip)
+        {
+            *n -= 1;
+            if *n == 0 {
+                by_ip.remove(&ip);
+            }
+        }
+        self.slots.active.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// Refused connections, logged at most every 10 s.
+#[derive(Default)]
+struct Refused {
+    since_log: u32,
+    logged: Option<Instant>,
+}
+
+impl Refused {
+    fn note(&mut self, peer: &std::net::SocketAddr, opts: &ServerOptions) {
+        self.since_log += 1;
+        if self
+            .logged
+            .is_none_or(|t| t.elapsed() >= Duration::from_secs(10))
+        {
+            log::warn!(
+                "{peer}: refused ({} refused since the last warning; at most {} connections, {} per address)",
+                self.since_log,
+                opts.max_connections,
+                opts.max_per_ip
+            );
+            self.since_log = 0;
+            self.logged = Some(Instant::now());
         }
     }
 }
