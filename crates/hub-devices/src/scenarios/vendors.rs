@@ -723,7 +723,7 @@ fn self_describing_zigbee_rs_device() {
     {
         let d = hub.device_mut(id).unwrap();
         let i = d.entity_index(&format!("{id}:1:temperature")).unwrap();
-        d.entities[i].user_name = Some("Desk".into());
+        d.entities[i].cold.user_name = Some("Desk".into());
     }
     let snap =
         crate::persist::DeviceSnapshot::from_bytes(&hub.snapshot_device(id).unwrap().to_bytes())
@@ -745,7 +745,7 @@ fn self_describing_zigbee_rs_device() {
         crate::model::LayerSource::SelfDescription
     );
     let (_, e) = restored.entity(&format!("{id}:1:temperature")).unwrap();
-    assert_eq!(e.user_name.as_deref(), Some("Desk"));
+    assert_eq!(e.cold.user_name.as_deref(), Some("Desk"));
     assert!(restored.transport.sent.is_empty(), "restore sends nothing");
     // Reports are dispatched to the restored entities.
     restored.on_aps_indication(
@@ -835,8 +835,8 @@ fn yaml_and_cbor_paths_agree() {
                 .iter()
                 .map(|e| {
                     (
-                        e.uid.clone(),
-                        hub.state_of(&e.uid).unwrap()["state"].clone(),
+                        e.uid(id),
+                        hub.state_of(&e.uid(id)).unwrap()["state"].clone(),
                     )
                 })
                 .collect::<Vec<_>>()

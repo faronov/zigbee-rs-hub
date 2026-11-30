@@ -212,7 +212,7 @@ fn last_values_come_back_marked_restored_until_a_report() {
         .unwrap();
     assert!(restored.restore_last_values(id, &kept, T0 + 60_000) >= 2);
     let (d, e) = restored.entity(uid).unwrap();
-    let msg = e.state_msg(d.available);
+    let msg = e.state_msg(&d.id, d.available);
     assert_eq!(
         (msg["state"].clone(), msg["attributes"]["restored"].clone()),
         (json!(21.37), json!(true))
@@ -234,7 +234,7 @@ fn last_values_come_back_marked_restored_until_a_report() {
         T0 + 120_000,
     );
     let (d, e) = restored.entity(uid).unwrap();
-    let msg = e.state_msg(d.available);
+    let msg = e.state_msg(&d.id, d.available);
     assert_eq!(
         (msg["state"].clone(), msg["attributes"].get("restored")),
         (json!(22.0), None)
@@ -694,7 +694,7 @@ fn reinterview_keeps_uids_and_orphans_vanished_entities() {
         .unwrap();
     assert!(orphan.orphaned);
     assert_eq!(
-        hub.state_of(&orphan.uid.clone()).unwrap()["available"],
+        hub.state_of(&orphan.uid(&d.id)).unwrap()["available"],
         false
     );
     let ev = hub.drain_events();
@@ -1327,8 +1327,12 @@ fn devices_of_one_model_share_their_entity_definitions() {
     let b = hub.device("zb:00158d0001a2b3c5").unwrap();
     assert_eq!(a.entities.len(), b.entities.len());
     for (x, y) in a.entities.iter().zip(&b.entities) {
-        assert!(std::sync::Arc::ptr_eq(&x.r.def, &y.r.def), "{}", x.uid);
-        assert_ne!(x.uid, y.uid);
+        assert!(
+            std::sync::Arc::ptr_eq(&x.r.def, &y.r.def),
+            "{}",
+            x.uid(&a.id)
+        );
+        assert_ne!(x.uid(&a.id), y.uid(&b.id));
     }
     hub.forget_device("zb:00158d0001a2b3c4");
     assert_eq!(hub.entity_defs(), defs);

@@ -60,6 +60,17 @@ install instructions and the list of merged pull requests. A pre-release
   7.0 KB with the no-PSRAM profile's 8 diagnostics frames; with Tuya and
   other catalog devices: 24.7 → 9.3 KB). Nothing changes in the API or in
   what the hub stores.
+- **Compact entity states and device records.** An entity keeps its
+  value, its parts and its two times in 56 bytes (what few entities have,
+  such as event attributes, a write in flight or the user's name, only
+  when they have it), and its uid is made when needed instead of kept;
+  the attribute cache packs each attribute's key and support into one
+  word and keeps values only where there are some; configure op keys and
+  results, part names, definition IDs and hashes are shared texts; the
+  diagnostics frames are kept as bytes. Engine memory per device halves
+  again (32-bit: plugs, lights and sensors 7.9 → 4.0 KB, 3.7 KB with 8
+  frames; Tuya and other catalog devices 9.3 → 4.7 KB). The API and what
+  the hub stores are unchanged.
 
 ### Fixes
 

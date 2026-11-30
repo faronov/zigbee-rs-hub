@@ -187,8 +187,8 @@ pub enum ZclValue {
     List(ZclType, Vec<ZclValue>),
     /// Structure: `(type, value)` per element.
     Struct(Vec<(ZclType, ZclValue)>),
-    /// 128-bit security key.
-    Key([u8; 16]),
+    /// 128-bit security key (boxed: the other values fit in 16 bytes).
+    Key(Box<[u8; 16]>),
 }
 
 impl ZclValue {
@@ -413,7 +413,7 @@ fn decode_depth(ty: ZclType, r: &mut Reader<'_>, depth: usize) -> Result<ZclValu
         0xF1 => {
             let mut k = [0u8; 16];
             k.copy_from_slice(r.take(16)?);
-            ZclValue::Key(k)
+            ZclValue::Key(Box::new(k))
         }
         t => return Err(CodecError::UnknownType(t)),
     })
@@ -535,7 +535,7 @@ pub fn encode_value(ty: ZclType, value: &ZclValue, out: &mut Vec<u8>) -> Result<
             let ZclValue::Key(k) = value else {
                 return Err(CodecError::OutOfRange);
             };
-            out.extend_from_slice(k);
+            out.extend_from_slice(&k[..]);
             Ok(())
         }
         t => Err(CodecError::UnknownType(t)),

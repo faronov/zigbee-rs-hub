@@ -301,7 +301,10 @@ fn bgt1_identical_reports_refresh_every_time() {
         );
         assert_eq!(st[1]["last_changed"], json!((T0 + 600_000) as f64 / 1000.0));
     }
-    assert_eq!(hub.device(&id).unwrap().last_seen, Some(T0 + 1_200_000));
+    assert_eq!(
+        hub.device(&id).unwrap().last_seen.get(),
+        Some(T0 + 1_200_000)
+    );
 }
 
 #[test]

@@ -29,6 +29,7 @@ use crate::fingerprint::Fingerprint;
 use crate::generic::Support;
 use crate::gp::types::GpSinkRecord;
 use crate::hub::{Hub, HubEvent, Purpose, SchemaDecoder};
+use crate::intern::Sym;
 use crate::model::LayerSource;
 use crate::reporting::ReportSetting;
 use crate::transport::ZigbeeTransport;
@@ -229,12 +230,11 @@ impl DeviceSnapshot {
     pub fn of(d: &Device) -> Self {
         let attrs = d
             .attrs
-            .map
             .iter()
             .filter(|(_, e)| e.support != Support::Unknown)
-            .map(|(&(ep, cl, at, mfr), e)| {
+            .map(|((ep, cl, at, mfr), e)| {
                 let value = if persistent_value(cl, at) {
-                    e.value.clone()
+                    e.value.cloned()
                 } else {
                     None
                 };
@@ -274,9 +274,14 @@ impl DeviceSnapshot {
                 .iter()
                 .map(|(k, v)| (k.clone(), v.to_json()))
                 .collect(),
-            configure_hash: d.configure.hash.clone(),
+            configure_hash: d.configure.hash.as_deref().map(String::from),
             paired: d.configure.paired,
-            configure_done: d.configure.done.clone(),
+            configure_done: d
+                .configure
+                .done
+                .iter()
+                .map(|(k, v)| (k.to_string(), *v))
+                .collect(),
             unreportable: d.configure.unreportable.clone(),
             warnings: d.cold.warnings.clone(),
             gp: d.gp.as_ref().map(|g| GpSnap {
@@ -287,11 +292,13 @@ impl DeviceSnapshot {
             entities: d
                 .entities
                 .iter()
-                .filter(|e| !e.orphaned && (e.user_name.is_some() || e.user_enabled.is_some()))
+                .filter(|e| {
+                    !e.orphaned && (e.cold.user_name.is_some() || e.cold.user_enabled.is_some())
+                })
                 .map(|e| EntitySnap {
-                    uid: e.uid.clone(),
-                    name: e.user_name.clone(),
-                    enabled: e.user_enabled,
+                    uid: e.uid(&d.id),
+                    name: e.cold.user_name.clone(),
+                    enabled: e.cold.user_enabled,
                 })
                 .collect(),
             reporting: d
@@ -420,7 +427,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             } else {
                 Support::Unsupported
             };
-            d.attrs.map.insert(
+            d.attrs.insert(
                 (ep, cl, at, mfr),
                 crate::device::AttrEntry { support, value },
             );
@@ -438,11 +445,15 @@ impl<T: ZigbeeTransport> Hub<T> {
             .iter()
             .map(|(k, v)| (k.clone(), Value::from_json(v)))
             .collect();
-        d.configure.hash = s.configure_hash;
+        d.configure.hash = s.configure_hash.as_deref().map(Sym::new);
         d.configure.paired = s.paired;
         // An imported one is verified or configured by the import.
         d.configure.restored = s.interviewed && s.imported == 0;
-        d.configure.done = s.configure_done;
+        d.configure.done = s
+            .configure_done
+            .iter()
+            .map(|(k, v)| (Sym::new(k), *v))
+            .collect();
         d.configure.unreportable = s.unreportable;
         d.cold.warnings = s.warnings;
         d.gp = s.gp.map(|g| {
@@ -484,9 +495,10 @@ impl<T: ZigbeeTransport> Hub<T> {
         self.resolve_device(&id, now);
         if let Some(d) = self.devices.get_mut(&id) {
             for o in s.entities {
-                if let Some(e) = d.entities.iter_mut().find(|e| e.uid == o.uid) {
-                    e.user_name = o.name;
-                    e.user_enabled = o.enabled;
+                let dev = d.id.clone();
+                if let Some(e) = d.entities.iter_mut().find(|e| e.is(&dev, &o.uid)) {
+                    e.cold.user_name = o.name;
+                    e.cold.user_enabled = o.enabled;
                 }
             }
         }

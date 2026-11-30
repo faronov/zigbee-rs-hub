@@ -329,7 +329,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             out_clusters: Vec::new(),
         }];
         d.interview = crate::device::InterviewStep::Done;
-        d.last_seen = Some(now);
+        d.last_seen = crate::device::Stamp::at(now);
         d.gp = Some(Box::new(GpState {
             frame_counter: record.frame_counter,
             security_level: level,
@@ -362,7 +362,9 @@ impl<T: ZigbeeTransport> Hub<T> {
             .as_ref()
             .and_then(|g| g.security_min)
             .unwrap_or(0);
-        d.cold.warnings.retain(|w| w != "gp_unsecured");
+        if let Some(c) = d.cold.if_set() {
+            c.warnings.retain(|w| w != "gp_unsecured");
+        }
         if level == 0 || level < min {
             d.cold.warnings.push("gp_unsecured".into());
         }
@@ -386,7 +388,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             };
             if d.entities[i].state.value != v {
                 set_value(d, i, None, v, now);
-                touched.push(d.entities[i].uid.clone());
+                touched.push(d.uid(i));
             }
         }
         for u in touched {
@@ -503,7 +505,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         let mut new_attr = false;
         if let Some(d) = self.devices.get_mut(id) {
             for (c, a, m, v) in &recs {
-                let known = d.attrs.map.contains_key(&(GP_ENDPOINT, *c, *a, *m));
+                let known = d.attrs.contains_key(&(GP_ENDPOINT, *c, *a, *m));
                 d.attrs.set(GP_ENDPOINT, *c, *a, *m, Some(v.value.clone()));
                 new_attr |= !known && m.is_none();
             }
@@ -552,8 +554,8 @@ impl<T: ZigbeeTransport> Hub<T> {
                 d.fp.gp
                     .as_ref()
                     .is_some_and(|g| g.commands.contains(&f.command_id));
-            let new = !d.attrs.map.contains_key(&k) && !known_list;
-            d.attrs.map.insert(
+            let new = !d.attrs.contains_key(&k) && !known_list;
+            d.attrs.insert(
                 k,
                 crate::device::AttrEntry {
                     support: crate::generic::Support::Supported,
@@ -616,7 +618,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                         t,
                         Value::Null,
                         &f.payload,
-                        e.state.last_event.as_deref(),
+                        e.state.cold.last_event.as_deref(),
                         &env,
                     ) {
                         fired.push((i, ev.0, ev.1));
@@ -656,7 +658,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             .remove(id)
             .ok_or_else(|| ApiError::new("not_found", id.to_string()))?;
         for e in &d.entities {
-            self.emit(HubEvent::EntityRemoved(e.uid.clone()));
+            self.emit(HubEvent::EntityRemoved(e.uid(&d.id)));
         }
         self.emit(HubEvent::DeviceRemoved(id.to_string()));
         Ok(())

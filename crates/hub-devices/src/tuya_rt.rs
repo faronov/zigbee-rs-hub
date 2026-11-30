@@ -241,8 +241,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                     for i in &idx {
                         set_value(d, *i, None, crate::expr::Value::Str(v.clone()), now);
                     }
-                    let uids: Vec<String> =
-                        idx.iter().map(|&i| d.entities[i].uid.clone()).collect();
+                    let uids: Vec<String> = idx.iter().map(|&i| d.uid(i)).collect();
                     for u in uids {
                         self.publish_state(&u);
                     }
@@ -321,7 +320,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                             t,
                             crate::expr::Value::Null,
                             &r.data,
-                            e.state.last_event.as_deref(),
+                            e.state.cold.last_event.as_deref(),
                             &env,
                         ) {
                             fired.push((i, ev.0, ev.1));
