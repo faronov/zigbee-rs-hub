@@ -1,5 +1,5 @@
 //! Migration from Zigbee2MQTT or ZHA (`network/import/preview`,
-//! `network/import`, `docs/migration.md`) on both backends: the network
+//! `network/import`, `docs/migration.md`) on every backend: the network
 //! restored from the source's backup, the devices from its records without
 //! an interview, verified when they are heard from, configured again only
 //! when the coordinator IEEE changed; refusals change nothing, a second
@@ -47,6 +47,8 @@ fn sim_ieee(kind: Kind) -> &'static str {
     match kind {
         Kind::Zrhp => "020100000000515a",
         Kind::Ezsp => "000b57fffe123456",
+        #[cfg(feature = "znp")]
+        Kind::Znp => "00124b0020cd1d7d",
     }
 }
 
@@ -84,12 +86,14 @@ fn rig(kind: Kind) -> Rig {
             },
             Store::volatile(),
         ),
+        #[cfg(feature = "znp")]
+        Kind::Znp => Rig::new(kind, true),
     }
 }
 
 #[test]
 fn an_import_restores_the_network_and_the_devices_without_pairing() {
-    for kind in BOTH {
+    for &kind in ALL {
         let mut rig = rig(kind);
         let answered = Arc::new(Mutex::new(Vec::new()));
         rig.devices(vec![plug()], answered.clone());
@@ -279,7 +283,7 @@ fn an_import_restores_the_network_and_the_devices_without_pairing() {
 /// are configured again (binds to the new IEEE) once they answer.
 #[test]
 fn a_new_coordinator_ieee_configures_the_devices_again() {
-    for kind in BOTH {
+    for &kind in ALL {
         let mut rig = Rig::new(kind, true);
         let answered = Arc::new(Mutex::new(Vec::new()));
         rig.devices(vec![plug()], answered.clone());

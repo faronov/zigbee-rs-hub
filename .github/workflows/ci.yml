@@ -121,6 +121,25 @@ jobs:
       - name: hubctl end to end on the EZSP backend
         run: cargo test -p hubctl --test automations_e2e
 
+  hub-app-znp:
+    name: hub-app on the ZNP backend (Z-Stack 3.x.0, the suite on every backend)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      # ZRHP (default), EZSP and ZNP: tests_backends and the migration
+      # tests run on the three simulated NCPs, plus the ZNP backup/restore
+      # round trip and stick reset tests.
+      - run: cargo test -p hub-app --features ezsp,znp
+      # A ZNP image's app: no ZRHP or EZSP code.
+      - run: cargo test -p hub-app --no-default-features --features znp
+      - run: cargo test -p hub-app --no-default-features --features znp,advanced,ota-store
+      - name: hub-app with ZNP only links no hub-ncp, zigbee-zrhp or hub-ezsp
+        run: |
+          deps=$(cargo tree -p hub-app --no-default-features --features znp -e normal --prefix none)
+          grep -q '^hub-znp ' <<<"$deps"
+          if grep -E '^(hub-ncp|zigbee-zrhp|hub-ezsp) ' <<<"$deps"; then exit 1; fi
+
   linux:
     name: zigbee-rs-hub for Linux (static x86_64 binary, smoke test, container image)
     runs-on: ubuntu-latest
@@ -453,6 +472,14 @@ jobs:
             target/otadata-donglem-ota1.bin
             target/release-dryrun/
             target/xtensa-esp32-espidf/release/zrh-donglem
+      # After the upload: this build replaces the ELF.
+      - name: zrh-donglem with the ZNP backend (feature znp, in no image; what a TI board's image adds)
+        run: |
+          size="$(find .embuild/espressif/tools -name xtensa-esp32-elf-size -type f | head -1)"
+          before=$("$size" -A target/xtensa-esp32-espidf/release/zrh-donglem | awk '/^\.flash\.(text|rodata) /{s+=$2} END{print s}')
+          (cd firmware/donglem && cargo build --release --features znp)
+          after=$("$size" -A target/xtensa-esp32-espidf/release/zrh-donglem | awk '/^\.flash\.(text|rodata) /{s+=$2} END{print s}')
+          echo "flash text+rodata: $before without znp, $after with (+$((after - before)) bytes)"
 
   slzb06:
     name: zrh-slzb06 firmware (SMLIGHT SLZB-06, classic ESP32 without PSRAM; untested board profile)

@@ -2852,18 +2852,20 @@ codes: `failed` (anything else), `device_unavailable` (NCP link lost),
 `no_space` (the result does not fit the hub's free memory; large results are
 written as text with fallible allocation, never as a JSON tree).
 
-**NCP health watchdog** (both backends, `hub_coord::watchdog`). An NCP
+**NCP health watchdog** (every backend, `hub_coord::watchdog`). An NCP
 whose link still answers but whose Zigbee stack is stuck is reset through
 the backend's recovery path: the board's reset line (the S3's EN line to
-the H2, the Dongle Max's GPIO15 to the MG24), else ZRHP `SYS_RESET` or,
-on EZSP, a new session (its ASH reset restarts the NCP). It judges
-objective signals only, once a second:
+the H2, the Dongle Max's GPIO15 to the MG24, a TI board's NCP reset line),
+else ZRHP `SYS_RESET`, on EZSP a new session (its ASH reset restarts the
+NCP), on ZNP the stick's reset line (RTS) or `SYS_RESET_REQ`, then a new
+session once Z-Stack booted (about 4 s). It judges objective signals
+only, once a second:
 
 | Signal | Threshold (default) |
 |---|---|
 | Requests the NCP did not answer at all (no response within the backend's command timeout; a device that does not answer is not one), in a row | 5 within 2 min |
-| Keepalives (ZRHP `SYS_GET_STATUS`, EZSP `networkState`), sent after 1 min without any answer while the session is ready, unanswered in a row (10 s each) | 3 (about 3 min) |
-| The session down or not ready, or the hub's network formed but not up (ZRHP: the stored network, EZSP: `formed_down`) | 5 min |
+| Keepalives (ZRHP `SYS_GET_STATUS`, EZSP `networkState`, ZNP `UTIL_GET_DEVICE_INFO`), sent after 1 min without any answer while the session is ready, unanswered in a row (10 s each) | 3 (about 3 min) |
+| The session down or not ready, or the hub's network formed but not up (ZRHP: the stored network, EZSP and ZNP: `formed_down`) | 5 min |
 
 A quiet network (no devices, no traffic) answers the keepalives and is
 never reset. Nothing is judged in the 2 min after the start, a reset or
@@ -2879,7 +2881,7 @@ hub. Resets back off: the first at once, the next at least 5 min later,
 doubling up to 1 h (the highest rate); healthy for 1 h after its last
 reset, it starts from 5 min again. The backoff survives hub restarts: the
 host store keeps its streak, the reset count and the last reset's reason
-and time (`zrhp/watchdog`, `ezsp/watchdog`; written at each reset and once
+and time (`zrhp/watchdog`, `ezsp/watchdog`, `znp/watchdog`; written at each reset and once
 when a stable NCP ends the streak), and a hub that starts in a streak
 waits the next backoff before its first reset, so a hub that keeps
 restarting (a crash loop) does not reset the NCP at every start. Each reset

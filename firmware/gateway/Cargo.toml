@@ -21,6 +21,8 @@ embedded-svc = "0.29"
 hub-core = { workspace = true }
 hub-store = { workspace = true }
 hub-ezsp = { workspace = true }
+# Feature `znp`: the ZNP backend (a TI Z-Stack coordinator on the NCP UART).
+hub-znp = { workspace = true, optional = true }
 # The ZRHP host core, for the zigbee-rs NCP on the MG24.
 hub-ncp = { workspace = true }
 hub-coord = { workspace = true }
@@ -44,6 +46,9 @@ mqtt-lite = ["zrh-espapp/mqtt-lite"]
 # The developer edition ("devtools"): the web UI's developer tools always
 # on, without the developer mode switch; `hub/info` `edition` "devtools".
 dev = ["hub-web/dev", "hub-app/dev"]
+# The ZNP backend (TI Z-Stack 3.x.0 coordinators, `ncp backend znp`), for
+# boards with a TI radio; in no image yet.
+znp = ["dep:hub-znp", "hub-app/znp"]
 
 [build-dependencies]
 embuild = "0.33"

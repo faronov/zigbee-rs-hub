@@ -28,7 +28,7 @@ them).
 | SONOFF ZBDongle-E | EFR32MG21, EmberZNet 7.4+ (EZSP 13+) | `/dev/serial/by-id/usb-ITead_Sonoff_Zigbee_3.0_USB_Dongle_Plus_V2_…` | `ezsp` (or `auto`) | 115200, `xonxoff`, optional `dtr-rts` |
 | SMLIGHT SLZB-06M, SLZB-06MG24 (and other EmberZNet bridges: XZG/ZigStar, ESPHome `stream_server`) | EFR32, EmberZNet 7.4+ | `tcp://192.168.1.30:6638` (the bridge's IP address; a `.local` name: below) | `ezsp` (or `auto`) | the bridge's own rate |
 | zigbee-rs NCP (EFR32MG24 boards, Silicon Labs BRD4187 through the WSTK VCOM) | ZRHP | `/dev/ttyACM0` | `zrhp` (or `auto`) | 115200, `none` |
-| SONOFF ZBDongle-P, SMLIGHT SLZB-06, HamGeek HMG-01 Plus | TI CC2652P, Z-Stack (ZNP) | serial or `tcp://…:6638` | `znp` | **not supported yet** (the ZNP backend is in progress) |
+| SONOFF ZBDongle-P, SMLIGHT SLZB-06, HamGeek HMG-01 Plus | TI CC2652P, Z-Stack (ZNP) | serial or `tcp://…:6638` | `znp` | **not supported yet** (the ZNP backend is in hub-app and `hubctl`; the daemon's `--backend znp` follows) |
 
 `auto` asks the radio at every start: the EmberZNet probe (an ASH reset and
 the version) and the zigbee-rs probe (a ZRHP link handshake); neither
@@ -183,7 +183,7 @@ the result, `--help` all options.
 |---|---|---|
 | `radio` | (required) | a serial device, `tcp://HOST[:PORT]` (port 6638 by default; IPv6 in brackets), or `sim` |
 | `serial_port` | | a serial device, used when `radio` is empty (the add-on's device list) |
-| `backend` | `auto` | `auto`, `zrhp`, `ezsp`; `znp` is refused until the ZNP backend lands |
+| `backend` | `auto` | `auto`, `zrhp`, `ezsp`; `znp` is refused until the daemon takes the ZNP backend |
 | `baud` | 115200 | serial rate; for a TCP radio the bridge's UART rate if known (ZRHP paces its link by it) |
 | `flow` | `none` | `none`, `rtscts`, `xonxoff` (EZSP only) |
 | `reset` | `none` | `dtr-rts`: reset the radio through DTR/RTS (the auto-reset circuit of the SONOFF ZBDongle-E/-P and ESP boards; not with `rtscts`, not over TCP): an EmberZNet radio at every start, before the auto detection's probes, and a zigbee-rs NCP that does not answer |

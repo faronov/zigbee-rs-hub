@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
-description = "zigbee-rs-hub application runtime: the device engine on a coordinator backend (ZRHP host core, EZSP), device registry persistence and the WebSocket JSON API sessions"
+description = "zigbee-rs-hub application runtime: the device engine on a coordinator backend (ZRHP host core, EZSP, ZNP), device registry persistence and the WebSocket JSON API sessions"
 publish = false
 
 [dependencies]
@@ -18,6 +18,7 @@ hub-ota = { workspace = true, optional = true }
 # Coordinator backends (features `zrhp`, `ezsp`; at least one for a hub).
 hub-ncp = { workspace = true, optional = true }
 hub-ezsp = { workspace = true, optional = true }
+hub-znp = { workspace = true, optional = true }
 log = "0.4"
 miniz_oxide = "0.8"
 # Catalog banks, manifest and COSE_Sign1 verification (catalog::).
@@ -33,6 +34,8 @@ default = ["ota-store", "zrhp"]
 zrhp = ["dep:hub-ncp"]
 # The EZSP backend (`hub-ezsp`, EmberZNet NCPs): `Backend::ezsp`.
 ezsp = ["dep:hub-ezsp"]
+# The ZNP backend (`hub-znp`, TI Z-Stack 3.x.0 coordinators): `Backend::znp`.
+znp = ["dep:hub-znp"]
 advanced = ["hub-devices/advanced"]
 # The developer edition (the `devtools` images): `hub/info` `edition`
 # "devtools" instead of "standard"; its web UI has the developer tools on.
@@ -51,6 +54,7 @@ base64 = "0.22"
 ed25519-compact = { version = "2.1", default-features = false }
 hub-ncp = { workspace = true, features = ["sim"] }
 hub-ezsp = { workspace = true, features = ["sim"] }
+hub-znp = { workspace = true, features = ["sim"] }
 zigbee-zrhp = { workspace = true, features = ["std"] }
 # The device simulator answering the hub's traffic in the baseline scenario.
 hub-devices = { workspace = true, features = ["sim"] }

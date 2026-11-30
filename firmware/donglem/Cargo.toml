@@ -24,6 +24,9 @@ zrh-gateway = { path = "../gateway" }
 mqtt-lite = ["zrh-gateway/mqtt-lite"]
 # The developer edition ("devtools": the web UI's developer tools always on).
 dev = ["zrh-gateway/dev"]
+# The ZNP backend (`ncp backend znp`; in no Dongle-M image: its radio is an
+# MG24). Builds measure what a TI board's image adds.
+znp = ["zrh-gateway/znp"]
 
 [build-dependencies]
 embuild = "0.33"
