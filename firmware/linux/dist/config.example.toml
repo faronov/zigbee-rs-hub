@@ -1,0 +1,30 @@
+# zigbee-rs hub configuration (/etc/zigbee-rs-hub/config.toml).
+# Every key is also an option (--baud) and an environment variable
+# (ZRH_BAUD); the command line wins over the environment, which wins over
+# this file. See docs/linux.md.
+
+# The radio: a serial device, tcp://HOST[:PORT] (a serial-over-TCP bridge,
+# port 6638 by default), or sim.
+radio = "/dev/serial/by-id/usb-ITead_Sonoff_Zigbee_3.0_USB_Dongle_Plus_V2_00000000000000000000000000000000-if00-port0"
+# radio = "tcp://slzb-06.local:6638"
+
+# auto (ask the radio), zrhp (zigbee-rs NCP), ezsp (EmberZNet NCP).
+backend = "auto"
+baud = 115200
+# none, rtscts, xonxoff (EZSP only: SONOFF ZBDongle-E's EmberZNet images).
+flow = "none"
+# none, dtr-rts (the reset circuit of the SONOFF ZBDongle-E/-P).
+reset = "none"
+
+# HTTP: the web UI on /, the WebSocket API on /api.
+# listen = "0.0.0.0"
+# port = 8080
+
+# The API token: generated at the first start and kept in the data
+# directory unless set here.
+# token = "…"
+
+# data_dir = "/var/lib/zigbee-rs-hub"
+# log_level = "info"
+# ota_store_mb = 4
+# wifi_channel = 6

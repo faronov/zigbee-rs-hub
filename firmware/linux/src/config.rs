@@ -1,0 +1,827 @@
+//! The daemon's configuration: defaults, a configuration file (TOML, or
+//! JSON: the Home Assistant add-on's `/data/options.json`), environment
+//! variables `ZRH_<KEY>` and command-line options `--<key>`, each later
+//! source overriding the earlier ones. One flat set of keys for all four
+//! (`docs/linux.md`); an empty value (or JSON `null`) leaves a key as it
+//! was.
+
+use std::fmt;
+use std::net::IpAddr;
+use std::path::{Path, PathBuf};
+
+use hub_host::serial::Flow;
+
+/// The default configuration file, read when it exists.
+pub const DEFAULT_FILE: &str = "/etc/zigbee-rs-hub/config.toml";
+/// The default data directory.
+pub const DEFAULT_DATA_DIR: &str = "/var/lib/zigbee-rs-hub";
+/// The default HTTP port.
+pub const DEFAULT_PORT: u16 = 8080;
+/// The port serial-over-TCP bridges listen on by default (ESPHome
+/// `stream_server`, XZG/ZigStar, Tasmota; Zigbee2MQTT's `tcp://host:6638`).
+pub const DEFAULT_TCP_PORT: u16 = 6638;
+
+pub const USAGE: &str = "\
+usage: zigbee-rs-hub [OPTIONS]
+
+The zigbee-rs hub (device engine, web UI, WebSocket API, MQTT bridge,
+automations, catalog, backups) with its radio on a serial port or behind a
+serial-over-TCP bridge. Every option is also a configuration file key
+(--data-dir: data_dir) and an environment variable (ZRH_DATA_DIR).
+
+  --config FILE        configuration file (TOML; .json: JSON), default
+                       /etc/zigbee-rs-hub/config.toml when it exists
+  --radio RADIO        the radio: a serial device (/dev/ttyUSB0,
+                       /dev/serial/by-id/...), tcp://HOST[:PORT] (a
+                       serial-over-TCP bridge, port 6638 by default), or sim
+                       (a simulated radio)
+  --backend B          auto (default: ask the radio), zrhp (zigbee-rs NCP),
+                       ezsp (EmberZNet NCP: SONOFF ZBDongle-E, SLZB-06M/07),
+                       znp (Z-Stack: not supported yet)
+  --baud N             serial rate (default 115200)
+  --flow F             none (default), rtscts, xonxoff (EZSP only)
+  --reset R            none (default), dtr-rts: reset the radio through DTR
+                       and RTS (the auto-reset circuit of the SONOFF
+                       ZBDongle-E/-P and ESP boards; not with rtscts)
+  --data-dir DIR       data directory (default /var/lib/zigbee-rs-hub)
+  --listen ADDR        HTTP bind address, HOST or HOST:PORT (default 0.0.0.0)
+  --port N             HTTP port (default 8080): web UI on /, API on /api
+  --token T            the API token (default: generated once, kept in the
+                       data directory; then the web UI can rotate it)
+  --name NAME          the hub's name (auth_ok, hub/info)
+  --log-level L        error, warn, info (default), debug, trace; -v, -vv
+  --ota-store-mb N     Zigbee device OTA image store in MiB (default 4; 0:
+                       streamed images only)
+  --wifi-channel N     a Wi-Fi channel nearby (1-14) the energy scan's
+                       channel advice avoids
+  --trusted-proxy IP   Home Assistant ingress proxy whose WebSocket
+                       connections need no token (the add-on: 172.30.32.2)
+  --ha-discovery B     announce the hub to Home Assistant (add-on only;
+                       default true)
+  --catalog-key HEX    an extra trusted catalog signing key (Ed25519, hex)
+  --check-config       print the configuration and exit
+  --version, --help
+simulated radio (--radio sim):
+  --sim-devices        two plugs and a temperature sensor
+  --sim-z2m-devices    a sensor, a light, a plug and a remote (ZRHP)
+  --sim-ts011f         --sim-z2m-devices and a Tuya TS011F plug (ZRHP)
+  --sim-ota            a device with an OTA client (ZRHP)
+";
+
+/// Where the radio is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Radio {
+    /// A local serial port.
+    Serial(String),
+    /// A serial-over-TCP bridge, `host:port`.
+    Tcp(String),
+    /// The simulated NCP.
+    Sim,
+}
+
+impl Radio {
+    /// `/dev/…` (any path), `tcp://host[:port]`, or `sim`.
+    pub fn parse(s: &str) -> Result<Radio, String> {
+        let s = s.trim();
+        if s.eq_ignore_ascii_case("sim") {
+            return Ok(Radio::Sim);
+        }
+        if let Some(rest) = s
+            .get(..6)
+            .filter(|p| p.eq_ignore_ascii_case("tcp://"))
+            .map(|_| &s[6..])
+        {
+            let rest = rest.strip_suffix('/').unwrap_or(rest);
+            let (host, port) = match rest.strip_prefix('[') {
+                Some(v6) => {
+                    let (h, after) = v6
+                        .split_once(']')
+                        .ok_or("radio: an IPv6 address needs its closing `]`")?;
+                    h.parse::<std::net::Ipv6Addr>()
+                        .map_err(|_| format!("radio: {h:?} is not an IPv6 address"))?;
+                    let port = match after {
+                        "" => None,
+                        p => Some(
+                            p.strip_prefix(':')
+                                .ok_or("radio: `:port` after the IPv6 address")?,
+                        ),
+                    };
+                    (format!("[{h}]"), port)
+                }
+                None => match rest.split_once(':') {
+                    Some((h, p)) if !p.contains(':') => (h.to_string(), Some(p)),
+                    Some(_) => {
+                        return Err(
+                            "radio: an IPv6 address goes in brackets, tcp://[address]:port".into(),
+                        );
+                    }
+                    None => (rest.to_string(), None),
+                },
+            };
+            if host.is_empty() || host.contains(['/', '@', '?', '#', ' ']) {
+                return Err(format!("radio {s:?}: tcp://HOST[:PORT]"));
+            }
+            let port = match port {
+                None => DEFAULT_TCP_PORT,
+                Some(p) => p
+                    .parse::<u16>()
+                    .ok()
+                    .filter(|p| *p != 0)
+                    .ok_or_else(|| format!("radio: port {p:?}: 1 to 65535"))?,
+            };
+            return Ok(Radio::Tcp(format!("{host}:{port}")));
+        }
+        if s.contains("://") {
+            return Err(format!(
+                "radio {s:?}: a serial device path, tcp://HOST[:PORT] or sim"
+            ));
+        }
+        if s.is_empty() {
+            return Err("radio: empty".into());
+        }
+        Ok(Radio::Serial(s.to_string()))
+    }
+}
+
+impl fmt::Display for Radio {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Radio::Serial(p) => f.write_str(p),
+            Radio::Tcp(a) => write!(f, "tcp://{a}"),
+            Radio::Sim => f.write_str("sim"),
+        }
+    }
+}
+
+/// The coordinator backend.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Backend {
+    /// Ask the radio (EZSP, then ZRHP; the one that answered last time first).
+    #[default]
+    Auto,
+    /// The zigbee-rs NCP (ZRHP).
+    Zrhp,
+    /// An EmberZNet NCP (EZSP).
+    Ezsp,
+    /// A Z-Stack NCP (ZNP): not supported yet.
+    Znp,
+}
+
+impl Backend {
+    pub fn parse(s: &str) -> Option<Backend> {
+        match s.to_ascii_lowercase().as_str() {
+            "auto" => Some(Backend::Auto),
+            "zrhp" | "zigbee-rs" => Some(Backend::Zrhp),
+            "ezsp" | "ember" => Some(Backend::Ezsp),
+            "znp" | "zstack" | "z-stack" => Some(Backend::Znp),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Backend::Auto => "auto",
+            Backend::Zrhp => "zrhp",
+            Backend::Ezsp => "ezsp",
+            Backend::Znp => "znp",
+        }
+    }
+}
+
+/// The radio's reset line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Reset {
+    /// None (a software reset only).
+    #[default]
+    None,
+    /// DTR/RTS auto-reset circuit (`hub_host::serial::BridgeLines`).
+    DtrRts,
+}
+
+impl Reset {
+    pub fn parse(s: &str) -> Option<Reset> {
+        match s.to_ascii_lowercase().as_str() {
+            "none" | "off" => Some(Reset::None),
+            "dtr-rts" | "dtr/rts" | "rts-dtr" | "sonoff" | "esp" => Some(Reset::DtrRts),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Reset::None => "none",
+            Reset::DtrRts => "dtr-rts",
+        }
+    }
+}
+
+/// The simulated radio's devices (command line only).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SimOptions {
+    pub devices: bool,
+    pub z2m_devices: bool,
+    pub ts011f: bool,
+    pub ota: bool,
+}
+
+impl SimOptions {
+    fn any(&self) -> bool {
+        self.devices || self.z2m_devices || self.ts011f || self.ota
+    }
+}
+
+/// The configuration.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Config {
+    /// The configuration file read, if any.
+    pub file: Option<PathBuf>,
+    pub data_dir: PathBuf,
+    /// Bind address (host).
+    pub listen: String,
+    pub port: u16,
+    pub radio: Option<Radio>,
+    pub backend: Backend,
+    pub baud: u32,
+    /// `baud` was set (a remote radio's link is paced by it only then).
+    pub baud_set: bool,
+    pub flow: Flow,
+    pub reset: Reset,
+    pub token: Option<String>,
+    pub name: Option<String>,
+    pub log_level: log::LevelFilter,
+    pub ota_store_mb: u32,
+    pub wifi_channel: Option<u8>,
+    pub trusted_proxy: Option<IpAddr>,
+    pub ha_discovery: bool,
+    pub catalog_key: Option<[u8; 32]>,
+    pub sim: SimOptions,
+    /// `--check-config`.
+    pub check: bool,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            file: None,
+            data_dir: DEFAULT_DATA_DIR.into(),
+            listen: "0.0.0.0".into(),
+            port: DEFAULT_PORT,
+            radio: None,
+            backend: Backend::Auto,
+            baud: 115_200,
+            baud_set: false,
+            flow: Flow::None,
+            reset: Reset::None,
+            token: None,
+            name: None,
+            log_level: log::LevelFilter::Info,
+            ota_store_mb: 4,
+            wifi_channel: None,
+            trusted_proxy: None,
+            ha_discovery: true,
+            catalog_key: None,
+            sim: SimOptions::default(),
+            check: false,
+        }
+    }
+}
+
+/// What `--help` and `--version` ask for instead of running.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Early {
+    Help,
+    Version,
+}
+
+/// Keys of the file, the environment and the command line.
+const KEYS: &[&str] = &[
+    "data_dir",
+    "listen",
+    "port",
+    "radio",
+    "serial_port",
+    "backend",
+    "baud",
+    "flow",
+    "reset",
+    "token",
+    "name",
+    "log_level",
+    "ota_store_mb",
+    "wifi_channel",
+    "trusted_proxy",
+    "ha_discovery",
+    "catalog_key",
+];
+
+/// A value read from a source, with where it came from (for errors).
+struct Setting {
+    key: String,
+    value: String,
+    from: String,
+}
+
+fn boolean(s: &str) -> Option<bool> {
+    match s.to_ascii_lowercase().as_str() {
+        "1" | "true" | "yes" | "on" => Some(true),
+        "0" | "false" | "no" | "off" => Some(false),
+        _ => None,
+    }
+}
+
+fn unhex32(s: &str) -> Option<[u8; 32]> {
+    let s = s.trim();
+    if s.len() != 64 {
+        return None;
+    }
+    let v: Option<Vec<u8>> = (0..32)
+        .map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).ok())
+        .collect();
+    v?.try_into().ok()
+}
+
+/// Settings of a configuration file's text.
+fn file_settings(path: &Path, text: &str) -> Result<Vec<Setting>, String> {
+    let from = path.display().to_string();
+    let json = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("json"));
+    let mut out = Vec::new();
+    let mut push = |key: &str, value: Option<String>| {
+        if let Some(value) = value {
+            out.push(Setting {
+                key: key.to_string(),
+                value,
+                from: from.clone(),
+            });
+        }
+    };
+    if json {
+        let v: serde_json::Value =
+            serde_json::from_str(text).map_err(|e| format!("{from}: {e}"))?;
+        let obj = v
+            .as_object()
+            .ok_or_else(|| format!("{from}: not a JSON object"))?;
+        for (k, v) in obj {
+            let s = match v {
+                serde_json::Value::Null => None,
+                serde_json::Value::String(s) => Some(s.clone()),
+                serde_json::Value::Bool(b) => Some(b.to_string()),
+                serde_json::Value::Number(n) => Some(n.to_string()),
+                _ => return Err(format!("{from}: {k}: a string, number or boolean")),
+            };
+            push(k, s);
+        }
+    } else {
+        let t: toml::Table = text
+            .parse()
+            .map_err(|e: toml::de::Error| format!("{from}: {}", e.message()))?;
+        for (k, v) in &t {
+            let s = match v {
+                toml::Value::String(s) => s.clone(),
+                toml::Value::Integer(i) => i.to_string(),
+                toml::Value::Boolean(b) => b.to_string(),
+                toml::Value::Float(f) => f.to_string(),
+                _ => return Err(format!("{from}: {k}: a string, number or boolean")),
+            };
+            push(k, Some(s));
+        }
+    }
+    Ok(out)
+}
+
+/// Settings of the environment (`ZRH_<KEY>`).
+fn env_settings(env: &[(String, String)]) -> Vec<Setting> {
+    let mut out = Vec::new();
+    for key in KEYS {
+        let name = format!("ZRH_{}", key.to_ascii_uppercase());
+        if let Some((_, v)) = env.iter().find(|(k, _)| *k == name) {
+            out.push(Setting {
+                key: key.to_string(),
+                value: v.clone(),
+                from: name,
+            });
+        }
+    }
+    out
+}
+
+/// What the command line gives: settings, flags, the configuration file.
+#[derive(Default)]
+struct Cli {
+    settings: Vec<Setting>,
+    file: Option<String>,
+    sim: SimOptions,
+    check: bool,
+    early: Option<Early>,
+}
+
+fn cli(args: &[String]) -> Result<Cli, String> {
+    let mut c = Cli::default();
+    let mut i = 0;
+    while i < args.len() {
+        let a = &args[i];
+        i += 1;
+        let (name, inline) = match a.split_once('=') {
+            Some((n, v)) if n.starts_with("--") => (n, Some(v.to_string())),
+            _ => (a.as_str(), None),
+        };
+        let flag = |c: &mut Cli| -> Result<(), String> {
+            match name {
+                "-h" | "--help" => c.early = Some(Early::Help),
+                "-V" | "--version" => c.early = Some(Early::Version),
+                "--check-config" => c.check = true,
+                "--sim-devices" => c.sim.devices = true,
+                "--sim-z2m-devices" => c.sim.z2m_devices = true,
+                "--sim-ts011f" => c.sim.ts011f = true,
+                "--sim-ota" => c.sim.ota = true,
+                "-v" => c.settings.push(Setting {
+                    key: "log_level".into(),
+                    value: "debug".into(),
+                    from: "-v".into(),
+                }),
+                "-vv" => c.settings.push(Setting {
+                    key: "log_level".into(),
+                    value: "trace".into(),
+                    from: "-vv".into(),
+                }),
+                _ => return Err(format!("unknown option {a}\n\n{USAGE}")),
+            }
+            Ok(())
+        };
+        let key = name.strip_prefix("--").map(|k| k.replace('-', "_"));
+        match key {
+            Some(k) if k == "config" || KEYS.contains(&k.as_str()) => {
+                let value = match inline {
+                    Some(v) => v,
+                    None => {
+                        let v = args
+                            .get(i)
+                            .ok_or_else(|| format!("{name}: a value"))?
+                            .clone();
+                        i += 1;
+                        v
+                    }
+                };
+                if k == "config" {
+                    c.file = Some(value);
+                } else {
+                    c.settings.push(Setting {
+                        key: k,
+                        value,
+                        from: name.to_string(),
+                    });
+                }
+            }
+            _ if inline.is_none() => flag(&mut c)?,
+            _ => return Err(format!("unknown option {a}\n\n{USAGE}")),
+        }
+    }
+    Ok(c)
+}
+
+impl Config {
+    /// The configuration of `args` (without the program name) and `env`;
+    /// `read` reads a configuration file (`None`: it does not exist).
+    pub fn load(
+        args: &[String],
+        env: &[(String, String)],
+        read: impl Fn(&Path) -> Result<Option<String>, String>,
+    ) -> Result<Result<Config, Early>, String> {
+        let cli = cli(args)?;
+        if let Some(e) = cli.early {
+            return Ok(Err(e));
+        }
+        let env_file = env
+            .iter()
+            .find(|(k, _)| k == "ZRH_CONFIG")
+            .map(|(_, v)| v.clone())
+            .filter(|v| !v.is_empty());
+        let (path, required) = match cli.file.or(env_file) {
+            Some(p) => (PathBuf::from(p), true),
+            None => (PathBuf::from(DEFAULT_FILE), false),
+        };
+        let mut cfg = Config::default();
+        let mut settings = Vec::new();
+        match read(&path)? {
+            Some(text) => {
+                settings.extend(file_settings(&path, &text)?);
+                cfg.file = Some(path);
+            }
+            None if required => return Err(format!("{}: no such file", path.display())),
+            None => {}
+        }
+        settings.extend(env_settings(env));
+        settings.extend(cli.settings);
+        let mut serial_port = None;
+        for s in &settings {
+            cfg.set(s, &mut serial_port)
+                .map_err(|e| format!("{}: {e}", s.from))?;
+        }
+        if cfg.radio.is_none() {
+            cfg.radio = serial_port;
+        }
+        cfg.sim = cli.sim;
+        cfg.check = cli.check;
+        cfg.validate()?;
+        Ok(Ok(cfg))
+    }
+
+    fn set(&mut self, s: &Setting, serial_port: &mut Option<Radio>) -> Result<(), String> {
+        let v = s.value.trim();
+        if v.is_empty() {
+            return Ok(());
+        }
+        let bad = |what: &str| format!("{}: {what}, not {v:?}", s.key);
+        match s.key.as_str() {
+            "data_dir" => self.data_dir = v.into(),
+            "listen" => {
+                // HOST, HOST:PORT, [IPv6] or [IPv6]:PORT.
+                let (host, port) = match v.rsplit_once(':') {
+                    Some((h, p)) if !h.is_empty() && (h.ends_with(']') || !h.contains(':')) => {
+                        (h, Some(p))
+                    }
+                    _ => (v, None),
+                };
+                if let Some(p) = port {
+                    self.port = p
+                        .parse()
+                        .ok()
+                        .filter(|p| *p != 0)
+                        .ok_or_else(|| bad("a port 1-65535"))?;
+                }
+                self.listen = host
+                    .trim_start_matches('[')
+                    .trim_end_matches(']')
+                    .to_string();
+            }
+            "port" => {
+                self.port = v
+                    .parse()
+                    .ok()
+                    .filter(|p| *p != 0)
+                    .ok_or_else(|| bad("a port 1-65535"))?
+            }
+            "radio" => self.radio = Some(Radio::parse(v)?),
+            "serial_port" => *serial_port = Some(Radio::parse(v)?),
+            "backend" => {
+                self.backend = Backend::parse(v).ok_or_else(|| bad("auto, zrhp, ezsp or znp"))?
+            }
+            "baud" => {
+                self.baud = v
+                    .parse()
+                    .ok()
+                    .filter(|b| *b >= 1200)
+                    .ok_or_else(|| bad("a serial rate such as 115200"))?;
+                self.baud_set = true;
+            }
+            "flow" => self.flow = Flow::parse(v).ok_or_else(|| bad("none, rtscts or xonxoff"))?,
+            "reset" => self.reset = Reset::parse(v).ok_or_else(|| bad("none or dtr-rts"))?,
+            "token" => {
+                if v.chars().any(|c| c.is_whitespace() || c.is_control()) {
+                    return Err("token: no spaces".into());
+                }
+                self.token = Some(v.to_string());
+            }
+            "name" => self.name = Some(v.to_string()),
+            "log_level" => {
+                self.log_level = v
+                    .parse()
+                    .map_err(|_| bad("error, warn, info, debug or trace"))?
+            }
+            "ota_store_mb" => {
+                self.ota_store_mb = v
+                    .parse()
+                    .ok()
+                    .filter(|m| *m <= 64)
+                    .ok_or_else(|| bad("0 to 64"))?
+            }
+            "wifi_channel" => {
+                self.wifi_channel = Some(
+                    v.parse()
+                        .ok()
+                        .filter(|c| (1..=14).contains(c))
+                        .ok_or_else(|| bad("1 to 14"))?,
+                )
+            }
+            "trusted_proxy" => {
+                self.trusted_proxy = Some(v.parse().map_err(|_| bad("an IP address"))?)
+            }
+            "ha_discovery" => self.ha_discovery = boolean(v).ok_or_else(|| bad("true or false"))?,
+            "catalog_key" => {
+                self.catalog_key = Some(unhex32(v).ok_or_else(|| bad("64 hex digits"))?)
+            }
+            other => return Err(format!("unknown key {other:?} (keys: {})", KEYS.join(", "))),
+        }
+        Ok(())
+    }
+
+    fn validate(&mut self) -> Result<(), String> {
+        let Some(radio) = &self.radio else {
+            return Err("no radio: --radio /dev/ttyUSB0 (a serial device), --radio tcp://HOST:PORT or --radio sim \
+                        (or radio = \"…\" in the configuration file, ZRH_RADIO)"
+                .into());
+        };
+        if self.backend == Backend::Znp {
+            return Err(
+                "backend znp (Z-Stack, e.g. the SONOFF ZBDongle-P): not supported yet".into(),
+            );
+        }
+        if self.flow == Flow::XonXoff && self.backend == Backend::Zrhp {
+            return Err("flow xonxoff: EZSP only (ZRHP frames are binary)".into());
+        }
+        if self.reset == Reset::DtrRts && self.flow == Flow::RtsCts {
+            return Err("reset dtr-rts needs RTS: not with flow rtscts".into());
+        }
+        match radio {
+            Radio::Sim if !cfg!(feature = "sim") => {
+                return Err("radio sim: this build has no simulated radio".into());
+            }
+            Radio::Sim if self.backend == Backend::Auto => self.backend = Backend::Zrhp,
+            Radio::Sim => {}
+            Radio::Tcp(_) if self.reset != Reset::None => {
+                return Err("reset: no reset lines to a remote radio".into());
+            }
+            _ if self.sim.any() => return Err("--sim-…: with --radio sim only".into()),
+            _ => {}
+        }
+        if self.backend == Backend::Ezsp
+            && (self.sim.z2m_devices || self.sim.ts011f || self.sim.ota)
+        {
+            return Err(
+                "--sim-z2m-devices, --sim-ts011f and --sim-ota: the ZRHP simulator only".into(),
+            );
+        }
+        Ok(())
+    }
+
+    /// The HTTP bind address.
+    pub fn bind_addr(&self) -> String {
+        if self.listen.contains(':') {
+            format!("[{}]:{}", self.listen, self.port)
+        } else {
+            format!("{}:{}", self.listen, self.port)
+        }
+    }
+
+    /// The configuration as `--check-config` prints it (no token).
+    pub fn describe(&self) -> String {
+        let radio = self.radio.as_ref().map_or("-".into(), Radio::to_string);
+        format!(
+            "config file: {}\ndata_dir: {}\nlisten: {}\nradio: {radio}\nbackend: {}\nbaud: {}\nflow: {}\nreset: {}\ntoken: {}\nlog_level: {}\nota_store_mb: {}\ntrusted_proxy: {}\nha_discovery: {}\n",
+            self.file
+                .as_ref()
+                .map_or("none".into(), |p| p.display().to_string()),
+            self.data_dir.display(),
+            self.bind_addr(),
+            self.backend.as_str(),
+            self.baud,
+            self.flow.as_str(),
+            self.reset.as_str(),
+            if self.token.is_some() {
+                "configured"
+            } else {
+                "data directory"
+            },
+            self.log_level,
+            self.ota_store_mb,
+            self.trusted_proxy.map_or("none".into(), |p| p.to_string()),
+            self.ha_discovery,
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(s: &str) -> Vec<String> {
+        s.split_whitespace().map(String::from).collect()
+    }
+
+    fn load(a: &str, env: &[(&str, &str)], file: Option<(&str, &str)>) -> Result<Config, String> {
+        let env: Vec<(String, String)> = env
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        let read = |p: &Path| -> Result<Option<String>, String> {
+            Ok(file
+                .filter(|(name, _)| p == Path::new(name))
+                .map(|(_, t)| t.to_string()))
+        };
+        Config::load(&args(a), &env, read).map(|r| r.expect("not --help"))
+    }
+
+    #[test]
+    fn command_line_over_environment_over_file() {
+        let toml = "radio = \"/dev/ttyUSB0\"\nbaud = 230400\nport = 9000\nflow = \"rtscts\"\n";
+        let c = load(
+            "--port 9100",
+            &[("ZRH_CONFIG", "/etc/z.toml"), ("ZRH_BAUD", "460800")],
+            Some(("/etc/z.toml", toml)),
+        )
+        .unwrap();
+        assert_eq!(c.radio, Some(Radio::Serial("/dev/ttyUSB0".into())));
+        assert_eq!((c.baud, c.port, c.flow), (460_800, 9100, Flow::RtsCts));
+        assert_eq!(c.file.as_deref(), Some(Path::new("/etc/z.toml")));
+        // The default file is optional, a named one is not.
+        assert!(load("--radio sim", &[], None).unwrap().file.is_none());
+        assert!(
+            load("--config /nope.toml --radio sim", &[], None)
+                .unwrap_err()
+                .contains("no such file")
+        );
+    }
+
+    #[test]
+    fn add_on_options_json() {
+        // Empty and null options leave the defaults; serial_port fills an
+        // empty radio.
+        let json = r#"{"radio": "", "serial_port": "/dev/serial/by-id/usb-ITead_Sonoff-if00", "backend": "ezsp",
+                       "flow": "xonxoff", "baud": 115200, "token": null, "log_level": "debug", "trusted_proxy": "172.30.32.2"}"#;
+        let c = load(
+            "--config /data/options.json --data-dir /data",
+            &[],
+            Some(("/data/options.json", json)),
+        )
+        .unwrap();
+        assert_eq!(
+            c.radio,
+            Some(Radio::Serial(
+                "/dev/serial/by-id/usb-ITead_Sonoff-if00".into()
+            ))
+        );
+        assert_eq!(
+            (c.backend, c.flow, c.token.as_deref()),
+            (Backend::Ezsp, Flow::XonXoff, None)
+        );
+        assert_eq!(c.trusted_proxy, Some("172.30.32.2".parse().unwrap()));
+        assert_eq!(c.data_dir, Path::new("/data"));
+        let tcp = r#"{"radio": "tcp://192.168.1.30", "serial_port": "/dev/ttyUSB0"}"#;
+        let c = load("--config /o.json", &[], Some(("/o.json", tcp))).unwrap();
+        assert_eq!(c.radio, Some(Radio::Tcp("192.168.1.30:6638".into())));
+        assert!(
+            load(
+                "--config /o.json",
+                &[],
+                Some(("/o.json", r#"{"radio": "sim", "colour": "red"}"#))
+            )
+            .unwrap_err()
+            .contains("unknown key")
+        );
+    }
+
+    #[test]
+    fn radios_and_listen_addresses() {
+        assert_eq!(
+            Radio::parse("tcp://slzb-06.local:6638"),
+            Ok(Radio::Tcp("slzb-06.local:6638".into()))
+        );
+        assert_eq!(
+            Radio::parse("TCP://[fd00::5]"),
+            Ok(Radio::Tcp("[fd00::5]:6638".into()))
+        );
+        assert!(Radio::parse("tcp://fd00::5").is_err());
+        assert!(Radio::parse("tcp://host:0").is_err());
+        assert!(Radio::parse("socket://host:6638").is_err());
+        let c = load("--radio sim --listen 127.0.0.1:8099", &[], None).unwrap();
+        assert_eq!(c.bind_addr(), "127.0.0.1:8099");
+        let c = load("--radio sim --listen [::1]:8099", &[], None).unwrap();
+        assert_eq!(c.bind_addr(), "[::1]:8099");
+        let c = load("--radio=sim --listen=:: --port=81", &[], None).unwrap();
+        assert_eq!(c.bind_addr(), "[::]:81");
+    }
+
+    #[test]
+    fn refusals() {
+        for (a, why) in [
+            ("", "no radio"),
+            ("--radio /dev/ttyUSB0 --backend znp", "not supported yet"),
+            (
+                "--radio /dev/ttyUSB0 --backend zrhp --flow xonxoff",
+                "EZSP only",
+            ),
+            (
+                "--radio /dev/ttyUSB0 --reset dtr-rts --flow rtscts",
+                "not with flow rtscts",
+            ),
+            ("--radio tcp://h --reset dtr-rts", "no reset lines"),
+            ("--radio /dev/ttyUSB0 --sim-devices", "--radio sim only"),
+            (
+                "--radio sim --backend ezsp --sim-z2m-devices",
+                "ZRHP simulator only",
+            ),
+            ("--radio sim --bogus", "unknown option"),
+            ("--radio sim --port 0", "1-65535"),
+        ] {
+            let e = load(a, &[], None).unwrap_err();
+            assert!(e.contains(why), "{a}: {e}");
+        }
+        assert_eq!(
+            load("--radio sim", &[], None).unwrap().backend,
+            Backend::Zrhp
+        );
+        let help = Config::load(&args("--radio sim --help"), &[], |_| Ok(None)).unwrap();
+        assert_eq!(help, Err(Early::Help));
+    }
+}

@@ -1,0 +1,51 @@
+# systemd unit of the zigbee-rs hub (docs/linux.md).
+#
+#   install -m 755 zigbee-rs-hub /usr/local/bin/
+#   install -m 644 zigbee-rs-hub.service /etc/systemd/system/
+#   install -d /etc/zigbee-rs-hub && install -m 644 config.example.toml /etc/zigbee-rs-hub/config.toml
+#   systemctl daemon-reload && systemctl enable --now zigbee-rs-hub
+#   journalctl -u zigbee-rs-hub -f
+[Unit]
+Description=zigbee-rs hub (Zigbee coordinator, web UI, WebSocket API, MQTT bridge)
+Documentation=https://github.com/faronov/zigbee-rs-hub/blob/main/docs/linux.md
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/zigbee-rs-hub --config /etc/zigbee-rs-hub/config.toml
+# SIGHUP restarts the daemon in place (the configuration is read again).
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=5
+# A USB adapter unplugged: the start fails and is retried.
+StartLimitIntervalSec=0
+# Its own user, in the group that owns serial ports (dialout on Debian,
+# Ubuntu and Raspberry Pi OS; uucp on Arch).
+DynamicUser=yes
+SupplementaryGroups=dialout
+# /var/lib/zigbee-rs-hub, owned by the service, mode 0700.
+StateDirectory=zigbee-rs-hub
+StateDirectoryMode=0700
+Environment=ZRH_DATA_DIR=/var/lib/zigbee-rs-hub
+# Hardening: the daemon needs its data directory, the serial port and the network.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+DevicePolicy=closed
+DeviceAllow=char-ttyUSB rw
+DeviceAllow=char-ttyACM rw
+DeviceAllow=char-ttyAMA rw
+DeviceAllow=char-ttyS rw
+
+[Install]
+WantedBy=multi-user.target

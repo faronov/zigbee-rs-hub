@@ -1242,6 +1242,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-host"
+version = "0.1.0"
+dependencies = [
+ "hub-app",
+ "hub-devices",
+ "hub-ezsp",
+ "hub-ncp",
+ "hub-ota",
+ "hub-web",
+ "log",
+ "serde_json",
+ "serialport",
+ "tungstenite",
+ "zigbee-zrhp",
+]
+
+[[package]]
 name = "hub-mqtt"
 version = "0.1.0"
 dependencies = [
@@ -1312,6 +1329,7 @@ dependencies = [
  "hub-coord",
  "hub-devices",
  "hub-ezsp",
+ "hub-host",
  "hub-mqtt",
  "hub-ncp",
  "hub-ota",
@@ -3332,6 +3350,26 @@ dependencies = [
  "heapless",
  "zigbee-crypto",
  "zigbee-types",
+]
+
+[[package]]
+name = "zigbee-rs-hub"
+version = "0.4.4"
+dependencies = [
+ "hub-app",
+ "hub-coord",
+ "hub-devices",
+ "hub-ezsp",
+ "hub-host",
+ "hub-mqtt",
+ "hub-ncp",
+ "hub-store",
+ "hub-web",
+ "libc",
+ "log",
+ "serde_json",
+ "toml",
+ "tungstenite",
 ]
 
 [[package]]

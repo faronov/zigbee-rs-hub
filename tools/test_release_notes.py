@@ -84,6 +84,9 @@ class NotesTests(unittest.TestCase):
                       text)
         self.assertNotIn("erase-flash", text)
         self.assertIn("`tbr-bridge-0.2.4-app.bin`: tbr-bridge app.", text)
+        # The Linux hub: binaries, the image of this version, the add-on.
+        self.assertIn("`zigbee-rs-hub-0.3.0-linux-<arch>`", text)
+        self.assertIn("`ghcr.io/faronov/zigbee-rs-hub:0.3.0`", text)
 
     def test_developer_edition_rows_and_note(self):
         dev = {"id": "thread-br-s3-hub-8mb-devtools", "title": "TBR S3 (8 MB), Developer edition (devtools)",

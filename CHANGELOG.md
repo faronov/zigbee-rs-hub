@@ -8,6 +8,30 @@ install instructions and the list of merged pull requests. A pre-release
 
 ## Unreleased
 
+### Highlights
+
+- **The hub on Linux** (`zigbee-rs-hub`, [docs/linux.md](docs/linux.md)):
+  the same hub (device engine, web UI, the WebSocket API of the Home
+  Assistant integration, MQTT bridge, automations, catalog, backups,
+  Zigbee device OTA) as a daemon, with the radio on a serial port
+  (`/dev/serial/by-id/…`, baud, RTS/CTS or XON/XOFF, a DTR/RTS reset for
+  the SONOFF ZBDongle-E/-P) or a remote radio over TCP
+  (`tcp://host:6638`: SLZB-06M/-06MG24, XZG, ESPHome bridges), on the
+  EmberZNet (EZSP) or the zigbee-rs (ZRHP) backend, or `auto`: the radio
+  is asked. Static binaries for x86_64, aarch64, armv7, mips and mipsel
+  (OpenWrt) with a systemd unit, a container image
+  `ghcr.io/faronov/zigbee-rs-hub` (amd64, arm64, arm/v7), and a Home
+  Assistant add-on ([faronov/ha-addons](https://github.com/faronov/ha-addons))
+  with the web UI in the sidebar (ingress) and discovery. Configured by a
+  TOML file, `ZRH_*` variables or options; data in
+  `/var/lib/zigbee-rs-hub` (`/data` in the image) with the ESP hubs' store
+  semantics. Not on Linux: the hub's self-update (the package, image or
+  add-on updates it), NCP firmware updates, and the ESP boards' Wi-Fi,
+  boot modes and PTA. Z-Stack (ZNP) radios follow with the ZNP backend.
+- **Web UI behind a path** (Home Assistant ingress): the page loads its
+  tabs and opens the API relative to its own address, and connects
+  without a stored token where the hub authenticates the session itself.
+
 ### New
 
 - **NCP health watchdog** (S3 with the H2, Dongle Max on ZRHP and on

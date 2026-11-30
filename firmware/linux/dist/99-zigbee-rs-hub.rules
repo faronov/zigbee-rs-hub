@@ -1,0 +1,13 @@
+# udev rules for Zigbee USB adapters (docs/linux.md): /etc/udev/rules.d/,
+# then `udevadm control --reload && udevadm trigger`.
+#
+# Every adapter already has a stable name under /dev/serial/by-id/; these
+# rules add short ones and make the port the dialout group's. Adjust the
+# vendor/product IDs (`udevadm info -q property /dev/ttyUSB0`).
+
+# SONOFF ZBDongle-P (CC2652P, CP2102N) and other CP210x adapters.
+SUBSYSTEM=="tty", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", GROUP="dialout", MODE="0660", SYMLINK+="zigbee"
+# SONOFF ZBDongle-E (EFR32MG21, CH9102F).
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="55d4", GROUP="dialout", MODE="0660", SYMLINK+="zigbee"
+# Silicon Labs WSTK / J-Link VCOM (EFR32 dev kits).
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1366", GROUP="dialout", MODE="0660"

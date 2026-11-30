@@ -13,18 +13,19 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use hub_devices::hub::ApiError;
 use hub_devices::testutil::sim::SimDevice;
 use hub_devices::transport::{ApsDst, ApsIndication, ApsRequest, TxOptions};
 use hub_devices::zcl::{TypedValue, ZclType, ZclValue};
 use hub_devices::zdo::LogicalType;
-use hub_devices::hub::ApiError;
 use hub_ezsp::ezsp::command::{Callback, Command};
 use hub_ezsp::ezsp::{
-    ApsFrame, ApsOptions, DeviceUpdate, Eui64, IncomingMessageType, JoinDecision, NeighborTableEntry, OutgoingMessageType,
+    ApsFrame, ApsOptions, DeviceUpdate, Eui64, IncomingMessageType, JoinDecision,
+    NeighborTableEntry, OutgoingMessageType,
 };
-use serde_json::{Value as J, json};
 use hub_ncp::lifecycle::{FormRequest, Hub};
 use hub_ncp::sim::SimNcp;
+use serde_json::{Value as J, json};
 use zigbee_zrhp::codec::{Bytes16, Reader, Wire};
 use zigbee_zrhp::msg::data::{self as wd, ApsDataRequest, EvtApsDataIndication, indication_flags};
 use zigbee_zrhp::msg::ids;
@@ -39,10 +40,16 @@ pub fn ieee(n: u8) -> u64 {
 fn devices() -> Vec<SimDevice> {
     let off = || TypedValue::new(ZclType::BOOL, ZclValue::Bool(Some(false)));
     let plug = |n: u8| {
-        SimDevice::new(ieee(n), 0x5A00 | u16::from(n), LogicalType::Router, true, 0x1234)
-            .endpoint(1, 0x0104, 0x0051, &[0x0000, 0x0003, 0x0006], &[])
-            .basic("zigbee-rs", "SIM-PLUG", 1)
-            .attr(1, 0x0006, 0x0000, off())
+        SimDevice::new(
+            ieee(n),
+            0x5A00 | u16::from(n),
+            LogicalType::Router,
+            true,
+            0x1234,
+        )
+        .endpoint(1, 0x0104, 0x0051, &[0x0000, 0x0003, 0x0006], &[])
+        .basic("zigbee-rs", "SIM-PLUG", 1)
+        .attr(1, 0x0006, 0x0000, off())
     };
     let sensor = SimDevice::new(ieee(3), 0x5A03, LogicalType::Router, true, 0x1234)
         .endpoint(1, 0x0104, 0x0302, &[0x0000, 0x0003, 0x0402], &[])
@@ -61,7 +68,11 @@ fn inject(sim: &SimNcp, i: &ApsIndication) {
         src_ep: i.src_ep,
         profile: i.profile,
         cluster: i.cluster,
-        flags: if i.src_ieee.is_some() { indication_flags::SRC_IEEE_VALID } else { 0 },
+        flags: if i.src_ieee.is_some() {
+            indication_flags::SRC_IEEE_VALID
+        } else {
+            0
+        },
         lqi: i.lqi,
         rssi: i.rssi,
         last_hop_nwk: i.src_nwk,
@@ -77,8 +88,14 @@ fn inject(sim: &SimNcp, i: &ApsIndication) {
 
 /// An On/Off cluster command (off, on, toggle) in a ZCL payload.
 fn on_off_command(cluster: u16, p: &[u8]) -> bool {
-    let cmd = if p.first().is_some_and(|fc| fc & 0x04 != 0) { p.get(4) } else { p.get(2) };
-    cluster == 0x0006 && p.first().is_some_and(|fc| fc & 0x03 == 0x01) && cmd.is_some_and(|c| *c <= 2)
+    let cmd = if p.first().is_some_and(|fc| fc & 0x04 != 0) {
+        p.get(4)
+    } else {
+        p.get(2)
+    };
+    cluster == 0x0006
+        && p.first().is_some_and(|fc| fc & 0x03 == 0x01)
+        && cmd.is_some_and(|c| *c <= 2)
 }
 
 /// The simulated NCP the devices are behind.
@@ -98,7 +115,9 @@ impl Link for Zrhp {
         raw.iter()
             .filter_map(|raw| {
                 let r = ApsDataRequest::read(&mut Reader::new(raw)).ok()?;
-                let wd::ApsDst::Nwk(nwk) = r.dst else { return None };
+                let wd::ApsDst::Nwk(nwk) = r.dst else {
+                    return None;
+                };
                 Some(ApsRequest {
                     dst: ApsDst::Nwk(nwk),
                     dst_ep: r.dst_ep,
@@ -133,17 +152,21 @@ impl Link for Ezsp {
             *seen = sent.len();
             new.iter()
                 .filter_map(|m| match &m.command {
-                    Command::SendUnicast { kind, index_or_destination, aps, message, .. } if *kind == OutgoingMessageType::DIRECT => {
-                        Some(ApsRequest {
-                            dst: ApsDst::Nwk(*index_or_destination),
-                            dst_ep: aps.destination_endpoint,
-                            src_ep: aps.source_endpoint,
-                            profile: aps.profile_id,
-                            cluster: aps.cluster_id,
-                            payload: message.clone(),
-                            options: TxOptions::default(),
-                        })
-                    }
+                    Command::SendUnicast {
+                        kind,
+                        index_or_destination,
+                        aps,
+                        message,
+                        ..
+                    } if *kind == OutgoingMessageType::DIRECT => Some(ApsRequest {
+                        dst: ApsDst::Nwk(*index_or_destination),
+                        dst_ep: aps.destination_endpoint,
+                        src_ep: aps.source_endpoint,
+                        profile: aps.profile_id,
+                        cluster: aps.cluster_id,
+                        payload: message.clone(),
+                        options: TxOptions::default(),
+                    }),
                     _ => None,
                 })
                 .collect()
@@ -175,12 +198,22 @@ pub fn start(hub: &Hub, sim: &SimNcp) -> Result<(), String> {
         return Err("simulated NCP not ready".into());
     }
     if hub.status().network_state == 0 {
-        hub.form(FormRequest { channel_mask: 1 << 15, ..FormRequest::default() }).map_err(|e| e.to_string())?;
+        hub.form(FormRequest {
+            channel_mask: 1 << 15,
+            ..FormRequest::default()
+        })
+        .map_err(|e| e.to_string())?;
     }
     let devs = devices();
-    sim.with(|s| s.table_devices.extend(devs.iter().map(|d| (d.ieee.to_le_bytes(), d.nwk, None))));
+    sim.with(|s| {
+        s.table_devices
+            .extend(devs.iter().map(|d| (d.ieee.to_le_bytes(), d.nwk, None)))
+    });
     let devs = Arc::new(Mutex::new(devs));
-    let _ = CONTROL.set(Control { ncp: Ncp::Zrhp(sim.clone()), devs: devs.clone() });
+    let _ = CONTROL.set(Control {
+        ncp: Ncp::Zrhp(sim.clone()),
+        devs: devs.clone(),
+    });
     answer(Zrhp(sim.clone()), devs);
     Ok(())
 }
@@ -191,18 +224,29 @@ pub fn start(hub: &Hub, sim: &SimNcp) -> Result<(), String> {
 pub fn start_ezsp(sim: &hub_ezsp::sim::Sim) {
     let devs = devices();
     sim.ncp(|n| {
-        n.config_mut().neighbors.extend(devs.iter().map(|d| NeighborTableEntry {
-            short_id: d.nwk,
-            average_lqi: 255,
-            in_cost: 1,
-            out_cost: 1,
-            age: 3,
-            long_id: Eui64::from_u64(d.ieee),
-        }))
+        n.config_mut()
+            .neighbors
+            .extend(devs.iter().map(|d| NeighborTableEntry {
+                short_id: d.nwk,
+                average_lqi: 255,
+                in_cost: 1,
+                out_cost: 1,
+                age: 3,
+                long_id: Eui64::from_u64(d.ieee),
+            }))
     });
     let devs = Arc::new(Mutex::new(devs));
-    let _ = CONTROL.set(Control { ncp: Ncp::Ezsp(sim.clone()), devs: devs.clone() });
-    answer(Ezsp { sim: sim.clone(), seen: 0 }, devs);
+    let _ = CONTROL.set(Control {
+        ncp: Ncp::Ezsp(sim.clone()),
+        devs: devs.clone(),
+    });
+    answer(
+        Ezsp {
+            sim: sim.clone(),
+            seen: 0,
+        },
+        devs,
+    );
 }
 
 /// Answers the devices' traffic on `link` until the process ends.
@@ -218,11 +262,15 @@ fn answer(mut link: impl Link, devs: Arc<Mutex<Vec<SimDevice>>>) {
                     let ApsDst::Nwk(nwk) = req.dst else { continue };
                     let out = {
                         let mut devs = devs.lock().unwrap();
-                        let Some(d) = devs.iter_mut().find(|d| d.nwk == nwk) else { continue };
+                        let Some(d) = devs.iter_mut().find(|d| d.nwk == nwk) else {
+                            continue;
+                        };
                         let mut out = d.answer(&req);
                         // A plug reports its new state, as real ones do.
-                        if req.profile == 0x0104 && on_off_command(req.cluster, &req.payload)
-                            && let Some(v) = d.attrs.get(&(req.dst_ep, 0x0006, 0x0000, None)).cloned()
+                        if req.profile == 0x0104
+                            && on_off_command(req.cluster, &req.payload)
+                            && let Some(v) =
+                                d.attrs.get(&(req.dst_ep, 0x0006, 0x0000, None)).cloned()
                         {
                             out.push(d.report(req.dst_ep, 0x0006, None, &[(0x0000, v)]));
                         }
@@ -238,11 +286,16 @@ fn answer(mut link: impl Link, devs: Arc<Mutex<Vec<SimDevice>>>) {
                         up = temp < 1900;
                     }
                     temp += if up { 50 } else { -50 };
-                    let report = devs.lock().unwrap().iter_mut().find(|d| d.ieee == ieee(3)).map(|d| {
-                        let v = TypedValue::int(ZclType::I16, temp);
-                        d.attrs.insert((1, 0x0402, 0x0000, None), v.clone());
-                        d.report(1, 0x0402, None, &[(0x0000, v)])
-                    });
+                    let report = devs
+                        .lock()
+                        .unwrap()
+                        .iter_mut()
+                        .find(|d| d.ieee == ieee(3))
+                        .map(|d| {
+                            let v = TypedValue::int(ZclType::I16, temp);
+                            d.attrs.insert((1, 0x0402, 0x0000, None), v.clone());
+                            d.report(1, 0x0402, None, &[(0x0000, v)])
+                        });
                     if let Some(r) = report {
                         link.indicate(&r);
                     }
@@ -251,7 +304,12 @@ fn answer(mut link: impl Link, devs: Arc<Mutex<Vec<SimDevice>>>) {
             }
         })
         .expect("sim-devices thread");
-    log::info!("sim devices: 2 plugs (zb:{:016x}, zb:{:016x}), a temperature sensor (zb:{:016x})", ieee(1), ieee(2), ieee(3));
+    log::info!(
+        "sim devices: 2 plugs (zb:{:016x}, zb:{:016x}), a temperature sensor (zb:{:016x})",
+        ieee(1),
+        ieee(2),
+        ieee(3)
+    );
 }
 
 /// The simulated NCP's events a [`SimHook`] injects.
@@ -274,7 +332,10 @@ fn join_type(how: &str) -> Result<u8, ApiError> {
         "association" => Ok(0),
         "secured" => Ok(1),
         "tc" => Ok(2),
-        _ => Err(ApiError::new("invalid_value", "how: association, secured or tc")),
+        _ => Err(ApiError::new(
+            "invalid_value",
+            "how: association, secured or tc",
+        )),
     }
 }
 
@@ -303,7 +364,11 @@ impl Control {
                         2 => DeviceUpdate::STANDARD_SECURITY_UNSECURED_REJOIN,
                         _ => DeviceUpdate::STANDARD_SECURITY_UNSECURED_JOIN,
                     },
-                    policy_decision: if denied { JoinDecision::DENY_JOIN } else { JoinDecision::USE_PRECONFIGURED_KEY },
+                    policy_decision: if denied {
+                        JoinDecision::DENY_JOIN
+                    } else {
+                        JoinDecision::USE_PRECONFIGURED_KEY
+                    },
                     parent_of_new_node_id: 0,
                 })
             }),
@@ -316,12 +381,19 @@ impl Control {
         match &self.ncp {
             Ncp::Zrhp(sim) => {
                 let reason = if aged_out { 4 } else { 1 };
-                let ev = EvtDeviceLeft { nwk, ieee: Ieee::from_u64(ieee), flags: rejoin.into(), reason };
+                let ev = EvtDeviceLeft {
+                    nwk,
+                    ieee: Ieee::from_u64(ieee),
+                    flags: rejoin.into(),
+                    reason,
+                };
                 if let Ok(b) = hub_ncp::driver::encode_body(&ev) {
                     sim.inject_event(ids::EVT_DEVICE_LEFT, b);
                 }
             }
-            Ncp::Ezsp(_) if aged_out => return Err(ApiError::new("unsupported", "aged_out: ZRHP only")),
+            Ncp::Ezsp(_) if aged_out => {
+                return Err(ApiError::new("unsupported", "aged_out: ZRHP only"));
+            }
             // The trust center does not say whether it rejoins.
             Ncp::Ezsp(sim) => sim.ncp(|n| {
                 n.callback(Callback::TrustCenterJoin {
@@ -339,23 +411,41 @@ impl Control {
     fn indicate(&self, i: &ApsIndication) {
         match &self.ncp {
             Ncp::Zrhp(sim) => inject(sim, i),
-            Ncp::Ezsp(sim) => Ezsp { sim: sim.clone(), seen: 0 }.indicate(i),
+            Ncp::Ezsp(sim) => Ezsp {
+                sim: sim.clone(),
+                seen: 0,
+            }
+            .indicate(i),
         }
     }
 
     /// The device `device` (`zb:<ieee>` or the IEEE in hex) names: its
     /// IEEE and, when it is a simulated device, its short address.
     fn lookup(&self, device: &str) -> Result<(u64, Option<u16>), ApiError> {
-        let ieee = u64::from_str_radix(device.trim_start_matches("zb:").trim_start_matches("0x"), 16)
-            .map_err(|_| ApiError::new("invalid_value", "device: zb:<16 hex> or the IEEE in hex"))?;
-        Ok((ieee, self.devs.lock().unwrap().iter().find(|d| d.ieee == ieee).map(|d| d.nwk)))
+        let ieee = u64::from_str_radix(
+            device.trim_start_matches("zb:").trim_start_matches("0x"),
+            16,
+        )
+        .map_err(|_| ApiError::new("invalid_value", "device: zb:<16 hex> or the IEEE in hex"))?;
+        Ok((
+            ieee,
+            self.devs
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|d| d.ieee == ieee)
+                .map(|d| d.nwk),
+        ))
     }
 
     /// A simulated device.
     fn find(&self, device: &str) -> Result<(u64, u16), ApiError> {
         match self.lookup(device)? {
             (ieee, Some(nwk)) => Ok((ieee, nwk)),
-            _ => Err(ApiError::new("not_found", format!("no simulated device {device}"))),
+            _ => Err(ApiError::new(
+                "not_found",
+                format!("no simulated device {device}"),
+            )),
         }
     }
 }
@@ -378,7 +468,9 @@ impl hub_app::RequestHook for SimHook {
         Some("sim")
     }
     fn request(&mut self, ty: &str, req: &J) -> Result<J, ApiError> {
-        let c = CONTROL.get().ok_or_else(|| ApiError::new("unsupported", "no simulated devices"))?;
+        let c = CONTROL
+            .get()
+            .ok_or_else(|| ApiError::new("unsupported", "no simulated devices"))?;
         let device = req["device"].as_str().unwrap_or_default();
         let nwk_of = |old: u16| req["nwk"].as_u64().map_or(old, |n| n as u16);
         match ty {
@@ -391,10 +483,17 @@ impl hub_app::RequestHook for SimHook {
                 let (ieee, nwk) = if req["partial"].as_bool().unwrap_or(false) {
                     let mut devs = c.devs.lock().unwrap();
                     let n = devs.len() as u8 + 1;
-                    let mut d = SimDevice::new(ieee(n), 0x5A00 | u16::from(n), LogicalType::Router, true, 0x1234)
-                        .endpoint(1, 0x0104, 0x0051, &[0x0000, 0x0003, 0x0006], &[])
-                        .basic("zigbee-rs", "SIM-PARTIAL", 1);
-                    d.zdo_failing.insert(hub_devices::zdo::cluster::SIMPLE_DESC_REQ);
+                    let mut d = SimDevice::new(
+                        ieee(n),
+                        0x5A00 | u16::from(n),
+                        LogicalType::Router,
+                        true,
+                        0x1234,
+                    )
+                    .endpoint(1, 0x0104, 0x0051, &[0x0000, 0x0003, 0x0006], &[])
+                    .basic("zigbee-rs", "SIM-PARTIAL", 1);
+                    d.zdo_failing
+                        .insert(hub_devices::zdo::cluster::SIMPLE_DESC_REQ);
                     let at = (d.ieee, d.nwk);
                     devs.push(d);
                     at
@@ -403,10 +502,17 @@ impl hub_app::RequestHook for SimHook {
                     let (ieee, old) = match c.lookup(device)? {
                         (ieee, Some(nwk)) => (ieee, nwk),
                         (ieee, None) if denied => (ieee, 0x5AFF),
-                        _ => return Err(ApiError::new("not_found", format!("no simulated device {device}"))),
+                        _ => {
+                            return Err(ApiError::new(
+                                "not_found",
+                                format!("no simulated device {device}"),
+                            ));
+                        }
                     };
                     let nwk = nwk_of(old);
-                    if !denied && let Some(d) = c.devs.lock().unwrap().iter_mut().find(|d| d.ieee == ieee) {
+                    if !denied
+                        && let Some(d) = c.devs.lock().unwrap().iter_mut().find(|d| d.ieee == ieee)
+                    {
                         d.nwk = nwk;
                     }
                     (ieee, nwk)
@@ -421,17 +527,30 @@ impl hub_app::RequestHook for SimHook {
                     let mut devs = c.devs.lock().unwrap();
                     let d = devs.iter_mut().find(|d| d.ieee == ieee).expect("found");
                     d.nwk = nwk;
-                    d.ind(0, 0, 0x0013, hub_devices::zdo::device_annce(1, nwk, ieee, 0x8E))
+                    d.ind(
+                        0,
+                        0,
+                        0x0013,
+                        hub_devices::zdo::device_annce(1, nwk, ieee, 0x8E),
+                    )
                 };
                 c.indicate(&annce);
                 Ok(json!({"device": hub_devices::hub::zigbee_id(ieee), "nwk": nwk}))
             }
             "sim/leave" => {
                 let (ieee, nwk) = c.find(device)?;
-                c.leave(ieee, nwk, req["rejoin"].as_bool().unwrap_or(false), req["aged_out"].as_bool().unwrap_or(false))?;
+                c.leave(
+                    ieee,
+                    nwk,
+                    req["rejoin"].as_bool().unwrap_or(false),
+                    req["aged_out"].as_bool().unwrap_or(false),
+                )?;
                 Ok(json!({"device": hub_devices::hub::zigbee_id(ieee)}))
             }
-            other => Err(ApiError::new("invalid_format", format!("unknown request {other}"))),
+            other => Err(ApiError::new(
+                "invalid_format",
+                format!("unknown request {other}"),
+            )),
         }
     }
 }

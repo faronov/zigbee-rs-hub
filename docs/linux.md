@@ -1,0 +1,217 @@
+# zigbee-rs-hub on Linux
+
+`zigbee-rs-hub` is the hub application of the ESP hubs as a Linux daemon:
+the same device engine, web UI, WebSocket API (the Home Assistant
+integration's), MQTT bridge, automations, catalog and backups, with the
+radio on a local serial port or behind a serial-over-TCP bridge on the
+LAN. It is one static binary (`firmware/linux`), a container image and a
+Home Assistant add-on.
+
+| Package | Where |
+|---|---|
+| Static binaries (musl, no dependencies) | the hub release's assets: `zigbee-rs-hub-<version>-linux-<arch>`, checked by `SHA256SUMS` |
+| Container image (linux/amd64, linux/arm64, linux/arm/v7) | `ghcr.io/faronov/zigbee-rs-hub:<version>`, `:latest` |
+| Home Assistant add-on | [faronov/ha-addons](https://github.com/faronov/ha-addons) |
+
+| Architecture | Binary | Image | Typical host |
+|---|---|---|---|
+| `x86_64` | yes | `linux/amd64` | PC, NAS, VM |
+| `aarch64` | yes | `linux/arm64` | Raspberry Pi 3/4/5 (64-bit OS), Home Assistant Green/Yellow |
+| `armv7` | yes | `linux/arm/v7` | Raspberry Pi 2/3 (32-bit OS) |
+| `mips`, `mipsel` | yes (soft-float, without `--radio sim`) | no | OpenWrt routers with 64 MB+ RAM (below) |
+
+## Radios
+
+| Radio | Chip, firmware | `radio` | `backend` | `baud`, `flow`, `reset` |
+|---|---|---|---|---|
+| SONOFF ZBDongle-E | EFR32MG21, EmberZNet 7.4+ (EZSP 13+) | `/dev/serial/by-id/usb-ITead_Sonoff_Zigbee_3.0_USB_Dongle_Plus_V2_…` | `ezsp` (or `auto`) | 115200, `xonxoff`, optional `dtr-rts` |
+| SMLIGHT SLZB-06M, SLZB-06MG24 (and other EmberZNet bridges: XZG/ZigStar, ESPHome `stream_server`) | EFR32, EmberZNet 7.4+ | `tcp://slzb-06m.local:6638` | `ezsp` (or `auto`) | the bridge's own rate |
+| zigbee-rs NCP (EFR32MG24 boards, Silicon Labs BRD4187 through the WSTK VCOM) | ZRHP | `/dev/ttyACM0` | `zrhp` (or `auto`) | 115200, `none` |
+| SONOFF ZBDongle-P, SMLIGHT SLZB-06, HamGeek HMG-01 Plus | TI CC2652P, Z-Stack (ZNP) | serial or `tcp://…:6638` | `znp` | **not supported yet** (the ZNP backend is in progress) |
+
+`auto` asks the radio at every start: the EmberZNet probe (an ASH reset and
+the version) and the zigbee-rs probe (a ZRHP link handshake); neither
+writes anything to the radio. The backend that answered is kept in
+`ncp.json` and asked first the next time. EmberZNet older than 7.4 (EZSP
+before 13) is refused: update the radio with the vendor's flasher.
+
+A serial-over-TCP bridge takes one client: stop Zigbee2MQTT or ZHA on it
+first. There is no hardware reset over TCP (the backends reset the radio
+in software), and Wi-Fi bridges are less reliable than Ethernet ones.
+
+## Install the binary (systemd)
+
+```sh
+v=0.5.0 arch=aarch64   # x86_64, aarch64, armv7, mips, mipsel
+base=https://github.com/faronov/zigbee-rs-hub/releases/download/hub-v$v
+curl -LO $base/zigbee-rs-hub-$v-linux-$arch -LO $base/SHA256SUMS
+sha256sum --ignore-missing -c SHA256SUMS
+sudo install -m 755 zigbee-rs-hub-$v-linux-$arch /usr/local/bin/zigbee-rs-hub
+```
+
+From `firmware/linux/dist/` of the source: the unit, a configuration to
+edit and udev rules:
+
+```sh
+sudo install -m 644 zigbee-rs-hub.service /etc/systemd/system/
+sudo install -d /etc/zigbee-rs-hub
+sudo install -m 644 config.example.toml /etc/zigbee-rs-hub/config.toml
+sudoedit /etc/zigbee-rs-hub/config.toml        # radio, backend, flow
+sudo systemctl daemon-reload
+sudo systemctl enable --now zigbee-rs-hub
+journalctl -u zigbee-rs-hub -f                  # the API token is logged at the first start
+```
+
+The unit runs the daemon as a dynamic user in the `dialout` group (the
+group of serial ports on Debian, Ubuntu and Raspberry Pi OS; `uucp` on
+Arch: change `SupplementaryGroups`), with its data in
+`/var/lib/zigbee-rs-hub` and the rest of the system read-only. Run by hand,
+a user needs the group too: `sudo usermod -aG dialout $USER`, then log in
+again.
+
+### Serial ports
+
+Name the radio by `/dev/serial/by-id/…`, not `/dev/ttyUSB0`: the number
+changes with the order adapters are found. `ls -l /dev/serial/by-id/`
+lists them. `firmware/linux/dist/99-zigbee-rs-hub.rules` (to
+`/etc/udev/rules.d/`) gives the common adapters the `dialout` group and a
+short `/dev/zigbee` name; `udevadm info -q property /dev/ttyUSB0` shows an
+adapter's vendor and product IDs.
+
+ModemManager probes new serial ports and can hold a Zigbee adapter for
+seconds; disable it (`systemctl disable --now ModemManager`) or exclude the
+adapter (`ENV{ID_MM_DEVICE_IGNORE}="1"` in the udev rule).
+
+### OpenWrt (mips, mipsel)
+
+Rust's MIPS targets are tier 3 (no prebuilt standard library): the release
+builds them with a pinned nightly and `-Zbuild-std`, soft-float, statically
+linked with musl, as OpenWrt's userland is (MIPS32r2: `ath79`, `ramips`;
+CI runs them under QEMU, not yet on a router). The daemon takes about
+12 MB of RAM with a few devices, so a router with 64 MB or more; the binary
+is about 4.9 MB, the data directory 1.2 MB plus the OTA store
+(`ota_store_mb = 0` leaves it out). The MIPS builds have no `--radio sim`.
+Keep the data directory on persistent storage (`/etc/zigbee-rs-hub` or a USB
+stick, not `/tmp`), and use a USB serial adapter the kernel has a driver
+for (`kmod-usb-serial-cp210x`, `kmod-usb-serial-ch341`, `kmod-usb-acm`) or a
+TCP radio. A procd init script:
+
+```sh
+#!/bin/sh /etc/rc.common
+START=99
+USE_PROCD=1
+start_service() {
+    procd_open_instance
+    procd_set_param command /usr/bin/zigbee-rs-hub --config /etc/zigbee-rs-hub/config.toml --data-dir /etc/zigbee-rs-hub/data
+    procd_set_param respawn
+    procd_set_param stderr 1
+    procd_close_instance
+}
+```
+
+## Docker
+
+```sh
+docker run -d --name zigbee-rs-hub --restart unless-stopped \
+  -p 8080:8080 -v zigbee-rs-hub:/data \
+  --device /dev/serial/by-id/usb-ITead_Sonoff_Zigbee_3.0_USB_Dongle_Plus_V2_…:/dev/zigbee \
+  ghcr.io/faronov/zigbee-rs-hub --radio /dev/zigbee --backend ezsp --flow xonxoff
+docker logs zigbee-rs-hub 2>&1 | grep "API token"
+```
+
+A TCP radio needs no device: `--radio tcp://192.168.1.30:6638`. Options
+also go in as environment variables (`-e ZRH_RADIO=…`). The data are in the
+volume (`/data`).
+
+## Home Assistant
+
+- **Add-on** ([faronov/ha-addons](https://github.com/faronov/ha-addons)):
+  Settings › Add-ons › Add-on store › ⋮ › Repositories, add
+  `https://github.com/faronov/ha-addons`, install *zigbee-rs hub*, pick the
+  radio in its configuration. The web UI opens in Home Assistant's sidebar
+  (ingress: no token needed there), and the add-on announces the hub to
+  Home Assistant through the Supervisor (discovery: service
+  `zigbee_rs_hub`, with its address, port and token).
+- **Integration** ([ha-zigbee-rs-hub](https://github.com/faronov/ha-zigbee-rs-hub)):
+  host, port 8080 and the token, as for the ESP hubs.
+
+## Configuration
+
+Every key can be set in the configuration file (TOML; `.json`: a JSON
+object, as the add-on's `/data/options.json`), as an environment variable
+`ZRH_<KEY>` and as an option `--<key>` (`_` → `-`). The command line wins
+over the environment, the environment over the file; an empty value leaves
+a key as it was. The file is `--config FILE` (or `ZRH_CONFIG`), else
+`/etc/zigbee-rs-hub/config.toml` when it exists. `--check-config` prints
+the result, `--help` all options.
+
+| Key | Default | |
+|---|---|---|
+| `radio` | (required) | a serial device, `tcp://HOST[:PORT]` (port 6638 by default; IPv6 in brackets), or `sim` |
+| `serial_port` | | a serial device, used when `radio` is empty (the add-on's device list) |
+| `backend` | `auto` | `auto`, `zrhp`, `ezsp`; `znp` is refused until the ZNP backend lands |
+| `baud` | 115200 | serial rate; for a TCP radio the bridge's UART rate if known (ZRHP paces its link by it) |
+| `flow` | `none` | `none`, `rtscts`, `xonxoff` (EZSP only) |
+| `reset` | `none` | `dtr-rts`: reset the radio through DTR/RTS (the auto-reset circuit of the SONOFF ZBDongle-E/-P and ESP boards; not with `rtscts`, not over TCP) |
+| `data_dir` | `/var/lib/zigbee-rs-hub` | the data directory (`/data` in the image) |
+| `listen` | `0.0.0.0` | HTTP bind address, `HOST` or `HOST:PORT` |
+| `port` | 8080 | HTTP port: web UI on `/`, WebSocket API on `/api` |
+| `token` | generated | the API token; when set, the web UI cannot rotate it |
+| `name` | `zigbee-rs-hub <version> (Linux)` | the hub's name (`auth_ok`, `hub/info`) |
+| `log_level` | `info` | `error` … `trace` (`-v`, `-vv`) |
+| `ota_store_mb` | 4 | the Zigbee device OTA image store, MiB (0: streamed images only) |
+| `wifi_channel` | | a Wi-Fi channel nearby (1–14) the energy scan's channel advice avoids |
+| `trusted_proxy` | | Home Assistant's ingress proxy (`172.30.32.2`): its WebSocket connections with `X-Ingress-Path` need no token |
+| `ha_discovery` | `true` | announce the hub to Home Assistant through the Supervisor (only when it runs the daemon) |
+| `catalog_key` | | an extra trusted catalog signing key (Ed25519, 64 hex digits; testing) |
+
+`--radio sim` runs a simulated radio (ZRHP, or `--backend ezsp`) to try the
+hub without hardware; `--sim-devices` adds two plugs and a sensor,
+`--sim-z2m-devices` a sensor, a light, a plug and a remote (ZRHP).
+
+## Data directory
+
+| File | What | On the ESP hubs |
+|---|---|---|
+| `journal.bin` | host store: network and its keys, device registry, settings (128 KiB) | the `hubdata` journal |
+| `catalog.bin` | definitions catalog and web tools (1 MiB) | the `hubdata` catalog area |
+| `ota.bin` | Zigbee device OTA images (`ota_store_mb`) | the inactive app slot |
+| `mqtt.json` | MQTT bridge settings | NVS |
+| `token` | the API token (0600) | NVS |
+| `ncp.json` | the backend that answered last | NVS |
+
+The journal and the OTA store are flash images in files (every write
+synced), so the journal keeps its power-cut safety; small files are
+replaced atomically. Files are created 0600 in a 0700 directory: the
+journal holds the network key. A lock keeps a second daemon off the
+directory. Back up the network from the web UI or Home Assistant
+(`network/backup`), not by copying files of a running hub.
+
+## Behaviour
+
+- **Signals:** SIGTERM and SIGINT stop the daemon after the registry is
+  saved and the radio session closed; SIGHUP restarts it in place (the
+  configuration is read again), as `hub/reboot` (the web UI's Restart) does.
+- **Logs:** stderr; under systemd with journald priorities, else with UTC
+  times. `hub/logs` (the web UI's log) has the last 64 KiB.
+- **`hub/info` `maintenance`:** `logs`, `reboot`, `token_rotate` (unless the
+  token is configured), the backend's features and `mqtt`. Not on Linux:
+  `firmware` (the package, image or add-on updates the hub: `firmware/*`
+  answers `unsupported`, Home Assistant shows no update entity), `ncp_update`
+  (`ncp/status` reports the radio and the backend; update the radio with
+  the vendor's flasher), `wifi`, `mode` (no boot modes, bridge mode, ROM
+  loader, GPIO resets or PTA coexistence: those are the ESP boards').
+- **mDNS:** none, as on the ESP hubs: the integration is set up by address
+  (or by the add-on's discovery).
+
+## Build
+
+```sh
+cargo build -p zigbee-rs-hub                       # this machine (macOS works too)
+cargo run -p zigbee-rs-hub -- --radio sim --sim-devices --data-dir target/hub-data --listen 127.0.0.1:8080
+# Release binaries: static musl through cargo-zigbuild (pip install ziglang cargo-zigbuild)
+cargo zigbuild -p zigbee-rs-hub --profile linux --locked --target aarch64-unknown-linux-musl
+# MIPS (tier 3): nightly, the standard library built, no simulator
+cargo +nightly zigbuild -p zigbee-rs-hub --profile linux --locked --no-default-features \
+  --target mipsel-unknown-linux-musl -Zbuild-std=std,panic_abort
+```

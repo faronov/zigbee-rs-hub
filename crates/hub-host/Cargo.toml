@@ -1,0 +1,31 @@
+[package]
+name = "hub-host"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "zigbee-rs-hub on a general-purpose OS (hubctl, the Linux daemon zigbee-rs-hub): the HTTP server with the web UI and the WebSocket API, the NCP on a serial port or a remote radio over TCP, and the simulated devices behind the simulated NCPs"
+publish = false
+
+[dependencies]
+hub-app = { workspace = true }
+hub-web = { workspace = true }
+# The port traits of the backends' hosts.
+hub-ncp = { workspace = true }
+hub-ezsp = { workspace = true }
+serde_json = "1"
+log = "0.4"
+tungstenite = "0.29"
+# No libudev: ports are opened by path (static musl builds).
+serialport = { version = "4.7", default-features = false }
+# `sim`: the simulated devices.
+hub-devices = { workspace = true, optional = true }
+hub-ota = { workspace = true, optional = true }
+zigbee-zrhp = { workspace = true, optional = true }
+
+[features]
+default = []
+# The simulated devices behind the simulated NCPs (`--sim-devices`,
+# `--sim-z2m-devices`, `--sim-ota`) and the simulated NCPs themselves.
+sim = ["hub-ncp/sim", "hub-ezsp/sim", "dep:hub-devices", "hub-devices/sim", "dep:hub-ota", "dep:zigbee-zrhp", "zigbee-zrhp/std"]

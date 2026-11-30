@@ -28,6 +28,9 @@ HEADING = re.compile(r"^## \[?v?([0-9][0-9A-Za-z.+-]*)\]?(?:\s.*)?$")
 # hub release needs a newer integration.
 HA_INTEGRATION_REPO = "faronov/ha-zigbee-rs-hub"
 HA_INTEGRATION_VERSION = "0.6.1"
+# The Linux hub's Home Assistant add-on (its image is this release's).
+HA_ADDONS_REPO = "faronov/ha-addons"
+REPO = "https://github.com/faronov/zigbee-rs-hub"
 
 
 class NotesError(Exception):
@@ -125,6 +128,11 @@ def install_notes(m: dict) -> list[str]:
                    f"(`token` prints the API token). Details: {doc}")
     for f in m.get("extra_files", []):
         out.append(f"\n`{f['name']}`: {f['role']}.")
+    v = m["version"]
+    out.append(f"\n**Linux** (x86_64, aarch64, armv7, mips, mipsel; [docs/linux.md]({REPO}/blob/main/docs/linux.md)): "
+               f"the static binaries `zigbee-rs-hub-{v}-linux-<arch>` with a systemd unit, the container image "
+               f"`ghcr.io/faronov/zigbee-rs-hub:{v}` (amd64, arm64, arm/v7), and the Home Assistant add-on from "
+               f"[{HA_ADDONS_REPO}](https://github.com/{HA_ADDONS_REPO}).")
     ha = f"https://github.com/{HA_INTEGRATION_REPO}"
     out.append(f"\n**Home Assistant integration:** install via HACS from [{HA_INTEGRATION_REPO}]({ha}) "
                f"(HACS > Custom repositories, type Integration), version "
