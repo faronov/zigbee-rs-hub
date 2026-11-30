@@ -267,6 +267,19 @@ pub fn start(cfg: &Config, data: &DataDir, store: Store, rng: Rng) -> Result<Sta
     };
     let detection = match cfg.backend {
         config::Backend::Auto => Some(detect(&src, cfg, data, rng.clone())),
+        // An EmberZNet NCP starts from a hardware reset, as on its own
+        // boards (the auto detection resets it before its probes; the ZRHP
+        // host core resets a silent NCP itself and keeps a running one's
+        // boot log).
+        config::Backend::Ezsp => {
+            LinuxProber {
+                src: &src,
+                cfg,
+                rng: rng.clone(),
+            }
+            .reset_to_app();
+            None
+        }
         _ => None,
     };
     let kind = match (cfg.backend, &detection) {

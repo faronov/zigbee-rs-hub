@@ -154,7 +154,7 @@ the result, `--help` all options.
 | `backend` | `auto` | `auto`, `zrhp`, `ezsp`; `znp` is refused until the ZNP backend lands |
 | `baud` | 115200 | serial rate; for a TCP radio the bridge's UART rate if known (ZRHP paces its link by it) |
 | `flow` | `none` | `none`, `rtscts`, `xonxoff` (EZSP only) |
-| `reset` | `none` | `dtr-rts`: reset the radio through DTR/RTS (the auto-reset circuit of the SONOFF ZBDongle-E/-P and ESP boards; not with `rtscts`, not over TCP) |
+| `reset` | `none` | `dtr-rts`: reset the radio through DTR/RTS (the auto-reset circuit of the SONOFF ZBDongle-E/-P and ESP boards; not with `rtscts`, not over TCP): an EmberZNet radio at every start, before the auto detection's probes, and a zigbee-rs NCP that does not answer |
 | `data_dir` | `/var/lib/zigbee-rs-hub` | the data directory (`/data` in the image) |
 | `listen` | `0.0.0.0` | HTTP bind address, `HOST` or `HOST:PORT` |
 | `port` | 8080 | HTTP port: web UI on `/`, WebSocket API on `/api` |

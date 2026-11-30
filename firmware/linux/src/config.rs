@@ -41,8 +41,9 @@ serial-over-TCP bridge. Every option is also a configuration file key
   --baud N             serial rate (default 115200)
   --flow F             none (default), rtscts, xonxoff (EZSP only)
   --reset R            none (default), dtr-rts: reset the radio through DTR
-                       and RTS (the auto-reset circuit of the SONOFF
-                       ZBDongle-E/-P and ESP boards; not with rtscts)
+                       and RTS at start and when it is silent (the
+                       auto-reset circuit of the SONOFF ZBDongle-E/-P and
+                       ESP boards; not with rtscts)
   --data-dir DIR       data directory (default /var/lib/zigbee-rs-hub)
   --listen ADDR        HTTP bind address, HOST or HOST:PORT (default 0.0.0.0)
   --port N             HTTP port (default 8080): web UI on /, API on /api
