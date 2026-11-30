@@ -25,6 +25,13 @@ impl Records for Hub {
         self.registry_clear()
     }
 
+    /// Not while the NCP is another's (`Ownership::Mismatch`: a remote radio
+    /// or a swapped NCP with its own network): no device traffic, no import
+    /// of its devices, the records read-only (`Hub::registry`).
+    fn verified(&self) -> bool {
+        !self.ncp_mismatch()
+    }
+
     fn system(&self, _: &CoordStatus) -> (J, J) {
         let st = self.status();
         let store = json!({
@@ -57,6 +64,8 @@ impl Backend {
             }),
             kv: Arc::new(hub.clone()),
             radio: Some(Arc::new(ZrhpRadio(hub))),
+            kind: hub_coord::BackendKind::Zrhp,
+            remote: None,
         }
     }
 }

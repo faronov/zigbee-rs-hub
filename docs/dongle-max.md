@@ -720,6 +720,17 @@ another link profile needs; the overflow crashed the hub during the
 post-flash check and at every boot after. The entry is 720 B now and the
 probe runs the driver as the backend does, on its 32 KiB stack.)
 
+### A remote radio instead of the MG24
+
+Settings › Zigbee radio (`hub/radio/set`) can point the hub at a radio
+behind a serial-over-TCP bridge on the LAN instead of the MG24
+([remote-radio.md](remote-radio.md)): EZSP or ZRHP, from the next boot.
+Then the MG24 is held in reset and not probed (no backend detection, no
+crash guard, no restore of a network kept by an MG24 update), and
+`ncp/update/*` (this section's flash, the restore and the reset) is
+refused until the MG24 is used again; `ncp/update/status` says
+`remote`. The backend setting `ncp/backend/set` stays the MG24's.
+
 ### The way back to SONOFF's firmware
 
 The zigbee-rs NCP's NV journals (`0x0815_8000..0x0818_0000`) overlap

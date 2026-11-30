@@ -1,0 +1,34 @@
+[package]
+name = "hub-link"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "The NCP byte stream of a remote radio: a TCP client to a serial-over-TCP bridge (ESPHome stream_server, XZG/ZigStar, Tasmota), with reconnects, keepalive and a status; backend-agnostic, with the ZRHP (hub-ncp) and EZSP (hub-ezsp) port traits behind features"
+publish = false
+
+[dependencies]
+libc = "0.2"
+log = "0.4"
+hub-coord = { workspace = true, optional = true }
+hub-ncp = { workspace = true, optional = true }
+hub-ezsp = { workspace = true, optional = true }
+
+[dev-dependencies]
+hub-coord = { workspace = true }
+hub-ncp = { workspace = true, features = ["sim"] }
+hub-ezsp = { workspace = true, features = ["sim"] }
+
+[features]
+default = []
+# PortRx/PortTx of the ZRHP host core (hub-ncp).
+zrhp = ["dep:hub-ncp", "dep:hub-coord"]
+# Transport of the EZSP host (hub-ezsp).
+ezsp = ["dep:hub-ezsp", "dep:hub-coord"]
+# A loopback bridge to a simulated NCP (tests, desktop tools).
+bridge = []
+
+[[test]]
+name = "loopback"
+required-features = ["zrhp", "ezsp", "bridge"]

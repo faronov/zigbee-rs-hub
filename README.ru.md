@@ -11,6 +11,14 @@ Zigbee Gateway** (хост ESP32-S3 + радио ESP32-H2). На H2 работа
 ZRHP остаётся протоколом для USB/UART (сетевого транспорта нет). Внешний
 интерфейс самого хаба — WebSocket JSON API.
 
+Хаб может работать и на **удалённом радио**: Zigbee-радио за мостом
+serial-over-TCP в локальной сети (ESPHome `stream_server`, XZG/ZigStar,
+Tasmota; как `tcp://host:6638` у Zigbee2MQTT), например радио старого
+шлюза на ESP32, которому хаб не по размеру
+([docs/remote-radio.md](docs/remote-radio.md); Настройки › Zigbee radio,
+радио ZRHP на обеих платах, EmberZNet (EZSP) на Dongle Max; лучше Ethernet;
+мосты — открытый TCP без аутентификации).
+
 ## Этапы
 
 | Этап | Содержание | Статус |

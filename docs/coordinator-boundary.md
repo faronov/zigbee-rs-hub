@@ -756,7 +756,15 @@ zrhp = ["dep:hub-ncp"]
   report of an earlier session, handled after an NCP restart, opens
   nothing. `network/info.ownership` shows the
   hub's decision for `NcpNv` backends (`owned`, `mismatch`) instead of the
-  backend's `observed`. `network/reset`, `network/restore` and the new
+  backend's `observed`. On ZRHP (`HostStore`) an NCP that is not the
+  store's, or runs another network (`Ownership::Mismatch`: a swapped NCP,
+  a remote radio with its own network, `docs/remote-radio.md`), makes the
+  records `unverified` (read-only) for as long as it runs:
+  `Records::verified` is false (no device traffic, no import of its
+  devices), and the host core does not store what it reports of its
+  network (joins, leaves, address changes, frame counter checkpoints, its
+  channel or table epoch), until a restore, a network reset or the store's
+  NCP ends the mismatch. `network/reset`, `network/restore` and the new
   `network/form` tell the records that the operator replaces the network:
   reports meanwhile decide nothing, and the new network becomes the
   records' (the tag is rewritten, as ZRHP's adapter does). Before

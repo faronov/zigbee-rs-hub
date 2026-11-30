@@ -31,6 +31,13 @@ jobs:
           cargo clippy -p hub-ezsp --all-targets --all-features -- -D warnings
           deps=$(cargo tree -p hub-ezsp -e normal --prefix none)
           if grep -E '^(zigbee-zrhp|hub-ncp) ' <<<"$deps"; then exit 1; fi
+      - name: hub-link (a remote radio's TCP link) fmt, clippy, tests over both simulated NCPs, and no backend code without its features
+        run: |
+          cargo fmt -p hub-link -- --check
+          cargo clippy -p hub-link --all-targets --all-features -- -D warnings
+          cargo test -p hub-link --all-features
+          deps=$(cargo tree -p hub-link -e normal --prefix none)
+          if grep -E '^(zigbee-zrhp|hub-ncp|hub-ezsp) ' <<<"$deps"; then exit 1; fi
       - name: hub-ezsp core without the backend (std only)
         run: |
           cargo test -p hub-ezsp --no-default-features
@@ -247,6 +254,9 @@ jobs:
       - name: Build tbr-hub with the MQTT bridge on its own client (option mqtt-lite, in no image)
         working-directory: firmware/hub
         run: cargo build --release --features mqtt-lite
+      - name: Build tbr-hub with the EZSP backend for a remote radio (option ezsp, in no image, about 190 KB more than the slots have left)
+        working-directory: firmware/hub
+        run: cargo build --release --features ezsp
       - name: Rust atomics without S32C1I (the target enables it; firmware/hub/.cargo/config.toml removes it)
         run: |
           default=$(rustc +esp --print cfg --target xtensa-esp32s3-espidf)

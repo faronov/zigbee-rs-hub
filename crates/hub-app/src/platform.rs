@@ -87,8 +87,21 @@ pub trait Platform: Send + Sync {
         Vec::new()
     }
 
+    /// The radio setting stored for the next boot (`hub/radio`: the JSON
+    /// text of a [`RadioConfig`](crate::radio::RadioConfig); `None`: none
+    /// stored, the local radio). Platforms that keep one list the feature
+    /// `radio`.
+    fn radio_setting(&self) -> Option<String> {
+        None
+    }
+
+    /// Store the radio setting for the next boot (`hub/radio/set`).
+    fn set_radio_setting(&self, _json: &str) -> Result<(), String> {
+        Err("this hub runs on its own radio only".into())
+    }
+
     /// Feature names for `hub/info` `maintenance` (`wifi`, `reboot`,
-    /// `mode`, `logs`, `token_rotate`, `crash`).
+    /// `mode`, `logs`, `token_rotate`, `crash`, `radio`).
     fn features(&self) -> Vec<&'static str> {
         Vec::new()
     }

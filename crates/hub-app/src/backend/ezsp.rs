@@ -46,6 +46,8 @@ impl Backend {
             }),
             kv: records,
             radio: None,
+            kind: BackendKind::Ezsp,
+            remote: None,
         }
     }
 }

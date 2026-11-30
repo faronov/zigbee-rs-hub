@@ -71,6 +71,27 @@ pub trait Transport: Send {
     }
 }
 
+/// A type-erased transport ([`Transport`] for boxes).
+pub type DynTransport = Box<dyn Transport>;
+
+/// A boxed transport, e.g. `Box<dyn Transport>`: a firmware with more than
+/// one kind of port (its UART, a remote radio's TCP link) starts the host
+/// on boxed transports, so its code exists once.
+impl<T: Transport + ?Sized> Transport for Box<T> {
+    fn write_all(&mut self, data: &[u8]) -> io::Result<()> {
+        (**self).write_all(data)
+    }
+    fn read(&mut self, buf: &mut [u8], timeout: Duration) -> io::Result<usize> {
+        (**self).read(buf, timeout)
+    }
+    fn discard_input(&mut self) -> io::Result<()> {
+        (**self).discard_input()
+    }
+    fn line_errors(&self) -> LineErrors {
+        (**self).line_errors()
+    }
+}
+
 /// Receive errors of a UART driver, since it started.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct LineErrors {

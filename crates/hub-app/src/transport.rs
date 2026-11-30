@@ -115,6 +115,8 @@ pub struct CoordTransport {
     /// The hub's records: whose they are (`network/info.registry`), and
     /// whether device traffic may go to the NCP.
     pub records: Option<Arc<dyn Records>>,
+    /// The remote radio's link (`network/info.radio`).
+    pub remote: Option<hub_link::TcpLink>,
     /// Engine requests submitted while the records were deciding.
     waiting: Vec<RequestId>,
     /// Ended by [`Self::expire_waiting`]: the backend's outcome is dropped.
@@ -136,6 +138,7 @@ impl CoordTransport {
             control: VecDeque::new(),
             counters: ApsCounters::default(),
             records: None,
+            remote: None,
             waiting: Vec::new(),
             ended: Vec::new(),
         }
@@ -287,7 +290,11 @@ impl ZigbeeTransport for CoordTransport {
         if let Some(o) = self.records.as_ref().and_then(|r| r.ownership(&st.ownership)) {
             st.ownership = o;
         }
-        Some(network_info(&st, self.admin.tx_power_setting(), registry.as_ref()))
+        let mut o = network_info(&st, self.admin.tx_power_setting(), registry.as_ref());
+        if let Some(l) = &self.remote {
+            o["radio"] = crate::radio::status_json(&l.status());
+        }
+        Some(o)
     }
 }
 

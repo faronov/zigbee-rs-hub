@@ -61,6 +61,34 @@ install instructions and the list of merged pull requests. A pre-release
   (`watchdog`: resets, the last reason, the backoff, what holds it) and
   in the network log (`ncp_reset`).
 
+- **Remote radio over TCP** ([docs/remote-radio.md](docs/remote-radio.md)):
+  the hub can run on a Zigbee radio behind a serial-over-TCP bridge on the
+  LAN (ESPHome `stream_server`, XZG/ZigStar, Tasmota; Zigbee2MQTT's
+  `tcp://host:6638`) instead of its board's own, e.g. the radio of an old
+  ESP32 gateway too small for the hub. Settings › **Zigbee radio**: the
+  bridge's address, the backend (`auto` asks the radio when saved), the
+  bridge's UART rate if known; it applies after a restart. ZRHP (zigbee-rs
+  NCP) radios in every image; EmberZNet (EZSP) radios on the Dongle Max
+  (the EZSP backend does not fit the Thread BR images; Z-Stack waits for
+  the ZNP backend). The board's own radio is held in
+  reset meanwhile (bridge mode and `hub rom` unaffected on the Thread BR
+  board; the MG24's firmware update refused on the Dongle Max). A dropped
+  connection is a silent radio: requests end by their deadlines, the link
+  reconnects by itself (keepalive, `TCP_NODELAY`) and the session resumes;
+  there is no hardware reset over TCP (software resets only, also for the
+  NCP health watchdog, which waits while the connection is down) and no
+  firmware update of a remote radio. The hub's records stay: a remote
+  radio with another network meets the ownership checks of a radio swap,
+  nothing is overwritten without your confirmation. Protocol errors on the
+  stream (Zigbee2MQTT still connected to the bridge), or a bridge that
+  closes every connection at once (its one client slot taken), raise a
+  warning; such short connections are retried with a growing delay, not
+  in a loop. The
+  bridges are plain TCP without authentication: keep them on a trusted
+  LAN, Ethernet recommended. API 1.7: `hub/radio`, `hub/radio/set`, and
+  the link's status as `radio` in `hub/info`, `network/info`,
+  `network/diagnostics` and `hub/system`. `hubctl --tcp HOST[:PORT]`.
+
 ### Experimental
 
 - **Experimental no-PSRAM profile** for classic ESP32 gateways
@@ -149,6 +177,16 @@ install instructions and the list of merged pull requests. A pre-release
   again. The 30 seconds now apply only within the session whose read
   failed; a new session reads at once. This also made the test of a
   removed device after an NCP reset fail now and then.
+
+- **A zigbee-rs NCP that is not the hub's leaves the hub's records alone**
+  (found while testing the remote radio): an NCP whose network or store is
+  another's (a swapped H2, a remote radio with its own network) got the
+  hub's device traffic and had its devices imported and its events (joins,
+  frame counter checkpoints) written into the hub's store. Now the hub
+  reports `ownership: mismatch` with the records `unverified`
+  (read-only), sends nothing and stores nothing until a restore or a
+  network reset makes that network the hub's, as EmberZNet NCPs already
+  did.
 
 ## 0.4.4 (2026-11-29)
 

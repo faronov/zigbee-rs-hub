@@ -26,6 +26,9 @@ hub-znp = { workspace = true, optional = true }
 # The ZRHP host core, for the zigbee-rs NCP on the MG24.
 hub-ncp = { workspace = true }
 hub-coord = { workspace = true }
+# A remote radio over TCP (ESPHome stream_server, XZG/ZigStar, Tasmota
+# bridges) instead of the MG24.
+hub-link = { workspace = true, features = ["zrhp", "ezsp"] }
 hub-devices = { workspace = true }
 # The application on the EZSP or the ZRHP backend (the boot picks one),
 # with the advanced console and the Zigbee OTA server with its image store

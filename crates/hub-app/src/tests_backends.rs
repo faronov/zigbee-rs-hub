@@ -2373,7 +2373,12 @@ impl<R: ReadBytes, W: WriteBytes> hub_ezsp::Transport for Line2<R, W> {
 }
 
 fn quick() -> crate::backend::select::ProbeTimes {
-    crate::backend::select::ProbeTimes { ezsp_rstack_ms: 600, ezsp_reset_retries: 0, zrhp_per_line: Duration::from_millis(1500) }
+    crate::backend::select::ProbeTimes {
+        ezsp_rstack_ms: 600,
+        ezsp_reset_retries: 0,
+        zrhp_per_line: Duration::from_millis(1500),
+        ..Default::default()
+    }
 }
 
 /// Each probe finds its own simulated NCP, and a probe of the other

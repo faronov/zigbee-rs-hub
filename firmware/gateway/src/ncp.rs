@@ -298,10 +298,15 @@ impl Prober for UartProber {
         let r = match p {
             Probe::Ezsp => {
                 uart::set_baud(self.ezsp_baud);
-                select::probe_ezsp(ezsp::Port, hub_ezsp::SystemClock::default(), ProbeTimes::default())
+                // Boxed, as the backend's: the host's code once.
+                let port: hub_ezsp::host::DynTransport = Box::new(ezsp::Port);
+                select::probe_ezsp(port, hub_ezsp::SystemClock::default(), ProbeTimes::default())
             }
             Probe::Zrhp => {
-                select::probe_zrhp(zrhp::Rx(zrhp::Gate::Probe), zrhp::Tx(zrhp::Gate::Probe), zrhp::LINES.to_vec(), cookie(), ProbeTimes::default())
+                // Boxed, as the backend's: the driver's code once.
+                let (rx, tx): (hub_ncp::transport::DynRx, hub_ncp::transport::DynTx) =
+                    (Box::new(zrhp::Rx(zrhp::Gate::Probe)), Box::new(zrhp::Tx(zrhp::Gate::Probe)));
+                select::probe_zrhp(rx, tx, zrhp::LINES.to_vec(), cookie(), ProbeTimes::default())
             }
             Probe::Bootloader => {
                 uart::set_baud(gecko::BAUD);
@@ -665,6 +670,9 @@ pub struct StartOpts {
 
 /// Starts the flash of the stored image on its own thread.
 pub fn start(o: StartOpts) -> Result<J, ApiError> {
+    if let Some(why) = crate::radio::busy() {
+        return Err(api("unsupported", why));
+    }
     let image = stored_image().ok_or_else(|| api("not_found", "no MG24 image stored: upload one first (ncp/update/begin, chunk, end)"))?;
     if UPLOAD.lock().unwrap().is_some() {
         return Err(api("busy", "an image upload is in progress"));
@@ -1015,6 +1023,8 @@ pub fn status_json() -> J {
     }
     json!({
         "backend": backend,
+        // The hub runs on a remote radio (the MG24 held in reset).
+        "remote": crate::radio::link().map(|l| l.url().to_string()),
         "image": stored_image(),
         "store": {"size": layout::RADIO.size, "available": files::in_use()},
         "upload": up,
@@ -1032,6 +1042,9 @@ pub fn status_text() -> String {
     let v = status_json();
     let mut s = String::new();
     let b = &v["backend"];
+    if let Some(r) = v["remote"].as_str() {
+        s += &format!("NCP: not used, the hub runs on the remote radio {r} (the MG24 held in reset)\r\n");
+    }
     if b.is_object() {
         s += &format!(
             "NCP backend: {} ({}; setting {}, next boot {}){}\r\n",
@@ -1069,6 +1082,9 @@ pub fn set_backend(s: Setting) -> Result<(), String> {
 
 /// Restores the network kept before the last NCP update (on a thread).
 pub fn restore_request() -> Result<(), ApiError> {
+    if let Some(why) = crate::radio::busy() {
+        return Err(api("unsupported", why));
+    }
     let st = state();
     if st["backup_epid"].as_str().is_none() {
         return Err(api("not_found", "no network was kept before an NCP update"));
@@ -1098,6 +1114,9 @@ pub fn restore_request() -> Result<(), ApiError> {
 /// Resets the MG24 into its application and restarts the hub (the
 /// backend is detected again).
 pub fn reset_request() -> Result<(), ApiError> {
+    if let Some(why) = crate::radio::busy() {
+        return Err(api("unsupported", why));
+    }
     if flashing() {
         return Err(api("busy", "the MG24 is being flashed"));
     }
@@ -1121,6 +1140,11 @@ impl hub_app::RequestHook for NcpHook {
         Some("ncp_update")
     }
     fn request(&mut self, ty: &str, req: &J) -> Result<J, ApiError> {
+        // The MG24 is held in reset while a remote radio runs; a remote
+        // radio's firmware is not the hub's to update.
+        if let Some(why) = crate::radio::busy().filter(|_| !matches!(ty, "ncp/update/status" | "ncp/backend/set" | "ncp/update/abort")) {
+            return Err(api("unsupported", why));
+        }
         match ty {
             "ncp/update/status" => Ok(status_json()),
             "ncp/backend/set" => {

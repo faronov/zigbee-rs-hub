@@ -74,6 +74,8 @@ pub const TYPES: &[&str] = &[
     "hub/crash/coredump",
     "hub/crash/ack",
     "hub/crash/clear",
+    "hub/radio",
+    "hub/radio/set",
 ];
 
 /// Host store keys of the time settings.
@@ -228,6 +230,10 @@ pub struct Admin {
     /// Random per start of the application (`hub/system` `boot_id`): a
     /// client sees the hub restarted when it changes.
     boot_id: u32,
+    /// The backend the app runs on.
+    pub backend: Option<BackendKind>,
+    /// Its remote radio's link (`None`: the board's own radio).
+    pub remote: Option<hub_link::TcpLink>,
 }
 
 fn ncp_error(what: &str, e: CoordError) -> ApiError {
@@ -792,6 +798,8 @@ impl Admin {
             developer: Arc::default(),
             import_stage: None,
             import_hold: Arc::default(),
+            backend: None,
+            remote: None,
         }
     }
 
@@ -854,6 +862,8 @@ impl Admin {
             "hub/token/rotate" => self.rotate_token(ctx.api),
             "hub/reboot" => self.platform().and_then(|p| p.reboot().map_err(|e| ApiError::new("failed", e))).map(|_| json!({"rebooting": true})),
             "hub/mode/set" => self.mode(v),
+            "hub/radio" => Ok(self.radio_info()),
+            "hub/radio/set" => return self.radio_set(ctx, sid, id, v),
             "network/backup/last" => return vec![kept_backup(&**ctx.records, ctx.api, id, LAST_BACKUP_KEY)],
             "network/backup/replaced" => return vec![replaced_backup(&**ctx.records, ctx.api, id, v)],
             "network/topology" => match TopologyReq::from(v) {
@@ -907,6 +917,9 @@ impl Admin {
                 let (records, unacked) = crash::counts(&**ctx.records);
                 c.insert("records".into(), records.into());
                 c.insert("unacked".into(), unacked.into());
+            }
+            if let Some(l) = &self.remote {
+                o.insert("radio".into(), crate::radio::status_json(&l.status()));
             }
         }
         v
@@ -1034,6 +1047,89 @@ impl Admin {
                 w.finish()
             }
         }
+    }
+
+    /// The platform that keeps a radio setting (`hub/radio/set`).
+    fn radio_platform(&self) -> Option<&Arc<dyn Platform>> {
+        self.platform.as_ref().filter(|p| p.features().contains(&"radio"))
+    }
+
+    /// `hub/radio`: the radio running, the one set for the next boot, and
+    /// the backends this image runs on a remote radio.
+    fn radio_info(&self) -> J {
+        use crate::radio::{RadioConfig, remote_backends};
+        let kind = self.backend.map(BackendKind::as_str);
+        let running = match &self.remote {
+            Some(l) => {
+                let mut o = crate::radio::status_json(&l.status());
+                o["radio"] = l.url().into();
+                o["backend"] = kind.into();
+                o
+            }
+            None => json!({"radio": "local", "backend": kind}),
+        };
+        let configured = self.radio_platform().map(|p| RadioConfig::load(p.radio_setting().as_deref()));
+        let restart = configured.as_ref().is_some_and(|c| {
+            c.radio.url() != running["radio"].as_str().unwrap_or_default()
+                || (c.remote().is_some() && c.remote_backend().map(BackendKind::as_str) != kind)
+        });
+        json!({
+            "running": running,
+            "configured": configured.map(|c| c.to_json()),
+            "restart_required": restart,
+            "backends": remote_backends().into_iter().map(BackendKind::as_str).collect::<Vec<_>>(),
+            "default_port": hub_link::DEFAULT_PORT,
+        })
+    }
+
+    /// `hub/radio/set`: `radio` (`local`, `tcp://host:port`), `backend`
+    /// (`auto`, `ezsp`, `zrhp`), `baud` (the bridge's UART rate, optional),
+    /// stored for the next boot. `auto` asks the radio now (a job): a
+    /// remote radio boots with a definite backend.
+    fn radio_set(&mut self, ctx: Ctx<'_>, sid: SessionId, id: u64, v: &J) -> Vec<String> {
+        use crate::backend::select::Setting;
+        use crate::radio::{RadioConfig, remote_backends};
+        let fail = |e: ApiError| vec![frame(id, Err(e))];
+        let Some(p) = self.radio_platform().cloned() else {
+            return fail(ApiError::new("unsupported", "this hub runs on its own radio only"));
+        };
+        let mut cfg = match RadioConfig::from_json(v) {
+            Ok(c) => c,
+            Err(e) => return fail(bad(e)),
+        };
+        cfg.detected = None;
+        let Some(addr) = cfg.remote().cloned() else {
+            return vec![frame(id, store_radio(&*p, RadioConfig::default(), None))];
+        };
+        let backends = remote_backends();
+        if let Some(k) = cfg.backend.fixed()
+            && !backends.contains(&k)
+        {
+            let has: Vec<&str> = backends.iter().map(|b| b.as_str()).collect();
+            return fail(ApiError::new(
+                "unsupported",
+                format!("this firmware image has no {k} backend for a remote radio (it has: {})", has.join(", ")),
+            ));
+        }
+        if cfg.backend != Setting::Auto {
+            return vec![frame(id, store_radio(&*p, cfg, None))];
+        }
+        // The radio running now: what runs is what answers (a probe would
+        // be a second client on its bridge).
+        if self.remote.as_ref().is_some_and(|l| l.config().addr == addr) {
+            cfg.detected = self.backend;
+            return vec![frame(id, store_radio(&*p, cfg, None))];
+        }
+        let mut b = [0u8; 4];
+        while u32::from_le_bytes(b) == 0 {
+            p.random(&mut b);
+        }
+        let cookie = u32::from_le_bytes(b);
+        self.spawn("radio probe", ctx.out.clone(), sid, id, move |_| {
+            let found = crate::radio::probe(&addr, cfg.baud, cookie, Duration::from_secs(8)).map_err(|e| ApiError::new("failed", e))?;
+            cfg.detected = found.backend();
+            store_radio(&*p, cfg, Some(found.describe())).map(Reply::Json)
+        })
     }
 
     fn logs(&self, v: &J) -> Result<J, ApiError> {
@@ -1454,7 +1550,11 @@ impl Admin {
                     Err(e) => return fail(e),
                 };
                 let groups = q.groups.unwrap_or(0xFF);
-                self.spawn("diagnostics", out, sid, id, move |_| diagnostics(&net.diagnostics(groups, q.reset), id).map(Reply::Frame))
+                let remote = self.remote.clone();
+                self.spawn("diagnostics", out, sid, id, move |_| {
+                    let radio = remote.map(|l| l.status());
+                    diagnostics(&net.diagnostics(groups, q.reset), radio.as_ref(), id).map(Reply::Frame)
+                })
             }
             "network/backup" => {
                 let q = match BackupReq::from(v) {
@@ -1865,9 +1965,18 @@ fn energy_result(
     w.finish_value()
 }
 
-/// The `network/diagnostics` result frame.
-fn diagnostics(d: &Diagnostics, id: u64) -> Result<String, ApiError> {
-    let mut w = Jw::result(id, 950 + 75 * d.counters.len() + 50 * d.host_link.len())?;
+/// Stores the radio setting: the answer of `hub/radio/set`.
+fn store_radio(p: &dyn Platform, cfg: crate::radio::RadioConfig, found: Option<String>) -> Result<J, ApiError> {
+    p.set_radio_setting(&cfg.to_json().to_string()).map_err(|e| ApiError::new("failed", e))?;
+    info!("radio: {} set for the next boot{}", cfg.radio.url(), found.as_ref().map_or(String::new(), |f| format!(" ({f})")));
+    Ok(json!({"configured": cfg.to_json(), "found": found, "applies": "at the next boot (hub/reboot)"}))
+}
+
+/// The `network/diagnostics` result frame; `radio`: the remote radio's
+/// link (its counters, and in `errors` a connection that is down or
+/// garbage on the stream).
+fn diagnostics(d: &Diagnostics, radio: Option<&hub_link::LinkStatus>, id: u64) -> Result<String, ApiError> {
+    let mut w = Jw::result(id, 1350 + 75 * d.counters.len() + 50 * d.host_link.len())?;
     w.obj().key("ncp");
     match &d.status {
         Some(s) => {
@@ -1940,6 +2049,9 @@ fn diagnostics(d: &Diagnostics, id: u64) -> Result<String, ApiError> {
         opt(&mut w, "not_ready_s", g.not_ready_s);
         w.key("deferred").num(g.deferred).key("failed").num(g.failed).key("reset_line").num(g.reset_line).end_obj();
     }
+    if let Some(r) = radio {
+        w.key("radio").raw(&crate::radio::status_json(r).to_string());
+    }
     w.key("unsupported").arr();
     for u in &d.unsupported {
         w.str(u);
@@ -1947,6 +2059,9 @@ fn diagnostics(d: &Diagnostics, id: u64) -> Result<String, ApiError> {
     w.end_arr().key("errors").arr();
     for e in &d.errors {
         w.str(e);
+    }
+    if let Some(r) = radio.filter(|r| r.state != hub_link::LinkState::Connected || r.warning.is_some()) {
+        w.str(&r.summary());
     }
     w.end_arr().end_obj();
     w.finish()

@@ -1977,3 +1977,158 @@ fn watchdog_reset_is_logged_and_counted() {
     ncp.shutdown();
     sim.stop();
 }
+
+// ── Remote radio (`hub/radio`, the link's status) ───────────────────────
+
+#[derive(Default)]
+struct RadioPlatform {
+    setting: std::sync::Mutex<Option<String>>,
+}
+
+impl crate::Platform for RadioPlatform {
+    fn random(&self, buf: &mut [u8]) {
+        buf.fill(0x5A);
+    }
+    fn radio_setting(&self) -> Option<String> {
+        self.setting.lock().unwrap().clone()
+    }
+    fn set_radio_setting(&self, json: &str) -> Result<(), String> {
+        *self.setting.lock().unwrap() = Some(json.into());
+        Ok(())
+    }
+    fn features(&self) -> Vec<&'static str> {
+        vec!["radio"]
+    }
+}
+
+/// A simulated ZRHP NCP behind a loopback serial-over-TCP bridge.
+fn bridged_ncp() -> (hub_link::bridge::Bridge, SimNcp) {
+    let (host, ncp_end) = pipe::pair();
+    let sim = SimNcp::start(ncp_end);
+    let (rx, tx) = host.split();
+    (hub_link::bridge::Bridge::start(hub_link::bridge::ZrhpSim(rx, tx)), sim)
+}
+
+#[test]
+fn the_app_on_a_remote_radio_reports_it_and_sets_the_next_one() {
+    use hub_link::{TcpConfig, TcpLink};
+    let (bridge, sim) = bridged_ncp();
+    let link = TcpLink::start(TcpConfig::new(bridge.addr())).unwrap();
+    let mut hc = HubConfig::default();
+    hub_link::zrhp::driver(&mut hc.driver, None);
+    let ncp = Ncp::start(hc, link.port(), link.port(), None, Store::volatile(), rng());
+    let p = Arc::new(RadioPlatform::default());
+    let mut c = cfg();
+    c.platform = Some(p.clone());
+    let backend = crate::Backend::zrhp(ncp.clone()).remote(link.clone());
+    assert!(backend.radio.is_none(), "no Wi-Fi coexistence on a remote radio");
+    let app = App::start_backend(backend, c, None);
+    assert!(app.wait(T, |s| s.session_up));
+    let (sid, rx) = session(&app);
+    let url = link.url().to_string();
+    let info = call(&app, sid, &rx, 1, json!({"type": "hub/info"}));
+    assert_eq!(ok(&info)["radio"], json!({"url": url, "backend": "zrhp", "state": "connected", "warning": null}));
+    let net = call(&app, sid, &rx, 2, json!({"type": "network/info"}));
+    assert_eq!(ok(&net)["radio"]["state"], "connected");
+    assert!(ok(&net)["radio"]["rx_bytes"].as_u64() > Some(0));
+    let r = call(&app, sid, &rx, 3, json!({"type": "hub/radio"}));
+    let r = ok(&r);
+    assert_eq!((&r["running"]["radio"], &r["running"]["backend"]), (&json!(url), &json!("zrhp")));
+    assert_eq!(r["configured"]["radio"], "local");
+    assert_eq!(r["restart_required"], true);
+    assert!(r["backends"].as_array().unwrap().contains(&json!("zrhp")));
+
+    // `auto` on the radio running: what runs, without a probe (it would be
+    // a second client on the bridge).
+    let s = call(&app, sid, &rx, 4, json!({"type": "hub/radio/set", "radio": url, "backend": "auto", "baud": 115200}));
+    assert_eq!(ok(&s)["configured"], json!({"radio": url, "backend": "auto", "baud": 115200, "detected": "zrhp"}));
+    assert_eq!(bridge.clients(), 1);
+    let r = call(&app, sid, &rx, 5, json!({"type": "hub/radio"}));
+    assert_eq!(ok(&r)["restart_required"], false);
+
+    // `auto` on another radio: asked now.
+    let (other, other_sim) = bridged_ncp();
+    let other_url = format!("tcp://{}", other.addr());
+    let s = call(&app, sid, &rx, 6, json!({"type": "hub/radio/set", "radio": other_url, "backend": "auto"}));
+    assert_eq!(ok(&s)["configured"]["detected"], "zrhp", "{s}");
+    assert!(ok(&s)["found"].as_str().unwrap().contains("zigbee-rs ZRHP NCP"), "{s}");
+    let stored = crate::radio::RadioConfig::load(p.setting.lock().unwrap().as_deref());
+    assert_eq!(stored.radio.url(), other_url);
+
+    // Nothing there: refused, the setting stays.
+    let gone = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let s = call(&app, sid, &rx, 7, json!({"type": "hub/radio/set", "radio": format!("tcp://127.0.0.1:{gone}")}));
+    assert_eq!(err_code(&s), "failed");
+    assert!(s["error"]["message"].as_str().unwrap().contains("127.0.0.1"), "{s}");
+    assert_eq!(crate::radio::RadioConfig::load(p.setting.lock().unwrap().as_deref()), stored);
+    let s = call(&app, sid, &rx, 8, json!({"type": "hub/radio/set", "radio": "tcp://user@gw:6638"}));
+    assert_eq!(err_code(&s), "invalid_value");
+    #[cfg(not(feature = "ezsp"))]
+    assert_eq!(err_code(&call(&app, sid, &rx, 9, json!({"type": "hub/radio/set", "radio": url, "backend": "ezsp"}))), "unsupported");
+    let s = call(&app, sid, &rx, 10, json!({"type": "hub/radio/set", "radio": "local"}));
+    assert_eq!(ok(&s)["configured"]["radio"], "local");
+
+    // The bridge goes away: `hub/info` follows, the diagnostics say so;
+    // then the session is back.
+    bridge.outage(Duration::from_secs(4));
+    let down = |app: &App| {
+        let (s2, rx2) = session(app);
+        let i = call(app, s2, &rx2, 11, json!({"type": "hub/info"}));
+        ok(&i)["radio"]["state"] == "disconnected"
+    };
+    let t0 = std::time::Instant::now();
+    while !down(&app) {
+        assert!(t0.elapsed() < T, "hub/info radio never disconnected");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let d = call(&app, sid, &rx, 12, json!({"type": "network/diagnostics"}));
+    let d = ok(&d);
+    assert_eq!(d["radio"]["state"], "disconnected");
+    assert!(d["errors"].as_array().unwrap().iter().any(|e| e.as_str().unwrap().starts_with(&format!("remote radio {url} disconnected"))), "{d}");
+    assert!(ncp.wait_ready(Duration::from_secs(30)), "no session after the outage");
+    assert!(app.wait(T, |s| s.session_up));
+    let sys = call(&app, sid, &rx, 13, json!({"type": "hub/system"}));
+    assert_eq!(ok(&sys)["radio"]["drops"], 1);
+    stop(&app);
+    ncp.shutdown();
+    link.shutdown();
+    sim.stop();
+    other_sim.stop();
+}
+
+/// The NCP is not the store's (a remote radio with its own network, a
+/// swapped NCP): the hub's records stay as they are, read-only, until a
+/// restore or a network reset, and nothing goes out to that network's
+/// devices; the store's NCP back, they are the hub's again.
+#[test]
+fn another_ncp_leaves_the_records_alone() {
+    use hub_ncp::store::{Change, Meta};
+    let mut store = Store::volatile();
+    store.commit(Change::Meta(Meta { ncp_ieee: [9; 8], ..Meta::default() })).unwrap();
+    let r = rig(store);
+    let app = App::start(r.ncp.clone(), cfg());
+    let (sid, rx) = session(&app);
+    let n = call(&app, sid, &rx, 1, json!({"type": "network/info"}));
+    assert_eq!((&ok(&n)["ownership"], &ok(&n)["registry"]["state"]), (&json!("mismatch"), &json!("unverified")), "{n}");
+    let a = call(&app, sid, &rx, 2, json!({"type": "automations/create", "automation": {"name": "x", "triggers": [], "actions": []}}));
+    assert_eq!(err_code(&a), "registry_read_only");
+    join(&r.sim);
+    std::thread::sleep(Duration::from_millis(2500));
+    assert!(r.ncp.with_store(|s| s.kv_get("dev/zb:00158d0001a2b3c4").is_none()), "a record of another network's device");
+    assert!(r.ncp.store_state().devices.is_empty());
+    assert_eq!(app.status().aps.accepted, 0, "no traffic to that network");
+
+    let own = r.ncp.store_state().meta;
+    r.ncp.with_store(|s| s.commit(Change::Meta(Meta { ncp_ieee: [0x5A, 0x51, 0, 0, 0, 0, 0x01, 0x02], ..own }))).unwrap();
+    r.sim.reboot();
+    let t0 = std::time::Instant::now();
+    while r.ncp.ncp_mismatch() {
+        assert!(t0.elapsed() < T, "still a mismatch with the store's NCP");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let n = call(&app, sid, &rx, 3, json!({"type": "network/info"}));
+    assert_ne!(ok(&n)["registry"]["state"], "unverified", "{n}");
+    stop(&app);
+    r.ncp.shutdown();
+    r.sim.stop();
+}

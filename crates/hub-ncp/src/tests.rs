@@ -961,3 +961,37 @@ fn watchdog_holds_during_an_ncp_update() {
     hub.shutdown();
     sim.stop();
 }
+
+/// An NCP that is not the store's (a remote radio with a network of its
+/// own, a swapped NCP): the resume stops at the mismatch, the records are
+/// read-only, and what the NCP reports of its network (joins, frame
+/// counter checkpoints) is not written into the store.
+#[test]
+fn another_ncps_events_leave_the_store_alone() {
+    use hub_coord::RegistryState;
+    use zigbee_zrhp::msg::network::EvtDeviceJoined;
+    use zigbee_zrhp::msg::security::EvtFcCheckpoint;
+    use zigbee_zrhp::types::Ieee;
+
+    let mut store = Store::volatile();
+    store.commit(crate::store::Change::Meta(crate::store::Meta { ncp_ieee: [9; 8], ..Default::default() })).unwrap();
+    let (hub, sim) = start(store);
+    assert!(hub.wait_status(T, |s| matches!(s.ownership, Ownership::Mismatch(_))));
+    assert!(hub.ncp_mismatch());
+    assert_eq!(hub.registry(), RegistryState::Unverified);
+    let mut b = vec![0u8; 64];
+    let ev = EvtDeviceJoined { nwk: 0x1234, ieee: Ieee::from_u64(0x00158d0001a2b3c4), parent_nwk: 0, join_type: 0, capability: 0x80, decision: 0 };
+    let n = zigbee_zrhp::codec::encode_into(&ev, &mut b).unwrap();
+    sim.inject_event(ids::EVT_DEVICE_JOINED, b[..n].to_vec());
+    let n = zigbee_zrhp::codec::encode_into(&EvtFcCheckpoint { domain: 1, key_seq: 0, durable_limit: 0x1000, generation: 1 }, &mut b).unwrap();
+    sim.inject_event(ids::EVT_FC_CHECKPOINT, b[..n].to_vec());
+    // Both reached the hub (after the echo, in order) and were dropped.
+    echo(&hub, b"after").unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    let st = hub.store_state();
+    assert!(st.devices.is_empty(), "{:?}", st.devices);
+    assert_eq!(st.fc, [None, None]);
+    assert_eq!(st.meta.ncp_ieee, [9; 8]);
+    hub.shutdown();
+    sim.stop();
+}

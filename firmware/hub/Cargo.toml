@@ -23,6 +23,11 @@ hub-ncp = { workspace = true, optional = true }
 hub-app = { workspace = true, optional = true }
 hub-web = { workspace = true, optional = true }
 hub-mqtt = { workspace = true, optional = true }
+# A remote radio over TCP (`radio`: ESPHome stream_server, XZG/ZigStar,
+# Tasmota bridges) instead of the H2.
+hub-link = { workspace = true, optional = true, features = ["zrhp"] }
+# The EZSP backend on a remote radio (feature `ezsp`).
+hub-ezsp = { workspace = true, optional = true }
 embedded-svc = { version = "0.29", optional = true }
 serde_json = { version = "1", optional = true }
 log = "0.4"
@@ -40,7 +45,12 @@ zrhp = ["dep:hub-ncp", "hub-app?/zrhp"]
 # The application (device engine, registry) with its WebSocket JSON API over
 # Wi-Fi and JSON lines on CDC 0. Without it (`--no-default-features`): the
 # phase-1 hub (ZRHP host core only).
-app = ["dep:hub-app", "dep:hub-web", "dep:embedded-svc", "dep:serde_json", "zrh-espapp/app"]
+app = ["dep:hub-app", "dep:hub-web", "dep:embedded-svc", "dep:serde_json", "dep:hub-link", "zrh-espapp/app"]
+# The EZSP backend for a remote radio over TCP (an EmberZNet NCP behind a
+# serial-over-TCP bridge; the H2 itself speaks ZRHP only). In no image: it
+# adds about 190 KB, more than the slots have left (the 8 MB image with it
+# measured 3 196 064 B of 3 145 728); CI builds it.
+ezsp = ["app", "dep:hub-ezsp", "hub-app/ezsp", "hub-link/ezsp"]
 # Manual ZCL/Tuya console and frame viewer: in the 8 MB images (its web
 # tab behind the hub's developer mode, Settings › Hub), also buildable for
 # 4 MB. Every image detects PSRAM at boot (`resources`).

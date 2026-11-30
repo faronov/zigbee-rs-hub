@@ -16,7 +16,7 @@ use std::io;
 use std::sync::Arc;
 
 use hub_coord::{
-    BackendConfig, CoordStatus, Coordinator, EventQueue, NetworkAdmin, NetworkOwnership,
+    BackendConfig, BackendKind, CoordStatus, Coordinator, EventQueue, NetworkAdmin, NetworkOwnership,
     RadioControl, RegistryState,
 };
 use hub_store::KvStore;
@@ -158,4 +158,21 @@ pub struct Backend {
     /// Wi-Fi coexistence, for the firmware's Wi-Fi callbacks
     /// ([`App::radio`](crate::App::radio)); `None`: the NCP has none.
     pub radio: Option<Arc<dyn RadioControl>>,
+    /// Which backend.
+    pub kind: BackendKind,
+    /// The remote radio's link when the backend runs on one
+    /// ([`Backend::remote`]): its status in `hub/info`, `network/info`,
+    /// `network/diagnostics` and `hub/system`.
+    pub remote: Option<hub_link::TcpLink>,
+}
+
+impl Backend {
+    /// This backend on a remote radio over `link`: no Wi-Fi coexistence
+    /// (the radio is not wired to this board's Wi-Fi), the link's status
+    /// reported.
+    pub fn remote(mut self, link: hub_link::TcpLink) -> Backend {
+        self.radio = None;
+        self.remote = Some(link);
+        self
+    }
 }
