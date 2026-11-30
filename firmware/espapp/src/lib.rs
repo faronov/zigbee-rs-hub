@@ -45,6 +45,21 @@ pub fn fill_random(buf: &mut [u8]) {
     unsafe { esp_idf_svc::sys::esp_fill_random(buf.as_mut_ptr().cast(), buf.len()) }
 }
 
+/// Starts lwIP (its `tcpip` thread) unless it runs: call before any thread
+/// that may open a socket (the MQTT bridge). Until then a socket call
+/// aborts the hub (`tcpip_send_msg_wait_sem`, invalid mbox: a bare
+/// `abort()` with the silent assertions), and the network starts lwIP
+/// only with its interface: later, or never while the Wi-Fi is not
+/// configured. Afterwards a connection made before the network is up just
+/// fails (no route, no DNS server) and its owner retries. Idempotent, as
+/// `esp_netif_init` (the interfaces call it again).
+pub fn init_lwip() {
+    let e = unsafe { esp_idf_svc::sys::esp_netif_init() };
+    if e != esp_idf_svc::sys::ESP_OK {
+        log::error!("lwIP: esp_netif_init: {e}");
+    }
+}
+
 /// Lower-case hex.
 pub fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
