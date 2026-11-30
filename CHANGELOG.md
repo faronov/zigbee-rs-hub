@@ -64,6 +64,16 @@ install instructions and the list of merged pull requests. A pre-release
   records are now `gp_bindings` in the `gp` snapshot; `bindings` is the
   `groups` topic's, as documented. Home Assistant's integration reads
   neither.
+- **The MQTT bridge no longer crashes a hub whose network is not up.**
+  The bridge connects as soon as the hub has started, but the network
+  stack (lwIP) started only with the Wi-Fi (on the Dongle Max, with its
+  first interface): with MQTT enabled and the Wi-Fi not configured
+  (`wifi clear` on the S3), or when the bridge was faster than the
+  network at the start, its first connection attempt aborted the hub
+  (`abort()` in lwIP's `tcpip_send_msg_wait_sem`); on the S3 after
+  `wifi clear` at every start, until the crash guard booted the safe
+  mode. The network stack now starts with the hub (S3 and Dongle Max): a
+  connection made before the network is up fails and is retried.
 
 ## 0.4.4 (2026-11-29)
 

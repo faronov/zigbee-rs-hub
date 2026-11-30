@@ -158,6 +158,9 @@ pub fn start(board: &BoardProfile) -> Option<App> {
             Backend::ezsp(port, SystemClock::default(), opts, store)
         }
     };
+    // The MQTT bridge connects as soon as it has the app's snapshot: lwIP
+    // must exist by then, the network starts it later (or never, unconfigured).
+    zrh_espapp::init_lwip();
     let app = cpu::named(c"hub-app", || App::start_backend(backend, cfg, catalog));
     app.add_hook(Box::new(files::StorageHook));
     app.add_hook(Box::new(update::FirmwareHook));
