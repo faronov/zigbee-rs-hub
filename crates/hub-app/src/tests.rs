@@ -154,6 +154,36 @@ fn mqtt_requests_without_the_bridge_answer_unsupported() {
     r.sim.stop();
 }
 
+/// Each request goes to the hook of its type, also when another hook's
+/// prefix occurs in its fields (base64 data holds `/`).
+#[test]
+fn hooks_serve_their_request_types_only() {
+    struct Echo(&'static str);
+    impl crate::RequestHook for Echo {
+        fn prefix(&self) -> &'static str {
+            self.0
+        }
+        fn request(&mut self, ty: &str, _: &J) -> Result<J, hub_devices::hub::ApiError> {
+            Ok(json!({"hook": self.0, "type": ty}))
+        }
+    }
+    let r = rig(Store::volatile());
+    let app = App::start(r.ncp.clone(), cfg());
+    app.add_hook(Box::new(Echo("ncp/")));
+    app.add_hook(Box::new(Echo("firmware/")));
+    let (sid, rx) = session(&app);
+    let c = call(&app, sid, &rx, 1, json!({"type": "firmware/chunk", "offset": 0, "data": "AAncp/AA"}));
+    assert_eq!(c["result"]["hook"], "firmware/", "{c}");
+    let n = call(&app, sid, &rx, 2, json!({"type": "ncp/update/status"}));
+    assert_eq!(n["result"]["hook"], "ncp/", "{n}");
+    // A prefix only in a field: the request is not a hook's.
+    let other = call(&app, sid, &rx, 3, json!({"type": "nonexistent/request", "note": "firmware/"}));
+    assert_eq!(other["error"]["code"], "invalid_format", "{other}");
+    app.shutdown();
+    r.ncp.shutdown();
+    r.sim.stop();
+}
+
 /// The hub endpoint follows the build: OTA Upgrade (0x0019) is a server
 /// cluster only with the OTA server. A stored endpoint of an image with the
 /// other feature set (a 4 MB hub updated from an image with OTA) is

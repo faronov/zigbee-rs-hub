@@ -606,6 +606,9 @@ pub struct Plan<'a> {
     pub attempts: u32,
     /// `SYNC`s per attempt.
     pub syncs: u32,
+    /// The chip's flash was changed already (an earlier flash failed after
+    /// writing): a failure leaves the chip in its loader whatever it did.
+    pub touched: bool,
 }
 
 /// A region's outcome.
@@ -680,7 +683,7 @@ pub fn flash<P: Port + ?Sized, L: Lines + ?Sized>(
     );
     let total: u32 = plan.regions.iter().map(|r| r.data.len() as u32).sum();
     let attempts = plan.attempts.max(1);
-    let mut touched = false;
+    let mut touched = plan.touched;
     let mut last = Error::NoSync;
     for attempt in 1..=attempts {
         step(Step::Connecting(attempt));
@@ -696,7 +699,9 @@ pub fn flash<P: Port + ?Sized, L: Lines + ?Sized>(
                 });
             }
             Err(e @ Error::WrongChip { .. }) => {
-                lines.reset_to_app();
+                if !touched {
+                    lines.reset_to_app();
+                }
                 return Err(Failed {
                     error: e,
                     attempts: attempt,

@@ -1318,11 +1318,17 @@ impl Runner {
     /// A request of a [`RequestHook`]: the result frame, `None` when no
     /// hook serves it.
     fn hook_request(&mut self, text: &str) -> Option<String> {
-        let Some(h) = self.hooks.iter_mut().find(|h| text.contains(h.prefix())) else {
+        // A cheap filter first; then the hook by the request's type (a
+        // prefix may also occur in a field, e.g. `ncp/` in a firmware
+        // chunk's base64).
+        if !self.hooks.iter().any(|h| text.contains(h.prefix())) {
+            return optional_missing(text);
+        }
+        let v: serde_json::Value = serde_json::from_str(text).ok()?;
+        let ty = v["type"].as_str()?;
+        let Some(h) = self.hooks.iter_mut().find(|h| ty.starts_with(h.prefix())) else {
             return optional_missing(text);
         };
-        let v: serde_json::Value = serde_json::from_str(text).ok()?;
-        let ty = v["type"].as_str().filter(|t| t.starts_with(h.prefix()))?;
         let id = v["id"].as_u64()?;
         Some(
             match h.request(ty, &v) {

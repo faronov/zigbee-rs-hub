@@ -318,7 +318,9 @@ pub mod partitions {
         }
         Some(
             table
-                .chunks_exact(32)
+                .as_chunks::<32>()
+                .0
+                .iter()
                 .take_while(|e| e[..2] == [0xAA, 0x50])
                 .map(|e| {
                     let mut label = [0u8; 16];
