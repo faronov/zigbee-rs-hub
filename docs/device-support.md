@@ -2873,8 +2873,11 @@ the end of a hold, nor while: a ZRHP NCP image is staged or activated
 (`FW_*`, e.g. through `hubctl`), a trial image runs unconfirmed (a reset
 would roll it back), a backup, restore, network reset, formation, scan or
 channel change runs, the Dongle Max's NCP updater has the MG24's UART
-(`ncp/update`, the Gecko bootloader) or the network kept before an update
-goes onto the new firmware (the new image's first session), the NCP is
+(`ncp/update`, the Gecko bootloader), the Thread BR board's H2 updater
+runs (`ncp/update/start` until the hub restarts on the new firmware, and
+while a failed flash keeps the H2 in its ROM loader: `held: ncp update`)
+or the network kept before an update goes onto the new firmware (the new
+image's first session), the NCP is
 incompatible, the host core stopped or observes read-only (`hubctl
 --read-only`); bridge mode (and `hub rom`, which reboots into it) runs no
 hub. Resets back off: the first at once, the next at least 5 min later,
@@ -3549,6 +3552,7 @@ Differences of the Thread BR board's H2:
 | Flash | XMODEM through the Gecko bootloader, 3 attempts | the ROM loader (BOOT low across an EN pulse; `SYNC`, chip check by `GET_SECURITY_INFO`, `SPI_ATTACH`, 460 800 Bd), bootloader and partition table only when uploaded and different from the H2's flash (MD5), then the app at 0x10000 and `otadata` (blank unless uploaded: the H2 boots `ota_0`), each verified by MD5, 3 attempts; the H2's `zbnv` (network, keys, identity) is never written |
 | After it | the firmware asked (ZRHP or EZSP), the hub restarts, the kept network restored onto the new NCP | the new firmware's ZRHP session awaited (its version must be the image's: `verified`), the hub restarts; the network stays in `zbnv`, so the restore normally finds it running (`restore: done`, "the NCP runs the kept network already") |
 | A failed flash | the MG24 waits in its bootloader | nothing written: the H2 reset into its old application; else the H2 waits in its ROM loader with the hub's link parked: `ncp/update/start` again (the files are still in RAM) or `ncp/update/reset` |
+| NCP health watchdog (14.6) | held while the updater has the UART and during the restore | held from `ncp/update/start` until the hub restarts on the new firmware, while the link stays parked (the H2 in its ROM loader) and during the kept network's restore |
 | `ncp/backend/set` | `auto`, `ezsp`, `zrhp` | `unsupported` (ZRHP only) |
 
 A Home Assistant client that knows the Dongle Max's flow drives the H2 the

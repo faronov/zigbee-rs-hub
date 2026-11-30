@@ -7,7 +7,10 @@
 //! core by parking its ports ([`park`]): nothing goes out, nothing comes
 //! in, line changes wait for the UART to be given back
 //! ([`Parked::give_back`]) and a reset the host core asks for is not made.
-//! The host core sees a silent NCP, as when the H2 resets.
+//! The host core sees a silent NCP, as when the H2 resets. Its NCP health
+//! watchdog is held ([`H2Lines`]' `busy`) while the ports are parked and
+//! for the whole update ([`H2_HOLD`]: from `ncp/update/start` until the
+//! hub restarts on the new firmware, and the kept network's restore).
 
 use std::ffi::CStr;
 use std::io;
@@ -21,7 +24,7 @@ use hub_ncp::Rng;
 use hub_ncp::store::JOURNAL_BYTES;
 #[cfg(feature = "ota-store")]
 use hub_ncp::store::{Flash, SECTOR};
-use hub_ncp::transport::{Line, NcpControl, PortRx, PortTx};
+use hub_ncp::transport::{Line, NcpControl, PortRx, PortTx, UpdaterHold};
 use log::{error, info, warn};
 use tbr_bridge::{h2, uart};
 
@@ -31,6 +34,9 @@ pub struct H2Lines;
 
 /// The host core's ports are parked (the H2 updater has the UART).
 static PARKED: AtomicBool = AtomicBool::new(false);
+/// The H2 updater's session (`ncpflash`): the NCP health watchdog leaves
+/// the H2 alone.
+pub static H2_HOLD: UpdaterHold = UpdaterHold::new();
 /// The line the host core asked for while parked.
 static WANTED: Mutex<Option<Line>> = Mutex::new(None);
 
@@ -139,6 +145,11 @@ impl NcpControl for H2Lines {
         }
         h2::enter_download();
         Ok(())
+    }
+    /// The NCP health watchdog's hold: the ports parked (also a failed
+    /// flash that keeps the H2 in its ROM loader), or the update's session.
+    fn busy(&self) -> Option<&'static str> {
+        if parked() { Some("ncp update") } else { H2_HOLD.busy() }
     }
 }
 

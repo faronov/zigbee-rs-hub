@@ -776,12 +776,13 @@ fn fast_watchdog() -> hub_coord::watchdog::WatchdogConfig {
 
 /// The reset line of the watchdog tests: counts the resets (when) and
 /// reboots the simulated NCP; `busy` as the Dongle Max's while its NCP
-/// updater has the UART.
+/// updater has the UART, `hold` as the S3's H2 updater's.
 #[derive(Clone, Default)]
 struct WdLines {
     resets: Arc<std::sync::Mutex<Vec<std::time::Instant>>>,
     sim: Arc<std::sync::Mutex<Option<SimNcp>>>,
     busy: Arc<std::sync::atomic::AtomicBool>,
+    hold: Arc<crate::transport::UpdaterHold>,
 }
 
 impl crate::transport::NcpControl for WdLines {
@@ -796,7 +797,7 @@ impl crate::transport::NcpControl for WdLines {
         Ok(())
     }
     fn busy(&self) -> Option<&'static str> {
-        self.busy.load(Ordering::SeqCst).then_some("ncp update")
+        self.busy.load(Ordering::SeqCst).then_some("ncp update").or_else(|| self.hold.busy())
     }
 }
 
@@ -804,6 +805,45 @@ fn start_watched() -> (Hub, SimNcp, WdLines) {
     let (hub, sim, lines) = start_watched_on(Store::volatile(), fast_watchdog(), false);
     assert!(hub.wait_ready(T));
     (hub, sim, lines)
+}
+
+/// The S3's H2 update (`ncp/update/start`, firmware/hub `ncpflash`), its
+/// hold on the watchdog through `UpdaterHold` (the S3's `H2Lines::busy`):
+/// the H2 silent for longer than every threshold while the updater has its
+/// UART and its ROM loader, then rebooted into the new firmware, then the
+/// kept network restored onto it after the hub's restart: no reset. The
+/// same silence once the hold ends resets it.
+#[test]
+fn watchdog_holds_during_an_h2_update_session() {
+    let (hub, sim, lines) = start_watched();
+    hub.form(FormRequest::default()).unwrap();
+    lines.hold.set_update(true);
+    sim.with(|s| s.stuck = true);
+    std::thread::sleep(Duration::from_secs(5));
+    let r = hub.watchdog_report().unwrap();
+    assert_eq!((r.held, r.resets), (Some("ncp update"), 0), "{r:?}");
+    // The new firmware boots and answers.
+    sim.with(|s| s.stuck = false);
+    sim.reboot();
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(hub.wait_ready(T));
+    // The hub restarted on it: the kept network's restore.
+    lines.hold.set_update(false);
+    lines.hold.set_restore(true);
+    sim.with(|s| s.stuck = true);
+    std::thread::sleep(Duration::from_secs(5));
+    let r = hub.watchdog_report().unwrap();
+    assert_eq!((r.held, r.resets), (Some("restore"), 0), "{r:?}");
+    assert!(lines.resets.lock().unwrap().is_empty());
+    // Released, the NCP still silent: the hold was what kept it.
+    lines.hold.set_restore(false);
+    let t = std::time::Instant::now();
+    while lines.resets.lock().unwrap().is_empty() && t.elapsed() < Duration::from_secs(20) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(lines.resets.lock().unwrap().len(), 1, "{:?}", hub.watchdog_report());
+    hub.shutdown();
+    sim.stop();
 }
 
 /// A hub on `store` with `wd`, its NCP `stuck` from the start.

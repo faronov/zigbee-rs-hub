@@ -300,6 +300,8 @@ fn start(o: StartOpts) -> Result<J, ApiError> {
         }
         LOCK.take(NCP_UPDATE).map_err(|h| api("busy", format!("{h} is running")))?;
         *j = Job { running: true, phase: "starting", image: image.clone(), ..Job::default() };
+        // Until the hub restarts on the new firmware (or the job fails).
+        esp::H2_HOLD.set_update(true);
     }
     let spawned = crate::update::spawn("ncp-flash", 16 * 1024, Box::new(move || {
         // The staged set is the job's (no copy of the image in RAM); it
@@ -313,6 +315,7 @@ fn start(o: StartOpts) -> Result<J, ApiError> {
             }
         }
         LOCK.give(NCP_UPDATE);
+        esp::H2_HOLD.set_update(false);
         let mut j = JOB.lock().unwrap();
         j.running = false;
         match r {
@@ -330,6 +333,7 @@ fn start(o: StartOpts) -> Result<J, ApiError> {
     }));
     if let Err(e) = spawned {
         LOCK.give(NCP_UPDATE);
+        esp::H2_HOLD.set_update(false);
         JOB.lock().unwrap().running = false;
         return Err(api("failed", format!("thread: {e}")));
     }
@@ -542,6 +546,7 @@ fn spawn_restore() -> bool {
             return false;
         }
         *r = true;
+        esp::H2_HOLD.set_restore(true);
     }
     let spawned = crate::update::spawn("ncp-restore", 12 * 1024, Box::new(|| {
         let r = restore_kept();
@@ -559,9 +564,11 @@ fn spawn_restore() -> bool {
             }
         }
         save_state(&st);
+        esp::H2_HOLD.set_restore(false);
         *RESTORING.lock().unwrap() = false;
     }));
     if spawned.is_err() {
+        esp::H2_HOLD.set_restore(false);
         *RESTORING.lock().unwrap() = false;
     }
     spawned.is_ok()
