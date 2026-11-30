@@ -46,6 +46,21 @@ install instructions and the list of merged pull requests. A pre-release
 - Every image: a device takes about a quarter less memory (its resolution
   no longer keeps a second copy of each entity).
 
+### Changes
+
+- **Less RAM per device.** The device engine keeps one copy of each
+  entity definition for every device that uses it (all devices of a
+  model, and generic entities such as link quality or temperature that
+  devices of different models share), keeps each device in an allocation
+  of its own, and keeps what most devices never have (refused catalog
+  definitions, warnings, self-description, reporting readbacks, hub
+  options, Tuya and import bookkeeping) out of the device until it is
+  needed. A device takes about half of the engine's memory it took (a
+  32-bit build with plugs, lights and sensors: 15.2 → 7.9 KB per device,
+  7.0 KB with the no-PSRAM profile's 8 diagnostics frames; with Tuya and
+  other catalog devices: 24.7 → 9.3 KB). Nothing changes in the API or in
+  what the hub stores.
+
 ### Fixes
 
 - **Edit loads the whole automation into the form.** Up to 0.4.4 the

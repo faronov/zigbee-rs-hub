@@ -409,8 +409,9 @@ pub fn best_match(
 /// One resolved entity.
 #[derive(Debug, Clone)]
 pub struct ResolvedEntity {
-    /// The definition with `ep` filled in.
-    pub def: EntityDef,
+    /// The definition with `ep` filled in; shared by every device whose
+    /// entity has an equal one (the engine interns them).
+    pub def: Arc<EntityDef>,
     /// Endpoint.
     pub ep: u8,
     /// Layer that produced it.
@@ -762,7 +763,7 @@ pub fn resolve(input: &ResolveInput<'_>) -> Resolution {
             &mut merged,
             &mut order,
             ResolvedEntity {
-                def: e,
+                def: Arc::new(e),
                 ep,
                 source: LayerSource::Generic,
                 ep_name: None,
@@ -807,7 +808,7 @@ pub fn resolve(input: &ResolveInput<'_>) -> Resolution {
                 &mut merged,
                 &mut order,
                 ResolvedEntity {
-                    def,
+                    def: Arc::new(def),
                     ep,
                     source: d.source,
                     ep_name: None,

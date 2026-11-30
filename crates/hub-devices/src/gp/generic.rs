@@ -216,7 +216,7 @@ pub fn gp_generic_entities(fp: &Fingerprint, attrs: &AttrCache) -> Vec<EntityDef
         }
         attrs_e.push((
             "command".into(),
-            NativeExpr::new("gpd_cmd", move |_| Value::Int(i64::from(c))),
+            NativeExpr::with_param("gpd_cmd", c.into(), move |_| Value::Int(i64::from(c))),
         ));
         triggers.push(Trigger {
             source: TriggerSource::GpCmd(c),

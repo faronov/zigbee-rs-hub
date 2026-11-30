@@ -683,7 +683,7 @@ fn self_describing_zigbee_rs_device() {
     let sim = sim_join_one(&mut hub, dev, T0);
     let id = "zb:6d6b000000000001";
     let d = hub.device(id).unwrap();
-    assert!(d.schema.error.is_none(), "{:?}", d.schema.error);
+    assert!(d.cold.schema.error.is_none(), "{:?}", d.cold.schema.error);
     assert_eq!(
         d.resolution.layers.last().unwrap().source,
         crate::model::LayerSource::SelfDescription
@@ -768,7 +768,7 @@ fn self_describing_zigbee_rs_device() {
     bad.attrs.insert((1, 0xFC6B, 0x0100, m), ostr(&[0u8; 48]));
     sim_join_one(&mut hub2, bad, T0);
     let d = hub2.device(id).unwrap();
-    assert!(d.schema.error.is_some());
+    assert!(d.cold.schema.error.is_some());
     assert!(keys(&hub2, id).contains(&"1:temperature".to_string()));
     assert!(!keys(&hub2, id).contains(&"1:report_interval".to_string()));
 }

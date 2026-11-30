@@ -815,7 +815,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         if !hub_vals.is_empty() {
             let d = self.devices.get_mut(&did).unwrap();
             for (k, v) in hub_vals {
-                d.options.insert(k, v.clone());
+                d.cold.options.insert(k, v.clone());
                 set_value(d, i, None, v, now);
             }
             self.publish_state(uid);
@@ -984,7 +984,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             }
             let v = Value::from_json(v);
             let key = d.entities[i].r.def.key.clone();
-            d.options.insert(key, v.clone());
+            d.cold.options.insert(key, v.clone());
             set_value(d, i, None, v, now);
         }
         let rec = d.entities[i].record(&did);

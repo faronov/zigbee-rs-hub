@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, VecDeque};
 
 use serde_json::{Map, Value as J, json};
 
+use crate::cold::{Cold, ColdData};
 use crate::expr::Value;
 use crate::fingerprint::Fingerprint;
 use crate::generic::{AttrView, Support};
@@ -389,13 +390,6 @@ pub struct Device {
     pub interview: InterviewStep,
     /// The interview could not complete some step.
     pub interview_partial: bool,
-    /// Partial interviews resumed on a rejoin since the last requested
-    /// interview this run (at most `INTERVIEW_RESUMES` in `hub.rs`); not
-    /// persisted. Above 0, the interview is such a resumption: it asks
-    /// only what the device lacks.
-    pub interview_resumes: u8,
-    /// The next resumption is not before this time; not persisted.
-    pub interview_resume_at: Millis,
     /// Attribute knowledge.
     pub attrs: AttrCache,
     /// Current resolution.
@@ -431,18 +425,15 @@ pub struct Device {
     pub user_name: Option<String>,
     /// Disabled by the user.
     pub disabled: bool,
-    /// Pinned definition.
-    pub pinned: Option<String>,
-    /// Hub-binding option values (`opt.<key>`).
-    pub options: VecMap<String, Value>,
-    /// Warnings (`gp_unsecured`, configure failures).
-    pub warnings: Vec<String>,
     /// Diagnostics.
     pub diag: Diagnostics,
-    /// Catalog definitions the device matches that this firmware cannot
-    /// run (they need features it lacks), recorded when the catalog
-    /// service checks a shard for the device; kept with the device.
-    pub refused: Vec<Refused>,
+    /// What most devices never have (refused definitions, warnings,
+    /// self-description, reporting readbacks and overrides, hub options, a
+    /// pinned definition, Tuya and import bookkeeping): allocated when
+    /// first written.
+    pub cold: Cold<DeviceCold>,
+    /// Which entity values each attribute, DP or GP command feeds.
+    pub dispatch: crate::hub::Dispatch,
     /// The catalog version (`date << 16 | serial`) under which
     /// `refused_checked` were checked (0: never).
     pub refused_version: u64,
@@ -450,36 +441,15 @@ pub struct Device {
     /// holds what each of them found (until a newer catalog checks it
     /// again, an older catalog's findings stay).
     pub refused_checked: Vec<u8>,
-    /// Refused definitions this firmware can run now were dropped when the
-    /// device was restored (an update gained their features): its shards
-    /// are to be checked again, all of them, before this clears.
-    pub refused_recheck: bool,
     /// Tuya sequence number.
     pub tuya_seq: u16,
-    /// Tuya last time push, ms.
-    pub tuya_time_at: Option<Millis>,
-    /// The hub's Tuya requests the device may be answering: when they
-    /// went out, during which indication (`Hub::rx_n`), and a dataQuery
-    /// (`None`: any DP) or the write of a DP; not persisted.
-    pub tuya_asked: Vec<(Millis, u32, Option<u8>)>,
-    /// Tuya / ZCL event de-duplication memory.
-    pub dedup: VecDeque<(Millis, u64)>,
     /// GP specifics.
-    pub gp: Option<GpState>,
-    /// Self-description.
-    pub schema: SchemaState,
+    pub gp: Option<Box<GpState>>,
     /// Fingerprint hash of the current resolution.
     pub fp_hash: Option<String>,
-    /// Next periodic Tuya query.
-    pub tuya_query_at: Option<Millis>,
     /// Last read of Basic DateCode and SWBuildID (interview or identity
     /// refresh); not persisted.
     pub identity_read_at: Option<Millis>,
-    /// Reporting configurations the device answered (`entities/reporting`
-    /// with `read`) by `(ep, cluster, attr)`; not persisted.
-    pub reporting: VecMap<(u8, u16, u16), crate::reporting::Applied>,
-    /// User reporting overrides by attribute (5.2, layer 5).
-    pub report_overrides: VecMap<crate::reporting::AttrKey, crate::reporting::ReportSetting>,
     /// Imported from another coordinator's records and not verified yet
     /// ([`crate::hub::import`]): 0 no, [`IMPORT_VERIFY`] (the same
     /// coordinator IEEE: its binds and reporting still point at the hub),
@@ -488,6 +458,49 @@ pub struct Device {
     /// [`IMPORT_VERIFY`]: crate::hub::import::IMPORT_VERIFY
     /// [`IMPORT_RECONFIGURE`]: crate::hub::import::IMPORT_RECONFIGURE
     pub imported: u8,
+}
+
+/// The rarely used part of a [`Device`] ([`Device::cold`]).
+#[derive(Debug, Clone, Default)]
+pub struct DeviceCold {
+    /// Partial interviews resumed on a rejoin since the last requested
+    /// interview this run (at most `INTERVIEW_RESUMES` in `hub.rs`); not
+    /// persisted. Above 0, the interview is such a resumption: it asks
+    /// only what the device lacks.
+    pub interview_resumes: u8,
+    /// The next resumption is not before this time; not persisted.
+    pub interview_resume_at: Millis,
+    /// Pinned definition.
+    pub pinned: Option<String>,
+    /// Hub-binding option values (`opt.<key>`).
+    pub options: VecMap<String, Value>,
+    /// Warnings (`gp_unsecured`, configure failures).
+    pub warnings: Vec<String>,
+    /// Catalog definitions the device matches that this firmware cannot
+    /// run (they need features it lacks), recorded when the catalog
+    /// service checks a shard for the device; kept with the device.
+    pub refused: Vec<Refused>,
+    /// Refused definitions this firmware can run now were dropped when the
+    /// device was restored (an update gained their features): its shards
+    /// are to be checked again, all of them, before this clears.
+    pub refused_recheck: bool,
+    /// Tuya last time push, ms.
+    pub tuya_time_at: Option<Millis>,
+    /// The hub's Tuya requests the device may be answering: when they
+    /// went out, during which indication (`Hub::rx_n`), and a dataQuery
+    /// (`None`: any DP) or the write of a DP; not persisted.
+    pub tuya_asked: Vec<(Millis, u32, Option<u8>)>,
+    /// Tuya / ZCL event de-duplication memory.
+    pub dedup: VecDeque<(Millis, u64)>,
+    /// Self-description.
+    pub schema: SchemaState,
+    /// Next periodic Tuya query.
+    pub tuya_query_at: Option<Millis>,
+    /// Reporting configurations the device answered (`entities/reporting`
+    /// with `read`) by `(ep, cluster, attr)`; not persisted.
+    pub reporting: VecMap<(u8, u16, u16), crate::reporting::Applied>,
+    /// User reporting overrides by attribute (5.2, layer 5).
+    pub report_overrides: VecMap<crate::reporting::AttrKey, crate::reporting::ReportSetting>,
     /// An imported device was heard from this run (its verification
     /// started); not persisted.
     pub import_contacted: bool,
@@ -496,6 +509,43 @@ pub struct Device {
     pub import_probe_at: Option<Millis>,
     /// Probes sent to it this run (at most `IMPORT_PROBE_TRIES`).
     pub import_probes: u8,
+}
+
+impl SchemaState {
+    /// Nothing known (no self-description seen).
+    pub fn is_empty(&self) -> bool {
+        self.format.is_none()
+            && self.hash.is_none()
+            && self.length.is_none()
+            && self.chunk_size.is_none()
+            && self.chunks.is_empty()
+            && self.retries == 0
+            && self.fragment.is_none()
+            && self.error.is_none()
+    }
+}
+
+impl ColdData for DeviceCold {
+    crate::cold_empty!(DeviceCold);
+    fn is_empty(&self) -> bool {
+        self.interview_resumes == 0
+            && self.interview_resume_at == 0
+            && self.pinned.is_none()
+            && self.options.is_empty()
+            && self.warnings.is_empty()
+            && self.refused.is_empty()
+            && !self.refused_recheck
+            && self.tuya_time_at.is_none()
+            && self.tuya_asked.is_empty()
+            && self.dedup.is_empty()
+            && self.schema.is_empty()
+            && self.tuya_query_at.is_none()
+            && self.reporting.is_empty()
+            && self.report_overrides.is_empty()
+            && !self.import_contacted
+            && self.import_probe_at.is_none()
+            && self.import_probes == 0
+    }
 }
 
 impl Device {
@@ -509,8 +559,6 @@ impl Device {
             active_eps: Vec::new(),
             interview: InterviewStep::NodeDesc,
             interview_partial: false,
-            interview_resumes: 0,
-            interview_resume_at: 0,
             attrs: AttrCache::default(),
             resolution: Resolution::default(),
             entities: Vec::new(),
@@ -527,29 +575,16 @@ impl Device {
             awake_until: now,
             user_name: None,
             disabled: false,
-            pinned: None,
-            options: VecMap::new(),
-            warnings: Vec::new(),
             diag: Diagnostics::default(),
-            refused: Vec::new(),
+            cold: Cold::default(),
+            dispatch: Default::default(),
             refused_version: 0,
             refused_checked: Vec::new(),
-            refused_recheck: false,
             tuya_seq: 0,
-            tuya_time_at: None,
-            tuya_asked: Vec::new(),
-            dedup: VecDeque::new(),
             gp: None,
-            schema: SchemaState::default(),
             fp_hash: None,
-            tuya_query_at: None,
             identity_read_at: None,
-            reporting: VecMap::new(),
-            report_overrides: VecMap::new(),
             imported: 0,
-            import_contacted: false,
-            import_probe_at: None,
-            import_probes: 0,
         }
     }
 
@@ -580,7 +615,7 @@ impl Device {
     /// catalog definition (score, then priority) otherwise, none while a
     /// definition is pinned.
     pub fn refused_better(&self) -> Vec<&Refused> {
-        if self.refused.is_empty() {
+        if self.cold.refused.is_empty() {
             return Vec::new();
         }
         let chosen = self.resolution.layers.iter().rev().find(|l| {
@@ -591,10 +626,11 @@ impl Device {
         });
         let bar = match chosen {
             None => None,
-            Some(l) if self.pinned.is_some() || l.score.is_none() => return Vec::new(),
+            Some(l) if self.cold.pinned.is_some() || l.score.is_none() => return Vec::new(),
             Some(l) => Some((l.score.unwrap_or(0), l.priority)),
         };
         let mut v: Vec<&Refused> = self
+            .cold
             .refused
             .iter()
             .filter(|r| bar.is_none_or(|b| (r.score, r.priority) > b))
@@ -730,7 +766,7 @@ impl Device {
             "last_seen": self.last_seen.map(ts),
             "lqi": self.lqi,
             "rssi": self.rssi,
-            "warnings": self.warnings,
+            "warnings": self.cold.warnings,
             "interview": match (self.interview, self.interview_partial) {
                 // Imported records not verified by the device yet.
                 _ if self.imported != 0 => "imported",
@@ -1158,5 +1194,69 @@ pub fn source_name(s: LayerSource) -> &'static str {
         LayerSource::Fetched => "fetched",
         LayerSource::SelfDescription => "self_description",
         LayerSource::User => "user",
+    }
+}
+
+/// The engine's devices by ID, each in an allocation of its own: the map's
+/// B-tree nodes hold pointers, not devices (a node of devices inline was
+/// eleven devices' worth of contiguous memory, mostly unused).
+#[derive(Debug, Default)]
+pub struct DeviceMap(BTreeMap<String, Box<Device>>);
+
+impl DeviceMap {
+    /// A device.
+    pub fn get(&self, id: &str) -> Option<&Device> {
+        self.0.get(id).map(|d| &**d)
+    }
+    /// A device, mutable.
+    pub fn get_mut(&mut self, id: &str) -> Option<&mut Device> {
+        self.0.get_mut(id).map(|d| &mut **d)
+    }
+    /// Whether `id` is a device.
+    pub fn contains_key(&self, id: &str) -> bool {
+        self.0.contains_key(id)
+    }
+    /// Adds or replaces a device.
+    pub fn insert(&mut self, id: String, d: Device) {
+        self.0.insert(id, Box::new(d));
+    }
+    /// Device `id`, made by `make` if there is none.
+    pub fn get_or_insert_with(&mut self, id: String, make: impl FnOnce() -> Device) -> &mut Device {
+        self.0.entry(id).or_insert_with(|| Box::new(make()))
+    }
+    /// Drops a device.
+    pub fn remove(&mut self, id: &str) -> Option<Box<Device>> {
+        self.0.remove(id)
+    }
+    /// The devices in ID order.
+    pub fn values(&self) -> impl Iterator<Item = &Device> {
+        self.0.values().map(|d| &**d)
+    }
+    /// The devices in ID order, mutable.
+    pub fn values_mut(&mut self) -> impl Iterator<Item = &mut Device> {
+        self.0.values_mut().map(|d| &mut **d)
+    }
+    /// The IDs in order.
+    pub fn keys(&self) -> impl Iterator<Item = &String> {
+        self.0.keys()
+    }
+    /// `(ID, device)` in order.
+    pub fn iter(&self) -> impl Iterator<Item = (&String, &Device)> {
+        self.0.iter().map(|(k, d)| (k, &**d))
+    }
+    /// Number of devices.
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+    /// No devices.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl<K: std::borrow::Borrow<str> + ?Sized> std::ops::Index<&K> for DeviceMap {
+    type Output = Device;
+    fn index(&self, id: &K) -> &Device {
+        &self.0[id.borrow()]
     }
 }

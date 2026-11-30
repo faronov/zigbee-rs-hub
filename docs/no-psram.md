@@ -138,7 +138,10 @@ sensor with seven entities): 19.7 KB before this profile; 12.7 KB after
 it (the resolution no longer keeps a second copy of each resolved entity,
 −5.1 KB; 8 diagnostics frames instead of 50, −1.9 KB), plus ~2–3 KB of
 records in the store's RAM copy and last values. On the host (64-bit) the
-app holds 22 KB per device (`crates/hub-app/tests/no_psram_heap.rs`).
+app held 22 KB per device (`crates/hub-app/tests/no_psram_heap.rs`).
+Shared entity definitions and a lean device shell (every image) bring the
+engine to 7.0 KB per device with 8 frames (Tuya and other catalog
+devices: 8.7 KB), the app on the host to 11.3 KB.
 
 ## What is missing
 
@@ -148,9 +151,10 @@ app holds 22 KB per device (`crates/hub-app/tests/no_psram_heap.rs`).
   roughly 50–60 KB more (estimate, not measured), i.e. room for a few
   devices; `join_min_free` stops joining where the heap ends, whatever
   the board.
-- **Per-device RAM.** 15 KB per device bounds a hub without PSRAM to a few
-  devices. 50–64 devices need ~1.5 KB each: definitions shared between
-  devices of a model (`Arc<EntityDef>`), compact entity states, device
+- **Per-device RAM.** ~9 KB per device (engine and store) bounds a hub
+  without PSRAM to a few devices. 50–64 devices need ~1.5 KB each:
+  definitions are shared between devices now; still to come are compact
+  entity states, attribute caches and configure records, and device
   records read from flash instead of a RAM copy of the store. That is an
   engine change for every image.
 - **Wi-Fi.** A no-PSRAM image on a board with Ethernet never starts the

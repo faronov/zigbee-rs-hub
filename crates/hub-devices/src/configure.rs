@@ -104,7 +104,7 @@ pub fn build_ops(
             // a removed override that nothing replaces sends min 0xFFFF,
             // max 0 (back to the device's own default). Neither binds.
             let rec = match (
-                d.report_overrides.get(&key),
+                d.cold.report_overrides.get(&key),
                 crate::reporting::value_report(d, ep, v),
             ) {
                 (Some(ReportSetting::Revert), _) if !crate::reporting::inherited_record(d, key) => {
@@ -339,7 +339,8 @@ pub fn build_ops(
                     continue;
                 };
                 // A user's override of the attribute replaces it (5.2).
-                if d.report_overrides
+                if d.cold
+                    .report_overrides
                     .get(&(ep, *cluster, *attr, *mfr))
                     .is_some_and(|s| s.is_override())
                 {
@@ -657,7 +658,9 @@ impl<T: ZigbeeTransport> Hub<T> {
         configured(d);
         if let Some(t) = &d.resolution.tuya {
             if let Some(iv) = t.query_interval_s {
-                d.tuya_query_at.get_or_insert(now + u64::from(iv) * 1000);
+                d.cold
+                    .tuya_query_at
+                    .get_or_insert(now + u64::from(iv) * 1000);
             }
         }
         self.pump_configure(id, now);
@@ -673,6 +676,8 @@ impl<T: ZigbeeTransport> Hub<T> {
                 return;
             }
             let Some(op) = d.configure.queue.pop_front() else {
+                // A drained queue keeps no buffer.
+                d.configure.queue = Default::default();
                 if d.interview == InterviewStep::Configure {
                     d.interview = InterviewStep::Done;
                     // An imported device configured again: verified.
@@ -813,12 +818,12 @@ impl<T: ZigbeeTransport> Hub<T> {
             // endpoint's group joins (`group:`) back off like mains ones.
             let wake = d.sleepy() && !key.starts_with("group:");
             d.configure.retry_at = Some(if wake { now } else { now + b * 1000 });
-            if !d.warnings.iter().any(|w| w == "configure_failed") {
-                d.warnings.push("configure_failed".into());
+            if !d.cold.warnings.iter().any(|w| w == "configure_failed") {
+                d.cold.warnings.push("configure_failed".into());
             }
         }
         if d.configure.done.values().all(|v| *v) {
-            d.warnings.retain(|w| w != "configure_failed");
+            d.cold.warnings.retain(|w| w != "configure_failed");
         }
         if let Some(e) = self.remote_bind(id, key).filter(|_| ok) {
             self.zg_bound(id, e);

@@ -210,7 +210,7 @@ fn shard_targets<'a, T: ZigbeeTransport>(
 /// uploaded for another device checks only that shard), so `missing`
 /// lists it (`recheck`) also while it has a definition.
 fn recheck(store: &CatalogStore, d: &Device, version: u64) -> bool {
-    (d.refused_recheck || !d.refused.is_empty()) && !unchecked(store, d, version).is_empty()
+    (d.cold.refused_recheck || !d.cold.refused.is_empty()) && !unchecked(store, d, version).is_empty()
 }
 
 /// [`Device::refused_better`] as messages (`catalog/status` `missing`,
