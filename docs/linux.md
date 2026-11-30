@@ -86,10 +86,10 @@ adapter (`ENV{ID_MM_DEVICE_IGNORE}="1"` in the udev rule).
 
 Rust's MIPS targets are tier 3 (no prebuilt standard library): the release
 builds them with a pinned nightly and `-Zbuild-std`, soft-float, statically
-linked with musl, as OpenWrt's userland is (MIPS32r2: `ath79`, `ramips`;
+linked with musl (not position-independent), as OpenWrt's userland is (MIPS32r2: `ath79`, `ramips`;
 CI runs them under QEMU, not yet on a router). The daemon takes about
 12 MB of RAM with a few devices, so a router with 64 MB or more; the binary
-is about 4.9 MB, the data directory 1.2 MB plus the OTA store
+is about 4.2 MB, the data directory 1.2 MB plus the OTA store
 (`ota_store_mb = 0` leaves it out). The MIPS builds have no `--radio sim`.
 Keep the data directory on persistent storage (`/etc/zigbee-rs-hub` or a USB
 stick, not `/tmp`), and use a USB serial adapter the kernel has a driver
