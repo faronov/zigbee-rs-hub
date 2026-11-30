@@ -1072,7 +1072,7 @@ function bindPanel(id){
 const b64=u=>{let s="";for(let i=0;i<u.length;i+=8192)s+=String.fromCharCode.apply(null,u.subarray(i,i+8192));return btoa(s)};
 const kvAdd=(kv,k,v)=>{if(v!=null&&v!=="")kv.append(el("dt",{},k),el("dd",{},String(v)))};
 // ---- automations tab (device-support 14.8) ----
-let au={rules:{}},auId=null,auB={};
+let au={rules:{}},auId=null,auB={},auE0,auT;
 const CMDS={switch:"turn_on turn_off toggle",light:"turn_on turn_off toggle",fan:"turn_on turn_off toggle",siren:"turn_on turn_off",cover:"open_cover close_cover stop_cover set_cover_position",valve:"open_valve close_valve",lock:"lock unlock",number:"set_value",select:"select_option",button:"press",climate:"set_hvac_mode set_temperature"};
 const PK={set_value:"value",select_option:"option",set_cover_position:"position",set_temperature:"temperature",set_hvac_mode:"hvac_mode",turn_on:"brightness"};
 // Device labels told apart: identical devices (two TS011F plugs) get the end of their IEEE address.
@@ -1148,7 +1148,7 @@ function auRow(k,x,chk){
 }
 function auBuild(){
  const g=k=>[...$("#a"+k).children].map(auSer);
- V("auj",JSON.stringify(Object.assign({},auB,{name:V("anm")||undefined,mode:V("amd")||auB.mode,triggers:g("T"),conditions:g("C"),actions:g("A")}),null,1));
+ V("auj",auT=JSON.stringify(Object.assign({},auB,{name:V("anm")||undefined,mode:V("amd")||auB.mode,triggers:g("T"),conditions:g("C"),actions:g("A")}),null,1));
  $("#aCm").classList.toggle("hide",!!$("#aC").children.length);
 }
 // The form from rule x: an edited one, or the JSON typed below. Format 1's
@@ -1167,8 +1167,13 @@ function auForm(){for(const k of"TCA")for(const r of[...$("#a"+k).children])if(!
 function auEdit(id){
  auId=id;const r=id&&au.rules[id],x={};$("#auh").textContent=r?"Edit "+(r.name||id):"New automation";$("#aud").classList.toggle("hide",!r);$("#aum").textContent="";$("#ajd").open=false;
  if(r)for(const k of["v","id","name","enabled","mode","max_per_min","triggers","conditions","actions"])x[k]=r[k];
- auLoad(r?x:{triggers:[{type:"state"}],actions:[{type:"command"}]},r);
+ auE0=r&&r.enabled;auLoad(r?x:{triggers:[{type:"state"}],actions:[{type:"command"}]},r);
 }
+// The rule being edited enabled or disabled meanwhile (the list's toggle, another
+// client, a rule's enable action; auE0: the hub's when the editor took it): the
+// editor takes it, unless its own was changed in the JSON. Not while the JSON is
+// typed in (auT: the text the form wrote): then once it is loaded or left (f).
+function auSy(f){const r=auId&&au.rules[auId];if(!r||r.enabled===auE0||!f&&document.activeElement==$("#auj")||V("auj")!=auT)return;if(auB.enabled===auE0)auB.enabled=r.enabled;auE0=r.enabled;auBuild()}
 const auSum=r=>(r.triggers||[]).map(t=>t.type=="state"?eName(t.uid)+" "+t.op+(t.value!=null?" "+t.value:""):t.type=="event"?eName(t.uid)+(t.event_type?" "+t.event_type:""):t.type=="time"?"at "+t.cron:t.type=="availability"?t.device+" "+(t.to||"availability"):t.type).join(", ")||"manual";
 function auRender(){
  const ul=$("#aul");ul.textContent="";$("#aut").textContent=hub.automations?(au.time_synced?"Local time "+au.local_time+". ":"The hub's clock is not set yet: schedules and time conditions wait for it. ")+"Rules run on the hub, without Home Assistant.":"This hub has no automations.";
@@ -1180,13 +1185,13 @@ function auRender(){
 }
 function auTr(){call("automations/traces",{limit:15}).then(ts=>{const ul=$("#aur");ul.textContent="";
  for(const t of ts)ul.append(el("li",{onclick:()=>{const p=$("#aurd");p.textContent=JSON.stringify(t,null,1);p.classList.remove("hide")}},el("span",{class:"n"},(au.rules[t.automation]||{}).name||t.automation," ",el("span",{class:"mut"},t.trigger.type+(t.count>1?" ×"+t.count:""))),el("span",{class:"badge "+(t.result=="done"?"ok":/running|conditions/.test(t.result)?"":"bad")},t.result),el("span",{class:"mut"},ago(t.time))))}).catch(()=>{})}
-onTab.auto=()=>{if(!authed||!hub.automations)return auRender();call("automations/list").then(l=>{au.time_synced=l.time_synced;au.local_time=l.local_time;au.rules={};for(const r of l.rules)au.rules[r.id]=r;auRender();if(!$("#auj").value)auEdit(null);else{auForm();auBuild()}}).catch(()=>{});auTr()};
-// The rule being edited enabled or disabled meanwhile: so it is saved.
-function auEv(e){const r=e.automation;if(e.topic=="automation_removed")delete au.rules[r];else if(r&&r.id){au.rules[r.id]=r;if(r.id==auId&&auB.enabled!=r.enabled&&document.activeElement!=$("#auj")){auB.enabled=r.enabled;auBuild()}}else if(e.topic=="automation_run"&&au.rules[r])Object.assign(au.rules[r],{last_result:e.result,last_run:e.time});if($("#aul").offsetParent){auRender();if(e.topic=="automation_run")auTr()}}
+onTab.auto=()=>{if(!authed||!hub.automations)return auRender();call("automations/list").then(l=>{au.time_synced=l.time_synced;au.local_time=l.local_time;au.rules={};for(const r of l.rules)au.rules[r.id]=r;auRender();if(!$("#auj").value)auEdit(null);else if(V("auj")==auT){auForm();auBuild();auSy()}}).catch(()=>{});auTr()};
+function auEv(e){const r=e.automation;if(e.topic=="automation_removed")delete au.rules[r];else if(r&&r.id){au.rules[r.id]=r;if(r.id==auId)auSy()}else if(e.topic=="automation_run"&&au.rules[r])Object.assign(au.rules[r],{last_result:e.result,last_run:e.time});if($("#aul").offsetParent){auRender();if(e.topic=="automation_run")auTr()}}
 for(const k of"TCA")$("#a"+k+"n").onclick=()=>{auRow(k,{type:Object.keys(AUK[k])[0]});auBuild()};
 for(const i of["anm","amd"])$("#"+i).onchange=auBuild;
 // JSON typed below: the form follows it.
-$("#auj").onchange=()=>{let x;try{x=JSON.parse(V("auj"))}catch(e){return toast("JSON: "+e.message)}if(x&&typeof x=="object"&&!Array.isArray(x)&&["triggers","conditions","actions"].every(k=>x[k]==null||Array.isArray(x[k])))auLoad(x,1);else toast("JSON: a rule is an object, its triggers, conditions and actions lists")};
+$("#auj").onblur=()=>auSy(1);
+$("#auj").onchange=()=>{let x;try{x=JSON.parse(V("auj"))}catch(e){return toast("JSON: "+e.message)}if(x&&typeof x=="object"&&!Array.isArray(x)&&["triggers","conditions","actions"].every(k=>x[k]==null||Array.isArray(x[k]))){auLoad(x,1);auSy(1)}else toast("JSON: a rule is an object, its triggers, conditions and actions lists")};
 const auSrc=()=>{try{return JSON.parse(V("auj"))}catch(x){toast("JSON: "+x.message);throw x}};
 $("#aus").onclick=()=>{const r=auSrc();act(auId?"automations/update":"automations/create",auId?{automation:auId,rule:r}:{rule:r}).then(x=>{au.rules[x.id]=x;auEdit(x.id);auRender();$("#aum").textContent="saved"}).catch(()=>{})};
 $("#aux").onclick=()=>{if(!auId)return toast("Save first");act("automations/run",{automation:auId}).then(x=>{$("#aum").textContent=x.trace?x.trace.result:"";auTr()}).catch(()=>{})};

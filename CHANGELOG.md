@@ -31,8 +31,10 @@ install instructions and the list of merged pull requests. A pre-release
   “missing” instead of being replaced by the first one in the list. A
   format 1 rule (made before 0.4.2) whose `changed` trigger has a value,
   which format 1 ignored, is loaded without it, as it worked, and says
-  so. A rule enabled or disabled in the list while it is open in the
-  editor is saved that way, not as it was when Edit was pressed.
+  so. A rule enabled or disabled while it is open in the editor (in the
+  list, by another client or by a rule's action, also while the page was
+  disconnected) is saved that way, not as it was when Edit was pressed,
+  unless `enabled` was changed in the JSON.
 
 ## 0.4.4 (2026-11-29)
 

@@ -809,7 +809,9 @@ const $=s=>{const id=s.slice(1);if(byId[id])return byId[id];const m=new RegExp('
  E(l.lastIndexOf("<label")>l.lastIndexOf("</label>")?"label":"div").append(e);
  if(m[1]=="select")for(const o of P.slice(m.index,P.indexOf("</select>",m.index)).matchAll(/<option(?: value="([^"]*)")?>([^<]*)<\/option>/g)){const x=E("option");if(o[1]!=null)x._a.value=o[1];x.append(o[2]);e.append(x)}
  return e};
-const document={createElement:E,activeElement:null},onTab={},toasts=[],toast=m=>toasts.push(m),call=()=>new Promise(()=>{}),act=call,ago=()=>"",confirm=()=>false;
+// The hub: automations/list answers LIST, once set; nothing else answers.
+let LIST=null;
+const document={createElement:E,activeElement:null},onTab={},toasts=[],toast=m=>toasts.push(m),call=t=>t=="automations/list"&&LIST?Promise.resolve(LIST):new Promise(()=>{}),act=call,ago=()=>"",confirm=()=>false;
 const D=n=>"zb:00158d000100000"+n,U=(n,k,ep)=>D(n)+":"+(ep||1)+":"+k;
 let hub={automations:{format:2}},authed=true,devs={},states={},ents={};
 for(const[n,name,av]of[[1,"Hall sensor",true],[2,"Plug",false],[3,"Remote",true],[4,"Bulb",true],[5,"Blind",true],[6,"Thermostat",true]])devs[D(n)]={id:D(n),name,ieee:"00158d000100000"+n,available:av};
@@ -894,10 +896,22 @@ $("#aCn").click();eq([rows("C").length,json().conditions[1].type,$("#aCm").class
 rows("C")[1].children.find(x=>x.tagName=="BUTTON").click();eq(json().conditions.length,1,"and removed");
 const j=json();j.triggers.push({type:"time",cron:"0 22 * * *"});V("auj",JSON.stringify(j));fire($("#auj"));eq([rows("T").length,rows("T")[1].v.value,json()],[2,"22:00",j],"typed JSON");
 V("auj","{");fire($("#auj"));eq([rows("T").length,V("auj"),toasts.length>0],[2,"{",true],"bad JSON: the form and the text stay");
-// Enabled or disabled meanwhile (the list's toggle): saved so.
-auEdit("clock");auEv({topic:"automation_updated",automation:Object.assign({},au.rules.clock,{enabled:true})});eq(json().enabled,true,"enabled meanwhile");
+// Enabled or disabled meanwhile (the list's toggle, another client, a rule's enable action): saved so.
+const tg=on=>auEv({topic:"automation_updated",automation:Object.assign({},au.rules.clock,{enabled:on})}),J=$("#auj"),blur=()=>{document.activeElement=null;if(J.onblur)J.onblur()};
+tg(false);auEdit("clock");tg(true);eq(json().enabled,true,"enabled meanwhile");
+// While the JSON has the focus, its text stays; the change is taken when it is left unchanged,
+document.activeElement=J;tg(false);eq(json().enabled,true,"not while typing");blur();eq(json().enabled,false,"left unchanged");
+// or when it is loaded, with what was typed;
+document.activeElement=J;tg(true);let x=json();x.name="Typed";V("auj",JSON.stringify(x));fire(J);blur();eq([json().enabled,json().name],[true,"Typed"],"typed meanwhile");
+// not into JSON that does not parse (it is kept for the user to fix).
+document.activeElement=J;tg(false);V("auj","{");fire(J);blur();eq(V("auj"),"{","bad JSON kept");
+// An `enabled` typed on purpose is saved.
+auEdit("clock");x=json();x.enabled=true;V("auj",JSON.stringify(x));fire(J);blur();tg(false);eq(json().enabled,true,"typed on purpose");
 // A new rule: the first device's (by name) state and command; nothing kept as JSON.
 auEdit(null);eq([json(),raw()],[{mode:"single",triggers:[{type:"state",uid:U(5,"cover"),op:"changed"}],conditions:[],actions:[{type:"command",uid:U(5,"cover"),command:"open_cover"}]},0],"a new rule");
+// Toggled while the page was disconnected: the list it reloads then is taken.
+auEdit("clock");eq(json().enabled,false,"before");LIST={time_synced:true,local_time:null,rules:[Object.assign({},au.rules.clock,{enabled:true})]};onTab.auto();
+setTimeout(()=>eq(json().enabled,true,"toggled while disconnected"));
 "##
         );
         assert!(node(&js, page), "automation editor");
