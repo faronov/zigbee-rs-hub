@@ -72,14 +72,14 @@
 //! from the backup's plus 10 000, the same Trust Center IEEE.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock, mpsc};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use base64::Engine;
 use hub_app::backend::select::{
     self, AfterSwitch, BeforeFlash, Detection, Found, GuardCell, GuardedProber, Probe, ProbeTimes, Prober, Setting, ZrhpGuard,
 };
-use hub_app::{App, SessionSink};
+use hub_app::selfupdate::{LOCK, NCP_UPDATE};
 use hub_coord::BackendKind;
 use hub_core::gecko::gbl::{GblInfo, GblParser, ImageKind, Policy};
 use hub_core::gecko::{self, xmodem};
@@ -91,6 +91,7 @@ use log::{error, info, warn};
 use serde_json::{Value as J, json};
 use sha2::{Digest, Sha256};
 use zrh_espapp::flash::{Region, SECTOR};
+use zrh_espapp::local::Local;
 
 use crate::gecko::GeckoPort;
 use crate::{ezsp, files, lines, settings, uart, zrhp};
@@ -575,63 +576,9 @@ fn verify_stored(image: &J) -> Result<GblInfo, String> {
 
 // ---- the in-process API session ----
 
-struct ChanSink(mpsc::Sender<String>);
-
-impl SessionSink for ChanSink {
-    fn send(&mut self, text: &str) -> bool {
-        self.0.send(text.to_string()).is_ok()
-    }
-    fn send_owned(&mut self, text: String) -> bool {
-        self.0.send(text).is_ok()
-    }
-}
-
 /// A trusted in-process session of the app's API (backup, restore, reboot).
-struct Local {
-    app: App,
-    sid: u64,
-    rx: mpsc::Receiver<String>,
-    next: u64,
-}
-
-impl Local {
-    fn open() -> Result<Local, String> {
-        let app = crate::hub::APP.get().cloned().ok_or("the hub is not running")?;
-        let (tx, rx) = mpsc::channel();
-        let sid = app.connect_trusted(Box::new(ChanSink(tx))).ok_or("the hub refused a session")?;
-        Ok(Local { app, sid, rx, next: 1 })
-    }
-
-    /// `ty` with `body`: its result, or `code: message`.
-    fn call(&mut self, ty: &str, mut body: J, timeout: Duration) -> Result<J, String> {
-        let id = 0x4E43_0000 + self.next;
-        self.next += 1;
-        body["id"] = id.into();
-        body["type"] = ty.into();
-        self.app.text(self.sid, body.to_string());
-        let until = Instant::now() + timeout;
-        loop {
-            let left = until.saturating_duration_since(Instant::now());
-            let text = self.rx.recv_timeout(left).map_err(|_| format!("{ty}: no answer within {} s", timeout.as_secs()))?;
-            if !text.contains("\"result\"") {
-                continue;
-            }
-            let Ok(mut v) = serde_json::from_str::<J>(&text) else { continue };
-            if v["type"] != "result" || v["id"] != id {
-                continue;
-            }
-            if v["success"] == true {
-                return Ok(v["result"].take());
-            }
-            return Err(format!("{}: {}", v["error"]["code"].as_str().unwrap_or("error"), v["error"]["message"].as_str().unwrap_or("")));
-        }
-    }
-}
-
-impl Drop for Local {
-    fn drop(&mut self) {
-        self.app.disconnect(self.sid);
-    }
+fn local() -> Result<Local, String> {
+    Local::open(crate::hub::APP.get().ok_or("the hub is not running")?)
 }
 
 // ---- the flash ----
@@ -684,10 +631,13 @@ pub fn start(o: StartOpts) -> Result<J, ApiError> {
         if j.running {
             return Err(api("busy", "the MG24 is being flashed"));
         }
+        // One update at a time: not while the hub's own is uploaded or waits for its reboot.
+        LOCK.take(NCP_UPDATE).map_err(|h| api("busy", format!("{h} is running")))?;
         *j = Job { running: true, phase: "starting", ..Job::default() };
     }
     let spawned = std::thread::Builder::new().name("ncp-flash".into()).stack_size(16 * 1024).spawn(move || {
         let r = job(&image, o);
+        LOCK.give(NCP_UPDATE);
         let mut j = JOB.lock().unwrap();
         j.running = false;
         match r {
@@ -704,6 +654,7 @@ pub fn start(o: StartOpts) -> Result<J, ApiError> {
         }
     });
     if let Err(e) = spawned {
+        LOCK.give(NCP_UPDATE);
         JOB.lock().unwrap().running = false;
         return Err(api("failed", format!("thread: {e}")));
     }
@@ -725,7 +676,7 @@ fn job(image: &J, o: StartOpts) -> Result<String, String> {
     // which the NCP runs no network to back up).
     let mut backup_epid = select::carried(&state());
     let net = match crate::hub::APP.get() {
-        Some(_) => Some(Local::open()?.call("network/info", json!({}), Duration::from_secs(10))?),
+        Some(_) => Some(local()?.call("network/info", json!({}), Duration::from_secs(10))?),
         None => None,
     };
     match select::before_flash(net.as_ref(), backup_epid.is_some(), o.force) {
@@ -733,7 +684,7 @@ fn job(image: &J, o: StartOpts) -> Result<String, String> {
         BeforeFlash::Skip => {}
         BeforeFlash::Backup { required } => {
             phase("backing up the network");
-            let r = Local::open()?.call("network/backup", json!({"keys": true, "keep": true}), Duration::from_secs(120));
+            let r = local()?.call("network/backup", json!({"keys": true, "keep": true}), Duration::from_secs(120));
             if let Some(epid) = select::backed_up(required, r)? {
                 info!("ncp: network {epid} backed up and kept");
                 backup_epid = Some(epid);
@@ -901,7 +852,7 @@ fn verify_running(kind: ImageKind, from: Option<BackendKind>) -> Result<Found, S
 
 /// Restarts the hub (the app saves its registry first).
 fn restart_hub() {
-    if let Ok(mut l) = Local::open() {
+    if let Ok(mut l) = local() {
         match l.call("hub/reboot", json!({}), Duration::from_secs(5)) {
             Ok(_) => {
                 std::thread::sleep(Duration::from_secs(8));
@@ -982,7 +933,7 @@ fn restore_kept() -> Result<String, String> {
     // The records' decision (foreign, another backend's) comes with the
     // first session.
     std::thread::sleep(Duration::from_secs(3));
-    let mut l = Local::open()?;
+    let mut l = local()?;
     let info = l.call("network/info", json!({}), Duration::from_secs(10))?;
     let mut kept = l.call("network/backup/replaced", json!({"ext_pan_id": epid}), Duration::from_secs(30))?;
     let backup = kept["backup"].take();
@@ -1017,6 +968,7 @@ pub fn status_json() -> J {
         backend["uart_parked"] = uart::parked().into();
     }
     json!({
+        "chip": "EFR32MG24",
         "backend": backend,
         "image": stored_image(),
         "store": {"size": layout::RADIO.size, "available": files::in_use()},

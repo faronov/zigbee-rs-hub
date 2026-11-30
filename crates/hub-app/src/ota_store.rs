@@ -64,7 +64,7 @@ impl AppSlot {
     }
 
     /// Devices use the slot (`busy`) or not; false while a hub update has it.
-    fn set_devices(&self, busy: bool) -> bool {
+    pub(crate) fn set_devices(&self, busy: bool) -> bool {
         let (from, to) = if busy { (FREE, DEVICES) } else { (DEVICES, FREE) };
         let _ = self.0.compare_exchange(from, to, Ordering::SeqCst, Ordering::SeqCst);
         !self.hub_updating()

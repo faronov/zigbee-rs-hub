@@ -49,7 +49,11 @@ impl hub_app::Platform for S3 {
                 "panic": zrh_espapp::cpanic::last_panic(),
                 "exception": zrh_espapp::cpanic::last(),
             },
-            "build": {"features": crate::resources::features(), "psram": crate::resources::psram_mode()},
+            "build": {
+                "features": crate::resources::features(),
+                "psram": crate::resources::psram_mode(),
+                "board": crate::LAYOUT.get().and_then(|l| crate::resources::board_id(*l)),
+            },
             "memory_mode": r.memory_mode(),
             "limits": {
                 "http_sockets": r.http_sockets,
@@ -60,6 +64,9 @@ impl hub_app::Platform for S3 {
         #[cfg(feature = "ota")]
         {
             v["limits"]["ota_streams"] = r.ota_streams.into();
+        }
+        if let Some(f) = crate::update::status() {
+            v["firmware"] = f;
         }
         v
     }

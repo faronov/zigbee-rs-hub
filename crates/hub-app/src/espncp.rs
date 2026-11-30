@@ -1,0 +1,555 @@
+//! The Thread BR board's ESP32-H2 NCP firmware as the S3 flashes it through
+//! the H2's ROM serial loader (`ncp/update/*` in `tbr-hub`): the upload
+//! staged in RAM part by part (the app, and optionally the other files of
+//! a zigbee-rs NCP release: `bootloader`, `partition_table`, `otadata`),
+//! each checked while it arrives, and the regions the flash writes.
+//!
+//! The release files sit at fixed offsets of the zigbee-rs ESP32-H2 NCP
+//! layout (zigbee-rs `products/esp32-zigbee-ncp/partitions`, release
+//! manifest `files.*.offset`): bootloader 0x0, partition table 0x8000,
+//! otadata 0x9000 (8 KiB), app 0x10000 (`ota_0`). The NCP's network, keys
+//! and identity are in `zbnv` at the end of the flash: never written.
+//!
+//! Checks:
+//!
+//! - app: an ESP application image for the ESP32-H2 (image header chip id
+//!   16, from the first chunk on), no larger than the H2's `ota_0`. A
+//!   zigbee-rs ZRHP NCP (`kind: zrhp`: app project `esp32-ncp`, product
+//!   `zigbee-rs-ncp`) must be the Thread BR board's build (its board name
+//!   `esp-thread-br-zigbee-gw`; the H2 DevKit's build talks over USB, not
+//!   to the S3); any other application is `kind: other` and flashed only
+//!   with `foreign`;
+//! - bootloader: an ESP image for the ESP32-H2 without an app description,
+//!   at most 32 KiB (it ends where the partition table starts);
+//! - partition table: ESP-IDF entries with `otadata` at 0x9000 and `ota_0`
+//!   at 0x10000 (large enough for the staged app);
+//! - otadata: 8 KiB.
+//!
+//! The flash writes the bootloader and the partition table only when they
+//! were uploaded and the H2's flash holds something else (MD5), then the
+//! app, then otadata (the uploaded one, or blank: the H2 boots `ota_0`).
+//! Uploading an app starts a new set (earlier parts are dropped).
+
+use hub_core::espimage::{self, Finder, HeadBuf, Header, chip, partitions};
+use serde_json::{Value as J, json};
+use sha2::{Digest, Sha256};
+
+/// Bootloader offset.
+pub const BOOTLOADER_OFFSET: u32 = 0;
+/// Partition table offset.
+pub const TABLE_OFFSET: u32 = 0x8000;
+/// Partition table size.
+pub const TABLE_SIZE: u32 = 0xC00;
+/// `otadata` offset.
+pub const OTADATA_OFFSET: u32 = 0x9000;
+/// `otadata` size.
+pub const OTADATA_SIZE: u32 = 0x2000;
+/// `ota_0` offset (the app).
+pub const APP_OFFSET: u32 = 0x1_0000;
+/// `esp_app_desc_t.project_name` of the zigbee-rs NCP.
+pub const NCP_PROJECT: &str = "esp32-ncp";
+/// The zigbee-rs NCP's `SYS_GET_INFO.product`, compiled into its image.
+pub const NCP_PRODUCT: &[u8] = b"zigbee-rs-ncp";
+/// The Thread BR board build's `SYS_GET_INFO.board`.
+pub const NCP_BOARD: &[u8] = b"esp-thread-br-zigbee-gw";
+
+/// `ota_0` of the zigbee-rs H2 NCP layout for a flash size: 1 920 KiB on
+/// 4 MB, 896 KiB on 2 MB.
+pub fn app_slot(flash_size: u32) -> u32 {
+    if flash_size >= 4 * 1024 * 1024 { 0x1E_0000 } else { 0xE_0000 }
+}
+
+/// A file of the set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    /// The application (`ota_0`).
+    App,
+    /// The second-stage bootloader.
+    Bootloader,
+    /// The partition table.
+    PartitionTable,
+    /// `otadata`.
+    Otadata,
+}
+
+impl Part {
+    /// All, in the order the flash writes them.
+    pub const ALL: [Part; 4] = [Part::Bootloader, Part::PartitionTable, Part::App, Part::Otadata];
+
+    /// From the API's name (the release manifest's `files` key).
+    pub fn parse(s: &str) -> Option<Part> {
+        Some(match s {
+            "app" => Part::App,
+            "bootloader" => Part::Bootloader,
+            "partition_table" => Part::PartitionTable,
+            "otadata" => Part::Otadata,
+            _ => return None,
+        })
+    }
+
+    /// The API's name.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Part::App => "app",
+            Part::Bootloader => "bootloader",
+            Part::PartitionTable => "partition_table",
+            Part::Otadata => "otadata",
+        }
+    }
+
+    /// Flash offset.
+    pub fn offset(self) -> u32 {
+        match self {
+            Part::App => APP_OFFSET,
+            Part::Bootloader => BOOTLOADER_OFFSET,
+            Part::PartitionTable => TABLE_OFFSET,
+            Part::Otadata => OTADATA_OFFSET,
+        }
+    }
+
+    fn index(self) -> usize {
+        Part::ALL.iter().position(|p| *p == self).unwrap_or(0)
+    }
+}
+
+/// What the app is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// The zigbee-rs ZRHP NCP for this board.
+    Zrhp,
+    /// Another application (Espressif's RCP, another NCP firmware).
+    Other,
+}
+
+impl Kind {
+    /// As in the API.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Kind::Zrhp => "zrhp",
+            Kind::Other => "other",
+        }
+    }
+}
+
+/// A staged file.
+pub struct Staged {
+    /// Which.
+    pub part: Part,
+    /// Its bytes.
+    pub data: Vec<u8>,
+    /// Their SHA-256.
+    pub sha256: [u8; 32],
+}
+
+/// The staged app's description.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppInfo {
+    /// What it is.
+    pub kind: Kind,
+    /// `esp_app_desc_t.version` (the zigbee-rs NCP's release version).
+    pub version: String,
+    /// `esp_app_desc_t.project_name`.
+    pub project: String,
+}
+
+/// Why an upload is refused (`code` for the API).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StageError {
+    /// API error code.
+    pub code: &'static str,
+    /// Why.
+    pub message: String,
+}
+
+fn refuse(code: &'static str, message: impl Into<String>) -> StageError {
+    StageError { code, message: message.into() }
+}
+
+struct Upload {
+    part: Part,
+    size: u32,
+    data: Vec<u8>,
+    sha: Sha256,
+    expect: Option<[u8; 32]>,
+    head: HeadBuf,
+    app: Option<AppInfo>,
+    product: Finder<'static>,
+    board: Finder<'static>,
+}
+
+/// The staged set and the upload under way.
+#[derive(Default)]
+pub struct Staging {
+    parts: [Option<Staged>; 4],
+    app: Option<AppInfo>,
+    upload: Option<Upload>,
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// The start of an H2 image: its header, for the ESP32-H2.
+fn h2_header(part: Part, head: &[u8]) -> Result<Header, StageError> {
+    let h = Header::parse(head).map_err(|e| refuse("unsupported", format!("{}: {e}", part.as_str())))?;
+    if h.chip != chip::ESP32H2 {
+        return Err(refuse(
+            "unsupported",
+            format!(
+                "{}: an image for {} (chip id {}), the NCP is an ESP32-H2",
+                part.as_str(),
+                espimage::chip::name(h.chip),
+                h.chip
+            ),
+        ));
+    }
+    Ok(h)
+}
+
+impl Staging {
+    /// Starts the upload of `part` (`size` bytes, `expect`: its SHA-256);
+    /// `app_max`: the H2's `ota_0`. An app starts a new set.
+    pub fn begin(&mut self, part: Part, size: u32, expect: Option<[u8; 32]>, app_max: u32) -> Result<(), StageError> {
+        let (min, max) = match part {
+            Part::App => (espimage::HEAD_LEN as u32, app_max),
+            Part::Bootloader => (24, TABLE_OFFSET),
+            Part::PartitionTable => (32, TABLE_SIZE),
+            Part::Otadata => (OTADATA_SIZE, OTADATA_SIZE),
+        };
+        if size < min || size > max {
+            return Err(refuse(
+                if size > max { "too_large" } else { "invalid_value" },
+                format!("{} of {size} B: {min} to {max} bytes", part.as_str()),
+            ));
+        }
+        self.upload = None;
+        if part == Part::App {
+            self.parts = Default::default();
+            self.app = None;
+        } else if self.parts[Part::App.index()].is_none() {
+            return Err(refuse("invalid_state", "upload the app first: it starts a new set of files"));
+        }
+        let mut data = Vec::new();
+        data.try_reserve_exact(size as usize)
+            .map_err(|_| refuse("no_space", format!("no {size} B of RAM free for the {}", part.as_str())))?;
+        self.upload = Some(Upload {
+            part,
+            size,
+            data,
+            sha: Sha256::new(),
+            expect,
+            head: HeadBuf::default(),
+            app: None,
+            product: Finder::new(NCP_PRODUCT),
+            board: Finder::new(NCP_BOARD),
+        });
+        Ok(())
+    }
+
+    /// The bytes at `offset`; the bytes received so far.
+    pub fn chunk(&mut self, offset: u64, bytes: &[u8]) -> Result<u32, StageError> {
+        let up = self.upload.as_mut().ok_or_else(|| refuse("not_found", "no upload in progress (ncp/update/begin)"))?;
+        if offset != up.data.len() as u64 {
+            return Err(refuse("invalid_value", format!("offset {offset}: expected {}", up.data.len())));
+        }
+        if bytes.is_empty() || up.data.len() + bytes.len() > up.size as usize {
+            return Err(refuse("invalid_value", format!("chunk of {} B at {offset} of {}", bytes.len(), up.size)));
+        }
+        if let Err(e) = Self::check_start(up, bytes) {
+            self.upload = None;
+            return Err(StageError { message: format!("{} (upload aborted)", e.message), ..e });
+        }
+        up.product.feed(bytes);
+        up.board.feed(bytes);
+        up.sha.update(bytes);
+        up.data.extend_from_slice(bytes);
+        Ok(up.data.len() as u32)
+    }
+
+    /// An image's start, once its header is in.
+    fn check_start(up: &mut Upload, bytes: &[u8]) -> Result<(), StageError> {
+        let was = up.head.bytes().len();
+        let needs = match up.part {
+            Part::App => espimage::HEAD_LEN,
+            Part::Bootloader => 24,
+            _ => return Ok(()),
+        };
+        if was >= needs {
+            return Ok(());
+        }
+        up.head.feed(bytes);
+        let have = up.head.bytes().len();
+        if have < needs && have < up.size as usize {
+            return Ok(());
+        }
+        let h = h2_header(up.part, up.head.bytes())?;
+        match (up.part, h.app) {
+            (Part::App, Some(app)) => {
+                let project = app.project.as_str().to_string();
+                let kind = if project == NCP_PROJECT { Kind::Zrhp } else { Kind::Other };
+                up.app = Some(AppInfo { kind, version: app.version.as_str().to_string(), project });
+                Ok(())
+            }
+            (Part::App, None) => Err(refuse("unsupported", "app: an ESP image without an application description (a bootloader?)")),
+            (_, Some(app)) => Err(refuse(
+                "unsupported",
+                format!("bootloader: an application ({} {}), not a bootloader", app.project.as_str(), app.version.as_str()),
+            )),
+            (_, None) => Ok(()),
+        }
+    }
+
+    /// Ends the upload: the whole file checked and staged; the part.
+    pub fn end(&mut self) -> Result<Part, StageError> {
+        let up = self.upload.take().ok_or_else(|| refuse("not_found", "no upload in progress (ncp/update/begin)"))?;
+        let part = up.part;
+        if up.data.len() != up.size as usize {
+            return Err(refuse("invalid_value", format!("{} of {} B received (upload aborted)", up.data.len(), up.size)));
+        }
+        let sha256: [u8; 32] = up.sha.finalize().into();
+        if up.expect.is_some_and(|e| e != sha256) {
+            return Err(refuse("verification_failed", "SHA-256 of the upload differs (upload aborted)"));
+        }
+        match part {
+            Part::App => {
+                let mut app = up.app.ok_or_else(|| refuse("unsupported", "app: not an ESP image"))?;
+                if app.kind == Kind::Zrhp && !up.product.found() {
+                    app.kind = Kind::Other;
+                }
+                if app.kind == Kind::Zrhp && !up.board.found() {
+                    return Err(refuse(
+                        "unsupported",
+                        format!(
+                            "a zigbee-rs NCP {} for another board, not the Thread BR board's H2 (esp-thread-br-zigbee-gw): it would \
+                             not talk to the S3 over its UART (upload aborted)",
+                            app.version
+                        ),
+                    ));
+                }
+                self.app = Some(app);
+            }
+            Part::PartitionTable => {
+                let ota = partitions::find(&up.data, 1, 0);
+                let ota0 = partitions::find(&up.data, 0, 0x10);
+                let app_len = self.parts[Part::App.index()].as_ref().map_or(0, |s| s.data.len() as u32);
+                match (ota, ota0) {
+                    (Some(o), Some(a)) if o.offset == OTADATA_OFFSET && a.offset == APP_OFFSET && a.size >= app_len => {}
+                    (Some(_), Some(a)) if a.offset == APP_OFFSET && a.size < app_len => {
+                        return Err(refuse("too_large", format!("its ota_0 ({} B) is smaller than the app ({app_len} B)", a.size)));
+                    }
+                    _ => {
+                        return Err(refuse(
+                            "unsupported",
+                            "not a partition table of the zigbee-rs H2 NCP layout (otadata at 0x9000, ota_0 at 0x10000) (upload aborted)",
+                        ));
+                    }
+                }
+            }
+            Part::Bootloader | Part::Otadata => {}
+        }
+        self.parts[part.index()] = Some(Staged { part, data: up.data, sha256 });
+        Ok(part)
+    }
+
+    /// Drops the upload under way.
+    pub fn abort(&mut self) {
+        self.upload = None;
+    }
+
+    /// Drops everything.
+    pub fn clear(&mut self) {
+        *self = Staging::default();
+    }
+
+    /// The upload under way: part, received, size.
+    pub fn uploading(&self) -> Option<(Part, u32, u32)> {
+        self.upload.as_ref().map(|u| (u.part, u.data.len() as u32, u.size))
+    }
+
+    /// A staged part.
+    pub fn get(&self, part: Part) -> Option<&Staged> {
+        self.parts[part.index()].as_ref()
+    }
+
+    /// The staged app's description.
+    pub fn app(&self) -> Option<&AppInfo> {
+        self.app.as_ref().filter(|_| self.get(Part::App).is_some())
+    }
+
+    /// The staged set for the API (`None`: no app staged).
+    pub fn image_json(&self) -> J {
+        let (Some(app), Some(s)) = (self.app(), self.get(Part::App)) else { return J::Null };
+        let mut parts = serde_json::Map::new();
+        for p in Part::ALL {
+            if let Some(s) = self.get(p) {
+                parts.insert(p.as_str().into(), json!({"size": s.data.len(), "sha256": hex(&s.sha256), "offset": p.offset()}));
+            }
+        }
+        json!({
+            "kind": app.kind.as_str(),
+            "fw": (app.kind == Kind::Zrhp).then_some(&app.version),
+            "app_version": app.version,
+            "project": app.project,
+            "chip": "ESP32-H2",
+            "board": (app.kind == Kind::Zrhp).then(|| String::from_utf8_lossy(NCP_BOARD).into_owned()),
+            "size": s.data.len(),
+            "sha256": hex(&s.sha256),
+            "parts": parts,
+        })
+    }
+
+    /// The regions the flash writes, in order: `(part, offset, bytes,
+    /// only when changed)`; otadata blank unless uploaded. Empty without an
+    /// app.
+    pub fn regions<'a>(&'a self, blank_otadata: &'a [u8]) -> Vec<(Part, u32, &'a [u8], bool)> {
+        if self.get(Part::App).is_none() {
+            return Vec::new();
+        }
+        Part::ALL
+            .iter()
+            .filter_map(|&p| match (p, self.get(p)) {
+                (Part::Otadata, None) => Some((p, p.offset(), blank_otadata, false)),
+                (_, None) => None,
+                (Part::Bootloader | Part::PartitionTable, Some(s)) => Some((p, p.offset(), &s.data[..], true)),
+                (_, Some(s)) => Some((p, p.offset(), &s.data[..], false)),
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hub_core::espimage::{APP_DESC_MAGIC, MAGIC};
+
+    fn image(chip: u16, project: &str, version: &str, extra: &[&[u8]], len: usize) -> Vec<u8> {
+        let mut b: Vec<u8> = (0..len).map(|i| (i % 253) as u8).collect();
+        b[..0x100].fill(0);
+        b[0] = MAGIC;
+        b[1] = 4;
+        b[3] = 0x2F;
+        b[12..14].copy_from_slice(&chip.to_le_bytes());
+        b[32..36].copy_from_slice(&APP_DESC_MAGIC.to_le_bytes());
+        b[48..48 + version.len()].copy_from_slice(version.as_bytes());
+        b[80..80 + project.len()].copy_from_slice(project.as_bytes());
+        let mut at = 5000;
+        for e in extra {
+            b[at..at + e.len()].copy_from_slice(e);
+            at += e.len() + 7;
+        }
+        b
+    }
+
+    fn br_ncp(len: usize) -> Vec<u8> {
+        image(chip::ESP32H2, NCP_PROJECT, "0.1.6", &[b"0.1.6esp-thread-br-zigbee-gwzigbee-rs-ncp"], len)
+    }
+
+    fn upload(s: &mut Staging, part: Part, data: &[u8]) -> Result<Part, StageError> {
+        s.begin(part, data.len() as u32, Some(Sha256::digest(data).into()), 0x1E_0000)?;
+        for (n, c) in data.chunks(4096).enumerate() {
+            s.chunk((n * 4096) as u64, c)?;
+        }
+        s.end()
+    }
+
+    fn table(ota0: u32) -> Vec<u8> {
+        let mut t = vec![0xFFu8; TABLE_SIZE as usize];
+        for (i, (ty, sub, off, size)) in [(1u8, 0u8, 0x9000u32, 0x2000u32), (0, 0x10, 0x10000, ota0), (1, 6, 0x3D_0000, 0x3_0000)].iter().enumerate() {
+            let e = &mut t[i * 32..i * 32 + 32];
+            e[..2].copy_from_slice(&[0xAA, 0x50]);
+            e[2] = *ty;
+            e[3] = *sub;
+            e[4..8].copy_from_slice(&off.to_le_bytes());
+            e[8..12].copy_from_slice(&size.to_le_bytes());
+            e[12..32].fill(0);
+        }
+        t
+    }
+
+    #[test]
+    fn the_br_ncp_app_is_staged_with_blank_otadata() {
+        let mut s = Staging::default();
+        let app = br_ncp(20_000);
+        assert_eq!(upload(&mut s, Part::App, &app), Ok(Part::App));
+        let info = s.app().unwrap();
+        assert_eq!((info.kind, info.version.as_str()), (Kind::Zrhp, "0.1.6"));
+        let j = s.image_json();
+        assert_eq!((j["kind"].as_str(), j["fw"].as_str(), j["board"].as_str()), (Some("zrhp"), Some("0.1.6"), Some("esp-thread-br-zigbee-gw")));
+        static BLANK: [u8; 0x2000] = [0xFF; 0x2000];
+        let r = s.regions(&BLANK);
+        let order: Vec<_> = r.iter().map(|(p, off, d, changed)| (*p, *off, d.len(), *changed)).collect();
+        assert_eq!(order, vec![(Part::App, 0x10000, 20_000, false), (Part::Otadata, 0x9000, 0x2000, false)]);
+    }
+
+    #[test]
+    fn bootloader_and_table_are_written_only_when_changed() {
+        let mut s = Staging::default();
+        upload(&mut s, Part::App, &br_ncp(20_000)).unwrap();
+        let mut boot = image(chip::ESP32H2, "", "", &[], 3000);
+        boot[32..36].fill(0);
+        assert_eq!(upload(&mut s, Part::Bootloader, &boot), Ok(Part::Bootloader));
+        assert_eq!(upload(&mut s, Part::PartitionTable, &table(0x1E_0000)), Ok(Part::PartitionTable));
+        assert_eq!(upload(&mut s, Part::Otadata, &[0xFF; 0x2000]), Ok(Part::Otadata));
+        static BLANK: [u8; 0x2000] = [0xFF; 0x2000];
+        let parts: Vec<_> = s.regions(&BLANK).iter().map(|(p, off, _, changed)| (*p, *off, *changed)).collect();
+        assert_eq!(
+            parts,
+            vec![(Part::Bootloader, 0, true), (Part::PartitionTable, 0x8000, true), (Part::App, 0x10000, false), (Part::Otadata, 0x9000, false)]
+        );
+        assert_eq!(s.image_json()["parts"].as_object().unwrap().len(), 4);
+        // A new app starts a new set.
+        upload(&mut s, Part::App, &br_ncp(10_000)).unwrap();
+        assert!(s.get(Part::Bootloader).is_none());
+    }
+
+    #[test]
+    fn refusals() {
+        let mut s = Staging::default();
+        // Another chip, at the first chunk.
+        let c6 = image(chip::ESP32C6, NCP_PROJECT, "0.1.6", &[b"esp32-c6-devkitzigbee-rs-ncp"], 20_000);
+        let e = upload(&mut s, Part::App, &c6).unwrap_err();
+        assert!(e.message.contains("an image for ESP32-C6 (chip id 13), the NCP is an ESP32-H2"), "{e:?}");
+        assert!(s.uploading().is_none());
+        // The H2 DevKit's build of the zigbee-rs NCP (USB transport).
+        let usj = image(chip::ESP32H2, NCP_PROJECT, "0.1.6", &[b"0.1.6esp32-h2-devkitm-1zigbee-rs-ncp"], 20_000);
+        let e = upload(&mut s, Part::App, &usj).unwrap_err();
+        assert!(e.message.contains("for another board"), "{e:?}");
+        assert!(s.app().is_none());
+        // Too large for ota_0.
+        assert_eq!(s.begin(Part::App, 0x1E_0001, None, 0x1E_0000).unwrap_err().code, "too_large");
+        // A SHA-256 that differs.
+        let app = br_ncp(9000);
+        s.begin(Part::App, 9000, Some([0; 32]), 0x1E_0000).unwrap();
+        s.chunk(0, &app).unwrap();
+        assert_eq!(s.end().unwrap_err().code, "verification_failed");
+        // Parts need an app first.
+        assert_eq!(s.begin(Part::Otadata, 0x2000, None, 0x1E_0000).unwrap_err().code, "invalid_state");
+        upload(&mut s, Part::App, &app).unwrap();
+        // An application uploaded as the bootloader.
+        let e = upload(&mut s, Part::Bootloader, &app[..4000]).unwrap_err();
+        assert!(e.message.contains("not a bootloader"), "{e:?}");
+        // A table of another layout; one whose ota_0 cannot hold the app.
+        let mut t = table(0x1E_0000);
+        t[36..40].copy_from_slice(&0x20000u32.to_le_bytes());
+        assert_eq!(upload(&mut s, Part::PartitionTable, &t).unwrap_err().code, "unsupported");
+        assert_eq!(upload(&mut s, Part::PartitionTable, &table(0x1000)).unwrap_err().code, "too_large");
+        assert_eq!(upload(&mut s, Part::Otadata, &[0xFF; 100]).unwrap_err().code, "invalid_value");
+        // Still staged.
+        assert_eq!(s.app().unwrap().version, "0.1.6");
+    }
+
+    #[test]
+    fn another_application_is_foreign() {
+        let mut s = Staging::default();
+        let rcp = image(chip::ESP32H2, "esp_ot_rcp", "v1.0", &[], 20_000);
+        upload(&mut s, Part::App, &rcp).unwrap();
+        let j = s.image_json();
+        assert_eq!((j["kind"].as_str(), j["fw"].as_str(), j["project"].as_str()), (Some("other"), None, Some("esp_ot_rcp")));
+    }
+
+    #[test]
+    fn slot_sizes() {
+        assert_eq!(app_slot(4 * 1024 * 1024), 0x1E_0000);
+        assert_eq!(app_slot(2 * 1024 * 1024), 0xE_0000);
+    }
+}

@@ -18,6 +18,8 @@
 //! | [`migrate`] | the import document of a migration from Zigbee2MQTT or ZHA (`network/import`) |
 //! | `ota` | (feature `ota`) OTA Upgrade server (cluster 0x0019, `hub-ota`): streamed images, `ota/*` requests, `ota` topic |
 //! | `ota_store` | (feature `ota-store`) the image store in the inactive app slot, its lock against the hub's own update |
+//! | [`espncp`] | the Thread BR board's ESP32-H2 NCP files staged for a flash through its ROM loader (upload checks, the regions written) |
+//! | [`selfupdate`] | the hub's own firmware update (`firmware/*`) into its other app slot, shared by the hubs with two slots; the update lock shared with the NCP's |
 //! | [`topology`] | network map: coordinator tables and Mgmt_Lqi/Mgmt_Rtg over the air |
 //! | [`platform`] | what the app needs from the machine ([`Platform`]), log ring |
 //!
@@ -31,6 +33,7 @@ pub mod backend;
 pub mod automations;
 pub mod catalog;
 pub mod clock;
+pub mod espncp;
 pub mod jobs;
 pub mod jw;
 pub mod laststate;
@@ -43,6 +46,7 @@ pub mod ota_store;
 pub mod platform;
 pub mod registry;
 pub mod removed;
+pub mod selfupdate;
 pub mod topology;
 pub mod transport;
 

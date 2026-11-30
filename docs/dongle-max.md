@@ -249,18 +249,23 @@ Settings › Hub firmware in the web UI, or a client with the API
 
 | Request | Fields | Result |
 |---|---|---|
-| `firmware/status` | | `running`, `version`, `target` (the slot an update writes), `target_holds`, `replaces_stock`, `state` (`idle`, `uploading`, `ready`), `written`, `size`, `ready_version`, `chunk` |
-| `firmware/begin` | `size`, `sha256` (hex, optional), `replace_stock` | `target`, `chunk` (4096) |
-| `firmware/chunk` | `offset` (sequential), `data` (base64, at most 4 KiB) | `written` |
+| `firmware/status` | | `running`, `version`, `target` (the slot an update writes), `target_holds`, `replaces_stock`, `state` (`idle`, `uploading`, `ready`), `written`, `size`, `ready_version`, `chunk`, `trial` (`off`: no rollback), `board` (`sonoff-dongle-max`, `-devtools`), `busy` (an MG24 flash running) |
+| `firmware/begin` | `size`, `sha256` (hex, optional), `replace_stock` | `target`, `chunk` (4096); `busy` while the MG24 is flashed or an image written waits for its reboot |
+| `firmware/chunk` | `offset` (sequential), `data` (base64, at most 4 KiB; the first at least 176 B) | `written` |
 | `firmware/end` | | `version`; the image is selected for the next boot |
 | `firmware/abort` | | |
 
-The image goes into the other app slot with ESP-IDF's OTA functions
-(sequential writes: each sector is erased when it is reached); `firmware/end`
-checks the upload's SHA-256 when one was given, the image itself
-(`esp_ota_end`: header, chip, segments, appended SHA-256) and that it is a
-`zrh-donglem` image (`App version` prefix), then selects it; `hub/reboot`
-(which saves the registry first) starts it. The hub runs from `ota_1` after
+The service is the Thread BR board's too (`hub_app::selfupdate`,
+device-support 14.12). The image goes into the other app slot with
+ESP-IDF's OTA functions (sequential writes: each sector is erased when it
+is reached). Its first chunk is checked before anything is written: an
+ESP32 image (header chip id 0) whose `App version` starts with
+`zrh-donglem` (a Thread BR board image is refused at once, SONOFF's
+application in the slot untouched); `firmware/end` checks the upload's
+SHA-256 when one was given and the image itself (`esp_ota_end`: header,
+chip, segments, appended SHA-256), then selects it; `hub/reboot` (which
+saves the registry first) starts it. The hub's update and the MG24's
+flash (`ncp/update/start`) exclude each other. The hub runs from `ota_1` after
 its installation, so **its first update writes over SONOFF's application
 in `ota_0`**: `firmware/begin` refuses (`confirm_required`) unless
 `"replace_stock": true`, and the web UI asks for a tick. From then on the

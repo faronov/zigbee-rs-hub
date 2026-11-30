@@ -333,9 +333,11 @@ Measured on the hwlab board (early sample):
 
 ### S3 flash layout
 
-The S3 stores **no NCP images**: NCP rollback lives on the H2 (A/B app
-slots, `FW_*` into the inactive slot, trial boot, `FW_CONFIRM`, H2 bootloader
-rollback; ZRHP decision N6 as amended 2026-11-18).
+The S3 stores **no NCP images** in flash: NCP rollback lives on the H2 (A/B
+app slots, `FW_*` into the inactive slot, trial boot, `FW_CONFIRM`, H2
+bootloader rollback; ZRHP decision N6 as amended 2026-11-18). The H2
+updater through its ROM loader (`ncp/update/*`, "Updating the hub and its
+radio" below) keeps the image it flashes in RAM only.
 
 **8 MB boards are the product** (decision 2026-11-20): two 3 MiB app slots
 with A/B OTA and one data partition. **4 MB early samples** (the hwlab
@@ -1408,9 +1410,48 @@ hardware: the 8 MB store. App image vs main (3c777d2, quad PSRAM, CI):
 8 MB (`mqtt,advanced,ota-store`) 2 933 504 B, +131 232 B, 93.3 % of the
 3 MiB slot; 4 MB (`mqtt`, no Zigbee OTA) 2 785 520 B, +3 632 B (generic
 plumbing kept in every image: app clusters and their outcomes, events
-serialized once), 92.4 % of the 2 944 KiB slot; no static RAM. Open: hub self-OTA must take the
-app-slot lock. zigbee-rs devices advertise OTA manufacturer code 0x6D6B
+serialized once), 92.4 % of the 2 944 KiB slot; no static RAM. The hub's own update (`firmware/*`)
+takes the app slot from the store ("Updating the hub and its radio"). zigbee-rs devices advertise OTA manufacturer code 0x6D6B
 (devices on older firmware: one transition file with 0x1234).
+
+## Updating the hub and its radio
+
+Settings › **Hub firmware** and **Zigbee radio firmware** in the web UI,
+or any API client (device-support 14.12): Home Assistant's update
+entities, `hubctl`, a script. The hub downloads nothing itself: the client
+uploads the release file, the hub checks and writes it.
+
+- **The hub (S3, 8 MB images; `firmware/*`)**: the image goes into the
+  inactive app slot (taken over from the devices' OTA image store, whose
+  images are then gone until the hub restarts) and is selected for the
+  next boot. Refused before anything is written: an image for another
+  chip (the Dongle Max's), another firmware (the bridge), the 4 MB layout,
+  and at the end the other PSRAM variant. The bootloader has **app
+  rollback** (release images after 0.4.4): the new image boots on trial
+  and confirms itself after a minute with its API reachable; a crash or a
+  reset before that boots the previous one. A board installed over USB
+  with 0.4.4 or older keeps that bootloader: its updates work without the
+  way back (`firmware/status` `trial: no_rollback`) until the next USB
+  install. The **4 MB dev layout** has one app slot: `firmware/*` answers
+  `unsupported`; it is updated over USB (the web flasher).
+- **The H2 NCP (`ncp/update/*`, both layouts)**: the zigbee-rs NCP
+  release's app file for this board (`zrhp-ncp-h2-br-<ver>-app.bin`;
+  optionally its bootloader, partition table and otadata) is staged in
+  RAM and checked (an ESP32-H2 image; a zigbee-rs NCP must be the Thread
+  BR board's build, not the H2 DevKit's USB one; anything else needs
+  `foreign`). `ncp/update/start` backs the network up with its keys,
+  parks the hub's link, resets the H2 into its ROM serial loader
+  (EN/BOOT, GPIO7/8) and writes it over UART1 at 460 800 Bd: the
+  bootloader and partition table only when they differ from the H2's (by
+  MD5), the app at 0x10000 and a blank otadata, each verified by MD5,
+  three attempts. The network, keys and identity in the H2's `zbnv` stay.
+  Then the H2 boots the new firmware, the hub waits for its ZRHP session
+  (version checked) and restarts. A failure before anything was written
+  leaves the old firmware running; one after it leaves the H2 in its ROM
+  loader: start again (the file is still in RAM) or `ncp/update/reset`.
+  The hub's boot also resets an H2 that does not answer (a flash cut by a
+  power loss), and the file is uploaded and flashed again. About half a
+  minute for a 740 KiB app.
 
 ## Home Assistant integration
 
