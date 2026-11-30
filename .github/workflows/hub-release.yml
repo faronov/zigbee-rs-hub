@@ -24,6 +24,10 @@ name: Hub release
 # ghcr.io/faronov/zigbee-rs-hub:<version> (and :latest for a release that
 # is not a pre-release) for linux/amd64, linux/arm64 and linux/arm/v7, from
 # those binaries. firmware/linux/Cargo.toml carries the release version.
+# MIPS (tier 3, nightly) is best effort: its job (linux-mips) may fail
+# without failing the release. The image needs only the tier-2 binaries
+# (linux); the release waits for linux-mips but needs only them too, and
+# attaches a MIPS binary only when it was built.
 # The image is pushed by a tagged run only (GITHUB_TOKEN, packages: write);
 # a new GHCR package is private until its visibility is set to public once
 # (the Home Assistant add-on pulls it anonymously).
@@ -287,7 +291,7 @@ jobs:
         runs-on: ubuntu-latest
         strategy:
             matrix:
-                arch: [x86_64, aarch64, armv7, mips, mipsel]
+                arch: [x86_64, aarch64, armv7]
         steps:
             - uses: actions/checkout@v4
             - uses: dtolnay/rust-toolchain@stable
@@ -304,6 +308,32 @@ jobs:
                   path: linux/
                   if-no-files-found: error
 
+    # MIPS (OpenWrt): a tier-3 target on a pinned nightly. A failure here
+    # leaves the release without that binary, nothing else.
+    linux-mips:
+        name: Linux binary ${{ matrix.arch }} (best effort)
+        runs-on: ubuntu-latest
+        continue-on-error: true
+        strategy:
+            fail-fast: false
+            matrix:
+                arch: [mips, mipsel]
+        steps:
+            - uses: actions/checkout@v4
+            - uses: dtolnay/rust-toolchain@stable
+            - name: Build (static musl, profile linux, nightly -Zbuild-std)
+              run: |
+                  set -euo pipefail
+                  export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+                  pip install --quiet "ziglang==0.17.1" "cargo-zigbuild==0.24.1"
+                  tools/build-linux.sh ${{ matrix.arch }} linux/zigbee-rs-hub-${{ matrix.arch }}
+                  file linux/zigbee-rs-hub-${{ matrix.arch }} | grep -q "statically linked"
+            - uses: actions/upload-artifact@v4
+              with:
+                  name: linux-${{ matrix.arch }}
+                  path: linux/
+                  if-no-files-found: error
+
     docker:
         name: Container image${{ github.event_name != 'push' && ' (dry run, not pushed)' || '' }}
         needs: [build, linux]
@@ -313,6 +343,7 @@ jobs:
             packages: write
         steps:
             - uses: actions/checkout@v4
+            # The image's three binaries (linux); no MIPS image.
             - uses: actions/download-artifact@v4
               with:
                   pattern: linux-*
@@ -363,8 +394,12 @@ jobs:
 
     publish:
         name: Publish
-        needs: [build, linux]
-        if: github.event_name == 'push' && needs.build.outputs.dry_run == 'false'
+        # After linux-mips, whatever its result: its binaries go in when they
+        # were built.
+        needs: [build, linux, linux-mips]
+        if: >-
+            ${{ !cancelled() && github.event_name == 'push' && needs.build.result == 'success'
+            && needs.linux.result == 'success' && needs.build.outputs.dry_run == 'false' }}
         runs-on: ubuntu-latest
         permissions:
             contents: write
@@ -382,6 +417,12 @@ jobs:
                   VERSION: ${{ needs.build.outputs.version }}
               run: |
                   set -euo pipefail
+                  for arch in x86_64 aarch64 armv7; do
+                    test -f "linux/zigbee-rs-hub-$arch" || { echo "::error::no $arch binary"; exit 1; }
+                  done
+                  for arch in mips mipsel; do
+                    test -f "linux/zigbee-rs-hub-$arch" || echo "::warning::no $arch binary (linux-mips failed): released without it"
+                  done
                   for f in linux/zigbee-rs-hub-*; do
                     arch=${f#linux/zigbee-rs-hub-}
                     install -m 755 "$f" "dist/zigbee-rs-hub-$VERSION-linux-$arch"

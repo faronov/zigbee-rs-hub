@@ -129,7 +129,8 @@ def install_notes(m: dict) -> list[str]:
     for f in m.get("extra_files", []):
         out.append(f"\n`{f['name']}`: {f['role']}.")
     v = m["version"]
-    out.append(f"\n**Linux** (x86_64, aarch64, armv7, mips, mipsel; [docs/linux.md]({REPO}/blob/main/docs/linux.md)): "
+    out.append(f"\n**Linux** (x86_64, aarch64, armv7; mips and mipsel when their best-effort build succeeded; "
+               f"[docs/linux.md]({REPO}/blob/main/docs/linux.md)): "
                f"the static binaries `zigbee-rs-hub-{v}-linux-<arch>` with a systemd unit, the container image "
                f"`ghcr.io/faronov/zigbee-rs-hub:{v}` (amd64, arm64, arm/v7), and the Home Assistant add-on from "
                f"[{HA_ADDONS_REPO}](https://github.com/{HA_ADDONS_REPO}).")
