@@ -3506,7 +3506,7 @@ its NCP's share a lock (`busy`: "an NCP firmware update is running").
 |---|---|---|
 | Thread BR board, 8 MB (`tbr-hub` 8 MB images) | the other app slot (A/B), bootloader rollback | the H2 through its ROM serial loader |
 | Thread BR board, 4 MB dev layout | no (one app slot: USB only) | the H2 through its ROM serial loader |
-| SONOFF Dongle Max (`zrh-donglem`) | the other app slot of SONOFF's table, no rollback ([dongle-max.md](dongle-max.md#self-update)) | the MG24 through its Gecko bootloader ([dongle-max.md](dongle-max.md#api-ncp-maintenance-feature-ncp_update)) |
+| SONOFF Dongle Max (`zrh-donglem`; the SLZB-06's `zrh-slzb06` alike, images of its own family) | the other app slot of SONOFF's table, no rollback ([dongle-max.md](dongle-max.md#self-update)) | the MG24 through its Gecko bootloader ([dongle-max.md](dongle-max.md#api-ncp-maintenance-feature-ncp_update)) |
 
 **The hub's own firmware** (`firmware/*`, `hub_app::selfupdate`, shared by
 both hubs):
