@@ -46,6 +46,15 @@ that joins anyway (through a router still open) is not added; stored
 devices beyond the limit are not loaded and stay stored (an image with
 PSRAM loads them). Below `join_min_free` it answers `low_memory`.
 
+The NCP health watchdog (device-support 14.6) runs as with PSRAM, with
+the same thresholds and its backoff kept in the store. Its state is
+under 1 KB (on a 32-bit build 264 B for the decision, 80 B for the EZSP
+worker's last report), on threads this profile does not shrink: the ZRHP
+core's `hub-lifecycle` thread (12 KiB in every image; it also resumes
+the session and writes the store) and the EZSP worker (16 KiB). The ZRHP
+driver thread (12 KiB here) only counts answers and timeouts and ticks
+it once a second. On the SLZB-06 it resets the radio through GPIO33.
+
 The heap figures of a no-PSRAM image (`hub/system` `heap`, `info`, the
 guards) count byte-accessible internal RAM only: the classic ESP32's
 `MALLOC_CAP_INTERNAL` also holds 30–55 KB of IRAM that only 32-bit loads

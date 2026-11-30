@@ -107,9 +107,9 @@ impl Transport for BackendPort {
     }
 }
 
-/// The MG24's reset line (GPIO15) for the EZSP backend's NCP health
-/// watchdog; held while the NCP updater has the UART
-/// ([`crate::ncp::watchdog_hold`]).
+/// The NCP's reset line (the board profile's: the Dongle Max's GPIO15,
+/// the SLZB-06's GPIO33) for the EZSP backend's NCP health watchdog; held
+/// while the NCP updater has the UART ([`crate::ncp::watchdog_hold`]).
 #[derive(Debug)]
 pub struct Mg24Line;
 
