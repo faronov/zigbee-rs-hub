@@ -6,20 +6,26 @@
 //! TODO(tcp-radio): replace with `hub_link::TcpLink` and
 //! `Backend::remote`, which also report the link in `network/info`.
 //!
-//! A thread connects (timeout, `TCP_NODELAY`, a write timeout) and connects
-//! again with a growing delay after a failure or a drop. A drop is a
+//! A thread connects (timeout, `TCP_NODELAY`, a write timeout, TCP
+//! keepalive: a bridge gone silent is dropped after 5 + 2 × 3 s) and
+//! connects again after a failure or a drop: at once after a connection
+//! that lasted ([`STABLE`] with bytes from the radio), else with a growing
+//! delay (a bridge that accepts and closes at once, or a radio that never
+//! answers, is not hammered; the log names every tenth). A drop is a
 //! silent NCP, never an error: reads time out empty and writes are
 //! discarded until the link is back, so the backend's own link layer
 //! (ZRHP's ARQ and session resume, ASH's acknowledgements and resets)
 //! recovers the way it does after an NCP reset. There is no hardware reset
-//! over TCP.
+//! over TCP. A `….local` host the system's resolver does not know is asked
+//! by multicast DNS ([`crate::mdns`]: the static binaries' resolver has
+//! none).
 
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use hub_ncp::transport::{Line, PortRx, PortTx};
 
@@ -30,6 +36,13 @@ const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 /// Reconnect delays.
 const RETRY_MIN: Duration = Duration::from_secs(1);
 const RETRY_MAX: Duration = Duration::from_secs(30);
+/// A connection that lasted this long, with bytes from the radio, is
+/// followed by an attempt at once; a shorter one by the growing delay.
+pub const STABLE: Duration = Duration::from_secs(10);
+/// TCP keepalive: idle time, interval and count of unanswered probes.
+const KEEPALIVE: (Duration, Duration, u32) = (Duration::from_secs(5), Duration::from_secs(2), 3);
+/// How long a `….local` name is asked by multicast DNS.
+const MDNS_TIMEOUT: Duration = Duration::from_secs(2);
 
 struct Shared {
     addr: String,
@@ -40,13 +53,17 @@ struct Shared {
     changed: Condvar,
     stop: AtomicBool,
     connects: AtomicU32,
+    /// Bytes arrived on the current connection.
+    heard: AtomicBool,
+    /// Why the last connection ended.
+    lost_why: Mutex<String>,
 }
 
 impl Shared {
     fn drop_conn(&self, generation: u32, why: &dyn std::fmt::Display) {
         let mut c = self.conn.lock().unwrap();
         if c.1 == generation && c.0.is_some() {
-            log::warn!("remote radio {}: connection lost ({why})", self.addr);
+            *self.lost_why.lock().unwrap() = why.to_string();
             if let Some(s) = c.0.take() {
                 let _ = s.shutdown(std::net::Shutdown::Both);
             }
@@ -75,6 +92,8 @@ impl TcpRadio {
             changed: Condvar::new(),
             stop: AtomicBool::new(false),
             connects: AtomicU32::new(0),
+            heard: AtomicBool::new(false),
+            lost_why: Mutex::new(String::new()),
         });
         let s = shared.clone();
         thread::Builder::new()
@@ -129,12 +148,43 @@ impl TcpRadio {
     }
 }
 
+/// The addresses of `addr` (`host:port`) by the system's resolver; a
+/// `….local` host it does not know, by multicast DNS (the static binaries'
+/// resolver has none; Home Assistant's DNS answers `.local` names for its
+/// add-ons).
 fn resolve(addr: &str) -> io::Result<Vec<SocketAddr>> {
-    let all: Vec<SocketAddr> = addr.to_socket_addrs()?.collect();
-    if all.is_empty() {
-        return Err(io::Error::new(io::ErrorKind::NotFound, "no address"));
+    let err = match addr.to_socket_addrs() {
+        Ok(a) => {
+            let all: Vec<SocketAddr> = a.collect();
+            if !all.is_empty() {
+                return Ok(all);
+            }
+            io::Error::new(io::ErrorKind::NotFound, "no address")
+        }
+        Err(e) => e,
+    };
+    let Some((host, port)) = addr
+        .rsplit_once(':')
+        .filter(|(h, _)| crate::mdns::is_local(h))
+    else {
+        return Err(err);
+    };
+    let port: u16 = port
+        .parse()
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "a bad port"))?;
+    match crate::mdns::resolve_v4(host, MDNS_TIMEOUT) {
+        Ok(found) => {
+            log::debug!("{host}: {found:?} (multicast DNS)");
+            Ok(found
+                .into_iter()
+                .map(|a| SocketAddr::from((a, port)))
+                .collect())
+        }
+        Err(m) => Err(io::Error::new(
+            err.kind(),
+            format!("{err}; {m} (name the bridge by its IP address)"),
+        )),
     }
-    Ok(all)
 }
 
 fn connect(addr: &str) -> io::Result<TcpStream> {
@@ -144,6 +194,9 @@ fn connect(addr: &str) -> io::Result<TcpStream> {
             Ok(s) => {
                 s.set_nodelay(true)?;
                 s.set_write_timeout(Some(WRITE_TIMEOUT))?;
+                if let Err(e) = keepalive(&s) {
+                    log::warn!("remote radio {addr}: keepalive: {e}");
+                }
                 return Ok(s);
             }
             Err(e) => last = e,
@@ -152,9 +205,74 @@ fn connect(addr: &str) -> io::Result<TcpStream> {
     Err(last)
 }
 
+/// TCP keepalive ([`KEEPALIVE`]): a bridge that lost power or its Wi-Fi is
+/// noticed in seconds, not at the next write.
+#[cfg(unix)]
+fn keepalive(s: &TcpStream) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    fn set(fd: libc::c_int, level: libc::c_int, name: libc::c_int, value: u32) -> io::Result<()> {
+        let v = value.min(i32::MAX as u32) as libc::c_int;
+        // SAFETY: a valid socket descriptor and a c_int option value.
+        let r = unsafe {
+            libc::setsockopt(
+                fd,
+                level,
+                name,
+                (&v as *const libc::c_int).cast(),
+                std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+            )
+        };
+        if r == 0 {
+            Ok(())
+        } else {
+            Err(io::Error::last_os_error())
+        }
+    }
+    let fd = s.as_raw_fd();
+    let (idle, interval, count) = KEEPALIVE;
+    set(fd, libc::SOL_SOCKET, libc::SO_KEEPALIVE, 1)?;
+    #[cfg(target_vendor = "apple")]
+    set(
+        fd,
+        libc::IPPROTO_TCP,
+        libc::TCP_KEEPALIVE,
+        idle.as_secs() as u32,
+    )?;
+    #[cfg(not(target_vendor = "apple"))]
+    set(
+        fd,
+        libc::IPPROTO_TCP,
+        libc::TCP_KEEPIDLE,
+        idle.as_secs() as u32,
+    )?;
+    set(
+        fd,
+        libc::IPPROTO_TCP,
+        libc::TCP_KEEPINTVL,
+        interval.as_secs() as u32,
+    )?;
+    set(fd, libc::IPPROTO_TCP, libc::TCP_KEEPCNT, count)
+}
+
+#[cfg(not(unix))]
+fn keepalive(_: &TcpStream) -> io::Result<()> {
+    Ok(())
+}
+
+/// Waits `delay` unless the link stops first.
+fn pause(s: &Shared, delay: Duration) {
+    let c = s.conn.lock().unwrap();
+    let _ = s
+        .changed
+        .wait_timeout_while(c, delay, |_| !s.stop.load(Ordering::Relaxed))
+        .unwrap();
+}
+
 fn connector(s: &Shared) {
     let mut delay = RETRY_MIN;
     let mut failures = 0u32;
+    // Connections in a row that did not last (see `STABLE`).
+    let mut short = 0u32;
     while !s.stop.load(Ordering::Relaxed) {
         match connect(&s.addr) {
             Ok(stream) => {
@@ -164,16 +282,56 @@ fn connector(s: &Shared) {
                 }
                 c.1 = c.1.wrapping_add(1);
                 c.0 = Some(stream);
+                s.heard.store(false, Ordering::Relaxed);
                 s.connects.fetch_add(1, Ordering::Relaxed);
-                log::info!("remote radio {}: connected", s.addr);
+                if short == 0 {
+                    log::info!("remote radio {}: connected", s.addr);
+                } else {
+                    log::debug!("remote radio {}: connected", s.addr);
+                }
+                failures = 0;
                 s.changed.notify_all();
+                let since = Instant::now();
                 // Until the connection is lost.
-                let _c = s
+                let c = s
                     .changed
                     .wait_while(c, |c| c.0.is_some() && !s.stop.load(Ordering::Relaxed))
                     .unwrap();
-                delay = RETRY_MIN;
-                failures = 0;
+                drop(c);
+                if s.stop.load(Ordering::Relaxed) {
+                    return;
+                }
+                let lasted = since.elapsed();
+                let why = s.lost_why.lock().unwrap().clone();
+                if lasted >= STABLE && s.heard.load(Ordering::Relaxed) {
+                    log::warn!(
+                        "remote radio {}: connection lost ({why}) after {} s",
+                        s.addr,
+                        lasted.as_secs()
+                    );
+                    short = 0;
+                    delay = RETRY_MIN;
+                    continue;
+                }
+                short += 1;
+                // The first, then every tenth: a bridge that accepts and
+                // closes at once fills no log.
+                if short == 1 || short.is_multiple_of(10) {
+                    log::warn!(
+                        "remote radio {}: connection lost ({why}) after {:.1} s{}; {short} short connection{} in a row, next attempt in {} s",
+                        s.addr,
+                        lasted.as_secs_f32(),
+                        if s.heard.load(Ordering::Relaxed) {
+                            ""
+                        } else {
+                            ", nothing received"
+                        },
+                        if short == 1 { "" } else { "s" },
+                        delay.as_secs()
+                    );
+                }
+                pause(s, delay);
+                delay = (delay * 2).min(RETRY_MAX);
             }
             Err(e) => {
                 failures += 1;
@@ -186,11 +344,7 @@ fn connector(s: &Shared) {
                         RETRY_MAX.as_secs()
                     );
                 }
-                let c = s.conn.lock().unwrap();
-                let _ = s
-                    .changed
-                    .wait_timeout_while(c, delay, |_| !s.stop.load(Ordering::Relaxed))
-                    .unwrap();
+                pause(s, delay);
                 delay = (delay * 2).min(RETRY_MAX);
             }
         }
@@ -226,7 +380,10 @@ impl TcpPort {
                 self.rx = None;
                 Ok(0)
             }
-            Ok(n) => Ok(n),
+            Ok(n) => {
+                self.link.heard.store(true, Ordering::Relaxed);
+                Ok(n)
+            }
             Err(e)
                 if matches!(
                     e.kind(),
@@ -348,5 +505,41 @@ mod tests {
         bridge.read_exact(&mut b).unwrap();
         assert_eq!(&b, b"next");
         link.stop();
+    }
+
+    #[test]
+    fn a_bridge_that_closes_at_once_is_not_hammered() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let link = TcpRadio::start(&addr).unwrap();
+        // A backend reading (it notices the drops).
+        let mut port = link.port();
+        let reader = std::thread::spawn(move || {
+            let mut b = [0u8; 16];
+            let until = Instant::now() + Duration::from_secs(4);
+            while Instant::now() < until {
+                let _ = port.recv(&mut b, Duration::from_millis(20));
+            }
+        });
+        // Accepts and closes every connection, for 3.5 s.
+        listener.set_nonblocking(true).unwrap();
+        let mut accepted = 0;
+        let until = Instant::now() + Duration::from_millis(3500);
+        while Instant::now() < until {
+            match listener.accept() {
+                Ok((s, _)) => {
+                    accepted += 1;
+                    drop(s);
+                }
+                Err(_) => std::thread::sleep(Duration::from_millis(5)),
+            }
+        }
+        link.stop();
+        reader.join().unwrap();
+        // At 0, 1 and 3 s (delays 1, 2, 4 s); without them, hundreds.
+        assert!(
+            (2..=4).contains(&accepted),
+            "{accepted} connections in 3.5 s"
+        );
     }
 }
