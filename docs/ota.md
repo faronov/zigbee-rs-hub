@@ -232,7 +232,7 @@ Updates UI stays, decided 2026-11-24; the page budget is
 event entities and catalog-update fixes; the 8 MB page with the store
 was 33 249 B, with streaming 33 394 B, when the Updates tab was trimmed;
 since then the tab is a module the page loads when it is first opened,
-`/ui/<build>/ota.js`, about 2 KB gzip of its own 3 KiB budget).
+`/ui/<build>/ota.js`, about 2 KB gzip of its own 4 KiB budget).
 
 The index URL is a hub setting (`index_url`, default Koenkk's) that
 clients share. Home Assistant fetches it a minute
@@ -385,7 +385,7 @@ newer than the running one; the image inside is what the product's
   generic Default Response; CI checks with `cargo tree` that this build
   links no `hub-ota`.
 - `hub-web`: the page of every feature combination within
-  `PAGE_BUDGET` (36 KiB gzip), the Updates tab's module within its 3 KiB,
+  `PAGE_BUDGET` (46 KiB gzip), the Updates tab's module within its 4 KiB,
   and parsing; without `ota` no Updates tab, no module and no `ota/*`
   request.
 - Release tooling (`tools/test_release_images.py`,

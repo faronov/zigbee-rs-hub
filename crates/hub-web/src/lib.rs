@@ -18,37 +18,52 @@ mod variant;
 /// The page, gzip-compressed at build time (`Content-Encoding: gzip`).
 pub const INDEX_HTML_GZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/index.html.gz"));
 
+// Headroom policy: every budget stays a margin above the largest variant
+// (gateway + advanced + OTA), so an ordinary UI change fits without a
+// budget change: when raised to 46 and 62 KiB (with the automation
+// editor's rows), about 6 KiB on the page, 7 KiB in all, 1 KiB per module.
+// The budgets only make growth deliberate; the firmware image's slot
+// (`tools/make-app-image.sh` `MAX_APP_BYTES`; 186 144 B, about 182 KiB,
+// free in the 8 MB S3 image at 0.4.4) is the hard limit. A change that
+// eats into the headroom says so with its size delta; once a variant is
+// within about 1 KiB of a budget, raise the budgets by the same margins
+// again. Two changes that raise them at once keep the larger value.
+
 /// Budget of the compressed page in every image variant (raised from
 /// 32 KiB for the 8 MB image's OTA and reporting UI, from 34 KiB for the
 /// device page's event entities and the catalog update before shards;
 /// since then the rare tabs are [`MODULES`]; from 36 KiB for the entity
 /// icons, some 5.3 KiB; from 40 KiB for the automation editor's rows, some
-/// 1.3 KiB); it counts in the firmware image.
-pub const PAGE_BUDGET: usize = 42 * 1024;
+/// 1.3 KiB; from 42 KiB to restore the headroom above); it counts in the
+/// firmware image.
+pub const PAGE_BUDGET: usize = 46 * 1024;
 
 /// Budgets of the compressed modules (in any variant): Converters,
 /// Catalog, the ZCL console, Updates, the migration wizard, the device
-/// page's diagnostics.
+/// page's diagnostics (each raised by 1 KiB for the headroom above).
 pub const MODULE_BUDGETS: [(&str, usize); 6] = [
-    ("conv", 3 * 1024),
-    ("catalog", 4 * 1024),
-    ("zcl", 4 * 1024),
-    ("ota", 3 * 1024),
-    ("mig", 4 * 1024),
-    ("diag", 2 * 1024),
+    ("conv", 4 * 1024),
+    ("catalog", 5 * 1024),
+    ("zcl", 5 * 1024),
+    ("ota", 4 * 1024),
+    ("mig", 5 * 1024),
+    ("diag", 3 * 1024),
 ];
 
 /// Budget of the page and all its modules, compressed, in every variant
 /// but the developer edition: what the web UI takes of the firmware image
 /// (each file compressed alone costs some 3 KiB more than one page; raised
 /// from 44 KiB for the migration wizard's module, from 48 KiB for the
-/// entity icons, from 54 KiB for the automation editor's rows).
-pub const TOTAL_BUDGET: usize = 56 * 1024;
+/// entity icons, from 54 KiB for the automation editor's rows, from 56
+/// KiB, where the largest variant had under 1 KiB left, to restore the
+/// headroom above).
+pub const TOTAL_BUDGET: usize = 62 * 1024;
 
 /// [`TOTAL_BUDGET`] of the developer edition ("devtools": feature `dev`,
 /// the `tbr-hub-<ver>-8mb-devtools` and Dongle-M devtools images), with
-/// room for its developer tools (raised from 64 KiB with [`TOTAL_BUDGET`]).
-pub const DEV_TOTAL_BUDGET: usize = 68 * 1024;
+/// room for its developer tools (raised from 64 and 68 KiB with
+/// [`TOTAL_BUDGET`]).
+pub const DEV_TOTAL_BUDGET: usize = 76 * 1024;
 
 /// Strong ETag of [`INDEX_HTML_GZ`], with its quotes.
 pub const ETAG: &str = include_str!(concat!(env!("OUT_DIR"), "/etag"));

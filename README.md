@@ -1042,9 +1042,9 @@ blank lines and `//` comment lines in the script and style; `src/minify.rs`,
 which refuses constructs it cannot keep intact) and the modules alike, gzips
 each at build time (deterministic, pure Rust, no node toolchain) and derives
 strong ETags and the build hash (in every image variant the page must stay
-within 36 KiB gzipped, `hub_web::PAGE_BUDGET`, each module within its
+within 46 KiB gzipped, `hub_web::PAGE_BUDGET`, each module within its
 `MODULE_BUDGETS` entry and the page with all its modules within
-`TOTAL_BUDGET`, 44 KiB — `DEV_TOTAL_BUDGET`, 64 KiB, in the developer
+`TOTAL_BUDGET`, 62 KiB — `DEV_TOTAL_BUDGET`, 76 KiB, in the developer
 edition, devtools —, checked by the crate's tests, which also run every module in
 Node in one scope with the page); the hub answers
 `Content-Encoding: gzip`, `Cache-Control: no-cache` for the page and `304` on a matching
