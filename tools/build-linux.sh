@@ -8,7 +8,9 @@
 # Needs rustup, cargo-zigbuild and zig (`pip install ziglang cargo-zigbuild`).
 # MIPS is a tier-3 Rust target (no prebuilt standard library): a pinned
 # nightly builds it (`-Zbuild-std`, rust-src), soft-float as OpenWrt, and
-# without the simulated radio (its EZSP simulator needs 64-bit atomics).
+# without the simulated radio (its EZSP simulator needs 64-bit atomics);
+# not position-independent (the target's default static-pie, linked by zig,
+# crashed once the daemon started its threads).
 set -euo pipefail
 arch=${1:?ARCH} out=${2:?OUT}
 nightly=${ZRH_MIPS_TOOLCHAIN:-nightly-2026-11-01}
@@ -24,7 +26,8 @@ cd "$(dirname "$0")/.."
 case "$arch" in
   mips*)
     rustup toolchain install "$nightly" --profile minimal --component rust-src >/dev/null
-    cargo "+$nightly" zigbuild -p zigbee-rs-hub --profile linux --locked --no-default-features \
+    RUSTFLAGS="${RUSTFLAGS:-} -C relocation-model=static" \
+      cargo "+$nightly" zigbuild -p zigbee-rs-hub --profile linux --locked --no-default-features \
       --target "$target" -Zbuild-std=std,panic_abort
     ;;
   *)

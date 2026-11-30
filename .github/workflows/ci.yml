@@ -172,7 +172,11 @@ jobs:
           "$q" dist/zigbee-rs-hub --radio tcp://127.0.0.1:9 --backend ezsp --data-dir target/qemu-data --listen 127.0.0.1:18080 &
           pid=$!
           for _ in $(seq 120); do curl -sf -o /dev/null http://127.0.0.1:18080/ && break; sleep 0.5; done
-          curl -sf -o /dev/null http://127.0.0.1:18080/
+          if ! curl -sf -o /dev/null http://127.0.0.1:18080/; then
+            # Where it stopped: its last system calls.
+            timeout 20 "$q" -strace dist/zigbee-rs-hub --radio tcp://127.0.0.1:9 --backend ezsp --data-dir target/qemu-data2 --listen 127.0.0.1:18081 2>&1 | tail -60 || true
+            exit 1
+          fi
           test -s target/qemu-data/token
           kill -TERM "$pid"
           wait "$pid"
