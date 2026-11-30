@@ -1736,9 +1736,18 @@ impl hub_coord::watchdog::NcpLine for WdLine {
 /// A session on the virtual clock at up to 1000× real time (a 1 s poll),
 /// with the default (production) watchdog and `line`.
 fn watched(line: &Arc<WdLine>) -> Rig {
+    watched_with(line, None)
+}
+
+/// [`watched`] with the watchdog's memory in `store`.
+fn watched_with(
+    line: &Arc<WdLine>,
+    store: Option<Arc<dyn hub_coord::watchdog::WatchdogStore>>,
+) -> Rig {
     let mut o = opts();
     o.poll = Duration::from_secs(1);
     o.line = Some(line.clone());
+    o.watchdog_store = store;
     let mut rig = Rig::with(sim(13), o, Faults::none(), EVENT_SLOTS);
     rig.sim.set_pace(Some(1000));
     *line.sim.lock().unwrap() = Some(rig.sim.clone());
@@ -1825,5 +1834,56 @@ fn watchdog_holds_during_an_ncp_update() {
     let r = rig.admin.watchdog().unwrap();
     assert_eq!((r.held, r.resets), (Some("ncp update"), 0), "{r:?}");
     assert!(line.resets.lock().unwrap().is_empty());
+    rig.finish();
+}
+
+/// The hub's store of the watchdog's memory, and its writes.
+#[derive(Debug, Default)]
+struct WdStore(std::sync::Mutex<(Option<hub_coord::watchdog::WatchdogMemory>, u32)>);
+
+impl hub_coord::watchdog::WatchdogStore for WdStore {
+    fn load(&self) -> Option<hub_coord::watchdog::WatchdogMemory> {
+        self.0.lock().unwrap().0
+    }
+    fn save(&self, m: &hub_coord::watchdog::WatchdogMemory) {
+        let mut s = self.0.lock().unwrap();
+        *s = (Some(*m), s.1 + 1);
+    }
+}
+
+/// The backoff survives a hub restart: started on the memory of a streak
+/// of two resets, the worker waits 600 s (the next backoff) before its
+/// first reset of a stuck NCP, not the 3 min its keepalives need, and
+/// keeps the next level (one write).
+#[test]
+fn watchdog_backoff_survives_a_hub_restart() {
+    use hub_coord::watchdog::{Stuck, WatchdogMemory};
+    let line = Arc::new(WdLine::default());
+    let store = Arc::new(WdStore::default());
+    let kept = WatchdogMemory {
+        level: 2,
+        resets: 2,
+        last_reason: Some(Stuck::Keepalive),
+        last_reset_unix: 0,
+    };
+    store.0.lock().unwrap().0 = Some(kept);
+    let mut rig = watched_with(&line, Some(store.clone()));
+    rig.sim.ncp(|n| n.mute(true));
+    run_to(&mut rig, 1_200_000, || {
+        !line.resets.lock().unwrap().is_empty()
+    });
+    let resets = line.resets.lock().unwrap().clone();
+    // From the worker's start at 0 on the virtual clock.
+    assert!(
+        resets
+            .first()
+            .is_some_and(|t| (600_000..=610_000).contains(t)),
+        "{resets:?}"
+    );
+    let (m, writes) = *store.0.lock().unwrap();
+    let m = m.unwrap();
+    assert_eq!((m.level, m.resets, writes), (3, 3, 1), "{m:?}");
+    let r = rig.admin.watchdog().unwrap();
+    assert!(r.resets == 3 && r.deferred >= 1, "{r:?}");
     rig.finish();
 }

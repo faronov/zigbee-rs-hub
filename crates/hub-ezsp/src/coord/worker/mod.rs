@@ -567,10 +567,11 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     ) -> Self {
         let backoff_ms = opts.retry_min.as_millis() as u64;
         let tx_power = opts.tx_power;
-        let wd = opts
-            .watchdog
-            .clone()
-            .map(|c| Watchdog::new(c, host.now_ms()));
+        // The backoff of an earlier run goes on.
+        let wd = opts.watchdog.clone().map(|c| {
+            let kept = opts.watchdog_store.as_ref().and_then(|s| s.load());
+            Watchdog::start(c, host.now_ms(), kept.as_ref())
+        });
         Self {
             host,
             rx,
@@ -767,9 +768,17 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         ok
     }
 
-    fn watchdog_publish(&self) {
-        let Some(wd) = &self.wd else { return };
-        let mut r = wd.report(self.now());
+    /// The report for the admin, and the memory kept when it changed (a
+    /// write per reset, and once when a stable NCP ends the streak).
+    fn watchdog_publish(&mut self) {
+        let now = self.now();
+        let Some(wd) = self.wd.as_mut() else { return };
+        if let Some(m) = wd.take_changed()
+            && let Some(store) = &self.opts.watchdog_store
+        {
+            store.save(&m);
+        }
+        let mut r = wd.report(now);
         r.reset_line = self.opts.line.is_some();
         *self.shared.watchdog.lock().unwrap() = Some(r);
     }

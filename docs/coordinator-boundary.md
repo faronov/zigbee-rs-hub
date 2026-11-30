@@ -263,7 +263,10 @@ command counters (answered, unanswered), their session and network state
 and their holds (operations, NCP update, `NcpControl::busy` /
 `NcpLine::busy` of the firmware). It asks for a keepalive or a reset; the
 backend resets through its reset line (ZRHP `NcpControl`, EZSP
-`EzspOptions::line`) or its own soft reset.
+`EzspOptions::line`) or its own soft reset. Its `WatchdogMemory` (the
+backoff streak, the reset count, the last reset) is kept across hub
+restarts: ZRHP in the host store (`zrhp/watchdog`), EZSP through
+`EzspOptions::watchdog_store` (the hub's records, `ezsp/watchdog`).
 
 The OCB JSON stays in hub-app's `ocb.rs`. ZRHP's `Record` ⇄
 `BackupSink`/`RestoreEncoder` conversion moves into the adapter.

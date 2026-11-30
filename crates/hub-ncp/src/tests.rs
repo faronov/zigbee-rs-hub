@@ -801,17 +801,88 @@ impl crate::transport::NcpControl for WdLines {
 }
 
 fn start_watched() -> (Hub, SimNcp, WdLines) {
+    let (hub, sim, lines) = start_watched_on(Store::volatile(), fast_watchdog(), false);
+    assert!(hub.wait_ready(T));
+    (hub, sim, lines)
+}
+
+/// A hub on `store` with `wd`, its NCP `stuck` from the start.
+fn start_watched_on(store: Store, wd: hub_coord::watchdog::WatchdogConfig, stuck: bool) -> (Hub, SimNcp, WdLines) {
     let (host, ncp) = pipe::pair();
     let sim = SimNcp::start(ncp);
+    sim.with(|s| s.stuck = stuck);
     let lines = WdLines::default();
     *lines.sim.lock().unwrap() = Some(sim.clone());
     let (rx, tx) = host.split();
     let mut cfg = HubConfig::default();
     cfg.driver.lines = vec![Line::BR_DEFAULT];
-    cfg.watchdog = Some(fast_watchdog());
-    let hub = Hub::start(cfg, rx, tx, Some(Box::new(lines.clone())), Store::volatile(), rng());
-    assert!(hub.wait_ready(T));
+    cfg.watchdog = Some(wd);
+    let hub = Hub::start(cfg, rx, tx, Some(Box::new(lines.clone())), store, rng());
     (hub, sim, lines)
+}
+
+/// The watchdog's memory in the host store.
+fn kept_watchdog(hub: &Hub) -> Option<hub_coord::watchdog::WatchdogMemory> {
+    hub.with_store(|s| s.kv_get(crate::lifecycle::WATCHDOG_KEY).and_then(hub_coord::watchdog::WatchdogMemory::decode))
+}
+
+/// A store as a restarted hub finds it: the watchdog's memory `kept`.
+fn store_with(kept: hub_coord::watchdog::WatchdogMemory) -> Store {
+    let mut store = Store::volatile();
+    store.kv_put(crate::lifecycle::WATCHDOG_KEY, &kept.encode()).unwrap();
+    store
+}
+
+/// The backoff survives hub restarts (a crash loop with a stuck NCP): the
+/// reset is kept in the host store, and a hub started on it waits the
+/// backoff before its first reset instead of resetting at once; a stable
+/// NCP ends the streak, kept once.
+#[test]
+fn watchdog_backoff_survives_a_hub_restart() {
+    let (hub, sim, lines) = start_watched();
+    assert_eq!(kept_watchdog(&hub), None);
+    sim.with(|s| s.stuck = true);
+    let t = std::time::Instant::now();
+    while lines.resets.lock().unwrap().is_empty() && t.elapsed() < Duration::from_secs(20) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let kept = kept_watchdog(&hub).expect("kept at the reset");
+    assert_eq!((kept.level, kept.resets), (1, 1));
+    hub.shutdown();
+    sim.stop();
+
+    // Restarted, the NCP still stuck: not ready after 1 s, but the first
+    // reset waits the backoff (5 s), as the next one would have.
+    let (hub, sim, lines) = start_watched_on(store_with(kept), fast_watchdog(), true);
+    let t = std::time::Instant::now();
+    std::thread::sleep(Duration::from_secs(4));
+    let r = hub.watchdog_report().unwrap();
+    assert!(lines.resets.lock().unwrap().is_empty(), "{r:?}");
+    assert!(r.resets == 1 && r.deferred >= 1 && r.backoff_s > 0, "{r:?}");
+    while lines.resets.lock().unwrap().is_empty() && t.elapsed() < Duration::from_secs(20) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let after = lines.resets.lock().unwrap()[0] - t;
+    assert!(after >= Duration::from_millis(4900), "{after:?}");
+    let kept = kept_watchdog(&hub).unwrap();
+    assert_eq!((kept.level, kept.resets), (2, 2));
+    hub.shutdown();
+    sim.stop();
+
+    // Restarted with a healthy NCP: after the stable period the streak
+    // ends and the backoff starts from the minimum again.
+    let wd = hub_coord::watchdog::WatchdogConfig { stable: Duration::from_secs(2), ..fast_watchdog() };
+    let (hub, sim, lines) = start_watched_on(store_with(kept), wd, false);
+    assert!(hub.wait_ready(T));
+    let t = std::time::Instant::now();
+    while kept_watchdog(&hub).is_some_and(|m| m.level > 0) && t.elapsed() < Duration::from_secs(20) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(kept_watchdog(&hub).map(|m| (m.level, m.resets)), Some((0, 2)));
+    assert_eq!(hub.watchdog_report().unwrap().backoff_s, 0);
+    assert!(lines.resets.lock().unwrap().is_empty());
+    hub.shutdown();
+    sim.stop();
 }
 
 /// A stuck NCP (the link acknowledges, nothing answers): missed

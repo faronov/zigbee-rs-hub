@@ -22,7 +22,8 @@ install instructions and the list of merged pull requests. A pre-release
   network not up for 5 minutes. It resets through the board's reset line
   (the H2's EN, the MG24's GPIO15), else the backend's own reset; the
   first reset at once, then at least 5 minutes apart, doubling up to once
-  an hour. Never during an NCP update or the Gecko bootloader, a trial NCP
+  an hour; the backoff is kept across hub restarts, so a hub that keeps
+  restarting does not reset the NCP at every start. Never during an NCP update or the Gecko bootloader, a trial NCP
   image, a backup, restore, network reset, formation, scan or channel
   change, the restore onto a freshly flashed MG24, in bridge mode or
   `hub rom`. Each reset is in the hub's log, in `network/diagnostics`

@@ -25,7 +25,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use hub_coord::RegistryState;
-use hub_coord::watchdog::{Health, Hold, Holds, Stuck, Verdict, Watchdog, WatchdogConfig, WatchdogReport};
+use hub_coord::watchdog::{Health, Hold, Holds, Stuck, Verdict, Watchdog, WatchdogConfig, WatchdogMemory, WatchdogReport};
 use log::{error, info, warn};
 use zigbee_zrhp::codec::List;
 use zigbee_zrhp::msg::data::{ApsDataRequest, EvtApsDataConfirm};
@@ -114,6 +114,10 @@ impl Default for HubConfig {
         Self { driver: DriverConfig::default(), resume: ResumePolicy::default(), watchdog: Some(WatchdogConfig::default()) }
     }
 }
+
+/// Host store key of the NCP health watchdog's [`WatchdogMemory`] (its
+/// backoff across hub restarts; backend scope).
+pub const WATCHDOG_KEY: &str = "zrhp/watchdog";
 
 /// The watchdog and the driver's health counters it last saw.
 struct WatchdogState {
@@ -320,8 +324,12 @@ impl Hub {
             rng(&mut cookie);
         }
         let (client, events) = driver::start(cfg.driver, rx, tx, u32::from_le_bytes(cookie));
-        // A read-only observer never resets the NCP it shares.
-        let watchdog = cfg.watchdog.filter(|_| cfg.resume.adopt || cfg.resume.init_network);
+        // A read-only observer never resets the NCP it shares. The backoff
+        // of an earlier run goes on (a hub that keeps restarting does not
+        // reset the NCP at every start).
+        let watchdog = cfg.watchdog.filter(|_| cfg.resume.adopt || cfg.resume.init_network).map(|c| {
+            Watchdog::start(c, 0, store.kv_get(WATCHDOG_KEY).and_then(WatchdogMemory::decode).as_ref())
+        });
         let status = HubStatus {
             session: SessionState::Down,
             ncp: None,
@@ -360,7 +368,7 @@ impl Hub {
             closed: std::sync::atomic::AtomicBool::new(false),
             registry: Mutex::new(registry),
             log: ncplog::NcpLog::new(log_level),
-            watchdog: watchdog.map(|c| Mutex::new(WatchdogState { wd: Watchdog::new(c, 0), seen: (0, 0) })),
+            watchdog: watchdog.map(|wd| Mutex::new(WatchdogState { wd, seen: (0, 0) })),
             holds: Holds::default(),
         });
         let hub = Hub { inner };
@@ -556,6 +564,16 @@ impl Hub {
             Verdict::Reset(why) => {
                 let ok = self.watchdog_reset(why);
                 wd.lock().unwrap().wd.reset_done(self.now_ms(), why, ok);
+            }
+        }
+        // A write per reset, and once when a stable NCP ends the streak.
+        let changed = wd.lock().unwrap().wd.take_changed();
+        if let Some(m) = changed {
+            let mut store = self.inner.store.lock().unwrap();
+            if !self.inner.closed.load(std::sync::atomic::Ordering::SeqCst)
+                && let Err(e) = store.kv_put(WATCHDOG_KEY, &m.encode())
+            {
+                warn!("hub: NCP watchdog: its backoff not stored: {e}");
             }
         }
     }

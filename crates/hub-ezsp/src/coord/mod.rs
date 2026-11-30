@@ -346,6 +346,9 @@ pub struct EzspOptions {
     /// the watchdog; its `busy` holds the watchdog while an NCP updater
     /// has the UART.
     pub line: Option<Arc<dyn hub_coord::watchdog::NcpLine>>,
+    /// Where the watchdog keeps its backoff across hub restarts (the
+    /// hub's store); `None`: every start begins a new one.
+    pub watchdog_store: Option<Arc<dyn hub_coord::watchdog::WatchdogStore>>,
 }
 
 impl Default for EzspOptions {
@@ -369,6 +372,7 @@ impl Default for EzspOptions {
             link: None,
             watchdog: Some(hub_coord::watchdog::WatchdogConfig::default()),
             line: None,
+            watchdog_store: None,
         }
     }
 }
