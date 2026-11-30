@@ -677,7 +677,8 @@ fn main() {
             h2::AUTO_LINES.store(false, Ordering::SeqCst);
             // The host link has RTS/CTS and credits; small rings also leave
             // room for the internal-RAM fallback.
-            uart::init_with_rings(hub_ncp::transport::Line::BR_DEFAULT.baud, 4096, 2048).expect("H2 UART");
+            // Its event thread is a FreeRTOS task named as such.
+            cpu::named(c"h2-uart-ev", || uart::init_with_rings(hub_ncp::transport::Line::BR_DEFAULT.baud, 4096, 2048)).expect("H2 UART");
             usb::init().expect("TinyUSB");
             stage(2);
             watch_stacks();

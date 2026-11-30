@@ -79,17 +79,20 @@ pub fn task_name(name: &str) -> Box<dyn FnOnce()> {
     let mut buf = Box::new([0u8; 16]);
     let n = name.len().min(buf.len() - 1);
     buf[..n].copy_from_slice(&name.as_bytes()[..n]);
-    let (prev, had) = unsafe {
+    let prev = unsafe {
         let mut prev = sys::esp_pthread_get_default_config();
-        let had = sys::esp_pthread_get_cfg(&mut prev) == sys::ESP_OK;
+        // Without a configuration of its own (ESP_ERR_NOT_FOUND) the
+        // thread gets the default one, not the zeroed `prev`.
+        if sys::esp_pthread_get_cfg(&mut prev) != sys::ESP_OK {
+            prev = sys::esp_pthread_get_default_config();
+        }
         let mut cfg = prev;
         cfg.thread_name = buf.as_ptr().cast();
         sys::esp_pthread_set_cfg(&cfg);
-        (prev, had)
+        prev
     };
     Box::new(move || unsafe {
-        let restore = if had { prev } else { sys::esp_pthread_get_default_config() };
-        sys::esp_pthread_set_cfg(&restore);
+        sys::esp_pthread_set_cfg(&prev);
         drop(buf);
     })
 }

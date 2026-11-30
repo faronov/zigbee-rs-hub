@@ -14,7 +14,7 @@ API serves them (`hub/crash*`, device-support 14.6).
 | Field | Where it comes from |
 |---|---|
 | `firmware` {`version`, `commit`, `elf_sha256`} | written by the crashed firmware's panic handler: `esp_app_desc_t` version and ELF SHA-256, the git commit it was built from. A report survives a reflash, so the firmware is the crashed one's, not the running one's (`running` says whether they are the same) |
-| `boot_id`, `uptime_s`, `time` | the crashed boot: its `hub/system` `boot_id`, the uptime at the crash and the wall time (null while the clock was not set) |
+| `boot_id`, `uptime_s`, `time` | the crashed boot: its `hub/system` `boot_id`, the uptime at the crash and the wall time (null until SNTP set the clock that boot) |
 | `reset`, `kind`, `reason` | how the boot ended (below), the panic handler's kind (`abort`, `fault`, `interrupt watchdog`, `task watchdog`, `debug`) and ESP-IDF's reason: the exception, the abort text (`abort() was called at PC 0x… on core 0`) or the assert text |
 | `panic` | the Rust panic's message with its thread (`thread 'zrhp-link' panicked at …`) |
 | `task`, `core`, `registers` | the crashed FreeRTOS task, PC, A0 (the caller), SP, EXCCAUSE, EXCVADDR |
@@ -98,11 +98,12 @@ for all of them, in the report's `task`, the core dump and `hub cpu`.
 
 ## Log times
 
-`hub/logs` and the kept log stamp a line with the local time only once the
-clock is set and the hub's time zone applied; before, with the uptime
-(`+12.345`). Until 0.4.4 the lines between a restart and the application's
-start had the UTC time with the local format: two hours early in Eastern
-Europe.
+`hub/logs` and the kept log stamp a line with the local time only once SNTP
+has set the clock in this boot and the hub's time zone is applied; before,
+with the uptime (`+12.345`). Until 0.4.4 the lines between a restart and the
+application's start had the UTC time with the local format (two hours
+early in Eastern Europe), and the lines before SNTP the clock kept over the
+restart, minutes off after a long reset (a flash through JTAG).
 
 ## Cost
 

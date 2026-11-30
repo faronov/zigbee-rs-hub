@@ -3,9 +3,10 @@
 //! The firmware's console may not be visible (the S3's hub-mode logs go to
 //! UART0, which the lab host cannot see); [`Tee`] also keeps Rust log
 //! lines up to Info in a small RAM ring for `hub/logs` (ESP-IDF's own C
-//! logs are not in it), stamped with the local time once the clock is set
-//! and the app has handed over the time zone, before that with the uptime
-//! (`+S.mmm`, never a wall time in the wrong zone). The same lines also
+//! logs are not in it), stamped with the local time once SNTP has set the
+//! clock this boot and the app has handed over the time zone, before that
+//! with the uptime (`+S.mmm`: the clock kept over a restart can be minutes
+//! off, and the zone is UTC until the app's first tick). The same lines also
 //! go to a 2 KiB ring in RTC memory that a reset keeps: the crash report's
 //! log before the crash ([`take_previous`]). SNTP
 //! (`esp_sntp`) runs with the servers the app keeps, from the first time
@@ -59,7 +60,8 @@ impl Log for Tee {
     fn log(&self, r: &Record<'_>) {
         ESP.log(r);
         if r.level() <= Level::Info && ESP.enabled(r.metadata()) {
-            let line = match unix_now().filter(|_| OFFSET_SET.load(Ordering::Relaxed)) {
+            let wall = SNTP_SYNCED.load(Ordering::Relaxed) && OFFSET_SET.load(Ordering::Relaxed);
+            let line = match unix_now().filter(|_| wall) {
                 // "MM-DD HH:MM:SS", local.
                 Some(t) => {
                     let c = hub_app::clock::civil(t, UTC_OFFSET_S.load(Ordering::Relaxed));
@@ -98,7 +100,8 @@ pub fn unix_now() -> Option<i64> {
     let mut t: sys::time_t = 0;
     unsafe { sys::time(&mut t) };
     let t = (i64::from(t) >= hub_app::clock::VALID_AFTER_UNIX).then_some(i64::from(t));
-    if let Some(t) = t {
+    // The crash record's time: only from a clock SNTP set this boot.
+    if let Some(t) = t.filter(|_| SNTP_SYNCED.load(Ordering::Relaxed)) {
         crate::cpanic::note_wall(t);
     }
     t

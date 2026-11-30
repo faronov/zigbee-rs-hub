@@ -77,8 +77,10 @@ install instructions and the list of merged pull requests. A pre-release
 ### Fixes
 
 - Log lines between a restart and the application's start were stamped
-  with the UTC time as local time (two hours early in Eastern Europe);
-  lines before the time zone is applied now carry the uptime (`+12.345`).
+  with the UTC time as local time (two hours early in Eastern Europe), and
+  lines before SNTP with the clock kept over the restart, which a long
+  reset leaves minutes off; until SNTP has set the clock and the time zone
+  is applied, lines now carry the uptime (`+12.345`).
 
 - **Edit loads the whole automation into the form.** Up to 0.4.4 the
   Automations tab's Edit filled in only the name, the mode and the JSON:
