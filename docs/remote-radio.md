@@ -157,7 +157,8 @@ hub tries at most every 10 s instead of reconnecting in a loop; 5 in a row
 raise the warning *"the bridge ended … connections in a row soon after
 they were made, without valid data: another client may hold its only
 client slot …"*, and the log notes the first three of a streak, then every
-tenth.
+tenth. The warning ends, and the delay starts over, as soon as a
+connection proves stable (30 s with valid frames), while it is up.
 
 ## Network recommendations
 

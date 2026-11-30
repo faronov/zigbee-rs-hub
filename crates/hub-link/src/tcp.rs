@@ -459,17 +459,6 @@ impl TcpLink {
                 h.warning = Some((now, text));
             }
         }
-        if c.short >= SHORT_WARN {
-            let text = format!(
-                "the bridge ended {} connections in a row soon after they were made, without valid data: \
-                 another client may hold its only client slot (Zigbee2MQTT, ZHA, a second hub), or its serial side is down",
-                c.short
-            );
-            if h.warning.is_none() {
-                warn!("{}: {text}", sh.url);
-            }
-            h.warning = Some((now, text));
-        }
         if h.warning
             .as_ref()
             .is_some_and(|(t, _)| now.duration_since(*t) >= WARNING_KEPT)
@@ -491,7 +480,9 @@ impl TcpLink {
             last_error: c.last_error.clone(),
             protocol_errors,
             short_connections: c.short,
-            warning: h.warning.as_ref().map(|(_, w)| w.clone()),
+            // The streak's, while it lasts (a stable connection ends it,
+            // also while it is up), else the protocol errors' (kept).
+            warning: short_warning(c.short).or_else(|| h.warning.as_ref().map(|(_, w)| w.clone())),
         }
     }
 }
@@ -574,6 +565,16 @@ impl TcpPort {
     }
 }
 
+/// The warning of `short` short connections in a row.
+fn short_warning(short: u32) -> Option<String> {
+    (short >= SHORT_WARN).then(|| {
+        format!(
+            "the bridge ended {short} connections in a row soon after they were made, without valid data: \
+             another client may hold its only client slot (Zigbee2MQTT, ZHA, a second hub), or its serial side is down"
+        )
+    })
+}
+
 /// Logged in a streak of `n` short connections or failed attempts so far:
 /// the first three, then every tenth.
 fn logged(n: u32) -> bool {
@@ -606,18 +607,34 @@ fn pause<'a>(sh: &'a Shared, mut c: MutexGuard<'a, Conn>, d: Duration) -> MutexG
     c
 }
 
-/// The connection the connecting thread made: when, and the valid frames
-/// and bytes received until then.
+/// The connection the connecting thread made: when, the valid frames and
+/// bytes received until then, and whether it proved stable.
 struct Made {
     at: Instant,
     frames: Option<u64>,
     rx: u64,
+    stable: bool,
 }
+
+impl Made {
+    /// Valid data since the connection (frames of the source, else bytes).
+    fn carried(&self, sh: &Shared) -> bool {
+        match (self.frames, sh.frames()) {
+            (Some(before), Some(now)) => now > before,
+            _ => lock(&sh.bytes).rx > self.rx,
+        }
+    }
+}
+
+/// How often a connection that lasted [`TcpConfig::stable`] without valid
+/// data yet is looked at again.
+const STABLE_CHECK: Duration = Duration::from_secs(1);
 
 /// The connecting thread. The retry delay grows after every failed
 /// attempt and every short connection ([`TcpConfig::stable`]) and starts
-/// over only after a stable one, after whose drop it connects again at
-/// once.
+/// over once a connection proved stable, while it is still up (the short
+/// connections' warning ends then); after a stable one's drop it connects
+/// again at once.
 fn run(sh: &Shared) {
     let mut delay = sh.cfg.retry_min;
     if sh.cfg.wait_for_kick {
@@ -635,23 +652,56 @@ fn run(sh: &Shared) {
         {
             let mut c = lock(&sh.conn);
             while c.stream.is_some() && !sh.stop.load(Ordering::Acquire) {
-                c = sh.cv.wait(c).unwrap_or_else(|p| p.into_inner());
+                let Some(m) = made.as_mut().filter(|m| !m.stable) else {
+                    c = sh.cv.wait(c).unwrap_or_else(|p| p.into_inner());
+                    continue;
+                };
+                let due = m.at + sh.cfg.stable;
+                let now = Instant::now();
+                if now < due {
+                    c = sh
+                        .cv
+                        .wait_timeout(c, due - now)
+                        .unwrap_or_else(|p| p.into_inner())
+                        .0;
+                    continue;
+                }
+                // The backend's counters are read without the link's lock.
+                drop(c);
+                let carried = m.carried(sh);
+                c = lock(&sh.conn);
+                if carried {
+                    m.stable = true;
+                    if c.short > 0 {
+                        info!("{}: connection stable after {} short ones", sh.url, c.short);
+                    }
+                    c.short = 0;
+                    delay = sh.cfg.retry_min;
+                } else {
+                    c = sh
+                        .cv
+                        .wait_timeout(c, STABLE_CHECK)
+                        .unwrap_or_else(|p| p.into_inner())
+                        .0;
+                }
             }
         }
         if sh.stop.load(Ordering::Acquire) {
             return;
         }
         if let Some(m) = made.take() {
-            let valid = match (m.frames, sh.frames()) {
-                (Some(before), Some(now)) => now > before,
-                _ => lock(&sh.bytes).rx > m.rx,
-            };
+            let stable = m.stable || (m.at.elapsed() >= sh.cfg.stable && m.carried(sh));
             let mut c = lock(&sh.conn);
-            if valid && m.at.elapsed() >= sh.cfg.stable {
+            if stable {
                 c.short = 0;
                 delay = sh.cfg.retry_min;
             } else {
                 c.short = c.short.saturating_add(1);
+                if c.short == SHORT_WARN
+                    && let Some(w) = short_warning(c.short)
+                {
+                    warn!("{}: {w}", sh.url);
+                }
                 drop(pause(sh, c, delay));
                 delay = (delay * 2).min(sh.cfg.retry_max);
                 if sh.stop.load(Ordering::Acquire) {
@@ -678,6 +728,7 @@ fn run(sh: &Shared) {
                     at: Instant::now(),
                     frames,
                     rx: lock(&sh.bytes).rx,
+                    stable: false,
                 });
                 c.stream = Some(Arc::new(stream));
                 c.generation += 1;
@@ -981,6 +1032,76 @@ mod tests {
             "{gap:?} between a stable connection and the next"
         );
         assert_eq!(link.status().short_connections, 0);
+        stop.store(true, Ordering::SeqCst);
+        reader.join().unwrap();
+        link.shutdown();
+    }
+
+    /// The slot freed (Zigbee2MQTT stopped): the warning of the short
+    /// connections ends once the live connection proved stable, not when
+    /// it ends.
+    #[test]
+    fn the_busy_warning_ends_on_a_stable_live_connection() {
+        use std::sync::atomic::AtomicBool;
+        let (l, addr) = listener();
+        let held = Arc::new(Mutex::new(Vec::new()));
+        {
+            let held = held.clone();
+            std::thread::spawn(move || {
+                for (n, s) in l.incoming().enumerate() {
+                    let Ok(mut s) = s else { return };
+                    // The first five closed at once, then the slot is free.
+                    if n >= SHORT_WARN as usize {
+                        let _ = s.write_all(b"frame");
+                        held.lock().unwrap().push(s);
+                    }
+                }
+            });
+        }
+        let link = TcpLink::start(TcpConfig {
+            retry_min: Duration::from_millis(10),
+            retry_max: Duration::from_millis(40),
+            stable: Duration::from_millis(400),
+            ..TcpConfig::new(addr)
+        })
+        .unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let reader = {
+            let (mut port, stop) = (link.port(), stop.clone());
+            std::thread::spawn(move || {
+                let mut buf = [0u8; 64];
+                while !stop.load(Ordering::SeqCst) {
+                    let _ = port.recv(&mut buf, Duration::from_millis(50));
+                }
+            })
+        };
+        let wait = |what: &str, f: &dyn Fn(&LinkStatus) -> bool| {
+            let t = Instant::now();
+            loop {
+                let st = link.status();
+                if f(&st) {
+                    return st;
+                }
+                assert!(t.elapsed() < Duration::from_secs(5), "{what}: {st:?}");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let st = wait("the live connection", &|st| {
+            st.state == LinkState::Connected && held.lock().unwrap().len() == 1
+        });
+        assert_eq!(st.short_connections, SHORT_WARN, "{st:?}");
+        assert!(
+            st.warning
+                .as_deref()
+                .is_some_and(|w| w.contains("client slot")),
+            "{st:?}"
+        );
+        let st = wait("the warning's end", &|st| st.warning.is_none());
+        assert_eq!(
+            (st.state, st.short_connections, st.connects, st.drops),
+            (LinkState::Connected, 0, 6, 5),
+            "{st:?}"
+        );
         stop.store(true, Ordering::SeqCst);
         reader.join().unwrap();
         link.shutdown();

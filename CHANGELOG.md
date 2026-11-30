@@ -83,7 +83,7 @@ install instructions and the list of merged pull requests. A pre-release
   stream (Zigbee2MQTT still connected to the bridge), or a bridge that
   closes every connection at once (its one client slot taken), raise a
   warning; such short connections are retried with a growing delay, not
-  in a loop. The
+  in a loop, and the warning ends once a connection proves stable. The
   bridges are plain TCP without authentication: keep them on a trusted
   LAN, Ethernet recommended. API 1.7: `hub/radio`, `hub/radio/set`, and
   the link's status as `radio` in `hub/info`, `network/info`,
