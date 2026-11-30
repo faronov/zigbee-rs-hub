@@ -343,7 +343,7 @@ impl Hub {
         // of an earlier run goes on (a hub that keeps restarting does not
         // reset the NCP at every start).
         let watchdog = cfg.watchdog.filter(|_| cfg.resume.adopt || cfg.resume.init_network).map(|c| {
-            Watchdog::start(c, 0, store.kv_get(WATCHDOG_KEY).and_then(WatchdogMemory::decode).as_ref())
+            Watchdog::start(c, 0, store.kv_get(WATCHDOG_KEY).and_then(|m| WatchdogMemory::decode(&m)).as_ref())
         });
         let status = HubStatus {
             session: SessionState::Down,

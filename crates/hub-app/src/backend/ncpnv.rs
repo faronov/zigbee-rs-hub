@@ -110,11 +110,14 @@ struct Tagging<'a> {
 }
 
 impl Kv for Tagging<'_> {
-    fn get(&self, key: &str) -> Option<&[u8]> {
+    fn get(&self, key: &str) -> Option<Vec<u8>> {
         self.store.kv_get(key)
     }
-    fn prefix<'a>(&'a self, prefix: &'a str) -> Box<dyn Iterator<Item = (&'a str, &'a [u8])> + 'a> {
-        Box::new(self.store.kv_prefix(prefix))
+    fn keys<'a>(&'a self, prefix: &'a str) -> Box<dyn Iterator<Item = &'a str> + 'a> {
+        Box::new(self.store.kv_keys(prefix))
+    }
+    fn holds(&self, key: &str, value: &[u8]) -> bool {
+        self.store.kv_holds(key, value)
     }
     fn put(&mut self, key: &str, value: &[u8]) -> io::Result<()> {
         if !self.tagged && scope(key) == Scope::Network && self.store.kv_get(OWNER_KEY).is_none() {
@@ -174,10 +177,10 @@ impl NcpNvRecords {
     pub fn open(backend: BackendKind, mut store: Store) -> Self {
         let mut hold = false;
         let registry = if let Some(tag) = store.kv_get(OWNER_KEY) {
-            if names_no_network(tag, backend) {
+            if names_no_network(&tag, backend) {
                 RegistryState::Owned
             } else {
-                RegistryState::check(Some(tag), backend, OwnershipModel::NcpNv, None)
+                RegistryState::check(Some(&tag), backend, OwnershipModel::NcpNv, None)
             }
         } else if let Some(network) = zrhp_network(store.state()) {
             let tag = OwnerTag::new(BackendKind::Zrhp, Some(network)).encode();
@@ -260,7 +263,7 @@ impl NcpNvRecords {
     /// The TX power the operator set ([`Records::tx_power_set`]).
     pub fn tx_power(&self) -> Option<i8> {
         let key = self.tx_power_key();
-        self.store().kv_get(&key).and_then(|v| std::str::from_utf8(v).ok()?.parse().ok())
+        self.store().kv_get(&key).and_then(|v| std::str::from_utf8(&v).ok()?.parse().ok())
     }
 
     fn store(&self) -> std::sync::MutexGuard<'_, Store> {
@@ -282,7 +285,7 @@ impl NcpNvRecords {
         let mut network = network;
         if let Some(n) = &mut network
             && n.key_id.is_none()
-            && let Some(OwnerTag { identity: Some(t), .. }) = store.kv_get(OWNER_KEY).and_then(OwnerTag::decode)
+            && let Some(OwnerTag { identity: Some(t), .. }) = store.kv_get(OWNER_KEY).and_then(|t| OwnerTag::decode(&t))
             && t.ext_pan_id == n.ext_pan_id
         {
             n.key_id = t.key_id;
@@ -303,7 +306,7 @@ impl NcpNvRecords {
         let state = match tag {
             _ if force => RegistryState::Owned,
             None => RegistryState::Owned,
-            Some(t) => RegistryState::check(Some(t), self.backend, OwnershipModel::NcpNv, Some(&network)),
+            Some(t) => RegistryState::check(Some(&t), self.backend, OwnershipModel::NcpNv, Some(&network)),
         };
         match state {
             RegistryState::Owned => match self.put_tag(store, Some(network)) {
@@ -342,7 +345,7 @@ impl std::fmt::Debug for NcpNvRecords {
 /// (`<backend>/watchdog`, written at each reset).
 impl WatchdogStore for NcpNvRecords {
     fn load(&self) -> Option<WatchdogMemory> {
-        self.store().kv_get(&self.watchdog_key()).and_then(WatchdogMemory::decode)
+        self.store().kv_get(&self.watchdog_key()).and_then(|m| WatchdogMemory::decode(&m))
     }
 
     fn save(&self, m: &WatchdogMemory) {
@@ -469,7 +472,7 @@ impl Records for NcpNvRecords {
     fn may_form(&self) -> bool {
         let store = self.store();
         let st = self.state();
-        !st.hold && store.kv_get(OWNER_KEY).is_none_or(|t| names_no_network(t, self.backend))
+        !st.hold && store.kv_get(OWNER_KEY).is_none_or(|t| names_no_network(&t, self.backend))
     }
 
     fn may_restore(&self, ext_pan_id: [u8; 8]) -> bool {
@@ -477,8 +480,8 @@ impl Records for NcpNvRecords {
         let st = self.state();
         !st.hold
             && store.kv_get(OWNER_KEY).is_none_or(|t| {
-                names_no_network(t, self.backend)
-                    || OwnerTag::decode(t).is_some_and(|t| {
+                names_no_network(&t, self.backend)
+                    || OwnerTag::decode(&t).is_some_and(|t| {
                         t.backend == self.backend.as_str() && t.identity.is_some_and(|n| n.ext_pan_id == ext_pan_id)
                     })
             })
@@ -589,7 +592,7 @@ mod tests {
     }
 
     fn tag(r: &NcpNvRecords) -> Option<OwnerTag> {
-        r.store().kv_get(OWNER_KEY).and_then(OwnerTag::decode)
+        r.store().kv_get(OWNER_KEY).and_then(|t| OwnerTag::decode(&t))
     }
 
     fn put(r: &NcpNvRecords, k: &str) -> io::Result<()> {
@@ -616,8 +619,9 @@ mod tests {
     /// A copy of the records' store, as a restart finds it.
     fn reopen(r: &NcpNvRecords) -> NcpNvRecords {
         let mut s = Store::volatile();
-        for (k, v) in &r.store().state().kv {
-            s.kv_put(k, v).unwrap();
+        let st = r.store();
+        for k in st.state().kv.keys() {
+            s.kv_put(k, &st.kv_get(k).unwrap()).unwrap();
         }
         open(s)
     }
@@ -676,7 +680,7 @@ mod tests {
             assert_eq!(r.registry().as_str(), "foreign");
             assert!(!r.verified());
             assert!(!kv::with(&r, |s| s.get("dev/zb:1").is_some()), "hidden");
-            assert_eq!(r.store().kv_get(OWNER_KEY), Some(mine.as_bytes()), "nothing written");
+            assert_eq!(r.store().kv_get(OWNER_KEY).as_deref(), Some(mine.as_bytes()), "nothing written");
             assert_eq!(r.adopt(now(&observed(other))).unwrap(), RegistryState::Owned);
             assert!(r.verified());
             assert_eq!(tag(&r).unwrap().identity, Some(other));
@@ -703,7 +707,7 @@ mod tests {
         assert_eq!(r.tx_power(), None);
         r.tx_power_set(-3);
         assert_eq!(r.tx_power(), Some(-3));
-        assert_eq!(r.store().kv_get("ezsp/tx_power"), Some(&b"-3"[..]));
+        assert_eq!(r.store().kv_get("ezsp/tx_power").as_deref(), Some(&b"-3"[..]));
     }
 
     fn zrhp_store(network: bool, kv: &[&str]) -> Store {
@@ -822,7 +826,7 @@ mod tests {
         r2.replacing();
         r2.forming(Some(epid));
         let mut s = Store::volatile();
-        s.kv_put(OWNER_KEY, r2.store().kv_get(OWNER_KEY).unwrap()).unwrap();
+        s.kv_put(OWNER_KEY, &r2.store().kv_get(OWNER_KEY).unwrap()).unwrap();
         let r3 = open(s);
         assert_eq!(r3.registry(), RegistryState::Owned, "the hub's own, of no formed network");
         assert_eq!(kv::with(&r3, |s| s.gate()), Gate::Open);

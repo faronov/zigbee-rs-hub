@@ -50,7 +50,7 @@ pub fn gate(state: RegistryState) -> Gate {
 
 #[inline(never)]
 fn check(store: &Store, network: Option<&NetworkIdentity>) -> RegistryState {
-    let state = RegistryState::check(store.kv_get(OWNER_KEY), BackendKind::Zrhp, OwnershipModel::HostStore, network);
+    let state = RegistryState::check(store.kv_get(OWNER_KEY).as_deref(), BackendKind::Zrhp, OwnershipModel::HostStore, network);
     if let RegistryState::Foreign { backend, why } = state {
         warn!("hub: network records not ours: {backend}, {why}");
     }
@@ -141,7 +141,7 @@ mod tests {
     }
 
     fn tag(s: &Store) -> Option<OwnerTag> {
-        s.kv_get(OWNER_KEY).map(|t| OwnerTag::decode(t).unwrap())
+        s.kv_get(OWNER_KEY).map(|t| OwnerTag::decode(&t).unwrap())
     }
 
     fn kv_records(s: &Store) -> usize {
@@ -227,7 +227,7 @@ mod tests {
             let foreign = mirror(&mut s, st, false);
             assert!(matches!(foreign, RegistryState::Foreign { why: w, .. } if w.contains(why)), "{foreign:?}");
             assert_eq!(gate(foreign), Gate::Closed);
-            assert_eq!(s.kv_get(OWNER_KEY), Some(&before[..]), "not written");
+            assert_eq!(s.kv_get(OWNER_KEY).as_deref(), Some(&before[..]), "not written");
             assert_eq!(mirror(&mut s, foreign, false), foreign, "stays foreign");
             // A restart sees the same.
             assert_eq!(open(&mut s, true).as_str(), "foreign");
@@ -250,7 +250,7 @@ mod tests {
         let st = open(&mut s, true);
         assert!(matches!(st, RegistryState::Foreign { backend: "ezsp", .. }), "{st:?}");
         assert_eq!(mirror(&mut s, st, false), st);
-        assert_eq!(s.kv_get(OWNER_KEY), Some(ezsp.as_bytes()));
+        assert_eq!(s.kv_get(OWNER_KEY).as_deref(), Some(ezsp.as_bytes()));
     }
 
     #[test]

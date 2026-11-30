@@ -135,6 +135,16 @@ install instructions and the list of merged pull requests. A pre-release
   again (32-bit: plugs, lights and sensors 7.9 → 4.0 KB, 3.7 KB with 8
   frames; Tuya and other catalog devices 9.3 → 4.7 KB). The API and what
   the hub stores are unchanged.
+- **The store keeps no copy of its records in RAM.** The host store's
+  journal was held whole in RAM: a device's stored record and last values
+  (~2.2 KB of JSON) took ~4.2 KB. The store now keeps an index (key,
+  length, hash, place in the journal; values up to 128 bytes in RAM) and
+  reads a record when it is needed; the registry and the last values are
+  restored and written one device at a time, and a compaction copies the
+  records one at a time, so no step holds every record at once (the
+  30-second sweep held all devices' records, a compaction the whole
+  journal). About 150 bytes per device now. The journal's records are
+  unchanged: earlier releases read it as before.
 
 ### Fixes
 

@@ -143,7 +143,10 @@ Shared entity definitions and a lean device shell (every image) bring the
 engine to 7.0 KB per device with 8 frames (Tuya and other catalog
 devices: 8.7 KB), the app on the host to 11.3 KB; compact entity states,
 attribute caches, configure records and frames to 3.7 KB (catalog
-4.5 KB), the app on the host to 7.2 KB.
+4.5 KB), the app on the host to 7.2 KB. The store keeps an index of its
+records instead of a copy (a device's records, ~2.2 KB of JSON, took
+4.2 KB of RAM: 150 B now); the registry and last values are written and
+read one device at a time.
 
 ## What is missing
 
@@ -153,12 +156,16 @@ attribute caches, configure records and frames to 3.7 KB (catalog
   roughly 50–60 KB more (estimate, not measured), i.e. room for a few
   devices; `join_min_free` stops joining where the heap ends, whatever
   the board.
-- **Per-device RAM.** ~6 KB per device (engine and store) bounds a hub
-  without PSRAM to a few devices. 50–64 devices need ~1.5 KB each:
-  definitions are shared between devices and entity states are compact
-  now; still to come are device records read from flash instead of a RAM
-  copy of the store, and less of each device's interview and configure
-  knowledge in RAM. That is an engine change for every image.
+- **Per-device RAM.** ~3.8 KB per device (engine and store, 32-bit, 8
+  frames) bounds a hub without PSRAM to ~25 devices beside its other
+  needs. 50–64 devices need ~1.5 KB each: still to come is less of each
+  device's interview and configure knowledge in RAM (the device shell,
+  attribute cache and configure records, read from the device's stored
+  record when needed). That is an engine change for every image.
+- **Journal capacity.** A device's record is ~1.5–2 KB of JSON: the
+  128 KiB journal, which compacts when half of it is live, holds ~30
+  devices before it compacts at every write. More devices need a compact
+  record encoding or a larger journal (a persisted-format decision).
 - **Wi-Fi.** A no-PSRAM image on a board with Ethernet never starts the
   station (stored credentials are kept); Wi-Fi-only use would need the
   Ethernet driver stopped first.

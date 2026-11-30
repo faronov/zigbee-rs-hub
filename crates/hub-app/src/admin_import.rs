@@ -142,7 +142,7 @@ fn same_network(
 /// The ownership tag's network.
 fn tag(ctx: &Ctx<'_>) -> (Option<NetworkIdentity>, bool) {
     let t = kv::with(&**ctx.records, |s| {
-        s.get(OWNER_KEY).and_then(OwnerTag::decode)
+        s.get(OWNER_KEY).and_then(|t| OwnerTag::decode(&t))
     })
     .and_then(|t| t.identity);
     (t, ctx.records.registry() == RegistryState::Owned)

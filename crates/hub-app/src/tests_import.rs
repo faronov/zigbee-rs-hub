@@ -791,7 +791,7 @@ fn foreign_records_on_the_imported_network_are_adopted_first() {
     );
     assert_eq!(device(&rig.app, sid, &rx)["error"]["code"], "not_found");
     assert_eq!(
-        kv::with(&*rig.kv, |s| s.get(OWNER_KEY).and_then(OwnerTag::decode))
+        kv::with(&*rig.kv, |s| s.get(OWNER_KEY).and_then(|t| OwnerTag::decode(&t)))
             .unwrap()
             .backend,
         "zrhp",
@@ -858,7 +858,7 @@ fn an_import_over_records_closed_at_the_start_stores_its_devices() {
         "{res}"
     );
     let rec = kv::with(&*rig.kv, |s| {
-        s.get(&format!("dev/{PLUG_ID}")).map(<[u8]>::to_vec)
+        s.get(&format!("dev/{PLUG_ID}"))
     })
     .expect("stored with the answer");
     assert!(

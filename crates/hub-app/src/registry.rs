@@ -91,27 +91,24 @@ impl Registry {
     /// Restores user definitions, then devices, from the store.
     pub fn load<T: ZigbeeTransport>(&mut self, kv: &dyn KvStore, engine: &mut Engine<T>, now: Millis) {
         // Before the devices: their resolution uses the defaults.
-        if let Some(b) = kv::with(kv, |s| s.get(DEFAULTS_KEY).map(<[u8]>::to_vec))
+        if let Some(b) = kv::with(kv, |s| s.get(DEFAULTS_KEY))
             && let Err(e) = engine.load_reporting_defaults(&b)
         {
             warn!("registry: {DEFAULTS_KEY}: {e}");
         }
         self.report_gen = engine.reporting_defaults().generation;
-        let (udefs, srcs): (Records, Records) = kv::with(kv, |s| {
-            (
-                s.prefix(UDEF).map(|(k, v)| (k.to_string(), v.to_vec())).collect(),
-                s.prefix(USRC).map(|(k, v)| (k.to_string(), v.to_vec())).collect(),
-            )
-        });
+        let (udefs, srcs) = kv::with(kv, |s| (keys(s, UDEF), keys(s, USRC)));
         // `<format>\n<text>`.
-        for (key, v) in srcs {
-            if let Ok(v) = String::from_utf8(v)
+        for key in srcs {
+            if let Some(v) = kv::with(kv, |s| s.get(&key))
+                && let Ok(v) = String::from_utf8(v)
                 && let Some((f, t)) = v.split_once('\n')
             {
                 engine.user_sources.insert(key[USRC.len()..].to_string(), (f.to_string(), t.to_string()));
             }
         }
-        for (key, cbor) in udefs {
+        for key in udefs {
+            let Some(cbor) = kv::with(kv, |s| s.get(&key)) else { continue };
             match load_cbor(&cbor, LayerSource::User) {
                 Ok(d) => {
                     if let Err(e) = engine.upload_user_definition(d, now) {
@@ -130,24 +127,32 @@ impl Registry {
     /// start, and once they are adopted: a stored device replaces the one
     /// the engine made meanwhile); how many devices. All of them are read
     /// under one lock with the gate, so [`loaded`](Self::loaded) holds for
-    /// each.
+    /// each; one record at a time, restored as it is read (no copy of every
+    /// record at once).
     pub fn load_network<T: ZigbeeTransport>(&mut self, kv: &dyn KvStore, engine: &mut Engine<T>, now: Millis) -> usize {
-        let (gate, devs, zg): (Gate, Records, Records) = kv::with(kv, |s| {
-            let devs = s.prefix(DEV).map(|(k, v)| (k.to_string(), v.to_vec())).collect();
-            let zg = s.prefix(GROUP_KEY).chain(s.prefix(BIND_KEY)).map(|(k, v)| (k.to_string(), v.to_vec())).collect();
-            (s.gate(), devs, zg)
-        });
         let mut n = 0;
-        for (key, bytes) in devs {
-            if engine.full() && engine.device(&key[DEV.len()..]).is_none() {
-                self.unloaded.insert(key);
-                continue;
+        let gate = kv::with(kv, |s| {
+            for key in keys(s, DEV) {
+                if engine.full() && engine.device(&key[DEV.len()..]).is_none() {
+                    self.unloaded.insert(key);
+                    continue;
+                }
+                let Some(bytes) = s.get(&key) else { continue };
+                match decode(&bytes).and_then(|s| engine.restore_device(s, Some(&ZdefSchemaDecoder), now)) {
+                    Ok(()) => n += 1,
+                    Err(e) => warn!("registry: {key}: {e}"),
+                }
             }
-            match decode(&bytes).and_then(|s| engine.restore_device(s, Some(&ZdefSchemaDecoder), now)) {
-                Ok(()) => n += 1,
-                Err(e) => warn!("registry: {key}: {e}"),
+            let mut zg = keys(s, GROUP_KEY);
+            zg.extend(keys(s, BIND_KEY));
+            for key in zg {
+                let Some(v) = s.get(&key) else { continue };
+                if let Err(e) = engine.zg_import(&key, &v) {
+                    warn!("registry: {key}: {e}");
+                }
             }
-        }
+            s.gate()
+        });
         if !self.unloaded.is_empty() {
             warn!(
                 "registry: {} stored devices not loaded: the hub holds its limit of {} devices (no PSRAM); they stay stored",
@@ -156,11 +161,6 @@ impl Registry {
             );
         }
         self.restored += n;
-        for (key, v) in zg {
-            if let Err(e) = engine.zg_import(&key, &v) {
-                warn!("registry: {key}: {e}");
-            }
-        }
         self.loaded = gate != Gate::Closed;
         n
     }
@@ -234,20 +234,24 @@ impl Registry {
         } else {
             std::mem::take(&mut self.dirty).into_iter().collect()
         };
-        let mut puts: Vec<(String, Vec<u8>)> = ids
-            .iter()
-            .filter_map(|id| engine.snapshot_device(id).map(|s| (format!("{DEV}{id}"), encode(&s))))
-            .collect();
+        // One device at a time (no copy of every record at once): its
+        // record is made, compared with the stored one by length and hash,
+        // and written if it changed.
+        for id in &ids {
+            let Some(bytes) = engine.snapshot_device(id).map(|s| encode(&s)) else { continue };
+            kv::with(kv, |s| self.put(s, &format!("{DEV}{id}"), &bytes));
+        }
+        let mut puts: Records = Vec::new();
         let mut dels: Vec<String> =
             std::mem::take(&mut self.removed).into_iter().map(|id| format!("{DEV}{id}")).collect();
         if sweep || std::mem::take(&mut self.zg_dirty) {
             let zg = engine.zg_export();
             kv::with(kv, |s| {
                 dels.extend(
-                    s.prefix(GROUP_KEY)
-                        .chain(s.prefix(BIND_KEY))
-                        .filter(|(k, _)| !zg.iter().any(|(x, _)| x == k))
-                        .map(|(k, _)| k.to_string()),
+                    s.keys(GROUP_KEY)
+                        .chain(s.keys(BIND_KEY))
+                        .filter(|k| !zg.iter().any(|(x, _)| x == k))
+                        .map(str::to_string),
                 );
             });
             puts.extend(zg);
@@ -272,15 +276,13 @@ impl Registry {
                 .collect();
             kv::with(kv, |s| {
                 dels.extend(
-                    s.prefix(USRC)
-                        .filter(|(k, _)| srcs.binary_search_by(|(x, _)| x.as_str().cmp(k)).is_err())
-                        .map(|(k, _)| k.to_string()),
+                    s.keys(USRC)
+                        .filter(|k| srcs.binary_search_by(|(x, _)| x.as_str().cmp(k)).is_err())
+                        .map(str::to_string),
                 );
-                dels.extend(s.prefix(UDEF).filter(|(k, _)| !defs.contains_key(*k)).map(|(k, _)| k.to_string()));
+                dels.extend(s.keys(UDEF).filter(|k| !defs.contains_key(*k)).map(str::to_string));
                 dels.extend(
-                    s.prefix(DEV)
-                        .filter(|(k, _)| !live.contains(*k) && !self.unloaded.contains(*k))
-                        .map(|(k, _)| k.to_string()),
+                    s.keys(DEV).filter(|k| !live.contains(*k) && !self.unloaded.contains(*k)).map(str::to_string),
                 );
             });
             puts.extend(defs);
@@ -288,22 +290,11 @@ impl Registry {
         }
         self.dirty_since = None;
         kv::with(kv, |s| {
-            // Network records are written (and swept) once they are in the
-            // engine, and only while they are this hub's.
+            for (k, v) in &puts {
+                self.put(s, k, v);
+            }
             let network = self.loaded && s.gate() == Gate::Open;
             let skip = |k: &str| !network && kv::scope(k) == Scope::Network;
-            for (k, v) in &puts {
-                if skip(k) || s.get(k) == Some(v.as_slice()) {
-                    continue;
-                }
-                match s.put(k, v) {
-                    Ok(()) => self.writes += 1,
-                    Err(e) => {
-                        self.errors += 1;
-                        warn!("registry: {k}: {e}");
-                    }
-                }
-            }
             for k in dels.iter().filter(|k| !skip(k)) {
                 if let Err(e) = s.delete(k) {
                     self.errors += 1;
@@ -312,6 +303,30 @@ impl Registry {
             }
         });
     }
+}
+
+impl Registry {
+    /// Writes `v` under `k` unless the store holds it already. Network
+    /// records are written (and swept) once they are in the engine, and
+    /// only while they are this hub's.
+    fn put(&mut self, s: &mut dyn kv::Kv, k: &str, v: &[u8]) {
+        let network = self.loaded && s.gate() == Gate::Open;
+        if (!network && kv::scope(k) == Scope::Network) || s.holds(k, v) {
+            return;
+        }
+        match s.put(k, v) {
+            Ok(()) => self.writes += 1,
+            Err(e) => {
+                self.errors += 1;
+                warn!("registry: {k}: {e}");
+            }
+        }
+    }
+}
+
+/// The keys starting with `prefix`.
+fn keys(s: &dyn kv::Kv, prefix: &str) -> Vec<String> {
+    s.keys(prefix).map(str::to_string).collect()
 }
 
 #[cfg(test)]
@@ -331,7 +346,7 @@ mod tests {
     }
 
     fn stored(kv: &Mutex<Store>) -> Option<Vec<u8>> {
-        kv::with(kv, |s| s.get(DEFAULTS_KEY).map(<[u8]>::to_vec))
+        kv::with(kv, |s| s.get(DEFAULTS_KEY))
     }
 
     #[test]

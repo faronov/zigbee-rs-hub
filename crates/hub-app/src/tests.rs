@@ -340,7 +340,7 @@ fn registry_survives_an_app_restart() {
     }
     assert!(written(), "user definition not written after {:?}", t.elapsed());
     stop(&app);
-    let stored = r.ncp.with_store(|s| s.kv_get("dev/zb:00158d0001a2b3c4").map(<[u8]>::to_vec));
+    let stored = r.ncp.with_store(|s| s.kv_get("dev/zb:00158d0001a2b3c4"));
     let snap = crate::registry::decode(&stored.expect("device persisted")).unwrap();
     assert_eq!(snap.user_name.as_deref(), Some("Kitchen"));
 
@@ -1793,7 +1793,7 @@ fn time_zone_and_servers_are_set_kept_and_reported() {
         assert_eq!(err_code(&call(&app, sid, &rx, 20 + i as u64, req)), "invalid_value");
     }
     // Kept in the host store; network/info carries the wall clock.
-    let kept = |k| r.ncp.with_store(|s| s.kv_get(k).map(<[u8]>::to_vec));
+    let kept = |k| r.ncp.with_store(|s| s.kv_get(k));
     assert_eq!(kept(crate::admin::TZ_KEY).as_deref(), Some(&b"EET-2EEST,M3.5.0/3,M10.5.0/4"[..]));
     assert_eq!(kept(crate::admin::TZ_NAME_KEY).as_deref(), Some(&b"Europe/Kyiv"[..]));
     // A zone without a name drops the old one.
@@ -1853,7 +1853,7 @@ fn developer_mode_is_set_kept_and_shared() {
     let off = call(&app, sid, &rx, 2, json!({"type": "hub/developer/set", "enabled": false}));
     assert_eq!(ok(&off)["developer_mode"], false);
     assert!(!app.developer_mode());
-    assert_eq!(r.ncp.with_store(|s| s.kv_get(crate::admin::DEVELOPER_KEY).map(<[u8]>::to_vec)), None);
+    assert_eq!(r.ncp.with_store(|s| s.kv_get(crate::admin::DEVELOPER_KEY)), None);
     app.shutdown();
 }
 
@@ -1907,7 +1907,7 @@ fn last_values_are_kept_over_a_restart() {
     }
     // A clean stop writes them at once (else every 10 min).
     app.shutdown();
-    let kept = r.ncp.with_store(|s| s.kv_get("st/zb:00158d0001a2b3c4").map(<[u8]>::to_vec)).expect("kept");
+    let kept = r.ncp.with_store(|s| s.kv_get("st/zb:00158d0001a2b3c4")).expect("kept");
     let kept: J = serde_json::from_slice(&kept).unwrap();
     assert_eq!((kept["lqi"].as_u64(), kept["rssi"].as_i64()), (Some(177), Some(-61)));
     assert!(kept["seen"].as_i64().unwrap() > 1_700_000_000_000, "Unix ms: {kept}");

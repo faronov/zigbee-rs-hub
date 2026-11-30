@@ -739,7 +739,7 @@ fn open_catalog(kv: &dyn KvStore, setup: CatalogSetup, web: SharedWeb) -> Option
     if let Some(c) = &store.active {
         info!("catalog: bank generation {} ({} definitions, key {})", c.generation, c.definitions, c.kid);
     }
-    let cfg = load_config(kv::with(kv, |s| s.get(CONFIG_KEY).map(<[u8]>::to_vec)));
+    let cfg = load_config(kv::with(kv, |s| s.get(CONFIG_KEY)));
     let cat = StoreCatalog { bank, fetched: store.local.catalog(), ..Default::default() };
     Some((cat, CatalogService::new(setup.flash, store, cfg, web)))
 }

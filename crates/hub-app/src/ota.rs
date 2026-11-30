@@ -289,7 +289,7 @@ impl Ota {
     /// The settings from the journal (the hub's: always readable; the
     /// device states load with the network's records).
     pub fn load_settings(&mut self, kv: &dyn KvStore) {
-        if let Some(b) = kv::with(kv, |s| s.get(SETTINGS_KEY).map(<[u8]>::to_vec)) {
+        if let Some(b) = kv::with(kv, |s| s.get(SETTINGS_KEY)) {
             let tz = self.server.settings.tz_offset_s;
             self.server.settings = Settings::from_bytes(&b);
             self.server.settings.tz_offset_s = tz;

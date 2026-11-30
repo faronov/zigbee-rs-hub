@@ -59,7 +59,7 @@ pub fn scope(key: &str) -> Scope {
 
 /// Whether `kv` holds network-scoped records.
 pub fn has_network_records(kv: &dyn Kv) -> bool {
-    NETWORK.iter().any(|p| kv.prefix(p).next().is_some_and(|(k, _)| scope(k) == Scope::Network))
+    NETWORK.iter().any(|p| kv.keys(p).next().is_some_and(|k| scope(k) == Scope::Network))
 }
 
 /// Access to the network-scoped records.
@@ -74,12 +74,23 @@ pub enum Gate {
     Closed,
 }
 
-/// Records under one lock.
+/// Records under one lock. Values are read from the store when asked for
+/// (a store keeps only short ones in RAM): read one at a time, and compare
+/// with [`Kv::holds`].
 pub trait Kv {
     /// The value of `key`.
-    fn get(&self, key: &str) -> Option<&[u8]>;
-    /// Keys starting with `prefix`, ascending, with their values.
-    fn prefix<'a>(&'a self, prefix: &'a str) -> Box<dyn Iterator<Item = (&'a str, &'a [u8])> + 'a>;
+    fn get(&self, key: &str) -> Option<Vec<u8>>;
+    /// Keys starting with `prefix`, ascending.
+    fn keys<'a>(&'a self, prefix: &'a str) -> Box<dyn Iterator<Item = &'a str> + 'a>;
+    /// Keys starting with `prefix`, ascending, with their values (each read
+    /// when the iterator reaches it).
+    fn prefix<'a>(&'a self, prefix: &'a str) -> Box<dyn Iterator<Item = (&'a str, Vec<u8>)> + 'a> {
+        Box::new(self.keys(prefix).filter_map(move |k| Some((k, self.get(k)?))))
+    }
+    /// Whether `key` holds `value` (a store answers without reading it).
+    fn holds(&self, key: &str, value: &[u8]) -> bool {
+        self.get(key).as_deref() == Some(value)
+    }
     /// Store `value` under `key` (skipped when identical).
     fn put(&mut self, key: &str, value: &[u8]) -> io::Result<()>;
     /// Remove `key`.
@@ -116,14 +127,17 @@ impl<'a> Guarded<'a> {
 }
 
 impl Kv for Guarded<'_> {
-    fn get(&self, key: &str) -> Option<&[u8]> {
+    fn get(&self, key: &str) -> Option<Vec<u8>> {
         if self.hidden(key) { None } else { self.kv.get(key) }
     }
-    fn prefix<'a>(&'a self, prefix: &'a str) -> Box<dyn Iterator<Item = (&'a str, &'a [u8])> + 'a> {
+    fn keys<'a>(&'a self, prefix: &'a str) -> Box<dyn Iterator<Item = &'a str> + 'a> {
         if self.gate != Gate::Closed {
-            return self.kv.prefix(prefix);
+            return self.kv.keys(prefix);
         }
-        Box::new(self.kv.prefix(prefix).filter(|(k, _)| scope(k) != Scope::Network))
+        Box::new(self.kv.keys(prefix).filter(|k| scope(k) != Scope::Network))
+    }
+    fn holds(&self, key: &str, value: &[u8]) -> bool {
+        !self.hidden(key) && self.kv.holds(key, value)
     }
     fn put(&mut self, key: &str, value: &[u8]) -> io::Result<()> {
         self.writable(key)?;
@@ -159,11 +173,14 @@ pub fn with<S: KvStore + ?Sized, R>(store: &S, f: impl FnOnce(&mut dyn Kv) -> R)
 }
 
 impl Kv for Store {
-    fn get(&self, key: &str) -> Option<&[u8]> {
+    fn get(&self, key: &str) -> Option<Vec<u8>> {
         self.kv_get(key)
     }
-    fn prefix<'a>(&'a self, prefix: &'a str) -> Box<dyn Iterator<Item = (&'a str, &'a [u8])> + 'a> {
-        Box::new(self.kv_prefix(prefix))
+    fn keys<'a>(&'a self, prefix: &'a str) -> Box<dyn Iterator<Item = &'a str> + 'a> {
+        Box::new(self.kv_keys(prefix))
+    }
+    fn holds(&self, key: &str, value: &[u8]) -> bool {
+        self.kv_holds(key, value)
     }
     fn put(&mut self, key: &str, value: &[u8]) -> io::Result<()> {
         self.kv_put(key, value)
@@ -198,7 +215,7 @@ mod tests {
         let dyn_store: &dyn KvStore = &store;
         let keys: Vec<String> = with(dyn_store, |kv| kv.prefix("a/").map(|(k, _)| k.to_string()).collect());
         assert_eq!(keys, ["a/2"]);
-        assert_eq!(with(&store, |kv| kv.get("b/1").map(<[u8]>::to_vec)), Some(b"z".to_vec()));
+        assert_eq!(with(&store, |kv| kv.get("b/1")), Some(b"z".to_vec()));
     }
 
     #[test]
@@ -241,7 +258,7 @@ mod tests {
         assert_eq!(store.state(), &before, "behind a closed gate only the hub's own records change");
 
         let mut ro = Guarded::new(&mut store, Gate::ReadOnly);
-        assert_eq!(ro.get("dev/zb:1"), Some(&b"v"[..]));
+        assert_eq!(ro.get("dev/zb:1").as_deref(), Some(&b"v"[..]));
         assert_eq!(keys(&ro, "dev/"), ["dev/zb:1"]);
         assert!(denied(ro.put("dev/zb:1", b"w")) && denied(ro.delete("dev/zb:1")));
         ro.put("udef/b", b"v").unwrap();
@@ -249,6 +266,6 @@ mod tests {
         let mut open = Guarded::new(&mut store, Gate::Open);
         open.delete("dev/zb:1").unwrap();
         assert_eq!(store.kv_get("dev/zb:1"), None);
-        assert_eq!(store.kv_get("udef/b"), Some(&b"v"[..]));
+        assert_eq!(store.kv_get("udef/b").as_deref(), Some(&b"v"[..]));
     }
 }

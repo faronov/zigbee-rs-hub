@@ -51,15 +51,19 @@ impl LastValues {
     /// or when the app loads the network's records later.
     #[inline(never)]
     pub fn load<T: ZigbeeTransport>(&mut self, kv: &dyn KvStore, engine: &mut Engine<T>, now: Millis) {
-        let (gate, recs): (Gate, Vec<(String, Vec<u8>)>) = kv::with(kv, |s| {
-            (s.gate(), s.prefix(KEY).map(|(k, v)| (k[KEY.len()..].to_string(), v.to_vec())).collect())
+        // Under one lock with the gate, one record at a time.
+        let gate = kv::with(kv, |s| {
+            let keys: Vec<String> = s.keys(KEY).map(str::to_string).collect();
+            for key in keys {
+                if let Some(v) = s.get(&key)
+                    && let Ok(t) = std::str::from_utf8(&v)
+                {
+                    self.restored += engine.restore_last_values(&key[KEY.len()..], t, now);
+                }
+            }
+            s.gate()
         });
         self.loaded = gate != Gate::Closed;
-        for (id, v) in recs {
-            if let Ok(t) = std::str::from_utf8(&v) {
-                self.restored += engine.restore_last_values(&id, t, now);
-            }
-        }
         self.last_save = now;
         self.last_slow = now;
         if self.restored > 0 {
@@ -125,39 +129,52 @@ impl LastValues {
         if ids.is_empty() && self.removed.is_empty() {
             return;
         }
-        let puts: Vec<(String, String)> =
-            ids.iter().filter_map(|id| engine.last_values(id).map(|t| (format!("{KEY}{id}"), t))).collect();
         let dels: Vec<String> = self.removed.iter().map(|id| format!("{KEY}{id}")).collect();
         let (mut w, mut b, mut e) = (0, 0, 0);
+        if kv::with(kv, |s| s.gate()) != Gate::Open {
+            // Kept for the first flush with the gate open.
+            self.dirty = ids;
+            return;
+        }
+        // One device at a time: no copy of every text at once.
+        for id in &ids {
+            let Some(t) = engine.last_values(id) else { continue };
+            let k = format!("{KEY}{id}");
+            let open = kv::with(kv, |s| {
+                if s.gate() != Gate::Open {
+                    return false;
+                }
+                if !s.holds(&k, t.as_bytes()) {
+                    match s.put(&k, t.as_bytes()) {
+                        Ok(()) => {
+                            w += 1;
+                            b += (k.len() + t.len()) as u64;
+                        }
+                        Err(_) => e += 1,
+                    }
+                }
+                true
+            });
+            if !open {
+                // The gate closed meanwhile: this one waits for it.
+                self.dirty.insert(id.clone());
+            }
+        }
         let open = kv::with(kv, |s| {
             if s.gate() != Gate::Open {
                 return false;
             }
-            for (k, t) in &puts {
-                if s.get(k) == Some(t.as_bytes()) {
-                    continue;
-                }
-                match s.put(k, t.as_bytes()) {
-                    Ok(()) => {
-                        w += 1;
-                        b += (k.len() + t.len()) as u64;
-                    }
-                    Err(_) => e += 1,
-                }
-            }
             for k in &dels {
-                if s.get(k).is_some() && s.delete(k).is_err() {
+                if s.keys(k).next() == Some(k.as_str()) && s.delete(k).is_err() {
                     e += 1;
                 }
             }
             true
         });
-        if !open {
-            // Kept for the first flush with the gate open.
-            self.dirty = ids;
-            return;
+        // Removals wait for the gate open.
+        if open {
+            self.removed.clear();
         }
-        self.removed.clear();
         self.writes += w;
         self.bytes += b;
         if e > 0 {

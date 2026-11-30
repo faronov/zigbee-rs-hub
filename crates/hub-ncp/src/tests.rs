@@ -531,7 +531,7 @@ fn leave_reset_then_form_a_new_network() {
 fn ownership_tag_follows_the_owned_network() {
     use hub_coord::{NetworkIdentity, OwnerTag, RegistryState};
     use hub_store::{KvStore, OWNER_KEY, kv};
-    let tag = |hub: &Hub| hub.with_store(|s| s.kv_get(OWNER_KEY).map(|t| OwnerTag::decode(t).unwrap()));
+    let tag = |hub: &Hub| hub.with_store(|s| s.kv_get(OWNER_KEY).map(|t| OwnerTag::decode(&t).unwrap()));
     let (hub, sim) = start(Store::volatile());
     assert!(hub.wait_ready(T));
     assert_eq!((hub.registry(), tag(&hub)), (RegistryState::Untagged, None), "nothing stored, nothing tagged");
@@ -623,7 +623,7 @@ fn the_ncps_log_reaches_the_hubs() {
 
     hub.set_ncp_log(1).unwrap();
     assert_eq!(sim.state().log_level, Some(1));
-    assert_eq!(hub.with_store(|s| s.kv_get(crate::lifecycle::LOG_KEY).map(<[u8]>::to_vec)), Some(vec![1]));
+    assert_eq!(hub.with_store(|s| s.kv_get(crate::lifecycle::LOG_KEY)), Some(vec![1]));
     sim.log_record(2, "a warning, not shown at error");
     sim.log_record(1, "an error");
     until("the error", || hub.ncp_log().forwarded == 6);
@@ -823,7 +823,7 @@ fn start_watched_on(store: Store, wd: hub_coord::watchdog::WatchdogConfig, stuck
 
 /// The watchdog's memory in the host store.
 fn kept_watchdog(hub: &Hub) -> Option<hub_coord::watchdog::WatchdogMemory> {
-    hub.with_store(|s| s.kv_get(crate::lifecycle::WATCHDOG_KEY).and_then(hub_coord::watchdog::WatchdogMemory::decode))
+    hub.with_store(|s| s.kv_get(crate::lifecycle::WATCHDOG_KEY).and_then(|m| hub_coord::watchdog::WatchdogMemory::decode(&m)))
 }
 
 /// A store as a restarted hub finds it: the watchdog's memory `kept`.

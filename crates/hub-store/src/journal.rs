@@ -20,12 +20,19 @@
 //! stays valid until the new `SNAP_END` is committed, and only sectors older
 //! than the newest complete snapshot are erased (lazily, when reused). This
 //! is the two-generation snapshot + append discipline of the NCP journals.
+//!
+//! Key/value values are not kept in RAM (but short ones): the state holds
+//! where each value's parts are in live sectors, with its length and hash,
+//! and [`Journal::kv_read`] reads it back. A compaction copies the values
+//! record by record into the new snapshot; the old locations stay valid
+//! until its `SNAP_END` is committed (live sectors are never erased).
 
+use std::cell::RefCell;
 use std::io;
 
 use crate::crc::{Crc32c, crc32c};
 use crate::flash::Flash;
-use crate::state::{Change, HostState, rec};
+use crate::state::{Change, HostState, KvData, KvEntry, kv_hash, rec};
 
 const MAGIC: u32 = u32::from_le_bytes(*b"ZHJ1");
 const SECTOR_HEADER: u32 = 16;
@@ -67,7 +74,8 @@ pub struct JournalStats {
 
 /// The journal and the state it holds.
 pub struct Journal<F: Flash> {
-    flash: F,
+    /// The region (a cell: reading a value takes `&self`).
+    flash: RefCell<F>,
     n: u32,
     size: u32,
     seqs: Vec<Option<u32>>,
@@ -101,6 +109,15 @@ fn record_crc(len: u16, t: u8, payload: &[u8]) -> u32 {
     c.finish()
 }
 
+/// Where the data of a key/value part in the record at `record` is.
+fn data_at(c: &Change, record: u32) -> Option<u32> {
+    match c {
+        // Record header, key length, key, part, parts.
+        Change::KvPut { key, .. } => Some(record + 4 + 1 + key.len() as u32 + 4),
+        _ => None,
+    }
+}
+
 impl<F: Flash> Journal<F> {
     /// Open (and recover) the journal in `flash`.
     pub fn open(mut flash: F) -> io::Result<Self> {
@@ -120,7 +137,7 @@ impl<F: Flash> Journal<F> {
             }
         }
         let mut j = Self {
-            flash,
+            flash: RefCell::new(flash),
             n,
             size,
             seqs,
@@ -142,6 +159,7 @@ impl<F: Flash> Journal<F> {
         hub_vecmap::sort::sort(&mut order);
         // A ring without a snapshot is valid only from its oldest sector on.
         self.live_from = order.first().map_or(0, |(s, _)| *s);
+        let flash = self.flash.get_mut();
         let mut current = HostState::default();
         let mut building: Option<(u32, HostState, u32, u32)> = None;
         for (seq, sector) in order.iter().copied() {
@@ -153,7 +171,7 @@ impl<F: Flash> Journal<F> {
                     break;
                 }
                 let mut h = [0u8; 4];
-                self.flash.read(base + off, &mut h)?;
+                flash.read(base + off, &mut h)?;
                 let len = u16::from_le_bytes([h[0], h[1]]);
                 if len == 0xFFFF && h[2] == 0xFF && h[3] == 0xFF {
                     open_at = Some(off);
@@ -165,7 +183,7 @@ impl<F: Flash> Journal<F> {
                     break;
                 }
                 let mut body = vec![0u8; len as usize + 4];
-                self.flash.read(base + off + 4, &mut body)?;
+                flash.read(base + off + 4, &mut body)?;
                 let (payload, crc) = body.split_at(len as usize);
                 let crc = u32::from_le_bytes(crc.try_into().unwrap());
                 if h[3] != COMMITTED || crc != record_crc(len, h[2], payload) {
@@ -196,12 +214,13 @@ impl<F: Flash> Journal<F> {
                     }
                     t => {
                         if let Some(change) = Change::decode(t, payload) {
+                            let at = data_at(&change, base + off);
                             match building.as_mut() {
                                 Some((_, state, count, _)) => {
-                                    state.apply(&change);
+                                    state.apply_at(&change, at);
                                     *count += 1;
                                 }
-                                None => current.apply(&change),
+                                None => current.apply_at(&change, at),
                             }
                         }
                     }
@@ -220,8 +239,9 @@ impl<F: Flash> Journal<F> {
     }
 
     fn open_sector(&mut self, sector: u32, seq: u32) -> io::Result<()> {
-        self.flash.erase(sector)?;
-        self.flash.write(sector * self.size, &header_bytes(seq))?;
+        let flash = self.flash.get_mut();
+        flash.erase(sector)?;
+        flash.write(sector * self.size, &header_bytes(seq))?;
         self.seqs[sector as usize] = Some(seq);
         self.head_seq = seq;
         self.head = Some((sector, SECTOR_HEADER));
@@ -242,7 +262,8 @@ impl<F: Flash> Journal<F> {
         self.open_sector(next, self.head_seq + 1)
     }
 
-    fn write_record(&mut self, t: u8, payload: &[u8]) -> io::Result<()> {
+    /// Appends one record; returns its offset.
+    fn write_record(&mut self, t: u8, payload: &[u8]) -> io::Result<u32> {
         let len = u16::try_from(payload.len()).map_err(|_| io::ErrorKind::InvalidInput)?;
         let total = pad4(RECORD_OVERHEAD + u32::from(len));
         if total > self.size - SECTOR_HEADER {
@@ -263,16 +284,17 @@ impl<F: Flash> Journal<F> {
         bytes.resize(total as usize, 0xFF);
         // Whatever happens below, the space is used: never write it twice.
         self.head = if off + total + RECORD_OVERHEAD <= self.size { Some((sector, off + total)) } else { None };
+        let flash = self.flash.get_mut();
         let result = (|| {
-            self.flash.write(at, &bytes)?;
+            flash.write(at, &bytes)?;
             let mut back = vec![0u8; bytes.len()];
-            self.flash.read(at, &mut back)?;
+            flash.read(at, &mut back)?;
             if back != bytes {
                 return Err(io::Error::other("journal read-back mismatch"));
             }
-            self.flash.write(at + 3, &[COMMITTED])?;
+            flash.write(at + 3, &[COMMITTED])?;
             let mut c = [0u8; 1];
-            self.flash.read(at + 3, &mut c)?;
+            flash.read(at + 3, &mut c)?;
             if c[0] != COMMITTED {
                 return Err(io::Error::other("journal commit marker not written"));
             }
@@ -281,7 +303,7 @@ impl<F: Flash> Journal<F> {
         if result.is_err() {
             self.head = None;
         }
-        result
+        result.map(|()| at)
     }
 
     /// Durably append one change, then apply it.
@@ -295,8 +317,8 @@ impl<F: Flash> Journal<F> {
     pub fn commit_many(&mut self, changes: &[Change]) -> io::Result<()> {
         for change in changes {
             let (t, payload) = change.encode();
-            self.write_record(t, &payload)?;
-            self.state.apply(change);
+            let at = self.write_record(t, &payload)?;
+            self.state.apply_at(change, data_at(change, at));
             self.appended += 1;
         }
         if self.head_seq + 1 - self.live_from > self.n / 2 {
@@ -311,17 +333,61 @@ impl<F: Flash> Journal<F> {
         self.next_sector()?;
         let begin = self.head_seq;
         self.write_record(rec::SNAP_BEGIN, &snap_gen.to_le_bytes())?;
-        let records = self.state.snapshot();
+        let records = self.state.snapshot_without_kv();
         for change in &records {
             let (t, payload) = change.encode();
             self.write_record(t, &payload)?;
         }
+        let mut count = records.len() as u32;
+        // The values one at a time, from where they are to the new
+        // snapshot; their new places count once its end is committed.
+        let keys: Vec<String> = self.state.kv.keys().cloned().collect();
+        let mut moved: Vec<(String, KvEntry)> = Vec::new();
+        for key in keys {
+            let Some(value) = self.kv_read(&key)? else { continue };
+            let mut state = HostState::default();
+            for change in &HostState::kv_changes(&key, &value) {
+                let (t, payload) = change.encode();
+                let at = self.write_record(t, &payload)?;
+                state.apply_at(change, data_at(change, at));
+                count += 1;
+            }
+            moved.extend(state.kv);
+        }
         let mut end = snap_gen.to_le_bytes().to_vec();
-        end.extend_from_slice(&(records.len() as u32).to_le_bytes());
+        end.extend_from_slice(&count.to_le_bytes());
         self.write_record(rec::SNAP_END, &end)?;
         self.live_from = begin;
         self.generation = snap_gen;
+        for (k, e) in moved {
+            self.state.kv.insert(k, e);
+        }
         Ok(())
+    }
+
+    /// The value of `key`: from RAM if short, else read from the journal
+    /// (and checked against its hash).
+    pub fn kv_read(&self, key: &str) -> io::Result<Option<Vec<u8>>> {
+        let Some(e) = self.state.kv.get(key) else {
+            return Ok(None);
+        };
+        let at = match &e.data {
+            KvData::Inline(v) => return Ok(Some(v.to_vec())),
+            KvData::Flash(at) => at,
+        };
+        let mut v = vec![0u8; e.len as usize];
+        let mut flash = self.flash.borrow_mut();
+        let mut o = 0;
+        for &(off, len) in at.iter() {
+            let len = usize::from(len);
+            let part = v.get_mut(o..o + len).ok_or_else(|| io::Error::other("journal value length"))?;
+            flash.read(off, part)?;
+            o += len;
+        }
+        if o != v.len() || kv_hash(&v) != e.hash {
+            return Err(io::Error::other(format!("journal value of {key} does not match its hash")));
+        }
+        Ok(Some(v))
     }
 
     /// Current state.
@@ -342,7 +408,7 @@ impl<F: Flash> Journal<F> {
 
     /// The underlying flash.
     pub fn into_flash(self) -> F {
-        self.flash
+        self.flash.into_inner()
     }
 }
 
@@ -443,11 +509,55 @@ mod tests {
         flash.budget = None;
         let mut j = Journal::open(flash).unwrap();
         assert_eq!(j.state().kv, want);
-        assert!(j.state().kv_pending.is_none() || j.state().kv_pending.as_ref().unwrap().0 == "dev/1");
+        assert!(j.state().kv_pending.is_none() || j.state().kv_pending.as_ref().unwrap().key == "dev/1");
         // And the next put of the same key works.
         j.commit_many(&HostState::kv_changes("dev/1", &big(0x11, 9000))).unwrap();
         let j = Journal::open(j.into_flash()).unwrap();
-        assert_eq!(j.state().kv["dev/1"], big(0x11, 9000));
+        assert_eq!(j.kv_read("dev/1").unwrap(), Some(big(0x11, 9000)));
+    }
+
+    /// Values are read back from flash, not kept in RAM (but short ones),
+    /// across reopening and compactions; every value read is the last put.
+    #[test]
+    fn values_are_read_from_flash_across_compactions() {
+        use crate::state::{KV_INLINE, KvData};
+        let mut j = Journal::open(MemFlash::new(16, 4096)).unwrap();
+        let mut last: Vec<Vec<u8>> = vec![Vec::new(); 6];
+        for round in 0..40u8 {
+            for (k, slot) in last.iter_mut().enumerate() {
+                // Short (kept in RAM), one part, several parts.
+                let n = [16, KV_INLINE, KV_INLINE + 1, 1500, 2500, 4100][k];
+                let v = big(round.wrapping_mul(3) ^ k as u8, n);
+                j.commit_many(&HostState::kv_changes(&format!("k/{k}"), &v)).unwrap();
+                *slot = v;
+            }
+            for (k, v) in last.iter().enumerate() {
+                assert_eq!(j.kv_read(&format!("k/{k}")).unwrap().as_ref(), Some(v), "round {round} k/{k}");
+            }
+        }
+        assert!(j.stats().generation > 2, "{:?}", j.stats());
+        for (k, v) in last.iter().enumerate() {
+            let e = &j.state().kv[format!("k/{k}").as_str()];
+            assert!(e.holds(v));
+            assert_eq!(matches!(e.data, KvData::Inline(_)), v.len() <= KV_INLINE, "k/{k}");
+        }
+        let j = Journal::open(j.into_flash()).unwrap();
+        for (k, v) in last.iter().enumerate() {
+            assert_eq!(j.kv_read(&format!("k/{k}")).unwrap().as_ref(), Some(v));
+        }
+        assert_eq!(j.kv_read("k/none").unwrap(), None);
+    }
+
+    /// A value whose flash no longer holds it is an error, not other bytes.
+    #[test]
+    fn a_damaged_value_is_refused() {
+        let mut j = Journal::open(MemFlash::new(8, 4096)).unwrap();
+        j.commit_many(&HostState::kv_changes("dev/x", &big(7, 1000))).unwrap();
+        let crate::state::KvData::Flash(at) = &j.state().kv["dev/x"].data else { panic!("in RAM") };
+        let at = at[0].0;
+        // Bits of the value cleared after it was committed (as a NOR write can).
+        j.flash.get_mut().write(at + 10, &[0x00]).unwrap();
+        assert!(j.kv_read("dev/x").is_err());
     }
 
     #[test]
