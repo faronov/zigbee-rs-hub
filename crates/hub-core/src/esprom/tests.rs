@@ -322,6 +322,7 @@ fn plan<'a>(regions: &'a [Region<'a>]) -> Plan<'a> {
         baud: 460_800,
         attempts: 3,
         syncs: 10,
+        touched: false,
     }
 }
 
@@ -559,6 +560,23 @@ fn a_silent_chip_is_reset_into_its_application() {
     let f = run(&rom, &plan(&r)).0.unwrap_err();
     assert_eq!((f.error, f.attempts, f.touched), (Error::NoSync, 3, false));
     assert_eq!(rom.borrow().app_boots, 1);
+}
+
+#[test]
+fn a_retry_after_a_written_failure_never_boots_the_half_written_image() {
+    let i = images();
+    let rom = Rom::new(Faults {
+        silent: true,
+        ..Faults::default()
+    });
+    let r = regions(&i);
+    let p = Plan {
+        touched: true,
+        ..plan(&r)
+    };
+    let f = run(&rom, &p).0.unwrap_err();
+    assert_eq!((f.error, f.touched), (Error::NoSync, true));
+    assert_eq!(rom.borrow().app_boots, 0, "left in its loader");
 }
 
 #[test]

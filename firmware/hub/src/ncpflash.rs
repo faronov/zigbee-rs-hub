@@ -392,11 +392,14 @@ fn job(set: &Staging, image: &J, kind: Kind, o: StartOpts) -> Result<String, Str
     save_state(&st);
 
     phase("taking the H2's UART");
-    let parked = match PARKED.lock().unwrap().take() {
-        Some(p) => p,
-        None => esp::park(),
+    // A flash that failed after writing left the H2 in its loader (and the
+    // UART parked): its flash is not the old firmware any more.
+    let (parked, touched) = match PARKED.lock().unwrap().take() {
+        Some(p) => (p, true),
+        None => (esp::park(), false),
     };
-    let plan = Plan { regions: &rs, chip: chip::ESP32H2, chip_magic: Some(H2_MAGIC), flash_size, baud: FAST_BAUD, attempts: ATTEMPTS, syncs: 10 };
+    let plan =
+        Plan { regions: &rs, chip: chip::ESP32H2, chip_magic: Some(H2_MAGIC), flash_size, baud: FAST_BAUD, attempts: ATTEMPTS, syncs: 10, touched };
     let mut port = RomPort { buf: [0; 64], len: 0, at: 0 };
     let t0 = Instant::now();
     let mut step = |s: Step| {
