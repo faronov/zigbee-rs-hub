@@ -36,7 +36,8 @@ install instructions and the list of merged pull requests. A pre-release
   (`docs/no-psram.md`): an image built without PSRAM support runs the
   application from internal RAM with smaller limits (16 devices at most,
   joining only with 56 KiB of RAM free, 8 diagnostics frames per device,
-  no kept network map, smaller stacks, Wi-Fi and TCP buffers). Measured on
+  no kept network map, smaller stacks and TCP buffers, Ethernet only on
+  boards with Ethernet). Measured on
   the Dongle Max with its PSRAM unused, it does not yet keep the 40 KB
   margin; per-device memory is what is missing.
 - **SMLIGHT SLZB-06** (classic ESP32, LAN8720, EmberZNet): `zrh-slzb06`

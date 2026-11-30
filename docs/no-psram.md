@@ -32,6 +32,7 @@ PSRAM that finds none still does not start the application.
 | ZRHP driver thread stack | 32 KiB | 12 KiB | high water 4.4 KB measured |
 | Log ring (`hub/logs`) | 3 KiB | 2 KiB | |
 | HTTP server | at the first address | at boot | its stack is taken while the heap is in one piece |
+| Wi-Fi station (board with Ethernet) | fallback after 10 s without an Ethernet address | never: Ethernet only | the station takes 54 KiB; with the Ethernet driver up the proxy aborted out of memory |
 
 ESP-IDF settings of the profile (`sdkconfig.no-psram`): no PSRAM; Wi-Fi
 (the fallback uplink) with 4 static RX buffers, at most 16 dynamic RX and
@@ -143,8 +144,9 @@ app holds 22 KB per device (`crates/hub-app/tests/no_psram_heap.rs`).
   devices of a model (`Arc<EntityDef>`), compact entity states, device
   records read from flash instead of a RAM copy of the store. That is an
   engine change for every image.
-- **Wi-Fi off when Ethernet is up.** The station still starts only after
-  10 s without an Ethernet address and stays up until a restart.
+- **Wi-Fi.** A no-PSRAM image on a board with Ethernet never starts the
+  station (stored credentials are kept); Wi-Fi-only use would need the
+  Ethernet driver stopped first.
 - **On a unit:** the SLZB-06 pins, the LAN8720, the UART switch, the
   button, EZSP on the MG21/MG24 at 115 200 Bd with XON/XOFF, the NCP
   updater, the first boot's claim of a blank `files`, the self-update.
