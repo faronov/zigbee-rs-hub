@@ -89,6 +89,18 @@ fn hears(m: &mut File, within: Duration) -> bool {
     }
 }
 
+/// The daemon's log once it has `what` (within `within`).
+fn log_with(dir: &Path, what: &str, within: Duration) -> String {
+    let until = Instant::now() + within;
+    loop {
+        let text = std::fs::read_to_string(dir.join("log")).unwrap_or_default();
+        if text.contains(what) || Instant::now() >= until {
+            return text;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 fn wait_exit(child: &mut Child, within: Duration) -> Option<std::process::ExitStatus> {
     let until = Instant::now() + within;
     while Instant::now() < until {
@@ -112,7 +124,15 @@ fn an_unplugged_radio_is_opened_again_or_the_daemon_exits() {
     let port = free_port();
     let log = File::create(dir.join("log")).unwrap();
     let mut child = Command::new(binary())
-        .args(["--backend", "ezsp", "--exit-on-radio-loss", "4", "--radio"])
+        .args([
+            "--backend",
+            "ezsp",
+            "--exit-on-radio-loss",
+            "4",
+            "--log-level",
+            "debug",
+            "--radio",
+        ])
         .arg(&radio)
         .arg("--data-dir")
         .arg(dir.join("data"))
@@ -140,13 +160,17 @@ fn an_unplugged_radio_is_opened_again_or_the_daemon_exits() {
     std::thread::sleep(Duration::from_millis(1500));
     let (mut m2, s2) = pty();
     plug(&s2, &radio);
-    assert!(
-        hears(&mut m2, Duration::from_secs(20)),
-        "the radio was not opened again"
-    );
-    assert!(child.try_wait().unwrap().is_none(), "the daemon exited");
+    let text = log_with(&dir, "open again", Duration::from_secs(10));
+    assert!(text.contains("open again"), "not opened again:\n{text}");
+    // The EZSP host's resets reach the new port (one every 3.2 s while
+    // it starts, then after its growing delay).
+    let heard = hears(&mut m2, Duration::from_secs(40));
     let text = std::fs::read_to_string(dir.join("log")).unwrap();
-    assert!(text.contains("open again"), "{text}");
+    assert!(heard, "nothing sent to the radio opened again:\n{text}");
+    assert!(
+        child.try_wait().unwrap().is_none(),
+        "the daemon exited:\n{text}"
+    );
 
     // Unplugged for good: the daemon exits with a failure after 4 s.
     drop(m2);
