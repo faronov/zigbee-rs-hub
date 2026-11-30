@@ -137,6 +137,7 @@ pub fn bench() -> String {
     s
 }
 
+#[cfg(esp_idf_spiram)]
 unsafe extern "C" {
     /// ESP-IDF's plain S32C1I fetch-add (newlib; its `__atomic_*` functions
     /// use it for internal RAM only).
@@ -164,17 +165,23 @@ fn on_core(
 /// `hub atomics`: a thread on each core adds 1 to one word `N` times, with
 /// Rust's atomics and with the bare S32C1I instruction, in PSRAM and in
 /// internal RAM. Lost updates mean the add is not atomic between the cores
-/// (S32C1I on PSRAM; Rust atomics must stay exact, see `alloc.rs`).
+/// (S32C1I on PSRAM; Rust atomics must stay exact, see `alloc.rs`). An
+/// image without PSRAM support has internal RAM only, where Rust's atomics
+/// are the S32C1I instruction itself.
 pub fn atomics() -> String {
     use core::sync::atomic::{AtomicU32, Ordering};
     const N: u32 = 100_000;
     let mut s = String::new();
-    for (label, caps, bare) in [
+    #[cfg(esp_idf_spiram)]
+    let words = [
         ("Rust AtomicU32, PSRAM", sys::MALLOC_CAP_SPIRAM, false),
         ("Rust AtomicU32, internal", sys::MALLOC_CAP_INTERNAL, false),
         ("bare S32C1I, PSRAM", sys::MALLOC_CAP_SPIRAM, true),
         ("bare S32C1I, internal", sys::MALLOC_CAP_INTERNAL, true),
-    ] {
+    ];
+    #[cfg(not(esp_idf_spiram))]
+    let words = [("Rust AtomicU32 (S32C1I), internal", sys::MALLOC_CAP_INTERNAL, false)];
+    for (label, caps, bare) in words {
         let word = unsafe { sys::heap_caps_calloc(1, 4, caps | sys::MALLOC_CAP_8BIT) } as usize;
         if word == 0 {
             s += &format!("{label}: no memory\r\n");
@@ -186,7 +193,10 @@ pub fn atomics() -> String {
                 on_core(core, move || {
                     for i in 0..N {
                         if bare {
-                            unsafe { __atomic_s32c1i_fetch_add_4(word as *mut u32, 1, 0) };
+                            #[cfg(esp_idf_spiram)]
+                            unsafe {
+                                __atomic_s32c1i_fetch_add_4(word as *mut u32, 1, 0)
+                            };
                         } else {
                             unsafe { &*(word as *const AtomicU32) }.fetch_add(1, Ordering::Relaxed);
                         }

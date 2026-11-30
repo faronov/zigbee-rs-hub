@@ -16,6 +16,11 @@ use crate::{board, files, ncp, net, settings, update};
 /// Cargo features of the image's hub (`hub/system` `build`).
 pub const FEATURES: &str = "ezsp,zrhp,advanced,ota-store,mqtt";
 
+/// The PSRAM the image is built for (`hub/system` `build.psram`; Home
+/// Assistant picks the release image by it): the classic ESP32's quad
+/// PSRAM, or none (the no-PSRAM profile).
+pub const PSRAM: &str = if cfg!(esp_idf_spiram) { "quad" } else { "none" };
+
 /// The gateway platform.
 pub struct Gateway;
 
@@ -33,7 +38,7 @@ impl hub_app::Platform for Gateway {
         let r = zrh_espapp::resources::get();
         let desc = unsafe { &*sys::esp_app_get_description() };
         let version = unsafe { std::ffi::CStr::from_ptr(desc.version.as_ptr()) }.to_string_lossy().into_owned();
-        json!({
+        let mut v = json!({
             "version": version,
             "board": board().name,
             "uptime_s": logs::uptime_s(),
@@ -41,7 +46,7 @@ impl hub_app::Platform for Gateway {
             "wifi": net::wifi_info(),
             "ethernet": net::eth_info(),
             "reset_reason": unsafe { sys::esp_reset_reason() },
-            "build": {"features": FEATURES, "psram": "quad"},
+            "build": {"features": FEATURES, "psram": PSRAM},
             "memory_mode": r.memory_mode(),
             "limits": {
                 "http_sockets": r.http_sockets,
@@ -52,7 +57,11 @@ impl hub_app::Platform for Gateway {
             "storage": files::status_json(),
             "firmware": update::status(),
             "ncp_update": ncp::status_json(),
-        })
+        });
+        if let Some(m) = r.max_devices {
+            v["limits"]["max_devices"] = m.into();
+        }
+        v
     }
     fn heap(&self) -> Option<(usize, usize)> {
         Some(logs::internal_heap())

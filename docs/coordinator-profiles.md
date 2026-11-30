@@ -28,7 +28,7 @@ Four choices are independent:
 | Choice | Examples | Owns |
 |---|---|---|
 | Host board | Thread BR, S3 with an external NCP, Dongle-M | ESP target, wiring, reset/boot lines, network interfaces |
-| Host memory | 4/8/16 MB flash; Quad or Octal PSRAM of 2–16 MB (required by the application) | partitions, application options, buffer limits |
+| Host memory | 4/8/16 MB flash; Quad or Octal PSRAM of 2–16 MB, or none in an image built for it (the experimental no-PSRAM profile, `docs/no-psram.md`) | partitions, application options, buffer limits |
 | Coordinator backend | ZRHP, EZSP, ZNP | framing, commands, callbacks, network lifecycle |
 | Radio update method | ZRHP `FW_*`, Gecko/XMODEM, TI ROM bootloader | target checks, safe programming and recovery |
 
@@ -54,6 +54,7 @@ features. Order of work: ZRHP (existing), then EZSP, then ZNP.
 | S3 + CC2652P7 | ESP32-S3; actual board/memory to be identified | TI Z-Stack ZNP / ZNP-MT | TI ROM serial bootloader | After EZSP. Not implemented; updater blocked until reset and bootloader-backdoor lines are specified |
 | Dongle-M + MG24, stock NCP | Classic ESP32-D0WDR2-V3, 16 MB flash / 2 MB PSRAM | EmberZNet NCP / EZSP-ASH | Gecko bootloader / XMODEM (from the ESP32, run on the lab unit) | Hub image `zrh-donglem` (experimental asset of the hub releases since 0.3.0): the app on `Backend::ezsp`, data on SONOFF's `files` after a claim, self-update; SONOFF's stock partition table kept (install through SONOFF's web console). Runs on one lab unit (network formed, a sleepy device joined, interviewed and reporting; network backup export and same-network restore); the rest of its HIL checklist pending (`docs/dongle-max.md`) |
 | Dongle-M + MG24, zigbee-rs NCP | Same Dongle-M host | zigbee-rs / ZRHP | Gecko bootloader / XMODEM, not H2 `FW_*` | Hub side in `zrh-donglem`: the ZRHP backend chosen at boot (`auto` asks the MG24), the GBL flashed from the ESP32 with a kept backup and the network restored after the switch (`docs/dongle-max.md`, "Replacing the MG24 firmware"). The NCP for the Dongle-M (38.4 MHz radio) is zigbee-rs `ncp-v0.1.3`'s `efr32mg24-ncp-sonoff-dongle-m.gbl`; run on the lab unit (0.4.2: the switch with the network kept, and back) |
+| SLZB-06 family (06M MG21, 06Mg24) | Classic ESP32, 16 MB flash, no PSRAM, LAN8720 Ethernet | EmberZNet NCP / EZSP-ASH (TI models: ZNP, in progress) | Gecko bootloader through GPIO32/33 (unverified) | `zrh-slzb06` (`firmware/slzb06`): the gateway firmware in the experimental no-PSRAM profile, A/B slots on its own 16 MB table. **Untested board profile** (XZG's pins); built in CI, no release asset (`docs/no-psram.md`) |
 
 PSRAM: Thread BR modules seen so far are N4R8 (lab, 8 MB Octal), N4R2
 (2 MB Quad) and, at retail, N8R2/N8R8. Quad/Octal is the interface; the
@@ -288,12 +289,14 @@ Tuya runtime and the vendor templates take the other two), serde_json's
 second reader for `from_str` callers (~5 KB), the `sha2` crate next to
 mbedTLS's hardware SHA (~5 KB). The web UI is 46 KB of gzip (level 10).
 
-Every image detects PSRAM at boot. Without it the application is not
-started (hardware run on the N4R8 lab board with a Quad image: ~35 KB of
-internal heap left, crash once clients connected); the hub core keeps the
-Zigbee network and the web page, `/api` (503 `psram_missing`) and the
-console name the image to flash. An internal-RAM application mode needs
-about 100 KB less memory and is future work. A subscription snapshot is
+Every image detects PSRAM at boot. An image built for PSRAM that finds
+none does not start the application (hardware run on the N4R8 lab board
+with a Quad image: ~35 KB of internal heap left, crash once clients
+connected); the hub core keeps the Zigbee network and the web page,
+`/api` (503 `psram_missing`) and the console name the image to flash. An
+image built without PSRAM support runs it from internal RAM in the
+experimental no-PSRAM profile (`docs/no-psram.md`; SMLIGHT SLZB-06,
+`firmware/slzb06`, untested board profile). A subscription snapshot is
 sent as fragments of one WebSocket message, each made after the earlier
 ones are sent. Thread stacks and driver allocations always use internal
 RAM.

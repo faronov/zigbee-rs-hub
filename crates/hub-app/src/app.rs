@@ -210,6 +210,15 @@ pub struct AppConfig {
     /// The largest network map kept for every client, not only the one
     /// that asked for it (`Resources::kept_map_bytes` on the hub).
     pub kept_map_bytes: usize,
+    /// Devices the engine holds at most (`Resources::max_devices`).
+    pub max_devices: Option<usize>,
+    /// Frames each device keeps for its diagnostics
+    /// (`Resources::diag_frames`).
+    pub diag_frames: usize,
+    /// Joining opens only with this much internal heap free
+    /// ([`Platform::heap`](crate::Platform::heap); `Resources::join_min_free`):
+    /// a new device's records and models come out of it.
+    pub join_min_free: Option<usize>,
 }
 
 impl Default for AppConfig {
@@ -230,6 +239,9 @@ impl Default for AppConfig {
             ota_streams: hub_ota::stream::MAX_STREAMS,
             // As with PSRAM.
             kept_map_bytes: hub_core::resources::Resources::for_psram(1).kept_map_bytes,
+            max_devices: None,
+            diag_frames: hub_devices::device::DIAG_FRAMES,
+            join_min_free: None,
         }
     }
 }
@@ -753,7 +765,12 @@ impl Runner {
                 }
                 _ => (Box::new(builtin), None),
             };
-        let hub_cfg = HubConfig { tz_offset_s: cfg.tz_offset_s, ..HubConfig::default() };
+        let hub_cfg = HubConfig {
+            tz_offset_s: cfg.tz_offset_s,
+            max_devices: cfg.max_devices,
+            diag_frames: cfg.diag_frames,
+            ..HubConfig::default()
+        };
         let mut transport = CoordTransport::new(coord, net.clone());
         transport.records = Some(records.clone());
         let mut engine = Engine::new(transport, hub_cfg, catalog);
@@ -1172,6 +1189,12 @@ impl Runner {
                     self.pump_automations();
                     return;
                 }
+                if self.api.is_authed(sid)
+                    && let Some(frame) = self.join_refused(&text)
+                {
+                    self.send(sid, &frame);
+                    return;
+                }
                 let ext = self.catalog.as_mut().map(|c| c as &mut dyn ApiExtension<CoordTransport>);
                 for frame in self.api.handle_text_frames(&mut self.engine, sid, &text, now, ext) {
                     self.deliver(sid, frame, now);
@@ -1200,6 +1223,34 @@ impl Runner {
             },
             Input::Shutdown => {}
         }
+    }
+
+    /// The refusal of a `network/permit_join` that opens joining while the
+    /// internal heap is below [`AppConfig::join_min_free`]; `None` lets it
+    /// through (closing always goes).
+    fn join_refused(&self, text: &str) -> Option<String> {
+        let min = self.cfg.join_min_free?;
+        if !text.contains("\"network/permit_join\"") {
+            return None;
+        }
+        let v: serde_json::Value = serde_json::from_str(text).ok()?;
+        if v["type"] != "network/permit_join" || v["duration_s"].as_u64() == Some(0) {
+            return None;
+        }
+        let (free, _) = self.cfg.platform.as_ref()?.heap()?;
+        if free >= min {
+            return None;
+        }
+        let e = hub_devices::hub::ApiError::new(
+            "low_memory",
+            format!(
+                "{} KiB of internal RAM free, a new device needs the hub to keep {} KiB (no PSRAM): \
+                 remove a device or restart the hub",
+                free / 1024,
+                min / 1024
+            ),
+        );
+        Some(hub_devices::api::ServerMessage::err(v["id"].as_u64()?, e).to_text())
     }
 
     /// An `ota/*` request (`ota/block_data` read from the text): its

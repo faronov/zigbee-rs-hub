@@ -15,8 +15,9 @@ pub fn get() -> &'static Resources {
     })
 }
 
-/// Without PSRAM the app is not started (it needs about 100 KB more
-/// internal RAM than the module has left).
+/// Whether the app starts: with PSRAM, or in an image built without PSRAM
+/// support (the no-PSRAM profile). An image built for PSRAM that finds none
+/// does not start it (the other image is the remedy).
 pub fn app_allowed() -> bool {
-    !get().internal_fallback()
+    !get().internal_fallback() || cfg!(not(esp_idf_spiram))
 }

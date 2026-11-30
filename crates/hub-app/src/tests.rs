@@ -1121,14 +1121,15 @@ fn network_map_from_coordinator_tables_and_router_answers() {
 
 /// A network map over the 8 KiB the other results share: with PSRAM it is
 /// kept for every client (`topology_updated`, `network/job/result`,
-/// `network/topology` without a scan); without, only the requester gets
-/// it, no `topology_updated` says otherwise and the previous map stays.
+/// `network/topology` without a scan); with an 8 KiB limit, only the
+/// requester gets it, no `topology_updated` says otherwise and the previous
+/// map stays.
 #[test]
 fn a_large_network_map_is_kept_for_every_client_with_psram() {
     use hub_core::resources::Resources;
-    for psram in [2 * 1024 * 1024, 0] {
+    for (psram, kept) in [(2 * 1024 * 1024, Resources::for_psram(1).kept_map_bytes), (0, 8 * 1024)] {
         let r = rig(Store::volatile());
-        let app = App::start(r.ncp.clone(), AppConfig { kept_map_bytes: Resources::for_psram(psram).kept_map_bytes, ..cfg() });
+        let app = App::start(r.ncp.clone(), AppConfig { kept_map_bytes: kept, ..cfg() });
         assert!(app.wait(T, |s| s.endpoint_registered));
         let (sid, rx) = session(&app);
         form(&app, sid, &rx, 15);
@@ -1174,6 +1175,53 @@ fn a_large_network_map_is_kept_for_every_client_with_psram() {
         }
         app.shutdown();
     }
+}
+
+/// Without PSRAM joining opens only with the internal heap a new device
+/// needs; closing always goes.
+#[test]
+fn joining_needs_free_internal_heap_without_psram() {
+    let r = rig(Store::volatile());
+    let p = Arc::new(TestPlatform::default());
+    *p.heap.lock().unwrap() = Some((30 * 1024, 16 * 1024));
+    let mut c = cfg();
+    c.platform = Some(p.clone() as Arc<dyn crate::Platform>);
+    c.join_min_free = hub_core::resources::Resources::no_psram().join_min_free;
+    let app = App::start(r.ncp.clone(), c);
+    assert!(app.wait(T, |s| s.endpoint_registered));
+    let (sid, rx) = session(&app);
+    form(&app, sid, &rx, 15);
+    let refused = call(&app, sid, &rx, 2, json!({"type": "network/permit_join", "duration_s": 60}));
+    assert_eq!(err_code(&refused), "low_memory", "{refused}");
+    ok(&call(&app, sid, &rx, 3, json!({"type": "network/permit_join", "duration_s": 0})));
+    *p.heap.lock().unwrap() = Some((90 * 1024, 32 * 1024));
+    ok(&call(&app, sid, &rx, 4, json!({"type": "network/permit_join", "duration_s": 60})));
+    app.shutdown();
+}
+
+/// The no-PSRAM profile keeps no network map: the requester gets its
+/// map, nobody else can fetch it afterwards.
+#[test]
+fn the_no_psram_profile_keeps_no_network_map() {
+    use hub_core::resources::Resources;
+    let r = rig(Store::volatile());
+    let app = App::start(r.ncp.clone(), AppConfig { kept_map_bytes: Resources::no_psram().kept_map_bytes, ..cfg() });
+    assert!(app.wait(T, |s| s.endpoint_registered));
+    let (sid, rx) = session(&app);
+    form(&app, sid, &rx, 15);
+    let job = ok(&call(&app, sid, &rx, 2, json!({"type": "network/topology"})))["job"].as_u64().unwrap();
+    let map = loop {
+        let f: J = serde_json::from_str(&rx.recv_timeout(T).unwrap()).unwrap();
+        if f["type"] == "job_result" && f["job"] == job && f["partial"] == false {
+            break f["result"].clone();
+        }
+    };
+    assert!(map["nodes"].is_array(), "{map}");
+    let cached = call(&app, sid, &rx, 3, json!({"type": "network/topology", "refresh": false}));
+    assert_eq!(ok(&cached), &J::Null);
+    let by_job = call(&app, sid, &rx, 4, json!({"type": "network/job/result", "job": job}));
+    assert_eq!(err_code(&by_job), "not_found");
+    app.shutdown();
 }
 
 #[test]

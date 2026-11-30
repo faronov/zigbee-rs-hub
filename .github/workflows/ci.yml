@@ -360,3 +360,60 @@ jobs:
             target/otadata-donglem-ota1.bin
             target/release-dryrun/
             target/xtensa-esp32-espidf/release/zrh-donglem
+
+  slzb06:
+    name: zrh-slzb06 firmware (SMLIGHT SLZB-06, classic ESP32 without PSRAM; untested board profile)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: esp-rs/xtensa-toolchain@v1.7.0
+        env:
+          # espup queries the GitHub API; unauthenticated runners hit its rate limit.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          default: true
+          buildtargets: esp32
+          ldproxy: true
+          version: "1.90.0.0"
+      - name: Cache ESP-IDF and cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .embuild
+          key: slzb06-${{ runner.os }}-idf-v5.5.1-${{ hashFiles('Cargo.lock') }}
+          restore-keys: slzb06-${{ runner.os }}-idf-v5.5.1-
+      - name: Build zrh-slzb06 (the no-PSRAM profile)
+        working-directory: firmware/slzb06
+        run: cargo build --release
+      - name: Built without PSRAM support (no-PSRAM profile), keeping S32C1I (atomic on internal RAM)
+        run: |
+          cfg="$(ls -t target/xtensa-esp32-espidf/release/build/esp-idf-sys-*/out/sdkconfig | head -1)"
+          if grep -qx 'CONFIG_SPIRAM=y' "$cfg"; then echo "PSRAM support in the no-PSRAM image"; exit 1; fi
+          if grep -q 'target-feature=-s32c1i' firmware/slzb06/.cargo/config.toml; then echo "-s32c1i needs PSRAM's __atomic_* functions"; exit 1; fi
+      - name: App image (DIO 40 MHz; must fit the 6 MiB A/B slots), partition table, bootloader, full flash image
+        run: |
+          pip install --quiet "esptool>=5,<6"
+          CHIP=esp32 FLASH_SIZE=16MB FLASH_FREQ=40m MAX_APP_BYTES=6291456 tools/make-app-image.sh release target/zrh-slzb06-app.bin zrh-slzb06
+          # The self-update (firmware/end) takes images of the running family.
+          esptool --chip esp32 image-info target/zrh-slzb06-app.bin | grep -q "App version: zrh-slzb06-"
+          tools/make-partition-table.sh firmware/slzb06/partitions.csv target/partitions-slzb06.bin 16MB
+          boot="$(ls -t target/xtensa-esp32-espidf/release/build/esp-idf-sys-*/out/build/bootloader/bootloader.bin | head -1)"
+          cp "$boot" target/bootloader-slzb06.bin
+          # Blank otadata: the bootloader starts ota_0.
+          esptool --chip esp32 merge-bin -o target/zrh-slzb06-full.bin --flash-mode dio --flash-freq 40m --flash-size 16MB \
+            0x1000 target/bootloader-slzb06.bin 0x8000 target/partitions-slzb06.bin 0x20000 target/zrh-slzb06-app.bin
+      - name: Static RAM (internal DRAM/IRAM)
+        run: |
+          size="$(find .embuild/espressif/tools -name xtensa-esp32-elf-size -type f | head -1)"
+          "$size" -A target/xtensa-esp32-espidf/release/zrh-slzb06 | grep -E "^\.(iram0\.text|dram0\.(data|bss)|flash\.(text|rodata)) "
+      - uses: actions/upload-artifact@v4
+        with:
+          name: slzb06-firmware
+          path: |
+            target/zrh-slzb06-app.bin
+            target/zrh-slzb06-full.bin
+            target/partitions-slzb06.bin
+            target/bootloader-slzb06.bin
+            target/xtensa-esp32-espidf/release/zrh-slzb06

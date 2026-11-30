@@ -134,6 +134,15 @@ impl<T: ZigbeeTransport> Hub<T> {
         include_gp: bool,
         now: Millis,
     ) -> Result<J, ApiError> {
+        if duration_s > 0 && self.full() {
+            return Err(ApiError::new(
+                "device_limit",
+                format!(
+                    "the hub holds its limit of {} devices (no PSRAM): remove a device before joining another",
+                    self.devices.len()
+                ),
+            ));
+        }
         let ticket = self.answer_ticket();
         let then = Then::PermitJoin {
             gp: include_gp.then_some(duration_s),

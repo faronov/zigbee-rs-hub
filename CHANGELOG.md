@@ -30,6 +30,22 @@ install instructions and the list of merged pull requests. A pre-release
   (`watchdog`: resets, the last reason, the backoff, what holds it) and
   in the network log (`ncp_reset`).
 
+### Experimental
+
+- **Experimental no-PSRAM profile** for classic ESP32 gateways
+  (`docs/no-psram.md`): an image built without PSRAM support runs the
+  application from internal RAM with smaller limits (16 devices at most,
+  joining only with 56 KiB of RAM free, 8 diagnostics frames per device,
+  no kept network map, smaller stacks and TCP buffers, Ethernet only on
+  boards with Ethernet). Measured on
+  the Dongle Max with its PSRAM unused, it does not yet keep the 40 KB
+  margin; per-device memory is what is missing.
+- **SMLIGHT SLZB-06** (classic ESP32, LAN8720, EmberZNet): `zrh-slzb06`
+  image with A/B slots on its own 16 MB table, built in CI. **Untested
+  board profile**: no release asset yet.
+- Every image: a device takes about a quarter less memory (its resolution
+  no longer keeps a second copy of each entity).
+
 ### Fixes
 
 - **Edit loads the whole automation into the form.** Up to 0.4.4 the
