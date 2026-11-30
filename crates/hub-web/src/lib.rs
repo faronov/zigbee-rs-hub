@@ -247,6 +247,17 @@ mod tests {
         }
     }
 
+    /// Every variant's Settings tab loads the Zigbee radio card: its
+    /// loader is outside the sections a variant strips.
+    #[test]
+    fn every_variant_loads_the_radio_card() {
+        for f in Features::all() {
+            let b = build(f);
+            assert!(b.page.contains(r#"ui("radio",1).then(rdLoad)"#), "{f:?}: no loader of the radio card");
+            assert!(b.modules.iter().any(|m| m.name == "radio"), "{f:?}: no radio module");
+        }
+    }
+
     /// The page (the core) within [`PAGE_BUDGET`], each module within its
     /// budget and all of them within the total budget, in every variant
     /// (compressed as `build.rs` does); `--nocapture` prints the sizes.

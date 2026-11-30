@@ -854,11 +854,11 @@ async function gfUp(u){const p=$("#gfp");await call("firmware/begin",{size:u.len
 $("#gfb").onclick=e=>{const f=$("#gff").files[0];if(!f)return;if(gfw.replaces_stock&&!$("#gfs").checked)return toast("This update replaces SONOFF's firmware: tick the box first");
  if(confirm("Update the hub with "+f.name+" and reboot into it?"))busy(e.target,f.arrayBuffer().then(b=>gfUp(new Uint8Array(b)))).catch(x=>{$("#gfp").textContent="";toast(x.message)})};
 // gateway:end
+// The Zigbee radio card (module radio): the board's own or a remote one.
+const rdOn=onTab.settings;onTab.settings=()=>{rdOn();if(authed&&has("radio"))ui("radio",1).then(rdLoad).catch(()=>{})};
 // devmode:start
 // Developer mode (a hub setting, hub/info developer_mode): the developer
 // tools of this image (the ZCL console); the hub serves their modules only then.
-// The Zigbee radio card (module radio): the board's own or a remote one.
-const rdOn=onTab.settings;onTab.settings=()=>{rdOn();if(authed&&has("radio"))ui("radio",1).then(rdLoad).catch(()=>{})};
 const dvOn=onTab.settings;onTab.settings=()=>{dvOn();$("#dvr").classList.toggle("hide",hub.developer_mode==null);$("#dvm").checked=!!hub.developer_mode};
 $("#dvm").onchange=e=>act("hub/developer/set",{enabled:e.target.checked}).then(r=>{hub.developer_mode=r.developer_mode;tabs()},()=>{e.target.checked=!!hub.developer_mode});
 // devmode:end
