@@ -866,6 +866,7 @@ function diag(reset,b){busy(b,act("network/diagnostics",reset?{reset:true}:{}).t
  row("PTA (Wi-Fi coexistence)",d.pta.capable?(n.pta_coex?"on":"off"):"not wired / not supported");
  if(f.nwk!=null)row("Frame counters","NWK "+f.nwk+" / APS "+f.aps);
  if(d.tx_power_set!=null)row("TX power set",d.tx_power_set+" dBm");
+ const w=d.watchdog;if(w)row("NCP watchdog",w.resets+" resets"+(w.last_reason?", last: "+w.last_reason.replace("_"," ")+" ("+dur(w.last_reset_s)+" ago)":"")+(w.held?", held: "+w.held:""));
  for(const c of d.counters)row(c.group+" · "+c.name,c.value);
  for(const c of d.host_link)row("host link · "+c.name,c.value);
  box.append(t);if(d.unsupported.length)box.append(el("p",{class:"mut"},"Not in this NCP firmware: "+d.unsupported.join(", ")));

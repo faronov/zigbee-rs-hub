@@ -7,6 +7,17 @@ use super::*;
 impl<T: Transport, C: Clock> Worker<T, C> {
     pub(super) fn admin(&mut self, job: Job) {
         let Job { op, slot } = job;
+        // The watchdog judges none of these (nor the NCP resets of a
+        // restore); a scan has the radio for minutes.
+        self.wd_hold = match op {
+            Op::Form(_) => Some("form"),
+            Op::LeaveReset => Some("network reset"),
+            Op::EnergyScan { .. } | Op::ActiveScan { .. } => Some("scan"),
+            Op::ChangeChannel(_) => Some("channel change"),
+            Op::Backup { .. } => Some("backup"),
+            Op::RestoreCheck(..) | Op::Restore(..) => Some("restore"),
+            _ => self.wd_hold,
+        };
         let answer = match op {
             Op::Form(p) => Answer::Form(self.form(p)),
             Op::LeaveReset => Answer::Unit(self.leave_reset()),
@@ -442,6 +453,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     pub(super) fn diagnostics(&mut self, reset: bool) -> Diagnostics {
         let mut d = Diagnostics {
             tx_power_set: self.tx_power,
+            watchdog: self.shared.watchdog.lock().unwrap().clone(),
             ..Diagnostics::default()
         };
         let cmd = if reset {
@@ -547,6 +559,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             (0x020A, "bad_frames", host.bad_frames),
             (0x020B, "unexpected_responses", host.unexpected_responses),
             (0x020C, "callbacks_trailing", host.callbacks_trailing),
+            (0x020D, "command_timeouts", host.timeouts),
             (0x0301, "uart_overruns", c.line.overruns),
             (0x0302, "uart_line_errors", c.line.errors),
             (0x0401, "start_ms", t.total_ms),

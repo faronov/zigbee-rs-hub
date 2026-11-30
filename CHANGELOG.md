@@ -8,6 +8,27 @@ install instructions and the list of merged pull requests. A pre-release
 
 ## Unreleased
 
+### New
+
+- **NCP health watchdog** (S3 with the H2, Dongle Max on ZRHP and on
+  EmberZNet): an NCP whose link still answers but whose Zigbee stack is
+  stuck is reset. Since 0.4.2 the Dongle Max keeps a running zigbee-rs NCP
+  at the hub's start (for its boot log), and the S3 resets only an H2 that
+  does not answer at all, so such an NCP stayed stuck until a power cycle.
+  The hub now watches objective signals: 5 requests in a row the NCP did
+  not answer (within 2 min), 3 keepalives in a row unanswered (a cheap
+  status request after a minute without any answer, so a quiet network
+  without devices answers them and is never reset), or the session or the
+  network not up for 5 minutes. It resets through the board's reset line
+  (the H2's EN, the MG24's GPIO15), else the backend's own reset; the
+  first reset at once, then at least 5 minutes apart, doubling up to once
+  an hour. Never during an NCP update or the Gecko bootloader, a trial NCP
+  image, a backup, restore, network reset, formation, scan or channel
+  change, the restore onto a freshly flashed MG24, in bridge mode or
+  `hub rom`. Each reset is in the hub's log, in `network/diagnostics`
+  (`watchdog`: resets, the last reason, the backoff, what holds it) and
+  in the network log (`ncp_reset`).
+
 ### Fixes
 
 - **Edit loads the whole automation into the form.** Up to 0.4.4 the

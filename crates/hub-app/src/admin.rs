@@ -1720,7 +1720,7 @@ fn energy_result(
 
 /// The `network/diagnostics` result frame.
 fn diagnostics(d: &Diagnostics, id: u64) -> Result<String, ApiError> {
-    let mut w = Jw::result(id, 700 + 75 * d.counters.len() + 50 * d.host_link.len())?;
+    let mut w = Jw::result(id, 950 + 75 * d.counters.len() + 50 * d.host_link.len())?;
     w.obj().key("ncp");
     match &d.status {
         Some(s) => {
@@ -1776,6 +1776,22 @@ fn diagnostics(d: &Diagnostics, id: u64) -> Result<String, ApiError> {
     if let Some(l) = &d.ncp_log {
         w.key("ncp_log").obj().key("level").num(l.level).key("forwarded").num(l.forwarded);
         w.key("suppressed").num(l.suppressed).key("dropped").num(l.dropped).end_obj();
+    }
+    if let Some(g) = &d.watchdog {
+        let opt = |w: &mut Jw, k: &str, v: Option<u64>| {
+            w.key(k);
+            match v {
+                Some(v) => w.num(v),
+                None => w.null(),
+            };
+        };
+        w.key("watchdog").obj().key("resets").num(g.resets);
+        w.opt_str("last_reason", g.last_reason.map(|r| r.as_str()));
+        opt(&mut w, "last_reset_s", g.last_reset_s);
+        w.key("backoff_s").num(g.backoff_s).opt_str("held", g.held);
+        w.key("timeouts").num(g.timeouts).key("probe_misses").num(g.probe_misses).key("probes").num(g.probes);
+        opt(&mut w, "not_ready_s", g.not_ready_s);
+        w.key("deferred").num(g.deferred).key("failed").num(g.failed).key("reset_line").num(g.reset_line).end_obj();
     }
     w.key("unsupported").arr();
     for u in &d.unsupported {

@@ -74,6 +74,13 @@ pub trait NcpControl: Send {
     /// 1–3). Manual/development path only: the hub never does this on its
     /// own, and after it the byte stream belongs to the operator's flasher.
     fn enter_rom_loader(&mut self) -> io::Result<()>;
+
+    /// Why the lines or the NCP's port are not the host core's now (an
+    /// NCP updater has them): the NCP health watchdog judges nothing
+    /// meanwhile. `None`: they are.
+    fn busy(&self) -> Option<&'static str> {
+        None
+    }
 }
 
 /// In-memory full-duplex pipe (tests and the simulated NCP).

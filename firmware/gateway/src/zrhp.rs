@@ -95,4 +95,8 @@ impl NcpControl for Mg24Lines {
     fn enter_rom_loader(&mut self) -> io::Result<()> {
         Err(io::Error::new(io::ErrorKind::Unsupported, "the MG24's Gecko bootloader is entered by the NCP updater (ncp/update/start)"))
     }
+
+    fn busy(&self) -> Option<&'static str> {
+        crate::ncp::watchdog_hold()
+    }
 }

@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use hub_coord::watchdog::{Health, Stuck, Verdict, Watchdog, WatchdogReport};
 use hub_coord::{
     ApsDst, ApsRequest, BackendConfig, Beacon, ChannelChange, Child, Code, CoordError, CoordEvent,
     CoordStatus, Coordinator, DiagCounter, Diagnostics, EndpointConfig, EnergyChannel, EventQueue,
@@ -135,6 +136,8 @@ pub(crate) struct Shared {
     pub(crate) status: Mutex<CoordStatus>,
     pub(crate) tx_power: Mutex<Option<i8>>,
     pub(crate) stopped: AtomicBool,
+    /// The watchdog's last report (refreshed once a second).
+    pub(crate) watchdog: Mutex<Option<WatchdogReport>>,
 }
 
 fn initial_status() -> CoordStatus {
@@ -186,6 +189,7 @@ impl EzspCoordinator {
             status: Mutex::new(initial_status()),
             tx_power: Mutex::new(opts.tx_power),
             stopped: AtomicBool::new(false),
+            watchdog: Mutex::new(None),
         });
         let stack = opts.worker_stack;
         let confirm_timeout = opts.confirm_timeout;
@@ -489,6 +493,13 @@ struct Worker<T: Transport, C: Clock> {
     /// sessions (by configuration ID).
     fits: BTreeMap<u8, Fit>,
     report_at: u64,
+    // NCP health watchdog.
+    wd: Option<Watchdog>,
+    /// The host's (responses, timeouts) it last saw.
+    wd_seen: (u32, u32),
+    wd_at: u64,
+    /// A job that holds it ran since its last second.
+    wd_hold: Option<&'static str>,
 }
 
 /// How a capacity ([`is_capacity`]) fitted the NCP.
@@ -556,6 +567,10 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     ) -> Self {
         let backoff_ms = opts.retry_min.as_millis() as u64;
         let tx_power = opts.tx_power;
+        let wd = opts
+            .watchdog
+            .clone()
+            .map(|c| Watchdog::new(c, host.now_ms()));
         Self {
             host,
             rx,
@@ -604,6 +619,10 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             failed_starts: 0,
             fits: BTreeMap::new(),
             report_at: 0,
+            wd,
+            wd_seen: (0, 0),
+            wd_at: 0,
+            wd_hold: None,
         }
     }
 
@@ -619,6 +638,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             if !self.take_inbox() || self.events.is_closed() {
                 break;
             }
+            self.watchdog_tick();
             if self.lost {
                 self.lose_session();
                 continue;
@@ -655,6 +675,103 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             self.service();
         }
         self.stopped();
+    }
+
+    /// The NCP health watchdog's second ([`hub_coord::watchdog`]): the
+    /// host's command counters, the session and network, the holds; then
+    /// a keepalive (`networkState`) or a reset when it says so. Only from
+    /// the loop, never inside a job.
+    fn watchdog_tick(&mut self) {
+        let now = self.now();
+        if self.wd.is_none() || now < self.wd_at {
+            return;
+        }
+        self.wd_at = now + 1000;
+        let h = self.host.counters().host;
+        let (r0, t0) = std::mem::replace(&mut self.wd_seen, (h.responses, h.timeouts));
+        let health = match self.state {
+            SessionState::Ready if self.net == NetState::FormedDown => Health::NotReady,
+            SessionState::Ready => Health::Ready,
+            SessionState::Incompatible | SessionState::Stopped => Health::Exempt,
+            SessionState::Down | SessionState::Negotiating | SessionState::Resuming => {
+                Health::NotReady
+            }
+        };
+        let held = self
+            .wd_hold
+            .take()
+            .or(self.restoring.as_ref().map(|_| "restore"))
+            .or_else(|| self.opts.line.as_ref().and_then(|l| l.busy()));
+        let Some(wd) = self.wd.as_mut() else { return };
+        // Any answer in this second: the NCP's stack runs.
+        if h.responses != r0 {
+            wd.answered(now);
+        } else {
+            for _ in 0..h.timeouts.wrapping_sub(t0).min(64) {
+                wd.timed_out(now);
+            }
+        }
+        wd.observe(now, health);
+        let verdict = wd.poll(now, held);
+        match verdict {
+            Verdict::Ok => {}
+            Verdict::Probe => {
+                let answered = match self.host.network_state() {
+                    Ok(_) => true,
+                    Err(e) if is_link_error(&e) => {
+                        self.link_error(&e);
+                        return self.watchdog_publish();
+                    }
+                    Err(HostError::Timeout { .. }) => false,
+                    Err(_) => true,
+                };
+                let now = self.now();
+                if let Some(wd) = self.wd.as_mut() {
+                    wd.probed(now, answered);
+                }
+            }
+            Verdict::Reset(why) => {
+                let ok = self.watchdog_reset(why);
+                let now = self.now();
+                if let Some(wd) = self.wd.as_mut() {
+                    wd.reset_done(now, why, ok);
+                }
+            }
+        }
+        self.watchdog_publish();
+    }
+
+    /// The watchdog's reset: the reset line, then a new session (its ASH
+    /// reset restarts the NCP, the line or not). `true` when the line, if
+    /// any, took it.
+    fn watchdog_reset(&mut self, why: Stuck) -> bool {
+        let ok = match &self.opts.line {
+            Some(line) => {
+                warn!("ezsp: NCP watchdog: {why}; resetting the NCP through its reset line");
+                line.reset()
+                    .inspect_err(|e| warn!("ezsp: NCP watchdog: reset line: {e}"))
+                    .is_ok()
+            }
+            None => {
+                warn!(
+                    "ezsp: NCP watchdog: {why}; resetting the NCP with a new session (no reset line)"
+                );
+                true
+            }
+        };
+        if self.up {
+            self.lost = true;
+        } else {
+            self.retry_at = self.now();
+        }
+        ok
+    }
+
+    fn watchdog_publish(&self) {
+        let Some(wd) = &self.wd else { return };
+        let mut r = wd.report(self.now());
+        r.reset_line = self.opts.line.is_some();
+        *self.shared.watchdog.lock().unwrap() = Some(r);
     }
 
     /// Moves the inbox into the queues; `false` on `Stop`.

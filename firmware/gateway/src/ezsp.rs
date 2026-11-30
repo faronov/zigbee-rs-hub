@@ -107,6 +107,25 @@ impl Transport for BackendPort {
     }
 }
 
+/// The MG24's reset line (GPIO15) for the EZSP backend's NCP health
+/// watchdog; held while the NCP updater has the UART
+/// ([`crate::ncp::watchdog_hold`]).
+#[derive(Debug)]
+pub struct Mg24Line;
+
+impl hub_coord::watchdog::NcpLine for Mg24Line {
+    fn reset(&self) -> io::Result<()> {
+        if !uart::parked() {
+            lines::reset_to_app();
+        }
+        Ok(())
+    }
+
+    fn busy(&self) -> Option<&'static str> {
+        crate::ncp::watchdog_hold()
+    }
+}
+
 fn printable(b: &[u8]) -> String {
     let end = b.iter().position(|&c| c == 0 || c == 0xFF).unwrap_or(b.len());
     b[..end].iter().map(|&c| if (0x20..0x7F).contains(&c) { c as char } else { '.' }).collect()

@@ -1708,3 +1708,122 @@ fn a_removal_asks_a_router_to_leave_and_erases_other_keys() {
         rig.finish();
     }
 }
+
+/// The reset line of the watchdog tests: the virtual times of its resets,
+/// each a hardware reset of the simulated NCP; `busy` as the Dongle Max's
+/// while its NCP updater has the UART.
+#[derive(Debug, Default)]
+struct WdLine {
+    sim: std::sync::Mutex<Option<Sim>>,
+    resets: std::sync::Mutex<Vec<u64>>,
+    busy: std::sync::atomic::AtomicBool,
+}
+
+impl hub_coord::watchdog::NcpLine for WdLine {
+    fn reset(&self) -> std::io::Result<()> {
+        let sim = self.sim.lock().unwrap().clone().unwrap();
+        self.resets.lock().unwrap().push(sim.now_ms());
+        sim.hardware_reset(ResetCode::POWER_ON);
+        Ok(())
+    }
+    fn busy(&self) -> Option<&'static str> {
+        self.busy
+            .load(std::sync::atomic::Ordering::SeqCst)
+            .then_some("ncp update")
+    }
+}
+
+/// A session on the virtual clock at up to 1000× real time (a 1 s poll),
+/// with the default (production) watchdog and `line`.
+fn watched(line: &Arc<WdLine>) -> Rig {
+    let mut o = opts();
+    o.poll = Duration::from_secs(1);
+    o.line = Some(line.clone());
+    let mut rig = Rig::with(sim(13), o, Faults::none(), EVENT_SLOTS);
+    rig.sim.set_pace(Some(1000));
+    *line.sim.lock().unwrap() = Some(rig.sim.clone());
+    rig.next_up();
+    rig
+}
+
+/// Runs until the virtual clock reaches `at` (ms), or `stop`.
+fn run_to(rig: &mut Rig, at: u64, stop: impl Fn() -> bool) {
+    let t = Instant::now();
+    while rig.sim.now_ms() < at && !stop() {
+        rig.drain();
+        assert!(
+            t.elapsed() < Duration::from_secs(60),
+            "virtual {} ms",
+            rig.sim.now_ms()
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// A stuck NCP (ASH acknowledges, no EZSP response): missed keepalives
+/// reset it once through its reset line; still stuck after it, the next
+/// reset waits for the backoff (5 min).
+#[test]
+fn watchdog_resets_a_stuck_ncp_once_then_backs_off() {
+    use hub_coord::watchdog::Stuck;
+    let line = Arc::new(WdLine::default());
+    let mut rig = watched(&line);
+    let t0 = rig.sim.now_ms();
+    rig.sim.ncp(|n| n.mute(true));
+    run_to(&mut rig, t0 + 3_600_000, || {
+        line.resets.lock().unwrap().len() >= 2
+    });
+    let resets = line.resets.lock().unwrap().clone();
+    assert!(resets.len() >= 2, "{resets:?} {:?}", rig.admin.watchdog());
+    // Three keepalives a minute apart (and the grace after the start).
+    assert!(
+        resets[0] - t0 >= 150_000 && resets[0] - t0 <= 300_000,
+        "{}",
+        resets[0] - t0
+    );
+    // The backoff, plus a session start that was under way (its 2 s
+    // command timeouts).
+    let gap = resets[1] - resets[0];
+    assert!((300_000..=310_000).contains(&gap), "{gap}");
+    let r = rig.admin.watchdog().unwrap();
+    assert!(r.resets >= 2 && r.reset_line && r.deferred >= 1, "{r:?}");
+    assert!(
+        r.last_reason.is_some_and(|w| w != Stuck::Keepalive),
+        "{r:?}"
+    );
+    rig.finish();
+}
+
+/// A healthy network without traffic answers the keepalives: never reset.
+#[test]
+fn watchdog_never_resets_a_quiet_healthy_ncp() {
+    let line = Arc::new(WdLine::default());
+    let mut rig = watched(&line);
+    let t0 = rig.sim.now_ms();
+    run_to(&mut rig, t0 + 3_600_000, || false);
+    let r = rig.admin.watchdog().unwrap();
+    assert!(r.probes >= 30, "{r:?}");
+    assert_eq!(
+        (r.resets, r.probe_misses, r.timeouts, r.deferred),
+        (0, 0, 0, 0),
+        "{r:?}"
+    );
+    assert!(line.resets.lock().unwrap().is_empty());
+    rig.finish();
+}
+
+/// While an NCP updater has the UART (the Dongle Max's Gecko bootloader),
+/// a silent NCP is not reset.
+#[test]
+fn watchdog_holds_during_an_ncp_update() {
+    let line = Arc::new(WdLine::default());
+    let mut rig = watched(&line);
+    line.busy.store(true, std::sync::atomic::Ordering::SeqCst);
+    rig.sim.ncp(|n| n.mute(true));
+    let t0 = rig.sim.now_ms();
+    run_to(&mut rig, t0 + 3_600_000, || false);
+    let r = rig.admin.watchdog().unwrap();
+    assert_eq!((r.held, r.resets), (Some("ncp update"), 0), "{r:?}");
+    assert!(line.resets.lock().unwrap().is_empty());
+    rig.finish();
+}

@@ -148,7 +148,13 @@ pub fn start(board: &BoardProfile) -> Option<App> {
         _ => {
             let port = ezsp::BackendPort::from_claim(claim);
             let link = LINK.get_or_init(Arc::default).clone();
-            let opts = EzspOptions { baud: board.uart.line.baud, flow_control: board.uart.line.flow, link: Some(link), ..Default::default() };
+            let opts = EzspOptions {
+                baud: board.uart.line.baud,
+                flow_control: board.uart.line.flow,
+                link: Some(link),
+                line: Some(Arc::new(ezsp::Mg24Line)),
+                ..Default::default()
+            };
             Backend::ezsp(port, SystemClock::default(), opts, store)
         }
     };

@@ -33,7 +33,7 @@
 
 use std::collections::VecDeque;
 use std::fmt;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
@@ -428,9 +428,15 @@ pub enum DriverEvent {
     /// An NCP → host request (`TBL_LOOKUP`, `TBL_WRITEBACK`); answer it with
     /// [`Client::respond`].
     Request(Message),
+    /// About once a second ([`TICK`]), session or not: the lifecycle's
+    /// periodic work (the NCP health watchdog).
+    Tick,
     /// The driver stopped.
     Stopped,
 }
+
+/// The period of [`DriverEvent::Tick`].
+pub const TICK: Duration = Duration::from_secs(1);
 
 enum Input {
     Rx(Vec<u8>),
@@ -465,6 +471,10 @@ struct Shared {
     stop: AtomicBool,
     /// The reader thread has returned (it no longer reads the port).
     reader_done: AtomicBool,
+    /// Responses received (any request's), and requests sent that got
+    /// none in time: the NCP health watchdog's signals.
+    responses: AtomicU32,
+    timeouts: AtomicU32,
 }
 
 /// Handle to a running driver. Cheap to clone; every method is thread-safe.
@@ -631,6 +641,14 @@ impl Client {
         *self.shared.counters.lock().unwrap()
     }
 
+    /// Responses the NCP sent (to any request) and requests it did not
+    /// answer in time (sent, then no response by their timeout; neither
+    /// held nor waiting for a confirm), since the start: what the NCP
+    /// health watchdog watches.
+    pub fn health(&self) -> (u32, u32) {
+        (self.shared.responses.load(Ordering::Relaxed), self.shared.timeouts.load(Ordering::Relaxed))
+    }
+
     /// Where answered requests spent their time (since the start or the
     /// last [`Client::take_latency`]).
     pub fn take_latency(&self) -> CallLatency {
@@ -711,6 +729,8 @@ where
         cv: Condvar::new(),
         stop: AtomicBool::new(false),
         reader_done: AtomicBool::new(false),
+        responses: AtomicU32::new(0),
+        timeouts: AtomicU32::new(0),
     });
     let client = Client {
         input: input.clone(),
@@ -901,6 +921,8 @@ struct Driver<T: PortTx> {
     sent_caps: u64,
     /// This session negotiated twice already (opt-in bits).
     renegotiated: bool,
+    /// The next [`DriverEvent::Tick`].
+    tick_at: Instant,
 }
 
 impl<T: PortTx> Driver<T> {
@@ -935,6 +957,7 @@ impl<T: PortTx> Driver<T> {
             established_at: now,
             line_idx: 0,
             line_since: now,
+            tick_at: now + TICK,
             cookie,
             sent_caps: 0,
             renegotiated: false,
@@ -1249,7 +1272,10 @@ impl<T: PortTx> Driver<T> {
 
     fn on_message(&mut self, m: Message) {
         match m.kind {
-            Kind::Response => self.on_response(m),
+            Kind::Response => {
+                self.shared.responses.fetch_add(1, Ordering::Relaxed);
+                self.on_response(m)
+            }
             Kind::Event => {
                 if m.msg_id == ids::EVT_NCP_READY {
                     match m.decode::<EvtNcpReady>() {
@@ -1608,13 +1634,20 @@ impl<T: PortTx> Driver<T> {
 
     fn timers(&mut self) {
         let now = Instant::now();
-        let expired: Vec<(u16, bool)> = self
+        if now >= self.tick_at {
+            self.tick_at = now + TICK;
+            self.emit(DriverEvent::Tick);
+        }
+        let expired: Vec<(u16, bool, bool)> = self
             .pending
             .iter()
             .filter(|(_, p)| now >= self.deadline(p))
-            .map(|(t, p)| (*t, p.internal.is_some()))
+            .map(|(t, p)| (*t, p.internal.is_some(), matches!(p.state, PState::Sent(_))))
             .collect();
-        for (tid, internal) in expired {
+        for (tid, internal, sent) in expired {
+            if sent && !internal {
+                self.shared.timeouts.fetch_add(1, Ordering::Relaxed);
+            }
             if internal {
                 warn!("zrhp: no answer to the session handshake; reopening");
                 self.pending.remove(&tid);

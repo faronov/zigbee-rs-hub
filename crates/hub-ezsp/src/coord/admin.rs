@@ -252,6 +252,10 @@ impl NetworkAdmin for EzspAdmin {
         }
     }
 
+    fn watchdog(&self) -> Option<hub_coord::watchdog::WatchdogReport> {
+        self.shared.watchdog.lock().unwrap().clone()
+    }
+
     fn diagnostics(&self, _groups: u8, reset: bool) -> Diagnostics {
         match self.run(Op::Diagnostics { reset }) {
             Some(Answer::Diagnostics(d)) => d,

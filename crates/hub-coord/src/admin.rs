@@ -232,6 +232,8 @@ pub struct Diagnostics {
     pub ezsp_hashed_tclk: Option<bool>,
     /// The NCP's log ([`NetworkAdmin::ncp_log`]), when the backend has it.
     pub ncp_log: Option<NcpLog>,
+    /// The NCP health watchdog ([`crate::watchdog`]), when it runs.
+    pub watchdog: Option<crate::watchdog::WatchdogReport>,
     /// Requests the NCP does not implement.
     pub unsupported: Vec<&'static str>,
     /// Other failures, one line each.
@@ -590,6 +592,12 @@ pub trait NetworkAdmin: Send + Sync {
     /// threads, which have no `Coordinator`: the network a job acts on,
     /// the NCP a backup names. `None`: not known here.
     fn status(&self) -> Option<CoordStatus> {
+        None
+    }
+
+    /// The NCP health watchdog's report ([`crate::watchdog`]; no I/O):
+    /// the application logs its resets. `None`: the backend runs none.
+    fn watchdog(&self) -> Option<crate::watchdog::WatchdogReport> {
         None
     }
 

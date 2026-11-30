@@ -918,6 +918,20 @@ fn restart_hub() {
 /// The restore under way (`ncp/update/restore` and the boot's).
 static RESTORING: Mutex<bool> = Mutex::new(false);
 
+/// Why the hub's NCP health watchdog leaves the MG24 alone now: the NCP
+/// updater has its UART (an update, the Gecko bootloader found at boot),
+/// or the network kept before an update goes onto the new firmware (its
+/// first session).
+pub fn watchdog_hold() -> Option<&'static str> {
+    if uart::parked() {
+        Some("ncp update")
+    } else if *RESTORING.lock().unwrap() {
+        Some("restore")
+    } else {
+        None
+    }
+}
+
 /// The hub started: the network kept before an NCP update goes onto the
 /// new NCP when that update asked for it.
 pub fn after_start() {

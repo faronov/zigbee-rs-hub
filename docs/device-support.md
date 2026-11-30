@@ -2620,7 +2620,10 @@ code feels familiar:
   `devices/remove` wait for the device's confirmation, as Zigbee2MQTT's
   (the answers `removed`, `removing`, the error `remove_failed`; `wait`,
   `cancel`; the event `device_removal`, 14.2), and added the device
-  record's `removal` fields (4.1).
+  record's `removal` fields (4.1). Added later within 1.6: `watchdog` in
+  `network/diagnostics` and the network log's `ncp_reset` (14.6, the NCP
+  health watchdog); the `gp` snapshot's Green Power binding records are
+  `gp_bindings` (14.5; they were a second `bindings`).
 - Subscriptions first deliver a **snapshot** (all devices/entities/states with
   the current `seq`), then deltas with increasing `seq`, so a client never
   misses a change between "list" and "subscribe".
@@ -2697,6 +2700,7 @@ device the hub does not know too) — `{"topic": "device_network", "event":
 | `announced` | a Device_annce; `prev_nwk` when the address changed |
 | `left` | `reason` `self` or `removed` (after `devices/remove`); `rejoin` when the backend says (ZRHP flags bit 0; EZSP's trust center does not). A leave of an address the device no longer has is logged with that address; the device stays available (4.6) |
 | `aged_out` | ZRHP only (`EVT_DEVICE_LEFT` reason 4): the NCP dropped it from its child table after a timeout; not a leave (4.6), not counted in `leaves`, the host store keeps its record |
+| `ncp_reset` | Not a device's: the NCP health watchdog (14.6) reset the coordinator; `device` is the coordinator (`hub/info` `coordinator_ieee`), `nwk` 0, `reason` `timeouts`, `keepalive` or `not_ready` |
 
 ZRHP: `EVT_DEVICE_JOINED` `join_type` (0 association, 1 secured rejoin,
 2 trust center rejoin, 3 direct) and `decision`, `EVT_DEVICE_LEFT`; EZSP:
@@ -2848,13 +2852,42 @@ codes: `failed` (anything else), `device_unavailable` (NCP link lost),
 `no_space` (the result does not fit the hub's free memory; large results are
 written as text with fallible allocation, never as a JSON tree).
 
+**NCP health watchdog** (both backends, `hub_coord::watchdog`). An NCP
+whose link still answers but whose Zigbee stack is stuck is reset through
+the backend's recovery path: the board's reset line (the S3's EN line to
+the H2, the Dongle Max's GPIO15 to the MG24), else ZRHP `SYS_RESET` or,
+on EZSP, a new session (its ASH reset restarts the NCP). It judges
+objective signals only, once a second:
+
+| Signal | Threshold (default) |
+|---|---|
+| Requests the NCP did not answer at all (no response within the backend's command timeout; a device that does not answer is not one), in a row | 5 within 2 min |
+| Keepalives (ZRHP `SYS_GET_STATUS`, EZSP `networkState`), sent after 1 min without any answer while the session is ready, unanswered in a row (10 s each) | 3 (about 3 min) |
+| The session down or not ready, or the hub's network formed but not up (ZRHP: the stored network, EZSP: `formed_down`) | 5 min |
+
+A quiet network (no devices, no traffic) answers the keepalives and is
+never reset. Nothing is judged in the 2 min after the start, a reset or
+the end of a hold, nor while: a ZRHP NCP image is staged or activated
+(`FW_*`, e.g. through `hubctl`), a trial image runs unconfirmed (a reset
+would roll it back), a backup, restore, network reset, formation, scan or
+channel change runs, the Dongle Max's NCP updater has the MG24's UART
+(`ncp/update`, the Gecko bootloader) or the network kept before an update
+goes onto the new firmware (the new image's first session), the NCP is
+incompatible, the host core stopped or observes read-only (`hubctl
+--read-only`); bridge mode (and `hub rom`, which reboots into it) runs no
+hub. Resets back off: the first at once, the next at least 5 min later,
+doubling up to 1 h (the highest rate); healthy for 1 h after its last
+reset, it starts from 5 min again. Each reset is logged (warning), counted
+in `network/diagnostics` `watchdog` and logged in the network log as
+`ncp_reset` (`network/events`, event `device_network`).
+
 | Type | Parameters | Result |
 |---|---|---|
 | `network/energy_scan` | `channels` (list, default 11–26), `duration_exp` (0–8, default 3: ≈ 0.14 s per channel), `passes` (1–10, default 1; `count` is the old name) | **background job** (below). Result: `passes` (done), `passes_requested`, `cancelled`, `channels`: [{`channel`, `energy` (average over the passes, 0–255), `energy_max` (peak), `max_rssi_dbm` (peak), `wifi_overlap`, `score`}], `current`, `wifi_channel` (the hub's own Wi-Fi channel, when known), `recommended`, `duration_ms`; a partial result after every pass but the last. `score` (lower is better) = 4 × energy, +1000 under the hub's 20 MHz Wi-Fi channel (Wi-Fi 1 → 11–14, 6 → 16–19, 11 → 21–24), +120 next to it, +160 for 26, +30 off the Light Link primaries 11/15/20/25 |
 | `network/active_scan` | `channels` (list, default 11–26), `duration_exp` (0–6, default 3) | **background job**. Result: `networks`: [{`channel`, `pan_id`, `ext_pan_id` (big-endian hex), `src` (the beacon's sender), `lqi`, `rssi`, `permit_join`, `stack_profile`, `update_id`, `beacons` (how many were heard), `own` (this hub's network)}] — one entry per network and channel, from its best beacon (every router beacons; ZRHP `NWK_ACTIVE_SCAN` 0x010A); `duration_ms`. `unsupported` on NCP images without it |
 | `network/change_channel` | `channel` (11–26) | `channel`, `nwk_update_id` once the NCP tuned (ZRHP `NWK_CHANGE_CHANNEL`: `Mgmt_NWK_Update_req` broadcast, switch ≈ 9 s later); the store follows. Sleepy devices find the network by their rejoin scan |
 | `network/set_tx_power` | `dbm` (antenna-referred) | `requested_dbm`, `applied_dbm` (the NCP clamps and rounds down to its radio's steps: ESP32-H2 −24…+20, ESP32-C6 −15…+20 dBm, 3 dB; EFR32MG24 −24…+20 dBm with the 20 dBm PA, −30…+10 dBm with the 10 dBm PA); persisted in the host store and re-applied after every NCP restart. API 1.5: when the NCP reports its range (`tx_power_min`, `tx_power_max`) the hub clamps `dbm` to it first and keeps the clamped value. `network/info` reports `tx_power` (applied, absent while the NCP reports 0x7F, unknown) and `tx_power_requested`. Until it is set a ZRHP NCP keeps its own default (the hub forms with `NWK_FORM.tx_power` 0, "keep"); the Dongle Max's zigbee-rs NCP starts at +8 dBm (images after NCP 0.1.3) |
-| `network/diagnostics` | `reset` (bool), `groups` (`DIAG` group mask, default all) | `ncp` (`SYS_GET_STATUS`: `uptime_s`, `free_aps_slots`, `pta_coex`, `key_export_locked`, `permit_join`, …), `counters` [{`id`, `group`, `name`, `value`}] (`DIAG_GET_COUNTERS`), `frame_counters`, `host_link` (the hub's link counters), `pta` {`capable`, `enabled`}, `tx_power_set`, `ezsp_hashed_tclk` (ZRHP: the NCP keeps an EZSP backup's hashed link key root and derives the devices' keys from it, capability bit 14), `ncp_log` (as `network/ncp_log`, ZRHP), `unsupported` (commands the NCP lacks), `errors` |
+| `network/diagnostics` | `reset` (bool), `groups` (`DIAG` group mask, default all) | `ncp` (`SYS_GET_STATUS`: `uptime_s`, `free_aps_slots`, `pta_coex`, `key_export_locked`, `permit_join`, …), `counters` [{`id`, `group`, `name`, `value`}] (`DIAG_GET_COUNTERS`), `frame_counters`, `host_link` (the hub's link counters), `pta` {`capable`, `enabled`}, `tx_power_set`, `ezsp_hashed_tclk` (ZRHP: the NCP keeps an EZSP backup's hashed link key root and derives the devices' keys from it, capability bit 14), `ncp_log` (as `network/ncp_log`, ZRHP), `watchdog` (the NCP health watchdog, below: `resets`, `last_reason` (`timeouts`, `keepalive`, `not_ready`, or null), `last_reset_s` (seconds since the last reset, or null), `backoff_s` (seconds until it may reset again, 0: now), `held` (why it judges nothing now: `ncp update`, `trial image`, `backup`, `restore`, `network reset`, `form`, `scan`, `channel change`; or null), `timeouts` (requests in a row the NCP did not answer), `probe_misses` (keepalives in a row without an answer), `probes` (keepalives sent), `not_ready_s` (seconds the session or the hub's network has not been ready, or null), `deferred` (stuck episodes the backoff held back), `failed` (resets whose line or request failed), `reset_line` (the board resets the NCP through a line; else the backend's soft reset)), `unsupported` (commands the NCP lacks), `errors` |
 | `network/ncp_log` | `level` (0 off, 1 error … 5 trace; absent: read) | `level`, `forwarded` (records written to the hub's log), `suppressed` (over the rate limit: 16 at once, then 2 a second), `dropped` (by the NCP, its log full). ZRHP only: the hub grants the NCP's LOG endpoint credit, and its log records (first the ones it kept since its reset: crystal tuning, IEEE source, NV state) go into the hub's log under the target `ncp` up to `level` (default 3, info, the NCP's own default); debug and trace records (levels 4 and 5) at info, `D:` or `T:` before their text, as the firmware logs nothing below info; a level set is kept in the host store and sent to the NCP in every session (`SYS_SET_CONFIG` `log_level`). Console (Dongle Max): `ncp log [on|off|level <n>]` |
 | `network/topology` | `refresh` (default true: a **background job**; false answers at once with the last map the hub kept, null before the first scan: maps up to 96 KiB with PSRAM, 8 KiB without (`Resources::kept_map_bytes`); a larger one goes only to the session that scanned, in its `job_result`, and the previous map stays), `routes` (default true) | `nodes` [{`nwk`, `ieee`, `type` (`coordinator`/`router`/`end_device`/`unknown`), `device`, `name`, `scanned`, `error`}], `links` [{`source`, `target` (NWK), `lqi`, `relationship`, `depth`}] as reported by `source`, `routes` [{`source`, `dst`, `next_hop`, `status`}], `notes`, `time`, `duration_ms`. The coordinator's rows come from `DIAG_GET_NEIGHBORS`/`ROUTES`/`CHILDREN` (ZRHP has no ZDO loopback), the routers' from Mgmt_Lqi_req/Mgmt_Rtg_req over the air, breadth first (48 routers, 4 s per answer, 150 s at most); cancelling stops before the next router |
 | `network/jobs` | — | `running` [{`job`, `kind`, `progress`, `pass`, `passes`, `elapsed_ms`, `eta_ms`, `cancelling`}] (every job, request/response ones included), `results` [{`job`, `kind`}]: the kept results |

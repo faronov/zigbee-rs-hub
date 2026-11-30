@@ -252,8 +252,18 @@ pub trait NetworkAdmin: Send + Sync {        // debug_assert!: never on the app 
     fn restore_check(&self, blob: &RestoreBlob, o: RestoreOptions) -> Result<(), CoordError>; // default Ok: nothing changed on refusal
     fn backup_restore(&self, blob: RestoreBlob, o: RestoreOptions) -> Result<RestoreReport, CoordError>;
     fn firmware(&self) -> Option<&dyn NcpFirmware>;  // slots, preflight(manifest), update, confirm, pending phase
+    fn watchdog(&self) -> Option<WatchdogReport>;     // no I/O; the app logs its resets (network log `ncp_reset`)
 }
 ```
+
+The NCP health watchdog (`hub_coord::watchdog`, device-support 14.6) is
+one decision state machine both backends run once a second on their own
+thread (ZRHP: the lifecycle thread, EZSP: the worker), fed with their
+command counters (answered, unanswered), their session and network state
+and their holds (operations, NCP update, `NcpControl::busy` /
+`NcpLine::busy` of the firmware). It asks for a keepalive or a reset; the
+backend resets through its reset line (ZRHP `NcpControl`, EZSP
+`EzspOptions::line`) or its own soft reset.
 
 The OCB JSON stays in hub-app's `ocb.rs`. ZRHP's `Record` ⇄
 `BackupSink`/`RestoreEncoder` conversion moves into the adapter.

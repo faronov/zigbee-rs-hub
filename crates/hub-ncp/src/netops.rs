@@ -122,6 +122,8 @@ impl Hub {
     /// `NWK_ENERGY_SCAN` and its `EVT_ENERGY_SCAN_RESULT` (spec 7.2):
     /// `duration_exp` per channel (15.36 ms × (2ⁿ + 1)), `count` scans.
     pub fn energy_scan(&self, channel_mask: u32, duration_exp: u8, count: u8) -> Result<Vec<EnergyChannel>, Error> {
+        // The radio is the scan's for minutes: requests may wait.
+        let _hold = self.watchdog_hold("scan");
         let channels = (channel_mask & 0x07FF_F800).count_ones().max(1);
         let per_channel_ms = 15.36 * f64::from((1u32 << duration_exp.min(14)) + 1);
         let scan = Duration::from_millis((per_channel_ms * f64::from(channels) * f64::from(count.max(1))) as u64);
@@ -146,6 +148,7 @@ impl Hub {
     /// entry per network and channel. The response carries the list, so the
     /// timeout covers the whole scan.
     pub fn active_scan(&self, channel_mask: u32, duration_exp: u8) -> Result<Vec<ScanResult>, Error> {
+        let _hold = self.watchdog_hold("scan");
         let channels = (channel_mask & 0x07FF_F800).count_ones().max(1);
         let ms = 15.36 * f64::from((1u32 << duration_exp.min(14)) + 1) * f64::from(channels);
         let opts = CallOpts::timeout(Duration::from_millis(2 * ms as u64) + Duration::from_secs(15));
@@ -161,6 +164,7 @@ impl Hub {
         if !(11..=26).contains(&channel) {
             return Err(Error::Status(Status::InvalidParameter));
         }
+        let _hold = self.watchdog_hold("channel change");
         let confirm = Confirm { event_id: ids::EVT_CHANNEL_CHANGED, tid_offset: 2, timeout: Duration::from_secs(30) };
         let opts = CallOpts { confirm: Some(confirm), ..CallOpts::default() };
         let body = NwkChangeChannel { channel, nwk_update_id: 0 };
@@ -326,6 +330,7 @@ impl Hub {
     /// when `keys` and the NCP allows it, devices, `RS_PARAMS`), verified
     /// against its `END`. Needs the network up.
     pub fn backup_export(&self, keys: bool) -> Result<Vec<u8>, Error> {
+        let _hold = self.watchdog_hold("backup");
         let c = &self.inner.client;
         let flags = 0x02 | u8::from(keys);
         let rsp = c.call(&BkpExportBegin { flags }, CallOpts::default())?;
@@ -355,6 +360,7 @@ impl Hub {
     /// adopt it into the store. The NCP's previous network, if any, is
     /// replaced at commit; the caller confirms that with the operator.
     pub fn backup_restore(&self, stream: &[u8], opts: RestoreOptions) -> Result<RestoreReport, Error> {
+        let _hold = self.watchdog_hold("restore");
         let c = &self.inner.client;
         let mut tlvs: Vec<&[u8]> = Vec::new();
         let mut network: Option<zigbee_zrhp::records::NetworkRecord> = None;
@@ -483,6 +489,7 @@ impl Hub {
     /// the bit and always broadcast it).
     pub fn leave_reset(&self, announce: bool) -> Result<(), Error> {
         use zigbee_zrhp::msg::network::leave_reset_flags as f;
+        let _hold = self.watchdog_hold("network reset");
         let opts = CallOpts::timeout(Duration::from_secs(30));
         let flags = f::KEEP_IEEE | f::KEEP_ENDPOINTS | if announce { f::ANNOUNCE_LEAVE } else { 0 };
         self.inner.client.call(&NwkLeaveReset { flags }, opts)?;

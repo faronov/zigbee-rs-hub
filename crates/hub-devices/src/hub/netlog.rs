@@ -1,6 +1,7 @@
 //! What the API shows of the devices' network life beyond their own
 //! records (API 1.4): the network log, the last [`NET_LOG`] joins, rejoins,
-//! announcements, leaves and refused joins (`network/events`, event
+//! announcements, leaves and refused joins, and the NCP health watchdog's
+//! resets of the coordinator (`network/events`, event
 //! `device_network` on topic `network`), and per device ([`DevNote`]) the
 //! interview's failed steps, since when it is partial, and why and since
 //! when the device is unavailable. All of it is kept for this run only and
@@ -32,6 +33,8 @@ pub enum NetEvent {
     Left,
     /// The NCP dropped a child that timed out (it need not have left).
     AgedOut,
+    /// The NCP health watchdog reset the coordinator (the device).
+    NcpReset,
 }
 
 /// One network log entry.
@@ -67,6 +70,7 @@ impl NetEntry {
             NetEvent::Announced => "announced",
             NetEvent::Left => "left",
             NetEvent::AgedOut => "aged_out",
+            NetEvent::NcpReset => "ncp_reset",
         };
         let mut s = format!(
             "{{\"topic\":\"device_network\",\"event\":\"{event}\",\"device\":\"{}\",\"nwk\":{},\"time\":{}",
@@ -139,6 +143,23 @@ impl<T: ZigbeeTransport> Hub<T> {
         self.emit(HubEvent::AppText {
             topic: "network",
             text,
+        });
+    }
+
+    /// The NCP health watchdog reset the coordinator (IEEE `coordinator`,
+    /// 0 when not known) for `reason` (`timeouts`, `keepalive`,
+    /// `not_ready`): logged as `ncp_reset` of the coordinator (NWK 0).
+    pub fn on_ncp_reset(&mut self, coordinator: u64, reason: &'static str, now: Millis) {
+        self.net_log(NetEntry {
+            at: now,
+            ieee: coordinator,
+            nwk: 0,
+            prev: None,
+            event: NetEvent::NcpReset,
+            denied: false,
+            how: "",
+            reason,
+            rejoin: None,
         });
     }
 
