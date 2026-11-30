@@ -48,6 +48,8 @@ const QUEUE_KEEP: usize = 64;
 /// A Device_annce seen on one MT path is not passed on again from the
 /// other within this time.
 const ANNCE_DEDUP_MS: u64 = 3_000;
+/// The second copy of a ZDO answer ([`Twin`]) is expected this long.
+const TWIN_MS: u64 = 1_000;
 /// The hub's endpoint profile when a frame names none it registered.
 const HA_PROFILE: u16 = 0x0104;
 /// ZDO clusters (Zigbee spec 2.4.3).
@@ -374,8 +376,41 @@ struct LocalWait {
     /// Its ZDO cluster.
     cluster: u16,
     src: u16,
+    /// A table page: only the answer for this start index.
+    start: Option<u8>,
     /// The ZDO payload after the sequence number.
     got: Option<Vec<u8>>,
+}
+
+impl LocalWait {
+    /// `payload` answers this wait. A failure status carries no start
+    /// index (and ends the paging).
+    fn takes(&self, payload: &[u8]) -> bool {
+        self.got.is_none()
+            && self
+                .start
+                .is_none_or(|s| jobs::page_start(payload).is_none_or(|at| at == s))
+    }
+}
+
+/// The MT path of a ZDO answer: its own AREQ or the raw frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ZdoPath {
+    Areq,
+    Raw,
+}
+
+/// The other copy of a ZDO answer a [`LocalWait`] took: Z-Stack reports
+/// every ZDO response twice (`zd_profile.c` `ZDP_IncomingData`: the raw
+/// frame posted to the MT task, `MT_ZdoDirectCB`'s AREQ sent at once, so
+/// the raw one follows about 7 ms later). It is dropped once, so that it
+/// does not answer the next wait (the next table page, scan or permit).
+struct Twin {
+    path: ZdoPath,
+    rsp_id: u8,
+    cluster: u16,
+    src: u16,
+    until: u64,
 }
 
 /// What a job waits for across an NCP reset (the session restarts).
@@ -433,6 +468,7 @@ struct Worker<T: Transport, C: Clock> {
     permit_published: u32,
     zdo: Vec<ZdoWait>,
     local: Option<LocalWait>,
+    twin: Option<Twin>,
     bdb: Option<u8>,
     nwk_cache: VecDeque<(u64, u16)>,
     parents: VecDeque<(u64, u16)>,
@@ -496,6 +532,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             permit_published: 0,
             zdo: Vec::new(),
             local: None,
+            twin: None,
             bdb: None,
             nwk_cache: VecDeque::new(),
             parents: VecDeque::new(),
@@ -768,13 +805,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 data,
             } => self.on_zdo(src, cluster, tsn, data),
             Callback::ZdoRsp { id, src, payload } => {
-                if let Some(w) = &mut self.local
-                    && w.rsp_id == id
-                    && w.src == src
-                    && w.got.is_none()
-                {
-                    w.got = Some(payload);
-                }
+                self.local_answer(ZdoPath::Areq, src, |r, _| r == id, &payload);
             }
             Callback::EndDeviceAnnce {
                 nwk,
@@ -961,14 +992,46 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         self.emit(CoordEvent::Indication(ind));
     }
 
-    fn on_zdo(&mut self, src: u16, cluster: u16, tsn: u8, data: Vec<u8>) {
+    /// A ZDO answer from `src` on `path` (`same`: it is the AREQ / raw
+    /// cluster of a wait's `(rsp_id, cluster)`): the twin of one a wait
+    /// took is dropped once; else it answers the [`LocalWait`] it fits,
+    /// whose other copy becomes the twin.
+    fn local_answer(
+        &mut self,
+        path: ZdoPath,
+        src: u16,
+        same: impl Fn(u8, u16) -> bool,
+        payload: &[u8],
+    ) {
+        let now = self.now();
+        if let Some(t) = self
+            .twin
+            .take_if(|t| t.path == path && t.src == src && same(t.rsp_id, t.cluster))
+            && now <= t.until
+        {
+            return;
+        }
         if let Some(w) = &mut self.local
             && w.src == src
-            && w.cluster == cluster
-            && w.got.is_none()
+            && same(w.rsp_id, w.cluster)
+            && w.takes(payload)
         {
-            w.got = Some(data.clone());
+            w.got = Some(payload.to_vec());
+            self.twin = Some(Twin {
+                path: match path {
+                    ZdoPath::Areq => ZdoPath::Raw,
+                    ZdoPath::Raw => ZdoPath::Areq,
+                },
+                rsp_id: w.rsp_id,
+                cluster: w.cluster,
+                src,
+                until: now + TWIN_MS,
+            });
         }
+    }
+
+    fn on_zdo(&mut self, src: u16, cluster: u16, tsn: u8, data: Vec<u8>) {
+        self.local_answer(ZdoPath::Raw, src, |_, c| c == cluster, &data);
         if let Some(i) = self
             .zdo
             .iter()
@@ -1486,6 +1549,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             self.emit(CoordEvent::PermitJoin { remaining_s: 0 });
         }
         self.local = None;
+        self.twin = None;
         self.refresh_pending = false;
         self.publish();
     }

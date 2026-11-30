@@ -184,9 +184,21 @@ A confirm that never comes ends the request `Unknown` after
 | energy scan | `ZDO_MGMT_NWK_UPDATE_REQ` to the coordinator (scan duration ≤ 5), answered by `ZDO_MGMT_NWK_UPDATE_NOTIFY` or the raw Mgmt_NWK_Update_notify; network up only. Energy → dBm is an estimate (`energy_to_rssi`) |
 | channel change | two raw Mgmt_NWK_Update_req broadcasts (0xFFFF, update ID + 1), then `ZDO_MGMT_NWK_UPDATE_REQ` to the coordinator; the NIB is read until it shows the channel; the TX power is applied again |
 | TX power | `SYS_SET_TX_POWER`; the operator's value is applied in every session |
-| neighbor and route tables | Mgmt_Lqi_req / Mgmt_Rtg_req to the coordinator (MT ZDO requests) |
+| neighbor and route tables | Mgmt_Lqi_req / Mgmt_Rtg_req to the coordinator (MT ZDO requests), page by page (3 neighbors, 10 routes a page); each page is taken only from the answer with its start index; inactive routes left out |
 | active scan | unsupported (Z-Stack scans for beacons only while it is on no network) |
 | diagnostics | the host's counters (frames, SREQs, timeouts, callbacks, resets, loopbacks, session start times) and the NWK frame counter |
+
+Z-Stack reports every ZDO response twice: `ZDP_IncomingData`
+(`zd_profile.c`) posts the raw frame to the MT task
+(`ZDO_SendMsgCBs`, `ZDO_MSG_CB_INCOMING`), then `MT_ZdoDirectCB` sends the
+response's own AREQ (`ZDO_MGMT_*_RSP`, `ZDO_MGMT_NWK_UPDATE_NOTIFY`) at
+once, so the raw copy follows about 7 ms later. A request to the
+coordinator itself (a table page, an energy scan) or a router's permit
+join takes the first copy; the other one, which arrives while the next
+request already waits, is dropped once (within 1 s) instead of answering
+it, and a table page also has to carry the start index it asked for.
+The simulator sends the raw copy 8 ms after the AREQ
+(`sim::MSG_CB_LAG_MS`), so the tests meet the twin as the stick does.
 
 ## Capabilities
 
@@ -247,9 +259,10 @@ ID, PAN ID, key); the report gives the NWK frame counter read back.
 
 ## Not verified, known gaps
 
-- Whether a Z-Stack build sends both the raw ZDO frame (`MSG_CB`) and the
-  specific AREQ for every ZDO response (the backend takes the raw one
-  and deduplicates announcements).
+- Which ZDO responses `MT_ZdoDirectCB` forwards as their own AREQ on
+  every build, and the twin's delay under load (taken from TI's
+  `zd_profile.c` and about 7 ms; the backend takes whichever copy comes
+  first, drops the other once and checks a table page's start index).
 - The APS group table size (`APS_MAX_GROUPS`) is not reported; a full
   table refuses with `APS_TABLE_FULL`.
 - Energy to dBm is an estimate.

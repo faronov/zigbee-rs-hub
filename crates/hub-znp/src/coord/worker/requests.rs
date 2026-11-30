@@ -510,6 +510,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                     rsp_id: id::ZDO_MGMT_PERMIT_JOIN_RSP,
                     cluster: 0x8036,
                     src: dst,
+                    start: None,
                     got: None,
                 });
                 let s = self.permit_req(dst, secs)?;

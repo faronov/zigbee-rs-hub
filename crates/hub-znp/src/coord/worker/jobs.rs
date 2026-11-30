@@ -5,13 +5,24 @@
 
 use super::*;
 
+/// The start index of a successful Mgmt_Lqi_rsp / Mgmt_Rtg_rsp payload
+/// (after the sequence number: status, total, start index, count, the
+/// entries); `None` for a failure status.
+pub(super) fn page_start(p: &[u8]) -> Option<u8> {
+    if p.first() == Some(&0) {
+        p.get(2).copied()
+    } else {
+        None
+    }
+}
+
 /// Parses a Mgmt_Lqi_rsp payload (after the sequence number): status,
 /// total, start index, the entries (Zigbee spec 2.4.4.3.2).
-fn parse_lqi(p: &[u8]) -> Option<(u8, Vec<Neighbor>)> {
+fn parse_lqi(p: &[u8]) -> Option<(u8, u8, Vec<Neighbor>)> {
     if p.len() < 4 || p[0] != 0 {
         return None;
     }
-    let total = p[1];
+    let (total, start) = (p[1], p[2]);
     let n = usize::from(p[3]);
     let mut out = Vec::new();
     for i in 0..n {
@@ -28,15 +39,16 @@ fn parse_lqi(p: &[u8]) -> Option<(u8, Vec<Neighbor>)> {
             age: 0,
         });
     }
-    Some((total, out))
+    Some((total, start, out))
 }
 
-/// Parses a Mgmt_Rtg_rsp payload (spec 2.4.4.3.3).
-fn parse_rtg(p: &[u8]) -> Option<(u8, Vec<Route>)> {
+/// Parses a Mgmt_Rtg_rsp payload (spec 2.4.4.3.3): total, start index,
+/// the entries.
+fn parse_rtg(p: &[u8]) -> Option<(u8, u8, Vec<Route>)> {
     if p.len() < 4 || p[0] != 0 {
         return None;
     }
-    let total = p[1];
+    let (total, start) = (p[1], p[2]);
     let n = usize::from(p[3]);
     let mut out = Vec::new();
     for i in 0..n {
@@ -48,7 +60,7 @@ fn parse_rtg(p: &[u8]) -> Option<(u8, Vec<Route>)> {
             flags: e[2] >> 3,
         });
     }
-    Some((total, out))
+    Some((total, start, out))
 }
 
 impl<T: Transport, C: Clock> Worker<T, C> {
@@ -400,18 +412,21 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     }
 
     /// Sends an MT ZDO command to the coordinator itself and waits for
-    /// its answer (`rsp_id` AREQ or the raw `cluster` frame).
+    /// its answer (`rsp_id` AREQ or the raw `cluster` frame; a table
+    /// page's for `start` only).
     fn local_zdo(
         &mut self,
         req: &Request,
         rsp_id: u8,
         cluster: u16,
+        start: Option<u8>,
         timeout_ms: u64,
     ) -> Result<Vec<u8>, CoordError> {
         self.local = Some(LocalWait {
             rsp_id,
             cluster,
             src: 0x0000,
+            start,
             got: None,
         });
         match self.host.call(req) {
@@ -475,6 +490,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             &req,
             id::ZDO_MGMT_NWK_UPDATE_NOTIFY,
             0x8038,
+            None,
             per * u64::from(total) + 10_000,
         )?;
         // Status, scanned channels (4), total and failed transmissions
@@ -621,53 +637,58 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     }
 
     /// The coordinator's neighbor table (Mgmt_Lqi_req to itself, page by
-    /// page).
+    /// page: each answer is its page's, by start index).
     pub(super) fn neighbors(&mut self) -> Result<Vec<Neighbor>, CoordError> {
         if self.net != NetState::Up {
             return Err(Self::not_up());
         }
         let mut out: Vec<Neighbor> = Vec::new();
+        let mut start = 0u8;
         loop {
-            let start = out.len() as u8;
             let p = self.local_zdo(
                 &Request::MgmtLqiReq { dst: 0, start },
                 id::ZDO_MGMT_LQI_RSP,
                 0x8031,
+                Some(start),
                 5_000,
             )?;
-            let Some((total, page)) = parse_lqi(&p) else {
+            let Some((total, _, page)) = parse_lqi(&p) else {
                 return Err(CoordError::Other("malformed Mgmt_Lqi_rsp".into()));
             };
-            let empty = page.is_empty();
+            let next = usize::from(start) + page.len();
             out.extend(page);
-            if empty || out.len() >= usize::from(total) {
+            if next == usize::from(start) || next >= usize::from(total) {
                 return Ok(out);
             }
+            start = next as u8;
         }
     }
 
-    /// The coordinator's routing table (Mgmt_Rtg_req to itself).
+    /// The coordinator's routing table (Mgmt_Rtg_req to itself, page by
+    /// page as the neighbors); inactive entries left out.
     pub(super) fn routes(&mut self) -> Result<Vec<Route>, CoordError> {
         if self.net != NetState::Up {
             return Err(Self::not_up());
         }
         let mut out: Vec<Route> = Vec::new();
+        let mut start = 0u8;
         loop {
-            let start = out.len() as u8;
             let p = self.local_zdo(
                 &Request::MgmtRtgReq { dst: 0, start },
                 id::ZDO_MGMT_RTG_RSP,
                 0x8032,
+                Some(start),
                 5_000,
             )?;
-            let Some((total, page)) = parse_rtg(&p) else {
+            let Some((total, _, page)) = parse_rtg(&p) else {
                 return Err(CoordError::Other("malformed Mgmt_Rtg_rsp".into()));
             };
-            let empty = page.is_empty();
+            let next = usize::from(start) + page.len();
             out.extend(page.into_iter().filter(|r| r.status != 3));
-            if empty || out.len() >= usize::from(total) {
+            if next == usize::from(start) || next >= usize::from(total) {
                 return Ok(out);
             }
+            start = next as u8;
         }
     }
 
@@ -788,8 +809,9 @@ mod tests {
         p.push(2);
         p.push(1);
         p.push(180);
-        let (total, n) = parse_lqi(&p).unwrap();
-        assert_eq!(total, 2);
+        let (total, start, n) = parse_lqi(&p).unwrap();
+        assert_eq!((total, start), (2, 0));
+        assert_eq!(page_start(&p), Some(0));
         assert_eq!(
             (
                 n[0].nwk,
@@ -801,9 +823,11 @@ mod tests {
             (0x1234, 2, 1, 180, false)
         );
         assert!(parse_lqi(&[0x84]).is_none());
-        let r = parse_rtg(&[0, 1, 0, 1, 0x34, 0x12, 0x08, 0x78, 0x56]).unwrap();
+        assert_eq!(page_start(&[0x84]), None);
+        let r = parse_rtg(&[0, 12, 10, 1, 0x34, 0x12, 0x08, 0x78, 0x56]).unwrap();
+        assert_eq!((r.0, r.1), (12, 10));
         assert_eq!(
-            (r.1[0].dst, r.1[0].next_hop, r.1[0].status, r.1[0].flags),
+            (r.2[0].dst, r.2[0].next_hop, r.2[0].status, r.2[0].flags),
             (0x1234, 0x5678, 0, 1)
         );
     }

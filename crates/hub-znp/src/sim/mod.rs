@@ -60,6 +60,20 @@ impl Default for SimNetwork {
 /// `Request::BdbStartCommissioning`).
 pub const FORMATION_WITH_ENDPOINTS_MS: u64 = 90_000;
 
+/// How much later the raw copy of a ZDO response (`ZDO_MSG_CB_INCOMING`)
+/// reaches the host than its own AREQ (`ZDO_*_RSP`). Z-Stack sends both:
+/// `ZDP_IncomingData` (`zd_profile.c`) posts the raw frame to the MT task
+/// as an OSAL message (`ZDO_SendMsgCBs`), then calls `MT_ZdoDirectCB`,
+/// which sends the AREQ at once; the raw copy follows when the MT task
+/// runs, about 7 ms later. A host that takes the first copy meets the
+/// second while it waits for its next answer.
+pub const MSG_CB_LAG_MS: u64 = 8;
+
+/// Mgmt_Lqi_rsp and Mgmt_Rtg_rsp entries per page (Z-Stack's
+/// `ZDO_MAX_LQI_ITEMS`, `ZDO_MAX_RTG_ITEMS`).
+const LQI_PAGE: usize = 3;
+const RTG_PAGE: usize = 10;
+
 /// Simulator parameters.
 #[derive(Debug, Clone)]
 pub struct SimConfig {
@@ -166,6 +180,10 @@ pub struct SimZnp {
     stalled: Option<(u8, u8)>,
     removals: Vec<([u8; 8], u16)>,
     resets: u32,
+    /// The routing table (destination, status, next hop).
+    routes: Vec<(u16, u8, u16)>,
+    /// Sequence number of the ZDO responses it reports.
+    zdo_seq: u8,
     // I/O.
     out: VecDeque<(u64, Frame)>,
     now: u64,
@@ -195,6 +213,8 @@ impl SimZnp {
             stalled: None,
             removals: Vec::new(),
             resets: 0,
+            routes: Vec::new(),
+            zdo_seq: 0,
             out: VecDeque::new(),
             now: 0,
             cfg,
@@ -487,6 +507,40 @@ impl SimZnp {
         self.out.insert(at, (due, cb.frame()));
     }
 
+    /// A ZDO response from `src` as Z-Stack reports it: its AREQ
+    /// (`rsp_id`) after `ms`, then, with the ZDO callback registered, the
+    /// raw frame (`cluster`) [`MSG_CB_LAG_MS`] later.
+    fn zdo_response(&mut self, ms: u64, rsp_id: u8, src: u16, cluster: u16, payload: Vec<u8>) {
+        if self.msg_cb {
+            self.zdo_seq = self.zdo_seq.wrapping_add(1);
+            self.later(
+                ms + MSG_CB_LAG_MS,
+                Callback::ZdoMsg {
+                    src,
+                    was_broadcast: false,
+                    cluster,
+                    security_use: false,
+                    tsn: self.zdo_seq,
+                    mac_dst: 0,
+                    data: payload.clone(),
+                },
+            );
+        }
+        self.later(
+            ms,
+            Callback::ZdoRsp {
+                id: rsp_id,
+                src,
+                payload,
+            },
+        );
+    }
+
+    /// A routing table entry (`status`: 0 active, 3 inactive, …).
+    pub fn add_route(&mut self, dst: u16, next_hop: u16, status: u8) {
+        self.routes.push((dst, status, next_hop));
+    }
+
     /// A device joins through the trust center: its address manager entry
     /// (a child when `child`), its hashed link key, `ZDO_TC_DEV_IND`, then
     /// its announcement (`ZDO_END_DEVICE_ANNCE_IND` and, with the ZDO
@@ -690,6 +744,7 @@ impl SimZnp {
         self.msg_cb = false;
         self.bdb_primary = 0;
         self.permit_until = 0;
+        self.routes.clear();
         let opt = self.osal.get(&nv::STARTUP_OPTION).map_or(0, |v| v[0]);
         if opt & startup_option::CLEAR_STATE != 0 {
             let mut nib = Nib::blank();
@@ -834,7 +889,11 @@ impl SimZnp {
         let devs = self.devices();
         let epid = self.nib().ext_pan_id();
         let mut p = vec![0, devs.len() as u8, start];
-        let list: Vec<_> = devs.iter().skip(usize::from(start)).take(3).collect();
+        let list: Vec<_> = devs
+            .iter()
+            .skip(usize::from(start))
+            .take(LQI_PAGE)
+            .collect();
         p.push(list.len() as u8);
         for d in list {
             p.extend_from_slice(&epid);
@@ -847,6 +906,23 @@ impl SimZnp {
             p.push(2);
             p.push(1);
             p.push(200);
+        }
+        p
+    }
+
+    fn rtg_payload(&self, start: u8) -> Vec<u8> {
+        let mut p = vec![0, self.routes.len() as u8, start];
+        let list: Vec<_> = self
+            .routes
+            .iter()
+            .skip(usize::from(start))
+            .take(RTG_PAGE)
+            .collect();
+        p.push(list.len() as u8);
+        for (dst, status, next) in list {
+            p.extend_from_slice(&dst.to_le_bytes());
+            p.push(*status);
+            p.extend_from_slice(&next.to_le_bytes());
         }
         p
     }
@@ -1149,28 +1225,14 @@ impl SimZnp {
                     }
                     let src = if coord { 0 } else { dst };
                     if !self.unreachable.contains(&src) {
-                        self.later(
-                            lat,
-                            Callback::ZdoRsp {
-                                id: id::ZDO_MGMT_PERMIT_JOIN_RSP,
-                                src,
-                                payload: vec![0],
-                            },
-                        );
+                        self.zdo_response(lat, id::ZDO_MGMT_PERMIT_JOIN_RSP, src, 0x8036, vec![0]);
                     }
                     ok
                 }
             }
             Request::MgmtLeaveReq { dst, .. } => {
                 if !self.unreachable.contains(&dst) {
-                    self.later(
-                        lat,
-                        Callback::ZdoRsp {
-                            id: id::ZDO_MGMT_LEAVE_RSP,
-                            src: dst,
-                            payload: vec![0],
-                        },
-                    );
+                    self.zdo_response(lat, id::ZDO_MGMT_LEAVE_RSP, dst, 0x8034, vec![0]);
                 }
                 ok
             }
@@ -1201,28 +1263,7 @@ impl SimZnp {
                     }
                     let per = (15.36 * f64::from((1u32 << duration) + 1)) as u64;
                     let t = per * chans.len() as u64 + lat;
-                    self.later(
-                        t,
-                        Callback::ZdoRsp {
-                            id: id::ZDO_MGMT_NWK_UPDATE_NOTIFY,
-                            src: 0,
-                            payload: p.clone(),
-                        },
-                    );
-                    if self.msg_cb {
-                        self.later(
-                            t,
-                            Callback::ZdoMsg {
-                                src: 0,
-                                was_broadcast: false,
-                                cluster: 0x8038,
-                                security_use: false,
-                                tsn: 0x41,
-                                mac_dst: 0,
-                                data: p,
-                            },
-                        );
-                    }
+                    self.zdo_response(t, id::ZDO_MGMT_NWK_UPDATE_NOTIFY, 0, 0x8038, p);
                     ok
                 } else {
                     st(Status::INVALID_PARAMETER)
@@ -1231,41 +1272,14 @@ impl SimZnp {
             Request::MgmtLqiReq { dst, start } => {
                 if dst == 0 && self.running {
                     let p = self.lqi_payload(start);
-                    self.later(
-                        lat,
-                        Callback::ZdoRsp {
-                            id: id::ZDO_MGMT_LQI_RSP,
-                            src: 0,
-                            payload: p.clone(),
-                        },
-                    );
-                    if self.msg_cb {
-                        self.later(
-                            lat,
-                            Callback::ZdoMsg {
-                                src: 0,
-                                was_broadcast: false,
-                                cluster: 0x8031,
-                                security_use: false,
-                                tsn: 0x42,
-                                mac_dst: 0,
-                                data: p,
-                            },
-                        );
-                    }
+                    self.zdo_response(lat, id::ZDO_MGMT_LQI_RSP, 0, 0x8031, p);
                 }
                 ok
             }
             Request::MgmtRtgReq { dst, start } => {
                 if dst == 0 && self.running {
-                    self.later(
-                        lat,
-                        Callback::ZdoRsp {
-                            id: id::ZDO_MGMT_RTG_RSP,
-                            src: 0,
-                            payload: vec![0, 0, start, 0],
-                        },
-                    );
+                    let p = self.rtg_payload(start);
+                    self.zdo_response(lat, id::ZDO_MGMT_RTG_RSP, 0, 0x8032, p);
                 }
                 ok
             }

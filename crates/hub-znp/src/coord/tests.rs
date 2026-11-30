@@ -778,6 +778,17 @@ fn admin_scan_channel_power_tables_and_zdo() {
     let e = r.admin.energy_scan(1 << 15 | 1 << 20, 3).unwrap();
     assert_eq!(e.iter().map(|c| c.channel).collect::<Vec<_>>(), [15, 20]);
     assert!(e[0].energy < e[1].energy);
+    // Two scans queued at once: the second starts as soon as the first
+    // has its AREQ, before that answer's raw copy (8 ms later), which is
+    // not the second's answer.
+    let (a, b) = thread::scope(|s| {
+        let a = s.spawn(|| r.admin.energy_scan(1 << 15 | 1 << 20, 3));
+        thread::sleep(Duration::from_millis(5));
+        let b = s.spawn(|| r.admin.energy_scan(1 << 25, 0));
+        (a.join().unwrap().unwrap(), b.join().unwrap().unwrap())
+    });
+    let channels = |e: &[hub_coord::EnergyChannel]| e.iter().map(|c| c.channel).collect::<Vec<_>>();
+    assert_eq!((channels(&a), channels(&b)), (vec![15, 20], vec![25]));
     assert!(r.admin.active_scan(1 << 15, 3).is_err());
     assert_eq!(r.admin.set_tx_power(8).unwrap(), 8);
     assert_eq!(r.sim.ncp(|n| n.tx_power()), 8);
@@ -844,6 +855,42 @@ fn admin_scan_channel_power_tables_and_zdo() {
             .iter()
             .any(|c| c.name == Some("sreqs") && c.value > 10)
     );
+    r.finish();
+}
+
+/// Z-Stack answers each Mgmt_Lqi_req / Mgmt_Rtg_req twice (the AREQ, the
+/// raw frame about 7 ms later): the second copy of a page reaches the
+/// host while it waits for the next page and must not be taken for it.
+/// Eight neighbours (three pages) and thirteen routes (two pages, one
+/// inactive) come back exactly, twice in a row.
+#[test]
+fn paged_tables_are_read_exactly_despite_the_twin_answers() {
+    let mut r = Rig::new(SimConfig::default());
+    r.wait_up(1);
+    let devices: Vec<([u8; 8], u16, bool)> = (1..=8u8)
+        .map(|i| ([i; 8], 0x1000 + u16::from(i), i % 2 == 0))
+        .collect();
+    r.sim.ncp(|n| {
+        for (ieee, nwk, child) in &devices {
+            n.add_device(*ieee, *nwk, *child, Some(0));
+        }
+        for i in 0..13u16 {
+            n.add_route(0x2000 + i, 0x1001, if i == 4 { 3 } else { 0 });
+        }
+    });
+    for _ in 0..2 {
+        let t = r.admin.coordinator_tables(true);
+        let n = t.neighbors.unwrap();
+        assert_eq!(
+            n.iter().map(|x| (x.ieee, x.nwk)).collect::<Vec<_>>(),
+            devices.iter().map(|(i, n, _)| (*i, *n)).collect::<Vec<_>>()
+        );
+        let children: Vec<u16> = t.children.unwrap().iter().map(|c| c.nwk).collect();
+        assert_eq!(children, [0x1002, 0x1004, 0x1006, 0x1008]);
+        let routes: Vec<u16> = t.routes.unwrap().unwrap().iter().map(|x| x.dst).collect();
+        let want: Vec<u16> = (0..13).filter(|i| *i != 4).map(|i| 0x2000 + i).collect();
+        assert_eq!(routes, want, "the inactive route left out");
+    }
     r.finish();
 }
 
