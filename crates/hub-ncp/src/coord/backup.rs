@@ -16,9 +16,10 @@ use zigbee_zrhp::types::Ieee;
 /// `NETWORK.tx_power` of an unknown TX power.
 const TX_POWER_UNKNOWN: i8 = 0x7F;
 
-/// The record of an item.
-fn record(item: &BackupItem) -> Record<'static> {
-    match *item {
+/// The record of an item; `None` for an item ZRHP has no record for (the
+/// Z-Stack TCLK seed: the devices' keys travel as their link keys).
+fn record(item: &BackupItem) -> Option<Record<'static>> {
+    Some(match *item {
         BackupItem::Node {
             ieee,
             ieee_override,
@@ -70,6 +71,7 @@ fn record(item: &BackupItem) -> Record<'static> {
             flags: u8::from(hashed),
         }),
         BackupItem::HashedTclkSeed(seed) => Record::EzspHashedTclk(seed),
+        BackupItem::ZstackTclkSeed(_) => return None,
         BackupItem::RsParams {
             fc_stride,
             table_epoch,
@@ -115,7 +117,7 @@ fn record(item: &BackupItem) -> Record<'static> {
                 }),
             })
         }
-    }
+    })
 }
 
 /// The item of a record; `None` for the record types a backup file does
@@ -207,9 +209,12 @@ pub struct RecordEncoder {
 
 impl RestoreEncoder for RecordEncoder {
     fn push(&mut self, item: &BackupItem) -> Result<(), CoordError> {
+        let Some(record) = record(item) else {
+            return Ok(());
+        };
         let mut buf = [0u8; 64];
         let mut w = Writer::new(&mut buf);
-        record(item)
+        record
             .write(&mut w)
             .map_err(|e| CoordError::Other(format!("encoding: {e:?}").into()))?;
         let n = w.len();

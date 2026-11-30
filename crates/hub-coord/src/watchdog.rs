@@ -3,7 +3,8 @@
 //! backend resets it through its recovery path: the reset line where the
 //! board has one (the S3's EN line to the H2, the Dongle Max's GPIO15 to
 //! the MG24), else the backend's own reset (ZRHP `SYS_RESET`, EZSP a new
-//! session, whose ASH reset restarts the NCP).
+//! session, whose ASH reset restarts the NCP, ZNP the transport's reset
+//! line or `SYS_RESET_REQ`).
 //!
 //! [`Watchdog`] only decides; the backend feeds it and acts on its
 //! [`Verdict`] about once a second, with time in milliseconds of its own
@@ -15,7 +16,8 @@
 //!   [`WatchdogConfig::timeout_window`];
 //! - **keepalive**: with the session ready and no answer for
 //!   [`WatchdogConfig::probe_every`], the backend asks a cheap status
-//!   (ZRHP `SYS_GET_STATUS`, EZSP `networkState`); [`WatchdogConfig::
+//!   (ZRHP `SYS_GET_STATUS`, EZSP `networkState`, ZNP
+//!   `UTIL_GET_DEVICE_INFO`); [`WatchdogConfig::
 //!   probe_misses`] unanswered in a row. A quiet network (no devices, no
 //!   traffic) answers them, so it is never reset;
 //! - **not ready**: the session down or not ready, or the hub's network
@@ -565,7 +567,7 @@ impl Drop for Hold<'_> {
 }
 
 /// A board's reset line to the NCP, for backends without a control of
-/// their own (EZSP; ZRHP has `hub_ncp::transport::NcpControl`).
+/// their own (EZSP, ZNP; ZRHP has `hub_ncp::transport::NcpControl`).
 pub trait NcpLine: Send + Sync + fmt::Debug {
     /// Resets the NCP into its application.
     fn reset(&self) -> io::Result<()>;

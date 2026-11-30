@@ -451,6 +451,9 @@ fn start_app(hub: Hub, verdict: Verdict) {
     }
     #[cfg(not(feature = "ota-store"))]
     let _ = verdict;
+    // The MQTT bridge connects as soon as it has the app's snapshot: lwIP
+    // must exist by then, the Wi-Fi starts it later (or never, unconfigured).
+    zrh_espapp::init_lwip();
     stage(5);
     let app = cpu::named(c"app", || hub_app::App::start_backend(hub_app::Backend::zrhp(hub), app_cfg, catalog));
     let _ = APP.set(app.clone());

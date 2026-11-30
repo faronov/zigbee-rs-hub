@@ -729,6 +729,7 @@ fn take_backup(net: &dyn NetworkAdmin, kv: &dyn KvStore, keys: bool, known: &[Kn
             .as_ref()
             .filter(|_| net.status().and_then(|s| s.caps).is_some_and(|c| c.backend == BackendKind::Ezsp))
             .map(|n| n.protocol.0),
+        znp_version: net.status().and_then(|s| s.caps).filter(|c| c.backend == BackendKind::Znp).map(|_| 1),
         host_devices: known.iter().map(|k| (k.ieee.to_le_bytes(), k.nwk)).collect(),
         // The hub's groups as stored (device-support 14.9).
         groups: kv::with(kv, |s| {

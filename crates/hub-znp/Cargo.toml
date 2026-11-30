@@ -1,0 +1,22 @@
+[package]
+name = "hub-znp"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Host-side TI Z-Stack Monitor and Test (MT/ZNP) protocol core for Z-Stack 3.x.0 coordinators (std, UART framing, blocking host, simulated NCP) and the ZNP coordinator backend (hub-coord)"
+publish = false
+
+[dependencies]
+hub-coord = { workspace = true, optional = true }
+log = { version = "0.4", optional = true }
+
+[features]
+default = ["coord"]
+# The ZNP coordinator backend (`coord`): hub-coord's Coordinator and
+# NetworkAdmin over the host. Without it the crate is the std-only MT core.
+coord = ["dep:hub-coord", "dep:log"]
+# In-process simulated Z-Stack 3.x.0 coordinator speaking MT over an
+# in-memory byte pipe (tests, `hubctl --backend znp --sim`).
+sim = []

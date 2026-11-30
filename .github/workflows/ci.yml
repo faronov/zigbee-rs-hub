@@ -18,7 +18,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
-      - run: cargo test -p hub-core -p hub-vecmap -p hub-store -p hub-coord -p hub-ncp -p hub-ota -p hub-app -p hub-web -p hub-mqtt -p hubctl -p hub-ezsp
+      - run: cargo test -p hub-core -p hub-vecmap -p hub-store -p hub-coord -p hub-ncp -p hub-ota -p hub-app -p hub-web -p hub-mqtt -p hubctl -p hub-ezsp -p hub-znp
       - name: hub-store links no ZRHP code
         run: "! cargo tree -p hub-store -e normal | grep -q zigbee-zrhp"
       - name: hub-coord stays backend-neutral (no hub-store, hub-ncp or zigbee-zrhp)
@@ -35,6 +35,18 @@ jobs:
         run: |
           cargo test -p hub-ezsp --no-default-features
           deps=$(cargo tree -p hub-ezsp --no-default-features -e normal --prefix none)
+          if [ "$(wc -l <<<"$deps")" -ne 1 ]; then echo "$deps"; exit 1; fi
+      - name: hub-znp fmt, clippy, and no ZRHP, hub-ncp or hub-ezsp dependency (MT core, simulated Z-Stack NCP, ZNP backend)
+        run: |
+          cargo fmt -p hub-znp -- --check
+          cargo clippy -p hub-znp --all-targets --all-features -- -D warnings
+          cargo clippy -p hub-znp --no-default-features --all-targets -- -D warnings
+          deps=$(cargo tree -p hub-znp -e normal --prefix none)
+          if grep -E '^(zigbee-zrhp|hub-ncp|hub-ezsp) ' <<<"$deps"; then exit 1; fi
+      - name: hub-znp core without the backend (std only)
+        run: |
+          cargo test -p hub-znp --no-default-features
+          deps=$(cargo tree -p hub-znp --no-default-features -e normal --prefix none)
           if [ "$(wc -l <<<"$deps")" -ne 1 ]; then echo "$deps"; exit 1; fi
       # hubctl enables `advanced`; the images without it build hub-mqtt alone.
       - name: hub-mqtt without the advanced console
