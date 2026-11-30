@@ -17,6 +17,14 @@ name: Hub release
 # web console) and the otadata sector that selects it; release-manifest.json
 # (the web flasher's input) and SHA256SUMS.
 #
+# release-manifest.json.sig (tools/sign-manifest.py: Ed25519 over the
+# manifest's bytes, which name every file's SHA-256) when the repository
+# secret RELEASE_MANIFEST_SIGNING_KEY (a PEM Ed25519 private key) exists;
+# the hubs' online update check verifies it with the public key compiled
+# in (hub-app online::RELEASE_KEYS, keys/release-manifest-ed25519.pub.pem).
+# Without the secret the release is unsigned (a warning here; the hubs
+# report it). Never in a dry run.
+#
 # Dongle Max assets: on by default; the repository variable
 # HUB_RELEASE_DONGLEM=false leaves them out of a tagged release (the
 # workflow_dispatch input `donglem` does the same for a dry run). A tagged
@@ -56,6 +64,7 @@ on:
             - tools/make-app-image.sh
             - tools/make-otadata.py
             - tools/make-partition-table.sh
+            - tools/sign-manifest.py
             - firmware/*/Cargo.toml
             - firmware/*/.cargo/config.toml
             - firmware/*/sdkconfig.defaults
@@ -244,6 +253,20 @@ jobs:
                     --commit "$GITHUB_SHA" --date "${{ steps.meta.outputs.date }}" --toolchain "$toolchain" \
                     --boards "${{ steps.meta.outputs.boards }}" --out dist
                   ls -l dist
+            - name: Sign the release manifest
+              if: steps.meta.outputs.dry_run != 'true'
+              env:
+                  RELEASE_MANIFEST_SIGNING_KEY: ${{ secrets.RELEASE_MANIFEST_SIGNING_KEY }}
+              run: |
+                  set -euo pipefail
+                  if [ -z "$RELEASE_MANIFEST_SIGNING_KEY" ]; then
+                    echo "::warning::RELEASE_MANIFEST_SIGNING_KEY is not set: release-manifest.json is not signed (hubs report the release as unsigned)"
+                    exit 0
+                  fi
+                  key="$RUNNER_TEMP/manifest-key.pem"
+                  (umask 077 && printf '%s\n' "$RELEASE_MANIFEST_SIGNING_KEY" >"$key")
+                  trap 'rm -f "$key"' EXIT
+                  python3 tools/sign-manifest.py --key "$key" --manifest dist/release-manifest.json --sums dist/SHA256SUMS
             - name: Release notes
               id: notes
               env:

@@ -302,6 +302,37 @@ fn one_update_at_a_time() {
     assert_eq!(f.lock.holder(), None);
 }
 
+/// The hub's own download (the online install) and an API client's upload
+/// do not touch each other's.
+#[test]
+fn the_hubs_own_download_and_an_api_upload_exclude_each_other() {
+    let slot = FakeSlot::default();
+    let f = Firmware::isolated(Box::new(slot.clone()), s3_policy());
+    let img = s3_image();
+    let digest: [u8; 32] = Sha256::digest(&img).into();
+    f.begin_local(img.len() as u32, &digest).unwrap();
+    assert_eq!(f.write(0, &img[..CHUNK_MAX]).unwrap(), CHUNK_MAX as u32);
+    for ty in ["firmware/begin", "firmware/chunk", "firmware/end", "firmware/abort"] {
+        let e = call(&f, ty, json!({"size": img.len(), "offset": 0, "data": ""})).unwrap_err();
+        assert_eq!(e.code, "busy", "{ty}");
+    }
+    let mut at = CHUNK_MAX;
+    for c in img[CHUNK_MAX..].chunks(CHUNK_MAX) {
+        at = f.write(at as u64, c).unwrap() as usize;
+    }
+    assert_eq!(f.end_local().unwrap()["version"], "tbr-hub-0.4.5");
+    assert_eq!(slot.st().image, img);
+
+    // An API upload: the local download is refused and leaves it alone.
+    let f = Firmware::isolated(Box::new(FakeSlot::default()), s3_policy());
+    call(&f, "firmware/begin", json!({"size": img.len()})).unwrap();
+    assert_eq!(f.begin_local(img.len() as u32, &digest).unwrap_err().code, "busy");
+    f.abort_local();
+    assert_eq!(f.status()["state"], "uploading");
+    call(&f, "firmware/abort", json!({})).unwrap();
+    assert_eq!(f.lock.holder(), None);
+}
+
 #[cfg(feature = "ota-store")]
 #[test]
 fn devices_downloading_from_the_slot_hold_the_update_off() {

@@ -84,6 +84,8 @@ enum Job {
 enum Pending {
     HubInfo,
     NetworkInfo,
+    /// `updates/status`: the hub's last online check.
+    UpdatesStatus,
     Subscribe,
     Command {
         friendly: String,
@@ -128,6 +130,10 @@ pub struct Bridge {
     version: String,
     coordinator: Option<String>,
     network: Map<String, J>,
+    /// The hub checks its firmware online (`maintenance` `online_update`).
+    online_update: bool,
+    /// The last `update_available` event.
+    updates: J,
     permit_left: u32,
     permit_end_ms: Option<u64>,
     last_joined: Option<String>,
@@ -167,6 +173,8 @@ impl Bridge {
             version: String::new(),
             coordinator: None,
             network: Map::new(),
+            online_update: false,
+            updates: J::Null,
             permit_left: 0,
             permit_end_ms: None,
             last_joined: None,
@@ -450,10 +458,18 @@ impl Bridge {
                 {
                     self.version = hub_version(n);
                 }
+                self.set_maintenance(&r["maintenance"]);
                 self.info_dirty = true;
             }
             Pending::NetworkInfo if ok => self.set_network(&v["result"]),
-            Pending::HubInfo | Pending::NetworkInfo | Pending::Subscribe => {}
+            Pending::UpdatesStatus if ok => {
+                self.updates = updates_from_status(&v["result"]);
+                self.info_dirty = true;
+            }
+            Pending::HubInfo
+            | Pending::NetworkInfo
+            | Pending::UpdatesStatus
+            | Pending::Subscribe => {}
             Pending::Command { friendly } => {
                 if !ok {
                     let e = err();
@@ -725,6 +741,13 @@ impl Bridge {
                 if let Some(s) = ev["remaining_s"].as_u64() {
                     self.set_permit(s as u32);
                 }
+            }
+            "update_available" => {
+                self.updates = ev.clone();
+                self.info_dirty = true;
+            }
+            "hub_updated" if ev.get("maintenance").is_some() => {
+                self.set_maintenance(&ev["maintenance"])
             }
             "network_state" | "network_updated" => {
                 self.request(
@@ -1107,6 +1130,26 @@ impl Bridge {
                     },
                 );
             }
+            "zigbee_rs/update/install" => {
+                let target = match v.get("target").and_then(J::as_str).unwrap_or("hub") {
+                    t @ ("hub" | "ncp") => t.to_string(),
+                    t => return fail(self, format!("target '{t}': hub or ncp")),
+                };
+                let data = Obj::new().with("target", target.clone()).j();
+                // The install button of Home Assistant's update entity.
+                self.request(
+                    Obj::new()
+                        .with("type", "updates/install")
+                        .with("target", target)
+                        .with("confirm", true)
+                        .j(),
+                    Pending::Response {
+                        req: req.into(),
+                        data,
+                        transaction,
+                    },
+                );
+            }
             "health_check" => self.respond(
                 req,
                 Obj::new()
@@ -1245,6 +1288,7 @@ impl Bridge {
                     prefix: &self.cfg.discovery_prefix,
                     coordinator: &coord,
                     version: &self.version,
+                    updates: self.online_update,
                 };
                 let cfgs = discovery::bridge_configs(&ctx);
                 for (t, p) in cfgs {
@@ -1265,6 +1309,7 @@ impl Bridge {
                     prefix: &self.cfg.discovery_prefix,
                     coordinator: &coord,
                     version: &self.version,
+                    updates: false,
                 };
                 let cfgs = if d.disabled {
                     Vec::new()
@@ -1290,7 +1335,61 @@ impl Bridge {
         }
     }
 
-    fn bridge_info(&self) -> J {
+    /// The hub's maintenance features: with `online_update` the bridge
+    /// device gets firmware update entities (discovery published again on a
+    /// change).
+    fn set_maintenance(&mut self, m: &J) {
+        let online = m
+            .as_array()
+            .is_some_and(|m| m.iter().any(|f| f == "online_update"));
+        if online != self.online_update {
+            self.online_update = online;
+            if self.cfg.discovery && self.born && self.coordinator.is_some() {
+                self.jobs.push_back(Job::BridgeDiscovery);
+            }
+            // What the hub found before this bridge started (the event
+            // comes once a check).
+            if online {
+                self.request(
+                    Obj::new().with("type", "updates/status").j(),
+                    Pending::UpdatesStatus,
+                );
+            }
+        }
+    }
+
+    /// `bridge/info` `zigbee_rs_update`: per firmware the state of a Home
+    /// Assistant MQTT `update` entity (`installed_version`,
+    /// `latest_version`, `title`, `release_url`) from the hub's last online
+    /// check (`update_available`); before one, nothing newer.
+    fn update_info(&self, ncp_fw: Option<&str>) -> J {
+        let one = |key: &str, title: &str, installed: Option<&str>| {
+            let u = &self.updates[key];
+            let installed = u["installed_version"].as_str().or(installed);
+            Obj::new()
+                .with("title", u["title"].as_str().unwrap_or(title))
+                .with("installed_version", installed)
+                .with("latest_version", u["latest_version"].as_str().or(installed))
+                .with("release_url", u["release_url"].clone())
+                .j()
+        };
+        Obj::new()
+            .with(
+                "hub",
+                one(
+                    "hub",
+                    "zigbee-rs hub",
+                    Some(&self.version)
+                        .filter(|v| !v.is_empty())
+                        .map(String::as_str),
+                ),
+            )
+            .with("ncp", one("ncp", "zigbee-rs NCP", ncp_fw))
+            .with("error", self.updates["error"].clone())
+            .j()
+    }
+
+    pub(crate) fn bridge_info(&self) -> J {
         let n = &self.network;
         let ncp = n.get("ncp").cloned().unwrap_or(J::Null);
         Obj::new()
@@ -1334,6 +1433,10 @@ impl Bridge {
                             .map(|e| format!("0x{e}")),
                     )
                     .j(),
+            )
+            .with(
+                "zigbee_rs_update",
+                self.update_info(ncp.get("fw").and_then(J::as_str)),
             )
             .with("log_level", "info")
             .with("permit_join", self.permit_left > 0)
@@ -1438,6 +1541,35 @@ impl Bridge {
             retain: true,
         }
     }
+}
+
+/// `updates/status` in the shape of the `update_available` event.
+fn updates_from_status(r: &J) -> J {
+    let one = |o: &J, title: &str| {
+        if !o.is_object() {
+            return J::Null;
+        }
+        let latest = if o["newer"] == true {
+            o["version"].clone()
+        } else if o["current"].is_string() {
+            o["current"].clone()
+        } else {
+            o["version"].clone()
+        };
+        Obj::new()
+            .with("title", title)
+            .with("installed_version", o["current"].clone())
+            .with("latest_version", latest)
+            .with("newer", o["newer"].clone())
+            .with("release_url", o["notes_url"].clone())
+            .with("signature", o["signature"].clone())
+            .j()
+    };
+    Obj::new()
+        .with("hub", one(&r["hub"], "zigbee-rs hub"))
+        .with("ncp", one(&r["ncp"], "zigbee-rs NCP"))
+        .with("error", r["error"].clone())
+        .j()
 }
 
 /// Firmware version in a hub name (`zigbee-rs-hub 0.3.0 (board)`): the

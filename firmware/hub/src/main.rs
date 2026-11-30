@@ -31,6 +31,8 @@ mod ncpflash;
 #[cfg(feature = "app")]
 mod net;
 #[cfg(feature = "app")]
+mod online;
+#[cfg(feature = "app")]
 mod platform;
 #[cfg(feature = "app")]
 mod update;
@@ -472,6 +474,7 @@ fn start_app(hub: Hub, verdict: Verdict) {
     // The H2's firmware through its ROM loader; the hub's own (8 MB: the
     // other app slot).
     app.add_hook(Box::new(ncpflash::NcpHook));
+    app.add_hook(Box::new(online::UpdatesHook));
     #[cfg(feature = "ota-store")]
     if verdict == Verdict::Ok(hub_core::layout::Layout::Production) {
         app.add_hook(update::start().hook());

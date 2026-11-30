@@ -124,6 +124,15 @@ impl Rig {
     }
 
     fn with(cfg: MqttConfig, catalog: Box<dyn Catalog>, limits: Limits) -> Self {
+        Self::with_info(cfg, catalog, limits, &[])
+    }
+
+    fn with_info(
+        cfg: MqttConfig,
+        catalog: Box<dyn Catalog>,
+        limits: Limits,
+        info: &[(&'static str, J)],
+    ) -> Self {
         let mut hub = Hub::new(MockTransport::default(), HubConfig::default(), catalog);
         hub.transport.network = Some(
             json!({"state": "up", "pan_id": 6754, "ext_pan_id": "dddddddddddddddd", "channel": 15, "permit_join_s": 0,
@@ -131,6 +140,9 @@ impl Rig {
         );
         let mut api = ApiServer::new("zigbee-rs-hub 0.1.8", "t");
         api.set_info("coordinator_ieee", "00124b0000000001".into());
+        for (k, v) in info {
+            api.set_info(k, v.clone());
+        }
         let (sid, hello) = api.connect();
         let mut b = Bridge::new(cfg, limits);
         b.on_api(&hello);
@@ -1068,4 +1080,147 @@ fn hub_version_skips_the_board_suffix() {
     );
     assert_eq!(hub_version("zigbee-rs-hub 0.1.8"), "0.1.8");
     assert_eq!(hub_version("zigbee-rs-hub"), "");
+}
+
+/// A hub that checks its firmware online: Home Assistant `update` entities
+/// on the bridge device, their state in `bridge/info` from the hub's
+/// `update_available` event, and their install button as an `updates/install`
+/// request.
+#[test]
+fn online_update_entities_and_install() {
+    let maintenance = ("maintenance", json!(["online_update", "backup"]));
+    let mut r = Rig::with_info(
+        cfg(true),
+        Box::new(MemoryCatalog::default()),
+        Limits::default(),
+        &[maintenance],
+    );
+    let node = "bridge_0x00124b0000000001";
+    let hub = r.json(&format!("homeassistant/update/{node}/hub_firmware/config"));
+    assert_eq!(
+        hub["command_topic"],
+        "zigbee2mqtt/bridge/request/zigbee_rs/update/install"
+    );
+    assert_eq!(hub["payload_install"], "{\"target\": \"hub\"}");
+    assert_eq!(hub["state_topic"], "zigbee2mqtt/bridge/info");
+    assert_eq!(
+        hub["value_template"],
+        "{{ value_json.zigbee_rs_update.hub | tojson }}"
+    );
+    assert_eq!(
+        r.json(&format!("homeassistant/update/{node}/ncp_firmware/config"))["device_class"],
+        "firmware"
+    );
+    // Before a check: installed versions, nothing newer.
+    let info = r.json("zigbee2mqtt/bridge/info");
+    assert_eq!(info["zigbee_rs_update"]["hub"]["latest_version"], "0.1.8");
+    assert_eq!(
+        info["zigbee_rs_update"]["ncp"]["installed_version"],
+        "0.1.2"
+    );
+    // The hub found a newer NCP.
+    let ev = json!({"type": "event", "event": {"topic": "update_available",
+        "hub": {"title": "zigbee-rs hub", "installed_version": "0.1.8", "latest_version": "0.1.8", "release_url": "https://example/hub"},
+        "ncp": {"title": "zigbee-rs NCP", "installed_version": "0.1.2", "latest_version": "0.1.3", "release_url": "https://example/ncp"}}});
+    r.b.on_api(&ev.to_string());
+    r.pump();
+    let u = &r.json("zigbee2mqtt/bridge/info")["zigbee_rs_update"];
+    assert_eq!(
+        (
+            u["ncp"]["latest_version"].as_str(),
+            u["ncp"]["release_url"].as_str()
+        ),
+        (Some("0.1.3"), Some("https://example/ncp"))
+    );
+    // Install from Home Assistant.
+    r.b.on_message(
+        "zigbee2mqtt/bridge/request/zigbee_rs/update/install",
+        br#"{"target": "ncp"}"#,
+    );
+    let reqs = r.b.take_api();
+    let req: J = serde_json::from_str(reqs.last().unwrap()).unwrap();
+    assert_eq!(
+        (
+            req["type"].as_str(),
+            req["target"].as_str(),
+            req["confirm"].as_bool()
+        ),
+        (Some("updates/install"), Some("ncp"), Some(true))
+    );
+    let ok = json!({"type": "result", "id": req["id"], "success": true, "result": {"state": "installing"}});
+    r.b.on_api(&ok.to_string());
+    r.pump();
+    let rsp = r.json("zigbee2mqtt/bridge/response/zigbee_rs/update/install");
+    assert_eq!(
+        (rsp["status"].as_str(), rsp["data"]["target"].as_str()),
+        (Some("ok"), Some("ncp"))
+    );
+    // Another target is refused at once.
+    r.mqtt(
+        "zigbee2mqtt/bridge/request/zigbee_rs/update/install",
+        r#"{"target": "c6"}"#,
+    );
+    assert_eq!(
+        r.json("zigbee2mqtt/bridge/response/zigbee_rs/update/install")["status"],
+        "error"
+    );
+}
+
+/// Without the online check no update entities are announced.
+#[test]
+fn no_update_entities_without_the_online_check() {
+    let r = Rig::new(cfg(true));
+    assert!(
+        !r.topics()
+            .iter()
+            .any(|t| t.starts_with("homeassistant/update/")),
+        "{:?}",
+        r.topics()
+    );
+}
+
+/// A bridge that starts after the hub's check (MQTT settings changed, the
+/// bridge enabled later) asks for its result instead of waiting a day for
+/// the next `update_available`.
+#[test]
+fn a_new_bridge_asks_for_the_last_online_check() {
+    let mut b = Bridge::new(cfg(true), Limits::default());
+    b.on_api(r#"{"type":"auth_required"}"#);
+    b.on_api(r#"{"type":"auth_ok"}"#);
+    b.on_connected();
+    let reqs: Vec<J> = b
+        .take_api()
+        .iter()
+        .map(|q| serde_json::from_str(q).unwrap())
+        .collect();
+    let info = reqs.iter().find(|q| q["type"] == "hub/info").unwrap();
+    let r = json!({"type": "result", "id": info["id"], "success": true,
+        "result": {"coordinator_ieee": "00124b0000000001", "name": "zigbee-rs-hub 0.4.4", "maintenance": ["online_update"]}});
+    b.on_api(&r.to_string());
+    let reqs: Vec<J> = b
+        .take_api()
+        .iter()
+        .map(|q| serde_json::from_str(q).unwrap())
+        .collect();
+    let st = reqs
+        .iter()
+        .find(|q| q["type"] == "updates/status")
+        .expect("updates/status");
+    let r = json!({"type": "result", "id": st["id"], "success": true, "result": {
+        "hub": {"tag": "hub-v0.4.5", "version": "0.4.5", "current": "0.4.4", "newer": true,
+                "notes_url": "https://example/hub", "signature": "unchecked"},
+        "ncp": {"tag": "ncp-v0.1.5", "version": "0.1.5", "current": "0.1.5", "newer": false,
+                "notes_url": "https://example/ncp", "signature": "unchecked"},
+        "error": null}});
+    b.on_api(&r.to_string());
+    let u = &b.bridge_info()["zigbee_rs_update"];
+    assert_eq!(
+        (
+            u["hub"]["installed_version"].as_str(),
+            u["hub"]["latest_version"].as_str(),
+            u["hub"]["release_url"].as_str()
+        ),
+        (Some("0.4.4"), Some("0.4.5"), Some("https://example/hub"))
+    );
+    assert_eq!(u["ncp"]["latest_version"], "0.1.5");
 }

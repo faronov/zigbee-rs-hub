@@ -86,3 +86,29 @@ CONFIG_MBEDTLS_TLS_CLIENT_ONLY=y
 # (installed over USB); its app side only marks states, so the 4 MB dev
 # layout (one slot) is unaffected.
 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+
+# Online update check (src/online.rs, zrh_espapp::https): HTTPS to GitHub
+# (api.github.com: Sectigo/USERTrust ECC; release assets: Let's Encrypt /
+# ISRG Root X1) against ESP-IDF's common certificate bundle (the CAs of
+# ~99 % of sites), not the full one. mbedTLS allocates with malloc() (not
+# ESP-IDF's default, internal RAM only): its record buffers (over
+# SPIRAM_MALLOC_ALWAYSINTERNAL) land in PSRAM, and without PSRAM (the
+# wrong-image page) Wi-Fi's crypto still gets internal RAM (EXTERNAL_MEM_ALLOC
+# would have no fallback).
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_CMN=y
+CONFIG_MBEDTLS_DEFAULT_MEM_ALLOC=y
+# What GitHub's and every other server the hub talks to (MQTT: plain TCP)
+# do not need: renegotiation, CRLs and CSRs, PEM output, curves other than
+# P-256, P-384, P-521 and X25519 (WPA3 uses P-256).
+CONFIG_MBEDTLS_SSL_RENEGOTIATION=n
+CONFIG_MBEDTLS_X509_CRL_PARSE_C=n
+CONFIG_MBEDTLS_X509_CSR_PARSE_C=n
+CONFIG_MBEDTLS_PEM_WRITE_C=n
+CONFIG_MBEDTLS_ECP_DP_SECP192R1_ENABLED=n
+CONFIG_MBEDTLS_ECP_DP_SECP224R1_ENABLED=n
+CONFIG_MBEDTLS_ECP_DP_SECP192K1_ENABLED=n
+CONFIG_MBEDTLS_ECP_DP_SECP224K1_ENABLED=n
+CONFIG_MBEDTLS_ECP_DP_SECP256K1_ENABLED=n
+CONFIG_MBEDTLS_ECP_DP_BP256R1_ENABLED=n
+CONFIG_MBEDTLS_ECP_DP_BP384R1_ENABLED=n
+CONFIG_MBEDTLS_ECP_DP_BP512R1_ENABLED=n

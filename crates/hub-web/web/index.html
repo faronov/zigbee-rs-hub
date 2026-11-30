@@ -191,6 +191,9 @@ progress{width:12em}
 <label id="gfl" class="hide"><input type="checkbox" id="gfs"> Replace SONOFF's firmware (then only USB returns to it)</label>
 <!-- gateway:end -->
 <button class="p" id="gfb">Update</button><span id="gfp" class="mut"></span></div></section>
+<section class="card f-online_update"><h2>Online updates</h2><dl class="kv" id="upk"></dl>
+<p class="mut">The hub asks GitHub once a day for newer hub and radio firmware and installs it only when asked. Off: only Check now contacts GitHub.</p>
+<div class="row acts"><label><input type="checkbox" id="upe"> Check online</label><button id="upc">Check now</button><button class="p hide" id="uph">Install hub</button><button class="p hide" id="upn">Install radio</button></div></section>
 <section class="card f-ncp_update"><h2 id="gnt">Zigbee radio firmware</h2><dl class="kv" id="gnc"></dl>
 <p class="mut">The file goes onto the radio through its bootloader. The network is backed up and kept first; the hub restarts on the new firmware and puts the network back.</p>
 <div class="row acts"><input id="gnf" type="file" accept=".gbl,.bin"><button id="gnu">Upload</button><button class="d" id="gnb">Flash…</button><button id="gnr" class="hide">Restore network</button><span id="gnp" class="mut"></span></div></section>
@@ -858,7 +861,18 @@ $("#gfb").onclick=e=>{const f=$("#gff").files[0];if(!f)return;
  if(gfw.replaces_stock&&!$("#gfs").checked)return toast("This update replaces SONOFF's firmware: tick the box first");
 // gateway:end
  if(confirm("Update the hub with "+f.name+" and reboot into it?"))busy(e.target,f.arrayBuffer().then(b=>gfUp(new Uint8Array(b)))).catch(x=>{$("#gfp").textContent="";toast(x.message)})};
-const fwOn=onTab.settings;onTab.settings=()=>{fwOn();if(authed){loadFw();loadNcp()}};
+const fwOn=onTab.settings;onTab.settings=()=>{fwOn();if(authed){loadFw();loadNcp();loadUp()}};
+// Online updates (updates/*): GitHub's newest releases for the hub and its radio.
+let gup={};
+function loadUp(){if(has("online_update"))call("updates/status").then(u=>{gup=u;const b=$("#upk"),i=u.install,f=o=>o&&(o.newer?o.version+" available":"up to date ("+o.version+")")+(o.signature=="verified"?", signed":o.signature=="unsigned"?", unsigned":"");
+ kv(b,[["Hub firmware",f(u.hub)],["Radio firmware",f(u.ncp)],["Last check",u.checking?"checking…":u.last_check&&new Date(u.last_check*1e3).toLocaleString()],["Error",u.error],["Installing",i&&i.target+": "+i.phase+(i.running&&i.total?", "+Math.round(i.done*100/i.total)+" %":"")+(i.error?": "+i.error:"")]]);
+ for(const o of[u.hub,u.ncp])if(o&&o.newer)b.append(el("dt",{},o.tag),el("dd",{},el("a",{href:o.notes_url,target:"_blank",rel:"noopener"},"release notes")));
+ $("#upe").checked=u.enabled;$("#uph").classList.toggle("hide",!(u.hub&&u.hub.newer&&u.hub.installable));$("#upn").classList.toggle("hide",!(u.ncp&&u.ncp.newer));
+ if(u.checking||i&&i.running)setTimeout(loadUp,2000)}).catch(()=>{})}
+$("#upe").onchange=e=>act("updates/settings/set",{enabled:e.target.checked}).then(loadUp,()=>{});
+$("#upc").onclick=e=>busy(e.target,act("updates/check").then(()=>setTimeout(loadUp,1500))).catch(()=>{});
+const upI=t=>{const o=gup[t];if(o&&confirm("Install "+o.tag+" ("+o.version+")? "+(t=="hub"?"The hub reboots into it.":"The network is backed up first, the radio flashed, the hub restarts.")))act("updates/install",{target:t,confirm:true}).then(()=>{toast("Installing…");setTimeout(loadUp,1500)},()=>{})};
+$("#uph").onclick=()=>upI("hub");$("#upn").onclick=()=>upI("ncp");
 // gateway:start
 // Gateway (Dongle-M): the files partition claim; SONOFF's application in the other slot.
 gfB=n=>({size:n,replace_stock:$("#gfs").checked});

@@ -15,6 +15,7 @@
 //! | `http` | (feature `app`) the HTTP server: web UI, web tools, `/api` |
 //! | `ws` | (feature `app`) the `/api` WebSocket endpoint |
 //! | `logs` | (feature `app`) the logger with the log ring for `hub/logs`, SNTP and the local time offset |
+//! | `https` | (feature `app`) HTTPS GET (certificate bundle, redirects) for the online update check |
 //! | `local` | (feature `app`) a trusted in-process API session for the firmware's own jobs |
 //! | `ota` | (feature `app`) the app slots for the hub's own update (`hub_app::selfupdate`), trial and confirmation |
 //! | `mqtt` | (feature `mqtt`) the MQTT bridge on esp-mqtt (or `mqtt-lite`: its own client) |
@@ -27,6 +28,8 @@ pub mod cpu;
 pub mod flash;
 #[cfg(feature = "app")]
 pub mod http;
+#[cfg(feature = "app")]
+pub mod https;
 #[cfg(feature = "app")]
 pub mod local;
 #[cfg(feature = "app")]

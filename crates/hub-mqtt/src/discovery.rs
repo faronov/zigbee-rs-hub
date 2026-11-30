@@ -22,6 +22,9 @@ pub struct Ctx<'a> {
     pub coordinator: &'a str,
     /// Hub software version.
     pub version: &'a str,
+    /// The hub checks its firmware online (`hub/info` `maintenance`
+    /// `online_update`): the bridge device gets update entities.
+    pub updates: bool,
 }
 
 impl Ctx<'_> {
@@ -568,11 +571,45 @@ pub fn bridge_configs(ctx: &Ctx) -> Vec<(String, J)> {
     put(&mut pj, "state_on", "true".into());
     put(&mut pj, "state_off", "false".into());
     put(&mut pj, "icon", "mdi:human-greeting-proximity".into());
-    vec![
+    let mut out = vec![
         (
             topic(ctx, "binary_sensor", &node, "connection_state"),
             J::Object(conn),
         ),
         (topic(ctx, "switch", &node, "permit_join"), J::Object(pj)),
-    ]
+    ];
+    if ctx.updates {
+        for (key, name) in [("hub", "Hub firmware"), ("ncp", "Radio firmware")] {
+            let mut u = common(&format!("{key}_firmware"), name);
+            put(&mut u, "availability", ctx.availability(None));
+            put(
+                &mut u,
+                "state_topic",
+                format!("{}/bridge/info", ctx.base).into(),
+            );
+            // installed_version, latest_version, title, release_url.
+            put(
+                &mut u,
+                "value_template",
+                format!("{{{{ value_json.zigbee_rs_update.{key} | tojson }}}}").into(),
+            );
+            put(
+                &mut u,
+                "command_topic",
+                format!("{}/bridge/request/zigbee_rs/update/install", ctx.base).into(),
+            );
+            put(
+                &mut u,
+                "payload_install",
+                format!("{{\"target\": \"{key}\"}}").into(),
+            );
+            put(&mut u, "device_class", "firmware".into());
+            put(&mut u, "entity_category", "config".into());
+            out.push((
+                topic(ctx, "update", &node, &format!("{key}_firmware")),
+                J::Object(u),
+            ));
+        }
+    }
+    out
 }

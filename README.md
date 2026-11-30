@@ -1418,8 +1418,18 @@ takes the app slot from the store ("Updating the hub and its radio"). zigbee-rs 
 
 Settings › **Hub firmware** and **Zigbee radio firmware** in the web UI,
 or any API client (device-support 14.12): Home Assistant's update
-entities, `hubctl`, a script. The hub downloads nothing itself: the client
-uploads the release file, the hub checks and writes it.
+entities, `hubctl`, a script: the client uploads the release file, the hub
+checks and writes it. Or the hub fetches it itself (**Online updates**,
+the Thread BR board): once a day and on "Check now" it asks GitHub for the
+newest hub and NCP releases, shows what is newer with a link to the
+release notes, and on **Install** downloads the file over HTTPS straight
+into the inactive slot (or the H2), checked against the SHA-256 of the
+release manifest and its Ed25519 signature once the releases are signed.
+It never installs by itself. The same is in the API (`updates/*`) and,
+with Home Assistant discovery on, as MQTT `update` entities of the
+bridge. The check is opt-out ("Check online" off: the hub contacts GitHub
+only on "Check now"); it sends GitHub nothing but the hub's IP address and
+`zigbee-rs-hub/<version>`.
 
 - **The hub (S3, 8 MB images; `firmware/*`)**: the image goes into the
   inactive app slot (taken over from the devices' OTA image store, whose

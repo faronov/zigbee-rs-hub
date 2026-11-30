@@ -89,6 +89,9 @@ impl Lock {
     }
 }
 
+/// `firmware/*` while the hub downloads an update itself.
+const ONLINE_BUSY: &str = "the hub is downloading an update itself (updates/install)";
+
 /// [`LOCK`] holder of the hub's own update.
 pub const HUB_UPDATE: &str = "a hub firmware update";
 /// [`LOCK`] holder of the NCP's update (its flash).
@@ -186,6 +189,9 @@ struct Upload {
     needle: Option<Finder<'static>>,
     /// The slot was taken and its writing begun.
     begun: bool,
+    /// The hub's own download ([`Firmware::begin_local`]): `firmware/*`
+    /// requests leave it alone.
+    local: bool,
 }
 
 struct Inner {
@@ -319,13 +325,18 @@ impl Firmware {
         }
     }
 
-    fn begin(&self, req: &J) -> Result<J, ApiError> {
+    fn begin(&self, req: &J, local: bool) -> Result<J, ApiError> {
         let size = req["size"].as_u64().ok_or_else(|| err("invalid_format", "size missing"))?;
         let expect = match req["sha256"].as_str() {
             Some(h) => Some(unhex32(h).ok_or_else(|| err("invalid_value", "sha256: 64 hex digits"))?),
             None => None,
         };
         let mut i = self.inner();
+        if let Some(up) = &i.upload
+            && (local || up.local)
+        {
+            return Err(err("busy", if up.local { ONLINE_BUSY } else { "a firmware upload is running (firmware/abort ends it)" }));
+        }
         let t = i.slot.target().ok_or_else(|| err("unsupported", "no other app slot to update into"))?;
         if size < 1024 || size > u64::from(t.size) {
             return Err(err("invalid_value", format!("size {size}: the {} slot holds {} bytes", t.label, t.size)));
@@ -356,7 +367,7 @@ impl Firmware {
         info!("firmware: update of {size} B into {} begins", t.label);
         let needle = i.policy.needle.map(|(n, _)| Finder::new(n));
         i.upload =
-            Some(Upload { size: size as u32, written: 0, sha: Sha256::new(), expect, head: HeadBuf::default(), needle, begun: false });
+            Some(Upload { size: size as u32, written: 0, sha: Sha256::new(), expect, head: HeadBuf::default(), needle, begun: false, local });
         Ok(json!({"target": t.label, "chunk": CHUNK_MAX}))
     }
 
@@ -383,6 +394,18 @@ impl Firmware {
         let offset = req["offset"].as_u64().ok_or_else(|| err("invalid_format", "offset missing"))?;
         let data = req["data"].as_str().ok_or_else(|| err("invalid_format", "data missing"))?;
         let bytes = base64::engine::general_purpose::STANDARD.decode(data).map_err(|e| err("invalid_value", format!("data: {e}")))?;
+        self.write(offset, &bytes).map(|written| json!({"written": written}))
+    }
+
+    /// The hub's own download (the online install), as `firmware/begin`.
+    pub fn begin_local(&self, size: u32, sha256: &[u8; 32]) -> Result<J, ApiError> {
+        let hex: String = sha256.iter().map(|b| format!("{b:02x}")).collect();
+        self.begin(&json!({"size": size, "sha256": hex}), true)
+    }
+
+    /// As `firmware/chunk`, the bytes at `offset` (at most [`CHUNK_MAX`]; the
+    /// first at least the image header); the bytes written.
+    pub fn write(&self, offset: u64, bytes: &[u8]) -> Result<u32, ApiError> {
         let mut g = self.inner();
         let i = &mut *g;
         let up = i.upload.as_mut().ok_or_else(|| err("not_found", "no update in progress (firmware/begin)"))?;
@@ -395,9 +418,9 @@ impl Firmware {
         let begun = up.begun;
         let written = (|| {
             if !begun {
-                self.start_writing(i, &bytes)?;
+                self.start_writing(i, bytes)?;
             }
-            i.slot.write(&bytes).map_err(|e| err("failed", e))
+            i.slot.write(bytes).map_err(|e| err("failed", e))
         })();
         if let Err(mut e) = written {
             self.drop_upload(i);
@@ -406,11 +429,28 @@ impl Firmware {
         }
         let up = i.upload.as_mut().expect("upload");
         if let Some(f) = up.needle.as_mut() {
-            f.feed(&bytes);
+            f.feed(bytes);
         }
-        up.sha.update(&bytes);
+        up.sha.update(bytes);
         up.written += bytes.len() as u32;
-        Ok(json!({"written": up.written}))
+        Ok(up.written)
+    }
+
+    /// As `firmware/end`.
+    pub fn end_local(&self) -> Result<J, ApiError> {
+        self.end()
+    }
+
+    /// As `firmware/abort`, of the hub's own download only.
+    pub fn abort_local(&self) {
+        if self.inner().upload.as_ref().is_some_and(|u| u.local) {
+            self.abort();
+        }
+    }
+
+    /// The hub's own download is running.
+    fn local_upload(&self) -> bool {
+        self.inner().upload.as_ref().is_some_and(|u| u.local)
     }
 
     fn end(&self) -> Result<J, ApiError> {
@@ -475,7 +515,8 @@ impl Firmware {
     pub fn request(&self, ty: &str, req: &J) -> Result<J, ApiError> {
         match ty {
             "firmware/status" => Ok(self.status()),
-            "firmware/begin" => self.begin(req),
+            "firmware/begin" => self.begin(req, false),
+            "firmware/chunk" | "firmware/end" | "firmware/abort" if self.local_upload() => Err(err("busy", ONLINE_BUSY)),
             "firmware/chunk" => self.chunk(req),
             "firmware/end" => self.end(),
             "firmware/abort" => Ok(self.abort()),

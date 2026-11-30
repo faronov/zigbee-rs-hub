@@ -20,6 +20,8 @@
 //! | `ota_store` | (feature `ota-store`) the image store in the inactive app slot, its lock against the hub's own update |
 //! | [`espncp`] | the Thread BR board's ESP32-H2 NCP files staged for a flash through its ROM loader (upload checks, the regions written) |
 //! | [`selfupdate`] | the hub's own firmware update (`firmware/*`) into its other app slot, shared by the hubs with two slots; the update lock shared with the NCP's |
+//! | [`fetch`] | the hub's own downloads: the platform's HTTPS client, a streaming download in fixed pieces with a size cap and its SHA-256 checked |
+//! | [`online`] | the online update check: the newest hub and NCP releases on GitHub, the board's file from the release manifest, its signature |
 //! | [`topology`] | network map: coordinator tables and Mgmt_Lqi/Mgmt_Rtg over the air |
 //! | [`platform`] | what the app needs from the machine ([`Platform`]), log ring |
 //!
@@ -38,7 +40,9 @@ pub mod jobs;
 pub mod jw;
 pub mod laststate;
 pub mod migrate;
+pub mod fetch;
 pub mod ocb;
+pub mod online;
 #[cfg(feature = "ota")]
 pub mod ota;
 #[cfg(feature = "ota-store")]

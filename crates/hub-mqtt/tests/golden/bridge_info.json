@@ -42,5 +42,20 @@
   "permit_join_end": null,
   "permit_join_timeout": 0,
   "restart_required": false,
-  "version": "0.1.8"
+  "version": "0.1.8",
+  "zigbee_rs_update": {
+    "error": null,
+    "hub": {
+      "installed_version": "0.1.8",
+      "latest_version": "0.1.8",
+      "release_url": null,
+      "title": "zigbee-rs hub"
+    },
+    "ncp": {
+      "installed_version": "0.1.2",
+      "latest_version": "0.1.2",
+      "release_url": null,
+      "title": "zigbee-rs NCP"
+    }
+  }
 }

@@ -3345,7 +3345,7 @@ Topics (`<base>` = `base_topic`):
 | Topic | Direction | Payload |
 |---|---|---|
 | `<base>/bridge/state` | out, retained, QoS 1 | `{"state":"online"}`; the LWT and a clean stop publish `{"state":"offline"}` |
-| `<base>/bridge/info` | out, retained | `version`, `coordinator` {`ieee_address`, `type`, `meta`}, `network` {`channel`, `pan_id`, `extended_pan_id`}, `permit_join`, `permit_join_end` (ms), `permit_join_timeout`, `config` (subset), `log_level`, `restart_required` |
+| `<base>/bridge/info` | out, retained | `version`, `coordinator` {`ieee_address`, `type`, `meta`}, `network` {`channel`, `pan_id`, `extended_pan_id`}, `permit_join`, `permit_join_end` (ms), `permit_join_timeout`, `config` (subset), `log_level`, `restart_required`; with the hub's online update check (14.12) `zigbee_rs_update` {`hub`, `ncp`: {`title`, `installed_version`, `latest_version`, `release_url`}, `error`} |
 | `<base>/bridge/devices` | out, retained | the coordinator, then every device: `ieee_address`, `type` (`Router` for mains, `EndDevice`, `GreenPower`), `network_address`, `friendly_name`, `supported` (a catalog/user definition resolved), `definition` {`model`, `vendor`, `description`, `exposes`, `source` (`native` / `generated` for the generic tier)}, `power_source`, `model_id`, `manufacturer`, `software_build_id`, `interview_completed`, `disabled`; republished 1 s after a change. Larger than the limit (16 KB without PSRAM, 256 KB with): published without `exposes` |
 | `<base>/bridge/groups` | out, retained | `[]` (groups: later) |
 | `<base>/bridge/event` | out | `device_joined`, `device_interview` (`started`, `successful` with `definition`), `device_leave` (also on removal) |
@@ -3354,6 +3354,7 @@ Topics (`<base>` = `base_topic`):
 | `<base>/bridge/request/device/rename` | in | `{"from": name or 0xIEEE, "to": name}` or `{"last": true, "to": name}`: `devices/update`; refused when the name is taken or not a valid friendly name |
 | `<base>/bridge/request/device/remove` | in | `{"id": name or 0xIEEE, "force": bool}` (or the name alone): `devices/remove`, `block` is ignored; since API 1.6 the response is `ok` once the device confirmed its leave and the error (with the hub's reason, also in `bridge/logging`) when it did not answer or refused, as Zigbee2MQTT's; a sleeping device's removal is accepted at once with `"removal": "removing"` in `data` (and a `bridge/logging` info), the device leaves the bridge (`device_leave`) when it confirms; `force: true` removes at once |
 | `<base>/bridge/request/health_check` | in | `{"healthy": true}` |
+| `<base>/bridge/request/zigbee_rs/update/install` | in | `{"target": "hub"}` or `"ncp"`: `updates/install` with `confirm` (14.12); the install button of the bridge device's `update` entities (discovery: `update/<coordinator>/hub_firmware`, `ncp_firmware`, published when the hub has `online_update`) |
 | `<base>/bridge/response/<request>` | out | `{"data": …, "status": "ok"}` or `{"data": {}, "status": "error", "error": …}`, with the request's `transaction` |
 | `<base>/<name>` | out | the device state: every entity's properties plus `linkquality`; unknown values left out; after every report (whole state, Zigbee2MQTT's `cache_state`) |
 | `<base>/<name>/availability` | out, QoS 1, retained by default | `{"state":"online"}` / `offline` from the hub's availability (4.6) |
@@ -3560,6 +3561,74 @@ same way once it picks the H2's file (`boards[id=thread-br-h2-ncp]
 .files.app` of a zigbee-rs `ncp-v*` release instead of the Dongle-M's
 `gecko_images` entry); the hub's own image is the release board named by
 `firmware/status` `board`.
+
+**Online check and install** (maintenance feature `online_update`, the
+Thread BR board, both layouts; `updates/*`). The hub asks GitHub for the
+newest release of its own firmware (faronov/zigbee-rs-hub, `hub-v*`) and
+of its H2 NCP (faronov/zigbee-rs, `ncp-v*`): two minutes after the Wi-Fi
+came up, then once a day (an hour after a failure), and on
+`updates/check`. It reads `api.github.com/repos/<repo>/releases/latest`
+(else the newest non-pre-release with the prefix among the last five
+releases), the release's `release-manifest.json` and, when there is one,
+`release-manifest.json.sig`, then the manifest's board of this image
+(`firmware/status` `board`) and `thread-br-h2-ncp`. It installs nothing by
+itself:
+
+| Type | Parameters | Result |
+|---|---|---|
+| `updates/status` | — | `enabled` (the daily check), `checking`, `last_check` (Unix time), `next_check_in_s`, `error`, `hub` and `ncp`: the newest release found (`tag`, `version`, `current`, `newer`, `notes_url`, `file` {`name`, `size`, `sha256`}, `signature` `verified`/`unsigned`/`unchecked`, `installable`, `why`), `install` {`target`, `running`, `phase`, `done`, `total`, `error`}, `signing` |
+| `updates/check` | — | `{"state": "checking"}`; `busy` while one runs, `unavailable` without Wi-Fi. Works with the daily check off |
+| `updates/install` | `target` (`hub`, `ncp`), `confirm: true` | `{"state": "installing", "target", "version"}`; `confirm_required` without `confirm`, `not_found` before a check found the release, `busy` while an update runs, `unsupported` for the hub on the 4 MB layout. **hub**: the board's `files.app` streamed from GitHub into the inactive slot through `firmware/*` (its checks, SHA-256 and size from the manifest), then the reboot into it (rollback as above). **ncp**: the `thread-br-h2-ncp` `files.app` into RAM (SHA-256 and size checked, a zigbee-rs NCP for this board), then `ncp/update/start` (network backup, ROM loader, the hub restarts) |
+| `updates/settings/set` | `enabled` (bool) | the daily check on or off (NVS `hub/upd_online`); `updates/check` still works |
+
+Event `update_available` after every check: `hub`, `ncp` {`title`,
+`installed_version`, `latest_version` (the installed one when nothing is
+newer), `newer`, `release_url`, `signature`}, `error`. The MQTT bridge
+publishes it in `bridge/info` `zigbee_rs_update` and gives the bridge
+device two Home Assistant `update` entities (14.10) whose install button
+sends `updates/install`.
+
+The web UI shows it in Settings › **Online updates** with the release
+notes link and the install buttons (the hub's only when it can update
+itself).
+
+Downloads go through `hub_app::fetch` (made for reuse by the catalog's
+own fetch of its manifest, banks and shards): the platform's HTTPS client
+(`Fetch`; on the ESP hubs `zrh_espapp::https::Https`: ESP-IDF's common
+certificate bundle, redirects followed, e.g. a release asset to
+`release-assets`/`objects.githubusercontent.com`) and `download`, which
+streams a file into its staging in pieces of a fixed size (`firmware/chunk`'s
+4 KiB, the H2 staging's), stops at the size cap before the sink sees more,
+and checks the size and SHA-256 the manifest names; the caller commits only
+then.
+
+**Privacy.** The check sends GitHub the hub's public IP address and the
+User-Agent `zigbee-rs-hub/<version>`, nothing else (no identifiers, no
+device data). Turn it off in the web UI ("Check online") or with
+`updates/settings/set` `{"enabled": false}`: then the hub contacts GitHub
+only when asked (`updates/check`).
+
+**Signatures.** The release workflows of both repositories sign
+`release-manifest.json` (Ed25519, `release-manifest.json.sig`: `{"alg":
+"ed25519", "key_id": "<16 hex: SHA-256 of the raw public key, first 8
+bytes>", "signature": "<base64>"}` over the manifest's bytes;
+`tools/sign-manifest.py` here, `esp_release.py sign-manifest` in
+zigbee-rs) when the repository secret `RELEASE_MANIFEST_SIGNING_KEY`
+exists. The manifest names every file's SHA-256, which the installer
+checks. The hub trusts the public keys compiled into
+`hub_app::online::RELEASE_KEYS`: with none (today) it reports
+`unchecked`; with a key, a release whose signature does not verify (or
+by another key) is refused and an unsigned one is offered as `unsigned`
+(a warning) until both repositories sign. Setting it up (once; see
+[keys/README.md](../keys/README.md)):
+
+```sh
+openssl genpkey -algorithm ed25519 -out release-manifest-ed25519.pem   # keep it offline
+gh secret set RELEASE_MANIFEST_SIGNING_KEY -R faronov/zigbee-rs-hub < release-manifest-ed25519.pem
+gh secret set RELEASE_MANIFEST_SIGNING_KEY -R faronov/zigbee-rs < release-manifest-ed25519.pem
+openssl pkey -in release-manifest-ed25519.pem -pubout -out keys/release-manifest-ed25519.pub.pem
+tools/sign-manifest.py --pubkey-hex --key release-manifest-ed25519.pem   # into RELEASE_KEYS slot 0
+```
 
 ## 15. Boundary to a Home Assistant integration
 

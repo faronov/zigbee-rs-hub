@@ -52,6 +52,19 @@ install instructions and the list of merged pull requests. A pre-release
   refused. The NCP health watchdog leaves the H2 alone from the start of
   the update until the hub runs on the new firmware (and while a failed
   flash keeps the H2 in its ROM loader).
+- **Online updates** (Thread BR hub): once a day and on "Check now" the
+  hub asks GitHub for the newest hub and NCP releases and shows what is
+  newer in Settings › Online updates, with the release notes. **Install**
+  downloads the file over HTTPS straight into the other app slot (or the
+  H2), checked against the release manifest's SHA-256; never by itself.
+  The API has it as `updates/*` and the `update_available` event, MQTT as
+  the bridge's Home Assistant `update` entities. Opt-out: with "Check
+  online" off the hub contacts GitHub only when asked.
+- **Signed release manifests**: the release workflows sign
+  `release-manifest.json` with Ed25519 (`release-manifest.json.sig`) once
+  the secret `RELEASE_MANIFEST_SIGNING_KEY` exists; the hub verifies it
+  once its public key is compiled in (keys/README.md). Until then
+  releases are reported `unsigned`/`unchecked`.
 
 ### Changes
 
@@ -61,6 +74,10 @@ install instructions and the list of merged pull requests. A pre-release
 - `ncp/update/status` gains `chip` (`EFR32MG24`, `ESP32-H2`).
 - The web UI's firmware cards are in every image (shown by the hub's
   maintenance features).
+- The Thread BR hub's TLS client has the ESP-IDF certificate bundle
+  (common CAs) for GitHub; some unused mbedTLS parts are off.
+- MQTT: `bridge/info` `zigbee_rs_update`, the request
+  `zigbee_rs/update/install`.
 
 ### Experimental
 

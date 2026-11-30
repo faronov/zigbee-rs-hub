@@ -273,6 +273,32 @@ impl esprom::Lines for RomLines {
     }
 }
 
+/// The online install (`online`): the release's app file staged as a new
+/// set (as `ncp/update/begin`, `chunk`, `end`), `fill` streaming it in.
+pub fn stage_app(
+    size: u32,
+    sha256: [u8; 32],
+    fill: &mut dyn FnMut(&mut dyn FnMut(u64, &[u8]) -> Result<(), String>) -> Result<(), String>,
+) -> Result<J, String> {
+    if flashing() {
+        return Err("the H2 is being flashed".into());
+    }
+    let app_max = espncp::app_slot(h2_flash_size());
+    staging(|s| s.begin(Part::App, size, Some(sha256), app_max)).map_err(|e| e.message)?;
+    let r = fill(&mut |at, b| staging(|s| s.chunk(at, b)).map(drop).map_err(|e| e.message));
+    if let Err(e) = r {
+        staging(Staging::abort);
+        return Err(e);
+    }
+    staging(|s| s.end().map(|_| s.image_json())).map_err(|e| e.message)
+}
+
+/// The online install: flash the staged app (a zigbee-rs NCP for this
+/// board only), as `ncp/update/start`.
+pub fn start_staged() -> Result<J, String> {
+    start(StartOpts { foreign: false, force: false, restore: true }).map_err(|e| e.message)
+}
+
 /// `ncp/update/start` options.
 #[derive(Debug, Clone, Copy)]
 struct StartOpts {
@@ -502,7 +528,7 @@ fn wait_session(want: &str) -> Result<String, String> {
 }
 
 /// Restarts the hub (the app saves its registry first).
-fn restart_hub() {
+pub fn restart_hub() {
     if let Some(app) = crate::APP.get()
         && let Ok(mut l) = Local::open(app)
     {
