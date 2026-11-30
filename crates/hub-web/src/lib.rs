@@ -22,8 +22,9 @@ pub const INDEX_HTML_GZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/index
 /// 32 KiB for the 8 MB image's OTA and reporting UI, from 34 KiB for the
 /// device page's event entities and the catalog update before shards;
 /// since then the rare tabs are [`MODULES`]; from 36 KiB for the entity
-/// icons, some 5.3 KiB); it counts in the firmware image.
-pub const PAGE_BUDGET: usize = 40 * 1024;
+/// icons, some 5.3 KiB; from 40 KiB for the automation editor's rows, some
+/// 1.3 KiB); it counts in the firmware image.
+pub const PAGE_BUDGET: usize = 42 * 1024;
 
 /// Budgets of the compressed modules (in any variant): Converters,
 /// Catalog, the ZCL console, Updates, the migration wizard, the device
@@ -41,8 +42,8 @@ pub const MODULE_BUDGETS: [(&str, usize); 6] = [
 /// but the developer edition: what the web UI takes of the firmware image
 /// (each file compressed alone costs some 3 KiB more than one page; raised
 /// from 44 KiB for the migration wizard's module, from 48 KiB for the
-/// entity icons).
-pub const TOTAL_BUDGET: usize = 54 * 1024;
+/// entity icons, from 54 KiB for the automation editor's rows).
+pub const TOTAL_BUDGET: usize = 56 * 1024;
 
 /// [`TOTAL_BUDGET`] of the developer edition ("devtools": feature `dev`,
 /// the `tbr-hub-<ver>-8mb-devtools` and Dongle-M devtools images), with
@@ -771,6 +772,149 @@ run(15e3);eq(W.length,6,"backed off to 15 s");up();run(1000);down();at(["dropped
 "##
         );
         assert!(node(&js, ""), "reconnection");
+    }
+
+    /// The automation editor (the page's own code, run in Node against a
+    /// stand-in DOM, when Node is installed): Edit loads a rule into the form
+    /// and the form saves it unchanged — every trigger, condition and action
+    /// type the form has, several of each, a format 1 and format 2 rule, a
+    /// missing and an offline device —, what the form cannot hold stays as
+    /// it is (JSON only, told), a change in the form changes its item only,
+    /// device then entity, rows added and removed, the JSON typed below
+    /// loaded into the form.
+    #[test]
+    fn automation_editor_saves_the_rule_it_loads() {
+        let page = include_str!("../web/index.html");
+        let line = |p: &str| page.lines().find(|l| l.starts_with(p)).unwrap_or_else(|| panic!("{p}"));
+        let a = page.find("// ---- automations tab").expect("automations tab");
+        let b = a + page[a..].find("\nconnect();").expect("connect()");
+        let js = format!(
+            "{}\n{}\n{}\n{}\n{}\n{}",
+            r##"
+const P=require("fs").readFileSync(0,"utf8"),byId={};
+// A stand-in DOM: a select's value is its selected option's (none when set to a value it lacks; the first when one is added then).
+const E=t=>{const e={tagName:t.toUpperCase(),_a:{},_k:[],_c:new Set,_L:[],style:{},placeholder:"",open:false,_v:"",_s:-1,parentElement:null,
+ setAttribute(k,v){this._a[k]=String(v)},addEventListener(k,f){if(k=="change")this._L.push(f);else this["on"+k]=f},click(){this.onclick()},
+ append(...x){for(const c of x){if(c&&typeof c=="object"){if(c.parentElement)c.remove();c.parentElement=this}this._k.push(typeof c=="object"?c:String(c))}if(this._s<0&&this.options.length)this._s=0},
+ remove(){const p=this.parentElement;if(p)p._k=p._k.filter(x=>x!==this);this.parentElement=null},
+ get children(){return this._k.filter(x=>typeof x=="object")},get options(){return this.children.filter(x=>x.tagName=="OPTION")},
+ get textContent(){return this._k.map(x=>typeof x=="string"?x:x.textContent).join("")},set textContent(v){for(const c of this.children)c.parentElement=null;this._k=v?[String(v)]:[];this._s=-1},
+ set className(v){this._c=new Set(v.split(" "))},
+ get value(){return this.tagName=="SELECT"?(this.options[this._s]||{value:""}).value:this.tagName=="OPTION"?("value"in this._a?this._a.value:this.textContent):this._v},
+ set value(v){if(this.tagName=="SELECT")this._s=this.options.findIndex(o=>o.value===String(v));else this._v=v==null?"":String(v)}};
+ e.classList={add:c=>e._c.add(c),remove:c=>e._c.delete(c),toggle:(c,o)=>{o=o===undefined?!e._c.has(c):!!o;o?e._c.add(c):e._c.delete(c);return o},contains:c=>e._c.has(c)};return e};
+// The page's elements by ID, from its markup (a select with its options; a parent label when there is one).
+const $=s=>{const id=s.slice(1);if(byId[id])return byId[id];const m=new RegExp('<(\\w+)[^>]* id="'+id+'"[^>]*>').exec(P);if(!m)throw Error("no element "+s);
+ const e=byId[id]=E(m[1]),l=P.slice(P.lastIndexOf("\n",m.index),m.index),ph=/placeholder="([^"]*)"/.exec(m[0]);if(ph)e.placeholder=ph[1];
+ E(l.lastIndexOf("<label")>l.lastIndexOf("</label>")?"label":"div").append(e);
+ if(m[1]=="select")for(const o of P.slice(m.index,P.indexOf("</select>",m.index)).matchAll(/<option(?: value="([^"]*)")?>([^<]*)<\/option>/g)){const x=E("option");if(o[1]!=null)x._a.value=o[1];x.append(o[2]);e.append(x)}
+ return e};
+// The hub: automations/list answers LIST, once set; nothing else answers.
+let LIST=null;
+const document={createElement:E,activeElement:null},onTab={},toasts=[],toast=m=>toasts.push(m),call=t=>t=="automations/list"&&LIST?Promise.resolve(LIST):new Promise(()=>{}),act=call,ago=()=>"",confirm=()=>false;
+const D=n=>"zb:00158d000100000"+n,U=(n,k,ep)=>D(n)+":"+(ep||1)+":"+k;
+let hub={automations:{format:2}},authed=true,devs={},states={},ents={};
+for(const[n,name,av]of[[1,"Hall sensor",true],[2,"Plug",false],[3,"Remote",true],[4,"Bulb",true],[5,"Blind",true],[6,"Thermostat",true]])devs[D(n)]={id:D(n),name,ieee:"00158d000100000"+n,available:av};
+for(const[n,key,platform,x]of[[1,"occupancy","binary_sensor"],[1,"temperature","sensor"],[1,"old","sensor",{orphaned:true}],[2,"switch","switch"],[3,"action","event"],[3,"action","sensor",{ep:2}],
+ [4,"light","light"],[4,"identify","button",{category:"config"}],[5,"cover","cover"],[5,"tilt","number"],[5,"mode","select"],[6,"thermostat","climate"]]){const e=Object.assign({device:D(n),key,platform,ep:1},x);e.uid=U(n,key,e.ep);ents[e.uid]=e}
+states[U(1,"occupancy")]={state:false};states[U(1,"temperature")]={state:21.5};
+"##,
+            line("const el="),
+            line("const V="),
+            line("function gpOpts("),
+            &page[a..b],
+            r##"
+const cj=x=>JSON.stringify(x,(k,v)=>v&&typeof v=="object"&&!Array.isArray(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
+const eq=(a,b,m)=>{a=cj(a);b=cj(b);if(a!==b)throw Error(m+":\n "+a+"\n != "+b)};
+const fire=e=>{if(e.onchange)e.onchange();for(const f of e._L)f()},json=()=>JSON.parse(V("auj"));
+const rows=k=>$("#a"+k).children,raw=()=>[..."TCA"].reduce((n,k)=>n+rows(k).filter(r=>r.j).length,0);
+const ed=r=>{const x={};for(const k of["id","name","enabled","mode","max_per_min","triggers","conditions","actions"])x[k]=r[k];return x};
+// Load (Edit) a rule as the hub lists it, then save the form: after a change of the form (here the name) the rule is the same.
+const rt=(r,want,nraw)=>{au.rules[r.id]=Object.assign({running:false,runs:2,last_run:1.8e9,last_result:"done",suspended:null},r);auEdit(r.id);
+ const w=ed(want||r);V("anm","Renamed");fire($("#anm"));eq(json(),Object.assign({},w,{name:"Renamed"}),r.id+": the form saves the rule");
+ V("anm",r.name);fire($("#anm"));eq(json(),w,r.id);eq(raw(),nraw||0,r.id+": items kept as JSON")};
+const R={v:2,enabled:true,mode:"single",max_per_min:20,conditions:[]};
+const r1=Object.assign({},R,{v:1,id:"stairs",name:"Stairs light",
+ triggers:[{type:"state",uid:U(1,"occupancy"),op:"equals",value:true}],conditions:[{type:"time",after:"18:00",before:"07:00"}],
+ actions:[{type:"command",uid:U(4,"light"),command:"turn_on",params:{brightness:120}},{type:"delay",s:90},{type:"command",uid:U(4,"light"),command:"turn_off"}]});
+rt(r1);
+// What the form shows: the rule's trigger, condition and actions (0.4.3 and 0.4.4 left them at their defaults).
+const sh=r=>[r.t.value,r.d&&r.d.value,r.u&&r.u.value,r.o&&r.o.value,r.v&&r.v.value];
+eq(rows("T").map(sh),[["state",D(1),U(1,"occupancy"),"equals","true"]],"the trigger shown");
+eq(rows("C").map(sh),[["time",null,null,null,"18:00-07:00"]],"the condition shown");
+eq(rows("A").map(sh),[["command",D(4),U(4,"light"),"turn_on","120"],["delay",null,null,null,"90"],["command",D(4),U(4,"light"),"turn_off",""]],"the actions shown");
+eq([$("#anm").value,$("#amd").value,rows("A")[2].v.classList.contains("hide"),$("#aCm").classList.contains("hide")],["Stairs light","single",true,true],"name, mode, no parameter, no “always”");
+// Every type and operator the form has, several of each.
+rt(Object.assign({},R,{id:"all",name:"All of them",max_per_min:7,
+ triggers:[{type:"event",uid:U(3,"action"),event_type:"single"},{type:"event",uid:U(3,"action")},{type:"state",uid:U(3,"action",2),op:"reported",value:"single"},
+  {type:"state",uid:U(3,"action",2),op:"reported"},{type:"state",uid:U(3,"action",2),op:"changed"},{type:"state",uid:U(2,"switch"),op:"changed",value:"on"},
+  {type:"state",uid:U(2,"switch"),op:"not_equals",value:"off"},{type:"state",uid:U(1,"temperature"),op:"above",value:25.5}],
+ conditions:[{type:"state",uid:U(1,"temperature"),op:"below",value:-3},{type:"state",uid:U(1,"temperature"),op:"equals",value:"21"},{type:"state",uid:U(1,"occupancy"),op:"not_equals",value:false},
+  {type:"state",uid:U(2,"switch"),op:"equals",value:""},{type:"state",uid:U(2,"switch"),op:"equals",value:" on"},{type:"state",uid:U(1,"temperature"),op:"above",value:10},
+  {type:"time",after:"22:00"},{type:"time",before:"06:30"},{type:"weekday",days:["mon","fri"]},{type:"weekday",days:[6,7]}],
+ actions:[{type:"notify",message:"Door open"},{type:"delay",s:1.5},{type:"command",uid:U(5,"tilt"),command:"set_value",params:{value:21.5}},
+  {type:"command",uid:U(5,"mode"),command:"select_option",params:{option:"auto"}},{type:"command",uid:U(5,"mode"),command:"select_option",params:{option:"2"}},
+  {type:"command",uid:U(5,"cover"),command:"set_cover_position",params:{position:50}},{type:"command",uid:U(5,"cover"),command:"stop_cover"},
+  {type:"command",uid:U(6,"thermostat"),command:"set_temperature",params:{temperature:21.5}},{type:"command",uid:U(6,"thermostat"),command:"set_hvac_mode",params:{hvac_mode:"heat"}},
+  {type:"command",uid:U(4,"light"),command:"toggle"},{type:"command",uid:U(4,"identify"),command:"press"},{type:"enable",automation:"stairs"},{type:"disable",automation:"stairs"}]}));
+eq(rows("T").slice(2,5).map(sh),[["state",D(3),U(3,"action",2),"reported","single"],["state",D(3),U(3,"action",2),"reported",""],["state",D(3),U(3,"action",2),"changed",""]],"a button's states as loaded");
+eq(rows("C").slice(1,5).map(r=>r.v.value),['"21"',"false",'""','" on"'],"texts that read otherwise are quoted");
+// Schedules, the hub's start, availability; mode, rate and a disabled rule.
+rt(Object.assign({},R,{id:"clock",name:"Clock",enabled:false,mode:"restart",max_per_min:5,
+ triggers:[{type:"time",cron:"30 7 * * *"},{type:"time",cron:"*/5 * * * 1-5"},{type:"time",cron:"00 7 * * *"},{type:"start"},
+  {type:"availability",device:D(2),to:"unavailable"},{type:"availability",device:D(1)},{type:"availability",device:D(3),to:"available"}],
+ actions:[{type:"notify",message:""}]}));
+eq(rows("T").slice(0,3).map(r=>r.v.value),["07:30","*/5 * * * 1-5","00 7 * * *"],"daily times as HH:MM, other crons as they are");
+// Missing and offline devices: the rule's device and entity stay, marked.
+const X=U("f","occupancy");
+rt(Object.assign({},R,{id:"gone",name:"Gone",
+ triggers:[{type:"state",uid:X,op:"equals",value:true},{type:"state",uid:U(1,"old"),op:"changed"},{type:"availability",device:D("f")}],
+ actions:[{type:"command",uid:U("e","light"),command:"turn_on",params:{brightness:10}},{type:"command",uid:U(2,"switch"),command:"turn_off"},{type:"enable",automation:"nope"}]}));
+const lab=s=>s.options.find(o=>o.value==s.value).textContent;
+eq(rows("T").map(r=>[r.d.value,lab(r.d),r.u?lab(r.u):null]),[["","missing device",X+" (missing)"],[D(1),"Hall sensor","Hall sensor · old (missing)"],[D("f"),D("f")+" (missing)",null]],"missing ones shown");
+eq([lab(rows("A")[0].o),lab(rows("A")[1].d),lab(rows("A")[1].u),lab(rows("A")[2].o)],["turn_on","Plug","switch","nope (missing)"],"an offline device's entity, a missing rule");
+// What the form cannot hold stays as it is, shown as JSON only.
+const odd=[{type:"state",uid:U(1,"temperature"),attribute:"raw",op:"above",value:3},{type:"sun",event:"sunset"},{type:"state",uid:U(1,"temperature"),op:"equals",value:null}];
+rt(Object.assign({},R,{id:"mixed",name:"Mixed",triggers:[odd[0],{type:"state",uid:U(1,"temperature"),op:"equals",value:"21"},odd[1],odd[2]],
+ conditions:[{type:"or",conditions:[{type:"time",after:"08:00"},{type:"not",conditions:[{type:"weekday",days:["sat"]}]}]},{type:"weekday",days:"mon"},{type:"time",after:"7:5"}],
+ actions:[{type:"request",request:{type:"scenes/recall",group:4097,scene:1}},{type:"notify",message:"x",data:{a:1}},{type:"command",uid:U(4,"light"),command:"turn_on",params:{brightness:9,transition:2}},
+  {type:"command",uid:U(4,"light"),command:"turn_on",params:{}},{type:"mqtt",topic:"a/b",payload:"1"},{type:"delay",s:"5"},{type:"delay",s:2}]}),null,11);
+eq([$("#ajd").open,rows("T")[1].j,rows("C")[2].j,rows("A")[6].j],[true,undefined,undefined,undefined],"the JSON opens; the rest has the form");
+// A change in the form changes its item only.
+const cv=rows("A")[6].v;cv.value="8";fire(cv);const m=json();eq([m.actions[6],m.actions[0],m.conditions[0]],[{type:"delay",s:8},{type:"request",request:{type:"scenes/recall",group:4097,scene:1}},{type:"or",conditions:[{type:"time",after:"08:00"},{type:"not",conditions:[{type:"weekday",days:["sat"]}]}]}],"an edit keeps the rest");
+// Format 1: `changed` ignored its value, which goes; format 2 keeps it.
+const v1=Object.assign({},R,{v:1,id:"old",name:"Old",triggers:[{type:"state",uid:U(2,"switch"),op:"changed",value:"on"},{type:"state",uid:U(2,"switch"),op:"equals",value:"on"}],actions:[{type:"command",uid:U(4,"light"),command:"toggle"}]});
+rt(v1,Object.assign({},v1,{triggers:[{type:"state",uid:U(2,"switch"),op:"changed"},v1.triggers[1]]}));
+eq($("#auw").classList.contains("hide"),false,"format 1 is told");rt(r1);eq($("#auw").classList.contains("hide"),true,"format 1 without such a trigger");
+// Device, then its entities: another device picks its first, “received” for a button's state; a command's list follows the entity.
+rt(r1);let t=rows("T")[0];t.d.value=D(3);fire(t.d);eq(json().triggers[0],{type:"state",uid:U(3,"action",2),op:"reported",value:true},"another device");
+t.d.value=D(1);fire(t.d);eq([t.u.options.map(o=>o.value),json().triggers[0].op],[[U(1,"occupancy"),U(1,"temperature")],"changed"],"its entities, not the gone one");
+const a=rows("A")[0];a.d.value=D(5);fire(a.d);eq([a.u.value,a.o.options.map(o=>o.value),json().actions[0]],[U(5,"cover"),["open_cover","close_cover","stop_cover","set_cover_position"],{type:"command",uid:U(5,"cover"),command:"open_cover"}],"a command's entity and commands");
+a.o.value="set_cover_position";fire(a.o);eq([a.v.classList.contains("hide"),a.v.placeholder,json().actions[0].params],[false,"position",{position:120}],"its parameter");
+// Rows added and removed; the JSON typed below loads into the form.
+$("#aCn").click();eq([rows("C").length,json().conditions[1].type,$("#aCm").classList.contains("hide")],[2,"state",true],"a condition added");
+rows("C")[1].children.find(x=>x.tagName=="BUTTON").click();eq(json().conditions.length,1,"and removed");
+const j=json();j.triggers.push({type:"time",cron:"0 22 * * *"});V("auj",JSON.stringify(j));fire($("#auj"));eq([rows("T").length,rows("T")[1].v.value,json()],[2,"22:00",j],"typed JSON");
+V("auj","{");fire($("#auj"));eq([rows("T").length,V("auj"),toasts.length>0],[2,"{",true],"bad JSON: the form and the text stay");
+// Enabled or disabled meanwhile (the list's toggle, another client, a rule's enable action): saved so.
+const tg=on=>auEv({topic:"automation_updated",automation:Object.assign({},au.rules.clock,{enabled:on})}),J=$("#auj"),blur=()=>{document.activeElement=null;if(J.onblur)J.onblur()};
+tg(false);auEdit("clock");tg(true);eq(json().enabled,true,"enabled meanwhile");
+// While the JSON has the focus, its text stays; the change is taken when it is left unchanged,
+document.activeElement=J;tg(false);eq(json().enabled,true,"not while typing");blur();eq(json().enabled,false,"left unchanged");
+// or when it is loaded, with what was typed;
+document.activeElement=J;tg(true);let x=json();x.name="Typed";V("auj",JSON.stringify(x));fire(J);blur();eq([json().enabled,json().name],[true,"Typed"],"typed meanwhile");
+// not into JSON that does not parse (it is kept for the user to fix).
+document.activeElement=J;tg(false);V("auj","{");fire(J);blur();eq(V("auj"),"{","bad JSON kept");
+// An `enabled` typed on purpose is saved.
+auEdit("clock");x=json();x.enabled=true;V("auj",JSON.stringify(x));fire(J);blur();tg(false);eq(json().enabled,true,"typed on purpose");
+// A new rule: the first device's (by name) state and command; nothing kept as JSON.
+auEdit(null);eq([json(),raw()],[{mode:"single",triggers:[{type:"state",uid:U(5,"cover"),op:"changed"}],conditions:[],actions:[{type:"command",uid:U(5,"cover"),command:"open_cover"}]},0],"a new rule");
+// Toggled while the page was disconnected: the list it reloads then is taken.
+auEdit("clock");eq(json().enabled,false,"before");LIST={time_synced:true,local_time:null,rules:[Object.assign({},au.rules.clock,{enabled:true})]};onTab.auto();
+setTimeout(()=>eq(json().enabled,true,"toggled while disconnected"));
+"##
+        );
+        assert!(node(&js, page), "automation editor");
     }
 
     /// Entity icons (`icPick`, run in Node when it is installed): by device

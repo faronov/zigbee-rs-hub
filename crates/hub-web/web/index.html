@@ -61,6 +61,7 @@ table{border-collapse:collapse;font-size:.9em}td,th{padding:.15em .6em .15em 0;t
 pre{white-space:pre-wrap;font-size:.8em;max-height:24em;overflow:auto;background:var(--bg);padding:.5em;border-radius:7px}
 .rs .v,.rs input,.rs select{opacity:.6;font-style:italic}svg{width:100%;height:auto;display:block}svg text{fill:var(--fg);font-size:11px}svg .h{paint-order:stroke;stroke:var(--card);stroke-width:3px}
 .warn{color:var(--warn)}
+.aur>div{padding-left:1.5em}
 .hide{display:none!important}
 #tabs{display:flex;flex-direction:column;position:fixed;z-index:2;top:3em;bottom:0;left:0;width:11em;padding:.5em 0;background:var(--card);border-right:1px solid var(--line);overflow-y:auto}
 .tab{display:grid;gap:1em;min-width:0}
@@ -147,11 +148,12 @@ progress{width:12em}
 <div data-tab="auto" data-title="Automations" class="tab">
 <section class="card"><h2>Automations</h2><p id="aut" class="mut"></p><ul class="ents" id="aul"></ul></section>
 <section class="card"><h2 id="auh">New automation</h2>
-<div class="row"><input id="anm" placeholder="name" size="24"><label>mode <select id="amd"><option>single</option><option>restart</option></select></label><span class="mut">single ignores triggers while a run is in progress (e.g. in “after N s”); restart cancels the run and starts over</span></div>
-<div class="row acts"><b>When</b><select id="att"><option value="state">state of</option><option value="event">event of</option><option value="availability">device</option><option value="time">time</option><option value="start">hub start</option></select><select id="atd"></select><select id="atu"></select><select id="ato"><option>changed</option><option value="reported">received</option><option>equals</option><option>above</option><option>below</option></select><input id="atv" size="10" placeholder="value"></div>
-<div class="row acts"><b>If</b><select id="act"><option value="">always</option><option value="state">state of</option><option value="time">time between</option></select><select id="acd"></select><select id="acu"></select><select id="aco"><option>equals</option><option>not_equals</option><option>above</option><option>below</option></select><input id="acv" size="10" placeholder="value"></div>
-<div class="row acts"><b>Then</b><select id="aat"><option value="command">command</option><option value="notify">notify</option></select><select id="aaD"></select><select id="aau"></select><select id="aac"></select><input id="aav" size="10" placeholder="value"><label>after <input id="aad" class="num" placeholder="s"> s</label><select id="aa2"></select></div>
-<details id="ajd"><summary class="mut">JSON (all triggers, conditions and actions; device-support 14.8)</summary><textarea id="auj" rows="14" spellcheck="false"></textarea></details>
+<div class="row"><input id="anm" placeholder="name" size="24"><label>mode <select id="amd"><option>single</option><option>restart</option></select></label><span class="mut">single ignores triggers while a run is in progress (e.g. in a “wait”); restart cancels the run and starts over</span></div>
+<div class="row acts"><b>When</b><button id="aTn">+ trigger</button></div><div id="aT" class="aur"></div>
+<div class="row acts"><b>If</b><button id="aCn">+ condition</button><span id="aCm" class="mut">always</span></div><div id="aC" class="aur"></div>
+<div class="row acts"><b>Then</b><button id="aAn">+ action</button></div><div id="aA" class="aur"></div>
+<p id="auw" class="warn hide"></p>
+<details id="ajd"><summary class="mut">JSON (the whole rule, as the form shows it; device-support 14.8)</summary><textarea id="auj" rows="14" spellcheck="false"></textarea></details>
 <div class="row acts"><button class="p" id="aus">Save</button><button id="aux">Test run</button><button id="aun">New</button><button class="d hide" id="aud">Delete</button><span id="aum" class="mut"></span></div></section>
 <section class="card"><h2>Run history</h2><ul class="ents" id="aur"></ul><pre id="aurd" class="hide"></pre></section>
 </div>
@@ -1070,7 +1072,7 @@ function bindPanel(id){
 const b64=u=>{let s="";for(let i=0;i<u.length;i+=8192)s+=String.fromCharCode.apply(null,u.subarray(i,i+8192));return btoa(s)};
 const kvAdd=(kv,k,v)=>{if(v!=null&&v!=="")kv.append(el("dt",{},k),el("dd",{},String(v)))};
 // ---- automations tab (device-support 14.8) ----
-let au={rules:{}},auId=null;
+let au={rules:{}},auId=null,auB={},auE0,auT;
 const CMDS={switch:"turn_on turn_off toggle",light:"turn_on turn_off toggle",fan:"turn_on turn_off toggle",siren:"turn_on turn_off",cover:"open_cover close_cover stop_cover set_cover_position",valve:"open_valve close_valve",lock:"lock unlock",number:"set_value",select:"select_option",button:"press",climate:"set_hvac_mode set_temperature"};
 const PK={set_value:"value",select_option:"option",set_cover_position:"position",set_temperature:"temperature",set_hvac_mode:"hvac_mode",turn_on:"brightness"};
 // Device labels told apart: identical devices (two TS011F plugs) get the end of their IEEE address.
@@ -1079,44 +1081,99 @@ function dLabel(id){const d=devs[id];if(!d)return id;const n=d.name||d.model||id
 const enName=e=>(e.name||e.key.replace(/_/g," "))+(Object.values(ents).some(x=>x!==e&&x.device==e.device&&x.key==e.key&&!x.orphaned)?" (ep "+e.ep+")":"");
 const eName=u=>{const e=ents[u];if(!e)return u;return dLabel(e.device)+" · "+enName(e)};
 const num=v=>v!==""&&!isNaN(v)?+v:v=="true"?true:v=="false"?false:v;
-// Device first, then its entities or events (device-support 14.8 form).
+// Options by their label.
 const bySort=(a,b)=>a[1]<b[1]?-1:1;
-function auPick(dv,ev,f){const ok=Object.values(ents).filter(e=>!e.orphaned&&f(e));
- gpOpts(dv,[...new Set(ok.map(e=>e.device))].map(d=>[d,dLabel(d)]).sort(bySort));
- const d=V(dv);gpOpts(ev,ok.filter(e=>e.device==d).map(e=>[e.uid,enName(e)]).sort(bySort))}
-function auForm(){
- const t=V("att");
- if(t=="availability")gpOpts("atu",Object.keys(devs).map(d=>[d,dLabel(d)]).sort(bySort));
- else auPick("atd","atu",e=>t=="event"?e.platform=="event":e.platform!="event"&&e.platform!="button");
- $("#atd").classList.toggle("hide",t=="time"||t=="start"||t=="availability");$("#atu").classList.toggle("hide",t=="time"||t=="start");$("#ato").classList.toggle("hide",t!="state");$("#atv").classList.toggle("hide",t=="start");
- $("#atv").placeholder=t=="time"?"07:30 or cron":t=="event"?"event type":t=="availability"?"unavailable":"value";
- const c=V("act");auPick("acd","acu",e=>e.platform!="event"&&e.platform!="button");$("#acd").classList.toggle("hide",c!="state");$("#acu").classList.toggle("hide",c!="state");$("#aco").classList.toggle("hide",c!="state");$("#acv").classList.toggle("hide",!c);$("#acv").placeholder=c=="time"?"22:00-06:00":"value";
- const n=V("aat")=="notify";auPick("aaD","aau",e=>CMDS[e.platform]);const p=(ents[V("aau")]||{}).platform;
- gpOpts("aac",(CMDS[p]||"").split(" ").map(x=>[x,x]));gpOpts("aa2",[["","…"],...(CMDS[p]||"").split(" ").map(x=>[x,x])]);
- for(const i of["aaD","aau","aac","aad","aa2"])$("#"+i).parentElement.tagName=="LABEL"?$("#"+i).parentElement.classList.toggle("hide",n):$("#"+i).classList.toggle("hide",n);
- $("#aav").placeholder=n?"message":PK[V("aac")]||"";
+// The editor: a row per trigger, condition and action. Its controls are the
+// rule: auBuild reads them, auLoad (the exact inverse) sets them from a rule;
+// an item they cannot hold as it is stays unchanged, edited in the JSON only.
+const AUK={T:{state:"state of",event:"event of",availability:"device",time:"time",start:"hub start"},C:{state:"state of",time:"time between",weekday:"weekday"},A:{command:"command",delay:"wait",notify:"notify",enable:"enable",disable:"disable"}};
+const AUO=[["changed","changed"],["reported","received"],["equals","equals"],["not_equals","not equals"],["above","above"],["below","below"]];
+// A value as typed: a number, true or false, else text; a text that would read otherwise is quoted ("21").
+const auV=v=>v==null?"":typeof v=="string"&&(!v||v[0]=='"'||v!=v.trim()||num(v)!==v)?JSON.stringify(v):String(v);
+const auP=t=>{if(t[0]=='"')try{const s=JSON.parse(t);if(typeof s=="string")return s}catch(e){}return t?num(t):undefined};
+// 07:30 is daily at 07:30 (a cron shown so when it is one).
+const auCr=t=>{const m=/^(\d\d?):(\d\d)$/.exec(t);return m?+m[2]+" "+ +m[1]+" * * *":t};
+const auHm=c=>{const m=/^(\d+) (\d+) \* \* \*$/.exec(c),h=m&&m[2].padStart(2,"0")+":"+m[1].padStart(2,"0");return h&&auCr(h)==c?h:c};
+// JSON with sorted keys: whether two items are the same.
+const auJ=x=>JSON.stringify(x,(k,v)=>v&&typeof v=="object"&&!Array.isArray(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
+// A select's options, keeping v (else the first); m labels v when it is not among them (a missing device, entity or rule).
+function auOp(s,l,v,m){s.textContent="";for(const[k,t]of l)s.append(el("option",{value:k},t));const h=l.some(x=>x[0]==v);if(m&&!h)s.append(el("option",{value:v},m));if(h||m)s.value=v}
+// Device, then its entities the row takes, then a command's commands: u the
+// entity to show (none: the device's first), c the command. A missing device
+// or entity (removed, renamed by a new definition) is kept, marked.
+function auPk(r,u,c){
+ const t=r.t.value,f=r.k=="A"?e=>CMDS[e.platform]:t=="event"?e=>e.platform=="event":e=>e.platform!="event"&&e.platform!="button",ok=Object.values(ents).filter(e=>!e.orphaned&&f(e)),x=u&&ents[u];
+ auOp(r.d,[...new Set(ok.map(e=>e.device))].map(d=>[d,dLabel(d)]).sort(bySort),u?x?x.device:"":r.d.value,u&&(x?dLabel(x.device):"missing device"));
+ auOp(r.u,ok.filter(e=>e.device==r.d.value).map(e=>[e.uid,enName(e)]).sort(bySort),u,u&&eName(u)+" (missing)");
+ const p=(ents[r.u.value]||{}).platform,s=states[r.u.value];
+ if(t=="command"){auOp(r.o,(CMDS[p]||"").split(" ").filter(Boolean).map(x=>[x,x]),c||r.o.value,c);auCm(r)}
+ else r.v.placeholder=t=="event"?"event type":s&&s.state!=null?"now "+s.state:"value";
+}
+function auCm(r){if(r.t.value=="command"){const k=PK[r.o.value];r.v.placeholder=k||"";r.v.classList.toggle("hide",!k)}}
+// Buttons and alarms (an `action` or `alarm` sensor) report the same value at every press: “received” fires each time.
+function auHint(r){if(r.k=="T"&&r.t.value=="state"){const e=ents[r.u.value]||{},b=/^(binary_)?sensor$/.test(e.platform)&&e.category!="config"&&/^(action|alarm|sos)(_\d+)?$/.test(e.key);if(b||r.o.value=="reported")r.o.value=b?"reported":"changed"}}
+// A row's controls, set from item x.
+function auCtl(r,x){
+ const t=x.type,s=r.s,S=f=>el("select",{onchange:()=>{f&&f();auBuild()}}),I=(v,p,z)=>{const i=r.v=el("input",{size:z||10,placeholder:p,onchange:auBuild});i.value=v;return i},pk=n=>()=>{auPk(r,n&&r.u.value);auHint(r)};
+ s.textContent="";r.d=r.u=r.o=r.v=null;
+ if(t=="state"||t=="event"||t=="command"){
+  s.append(r.d=S(pk()),r.u=S(pk(1)));if(t!="event")s.append(r.o=S(()=>auCm(r)));
+  s.append(I(t=="event"?x.event_type||"":auV(t=="state"?x.value:(x.params||{})[PK[x.command]])));
+  if(t=="state")auOp(r.o,r.k=="T"?AUO:AUO.slice(2),x.op);
+  auPk(r,x.uid,x.command);
+ }else if(t=="availability"){s.append(r.d=S(),r.o=S());auOp(r.d,Object.keys(devs).map(d=>[d,dLabel(d)]).sort(bySort),x.device,x.device!=null&&dLabel(x.device)+" (missing)");auOp(r.o,[["","any change"],["unavailable","unavailable"],["available","available"]],x.to)}
+ else if(t=="enable"||t=="disable"){s.append(r.o=S());auOp(r.o,Object.values(au.rules).map(a=>[a.id,a.name||a.id]).sort(bySort),x.automation,x.automation!=null&&x.automation+" (missing)")}
+ else if(t=="time")s.append(r.k=="T"?I(auHm(x.cron||""),"07:30 or cron"):I(x.after||x.before?(x.after||"")+"-"+(x.before||""):"","22:00-06:00"));
+ else if(t=="weekday")s.append(I([].concat(x.days||[]).join(","),"mon,tue,…",16));
+ else if(t=="delay")s.append(I(x.s!=null?String(x.s):"","s",4)," s");
+ else if(t=="notify")s.append(I(x.message||"","message",24));
+}
+// A row's item.
+function auSer(r){
+ if(r.j)return r.raw;
+ const t=r.t.value,v=r.v?r.v.value.trim():"",u=r.u&&r.u.value,o=r.o&&r.o.value;
+ if(t=="state")return{type:t,uid:u,op:o,value:auP(v)};
+ if(r.k=="A")return t=="command"?Object.assign({type:t,uid:u,command:o},PK[o]&&v?{params:{[PK[o]]:auP(v)}}:{}):t=="delay"?{type:t,s:+v||0}:t=="notify"?{type:t,message:r.v.value}:{type:t,automation:o};
+ if(r.k=="C"){if(t=="time"){const[a,b]=v.split(/\s*-\s*/);return{type:t,after:a||undefined,before:b||undefined}}return{type:t,days:v.split(/[\s,]+/).filter(Boolean).map(d=>isNaN(d)?d:+d)}}
+ return t=="event"?{type:t,uid:u,event_type:v||undefined}:t=="availability"?{type:t,device:r.d.value,to:o||undefined}:t=="time"?{type:t,cron:auCr(v)}:{type:t};
+}
+// A row for item x of k (T, C or A); chk: a loaded item, kept as it is (JSON
+// only) when the controls cannot hold it.
+function auRow(k,x,chk){
+ const r=el("div",{class:"row acts"}),t=r.t=el("select",{onchange:()=>{auCtl(r,{type:t.value});auHint(r);auBuild()}}),rm=el("button",{title:"remove",onclick:()=>{r.remove();auBuild()}},"×");
+ r.k=k;r.s=el("span",{class:"row"});$("#a"+k).append(r);
+ if(x&&Object.keys(AUK[k]).includes(x.type)){auOp(t,Object.entries(AUK[k]),x.type);r.append(t,r.s,rm);auCtl(r,x);if(!chk)auHint(r);if(!chk||auJ(auSer(r))==auJ(x))return}
+ const j=JSON.stringify(x);r.j=1;r.raw=x;r.textContent="";
+ r.append(el("b",{},String(x&&x.type)),el("code",{title:j},j.length>60?j.slice(0,59)+"…":j),el("span",{class:"warn"},"no form for it: edit it in the JSON"),rm);
 }
 function auBuild(){
- const t=V("att"),tv=V("atv").trim(),r={name:V("anm")||undefined,mode:V("amd"),triggers:[],conditions:[],actions:[]};
- if(auId)r.id=auId;
- if(t=="state")r.triggers.push({type:t,uid:V("atu"),op:V("ato"),value:tv?num(tv):undefined});
- else if(t=="event")r.triggers.push({type:t,uid:V("atu"),event_type:tv||undefined});
- else if(t=="availability")r.triggers.push({type:t,device:V("atu"),to:tv||undefined});
- else if(t=="time"){const m=/^(\d\d?):(\d\d)$/.exec(tv);r.triggers.push({type:t,cron:m?+m[2]+" "+ +m[1]+" * * *":tv})}
- else r.triggers.push({type:t});
- const c=V("act"),cv=V("acv").trim();
- if(c=="state")r.conditions.push({type:c,uid:V("acu"),op:V("aco"),value:num(cv)});
- else if(c=="time"){const[a,b]=cv.split("-");r.conditions.push({type:c,after:a||undefined,before:b||undefined})}
- const v=V("aav").trim(),cmd=(x,val)=>{const k=PK[x],o={type:"command",uid:V("aau"),command:x};if(k&&val!=="")o.params={[k]:num(val)};return o};
- if(V("aat")=="notify")r.actions.push({type:"notify",message:v});
- else{r.actions.push(cmd(V("aac"),v));if(V("aa2")){r.actions.push({type:"delay",s:+V("aad")||0},cmd(V("aa2"),""))}}
- V("auj",JSON.stringify(r,null,1));
+ const g=k=>[...$("#a"+k).children].map(auSer);
+ V("auj",auT=JSON.stringify(Object.assign({},auB,{name:V("anm")||undefined,mode:V("amd")||auB.mode,triggers:g("T"),conditions:g("C"),actions:g("A")}),null,1));
+ $("#aCm").classList.toggle("hide",!!$("#aC").children.length);
 }
+// The form from rule x: an edited one, or the JSON typed below. Format 1's
+// `changed` ignored its value: such a trigger is loaded without it, as it
+// fires (the rule is saved in the newest format).
+function auLoad(x,chk){
+ let f=0;auB={};for(const k in x)if(!/^(v|triggers|conditions|actions)$/.test(k))auB[k]=x[k];
+ V("anm",x.name||"");V("amd",x.mode||"single");
+ for(const[k,l]of[["T",x.triggers],["C",x.conditions],["A",x.actions]]){$("#a"+k).textContent="";for(let y of l||[]){if(x.v<2&&k=="T"&&y&&y.type=="state"&&y.op=="changed"&&y.value!=null){y=Object.assign({},y);delete y.value;f=1}auRow(k,y,chk)}}
+ $("#auw").textContent=f?"Format 1 rule: its “changed” triggers ignored their value, which is left out (they fire at every change, as before).":"";$("#auw").classList.toggle("hide",!f);
+ if([..."TCA"].some(k=>[...$("#a"+k).children].some(r=>r.j)))$("#ajd").open=true;
+ auBuild();
+}
+// The pickers again (devices and entities change), keeping what the rows hold.
+function auForm(){for(const k of"TCA")for(const r of[...$("#a"+k).children])if(!r.j)auCtl(r,auSer(r))}
 function auEdit(id){
- auId=id;const r=id&&au.rules[id];$("#auh").textContent=r?"Edit "+(r.name||id):"New automation";$("#aud").classList.toggle("hide",!r);
- if(r){const x={};for(const k of["id","name","enabled","mode","max_per_min","triggers","conditions","actions"])x[k]=r[k];V("auj",JSON.stringify(x,null,1));$("#ajd").open=true;V("anm",r.name||"");V("amd",r.mode)}
- else{V("anm","");$("#ajd").open=false;auBuild()}
+ auId=id;const r=id&&au.rules[id],x={};$("#auh").textContent=r?"Edit "+(r.name||id):"New automation";$("#aud").classList.toggle("hide",!r);$("#aum").textContent="";$("#ajd").open=false;
+ if(r)for(const k of["v","id","name","enabled","mode","max_per_min","triggers","conditions","actions"])x[k]=r[k];
+ auE0=r&&r.enabled;auLoad(r?x:{triggers:[{type:"state"}],actions:[{type:"command"}]},r);
 }
+// The rule being edited enabled or disabled meanwhile (the list's toggle, another
+// client, a rule's enable action; auE0: the hub's when the editor took it): the
+// editor takes it, unless its own was changed in the JSON. Not while the JSON is
+// typed in (auT: the text the form wrote): then once it is loaded or left (f).
+function auSy(f){const r=auId&&au.rules[auId];if(!r||r.enabled===auE0||!f&&document.activeElement==$("#auj")||V("auj")!=auT)return;if(auB.enabled===auE0)auB.enabled=r.enabled;auE0=r.enabled;auBuild()}
 const auSum=r=>(r.triggers||[]).map(t=>t.type=="state"?eName(t.uid)+" "+t.op+(t.value!=null?" "+t.value:""):t.type=="event"?eName(t.uid)+(t.event_type?" "+t.event_type:""):t.type=="time"?"at "+t.cron:t.type=="availability"?t.device+" "+(t.to||"availability"):t.type).join(", ")||"manual";
 function auRender(){
  const ul=$("#aul");ul.textContent="";$("#aut").textContent=hub.automations?(au.time_synced?"Local time "+au.local_time+". ":"The hub's clock is not set yet: schedules and time conditions wait for it. ")+"Rules run on the hub, without Home Assistant.":"This hub has no automations.";
@@ -1128,12 +1185,13 @@ function auRender(){
 }
 function auTr(){call("automations/traces",{limit:15}).then(ts=>{const ul=$("#aur");ul.textContent="";
  for(const t of ts)ul.append(el("li",{onclick:()=>{const p=$("#aurd");p.textContent=JSON.stringify(t,null,1);p.classList.remove("hide")}},el("span",{class:"n"},(au.rules[t.automation]||{}).name||t.automation," ",el("span",{class:"mut"},t.trigger.type+(t.count>1?" ×"+t.count:""))),el("span",{class:"badge "+(t.result=="done"?"ok":/running|conditions/.test(t.result)?"":"bad")},t.result),el("span",{class:"mut"},ago(t.time))))}).catch(()=>{})}
-onTab.auto=()=>{if(!authed||!hub.automations)return auRender();call("automations/list").then(l=>{au.time_synced=l.time_synced;au.local_time=l.local_time;au.rules={};for(const r of l.rules)au.rules[r.id]=r;auRender();auForm();if(!$("#auj").value)auEdit(null)}).catch(()=>{});auTr()};
-function auEv(e){const r=e.automation;if(e.topic=="automation_removed")delete au.rules[r];else if(r&&r.id)au.rules[r.id]=r;else if(e.topic=="automation_run"&&au.rules[r])Object.assign(au.rules[r],{last_result:e.result,last_run:e.time});if($("#aul").offsetParent){auRender();if(e.topic=="automation_run")auTr()}}
-for(const i of["att","atd","act","acd","aat","aaD","aau","aac"])$("#"+i).onchange=()=>{auForm();auBuild()};
-for(const i of["anm","amd","atu","ato","atv","acu","aco","acv","aav","aad","aa2"])$("#"+i).onchange=auBuild;
-// The entity's value as a hint; buttons and alarms (an `action` or `alarm` sensor) report the same value at every press: “received” fires each time.
-for(const i of["att","atd","atu"])$("#"+i).addEventListener("change",()=>{const u=V("atu"),s=states[u]||{},e=ents[u]||{},o=V("ato");if(V("att")=="state"){$("#atv").placeholder=s.state!=null?"now "+s.state:"value";const b=/^(binary_)?sensor$/.test(e.platform)&&e.category!="config"&&/^(action|alarm|sos)(_\d+)?$/.test(e.key);if(b||o=="reported"){V("ato",b?"reported":"changed");auBuild()}}});
+onTab.auto=()=>{if(!authed||!hub.automations)return auRender();call("automations/list").then(l=>{au.time_synced=l.time_synced;au.local_time=l.local_time;au.rules={};for(const r of l.rules)au.rules[r.id]=r;auRender();if(!$("#auj").value)auEdit(null);else if(V("auj")==auT){auForm();auBuild();auSy()}}).catch(()=>{});auTr()};
+function auEv(e){const r=e.automation;if(e.topic=="automation_removed")delete au.rules[r];else if(r&&r.id){au.rules[r.id]=r;if(r.id==auId)auSy()}else if(e.topic=="automation_run"&&au.rules[r])Object.assign(au.rules[r],{last_result:e.result,last_run:e.time});if($("#aul").offsetParent){auRender();if(e.topic=="automation_run")auTr()}}
+for(const k of"TCA")$("#a"+k+"n").onclick=()=>{auRow(k,{type:Object.keys(AUK[k])[0]});auBuild()};
+for(const i of["anm","amd"])$("#"+i).onchange=auBuild;
+// JSON typed below: the form follows it.
+$("#auj").onblur=()=>auSy(1);
+$("#auj").onchange=()=>{let x;try{x=JSON.parse(V("auj"))}catch(e){return toast("JSON: "+e.message)}if(x&&typeof x=="object"&&!Array.isArray(x)&&["triggers","conditions","actions"].every(k=>x[k]==null||Array.isArray(x[k]))){auLoad(x,1);auSy(1)}else toast("JSON: a rule is an object, its triggers, conditions and actions lists")};
 const auSrc=()=>{try{return JSON.parse(V("auj"))}catch(x){toast("JSON: "+x.message);throw x}};
 $("#aus").onclick=()=>{const r=auSrc();act(auId?"automations/update":"automations/create",auId?{automation:auId,rule:r}:{rule:r}).then(x=>{au.rules[x.id]=x;auEdit(x.id);auRender();$("#aum").textContent="saved"}).catch(()=>{})};
 $("#aux").onclick=()=>{if(!auId)return toast("Save first");act("automations/run",{automation:auId}).then(x=>{$("#aum").textContent=x.trace?x.trace.result:"";auTr()}).catch(()=>{})};
