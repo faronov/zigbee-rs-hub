@@ -1609,7 +1609,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                 // An uplink like any other: heard from, awake, what waits
                 // for it goes out (after the interview's own resumption).
                 // A new device's announcement is its authorization too.
-                self.seen(&did, Some(ind.lqi), Some(ind.rssi), now);
+                self.seen(&did, Some(ind.lqi), ind.rssi(), now);
                 self.updated(&did);
                 if !self.authorized(&did, now) {
                     self.on_rejoin(&did, now);
@@ -1983,7 +1983,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         }
         #[cfg(feature = "advanced")]
         self.tap_rx(&id, &ind, now);
-        self.seen(&id, Some(ind.lqi), Some(ind.rssi), now);
+        self.seen(&id, Some(ind.lqi), ind.rssi(), now);
         if let Some(d) = self.devices.get_mut(&id) {
             d.awake_until = now + AWAKE_AFTER_RX_MS;
             d.diag

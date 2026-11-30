@@ -21,7 +21,9 @@
 //! ember adapter (Z2M): with hashed trust center link keys the TCLK is
 //! `ZigBeeAlliance09` and its root key is `stack_specific.ezsp.hashed_tclk`;
 //! `metadata.internal.ezspVersion` names the EZSP version (Z2M loads no
-//! EmberZNet backup without it and `stack_specific.ezsp`).
+//! EmberZNet backup without it and `stack_specific.ezsp`). Z-Stack backups
+//! follow zigpy-znp and zigbee-herdsman's z-stack adapter: the TCLK seed
+//! is `stack_specific.zstack.tclk_seed`.
 //!
 //! The export is written as text directly (no JSON tree): a backup of a
 //! hundred devices would otherwise need tens of kilobytes of heap on a hub
@@ -267,6 +269,11 @@ pub fn to_restore(o: &J, encoder: Box<dyn RestoreEncoder>, policy: DevicePolicy)
     if let Some(seed) = path(ss, &["ezsp", "hashed_tclk"]).and_then(J::as_str) {
         push(&mut *r.encoder, BackupItem::HashedTclkSeed(key_bytes::<16>(seed, "hashed_tclk")?))?;
     }
+    // Only a Z-Stack NCP uses it: one that is not 16 bytes (Z2M writes a
+    // placeholder for Z-Stack 1.2) is ignored, not an error.
+    if let Some(seed) = path(ss, &["zstack", "tclk_seed"]).and_then(J::as_str).and_then(|s| key_bytes::<16>(s, "tclk_seed").ok()) {
+        push(&mut *r.encoder, BackupItem::ZstackTclkSeed(seed))?;
+    }
     if let Some(rs) = path(ss, &["zigbee_rs"]) {
         push(
             &mut *r.encoder,
@@ -349,6 +356,9 @@ pub struct ExportInfo {
     /// (`metadata.internal.ezspVersion`, as bellows and zigbee-herdsman
     /// write it: Z2M's ember adapter loads no backup without it).
     pub ezsp_version: Option<u8>,
+    /// The Z-Stack product of a ZNP (`metadata.internal.znpVersion`, as
+    /// zigbee-herdsman writes it: 1 is Z-Stack 3.x.0).
+    pub znp_version: Option<u8>,
     /// The TX power the operator set (`metadata.internal.zigbee_rs.tx_power`,
     /// the one a restore applies; `tx_power` is the radio's).
     pub tx_power_set: Option<i8>,
@@ -424,6 +434,7 @@ pub struct Export {
     tclk: Option<BackupItem>,
     rs: Option<BackupItem>,
     seed: Option<BackupItem>,
+    zstack_seed: Option<BackupItem>,
     devices: Vec<BackupDevice>,
 }
 
@@ -436,6 +447,7 @@ impl BackupSink for Export {
             BackupItem::TcLinkKey { .. } => &mut self.tclk,
             BackupItem::RsParams { .. } => &mut self.rs,
             BackupItem::HashedTclkSeed(_) => &mut self.seed,
+            BackupItem::ZstackTclkSeed(_) => &mut self.zstack_seed,
             BackupItem::Device(d) => {
                 self.devices.push(*d);
                 return Ok(());
@@ -461,7 +473,7 @@ fn ocb_is_child(d: &BackupDevice) -> bool {
 /// Append the backup file for an export to `out` (its room is reserved
 /// fallibly first).
 pub fn from_export(export: Export, info: &ExportInfo, out: &mut String) -> Result<ExportSummary, ExportError> {
-    let Export { node, network, nkey, tclk, rs, seed, mut devices } = export;
+    let Export { node, network, nkey, tclk, rs, seed, zstack_seed, mut devices } = export;
     let Some(BackupItem::Node { ieee: node_ieee, .. }) = node else {
         return Err("no NODE record".into());
     };
@@ -513,6 +525,9 @@ pub fn from_export(export: Export, info: &ExportInfo, out: &mut String) -> Resul
     if let Some(v) = info.ezsp_version {
         let _ = write!(out, ",\"ezspVersion\":{v}");
     }
+    if let Some(v) = info.znp_version {
+        let _ = write!(out, ",\"znpVersion\":{v}");
+    }
     if nkey.is_none() {
         *out += ",\"incomplete\":true";
     }
@@ -532,6 +547,10 @@ pub fn from_export(export: Export, info: &ExportInfo, out: &mut String) -> Resul
     }
     if let Some(BackupItem::HashedTclkSeed(s)) = &seed {
         let _ = write!(out, "{}\"ezsp\":{{\"hashed_tclk\":\"{}\"}}", if first { "" } else { "," }, hex(s));
+        first = false;
+    }
+    if let Some(BackupItem::ZstackTclkSeed(s)) = &zstack_seed {
+        let _ = write!(out, "{}\"zstack\":{{\"tclk_seed\":\"{}\"}}", if first { "" } else { "," }, hex(s));
     }
     let channels: Vec<String> = (11..=26u8).filter(|c| channel_mask & (1 << c) != 0).map(|c| c.to_string()).collect();
     let _ = write!(
@@ -750,6 +769,7 @@ mod tests {
             host_devices: vec![([9; 8], Some(0x1234)), (r.devices[0].0, Some(0x4D32))],
             groups: r#"[{"id":1,"name":"Kitchen","members":[]}]"#.into(),
             ezsp_version: None,
+            znp_version: None,
             tx_power_set: None,
         };
         let (summary, text) = export(&a, &info);
@@ -993,7 +1013,7 @@ mod tests {
         // the default key, the coordinator as the trust center, counter
         // unknown) and the stack's seed.
         let common = |items: &[BackupItem]| -> Vec<BackupItem> {
-            items.iter().filter(|i| !matches!(i, BackupItem::TcLinkKey { .. } | BackupItem::HashedTclkSeed(_))).copied().collect()
+            items.iter().filter(|i| !matches!(i, BackupItem::TcLinkKey { .. } | BackupItem::HashedTclkSeed(_) | BackupItem::ZstackTclkSeed(_))).copied().collect()
         };
         for (form, text) in [("zstack", SAME_Z2M_ZSTACK), ("ember", SAME_Z2M_EMBER)] {
             let (r, z2m) = import(&serde_json::from_str(text).unwrap()).unwrap();
@@ -1006,6 +1026,16 @@ mod tests {
         let (_, ember) = import(&serde_json::from_str(SAME_Z2M_EMBER).unwrap()).unwrap();
         assert!(ember.contains(&BackupItem::HashedTclkSeed([0x88; 16])));
         assert!(!zigpy.iter().any(|i| matches!(i, BackupItem::HashedTclkSeed(_))), "a Z-Stack seed is not EmberZNet's");
+        // The Z-Stack seed, from zigpy-znp and zigbee-herdsman alike, and
+        // back into an export.
+        let (_, zstack) = import(&serde_json::from_str(SAME_Z2M_ZSTACK).unwrap()).unwrap();
+        for items in [&zigpy, &zstack] {
+            assert!(items.contains(&BackupItem::ZstackTclkSeed([0x77; 16])));
+        }
+        assert!(!ember.iter().any(|i| matches!(i, BackupItem::ZstackTclkSeed(_))));
+        let (_, text) = export(&zigpy, &ExportInfo::default());
+        let v: J = serde_json::from_str(&text).unwrap();
+        assert_eq!(v["stack_specific"]["zstack"]["tclk_seed"], "77".repeat(16));
     }
 
     #[test]

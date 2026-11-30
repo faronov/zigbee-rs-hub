@@ -62,6 +62,17 @@ pub struct ApsIndication {
     pub payload: Vec<u8>,
     /// LQI.
     pub lqi: u8,
-    /// RSSI.
+    /// RSSI (dBm); [`ApsIndication::RSSI_UNKNOWN`] when the NCP does not
+    /// report it (Z-Stack's `AF_INCOMING_MSG` carries the LQI only).
     pub rssi: i8,
+}
+
+impl ApsIndication {
+    /// [`ApsIndication::rssi`] of an NCP that does not report it.
+    pub const RSSI_UNKNOWN: i8 = i8::MIN;
+
+    /// The RSSI, if the NCP reported it.
+    pub fn rssi(&self) -> Option<i8> {
+        (self.rssi != Self::RSSI_UNKNOWN).then_some(self.rssi)
+    }
 }

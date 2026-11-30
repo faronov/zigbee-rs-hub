@@ -257,16 +257,18 @@ pub trait NetworkAdmin: Send + Sync {        // debug_assert!: never on the app 
 ```
 
 The NCP health watchdog (`hub_coord::watchdog`, device-support 14.6) is
-one decision state machine both backends run once a second on their own
-thread (ZRHP: the lifecycle thread, EZSP: the worker), fed with their
-command counters (answered, unanswered), their session and network state
-and their holds (operations, NCP update, `NcpControl::busy` /
+one decision state machine every backend runs once a second on its own
+thread (ZRHP: the lifecycle thread, EZSP and ZNP: the worker), fed with
+their command counters (answered, unanswered), their session and network
+state and their holds (operations, NCP update, `NcpControl::busy` /
 `NcpLine::busy` of the firmware). It asks for a keepalive or a reset; the
 backend resets through its reset line (ZRHP `NcpControl`, EZSP
-`EzspOptions::line`) or its own soft reset. Its `WatchdogMemory` (the
-backoff streak, the reset count, the last reset) is kept across hub
-restarts: ZRHP in the host store (`zrhp/watchdog`), EZSP through
-`EzspOptions::watchdog_store` (the hub's records, `ezsp/watchdog`).
+`EzspOptions::line`, ZNP `ZnpOptions::line` or the transport's) or its
+own soft reset. Its `WatchdogMemory` (the backoff streak, the reset
+count, the last reset) is kept across hub restarts: ZRHP in the host
+store (`zrhp/watchdog`), EZSP and ZNP through `EzspOptions::watchdog_store`
+/ `ZnpOptions::watchdog_store` (the hub's records, `ezsp/watchdog`,
+`znp/watchdog`).
 
 The OCB JSON stays in hub-app's `ocb.rs`. ZRHP's `Record` ⇄
 `BackupSink`/`RestoreEncoder` conversion moves into the adapter.
@@ -583,8 +585,9 @@ admin job threads ─► NetworkAdmin (blocking allowed)
 
 ## 5. EZSP and ZNP mapping (validates the abstraction)
 
-The ZNP names are assumed: they come from TI's ZNP/MT interface
-specification; pin them per firmware version. The EZSP column is
+The ZNP column is implemented in `hub_znp::coord` for Z-Stack 3.x.0
+(Koenkk's coordinator builds; checked on a CC2652P stick with build
+20250321; details and deviations in `docs/znp-backend.md`). The EZSP column is
 **pinned for EZSP 13 (EmberZNet 7.4.x, Gecko SDK 4.4.5/4.4.6, the
 SONOFF Dongle Max NCP)** and checked for 14–18: frame IDs and layouts from
 the SDK headers (Gecko SDK 4.4.6, Simplicity SDK 2024.6.0/2025.6.3
@@ -601,15 +604,15 @@ choices: `docs/ezsp-backend.md`.
 |---|---|---|
 | APS submit / `Accepted` | **pinned:** `sendUnicast` 0x0034 / `sendMulticast` 0x0038 / `sendBroadcast` 0x0036, `EmberApsFrame` (11 bytes), `messageTag` (u8 in 13, u16 from 14) ↔ RequestId; the send response is `Accepted` | `AF_DATA_REQUEST(_EXT)`, `TransID` ↔ RequestId; SRSP |
 | Terminal | **pinned:** `messageSentHandler` 0x003F (status last in 13, first from 14): success = `Delivered` only for a unicast with APS `RETRY`, else `Sent`; `DELIVERY_FAILED` → `NotDelivered(NoAck)` | `AF_DATA_CONFIRM(endpoint, TransID, status)`; none if the SRSP failed |
-| Busy / in-flight | **pinned:** `MAX_MESSAGE_LIMIT_REACHED` (0x72; `sl_status` 0x0C03 from 14), `NO_BUFFERS`, `NETWORK_BUSY` → `Refused(Busy)`; `EZSP_CONFIG_APS_UNICAST_MESSAGE_COUNT` (0x03, set to 32) = `max_in_flight`, excess waits in the worker FIFO | no capacity report: fixed per pinned firmware |
-| Max ASDU | **pinned:** `maximumPayloadLength` 0x0033 after NETWORK_UP | AF limit; `_EXT` for larger |
-| Indications, joins | **pinned:** `incomingMessageHandler` 0x0045 (separate fields in 13, `rx_packet_info` from 14; loopbacks dropped), `trustCenterJoinHandler` 0x0024 (`trustCenterPostJoinHandler` from 14, same layout) → `DeviceJoined` (its status says the `JoinKind`), a DENY_JOIN decision → `JoinDenied`, DEVICE_LEFT → `DeviceLeft { rejoin: None }` (the engine marks the device unavailable, reason `left`), `childJoinHandler` 0x0023 | `AF_INCOMING_MSG`, `ZDO_TC_DEV_IND`, `ZDO_END_DEVICE_ANNCE_IND` |
+| Busy / in-flight | **pinned:** `MAX_MESSAGE_LIMIT_REACHED` (0x72; `sl_status` 0x0C03 from 14), `NO_BUFFERS`, `NETWORK_BUSY` → `Refused(Busy)`; `EZSP_CONFIG_APS_UNICAST_MESSAGE_COUNT` (0x03, set to 32) = `max_in_flight`, excess waits in the worker FIFO | no capacity report: 16 unicasts wait for `AF_DATA_CONFIRM` (zigpy-znp's value for the aligned builds), excess in the worker FIFO; `MEM_ERROR`, `BUFFER_FULL`, `MAC_NO_RESOURCES` → `Refused(Busy)` |
+| Max ASDU | **pinned:** `maximumPayloadLength` 0x0033 after NETWORK_UP | 82 bytes, no fragmentation; `AF_DATA_REQUEST_EXT` for every request |
+| Indications, joins | **pinned:** `incomingMessageHandler` 0x0045 (separate fields in 13, `rx_packet_info` from 14; loopbacks dropped), `trustCenterJoinHandler` 0x0024 (`trustCenterPostJoinHandler` from 14, same layout) → `DeviceJoined` (its status says the `JoinKind`), a DENY_JOIN decision → `JoinDenied`, DEVICE_LEFT → `DeviceLeft { rejoin: None }` (the engine marks the device unavailable, reason `left`), `childJoinHandler` 0x0023 | `AF_INCOMING_MSG(_EXT)`, raw ZDO by `ZDO_MSG_CB_REGISTER(0xFFFF)` / `ZDO_MSG_CB_INCOMING`, `ZDO_TC_DEV_IND` → `DeviceJoined` (sent for joins and rejoins alike: `Association` only within a joining window that could admit it, else `SecuredRejoin`; no refused join reported), `ZDO_END_DEVICE_ANNCE_IND` (deduplicated with the raw announcement), `ZDO_LEAVE_IND` → `DeviceLeft { rejoin: Some(_) }` |
 | Session epoch | **pinned:** every session starts with an ASH reset; an unprompted RSTACK or ERROR ends it (UG101 §5, §6); epoch = a counter per session; `stackStatusHandler` 0x0019 reports the network | `SYS_RESET_IND`, `ZDO_STATE_CHANGE_IND` |
-| Endpoints | **pinned:** `addEndpoint` 0x0002 before `networkInit` 0x0017, in every session | `AF_REGISTER` after reset (duplicate = success) |
+| Endpoints | **pinned:** `addEndpoint` 0x0002 before `networkInit` 0x0017, in every session | `AF_REGISTER` after every reset once a network is up (duplicate = success; before a BDB formation it delays it by a minute or more on a CC2652P) |
 | Groups | **pinned:** `setMulticastTableEntry` 0x0064; the table is written again in every session (RAM on the NCP; assumed, the replay is harmless either way) | `ZDO_EXT_ADD_GROUP` (NV: duplicates on resync) |
 | Ownership | **pinned:** `NcpNv` (`networkInit`: the NCP resumes its network or answers `NOT_JOINED`); identity = `getNetworkParameters` + `getNetworkKeyInfo` 0x0116 + security manager `exportKey` 0x0114 (key ID; `None` when the key is not exportable: EPID-only match) | `NcpNv` (`ZCD_NV_*`) |
-| Backup | `exportKey` 0x0114 (13: `key, status`; 14+: `status, key, context`) for the network key and the hashed TC link key root, `exportLinkKeyByIndex` 0x010F (13: `eui, key, metadata, status`; 14+: `status, context, key, metadata`), `getNetworkKeyInfo`, `getValue(APS_FRAME_COUNTER)`, child table; restore through the custom/restored EUI64 token, `setValue` NWK/APS frame counters, `setInitialSecurityState` + `NO_FRAME_COUNTER_RESET`, `importLinkKey` 0x010E, `formNetwork`, `setChildData`, NCP resets (`docs/ezsp-backend.md`) | NV reads of NIB, keys, TCLK table |
-| Firmware update | follow-up: `launchStandaloneBootloader` 0x008F + XMODEM GBL | TI ROM BSL (reset + backdoor lines) |
+| Backup | `exportKey` 0x0114 (13: `key, status`; 14+: `status, key, context`) for the network key and the hashed TC link key root, `exportLinkKeyByIndex` 0x010F (13: `eui, key, metadata, status`; 14+: `status, context, key, metadata`), `getNetworkKeyInfo`, `getValue(APS_FRAME_COUNTER)`, child table; restore through the custom/restored EUI64 token, `setValue` NWK/APS frame counters, `setInitialSecurityState` + `NO_FRAME_COUNTER_RESET`, `importLinkKey` 0x010E, `formNetwork`, `setChildData`, NCP resets (`docs/ezsp-backend.md`) | NV reads of the NIB, `NWK_ACTIVE_KEY_INFO`, `NWK_SEC_MATERIAL_TABLE`, `TCLK_SEED`, `TCLK_TABLE` (hashed keys), `APS_KEY_DATA_TABLE` + `APS_LINK_KEY_TABLE`, the address manager; restore as zigpy-znp's `write_network_info` (a temporary network formed, then the NV written) |
+| Firmware update | follow-up: `launchStandaloneBootloader` 0x008F + XMODEM GBL | follow-up: TI ROM BSL (reset + backdoor lines) |
 
 **Conclusions:**
 - Both protocols are serialized command/response with asynchronous
