@@ -156,7 +156,9 @@ jobs:
           pip install --quiet "ziglang==0.17.1" "cargo-zigbuild==0.24.1"
           tools/build-linux.sh ${{ matrix.arch }} dist/zigbee-rs-hub
           file dist/zigbee-rs-hub
+      # binfmt for arm64 and arm (tonistiigi/binfmt has no 32-bit MIPS: below).
       - uses: docker/setup-qemu-action@v3
+        if: ${{ !startsWith(matrix.arch, 'mips') }}
       - name: Smoke test under QEMU (aarch64, armv7; the simulated radio)
         if: ${{ !startsWith(matrix.arch, 'mips') }}
         run: ZRH_SMOKE_BIN="$PWD/dist/zigbee-rs-hub" cargo test -p zigbee-rs-hub --test smoke
@@ -164,8 +166,10 @@ jobs:
         if: ${{ startsWith(matrix.arch, 'mips') }}
         run: |
           set -euo pipefail
-          dist/zigbee-rs-hub --version
-          dist/zigbee-rs-hub --radio tcp://127.0.0.1:9 --backend ezsp --data-dir target/qemu-data --listen 127.0.0.1:18080 &
+          sudo apt-get update -q && sudo apt-get install -qy qemu-user >/dev/null
+          q=qemu-${{ matrix.arch }}
+          "$q" dist/zigbee-rs-hub --version
+          "$q" dist/zigbee-rs-hub --radio tcp://127.0.0.1:9 --backend ezsp --data-dir target/qemu-data --listen 127.0.0.1:18080 &
           pid=$!
           for _ in $(seq 120); do curl -sf -o /dev/null http://127.0.0.1:18080/ && break; sleep 0.5; done
           curl -sf -o /dev/null http://127.0.0.1:18080/

@@ -125,7 +125,8 @@ volume (`/data`).
 
 ## Home Assistant
 
-- **Add-on** ([faronov/ha-addons](https://github.com/faronov/ha-addons)):
+- **Add-on** ([faronov/ha-addons](https://github.com/faronov/ha-addons);
+  amd64 and aarch64, as Home Assistant since 2025.12):
   Settings › Add-ons › Add-on store › ⋮ › Repositories, add
   `https://github.com/faronov/ha-addons`, install *zigbee-rs hub*, pick the
   radio in its configuration. The web UI opens in Home Assistant's sidebar
