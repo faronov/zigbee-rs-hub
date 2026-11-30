@@ -130,6 +130,7 @@ pub fn start(parts: NetParts, on_up: impl Fn(bool) + Send + Sync + 'static) {
                 s.eth_ip = ip;
             })
         });
+        info!("ethernet started; {}", crate::esp::memory_report());
     }
     let pending = Pending { modem: parts.modem, sys_loop, has_eth };
     match settings::get("wifi_ssid") {
@@ -209,6 +210,7 @@ fn wifi(modem: Modem<'static>, sys_loop: EspSystemEventLoop, mut ssid: String, p
         wifi.start()?;
         Ok::<_, EspError>(wifi)
     })?;
+    info!("wifi: station started; {}", crate::esp::memory_report());
     // Mains powered: modem sleep (the default) holds frames to the hub
     // until the next DTIM beacon, adding 100-300 ms and lost pings.
     esp!(unsafe { esp_idf_svc::sys::esp_wifi_set_ps(esp_idf_svc::sys::wifi_ps_type_t_WIFI_PS_NONE) })?;

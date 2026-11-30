@@ -1,0 +1,27 @@
+[package]
+name = "zrh-slzb06"
+version = "0.4.4"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "zigbee-rs-hub for the SMLIGHT SLZB-06 family (classic ESP32 without PSRAM, LAN8720 Ethernet, EFR32MG21/MG24 with EmberZNet; untested board profile): the hub application on the EZSP backend in the no-PSRAM profile, A/B app slots on its own 16 MB partition table"
+publish = false
+
+[[bin]]
+name = "zrh-slzb06"
+harness = false
+test = false
+
+[dependencies]
+# Exact, like firmware/espapp (its `record_error` depends on 0.53.0's layout).
+esp-idf-svc = "=0.53.0"
+hub-core = { workspace = true }
+zrh-gateway = { path = "../gateway" }
+
+[build-dependencies]
+embuild = "0.33"
+
+[package.metadata.esp-idf-sys]
+# The gateway's settings, the no-PSRAM profile's, then the board's.
+esp_idf_sdkconfig_defaults = ["firmware/gateway/sdkconfig.defaults", "firmware/gateway/sdkconfig.no-psram", "firmware/slzb06/sdkconfig.defaults"]

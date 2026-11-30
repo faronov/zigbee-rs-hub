@@ -347,6 +347,13 @@ impl<T: ZigbeeTransport> Hub<T> {
         decoder: Option<&dyn SchemaDecoder>,
         now: Millis,
     ) -> Result<(), String> {
+        if self.full() && !self.devices.contains_key(&s.id) {
+            self.full_refused += 1;
+            return Err(format!(
+                "not loaded: the hub holds its limit of {} devices",
+                self.devices.len()
+            ));
+        }
         let mut d = Device::new(s.id.clone(), s.kind.clone(), now);
         let old = self.devices.get_mut(&s.id);
         let replaced = old.is_some();

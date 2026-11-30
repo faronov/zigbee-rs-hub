@@ -38,12 +38,6 @@ static MQTT: OnceLock<hub_mqtt::MqttService> = OnceLock::new();
 /// What the EZSP worker reports of the link (`hub` on the console).
 static LINK: OnceLock<Arc<Mutex<LinkReport>>> = OnceLock::new();
 
-/// Stack of the application thread (engine handlers, serde_json), as on
-/// the S3.
-const APP_STACK: usize = 40 * 1024;
-/// Stack of the maintenance job thread (network map, backup), allocated per
-/// job from internal RAM.
-const ADMIN_STACK: usize = 12 * 1024;
 /// Permit join of a short button press.
 pub const BUTTON_PERMIT_S: u32 = 180;
 
@@ -109,13 +103,18 @@ pub fn start(board: &BoardProfile) -> Option<App> {
     let mut cfg = AppConfig {
         hub_name: format!("zigbee-rs-hub {} ({})", crate::esp::app_version(), board.name),
         api_token,
-        stack_size: APP_STACK,
+        // The application thread (engine handlers, serde_json) and a
+        // maintenance job's (network map, backup): internal RAM.
+        stack_size: r.app_stack,
+        admin_stack: r.admin_stack,
         // The example definitions take ~90 KB decoded (PSRAM).
         builtin_catalog: r.builtin_catalog,
         ota_streams: r.ota_streams,
         kept_map_bytes: r.kept_map_bytes,
+        max_devices: r.max_devices,
+        diag_frames: r.diag_frames,
+        join_min_free: r.join_min_free,
         platform: Some(Arc::new(platform::Gateway)),
-        admin_stack: ADMIN_STACK,
         ..Default::default()
     };
     let mut catalog = None;
@@ -138,6 +137,9 @@ pub fn start(board: &BoardProfile) -> Option<App> {
             let mut hc = HubConfig::default();
             hc.driver.host_name = format!("zigbee-rs-hub {}", crate::esp::app_version());
             hc.driver.lines = zrhp::LINES.to_vec();
+            if let Some(stack) = r.zrhp_driver_stack {
+                hc.driver.stack_size = stack;
+            }
             let rng: Rng = Arc::new(crate::entropy::fill);
             let hub = cpu::named(c"zrhp", || {
                 Hub::start(hc, zrhp::Rx(zrhp::Gate::Backend), zrhp::Tx(zrhp::Gate::Backend), Some(Box::new(zrhp::Mg24Lines)), store, rng)

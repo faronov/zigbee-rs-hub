@@ -16,8 +16,9 @@ use esp_idf_svc::sys;
 use hub_app::LogRing;
 use log::{Level, Log, Metadata, Record, info};
 
-/// Recent log lines (3 KiB, allocated with the first line).
-pub static LOGS: LogRing = LogRing::new(3 * 1024);
+/// Recent log lines (3 KiB, 2 KiB in a no-PSRAM image; allocated with the
+/// first line).
+pub static LOGS: LogRing = LogRing::new(if cfg!(esp_idf_spiram) { 3 * 1024 } else { 2 * 1024 });
 
 static ESP: EspIdfLogger<EspIdfLogFilter> = EspIdfLogger::new(EspIdfLogFilter::new());
 
@@ -129,9 +130,16 @@ pub fn lines(max: usize) -> Vec<String> {
     LOGS.lines(max)
 }
 
+/// The internal RAM the heap guards and `hub/system` count. A no-PSRAM
+/// image counts the byte-accessible RAM only: on the classic ESP32
+/// `MALLOC_CAP_INTERNAL` also has ~30–55 KB of IRAM that only 32-bit loads
+/// and stores reach (no Rust data, stack or buffer goes there).
+pub const INTERNAL_CAPS: u32 =
+    if cfg!(esp_idf_spiram) { sys::MALLOC_CAP_INTERNAL } else { sys::MALLOC_CAP_INTERNAL | sys::MALLOC_CAP_8BIT };
+
 /// `Platform::heap`: internal RAM free and its largest block.
 pub fn internal_heap() -> (usize, usize) {
-    let caps = sys::MALLOC_CAP_INTERNAL;
+    let caps = INTERNAL_CAPS;
     unsafe { (sys::heap_caps_get_free_size(caps), sys::heap_caps_get_largest_free_block(caps)) }
 }
 
@@ -151,13 +159,18 @@ pub fn stack_high_water() -> usize {
 pub fn heap_json() -> serde_json::Value {
     let (free, min, largest, psram) = unsafe {
         (
-            sys::heap_caps_get_free_size(sys::MALLOC_CAP_INTERNAL),
-            sys::heap_caps_get_minimum_free_size(sys::MALLOC_CAP_INTERNAL),
-            sys::heap_caps_get_largest_free_block(sys::MALLOC_CAP_INTERNAL),
+            sys::heap_caps_get_free_size(INTERNAL_CAPS),
+            sys::heap_caps_get_minimum_free_size(INTERNAL_CAPS),
+            sys::heap_caps_get_largest_free_block(INTERNAL_CAPS),
             sys::heap_caps_get_total_size(sys::MALLOC_CAP_SPIRAM),
         )
     };
-    serde_json::json!({"free": free, "min_free": min, "largest_block": largest, "psram": psram})
+    let mut v = serde_json::json!({"free": free, "min_free": min, "largest_block": largest, "psram": psram});
+    // A no-PSRAM image: the Rust heap's share of it.
+    if let Some((live, peak, blocks)) = crate::alloc::rust_heap() {
+        v["rust"] = serde_json::json!({"bytes": live, "peak": peak, "blocks": blocks});
+    }
+    v
 }
 
 /// Uptime in seconds.

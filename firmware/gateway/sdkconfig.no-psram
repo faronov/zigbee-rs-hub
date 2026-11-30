@@ -1,0 +1,23 @@
+# The no-PSRAM profile (docs/no-psram.md): a classic ESP32 without PSRAM,
+# applied after the board's sdkconfig.defaults. Everything, the hub's Rust
+# data included, lives in the ~290 KiB of internal heap
+# (hub_core::resources::Resources::NO_PSRAM).
+CONFIG_SPIRAM=n
+
+# Wi-Fi is the fallback uplink (Ethernet first): fewer buffers, each
+# 1.6 KB of internal RAM. Static RX buffers (allocated at Wi-Fi start)
+# 6 -> 4, at most 16 dynamic RX/TX buffers in flight instead of 32, no
+# A-MPDU on transmit, a 4-frame RX block-ack window, half the management
+# buffers; no soft-AP (the gateway is a station only).
+CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=4
+CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=16
+CONFIG_ESP_WIFI_DYNAMIC_TX_BUFFER_NUM=16
+CONFIG_ESP_WIFI_AMPDU_TX_ENABLED=n
+CONFIG_ESP_WIFI_RX_BA_WIN=4
+CONFIG_ESP_WIFI_MGMT_SBUF_NUM=16
+CONFIG_ESP_WIFI_SOFTAP_SUPPORT=n
+
+# TCP: 3 segments of send buffer and receive window per connection
+# (the API's frames are small; a snapshot goes in 4 KiB pieces).
+CONFIG_LWIP_TCP_SND_BUF_DEFAULT=4380
+CONFIG_LWIP_TCP_WND_DEFAULT=4380

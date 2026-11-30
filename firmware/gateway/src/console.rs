@@ -68,6 +68,10 @@ zigbee-rs-hub gateway console:\r
   stock                SONOFF's application in ota_0, and how to return to it\r
   stock confirm        give SONOFF's files back (if claimed), select ota_0 and\r
                        restart into SONOFF's firmware\r
+  mem                  internal heap (free, minimum, largest block) and the\r
+                       Rust heap in bytes\r
+  mem reset            start a new minimum and Rust heap peak\r
+  mem regions          ESP-IDF's heap regions (internal RAM)\r
   cpu [ms]             CPU use per task\r
   atomics              lost updates of atomic adds from both cores (PSRAM and\r
                        internal RAM; Rust atomics must lose none)\r
@@ -125,6 +129,12 @@ fn board_text(b: &BoardProfile) -> String {
     s += &format!("NCP control: reset {:?} {} ms, loader {:?}\r\n", b.control.reset, b.control.reset_ms, b.control.loader);
     s += &format!("ethernet {:?}\r\nled {:?}\r\nbutton {:?}, console {:?}\r\n", b.ethernet, b.led, b.button, b.console);
     s += &format!("flash {} MiB, PSRAM {} MiB, layout {:?}\r\n", b.memory.flash >> 20, b.memory.psram >> 20, b.memory.layout);
+    if let Some(m) = b.uart_mux {
+        s += &format!("NCP UART switch: GPIO{} driven {}\r\n", m.gpio, if m.level(true) { "high" } else { "low" });
+    }
+    if b.untested {
+        s += "untested board profile: pins from vendor sources, not run on a unit\r\n";
+    }
     s += &format!("overrides: {}\r\n", settings::get("board").unwrap_or_else(|| "-".into()));
     s
 }
@@ -281,6 +291,23 @@ fn command(words: &[&str]) -> String {
             cpu::report(Duration::from_millis(ms))
         }
         ["atomics"] => cpu::atomics(),
+        ["mem"] => esp::mem_text(),
+        ["mem", "reset"] => {
+            zrh_espapp::alloc::reset_peak();
+            esp::mem_text()
+        }
+        ["mem", "regions"] => {
+            unsafe { sys::heap_caps_print_heap_info(sys::MALLOC_CAP_INTERNAL) };
+            String::new()
+        }
+        #[cfg(esp_idf_heap_task_tracking)]
+        ["mem", "tasks"] => {
+            unsafe extern "C" {
+                fn heap_caps_print_all_task_stat_overview(stream: *mut core::ffi::c_void);
+            }
+            unsafe { heap_caps_print_all_task_stat_overview(core::ptr::null_mut()) };
+            String::new()
+        }
         ["restart"] => {
             reply("restarting\r\n");
             crate::restart()

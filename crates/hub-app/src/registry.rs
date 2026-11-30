@@ -81,6 +81,10 @@ pub struct Registry {
     pub writes: u64,
     /// The network-scoped records were loaded (they were readable).
     pub loaded: bool,
+    /// Stored devices beyond the engine's limit (`max_devices`): not loaded
+    /// and kept in the store as they are (an image with more memory loads
+    /// them).
+    unloaded: VecSet<String>,
 }
 
 impl Registry {
@@ -135,10 +139,21 @@ impl Registry {
         });
         let mut n = 0;
         for (key, bytes) in devs {
+            if engine.full() && engine.device(&key[DEV.len()..]).is_none() {
+                self.unloaded.insert(key);
+                continue;
+            }
             match decode(&bytes).and_then(|s| engine.restore_device(s, Some(&ZdefSchemaDecoder), now)) {
                 Ok(()) => n += 1,
                 Err(e) => warn!("registry: {key}: {e}"),
             }
+        }
+        if !self.unloaded.is_empty() {
+            warn!(
+                "registry: {} stored devices not loaded: the hub holds its limit of {} devices (no PSRAM); they stay stored",
+                self.unloaded.len(),
+                engine.cfg.max_devices.unwrap_or(0)
+            );
         }
         self.restored += n;
         for (key, v) in zg {
@@ -262,7 +277,11 @@ impl Registry {
                         .map(|(k, _)| k.to_string()),
                 );
                 dels.extend(s.prefix(UDEF).filter(|(k, _)| !defs.contains_key(*k)).map(|(k, _)| k.to_string()));
-                dels.extend(s.prefix(DEV).filter(|(k, _)| !live.contains(*k)).map(|(k, _)| k.to_string()));
+                dels.extend(
+                    s.prefix(DEV)
+                        .filter(|(k, _)| !live.contains(*k) && !self.unloaded.contains(*k))
+                        .map(|(k, _)| k.to_string()),
+                );
             });
             puts.extend(defs);
             puts.extend(srcs);

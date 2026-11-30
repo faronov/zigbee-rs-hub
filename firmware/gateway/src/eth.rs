@@ -2,7 +2,8 @@
 //! profile (Dongle-M: IP101 at MDIO address 1, MDC GPIO23, MDIO GPIO18,
 //! 50 MHz reference clock from the board's oscillator into GPIO0, PHY
 //! power on GPIO5; data pins fixed: TXD0 19, TX_EN 21, TXD1 22, RXD0 25,
-//! RXD1 26, CRS_DV 27).
+//! RXD1 26, CRS_DV 27; SLZB-06: LAN8720 at address 1, its oscillator
+//! powered by GPIO16).
 //!
 //! GPIO0 is also the ESP32's download-mode strap. The PHY power line is
 //! driven high only here, after boot, as in SONOFF's ESPHome configuration.
@@ -37,14 +38,15 @@ pub struct EthParts {
     mdio: u8,
     phy_addr: u8,
     power: Option<Output>,
+    phy: Phy,
 }
 
 impl EthParts {
     /// The board's RMII Ethernet, if any.
     pub fn from_profile(eth: &Ethernet, mac: MAC<'static>, pins: RmiiPins, clk: Gpio0<'static>) -> Option<Self> {
         match *eth {
-            Ethernet::Rmii { phy: Phy::Ip101, mdc, mdio, clk_in_gpio0: true, power, phy_addr } => {
-                Some(Self { mac, pins, clk, mdc, mdio, phy_addr, power })
+            Ethernet::Rmii { phy, mdc, mdio, clk_in_gpio0: true, power, phy_addr } => {
+                Some(Self { mac, pins, clk, mdc, mdio, phy_addr, power, phy })
             }
             _ => None,
         }
@@ -60,7 +62,7 @@ fn power_on(o: &Output) {
         std::thread::sleep(Duration::from_millis(10));
         sys::gpio_set_level(g, o.level(true).into());
     }
-    // Oscillator start-up and the IP101's reset release (10 ms).
+    // Oscillator start-up and the PHY's reset release (IP101: 10 ms).
     std::thread::sleep(Duration::from_millis(20));
 }
 
@@ -84,7 +86,10 @@ pub fn start(parts: EthParts, sys_loop: EspSystemEventLoop, report: impl Fn(Stri
             unsafe { AnyIOPin::steal(parts.mdio) },
             RmiiClockConfig::Input(parts.clk),
             None::<AnyOutputPin>,
-            RmiiEthChipset::IP101,
+            match parts.phy {
+                Phy::Ip101 => RmiiEthChipset::IP101,
+                Phy::Lan8720 => RmiiEthChipset::LAN87XX,
+            },
             Some(parts.phy_addr.into()),
             sys_loop.clone(),
         )?;

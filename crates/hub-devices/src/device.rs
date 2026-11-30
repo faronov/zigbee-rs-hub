@@ -204,10 +204,14 @@ pub struct Entity {
     pub user_enabled: Option<bool>,
 }
 
+/// Frames a device's diagnostics keep by default
+/// ([`HubConfig::diag_frames`](crate::hub::HubConfig)).
+pub const DIAG_FRAMES: usize = 50;
+
 /// Per-device diagnostics (14.2 `devices/diagnostics`).
 #[derive(Debug, Clone, Default)]
 pub struct Diagnostics {
-    /// Last 50 frames: (ms, cluster, hex).
+    /// The last frames ([`DIAG_FRAMES`] by default): (ms, cluster, hex).
     pub frames: VecDeque<(Millis, u16, String)>,
     /// Attributes seen without an entity.
     pub unknown_attrs: VecMap<(u8, u16, u16), String>,
@@ -271,9 +275,9 @@ impl Diagnostics {
     pub fn count(&mut self, k: &str) {
         *self.counters.entry(k.to_string()).or_default() += 1;
     }
-    /// Remembers a frame.
-    pub fn frame(&mut self, now: Millis, cluster: u16, payload: &[u8]) {
-        if self.frames.len() >= 50 {
+    /// Remembers a frame; the oldest go beyond `keep`.
+    pub fn frame(&mut self, now: Millis, cluster: u16, payload: &[u8], keep: usize) {
+        while self.frames.len() >= keep.max(1) {
             self.frames.pop_front();
         }
         self.frames

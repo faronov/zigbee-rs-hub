@@ -25,9 +25,13 @@
 //! and the same flag.
 //!
 //! Without PSRAM (or before [`init`]) every request goes to the default
-//! heap, as before.
+//! heap, as before. An image built without PSRAM support (the no-PSRAM
+//! profile, `CONFIG_SPIRAM` off) keeps S32C1I (atomic on internal RAM;
+//! ESP-IDF then has no `__atomic_*` functions to call) and counts the Rust
+//! heap ([`rust_heap`]): its only RAM is shared with Wi-Fi, lwIP and the
+//! drivers.
 
-#[cfg(target_feature = "s32c1i")]
+#[cfg(all(target_feature = "s32c1i", esp_idf_spiram))]
 compile_error!(
     "Rust atomics would use S32C1I, which is not atomic on PSRAM: build the firmware from its directory \
      (firmware/hub, firmware/donglem: their .cargo/config.toml sets -C target-feature=-s32c1i)"
@@ -36,6 +40,8 @@ compile_error!(
 use core::alloc::{GlobalAlloc, Layout};
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicBool, Ordering};
+#[cfg(not(esp_idf_spiram))]
+use core::sync::atomic::AtomicUsize;
 
 use esp_idf_svc::sys;
 
@@ -46,6 +52,52 @@ static PSRAM: AtomicBool = AtomicBool::new(false);
 const MIN_ALIGN: usize = 4;
 
 pub struct PreferPsram;
+
+/// Bytes the Rust heap holds, its peak and the blocks (no-PSRAM images).
+#[cfg(not(esp_idf_spiram))]
+static LIVE: AtomicUsize = AtomicUsize::new(0);
+#[cfg(not(esp_idf_spiram))]
+static PEAK: AtomicUsize = AtomicUsize::new(0);
+#[cfg(not(esp_idf_spiram))]
+static BLOCKS: AtomicUsize = AtomicUsize::new(0);
+
+/// The Rust heap of a no-PSRAM image: bytes held, peak bytes since boot or
+/// [`reset_peak`], blocks. `None` in an image with PSRAM support (not
+/// counted there).
+pub fn rust_heap() -> Option<(usize, usize, usize)> {
+    #[cfg(not(esp_idf_spiram))]
+    return Some((LIVE.load(Ordering::Relaxed), PEAK.load(Ordering::Relaxed), BLOCKS.load(Ordering::Relaxed)));
+    #[cfg(esp_idf_spiram)]
+    None
+}
+
+/// Starts a new peak of [`rust_heap`] (and of the internal heap's minimum
+/// free, ESP-IDF's local minimum).
+pub fn reset_peak() {
+    #[cfg(not(esp_idf_spiram))]
+    PEAK.store(LIVE.load(Ordering::Relaxed), Ordering::Relaxed);
+    unsafe {
+        sys::heap_caps_monitor_local_minimum_free_size_stop();
+        sys::heap_caps_monitor_local_minimum_free_size_start();
+    }
+}
+
+#[cfg(not(esp_idf_spiram))]
+fn counted(p: *mut u8, add: usize, sub: usize) -> *mut u8 {
+    if !p.is_null() {
+        let live = LIVE.fetch_add(add, Ordering::Relaxed) + add - sub;
+        LIVE.fetch_sub(sub, Ordering::Relaxed);
+        // Not `fetch_max`: LLVM's Xtensa backend fails on its S32C1I loop
+        // ("Undefined temporary symbol"); a statistic may miss a race.
+        if live > PEAK.load(Ordering::Relaxed) {
+            PEAK.store(live, Ordering::Relaxed);
+        }
+        if sub == 0 {
+            BLOCKS.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+    p
+}
 
 /// Rust allocations go to PSRAM from now on, if the module has some.
 pub fn init() -> bool {
@@ -65,6 +117,34 @@ unsafe fn caps_alloc(layout: Layout, caps: u32) -> *mut u8 {
 }
 
 unsafe impl GlobalAlloc for PreferPsram {
+    #[cfg(not(esp_idf_spiram))]
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        counted(unsafe { caps_alloc(layout, sys::MALLOC_CAP_DEFAULT) }, layout.size(), 0)
+    }
+
+    #[cfg(not(esp_idf_spiram))]
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        unsafe { sys::heap_caps_free(ptr.cast::<c_void>()) }
+        LIVE.fetch_sub(layout.size(), Ordering::Relaxed);
+        BLOCKS.fetch_sub(1, Ordering::Relaxed);
+    }
+
+    #[cfg(not(esp_idf_spiram))]
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        unsafe {
+            if layout.align() <= MIN_ALIGN {
+                return counted(sys::heap_caps_realloc(ptr.cast(), new_size, sys::MALLOC_CAP_DEFAULT).cast(), new_size, layout.size());
+            }
+            let p = self.alloc(Layout::from_size_align_unchecked(new_size, layout.align()));
+            if !p.is_null() {
+                core::ptr::copy_nonoverlapping(ptr, p, layout.size().min(new_size));
+                self.dealloc(ptr, layout);
+            }
+            p
+        }
+    }
+
+    #[cfg(esp_idf_spiram)]
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         unsafe {
             if PSRAM.load(Ordering::Acquire) {
@@ -77,11 +157,13 @@ unsafe impl GlobalAlloc for PreferPsram {
         }
     }
 
+    #[cfg(esp_idf_spiram)]
     unsafe fn dealloc(&self, ptr: *mut u8, _layout: Layout) {
         // `heap_caps_free` releases memory of any heap, aligned or not.
         unsafe { sys::heap_caps_free(ptr.cast::<c_void>()) }
     }
 
+    #[cfg(esp_idf_spiram)]
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         unsafe {
             if layout.align() <= MIN_ALIGN {

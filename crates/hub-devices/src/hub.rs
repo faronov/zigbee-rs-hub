@@ -60,6 +60,14 @@ pub struct HubConfig {
     /// unless it announces itself first; `None`: it starts at the join
     /// (EZSP).
     pub authorize_wait_ms: Option<Millis>,
+    /// Frames kept per device for `devices/diagnostics` (each holds its
+    /// payload as hex: ~45 B on a 32-bit hub plus the payload twice).
+    pub diag_frames: usize,
+    /// Devices the engine holds at most (`None`: no limit). A hub without
+    /// PSRAM keeps every device in its internal RAM: at the limit joining
+    /// is refused, a new device that joins anyway (through a router still
+    /// open) is not added, and restored records beyond it are not loaded.
+    pub max_devices: Option<usize>,
 }
 
 /// What the Time cluster (0x000A) server on the hub endpoint reports.
@@ -89,6 +97,8 @@ impl Default for HubConfig {
             clock: Clock::default(),
             hub_groups_max: None,
             authorize_wait_ms: None,
+            diag_frames: crate::device::DIAG_FRAMES,
+            max_devices: None,
         }
     }
 }
@@ -497,6 +507,8 @@ pub struct Hub<T: ZigbeeTransport> {
     /// never parses them (D15), it keeps them for the editor.
     pub user_sources: crate::vecmap::VecMap<String, (String, String)>,
     pub(crate) devices: BTreeMap<String, Device>,
+    /// New devices not added or restored at [`HubConfig::max_devices`].
+    pub(crate) full_refused: u64,
     pub(crate) dispatch: crate::vecmap::VecMap<String, Dispatch>,
     nwk_index: crate::vecmap::VecMap<u16, String>,
     zcl_tsn: u8,
@@ -680,6 +692,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             user: MemoryCatalog::default(),
             user_sources: crate::vecmap::VecMap::new(),
             devices: BTreeMap::new(),
+            full_refused: 0,
             dispatch: crate::vecmap::VecMap::new(),
             nwk_index: crate::vecmap::VecMap::new(),
             zcl_tsn: 0,
@@ -795,6 +808,19 @@ impl<T: ZigbeeTransport> Hub<T> {
     /// A device.
     pub fn device(&self, id: &str) -> Option<&Device> {
         self.devices.get(id)
+    }
+
+    /// The engine holds [`HubConfig::max_devices`] devices.
+    pub fn full(&self) -> bool {
+        self.cfg
+            .max_devices
+            .is_some_and(|m| self.devices.len() >= m)
+    }
+
+    /// New devices not added (joined) or not loaded (restored) because the
+    /// engine was [`full`](Self::full).
+    pub fn full_refused(&self) -> u64 {
+        self.full_refused
     }
 
     /// Mutable device (tests, API updates).
@@ -1231,6 +1257,18 @@ impl<T: ZigbeeTransport> Hub<T> {
             self.on_rejoin(&id, now);
             // Awake: what waits for it goes out (to its new address).
             self.flush_queue(&id, now);
+            return;
+        }
+        if self.full() {
+            self.full_refused += 1;
+            let text = format!(
+                "{{\"topic\":\"device_limit\",\"device\":\"{id}\",\"nwk\":{nwk},\"limit\":{}}}",
+                self.devices.len()
+            );
+            self.emit(HubEvent::AppText {
+                topic: "network",
+                text,
+            });
             return;
         }
         let mut d = Device::new(id.clone(), DeviceKind::Zigbee { ieee, nwk }, now);
@@ -1745,10 +1783,14 @@ impl<T: ZigbeeTransport> Hub<T> {
         })
     }
 
-    fn materialize(&mut self, id: &str, res: crate::resolve::Resolution, now: Millis) {
+    fn materialize(&mut self, id: &str, mut res: crate::resolve::Resolution, now: Millis) {
         let Some(d) = self.devices.get_mut(id) else {
             return;
         };
+        // The device's entities own the resolved ones; the resolution kept
+        // with the device holds none (nothing reads them there, and a copy
+        // per entity was a quarter of a device's memory).
+        let resolved = std::mem::take(&mut res.entities);
         let old_layers = d.resolution.layers.clone();
         let mut old: crate::vecmap::VecMap<String, Entity> =
             d.entities.drain(..).map(|e| (e.uid.clone(), e)).collect();
@@ -1756,7 +1798,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         let mut revived = Vec::new();
         let mut updated = Vec::new();
         let mut entities = Vec::new();
-        for r in &res.entities {
+        for r in resolved {
             let uid = format!("{}:{}:{}", d.id, r.ep, r.def.key);
             match old.remove(&uid) {
                 Some(mut e) => {
@@ -1764,7 +1806,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                     if e.orphaned {
                         revived.push(uid.clone());
                     }
-                    e.r = r.clone();
+                    e.r = r;
                     e.orphaned = false;
                     if e.record(&d.id) != before {
                         updated.push(uid.clone());
@@ -1783,7 +1825,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                     added.push(uid.clone());
                     entities.push(Entity {
                         uid,
-                        r: r.clone(),
+                        r,
                         state: st,
                         orphaned: false,
                         user_name: None,
@@ -1944,7 +1986,8 @@ impl<T: ZigbeeTransport> Hub<T> {
         self.seen(&id, Some(ind.lqi), Some(ind.rssi), now);
         if let Some(d) = self.devices.get_mut(&id) {
             d.awake_until = now + AWAKE_AFTER_RX_MS;
-            d.diag.frame(now, ind.cluster, &ind.payload);
+            d.diag
+                .frame(now, ind.cluster, &ind.payload, self.cfg.diag_frames);
         }
         self.flush_queue(&id, now);
         // Before the frame is handled: what it changes (a new SWBuildID)
