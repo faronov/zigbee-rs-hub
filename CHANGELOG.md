@@ -6,6 +6,34 @@ section at the top of its GitHub release notes, above the generated
 install instructions and the list of merged pull requests. A pre-release
 `X.Y.Z-rc.N` uses its own section if there is one, else `X.Y.Z`'s.
 
+## Unreleased
+
+### Fixes
+
+- **Edit loads the whole automation into the form.** Up to 0.4.4 the
+  Automations tab's Edit filled in only the name, the mode and the JSON:
+  When, If and Then kept the values of the last rule edited (or
+  their defaults), and the first change to any of them rewrote the JSON
+  from those, dropping the rule's triggers, conditions and actions, and
+  setting a disabled rule enabled and its rate limit back to 20 runs a
+  minute. The form now has a row per trigger, condition and action, any
+  number of each, with **+** and **×**: triggers on a state (changed,
+  changed to a value, received, compared), an event, availability, a
+  time or the hub's start; state, time and weekday conditions; commands
+  with their parameter, waits, notifications, and enabling or disabling
+  a rule. Edit sets every row from the rule, and saving the form gives
+  the same rule back. What the form has no row for (an `and`, `or` or
+  `not` condition, a `request` action, a command with several
+  parameters, a state's `attribute`, a notification's `data`) is shown as
+  JSON only and kept exactly as it is; it is edited in the JSON below,
+  which the form now follows when it is changed. A device, entity or
+  rule the rule refers to that no longer exists is kept and marked
+  “missing” instead of being replaced by the first one in the list. A
+  format 1 rule (made before 0.4.2) whose `changed` trigger has a value,
+  which format 1 ignored, is loaded without it, as it worked, and says
+  so. A rule enabled or disabled in the list while it is open in the
+  editor is saved that way, not as it was when Edit was pressed.
+
 ## 0.4.4 (2026-11-29)
 
 Device removal as in Zigbee2MQTT, legacy devices that stay on the network

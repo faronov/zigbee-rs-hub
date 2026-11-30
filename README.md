@@ -1112,9 +1112,13 @@ until the wall clock is synchronised (the list says so: `time_synced`,
 `suspended`). Rules are journaled in `hubdata` and restored at start;
 `start` triggers run once the NCP session is up. The web UI has an
 **Automations** tab (the rules with an enable toggle, Run and Edit, a form
-for a simple rule — one trigger, an optional condition, a command or
-notification and an optional delayed second command —, the JSON of the
-whole rule for everything else, run history with the trace of each run);
+with a row per trigger, condition and action — state (changed, received,
+compared), event, availability, time and hub-start triggers; state, time
+and weekday conditions; commands with their parameter, waits,
+notifications, enabling and disabling rules —, into which Edit loads the
+rule as it is (an item the form has no row for, such as an `and`/`or`
+condition or a `request` action, stays as it is and is edited in the JSON
+of the whole rule below it), run history with the trace of each run);
 the Home Assistant integration shows each rule as a switch (enabled) and a
 Run button on the hub device. `hubctl --sim --sim-devices serve` adds two
 simulated On/Off plugs and a temperature sensor (the engine's device
