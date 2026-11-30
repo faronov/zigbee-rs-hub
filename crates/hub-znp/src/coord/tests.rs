@@ -480,6 +480,11 @@ fn a_confirm_that_never_comes_times_out() {
 fn indications_joins_announcements_and_leaves() {
     let mut r = Rig::new(SimConfig::default());
     r.wait_up(1);
+    let p = r.submit(Request::PermitJoin {
+        duration_s: 60,
+        target: None,
+    });
+    assert_eq!(r.terminal(p), Terminal::Done(Reply::None));
     let ieee = [0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88];
     r.sim.ncp(|n| n.join(ieee, 0x4D32, true, 0x80));
     r.until("joined and announced", |l| {
@@ -606,6 +611,90 @@ fn indications_joins_announcements_and_leaves() {
     });
     assert_eq!(r.terminal(rm), Terminal::Done(Reply::None));
     assert!(r.sim.ncp(|n| n.groups(1).is_empty()));
+    r.finish();
+}
+
+/// `ZDO_TC_DEV_IND` comes for associations and rejoins alike: an
+/// association only within a joining window that could admit it (the
+/// coordinator's for its child, a router's for a router's child, 10 s
+/// after it closed), a secured rejoin otherwise.
+#[test]
+fn trust_center_joins_are_associations_only_while_joining_is_open() {
+    let mut r = Rig::new(SimConfig::default());
+    r.wait_up(1);
+    let mut next = 0x6000u16;
+    let mut admitted = |r: &mut Rig, parent: u16| {
+        next += 1;
+        let nwk = next;
+        r.sim.ncp(|n| {
+            n.callback(Callback::TcDevice {
+                nwk,
+                ieee: [nwk as u8; 8],
+                parent,
+            })
+        });
+        r.until("joined", |l| {
+            l.iter()
+                .any(|e| matches!(e, CoordEvent::DeviceJoined { nwk: n, .. } if *n == nwk))
+        });
+        r.log
+            .iter()
+            .find_map(|e| match e {
+                CoordEvent::DeviceJoined { nwk: n, kind, .. } if *n == nwk => Some(*kind),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let permit = |r: &mut Rig, duration_s: u8, target: Option<u16>| {
+        let p = r.submit(Request::PermitJoin { duration_s, target });
+        assert_eq!(r.terminal(p), Terminal::Done(Reply::None));
+    };
+    let (assoc, rejoin) = (JoinKind::Association, JoinKind::SecuredRejoin);
+    // Joining closed: a child's and a router's child's secured rejoin.
+    assert_eq!(
+        (admitted(&mut r, 0), admitted(&mut r, 0x3003)),
+        (rejoin, rejoin)
+    );
+    // The coordinator alone: its child associates, a router's rejoins.
+    permit(&mut r, 60, Some(0x0000));
+    assert_eq!(
+        (admitted(&mut r, 0), admitted(&mut r, 0x3003)),
+        (assoc, rejoin)
+    );
+    // Closed: an association at its end is reported up to 10 s later.
+    permit(&mut r, 0, Some(0x0000));
+    let closed = r.sim.now_ms();
+    assert_eq!(admitted(&mut r, 0), assoc);
+    wait_for("the grace", || r.sim.now_ms() > closed + 10_000);
+    assert_eq!(admitted(&mut r, 0), rejoin);
+    // One router (the coordinator stays closed on this build).
+    permit(&mut r, 60, Some(0x3003));
+    assert_eq!(r.coord().permit_join_s(), 0);
+    assert_eq!(
+        (admitted(&mut r, 0x3003), admitted(&mut r, 0)),
+        (assoc, rejoin)
+    );
+    permit(&mut r, 0, None);
+    // Everywhere, for 2 s: then rejoins again once the grace is over.
+    permit(&mut r, 2, None);
+    assert_eq!(
+        (admitted(&mut r, 0), admitted(&mut r, 0x4004)),
+        (assoc, assoc)
+    );
+    let opened = r.sim.now_ms();
+    wait_for("closed and the grace", || r.sim.now_ms() > opened + 12_000);
+    assert_eq!(
+        (admitted(&mut r, 0), admitted(&mut r, 0x4004)),
+        (rejoin, rejoin)
+    );
+    // An NCP reset closes the coordinator's window.
+    permit(&mut r, 60, None);
+    r.sim.ncp(|n| n.spontaneous_reset());
+    r.wait_up(2);
+    assert_eq!(
+        (admitted(&mut r, 0), admitted(&mut r, 0x4004)),
+        (rejoin, assoc)
+    );
     r.finish();
 }
 

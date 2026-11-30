@@ -456,6 +456,9 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         if ok && secs > 0 && coordinator {
             self.permit_until = Some(self.now() + u64::from(secs) * 1000);
         }
+        if ok && coordinator {
+            self.coord_window(secs);
+        }
         let remaining = if ok && coordinator {
             u32::from(secs)
         } else {
@@ -471,6 +474,9 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         r
     }
 
+    /// `ZDO_MGMT_PERMIT_JOIN_REQ` to `dst`; a router's window (all of
+    /// them for a broadcast) counts as open once the request went out,
+    /// whether or not its answer comes back ([`Self::join_kind`]).
     fn permit_req(&mut self, dst: u16, secs: u8) -> Result<Status, HostError> {
         let mode = if dst >= 0xFFF8 {
             addr_mode::BROADCAST
@@ -483,7 +489,11 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             duration: secs,
             tc_significance: 1,
         })?;
-        Ok(r.status().unwrap_or(Status::FAILURE))
+        let s = r.status().unwrap_or(Status::FAILURE);
+        if s.is_success() && dst != 0x0000 {
+            self.router_window(dst, secs);
+        }
+        Ok(s)
     }
 
     fn open_joining(

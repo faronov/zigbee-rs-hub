@@ -50,6 +50,11 @@ const QUEUE_KEEP: usize = 64;
 const ANNCE_DEDUP_MS: u64 = 3_000;
 /// The second copy of a ZDO answer ([`Twin`]) is expected this long.
 const TWIN_MS: u64 = 1_000;
+/// A device the trust center admitted at the end of a joining window is
+/// reported a moment later (the key transport first): its join is still
+/// counted an association this long after the window closed (as the
+/// app's `JOIN_GRACE_MS`).
+const JOIN_GRACE_MS: u64 = 10_000;
 /// The hub's endpoint profile when a frame names none it registered.
 const HA_PROFILE: u16 = 0x0104;
 /// ZDO clusters (Zigbee spec 2.4.3).
@@ -466,6 +471,12 @@ struct Worker<T: Transport, C: Clock> {
     next_tsn: u8,
     permit_until: Option<u64>,
     permit_published: u32,
+    /// The end (ms) of the coordinator's last joining window, also once
+    /// it closed ([`Self::join_kind`]).
+    coord_open_until: Option<u64>,
+    /// Joining windows of routers the backend opened (target, end ms;
+    /// 0xFFFC: every router).
+    router_windows: Vec<(u16, u64)>,
     zdo: Vec<ZdoWait>,
     local: Option<LocalWait>,
     twin: Option<Twin>,
@@ -530,6 +541,8 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             next_tsn: 0,
             permit_until: None,
             permit_published: 0,
+            coord_open_until: None,
+            router_windows: Vec::new(),
             zdo: Vec::new(),
             local: None,
             twin: None,
@@ -840,19 +853,15 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             }
             Callback::TcDevice { nwk, ieee, parent } => {
                 let ieee = u64::from_le_bytes(ieee);
-                debug!("znp: {ieee:016X} joined as 0x{nwk:04X} via 0x{parent:04X}");
+                let kind = self.join_kind(parent);
+                debug!("znp: {ieee:016X} admitted as 0x{nwk:04X} via 0x{parent:04X}: {kind:?}");
                 self.learn(ieee, nwk);
                 self.parents.retain(|(i, _)| *i != ieee);
                 if self.parents.len() >= NWK_CACHE {
                     self.parents.pop_front();
                 }
                 self.parents.push_back((ieee, parent));
-                // The trust center's indication does not say how.
-                self.emit(CoordEvent::DeviceJoined {
-                    ieee,
-                    nwk,
-                    kind: JoinKind::Association,
-                });
+                self.emit(CoordEvent::DeviceJoined { ieee, nwk, kind });
             }
             Callback::Leave {
                 nwk,
@@ -880,6 +889,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             Callback::PermitJoin { duration } => {
                 let now = self.now();
                 self.permit_until = (duration > 0).then(|| now + u64::from(duration) * 1000);
+                self.coord_window(duration);
                 self.publish();
             }
             Callback::SrcRtg { dst, relays } => {
@@ -948,6 +958,64 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         }
         self.annce.push_back((ieee, now));
         false
+    }
+
+    /// The coordinator's joining window: open for `secs` from now, or
+    /// closed now (0).
+    pub(super) fn coord_window(&mut self, secs: u8) {
+        let now = self.now();
+        self.coord_open_until = if secs > 0 {
+            Some(now + u64::from(secs) * 1000)
+        } else {
+            self.coord_open_until.map(|t| t.min(now))
+        };
+    }
+
+    /// A joining window the backend opened on router `target` (0xFFFC:
+    /// every router) for `secs`, or closed now (0).
+    pub(super) fn router_window(&mut self, target: u16, secs: u8) {
+        let now = self.now();
+        self.router_windows
+            .retain(|(_, t)| now < t.saturating_add(JOIN_GRACE_MS));
+        if secs == 0 {
+            for (r, t) in &mut self.router_windows {
+                if target >= 0xFFF8 || *r == target {
+                    *t = (*t).min(now);
+                }
+            }
+            return;
+        }
+        let until = now + u64::from(secs) * 1000;
+        match self.router_windows.iter_mut().find(|(r, _)| *r == target) {
+            Some((_, t)) => *t = until,
+            None => self.router_windows.push((target, until)),
+        }
+    }
+
+    /// How a device the trust center admitted joined. `ZDO_TC_DEV_IND`
+    /// does not say (nor does the Device_annce): Z-Stack sends it for an
+    /// association and also for a secured or trust center rejoin (a
+    /// router's Update-Device, a child's secure rejoin). An association
+    /// needs a joining window: the coordinator's for its own child
+    /// (`parent` 0x0000), a router's the backend opened for a router's
+    /// child (either for an unknown parent), within [`JOIN_GRACE_MS`]
+    /// after it closed. Otherwise it is a rejoin, which the application
+    /// takes for a pairing only while joining is open.
+    fn join_kind(&self, parent: u16) -> JoinKind {
+        let now = self.now();
+        let open = |until: u64| now < until.saturating_add(JOIN_GRACE_MS);
+        let coordinator = self.coord_open_until.is_some_and(open);
+        let router = self.router_windows.iter().any(|(_, t)| open(*t));
+        let association = match parent {
+            0x0000 => coordinator,
+            p if p < 0xFFF8 => router,
+            _ => coordinator || router,
+        };
+        if association {
+            JoinKind::Association
+        } else {
+            JoinKind::SecuredRejoin
+        }
     }
 
     fn lqi_of(&self, nwk: u16) -> u8 {
@@ -1548,6 +1616,9 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         if self.permit_until.take().is_some() && was_up {
             self.emit(CoordEvent::PermitJoin { remaining_s: 0 });
         }
+        // The NCP's reset closes its own window (no join under way
+        // survives it).
+        self.coord_open_until = None;
         self.local = None;
         self.twin = None;
         self.refresh_pending = false;

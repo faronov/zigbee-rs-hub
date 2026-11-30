@@ -164,10 +164,27 @@ A confirm that never comes ends the request `Unknown` after
   (counted).
 - `ZDO_MSG_CB_INCOMING` → a ZDO indication (sequence number + payload,
   the LQI of the source's last AF frame); the coordinator's own dropped.
-- `ZDO_TC_DEV_IND` → `DeviceJoined` (Z-Stack does not say how; reported
-  as an association) and its parent; Z-Stack reports no refused join and
-  a secured rejoin does not pass the trust center (the device announces
-  itself).
+- `ZDO_TC_DEV_IND` (short address, IEEE, parent) → `DeviceJoined` and
+  its parent. Z-Stack sends it for every device its trust center admits:
+  an association, and also a secured rejoin (through a router: the
+  router's Update-Device with `APSME_UD_STANDARD_SECURED_REJOIN` →
+  `ZDSecMgrDeviceJoin`; a child of the coordinator: `NWK_ASSOC_REJOIN_SECURE`
+  → `ZDSecMgrNewDeviceEvent`; both end in the `ZDO_TC_DEVICE_CBID`
+  callback, `zd_sec_mgr.c`) and a trust center rejoin. Neither it nor the
+  Device_annce (capabilities only) says which. An association needs
+  joining open where the device attaches, so the backend reports
+  `Association` only within a joining window it knows of, and up to 10 s
+  after it closed (the admission is reported after the key transport):
+  for a child of the coordinator (parent 0x0000) the coordinator's own
+  window (`permit_join` to all or to the coordinator, or
+  `ZDO_PERMIT_JOIN_IND`; an NCP reset ends it), for a router's child a
+  router window the backend opened (to all, or to one router: for the
+  requested time, at most 254 s), for an unknown parent either. Otherwise
+  it is a rejoin, reported `SecuredRejoin` (the usual kind; a trust
+  center rejoin looks the same): the network log records it as a rejoin
+  and counts it, and the app takes a removed device's rejoin for a
+  pairing only while joining is open (else it is asked to leave again).
+  Z-Stack reports no refused join.
 - `ZDO_END_DEVICE_ANNCE_IND` and the raw Device_annce (`MSG_CB` 0x0013)
   are one announcement (deduplicated within 3 s).
 - `ZDO_LEAVE_IND` → `DeviceLeft` with its rejoin flag; the coordinator's
@@ -263,6 +280,9 @@ ID, PAN ID, key); the report gives the NWK frame counter read back.
   every build, and the twin's delay under load (taken from TI's
   `zd_profile.c` and about 7 ms; the backend takes whichever copy comes
   first, drops the other once and checks a table page's start index).
+- Whether a build's `ZDO_TC_DEV_IND` names the router as the parent of a
+  device that joined or rejoined through it (from `zd_sec_mgr.c`: the
+  Update-Device's source); with an unknown parent any window counts.
 - The APS group table size (`APS_MAX_GROUPS`) is not reported; a full
   table refuses with `APS_TABLE_FULL`.
 - Energy to dBm is an estimate.
