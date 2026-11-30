@@ -1127,7 +1127,9 @@ impl hub_app::RequestHook for NcpHook {
         match ty {
             "ncp/update/status" => Ok(status_json()),
             "ncp/backend/set" => {
-                let s = req["backend"].as_str().and_then(Setting::parse).ok_or_else(|| api("invalid_value", "backend: auto, ezsp or zrhp"))?;
+                let s = req["backend"].as_str().and_then(Setting::parse).ok_or_else(|| {
+                    api("invalid_value", if cfg!(feature = "znp") { "backend: auto, ezsp, zrhp or znp" } else { "backend: auto, ezsp or zrhp" })
+                })?;
                 set_backend(s).map_err(|e| api("failed", e))?;
                 Ok(json!({"backend": s.as_str(), "applies": "at the next boot (hub/reboot)"}))
             }

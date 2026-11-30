@@ -1,5 +1,5 @@
 //! `--sim-devices`: Zigbee devices behind the simulated NCP (ZRHP, or EZSP
-//! with `--backend ezsp`), answering the hub's interview, configure, reads
+//! with `--backend ezsp`, or Z-Stack with `--backend znp`), answering the hub's interview, configure, reads
 //! and commands with the engine's own device simulator, so the hub (and its
 //! automations) can be tried end to end without radios: two On/Off plugs
 //! and a temperature sensor that reports a slowly changing value.
@@ -167,6 +167,42 @@ impl Link for Ezsp {
     }
 }
 
+/// The Z-Stack simulated NCP.
+struct Znp {
+    sim: hub_znp::sim::Sim,
+    /// Data requests of the NCP's send log already answered.
+    seen: usize,
+}
+
+impl Link for Znp {
+    fn requests(&mut self) -> Vec<ApsRequest> {
+        use hub_znp::types::addr_mode;
+        let seen = &mut self.seen;
+        self.sim.ncp(|n| {
+            let sent = n.sent();
+            let new = sent.get(*seen..).unwrap_or_default();
+            *seen = sent.len();
+            new.iter()
+                .filter(|d| d.mode == addr_mode::NWK)
+                .map(|d| ApsRequest {
+                    dst: ApsDst::Nwk(d.nwk),
+                    dst_ep: d.dst_ep,
+                    src_ep: d.src_ep,
+                    // MT names no profile: ZDO from endpoint 0, else the hub endpoint's.
+                    profile: if d.src_ep == 0 { 0 } else { 0x0104 },
+                    cluster: d.cluster,
+                    payload: d.data.clone(),
+                    options: TxOptions::default(),
+                })
+                .collect()
+        })
+    }
+
+    fn indicate(&self, i: &ApsIndication) {
+        self.sim.ncp(|n| n.incoming(i.src_nwk, i.src_ep, i.dst_ep, i.profile, i.cluster, i.group, &i.payload, i.lqi));
+    }
+}
+
 /// Forms a network if the NCP has none, puts the devices in the NCP's
 /// device table (the hub imports and interviews them) and answers their
 /// traffic until the process ends.
@@ -203,6 +239,21 @@ pub fn start_ezsp(sim: &hub_ezsp::sim::Sim) {
     let devs = Arc::new(Mutex::new(devs));
     let _ = CONTROL.set(Control { ncp: Ncp::Ezsp(sim.clone()), devs: devs.clone() });
     answer(Ezsp { sim: sim.clone(), seen: 0 }, devs);
+}
+
+/// [`start`] behind the Z-Stack simulated NCP, which runs a network
+/// already: the devices are in its address manager (the hub imports and
+/// interviews them).
+pub fn start_znp(sim: &hub_znp::sim::Sim) {
+    let devs = devices();
+    sim.ncp(|n| {
+        for d in &devs {
+            n.add_device(d.ieee.to_le_bytes(), d.nwk, false, Some(0));
+        }
+    });
+    let devs = Arc::new(Mutex::new(devs));
+    let _ = CONTROL.set(Control { ncp: Ncp::Znp(sim.clone()), devs: devs.clone() });
+    answer(Znp { sim: sim.clone(), seen: 0 }, devs);
 }
 
 /// Answers the devices' traffic on `link` until the process ends.
@@ -258,6 +309,7 @@ fn answer(mut link: impl Link, devs: Arc<Mutex<Vec<SimDevice>>>) {
 enum Ncp {
     Zrhp(SimNcp),
     Ezsp(hub_ezsp::sim::Sim),
+    Znp(hub_znp::sim::Sim),
 }
 
 /// What [`SimHook`] drives: the NCP and the devices that answer.
@@ -307,6 +359,17 @@ impl Control {
                     parent_of_new_node_id: 0,
                 })
             }),
+            // Z-Stack reports no refused join; a secured rejoin does not
+            // pass the trust center (the device announces itself).
+            Ncp::Znp(_) if denied => {}
+            Ncp::Znp(sim) => sim.ncp(|n| {
+                if how == 1 {
+                    n.announce(ieee.to_le_bytes(), nwk, 0x8E, 1);
+                } else {
+                    n.add_device(ieee.to_le_bytes(), nwk, false, Some(0));
+                    n.callback(hub_znp::command::Callback::TcDevice { nwk, ieee: ieee.to_le_bytes(), parent: 0 });
+                }
+            }),
         }
     }
 
@@ -332,6 +395,8 @@ impl Control {
                     parent_of_new_node_id: 0,
                 })
             }),
+            Ncp::Znp(_) if aged_out => return Err(ApiError::new("unsupported", "aged_out: ZRHP only")),
+            Ncp::Znp(sim) => sim.ncp(|n| n.leave(ieee.to_le_bytes(), nwk, rejoin)),
         }
         Ok(())
     }
@@ -340,6 +405,7 @@ impl Control {
         match &self.ncp {
             Ncp::Zrhp(sim) => inject(sim, i),
             Ncp::Ezsp(sim) => Ezsp { sim: sim.clone(), seen: 0 }.indicate(i),
+            Ncp::Znp(sim) => Znp { sim: sim.clone(), seen: 0 }.indicate(i),
         }
     }
 

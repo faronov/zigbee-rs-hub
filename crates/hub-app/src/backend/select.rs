@@ -54,6 +54,9 @@ pub enum Setting {
     Ezsp,
     /// zigbee-rs (ZRHP), no probe.
     Zrhp,
+    /// A TI Z-Stack 3.x.0 coordinator (ZNP), no probe; parsed only in
+    /// builds with the `znp` feature (a board with a TI radio).
+    Znp,
 }
 
 impl Setting {
@@ -63,6 +66,7 @@ impl Setting {
             "auto" => Some(Setting::Auto),
             "ezsp" => Some(Setting::Ezsp),
             "zrhp" => Some(Setting::Zrhp),
+            "znp" if cfg!(feature = "znp") => Some(Setting::Znp),
             _ => None,
         }
     }
@@ -73,6 +77,7 @@ impl Setting {
             Setting::Auto => "auto",
             Setting::Ezsp => "ezsp",
             Setting::Zrhp => "zrhp",
+            Setting::Znp => "znp",
         }
     }
 
@@ -82,6 +87,7 @@ impl Setting {
             Setting::Auto => None,
             Setting::Ezsp => Some(BackendKind::Ezsp),
             Setting::Zrhp => Some(BackendKind::Zrhp),
+            Setting::Znp => Some(BackendKind::Znp),
         }
     }
 }
@@ -1103,6 +1109,16 @@ mod tests {
         for s in [Setting::Auto, Setting::Ezsp, Setting::Zrhp] {
             assert_eq!(Setting::parse(s.as_str()), Some(s));
         }
-        assert_eq!(Setting::parse("znp"), None);
+        // Only an image built for a TI radio takes it.
+        let znp = Setting::parse("znp");
+        assert_eq!(znp, cfg!(feature = "znp").then_some(Setting::Znp));
+        if let Some(s) = znp {
+            assert_eq!(s.as_str(), "znp");
+            // No EmberZNet or zigbee-rs probe of a TI radio: reset only.
+            let mut p = ncp(true, true, false);
+            let d = detect(s, Some(BackendKind::Ezsp), false, &mut p);
+            assert_eq!((d.backend, d.why, d.found), (BackendKind::Znp, "setting", None));
+            assert_eq!((p.asked.as_slice(), p.resets.as_slice()), (&[][..], &[0][..]));
+        }
     }
 }

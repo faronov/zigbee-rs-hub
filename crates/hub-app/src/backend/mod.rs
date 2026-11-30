@@ -7,6 +7,7 @@
 //! |---|---|---|
 //! | ZRHP (`hub-ncp`) | `zrhp` | the host core's store; the backend decides ownership (`HostStore`) |
 //! | EZSP (`hub-ezsp`) | `ezsp` | [`NcpNvRecords`]: the app decides ownership from what the NCP reports (`NcpNv`) |
+//! | ZNP (`hub-znp`) | `znp` | [`NcpNvRecords`], as EZSP (`NcpNv`) |
 //!
 //! [`select`]: which backend a board whose NCP firmware can change starts
 //! (setting, probes, the restore after an NCP update).
@@ -24,6 +25,8 @@ use hub_store::KvStore;
 pub mod ezsp;
 mod ncpnv;
 pub mod select;
+#[cfg(feature = "znp")]
+pub mod znp;
 #[cfg(feature = "zrhp")]
 mod zrhp;
 

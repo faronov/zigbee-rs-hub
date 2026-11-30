@@ -1,6 +1,7 @@
-//! One suite, run on both coordinator backends: the app on the ZRHP host
-//! core and on the EZSP backend, each with its simulated NCP and a device
-//! of the engine's device simulator behind it. Join → interview → command
+//! One suite, run on every coordinator backend: the app on the ZRHP host
+//! core, on the EZSP backend and (feature `znp`) on the ZNP backend, each
+//! with its simulated NCP and a device of the engine's device simulator
+//! behind it. Join → interview → command
 //! → report, groups, permit join, forming and resetting the network,
 //! device leaves and the network log; on EZSP also the `NcpNv` ownership
 //! decision (design §2.5,
@@ -236,6 +237,72 @@ impl SimLink for Ezsp {
     }
 }
 
+#[cfg(feature = "znp")]
+struct Znp {
+    sim: hub_znp::sim::Sim,
+    seen: Mutex<usize>,
+}
+
+#[cfg(feature = "znp")]
+impl SimLink for Znp {
+    fn requests(&self) -> Vec<ApsRequest> {
+        use hub_znp::types::addr_mode;
+        let mut seen = self.seen.lock().unwrap();
+        self.sim.ncp(|n| {
+            let sent = n.sent();
+            let new = sent.get(*seen..).unwrap_or_default();
+            *seen = sent.len();
+            new.iter()
+                .filter(|d| d.mode == addr_mode::NWK || d.mode == addr_mode::IEEE)
+                .map(|d| ApsRequest {
+                    dst: ApsDst::Nwk(d.nwk),
+                    dst_ep: d.dst_ep,
+                    src_ep: d.src_ep,
+                    // MT names no profile: the hub endpoint's, ZDO's from endpoint 0.
+                    profile: if d.src_ep == 0 { 0 } else { 0x0104 },
+                    cluster: d.cluster,
+                    payload: d.data.clone(),
+                    options: TxOptions::default(),
+                })
+                .collect()
+        })
+    }
+
+    fn indicate(&self, i: &ApsIndication) {
+        self.sim.ncp(|n| n.incoming(i.src_nwk, i.src_ep, i.dst_ep, i.profile, i.cluster, i.group, &i.payload, i.lqi));
+    }
+
+    /// Z-Stack reports a trust center join (`ZDO_TC_DEV_IND`, as an
+    /// association: it does not say how) and no refused one; a secured
+    /// rejoin (`how` 1) does not pass the trust center, the device
+    /// announces itself.
+    fn join_as(&self, ieee: u64, nwk: u16, how: u8, denied: bool) {
+        if denied {
+            return;
+        }
+        self.sim.ncp(|n| {
+            if how == 1 {
+                n.announce(ieee.to_le_bytes(), nwk, 0x8E, 1);
+            } else {
+                n.add_device(ieee.to_le_bytes(), nwk, false, Some(0));
+                n.callback(hub_znp::command::Callback::TcDevice { nwk, ieee: ieee.to_le_bytes(), parent: 0 });
+            }
+        });
+    }
+
+    fn leave(&self, ieee: u64, nwk: u16) {
+        self.sim.ncp(|n| n.leave(ieee.to_le_bytes(), nwk, false));
+    }
+
+    fn permit_open(&self) -> bool {
+        self.sim.ncp(|n| n.permit_open())
+    }
+
+    fn groups(&self) -> Vec<u16> {
+        self.sim.ncp(|n| n.groups(1))
+    }
+}
+
 /// A RAM flash that outlives the store on it (an app restart).
 #[derive(Clone)]
 struct SharedFlash(Arc<Mutex<MemFlash>>);
@@ -277,6 +344,8 @@ struct Rig {
     /// The simulated ZRHP NCP.
     zsim: Option<hub_ncp::sim::SimNcp>,
     ezsp: Option<hub_ezsp::sim::Sim>,
+    #[cfg(feature = "znp")]
+    znp: Option<hub_znp::sim::Sim>,
     stop: Arc<AtomicBool>,
     pump: Option<JoinHandle<()>>,
 }
@@ -285,9 +354,32 @@ struct Rig {
 enum Kind {
     Zrhp,
     Ezsp,
+    #[cfg(feature = "znp")]
+    Znp,
 }
 
 const BOTH: [Kind; 2] = [Kind::Zrhp, Kind::Ezsp];
+/// Every backend this build has.
+#[cfg(feature = "znp")]
+const ALL: &[Kind] = &[Kind::Zrhp, Kind::Ezsp, Kind::Znp];
+#[cfg(not(feature = "znp"))]
+const ALL: &[Kind] = &BOTH;
+
+/// The ZNP simulator's network ([`hub_znp::sim::SimConfig`] defaults, or
+/// another EPID).
+#[cfg(feature = "znp")]
+fn znp_sim(formed: bool, epid: u8) -> hub_znp::sim::SimConfig {
+    let mut c = hub_znp::sim::SimConfig { formed, ..Default::default() };
+    c.network.ext_pan_id = [epid; 8];
+    c
+}
+
+#[cfg(feature = "znp")]
+fn znp_with_plug() -> hub_znp::sim::SimConfig {
+    let mut c = znp_sim(true, 0xDD);
+    c.devices = vec![(PLUG.to_le_bytes(), PLUG_NWK, false)];
+    c
+}
 
 /// The EZSP simulator's network ([`hub_ezsp::sim::SimConfig`] defaults, or
 /// another EPID).
@@ -303,7 +395,19 @@ impl Rig {
         match kind {
             Kind::Zrhp => Rig::zrhp(formed),
             Kind::Ezsp => Rig::ezsp(ezsp_sim(formed, 0xDD), Store::volatile()),
+            #[cfg(feature = "znp")]
+            Kind::Znp => Rig::znp(znp_sim(formed, 0xDD), Store::volatile()),
         }
+    }
+
+    #[cfg(feature = "znp")]
+    fn znp(sim_cfg: hub_znp::sim::SimConfig, store: Store) -> Rig {
+        let (sim, transport, clock) = hub_znp::sim::Sim::new(sim_cfg);
+        sim.set_pace(Some(1));
+        let backend = Backend::znp(transport, clock, hub_znp::coord::ZnpOptions::default(), store);
+        let mut rig = Rig::start(backend, Arc::new(Znp { sim: sim.clone(), seen: Mutex::new(0) }), None);
+        rig.znp = Some(sim);
+        rig
     }
 
     fn zrhp(formed: bool) -> Rig {
@@ -341,7 +445,18 @@ impl Rig {
         let kv: Arc<dyn KvStore> = backend.kv.clone();
         let app = App::start_backend(backend, cfg(), None);
         assert!(app.wait(T, |s| s.endpoint_registered), "the first NCP session");
-        Rig { app, link, kv, zrhp, zsim: None, ezsp: None, stop: Arc::new(AtomicBool::new(false)), pump: None }
+        Rig {
+            app,
+            link,
+            kv,
+            zrhp,
+            zsim: None,
+            ezsp: None,
+            #[cfg(feature = "znp")]
+            znp: None,
+            stop: Arc::new(AtomicBool::new(false)),
+            pump: None,
+        }
     }
 
     /// ZRHP: a new app on the same host core and simulated NCP (a hub
@@ -428,7 +543,7 @@ fn epid_of(info: &J) -> [u8; 8] {
 
 #[test]
 fn join_interview_command_and_report() {
-    for kind in BOTH {
+    for &kind in ALL {
         let mut rig = Rig::new(kind, true);
         let answered = Arc::new(Mutex::new(Vec::new()));
         rig.devices(vec![plug()], answered.clone());
@@ -573,7 +688,7 @@ fn a_child_that_aged_out_of_the_ncp_has_not_left() {
 #[test]
 fn a_partial_interview_resumes_on_the_devices_announcement() {
     use hub_devices::zdo::cluster::{NODE_DESC_REQ, SIMPLE_DESC_REQ};
-    for kind in BOTH {
+    for &kind in ALL {
         let mut rig = Rig::new(kind, true);
         let answered = Arc::new(Mutex::new(Vec::new()));
         let mut p = plug();
@@ -751,11 +866,13 @@ fn remotes_are_bound_so_that_their_presses_reach_the_hub() {
         .basic("eWeLink", "WB01", 3);
     let old = ikea(0x5A52_5300_0000_0012, 0x5A12, "2.3.014");
     let new = ikea(0x5A52_5300_0000_0013, 0x5A13, "2.3.080");
-    for kind in BOTH {
+    for &kind in ALL {
         let flash = SharedFlash::new();
         let mut rig = match kind {
             Kind::Zrhp => Rig::zrhp(true),
             Kind::Ezsp => Rig::ezsp(ezsp_sim(true, 0xDD), flash.store()),
+            #[cfg(feature = "znp")]
+            Kind::Znp => Rig::znp(znp_sim(true, 0xDD), flash.store()),
         };
         let devs = Arc::new(Mutex::new(vec![snzb.clone(), old.clone(), new.clone()]));
         rig.devices_shared(devs.clone(), Arc::new(Mutex::new(Vec::new())));
@@ -805,6 +922,17 @@ fn remotes_are_bound_so_that_their_presses_reach_the_hub() {
                 });
                 rig
             }
+            // A new stick (an empty group table) behind the restarted hub.
+            #[cfg(feature = "znp")]
+            Kind::Znp => {
+                rig.finish();
+                let rig = Rig::znp(znp_sim(true, 0xDD), flash.store());
+                wait("ZNP: groups 0 and 901 joined again", || {
+                    let g = rig.link.groups();
+                    g.contains(&0) && g.contains(&901)
+                });
+                rig
+            }
         };
         rig.finish();
     }
@@ -812,7 +940,7 @@ fn remotes_are_bound_so_that_their_presses_reach_the_hub() {
 
 #[test]
 fn groups_and_permit_join() {
-    for kind in BOTH {
+    for &kind in ALL {
         let rig = Rig::new(kind, true);
         let (sid, rx) = session(&rig.app);
         // What a status LED shows.
@@ -839,7 +967,7 @@ fn groups_and_permit_join() {
 
 #[test]
 fn form_where_there_is_no_network_then_reset() {
-    for kind in BOTH {
+    for &kind in ALL {
         let rig = Rig::new(kind, false);
         let (sid, rx) = session(&rig.app);
         let i = info(&rig.app, sid, &rx);
@@ -1343,6 +1471,141 @@ fn ezsp_backup_restores_onto_a_new_dongle() {
     rig.finish();
 }
 
+/// ZNP: a backup of the hub's network (zigpy-znp's and Z2M's form: the
+/// TCLK seed in `stack_specific.zstack`, `znpVersion`) restores onto a
+/// new stick: its NV takes the coordinator IEEE (`ieee_rewritten`), the
+/// network, the key, the seed and the device's link key; the frame
+/// counter starts past the backup's; the records are tagged with the
+/// restored network.
+#[cfg(feature = "znp")]
+#[test]
+fn znp_backup_restores_onto_a_new_stick() {
+    use hub_znp::types::nv;
+    let mut src = znp_sim(true, 0xDD);
+    src.network.key = [0x6E; 16];
+    src.network.nwk_frame_counter = 50_000;
+    src.network.update_id = 2;
+    let seed = src.tclk_seed;
+    let mut rig = Rig::znp(src, Store::volatile());
+    let answered = Arc::new(Mutex::new(Vec::new()));
+    rig.devices(vec![plug()], answered);
+    let (sid, rx) = session(&rig.app);
+    rig.link.join(PLUG, PLUG_NWK);
+    wait("the plug's state", || state(&rig.app, sid, &rx, SWITCH) == json!(false));
+    let b = call(&rig.app, sid, &rx, 1, json!({"type": "network/backup"}));
+    let backup = ok(&b).clone();
+    assert_eq!(backup["metadata"]["internal"]["znpVersion"], 1, "{backup}");
+    assert_eq!(backup["coordinator_ieee"], "00124b0020cd1d7d");
+    assert_eq!((&backup["pan_id"], &backup["extended_pan_id"], &backup["nwk_update_id"]), (&json!("1a62"), &json!("dd".repeat(8)), &json!(2)));
+    assert_eq!(backup["network_key"]["key"], "6e".repeat(16));
+    assert!(backup["network_key"]["frame_counter"].as_u64().unwrap() >= 50_000, "{backup}");
+    let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
+    assert_eq!(backup["stack_specific"]["zstack"]["tclk_seed"], hex(&seed));
+    let dev = backup["devices"].as_array().unwrap().iter().find(|d| d["ieee_address"] == "5a52530000000001").cloned().unwrap();
+    assert_eq!(dev["nwk_address"], "5a01", "{dev}");
+    let key = dev["link_key"]["key"].as_str().unwrap().to_string();
+    assert_eq!(key, hex(&hub_znp::security::hashed_key(&PLUG.to_le_bytes(), &seed, 0)), "the hashed key, unhashed");
+    rig.finish();
+
+    // A new stick with its own IEEE and no network.
+    let mut dst = znp_sim(false, 0xDD);
+    dst.ieee = 0x0012_4B00_0102_0304u64.to_le_bytes();
+    dst.tclk_seed = [0x11; 16];
+    let rig = Rig::znp(dst, Store::volatile());
+    let sim = rig.znp.clone().unwrap();
+    let (sid, rx) = session(&rig.app);
+    let coordinator = |rig: &Rig| ok(&call(&rig.app, sid, &rx, 70, json!({"type": "hub/info"})))["coordinator_ieee"].clone();
+    assert_eq!(coordinator(&rig), "00124b0001020304", "the new stick's own IEEE");
+    let r = call(&rig.app, sid, &rx, 3, json!({"type": "network/restore", "backup": backup}));
+    let rep = ok(&r).clone();
+    assert_eq!((&rep["pan_id"], &rep["channel"]), (&json!(0x1A62), &json!(15)), "{rep}");
+    assert!(rep["notes"].as_array().unwrap().iter().any(|n| n["note"] == "ieee_rewritten"), "{rep}");
+    let start = rep["nwk_fc_start"].as_u64().unwrap();
+    assert!(start > 50_000, "{rep}");
+    sim.ncp(|n| {
+        assert_eq!(n.osal(nv::EXTADDR).cloned(), Some(hex_le("00124b0020cd1d7d")));
+        let net = n.network();
+        assert_eq!((net.ext_pan_id, net.key, net.update_id), ([0xDD; 8], [0x6E; 16], 2));
+        assert_eq!(u64::from(n.frame_counter()), start);
+        let d = n.devices();
+        assert!(d.iter().any(|e| e.ieee == PLUG.to_le_bytes() && e.nwk == PLUG_NWK), "{d:?}");
+    });
+    wait("the restored network owned", || {
+        let i = info(&rig.app, sid, &rx);
+        i["ownership"] == "owned" && i["registry"]["state"] == "owned"
+    });
+    let t = rig.tag().unwrap();
+    assert_eq!((t.ext_pan_id, t.coordinator_ieee), ([0xDD; 8], 0x0012_4B00_20CD_1D7Du64.to_le_bytes()), "tag rewritten");
+    assert_eq!(coordinator(&rig), "00124b0020cd1d7d", "the restored IEEE in hub/info");
+    // The device's key is the backup's, whatever seed the stick keeps.
+    let again = ok(&call(&rig.app, sid, &rx, 4, json!({"type": "network/backup"}))).clone();
+    let dev = again["devices"].as_array().unwrap().iter().find(|d| d["ieee_address"] == "5a52530000000001").cloned().unwrap();
+    assert_eq!(dev["link_key"]["key"], key, "{dev}");
+    ok(&call(&rig.app, sid, &rx, 5, json!({"type": "network/permit_join", "duration_s": 30})));
+    wait("joining open", || rig.link.permit_open());
+    rig.finish();
+}
+
+/// Big-endian IEEE hex to wire order.
+#[cfg(feature = "znp")]
+fn hex_le(s: &str) -> Vec<u8> {
+    u64::from_str_radix(s, 16).unwrap().to_le_bytes().to_vec()
+}
+
+/// ZNP: the stick restarts by itself (`SYS_RESET_IND`): the backend
+/// starts its session again from the network in its NV, registers the hub
+/// endpoint again and device traffic flows. Restarted into another
+/// network, what was queued behind a stalled request does not go out.
+#[cfg(feature = "znp")]
+#[test]
+fn znp_a_stick_reset_resumes_its_network_and_drops_traffic_for_another() {
+    use hub_znp::command::id::ZDO_EXT_ADD_GROUP;
+    use hub_znp::frame::subsystem::ZDO;
+    let mut rig = Rig::znp(znp_sim(true, 0xDD), Store::volatile());
+    let answered = Arc::new(Mutex::new(Vec::new()));
+    rig.devices(vec![plug()], answered.clone());
+    let (sid, rx) = session(&rig.app);
+    rig.link.join(PLUG, PLUG_NWK);
+    wait("the plug's state", || state(&rig.app, sid, &rx, SWITCH) == json!(false));
+    let sim = rig.znp.clone().unwrap();
+    let on_off = |cmd: u8| {
+        sim.ncp(|n| {
+            n.sent()
+                .iter()
+                .filter(|d| d.nwk == PLUG_NWK && d.cluster == 6 && d.data.first().is_some_and(|fc| fc & 0x03 == 0x01) && d.data.get(2) == Some(&cmd))
+                .count()
+        })
+    };
+
+    // The session start's own reset.
+    let resets = sim.ncp(|n| n.resets());
+    sim.ncp(|n| n.spontaneous_reset());
+    wait("the session again", || sim.ncp(|n| n.resets() > resets && n.running() && n.endpoints().contains(&1) && n.msg_cb()));
+    wait("owned again", || info(&rig.app, sid, &rx)["ownership"] == "owned" && rig.app.status().network_up);
+    ok(&call(&rig.app, sid, &rx, 1, json!({"type": "entities/command", "uid": SWITCH, "command": "turn_on"})));
+    wait("On after the reset", || on_off(1) == 1);
+    wait("the plug on", || state(&rig.app, sid, &rx, SWITCH) == json!(true));
+
+    // A group membership the stick does not answer (a barrier), and a
+    // command behind it.
+    sim.ncp(|n| n.stall(Some((ZDO, ZDO_EXT_ADD_GROUP))));
+    let text = |v: J| rig.app.text(sid, v.to_string());
+    text(json!({"id": 2, "type": "groups/create", "name": "Kitchen"}));
+    wait("the barrier on the stick", || sim.ncp(|n| n.requests().contains(&(ZDO, ZDO_EXT_ADD_GROUP))));
+    text(json!({"id": 3, "type": "entities/command", "uid": SWITCH, "command": "turn_off"}));
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(on_off(0), 0, "Off waits behind the barrier");
+    sim.ncp(|n| {
+        n.stall(None);
+        n.set_network(hub_znp::sim::SimNetwork { ext_pan_id: [0xEE; 8], ..Default::default() });
+        n.spontaneous_reset();
+    });
+    wait("foreign", || info(&rig.app, sid, &rx)["registry"]["state"] == "foreign");
+    thread::sleep(Duration::from_millis(500));
+    assert_eq!(on_off(0), 0, "the queued Off did not go to the other network");
+    rig.finish();
+}
+
 /// EZSP: an older backup restored over its own running network through the
 /// API (the app leaves the network before the backend restores it): the
 /// frame counters start from the network's newer ones, not the backup's.
@@ -1701,7 +1964,7 @@ fn devices_list(app: &App, sid: u64, rx: &Receiver<String>) -> Vec<String> {
 /// open) it is back as any device, and stays after a restart.
 #[test]
 fn a_removed_device_is_not_imported_again_until_it_joins() {
-    for kind in BOTH {
+    for &kind in ALL {
         for force in [true, false] {
             removed_device_stays_removed(kind, force);
         }
@@ -1716,6 +1979,8 @@ fn removed_device_stays_removed(kind: Kind, force: bool) {
     let mut rig = match kind {
         Kind::Zrhp => Rig::zrhp(true),
         Kind::Ezsp => Rig::ezsp(ezsp_sim(true, 0xDD), flash.store()),
+        #[cfg(feature = "znp")]
+        Kind::Znp => Rig::znp(znp_sim(true, 0xDD), flash.store()),
     };
     let answered = Arc::new(Mutex::new(Vec::new()));
     rig.devices(vec![plug()], answered.clone());
@@ -1733,6 +1998,9 @@ fn removed_device_stays_removed(kind: Kind, force: bool) {
             });
         }
         Kind::Ezsp => rig.ezsp.as_ref().unwrap().ncp(|n| n.config_mut().neighbors = vec![plug_neighbor()]),
+        // The join put it into the address manager already.
+        #[cfg(feature = "znp")]
+        Kind::Znp => {}
     }
 
     ok(&call(&rig.app, sid, &rx, 1, json!({"type": "devices/remove", "device": plug_id, "force": force})));
@@ -1754,6 +2022,14 @@ fn removed_device_stays_removed(kind: Kind, force: bool) {
             let eui = Eui64::from_u64(PLUG);
             assert_eq!(sim.ncp(|n| n.removals().to_vec()), [(PLUG_NWK, eui, eui)], "{what}");
         }
+        // Its link key goes (its parent is the coordinator: no APS
+        // Remove-Device through another router).
+        #[cfg(feature = "znp")]
+        Kind::Znp => {
+            let sim = rig.znp.clone().unwrap();
+            wait(&format!("{what}: the link key removed"), || !sim.ncp(|n| n.removals().is_empty()));
+            assert_eq!(sim.ncp(|n| n.removals().to_vec()), [(PLUG.to_le_bytes(), 0xFFFF)], "{what}");
+        }
     }
     let leave = || answered.lock().unwrap().iter().any(|r| r.profile == 0 && r.cluster == 0x0034);
     wait(&format!("{what}: Mgmt_Leave_req"), leave);
@@ -1765,6 +2041,8 @@ fn removed_device_stays_removed(kind: Kind, force: bool) {
     match kind {
         Kind::Zrhp => rig.zsim.as_ref().unwrap().reboot(),
         Kind::Ezsp => rig.ezsp.as_ref().unwrap().ncp(|n| n.spontaneous_reset(hub_ezsp::ResetCode::WATCHDOG)),
+        #[cfg(feature = "znp")]
+        Kind::Znp => rig.znp.as_ref().unwrap().ncp(|n| n.spontaneous_reset()),
     }
     wait(&format!("{what}: skipped after the NCP reset"), || rig.app.status().removed_skipped >= 1);
     assert_eq!(devices_list(&rig.app, sid, &rx), Vec::<String>::new(), "{what}");
@@ -1775,6 +2053,11 @@ fn removed_device_stays_removed(kind: Kind, force: bool) {
         Kind::Ezsp => {
             rig.finish();
             Rig::ezsp(ezsp_with_plug(), flash.store())
+        }
+        #[cfg(feature = "znp")]
+        Kind::Znp => {
+            rig.finish();
+            Rig::znp(znp_with_plug(), flash.store())
         }
     };
     let (sid, rx) = session(&rig.app);
@@ -1797,7 +2080,13 @@ fn removed_device_stays_removed(kind: Kind, force: bool) {
             break f["event"].clone();
         }
     };
-    assert_eq!((back["device"].as_str(), back["via"].as_str()), (Some(plug_id), Some("rejoin")), "{what}: {back}");
+    // Z-Stack: a secured rejoin does not pass the trust center, the hub
+    // hears the device's announcement.
+    #[cfg(feature = "znp")]
+    let via = if kind == Kind::Znp { "announce" } else { "rejoin" };
+    #[cfg(not(feature = "znp"))]
+    let via = "rejoin";
+    assert_eq!((back["device"].as_str(), back["via"].as_str()), (Some(plug_id), Some(via)), "{what}: {back}");
     match kind {
         Kind::Zrhp => {
             let zsim = rig.zsim.clone().unwrap();
@@ -1807,6 +2096,11 @@ fn removed_device_stays_removed(kind: Kind, force: bool) {
             // The NCP of the restarted hub.
             let sim = rig.ezsp.clone().unwrap();
             wait(&format!("{what}: Remove-Device again"), || !sim.ncp(|n| n.removals().is_empty()));
+        }
+        #[cfg(feature = "znp")]
+        Kind::Znp => {
+            let sim = rig.znp.clone().unwrap();
+            wait(&format!("{what}: the link key removed again"), || !sim.ncp(|n| n.removals().is_empty()));
         }
     }
     // Its announcement too (at most one leave request a minute).
@@ -1832,6 +2126,11 @@ fn removed_device_stays_removed(kind: Kind, force: bool) {
             rig.finish();
             Rig::ezsp(ezsp_with_plug(), flash.store())
         }
+        #[cfg(feature = "znp")]
+        Kind::Znp => {
+            rig.finish();
+            Rig::znp(znp_with_plug(), flash.store())
+        }
     };
     let (sid, rx) = session(&rig.app);
     wait(&format!("{what}: restored"), || rig.app.status().restored == 1);
@@ -1848,7 +2147,7 @@ fn removed_device_stays_removed(kind: Kind, force: bool) {
 /// closed.
 #[test]
 fn removal_waits_for_the_device_and_a_device_paired_again_is_adopted() {
-    for kind in BOTH {
+    for &kind in ALL {
         let what = format!("{kind:?}");
         let plug_id = "zb:5a52530000000001";
         let mut rig = Rig::new(kind, true);

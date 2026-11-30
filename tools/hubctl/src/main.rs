@@ -8,6 +8,7 @@
 //! hubctl --serial /dev/cu.usbmodem7CDFA1FE67F01 --read-only status
 //! hubctl --sim form --channel 17
 //! hubctl --serial … --store hubdata.bin fw-update ncp.bin --version 0x00010100
+//! hubctl --backend znp --serial /dev/cu.usbserial-0001 --store hubdata.bin serve
 //! ```
 //!
 //! The bridge follows the host's line coding (921 600 by default here) and
@@ -41,6 +42,7 @@ use hub_ncp::zrhp::msg::system::SysEcho;
 const USAGE: &str = "\
 usage: hubctl (--serial PATH [--baud N] | --sim [--sim-demo] [--sim-devices | --sim-z2m-devices | --sim-ts011f] [--sim-ota] [--sim-unsupported ID,…] [--sim-crash]) [--store FILE] [--ota-store FILE] [--read-only] [--hold-trial] [-v|-vv] COMMAND
        hubctl --backend ezsp --sim [--sim-devices] [--sim-crash] [--store FILE] [--ota-store FILE] [-v|-vv] serve …
+       hubctl --backend znp (--serial PATH [--baud N] [--no-reset] [--znp-trace] | --sim [--sim-devices]) [--sim-crash] [--store FILE] [--ota-store FILE] [-v|-vv] serve …
 commands:
   status                    session, NCP, network, slots, counters (default)
   echo [N]                  N SYS_ECHO round trips (latency)
@@ -73,10 +75,16 @@ commands:
                             broker; settings persist in FILE (default RAM)
                             and can be changed over the API (mqtt/config/set)
 coordinator backend:
-  --backend zrhp|ezsp       zrhp (default): the ZRHP host core; ezsp: the hub app
+  --backend zrhp|ezsp|znp   zrhp (default): the ZRHP host core; ezsp: the hub app
                             on the EZSP backend, with --sim its simulated
                             EmberZNet NCP (EZSP 13, a network already formed);
-                            serve only, --sim-devices as below
+                            znp: the hub app on the ZNP backend, a TI Z-Stack
+                            3.x.0 coordinator on --serial (115 200 baud by
+                            default; the stick is reset through RTS with DTR
+                            released, as TI ROM bootloader sticks are wired,
+                            unless --no-reset; --znp-trace logs the MT bytes)
+                            or its simulated NCP (--sim, a network already
+                            formed); serve only, --sim-devices as below
 simulated NCP:
   --sim-demo                form on channel 15 and add a small mesh (routers
                             answering Mgmt_Lqi/Mgmt_Rtg) for the network map
@@ -88,7 +96,7 @@ simulated NCP:
                             true} (a new plug whose interview ends partial),
                             sim/announce {device, nwk}, sim/leave {device,
                             rejoin, aged_out (ZRHP: the child timed out)}
-                            (both backends)
+                            (every backend)
   --sim-z2m-devices         instead: form on channel 15 and join four simulated
                             devices (sensor, light, plug, remote) that answer
                             the interview and commands and report; the remote
@@ -712,6 +720,92 @@ fn run_ezsp(store: Store, sim: bool, sim_devices: bool, mut args: Args) -> Resul
     serve_app(&mut args, backend)
 }
 
+/// A TI Z-Stack coordinator on a serial port (`--backend znp --serial`).
+struct ZnpSerial {
+    port: Box<dyn serialport::SerialPort>,
+    /// `--no-reset`: the RTS/DTR lines are left alone.
+    reset: bool,
+    /// `--znp-trace`: every byte written and read, logged.
+    trace: bool,
+}
+
+impl hub_znp::Transport for ZnpSerial {
+    fn write_all(&mut self, data: &[u8]) -> io::Result<()> {
+        use std::io::Write;
+        if self.trace {
+            log::info!("mt> {}", hex(data));
+        }
+        self.port.write_all(data)?;
+        self.port.flush()
+    }
+
+    fn read(&mut self, buf: &mut [u8], timeout: Duration) -> io::Result<usize> {
+        self.port.set_timeout(timeout.max(Duration::from_millis(1)))?;
+        match self.port.read(buf) {
+            Err(e) if e.kind() == io::ErrorKind::TimedOut => Ok(0),
+            Ok(n) if self.trace && n > 0 => {
+                log::info!("mt< {}", hex(&buf[..n]));
+                Ok(n)
+            }
+            r => r,
+        }
+    }
+
+    /// RTS pulses RESET; DTR (the ROM bootloader's backdoor pin) stays
+    /// released so the application starts (zigpy-znp's and
+    /// zigbee-herdsman's sequence, 150 ms steps).
+    fn reset_radio(&mut self) -> io::Result<bool> {
+        if !self.reset {
+            return Ok(false);
+        }
+        let map = |e: serialport::Error| io::Error::other(e.to_string());
+        for rts in [false, true, false] {
+            self.port.write_data_terminal_ready(false).map_err(map)?;
+            self.port.write_request_to_send(rts).map_err(map)?;
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        Ok(true)
+    }
+}
+
+/// `--backend znp`: the hub application on the ZNP backend, on a Z-Stack
+/// 3.x.0 coordinator at `serial` or on its simulated NCP (a network formed
+/// already). Only `serve`.
+fn run_znp(store: Store, sim: bool, sim_devices: bool, serial: Option<String>, mut args: Args) -> Result<(), String> {
+    let baud = args.value("--baud").and_then(|b| b.parse().ok()).unwrap_or(115_200u32);
+    let reset = !args.flag("--no-reset");
+    let trace = args.flag("--znp-trace");
+    if args.0.first().map(String::as_str) != Some("serve") {
+        return Err(format!("--backend znp: only the serve command\n{USAGE}"));
+    }
+    args.0.remove(0);
+    let backend = if sim {
+        let (sim, transport, clock) = hub_znp::sim::Sim::new(hub_znp::sim::SimConfig::default());
+        // Virtual time follows real time (the app's ticks and timeouts are real).
+        sim.set_pace(Some(1));
+        if sim_devices {
+            simdev::start_znp(&sim);
+        }
+        hub_app::Backend::znp(transport, clock, hub_znp::coord::ZnpOptions::default(), store)
+    } else if let Some(path) = serial {
+        if sim_devices {
+            return Err("--sim-devices: with --sim only".into());
+        }
+        let mut port = serialport::new(&path, baud)
+            .timeout(Duration::from_millis(50))
+            .open()
+            .map_err(|e| format!("{path}: {e}"))?;
+        // Released at once: an asserted DTR at a reset enters the ROM bootloader.
+        let _ = port.write_data_terminal_ready(false);
+        let _ = port.write_request_to_send(false);
+        let opts = hub_znp::coord::ZnpOptions { baud, ..Default::default() };
+        hub_app::Backend::znp(ZnpSerial { port, reset, trace }, hub_znp::SystemClock::default(), opts, store)
+    } else {
+        return Err(format!("--backend znp needs --serial PATH or --sim\n{USAGE}"));
+    };
+    serve_app(&mut args, backend)
+}
+
 fn main() -> ExitCode {
     let mut args = Args(std::env::args().skip(1).collect());
     if args.flag("-h") || args.flag("--help") {
@@ -954,8 +1048,22 @@ fn main() -> ExitCode {
                 }
             };
         }
+        Some("znp") => {
+            if demo || sim_z2m_devices || sim_ota || args.0.iter().any(|a| a == "--sim-unsupported") {
+                eprintln!("--backend znp: --sim-demo, --sim-z2m-devices, --sim-ota and --sim-unsupported are ZRHP simulator options");
+                return ExitCode::from(2);
+            }
+            let serial = args.value("--serial");
+            return match run_znp(store, sim, sim_devices, serial, args) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
         Some(other) => {
-            eprintln!("--backend {other}: zrhp or ezsp");
+            eprintln!("--backend {other}: zrhp, ezsp or znp");
             return ExitCode::from(2);
         }
     }

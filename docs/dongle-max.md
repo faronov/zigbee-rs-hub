@@ -662,7 +662,9 @@ at that boot, as after a completed flash.
 ### Which backend runs
 
 `ncp_backend` (NVS, `ncp/backend/set`, console `ncp backend`): `auto`
-(default), `ezsp` or `zrhp`, from the next boot. A fixed setting starts
+(default), `ezsp` or `zrhp`, from the next boot (and `znp`, a TI Z-Stack
+coordinator, in builds with the feature `znp`: in no Dongle-M image,
+`docs/znp-backend.md`). A fixed setting starts
 that backend without asking (but for the bootloader after an update that
 did not finish, and `zrhp`'s one probe before any reset, below). `auto` asks the MG24 (`hub_app::backend::select`): the
 backend whose NCP answered last first (one probe at a normal boot; EZSP

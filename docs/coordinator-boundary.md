@@ -662,11 +662,13 @@ zrhp = ["dep:hub-ncp"]
     keep (a few KB).
 
 **As implemented (PR H1).**
-- **hub-app features.** `zrhp` (default, `dep:hub-ncp`) and `ezsp`
-  (`dep:hub-ezsp`); both may be on (hubctl). `--no-default-features`
+- **hub-app features.** `zrhp` (default, `dep:hub-ncp`), `ezsp`
+  (`dep:hub-ezsp`) and `znp` (`dep:hub-znp`, `Backend::znp`, the ZNP
+  backend PR); any may be on together (hubctl has all three). `--no-default-features`
   builds an app without a backend (CI builds it); zigbee-zrhp is a
   dev-dependency only. The ZRHP test modules need `zrhp`; the suite on
-  both backends (`tests_backends`) needs `zrhp` and `ezsp`.
+  both backends (`tests_backends`) needs `zrhp` and `ezsp`, and runs on
+  the ZNP backend too with `znp`.
 - **`Backend { coordinator, kv, radio }`.** `coordinator` is a closure
   `FnOnce(BackendConfig, Arc<EventQueue>) -> (Box<dyn Coordinator>,
   Arc<dyn NetworkAdmin>)` the app calls with its event queue and the hub
