@@ -150,6 +150,12 @@ pub trait RequestHook: Send {
 /// `invalid_format`.
 const OPTIONAL_SERVICES: &[(&str, &str)] = &[
     ("mqtt/", "the MQTT bridge is not enabled in this firmware build"),
+    (
+        "firmware/",
+        "this hub cannot update its own firmware: that needs two app slots (the Thread BR board's 8 MB layout, the SONOFF Dongle \
+         Max); install new firmware over USB (the web flasher)",
+    ),
+    ("ncp/", "this hub has no NCP firmware updater"),
     #[cfg(not(feature = "ota"))]
     ("ota/", "Zigbee device OTA is not in this firmware build (8 MB images only)"),
 ];

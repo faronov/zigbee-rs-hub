@@ -12,6 +12,10 @@
 //! - [`resources`]: buffer limits from the PSRAM detected at boot.
 //! - [`gecko`]: the Silicon Labs Gecko bootloader's UART XMODEM path to an
 //!   EFR32 NCP (the Dongle-M's MG24): GBL validation, XMODEM-CRC, the menu.
+//! - [`espimage`]: ESP-IDF image headers and app descriptions, partition
+//!   tables (the checks before the hub writes its own or the H2's image).
+//! - [`esprom`]: the Espressif serial ROM loader (the Thread BR board's H2
+//!   NCP flashed by the S3): SLIP, commands, write and MD5 verify.
 //! - `zrhp` (feature `zrhp`): re-export of the `zigbee-zrhp` protocol crate.
 
 #![no_std]
@@ -23,6 +27,8 @@ extern crate std;
 pub use zigbee_zrhp as zrhp;
 
 pub mod board;
+pub mod espimage;
+pub mod esprom;
 pub mod gecko;
 pub mod layout;
 pub mod lines;

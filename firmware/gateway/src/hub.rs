@@ -175,7 +175,7 @@ pub fn start(board: &BoardProfile) -> Option<App> {
     zrh_espapp::init_lwip();
     let app = cpu::named(c"hub-app", || App::start_backend(backend, cfg, catalog));
     app.add_hook(Box::new(files::StorageHook));
-    app.add_hook(Box::new(update::FirmwareHook));
+    app.add_hook(update::firmware().hook());
     app.add_hook(Box::new(ncp::NcpHook));
     let _ = MQTT.set(zrh_espapp::mqtt::start(&app, r, Arc::new(MqttSettings)));
     if let Some(sid) = app.connect_trusted(Box::new(LocalSink)) {

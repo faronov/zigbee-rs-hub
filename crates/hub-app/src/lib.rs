@@ -19,6 +19,8 @@
 //! | `ota` | (feature `ota`) OTA Upgrade server (cluster 0x0019, `hub-ota`): streamed images, `ota/*` requests, `ota` topic |
 //! | `ota_store` | (feature `ota-store`) the image store in the inactive app slot, its lock against the hub's own update |
 //! | [`crash`] | crash reports: the firmware's record of a crashed boot kept in the host store (the last 3), its Markdown report, the core dump's place in flash |
+//! | [`espncp`] | the Thread BR board's ESP32-H2 NCP files staged for a flash through its ROM loader (upload checks, the regions written) |
+//! | [`selfupdate`] | the hub's own firmware update (`firmware/*`) into its other app slot, shared by the hubs with two slots; the update lock shared with the NCP's |
 //! | [`topology`] | network map: coordinator tables and Mgmt_Lqi/Mgmt_Rtg over the air |
 //! | [`paths`] | passive network map: each device's path to the coordinator from Route Records and the last hop of its frames (no airtime) |
 //! | [`platform`] | what the app needs from the machine ([`Platform`]), log ring |
@@ -35,6 +37,7 @@ pub mod automations;
 pub mod catalog;
 pub mod clock;
 pub mod crash;
+pub mod espncp;
 pub mod jobs;
 pub mod jw;
 pub mod laststate;
@@ -50,6 +53,7 @@ pub mod platform;
 pub mod radio;
 pub mod registry;
 pub mod removed;
+pub mod selfupdate;
 pub mod topology;
 pub mod transport;
 

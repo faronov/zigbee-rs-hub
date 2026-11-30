@@ -28,11 +28,15 @@ mod resources;
 #[cfg(feature = "mqtt")]
 mod mqtt;
 #[cfg(feature = "app")]
+mod ncpflash;
+#[cfg(feature = "app")]
 mod net;
 #[cfg(feature = "app")]
 mod platform;
 #[cfg(feature = "remote-radio")]
 mod radio;
+#[cfg(feature = "app")]
+mod update;
 #[cfg(feature = "app")]
 mod usbapi;
 
@@ -55,6 +59,8 @@ use crate::mode::Mode;
 
 static HUB: OnceLock<Hub> = OnceLock::new();
 static LAYOUT_ERROR: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+/// The flash layout this boot found (hub mode).
+static LAYOUT: OnceLock<hub_core::layout::Layout> = OnceLock::new();
 #[cfg(feature = "app")]
 static APP: OnceLock<hub_app::App> = OnceLock::new();
 #[cfg(feature = "mqtt")]
@@ -73,6 +79,8 @@ hub firmware:\r
   hub fw slots         NCP A/B slots\r
   hub fw confirm       FW_CONFIRM\r
   hub ncp reset [hard] SYS_RESET, or an EN pulse (H2 only)\r
+  hub ncp update       H2 firmware update through its ROM loader: staged image,\r
+                       flash progress, last result (ncp/update/*, app build)\r
   hub rom              reboot into the bridge with the H2 in its ROM loader\r
                        (manual recovery: esptool on CDC 0)\r
   hub crash            panic on purpose (tests the restart after a crash)\r
@@ -271,6 +279,8 @@ fn extension(words: &[&str]) -> Option<String> {
             }
         }
         ["hub"] | ["hub", "status"] if hub_mode && remote() => status_text(hub),
+        #[cfg(feature = "app")]
+        ["hub", "rom"] if esp::parked() => "error: the H2 updater has the H2 (`hub ncp update`)\r\n".into(),
         // Also on a remote radio: the bridge boots with the H2 released.
         ["hub", "rom"] if hub.is_some() || remote() => {
             console_reply("rebooting into the bridge with the H2 in its ROM loader\r\n");
@@ -346,6 +356,8 @@ fn extension(words: &[&str]) -> Option<String> {
             Err(e) => format!("error: {e}\r\n"),
         },
         #[cfg(feature = "app")]
+        ["hub", "ncp", "update"] => ncpflash::status_text(),
+        #[cfg(feature = "app")]
         ["wifi"] => format!("wifi: {}\r\n", net::STATE.lock().unwrap()),
         #[cfg(feature = "app")]
         ["catalog"] => catalog_keys(),
@@ -383,6 +395,9 @@ fn console_reply(s: &str) {
 
 fn start_hub() {
     let (_, verdict) = esp::flash_layout();
+    if let Verdict::Ok(l) = verdict {
+        let _ = LAYOUT.set(l);
+    }
     let store = match verdict {
         Verdict::Fatal(m) => {
             error!("hub not started: the partition table does not belong to this flash ({m:?}); flash the matching table");
@@ -516,14 +531,22 @@ fn start_app(backend: hub_app::Backend, verdict: Verdict) {
             Err(e) => warn!("OTA image store: {e}; streamed images only"),
         }
     }
-    #[cfg(not(feature = "ota-store"))]
-    let _ = verdict;
     // The MQTT bridge connects as soon as it has the app's snapshot: lwIP
     // must exist by then, the Wi-Fi starts it later (or never, unconfigured).
     zrh_espapp::init_lwip();
     stage(5);
     let app = cpu::named(c"app", || hub_app::App::start_backend(backend, app_cfg, catalog));
     let _ = APP.set(app.clone());
+    // The H2's firmware through its ROM loader; the hub's own (8 MB: the
+    // other app slot).
+    app.add_hook(Box::new(ncpflash::NcpHook));
+    #[cfg(feature = "ota-store")]
+    if verdict == Verdict::Ok(hub_core::layout::Layout::Production) {
+        app.add_hook(update::start().hook());
+    }
+    #[cfg(not(feature = "ota-store"))]
+    let _ = verdict;
+    ncpflash::after_start();
     #[cfg(feature = "mqtt")]
     let _ = MQTT.set(mqtt::start(&app, resources::get()));
     stage(6);
@@ -767,6 +790,16 @@ fn main() {
         }
     }
     stage(9);
+    // An image on trial after an update confirms itself once healthy.
+    #[cfg(feature = "app")]
+    update::confirm_when_healthy(move || match boot.mode {
+        Mode::Bridge => true,
+        Mode::Hub => APP.get().is_some_and(|a| a.status().sessions > 0 || !net::info()["ip"].is_null()),
+    });
+    #[cfg(not(feature = "app"))]
+    unsafe {
+        esp_idf_svc::sys::esp_ota_mark_app_valid_cancel_rollback();
+    }
     tbr_bridge::wait_usb_mount();
     // An H2 left in its ROM loader (a flash in bridge mode cut short) never
     // answers the hub: one EN pulse (BOOT released) when nothing answered

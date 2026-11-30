@@ -3529,6 +3529,71 @@ clients read `ota/devices/list` and `ota/images/list` after subscribing
 (records are written as text, never as one JSON tree, on a hub without
 PSRAM).
 
+### 14.12 Firmware of the hub and of its NCP
+
+Two maintenance features, each with the same requests on every hub that
+has it (`hub/info` `maintenance`); a hub without one answers its requests
+`unsupported` with the reason. One update at a time: the hub's own and
+its NCP's share a lock (`busy`: "an NCP firmware update is running").
+
+| Hub | `firmware` (the hub itself) | `ncp_update` (its NCP) |
+|---|---|---|
+| Thread BR board, 8 MB (`tbr-hub` 8 MB images) | the other app slot (A/B), bootloader rollback | the H2 through its ROM serial loader |
+| Thread BR board, 4 MB dev layout | no (one app slot: USB only) | the H2 through its ROM serial loader |
+| SONOFF Dongle Max (`zrh-donglem`) | the other app slot of SONOFF's table, no rollback ([dongle-max.md](dongle-max.md#self-update)) | the MG24 through its Gecko bootloader ([dongle-max.md](dongle-max.md#api-ncp-maintenance-feature-ncp_update)) |
+
+**The hub's own firmware** (`firmware/*`, `hub_app::selfupdate`, shared by
+both hubs):
+
+| Type | Parameters | Result |
+|---|---|---|
+| `firmware/status` | — | `running` (slot), `version` (`tbr-hub-0.4.5`), `target` (the slot an update writes), `target_size`, `target_holds`, `replaces_stock` (Dongle Max), `state` (`idle`, `uploading`, `ready`), `written`, `size`, `ready_version`, `chunk` (4096), `trial` (`off`: no rollback in this firmware; `pending`: the running image waits for its confirmation; `confirmed`; `no_rollback`: selected by an update but the bootloader has no rollback), `board` (the release manifest's board id of this image, e.g. `thread-br-s3-hub-8mb-opi`), `busy` (an NCP update running); also in `hub/system` `firmware` |
+| `firmware/begin` | `size`, `sha256` (hex, optional), `replace_stock` (Dongle Max) | `target`, `chunk`. `busy` while the running image is on trial, while an image written waits for its reboot, or while the NCP is flashed |
+| `firmware/chunk` | `offset` (sequential), `data` (base64, ≤ 4096 B) | `written`. The first chunk (at least 176 B) is checked before anything is written: an ESP application image for this chip (header chip id), this firmware (`tbr-hub-…`, `zrh-donglem…`) and, on the S3, this layout's flash size (8 MB): a Dongle Max image, a 4 MB image or the bridge is refused (`unsupported`, the upload aborted, the slot untouched). On the S3 the first chunk takes the inactive slot over from the devices' OTA image store (`busy` while a device downloads from it or an image is uploaded; afterwards the stored device images are gone until the hub restarts) |
+| `firmware/end` | — | `version`, `target`: the image is selected for the next boot (`hub/reboot` starts it). Checked first: the size, the upload's SHA-256, on the S3 its PSRAM variant (the image must carry the build marker of this board's PSRAM: a quad image on an octal board would not start the application), then the whole image in flash (`esp_ota_end`: header, chip, segments, appended SHA-256) |
+| `firmware/abort` | — | — |
+
+On the S3 (8 MB) the bootloader has app rollback
+(`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`, release images after 0.4.4): the
+new image boots on trial (`trial: pending`) and confirms itself once it
+has run a minute with its API reachable (Wi-Fi up with an address, or an
+API session open; in bridge mode a minute of uptime). A reset before
+that, a crash or a power cut, boots the previous image again. While an
+image is on trial the inactive slot keeps the previous one: no update and
+no OTA image store until it confirms and the hub restarts. A board whose
+bootloader came with 0.4.4 or older (installed over USB then) updates
+without the way back (`trial: no_rollback` after the update) until its
+next USB install.
+
+**The NCP's firmware** (`ncp/update/*`): an image is uploaded and checked
+(`begin`, `chunk`, `end`), then flashed on a thread (`start`) with the
+network backed up first; `status` reports the job and the stored state.
+The Dongle Max and the Thread BR board answer the same requests with the
+same fields (`job` {`running`, `phase`, `attempt`, `sent`, `total`,
+`message`}, `update` {`phase`, `message`, `found`, `verified`,
+`backup_epid`, `restore`, `restore_message`, …}, `restoring`,
+`restore_offered`, `image` {`kind` `zrhp`/`other`, `fw`, `app_version`,
+`size`, `sha256`, …}, `store` {`available`, `size`}, `chunk`), so a client
+drives both alike; `chip` names the NCP (`EFR32MG24`, `ESP32-H2`).
+Differences of the Thread BR board's H2:
+
+| | Dongle Max (MG24) | Thread BR board (H2) |
+|---|---|---|
+| File | the release's GBL (`gecko_images`, e.g. `efr32mg24-ncp-sonoff-dongle-m.gbl`) | the release board `thread-br-h2-ncp`'s `files.app` (`zrhp-ncp-h2-br-<ver>-app.bin`, an ESP app image); optionally `bootloader`, `partition_table`, `otadata` as further parts |
+| `ncp/update/begin` | `size`, `sha256` | also `part` (`app` default, `bootloader`, `partition_table`, `otadata`; the app first: it starts a new set) and optionally `offset` (must be the layout's: 0x0, 0x8000, 0x9000, 0x10000) |
+| Kept until the flash | the claimed `files` region (survives a reboot) | RAM (PSRAM): a reboot drops it |
+| Checks while it arrives | GBL tags (no bootloader or SE upgrade, the application base, the end tag's CRC) | an ESP32-H2 image (header chip id 16); a zigbee-rs NCP (`esp32-ncp`, `zigbee-rs-ncp`) must be the Thread BR board's build (`esp-thread-br-zigbee-gw`: the H2 DevKit's build talks over USB) else it is refused; any other app is `kind: other` (needs `foreign`); at most the H2's `ota_0` (1 920 KiB with 4 MB flash, 896 KiB with 2 MB); a partition table must keep `otadata` at 0x9000 and `ota_0` at 0x10000 |
+| Flash | XMODEM through the Gecko bootloader, 3 attempts | the ROM loader (BOOT low across an EN pulse; `SYNC`, chip check by `GET_SECURITY_INFO`, `SPI_ATTACH`, 460 800 Bd), bootloader and partition table only when uploaded and different from the H2's flash (MD5), then the app at 0x10000 and `otadata` (blank unless uploaded: the H2 boots `ota_0`), each verified by MD5, 3 attempts; the H2's `zbnv` (network, keys, identity) is never written |
+| After it | the firmware asked (ZRHP or EZSP), the hub restarts, the kept network restored onto the new NCP | the new firmware's ZRHP session awaited (its version must be the image's: `verified`), the hub restarts; the network stays in `zbnv`, so the restore normally finds it running (`restore: done`, "the NCP runs the kept network already") |
+| A failed flash | the MG24 waits in its bootloader | nothing written: the H2 reset into its old application; else the H2 waits in its ROM loader with the hub's link parked: `ncp/update/start` again (the files are still in RAM) or `ncp/update/reset` |
+| `ncp/backend/set` | `auto`, `ezsp`, `zrhp` | `unsupported` (ZRHP only) |
+
+A Home Assistant client that knows the Dongle Max's flow drives the H2 the
+same way once it picks the H2's file (`boards[id=thread-br-h2-ncp]
+.files.app` of a zigbee-rs `ncp-v*` release instead of the Dongle-M's
+`gecko_images` entry); the hub's own image is the release board named by
+`firmware/status` `board`.
+
 ## 15. Boundary to a Home Assistant integration
 
 A later HA custom integration (far future, not part of this work) should be a
