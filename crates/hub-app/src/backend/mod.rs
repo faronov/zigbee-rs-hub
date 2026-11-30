@@ -83,6 +83,15 @@ pub trait Records: KvStore {
         false
     }
 
+    /// Why `network/registry/adopt` and `clear` cannot make the records the
+    /// running network's now (`None`: they can). ZRHP: an NCP that is not
+    /// the store's ([`Ownership::Mismatch`](hub_coord::Ownership)) runs a
+    /// network the store does not hold (keys, frame counters); only a
+    /// restore or a network reset replaces it.
+    fn adopt_refused(&self) -> Option<&'static str> {
+        None
+    }
+
     /// Whether `network/form` may take the records (it asks no
     /// confirmation): only the hub's own. `NcpNv`: no tag (and not records
     /// of unknown origin), or this backend's tag that names no formed

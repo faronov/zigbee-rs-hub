@@ -764,7 +764,9 @@ zrhp = ["dep:hub-ncp"]
   devices), and the host core does not store what it reports of its
   network (joins, leaves, address changes, frame counter checkpoints, its
   channel or table epoch), until a restore, a network reset or the store's
-  NCP ends the mismatch. `network/reset`, `network/restore` and the new
+  NCP ends the mismatch; `network/registry/adopt` and `clear` are refused
+  meanwhile (`Records::adopt_refused`): the store does not hold that
+  network's keys and frame counters. `network/reset`, `network/restore` and the new
   `network/form` tell the records that the operator replaces the network:
   reports meanwhile decide nothing, and the new network becomes the
   records' (the tag is rewritten, as ZRHP's adapter does). Before

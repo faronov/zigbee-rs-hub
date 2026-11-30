@@ -599,13 +599,15 @@ impl Admin {
                 ctx.records.registry(),
                 RegistryState::Untagged | RegistryState::Owned
             ) {
-                return fail(ApiError::new(
-                    "registry_read_only",
-                    format!(
+                let state = ctx.records.registry();
+                let hint = match ctx.records.adopt_refused() {
+                    Some(h) => format!("the device registry ({}) is not this network's: {h}", state.as_str()),
+                    None => format!(
                         "the device registry ({}) is not this network's: adopt it (network/registry/adopt) or clear it (network/registry/clear), then import again",
-                        ctx.records.registry().as_str()
+                        state.as_str()
                     ),
-                ));
+                };
+                return fail(ApiError::new("registry_read_only", hint));
             }
         }
         let hold = self.import_hold.clone();

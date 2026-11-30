@@ -1784,10 +1784,11 @@ impl Admin {
                 RegistryState::Owned => "the device registry holds a network the NCP no longer runs".to_string(),
                 s => format!("the device registry is {}", s.as_str()),
             };
-            return fail(ApiError::new(
-                "registry_read_only",
-                format!("{why}: network/registry/adopt or clear it, or replace the network with network/reset"),
-            ));
+            let hint = match ctx.records.adopt_refused() {
+                Some(h) => format!("{why}: {h}"),
+                None => format!("{why}: network/registry/adopt or clear it, or replace the network with network/reset"),
+            };
+            return fail(ApiError::new("registry_read_only", hint));
         }
         if !form_only && q.confirm != "RESET" {
             return fail(bad("confirm must be \"RESET\""));

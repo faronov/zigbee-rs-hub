@@ -84,8 +84,12 @@ checks as a radio swap**:
     jump ahead);
   - `network/import` (Settings › Migrate) takes the remote radio's network
     and devices over from Zigbee2MQTT or ZHA (`docs/migration.md`);
-  - `network/registry/adopt` or `clear` (with confirmation) make the
-    records the remote radio's network's.
+  - an EmberZNet radio: `network/registry/adopt` or `clear` (with
+    confirmation) make the records that network's, as after a radio swap.
+    A zigbee-rs radio refuses them (`registry_read_only`): the hub's store
+    holds the network a zigbee-rs NCP runs (its keys and frame counters),
+    so only `network/restore` or `network/reset` replaces it, and nothing
+    is deleted meanwhile.
 - back on the board's radio the same checks apply the other way round.
 
 Never run one network on two radios at once: the board's radio is idle

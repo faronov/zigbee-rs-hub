@@ -2,7 +2,7 @@
 <p class="warn hide" id="rdw"></p>
 <div class="row"><label>Radio <select id="rdr"><option value="local">this board's own</option><option value="tcp">remote, over TCP</option></select></label><input id="rdh" placeholder="bridge host or IP" size="16"><input id="rdp" type="number" class="num" placeholder="6638"></div>
 <div class="row"><label>Backend <select id="rdb"></select></label><label>Bridge UART <input id="rdu" type="number" class="num" placeholder="unknown"> Bd</label></div>
-<p class="mut">A radio behind a serial-over-TCP bridge (ESPHome stream_server, XZG/ZigStar, Tasmota), as Zigbee2MQTT's <code>tcp://host:6638</code>. Plain TCP without authentication: keep it on a trusted LAN; Ethernet on the bridge if it can. One client at a time: stop Zigbee2MQTT or ZHA first. A radio with another network leaves the hub's devices alone until you adopt or restore it (Network). Applies after a restart.</p>
+<p class="mut">A radio behind a serial-over-TCP bridge (ESPHome stream_server, XZG/ZigStar, Tasmota), as Zigbee2MQTT's <code>tcp://host:6638</code>. Plain TCP without authentication: keep it on a trusted LAN; Ethernet on the bridge if it can. One client at a time: stop Zigbee2MQTT or ZHA first. A radio with another network leaves the hub's devices alone until you restore the hub's network or a backup onto it, or reset its network (Network). Applies after a restart.</p>
 <div class="row acts"><button class="p" id="rds">Save</button><button id="rdx" class="hide">Restart now</button><span id="rdm" class="mut"></span></div>
 <script>
 // ---- Settings › Zigbee radio (docs/remote-radio.md) ----

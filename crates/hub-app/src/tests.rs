@@ -2099,12 +2099,16 @@ fn the_app_on_a_remote_radio_reports_it_and_sets_the_next_one() {
 /// The NCP is not the store's (a remote radio with its own network, a
 /// swapped NCP): the hub's records stay as they are, read-only, until a
 /// restore or a network reset, and nothing goes out to that network's
-/// devices; the store's NCP back, they are the hub's again.
+/// devices; adopt and clear are refused (the store does not hold that
+/// network), deleting nothing; the store's NCP back, they are the hub's
+/// again.
 #[test]
 fn another_ncp_leaves_the_records_alone() {
     use hub_ncp::store::{Change, Meta};
     let mut store = Store::volatile();
     store.commit(Change::Meta(Meta { ncp_ieee: [9; 8], ..Meta::default() })).unwrap();
+    store.kv_put("bkp/last", b"{}").unwrap();
+    store.kv_put("auto/r1", b"{}").unwrap();
     let r = rig(store);
     let app = App::start(r.ncp.clone(), cfg());
     let (sid, rx) = session(&app);
@@ -2117,6 +2121,14 @@ fn another_ncp_leaves_the_records_alone() {
     assert!(r.ncp.with_store(|s| s.kv_get("dev/zb:00158d0001a2b3c4").is_none()), "a record of another network's device");
     assert!(r.ncp.store_state().devices.is_empty());
     assert_eq!(app.status().aps.accepted, 0, "no traffic to that network");
+    for (i, ty) in [(10, "network/registry/adopt"), (11, "network/registry/clear")] {
+        let a = call(&app, sid, &rx, i, json!({"type": ty, "confirm": true}));
+        assert_eq!(err_code(&a), "registry_read_only", "{ty}: {a}");
+        assert!(a["error"]["message"].as_str().unwrap().contains("network/restore"), "{a}");
+    }
+    assert!(r.ncp.with_store(|s| s.kv_get("bkp/last").is_some() && s.kv_get("auto/r1").is_some()), "a record deleted");
+    assert_eq!(r.ncp.registry(), hub_coord::RegistryState::Unverified);
+    assert!(r.ncp.registry_clear().is_err() && r.ncp.registry_adopt().is_err());
 
     let own = r.ncp.store_state().meta;
     r.ncp.with_store(|s| s.commit(Change::Meta(Meta { ncp_ieee: [0x5A, 0x51, 0, 0, 0, 0, 0x01, 0x02], ..own }))).unwrap();

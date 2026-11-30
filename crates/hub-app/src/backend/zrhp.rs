@@ -32,6 +32,10 @@ impl Records for Hub {
         !self.ncp_mismatch()
     }
 
+    fn adopt_refused(&self) -> Option<&'static str> {
+        self.ncp_mismatch().then_some(hub_ncp::lifecycle::MISMATCH_HINT)
+    }
+
     fn system(&self, _: &CoordStatus) -> (J, J) {
         let st = self.status();
         let store = json!({

@@ -118,6 +118,13 @@ impl Default for HubConfig {
     }
 }
 
+/// Why the records cannot be adopted or cleared while the NCP is another's
+/// ([`Hub::ncp_mismatch`]), and what replaces its network.
+pub const MISMATCH_HINT: &str = "the radio is not this hub's (ownership mismatch: another NCP, or another network): \
+     adopting or clearing the records cannot make its network the hub's, the hub does not hold that network's keys and \
+     frame counters; restore the hub's network or a backup onto it (network/restore), or replace its network \
+     (network/reset), or switch back to the hub's radio";
+
 /// Host store key of the NCP health watchdog's [`WatchdogMemory`] (its
 /// backoff across hub restarts; backend scope).
 pub const WATCHDOG_KEY: &str = "zrhp/watchdog";
@@ -1280,8 +1287,11 @@ impl Hub {
     }
 
     /// `network/registry/adopt`: the records become this hub's, of the
-    /// stored network.
+    /// stored network. Refused while the NCP is another's
+    /// ([`ncp_mismatch`](Self::ncp_mismatch)): the store does not hold its
+    /// network.
     pub fn registry_adopt(&self) -> std::io::Result<RegistryState> {
+        self.refuse_mismatch()?;
         let mut r = Err(std::io::ErrorKind::Interrupted.into());
         self.registry_op(&mut |s, state| {
             r = owner::adopt(s);
@@ -1291,8 +1301,10 @@ impl Hub {
     }
 
     /// `network/registry/clear`: the network-scoped records deleted, the
-    /// rest adopted; how many were deleted.
+    /// rest adopted; how many were deleted. Refused, deleting nothing, while
+    /// the NCP is another's, as [`registry_adopt`](Self::registry_adopt).
     pub fn registry_clear(&self) -> std::io::Result<usize> {
+        self.refuse_mismatch()?;
         let mut r = Err(std::io::ErrorKind::Interrupted.into());
         self.registry_op(&mut |s, state| {
             r = owner::clear(s);
@@ -1301,6 +1313,13 @@ impl Hub {
             }
         });
         r
+    }
+
+    fn refuse_mismatch(&self) -> std::io::Result<()> {
+        if self.ncp_mismatch() {
+            return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, MISMATCH_HINT));
+        }
+        Ok(())
     }
 
     /// The tag follows the stored network once it is owned or changed

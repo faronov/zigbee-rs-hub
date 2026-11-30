@@ -186,7 +186,10 @@ install instructions and the list of merged pull requests. A pre-release
   reports `ownership: mismatch` with the records `unverified`
   (read-only), sends nothing and stores nothing until a restore or a
   network reset makes that network the hub's, as EmberZNet NCPs already
-  did.
+  did. `network/registry/adopt` and `clear` are refused meanwhile
+  (`registry_read_only`, pointing to restore or reset) instead of
+  answering success with nothing changed (`clear` deleted the records,
+  the last backup with them, for no effect).
 
 ## 0.4.4 (2026-11-29)
 
