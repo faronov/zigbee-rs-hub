@@ -18,7 +18,9 @@ ExecStart=/usr/local/bin/zigbee-rs-hub --config /etc/zigbee-rs-hub/config.toml
 ExecReload=/bin/kill -HUP $MAINPID
 Restart=on-failure
 RestartSec=5
-# A USB adapter unplugged: the start fails and is retried.
+# A USB adapter unplugged: the daemon opens it again when it is back; lost
+# for exit_on_radio_loss (60 s) it exits with status 1, and a start without
+# it fails: both are retried, without a limit.
 StartLimitIntervalSec=0
 # Its own user, in the group that owns serial ports (dialout on Debian,
 # Ubuntu and Raspberry Pi OS; uucp on Arch).

@@ -6,7 +6,10 @@
 # The radio: a serial device, tcp://HOST[:PORT] (a serial-over-TCP bridge,
 # port 6638 by default), or sim.
 radio = "/dev/serial/by-id/usb-ITead_Sonoff_Zigbee_3.0_USB_Dongle_Plus_V2_00000000000000000000000000000000-if00-port0"
-# radio = "tcp://slzb-06.local:6638"
+# A bridge by its IP address; a .local name (tcp://slzb-06.local:6638)
+# that the resolver does not know is asked by multicast DNS, which reaches
+# the LAN from the host's network only (docs/linux.md, Radios).
+# radio = "tcp://192.168.1.30:6638"
 
 # auto (ask the radio), zrhp (zigbee-rs NCP), ezsp (EmberZNet NCP).
 backend = "auto"
@@ -15,6 +18,11 @@ baud = 115200
 flow = "none"
 # none, dtr-rts (the reset circuit of the SONOFF ZBDongle-E/-P).
 reset = "none"
+# A serial radio unplugged: opened again when it is back; still lost after
+# exit_on_radio_loss seconds (0: never), the daemon exits with status 1 and
+# systemd starts it again. serial_reopen = false exits at once.
+# serial_reopen = true
+# exit_on_radio_loss = 60
 
 # HTTP: the web UI on /, the WebSocket API on /api.
 # listen = "0.0.0.0"

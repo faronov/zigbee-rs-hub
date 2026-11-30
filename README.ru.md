@@ -12,8 +12,8 @@ ZRHP остаётся протоколом для USB/UART (сетевого т�
 интерфейс самого хаба — WebSocket JSON API.
 
 Тот же хаб работает и **на Linux** (`zigbee-rs-hub`: демон с USB- или
-TCP-радио, образ контейнера и дополнение Home Assistant;
-[docs/linux.md](docs/linux.md), на английском).
+TCP-радио, образ контейнера и дополнение Home Assistant, начиная с хаба
+0.5.0; [docs/linux.md](docs/linux.md), на английском).
 
 ## Этапы
 

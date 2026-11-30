@@ -5,7 +5,8 @@ the same device engine, web UI, WebSocket API (the Home Assistant
 integration's), MQTT bridge, automations, catalog and backups, with the
 radio on a local serial port or behind a serial-over-TCP bridge on the
 LAN. It is one static binary (`firmware/linux`), a container image and a
-Home Assistant add-on.
+Home Assistant add-on, available from hub 0.5.0 (the first release with
+them).
 
 | Package | Where |
 |---|---|
@@ -18,14 +19,14 @@ Home Assistant add-on.
 | `x86_64` | yes | `linux/amd64` | PC, NAS, VM |
 | `aarch64` | yes | `linux/arm64` | Raspberry Pi 3/4/5 (64-bit OS), Home Assistant Green/Yellow |
 | `armv7` | yes | `linux/arm/v7` | Raspberry Pi 2/3 (32-bit OS) |
-| `mips`, `mipsel` | yes (soft-float, without `--radio sim`) | no | OpenWrt routers with 64 MB+ RAM (below) |
+| `mips`, `mipsel` | yes, best effort (soft-float, without `--radio sim`; a release has them when their nightly build succeeded) | no | OpenWrt routers with 64 MB+ RAM (below) |
 
 ## Radios
 
 | Radio | Chip, firmware | `radio` | `backend` | `baud`, `flow`, `reset` |
 |---|---|---|---|---|
 | SONOFF ZBDongle-E | EFR32MG21, EmberZNet 7.4+ (EZSP 13+) | `/dev/serial/by-id/usb-ITead_Sonoff_Zigbee_3.0_USB_Dongle_Plus_V2_…` | `ezsp` (or `auto`) | 115200, `xonxoff`, optional `dtr-rts` |
-| SMLIGHT SLZB-06M, SLZB-06MG24 (and other EmberZNet bridges: XZG/ZigStar, ESPHome `stream_server`) | EFR32, EmberZNet 7.4+ | `tcp://slzb-06m.local:6638` | `ezsp` (or `auto`) | the bridge's own rate |
+| SMLIGHT SLZB-06M, SLZB-06MG24 (and other EmberZNet bridges: XZG/ZigStar, ESPHome `stream_server`) | EFR32, EmberZNet 7.4+ | `tcp://192.168.1.30:6638` (the bridge's IP address; a `.local` name: below) | `ezsp` (or `auto`) | the bridge's own rate |
 | zigbee-rs NCP (EFR32MG24 boards, Silicon Labs BRD4187 through the WSTK VCOM) | ZRHP | `/dev/ttyACM0` | `zrhp` (or `auto`) | 115200, `none` |
 | SONOFF ZBDongle-P, SMLIGHT SLZB-06, HamGeek HMG-01 Plus | TI CC2652P, Z-Stack (ZNP) | serial or `tcp://…:6638` | `znp` | **not supported yet** (the ZNP backend is in progress) |
 
@@ -39,10 +40,20 @@ A serial-over-TCP bridge takes one client: stop Zigbee2MQTT or ZHA on it
 first. There is no hardware reset over TCP (the backends reset the radio
 in software), and Wi-Fi bridges are less reliable than Ethernet ones.
 
+Name a bridge by its IP address (give it a DHCP reservation). A
+`….local` name (`tcp://slzb-06m.local:6638`) works where something answers
+it: the static binary has no NSS (no nss-mdns, no Avahi), so the daemon
+asks the system's resolver (`/etc/resolv.conf`), then the name itself with
+a multicast DNS query on every interface. On a host's network that finds
+the bridge; in the Home Assistant add-on the Supervisor's DNS answers
+`.local` names (through the host's systemd-resolved on Home Assistant
+OS); in a container on a bridge network (Docker's default) neither
+reaches the LAN: use the address, or `--network host`.
+
 ## Install the binary (systemd)
 
 ```sh
-v=0.5.0 arch=aarch64   # x86_64, aarch64, armv7, mips, mipsel
+v=0.5.0 arch=aarch64   # hub 0.5.0 or later; x86_64, aarch64, armv7, mips, mipsel
 base=https://github.com/faronov/zigbee-rs-hub/releases/download/hub-v$v
 curl -LO $base/zigbee-rs-hub-$v-linux-$arch -LO $base/SHA256SUMS
 sha256sum --ignore-missing -c SHA256SUMS
@@ -85,7 +96,8 @@ adapter (`ENV{ID_MM_DEVICE_IGNORE}="1"` in the udev rule).
 ### OpenWrt (mips, mipsel)
 
 Rust's MIPS targets are tier 3 (no prebuilt standard library): the release
-builds them with a pinned nightly and `-Zbuild-std`, soft-float, statically
+builds them, best effort (a failed build leaves them out of that release
+and nothing else), with a pinned nightly and `-Zbuild-std`, soft-float, statically
 linked with musl (not position-independent), as OpenWrt's userland is (MIPS32r2: `ath79`, `ramips`;
 CI runs them under QEMU, not yet on a router). The daemon takes about
 12 MB of RAM with a few devices, so a router with 64 MB or more; the binary
@@ -112,9 +124,11 @@ start_service() {
 ## Docker
 
 ```sh
+radio=/dev/serial/by-id/usb-ITead_Sonoff_Zigbee_3.0_USB_Dongle_Plus_V2_…
 docker run -d --name zigbee-rs-hub --restart unless-stopped \
+  --user 1000:1000 --group-add "$(stat -Lc %g "$radio")" \
   -p 8080:8080 -v zigbee-rs-hub:/data \
-  --device /dev/serial/by-id/usb-ITead_Sonoff_Zigbee_3.0_USB_Dongle_Plus_V2_…:/dev/zigbee \
+  --device "$radio":/dev/zigbee \
   ghcr.io/faronov/zigbee-rs-hub --radio /dev/zigbee --backend ezsp --flow xonxoff
 docker logs zigbee-rs-hub 2>&1 | grep "API token"
 ```
@@ -122,6 +136,23 @@ docker logs zigbee-rs-hub 2>&1 | grep "API token"
 A TCP radio needs no device: `--radio tcp://192.168.1.30:6638`. Options
 also go in as environment variables (`-e ZRH_RADIO=…`). The data are in the
 volume (`/data`).
+
+**User and device permissions.** Without `--user` the container runs as
+root (as the Home Assistant add-on does); `--user 1000:1000` runs the hub
+as an unprivileged user. The device node `--device` creates keeps the
+host's owner, group and mode (`root:dialout 0660` on most distributions),
+so that user needs the node's group: `--group-add` with its number (`stat
+-Lc %g` above; `--group-add dialout` names the image's group, 20, which
+matches Debian, Ubuntu and Raspberry Pi OS only). A new named volume takes
+the image's `/data` (owner 1000, mode 0700); a bind mount (`-v
+/srv/zigbee-rs-hub:/data`) needs `chown 1000:1000` first. Choose the user
+before the first start: files a root container wrote are root's.
+
+**An adapter unplugged:** the hub opens the device again when it is back;
+the container's device node may be stale after a replug (another device
+number), so the hub exits after `exit_on_radio_loss` (60 s) and Docker
+starts it again (`--restart unless-stopped`), with the device looked up
+anew.
 
 ## Home Assistant
 
@@ -156,6 +187,8 @@ the result, `--help` all options.
 | `baud` | 115200 | serial rate; for a TCP radio the bridge's UART rate if known (ZRHP paces its link by it) |
 | `flow` | `none` | `none`, `rtscts`, `xonxoff` (EZSP only) |
 | `reset` | `none` | `dtr-rts`: reset the radio through DTR/RTS (the auto-reset circuit of the SONOFF ZBDongle-E/-P and ESP boards; not with `rtscts`, not over TCP): an EmberZNet radio at every start, before the auto detection's probes, and a zigbee-rs NCP that does not answer |
+| `serial_reopen` | `true` | open a serial radio that failed (unplugged) again, with its rate and flow control; `false`: exit at once instead (Behaviour) |
+| `exit_on_radio_loss` | 60 | seconds a serial radio may stay lost before the daemon exits with status 1, for systemd, Docker or the Supervisor to start it again; `0` (or `false`): never |
 | `data_dir` | `/var/lib/zigbee-rs-hub` | the data directory (`/data` in the image) |
 | `listen` | `0.0.0.0` | HTTP bind address, `HOST` or `HOST:PORT` |
 | `port` | 8080 | HTTP port: web UI on `/`, WebSocket API on `/api` |
@@ -197,6 +230,23 @@ directory. Back up the network from the web UI or Home Assistant
   configuration is read again), as `hub/reboot` (the web UI's Restart) does.
 - **Logs:** stderr; under systemd with journald priorities, else with UTC
   times. `hub/logs` (the web UI's log) has the last 64 KiB.
+- **A serial radio lost** (adapter unplugged: a hang-up, EIO or ENXIO, or
+  read errors for 5 s): the port is closed and its path opened again
+  every 0.25 s to 5 s, with the line's rate and flow control; meanwhile the
+  radio is silent to the backend, whose link layer recovers as after an
+  NCP reset once the port is back. Lost for `exit_on_radio_loss` (60 s),
+  the daemon exits with status 1: the unit's `Restart=on-failure`, a
+  container's restart policy or the add-on's watchdog start it again (a
+  container's device node can be stale after a replug). `hub/system`
+  `radio.serial` reports the port (`connected`, `reopens`, `lost_s`).
+- **A TCP radio** connects again at once after a connection that lasted
+  (10 s with bytes from the radio), else after 1, 2, 4 … 30 s (a bridge
+  that accepts and closes at once, a radio that does not answer); TCP
+  keepalive (5 s idle, 3 probes 2 s apart) drops a bridge that went
+  silent. It never exits for a lost TCP radio.
+- **HTTP clients:** a request head must arrive whole within 5 s, and one
+  address holds at most 16 connections (the ingress proxy is not counted)
+  of the 64 served at once; others get 503 (`Retry-After: 1`).
 - **`hub/info` `maintenance`:** `logs`, `reboot`, `token_rotate` (unless the
   token is configured), the backend's features and `mqtt`. Not on Linux:
   `firmware` (the package, image or add-on updates the hub: `firmware/*`
@@ -204,8 +254,9 @@ directory. Back up the network from the web UI or Home Assistant
   (`ncp/status` reports the radio and the backend; update the radio with
   the vendor's flasher), `wifi`, `mode` (no boot modes, bridge mode, ROM
   loader, GPIO resets or PTA coexistence: those are the ESP boards').
-- **mDNS:** none, as on the ESP hubs: the integration is set up by address
-  (or by the add-on's discovery).
+- **mDNS:** the hub does not announce itself, as on the ESP hubs: the
+  integration is set up by address (or by the add-on's discovery). It
+  only asks for a TCP radio's `….local` name (Radios).
 
 ## Build
 
