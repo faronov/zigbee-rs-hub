@@ -19,6 +19,7 @@ const TC_LINK_KEY: u8 = 4;
 const HASHED_TCLK_SEED: u8 = 5;
 const RS_PARAMS: u8 = 6;
 const DEVICE: u8 = 7;
+const ZSTACK_TCLK_SEED: u8 = 8;
 
 fn opt_u16(w: &mut Writer, v: Option<u16>) {
     w.bool(v.is_some());
@@ -83,6 +84,10 @@ fn write_item(w: &mut Writer, item: &BackupItem) {
         }
         BackupItem::HashedTclkSeed(seed) => {
             w.u8(HASHED_TCLK_SEED);
+            w.bytes(&seed);
+        }
+        BackupItem::ZstackTclkSeed(seed) => {
+            w.u8(ZSTACK_TCLK_SEED);
             w.bytes(&seed);
         }
         BackupItem::RsParams {
@@ -158,6 +163,7 @@ fn read_item(r: &mut Reader<'_>) -> Result<BackupItem, DecodeError> {
             hashed: r.bool()?,
         },
         HASHED_TCLK_SEED => BackupItem::HashedTclkSeed(r.array()?),
+        ZSTACK_TCLK_SEED => BackupItem::ZstackTclkSeed(r.array()?),
         RS_PARAMS => BackupItem::RsParams {
             fc_stride: r.u32()?,
             table_epoch: r.u32()?,
@@ -301,7 +307,8 @@ impl Plan {
                     key, tx_counter, ..
                 } => tc_link = Some(TcLink { key, tx_counter }),
                 BackupItem::HashedTclkSeed(s) => seed = Some(s),
-                BackupItem::RsParams { .. } => {}
+                // Another stack's: EmberZNet hashes its own root key.
+                BackupItem::RsParams { .. } | BackupItem::ZstackTclkSeed(_) => {}
                 BackupItem::Device(d) => {
                     devices
                         .try_reserve(1)

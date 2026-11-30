@@ -1304,6 +1304,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-znp"
+version = "0.1.0"
+dependencies = [
+ "hub-coord",
+ "log",
+]
+
+[[package]]
 name = "hubctl"
 version = "0.1.0"
 dependencies = [

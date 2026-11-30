@@ -335,6 +335,10 @@ pub enum BackupItem {
     },
     /// The EZSP hashed TCLK seed (`stack_specific.ezsp.hashed_tclk`).
     HashedTclkSeed([u8; 16]),
+    /// The Z-Stack 3 TCLK seed (`stack_specific.zstack.tclk_seed`): each
+    /// device's Trust Center link key is the seed rotated by a per-device
+    /// shift XOR its IEEE twice (zigpy-znp's `tclk_seed`).
+    ZstackTclkSeed([u8; 16]),
     /// zigbee-rs NCP parameters (`stack_specific.zigbee_rs`).
     RsParams {
         /// Frame counter reservation stride.

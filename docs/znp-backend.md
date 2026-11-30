@@ -1,0 +1,271 @@
+# ZNP coordinator backend
+
+`hub_znp::coord` (feature `coord`, on by default) is the hub's coordinator
+backend for TI Z-Stack 3.x.0 coordinator firmware ("ZNP"): `hub-coord`'s
+`Coordinator` and `NetworkAdmin` over the TI Monitor and Test (MT) host of
+`hub-znp`. Design: `docs/coordinator-boundary.md` §2, §3, §5; it follows
+the EZSP backend (`docs/ezsp-backend.md`) wherever the two stacks allow.
+
+**Status: host-tested** against the simulated Z-Stack NCP of
+`hub_znp::sim` (the backend's own tests). The hub app's `Backend::znp`,
+`hubctl --backend znp`, the hub-app scenario suite on the ZNP backend, a
+firmware feature and a run on a CC2652P stick come with the integration
+PR.
+
+## Targets
+
+The popular LAN coordinators with a TI radio run Koenkk's Z-Stack
+coordinator builds (`Z-Stack_3.x.0` of `Koenkk/Z-Stack-firmware`):
+CC2652P/P7/R/RB, CC1352P/P7 and CC2674P10 boards such as the SMLIGHT
+SLZB-06 family, the SONOFF Dongle-MP10 and the UZG-01 / HMG-01 Plus
+(their radio over TCP: a separate transport). The UART runs at
+115 200 Bd without flow control (the builds' default).
+
+## Versions
+
+| Firmware | `SYS_VERSION` product | Backend |
+|---|---|---|
+| Z-Stack 3.x.0 (CC26x2/CC13x2/CC2674, 32-bit ARM, aligned NV structures) | 1 | supported; builds before 20240710 run with a warning (`ZnpOptions::accept_old_builds`, default on; off refuses them) |
+| Z-Stack 3.0.x (CC2530/CC2531 3.0 builds) | 2 | refused (`SessionEvent::Incompatible`) |
+| Z-Stack Home 1.2 (CC2530/CC2531) | 0 | refused |
+| a 3.x.0 build with packed structures (`UTIL_ASSOC_FIND_DEVICE` entry of 28 bytes) | 1 | refused: the NV layouts here are the aligned (36-byte) ones |
+
+The build date is `SYS_VERSION`'s code revision (Koenkk's builds:
+`YYYYMMDD`). Version-dependent behaviour: the coordinator is sent its own
+permit join on builds before 20210708 (they do not apply a broadcast to
+themselves); child aging (`NWK_CHILD_AGE_ENABLE`) is on from 20230507,
+off before (it removed Xiaomi end devices).
+
+## Transport and finding the NCP
+
+MT frames: `SOF 0xFE, LEN (≤ 250), CMD0, CMD1, DATA, FCS` (XOR of
+`LEN..DATA`); `CMD0 = type << 5 | subsystem` (SREQ 1, AREQ 2, SRSP 3).
+One SREQ is outstanding at a time and its SRSP is matched by subsystem
+and command; AREQs (indications) that arrive meanwhile are queued in
+order. Timeouts (`HostConfig`): 6 s per SREQ, 40 s for the slow ones (BDB
+commissioning, NV item creation), 1 s per `SYS_PING`, 10 s for a reset.
+An `RPC_ERROR` SRSP means the NCP does not know the command.
+
+Finding the NCP (`ZnpHost::connect`): stale input discarded, then
+`SYS_PING`; unanswered, a hardware reset through the transport's reset
+line (a board's RST GPIO; on a USB stick wired for TI's ROM bootloader,
+RTS → RESET and DTR → the backdoor pin: DTR released, RTS pulsed, 150 ms
+steps, as zigpy-znp and zigbee-herdsman do) and pings for up to 6 s;
+still unanswered, the CC253x bootloader skip byte `0xEF` and pings for
+3 s. Then `SYS_VERSION`.
+
+## Threading
+
+As the EZSP backend: one worker thread (`znp-worker`) owns the host and
+the UART; `submit` queues and returns; events go to the application's
+bounded queue, and while it is full the worker stops taking indications
+(MT has no flow control: the host's queue holds them, the oldest are
+dropped and counted when it is full). Administration (`ZnpAdmin`) runs on
+the application's job threads and hands its work to the worker.
+
+## Session start
+
+1. Find the NCP, check the version and the structure alignment.
+2. The stack settings in NV, written only when they differ (zigpy-znp's
+   `_write_stack_settings`):
+
+   | NV item | Value | Why |
+   |---|---|---|
+   | `LOGICAL_TYPE` (0x0087) | 0 | coordinator |
+   | `CONCENTRATOR_ENABLE` (0x0032) | 1 | many-to-one routing |
+   | `CONCENTRATOR_DISCOVERY` (0x0033) | 120 s | route request interval |
+   | `CONCENTRATOR_RC` (0x0036) | 1 | route cache |
+   | `SRC_RTG_EXPIRY_TIME` (0x0038) | 255 | source routes do not expire |
+   | `NWK_CHILD_AGE_ENABLE` (0x0098) | build ≥ 20230507 | see "Versions" |
+   | `BCAST_DELIVERY_TIME` (0x0030) | 30 (3 s) | |
+   | `ZDO_DIRECT_CB` (0x008F) | 1 | ZDO frames to the host |
+
+3. A soft reset (`SYS_RESET_REQ`, `SYS_RESET_IND`).
+4. A network stored in NV (the NIB has a channel and the network key,
+   `BDBNODEISONANETWORK` = 1) is resumed: `ZDO_STARTUP_FROM_APP`, then
+   `ZDO_STATE_CHANGE_IND` 9 (started as coordinator), then the NIB read
+   until it shows the network. Without one nothing is started
+   (`ZDO_STARTUP_FROM_APP` would form a network from whatever NV holds):
+   `NetworkOwnership::NoNetwork`.
+5. With a network: `AF_REGISTER` of every hub endpoint (a duplicate is
+   success) and `ZDO_MSG_CB_REGISTER(0xFFFF)`: every ZDO frame reaches the
+   host raw (`ZDO_MSG_CB_INCOMING`), as zigpy-znp does. Without a network
+   both wait until forming brought it up: on a CC2652P stick a formation
+   with an endpoint registered reported the coordinator started 57 to
+   93 s after the commissioning request, 3.5 to 11 s without one (four
+   runs on a quiet channel). The simulator reproduces the delay
+   (`sim::FORMATION_WITH_ENDPOINTS_MS`), so a regression fails the tests.
+6. `SYS_GET_EXT_ADDR`; with the network up, the NIB, the active network
+   key (`NWK_ACTIVE_KEY_INFO`: its key ID for the ownership tag) and the
+   NWK frame counter (`NWK_SEC_MATERIAL_TABLE`) are read and the
+   operator's TX power applied.
+
+Then `CoordEvent::Ownership`, `SessionEvent::Up` with a new epoch and,
+with a network up, `NetChange::Up`. An unprompted `SYS_RESET_IND` or a
+UART failure ends the session: `SessionEvent::Down`, every request on the
+NCP ends `Unknown(DeliveryUnknown)`, and a new session starts at once,
+then with a growing delay (1 s to 30 s).
+
+## Forming and leaving
+
+`form`: refused over a stored network. The NV is cleared
+(`HAS_CONFIGURED_ZSTACK1/3`, zigpy-znp's migration item and
+`BDBNODEISONANETWORK` deleted, `STARTUP_OPTION` = clear state and
+configuration) and the NCP reset (a new session, which must report no
+network). Then the commissioning items (zigbee-herdsman's
+`updateCommissioningNvItems`): `CHANLIST`, `PANID`, `EXTENDED_PAN_ID`,
+`APS_USE_EXT_PANID`, `PRECFGKEYS_ENABLE` = 0, `PRECFGKEY`, `LOGICAL_TYPE`;
+`APP_CNF_BDB_SET_CHANNEL` (primary: the mask, secondary: none),
+`APP_CNF_BDB_START_COMMISSIONING` (network formation), the wait for
+`ZDO_STATE_CHANGE_IND` 9 (`ZnpOptions::formation_timeout`, 120 s;
+zigbee-herdsman waits 100 s), the NIB settled, the endpoints registered
+and `HAS_CONFIGURED_ZSTACK3` written. Z-Stack picks the channel of the
+mask by an energy scan when it has several.
+
+A formation that reports the coordinator started only after the request
+gave up (an `Err(Timeout)` that says it may still start) is taken up when
+it does: the endpoints are registered and the network reported.
+
+`leave_reset`: the network's NWK frame counter is kept as a floor for a
+later restore, the NV cleared as above and the NCP reset; the new
+session must report no network. Z-Stack announces no NWK leave here:
+`announce` has no effect.
+
+## Requests
+
+| Request | MT | Outcome |
+|---|---|---|
+| APS unicast | `AF_DATA_REQUEST_EXT` (NWK address mode; an IEEE destination resolved from joins, announcements or `UTIL_ADDRMGR_EXT_ADDR_LOOKUP`, else the IEEE mode), radius 30, `SUPPRESS_ROUTE_DISC_NETWORK`, `ACK_REQUEST` with the APS ack | SRSP: `Accepted` or `Refused` (`MEM_ERROR`, `BUFFER_FULL`, `MAC_NO_RESOURCES`: `Busy`); `AF_DATA_CONFIRM` (endpoint, transaction ID): success → `Delivered` with the ack, else `Sent`; `APS_NO_ACK`, `MAC_NO_ACK`, `NWK_NO_ROUTE`, `NWK_NO_ACK`, `MAC_TRANSACTION_EXPIRED` → `NotDelivered(NoAck)`, other failures `NotDelivered` with the status, and a route discovery (`ZDO_EXT_ROUTE_DISC`) after a no-route or MAC failure |
+| APS broadcast (0xFFFC/D/F) | `AF_DATA_REQUEST_EXT`, broadcast mode | `Sent` (no confirm) |
+| APS group | `AF_DATA_REQUEST_EXT`, group mode | `Sent` at once; the late confirm is swallowed |
+| ZDO (source endpoint 0) | `AF_DATA_REQUEST_EXT` to endpoint 0 with the engine's own sequence number (zigpy-znp's raw ZDO path) | `Sent`: Z-Stack gives ZDO no confirm |
+| group membership | `ZDO_EXT_ADD_GROUP` (a duplicate is success; `APS_TABLE_FULL` refused), `ZDO_EXT_REMOVE_GROUP` (not a member: success) | in NV: kept across resets |
+| permit join | `ZDO_MGMT_PERMIT_JOIN_REQ` to 0xFFFC (mode 0x0F), the coordinator too before 20210708; to one router: that router's `ZDO_MGMT_PERMIT_JOIN_RSP` | `permit_join_s` from the request (no `ZDO_PERMIT_JOIN_IND` came on a CC2652P stick) |
+| device removal | the address is forgotten; `ZDO_EXT_SEC_APS_REMOVE_REQ` through the parent when a router parented it, `ZDO_REMOVE_LINK_KEY`; the engine sends Mgmt_Leave_req itself | |
+| device inventory | the address manager (extended NV `ADDRMGR`, one read per entry: 285 entries on Koenkk's builds) | |
+| Green Power | refused (`CoordError::Unsupported`) | |
+
+In flight: at most 16 unicasts wait for their `AF_DATA_CONFIRM`
+(`ZnpOptions::max_in_flight`, zigpy-znp's value for the aligned builds),
+the rest in the worker's FIFO; the hub's pump also holds one request per
+destination. A confirm is matched by its endpoint and transaction ID
+(`AF_DATA_CONFIRM` names nothing else); an inflight entry is registered
+before the queued indications are dispatched, because the confirm may
+arrive queued behind the SRSP. The largest payload is 82 bytes
+(`max_asdu`; no APS fragmentation): larger ones are refused at `submit`.
+A confirm that never comes ends the request `Unknown` after
+`confirm_timeout` (60 s).
+
+## Indications
+
+- `AF_INCOMING_MSG` / `AF_INCOMING_MSG_EXT` → `ApsIndication` (profile of
+  the registered endpoint, LQI; Z-Stack reports no RSSI:
+  `ApsIndication::RSSI_UNKNOWN`); loopbacks from 0x0000 are dropped
+  (counted).
+- `ZDO_MSG_CB_INCOMING` → a ZDO indication (sequence number + payload,
+  the LQI of the source's last AF frame); the coordinator's own dropped.
+- `ZDO_TC_DEV_IND` → `DeviceJoined` (Z-Stack does not say how; reported
+  as an association) and its parent; Z-Stack reports no refused join and
+  a secured rejoin does not pass the trust center (the device announces
+  itself).
+- `ZDO_END_DEVICE_ANNCE_IND` and the raw Device_annce (`MSG_CB` 0x0013)
+  are one announcement (deduplicated within 3 s).
+- `ZDO_LEAVE_IND` → `DeviceLeft` with its rejoin flag; the coordinator's
+  own ignored.
+- `ZDO_STATE_CHANGE_IND`: 9 → network up (read again), 0/1 → down.
+- `APP_CNF_BDB_COMMISSIONING_NOTIFICATION`, `ZDO_SRC_RTG_IND`,
+  `ZDO_CONCENTRATOR_IND`: logged and counted. A Green Power AREQ is
+  ignored and counted.
+
+## Network operations
+
+| Operation | MT |
+|---|---|
+| energy scan | `ZDO_MGMT_NWK_UPDATE_REQ` to the coordinator (scan duration ≤ 5), answered by `ZDO_MGMT_NWK_UPDATE_NOTIFY` or the raw Mgmt_NWK_Update_notify; network up only. Energy → dBm is an estimate (`energy_to_rssi`) |
+| channel change | two raw Mgmt_NWK_Update_req broadcasts (0xFFFF, update ID + 1), then `ZDO_MGMT_NWK_UPDATE_REQ` to the coordinator; the NIB is read until it shows the channel; the TX power is applied again |
+| TX power | `SYS_SET_TX_POWER`; the operator's value is applied in every session |
+| neighbor and route tables | Mgmt_Lqi_req / Mgmt_Rtg_req to the coordinator (MT ZDO requests) |
+| active scan | unsupported (Z-Stack scans for beacons only while it is on no network) |
+| diagnostics | the host's counters (frames, SREQs, timeouts, callbacks, resets, loopbacks, session start times) and the NWK frame counter |
+
+## Capabilities
+
+| Capability | ZNP |
+|---|---|
+| `max_in_flight`, `max_asdu` | 16, 82 |
+| fragmentation | no |
+| group membership | yes; table size unknown (`APS_MAX_GROUPS` is not reported): `tables.multicast` none |
+| Green Power | no (`gp` empty) |
+| coexistence (PTA) | no |
+| radio | energy scan, channel change, TX power (range unknown); no active scan |
+| backup | export (keys included), restore |
+| firmware update | none yet (TI ROM serial bootloader: a follow-up) |
+| diagnostics | yes |
+| ownership | `NcpNv` (the NCP keeps the network; the hub's tag decides) |
+
+## Identity and ownership
+
+As EZSP: `OwnershipModel::NcpNv`. The identity is the NIB's extended PAN
+ID, PAN ID and channel, the coordinator IEEE and the active network key's
+key ID; the hub's records carry the tag (`hub/owner`, backend `znp`) and
+`NcpNvRecords` decides as for EZSP (`docs/coordinator-boundary.md` §2.5,
+§2.7).
+
+## Backup and restore
+
+**Export** (zigpy-znp's `load_network_info` semantics): the coordinator
+IEEE (rewritable: Z-Stack takes `EXTADDR` from NV), the network (NIB:
+PAN ID, extended PAN ID, channel, channel list, update ID, security
+level, manager), the active network key and its frame counter (the
+`NWK_SEC_MATERIAL_TABLE` entry of the extended PAN ID, else the global
+one), the Trust Center link key (ZigBeeAlliance09) and the TCLK seed
+(`TCLK_SEED`, `BackupItem::ZstackTclkSeed`; OCB
+`stack_specific.zstack.tclk_seed`), and the devices of the address
+manager with their link keys: hashed ones (`TCLK_TABLE` entries: key =
+the seed rotated by the entry's shift, XOR the IEEE) and unhashed ones
+(`APS_LINK_KEY_TABLE` + `APS_KEY_DATA_TABLE`) with their counters; a
+child's flag from `UTIL_ASSOC_GET_WITH_ADDRESS`. The OCB export writes
+`metadata.internal.znpVersion` 1 (zigbee-herdsman's value for 3.x.0).
+
+**Restore** (zigpy-znp's `write_network_info`): checked first (the
+network frame counter starts above the backup's and every counter the
+stick's NV holds, plus `nwk_margin`, below 2³²); then the session ends,
+the NV is cleared and the NCP reset, a temporary network formed on the
+backup's channel (PAN 0xFFFF, random extended PAN ID and key: Z-Stack
+creates the network's NV items when it forms one; zigpy-znp forms on
+15/20/25, where a noisy channel took minutes on a CC2652P stick), the NCP
+reset again, then written: the NIB (the backup's network, coordinator
+0x0000), `EXTENDED_PAN_ID`, `APS_USE_EXT_PANID`, `PRECFGKEY`, `CHANLIST`,
+`LOGICAL_TYPE`, the active and alternate key, `TCLK_SEED` (the seed that
+fits most hashed keys, else the backup's, else a new one), `EXTADDR`
+(the backup's IEEE with `allow_ieee_change`: note `ieee_rewritten`, else
+`ieee_kept`), the security material table, the devices (address manager,
+hashed TCLK entries with `tx + aps_margin`, unhashed keys in the link key
+tables), zigpy-znp's migration item and `HAS_CONFIGURED_ZSTACK3`. A new
+session resumes the restored network and it is verified (extended PAN
+ID, PAN ID, key); the report gives the NWK frame counter read back.
+
+## Not verified, known gaps
+
+- Whether a Z-Stack build sends both the raw ZDO frame (`MSG_CB`) and the
+  specific AREQ for every ZDO response (the backend takes the raw one
+  and deduplicates announcements).
+- The APS group table size (`APS_MAX_GROUPS`) is not reported; a full
+  table refuses with `APS_TABLE_FULL`.
+- Energy to dBm is an estimate.
+- The frame counter restore delta behaviour of real Z-Stack builds beyond
+  one CC2652P stick (Z-Stack writes the counter to NV in steps).
+- Active scan, Green Power, fragmentation, firmware update (TI ROM
+  bootloader over the board's BSL line) and a TCP transport (a separate
+  PR) are follow-ups.
+
+## Sources
+
+- TI "Z-Stack Monitor and Test API" (SWRA198) and the Z-Stack 3.x.0 ZNP
+  of the SimpleLink CC13xx/CC26xx SDK: frames, subsystems, commands.
+- zigpy-znp (GPL-3.0): numeric facts and observed behaviour only
+  (command IDs, field order, NV IDs, structure layouts, the startup,
+  backup and `write_network_info` sequences); no code taken.
+- zigbee-herdsman's z-stack adapter (MIT): the commissioning sequence and
+  its timeouts, `znpVersion`, the bootloader skip.
+- Koenkk/Z-Stack-firmware: builds, the board → variant table.
