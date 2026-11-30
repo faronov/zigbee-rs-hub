@@ -131,7 +131,9 @@ volume (`/data`).
   radio in its configuration. The web UI opens in Home Assistant's sidebar
   (ingress: no token needed there), and the add-on announces the hub to
   Home Assistant through the Supervisor (discovery: service
-  `zigbee_rs_hub`, with its address, port and token).
+  `zigbee_rs_hub`, with its address, port and token): an integration with
+  discovery support (faronov/ha-zigbee-rs-hub#7) adds it after one
+  confirmation.
 - **Integration** ([ha-zigbee-rs-hub](https://github.com/faronov/ha-zigbee-rs-hub)):
   host, port 8080 and the token, as for the ESP hubs.
 
