@@ -262,8 +262,9 @@ one decision state machine every backend runs once a second on its own
 thread (ZRHP: the lifecycle thread, EZSP and ZNP: the worker), fed with
 their command counters (answered, unanswered), their session and network
 state and their holds (operations, NCP update, `NcpControl::busy` /
-`NcpLine::busy` of the firmware). It asks for a keepalive or a reset; the
-backend resets through its reset line (ZRHP `NcpControl`, EZSP
+`NcpLine::busy` of the firmware; the S3's H2 updater sets an
+`UpdaterHold` its `H2Lines::busy` answers). It asks for a keepalive or a
+reset; the backend resets through its reset line (ZRHP `NcpControl`, EZSP
 `EzspOptions::line`, ZNP `ZnpOptions::line` or the transport's) or its
 own soft reset. Its `WatchdogMemory` (the backoff streak, the reset
 count, the last reset) is kept across hub restarts: ZRHP in the host
