@@ -15,7 +15,7 @@ use hub_app::backend::select::{self, Detection, Found, Probe, ProbeTimes, Prober
 use hub_coord::BackendKind;
 use hub_ezsp::SystemClock;
 use hub_ezsp::coord::{EzspOptions, LinkReport};
-use hub_host::serial::{self, BridgeLines, EzspPort, Flow, SerialRx, SerialTx};
+use hub_host::serial::{Flow, SerialLink};
 use hub_host::tcp::TcpRadio;
 use hub_ncp::lifecycle::{Hub, HubConfig, Rng};
 use hub_ncp::transport::{Line, NcpControl};
@@ -47,6 +47,8 @@ pub struct Info {
     pub detection: Option<J>,
     /// The remote radio's link.
     pub tcp: Option<TcpRadio>,
+    /// The serial port (opened again after it fails).
+    pub serial: Option<SerialLink>,
     /// The EZSP worker's report.
     pub ezsp_link: Option<Arc<Mutex<LinkReport>>>,
     settings: J,
@@ -65,6 +67,7 @@ impl Info {
             kind,
             detection: None,
             tcp: None,
+            serial: None,
             ezsp_link: None,
             settings,
         }
@@ -80,6 +83,16 @@ impl Info {
         if let Some(t) = &self.tcp {
             v["tcp"] =
                 json!({"address": t.addr(), "connected": t.connected(), "connects": t.connects()});
+        }
+        if let Some(s) = &self.serial {
+            let st = s.status();
+            v["serial"] = json!({
+                "path": s.path(),
+                "connected": st.connected,
+                "reopens": st.reopens,
+                "lost_s": st.lost_for.map(|d| d.as_secs()),
+                "last_error": st.last_error,
+            });
         }
         if let Some(l) = &self.ezsp_link {
             let r = l.lock().unwrap_or_else(|p| p.into_inner());
@@ -112,17 +125,8 @@ fn host_name() -> String {
 
 /// Where the probes and the backend get their port halves.
 enum Source {
-    Serial(Box<dyn serial::SerialPort>),
+    Serial(SerialLink),
     Tcp(TcpRadio),
-}
-
-impl Source {
-    fn serial(&self) -> Result<Box<dyn serial::SerialPort>, String> {
-        match self {
-            Source::Serial(p) => serial::clone(&**p).map_err(|e| e.to_string()),
-            Source::Tcp(_) => Err("not a serial port".into()),
-        }
-    }
 }
 
 /// The ZRHP host line of `cfg` (a remote radio's paced only by a
@@ -152,22 +156,19 @@ impl Prober for LinuxProber<'_> {
         let times = ProbeTimes::default();
         match (p, self.src) {
             (Probe::Bootloader, _) => Err("not asked on this host (no NCP update here)".into()),
-            (Probe::Ezsp, Source::Serial(_)) => {
-                select::probe_ezsp(EzspPort(self.src.serial()?), SystemClock::default(), times)
+            (Probe::Ezsp, Source::Serial(s)) => {
+                select::probe_ezsp(s.port(), SystemClock::default(), times)
             }
             (Probe::Ezsp, Source::Tcp(t)) => {
                 select::probe_ezsp(t.port(), SystemClock::default(), times)
             }
-            (Probe::Zrhp, Source::Serial(_)) => {
-                let (rx, tx) = (SerialRx(self.src.serial()?), SerialTx(self.src.serial()?));
-                select::probe_zrhp(
-                    rx,
-                    tx,
-                    vec![zrhp_line(self.cfg, false)],
-                    cookie(&self.rng),
-                    times,
-                )
-            }
+            (Probe::Zrhp, Source::Serial(s)) => select::probe_zrhp(
+                s.port(),
+                s.port(),
+                vec![zrhp_line(self.cfg, false)],
+                cookie(&self.rng),
+                times,
+            ),
             (Probe::Zrhp, Source::Tcp(t)) => select::probe_zrhp(
                 t.port(),
                 t.port(),
@@ -180,8 +181,8 @@ impl Prober for LinuxProber<'_> {
 
     fn reset_to_app(&mut self) {
         if self.cfg.reset == Reset::DtrRts
-            && let Ok(p) = self.src.serial()
-            && let Err(e) = BridgeLines(p).reset()
+            && let Source::Serial(s) = self.src
+            && let Err(e) = s.port().reset()
         {
             log::warn!("radio reset (DTR/RTS): {e}");
         }
@@ -239,21 +240,22 @@ pub fn start(cfg: &Config, data: &DataDir, store: Store, rng: Rng) -> Result<Sta
         #[cfg(not(feature = "sim"))]
         Radio::Sim => return Err("radio sim: this build has no simulated radio".into()),
         Radio::Serial(path) => {
-            let port = serial::open(path, cfg.baud, cfg.flow).map_err(|e| {
-                let hint = if e.to_string().contains("ermission") {
-                    " (is the user in the dialout group?)"
-                } else {
-                    ""
-                };
-                format!("{e}{hint}")
-            })?;
+            let link =
+                SerialLink::open(path, cfg.baud, cfg.flow, cfg.serial_reopen).map_err(|e| {
+                    let hint = if e.to_string().contains("ermission") {
+                        " (is the user in the dialout group?)"
+                    } else {
+                        ""
+                    };
+                    format!("{e}{hint}")
+                })?;
             log::info!(
                 "radio: {path} at {} Bd, flow {}, reset {}",
                 cfg.baud,
                 cfg.flow.as_str(),
                 cfg.reset.as_str()
             );
-            Source::Serial(port)
+            Source::Serial(link)
         }
         Radio::Tcp(addr) => {
             let link = TcpRadio::start(addr).map_err(|e| format!("tcp://{addr}: {e}"))?;
@@ -296,16 +298,15 @@ pub fn start(cfg: &Config, data: &DataDir, store: Store, rng: Rng) -> Result<Sta
             let mut hc = HubConfig::default();
             hc.driver.host_name = host_name();
             let hub = match src {
-                Source::Serial(port) => {
+                Source::Serial(link) => {
                     hc.driver.lines = vec![zrhp_line(cfg, false)];
-                    let rx = serial::clone(&*port).map_err(|e| e.to_string())?;
                     let ctl: Option<Box<dyn NcpControl>> = match cfg.reset {
-                        Reset::DtrRts => Some(Box::new(BridgeLines(
-                            serial::clone(&*port).map_err(|e| e.to_string())?,
-                        ))),
+                        Reset::DtrRts => Some(Box::new(link.port())),
                         Reset::None => None,
                     };
-                    Hub::start(hc, SerialRx(rx), SerialTx(port), ctl, store, rng)
+                    let hub = Hub::start(hc, link.port(), link.port(), ctl, store, rng);
+                    info.serial = Some(link);
+                    hub
                 }
                 Source::Tcp(link) => {
                     hc.driver.lines = vec![zrhp_line(cfg, true)];
@@ -329,10 +330,12 @@ pub fn start(cfg: &Config, data: &DataDir, store: Store, rng: Rng) -> Result<Sta
             };
             info.ezsp_link = Some(report);
             match src {
-                Source::Serial(port) => {
+                Source::Serial(link) => {
                     opts.baud = cfg.baud;
                     opts.flow_control = cfg.flow == Flow::RtsCts;
-                    Backend::ezsp(EzspPort(port), SystemClock::default(), opts, store)
+                    let b = Backend::ezsp(link.port(), SystemClock::default(), opts, store);
+                    info.serial = Some(link);
+                    b
                 }
                 Source::Tcp(link) => {
                     opts.baud = if cfg.baud_set { cfg.baud } else { 0 };

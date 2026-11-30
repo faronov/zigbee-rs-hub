@@ -16,6 +16,8 @@ hub-ncp = { workspace = true }
 hub-ezsp = { workspace = true }
 serde_json = "1"
 log = "0.4"
+# Errno values of a lost serial port; TCP keepalive.
+libc = "0.2"
 tungstenite = "0.29"
 # No libudev: ports are opened by path (static musl builds).
 serialport = { version = "4.7", default-features = false }

@@ -228,8 +228,33 @@ fn run(cfg: &Config, signals: libc::sigset_t) -> Result<bool, String> {
         discovery::announce(cfg.port, token);
     }
 
+    // A serial radio lost for good (unplugged; in a container its device
+    // node is stale after a replug): exit, and the service manager starts
+    // the daemon again.
+    let serial = started.info.serial.clone();
+    let lost_limit = match (&serial, cfg.serial_reopen) {
+        (None, _) => None,
+        (Some(_), false) => Some(Duration::ZERO),
+        (Some(_), true) => cfg.exit_on_radio_loss,
+    };
+    let mut failure = None;
     while !control.stop.load(Ordering::SeqCst) {
         std::thread::sleep(Duration::from_millis(100));
+        if let (Some(limit), Some(link)) = (lost_limit, &serial)
+            && let Some(lost) = link.lost_for()
+            && lost >= limit
+        {
+            let why = link.status().last_error.unwrap_or_default();
+            let f = format!(
+                "radio {}: lost for {} s ({why}); exiting so that the service manager (systemd, Docker, \
+                 the Supervisor) starts the hub again",
+                link.path(),
+                lost.as_secs()
+            );
+            log::error!("{f}");
+            failure = Some(format!("radio {} lost", link.path()));
+            control.stop();
+        }
     }
     log::info!("stopping");
     match server.join() {
@@ -251,6 +276,9 @@ fn run(cfg: &Config, signals: libc::sigset_t) -> Result<bool, String> {
     if let Some(t) = &started.info.tcp {
         t.stop();
     }
+    if let Some(s) = &serial {
+        s.stop();
+    }
     #[cfg(feature = "sim")]
     if let Some(s) = &started.sim {
         s.stop();
@@ -263,6 +291,9 @@ fn run(cfg: &Config, signals: libc::sigset_t) -> Result<bool, String> {
         st.aps.accepted,
         st.aps.failed
     );
+    if let Some(f) = failure {
+        return Err(f);
+    }
     Ok(control.restart.load(Ordering::SeqCst))
 }
 

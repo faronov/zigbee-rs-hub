@@ -1251,6 +1251,7 @@ dependencies = [
  "hub-ncp",
  "hub-ota",
  "hub-web",
+ "libc",
  "log",
  "serde_json",
  "serialport",

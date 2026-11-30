@@ -17,6 +17,8 @@ pub const DEFAULT_FILE: &str = "/etc/zigbee-rs-hub/config.toml";
 pub const DEFAULT_DATA_DIR: &str = "/var/lib/zigbee-rs-hub";
 /// The default HTTP port.
 pub const DEFAULT_PORT: u16 = 8080;
+/// How long a serial radio may stay lost before the daemon exits.
+pub const DEFAULT_RADIO_LOSS_S: u64 = 60;
 /// The port serial-over-TCP bridges listen on by default (ESPHome
 /// `stream_server`, XZG/ZigStar, Tasmota; Zigbee2MQTT's `tcp://host:6638`).
 pub const DEFAULT_TCP_PORT: u16 = 6638;
@@ -44,6 +46,12 @@ serial-over-TCP bridge. Every option is also a configuration file key
                        and RTS at start and when it is silent (the
                        auto-reset circuit of the SONOFF ZBDongle-E/-P and
                        ESP boards; not with rtscts)
+  --serial-reopen B    open a serial radio that failed (unplugged) again
+                       (default true); false: exit at once instead
+  --exit-on-radio-loss S
+                       exit (status 1) when a serial radio stays lost for S
+                       seconds (default 60; 0: never), so that systemd,
+                       Docker or the Supervisor start the daemon again
   --data-dir DIR       data directory (default /var/lib/zigbee-rs-hub)
   --listen ADDR        HTTP bind address, HOST or HOST:PORT (default 0.0.0.0)
   --port N             HTTP port (default 8080): web UI on /, API on /api
@@ -247,6 +255,10 @@ pub struct Config {
     pub baud_set: bool,
     pub flow: Flow,
     pub reset: Reset,
+    /// Open a lost serial port again.
+    pub serial_reopen: bool,
+    /// Exit when a serial port stays lost this long (`None`: never).
+    pub exit_on_radio_loss: Option<std::time::Duration>,
     pub token: Option<String>,
     pub name: Option<String>,
     pub log_level: log::LevelFilter,
@@ -273,6 +285,8 @@ impl Default for Config {
             baud_set: false,
             flow: Flow::None,
             reset: Reset::None,
+            serial_reopen: true,
+            exit_on_radio_loss: Some(std::time::Duration::from_secs(DEFAULT_RADIO_LOSS_S)),
             token: None,
             name: None,
             log_level: log::LevelFilter::Info,
@@ -305,6 +319,8 @@ const KEYS: &[&str] = &[
     "baud",
     "flow",
     "reset",
+    "serial_reopen",
+    "exit_on_radio_loss",
     "token",
     "name",
     "log_level",
@@ -578,6 +594,22 @@ impl Config {
             }
             "flow" => self.flow = Flow::parse(v).ok_or_else(|| bad("none, rtscts or xonxoff"))?,
             "reset" => self.reset = Reset::parse(v).ok_or_else(|| bad("none or dtr-rts"))?,
+            "serial_reopen" => {
+                self.serial_reopen = boolean(v).ok_or_else(|| bad("true or false"))?
+            }
+            "exit_on_radio_loss" => {
+                // Seconds; true: the default, false: never.
+                let secs = match v.to_ascii_lowercase().as_str() {
+                    "true" | "yes" | "on" => DEFAULT_RADIO_LOSS_S,
+                    "false" | "no" | "off" | "never" => 0,
+                    s => s
+                        .parse::<u64>()
+                        .ok()
+                        .filter(|s| *s <= 86_400)
+                        .ok_or_else(|| bad("seconds (0: never), true or false"))?,
+                };
+                self.exit_on_radio_loss = (secs > 0).then(|| std::time::Duration::from_secs(secs));
+            }
             "token" => {
                 if v.chars().any(|c| c.is_whitespace() || c.is_control()) {
                     return Err("token: no spaces".into());
@@ -669,7 +701,7 @@ impl Config {
     pub fn describe(&self) -> String {
         let radio = self.radio.as_ref().map_or("-".into(), Radio::to_string);
         format!(
-            "config file: {}\ndata_dir: {}\nlisten: {}\nradio: {radio}\nbackend: {}\nbaud: {}\nflow: {}\nreset: {}\ntoken: {}\nlog_level: {}\nota_store_mb: {}\ntrusted_proxy: {}\nha_discovery: {}\n",
+            "config file: {}\ndata_dir: {}\nlisten: {}\nradio: {radio}\nbackend: {}\nbaud: {}\nflow: {}\nreset: {}\nserial_reopen: {}\nexit_on_radio_loss: {}\ntoken: {}\nlog_level: {}\nota_store_mb: {}\ntrusted_proxy: {}\nha_discovery: {}\n",
             self.file
                 .as_ref()
                 .map_or("none".into(), |p| p.display().to_string()),
@@ -679,6 +711,9 @@ impl Config {
             self.baud,
             self.flow.as_str(),
             self.reset.as_str(),
+            self.serial_reopen,
+            self.exit_on_radio_loss
+                .map_or("never".into(), |d| format!("{} s", d.as_secs())),
             if self.token.is_some() {
                 "configured"
             } else {
@@ -695,6 +730,7 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
     fn args(s: &str) -> Vec<String> {
         s.split_whitespace().map(String::from).collect()
@@ -791,6 +827,38 @@ mod tests {
         assert_eq!(c.bind_addr(), "[::1]:8099");
         let c = load("--radio=sim --listen=:: --port=81", &[], None).unwrap();
         assert_eq!(c.bind_addr(), "[::]:81");
+    }
+
+    #[test]
+    fn a_lost_serial_radio() {
+        let c = load("--radio /dev/ttyUSB0", &[], None).unwrap();
+        assert!(c.serial_reopen);
+        assert_eq!(c.exit_on_radio_loss, Some(Duration::from_secs(60)));
+        let c = load(
+            "--radio /dev/ttyUSB0 --serial-reopen false --exit-on-radio-loss=15",
+            &[],
+            None,
+        )
+        .unwrap();
+        assert!(!c.serial_reopen);
+        assert_eq!(c.exit_on_radio_loss, Some(Duration::from_secs(15)));
+        for never in ["0", "false", "never"] {
+            let c = load(
+                "--radio /dev/ttyUSB0",
+                &[("ZRH_EXIT_ON_RADIO_LOSS", never)],
+                None,
+            )
+            .unwrap();
+            assert_eq!(c.exit_on_radio_loss, None, "{never}");
+        }
+        let json = r#"{"radio": "/dev/ttyACM0", "exit_on_radio_loss": 120, "serial_reopen": true}"#;
+        let c = load("--config /o.json", &[], Some(("/o.json", json))).unwrap();
+        assert_eq!(c.exit_on_radio_loss, Some(Duration::from_secs(120)));
+        assert!(
+            load("--radio /dev/ttyUSB0 --exit-on-radio-loss soon", &[], None)
+                .unwrap_err()
+                .contains("seconds")
+        );
     }
 
     #[test]
