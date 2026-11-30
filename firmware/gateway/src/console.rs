@@ -150,6 +150,7 @@ fn info_text() -> String {
         s += "\r\n";
     }
     s += &format!("{}\r\n", esp::memory_report());
+    s += &format!("reset: {}\r\n", cpanic::reset_kind());
     s += &format!("last ESP-IDF panic: {}\r\n", cpanic::last().unwrap_or_else(|| "none recorded".into()));
     if let Some(p) = cpanic::last_panic() {
         s += &format!("previous boot panicked: {p}\r\n");

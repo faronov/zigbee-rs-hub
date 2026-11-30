@@ -1,7 +1,10 @@
 import importlib.util
+import io
 from pathlib import Path
+import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from unittest import mock
@@ -204,6 +207,43 @@ class DongleImageTests(unittest.TestCase):
                 out = subprocess.run([sys.executable, "-c", code], cwd=tmp, capture_output=True, text=True, check=True)
                 with self.subTest(case=name):
                     self.assertTrue(out.stdout.startswith(want), out.stdout)
+
+
+class ElfTests(unittest.TestCase):
+    def test_the_app_image_names_the_elf_it_was_made_from(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            elf = Path(tmp, "tbr-hub")
+            elf.write_bytes(b"\x7fELF built")
+            image = bytearray(0x100)
+            image[release_images.APP_ELF_SHA256:release_images.APP_ELF_SHA256 + 32] = bytes.fromhex(release_images.sha256(elf))
+            self.assertEqual(release_images.check_elf("b", bytes(image), elf), release_images.sha256(elf))
+            elf.write_bytes(b"\x7fELF rebuilt")
+            with self.assertRaises(release_images.ReleaseError):
+                release_images.check_elf("b", bytes(image), elf)
+
+    @unittest.skipUnless(shutil.which("zstd"), "zstd not installed")
+    def test_elf_archive_holds_every_elf_and_their_sums_reproducibly(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            a, b = Path(tmp, "a"), Path(tmp, "b")
+            a.write_bytes(b"\x7fELF a" * 1000)
+            b.write_bytes(b"\x7fELF b")
+            out = Path(tmp, "dist")
+            out.mkdir()
+            elfs = [("zrh-donglem-0.5.0.elf", b), ("tbr-hub-0.5.0-8mb-opi.elf", a)]
+            entry = release_images.elf_archive(elfs, out, "0.5.0", 1_700_000_000)
+            self.assertEqual([p.name for p in out.iterdir()], ["zigbee-rs-hub-0.5.0-elf.tar.zst"], "no temporary tar left")
+            self.assertEqual(entry["name"], "zigbee-rs-hub-0.5.0-elf.tar.zst")
+            self.assertEqual(entry["elf_sha256"], {"tbr-hub-0.5.0-8mb-opi.elf": release_images.sha256(a), "zrh-donglem-0.5.0.elf": release_images.sha256(b)})
+            first = (out / entry["name"]).read_bytes()
+            self.assertEqual(release_images.elf_archive(elfs, out, "0.5.0", 1_700_000_000)["sha256"], entry["sha256"])
+            self.assertEqual((out / entry["name"]).read_bytes(), first)
+            tar = subprocess.run(["zstd", "-dc", str(out / entry["name"])], capture_output=True, check=True).stdout
+            with tarfile.open(fileobj=io.BytesIO(tar)) as t:
+                self.assertEqual(t.getnames(), ["ELF-SHA256SUMS", "tbr-hub-0.5.0-8mb-opi.elf", "zrh-donglem-0.5.0.elf"])
+                self.assertEqual(t.extractfile("tbr-hub-0.5.0-8mb-opi.elf").read(), a.read_bytes())
+                sums = t.extractfile("ELF-SHA256SUMS").read().decode()
+                self.assertIn(f"{release_images.sha256(b)}  zrh-donglem-0.5.0.elf\n", sums)
+                self.assertTrue(all(m.mtime == 1_700_000_000 and m.uid == 0 and m.uname == "" for m in t.getmembers()))
 
 
 if __name__ == "__main__":

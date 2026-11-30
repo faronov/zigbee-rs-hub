@@ -425,11 +425,10 @@ impl App {
         let web2 = web.clone();
         let developer = Arc::new(AtomicBool::new(false));
         let dev2 = developer.clone();
-        thread::Builder::new()
-            .name("hub-app".into())
-            .stack_size(cfg.stack_size)
-            .spawn(move || Runner::new(records, coord, net, events, cfg, st, jobs, catalog, web2, dev2).run(rx, stop))
-            .expect("hub-app thread");
+        hub_coord::thread::spawn("hub-app", cfg.stack_size, move || {
+            Runner::new(records, coord, net, events, cfg, st, jobs, catalog, web2, dev2).run(rx, stop)
+        })
+        .expect("hub-app thread");
         App { tx, status, stopped, next_session: Arc::new(AtomicU32::new(1)), web, radio: backend.radio, developer }
     }
 
@@ -792,6 +791,7 @@ impl Runner {
         admin.start_worker();
         admin.load_clock(&*records);
         admin.load_developer(&*records, &mut api);
+        admin.load_crash(&*records);
         let mut r = Self {
             records,
             cfg,

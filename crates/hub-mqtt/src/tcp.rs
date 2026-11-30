@@ -216,11 +216,7 @@ impl Transport for TcpTransport {
         let ka = Duration::from_secs(u64::from(o.keepalive_s));
         let max = self.max;
         let diag = ConnDiag::new(o.username.is_none());
-        let h = thread::Builder::new()
-            .name("mqtt-rx".into())
-            .stack_size(self.stack)
-            .spawn(move || reader(c2, r, ka, max, diag, events))
-            .map_err(|e| e.to_string())?;
+        let h = hub_coord::thread::spawn("mqtt-rx", self.stack, move || reader(c2, r, ka, max, diag, events)).map_err(|e| e.to_string())?;
         self.conn = Some(conn);
         self.reader = Some(h);
         Ok(())

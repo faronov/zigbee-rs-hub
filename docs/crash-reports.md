@@ -1,0 +1,123 @@
+# Crash reports
+
+When the hub crashes it restarts by itself (the S3 falls back to its safe
+mode only after three crashes in a row). From API 1.7 (hub after 0.4.4) it
+also keeps a **crash report** that says which firmware crashed, when, why
+and where, with the log lines before the crash and, on the Thread Border
+Router board's S3, the core dump. The web UI shows them
+(Settings › Diagnostics › Crashes: Copy report, Download coredump), Home
+Assistant raises a repair issue for each one nobody has seen yet, and the
+API serves them (`hub/crash*`, device-support 14.6).
+
+## What a report holds
+
+| Field | Where it comes from |
+|---|---|
+| `firmware` {`version`, `commit`, `elf_sha256`} | written by the crashed firmware's panic handler: `esp_app_desc_t` version and ELF SHA-256, the git commit it was built from. A report survives a reflash, so the firmware is the crashed one's, not the running one's (`running` says whether they are the same) |
+| `boot_id`, `uptime_s`, `time` | the crashed boot: its `hub/system` `boot_id`, the uptime at the crash and the wall time (null while the clock was not set) |
+| `reset`, `kind`, `reason` | how the boot ended (below), the panic handler's kind (`abort`, `fault`, `interrupt watchdog`, `task watchdog`, `debug`) and ESP-IDF's reason: the exception, the abort text (`abort() was called at PC 0x… on core 0`) or the assert text |
+| `panic` | the Rust panic's message with its thread (`thread 'zrhp-link' panicked at …`) |
+| `task`, `core`, `registers` | the crashed FreeRTOS task, PC, A0 (the caller), SP, EXCCAUSE, EXCVADDR |
+| `backtrace` | the panic handler's stack walk, as ESP-IDF's panic output prints it (up to 16 PCs; `backtrace_corrupted` when it stopped at an invalid frame) |
+| `alloc_failures` | failed heap allocations of the crashed boot: count, the last one's size, capabilities and time |
+| `log` | the crashed boot's last log lines (a 2 KiB ring in RTC memory that a reset keeps) |
+| `coredump` | the core dump this crash wrote (S3): size, ELF SHA-256 prefix, crashed PC and task |
+| `report` | all of it as Markdown, with the commands that decode it |
+
+The hub keeps the last three reports in its host store (`crash/r/<id>`,
+hub-scoped: kept whatever the network). IDs only grow, so a client never
+mistakes a later crash for one it has seen. A report stays until someone
+clears it (`hub/crash/clear`, the web UI's Clear); `hub/crash/ack` (Home
+Assistant's repair issue, the web UI's Seen) marks it seen.
+
+## Which resets are crashes
+
+`hub/system` `crash.reset` says how the current boot's reset came about:
+
+| `reset` | Meaning | Crash |
+|---|---|---|
+| `panic` | an exception, `abort()`, a failed assert, a Rust panic | yes |
+| `interrupt_watchdog`, `task_watchdog`, `watchdog` | a watchdog, and the panic handler ran | yes |
+| `external` | the EN/reset line, JTAG, USB, or a watchdog reset the panic handler never saw (a debugger or flash tool resets through the watchdogs) | no |
+| `brownout` | the supply voltage dropped: check the power supply | no |
+| `software`, `power_on`, `deep_sleep`, `other` | as named | no |
+
+Only crashes count toward the S3's crash streak (three in a row boot the
+safe mode) and the Dongle Max's ZRHP crash guard. Before, a watchdog reset
+from a JTAG flash counted too.
+
+## Core dump
+
+The S3 images write an ELF core dump to the `coredump` partition at every
+panic (the crashed task first, three more; ESP-IDF keeps it until the next
+panic). `hub/crash/coredump` reads it in pieces (base64, at most 8 KiB),
+and it belongs to the report of the crash that wrote it: the dump changed
+since the boot before (its length and checksum, kept in RTC memory) or its
+crashed PC is the panic record's, and its ELF SHA-256 is the record's.
+`hub/crash` marks a dump no kept report claims (`mismatch`: an older
+crash's, or its report was cleared). Clearing the report that owns it, or
+all reports, erases the dump. The classic ESP32 gateways (Dongle Max,
+SLZB-06) have no `coredump` partition in their tables: their reports have
+the panic handler's backtrace only.
+
+## Decoding a report
+
+Every hub release has `zigbee-rs-hub-<version>-elf.tar.zst`: the ELF of
+each image, and `ELF-SHA256SUMS`. The report's ELF SHA-256 names the file:
+
+```
+zstd -dc zigbee-rs-hub-0.4.5-elf.tar.zst | tar -x
+grep <elf_sha256> ELF-SHA256SUMS            # the ELF of the crashed image
+xtensa-esp32s3-elf-addr2line -pfiaC -e tbr-hub-0.4.5-4mb-dev-opi.elf <PCs of the report>
+espcoredump.py info_corefile -c dump.elf tbr-hub-0.4.5-4mb-dev-opi.elf
+```
+
+(`xtensa-esp32-elf-addr2line` for the classic ESP32's `zrh-*` images; the
+tools come with ESP-IDF, `esp-coredump` from pip.) The report already
+contains the `addr2line` line with its PCs. A development build's ELF is
+the one of that build (`target*/xtensa-*-espidf/release/`): the report's
+commit and ELF SHA-256 say which.
+
+**Silent assertions.** Every image builds ESP-IDF's `assert()` without its
+message (`CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_SILENT`). A failed assert
+is then a bare `abort()`: the report names the abort's caller (the PC in
+`abort() was called at PC 0x…`) and puts it first in the `addr2line`
+line, which gives the assert's file and line; only the asserted expression
+is missing. The messages cost too much: in the S3 4 MB octal image 48 KiB
+of flash and 4.8 KiB of internal RAM (2.6 KiB IRAM and 2.3 KiB DRAM: the
+messages of code that runs with the cache off), measured with
+`CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_ENABLE`; on the classic ESP32
+gateways about 5 KB of their scarcer internal RAM.
+
+## Thread names
+
+Rust threads are FreeRTOS tasks named after their `std::thread::Builder`
+name (`hub_coord::thread::spawn`; 15 characters at most): `zrhp-link`,
+`zrhp-rx`, `hub-app`, `hub-mqtt`, `ezsp-worker`, … instead of `pthread`
+for all of them, in the report's `task`, the core dump and `hub cpu`.
+
+## Log times
+
+`hub/logs` and the kept log stamp a line with the local time only once the
+clock is set and the hub's time zone applied; before, with the uptime
+(`+12.345`). Until 0.4.4 the lines between a restart and the application's
+start had the UTC time with the local format: two hours early in Eastern
+Europe.
+
+## Cost
+
+The kept log takes 2 KiB of RTC slow memory (of 8 KiB; 4.9 KiB used in the
+S3 image, 2.8 KiB in the Dongle Max's), the panic record 412 B; internal
+RAM about 0.1 KiB (the previous boot's record is on the heap). The images
+grew by about 45 KiB of flash (S3 4 MB octal: 2 836 784 → 2 882 560 B):
+the reports, their API and Markdown, the core dump reader and ESP-IDF's
+core dump summary, the thread names.
+
+## Home Assistant
+
+The integration (0.10.0) raises one repair issue per unseen report
+("zigbee-rs hub crashed"), with the report. Its fix flow saves the report
+and the core dump to `/config/zigbee_rs_hub/crash/` (with a download link
+for administrators), opens a prefilled GitHub issue on request (Home
+Assistant sends nothing itself) and marks the report seen. The service
+`zigbee_rs_hub.save_crash_report` saves a report too.

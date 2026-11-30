@@ -133,7 +133,7 @@ fn printable(b: &[u8]) -> String {
 
 /// Run the probe (on its own thread: the host keeps a few KiB on the stack).
 pub fn info(init: bool) -> String {
-    let run = std::thread::Builder::new().name("ezsp-probe".into()).stack_size(12 * 1024).spawn(move || probe(init));
+    let run = hub_coord::thread::spawn("ezsp-probe", 12 * 1024, move || probe(init));
     match run.map(|h| h.join()) {
         Ok(Ok(s)) => s,
         Ok(Err(_)) => "probe thread panicked\r\n".into(),
@@ -356,7 +356,7 @@ pub fn config(sets: &[&str]) -> String {
             None => return format!("bad `{a}`: ID=value, e.g. 0x06=16\r\n"),
         }
     }
-    let run = std::thread::Builder::new().name("ezsp-probe".into()).stack_size(12 * 1024).spawn(move || config_run(pairs));
+    let run = hub_coord::thread::spawn("ezsp-probe", 12 * 1024, move || config_run(pairs));
     match run.map(|h| h.join()) {
         Ok(Ok(s)) => s,
         Ok(Err(_)) => "probe thread panicked\r\n".into(),

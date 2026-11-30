@@ -357,7 +357,7 @@ fn spawn_claim(recover: bool) -> Result<(), Refusal> {
     let need = region().map_err(|e| refused("no_partition", e))?.assess().map_err(|e| refused("flash_error", format!("flash: {e}")))?;
     hub_store::files::claim_check(need, recover, claimed_before()).map_err(|e| refused(e.code(), e.to_string()))?;
     *LAST.lock().unwrap() = None;
-    let spawned = std::thread::Builder::new().name("files-claim".into()).stack_size(8192).spawn(move || {
+    let spawned = hub_coord::thread::spawn("files-claim", 8192, move || {
         info!("files: claiming{}", if recover { " again, keeping the copy" } else { "" });
         let result = region().map_err(|e| ("no_partition", e)).and_then(|mut r| {
             let c = if recover { r.recover() } else { r.claim() };

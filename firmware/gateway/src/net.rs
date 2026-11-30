@@ -170,7 +170,7 @@ fn spawn(p: Pending, ssid: String, pass: String) {
         *PENDING.lock().unwrap() = Some(p);
         return;
     }
-    let spawned = std::thread::Builder::new().name("wifi".into()).stack_size(6144).spawn(move || {
+    let spawned = hub_coord::thread::spawn("wifi", 6144, move || {
         if p.has_eth {
             wait_for_fallback();
         }

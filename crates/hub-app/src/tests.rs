@@ -822,6 +822,10 @@ struct TestPlatform {
     ring: Option<crate::LogRing>,
     /// Free heap the platform reports (None: unknown).
     heap: std::sync::Mutex<Option<(usize, usize)>>,
+    /// The previous boot's crash, the core dump in flash, this boot's ID.
+    crash: std::sync::Mutex<Option<crate::crash::Report>>,
+    dump: std::sync::Mutex<Option<(crate::crash::Coredump, Vec<u8>)>>,
+    boot: Option<u32>,
 }
 
 impl crate::Platform for TestPlatform {
@@ -829,7 +833,7 @@ impl crate::Platform for TestPlatform {
         *self.heap.lock().unwrap()
     }
     fn system(&self) -> J {
-        json!({"version": "test", "uptime_s": 12, "heap": {"free": 65000, "min_free": 57000}})
+        json!({"version": "test", "uptime_s": 12, "heap": {"free": 65000, "min_free": 57000}, "crash": {"crashed": false}})
     }
     fn wifi_channel(&self) -> Option<u8> {
         Some(6)
@@ -855,7 +859,30 @@ impl crate::Platform for TestPlatform {
         self.ring.as_ref().map(|r| r.lines(max)).unwrap_or_default()
     }
     fn features(&self) -> Vec<&'static str> {
-        vec!["wifi", "reboot", "logs", "token_rotate"]
+        vec!["wifi", "reboot", "logs", "token_rotate", "crash"]
+    }
+    fn take_crash(&self) -> Option<crate::crash::Report> {
+        self.crash.lock().unwrap().take()
+    }
+    fn firmware(&self) -> Option<crate::crash::Firmware> {
+        Some(crate::crash::Firmware { version: "tbr-hub-9.9.9".into(), commit: "c0ffee".into(), elf_sha256: "ab".repeat(32) })
+    }
+    fn coredump(&self) -> Option<crate::crash::Coredump> {
+        self.dump.lock().unwrap().as_ref().map(|d| d.0.clone())
+    }
+    fn coredump_read(&self, offset: usize, buf: &mut [u8]) -> Result<usize, String> {
+        let g = self.dump.lock().unwrap();
+        let b = &g.as_ref().ok_or("erased")?.1;
+        let n = buf.len().min(b.len().saturating_sub(offset));
+        buf[..n].copy_from_slice(&b[offset..offset + n]);
+        Ok(n)
+    }
+    fn coredump_erase(&self) -> Result<(), String> {
+        *self.dump.lock().unwrap() = None;
+        Ok(())
+    }
+    fn boot_id(&self) -> Option<u32> {
+        self.boot
     }
 }
 
@@ -1419,6 +1446,83 @@ fn hub_info_changes_are_announced() {
     assert!(!m.contains(&json!("tx_power")) && m.contains(&json!("ncp_log")), "{ev}");
     assert_eq!(ev.get("coordinator_ieee"), None, "unchanged fields are not repeated: {ev}");
     assert_eq!(maint(3), ev["maintenance"]);
+    app.shutdown();
+}
+
+#[test]
+fn crash_reports_and_the_core_dump_in_chunks() {
+    use base64::Engine;
+    use crate::crash::{Coredump, Firmware, Report};
+    let r = rig(Store::volatile());
+    let fw = Firmware { version: "tbr-hub-9.9.8".into(), commit: "0123456789ab".into(), elf_sha256: "cd".repeat(32) };
+    let dump = Coredump { size: 10_000, elf_sha256: "cdcdcdcdc".into(), pc: 0x4037_c318, task: "zrhp-link".into() };
+    let bytes: Vec<u8> = (0..10_000u32).map(|i| (i * 7 % 251) as u8).collect();
+    let crashed = Report {
+        reset: "panic".into(),
+        kind: "abort".into(),
+        reason: "abort() was called at PC 0x421bd48c on core 0".into(),
+        firmware: fw.clone(),
+        boot_id: Some("0badf00d".into()),
+        pc: 0x4037_c318,
+        backtrace: vec![0x4037_c315, 0x421b_d489],
+        coredump: Some(dump.clone()),
+        log: vec!["+1.000 INFO hub: started".into()],
+        ..Report::default()
+    };
+    let p = Arc::new(TestPlatform {
+        crash: std::sync::Mutex::new(Some(crashed)),
+        dump: std::sync::Mutex::new(Some((dump, bytes.clone()))),
+        boot: Some(0x1234_abcd),
+        ..TestPlatform::default()
+    });
+    let app = admin_app(&r, Some(p.clone()));
+    let (sid, rx) = session(&app);
+    let sys = call(&app, sid, &rx, 1, json!({"type": "hub/system"}));
+    let sys = ok(&sys);
+    // The platform's boot ID is the one its crash records keep.
+    assert_eq!(sys["boot_id"], "1234abcd");
+    assert_eq!((sys["crash"]["records"].as_u64(), sys["crash"]["unacked"].as_u64()), (Some(1), Some(1)), "{sys}");
+    assert_eq!(sys["crash"]["last"]["version"], "tbr-hub-9.9.8");
+    let info = call(&app, sid, &rx, 2, json!({"type": "hub/info"}));
+    assert!(ok(&info)["maintenance"].as_array().unwrap().contains(&json!("crash")));
+    let l = call(&app, sid, &rx, 3, json!({"type": "hub/crash"}));
+    let l = ok(&l);
+    let rec = &l["records"][0];
+    assert_eq!((rec["id"].as_u64(), rec["acked"].as_bool(), rec["running"].as_bool()), (Some(1), Some(false), Some(false)), "{l}");
+    assert_eq!(rec["coredump_available"], true);
+    assert_eq!(rec["backtrace"], json!(["0x4037c315", "0x421bd489"]));
+    let text = rec["report"].as_str().unwrap();
+    assert!(text.contains("crash report #1") && text.contains("`tbr-hub-9.9.8`, commit `0123456789ab`") && text.contains("espcoredump.py"), "{text}");
+    assert_eq!(l["coredump"]["record"], 1);
+    assert_eq!((l["coredump"]["mismatch"].as_bool(), l["coredump"]["running"].as_bool()), (Some(false), Some(false)));
+    assert_eq!(l["firmware"]["version"], "tbr-hub-9.9.9");
+    // The dump's ELF in chunks.
+    let mut got = Vec::new();
+    for (i, want_done) in [false, false, true].into_iter().enumerate() {
+        let c = call(&app, sid, &rx, 10 + i as u64, json!({"type": "hub/crash/coredump", "offset": got.len(), "length": 4096}));
+        let c = ok(&c);
+        assert_eq!((c["size"].as_u64(), c["done"].as_bool(), c["record"].as_u64()), (Some(10_000), Some(want_done), Some(1)));
+        got.extend(base64::engine::general_purpose::STANDARD.decode(c["data"].as_str().unwrap()).unwrap());
+    }
+    assert_eq!(got, bytes);
+    let c = call(&app, sid, &rx, 20, json!({"type": "hub/crash/coredump", "length": 1_000_000}));
+    assert_eq!(base64::engine::general_purpose::STANDARD.decode(ok(&c)["data"].as_str().unwrap()).unwrap().len(), crate::crash::CHUNK_MAX);
+    let c = call(&app, sid, &rx, 21, json!({"type": "hub/crash/coredump", "offset": 10_001}));
+    assert_eq!(err_code(&c), "invalid_value");
+    // Seen, then removed with the dump it owns.
+    let a = call(&app, sid, &rx, 30, json!({"type": "hub/crash/ack", "record": 1}));
+    assert_eq!(ok(&a)["acked"], 1);
+    let sys = call(&app, sid, &rx, 31, json!({"type": "hub/system"}));
+    assert_eq!(ok(&sys)["crash"]["unacked"], 0);
+    let c = call(&app, sid, &rx, 32, json!({"type": "hub/crash/clear", "record": 7}));
+    assert_eq!(err_code(&c), "not_found");
+    let c = call(&app, sid, &rx, 33, json!({"type": "hub/crash/clear", "record": 1}));
+    assert_eq!(ok(&c), &json!({"cleared": 1, "coredump_erased": true}));
+    assert!(p.dump.lock().unwrap().is_none());
+    let l = call(&app, sid, &rx, 34, json!({"type": "hub/crash"}));
+    assert_eq!((ok(&l)["records"].as_array().map(Vec::len), &ok(&l)["coredump"]), (Some(0), &J::Null));
+    let c = call(&app, sid, &rx, 35, json!({"type": "hub/crash/coredump"}));
+    assert_eq!(err_code(&c), "not_found");
     app.shutdown();
 }
 

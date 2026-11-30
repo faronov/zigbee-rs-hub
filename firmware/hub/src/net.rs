@@ -74,7 +74,7 @@ pub fn ap() -> Option<(u8, i8)> {
 }
 
 fn spawn(app: Option<App>, modem: Modem<'static>, ssid: String, pass: String, on_up: Box<dyn Fn(bool) + Send>) {
-    let spawned = std::thread::Builder::new().stack_size(8192).spawn(move || {
+    let spawned = hub_coord::thread::spawn("wifi", 8192, move || {
         if let Err(e) = run(app, modem, ssid, pass, on_up) {
             set_state(format!("error: {e}"));
         }

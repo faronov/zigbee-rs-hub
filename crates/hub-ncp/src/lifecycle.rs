@@ -373,11 +373,7 @@ impl Hub {
         });
         let hub = Hub { inner };
         let worker = hub.clone();
-        thread::Builder::new()
-            .name("hub-lifecycle".into())
-            .stack_size(12 * 1024)
-            .spawn(move || worker.run(events))
-            .expect("hub lifecycle thread");
+        hub_coord::thread::spawn("hub-lifecycle", 12 * 1024, move || worker.run(events)).expect("hub lifecycle thread");
         hub
     }
 

@@ -195,13 +195,10 @@ impl ZnpCoordinator {
             shared.clone(),
             events.clone(),
         ));
-        let handle = thread::Builder::new()
-            .name("znp-worker".into())
-            .stack_size(stack)
-            .spawn(move || {
-                let mut worker = worker;
-                worker.run()
-            })?;
+        let handle = hub_coord::thread::spawn("znp-worker", stack, move || {
+            let mut worker = worker;
+            worker.run()
+        })?;
         let admin = super::ZnpAdmin {
             shared: shared.clone(),
         };

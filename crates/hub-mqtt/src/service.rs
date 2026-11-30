@@ -335,10 +335,7 @@ impl MqttService {
         let (tx, rx) = sync_channel(CHANNEL);
         let sh = self.shared.clone();
         let tx2 = tx.clone();
-        let spawned = thread::Builder::new()
-            .name("hub-mqtt".into())
-            .stack_size(self.shared.svc.stack_size)
-            .spawn(move || run(sh, cfg, tx2, rx));
+        let spawned = hub_coord::thread::spawn("hub-mqtt", self.shared.svc.stack_size, move || run(sh, cfg, tx2, rx));
         match spawned {
             Ok(h) => *ctl = Some((tx, h)),
             Err(e) => {

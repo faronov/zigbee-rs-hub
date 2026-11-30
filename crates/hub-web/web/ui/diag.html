@@ -11,7 +11,7 @@
 const dgX=n=>n==null?null:hex(n,4),dgL=a=>(a||[]).map(dgX).join(" ")||"–";
 // Copy: the Clipboard API (secure contexts only), else the JSON selected
 // in its text field (a hub on http://<ip>/).
-const dgCopy=(j,ta,dt)=>(navigator.clipboard?navigator.clipboard.writeText(j):Promise.reject()).catch(()=>{dt.open=true;ta.select();if(!document.execCommand("copy"))throw 0}).then(()=>toast("Diagnostics copied"),()=>toast("Copy failed: select the JSON below"));
+const dgCopy=(j,ta,dt,m="Diagnostics")=>(navigator.clipboard?navigator.clipboard.writeText(j):Promise.reject()).catch(()=>{dt.open=true;ta.select();if(!document.execCommand("copy"))throw 0}).then(()=>toast(m+" copied"),()=>toast("Copy failed: select the text below"));
 function dgPanel(id){const box=el("div",{id:"dg-"+id},el("h3",{},"Diagnostics"));
  call("devices/diagnostics",{device:id}).then(r=>{const d=devs[id]||{},f=r.fingerprint||{},l=r.layers||[],t=l[l.length-1]||{},es=dEnts(id),dl=el("dl",{class:"kv dg"}),
   j=JSON.stringify({device:d,entities:es,states:es.map(e=>states[e.uid]).filter(Boolean),hub_diagnostics:r},null,1),ta=el("textarea",{rows:12,readonly:"",spellcheck:"false"},j),dt=el("details",{},el("summary",{class:"mut"},"JSON"),ta);
@@ -23,4 +23,18 @@ function dgPanel(id){const box=el("div",{id:"dg-"+id},el("h3",{},"Diagnostics"))
    ["Not supported by this firmware",(r.catalog_refused||[]).join("; ")],["Unknown attributes",(r.unknown_attributes||[]).length],["Tuya data points",(r.tuya_dps||[]).length],["Interview",r.interview_partial&&"partial"],["Schema error",r.schema_error]]);
   box.append(dl,el("div",{class:"row acts"},el("button",{onclick:()=>dgCopy(j,ta,dt)},"Copy JSON"),el("button",{onclick:()=>save("zigbee-rs-hub-diagnostics-"+(d.ieee||id).replace(/[^\w.-]/g,"_")+".json",j)},"Download JSON")),dt)}).catch(e=>box.append(el("p",{class:"warn"},e.message)));
  return box}
+// ---- Crash reports: Settings › Diagnostics › Crashes ----
+// hub/crash (API 1.7): the kept records, newest first, each with its
+// Markdown report (Copy report: version, commit, backtrace and how to
+// decode it) and, when the core dump in flash is its crash's, Download
+// coredump (hub/crash/coredump in chunks, the ELF core file). Seen acks
+// it (Home Assistant's repair issue too); Clear removes all and the dump.
+function crShow(){const box=$("#cr"),r0=()=>crShow();call("hub/crash").then(r=>{box.textContent="";
+ if(!r.records.length)box.append(el("p",{class:"mut"},"No crash kept"+(r.coredump?"; a core dump of an earlier crash is in flash":"")));
+ for(const c of r.records){const ta=el("textarea",{rows:12,readonly:"",spellcheck:"false"},c.report),dt=el("details",{},el("summary",{class:"mut"},"Report"),ta);
+  box.append(el("h3",{},"Crash #"+c.id+(c.acked?"":" (new)")),el("p",{},[c.time&&new Date(c.time*1e3).toLocaleString(),c.reset.replace(/_/g," "),c.firmware.version,c.task].filter(Boolean).join(" · ")+": "+(c.panic||c.reason)),
+   el("div",{class:"row acts"},el("button",{onclick:()=>dgCopy(c.report,ta,dt,"Report")},"Copy report"),c.coredump_available?el("button",{onclick:e=>busy(e.target,crDump(c)).catch(x=>toast(x.message))},"Download coredump"):null,c.acked?null:el("button",{onclick:()=>act("hub/crash/ack",{record:c.id}).then(r0,()=>{})},"Seen")),dt)}
+ if(r.records.length||r.coredump)box.append(el("div",{class:"row acts"},el("button",{onclick:()=>confirm("Remove the crash records and the core dump?")&&act("hub/crash/clear").then(r0,()=>{})},"Clear")))}).catch(e=>box.textContent=e.message)}
+async function crDump(c){const p=[];let d;do{d=await call("hub/crash/coredump",{offset:p.reduce((n,u)=>n+u.length,0),length:8192});p.push(Uint8Array.from(atob(d.data),x=>x.charCodeAt(0)))}while(!d.done&&p[p.length-1].length);
+ const a=el("a",{href:URL.createObjectURL(new Blob(p)),download:"zigbee-rs-hub-crash-"+c.id+"-coredump.elf"});document.body.append(a);a.click();a.remove()}
 </script>

@@ -179,7 +179,7 @@ fn background(name: &'static str, f: impl FnOnce(&Hub) -> Result<String, String>
         return "error: not in hub mode\r\n".into();
     };
     let hub = hub.clone();
-    let spawned = std::thread::Builder::new().stack_size(8192).spawn(move || match f(&hub) {
+    let spawned = hub_coord::thread::spawn(name, 8192, move || match f(&hub) {
         Ok(msg) => info!("{name}: {msg}"),
         Err(e) => warn!("{name}: {e}"),
     });
@@ -211,6 +211,7 @@ fn extension(words: &[&str]) -> Option<String> {
             if let Some(Some(t)) = PREV_TASKS.get() {
                 s += &format!("previous boot, last stack watch (free bytes): {t}\r\n");
             }
+            s += &format!("reset: {}\r\n", cpanic::reset_kind());
             if let Some(p) = cpanic::last_panic() {
                 s += &format!("previous boot panicked: {p}\r\n");
             }
@@ -525,7 +526,7 @@ fn load_prev_tasks() {
 }
 
 fn watch_stacks() {
-    let _ = std::thread::Builder::new().stack_size(4096).spawn(move || loop {
+    let _ = hub_coord::thread::spawn("stack-watch", 4096, move || loop {
         let p = &raw mut TASKS;
         let text = tasks_snapshot();
         let n = text.len().min(512 - 6);
@@ -630,13 +631,13 @@ fn main() {
     let _ = PREV_STAGE.set(unsafe { (&raw const STAGE).read_volatile() });
     let _ = PREV_STAGE_HEAP.set(unsafe { (&raw const STAGE_HEAP).read_volatile() });
     load_prev_tasks();
-    let _ = cpanic::last_panic();
-    cpanic::record_panics();
-    cpanic::count_boot();
-    cpanic::record_alloc_failures();
-    info!("tbr-hub {} starting", env!("CARGO_PKG_VERSION"));
+    cpanic::init();
+    hub_coord::thread::set_namer(cpu::task_name);
+    info!("tbr-hub {} starting (commit {}), reset: {}", env!("CARGO_PKG_VERSION"), cpanic::COMMIT, cpanic::reset_kind());
     resources::log();
-    let crashed = tbr_bridge::recovery::crashed_last_boot();
+    // Only a boot whose panic handler ran crashed: a watchdog reset from
+    // a debugger or flash tool is no crash (cpanic::reset_kind).
+    let crashed = cpanic::crashed_last_boot();
     if crashed {
         unsafe { (&raw mut CRASH_REASON).write_volatile(0x4352_0000 | esp_idf_svc::sys::esp_reset_reason()) };
     }

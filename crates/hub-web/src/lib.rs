@@ -396,13 +396,16 @@ for(const order of [S.modules,S.modules.slice().reverse()]){
         for f in Features::all() {
             let b = build(f);
             let mut need = std::vec!["ctEv", "ctFind", "ctSerial"];
+            if b.modules.iter().any(|m| m.name == "diag") {
+                need.push("dgPanel");
+            }
             for m in &b.modules {
                 need.push(match m.name {
                     "conv" => "onTab.conv",
                     "catalog" => "onTab.catalog",
                     "zcl" => "zFrame",
                     "mig" => "mgRead",
-                    "diag" => "dgPanel",
+                    "diag" => "crShow",
                     _ => "otEv",
                 });
             }

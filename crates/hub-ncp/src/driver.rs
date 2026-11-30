@@ -738,10 +738,7 @@ where
     };
 
     let reader_shared = shared.clone();
-    thread::Builder::new()
-        .name("zrhp-rx".into())
-        .stack_size(4096)
-        .spawn(move || {
+    hub_coord::thread::spawn("zrhp-rx", 4096, move || {
             let _ = rx.clear_input();
             let mut buf = vec![0u8; 1024];
             while !reader_shared.stop.load(Ordering::SeqCst) {
@@ -761,15 +758,11 @@ where
                 }
             }
             reader_shared.reader_done.store(true, Ordering::SeqCst);
-        })
-        .expect("zrhp reader thread");
+    })
+    .expect("zrhp reader thread");
 
     let stack = cfg.stack_size;
-    thread::Builder::new()
-        .name("zrhp-link".into())
-        .stack_size(stack)
-        .spawn(move || Driver::new(cfg, tx, cookie, events_tx, shared).run(inputs))
-        .expect("zrhp driver thread");
+    hub_coord::thread::spawn("zrhp-link", stack, move || Driver::new(cfg, tx, cookie, events_tx, shared).run(inputs)).expect("zrhp driver thread");
     (client, events)
 }
 

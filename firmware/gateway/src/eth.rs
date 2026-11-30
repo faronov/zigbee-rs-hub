@@ -107,7 +107,7 @@ pub fn start(parts: EthParts, sys_loop: EspSystemEventLoop, report: impl Fn(Stri
         }
     };
     report("down (no link)".into(), false, String::new());
-    let spawned = std::thread::Builder::new().name("eth".into()).stack_size(4096).spawn(move || {
+    let spawned = hub_coord::thread::spawn("eth", 4096, move || {
         let mut last = String::new();
         loop {
             let up = eth.is_up().unwrap_or(false);

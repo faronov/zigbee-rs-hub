@@ -205,14 +205,11 @@ impl EzspCoordinator {
             shared.clone(),
             events.clone(),
         ));
-        let handle = thread::Builder::new()
-            .name("ezsp-worker".into())
-            .stack_size(stack)
-            .spawn(move || {
-                let mut worker = worker;
-                worker.run()
-            })
-            .map_err(HostError::Io)?;
+        let handle = hub_coord::thread::spawn("ezsp-worker", stack, move || {
+            let mut worker = worker;
+            worker.run()
+        })
+        .map_err(HostError::Io)?;
         let admin = super::EzspAdmin {
             shared: shared.clone(),
         };
