@@ -1,12 +1,13 @@
 //! zigbee-rs-hub application runtime (stage 2): the device and entity
 //! engine (`hub-devices`) on a coordinator backend: the ZRHP host core
-//! (`hub-ncp`, feature `zrhp`, default) or an EmberZNet NCP (`hub-ezsp`,
-//! feature `ezsp`).
+//! (`hub-ncp`, feature `zrhp`, default), an EmberZNet NCP (`hub-ezsp`,
+//! feature `ezsp`) or a TI Z-Stack 3.x.0 coordinator (`hub-znp`, feature
+//! `znp`).
 //!
 //! | Module | Contents |
 //! |---|---|
 //! | [`backend`] | the backend the app runs on ([`Backend`]: coordinator, administration, the hub's records and whose they are) |
-//! | [`transport`] | the engine's `ZigbeeTransport` on a `hub_coord::Coordinator` (ZRHP: `hub_ncp::coord::ZrhpCoordinator`, EZSP: `hub_ezsp::coord::EzspCoordinator`) |
+//! | [`transport`] | the engine's `ZigbeeTransport` on a `hub_coord::Coordinator` (ZRHP: `hub_ncp::coord::ZrhpCoordinator`, EZSP: `hub_ezsp::coord::EzspCoordinator`, ZNP: `hub_znp::coord::ZnpCoordinator`) |
 //! | [`registry`] | device registry and user definitions in the host store journal (`hubdata`) |
 //! | [`removed`] | the devices the operator removed: the NCP device import does not bring them back |
 //! | [`app`] | the app thread: engine, `ApiServer` sessions, registry, 1 s tick |
@@ -64,6 +65,7 @@ mod tests_baseline;
 mod tests_groups;
 #[cfg(all(test, feature = "zrhp"))]
 mod tests_owner;
-// One suite on both backends (ZRHP and EZSP, simulated NCPs).
+// One suite on every backend (ZRHP, EZSP and, with `znp`, ZNP; simulated
+// NCPs).
 #[cfg(all(test, feature = "zrhp", feature = "ezsp"))]
 mod tests_backends;

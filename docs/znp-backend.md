@@ -7,10 +7,14 @@ backend for TI Z-Stack 3.x.0 coordinator firmware ("ZNP"): `hub-coord`'s
 the EZSP backend (`docs/ezsp-backend.md`) wherever the two stacks allow.
 
 **Status: host-tested** against the simulated Z-Stack NCP of
-`hub_znp::sim` (the backend's own tests). The hub app's `Backend::znp`,
-`hubctl --backend znp`, the hub-app scenario suite on the ZNP backend, a
-firmware feature and a run on a CC2652P stick come with the integration
-PR.
+`hub_znp::sim` (the backend's own tests and the hub-app scenario suite on
+every backend), and **run on one CC2652P USB stick** (SONOFF ZBDongle-P,
+Koenkk's Z-Stack 3.x.0 coordinator 20250321) from `hubctl` on a Mac: the
+session, forming, resuming, permit join, groups, TX power, energy scan,
+channel change, tables, backup, and a restore onto the stick ("On a
+CC2652P stick" below). No device has joined it yet. In no firmware image
+yet: the TI-radio boards (SLZB-06, -06p7, SONOFF Dongle-MP10, UZG-01 with
+a remote radio) need an image with it first ("In the firmware").
 
 ## Targets
 
@@ -90,10 +94,10 @@ the application's job threads and hands its work to the worker.
 5. With a network: `AF_REGISTER` of every hub endpoint (a duplicate is
    success) and `ZDO_MSG_CB_REGISTER(0xFFFF)`: every ZDO frame reaches the
    host raw (`ZDO_MSG_CB_INCOMING`), as zigpy-znp does. Without a network
-   both wait until forming brought it up: on a CC2652P stick a formation
-   with an endpoint registered reported the coordinator started 57 to
-   93 s after the commissioning request, 3.5 to 11 s without one (four
-   runs on a quiet channel). The simulator reproduces the delay
+   both wait until forming brought it up: on the CC2652P stick a
+   formation with an endpoint registered reported the coordinator started
+   57 to 93 s after the commissioning request, 3.5 to 11 s without one
+   (four runs on a quiet channel). The simulator reproduces the delay
    (`sim::FORMATION_WITH_ENDPOINTS_MS`), so a regression fails the tests.
 6. `SYS_GET_EXT_ADDR`; with the network up, the NIB, the active network
    key (`NWK_ACTIVE_KEY_INFO`: its key ID for the ownership tag) and the
@@ -163,7 +167,7 @@ session must report no network. Z-Stack announces no NWK leave here:
 | APS group | `AF_DATA_REQUEST_EXT`, group mode | `Sent` at once; the late confirm is swallowed |
 | ZDO (source endpoint 0) | `AF_DATA_REQUEST_EXT` to endpoint 0 with the engine's own sequence number (zigpy-znp's raw ZDO path) | `Sent`: Z-Stack gives ZDO no confirm |
 | group membership | `ZDO_EXT_ADD_GROUP` (a duplicate is success; `APS_TABLE_FULL` refused), `ZDO_EXT_REMOVE_GROUP` (not a member: success) | in NV: kept across resets |
-| permit join | `ZDO_MGMT_PERMIT_JOIN_REQ` to 0xFFFC (mode 0x0F), the coordinator too before 20210708; to one router: that router's `ZDO_MGMT_PERMIT_JOIN_RSP` | `permit_join_s` from the request (no `ZDO_PERMIT_JOIN_IND` came on a CC2652P stick) |
+| permit join | `ZDO_MGMT_PERMIT_JOIN_REQ` to 0xFFFC (mode 0x0F), the coordinator too before 20210708; to one router: that router's `ZDO_MGMT_PERMIT_JOIN_RSP` | `permit_join_s` from the request (no `ZDO_PERMIT_JOIN_IND` came on the stick) |
 | device removal | the address is forgotten; `ZDO_EXT_SEC_APS_REMOVE_REQ` through the parent when a router parented it, `ZDO_REMOVE_LINK_KEY`; the engine sends Mgmt_Leave_req itself | |
 | device inventory | the address manager (extended NV `ADDRMGR`, one read per entry: 285 entries on Koenkk's builds) | |
 | Green Power | refused (`CoordError::Unsupported`) | |
@@ -285,7 +289,7 @@ stick's NV holds, plus `nwk_margin`, below 2³²); then the session ends,
 the NV is cleared and the NCP reset, a temporary network formed on the
 backup's channel (PAN 0xFFFF, random extended PAN ID and key: Z-Stack
 creates the network's NV items when it forms one; zigpy-znp forms on
-15/20/25, where a noisy channel took minutes on a CC2652P stick), the NCP
+15/20/25, where a noisy channel took minutes on the stick), the NCP
 reset again, then written: the NIB (the backup's network, coordinator
 0x0000), `EXTENDED_PAN_ID`, `APS_USE_EXT_PANID`, `PRECFGKEY`, `CHANLIST`,
 `LOGICAL_TYPE`, the active and alternate key, `TCLK_SEED` (the seed that
@@ -296,6 +300,108 @@ hashed TCLK entries with `tx + aps_margin`, unhashed keys in the link key
 tables), zigpy-znp's migration item and `HAS_CONFIGURED_ZSTACK3`. A new
 session resumes the restored network and it is verified (extended PAN
 ID, PAN ID, key); the report gives the NWK frame counter read back.
+
+## In the hub app
+
+- **hub-app feature `znp`** (`dep:hub-znp`): `Backend::znp(transport,
+  clock, ZnpOptions, store)` builds the backend with `NcpNvRecords`
+  (records in the hub's own store, the TX power the operator set, the
+  shared traffic flag, the watchdog's memory `znp/watchdog`), as
+  `Backend::ezsp`. With only `znp` the app links
+  no hub-ncp, zigbee-zrhp or hub-ezsp (CI checks the tree).
+- **`tests_backends` and the migration tests run on every backend**
+  (`cargo test -p hub-app --features ezsp,znp`): join, interview, partial
+  interviews, reports and commands, remotes bound to group 901, groups
+  and permit join, forming where there is no network, removals, imports
+  (a Zigbee2MQTT Z-Stack backup with its TCLK seed restored onto the
+  simulated stick), and ZNP's own: a backup restored onto a new stick
+  (IEEE rewritten, keys and the seed written, the device's link key the
+  backup's), a stick reset (the session resumes, traffic flows; after
+  a reset into another network nothing queued goes out), and the join
+  kinds: with joining closed an admission is a rejoin (logged and counted
+  as one; a removed device is asked to leave again), with joining open a
+  join, also through a router the backend opened joining on while the
+  hub's own window is closed.
+- **hubctl**: `--backend znp --sim [--sim-devices] serve` (the simulated
+  stick with a network and three devices in its address manager) and
+  `--backend znp --serial PATH [--baud N] [--no-reset] [--znp-trace]
+  serve` (a real stick; `--znp-trace` logs every MT byte).
+- **CI**: job "hub-app on the ZNP backend"; hub-znp fmt, clippy (with and
+  without features), its tests without the backend (`std` only) and its
+  dependency tree (no hub-ncp, zigbee-zrhp, hub-ezsp).
+- **Linux daemon** (`zigbee-rs-hub`, separate branch): `backend = znp`
+  builds `Backend::znp` over the serial port or TCP the same way.
+
+## In the firmware
+
+`zrh-gateway` and `zrh-donglem` have a feature `znp` (in no image): it
+compiles the backend in, and the setting `ncp backend znp` (console) then
+starts the hub on it over the board's NCP UART without asking the NCP,
+the board's NCP reset line as the hardware reset and the NCP health
+watchdog's (`znp::BoardLine`; held while an NCP updater has the UART,
+`ncp::watchdog_hold`). The images of boards
+with a TI radio will turn it on: the SLZB-06 family's profile exists
+(`hub_core::profile::SLZB_06`, untested; its image `zrh-slzb06` runs EZSP
+for the EFR32 models), an image for its TI models (SLZB-06, -06p7) and a
+Dongle-MP10 profile are follow-ups; the Dongle-M has an MG24 and keeps
+EZSP/ZRHP. `tbr-hub` (Thread BR board) does not link hub-znp.
+
+Size on the classic ESP32 (`zrh-donglem`, release, ESP-IDF 5.5.1):
+
+| Image | `.flash.text` | `.flash.rodata` | IRAM, DRAM | App image |
+|---|---|---|---|---|
+| without `znp` | 2 751 704 | 462 356 | 100 487, 33 828 | 3 332 352 |
+| with `znp` | 2 859 208 (+107 504) | 472 436 (+10 080) | unchanged | 3 449 936 (+117 584, 3.5 %) |
+
+`tools/size-report.py` attributes 92.6 KB of code to `hub_znp` (the rest
+is the app's generic code instantiated for it); for comparison
+`hub_ezsp` 124 KB and `hub_ncp` 109 KB in the same image. The Dongle-M's
+`ota_1` slot (6 MiB) keeps 2.7 MiB free.
+
+## On a CC2652P stick
+
+SONOFF ZBDongle-P (CC2652P, 352 KiB flash, CP2102: RTS → RESET, DTR →
+DIO15 backdoor), its earlier image backed up, flashed through the TI ROM
+bootloader (hwlab `tibsl`) with Koenkk's
+`CC1352P2_CC2652P_launchpad_coordinator_20250321` (the variant Koenkk's
+table names for this stick; the CCFG keeps the bootloader and its
+backdoor), then driven by `hubctl --backend znp --serial
+/dev/cu.usbserial-0001 serve` on macOS:
+
+- **Session**: `SYS_VERSION` product 1, MT 2.7.1, build 20250321; 36-byte
+  association entries. The stick does not answer the first pings after
+  the port opens (macOS's CP210x driver pulses the lines on open); the
+  RTS reset brings it up, its `SYS_RESET_IND` 3.6 to 4.4 s later (hence
+  the 6 s window), so a session starts in 5 to 11 s: connect ~5 s, the
+  soft reset 1.9 to 3.3 s, `ZDO_STARTUP_FROM_APP` of a stored network
+  3.3 s. Koenkk's build already has every stack setting but
+  `CONCENTRATOR_DISCOVERY` (60) and `SRC_RTG_EXPIRY_TIME` (10).
+- **Resume**: a stored network comes up as `STARTUP_FROM_APP` "restored",
+  `STATE_CHANGE_IND` 9, then BDB notifications 13 (network restored) and
+  8 (formation failure: normal after a restore, zigpy-znp notes it).
+- **Forming**: on channel 25 in 4 s once the endpoints wait for the
+  network (90 s before, with them registered). On channel 15 (Wi-Fi
+  nearby, energy 120/255) 56 s once, and twice not within 150 s in a
+  bare MT script: hence the 120 s timeout and the late take-up.
+- **Energy scan**: 16 channels in 2.5 s; channels 21–23 busy (Wi-Fi), 25
+  the quietest. Both `ZDO_MGMT_NWK_UPDATE_NOTIFY` and the raw notify
+  arrive (one result).
+- **Permit join** (60 s, then 0): `ZDO_MGMT_PERMIT_JOIN_REQ` 0xFFFC,
+  `ZDO_MGMT_PERMIT_JOIN_RSP` success; no `ZDO_PERMIT_JOIN_IND`.
+- **Groups**: `ZDO_EXT_ADD_GROUP` endpoint 1, group 1: success.
+- **TX power** 5 dBm: success, applied again after a channel change.
+- **Channel change** 25 → 24: update ID 1, the NIB on 24.
+- **Tables**: Mgmt_Lqi to the coordinator (no neighbors yet).
+- **Backup and restore**: a backup of the network (24, PAN 0x0893), then
+  another network formed (channel 15), then the backup restored with
+  `force` and `confirm` in ~35 s: extended PAN ID, PAN ID, channel,
+  update ID, key and TCLK seed equal to the backup's; the NWK frame
+  counter started at 12 501 (`floor_raised`: above the replaced
+  network's counters, plus the margin).
+- **Not yet**: a device joining the stick (the lab's devices belong to
+  other networks), so the AF and ZDO data path with a real device, the
+  joins, announcements and leaves are host-tested only; an unprompted
+  reset of the stick; a restore onto another stick.
 
 ## Not verified, known gaps
 
@@ -310,7 +416,7 @@ ID, PAN ID, key); the report gives the NWK frame counter read back.
   table refuses with `APS_TABLE_FULL`.
 - Energy to dBm is an estimate.
 - The frame counter restore delta behaviour of real Z-Stack builds beyond
-  one CC2652P stick (Z-Stack writes the counter to NV in steps).
+  the stick (Z-Stack writes the counter to NV in steps).
 - Active scan, Green Power, fragmentation, firmware update (TI ROM
   bootloader over the board's BSL line) and a TCP transport (a separate
   PR) are follow-ups.

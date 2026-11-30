@@ -240,6 +240,7 @@ fn command(words: &[&str]) -> String {
         ["ncp"] => ncp::status_text(),
         ["ncp", "backend", b] => match hub_app::backend::select::Setting::parse(b) {
             Some(s) => stored(ncp::set_backend(s), &format!("backend {b} from the next boot (`restart`)")),
+            None if cfg!(feature = "znp") => "usage: ncp backend <auto|ezsp|zrhp|znp>\r\n".into(),
             None => "usage: ncp backend <auto|ezsp|zrhp>\r\n".into(),
         },
         ["ncp" | "mg24", "flash", opts @ ..] => {

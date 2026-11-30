@@ -147,6 +147,18 @@ pub fn start(board: &BoardProfile) -> Option<App> {
             let _ = ZRHP.set(hub.clone());
             Backend::zrhp(hub)
         }
+        // A TI Z-Stack coordinator on the NCP UART (`ncp backend znp`).
+        #[cfg(feature = "znp")]
+        BackendKind::Znp => {
+            let port = crate::znp::BackendPort::from_claim(claim);
+            let opts = hub_znp::coord::ZnpOptions {
+                baud: board.uart.line.baud,
+                flow_control: board.uart.line.flow,
+                line: Some(Arc::new(crate::znp::BoardLine)),
+                ..Default::default()
+            };
+            Backend::znp(port, hub_znp::SystemClock::default(), opts, store)
+        }
         _ => {
             let port = ezsp::BackendPort::from_claim(claim);
             let link = LINK.get_or_init(Arc::default).clone();
@@ -174,6 +186,8 @@ pub fn start(board: &BoardProfile) -> Option<App> {
     let _ = APP.set(app.clone());
     match detection.backend {
         BackendKind::Zrhp => info!("hub: application started on the ZRHP backend (zigbee-rs NCP)"),
+        #[cfg(feature = "znp")]
+        BackendKind::Znp => info!("hub: application started on the ZNP backend ({} Bd)", board.uart.line.baud),
         _ => info!("hub: application started on the EZSP backend ({} Bd)", board.uart.line.baud),
     }
     ncp::after_start();

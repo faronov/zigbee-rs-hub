@@ -162,22 +162,25 @@ variants: its 4 MB images omit MQTT and include the console.
 ### Coordinator backends (cargo features)
 
 The application runs on a coordinator backend chosen at build time
-(`docs/coordinator-boundary.md` §6, `docs/ezsp-backend.md`):
+(`docs/coordinator-boundary.md` §6, `docs/ezsp-backend.md`,
+`docs/znp-backend.md`):
 
 | Build | Backend features | Notes |
 |---|---|---|
 | `tbr-hub` (Thread BR board) | `zrhp` (default; exactly one, else `compile_error!`) | the H2 NCP speaks ZRHP; not marked in the image (`app`, `mqtt`, `advanced`, `ota`, `ota-store` are) |
-| `hub-app` | `zrhp` (default), `ezsp`, both, or none | `App::start_backend(Backend::zrhp(hub) / Backend::ezsp(…))`; `App::start`/`start_with` need `zrhp` |
+| `hub-app` | `zrhp` (default), `ezsp`, `znp`, any together, or none | `App::start_backend(Backend::zrhp(hub) / Backend::ezsp(…) / Backend::znp(…))`; `App::start`/`start_with` need `zrhp` |
 | `hub-mqtt`, `hub-ota` | none | link no hub-ncp or zigbee-zrhp (CI checks the tree) |
-| `hubctl` | `zrhp` + `ezsp` | `--sim` / `--serial` (ZRHP); `--backend ezsp --sim` (the EZSP simulated NCP, `serve`) |
+| `hubctl` | `zrhp` + `ezsp` + `znp` | `--sim` / `--serial` (ZRHP); `--backend ezsp --sim` (the EZSP simulated NCP, `serve`); `--backend znp --sim` or `--serial PATH` (a TI Z-Stack 3.x.0 coordinator stick, `serve`) |
 | `zrh-donglem` (Dongle Max) | `ezsp` (hub-app `ezsp`, `advanced`, `ota-store`) | the hub app on SONOFF's stock EmberZNet NCP (`docs/dongle-max.md`); no ZRHP code |
 
 ```sh
 cargo test -p hub-app                                         # ZRHP, OTA store (defaults)
 cargo test -p hub-app --no-default-features --features zrhp   # the 4 MB images' app
 cargo test -p hub-app --features ezsp                         # + EZSP: one suite on both backends
+cargo test -p hub-app --features ezsp,znp                     # + ZNP: the suite on all three
 cargo build -p hub-app --no-default-features                  # an app without a backend
 hubctl --backend ezsp --sim --sim-devices serve               # the app on the EZSP simulated NCP
+hubctl --backend znp --serial /dev/ttyUSB0 serve              # the app on a Z-Stack coordinator stick
 ```
 
 ## Device support
@@ -250,6 +253,7 @@ compiler prototype: [`tools/zdefc-proto/`](tools/zdefc-proto/).
 | `crates/hub-ota` | Zigbee OTA Upgrade server (cluster 0x0019): OTA file format, streamed images, image store (inactive app slot, 8 MB), server state machine, simulated OTA client ([`docs/ota.md`](docs/ota.md)) |
 | `crates/hub-app` | Stage 2: the engine on a coordinator backend (`Backend`: ZRHP with feature `zrhp`, EZSP with `ezsp`), transport, device registry in the host store and its ownership (`NcpNv` decision for EZSP), app thread with the API sessions, catalog verifier (trusted keys) |
 | `crates/hub-ezsp` | ASH + EZSP host for EmberZNet NCPs (EZSP 13–18), simulated NCP, the EZSP coordinator backend ([`docs/ezsp-backend.md`](docs/ezsp-backend.md)) |
+| `crates/hub-znp` | TI MT (ZNP) host for Z-Stack 3.x.0 coordinator firmware (CC2652P/P7, CC1352P, CC2674P10), simulated Z-Stack NCP, the ZNP coordinator backend ([`docs/znp-backend.md`](docs/znp-backend.md)) |
 | `crates/hub-mqtt` | Zigbee2MQTT-compatible MQTT bridge: topics, payloads and exposes from the hub's entities, HA MQTT discovery, the bridge thread with reconnects; a desktop MQTT client and a test broker |
 | `crates/hub-ncp` | Phase 1: portable ZRHP host core (`std`): link driver, sessions/resume, client API, NCP lifecycle, `FW_*` streaming, host store journal, simulated NCP (`sim`) |
 | `tools/hubctl` | Phase 1: `hub-ncp` on a desktop: the real NCP through the bridge, or `--sim`; the hub app on the EZSP simulated NCP (`--backend ezsp --sim`) |

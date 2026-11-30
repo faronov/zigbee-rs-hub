@@ -31,6 +31,11 @@
 //!    console on the calling thread ([`console`]), with the way back to
 //!    SONOFF's application in `ota_0` ([`slots`]).
 //!
+//! With the feature `znp` (in no image yet: the TI-radio boards' images
+//! will have it) the setting `ncp backend znp` starts the hub on the ZNP
+//! backend instead ([`znp`]: a TI Z-Stack 3.x.0 coordinator on the NCP
+//! UART), without asking the NCP.
+//!
 //! `restart bringup` boots once without the hub: the bring-up console
 //! with the MG24 probes ([`ezsp`], [`gecko`]). An image built for PSRAM
 //! that finds none does not start the hub either (a page says why); an
@@ -59,6 +64,8 @@ pub mod slots;
 pub mod uart;
 pub mod update;
 pub mod zrhp;
+#[cfg(feature = "znp")]
+pub mod znp;
 
 use std::sync::OnceLock;
 use std::time::Duration;
