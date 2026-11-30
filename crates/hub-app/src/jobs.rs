@@ -440,9 +440,6 @@ pub fn run(
             Ok(text) => result_frame(job, kind, false, text),
             Err(e) => end_text("job_result", job, kind, Some(e), cancelled),
         };
-        if let Ok(f) = frame {
-            out(JobOut::Reply(sid, f));
-        }
         let ev = end_text(if r.is_ok() { "job_done" } else { "job_failed" }, job, kind, r.as_ref().err(), cancelled);
         let kept = match r {
             Ok(text) => {
@@ -455,6 +452,12 @@ pub fn run(
             }
             Err(_) => false,
         };
+        // Ended before its result goes out: a client that starts the next
+        // job on it is not refused `busy`.
+        drop(done);
+        if let Ok(f) = frame {
+            out(JobOut::Reply(sid, f));
+        }
         // A new network map the other clients can fetch (API 1.4; not in
         // the event: a map of tens of KB to every subscriber, besides the
         // requester's `job_result`, would overrun a session's send budget).
@@ -462,7 +465,6 @@ pub fn run(
         if kept && kind == TOPOLOGY {
             out(JobOut::Event(serde_json::json!({"topic": "topology_updated", "job": job})));
         }
-        drop(done);
         out(JobOut::Event(ev.map_or(J::Null, |t| jv(&t))));
     });
     let task = match exec.worker {
