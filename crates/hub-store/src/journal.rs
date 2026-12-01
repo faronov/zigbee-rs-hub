@@ -733,7 +733,10 @@ impl<F: Flash> Journal<F> {
             }
         }
         let Some(sector) = self.seqs.iter().position(|s| *s == Some(self.live_from)) else {
-            self.live_from += 1;
+            // A gap (sectors given back, or a damaged header far ahead):
+            // on to the next sector there is, not one sequence at a time.
+            let next = self.seqs.iter().flatten().copied().filter(|s| *s > self.live_from).min();
+            self.live_from = next.unwrap_or(self.head_seq).min(self.head_seq);
             return Ok(true);
         };
         let mut torn = 0;
@@ -1687,6 +1690,32 @@ mod tests {
         flash.budget = None;
         let j = Journal::open(flash).unwrap();
         assert!(j.state().kv_pending.is_none());
+    }
+
+    /// A sector numbered far ahead of the others (a damaged header with its
+    /// CRC right, found by the `store_journal` fuzz target): the oldest
+    /// live sequence went up one at a time across the gap, so `compact`
+    /// ran for billions of steps, and the bounded compaction of every
+    /// commit never reached a sector to free.
+    #[test]
+    fn a_gap_in_the_sequence_is_crossed_at_once() {
+        let mut flash = MemFlash::new(4, 256);
+        flash.write(0, &header_bytes(0)).unwrap();
+        flash.write(256, &header_bytes(4_000_000_000)).unwrap();
+        let mut j = Journal::open(flash).unwrap();
+        j.commit(Change::Device(dev(1))).unwrap();
+        let state = j.state().clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let r = j.compact();
+            let _ = tx.send((r.is_ok(), j));
+        });
+        let (ok, j) = rx.recv_timeout(std::time::Duration::from_secs(10)).expect("compact ends");
+        assert!(ok);
+        assert_eq!(j.state(), &state);
+        assert_eq!(j.stats().live_sectors, 1);
+        let j = Journal::open(j.into_flash()).unwrap();
+        assert_eq!(j.state(), &state);
     }
 
     #[test]
