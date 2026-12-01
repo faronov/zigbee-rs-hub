@@ -127,8 +127,11 @@ pub struct HostState {
 }
 
 /// Values up to this size are kept in RAM ([`KvData::Inline`]); larger
-/// ones are read from the journal when asked for.
-pub const KV_INLINE: usize = 128;
+/// ones are read from the journal when asked for. No more than where a
+/// value is in the journal takes: compact device records and last values
+/// (~70–250 B, one or two per device) are read from flash, not kept in
+/// RAM, which a hub without PSRAM does not have to spare.
+pub const KV_INLINE: usize = 16;
 
 /// Where a key/value record's value is.
 #[derive(Debug, Clone, PartialEq, Eq)]

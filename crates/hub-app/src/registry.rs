@@ -2,10 +2,16 @@
 //! 16.1: the registry lives in the 128 KiB host store journal in
 //! `hubdata`).
 //!
-//! Keys: `dev/<device id>` → JSON [`DeviceSnapshot`] (plain: a deflate
-//! compressor needs ~250 KB of RAM, which a hub without PSRAM does not
-//! have; deflated values written by earlier builds are still read);
-//! `udef/<definition id>` → zdef CBOR of a user definition, `usrc/<id>` →
+//! Keys: `dev/<device id>` → the compact record of its [`DeviceSnapshot`]
+//! (`hub_devices::record`, ~250 B where its JSON took ~2 KB). A record in
+//! the JSON of a build before 0.5.0 is read and stored compact by the
+//! first sweep, [`SWEEP_MS`] after the start; one that cannot be read or
+//! decoded is kept as it is and listed ([`Registry::unreadable`]), never
+//! deleted by the hub itself: `devices/remove` with `force` deletes a
+//! device's ([`Registry::forget`]). A device record not loaded (that, or
+//! beyond the engine's limit) is not replaced by a device the engine made
+//! otherwise (the NCP device import, a rejoin), only once the device was
+//! paired again ([`Registry::release`]). `udef/<definition id>` → zdef CBOR of a user definition, `usrc/<id>` →
 //! its source text for the editor (`{"format", "text"}`). A device is
 //! written when the engine reports it added or changed, and in a sweep
 //! every [`SWEEP_MS`]; the store skips identical values, and a snapshot
@@ -27,6 +33,7 @@ use hub_devices::hub::zgroups::{BIND_KEY, GROUP_KEY};
 use hub_devices::hub::{Hub as Engine, HubEvent, device_of_uid};
 use hub_devices::model::LayerSource;
 use hub_devices::persist::DeviceSnapshot;
+use hub_devices::record;
 use hub_devices::reporting::DEFAULTS_KEY;
 use hub_devices::transport::ZigbeeTransport;
 use hub_devices::zdef_adapter::{ZdefSchemaDecoder, load_cbor};
@@ -45,19 +52,22 @@ pub const SWEEP_MS: Millis = 30_000;
 /// Coalescing delay of event-driven writes.
 pub const FLUSH_MS: Millis = 2_000;
 
-/// Snapshot bytes as stored.
+/// Snapshot bytes as stored: its compact record.
 pub fn encode(s: &DeviceSnapshot) -> Vec<u8> {
-    s.to_bytes()
+    record::encode(s)
 }
 
-/// Stored bytes → snapshot (plain JSON, or raw deflate from earlier builds).
+/// Stored bytes → snapshot: a compact record, or the JSON of a build
+/// before 0.5.0 (feature `json-migration`; without it such a record is
+/// kept unread).
 pub fn decode(b: &[u8]) -> Result<DeviceSnapshot, String> {
-    if b.first() == Some(&b'{') {
-        return DeviceSnapshot::from_bytes(b);
+    match b.first() {
+        #[cfg(feature = "json-migration")]
+        Some(b'{') => DeviceSnapshot::from_bytes(b),
+        #[cfg(not(feature = "json-migration"))]
+        Some(b'{') => Err("the JSON of a release before 0.5.0: this image reads compact records only".into()),
+        _ => record::decode(b).map_err(|e| format!("compact record: {e}")),
     }
-    let json =
-        miniz_oxide::inflate::decompress_to_vec_with_limit(b, 256 * 1024).map_err(|e| format!("inflate: {e:?}"))?;
-    DeviceSnapshot::from_bytes(&json)
 }
 
 type Records = Vec<(String, Vec<u8>)>;
@@ -84,8 +94,14 @@ pub struct Registry {
     /// Stored records not loaded, kept in the store as they are (the sweep
     /// does not delete them): devices beyond the engine's limit
     /// (`max_devices`; an image with more memory loads them), and records
-    /// that could not be read (a write of the record replaces them).
+    /// that could not be read or decoded (a write of the record replaces
+    /// them).
     unloaded: VecSet<String>,
+    /// Those that could not be read or decoded, and why.
+    bad: VecMap<String, String>,
+    /// Device records not loaded that the device's new record may replace
+    /// (it was paired again).
+    released: VecSet<String>,
     /// Devices whose record the store refused (`storage full`): logged
     /// once, written again at every flush and sweep until it is taken.
     unsaved: VecSet<String>,
@@ -108,7 +124,7 @@ impl Registry {
         // `<format>\n<text>`.
         for key in srcs {
             let Some(v) = kv::get(kv, &key) else {
-                self.unreadable(key);
+                self.keep_unreadable(key, "could not be read");
                 continue;
             };
             if let Ok(v) = String::from_utf8(v)
@@ -119,7 +135,7 @@ impl Registry {
         }
         for key in udefs {
             let Some(cbor) = kv::get(kv, &key) else {
-                self.unreadable(key);
+                self.keep_unreadable(key, "could not be read");
                 continue;
             };
             match load_cbor(&cbor, LayerSource::User) {
@@ -143,7 +159,7 @@ impl Registry {
     /// each; one record at a time, restored as it is read (no copy of every
     /// record at once).
     pub fn load_network<T: ZigbeeTransport>(&mut self, kv: &dyn KvStore, engine: &mut Engine<T>, now: Millis) -> usize {
-        let (mut n, mut beyond) = (0, 0);
+        let (mut n, mut beyond, mut json) = (0, 0, 0);
         let gate = kv::with(kv, |s| {
             for key in s.keys(DEV) {
                 if engine.full() && engine.device(&key[DEV.len()..]).is_none() {
@@ -152,19 +168,30 @@ impl Registry {
                     continue;
                 }
                 let Some(bytes) = s.get(&key) else {
-                    self.unreadable(key);
+                    self.keep_unreadable(key, "could not be read");
                     continue;
                 };
-                match decode(&bytes).and_then(|s| engine.restore_device(s, Some(&ZdefSchemaDecoder), now)) {
+                let snapshot = match decode(&bytes) {
+                    Ok(snapshot) => snapshot,
+                    Err(e) => {
+                        self.keep_unreadable(key, &e);
+                        continue;
+                    }
+                };
+                json += usize::from(bytes.first() == Some(&b'{'));
+                match engine.restore_device(snapshot, Some(&ZdefSchemaDecoder), now) {
                     Ok(()) => n += 1,
-                    Err(e) => warn!("registry: {key}: {e}"),
+                    Err(e) => {
+                        warn!("registry: {key}: {e}; kept");
+                        self.unloaded.insert(key);
+                    }
                 }
             }
             let mut zg = s.keys(GROUP_KEY);
             zg.extend(s.keys(BIND_KEY));
             for key in zg {
                 let Some(v) = s.get(&key) else {
-                    self.unreadable(key);
+                    self.keep_unreadable(key, "could not be read");
                     continue;
                 };
                 if let Err(e) = engine.zg_import(&key, &v) {
@@ -173,6 +200,9 @@ impl Registry {
             }
             s.gate()
         });
+        if json > 0 {
+            info!("registry: {json} device records in the JSON of a release before 0.5.0: stored compact by the first sweep");
+        }
         if beyond > 0 {
             warn!(
                 "registry: {beyond} stored devices not loaded: the hub holds its limit of {} devices (no PSRAM); they stay stored",
@@ -326,10 +356,59 @@ impl Registry {
 }
 
 impl Registry {
-    /// A stored record that could not be read (the store logged why): kept.
-    fn unreadable(&mut self, key: String) {
-        warn!("registry: {key} could not be read: kept as it is");
+    /// A stored record that could not be read or decoded (logged why):
+    /// kept as it is.
+    fn keep_unreadable(&mut self, key: String, why: &str) {
+        warn!("registry: {key}: {why}; kept as it is");
+        self.bad.insert(key.clone(), why.to_string());
         self.unloaded.insert(key);
+    }
+
+    /// Stored records kept because they could not be read or decoded, and
+    /// why (`hub/system` `app.registry_unreadable`).
+    pub fn unreadable(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.bad.iter().map(|(k, why)| (k.as_str(), why.as_str()))
+    }
+
+    /// How many [`Registry::unreadable`].
+    pub fn unreadable_count(&self) -> usize {
+        self.bad.len()
+    }
+
+    /// Why the stored record of device `id` is not loaded (it could not be
+    /// read or decoded, the engine holds its limit), if so.
+    pub fn unloaded_device(&self, id: &str) -> Option<&str> {
+        let key = format!("{DEV}{id}");
+        self.unloaded.contains(&key).then(|| self.bad.get(&key).map_or("not loaded", String::as_str))
+    }
+
+    /// Deletes the stored record of device `id` that is not loaded, and its
+    /// last values (`devices/remove` with `force`). Only while the
+    /// records are this hub's.
+    pub fn forget(&mut self, kv: &dyn KvStore, id: &str) -> Result<(), String> {
+        let key = format!("{DEV}{id}");
+        kv::with(kv, |s| {
+            if !self.loaded || s.gate() != Gate::Open {
+                return Err("the device records are not this hub's now".to_string());
+            }
+            s.delete(&key).map_err(|e| format!("{key}: {e}"))?;
+            if let Err(e) = s.delete(&format!("{}{id}", crate::laststate::KEY)) {
+                warn!("registry: last values of {id}: {e}");
+            }
+            Ok(())
+        })?;
+        self.unloaded.remove(&key);
+        self.bad.remove(&key);
+        self.released.remove(&key);
+        Ok(())
+    }
+
+    /// Device `id` was paired again (a new join, or a rejoin or
+    /// announcement while joining is open): its new record replaces the
+    /// stored one not loaded. Whether there was one.
+    pub fn release(&mut self, id: &str) -> bool {
+        let key = format!("{DEV}{id}");
+        self.unloaded.contains(&key) && self.released.insert(key)
     }
 
     /// Writes `v` under `k` unless the store holds it already (one that
@@ -339,7 +418,8 @@ impl Registry {
     fn put(&mut self, s: &mut dyn kv::Kv, k: &str, v: &[u8]) {
         let network = self.loaded && s.gate() == Gate::Open;
         let unreadable = self.unloaded.contains(k);
-        if (!network && kv::scope(k) == Scope::Network) || (!unreadable && s.holds(k, v)) {
+        let kept = unreadable && k.starts_with(DEV) && !self.released.contains(k);
+        if (!network && kv::scope(k) == Scope::Network) || kept || (!unreadable && s.holds(k, v)) {
             return;
         }
         // The store would take the same value for the one it holds.
@@ -351,6 +431,8 @@ impl Registry {
             Ok(()) => {
                 self.writes += 1;
                 self.unloaded.remove(k);
+                self.bad.remove(k);
+                self.released.remove(k);
                 if let Some(id) = device
                     && self.unsaved.remove(id)
                 {
@@ -473,9 +555,13 @@ mod tests {
         reg.flush(&kv, &e, SWEEP_MS + 20, true);
         let keys = kv::with(&kv, |s| s.keys(DEV));
         assert_eq!(keys, [good, bad], "swept");
-        // It joins again: its new record replaces the damaged one.
+        // Made again (a rejoin, the NCP's tables) it does not replace the
+        // damaged record; paired again, its new record does.
         e.on_device_joined(0x00124B0000000002, 0x1002, SWEEP_MS + 30);
         reg.flush(&kv, &e, SWEEP_MS + 40, true);
+        assert!(kv.lock().unwrap().kv_read(bad).is_err(), "kept");
+        assert!(reg.release("zb:00124b0000000002"));
+        reg.flush(&kv, &e, SWEEP_MS + 45, true);
         assert!(kv.lock().unwrap().kv_read(bad).unwrap().is_some());
         e.forget_device("zb:00124b0000000002");
         reg.note(&e.drain_events(), SWEEP_MS + 50);
@@ -528,5 +614,179 @@ mod tests {
         assert!(!kv.lock().unwrap().stats().refusing);
         assert!(e.set_warning(&id, not_saved, false));
         assert!(e.device(&id).unwrap().cold.warnings.is_empty());
+    }
+
+    /// The JSON records of builds before 0.5.0: the analysis set of
+    /// hub-devices (lab hubs, goldens, engine-made records), by key.
+    fn json_records() -> Vec<(String, Vec<u8>)> {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../hub-devices/tests/records");
+        let mut v: Vec<(String, Vec<u8>)> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|x| x == "json"))
+            .map(|p| std::fs::read(p).unwrap())
+            .map(|b| (format!("{DEV}{}", DeviceSnapshot::from_bytes(&b).unwrap().id), b))
+            .collect();
+        v.sort();
+        // The same device with user settings: another address.
+        for i in 1..v.len() {
+            if v[i].0 == v[i - 1].0 {
+                let mut s = DeviceSnapshot::from_bytes(&v[i].1).unwrap();
+                let hub_devices::device::DeviceKind::Zigbee { ieee, .. } = &mut s.kind else { panic!("{}", s.id) };
+                *ieee += 1;
+                let id = format!("zb:{ieee:016x}");
+                for e in &mut s.entities {
+                    e.uid = e.uid.replacen(&s.id, &id, 1);
+                }
+                s.id = id;
+                v[i] = (format!("{DEV}{}", s.id), s.to_bytes());
+            }
+        }
+        v.sort();
+        v
+    }
+
+    /// The devices as the API shows them and as they are stored.
+    #[cfg(feature = "json-migration")]
+    fn devices(e: &Engine<MockTransport>) -> Vec<(serde_json::Value, DeviceSnapshot)> {
+        e.devices().map(|d| (d.record(), DeviceSnapshot::of(d))).collect()
+    }
+
+    fn records(kv: &Mutex<Store>) -> Vec<(String, Vec<u8>)> {
+        kv::with(kv, |s| s.keys(DEV).into_iter().map(|k| (k.clone(), s.get(&k).unwrap())).collect())
+    }
+
+    fn with_records(recs: &[(String, Vec<u8>)]) -> (Shared, Mutex<Store>) {
+        let flash = Shared(std::sync::Arc::new(Mutex::new(hub_store::MemFlash::new(32, 4096))));
+        let kv = Mutex::new(Store::open(Box::new(flash.clone())).unwrap());
+        kv::with(&kv, |s| recs.iter().for_each(|(k, v)| s.put(k, v).unwrap()));
+        (flash, kv)
+    }
+
+    /// A hub of a build before 0.5.0 (JSON records): its devices are
+    /// restored, the first sweep stores them compact (each record once),
+    /// and a restart reads the same devices from them.
+    #[test]
+    #[cfg(feature = "json-migration")]
+    fn json_records_are_stored_compact_by_the_first_sweep() {
+        let recs = json_records();
+        assert_eq!(recs.len(), 24);
+        let (_, kv) = with_records(&recs);
+        let (mut e, mut reg) = (engine(), Registry::default());
+        reg.load(&kv, &mut e, 0);
+        assert_eq!((reg.restored, reg.unreadable().count()), (recs.len(), 0));
+        let before = devices(&e);
+        reg.flush(&kv, &e, SWEEP_MS - 1, false);
+        assert_eq!(records(&kv), recs, "nothing before the sweep");
+        reg.flush(&kv, &e, SWEEP_MS, false);
+        assert_eq!(reg.writes as usize, recs.len());
+        let after = records(&kv);
+        assert!(after.iter().all(|(_, v)| v[0] == record::MAGIC));
+        let (json, compact): (usize, usize) =
+            (recs.iter().map(|r| r.1.len()).sum(), after.iter().map(|r| r.1.len()).sum());
+        assert!(compact * 6 < json, "{json} B of JSON, {compact} B compact");
+        // A restart: the same devices, nothing written again.
+        let (mut e2, mut reg2) = (engine(), Registry::default());
+        reg2.load(&kv, &mut e2, 0);
+        assert!(devices(&e2) == before);
+        reg2.flush(&kv, &e2, 2 * SWEEP_MS, true);
+        assert_eq!(reg2.writes, 0);
+    }
+
+    /// A power cut in the middle of that sweep leaves every record readable
+    /// (compact or still JSON, each write a journal record of its own): the
+    /// next start restores every device and its sweep stores the rest.
+    #[test]
+    #[cfg(feature = "json-migration")]
+    fn a_power_cut_in_the_migration_loses_no_device() {
+        let recs = json_records();
+        let mut mixed = 0;
+        for budget in [0, 150, 700, 1800, 3300, 5000] {
+            let (flash, kv) = with_records(&recs);
+            let (mut e, mut reg) = (engine(), Registry::default());
+            reg.load(&kv, &mut e, 0);
+            let before = devices(&e);
+            flash.0.lock().unwrap().budget = Some(budget);
+            reg.flush(&kv, &e, SWEEP_MS, false);
+            flash.0.lock().unwrap().budget = None;
+            drop(kv);
+            let kv = Mutex::new(Store::open(Box::new(flash.clone())).unwrap());
+            let compact = records(&kv).iter().filter(|(_, v)| v[0] == record::MAGIC).count();
+            mixed += usize::from(compact > 0 && compact < recs.len());
+            let (mut e2, mut reg2) = (engine(), Registry::default());
+            reg2.load(&kv, &mut e2, 0);
+            assert_eq!(reg2.restored, recs.len(), "cut after {budget} B: {compact} compact");
+            assert!(devices(&e2) == before, "cut after {budget} B");
+            reg2.flush(&kv, &e2, SWEEP_MS, false);
+            assert_eq!(reg2.errors, 0);
+            assert!(records(&kv).iter().all(|(_, v)| v[0] == record::MAGIC), "cut after {budget} B");
+        }
+        assert!(mixed >= 3, "cuts within the sweep: {mixed}");
+    }
+
+    /// Without the JSON reader (the lite edition) the records of builds
+    /// before 0.5.0 are kept as they are and listed: neither deleted by the
+    /// sweep nor replaced by the device made again, only once it is paired
+    /// again.
+    #[test]
+    #[cfg(not(feature = "json-migration"))]
+    fn without_the_json_reader_json_records_are_kept() {
+        let recs = json_records();
+        let (_, kv) = with_records(&recs);
+        let (mut e, mut reg) = (engine(), Registry::default());
+        reg.load(&kv, &mut e, 0);
+        assert_eq!((reg.restored, reg.unreadable_count()), (0, recs.len()));
+        let i = recs.iter().position(|(k, _)| k.starts_with("dev/zb:")).unwrap();
+        let id = &recs[i].0[DEV.len()..];
+        e.on_device_joined(u64::from_str_radix(&id[3..], 16).unwrap(), 0x1001, 1);
+        reg.note(&e.drain_events(), 1);
+        reg.flush(&kv, &e, SWEEP_MS + 10, true);
+        assert!(records(&kv) == recs, "kept");
+        assert!(reg.release(id));
+        reg.flush(&kv, &e, SWEEP_MS + 20, true);
+        let after = records(&kv);
+        assert_eq!(after[i].1[0], record::MAGIC, "replaced");
+        assert!(after.iter().enumerate().all(|(j, r)| j == i || *r == recs[j]));
+        assert_eq!(reg.unreadable_count(), recs.len() - 1);
+    }
+
+    /// A device record that cannot be decoded (a format of a later build,
+    /// damaged JSON) is neither restored nor deleted: it is listed, kept
+    /// through the sweeps, and replaced by the device's next record, or
+    /// deleted with its last values when the operator forgets it.
+    #[test]
+    fn a_record_that_cannot_be_decoded_is_kept_and_listed() {
+        let (mut e, mut reg) = (engine(), Registry::default());
+        let kv = Mutex::new(Store::volatile());
+        reg.load(&kv, &mut e, 0);
+        e.on_device_joined(0x00124B0000000001, 0x1001, 1);
+        reg.flush(&kv, &e, 2, true);
+        let later = [record::MAGIC, record::FORMAT + 1, 0, 1, 2];
+        let (b, c) = ("dev/zb:00124b0000000002", "dev/zb:00124b0000000003");
+        kv::with(&kv, |s| s.put(b, &later).and_then(|()| s.put(c, br#"{"v":1,"id":"#))).unwrap();
+        let (mut e, mut reg) = (engine(), Registry::default());
+        reg.load(&kv, &mut e, 10);
+        let listed: Vec<(&str, &str)> = reg.unreadable().collect();
+        assert_eq!(listed.iter().map(|l| l.0).collect::<Vec<_>>(), [b, c]);
+        assert!(listed.iter().all(|l| !l.1.is_empty()), "{listed:?}");
+        assert_eq!((reg.restored, reg.unloaded_device("zb:00124b0000000003")), (1, Some(listed[1].1)));
+        assert_eq!(reg.unloaded_device("zb:00124b0000000001"), None, "loaded");
+        for t in [SWEEP_MS + 10, 2 * SWEEP_MS + 10] {
+            reg.flush(&kv, &e, t, true);
+            assert_eq!(kv::with(&kv, |s| s.get(b)).as_deref(), Some(&later[..]), "kept");
+            assert!(kv::with(&kv, |s| s.get(c)).is_some(), "kept");
+        }
+        e.on_device_joined(0x00124B0000000002, 0x1002, 3 * SWEEP_MS);
+        reg.note(&e.drain_events(), 3 * SWEEP_MS);
+        reg.flush(&kv, &e, 3 * SWEEP_MS + FLUSH_MS, false);
+        assert_eq!(kv::with(&kv, |s| s.get(b)).as_deref(), Some(&later[..]), "kept: not paired again");
+        assert!(reg.release("zb:00124b0000000002") && !reg.release("zb:00124b0000000001"));
+        reg.flush(&kv, &e, 3 * SWEEP_MS + 2 * FLUSH_MS, true);
+        assert!(decode(&kv::with(&kv, |s| s.get(b)).unwrap()).is_ok(), "replaced");
+        assert_eq!(reg.unreadable().count(), 1);
+        kv::with(&kv, |s| s.put("st/zb:00124b0000000003", b"{}")).unwrap();
+        reg.forget(&kv, "zb:00124b0000000003").unwrap();
+        assert_eq!(kv::with(&kv, |s| s.keys("dev/").len() + s.keys("st/zb:00124b0000000003").len()), 2, "deleted");
+        assert_eq!((reg.unreadable().count(), reg.unloaded_device("zb:00124b0000000003")), (0, None));
     }
 }

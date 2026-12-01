@@ -211,7 +211,7 @@ fn uploads_install_fetch_restart_resume_and_corruption() {
     let file = |n: &str| std::fs::read(dir.join(n)).unwrap();
     let store = Store::open(Box::new(MemFlash::new(32, 4096)) as Box<dyn hub_ncp::store::Flash>).unwrap();
     let r = rig(store);
-    r.ncp.with_store(|s| s.kv_put(&format!("dev/{SML}"), &sml001_snapshot().to_bytes())).unwrap();
+    r.ncp.with_store(|s| s.kv_put(&format!("dev/{SML}"), &crate::registry::encode(&sml001_snapshot()))).unwrap();
     let flash: SharedFlash = Arc::new(Mutex::new(Box::new(MemData::new(1 << 20)) as Box<dyn DataFlash>));
     let mut id = 0;
 
@@ -446,7 +446,7 @@ fn published_catalog_resolves_a_ts011f_plug() {
         let store = Store::open(Box::new(MemFlash::new(32, 4096)) as Box<dyn hub_ncp::store::Flash>).unwrap();
         let r = rig(store);
         let snap = ts011f_snapshot("_TZ3000_gjnozsaz", app);
-        r.ncp.with_store(|s| s.kv_put(&format!("dev/{PLUG}"), &snap.to_bytes())).unwrap();
+        r.ncp.with_store(|s| s.kv_put(&format!("dev/{PLUG}"), &crate::registry::encode(&snap))).unwrap();
         let flash: SharedFlash = Arc::new(Mutex::new(Box::new(MemData::new(1 << 20)) as Box<dyn DataFlash>));
         let app_ = start(&r, &flash);
         let (sid, rx) = session(&app_);
@@ -505,7 +505,7 @@ fn fallbacks_to_ts011f_plug_1_are_marked_approximate() {
     let store = Store::open(Box::new(MemFlash::new(32, 4096)) as Box<dyn hub_ncp::store::Flash>).unwrap();
     let r = rig(store);
     for (s, _) in &devices {
-        r.ncp.with_store(|st| st.kv_put(&format!("dev/{}", s.id), &s.to_bytes())).unwrap();
+        r.ncp.with_store(|st| st.kv_put(&format!("dev/{}", s.id), &crate::registry::encode(&s))).unwrap();
     }
     let flash: SharedFlash = Arc::new(Mutex::new(Box::new(MemData::new(1 << 20)) as Box<dyn DataFlash>));
     let check = |app: &App, sid: u64, rx: &Rx| {
@@ -571,7 +571,7 @@ fn a_shard_of_another_device_does_not_end_a_recheck() {
     let store = Store::open(Box::new(MemFlash::new(32, 4096)) as Box<dyn hub_ncp::store::Flash>).unwrap();
     let r = rig(store);
     for s in [&p, &a] {
-        r.ncp.with_store(|st| st.kv_put(&format!("dev/{}", s.id), &s.to_bytes())).unwrap();
+        r.ncp.with_store(|st| st.kv_put(&format!("dev/{}", s.id), &crate::registry::encode(&s))).unwrap();
     }
     let flash: SharedFlash = Arc::new(Mutex::new(Box::new(MemData::new(1 << 20)) as Box<dyn DataFlash>));
     let app = start(&r, &flash);
@@ -645,7 +645,7 @@ fn an_update_recheck_survives_a_shared_shard() {
     let store = Store::open(Box::new(MemFlash::new(32, 4096)) as Box<dyn hub_ncp::store::Flash>).unwrap();
     let r = rig(store);
     for s in [&p, &a] {
-        r.ncp.with_store(|st| st.kv_put(&format!("dev/{}", s.id), &s.to_bytes())).unwrap();
+        r.ncp.with_store(|st| st.kv_put(&format!("dev/{}", s.id), &crate::registry::encode(&s))).unwrap();
     }
     let flash: SharedFlash = Arc::new(Mutex::new(Box::new(MemData::new(1 << 20)) as Box<dyn DataFlash>));
     let shards = |e: &J| e["shards"].as_array().unwrap().iter().map(|n| n.as_u64().unwrap()).collect::<Vec<_>>();
@@ -667,12 +667,12 @@ fn an_update_recheck_survives_a_shared_shard() {
     app.shutdown();
     // The update: the saved refusal needs a feature this build has.
     let key = format!("dev/{}", p.id);
-    let mut snap = DeviceSnapshot::from_bytes(&r.ncp.with_store(|s| s.kv_get(&key).unwrap().to_vec())).unwrap();
+    let mut snap = crate::registry::decode(&r.ncp.with_store(|s| s.kv_get(&key).unwrap().to_vec())).unwrap();
     assert!(!snap.refused.is_empty());
     for x in &mut snap.refused {
         x.requires = vec!["tuya".into()];
     }
-    r.ncp.with_store(|s| s.kv_put(&key, &snap.to_bytes())).unwrap();
+    r.ncp.with_store(|s| s.kv_put(&key, &crate::registry::encode(&snap))).unwrap();
     let app = start(&r, &flash);
     let (sid, rx) = session(&app);
     upload(&app, sid, &rx, &mut id, "manifest", &v2["manifest.cose"], 0, json!({}));
@@ -714,7 +714,7 @@ fn a_later_shard_can_still_improve_a_fetched_definition() {
     let files = ts011f_release_edited(&["ts011f_plug_1", "ts011f_plug_3"], 1, without_templates);
     let store = Store::open(Box::new(MemFlash::new(32, 4096)) as Box<dyn hub_ncp::store::Flash>).unwrap();
     let r = rig(store);
-    r.ncp.with_store(|s| s.kv_put(&format!("dev/{PLUG}"), &ts011f_snapshot("_TZ3000_gjnozsaz", 69).to_bytes())).unwrap();
+    r.ncp.with_store(|s| s.kv_put(&format!("dev/{PLUG}"), &crate::registry::encode(&ts011f_snapshot("_TZ3000_gjnozsaz", 69)))).unwrap();
     let flash: SharedFlash = Arc::new(Mutex::new(Box::new(MemData::new(1 << 20)) as Box<dyn DataFlash>));
     let app = start(&r, &flash);
     let (sid, rx) = session(&app);
@@ -753,7 +753,7 @@ fn a_definition_needing_an_unknown_feature_is_refused() {
     let files = release_of(vec![Item::new("future", def.encode().unwrap()).unwrap()], 1);
     let store = Store::open(Box::new(MemFlash::new(32, 4096)) as Box<dyn hub_ncp::store::Flash>).unwrap();
     let r = rig(store);
-    r.ncp.with_store(|s| s.kv_put(&format!("dev/{PLUG}"), &ts011f_snapshot("_TZ3000_gjnozsaz", 77).to_bytes())).unwrap();
+    r.ncp.with_store(|s| s.kv_put(&format!("dev/{PLUG}"), &crate::registry::encode(&ts011f_snapshot("_TZ3000_gjnozsaz", 77)))).unwrap();
     let flash: SharedFlash = Arc::new(Mutex::new(Box::new(MemData::new(1 << 20)) as Box<dyn DataFlash>));
     let app = start(&r, &flash);
     let (sid, rx) = session(&app);
@@ -837,7 +837,7 @@ fn catalog_areas_golden() {
         Store::open(Box::new(MemFlash::new(32, 4096)) as Box<dyn hub_ncp::store::Flash>).unwrap();
     let r = rig(store);
     r.ncp
-        .with_store(|s| s.kv_put(&format!("dev/{SML}"), &sml001_snapshot().to_bytes()))
+        .with_store(|s| s.kv_put(&format!("dev/{SML}"), &crate::registry::encode(&sml001_snapshot())))
         .unwrap();
     let flash: SharedFlash = Arc::new(Mutex::new(
         Box::new(MemData::new(1 << 20)) as Box<dyn DataFlash>

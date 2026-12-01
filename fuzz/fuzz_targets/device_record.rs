@@ -1,7 +1,7 @@
 //! The hub's own records in its store, read back at start (local input:
 //! the flash, or a corrupted or downgraded store): a device snapshot
-//! (`hub-app` `registry`: JSON, or raw deflate of earlier builds) restored
-//! into the engine with its kept last values (`hub-devices`), the
+//! (`hub-app` `registry`: compact, or the JSON of a release before 0.5.0)
+//! restored into the engine with its kept last values (`hub-devices`), the
 //! reporting defaults, the OTA server's settings and per-device state
 //! (`hub-ota`), the coordinator's owner tag and watchdog memory
 //! (`hub-coord`); a compact device record (`hub_devices::record`, format

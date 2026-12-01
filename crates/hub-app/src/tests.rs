@@ -392,6 +392,78 @@ fn registry_survives_an_app_restart() {
     r.sim.stop();
 }
 
+/// A device in the NCP's tables whose stored record cannot be decoded is
+/// not imported (a device made then would replace the record within
+/// seconds, its name and settings lost), nor replaced by any other device
+/// the engine makes; paired again, its new record replaces the kept one.
+#[test]
+fn a_kept_record_is_not_replaced_by_the_ncp_import() {
+    let r = rig(Store::volatile());
+    let app = admin_app(&r, None);
+    let (sid, rx) = session(&app);
+    form(&app, sid, &rx, 17);
+    app.shutdown();
+    let (key, other) = ("dev/zb:00158d0001a2b3c4", [0xC5, 0xB3, 0xA2, 0x01, 0x00, 0x8D, 0x15, 0x00]);
+    let kept = [0xB7, 0x7F, 1];
+    r.ncp.with_store(|s| s.kv_put(key, &kept)).unwrap();
+    r.sim.with(|s| s.table_devices = vec![(DEV.to_le_bytes(), 0x1234, Some(0x80)), (other, 0x1235, Some(0x80))]);
+    let app = admin_app(&r, None);
+    assert!(app.wait(T, |s| s.imported == 1 && s.registry_unreadable.0 == 1), "{:?}", app.status().registry_unreadable);
+    let stored = |k: &str| r.ncp.with_store(|s| s.kv_get(k));
+    let t = std::time::Instant::now();
+    while stored("dev/zb:00158d0001a2b3c5").is_none() && t.elapsed() < T {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    std::thread::sleep(Duration::from_millis(2 * crate::registry::FLUSH_MS));
+    assert_eq!(stored(key).as_deref(), Some(&kept[..]), "kept");
+    assert_eq!((app.status().devices, app.status().registry_unreadable.0), (1, 1));
+    // A secured rejoin while joining is closed is no pairing: the device
+    // the engine makes does not replace the record.
+    let ev = EvtDeviceJoined { nwk: 0x1234, ieee: Ieee::from_u64(DEV), parent_nwk: 0, join_type: 1, capability: 0x80, decision: 0 };
+    r.sim.inject_event(ids::EVT_DEVICE_JOINED, hub_ncp::driver::encode_body(&ev).unwrap());
+    assert!(app.wait(T, |s| s.devices == 2));
+    std::thread::sleep(Duration::from_millis(2 * crate::registry::FLUSH_MS));
+    assert_eq!(stored(key).as_deref(), Some(&kept[..]), "kept through a rejoin");
+    assert_eq!(app.status().registry_unreadable.0, 1);
+    join(&r.sim);
+    assert!(app.wait(T, |s| s.registry_unreadable.0 == 0), "paired again");
+    assert!(crate::registry::decode(&stored(key).unwrap()).is_ok(), "replaced");
+    app.shutdown();
+}
+
+/// A stored device record that cannot be decoded is listed by
+/// `hub/system`; `devices/remove` says it is stored but not loaded, and
+/// with `force` deletes it with its last values.
+#[test]
+fn an_undecodable_record_is_listed_and_removed_with_force() {
+    let r = rig(Store::volatile());
+    let app = admin_app(&r, None);
+    let (sid, rx) = session(&app);
+    form(&app, sid, &rx, 17);
+    app.shutdown();
+    let (id, key, st) = ("zb:00158d0001a2b3c5", "dev/zb:00158d0001a2b3c5", "st/zb:00158d0001a2b3c5");
+    r.ncp.with_store(|s| s.kv_put(key, &[0xB7, 0x7F, 1]).and_then(|()| s.kv_put(st, b"{}"))).unwrap();
+    let app = admin_app(&r, None);
+    assert!(app.wait(T, |s| s.registry_unreadable.0 == 1), "{:?}", app.status().registry_unreadable);
+    let (sid, rx) = session(&app);
+    let sys = ok(&call(&app, sid, &rx, 1, json!({"type": "hub/system"}))).clone();
+    let listed = &sys["app"]["registry_unreadable_keys"];
+    assert_eq!((&sys["app"]["registry_unreadable"], &listed[0][0], listed.as_array().map(Vec::len)), (&json!(1), &json!(key), Some(1)), "{sys}");
+    assert!(listed[0][1].as_str().is_some_and(|e| !e.is_empty()), "{listed}");
+    let rm = call(&app, sid, &rx, 2, json!({"type": "devices/remove", "device": id}));
+    assert_eq!(err_code(&rm), "not_found");
+    assert!(rm.to_string().contains("force"), "{rm}");
+    let none = call(&app, sid, &rx, 3, json!({"type": "devices/remove", "device": "zb:00158d0001a2b3c6", "force": true}));
+    assert_eq!(err_code(&none), "not_found", "the engine's answer");
+    let rm = call(&app, sid, &rx, 4, json!({"type": "devices/remove", "device": id, "force": true}));
+    assert_eq!(ok(&rm)["status"], "removed");
+    assert_eq!(r.ncp.with_store(|s| (s.kv_get(key), s.kv_get(st))), (None, None));
+    assert!(app.wait(T, |s| s.registry_unreadable.0 == 0));
+    let sys = ok(&call(&app, sid, &rx, 5, json!({"type": "hub/system"}))).clone();
+    assert_eq!(sys["app"]["registry_unreadable_keys"], json!([]));
+    app.shutdown();
+}
+
 #[test]
 fn devices_joined_before_the_hub_are_imported_from_the_ncp() {
     let r = rig(Store::volatile());

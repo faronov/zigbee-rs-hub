@@ -173,6 +173,9 @@ fn optional_missing(text: &str) -> Option<String> {
 /// Period of [`SessionSink::keepalive`].
 pub const KEEPALIVE_S: u64 = 30;
 
+/// Unreadable registry records `hub/system` lists (`registry_unreadable_keys`).
+pub const UNREADABLE_LISTED: usize = 16;
+
 impl SessionSink for Sender<String> {
     fn send(&mut self, text: &str) -> bool {
         Sender::send(self, text.to_string()).is_ok()
@@ -330,6 +333,9 @@ pub struct AppStatus {
     pub last_values: (usize, u64, u64, u64),
     /// Registry write failures.
     pub registry_errors: u64,
+    /// Stored registry records kept because they could not be read or
+    /// decoded: how many, the first [`UNREADABLE_LISTED`] (key, why).
+    pub registry_unreadable: (usize, Vec<(String, String)>),
     /// APS outcome counters.
     pub aps: ApsCounters,
     /// The hub endpoint is registered with the NCP.
@@ -1053,6 +1059,9 @@ impl Runner {
                     return;
                 }
                 let announced = crate::paths::announced(&i);
+                if let Some(ieee) = announced.filter(|_| self.joining_open(now)) {
+                    self.paired_again(ieee);
+                }
                 self.new_address(i.src_ieee, i.src_nwk, announced);
                 self.admin.paths.lock().unwrap().frame(&i);
                 self.engine.on_aps_indication(i, now);
@@ -1064,14 +1073,17 @@ impl Runner {
             // joining is open. A rejoin with the network key it kept while
             // joining is closed is not a pairing: asked to leave again.
             CoordEvent::DeviceJoined { ieee, nwk, kind } => {
+                let paired = matches!(kind, JoinKind::Association | JoinKind::Direct) || self.joining_open(now);
                 if self.removed.contains(ieee) {
-                    let new = matches!(kind, JoinKind::Association | JoinKind::Direct);
-                    if !new && !self.joining_open(now) {
+                    if !paired {
                         self.remove_again(ieee, nwk, "rejoin", now);
                         return;
                     }
                     self.removed.clear(ieee);
                     info!("app: removed device {ieee:016x} joined again: paired again");
+                }
+                if paired {
+                    self.paired_again(ieee);
                 }
                 self.new_address(Some(ieee), nwk, Some(ieee));
                 self.admin.paths.lock().unwrap().rejoined(nwk);
@@ -1296,6 +1308,12 @@ impl Runner {
                     self.send(sid, &frame);
                     return;
                 }
+                if self.api.is_authed(sid)
+                    && let Some(frame) = self.remove_stored(&text)
+                {
+                    self.send(sid, &frame);
+                    return;
+                }
                 let ext = self.catalog.as_mut().map(|c| c as &mut dyn ApiExtension<CoordTransport>);
                 for frame in self.api.handle_text_frames(&mut self.engine, sid, &text, now, ext) {
                     self.deliver(sid, frame, now);
@@ -1371,6 +1389,40 @@ impl Runner {
         let v: serde_json::Value = serde_json::from_slice(text.as_bytes()).ok()?;
         let e = join_refused(&v, &*self.records, &self.cfg)?;
         Some(hub_devices::api::ServerMessage::err(v["id"].as_u64()?, e).to_text())
+    }
+
+    /// `devices/remove` of a device the engine lacks whose record is stored
+    /// but not loaded (it could not be read or decoded, the engine holds
+    /// its limit): `not_found` saying so; with `force` its stored record
+    /// and last values are deleted, and it is not imported from the NCP
+    /// again unless it is paired again.
+    #[inline(never)]
+    fn remove_stored(&mut self, text: &str) -> Option<String> {
+        if !text.contains("\"devices/remove\"") {
+            return None;
+        }
+        let v: serde_json::Value = serde_json::from_slice(text.as_bytes()).ok()?;
+        let (id, device) = (v["id"].as_u64()?, v["device"].as_str()?);
+        if v["type"] != "devices/remove" || v["cancel"] == true || self.engine.device(device).is_some() {
+            return None;
+        }
+        let why = self.registry.unloaded_device(device)?;
+        let r = if v["force"] != true {
+            Err(hub_devices::hub::ApiError::new("not_found", format!("{device} is stored but not loaded ({why}); force deletes its stored record, and the device is asked to leave when it is heard")))
+        } else {
+            self.registry.forget(&*self.records, device).map_err(|e| hub_devices::hub::ApiError::new("failed", e)).map(|()| {
+                info!("app: the stored record of {device}, not loaded, deleted");
+                if let Some(ieee) = device.strip_prefix("zb:").and_then(|h| u64::from_str_radix(h, 16).ok()) {
+                    self.removed.add(ieee);
+                }
+                serde_json::json!({"status": "removed"})
+            })
+        };
+        Some(match r {
+            Ok(v) => hub_devices::api::ServerMessage::ok(id, v),
+            Err(e) => hub_devices::api::ServerMessage::err(id, e),
+        }
+        .to_text())
     }
 
     /// An `ota/*` request (`ota/block_data` read from the text): its
@@ -1503,6 +1555,8 @@ impl Runner {
                 "imported": a.imported,
                 "registry_writes": a.registry_writes,
                 "registry_errors": a.registry_errors,
+                "registry_unreadable": a.registry_unreadable.0,
+                "registry_unreadable_keys": a.registry_unreadable.1.iter().map(|(k, why)| [k, why]).collect::<Vec<_>>(),
                 // Kept last values: [states restored, records written, bytes, errors].
                 "last_values": [a.last_values.0, a.last_values.1, a.last_values.2, a.last_values.3],
                 "aps": {"accepted": a.aps.accepted, "busy": a.aps.busy, "failed": a.aps.failed,
@@ -1846,7 +1900,7 @@ impl Runner {
         if generation == self.import_gen {
             self.imported_in = Some(cookie);
         }
-        let (mut added, mut removed) = (0, 0);
+        let (mut added, mut removed, mut kept) = (0, 0, 0);
         for d in &inv.devices {
             let Some(nwk) = d.nwk.filter(|n| *n < 0xFFF8) else { continue };
             if self.engine.devices().any(|x| x.ieee() == Some(d.ieee)) {
@@ -1857,6 +1911,12 @@ impl Runner {
                 removed += 1;
                 continue;
             }
+            // Its stored record is not loaded: a device made now would
+            // replace it (its name, its settings).
+            if self.registry.unloaded_device(&hub_devices::hub::zigbee_id(d.ieee)).is_some() {
+                kept += 1;
+                continue;
+            }
             self.engine.transport.nwk.insert(d.ieee, nwk);
             self.engine.on_device_joined(d.ieee, nwk, now);
             self.ncp_imported.insert(d.ieee);
@@ -1864,9 +1924,9 @@ impl Runner {
         }
         self.imported += added;
         self.removed_skipped += removed;
-        if added > 0 || removed > 0 || !inv.unsupported.is_empty() {
+        if added > 0 || removed > 0 || kept > 0 || !inv.unsupported.is_empty() {
             info!(
-                "app: imported {added} of {} NCP devices, {removed} removed ones skipped (not answered by the NCP: {:04X?})",
+                "app: imported {added} of {} NCP devices, {removed} removed ones and {kept} with a stored record not loaded skipped (not answered by the NCP: {:04X?})",
                 inv.devices.len(),
                 inv.unsupported
             );
@@ -1903,6 +1963,16 @@ impl Runner {
         }
         self.remove_again(ieee, i.src_nwk, if annce { "announce" } else { "frame" }, now);
         true
+    }
+
+    /// A device paired again (a new join, a rejoin or an announcement
+    /// while joining is open): its stored record, if not loaded, is
+    /// replaced by its new one.
+    fn paired_again(&mut self, ieee: u64) {
+        let id = hub_devices::hub::zigbee_id(ieee);
+        if self.registry.release(&id) {
+            info!("app: {id} paired again: its stored record, not loaded, is replaced");
+        }
     }
 
     /// A removed device heard again (`via` a rejoin, an announcement, a
@@ -2068,6 +2138,11 @@ impl Runner {
         st.restored = self.registry.restored;
         st.registry_writes = self.registry.writes;
         st.registry_errors = self.registry.errors;
+        // Records become unreadable at a load, readable one at a time.
+        let n = self.registry.unreadable_count();
+        if st.registry_unreadable.0 != n {
+            st.registry_unreadable = (n, self.registry.unreadable().take(UNREADABLE_LISTED).map(|(k, why)| (k.into(), why.into())).collect());
+        }
         st.aps = self.engine.transport.counters;
         st.endpoint_registered = self.registered;
         st.imported = self.imported;

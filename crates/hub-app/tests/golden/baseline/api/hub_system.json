@@ -17,6 +17,8 @@
       0
     ],
     "registry_errors": 0,
+    "registry_unreadable": 0,
+    "registry_unreadable_keys": [],
     "registry_writes": "<volatile>",
     "restored": 2,
     "sessions": 1
