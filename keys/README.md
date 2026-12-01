@@ -28,7 +28,8 @@ made by `tools/sign-manifest.py` (here) and `esp_release.py sign-manifest`
 `hub_update::release::RELEASE_KEYS`, which the hub's online check and its
 updater (safeboot) verify signatures with. Without the file they report
 releases as `unchecked`; with it a bad signature or an unknown key refuses
-a release, and an unsigned one is offered with a warning (`unsigned`).
+a release, and an unsigned one is offered with a warning (`unsigned`) but
+never installed by the updater.
 
 Once, by the maintainer (the private key stays offline, never committed):
 

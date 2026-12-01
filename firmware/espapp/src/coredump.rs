@@ -6,7 +6,8 @@
 //! notes the dump's identity (the ELF's length and the image's checksum)
 //! in RTC memory ([`note_boot`]): a dump that differs from the previous
 //! boot's note was written by the previous boot's crash. Images without a
-//! `coredump` partition (the classic ESP32 gateways) have none.
+//! `coredump` partition (the classic ESP32 gateways, the 4 MB S3 safeboot
+//! layout) have none ([`kept`]).
 
 use hub_app::crash::Coredump;
 
@@ -99,6 +100,22 @@ pub fn of_last_crash() -> Option<Coredump> {
     return imp::of_last_crash();
     #[cfg(not(esp_idf_esp_coredump_enable_to_flash))]
     None
+}
+
+/// Whether core dumps are kept: the image writes them to flash and the
+/// table has their partition (the 4 MB S3 layout has none).
+pub fn kept() -> bool {
+    #[cfg(esp_idf_esp_coredump_enable_to_flash)]
+    return !unsafe {
+        esp_idf_svc::sys::esp_partition_find_first(
+            esp_idf_svc::sys::esp_partition_type_t_ESP_PARTITION_TYPE_DATA,
+            esp_idf_svc::sys::esp_partition_subtype_t_ESP_PARTITION_SUBTYPE_DATA_COREDUMP,
+            core::ptr::null(),
+        )
+    }
+    .is_null();
+    #[cfg(not(esp_idf_esp_coredump_enable_to_flash))]
+    false
 }
 
 /// The core dump in flash.

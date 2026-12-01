@@ -49,6 +49,7 @@ function crText(c){const f=c.firmware,g=c.registers,a=c.alloc_failures,u=c.uptim
  return L.join("\n")+"\n"}
 function crShow(){const box=$("#cr"),r0=()=>crShow();call("hub/crash").then(async r=>{box.textContent="";
  if(!r.records.length)box.append(el("p",{class:"mut"},"No crash kept"+(r.coredump?"; a core dump of an earlier crash is in flash":"")));
+ if(r.coredump_kept===false)box.append(el("p",{class:"mut"},"This board keeps no core dump (4 MB layout): a report has the reason, the backtrace and the log before the crash."));
  for(const c0 of r.records){const c=await call("hub/crash",{record:c0.id}).then(x=>x.records[0],()=>c0),t=crText(c),ta=el("textarea",{rows:12,readonly:"",spellcheck:"false"},t),dt=el("details",{},el("summary",{class:"mut"},"Report"),ta);
   box.append(el("h3",{},"Crash #"+c.id+(c.acked?"":" (new)")),el("p",{},[c.time&&new Date(c.time*1e3).toLocaleString(),c.reset.replace(/_/g," "),c.firmware.version,c.task].filter(Boolean).join(" · ")+": "+(c.panic||c.reason)),
    el("div",{class:"row acts"},el("button",{onclick:()=>dgCopy(t,ta,dt,"Report")},"Copy report"),c.coredump_available?el("button",{onclick:e=>busy(e.target,crDump(c)).catch(x=>toast(x.message))},"Download coredump"):null,c.acked?null:el("button",{onclick:()=>act("hub/crash/ack",{record:c.id}).then(r0,()=>{})},"Seen")),dt)}

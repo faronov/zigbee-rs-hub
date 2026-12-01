@@ -73,6 +73,10 @@ fn once(job: &Job) -> Result<String, String> {
     ST.lock().unwrap().set(Phase::Checking, "looking up the release on GitHub");
     let spec = Spec { repo: release::HUB_REPO, prefix: "hub-v", board: &board, current: None, tag: job.tag.as_deref() };
     let offer = release::check_direct(&HTTPS, &releases(), &spec, &release::release_keys())?;
+    // Offers may show an unsigned release; the updater installs none once it trusts a key.
+    if offer.signature == release::Signature::Unsigned {
+        return Err(format!("{}: the release has no signature and this updater trusts a release key", offer.tag));
+    }
     if let Some((size, sha)) = job.expect
         && (size != offer.file.size || sha.is_some_and(|s| s != offer.file.sha256))
     {

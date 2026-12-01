@@ -140,11 +140,6 @@ impl Writer {
         esp("esp_ota_write", unsafe { sys::esp_ota_write(h, data.as_ptr().cast(), data.len()) }).map_err(fail)
     }
 
-    /// The image's version, once its start was checked.
-    pub fn version(&self) -> Option<&str> {
-        self.check.version()
-    }
-
     /// Bytes written.
     pub fn written(&self) -> u32 {
         self.check.written()

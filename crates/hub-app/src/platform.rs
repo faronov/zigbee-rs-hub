@@ -122,6 +122,12 @@ pub trait Platform: Send + Sync {
         None
     }
 
+    /// Whether this hub keeps core dumps at all (`hub/crash`
+    /// `coredump_kept`; the 4 MB S3 layout has no partition for them).
+    fn coredump_kept(&self) -> bool {
+        true
+    }
+
     /// The core dump in flash, if there is a valid one.
     fn coredump(&self) -> Option<crate::crash::Coredump> {
         None

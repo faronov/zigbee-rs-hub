@@ -931,6 +931,8 @@ struct TestPlatform {
     boot: Option<u32>,
     /// `crash_stored` calls.
     stored: AtomicU32,
+    /// No core dumps kept (the 4 MB S3 layout).
+    no_coredump: bool,
 }
 
 impl crate::Platform for TestPlatform {
@@ -974,6 +976,9 @@ impl crate::Platform for TestPlatform {
     }
     fn firmware(&self) -> Option<crate::crash::Firmware> {
         Some(crate::crash::Firmware { version: "tbr-hub-9.9.9".into(), commit: "c0ffee".into(), elf_sha256: "ab".repeat(32), release: true })
+    }
+    fn coredump_kept(&self) -> bool {
+        !self.no_coredump
     }
     fn coredump(&self) -> Option<crate::crash::Coredump> {
         self.dump.lock().unwrap().as_ref().map(|d| d.0)
@@ -1714,6 +1719,7 @@ fn crash_reports_and_the_core_dump_in_chunks() {
     assert!(rec.get("log").is_none() && rec.get("report").is_none(), "{rec}");
     assert_eq!(l["coredump"], json!({"size": 10_000, "checksum": "feedbeef", "record": 1, "mismatch": false}));
     assert_eq!(l["firmware"], json!({"version": "tbr-hub-9.9.9", "commit": "c0ffee", "elf_sha256": "ab".repeat(32), "release": true}));
+    assert_eq!(l["coredump_kept"], true);
     // One record with its log.
     let one = call(&app, sid, &rx, 4, json!({"type": "hub/crash", "record": 1}));
     let one = ok(&one);
@@ -1770,10 +1776,13 @@ fn crash_records_of_an_earlier_format_go_at_the_start() {
     let kept = crate::crash::Report { reset: "task_watchdog".into(), ..Default::default() };
     st.kv_put("crash/r/3", kept.record_json(3, None).unwrap().as_bytes()).unwrap();
     let r = rig(st);
-    let app = admin_app(&r, Some(Arc::new(TestPlatform::default())));
+    // A board without a core dump partition (the 4 MB S3) says so.
+    let app = admin_app(&r, Some(Arc::new(TestPlatform { no_coredump: true, ..TestPlatform::default() })));
     let (sid, rx) = session(&app);
     let sys = call(&app, sid, &rx, 1, json!({"type": "hub/system"}));
     assert_eq!(ok(&sys)["crash"], json!({"crashed": false, "records": 1, "unacked": 1}));
+    let l = call(&app, sid, &rx, 6, json!({"type": "hub/crash"}));
+    assert_eq!((&ok(&l)["coredump_kept"], &ok(&l)["coredump"]), (&json!(false), &J::Null));
     let l = call(&app, sid, &rx, 2, json!({"type": "hub/crash"}));
     let recs = ok(&l)["records"].as_array().unwrap().clone();
     assert_eq!(recs.iter().map(|r| (r["id"].as_u64(), r["acked"].as_bool())).collect::<Vec<_>>(), [(Some(3), Some(false))]);

@@ -21,6 +21,7 @@ mod nvs;
 mod serial;
 mod slot;
 mod state;
+mod usb;
 mod web;
 #[cfg(feature = "https")]
 mod install;
@@ -51,6 +52,36 @@ impl log::Log for Console {
 }
 
 static LOGGER: Console = Console;
+
+/// Resets after a crash in a row at the updater's start (RTC memory: kept
+/// through panic and watchdog resets, `CRASH_MAGIC` first).
+#[unsafe(link_section = ".rtc_noinit")]
+static mut CRASHES: [u32; 2] = [0; 2];
+const CRASH_MAGIC: u32 = 0x5AFE_B007;
+/// Crashed starts after which a valid hub image boots instead.
+const CRASHES_MAX: u32 = 3;
+
+/// This start's count of crashed starts before it (the first after the
+/// hub's own crash counts too).
+fn crashed_starts() -> u32 {
+    use esp_idf_svc::sys;
+    let crashed = matches!(
+        unsafe { sys::esp_reset_reason() },
+        sys::esp_reset_reason_t_ESP_RST_PANIC
+            | sys::esp_reset_reason_t_ESP_RST_INT_WDT
+            | sys::esp_reset_reason_t_ESP_RST_TASK_WDT
+            | sys::esp_reset_reason_t_ESP_RST_WDT
+    );
+    // SAFETY: at the start, before other threads.
+    let c = unsafe { &mut *(&raw mut CRASHES) };
+    if c[0] != CRASH_MAGIC || !crashed {
+        *c = [CRASH_MAGIC, 0];
+    }
+    if crashed {
+        c[1] += 1;
+    }
+    c[1]
+}
 
 /// Restarts after `ms` (the HTTP answer goes out first).
 pub fn restart_soon(ms: u64) {
@@ -93,9 +124,21 @@ fn run_plan(_: &Plan) {}
 
 fn main() {
     esp_idf_svc::sys::link_patches();
+    let usb_taken_back = usb::take_back();
     let _ = log::set_logger(&LOGGER).map(|()| log::set_max_level(log::LevelFilter::Info));
+    if usb_taken_back {
+        info!("USB PHY back to USB-Serial-JTAG (the hub's bridge had it)");
+    }
+    let crashes = crashed_starts();
     let settings = nvs::read();
     let app = slot::app();
+    // The updater itself crashing at every start: a valid hub is better.
+    if crashes >= CRASHES_MAX && app.state == handoff::AppState::Valid {
+        warn!("{crashes} crashed starts in a row: booting the hub");
+        if slot::select().is_ok() {
+            unsafe { esp_idf_svc::sys::esp_restart() };
+        }
+    }
     let board = slot::board(settings.request.as_ref().map(|r| r.board.as_str()).or(settings.good.as_ref().map(|g| g.board.as_str())));
     let (plan, why) = handoff::plan(settings.request.as_ref(), &app, settings.good.as_ref());
     info!(
@@ -114,6 +157,11 @@ fn main() {
     #[cfg(feature = "https")]
     if let Err(e) = zrh_espupdate::https::set_roots(&install::roots()) {
         warn!("TLS roots: {e}");
+    }
+    // lwIP before the HTTP server's socket: the network thread's Wi-Fi
+    // would initialize it too, but later (a socket before it aborts).
+    if unsafe { esp_idf_svc::sys::esp_netif_init() } != esp_idf_svc::sys::ESP_OK {
+        warn!("lwIP did not start");
     }
     net::start(&settings);
     let _server = web::start(settings.token.clone());

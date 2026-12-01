@@ -1,0 +1,248 @@
+# Safeboot: the S3 hub's updater
+
+The Thread BR board's ESP32-S3 has one app slot for the hub. Its update
+path is a second, small firmware in `factory`: **safeboot**
+(`firmware/safeboot`, `zrh-safeboot`), as in Tasmota. The hub never
+writes its own slot; it asks the updater, which installs the new image and
+boots it on trial. The bootloader returns to the updater when a new image
+never confirms itself.
+
+The gateways (Dongle Max, SLZB-06) keep their A/B slots and update
+themselves (`firmware/*`, docs/device-support.md 14.12). The S3 boards with
+the 0.4.x tables (one `factory` app) update over USB only, until they move
+to this layout (Migration below).
+
+## Layouts
+
+Two tables, `firmware/hub/partitions-4mb.csv` and `partitions-8mb.csv`
+(`hub_core::layout`: `Layout::Safeboot4`, `Layout::Safeboot8`). The hub
+checks the table against the flash size at boot; a table of the other size
+is a fatal configuration error.
+
+### 4 MB (N4R8, N4R2: the Thread BR board people have)
+
+| Partition | Offset | Size | Contents |
+|---|---|---|---|
+| bootloader | 0x0 | 32 KiB | ESP-IDF 2nd stage bootloader with app rollback |
+| partition table | 0x8000 | 4 KiB | |
+| `nvs` | 0x9000 | 20 KiB | hub settings (`hub`), the handoff (`sb`) |
+| `otadata` | 0xE000 | 8 KiB | which slot boots, the trial state |
+| `safeboot` (factory) | 0x10000 | 832 KiB | the updater |
+| `app` (ota_0) | 0xE0000 | 2 944 KiB | the hub |
+| `hubdata` | 0x3C0000 | 256 KiB | journal 128, catalog state 8, manifest 24, fetched definitions 64, scratch 32 |
+
+What the 4 MB layout leaves out, to fit the updater:
+
+- **No core dump partition.** A crash keeps its RTC record (reason,
+  backtrace, the log before the crash: docs/crash-reports.md);
+  `hub/crash/coredump` answers `not_found` and the web UI says the board
+  has no core dump.
+- **No TLS in the hub.** The image is built with `mqtt-lite` (MQTT
+  without TLS) and without the in-app release check: the web UI and Home
+  Assistant look for releases (the Pages mirror's `releases.json`), the
+  updater does the HTTPS download and the signature check.
+- **The catalog is on demand only.** No converter banks (the curated bank
+  is 2 × 576 KiB on 8 MB): definitions are fetched one by one when a
+  device needs one, through Home Assistant or the web UI, with the generic
+  fallback until then.
+- **`remote-radio` off** (the board has its own H2), as are EZSP and ZNP.
+- **The journal stays at 128 KiB** (no extension): with compact device
+  records that is about 100 devices.
+
+### 8 MB (N8R8, N16R8: build-only)
+
+| Partition | Offset | Size | Contents |
+|---|---|---|---|
+| `nvs` | 0x9000 | 24 KiB | |
+| `otadata` | 0xF000 | 8 KiB | |
+| `coredump` | 0x11000 | 60 KiB | ESP-IDF core dump |
+| `safeboot` (factory) | 0x20000 | 1 MiB | the updater |
+| `app` (ota_0) | 0x120000 | 4 MiB | the hub (all features, TLS, in-app release check) |
+| `hubdata` | 0x520000 | 2 944 KiB | the gateways' 1 920 KiB map (journal 128, banks 2 × 576, local 128, web 256…), the journal's extension 192 KiB at 0x1B0000, the devices' OTA image store 1 MiB at 0x1E0000 |
+
+The `hubdata` maps are `hub_core::layout::HubdataMap::for_size`; the journal
+is always at the start of `hubdata`, so a firmware update keeps the network
+and the registry.
+
+## Sizes (0.5.0 candidates)
+
+| Image | Size | Slot | Free |
+|---|---|---|---|
+| safeboot (S3, one image for 4 MB and 8 MB, quad and octal) | 814 608 B | 851 968 B | 37 KB |
+| hub, 4 MB octal (`zrhp,app,mqtt-lite`) | 2 895 792 B | 3 014 656 B | 116 KB |
+| hub, 8 MB octal (all features) | about 3.2 MB | 4 194 304 B | about 1 MB |
+
+The release workflow refuses an image larger than its slot.
+
+## Flow
+
+```
+hub (ota_0)                       updater (factory)
+-----------                       -----------------
+firmware/safeboot {for}  ──NVS sb/req──▶  plan: install / upload / reinstall / idle
+esp_ota_set_boot_partition(factory)       Wi-Fi with the hub's settings, page on :80
+restart                                   write ota_0, check, select it (trial)
+                                          restart
+boot on trial  ◀──────────────────────────
+health checks for 60 s, then confirm, sb/good = this version
+clear sb/req, sb/last = outcome
+```
+
+1. **The hub asks.** `firmware/safeboot {"for": "upload" | "online" |
+   "idle", "tag"?}` (API, web UI, Home Assistant; console `hub safeboot`)
+   stores the request in NVS (`sb/req`, `v1;k=v…`: kind, tag, board, the
+   expected size and SHA-256 if known, the version asking), selects
+   `factory` (which erases `otadata`) and restarts after its reply. The
+   reply says how long the hub is away (`offline_s`: 90).
+2. **The updater starts** (about 3 s), takes the USB PHY back from the
+   hub's TinyUSB (the routing bits survive a software reset), reads the
+   hub's NVS **read only** (Wi-Fi, the API token, the request, the last good
+   release) and joins the Wi-Fi (an open access point `zrh-safeboot-XXXX`
+   at 192.168.4.1 when it has no settings or no address within 45 s). Its
+   plan (`hub_update::handoff::plan`):
+   - an **online** request: the release from GitHub (below);
+   - an **upload** request: wait for an image (`POST /upload`, or the USB
+     console);
+   - the app slot holds an image that **never confirmed itself**: the last
+     good release (`sb/good`) is installed after 2 minutes unless a client
+     acts first;
+   - no request: wait; with a valid hub image, boot it again after 10
+     minutes without a client.
+3. **It installs.** Every image is checked as it arrives
+   (`hub_update::image`: ESP32-S3, a `tbr-hub` image, the flash size, the
+   board's PSRAM build) and as a whole (`esp_ota_end`: segments and the
+   appended SHA-256; the expected size and SHA-256), then `ota_0` is
+   selected (state `NEW`) and the updater restarts.
+4. **The hub boots on trial** and confirms itself after 60 s with its API
+   reachable (`esp_ota_mark_app_valid_cancel_rollback`), then records
+   itself as the last good release (`sb/good`). At boot it clears the
+   request and keeps its outcome (`sb/last`, `firmware/status`
+   `last_update`). A reset before the confirmation (crash, watchdog, power)
+   makes the bootloader mark the image `ABORTED` and start the updater,
+   which installs the last good release.
+
+The updater **never writes** NVS, `hubdata`, the bootloader or the
+partition table; only `ota_0` and `otadata`.
+
+### Online install
+
+`hub_update::release::check_direct` through the release download URLs only
+(no API JSON in RAM): `https://github.com/faronov/zigbee-rs-hub/releases/latest/download/release-manifest.json`
+(or `/download/<tag>/…`), its signature `release-manifest.json.sig`, then
+the board's app file, streamed into `ota_0` in 4 KiB pieces with its size
+and SHA-256 checked. Three attempts a minute apart; the request stays in
+NVS, so a reset starts it again.
+
+- **Trust:** the TLS roots GitHub's hosts chain to
+  (`firmware/safeboot/certs/`, not ESP-IDF's bundle) and the release
+  manifest's Ed25519 signature against `keys/release-manifest-ed25519.pub.pem`
+  (compiled in; keys/README.md). An updater with a key refuses an unsigned
+  release, a bad signature and an unknown key; without a key (development
+  builds) releases are `unchecked` and the page says so.
+- **Size:** the manifest is read up to 256 KiB (about 31 KB today), the
+  signature 4 KiB.
+
+### Upload
+
+- **HTTP:** `POST http://<hub>/upload` with the image as the body,
+  `Authorization: Bearer <API token>` (or `X-Token`), optional
+  `X-Image-Sha256: <hex>`. The web UI's firmware card and Home Assistant
+  use it; with curl:
+
+  ```sh
+  curl -X POST --data-binary @zigbee-rs-hub-thread-br-s3-hub-4mb-opi-app.bin \
+       -H "Authorization: Bearer $TOKEN" http://192.168.1.50/upload
+  ```
+
+- **USB console** (USB-Serial-JTAG, physical access is the authorization):
+  `tools/safeboot-upload.py PORT IMAGE` (`UPLOAD <size> [sha256]`, `READY`,
+  the image, `OK <version>` or `ERR <reason>`).
+
+### HTTP API (port 80)
+
+| Request | Token | What |
+|---|---|---|
+| `GET /` | no | the updater's page (state, progress, upload, install, boot) |
+| `GET /status` | no | JSON: `mode` = `safeboot`, `safeboot` (version), `board`, `app` {`version`, `state`: `valid`, `trial`, `not_confirmed`, `empty`}, `request`, `good`, `plan`, `state` (`idle`, `waiting`, `checking`, `writing`, `rebooting`, `failed`), `message`, `done`/`total` (bytes), `release`, `signature`, `network`, `idle_exit_s`, `uptime_s` |
+| `POST /upload` | yes | an image (above) |
+| `POST /install[?tag=hub-v…]` | yes | the release from GitHub (default: the request's tag, else the newest) |
+| `POST /boot` | yes | boot the hub (its slot must hold a valid image) |
+
+A client tells the updater from the hub by `GET /status` (the hub has no
+such path; the updater's answer has `"mode": "safeboot"`).
+
+## Recovery
+
+- **Crash loop:** a fourth crash in a row (the hub restarts itself after
+  three) boots the updater instead of the bridge's safe mode.
+- **Quick resets:** 6 resets in a row each within 10 s of boot (the RST
+  button, a power cycle) boot the updater.
+- **An image that never confirms:** the bootloader starts the updater,
+  which installs the last good release after 2 minutes.
+- **The updater's own idle exit:** with a valid hub image and no client
+  for 10 minutes it boots the hub again.
+- **USB:** the web flasher (erase install) or esptool on the USB port; the
+  updater keeps the USB on USB-Serial-JTAG, so esptool and hwlab reach it.
+
+## Power loss
+
+| Cut during | After power returns |
+|---|---|
+| the hub's request (NVS write) | the old request or none: the hub, or the updater with its plan |
+| the download/upload into `ota_0` | the updater again (`otadata` still erased): the slot holds no valid image; the online request starts again, an upload is sent again |
+| `esp_ota_end` / selecting `ota_0` | the slot checks whole or not at all; `otadata` written by sectors with a sequence number and a CRC |
+| the new image's trial | the bootloader marks it `ABORTED`: the updater, which reinstalls the last good release |
+
+`hubdata` and NVS are never touched by the updater, so the network and the
+registry survive any of these.
+
+## Home Assistant and the web UI
+
+- `firmware/status` (`method: safeboot`) gives the running version, the
+  updater's version, the trial state, the last good release, the last
+  update's outcome and `offline_s`.
+- An install: `firmware/safeboot {"for": "upload"}`, then (after the hub
+  is gone) `POST /upload` to the same address once `GET /status` answers
+  with `mode: safeboot`; or `{"for": "online", "tag": …}` and only wait.
+  Expect the hub away for 30–90 s (online installs take longer on slow
+  links); the updater's page shows the progress.
+- The 4 MB hub has no in-app release check: the web UI and Home Assistant
+  read `https://faronov.github.io/zigbee-rs/flasher/releases.json` (CORS
+  open) and offer the newer `hub-v*` for the board id of `firmware/status`.
+
+## Migration from 0.4.x
+
+The 0.4.x 4 MB table (one `factory` app 2 944 KiB, `hubdata` 1 MiB at
+0x300000, `coredump`) has no room for the updater: install 0.5.0 with the
+**web flasher's erase install** (or esptool `write-flash` of the full
+image after `erase-flash`). The network, devices, Wi-Fi settings and the
+API token are lost with the erase: back up the network first (Settings ›
+Backup) and restore it after, then pair again or restore the registry
+from the backup.
+
+To keep everything instead, `tools/flow/s3_relayout.py BACKUP.bin OUT/`
+makes, from a full flash backup of the 0.4.x board, an `nvs.bin` with the
+hub's namespace (Wi-Fi, token, mode, MQTT, radio) and a `hubdata.bin` with
+the journal, the catalog state/manifest and the fetched definitions at
+their new offsets; write them with the 0.5.0 parts (used on the lab board).
+
+## Building
+
+```sh
+tools/build-hub-firmware.sh --layout safeboot   # the updater (target-safeboot/)
+tools/build-hub-firmware.sh --layout 4mb        # the 4 MB hub
+tools/release-images.py …                       # merged images (CI: hub-release.yml)
+```
+
+Test builds only: `ZRH_RELEASES_URL` (a releases base instead of
+GitHub's, `https://host:port/releases`) and `ZRH_TEST_ROOT` (a DER root
+trusted besides GitHub's) point the updater at a local server; releases
+never set them.
+
+## The classic ESP32 (lite edition)
+
+The lite edition (HMG-01 Plus, `zrh-lite`, 4 MB classic ESP32) gets the
+same scheme later: `factory` 896 KiB at 0x10000, `ota_0` 2 880 KiB at
+0xF0000, `hubdata` 256 KiB at 0x3C0000, Ethernet (LAN8720) and Wi-Fi in the
+updater, the NVS namespace `zrh`. The updater's board-specific parts (USB,
+network, image rules, settings namespace) are separate modules for that.

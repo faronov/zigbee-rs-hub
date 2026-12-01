@@ -263,6 +263,10 @@ impl CatalogStore {
     fn open_active(&mut self, f: &dyn DataFlash) -> Option<BankCatalog> {
         let slot = self.record.active?;
         let area = self.map.bank(slot);
+        // No bank slots (the 4 MB map: on demand only); a record moved from a larger map is ignored.
+        if area.size == 0 {
+            return None;
+        }
         if self.record.size == 0 || self.record.size > area.size {
             self.warnings.push(format!("bank slot {slot}: size {} out of range", self.record.size));
             return None;
