@@ -1,0 +1,58 @@
+# zigbee-rs-hub lite edition (docs/lite-edition.md): 4 MB classic ESP32
+# without PSRAM (HamGeek HMG-01 Plus). Applied after
+# firmware/gateway/sdkconfig.defaults and firmware/gateway/sdkconfig.no-psram.
+#
+# The image boots from the hub's own second-stage bootloader (built with
+# it, flashed with the partition table over USB): flash DIO at 40 MHz, the
+# safe mode for any module, and no minimum chip revision.
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+CONFIG_ESPTOOLPY_FLASHMODE_DIO=y
+CONFIG_ESPTOOLPY_FLASHFREQ_40M=y
+
+# The partition table is firmware/lite/partitions.csv, made with
+# tools/make-partition-table.sh: one app slot at 0xF0000 and hubdata; the
+# safeboot table (partitions-safeboot.csv) keeps both where they are.
+
+# Console and logs on UART0 (the board's CH340C).
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+CONFIG_ESP_CONSOLE_UART_BAUDRATE=115200
+
+# Internal EMAC + LAN8720 (RMII; the 50 MHz clock out on GPIO17), set up at
+# run time from the board profile. Fewer DMA buffers (4 + 4 of 512 B, the
+# minimum is 3): the hub's traffic is small (API frames, the web UI's page
+# in 4 KiB pieces).
+CONFIG_ETH_USE_ESP32_EMAC=y
+CONFIG_ETH_DMA_RX_BUFFER_NUM=4
+CONFIG_ETH_DMA_TX_BUFFER_NUM=4
+
+# No TLS in the lite app (the safeboot image fetches releases over HTTPS):
+# no Wi-Fi Enterprise (its TLS client pulled in mbedTLS's SSL, X.509 and
+# RSA), no WPA3 (SAE and OWE: big-number and ECC code), no roaming, MBO or
+# 802.11k/v. WPA2-Personal stays.
+CONFIG_MBEDTLS_TLS_DISABLED=y
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=n
+CONFIG_ESP_WIFI_ENTERPRISE_SUPPORT=n
+CONFIG_ESP_WIFI_MBEDTLS_TLS_CLIENT=n
+CONFIG_ESP_WIFI_ENABLE_WPA3_SAE=n
+CONFIG_ESP_WIFI_ENABLE_WPA3_OWE_STA=n
+CONFIG_ESP_WIFI_GCMP_SUPPORT=n
+CONFIG_ESP_WIFI_GMAC_SUPPORT=n
+CONFIG_ESP_WIFI_ENABLE_ROAMING_APP=n
+CONFIG_ESP_WIFI_MBO_SUPPORT=n
+CONFIG_ESP_WIFI_11KV_SUPPORT=n
+CONFIG_MBEDTLS_ERROR_STRINGS=n
+CONFIG_MBEDTLS_PEM_PARSE_C=n
+CONFIG_MBEDTLS_PEM_WRITE_C=n
+CONFIG_MBEDTLS_X509_CRL_PARSE_C=n
+CONFIG_MBEDTLS_X509_CSR_PARSE_C=n
+
+# lwIP: one browser, Home Assistant and a short request (3 server sockets,
+# the listener, SNTP and DNS).
+# (Loopback stays: esp_http_server's control socket needs it.)
+CONFIG_LWIP_MAX_SOCKETS=10
+CONFIG_LWIP_IP_FORWARD=n
+
+# esp_timer's task: high water under 1 KB on the proxy (default 3.5 KiB).
+CONFIG_ESP_TIMER_TASK_STACK_SIZE=2560
+
+CONFIG_APP_PROJECT_VER="zrh-lite-0.4.4"

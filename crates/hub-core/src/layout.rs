@@ -528,6 +528,8 @@ mod tests {
         for (csv, flash, want) in [
             (include_str!("../../../firmware/hub/partitions-4mb.csv"), MB4, Layout::Safeboot4),
             (include_str!("../../../firmware/hub/partitions-8mb.csv"), MB8, Layout::Safeboot8),
+            (include_str!("../../../firmware/lite/partitions.csv"), MB4, Layout::Lite),
+            (include_str!("../../../firmware/lite/partitions-safeboot.csv"), MB4, Layout::Lite),
         ] {
             let rows = parse(csv);
             let parts: std::vec::Vec<Part<'_>> =
