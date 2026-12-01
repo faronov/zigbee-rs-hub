@@ -535,7 +535,9 @@ struct Runner {
     registered: bool,
     /// NCP cookie of the session the last import ran in.
     imported_in: Option<u32>,
-    import_retry: Option<Instant>,
+    /// A failed inventory is asked again from then on in the same NCP
+    /// session (by cookie); a new session asks at once.
+    import_retry: Option<(u32, Instant)>,
     /// The device inventory in flight: request, NCP cookie, generation.
     import: Option<(RequestId, u32, u32)>,
     /// Bumped when the NCP's devices must be imported again (an inventory
@@ -1638,14 +1640,17 @@ impl Runner {
     /// ([`Self::own_outcome`] imports them).
     fn import_ncp_devices(&mut self, cookie: Option<u32>) {
         let Some(cookie) = cookie else { return };
-        if self.imported_in == Some(cookie) || self.import.is_some() || self.import_retry.is_some_and(|t| Instant::now() < t) {
+        if self.imported_in == Some(cookie)
+            || self.import.is_some()
+            || self.import_retry.is_some_and(|(c, t)| c == cookie && Instant::now() < t)
+        {
             return;
         }
         match self.engine.transport.submit_own(Request::DeviceInventory) {
             Ok(id) => self.import = Some((id, cookie, self.import_gen)),
             Err(e) => {
                 warn!("app: NCP device inventory: {e}");
-                self.import_retry = Some(Instant::now() + Duration::from_secs(30));
+                self.import_retry = Some((cookie, Instant::now() + Duration::from_secs(30)));
             }
         }
     }
@@ -1667,7 +1672,7 @@ impl Runner {
                     }
                     _ => warn!("app: NCP device inventory: no devices in the answer"),
                 }
-                self.import_retry = Some(Instant::now() + Duration::from_secs(30));
+                self.import_retry = Some((cookie, Instant::now() + Duration::from_secs(30)));
             }
         }
         let ready = self.engine.transport.status().session == CoordSession::Ready && self.records.verified();
