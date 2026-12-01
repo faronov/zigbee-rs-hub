@@ -168,6 +168,28 @@ pub struct SimState {
     /// 0.1.5 sends it at the device's first announcement (the simulated
     /// devices do not announce); `false`: an NCP before 0.1.5.
     pub authorize: bool,
+    /// Devices behind routers ([`SimNcp::route`]): `(device, relays in
+    /// Route Record order)`. Their unicasts reach the NCP from the last
+    /// relay (`last_hop_nwk`).
+    pub paths: Vec<(u16, Vec<u16>)>,
+    /// [`SimNcp::route`] also sends `EVT_ROUTE_RECORD`, as an NCP that
+    /// reports the Route Records it receives would (no zigbee-rs NCP does
+    /// yet).
+    pub route_records: bool,
+}
+
+impl SimState {
+    /// A unicast indication of a device behind routers comes from its last
+    /// relay.
+    fn relay(&self, payload: &mut [u8]) {
+        if payload.len() < 24 || payload[0] != 0x02 {
+            return;
+        }
+        let src = u16::from_le_bytes([payload[4], payload[5]]);
+        if let Some(last) = self.paths.iter().find(|(d, _)| *d == src).and_then(|(_, r)| r.last()) {
+            payload[22..24].copy_from_slice(&last.to_le_bytes());
+        }
+    }
 }
 
 /// A network the simulated NCP hears in an active scan.
@@ -311,6 +333,8 @@ impl SimNcp {
             busy: 0,
             aps_confirm_delay: Duration::from_millis(10),
             authorize: true,
+            paths: Vec::new(),
+            route_records: false,
         }));
         let inject = Arc::new(Mutex::new(Vec::new()));
         let sim = Self {
@@ -365,6 +389,29 @@ impl SimNcp {
         q.push((msg_id, payload));
         if let Some(b) = authorized {
             q.push((ids::EVT_DEVICE_AUTHORIZED, b));
+        }
+    }
+
+    /// `src` reaches the NCP through `relays` (Route Record order: the
+    /// first nearest `src`; empty: a neighbour) from now on; with
+    /// [`SimState::route_records`] its Route Record comes as
+    /// `EVT_ROUTE_RECORD`.
+    pub fn route(&self, src: u16, src_ieee: u64, relays: &[u16]) {
+        let report = self.with(|s| {
+            s.paths.retain(|(d, _)| *d != src);
+            s.paths.push((src, relays.to_vec()));
+            s.route_records
+        });
+        if report {
+            let e = zigbee_zrhp::msg::network::EvtRouteRecord {
+                src_nwk: src,
+                src_ieee: zigbee_zrhp::types::Ieee::from_u64(src_ieee),
+                relays: zigbee_zrhp::codec::List::new(relays),
+            };
+            let mut b = vec![0u8; 16 + 2 * relays.len()];
+            let n = zigbee_zrhp::codec::encode_into(&e, &mut b).unwrap();
+            b.truncate(n);
+            self.inject_event(ids::EVT_ROUTE_RECORD, b);
         }
     }
 
@@ -443,7 +490,10 @@ impl SimNcp {
             for a in due.into_iter().chain(injected) {
                 match a {
                     Action::Reboot => self.reboot(),
-                    Action::Event(id, payload) => {
+                    Action::Event(id, mut payload) => {
+                        if id == ids::EVT_APS_DATA_INDICATION {
+                            self.with(|s| s.relay(&mut payload));
+                        }
                         seq = seq.wrapping_add(1);
                         let ep = zigbee_zrhp::msg::home_endpoint(id).unwrap_or(Endpoint::Zigbee);
                         let _ = q.queue(ep).raw(Kind::Event, id, seq, &payload);

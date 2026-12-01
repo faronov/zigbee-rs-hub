@@ -195,6 +195,8 @@ pub(crate) fn indication(
         payload: message.to_vec(),
         lqi: info.last_hop_lqi,
         rssi: info.last_hop_rssi,
+        // EmberZNet does not say which neighbour the frame came from.
+        last_hop: None,
     })
 }
 

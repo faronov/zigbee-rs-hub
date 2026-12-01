@@ -1005,6 +1005,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                     payload,
                     lqi,
                     rssi: ApsIndication::RSSI_UNKNOWN,
+                    last_hop: None,
                 }));
             }
             Callback::TcDevice { nwk, ieee, parent } => {
@@ -1051,6 +1052,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             Callback::SrcRtg { dst, relays } => {
                 self.stats.route_records += 1;
                 debug!("znp: source route to 0x{dst:04X} via {relays:04X?}");
+                self.emit(CoordEvent::RouteRecord { src: dst, relays });
             }
             Callback::Concentrator { nwk, .. } => debug!("znp: concentrator 0x{nwk:04X}"),
             Callback::BdbCommissioning {
@@ -1212,6 +1214,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             payload: m.data,
             lqi: m.lqi,
             rssi: ApsIndication::RSSI_UNKNOWN,
+            last_hop: (!m.was_broadcast && m.group == 0 && m.mac_src < 0xFFF8).then_some(m.mac_src),
         };
         self.emit(CoordEvent::Indication(ind));
     }
@@ -1295,6 +1298,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             payload,
             lqi,
             rssi: ApsIndication::RSSI_UNKNOWN,
+            last_hop: None,
         }));
     }
 

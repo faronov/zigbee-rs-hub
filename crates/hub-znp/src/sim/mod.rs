@@ -189,6 +189,9 @@ pub struct SimZnp {
     resets: u32,
     /// The routing table (destination, status, next hop).
     routes: Vec<(u16, u8, u16)>,
+    /// Devices behind routers ([`SimZnp::route`]): (device, relays in
+    /// Route Record order).
+    paths: Vec<(u16, Vec<u16>)>,
     /// Sequence number of the ZDO responses it reports.
     zdo_seq: u8,
     // I/O.
@@ -223,6 +226,7 @@ impl SimZnp {
             removals: Vec::new(),
             resets: 0,
             routes: Vec::new(),
+            paths: Vec::new(),
             zdo_seq: 0,
             out: VecDeque::new(),
             now: 0,
@@ -561,6 +565,19 @@ impl SimZnp {
         self.routes.push((dst, status, next_hop));
     }
 
+    /// `src` reaches the coordinator through `relays` (Route Record order:
+    /// the first nearest `src`; empty: a neighbour) from now on: its Route
+    /// Record updates the source route table (`ZDO_SRC_RTG_IND`), its
+    /// frames come from the last relay (`MacSrcAddr`).
+    pub fn route(&mut self, src: u16, relays: &[u16]) {
+        self.paths.retain(|(d, _)| *d != src);
+        self.paths.push((src, relays.to_vec()));
+        self.callback(Callback::SrcRtg {
+            dst: src,
+            relays: relays.to_vec(),
+        });
+    }
+
     /// A device joins through the trust center: its address manager entry
     /// (a child when `child`), its hashed link key, `ZDO_TC_DEV_IND`, then
     /// its announcement (`ZDO_END_DEVICE_ANNCE_IND` and, with the ZDO
@@ -736,7 +753,12 @@ impl SimZnp {
                 timestamp: self.now as u32,
                 tsn: 0,
                 data: payload.to_vec(),
-                mac_src: src,
+                mac_src: self
+                    .paths
+                    .iter()
+                    .find(|(d, _)| *d == src)
+                    .and_then(|(_, r)| r.last().copied())
+                    .unwrap_or(src),
                 radius: 29,
                 ext: payload.len() > 100,
             };

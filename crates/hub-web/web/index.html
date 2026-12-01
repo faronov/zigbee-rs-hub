@@ -142,8 +142,8 @@ progress{width:12em}
 <!-- dev:end -->
 <div data-tab="catalog" data-title="Catalog" data-mod="catalog" class="tab"></div>
 <div data-tab="map" data-title="Map" class="tab">
-<section class="card"><div class="row"><h2 style="flex:1;margin:0">Network map</h2><span id="mpt" class="mut"></span><button class="p" id="mpb">Scan</button></div>
-<p class="mut">The coordinator's tables, then every router asked for its neighbours (Mgmt_Lqi) and routes. Lines: LQI as each side reports it (A/B when they differ), green ≥ 150, orange ≥ 80, red below, thicker is better; dashed: an end device and its parent. Tap a device for its links and routes.</p>
+<section class="card"><div class="row"><h2 style="flex:1;margin:0">Network map</h2><label class="mut"><input type="checkbox" id="mprt"> Actual routes</label><span id="mpt" class="mut"></span><button class="p" id="mpb">Scan</button></div>
+<p class="mut">The coordinator's tables, then every router asked for its neighbours (Mgmt_Lqi) and routes. Lines: LQI as each side reports it (A/B when they differ), green ≥ 150, orange ≥ 80, red below, thicker is better; dashed: an end device and its parent. Actual routes: the path each device's frames took to the coordinator, from the traffic (Route Records, last hops; no scan): a wide band, strong when learned in the last 15 min, faint when older, dotted where hops between are unknown. Tap a device for its links and routes.</p>
 <div id="mp"></div><div id="mpd"></div><div id="mpl"></div></section>
 </div>
 <div data-tab="auto" data-title="Automations" class="tab">
@@ -693,7 +693,7 @@ function renderEnt(e){const o=document.getElementById("e-"+e.uid),n=document.get
 setInterval(()=>{if(authed)for(const id in devs){const c=document.getElementById("d-"+id);if(c&&!c.contains(document.activeElement))renderDev(id)}},30000);
 // ── Views: map and settings (API 1.2, device-support 14.6) ──
 const has=f=>(hub.maintenance||[]).includes(f);
-onTab.map=()=>{if(authed&&!mapData)call("network/topology",{refresh:false}).then(drawMap).catch(()=>{})};
+onTab.map=()=>{if(!authed)return;if(!mapData)call("network/topology",{refresh:false}).then(drawMap).catch(()=>{});if(rtOn())rtGet()};
 onTab.settings=()=>{if(authed){renderSNet();loadTime();loadMqtt();loadRep();for(const k of["energy_scan","active_scan"])if(!(k=="energy_scan"?Object.keys(esAgg).length:asNets))call("network/job/result",{kind:k}).then(jobRes).catch(()=>{})}};
 function gate(){$("#esno").classList.toggle("hide",!hub.maintenance||has("energy_scan"));for(const e of document.querySelectorAll("[class*=f-]")){const f=[...e.classList].find(c=>c.startsWith("f-"));if(f)e.classList.toggle("hide",!has(f.slice(2)))}}
 const kv=(box,rows)=>{box.textContent="";for(const[k,v]of rows)if(v!=null&&v!==""&&v!==false)box.append(el("dt",{},k),el("dd",{},String(v)))};
@@ -738,7 +738,7 @@ function jobProg(e){const p=Math.round(e.progress*100),tail=p+" %"+(e.eta_ms?", 
 function jobStart(type,p,kind){return act(type,p).then(r=>{JOB[kind]=r.job;jobUi();jobProg({kind,progress:0,pass:0,passes:r.passes||1,eta_ms:0})})}
 function jobRes(m){if(!m.partial&&JOB[m.kind]==m.job){delete JOB[m.kind];jobUi()}
  if(m.error)return jobErr(m.kind,m.error);const r=m.result;if(!r)return;
- if(m.kind=="energy_scan")esShow(r,m.partial);else if(m.kind=="active_scan")asShow(r);else if(m.kind=="topology")drawMap(r)}
+ if(m.kind=="energy_scan")esShow(r,m.partial);else if(m.kind=="active_scan")asShow(r);else if(m.kind=="topology"){drawMap(r);if(rtOn())rtGet()}}
 function jobEnd(e){if(JOB[e.kind]!=e.job)return;delete JOB[e.kind];jobUi();
  if(e.error)jobErr(e.kind,e.error);else call("network/job/result",{job:e.job}).then(jobRes).catch(()=>{})}
 function jobErr(k,e){const un=e.code=="unsupported";$("#esp").classList.add("hide");
@@ -886,11 +886,19 @@ function diag(reset,b){busy(b,act("network/diagnostics",reset?{reset:true}:{}).t
 $("#dgb").onclick=e=>diag(false,e.target);$("#dgr").onclick=e=>{if(confirm("Reset the NCP's counters?"))diag(true,e.target)};
 $("#crb").onclick=()=>ui("diag").then(crShow,()=>{});
 $("#lgb").onclick=()=>act("hub/logs",{lines:200}).then(r=>{const p=$("#lg");p.textContent=r.lines.join("\n");p.classList.remove("hide");p.scrollTop=p.scrollHeight}).catch(()=>{});
-let mapData=null;
+let mapData=null,mapPas=null;
+// Actual routes: the passive map (`network/paths`), over the last scan or alone.
+const rtOn=()=>$("#mprt").checked,rtGet=()=>call("network/paths",{}).then(r=>{mapPas=r;drawMap()}).catch(()=>{});
+$("#mprt").checked=localStorage.getItem("zrhRoutes")=="1";
+$("#mprt").onchange=e=>{localStorage.setItem("zrhRoutes",e.target.checked?"1":"0");e.target.checked?rtGet():drawMap()};
 $("#mpb").onclick=()=>{if(JOB.topology)return jobStop("topology");$("#mpt").textContent="scanning…";jobStart("network/topology",{},"topology").catch(()=>$("#mpt").textContent="")};
 let mpSel=null;
-function drawMap(m){
- if(!m||!m.nodes)return;mapData=m;
+function drawMap(r){
+ if(r&&r.nodes)mapData=r;
+ // The scan's own nodes and links; with the overlay, the passive map's too.
+ const P=rtOn()&&mapPas,A=mapData,act=x=>x.origin!="passive";if(!A&&!P)return;
+ const nn=A?A.nodes.filter(act):[],ll=A?A.links.filter(act):[],same=(x,l)=>x.source==l.source&&x.target==l.target||x.source==l.target&&x.target==l.source;
+ const m=P?{...(A||P),nodes:nn.concat(P.nodes.filter(n=>!nn.some(x=>x.nwk==n.nwk))),links:ll.concat(P.links.filter(l=>!ll.some(x=>same(x,l))))}:{...A,nodes:nn,links:ll};
  const N={},adj={},pairs={};for(const n of m.nodes){N[n.nwk]=n;adj[n.nwk]=[]}
  // One edge per pair; q[x]: how x hears the other (its neighbour table).
  for(const l of m.links){const a=Math.min(l.source,l.target),b=Math.max(l.source,l.target);if(!N[a]||!N[b])continue;
@@ -922,13 +930,17 @@ function drawMap(m){
   // The number sits beside the line, nearer the outer end (the middle is crowded).
   const f=(lvl[p.b]??9)>=(lvl[p.a]??9)?.6:.4,dx=x2-x1,dy=y2-y1,L=Math.hypot(dx,dy)||1;
   if(q.length)add("text",{x:x1+dx*f-dy/L*9,y:y1+dy*f+dx/L*9+4,"text-anchor":"middle",class:"h",opacity:on?1:.2},q.length==2&&q[0]!=q[1]?q.join("/"):q[0])}
+ // Each device's actual route (the selected device's and those through it on top).
+ const nm=v=>N[v]?label(N[v]):hex(v,4),rtTxt=p=>p.path.map(nm).join(" → ")+(p.exact?"":" (hops between unknown)")+" · "+ago(P.time-p.path_age_s)+(p.lqi!=null?" · last hop LQI "+p.lqi:"")+(p.rssi!=null?", "+p.rssi+" dBm":"");
+ if(P)for(const p of P.paths){if(!p.path||!p.path.every(v=>pos[v]))continue;const on=sel==null||p.path.includes(sel),fresh=Date.now()/1000+skew-P.time+p.path_age_s<900;
+  tip(add("polyline",{points:p.path.map(v=>pos[v].join(",")).join(" "),fill:"none",stroke:"var(--acc)","stroke-width":on&&sel!=null?9:6,"stroke-linejoin":"round","stroke-linecap":"round","stroke-dasharray":p.exact?"":"1 9",opacity:(fresh?.4:.15)*(on?1:.3)}),nm(p.nwk)+": "+rtTxt(p))}
  for(const n of m.nodes){const[x,y]=pos[n.nwk],r=n.type=="coordinator"?14:n.type=="router"?11:8,d=devs[n.device],g=add("g",{opacity:near(n.nwk)?1:.25});
   const c=document.createElementNS(ns,"circle");for(const[k,v]of Object.entries({cx:x,cy:y,r,fill:n.type=="end_device"?"var(--card)":"var(--acc)",stroke:n.error?"var(--bad)":n.nwk==sel?"var(--fg)":"var(--acc)","stroke-width":n.nwk==sel?3:2}))c.setAttribute(k,v);g.append(c);
   // The page's picture (image_url: null when pictures are off); a 404 leaves the circle.
   if(d&&d.image_url){const im=document.createElementNS(ns,"image");for(const[k,v]of Object.entries({href:d.image_url,x:x-r,y:y-r,width:2*r,height:2*r}))im.setAttribute(k,v);g.append(im)}
   const t=document.createElementNS(ns,"text");for(const[k,v]of Object.entries({x,y:y+r+12,"text-anchor":"middle",class:"h"}))t.setAttribute(k,v);t.textContent=label(n);g.append(t);
-  tip(g,label(n)+"\n"+n.type+" · NWK "+hex(n.nwk,4)+(n.error?"\n"+n.error:""));g.style.cursor="pointer";g.onclick=e=>{e.stopPropagation();mpSel=n.nwk==sel?null:n.nwk;drawMap(m)}}
- svg.onclick=()=>{if(sel!=null){mpSel=null;drawMap(m)}};
+  tip(g,label(n)+"\n"+n.type+" · NWK "+hex(n.nwk,4)+(n.error?"\n"+n.error:""));g.style.cursor="pointer";g.onclick=e=>{e.stopPropagation();mpSel=n.nwk==sel?null:n.nwk;drawMap()}}
+ svg.onclick=()=>{if(sel!=null){mpSel=null;drawMap()}};
  $("#mp").textContent="";$("#mp").append(svg);
  // Details of the selected device: its links both ways and its routes.
  const dd=$("#mpd");dd.textContent="";
@@ -936,12 +948,13 @@ function drawMap(m){
   for(const v of adj[sel]){const p=pairs[Math.min(sel,v)+"-"+Math.max(sel,v)];t.append(el("tr",{},el("td",{},nA(N[v])),el("td",{},p.q[sel]??"–"),el("td",{},p.q[v]??"–"),el("td",{class:"mut"},par[v]==sel?"child":par[sel]==v?"parent":"")))}
   const rt=(m.routes||[]).filter(r=>r.source==sel);
   dd.append(el("h3",{},nA(n)),el("p",{class:n.error?"warn":"mut"},n.type+" · NWK "+hex(n.nwk,4)+(n.ieee?" · "+n.ieee:"")+(n.error?" · "+n.error:"")),t);
-  if(rt.length)dd.append(el("p",{class:"mut"},"Routes: "+rt.map(r=>hex(r.dst,4)+(N[r.dst]?" ("+label(N[r.dst])+")":"")+" via "+(N[r.next_hop]?label(N[r.next_hop]):hex(r.next_hop,4))).join("; ")))}
+  if(rt.length)dd.append(el("p",{class:"mut"},"Routes: "+rt.map(r=>hex(r.dst,4)+(N[r.dst]?" ("+label(N[r.dst])+")":"")+" via "+(N[r.next_hop]?label(N[r.next_hop]):hex(r.next_hop,4))).join("; ")));
+  const rp=P&&P.paths.find(p=>p.nwk==sel&&p.path);if(rp)dd.append(el("p",{class:"mut"},"Actual route: "+rtTxt(rp)))}
  const t=el("table",{},el("tr",{},el("th",{},"Device"),el("th",{},"Type"),el("th",{},"NWK"),el("th",{},"Best LQI"),el("th",{},"Note")));
  for(const n of m.nodes.slice().sort((a,b)=>(lvl[a.nwk]??99)-(lvl[b.nwk]??99))){const q=Object.values(pairs).filter(p=>p.a==n.nwk||p.b==n.nwk).flatMap(qs);
-  t.append(el("tr",{},el("td",{},n.ieee&&devs["zb:"+n.ieee]?pic(devs["zb:"+n.ieee],"s"):null,nA(n)),el("td",{},n.type),el("td",{},hex(n.nwk,4)),el("td",{},q.length?Math.max(...q):"–"),el("td",{class:n.error?"warn":"mut"},n.error||(n.type=="router"&&!n.scanned?"not asked":""))))}
- $("#mpl").textContent="";$("#mpl").append(t);if(m.notes.length)$("#mpl").append(el("p",{class:"mut"},m.notes.join("; ")));
- $("#mpt").textContent=m.nodes.length+" nodes, "+Object.keys(pairs).length+" links · "+ago(m.time)+" · "+(m.duration_ms/1000).toFixed(1)+" s";
+  t.append(el("tr",{},el("td",{},n.ieee&&devs["zb:"+n.ieee]?pic(devs["zb:"+n.ieee],"s"):null,nA(n)),el("td",{},n.type),el("td",{},hex(n.nwk,4)),el("td",{},q.length?Math.max(...q):"–"),el("td",{class:n.error?"warn":"mut"},n.error||(n.nwk&&!nn.some(x=>x.nwk==n.nwk)?"from traffic":n.type=="router"&&!n.scanned?"not asked":""))))}
+ const notes=(A?A.notes:[]).concat(P?P.notes:[]);$("#mpl").textContent="";$("#mpl").append(t);if(notes.length)$("#mpl").append(el("p",{class:"mut"},notes.join("; ")));
+ $("#mpt").textContent=m.nodes.length+" nodes, "+Object.keys(pairs).length+" links · "+(A?"scanned "+ago(A.time)+" · "+(A.duration_ms/1000).toFixed(1)+" s":"no scan")+(P?" · "+P.paths.filter(p=>p.path).length+" routes":"");
 }
 // ---- Green Power tab ----
 let gpW={},gpP=[],gpF=[],gpD=[],gpB={},gpK={},gpEnd=0,gpEd=0;

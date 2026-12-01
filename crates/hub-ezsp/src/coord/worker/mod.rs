@@ -1103,9 +1103,14 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             }
             Callback::IncomingRouteRecord { source, relays, .. } => {
                 // The NCP keeps the source route itself
-                // (SOURCE_ROUTE_TABLE_SIZE); nothing to store here.
+                // (SOURCE_ROUTE_TABLE_SIZE); the hub's passive map takes
+                // the path.
                 self.stats.route_records += 1;
                 debug!("ezsp: route record from 0x{source:04X} via {relays:04X?}");
+                self.emit(CoordEvent::RouteRecord {
+                    src: source,
+                    relays,
+                });
             }
             Callback::Unknown { frame_id, params } => match frame_id {
                 id::GPEP_INCOMING_MESSAGE_HANDLER | id::D_GP_SENT_HANDLER => {

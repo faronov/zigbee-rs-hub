@@ -498,6 +498,7 @@ fn start_app(backend: hub_app::Backend, verdict: Verdict) {
         #[cfg(feature = "ota")]
         ota_streams: resources::get().ota_streams,
         kept_map_bytes: resources::get().kept_map_bytes,
+        passive_paths: resources::get().passive_paths,
         platform: Some(std::sync::Arc::new(platform::S3)),
         admin_stack: ADMIN_STACK,
         ..Default::default()

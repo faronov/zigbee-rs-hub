@@ -41,6 +41,10 @@ pub struct Resources {
     /// go to a client with frames queued (30 routers and 50 end devices
     /// make about 77 KB). 0: no map is kept.
     pub kept_map_bytes: usize,
+    /// Devices whose path to the coordinator the passive network map
+    /// keeps (`network/paths`; about 40 B each, RAM only): the least
+    /// recently heard goes first.
+    pub passive_paths: usize,
     /// Devices the hub holds at most (`None`: no limit). Without PSRAM
     /// every device lives in internal RAM (`docs/no-psram.md`, measured
     /// per device).
@@ -78,6 +82,7 @@ impl Resources {
         heap_guard: false,
         ota_streams: 4,
         kept_map_bytes: 96 * 1024,
+        passive_paths: 256,
         max_devices: None,
         diag_frames: 50,
         app_stack: 40 * 1024,
@@ -105,6 +110,9 @@ impl Resources {
         ota_streams: 1,
         // The map goes only to the session that asked for it.
         kept_map_bytes: 0,
+        // Every device it may hold and some it has not met (a removed
+        // device, another network's).
+        passive_paths: NO_PSRAM_MAX_DEVICES + 8,
         max_devices: Some(NO_PSRAM_MAX_DEVICES),
         diag_frames: 8,
         // Measured high water: 22.5 KB at idle (40 KiB with PSRAM).

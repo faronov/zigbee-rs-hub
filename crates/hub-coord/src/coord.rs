@@ -84,6 +84,16 @@ pub enum CoordEvent {
         /// a frame it holds for the child.
         frame_pending: bool,
     },
+    /// A Route Record reached the coordinator (a concentrator): the relays
+    /// `src`'s frames take to it (EZSP `incomingRouteRecordHandler`, Z-Stack
+    /// `ZDO_SRC_RTG_IND`, ZRHP `EVT_ROUTE_RECORD`).
+    RouteRecord {
+        /// The device the path is of.
+        src: u16,
+        /// In Route Record order: the first nearest `src`, the last the
+        /// coordinator's neighbour; empty when `src` is one.
+        relays: Vec<u16>,
+    },
     /// Green Power event.
     Gp(Box<GpEvent>),
     /// [`Progress`] of a request.

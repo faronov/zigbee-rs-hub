@@ -2,7 +2,11 @@
 //! with `--backend ezsp`, or Z-Stack with `--backend znp`), answering the hub's interview, configure, reads
 //! and commands with the engine's own device simulator, so the hub (and its
 //! automations) can be tried end to end without radios: two On/Off plugs
-//! and a temperature sensor that reports a slowly changing value.
+//! and a temperature sensor that reports a slowly changing value. The
+//! sensor is behind the first plug: its Route Record comes with every
+//! report (EZSP, Z-Stack; ZRHP only with the simulated NCP's
+//! `route_records`) and its frames come from the plug where the NCP names
+//! the last hop (Z-Stack, ZRHP): the passive network map shows the path.
 //!
 //! `sim/*` requests ([`SimHook`], `hubctl serve` with `--sim-devices`) make
 //! the devices' network events happen, for clients' end-to-end tests: a
@@ -104,7 +108,12 @@ trait Link: Send + 'static {
     fn requests(&mut self) -> Vec<ApsRequest>;
     /// A device's frame reaches the NCP.
     fn indicate(&self, i: &ApsIndication);
+    /// `src` reaches the coordinator through `relays` (Route Record order).
+    fn route(&self, src: u16, ieee: u64, relays: &[u16]);
 }
+
+/// The sensor (device 3) and the plug it is behind.
+const SENSOR_PATH: (u16, &[u16]) = (0x5A03, &[0x5A01]);
 
 /// The ZRHP simulated NCP.
 struct Zrhp(SimNcp);
@@ -133,6 +142,10 @@ impl Link for Zrhp {
 
     fn indicate(&self, i: &ApsIndication) {
         inject(&self.0, i);
+    }
+
+    fn route(&self, src: u16, ieee: u64, relays: &[u16]) {
+        self.0.route(src, ieee, relays);
     }
 }
 
@@ -188,6 +201,11 @@ impl Link for Ezsp {
             n.callback(cb);
         });
     }
+
+    fn route(&self, src: u16, ieee: u64, relays: &[u16]) {
+        self.sim
+            .ncp(|n| n.route_record(src, Eui64::from_u64(ieee), relays));
+    }
 }
 
 /// The Z-Stack simulated NCP.
@@ -227,6 +245,10 @@ impl Link for Znp {
                 i.src_nwk, i.src_ep, i.dst_ep, i.profile, i.cluster, i.group, &i.payload, i.lqi,
             )
         });
+    }
+
+    fn route(&self, src: u16, _ieee: u64, relays: &[u16]) {
+        self.sim.ncp(|n| n.route(src, relays));
     }
 }
 
@@ -321,6 +343,7 @@ fn answer(mut link: impl Link, devs: Arc<Mutex<Vec<SimDevice>>>) {
             let mut next_report = Instant::now() + Duration::from_secs(15);
             let mut temp: i64 = 2150;
             let mut up = true;
+            link.route(SENSOR_PATH.0, ieee(3), SENSOR_PATH.1);
             loop {
                 for req in link.requests() {
                     let ApsDst::Nwk(nwk) = req.dst else { continue };
@@ -361,6 +384,7 @@ fn answer(mut link: impl Link, devs: Arc<Mutex<Vec<SimDevice>>>) {
                             d.report(1, 0x0402, None, &[(0x0000, v)])
                         });
                     if let Some(r) = report {
+                        link.route(SENSOR_PATH.0, ieee(3), SENSOR_PATH.1);
                         link.indicate(&r);
                     }
                 }

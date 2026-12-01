@@ -20,6 +20,7 @@
 //! | `ota_store` | (feature `ota-store`) the image store in the inactive app slot, its lock against the hub's own update |
 //! | [`crash`] | crash reports: the firmware's record of a crashed boot kept in the host store (the last 3), its Markdown report, the core dump's place in flash |
 //! | [`topology`] | network map: coordinator tables and Mgmt_Lqi/Mgmt_Rtg over the air |
+//! | [`paths`] | passive network map: each device's path to the coordinator from Route Records and the last hop of its frames (no airtime) |
 //! | [`platform`] | what the app needs from the machine ([`Platform`]), log ring |
 //! | [`radio`] | the radio setting (the board's NCP or a remote radio over TCP, `hub/radio`), the remote radio's status |
 //!
@@ -43,6 +44,7 @@ pub mod ocb;
 pub mod ota;
 #[cfg(feature = "ota-store")]
 pub mod ota_store;
+pub mod paths;
 pub mod platform;
 #[cfg(feature = "remote-radio")]
 pub mod radio;

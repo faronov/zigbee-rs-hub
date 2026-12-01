@@ -1695,6 +1695,20 @@ impl SimNcp {
         (resp, vec![cb])
     }
 
+    /// `source` reaches the coordinator through `relays` (Route Record
+    /// order: the first nearest `source`; empty: a neighbour): its Route
+    /// Record (`incomingRouteRecordHandler`). EmberZNet names no last hop
+    /// of the frames that follow.
+    pub fn route_record(&mut self, source: NodeId, source_eui64: Eui64, relays: &[NodeId]) {
+        self.callback(Callback::IncomingRouteRecord {
+            source,
+            source_eui64,
+            last_hop_lqi: 255,
+            last_hop_rssi: -40,
+            relays: relays.to_vec(),
+        });
+    }
+
     /// An `incomingMessageHandler` in the layout of the negotiated version.
     pub fn incoming_message(
         &self,

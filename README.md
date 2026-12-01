@@ -845,7 +845,8 @@ The device engine (`hub-devices`) runs on the ZRHP host core (`hub-ncp`):
 | `admin` | Network and hub maintenance (API 1.2, device-support 14.6): energy scan with a channel recommendation that avoids the hub's own Wi-Fi channel, channel change, TX power, NCP diagnostics, the network map, Open Coordinator Backup export/restore, reset + form; Wi-Fi credentials, API token rotation, reboot, boot mode, system facts and a log tail through the platform. NCP work runs on job threads in two lanes, one job each (heavy: scans, map, channel change, backup/restore/reset; light: diagnostics, TX power; `busy` otherwise), so the app thread keeps serving |
 | `jobs` | The job board: running jobs per lane, progress (time estimate, measured passes, the NCP's optional `EVT_SCAN_PROGRESS`), cancellation, the last result of each kind for clients that connect later |
 | `ocb` | `zigpy/open-coordinator-backup` v1 ⇄ ZRHP record streams (byte orders and Z2M/zigpy quirks of ZRHP 9.1); the export is written as text, not a JSON tree (RAM) |
-| `topology` | Network map: the coordinator's `DIAG_GET_NEIGHBORS`/`ROUTES`/`CHILDREN`, then Mgmt_Lqi_req/Mgmt_Rtg_req to every router found, breadth first |
+| `topology` | Network map: the coordinator's `DIAG_GET_NEIGHBORS`/`ROUTES`/`CHILDREN`, then Mgmt_Lqi_req/Mgmt_Rtg_req to every router found, breadth first; the passive map merged in |
+| `paths` | Passive network map ([docs/network-map.md](docs/network-map.md)): each device's path to the coordinator from Route Records and the last hop of its frames, no airtime; bounded (`Resources::passive_paths`), RAM only, aged out after 24 h |
 | `automations` | Local automations (API 1.3, device-support 14.8): rules of triggers (entity state equals/not equals/above/below/changed (to a value)/reported (every report, for buttons that repeat a value), entity events incl. remotes and GP commands, device availability, a cron schedule, hub start), conditions (state, local time window, weekday, and/or/not) and actions (entity command, any allowed API request for groups/scenes, delay, notify, enable/disable a rule) on the app thread, sans-IO through a `World`; bounded (rules, runs, traces, runs per minute) with self-trigger loops stopped through a causal chain; delays on the monotonic clock, schedules wait for a synchronised wall clock; rules in the journal as `auto/<id>` (compact JSON, format `v` 1, or 2 for `reported` and `changed` to a value) |
 | `platform` | `Platform` (what the app needs from the S3 or the desktop) and `LogRing` (a fixed-size ring of recent log lines) |
 
@@ -1094,7 +1095,9 @@ with a job ID, progress and results come as events, `network/jobs` lists
 the running ones, `network/job/cancel` stops them), `network/change_channel`, `network/set_tx_power` (re-applied after every NCP
 restart), `network/diagnostics` (NCP status incl. PTA, DIAG counters, frame
 counters, host link counters), `network/topology` (map from the
-coordinator's tables and Mgmt_Lqi/Mgmt_Rtg over the air),
+coordinator's tables and Mgmt_Lqi/Mgmt_Rtg over the air), `network/paths`
+(the passive map: each device's path from the traffic, no airtime;
+[docs/network-map.md](docs/network-map.md)),
 `network/backup` / `network/backup/last` / `network/restore` (Open ZigBee
 Coordinator Backup, as zigpy/ZHA and Z2M write it; restore in device batches to a
 fresh NCP), `network/reset` (confirm `RESET`: automatic backup, leave,

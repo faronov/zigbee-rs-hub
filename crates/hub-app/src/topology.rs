@@ -5,15 +5,20 @@
 //! ZDO Mgmt_Lqi_req / Mgmt_Rtg_req over the air (R22 2.4.3.3.2/3).
 //!
 //! Runs on a job thread: every request blocks until its response or a
-//! timeout ([`NetworkAdmin::zdo_request`]).
+//! timeout ([`NetworkAdmin::zdo_request`]). The passive map
+//! ([`crate::paths`]) is merged in at the end: links get their `origin`
+//! (and the passive hop's freshness), the hops only it knows are added
+//! with their nodes; each device's path is `network/paths`.
 
 use std::collections::VecDeque;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use hub_coord::{CoordError, NetworkAdmin};
 use hub_devices::hub::ApiError;
 
 use crate::jw::Jw;
+use crate::paths::{Edge, Paths, Snapshot};
 
 /// ZDO Mgmt_Lqi_req.
 pub const MGMT_LQI_REQ: u16 = 0x0031;
@@ -33,6 +38,8 @@ pub struct Known {
     pub name: Option<String>,
     /// The node descriptor says router.
     pub router: bool,
+    /// The node descriptor says end device.
+    pub end_device: bool,
 }
 
 /// Scan limits.
@@ -227,6 +234,10 @@ struct Link {
     lqi: Option<u8>,
     relationship: u8,
     depth: Option<u8>,
+    /// In a neighbour table (false: a hop of the passive map only).
+    active: bool,
+    /// The passive map's hop between the two.
+    passive: Option<Edge>,
 }
 
 /// A routing-table entry of `source`.
@@ -238,7 +249,7 @@ struct RouteRow {
 }
 
 fn add_link(links: &mut Vec<Link>, from: u16, e: &NeighborEntry) {
-    links.push(Link { source: from, target: e.nwk, lqi: Some(e.lqi), relationship: e.relationship, depth: e.depth });
+    links.push(Link { source: from, target: e.nwk, lqi: Some(e.lqi), relationship: e.relationship, depth: e.depth, active: true, passive: None });
 }
 
 /// Record what a neighbour entry says about a node; queue unscanned routers.
@@ -261,19 +272,75 @@ struct Node {
     device_type: Option<u8>,
     scanned: bool,
     error: Option<String>,
+    /// Found by the scan (false: on a passive path only).
+    active: bool,
+    /// On a passive path.
+    passive: bool,
+}
+
+/// Merge the passive map into the scan's nodes and links.
+fn merge(nodes: &mut hub_vecmap::VecMap<u16, Node>, links: &mut Vec<Link>, known: &[Known], p: &Snapshot) {
+    if p.is_empty() {
+        return;
+    }
+    let relays = p.relays();
+    for nwk in p.nodes() {
+        let n = nodes.entry(nwk).or_default();
+        n.passive = true;
+        if n.device_type.is_none() {
+            let k = known.iter().find(|k| k.nwk == Some(nwk));
+            n.device_type = if k.is_some_and(|k| k.router) || relays.contains(&nwk) {
+                Some(1)
+            } else if k.is_some_and(|k| k.end_device) {
+                Some(2)
+            } else {
+                None
+            };
+        }
+        if n.ieee.is_none() {
+            n.ieee = known.iter().find(|k| k.nwk == Some(nwk)).map(|k| k.ieee.to_le_bytes());
+        }
+    }
+    for x in p.edges() {
+        let mut matched = false;
+        for l in links.iter_mut().filter(|l| l.active && ((l.source, l.target) == (x.to, x.from) || (l.source, l.target) == (x.from, x.to))) {
+            l.passive = Some(x.clone());
+            matched = true;
+        }
+        if !matched {
+            // As the receiver reports the sender, the active links' way.
+            links.push(Link { source: x.to, target: x.from, lqi: x.lqi, relationship: 0xFF, depth: None, active: false, passive: Some(x) });
+        }
+    }
+}
+
+fn origin(active: bool, passive: bool) -> &'static str {
+    match (active, passive) {
+        (true, true) => "both",
+        (false, true) => "passive",
+        _ => "active",
+    }
 }
 
 /// Scan the network through `net` (its status names the coordinator's
-/// IEEE). `progress(scanned, queued)` after every router. The map's JSON
-/// text (structs while scanning, no JSON tree: RAM).
-pub fn scan(net: &dyn NetworkAdmin, known: &[Known], opts: ScanOpts, now_s: f64, progress: &mut dyn FnMut(usize, usize)) -> Result<String, ApiError> {
+/// IEEE), then merge the passive map of `paths` in. `progress(scanned,
+/// queued)` after every router. The map's JSON text (structs while
+/// scanning, no JSON tree: RAM).
+pub fn scan(
+    net: &dyn NetworkAdmin,
+    known: &[Known],
+    opts: ScanOpts,
+    now_s: f64,
+    paths: Option<&Mutex<Paths>>,
+    progress: &mut dyn FnMut(usize, usize),
+) -> Result<String, ApiError> {
     let started = Instant::now();
     let mut nodes: hub_vecmap::VecMap<u16, Node> = hub_vecmap::VecMap::new();
     let mut links: Vec<Link> = Vec::new();
     let mut routes: Vec<RouteRow> = Vec::new();
     let mut notes: Vec<String> = Vec::new();
     let coord_ieee = net.status().and_then(|s| s.ncp?.ieee);
-    nodes.insert(0, Node { ieee: coord_ieee, device_type: Some(0), scanned: true, error: None });
+    nodes.insert(0, Node { ieee: coord_ieee, device_type: Some(0), scanned: true, error: None, active: true, passive: false });
     let mut queue: VecDeque<u16> = VecDeque::new();
     // The coordinator, from the NCP's tables.
     let tables = net.coordinator_tables(opts.routes);
@@ -294,7 +361,7 @@ pub fn scan(net: &dyn NetworkAdmin, known: &[Known], opts: ScanOpts, now_s: f64,
                 n.ieee.get_or_insert(c.ieee);
                 n.device_type.get_or_insert(if c.capability & 0x02 != 0 { 1 } else { 2 });
                 if !links.iter().any(|l| l.source == 0 && l.target == c.nwk) {
-                    links.push(Link { source: 0, target: c.nwk, lqi: None, relationship: 1, depth: None });
+                    links.push(Link { source: 0, target: c.nwk, lqi: None, relationship: 1, depth: None, active: true, passive: None });
                 }
             }
         }
@@ -348,10 +415,17 @@ pub fn scan(net: &dyn NetworkAdmin, known: &[Known], opts: ScanOpts, now_s: f64,
         progress(asked, queue.len());
     }
 
+    for n in nodes.values_mut() {
+        n.active = true;
+    }
+    let passive = paths.map(|p| p.lock().unwrap().snapshot());
+    if let Some(p) = &passive {
+        merge(&mut nodes, &mut links, known, p);
+    }
     // Linear lookups: a collected map would pull a sort into the firmware.
     let by_ieee = |i: &[u8; 8]| known.iter().find(|k| k.ieee.to_le_bytes() == *i);
     let by_nwk = |n: u16| known.iter().find(|k| k.nwk == Some(n));
-    let mut w = Jw::value(256 + 150 * nodes.len() + 90 * links.len() + 70 * routes.len())?;
+    let mut w = Jw::value(256 + 170 * nodes.len() + 120 * links.len() + 70 * routes.len())?;
     w.obj().key("time").num(now_s).key("duration_ms").num(started.elapsed().as_millis() as u64);
     w.key("nodes").arr();
     for (nwk, n) in &nodes {
@@ -363,6 +437,7 @@ pub fn scan(net: &dyn NetworkAdmin, known: &[Known], opts: ScanOpts, now_s: f64,
         w.opt_str("name", k.and_then(|k| k.name.as_deref()));
         w.key("scanned").num(n.scanned);
         w.opt_str("error", n.error.as_deref());
+        w.key("origin").str(origin(n.active, n.passive));
         w.end_obj();
     }
     w.end_arr().key("links").arr();
@@ -372,11 +447,22 @@ pub fn scan(net: &dyn NetworkAdmin, known: &[Known], opts: ScanOpts, now_s: f64,
             Some(q) => w.num(q),
             None => w.null(),
         };
-        w.key("relationship").str(RELATIONS[usize::from(l.relationship & 7)]).key("depth");
+        w.key("relationship");
+        if l.active { w.str(RELATIONS[usize::from(l.relationship & 7)]) } else { w.null() };
+        w.key("depth");
         match l.depth {
             Some(d) => w.num(d),
             None => w.null(),
         };
+        w.key("origin").str(origin(l.active, l.passive.is_some()));
+        // Its freshness; the rest only for the hops the scan did not find.
+        match &l.passive {
+            Some(x) if l.active => {
+                w.key("age_s").num(x.age_s);
+            }
+            Some(x) => Snapshot::write_link_fields(&mut w, x),
+            None => {}
+        }
         w.end_obj();
     }
     w.end_arr().key("routes").arr();

@@ -171,6 +171,7 @@ impl SimDevice {
             payload,
             lqi: 200,
             rssi: -55,
+            last_hop: None,
         }
     }
 

@@ -13,8 +13,8 @@
 //! `network/backup/replaced`) to the requesting session and in the host
 //! store, never in logs or other answers.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use hub_coord::{
@@ -33,6 +33,7 @@ use crate::crash;
 use crate::jobs::{self, Lane};
 use crate::jw::{Jw, oom};
 use crate::ocb;
+use crate::paths::Paths;
 use crate::platform::Platform;
 use crate::topology::{self, Known, ScanOpts};
 
@@ -48,6 +49,7 @@ pub const TYPES: &[&str] = &[
     "network/ncp_log",
     "network/diagnostics",
     "network/topology",
+    "network/paths",
     "network/backup",
     "network/backup/last",
     "network/backup/replaced",
@@ -232,6 +234,9 @@ pub struct Admin {
     boot_id: u32,
     /// The backend the app runs on.
     pub backend: Option<BackendKind>,
+    /// The passive network map: the app thread feeds it, a map scan reads
+    /// it at its end.
+    pub paths: Arc<Mutex<Paths>>,
     /// Its remote radio's link (`None`: the board's own radio).
     #[cfg(feature = "remote-radio")]
     pub remote: Option<hub_link::TcpLink>,
@@ -802,6 +807,7 @@ impl Admin {
             import_stage: None,
             import_hold: Arc::default(),
             backend: None,
+            paths: Arc::new(Mutex::new(Paths::new(hub_core::resources::Resources::for_psram(1).passive_paths))),
             #[cfg(feature = "remote-radio")]
             remote: None,
         }
@@ -827,7 +833,7 @@ impl Admin {
     /// `hub/info` `maintenance`: what this hub and its NCP (`caps`)
     /// support.
     pub fn features(&self, caps: Option<&Capabilities>) -> Vec<&'static str> {
-        let mut f = vec!["diagnostics", "topology", "change_channel", "reset"];
+        let mut f = vec!["diagnostics", "topology", "paths", "change_channel", "reset"];
         if let Some(c) = caps {
             for (has, name) in [
                 (c.radio.energy_scan, "energy_scan"),
@@ -888,6 +894,7 @@ impl Admin {
                 Ok(q) => return self.job_topology(ctx, sid, id, q),
                 Err(e) => Err(e),
             },
+            "network/paths" => return vec![self.passive_map(&ctx, id).unwrap_or_else(|e| frame(id, Err(e)))],
             "network/jobs" => {
                 let r = self.board.lock().unwrap().list_frame(id);
                 return vec![r.unwrap_or_else(|e| frame(id, Err(e)))];
@@ -1628,10 +1635,31 @@ impl Admin {
         }
     }
 
+    /// `network/paths`: the passive map now (no airtime, no job).
+    fn passive_map(&self, ctx: &Ctx<'_>, id: u64) -> Result<String, ApiError> {
+        let snap = self.paths.lock().unwrap().snapshot();
+        let known = (ctx.known)();
+        let coord_ieee = ctx.status.ncp.as_ref().and_then(|n| n.ieee);
+        let mut notes: Vec<&str> = Vec::new();
+        notes.extend(match self.backend {
+            Some(BackendKind::Ezsp) => Some("EmberZNet names no last hop: paths come from Route Records only"),
+            Some(BackendKind::Zrhp) => Some("the zigbee-rs NCP sends no Route Records yet: a device behind routers shows its last hop only"),
+            Some(BackendKind::Znp) => Some("paths from Route Records and the last hop of every frame (Z-Stack reports no RSSI)"),
+            None => None,
+        });
+        if snap.is_empty() {
+            notes.push("no device heard yet");
+        }
+        let mut w = Jw::result(id, snap.json_size())?;
+        snap.write_map(&mut w, &known, coord_ieee, ctx.now_s, &notes);
+        w.finish()
+    }
+
     fn job_topology(&mut self, ctx: Ctx<'_>, sid: SessionId, id: u64, q: TopologyReq) -> Vec<String> {
         let net = ctx.net.clone();
         let known = (ctx.known)();
         let now_s = ctx.now_s;
+        let paths = self.paths.clone();
         self.start_bg(
             jobs::TOPOLOGY,
             1,
@@ -1642,7 +1670,7 @@ impl Admin {
             Box::new(move |bg| {
                 let opts = ScanOpts { routes: q.routes, cancel: Some(bg.cancel_flag()), ..ScanOpts::default() };
                 let mut progress = |scanned: usize, queued: usize| bg.fraction((scanned * 1000 / (scanned + queued).max(1)) as u32);
-                topology::scan(&*net, &known, opts, now_s, &mut progress)
+                topology::scan(&*net, &known, opts, now_s, Some(&paths), &mut progress)
             }),
         )
     }
