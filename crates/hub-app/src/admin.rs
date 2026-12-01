@@ -931,7 +931,15 @@ impl Admin {
             }
             #[cfg(feature = "remote-radio")]
             if let Some(l) = &self.remote {
-                o.insert("radio".into(), crate::radio::status_json(&l.status()));
+                let link = crate::radio::status_json(&l.status());
+                match (o.get_mut("radio"), link) {
+                    // The platform's own facts of the radio (the Linux
+                    // daemon's setting and detection) keep theirs.
+                    (Some(J::Object(r)), J::Object(link)) => r.extend(link),
+                    (_, link) => {
+                        o.insert("radio".into(), link);
+                    }
+                }
             }
         }
         v
@@ -1106,7 +1114,10 @@ impl Admin {
         use crate::radio::{RadioConfig, remote_backends};
         let fail = |e: ApiError| vec![frame(id, Err(e))];
         let Some(p) = self.radio_platform().cloned() else {
-            return fail(ApiError::new("unsupported", "this hub runs on its own radio only"));
+            return fail(ApiError::new(
+                "unsupported",
+                "this hub's radio is not set through the API: the board's own radio only, or the Linux daemon's configuration (radio, backend)",
+            ));
         };
         let mut cfg = match RadioConfig::from_json(v) {
             Ok(c) => c,

@@ -1989,6 +1989,10 @@ impl crate::Platform for RadioPlatform {
     fn random(&self, buf: &mut [u8]) {
         buf.fill(0x5A);
     }
+    /// Facts of its own about the radio (as the Linux daemon's).
+    fn system(&self) -> J {
+        json!({"radio": {"setting": "platform's"}})
+    }
     fn radio_setting(&self) -> Option<String> {
         self.setting.lock().unwrap().clone()
     }
@@ -2114,7 +2118,8 @@ fn the_app_on_a_remote_radio_reports_it_and_sets_the_next_one() {
     assert!(ncp.wait_ready(Duration::from_secs(30)), "no session after the outage");
     assert!(app.wait(T, |s| s.session_up));
     let sys = call(&app, sid, &rx, 13, json!({"type": "hub/system"}));
-    assert_eq!(ok(&sys)["radio"]["drops"], 1);
+    // The link joins the platform's facts.
+    assert_eq!((&ok(&sys)["radio"]["drops"], &ok(&sys)["radio"]["setting"]), (&json!(1), &json!("platform's")), "{sys}");
     stop(&app);
     ncp.shutdown();
     link.shutdown();
