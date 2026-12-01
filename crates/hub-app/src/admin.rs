@@ -37,6 +37,9 @@ use crate::paths::Paths;
 use crate::platform::Platform;
 use crate::topology::{self, Known, ScanOpts};
 
+// Install codes need a backend that takes them (EZSP, ZNP): the ZRHP
+// images link none of it.
+#[cfg(any(feature = "ezsp", feature = "znp"))]
 #[path = "admin_icode.rs"]
 mod icode;
 #[path = "admin_import.rs"]
@@ -924,9 +927,15 @@ impl Admin {
             "network/restore" => return self.restore(ctx, sid, id, v),
             "network/import/preview" => return self.import(ctx, sid, id, v, true),
             "network/import" => return self.import(ctx, sid, id, v, false),
+            #[cfg(any(feature = "ezsp", feature = "znp"))]
             "network/install_code/add" | "network/install_code/remove" | "network/install_code/list" => {
                 return self.install_code(ctx, sid, head);
             }
+            #[cfg(not(any(feature = "ezsp", feature = "znp")))]
+            "network/install_code/add" | "network/install_code/remove" | "network/install_code/list" => Err(ApiError::new(
+                "unsupported",
+                "this firmware image takes no install codes: its coordinator (the zigbee-rs NCP) has none (docs/install-codes.md)",
+            )),
             _ => return self.ncp_job(ctx, sid, head, v),
         };
         vec![frame(id, r)]

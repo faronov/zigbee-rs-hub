@@ -561,6 +561,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     /// table is cleared first, as it may hold keys that must go (a removed
     /// or expired code, the wildcard of a window that admitted everyone).
     /// The codes whose keys the NCP refused (its table full?), with why.
+    #[inline(never)]
     pub(super) fn transient_keys(
         &mut self,
         only: bool,
@@ -607,6 +608,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
 
     /// Drops the install codes that expired; while joining is open their
     /// transient keys go too.
+    #[inline(never)]
     pub(super) fn expire_codes(&mut self) {
         let gone = self.codes.expire(self.now());
         if gone.is_empty() {

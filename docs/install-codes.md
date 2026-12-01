@@ -87,6 +87,10 @@ Notes:
   device first, or pair it again.
 - A code that expires on ZNP while the hub is off stays in Z-Stack: the
   device can still join with it later.
+- Images without an EZSP or ZNP backend (the Thread BR board's, on the
+  zigbee-rs NCP) link none of it: the requests answer `unsupported`. The
+  web UI's module (1.5 KiB compressed) is in every image, hidden without
+  `install_codes`.
 
 ## ZRHP: follow-up for zigbee-rs
 

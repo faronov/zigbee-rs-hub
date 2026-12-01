@@ -9,7 +9,7 @@
 use std::time::Duration;
 
 use hub_coord::install_code::{self, IcError, Secret};
-use hub_coord::{Capabilities, CoordError, Kind, NetState};
+use hub_coord::{Capabilities, CoordError, Kind, NetState, NetworkAdmin};
 use hub_devices::api::SessionId;
 use hub_devices::hub::ApiError;
 use serde_json::{Value as J, json};
@@ -104,52 +104,62 @@ fn unsupported(caps: Option<&Capabilities>) -> Option<ApiError> {
     }
 }
 
+/// What a request asks of the backend.
+enum Op {
+    Add(AddReq),
+    Remove(u64),
+    List,
+}
+
+impl Op {
+    fn run(self, net: &dyn NetworkAdmin) -> Result<J, ApiError> {
+        Ok(match self {
+            Op::Add(q) => {
+                net.install_code_add(q.ieee, q.key, Duration::from_secs(u64::from(q.ttl_s))).map_err(icode_error)?;
+                json!({"device": device_id(q.ieee), "expires_in_s": q.ttl_s, "format": q.format, "code_bytes": q.code_len})
+            }
+            Op::Remove(ieee) => {
+                let removed = net.install_code_remove(ieee).map_err(icode_error)?;
+                json!({"device": device_id(ieee), "removed": removed})
+            }
+            Op::List => {
+                let codes: Vec<J> =
+                    net.install_codes().map_err(icode_error)?.iter().map(|c| json!({"device": device_id(c.ieee), "expires_in_s": c.expires_in_s})).collect();
+                json!({"codes": codes, "max": install_code::MAX_PENDING})
+            }
+        })
+    }
+}
+
 impl Admin {
     /// `network/install_code/*`: checked here, the backend's part on the
     /// light job lane.
+    #[inline(never)]
     pub(super) fn install_code(&mut self, ctx: Ctx<'_>, sid: SessionId, head: &Head) -> Vec<String> {
         let id = head.id;
         let v = &head.v;
-        if let Some(e) = unsupported(ctx.status.caps.as_deref()) {
-            return vec![frame(id, Err(e))];
-        }
-        let net = ctx.net.clone();
-        let out = ctx.out.clone();
-        match head.ty.as_str() {
-            "network/install_code/add" => {
-                let q = match AddReq::from(v) {
-                    Ok(q) => q,
-                    Err(e) => return vec![frame(id, Err(e))],
-                };
-                if ctx.status.network_state == NetState::None {
-                    return vec![frame(id, Err(bad("no network: form or restore one first")))];
+        let op = unsupported(ctx.status.caps.as_deref()).map_or_else(
+            || match head.ty.as_str() {
+                "network/install_code/add" => {
+                    let q = AddReq::from(v)?;
+                    if ctx.status.network_state == NetState::None {
+                        return Err(bad("no network: form or restore one first"));
+                    }
+                    Ok(Op::Add(q))
                 }
-                self.spawn("install code", out, sid, id, move |_| {
-                    net.install_code_add(q.ieee, q.key, Duration::from_secs(u64::from(q.ttl_s))).map_err(icode_error)?;
-                    Ok(Reply::Json(json!({
-                        "device": device_id(q.ieee),
-                        "expires_in_s": q.ttl_s,
-                        "format": q.format,
-                        "code_bytes": q.code_len,
-                    })))
-                })
-            }
-            "network/install_code/remove" => {
-                let ieee = match ieee_param(v).and_then(|i| i.ok_or_else(|| ApiError::new("invalid_format", "missing ieee"))) {
-                    Ok(i) => i,
-                    Err(e) => return vec![frame(id, Err(e))],
-                };
-                self.spawn("install code", out, sid, id, move |_| {
-                    let removed = net.install_code_remove(ieee).map_err(icode_error)?;
-                    Ok(Reply::Json(json!({"device": device_id(ieee), "removed": removed})))
-                })
-            }
-            _ => self.spawn("install code", out, sid, id, move |_| {
-                let codes = net.install_codes().map_err(icode_error)?;
-                let codes: Vec<J> = codes.iter().map(|c| json!({"device": device_id(c.ieee), "expires_in_s": c.expires_in_s})).collect();
-                Ok(Reply::Json(json!({"codes": codes, "max": install_code::MAX_PENDING})))
-            }),
-        }
+                "network/install_code/remove" => {
+                    ieee_param(v)?.map(Op::Remove).ok_or_else(|| ApiError::new("invalid_format", "missing ieee"))
+                }
+                _ => Ok(Op::List),
+            },
+            Err,
+        );
+        let op = match op {
+            Ok(op) => op,
+            Err(e) => return vec![frame(id, Err(e))],
+        };
+        let net = ctx.net.clone();
+        self.spawn("install code", ctx.out.clone(), sid, id, move |_| op.run(&*net).map(Reply::Json))
     }
 }
 

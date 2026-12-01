@@ -604,6 +604,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
 
     /// Joining closed: the trust center admits devices without an install
     /// code again.
+    #[inline(never)]
     pub(super) fn joining_closed(&mut self) {
         if !self.codes_only {
             return;
@@ -647,6 +648,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
 
     /// Drops the install codes that expired, and their trust center
     /// entries (their devices never joined).
+    #[inline(never)]
     pub(super) fn expire_codes(&mut self) {
         for e in self.codes.expire(self.now()) {
             info!("znp: the install code of {:016X} expired", e.ieee);
