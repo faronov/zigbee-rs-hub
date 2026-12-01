@@ -72,8 +72,21 @@ runs:
         ESPUP_VERSION: ${{ inputs.espup-version }}
         LDPROXY_VERSION: ${{ inputs.ldproxy-version }}
       run: bash "$GITHUB_ACTION_PATH/install.sh"
-    - name: Save the Xtensa Rust toolchain
+    # Another job of the run may have saved it meanwhile.
+    - name: Saved already?
+      id: lookup
       if: steps.restore.outputs.cache-hit != 'true' && inputs.save == 'true'
+      uses: actions/cache/restore@v4
+      with:
+        path: |
+          ~/.rustup/toolchains/esp
+          ~/.espup
+          ~/.cargo/bin/espup
+          ~/.cargo/bin/ldproxy
+        key: ${{ steps.key.outputs.key }}
+        lookup-only: true
+    - name: Save the Xtensa Rust toolchain
+      if: steps.restore.outputs.cache-hit != 'true' && inputs.save == 'true' && steps.lookup.outputs.cache-hit != 'true'
       uses: actions/cache/save@v4
       with:
         path: |

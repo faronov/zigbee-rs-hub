@@ -70,8 +70,17 @@ runs:
         find .embuild/espressif -name '*.tmp' -type f -print -delete
         du -sh .embuild/espressif/*
         echo "save=true" >>"$GITHUB_OUTPUT"
-    - name: Save ESP-IDF and its tools
+    # Another firmware job of the run may have saved it meanwhile.
+    - name: Saved already?
+      id: lookup
       if: inputs.mode == 'save' && steps.key.outputs.save == 'true'
+      uses: actions/cache/restore@v4
+      with:
+        path: .embuild/espressif
+        key: ${{ steps.key.outputs.key }}
+        lookup-only: true
+    - name: Save ESP-IDF and its tools
+      if: inputs.mode == 'save' && steps.key.outputs.save == 'true' && steps.lookup.outputs.cache-hit != 'true'
       uses: actions/cache/save@v4
       with:
         path: .embuild/espressif

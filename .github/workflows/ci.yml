@@ -322,6 +322,7 @@ jobs:
         uses: ./.github/actions/esp-idf-cache
         with:
           mode: restore
+      # Crate sources: saved by this job (it builds the most crates), restored by the others.
       - name: Cache crate sources
         uses: actions/cache@v4
         with:
@@ -432,8 +433,8 @@ jobs:
         uses: ./.github/actions/esp-idf-cache
         with:
           mode: restore
-      - name: Cache crate sources
-        uses: actions/cache@v4
+      - name: Restore crate sources (saved by the tbr-bridge + tbr-hub job)
+        uses: actions/cache/restore@v4
         with:
           path: |
             ~/.cargo/registry/index
@@ -540,8 +541,8 @@ jobs:
         uses: ./.github/actions/esp-idf-cache
         with:
           mode: restore
-      - name: Cache crate sources
-        uses: actions/cache@v4
+      - name: Restore crate sources (saved by the tbr-bridge + tbr-hub job)
+        uses: actions/cache/restore@v4
         with:
           path: |
             ~/.cargo/registry/index
