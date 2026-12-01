@@ -20,7 +20,6 @@
 //! does RTS/CTS towards the H2 itself; opening the port asserts DTR and
 //! RTS, which leaves the H2 running (esptool auto-reset mapping).
 
-mod import;
 mod ota;
 mod platform;
 mod push;
@@ -28,6 +27,7 @@ mod push;
 use hub_host::serial::{BridgeLines, SerialRx, SerialTx};
 use hub_host::server as serve;
 use hub_host::{simdev, simdev_z2m};
+use hubctl::import;
 
 use std::io::{self, Read};
 use std::path::PathBuf;

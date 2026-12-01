@@ -208,21 +208,31 @@ pub fn from_db(path: &Path, backup: Option<J>, ha: Option<&HaNames>) -> Result<J
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
     .map_err(|e| format!("{}: {e}", path.display()))?;
-    let v = version(&db)?;
-    let devtable = if has_table(&db, &format!("zigbee_devices_v{v}")) {
+    from_conn(&db, &path.display().to_string(), backup, ha)
+}
+
+/// [`from_db`] on an open database; `what` names it in messages.
+pub fn from_conn(
+    db: &Connection,
+    what: &str,
+    backup: Option<J>,
+    ha: Option<&HaNames>,
+) -> Result<J, String> {
+    let v = version(db)?;
+    let devtable = if has_table(db, &format!("zigbee_devices_v{v}")) {
         format!("zigbee_devices_v{v}")
     } else {
         format!("devices_v{v}")
     };
     // zigpy's `Status`: 2 (ENDPOINTS_INIT) is a finished interview; 0 (NEW)
     // and 1 (ZDO_INIT) are not.
-    let status = if columns(&db, &devtable).iter().any(|c| c == "status") {
+    let status = if columns(db, &devtable).iter().any(|c| c == "status") {
         "status"
     } else {
         "NULL"
     };
     let devs = rows(
-        &db,
+        db,
         &format!("SELECT ieee, nwk, {status} FROM {devtable}"),
         |r| {
             Ok((
@@ -247,7 +257,7 @@ pub fn from_db(path: &Path, backup: Option<J>, ha: Option<&HaNames>) -> Result<J
     }
     let key = |s: String| ieee_hex(&s).unwrap_or_default();
     let eps = rows(
-        &db,
+        db,
         &format!(
             "SELECT ieee, endpoint_id, profile_id, device_type FROM endpoints_v{v} ORDER BY ieee, endpoint_id"
         ),
@@ -268,9 +278,9 @@ pub fn from_db(path: &Path, backup: Option<J>, ha: Option<&HaNames>) -> Result<J
                 .push(json!({"id": ep, "profile": profile, "device_id": dev, "in": [], "out": []}));
         }
     }
-    let clusters: Vec<(String, i64, i64, i64)> = if has_table(&db, &format!("clusters_v{v}")) {
+    let clusters: Vec<(String, i64, i64, i64)> = if has_table(db, &format!("clusters_v{v}")) {
         rows(
-            &db,
+            db,
             &format!(
                 "SELECT ieee, endpoint_id, cluster_type, cluster_id FROM clusters_v{v} ORDER BY rowid"
             ),
@@ -278,12 +288,12 @@ pub fn from_db(path: &Path, backup: Option<J>, ha: Option<&HaNames>) -> Result<J
         )?
     } else {
         let mut c = rows(
-            &db,
+            db,
             &format!("SELECT ieee, endpoint_id, 0, cluster FROM in_clusters_v{v}"),
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )?;
         c.extend(rows(
-            &db,
+            db,
             &format!("SELECT ieee, endpoint_id, 1, cluster FROM out_clusters_v{v}"),
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )?);
@@ -306,9 +316,9 @@ pub fn from_db(path: &Path, backup: Option<J>, ha: Option<&HaNames>) -> Result<J
         }
     }
     let nd = format!("node_descriptors_v{v}");
-    if has_table(&db, &nd) {
+    if has_table(db, &nd) {
         let nds = rows(
-            &db,
+            db,
             &format!(
                 "SELECT ieee, logical_type, mac_capability_flags, manufacturer_code, maximum_buffer_size, maximum_incoming_transfer_size, server_mask, maximum_outgoing_transfer_size FROM {nd}"
             ),
@@ -345,7 +355,7 @@ pub fn from_db(path: &Path, backup: Option<J>, ha: Option<&HaNames>) -> Result<J
         }
     }
     let at = format!("attributes_cache_v{v}");
-    let cols = columns(&db, &at);
+    let cols = columns(db, &at);
     let has = |c: &str| cols.iter().any(|x| x == c);
     let (cl, attr) = if has("cluster_id") {
         ("cluster_id", "attr_id")
@@ -421,8 +431,8 @@ pub fn from_db(path: &Path, backup: Option<J>, ha: Option<&HaNames>) -> Result<J
         }
     }
     let gp = format!("gp_devices_v{v}");
-    if has_table(&db, &gp) {
-        for ieee in rows(&db, &format!("SELECT ieee FROM {gp}"), |r| {
+    if has_table(db, &gp) {
+        for ieee in rows(db, &format!("SELECT ieee FROM {gp}"), |r| {
             r.get::<_, String>(0)
         })? {
             if let Some(i) = ieee_hex(&ieee) {
@@ -439,16 +449,16 @@ pub fn from_db(path: &Path, backup: Option<J>, ha: Option<&HaNames>) -> Result<J
         }
     }
     let mut groups: BTreeMap<i64, J> = BTreeMap::new();
-    if has_table(&db, &format!("groups_v{v}")) {
+    if has_table(db, &format!("groups_v{v}")) {
         for (id, name) in rows(
-            &db,
+            db,
             &format!("SELECT group_id, name FROM groups_v{v}"),
             |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
         )? {
             groups.insert(id, json!({"id": id, "name": name, "members": []}));
         }
         for (id, ieee, ep) in rows(
-            &db,
+            db,
             &format!("SELECT group_id, ieee, endpoint_id FROM group_members_v{v}"),
             |r| {
                 Ok((
@@ -470,9 +480,9 @@ pub fn from_db(path: &Path, backup: Option<J>, ha: Option<&HaNames>) -> Result<J
         Some(b) => Some(zigpy::to_ocb(&b)?),
         None => {
             let t = format!("network_backups_v{v}");
-            let last = if has_table(&db, &t) {
+            let last = if has_table(db, &t) {
                 rows(
-                    &db,
+                    db,
                     &format!("SELECT backup_json FROM {t} ORDER BY id DESC LIMIT 1"),
                     |r| r.get::<_, String>(0),
                 )?
@@ -484,10 +494,7 @@ pub fn from_db(path: &Path, backup: Option<J>, ha: Option<&HaNames>) -> Result<J
                     &serde_json::from_str(j).map_err(|e| format!("{t}: {e}"))?,
                 )?),
                 None => {
-                    eprintln!(
-                        "{}: no network backup; pass ZHA's with --backup",
-                        path.display()
-                    );
+                    eprintln!("{what}: no network backup; pass ZHA's with --backup");
                     None
                 }
             }
