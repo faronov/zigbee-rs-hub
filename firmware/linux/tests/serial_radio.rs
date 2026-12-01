@@ -204,7 +204,9 @@ fn a_z_stack_stick_on_a_serial_port() {
     let (sim, mut ncp, _clock) = hub_znp::sim::Sim::new(hub_znp::sim::SimConfig::default());
     sim.set_pace(Some(1));
     // The stick's UART: what the daemon writes goes to the NCP, its
-    // answers back.
+    // answers back. Until the daemon opens the slave, the master reads EIO
+    // (a hang-up): it waits, and keeps the pseudo-terminal (closing the
+    // master would remove it).
     std::thread::spawn(move || {
         let mut b = [0u8; 256];
         loop {
@@ -217,12 +219,12 @@ fn a_z_stack_stick_on_a_serial_port() {
             if unsafe { libc::poll(&mut pfd, 1, 5) } > 0 {
                 match master.read(&mut b) {
                     Ok(n) if n > 0 => ncp.write_all(&b[..n]).unwrap(),
-                    _ => return,
+                    _ => std::thread::sleep(Duration::from_millis(10)),
                 }
             }
             let n = ncp.read(&mut b, Duration::from_millis(5)).unwrap_or(0);
-            if n > 0 && master.write_all(&b[..n]).is_err() {
-                return;
+            if n > 0 {
+                let _ = master.write_all(&b[..n]);
             }
         }
     });
@@ -250,7 +252,8 @@ fn a_z_stack_stick_on_a_serial_port() {
         if let Ok((c, _)) = tungstenite::connect(format!("ws://127.0.0.1:{port}/api")) {
             break c;
         }
-        assert!(Instant::now() < until, "no API");
+        let log = std::fs::read_to_string(dir.join("log")).unwrap_or_default();
+        assert!(Instant::now() < until, "no API:\n{log}");
         std::thread::sleep(Duration::from_millis(100));
     };
     type Ws = tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<TcpStream>>;
