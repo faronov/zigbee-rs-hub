@@ -386,6 +386,17 @@ jobs:
                   registry: ghcr.io
                   username: ${{ github.actor }}
                   password: ${{ secrets.GITHUB_TOKEN }}
+            # Each platform's image is built and run before anything is
+            # pushed; the push below builds from the same cache.
+            - name: The image runs (amd64 and, under QEMU, arm64 and arm/v7)
+              env:
+                  VERSION: ${{ needs.build.outputs.version }}
+              run: |
+                  set -euo pipefail
+                  for p in linux/amd64 linux/arm64 linux/arm/v7; do
+                    docker buildx build --platform "$p" --build-arg "VERSION=$VERSION" --load -t zrh-check -f firmware/linux/Dockerfile image >/dev/null
+                    docker run --rm --platform "$p" zrh-check --version
+                  done
             - uses: docker/build-push-action@v6
               with:
                   context: image
@@ -395,22 +406,17 @@ jobs:
                   tags: ${{ steps.tags.outputs.tags }}
                   push: ${{ needs.build.outputs.dry_run == 'false' }}
                   provenance: false
-            - name: The image runs (amd64 and, under QEMU, arm64 and arm/v7)
-              run: |
-                  set -euo pipefail
-                  for p in linux/amd64 linux/arm64 linux/arm/v7; do
-                    docker buildx build --platform "$p" --load -t zrh-check -f firmware/linux/Dockerfile image >/dev/null
-                    docker run --rm --platform "$p" zrh-check --version
-                  done
 
     publish:
         name: Publish
-        # After linux-mips, whatever its result: its binaries go in when they
-        # were built.
-        needs: [build, linux, linux-mips]
+        # After the container image (pushed only once it ran) and after
+        # linux-mips, whatever its result: its binaries go in when they were
+        # built.
+        needs: [build, linux, linux-mips, docker]
         if: >-
             ${{ !cancelled() && github.event_name == 'push' && needs.build.result == 'success'
-            && needs.linux.result == 'success' && needs.build.outputs.dry_run == 'false' }}
+            && needs.linux.result == 'success' && needs.docker.result == 'success'
+            && needs.build.outputs.dry_run == 'false' }}
         runs-on: ubuntu-latest
         permissions:
             contents: write
