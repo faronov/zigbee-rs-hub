@@ -166,9 +166,10 @@ impl Paths {
 
     /// [`frame`](Self::frame) at `now`. Broadcasts and groupcasts count as
     /// heard only: their last hop is whichever neighbour relayed them
-    /// first, not the device's route (a Device_annce is a broadcast).
+    /// first, not the device's route (a Device_annce is a broadcast, also
+    /// where the NCP does not say so).
     pub fn frame_at(&mut self, i: &ApsIndication, now: u32) {
-        let unicast = i.group.is_none() && !(i.profile == 0 && i.cluster == ZDO_DEVICE_ANNCE);
+        let unicast = !i.broadcast && i.group.is_none() && !(i.profile == 0 && i.cluster == ZDO_DEVICE_ANNCE);
         let Some(e) = self.entry(i.src_nwk, now) else { return };
         e.seen = now;
         e.frames = e.frames.saturating_add(1);
@@ -225,6 +226,12 @@ impl Paths {
     /// The device left the network: its path goes.
     pub fn forget(&mut self, nwk: u16) {
         self.entries.retain(|e| e.nwk != nwk);
+    }
+
+    /// Another network: every path goes (the counters stay).
+    pub fn clear(&mut self) {
+        self.entries.clear();
+        self.entries.shrink_to_fit();
     }
 
     /// The device joined or rejoined: the path it had is no longer known.
@@ -531,6 +538,7 @@ mod tests {
             lqi,
             rssi,
             last_hop,
+            broadcast: false,
         }
     }
 
@@ -601,11 +609,14 @@ mod tests {
         let mut g = ind(0x1111, None, 10, -99);
         g.group = Some(0x0B84);
         t.frame_at(&g, 3);
+        let mut b = ind(0x1111, None, 10, -99);
+        b.broadcast = true;
+        t.frame_at(&b, 3);
         let mut a = ind(0x1111, Some(0x4444), 10, -99);
         (a.profile, a.cluster) = (0, ZDO_DEVICE_ANNCE);
         t.frame_at(&a, 4);
         let e = t.snapshot_at(4).entries[0];
-        assert_eq!((e.lqi, e.hop, e.frames, e.seen), (156, 0x1111, 6, 4));
+        assert_eq!((e.lqi, e.hop, e.frames, e.seen), (156, 0x1111, 7, 4));
         // Z-Stack reports no RSSI.
         t.frame_at(&ind(0x5555, Some(0x5555), 120, ApsIndication::RSSI_UNKNOWN), 5);
         assert_eq!(t.snapshot_at(5).edges().iter().find(|x| x.from == 0x5555).unwrap().rssi, None);

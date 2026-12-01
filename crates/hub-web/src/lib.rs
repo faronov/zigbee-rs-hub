@@ -832,6 +832,8 @@ eq(all(box["#mpd"],"p").map(p=>p.textContent).find(t=>t.startsWith("Actual")),"A
 // No scan yet: the passive map alone.
 mapData=null;mpSel=null;drawMap(null);eq(count(),[4,3,3]);
 if(!/no scan/.test(box["#mpt"].textContent))throw Error(box["#mpt"].textContent);
+// Off again, still no scan: nothing drawn.
+$("#mprt").checked=false;drawMap();eq([box["#mp"].k.length,box["#mpt"].textContent],[0,""]);
 "##
         );
         assert!(node(&js, ""), "map overlay");

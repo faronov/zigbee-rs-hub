@@ -172,6 +172,7 @@ impl SimDevice {
             lqi: 200,
             rssi: -55,
             last_hop: None,
+            broadcast: false,
         }
     }
 

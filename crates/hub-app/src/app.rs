@@ -1042,7 +1042,7 @@ impl Runner {
                     return;
                 }
                 if let Some(ieee) = i.src_ieee {
-                    self.engine.transport.nwk.insert(ieee, i.src_nwk);
+                    self.new_address(ieee, i.src_nwk);
                 }
                 self.admin.paths.lock().unwrap().frame(&i);
                 self.engine.on_aps_indication(i, now);
@@ -1063,7 +1063,7 @@ impl Runner {
                     self.removed.clear(ieee);
                     info!("app: removed device {ieee:016x} joined again: paired again");
                 }
-                self.engine.transport.nwk.insert(ieee, nwk);
+                self.new_address(ieee, nwk);
                 self.admin.paths.lock().unwrap().rejoined(nwk);
                 self.engine.on_join(ieee, nwk, kind, now);
             }
@@ -1124,6 +1124,16 @@ impl Runner {
             },
             CoordEvent::Ownership(o) => self.records.reported(&o, &self.engine.transport.status()),
             CoordEvent::Dropped { events } => warn!("app: {events} coordinator events lost"),
+        }
+    }
+
+    /// `ieee` uses `nwk`: the passive map forgets the path of the address
+    /// it had.
+    fn new_address(&mut self, ieee: u64, nwk: u16) {
+        if let Some(old) = self.engine.transport.nwk.insert(ieee, nwk)
+            && old != nwk
+        {
+            self.admin.paths.lock().unwrap().forget(old);
         }
     }
 
@@ -1293,6 +1303,9 @@ impl Runner {
                     self.import_retry = None;
                     self.import_gen = self.import_gen.wrapping_add(1);
                     self.removed.clear_all();
+                    // Another network (reset, form, restore, import): its
+                    // devices' addresses are new.
+                    self.admin.paths.lock().unwrap().clear();
                 }
                 JobOut::Import(b) => self.apply_import(*b, now),
             },

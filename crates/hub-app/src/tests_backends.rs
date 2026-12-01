@@ -2769,6 +2769,7 @@ fn heard(nwk: u16) -> ApsIndication {
         lqi: 150,
         rssi: -70,
         last_hop: None,
+        broadcast: false,
     }
 }
 

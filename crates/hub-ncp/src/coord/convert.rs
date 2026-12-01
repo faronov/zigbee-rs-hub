@@ -82,6 +82,7 @@ pub fn coord_event(m: &Message) -> Option<CoordEvent> {
                 rssi: e.rssi,
                 // 0xFFFF: the MAC source was an extended address.
                 last_hop: (e.dst_mode == 0x02 && e.last_hop_nwk < 0xFFF8).then_some(e.last_hop_nwk),
+                broadcast: e.dst_mode == 0x0F,
             })
         }
         ids::EVT_PERMIT_JOIN_STATE => {
@@ -372,6 +373,10 @@ mod tests {
             i.last_hop
         };
         assert_eq!((last_hop(0x5678), last_hop(0xFFFF)), (Some(0x5678), None));
+        let b = EvtApsDataIndication { dst_mode: 0x0F, dst: 0xFFFD, ..ind.clone() };
+        let m = Message { kind: Kind::Event, msg_id: ids::EVT_APS_DATA_INDICATION, tid: 1, payload: crate::driver::encode_body(&b).unwrap() };
+        let Some(CoordEvent::Indication(i)) = coord_event(&m) else { panic!() };
+        assert_eq!((i.broadcast, i.last_hop, i.group), (true, None, None));
     }
 
     #[test]

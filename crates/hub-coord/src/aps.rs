@@ -71,6 +71,9 @@ pub struct ApsIndication {
     /// does not). `None` for broadcasts and groupcasts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_hop: Option<u16>,
+    /// Sent to a broadcast address (not a group), when the NCP says so.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub broadcast: bool,
 }
 
 impl ApsIndication {

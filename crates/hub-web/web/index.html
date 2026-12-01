@@ -896,7 +896,7 @@ let mpSel=null;
 function drawMap(r){
  if(r&&r.nodes)mapData=r;
  // The scan's own nodes and links; with the overlay, the passive map's too.
- const P=rtOn()&&mapPas,A=mapData,act=x=>x.origin!="passive";if(!A&&!P)return;
+ const P=rtOn()&&mapPas,A=mapData,act=x=>x.origin!="passive";if(!A&&!P){for(const i of["#mp","#mpd","#mpl","#mpt"])$(i).textContent="";return}
  const nn=A?A.nodes.filter(act):[],ll=A?A.links.filter(act):[],same=(x,l)=>x.source==l.source&&x.target==l.target||x.source==l.target&&x.target==l.source;
  const m=P?{...(A||P),nodes:nn.concat(P.nodes.filter(n=>!nn.some(x=>x.nwk==n.nwk))),links:ll.concat(P.links.filter(l=>!ll.some(x=>same(x,l))))}:{...A,nodes:nn,links:ll};
  const N={},adj={},pairs={};for(const n of m.nodes){N[n.nwk]=n;adj[n.nwk]=[]}

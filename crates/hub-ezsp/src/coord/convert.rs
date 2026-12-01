@@ -197,6 +197,7 @@ pub(crate) fn indication(
         rssi: info.last_hop_rssi,
         // EmberZNet does not say which neighbour the frame came from.
         last_hop: None,
+        broadcast: kind == IncomingMessageType::BROADCAST,
     })
 }
 

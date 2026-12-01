@@ -1181,7 +1181,8 @@ fn network_map_from_coordinator_tables_and_router_answers() {
 }
 
 /// The passive map holds `passive_paths` devices at most (the least
-/// recently heard goes), and a device that left loses its path.
+/// recently heard goes), and a device that left, or took a new address,
+/// loses its path.
 #[test]
 fn the_passive_map_is_bounded() {
     let r = rig(Store::volatile());
@@ -1206,6 +1207,14 @@ fn the_passive_map_is_bounded() {
     let t = std::time::Instant::now();
     while nwks(&map(3)) != [0x2222] {
         assert!(t.elapsed() < T, "left: its path goes");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // A new address: the old one's path goes too.
+    let joined = EvtDeviceJoined { nwk: 0x2A2A, ieee: Ieee::from_u64(0x2222), parent_nwk: 0, join_type: 1, capability: 0x8E, decision: 0 };
+    r.sim.inject_event(ids::EVT_DEVICE_JOINED, hub_ncp::driver::encode_body(&joined).unwrap());
+    let t = std::time::Instant::now();
+    while !nwks(&map(4)).is_empty() {
+        assert!(t.elapsed() < T, "a new address");
         std::thread::sleep(Duration::from_millis(10));
     }
     app.shutdown();

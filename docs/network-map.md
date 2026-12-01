@@ -58,9 +58,12 @@ How a path is chosen (one per device):
   still listed (`path: null`) with its frames and link quality.
 
 Frames that do not follow the device's route count as heard but leave
-the path and the averages alone: groupcasts, broadcasts (the backends
-report no last hop for them) and the Device_annce (a broadcast that the
-first neighbour to relay it delivers). LQI and RSSI are averages over the
+the path and the averages alone: groupcasts, broadcasts
+(`ApsIndication::broadcast`: EmberZNet's `BROADCAST` message type,
+Z-Stack's `WasBroadcast`, ZRHP's destination mode 0x0F; no last hop) and
+the Device_annce (a broadcast that the first neighbour to relay it
+delivers). A frame without a last hop (EmberZNet's, Z-Stack's ZDO frames)
+is taken to come the way the device's others do. LQI and RSSI are averages over the
 frames from one neighbour (each new frame weighs 1/4); when the neighbour
 changes the average starts again.
 
@@ -85,7 +88,9 @@ in a vector that grows with the devices heard and never past the bound:
 - A device that left (not one that leaves to rejoin, nor a child that
   only aged out of the coordinator's child table) is dropped; one that
   joins or rejoins keeps its counts but its path is unknown until it is
-  heard again.
+  heard again; one heard at a new address loses the old address's entry.
+- Another network (`network/reset`, `network/form`, a restore or an
+  import): every entry goes.
 
 Against the ~3.8 KB a device takes in the engine and the store (32-bit,
 [no-psram.md](no-psram.md)) the entry adds 1 %. A request
