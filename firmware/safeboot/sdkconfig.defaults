@@ -1,10 +1,11 @@
-# zrh-safeboot: the S3 hub's updater (factory image of the safeboot layout).
-# One image for the 4 MB and 8 MB tables: it fits the 4 MB table's 832 KiB
-# `factory` slot (the release build checks), so everything here is lean.
+# zrh-safeboot: the hub's updater (factory image of the safeboot layout).
+# Settings of every board here; the chip's own in sdkconfig.defaults.esp32s3
+# (the Thread BR board: one image for the 4 MB and 8 MB tables, within the
+# 4 MB table's 832 KiB `factory` slot) and sdkconfig.defaults.esp32 (the
+# lite edition's board: 896 KiB). Everything here is lean.
 
 CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
 CONFIG_ESPTOOLPY_FLASHMODE_DIO=y
-CONFIG_ESPTOOLPY_FLASHFREQ_80M=y
 CONFIG_APP_PROJECT_VER_FROM_CONFIG=y
 CONFIG_APP_PROJECT_VER="zrh-safeboot-0.1.0"
 # The same source gives the same image (release builds compare).
@@ -19,10 +20,6 @@ CONFIG_SPIRAM=n
 CONFIG_BT_ENABLED=n
 CONFIG_ESP_COREDUMP_ENABLE_TO_NONE=y
 
-# Console and logs on the S3's USB-Serial-JTAG (the port esptool uses);
-# no UART console. The upload protocol shares the port (src/serial.rs).
-CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
-CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
 CONFIG_LOG_DEFAULT_LEVEL_WARN=y
 CONFIG_LOG_MAXIMUM_LEVEL_WARN=y
 CONFIG_ESP_ERR_TO_NAME_LOOKUP=n

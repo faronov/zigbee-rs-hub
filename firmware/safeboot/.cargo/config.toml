@@ -8,6 +8,13 @@ linker = "ldproxy"
 # log say what it does).
 rustflags = ["--cfg", "espidf_time64", "-Zlocation-detail=none"]
 
+# The lite edition's classic ESP32 (build-only): `MCU=esp32 cargo build
+# --release --target xtensa-esp32-espidf` (tools/build-hub-firmware.sh
+# --layout safeboot-lite).
+[target.xtensa-esp32-espidf]
+linker = "ldproxy"
+rustflags = ["--cfg", "espidf_time64", "-Zlocation-detail=none"]
+
 [unstable]
 build-std = ["std", "panic_abort"]
 # A panic aborts at once: no panic message formatting in the image.

@@ -1,0 +1,8 @@
+# zrh-safeboot on the Thread BR board's ESP32-S3 (after sdkconfig.defaults).
+
+CONFIG_ESPTOOLPY_FLASHFREQ_80M=y
+
+# Console and logs on the S3's USB-Serial-JTAG (the port esptool uses);
+# no UART console. The upload protocol shares the port (src/serial.rs).
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y

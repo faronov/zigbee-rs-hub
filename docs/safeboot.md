@@ -68,7 +68,8 @@ and the registry.
 
 | Image | Size | Slot | Free |
 |---|---|---|---|
-| safeboot (S3, one image for 4 MB and 8 MB, quad and octal) | 814 608 B | 851 968 B | 37 KB |
+| safeboot (S3, one image for 4 MB and 8 MB, quad and octal) | 815 424 B | 851 968 B | 36 KB |
+| safeboot (lite: classic ESP32, Ethernet + Wi-Fi; build-only) | 867 120 B | 917 504 B | 50 KB |
 | hub, 4 MB octal (`zrhp,app,mqtt-lite`) | 2 895 792 B | 3 014 656 B | 116 KB |
 | hub, 8 MB octal (all features) | about 3.2 MB | 4 194 304 B | about 1 MB |
 
@@ -241,8 +242,30 @@ never set them.
 
 ## The classic ESP32 (lite edition)
 
-The lite edition (HMG-01 Plus, `zrh-lite`, 4 MB classic ESP32) gets the
-same scheme later: `factory` 896 KiB at 0x10000, `ota_0` 2 880 KiB at
-0xF0000, `hubdata` 256 KiB at 0x3C0000, Ethernet (LAN8720) and Wi-Fi in the
-updater, the NVS namespace `zrh`. The updater's board-specific parts (USB,
-network, image rules, settings namespace) are separate modules for that.
+The lite edition (HamGeek HMG-01 Plus, `zrh-lite`, 4 MB classic ESP32
+without PSRAM) uses the same updater, built for `xtensa-esp32-espidf`
+(`tools/build-hub-firmware.sh --layout safeboot-lite`; build-only until a
+board runs it):
+
+| Partition | Offset | Size |
+|---|---|---|
+| `nvs` | 0x9000 | 20 KiB |
+| `otadata` | 0xE000 | 8 KiB |
+| `safeboot` (factory) | 0x10000 | 896 KiB |
+| `app` (ota_0) | 0xF0000 | 2 880 KiB |
+| `hubdata` | 0x3C0000 | 256 KiB |
+
+(`firmware/lite/partitions-safeboot.csv` of the lite edition; its interim
+table already keeps the app, `nvs` and `hubdata` at these offsets, so the
+move rewrites only the table, `otadata` and the safeboot slot.)
+
+What differs is in `firmware/safeboot/src/board/` (one module per board,
+chosen by the target): the settings namespace (`zrh`: `wifi_ssid`,
+`wifi_pass`, `api_token`), the image rules (`zrh-lite-`, ESP32, 4 MB, no
+PSRAM marker), the board id (`hmg01-plus`), the console (UART0 through the
+CH340C; no USB upload) and the network: the LAN8720 on the internal EMAC
+(PHY address 0, MDC 23, MDIO 18, power GPIO5, the 50 MHz clock out on
+GPIO17 — unconfirmed on hardware: it may be an oscillator into GPIO0, a
+constant in `lite.rs`) besides the Wi-Fi station. The handoff is the same
+(`sb` in NVS); the lite hub's `firmware/*` hook stores the request, boots
+`factory` and restarts.

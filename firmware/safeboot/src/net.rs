@@ -1,9 +1,10 @@
-//! The updater's network: Wi-Fi station with the hub's settings (NVS
-//! `hub/wifi_ssid`, `wifi_pass`), and an open access point
-//! `zrh-safeboot-XXXX` (192.168.4.1) when there are none or the station
-//! has no address within [`AP_AFTER_S`] (the station keeps trying). The
-//! Wi-Fi driver keeps nothing in NVS. (The Thread BR board's optional W5500
-//! daughter board is not driven: the hub has no Ethernet either.)
+//! The updater's network: the board's wired network if it has one
+//! (`crate::board::start_wired`: the lite board's Ethernet), the Wi-Fi
+//! station with the hub's settings (NVS `wifi_ssid`, `wifi_pass` in the
+//! board's settings namespace), and an open access point
+//! `zrh-safeboot-XXXX` (192.168.4.1) when neither has an address within
+//! [`AP_AFTER_S`] (the station keeps trying). The Wi-Fi driver keeps
+//! nothing in NVS.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -32,6 +33,13 @@ fn note(s: String) {
     ST.lock().unwrap().network = s;
 }
 
+/// The wired network has an address.
+#[allow(dead_code)]
+pub fn wired_up(ip: &str) {
+    note(format!("eth {ip}"));
+    UP.store(true, Ordering::Release);
+}
+
 fn ap_conf() -> AccessPointConfiguration {
     let mut mac = [0u8; 6];
     unsafe { esp_idf_svc::sys::esp_read_mac(mac.as_mut_ptr(), esp_idf_svc::sys::esp_mac_type_t_ESP_MAC_WIFI_SOFTAP) };
@@ -41,10 +49,19 @@ fn ap_conf() -> AccessPointConfiguration {
 
 fn run(settings: &Settings) -> Result<(), esp_idf_svc::sys::EspError> {
     let sys_loop = EspSystemEventLoop::take()?;
-    let p = Peripherals::take()?;
+    let (modem, wired) = crate::board::split(Peripherals::take()?);
+    crate::board::start_wired(wired, sys_loop.clone());
     // No NVS: the driver keeps its settings in RAM only.
-    let wifi = Box::leak(Box::new(BlockingWifi::wrap(EspWifi::new(p.modem, sys_loop.clone(), None)?, sys_loop)?));
+    let wifi = Box::leak(Box::new(BlockingWifi::wrap(EspWifi::new(modem, sys_loop.clone(), None)?, sys_loop)?));
     let Some(ssid) = settings.ssid.clone() else {
+        // A wired network first, if the board has one.
+        let started = crate::state::uptime_s();
+        while !up() && crate::state::uptime_s() < started + AP_AFTER_S {
+            std::thread::sleep(Duration::from_secs(1));
+        }
+        if up() {
+            return Ok(());
+        }
         wifi.set_configuration(&Configuration::AccessPoint(ap_conf()))?;
         wifi.start()?;
         UP.store(true, Ordering::Release);
@@ -75,7 +92,7 @@ fn run(settings: &Settings) -> Result<(), esp_idf_svc::sys::EspError> {
             }
             Err(e) => warn!("network: {ssid}: {e}"),
         }
-        if !ap && crate::state::uptime_s() >= started + AP_AFTER_S {
+        if !ap && !up() && crate::state::uptime_s() >= started + AP_AFTER_S {
             ap = true;
             let _ = wifi.disconnect();
             wifi.set_configuration(&Configuration::Mixed(client.clone(), ap_conf()))?;

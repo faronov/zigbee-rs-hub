@@ -1,0 +1,16 @@
+# zrh-safeboot on the lite edition's classic ESP32 (the HamGeek HMG-01
+# Plus; after sdkconfig.defaults): the factory slot of the lite safeboot
+# table is 896 KiB (firmware/lite/partitions-safeboot.csv).
+
+# As the lite hub: flash DIO at 40 MHz, no minimum chip revision.
+CONFIG_ESPTOOLPY_FLASHFREQ_40M=y
+
+# Console and logs on UART0 (the board's CH340C).
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+CONFIG_ESP_CONSOLE_UART_BAUDRATE=115200
+
+# Internal EMAC + LAN8720 (RMII), as the lite hub; few DMA buffers.
+CONFIG_ETH_USE_ESP32_EMAC=y
+CONFIG_ETH_DMA_RX_BUFFER_NUM=4
+CONFIG_ETH_DMA_TX_BUFFER_NUM=4
+CONFIG_ETH_USE_SPI_ETHERNET=n

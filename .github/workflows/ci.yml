@@ -409,6 +409,13 @@ jobs:
           on=$(stat -c %s target/tbr-hub-4mb-rr.bin) off=$(stat -c %s target/tbr-hub-4mb-app.bin) sb=$(stat -c %s target/zrh-safeboot-4mb.bin)
           echo "tbr-hub 4 MB image: $off bytes of 3014656 ($((3014656 - off)) free), $on with the remote radio (+$((on - off)) bytes)"
           echo "zrh-safeboot: $sb bytes of 851968 ($((851968 - sb)) free)"
+      - name: The updater for the lite edition's classic ESP32 (build-only; the lite safeboot table's 896 KiB factory slot)
+        run: |
+          tools/ci-retry-download.sh tools/build-hub-firmware.sh --layout safeboot-lite
+          esptool --chip esp32 elf2image --flash-mode dio --flash-freq 40m --flash-size 4MB --elf-sha256-offset 0xb0 -o target/zrh-safeboot-lite.bin target-safeboot/xtensa-esp32-espidf/release/zrh-safeboot
+          sb=$(stat -c %s target/zrh-safeboot-lite.bin)
+          echo "zrh-safeboot (lite): $sb bytes of 917504 ($((917504 - sb)) free)"
+          test "$sb" -le 917504
       - name: Partition tables (the 8 MB and 4 MB safeboot layouts)
         run: |
           tools/make-partition-table.sh firmware/hub/partitions-8mb.csv target/partitions-8mb.bin 8MB
@@ -427,6 +434,7 @@ jobs:
             target/tbr-hub-4mb-app.bin
             target/tbr-hub-4mb-opi-app.bin
             target/zrh-safeboot-4mb.bin
+            target/zrh-safeboot-lite.bin
             target/partitions-8mb.bin
             target/partitions-4mb.bin
             target/release-dryrun/

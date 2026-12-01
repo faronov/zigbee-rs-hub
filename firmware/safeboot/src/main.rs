@@ -1,12 +1,13 @@
-//! zrh-safeboot: the S3 hub's updater, the `factory` image of the safeboot
-//! layout (docs/safeboot.md). It never runs the hub; it installs it into
-//! the one app slot (`ota_0`) and boots it:
+//! zrh-safeboot: the hub's updater, the `factory` image of the safeboot
+//! layout (docs/safeboot.md; the Thread BR board's S3, and the lite
+//! edition's classic ESP32: `board`). It never runs the hub; it installs
+//! it into the one app slot (`ota_0`) and boots it:
 //!
 //! - **online**: the signed release from GitHub (`hub_update::release`:
 //!   the manifest's Ed25519 signature, the board's file, its size and
 //!   SHA-256), when the hub asked for it ([`hub_update::handoff`]);
 //! - **upload**: an image from a client (`POST /upload`: the hub's web UI,
-//!   Home Assistant, curl) or from the USB console (`tools/safeboot-upload.py`);
+//!   Home Assistant, curl) or from the S3's USB console (`tools/safeboot-upload.py`);
 //! - every image is checked as it arrives (`hub_update::image`: chip,
 //!   firmware, flash size, the board's PSRAM variant) and as a whole
 //!   (`esp_ota_end`), then selected: it boots on trial, and the
@@ -17,11 +18,11 @@
 
 mod net;
 mod nvs;
-#[cfg(feature = "serial")]
+#[cfg(all(feature = "serial", esp32s3))]
 mod serial;
 mod slot;
+mod board;
 mod state;
-mod usb;
 mod web;
 #[cfg(feature = "https")]
 mod install;
@@ -124,7 +125,7 @@ fn run_plan(_: &Plan) {}
 
 fn main() {
     esp_idf_svc::sys::link_patches();
-    let usb_taken_back = usb::take_back();
+    let usb_taken_back = board::start_usb();
     let _ = log::set_logger(&LOGGER).map(|()| log::set_max_level(log::LevelFilter::Info));
     if usb_taken_back {
         info!("USB PHY back to USB-Serial-JTAG (the hub's bridge had it)");
@@ -139,15 +140,15 @@ fn main() {
             unsafe { esp_idf_svc::sys::esp_restart() };
         }
     }
-    let board = slot::board(settings.request.as_ref().map(|r| r.board.as_str()).or(settings.good.as_ref().map(|g| g.board.as_str())));
+    let board_id = board::board(settings.request.as_ref().map(|r| r.board.as_str()).or(settings.good.as_ref().map(|g| g.board.as_str())));
     let (plan, why) = handoff::plan(settings.request.as_ref(), &app, settings.good.as_ref());
     info!(
-        "zrh-safeboot {VERSION}: board {board}, hub firmware {:?} ({:?}), request {:?}, plan {plan:?}: {why}",
+        "zrh-safeboot {VERSION}: board {board_id}, hub firmware {:?} ({:?}), request {:?}, plan {plan:?}: {why}",
         app.version, app.state, settings.request
     );
     {
         let mut s = ST.lock().unwrap();
-        s.board = board.clone();
+        s.board = board_id.clone();
         s.app = app.clone();
         s.request = settings.request.clone();
         s.good = settings.good.clone();
@@ -165,7 +166,7 @@ fn main() {
     }
     net::start(&settings);
     let _server = web::start(settings.token.clone());
-    #[cfg(feature = "serial")]
+    #[cfg(all(feature = "serial", esp32s3))]
     serial::start();
     // The plan's network work waits for an address.
     for _ in 0..120 {

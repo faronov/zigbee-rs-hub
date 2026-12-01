@@ -47,7 +47,8 @@ class HubBuildTests(unittest.TestCase):
 import json, os, pathlib, sys
 with open(os.environ["CALL_LOG"], "a") as out:
     out.write(json.dumps({"args": sys.argv[1:], "target": os.environ["CARGO_TARGET_DIR"],
-                          "sdkconfig": os.environ.get("ESP_IDF_SDKCONFIG_DEFAULTS")}) + "\\n")
+                          "sdkconfig": os.environ.get("ESP_IDF_SDKCONFIG_DEFAULTS"),
+                          "mcu": os.environ.get("MCU")}) + "\\n")
 name = "zrh-safeboot" if pathlib.Path.cwd().name == "safeboot" else "tbr-hub"
 elf = pathlib.Path(os.environ["CARGO_TARGET_DIR"]) / "xtensa-esp32s3-espidf/release" / name
 elf.parent.mkdir(parents=True, exist_ok=True)
@@ -143,6 +144,13 @@ elf.write_text(" ".join(sys.argv[1:]))
         calls = self.run_build("--layout", "safeboot", "--locked")
         self.assertEqual(len(calls), 1)
         self.assertEqual((Path(calls[0]["target"]).name, calls[0]["args"]), ("target-safeboot", ["build", "--release", "--locked"]))
+
+    def test_safeboot_lite_layout_builds_the_classic_esp32_updater_only(self):
+        calls = self.run_build("--layout", "safeboot-lite")
+        self.assertEqual(len(calls), 1)
+        c = calls[0]
+        self.assertEqual((Path(c["target"]).name, c["args"], c["mcu"], c["sdkconfig"]),
+                         ("target-safeboot", ["build", "--release", "--target", "xtensa-esp32-espidf"], "esp32", None))
 
     def test_devtools_layout_needs_the_feature(self):
         result = subprocess.run(["bash", str(self.script), "--layout", "devtools"], env=self.env,

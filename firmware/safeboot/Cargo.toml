@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
-description = "The S3 hub's updater (safeboot): the factory image of the safeboot layout, which installs the hub into its one app slot over Wi-Fi (an upload, or a signed release from GitHub) or the USB console"
+description = "The hub's updater (safeboot): the factory image of the safeboot layout (the Thread BR board's ESP32-S3; the lite edition's classic ESP32, build-only), which installs the hub into its one app slot over the network (an upload, or a signed release from GitHub) or the S3's USB console"
 publish = false
 
 [[bin]]
@@ -26,7 +26,7 @@ zrh-espupdate = { workspace = true }
 default = ["wifi", "serial", "https"]
 # Wi-Fi station with the hub's settings; an access point without them.
 wifi = []
-# Upload over the USB console (USB-Serial-JTAG): tools/safeboot-upload.py.
+# Upload over the USB console (the S3's USB-Serial-JTAG): tools/safeboot-upload.py.
 serial = []
 # The signed release from GitHub (the online install).
 https = []
@@ -38,4 +38,4 @@ embuild = "0.33"
 esp_idf_sdkconfig_defaults = ["firmware/safeboot/sdkconfig.defaults"]
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(esp32s3)"] }
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(esp32s3)", "cfg(esp32)"] }

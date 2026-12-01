@@ -1,12 +1,11 @@
 //! The hub's app slot (`ota_0`) from the updater (`factory`): what it
-//! holds, the board's image rules, the writer.
+//! holds, the writer (with the board's image rules, `crate::board`).
 
 use std::ffi::CStr;
 
 use esp_idf_svc::sys;
-use hub_core::espimage::chip;
 use hub_update::handoff::{App, AppState};
-use hub_update::image::{Check, Refused, Rules};
+use hub_update::image::{Check, Refused};
 
 use crate::state::ST;
 
@@ -49,57 +48,6 @@ pub fn app() -> App {
     App { version, state }
 }
 
-/// Flash size in MB.
-pub fn flash_mb() -> u32 {
-    let mut size = 0u32;
-    unsafe { sys::esp_flash_get_size(core::ptr::null_mut(), &mut size) };
-    size >> 20
-}
-
-unsafe extern "C" {
-    /// ESP-IDF's eFuse field (components/efuse/esp32s3/esp_efuse_table.c).
-    static ESP_EFUSE_PSRAM_CAP: [*const sys::esp_efuse_desc_t; 0];
-}
-
-/// The embedded PSRAM's interface from the eFuse (`PSRAM_CAP`: 1 = 8 MB, 3 =
-/// 16 MB: octal; 2 = 2 MB, 4 = 4 MB: quad; 0: none or unknown).
-pub fn psram() -> Option<&'static str> {
-    let mut cap = 0u8;
-    let e = unsafe { sys::esp_efuse_read_field_blob(core::ptr::addr_of!(ESP_EFUSE_PSRAM_CAP).cast::<*const sys::esp_efuse_desc_t>().cast_mut(), (&raw mut cap).cast(), 3) };
-    match (e, cap) {
-        (sys::ESP_OK, 1 | 3) => Some("octal"),
-        (sys::ESP_OK, 2 | 4) => Some("quad"),
-        _ => None,
-    }
-}
-
-/// The release manifest's board id of the hub's image here: `known` (the
-/// hub's request or last good release, e.g. a devtools edition), else from
-/// the flash size and the PSRAM.
-pub fn board(known: Option<&str>) -> String {
-    if let Some(b) = known.filter(|b| !b.is_empty()) {
-        return b.into();
-    }
-    let opi = if psram() == Some("octal") { "-opi" } else { "" };
-    format!("thread-br-s3-hub-{}mb{opi}", flash_mb())
-}
-
-/// What a hub image for this board is: an ESP32-S3 `tbr-hub` image for this
-/// flash size with this board's PSRAM build marker.
-pub fn rules() -> Rules {
-    let flash = match flash_mb() {
-        8 => 3,
-        16 => 4,
-        _ => 2,
-    };
-    let needle: Option<(&'static [u8], &'static str)> = match psram() {
-        Some("octal") => Some((b";psram=octal;", "built for quad PSRAM; this board has octal PSRAM")),
-        Some(_) => Some((b";psram=quad;", "built for octal PSRAM; this board has quad PSRAM")),
-        None => None,
-    };
-    Rules { image: "tbr-hub-", chip: chip::ESP32S3, flash_size: Some(flash), needle }
-}
-
 fn esp(what: &str, e: sys::esp_err_t) -> Result<(), String> {
     if e == sys::ESP_OK { Ok(()) } else { Err(format!("{what}: error {e}")) }
 }
@@ -123,7 +71,7 @@ pub struct Writer {
 impl Writer {
     /// An image of `size` bytes with `sha256` (if known).
     pub fn new(size: Option<u32>, sha256: Option<[u8; 32]>) -> Self {
-        Writer { check: Check::new(rules(), size, sha256), handle: None }
+        Writer { check: Check::new(crate::board::rules(), size, sha256), handle: None }
     }
 
     /// The next piece.

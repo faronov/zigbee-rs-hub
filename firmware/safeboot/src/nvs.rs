@@ -1,5 +1,5 @@
-//! The hub's NVS, read only: Wi-Fi settings and the API token (namespace
-//! `hub`), the request and the last good release (namespace `sb`, written
+//! The hub's NVS, read only: Wi-Fi settings and the API token (the
+//! board's settings namespace: `hub` on the S3, `zrh` on the lite board), the request and the last good release (namespace `sb`, written
 //! by the hub). Opened with ESP-IDF's plain `nvs_flash_init`: a partition
 //! that needs erasing (a newer format, no free page) is left alone and read
 //! as empty; the updater then runs with an access point and no token.
@@ -57,7 +57,7 @@ pub fn read() -> Settings {
         warn!("NVS: error {e}: no settings (access point, no token)");
         return s;
     }
-    if let Some(h) = open(nvs::HUB) {
+    if let Some(h) = open(crate::board::SETTINGS_NS) {
         s.ssid = get(&h, nvs::WIFI_SSID).filter(|v| !v.is_empty());
         s.pass = get(&h, nvs::WIFI_PASS).unwrap_or_default();
         s.token = get(&h, nvs::TOKEN).filter(|v| !v.is_empty());
