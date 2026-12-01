@@ -94,7 +94,7 @@ sudo install -m 644 config.example.toml /etc/zigbee-rs-hub/config.toml
 sudoedit /etc/zigbee-rs-hub/config.toml        # radio, backend, flow
 sudo systemctl daemon-reload
 sudo systemctl enable --now zigbee-rs-hub
-journalctl -u zigbee-rs-hub -f                  # the API token is logged at the first start
+journalctl -u zigbee-rs-hub -f                  # the API token is printed at the first start
 ```
 
 The unit runs the daemon as a dynamic user in the `dialout` group (the
@@ -187,7 +187,9 @@ anew.
   radio in its configuration. The web UI opens in Home Assistant's sidebar
   (ingress: no token needed there), and the add-on announces the hub to
   Home Assistant through the Supervisor (discovery: service
-  `zigbee_rs_hub`, with its address, port and token): an integration with
+  `zigbee_rs_hub`, with its address, port and token) once the radio is
+  up and the coordinator's IEEE address known (the integration's unique
+  ID; 90 s after the start at the latest): an integration with
   discovery support (faronov/ha-zigbee-rs-hub#7) adds it after one
   confirmation.
 - **Integration** ([ha-zigbee-rs-hub](https://github.com/faronov/ha-zigbee-rs-hub)):
@@ -239,7 +241,7 @@ the result, `--help` all options.
 | `mqtt.json` | MQTT bridge settings | NVS |
 | `token` | the API token (0600) | NVS |
 | `ncp.json` | the backend that answered last | NVS |
-| `crash.json` | the last panic, until the next start takes it into the journal (`hub/crash`) | the RTC panic record |
+| `crash.json` | the last panic, until the next start has kept it in the journal (`hub/crash`) | the RTC panic record |
 
 The journal and the OTA store are flash images in files (every write
 synced), so the journal keeps its power-cut safety; small files are
@@ -254,7 +256,8 @@ directory. Back up the network from the web UI or Home Assistant
   saved and the radio session closed; SIGHUP restarts it in place (the
   configuration is read again), as `hub/reboot` (the web UI's Restart) does.
 - **Logs:** stderr; under systemd with journald priorities, else with UTC
-  times. `hub/logs` (the web UI's log) has the last 64 KiB.
+  times. `hub/logs` (the web UI's log) has the last 64 KiB, but not a
+  generated API token: that is printed on stderr only.
 - **A serial radio lost** (adapter unplugged: a hang-up, EIO or ENXIO, or
   read errors for 5 s): the port is closed and its path opened again
   every 0.25 s to 5 s, with the line's rate and flow control; meanwhile the
@@ -272,15 +275,23 @@ directory. Back up the network from the web UI or Home Assistant
 - **Crash reports** (API 1.7, `hub/crash`): a Rust panic leaves
   `crash.json` (the message and its thread, the build: version, commit,
   the binary's SHA-256, this run's `boot_id` and uptime, the last log
-  lines); the next start keeps it as the ESP hubs keep theirs (the last 3,
+  lines, without the API token and anything token-like: a `token`,
+  `password`, `secret` or `key` value, hex strings of 24 digits or more);
+  the next start keeps it as the ESP hubs keep theirs (the last 3,
   `hub/crash/ack`, `hub/crash/clear`; `hub/system` `crash` {`crashed`,
-  `records`, `unacked`}; `maintenance` lists `crash`). A process killed
+  `records`, `unacked`}; `maintenance` lists `crash`), and removes the
+  file once it is kept. A process killed
   by a signal or the OOM killer leaves none, and there are no core dumps
   (`hub/crash/coredump` answers `not_found`); the service manager's log
   has those.
 - **HTTP clients:** a request head must arrive whole within 5 s, and one
   address holds at most 16 connections (the ingress proxy is not counted)
-  of the 64 served at once; others get 503 (`Retry-After: 1`).
+  of the 64 served at once, 8 of which only Home Assistant's ingress proxy
+  may take (in the add-on); others get 503 (`Retry-After: 1`). A WebSocket
+  session that has not authenticated within 10 s is closed (1008), and a
+  message or frame over 64 KiB closes its session (1009) before it is read
+  (clients send requests of a few kilobytes; the ESP hubs take 16 KiB
+  frames).
 - **`hub/info` `maintenance`:** `logs`, `reboot`, `crash`, `token_rotate`
   (unless the token is configured), the backend's features and `mqtt`. Not on Linux:
   `firmware` (the package, image or add-on updates the hub: `firmware/*`

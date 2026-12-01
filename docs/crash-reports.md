@@ -78,7 +78,10 @@ panic: its panic hook writes the message, the thread (`task`), the build
 (`firmware`: version, the commit of a CI build, the binary's SHA-256,
 `release` false), `boot_id`, `uptime_s`, `time` and the last 40 log lines
 to `crash.json` in the data directory, and the next start keeps it as
-above (`reset` `panic`, `kind` `abort`). No registers, backtrace or core
+above (`reset` `panic`, `kind` `abort`) and then removes the file. The
+message and the lines leave out the API token and anything token-like (a
+`token`, `password`, `secret` or `key` value, hex strings of 24 digits
+or more): a report goes on to bug reports. No registers, backtrace or core
 dump (`hub/crash/coredump`: `not_found`), and a process killed by a
 signal or the OOM killer leaves no report (its service manager's log
 has it).

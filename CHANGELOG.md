@@ -24,13 +24,18 @@ install instructions and the list of merged pull requests. A pre-release
   with `backend = "znp"` (experimental). A serial radio unplugged is opened
   again when it is back, and the daemon exits (status 1, for its service
   manager) when it stays lost for 60 s. A Rust panic leaves a crash record
-  for the next start (`hub/crash`; no core dumps). Static binaries for
+  for the next start (`hub/crash`; no core dumps; without the API token
+  and anything token-like). WebSocket sessions must authenticate within
+  10 s and send messages of at most 64 KiB; the ingress proxy has
+  connections of its own; a generated API token is printed on stderr, not
+  kept in `hub/logs`. Static binaries for
   x86_64, aarch64 and armv7, best effort for mips and mipsel (OpenWrt),
   with a systemd unit, a container image `ghcr.io/faronov/zigbee-rs-hub`
   (amd64, arm64, arm/v7; runs as an unprivileged user with `--user`), and
   a Home Assistant add-on
   ([faronov/ha-addons](https://github.com/faronov/ha-addons)) with the
-  web UI in the sidebar (ingress) and discovery. Configured by a TOML
+  web UI in the sidebar (ingress) and discovery (once the radio is up).
+  Configured by a TOML
   file, `ZRH_*` variables or options; data in `/var/lib/zigbee-rs-hub`
   (`/data` in the image) with the ESP hubs' store semantics. Not on
   Linux: the hub's self-update (the package, image or add-on updates it),
