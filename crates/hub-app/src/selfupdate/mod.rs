@@ -9,8 +9,8 @@
 //!
 //! Checks, in order:
 //!
-//! 1. the first chunk (at least [`espimage::HEAD_LEN`] bytes), before
-//!    anything is written: an ESP application image ([`espimage::Header`])
+//! 1. the first chunk (at least [`hub_core::espimage::HEAD_LEN`] bytes), before
+//!    anything is written: an ESP application image ([`hub_core::espimage::Header`])
 //!    for this chip ([`Policy::chip`]) and this firmware (the app version
 //!    starts with [`Policy::image`]), for this flash size
 //!    ([`Policy::flash_size`]: a 4 MB image on the 8 MB layout is refused);
@@ -40,11 +40,11 @@
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use base64::Engine;
-use hub_core::espimage::{self, Finder, HeadBuf, Header};
 use hub_devices::hub::ApiError;
+use hub_update::image::{Check, Rules};
+pub use hub_update::slot::{OtaSlot, Target, Trial};
 use log::{info, warn};
 use serde_json::{Value as J, json};
-use sha2::{Digest, Sha256};
 
 /// Largest decoded chunk.
 pub const CHUNK_MAX: usize = 4096;
@@ -94,75 +94,13 @@ pub const HUB_UPDATE: &str = "a hub firmware update";
 /// [`LOCK`] holder of the NCP's update (its flash).
 pub const NCP_UPDATE: &str = "an NCP firmware update";
 
-/// The running image's standing with the bootloader's rollback.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Trial {
-    /// No rollback in this firmware (the Dongle Max: SONOFF's bootloader).
-    Off,
-    /// On trial after an update: it confirms itself once healthy; a reset
-    /// before that boots the previous image.
-    Pending,
-    /// Confirmed (or never on trial: installed over USB).
-    Confirmed,
-    /// Selected by an update, but the bootloader put it on no trial (one
-    /// built without rollback, installed before the hub had it): no
-    /// automatic rollback until the hub is flashed over USB once.
-    NoRollback,
-}
-
-impl Trial {
-    /// As in `firmware/status`.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Trial::Off => "off",
-            Trial::Pending => "pending",
-            Trial::Confirmed => "confirmed",
-            Trial::NoRollback => "no_rollback",
-        }
-    }
-}
-
-/// The slot an update writes.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Target {
-    /// Partition label.
-    pub label: String,
-    /// Size.
-    pub size: u32,
-    /// Project and version of the application it holds.
-    pub holds: Option<(String, String)>,
-}
-
-/// The platform's app slots (ESP-IDF's `esp_ota_*` on the hubs).
-pub trait OtaSlot: Send {
-    /// Label of the running slot.
-    fn running(&self) -> String;
-    /// Version of the running image.
-    fn version(&self) -> String;
-    /// The slot an update writes (`None`: no other app slot).
-    fn target(&self) -> Option<Target>;
-    /// Starts writing `size` bytes into the target.
-    fn begin(&mut self, size: u32) -> Result<(), String>;
-    /// The next bytes.
-    fn write(&mut self, data: &[u8]) -> Result<(), String>;
-    /// Drops the writing begun (the target holds no valid image then).
-    fn abort(&mut self);
-    /// Ends the writing (success or not) and validates the whole image;
-    /// its project and version.
-    fn finish(&mut self) -> Result<(String, String), String>;
-    /// Selects the target for the next boot.
-    fn activate(&mut self) -> Result<(), String>;
-    /// The running image's [`Trial`].
-    fn trial(&self) -> Trial;
-}
-
 /// What an image for this hub is.
 #[derive(Debug, Clone, Copy)]
 pub struct Policy {
     /// Start of the app version of this firmware's images (`tbr-hub-`,
     /// `zrh-donglem`).
     pub image: &'static str,
-    /// [`espimage::chip`] id.
+    /// [`hub_core::espimage::chip`] id.
     pub chip: u16,
     /// Flash size code the image header must name (`None`: any).
     pub flash_size: Option<u8>,
@@ -177,13 +115,17 @@ pub struct Policy {
     pub board: Option<&'static str>,
 }
 
+impl Policy {
+    /// The image checks of this policy.
+    pub fn rules(&self) -> Rules {
+        Rules { image: self.image, chip: self.chip, flash_size: self.flash_size, needle: self.needle }
+    }
+}
+
 struct Upload {
     size: u32,
-    written: u32,
-    sha: Sha256,
-    expect: Option<[u8; 32]>,
-    head: HeadBuf,
-    needle: Option<Finder<'static>>,
+    /// The image as it arrived (start, size, SHA-256, build marker).
+    check: Check,
     /// The slot was taken and its writing begun.
     begun: bool,
 }
@@ -208,36 +150,6 @@ pub struct Firmware {
 
 fn err(code: &str, msg: impl Into<String>) -> ApiError {
     ApiError::new(code, msg)
-}
-
-fn unhex32(s: &str) -> Option<[u8; 32]> {
-    let v: Option<Vec<u8>> = (0..32).map(|i| u8::from_str_radix(s.get(2 * i..2 * i + 2)?, 16).ok()).collect();
-    v?.try_into().ok()
-}
-
-/// Why the start of an image is not one for this hub.
-fn check_head(p: &Policy, head: &[u8]) -> Result<String, String> {
-    let h = Header::parse(head).map_err(|e| e.to_string())?;
-    if h.chip != p.chip {
-        return Err(format!(
-            "an image for {} (chip id {}), this hub is an {}",
-            espimage::chip::name(h.chip),
-            h.chip,
-            espimage::chip::name(p.chip)
-        ));
-    }
-    let app = h.app().map_err(|e| e.to_string())?;
-    let version = app.version.as_str();
-    if !version.starts_with(p.image) {
-        return Err(format!("{version:?} ({}) is not a {} image", app.project.as_str(), p.image.trim_end_matches('-')));
-    }
-    if let Some(want) = p.flash_size
-        && h.flash_size != want
-    {
-        let mb = |c: u8| espimage::flash_size_bytes(c).map_or("an unknown size".into(), |b| format!("{} MB", b >> 20));
-        return Err(format!("{version} is built for {} of flash, this hub's layout for {}", mb(h.flash_size), mb(want)));
-    }
-    Ok(version.to_string())
 }
 
 impl Firmware {
@@ -287,7 +199,7 @@ impl Firmware {
             "target_holds": holds.as_ref().map(|(p, v)| format!("{p} {v}")),
             "replaces_stock": holds.as_ref().is_some_and(|(p, _)| Some(p.as_str()) == i.policy.stock),
             "state": if up.is_some() { "uploading" } else if i.ready.is_some() { "ready" } else { "idle" },
-            "written": up.map(|u| u.written),
+            "written": up.map(|u| u.check.written()),
             "size": up.map(|u| u.size),
             "ready_version": i.ready,
             "chunk": CHUNK_MAX,
@@ -322,7 +234,7 @@ impl Firmware {
     fn begin(&self, req: &J) -> Result<J, ApiError> {
         let size = req["size"].as_u64().ok_or_else(|| err("invalid_format", "size missing"))?;
         let expect = match req["sha256"].as_str() {
-            Some(h) => Some(unhex32(h).ok_or_else(|| err("invalid_value", "sha256: 64 hex digits"))?),
+            Some(h) => Some(hub_update::unhex32(h).ok_or_else(|| err("invalid_value", "sha256: 64 hex digits"))?),
             None => None,
         };
         let mut i = self.inner();
@@ -354,21 +266,17 @@ impl Firmware {
         self.drop_upload(&mut i);
         self.lock.take(HUB_UPDATE).map_err(|h| err("busy", format!("{h} is running")))?;
         info!("firmware: update of {size} B into {} begins", t.label);
-        let needle = i.policy.needle.map(|(n, _)| Finder::new(n));
-        i.upload =
-            Some(Upload { size: size as u32, written: 0, sha: Sha256::new(), expect, head: HeadBuf::default(), needle, begun: false });
+        let check = Check::new(i.policy.rules(), Some(size as u32), expect);
+        i.upload = Some(Upload { size: size as u32, check, begun: false });
         Ok(json!({"target": t.label, "chunk": CHUNK_MAX}))
     }
 
     /// Before the first write: the image's start checked, the slot taken.
     fn start_writing(&self, i: &mut Inner, first: &[u8]) -> Result<(), ApiError> {
         let up = i.upload.as_mut().expect("upload");
-        if !up.head.feed(first) {
-            return Err(err("invalid_value", format!("the first chunk must hold at least {} bytes", espimage::HEAD_LEN)));
-        }
-        check_head(&i.policy, up.head.bytes()).map_err(|why| {
-            warn!("firmware: refused: {why}");
-            err("unsupported", format!("not an image for this hub: {why}"))
+        up.check.feed(first).map_err(|r| {
+            warn!("firmware: refused: {}", r.message);
+            err(r.code, r.message)
         })?;
         #[cfg(feature = "ota-store")]
         if i.policy.app_slot {
@@ -386,15 +294,19 @@ impl Firmware {
         let mut g = self.inner();
         let i = &mut *g;
         let up = i.upload.as_mut().ok_or_else(|| err("not_found", "no update in progress (firmware/begin)"))?;
-        if offset != u64::from(up.written) {
-            return Err(err("invalid_value", format!("offset {offset}: expected {}", up.written)));
+        let written = up.check.written();
+        if offset != u64::from(written) {
+            return Err(err("invalid_value", format!("offset {offset}: expected {written}")));
         }
-        if bytes.is_empty() || bytes.len() > CHUNK_MAX || up.written as usize + bytes.len() > up.size as usize {
+        if bytes.is_empty() || bytes.len() > CHUNK_MAX || written as usize + bytes.len() > up.size as usize {
             return Err(err("invalid_value", format!("chunk of {} B at {offset} of {}", bytes.len(), up.size)));
         }
         let begun = up.begun;
         let written = (|| {
-            if !begun {
+            if begun {
+                let up = i.upload.as_mut().expect("upload");
+                up.check.feed(&bytes).map_err(|r| err(r.code, r.message))?;
+            } else {
                 self.start_writing(i, &bytes)?;
             }
             i.slot.write(&bytes).map_err(|e| err("failed", e))
@@ -404,34 +316,17 @@ impl Firmware {
             e.message += " (update aborted)";
             return Err(e);
         }
-        let up = i.upload.as_mut().expect("upload");
-        if let Some(f) = up.needle.as_mut() {
-            f.feed(&bytes);
-        }
-        up.sha.update(&bytes);
-        up.written += bytes.len() as u32;
-        Ok(json!({"written": up.written}))
+        Ok(json!({"written": i.upload.as_ref().expect("upload").check.written()}))
     }
 
     fn end(&self) -> Result<J, ApiError> {
         let mut g = self.inner();
         let i = &mut *g;
         let up = i.upload.as_mut().ok_or_else(|| err("not_found", "no update in progress (firmware/begin)"))?;
-        let refused = if up.written != up.size {
-            Some(("invalid_value", format!("{} of {} B written", up.written, up.size)))
-        } else if up.expect.is_some_and(|e| e != <[u8; 32]>::from(up.sha.clone().finalize())) {
-            Some(("verification_failed", "SHA-256 of the upload differs".to_string()))
-        } else if let (Some(f), Some((_, what))) = (up.needle.as_ref(), i.policy.needle)
-            && !f.found()
-        {
-            Some(("unsupported", format!("not an image for this hub: {what}")))
-        } else {
-            None
-        };
-        if let Some((code, msg)) = refused {
-            warn!("firmware: {msg}");
+        if let Err(r) = up.check.finish() {
+            warn!("firmware: {}", r.message);
             self.drop_upload(i);
-            return Err(err(code, format!("{msg} (update aborted)")));
+            return Err(err(r.code, format!("{} (update aborted)", r.message)));
         }
         // `finish` ends the slot's writing whatever its verdict.
         up.begun = false;

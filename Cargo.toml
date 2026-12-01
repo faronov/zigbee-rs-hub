@@ -2,13 +2,13 @@
 resolver = "2"
 # The fuzz targets are a nightly-only workspace of their own (fuzz/README.md).
 exclude = ["fuzz"]
-members = ["crates/hub-core", "crates/hub-vecmap", "crates/hub-store", "crates/hub-coord", "crates/hub-ncp", "crates/hub-devices", "crates/hub-ota", "crates/hub-app", "crates/hub-web", "crates/hub-mqtt", "crates/hub-ezsp", "crates/hub-znp", "crates/hub-link", "crates/hub-host", "crates/zdef", "crates/zdefc", "crates/zdefc-wasm", "tools/hubctl", "firmware/bridge", "firmware/espapp", "firmware/hub", "firmware/gateway", "firmware/donglem", "firmware/slzb06", "firmware/linux"]
+members = ["crates/hub-core", "crates/hub-update", "crates/hub-vecmap", "crates/hub-store", "crates/hub-coord", "crates/hub-ncp", "crates/hub-devices", "crates/hub-ota", "crates/hub-app", "crates/hub-web", "crates/hub-mqtt", "crates/hub-ezsp", "crates/hub-znp", "crates/hub-link", "crates/hub-host", "crates/zdef", "crates/zdefc", "crates/zdefc-wasm", "tools/hubctl", "firmware/bridge", "firmware/espapp", "firmware/espupdate", "firmware/hub", "firmware/gateway", "firmware/donglem", "firmware/slzb06", "firmware/linux"]
 # Host-side `cargo test` at the root only builds the portable crates, the
 # desktop tool and the Linux daemon (`firmware/linux`); the ESP firmware is
 # built from `firmware/bridge`, `firmware/hub`, `firmware/donglem` and
 # `firmware/slzb06` (Xtensa toolchain, see README; `firmware/espapp` and
 # `firmware/gateway` are their shared libraries).
-default-members = ["crates/hub-core", "crates/hub-vecmap", "crates/hub-store", "crates/hub-coord", "crates/hub-ncp", "crates/hub-devices", "crates/hub-ota", "crates/hub-app", "crates/hub-web", "crates/hub-mqtt", "crates/hub-ezsp", "crates/hub-znp", "crates/hub-link", "crates/hub-host", "crates/zdef", "crates/zdefc", "tools/hubctl", "firmware/linux"]
+default-members = ["crates/hub-core", "crates/hub-update", "crates/hub-vecmap", "crates/hub-store", "crates/hub-coord", "crates/hub-ncp", "crates/hub-devices", "crates/hub-ota", "crates/hub-app", "crates/hub-web", "crates/hub-mqtt", "crates/hub-ezsp", "crates/hub-znp", "crates/hub-link", "crates/hub-host", "crates/zdef", "crates/zdefc", "tools/hubctl", "firmware/linux"]
 
 [workspace.package]
 edition = "2024"
@@ -18,6 +18,8 @@ rust-version = "1.90"
 
 [workspace.dependencies]
 hub-core = { path = "crates/hub-core" }
+hub-update = { path = "crates/hub-update" }
+zrh-espupdate = { path = "firmware/espupdate" }
 hub-vecmap = { path = "crates/hub-vecmap" }
 hub-store = { path = "crates/hub-store" }
 hub-coord = { path = "crates/hub-coord" }

@@ -36,6 +36,15 @@ name: Hub release
 # a new GHCR package is private until its visibility is set to public once
 # (the Home Assistant add-on pulls it anonymously).
 #
+# release-manifest.json.sig (tools/sign-manifest.py: Ed25519 over the
+# manifest's bytes, which name every file's SHA-256) when the repository
+# secret RELEASE_MANIFEST_SIGNING_KEY (a PEM Ed25519 private key) exists;
+# the hub's online check and its updater (safeboot) verify it with the
+# public key compiled in (keys/release-manifest-ed25519.pub.pem, read by
+# crates/hub-update/build.rs; this step checks that the two belong
+# together). Without the secret the release is unsigned (a warning here;
+# the hubs report it). Never in a dry run (keys/README.md).
+#
 # Dongle Max assets: on by default; the repository variable
 # HUB_RELEASE_DONGLEM=false leaves them out of a tagged release (the
 # workflow_dispatch input `donglem` does the same for a dry run). A tagged
@@ -78,6 +87,7 @@ on:
             - tools/build-hub-firmware.sh
             - tools/make-app-image.sh
             - tools/make-otadata.py
+            - tools/sign-manifest.py
             - tools/make-partition-table.sh
             - firmware/*/Cargo.toml
             - firmware/linux/Dockerfile
@@ -285,6 +295,27 @@ jobs:
                     --commit "$GITHUB_SHA" --date "${{ steps.meta.outputs.date }}" --toolchain "$toolchain" \
                     --boards "${{ steps.meta.outputs.boards }}" --elf-archive --out dist
                   ls -l dist
+            - name: Sign the release manifest
+              if: steps.meta.outputs.dry_run != 'true'
+              env:
+                  RELEASE_MANIFEST_SIGNING_KEY: ${{ secrets.RELEASE_MANIFEST_SIGNING_KEY }}
+              run: |
+                  set -euo pipefail
+                  pub=keys/release-manifest-ed25519.pub.pem
+                  if [ -z "$RELEASE_MANIFEST_SIGNING_KEY" ]; then
+                    echo "::warning::RELEASE_MANIFEST_SIGNING_KEY is not set: release-manifest.json is not signed (hubs report the release as unsigned$([ -f "$pub" ] && echo '; hubs built with keys/ offer it with a warning'))"
+                    exit 0
+                  fi
+                  key="$RUNNER_TEMP/manifest-key.pem"
+                  (umask 077 && printf '%s\n' "$RELEASE_MANIFEST_SIGNING_KEY" >"$key")
+                  trap 'rm -f "$key"' EXIT
+                  python3 tools/sign-manifest.py --key "$key" --manifest dist/release-manifest.json --sums dist/SHA256SUMS
+                  if [ -f "$pub" ]; then
+                    # The images of this release check signatures with this key: the secret must be its pair.
+                    python3 tools/sign-manifest.py --verify --pubkey "$pub" --manifest dist/release-manifest.json
+                  else
+                    echo "::warning::$pub is not committed: this release is signed, but its hub images do not check signatures (keys/README.md)"
+                  fi
             - name: Release notes
               id: notes
               env:

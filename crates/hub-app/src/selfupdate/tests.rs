@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use base64::Engine;
 use hub_core::espimage::{APP_DESC_MAGIC, MAGIC, chip};
 use serde_json::{Value as J, json};
+use sha2::{Digest, Sha256};
 
 use super::*;
 

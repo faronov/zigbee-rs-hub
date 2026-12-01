@@ -1,13 +1,14 @@
-//! ESP-IDF's app slots as the hub's own update sees them
-//! (`hub_app::selfupdate::OtaSlot`): the other OTA slot written with
-//! `esp_ota_begin` (sequential writes), validated by `esp_ota_end`, selected
-//! with `esp_ota_set_boot_partition`; the running image's trial state with
-//! a rollback bootloader, and its confirmation.
+//! ESP-IDF's app slots as an update sees them
+//! ([`hub_update::slot::OtaSlot`]): the slot an update writes (the other OTA
+//! slot; from the updater's `factory`, `ota_0`) written with `esp_ota_begin`
+//! (sequential writes), validated by `esp_ota_end`, selected with
+//! `esp_ota_set_boot_partition`; the running image's trial state with a
+//! rollback bootloader, and its confirmation.
 
 use std::ffi::CStr;
 
 use esp_idf_svc::sys;
-use hub_app::selfupdate::{OtaSlot, Target, Trial};
+use hub_update::slot::{OtaSlot, Target, Trial};
 
 fn text(b: &[core::ffi::c_char]) -> String {
     unsafe { CStr::from_ptr(b.as_ptr()) }.to_string_lossy().into_owned()
