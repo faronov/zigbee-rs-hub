@@ -1,8 +1,10 @@
 //! The log: stderr, with syslog priority prefixes under systemd (journald
 //! reads them from `<N>`), else with UTC timestamps (Docker, a terminal);
-//! info and above also in the ring `hub/logs` reads.
+//! info and above also in the ring `hub/logs` reads (and crash records
+//! keep), except [`console`] lines.
 
 use std::io::Write;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use hub_app::LogRing;
@@ -13,6 +15,32 @@ pub static LOGS: LogRing = LogRing::new(64 * 1024);
 struct Logger {
     level: log::LevelFilter,
     journald: bool,
+}
+
+/// stderr goes to the journal.
+static JOURNALD: AtomicBool = AtomicBool::new(false);
+
+/// A line as stderr gets it.
+fn stderr_line(level: log::Level, args: &std::fmt::Arguments<'_>, journald: bool) -> String {
+    if journald {
+        let prio = match level {
+            log::Level::Error => 3,
+            log::Level::Warn => 4,
+            log::Level::Info => 6,
+            log::Level::Debug | log::Level::Trace => 7,
+        };
+        format!("<{prio}>{args}\n")
+    } else {
+        format!("{} {:5} {args}\n", utc(now_ms()), level)
+    }
+}
+
+/// An info line on stderr only (the journal, `docker logs`, the add-on's
+/// log), not in the ring: a secret the operator reads there once (a
+/// generated API token) stays out of `hub/logs` and crash records.
+pub fn console(args: std::fmt::Arguments<'_>) {
+    let line = stderr_line(log::Level::Info, &args, JOURNALD.load(Ordering::Relaxed));
+    let _ = std::io::stderr().lock().write_all(line.as_bytes());
 }
 
 /// `YYYY-MM-DDTHH:MM:SS.mmmZ` of a Unix time in milliseconds.
@@ -54,17 +82,7 @@ impl log::Log for Logger {
         if !self.enabled(r.metadata()) {
             return;
         }
-        let line = if self.journald {
-            let prio = match r.level() {
-                log::Level::Error => 3,
-                log::Level::Warn => 4,
-                log::Level::Info => 6,
-                log::Level::Debug | log::Level::Trace => 7,
-            };
-            format!("<{prio}>{}\n", r.args())
-        } else {
-            format!("{} {:5} {}\n", utc(now_ms()), r.level(), r.args())
-        };
+        let line = stderr_line(r.level(), r.args(), self.journald);
         let _ = std::io::stderr().lock().write_all(line.as_bytes());
         if r.level() <= log::Level::Info {
             LOGS.push(&format!("{} {} {}", utc(now_ms()), r.level(), r.args()));
@@ -76,6 +94,7 @@ impl log::Log for Logger {
 
 /// Installs the logger; `journald`: stderr goes to the journal.
 pub fn init(level: log::LevelFilter, journald: bool) {
+    JOURNALD.store(journald, Ordering::Relaxed);
     if log::set_logger(Box::leak(Box::new(Logger { level, journald }))).is_ok() {
         log::set_max_level(level);
     }

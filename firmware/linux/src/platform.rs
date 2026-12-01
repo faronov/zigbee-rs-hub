@@ -45,6 +45,8 @@ pub struct Linux {
     pub boot_id: u32,
     /// The previous run's panic, until the app takes it.
     pub crash: Mutex<Option<hub_app::crash::Report>>,
+    /// Its run's boot ID (its file is removed once the app keeps it).
+    pub crash_boot: Option<String>,
     /// The previous run ended in a panic.
     pub crashed: bool,
 }
@@ -123,6 +125,7 @@ impl hub_app::Platform for Linux {
             .ok_or("the token is set in the configuration (token, ZRH_TOKEN): change it there")?;
         crate::data::write_atomic(path, token.as_bytes(), 0o600)
             .map_err(|e| format!("{}: {e}", path.display()))?;
+        crate::crash::secret(token);
         log::info!("API token rotated (saved in {})", path.display());
         Ok(())
     }
@@ -145,6 +148,9 @@ impl hub_app::Platform for Linux {
     }
     fn take_crash(&self) -> Option<hub_app::crash::Report> {
         self.crash.lock().unwrap_or_else(|p| p.into_inner()).take()
+    }
+    fn crash_stored(&self) {
+        crate::crash::remove(&self.data_dir, self.crash_boot.as_deref());
     }
     fn firmware(&self) -> Option<hub_app::crash::Firmware> {
         Some(crate::crash::firmware().clone())

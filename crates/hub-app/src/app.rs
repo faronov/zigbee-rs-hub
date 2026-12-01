@@ -330,6 +330,9 @@ pub struct AppStatus {
     pub session_up: bool,
     /// The NCP's network is up.
     pub network_up: bool,
+    /// The coordinator's IEEE address (`hub/info` `coordinator_ieee`),
+    /// once the backend's session reported it.
+    pub coordinator_ieee: Option<u64>,
     /// Permit-join seconds left.
     pub permit_join_s: u32,
     /// Maintenance jobs running on their threads (`network/jobs`); they
@@ -1653,6 +1656,7 @@ impl Runner {
                 info!("app: coordinator now {ieee:016X} (was {:016X})", self.engine.cfg.coordinator_ieee);
             }
             self.engine.cfg.coordinator_ieee = ieee;
+            self.status.lock().unwrap().coordinator_ieee = Some(ieee);
             self.set_infos([
                 ("coordinator_ieee", format!("{ieee:016x}").into()),
                 ("ncp_board", info.board.clone().into()),

@@ -2,11 +2,16 @@
 //! address and token (`POST http://supervisor/discovery`, service
 //! `zigbee_rs_hub`, listed in the add-on's `discovery`), and Home Assistant
 //! offers to set the integration up with them. Only when the Supervisor
-//! started the daemon (`SUPERVISOR_TOKEN`).
+//! started the daemon (`SUPERVISOR_TOKEN`), and once the radio's session
+//! is up and the coordinator's IEEE address known (the integration's
+//! unique ID; at most [`READY_WAIT`] after the start, then anyway).
 
 use std::io::{self, Read, Write};
 use std::net::TcpStream;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+/// How long the announcement waits for the coordinator's IEEE address.
+pub const READY_WAIT: Duration = Duration::from_secs(90);
 
 use serde_json::json;
 
@@ -49,9 +54,56 @@ fn post(supervisor_token: &str, body: &str) -> io::Result<String> {
     }
 }
 
-/// Announces the hub on `port` with `token` (in the background, retried
-/// while the Supervisor is not reachable).
-pub fn announce(port: u16, token: String) {
+/// Waits until `ready` holds (polled every `step`) or `wait` passed;
+/// whether it held.
+fn wait_ready(ready: &dyn Fn() -> bool, wait: Duration, step: Duration) -> bool {
+    let until = Instant::now() + wait;
+    loop {
+        if ready() {
+            return true;
+        }
+        if Instant::now() >= until {
+            return false;
+        }
+        std::thread::sleep(step);
+    }
+}
+
+/// Once `ready` holds (or `wait` passed), `post` until it succeeds (at
+/// most `tries` times, `retry` apart); whether it did.
+fn announce_when(
+    ready: &dyn Fn() -> bool,
+    wait: Duration,
+    tries: u32,
+    retry: Duration,
+    post: &mut dyn FnMut() -> io::Result<()>,
+) -> bool {
+    if !wait_ready(ready, wait, Duration::from_millis(250).min(wait)) {
+        log::warn!(
+            "Home Assistant discovery: the coordinator's IEEE address is not known {} s after the start (is the radio up?); announcing the hub anyway",
+            wait.as_secs()
+        );
+    }
+    for attempt in 1..=tries {
+        match post() {
+            Ok(()) => return true,
+            Err(e) => {
+                if attempt == 1 || attempt == tries {
+                    log::warn!("Home Assistant discovery: {e}");
+                }
+                if attempt < tries {
+                    std::thread::sleep(retry);
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Announces the hub on `port` with `token` in the background, once
+/// `ready` (the coordinator's IEEE address is known) or after
+/// [`READY_WAIT`]; retried while the Supervisor is not reachable.
+pub fn announce(port: u16, token: String, ready: Box<dyn Fn() -> bool + Send>) {
     let Ok(supervisor_token) = std::env::var("SUPERVISOR_TOKEN") else {
         return;
     };
@@ -60,22 +112,72 @@ pub fn announce(port: u16, token: String) {
     let spawned = std::thread::Builder::new()
         .name("ha-discovery".into())
         .spawn(move || {
-            for attempt in 1..=10 {
-                match post(&supervisor_token, &body) {
-                    Ok(_) => {
-                        log::info!("Home Assistant discovery: hub announced as {host}:{port}");
-                        return;
-                    }
-                    Err(e) => {
-                        if attempt == 1 || attempt == 10 {
-                            log::warn!("Home Assistant discovery: {e}");
-                        }
-                        std::thread::sleep(Duration::from_secs(15));
-                    }
-                }
+            let mut send = || post(&supervisor_token, &body).map(drop);
+            if announce_when(&*ready, READY_WAIT, 10, Duration::from_secs(15), &mut send) {
+                log::info!("Home Assistant discovery: hub announced as {host}:{port}");
             }
         });
     if let Err(e) = spawned {
         log::warn!("Home Assistant discovery: {e}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[test]
+    fn announced_once_the_coordinator_is_known() {
+        let known = Arc::new(AtomicBool::new(false));
+        let ready = {
+            let k = known.clone();
+            move || k.load(Ordering::SeqCst)
+        };
+        let setter = {
+            let k = known.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(400));
+                k.store(true, Ordering::SeqCst);
+            })
+        };
+        let t0 = Instant::now();
+        let mut posted = None;
+        let mut post = || {
+            posted = Some(known.load(Ordering::SeqCst));
+            Ok(())
+        };
+        let ms = Duration::from_millis;
+        assert!(announce_when(
+            &ready,
+            Duration::from_secs(10),
+            3,
+            ms(10),
+            &mut post
+        ));
+        assert_eq!(posted, Some(true), "not before the IEEE address");
+        assert!(t0.elapsed() >= ms(400) && t0.elapsed() < Duration::from_secs(5));
+        setter.join().unwrap();
+    }
+
+    #[test]
+    fn announced_anyway_after_the_wait_and_retried() {
+        let ms = Duration::from_millis;
+        let t0 = Instant::now();
+        let mut tries = 0;
+        let mut post = || {
+            tries += 1;
+            if tries < 3 {
+                Err(io::Error::other("supervisor not reachable"))
+            } else {
+                Ok(())
+            }
+        };
+        assert!(announce_when(&|| false, ms(300), 5, ms(10), &mut post));
+        assert_eq!(tries, 3);
+        assert!(t0.elapsed() >= ms(300));
+        let mut post = || Err(io::Error::other("down"));
+        assert!(!announce_when(&|| true, ms(300), 2, ms(10), &mut post));
     }
 }

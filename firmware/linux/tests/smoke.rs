@@ -182,6 +182,10 @@ fn serves_the_api_keeps_its_data_and_stops_on_sigterm() {
     for f in ["firmware", "ncp_update", "wifi", "mode"] {
         assert!(!maint.contains(&f), "{f} in {maint:?}");
     }
+    // The generated token went to stderr only, not into `hub/logs`.
+    let logs = call(&mut ws, 20, json!({"type": "hub/logs"})).to_string();
+    assert!(logs.contains("API token generated"), "{logs}");
+    assert!(!logs.contains(token.trim()), "{logs}");
     let sys = call(&mut ws, 2, json!({"type": "hub/system"}));
     assert_eq!(sys["result"]["mode"], "linux", "{sys}");
     assert_eq!(sys["result"]["radio"]["backend"], "zrhp", "{sys}");
@@ -202,7 +206,7 @@ fn serves_the_api_keeps_its_data_and_stops_on_sigterm() {
 
     // The same data directory: the token and the device registry are kept.
     // The run before ended in a panic (its record as the panic hook writes
-    // it): reported once, as the ESP hubs' crashes are.
+    // it): reported once, as the ESP hubs' crashes are, without the token.
     let panic = json!({
         "panic": "thread 'hub-app' panicked at crates/hub-app/src/app.rs:1:1: smoke",
         "thread": "hub-app",
@@ -210,7 +214,7 @@ fn serves_the_api_keeps_its_data_and_stops_on_sigterm() {
         "boot_id": "0badf00d",
         "uptime_s": 42,
         "time": null,
-        "log": ["the last line before the panic"],
+        "log": [format!("a client sent {}", token.trim()), "the last line before the panic"],
     });
     std::fs::write(data.join("crash.json"), panic.to_string()).unwrap();
     let hub = Hub::start(&data, port);
@@ -235,7 +239,11 @@ fn serves_the_api_keeps_its_data_and_stops_on_sigterm() {
         (&json!("hub-app"), &json!("0badf00d"), &json!(false)),
         "{c}"
     );
-    assert_eq!(rec["log"], json!(["the last line before the panic"]), "{c}");
+    assert_eq!(
+        rec["log"],
+        json!(["a client sent <redacted>", "the last line before the panic"]),
+        "{c}"
+    );
     assert!(
         c["result"]["firmware"]["version"]
             .as_str()

@@ -106,6 +106,7 @@ fn token(
                 t.len()
             );
         }
+        crash::secret(t);
         return Ok((t.clone(), None));
     }
     let file = data.file("token");
@@ -115,6 +116,7 @@ fn token(
         .filter(|t| !t.is_empty())
     {
         log::info!("API token from {}", file.display());
+        crash::secret(&t);
         return Ok((t, Some(file)));
     }
     let mut b = [0u8; 12];
@@ -122,8 +124,14 @@ fn token(
     let t: String = b.iter().map(|x| format!("{x:02x}")).collect();
     data.write("token", t.as_bytes(), 0o600)
         .map_err(|e| format!("{}: {e}", file.display()))?;
-    log::info!(
+    crash::secret(&t);
+    // Only on stderr: not in `hub/logs` or a crash record.
+    logger::console(format_args!(
         "API token generated: {t} (kept in {}; the web UI can rotate it)",
+        file.display()
+    ));
+    log::info!(
+        "API token generated (kept in {}; printed on stderr only)",
         file.display()
     );
     Ok((t, Some(file)))
@@ -153,6 +161,9 @@ fn run(cfg: &Config, signals: libc::sigset_t) -> Result<bool, String> {
         rng(&mut b);
         u32::from_le_bytes(b)
     };
+    crash::install(data.path(), boot_id, started_at);
+    let (token, token_file) = token(cfg, &data, &rng)?;
+    // Removed once the app keeps it (`Platform::crash_stored`).
     let previous_crash = crash::take(data.path());
     if let Some(c) = &previous_crash {
         log::warn!(
@@ -160,8 +171,6 @@ fn run(cfg: &Config, signals: libc::sigset_t) -> Result<bool, String> {
             c.panic.as_deref().unwrap_or("a panic")
         );
     }
-    crash::install(data.path(), boot_id, started_at);
-    let (token, token_file) = token(cfg, &data, &rng)?;
 
     let journal = data.file("journal.bin");
     let store = FileFlash::open(&journal, JOURNAL_BYTES / SECTOR, SECTOR)
@@ -204,6 +213,7 @@ fn run(cfg: &Config, signals: libc::sigset_t) -> Result<bool, String> {
         radio: status,
         boot_id,
         crashed: previous_crash.is_some(),
+        crash_boot: previous_crash.as_ref().and_then(|c| c.boot_id.clone()),
         crash: Mutex::new(previous_crash),
     };
     let app_cfg = AppConfig {
@@ -247,7 +257,9 @@ fn run(cfg: &Config, signals: libc::sigset_t) -> Result<bool, String> {
     };
     log::info!("web UI on http://{bind}/, WebSocket API on ws://{bind}/api");
     if cfg.ha_discovery {
-        discovery::announce(cfg.port, token);
+        let app = app.clone();
+        let ready = Box::new(move || app.status().coordinator_ieee.is_some());
+        discovery::announce(cfg.port, token, ready);
     }
 
     // A serial radio lost for good (unplugged; in a container its device

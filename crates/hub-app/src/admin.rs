@@ -956,7 +956,12 @@ impl Admin {
         let Some(r) = self.platform.as_ref().and_then(|p| p.take_crash()) else { return };
         let now = Some(wall_s()).filter(|t| *t >= clock::VALID_AFTER_UNIX);
         match crash::store(kv, &r, now) {
-            Ok(id) => warn!("crash report {id}: the previous boot crashed ({}, {}: {})", r.firmware.version, r.reset, r.reason),
+            Ok(id) => {
+                warn!("crash report {id}: the previous boot crashed ({}, {}: {})", r.firmware.version, r.reset, r.reason);
+                if let Some(p) = &self.platform {
+                    p.crash_stored();
+                }
+            }
             Err(e) => warn!("crash report not stored: {e}"),
         }
     }

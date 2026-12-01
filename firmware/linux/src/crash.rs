@@ -5,12 +5,17 @@
 //! last log lines) before the process ends (profile `linux`:
 //! `panic = "abort"`; the service manager starts it again). The next start
 //! hands it to the app once ([`take`] through `Platform::take_crash`),
-//! which keeps it in the host store like the ESP hubs' records. A crash
+//! which keeps it in the host store like the ESP hubs' records; the file
+//! is removed then ([`remove`], `Platform::crash_stored`). A crash
 //! without a panic (a signal, the OOM killer) leaves nothing; there is no
 //! core dump (`hub/crash/coredump` answers `not_found`).
+//!
+//! A record goes on to bug reports (Home Assistant's, a GitHub issue): its
+//! panic message and log lines are [`redact`]ed, without the run's API
+//! tokens and anything token-like.
 
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use hub_app::crash::{Firmware, Report};
@@ -22,6 +27,119 @@ use crate::logger::LOGS;
 pub const FILE: &str = "crash.json";
 /// Log lines kept with it.
 const LOG_LINES: usize = 40;
+/// What a secret is replaced with.
+const REDACTED: &str = "<redacted>";
+
+/// This run's secrets (the API token, a rotated one).
+static SECRETS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Keeps `s` out of crash records.
+pub fn secret(s: &str) {
+    if s.is_empty() {
+        return;
+    }
+    let mut v = SECRETS.lock().unwrap_or_else(|p| p.into_inner());
+    if !v.iter().any(|x| x == s) {
+        v.push(s.to_string());
+    }
+}
+
+/// `text` without the run's [`secret`]s and anything token-like: the value
+/// after `token`, `password`, `passwd`, `secret` or `key` and `:` or `=`
+/// (`token: …`, `"token":"…"`, `api_key=…`), and hex strings of 24 digits
+/// or more (API tokens, keys; an IEEE address has 16).
+pub fn redact(text: &str) -> String {
+    let mut s = text.to_string();
+    // Never waits: the panic hook may run while another thread holds it.
+    if let Ok(secrets) = SECRETS.try_lock() {
+        for x in secrets.iter() {
+            s = s.replace(x.as_str(), REDACTED);
+        }
+    }
+    redact_hex(&redact_values(&s))
+}
+
+/// The values of `key: value` pairs whose key names a secret.
+fn redact_values(s: &str) -> String {
+    const KEYS: [&str; 5] = ["token", "password", "passwd", "secret", "key"];
+    let b = s.as_bytes();
+    let lower = s.to_ascii_lowercase();
+    let lower = lower.as_bytes();
+    let quote = |c: u8| c == b'"' || c == b'\'';
+    let (mut out, mut copied, mut pos) = (String::with_capacity(s.len()), 0, 0);
+    while pos < b.len() {
+        let at_word = pos == 0 || !b[pos - 1].is_ascii_alphanumeric();
+        if let Some(k) = KEYS
+            .iter()
+            .find(|k| at_word && lower[pos..].starts_with(k.as_bytes()))
+        {
+            let mut j = pos + k.len();
+            if j < b.len() && quote(b[j]) {
+                j += 1;
+            }
+            while j < b.len() && b[j] == b' ' {
+                j += 1;
+            }
+            if j < b.len() && (b[j] == b':' || b[j] == b'=') {
+                j += 1;
+                while j < b.len() && b[j] == b' ' {
+                    j += 1;
+                }
+                // A quoted value up to its quote, else up to a delimiter.
+                let closing = (j < b.len() && quote(b[j])).then(|| b[j]);
+                if closing.is_some() {
+                    j += 1;
+                }
+                let start = j;
+                while j < b.len()
+                    && match closing {
+                        Some(q) => b[j] != q,
+                        None => !matches!(b[j], b' ' | b',' | b';' | b'}' | b')' | b']'),
+                    }
+                {
+                    j += 1;
+                }
+                if j > start {
+                    out.push_str(&s[copied..start]);
+                    out.push_str(REDACTED);
+                    (copied, pos) = (j, j);
+                    continue;
+                }
+            }
+        }
+        pos += 1;
+    }
+    out.push_str(&s[copied..]);
+    out
+}
+
+/// Hex strings of 24 digits or more (`0x` or not).
+fn redact_hex(s: &str) -> String {
+    let b = s.as_bytes();
+    let (mut out, mut copied, mut i) = (String::with_capacity(s.len()), 0, 0);
+    while i < b.len() {
+        if !b[i].is_ascii_alphanumeric() {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < b.len() && b[i].is_ascii_alphanumeric() {
+            i += 1;
+        }
+        let word = &s[start..i];
+        let digits = word
+            .strip_prefix("0x")
+            .or_else(|| word.strip_prefix("0X"))
+            .unwrap_or(word);
+        if digits.len() >= 24 && digits.bytes().all(|c| c.is_ascii_hexdigit()) {
+            out.push_str(&s[copied..start]);
+            out.push_str(REDACTED);
+            copied = i;
+        }
+    }
+    out.push_str(&s[copied..]);
+    out
+}
 
 /// The running build: its version, the commit it was built from
 /// (`GITHUB_SHA` in CI builds) and its SHA-256, computed once. `release`
@@ -94,28 +212,29 @@ fn record(run: &Run, thread: &str, message: &str, at: Option<&str>) -> J {
         .ok()
         .map(|d| d.as_secs() as i64)
         .filter(|t| *t >= hub_app::clock::VALID_AFTER_UNIX);
+    let log: Vec<String> = LOGS.lines(LOG_LINES).iter().map(|l| redact(l)).collect();
     json!({
-        "panic": format!("thread '{thread}' panicked at {}: {message}", at.unwrap_or("?")),
+        "panic": redact(&format!("thread '{thread}' panicked at {}: {message}", at.unwrap_or("?"))),
         "thread": thread,
         "firmware": {"version": fw.version, "commit": fw.commit, "elf_sha256": fw.elf_sha256, "release": fw.release},
         "boot_id": format!("{:08x}", run.boot_id),
         "uptime_s": run.started.elapsed().as_secs(),
         "time": time,
-        "log": LOGS.lines(LOG_LINES),
+        "log": log,
     })
 }
 
-/// The previous run's record (removed: it is handed over once).
+/// The previous run's record (redacted again: an older build's may not
+/// be), left in its file until the app keeps it ([`remove`]); a file that
+/// is not one is removed.
 pub fn take(dir: &Path) -> Option<Report> {
     let file = dir.join(FILE);
     let text = std::fs::read_to_string(&file).ok()?;
-    if let Err(e) = std::fs::remove_file(&file) {
-        log::warn!("{}: {e}", file.display());
-    }
     let v: J = match serde_json::from_str(&text) {
         Ok(v) => v,
         Err(e) => {
-            log::warn!("{}: {e}", file.display());
+            log::warn!("{}: {e} (removed)", file.display());
+            let _ = std::fs::remove_file(&file);
             return None;
         }
     };
@@ -126,7 +245,7 @@ pub fn take(dir: &Path) -> Option<Report> {
         reset: "panic".into(),
         kind: "abort".into(),
         reason: "Rust panic".into(),
-        panic: v["panic"].as_str().map(str::to_string),
+        panic: v["panic"].as_str().map(redact),
         firmware: Firmware {
             version: fs("version"),
             commit: fs("commit"),
@@ -139,14 +258,23 @@ pub fn take(dir: &Path) -> Option<Report> {
         task: s("thread"),
         log: v["log"]
             .as_array()
-            .map(|a| {
-                a.iter()
-                    .filter_map(|l| l.as_str().map(str::to_string))
-                    .collect()
-            })
+            .map(|a| a.iter().filter_map(|l| l.as_str().map(redact)).collect())
             .unwrap_or_default(),
         ..Report::default()
     })
+}
+
+/// Removes the record of the run `boot_id` handed over (the app keeps it
+/// now); not a later run's.
+pub fn remove(dir: &Path, boot_id: Option<&str>) {
+    let file = dir.join(FILE);
+    let Ok(text) = std::fs::read_to_string(&file) else {
+        return;
+    };
+    let same = serde_json::from_str::<J>(&text).is_ok_and(|v| v["boot_id"].as_str() == boot_id);
+    if same && let Err(e) = std::fs::remove_file(&file) {
+        log::warn!("{}: {e}", file.display());
+    }
 }
 
 #[cfg(test)]
@@ -181,8 +309,46 @@ mod tests {
         assert_eq!(report.boot_id.as_deref(), Some("1234abcd"));
         assert_eq!(report.firmware, *firmware());
         assert_eq!(report.firmware.elf_sha256.len(), 64);
-        // Handed over once.
+        // Kept until the app has it, then removed (not a later run's).
+        assert!(take(&dir).is_some(), "still there");
+        remove(&dir, Some("00000001"));
+        assert!(take(&dir).is_some(), "another run's");
+        remove(&dir, Some("1234abcd"));
         assert!(take(&dir).is_none());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn records_keep_no_secrets() {
+        secret("hunter2-configured-token");
+        let cases = [
+            (
+                "API token generated: 0123456789abcdef01234567 (kept in /data/token)",
+                "API token generated: <redacted> (kept in /data/token)",
+            ),
+            (
+                "auth with hunter2-configured-token failed",
+                "auth with <redacted> failed",
+            ),
+            (
+                r#"mqtt: {"host":"broker","password":"p@ss word","token": "x1"}"#,
+                r#"mqtt: {"host":"broker","password":"<redacted>","token": "<redacted>"}"#,
+            ),
+            ("api_key=abc;next", "api_key=<redacted>;next"),
+            (
+                "network key 0x00112233445566778899aabbccddeeff",
+                "network key <redacted>",
+            ),
+            // Not secrets: an IEEE address, a word ending in "key", plain
+            // mentions of tokens.
+            (
+                "device 00124b0001020304 joined; monkey: 5; API token rotated (saved in /data/token)",
+                "device 00124b0001020304 joined; monkey: 5; API token rotated (saved in /data/token)",
+            ),
+            ("ключ token=секрет готов", "ключ token=<redacted> готов"),
+        ];
+        for (line, want) in cases {
+            assert_eq!(redact(line), want, "{line}");
+        }
     }
 }

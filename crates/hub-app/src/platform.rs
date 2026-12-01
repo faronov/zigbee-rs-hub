@@ -112,6 +112,11 @@ pub trait Platform: Send + Sync {
         None
     }
 
+    /// The report [`Self::take_crash`] handed over is in the host store:
+    /// the platform may drop its own copy now (not called when storing it
+    /// failed).
+    fn crash_stored(&self) {}
+
     /// The running firmware (crash reports compare their own with it).
     fn firmware(&self) -> Option<crate::crash::Firmware> {
         None
