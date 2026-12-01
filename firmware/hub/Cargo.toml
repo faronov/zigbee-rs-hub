@@ -37,7 +37,7 @@ tbr-bridge = { path = "../bridge" }
 zrh-espapp = { path = "../espapp" }
 
 [features]
-default = ["zrhp", "app"]
+default = ["zrhp", "app", "remote-radio"]
 # The coordinator backend; exactly one (`compile_error!` otherwise). The
 # Thread BR board's H2 NCP speaks ZRHP: the only one this firmware has.
 # Implied like `app`: build.rs does not mark it in the image.
@@ -45,12 +45,17 @@ zrhp = ["dep:hub-ncp", "hub-app?/zrhp"]
 # The application (device engine, registry) with its WebSocket JSON API over
 # Wi-Fi and JSON lines on CDC 0. Without it (`--no-default-features`): the
 # phase-1 hub (ZRHP host core only).
-app = ["dep:hub-app", "dep:hub-web", "dep:embedded-svc", "dep:serde_json", "dep:hub-link", "zrh-espapp/app"]
+app = ["dep:hub-app", "dep:hub-web", "dep:embedded-svc", "dep:serde_json", "zrh-espapp/app"]
+# A remote radio over TCP instead of the H2 (`docs/remote-radio.md`,
+# Settings › Zigbee radio): in every image, implied like `app` (build.rs
+# does not mark it); about 45 KB. A build without it (a smaller edition):
+# `--no-default-features --features zrhp,app,…`.
+remote-radio = ["app", "dep:hub-link", "hub-app/remote-radio"]
 # The EZSP backend for a remote radio over TCP (an EmberZNet NCP behind a
 # serial-over-TCP bridge; the H2 itself speaks ZRHP only). In no image: it
 # adds about 190 KB, more than the slots have left (the 8 MB image with it
 # measured 3 196 064 B of 3 145 728); CI builds it.
-ezsp = ["app", "dep:hub-ezsp", "hub-app/ezsp", "hub-link/ezsp"]
+ezsp = ["remote-radio", "dep:hub-ezsp", "hub-app/ezsp", "hub-link/ezsp"]
 # Manual ZCL/Tuya console and frame viewer: in the 8 MB images (its web
 # tab behind the hub's developer mode, Settings › Hub), also buildable for
 # 4 MB. Every image detects PSRAM at boot (`resources`).

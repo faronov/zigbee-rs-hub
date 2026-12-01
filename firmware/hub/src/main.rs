@@ -31,7 +31,7 @@ mod mqtt;
 mod net;
 #[cfg(feature = "app")]
 mod platform;
-#[cfg(feature = "app")]
+#[cfg(feature = "remote-radio")]
 mod radio;
 #[cfg(feature = "app")]
 mod usbapi;
@@ -93,7 +93,7 @@ fn hex(b: &[u8]) -> String {
 fn status_text(hub: Option<&Hub>) -> String {
     #[allow(unused_mut)]
     let mut out = String::new();
-    #[cfg(feature = "app")]
+    #[cfg(feature = "remote-radio")]
     {
         out += &radio::status_text();
     }
@@ -404,7 +404,7 @@ fn start_hub() {
     let mut cfg = HubConfig::default();
     cfg.driver.host_name = format!("zigbee-rs-hub {}", env!("CARGO_PKG_VERSION"));
     stage(3);
-    #[cfg(feature = "app")]
+    #[cfg(feature = "remote-radio")]
     if let Some(r) = radio::boot_config() {
         let Some(backend) = radio::start(r, store, cfg.driver.host_name) else { return };
         stage(4);
@@ -430,9 +430,9 @@ fn start_hub() {
 
 /// This boot runs on a remote radio (`radio`), not on the H2.
 fn remote() -> bool {
-    #[cfg(feature = "app")]
+    #[cfg(feature = "remote-radio")]
     return radio::boot_config().is_some();
-    #[cfg(not(feature = "app"))]
+    #[cfg(not(feature = "remote-radio"))]
     false
 }
 
@@ -443,6 +443,7 @@ fn start_wrong_image(hub: Option<Hub>) {
     match esp_idf_svc::hal::peripherals::Peripherals::take() {
         Ok(p) => net::start(None, p.modem, move |up| {
             platform::wifi_changed(up);
+            #[cfg(feature = "remote-radio")]
             if up && let Some(l) = radio::link() {
                 l.kick();
             }
@@ -529,6 +530,7 @@ fn start_app(backend: hub_app::Backend, verdict: Verdict) {
         Ok(p) => net::start(Some(app), p.modem, move |up| {
             platform::wifi_changed(up);
             // A remote radio's link connects now, not after its retry delay.
+            #[cfg(feature = "remote-radio")]
             if up && let Some(l) = radio::link() {
                 l.kick();
             }
@@ -741,9 +743,9 @@ fn main() {
             h2::AUTO_LINES.store(false, Ordering::SeqCst);
             // A remote radio instead of the H2: the H2 held in reset, its
             // UART not installed.
-            #[cfg(feature = "app")]
+            #[cfg(feature = "remote-radio")]
             let remote = radio::remote_at_boot();
-            #[cfg(not(feature = "app"))]
+            #[cfg(not(feature = "remote-radio"))]
             let remote = false;
             // The host link has RTS/CTS and credits; small rings also leave
             // room for the internal-RAM fallback.

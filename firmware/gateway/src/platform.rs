@@ -94,7 +94,11 @@ impl hub_app::Platform for Gateway {
         logs::lines(max)
     }
     fn features(&self) -> Vec<&'static str> {
-        vec!["wifi", "reboot", "logs", "token_rotate", "time", "crash", "radio"]
+        let mut f = vec!["wifi", "reboot", "logs", "token_rotate", "time", "crash"];
+        if cfg!(feature = "remote-radio") {
+            f.push("radio");
+        }
+        f
     }
     fn take_crash(&self) -> Option<hub_app::crash::Report> {
         zrh_espapp::cpanic::take_report()
@@ -105,9 +109,11 @@ impl hub_app::Platform for Gateway {
     fn boot_id(&self) -> Option<u32> {
         Some(zrh_espapp::cpanic::boot_id())
     }
+    #[cfg(feature = "remote-radio")]
     fn radio_setting(&self) -> Option<String> {
         crate::radio::stored()
     }
+    #[cfg(feature = "remote-radio")]
     fn set_radio_setting(&self, json: &str) -> Result<(), String> {
         crate::radio::store(json)
     }

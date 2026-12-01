@@ -172,9 +172,11 @@ pub struct Backend {
     /// The remote radio's link when the backend runs on one
     /// ([`Backend::remote`]): its status in `hub/info`, `network/info`,
     /// `network/diagnostics` and `hub/system`.
+    #[cfg(feature = "remote-radio")]
     pub remote: Option<hub_link::TcpLink>,
 }
 
+#[cfg(feature = "remote-radio")]
 impl Backend {
     /// This backend on a remote radio over `link`: no Wi-Fi coexistence
     /// (the radio is not wired to this board's Wi-Fi), the link's status

@@ -116,6 +116,7 @@ pub struct CoordTransport {
     /// whether device traffic may go to the NCP.
     pub records: Option<Arc<dyn Records>>,
     /// The remote radio's link (`network/info.radio`).
+    #[cfg(feature = "remote-radio")]
     pub remote: Option<hub_link::TcpLink>,
     /// Engine requests submitted while the records were deciding.
     waiting: Vec<RequestId>,
@@ -138,6 +139,7 @@ impl CoordTransport {
             control: VecDeque::new(),
             counters: ApsCounters::default(),
             records: None,
+            #[cfg(feature = "remote-radio")]
             remote: None,
             waiting: Vec::new(),
             ended: Vec::new(),
@@ -290,7 +292,9 @@ impl ZigbeeTransport for CoordTransport {
         if let Some(o) = self.records.as_ref().and_then(|r| r.ownership(&st.ownership)) {
             st.ownership = o;
         }
+        #[cfg_attr(not(feature = "remote-radio"), allow(unused_mut))]
         let mut o = network_info(&st, self.admin.tx_power_setting(), registry.as_ref());
+        #[cfg(feature = "remote-radio")]
         if let Some(l) = &self.remote {
             o["radio"] = crate::radio::status_json(&l.status());
         }

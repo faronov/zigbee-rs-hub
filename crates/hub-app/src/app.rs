@@ -418,7 +418,9 @@ impl App {
         let endpoints = BackendConfig { endpoints: vec![endpoint_config(&cfg.endpoint)] };
         let (coord, net) = (backend.coordinator)(endpoints, events.clone());
         let records = backend.kv;
-        let (kind, remote) = (backend.kind, backend.remote);
+        let kind = backend.kind;
+        #[cfg(feature = "remote-radio")]
+        let remote = backend.remote;
         let st = status.clone();
         let stop = stopped.clone();
         let jobs = tx.clone();
@@ -428,7 +430,9 @@ impl App {
         let dev2 = developer.clone();
         hub_coord::thread::spawn("hub-app", cfg.stack_size, move || {
             let mut r = Runner::new(records, coord, net, events, cfg, st, jobs, catalog, web2, dev2);
-            r.set_radio(kind, remote);
+            r.admin.backend = Some(kind);
+            #[cfg(feature = "remote-radio")]
+            r.set_remote(kind, remote);
             r.run(rx, stop)
         })
         .expect("hub-app thread");
@@ -522,6 +526,7 @@ struct Runner {
     /// The hub's records and whose they are.
     records: Arc<dyn Records>,
     /// The backend and, on a remote radio, its link (`hub/info` `radio`).
+    #[cfg(feature = "remote-radio")]
     remote: Option<(hub_coord::BackendKind, hub_link::TcpLink)>,
     cfg: AppConfig,
     engine: Engine<CoordTransport>,
@@ -801,6 +806,7 @@ impl Runner {
         admin.load_crash(&*records);
         let mut r = Self {
             records,
+            #[cfg(feature = "remote-radio")]
             remote: None,
             cfg,
             engine,
@@ -1295,9 +1301,9 @@ impl Runner {
         }
     }
 
-    /// The backend the app runs on and its remote radio's link.
-    fn set_radio(&mut self, kind: hub_coord::BackendKind, remote: Option<hub_link::TcpLink>) {
-        self.admin.backend = Some(kind);
+    /// The remote radio's link of the backend the app runs on.
+    #[cfg(feature = "remote-radio")]
+    fn set_remote(&mut self, kind: hub_coord::BackendKind, remote: Option<hub_link::TcpLink>) {
         self.admin.remote = remote.clone();
         self.engine.transport.remote = remote.clone();
         self.remote = remote.map(|l| (kind, l));
@@ -1306,6 +1312,7 @@ impl Runner {
 
     /// `hub/info` `radio` of a remote radio (its state, a warning), once a
     /// second; also samples the backend's protocol errors for the warning.
+    #[cfg(feature = "remote-radio")]
     fn radio_tick(&mut self) {
         let Some((kind, l)) = &self.remote else { return };
         let v = crate::radio::info_json(&l.status(), *kind);
@@ -1587,6 +1594,7 @@ impl Runner {
             self.import_ncp_devices(cookie);
         }
         self.refresh(ready && verified, now);
+        #[cfg(feature = "remote-radio")]
         self.radio_tick();
         self.admin.clock_tick(&mut self.engine.cfg, now);
         self.admin.import_tick();

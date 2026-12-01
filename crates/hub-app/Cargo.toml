@@ -19,8 +19,9 @@ hub-ota = { workspace = true, optional = true }
 hub-ncp = { workspace = true, optional = true }
 hub-ezsp = { workspace = true, optional = true }
 hub-znp = { workspace = true, optional = true }
-# A remote radio's TCP link (`radio`), with the backends' port traits.
-hub-link = { workspace = true }
+# A remote radio's TCP link (feature `remote-radio`), with the backends'
+# port traits.
+hub-link = { workspace = true, optional = true }
 log = "0.4"
 miniz_oxide = "0.8"
 # Catalog banks, manifest and COSE_Sign1 verification (catalog::).
@@ -31,13 +32,17 @@ sha2 = "0.10"
 base64 = "0.22"
 
 [features]
-default = ["ota-store", "zrhp"]
+default = ["ota-store", "zrhp", "remote-radio"]
 # The ZRHP backend (`hub-ncp`): `Backend::zrhp`, `App::start`, `App::start_with`.
-zrhp = ["dep:hub-ncp", "hub-link/zrhp"]
+zrhp = ["dep:hub-ncp", "hub-link?/zrhp"]
 # The EZSP backend (`hub-ezsp`, EmberZNet NCPs): `Backend::ezsp`.
-ezsp = ["dep:hub-ezsp", "hub-link/ezsp"]
+ezsp = ["dep:hub-ezsp", "hub-link?/ezsp"]
 # The ZNP backend (`hub-znp`, TI Z-Stack 3.x.0 coordinators): `Backend::znp`.
 znp = ["dep:hub-znp"]
+# A remote radio over TCP (`hub-link`, `docs/remote-radio.md`): the radio
+# setting, `hub/radio`, `Backend::remote`; ZRHP and EZSP radios. About
+# 45 KB of an image; off in the SLZB-06 image.
+remote-radio = ["dep:hub-link"]
 advanced = ["hub-devices/advanced"]
 # The developer edition (the `devtools` images): `hub/info` `edition`
 # "devtools" instead of "standard"; its web UI has the developer tools on.

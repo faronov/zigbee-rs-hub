@@ -68,10 +68,12 @@ install instructions and the list of merged pull requests. A pre-release
   ESP32 gateway too small for the hub. Settings › **Zigbee radio**: the
   bridge's address, the backend (`auto` asks the radio when saved), the
   bridge's UART rate if known; it applies after a restart. ZRHP (zigbee-rs
-  NCP) radios in every image; EmberZNet (EZSP) radios on the Dongle Max
-  (the EZSP backend does not fit the Thread BR images; Z-Stack waits for
-  the ZNP backend). The board's own radio is held in
-  reset meanwhile (bridge mode and `hub rom` unaffected on the Thread BR
+  NCP) radios in the Thread BR and Dongle Max images (not the SLZB-06's:
+  its own radio is the point of that board, and it has no PSRAM; the
+  build feature `remote-radio`); EmberZNet (EZSP) radios on the Dongle
+  Max (the EZSP backend does not fit the Thread BR images; Z-Stack radios
+  not yet: the ZNP backend is in no image). The board's own radio is held
+  in reset meanwhile (bridge mode and `hub rom` unaffected on the Thread BR
   board; the MG24's firmware update refused on the Dongle Max). A dropped
   connection is a silent radio: requests end by their deadlines, the link
   reconnects by itself (keepalive, `TCP_NODELAY`) and the session resumes;

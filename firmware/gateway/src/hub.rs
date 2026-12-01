@@ -18,8 +18,10 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use hub_app::catalog::data::DataFlash;
 use hub_app::backend::select;
+#[cfg(feature = "remote-radio")]
 use hub_app::radio::RadioConfig;
 use hub_app::{App, AppConfig, Backend, CatalogSetup, OtaFlash, SessionSink};
+#[cfg(feature = "remote-radio")]
 use hub_link::{TcpConfig, TcpLink};
 use hub_coord::BackendKind;
 use hub_core::profile::BoardProfile;
@@ -80,6 +82,9 @@ pub fn start(board: &BoardProfile) -> Option<App> {
     // The backend first, while the UART is free (the probes use it); on a
     // remote radio the MG24 is held in reset, neither probed nor driven.
     let local = match remote {
+        #[cfg(not(feature = "remote-radio"))]
+        Some(r) => match *r {},
+        #[cfg(feature = "remote-radio")]
         Some(r) => {
             lines::hold_in_reset();
             info!("hub: remote radio {} (backend {}): the MG24 is held in reset", r.radio.url(), r.backend.as_str());
@@ -146,6 +151,9 @@ pub fn start(board: &BoardProfile) -> Option<App> {
     }
     let host_name = format!("zigbee-rs-hub {}", crate::esp::app_version());
     let (backend, running) = match (local, remote) {
+        #[cfg(not(feature = "remote-radio"))]
+        (None, Some(r)) => match *r {},
+        #[cfg(feature = "remote-radio")]
         (None, Some(r)) => match start_remote(r, store, host_name) {
             Some(b) => {
                 let k = b.kind;
@@ -235,6 +243,7 @@ fn start_local(board: &BoardProfile, detection: &select::Detection, claim: uart:
 /// reached once the network is up): the setting's, or the one detected
 /// when it was set. No NCP control lines, no crash guard (it guards the
 /// MG24's ZRHP paths), no restore of a network kept by an MG24 update.
+#[cfg(feature = "remote-radio")]
 fn start_remote(r: &RadioConfig, store: Store, host_name: String) -> Option<Backend> {
     let addr = r.remote()?.clone();
     // Not before an interface is up: lwIP does not exist yet (the

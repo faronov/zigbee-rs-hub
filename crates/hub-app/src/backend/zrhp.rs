@@ -69,6 +69,7 @@ impl Backend {
             kv: Arc::new(hub.clone()),
             radio: Some(Arc::new(ZrhpRadio(hub))),
             kind: hub_coord::BackendKind::Zrhp,
+            #[cfg(feature = "remote-radio")]
             remote: None,
         }
     }

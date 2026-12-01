@@ -2001,7 +2001,32 @@ impl crate::Platform for RadioPlatform {
     }
 }
 
+/// An image without the feature `remote-radio` (the SLZB-06's): the remote
+/// radio is unsupported, also where the platform keeps a radio setting;
+/// `maintenance` has no `radio` (the web UI hides its card).
+#[cfg(not(feature = "remote-radio"))]
+#[test]
+fn without_the_remote_radio_it_is_unsupported() {
+    let r = rig(Store::volatile());
+    let p = Arc::new(RadioPlatform::default());
+    let mut c = cfg();
+    c.platform = Some(p.clone());
+    let app = App::start(r.ncp.clone(), c);
+    assert!(app.wait(T, |s| s.endpoint_registered));
+    let (sid, rx) = session(&app);
+    let info = call(&app, sid, &rx, 1, json!({"type": "hub/info"}));
+    assert!(!ok(&info)["maintenance"].as_array().unwrap().contains(&json!("radio")), "{info}");
+    assert_eq!(ok(&info).get("radio"), None);
+    for (i, ty) in [(2, "hub/radio"), (3, "hub/radio/set")] {
+        let a = call(&app, sid, &rx, i, json!({"type": ty, "radio": "tcp://gw:6638"}));
+        assert_eq!(err_code(&a), "unsupported", "{ty}: {a}");
+    }
+    assert_eq!(*p.setting.lock().unwrap(), None);
+    app.shutdown();
+}
+
 /// A simulated ZRHP NCP behind a loopback serial-over-TCP bridge.
+#[cfg(feature = "remote-radio")]
 fn bridged_ncp() -> (hub_link::bridge::Bridge, SimNcp) {
     let (host, ncp_end) = pipe::pair();
     let sim = SimNcp::start(ncp_end);
@@ -2009,6 +2034,7 @@ fn bridged_ncp() -> (hub_link::bridge::Bridge, SimNcp) {
     (hub_link::bridge::Bridge::start(hub_link::bridge::ZrhpSim(rx, tx)), sim)
 }
 
+#[cfg(feature = "remote-radio")]
 #[test]
 fn the_app_on_a_remote_radio_reports_it_and_sets_the_next_one() {
     use hub_link::{TcpConfig, TcpLink};

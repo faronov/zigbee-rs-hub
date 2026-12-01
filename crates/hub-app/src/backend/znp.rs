@@ -48,6 +48,7 @@ impl Backend {
             kv: records,
             radio: None,
             kind: BackendKind::Znp,
+            #[cfg(feature = "remote-radio")]
             remote: None,
         }
     }

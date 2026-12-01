@@ -44,6 +44,7 @@ pub mod ota;
 #[cfg(feature = "ota-store")]
 pub mod ota_store;
 pub mod platform;
+#[cfg(feature = "remote-radio")]
 pub mod radio;
 pub mod registry;
 pub mod removed;

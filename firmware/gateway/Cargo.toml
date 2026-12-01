@@ -26,9 +26,9 @@ hub-znp = { workspace = true, optional = true }
 # The ZRHP host core, for the zigbee-rs NCP on the MG24.
 hub-ncp = { workspace = true }
 hub-coord = { workspace = true }
-# A remote radio over TCP (ESPHome stream_server, XZG/ZigStar, Tasmota
-# bridges) instead of the MG24.
-hub-link = { workspace = true, features = ["zrhp", "ezsp"] }
+# Feature `remote-radio`: a remote radio over TCP (ESPHome stream_server,
+# XZG/ZigStar, Tasmota bridges) instead of the board's radio.
+hub-link = { workspace = true, optional = true, features = ["zrhp", "ezsp"] }
 hub-devices = { workspace = true }
 # The application on the EZSP or the ZRHP backend (the boot picks one),
 # with the advanced console and the Zigbee OTA server with its image store
@@ -52,6 +52,10 @@ dev = ["hub-web/dev", "hub-app/dev"]
 # The ZNP backend (TI Z-Stack 3.x.0 coordinators, `ncp backend znp`), for
 # boards with a TI radio; in no image yet.
 znp = ["dep:hub-znp", "hub-app/znp"]
+# A remote radio over TCP instead of the board's (`docs/remote-radio.md`,
+# Settings › Zigbee radio): in the Dongle-M image, not in the SLZB-06's
+# (about 45 KB; its own radio is the point of that board).
+remote-radio = ["dep:hub-link", "hub-app/remote-radio"]
 
 [build-dependencies]
 embuild = "0.33"

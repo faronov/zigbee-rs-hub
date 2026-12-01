@@ -15,9 +15,9 @@ bridge firmware; the hub runs on a supported board and uses their radio.
 
 | Radio firmware | Backend | Over TCP |
 |---|---|---|
-| zigbee-rs NCP (ZRHP) | `zrhp` | every image |
-| EmberZNet NCP (EZSP, ASH) | `ezsp` | the Dongle Max image (`zrh-donglem`, and `zrh-slzb06`, which shares its firmware; untested); not the Thread BR images (below) |
-| Z-Stack ZNP (CC2652P, CC1352P) | `znp` | not yet: the ZNP backend is being built; the link is ready for it |
+| zigbee-rs NCP (ZRHP) | `zrhp` | the Thread BR and Dongle Max images (feature `remote-radio`, below); not the SLZB-06's |
+| EmberZNet NCP (EZSP, ASH) | `ezsp` | the Dongle Max image (`zrh-donglem`); not the Thread BR images (below) |
+| Z-Stack ZNP (CC2652P, CC1352P) | `znp` | not yet: the ZNP backend (`docs/znp-backend.md`) is in no image yet and has no adapter on the link; the link is ready for it |
 
 The bridges: anything that passes the radio's UART bytes through one TCP
 port unchanged.
@@ -191,7 +191,8 @@ commands, or disturb the hub's session. So:
 - **No firmware updates of a remote radio**: update it the way its bridge
   offers (XZG/ZigStar's web page, a USB cable).
 - **No hardware reset** (above) and no change of the bridge's UART rate.
-- **Z-Stack (ZNP)** radios wait for the ZNP backend.
+- **Z-Stack (ZNP)** radios wait for the ZNP backend in an image and its
+  adapter on the link.
 - **The Thread BR images run ZRHP radios only.** The EZSP backend for
   them exists (`firmware/hub` feature `ezsp`, built by CI) but is in no
   image: it adds about 190 KB, and the 8 MB image with it measured
@@ -242,6 +243,15 @@ remote radio, ESPHome, XZG and Tasmota bridges themselves, a Wi-Fi bridge.
   health watchdog held during an outage, over both simulators. With the
   backend features `TcpLink` is a `hub_coord::watchdog::RemoteLink`
   (`HubConfig::remote`, `EzspOptions::remote`).
+- The feature `remote-radio` (`hub-app`, `firmware/hub`, `firmware/gateway`)
+  brings all of it in: on by default in `hub-app` and `tbr-hub` (every
+  Thread BR image; implied, not marked in the image), enabled by
+  `firmware/donglem`, off in `firmware/slzb06` (its own radio is the
+  point of that board, and the image has no PSRAM). Without it
+  `hub/radio` and `hub/radio/set` answer `unsupported`, the maintenance
+  feature `radio` is absent (also where the platform keeps a radio
+  setting) and the web UI hides the card; a smaller edition builds with
+  `--no-default-features --features zrhp,app,…` (CI builds one).
 - `hub_app::radio`: the setting (`RadioConfig`), the probe of `auto`, the
   status JSON; `Backend::remote(link)` reports it.
 - `hubctl --tcp HOST[:PORT] [--baud N] serve` runs the whole hub on a
