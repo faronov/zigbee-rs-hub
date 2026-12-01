@@ -362,6 +362,10 @@ impl<F: Flash> Journal<F> {
             self.head = open_at.map(|o| (sector, o));
         }
         self.torn += torn;
+        // A value's parts are all written by one put: parts without the
+        // rest at the end are a put that stopped (and that a later put
+        // starts over), not one to go on with.
+        current.kv_pending = None;
         self.state = current;
         if order.is_empty() {
             self.open_sector(0, 1)?;
@@ -532,7 +536,16 @@ impl<F: Flash> Journal<F> {
     fn append(&mut self, changes: &[Change]) -> io::Result<()> {
         for change in changes {
             let (t, payload) = change.encode();
-            let at = self.write_record(t, &payload)?;
+            let at = match self.write_record(t, &payload) {
+                Ok(at) => at,
+                Err(e) => {
+                    // A put cut short: its parts so far stay as the old
+                    // value's would (a compaction may drop them), none
+                    // pending (as the next open reads it).
+                    self.state.kv_pending = None;
+                    return Err(e);
+                }
+            };
             self.state.apply_at(change, data_at(change, at));
             self.appended += 1;
         }
@@ -1646,6 +1659,34 @@ mod tests {
         assert_eq!(state.devices.len(), usize::from(n));
         let j = Journal::open(j.into_flash()).unwrap();
         assert_eq!(j.state(), &state);
+    }
+
+    /// A put that fails part way (the journal full) left its parts pending
+    /// in RAM, where the next open, once a compaction had dropped them,
+    /// read nothing pending: the state in RAM was not the journal's (found
+    /// by the `store_journal` fuzz target, which reopens after every run).
+    #[test]
+    fn a_put_cut_short_leaves_nothing_pending() {
+        let mut j = Journal::open(MemFlash::new(4, 256)).unwrap();
+        j.commit(Change::KvDel("k3".into())).unwrap();
+        let mut j = Journal::open(j.into_flash()).unwrap();
+        assert!(j.put("k0", &[0xA4; 739], true).is_err());
+        assert!(j.state().kv_pending.is_none());
+        assert!(j.put("k0", &[0xC3; 735], true).is_err());
+        j.commit(Change::Device(dev(194))).unwrap();
+        assert!(j.put("k0", &[], false).is_err());
+        let state = j.state().clone();
+        let j = Journal::open(j.into_flash()).unwrap();
+        assert_eq!(j.state(), &state);
+        // Parts of a put cut by a power cut are not pending after an open.
+        let mut flash = MemFlash::new(8, 512);
+        flash.budget = Some(1200);
+        let mut j = Journal::open(flash).unwrap();
+        assert!(j.put("big", &[7; 1500], true).is_err());
+        let mut flash = j.into_flash();
+        flash.budget = None;
+        let j = Journal::open(flash).unwrap();
+        assert!(j.state().kv_pending.is_none());
     }
 
     #[test]
