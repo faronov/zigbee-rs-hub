@@ -1234,7 +1234,8 @@ fn joining_needs_free_internal_heap_without_psram() {
 
 /// A host store that could not be opened (the hub runs on a RAM store):
 /// `hub/system` says so, and joining opens only when confirmed (a device
-/// paired then is lost at the next restart); closing always goes.
+/// paired then is lost at the next restart), from a session or an
+/// automation's request action; closing always goes.
 #[test]
 fn an_unavailable_store_is_reported_and_joining_needs_a_confirm() {
     let r = rig(Store::unavailable(&std::io::Error::other("sector 7: read-back mismatch")));
@@ -1249,7 +1250,23 @@ fn an_unavailable_store_is_reported_and_joining_needs_a_confirm() {
     assert_eq!(err_code(&refused), "store_unavailable", "{refused}");
     assert!(refused.to_string().contains(crate::app::CONFIRM_UNSAVED), "{refused}");
     ok(&call(&app, sid, &rx, 3, json!({"type": "network/permit_join", "duration_s": 0})));
-    let pj = call(&app, sid, &rx, 4, json!({"type": "network/permit_join", "duration_s": 60, "confirm_unsaved": true}));
+    // An automation's request action, as a session's.
+    let open = |id: &str, confirm: bool| {
+        let req = json!({"type": "network/permit_join", "duration_s": 60, "confirm_unsaved": confirm});
+        json!({"id": id, "actions": [{"type": "request", "request": req}]})
+    };
+    ok(&call(&app, sid, &rx, 4, json!({"type": "automations/create", "rule": open("pj", false)})));
+    ok(&call(&app, sid, &rx, 5, json!({"type": "automations/create", "rule": open("pj_confirmed", true)})));
+    let c = call(&app, sid, &rx, 6, json!({"type": "automations/run", "automation": "pj"}));
+    let a = &ok(&c)["trace"]["actions"][0];
+    assert_eq!((&a["result"], &a["error"]["code"]), (&json!("error"), &json!("store_unavailable")), "{c}");
+    assert!(app.wait(T, |s| s.permit_join_s == 0));
+    let c = call(&app, sid, &rx, 7, json!({"type": "automations/run", "automation": "pj_confirmed"}));
+    assert_ne!(ok(&c)["trace"]["actions"][0]["result"], "error", "{c}");
+    assert!(app.wait(T, |s| s.permit_join_s > 0));
+    ok(&call(&app, sid, &rx, 8, json!({"type": "network/permit_join", "duration_s": 0})));
+    assert!(app.wait(T, |s| s.permit_join_s == 0));
+    let pj = call(&app, sid, &rx, 9, json!({"type": "network/permit_join", "duration_s": 60, "confirm_unsaved": true}));
     ok(&pj);
     assert!(app.wait(T, |s| s.permit_join_s > 0));
     app.shutdown();

@@ -628,6 +628,9 @@ fn wall_s() -> Option<i64> {
 struct AppWorld<'a> {
     engine: &'a mut Engine<CoordTransport>,
     api: &'a mut ApiServer,
+    /// For [`join_refused`].
+    records: &'a dyn Records,
+    cfg: &'a AppConfig,
     now: Millis,
     next_id: &'a mut u64,
     /// Results of request actions whose run waits for control requests.
@@ -651,6 +654,39 @@ fn reply(frame: &str) -> Option<(u64, Result<serde_json::Value, hub_devices::hub
             )),
         },
     ))
+}
+
+/// Why a `network/permit_join` request `req` that opens joining is
+/// refused, from a session or an automation: the host store could not be
+/// opened (`store_unavailable`, unless [`CONFIRM_UNSAVED`]), or the internal
+/// heap is below [`AppConfig::join_min_free`] (`low_memory`); `None` lets
+/// it through (closing always goes).
+fn join_refused(req: &serde_json::Value, records: &dyn Records, cfg: &AppConfig) -> Option<hub_devices::hub::ApiError> {
+    if req["type"] != "network/permit_join" || req["duration_s"].as_u64() == Some(0) {
+        return None;
+    }
+    if let Some(why) = records.stats().unavailable.filter(|_| req[CONFIRM_UNSAVED] != true) {
+        return Some(hub_devices::hub::ApiError::new(
+            "store_unavailable",
+            format!(
+                "the host store could not be opened ({why}): a device paired now is lost at the next restart. \
+                 Send again with \"{CONFIRM_UNSAVED}\": true to open joining anyway"
+            ),
+        ));
+    }
+    let min = cfg.join_min_free?;
+    let (free, _) = cfg.platform.as_ref()?.heap()?;
+    (free < min).then(|| {
+        hub_devices::hub::ApiError::new(
+            "low_memory",
+            format!(
+                "{} KiB of internal RAM free, a new device needs the hub to keep {} KiB (no PSRAM): \
+                 remove a device or restart the hub",
+                free / 1024,
+                min / 1024
+            ),
+        )
+    })
 }
 
 impl AppWorld<'_> {
@@ -693,6 +729,9 @@ impl World for AppWorld<'_> {
     }
 
     fn request(&mut self, req: &serde_json::Value) -> Result<(u64, Option<serde_json::Value>), hub_devices::hub::ApiError> {
+        if let Some(e) = join_refused(req, self.records, self.cfg) {
+            return Err(e);
+        }
         let before = self.engine.transport.controls_submitted();
         let (id, r) = self.call(req.clone());
         // What the request's control requests decide (its deferred result,
@@ -897,6 +936,8 @@ impl Runner {
         let mut w = AppWorld {
             engine: &mut self.engine,
             api: &mut self.api,
+            records: &*self.records,
+            cfg: &self.cfg,
             now: clk.now_ms,
             next_id: &mut self.automation_requests,
             results: &mut self.request_results,
@@ -1281,43 +1322,14 @@ impl Runner {
         self.engine.network_event(ev);
     }
 
-    /// The refusal of a `network/permit_join` that opens joining while the
-    /// host store could not be opened (`store_unavailable`, unless
-    /// [`CONFIRM_UNSAVED`]) or the internal heap is below
-    /// [`AppConfig::join_min_free`]; `None` lets it through (closing always
-    /// goes).
+    /// The refusal frame of a `network/permit_join` from a session
+    /// ([`join_refused`]).
     fn join_refused(&self, text: &str) -> Option<String> {
         if !text.contains("\"network/permit_join\"") {
             return None;
         }
         let v: serde_json::Value = serde_json::from_str(text).ok()?;
-        if v["type"] != "network/permit_join" || v["duration_s"].as_u64() == Some(0) {
-            return None;
-        }
-        let e = if let Some(why) = self.records.stats().unavailable.filter(|_| v[CONFIRM_UNSAVED] != true) {
-            hub_devices::hub::ApiError::new(
-                "store_unavailable",
-                format!(
-                    "the host store could not be opened ({why}): a device paired now is lost at the next restart. \
-                     Send again with \"{CONFIRM_UNSAVED}\": true to open joining anyway"
-                ),
-            )
-        } else {
-            let min = self.cfg.join_min_free?;
-            let (free, _) = self.cfg.platform.as_ref()?.heap()?;
-            if free >= min {
-                return None;
-            }
-            hub_devices::hub::ApiError::new(
-                "low_memory",
-                format!(
-                    "{} KiB of internal RAM free, a new device needs the hub to keep {} KiB (no PSRAM): \
-                     remove a device or restart the hub",
-                    free / 1024,
-                    min / 1024
-                ),
-            )
-        };
+        let e = join_refused(&v, &*self.records, &self.cfg)?;
         Some(hub_devices::api::ServerMessage::err(v["id"].as_u64()?, e).to_text())
     }
 

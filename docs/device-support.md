@@ -3147,7 +3147,7 @@ Actions (in order; a failing action is recorded and the run goes on):
 | `type` | Fields | Does |
 |---|---|---|
 | `command` | `uid`, `command` (HA service name), `params` | `entities/command` (4.5): on/off/toggle, brightness and colour, numbers, selects, covers, … |
-| `request` | `request`: an API request object | group commands, scene recalls and other device control through the API: types starting with `entities/command`, `entities/refresh`, `groups/`, `scenes/`, `network/permit_join`, `gp/commissioning/` (never maintenance or `automations/`) |
+| `request` | `request`: an API request object | group commands, scene recalls and other device control through the API: types starting with `entities/command`, `entities/refresh`, `groups/`, `scenes/`, `network/permit_join`, `gp/commissioning/` (never maintenance or `automations/`); `network/permit_join` is refused as from a session (`store_unavailable` unless `confirm_unsaved`, `low_memory`) |
 | `delay` | `s` (0–86 400, fractions allowed) | waits (monotonic clock) |
 | `notify` | `message`, `data`, `webhook` | an `automation_notify` event; `webhook` is accepted and reported as not sent yet (a placeholder) |
 | `enable`, `disable` | `automation` | enables or disables a rule (disabling cancels its waiting runs; the run that disables its own rule finishes) |
@@ -3380,7 +3380,7 @@ Topics (`<base>` = `base_topic`):
 | `<base>/bridge/groups` | out, retained | `[]` (groups: later) |
 | `<base>/bridge/event` | out | `device_joined`, `device_interview` (`started`, `successful` with `definition`), `device_leave` (also on removal) |
 | `<base>/bridge/logging` | out | `{"level":"error","message":…}` for failed `/set`/`/get` (unknown device or property, a refused command) |
-| `<base>/bridge/request/permit_join` | in | `{"time": 0–254, "device": name?}` (2.x), `{"value": bool, "time"?}` (1.x), `true`/`false` |
+| `<base>/bridge/request/permit_join` | in | `{"time": 0–254, "device": name?}` (2.x), `{"value": bool, "time"?}` (1.x), `true`/`false`; `"confirm_unsaved": true` opens joining although the hub's store could not be opened (`network/permit_join`) |
 | `<base>/bridge/request/device/rename` | in | `{"from": name or 0xIEEE, "to": name}` or `{"last": true, "to": name}`: `devices/update`; refused when the name is taken or not a valid friendly name |
 | `<base>/bridge/request/device/remove` | in | `{"id": name or 0xIEEE, "force": bool}` (or the name alone): `devices/remove`, `block` is ignored; since API 1.6 the response is `ok` once the device confirmed its leave and the error (with the hub's reason, also in `bridge/logging`) when it did not answer or refused, as Zigbee2MQTT's; a sleeping device's removal is accepted at once with `"removal": "removing"` in `data` (and a `bridge/logging` info), the device leaves the bridge (`device_leave`) when it confirms; `force: true` removes at once |
 | `<base>/bridge/request/health_check` | in | `{"healthy": true}` |

@@ -1009,6 +1009,10 @@ impl Bridge {
                     .with("type", "network/permit_join")
                     .with("duration_s", time)
                     .j();
+                // Joining although the hub's store could not be opened.
+                if v.get("confirm_unsaved").and_then(J::as_bool) == Some(true) {
+                    body["confirm_unsaved"] = true.into();
+                }
                 let mut data = Obj::new().with("time", time).j();
                 if let Some(val) = value {
                     data["value"] = val.into();

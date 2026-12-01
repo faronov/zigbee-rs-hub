@@ -208,7 +208,9 @@ install instructions and the list of merged pull requests. A pre-release
   event says so, the web UI shows a banner (the Dongle Max's storage
   status too), and `network/permit_join` refuses to open joining
   (`store_unavailable`) unless `"confirm_unsaved": true` (the web UI
-  asks).
+  asks; automations' request actions are refused alike, as they already
+  should have been below `join_min_free`; the MQTT bridge passes the flag
+  on).
 - **The host store no longer fills up for good with ~16–28 devices.** Up
   to 0.4.4 the journal (128 KiB) compacted by writing all of its records
   again into free sectors once half of it was in use, so the records
