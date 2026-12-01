@@ -89,6 +89,9 @@ ti-bsl = []
 # will do it), Ethernet or Wi-Fi one at a time, its own limits; the
 # Zigbee OTA server streams images from a client.
 lite = ["hubdata", "ti-bsl", "ota", "zrh-espapp/lite"]
+# The lite edition's ZNP image (`zrh-lite-znp`): ZNP alone, with its own
+# device limit (`Resources::LITE_ZNP`: no ZRHP host core in RAM).
+lite-znp = ["lite", "znp", "zrh-espapp/lite-znp"]
 # Measurement only (firmware/lite `proxy-dongle-m`): `hubdata` is a
 # 256 KiB window of the Dongle Max's claimed `files` region (its Zigbee OTA
 # image store's area), so the proxy keeps its journal in flash as the

@@ -194,6 +194,13 @@ impl Resources {
         ..Self::NO_PSRAM
     };
 
+    /// The lite edition's ZNP image (`zrh-lite-znp`): [`Self::LITE`] with
+    /// more devices. Without the ZRHP host core (its four threads and its
+    /// state) the proxy had ~40 KB more internal heap free at every point
+    /// (docs/lite-edition.md, "Device caps"); the joining guard is the
+    /// same.
+    pub const LITE_ZNP: Resources = Resources { max_devices: Some(LITE_ZNP_MAX_DEVICES), ..Self::LITE };
+
     /// The limits for `psram_bytes` of PSRAM (0: [`Self::NO_PSRAM`]).
     pub const fn for_psram(psram_bytes: usize) -> Self {
         let base = if psram_bytes == 0 { Self::NO_PSRAM } else { Self::PSRAM };
@@ -232,6 +239,12 @@ pub const NO_PSRAM_MAX_DEVICES: usize = 16;
 /// measured heap holds with today's ~4–4.5 KB per device
 /// (docs/lite-edition.md, "Device caps").
 pub const LITE_MAX_DEVICES: usize = 12;
+
+/// Devices of the lite edition's ZNP image on Ethernet (see
+/// [`Resources::max_devices`]; on Wi-Fi the joining guard stops at about
+/// 14): the ZRHP image's budget plus the ~40 KB the ZNP backend leaves
+/// free, at ~4–4.5 KB per device (docs/lite-edition.md, "Device caps").
+pub const LITE_ZNP_MAX_DEVICES: usize = 20;
 
 #[cfg(test)]
 mod tests {
@@ -299,6 +312,10 @@ mod tests {
         // The SLZB-06's full Wi-Fi stays Ethernet-only; the lite station is
         // the measured fallback.
         assert_eq!((base.wifi_fallback_min_free, lite.wifi_fallback_min_free), (None, Some(68 * 1024)));
+        // The ZNP image: only the device limit differs.
+        let znp = Resources::LITE_ZNP;
+        assert_eq!(Resources { max_devices: lite.max_devices, ..znp }, lite);
+        assert!(znp.max_devices > lite.max_devices);
     }
 
     #[test]

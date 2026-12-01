@@ -45,7 +45,8 @@
 //! `files` ([`files`], [`slots`]), `self-update` ([`update`]), `mqtt`,
 //! `hubdata` ([`hubdata`]) and `ti-bsl` ([`bsl`]); the 16 MB gateways'
 //! images have the default set, the lite edition `lite` with `zrhp`
-//! (`zrh-lite`) or `znp` (`zrh-lite-znp`).
+//! (`zrh-lite`) or `lite-znp` (`lite` with `znp` and its device limit:
+//! `zrh-lite-znp`).
 //!
 //! `restart bringup` boots once without the hub: the bring-up console
 //! with the MG24 probes ([`ezsp`], [`gecko`]). An image built for PSRAM
@@ -93,6 +94,9 @@ pub mod znp;
 
 #[cfg(not(any(feature = "zrhp", feature = "znp")))]
 compile_error!("the gateway firmware needs a coordinator backend: feature zrhp (also with ezsp) or znp");
+// `Resources::LITE_ZNP` leaves no room for the ZRHP host core.
+#[cfg(all(feature = "lite-znp", feature = "zrhp"))]
+compile_error!("feature lite-znp is the ZNP-only lite image: without zrhp");
 
 use std::sync::OnceLock;
 use std::time::Duration;
