@@ -1,17 +1,20 @@
 //! S3 flash layouts and their check at boot (docs/safeboot.md; ZRHP spec
 //! 3.4/12.4, decision N9 as amended 2026-12-01: the safeboot layout on 4 MB
-//! and 8 MB boards).
+//! and 8 MB boards), and the lite edition's (classic ESP32, 4 MB).
 //!
-//! Both tables put the updater (`firmware/safeboot`) in `factory` and the
-//! hub in the one app slot `ota_0`:
+//! The safeboot tables put the updater (`firmware/safeboot`) in `factory`
+//! and the hub in the one app slot `ota_0`:
 //!
 //! | Layout | Flash | Updater | App | `hubdata` |
 //! |---|---|---|---|---|
 //! | [`Layout::Safeboot4`] | 4 MB (N4R8, N4R2: the Thread BR board) | 832 KiB at 0x10000 | 2 944 KiB at 0xE0000 | 256 KiB at 0x3C0000 |
 //! | [`Layout::Safeboot8`] | 8 MB (N8R8, N16R8) | 1 MiB at 0x20000 | 4 MiB at 0x120000 | 2 944 KiB at 0x520000 |
+//! | [`Layout::Lite`] | 4 MB (classic ESP32: the lite edition, [`lite`]) | 896 KiB at 0x10000 (or none yet) | 2 880 KiB at 0xF0000 | 256 KiB at 0x3C0000 |
 //!
 //! The tables are `firmware/hub/partitions-4mb.csv` and
-//! `partitions-8mb.csv`. A table that does not belong to the detected
+//! `partitions-8mb.csv`, and the lite edition's
+//! `firmware/lite/partitions-safeboot.csv` and its interim
+//! `partitions.csv`. A table that does not belong to the detected
 //! flash size is a fatal configuration error; any other table (the stock
 //! Thread BR table during bring-up, a table of 0.4.x) runs with the host
 //! store in RAM.
@@ -42,6 +45,11 @@ pub const SAFEBOOT_8MB: u32 = 0x10_0000;
 pub const APP_8MB: u32 = 0x40_0000;
 /// `hubdata` on 8 MB (2 944 KiB).
 pub const HUBDATA_8MB: u32 = 0x2E_0000;
+/// The lite edition's app slot (2 880 KiB at [`lite::APP_OFFSET`]).
+pub const LITE_APP: u32 = 0x2D_0000;
+/// The lite edition's `hubdata` (256 KiB at [`lite::HUBDATA_OFFSET`]: the
+/// 4 MB map).
+pub const LITE_HUBDATA: u32 = HUBDATA_4MB;
 /// The 1 920 KiB map of the gateways' `files` window (and of the 8 MB
 /// tables before 0.5.0): [`HubdataMap::for_size`].
 pub const GATEWAY_HUBDATA: u32 = 0x1E_0000;
@@ -68,6 +76,8 @@ pub enum Layout {
     Safeboot4,
     /// The 8 MB safeboot layout.
     Safeboot8,
+    /// The lite edition's 4 MB layout (either table of [`lite`]).
+    Lite,
     /// Neither (stock table, older layouts).
     Other,
 }
@@ -262,6 +272,32 @@ pub mod dongle_files {
     }
 }
 
+/// The lite edition's 4 MB tables (classic ESP32 without PSRAM, the
+/// HamGeek HMG-01 Plus; `docs/lite-edition.md`, docs/safeboot.md "The
+/// classic ESP32"). The app stays at [`APP_OFFSET`] in both, and `nvs` and
+/// `hubdata` keep their places, so moving to the safeboot table rewrites
+/// the table, `otadata` and the updater's slot only: the hub's image,
+/// settings and data stay. `hubdata` has the 4 MB map
+/// ([`super::HubdataMap::for_size`] of [`super::HUBDATA_4MB`]).
+///
+/// | Partition | Interim (`firmware/lite/partitions.csv`) | Safeboot (`partitions-safeboot.csv`) |
+/// |---|---|---|
+/// | `nvs` | 0x9000, 20 KiB | same |
+/// | `otadata` | – | 0xE000, 8 KiB |
+/// | updater | – (0x10000–0xF0000 left blank) | `factory`, 0x10000, 896 KiB |
+/// | app | `factory`, 0xF0000, 2 880 KiB | `ota_0`, 0xF0000, 2 880 KiB |
+/// | `hubdata` | 0x3C0000, 256 KiB | same |
+pub mod lite {
+    /// The app slot's offset in both tables.
+    pub const APP_OFFSET: u32 = 0xF_0000;
+    /// The updater's slot (the safeboot table's `factory`).
+    pub const SAFEBOOT_OFFSET: u32 = 0x1_0000;
+    /// Its size (`zrh-safeboot` for the lite board: 874 704 B, build-only).
+    pub const SAFEBOOT_SIZE: u32 = 0xE_0000;
+    /// `hubdata`'s offset in both tables.
+    pub const HUBDATA_OFFSET: u32 = 0x3C_0000;
+}
+
 /// Result of the boot check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verdict {
@@ -293,7 +329,9 @@ pub enum Mismatch {
 }
 
 /// Classify a table: `factory` (the updater) and `ota_0` (the hub), no
-/// `ota_1`, and a `hubdata` of the layout's size.
+/// `ota_1`, and a `hubdata` of the layout's size; or one of the lite
+/// edition's tables (its app at [`lite::APP_OFFSET`], in `factory` before
+/// the updater, in `ota_0` with it).
 pub fn layout(parts: &[Part<'_>]) -> Layout {
     let app = |st: u8| parts.iter().find(|p| p.app && p.subtype == st);
     let data = |label: &str| parts.iter().find(|p| !p.app && p.label == label).map_or(0, |p| p.size);
@@ -305,6 +343,17 @@ pub fn layout(parts: &[Part<'_>]) -> Layout {
         (Some(f), Some(a), None) if otadata && f.size >= SAFEBOOT_4MB && a.size >= APP_4MB && data("hubdata") >= HUBDATA_4MB => {
             Layout::Safeboot4
         }
+        (Some(f), Some(a), None)
+            if otadata
+                && f.offset == lite::SAFEBOOT_OFFSET
+                && f.size >= lite::SAFEBOOT_SIZE
+                && a.offset == lite::APP_OFFSET
+                && a.size >= LITE_APP
+                && data("hubdata") >= HUBDATA_4MB =>
+        {
+            Layout::Lite
+        }
+        (Some(a), None, None) if a.offset == lite::APP_OFFSET && a.size >= LITE_APP && data("hubdata") >= HUBDATA_4MB => Layout::Lite,
         _ => Layout::Other,
     }
 }
@@ -318,6 +367,7 @@ pub fn check(flash_size: u32, parts: &[Part<'_>]) -> Verdict {
     match (layout(parts), flash_size >= 8 * 1024 * 1024) {
         (Layout::Safeboot8, true) => Verdict::Ok(Layout::Safeboot8),
         (Layout::Safeboot4, false) => Verdict::Ok(Layout::Safeboot4),
+        (Layout::Lite, false) => Verdict::Ok(Layout::Lite),
         (Layout::Other, _) => Verdict::Foreign,
         (l, _) => Verdict::Fatal(Mismatch::WrongSize(l)),
     }
@@ -368,6 +418,19 @@ mod tests {
         app("ota_1", subtype::OTA_1, 0x660000, 0x600000),
         data("files", 0xC60000, 0x3A0000),
     ];
+    // firmware/lite/partitions.csv (interim) and partitions-safeboot.csv.
+    const LITE: [Part<'static>; 3] = [
+        data("nvs", 0x9000, 0x5000),
+        app("factory", subtype::FACTORY, lite::APP_OFFSET, LITE_APP),
+        data("hubdata", lite::HUBDATA_OFFSET, HUBDATA_4MB),
+    ];
+    const LITE_SAFEBOOT: [Part<'static>; 5] = [
+        data("nvs", 0x9000, 0x5000),
+        ota("otadata", 0xE000, 0x2000),
+        app("safeboot", subtype::FACTORY, lite::SAFEBOOT_OFFSET, lite::SAFEBOOT_SIZE),
+        app("app", subtype::OTA_0, lite::APP_OFFSET, LITE_APP),
+        data("hubdata", lite::HUBDATA_OFFSET, HUBDATA_4MB),
+    ];
     const MB4: u32 = 4 << 20;
     const MB8: u32 = 8 << 20;
 
@@ -417,6 +480,29 @@ mod tests {
         // No updater, or no otadata: not the layout.
         assert_eq!(layout(&SB4[1..]), Layout::Other);
         assert_eq!(layout(&[SB4[0], SB4[2], SB4[3]]), Layout::Other);
+    }
+
+    #[test]
+    fn both_lite_tables_keep_the_app_and_the_data_in_place() {
+        assert_eq!(check(MB4, &LITE), Verdict::Ok(Layout::Lite));
+        assert_eq!(check(MB4, &LITE_SAFEBOOT), Verdict::Ok(Layout::Lite));
+        assert_eq!(check(MB8, &LITE), Verdict::Fatal(Mismatch::WrongSize(Layout::Lite)));
+        for t in [&LITE[..], &LITE_SAFEBOOT[..]] {
+            let app = t.iter().find(|p| p.app && p.offset == lite::APP_OFFSET).unwrap();
+            assert_eq!(app.size, LITE_APP);
+            assert_eq!(t.last().unwrap().offset + HUBDATA_4MB, MB4, "hubdata ends the flash");
+            let mut end = 0x9000;
+            for p in t {
+                assert!(p.offset >= end, "{} overlaps", p.label);
+                assert_eq!(p.offset % if p.app { 0x1_0000 } else { 0x1000 }, 0, "{}", p.label);
+                end = p.offset + p.size;
+            }
+        }
+        // The updater's slot fits between otadata and the app.
+        assert_eq!(lite::SAFEBOOT_OFFSET + lite::SAFEBOOT_SIZE, lite::APP_OFFSET);
+        // Neither the S3's 4 MB table nor 0.4.x's dev table is taken for a lite one.
+        assert_eq!(check(MB4, &SB4), Verdict::Ok(Layout::Safeboot4));
+        assert_eq!(check(MB4, &DEV_04), Verdict::Foreign);
     }
 
     #[test]

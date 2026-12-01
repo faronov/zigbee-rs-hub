@@ -7,6 +7,10 @@
 //! `docs/no-psram.md`) runs the application from internal RAM with the
 //! [`Resources::no_psram`] limits; an image built for PSRAM that finds none
 //! (the other PSRAM interface, a faulty module) does not start it.
+//!
+//! The **lite edition** (4 MB classic ESP32 without PSRAM, one network
+//! interface at a time, ZRHP only, no MQTT; `docs/lite-edition.md`) has
+//! its own limits, [`Resources::LITE`].
 
 /// Limits of one boot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -14,6 +18,8 @@ pub struct Resources {
     pub psram_bytes: usize,
     /// Open sockets of the API/web server.
     pub http_sockets: usize,
+    /// Stack of the HTTP server's task (page, WebSocket frames).
+    pub http_stack: usize,
     /// Whether the web server may close the least recently used socket for
     /// a new connection. Off without PSRAM: an authenticated client (Home
     /// Assistant) keeps its socket and a new connection is refused.
@@ -56,9 +62,18 @@ pub struct Resources {
     /// Stack of a maintenance job's thread (network map, backup), while it
     /// runs (gateway firmware).
     pub admin_stack: usize,
+    /// A long-lived thread for maintenance jobs, started with the app
+    /// (its stack taken while the heap is in one piece); without it each
+    /// job gets a thread of its own while it runs, or is refused when its
+    /// stack cannot be had.
+    pub job_worker: bool,
     /// Stack of the ZRHP host core's driver thread (`None`: the core's
     /// default, 32 KiB; gateway firmware).
     pub zrhp_driver_stack: Option<usize>,
+    /// Stacks of the ZRHP host core's lifecycle and pump threads (`None`:
+    /// the core's defaults, 12 and 8 KiB; gateway firmware).
+    pub zrhp_lifecycle_stack: Option<usize>,
+    pub zrhp_pump_stack: Option<usize>,
     /// Internal heap the MQTT bridge needs free to start (with
     /// [`heap_guard`](Self::heap_guard)).
     pub mqtt_min_free: usize,
@@ -72,6 +87,7 @@ impl Resources {
     pub const PSRAM: Resources = Resources {
         psram_bytes: 0,
         http_sockets: 7,
+        http_stack: 8 * 1024,
         http_lru_purge: true,
         ws_client_bytes: 128 * 1024,
         ws_total_bytes: 384 * 1024,
@@ -87,7 +103,10 @@ impl Resources {
         diag_frames: 50,
         app_stack: 40 * 1024,
         admin_stack: 12 * 1024,
+        job_worker: true,
         zrhp_driver_stack: None,
+        zrhp_lifecycle_stack: None,
+        zrhp_pump_stack: None,
         mqtt_min_free: 64 * 1024,
         join_min_free: None,
     };
@@ -99,6 +118,7 @@ impl Resources {
         psram_bytes: 0,
         // One browser, one integration and a short HTTP request.
         http_sockets: 3,
+        http_stack: 8 * 1024,
         http_lru_purge: false,
         ws_client_bytes: 16 * 1024,
         ws_total_bytes: 32 * 1024,
@@ -118,11 +138,45 @@ impl Resources {
         // Measured high water: 22.5 KB at idle (40 KiB with PSRAM).
         app_stack: 32 * 1024,
         admin_stack: 12 * 1024,
+        job_worker: true,
         // Measured high water: ~4 KB of the default 32 KiB.
         zrhp_driver_stack: Some(12 * 1024),
+        zrhp_lifecycle_stack: None,
+        zrhp_pump_stack: None,
         mqtt_min_free: 48 * 1024,
         // A 40 KiB margin plus a device (~14 KB on the ESP32, measured).
         join_min_free: Some(56 * 1024),
+    };
+
+    /// The lite edition (`docs/lite-edition.md`): the no-PSRAM profile
+    /// with Ethernet or Wi-Fi (never both: the station is de-initialised
+    /// while Ethernet is up), the ZRHP host core and no MQTT; smaller
+    /// stacks and client budgets, maintenance jobs on threads of their
+    /// own, a 24 KiB margin at peak. The device limit and the joining
+    /// guard come from the proxy measurements in that document.
+    pub const LITE: Resources = Resources {
+        // High water 2.3 KB after page loads and sessions (proxy).
+        http_stack: 5 * 1024,
+        // One browser tab and Home Assistant: queued frames beyond these
+        // close the client (a single frame to an idle client always goes).
+        ws_client_bytes: 12 * 1024,
+        ws_total_bytes: 24 * 1024,
+        snapshot_chunk_bytes: 3 * 1024,
+        mqtt_queue_bytes: 0,
+        mqtt_devices_bytes: 0,
+        max_devices: Some(LITE_MAX_DEVICES),
+        job_worker: false,
+        // High water measured on the lite proxy (docs/lite-edition.md):
+        // application 20.5 KB, ZRHP driver 4.7 KB, lifecycle 3.3 KB, pump
+        // 3.6 KB.
+        app_stack: 28 * 1024,
+        zrhp_driver_stack: Some(8 * 1024),
+        zrhp_lifecycle_stack: Some(8 * 1024),
+        zrhp_pump_stack: Some(7 * 1024),
+        // A 24 KiB margin at peak, a client connecting (20 KB) and one more
+        // device (4–4.5 KB), measured on the proxy.
+        join_min_free: Some(48 * 1024),
+        ..Self::NO_PSRAM
     };
 
     /// The limits for `psram_bytes` of PSRAM (0: [`Self::NO_PSRAM`]).
@@ -157,6 +211,12 @@ impl Resources {
 
 /// Devices of the no-PSRAM profile (see [`Resources::max_devices`]).
 pub const NO_PSRAM_MAX_DEVICES: usize = 16;
+
+/// Devices of the lite edition on Ethernet (see [`Resources::max_devices`];
+/// on Wi-Fi the joining guard stops earlier, at about 7): what the
+/// measured heap holds with today's ~4–4.5 KB per device
+/// (docs/lite-edition.md, "Device caps").
+pub const LITE_MAX_DEVICES: usize = 12;
 
 #[cfg(test)]
 mod tests {
@@ -209,8 +269,23 @@ mod tests {
     }
 
     #[test]
+    fn the_lite_edition_is_the_no_psram_profile_trimmed() {
+        let (lite, base) = (Resources::LITE, Resources::NO_PSRAM);
+        assert!(lite.internal_fallback() && lite.heap_guard && !lite.builtin_catalog);
+        assert_eq!((lite.http_sockets, lite.http_lru_purge, lite.ota_streams, lite.kept_map_bytes), (3, false, 1, 0));
+        assert!(lite.http_stack < base.http_stack && lite.app_stack < base.app_stack);
+        assert!(lite.ws_client_bytes < base.ws_client_bytes && lite.ws_total_bytes < base.ws_total_bytes);
+        assert!(lite.zrhp_driver_stack < base.zrhp_driver_stack);
+        assert!(lite.zrhp_lifecycle_stack.is_some() && lite.zrhp_pump_stack.is_some());
+        assert_eq!((base.zrhp_lifecycle_stack, base.zrhp_pump_stack), (None, None), "the no-PSRAM profile keeps the core's");
+        assert!(!lite.job_worker && base.job_worker && Resources::PSRAM.job_worker);
+        assert_eq!(lite.max_devices, Some(LITE_MAX_DEVICES));
+        assert!(lite.join_min_free < base.join_min_free);
+    }
+
+    #[test]
     fn snapshot_pieces_leave_room_in_the_client_budget() {
-        for r in [Resources::for_psram(0), Resources::for_psram(1)] {
+        for r in [Resources::for_psram(0), Resources::for_psram(1), Resources::LITE] {
             assert!(2 * r.snapshot_chunk_bytes <= r.ws_client_bytes / 2);
             assert!(r.ws_client_bytes <= r.ws_total_bytes);
             assert!(r.kept_map_bytes < r.ws_client_bytes);

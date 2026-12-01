@@ -4,9 +4,11 @@
 //!   board (ESP32-S3 host, ESP32-H2 NCP), checked against schematic v1.3.
 //! - [`lines`]: esptool auto-reset semantics (DTR/RTS → EN/BOOT) used by the
 //!   phase-0 USB bridge and, later, by the hub's NCP lifecycle.
-//! - [`layout`]: S3 flash layouts (the 4 MB and 8 MB safeboot layouts) and
-//!   their boot check, the `hubdata` maps.
-//! - [`profile`]: board profiles (Thread BR board, SONOFF Dongle-M): NCP
+//! - [`layout`]: flash layouts (the S3's 4 MB and 8 MB safeboot layouts,
+//!   the lite edition's 4 MB tables) and their boot check, the `hubdata`
+//!   maps.
+//! - [`profile`]: board profiles (Thread BR board, SONOFF Dongle-M,
+//!   SMLIGHT SLZB-06, HamGeek HMG-01 Plus): NCP
 //!   UART, reset/loader lines, Ethernet, LED, button, console, flash/PSRAM,
 //!   with a wiring check.
 //! - [`resources`]: buffer limits from the PSRAM detected at boot.
@@ -16,6 +18,8 @@
 //!   tables (the checks before the hub writes its own or the H2's image).
 //! - [`esprom`]: the Espressif serial ROM loader (the Thread BR board's H2
 //!   NCP flashed by the S3): SLIP, commands, write and MD5 verify.
+//! - [`tibsl`]: the TI CC13xx/CC26xx ROM serial bootloader's packets and
+//!   replies (the lite edition's CC2652P7).
 //! - `zrhp` (feature `zrhp`): re-export of the `zigbee-zrhp` protocol crate.
 
 #![no_std]
@@ -34,3 +38,4 @@ pub mod layout;
 pub mod lines;
 pub mod profile;
 pub mod resources;
+pub mod tibsl;
