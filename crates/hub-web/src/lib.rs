@@ -447,7 +447,8 @@ for(const order of [S.modules,S.modules.slice().reverse()]){
     /// A crash record's Markdown report (`crText`, the diagnostics module),
     /// run in Node when it is installed: the build, the backtrace with the
     /// abort's caller first, the release's ELF archive only for release
-    /// builds, the core dump command only with a dump, the log.
+    /// builds, the core dump command only with a dump, the log; a record
+    /// without registers or backtrace (the Linux daemon's) without them.
     #[test]
     fn a_crash_record_becomes_its_report() {
         let src = include_str!("../web/ui/diag.html");
@@ -466,6 +467,12 @@ for(const w of ["crash report #3","`tbr-hub-0.4.5`, commit `6fdd8a347586`","2025
 t=crText({...c,firmware:{version:"zrh-donglem-0.4.5",commit:"abc-dirty",elf_sha256:"12".repeat(32),release:false},coredump:null,time:null,reason:"LoadProhibited",log:undefined});
 for(const w of ["xtensa-esp32-elf-addr2line","the ELF of this build","clock not set"])has(t,w);
 for(const w of ["espcoredump","abort's caller","tar.zst","<details>"])not(t,w);
+// The Linux daemon's panic: no registers or backtrace to decode.
+t=crText({...c,firmware:{version:"zigbee-rs-hub-0.5.0",commit:"",elf_sha256:"34".repeat(32),release:false},reason:"Rust panic",core:null,task:"hub-app",
+ panic:"thread 'hub-app' panicked at src/app.rs:1:1: x",registers:{pc:"0x00000000",a0:"0x00000000",sp:"0x00000000",excvaddr:"0x00000000",exccause:0},
+ backtrace:[],alloc_failures:null,coredump:null});
+for(const w of ["`zigbee-rs-hub-0.5.0`","**Rust panic:** `thread 'hub-app' panicked at src/app.rs:1:1: x`","**Task:** `hub-app`","+3.250 WARN app: retry"])has(t,w);
+for(const w of ["Registers","Backtrace","addr2line","Decode"])not(t,w);
 "#;
         assert!(node(&format!("{}\n{checks}", &src[a..b]), ""), "crash report checks failed");
     }

@@ -32,19 +32,19 @@ function dgPanel(id){const box=el("div",{id:"dg-"+id},el("h3",{},"Diagnostics"))
 // it (Home Assistant's repair issue too); Clear removes all and the dump.
 // (Backticks as \x60: the minifier refuses odd counts on a line.)
 function crText(c){const f=c.firmware,g=c.registers,a=c.alloc_failures,u=c.uptime_s,v=(/-(\d.*)/.exec(f.version)||[])[1],k=s=>"\x60"+s+"\x60",q="\x60\x60\x60",
- m=/abort\(\) was called at PC (0x[0-9a-f]+)/i.exec(c.reason),ad=[...new Set([m&&m[1],...c.backtrace].filter(Boolean))],
+ m=/abort\(\) was called at PC (0x[0-9a-f]+)/i.exec(c.reason),ad=[...new Set([m&&m[1],...c.backtrace].filter(Boolean))],nat=c.backtrace.length||+g.pc,
  L=["### zigbee-rs hub crash report #"+c.id,"","- **Firmware:** "+k(f.version)+", commit "+k(f.commit||"unknown")+", ELF SHA-256 "+k(f.elf_sha256),
  "- **Crashed:** "+(c.time?new Date(c.time*1e3).toISOString().slice(0,19).replace("T"," ")+" UTC":"clock not set")+(u!=null?", "+(u<3600?(u/60|0)+" min "+u%60+" s":(u/3600|0)+" h "+(u/60%60|0)+" min")+" after boot":"")+(c.boot_id?" (boot "+k(c.boot_id)+")":""),
  "- **Reset:** "+c.reset.replace(/_/g," ")+(c.kind?", "+c.kind:"")];
  c.reason&&L.push("- **Reason:** "+k(c.reason));c.panic&&L.push("- **Rust panic:** "+k(c.panic.replace(/\n/g," ")));
- L.push("- **Task:** "+k(c.task)+(c.core!=null?" on core "+c.core:""),"- **Registers:** PC "+g.pc+" A0 "+g.a0+" SP "+g.sp+" EXCCAUSE "+g.exccause+" EXCVADDR "+g.excvaddr);
+ L.push("- **Task:** "+k(c.task)+(c.core!=null?" on core "+c.core:""));nat&&L.push("- **Registers:** PC "+g.pc+" A0 "+g.a0+" SP "+g.sp+" EXCCAUSE "+g.exccause+" EXCVADDR "+g.excvaddr);
  a&&a.count&&L.push("- **Failed allocations:** "+a.count+", the last "+a.last_size+" B (caps 0x"+a.last_caps.toString(16)+") "+a.last_ms/1e3+" s after boot");
  c.coredump&&L.push("- **Core dump:** "+c.coredump.size+" B"+(c.coredump_available?" (in the hub's flash)":" (no longer in flash)"));
- L.push("","Backtrace"+(c.backtrace_corrupted?" (corrupted after the last frame)":"")+":",q,c.backtrace.join(" "),q);
+ if(nat){L.push("","Backtrace"+(c.backtrace_corrupted?" (corrupted after the last frame)":"")+":",q,c.backtrace.join(" "),q);
  m&&L.push("","The abort's caller (a failed "+k("assert()")+" in images with silent assertions): "+k(m[1]));
  L.push("","Decode with "+(f.release&&v?"the ELF whose SHA-256 is "+k(f.elf_sha256)+" ("+k("ELF-SHA256SUMS")+") in "+k("zigbee-rs-hub-"+v+"-elf.tar.zst")+" of https://github.com/faronov/zigbee-rs-hub/releases/tag/hub-v"+v:"the ELF of this build (SHA-256 "+k(f.elf_sha256)+")")+":",
   q,"xtensa-"+(f.version.startsWith("zrh-")?"esp32":"esp32s3")+"-elf-addr2line -pfiaC -e app.elf "+ad.join(" "));
- c.coredump&&L.push("espcoredump.py info_corefile -c dump.elf app.elf");L.push(q);
+ c.coredump&&L.push("espcoredump.py info_corefile -c dump.elf app.elf");L.push(q)}
  c.log&&c.log.length&&L.push("","<details><summary>Log before the crash</summary>","",q,c.log.join("\n").replace(/\x60{3}/g,"'''"),q,"</details>");
  return L.join("\n")+"\n"}
 function crShow(){const box=$("#cr"),r0=()=>crShow();call("hub/crash").then(async r=>{box.textContent="";
