@@ -1,30 +1,60 @@
 # Lite edition (4 MB classic ESP32 without PSRAM)
 
-**Status: experimental, untested on its board.** The image builds in CI
-with a size gate, its board profile and layout are host-tested, and its
+**Status: experimental, untested on its board.** Both images build in CI
+with a size gate, the board profile and layout are host-tested, and their
 memory was measured on a proxy (the SONOFF Dongle Max with its PSRAM
-unused, [Memory](#memory)). No HMG-01 Plus has run it: installation and
+unused, [Memory](#memory)). No HMG-01 Plus has run them: installation and
 the questions for the first unit are in [hmg01-plus.md](hmg01-plus.md).
 
 The lite edition is the hub for gateways with a classic ESP32, **4 MB of
-flash and no PSRAM**, whose own radio runs the zigbee-rs ZRHP NCP. First
-board: the HamGeek HMG-01 Plus v1.5 (ESP32-WROOM-32, LAN8720 Ethernet,
-CH340C USB, RF-BM-2652P4I = CC2652P7; the ZigStar UZG-01 design).
+flash and no PSRAM**, and a radio on the ESP32's UART. First board: the
+HamGeek HMG-01 Plus v1.5 (ESP32-WROOM-32, LAN8720 Ethernet, CH340C USB,
+RF-BM-2652P4I = CC2652P7; the ZigStar UZG-01 design).
+
+## Two images: ZRHP or ZNP
+
+The two lite images differ only in the coordinator backend, i.e. in what
+the radio runs:
+
+| | **`zrh-lite`** (ZRHP, the default) | **`zrh-lite-znp`** (ZNP, the fallback) |
+|---|---|---|
+| Radio firmware | the zigbee-rs NCP: NCP 0.1.7 or later, `zrhp-ncp-cc2652p7-rf-bm-2652p4i-<version>.bin` (GitHub release `ncp-v<version>` of faronov/zigbee-rs) | TI Z-Stack 3.x.0 coordinator, Koenkk's build for CC2652P7 modules: `CC1352P7_coordinator_20240710` or `_20250321` (`Koenkk/Z-Stack-firmware`, `coordinator/Z-Stack_3.x.0`); older 3.x.0 builds run with a warning |
+| Flashing the radio | needed once: XZG's "flash Zigbee from URL" or `cc2538-bsl.py` over USB ([hmg01-plus.md](hmg01-plus.md#2-the-radio)) | nothing to do when the gateway already runs Koenkk's Z-Stack (XZG ships it); check the build in XZG's Zigbee page |
+| Firmware (`firmware/gateway` features) | `lite`, `zrhp` (`firmware/lite`) | `lite-znp` = `lite`, `znp` and its limits (`firmware/lite-znp`) |
+| Hardware status | the zigbee-rs CC2652P7 NCP is untested on hardware | the ZNP backend ran on a CC2652P stick ([znp-backend.md](znp-backend.md)), not yet on an ESP32 |
+| Existing Zigbee network | the new NCP starts empty: imported from a Z2M/ZHA backup (Settings › Migration) | stays on the radio (Z-Stack keeps it in its NV, `NcpNv`): the hub starts on it; a Z2M/ZHA import brings the devices' names and settings |
+| NCP diagnostics | `ncp log` (the NCP's log over ZRHP), `ncp bsl` | `ncp bsl`; the Z-Stack watchdog resets a silent radio on the reset line (GPIO16) |
+| App image | 2.66 MB | 2.60 MB, 69 KB smaller ([Size](#size)) |
+| Free RAM, devices (Ethernet / Wi-Fi) | the ZRHP host core's threads and state: 12 / ~7 devices | ~35 KB more free: 20 / ~14 devices ([Device caps](#device-caps)) |
+
+Pick **`zrh-lite`** when the radio runs (or may be flashed with) the
+zigbee-rs NCP: it is the hub's own stack, the one that gets new radio
+features first. Pick **`zrh-lite-znp`** to keep TI's Z-Stack on the
+radio: no radio flashing, the way to run the hub while the zigbee-rs
+CC2652P7 NCP has not run on hardware yet, and today the one with room
+for more devices. Switching later is a USB flash of the other image's app
+(settings stay; the Zigbee network lives in the radio's firmware and the
+hub's records are tagged with the backend that made them, so moving a
+network between the stacks goes through a backup and Settings ›
+Migration).
+
+Everything else (web UI, API, limits but the device cap, network,
+layout, safeboot) is the same in both.
 
 | | |
 |---|---|
-| Image | `zrh-lite-<version>` (`firmware/lite`, binary `zrh-lite`) |
-| Firmware | `firmware/gateway` with the feature `lite` (the 16 MB gateways' firmware with fewer parts) |
+| Images | `zrh-lite-<version>` (`firmware/lite`, binary `zrh-lite`), `zrh-lite-znp-<version>` (`firmware/lite-znp`, binary `zrh-lite-znp`) |
+| Firmware | `firmware/gateway` with the feature `lite` and one backend (the 16 MB gateways' firmware with fewer parts) |
 | Board profile | `hub_core::profile::HMG01_PLUS` (untested) |
-| Limits | `hub_core::resources::Resources::LITE` |
-| Layout | `firmware/lite/partitions.csv`, `hub_core::layout::lite` |
-| Radio | zigbee-rs ZRHP NCP 0.1.7 or later, `zrhp-ncp-cc2652p7-rf-bm-2652p4i-<version>.bin` |
+| Limits | `hub_core::resources::Resources::LITE`, `Resources::LITE_ZNP` (`zrh-lite-znp`: more devices) |
+| Layout | `firmware/lite/partitions.csv`, `hub_core::layout::lite` (both images) |
+| Release assets (not yet published) | per image: `<image>-<version>-full.bin` (written at 0x0) and `<image>-<version>-app.bin` (0xF0000); shared: `zrh-lite-<version>-bootloader.bin` (0x1000), `zrh-lite-<version>-partitions.bin` (0x8000). CI artifact `lite-firmware`: `zrh-lite-full.bin`, `zrh-lite-app.bin`, `zrh-lite-znp-full.bin`, `zrh-lite-znp-app.bin`, `bootloader-lite.bin`, `partitions-lite.bin` |
 
 ## What it has and what it leaves out
 
 | Part | Lite | 16 MB gateways (Dongle Max, SLZB-06) |
 |---|---|---|
-| Coordinator backend | **ZRHP** (zigbee-rs NCP) only | EZSP, ZRHP (detected at boot) |
+| Coordinator backend | one: **ZRHP** (`zrh-lite`) or **ZNP** (`zrh-lite-znp`) | EZSP, ZRHP (detected at boot) |
 | Web UI, WebSocket API, Home Assistant integration | yes (the gateway's page without the ZCL console) | yes |
 | Devices, groups, bindings, automations, Green Power, scenes | yes | yes |
 | Network backup, restore, Z2M/ZHA import, maps, energy scan | yes (jobs run on a thread of their own while they run) | yes |
@@ -33,9 +63,9 @@ CH340C USB, RF-BM-2652P4I = CC2652P7; the ZigStar UZG-01 design).
 | MQTT bridge | **no** | yes |
 | TLS (online update checks, downloads) | **no**: the safeboot image will fetch releases | the hub's own |
 | Self-update (`firmware/*`) | **not yet**: USB; then safeboot ([Safeboot](#safeboot)) | A/B slots |
-| NCP firmware update | not yet (`ncp bsl` identifies the radio's ROM bootloader) | MG24 through its Gecko bootloader |
+| NCP firmware update | not yet (`ncp bsl` identifies the radio's ROM bootloader, read only) | MG24 through its Gecko bootloader |
 | Network | Ethernet **or** Wi-Fi, one at a time | Ethernet, Wi-Fi fallback, both kept |
-| Remote radio, ZNP, EZSP, developer console | no | features |
+| Remote radio, EZSP, developer console | no | features |
 
 For Home Assistant nothing changes: the integration uses the WebSocket
 API, and the features the hub lists (`hub/info` `maintenance`) leave out
@@ -71,20 +101,35 @@ and says so.
 
 ### Size
 
-The CI job `lite` fails when the app image exceeds **2 949 120 B** (the
-2 880 KiB slot of the lean safeboot layout); the safeboot analysis also
-gives 2 752 KiB (2 818 048 B) with a standard safeboot.
+The CI job `lite` builds both images and fails when either app image
+exceeds **2 949 120 B** (the 2 880 KiB slot of the lean safeboot layout);
+the safeboot analysis also gives 2 752 KiB (2 818 048 B) with a standard
+safeboot. The job's summary has the ZRHP/ZNP table below for every run.
 
 | Image | Bytes | Left in 2 880 KiB | Left in 2 752 KiB |
 |---|---:|---:|---:|
-| `zrh-slzb06` (the closest 16 MB image, same tree) | 3 344 000 | −394 880 | −525 952 |
-| **`zrh-lite`** | **2 662 400** | **286 720** | **155 648** |
+| `zrh-slzb06` (the closest 16 MB image, main d8eacea) | 3 344 000 | −394 880 | −525 952 |
+| **`zrh-lite`** (ZRHP) | **2 664 976** | **284 144** | **153 072** |
+| **`zrh-lite-znp`** (ZNP) | **2 596 176** | **352 944** | **222 128** |
 
-Static RAM of `zrh-lite`: `.dram0.data` 15 928 B, `.dram0.bss` 16 648 B,
-IRAM code 95 147 B (`zrh-slzb06`: 16 680 / 17 376 / 95 307).
+Local builds on main 2618da5; static RAM is the same in both:
+`.dram0.data` 15 944 B, `.dram0.bss` 16 656 B, IRAM code 95 147 B
+(`zrh-slzb06`: 16 680 / 17 376 / 95 307).
+
+ZRHP against ZNP (image bytes by owner, `tools/size-report.py`): the ZNP
+image is **68 800 B smaller**.
+
+| Owner | `zrh-lite` | `zrh-lite-znp` | Change |
+|---|---:|---:|---:|
+| `hub_ncp` + `zigbee_zrhp` (the ZRHP host core and protocol) | 137 196 | 0 | −137 196 |
+| `hub_znp` (the ZNP backend: MT host, NV, backup/restore) | 0 | 102 391 | +102 391 |
+| Rust `std` + `core` + `alloc` (the ZRHP host's own threads, channels and generic code) | 340 799 | 312 734 | −28 065 |
+| `hub_app` + `hub_coord` (the app instantiated for its backend; ZNP's watchdog) | 305 982 | 313 058 | +7 076 |
+| `zrh_gateway` (`zrhp` glue: the NCP lines, `ncp log`) | 60 250 | 55 432 | −4 818 |
+| C and the rest | | | −8 188 |
 
 What the lite image leaves out, by owner (`tools/size-report.py`, image
-bytes, against `zrh-slzb06` of the same tree):
+bytes, `zrh-lite` against `zrh-slzb06`, both on main d8eacea):
 
 | Owner | `zrh-slzb06` | `zrh-lite` | Change |
 |---|---:|---:|---:|
@@ -124,8 +169,9 @@ for the lite image only):
   **68 KiB of internal heap free**: the station (24.6 KB connected,
   measured), a client connecting (20 KB) and the 24 KiB margin. Otherwise
   `wifi` says how much is free and how much it needs, and it tries again
-  every 30 s. With more than about 7 devices the fallback cannot start:
-  such a hub needs its cable (or `net eth off` and Wi-Fi only).
+  every 30 s. With more than about 7 devices (`zrh-lite`; 15 with
+  `zrh-lite-znp`) the fallback cannot start: such a hub needs its cable
+  (or `net eth off` and Wi-Fi only).
 - Once Ethernet has had an address for 5 s, the station is stopped and its
   driver de-initialised (`esp_wifi_deinit`): its RAM goes back to the hub.
 - `wifi off` / `wifi on` (stored) keep the station off or let it run;
@@ -147,18 +193,19 @@ for the lite image only):
 
 ## Memory
 
-### Limits (`Resources::LITE`)
+### Limits (`Resources::LITE`, `Resources::LITE_ZNP`)
 
 | Limit | No-PSRAM profile (SLZB-06) | Lite | Why |
 |---|---|---|---|
-| Devices (`max_devices`) | 16 | **12** | [Device caps](#device-caps) |
+| Devices (`max_devices`) | 16 | **12** (`zrh-lite`), **20** (`zrh-lite-znp`) | [Device caps](#device-caps) |
 | Joining (`join_min_free`) | 56 KiB free | **48 KiB** free | the 24 KiB margin, a client connecting (20 KB) and one more device (4–4.5 KB); on Wi-Fi it stops joining at about 7 devices |
 | WebSocket queue per client / all | 16 / 32 KiB | 12 / 24 KiB | one browser tab and Home Assistant |
 | Snapshot pieces | 4 KiB | 3 KiB | |
 | HTTP server stack | 8 KiB | 5 KiB | high water 2.3 KB |
 | HTTP sockets | 3, no purge | 3, no purge | |
-| Application thread | 32 KiB | 28 KiB | high water 20.5 KB |
-| ZRHP driver / lifecycle / pump threads | 12 / 12 / 8 KiB | 8 / 8 / 7 KiB | high water 4.7 / 3.3 / 3.6 KB |
+| Application thread | 32 KiB | 28 KiB | high water 23.7 KB (ZRHP, 1 device), 20.0 KB (ZNP) |
+| ZRHP driver / lifecycle / pump threads (`zrh-lite`) | 12 / 12 / 8 KiB | 8 / 8 / 7 KiB | high water 4.7 / 3.5 / 3.7 KB |
+| ZNP worker thread (`zrh-lite-znp`) | — | 20 KiB (the backend's default) | high water 3.5 KB without a session; with one not measured on an ESP32 yet, so not cut |
 | Maintenance jobs | a long-lived 12 KiB thread | a 12 KiB thread per job, only while it runs (refused when its stack is not free) | a backup job took 29 KB at its peak |
 | `ncp-uart-ev`, esp_timer | 3 / 3.5 KiB | 2 / 2.5 KiB | high water 0.9 / 0.8 KB |
 | Diagnostics frames | 8 | 8 | |
@@ -169,37 +216,60 @@ for the lite image only):
 ### Measurements
 
 On the proxy: the SONOFF Dongle Max (ESP32-D0WDR2-V3) running the lite
-image built for its pins and without PSRAM support (`firmware/lite`
-feature `proxy-dongle-m`, installed through the Dongle Max's own
-`firmware/*` update and taken back from a verified flash backup), the
-zigbee-rs ZRHP NCP on its MG24, one device (an ESP32-C6 sensor), Home
-Assistant's integration connected, the journal in flash as on the lite
-board. The unit has no Ethernet cable: the Ethernet driver ran without a
-link, the network was Wi-Fi. main c5ea071 (#137, the store index) with
-this change. Byte-accessible internal heap (`mem`), of 299 392 B.
+images built for its pins and without PSRAM support (`firmware/lite` and
+`firmware/lite-znp` feature `proxy-dongle-m`, installed through the
+Dongle Max's own `firmware/*` update, the unit taken back from a verified
+flash backup afterwards), Home Assistant's integration connected, the
+journal in flash as on the lite board. The unit has no Ethernet cable: the
+Ethernet driver ran without a link, the network was Wi-Fi. Its MG24 runs
+the zigbee-rs ZRHP NCP: `zrh-lite` had its session, its network and one
+device (an ESP32-C6 sensor); `zrh-lite-znp` found no Z-Stack (its worker
+retrying `SYS_PING`), so it ran without a session and without devices
+(the stored records were the ZRHP image's: `NcpNv` left them unloaded).
+main 2618da5 with this change. Byte-accessible internal heap (`mem`), of
+299 384 B.
 
-| Point | Free | Rust heap |
-|---|---:|---:|
-| Before the hub | 245 KiB | 4 KiB |
-| Hub started (app, ZRHP host core, threads) | 140 KiB | 41 KiB |
-| HTTP server | 109 KiB | 41 KiB |
-| Ethernet driver (no link) | 100 KiB | 45 KiB |
-| **Wi-Fi mode**, idle (station up, Ethernet driver installed) | **74.0 KB** | 47 KB |
-| a browser connecting (page 41 KB, session, snapshot, requests) | min 54.9 KB (−19.2 KB) | peak 57 KB |
-| Home Assistant-like session and a browser at once | min 53.6 KB (−20 KB) | |
-| a network backup job | min 45.2 KB (−29 KB) | peak 73 KB |
-| `wifi off` (station de-initialised) | **98.2 KB** (+24.6 KB) | 47 KB |
-| `wifi on` again, twice | 73.6 KB (no leak) | |
-| Wi-Fi only (`net eth off`), idle | 87.9 KB (+13 KB: the Ethernet driver) | 46 KB |
+| Point | `zrh-lite` (ZRHP) | `zrh-lite-znp` (ZNP) | ZNP − ZRHP |
+|---|---:|---:|---:|
+| Before the hub | 245 KiB (Rust heap 4 KiB) | 245 KiB (4 KiB) | 0 |
+| Hub started (app, backend, threads) | 141 KiB (Rust heap 39 KiB) | 178 KiB (14 KiB) | **+37 KiB** |
+| HTTP server | 111 KiB | 148 KiB | +37 KiB |
+| Ethernet driver (no link) | 101 KiB | 143 KiB | +42 KiB |
+| **Wi-Fi mode**, idle (station up, Ethernet driver installed) | **75.4 KB** (Rust heap 47.4 KB) | **117.5 KB** (18.7 KB) | +42.1 KB |
+| a browser connecting (page, session, snapshot, requests) | min 56.2 KB (−19.2 KB) | min 101.8 KB (−15.6 KB) | |
+| Home Assistant-like session and a browser at once | min 54.9 KB (−20.0 KB) | min 101.8 KB (−15.1 KB) | |
+| `wifi off` (station de-initialised) | **99.5 KB** (+24.1 KB) | **141.5 KB** (+24.0 KB) | +42.0 KB |
+| `wifi on` again | 73.9 KB (no leak) | 116.1 KB (no leak) | |
 
-Thread stacks, least free after the loads (bytes free of the stack):
-hub-app 8 128 of 28 672, hub-lifecycle 4 856 of 8 192, httpd 3 804 of
-6 144, zrhp-pump 3 576 of 7 168, zrhp-link 3 460 of 8 192, net 2 928 of
-6 144, zrhp-rx 2 380 of 4 096, main (console) 1 964 of 8 192, led 1 900 of
-3 072, esp_timer 1 792 of 2 560, ncp-uart-ev 1 188 of 2 048, the Wi-Fi
-driver's task 496 of 3 072 (ESP-IDF's own size for a WPA2-only build).
+Earlier (main c5ea071, `zrh-lite`): Wi-Fi idle 74.0 KB, a backup job
+−29 KB at its peak, Wi-Fi only (`net eth off`) 87.9 KB (+13 KB: the
+Ethernet driver).
 
-The station's 24.6 KB is less than the no-PSRAM profile's 54 KiB: no WPA3
+Where the ZNP image's ~40 KB come from:
+
+- **Threads:** the ZRHP host core runs four (`zrhp-rx` 4 KiB, `zrhp-link`
+  8 KiB, `zrhp-pump` 7 KiB, `hub-lifecycle` 8 KiB: 27 KiB of stacks), the
+  ZNP backend one (`znp-worker`, 20 KiB).
+- **Heap:** the ZRHP host core's state and buffers (driver, pump queues,
+  session, the NCP log): Rust heap 39 against 14 KiB at the start. On the
+  host (64-bit, `tests/no_psram_heap.rs`-style counting allocator, a
+  formed network, no devices): the ZRHP host core 27.5 KB, with the app
+  39.9 KB; the ZNP backend with the app and its session up 17.0 KB (the
+  session, its twin-ZDO and address caches: a few KB). The proxy's ZNP
+  figures lack that session (~3–5 KB on the ESP32, estimated) and the
+  ZRHP image's one device (~4 KB): the like-for-like difference is about
+  **33–35 KB**.
+
+Thread stacks, least free after the loads (bytes free of the stack),
+`zrh-lite`: hub-app 4 956 of 28 672, hub-lifecycle 4 720 of 8 192, httpd
+2 772 of 6 144, zrhp-pump 3 484 of 7 168, zrhp-link 3 460 of 8 192, net
+2 936 of 6 144, zrhp-rx 2 320 of 4 096, main (console) 1 684 of 8 192, led
+1 828 of 3 072, esp_timer 1 800 of 2 560, ncp-uart-ev 1 188 of 2 048, the
+Wi-Fi driver's task 376 of 3 072 (ESP-IDF's own size for a WPA2-only
+build). `zrh-lite-znp`: hub-app 8 652, znp-worker 16 964 of 20 480,
+httpd 2 792, main 2 532, the rest as `zrh-lite`.
+
+The station's 24 KB is less than the no-PSRAM profile's 54 KiB: no WPA3
 or Enterprise (the Wi-Fi task's stack is 3 KiB instead of 6), and no
 thread of its own (the network thread runs it).
 
@@ -207,26 +277,44 @@ thread of its own (the network thread runs it).
 
 Per device on the ESP32: the engine 3.7–4.5 KB (generic to catalog
 devices, 8 diagnostics frames; 32-bit probe, `docs/no-psram.md`) and the
-store index ~0.15 KB: **4–4.5 KB**. Kept free at peak: a client
-connecting (20 KB) and the 24 KiB margin (24.6 KB).
+store index ~0.15 KB: **4–4.5 KB**, the same on both backends (the ZNP
+backend's own per-device caches are tens of bytes). Kept free at peak: a
+client connecting (20 KB) and the 24 KiB margin (24.6 KB).
+
+`zrh-lite` (ZRHP, measured with its session and one device):
 
 | Mode | Idle, 1 device | Room at peak | Devices (4–4.5 KB) | With ~1.5 KB per device |
 |---|---:|---:|---:|---:|
-| **Ethernet** (station de-initialised; 98.2 KB measured − ~1.5 KB for the link) | ~97 KB | ~52 KB | **12–14** | ~35 |
-| **Wi-Fi** (Ethernet driver installed) | 74.0 KB | 29 KB | **7–8** | ~20 |
-| Wi-Fi only (`net eth off`) | 87.9 KB | 43 KB | 10–11 | ~29 |
+| **Ethernet** (station de-initialised; 99.5 KB measured − ~1.5 KB for the link) | ~98 KB | ~53 KB | **12–14** | ~35 |
+| **Wi-Fi** (Ethernet driver installed) | 75.4 KB | 31 KB | **7–8** | ~20 |
+| Wi-Fi only (`net eth off`, main c5ea071) | 87.9 KB | 43 KB | 10–11 | ~29 |
 
-So `max_devices` is **12** (Ethernet, catalog devices), and the joining
-guard (48 KiB free) stops at about 7 on Wi-Fi. **The target of 20 on
-Ethernet is not reached with today's engine**: it needs the per-device
-RAM down to ~2.5 KB or less (the compact device records read on demand,
-in progress; "device knowledge on demand" in the engine), which the
-measured base supports at ~35 devices on Ethernet. Raising the cap then
-is a change of `LITE_MAX_DEVICES` with a new measurement.
+`zrh-lite-znp` (ZNP, measured without a session or devices; the session
+estimated at ~4 KB):
+
+| Mode | Idle, no device | Room at peak | Devices (4–4.5 KB) |
+|---|---:|---:|---:|
+| **Ethernet** (141.5 KB measured − ~1.5 KB for the link − ~4 KB session) | ~136 KB | ~91 KB | **20–22** |
+| **Wi-Fi** (Ethernet driver installed) | ~113 KB | ~69 KB | **15–17** |
+
+So `max_devices` is **12** for `zrh-lite` and **20** for `zrh-lite-znp`
+(Ethernet, catalog devices); the joining guard (48 KiB free) stops at
+about 7 (ZRHP) and 14 (ZNP) on Wi-Fi, and before the cap when devices
+take more. The Wi-Fi fallback (68 KiB free) can start with up to about
+7 devices on `zrh-lite` and 15 on `zrh-lite-znp`. **The target of 20 on
+Ethernet is met by the ZNP image only** (an estimate until a Z-Stack
+session runs on an ESP32); `zrh-lite` needs the per-device RAM down to
+~2.5 KB or less (the compact device records read on demand, #143/#144;
+"device knowledge on demand" in the engine) or a smaller ZRHP host core
+(its threads and buffers are the ~35 KB difference above), which the
+measured base supports at ~35 devices on Ethernet. Raising a cap then is
+a change of `LITE_MAX_DEVICES` / `LITE_ZNP_MAX_DEVICES` with a new
+measurement.
 
 Not measured: Ethernet with a link (the proxy has no cable; estimated
 from `wifi off`), the HMG-01 Plus itself (its LAN8720 with the clock out
-on GPIO17), more than one device (per-device figures from the probe).
+on GPIO17), a ZNP session on an ESP32 (the proxy's radio is an MG24), more
+than one device (per-device figures from the probe).
 
 ## LED and button
 
@@ -247,10 +335,13 @@ gateway starts, it ignores stored board overrides for that boot.
 
 ## Radio firmware
 
-The radio needs the zigbee-rs ZRHP NCP (`rf-bm-2652p4i` variant, NCP
-0.1.7 or later); the hub's lite edition has no Z-Stack (ZNP) backend in its
-image. Flash it before replacing the gateway's own firmware (XZG flashes
-the radio from a URL): [hmg01-plus.md](hmg01-plus.md#2-the-radio-the-zigbee-rs-zrhp-ncp).
+`zrh-lite` needs the zigbee-rs ZRHP NCP on the radio (`rf-bm-2652p4i`
+variant, NCP 0.1.7 or later): flash it before replacing the gateway's own
+firmware (XZG flashes the radio from a URL). `zrh-lite-znp` needs Koenkk's
+Z-Stack 3.x.0 coordinator (`CC1352P7_coordinator_*`, 20240710 or later
+without a warning), which XZG gateways usually run already. Either image
+started on the other radio firmware finds no NCP it speaks and says so
+(`hub`, `ncp`). Steps: [hmg01-plus.md](hmg01-plus.md#2-the-radio).
 
 In the hub: `ncp bsl` on the console resets the radio with its backdoor
 (GPIO32 → DIO15) held, syncs with the TI ROM bootloader over the NCP UART,
@@ -270,7 +361,7 @@ What the lite app provides for it, and what it needs from it:
 
 | | |
 |---|---|
-| App slot | `ota_0` at 0xF0000, 2 880 KiB, the image family `zrh-lite` (`CONFIG_APP_PROJECT_VER` `zrh-lite-<version>`) |
+| App slot | `ota_0` at 0xF0000, 2 880 KiB; two image families, `zrh-lite` and `zrh-lite-znp` (`CONFIG_APP_PROJECT_VER` `zrh-lite-<version>`, `zrh-lite-znp-<version>`): an update keeps the family the hub runs (the radio's firmware decides it) |
 | Safeboot slot | `factory` at 0x10000, 896 KiB (a lean Ethernet + Wi-Fi + HTTPS safeboot measured 843 440 B) |
 | Kept by both | `nvs` (namespace `zrh`: `wifi_ssid`, `wifi_pass`, `api_token`, `eth`, `wifi`, `board`), `hubdata` (never written by safeboot) |
 | Board facts for safeboot's network | `hub_core::profile::HMG01_PLUS` (LAN8720 address 0, MDC 23, MDIO 18, clock out on GPIO17, PHY power GPIO5; button GPIO35, LED GPIO14) |

@@ -8,10 +8,20 @@ backups this page makes: they are the way back.
 The HMG-01 Plus (PCB "HMG01 PLUS CC2652P7 V1.5") is the ZigStar UZG-01
 design: an ESP32-WROOM-32 (ESP32-D0WD-V3, 4 MB flash, no PSRAM), a LAN8720
 Ethernet PHY, a CH340C USB-serial bridge on USB-C, and an RF-star
-RF-BM-2652P4I radio module (CC2652P7). The hub's image for it is the
-**lite edition** (`zrh-lite-<version>`, [lite-edition.md](lite-edition.md)):
-the hub runs on the gateway's ESP32 and talks to the zigbee-rs ZRHP NCP on
-the CC2652P7.
+RF-BM-2652P4I radio module (CC2652P7). The hub's images for it are the
+**lite edition** ([lite-edition.md](lite-edition.md)): the hub runs on the
+gateway's ESP32 and talks to the coordinator firmware on the CC2652P7.
+Pick the image by that firmware
+([which one](lite-edition.md#two-images-zrhp-or-znp)):
+
+| Image | The radio runs | Radio step |
+|---|---|---|
+| `zrh-lite-<version>` (ZRHP, default) | the zigbee-rs NCP 0.1.7 or later | flash it once ([step 2](#2-the-radio)) |
+| `zrh-lite-znp-<version>` (ZNP) | Koenkk's Z-Stack 3.x.0 coordinator, `CC1352P7_coordinator_20240710` or `_20250321` | none if XZG already put it there (check the build) |
+
+Not sure? `zrh-lite-znp` keeps the radio as it is (and the way back is
+the ESP32 backup alone); `zrh-lite` needs the radio flashed, and the
+zigbee-rs CC2652P7 NCP has not run on hardware yet.
 
 ## Board profile
 
@@ -41,11 +51,16 @@ ignores them for that boot.
 - The USB-C cable; the CH340C's port (`/dev/ttyUSB0` on Linux,
   `/dev/cu.usbserial-*` or `/dev/cu.wchusbserial*` on macOS, `COMx` on
   Windows).
-- The hub's files from the CI run or release: `zrh-lite-full.bin` (the
-  whole flash image: bootloader, partition table, app; written at 0x0) or
-  the parts `bootloader-lite.bin` (0x1000), `partitions-lite.bin`
-  (0x8000) and `zrh-lite-app.bin` (0xF0000).
-- The radio firmware: zigbee-rs NCP 0.1.7 or later,
+- The hub's files from the CI run (artifact `lite-firmware`) or, later,
+  the release: for `zrh-lite`, `zrh-lite-full.bin` (the whole flash
+  image: bootloader, partition table, app; written at 0x0) or the parts
+  `bootloader-lite.bin` (0x1000), `partitions-lite.bin` (0x8000) and
+  `zrh-lite-app.bin` (0xF0000); for `zrh-lite-znp` the same with
+  `zrh-lite-znp-full.bin` / `zrh-lite-znp-app.bin` (the bootloader and
+  table are shared). Release names: `<image>-<version>-full.bin`,
+  `<image>-<version>-app.bin`, `zrh-lite-<version>-bootloader.bin`,
+  `zrh-lite-<version>-partitions.bin`.
+- `zrh-lite` only: the radio firmware, zigbee-rs NCP 0.1.7 or later,
   `zrhp-ncp-cc2652p7-rf-bm-2652p4i-<version>.bin` (GitHub release
   `ncp-v<version>` of faronov/zigbee-rs).
 
@@ -85,28 +100,43 @@ zigbee-rs CC26x2 guide, "RF-BM-2652P4I gateways › Flashing", steps 1–2
 an empty network; the hub can import the Z2M/ZHA network afterwards
 (Settings › Migration, [migration.md](migration.md)).
 
-## 2. The radio: the zigbee-rs ZRHP NCP
+## 2. The radio
 
 Do this **while the gateway still runs XZG** (or the vendor firmware with
-a USB mode): its ESP32 does the radio's bootloader entry. Follow the
-zigbee-rs CC26x2 guide, "RF-BM-2652P4I gateways › Flashing" (over the
-network with XZG's "flash Zigbee from URL", or over USB-C in USB mode
-with `cc2538-bsl.py`). Keep the Zigbee serial speed at 115 200.
+a USB mode): its ESP32 does the radio's bootloader entry, and XZG's
+Zigbee page shows what the radio runs now.
 
-The hub's lite edition only speaks ZRHP: with Koenkk's Z-Stack still on
-the radio the hub starts, finds no ZRHP NCP and says so (`hub`, `ncp`).
+**For `zrh-lite` (ZRHP):** flash the zigbee-rs NCP. Follow the zigbee-rs
+CC26x2 guide, "RF-BM-2652P4I gateways › Flashing" (over the network with
+XZG's "flash Zigbee from URL", or over USB-C in USB mode with
+`cc2538-bsl.py`). Keep the Zigbee serial speed at 115 200.
+
+**For `zrh-lite-znp` (ZNP):** keep Koenkk's Z-Stack 3.x.0 coordinator. If
+XZG shows a revision older than 20240710 (the hub runs it with a
+warning), update it from XZG's Zigbee page to `CC1352P7_coordinator_20250321`
+(or `_20240710`; `Koenkk/Z-Stack-firmware`, `coordinator/Z-Stack_3.x.0`,
+the CC1352P7 build is the one for CC2652P7 modules). 115 200 Bd, no flow
+control (the builds' defaults).
+
+Each image speaks only its own protocol: `zrh-lite` with Z-Stack on the
+radio (or `zrh-lite-znp` with the zigbee-rs NCP) starts, finds no NCP it
+speaks and says so (`hub`, `ncp`); flash the other image or the other
+radio firmware.
 
 ## 3. The ESP32: the hub's lite edition
 
 ```sh
 esptool --chip esp32 -p PORT erase-flash
-esptool --chip esp32 -p PORT -b 460800 write-flash 0x0 zrh-lite-full.bin
+esptool --chip esp32 -p PORT -b 460800 write-flash 0x0 zrh-lite-full.bin       # or zrh-lite-znp-full.bin
 ```
 
 (or the parts: `write-flash 0x1000 bootloader-lite.bin 0x8000
-partitions-lite.bin 0xF0000 zrh-lite-app.bin`). The erase leaves blank
-`nvs` and `hubdata`: the hub makes its API token and its data at the first
-boot.
+partitions-lite.bin 0xF0000 zrh-lite-app.bin`, or `zrh-lite-znp-app.bin`).
+The erase leaves blank `nvs` and `hubdata`: the hub makes its API token
+and its data at the first boot. Changing between the two images later:
+`write-flash 0xF0000 <the other>-app.bin` (no erase: the settings stay;
+the hub's device records belong to the backend that made them, so the
+network moves through a backup and Settings › Migration).
 
 ## 4. First boot
 
@@ -115,12 +145,12 @@ PORT`, PuTTY) and press reset (or replug). Expect lines like:
 
 ```text
 zrh-gateway 0.2.0 on HamGeek HMG-01 Plus (untested), reset: power-on
-app zrh-lite-<version> (ESP-IDF v5.5.1), chip model 1 package … rev v3.1, 2 cores, …
+app zrh-lite-<version> (ESP-IDF v5.5.1), chip model 1 package … rev v3.1, 2 cores, …   (zrh-lite-znp-<version>)
 memory mode no-psram (0 KiB PSRAM; the board has 0 KiB)
 flash 4096 KiB, table Ok(Lite), running factory @0x0F0000 …
 hubdata (256 KiB): …
 NCP UART1: tx 4 rx 36 at 115200 Bd, no flow control
-hub: application started on the ZRHP backend (zigbee-rs NCP)
+hub: application started on the ZRHP backend (zigbee-rs NCP)      (zrh-lite-znp: on the ZNP backend)
 ethernet: up 192.168.x.y
 ```
 
@@ -143,7 +173,8 @@ stays off (lite: one network interface at a time).
 Open `http://<address>/`, enter the token, form a network
 (Settings › Zigbee network) or import the old one (Settings › Migration),
 and add the hub to Home Assistant (the zigbee-rs-hub integration, same
-address and token).
+address and token). With `zrh-lite-znp` the network Z-Stack already has
+comes up on its own; the import brings the devices' names and settings.
 
 ## Back to the original firmware
 
@@ -151,8 +182,9 @@ address and token).
 esptool --chip esp32 -p PORT -b 460800 write-flash 0x0 hmg01-esp32-a.bin
 ```
 
-and the radio back to Koenkk's Z-Stack (zigbee-rs CC26x2 guide, "Back to
-Koenkk's Z-Stack"), then restore the coordinator backup in Z2M/ZHA.
+and, after `zrh-lite`, the radio back to Koenkk's Z-Stack (zigbee-rs
+CC26x2 guide, "Back to Koenkk's Z-Stack"; `zrh-lite-znp` left it as it
+was), then restore the coordinator backup in Z2M/ZHA.
 
 ## Questions before the first flash
 
@@ -180,12 +212,17 @@ Please send these back (text output and photos):
    which colour), the USB switch chip next to the CH340C.
 7. Button and LEDs: which GPIO the button is on (expected 35) and which
    LED is on GPIO14 / GPIO12 (power / mode in XZG).
-8. The radio: its current firmware (XZG's Zigbee page: Z-Stack revision),
-   its IEEE address, and the CCFG word `MODE_CONF` at `0xAFFB4` of the
-   radio backup (which Z-Stack build the board shipped with).
+8. The radio: its current firmware (XZG's Zigbee page: Z-Stack revision,
+   e.g. 20240710; it decides whether `zrh-lite-znp` runs without flashing
+   the radio), its IEEE address, and the CCFG word `MODE_CONF` at
+   `0xAFFB4` of the radio backup (which Z-Stack build the board shipped
+   with).
 9. Power: PoE or USB? (The hub draws the same either way; PoE boards
    sometimes reset when the PoE switch renegotiates.)
 10. Network: Ethernet only, or Wi-Fi too? The lite edition runs one at a
     time; Wi-Fi as a fallback needs 68 KiB of free RAM, i.e. about 7
-    devices or fewer ([lite-edition.md](lite-edition.md#device-caps)); on
-    Ethernet the hub takes 12.
+    devices or fewer with `zrh-lite`, 15 with `zrh-lite-znp`
+    ([lite-edition.md](lite-edition.md#device-caps)); on Ethernet the hub
+    takes 12 and 20.
+11. How many Zigbee devices, and which image (radio firmware) you would
+    rather start with: the ZNP image takes more devices today.

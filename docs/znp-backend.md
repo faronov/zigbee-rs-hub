@@ -15,9 +15,10 @@ channel change, tables, backup, and a restore onto the stick ("On a
 CC2652P stick" below). No device has joined it yet. The Linux daemon runs
 it on a serial port or over TCP (a remote radio, `docs/remote-radio.md`),
 and its `auto` finds a Z-Stack radio ("Auto detection and `--probe`"). In
-no firmware image yet: the TI-radio boards (SLZB-06, -06p7, SONOFF
-Dongle-MP10, UZG-01 with a remote radio) need an image with it first ("In
-the firmware").
+one firmware image: `zrh-lite-znp`, the lite edition for the HamGeek
+HMG-01 Plus's CC2652P7 (untested board profile, `docs/lite-edition.md`);
+the other TI-radio boards (SLZB-06, -06p7, SONOFF Dongle-MP10) need an
+image with it ("In the firmware").
 
 ## Targets
 
@@ -398,14 +399,17 @@ ID, PAN ID, key); the report gives the NWK frame counter read back.
 
 ## In the firmware
 
-`zrh-gateway` and `zrh-donglem` have a feature `znp` (in no image): it
-compiles the backend in, and the setting `ncp backend znp` (console) then
-starts the hub on it over the board's NCP UART without asking the NCP,
+`zrh-gateway` and `zrh-donglem` have a feature `znp`: it compiles the
+backend in; next to `zrhp` the setting `ncp backend znp` (console) then
+starts the hub on it, and without `zrhp` (`zrh-lite-znp`, the lite
+edition's ZNP image: `firmware/lite-znp`) it is the only backend. Either
+way the hub runs it over the board's NCP UART without asking the NCP,
 the board's NCP reset line as the hardware reset and the NCP health
-watchdog's (`znp::BoardLine`; held while an NCP updater has the UART,
-`ncp::watchdog_hold`). With the remote radio (`zrh-donglem`'s default)
+watchdog's (`znp::BoardLine`; held while an NCP updater has the UART:
+`ncp::watchdog_hold`, in the lite edition while `ncp bsl` has the radio
+in its ROM bootloader). With the remote radio (`zrh-donglem`'s default)
 it also runs a Z-Stack radio over TCP (Settings › Zigbee radio,
-`backend` `znp` or `auto`, "Over TCP"). The images of boards
+`backend` `znp` or `auto`, "Over TCP"). The images of the other boards
 with a TI radio will turn it on: the SLZB-06 family's profile exists
 (`hub_core::profile::SLZB_06`, untested; its image `zrh-slzb06` runs EZSP
 for the EFR32 models), an image for its TI models (SLZB-06, -06p7) and a

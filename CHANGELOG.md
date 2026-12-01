@@ -235,16 +235,19 @@ install instructions and the list of merged pull requests. A pre-release
 - Every image: a device takes about a quarter less memory (its resolution
   no longer keeps a second copy of each entity).
 - **Lite edition** for 4 MB classic ESP32 gateways without PSRAM
-  ([`docs/lite-edition.md`](docs/lite-edition.md)): `zrh-lite` for the
-  HamGeek HMG-01 Plus (LAN8720, CC2652P7 with the zigbee-rs ZRHP NCP 0.1.7;
-  **untested board profile**, no release asset yet;
-  [`docs/hmg01-plus.md`](docs/hmg01-plus.md) has the installation over
-  USB and the questions for the first unit). ZRHP only, no MQTT, no TLS,
+  ([`docs/lite-edition.md`](docs/lite-edition.md)): two images for the
+  HamGeek HMG-01 Plus (LAN8720, CC2652P7; **untested board profile**, no
+  release asset yet; [`docs/hmg01-plus.md`](docs/hmg01-plus.md) has the
+  installation over USB, which image to pick and the questions for the
+  first unit): `zrh-lite` on the zigbee-rs ZRHP NCP 0.1.7 and
+  `zrh-lite-znp` on Koenkk's Z-Stack 3.x.0 coordinator (the radio left as
+  XZG has it; 69 KB smaller). One backend each, no MQTT, no TLS,
   no self-update yet (a safeboot image will do it; the app already sits
   where that layout keeps it), Zigbee OTA streamed from a client, device
-  definitions fetched into a 256 KiB `hubdata`. 2.66 MB image (2 880 KiB
-  slot); up to 12 devices on Ethernet, about 7 on Wi-Fi (measured on a
-  proxy). `ncp bsl` on the console identifies the radio through its TI ROM
+  definitions fetched into a 256 KiB `hubdata`. 2.66 / 2.60 MB images
+  (2 880 KiB slot); up to 12 devices on Ethernet and about 7 on Wi-Fi
+  with ZRHP, 20 and about 14 with ZNP (its backend leaves ~35 KB more
+  RAM; measured on a proxy). `ncp bsl` on the console identifies the radio through its TI ROM
   bootloader.
 - The lite edition runs **Ethernet or Wi-Fi, one at a time**: the
   station starts only while Ethernet has no address (and 68 KiB are free),
