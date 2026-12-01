@@ -20,7 +20,7 @@ fn probe_and_serve_a_z_stack_radio_over_tcp() {
     let radio = bridge.addr().to_string();
 
     let out = Command::new(env!("CARGO_BIN_EXE_hubctl"))
-        .args(["--tcp", &radio, "probe"])
+        .args(["--tcp", &radio, "--baud", "115200", "probe"])
         .stderr(Stdio::null())
         .output()
         .unwrap();

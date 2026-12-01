@@ -24,18 +24,22 @@
 //! upload or boot).
 //!
 //! The **ZNP probe** ([`probe_znp`]) is MT `SYS_PING` (`FE 00 21 01 20`)
-//! for a second, then the CC253x bootloader's skip byte `0xEF` and pings
-//! for another second, then `SYS_VERSION` and `SYS_GET_EXTADDR`: reads
-//! only, and no reset (neither `SYS_RESET_REQ` nor the DTR/RTS lines,
+//! for a second, then the CC253x bootloader's skip byte `0xEF` 256 times
+//! and pings for another second, then `SYS_VERSION` and `SYS_GET_EXTADDR`:
+//! reads only, and no reset (neither `SYS_RESET_REQ` nor the DTR/RTS lines,
 //! which can hold a CC2652 in its ROM bootloader or reset an EFR32). To
 //! the others these bytes are noise: ASH has no flag byte (`7E`) in them,
-//! so they wait in the NCP's receive buffer until the EZSP probe's `1A`
-//! (cancel) discards them; a ZRHP NCP drops the short COBS frames they
-//! make; the Gecko menu reprints itself for any key but `1`, `2`, `3`.
+//! so they wait in (or overflow) the NCP's receive buffer until the EZSP
+//! probe's `1A` (cancel) discards them; a ZRHP NCP drops the COBS frames
+//! they make (a run without a delimiter is dropped at its length limit);
+//! the Gecko menu reprints itself for any key but `1`, `2`, `3`.
 //! The others' probes are noise to Z-Stack: no MT start of frame (`FE`)
 //! in the ASH reset, and a ZRHP frame that happened to hold a valid MT
-//! frame would be dropped by its check byte with near certainty. Z-Stack
-//! runs at 115 200 Bd; the probe asks at the host's rate only.
+//! frame would be dropped by its check byte with near certainty. An `FE`
+//! in a ZRHP frame does leave Z-Stack's MT receiver taking the next LEN +
+//! 3 bytes (up to 258) as one frame: the 256 skip bytes end it, so the
+//! pings after them are read. Z-Stack runs at 115 200 Bd; the probe asks
+//! at the host's rate only.
 //!
 //! **A bootloader found** (an interrupted update): the hint's backend (or
 //! the setting's) starts with its UART parked ([`Detection::park`]): the
@@ -520,8 +524,9 @@ where
 }
 
 /// The ZNP probe (see the module's notes): `SYS_PING` for
-/// [`ProbeTimes::znp_window`], else the CC253x bootloader skip byte and
-/// pings for a second more; then `SYS_VERSION` and `SYS_GET_EXTADDR`.
+/// [`ProbeTimes::znp_window`], else the CC253x bootloader skip bytes (256:
+/// they also end a frame another protocol's bytes left Z-Stack's MT
+/// receiver in) and pings for a second more; then `SYS_VERSION` and `SYS_GET_EXTADDR`.
 /// Nothing written, no reset. Any Z-Stack is reported (also one the ZNP
 /// backend does not run: it says so when it starts).
 #[cfg(feature = "znp")]
@@ -549,7 +554,7 @@ where
     };
     let mut answered = pings(&mut host, times.znp_window)?;
     if !answered {
-        host.transport_mut().write_all(&[hub_znp::host::SKIP_BOOTLOADER]).map_err(uart)?;
+        host.transport_mut().write_all(&hub_znp::host::SKIP_BOOTLOADER_RUN).map_err(uart)?;
         answered = pings(&mut host, Duration::from_secs(1))?;
     }
     if !answered {

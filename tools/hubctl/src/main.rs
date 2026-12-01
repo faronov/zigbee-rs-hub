@@ -1413,11 +1413,12 @@ fn main() -> ExitCode {
     }
     let serial = args.value("--serial");
     let tcp = args.value("--tcp");
-    if args.0.first().map(String::as_str) == Some("probe") {
-        args.0.remove(0);
-        let baud = args.value("--baud").and_then(|b| b.parse().ok());
-        let reset = args.flag("--reset");
-        return match probe(serial, tcp, baud, reset) {
+    // `probe`'s own options may come before it (`--baud N probe`).
+    let mut rest = Args(args.0.clone());
+    let probe_baud = rest.value("--baud").and_then(|b| b.parse().ok());
+    let probe_reset = rest.flag("--reset");
+    if rest.0.first().map(String::as_str) == Some("probe") {
+        return match probe(serial, tcp, probe_baud, probe_reset) {
             Ok(true) => ExitCode::SUCCESS,
             Ok(false) => ExitCode::FAILURE,
             Err(e) => {

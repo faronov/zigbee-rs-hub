@@ -58,8 +58,10 @@ Finding the NCP (`ZnpHost::connect`): stale input discarded, then
 line (a board's RST GPIO; on a USB stick wired for TI's ROM bootloader,
 RTS → RESET and DTR → the backdoor pin: DTR released, RTS pulsed, 150 ms
 steps, as zigpy-znp and zigbee-herdsman do) and pings for up to 6 s;
-still unanswered, the CC253x bootloader skip byte `0xEF` and pings for
-3 s. Then `SYS_VERSION`.
+still unanswered, the CC253x bootloader skip byte `0xEF` 256 times (as
+zigpy-znp: Z-Stack's MT receiver takes LEN + 3 bytes after an SOF as one
+frame before it looks for the next SOF, so another host's bytes can leave
+it waiting for up to 258 more) and pings for 3 s. Then `SYS_VERSION`.
 
 After an SREQ timed out its SRSP may still come (a TCP bridge's buffers,
 a stalled connection, a stack that answered late) and would answer the
@@ -75,7 +77,9 @@ does not count as an SREQ answered for the NCP health watchdog.
 one (`Prober::znp`: the Linux daemon's `auto` and `--probe`, `hubctl
 probe`, a remote radio's `auto` in images with the ZNP backend; never the
 Dongle-M's MG24): `SYS_PING` for a second (6 s after a reset line, while
-Z-Stack boots), else the bootloader skip byte and pings for a second more,
+Z-Stack boots), else 256 bootloader skip bytes (they also end a frame the
+ZRHP probe's bytes may have left Z-Stack's MT receiver in) and pings for a
+second more,
 then `SYS_VERSION` and `SYS_GET_EXTADDR`. Nothing is written, and neither
 `SYS_RESET_REQ` nor the DTR/RTS lines are used (DTR asserted at a reset
 holds a CC2652 in its ROM bootloader). `auto` asks Z-Stack after EmberZNet
@@ -460,7 +464,10 @@ backdoor), then driven by `hubctl --backend znp --serial
   - `zigbee-rs-hub --radio /dev/cu.usbserial-0001 --probe`, without and
     with `--reset dtr-rts`, and `hubctl --serial … probe`: EZSP and ZRHP
     probes unanswered, then "Z-Stack 3.x.0 20250321 (MT 2.7.1, transport
-    2), IEEE 00124b0020cd1d7d" in 5.1 to 5.6 s; no reset, no BSL.
+    2), IEEE 00124b0020cd1d7d" in 5.1 to 5.6 s; no reset, no BSL. With
+    the stick's MT receiver left inside a frame first (`FE FF …` written
+    to it), `hubctl --serial … --baud 115200 probe` and `--probe` found it
+    too (6.6 s: the pings after the 256 skip bytes).
   - `backend = auto` on the serial port: the same, the session up 9.1 s
     after the start, the network on channel 24, PAN 0x0893, `owned`;
     `hub/info` `ncp_fw` as above.

@@ -230,6 +230,12 @@ impl NcpHello {
 /// harmless for an application that does not know it.
 pub const SKIP_BOOTLOADER: u8 = 0xEF;
 
+/// [`SKIP_BOOTLOADER`] 256 times, as zigpy-znp sends it: it also ends a
+/// frame that another host's bytes left Z-Stack's MT receiver in (after an
+/// SOF it takes up to 258 bytes as one frame before it looks for the next
+/// SOF).
+pub const SKIP_BOOTLOADER_RUN: [u8; 256] = [SKIP_BOOTLOADER; 256];
+
 /// The blocking MT host.
 pub struct ZnpHost<T: Transport, C: Clock> {
     transport: T,
@@ -553,9 +559,10 @@ impl<T: Transport, C: Clock> ZnpHost<T, C> {
     /// Finds the NCP: stale input discarded, then `SYS_PING`; when that
     /// is not answered, a hardware reset of the radio where the transport
     /// has one (a CC2652 stick whose bootloader line held it), then the
-    /// CC253x bootloader skip byte ([`SKIP_BOOTLOADER`]), each followed by
-    /// pings (for up to 6 s after the reset, 3 s after the byte; zigpy-znp
-    /// and zigbee-herdsman probe the same ways). Then `SYS_VERSION`.
+    /// CC253x bootloader skip bytes ([`SKIP_BOOTLOADER_RUN`]), each
+    /// followed by pings (for up to 6 s after the reset, 3 s after the
+    /// bytes; zigpy-znp and zigbee-herdsman probe the same ways). Then
+    /// `SYS_VERSION`.
     pub fn connect(&mut self) -> Result<NcpHello, HostError> {
         self.transport.discard_input()?;
         self.clear();
@@ -569,7 +576,7 @@ impl<T: Transport, C: Clock> ZnpHost<T, C> {
         }
         if caps.is_none() {
             attempt = 2;
-            self.transport.write_all(&[SKIP_BOOTLOADER])?;
+            self.transport.write_all(&SKIP_BOOTLOADER_RUN)?;
             caps = self.ping_for(Duration::from_secs(3))?;
         }
         let capabilities = caps.ok_or(HostError::NoAnswer)?;
@@ -659,6 +666,24 @@ mod tests {
             }
             Ok(n)
         }
+    }
+
+    /// Another host's bytes (an `FE` and a LEN of 250) left Z-Stack's MT
+    /// receiver inside a frame: pings are swallowed until the skip bytes
+    /// end it.
+    #[test]
+    fn connect_ends_a_frame_another_host_left_open() {
+        use crate::sim::{Sim, SimConfig};
+        let (sim, mut t, clock) = Sim::new(SimConfig::default());
+        t.reset_line = false;
+        t.write_all(&[0xFE, 0xFA, 0x21, 0x01]).unwrap();
+        let mut host = ZnpHost::new(t, clock, HostConfig::default());
+        let hello = host.connect().unwrap();
+        assert_eq!(
+            (hello.attempt, hello.version.code_revision),
+            (2, Some(20250321))
+        );
+        assert_eq!(sim.ncp(|n| n.resets()), 0);
     }
 
     #[test]

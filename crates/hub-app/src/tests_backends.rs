@@ -2623,6 +2623,21 @@ fn the_radio_probe_finds_an_ezsp_ncp_behind_a_bridge() {
     assert_eq!(bridge.clients(), 1);
 }
 
+/// A ZRHP frame with an `FE` in it leaves Z-Stack's MT receiver taking
+/// the next LEN + 3 bytes as one frame (no search inside it): the ZNP
+/// probe's 256 skip bytes end that frame, and the pings after them are
+/// answered.
+#[cfg(feature = "znp")]
+#[test]
+fn the_znp_probe_ends_a_frame_another_probe_left_open() {
+    use crate::backend::select::{Found, probe_znp};
+    let (sim, mut transport, clock) = hub_znp::sim::Sim::new(znp_sim(true, 0xDD));
+    hub_znp::Transport::write_all(&mut transport, &[0x00, 0xFE, 0xFF, 0x42, 0x07]).unwrap();
+    let found = probe_znp(transport, clock, quick()).unwrap();
+    assert!(matches!(found, Found::Znp { product: 1, .. }), "{found:?}");
+    assert_eq!(sim.ncp(|n| n.resets()), 0);
+}
+
 /// `auto` over TCP with the ZNP backend built in: a TI Z-Stack stick
 /// behind a bridge (an SLZB-06 with Z-Stack firmware) answers the Z-Stack
 /// probe after ZRHP and EZSP found nothing, is not reset and keeps its
