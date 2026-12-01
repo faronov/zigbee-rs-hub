@@ -35,15 +35,17 @@
 //!    console on the calling thread ([`console`]), with the way back to
 //!    SONOFF's application in `ota_0` ([`slots`]).
 //!
-//! With the feature `znp` (in no image yet: the TI-radio boards' images
-//! will have it) the setting `ncp backend znp` starts the hub on the ZNP
-//! backend instead ([`znp`]: a TI Z-Stack 3.x.0 coordinator on the NCP
-//! UART), without asking the NCP.
+//! With the feature `znp` the hub runs on the ZNP backend ([`znp`]: a TI
+//! Z-Stack 3.x.0 coordinator on the NCP UART), without asking the NCP: in
+//! an image without `zrhp` always (`zrh-lite-znp`), else with the setting
+//! `ncp backend znp`.
 //!
-//! Cargo features pick the parts: `ezsp` ([`ezsp`], [`gecko`], [`ncp`]),
+//! Cargo features pick the parts: `zrhp` ([`zrhp`]), `znp` ([`znp`]),
+//! `ezsp` ([`ezsp`], [`gecko`], [`ncp`]),
 //! `files` ([`files`], [`slots`]), `self-update` ([`update`]), `mqtt`,
 //! `hubdata` ([`hubdata`]) and `ti-bsl` ([`bsl`]); the 16 MB gateways'
-//! images have the default set, the lite edition `lite`.
+//! images have the default set, the lite edition `lite` with `zrhp`
+//! (`zrh-lite`) or `znp` (`zrh-lite-znp`).
 //!
 //! `restart bringup` boots once without the hub: the bring-up console
 //! with the MG24 probes ([`ezsp`], [`gecko`]). An image built for PSRAM
@@ -84,9 +86,13 @@ pub mod slots;
 pub mod uart;
 #[cfg(feature = "self-update")]
 pub mod update;
+#[cfg(feature = "zrhp")]
 pub mod zrhp;
 #[cfg(feature = "znp")]
 pub mod znp;
+
+#[cfg(not(any(feature = "zrhp", feature = "znp")))]
+compile_error!("the gateway firmware needs a coordinator backend: feature zrhp (also with ezsp) or znp");
 
 use std::sync::OnceLock;
 use std::time::Duration;

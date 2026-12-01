@@ -42,7 +42,9 @@ use hub_ezsp::SystemClock;
 use hub_ezsp::coord::{EzspOptions, LinkReport};
 #[cfg(feature = "ezsp")]
 use hub_ezsp::host::DynTransport;
+#[cfg(feature = "zrhp")]
 use hub_ncp::lifecycle::{Hub, HubConfig, Rng};
+#[cfg(feature = "zrhp")]
 use hub_ncp::transport::{DynRx, DynTx};
 use hub_store::Store;
 use log::{error, info, warn};
@@ -54,7 +56,9 @@ use zrh_espapp::mqtt::{SETTINGS_MAX, SettingsStore};
 use crate::hubdata;
 #[cfg(feature = "self-update")]
 use crate::update;
-use crate::{platform, radio, settings, uart, zrhp};
+#[cfg(feature = "zrhp")]
+use crate::zrhp;
+use crate::{platform, radio, settings, uart};
 #[cfg(feature = "ezsp")]
 use crate::{ezsp, ncp};
 #[cfg(feature = "files")]
@@ -63,6 +67,7 @@ use crate::files;
 /// The running application.
 pub static APP: OnceLock<App> = OnceLock::new();
 /// The ZRHP host core (the ZRHP backend only).
+#[cfg(feature = "zrhp")]
 static ZRHP: OnceLock<Hub> = OnceLock::new();
 #[cfg(feature = "mqtt")]
 static MQTT: OnceLock<hub_mqtt::MqttService> = OnceLock::new();
@@ -263,19 +268,17 @@ fn volatile_store(error: Option<&std::io::Error>) -> Store {
 }
 
 /// The local NCP's backend: as the boot detected it (EZSP builds: the
-/// setting, or the MG24 asked), else ZRHP (or ZNP when set).
+/// setting, or the MG24 asked), else ZRHP; ZNP in a ZNP-only image, or
+/// when set (`ncp backend znp`) in an image with both.
 #[cfg_attr(feature = "ezsp", allow(unused_variables))]
 fn local_backend(board: &BoardProfile) -> BackendKind {
     #[cfg(feature = "ezsp")]
     return ncp::boot_detect(board).backend;
     #[cfg(not(feature = "ezsp"))]
     {
-        #[cfg(feature = "znp")]
-        if settings::get("ncp_backend").as_deref() == Some("znp") {
-            return BackendKind::Znp;
-        }
         let _ = board;
-        BackendKind::Zrhp
+        let znp = cfg!(feature = "znp") && (cfg!(not(feature = "zrhp")) || settings::get("ncp_backend").as_deref() == Some("znp"));
+        if znp { BackendKind::Znp } else { BackendKind::Zrhp }
     }
 }
 
@@ -294,15 +297,20 @@ pub fn ncp_hold() -> Option<&'static str> {
 /// came within `wait` (ZRHP only; in EZSP builds the boot's detection
 /// resets it).
 pub fn reset_if_silent(wait: std::time::Duration) {
+    #[cfg(feature = "zrhp")]
     if let Some(h) = ZRHP.get()
         && radio::link().is_none()
         && h.reset_if_silent(wait)
     {
         info!("hub: the NCP was reset (silent since the start)");
     }
+    // The ZNP backend resets a radio that does not answer itself.
+    #[cfg(not(feature = "zrhp"))]
+    let _ = wait;
 }
 
 /// The backend on the local NCP.
+#[cfg_attr(not(feature = "zrhp"), allow(unused_variables))]
 fn start_local(board: &BoardProfile, kind: BackendKind, claim: uart::Claim, store: Store, host_name: String) -> Backend {
     match kind {
         // A TI Z-Stack coordinator on the NCP UART (`ncp backend znp`).
@@ -332,6 +340,7 @@ fn start_local(board: &BoardProfile, kind: BackendKind, claim: uart::Claim, stor
             let port: DynTransport = Box::new(port);
             Backend::ezsp(port, SystemClock::default(), opts, store)
         }
+        #[cfg(feature = "zrhp")]
         _ => {
             // The UART stays the backend's for the whole boot.
             std::mem::forget(claim);
@@ -359,6 +368,8 @@ fn start_local(board: &BoardProfile, kind: BackendKind, claim: uart::Claim, stor
             let _ = ZRHP.set(hub.clone());
             Backend::zrhp(hub)
         }
+        #[cfg(not(feature = "zrhp"))]
+        _ => unreachable!("local_backend picks a backend of the image"),
     }
 }
 
@@ -483,6 +494,17 @@ pub fn permit_join(secs: u32) -> Result<(), String> {
 /// `ncp log [on|off|level <0-5>]` on the console: the zigbee-rs NCP's log
 /// in the hub's (`network/ncp_log`).
 pub fn ncp_log(args: &[&str]) -> String {
+    #[cfg(not(feature = "zrhp"))]
+    {
+        let _ = args;
+        "the NCP log comes with the ZRHP backend (the zigbee-rs NCP)\r\n".into()
+    }
+    #[cfg(feature = "zrhp")]
+    zrhp_ncp_log(args)
+}
+
+#[cfg(feature = "zrhp")]
+fn zrhp_ncp_log(args: &[&str]) -> String {
     let Some(hub) = ZRHP.get() else {
         return "the NCP log comes with the ZRHP backend (the zigbee-rs NCP)\r\n".into();
     };
@@ -557,11 +579,20 @@ fn store_text() -> String {
 fn running_backend() -> Option<BackendKind> {
     #[cfg(feature = "ezsp")]
     return ncp::running();
-    #[cfg(not(feature = "ezsp"))]
-    APP.get().map(|_| if ZRHP.get().is_some() { BackendKind::Zrhp } else { BackendKind::Znp })
+    #[cfg(all(not(feature = "ezsp"), feature = "zrhp"))]
+    return APP.get().map(|_| if ZRHP.get().is_some() { BackendKind::Zrhp } else { BackendKind::Znp });
+    #[cfg(not(any(feature = "ezsp", feature = "zrhp")))]
+    APP.get().map(|_| BackendKind::Znp)
 }
 
 /// The ZRHP host core: session, NCP firmware, last error.
+#[cfg(not(feature = "zrhp"))]
+fn zrhp_text() -> String {
+    String::new()
+}
+
+/// The ZRHP host core: session, NCP firmware, last error.
+#[cfg(feature = "zrhp")]
 fn zrhp_text() -> String {
     let Some(h) = ZRHP.get() else { return String::new() };
     let st = h.status();

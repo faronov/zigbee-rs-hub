@@ -3538,6 +3538,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "zrh-lite-znp"
+version = "0.4.4"
+dependencies = [
+ "embuild",
+ "esp-idf-svc",
+ "hub-core",
+ "zrh-gateway",
+]
+
+[[package]]
 name = "zrh-safeboot"
 version = "0.1.0"
 dependencies = [

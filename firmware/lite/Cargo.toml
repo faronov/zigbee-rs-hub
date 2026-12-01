@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
-description = "zigbee-rs-hub lite edition for 4 MB classic ESP32 gateways without PSRAM (HamGeek HMG-01 Plus: LAN8720 Ethernet, CC2652P7 with the zigbee-rs ZRHP NCP; untested board profile): the gateway firmware with the ZRHP backend only, its data on a hubdata partition, Ethernet or Wi-Fi one at a time, no MQTT and no TLS"
+description = "zigbee-rs-hub lite edition for 4 MB classic ESP32 gateways without PSRAM (HamGeek HMG-01 Plus: LAN8720 Ethernet, CC2652P7 with the zigbee-rs ZRHP NCP; untested board profile): the gateway firmware with the ZRHP backend only (zrh-lite-znp: ZNP), its data on a hubdata partition, Ethernet or Wi-Fi one at a time, no MQTT and no TLS"
 publish = false
 
 [[bin]]
@@ -17,7 +17,7 @@ test = false
 # Exact, like firmware/espapp (its `record_error` depends on 0.53.0's layout).
 esp-idf-svc = "=0.53.0"
 hub-core = { workspace = true }
-zrh-gateway = { path = "../gateway", default-features = false, features = ["lite"] }
+zrh-gateway = { path = "../gateway", default-features = false, features = ["lite", "zrhp"] }
 
 [features]
 # Measurement only (docs/lite-edition.md, "Memory"): the same image on

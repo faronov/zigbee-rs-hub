@@ -24,7 +24,7 @@ pub fn features() -> String {
     };
     [
         cfg!(feature = "ezsp").then_some("ezsp"),
-        Some("zrhp"),
+        cfg!(feature = "zrhp").then_some("zrhp"),
         cfg!(feature = "znp").then_some("znp"),
         cfg!(feature = "advanced").then_some("advanced"),
         ota,
