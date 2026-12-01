@@ -247,6 +247,15 @@ install instructions and the list of merged pull requests. A pre-release
   write them any more). With no sector free, a sector is compacted before
   a frame counter or a delete is written, so they are not refused for
   want of the room they would free.
+
+- The host store's journal no longer stops the hub, or brings older
+  values back, when a sector header carries the last sequence number (a
+  damaged or foreign `hubdata` whose header CRC is right): the journal
+  then takes no more writes and says so (`host store journal sequence
+  exhausted`), where a debug build panicked and a release build numbered
+  the next sector 0, which the next start read as the oldest. Found by
+  fuzzing (`fuzz/`, `store_journal`).
+
 - Log lines between a restart and the application's start were stamped
   with the UTC time as local time (two hours early in Eastern Europe), and
   lines before SNTP with the clock kept over the restart, which a long

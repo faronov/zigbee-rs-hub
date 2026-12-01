@@ -442,14 +442,23 @@ impl<F: Flash> Journal<F> {
 
     /// Opens the next free sector of the ring after the head's.
     fn next_sector(&mut self) -> io::Result<()> {
+        let seq = self.next_seq()?;
         let cur = self.seqs.iter().position(|s| *s == Some(self.head_seq)).map_or(self.n - 1, |p| p as u32);
         for i in 1..=self.n {
             let s = (cur + i) % self.n;
             if self.seqs[s as usize].is_none_or(|q| q < self.live_from) {
-                return self.open_sector(s, self.head_seq + 1);
+                return self.open_sector(s, seq);
             }
         }
         Err(io::Error::new(io::ErrorKind::StorageFull, "host store journal full"))
+    }
+
+    /// The sequence of the next sector. Only a damaged or foreign header
+    /// (its CRC right) can bring the head's to the end of the range: the
+    /// journal then takes no more writes (a sector numbered 0 would count
+    /// as the oldest, and what it took would be lost at the next open).
+    fn next_seq(&self) -> io::Result<u32> {
+        self.head_seq.checked_add(1).ok_or_else(|| io::Error::other("host store journal sequence exhausted"))
     }
 
     /// Appends one record; returns its offset.
@@ -680,7 +689,7 @@ impl<F: Flash> Journal<F> {
                 Ok(false) => return,
                 Err(e) => {
                     warn!("host store: compaction: {e}");
-                    self.compact_from = self.head_seq + 1;
+                    self.compact_from = self.head_seq.saturating_add(1);
                     return;
                 }
             }
@@ -1612,6 +1621,31 @@ mod tests {
         let j = Journal::open_with_base(j.into_flash(), 32).unwrap();
         assert!(j.stats().extended);
         assert_eq!(logical(&j), want);
+    }
+
+    /// A sector header numbered `u32::MAX` with its CRC right (damaged or
+    /// foreign data, found by the `store_journal` fuzz target) leaves no
+    /// next sequence: a commit that needs a new sector fails, where it
+    /// panicked (overflow checks) or numbered the sector 0, the oldest at
+    /// the next open, and lost what it took.
+    #[test]
+    fn a_head_at_the_end_of_the_sequence_range_takes_no_new_sector() {
+        let mut flash = MemFlash::new(4, 256);
+        flash.write(0, &header_bytes(u32::MAX)).unwrap();
+        let mut j = Journal::open(flash).unwrap();
+        let mut n = 0;
+        while j.commit(Change::Device(dev(n))).is_ok() {
+            n += 1;
+            assert!(n < 100);
+        }
+        assert!(n > 0, "the head sector takes records");
+        let e = j.commit(Change::Device(dev(200))).unwrap_err();
+        assert!(e.to_string().contains("sequence exhausted"), "{e}");
+        assert!(j.put("k", &[7; 300], true).is_err());
+        let state = j.state().clone();
+        assert_eq!(state.devices.len(), usize::from(n));
+        let j = Journal::open(j.into_flash()).unwrap();
+        assert_eq!(j.state(), &state);
     }
 
     #[test]
