@@ -27,7 +27,8 @@ kv_put st/zb:6d6b00000000c0b0 0/1 152 B
 kv_del grp/0001
 kv_put st/zb:6d6b00000000c0b0 0/1 152 B
 @ gp: sink config, commissioning
-kv_put dev/gp:00f40002 0/1 1152 B
+kv_put dev/gp:00f40002 0/2 904 B
+kv_put dev/gp:00f40002 1/2 248 B
 kv_put st/gp:00f40002 0/1 97 B
 @ gp: remote pairing (binding on the light)
 kv_put dev/zb:6d6b00000000c0b0 0/1 1539 B
@@ -44,7 +45,8 @@ kv_del st/zb:6d6b00000000c0b0
 kv_put removed 0/1 9 B
 @ api: network/info, hub/info, hub/system, network/diagnostics
 @ backup: export
-kv_put bkp/last 0/1 1055 B
+kv_put bkp/last 0/2 925 B
+kv_put bkp/last 1/2 130 B
 @ reset: backup, leave, form, NCP device import
 kv_del removed
 kv_put bkp/last 0/1 895 B
@@ -58,7 +60,8 @@ network_clear
 @ restore: backup onto the NCP, import, interview
 fc 0100104f000000000000
 fc 0200102f000000000000
-kv_put dev/zb:5a52530000000001 0/1 1372 B
+kv_put dev/zb:5a52530000000001 0/2 1224 B
+kv_put dev/zb:5a52530000000001 1/2 148 B
 kv_put hub/owner 0/1 150 B
 kv_put st/zb:5a52530000000001 0/1 141 B
 network 2b1a04030201004b12000f00800000bcac9b8a7968584736251504f3e2d1c100007f0000

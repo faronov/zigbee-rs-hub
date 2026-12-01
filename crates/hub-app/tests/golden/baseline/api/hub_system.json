@@ -46,9 +46,14 @@
     ]
   },
   "store": {
-    "journal_generation": 0,
+    "capacity_bytes": "<volatile>",
+    "fill_pct": "<volatile>",
+    "journal_extended": false,
+    "journal_generation": "<volatile>",
     "journal_live_sectors": "<volatile>",
     "journal_sectors": 32,
+    "state": "ok",
+    "used_bytes": "<volatile>",
     "volatile": false
   },
   "time": "<volatile>",

@@ -38,12 +38,7 @@ impl Records for Hub {
 
     fn system(&self, _: &CoordStatus) -> (J, J) {
         let st = self.status();
-        let store = json!({
-            "volatile": st.store_volatile,
-            "journal_sectors": st.journal.sectors,
-            "journal_live_sectors": st.journal.live_sectors,
-            "journal_generation": st.journal.generation,
-        });
+        let store = super::store_facts(st.store_volatile, &st.journal);
         let ncp = json!({
             "fw": st.ncp.as_ref().map(|s| s.negotiated.fw.clone()),
             "resumes": st.resumes,

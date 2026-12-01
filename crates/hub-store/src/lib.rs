@@ -6,8 +6,11 @@
 //! (floors for `NWK_INIT`), a minimal ZRHP device registry, the pending NCP
 //! update and the host endpoints; plus application key/value records (the
 //! engine's device registry and user definitions, spec device-support
-//! 16.1: everything shares the 128 KiB journal). Link keys and host-backed
-//! tables (`HOST_TABLES`) come later.
+//! 16.1: everything shares the 128 KiB journal, which extends into the
+//! rest of `hubdata` where it has room). Link keys and host-backed tables
+//! (`HOST_TABLES`) come later. A value the journal has no room for is
+//! refused (`StorageFull`); the records the hub must not lose are always
+//! written ([`journal`]).
 //!
 //! The key/value records are not copied into RAM: the state indexes them
 //! (key, length, hash, where in the journal), values up to [`KV_INLINE`]
@@ -28,8 +31,8 @@ mod testutil;
 
 use std::io;
 
-pub use flash::{FileFlash, Flash, Gated, MemFlash, WriteGate};
-pub use journal::{Journal, JournalStats};
+pub use flash::{FileFlash, Flash, Gated, Joined, MemFlash, WriteGate};
+pub use journal::{FILL_MAX, Journal, JournalStats};
 pub use kv::{Gate, Guarded, Kv, KvStore, OWNER_KEY, Scope};
 pub use state::{
     Change, DeviceRecord, EndpointRecord, FcRecord, FwPending, HostState, KV_INLINE, KvData, KvEntry, Meta, NetworkRecord, kv_hash,
@@ -50,6 +53,13 @@ impl Store {
     /// Open the journal in `flash`.
     pub fn open(flash: Box<dyn Flash>) -> io::Result<Self> {
         Ok(Self { journal: Journal::open(flash)?, volatile: false })
+    }
+
+    /// Open the journal in `flash`: a ring of its first `base` sectors that
+    /// extends into the others when the records need them (earlier releases
+    /// read only the base: [`JOURNAL_BYTES`]).
+    pub fn open_with_base(flash: Box<dyn Flash>, base: u32) -> io::Result<Self> {
+        Ok(Self { journal: Journal::open_with_base(flash, base)?, volatile: false })
     }
 
     /// A RAM-only store (lost at reset; used when no `hubdata` exists).
@@ -83,7 +93,8 @@ impl Store {
 
     /// Store `value` under `key` (skipped when identical: same length and
     /// hash). Values larger than one record are written as parts; a power
-    /// cut in the middle keeps the previous value.
+    /// cut in the middle keeps the previous value. A value the journal has
+    /// no room for is refused (`ErrorKind::StorageFull`).
     pub fn kv_put(&mut self, key: &str, value: &[u8]) -> io::Result<()> {
         if key.is_empty() || key.len() > state::KV_KEY_MAX {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "key length"));
@@ -91,7 +102,10 @@ impl Store {
         if self.kv_holds(key, value) {
             return Ok(());
         }
-        self.journal.commit_many(&HostState::kv_changes(key, value))
+        // The ownership tag and the backend's records (frame counters, the
+        // NCP's network) are written even when the store is full.
+        let always = key == kv::OWNER_KEY || kv::scope(key) == kv::Scope::Backend;
+        self.journal.put(key, value, always)
     }
 
     /// Whether `key` holds `value` (no flash read).

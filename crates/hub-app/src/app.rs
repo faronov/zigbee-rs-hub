@@ -575,6 +575,8 @@ struct Runner {
     /// The NCP health watchdog's resets (in all runs) at the last look:
     /// the ones after the first look go into the network log.
     ncp_resets: Option<u32>,
+    /// How full the host store is (`backend::store_state`), as last told.
+    store_state: Option<&'static str>,
     /// NCP cookie the hub endpoint's group memberships were replayed in.
     groups_for: Option<u32>,
     /// The catalog store and its downloads.
@@ -836,6 +838,7 @@ impl Runner {
             jobs,
             maintenance_for: None,
             ncp_resets: None,
+            store_state: None,
             groups_for: None,
             catalog: service,
             automations: Automations::default(),
@@ -1239,6 +1242,22 @@ impl Runner {
         }
     }
 
+    /// The host store filling up: an event (topic `network`, `store`) when
+    /// its state changes (`ok`, `almost_full` from 80 %, `full`), a log line
+    /// when it is not `ok`.
+    fn store_tick(&mut self) {
+        let j = self.records.stats();
+        let state = crate::backend::store_state(j.fill_pct(), self.store_state);
+        let was = self.store_state.replace(state);
+        if was == Some(state) || (was.is_none() && state == "ok") {
+            return;
+        }
+        if state != "ok" {
+            warn!("host store {state}: {} of {} bytes ({} %)", j.used_bytes, j.capacity_bytes, j.fill_pct());
+        }
+        self.engine.network_event(serde_json::json!({"topic": "store", "state": state, "fill_pct": j.fill_pct()}));
+    }
+
     /// The refusal of a `network/permit_join` that opens joining while the
     /// internal heap is below [`AppConfig::join_min_free`]; `None` lets it
     /// through (closing always goes).
@@ -1563,6 +1582,7 @@ impl Runner {
             s.network_up = ready && st.network_state == NetState::Up;
             s.jobs = self.admin.jobs_running();
         }
+        self.store_tick();
         // The NCP health watchdog's resets go into the network log (its
         // count includes earlier runs').
         if let Some(w) = self.net.watchdog()

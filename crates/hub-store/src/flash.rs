@@ -207,6 +207,55 @@ impl<F: Flash> Flash for Gated<F> {
     }
 }
 
+/// Two regions of the same sector size as one: `A`'s sectors, then `B`'s
+/// (a journal that extends into another area of its partition).
+pub struct Joined<A, B> {
+    a: A,
+    b: B,
+}
+
+impl<A: Flash, B: Flash> Joined<A, B> {
+    /// `a` then `b`.
+    pub fn new(a: A, b: B) -> Self {
+        Self { a, b }
+    }
+
+    fn split(&self) -> u32 {
+        self.a.sectors() * self.a.sector_size()
+    }
+}
+
+impl<A: Flash, B: Flash> Flash for Joined<A, B> {
+    fn sector_size(&self) -> u32 {
+        self.a.sector_size()
+    }
+    fn sectors(&self) -> u32 {
+        self.a.sectors() + self.b.sectors()
+    }
+    fn read(&mut self, offset: u32, buf: &mut [u8]) -> io::Result<()> {
+        let s = self.split();
+        if offset >= s {
+            return self.b.read(offset - s, buf);
+        }
+        let n = buf.len().min((s - offset) as usize);
+        self.a.read(offset, &mut buf[..n])?;
+        if n < buf.len() { self.b.read(0, &mut buf[n..]) } else { Ok(()) }
+    }
+    fn write(&mut self, offset: u32, data: &[u8]) -> io::Result<()> {
+        let s = self.split();
+        if offset >= s {
+            return self.b.write(offset - s, data);
+        }
+        let n = data.len().min((s - offset) as usize);
+        self.a.write(offset, &data[..n])?;
+        if n < data.len() { self.b.write(0, &data[n..]) } else { Ok(()) }
+    }
+    fn erase(&mut self, sector: u32) -> io::Result<()> {
+        let n = self.a.sectors();
+        if sector < n { self.a.erase(sector) } else { self.b.erase(sector - n) }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
