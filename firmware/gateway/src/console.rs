@@ -78,6 +78,7 @@ zigbee-rs-hub gateway console:\r
   restart              restart the ESP32\r
   restart bringup      restart once without the hub (the MG24 UART stays free\r
                        for the mg24 commands)\r
+  crash                panic on purpose (tests the crash report)\r
 ";
 
 static PORT: OnceLock<Console> = OnceLock::new();
@@ -314,6 +315,7 @@ fn command(words: &[&str]) -> String {
             reply("restarting\r\n");
             crate::restart()
         }
+        ["crash"] => panic!("console: crash"),
         _ => format!("unknown command {:?} (`help`)\r\n", words.join(" ")),
     }
 }
