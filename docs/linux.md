@@ -125,7 +125,7 @@ and nothing else), with a pinned nightly and `-Zbuild-std`, soft-float, statical
 linked with musl (not position-independent), as OpenWrt's userland is (MIPS32r2: `ath79`, `ramips`;
 CI runs them under QEMU, not yet on a router). The daemon takes about
 12 MB of RAM with a few devices, so a router with 64 MB or more; the binary
-is about 4.2 MB, the data directory 1.2 MB plus the OTA store
+is about 4.6 MB, the data directory 1.2 MB plus the OTA store
 (`ota_store_mb = 0` leaves it out). The MIPS builds have no `--radio sim`.
 Keep the data directory on persistent storage (`/etc/zigbee-rs-hub` or a USB
 stick, not `/tmp`), and use a USB serial adapter the kernel has a driver
