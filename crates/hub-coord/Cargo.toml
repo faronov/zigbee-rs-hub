@@ -11,3 +11,7 @@ publish = false
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 sha2 = { version = "0.10", default-features = false }
+
+[lints.rust]
+# `cfg(fuzzing)`: the fuzz targets' builds (`fuzz/`).
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }

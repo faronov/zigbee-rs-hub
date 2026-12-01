@@ -1,0 +1,155 @@
+# cargo-fuzz (libFuzzer) targets of the hub's parsers: a workspace of its
+# own, excluded from the root workspace, so the stable builds and CI never
+# see it. Nightly only: `cargo +nightly fuzz run <target>` (README.md).
+[package]
+name = "hub-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "MIT OR Apache-2.0"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+arbitrary = { version = "1", features = ["derive"] }
+serde_json = "1"
+hub-coord = { path = "../crates/hub-coord" }
+hub-store = { path = "../crates/hub-store" }
+hub-ezsp = { path = "../crates/hub-ezsp" }
+hub-znp = { path = "../crates/hub-znp" }
+hub-ncp = { path = "../crates/hub-ncp", features = ["sim"] }
+hub-devices = { path = "../crates/hub-devices", features = ["sim", "advanced"] }
+hub-ota = { path = "../crates/hub-ota" }
+hub-app = { path = "../crates/hub-app", features = ["zrhp", "ezsp", "znp", "ota-store", "advanced"] }
+hub-host = { path = "../crates/hub-host", features = ["sim"] }
+zdef = { path = "../crates/zdef", features = ["std"] }
+hubctl = { path = "../tools/hubctl" }
+# The in-memory zigpy databases of `backup_import` (the version hubctl links).
+rusqlite = { version = "0.43", features = ["bundled"] }
+# Which Z2M YAML files `backup_import` may read (the version hubctl links).
+yaml-rust2 = { version = "0.10", default-features = false }
+
+[dev-dependencies]
+# The seed generator (`examples/seeds.rs`): banks, shards and manifests.
+zdefc = { path = "../crates/zdefc" }
+miniz_oxide = "0.8"
+
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "ash_frame"
+path = "fuzz_targets/ash_frame.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ash_link"
+path = "fuzz_targets/ash_link.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ezsp_frame"
+path = "fuzz_targets/ezsp_frame.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "znp_frame"
+path = "fuzz_targets/znp_frame.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "zrhp_link"
+path = "fuzz_targets/zrhp_link.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "zrhp_messages"
+path = "fuzz_targets/zrhp_messages.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "zcl_frame"
+path = "fuzz_targets/zcl_frame.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "zcl_engine"
+path = "fuzz_targets/zcl_engine.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ota_file"
+path = "fuzz_targets/ota_file.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "backup_import"
+path = "fuzz_targets/backup_import.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "zha_db"
+path = "fuzz_targets/zha_db.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "store_journal"
+path = "fuzz_targets/store_journal.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "zdef_bank"
+path = "fuzz_targets/zdef_bank.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ws_api"
+path = "fuzz_targets/ws_api.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mdns"
+path = "fuzz_targets/mdns.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "device_record"
+path = "fuzz_targets/device_record.rs"
+test = false
+doc = false
+bench = false

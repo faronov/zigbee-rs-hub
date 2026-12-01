@@ -272,6 +272,7 @@ compiler prototype: [`tools/zdefc-proto/`](tools/zdefc-proto/).
 | `crates/hub-host` | The hub on a general-purpose OS (`hubctl`, the Linux daemon): HTTP server with the web UI and the WebSocket API, the NCP on a serial port (flow control, DTR/RTS reset) or a remote radio over TCP, simulated devices |
 | `firmware/linux` | `zigbee-rs-hub`, the Linux daemon: configuration, data directory, radio and backend (auto detection), systemd unit, udev rules, Dockerfile ([docs/linux.md](docs/linux.md)) |
 | `tools/hubctl` | Phase 1: `hub-ncp` on a desktop: the real NCP through the bridge, or `--sim`; the hub app on the EZSP simulated NCP (`--backend ezsp --sim`) |
+| `fuzz/` | cargo-fuzz (libFuzzer, nightly) targets of the parsers: NCP frames (ASH/EZSP, MT, ZRHP), ZCL/ZDO from devices through the engine, the WebSocket API, mDNS answers, OTA files, backups and migration files, the store journal, definition banks; a workspace of its own, CI workflow `fuzz.yml` ([fuzz/README.md](fuzz/README.md)) |
 | `firmware/bridge` | Phase-0 S3 firmware (`tbr-bridge`, esp-idf-svc + esp_tinyusb); also a library, the default mode of `tbr-hub` |
 | `firmware/hub` | Phase-1 S3 firmware (`tbr-hub`): bridge mode (default) and hub mode; 4 MB / 8 MB partition tables for provisioning |
 | `firmware/espapp` | ESP-IDF glue shared by the hub firmwares (`zrh-espapp`): PSRAM heap, panic recorders, flash windows, HTTP server, WebSocket API, log ring and SNTP, catalog flash, MQTT transport |

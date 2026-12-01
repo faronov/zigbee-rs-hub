@@ -134,6 +134,13 @@ pub use backup::BlobEncoder;
 pub use convert::{COUNTERS, capabilities, energy_of_rssi, ezsp_error, host_error};
 pub use worker::{COMMAND_CAP, EzspCoordinator};
 
+/// Whether a restore blob passes the restore's decoding and checks (the
+/// fuzz targets, `fuzz/`; built with `--cfg fuzzing` only).
+#[cfg(fuzzing)]
+pub fn fuzz_restore_plan(blob: &[u8]) -> bool {
+    backup::Plan::decode(blob).is_ok()
+}
+
 /// Configuration values set at the start of every session, before
 /// `networkInit`, in this order. The tables (capacities: the NCP's RAM)
 /// come last, by priority: what the NCP's memory does not hold is fitted

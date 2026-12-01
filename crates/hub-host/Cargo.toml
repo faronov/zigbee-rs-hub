@@ -39,3 +39,7 @@ default = []
 # The simulated devices behind the simulated NCPs (`--sim-devices`,
 # `--sim-z2m-devices`, `--sim-ota`) and the simulated NCPs themselves.
 sim = ["hub-ncp/sim", "hub-ezsp/sim", "hub-znp/sim", "dep:hub-devices", "hub-devices/sim", "dep:hub-ota", "dep:zigbee-zrhp", "zigbee-zrhp/std"]
+
+[lints.rust]
+# `cfg(fuzzing)`: the entry points of the fuzz targets (`fuzz/`).
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }

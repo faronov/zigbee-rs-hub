@@ -20,3 +20,7 @@ coord = ["dep:hub-coord", "dep:log"]
 # In-process simulated Z-Stack 3.x.0 coordinator speaking MT over an
 # in-memory byte pipe (tests, `hubctl --backend znp --sim`).
 sim = []
+
+[lints.rust]
+# `cfg(fuzzing)`: the entry points of the fuzz targets (`fuzz/`).
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
