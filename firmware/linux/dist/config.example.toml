@@ -11,12 +11,15 @@ radio = "/dev/serial/by-id/usb-ITead_Sonoff_Zigbee_3.0_USB_Dongle_Plus_V2_000000
 # the LAN from the host's network only (docs/linux.md, Radios).
 # radio = "tcp://192.168.1.30:6638"
 
-# auto (ask the radio), zrhp (zigbee-rs NCP), ezsp (EmberZNet NCP).
+# auto (ask the radio), zrhp (zigbee-rs NCP), ezsp (EmberZNet NCP), znp
+# (a TI Z-Stack stick such as the SONOFF ZBDongle-P, on a serial port;
+# experimental, never chosen by auto).
 backend = "auto"
 baud = 115200
 # none, rtscts, xonxoff (EZSP only: SONOFF ZBDongle-E's EmberZNet images).
 flow = "none"
-# none, dtr-rts (the reset circuit of the SONOFF ZBDongle-E/-P).
+# none, dtr-rts (the reset circuit of the SONOFF ZBDongle-E/-P; znp: RTS to
+# RESET with DTR released).
 reset = "none"
 # A serial radio unplugged: opened again when it is back; still lost after
 # exit_on_radio_loss seconds (0: never), the daemon exits with status 1 and

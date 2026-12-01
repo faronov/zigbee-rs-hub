@@ -28,17 +28,41 @@ them).
 | SONOFF ZBDongle-E | EFR32MG21, EmberZNet 7.4+ (EZSP 13+) | `/dev/serial/by-id/usb-ITead_Sonoff_Zigbee_3.0_USB_Dongle_Plus_V2_…` | `ezsp` (or `auto`) | 115200, `xonxoff`, optional `dtr-rts` |
 | SMLIGHT SLZB-06M, SLZB-06MG24 (and other EmberZNet bridges: XZG/ZigStar, ESPHome `stream_server`) | EFR32, EmberZNet 7.4+ | `tcp://192.168.1.30:6638` (the bridge's IP address; a `.local` name: below) | `ezsp` (or `auto`) | the bridge's own rate |
 | zigbee-rs NCP (EFR32MG24 boards, Silicon Labs BRD4187 through the WSTK VCOM) | ZRHP | `/dev/ttyACM0` | `zrhp` (or `auto`) | 115200, `none` |
-| SONOFF ZBDongle-P, SMLIGHT SLZB-06, HamGeek HMG-01 Plus | TI CC2652P, Z-Stack (ZNP) | serial or `tcp://…:6638` | `znp` | **not supported yet** (the ZNP backend is in hub-app and `hubctl`; the daemon's `--backend znp` follows) |
+| SONOFF ZBDongle-P (and other TI sticks) | TI CC2652P/P7, CC1352P, Z-Stack 3.x.0 coordinator (ZNP) | `/dev/serial/by-id/usb-ITead_Sonoff_Zigbee_3.0_USB_Dongle_Plus_…` | `znp` (set it: `auto` does not ask for Z-Stack) | 115200, `none`, `dtr-rts` recommended; **experimental** ([docs/znp-backend.md](znp-backend.md): run on one ZBDongle-P from `hubctl`) |
+| SMLIGHT SLZB-06, HamGeek HMG-01 Plus (TI radios behind a TCP bridge) | TI CC2652P, Z-Stack | `tcp://…:6638` | `znp` | **not supported yet** over TCP (refused) |
 
 `auto` asks the radio at every start: the EmberZNet probe (an ASH reset and
 the version) and the zigbee-rs probe (a ZRHP link handshake); neither
 writes anything to the radio. The backend that answered is kept in
 `ncp.json` and asked first the next time. EmberZNet older than 7.4 (EZSP
-before 13) is refused: update the radio with the vendor's flasher.
+before 13) is refused: update the radio with the vendor's flasher. A
+Z-Stack stick is not asked: set `backend = "znp"` (with `reset =
+"dtr-rts"`, its RTS pulses RESET with DTR, the ROM bootloader's pin,
+released, as zigpy-znp and Zigbee2MQTT do).
 
-A serial-over-TCP bridge takes one client: stop Zigbee2MQTT or ZHA on it
-first. There is no hardware reset over TCP (the backends reset the radio
-in software), and Wi-Fi bridges are less reliable than Ethernet ones.
+A remote radio (`tcp://…`) is the ESP hubs' remote radio
+([docs/remote-radio.md](remote-radio.md), the `hub-link` crate): the same
+reconnects (at once after a connection that lasted 30 s with valid frames,
+else after 0.5, 1, 2 … 10 s), TCP keepalive (5 s, 3 probes 2 s apart),
+the same status (`hub/info` `radio`, `network/info` `radio`,
+`network/diagnostics`, `hub/system` `radio`) and its warnings: protocol
+errors on the stream, or a bridge that ends five connections in a row at
+once (another client holds its only slot). A serial-over-TCP bridge takes
+one client: stop Zigbee2MQTT or ZHA on it first. There is no hardware reset
+over TCP (the backends reset the radio in software), and Wi-Fi bridges are
+less reliable than Ethernet ones. The radio is this configuration's: the
+web UI has no Zigbee radio card here and `hub/radio/set` is refused
+(`hub/radio` reports what runs).
+
+**Your network and the hub's records:** as on the ESP hubs, a radio that
+runs another network (one Zigbee2MQTT formed on that bridge, another
+stick) does not get the hub's records: ZRHP reports `ownership: mismatch`,
+EZSP and ZNP keep the records closed (`registry` `foreign` or
+`unverified`), automations and device changes are refused
+(`registry_read_only`) and no device traffic goes out, until you restore
+the hub's network onto it (`network/restore`), take its network over
+(`network/import`) or, on EmberZNet and Z-Stack, adopt or clear the
+records (remote-radio.md, "Your network and the hub's records").
 
 Name a bridge by its IP address (give it a DHCP reservation). A
 `….local` name (`tcp://slzb-06m.local:6638`) works where something answers
@@ -183,10 +207,10 @@ the result, `--help` all options.
 |---|---|---|
 | `radio` | (required) | a serial device, `tcp://HOST[:PORT]` (port 6638 by default; IPv6 in brackets), or `sim` |
 | `serial_port` | | a serial device, used when `radio` is empty (the add-on's device list) |
-| `backend` | `auto` | `auto`, `zrhp`, `ezsp`; `znp` is refused until the daemon takes the ZNP backend |
+| `backend` | `auto` | `auto`, `zrhp`, `ezsp`, `znp` (a serial Z-Stack stick; experimental, never chosen by `auto`, refused over TCP) |
 | `baud` | 115200 | serial rate; for a TCP radio the bridge's UART rate if known (ZRHP paces its link by it) |
 | `flow` | `none` | `none`, `rtscts`, `xonxoff` (EZSP only) |
-| `reset` | `none` | `dtr-rts`: reset the radio through DTR/RTS (the auto-reset circuit of the SONOFF ZBDongle-E/-P and ESP boards; not with `rtscts`, not over TCP): an EmberZNet radio at every start, before the auto detection's probes, and a zigbee-rs NCP that does not answer |
+| `reset` | `none` | `dtr-rts`: reset the radio through DTR/RTS (the auto-reset circuit of the SONOFF ZBDongle-E/-P and ESP boards; not with `rtscts`, not over TCP): an EmberZNet radio at every start, before the auto detection's probes, and a zigbee-rs NCP that does not answer; a Z-Stack stick when its host resets it (RTS to RESET, DTR released) |
 | `serial_reopen` | `true` | open a serial radio that failed (unplugged) again, with its rate and flow control; `false`: exit at once instead (Behaviour) |
 | `exit_on_radio_loss` | 60 | seconds a serial radio may stay lost before the daemon exits with status 1, for systemd, Docker or the Supervisor to start it again; `0` (or `false`): never |
 | `data_dir` | `/var/lib/zigbee-rs-hub` | the data directory (`/data` in the image) |
@@ -201,8 +225,8 @@ the result, `--help` all options.
 | `ha_discovery` | `true` | announce the hub to Home Assistant through the Supervisor (only when it runs the daemon) |
 | `catalog_key` | | an extra trusted catalog signing key (Ed25519, 64 hex digits; testing) |
 
-`--radio sim` runs a simulated radio (ZRHP, or `--backend ezsp`) to try the
-hub without hardware; `--sim-devices` adds two plugs and a sensor,
+`--radio sim` runs a simulated radio (ZRHP, or `--backend ezsp`, or
+`--backend znp`) to try the hub without hardware; `--sim-devices` adds two plugs and a sensor,
 `--sim-z2m-devices` a sensor, a light, a plug and a remote (ZRHP).
 
 ## Data directory
@@ -215,6 +239,7 @@ hub without hardware; `--sim-devices` adds two plugs and a sensor,
 | `mqtt.json` | MQTT bridge settings | NVS |
 | `token` | the API token (0600) | NVS |
 | `ncp.json` | the backend that answered last | NVS |
+| `crash.json` | the last panic, until the next start takes it into the journal (`hub/crash`) | the RTC panic record |
 
 The journal and the OTA store are flash images in files (every write
 synced), so the journal keeps its power-cut safety; small files are
@@ -239,21 +264,32 @@ directory. Back up the network from the web UI or Home Assistant
   container's restart policy or the add-on's watchdog start it again (a
   container's device node can be stale after a replug). `hub/system`
   `radio.serial` reports the port (`connected`, `reopens`, `lost_s`).
-- **A TCP radio** connects again at once after a connection that lasted
-  (10 s with bytes from the radio), else after 1, 2, 4 … 30 s (a bridge
-  that accepts and closes at once, a radio that does not answer); TCP
-  keepalive (5 s idle, 3 probes 2 s apart) drops a bridge that went
-  silent. It never exits for a lost TCP radio.
+- **A TCP radio** behaves as on the ESP hubs (Radios): it connects again
+  at once after a connection that lasted 30 s with valid frames, else
+  after 0.5, 1, 2 … 10 s, and warns of a busy bridge; TCP keepalive (5 s
+  idle, 3 probes 2 s apart) drops a bridge that went silent. The daemon
+  never exits for a lost TCP radio.
+- **Crash reports** (API 1.7, `hub/crash`): a Rust panic leaves
+  `crash.json` (the message and its thread, the build: version, commit,
+  the binary's SHA-256, this run's `boot_id` and uptime, the last log
+  lines); the next start keeps it as the ESP hubs keep theirs (the last 3,
+  `hub/crash/ack`, `hub/crash/clear`; `hub/system` `crash` {`crashed`,
+  `records`, `unacked`}; `maintenance` lists `crash`). A process killed
+  by a signal or the OOM killer leaves none, and there are no core dumps
+  (`hub/crash/coredump` answers `not_found`); the service manager's log
+  has those.
 - **HTTP clients:** a request head must arrive whole within 5 s, and one
   address holds at most 16 connections (the ingress proxy is not counted)
   of the 64 served at once; others get 503 (`Retry-After: 1`).
-- **`hub/info` `maintenance`:** `logs`, `reboot`, `token_rotate` (unless the
-  token is configured), the backend's features and `mqtt`. Not on Linux:
+- **`hub/info` `maintenance`:** `logs`, `reboot`, `crash`, `token_rotate`
+  (unless the token is configured), the backend's features and `mqtt`. Not on Linux:
   `firmware` (the package, image or add-on updates the hub: `firmware/*`
   answers `unsupported`, Home Assistant shows no update entity), `ncp_update`
-  (`ncp/status` reports the radio and the backend; update the radio with
-  the vendor's flasher), `wifi`, `mode` (no boot modes, bridge mode, ROM
-  loader, GPIO resets or PTA coexistence: those are the ESP boards').
+  (`ncp/status` reports the radio, the backend and a remote radio's
+  `link`; update the radio with the vendor's flasher), `radio` (the
+  radio is the configuration's), `wifi`, `mode` (no boot modes, bridge
+  mode, ROM loader, GPIO resets or PTA coexistence: those are the ESP
+  boards').
 - **mDNS:** the hub does not announce itself, as on the ESP hubs: the
   integration is set up by address (or by the add-on's discovery). It
   only asks for a TCP radio's `….local` name (Radios).
