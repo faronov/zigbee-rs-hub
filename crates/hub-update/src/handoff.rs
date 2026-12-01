@@ -224,9 +224,13 @@ impl Good {
     }
 }
 
-/// A version without its prefix: `0.5.1` of `tbr-hub-0.5.1` or `hub-v0.5.1`.
+/// A version without its prefix: `0.5.1` of `tbr-hub-0.5.1`, `hub-v0.5.1`
+/// or `zrh-slzb06-0.5.1` (the first digit at the start or after `-` or `v`).
 pub fn plain(v: &str) -> &str {
-    v.find(|c: char| c.is_ascii_digit()).map_or(v, |i| &v[i..])
+    let b = v.as_bytes();
+    (0..b.len())
+        .find(|&i| b[i].is_ascii_digit() && (i == 0 || matches!(b[i - 1], b'-' | b'v')))
+        .map_or(v, |i| &v[i..])
 }
 
 /// The application slot as the updater finds it.
@@ -492,5 +496,7 @@ mod tests {
         );
         assert!(!outcome(&u, "tbr-hub-0.5.0").installed);
         assert_eq!(plain("hub-v0.5.1"), "0.5.1");
+        assert_eq!(plain("zrh-slzb06-0.5.1"), "0.5.1");
+        assert_eq!(plain("zrh-lite-0.5.0-rc.1"), "0.5.0-rc.1");
     }
 }
