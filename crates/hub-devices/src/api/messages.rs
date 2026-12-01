@@ -73,6 +73,10 @@ pub enum Request {
         target: Option<String>,
         #[serde(default)]
         include_gp: bool,
+        /// Only devices with an install code may join (API 1.9,
+        /// `docs/install-codes.md`).
+        #[serde(default)]
+        install_code_only: bool,
     },
     #[serde(rename = "devices/list")]
     DevicesList,
@@ -356,6 +360,7 @@ impl Request {
                 duration_s: take(m, "duration_s")?,
                 target: opt(m, "target")?,
                 include_gp: or_default(m, "include_gp")?,
+                install_code_only: or_default(m, "install_code_only")?,
             },
             "devices/list" => R::DevicesList,
             "devices/get" => R::DevicesGet {

@@ -73,6 +73,18 @@ pub struct BackupSupport {
     pub restore: bool,
 }
 
+/// Install-code joining (`docs/install-codes.md`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct InstallCodeSupport {
+    /// The trust center takes a device's install-code link key
+    /// ([`NetworkAdmin::install_code_add`](crate::NetworkAdmin::install_code_add)).
+    pub keys: bool,
+    /// Joining can be opened to devices with an install code only
+    /// ([`Request::PermitJoin`](crate::Request::PermitJoin)
+    /// `install_codes_only`).
+    pub only_policy: bool,
+}
+
 /// How the NCP firmware is updated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FwUpdateMethod {
@@ -113,4 +125,6 @@ pub struct Capabilities {
     pub fw_update: Option<FwUpdateMethod>,
     /// NCP diagnostics (counters, tables).
     pub diagnostics: bool,
+    /// Install-code joining.
+    pub install_codes: InstallCodeSupport,
 }

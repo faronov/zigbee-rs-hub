@@ -1111,6 +1111,28 @@ impl Bridge {
                     },
                 );
             }
+            // Zigbee2MQTT's `install_code/add`: `{"value": "<code or QR
+            // text>"}` or the text alone (`docs/install-codes.md`).
+            "install_code/add" => {
+                let Some(value) = v.get("value").and_then(J::as_str).or(v.as_str()) else {
+                    return fail(
+                        self,
+                        "install_code/add: 'value' (the install code or its QR text)".into(),
+                    );
+                };
+                let value = value.to_string();
+                self.request(
+                    Obj::new()
+                        .with("type", "network/install_code/add")
+                        .with("code", value.clone())
+                        .j(),
+                    Pending::Response {
+                        req: req.into(),
+                        data: Obj::new().with("value", value).j(),
+                        transaction,
+                    },
+                );
+            }
             "health_check" => self.respond(
                 req,
                 Obj::new()

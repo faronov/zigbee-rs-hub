@@ -9,6 +9,9 @@ description = "Coordinator backend boundary of zigbee-rs-hub (std): requests, ou
 publish = false
 
 [dependencies]
+# AES-128 for the install codes' link keys (AES-MMO); the same crate the
+# Green Power decoder links (zigbee-crypto).
+aes = "0.8"
 serde = { version = "1", features = ["derive"] }
 sha2 = { version = "0.10", default-features = false }
 

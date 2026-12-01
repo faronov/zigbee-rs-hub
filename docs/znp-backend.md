@@ -168,6 +168,7 @@ session must report no network. Z-Stack announces no NWK leave here:
 | ZDO (source endpoint 0) | `AF_DATA_REQUEST_EXT` to endpoint 0 with the engine's own sequence number (zigpy-znp's raw ZDO path) | `Sent`: Z-Stack gives ZDO no confirm |
 | group membership | `ZDO_EXT_ADD_GROUP` (a duplicate is success; `APS_TABLE_FULL` refused), `ZDO_EXT_REMOVE_GROUP` (not a member: success) | in NV: kept across resets |
 | permit join | `ZDO_MGMT_PERMIT_JOIN_REQ` to 0xFFFC (mode 0x0F), the coordinator too before 20210708; to one router: that router's `ZDO_MGMT_PERMIT_JOIN_RSP` | `permit_join_s` from the request (no `ZDO_PERMIT_JOIN_IND` came on the stick) |
+| install codes ([install-codes.md](install-codes.md)) | `APP_CNF_BDB_ADD_INSTALLCODE` format 2 (the derived key) when a code is added, `ZDO_REMOVE_LINK_KEY` when it is removed or expires (not once its device joined); install codes only: `APP_CNF_BDB_SET_JOINUSESINSTALLCODEKEY` while the window lasts | `install_codes`, `install_code_only` |
 | device removal | the address is forgotten; `ZDO_EXT_SEC_APS_REMOVE_REQ` through the parent when a router parented it, `ZDO_REMOVE_LINK_KEY`; the engine sends Mgmt_Leave_req itself | |
 | device inventory | the address manager (extended NV `ADDRMGR`, one read per entry: 285 entries on Koenkk's builds) | |
 | Green Power | refused (`CoordError::Unsupported`) | |

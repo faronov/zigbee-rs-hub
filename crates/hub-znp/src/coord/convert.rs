@@ -2,8 +2,8 @@
 //! terminal of an `AF_DATA_CONFIRM`, the [`Capabilities`] of a session.
 
 use hub_coord::{
-    BackendKind, BackupSupport, Capabilities, Code, CoordError, GpSupport, Kind, OwnershipModel,
-    RadioOps, Tables, Terminal,
+    BackendKind, BackupSupport, Capabilities, Code, CoordError, GpSupport, InstallCodeSupport,
+    Kind, OwnershipModel, RadioOps, Tables, Terminal,
 };
 
 use crate::host::HostError;
@@ -173,6 +173,11 @@ pub fn capabilities(max_in_flight: u16, max_asdu: u16) -> Capabilities {
         // TI ROM serial bootloader: a follow-up.
         fw_update: None,
         diagnostics: true,
+        // APP_CNF_BDB_ADD_INSTALLCODE, BDB_SET_JOINUSESINSTALLCODEKEY.
+        install_codes: InstallCodeSupport {
+            keys: true,
+            only_policy: true,
+        },
     }
 }
 

@@ -11,6 +11,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
+use hub_coord::install_code::PendingCode;
 use hub_coord::{
     BackupItem, BackupSink, Beacon, ChannelChange, CoordError, CoordStatus, Diagnostics,
     EnergyChannel, FormParams, NetworkAdmin, NetworkParams, RestoreBlob, RestoreEncoder,
@@ -52,6 +53,13 @@ pub(crate) enum Op {
     },
     RestoreCheck(Box<Plan>, RestoreOptions),
     Restore(Box<Plan>, RestoreOptions),
+    InstallCodeAdd {
+        ieee: u64,
+        key: [u8; 16],
+        ttl: Duration,
+    },
+    InstallCodeRemove(u64),
+    InstallCodes,
 }
 
 /// The answer to an [`Op`].
@@ -68,6 +76,8 @@ pub(crate) enum Answer {
     Diagnostics(Diagnostics),
     Backup(Result<Vec<BackupItem>, CoordError>),
     Restore(Result<RestoreReport, CoordError>),
+    Removed(Result<bool, CoordError>),
+    Codes(Vec<PendingCode>),
 }
 
 /// Where the worker puts an [`Answer`].
@@ -113,7 +123,12 @@ impl Job {
     pub(crate) fn fail(self, e: CoordError) {
         let a = match self.op {
             Op::Form(_) => Answer::Form(Err(e)),
-            Op::LeaveReset | Op::RestoreCheck(..) => Answer::Unit(Err(e)),
+            Op::LeaveReset | Op::RestoreCheck(..) | Op::InstallCodeAdd { .. } => {
+                Answer::Unit(Err(e))
+            }
+            Op::InstallCodeRemove(_) => Answer::Removed(Err(e)),
+            // The worker's table is gone with it.
+            Op::InstallCodes => Answer::Codes(Vec::new()),
             Op::Backup { .. } => Answer::Backup(Err(e)),
             Op::Restore(..) => Answer::Restore(Err(e)),
             Op::EnergyScan { .. } => Answer::Energy(Err(e)),
@@ -295,6 +310,30 @@ impl NetworkAdmin for EzspAdmin {
         drop(blob);
         match self.run(Op::Restore(Box::new(plan), o)) {
             Some(Answer::Restore(r)) => r,
+            _ => stopped(),
+        }
+    }
+
+    /// A transient key of the device (`importTransientKey`) while joining
+    /// is open: imported now when it is, else when it opens
+    /// (`docs/install-codes.md`).
+    fn install_code_add(&self, ieee: u64, key: [u8; 16], ttl: Duration) -> Result<(), CoordError> {
+        match self.run(Op::InstallCodeAdd { ieee, key, ttl }) {
+            Some(Answer::Unit(r)) => r,
+            _ => stopped(),
+        }
+    }
+
+    fn install_code_remove(&self, ieee: u64) -> Result<bool, CoordError> {
+        match self.run(Op::InstallCodeRemove(ieee)) {
+            Some(Answer::Removed(r)) => r,
+            _ => stopped(),
+        }
+    }
+
+    fn install_codes(&self) -> Result<Vec<PendingCode>, CoordError> {
+        match self.run(Op::InstallCodes) {
+            Some(Answer::Codes(c)) => Ok(c),
             _ => stopped(),
         }
     }

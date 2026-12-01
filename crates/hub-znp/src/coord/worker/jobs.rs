@@ -79,8 +79,14 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             _ => self.wd_hold,
         };
         let answer = match op {
-            Op::Form(p) => return self.form_start(p, slot),
-            Op::LeaveReset => return self.leave_start(slot),
+            Op::Form(p) => {
+                self.codes.clear();
+                return self.form_start(p, slot);
+            }
+            Op::LeaveReset => {
+                self.codes.clear();
+                return self.leave_start(slot);
+            }
             Op::EnergyScan { mask, exp } => Answer::Energy(self.energy_scan(mask, exp)),
             Op::ChangeChannel(ch) => Answer::Channel(self.change_channel(ch)),
             Op::SetTxPower(dbm) => Answer::TxPower(self.set_tx_power(dbm)),
@@ -160,9 +166,67 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             Op::Diagnostics => Answer::Diagnostics(self.diagnostics()),
             Op::Backup { keys } => Answer::Backup(self.backup_items(keys)),
             Op::RestoreCheck(plan, o) => Answer::Unit(self.restore_check(&plan, o).map(|_| ())),
-            Op::Restore(plan, o) => return self.restore_start(plan, o, slot),
+            Op::Restore(plan, o) => {
+                self.codes.clear();
+                return self.restore_start(plan, o, slot);
+            }
+            Op::InstallCodeAdd { ieee, key, ttl } => {
+                Answer::Unit(self.install_code_add(ieee, key, ttl))
+            }
+            Op::InstallCodeRemove(ieee) => Answer::Removed(self.install_code_remove(ieee)),
+            Op::InstallCodes => {
+                self.expire_codes();
+                Answer::Codes(self.codes.list(self.now()))
+            }
         };
         slot.answer(answer);
+    }
+
+    /// [`hub_coord::NetworkAdmin::install_code_add`]: the trust center's
+    /// entry at once (Z-Stack keeps it in its NV), erased when it expires.
+    fn install_code_add(
+        &mut self,
+        ieee: u64,
+        key: [u8; 16],
+        ttl: Duration,
+    ) -> Result<(), CoordError> {
+        self.expire_codes();
+        let expires_at = self.now().saturating_add(ttl.as_millis() as u64);
+        if !self.codes.contains(ieee)
+            && self.codes.entries().len() >= hub_coord::install_code::MAX_PENDING
+        {
+            return Err(hub_coord::install_code::table_full(
+                hub_coord::BackendKind::Znp,
+            ));
+        }
+        match self.add_tc_key(ieee, key) {
+            Ok(s) if s.is_success() => {}
+            Ok(s) => return Err(znp_error("APP_CNF_BDB_ADD_INSTALLCODE", s)),
+            Err(e) => {
+                self.link_error(&e);
+                return Err(host_error(&e));
+            }
+        }
+        self.codes.add(ieee, key, expires_at);
+        info!(
+            "znp: install code of {ieee:016X} added ({} s)",
+            ttl.as_secs()
+        );
+        Ok(())
+    }
+
+    /// [`hub_coord::NetworkAdmin::install_code_remove`]: its trust center
+    /// entry goes too.
+    fn install_code_remove(&mut self, ieee: u64) -> Result<bool, CoordError> {
+        if self.codes.remove(ieee).is_none() {
+            return Ok(false);
+        }
+        if let Err(e) = self.drop_tc_key(ieee) {
+            self.link_error(&e);
+            return Err(host_error(&e));
+        }
+        info!("znp: install code of {ieee:016X} removed");
+        Ok(true)
     }
 
     /// The part of a job after its NCP reset, in the new session.

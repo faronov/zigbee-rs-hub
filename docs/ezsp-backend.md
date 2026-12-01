@@ -241,6 +241,15 @@ is undone the same way (and `permitJoining(0)`), so nothing stays open that
 the hub does not report; a new request replaces the window of the previous
 one. 255 ("for ever", not allowed from R21) is clamped to 254 s.
 
+Install codes ([install-codes.md](install-codes.md)): each waiting code's
+derived key goes in as `importTransientKey(eui64, key)` when a window
+opens, before the wildcard well-known key (the table is cleared first then
+and whenever a code is removed or expires during a window), and at once
+when a code is added during one. Opened to install codes only: no wildcard
+key and the policy `ALLOW_JOINS | ALLOW_UNSECURED_REJOINS |
+JOINS_USE_INSTALL_CODE_KEY` (0x13). A `trustCenterJoinHandler` join of the
+device uses its code up.
+
 ## Requests
 
 See the `hub_ezsp::coord` module docs. In short: tag ↔ `RequestId`;

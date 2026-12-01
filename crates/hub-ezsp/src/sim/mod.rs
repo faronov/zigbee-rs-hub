@@ -465,6 +465,29 @@ impl SimNcp {
         &self.transient_keys
     }
 
+    /// The trust center's answer to a new device `eui64` that holds the
+    /// link key `key` (the well-known key, or its install code's): `None`
+    /// refused by the policy (joins closed, or `JOINS_USE_INSTALL_CODE_KEY`
+    /// and no transient key of its own), else whether it could read the
+    /// network key, which goes encrypted with its own transient key if the
+    /// table has one, else the wildcard's (none: no network key).
+    pub fn tc_admits(&self, eui64: Eui64, key: KeyData) -> Option<bool> {
+        let policy = self.policy(PolicyId::TRUST_CENTER_POLICY).unwrap_or(0);
+        if policy & tc_policy::ALLOW_JOINS == 0 {
+            return None;
+        }
+        let own = self.transient_keys.iter().find(|(e, _)| *e == eui64);
+        if policy & tc_policy::JOINS_USE_INSTALL_CODE_KEY != 0 && own.is_none() {
+            return None;
+        }
+        let used = own.or_else(|| {
+            self.transient_keys
+                .iter()
+                .find(|(e, _)| *e == Eui64([0xFF; 8]))
+        });
+        Some(used.is_some_and(|(_, k)| *k == key))
+    }
+
     /// The duration of the last `permitJoining` (0: closed).
     pub fn permit_joining(&self) -> u8 {
         self.permit

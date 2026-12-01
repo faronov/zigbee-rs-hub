@@ -73,7 +73,9 @@ pub mod id {
     pub const UTIL_ASSOC_GET_WITH_ADDRESS: u8 = 0x4A;
     pub const UTIL_ASSOC_REMOVE: u8 = 0x63;
     // APP_CNF
+    pub const APP_CNF_BDB_ADD_INSTALLCODE: u8 = 0x04;
     pub const APP_CNF_BDB_START_COMMISSIONING: u8 = 0x05;
+    pub const APP_CNF_BDB_SET_JOINUSESINSTALLCODEKEY: u8 = 0x06;
     pub const APP_CNF_BDB_SET_CHANNEL: u8 = 0x08;
     pub const APP_CNF_BDB_COMMISSIONING_NOTIFICATION: u8 = 0x80;
 }
@@ -255,6 +257,28 @@ pub enum Request {
         primary: bool,
         channels: u32,
     },
+    /// `APP_CNF_BDB_ADD_INSTALLCODE`: the trust center's key of a joining
+    /// device. `format` [`install_code_format`]: the install code and its
+    /// CRC (Z-Stack takes 16-byte codes only), or the key derived from it.
+    BdbAddInstallCode {
+        format: u8,
+        ieee: [u8; 8],
+        code: Vec<u8>,
+    },
+    /// `APP_CNF_BDB_SET_JOINUSESINSTALLCODEKEY`: the trust center admits
+    /// devices with an install code only (`bdbJoinUsesInstallCodeKey`, not
+    /// kept over a reset).
+    BdbSetJoinUsesInstallCodeKey {
+        on: bool,
+    },
+}
+
+/// `APP_CNF_BDB_ADD_INSTALLCODE` formats.
+pub mod install_code_format {
+    /// The install code and its CRC.
+    pub const CODE_AND_CRC: u8 = 0x01;
+    /// The link key derived from the install code.
+    pub const KEY: u8 = 0x02;
 }
 
 impl std::fmt::Debug for Request {
@@ -312,6 +336,10 @@ impl Request {
             AssocRemove { .. } => (ss::UTIL, UTIL_ASSOC_REMOVE),
             BdbStartCommissioning { .. } => (ss::APP_CNF, APP_CNF_BDB_START_COMMISSIONING),
             BdbSetChannel { .. } => (ss::APP_CNF, APP_CNF_BDB_SET_CHANNEL),
+            BdbAddInstallCode { .. } => (ss::APP_CNF, APP_CNF_BDB_ADD_INSTALLCODE),
+            BdbSetJoinUsesInstallCodeKey { .. } => {
+                (ss::APP_CNF, APP_CNF_BDB_SET_JOINUSESINSTALLCODEKEY)
+            }
         }
     }
 
@@ -503,6 +531,12 @@ impl Request {
                 w.bool(*primary);
                 w.u32(*channels);
             }
+            BdbAddInstallCode { format, ieee, code } => {
+                w.u8(*format);
+                w.bytes(ieee);
+                w.bytes(code);
+            }
+            BdbSetJoinUsesInstallCodeKey { on } => w.bool(*on),
         }
         let (s, i) = self.ids();
         Frame::new(self.frame_type(), s, i, w.into_inner())
@@ -669,6 +703,14 @@ impl Request {
                 primary: r.bool()?,
                 channels: r.u32()?,
             },
+            (ss::APP_CNF, APP_CNF_BDB_ADD_INSTALLCODE) => BdbAddInstallCode {
+                format: r.u8()?,
+                ieee: ieee(&mut r)?,
+                code: r.rest(),
+            },
+            (ss::APP_CNF, APP_CNF_BDB_SET_JOINUSESINSTALLCODEKEY) => {
+                BdbSetJoinUsesInstallCodeKey { on: r.bool()? }
+            }
             _ => return Ok(None),
         }))
     }
@@ -1368,10 +1410,35 @@ mod tests {
         assert_eq!(Request::decode(&out[0]).unwrap(), Some(r));
     }
 
+    /// zigpy-znp `AppConfig.BDBAddInstallCode`, zigbee-herdsman
+    /// `bdbAddInstallCode`: SREQ 0x2F 0x04, the format, the IEEE (wire
+    /// order) and the key.
+    #[test]
+    fn add_install_code_layout() {
+        let f = Request::BdbAddInstallCode {
+            format: install_code_format::KEY,
+            ieee: 0x0017_8801_08A1_B2C3u64.to_le_bytes(),
+            code: vec![0xAB; 16],
+        }
+        .frame();
+        assert_eq!((f.subsystem, f.id), (0x0F, 0x04));
+        let mut want = vec![0x02, 0xC3, 0xB2, 0xA1, 0x08, 0x01, 0x88, 0x17, 0x00];
+        want.extend([0xAB; 16]);
+        assert_eq!(f.data, want);
+        let f = Request::BdbSetJoinUsesInstallCodeKey { on: true }.frame();
+        assert_eq!((f.subsystem, f.id, f.data), (0x0F, 0x06, vec![1]));
+    }
+
     #[test]
     fn requests_round_trip() {
         round_trip(Request::Ping);
         round_trip(Request::ResetReq { soft: true });
+        round_trip(Request::BdbAddInstallCode {
+            format: install_code_format::KEY,
+            ieee: [1, 2, 3, 4, 5, 6, 7, 8],
+            code: vec![0x66; 16],
+        });
+        round_trip(Request::BdbSetJoinUsesInstallCodeKey { on: true });
         round_trip(Request::OsalNvWriteExt {
             id: 0x21,
             offset: 4,

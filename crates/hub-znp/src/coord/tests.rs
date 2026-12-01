@@ -483,6 +483,7 @@ fn indications_joins_announcements_and_leaves() {
     let p = r.submit(Request::PermitJoin {
         duration_s: 60,
         target: None,
+        install_codes_only: false,
     });
     assert_eq!(r.terminal(p), Terminal::Done(Reply::None));
     let ieee = [0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88];
@@ -646,7 +647,11 @@ fn trust_center_joins_are_associations_only_while_joining_is_open() {
             .unwrap()
     };
     let permit = |r: &mut Rig, duration_s: u8, target: Option<u16>| {
-        let p = r.submit(Request::PermitJoin { duration_s, target });
+        let p = r.submit(Request::PermitJoin {
+            duration_s,
+            target,
+            install_codes_only: false,
+        });
         assert_eq!(r.terminal(p), Terminal::Done(Reply::None));
     };
     let (assoc, rejoin) = (JoinKind::Association, JoinKind::SecuredRejoin);
@@ -721,6 +726,115 @@ fn a_full_group_table_refuses() {
     r.finish();
 }
 
+/// The link key of the AN1089 install code 83FED3…C3B5.
+const IC_KEY: [u8; 16] = [
+    0x66, 0xB6, 0x90, 0x09, 0x81, 0xE1, 0xEE, 0x3C, 0xA4, 0x20, 0x6B, 0x6B, 0x86, 0x1C, 0x02, 0xBB,
+];
+const IC_DEV: u64 = 0x0017_8801_08A1_B2C3;
+const ZA09: [u8; 16] = *b"ZigBeeAlliance09";
+
+fn permit(r: &mut Rig, duration_s: u8, install_codes_only: bool) -> Terminal {
+    let p = r.submit(Request::PermitJoin {
+        duration_s,
+        target: None,
+        install_codes_only,
+    });
+    r.terminal(p)
+}
+
+/// Install codes (`docs/install-codes.md`): the derived key goes to the
+/// trust center at once (`APP_CNF_BDB_ADD_INSTALLCODE` format 2), its
+/// device joins with it while every other device joins with the
+/// well-known key; the join uses the code up and leaves its entry (the
+/// device's link key now); a code that expires or is removed is erased
+/// (`ZDO_REMOVE_LINK_KEY`).
+#[test]
+fn install_codes_reach_the_trust_center_and_go_again() {
+    let mut r = Rig::new(SimConfig::default());
+    r.wait_up(1);
+    let caps = r.coord().status().caps.unwrap();
+    assert!(caps.install_codes.keys && caps.install_codes.only_policy);
+    let dev = IC_DEV.to_le_bytes();
+    r.admin
+        .install_code_add(IC_DEV, IC_KEY, Duration::from_secs(600))
+        .unwrap();
+    r.sim.ncp(|n| assert_eq!(n.ic_keys(), &[(dev, IC_KEY)]));
+    let listed = r.admin.install_codes().unwrap();
+    assert_eq!((listed.len(), listed[0].ieee), (1, IC_DEV));
+    assert_eq!(permit(&mut r, 60, false), Terminal::Done(Reply::None));
+    r.sim.ncp(|n| {
+        assert!(!n.join_uses_ic());
+        assert_eq!(n.tc_admits(dev, IC_KEY), Some(true));
+        assert_eq!(n.tc_admits(dev, ZA09), Some(false));
+        assert_eq!(n.tc_admits([9; 8], ZA09), Some(true));
+    });
+    r.sim.ncp(|n| {
+        n.callback(Callback::TcDevice {
+            nwk: 0x5151,
+            ieee: dev,
+            parent: 0,
+        })
+    });
+    r.until("joined", |l| {
+        l.iter()
+            .any(|e| matches!(e, CoordEvent::DeviceJoined { ieee, .. } if *ieee == IC_DEV))
+    });
+    assert_eq!(r.admin.install_codes().unwrap(), vec![]);
+    assert_eq!(r.admin.install_code_remove(IC_DEV), Ok(false));
+    r.sim
+        .ncp(|n| assert_eq!(n.ic_keys(), &[(dev, IC_KEY)], "the device's key now"));
+    // Another code, removed: erased; one that expires: erased too.
+    r.admin
+        .install_code_add(7, [7; 16], Duration::from_secs(600))
+        .unwrap();
+    assert_eq!(r.admin.install_code_remove(7), Ok(true));
+    r.admin
+        .install_code_add(8, [8; 16], Duration::from_secs(5))
+        .unwrap();
+    r.sim.ncp(|n| assert_eq!(n.ic_keys().len(), 2));
+    wait_for("expired", || r.sim.ncp(|n| n.ic_keys().len() == 1));
+    r.sim.ncp(|n| {
+        let erased: Vec<[u8; 8]> = n.removals().iter().map(|(i, _)| *i).collect();
+        assert_eq!(erased, vec![7u64.to_le_bytes(), 8u64.to_le_bytes()]);
+    });
+    assert_eq!(r.admin.install_codes().unwrap(), vec![]);
+    r.finish();
+}
+
+/// Joining open to install codes only: `bdbJoinUsesInstallCodeKey` while
+/// the window lasts (refused without a code waiting), cleared when it
+/// closes or ends.
+#[test]
+fn joining_open_to_install_codes_only() {
+    let mut r = Rig::new(SimConfig::default());
+    r.wait_up(1);
+    match permit(&mut r, 60, true) {
+        Terminal::Refused(e) => assert!(e.to_string().contains("no install code"), "{e}"),
+        t => panic!("{t:?}"),
+    }
+    assert!(!r.sim.ncp(|n| n.permit_open()));
+    r.admin
+        .install_code_add(IC_DEV, IC_KEY, Duration::from_secs(600))
+        .unwrap();
+    assert_eq!(permit(&mut r, 60, true), Terminal::Done(Reply::None));
+    r.sim.ncp(|n| {
+        assert!(n.join_uses_ic());
+        assert_eq!(n.tc_admits(IC_DEV.to_le_bytes(), IC_KEY), Some(true));
+        assert_eq!(n.tc_admits([9; 8], ZA09), None);
+    });
+    // Open for everyone again, then a short codes-only window that ends.
+    assert_eq!(permit(&mut r, 60, false), Terminal::Done(Reply::None));
+    assert!(!r.sim.ncp(|n| n.join_uses_ic()));
+    assert_eq!(permit(&mut r, 2, true), Terminal::Done(Reply::None));
+    assert!(r.sim.ncp(|n| n.join_uses_ic()));
+    wait_for("window over", || !r.sim.ncp(|n| n.join_uses_ic()));
+    // Closing clears it too.
+    assert_eq!(permit(&mut r, 60, true), Terminal::Done(Reply::None));
+    assert_eq!(permit(&mut r, 0, false), Terminal::Done(Reply::None));
+    assert!(!r.sim.ncp(|n| n.join_uses_ic()));
+    r.finish();
+}
+
 #[test]
 fn permit_join_everywhere_and_through_one_router() {
     let mut r = Rig::new(SimConfig::default());
@@ -728,6 +842,7 @@ fn permit_join_everywhere_and_through_one_router() {
     let p = r.submit(Request::PermitJoin {
         duration_s: 255,
         target: None,
+        install_codes_only: false,
     });
     assert_eq!(r.terminal(p), Terminal::Done(Reply::None));
     assert!(r.sim.ncp(|n| n.permit_open()));
@@ -737,6 +852,7 @@ fn permit_join_everywhere_and_through_one_router() {
     let close = r.submit(Request::PermitJoin {
         duration_s: 0,
         target: None,
+        install_codes_only: false,
     });
     assert_eq!(r.terminal(close), Terminal::Done(Reply::None));
     assert!(!r.sim.ncp(|n| n.permit_open()));
@@ -744,18 +860,21 @@ fn permit_join_everywhere_and_through_one_router() {
     let router = r.submit(Request::PermitJoin {
         duration_s: 60,
         target: Some(0x1111),
+        install_codes_only: false,
     });
     assert_eq!(r.terminal(router), Terminal::Done(Reply::None));
     r.sim.ncp(|n| n.set_unreachable(0x2222, true));
     let gone = r.submit(Request::PermitJoin {
         duration_s: 60,
         target: Some(0x2222),
+        install_codes_only: false,
     });
     assert!(matches!(r.terminal(gone), Terminal::NotDelivered(_)));
     // The window ends by itself.
     let short = r.submit(Request::PermitJoin {
         duration_s: 2,
         target: None,
+        install_codes_only: false,
     });
     assert_eq!(r.terminal(short), Terminal::Done(Reply::None));
     r.until("closed", |l| {

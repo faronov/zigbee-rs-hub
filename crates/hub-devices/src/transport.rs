@@ -162,7 +162,9 @@ impl ZigbeeTransport for MockTransport {
                 endpoint, group, ..
             } => Sent::GroupRemove(*endpoint, *group),
             Request::RemoveDevice { ieee, .. } => Sent::Remove(*ieee),
-            Request::PermitJoin { duration_s, target } => Sent::PermitJoin(*duration_s, *target),
+            Request::PermitJoin {
+                duration_s, target, ..
+            } => Sent::PermitJoin(*duration_s, *target),
             Request::DeviceInventory => return Err(CoordError::Unsupported),
         });
         if self.manual {

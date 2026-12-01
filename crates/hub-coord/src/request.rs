@@ -37,6 +37,12 @@ pub enum Request {
         duration_s: u8,
         /// One router, or all devices.
         target: Option<u16>,
+        /// Only devices with an install code
+        /// ([`NetworkAdmin::install_code_add`](crate::NetworkAdmin::install_code_add))
+        /// may join while it is open (the trust center's policy;
+        /// [`Capabilities::install_codes`](crate::Capabilities::install_codes)
+        /// `only_policy`, else refused as unsupported).
+        install_codes_only: bool,
     },
     /// The devices the NCP already knows ([`Reply::Inventory`]).
     DeviceInventory,

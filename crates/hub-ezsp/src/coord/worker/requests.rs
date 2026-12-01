@@ -345,6 +345,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 i += 1;
             }
         }
+        self.expire_codes();
         if let Some(until) = self.permit_until {
             if now >= until {
                 self.permit_until = None;
@@ -373,7 +374,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 add,
             } => self.group(endpoint, group, add),
             Cmd::Remove { ieee, nwk } => self.remove_device(ieee, nwk),
-            Cmd::PermitJoin { secs, target } => self.permit_join(secs, target),
+            Cmd::PermitJoin { secs, target, only } => self.permit_join(secs, target, only),
             Cmd::Inventory => self
                 .inventory()
                 .map(|inv| Terminal::Done(Reply::Inventory(Box::new(inv)))),
@@ -460,16 +461,36 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     /// Silabs' `network-creator-security` opens a network), then the
     /// coordinator's own `permitJoining` and a Mgmt_Permit_Joining_req
     /// broadcast to the routers, or the request to one router. 0 closes.
+    /// The install codes' keys go first (`docs/install-codes.md`); `only`:
+    /// no well-known key, and the policy admits devices with a transient
+    /// key only (`JOINS_USE_INSTALL_CODE_KEY`).
     pub(super) fn permit_join(
         &mut self,
         secs: u8,
         target: Option<u16>,
+        only: bool,
     ) -> Result<Terminal, HostError> {
         let secs = secs.min(MAX_PERMIT_S);
+        if secs > 0 && only {
+            self.expire_codes();
+            if self.codes.is_empty() {
+                return Ok(Terminal::Refused(CoordError::described(
+                    CoordError::Backend {
+                        code: Code {
+                            backend: hub_coord::BackendKind::Ezsp,
+                            value: 0,
+                            text: None,
+                        },
+                        kind: Kind::InvalidState,
+                    },
+                    "no install code waits for its device: add one before opening joining to install codes only",
+                )));
+            }
+        }
         // This request decides the window: the previous one does not close
         // it while the request waits for the NCP.
         let was_open = self.permit_until.take().is_some();
-        let r = self.open_joining(secs, target);
+        let r = self.open_joining(secs, target, only);
         let ok = matches!(r, Ok(Terminal::Done(_)));
         if secs == 0 || !ok {
             // Closed, or not opened everywhere: nothing stays open that
@@ -496,26 +517,25 @@ impl<T: Transport, C: Clock> Worker<T, C> {
 
     /// The NCP's part of [`Self::permit_join`]; `Done` when every step
     /// succeeded.
-    fn open_joining(&mut self, secs: u8, target: Option<u16>) -> Result<Terminal, HostError> {
+    fn open_joining(
+        &mut self,
+        secs: u8,
+        target: Option<u16>,
+        only: bool,
+    ) -> Result<Terminal, HostError> {
         if secs > 0 {
-            match self.host.call(&Command::ImportTransientKey {
-                eui64: ANY_EUI64,
-                key: ZIGBEE_ALLIANCE_09,
-                flags: 0,
-            })? {
-                Response::ImportTransientKey { status } if status.is_success() => {}
-                Response::ImportTransientKey { status } => {
-                    return Err(HostError::Status {
-                        frame_id: id::IMPORT_TRANSIENT_KEY,
-                        status,
-                    });
-                }
-                other => return Err(HostError::UnexpectedResponse(other)),
-            }
+            let clear = only || self.codes_only || !self.codes.is_empty();
+            self.transient_keys(only, clear)?;
+            let codes = if only {
+                tc_policy::JOINS_USE_INSTALL_CODE_KEY
+            } else {
+                0
+            };
             self.set_policy(
                 PolicyId::TRUST_CENTER_POLICY,
-                tc_policy::ALLOW_JOINS | tc_policy::ALLOW_UNSECURED_REJOINS,
+                tc_policy::ALLOW_JOINS | tc_policy::ALLOW_UNSECURED_REJOINS | codes,
             )?;
+            self.codes_only = only;
         }
         let tsn = self.next_zdo_tsn();
         let zdp = vec![tsn, secs, 1];
@@ -535,8 +555,77 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         Ok(Terminal::Done(Reply::None))
     }
 
+    /// The transient keys of an open window: each install code's (first,
+    /// so that its device's entry is found before the wildcard), then the
+    /// well-known key for every other device unless `only`. `clear`: the
+    /// table is cleared first, as it may hold keys that must go (a removed
+    /// or expired code, the wildcard of a window that admitted everyone).
+    /// The codes whose keys the NCP refused (its table full?), with why.
+    pub(super) fn transient_keys(
+        &mut self,
+        only: bool,
+        clear: bool,
+    ) -> Result<Vec<(u64, HostError)>, HostError> {
+        if clear {
+            self.host.call(&Command::ClearTransientLinkKeys)?;
+        }
+        let mut refused = Vec::new();
+        for i in 0..self.codes.entries().len() {
+            let (ieee, key) = (self.codes.entries()[i].ieee, self.codes.entries()[i].key);
+            if let Err(e) = self.import_transient_key(Eui64::from_u64(ieee), key) {
+                if is_link_error(&e) {
+                    return Err(e);
+                }
+                warn!("ezsp: the install code of {ieee:016X} not imported: {e}");
+                refused.push((ieee, e));
+            }
+        }
+        if !only {
+            self.import_transient_key(ANY_EUI64, ZIGBEE_ALLIANCE_09)?;
+        }
+        Ok(refused)
+    }
+
+    pub(super) fn import_transient_key(
+        &mut self,
+        eui64: Eui64,
+        key: KeyData,
+    ) -> Result<(), HostError> {
+        match self.host.call(&Command::ImportTransientKey {
+            eui64,
+            key,
+            flags: 0,
+        })? {
+            Response::ImportTransientKey { status } if status.is_success() => Ok(()),
+            Response::ImportTransientKey { status } => Err(HostError::Status {
+                frame_id: id::IMPORT_TRANSIENT_KEY,
+                status,
+            }),
+            other => Err(HostError::UnexpectedResponse(other)),
+        }
+    }
+
+    /// Drops the install codes that expired; while joining is open their
+    /// transient keys go too.
+    pub(super) fn expire_codes(&mut self) {
+        let gone = self.codes.expire(self.now());
+        if gone.is_empty() {
+            return;
+        }
+        for e in &gone {
+            info!("ezsp: the install code of {:016X} expired", e.ieee);
+        }
+        if self.permit_until.is_some()
+            && let Err(e) = self.transient_keys(self.codes_only, true)
+        {
+            warn!("ezsp: transient keys after an install code expired: {e}");
+            self.link_error(&e);
+        }
+    }
+
     /// Back to the closed trust center policy; the transient keys go.
     pub(super) fn close_joining(&mut self) -> Result<(), HostError> {
+        self.codes_only = false;
         let closed = self
             .opts
             .policies

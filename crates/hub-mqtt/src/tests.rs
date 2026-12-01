@@ -699,6 +699,39 @@ fn bridge_requests() {
         (&last["type"], &last["confirm_unsaved"]),
         (&json!("network/permit_join"), &json!(true))
     );
+    // install_code/add: the hub's network/install_code/add with the text.
+    let qr = "Z:0017880108A1B2C3$I:83FED3407A939723A5C639B26916D505C3B5";
+    r.b.on_message(
+        "zigbee2mqtt/bridge/request/install_code/add",
+        json!({"value": qr, "transaction": "i1"})
+            .to_string()
+            .as_bytes(),
+    );
+    let sent: Vec<J> = r
+        .b
+        .take_api()
+        .iter()
+        .map(|t| serde_json::from_str(t).unwrap())
+        .collect();
+    assert_eq!(
+        (sent.len(), &sent[0]["type"], &sent[0]["code"]),
+        (1, &json!("network/install_code/add"), &json!(qr))
+    );
+    let id = sent[0]["id"].as_u64().unwrap();
+    r.b.on_api(
+        &json!({"id": id, "type": "result", "success": true, "result": {"device": "zb:0017880108a1b2c3"}})
+            .to_string(),
+    );
+    r.pump();
+    assert_eq!(
+        r.json("zigbee2mqtt/bridge/response/install_code/add"),
+        json!({"data": {"value": qr}, "status": "ok", "transaction": "i1"})
+    );
+    r.mqtt("zigbee2mqtt/bridge/request/install_code/add", "{}");
+    assert_eq!(
+        r.json("zigbee2mqtt/bridge/response/install_code/add")["status"],
+        "error"
+    );
     // health_check, unknown requests.
     r.mqtt("zigbee2mqtt/bridge/request/health_check", "");
     assert_eq!(

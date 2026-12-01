@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use hub_coord::install_code::PendingCodes;
 use hub_coord::watchdog::{Health, Stuck, Verdict, Watchdog, WatchdogReport};
 use hub_coord::{
     ApsDst, ApsIndication, ApsRequest, BackendConfig, Capabilities, ChannelChange, Child, Code,
@@ -73,10 +74,24 @@ const TABLE_MAX: u16 = 512;
 
 /// A request as the worker runs it.
 pub(crate) enum Cmd {
-    Aps { req: ApsRequest, timeout: Duration },
-    Group { endpoint: u8, group: u16, add: bool },
-    Remove { ieee: u64, nwk: Option<u16> },
-    PermitJoin { secs: u8, target: Option<u16> },
+    Aps {
+        req: ApsRequest,
+        timeout: Duration,
+    },
+    Group {
+        endpoint: u8,
+        group: u16,
+        add: bool,
+    },
+    Remove {
+        ieee: u64,
+        nwk: Option<u16>,
+    },
+    PermitJoin {
+        secs: u8,
+        target: Option<u16>,
+        only: bool,
+    },
     Inventory,
 }
 
@@ -287,9 +302,14 @@ impl ZnpCoordinator {
                 add,
             },
             CoordRequest::RemoveDevice { ieee, nwk } => Cmd::Remove { ieee, nwk },
-            CoordRequest::PermitJoin { duration_s, target } => Cmd::PermitJoin {
+            CoordRequest::PermitJoin {
+                duration_s,
+                target,
+                install_codes_only,
+            } => Cmd::PermitJoin {
                 secs: duration_s,
                 target,
+                only: install_codes_only,
             },
             CoordRequest::DeviceInventory => Cmd::Inventory,
             CoordRequest::Aps(_) | CoordRequest::Gp(_) => unreachable!("handled above"),
@@ -476,6 +496,13 @@ struct Worker<T: Transport, C: Clock> {
     next_tsn: u8,
     permit_until: Option<u64>,
     permit_published: u32,
+    /// Install-code keys the trust center holds for devices that have not
+    /// joined yet (`docs/install-codes.md`).
+    codes: PendingCodes,
+    /// `bdbJoinUsesInstallCodeKey` is set (joining open to install codes
+    /// only), until `codes_only_until` (ms).
+    codes_only: bool,
+    codes_only_until: u64,
     /// The end (ms) of the coordinator's last joining window, also once
     /// it closed ([`Self::join_kind`]).
     coord_open_until: Option<u64>,
@@ -564,6 +591,9 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             next_tsn: 0,
             permit_until: None,
             permit_published: 0,
+            codes: PendingCodes::default(),
+            codes_only: false,
+            codes_only_until: 0,
             coord_open_until: None,
             router_windows: Vec::new(),
             zdo: Vec::new(),
@@ -1013,6 +1043,11 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 let ieee = u64::from_le_bytes(ieee);
                 let kind = self.join_kind(parent);
                 debug!("znp: {ieee:016X} admitted as 0x{nwk:04X} via 0x{parent:04X}: {kind:?}");
+                // Its install code did its work: the trust center's entry
+                // is the device's link key now.
+                if self.codes.remove(ieee).is_some() {
+                    info!("znp: {ieee:016X} joined with its install code");
+                }
                 self.learn(ieee, nwk);
                 self.parents.retain(|(i, _)| *i != ieee);
                 if self.parents.len() >= NWK_CACHE {
@@ -1047,6 +1082,9 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             Callback::PermitJoin { duration } => {
                 let now = self.now();
                 self.permit_until = (duration > 0).then(|| now + u64::from(duration) * 1000);
+                if duration == 0 {
+                    self.joining_closed();
+                }
                 self.coord_window(duration);
                 self.publish();
             }
@@ -1781,8 +1819,9 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             self.emit(CoordEvent::PermitJoin { remaining_s: 0 });
         }
         // The NCP's reset closes its own window (no join under way
-        // survives it).
+        // survives it) and clears bdbJoinUsesInstallCodeKey.
         self.coord_open_until = None;
+        self.codes_only = false;
         self.local = None;
         self.twin = None;
         self.refresh_pending = false;

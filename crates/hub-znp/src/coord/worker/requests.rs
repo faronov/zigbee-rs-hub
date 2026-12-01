@@ -340,9 +340,15 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 i += 1;
             }
         }
+        self.expire_codes();
+        // A router's window ends without the coordinator's.
+        if self.codes_only && now >= self.codes_only_until {
+            self.joining_closed();
+        }
         if let Some(until) = self.permit_until {
             if now >= until {
                 self.permit_until = None;
+                self.joining_closed();
                 self.emit(CoordEvent::PermitJoin { remaining_s: 0 });
                 self.publish();
             } else {
@@ -364,7 +370,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 add,
             } => self.group(endpoint, group, add),
             Cmd::Remove { ieee, nwk } => self.remove_device(ieee, nwk),
-            Cmd::PermitJoin { secs, target } => self.permit_join(secs, target),
+            Cmd::PermitJoin { secs, target, only } => self.permit_join(secs, target, only),
             Cmd::Inventory => self
                 .inventory()
                 .map(|inv| Terminal::Done(Reply::Inventory(Box::new(inv)))),
@@ -436,12 +442,47 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     /// (zigpy-znp), broadcast to the routers and the coordinator, or to one
     /// router (and, on builds before 20210708, the coordinator too, whose
     /// joining the key distribution required). 0 closes.
+    ///
+    /// `only` (`docs/install-codes.md`): the trust center admits devices
+    /// with an install code only (`bdbJoinUsesInstallCodeKey`) while
+    /// joining is open; it is cleared when the window closes.
     pub(super) fn permit_join(
         &mut self,
         secs: u8,
         target: Option<u16>,
+        only: bool,
     ) -> Result<Terminal, HostError> {
         let secs = secs.min(MAX_PERMIT_S);
+        if secs > 0 && only {
+            self.expire_codes();
+            if self.codes.is_empty() {
+                return Ok(Terminal::Refused(CoordError::described(
+                    CoordError::Backend {
+                        code: Code {
+                            backend: hub_coord::BackendKind::Znp,
+                            value: 0,
+                            text: None,
+                        },
+                        kind: Kind::InvalidState,
+                    },
+                    "no install code waits for its device: add one before opening joining to install codes only",
+                )));
+            }
+        }
+        let only = only && secs > 0;
+        if only != self.codes_only {
+            let r = self
+                .host
+                .call(&Request::BdbSetJoinUsesInstallCodeKey { on: only })?;
+            let s = r.status().unwrap_or(Status::FAILURE);
+            if !s.is_success() {
+                return Ok(Terminal::Refused(znp_error(
+                    "APP_CNF_BDB_SET_JOINUSESINSTALLCODEKEY",
+                    s,
+                )));
+            }
+            self.codes_only = only;
+        }
         let was_open = self.permit_until.take().is_some();
         let build = self
             .hello
@@ -449,6 +490,11 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             .unwrap_or(0);
         let r = self.open_joining(secs, target, build);
         let ok = matches!(r, Ok(Terminal::Done(_)));
+        if only && ok {
+            self.codes_only_until = self.now() + u64::from(secs) * 1000;
+        } else if only {
+            self.joining_closed();
+        }
         let coordinator = match target {
             None | Some(0x0000) => true,
             Some(_) => build < super::super::ROUTER_PERMIT_BUILD,
@@ -554,6 +600,62 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             }
         }
         Ok(Terminal::Done(Reply::None))
+    }
+
+    /// Joining closed: the trust center admits devices without an install
+    /// code again.
+    pub(super) fn joining_closed(&mut self) {
+        if !self.codes_only {
+            return;
+        }
+        match self
+            .host
+            .call(&Request::BdbSetJoinUsesInstallCodeKey { on: false })
+        {
+            Ok(r) if r.status().is_some_and(Status::is_success) => self.codes_only = false,
+            Ok(r) => warn!("znp: bdbJoinUsesInstallCodeKey not cleared: {r:?}"),
+            Err(e) => {
+                warn!("znp: bdbJoinUsesInstallCodeKey not cleared: {e}");
+                self.link_error(&e);
+            }
+        }
+    }
+
+    /// The trust center's key of `ieee` from its install code
+    /// (`APP_CNF_BDB_ADD_INSTALLCODE`, the derived key: Z-Stack takes
+    /// install codes of 16 bytes only).
+    pub(super) fn add_tc_key(&mut self, ieee: u64, key: [u8; 16]) -> Result<Status, HostError> {
+        let r = self.host.call(&Request::BdbAddInstallCode {
+            format: crate::command::install_code_format::KEY,
+            ieee: ieee.to_le_bytes(),
+            code: key.to_vec(),
+        })?;
+        Ok(r.status().unwrap_or(Status::FAILURE))
+    }
+
+    /// Erases a code's trust center entry (`ZDO_REMOVE_LINK_KEY`, which
+    /// clears its TCLK entry and its install code entry).
+    pub(super) fn drop_tc_key(&mut self, ieee: u64) -> Result<(), HostError> {
+        let r = self.host.call(&Request::RemoveLinkKey {
+            ieee: ieee.to_le_bytes(),
+        })?;
+        if !r.status().is_some_and(Status::is_success) {
+            debug!("znp: the install code entry of {ieee:016X}: {r:?}");
+        }
+        Ok(())
+    }
+
+    /// Drops the install codes that expired, and their trust center
+    /// entries (their devices never joined).
+    pub(super) fn expire_codes(&mut self) {
+        for e in self.codes.expire(self.now()) {
+            info!("znp: the install code of {:016X} expired", e.ieee);
+            if let Err(err) = self.drop_tc_key(e.ieee) {
+                warn!("znp: the install code of {:016X} not erased: {err}", e.ieee);
+                self.link_error(&err);
+                return;
+            }
+        }
     }
 
     /// The coordinator's part of a removal (the engine sends

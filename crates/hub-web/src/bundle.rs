@@ -23,15 +23,15 @@ pub const BUILD_PLACEHOLDER: &str = "__UI_BUILD__";
 
 /// Every module source, `web/ui/<name>.html`.
 #[allow(dead_code)]
-pub const SOURCES: [&str; 7] = ["conv", "catalog", "zcl", "ota", "mig", "diag", "radio"];
+pub const SOURCES: [&str; 8] = ["conv", "catalog", "zcl", "ota", "mig", "diag", "radio", "icode"];
 
 /// The modules of a build: name (the `data-mod` of its tab) and whether
 /// the hub's developer mode gates it. The ZCL console: with `advanced`,
 /// always in the developer edition (`dev`); Updates with `ota`; the
-/// migration wizard and the Zigbee radio card (Settings) and the device
-/// page's diagnostics always.
+/// migration wizard and the Zigbee radio card (Settings), the device
+/// page's diagnostics and the install codes (Network) always.
 pub fn modules(f: Features) -> Vec<(&'static str, bool)> {
-    let mut m = std::vec![("conv", false), ("catalog", false), ("mig", false), ("diag", false), ("radio", false)];
+    let mut m = std::vec![("conv", false), ("catalog", false), ("mig", false), ("diag", false), ("radio", false), ("icode", false)];
     if f.advanced || f.dev {
         m.push(("zcl", !f.dev));
     }
