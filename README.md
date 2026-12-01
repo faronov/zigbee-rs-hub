@@ -1436,8 +1436,8 @@ hardware: the 8 MB store. App image vs main (3c777d2, quad PSRAM, CI):
 8 MB (`mqtt,advanced,ota-store`) 2 933 504 B, +131 232 B, 93.3 % of the
 3 MiB slot; 4 MB (`mqtt`, no Zigbee OTA) 2 785 520 B, +3 632 B (generic
 plumbing kept in every image: app clusters and their outcomes, events
-serialized once), 92.4 % of the 2 944 KiB slot; no static RAM. The hub's own update (`firmware/*`)
-takes the app slot from the store ("Updating the hub and its radio"). zigbee-rs devices advertise OTA manufacturer code 0x6D6B
+serialized once), 92.4 % of the 2 944 KiB slot; no static RAM. Open: hub self-OTA must take the
+app-slot lock. zigbee-rs devices advertise OTA manufacturer code 0x6D6B
 (devices on older firmware: one transition file with 0x1234).
 
 ## Updating the hub and its radio
@@ -1447,19 +1447,11 @@ or any API client (device-support 14.12): Home Assistant's update
 entities, `hubctl`, a script. The hub downloads nothing itself: the client
 uploads the release file, the hub checks and writes it.
 
-- **The hub (S3, 8 MB images; `firmware/*`)**: the image goes into the
-  inactive app slot (taken over from the devices' OTA image store, whose
-  images are then gone until the hub restarts) and is selected for the
-  next boot. Refused before anything is written: an image for another
-  chip (the Dongle Max's), another firmware (the bridge), the 4 MB layout,
-  and at the end the other PSRAM variant. The bootloader has **app
-  rollback** (release images after 0.4.4): the new image boots on trial
-  and confirms itself after a minute with its API reachable; a crash or a
-  reset before that boots the previous one. A board installed over USB
-  with 0.4.4 or older keeps that bootloader: its updates work without the
-  way back (`firmware/status` `trial: no_rollback`) until the next USB
-  install. The **4 MB dev layout** has one app slot: `firmware/*` answers
-  `unsupported`; it is updated over USB (the web flasher).
+- **The hub (S3)**: over USB (the web flasher) for now; its own
+  `firmware/*` comes with the safeboot layout. The bootloader already has
+  **app rollback** (release images after 0.4.4): an image selected by an
+  update boots on trial and confirms itself after a minute with its API
+  reachable.
 - **The H2 NCP (`ncp/update/*`, both layouts)**: the zigbee-rs NCP
   release's app file for this board (`zrhp-ncp-h2-br-<ver>-app.bin`;
   optionally its bootloader, partition table and otadata) is staged in

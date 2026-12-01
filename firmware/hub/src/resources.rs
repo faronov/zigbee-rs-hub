@@ -27,13 +27,6 @@ pub fn psram_mode() -> &'static str {
     build_field("psram")
 }
 
-/// `;psram=<mode>;` of [`BUILD`] (its tail, so the image holds it once):
-/// an update image must carry it (`update`).
-#[cfg(feature = "ota-store")]
-pub fn psram_marker() -> &'static [u8] {
-    BUILD.rfind(";psram=").map_or(b"", |at| &BUILD.as_bytes()[at..])
-}
-
 /// The release manifest's board id of this image on `layout`
 /// (tools/release-images.py `BOARDS`).
 #[cfg(feature = "app")]

@@ -537,15 +537,8 @@ fn start_app(backend: hub_app::Backend, verdict: Verdict) {
     stage(5);
     let app = cpu::named(c"app", || hub_app::App::start_backend(backend, app_cfg, catalog));
     let _ = APP.set(app.clone());
-    // The H2's firmware through its ROM loader; the hub's own (8 MB: the
-    // other app slot).
+    // The H2's firmware through its ROM loader.
     app.add_hook(Box::new(ncpflash::NcpHook));
-    #[cfg(feature = "ota-store")]
-    if verdict == Verdict::Ok(hub_core::layout::Layout::Production) {
-        app.add_hook(update::start().hook());
-    }
-    #[cfg(not(feature = "ota-store"))]
-    let _ = verdict;
     ncpflash::after_start();
     #[cfg(feature = "mqtt")]
     let _ = MQTT.set(mqtt::start(&app, resources::get()));

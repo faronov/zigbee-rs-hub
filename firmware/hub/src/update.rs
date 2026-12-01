@@ -1,68 +1,26 @@
-//! The hub's own firmware update on the 8 MB layout (`firmware/*`,
-//! `hub_app::selfupdate`, shared with the Dongle Max): an image goes into
-//! the inactive app slot (taken over from the devices' OTA image store),
-//! checked before anything is written (an ESP32-S3 `tbr-hub` image for
-//! 8 MB of flash), while it arrives (this board's PSRAM variant) and at
-//! the end (SHA-256, `esp_ota_end`), then selected for the next boot.
+//! The running image's trial after an update, and the updaters' threads.
 //!
 //! The bootloader has app rollback (`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`,
-//! release images after 0.4.4): the new image boots on trial and confirms itself
-//! ([`confirm_when_healthy`]) once it has run [`CONFIRM_AFTER`] with its API
-//! reachable (hub mode: the app started and Wi-Fi up with an address, or an
-//! API session open, e.g. over USB; bridge mode: the console runs). Any
-//! reset before that, a crash or a power cut, boots the previous image. A
-//! bootloader of 0.4.4 or older (installed over USB) has no rollback: the
-//! update works, without the way back (`trial: no_rollback`) until the next
-//! USB install.
+//! release images after 0.4.4): an image selected by an update boots on
+//! trial and confirms itself ([`confirm_when_healthy`]) once it has run
+//! [`CONFIRM_AFTER`] with its API reachable (hub mode: the app started and
+//! Wi-Fi up with an address, or an API session open, e.g. over USB; bridge
+//! mode: the console runs). Any reset before that, a crash or a power cut,
+//! makes the bootloader leave it. A bootloader of 0.4.4 or older (installed
+//! over USB) has no rollback (`trial: no_rollback`).
 //!
-//! Only the 8 MB images have the service (feature `ota-store`, which the
-//! 8 MB builds enable: the inactive slot is shared with the OTA image
-//! store), and only on the 8 MB layout. The 4 MB dev layout has one app
-//! slot: `firmware/*` answers `unsupported` (hub-app's optional services).
+//! The S3's own `firmware/*` comes with the safeboot layout (the 8 MB
+//! table's A/B slots cannot hold the image with the online update); until
+//! then the S3 is updated over USB, its H2 through `ncp/update/*`.
 
-use std::sync::OnceLock;
 use std::time::Duration;
 
-use hub_app::selfupdate::{Firmware, Trial};
+use hub_app::selfupdate::Trial;
 use log::{info, warn};
 use zrh_espapp::ota;
 
 /// Healthy run before an image on trial confirms itself.
 pub const CONFIRM_AFTER: Duration = Duration::from_secs(60);
-/// Flash size code of the 8 MB images' header.
-#[cfg(feature = "ota-store")]
-const FLASH_8MB: u8 = 3;
-
-static FW: OnceLock<Firmware> = OnceLock::new();
-
-/// The update service (8 MB layout only).
-#[cfg(feature = "ota-store")]
-pub fn start() -> &'static Firmware {
-    FW.get_or_init(|| {
-        let policy = hub_app::selfupdate::Policy {
-            image: "tbr-hub-",
-            chip: hub_core::espimage::chip::ESP32S3,
-            flash_size: Some(FLASH_8MB),
-            needle: Some((
-                crate::resources::psram_marker(),
-                if crate::resources::psram_mode() == "octal" {
-                    "built for quad PSRAM; this board has octal PSRAM (the hub application would not start)"
-                } else {
-                    "built for octal PSRAM; this board has quad PSRAM or none (the hub application would not start)"
-                },
-            )),
-            stock: None,
-            app_slot: true,
-            board: crate::resources::board_id(hub_core::layout::Layout::Production),
-        };
-        Firmware::new(Box::new(ota::EspOta::new(true)), policy)
-    })
-}
-
-/// `firmware/status` once the service runs.
-pub fn status() -> Option<serde_json::Value> {
-    FW.get().map(Firmware::status)
-}
 
 /// A thread (one `spawn` instantiation for the updaters' closures).
 pub fn spawn(name: &str, stack: usize, f: Box<dyn FnOnce() + Send>) -> std::io::Result<()> {

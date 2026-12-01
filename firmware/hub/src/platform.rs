@@ -60,9 +60,6 @@ impl hub_app::Platform for S3 {
         {
             v["limits"]["ota_streams"] = r.ota_streams.into();
         }
-        if let Some(f) = crate::update::status() {
-            v["firmware"] = f;
-        }
         v
     }
     fn heap(&self) -> Option<(usize, usize)> {

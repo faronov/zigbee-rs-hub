@@ -97,18 +97,14 @@ install instructions and the list of merged pull requests. A pre-release
   `hub rom`. Each reset is in the hub's log, in `network/diagnostics`
   (`watchdog`: resets, the last reason, the backoff, what holds it) and
   in the network log (`ncp_reset`).
-- **The Thread BR hub updates itself** (8 MB images): Settings › Hub
-  firmware in the web UI, or the API's `firmware/*` (as on the Dongle
-  Max, now one shared implementation), so Home Assistant can offer the
-  update too. The image goes into the other app slot and is checked
-  before anything is written: a Dongle Max image, a 4 MB image or the
-  bridge is refused at once, the other PSRAM variant at the end. **App
-  rollback**: the new firmware boots on trial and confirms itself after a
-  minute with its API reachable; a crash or a reset before that brings
-  the previous firmware back. Boards installed over USB with 0.4.4 or
-  older keep their bootloader without rollback until the next USB
-  install (their updates still work). The 4 MB dev layout has one app
-  slot: `firmware/*` answers `unsupported` there.
+- **One self-update for the gateway hubs** (`firmware/*`,
+  `hub_app::selfupdate`): the Dongle Max's and the SLZB-06's update is
+  one shared implementation, which checks the first chunk before anything
+  is written (an ESP image for this chip and this firmware family) and
+  the whole image at the end. The Thread BR hub's own update comes with
+  the safeboot layout; its bootloader already has **app rollback**: an
+  image selected by an update boots on trial and confirms itself after a
+  minute with its API reachable.
 - **The hub flashes its H2 NCP itself** (both layouts): Settings › Zigbee
   radio firmware, or `ncp/update/*` with the same requests as the Dongle
   Max's MG24 updater. Upload the zigbee-rs NCP release's
@@ -125,7 +121,7 @@ install instructions and the list of merged pull requests. A pre-release
 
 - `firmware/status` gains `trial`, `board` and `busy`; the hub's update
   and an NCP flash exclude each other on both hubs.
-- `hub/system` `build.board` and `firmware` on the Thread BR hub.
+- `hub/system` `build.board` on the Thread BR hub.
 - `ncp/update/status` gains `chip` (`EFR32MG24`, `ESP32-H2`).
 - The web UI's firmware cards are in every image (shown by the hub's
   maintenance features).
