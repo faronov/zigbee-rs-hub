@@ -11,21 +11,22 @@ publish = false
 [dependencies]
 libc = "0.2"
 log = "0.4"
-hub-coord = { workspace = true, optional = true }
+# The link's thread named on the RTOS too (`hub_coord::thread`), the
+# watchdog's `RemoteLink`.
+hub-coord = { workspace = true }
 hub-ncp = { workspace = true, optional = true }
 hub-ezsp = { workspace = true, optional = true }
 
 [dev-dependencies]
-hub-coord = { workspace = true }
 hub-ncp = { workspace = true, features = ["sim"] }
 hub-ezsp = { workspace = true, features = ["sim"] }
 
 [features]
 default = []
 # PortRx/PortTx of the ZRHP host core (hub-ncp).
-zrhp = ["dep:hub-ncp", "dep:hub-coord"]
+zrhp = ["dep:hub-ncp"]
 # Transport of the EZSP host (hub-ezsp).
-ezsp = ["dep:hub-ezsp", "dep:hub-coord"]
+ezsp = ["dep:hub-ezsp"]
 # A loopback bridge to a simulated NCP (tests, desktop tools).
 bridge = []
 

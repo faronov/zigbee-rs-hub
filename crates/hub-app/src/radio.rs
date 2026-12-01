@@ -155,13 +155,20 @@ fn probe_on(link: &hub_link::TcpLink, baud: Option<u32>, cookie: u32, connect: D
         use crate::backend::select::ProbeTimes;
         let times = ProbeTimes { ezsp_rstack_ms: 2500, ..ProbeTimes::default() };
         let port: hub_ezsp::host::DynTransport = Box::new(link.port());
-        let r = std::thread::Builder::new()
-            .name("radio-probe".into())
-            .stack_size(PROBE_STACK)
-            .spawn(move || crate::backend::select::probe_ezsp(port, hub_ezsp::SystemClock::default(), times))
-            .map_err(|e| format!("the probe's thread: {e}"))
-            .and_then(|h| h.join().map_err(|_| "the probe panicked".to_string()))
-            .and_then(|r| r);
+        // The result through a slot, not a channel (one of this type is
+        // some 4 KB of code).
+        let slot = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let put = slot.clone();
+        let r = hub_coord::thread::spawn("radio-probe", PROBE_STACK, move || {
+            let found = crate::backend::select::probe_ezsp(port, hub_ezsp::SystemClock::default(), times);
+            *put.lock().unwrap_or_else(|p| p.into_inner()) = Some(found);
+        })
+        .map_err(|e| format!("the probe's thread: {e}"))
+        .and_then(|h| {
+            let _ = h.join();
+            slot.lock().unwrap_or_else(|p| p.into_inner()).take().ok_or_else(|| "the probe panicked".to_string())
+        })
+        .and_then(|r| r);
         match r {
             Ok(f) => return Ok(f),
             Err(e) => why.push(format!("EZSP: {e}")),

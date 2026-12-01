@@ -350,10 +350,7 @@ impl TcpLink {
             }),
         });
         let worker = sh.clone();
-        std::thread::Builder::new()
-            .name("radio-tcp".into())
-            .stack_size(stack)
-            .spawn(move || run(&worker))?;
+        hub_coord::thread::spawn("radio-tcp", stack, move || run(&worker))?;
         Ok(TcpLink(sh))
     }
 
