@@ -6,18 +6,22 @@
 //!
 //! One thread per connection. A request head must arrive whole within
 //! [`ServerOptions::head_timeout`] (a peer that sends part of one and waits
-//! is closed then), and one address holds at most
+//! is closed then), a WebSocket session must authenticate within
+//! [`ServerOptions::auth_timeout`], and one address holds at most
 //! [`ServerOptions::max_per_ip`] connections, so a few slow or stuck
 //! clients cannot take every connection. A WebSocket connection's thread
 //! reads with a short timeout and sends the app's frames in between; a peer
 //! that stops reading is dropped by the write timeout, a silent one by the
-//! app's keepalive pings.
+//! app's keepalive pings. A message or frame longer than
+//! [`ServerOptions::max_message`] closes the session (1009) before it is
+//! buffered.
 //!
 //! Home Assistant ingress ([`ServerOptions::trusted_proxy`]): a WebSocket
 //! upgrade that carries `X-Ingress-Path` and comes from the Supervisor's
 //! proxy address is authenticated already (Home Assistant checked its
 //! user), as an in-process session is; any other connection authenticates
-//! with the token.
+//! with the token. The proxy has [`ServerOptions::ingress_reserve`] of the
+//! connections to itself, so other peers cannot lock Home Assistant out.
 
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
@@ -29,8 +33,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use hub_app::{App, SessionSink};
-use tungstenite::protocol::CloseFrame;
 use tungstenite::protocol::frame::coding::CloseCode;
+use tungstenite::protocol::{CloseFrame, WebSocketConfig};
 use tungstenite::{Message, WebSocket};
 
 /// What the server accepts.
@@ -41,6 +45,10 @@ pub struct ServerOptions {
     pub trusted_proxy: Option<IpAddr>,
     /// Connections served at once; more are refused (503).
     pub max_connections: usize,
+    /// Of [`Self::max_connections`], those only the trusted proxy may take
+    /// (none without one): other peers are refused (503) when just these
+    /// are left.
+    pub ingress_reserve: usize,
     /// Connections from one address at once; more are refused (503). The
     /// trusted proxy's are not counted: every Home Assistant user comes
     /// through it.
@@ -48,6 +56,13 @@ pub struct ServerOptions {
     /// A request head that has not arrived whole this long after the
     /// connection was accepted closes it (408).
     pub head_timeout: Duration,
+    /// A WebSocket session that has not authenticated (`auth_ok`) this long
+    /// after its upgrade is closed (1008).
+    pub auth_timeout: Duration,
+    /// The longest WebSocket message (and frame) taken; a longer one closes
+    /// the session (1009). Clients send requests of a few kilobytes (the
+    /// firmware takes 16 KiB frames).
+    pub max_message: usize,
     /// A WebSocket peer that takes no frame for this long is dropped.
     pub write_timeout: Duration,
 }
@@ -57,8 +72,11 @@ impl Default for ServerOptions {
         Self {
             trusted_proxy: None,
             max_connections: 64,
+            ingress_reserve: 8,
             max_per_ip: 16,
             head_timeout: Duration::from_secs(5),
+            auth_timeout: Duration::from_secs(10),
+            max_message: 64 * 1024,
             write_timeout: Duration::from_secs(30),
         }
     }
@@ -165,6 +183,16 @@ fn timed_out(e: &tungstenite::Error) -> bool {
     matches!(e, tungstenite::Error::Io(io) if matches!(io.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut))
 }
 
+/// Whether the app's `frame` accepts the session's authentication.
+fn auth_ok(frame: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(frame).is_ok_and(|v| v["type"] == "auth_ok")
+}
+
+/// A peer's address, an IPv4 one as such on a dual-stack listener.
+fn peer_ip(peer: &std::net::SocketAddr) -> IpAddr {
+    peer.ip().to_canonical()
+}
+
 /// How a connection continues after its request head.
 #[derive(Debug, PartialEq, Eq)]
 enum Next {
@@ -177,7 +205,8 @@ enum Next {
 /// Whether a request (`head`, lower case) from `peer` came through Home
 /// Assistant's ingress proxy: from its address, with its header.
 fn through_ingress(head: &str, peer: Option<IpAddr>, opts: &ServerOptions) -> bool {
-    opts.trusted_proxy.is_some_and(|p| peer == Some(p))
+    opts.trusted_proxy
+        .is_some_and(|p| peer == Some(p.to_canonical()))
         && head.lines().any(|l| l.starts_with("x-ingress-path:"))
 }
 
@@ -194,7 +223,7 @@ fn http_page(
         .lines()
         .any(|l| l.starts_with("upgrade:") && l.contains("websocket"))
     {
-        let peer = stream.peer_addr().ok().map(|a| a.ip());
+        let peer = stream.peer_addr().ok().map(|a| peer_ip(&a));
         return Ok(Next::Upgrade {
             trusted: through_ingress(&head, peer, opts),
         });
@@ -349,7 +378,10 @@ fn connection(app: App, mut stream: TcpStream, opts: &ServerOptions, stop: &Atom
         pos: 0,
         stream,
     };
-    let mut ws = match tungstenite::accept(prefixed) {
+    let config = WebSocketConfig::default()
+        .max_message_size(Some(opts.max_message))
+        .max_frame_size(Some(opts.max_message));
+    let mut ws = match tungstenite::accept_with_config(prefixed, Some(config)) {
         Ok(ws) => ws,
         Err(e) => {
             log::warn!("ws {peer}: handshake: {e}");
@@ -377,6 +409,8 @@ fn connection(app: App, mut stream: TcpStream, opts: &ServerOptions, stop: &Atom
         "ws {peer}: session {sid}{}",
         if trusted { " (ingress)" } else { "" }
     );
+    let mut authed = trusted;
+    let auth_by = Instant::now() + opts.auth_timeout;
     'conn: loop {
         if stop.load(Ordering::Relaxed) {
             // What the app answered last (a `hub/reboot`) goes first.
@@ -395,6 +429,15 @@ fn connection(app: App, mut stream: TcpStream, opts: &ServerOptions, stop: &Atom
             Ok(Message::Close(_)) => break,
             Ok(_) => {}
             Err(e) if timed_out(&e) => {}
+            Err(tungstenite::Error::Capacity(e)) => {
+                log::warn!("ws {peer}: {e}");
+                let _ = ws.close(Some(CloseFrame {
+                    code: CloseCode::Size,
+                    reason: "message too long".into(),
+                }));
+                let _ = ws.flush();
+                break;
+            }
             Err(e) => {
                 log::info!("ws {peer}: {e}");
                 break;
@@ -402,7 +445,12 @@ fn connection(app: App, mut stream: TcpStream, opts: &ServerOptions, stop: &Atom
         }
         while let Ok(out) = rx.try_recv() {
             let sent = match out {
-                Out::Text(frame) => ws.send(Message::text(frame)),
+                Out::Text(frame) => {
+                    if !authed && auth_ok(&frame) {
+                        authed = true;
+                    }
+                    ws.send(Message::text(frame))
+                }
                 Out::Ping => ws.send(Message::Ping(Vec::new().into())),
                 Out::Close => {
                     let _ = ws.close(Some(CloseFrame {
@@ -417,6 +465,18 @@ fn connection(app: App, mut stream: TcpStream, opts: &ServerOptions, stop: &Atom
                 log::info!("ws {peer}: {e}");
                 break 'conn;
             }
+        }
+        if !authed && Instant::now() >= auth_by {
+            log::info!(
+                "ws {peer}: not authenticated within {:?}",
+                opts.auth_timeout
+            );
+            let _ = ws.close(Some(CloseFrame {
+                code: CloseCode::Policy,
+                reason: "authentication timed out".into(),
+            }));
+            let _ = ws.flush();
+            break;
         }
     }
     open.store(false, Ordering::Relaxed);
@@ -457,8 +517,8 @@ pub fn run(
         }
         match listener.accept() {
             Ok((stream, peer)) => {
-                let ip = peer.ip();
-                let counted = opts.trusted_proxy != Some(ip);
+                let ip = peer_ip(&peer);
+                let counted = opts.trusted_proxy.map(|p| p.to_canonical()) != Some(ip);
                 let Some(slot) = slots.take(ip, counted, &opts) else {
                     refuse(&stream, "503 Service Unavailable");
                     refused.note(&peer, &opts);
@@ -495,11 +555,17 @@ struct Slots {
 }
 
 impl Slots {
-    /// A slot for a connection from `ip` (`counted`: against its address's
-    /// limit too); `None` when the server or the address is full.
+    /// A slot for a connection from `ip` (`counted`: not the trusted
+    /// proxy's, so against its address's limit and outside the proxy's
+    /// reserve); `None` when the server or the address is full.
     fn take(self: &Arc<Self>, ip: IpAddr, counted: bool, opts: &ServerOptions) -> Option<Slot> {
         let mut by_ip = self.by_ip.lock().unwrap_or_else(|p| p.into_inner());
-        if self.active.load(Ordering::Relaxed) >= opts.max_connections {
+        let reserve = if counted && opts.trusted_proxy.is_some() {
+            opts.ingress_reserve.min(opts.max_connections)
+        } else {
+            0
+        };
+        if self.active.load(Ordering::Relaxed) + reserve >= opts.max_connections {
             return None;
         }
         if counted {
@@ -553,10 +619,15 @@ impl Refused {
             .is_none_or(|t| t.elapsed() >= Duration::from_secs(10))
         {
             log::warn!(
-                "{peer}: refused ({} refused since the last warning; at most {} connections, {} per address)",
+                "{peer}: refused ({} refused since the last warning; at most {} connections, {} per address, {} kept for ingress)",
                 self.since_log,
                 opts.max_connections,
-                opts.max_per_ip
+                opts.max_per_ip,
+                if opts.trusted_proxy.is_some() {
+                    opts.ingress_reserve
+                } else {
+                    0
+                }
             );
             self.since_log = 0;
             self.logged = Some(Instant::now());
@@ -659,5 +730,62 @@ mod tests {
             !through_ingress(ingress, Some(proxy), &ServerOptions::default()),
             "no proxy configured"
         );
+        let mapped: std::net::SocketAddr = "[::ffff:172.30.32.2]:40000".parse().unwrap();
+        assert!(
+            through_ingress(ingress, Some(peer_ip(&mapped)), &opts),
+            "the proxy on a dual-stack listener"
+        );
+    }
+
+    #[test]
+    fn other_peers_leave_the_ingress_reserve() {
+        let proxy: IpAddr = "172.30.32.2".parse().unwrap();
+        let lan = |i: u8| IpAddr::from([192, 168, 1, i]);
+        let opts = ServerOptions {
+            trusted_proxy: Some(proxy),
+            max_connections: 6,
+            ingress_reserve: 2,
+            ..Default::default()
+        };
+        let slots = Arc::new(Slots::default());
+        let mut held: Vec<Slot> = (1..=4)
+            .map(|i| slots.take(lan(i), true, &opts).expect("a LAN slot"))
+            .collect();
+        assert!(
+            slots.take(lan(9), true, &opts).is_none(),
+            "into the reserve"
+        );
+        held.push(slots.take(proxy, false, &opts).expect("the proxy's"));
+        held.push(slots.take(proxy, false, &opts).expect("the proxy's"));
+        assert!(slots.take(proxy, false, &opts).is_none(), "all taken");
+        held.truncate(3);
+        assert!(
+            slots.take(lan(9), true, &opts).is_some(),
+            "a LAN slot again"
+        );
+
+        // Without a proxy nothing is kept.
+        let opts = ServerOptions {
+            trusted_proxy: None,
+            ..opts
+        };
+        let slots = Arc::new(Slots::default());
+        let held: Vec<Slot> = (1..=6)
+            .map(|i| slots.take(lan(i), true, &opts).expect("a slot"))
+            .collect();
+        assert_eq!(held.len(), 6);
+        assert!(slots.take(lan(9), true, &opts).is_none());
+    }
+
+    #[test]
+    fn auth_ok_is_recognised() {
+        assert!(auth_ok(
+            r#"{"type":"auth_ok","hub":"zigbee-rs-hub","api_version":"1.8","zdef_versions":[1],"features":[]}"#
+        ));
+        assert!(!auth_ok(
+            r#"{"type":"auth_required","hub":"x","api_version":"1.8"}"#
+        ));
+        assert!(!auth_ok(r#"{"type":"auth_invalid","message":"auth_ok"}"#));
+        assert!(!auth_ok("auth_ok"));
     }
 }

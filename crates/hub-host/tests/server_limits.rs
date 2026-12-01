@@ -1,7 +1,9 @@
 //! The HTTP server against clients that send part of a request and wait:
 //! they are closed when the request head's deadline passes (the server
 //! waits in reads, it does not spin), so they cannot keep every connection
-//! busy, and one address holds at most its share of the connections.
+//! busy, and one address holds at most its share of the connections. A
+//! WebSocket session that does not authenticate is closed at its deadline,
+//! and an oversized message closes its session unread.
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -17,6 +19,7 @@ use hub_ncp::sim::SimNcp;
 use hub_ncp::store::Store;
 use hub_ncp::transport::{Line, pipe};
 use tungstenite::Message;
+use tungstenite::protocol::frame::coding::CloseCode;
 
 /// One test at a time: the first measures the process's CPU time.
 static ONE: Mutex<()> = Mutex::new(());
@@ -207,5 +210,150 @@ fn one_address_holds_at_most_its_share() {
     for s in &mut held {
         assert_eq!(answer(s, Duration::from_millis(50)), "", "refused");
     }
+    r.finish();
+}
+
+type Ws = tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<TcpStream>>;
+
+/// A WebSocket session of `r` (its `auth_required` read), reading with a
+/// short timeout.
+fn session(r: &Running) -> Ws {
+    let (mut ws, _) = tungstenite::connect(format!("ws://127.0.0.1:{}/api", r.port)).unwrap();
+    if let tungstenite::stream::MaybeTlsStream::Plain(s) = ws.get_ref() {
+        s.set_read_timeout(Some(Duration::from_millis(100)))
+            .unwrap();
+    }
+    let first = next(&mut ws, Duration::from_secs(5)).unwrap();
+    assert!(first.contains("auth_required"), "{first}");
+    ws
+}
+
+/// The session's next text frame within `wait`: `Err` with the close code
+/// (`None`: closed without one, or reset) when it ends first.
+fn next(ws: &mut Ws, wait: Duration) -> Result<String, Option<CloseCode>> {
+    let until = Instant::now() + wait;
+    loop {
+        match ws.read() {
+            Ok(Message::Text(t)) => return Ok(t.to_string()),
+            Ok(Message::Close(f)) => return Err(f.map(|f| f.code)),
+            Ok(_) => {}
+            Err(tungstenite::Error::Io(e))
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                assert!(Instant::now() < until, "nothing within {wait:?}");
+            }
+            Err(_) => return Err(None),
+        }
+    }
+}
+
+/// The result of request `id` (other frames skipped).
+fn result(ws: &mut Ws, id: u64) -> Result<serde_json::Value, Option<CloseCode>> {
+    loop {
+        let v: serde_json::Value =
+            serde_json::from_str(&next(ws, Duration::from_secs(10))?).unwrap();
+        if v["type"] == "result" && v["id"] == id {
+            return Ok(v);
+        }
+    }
+}
+
+fn send(ws: &mut Ws, v: serde_json::Value) {
+    ws.send(Message::text(v.to_string())).unwrap();
+}
+
+#[test]
+fn sessions_that_do_not_authenticate_are_closed() {
+    let _one = ONE.lock().unwrap_or_else(|p| p.into_inner());
+    let auth_timeout = Duration::from_millis(1500);
+    let r = Running::start(ServerOptions {
+        auth_timeout,
+        ..ServerOptions::default()
+    });
+    let t0 = Instant::now();
+    let mut idle = session(&r);
+    let mut wrong = session(&r);
+    send(
+        &mut wrong,
+        serde_json::json!({"type": "auth", "token": "guess"}),
+    );
+    let mut ok = session(&r);
+    send(
+        &mut ok,
+        serde_json::json!({"type": "auth", "token": "secret"}),
+    );
+    let answer = next(&mut ok, Duration::from_secs(5)).unwrap();
+    assert!(answer.contains("\"auth_ok\""), "{answer}");
+
+    assert_eq!(
+        next(&mut idle, Duration::from_secs(5)),
+        Err(Some(CloseCode::Policy))
+    );
+    assert!(t0.elapsed() >= auth_timeout - Duration::from_millis(200));
+    let closed = loop {
+        match next(&mut wrong, Duration::from_secs(5)) {
+            Ok(frame) => assert!(frame.contains("auth_invalid"), "{frame}"),
+            Err(code) => break code,
+        }
+    };
+    assert!(
+        matches!(closed, Some(CloseCode::Policy) | None),
+        "{closed:?}"
+    );
+
+    // The authenticated one is served past the deadline.
+    thread::sleep(Duration::from_millis(500));
+    send(&mut ok, serde_json::json!({"id": 1, "type": "hub/info"}));
+    assert_eq!(result(&mut ok, 1).unwrap()["success"], true);
+    drop(ok);
+    r.finish();
+}
+
+#[test]
+fn oversized_messages_close_the_session() {
+    let _one = ONE.lock().unwrap_or_else(|p| p.into_inner());
+    let r = Running::start(ServerOptions {
+        max_message: 32 * 1024,
+        ..ServerOptions::default()
+    });
+    let mut ws = session(&r);
+    send(
+        &mut ws,
+        serde_json::json!({"type": "auth", "token": "secret"}),
+    );
+    assert!(
+        next(&mut ws, Duration::from_secs(5))
+            .unwrap()
+            .contains("auth_ok")
+    );
+    // A request of the size the firmware takes is served.
+    let pad = "x".repeat(15 * 1024);
+    send(
+        &mut ws,
+        serde_json::json!({"id": 1, "type": "hub/info", "pad": pad}),
+    );
+    assert_eq!(result(&mut ws, 1).unwrap()["success"], true);
+    // A longer one than the limit ends the session unanswered.
+    let pad = "x".repeat(40 * 1024);
+    let _ = ws.send(Message::text(
+        serde_json::json!({"id": 2, "type": "hub/info", "pad": pad}).to_string(),
+    ));
+    let end = result(&mut ws, 2).unwrap_err();
+    assert!(matches!(end, Some(CloseCode::Size) | None), "{end:?}");
+    // The server goes on.
+    let mut again = session(&r);
+    send(
+        &mut again,
+        serde_json::json!({"type": "auth", "token": "secret"}),
+    );
+    assert!(
+        next(&mut again, Duration::from_secs(5))
+            .unwrap()
+            .contains("auth_ok")
+    );
+    drop(again);
     r.finish();
 }
