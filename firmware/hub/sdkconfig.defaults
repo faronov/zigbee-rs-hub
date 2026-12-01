@@ -63,6 +63,14 @@ CONFIG_LWIP_IPV6=n
 # 48 KiB of flash and 4.8 KiB of internal RAM (2.6 KiB IRAM, 2.3 KiB DRAM).
 CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_SILENT=y
 
+# Sockets: the HTTP server's 7 (`hub_core::resources`) and its 3 internal
+# ones, the MQTT client, a remote radio's link and the probe of
+# `hub/radio/set` (`docs/remote-radio.md`), and headroom (the default 10
+# were all the HTTP server's). Each costs 20 B of internal RAM (lwIP's
+# socket table, measured: 16 take 320 B); its connection's memory comes
+# from the heap only while it is open.
+CONFIG_LWIP_MAX_SOCKETS=16
+
 # SNTP: up to three servers (hub/time/set).
 CONFIG_LWIP_SNTP_MAX_SERVERS=3
 

@@ -35,8 +35,11 @@ CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
 # each) 10 -> 6. Its dynamic buffers and lwIP's go to PSRAM (above).
 CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=6
 # Sockets: the HTTP server's 7 (`hub_core::resources`) + its 3, the MQTT
-# client, SNTP and DNS.
-CONFIG_LWIP_MAX_SOCKETS=13
+# client, SNTP and DNS, a remote radio's link and the probe of
+# `hub/radio/set` (`docs/remote-radio.md`), and headroom. Each costs 20 B
+# of internal RAM (lwIP's socket table; 16 take 320 B); its connection's
+# memory comes from the heap only while it is open.
+CONFIG_LWIP_MAX_SOCKETS=16
 
 # No core dump: the stock table has no `coredump` partition. The panic
 # recorder keeps the last panic in RTC memory (`info`).

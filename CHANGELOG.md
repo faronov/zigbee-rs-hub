@@ -86,10 +86,13 @@ install instructions and the list of merged pull requests. A pre-release
   closes every connection at once (its one client slot taken), raise a
   warning; such short connections are retried with a growing delay, not
   in a loop, and the warning ends once a connection proves stable. The
-  bridges are plain TCP without authentication: keep them on a trusted
-  LAN, Ethernet recommended. API 1.7: `hub/radio`, `hub/radio/set`, and
-  the link's status as `radio` in `hub/info`, `network/info`,
-  `network/diagnostics` and `hub/system`. `hubctl --tcp HOST[:PORT]`.
+  Thread BR images have 16 sockets instead of 10 (the web server's took
+  all 10; the gateway images had 13), for the link, the probe of `auto`
+  and MQTT next to the web server. The bridges are plain TCP without
+  authentication: keep them on a trusted LAN, Ethernet recommended. API
+  1.7: `hub/radio`, `hub/radio/set`, and the link's status as `radio` in
+  `hub/info`, `network/info`, `network/diagnostics` and `hub/system`.
+  `hubctl --tcp HOST[:PORT]`.
 
 ### Experimental
 
