@@ -56,11 +56,10 @@ pub fn aes_mmo_hash(msg: &[u8]) -> [u8; 16] {
             *h = o ^ m;
         }
     };
-    let mut chunks = msg.chunks_exact(16);
-    for c in chunks.by_ref() {
-        step(c.try_into().expect("16 bytes"));
+    let (blocks, rest) = msg.as_chunks::<16>();
+    for b in blocks {
+        step(b);
     }
-    let rest = chunks.remainder();
     let mut last = [0u8; 16];
     last[..rest.len()].copy_from_slice(rest);
     last[rest.len()] = 0x80;
@@ -142,7 +141,12 @@ pub fn hex_bytes(text: &str) -> Result<Vec<u8>, IcError> {
     if digits.len() % 2 != 0 {
         return Err(IcError::OddDigits);
     }
-    Ok(digits.chunks_exact(2).map(|p| p[0] << 4 | p[1]).collect())
+    Ok(digits
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|[h, l]| h << 4 | l)
+        .collect())
 }
 
 /// An IEEE address as written (most significant byte first): 16 hex
