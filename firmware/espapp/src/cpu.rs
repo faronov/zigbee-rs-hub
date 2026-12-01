@@ -1,6 +1,7 @@
 //! `hub cpu [ms]`: CPU use per FreeRTOS task over a window (run-time
 //! stats, `CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS`), and FreeRTOS names
-//! for the Rust threads, which are otherwise all `pthread`.
+//! for the Rust threads, which are otherwise all `pthread` ([`task_name`]
+//! for `hub_coord::thread`, [`named`] for whole subsystems).
 
 use std::ffi::CStr;
 use std::time::Duration;
@@ -68,6 +69,32 @@ pub fn report(window: Duration) -> String {
         );
     }
     s
+}
+
+/// `hub_coord::thread`'s namer: the threads the caller spawns next get
+/// `name` as their FreeRTOS task name (15 characters at most); the returned
+/// function restores the caller's pthread configuration.
+pub fn task_name(name: &str) -> Box<dyn FnOnce()> {
+    // pthread_create copies the name into the task.
+    let mut buf = Box::new([0u8; 16]);
+    let n = name.len().min(buf.len() - 1);
+    buf[..n].copy_from_slice(&name.as_bytes()[..n]);
+    let prev = unsafe {
+        let mut prev = sys::esp_pthread_get_default_config();
+        // Without a configuration of its own (ESP_ERR_NOT_FOUND) the
+        // thread gets the default one, not the zeroed `prev`.
+        if sys::esp_pthread_get_cfg(&mut prev) != sys::ESP_OK {
+            prev = sys::esp_pthread_get_default_config();
+        }
+        let mut cfg = prev;
+        cfg.thread_name = buf.as_ptr().cast();
+        sys::esp_pthread_set_cfg(&cfg);
+        prev
+    };
+    Box::new(move || unsafe {
+        sys::esp_pthread_set_cfg(&prev);
+        drop(buf);
+    })
 }
 
 /// Runs `f` so that the threads it spawns (and theirs) are named `name`.

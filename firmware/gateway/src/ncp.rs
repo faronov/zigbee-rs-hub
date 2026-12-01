@@ -163,16 +163,10 @@ fn firmware_id() -> String {
     hex(&unsafe { &*esp_idf_svc::sys::esp_app_get_description() }.app_elf_sha256[..8])
 }
 
-/// The last boot ended in a panic or a watchdog reset.
+/// The last boot crashed: its panic handler ran (a watchdog reset from a
+/// debugger or flash tool is no crash, `cpanic::reset_kind`).
 fn crash_reset() -> bool {
-    use esp_idf_svc::sys;
-    matches!(
-        unsafe { sys::esp_reset_reason() },
-        sys::esp_reset_reason_t_ESP_RST_PANIC
-            | sys::esp_reset_reason_t_ESP_RST_INT_WDT
-            | sys::esp_reset_reason_t_ESP_RST_TASK_WDT
-            | sys::esp_reset_reason_t_ESP_RST_WDT
-    )
+    zrh_espapp::cpanic::crashed_last_boot()
 }
 
 /// The operator (`ncp/update/reset`, `ncp/backend/set`) and a new NCP
@@ -186,7 +180,7 @@ fn clear_guard() {
 /// `select::ZRHP_BACKEND_WINDOW`; then the boot's ZRHP path ran through.
 pub fn guard_backend_start() {
     NvsGuard.update(&mut ZrhpGuard::arm);
-    let spawned = std::thread::Builder::new().name("ncp-guard".into()).stack_size(6144).spawn(|| {
+    let spawned = hub_coord::thread::spawn("ncp-guard", 6144, || {
         let t0 = Instant::now();
         let left = || select::ZRHP_BACKEND_WINDOW.saturating_sub(t0.elapsed());
         let app = loop {
@@ -214,7 +208,7 @@ pub fn guard_backend_start() {
 /// A boot that skips ZRHP: once it ran `select::ZRHP_RETRY_AFTER` without
 /// a crash, the next boot tries ZRHP once more.
 fn guard_retry_later() {
-    let spawned = std::thread::Builder::new().name("ncp-guard".into()).stack_size(6144).spawn(|| {
+    let spawned = hub_coord::thread::spawn("ncp-guard", 6144, || {
         std::thread::sleep(select::ZRHP_RETRY_AFTER);
         NvsGuard.update(&mut ZrhpGuard::clean_uptime);
         info!("ncp: no crash in {} min with ZRHP skipped: the next boot tries ZRHP once more", select::ZRHP_RETRY_AFTER.as_secs() / 60);
@@ -344,10 +338,13 @@ const DETECT_STACK: usize = 16 * 1024;
 /// thread of its own, joined).
 pub fn boot_detect(board: &BoardProfile) -> Detection {
     let b = *board;
-    let run = std::thread::Builder::new().name("ncp-detect".into()).stack_size(DETECT_STACK).spawn(move || detect_now(&b));
-    match run.map(|h| h.join()) {
-        Ok(Ok(d)) => d,
-        Ok(Err(_)) | Err(_) => {
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    let run = hub_coord::thread::spawn("ncp-detect", DETECT_STACK, move || {
+        let _ = tx.send(detect_now(&b));
+    });
+    match run.ok().and_then(|h| h.join().ok()).and_then(|()| rx.try_recv().ok()) {
+        Some(d) => d,
+        None => {
             // No probe ran (or it panicked): the last backend, parked.
             error!("ncp: the backend detection failed; the UART stays parked");
             lines::reset_to_app();
@@ -686,7 +683,7 @@ pub fn start(o: StartOpts) -> Result<J, ApiError> {
         }
         *j = Job { running: true, phase: "starting", ..Job::default() };
     }
-    let spawned = std::thread::Builder::new().name("ncp-flash".into()).stack_size(16 * 1024).spawn(move || {
+    let spawned = hub_coord::thread::spawn("ncp-flash", 16 * 1024, move || {
         let r = job(&image, o);
         let mut j = JOB.lock().unwrap();
         j.running = false;
@@ -948,7 +945,7 @@ fn spawn_restore() -> bool {
         }
         *r = true;
     }
-    let spawned = std::thread::Builder::new().name("ncp-restore".into()).stack_size(12 * 1024).spawn(|| {
+    let spawned = hub_coord::thread::spawn("ncp-restore", 12 * 1024, || {
         let r = restore_kept();
         let mut st = state();
         match &r {
@@ -1106,7 +1103,7 @@ pub fn reset_request() -> Result<(), ApiError> {
     }
     clear_guard();
     lines::reset_to_app();
-    std::thread::Builder::new().stack_size(8192).spawn(restart_hub).map(drop).map_err(|e| api("failed", format!("thread: {e}")))
+    hub_coord::thread::spawn("hub-restart", 8192, restart_hub).map(drop).map_err(|e| api("failed", format!("thread: {e}")))
 }
 
 /// `ncp/*` requests (maintenance feature `ncp_update`).

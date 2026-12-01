@@ -202,7 +202,7 @@ pub fn start(board: &BoardProfile) {
     if let Some(b) = &button {
         configure_in(b);
     }
-    let spawned = std::thread::Builder::new().name("led".into()).stack_size(4096).spawn(move || {
+    let spawned = hub_coord::thread::spawn("led", 4096, move || {
         let mut t = 0u32;
         let mut down_since: Option<Instant> = None;
         let mut flash_until = Instant::now();

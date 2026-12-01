@@ -3,7 +3,12 @@
 //! The firmware's console may not be visible (the S3's hub-mode logs go to
 //! UART0, which the lab host cannot see); [`Tee`] also keeps Rust log
 //! lines up to Info in a small RAM ring for `hub/logs` (ESP-IDF's own C
-//! logs are not in it), with the local time once the clock is set. SNTP
+//! logs are not in it), stamped with the local time once SNTP has set the
+//! clock this boot and the app has handed over the time zone, before that
+//! with the uptime (`+S.mmm`: the clock kept over a restart can be minutes
+//! off, and the zone is UTC until the app's first tick). The same lines also
+//! go to a 2 KiB ring in RTC memory that a reset keeps: the crash report's
+//! log before the crash ([`take_previous`]). SNTP
 //! (`esp_sntp`) runs with the servers the app keeps, from the first time
 //! the network is up; the clock survives a software restart, so the time
 //! is known at boot after the first synchronisation. Nothing logs keys.
@@ -13,7 +18,7 @@ use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
 use esp_idf_svc::log::{EspIdfLogFilter, EspIdfLogger};
 use esp_idf_svc::sys;
-use hub_app::LogRing;
+use hub_app::{KeptLog, LogRing};
 use log::{Level, Log, Metadata, Record, info};
 
 /// Recent log lines (3 KiB, 2 KiB in a no-PSRAM image; allocated with the
@@ -21,6 +26,27 @@ use log::{Level, Log, Metadata, Record, info};
 pub static LOGS: LogRing = LogRing::new(if cfg!(esp_idf_spiram) { 3 * 1024 } else { 2 * 1024 });
 
 static ESP: EspIdfLogger<EspIdfLogFilter> = EspIdfLogger::new(EspIdfLogFilter::new());
+
+/// The log lines a reset keeps (RTC slow memory, `hub_app::KeptLog`).
+#[unsafe(link_section = ".rtc_noinit")]
+static mut KEPT: [u8; 2048] = [0; 2048];
+static KEPT_LOCK: Mutex<()> = Mutex::new(());
+/// The previous boot's kept lines, until the crash report takes them.
+static PREVIOUS: Mutex<Option<Vec<String>>> = Mutex::new(None);
+
+fn keep(line: &str) {
+    let _g = KEPT_LOCK.lock();
+    // SAFETY: under the lock; the buffer is only used here and in `init_logger`.
+    KeptLog::push(unsafe { &mut *(&raw mut KEPT) }, line);
+}
+
+/// The previous boot's last log lines (once; empty after a power-on).
+pub fn take_previous() -> Vec<String> {
+    PREVIOUS.lock().unwrap().take().unwrap_or_default()
+}
+
+/// The app has set the local time's offset ([`set_utc_offset`]).
+static OFFSET_SET: AtomicBool = AtomicBool::new(false);
 
 /// ESP-IDF's logger plus [`LOGS`].
 pub struct Tee;
@@ -34,24 +60,36 @@ impl Log for Tee {
     fn log(&self, r: &Record<'_>) {
         ESP.log(r);
         if r.level() <= Level::Info && ESP.enabled(r.metadata()) {
-            match unix_now() {
+            let wall = SNTP_SYNCED.load(Ordering::Relaxed) && OFFSET_SET.load(Ordering::Relaxed);
+            let line = match unix_now().filter(|_| wall) {
                 // "MM-DD HH:MM:SS", local.
                 Some(t) => {
                     let c = hub_app::clock::civil(t, UTC_OFFSET_S.load(Ordering::Relaxed));
-                    LOGS.push(&format!("{} {} {}: {}", &c[5..], r.level(), r.target(), r.args()))
+                    format!("{} {} {}: {}", &c[5..], r.level(), r.target(), r.args())
                 }
+                // "+S.mmm" since boot.
                 None => {
                     let t = unsafe { sys::esp_timer_get_time() } / 1000;
-                    LOGS.push(&format!("{}.{:03} {} {}: {}", t / 1000, t % 1000, r.level(), r.target(), r.args()))
+                    format!("+{}.{:03} {} {}: {}", t / 1000, t % 1000, r.level(), r.target(), r.args())
                 }
-            }
+            };
+            LOGS.push(&line);
+            keep(&line);
         }
     }
     fn flush(&self) {}
 }
 
-/// Replaces `EspLogger::initialize_default()`.
+/// Replaces `EspLogger::initialize_default()`; first takes the previous
+/// boot's kept lines.
 pub fn init_logger() {
+    {
+        let _g = KEPT_LOCK.lock();
+        // SAFETY: under the lock, before the first line of this boot.
+        let kept = unsafe { &mut *(&raw mut KEPT) };
+        *PREVIOUS.lock().unwrap() = KeptLog::lines(kept).filter(|l| !l.is_empty());
+        KeptLog::reset(kept);
+    }
     if log::set_logger(&TEE).is_ok() {
         ESP.filter().initialize();
     }
@@ -61,7 +99,12 @@ pub fn init_logger() {
 pub fn unix_now() -> Option<i64> {
     let mut t: sys::time_t = 0;
     unsafe { sys::time(&mut t) };
-    (i64::from(t) >= hub_app::clock::VALID_AFTER_UNIX).then_some(i64::from(t))
+    let t = (i64::from(t) >= hub_app::clock::VALID_AFTER_UNIX).then_some(i64::from(t));
+    // The crash record's time: only from a clock SNTP set this boot.
+    if let Some(t) = t.filter(|_| SNTP_SYNCED.load(Ordering::Relaxed)) {
+        crate::cpanic::note_wall(t);
+    }
+    t
 }
 
 /// The local time's offset (the app keeps it; newlib's TZ code is not
@@ -112,9 +155,10 @@ pub fn time_source() -> Option<&'static str> {
     unix_now().map(|_| "rtc")
 }
 
-/// `Platform::set_utc_offset`.
+/// `Platform::set_utc_offset`: from now on, log lines with a wall time.
 pub fn set_utc_offset(offset_s: i32) {
     UTC_OFFSET_S.store(offset_s, Ordering::Relaxed);
+    OFFSET_SET.store(true, Ordering::Relaxed);
 }
 
 /// `Platform::set_time`: use these SNTP servers (now, if the network is up).

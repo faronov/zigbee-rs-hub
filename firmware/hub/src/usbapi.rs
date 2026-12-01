@@ -23,7 +23,7 @@ impl SessionSink for UsbSink {
 
 /// Runs the CDC 0 line API on its own thread.
 pub fn start(app: App) {
-    let _ = std::thread::Builder::new().stack_size(6144).spawn(move || {
+    let _ = hub_coord::thread::spawn("usb-api", 6144, move || {
         let mut session = None;
         let mut line = Vec::new();
         let mut buf = [0u8; 512];

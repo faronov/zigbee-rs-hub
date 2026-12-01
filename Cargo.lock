@@ -1247,6 +1247,7 @@ name = "hub-mqtt"
 version = "0.1.0"
 dependencies = [
  "hub-app",
+ "hub-coord",
  "hub-devices",
  "hub-ncp",
  "hub-vecmap",
@@ -2576,6 +2577,7 @@ dependencies = [
  "embuild",
  "esp-idf-svc",
  "hub-app",
+ "hub-coord",
  "hub-core",
  "hub-mqtt",
  "hub-ncp",

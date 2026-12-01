@@ -166,10 +166,7 @@ pub fn init(c: &NcpUart, baud: u32) -> Result<(), EspError> {
         esp!(sys::uart_set_rx_full_threshold(port, RX_FULL_THRESHOLD.into()))?;
         esp!(sys::uart_set_rx_timeout(port, RX_TIMEOUT_SYMBOLS))?;
         let q = queue as usize;
-        std::thread::Builder::new()
-            .name("ncp-uart-ev".into())
-            .stack_size(3072)
-            .spawn(move || count_events(q as sys::QueueHandle_t))
+        hub_coord::thread::spawn("ncp-uart-ev", 3072, move || count_events(q as sys::QueueHandle_t))
             .map_err(|_| EspError::from_infallible::<{ sys::ESP_ERR_NO_MEM }>())?;
     }
     PORT.store(c.port.into(), Ordering::Relaxed);

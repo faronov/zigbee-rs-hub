@@ -29,6 +29,7 @@ use serde_json::{Value as J, json};
 
 use crate::backend::Records;
 use crate::clock;
+use crate::crash;
 use crate::jobs::{self, Lane};
 use crate::jw::{Jw, oom};
 use crate::ocb;
@@ -69,6 +70,10 @@ pub const TYPES: &[&str] = &[
     "hub/time",
     "hub/time/set",
     "hub/developer/set",
+    "hub/crash",
+    "hub/crash/coredump",
+    "hub/crash/ack",
+    "hub/crash/clear",
 ];
 
 /// Host store keys of the time settings.
@@ -170,6 +175,8 @@ struct ClockState {
     offset_ms: i64,
     /// When the clock was first known this run, Unix s.
     last_set: Option<i64>,
+    /// The platform has the local time's offset (log times).
+    offset_sent: bool,
 }
 
 impl Default for ClockState {
@@ -182,6 +189,7 @@ impl Default for ClockState {
             source: None,
             offset_ms: 0,
             last_set: None,
+            offset_sent: false,
         }
     }
 }
@@ -766,7 +774,10 @@ impl Admin {
     pub fn new(platform: Option<Arc<dyn Platform>>, source: String) -> Self {
         let mut b = [0u8; 4];
         match &platform {
-            Some(p) => p.random(&mut b),
+            Some(p) => match p.boot_id() {
+                Some(id) => b = id.to_le_bytes(),
+                None => p.random(&mut b),
+            },
             None => b = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos()) as u32).to_le_bytes(),
         }
         Self {
@@ -836,6 +847,9 @@ impl Admin {
                 Err(e) => Err(e),
             },
             "hub/developer/set" => self.set_developer(&**ctx.records, ctx.api, &ctx.out, v),
+            "hub/crash" | "hub/crash/coredump" | "hub/crash/ack" | "hub/crash/clear" => {
+                return vec![self.crash(&**ctx.records, &ctx.out, id, &head.ty, v).unwrap_or_else(|e| frame(id, Err(e)))];
+            }
             "hub/wifi/set" => self.wifi(v),
             "hub/token/rotate" => self.rotate_token(ctx.api),
             "hub/reboot" => self.platform().and_then(|p| p.reboot().map_err(|e| ApiError::new("failed", e))).map(|_| json!({"rebooting": true})),
@@ -889,8 +903,137 @@ impl Admin {
             o.insert("time".into(), ctx.now_s.into());
             o.insert("time_synced".into(), hub_devices::device::time_synced().into());
             o.insert("boot_id".into(), format!("{:08x}", self.boot_id).into());
+            if let Some(c) = o.get_mut("crash").and_then(J::as_object_mut) {
+                let (records, unacked) = crash::counts(&**ctx.records);
+                c.insert("records".into(), records.into());
+                c.insert("unacked".into(), unacked.into());
+            }
         }
         v
+    }
+
+    /// The previous boot's crash from the platform into the host store
+    /// (at the app's start).
+    pub fn load_crash(&mut self, kv: &dyn KvStore) {
+        match crash::tidy(kv) {
+            Ok(0) => {}
+            Ok(n) => warn!("crash reports: {n} kept record(s) of an earlier format removed"),
+            Err(e) => warn!("crash reports: old records not removed: {e}"),
+        }
+        let Some(r) = self.platform.as_ref().and_then(|p| p.take_crash()) else { return };
+        let now = Some(wall_s()).filter(|t| *t >= clock::VALID_AFTER_UNIX);
+        match crash::store(kv, &r, now) {
+            Ok(id) => warn!("crash report {id}: the previous boot crashed ({}, {}: {})", r.firmware.version, r.reset, r.reason),
+            Err(e) => warn!("crash report not stored: {e}"),
+        }
+    }
+
+    /// The core dump in flash and the kept record whose crash wrote it.
+    fn coredump_owner(&self, kept: &[crash::Kept]) -> Option<(crash::Coredump, Option<u32>)> {
+        let d = self.platform.as_ref()?.coredump()?;
+        Some((d, kept.iter().find(|r| r.wrote(&d)).map(|r| r.id)))
+    }
+
+    /// `hub/crash*` (written as text: no JSON tree of the records).
+    #[inline(never)]
+    fn crash(&self, kv: &dyn KvStore, out: &Out, id: u64, ty: &str, v: &J) -> Result<String, ApiError> {
+        let record = num::<u32>(v, "record")?;
+        let mut kept = crash::list(kv);
+        if let Some(r) = record
+            && !kept.iter().any(|k| k.id == r)
+        {
+            return Err(ApiError::new("not_found", format!("no crash record {r}")));
+        }
+        let dump = self.coredump_owner(&kept);
+        let failed = |e: String| ApiError::new("failed", e);
+        match ty {
+            "hub/crash" => {
+                let running = self.platform.as_ref().and_then(|p| p.firmware());
+                let log = record.map(|r| crash::log(kv, r));
+                kept.retain(|k| record.is_none_or(|r| k.id == r));
+                let size = kept.iter().map(|k| k.json.len() + 80).sum::<usize>() + log.as_ref().map_or(0, String::len) + 400;
+                let mut w = Jw::result(id, size)?;
+                w.obj().key("records").arr();
+                for k in &kept {
+                    // Only a record this version wrote is spliced (`list` skips others).
+                    let Some(members) = k.members() else { continue };
+                    w.obj().key("acked").num(k.seen).key("running");
+                    match &running {
+                        Some(f) => w.num(k.same_build(&f.elf_sha256)),
+                        None => w.null(),
+                    };
+                    w.key("coredump_available").num(dump.as_ref().is_some_and(|d| d.1 == Some(k.id)));
+                    // The stored object's members after these.
+                    w.raw(members);
+                    if let Some(l) = &log {
+                        w.key("log").raw(l);
+                    }
+                    w.end_obj();
+                }
+                w.end_arr().key("coredump");
+                match &dump {
+                    Some((d, owner)) => {
+                        w.obj().key("size").num(d.size).key("checksum").str(&format!("{:08x}", d.checksum)).key("record");
+                        match owner {
+                            Some(o) => w.num(o),
+                            None => w.null(),
+                        };
+                        w.key("mismatch").num(owner.is_none()).end_obj()
+                    }
+                    None => w.null(),
+                };
+                w.key("firmware");
+                match &running {
+                    Some(f) => f.write(&mut w),
+                    None => {
+                        w.null();
+                    }
+                }
+                w.end_obj();
+                w.finish()
+            }
+            "hub/crash/coredump" => {
+                let p = self.platform()?;
+                let (d, owner) = dump.ok_or_else(|| ApiError::new("not_found", "no core dump in flash"))?;
+                let offset = num::<usize>(v, "offset")?.unwrap_or(0);
+                let length = num::<usize>(v, "length")?.unwrap_or(crash::CHUNK_DEFAULT).clamp(1, crash::CHUNK_MAX);
+                if offset > d.size {
+                    return Err(bad(format!("offset: at most {}", d.size)));
+                }
+                let mut buf = vec![0u8; length.min(d.size - offset)];
+                let n = p.coredump_read(offset, &mut buf).map_err(failed)?;
+                buf.truncate(n);
+                let data = crash::base64(&buf);
+                drop(buf);
+                let mut w = Jw::result(id, data.len() + 160)?;
+                w.obj().key("offset").num(offset).key("size").num(d.size).key("done").num(offset + n >= d.size).key("record");
+                match owner {
+                    Some(o) => w.num(o),
+                    None => w.null(),
+                };
+                w.key("mismatch").num(owner.is_none()).key("data").str(&data).end_obj();
+                w.finish()
+            }
+            _ => {
+                let mut w = Jw::result(id, 120)?;
+                if ty == "hub/crash/clear" {
+                    // With the record that owns the core dump (or all, or
+                    // `coredump: true`) the dump goes too.
+                    let owner = dump.map(|d| d.1);
+                    let erase = flag(v, "coredump", false)? || (record.is_none() && owner.is_some()) || owner.flatten().is_some_and(|o| Some(o) == record);
+                    let n = crash::clear(kv, record).map_err(failed)?;
+                    if erase {
+                        self.platform()?.coredump_erase().map_err(failed)?;
+                    }
+                    w.obj().key("cleared").num(n).key("coredump_erased").num(erase).end_obj();
+                } else {
+                    w.obj().key("acked").num(crash::ack(kv, record).map_err(failed)?).end_obj();
+                }
+                let (records, unacked) = crash::counts(kv);
+                out(JobOut::Event(json!({"topic": "crash_updated", "records": records, "unacked": unacked})));
+                w.finish()
+            }
+        }
     }
 
     fn logs(&self, v: &J) -> Result<J, ApiError> {
@@ -944,10 +1087,13 @@ impl Admin {
         hub_devices::device::set_time_synced(source.is_some());
         let t = wall_ms / 1000;
         let off = c.tz.offset_at(t).0;
-        if i64::from(off) != engine.tz_offset_s
+        // Also at the first tick: until then the platform stamps its log
+        // lines with the uptime, not a wall time in a wrong zone.
+        if (i64::from(off) != engine.tz_offset_s || !c.offset_sent)
             && let Some(p) = &self.platform
         {
             p.set_utc_offset(off);
+            c.offset_sent = true;
         }
         engine.tz_offset_s = i64::from(off);
         engine.clock = clock::zcl_clock(&c.tz, t, source.is_some(), c.last_set);

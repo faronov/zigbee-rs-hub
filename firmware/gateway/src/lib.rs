@@ -117,14 +117,19 @@ pub fn run(profile: &'static BoardProfile) -> ! {
     let early = lines::init(profile);
     console::route(profile.console);
     alloc::init();
-    let _ = cpanic::last_panic();
-    cpanic::record_panics();
-    cpanic::count_boot();
-    cpanic::record_alloc_failures();
+    cpanic::init();
     zrh_espapp::logs::init_logger();
+    hub_coord::thread::set_namer(zrh_espapp::cpu::task_name);
     console::init(profile.console);
     let _ = BRINGUP.set(unsafe { (&raw mut ONE_SHOT).replace(0) } == BRINGUP_ONCE);
-    info!("zrh-gateway {} on {}{}", env!("CARGO_PKG_VERSION"), profile.name, if bringup() { " (bring-up boot)" } else { "" });
+    info!(
+        "zrh-gateway {} on {}{} (commit {}), reset: {}",
+        env!("CARGO_PKG_VERSION"),
+        profile.name,
+        if bringup() { " (bring-up boot)" } else { "" },
+        cpanic::COMMIT,
+        cpanic::reset_kind()
+    );
     if let Err(e) = early {
         error!("NCP control lines: {e}");
     }
@@ -230,7 +235,7 @@ fn no_psram() -> String {
 fn on_network(up: bool, app_allowed: bool) {
     // Without PSRAM the server runs already: SNTP only, a smaller stack.
     let stack = if cfg!(esp_idf_spiram) { 8192 } else { 4096 };
-    let spawned = std::thread::Builder::new().name("net-up".into()).stack_size(stack).spawn(move || network_changed(up, app_allowed));
+    let spawned = hub_coord::thread::spawn("net-up", stack, move || network_changed(up, app_allowed));
     if let Err(e) = spawned {
         warn!("network: {e}");
     }

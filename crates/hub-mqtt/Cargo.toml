@@ -11,6 +11,8 @@ publish = false
 [dependencies]
 # No coordinator backend here: the firmware selects it.
 hub-app = { workspace = true }
+# Threads named on the RTOS too (`hub_coord::thread`).
+hub-coord = { workspace = true }
 hub-devices = { workspace = true }
 # Sorted-vector maps (less firmware code than B-tree instantiations).
 hub-vecmap = { workspace = true }

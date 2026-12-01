@@ -10,6 +10,37 @@ install instructions and the list of merged pull requests. A pre-release
 
 ### New
 
+- **Crash reports** (API 1.7, [`docs/crash-reports.md`](docs/crash-reports.md)).
+  A crash leaves a report that names the firmware that crashed (version,
+  commit, `-dirty` for a modified tree, ELF SHA-256, release build or not:
+  a report survives a reflash, and until now a later build showed an
+  older build's crash as its own), when (the crashed
+  boot's ID, uptime and time), why (panic, watchdog; the exception, abort
+  or assert text; the Rust panic message, now with its thread, which the
+  hub showed only at the boot right after), where (task, registers and a
+  backtrace of up to 16 frames), the failed allocations and the last log
+  lines before the crash (kept across the reset in RTC memory). The hub
+  keeps the last three until they are cleared (as the JSON it serves:
+  replies are written around the stored text, `no_space` rather than an
+  abort when memory is short); Settings › Diagnostics › Crashes shows them
+  with **Copy report** (Markdown with the decode commands, written by the
+  page) and, on the Thread BR board's S3, **Download coredump** (the
+  core dump in flash was readable only from a flash backup, and nothing
+  said which crash wrote it). Every release now has
+  `zigbee-rs-hub-<version>-elf.tar.zst` with the images' ELFs to decode
+  them. Home Assistant (integration 0.10.0) raises a repair issue per
+  crash. API: `hub/crash`, `hub/crash/coredump`, `hub/crash/ack`,
+  `hub/crash/clear`, the event `crash_updated`, `crash` in `hub/system`
+  also on the Dongle Max.
+- **Only real crashes count as crashes.** `hub/system` `crash.reset` tells
+  a panic or watchdog crash from an external reset (EN, JTAG, a flash
+  tool), a brownout or a software restart; a watchdog reset the panic
+  handler never saw (a debugger's) no longer counts toward the S3's crash
+  streak (safe mode) or the Dongle Max's ZRHP crash guard.
+- Rust threads have their names as FreeRTOS tasks (`zrhp-link`,
+  `hub-app`, `hub-mqtt`, …) instead of `pthread` for all of them: in crash
+  reports, core dumps and `hub cpu`.
+
 - **NCP health watchdog** (S3 with the H2, Dongle Max on ZRHP and on
   EmberZNet): an NCP whose link still answers but whose Zigbee stack is
   stuck is reset. Since 0.4.2 the Dongle Max keeps a running zigbee-rs NCP
@@ -62,6 +93,12 @@ install instructions and the list of merged pull requests. A pre-release
   what the hub stores.
 
 ### Fixes
+
+- Log lines between a restart and the application's start were stamped
+  with the UTC time as local time (two hours early in Eastern Europe), and
+  lines before SNTP with the clock kept over the restart, which a long
+  reset leaves minutes off; until SNTP has set the clock and the time zone
+  is applied, lines now carry the uptime (`+12.345`).
 
 - **Edit loads the whole automation into the form.** Up to 0.4.4 the
   Automations tab's Edit filled in only the name, the mode and the JSON:

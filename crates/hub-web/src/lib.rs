@@ -40,14 +40,15 @@ pub const PAGE_BUDGET: usize = 46 * 1024;
 
 /// Budgets of the compressed modules (in any variant): Converters,
 /// Catalog, the ZCL console, Updates, the migration wizard, the device
-/// page's diagnostics (each raised by 1 KiB for the headroom above).
+/// page's diagnostics (each raised by 1 KiB for the headroom above; the
+/// diagnostics again from 3 KiB for the crash reports' text, some 1 KiB).
 pub const MODULE_BUDGETS: [(&str, usize); 6] = [
     ("conv", 4 * 1024),
     ("catalog", 5 * 1024),
     ("zcl", 5 * 1024),
     ("ota", 4 * 1024),
     ("mig", 5 * 1024),
-    ("diag", 3 * 1024),
+    ("diag", 4 * 1024),
 ];
 
 /// Budget of the page and all its modules, compressed, in every variant
@@ -396,13 +397,16 @@ for(const order of [S.modules,S.modules.slice().reverse()]){
         for f in Features::all() {
             let b = build(f);
             let mut need = std::vec!["ctEv", "ctFind", "ctSerial"];
+            if b.modules.iter().any(|m| m.name == "diag") {
+                need.push("dgPanel");
+            }
             for m in &b.modules {
                 need.push(match m.name {
                     "conv" => "onTab.conv",
                     "catalog" => "onTab.catalog",
                     "zcl" => "zFrame",
                     "mig" => "mgRead",
-                    "diag" => "dgPanel",
+                    "diag" => "crShow",
                     _ => "otEv",
                 });
             }
@@ -423,6 +427,32 @@ for(const order of [S.modules,S.modules.slice().reverse()]){
             );
             assert!(node(harness, &input), "{f:?}: page and modules do not share their scope");
         }
+    }
+
+    /// A crash record's Markdown report (`crText`, the diagnostics module),
+    /// run in Node when it is installed: the build, the backtrace with the
+    /// abort's caller first, the release's ELF archive only for release
+    /// builds, the core dump command only with a dump, the log.
+    #[test]
+    fn a_crash_record_becomes_its_report() {
+        let src = include_str!("../web/ui/diag.html");
+        let (a, b) = (src.find("function crText(").unwrap(), src.find("function crShow(").unwrap());
+        let checks = r#"
+const has=(t,w)=>{if(!t.includes(w))throw new Error(JSON.stringify(w)+" not in:\n"+t)},not=(t,w)=>{if(t.includes(w))throw new Error(JSON.stringify(w)+" in:\n"+t)};
+const c={id:3,reset:"panic",kind:"abort",reason:"abort() was called at PC 0x421bd48c on core 0",panic:null,
+ firmware:{version:"tbr-hub-0.4.5",commit:"6fdd8a347586",elf_sha256:"bc".repeat(32),release:true},boot_id:"33977575",uptime_s:3725,time:1764536400,core:0,task:"zrhp-link",
+ registers:{pc:"0x4037c318",a0:"0x8037c2e0",sp:"0x3fcb1960",excvaddr:"0x00000000",exccause:0},backtrace:["0x4037c315","0x421bd48c"],backtrace_corrupted:false,
+ alloc_failures:{count:2,last_size:4096,last_caps:6144,last_ms:5000},coredump:{size:25548,checksum:"1234abcd"},coredump_available:true,log:["+3.250 WARN app: retry"]};
+let t=crText(c);
+for(const w of ["crash report #3","`tbr-hub-0.4.5`, commit `6fdd8a347586`","2025-11-30 21:00:00 UTC, 1 h 2 min after boot (boot `33977575`)","panic, abort",
+ "PC 0x4037c318 A0 0x8037c2e0 SP 0x3fcb1960","Failed allocations:** 2, the last 4096 B (caps 0x1800) 5 s after boot","`0x421bd48c`",
+ "`zigbee-rs-hub-0.4.5-elf.tar.zst` of https://github.com/faronov/zigbee-rs-hub/releases/tag/hub-v0.4.5",
+ "xtensa-esp32s3-elf-addr2line -pfiaC -e app.elf 0x421bd48c 0x4037c315\n","espcoredump.py info_corefile -c dump.elf app.elf","+3.250 WARN app: retry"])has(t,w);
+t=crText({...c,firmware:{version:"zrh-donglem-0.4.5",commit:"abc-dirty",elf_sha256:"12".repeat(32),release:false},coredump:null,time:null,reason:"LoadProhibited",log:undefined});
+for(const w of ["xtensa-esp32-elf-addr2line","the ELF of this build","clock not set"])has(t,w);
+for(const w of ["espcoredump","abort's caller","tar.zst","<details>"])not(t,w);
+"#;
+        assert!(node(&format!("{}\n{checks}", &src[a..b]), ""), "crash report checks failed");
     }
 
     /// The reporting panel's change conversion, raw ⇄ entity units (the
@@ -1221,14 +1251,15 @@ const DIFF="shard 44: SHA-256 differs from the installed manifest",BANK=["get ba
             // Device pictures are the one optional outside resource (an
             // <img>, switched off in the page's settings): Zigbee2MQTT's
             // image folder. The fallback icon's SVG namespace is a name,
-            // not a fetch.
+            // not a fetch, as is the release page a crash report's text
+            // names.
             let page = b
                 .page
                 .replacen("\"https://www.zigbee2mqtt.io/images/devices/\"", "", 1)
                 .replace("xmlns=\"http://www.w3.org/2000/svg\"", "");
             let mut all = page.clone();
             for m in &b.modules {
-                all.push_str(&m.js);
+                all.push_str(&m.js.replacen(" of https://github.com/faronov/zigbee-rs-hub/releases/tag/hub-v\"", "", 1));
             }
             for external in ["http://", "https://", "src=\"//", "<link", "<script src"] {
                 assert!(!all.contains(external), "{f:?}: external reference {external:?}");

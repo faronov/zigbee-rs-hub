@@ -1,21 +1,36 @@
-//! The last ESP-IDF panic (exception, watchdog, abort), the last Rust
-//! panic message and failed heap allocations, in RTC memory.
+//! The crash recorder: the last ESP-IDF panic (exception, watchdog,
+//! abort), the last Rust panic message and failed heap allocations, in
+//! RTC memory, and how this boot's reset came about.
 //!
-//! Hub-mode logs go to UART0, which the lab host cannot see, and a panic
-//! can leave the coredump partition empty. `esp_panic_handler` is wrapped
-//! (`--wrap`, build.rs): the wrapper stores the exception, the PC, A0 (the
-//! caller), EXCCAUSE/EXCVADDR, the core, the task and the reason or abort
-//! text, then runs ESP-IDF's handler (print, coredump, reboot). `info`
-//! shows it with the number of boots since, so a safe-mode boot in between
-//! does not hide it.
+//! `esp_panic_handler` is wrapped (`--wrap`, the firmwares' build.rs): the
+//! wrapper stores the crashed boot (its boot count and ID, uptime and wall
+//! time), the firmware (`esp_app_desc_t` version and ELF SHA-256, the git
+//! commit), the exception, the PC, A0 (the caller), SP, EXCCAUSE/EXCVADDR,
+//! the core, the task, the reason or abort/assert text and a backtrace (the
+//! stack walk of ESP-IDF's panic output), then runs ESP-IDF's handler
+//! (print, core dump, reboot). A fault in the stack walk re-enters the
+//! handler with the record already whole.
 //!
-//! [`record_panics`] keeps a Rust panic's message (Rust panics abort, so
-//! ESP-IDF only sees `abort()`); [`record_alloc_failures`] counts failed
-//! heap allocations (an `abort()` from Rust's allocation error handler
-//! leaves no panic message).
+//! [`init`] (once, first thing at boot) reads what the previous boot left
+//! and classifies this boot's reset ([`reset_kind`]): only a boot whose
+//! panic handler ran (its record is the previous boot's) or an
+//! `ESP_RST_PANIC` counts as a crash ([`crashed_last_boot`]); a watchdog
+//! reset without one is a debugger, a flash tool or a reset line, as are
+//! the external resets; brownouts are their own kind. With the application
+//! ([`take_report`]) a crash becomes a `hub_app::crash::Report` with the
+//! log lines kept across the reset (`logs`) and the core dump it wrote
+//! (`coredump`, the S3's `coredump` partition).
+//!
+//! The Rust panic hook keeps the message (Rust panics abort, so ESP-IDF
+//! only sees `abort()`); the failed-allocation callback counts failed heap
+//! allocations (an `abort()` from Rust's allocation error handler leaves
+//! no panic message).
 
 use core::ffi::{c_char, c_void};
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::OnceLock;
+
+use esp_idf_svc::sys;
 
 #[repr(C)]
 struct PanicInfo {
@@ -44,18 +59,31 @@ unsafe extern "C" {
     static g_panic_abort_details: *const c_char;
 }
 
-const MAGIC: u32 = u32::from_le_bytes(*b"CPN3");
-const BOOTS_MAGIC: u32 = u32::from_le_bytes(*b"BTC1");
+/// The git commit the image was built from (`-dirty`: with uncommitted
+/// changes; empty outside a git tree).
+pub const COMMIT: &str = env!("ZRH_GIT_COMMIT");
+/// Built by the release workflow (`ZRH_RELEASE=1`): the release publishes
+/// its ELF.
+pub const RELEASE: bool = cfg!(zrh_release);
 
-/// Boots since the RTC memory was last cleared (power-on): magic, count.
+const MAGIC: u32 = u32::from_le_bytes(*b"CPN5");
+const BOOTS_MAGIC: u32 = u32::from_le_bytes(*b"BTC2");
+const BACKTRACE: usize = 16;
+
+/// Boots since the RTC memory was last cleared (power-on): magic, count,
+/// this boot's ID.
 #[unsafe(link_section = ".rtc_noinit")]
-static mut BOOTS: [u32; 2] = [0; 2];
+static mut BOOTS: [u32; 3] = [0; 3];
 
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct Record {
     magic: u32,
     boot: u32,
+    boot_id: u32,
+    uptime_s: u32,
+    /// Unix time, 0: the clock was not set.
+    wall: u32,
     core: u32,
     exception: u32,
     pc: u32,
@@ -65,13 +93,55 @@ struct Record {
     excvaddr: u32,
     cache_vaddr: u32,
     cache_size: u32,
+    depth: u32,
+    corrupted: u32,
+    release: u32,
+    backtrace: [u32; BACKTRACE],
+    elf_sha256: [u8; 32],
+    version: [u8; 32],
+    commit: [u8; 48],
     task: [u8; 16],
-    text: [u8; 64],
+    text: [u8; 160],
 }
 
+const EMPTY: Record = Record {
+    magic: 0,
+    boot: 0,
+    boot_id: 0,
+    uptime_s: 0,
+    wall: 0,
+    core: 0,
+    exception: 0,
+    pc: 0,
+    a0: 0,
+    a1: 0,
+    exccause: 0,
+    excvaddr: 0,
+    cache_vaddr: 0,
+    cache_size: 0,
+    depth: 0,
+    corrupted: 0,
+    release: 0,
+    backtrace: [0; BACKTRACE],
+    elf_sha256: [0; 32],
+    version: [0; 32],
+    commit: [0; 48],
+    task: [0; 16],
+    text: [0; 160],
+};
+
 #[unsafe(link_section = ".rtc_noinit")]
-static mut RECORD: Record =
-    Record { magic: 0, boot: 0, core: 0, exception: 0, pc: 0, a0: 0, a1: 0, exccause: 0, excvaddr: 0, cache_vaddr: 0, cache_size: 0, task: [0; 16], text: [0; 64] };
+static mut RECORD: Record = EMPTY;
+
+/// Unix time at uptime 0 once the clock is known (0: not yet); the panic
+/// record's wall time.
+static WALL_AT_BOOT: AtomicU32 = AtomicU32::new(0);
+
+/// The wall clock is known: `unix_s` now.
+pub fn note_wall(unix_s: i64) {
+    let up = unsafe { sys::esp_timer_get_time() } / 1_000_000;
+    WALL_AT_BOOT.store(u32::try_from(unix_s - up).unwrap_or(0), Ordering::Relaxed);
+}
 
 fn copy_c(dst: &mut [u8], src: *const c_char) {
     dst.fill(0);
@@ -89,8 +159,26 @@ fn copy_c(dst: &mut [u8], src: *const c_char) {
     }
 }
 
+fn copy_str(dst: &mut [u8], src: &str) {
+    dst.fill(0);
+    let n = src.len().min(dst.len() - 1);
+    dst[..n].copy_from_slice(&src.as_bytes()[..n]);
+}
+
+/// A return address as ESP-IDF's backtrace prints it (`esp_cpu_process_stack_pc`):
+/// the window bits replaced by the code region's, minus 3 (the call).
+fn stack_pc(pc: u32) -> u32 {
+    let pc = if pc & 0x8000_0000 != 0 { (pc & 0x3fff_ffff) | 0x4000_0000 } else { pc };
+    pc.wrapping_sub(3)
+}
+
+/// A stack pointer the walk may read below (`esp_stack_ptr_is_sane`).
+fn sane_sp(sp: u32) -> bool {
+    sp & 0xF == 0 && ((sys::SOC_DRAM_LOW..sys::SOC_DRAM_HIGH).contains(&sp) || (sys::SOC_EXTRAM_DATA_LOW..sys::SOC_EXTRAM_DATA_HIGH).contains(&sp))
+}
+
 /// Set by the first panic of a boot (`.bss`, cleared at every boot): a
-/// fault inside the handler itself (coredump, backtrace) re-enters it and
+/// fault inside the handler itself (core dump, backtrace) re-enters it and
 /// must not replace the original record.
 static RECORDED: AtomicBool = AtomicBool::new(false);
 
@@ -111,7 +199,13 @@ unsafe extern "C" fn __wrap_esp_panic_handler(info: *mut PanicInfo) {
         let f = i.frame;
         let word = |n: usize| if f.is_null() { 0 } else { *f.add(n) };
         let boots = *(&raw const BOOTS);
-        r.boot = if boots[0] == BOOTS_MAGIC { boots[1] } else { 0 };
+        let counted = boots[0] == BOOTS_MAGIC;
+        r.boot = if counted { boots[1] } else { 0 };
+        r.boot_id = if counted { boots[2] } else { 0 };
+        let up_s = (sys::esp_timer_get_time() / 1_000_000) as u32;
+        r.uptime_s = up_s;
+        let wall = WALL_AT_BOOT.load(Ordering::Relaxed);
+        r.wall = if wall == 0 { 0 } else { wall.wrapping_add(up_s) };
         r.core = i.core as u32;
         r.exception = if g_panic_abort { 3 } else { i.exception };
         // XtExcFrame: exit, pc, ps, a0, a1, …, sar (19), exccause (20), excvaddr (21).
@@ -121,8 +215,8 @@ unsafe extern "C" fn __wrap_esp_panic_handler(info: *mut PanicInfo) {
         r.exccause = word(20);
         r.excvaddr = word(21);
         // No task yet early in start-up: pcTaskGetName(NULL) would assert.
-        let task = esp_idf_svc::sys::xTaskGetCurrentTaskHandle();
-        let name = if task.is_null() { c"-".as_ptr() } else { esp_idf_svc::sys::pcTaskGetName(task) };
+        let task = sys::xTaskGetCurrentTaskHandle();
+        let name = if task.is_null() { c"-".as_ptr() } else { sys::pcTaskGetName(task) };
         copy_c(&mut r.task, name);
         let mut text = if g_panic_abort && !g_panic_abort_details.is_null() { g_panic_abort_details } else { i.reason };
         (r.cache_vaddr, r.cache_size) = (0, 0);
@@ -134,9 +228,33 @@ unsafe extern "C" fn __wrap_esp_panic_handler(info: *mut PanicInfo) {
             (r.cache_vaddr, r.cache_size) = (e.vaddr, e.size);
         }
         copy_c(&mut r.text, text);
+        let d = &*sys::esp_app_get_description();
+        r.elf_sha256 = d.app_elf_sha256;
+        copy_c(&mut r.version, d.version.as_ptr());
+        copy_str(&mut r.commit, COMMIT);
+        r.release = u32::from(RELEASE);
+        (r.depth, r.corrupted) = (0, 0);
         r.magic = MAGIC;
+        if !f.is_null() {
+            backtrace(r, f);
+        }
         __real_esp_panic_handler(info);
     }
+}
+
+/// ESP-IDF's backtrace (`esp_backtrace_print_from_frame`) into the record.
+unsafe fn backtrace(r: &mut Record, frame: *const u32) {
+    let mut f = sys::esp_backtrace_frame_t { pc: r.pc, sp: r.a1, next_pc: r.a0, exc_frame: frame.cast() };
+    r.backtrace[0] = stack_pc(f.pc);
+    r.depth = 1;
+    let mut ok = sane_sp(f.sp);
+    while ok && (r.depth as usize) < BACKTRACE && f.next_pc != 0 {
+        // SAFETY: reads the base save area below a sane SP (ESP-IDF's walk).
+        ok = unsafe { sys::esp_backtrace_get_next_frame(&mut f) };
+        r.backtrace[r.depth as usize] = stack_pc(f.pc);
+        r.depth += 1;
+    }
+    r.corrupted = u32::from(!ok);
 }
 
 fn text(b: &[u8]) -> String {
@@ -144,29 +262,133 @@ fn text(b: &[u8]) -> String {
     String::from_utf8_lossy(&b[..n]).into_owned()
 }
 
-/// Counts this boot; call once at start-up.
-pub fn count_boot() {
-    // SAFETY: start-up, before any other thread or panic.
-    let b = unsafe { &mut *(&raw mut BOOTS) };
-    if b[0] == BOOTS_MAGIC {
-        b[1] = b[1].wrapping_add(1);
-    } else {
-        *b = [BOOTS_MAGIC, 0];
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// The last Rust panic message, kept in RTC memory across the panic reset:
+/// magic, the boot (count), length, text.
+#[unsafe(link_section = ".rtc_noinit")]
+static mut PANIC_MSG: [u8; 300] = [0; 300];
+const PANIC_MAGIC: &[u8; 4] = b"PNC2";
+
+/// What [`init`] found.
+struct Boot {
+    /// `esp_reset_reason()`.
+    reason: u32,
+    /// [`reset_kind`].
+    kind: &'static str,
+    /// The previous boot's panic record (on the heap: PSRAM where there is).
+    record: Option<Box<Record>>,
+    /// The previous boot's Rust panic message.
+    panic: Option<String>,
+    /// The previous boot's failed allocations (as `ALLOC_FAIL`).
+    alloc: [u32; 5],
+}
+
+static BOOT: OnceLock<Boot> = OnceLock::new();
+
+/// Reads what the previous boot left, counts this boot (and gives it an
+/// ID), classifies the reset, then records this boot's Rust panics and
+/// failed allocations. Call once, first thing at boot.
+pub fn init() {
+    // SAFETY: start-up, before any other thread or panic of this boot.
+    let (boots, rec, msg) = unsafe { (*(&raw const BOOTS), *(&raw const RECORD), &mut *(&raw mut PANIC_MSG)) };
+    let prev = if boots[0] == BOOTS_MAGIC { Some((boots[1], boots[2])) } else { None };
+    let mut b = [0u8; 4];
+    crate::fill_random(&mut b);
+    let (count, id) = match prev {
+        Some((n, id)) => (n.wrapping_add(1), id.rotate_left(13)),
+        None => (0, 0),
+    };
+    // Without the radio the RNG may repeat after a reset: mixed with the count and the last ID.
+    let id = u32::from_le_bytes(b) ^ id ^ count.wrapping_mul(0x9E37_79B9) ^ unsafe { sys::esp_timer_get_time() } as u32;
+    unsafe { (&raw mut BOOTS).write([BOOTS_MAGIC, count, id]) };
+    let fresh = |boot: u32| prev.is_some() && count.wrapping_sub(boot) == 1;
+    let record = (rec.magic == MAGIC && fresh(rec.boot)).then(|| Box::new(rec));
+    let panic = (&msg[..4] == PANIC_MAGIC && fresh(u32::from_le_bytes(msg[4..8].try_into().unwrap()))).then(|| {
+        let n = (u16::from_le_bytes([msg[8], msg[9]]) as usize).min(msg.len() - 10);
+        String::from_utf8_lossy(&msg[10..10 + n]).into_owned()
+    });
+    msg[..4].fill(0);
+    let reason = unsafe { sys::esp_reset_reason() };
+    let kind = classify(reason, record.is_some());
+    let alloc = unsafe { (&raw const ALLOC_FAIL).read() };
+    let _ = BOOT.set(Boot { reason, kind, record, panic, alloc: if alloc[0] == ALLOC_MAGIC { alloc } else { [0; 5] } });
+    record_panics();
+    record_alloc_failures();
+    // Whether the core dump in flash is new: the previous boot's crash wrote it.
+    #[cfg(feature = "app")]
+    crate::coredump::note_boot();
+}
+
+fn classify(reason: u32, recorded: bool) -> &'static str {
+    match reason {
+        sys::esp_reset_reason_t_ESP_RST_PANIC => "panic",
+        sys::esp_reset_reason_t_ESP_RST_INT_WDT if recorded => "interrupt_watchdog",
+        sys::esp_reset_reason_t_ESP_RST_TASK_WDT if recorded => "task_watchdog",
+        sys::esp_reset_reason_t_ESP_RST_WDT if recorded => "watchdog",
+        // A watchdog reset the panic handler never saw: a debugger (JTAG),
+        // a flash tool or the bootloader's watchdog, not this firmware.
+        sys::esp_reset_reason_t_ESP_RST_INT_WDT
+        | sys::esp_reset_reason_t_ESP_RST_TASK_WDT
+        | sys::esp_reset_reason_t_ESP_RST_WDT
+        | sys::esp_reset_reason_t_ESP_RST_EXT
+        | sys::esp_reset_reason_t_ESP_RST_JTAG
+        | sys::esp_reset_reason_t_ESP_RST_USB
+        | sys::esp_reset_reason_t_ESP_RST_SDIO => "external",
+        sys::esp_reset_reason_t_ESP_RST_BROWNOUT | sys::esp_reset_reason_t_ESP_RST_PWR_GLITCH => "brownout",
+        sys::esp_reset_reason_t_ESP_RST_SW => "software",
+        sys::esp_reset_reason_t_ESP_RST_POWERON => "power_on",
+        sys::esp_reset_reason_t_ESP_RST_DEEPSLEEP => "deep_sleep",
+        _ => "other",
     }
 }
 
-/// The last recorded panic and how many boots ago it happened.
+/// How this boot's reset came about: `panic`, `interrupt_watchdog`,
+/// `task_watchdog`, `watchdog` (crashes: the panic handler ran),
+/// `external` (reset line, debugger, flash tool, also a watchdog reset
+/// without a panic record), `brownout`, `software`, `power_on`,
+/// `deep_sleep`, `other`.
+pub fn reset_kind() -> &'static str {
+    BOOT.get().map_or("other", |b| b.kind)
+}
+
+/// The previous boot crashed (see [`reset_kind`]): the crash guards count
+/// only these.
+pub fn crashed_last_boot() -> bool {
+    matches!(reset_kind(), "panic" | "interrupt_watchdog" | "task_watchdog" | "watchdog")
+}
+
+/// This boot's ID (`hub/system` `boot_id`).
+pub fn boot_id() -> u32 {
+    // SAFETY: written once by `init`.
+    unsafe { (*(&raw const BOOTS))[2] }
+}
+
+/// The running firmware: `esp_app_desc_t` version and ELF SHA-256, the
+/// commit.
+pub fn firmware() -> (String, String, String) {
+    let d = unsafe { &*sys::esp_app_get_description() };
+    (text(&d.version.map(|c| c as u8)), COMMIT.to_string(), hex(&d.app_elf_sha256))
+}
+
+const KINDS: [&str; 5] = ["debug", "interrupt watchdog", "task watchdog", "abort", "fault"];
+
+/// The last recorded panic and how many boots ago it happened (console).
 pub fn last() -> Option<String> {
     // SAFETY: plain reads of RTC memory written only by the panic handler.
     let (r, now) = unsafe { (*(&raw const RECORD), (*(&raw const BOOTS))[1]) };
     if r.magic != MAGIC {
         return None;
     }
-    let kind = ["debug", "interrupt watchdog", "task watchdog", "abort", "fault"].get(r.exception as usize).copied().unwrap_or("?");
+    let kind = KINDS.get(r.exception as usize).copied().unwrap_or("?");
     let core = if r.core < 2 { r.core.to_string() } else { "-".into() };
+    let bt: String = r.backtrace[..(r.depth as usize).min(BACKTRACE)].iter().map(|p| format!(" 0x{p:08x}")).collect();
     Some(format!(
-        "{} boot(s) ago: core {core} {kind} \"{}\" task {} PC 0x{:08x} A0 0x{:08x} SP 0x{:08x} EXCCAUSE {} EXCVADDR 0x{:08x}{}",
+        "{} boot(s) ago: {} core {core} {kind} \"{}\" task {} PC 0x{:08x} A0 0x{:08x} SP 0x{:08x} EXCCAUSE {} EXCVADDR 0x{:08x}{} backtrace{bt}{}",
         now.wrapping_sub(r.boot),
+        text(&r.version),
         text(&r.text),
         text(&r.task),
         r.pc,
@@ -174,49 +396,43 @@ pub fn last() -> Option<String> {
         r.a1,
         r.exccause,
         r.excvaddr,
-        if r.cache_vaddr != 0 || r.cache_size != 0 { format!(" cache address 0x{:08x} size {}", r.cache_vaddr, r.cache_size) } else { String::new() }
+        if r.cache_vaddr != 0 || r.cache_size != 0 { format!(" cache address 0x{:08x} size {}", r.cache_vaddr, r.cache_size) } else { String::new() },
+        if r.corrupted != 0 { " (corrupted)" } else { "" }
     ))
 }
 
-/// The last Rust panic message, kept in RTC memory across the panic reset.
-#[unsafe(link_section = ".rtc_noinit")]
-static mut PANIC_MSG: [u8; 256] = [0; 256];
-const PANIC_MAGIC: &[u8; 4] = b"PNC1";
-
-/// Records the message of a Rust panic before the default hook runs; call
-/// once at start-up, after [`last_panic`] has read the previous one.
-pub fn record_panics() {
+/// Records the message of a Rust panic (with its thread) before the
+/// default hook runs.
+fn record_panics() {
     let prev = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        let text = format!("{info}");
-        let n = text.len().min(250);
+        let t = std::thread::current();
+        // A thread without a std name (C-created, the bridge's): its task's.
+        let name = t.name().map(str::to_string).unwrap_or_else(|| {
+            let task = unsafe { sys::pcTaskGetName(core::ptr::null_mut()) };
+            let mut b = [0u8; 16];
+            copy_c(&mut b, task);
+            text(&b)
+        });
+        let text = format!("thread '{name}' {info}");
         let p = &raw mut PANIC_MSG;
         // SAFETY: written once by the panicking thread right before the reset.
         let buf = unsafe { &mut *p };
+        let mut n = text.len().min(buf.len() - 10);
+        while !text.is_char_boundary(n) {
+            n -= 1;
+        }
+        buf[4..8].copy_from_slice(&unsafe { (*(&raw const BOOTS))[1] }.to_le_bytes());
+        buf[8..10].copy_from_slice(&(n as u16).to_le_bytes());
+        buf[10..10 + n].copy_from_slice(&text.as_bytes()[..n]);
         buf[..4].copy_from_slice(PANIC_MAGIC);
-        buf[4] = n as u8;
-        buf[5..5 + n].copy_from_slice(&text.as_bytes()[..n]);
         prev(info);
     }));
 }
 
-/// The previous boot's Rust panic message (read once, then cleared).
+/// The previous boot's Rust panic message (with its thread).
 pub fn last_panic() -> Option<String> {
-    static LAST: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-    LAST.get_or_init(|| {
-        let p = &raw mut PANIC_MSG;
-        // SAFETY: read and cleared once at the first use, before any panic of this boot.
-        let buf = unsafe { &*p };
-        if &buf[..4] != PANIC_MAGIC {
-            return None;
-        }
-        let n = (buf[4] as usize).min(250);
-        let text = String::from_utf8_lossy(&buf[5..5 + n]).into_owned();
-        // Reported for the boot after the panic only.
-        unsafe { (&mut *p)[..4].fill(0) };
-        Some(text)
-    })
-    .clone()
+    BOOT.get()?.panic.clone()
 }
 
 /// Failed heap allocations (also ones the caller survives) in RTC memory:
@@ -224,7 +440,6 @@ pub fn last_panic() -> Option<String> {
 #[unsafe(link_section = ".rtc_noinit")]
 static mut ALLOC_FAIL: [u32; 5] = [0; 5];
 const ALLOC_MAGIC: u32 = 0x414C_4331;
-static PREV_ALLOC_FAIL: std::sync::OnceLock<[u32; 5]> = std::sync::OnceLock::new();
 
 unsafe extern "C" fn alloc_failed(size: usize, caps: u32, _function: *const c_char) {
     // SAFETY: plain word stores; a lost update between threads only miscounts.
@@ -232,16 +447,15 @@ unsafe extern "C" fn alloc_failed(size: usize, caps: u32, _function: *const c_ch
     a[1] = a[1].wrapping_add(1);
     a[2] = size as u32;
     a[3] = caps;
-    a[4] = (unsafe { esp_idf_svc::sys::esp_timer_get_time() } / 1000) as u32;
+    a[4] = (unsafe { sys::esp_timer_get_time() } / 1000) as u32;
 }
 
-/// Keeps the previous boot's count and counts this boot's failures; call
-/// once at start-up.
-pub fn record_alloc_failures() {
-    let a = unsafe { &mut *(&raw mut ALLOC_FAIL) };
-    let _ = PREV_ALLOC_FAIL.set(if a[0] == ALLOC_MAGIC { *a } else { [0; 5] });
-    *a = [ALLOC_MAGIC, 0, 0, 0, 0];
-    unsafe { esp_idf_svc::sys::heap_caps_register_failed_alloc_callback(Some(alloc_failed)) };
+/// Counts this boot's failures (the previous boot's are in [`init`]'s).
+fn record_alloc_failures() {
+    unsafe {
+        (&raw mut ALLOC_FAIL).write([ALLOC_MAGIC, 0, 0, 0, 0]);
+        sys::heap_caps_register_failed_alloc_callback(Some(alloc_failed));
+    }
 }
 
 /// Failed allocations of the previous boot and of this one (console lines).
@@ -254,5 +468,71 @@ pub fn alloc_failures() -> String {
         }
     };
     let now = unsafe { (&raw const ALLOC_FAIL).read_volatile() };
-    line("previous boot", PREV_ALLOC_FAIL.get().copied().unwrap_or_default()) + &line("this boot", now)
+    line("previous boot", BOOT.get().map_or([0; 5], |b| b.alloc)) + &line("this boot", now)
+}
+
+/// `hub/system` `crash`: `crashed` (the previous boot crashed),
+/// `reset` ([`reset_kind`]), `reset_reason` (`esp_reset_reason()`),
+/// `panic` (the previous boot's Rust panic message), `exception` (the last
+/// ESP-IDF panic record, [`last`]).
+#[cfg(feature = "app")]
+pub fn system_json() -> serde_json::Value {
+    serde_json::json!({
+        "crashed": crashed_last_boot(),
+        "reset": reset_kind(),
+        "reset_reason": BOOT.get().map(|b| b.reason),
+        "panic": last_panic(),
+        "exception": last(),
+    })
+}
+
+/// The running firmware for the application (`Platform::firmware`).
+#[cfg(feature = "app")]
+pub fn firmware_id() -> hub_app::crash::Firmware {
+    let (version, commit, elf_sha256) = firmware();
+    hub_app::crash::Firmware { version, commit, elf_sha256, release: RELEASE }
+}
+
+/// The previous boot's crash as a report for the application, once
+/// (`Platform::take_crash`).
+#[cfg(feature = "app")]
+pub fn take_report() -> Option<hub_app::crash::Report> {
+    use hub_app::crash::{AllocFailures, Firmware, Report};
+    static TAKEN: AtomicBool = AtomicBool::new(false);
+    // Taken also without a crash: the previous boot's lines stay in RAM no longer.
+    let log = crate::logs::take_previous();
+    let b = BOOT.get()?;
+    if !crashed_last_boot() || TAKEN.swap(true, Ordering::Relaxed) {
+        return None;
+    }
+    let mut rep = Report {
+        reset: b.kind.into(),
+        panic: b.panic.clone(),
+        alloc_failures: (b.alloc[1] > 0).then(|| AllocFailures { count: b.alloc[1], last_size: b.alloc[2], last_caps: b.alloc[3], last_ms: b.alloc[4] }),
+        coredump: crate::coredump::of_last_crash(),
+        log,
+        ..Report::default()
+    };
+    // ESP_RST_PANIC without a record: its reset kind (and core dump) only.
+    if let Some(r) = b.record.as_deref() {
+        let (_, _, running_sha) = firmware();
+        let sha = hex(&r.elf_sha256);
+        // A record of this image whose commit was not set: the running one's.
+        let commit = if text(&r.commit).is_empty() && sha == running_sha { COMMIT.into() } else { text(&r.commit) };
+        rep.firmware = Firmware { version: text(&r.version), commit, elf_sha256: sha, release: r.release != 0 };
+        rep.kind = KINDS.get(r.exception as usize).copied().unwrap_or("?").into();
+        rep.reason = text(&r.text);
+        if r.cache_vaddr != 0 || r.cache_size != 0 {
+            rep.reason += &format!(" (cache address 0x{:08x} size {})", r.cache_vaddr, r.cache_size);
+        }
+        rep.boot_id = (r.boot_id != 0).then(|| format!("{:08x}", r.boot_id));
+        rep.uptime_s = Some(u64::from(r.uptime_s));
+        rep.time = (r.wall != 0).then_some(i64::from(r.wall));
+        rep.core = (r.core < 2).then_some(r.core as u8);
+        rep.task = text(&r.task);
+        (rep.pc, rep.a0, rep.sp, rep.exccause, rep.excvaddr) = (r.pc, r.a0, r.a1, r.exccause, r.excvaddr);
+        rep.backtrace = r.backtrace[..(r.depth as usize).min(BACKTRACE)].to_vec();
+        rep.backtrace_corrupted = r.corrupted != 0;
+    }
+    Some(rep)
 }

@@ -88,9 +88,41 @@ pub trait Platform: Send + Sync {
     }
 
     /// Feature names for `hub/info` `maintenance` (`wifi`, `reboot`,
-    /// `mode`, `logs`, `token_rotate`).
+    /// `mode`, `logs`, `token_rotate`, `crash`).
     fn features(&self) -> Vec<&'static str> {
         Vec::new()
+    }
+
+    /// The previous boot's crash, handed over once at the app's start (the
+    /// app keeps it in the host store, `hub/crash`).
+    fn take_crash(&self) -> Option<crate::crash::Report> {
+        None
+    }
+
+    /// The running firmware (crash reports compare their own with it).
+    fn firmware(&self) -> Option<crate::crash::Firmware> {
+        None
+    }
+
+    /// The core dump in flash, if there is a valid one.
+    fn coredump(&self) -> Option<crate::crash::Coredump> {
+        None
+    }
+
+    /// Reads the core dump's ELF from `offset` into `buf`; the bytes read.
+    fn coredump_read(&self, _offset: usize, _buf: &mut [u8]) -> Result<usize, String> {
+        Err("no core dump on this hub".into())
+    }
+
+    /// Erases the core dump.
+    fn coredump_erase(&self) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// This boot's ID (`hub/system` `boot_id`, kept in a crash record of
+    /// the boot); None: the app picks a random one.
+    fn boot_id(&self) -> Option<u32> {
+        None
     }
 }
 
@@ -160,6 +192,82 @@ impl LogRing {
     }
 }
 
+/// Log lines kept across a reset in a buffer the platform keeps where a
+/// reset does not clear it (the ESP32's RTC slow memory): an 8-byte header
+/// (magic with the buffer's size, write position, start of the oldest
+/// line), then a byte ring of whole `\n`-terminated lines. The caller
+/// serialises [`KeptLog::push`]; a reset in the middle of one loses at
+/// most that line (the header drops the overwritten lines before the
+/// bytes change and takes the new one after).
+pub struct KeptLog;
+
+impl KeptLog {
+    const HEADER: usize = 8;
+
+    fn magic(buf: &[u8]) -> u32 {
+        0x4C4B_0001 ^ ((buf.len() as u32) << 4)
+    }
+
+    /// `(write position, oldest line)`.
+    fn header(buf: &[u8]) -> Option<(usize, usize)> {
+        let cap = buf.len().checked_sub(Self::HEADER).filter(|c| (2..=0xFFFF).contains(c))?;
+        let word = |i: usize| u32::from_le_bytes(buf[i..i + 4].try_into().unwrap());
+        let (pos, tail) = ((word(4) & 0xFFFF) as usize, (word(4) >> 16) as usize);
+        (word(0) == Self::magic(buf) && pos < cap && tail < cap).then_some((pos, tail))
+    }
+
+    fn set_header(buf: &mut [u8], pos: usize, tail: usize) {
+        let m = Self::magic(buf);
+        buf[..4].copy_from_slice(&m.to_le_bytes());
+        buf[4..8].copy_from_slice(&((pos as u32) | ((tail as u32) << 16)).to_le_bytes());
+    }
+
+    /// Empties the ring (`buf`: 10 B to 64 KiB).
+    pub fn reset(buf: &mut [u8]) {
+        if (Self::HEADER + 2..=Self::HEADER + 0xFFFF).contains(&buf.len()) {
+            Self::set_header(buf, 0, 0);
+        }
+    }
+
+    /// Appends one line (cut at [`MAX_LINE`] bytes and to fit the ring;
+    /// a ring without a valid header starts empty).
+    pub fn push(buf: &mut [u8], line: &str) {
+        if Self::header(buf).is_none() {
+            Self::reset(buf);
+        }
+        let Some((mut pos, mut tail)) = Self::header(buf) else { return };
+        let cap = buf.len() - Self::HEADER;
+        let line = line.trim_end_matches(['\r', '\n']);
+        let mut end = line.len().min(MAX_LINE).min(cap - 2);
+        while !line.is_char_boundary(end) {
+            end -= 1;
+        }
+        let n = end + 1;
+        // One byte stays free (pos == tail: empty); the oldest lines go.
+        while cap - 1 - (pos + cap - tail) % cap < n {
+            while buf[Self::HEADER + tail] != b'\n' && tail != pos {
+                tail = (tail + 1) % cap;
+            }
+            tail = (tail + 1) % cap;
+        }
+        Self::set_header(buf, pos, tail);
+        for b in line[..end].bytes().map(|b| if b == b'\n' { b' ' } else { b }).chain(std::iter::once(b'\n')) {
+            buf[Self::HEADER + pos] = b;
+            pos = (pos + 1) % cap;
+        }
+        Self::set_header(buf, pos, tail);
+    }
+
+    /// The kept lines, oldest first; None without a valid header (power-on,
+    /// another firmware's layout).
+    pub fn lines(buf: &[u8]) -> Option<Vec<String>> {
+        let (pos, tail) = Self::header(buf)?;
+        let cap = buf.len() - Self::HEADER;
+        let bytes: Vec<u8> = (0..(pos + cap - tail) % cap).map(|i| buf[Self::HEADER + (tail + i) % cap]).collect();
+        Some(String::from_utf8_lossy(&bytes).lines().map(str::to_string).collect())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -179,5 +287,35 @@ mod tests {
         r.push(&"é".repeat(300));
         let last = r.lines(1).pop().unwrap();
         assert!(last.len() <= 63 && last.chars().all(|c| c == 'é'));
+    }
+
+    #[test]
+    fn kept_log_survives_in_its_buffer_and_wraps_on_whole_lines() {
+        let mut buf = [0xA5u8; 72];
+        assert_eq!(KeptLog::lines(&buf), None, "no header: power-on");
+        KeptLog::reset(&mut buf);
+        assert_eq!(KeptLog::lines(&buf), Some(vec![]));
+        KeptLog::push(&mut buf, "first\n");
+        KeptLog::push(&mut buf, "two\nlines");
+        assert_eq!(KeptLog::lines(&buf).unwrap(), vec!["first", "two lines"]);
+        for i in 0..20 {
+            KeptLog::push(&mut buf, &format!("line {i}"));
+        }
+        let lines = KeptLog::lines(&buf).unwrap();
+        assert_eq!(lines.last().unwrap(), "line 19");
+        assert!(lines.iter().all(|l| l.starts_with("line ")), "whole lines only: {lines:?}");
+        assert!(lines.iter().map(|l| l.len() + 1).sum::<usize>() <= 64);
+        // A line longer than the ring is cut to fit it alone.
+        KeptLog::push(&mut buf, &"x".repeat(500));
+        assert_eq!(KeptLog::lines(&buf).unwrap(), vec!["x".repeat(62)]);
+        KeptLog::push(&mut buf, "next");
+        assert_eq!(KeptLog::lines(&buf).unwrap(), vec!["next"]);
+        // Another size (another firmware's layout) is not read.
+        assert_eq!(KeptLog::lines(&buf[..64]), None);
+        // A damaged header is not trusted.
+        buf[5] = 0xFF;
+        assert_eq!(KeptLog::lines(&buf), None);
+        KeptLog::push(&mut buf, "after");
+        assert_eq!(KeptLog::lines(&buf).unwrap(), vec!["after"]);
     }
 }

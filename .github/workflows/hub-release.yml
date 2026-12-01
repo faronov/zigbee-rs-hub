@@ -14,8 +14,12 @@ name: Hub release
 # edition ("devtools", tbr-hub feature dev, once firmware/hub has it: its
 # own web flasher entry), plus the tbr-bridge app; for the SONOFF
 # Dongle Max (experimental): the app for ota_1 (also the file for SONOFF's
-# web console) and the otadata sector that selects it; release-manifest.json
-# (the web flasher's input) and SHA256SUMS.
+# web console) and the otadata sector that selects it; the ELFs of the hub
+# images (zigbee-rs-hub-<version>-elf.tar.zst with ELF-SHA256SUMS: a crash
+# report's ELF SHA-256 names the file that decodes its backtrace and core
+# dump; a tagged run builds with ZRH_RELEASE=1, so the images' crash
+# reports point at this archive); release-manifest.json (the web flasher's
+# input) and SHA256SUMS.
 #
 # Dongle Max assets: on by default; the repository variable
 # HUB_RELEASE_DONGLEM=false leaves them out of a tagged release (the
@@ -80,6 +84,9 @@ env:
     CARGO_TERM_COLOR: always
     XTENSA_RUST: "1.90.0.0"
     ESPTOOL_VERSION: "5.1.0"
+    # Release builds (firmware/espapp/build.rs): their crash reports name the
+    # release's ELF archive. Not for dry runs, whose ELFs are not published.
+    ZRH_RELEASE: ${{ github.event_name == 'push' && '1' || '0' }}
 
 jobs:
     build:
@@ -236,13 +243,17 @@ jobs:
                     test "$(grep -c '^S32C1I compare-and-set in Rust' <<<"$out")" -eq 6
                   done
             - name: Release images
+              env:
+                  # The ELF archive's file times (reproducible).
+                  SOURCE_DATE_EPOCH: ${{ steps.meta.outputs.epoch }}
               run: |
                   set -euo pipefail
                   pip install --quiet "esptool==${ESPTOOL_VERSION}"
+                  command -v zstd >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q zstd; }
                   toolchain=$(jq -cn --arg rust "esp $XTENSA_RUST" --arg esptool "$ESPTOOL_VERSION" '{"xtensa-rust": $rust, esptool: $esptool, "esp-idf": "v5.5.1"}')
                   python3 tools/release-images.py --version "${{ steps.meta.outputs.version }}" --tag "${{ steps.meta.outputs.tag }}" \
                     --commit "$GITHUB_SHA" --date "${{ steps.meta.outputs.date }}" --toolchain "$toolchain" \
-                    --boards "${{ steps.meta.outputs.boards }}" --out dist
+                    --boards "${{ steps.meta.outputs.boards }}" --elf-archive --out dist
                   ls -l dist
             - name: Release notes
               id: notes

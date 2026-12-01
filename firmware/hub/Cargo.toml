@@ -17,6 +17,8 @@ test = false
 # Exact, like firmware/espapp (its `record_error` depends on 0.53.0's layout).
 esp-idf-svc = "=0.53.0"
 hub-core = { workspace = true }
+# Threads named on the RTOS too (`hub_coord::thread`, zrh-espapp's namer).
+hub-coord = { workspace = true }
 hub-ncp = { workspace = true, optional = true }
 hub-app = { workspace = true, optional = true }
 hub-web = { workspace = true, optional = true }

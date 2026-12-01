@@ -597,7 +597,7 @@ so the bridge hands the PHY back to the USJ explicitly:
 |---|---|
 | console `s3 usj` / `s3 download`, or the console port set to 1200 baud | PHY → USJ, the app keeps running with the bridge off (verified) |
 | USB not enumerated within 20 s of boot | PHY → USJ |
-| boot after a panic or watchdog reset | persisted hub mode: the hub restarts (`info` shows the panic, the last ESP-IDF panic with its PC, caller, task and how many boots ago (RTC memory; the coredump can stay empty), and the crash streak); bridge mode, or a fourth crash in a row each within 10 min of boot: safe mode, TinyUSB never starts, PHY → USJ |
+| boot after a crash (a panic, or a watchdog reset the panic handler saw; not a debugger's or flash tool's watchdog reset) | persisted hub mode: the hub restarts (`info` shows the panic, the last ESP-IDF panic with its firmware, PC, caller, task, backtrace and how many boots ago (RTC memory), and the crash streak; the crash report: [`docs/crash-reports.md`](docs/crash-reports.md)); bridge mode, or a fourth crash in a row each within 10 min of boot: safe mode, TinyUSB never starts, PHY → USJ |
 | power cycle, or S3 BOOT held + RESET pressed | cold boot / ROM download on USJ |
 
 The hand-back makes the host see a real detach and a new attach. It drops the
@@ -861,9 +861,10 @@ NVS and the station reconnects with them at once, or starts if the hub
 booted without any (console `wifi set` does the same in hub mode);
 `hub/token/rotate` stores the new token in NVS; `hub/reboot`;
 `hub/mode/set`; `hub/system` (internal heap free, minimum and largest block,
-uptime, Wi-Fi SSID/IP/RSSI/channel, reset reason); `hub/logs` from a 3 KiB
+uptime, Wi-Fi SSID/IP/RSSI/channel, reset reason and kind); `hub/logs` from a 3 KiB
 RAM ring of Rust log lines up to Info (ESP-IDF's C logs are not in it),
-stamped with the local time once the clock is set. **Time:** SNTP
+stamped with the local time once SNTP has set the clock and the time
+zone is applied, else with the uptime (`+S.mmm`). **Time:** SNTP
 (`esp_sntp`, default `pool.ntp.org`, up to three servers) starts with the
 first Wi-Fi connection; the S3 keeps its clock over a software restart, so
 after the first synchronisation the time is known at boot (`source`
@@ -873,7 +874,12 @@ time is known (`time_synced`, `time_utc`). The hub endpoint serves the ZCL
 Time cluster (0x000A: Time, TimeStatus Master|Synchronized|MasterZoneDst,
 TimeZone, DstStart/End/Shift, StandardTime, LocalTime, LastSetTime) to
 thermostats and clocks, and Tuya devices' time requests (EF00 0x24) get the
-local time of the configured zone. The energy-scan advice avoids the AP's channel. Maintenance jobs run on one
+local time of the configured zone. **Crash reports** (API 1.7,
+[`docs/crash-reports.md`](docs/crash-reports.md)): a crash leaves a report
+with the firmware that crashed (version, commit, ELF SHA-256), the crashed
+boot, the reason, a backtrace, the log before it and, on the S3, its core
+dump (`hub/crash*`; Settings › Diagnostics › Crashes); each release has
+the ELFs that decode them. The energy-scan advice avoids the AP's channel. Maintenance jobs run on one
 long-lived 12 KiB worker thread started with the app; a job that starts
 while another runs (a diagnostics read during a scan) gets a thread of its
 own, only while the internal heap has its stack in one block plus 16 KiB
