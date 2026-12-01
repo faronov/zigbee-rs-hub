@@ -206,6 +206,11 @@ install instructions and the list of merged pull requests. A pre-release
   (`registry_read_only`, pointing to restore or reset) instead of
   answering success with nothing changed (`clear` deleted the records,
   the last backup with them, for no effect).
+- **A device's own ZDO request no longer fails its interview**: the
+  Node_Desc_req a freshly joined CC2530 Z-Stack end device sent the
+  coordinator with the TSN of the hub's request (both 1 after a hub
+  restart) was taken for the answer, and the interview ended `partial`
+  (`node_descriptor` failed). Only the response cluster answers now.
 
 ## 0.4.4 (2026-11-29)
 

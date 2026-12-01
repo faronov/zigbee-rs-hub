@@ -809,6 +809,48 @@ fn a_resumed_interview_asks_only_what_the_device_lacks() {
     );
 }
 
+/// A freshly joined end device asks the coordinator's Node descriptor
+/// itself, with the TSN of the hub's Node_Desc_req to it (a CC2530 Z-Stack
+/// end device after a hub restart: both TSN 1). Its request is not the
+/// answer: the hub's request waits for its Node_Desc_rsp and the
+/// interview completes.
+#[test]
+fn a_devices_own_zdo_request_with_the_hubs_tsn_does_not_answer_it() {
+    use crate::zdo::cluster::NODE_DESC_REQ;
+    let id = "zb:00158d0001a2b3c4";
+    let mut hub = hub_with(&[]);
+    let mut sim = Sim::default();
+    sim.devices.push(sensor());
+    hub.on_device_joined(SENSOR, 0x1234, T0);
+    let req = hub
+        .transport
+        .take()
+        .into_iter()
+        .find_map(|s| match s {
+            Sent::Aps(a) if a.profile == 0 && a.cluster == NODE_DESC_REQ => Some(a),
+            _ => None,
+        })
+        .expect("the hub's Node_Desc_req");
+    let tsn = req.payload[0];
+
+    // Its own Node_Desc_req to the coordinator (0x0000), the same TSN.
+    let own = sim
+        .dev(SENSOR)
+        .ind(0, 0, NODE_DESC_REQ, vec![tsn, 0x00, 0x00]);
+    hub.on_aps_indication(own, T0 + 130);
+    assert_eq!(hub.device(id).unwrap().interview, InterviewStep::NodeDesc);
+
+    // Then its Node_Desc_rsp, and the rest of the interview.
+    for i in sim.dev(SENSOR).answer(&req) {
+        hub.on_aps_indication(i, T0 + 400);
+    }
+    sim.run(&mut hub, T0 + 400);
+    let d = hub.device(id).unwrap();
+    assert_eq!(d.node_desc, Some(sim.dev(SENSOR).node));
+    assert_eq!(d.record()["interview"], "complete");
+    assert_eq!(hub.diagnostics(id).unwrap()["interview_failed"], json!([]));
+}
+
 /// A resumption asks only the Simple descriptor the device lacks and
 /// stores it where a full interview would (the endpoints' order).
 #[test]

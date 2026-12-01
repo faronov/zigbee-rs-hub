@@ -1626,13 +1626,19 @@ impl<T: ZigbeeTransport> Hub<T> {
             }
             return;
         }
-        let Some(p) = self.pending.remove(&(true, msg.tsn())) else {
-            return;
-        };
-        if p.device != id {
-            self.pending.insert((true, msg.tsn()), p);
+        // Only the device's response to the request (its cluster | 0x8000)
+        // answers it: the device's own request with the same TSN (a
+        // freshly joined end device asks the coordinator's Node
+        // descriptor while the hub, its TSNs restarted, asks the device's)
+        // leaves the hub's request waiting.
+        let k = (true, msg.tsn());
+        let answers = |p: &Pending| p.device == id && ind.cluster == p.req.cluster | 0x8000;
+        if !self.pending.get(&k).is_some_and(answers) {
             return;
         }
+        let Some(p) = self.pending.remove(&k) else {
+            return;
+        };
         if p.purpose == Purpose::Remove {
             if let ZdoMessage::Status { status, .. } = msg {
                 self.removal_answered(id, status, now);
