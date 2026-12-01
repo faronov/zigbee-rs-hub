@@ -207,7 +207,7 @@ pub fn store_facts(volatile: bool, j: &hub_store::JournalStats) -> serde_json::V
 }
 
 /// `ok`, `almost_full` (from 80 %) or `full` (100 %, or a record as large
-/// as the last one refused would still be: the fill stays below 100 %, the
+/// as the largest one refused would still be: the fill stays below 100 %, the
 /// room kept for compacting and for what must be written); `was`: the
 /// state before (back to `ok` below 75 %, not flapping).
 pub fn store_state(j: &hub_store::JournalStats, was: Option<&'static str>) -> &'static str {
