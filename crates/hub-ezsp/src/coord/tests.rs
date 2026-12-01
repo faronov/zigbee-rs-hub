@@ -1111,6 +1111,37 @@ fn groups_endpoints_and_tx_power_are_restored_after_a_reset() {
     rig.finish();
 }
 
+/// Right after `setConcentrator`, in every session, the many-to-one route
+/// request is rescheduled to go out at once (not `min_time` later).
+#[test]
+fn the_mtorr_is_sent_at_once_after_set_concentrator_in_every_session() {
+    for v in [13, 17] {
+        let mut rig = Rig::new(sim(v));
+        rig.next_up();
+        rig.sim.ncp(|n| {
+            assert_eq!(
+                n.source_route_discovery(),
+                (Some(source_route_discovery::RESCHEDULE), 1),
+                "EZSP {v}"
+            );
+            n.spontaneous_reset(ResetCode::WATCHDOG);
+        });
+        rig.next_up();
+        assert_eq!(
+            rig.sim.ncp(|n| n.source_route_discovery()),
+            (Some(source_route_discovery::RESCHEDULE), 2)
+        );
+        let c = rig.commands();
+        let pairs: Vec<_> = c
+            .windows(2)
+            .filter(|w| w[1] == id::SET_SOURCE_ROUTE_DISCOVERY_MODE)
+            .map(|w| w[0])
+            .collect();
+        assert_eq!(pairs, [id::SET_CONCENTRATOR; 2], "EZSP {v}");
+        rig.finish();
+    }
+}
+
 /// A lossy UART (drops, corruption, duplicates, delays): ASH recovers and
 /// every request still ends exactly once.
 #[test]

@@ -304,6 +304,11 @@ pub struct SimNcp {
     security: Option<InitialSecurityState>,
     transient_keys: Vec<(Eui64, KeyData)>,
     concentrator: Option<Command>,
+    /// The last `setSourceRouteDiscoveryMode` (cleared by an NCP reset)
+    /// and the many-to-one route requests it sent at once (RESCHEDULE
+    /// while a concentrator; counted across resets).
+    discovery_mode: Option<u8>,
+    mtorr_now: u32,
     /// `messageSentHandler`s held back, and whether new ones are.
     held: Vec<Callback>,
     holding: bool,
@@ -379,6 +384,8 @@ impl SimNcp {
             security: None,
             transient_keys: Vec::new(),
             concentrator: None,
+            discovery_mode: None,
+            mtorr_now: 0,
             held: Vec::new(),
             holding: false,
             busy_sends: 0,
@@ -466,6 +473,12 @@ impl SimNcp {
     /// The last `setConcentrator`.
     pub fn concentrator(&self) -> Option<&Command> {
         self.concentrator.as_ref()
+    }
+
+    /// The last `setSourceRouteDiscoveryMode` since the NCP's last reset,
+    /// and how many many-to-one route requests it sent at once.
+    pub fn source_route_discovery(&self) -> (Option<u8>, u32) {
+        (self.discovery_mode, self.mtorr_now)
     }
 
     /// The multicast table.
@@ -556,6 +569,7 @@ impl SimNcp {
         self.policies.clear();
         self.transient_keys.clear();
         self.concentrator = None;
+        self.discovery_mode = None;
         self.held.clear();
         self.permit = 0;
     }
@@ -1223,6 +1237,21 @@ impl SimNcp {
             cmd @ Command::SetConcentrator { .. } => {
                 self.concentrator = Some(cmd);
                 Response::SetConcentrator { status: ok }
+            }
+            Command::SetSourceRouteDiscoveryMode { mode } => {
+                self.discovery_mode = Some(mode);
+                let min_time = match self.concentrator {
+                    Some(Command::SetConcentrator {
+                        on: true, min_time, ..
+                    }) if mode != source_route_discovery::OFF => Some(min_time),
+                    _ => None,
+                };
+                if min_time.is_some() && mode == source_route_discovery::RESCHEDULE {
+                    self.mtorr_now += 1;
+                }
+                Response::SetSourceRouteDiscoveryMode {
+                    remaining: min_time.map_or(u32::MAX, |s| u32::from(s) * 1000),
+                }
             }
             Command::EnergyScanRequest {
                 channels, duration, ..
