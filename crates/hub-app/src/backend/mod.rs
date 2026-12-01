@@ -190,9 +190,10 @@ impl Backend {
 
 /// The host store's facts in `hub/system` (`store`): the journal and how
 /// full its records make it (`state`: `ok`, `almost_full` from 80 %, `full`
-/// at 100 % or while it refuses records).
+/// at 100 % or while it refuses records; `unavailable` with the `error`
+/// when it could not be opened).
 pub fn store_facts(volatile: bool, j: &hub_store::JournalStats) -> serde_json::Value {
-    serde_json::json!({
+    let mut v = serde_json::json!({
         "volatile": volatile,
         "journal_sectors": j.sectors,
         "journal_live_sectors": j.live_sectors,
@@ -203,14 +204,22 @@ pub fn store_facts(volatile: bool, j: &hub_store::JournalStats) -> serde_json::V
         "fill_pct": j.fill_pct(),
         "refused": j.refused,
         "state": store_state(j, None),
-    })
+    });
+    if let Some(e) = j.unavailable {
+        v["error"] = e.into();
+    }
+    v
 }
 
 /// `ok`, `almost_full` (from 80 %) or `full` (100 %, or a record as large
 /// as the largest one refused would still be: the fill stays below 100 %, the
 /// room kept for compacting and for what must be written); `was`: the
-/// state before (back to `ok` below 75 %, not flapping).
+/// state before (back to `ok` below 75 %, not flapping). `unavailable`:
+/// the store could not be opened (its records in RAM this boot).
 pub fn store_state(j: &hub_store::JournalStats, was: Option<&'static str>) -> &'static str {
+    if j.unavailable.is_some() {
+        return "unavailable";
+    }
     if j.refusing {
         return "full";
     }

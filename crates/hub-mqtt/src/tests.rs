@@ -116,6 +116,8 @@ struct Rig {
     b: Bridge,
     now: u64,
     out: Vec<Msg>,
+    /// The API requests the bridge sent.
+    sent: Vec<String>,
 }
 
 impl Rig {
@@ -142,6 +144,7 @@ impl Rig {
             b,
             now: 1_000_000,
             out: Vec::new(),
+            sent: Vec::new(),
         };
         for f in r
             .api
@@ -159,6 +162,7 @@ impl Rig {
     fn pump(&mut self) {
         for _ in 0..50 {
             let reqs = self.b.take_api();
+            self.sent.extend(reqs.iter().cloned());
             let mut frames = Vec::new();
             for q in &reqs {
                 frames.extend(self.api.handle_text(&mut self.hub, self.sid, q, self.now));
@@ -684,6 +688,17 @@ fn bridge_requests() {
         r#"{"time": 30, "device": "TRADFRI bulb E27 WS opal 980lm"}"#,
     );
     assert_eq!(r.permit_joins().last(), Some(&(30, Some(0x1002))));
+    // `confirm_unsaved` goes on to the hub (joining although its store could
+    // not be opened).
+    r.mqtt(
+        "zigbee2mqtt/bridge/request/permit_join",
+        r#"{"time": 20, "confirm_unsaved": true}"#,
+    );
+    let last: J = serde_json::from_str(r.sent.last().unwrap()).unwrap();
+    assert_eq!(
+        (&last["type"], &last["confirm_unsaved"]),
+        (&json!("network/permit_join"), &json!(true))
+    );
     // health_check, unknown requests.
     r.mqtt("zigbee2mqtt/bridge/request/health_check", "");
     assert_eq!(

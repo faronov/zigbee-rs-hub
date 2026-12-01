@@ -111,11 +111,15 @@ pub fn start(board: &BoardProfile) -> Option<App> {
                 info!("host store: files journal {:?}", s.stats());
                 s
             }
-            Some(Err(e)) => {
+            r => {
+                let e = match r {
+                    Some(Err(e)) => e,
+                    _ => std::io::Error::other("no journal area in the files partition"),
+                };
                 warn!("host store: files journal unusable ({e}); RAM only");
-                Store::volatile()
+                files::journal_unusable(e.to_string());
+                Store::unavailable(&e)
             }
-            None => Store::volatile(),
         }
     } else {
         Store::volatile()

@@ -199,6 +199,18 @@ install instructions and the list of merged pull requests. A pre-release
 
 ### Fixes
 
+- **A boot whose host store could not be opened is reported.** The hub
+  then runs on a RAM store (lost at the next restart), but said nothing
+  beyond a log line: `hub/system` showed the store `ok`, the Dongle Max's
+  banner and Settings › Storage said the data were on the files
+  partition, and devices paired then were gone after the restart. Now
+  `hub/system` `store.state` is `unavailable` with the `error`, a `store`
+  event says so, the web UI shows a banner (the Dongle Max's storage
+  status too), and `network/permit_join` refuses to open joining
+  (`store_unavailable`) unless `"confirm_unsaved": true` (the web UI
+  asks; automations' request actions are refused alike, as they already
+  should have been below `join_min_free`; the MQTT bridge passes the flag
+  on).
 - **The host store no longer fills up for good with ~16–28 devices.** Up
   to 0.4.4 the journal (128 KiB) compacted by writing all of its records
   again into free sectors once half of it was in use, so the records

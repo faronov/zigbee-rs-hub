@@ -47,25 +47,34 @@ pub const SECTOR: u32 = 4096;
 pub struct Store {
     journal: Journal<Box<dyn Flash>>,
     volatile: bool,
+    unavailable: Option<&'static str>,
 }
 
 impl Store {
     /// Open the journal in `flash`.
     pub fn open(flash: Box<dyn Flash>) -> io::Result<Self> {
-        Ok(Self { journal: Journal::open(flash)?, volatile: false })
+        Ok(Self { journal: Journal::open(flash)?, volatile: false, unavailable: None })
     }
 
     /// Open the journal in `flash`: a ring of its first `base` sectors that
     /// extends into the others when the records need them (earlier releases
     /// read only the base: [`JOURNAL_BYTES`]).
     pub fn open_with_base(flash: Box<dyn Flash>, base: u32) -> io::Result<Self> {
-        Ok(Self { journal: Journal::open_with_base(flash, base)?, volatile: false })
+        Ok(Self { journal: Journal::open_with_base(flash, base)?, volatile: false, unavailable: None })
     }
 
     /// A RAM-only store (lost at reset; used when no `hubdata` exists).
     pub fn volatile() -> Self {
         let flash: Box<dyn Flash> = Box::new(MemFlash::new(JOURNAL_BYTES / SECTOR, SECTOR));
-        Self { journal: Journal::open(flash).expect("RAM journal"), volatile: true }
+        Self { journal: Journal::open(flash).expect("RAM journal"), volatile: true, unavailable: None }
+    }
+
+    /// A RAM-only store standing in for one that could not be opened
+    /// (`error`): its stats tell (`unavailable`), so the hub reports it and
+    /// does not open joining unasked. The message is kept for the
+    /// process's life (once per boot).
+    pub fn unavailable(error: &io::Error) -> Self {
+        Self { unavailable: Some(Box::leak(error.to_string().into_boxed_str())), ..Self::volatile() }
     }
 
     /// Whether nothing survives a reset.
@@ -152,6 +161,6 @@ impl Store {
 
     /// Journal occupancy.
     pub fn stats(&self) -> JournalStats {
-        self.journal.stats()
+        JournalStats { unavailable: self.unavailable, ..self.journal.stats() }
     }
 }
