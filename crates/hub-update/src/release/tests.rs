@@ -284,6 +284,10 @@ fn the_release_tools_signature_verifies() {
     assert!(verify_manifest(&changed, Some(sig), &[key]).is_err());
 }
 
+fn check_direct_t(f: &Fake, spec: &Spec<'_>, keys: &[[u8; 32]]) -> Result<Offer, String> {
+    check_direct(f, &releases_url(NCP_REPO), spec, keys)
+}
+
 /// The updater's check: download URLs only, the newest (GitHub's `latest`) or a tag.
 #[test]
 fn the_direct_check_uses_the_download_urls_only() {
@@ -298,7 +302,7 @@ fn the_direct_check_uses_the_download_urls_only() {
         man.clone(),
     );
     let f = Fake(m.clone());
-    let o = check_direct(&f, &spec(Some("0.1.5")), &[]).unwrap();
+    let o = check_direct_t(&f, &spec(Some("0.1.5")), &[]).unwrap();
     assert_eq!(
         (o.tag.as_str(), o.version.as_str(), o.newer, o.signature),
         ("ncp-v0.1.6", "0.1.6", true, Signature::Unchecked)
@@ -310,7 +314,7 @@ fn the_direct_check_uses_the_download_urls_only() {
     assert_eq!(o.notes_url, format!("{base}/tag/ncp-v0.1.6"));
     // A trusted key: unsigned (no .sig: 404) is offered with the warning; signed verifies; a bad one is refused.
     assert_eq!(
-        check_direct(&f, &spec(None), &[pk]).unwrap().signature,
+        check_direct_t(&f, &spec(None), &[pk]).unwrap().signature,
         Signature::Unsigned
     );
     m.insert(
@@ -318,7 +322,7 @@ fn the_direct_check_uses_the_download_urls_only() {
         sign(&kp, &man),
     );
     assert_eq!(
-        check_direct(&Fake(m.clone()), &spec(None), &[pk])
+        check_direct_t(&Fake(m.clone()), &spec(None), &[pk])
             .unwrap()
             .signature,
         Signature::Verified(key_id(&pk))
@@ -328,7 +332,7 @@ fn the_direct_check_uses_the_download_urls_only() {
         sign(&kp, b"other"),
     );
     assert!(
-        check_direct(&Fake(m.clone()), &spec(None), &[pk])
+        check_direct_t(&Fake(m.clone()), &spec(None), &[pk])
             .unwrap_err()
             .contains("does not verify")
     );
@@ -338,7 +342,7 @@ fn the_direct_check_uses_the_download_urls_only() {
         ..spec(None)
     };
     assert_eq!(
-        check_direct(&Fake(m.clone()), &t, &[]).unwrap().tag,
+        check_direct_t(&Fake(m.clone()), &t, &[]).unwrap().tag,
         "ncp-v0.1.6"
     );
     m.insert(
@@ -346,7 +350,7 @@ fn the_direct_check_uses_the_download_urls_only() {
         man.clone(),
     );
     assert!(
-        check_direct(
+        check_direct_t(
             &Fake(m),
             &Spec {
                 tag: Some("ncp-v0.1.7"),

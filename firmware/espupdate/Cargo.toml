@@ -18,3 +18,9 @@ doctest = false
 # All firmware crates pin the same version (firmware/espapp/Cargo.toml).
 esp-idf-svc = "=0.53.0"
 hub-update = { workspace = true }
+
+[build-dependencies]
+embuild = "0.33"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(esp_idf_mbedtls_certificate_bundle)"] }

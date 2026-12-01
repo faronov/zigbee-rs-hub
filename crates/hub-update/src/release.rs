@@ -489,13 +489,23 @@ fn offer(
     }
 }
 
-/// One check through the release download URLs only, no API (the
-/// updater: no JSON of five releases in its RAM): the newest release's
-/// manifest (`releases/latest/download/…`, the release GitHub marks as
-/// latest) or [`Spec::tag`]'s, its signature, the board's file.
-/// [`Spec::prefix`] is checked on the manifest's tag.
-pub fn check_direct(f: &dyn Fetch, spec: &Spec<'_>, keys: &[[u8; 32]]) -> Result<Offer, String> {
-    let base = format!("https://github.com/{}/releases", spec.repo);
+/// GitHub's releases page of `repo`, the base of [`check_direct`]'s URLs.
+pub fn releases_url(repo: &str) -> String {
+    format!("https://github.com/{repo}/releases")
+}
+
+/// One check through the release download URLs under `base` only, no API
+/// (the updater: no JSON of five releases in its RAM): the newest
+/// release's manifest (`<base>/latest/download/…`, the release GitHub
+/// marks as latest) or [`Spec::tag`]'s (`<base>/download/<tag>/…`), its
+/// signature, the board's file. `base` is [`releases_url`] (a test server
+/// in test builds). [`Spec::prefix`] is checked on the manifest's tag.
+pub fn check_direct(
+    f: &dyn Fetch,
+    base: &str,
+    spec: &Spec<'_>,
+    keys: &[[u8; 32]],
+) -> Result<Offer, String> {
     let dl = |tag: &str, name: &str| format!("{base}/download/{tag}/{name}");
     let manifest_url = match spec.tag {
         Some(tag) => dl(tag, MANIFEST),

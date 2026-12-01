@@ -6,15 +6,17 @@
 //! [`Https`] is the hubs' and the updater's [`hub_update::fetch::Fetch`]:
 //! the online update check, the updater's install, later the catalog's own
 //! fetch stream through `hub_update::fetch::download` (size cap, SHA-256 on
-//! the fly) into their staging. The certificate bundle is ESP-IDF's
-//! (`CONFIG_MBEDTLS_CERTIFICATE_BUNDLE`), or one the firmware sets with
-//! [`set_roots`] (the updater: GitHub's and GitHub Pages' roots only).
+//! the fly) into their staging. Servers are checked against ESP-IDF's
+//! certificate bundle (`CONFIG_MBEDTLS_CERTIFICATE_BUNDLE`), or against the
+//! roots a firmware gives [`set_roots`] (the updater: GitHub's and its
+//! asset hosts' roots only, no bundle in the image).
 
-use std::ffi::CString;
+use std::ffi::{CString, c_void};
+use std::sync::OnceLock;
 
 use esp_idf_svc::sys;
 
-/// The hub's HTTPS client for `hub_app` (`User-Agent`: `user_agent`, e.g.
+/// The HTTPS client (`User-Agent`: `user_agent`, e.g.
 /// `zigbee-rs-hub/0.4.5`).
 #[derive(Debug, Clone, Copy)]
 pub struct Https {
@@ -27,10 +29,49 @@ impl hub_update::fetch::Fetch for Https {
     }
 }
 
-/// Replaces ESP-IDF's certificate bundle with `bundle` (ESP-IDF's bundle
-/// format, `gen_crt_bundle.py`), for every later connection.
-pub fn set_roots(bundle: &'static [u8]) -> Result<(), String> {
-    esp("esp_crt_bundle_set", unsafe { sys::esp_crt_bundle_set(bundle.as_ptr(), bundle.len()) })
+/// The trusted roots of [`set_roots`]: an mbedTLS chain parsed in place.
+struct Roots(*mut sys::mbedtls_x509_crt);
+
+// Written once, then only read by mbedTLS.
+unsafe impl Send for Roots {}
+unsafe impl Sync for Roots {}
+
+static ROOTS: OnceLock<Roots> = OnceLock::new();
+
+/// Trust only these root certificates (DER, kept in flash: parsed without
+/// copies) for every later connection, instead of ESP-IDF's bundle.
+pub fn set_roots(der: &[&'static [u8]]) -> Result<(), String> {
+    let chain = Box::leak(Box::new(unsafe { core::mem::zeroed::<sys::mbedtls_x509_crt>() }));
+    unsafe { sys::mbedtls_x509_crt_init(chain) };
+    for (i, d) in der.iter().enumerate() {
+        let r = unsafe { sys::mbedtls_x509_crt_parse_der_nocopy(chain, d.as_ptr(), d.len()) };
+        if r != 0 {
+            return Err(format!("root certificate {i}: mbedTLS error -0x{:04X}", -r));
+        }
+    }
+    ROOTS.set(Roots(chain)).map_err(|_| "roots already set".into())
+}
+
+/// `crt_bundle_attach` with [`set_roots`]' chain.
+unsafe extern "C" fn attach_roots(conf: *mut c_void) -> sys::esp_err_t {
+    match ROOTS.get() {
+        Some(r) => {
+            unsafe { sys::mbedtls_ssl_conf_ca_chain(conf.cast(), r.0, core::ptr::null_mut()) };
+            sys::ESP_OK
+        }
+        None => sys::ESP_FAIL,
+    }
+}
+
+/// The trust anchors of a connection: [`set_roots`]' or ESP-IDF's bundle.
+fn attach() -> Result<unsafe extern "C" fn(*mut c_void) -> sys::esp_err_t, String> {
+    if ROOTS.get().is_some() {
+        return Ok(attach_roots);
+    }
+    #[cfg(esp_idf_mbedtls_certificate_bundle)]
+    return Ok(sys::esp_crt_bundle_attach);
+    #[cfg(not(esp_idf_mbedtls_certificate_bundle))]
+    Err("no trusted roots (set_roots) and no certificate bundle".into())
 }
 
 /// Redirects followed (GitHub: the asset URL → `release-assets.githubusercontent.com`).
@@ -72,7 +113,7 @@ pub fn get(
     // GitHub's headers and its redirect locations (signed URLs of ~800 B).
     cfg.buffer_size = 4096;
     cfg.buffer_size_tx = 2048;
-    cfg.crt_bundle_attach = Some(sys::esp_crt_bundle_attach);
+    cfg.crt_bundle_attach = Some(attach()?);
     cfg.disable_auto_redirect = true;
     let handle = unsafe { sys::esp_http_client_init(&cfg) };
     if handle.is_null() {
