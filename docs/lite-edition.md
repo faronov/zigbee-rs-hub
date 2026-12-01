@@ -111,8 +111,10 @@ Enterprise, WPA3, GCMP, roaming, MBO or 802.11k/v (WPA2-Personal stays);
 
 ## Network: Ethernet or Wi-Fi
 
-Without PSRAM (the lite edition and the SLZB-06) one thread runs both,
-never at once:
+In the lite edition one thread runs both, never at once (the SLZB-06's
+no-PSRAM image keeps Ethernet only: its station, with WPA3, Enterprise
+and roaming, takes 45–54 KiB; `Resources::wifi_fallback_min_free` is set
+for the lite image only):
 
 - Ethernet is preferred. The Ethernet driver starts at boot and stays
   installed (so a cable plugged in later is seen).
@@ -132,6 +134,13 @@ never at once:
 - The interfaces have different addresses: clients (Home Assistant, the
   browser) reconnect to the other one after a switch. A DHCP reservation
   for each, or one interface in practice, avoids surprises.
+- Random numbers (the network key, PAN ID and extended PAN ID of a new
+  network, the API token) come from the hardware RNG with the radio as its
+  entropy source while the station runs, and from the SAR ADC's noise
+  (`bootloader_random_enable`) before it starts and after it is
+  de-initialised: the teardown and the switch of the source happen under
+  one lock (`firmware/gateway/src/entropy.rs`, the state in
+  `hub_core::entropy`).
 
 `hub/system` `network_mode` is `exclusive` (images with PSRAM:
 `fallback`).

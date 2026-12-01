@@ -246,11 +246,16 @@ install instructions and the list of merged pull requests. A pre-release
   slot); up to 12 devices on Ethernet, about 7 on Wi-Fi (measured on a
   proxy). `ncp bsl` on the console identifies the radio through its TI ROM
   bootloader.
-- No-PSRAM images (SLZB-06, lite) run **Ethernet or Wi-Fi, one at a time**:
-  the station starts only while Ethernet has no address (and memory
-  allows), and is de-initialised when Ethernet is back; `wifi off|on`,
-  `net eth off|on` on the console. Their RAM-only store is 32 KiB (a
-  128 KiB one aborted the boot without PSRAM).
+- The lite edition runs **Ethernet or Wi-Fi, one at a time**: the
+  station starts only while Ethernet has no address (and 68 KiB are free),
+  and is de-initialised when Ethernet is back; `wifi off|on`,
+  `net eth off|on` on the console. The SLZB-06 stays on Ethernet only
+  (its full station does not fit beside it; `net eth off` gives Wi-Fi
+  only). No-PSRAM RAM-only stores are 32 KiB (a 128 KiB one aborted the
+  boot without PSRAM).
+- The hardware RNG goes back to its SAR-ADC entropy source when the Wi-Fi
+  station is torn down (Ethernet back, `wifi off`): a network key or API
+  token made after that is random again, not only pseudo-random.
 
 ### Changes
 

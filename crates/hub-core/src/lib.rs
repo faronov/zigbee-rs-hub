@@ -2,6 +2,8 @@
 //!
 //! - [`board`]: wiring of the Espressif Thread Border Router / Zigbee Gateway
 //!   board (ESP32-S3 host, ESP32-H2 NCP), checked against schematic v1.3.
+//! - [`entropy`]: where the classic ESP32's RNG gets its entropy (the
+//!   radio, or the SAR-ADC source), following the Wi-Fi driver.
 //! - [`lines`]: esptool auto-reset semantics (DTR/RTS → EN/BOOT) used by the
 //!   phase-0 USB bridge and, later, by the hub's NCP lifecycle.
 //! - [`layout`]: flash layouts (the S3's 4 MB and 8 MB safeboot layouts,
@@ -31,6 +33,7 @@ extern crate std;
 pub use zigbee_zrhp as zrhp;
 
 pub mod board;
+pub mod entropy;
 pub mod espimage;
 pub mod esprom;
 pub mod gecko;

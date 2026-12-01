@@ -80,6 +80,13 @@ pub struct Resources {
     /// Joining opens only with this much internal heap free (`None`:
     /// always): the margin the hub keeps plus one more device.
     pub join_min_free: Option<usize>,
+    /// Images without PSRAM, on a board with Ethernet: the internal heap
+    /// the Wi-Fi station needs free to start while Ethernet has no
+    /// address (the station connected, a client connecting and the
+    /// margin; it depends on the image's Wi-Fi sdkconfig). `None`: Ethernet
+    /// only, the station never starts while the Ethernet driver runs.
+    /// Unused with PSRAM (the station is the fallback, kept up).
+    pub wifi_fallback_min_free: Option<usize>,
 }
 
 impl Resources {
@@ -109,6 +116,7 @@ impl Resources {
         zrhp_pump_stack: None,
         mqtt_min_free: 64 * 1024,
         join_min_free: None,
+        wifi_fallback_min_free: None,
     };
 
     /// The no-PSRAM profile: everything in the classic ESP32's ~290 KiB of
@@ -146,6 +154,9 @@ impl Resources {
         mqtt_min_free: 48 * 1024,
         // A 40 KiB margin plus a device (~14 KB on the ESP32, measured).
         join_min_free: Some(56 * 1024),
+        // The full Wi-Fi sdkconfig's station (54 KiB, measured) does not
+        // fit next to the Ethernet driver: Ethernet only.
+        wifi_fallback_min_free: None,
     };
 
     /// The lite edition (`docs/lite-edition.md`): the no-PSRAM profile
@@ -176,6 +187,10 @@ impl Resources {
         // A 24 KiB margin at peak, a client connecting (20 KB) and one more
         // device (4–4.5 KB), measured on the proxy.
         join_min_free: Some(48 * 1024),
+        // The lite sdkconfig's station (24.6 KB connected, measured: no
+        // WPA3 or Enterprise), a client connecting (20 KB), the 24 KiB
+        // margin.
+        wifi_fallback_min_free: Some(68 * 1024),
         ..Self::NO_PSRAM
     };
 
@@ -281,6 +296,9 @@ mod tests {
         assert!(!lite.job_worker && base.job_worker && Resources::PSRAM.job_worker);
         assert_eq!(lite.max_devices, Some(LITE_MAX_DEVICES));
         assert!(lite.join_min_free < base.join_min_free);
+        // The SLZB-06's full Wi-Fi stays Ethernet-only; the lite station is
+        // the measured fallback.
+        assert_eq!((base.wifi_fallback_min_free, lite.wifi_fallback_min_free), (None, Some(68 * 1024)));
     }
 
     #[test]

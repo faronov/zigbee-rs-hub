@@ -35,7 +35,7 @@ PSRAM that finds none still does not start the application.
 | ZRHP driver thread stack | 32 KiB | 12 KiB | high water 4.4 KB measured |
 | Log ring (`hub/logs`) | 3 KiB | 2 KiB | |
 | HTTP server | at the first address | at boot | its stack is taken while the heap is in one piece |
-| Wi-Fi station (board with Ethernet) | fallback after 10 s without an Ethernet address, kept up | only while Ethernet has no address, with 72 KiB free; de-initialised once Ethernet is back (one interface at a time) | both at once aborted out of memory on the proxy; [lite-edition.md](lite-edition.md#network-ethernet-or-wi-fi) |
+| Wi-Fi station (board with Ethernet) | fallback after 10 s without an Ethernet address, kept up | off: Ethernet only (`net eth off` from the next boot: Wi-Fi only) | the full station (WPA3, Enterprise, roaming: 45–54 KiB) and Ethernet do not fit together; the lite edition's smaller station falls back with 68 KiB free, one interface at a time ([lite-edition.md](lite-edition.md#network-ethernet-or-wi-fi)) |
 | RAM-only store (no data region) | 128 KiB | 32 KiB | no 128 KiB block without PSRAM: the boot aborted |
 
 ESP-IDF settings of the profile (`sdkconfig.no-psram`): no PSRAM; Wi-Fi

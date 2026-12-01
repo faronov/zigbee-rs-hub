@@ -14,15 +14,19 @@
 //! **Without PSRAM** (the no-PSRAM profile, the lite edition) one thread
 //! ([`exclusive`]) runs both, one at a time: the station would not fit
 //! next to the hub with Ethernet in use (25–54 KiB of internal RAM,
-//! measured, by sdkconfig). Ethernet is preferred; the station starts after
-//! [`FALLBACK_AFTER`] without an Ethernet address and only with
-//! [`WIFI_MIN_FREE`] of internal heap free (`wifi` says otherwise why
-//! not); once Ethernet has had an address for [`RETURN_AFTER`] the
-//! station is stopped and its driver de-initialised (`esp_wifi_deinit`:
-//! its RAM back to the heap). The Ethernet driver stays installed, so a
-//! cable plugged in again is seen. The setting `eth` = `off` (console
-//! `net eth off`) leaves the Ethernet driver out for Wi-Fi-only use;
-//! `wifi` = `off` (console `wifi off`) keeps the station off.
+//! measured, by sdkconfig). Ethernet is preferred. On a board with
+//! Ethernet the station is the fallback only where the image's limits
+//! name the heap it needs (`Resources::wifi_fallback_min_free`: the lite
+//! edition's 68 KiB; the SLZB-06's full Wi-Fi stays Ethernet-only): it
+//! starts after [`FALLBACK_AFTER`] without an Ethernet address and only
+//! with that much internal heap free (`wifi` says otherwise why not);
+//! once Ethernet has had an address for [`RETURN_AFTER`] the station is
+//! stopped and its driver de-initialised (`esp_wifi_deinit`: its RAM back
+//! to the heap, the RNG back to its SAR-ADC source, `entropy`). The
+//! Ethernet driver stays installed, so a cable plugged in again is seen.
+//! Without an Ethernet driver (none on the board, the setting `eth` =
+//! `off`: console `net eth off`) the station is the uplink and starts at
+//! once. `wifi` = `off` (console `wifi off`) keeps the station off.
 
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -41,11 +45,6 @@ use crate::settings;
 pub const FALLBACK_AFTER: Duration = Duration::from_secs(10);
 /// Without PSRAM: Ethernet with an address this long stops the station.
 pub const RETURN_AFTER: Duration = Duration::from_secs(5);
-/// Without PSRAM: internal heap the station needs free to start: the
-/// station connected (24.5 KB with the no-PSRAM and lite sdkconfig,
-/// measured), a client connecting (20 KB) and the 24 KiB margin
-/// (docs/lite-edition.md).
-pub const WIFI_MIN_FREE: usize = 68 * 1024;
 /// Without PSRAM: a station that could not start is tried again after
 /// this long.
 const WIFI_RETRY: Duration = Duration::from_secs(30);
@@ -243,7 +242,7 @@ fn client(ssid: &str, pass: &str) -> Configuration {
     })
 }
 
-fn wifi(modem: Modem<'static>, sys_loop: EspSystemEventLoop, mut ssid: String, pass: &str) -> Result<(), EspError> {
+fn wifi(modem: Modem<'static>, sys_loop: EspSystemEventLoop, ssid: String, pass: &str) -> Result<(), EspError> {
     // The radio starts: not while `entropy::fill` has its ADC source on.
     let mut wifi = crate::entropy::radio_start(|| {
         let mut wifi = BlockingWifi::wrap(EspWifi::new(modem, sys_loop.clone(), None)?, sys_loop)?;
@@ -252,14 +251,26 @@ fn wifi(modem: Modem<'static>, sys_loop: EspSystemEventLoop, mut ssid: String, p
         Ok::<_, EspError>(wifi)
     })?;
     info!("wifi: station started; {}", crate::esp::memory_report());
+    let e = run_station(&mut wifi, ssid);
+    // The driver goes with an error: the RNG back to its SAR-ADC source.
+    crate::entropy::radio_stop(|| drop(wifi));
+    Err(e)
+}
+
+/// The station's connect loop; returns only with an error.
+fn run_station(wifi: &mut BlockingWifi<EspWifi<'static>>, mut ssid: String) -> EspError {
     // Mains powered: modem sleep (the default) holds frames to the hub
     // until the next DTIM beacon, adding 100-300 ms and lost pings.
-    esp!(unsafe { esp_idf_svc::sys::esp_wifi_set_ps(esp_idf_svc::sys::wifi_ps_type_t_WIFI_PS_NONE) })?;
+    if let Err(e) = esp!(unsafe { esp_idf_svc::sys::esp_wifi_set_ps(esp_idf_svc::sys::wifi_ps_type_t_WIFI_PS_NONE) }) {
+        return e;
+    }
     loop {
         if let Some((s, p)) = SWITCH.lock().unwrap().take() {
             info!("wifi: switching to {s:?}");
             let _ = wifi.disconnect();
-            wifi.set_configuration(&client(&s, &p))?;
+            if let Err(e) = wifi.set_configuration(&client(&s, &p)) {
+                return e;
+            }
             ssid = s;
         }
         update(|s| {
@@ -457,6 +468,13 @@ impl Exclusive {
                 self.wifi_state(if self.eth_up_since.is_some() { "off (Ethernet up)".into() } else { "standby (waiting for Ethernet)".into() });
                 return;
             }
+            // The fallback where the image's limits allow one (with the
+            // board's Ethernet driver running); the uplink without it.
+            let min_free = zrh_espapp::resources::get().wifi_fallback_min_free;
+            if self.has_eth && min_free.is_none() {
+                self.wifi_state("off (no PSRAM: Ethernet only; `net eth off` for Wi-Fi only)".into());
+                return;
+            }
             let Some(ssid) = settings::get("wifi_ssid") else {
                 self.wifi_state("not configured (console: wifi set <ssid> <password>, or Settings in the web UI)".into());
                 return;
@@ -465,11 +483,11 @@ impl Exclusive {
                 return;
             }
             let (free, _) = zrh_espapp::logs::internal_heap();
-            if free < WIFI_MIN_FREE {
+            if let Some(min) = min_free.filter(|&m| self.has_eth && free < m) {
                 self.wifi_state(format!(
                     "off: {} KiB of internal RAM free, the station needs {} KiB (fewer devices, or Ethernet)",
                     free / 1024,
-                    WIFI_MIN_FREE / 1024
+                    min / 1024
                 ));
                 self.wait_until = Some(Instant::now() + WIFI_RETRY);
                 return;
@@ -526,7 +544,9 @@ impl Exclusive {
     /// Stop the station and de-initialise its driver.
     fn stop(&mut self, why: &str) {
         if let Some(st) = self.station.take() {
-            drop(st);
+            // De-initialised with the entropy source's lock held: the RNG
+            // goes back to the SAR-ADC source, not left without one.
+            crate::entropy::radio_stop(|| drop(st));
             update(|s| {
                 s.wifi_up = false;
                 s.wifi_ip.clear();
