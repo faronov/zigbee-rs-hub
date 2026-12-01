@@ -419,6 +419,18 @@ is the app's generic code instantiated for it); for comparison
 `hub_ezsp` 124 KB and `hub_ncp` 109 KB in the same image. The Dongle-M's
 `ota_1` slot (6 MiB) keeps 2.7 MiB free.
 
+A Z-Stack radio over TCP, its probe and the check after a reconnect add
+11.7 KB of flash (`.flash.text` + `.flash.rodata`) to that build (CI,
+`zrh-donglem --features znp`: 3 437 296 → 3 449 016 B): every port is
+boxed (`hub_znp::host::DynTransport`: the UART's, the TCP link's, the
+probe's), so the backend's code exists once (unboxed, the TCP port's copy
+cost 88 KB). The Linux binaries, which run Z-Stack on both a serial port
+and TCP, grew by 21 to 31 KB with this (x86_64 4 507 328 → 4 538 184 B,
+mips 4 608 460 → 4 633 388 B). Images without `znp` grow only by the
+probe's types and `hub/info` `ncp_fw`: 3.8 KB in the Dongle Max image
+(3 430 512 → 3 434 336 B), 3.4 KB in the SLZB-06's, 1.3 KB in the Thread
+BR images.
+
 ## On a CC2652P stick
 
 SONOFF ZBDongle-P (CC2652P, 352 KiB flash, CP2102: RTS → RESET, DTR →

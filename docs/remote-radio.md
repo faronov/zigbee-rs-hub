@@ -212,7 +212,8 @@ commands, or disturb the hub's session. So:
 - **No hardware reset** (above) and no change of the bridge's UART rate.
 - **Z-Stack (ZNP)** radios: the Linux daemon and `hubctl`; no ESP image
   has the ZNP backend yet (`zrh-donglem --features znp` builds it with
-  the remote radio; its size: `docs/znp-backend.md`, "In the firmware").
+  the remote radio: a Z-Stack radio over TCP adds 11.7 KB to that build;
+  `docs/znp-backend.md`, "In the firmware").
   As on a serial port: Z-Stack 3.x.0 only, no Green Power, experimental.
 - **The Thread BR images run ZRHP radios only.** The EZSP backend for
   them exists (`firmware/hub` feature `ezsp`, built by CI) but is in no
