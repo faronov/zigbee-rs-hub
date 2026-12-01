@@ -1,13 +1,15 @@
 //! The Linux host as the hub application's [`Platform`](hub_app::Platform):
 //! `hub/system` facts of the process and the host, the API token in the
-//! data directory, `hub/reboot` as a restart of the daemon, the log tail.
-//! No Wi-Fi settings, boot modes or self-update: the host and its package
-//! manager own those (`hub/info` `maintenance` lists `logs`, `reboot` and,
-//! with a generated token, `token_rotate`).
+//! data directory, `hub/reboot` as a restart of the daemon, the log tail,
+//! the previous run's panic ([`crate::crash`]). No Wi-Fi settings, boot
+//! modes, self-update or core dumps: the host and its package manager own
+//! those (`hub/info` `maintenance` lists `logs`, `reboot`, `crash` and,
+//! with a generated token, `token_rotate`). The radio is the
+//! configuration's: no `radio` (`hub/radio/set` is refused).
 
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use hub_ncp::lifecycle::Rng;
@@ -39,6 +41,12 @@ pub struct Linux {
     pub wifi_channel: Option<u8>,
     /// The radio and its backend (`hub/system` `radio`).
     pub radio: Arc<dyn Fn() -> J + Send + Sync>,
+    /// This run's ID (`hub/system` `boot_id`; a crash record keeps it).
+    pub boot_id: u32,
+    /// The previous run's panic, until the app takes it.
+    pub crash: Mutex<Option<hub_app::crash::Report>>,
+    /// The previous run ended in a panic.
+    pub crashed: bool,
 }
 
 /// `uname`: kernel release and host name.
@@ -102,6 +110,7 @@ impl hub_app::Platform for Linux {
             "process": {"pid": std::process::id(), "rss_kib": rss_kib()},
             "data_dir": self.data_dir.display().to_string(),
             "radio": (self.radio)(),
+            "crash": {"crashed": self.crashed},
         })
     }
     fn wifi_channel(&self) -> Option<u8> {
@@ -134,8 +143,17 @@ impl hub_app::Platform for Linux {
     fn logs(&self, max: usize) -> Vec<String> {
         LOGS.lines(max)
     }
+    fn take_crash(&self) -> Option<hub_app::crash::Report> {
+        self.crash.lock().unwrap_or_else(|p| p.into_inner()).take()
+    }
+    fn firmware(&self) -> Option<hub_app::crash::Firmware> {
+        Some(crate::crash::firmware().clone())
+    }
+    fn boot_id(&self) -> Option<u32> {
+        Some(self.boot_id)
+    }
     fn features(&self) -> Vec<&'static str> {
-        let mut f = vec!["logs", "reboot"];
+        let mut f = vec!["logs", "reboot", "crash"];
         if self.token_file.is_some() {
             f.push("token_rotate");
         }

@@ -8,9 +8,11 @@
 //! file, environment and command line ([`config`]), logging to stderr and
 //! the journal ([`logger`]). SIGTERM and SIGINT stop it after the registry
 //! is saved and the NCP session closed; SIGHUP and `hub/reboot` restart it
-//! (the configuration is read again).
+//! (the configuration is read again). A panic leaves a crash record for the
+//! next start ([`crash`]).
 
 mod config;
+mod crash;
 mod data;
 mod discovery;
 mod hooks;
@@ -145,6 +147,20 @@ fn run(cfg: &Config, signals: libc::sigset_t) -> Result<bool, String> {
     let control = Arc::new(Control::default());
     wait_signals(signals, control.clone());
     let rng = radio::urandom();
+    let started_at = Instant::now();
+    let boot_id = {
+        let mut b = [0u8; 4];
+        rng(&mut b);
+        u32::from_le_bytes(b)
+    };
+    let previous_crash = crash::take(data.path());
+    if let Some(c) = &previous_crash {
+        log::warn!(
+            "the previous run crashed: {} (hub/crash)",
+            c.panic.as_deref().unwrap_or("a panic")
+        );
+    }
+    crash::install(data.path(), boot_id, started_at);
     let (token, token_file) = token(cfg, &data, &rng)?;
 
     let journal = data.file("journal.bin");
@@ -156,6 +172,9 @@ fn run(cfg: &Config, signals: libc::sigset_t) -> Result<bool, String> {
     let started = radio::start(cfg, &data, store, rng.clone())?;
     let info = started.info.clone();
     let status: Arc<dyn Fn() -> serde_json::Value + Send + Sync> = Arc::new(move || info.status());
+    let info = started.info.clone();
+    let ncp_status: Arc<dyn Fn() -> serde_json::Value + Send + Sync> =
+        Arc::new(move || info.ncp_status());
 
     let catalog_file = data.file("catalog.bin");
     let flash: Box<dyn DataFlash> = Box::new(
@@ -176,13 +195,16 @@ fn run(cfg: &Config, signals: libc::sigset_t) -> Result<bool, String> {
         OtaFlash::default()
     };
     let platform = Linux {
-        started: Instant::now(),
+        started: started_at,
         rng: rng.clone(),
         control: control.clone(),
         token_file,
         data_dir: data.path().to_path_buf(),
         wifi_channel: cfg.wifi_channel,
-        radio: status.clone(),
+        radio: status,
+        boot_id,
+        crashed: previous_crash.is_some(),
+        crash: Mutex::new(previous_crash),
     };
     let app_cfg = AppConfig {
         hub_name: cfg
@@ -198,7 +220,7 @@ fn run(cfg: &Config, signals: libc::sigset_t) -> Result<bool, String> {
     for h in hooks::unsupported() {
         app.add_hook(Box::new(h));
     }
-    app.add_hook(Box::new(hooks::Ncp(status)));
+    app.add_hook(Box::new(hooks::Ncp(ncp_status)));
     #[cfg(feature = "sim")]
     if let Some(h) = hub_host::simdev::SimHook::new() {
         app.add_hook(Box::new(h));
@@ -274,7 +296,7 @@ fn run(cfg: &Config, signals: libc::sigset_t) -> Result<bool, String> {
         });
     }
     if let Some(t) = &started.info.tcp {
-        t.stop();
+        t.shutdown();
     }
     if let Some(s) = &serial {
         s.stop();

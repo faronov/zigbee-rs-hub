@@ -19,9 +19,6 @@ pub const DEFAULT_DATA_DIR: &str = "/var/lib/zigbee-rs-hub";
 pub const DEFAULT_PORT: u16 = 8080;
 /// How long a serial radio may stay lost before the daemon exits.
 pub const DEFAULT_RADIO_LOSS_S: u64 = 60;
-/// The port serial-over-TCP bridges listen on by default (ESPHome
-/// `stream_server`, XZG/ZigStar, Tasmota; Zigbee2MQTT's `tcp://host:6638`).
-pub const DEFAULT_TCP_PORT: u16 = 6638;
 
 pub const USAGE: &str = "\
 usage: zigbee-rs-hub [OPTIONS]
@@ -39,13 +36,15 @@ serial-over-TCP bridge. Every option is also a configuration file key
                        (a simulated radio)
   --backend B          auto (default: ask the radio), zrhp (zigbee-rs NCP),
                        ezsp (EmberZNet NCP: SONOFF ZBDongle-E, SLZB-06M/07),
-                       znp (Z-Stack: not supported yet)
+                       znp (TI Z-Stack 3.x.0: SONOFF ZBDongle-P; a serial
+                       radio only, never asked by auto; experimental)
   --baud N             serial rate (default 115200)
   --flow F             none (default), rtscts, xonxoff (EZSP only)
   --reset R            none (default), dtr-rts: reset the radio through DTR
                        and RTS at start and when it is silent (the
                        auto-reset circuit of the SONOFF ZBDongle-E/-P and
-                       ESP boards; not with rtscts)
+                       ESP boards; znp: RTS to RESET, DTR released; not
+                       with rtscts)
   --serial-reopen B    open a serial radio that failed (unplugged) again
                        (default true); false: exit at once instead
   --exit-on-radio-loss S
@@ -82,63 +81,25 @@ simulated radio (--radio sim):
 pub enum Radio {
     /// A local serial port.
     Serial(String),
-    /// A serial-over-TCP bridge, `host:port`.
-    Tcp(String),
+    /// A serial-over-TCP bridge (`hub_link`, as the ESP hubs' remote radio).
+    Tcp(hub_link::TcpAddr),
     /// The simulated NCP.
     Sim,
 }
 
 impl Radio {
-    /// `/dev/…` (any path), `tcp://host[:port]`, or `sim`.
+    /// `/dev/…` (any path), `tcp://host[:port]` (`hub_link::Radio`'s form:
+    /// port 6638 by default, an IPv6 address in brackets), or `sim`.
     pub fn parse(s: &str) -> Result<Radio, String> {
         let s = s.trim();
         if s.eq_ignore_ascii_case("sim") {
             return Ok(Radio::Sim);
         }
-        if let Some(rest) = s
-            .get(..6)
-            .filter(|p| p.eq_ignore_ascii_case("tcp://"))
-            .map(|_| &s[6..])
-        {
-            let rest = rest.strip_suffix('/').unwrap_or(rest);
-            let (host, port) = match rest.strip_prefix('[') {
-                Some(v6) => {
-                    let (h, after) = v6
-                        .split_once(']')
-                        .ok_or("radio: an IPv6 address needs its closing `]`")?;
-                    h.parse::<std::net::Ipv6Addr>()
-                        .map_err(|_| format!("radio: {h:?} is not an IPv6 address"))?;
-                    let port = match after {
-                        "" => None,
-                        p => Some(
-                            p.strip_prefix(':')
-                                .ok_or("radio: `:port` after the IPv6 address")?,
-                        ),
-                    };
-                    (format!("[{h}]"), port)
-                }
-                None => match rest.split_once(':') {
-                    Some((h, p)) if !p.contains(':') => (h.to_string(), Some(p)),
-                    Some(_) => {
-                        return Err(
-                            "radio: an IPv6 address goes in brackets, tcp://[address]:port".into(),
-                        );
-                    }
-                    None => (rest.to_string(), None),
-                },
+        if s.get(..6).is_some_and(|p| p.eq_ignore_ascii_case("tcp://")) {
+            return match hub_link::Radio::parse(s)? {
+                hub_link::Radio::Tcp(a) => Ok(Radio::Tcp(a)),
+                hub_link::Radio::Local => Err(format!("radio {s:?}: tcp://HOST[:PORT]")),
             };
-            if host.is_empty() || host.contains(['/', '@', '?', '#', ' ']) {
-                return Err(format!("radio {s:?}: tcp://HOST[:PORT]"));
-            }
-            let port = match port {
-                None => DEFAULT_TCP_PORT,
-                Some(p) => p
-                    .parse::<u16>()
-                    .ok()
-                    .filter(|p| *p != 0)
-                    .ok_or_else(|| format!("radio: port {p:?}: 1 to 65535"))?,
-            };
-            return Ok(Radio::Tcp(format!("{host}:{port}")));
         }
         if s.contains("://") {
             return Err(format!(
@@ -172,7 +133,7 @@ pub enum Backend {
     Zrhp,
     /// An EmberZNet NCP (EZSP).
     Ezsp,
-    /// A Z-Stack NCP (ZNP): not supported yet.
+    /// A TI Z-Stack 3.x.0 coordinator (ZNP), on a serial port.
     Znp,
 }
 
@@ -655,13 +616,8 @@ impl Config {
                         (or radio = \"…\" in the configuration file, ZRH_RADIO)"
                 .into());
         };
-        if self.backend == Backend::Znp {
-            return Err(
-                "backend znp (Z-Stack, e.g. the SONOFF ZBDongle-P): not supported yet".into(),
-            );
-        }
-        if self.flow == Flow::XonXoff && self.backend == Backend::Zrhp {
-            return Err("flow xonxoff: EZSP only (ZRHP frames are binary)".into());
+        if self.flow == Flow::XonXoff && matches!(self.backend, Backend::Zrhp | Backend::Znp) {
+            return Err("flow xonxoff: EZSP only (ZRHP and ZNP frames are binary)".into());
         }
         if self.reset == Reset::DtrRts && self.flow == Flow::RtsCts {
             return Err("reset dtr-rts needs RTS: not with flow rtscts".into());
@@ -675,10 +631,16 @@ impl Config {
             Radio::Tcp(_) if self.reset != Reset::None => {
                 return Err("reset: no reset lines to a remote radio".into());
             }
+            Radio::Tcp(_) if self.backend == Backend::Znp => {
+                return Err(
+                    "backend znp: a serial radio only (a Z-Stack radio behind a TCP bridge is not supported yet)"
+                        .into(),
+                );
+            }
             _ if self.sim.any() => return Err("--sim-…: with --radio sim only".into()),
             _ => {}
         }
-        if self.backend == Backend::Ezsp
+        if matches!(self.backend, Backend::Ezsp | Backend::Znp)
             && (self.sim.z2m_devices || self.sim.ts011f || self.sim.ota)
         {
             return Err(
@@ -731,6 +693,13 @@ impl Config {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    fn tcp(host: &str, port: u16) -> Radio {
+        Radio::Tcp(hub_link::TcpAddr {
+            host: host.into(),
+            port,
+        })
+    }
 
     fn args(s: &str) -> Vec<String> {
         s.split_whitespace().map(String::from).collect()
@@ -794,9 +763,9 @@ mod tests {
         );
         assert_eq!(c.trusted_proxy, Some("172.30.32.2".parse().unwrap()));
         assert_eq!(c.data_dir, Path::new("/data"));
-        let tcp = r#"{"radio": "tcp://192.168.1.30", "serial_port": "/dev/ttyUSB0"}"#;
-        let c = load("--config /o.json", &[], Some(("/o.json", tcp))).unwrap();
-        assert_eq!(c.radio, Some(Radio::Tcp("192.168.1.30:6638".into())));
+        let both = r#"{"radio": "tcp://192.168.1.30", "serial_port": "/dev/ttyUSB0"}"#;
+        let c = load("--config /o.json", &[], Some(("/o.json", both))).unwrap();
+        assert_eq!(c.radio, Some(tcp("192.168.1.30", 6638)));
         assert!(
             load(
                 "--config /o.json",
@@ -812,12 +781,9 @@ mod tests {
     fn radios_and_listen_addresses() {
         assert_eq!(
             Radio::parse("tcp://slzb-06.local:6638"),
-            Ok(Radio::Tcp("slzb-06.local:6638".into()))
+            Ok(tcp("slzb-06.local", 6638))
         );
-        assert_eq!(
-            Radio::parse("TCP://[fd00::5]"),
-            Ok(Radio::Tcp("[fd00::5]:6638".into()))
-        );
+        assert_eq!(Radio::parse("TCP://[fd00::5]"), Ok(tcp("fd00::5", 6638)));
         assert!(Radio::parse("tcp://fd00::5").is_err());
         assert!(Radio::parse("tcp://host:0").is_err());
         assert!(Radio::parse("socket://host:6638").is_err());
@@ -865,10 +831,19 @@ mod tests {
     fn refusals() {
         for (a, why) in [
             ("", "no radio"),
-            ("--radio /dev/ttyUSB0 --backend znp", "not supported yet"),
+            ("--radio tcp://h --backend znp", "a serial radio only"),
             (
                 "--radio /dev/ttyUSB0 --backend zrhp --flow xonxoff",
                 "EZSP only",
+            ),
+            (
+                "--radio /dev/ttyUSB0 --backend znp --flow xonxoff",
+                "EZSP only",
+            ),
+            ("--radio tcp://user@h", "host name"),
+            (
+                "--radio sim --backend znp --sim-z2m-devices",
+                "ZRHP simulator only",
             ),
             (
                 "--radio /dev/ttyUSB0 --reset dtr-rts --flow rtscts",
@@ -889,6 +864,20 @@ mod tests {
         assert_eq!(
             load("--radio sim", &[], None).unwrap().backend,
             Backend::Zrhp
+        );
+        // A Z-Stack stick on a serial port, with its RTS reset.
+        let c = load(
+            "--radio /dev/ttyUSB0 --backend znp --reset dtr-rts",
+            &[],
+            None,
+        )
+        .unwrap();
+        assert_eq!((c.backend, c.reset), (Backend::Znp, Reset::DtrRts));
+        assert_eq!(
+            load("--radio sim --backend z-stack --sim-devices", &[], None)
+                .unwrap()
+                .backend,
+            Backend::Znp
         );
         let help = Config::load(&args("--radio sim --help"), &[], |_| Ok(None)).unwrap();
         assert_eq!(help, Err(Early::Help));

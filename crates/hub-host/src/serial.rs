@@ -6,6 +6,8 @@
 //!   (`hub_ncp::transport`); [`SerialTx`] applies a host line's rate and
 //!   RTS/CTS.
 //! - [`EzspPort`]: the EZSP host's transport (`hub_ezsp::Transport`).
+//! - [`ZnpPort`]: the ZNP host's transport (`hub_znp::Transport`) on a
+//!   [`LinkPort`], with the TI sticks' RTS reset.
 //! - [`BridgeLines`]: a hardware reset through DTR and RTS wired as the
 //!   two-transistor auto-reset circuit of ESP boards, which the SONOFF
 //!   ZBDongle-E and -P copy: RTS (without DTR) holds the radio in reset,
@@ -668,7 +670,8 @@ impl LinkPort {
         SerialLink(self.link.clone())
     }
 
-    fn lines(&mut self, dtr: bool, rts: bool) -> io::Result<()> {
+    /// Sets DTR and RTS (`true`: asserted) on the current port.
+    pub fn lines(&mut self, dtr: bool, rts: bool) -> io::Result<()> {
         let generation = self
             .refresh()
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotConnected, "the port is lost"))?;
@@ -733,6 +736,50 @@ impl hub_ezsp::Transport for LinkPort {
     fn discard_input(&mut self) -> io::Result<()> {
         self.clear();
         Ok(())
+    }
+}
+
+/// The ZNP host's transport (`hub_znp::Transport`) on a [`LinkPort`]: a TI
+/// Z-Stack coordinator stick. `reset`: its hardware reset is RTS, wired to
+/// RESET as on the TI ROM bootloader's sticks (the SONOFF ZBDongle-P), with
+/// DTR (the bootloader's backdoor pin) released, so the application
+/// starts: zigpy-znp's and zigbee-herdsman's sequence, 150 ms steps.
+pub struct ZnpPort {
+    port: LinkPort,
+    reset: bool,
+}
+
+impl ZnpPort {
+    /// The transport on `port`; DTR and RTS are released at once (an
+    /// asserted DTR at a reset enters the ROM bootloader).
+    pub fn new(mut port: LinkPort, reset: bool) -> ZnpPort {
+        if let Err(e) = port.lines(false, false) {
+            log::warn!("radio: DTR/RTS: {e}");
+        }
+        ZnpPort { port, reset }
+    }
+}
+
+impl hub_znp::Transport for ZnpPort {
+    fn write_all(&mut self, data: &[u8]) -> io::Result<()> {
+        self.port.send(data)
+    }
+    fn read(&mut self, buf: &mut [u8], timeout: Duration) -> io::Result<usize> {
+        self.port.recv(buf, timeout)
+    }
+    fn discard_input(&mut self) -> io::Result<()> {
+        self.port.clear();
+        Ok(())
+    }
+    fn reset_radio(&mut self) -> io::Result<bool> {
+        if !self.reset {
+            return Ok(false);
+        }
+        for rts in [false, true, false] {
+            self.port.lines(false, rts)?;
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        Ok(true)
     }
 }
 

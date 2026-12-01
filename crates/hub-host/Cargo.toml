@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
-description = "zigbee-rs-hub on a general-purpose OS (hubctl, the Linux daemon zigbee-rs-hub): the HTTP server with the web UI and the WebSocket API, the NCP on a serial port or a remote radio over TCP, and the simulated devices behind the simulated NCPs"
+description = "zigbee-rs-hub on a general-purpose OS (hubctl, the Linux daemon zigbee-rs-hub): the HTTP server with the web UI and the WebSocket API, the NCP on a serial port, multicast DNS names of remote radios, and the simulated devices behind the simulated NCPs"
 publish = false
 
 [dependencies]
@@ -14,9 +14,12 @@ hub-web = { workspace = true }
 # The port traits of the backends' hosts.
 hub-ncp = { workspace = true }
 hub-ezsp = { workspace = true }
+hub-znp = { workspace = true }
+# The remote radio's link (its resolver: `mdns`).
+hub-link = { workspace = true }
 serde_json = "1"
 log = "0.4"
-# Errno values of a lost serial port; TCP keepalive.
+# Errno values of a lost serial port; the interfaces multicast DNS asks on.
 libc = "0.2"
 tungstenite = "0.29"
 # No libudev: ports are opened by path (static musl builds).
@@ -25,7 +28,6 @@ serialport = { version = "4.7", default-features = false }
 hub-devices = { workspace = true, optional = true }
 hub-ota = { workspace = true, optional = true }
 zigbee-zrhp = { workspace = true, optional = true }
-hub-znp = { workspace = true, optional = true }
 
 [dev-dependencies]
 # The server's tests: an app on the simulated ZRHP NCP.
@@ -36,4 +38,4 @@ hub-ncp = { workspace = true, features = ["sim"] }
 default = []
 # The simulated devices behind the simulated NCPs (`--sim-devices`,
 # `--sim-z2m-devices`, `--sim-ota`) and the simulated NCPs themselves.
-sim = ["hub-ncp/sim", "hub-ezsp/sim", "dep:hub-znp", "hub-znp/sim", "dep:hub-devices", "hub-devices/sim", "dep:hub-ota", "dep:zigbee-zrhp", "zigbee-zrhp/std"]
+sim = ["hub-ncp/sim", "hub-ezsp/sim", "hub-znp/sim", "dep:hub-devices", "hub-devices/sim", "dep:hub-ota", "dep:zigbee-zrhp", "zigbee-zrhp/std"]

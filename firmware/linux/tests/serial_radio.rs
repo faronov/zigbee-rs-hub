@@ -187,3 +187,115 @@ fn an_unplugged_radio_is_opened_again_or_the_daemon_exits() {
     assert!(text.contains("lost for"), "{text}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A TI Z-Stack stick on a serial port (`--backend znp`): the simulated
+/// Z-Stack NCP behind a pseudo-terminal, the daemon's ZNP backend on the
+/// port's link.
+#[cfg(feature = "sim")]
+#[test]
+fn a_z_stack_stick_on_a_serial_port() {
+    use hub_znp::Transport;
+    use std::io::Write;
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("serial-znp-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (mut master, slave) = pty();
+    let (sim, mut ncp, _clock) = hub_znp::sim::Sim::new(hub_znp::sim::SimConfig::default());
+    sim.set_pace(Some(1));
+    // The stick's UART: what the daemon writes goes to the NCP, its
+    // answers back.
+    std::thread::spawn(move || {
+        let mut b = [0u8; 256];
+        loop {
+            let mut pfd = libc::pollfd {
+                fd: master.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            // SAFETY: one valid pollfd.
+            if unsafe { libc::poll(&mut pfd, 1, 5) } > 0 {
+                match master.read(&mut b) {
+                    Ok(n) if n > 0 => ncp.write_all(&b[..n]).unwrap(),
+                    _ => return,
+                }
+            }
+            let n = ncp.read(&mut b, Duration::from_millis(5)).unwrap_or(0);
+            if n > 0 && master.write_all(&b[..n]).is_err() {
+                return;
+            }
+        }
+    });
+    let port = free_port();
+    let mut child = Command::new(binary())
+        .args([
+            "--backend",
+            "znp",
+            "--token",
+            "serial-znp-test-token",
+            "--radio",
+        ])
+        .arg(&slave)
+        .arg("--data-dir")
+        .arg(dir.join("data"))
+        .arg("--listen")
+        .arg(format!("127.0.0.1:{port}"))
+        .env_remove("ZRH_CONFIG")
+        .stdout(Stdio::null())
+        .stderr(File::create(dir.join("log")).unwrap())
+        .spawn()
+        .expect("zigbee-rs-hub");
+    let until = Instant::now() + Duration::from_secs(60);
+    let mut ws = loop {
+        if let Ok((c, _)) = tungstenite::connect(format!("ws://127.0.0.1:{port}/api")) {
+            break c;
+        }
+        assert!(Instant::now() < until, "no API");
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    type Ws = tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<TcpStream>>;
+    fn next(ws: &mut Ws) -> serde_json::Value {
+        loop {
+            if let tungstenite::Message::Text(t) = ws.read().unwrap() {
+                return serde_json::from_str(&t).unwrap();
+            }
+        }
+    }
+    fn call(ws: &mut Ws, id: u64, ty: &str) -> serde_json::Value {
+        let req = serde_json::json!({"id": id, "type": ty});
+        ws.send(tungstenite::Message::text(req.to_string()))
+            .unwrap();
+        loop {
+            let v = next(ws);
+            if v["type"] == "result" && v["id"] == id {
+                return v["result"].clone();
+            }
+        }
+    }
+    assert_eq!(next(&mut ws)["type"], "auth_required");
+    let auth = serde_json::json!({"type": "auth", "token": "serial-znp-test-token"});
+    ws.send(tungstenite::Message::text(auth.to_string()))
+        .unwrap();
+    assert_eq!(next(&mut ws)["type"], "auth_ok");
+    let mut id = 0;
+    let net = loop {
+        id += 1;
+        let net = call(&mut ws, id, "network/info");
+        if net["state"] == "up" {
+            break net;
+        }
+        let log = std::fs::read_to_string(dir.join("log")).unwrap_or_default();
+        assert!(Instant::now() < until, "{net}\n{log}");
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    assert!(net["ext_pan_id"].is_string(), "{net}");
+    let sys = call(&mut ws, id + 1, "hub/system");
+    assert_eq!(sys["radio"]["backend"], "znp", "{sys}");
+    assert_eq!(sys["radio"]["serial"]["connected"], true, "{sys}");
+    // SAFETY: kill(2) on our own child.
+    unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
+    let st = wait_exit(&mut child, Duration::from_secs(15));
+    assert!(st.is_some_and(|s| s.success()), "{st:?}");
+    drop(sim);
+    let _ = std::fs::remove_dir_all(&dir);
+}

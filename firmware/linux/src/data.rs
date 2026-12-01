@@ -125,10 +125,10 @@ impl hub_mqtt::SettingsStore for MqttSettings {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn scratch(name: &str) -> PathBuf {
+    pub(crate) fn scratch(name: &str) -> PathBuf {
         // target/<profile>/test-data (the test binary is in target/<profile>/deps).
         let exe = std::env::current_exe().unwrap();
         let p = exe

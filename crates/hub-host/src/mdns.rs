@@ -9,12 +9,55 @@
 //! multicast (the default route's may be a VPN); a container on a bridge
 //! network gets no answer from the LAN: name the bridge by its address
 //! there.
+//!
+//! [`resolver`] is the remote radio link's (`hub_link::TcpLink::start_with`):
+//! the system's resolver first, this query for a `.local` name it does not
+//! know.
 
 use std::io;
-use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
+use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, ToSocketAddrs, UdpSocket};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const GROUP: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr::new(224, 0, 0, 251), 5353);
+/// How long a `.local` name is asked.
+pub const TIMEOUT: Duration = Duration::from_secs(2);
+
+/// The addresses of `host`:`port`: the system's resolver's, else for a
+/// `….local` name the answer to a multicast DNS query.
+pub fn resolve(host: &str, port: u16) -> io::Result<Vec<SocketAddr>> {
+    let err = match (host, port).to_socket_addrs() {
+        Ok(a) => {
+            let all: Vec<SocketAddr> = a.collect();
+            if !all.is_empty() {
+                return Ok(all);
+            }
+            io::Error::new(io::ErrorKind::NotFound, "no address")
+        }
+        Err(e) => e,
+    };
+    if !is_local(host) {
+        return Err(err);
+    }
+    match resolve_v4(host, TIMEOUT) {
+        Ok(found) => {
+            log::debug!("{host}: {found:?} (multicast DNS)");
+            Ok(found
+                .into_iter()
+                .map(|a| SocketAddr::from((a, port)))
+                .collect())
+        }
+        Err(m) => Err(io::Error::new(
+            err.kind(),
+            format!("{err}; {m} (name the bridge by its IP address)"),
+        )),
+    }
+}
+
+/// [`resolve`] as a remote radio link's resolver.
+pub fn resolver() -> hub_link::Resolver {
+    Arc::new(resolve)
+}
 const TYPE_A: u16 = 1;
 const CLASS_IN: u16 = 1;
 
@@ -273,7 +316,24 @@ fn ask(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::net::SocketAddr;
+
+    #[test]
+    fn addresses_and_other_names_go_to_the_system_resolver() {
+        assert_eq!(
+            resolve("127.0.0.1", 6638).unwrap(),
+            [SocketAddr::from(([127, 0, 0, 1], 6638))]
+        );
+        assert_eq!(
+            resolve("localhost", 6638)
+                .unwrap()
+                .first()
+                .map(SocketAddr::port),
+            Some(6638)
+        );
+        // Not a `.local` name: the resolver's error, no multicast query.
+        let e = resolve("no-such-host.invalid", 6638).unwrap_err();
+        assert!(!e.to_string().contains("multicast"), "{e}");
+    }
 
     #[test]
     fn local_names() {

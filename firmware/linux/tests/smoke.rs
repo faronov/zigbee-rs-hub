@@ -1,8 +1,9 @@
 //! The daemon end to end on its simulated radio: it starts, serves the
 //! web UI and the WebSocket API with the token from its data directory,
 //! answers what only the ESP hubs have `unsupported`, keeps its data over
-//! a restart, and stops on SIGTERM. `ZRH_SMOKE_BIN` runs another build of
-//! it (CI: the static musl binary).
+//! a restart, reports the previous run's panic (`hub/crash`), and stops on
+//! SIGTERM; the same on the simulated Z-Stack NCP (`--backend znp`).
+//! `ZRH_SMOKE_BIN` runs another build of it (CI: the static musl binary).
 
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
@@ -36,7 +37,12 @@ struct Hub {
 
 impl Hub {
     fn start(data: &std::path::Path, port: u16) -> Hub {
+        Hub::start_with(data, port, &[])
+    }
+
+    fn start_with(data: &std::path::Path, port: u16, extra: &[&str]) -> Hub {
         let child = Command::new(binary())
+            .args(extra)
             .args(["--radio", "sim", "--sim-devices", "--listen"])
             .arg(format!("127.0.0.1:{port}"))
             .arg("--data-dir")
@@ -106,6 +112,21 @@ fn call(ws: &mut Ws, id: u64, req: J) -> J {
     }
 }
 
+/// The API token the daemon generated in `data` (written just after its
+/// HTTP port is bound).
+fn token(data: &std::path::Path) -> String {
+    let until = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Ok(t) = std::fs::read_to_string(data.join("token"))
+            && !t.trim().is_empty()
+        {
+            return t.trim().to_string();
+        }
+        assert!(Instant::now() < until, "no token in {}", data.display());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 /// `hub/info` once the hub has its three devices.
 fn three_devices(ws: &mut Ws) -> J {
     let until = Instant::now() + Duration::from_secs(20);
@@ -143,7 +164,7 @@ fn serves_the_api_keeps_its_data_and_stops_on_sigterm() {
     assert_eq!(http_get(port, "/"), "HTTP/1.1 200 OK");
     assert_eq!(http_get(port, "/nope"), "HTTP/1.1 404 Not Found");
 
-    let token = std::fs::read_to_string(data.join("token")).unwrap();
+    let token = token(&data);
     let mut ws = hub.connect(token.trim());
     // The simulated devices are imported once the NCP session is up.
     let info = three_devices(&mut ws);
@@ -180,9 +201,71 @@ fn serves_the_api_keeps_its_data_and_stops_on_sigterm() {
     assert!(hub.stop().success(), "a clean exit on SIGTERM");
 
     // The same data directory: the token and the device registry are kept.
+    // The run before ended in a panic (its record as the panic hook writes
+    // it): reported once, as the ESP hubs' crashes are.
+    let panic = json!({
+        "panic": "thread 'hub-app' panicked at crates/hub-app/src/app.rs:1:1: smoke",
+        "thread": "hub-app",
+        "firmware": {"version": "zigbee-rs-hub-0.0.1", "commit": "", "elf_sha256": "ab".repeat(32), "release": false},
+        "boot_id": "0badf00d",
+        "uptime_s": 42,
+        "time": null,
+        "log": ["the last line before the panic"],
+    });
+    std::fs::write(data.join("crash.json"), panic.to_string()).unwrap();
     let hub = Hub::start(&data, port);
     let mut ws = hub.connect(token.trim());
     three_devices(&mut ws);
+    let sys = call(&mut ws, 7, json!({"type": "hub/system"}));
+    assert_eq!(sys["result"]["crash"]["crashed"], true, "{sys}");
+    assert_eq!(sys["result"]["crash"]["unacked"], 1, "{sys}");
+    let info = call(&mut ws, 8, json!({"type": "hub/info"}));
+    assert!(
+        info["result"]["maintenance"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("crash")),
+        "{info}"
+    );
+    let c = call(&mut ws, 9, json!({"type": "hub/crash", "record": 1}));
+    let rec = &c["result"]["records"][0];
+    assert_eq!(rec["panic"], panic["panic"], "{c}");
+    assert_eq!(
+        (&rec["task"], &rec["boot_id"], &rec["running"]),
+        (&json!("hub-app"), &json!("0badf00d"), &json!(false)),
+        "{c}"
+    );
+    assert_eq!(rec["log"], json!(["the last line before the panic"]), "{c}");
+    assert!(
+        c["result"]["firmware"]["version"]
+            .as_str()
+            .unwrap()
+            .starts_with("zigbee-rs-hub-"),
+        "{c}"
+    );
+    assert_eq!(c["result"]["coredump"], J::Null, "{c}");
+    let dump = call(&mut ws, 10, json!({"type": "hub/crash/coredump"}));
+    assert_eq!(dump["error"]["code"], "not_found", "{dump}");
+    assert!(!data.join("crash.json").exists(), "handed over once");
+    drop(ws);
+    assert!(hub.stop().success());
+    let _ = std::fs::remove_dir_all(&data);
+}
+
+#[test]
+fn runs_on_the_simulated_z_stack_radio() {
+    let data = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("smoke-znp-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data);
+    let port = free_port();
+    let hub = Hub::start_with(&data, port, &["--backend", "znp"]);
+    let token = token(&data);
+    let mut ws = hub.connect(token.trim());
+    three_devices(&mut ws);
+    let sys = call(&mut ws, 2, json!({"type": "hub/system"}));
+    assert_eq!(sys["result"]["radio"]["backend"], "znp", "{sys}");
+    let net = call(&mut ws, 3, json!({"type": "network/info"}));
+    assert_eq!(net["result"]["state"], "up", "{net}");
     drop(ws);
     assert!(hub.stop().success());
     let _ = std::fs::remove_dir_all(&data);

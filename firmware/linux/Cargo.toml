@@ -13,12 +13,15 @@ name = "zigbee-rs-hub"
 path = "src/main.rs"
 
 [dependencies]
-hub-app = { workspace = true, features = ["zrhp", "ezsp", "advanced", "ota-store"] }
+hub-app = { workspace = true, features = ["zrhp", "ezsp", "znp", "remote-radio", "advanced", "ota-store"] }
 hub-web = { workspace = true, features = ["advanced", "ota-store"] }
 hub-host = { workspace = true }
 hub-mqtt = { workspace = true }
 hub-ncp = { workspace = true }
 hub-ezsp = { workspace = true }
+hub-znp = { workspace = true }
+# A remote radio over TCP (`--radio tcp://…`), as the ESP hubs'.
+hub-link = { workspace = true, features = ["zrhp", "ezsp"] }
 hub-store = { workspace = true }
 hub-coord = { workspace = true }
 hub-devices = { workspace = true }
@@ -27,6 +30,8 @@ log = "0.4"
 libc = "0.2"
 # The configuration file (TOML; the Home Assistant add-on's options are JSON).
 toml = { version = "0.8", default-features = false, features = ["parse"] }
+# The running binary's SHA-256 (crash reports name the build that crashed).
+sha2 = "0.10"
 
 [dev-dependencies]
 tungstenite = "0.29"
