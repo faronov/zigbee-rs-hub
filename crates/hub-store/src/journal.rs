@@ -280,7 +280,14 @@ impl<F: Flash> Journal<F> {
             flash.read(base + off, &mut h)?;
             let len = u16::from_le_bytes([h[0], h[1]]);
             if len == 0xFFFF && h[2] == 0xFF && h[3] == 0xFF {
-                return Ok((out, (!damaged).then_some(off)));
+                // Written into only if the rest is erased too: a bit a
+                // write cannot set (an erase cut short, foreign data) under
+                // a record's commit byte makes a record whose write failed
+                // read as committed.
+                let mut rest = vec![0u8; (self.size - off) as usize];
+                flash.read(base + off, &mut rest)?;
+                let erased = rest.iter().all(|b| *b == 0xFF);
+                return Ok((out, (!damaged && erased).then_some(off)));
             }
             let total = pad4(RECORD_OVERHEAD + u32::from(len));
             if off + total > self.size || h[3] != COMMITTED {
@@ -1747,6 +1754,26 @@ mod tests {
         let _ = j.compact();
         let state = j.state().clone();
         assert_eq!(state.devices.len(), 4);
+        let j = Journal::open(j.into_flash()).unwrap();
+        assert_eq!(j.state(), &state);
+    }
+
+    /// The head sector looked erased at its first free record but was not
+    /// further on (found by the `store_journal` fuzz target): a record
+    /// written over a zero byte under its commit byte failed its read-back
+    /// (the commit refused) yet read as committed at the next open.
+    #[test]
+    fn a_head_sector_not_erased_beyond_its_records_takes_none() {
+        let mut j = Journal::open(MemFlash::new(4, 256)).unwrap();
+        j.commit(Change::Device(dev(1))).unwrap();
+        let mut flash = j.into_flash();
+        // The next record goes to 40..64, the one after it to 64..: its
+        // commit byte at 67.
+        flash.write(67, &[0]).unwrap();
+        let mut j = Journal::open(flash).unwrap();
+        j.commit(Change::Device(dev(2))).unwrap();
+        j.commit(Change::Fc(1, FcRecord { key_seq: 0, limit: 7, generation: 1 })).unwrap();
+        let state = j.state().clone();
         let j = Journal::open(j.into_flash()).unwrap();
         assert_eq!(j.state(), &state);
     }
