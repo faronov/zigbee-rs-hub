@@ -11,6 +11,10 @@ Zigbee Gateway** (хост ESP32-S3 + радио ESP32-H2). На H2 работа
 ZRHP остаётся протоколом для USB/UART (сетевого транспорта нет). Внешний
 интерфейс самого хаба — WebSocket JSON API.
 
+Тот же хаб работает и **на Linux** (`zigbee-rs-hub`: демон с USB- или
+TCP-радио, образ контейнера и дополнение Home Assistant, начиная с хаба
+0.5.0; [docs/linux.md](docs/linux.md), на английском).
+
 Хаб может работать и на **удалённом радио**: Zigbee-радио за мостом
 serial-over-TCP в локальной сети (ESPHome `stream_server`, XZG/ZigStar,
 Tasmota; как `tcp://host:6638` у Zigbee2MQTT), например радио старого

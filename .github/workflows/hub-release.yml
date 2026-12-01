@@ -21,6 +21,21 @@ name: Hub release
 # reports point at this archive); release-manifest.json (the web flasher's
 # input) and SHA256SUMS.
 #
+# Linux (firmware/linux, docs/linux.md): the static musl binaries of
+# zigbee-rs-hub for x86_64, aarch64, armv7, mips and mipsel
+# (`zigbee-rs-hub-<version>-linux-<arch>`, in SHA256SUMS too; built by
+# tools/build-linux.sh, MIPS with a pinned nightly) and the container image
+# ghcr.io/faronov/zigbee-rs-hub:<version> (and :latest for a release that
+# is not a pre-release) for linux/amd64, linux/arm64 and linux/arm/v7, from
+# those binaries. firmware/linux/Cargo.toml carries the release version.
+# MIPS (tier 3, nightly) is best effort: its job (linux-mips) may fail
+# without failing the release. The image needs only the tier-2 binaries
+# (linux); the release waits for linux-mips but needs only them too, and
+# attaches a MIPS binary only when it was built.
+# The image is pushed by a tagged run only (GITHUB_TOKEN, packages: write);
+# a new GHCR package is private until its visibility is set to public once
+# (the Home Assistant add-on pulls it anonymously).
+#
 # Dongle Max assets: on by default; the repository variable
 # HUB_RELEASE_DONGLEM=false leaves them out of a tagged release (the
 # workflow_dispatch input `donglem` does the same for a dry run). A tagged
@@ -61,6 +76,8 @@ on:
             - tools/make-otadata.py
             - tools/make-partition-table.sh
             - firmware/*/Cargo.toml
+            - firmware/linux/Dockerfile
+            - tools/build-linux.sh
             - firmware/*/.cargo/config.toml
             - firmware/*/sdkconfig.defaults
             - firmware/*/partitions*.csv
@@ -136,6 +153,10 @@ jobs:
                       || { echo "::error::firmware/$1/sdkconfig.defaults CONFIG_APP_PROJECT_VER is not $3-$version"; exit 1; }
                   }
                   check_app hub tbr-hub tbr-hub
+                  [ "$(cargo_version firmware/linux/Cargo.toml)" = "$version" ] \
+                    || { echo "::error::$tag but firmware/linux/Cargo.toml has $(cargo_version firmware/linux/Cargo.toml)"; exit 1; }
+                  awk '$0 == "name = \"zigbee-rs-hub\"" {getline; print}' Cargo.lock | grep -qx "version = \"$version\"" \
+                    || { echo "::error::Cargo.lock is not at zigbee-rs-hub $version"; exit 1; }
                   if [ "$donglem" = true ]; then check_app donglem zrh-donglem zrh-donglem; fi
                   python3 tools/release-notes.py --check "$version" || fail "CHANGELOG.md has no section for $version"
                   if [ "$donglem" = true ]; then
@@ -276,10 +297,126 @@ jobs:
                       notes.md
                   if-no-files-found: error
 
+    linux:
+        name: Linux binary ${{ matrix.arch }}
+        runs-on: ubuntu-latest
+        strategy:
+            matrix:
+                arch: [x86_64, aarch64, armv7]
+        steps:
+            - uses: actions/checkout@v4
+            - uses: dtolnay/rust-toolchain@stable
+            - name: Build (static musl, profile linux)
+              run: |
+                  set -euo pipefail
+                  export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+                  pip install --quiet "ziglang==0.17.1" "cargo-zigbuild==0.24.1"
+                  tools/build-linux.sh ${{ matrix.arch }} linux/zigbee-rs-hub-${{ matrix.arch }}
+                  file linux/zigbee-rs-hub-${{ matrix.arch }} | grep -q "statically linked\|static-pie linked"
+            - uses: actions/upload-artifact@v4
+              with:
+                  name: linux-${{ matrix.arch }}
+                  path: linux/
+                  if-no-files-found: error
+
+    # MIPS (OpenWrt): a tier-3 target on a pinned nightly. A failure here
+    # leaves the release without that binary, nothing else.
+    linux-mips:
+        name: Linux binary ${{ matrix.arch }} (best effort)
+        runs-on: ubuntu-latest
+        continue-on-error: true
+        strategy:
+            fail-fast: false
+            matrix:
+                arch: [mips, mipsel]
+        steps:
+            - uses: actions/checkout@v4
+            - uses: dtolnay/rust-toolchain@stable
+            - name: Build (static musl, profile linux, nightly -Zbuild-std)
+              run: |
+                  set -euo pipefail
+                  export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+                  pip install --quiet "ziglang==0.17.1" "cargo-zigbuild==0.24.1"
+                  tools/build-linux.sh ${{ matrix.arch }} linux/zigbee-rs-hub-${{ matrix.arch }}
+                  file linux/zigbee-rs-hub-${{ matrix.arch }} | grep -q "statically linked"
+            - uses: actions/upload-artifact@v4
+              with:
+                  name: linux-${{ matrix.arch }}
+                  path: linux/
+                  if-no-files-found: error
+
+    docker:
+        name: Container image${{ github.event_name != 'push' && ' (dry run, not pushed)' || '' }}
+        needs: [build, linux]
+        runs-on: ubuntu-latest
+        permissions:
+            contents: read
+            packages: write
+        steps:
+            - uses: actions/checkout@v4
+            # The image's three binaries (linux); no MIPS image.
+            - uses: actions/download-artifact@v4
+              with:
+                  pattern: linux-*
+                  merge-multiple: true
+                  path: linux
+            - name: Binaries per platform
+              run: |
+                  set -euo pipefail
+                  for p in amd64:x86_64 arm64:aarch64 armv7:armv7; do
+                    install -D -m 755 "linux/zigbee-rs-hub-${p#*:}" "image/bin/${p%%:*}/zigbee-rs-hub"
+                  done
+                  ls -lR image
+            - uses: docker/setup-qemu-action@v3
+            - uses: docker/setup-buildx-action@v3
+            - name: Tags
+              id: tags
+              env:
+                  VERSION: ${{ needs.build.outputs.version }}
+                  PRERELEASE: ${{ needs.build.outputs.prerelease }}
+              run: |
+                  image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/zigbee-rs-hub
+                  tags="$image:$VERSION"
+                  [ "$PRERELEASE" = true ] || tags="$tags,$image:latest"
+                  echo "tags=$tags" >>"$GITHUB_OUTPUT"
+                  echo "image=$image" >>"$GITHUB_OUTPUT"
+            - uses: docker/login-action@v3
+              if: needs.build.outputs.dry_run == 'false'
+              with:
+                  registry: ghcr.io
+                  username: ${{ github.actor }}
+                  password: ${{ secrets.GITHUB_TOKEN }}
+            # Each platform's image is built and run before anything is
+            # pushed; the push below builds from the same cache.
+            - name: The image runs (amd64 and, under QEMU, arm64 and arm/v7)
+              env:
+                  VERSION: ${{ needs.build.outputs.version }}
+              run: |
+                  set -euo pipefail
+                  for p in linux/amd64 linux/arm64 linux/arm/v7; do
+                    docker buildx build --platform "$p" --build-arg "VERSION=$VERSION" --load -t zrh-check -f firmware/linux/Dockerfile image >/dev/null
+                    docker run --rm --platform "$p" zrh-check --version
+                  done
+            - uses: docker/build-push-action@v6
+              with:
+                  context: image
+                  file: firmware/linux/Dockerfile
+                  platforms: linux/amd64,linux/arm64,linux/arm/v7
+                  build-args: VERSION=${{ needs.build.outputs.version }}
+                  tags: ${{ steps.tags.outputs.tags }}
+                  push: ${{ needs.build.outputs.dry_run == 'false' }}
+                  provenance: false
+
     publish:
         name: Publish
-        needs: build
-        if: github.event_name == 'push' && needs.build.outputs.dry_run == 'false'
+        # After the container image (pushed only once it ran) and after
+        # linux-mips, whatever its result: its binaries go in when they were
+        # built.
+        needs: [build, linux, linux-mips, docker]
+        if: >-
+            ${{ !cancelled() && github.event_name == 'push' && needs.build.result == 'success'
+            && needs.linux.result == 'success' && needs.docker.result == 'success'
+            && needs.build.outputs.dry_run == 'false' }}
         runs-on: ubuntu-latest
         permissions:
             contents: write
@@ -287,6 +424,28 @@ jobs:
             - uses: actions/download-artifact@v4
               with:
                   name: hub-release
+            - uses: actions/download-artifact@v4
+              with:
+                  pattern: linux-*
+                  merge-multiple: true
+                  path: linux
+            - name: Linux binaries into the release, with their checksums
+              env:
+                  VERSION: ${{ needs.build.outputs.version }}
+              run: |
+                  set -euo pipefail
+                  for arch in x86_64 aarch64 armv7; do
+                    test -f "linux/zigbee-rs-hub-$arch" || { echo "::error::no $arch binary"; exit 1; }
+                  done
+                  for arch in mips mipsel; do
+                    test -f "linux/zigbee-rs-hub-$arch" || echo "::warning::no $arch binary (linux-mips failed): released without it"
+                  done
+                  for f in linux/zigbee-rs-hub-*; do
+                    arch=${f#linux/zigbee-rs-hub-}
+                    install -m 755 "$f" "dist/zigbee-rs-hub-$VERSION-linux-$arch"
+                  done
+                  (cd dist && sha256sum zigbee-rs-hub-*-linux-*) >>dist/SHA256SUMS
+                  (cd dist && sha256sum -c SHA256SUMS)
             - name: Publish
               env:
                   GH_TOKEN: ${{ github.token }}

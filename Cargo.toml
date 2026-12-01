@@ -1,11 +1,12 @@
 [workspace]
 resolver = "2"
-members = ["crates/hub-core", "crates/hub-vecmap", "crates/hub-store", "crates/hub-coord", "crates/hub-ncp", "crates/hub-devices", "crates/hub-ota", "crates/hub-app", "crates/hub-web", "crates/hub-mqtt", "crates/hub-ezsp", "crates/hub-znp", "crates/hub-link", "crates/zdef", "crates/zdefc", "crates/zdefc-wasm", "tools/hubctl", "firmware/bridge", "firmware/espapp", "firmware/hub", "firmware/gateway", "firmware/donglem", "firmware/slzb06"]
-# Host-side `cargo test` at the root only builds the portable crates and the
-# desktop tool; the firmware is built from `firmware/bridge`,
-# `firmware/hub`, `firmware/donglem` and `firmware/slzb06` (Xtensa toolchain, see README;
-# `firmware/espapp` and `firmware/gateway` are their shared libraries).
-default-members = ["crates/hub-core", "crates/hub-vecmap", "crates/hub-store", "crates/hub-coord", "crates/hub-ncp", "crates/hub-devices", "crates/hub-ota", "crates/hub-app", "crates/hub-web", "crates/hub-mqtt", "crates/hub-ezsp", "crates/hub-znp", "crates/hub-link", "crates/zdef", "crates/zdefc", "tools/hubctl"]
+members = ["crates/hub-core", "crates/hub-vecmap", "crates/hub-store", "crates/hub-coord", "crates/hub-ncp", "crates/hub-devices", "crates/hub-ota", "crates/hub-app", "crates/hub-web", "crates/hub-mqtt", "crates/hub-ezsp", "crates/hub-znp", "crates/hub-link", "crates/hub-host", "crates/zdef", "crates/zdefc", "crates/zdefc-wasm", "tools/hubctl", "firmware/bridge", "firmware/espapp", "firmware/hub", "firmware/gateway", "firmware/donglem", "firmware/slzb06", "firmware/linux"]
+# Host-side `cargo test` at the root only builds the portable crates, the
+# desktop tool and the Linux daemon (`firmware/linux`); the ESP firmware is
+# built from `firmware/bridge`, `firmware/hub`, `firmware/donglem` and
+# `firmware/slzb06` (Xtensa toolchain, see README; `firmware/espapp` and
+# `firmware/gateway` are their shared libraries).
+default-members = ["crates/hub-core", "crates/hub-vecmap", "crates/hub-store", "crates/hub-coord", "crates/hub-ncp", "crates/hub-devices", "crates/hub-ota", "crates/hub-app", "crates/hub-web", "crates/hub-mqtt", "crates/hub-ezsp", "crates/hub-znp", "crates/hub-link", "crates/hub-host", "crates/zdef", "crates/zdefc", "tools/hubctl", "firmware/linux"]
 
 [workspace.package]
 edition = "2024"
@@ -27,6 +28,7 @@ hub-ota = { path = "crates/hub-ota", default-features = false }
 hub-app = { path = "crates/hub-app", default-features = false }
 hub-web = { path = "crates/hub-web" }
 hub-mqtt = { path = "crates/hub-mqtt" }
+hub-host = { path = "crates/hub-host" }
 # zigbee-rs crates, all at one master revision (25de86d3, 2026-11-29, tag ncp-v0.1.5):
 # ZRHP v1 protocol crate and the Green Power commissioning decoder and
 # default translation used by the device engine.
@@ -38,6 +40,15 @@ opt-level = "z"
 codegen-units = 1
 debug = true
 lto = "fat"
+
+# The Linux daemon's release binaries (firmware/linux, `cargo build
+# --profile linux`): size-optimised as the firmware, no debug info, and a
+# panic ends the process (its service manager restarts it).
+[profile.linux]
+inherits = "release"
+debug = false
+strip = true
+panic = "abort"
 
 [profile.dev]
 opt-level = "z"

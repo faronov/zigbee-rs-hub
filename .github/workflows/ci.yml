@@ -152,6 +152,87 @@ jobs:
           grep -q '^hub-znp ' <<<"$deps"
           if grep -E '^(hub-ncp|zigbee-zrhp|hub-ezsp) ' <<<"$deps"; then exit 1; fi
 
+  linux:
+    name: zigbee-rs-hub for Linux (static x86_64 binary, smoke test, container image)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - run: cargo fmt -p hub-host -p zigbee-rs-hub -- --check
+      - run: cargo clippy -p hub-host -p zigbee-rs-hub --no-deps --all-targets --all-features -- -D warnings
+      # Unit tests and the smoke test on this build (config, data directory,
+      # TCP radio link, ingress check; the daemon on its simulated radio).
+      - run: cargo test -p hub-host -p zigbee-rs-hub
+      - name: Without the simulated radio (the MIPS builds')
+        run: cargo build -p zigbee-rs-hub --no-default-features
+      - name: Static musl binary (tools/build-linux.sh, as the release)
+        run: |
+          pip install --quiet "ziglang==0.17.1" "cargo-zigbuild==0.24.1"
+          tools/build-linux.sh x86_64 dist/bin/amd64/zigbee-rs-hub
+          file dist/bin/amd64/zigbee-rs-hub | tee /dev/stderr | grep -q "statically linked"
+      - name: Smoke test of the static binary (--radio sim, WebSocket API, hub/info, SIGTERM, restart)
+        run: ZRH_SMOKE_BIN="$PWD/dist/bin/amd64/zigbee-rs-hub" cargo test -p zigbee-rs-hub --test smoke
+      - name: Container image (linux/amd64, not pushed)
+        run: |
+          docker build -f firmware/linux/Dockerfile --build-arg VERSION=ci -t zigbee-rs-hub:ci dist
+          docker run --rm zigbee-rs-hub:ci --version
+          docker run --rm zigbee-rs-hub:ci --radio sim --check-config | grep -x "data_dir: /data"
+          # As an unprivileged user on a new named volume (docs/linux.md, Docker).
+          docker run -d --name zrh-user --user 1000:1000 -v zrh-ci-data:/data zigbee-rs-hub:ci --radio sim
+          for _ in $(seq 30); do docker exec zrh-user test -s /data/token && break; sleep 1; done
+          docker exec zrh-user test -s /data/token || { docker logs zrh-user; exit 1; }
+          docker rm -f zrh-user
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zigbee-rs-hub-linux-x86_64
+          path: dist/bin/amd64/zigbee-rs-hub
+
+  linux-cross:
+    name: zigbee-rs-hub for Linux ${{ matrix.arch }} (static binary, run under QEMU)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [aarch64, armv7, mips, mipsel]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Static musl binary (MIPS with a pinned nightly, -Zbuild-std, no simulated radio)
+        run: |
+          pip install --quiet "ziglang==0.17.1" "cargo-zigbuild==0.24.1"
+          tools/build-linux.sh ${{ matrix.arch }} dist/zigbee-rs-hub
+          file dist/zigbee-rs-hub
+      # binfmt for arm64 and arm (tonistiigi/binfmt has no 32-bit MIPS: below).
+      - uses: docker/setup-qemu-action@v3
+        if: ${{ !startsWith(matrix.arch, 'mips') }}
+      - name: Smoke test under QEMU (aarch64, armv7; the simulated radio)
+        if: ${{ !startsWith(matrix.arch, 'mips') }}
+        run: ZRH_SMOKE_BIN="$PWD/dist/zigbee-rs-hub" cargo test -p zigbee-rs-hub --test smoke
+      - name: Start and stop under QEMU (MIPS, a TCP radio that is not there)
+        if: ${{ startsWith(matrix.arch, 'mips') }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q && sudo apt-get install -qy qemu-user >/dev/null
+          q=qemu-${{ matrix.arch }}
+          "$q" dist/zigbee-rs-hub --version
+          "$q" dist/zigbee-rs-hub --radio tcp://127.0.0.1:9 --backend ezsp --data-dir target/qemu-data --listen 127.0.0.1:18080 &
+          pid=$!
+          for _ in $(seq 120); do curl -sf -o /dev/null http://127.0.0.1:18080/ && break; sleep 0.5; done
+          if ! curl -sf -o /dev/null http://127.0.0.1:18080/; then
+            # Where it stopped: its last system calls.
+            timeout 20 "$q" -strace dist/zigbee-rs-hub --radio tcp://127.0.0.1:9 --backend ezsp --data-dir target/qemu-data2 --listen 127.0.0.1:18081 2>&1 | tail -60 || true
+            exit 1
+          fi
+          test -s target/qemu-data/token
+          kill -TERM "$pid"
+          wait "$pid"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zigbee-rs-hub-linux-${{ matrix.arch }}
+          path: dist/zigbee-rs-hub
+
   zdef:
     name: zdef + zdefc (host tests, clippy, fmt)
     runs-on: ubuntu-latest

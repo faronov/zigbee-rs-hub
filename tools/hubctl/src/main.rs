@@ -24,9 +24,10 @@ mod import;
 mod ota;
 mod platform;
 mod push;
-mod serve;
-mod simdev;
-mod simdev_z2m;
+
+use hub_host::serial::{BridgeLines, SerialRx, SerialTx};
+use hub_host::server as serve;
+use hub_host::{simdev, simdev_z2m};
 
 use std::io::{self, Read};
 use std::path::PathBuf;
@@ -39,7 +40,7 @@ use hub_ncp::fw::{FileSource, FwImage};
 use hub_ncp::lifecycle::{FormRequest, Hub, HubConfig, HubStatus, ResumePolicy, Rng};
 use hub_ncp::sim::SimNcp;
 use hub_ncp::store::{FileFlash, JOURNAL_BYTES, SECTOR, Store};
-use hub_ncp::transport::{Line, NcpControl, PortRx, PortTx, pipe};
+use hub_ncp::transport::{Line, pipe};
 use hub_ncp::zrhp::codec::Rest;
 use hub_ncp::zrhp::msg::ids;
 use hub_ncp::zrhp::msg::system::SysEcho;
@@ -244,69 +245,6 @@ impl log::Log for Logger {
         }
     }
     fn flush(&self) {}
-}
-
-struct SerialRx(Box<dyn serialport::SerialPort>);
-struct SerialTx(Box<dyn serialport::SerialPort>);
-struct BridgeLines(Box<dyn serialport::SerialPort>);
-
-impl PortRx for SerialRx {
-    fn read(&mut self, buf: &mut [u8], timeout: Duration) -> io::Result<usize> {
-        self.0.set_timeout(timeout).map_err(io::Error::other)?;
-        match self.0.read(buf) {
-            Ok(n) => Ok(n),
-            Err(e) if e.kind() == io::ErrorKind::TimedOut => Ok(0),
-            Err(e) => Err(e),
-        }
-    }
-    fn clear_input(&mut self) -> io::Result<()> {
-        self.0
-            .clear(serialport::ClearBuffer::Input)
-            .map_err(io::Error::other)
-    }
-}
-
-impl PortTx for SerialTx {
-    fn write_all(&mut self, data: &[u8]) -> io::Result<()> {
-        io::Write::write_all(&mut self.0, data)
-    }
-    fn set_line(&mut self, line: Line) -> io::Result<()> {
-        // The bridge applies the rate to the H2 UART; RTS/CTS is the bridge's.
-        if self.0.baud_rate().ok() != Some(line.baud) {
-            self.0.set_baud_rate(line.baud).map_err(io::Error::other)?;
-        }
-        Ok(())
-    }
-    /// A UART behind the USB bridge (spec 5.6): its rate paces the link.
-    fn line_rate(&self, line: Line) -> u32 {
-        line.baud
-    }
-}
-
-impl BridgeLines {
-    fn set(&mut self, dtr: bool, rts: bool) -> io::Result<()> {
-        self.0
-            .write_data_terminal_ready(dtr)
-            .map_err(io::Error::other)?;
-        self.0.write_request_to_send(rts).map_err(io::Error::other)
-    }
-}
-
-impl NcpControl for BridgeLines {
-    fn reset(&mut self) -> io::Result<()> {
-        // EN low = RTS && !DTR; both asserted = run.
-        self.set(false, true)?;
-        std::thread::sleep(Duration::from_millis(100));
-        self.set(true, true)
-    }
-    fn enter_rom_loader(&mut self) -> io::Result<()> {
-        // esptool classic reset: EN low, then BOOT low while EN rises.
-        self.set(false, true)?;
-        std::thread::sleep(Duration::from_millis(100));
-        self.set(true, false)?;
-        std::thread::sleep(Duration::from_millis(50));
-        self.set(false, false)
-    }
 }
 
 fn urandom() -> Rng {
@@ -1139,7 +1077,7 @@ fn main() -> ExitCode {
             s.with(|st| st.unsupported = ids);
         }
         if sim_ota {
-            ota::sim_device(&s);
+            hub_host::simota::start(&s);
         }
         sim_ncp = Some(s);
         let (rx, tx) = host.split();

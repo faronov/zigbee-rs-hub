@@ -71,6 +71,21 @@ all reports, erases the dump. The classic ESP32 gateways (Dongle Max,
 SLZB-06) have no `coredump` partition in their tables: their reports have
 the panic handler's backtrace only.
 
+## On Linux
+
+The Linux daemon (`docs/linux.md`) keeps the same reports for a Rust
+panic: its panic hook writes the message, the thread (`task`), the build
+(`firmware`: version, the commit of a CI build, the binary's SHA-256,
+`release` false), `boot_id`, `uptime_s`, `time` and the last 40 log lines
+to `crash.json` in the data directory, and the next start keeps it as
+above (`reset` `panic`, `kind` `abort`) and then removes the file. The
+message and the lines leave out the API token and anything token-like (a
+`token`, `password`, `secret` or `key` value, hex strings of 24 digits
+or more): a report goes on to bug reports. No registers, backtrace or core
+dump (`hub/crash/coredump`: `not_found`), and a process killed by a
+signal or the OOM killer leaves no report (its service manager's log
+has it).
+
 ## Decoding a report
 
 Every hub release has `zigbee-rs-hub-<version>-elf.tar.zst`: the ELF of

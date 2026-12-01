@@ -4,7 +4,9 @@ The hub can run on a Zigbee coordinator radio behind a **serial-over-TCP
 bridge** on the LAN instead of its board's own radio: the hub (on a Thread
 BR board or a SONOFF Dongle Max) talks to the radio over a raw TCP stream,
 as Zigbee2MQTT does with `serial.port: tcp://host:6638` and ZHA with
-`socket://host:6638`.
+`socket://host:6638`. The Linux daemon runs on the same link
+(`--radio tcp://…`, ZRHP and EZSP; set in its configuration, not with
+`hub/radio/set`: `docs/linux.md`).
 
 The case it was made for: old ESP32 Zigbee gateways whose ESP32 is too
 small for the hub (4 MB of flash, no PSRAM), such as the HMG-01 Plus

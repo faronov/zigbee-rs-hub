@@ -105,6 +105,7 @@ fn api_session_endpoint_and_interview_start() {
     // The hub identity for clients (the HA integration's unique ID).
     let info = call(&app, sid, &rx, 9, json!({"type": "hub/info"}));
     assert_eq!(info["result"]["coordinator_ieee"], "020100000000515a", "{info}");
+    assert_eq!(app.status().coordinator_ieee, Some(0x0201_0000_0000_515a), "the status has it too");
     assert_eq!(info["result"]["api_version"], hub_devices::api::messages::API_VERSION);
     assert_eq!(info["result"]["devices"], 0);
     // A join reaches the engine, which starts the interview through the NCP.
@@ -826,6 +827,8 @@ struct TestPlatform {
     crash: std::sync::Mutex<Option<crate::crash::Report>>,
     dump: std::sync::Mutex<Option<(crate::crash::Coredump, Vec<u8>)>>,
     boot: Option<u32>,
+    /// `crash_stored` calls.
+    stored: AtomicU32,
 }
 
 impl crate::Platform for TestPlatform {
@@ -863,6 +866,9 @@ impl crate::Platform for TestPlatform {
     }
     fn take_crash(&self) -> Option<crate::crash::Report> {
         self.crash.lock().unwrap().take()
+    }
+    fn crash_stored(&self) {
+        self.stored.fetch_add(1, Ordering::SeqCst);
     }
     fn firmware(&self) -> Option<crate::crash::Firmware> {
         Some(crate::crash::Firmware { version: "tbr-hub-9.9.9".into(), commit: "c0ffee".into(), elf_sha256: "ab".repeat(32), release: true })
@@ -1479,6 +1485,8 @@ fn crash_reports_and_the_core_dump_in_chunks() {
     let (sid, rx) = session(&app);
     let sys = call(&app, sid, &rx, 1, json!({"type": "hub/system"}));
     let sys = ok(&sys);
+    // Told once the record is kept (the platform drops its copy then).
+    assert_eq!(p.stored.load(Ordering::SeqCst), 1);
     // The platform's boot ID is the one its crash records keep.
     assert_eq!(sys["boot_id"], "1234abcd");
     assert_eq!((sys["crash"]["records"].as_u64(), sys["crash"]["unacked"].as_u64()), (Some(1), Some(1)), "{sys}");
@@ -1989,6 +1997,10 @@ impl crate::Platform for RadioPlatform {
     fn random(&self, buf: &mut [u8]) {
         buf.fill(0x5A);
     }
+    /// Facts of its own about the radio (as the Linux daemon's).
+    fn system(&self) -> J {
+        json!({"radio": {"setting": "platform's"}})
+    }
     fn radio_setting(&self) -> Option<String> {
         self.setting.lock().unwrap().clone()
     }
@@ -2114,7 +2126,8 @@ fn the_app_on_a_remote_radio_reports_it_and_sets_the_next_one() {
     assert!(ncp.wait_ready(Duration::from_secs(30)), "no session after the outage");
     assert!(app.wait(T, |s| s.session_up));
     let sys = call(&app, sid, &rx, 13, json!({"type": "hub/system"}));
-    assert_eq!(ok(&sys)["radio"]["drops"], 1);
+    // The link joins the platform's facts.
+    assert_eq!((&ok(&sys)["radio"]["drops"], &ok(&sys)["radio"]["setting"]), (&json!(1), &json!("platform's")), "{sys}");
     stop(&app);
     ncp.shutdown();
     link.shutdown();

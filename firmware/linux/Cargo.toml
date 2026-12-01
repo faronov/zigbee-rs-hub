@@ -1,0 +1,48 @@
+[package]
+name = "zigbee-rs-hub"
+version = "0.4.4"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "zigbee-rs-hub for Linux: the hub application (device engine, web UI, WebSocket API, MQTT bridge, automations, catalog, backups) as a daemon, with the radio on a local serial port or a remote radio over TCP"
+publish = false
+
+[[bin]]
+name = "zigbee-rs-hub"
+path = "src/main.rs"
+
+[dependencies]
+hub-app = { workspace = true, features = ["zrhp", "ezsp", "znp", "remote-radio", "advanced", "ota-store"] }
+hub-web = { workspace = true, features = ["advanced", "ota-store"] }
+hub-host = { workspace = true }
+hub-mqtt = { workspace = true }
+hub-ncp = { workspace = true }
+hub-ezsp = { workspace = true }
+hub-znp = { workspace = true }
+# A remote radio over TCP (`--radio tcp://…`), as the ESP hubs'.
+hub-link = { workspace = true, features = ["zrhp", "ezsp"] }
+hub-store = { workspace = true }
+hub-coord = { workspace = true }
+hub-devices = { workspace = true }
+serde_json = "1"
+log = "0.4"
+libc = "0.2"
+# The configuration file (TOML; the Home Assistant add-on's options are JSON).
+toml = { version = "0.8", default-features = false, features = ["parse"] }
+# The running binary's SHA-256 (crash reports name the build that crashed).
+sha2 = "0.10"
+
+[dev-dependencies]
+tungstenite = "0.29"
+
+# The simulated NCPs behind a TCP bridge.
+[[test]]
+name = "tcp_radio"
+required-features = ["sim"]
+
+[features]
+default = ["sim"]
+# `--radio sim`: the simulated NCPs and devices (not on 32-bit MIPS, which
+# lacks the 64-bit atomics of the EZSP simulator).
+sim = ["hub-host/sim"]

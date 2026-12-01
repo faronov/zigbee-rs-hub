@@ -11,7 +11,8 @@
 //!   that accepts and closes at once), at once after a stable one ends
 //!   ([`TcpConfig::stable`]). The stream is raw
 //!   bytes: no telnet negotiation, no RFC 2217; the bridge's UART rate
-//!   is the bridge's.
+//!   is the bridge's. The host's addresses come from the system's
+//!   resolver, or from the platform's [`Resolver`] ([`TcpLink::start_with`]).
 //! - [`TcpPort`]: a backend's end of it. A drop is a silent NCP, never
 //!   an error: reads time out empty and writes are discarded until the
 //!   link is back, so the backend's own link layer (ZRHP's ARQ and
@@ -49,4 +50,4 @@ pub mod ezsp;
 pub mod zrhp;
 
 pub use radio::{DEFAULT_PORT, Radio, TcpAddr};
-pub use tcp::{Keepalive, LinkState, LinkStatus, TcpConfig, TcpLink, TcpPort};
+pub use tcp::{Keepalive, LinkState, LinkStatus, Resolver, TcpConfig, TcpLink, TcpPort};

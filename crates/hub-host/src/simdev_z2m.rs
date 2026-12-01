@@ -17,7 +17,9 @@ use hub_devices::zdo::LogicalType;
 use hub_ncp::lifecycle::{FormRequest, Hub};
 use hub_ncp::sim::SimNcp;
 use hub_ncp::zrhp::codec::{Bytes16, Reader, Wire};
-use hub_ncp::zrhp::msg::data::{self as wd, ApsDataRequest, EvtApsDataIndication, indication_flags};
+use hub_ncp::zrhp::msg::data::{
+    self as wd, ApsDataRequest, EvtApsDataIndication, indication_flags,
+};
 use hub_ncp::zrhp::msg::ids;
 use hub_ncp::zrhp::msg::network::EvtDeviceJoined;
 use hub_ncp::zrhp::types::Ieee;
@@ -35,17 +37,35 @@ pub const TS011F: u64 = 0xa4c1380000000001;
 
 /// What the remote sends, in turn: On/Off toggle, on, Level step up
 /// (with on/off), off.
-const PRESSES: [(u16, u8, &[u8]); 4] = [(0x0006, 0x02, &[]), (0x0006, 0x01, &[]), (0x0008, 0x06, &[0, 43, 5, 0]), (0x0006, 0x00, &[])];
+const PRESSES: [(u16, u8, &[u8]); 4] = [
+    (0x0006, 0x02, &[]),
+    (0x0006, 0x01, &[]),
+    (0x0008, 0x06, &[0, 43, 5, 0]),
+    (0x0006, 0x00, &[]),
+];
 
 /// A Tuya TS011F smart plug with metering, `_TZ3000_gjnozsaz` (white label
 /// NEO NAS-WR01B; zigbee-rs-hub 0.3.0 kept it generic): its definition
 /// comes from the catalog's shards (`hubctl catalog-push`).
 fn ts011f() -> SimDevice {
     SimDevice::new(TS011F, 0x1005, LogicalType::Router, true, 0x1002)
-        .endpoint(1, 0x0104, 0x0051, &[0x0000, 0x0003, 0x0004, 0x0005, 0x0006, 0x0702, 0x0B04, 0xE000, 0xE001], &[0x000A, 0x0019])
+        .endpoint(
+            1,
+            0x0104,
+            0x0051,
+            &[
+                0x0000, 0x0003, 0x0004, 0x0005, 0x0006, 0x0702, 0x0B04, 0xE000, 0xE001,
+            ],
+            &[0x000A, 0x0019],
+        )
         .basic("_TZ3000_gjnozsaz", "TS011F", 1)
         .attr(1, 0x0000, 0x0001, TypedValue::uint(ZclType::U8, 77))
-        .attr(1, 0x0006, 0x0000, TypedValue::new(ZclType::BOOL, ZclValue::Bool(Some(true))))
+        .attr(
+            1,
+            0x0006,
+            0x0000,
+            TypedValue::new(ZclType::BOOL, ZclValue::Bool(Some(true))),
+        )
         .attr(1, 0x0B04, 0x0505, TypedValue::uint(ZclType::U16, 231))
         .attr(1, 0x0B04, 0x0508, TypedValue::uint(ZclType::U16, 120))
         .attr(1, 0x0B04, 0x050B, TypedValue::int(ZclType::I16, 25))
@@ -55,16 +75,33 @@ fn ts011f() -> SimDevice {
 fn devices(with_ts011f: bool) -> Vec<SimDevice> {
     let u16v = |v: u64| TypedValue::uint(ZclType::U16, v);
     let sensor = SimDevice::new(SENSOR, 0x1001, LogicalType::EndDevice, true, 0x115F)
-        .endpoint(1, 0x0104, 0x0302, &[0x0000, 0x0001, 0x0003, 0x0402, 0x0405], &[0x0003])
+        .endpoint(
+            1,
+            0x0104,
+            0x0302,
+            &[0x0000, 0x0001, 0x0003, 0x0402, 0x0405],
+            &[0x0003],
+        )
         .basic("LUMI", "lumi.weather", 3)
         .attr(1, 0x0001, 0x0020, TypedValue::uint(ZclType::U8, 30))
         .attr(1, 0x0001, 0x0021, TypedValue::uint(ZclType::U8, 200))
         .attr(1, 0x0402, 0x0000, TypedValue::int(ZclType::I16, 2137))
         .attr(1, 0x0405, 0x0000, u16v(5520));
     let light = SimDevice::new(LIGHT, 0x1002, LogicalType::Router, true, 0x117C)
-        .endpoint(1, 0x0104, 0x010C, &[0x0000, 0x0003, 0x0004, 0x0005, 0x0006, 0x0008, 0x0300], &[0x0019])
+        .endpoint(
+            1,
+            0x0104,
+            0x010C,
+            &[0x0000, 0x0003, 0x0004, 0x0005, 0x0006, 0x0008, 0x0300],
+            &[0x0019],
+        )
         .basic("IKEA of Sweden", "TRADFRI bulb E27 WS opal 980lm", 1)
-        .attr(1, 0x0006, 0x0000, TypedValue::new(ZclType::BOOL, ZclValue::Bool(Some(false))))
+        .attr(
+            1,
+            0x0006,
+            0x0000,
+            TypedValue::new(ZclType::BOOL, ZclValue::Bool(Some(false))),
+        )
         .attr(1, 0x0008, 0x0000, TypedValue::uint(ZclType::U8, 128))
         .attr(1, 0x0300, 0x0007, u16v(370))
         .attr(1, 0x0300, 0x0008, TypedValue::uint(ZclType::ENUM8, 2))
@@ -72,11 +109,28 @@ fn devices(with_ts011f: bool) -> Vec<SimDevice> {
         .attr(1, 0x0300, 0x400B, u16v(250))
         .attr(1, 0x0300, 0x400C, u16v(454));
     let plug = SimDevice::new(PLUG, 0x1003, LogicalType::Router, true, 0x1166)
-        .endpoint(1, 0x0104, 0x010A, &[0x0000, 0x0003, 0x0004, 0x0005, 0x0006], &[])
+        .endpoint(
+            1,
+            0x0104,
+            0x010A,
+            &[0x0000, 0x0003, 0x0004, 0x0005, 0x0006],
+            &[],
+        )
         .basic("innr", "SP 120", 1)
-        .attr(1, 0x0006, 0x0000, TypedValue::new(ZclType::BOOL, ZclValue::Bool(Some(false))));
+        .attr(
+            1,
+            0x0006,
+            0x0000,
+            TypedValue::new(ZclType::BOOL, ZclValue::Bool(Some(false))),
+        );
     let remote = SimDevice::new(REMOTE, 0x1004, LogicalType::EndDevice, false, 0x117C)
-        .endpoint(1, 0x0104, 0x0820, &[0x0000, 0x0001, 0x0003, 0x1000], &[0x0003, 0x0004, 0x0006, 0x0008, 0x1000])
+        .endpoint(
+            1,
+            0x0104,
+            0x0820,
+            &[0x0000, 0x0001, 0x0003, 0x1000],
+            &[0x0003, 0x0004, 0x0006, 0x0008, 0x1000],
+        )
         .basic("IKEA of Sweden", "Remote Control N2", 3)
         .attr(1, 0x0001, 0x0020, TypedValue::uint(ZclType::U8, 30))
         .attr(1, 0x0001, 0x0021, TypedValue::uint(ZclType::U8, 174));
@@ -97,7 +151,12 @@ fn inject(sim: &SimNcp, i: &ApsIndication) {
         src_ep: i.src_ep,
         profile: i.profile,
         cluster: i.cluster,
-        flags: indication_flags::NWK_SECURED | if i.src_ieee.is_some() { indication_flags::SRC_IEEE_VALID } else { 0 },
+        flags: indication_flags::NWK_SECURED
+            | if i.src_ieee.is_some() {
+                indication_flags::SRC_IEEE_VALID
+            } else {
+                0
+            },
         lqi: i.lqi,
         rssi: i.rssi,
         last_hop_nwk: i.src_nwk,
@@ -141,16 +200,25 @@ fn after_command(d: &mut SimDevice, req: &ApsRequest) -> Option<ApsIndication> {
         // Move to Level (with On/Off): the level, and on.
         (0x0008, 0x00 | 0x04) => {
             let level = *payload.first()?;
-            d.attrs.insert((1, 0x0008, 0, None), TypedValue::uint(ZclType::U8, u64::from(level)));
+            d.attrs.insert(
+                (1, 0x0008, 0, None),
+                TypedValue::uint(ZclType::U8, u64::from(level)),
+            );
             if cmd == 0x04 {
-                d.attrs.insert((1, 0x0006, 0, None), TypedValue::new(ZclType::BOOL, ZclValue::Bool(Some(level > 0))));
+                d.attrs.insert(
+                    (1, 0x0006, 0, None),
+                    TypedValue::new(ZclType::BOOL, ZclValue::Bool(Some(level > 0))),
+                );
             }
             Some(d.report(1, 0x0008, None, &[(0x0000, attr(d, 0x0008, 0)?)]))
         }
         // Move to Color Temperature.
         (0x0300, 0x0A) => {
             let m = u16::from_le_bytes([*payload.first()?, *payload.get(1)?]);
-            d.attrs.insert((1, 0x0300, 0x0007, None), TypedValue::uint(ZclType::U16, u64::from(m)));
+            d.attrs.insert(
+                (1, 0x0300, 0x0007, None),
+                TypedValue::uint(ZclType::U16, u64::from(m)),
+            );
             Some(d.report(1, 0x0300, None, &[(0x0007, attr(d, 0x0300, 0x0007)?)]))
         }
         _ => None,
@@ -164,7 +232,11 @@ pub fn start(hub: &Hub, sim: &SimNcp, with_ts011f: bool) -> Result<(), String> {
         return Err("simulated NCP not ready".into());
     }
     if hub.status().network_state == 0 {
-        hub.form(FormRequest { channel_mask: 1 << 15, ..FormRequest::default() }).map_err(|e| e.to_string())?;
+        hub.form(FormRequest {
+            channel_mask: 1 << 15,
+            ..FormRequest::default()
+        })
+        .map_err(|e| e.to_string())?;
     }
     let sim = sim.clone();
     thread::Builder::new()
@@ -183,7 +255,14 @@ fn run(sim: SimNcp, with_ts011f: bool) {
     }
     let mut seen = sim.with(|s| s.aps.len());
     for d in &devs {
-        let ev = EvtDeviceJoined { nwk: d.nwk, ieee: Ieee::from_u64(d.ieee), parent_nwk: 0, join_type: 0, capability: 0x8E, decision: 0 };
+        let ev = EvtDeviceJoined {
+            nwk: d.nwk,
+            ieee: Ieee::from_u64(d.ieee),
+            parent_nwk: 0,
+            join_type: 0,
+            capability: 0x8E,
+            decision: 0,
+        };
         if let Ok(p) = hub_ncp::driver::encode_body(&ev) {
             sim.inject_event(ids::EVT_DEVICE_JOINED, p);
         }
@@ -195,14 +274,20 @@ fn run(sim: SimNcp, with_ts011f: bool) {
     loop {
         thread::sleep(Duration::from_millis(20));
         let new: Vec<Vec<u8>> = sim.with(|s| {
-            let v = s.aps.get(seen..).map(<[Vec<u8>]>::to_vec).unwrap_or_default();
+            let v = s
+                .aps
+                .get(seen..)
+                .map(<[Vec<u8>]>::to_vec)
+                .unwrap_or_default();
             seen = s.aps.len();
             v
         });
         for p in new {
             let Some(req) = request(&p) else { continue };
             let ApsDst::Nwk(n) = req.dst else { continue };
-            let Some(d) = devs.iter_mut().find(|d| d.nwk == n) else { continue };
+            let Some(d) = devs.iter_mut().find(|d| d.nwk == n) else {
+                continue;
+            };
             let before = d.commands.len();
             for i in d.answer(&req) {
                 inject(&sim, &i);
@@ -217,8 +302,14 @@ fn run(sim: SimNcp, with_ts011f: bool) {
             next_report += Duration::from_secs(10);
             temp = if temp >= 2400 { 2137 } else { temp + 7 };
             let s = &mut devs[0];
-            s.attrs.insert((1, 0x0402, 0, None), TypedValue::int(ZclType::I16, temp));
-            let i = s.report(1, 0x0402, None, &[(0x0000, TypedValue::int(ZclType::I16, temp))]);
+            s.attrs
+                .insert((1, 0x0402, 0, None), TypedValue::int(ZclType::I16, temp));
+            let i = s.report(
+                1,
+                0x0402,
+                None,
+                &[(0x0000, TypedValue::int(ZclType::I16, temp))],
+            );
             inject(&sim, &i);
             let (cluster, cmd, payload) = PRESSES[press % PRESSES.len()];
             let header = ZclHeader {
@@ -229,7 +320,19 @@ fn run(sim: SimNcp, with_ts011f: bool) {
                 tsn: press as u8,
                 cmd,
             };
-            inject(&sim, &devs[3].ind(1, 0x0104, cluster, ZclFrame { header, payload: payload.to_vec() }.encode()));
+            inject(
+                &sim,
+                &devs[3].ind(
+                    1,
+                    0x0104,
+                    cluster,
+                    ZclFrame {
+                        header,
+                        payload: payload.to_vec(),
+                    }
+                    .encode(),
+                ),
+            );
             press += 1;
         }
     }

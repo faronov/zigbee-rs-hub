@@ -13,7 +13,9 @@ interface will be a WebSocket JSON API.
 
 The same hub application also runs on the **SONOFF Dongle Max** (classic
 ESP32 + EFR32MG24 with SONOFF's stock EmberZNet NCP) through the EZSP
-backend ([docs/dongle-max.md](docs/dongle-max.md)).
+backend ([docs/dongle-max.md](docs/dongle-max.md)), and **on Linux**
+(`zigbee-rs-hub`: a daemon with a USB or a TCP radio, a container image
+and a Home Assistant add-on, from hub 0.5.0; [docs/linux.md](docs/linux.md)).
 
 Either board can also run on a **remote radio**: a Zigbee radio behind a
 serial-over-TCP bridge on the LAN (ESPHome `stream_server`, XZG/ZigStar,
@@ -29,6 +31,7 @@ TCP).
 |---|---|---|---|---|---|
 | Espressif Thread BR / Zigbee Gateway board, 8 MB S3 | ESP32-S3, PSRAM quad or octal | ESP32-H2, zigbee-rs NCP / ZRHP | `tbr-hub` 8 MB (MQTT, advanced console, Zigbee OTA with the image store) | web flasher | released |
 | same board, 4 MB S3 sample | ESP32-S3, 4 MB flash | same | `tbr-hub` 4 MB dev (MQTT) | web flasher | released |
+| Linux host (x86_64, aarch64, armv7, mips, mipsel) | PC, Raspberry Pi, NAS, OpenWrt router, Home Assistant OS | a USB adapter or a TCP radio: EmberZNet (EZSP 13+) or zigbee-rs NCP (ZRHP); a TI Z-Stack stick on USB (ZNP, experimental) | `zigbee-rs-hub` (MQTT, advanced console, Zigbee OTA with the image store) | static binary + systemd, container image, Home Assistant add-on ([docs/linux.md](docs/linux.md)) | new in hub 0.5.0 (mips, mipsel best effort); tested on the simulated radios (CI, the integration's end-to-end suite) |
 | SONOFF Dongle Max (Dongle-M) | ESP32-D0WDR2-V3, 16 MB flash, 2 MB PSRAM, Ethernet (PoE) + Wi-Fi | EFR32MG24, SONOFF's EmberZNet 7.4.5 NCP / EZSP 13 | `zrh-donglem` (MQTT, advanced console, Zigbee OTA with the image store in SONOFF's `files` partition once claimed, self-update) | SONOFF's web console (into `ota_1`; SONOFF's table, bootloader and application stay), or USB | runs on one lab unit (EZSP session in 2.6 s, a sleepy end device joined and interviewed); HIL checklist in `docs/dongle-max.md` |
 
 ## Phases
@@ -178,6 +181,7 @@ The application runs on a coordinator backend chosen at build time
 | `tbr-hub` (Thread BR board) | `zrhp` (default, required: the H2 speaks ZRHP; not marked in the image), `remote-radio` (default: a remote radio over TCP, `docs/remote-radio.md`; not marked), optional `ezsp` (EZSP on a remote radio; marked; in no image: it does not fit the slots) | the H2 NCP, or a remote radio over TCP (ZRHP; EZSP with `ezsp`); `app`, `mqtt`, `advanced`, `ota`, `ota-store`, `ezsp` are marked in the image |
 | `hub-app` | `zrhp` (default), `ezsp`, `znp`, any together, or none; `remote-radio` (default) | `App::start_backend(Backend::zrhp(hub) / Backend::ezsp(…) / Backend::znp(…))`, `.remote(link)` on a remote radio (`remote-radio`); `App::start`/`start_with` need `zrhp` |
 | `hub-mqtt`, `hub-ota` | none | link no hub-ncp or zigbee-zrhp (CI checks the tree) |
+| `zigbee-rs-hub` (Linux) | `zrhp` + `ezsp` + `znp` + `remote-radio` (hub-app `advanced`, `ota-store`) | chosen at start: `--backend auto` asks the radio (ZRHP, EZSP), on a serial port or a remote radio; `--backend znp` a Z-Stack stick on a serial port (`docs/linux.md`) |
 | `hubctl` | `zrhp` + `ezsp` + `znp` + `remote-radio` | `--sim` / `--serial` / `--tcp` (ZRHP); `--backend ezsp --sim` (the EZSP simulated NCP, `serve`) or `--tcp` (a remote EmberZNet NCP); `--backend znp --sim` or `--serial PATH` (a TI Z-Stack 3.x.0 coordinator stick, `serve`) |
 | `zrh-donglem` (Dongle Max) | `ezsp` (hub-app `ezsp`, `advanced`, `ota-store`), `remote-radio` (default; `--no-default-features`: a lite edition without it); `zrh-slzb06` the same without `remote-radio` (`--features remote-radio` adds it) | the hub app on SONOFF's stock EmberZNet NCP (`docs/dongle-max.md`); no ZRHP code |
 
@@ -265,6 +269,8 @@ compiler prototype: [`tools/zdefc-proto/`](tools/zdefc-proto/).
 | `crates/hub-znp` | TI MT (ZNP) host for Z-Stack 3.x.0 coordinator firmware (CC2652P/P7, CC1352P, CC2674P10), simulated Z-Stack NCP, the ZNP coordinator backend ([`docs/znp-backend.md`](docs/znp-backend.md)) |
 | `crates/hub-mqtt` | Zigbee2MQTT-compatible MQTT bridge: topics, payloads and exposes from the hub's entities, HA MQTT discovery, the bridge thread with reconnects; a desktop MQTT client and a test broker |
 | `crates/hub-ncp` | Phase 1: portable ZRHP host core (`std`): link driver, sessions/resume, client API, NCP lifecycle, `FW_*` streaming, host store journal, simulated NCP (`sim`) |
+| `crates/hub-host` | The hub on a general-purpose OS (`hubctl`, the Linux daemon): HTTP server with the web UI and the WebSocket API, the NCP on a serial port (flow control, DTR/RTS reset) or a remote radio over TCP, simulated devices |
+| `firmware/linux` | `zigbee-rs-hub`, the Linux daemon: configuration, data directory, radio and backend (auto detection), systemd unit, udev rules, Dockerfile ([docs/linux.md](docs/linux.md)) |
 | `tools/hubctl` | Phase 1: `hub-ncp` on a desktop: the real NCP through the bridge, or `--sim`; the hub app on the EZSP simulated NCP (`--backend ezsp --sim`) |
 | `firmware/bridge` | Phase-0 S3 firmware (`tbr-bridge`, esp-idf-svc + esp_tinyusb); also a library, the default mode of `tbr-hub` |
 | `firmware/hub` | Phase-1 S3 firmware (`tbr-hub`): bridge mode (default) and hub mode; 4 MB / 8 MB partition tables for provisioning |

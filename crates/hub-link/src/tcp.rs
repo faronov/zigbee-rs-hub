@@ -85,6 +85,12 @@ impl TcpConfig {
     }
 }
 
+/// Resolves a host and a port into the addresses to try, in order
+/// ([`TcpLink::start_with`]); without one, the system's resolver
+/// (`ToSocketAddrs`). A platform whose resolver lacks something adds it
+/// here (the Linux daemon's static binary: multicast DNS for `.local`).
+pub type Resolver = Arc<dyn Fn(&str, u16) -> io::Result<Vec<SocketAddr>> + Send + Sync>;
+
 /// The window the protocol-error warning counts in.
 pub const ERROR_WINDOW: Duration = Duration::from_secs(60);
 /// How long a warning stays in the status after its errors stopped.
@@ -210,6 +216,7 @@ struct Bytes {
 
 struct Shared {
     cfg: TcpConfig,
+    resolve: Option<Resolver>,
     url: String,
     conn: Mutex<Conn>,
     cv: Condvar,
@@ -320,10 +327,17 @@ pub struct TcpPort(Arc<Shared>);
 impl TcpLink {
     /// Starts the connecting thread; the first attempt is made at once.
     pub fn start(cfg: TcpConfig) -> io::Result<TcpLink> {
+        Self::start_with(cfg, None)
+    }
+
+    /// [`start`](Self::start), the host's addresses from `resolve` (the
+    /// system's resolver when `None`).
+    pub fn start_with(cfg: TcpConfig, resolve: Option<Resolver>) -> io::Result<TcpLink> {
         let url = format!("tcp://{}", cfg.addr);
         let stack = cfg.stack_size;
         let sh = Arc::new(Shared {
             cfg,
+            resolve,
             url,
             conn: Mutex::new(Conn {
                 stream: None,
@@ -706,7 +720,7 @@ fn run(sh: &Shared) {
                 }
             }
         }
-        match connect(&sh.cfg) {
+        match connect(&sh.cfg, sh.resolve.as_ref()) {
             Ok((stream, peer)) => {
                 let base = sh.errors();
                 let frames = sh.frames();
@@ -767,11 +781,15 @@ fn run(sh: &Shared) {
 
 /// Resolves the configured host and connects to the first of its
 /// addresses that accepts.
-fn connect(cfg: &TcpConfig) -> Result<(TcpStream, SocketAddr), String> {
-    let addrs: Vec<SocketAddr> = (cfg.addr.host.as_str(), cfg.addr.port)
-        .to_socket_addrs()
-        .map_err(|e| format!("{}: {e}", cfg.addr.host))?
-        .collect();
+fn connect(cfg: &TcpConfig, resolve: Option<&Resolver>) -> Result<(TcpStream, SocketAddr), String> {
+    let host = cfg.addr.host.as_str();
+    let addrs: Vec<SocketAddr> = match resolve {
+        Some(r) => r(host, cfg.addr.port),
+        None => (host, cfg.addr.port)
+            .to_socket_addrs()
+            .map(Iterator::collect),
+    }
+    .map_err(|e| format!("{host}: {e}"))?;
     let mut last = format!("{}: no address", cfg.addr.host);
     for a in addrs {
         match TcpStream::connect_timeout(&a, cfg.connect_timeout) {
@@ -863,6 +881,52 @@ mod tests {
             retry_max: Duration::from_millis(100),
             ..TcpConfig::new(addr)
         }
+    }
+
+    #[test]
+    fn a_resolver_of_the_platform_names_the_bridge() {
+        let (l, addr) = listener();
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let a = asked.clone();
+        let resolve: Resolver = Arc::new(move |host: &str, port: u16| {
+            a.lock().unwrap().push(format!("{host}:{port}"));
+            Ok(vec![SocketAddr::from(([127, 0, 0, 1], port))])
+        });
+        let cfg = quick(TcpAddr {
+            host: "bridge.local".into(),
+            port: addr.port,
+        });
+        let link = TcpLink::start_with(cfg, Some(resolve)).unwrap();
+        let _peer = l.accept().unwrap();
+        assert!(link.wait_connected(Duration::from_secs(5)));
+        assert_eq!(
+            *asked.lock().unwrap(),
+            [format!("bridge.local:{}", addr.port)]
+        );
+        assert_eq!(link.url(), format!("tcp://bridge.local:{}", addr.port));
+        link.shutdown();
+
+        // Its error is the attempt's.
+        let fail: Resolver =
+            Arc::new(|_: &str, _: u16| Err(io::Error::new(io::ErrorKind::NotFound, "no answer")));
+        let link = TcpLink::start_with(
+            quick(TcpAddr {
+                host: "gone.local".into(),
+                port: 1,
+            }),
+            Some(fail),
+        )
+        .unwrap();
+        let until = Instant::now() + Duration::from_secs(5);
+        while link.status().last_error.is_none() {
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(
+            link.status().last_error.as_deref(),
+            Some("gone.local: no answer")
+        );
+        link.shutdown();
     }
 
     #[test]

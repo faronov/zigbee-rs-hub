@@ -385,12 +385,12 @@ mod tests {
     #[test]
     fn modules_join_the_page_scope() {
         let harness = r#"
-const vm=require("vm"),S=JSON.parse(require("fs").readFileSync(0,"utf8"));
+const vm=require("vm"),S=JSON.parse(require("fs").readFileSync(0,"utf8")),NURL=URL;
 const any=()=>new Proxy(function(){},{get:(t,k)=>k===Symbol.toPrimitive?()=>"":k=="then"?undefined:any(),set:()=>true,apply:()=>any(),construct:()=>any()});
 for(const order of [S.modules,S.modules.slice().reverse()]){
  const g={console,setTimeout:()=>0,clearTimeout(){},setInterval:()=>0,document:any(),navigator:{},localStorage:{getItem:()=>null,setItem(){},removeItem(){}},sessionStorage:{},
-  location:{hash:"",protocol:"http:",host:"hub",pathname:"/",reload(){throw Error("reload")}},history:{replaceState(){}},addEventListener(){},WebSocket:function(){return any()},Option:function(){},
-  fetch:()=>new Promise(()=>{}),Blob:function(){},URL:{createObjectURL:()=>""},btoa:s=>s,atob:s=>s,onbeforeunload:null,confirm:()=>false,prompt:()=>null};
+  location:{hash:"",protocol:"http:",host:"hub",pathname:"/",href:"http://hub/",reload(){throw Error("reload")}},history:{replaceState(){}},addEventListener(){},WebSocket:function(){return any()},Option:function(){},
+  fetch:()=>new Promise(()=>{}),Blob:function(){},URL:Object.assign(function(u,b){return new NURL(u,b)},{createObjectURL:()=>""}),btoa:s=>s,atob:s=>s,onbeforeunload:null,confirm:()=>false,prompt:()=>null};
  vm.createContext(g);vm.runInContext(S.page,g,{filename:"index.html"});
  for(const[n,js]of order)vm.runInContext(js,g,{filename:n+".js"});
  for(const n of S.need)if(vm.runInContext("typeof "+n,g)!="function")throw Error(S.variant+": "+n+" is not a function after the modules");
@@ -447,7 +447,8 @@ for(const order of [S.modules,S.modules.slice().reverse()]){
     /// A crash record's Markdown report (`crText`, the diagnostics module),
     /// run in Node when it is installed: the build, the backtrace with the
     /// abort's caller first, the release's ELF archive only for release
-    /// builds, the core dump command only with a dump, the log.
+    /// builds, the core dump command only with a dump, the log; a record
+    /// without registers or backtrace (the Linux daemon's) without them.
     #[test]
     fn a_crash_record_becomes_its_report() {
         let src = include_str!("../web/ui/diag.html");
@@ -466,6 +467,12 @@ for(const w of ["crash report #3","`tbr-hub-0.4.5`, commit `6fdd8a347586`","2025
 t=crText({...c,firmware:{version:"zrh-donglem-0.4.5",commit:"abc-dirty",elf_sha256:"12".repeat(32),release:false},coredump:null,time:null,reason:"LoadProhibited",log:undefined});
 for(const w of ["xtensa-esp32-elf-addr2line","the ELF of this build","clock not set"])has(t,w);
 for(const w of ["espcoredump","abort's caller","tar.zst","<details>"])not(t,w);
+// The Linux daemon's panic: no registers or backtrace to decode.
+t=crText({...c,firmware:{version:"zigbee-rs-hub-0.5.0",commit:"",elf_sha256:"34".repeat(32),release:false},reason:"Rust panic",core:null,task:"hub-app",
+ panic:"thread 'hub-app' panicked at src/app.rs:1:1: x",registers:{pc:"0x00000000",a0:"0x00000000",sp:"0x00000000",excvaddr:"0x00000000",exccause:0},
+ backtrace:[],alloc_failures:null,coredump:null});
+for(const w of ["`zigbee-rs-hub-0.5.0`","**Rust panic:** `thread 'hub-app' panicked at src/app.rs:1:1: x`","**Task:** `hub-app`","+3.250 WARN app: retry"])has(t,w);
+for(const w of ["Registers","Backtrace","addr2line","Decode"])not(t,w);
 "#;
         assert!(node(&format!("{}\n{checks}", &src[a..b]), ""), "crash report checks failed");
     }
@@ -799,7 +806,7 @@ let now,T,W,ws,pend={},authed,retry,drop,st;
 const Date={now:()=>now},setTimeout=(f,d)=>T.push({t:now+d,f}),clearTimeout=i=>{if(T[i-1])T[i-1].f=null};
 const run=ms=>{const e=now+ms;for(;;){const x=T.filter(x=>x.f&&x.t<=e).sort((a,b)=>a.t-b.t)[0];if(!x)break;now=x.t;const f=x.f;x.f=null;f()}now=e};
 const C=new Set,full={classList:{add:c=>C.add(c),remove:c=>C.delete(c),contains:c=>C.has(c)}},rcb={};
-const $=s=>s=="#full"?full:rcb,localStorage={getItem:()=>"t"},location={protocol:"http:",host:"hub"},status=s=>st=s,showLogin=()=>{throw Error("login")},onMsg=()=>{};
+const $=s=>s=="#full"?full:rcb,localStorage={getItem:()=>"t"},location={protocol:"http:",host:"hub",href:"http://hub/"},status=s=>st=s,showLogin=()=>{throw Error("login")},onMsg=()=>{};
 function WebSocket(){this.readyState=0;W.push(this)}
 "##,
             &page[a..b],
@@ -975,6 +982,44 @@ setTimeout(()=>eq(json().enabled,true,"toggled while disconnected"));
 "##
         );
         assert!(node(&js, page), "automation editor");
+    }
+
+    /// A page without a token (`connect()` and `onMsg`'s authentication,
+    /// run in Node when it is installed) connects anyway: a session through
+    /// Home Assistant's ingress, which the hub authenticates itself (its
+    /// `auth_ok` follows `auth_required`), runs without one; any other gets
+    /// the login form after half a second, its socket closed for good. A
+    /// page with a token sends it.
+    #[test]
+    fn a_page_without_a_token_connects_for_ingress_then_asks_for_one() {
+        let page = include_str!("../web/index.html");
+        let a = page.find("function connect(){").expect("connect()");
+        let b = a + page[a..].find("\n$(\"#rc\").onclick=").expect("#rc");
+        let m = page.find("function onMsg(m,tok){").expect("onMsg");
+        let required = page[m..].lines().nth(1).unwrap();
+        assert!(required.contains("auth_required"), "{required}");
+        let js = format!(
+            "{}\n{}\nfunction onMsg(m,tok){{\n{required}\n if(m.type==\"auth_ok\")authed=true}}\n{}",
+            r##"
+let now=0,T=[],W=[],ws,authed=false,retry=1000,drop=0,st,tok=null,login=0;
+const setTimeout=(f,d)=>T.push({t:now+d,f}),clearTimeout=()=>{};
+const run=ms=>{const e=now+ms;for(;;){const x=T.filter(x=>x.f&&x.t<=e).sort((a,b)=>a.t-b.t)[0];if(!x)break;now=x.t;const f=x.f;x.f=null;f()}now=e};
+const full={classList:{add(){},remove(){},contains:()=>true}},$=()=>full,localStorage={getItem:()=>tok},location={href:"https://ha.local/api/hassio_ingress/abc/#/devices"};
+const status=s=>st=s,showLogin=()=>login++;
+function WebSocket(u){this.url=u;this.sent=[];this.send=t=>this.sent.push(JSON.parse(t));this.close=()=>this.closed=true;W.push(this)}
+"##,
+            &page[a..b],
+            r##"
+const eq=(a,b,m)=>{a=JSON.stringify(a);b=JSON.stringify(b);if(a!==b)throw new Error(m+": "+a+" != "+b)};
+const msg=t=>ws.onmessage({data:JSON.stringify({type:t})});
+connect();eq(W[0].url,"wss://ha.local/api/hassio_ingress/abc/api","the API next to the page");
+msg("auth_required");run(400);msg("auth_ok");run(5000);eq([W[0].sent,login,!!W[0].closed,authed],[[],0,false,true],"ingress: no token, no login");
+authed=false;connect();msg("auth_required");run(499);eq(login,0,"waits for auth_ok");run(1);
+eq([login,W[1].closed,W[1].onclose,W.length],[1,true,null,2],"no ingress: the login, no reconnection");
+tok="t";connect();msg("auth_required");eq(W[2].sent,[{type:"auth",token:"t"}],"a token is sent");run(5000);eq(login,1,"no login with a token");
+"##
+        );
+        assert!(node(&js, ""), "token-less sessions");
     }
 
     /// Entity icons (`icPick`, run in Node when it is installed): by device
@@ -1279,16 +1324,19 @@ const DIFF="shard 44: SHA-256 differs from the installed manifest",BANK=["get ba
             for external in ["http://", "https://", "src=\"//", "<link", "<script src"] {
                 assert!(!all.contains(external), "{f:?}: external reference {external:?}");
             }
-            // Dynamic imports only of the hub's own web tools (`/zdefc/`,
+            // Dynamic imports only of the hub's own web tools (`zdefc/`,
             // served from hubdata); fetches only of this build's modules
-            // and, in the Catalog, of the catalog mirror the user set.
-            assert!(all.match_indices("import(").all(|(i, _)| all[i..].starts_with("import(\"/zdefc/")));
-            assert!(page.match_indices("fetch(").all(|(i, _)| page[i..].starts_with("fetch(\"/ui/\"+UIB+\"/\"+n+\".js\")")));
+            // and, in the Catalog, of the catalog mirror the user set. The
+            // hub's paths are relative to the page (Home Assistant's
+            // ingress serves it under a path of its own).
+            assert!(all.match_indices("import(").all(|(i, _)| all[i..].starts_with("import(\"./zdefc/")));
+            assert!(page.match_indices("fetch(").all(|(i, _)| page[i..].starts_with("fetch(\"ui/\"+UIB+\"/\"+n+\".js\")")));
             for m in &b.modules {
                 let ok = |i: usize| m.name == "catalog" && m.js[i..].starts_with("fetch(ct.config.base_url+");
                 assert!(m.js.match_indices("fetch(").all(|(i, _)| ok(i)), "{}: fetch", m.name);
             }
-            assert!(page.contains("+\"/api\""));
+            assert!(page.contains("new WebSocket(new URL(\"api\",location.href)"));
+            assert!(!all.contains("location.host"));
         }
     }
 
