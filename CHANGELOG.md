@@ -90,6 +90,13 @@ install instructions and the list of merged pull requests. A pre-release
   `wifi clear` at every start, until the crash guard booted the safe
   mode. The network stack now starts with the hub (S3 and Dongle Max): a
   connection made before the network is up fails and is retried.
+- **The NCP's devices are read again right after an NCP reset.** When the
+  hub's read of the NCP's device list (devices the NCP knows and the hub
+  does not are added, removed ones skipped) was lost to an NCP reset or
+  a lost link, the next NCP session waited 30 seconds before reading it
+  again. The 30 seconds now apply only within the session whose read
+  failed; a new session reads at once. This also made the test of a
+  removed device after an NCP reset fail now and then.
 
 ## 0.4.4 (2026-11-29)
 
