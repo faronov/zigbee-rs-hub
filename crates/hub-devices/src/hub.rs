@@ -16,6 +16,7 @@ use crate::expr::{ExprCtx, ExprEnv, Value};
 use crate::fingerprint::EndpointFp;
 use crate::generic::{GenericInput, generic_entities};
 use crate::gp::types::GpdId;
+use crate::intern::Sym;
 use crate::model::*;
 use crate::reporting::value_report;
 use crate::resolve::{Catalog, FpEnv, HUB_FEATURES, MemoryCatalog, ResolveInput, resolve};
@@ -830,7 +831,10 @@ impl<T: ZigbeeTransport> Hub<T> {
     /// Entity by uid.
     pub fn entity(&self, uid: &str) -> Option<(&Device, &Entity)> {
         let dev = self.devices.get(device_of_uid(uid))?;
-        dev.entities.iter().find(|e| e.uid == uid).map(|e| (dev, e))
+        dev.entities
+            .iter()
+            .find(|e| e.is(&dev.id, uid))
+            .map(|e| (dev, e))
     }
 
     /// User definitions.
@@ -874,7 +878,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                     .layers
                     .iter()
                     .filter(|l| l.source != LayerSource::Generic)
-                    .map(|l| l.id.clone())
+                    .map(|l| l.id.to_string())
                     .collect()
             };
             let before = d.resolution.layers.clone();
@@ -884,7 +888,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                 d.entities
                     .iter()
                     .filter(|e| !e.orphaned)
-                    .map(|e| e.uid.clone())
+                    .map(|e| e.uid(&d.id))
                     .collect()
             };
             let old_uids = live(d);
@@ -1798,7 +1802,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         }
         let old_layers = d.resolution.layers.clone();
         let mut old: crate::vecmap::VecMap<String, Entity> =
-            d.entities.drain(..).map(|e| (e.uid.clone(), e)).collect();
+            d.entities.drain(..).map(|e| (e.uid(&d.id), e)).collect();
         let mut added = Vec::new();
         let mut revived = Vec::new();
         let mut updated = Vec::new();
@@ -1830,12 +1834,10 @@ impl<T: ZigbeeTransport> Hub<T> {
                     }
                     added.push(uid.clone());
                     entities.push(Entity {
-                        uid,
                         r,
                         state: st,
                         orphaned: false,
-                        user_name: None,
-                        user_enabled: None,
+                        cold: Default::default(),
                     });
                 }
             }
@@ -1845,7 +1847,8 @@ impl<T: ZigbeeTransport> Hub<T> {
         // pin): it is gone for good, so it is removed (HA drops it). After a
         // re-interview that changed the fingerprint it is kept as an orphan
         // (its endpoint may come back).
-        let same_fp = d.fp_hash == Some(d.fp.hash());
+        let fp_hash = d.fp.hash();
+        let same_fp = d.fp_hash.as_deref() == Some(fp_hash.as_str());
         // Another fingerprint (a re-interview) has other index keys: none
         // of its shards counts as checked any more, so Find definition and
         // `missing` fetch its own.
@@ -1868,7 +1871,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         }
         entities.shrink_to_fit();
         d.entities = entities;
-        d.fp_hash = Some(d.fp.hash());
+        d.fp_hash = Some(Sym::new(&fp_hash));
         let layers_changed = old_layers != res.layers;
         d.resolution = res;
         self.defs.purge();
@@ -1896,7 +1899,8 @@ impl<T: ZigbeeTransport> Hub<T> {
         let d = &self.devices[id];
         let mut work = Vec::new();
         for (i, e) in d.entities.iter().enumerate() {
-            if !added.contains(&e.uid) && !revived.contains(&e.uid) {
+            let uid = e.uid(&d.id);
+            if !added.contains(&uid) && !revived.contains(&uid) {
                 continue;
             }
             let vals = std::iter::once((None, &e.r.def.value)).chain(
@@ -1914,10 +1918,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                     }) => Some((e.r.ep, *cluster, *attr, *mfr)),
                     _ => None,
                 };
-                if let Some(v) = key
-                    .and_then(|k| d.attrs.map.get(&k))
-                    .and_then(|a| a.value.as_ref())
-                {
+                if let Some(v) = key.and_then(|k| d.attrs.get(&k)).and_then(|a| a.value) {
                     work.push((i, pi, values::from_zcl(v)));
                 }
             }
@@ -1927,8 +1928,9 @@ impl<T: ZigbeeTransport> Hub<T> {
             .entities
             .iter()
             .enumerate()
-            .filter(|(i, e)| added.contains(&e.uid) && !seeded.contains(i))
-            .map(|(_, e)| e.uid.clone())
+            .map(|(i, e)| (i, e.uid(&d.id)))
+            .filter(|(i, uid)| added.contains(uid) && !seeded.contains(i))
+            .map(|(_, uid)| uid)
             .collect();
         self.apply_raw(id, work, false, now);
         for u in unseeded {
@@ -1950,7 +1952,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         let Some((d, e)) = self.entity(uid) else {
             return;
         };
-        let mut msg = e.state_msg(d.available);
+        let mut msg = e.state_msg(&d.id, d.available);
         if pushed {
             msg["pushed"] = true.into();
         }
@@ -2051,11 +2053,12 @@ impl<T: ZigbeeTransport> Hub<T> {
         // device sending more than once a minute would never be published.
         let minute_passed = d
             .last_seen_published
+            .get()
             .is_none_or(|t| now.saturating_sub(t) >= 60_000);
         if minute_passed || !was {
-            d.last_seen_published = Some(now);
+            d.last_seen_published = Stamp::at(now);
         }
-        d.last_seen = Some(now);
+        d.last_seen = Stamp::at(now);
         // The first LQI since a restart replaces a kept one: published.
         let fresh = d.link_stale && lqi.is_some();
         if lqi.is_some() {
@@ -2095,7 +2098,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                     && matches!(d.entities[i].r.def.value.binding, Binding::DeviceField(x) if x == f)
                 {
                     set_value(d, i, None, v.clone(), now);
-                    touched.push(d.entities[i].uid.clone());
+                    touched.push(d.uid(i));
                 }
             }
         }
@@ -2111,7 +2114,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             return;
         };
         if !was {
-            let uids: Vec<String> = d.entities.iter().map(|e| e.uid.clone()).collect();
+            let uids: Vec<String> = d.entities.iter().map(|e| e.uid(&d.id)).collect();
             for u in uids {
                 self.publish_state(&u);
             }
@@ -2243,7 +2246,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                                 d.configure.poll_at.insert((ep, ind.cluster, *a), now);
                             }
                             d.diag.configure.insert(
-                                format!("report:{ep}:0x{:04x}:0x{a:04x}", ind.cluster),
+                                format!("report:{ep}:0x{:04x}:0x{a:04x}", ind.cluster).into(),
                                 st.name().into(),
                             );
                         }
@@ -2600,7 +2603,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             // What it answered is stored already (`learn_basic`).
             InterviewStep::Basic(i) if cluster == cl::BASIC => {
                 if let Some(d) = self.devices.get_mut(id) {
-                    d.identity_read_at = Some(now);
+                    d.identity_read_at = Stamp::at(now);
                 }
                 self.interview_step(id, InterviewStep::Basic(i + 1), now);
             }
@@ -2627,6 +2630,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             || !matches!(d.interview, InterviewStep::Done | InterviewStep::Configure)
             || (!force
                 && d.identity_read_at
+                    .get()
                     .is_some_and(|t| now.saturating_sub(t) < IDENTITY_REREAD_MS))
         {
             return;
@@ -2639,7 +2643,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         else {
             return;
         };
-        d.identity_read_at = Some(now);
+        d.identity_read_at = Stamp::at(now);
         self.read_attrs(
             id,
             ep,
@@ -2975,7 +2979,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         let mut touched = crate::vecmap::VecSet::new();
         for (i, p, v, flags) in decoded {
             if flags.map_miss || flags.expr_error {
-                d.entities[i].state.errors += 1;
+                d.entities[i].state.cold.errors += 1;
                 d.diag.count(if flags.map_miss {
                     "map_miss"
                 } else {
@@ -3000,11 +3004,11 @@ impl<T: ZigbeeTransport> Hub<T> {
             }
         }
         for (i, at) in resets {
-            d.entities[i].state.reset_at = Some(at);
+            d.entities[i].state.cold.reset_at = Some(at);
         }
         let uids: Vec<(String, bool)> = touched
             .iter()
-            .map(|&i| (d.entities[i].uid.clone(), pushed.contains(&i)))
+            .map(|&i| (d.uid(i), pushed.contains(&i)))
             .collect();
         for (u, p) in uids {
             self.publish(&u, p);
@@ -3108,7 +3112,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                         }
                         _ => continue,
                     };
-                    let last = e.state.last_event.as_deref();
+                    let last = e.state.cold.last_event.as_deref();
                     if let Some(ev) = eval_trigger(t, x, &frame.payload, last, &env) {
                         let mut attrs = ev.1;
                         attrs.insert("endpoint".into(), ep.into());
@@ -3130,21 +3134,21 @@ impl<T: ZigbeeTransport> Hub<T> {
             let et = match timing {
                 AttrTiming::Now => Some(et),
                 AttrTiming::HoldRelease => {
-                    s.held = et.strip_suffix("_hold").map(|b| {
+                    s.cold.held = et.strip_suffix("_hold").map(|b| {
                         let r = crate::templates::cat(b, "_release", "");
                         (now + 5000, Value::Str(r))
                     });
                     Some(et)
                 }
                 AttrTiming::PressRelease if et == "hold" => {
-                    s.held = Some((now + 1000, Value::Str(et)));
+                    s.cold.held = Some((now + 1000, Value::Str(et)));
                     None
                 }
                 AttrTiming::PressRelease => {
-                    let ms = now.saturating_sub(s.last_reported.unwrap_or(now));
-                    if s.held.take().is_some() {
+                    let ms = now.saturating_sub(s.last_reported.get().unwrap_or(now));
+                    if s.cold.if_set().and_then(|c| c.held.take()).is_some() {
                         Some(et)
-                    } else if s.last_event.as_deref() == Some("hold") && ms <= 4000 {
+                    } else if s.cold.last_event.as_deref() == Some("hold") && ms <= 4000 {
                         attrs.insert("duration".into(), ms.into());
                         Some("release".into())
                     } else {
@@ -3175,16 +3179,16 @@ impl<T: ZigbeeTransport> Hub<T> {
             d.diag.count("event_type_dropped");
             return;
         }
-        e.state.last_event = Some(event_type.clone());
-        e.state.last_reported = Some(now);
-        e.state.last_changed = Some(now);
+        e.state.cold.last_event = Some(event_type.clone());
+        e.state.last_reported = Stamp::at(now);
+        e.state.last_changed = Stamp::at(now);
         let mut st_attrs = Map::new();
         st_attrs.insert("event_type".into(), event_type.clone().into());
         for (k, v) in &attrs {
             st_attrs.insert(k.clone(), v.clone());
         }
-        e.state.attributes = st_attrs;
-        let uid = e.uid.clone();
+        e.state.cold.attributes = st_attrs;
+        let uid = e.uid(id);
         if let Some(extra) = self.gp_binding_attrs(id, i) {
             for (k, v) in extra {
                 attrs.insert(k, v);
@@ -3356,6 +3360,9 @@ impl<T: ZigbeeTransport> Hub<T> {
         // What the devices' rarely used parts no longer hold goes.
         for d in self.devices.values_mut() {
             d.cold.tidy();
+            for e in &mut d.entities {
+                e.state.cold.tidy();
+            }
         }
         self.removal_tick(now);
         // Interviews that waited long enough for the trust center.
@@ -3446,7 +3453,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                 }
                 v => {
                     set_value(d, i, None, v, now);
-                    touched.push(d.entities[i].uid.clone());
+                    touched.push(d.uid(i));
                 }
             }
         }
@@ -3466,10 +3473,10 @@ impl<T: ZigbeeTransport> Hub<T> {
         // Auto-reset timers.
         let mut touched = Vec::new();
         for i in 0..d.entities.len() {
-            if d.entities[i].state.reset_at.is_some_and(|t| now >= t) {
-                d.entities[i].state.reset_at = None;
+            if d.entities[i].state.cold.reset_at.is_some_and(|t| now >= t) {
+                d.entities[i].state.cold.reset_at = None;
                 set_value(d, i, None, Value::Bool(false), now);
-                touched.push(d.entities[i].uid.clone());
+                touched.push(d.uid(i));
             }
         }
         for u in touched {
@@ -3482,11 +3489,11 @@ impl<T: ZigbeeTransport> Hub<T> {
         let retry = self
             .devices
             .get(id)
-            .and_then(|d| d.configure.retry_at)
+            .and_then(|d| d.configure.retry_at.get())
             .is_some_and(|t| now >= t);
         if retry {
             if let Some(d) = self.devices.get_mut(id) {
-                d.configure.retry_at = None;
+                d.configure.retry_at = Stamp::NONE;
             }
             self.redo_configure(id, now);
         }
@@ -3639,7 +3646,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         if !d.available {
             return;
         }
-        let silence = now.saturating_sub(d.last_seen.unwrap_or(now));
+        let silence = now.saturating_sub(d.last_seen.get().unwrap_or(now));
         let mains_active = d.gp.is_none()
             && d.power() == PowerKind::Mains
             && !d.sleepy()
@@ -3713,7 +3720,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         let Some(d) = self.devices.get(id) else {
             return;
         };
-        let uids: Vec<String> = d.entities.iter().map(|e| e.uid.clone()).collect();
+        let uids: Vec<String> = d.entities.iter().map(|e| e.uid(&d.id)).collect();
         self.emit(HubEvent::DeviceUpdated(id.to_string()));
         for u in uids {
             self.publish_state(&u);
@@ -3770,7 +3777,9 @@ impl<T: ZigbeeTransport> Hub<T> {
         for uid in uids {
             if let Some(d) = self.devices.get_mut(device_of_uid(&uid)) {
                 if let Some(i) = d.entity_index(&uid) {
-                    d.entities[i].state.pending = None;
+                    if let Some(c) = d.entities[i].state.cold.if_set() {
+                        c.pending = None;
+                    }
                 }
             }
             self.publish_state(&uid);
@@ -3784,7 +3793,9 @@ impl<T: ZigbeeTransport> Hub<T> {
                 for (uid, part, v) in &tk.optimistic {
                     if let Some(d) = self.devices.get_mut(device_of_uid(uid)) {
                         if let Some(i) = d.entity_index(uid) {
-                            d.entities[i].state.pending = None;
+                            if let Some(c) = d.entities[i].state.cold.if_set() {
+                                c.pending = None;
+                            }
                             if !v.is_null() {
                                 set_value(d, i, part.as_deref(), v.clone(), now);
                             }
@@ -3883,7 +3894,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         self.awaiting_auth.retain(|(x, _)| x != id);
         if let Some(d) = self.devices.remove(id) {
             for e in &d.entities {
-                self.emit(HubEvent::EntityRemoved(e.uid.clone()));
+                self.emit(HubEvent::EntityRemoved(e.uid(&d.id)));
             }
         }
         self.pending.retain(|_, p| p.device != id);
@@ -4139,18 +4150,26 @@ pub(crate) fn set_value(d: &mut Device, i: usize, part: Option<&str>, v: Value, 
             e.state.value = v;
             c
         }
-        Some(p) => {
-            let c = e.state.parts.get(p) != Some(&v);
-            e.state.parts.insert(p.to_string(), v);
-            c
-        }
+        Some(p) => match e.state.parts.get_mut(p) {
+            Some(x) => {
+                let c = *x != v;
+                *x = v;
+                c
+            }
+            None => {
+                e.state.parts.insert(crate::intern::Sym::new(p), v);
+                true
+            }
+        },
     };
-    e.state.last_reported = Some(now);
+    e.state.last_reported = Stamp::at(now);
     e.state.restored = false;
     if changed || e.state.last_changed.is_none() {
-        e.state.last_changed = Some(now);
+        e.state.last_changed = Stamp::at(now);
     }
-    e.state.pending = None;
+    if let Some(c) = e.state.cold.if_set() {
+        c.pending = None;
+    }
 }
 
 /// Evaluates a trigger: `when`, `event`, `attrs`.
@@ -4324,7 +4343,8 @@ impl<T: ZigbeeTransport> Hub<T> {
 
     /// Helper for tests and the API: the state message of an entity.
     pub fn state_of(&self, uid: &str) -> Option<J> {
-        self.entity(uid).map(|(d, e)| e.state_msg(d.available))
+        self.entity(uid)
+            .map(|(d, e)| e.state_msg(&d.id, d.available))
     }
 
     /// Diagnostics of a device (`devices/diagnostics`).
@@ -4343,8 +4363,8 @@ impl<T: ZigbeeTransport> Hub<T> {
             "tuya_dps": d.diag.tuya_dps.iter().map(|(dp, (t, hex, at))| json!({"dp": dp, "type": t, "data": hex, "time": ts(*at)})).collect::<Vec<_>>(),
             "gp_data": d.diag.gp_data,
             "counters": d.diag.counters,
-            "expression_errors": d.entities.iter().filter(|e| e.state.errors > 0).map(|e| json!({"uid": e.uid, "errors": e.state.errors})).collect::<Vec<_>>(),
-            "frames": d.diag.frames.iter().map(|(t, c, h)| json!({"time": ts(*t), "cluster": format!("0x{c:04x}"), "hex": h})).collect::<Vec<_>>(),
+            "expression_errors": d.entities.iter().filter(|e| e.state.cold.errors > 0).map(|e| json!({"uid": e.uid(&d.id), "errors": e.state.cold.errors})).collect::<Vec<_>>(),
+            "frames": d.diag.frames.iter().map(|(t, c, p)| json!({"time": ts(t), "cluster": format!("0x{c:04x}"), "hex": crate::expr::hex(p)})).collect::<Vec<_>>(),
             "schema_error": d.cold.schema.error,
             "interview_partial": d.interview_partial,
             "interview_resumes": d.cold.interview_resumes,

@@ -6,10 +6,11 @@
 
 use sha2::{Digest, Sha256};
 
-use crate::device::{Device, InterviewStep, Millis};
+use crate::device::{Device, InterviewStep, Millis, Stamp};
 use crate::hub::control::Then;
 use crate::hub::zgroups::BindEntry;
 use crate::hub::{Hub, HubEvent, OpKind, OpRun, Purpose};
+use crate::intern::Sym;
 use crate::model::*;
 use crate::reporting::ReportSetting;
 use crate::transport::{Request, ZigbeeTransport};
@@ -589,9 +590,9 @@ impl<T: ZigbeeTransport> Hub<T> {
         // reconfigure. One paired by this build whose first definition
         // comes after its interview (a fetched one) still writes them.
         let redefined = d.interview == InterviewStep::Done
-            && d.configure.hash.as_ref().is_some_and(|h| *h != hash)
+            && d.configure.hash.as_ref().is_some_and(|h| **h != *hash)
             && d.configure.paired != crate::templates::REVISION;
-        d.configure.hash = Some(hash);
+        d.configure.hash = Some(Sym::new(&hash));
         // A superseded op whose key is current again: its result counts.
         d.configure
             .stale
@@ -637,7 +638,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                         *e == ep
                             && *cluster == c
                             && records.iter().any(|r| r.attr == a)
-                            && done.get(&o.key) != Some(&true)
+                            && done.get(o.key.as_str()) != Some(&true)
                     }
                     _ => false,
                 })
@@ -645,12 +646,15 @@ impl<T: ZigbeeTransport> Hub<T> {
         }
         let queued: Vec<String> = d.configure.queue.iter().map(|o| o.key.clone()).collect();
         for op in ops {
-            if d.configure.done.get(&op.key) == Some(&true) || queued.contains(&op.key) {
+            if d.configure.done.get(op.key.as_str()) == Some(&true) || queued.contains(&op.key) {
                 continue;
             }
             // Never sent (a failed one is retried).
-            if redefined && sets_setting(d, &op.kind) && !d.configure.done.contains_key(&op.key) {
-                d.configure.done.insert(op.key, true);
+            if redefined
+                && sets_setting(d, &op.kind)
+                && !d.configure.done.contains_key(op.key.as_str())
+            {
+                d.configure.done.insert(Sym::from(op.key), true);
                 continue;
             }
             d.configure.queue.push_back(op);
@@ -693,7 +697,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                 }
                 return;
             };
-            if d.configure.done.get(&op.key) == Some(&true) {
+            if d.configure.done.get(op.key.as_str()) == Some(&true) {
                 continue;
             }
             d.configure.in_flight = true;
@@ -802,9 +806,9 @@ impl<T: ZigbeeTransport> Hub<T> {
             self.pump_configure(id, now);
             return;
         }
-        d.configure.done.insert(key.to_string(), ok);
+        d.configure.done.insert(Sym::new(key), ok);
         configured(d);
-        d.diag.configure.insert(key.to_string(), status);
+        d.diag.configure.insert(Sym::new(key), Sym::from(status));
         if ok {
             d.configure.backoff_s = 0;
         } else {
@@ -817,13 +821,17 @@ impl<T: ZigbeeTransport> Hub<T> {
             // A sleepy device's own requests wait for its wake; the hub
             // endpoint's group joins (`group:`) back off like mains ones.
             let wake = d.sleepy() && !key.starts_with("group:");
-            d.configure.retry_at = Some(if wake { now } else { now + b * 1000 });
+            d.configure.retry_at = Stamp::at(if wake { now } else { now + b * 1000 });
             if !d.cold.warnings.iter().any(|w| w == "configure_failed") {
                 d.cold.warnings.push("configure_failed".into());
             }
         }
-        if d.configure.done.values().all(|v| *v) {
-            d.cold.warnings.retain(|w| w != "configure_failed");
+        if let Some(c) = d
+            .cold
+            .if_set()
+            .filter(|_| d.configure.done.values().all(|v| *v))
+        {
+            c.warnings.retain(|w| w != "configure_failed");
         }
         if let Some(e) = self.remote_bind(id, key).filter(|_| ok) {
             self.zg_bound(id, e);

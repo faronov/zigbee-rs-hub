@@ -91,7 +91,9 @@ fn an_imported_device_appears_at_once_and_is_silent_until_heard_from() {
     assert_eq!(d.record()["interview"], "imported");
     assert_eq!(d.record()["name"], "SIM-PLUG at the source");
     assert!(
-        d.entities.iter().any(|e| e.uid.ends_with(":1:switch")),
+        d.entities
+            .iter()
+            .any(|e| e.uid(&d.id).ends_with(":1:switch")),
         "entities from the fingerprint"
     );
     let events = hub.drain_events();
@@ -127,7 +129,7 @@ fn a_mains_device_is_probed_and_verified_without_reconfigure() {
     let st = d
         .entities
         .iter()
-        .find(|e| e.uid.ends_with(":1:switch"))
+        .find(|e| e.uid(&d.id).ends_with(":1:switch"))
         .unwrap();
     assert_eq!(st.state.value, crate::expr::Value::Bool(true));
     // A restart keeps it verified.

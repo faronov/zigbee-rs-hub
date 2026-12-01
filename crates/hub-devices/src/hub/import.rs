@@ -235,8 +235,16 @@ impl<T: ZigbeeTransport> Hub<T> {
         let r = self.resolution_of(&dev);
         ImportPreview {
             action,
-            vendor: r.vendor.clone().or(dev.fp.manufacturer_name.clone()),
-            model: r.model.clone().or(dev.fp.model_id.clone()),
+            vendor: r
+                .vendor
+                .as_deref()
+                .map(String::from)
+                .or(dev.fp.manufacturer_name.clone()),
+            model: r
+                .model
+                .as_deref()
+                .map(String::from)
+                .or(dev.fp.model_id.clone()),
             entities: r.entities.len(),
             layers: r.layers,
         }
@@ -340,13 +348,13 @@ impl<T: ZigbeeTransport> Hub<T> {
         let mut hub_side = false;
         if let Some(d) = self.devices.get_mut(id) {
             let ops = build_ops(d, coord, hub_ep, &DevEnv { dev: d, now, tz });
-            d.configure.hash = Some(configure_hash(&ops));
+            d.configure.hash = Some(configure_hash(&ops).into());
             for op in ops {
                 // The hub endpoint's group joins are the hub's: they run.
                 if matches!(op.kind, super::OpKind::Group { .. }) {
                     hub_side = true;
                 } else {
-                    d.configure.done.insert(op.key, true);
+                    d.configure.done.insert(op.key.into(), true);
                 }
             }
             d.imported = 0;

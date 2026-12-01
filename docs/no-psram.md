@@ -20,7 +20,7 @@ PSRAM that finds none still does not start the application.
 |---|---|---|---|
 | Devices (`max_devices`) | no limit | 16 | each device's records and models are internal RAM (~15 KB, measured below) |
 | Joining (`join_min_free`) | always | only with 56 KiB of internal RAM free | a 40 KiB margin plus one more device |
-| Diagnostics frames per device | 50 | 8 | ~45 B each plus the payload twice |
+| Diagnostics frames per device | 50 | 8 | 12 B each plus the payload |
 | Network map kept for every client | ≤ 96 KiB | none | the requester gets its map; `network/topology` with `refresh: false` answers `null` |
 | HTTP sockets | 7, LRU purge | 3, no purge | one browser, one integration, one short request |
 | WebSocket queue per client / all | 128 / 384 KiB | 16 / 32 KiB | |
@@ -141,7 +141,9 @@ records in the store's RAM copy and last values. On the host (64-bit) the
 app held 22 KB per device (`crates/hub-app/tests/no_psram_heap.rs`).
 Shared entity definitions and a lean device shell (every image) bring the
 engine to 7.0 KB per device with 8 frames (Tuya and other catalog
-devices: 8.7 KB), the app on the host to 11.3 KB.
+devices: 8.7 KB), the app on the host to 11.3 KB; compact entity states,
+attribute caches, configure records and frames to 3.7 KB (catalog
+4.5 KB), the app on the host to 7.2 KB.
 
 ## What is missing
 
@@ -151,12 +153,12 @@ devices: 8.7 KB), the app on the host to 11.3 KB.
   roughly 50–60 KB more (estimate, not measured), i.e. room for a few
   devices; `join_min_free` stops joining where the heap ends, whatever
   the board.
-- **Per-device RAM.** ~9 KB per device (engine and store) bounds a hub
+- **Per-device RAM.** ~6 KB per device (engine and store) bounds a hub
   without PSRAM to a few devices. 50–64 devices need ~1.5 KB each:
-  definitions are shared between devices now; still to come are compact
-  entity states, attribute caches and configure records, and device
-  records read from flash instead of a RAM copy of the store. That is an
-  engine change for every image.
+  definitions are shared between devices and entity states are compact
+  now; still to come are device records read from flash instead of a RAM
+  copy of the store, and less of each device's interview and configure
+  knowledge in RAM. That is an engine change for every image.
 - **Wi-Fi.** A no-PSRAM image on a board with Ethernet never starts the
   station (stored credentials are kept); Wi-Fi-only use would need the
   Ethernet driver stopped first.

@@ -218,7 +218,7 @@ fn an_imported_old_ikea_remote_is_heard_through_its_group_at_once() {
     assert_eq!(d.imported, 0, "verified");
     for k in ["group:1:0000", "group:1:0385"] {
         assert_eq!(
-            d.diag.configure.get(k).map(String::as_str),
+            d.diag.configure.get(k).map(|s| s.as_str()),
             Some("SUCCESS"),
             "{k}"
         );

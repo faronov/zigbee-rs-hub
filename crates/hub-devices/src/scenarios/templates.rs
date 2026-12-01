@@ -70,7 +70,7 @@ fn events(hub: &mut Hub<MockTransport>, uid: &str) -> Vec<String> {
 
 fn layer(hub: &Hub<MockTransport>, id: &str) -> String {
     let d = hub.device(id).unwrap();
-    d.resolution.layers.last().unwrap().id.clone()
+    d.resolution.layers.last().unwrap().id.to_string()
 }
 
 const PLUG: u64 = 0xa4c1_3800_0000_0101;
@@ -409,7 +409,7 @@ fn ts004f_mode_write_queued_before_a_restart_is_sent_after_it() {
     sim.run(&mut hub, t + 2000);
     assert_eq!(mode_writes(&mut sim), 1);
     let d = hub.device(KNOB_ID).unwrap();
-    let done = |k: &String| k.starts_with("write:1:0006:-:8004");
+    let done = |k: &crate::intern::Sym| k.starts_with("write:1:0006:-:8004");
     assert!(d.configure.done.iter().any(|(k, ok)| done(k) && *ok));
     assert_eq!(d.configure.paired, 0, "configured under its definition");
     let configure = |a: &&&crate::transport::ApsRequest| {

@@ -91,7 +91,12 @@ fn configure_frames(sim: &Sim) -> Vec<(u16, u16, Vec<u8>)> {
 }
 
 fn hash(hub: &Hub<MockTransport>, ieee: u64) -> Option<String> {
-    hub.device(&id(ieee)).unwrap().configure.hash.clone()
+    hub.device(&id(ieee))
+        .unwrap()
+        .configure
+        .hash
+        .as_deref()
+        .map(String::from)
 }
 
 /// The rows of `entities/reporting` for a device, by uid (and part).
@@ -923,7 +928,7 @@ fn api_requests() {
         json!({"id": 2, "type": "entities/update", "uid": uid, "name": "T", "report": "bogus"}),
     );
     assert_eq!(r["error"]["code"], "invalid_value");
-    assert_eq!(hub.entity(&uid).unwrap().1.user_name, None);
+    assert_eq!(hub.entity(&uid).unwrap().1.cold.user_name, None);
     // Name only: the override stays; null removes it.
     let r = call(
         &mut hub,

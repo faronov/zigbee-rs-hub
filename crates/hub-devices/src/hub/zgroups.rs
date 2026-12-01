@@ -328,9 +328,9 @@ fn mkey(device: &str, ep: u8) -> String {
     format!("{device}/{ep}")
 }
 
-fn group_entity(uid: String, def: EntityDef) -> Entity {
+/// A group entity: its uid is `<group device id>:<GROUP_EP>:<def key>`.
+fn group_entity(def: EntityDef) -> Entity {
     Entity {
-        uid,
         r: crate::resolve::ResolvedEntity {
             def: std::sync::Arc::new(def),
             ep: GROUP_EP,
@@ -339,8 +339,7 @@ fn group_entity(uid: String, def: EntityDef) -> Entity {
         },
         state: Default::default(),
         orphaned: false,
-        user_name: None,
-        user_enabled: None,
+        cold: Default::default(),
     }
 }
 
@@ -637,15 +636,15 @@ impl<T: ZigbeeTransport> Hub<T> {
             def.key = platform.as_str().to_string();
             (def.name, def.translation_key, def.category) = (None, None, None);
             def.enabled = true;
-            let mut e = group_entity(ge.uids[0].clone(), def);
+            // Its uid, `ge.uids[0]`, ends in the platform.
+            let mut e = group_entity(def);
             e.state = ge.state.clone();
             out.push(e);
         }
         for s in &g.scenes {
             let mut def = EntityDef::new(format!("scene_{}", s.id), Platform::Scene);
             def.name = Some(s.name.clone());
-            let uid = format!("{}:{GROUP_EP}:scene_{}", group_device_id(g.id), s.id);
-            out.push(group_entity(uid, def));
+            out.push(group_entity(def));
         }
         out
     }
@@ -664,8 +663,12 @@ impl<T: ZigbeeTransport> Hub<T> {
     #[inline(never)]
     pub fn zg_entity_record(&self, uid: &str) -> Option<J> {
         let g = self.zg.get(group_of(uid)?)?;
-        let e = self.zg_build(g, true).into_iter().find(|e| e.uid == uid)?;
-        Some(e.record(&group_device_id(g.id)))
+        let dev = group_device_id(g.id);
+        let e = self
+            .zg_build(g, true)
+            .into_iter()
+            .find(|e| e.is(&dev, uid))?;
+        Some(e.record(&dev))
     }
 
     /// State messages of the group entities.
@@ -673,7 +676,12 @@ impl<T: ZigbeeTransport> Hub<T> {
         let mut out = Vec::new();
         for g in &self.zg.groups {
             let av = self.group_available(g);
-            out.extend(self.zg_build(g, false).iter().map(|e| e.state_msg(av)));
+            let dev = group_device_id(g.id);
+            out.extend(
+                self.zg_build(g, false)
+                    .iter()
+                    .map(|e| e.state_msg(&dev, av)),
+            );
         }
         out
     }
@@ -722,13 +730,16 @@ impl<T: ZigbeeTransport> Hub<T> {
         let main = [Platform::Light, Platform::Switch].iter().find_map(|p| {
             self.member_entities(g, *p)
                 .into_iter()
-                .map(|(d, i)| &self.devices[&d].entities[i])
-                .filter(|e| {
+                .map(|(d, i)| {
+                    let d = &self.devices[&d];
+                    (d, &d.entities[i])
+                })
+                .filter(|(_, e)| {
                     *p == Platform::Light
                         || matches!(&e.r.def.value.binding, Binding::Zcl(z) if z.write == ZclWrite::OnOffCommands)
                 })
-                .max_by_key(|e| e.r.def.parts.len())
-                .map(|e| (*p, e.uid.clone(), e.r.def.parts.len()))
+                .max_by_key(|(_, e)| e.r.def.parts.len())
+                .map(|(d, e)| (*p, e.uid(&d.id), e.r.def.parts.len()))
         });
         let mut sig = format!("{}|", g.name);
         let mut uids = Vec::new();
@@ -803,8 +814,16 @@ impl<T: ZigbeeTransport> Hub<T> {
             Value::Null
         };
         let mut st = EntityState {
-            last_changed: states.iter().filter_map(|s| s.last_changed).max(),
-            last_reported: states.iter().filter_map(|s| s.last_reported).max(),
+            last_changed: states
+                .iter()
+                .filter_map(|s| s.last_changed.get())
+                .max()
+                .into(),
+            last_reported: states
+                .iter()
+                .filter_map(|s| s.last_reported.get())
+                .max()
+                .into(),
             ..Default::default()
         };
         if platform == Platform::Light {
@@ -847,9 +866,9 @@ impl<T: ZigbeeTransport> Hub<T> {
             return;
         };
         ge.state = st;
-        let mut e = group_entity(ge.uids[0].clone(), EntityDef::new("", platform));
+        let mut e = group_entity(EntityDef::new(platform.as_str(), platform));
         e.state = ge.state.clone();
-        let msg = e.state_msg(available);
+        let msg = e.state_msg(&group_device_id(id), available);
         let key = format!("{}{}{}", msg["state"], msg["attributes"], available);
         let hash = {
             use std::hash::{Hash, Hasher};
@@ -874,7 +893,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         let Some(ep) = self
             .devices
             .get(dev)
-            .and_then(|d| d.entities.iter().find(|e| e.uid == uid))
+            .and_then(|d| d.entities.iter().find(|e| e.is(&d.id, uid)))
             .map(|e| e.r.ep)
         else {
             return;
@@ -1471,7 +1490,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                 .iter()
                 .any(|(k, ok)| !ok && k.starts_with("group:"))
             {
-                d.configure.retry_at = Some(now);
+                d.configure.retry_at = crate::device::Stamp::at(now);
             }
         }
     }
@@ -1799,7 +1818,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         for p in [Platform::Light, Platform::Switch] {
             for (d, i) in self.member_entities(g, p) {
                 if !self.devices[&d].sleepy() {
-                    uids.push(self.devices[&d].entities[i].uid.clone());
+                    uids.push(self.devices[&d].uid(i));
                 }
             }
         }
@@ -1930,7 +1949,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         let ent = self
             .zg_build(g, true)
             .into_iter()
-            .find(|e| e.uid == uid)
+            .find(|e| e.is(&group_device_id(g.id), uid))
             .ok_or_else(missing)?;
         if ent.r.def.platform == Platform::Scene {
             if command != "activate" {
@@ -1988,7 +2007,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                     set_value(d, i, part.as_deref(), v.clone(), now);
                 }
             }
-            uids.push(d.entities[i].uid.clone());
+            uids.push(d.uid(i));
         }
         for u in uids {
             self.publish_state(&u);

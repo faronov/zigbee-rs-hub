@@ -135,7 +135,7 @@ fn uids_of<T: ZigbeeTransport>(hub: &Hub<T>, dev: &str) -> Vec<String> {
             x.entities
                 .iter()
                 .filter(|e| !e.orphaned)
-                .map(|e| e.uid.clone())
+                .map(|e| e.uid(&x.id))
                 .collect()
         })
         .unwrap_or_default()
@@ -569,12 +569,12 @@ impl ApiServer {
                     "fingerprint_hash": d.fp_hash,
                     "configure_hash": d.configure.hash,
                                         "entities": d.entities.iter().filter(|e| !e.orphaned).count(),
-                    "orphaned": d.entities.iter().filter(|e| e.orphaned).map(|e| e.uid.clone()).collect::<Vec<_>>(),
+                    "orphaned": d.entities.iter().filter(|e| e.orphaned).map(|e| e.uid(&d.id)).collect::<Vec<_>>(),
                     "pinned": d.cold.pinned,
                     // Where each entity's value comes from (converters view).
                     "mappings": d.entities.iter().filter(|e| !e.orphaned).map(|e| {
                         let mut m = serde_json::Map::new();
-                        m.insert("uid".into(), e.uid.clone().into());
+                        m.insert("uid".into(), e.uid(&d.id).into());
                         m.insert("source".into(), serde_json::to_value(e.r.source).unwrap_or_default());
                         m.insert("binding".into(), binding_text(&e.r.def.value.binding, e.r.ep).into());
                         J::Object(m)
@@ -638,8 +638,11 @@ impl ApiServer {
             R::EntitiesStates { uids } => hub
                 .devices()
                 .flat_map(|d| d.entities.iter().map(move |e| (d, e)))
-                .filter(|(_, e)| uids.as_ref().is_none_or(|u| u.contains(&e.uid)))
-                .map(|(d, e)| e.state_msg(d.available))
+                .filter(|(d, e)| {
+                    uids.as_ref()
+                        .is_none_or(|u| u.iter().any(|u| e.is(&d.id, u)))
+                })
+                .map(|(d, e)| e.state_msg(&d.id, d.available))
                 .chain(hub.zg_states().into_iter().filter(|s| {
                     uids.as_ref()
                         .is_none_or(|u| u.iter().any(|x| s["uid"] == **x))
@@ -873,10 +876,9 @@ impl ApiServer {
                     let mut r = d.record();
                     if let Some(g) = &d.fp.gp {
                         let mut cmds = g.commands.clone();
-                        cmds.extend(d.attrs.map.keys().filter_map(|(ep, c, a, _)| {
-                            (*ep == crate::gp::GP_ENDPOINT
-                                && *c == crate::gp::generic::SEEN_COMMANDS)
-                                .then_some(*a as u8)
+                        cmds.extend(d.attrs.keys().filter_map(|(ep, c, a, _)| {
+                            (ep == crate::gp::GP_ENDPOINT && c == crate::gp::generic::SEEN_COMMANDS)
+                                .then_some(a as u8)
                         }));
                         hub_vecmap::sort::sort(&mut cmds);
                         cmds.dedup();
@@ -1012,14 +1014,17 @@ impl ApiServer {
             .entities
             .iter()
             .filter(|e| !e.orphaned)
-            .map(|e| e.uid.clone())
+            .map(|e| e.uid(&dev.id))
             .collect();
         let changed: Vec<String> = res
             .entities
             .iter()
             .filter_map(|r| {
                 let uid = format!("{}:{}:{}", dev.id, r.ep, r.def.key);
-                let cur = dev.entities.iter().find(|e| e.uid == uid && !e.orphaned)?;
+                let cur = dev
+                    .entities
+                    .iter()
+                    .find(|e| e.is(&dev.id, &uid) && !e.orphaned)?;
                 let mut probe = cur.clone();
                 probe.r = r.clone();
                 (probe.record(&dev.id) != cur.record(&dev.id)).then_some(uid)
@@ -1049,7 +1054,7 @@ impl ApiServer {
         Ok(json!({
             "identity": {"manufacturer": d.fp.manufacturer_name, "model": d.fp.model_id, "mfr_code": d.fp.mfr_code, "sw_build": d.fp.sw_build_id},
             "match": [clause],
-            "attributes": d.attrs.map.iter().filter(|(_, e)| e.value.is_some()).map(|((ep, c, a, m), e)| json!({
+            "attributes": d.attrs.iter().filter(|(_, e)| e.value.is_some()).map(|((ep, c, a, m), e)| json!({
                 "ep": ep, "cluster": format!("0x{c:04X}"), "attr": format!("0x{a:04X}"), "mfr": m.map(|m| format!("0x{m:04X}")), "value": format!("{:?}", e.value),
             })).collect::<Vec<_>>(),
             "tuya_dps": d.diag.tuya_dps.iter().map(|(dp, (t, hex, _))| json!({"dp": dp, "type": t, "data": hex})).collect::<Vec<_>>(),
@@ -1288,7 +1293,7 @@ impl<T: ZigbeeTransport> Hub<T> {
     pub(crate) fn remove_device_entry(&mut self, id: &str) {
         if let Some(d) = self.devices.remove(id) {
             for e in &d.entities {
-                self.events.push(HubEvent::EntityRemoved(e.uid.clone()));
+                self.events.push(HubEvent::EntityRemoved(e.uid(&d.id)));
             }
             self.notes.remove(id);
             self.defs.purge();

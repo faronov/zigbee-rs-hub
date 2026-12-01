@@ -1,13 +1,127 @@
-//! One copy of each entity definition the devices use.
+//! One copy of what many devices hold alike.
 //!
 //! Every device of a model resolves to equal entity definitions, and so do
 //! devices of different models for the generic entities they share
-//! (link quality, identify, temperature …). The engine keeps each distinct
-//! definition once and the devices' entities point at it.
+//! (link quality, identify, temperature …): [`DefTable`] keeps each
+//! distinct definition once and the devices' entities point at it. Short
+//! texts devices repeat (configure op keys and results, part names,
+//! diagnostic counter names) are [`Sym`]s: one shared copy of each text.
 
-use std::sync::Arc;
+use std::borrow::Borrow;
+use std::fmt;
+use std::ops::Deref;
+use std::sync::{Arc, Mutex};
 
 use crate::model::EntityDef;
+
+/// An interned text: every `Sym` of one text shares its copy.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Sym(Arc<str>);
+
+/// The texts in use, sorted, and the size after the last purge.
+static SYMS: Mutex<(Vec<Arc<str>>, usize)> = Mutex::new((Vec::new(), 0));
+
+impl Sym {
+    /// The shared copy of `s`.
+    pub fn new(s: &str) -> Self {
+        let mut t = SYMS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (v, kept) = &mut *t;
+        match v.binary_search_by(|x| (**x).cmp(s)) {
+            Ok(i) => Self(v[i].clone()),
+            Err(i) => {
+                let a: Arc<str> = Arc::from(s);
+                v.insert(i, a.clone());
+                // Texts no longer used go once the table doubled.
+                if v.len() >= 2 * (*kept).max(32) {
+                    v.retain(|x| Arc::strong_count(x) > 1);
+                    *kept = v.len();
+                }
+                Self(a)
+            }
+        }
+    }
+
+    /// The text.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl Deref for Sym {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl Borrow<str> for Sym {
+    fn borrow(&self) -> &str {
+        &self.0
+    }
+}
+
+impl AsRef<str> for Sym {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<&str> for Sym {
+    fn from(s: &str) -> Self {
+        Self::new(s)
+    }
+}
+
+impl From<String> for Sym {
+    fn from(s: String) -> Self {
+        Self::new(&s)
+    }
+}
+
+impl From<&String> for Sym {
+    fn from(s: &String) -> Self {
+        Self::new(s)
+    }
+}
+
+impl PartialEq<str> for Sym {
+    fn eq(&self, o: &str) -> bool {
+        &*self.0 == o
+    }
+}
+
+impl PartialEq<&str> for Sym {
+    fn eq(&self, o: &&str) -> bool {
+        &*self.0 == *o
+    }
+}
+
+impl fmt::Debug for Sym {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(&*self.0, f)
+    }
+}
+
+impl fmt::Display for Sym {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&*self.0, f)
+    }
+}
+
+impl serde::Serialize for Sym {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&self.0)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Sym {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let s = std::borrow::Cow::<'de, str>::deserialize(d)?;
+        Ok(Self::new(&s))
+    }
+}
 
 /// The distinct entity definitions in use, sorted by `(key, ep)`.
 #[derive(Debug, Default)]
@@ -53,6 +167,19 @@ impl DefTable {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_text_has_one_copy() {
+        let a = Sym::new("bind:1:0006");
+        let b = Sym::from(String::from("bind:1:0006"));
+        assert!(Arc::ptr_eq(&a.0, &b.0));
+        assert_eq!(a, "bind:1:0006");
+        assert!(Sym::new("a") < Sym::new("b"));
+        let j = serde_json::to_string(&a).unwrap();
+        assert_eq!(j, r#""bind:1:0006""#);
+        let back: Sym = serde_json::from_str(&j).unwrap();
+        assert!(Arc::ptr_eq(&a.0, &back.0));
+    }
     use crate::expr::{NativeExpr, Value};
     use crate::model::Platform;
 

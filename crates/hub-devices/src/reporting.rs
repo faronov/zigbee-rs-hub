@@ -675,7 +675,7 @@ fn shared(
     ZclType,
     Option<u16>,
     &ValueDef,
-    &str,
+    String,
 )> {
     d.entities
         .iter()
@@ -684,7 +684,7 @@ fn shared(
             reportable(e)
                 .into_iter()
                 .filter(|r| (r.1, r.2, r.3, r.5) == key)
-                .map(|r| (r.0, r.1, r.2, r.3, r.4, r.5, r.6, e.uid.as_str()))
+                .map(|r| (r.0, r.1, r.2, r.3, r.4, r.5, r.6, e.uid(&d.id)))
         })
         .collect()
 }
@@ -922,7 +922,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         for e in d
             .entities
             .iter()
-            .filter(|e| !e.orphaned && uid.is_none_or(|u| e.uid == u))
+            .filter(|e| !e.orphaned && uid.is_none_or(|u| e.is(&d.id, u)))
         {
             for (part, ep, cluster, attr, ty, mfr, v) in reportable(e) {
                 let key = (ep, cluster, attr, mfr);
@@ -941,7 +941,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                     label(o, ov)
                 };
                 let mut o = Map::new();
-                o.insert("uid".into(), e.uid.clone().into());
+                o.insert("uid".into(), e.uid(&d.id).into());
                 o.insert("part".into(), part.into());
                 o.insert("endpoint".into(), ep.into());
                 o.insert("cluster".into(), cluster.into());
@@ -968,7 +968,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                 }
                 let others: Vec<J> = shared(d, key)
                     .into_iter()
-                    .filter(|r| r.7 != e.uid)
+                    .filter(|r| !e.is(&d.id, &r.7))
                     .map(|r| J::from(r.7))
                     .collect();
                 if !others.is_empty() {

@@ -160,7 +160,7 @@ pub fn gp_generic_entities(fp: &Fingerprint, attrs: &AttrCache) -> Vec<EntityDef
     } else {
         g.commands.clone()
     };
-    for &(ep, c, a, _) in attrs.map.keys() {
+    for (ep, c, a, _) in attrs.keys() {
         if ep == GP_ENDPOINT && c == SEEN_COMMANDS && !cmds.contains(&(a as u8)) {
             cmds.push(a as u8);
         }
@@ -245,7 +245,7 @@ pub fn gp_generic_entities(fp: &Fingerprint, attrs: &AttrCache) -> Vec<EntityDef
             pairs.push((c, a));
         }
     }
-    for &(ep, c, a, m) in attrs.map.keys() {
+    for (ep, c, a, m) in attrs.keys() {
         if ep == GP_ENDPOINT && c != SEEN_COMMANDS && m.is_none() && !pairs.contains(&(c, a)) {
             pairs.push((c, a));
         }

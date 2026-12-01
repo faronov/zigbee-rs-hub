@@ -32,6 +32,12 @@ impl<T: ColdData> Cold<T> {
     pub fn is_set(&self) -> bool {
         self.0.is_some()
     }
+
+    /// The value if it is allocated (clearing what an unset one does not
+    /// have allocates nothing).
+    pub fn if_set(&mut self) -> Option<&mut T> {
+        self.0.as_deref_mut()
+    }
 }
 
 impl<T: ColdData> Deref for Cold<T> {
