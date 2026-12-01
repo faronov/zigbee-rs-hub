@@ -29,17 +29,45 @@ them).
 | SMLIGHT SLZB-06M, SLZB-06MG24 (and other EmberZNet bridges: XZG/ZigStar, ESPHome `stream_server`) | EFR32, EmberZNet 7.4+ | `tcp://192.168.1.30:6638` (the bridge's IP address; a `.local` name: below) | `ezsp` (or `auto`) | the bridge's own rate |
 | zigbee-rs NCP (EFR32MG24 boards, Silicon Labs BRD4187 through the WSTK VCOM) | ZRHP | `/dev/ttyACM0` | `zrhp` (or `auto`) | 115200, `none` |
 | zigbee-rs NCP on the nRF52840 DK (through its J-Link OB's virtual COM port) | nRF52840, ZRHP | `/dev/serial/by-id/usb-SEGGER_J-Link_<serial>-if00` | `zrhp` (or `auto`) | 1000000, `none`; `write_chunk` `auto`: 64-byte writes (below) |
-| SONOFF ZBDongle-P (and other TI sticks) | TI CC2652P/P7, CC1352P, Z-Stack 3.x.0 coordinator (ZNP) | `/dev/serial/by-id/usb-ITead_Sonoff_Zigbee_3.0_USB_Dongle_Plus_…` | `znp` (set it: `auto` does not ask for Z-Stack) | 115200, `none`, `dtr-rts` recommended; **experimental** ([docs/znp-backend.md](znp-backend.md): run on one ZBDongle-P from `hubctl`) |
-| SMLIGHT SLZB-06, HamGeek HMG-01 Plus (TI radios behind a TCP bridge) | TI CC2652P, Z-Stack | `tcp://…:6638` | `znp` | **not supported yet** over TCP (refused) |
+| SONOFF ZBDongle-P (and other TI sticks) | TI CC2652P/P7, CC1352P, Z-Stack 3.x.0 coordinator (ZNP) | `/dev/serial/by-id/usb-ITead_Sonoff_Zigbee_3.0_USB_Dongle_Plus_…` | `znp` (or `auto`) | 115200, `none`, `dtr-rts` recommended; **experimental** ([docs/znp-backend.md](znp-backend.md): run on one ZBDongle-P) |
+| SMLIGHT SLZB-06, -06P7, UZG-01, HamGeek HMG-01 Plus (TI radios behind a TCP bridge) | TI CC2652P/P7, Z-Stack 3.x.0 | `tcp://…:6638` | `znp` (or `auto`) | the bridge's own rate; **experimental** (host tests and a CC2652P stick behind a local bridge; not run on these boards yet) |
 
 `auto` asks the radio at every start: the EmberZNet probe (an ASH reset and
-the version) and the zigbee-rs probe (a ZRHP link handshake); neither
-writes anything to the radio. The backend that answered is kept in
-`ncp.json` and asked first the next time. EmberZNet older than 7.4 (EZSP
-before 13) is refused: update the radio with the vendor's flasher. A
-Z-Stack stick is not asked: set `backend = "znp"` (with `reset =
-"dtr-rts"`, its RTS pulses RESET with DTR, the ROM bootloader's pin,
-released, as zigpy-znp and Zigbee2MQTT do).
+the version), the zigbee-rs probe (a ZRHP link handshake), then the
+Z-Stack probe (MT `SYS_PING`, `SYS_VERSION`, `SYS_GET_EXTADDR`, at the
+configured rate: 115200 for Z-Stack); none writes anything to the radio,
+and none touches DTR or RTS (with `reset = "dtr-rts"` the radio is reset
+once before them; Z-Stack is then given the 4 s it takes to boot). The
+backend that answered is kept in `ncp.json` and asked first the next time.
+EmberZNet older than 7.4 (EZSP before 13) is refused: update the radio
+with the vendor's flasher. A Z-Stack radio is reported with its
+`SYS_VERSION` (product, build, MT version and transport: `hub/info`
+`ncp_fw`, `hub/system` `radio.detection.identity`); the ZNP backend runs
+Z-Stack 3.x.0 only (Z-Stack 1.2 and 3.0.x of CC2530/CC2531 sticks are
+found and refused). For a Z-Stack stick `reset = "dtr-rts"` is
+recommended: its RTS pulses RESET with DTR, the ROM bootloader's pin,
+released, as zigpy-znp and Zigbee2MQTT do.
+
+`--probe` asks the radio the same way and prints what answered as JSON,
+then exits (status 0, or 1 when nothing answered); nothing is written to
+the radio or the data directory, and the hub is not started (stop a
+running daemon first: a radio has one client):
+
+```sh
+$ zigbee-rs-hub --radio tcp://192.168.1.31:6638 --probe
+{
+  "backend": "znp",
+  "firmware": "Z-Stack 3.x.0 20250321 (MT 2.7.1, transport 2)",
+  "found": "TI Z-Stack NCP, Z-Stack 3.x.0 20250321 (MT 2.7.1, transport 2), IEEE 00124b0020cd1d7d",
+  "ieee": "00124b0020cd1d7d",
+  "probes": [{"error": "no EZSP answer: …", "probe": "ezsp"}, {"error": "no ZRHP session", "probe": "zrhp"}, {"error": null, "probe": "znp"}],
+  "radio": "tcp://192.168.1.31:6638",
+  "version": {"maint": 1, "major": 2, "minor": 7, "product": 1, "product_name": "Z-Stack 3.x.0", "revision": 20250321, "transport": 2}
+}
+```
+
+`hubctl (--serial PATH | --tcp HOST[:PORT]) probe` does the same from a
+desktop.
 
 **nRF52840 DK (SEGGER J-Link VCOM).** The DK's on-board J-Link OB carries
 the zigbee-rs NCP's UART (1 000 000 Bd, no flow control, `backend =
@@ -68,8 +96,11 @@ the same status (`hub/info` `radio`, `network/info` `radio`,
 errors on the stream, or a bridge that ends five connections in a row at
 once (another client holds its only slot). A serial-over-TCP bridge takes
 one client: stop Zigbee2MQTT or ZHA on it first. There is no hardware reset
-over TCP (the backends reset the radio in software), and Wi-Fi bridges are
-less reliable than Ethernet ones. The radio is this configuration's: the
+over TCP (the backends reset the radio in software: Z-Stack with
+`SYS_RESET_REQ`), and Wi-Fi bridges are less reliable than Ethernet ones.
+Z-Stack has no link layer of its own: after each new connection the hub
+checks that the radio kept its session (a Z-Stack that restarted while the
+bridge was away gets a new one). The radio is this configuration's: the
 web UI has no Zigbee radio card here and `hub/radio/set` is refused
 (`hub/radio` reports what runs).
 
@@ -228,7 +259,7 @@ the result, `--help` all options.
 |---|---|---|
 | `radio` | (required) | a serial device, `tcp://HOST[:PORT]` (port 6638 by default; IPv6 in brackets), or `sim` |
 | `serial_port` | | a serial device, used when `radio` is empty (the add-on's device list) |
-| `backend` | `auto` | `auto`, `zrhp`, `ezsp`, `znp` (a serial Z-Stack stick; experimental, never chosen by `auto`, refused over TCP) |
+| `backend` | `auto` | `auto` (EmberZNet, zigbee-rs, then Z-Stack), `zrhp`, `ezsp`, `znp` (Z-Stack 3.x.0 on a serial port or over TCP; experimental) |
 | `baud` | 115200 | serial rate; for a TCP radio the bridge's UART rate if known (ZRHP paces its link by it) |
 | `flow` | `none` | `none`, `rtscts`, `xonxoff` (EZSP only) |
 | `write_chunk` | `auto` | bytes of a frame written to a serial radio at once, one write each: `0` (whole frames) to 4096; `auto` writes 64 to a SEGGER J-Link VCOM (the nRF52840 DK's, Radios) and whole frames to any other port. A set value, `0` included, overrides `auto`; a TCP radio is not affected |
@@ -246,6 +277,9 @@ the result, `--help` all options.
 | `trusted_proxy` | | Home Assistant's ingress proxy (`172.30.32.2`): its WebSocket connections with `X-Ingress-Path` need no token |
 | `ha_discovery` | `true` | announce the hub to Home Assistant through the Supervisor (only when it runs the daemon) |
 | `catalog_key` | | an extra trusted catalog signing key (Ed25519, 64 hex digits; testing) |
+
+`--probe` (command line only) asks the radio and prints what answered
+(Radios); `--check-config` prints the configuration; both exit.
 
 `--radio sim` runs a simulated radio (ZRHP, or `--backend ezsp`, or
 `--backend znp`) to try the hub without hardware; `--sim-devices` adds two plugs and a sensor,

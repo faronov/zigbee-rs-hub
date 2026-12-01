@@ -36,8 +36,8 @@ serial-over-TCP bridge. Every option is also a configuration file key
                        (a simulated radio)
   --backend B          auto (default: ask the radio), zrhp (zigbee-rs NCP),
                        ezsp (EmberZNet NCP: SONOFF ZBDongle-E, SLZB-06M/07),
-                       znp (TI Z-Stack 3.x.0: SONOFF ZBDongle-P; a serial
-                       radio only, never asked by auto; experimental)
+                       znp (TI Z-Stack 3.x.0: SONOFF ZBDongle-P, SLZB-06/-06P7
+                       or UZG-01 with Z-Stack; experimental)
   --baud N             serial rate (default 115200)
   --flow F             none (default), rtscts, xonxoff (EZSP only)
   --write-chunk N      bytes of a frame written at once to a serial radio:
@@ -72,6 +72,10 @@ serial-over-TCP bridge. Every option is also a configuration file key
                        default true)
   --catalog-key HEX    an extra trusted catalog signing key (Ed25519, hex)
   --check-config       print the configuration and exit
+  --probe              ask the radio what it runs (EZSP, ZRHP, then Z-Stack,
+                       as auto; nothing written), print it as JSON (backend,
+                       firmware, version, IEEE, the probes) and exit; status
+                       1 when nothing answered
   --version, --help
 simulated radio (--radio sim):
   --sim-devices        two plugs and a temperature sensor
@@ -130,14 +134,16 @@ impl fmt::Display for Radio {
 /// The coordinator backend.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Backend {
-    /// Ask the radio (EZSP, then ZRHP; the one that answered last time first).
+    /// Ask the radio (EZSP, ZRHP, then Z-Stack; the one that answered last
+    /// time first).
     #[default]
     Auto,
     /// The zigbee-rs NCP (ZRHP).
     Zrhp,
     /// An EmberZNet NCP (EZSP).
     Ezsp,
-    /// A TI Z-Stack 3.x.0 coordinator (ZNP), on a serial port.
+    /// A TI Z-Stack 3.x.0 coordinator (ZNP), on a serial port or behind a
+    /// TCP bridge.
     Znp,
 }
 
@@ -237,6 +243,8 @@ pub struct Config {
     pub sim: SimOptions,
     /// `--check-config`.
     pub check: bool,
+    /// `--probe`.
+    pub probe: bool,
 }
 
 impl Default for Config {
@@ -265,6 +273,7 @@ impl Default for Config {
             catalog_key: None,
             sim: SimOptions::default(),
             check: false,
+            probe: false,
         }
     }
 }
@@ -403,6 +412,7 @@ struct Cli {
     file: Option<String>,
     sim: SimOptions,
     check: bool,
+    probe: bool,
     early: Option<Early>,
 }
 
@@ -421,6 +431,7 @@ fn cli(args: &[String]) -> Result<Cli, String> {
                 "-h" | "--help" => c.early = Some(Early::Help),
                 "-V" | "--version" => c.early = Some(Early::Version),
                 "--check-config" => c.check = true,
+                "--probe" => c.probe = true,
                 "--sim-devices" => c.sim.devices = true,
                 "--sim-z2m-devices" => c.sim.z2m_devices = true,
                 "--sim-ts011f" => c.sim.ts011f = true,
@@ -513,6 +524,7 @@ impl Config {
         }
         cfg.sim = cli.sim;
         cfg.check = cli.check;
+        cfg.probe = cli.probe;
         cfg.validate()?;
         Ok(Ok(cfg))
     }
@@ -639,6 +651,9 @@ impl Config {
             return Err("reset dtr-rts needs RTS: not with flow rtscts".into());
         }
         match radio {
+            Radio::Sim if self.probe => {
+                return Err("--probe: a serial or a TCP radio".into());
+            }
             Radio::Sim if !cfg!(feature = "sim") => {
                 return Err("radio sim: this build has no simulated radio".into());
             }
@@ -646,12 +661,6 @@ impl Config {
             Radio::Sim => {}
             Radio::Tcp(_) if self.reset != Reset::None => {
                 return Err("reset: no reset lines to a remote radio".into());
-            }
-            Radio::Tcp(_) if self.backend == Backend::Znp => {
-                return Err(
-                    "backend znp: a serial radio only (a Z-Stack radio behind a TCP bridge is not supported yet)"
-                        .into(),
-                );
             }
             _ if self.sim.any() => return Err("--sim-…: with --radio sim only".into()),
             _ => {}
@@ -927,7 +936,7 @@ mod tests {
     fn refusals() {
         for (a, why) in [
             ("", "no radio"),
-            ("--radio tcp://h --backend znp", "a serial radio only"),
+            ("--radio sim --probe", "a serial or a TCP radio"),
             (
                 "--radio /dev/ttyUSB0 --backend zrhp --flow xonxoff",
                 "EZSP only",
@@ -969,6 +978,14 @@ mod tests {
         )
         .unwrap();
         assert_eq!((c.backend, c.reset), (Backend::Znp, Reset::DtrRts));
+        // A Z-Stack radio behind a TCP bridge (an SLZB-06 with Z-Stack).
+        let c = load("--radio tcp://slzb-06.local --backend znp", &[], None).unwrap();
+        assert_eq!(c.backend, Backend::Znp);
+        assert!(
+            load("--radio /dev/ttyUSB0 --probe", &[], None)
+                .unwrap()
+                .probe
+        );
         assert_eq!(
             load("--radio sim --backend z-stack --sim-devices", &[], None)
                 .unwrap()

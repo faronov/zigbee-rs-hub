@@ -38,10 +38,10 @@ zrhp = ["dep:hub-ncp", "hub-link?/zrhp"]
 # The EZSP backend (`hub-ezsp`, EmberZNet NCPs): `Backend::ezsp`.
 ezsp = ["dep:hub-ezsp", "hub-link?/ezsp"]
 # The ZNP backend (`hub-znp`, TI Z-Stack 3.x.0 coordinators): `Backend::znp`.
-znp = ["dep:hub-znp"]
+znp = ["dep:hub-znp", "hub-link?/znp"]
 # A remote radio over TCP (`hub-link`, `docs/remote-radio.md`): the radio
-# setting, `hub/radio`, `Backend::remote`; ZRHP and EZSP radios. About
-# 45 KB of an image; off in the SLZB-06 image.
+# setting, `hub/radio`, `Backend::remote`; radios of the backends built in
+# (ZRHP, EZSP, ZNP). About 45 KB of an image; off in the SLZB-06 image.
 remote-radio = ["dep:hub-link"]
 advanced = ["hub-devices/advanced"]
 # The developer edition (the `devtools` images): `hub/info` `edition`

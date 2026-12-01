@@ -735,6 +735,35 @@ pub struct Version {
     pub code_revision: Option<u32>,
 }
 
+impl Version {
+    /// The product's name ([`crate::types::product`]).
+    pub fn product_name(&self) -> String {
+        use crate::types::product;
+        match self.product {
+            product::ZSTACK_12 => "Z-Stack Home 1.2".into(),
+            product::ZSTACK_3X0 => "Z-Stack 3.x.0".into(),
+            product::ZSTACK_30X => "Z-Stack 3.0.x".into(),
+            p => format!("Z-Stack (product {p})"),
+        }
+    }
+
+    /// One line: product, build, MT version and transport, e.g.
+    /// `Z-Stack 3.x.0 20250321 (MT 2.7.1, transport 2)`.
+    pub fn describe(&self) -> String {
+        let build = self
+            .code_revision
+            .map_or(String::new(), |b| format!(" {b}"));
+        format!(
+            "{}{build} (MT {}.{}.{}, transport {})",
+            self.product_name(),
+            self.major,
+            self.minor,
+            self.maint,
+            self.transport
+        )
+    }
+}
+
 /// `UTIL_GET_DEVICE_INFO`'s answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceInfo {

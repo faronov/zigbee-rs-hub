@@ -240,6 +240,13 @@ pub struct ZnpHost<T: Transport, C: Clock> {
     callbacks: VecDeque<Callback>,
     counters: HostCounters,
     rx: Vec<u8>,
+    /// Bytes of the last read.
+    last_read: usize,
+    /// An SREQ timed out: its SRSP may still come (a TCP bridge's buffers,
+    /// a stalled connection) and would answer the next SREQ of the same
+    /// command. Until a `SYS_PING` is answered, each SREQ is preceded by
+    /// one ([`ZnpHost::call_with`]).
+    resync: bool,
 }
 
 impl<T: Transport, C: Clock> ZnpHost<T, C> {
@@ -253,6 +260,8 @@ impl<T: Transport, C: Clock> ZnpHost<T, C> {
             callbacks: VecDeque::new(),
             counters: HostCounters::default(),
             rx: vec![0; 256],
+            last_read: 0,
+            resync: false,
         }
     }
 
@@ -311,6 +320,7 @@ impl<T: Transport, C: Clock> ZnpHost<T, C> {
             Err(e) if e.kind() == io::ErrorKind::Interrupted => 0,
             Err(e) => return Err(e.into()),
         };
+        self.last_read = n;
         if n == 0 {
             return Ok(Vec::new());
         }
@@ -377,7 +387,50 @@ impl<T: Transport, C: Clock> ZnpHost<T, C> {
     }
 
     /// [`Self::call`] with its own timeout.
+    ///
+    /// After an SREQ timed out, a `SYS_PING` goes first: Z-Stack answers
+    /// SREQs in order and the stream keeps it, so a late SRSP of the
+    /// earlier request arrives before the ping's and is dropped as stray
+    /// instead of answering this request. Without an answer to the ping
+    /// the request is not sent ([`HostError::Timeout`]). The ping is the
+    /// host's own: its answer is not counted as an SREQ answered (the
+    /// watchdog's sign of a running stack), its timeout is.
     pub fn call_with(&mut self, req: &Request, timeout: Duration) -> Result<Response, HostError> {
+        let ping = matches!(req, Request::Ping);
+        if self.resync && !ping {
+            let t = self.cfg.ping_timeout.min(timeout);
+            let answered = self.counters.sreq_answers;
+            let synced = self.exchange(&Request::Ping, t).is_ok();
+            self.counters.sreq_answers = answered;
+            if !synced {
+                let (subsystem, id) = req.ids();
+                return Err(HostError::Timeout { subsystem, id });
+            }
+            self.resync = false;
+            self.drain_arrived()?;
+        }
+        let r = self.exchange(req, timeout);
+        match &r {
+            Err(HostError::Timeout { .. }) => self.resync = true,
+            Ok(_) if ping => self.resync = false,
+            _ => {}
+        }
+        r
+    }
+
+    /// What has arrived already, hardly waiting: AREQs queued, SRSPs
+    /// dropped as stray (late answers after a resynchronising ping).
+    fn drain_arrived(&mut self) -> Result<(), HostError> {
+        for _ in 0..16 {
+            self.pump(Duration::from_millis(1))?;
+            if self.last_read == 0 {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    fn exchange(&mut self, req: &Request, timeout: Duration) -> Result<Response, HostError> {
         let (subsystem, id) = req.ids();
         self.write(&req.frame())?;
         self.counters.sreqs += 1;
@@ -474,8 +527,10 @@ impl<T: Transport, C: Clock> ZnpHost<T, C> {
         let ind = self.wait_for(self.cfg.reset_timeout, |c| {
             matches!(c, Callback::ResetInd { .. })
         })?;
-        // Anything before the indication belongs to the old run.
+        // Anything before the indication belongs to the old run, late
+        // SRSPs included.
         self.callbacks.clear();
+        self.resync = false;
         ind.ok_or(HostError::Timeout {
             subsystem: ss::SYS,
             id: crate::command::id::SYS_RESET_REQ,
@@ -546,5 +601,89 @@ impl<T: Transport, C: Clock> ZnpHost<T, C> {
             }
         }
         Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::frame::Frame;
+
+    /// Answers by script: the first `SYS_GET_EXTADDR` gets no SRSP in
+    /// time; it comes late, just before the answer to the next SREQ, as
+    /// out of a bridge's buffers.
+    #[derive(Default)]
+    struct Late {
+        rx: VecDeque<u8>,
+        asked: Vec<(u8, u8)>,
+        late: bool,
+    }
+
+    fn srsp(req: &Request, rsp: &Response) -> Vec<u8> {
+        let (ss, id) = req.ids();
+        rsp.frame(ss, id).encode().unwrap()
+    }
+
+    impl Transport for Late {
+        fn write_all(&mut self, data: &[u8]) -> io::Result<()> {
+            let mut frames = Vec::new();
+            Deframer::new().push(data, &mut frames);
+            for f in frames {
+                let f: Frame = f;
+                self.asked.push((f.subsystem, f.id));
+                let ext = |b: u8| Response::ExtAddr { ieee: [b; 8] };
+                if std::mem::take(&mut self.late) {
+                    self.rx.extend(srsp(&Request::GetExtAddr, &ext(0xAA)));
+                }
+                match (Request::decode(&f).unwrap().unwrap(), self.asked.len()) {
+                    (Request::GetExtAddr, 1) => self.late = true,
+                    (Request::Ping, _) => {
+                        let ping = Response::Ping {
+                            capabilities: 0x07D9,
+                        };
+                        self.rx.extend(srsp(&Request::Ping, &ping));
+                    }
+                    (Request::GetExtAddr, _) => {
+                        self.rx.extend(srsp(&Request::GetExtAddr, &ext(0xBB)))
+                    }
+                    (r, _) => panic!("{r:?}"),
+                }
+            }
+            Ok(())
+        }
+
+        fn read(&mut self, buf: &mut [u8], _: Duration) -> io::Result<usize> {
+            let n = buf.len().min(self.rx.len());
+            for (d, s) in buf.iter_mut().zip(self.rx.drain(..n)) {
+                *d = s;
+            }
+            Ok(n)
+        }
+    }
+
+    #[test]
+    fn a_late_srsp_does_not_answer_the_next_request() {
+        let mut host = ZnpHost::new(
+            Late::default(),
+            SystemClock::default(),
+            HostConfig::default(),
+        );
+        let short = Duration::from_millis(30);
+        assert!(matches!(
+            host.call_with(&Request::GetExtAddr, short),
+            Err(HostError::Timeout { .. })
+        ));
+        assert_eq!(
+            host.call(&Request::GetExtAddr).unwrap(),
+            Response::ExtAddr { ieee: [0xBB; 8] }
+        );
+        assert_eq!(host.counters().stray_srsps, 1);
+        assert_eq!(
+            host.transport_mut().asked,
+            [(1, 0x04), (1, 0x01), (1, 0x04)]
+        );
+        // In step again: no ping first.
+        host.call(&Request::GetExtAddr).unwrap();
+        assert_eq!(host.transport_mut().asked.len(), 4);
     }
 }

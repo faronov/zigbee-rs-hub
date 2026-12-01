@@ -586,6 +586,13 @@ pub trait NcpLine: Send + Sync + fmt::Debug {
 pub trait RemoteLink: Send + Sync + fmt::Debug {
     /// Why the NCP cannot be reached now; `None` while the link is up.
     fn down(&self) -> Option<&'static str>;
+
+    /// Connections made so far (0: not counted). A backend without a link
+    /// layer of its own (ZNP) checks the NCP after a new one: it may have
+    /// restarted while the link was down, its reset indication lost.
+    fn connections(&self) -> u32 {
+        0
+    }
 }
 
 #[cfg(test)]

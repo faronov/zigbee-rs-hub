@@ -316,6 +316,8 @@ impl Prober for UartProber {
                     Err(e) => Err(e.0.into()),
                 }
             }
+            // The MG24 runs no Z-Stack (`Prober::znp` is false: never asked).
+            Probe::Znp => Err("not asked on this board".into()),
         };
         info!("ncp: probe {}: {} ({} ms)", p.as_str(), r.as_ref().map_or_else(|e| e.clone(), Found::describe), t0.elapsed().as_millis());
         r

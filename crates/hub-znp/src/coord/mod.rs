@@ -84,6 +84,21 @@
 //! its first ping does not reset it again. The backoff survives hub
 //! restarts through [`ZnpOptions::watchdog_store`].
 //!
+//! # Remote radio
+//!
+//! Over a serial-over-TCP bridge (`hub-link`, [`ZnpOptions::remote`]) MT
+//! has no link layer of its own: a dropped connection is a silent NCP
+//! (SREQs time out after the usual 6 s or 40 s, requests end by their
+//! deadlines or `Unknown(DeliveryUnknown)`), and the watchdog holds while
+//! the link is down. There is no reset line: its reset is `SYS_RESET_REQ`.
+//! After each new connection the session checks that the NCP kept it
+//! (the same IEEE, the coordinator still started, the hub endpoint still
+//! registered); an NCP that restarted while the link was down (its
+//! `SYS_RESET_IND` went nowhere) or another radio gets a new session. A
+//! late SRSP (the bridge's buffers, a stalled connection) cannot answer a
+//! later request: after a timeout the host pings first
+//! ([`ZnpHost::call_with`](crate::host::ZnpHost::call_with)).
+//!
 //! # Backup and restore
 //!
 //! The export reads the NV (NIB, active key, NWK frame counter of the
@@ -263,6 +278,10 @@ pub struct ZnpOptions {
     /// hub's records, `znp/watchdog`); `None`: every start begins a new
     /// one.
     pub watchdog_store: Option<Arc<dyn hub_coord::watchdog::WatchdogStore>>,
+    /// A remote radio's link (`hub-link`): the watchdog holds while it is
+    /// down, and after each new connection the session checks that the
+    /// NCP did not restart meanwhile (its `SYS_RESET_IND` went nowhere).
+    pub remote: Option<Arc<dyn hub_coord::watchdog::RemoteLink>>,
 }
 
 impl Default for ZnpOptions {
@@ -289,6 +308,7 @@ impl Default for ZnpOptions {
             watchdog: Some(hub_coord::watchdog::WatchdogConfig::default()),
             line: None,
             watchdog_store: None,
+            remote: None,
         }
     }
 }

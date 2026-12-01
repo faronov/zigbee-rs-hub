@@ -33,7 +33,8 @@ pub const BAUD_RANGE: std::ops::RangeInclusive<u32> = 1200..=4_000_000;
 pub struct RadioConfig {
     /// The board's NCP or a remote radio.
     pub radio: Radio,
-    /// The remote radio's backend: `auto`, `ezsp`, `zrhp`.
+    /// The remote radio's backend: `auto`, `ezsp`, `zrhp`, `znp` (images
+    /// with the ZNP backend).
     pub backend: Setting,
     /// The bridge's UART rate, when known: the ZRHP link paces itself and
     /// floors its retransmission timeout by it.
@@ -63,7 +64,11 @@ impl RadioConfig {
         let radio = Radio::parse(v["radio"].as_str().ok_or("radio: `local` or `tcp://host:port`")?)?;
         let backend = match &v["backend"] {
             J::Null => Setting::Auto,
-            b => b.as_str().and_then(Setting::parse).ok_or("backend: auto, ezsp or zrhp")?,
+            b => b.as_str().and_then(Setting::parse).ok_or(if cfg!(feature = "znp") {
+                "backend: auto, ezsp, zrhp or znp"
+            } else {
+                "backend: auto, ezsp or zrhp"
+            })?,
         };
         let baud = match &v["baud"] {
             J::Null => None,
@@ -108,13 +113,16 @@ pub fn remote_backends() -> Vec<BackendKind> {
     if cfg!(feature = "ezsp") {
         v.push(BackendKind::Ezsp);
     }
+    if cfg!(feature = "znp") {
+        v.push(BackendKind::Znp);
+    }
     v
 }
 
 /// Asks the remote radio at `addr` which backend talks to it, every
-/// backend of this image in turn (ZRHP, then EZSP; a probe of the wrong
-/// protocol changes nothing on the radio, `select`), over a link of its
-/// own that is closed afterwards. Never on the radio the hub runs on: a
+/// backend of this image in turn (ZRHP, then EZSP, then Z-Stack; a probe
+/// of the wrong protocol changes nothing on the radio, `select`), over a
+/// link of its own that is closed afterwards. Never on the radio the hub runs on: a
 /// second client on a bridge mixes both streams. `cookie`: random, non-zero
 /// (the ZRHP probe's).
 pub fn probe(addr: &TcpAddr, baud: Option<u32>, cookie: u32, connect: Duration) -> Result<Found, String> {
@@ -172,6 +180,16 @@ fn probe_on(link: &hub_link::TcpLink, baud: Option<u32>, cookie: u32, connect: D
         match r {
             Ok(f) => return Ok(f),
             Err(e) => why.push(format!("EZSP: {e}")),
+        }
+    }
+    #[cfg(feature = "znp")]
+    {
+        use crate::backend::select::ProbeTimes;
+        // A ping's answer crosses the LAN twice: two seconds of pings.
+        let times = ProbeTimes { znp_window: Duration::from_secs(2), ..ProbeTimes::default() };
+        match crate::backend::select::probe_znp(link.port(), hub_znp::SystemClock::default(), times) {
+            Ok(f) => return Ok(f),
+            Err(e) => why.push(format!("Z-Stack: {e}")),
         }
     }
     let _ = (baud, cookie);

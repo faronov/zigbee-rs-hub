@@ -10,6 +10,7 @@
 //! hubctl --serial … --store hubdata.bin fw-update ncp.bin --version 0x00010100
 //! hubctl --backend znp --serial /dev/cu.usbserial-0001 --store hubdata.bin serve
 //! hubctl --tcp 192.168.1.20:6638 --baud 115200 serve
+//! hubctl --tcp slzb-06.local probe
 //! ```
 //!
 //! `--write-chunk N` writes a frame to a serial radio in pieces of at most
@@ -19,7 +20,9 @@
 //!
 //! `--tcp` runs on a remote radio behind a serial-over-TCP bridge (ESPHome
 //! `stream_server`, XZG/ZigStar, Tasmota; `docs/remote-radio.md`), ZRHP or
-//! (`--backend ezsp`, `serve`) EZSP.
+//! (`--backend ezsp|znp`, `serve`) EZSP or Z-Stack. `probe` asks the radio
+//! on `--serial` or `--tcp` what it runs (`auto`'s probes) and prints it as
+//! JSON.
 //!
 //! The bridge follows the host's line coding (921 600 by default here) and
 //! does RTS/CTS towards the H2 itself; opening the port asserts DTR and
@@ -54,7 +57,8 @@ use hub_ncp::zrhp::msg::system::{SysEcho, capacity};
 const USAGE: &str = "\
 usage: hubctl (--serial PATH [--baud N] [--write-chunk N] | --tcp HOST[:PORT] [--baud N] | --sim [--sim-demo] [--sim-devices | --sim-z2m-devices | --sim-ts011f] [--sim-ota] [--sim-unsupported ID,…] [--sim-crash]) [--store FILE] [--ota-store FILE] [--read-only] [--hold-trial] [-v|-vv] COMMAND
        hubctl --backend ezsp (--sim [--sim-devices] [--sim-crash] | --tcp HOST[:PORT] [--baud N]) [--store FILE] [--ota-store FILE] [-v|-vv] serve …
-       hubctl --backend znp (--serial PATH [--baud N] [--write-chunk N] [--no-reset] [--znp-trace] | --sim [--sim-devices]) [--sim-crash] [--store FILE] [--ota-store FILE] [-v|-vv] serve …
+       hubctl --backend znp (--serial PATH [--baud N] [--write-chunk N] [--no-reset] [--znp-trace] | --tcp HOST[:PORT] [--baud N] | --sim [--sim-devices]) [--sim-crash] [--store FILE] [--ota-store FILE] [-v|-vv] serve …
+       hubctl (--serial PATH | --tcp HOST[:PORT]) [--baud N] [-v|-vv] probe [--reset]
 commands:
   status                    session, NCP, network, slots, counters (default)
   echo [N] [--echo-size B] [--echo-depth D]
@@ -103,9 +107,10 @@ coordinator backend:
                             (115 200 baud by default; the stick is reset
                             through RTS with DTR released, as TI ROM bootloader
                             sticks are wired, unless --no-reset; --znp-trace
-                            logs the MT bytes) or its simulated NCP (--sim, a
-                            network already formed); serve only, --sim-devices
-                            as below
+                            logs the MT bytes), behind a TCP bridge (--tcp: an
+                            SLZB-06 or UZG-01 with Z-Stack; no reset line) or
+                            its simulated NCP (--sim, a network already
+                            formed); serve only, --sim-devices as below
 serial radio:
   --write-chunk N           write a frame in pieces of at most N bytes, one
                             write each (0: whole frames, up to 4096); auto
@@ -114,6 +119,15 @@ serial radio:
                             while its mass storage is on), found on Linux by
                             /dev/serial/by-id or the USB vendor 0x1366 in
                             sysfs; elsewhere whole frames
+probe:
+  probe [--reset]           ask the radio on --serial (--baud, default 115 200)
+                            or --tcp what it runs, as the Linux daemon's
+                            backend auto does (EZSP, ZRHP, then Z-Stack;
+                            nothing written, no reset unless --reset: DTR/RTS
+                            first, the SONOFF ZBDongle-E/-P's circuit) and
+                            print it as JSON: backend, firmware, version
+                            (Z-Stack: SYS_VERSION), ieee, the probes; exit
+                            status 1 when nothing answered
 remote radio:
   --tcp HOST[:PORT]         the radio behind a serial-over-TCP bridge (port
                             6638 by default), raw bytes; --baud: the bridge's
@@ -999,9 +1013,64 @@ impl hub_znp::Transport for ZnpSerial {
     }
 }
 
+/// `probe`: what the radio on `--serial` or `--tcp` runs, as JSON on
+/// stdout (`hub_host::probe`: the Linux daemon's `auto` and `--probe`);
+/// whether anything answered.
+fn probe(serial: Option<String>, tcp: Option<String>, baud: Option<u32>, reset: bool) -> Result<bool, String> {
+    use hub_host::probe::{Port, PortProber};
+    use hub_host::serial::{Flow, SerialLink};
+    let rng = urandom();
+    let cookie = move || {
+        let mut b = [0u8; 4];
+        while u32::from_le_bytes(b) == 0 {
+            rng(&mut b);
+        }
+        u32::from_le_bytes(b)
+    };
+    let v = match (serial, tcp) {
+        (Some(path), None) => {
+            let baud = baud.unwrap_or(115_200);
+            let link = SerialLink::open(&path, baud, Flow::None, false).map_err(|e| e.to_string())?;
+            let mut prober = PortProber {
+                port: Port::Serial(&link),
+                zrhp_line: Line { baud, flow: false },
+                reset,
+                cookie: Box::new(cookie),
+                reset_at: None,
+            };
+            let (_, v) = hub_host::probe::report(&path, &mut prober);
+            link.stop();
+            v
+        }
+        (None, Some(t)) => {
+            if reset {
+                return Err("probe --reset: no reset line to a remote radio".into());
+            }
+            let link = tcp_link(&t)?;
+            if !link.wait_connected(Duration::from_secs(10)) {
+                log::warn!("{} does not answer yet", link.url());
+            }
+            let url = link.url().to_string();
+            let mut prober = PortProber {
+                port: Port::Tcp(&link),
+                zrhp_line: Line { baud: baud.unwrap_or(0), flow: false },
+                reset: false,
+                cookie: Box::new(cookie),
+                reset_at: None,
+            };
+            let (_, v) = hub_host::probe::report(&url, &mut prober);
+            link.shutdown();
+            v
+        }
+        _ => return Err(format!("probe: --serial PATH or --tcp HOST[:PORT]\n{USAGE}")),
+    };
+    println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
+    Ok(!v["backend"].is_null())
+}
+
 /// `--backend znp`: the hub application on the ZNP backend, on a Z-Stack
-/// 3.x.0 coordinator at `serial` or on its simulated NCP (a network formed
-/// already). Only `serve`.
+/// 3.x.0 coordinator at `serial`, behind a TCP bridge (`--tcp`) or on its
+/// simulated NCP (a network formed already). Only `serve`.
 fn run_znp(
     store: Store,
     sim: bool,
@@ -1010,6 +1079,8 @@ fn run_znp(
     write_chunk: WriteChunk,
     mut args: Args,
 ) -> Result<(), String> {
+    let tcp = args.value("--tcp");
+    let remote_baud = args.0.iter().any(|a| a == "--baud");
     let baud = args.value("--baud").and_then(|b| b.parse().ok()).unwrap_or(115_200u32);
     let reset = !args.flag("--no-reset");
     let trace = args.flag("--znp-trace");
@@ -1046,8 +1117,25 @@ fn run_znp(
             write_chunk: chunking.bytes,
         };
         hub_app::Backend::znp(port, hub_znp::SystemClock::default(), opts, store)
+    } else if let Some(t) = tcp {
+        if sim_devices {
+            return Err("--sim-devices: with --sim only".into());
+        }
+        // No reset line: the watchdog's reset is SYS_RESET_REQ; the NCP is
+        // checked after each new connection (docs/remote-radio.md).
+        let link = tcp_link(&t)?;
+        let report = Arc::new(std::sync::Mutex::new(hub_znp::coord::LinkReport::default()));
+        hub_link::znp::attach(&link, &report);
+        let opts = hub_znp::coord::ZnpOptions {
+            baud: if remote_baud { baud } else { 0 },
+            link: Some(report),
+            remote: Some(Arc::new(link.clone())),
+            ..Default::default()
+        };
+        let backend = hub_app::Backend::znp(link.port(), hub_znp::SystemClock::default(), opts, store);
+        backend.remote(link)
     } else {
-        return Err(format!("--backend znp needs --serial PATH or --sim\n{USAGE}"));
+        return Err(format!("--backend znp needs --serial PATH, --tcp HOST[:PORT] or --sim\n{USAGE}"));
     };
     serve_app(&mut args, backend)
 }
@@ -1325,6 +1413,19 @@ fn main() -> ExitCode {
     }
     let serial = args.value("--serial");
     let tcp = args.value("--tcp");
+    if args.0.first().map(String::as_str) == Some("probe") {
+        args.0.remove(0);
+        let baud = args.value("--baud").and_then(|b| b.parse().ok());
+        let reset = args.flag("--reset");
+        return match probe(serial, tcp, baud, reset) {
+            Ok(true) => ExitCode::SUCCESS,
+            Ok(false) => ExitCode::FAILURE,
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::from(2)
+            }
+        };
+    }
     let remote_baud = args.0.iter().any(|a| a == "--baud");
     let baud = args
         .value("--baud")

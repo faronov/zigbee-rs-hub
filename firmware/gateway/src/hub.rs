@@ -279,6 +279,21 @@ fn start_remote(r: &RadioConfig, store: Store, host_name: String) -> Option<Back
             let _ = ZRHP.set(hub.clone());
             Backend::zrhp(hub)
         }
+        // A TI Z-Stack radio (images with the ZNP backend): no reset line,
+        // the watchdog's reset is SYS_RESET_REQ, the NCP checked after
+        // each new connection.
+        #[cfg(feature = "znp")]
+        BackendKind::Znp => {
+            let report = Arc::new(std::sync::Mutex::new(hub_znp::coord::LinkReport::default()));
+            hub_link::znp::attach(&link, &report);
+            let opts = hub_znp::coord::ZnpOptions {
+                baud: r.baud.unwrap_or(0),
+                link: Some(report),
+                remote: Some(Arc::new(link.clone())),
+                ..Default::default()
+            };
+            Backend::znp(link.port(), hub_znp::SystemClock::default(), opts, store)
+        }
         _ => {
             let report = LINK.get_or_init(Arc::default).clone();
             hub_link::ezsp::attach(&link, &report);

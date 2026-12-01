@@ -1760,6 +1760,9 @@ impl Runner {
                 ("coordinator_ieee", format!("{ieee:016x}").into()),
                 ("ncp_board", info.board.clone().into()),
                 ("ncp_product", info.product.clone().into()),
+                // The NCP's firmware as its backend names it (Z-Stack:
+                // SYS_VERSION's product, build, MT version, transport).
+                ("ncp_fw", info.fw.clone().into()),
             ]);
         }
         if self.registered {

@@ -383,6 +383,23 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     logger::init(cfg.log_level, std::env::var_os("JOURNAL_STREAM").is_some());
+    // What answered on stdout (JSON), the probes' log on stderr.
+    if cfg.probe {
+        return match radio::probe(&cfg, radio::urandom()) {
+            Ok(v) => {
+                println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
+                if v["backend"].is_null() {
+                    ExitCode::FAILURE
+                } else {
+                    ExitCode::SUCCESS
+                }
+            }
+            Err(e) => {
+                log::error!("{e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     match run(&cfg, signals) {
         Ok(true) => restart(&argv),
         Ok(false) => ExitCode::SUCCESS,

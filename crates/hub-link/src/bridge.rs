@@ -52,6 +52,20 @@ impl<T: hub_ezsp::Transport + Send + 'static> SimRadio for EzspSim<T> {
     }
 }
 
+/// `hub-znp`'s simulated Z-Stack coordinator: its host-side transport.
+#[cfg(feature = "znp")]
+pub struct ZnpSim<T>(pub T);
+
+#[cfg(feature = "znp")]
+impl<T: hub_znp::Transport + Send + 'static> SimRadio for ZnpSim<T> {
+    fn put(&mut self, data: &[u8]) {
+        let _ = hub_znp::Transport::write_all(&mut self.0, data);
+    }
+    fn take(&mut self, buf: &mut [u8]) -> usize {
+        hub_znp::Transport::read(&mut self.0, buf, Duration::from_millis(2)).unwrap_or(0)
+    }
+}
+
 #[derive(Default)]
 struct Control {
     /// Close the client's connection; refuse new ones until then.

@@ -12,9 +12,12 @@ every backend), and **run on one CC2652P USB stick** (SONOFF ZBDongle-P,
 Koenkk's Z-Stack 3.x.0 coordinator 20250321) from `hubctl` on a Mac: the
 session, forming, resuming, permit join, groups, TX power, energy scan,
 channel change, tables, backup, and a restore onto the stick ("On a
-CC2652P stick" below). No device has joined it yet. In no firmware image
-yet: the TI-radio boards (SLZB-06, -06p7, SONOFF Dongle-MP10, UZG-01 with
-a remote radio) need an image with it first ("In the firmware").
+CC2652P stick" below). No device has joined it yet. The Linux daemon runs
+it on a serial port or over TCP (a remote radio, `docs/remote-radio.md`),
+and its `auto` finds a Z-Stack radio ("Auto detection and `--probe`"). In
+no firmware image yet: the TI-radio boards (SLZB-06, -06p7, SONOFF
+Dongle-MP10, UZG-01 with a remote radio) need an image with it first ("In
+the firmware").
 
 ## Targets
 
@@ -22,8 +25,8 @@ The popular LAN coordinators with a TI radio run Koenkk's Z-Stack
 coordinator builds (`Z-Stack_3.x.0` of `Koenkk/Z-Stack-firmware`):
 CC2652P/P7/R/RB, CC1352P/P7 and CC2674P10 boards such as the SMLIGHT
 SLZB-06 family, the SONOFF Dongle-MP10 and the UZG-01 / HMG-01 Plus
-(their radio over TCP: a separate transport). The UART runs at
-115 200 Bd without flow control (the builds' default).
+(their radio over TCP: `hub-link`'s ZNP transport, "Over TCP" below). The
+UART runs at 115 200 Bd without flow control (the builds' default).
 
 ## Versions
 
@@ -57,6 +60,53 @@ RTS → RESET and DTR → the backdoor pin: DTR released, RTS pulsed, 150 ms
 steps, as zigpy-znp and zigbee-herdsman do) and pings for up to 6 s;
 still unanswered, the CC253x bootloader skip byte `0xEF` and pings for
 3 s. Then `SYS_VERSION`.
+
+After an SREQ timed out its SRSP may still come (a TCP bridge's buffers,
+a stalled connection, a stack that answered late) and would answer the
+next SREQ of the same command: until a `SYS_PING` is answered, each SREQ
+is preceded by one (`ZnpHost::call_with`). Z-Stack answers in order, so a
+late SRSP arrives before the ping's and is dropped as stray; without an
+answer to the ping the request is not sent (a timeout). The ping's answer
+does not count as an SREQ answered for the NCP health watchdog.
+
+## Auto detection and `--probe`
+
+`hub_app::backend::select::probe_znp`, on hosts whose radio may be a TI
+one (`Prober::znp`: the Linux daemon's `auto` and `--probe`, `hubctl
+probe`, a remote radio's `auto` in images with the ZNP backend; never the
+Dongle-M's MG24): `SYS_PING` for a second (6 s after a reset line, while
+Z-Stack boots), else the bootloader skip byte and pings for a second more,
+then `SYS_VERSION` and `SYS_GET_EXTADDR`. Nothing is written, and neither
+`SYS_RESET_REQ` nor the DTR/RTS lines are used (DTR asserted at a reset
+holds a CC2652 in its ROM bootloader). `auto` asks Z-Stack after EmberZNet
+and zigbee-rs, first when it answered last time; the bytes of each probe
+are noise to the other firmwares (the module's notes in `select.rs`). Any
+Z-Stack is reported, with `SYS_VERSION`'s fields (`product`,
+`product_name`, `transport`, `major`, `minor`, `maint`, `revision`) in the
+detection's `identity` and `--probe`'s JSON; the backend then refuses what
+it does not run. The session names its firmware the same way in `hub/info`
+`ncp_fw` and `network/info` `ncp.fw`: `Z-Stack 3.x.0 20250321 (MT 2.7.1,
+transport 2)`.
+
+## Over TCP
+
+`ZnpOptions::remote` (`hub-link`'s `TcpLink`, `hub_link::znp::attach` for
+the link's warnings): the radio behind a serial-over-TCP bridge (an
+SLZB-06/-06P7, UZG-01 or XZG with Z-Stack firmware, ESPHome's
+`stream_server`, `socat`). MT has no link layer: a dropped connection is a
+silent NCP (requests time out with the usual 6 s and 40 s, which a bridge's
+buffering needs), the NCP health watchdog holds while the link is down,
+and there is no reset line, so its reset is `SYS_RESET_REQ`. After each
+new connection the worker checks that the NCP kept the session
+(`SYS_GET_EXTADDR`: the same IEEE; `UTIL_GET_DEVICE_INFO`: still
+`DEV_ZB_COORD` with the network up; `AF_REGISTER` of the hub endpoint
+answered `APS_DUPLICATE_ENTRY`): a Z-Stack that restarted while the bridge
+was away lost its endpoints and ZDO callbacks with its `SYS_RESET_IND`, and
+gets a new session; so does another radio. The ownership checks are the
+serial ones (`NcpNv`: a radio with another network keeps the records
+closed). Tests: `crates/hub-link/tests/loopback.rs` (the simulated stick
+behind a loopback bridge), `firmware/linux/tests/tcp_radio.rs`,
+`tools/hubctl/tests/remote_znp_e2e.rs`.
 
 ## Threading
 
@@ -326,14 +376,16 @@ ID, PAN ID, key); the report gives the NWK frame counter read back.
   join, also through a router the backend opened joining on while the
   hub's own window is closed.
 - **hubctl**: `--backend znp --sim [--sim-devices] serve` (the simulated
-  stick with a network and three devices in its address manager) and
+  stick with a network and three devices in its address manager),
   `--backend znp --serial PATH [--baud N] [--no-reset] [--znp-trace]
-  serve` (a real stick; `--znp-trace` logs every MT byte).
+  serve` (a real stick; `--znp-trace` logs every MT byte), `--backend znp
+  --tcp HOST[:PORT] serve` (a remote one) and `(--serial PATH | --tcp
+  HOST[:PORT]) probe`.
 - **CI**: job "hub-app on the ZNP backend"; hub-znp fmt, clippy (with and
   without features), its tests without the backend (`std` only) and its
   dependency tree (no hub-ncp, zigbee-zrhp, hub-ezsp).
-- **Linux daemon** (`zigbee-rs-hub`, separate branch): `backend = znp`
-  builds `Backend::znp` over the serial port or TCP the same way.
+- **Linux daemon** (`zigbee-rs-hub`): `backend = znp` (or `auto`)
+  builds `Backend::znp` over the serial port or TCP; `--probe`.
 
 ## In the firmware
 
@@ -342,7 +394,9 @@ compiles the backend in, and the setting `ncp backend znp` (console) then
 starts the hub on it over the board's NCP UART without asking the NCP,
 the board's NCP reset line as the hardware reset and the NCP health
 watchdog's (`znp::BoardLine`; held while an NCP updater has the UART,
-`ncp::watchdog_hold`). The images of boards
+`ncp::watchdog_hold`). With the remote radio (`zrh-donglem`'s default)
+it also runs a Z-Stack radio over TCP (Settings › Zigbee radio,
+`backend` `znp` or `auto`, "Over TCP"). The images of boards
 with a TI radio will turn it on: the SLZB-06 family's profile exists
 (`hub_core::profile::SLZB_06`, untested; its image `zrh-slzb06` runs EZSP
 for the EFR32 models), an image for its TI models (SLZB-06, -06p7) and a
@@ -401,10 +455,32 @@ backdoor), then driven by `hubctl --backend znp --serial
   update ID, key and TCLK seed equal to the backup's; the NWK frame
   counter started at 12 501 (`floor_raised`: above the replaced
   network's counters, plus the margin).
+- **Auto detection, `--probe`, over TCP** (the Linux daemon built for
+  macOS, the same stick and network, 2026-12-01):
+  - `zigbee-rs-hub --radio /dev/cu.usbserial-0001 --probe`, without and
+    with `--reset dtr-rts`, and `hubctl --serial … probe`: EZSP and ZRHP
+    probes unanswered, then "Z-Stack 3.x.0 20250321 (MT 2.7.1, transport
+    2), IEEE 00124b0020cd1d7d" in 5.1 to 5.6 s; no reset, no BSL.
+  - `backend = auto` on the serial port: the same, the session up 9.1 s
+    after the start, the network on channel 24, PAN 0x0893, `owned`;
+    `hub/info` `ncp_fw` as above.
+  - Behind a serial-over-TCP bridge on the same computer (the Python
+    bridge of `docs/remote-radio.md`, `stream_server`'s semantics):
+    `--probe` and `hubctl --tcp … probe` the same; `auto` with the hint
+    asked Z-Stack only (30 ms), the session up in 5.4 s.
+  - The bridge stopped for 45 s and started again: `disconnected`, then
+    connected; the check after the reconnect found the session kept (one
+    session, no reset). The bridge stopped, the stick reset through RTS
+    (its `SYS_RESET_IND` to nobody), the bridge started again: "the NCP
+    restarted while the radio link was down (the coordinator is no longer
+    started)" 12 ms after the reconnect, session 2 up 5.6 s later, the
+    network up and `owned`. The coordinator's tables (Mgmt_Lqi, the twin
+    answers) read over TCP in 115 ms; 658 SREQs, 658 answered.
 - **Not yet**: a device joining the stick (the lab's devices belong to
   other networks), so the AF and ZDO data path with a real device, the
-  joins, announcements and leaves are host-tested only; an unprompted
-  reset of the stick; a restore onto another stick.
+  joins, announcements and leaves are host-tested only; a restore onto
+  another stick; a Z-Stack board with its own TCP bridge (SLZB-06,
+  UZG-01).
 
 ## Not verified, known gaps
 
@@ -420,9 +496,10 @@ backdoor), then driven by `hubctl --backend znp --serial
 - Energy to dBm is an estimate.
 - The frame counter restore delta behaviour of real Z-Stack builds beyond
   the stick (Z-Stack writes the counter to NV in steps).
-- Active scan, Green Power, fragmentation, firmware update (TI ROM
-  bootloader over the board's BSL line) and a TCP transport (a separate
-  PR) are follow-ups.
+- Active scan, Green Power, fragmentation and firmware update (TI ROM
+  bootloader over the board's BSL line) are follow-ups.
+- Over TCP: not run on an SLZB-06/-06P7 or UZG-01 yet (a CC2652P stick
+  behind a local bridge, below).
 
 ## Sources
 

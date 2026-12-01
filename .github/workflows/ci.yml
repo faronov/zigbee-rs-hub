@@ -31,13 +31,13 @@ jobs:
           cargo clippy -p hub-ezsp --all-targets --all-features -- -D warnings
           deps=$(cargo tree -p hub-ezsp -e normal --prefix none)
           if grep -E '^(zigbee-zrhp|hub-ncp) ' <<<"$deps"; then exit 1; fi
-      - name: hub-link (a remote radio's TCP link) fmt, clippy, tests over both simulated NCPs, and no backend code without its features
+      - name: hub-link (a remote radio's TCP link) fmt, clippy, tests over the three simulated NCPs, and no backend code without its features
         run: |
           cargo fmt -p hub-link -- --check
           cargo clippy -p hub-link --all-targets --all-features -- -D warnings
           cargo test -p hub-link --all-features
           deps=$(cargo tree -p hub-link -e normal --prefix none)
-          if grep -E '^(zigbee-zrhp|hub-ncp|hub-ezsp) ' <<<"$deps"; then exit 1; fi
+          if grep -E '^(zigbee-zrhp|hub-ncp|hub-ezsp|hub-znp) ' <<<"$deps"; then exit 1; fi
       - name: hub-app without the remote radio (feature remote-radio off, as in the SLZB-06 image) builds, passes its tests and links no hub-link
         run: |
           cargo test -p hub-app --no-default-features --features zrhp,ezsp,ota-store
