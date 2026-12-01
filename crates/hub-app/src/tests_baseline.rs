@@ -224,6 +224,34 @@ fn describe(t: u8, p: &[u8], verbose: bool) -> String {
     }
 }
 
+/// The records of a step as lines ([`describe`]), a key/value put as one
+/// line with its value's length: how it is split depends on where the
+/// journal's head is, and the threads of a step interleave.
+fn describe_writes(log: &[(u8, Vec<u8>)]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut value: Option<(String, Vec<u8>)> = None;
+    for (t, p) in log {
+        if *t != 0x20 {
+            out.push(describe(*t, p, false));
+            continue;
+        }
+        let n = usize::from(p[0]);
+        let k = String::from_utf8_lossy(&p[1..1 + n]).into_owned();
+        let part = u16::from_le_bytes([p[1 + n], p[2 + n]]);
+        let parts = u16::from_le_bytes([p[3 + n], p[4 + n]]);
+        if part == 0 {
+            value = Some((k.clone(), Vec::new()));
+        }
+        let Some((key, data)) = value.as_mut().filter(|(key, _)| *key == k) else { continue };
+        data.extend_from_slice(&p[5 + n..]);
+        if part + 1 == parts {
+            out.push(format!("kv_put {key} {} B", normalize_kv(key, data).len()));
+            value = None;
+        }
+    }
+    out
+}
+
 /// A fixed platform: `hub/system` facts, Wi-Fi channel, features.
 struct Platform;
 
@@ -411,12 +439,7 @@ impl Recorder {
             name: name.into(),
             reqs,
         });
-        let mut writes: Vec<String> = self
-            .mem
-            .take_log()
-            .iter()
-            .map(|(t, p)| describe(*t, p, false))
-            .collect();
+        let mut writes = describe_writes(&self.mem.take_log());
         writes.sort();
         self.writes.push((name.into(), writes));
     }
@@ -426,7 +449,8 @@ fn render_writes(steps: &[(String, Vec<String>)]) -> String {
     let mut s = String::from(
         "# Records the host store committed per scenario step (SharedMem's log of the journal's record writes),\n\
          # sorted within a step (threads interleave). The app writes its registry and last values at the end of\n\
-         # every step (hub/reboot). kv_put: key, part/parts, length; device: without last_seen.\n",
+         # every step (hub/reboot). kv_put: key, length (its parts together: where they split depends on the\n\
+         # journal's head); device: without last_seen.\n",
     );
     for (name, writes) in steps {
         s += &format!("@ {name}\n");
