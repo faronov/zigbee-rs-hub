@@ -37,6 +37,10 @@ use crate::vecmap::VecMap;
 use crate::zcl::ZclValue;
 use crate::zdo::NodeDescriptor;
 
+/// The warning of a device whose record the host store refused (`storage
+/// full`): the device is not saved, and gone after a restart. Not stored.
+pub const NOT_SAVED: &str = "not_saved";
+
 /// Format version of [`DeviceSnapshot`].
 pub const SNAPSHOT_VERSION: u8 = 1;
 
@@ -228,6 +232,9 @@ fn report_snaps<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<ReportSnap
 impl DeviceSnapshot {
     /// The persistent part of `d`.
     pub fn of(d: &Device) -> Self {
+        // `not_saved` is the store's word on this record: not stored.
+        let mut warnings = d.cold.warnings.clone();
+        warnings.retain(|w| w != NOT_SAVED);
         let attrs = d
             .attrs
             .iter()
@@ -283,7 +290,7 @@ impl DeviceSnapshot {
                 .map(|(k, v)| (k.to_string(), *v))
                 .collect(),
             unreportable: d.configure.unreportable.clone(),
-            warnings: d.cold.warnings.clone(),
+            warnings,
             gp: d.gp.as_ref().map(|g| GpSnap {
                 sink: g.sink.clone(),
                 security_level: g.security_level,
@@ -551,5 +558,9 @@ mod tests {
         d.attrs
             .set(1, 0x0402, 0x0000, None, Some(ZclValue::Int(2250)));
         assert_eq!(DeviceSnapshot::of(&d), with_value);
+        // `not_saved` (the store refused the record) is not stored.
+        d.cold.warnings.push("configure_failed".into());
+        d.cold.warnings.push(NOT_SAVED.into());
+        assert_eq!(DeviceSnapshot::of(&d).warnings, ["configure_failed"]);
     }
 }

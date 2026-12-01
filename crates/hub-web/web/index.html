@@ -352,6 +352,8 @@ function onEvent(e){
 // advanced:end
  case"permit_join":pjEnd=Date.now()+e.remaining_s*1000;pjTick();break;
  case"device_network":nlog.push(e);if(nlog.length>32)nlog.shift();nlDraw();break;
+ case"store_refused":toast(((devs[e.device]||{}).name||e.device)+": storage full, the device is not saved");break;
+ case"store":if(e.state=="full")toast("Storage full: new devices and settings are not saved");break;
  case"network_state":case"network_updated":call("network/info").then(setNet).catch(()=>{});break;
  case"job_progress":if(KINDS.includes(e.kind)){if(JOB[e.kind]!=e.job){JOB[e.kind]=e.job;jobUi()}jobProg(e)}break;
  case"job_done":case"job_failed":jobEnd(e);break;
@@ -437,6 +439,7 @@ const eg=e=>e.category=="diagnostic"?4:e.category?3:e.platform=="event"?2:/senso
   gn(d)?el("span",{class:"badge",title:"No device definition matched: generic support only"},"generic"):"",
   apx(d)?el("span",{class:"badge",title:apx(d)},"approx."):"",
   d.removal?el("span",{class:"badge bad"},d.removal=="removing"?"removing…":"remove failed"):"",
+  (d.warnings||[]).includes("not_saved")?el("span",{class:"badge bad",title:"Storage full: not saved, gone after a restart"},"not saved"):"",
   el("span",{class:"badge "+(d.available?"ok":"bad")},d.available?"online":"offline")],
  pgId=()=>route(location.hash).d;
 let sy,pgOn,snap;

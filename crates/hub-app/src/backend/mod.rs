@@ -189,7 +189,8 @@ impl Backend {
 }
 
 /// The host store's facts in `hub/system` (`store`): the journal and how
-/// full its records make it (`state`: `ok`, `almost_full` from 80 %, `full`).
+/// full its records make it (`state`: `ok`, `almost_full` from 80 %, `full`
+/// at 100 % or while it refuses records).
 pub fn store_facts(volatile: bool, j: &hub_store::JournalStats) -> serde_json::Value {
     serde_json::json!({
         "volatile": volatile,
@@ -200,14 +201,20 @@ pub fn store_facts(volatile: bool, j: &hub_store::JournalStats) -> serde_json::V
         "used_bytes": j.used_bytes,
         "capacity_bytes": j.capacity_bytes,
         "fill_pct": j.fill_pct(),
-        "state": store_state(j.fill_pct(), None),
+        "refused": j.refused,
+        "state": store_state(j, None),
     })
 }
 
-/// `ok`, `almost_full` (from 80 %) or `full` (100 %) for a fill of `pct`;
-/// `was`: the state before (back to `ok` below 75 %, not flapping).
-pub fn store_state(pct: u32, was: Option<&'static str>) -> &'static str {
-    match pct {
+/// `ok`, `almost_full` (from 80 %) or `full` (100 %, or a record as large
+/// as the last one refused would still be: the fill stays below 100 %, the
+/// room kept for compacting and for what must be written); `was`: the
+/// state before (back to `ok` below 75 %, not flapping).
+pub fn store_state(j: &hub_store::JournalStats, was: Option<&'static str>) -> &'static str {
+    if j.refusing {
+        return "full";
+    }
+    match j.fill_pct() {
         100.. => "full",
         80.. => "almost_full",
         75.. if was.is_some_and(|w| w != "ok") => "almost_full",
