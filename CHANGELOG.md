@@ -248,11 +248,14 @@ install instructions and the list of merged pull requests. A pre-release
   a frame counter or a delete is written, so they are not refused for
   want of the room they would free.
 
+- zigbee-rs-hub (Linux): a `catalog_key` of 64 bytes that are not 64
+  hex digits (another character) is refused at start instead of
+  panicking.
+
 - The advanced console no longer stops the hub on a hex payload with
   another character (`zcl/command`, `tuya/send`, an octet-string write);
   it answers `invalid hex payload`. A payload such as `0x+1`, which was
   read as `01`, is refused too.
-
 
 - An uploaded definition (`definitions/upload`) whose Green Power clause
   has an IEEE prefix that is not hex no longer stops the hub (zdefc
@@ -260,14 +263,12 @@ install instructions and the list of merged pull requests. A pre-release
   prefix matches no device. The same for a stored device whose
   self-description hash is not hex.
 
-
 - **A backup or migration file with another character in a hex field**
   (an address, a key, the PAN ID: `é`, `€`) no longer stops the hub:
   such a character could split a digit pair, and `network/restore`,
   `network/import/preview` and `network/import` panicked the application
   thread. The file is refused (`not hex`). Found by fuzzing
   (`backup_import`).
-
 
 - The host store's journal no longer stops the hub, or brings older
   values back, when a sector header carries the last sequence number (a
