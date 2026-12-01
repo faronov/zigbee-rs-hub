@@ -35,6 +35,7 @@ pub mod intern;
 pub mod last_values;
 pub mod model;
 pub mod persist;
+pub mod record;
 pub mod reporting;
 pub mod resolve;
 pub mod templates;
