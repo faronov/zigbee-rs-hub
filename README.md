@@ -168,7 +168,10 @@ Zigbee network (NCP session, host store); the web page, `/api` (HTTP 503,
 Classic ESP32 gateways without PSRAM (SMLIGHT SLZB-06, untested) get images
 built without PSRAM support, whose application runs from internal RAM in
 the experimental no-PSRAM profile (`docs/no-psram.md`: limits,
-measurements, what is missing).
+measurements, what is missing). Gateways with only 4 MB of flash and no
+PSRAM (HamGeek HMG-01 Plus, untested) get the **lite edition**
+(`zrh-lite`, `docs/lite-edition.md`): ZRHP only, no MQTT or TLS, Ethernet
+or Wi-Fi one at a time, its own limits.
 
 The 4 MB app still has a 2,944 KiB slot and no hub A/B update; this change
 adds neither SoftAP nor Zigbee OTA. Release **0.2.0** predates these
@@ -187,12 +190,14 @@ The application runs on a coordinator backend chosen at build time
 | `hub-mqtt`, `hub-ota` | none | link no hub-ncp or zigbee-zrhp (CI checks the tree) |
 | `zigbee-rs-hub` (Linux) | `zrhp` + `ezsp` + `znp` + `remote-radio` (hub-app `advanced`, `ota-store`) | chosen at start: `--backend auto` asks the radio (EZSP, ZRHP, Z-Stack), on a serial port or a remote radio; `--probe` prints what answered (JSON) and exits (`docs/linux.md`) |
 | `hubctl` | `zrhp` + `ezsp` + `znp` + `remote-radio` | `--sim` / `--serial` / `--tcp` (ZRHP); `--backend ezsp --sim` (the EZSP simulated NCP, `serve`) or `--tcp` (a remote EmberZNet NCP); `--backend znp --sim`, `--serial PATH` (a TI Z-Stack 3.x.0 coordinator stick) or `--tcp` (a remote one; `serve`); `probe` (what the radio on `--serial` or `--tcp` runs, as JSON) |
-| `zrh-donglem` (Dongle Max) | `ezsp` (hub-app `ezsp`, `advanced`, `ota-store`), `remote-radio` (default; `--no-default-features`: a lite edition without it); `zrh-slzb06` the same without `remote-radio` (`--features remote-radio` adds it) | the hub app on SONOFF's stock EmberZNet NCP (`docs/dongle-max.md`); no ZRHP code |
+| `zrh-donglem` (Dongle Max) | `ezsp` (hub-app `ezsp`, `advanced`, `ota-store`), `remote-radio` (default; `--no-default-features`: a build without it); `zrh-slzb06` the same without `remote-radio` (`--features remote-radio` adds it) | the hub app on SONOFF's stock EmberZNet NCP (`docs/dongle-max.md`); no ZRHP code |
+| `zrh-lite` (lite edition, HMG-01 Plus) | `zrhp` only (gateway feature `lite`: hub-app `zrhp`, `ota`) | the hub app on the zigbee-rs ZRHP NCP of the CC2652P7 (`docs/lite-edition.md`); no EZSP, ZNP, MQTT, TLS or remote-radio code (CI checks the symbols) |
 
 ```sh
 cargo test -p hub-app                                                       # ZRHP, OTA store, remote radio (defaults)
 cargo test -p hub-app --no-default-features --features zrhp,remote-radio    # the 4 MB images' app
 cargo test -p hub-app --no-default-features --features zrhp,ezsp,ota-store  # without the remote radio (SLZB-06)
+cargo test -p hub-app --no-default-features --features zrhp,ota             # the lite edition's app
 cargo test -p hub-app --features ezsp                                       # + EZSP: one suite on both backends
 cargo test -p hub-app --features ezsp,znp                                   # + ZNP: the suite on all three
 cargo build -p hub-app --no-default-features                                # an app without a backend

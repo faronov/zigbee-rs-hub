@@ -234,6 +234,23 @@ install instructions and the list of merged pull requests. A pre-release
   board profile**: no release asset yet.
 - Every image: a device takes about a quarter less memory (its resolution
   no longer keeps a second copy of each entity).
+- **Lite edition** for 4 MB classic ESP32 gateways without PSRAM
+  ([`docs/lite-edition.md`](docs/lite-edition.md)): `zrh-lite` for the
+  HamGeek HMG-01 Plus (LAN8720, CC2652P7 with the zigbee-rs ZRHP NCP 0.1.7;
+  **untested board profile**, no release asset yet;
+  [`docs/hmg01-plus.md`](docs/hmg01-plus.md) has the installation over
+  USB and the questions for the first unit). ZRHP only, no MQTT, no TLS,
+  no self-update yet (a safeboot image will do it; the app already sits
+  where that layout keeps it), Zigbee OTA streamed from a client, device
+  definitions fetched into a 256 KiB `hubdata`. 2.66 MB image (2 880 KiB
+  slot); up to 12 devices on Ethernet, about 7 on Wi-Fi (measured on a
+  proxy). `ncp bsl` on the console identifies the radio through its TI ROM
+  bootloader.
+- No-PSRAM images (SLZB-06, lite) run **Ethernet or Wi-Fi, one at a time**:
+  the station starts only while Ethernet has no address (and memory
+  allows), and is de-initialised when Ethernet is back; `wifi off|on`,
+  `net eth off|on` on the console. Their RAM-only store is 32 KiB (a
+  128 KiB one aborted the boot without PSRAM).
 
 ### Changes
 
