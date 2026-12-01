@@ -248,6 +248,14 @@ install instructions and the list of merged pull requests. A pre-release
   a frame counter or a delete is written, so they are not refused for
   want of the room they would free.
 
+- **A backup or migration file with another character in a hex field**
+  (an address, a key, the PAN ID: `é`, `€`) no longer stops the hub:
+  such a character could split a digit pair, and `network/restore`,
+  `network/import/preview` and `network/import` panicked the application
+  thread. The file is refused (`not hex`). Found by fuzzing
+  (`backup_import`).
+
+
 - The host store's journal no longer stops the hub, or brings older
   values back, when a sector header carries the last sequence number (a
   damaged or foreign `hubdata` whose header CRC is right): the journal

@@ -121,10 +121,10 @@ fn unhex(s: &str) -> Result<Vec<u8>, String> {
     if !s.len().is_multiple_of(2) {
         return Err(format!("odd hex length: {s:?}"));
     }
-    (0..s.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).map_err(|_| format!("not hex: {s:?}")))
-        .collect()
+    // By bytes: a digit pair of a string with other characters may not
+    // fall on character boundaries.
+    let digit = |b: u8| char::from(b).to_digit(16).ok_or_else(|| format!("not hex: {s:?}"));
+    s.as_bytes().chunks(2).map(|p| Ok((digit(p[0])? << 4 | digit(p[1])?) as u8)).collect()
 }
 
 /// Exactly `N` bytes in key-byte order.
@@ -752,6 +752,23 @@ mod tests {
             ("zigpy/open-coordinator-backup", "something/else"),
         ] {
             let o: J = serde_json::from_str(&ZIGPY.replace(from, to)).unwrap();
+            assert!(import(&o).is_err(), "{to}");
+        }
+    }
+
+    /// A character of more than one byte in a hex field split a digit pair
+    /// across it: the slice panicked, and the app thread with it (found by
+    /// the `backup_import` fuzz target; `network/restore`, `network/import`).
+    #[test]
+    fn hex_fields_with_other_characters_are_refused() {
+        for (from, to) in [
+            ("\"37668fd64e35e03342e5ef9f35ccf4ab\"", "\"3é668fd64e35e03342e5ef9f35ccf4ab\""),
+            ("\"pan_id\": \"1a62\"", "\"pan_id\": \"1é2\""),
+            ("\"00158d00017c1a5b\"", "\"0015€d00017c1a5b\""),
+        ] {
+            let text = ZIGPY.replace(from, to);
+            assert_ne!(text, ZIGPY, "{from}");
+            let o: J = serde_json::from_str(&text).unwrap();
             assert!(import(&o).is_err(), "{to}");
         }
     }
