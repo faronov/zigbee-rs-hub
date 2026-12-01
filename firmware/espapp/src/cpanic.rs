@@ -18,7 +18,7 @@
 //! reset without one is a debugger, a flash tool or a reset line, as are
 //! the external resets; brownouts are their own kind. With the application
 //! ([`take_report`]) a crash becomes a `hub_app::crash::Report` with the
-//! log lines kept across the reset (`logs`) and the core dump's summary
+//! log lines kept across the reset (`logs`) and the core dump it wrote
 //! (`coredump`, the S3's `coredump` partition).
 //!
 //! The Rust panic hook keeps the message (Rust panics abort, so ESP-IDF
@@ -59,10 +59,14 @@ unsafe extern "C" {
     static g_panic_abort_details: *const c_char;
 }
 
-/// The git commit the image was built from (empty outside a git tree).
+/// The git commit the image was built from (`-dirty`: with uncommitted
+/// changes; empty outside a git tree).
 pub const COMMIT: &str = env!("ZRH_GIT_COMMIT");
+/// Built by the release workflow (`ZRH_RELEASE=1`): the release publishes
+/// its ELF.
+pub const RELEASE: bool = cfg!(zrh_release);
 
-const MAGIC: u32 = u32::from_le_bytes(*b"CPN4");
+const MAGIC: u32 = u32::from_le_bytes(*b"CPN5");
 const BOOTS_MAGIC: u32 = u32::from_le_bytes(*b"BTC2");
 const BACKTRACE: usize = 16;
 
@@ -91,10 +95,11 @@ struct Record {
     cache_size: u32,
     depth: u32,
     corrupted: u32,
+    release: u32,
     backtrace: [u32; BACKTRACE],
     elf_sha256: [u8; 32],
     version: [u8; 32],
-    commit: [u8; 44],
+    commit: [u8; 48],
     task: [u8; 16],
     text: [u8; 160],
 }
@@ -116,10 +121,11 @@ const EMPTY: Record = Record {
     cache_size: 0,
     depth: 0,
     corrupted: 0,
+    release: 0,
     backtrace: [0; BACKTRACE],
     elf_sha256: [0; 32],
     version: [0; 32],
-    commit: [0; 44],
+    commit: [0; 48],
     task: [0; 16],
     text: [0; 160],
 };
@@ -226,6 +232,7 @@ unsafe extern "C" fn __wrap_esp_panic_handler(info: *mut PanicInfo) {
         r.elf_sha256 = d.app_elf_sha256;
         copy_c(&mut r.version, d.version.as_ptr());
         copy_str(&mut r.commit, COMMIT);
+        r.release = u32::from(RELEASE);
         (r.depth, r.corrupted) = (0, 0);
         r.magic = MAGIC;
         if !f.is_null() {
@@ -310,6 +317,9 @@ pub fn init() {
     let _ = BOOT.set(Boot { reason, kind, record, panic, alloc: if alloc[0] == ALLOC_MAGIC { alloc } else { [0; 5] } });
     record_panics();
     record_alloc_failures();
+    // Whether the core dump in flash is new: the previous boot's crash wrote it.
+    #[cfg(feature = "app")]
+    crate::coredump::note_boot();
 }
 
 fn classify(reason: u32, recorded: bool) -> &'static str {
@@ -480,7 +490,7 @@ pub fn system_json() -> serde_json::Value {
 #[cfg(feature = "app")]
 pub fn firmware_id() -> hub_app::crash::Firmware {
     let (version, commit, elf_sha256) = firmware();
-    hub_app::crash::Firmware { version, commit, elf_sha256 }
+    hub_app::crash::Firmware { version, commit, elf_sha256, release: RELEASE }
 }
 
 /// The previous boot's crash as a report for the application, once
@@ -495,47 +505,34 @@ pub fn take_report() -> Option<hub_app::crash::Report> {
     if !crashed_last_boot() || TAKEN.swap(true, Ordering::Relaxed) {
         return None;
     }
-    let dump = crate::coredump::of_last_crash(b.record.as_ref().map(|r| r.pc), &b.record.as_ref().map(|r| hex(&r.elf_sha256)).unwrap_or_default());
     let mut rep = Report {
         reset: b.kind.into(),
         panic: b.panic.clone(),
         alloc_failures: (b.alloc[1] > 0).then(|| AllocFailures { count: b.alloc[1], last_size: b.alloc[2], last_caps: b.alloc[3], last_ms: b.alloc[4] }),
+        coredump: crate::coredump::of_last_crash(),
         log,
         ..Report::default()
     };
-    match b.record.as_deref() {
-        Some(r) => {
-            let (_, _, running_sha) = firmware();
-            let sha = hex(&r.elf_sha256);
-            // A record of this image whose commit was not set: the running one's.
-            let commit = if text(&r.commit).is_empty() && sha == running_sha { COMMIT.into() } else { text(&r.commit) };
-            rep.firmware = Firmware { version: text(&r.version), commit, elf_sha256: sha };
-            rep.kind = KINDS.get(r.exception as usize).copied().unwrap_or("?").into();
-            rep.reason = text(&r.text);
-            if r.cache_vaddr != 0 || r.cache_size != 0 {
-                rep.reason += &format!(" (cache address 0x{:08x} size {})", r.cache_vaddr, r.cache_size);
-            }
-            rep.boot_id = (r.boot_id != 0).then(|| format!("{:08x}", r.boot_id));
-            rep.uptime_s = Some(u64::from(r.uptime_s));
-            rep.time = (r.wall != 0).then_some(i64::from(r.wall));
-            rep.core = (r.core < 2).then_some(r.core as u8);
-            rep.task = text(&r.task);
-            (rep.pc, rep.a0, rep.sp, rep.exccause, rep.excvaddr) = (r.pc, r.a0, r.a1, r.exccause, r.excvaddr);
-            rep.backtrace = r.backtrace[..(r.depth as usize).min(BACKTRACE)].to_vec();
-            rep.backtrace_corrupted = r.corrupted != 0;
+    // ESP_RST_PANIC without a record: its reset kind (and core dump) only.
+    if let Some(r) = b.record.as_deref() {
+        let (_, _, running_sha) = firmware();
+        let sha = hex(&r.elf_sha256);
+        // A record of this image whose commit was not set: the running one's.
+        let commit = if text(&r.commit).is_empty() && sha == running_sha { COMMIT.into() } else { text(&r.commit) };
+        rep.firmware = Firmware { version: text(&r.version), commit, elf_sha256: sha, release: r.release != 0 };
+        rep.kind = KINDS.get(r.exception as usize).copied().unwrap_or("?").into();
+        rep.reason = text(&r.text);
+        if r.cache_vaddr != 0 || r.cache_size != 0 {
+            rep.reason += &format!(" (cache address 0x{:08x} size {})", r.cache_vaddr, r.cache_size);
         }
-        // ESP_RST_PANIC without a record: the core dump's summary, if any.
-        None => {
-            if let Some((d, s)) = &dump {
-                rep.firmware.elf_sha256 = d.elf_sha256.clone();
-                rep.task = d.task.clone();
-                rep.pc = d.pc;
-                rep.backtrace = s.backtrace.clone();
-                rep.backtrace_corrupted = s.corrupted;
-                (rep.exccause, rep.excvaddr) = (s.exccause, s.excvaddr);
-            }
-        }
+        rep.boot_id = (r.boot_id != 0).then(|| format!("{:08x}", r.boot_id));
+        rep.uptime_s = Some(u64::from(r.uptime_s));
+        rep.time = (r.wall != 0).then_some(i64::from(r.wall));
+        rep.core = (r.core < 2).then_some(r.core as u8);
+        rep.task = text(&r.task);
+        (rep.pc, rep.a0, rep.sp, rep.exccause, rep.excvaddr) = (r.pc, r.a0, r.a1, r.exccause, r.excvaddr);
+        rep.backtrace = r.backtrace[..(r.depth as usize).min(BACKTRACE)].to_vec();
+        rep.backtrace_corrupted = r.corrupted != 0;
     }
-    rep.coredump = dump.map(|d| d.0);
     Some(rep)
 }

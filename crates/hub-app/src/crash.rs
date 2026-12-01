@@ -4,41 +4,51 @@
 //!
 //! The firmware builds a [`Report`] at the boot after the crash (its panic
 //! handler's RTC record, the Rust panic message, the failed allocations,
-//! the log lines kept across the reset and the core dump's summary) and
-//! hands it over once ([`crate::Platform::take_crash`]); [`store`] keeps
-//! the last [`KEEP`] under `crash/r/<id>` (hub-scoped records: kept
-//! whatever the network). IDs only grow (`crash/seq`), so a client that
-//! saw one never mistakes a later crash for it. [`report_text`] is the
-//! Markdown report a user pastes into an issue: firmware, time, reason,
-//! backtrace and the commands that decode it with the release's ELF.
+//! the log lines kept across the reset and the identity of the core dump
+//! the crash wrote) and hands it over once
+//! ([`crate::Platform::take_crash`]); [`store`] keeps the last [`KEEP`]
+//! (hub-scoped records: kept whatever the network). Each is kept as the
+//! JSON the API serves (`crash/r/<id>`, without the log) next to its log
+//! lines (`crash/l/<id>`, a JSON array) and, once seen, a marker
+//! (`crash/s/<id>`): replies splice the stored text, nothing is decoded.
+//! IDs only grow (`crash/seq`), so a client that saw one never mistakes a
+//! later crash for it. Clients (the web UI, Home Assistant) turn a record
+//! into the text a user pastes into an issue.
 //!
 //! The core dump (S3 images: the `coredump` partition, ELF format) is not
 //! copied: `hub/crash/coredump` reads it in chunks from flash. It belongs to
-//! the record whose crash wrote it ([`Report::coredump`]: the dump's ELF
-//! SHA-256 prefix and crashed PC at the boot after it).
+//! the record whose crash wrote it ([`Report::coredump`]: its length and
+//! checksum at the boot after it).
 
+use hub_devices::hub::ApiError;
 use hub_store::{KvStore, kv};
-use serde_json::{Value as J, json};
+
+use crate::jw::Jw;
 
 /// Crash records kept (the oldest goes first).
 pub const KEEP: usize = 3;
 /// Prefix of the records (`crash/r/<id>`).
 pub const RECORD_PREFIX: &str = "crash/r/";
+/// Prefix of the records' log lines (`crash/l/<id>`).
+pub const LOG_PREFIX: &str = "crash/l/";
+/// Prefix of the seen markers (`crash/s/<id>`).
+pub const SEEN_PREFIX: &str = "crash/s/";
 /// The last ID given out (decimal text).
 pub const SEQ_KEY: &str = "crash/seq";
-/// Largest encoded record: one journal record fits a 4 KiB sector; the
-/// oldest log lines go first.
-pub const MAX_RECORD_BYTES: usize = 3 * 1024;
+/// Bytes of kept log lines (JSON); the oldest lines go first.
+pub const LOG_BUDGET: usize = 2560;
+/// Longest reason and Rust panic message kept (bytes).
+const MAX_TEXT: usize = 400;
 /// `hub/crash/coredump` chunk size by default and at most (raw bytes).
 pub const CHUNK_DEFAULT: usize = 4096;
 /// See [`CHUNK_DEFAULT`].
 pub const CHUNK_MAX: usize = 8192;
-/// The repository whose releases carry the ELFs.
-pub const REPOSITORY: &str = "faronov/zigbee-rs-hub";
 
 /// A firmware build: `version` (`esp_app_desc_t.version`, e.g.
 /// `tbr-hub-0.4.5`), the git `commit` it was built from (empty if
-/// unknown) and the SHA-256 of its ELF (hex, as `esp_app_get_elf_sha256`).
+/// unknown), the SHA-256 of its ELF (hex, as `esp_app_get_elf_sha256`)
+/// and whether it is a release build (its ELF is in the release's
+/// `*-elf.tar.zst`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Firmware {
     /// `esp_app_desc_t.version`.
@@ -47,41 +57,16 @@ pub struct Firmware {
     pub commit: String,
     /// SHA-256 of the app's ELF, hex.
     pub elf_sha256: String,
+    /// Built by the release workflow.
+    pub release: bool,
 }
 
 impl Firmware {
-    fn json(&self) -> J {
-        json!({"version": self.version, "commit": self.commit, "elf_sha256": self.elf_sha256})
+    /// `{"version", "commit", "elf_sha256", "release"}`.
+    pub fn write(&self, w: &mut Jw) {
+        w.obj().key("version").str(&self.version).key("commit").str(&self.commit).key("elf_sha256").str(&self.elf_sha256);
+        w.key("release").num(self.release).end_obj();
     }
-
-    fn parse(v: &J) -> Self {
-        let s = |k: &str| v.get(k).and_then(J::as_str).unwrap_or_default().to_string();
-        Self { version: s("version"), commit: s("commit"), elf_sha256: s("elf_sha256") }
-    }
-
-    /// The release version (`0.4.5` of `tbr-hub-0.4.5`).
-    pub fn release(&self) -> Option<&str> {
-        let v = &self.version;
-        v.char_indices()
-            .find(|&(i, c)| c.is_ascii_digit() && (i == 0 || v.as_bytes()[i - 1] == b'-'))
-            .map(|(i, _)| &v[i..])
-    }
-
-    /// The chip the image is for (`esp32s3`: `tbr-*`, `esp32`: `zrh-*`).
-    pub fn chip(&self) -> &'static str {
-        if self.version.starts_with("zrh-") { "esp32" } else { "esp32s3" }
-    }
-
-    /// The same build (ELF SHA-256; a prefix of at least 8 hex digits
-    /// matches, as the core dump keeps only one).
-    pub fn same_elf(&self, sha: &str) -> bool {
-        same_sha(&self.elf_sha256, sha)
-    }
-}
-
-fn same_sha(a: &str, b: &str) -> bool {
-    let n = a.len().min(b.len());
-    n >= 8 && a[..n].eq_ignore_ascii_case(&b[..n])
 }
 
 /// Failed heap allocations of the crashed boot (also those the caller
@@ -99,37 +84,21 @@ pub struct AllocFailures {
     pub last_ms: u32,
 }
 
-/// The core dump in flash ([`crate::Platform::coredump`]) or the one a
-/// crash wrote ([`Report::coredump`]).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// A core dump: the one in flash ([`crate::Platform::coredump`]) or the
+/// one a crash wrote ([`Report::coredump`]), told apart by the bytes of its
+/// ELF and the image's checksum.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Coredump {
     /// Bytes of the ELF core file.
     pub size: usize,
-    /// The crashed app's ELF SHA-256 as the dump has it (a prefix).
-    pub elf_sha256: String,
-    /// The crashed task's PC.
-    pub pc: u32,
-    /// The crashed task.
-    pub task: String,
+    /// The image's checksum (its CRC32, or the first word of its SHA-256).
+    pub checksum: u32,
 }
 
 impl Coredump {
-    fn json(&self) -> J {
-        json!({"size": self.size, "elf_sha256": self.elf_sha256, "pc": hex32(self.pc), "task": self.task})
-    }
-
-    fn parse(v: &J) -> Option<Self> {
-        Some(Self {
-            size: v.get("size")?.as_u64()? as usize,
-            elf_sha256: v.get("elf_sha256")?.as_str()?.to_string(),
-            pc: num(v.get("pc")),
-            task: v.get("task").and_then(J::as_str).unwrap_or_default().to_string(),
-        })
-    }
-
-    /// The same dump as `other` (what a record claims vs. what is in flash).
-    pub fn same(&self, other: &Coredump) -> bool {
-        self.size == other.size && self.pc == other.pc && same_sha(&self.elf_sha256, &other.elf_sha256)
+    /// `{"size":…,"checksum":"…"}`, as kept in a record.
+    pub fn json(&self) -> String {
+        format!("{{\"size\":{},\"checksum\":\"{:08x}\"}}", self.size, self.checksum)
     }
 }
 
@@ -182,210 +151,185 @@ pub struct Report {
     pub log: Vec<String>,
 }
 
-fn hex32(v: u32) -> String {
-    format!("0x{v:08x}")
+/// `s` cut to at most `max` bytes (at a character boundary).
+fn cut(s: &str, max: usize) -> &str {
+    let mut n = s.len().min(max);
+    while !s.is_char_boundary(n) {
+        n -= 1;
+    }
+    &s[..n]
 }
 
-/// A register: `"0x…"` or a number.
-fn num(v: Option<&J>) -> u32 {
+fn hex(w: &mut Jw, v: u32) {
+    w.raw(&format!("\"0x{v:08x}\""));
+}
+
+fn opt_num(w: &mut Jw, k: &str, v: Option<i64>) {
+    w.key(k);
     match v {
-        Some(J::String(s)) => u32::from_str_radix(s.trim_start_matches("0x"), 16).unwrap_or(0),
-        Some(v) => v.as_u64().unwrap_or(0) as u32,
-        None => 0,
-    }
+        Some(v) => w.num(v),
+        None => w.null(),
+    };
 }
 
 impl Report {
-    /// The record's JSON (also the API's, with `id` and `acked` added).
-    pub fn to_json(&self) -> J {
-        let opt = |s: &Option<String>| s.as_ref().map_or(J::Null, |s| J::from(s.as_str()));
-        json!({
-            "reset": self.reset,
-            "kind": self.kind,
-            "reason": self.reason,
-            "panic": opt(&self.panic),
-            "firmware": self.firmware.json(),
-            "boot_id": opt(&self.boot_id),
-            "uptime_s": self.uptime_s,
-            "time": self.time,
-            "core": self.core,
-            "task": self.task,
-            "registers": {
-                "pc": hex32(self.pc), "a0": hex32(self.a0), "sp": hex32(self.sp),
-                "exccause": self.exccause, "excvaddr": hex32(self.excvaddr),
-            },
-            "backtrace": self.backtrace.iter().map(|&p| hex32(p)).collect::<Vec<_>>(),
-            "backtrace_corrupted": self.backtrace_corrupted,
-            "alloc_failures": self.alloc_failures.map(|a| json!({
-                "count": a.count, "last_size": a.last_size, "last_caps": format!("0x{:x}", a.last_caps), "last_ms": a.last_ms,
-            })),
-            "coredump": self.coredump.as_ref().map(Coredump::json),
-            "log": self.log,
-        })
-    }
-
-    /// Reads [`Report::to_json`]'s form back (missing fields: defaults).
-    pub fn from_json(v: &J) -> Option<Self> {
-        let s = |k: &str| v.get(k).and_then(J::as_str).unwrap_or_default().to_string();
-        let o = |k: &str| v.get(k).and_then(J::as_str).map(str::to_string);
-        let r = v.get("registers").unwrap_or(&J::Null);
-        Some(Self {
-            reset: v.get("reset")?.as_str()?.to_string(),
-            kind: s("kind"),
-            reason: s("reason"),
-            panic: o("panic"),
-            firmware: Firmware::parse(v.get("firmware").unwrap_or(&J::Null)),
-            boot_id: o("boot_id"),
-            uptime_s: v.get("uptime_s").and_then(J::as_u64),
-            time: v.get("time").and_then(J::as_i64),
-            core: v.get("core").and_then(J::as_u64).map(|c| c as u8),
-            task: s("task"),
-            pc: num(r.get("pc")),
-            a0: num(r.get("a0")),
-            sp: num(r.get("sp")),
-            exccause: num(r.get("exccause")),
-            excvaddr: num(r.get("excvaddr")),
-            backtrace: v.get("backtrace").and_then(J::as_array).map(|a| a.iter().map(|p| num(Some(p))).collect()).unwrap_or_default(),
-            backtrace_corrupted: v.get("backtrace_corrupted").and_then(J::as_bool).unwrap_or(false),
-            alloc_failures: v.get("alloc_failures").filter(|a| a.is_object()).map(|a| AllocFailures {
-                count: num(a.get("count")),
-                last_size: num(a.get("last_size")),
-                last_caps: num(a.get("last_caps")),
-                last_ms: num(a.get("last_ms")),
-            }),
-            coredump: v.get("coredump").and_then(Coredump::parse),
-            log: v.get("log").and_then(J::as_array).map(|a| a.iter().filter_map(J::as_str).map(str::to_string).collect()).unwrap_or_default(),
-        })
-    }
-
-    /// The PC `abort()` was called at (`abort() was called at PC 0x… on
-    /// core …`: ESP-IDF's text).
-    pub fn abort_caller(&self) -> Option<u32> {
-        const AT: &str = "abort() was called at PC 0x";
-        let at = self.reason.find(AT)? + AT.len();
-        let hex: String = self.reason[at..].chars().take_while(char::is_ascii_hexdigit).collect();
-        u32::from_str_radix(&hex, 16).ok()
-    }
-
-    /// The encoded record within [`MAX_RECORD_BYTES`]: the oldest log
-    /// lines are dropped, then long texts cut.
-    pub fn encode(&self, id: u32, acked: bool, recorded: Option<i64>) -> Vec<u8> {
-        let mut r = self.clone();
-        loop {
-            let mut v = r.to_json();
-            v["id"] = id.into();
-            v["acked"] = acked.into();
-            v["recorded"] = recorded.into();
-            let b = serde_json::to_vec(&v).unwrap_or_default();
-            if b.len() <= MAX_RECORD_BYTES {
-                return b;
-            }
-            let panic_len = r.panic.as_ref().map_or(0, String::len);
-            if !r.log.is_empty() {
-                let drop = (r.log.len() / 4).max(1);
-                r.log.drain(..drop);
-            } else if r.backtrace.len() > 8 {
-                r.backtrace.truncate(8);
-            } else if r.reason.len() > 160 || r.task.len() > 32 || panic_len > 400 {
-                cut(&mut r.reason, 160);
-                cut(&mut r.task, 32);
-                r.panic.iter_mut().for_each(|p| cut(p, 400));
-            } else if panic_len > 120 {
-                r.panic.iter_mut().for_each(|p| cut(p, 120));
-            } else {
-                // Nothing left to shorten (never with the firmware's limits).
-                return Vec::new();
-            }
+    /// The record as kept and served (`hub/crash`), without its log.
+    pub fn record_json(&self, id: u32, recorded: Option<i64>) -> Result<String, ApiError> {
+        let mut w = Jw::value(900 + 2 * MAX_TEXT)?;
+        w.obj().key("id").num(id);
+        opt_num(&mut w, "recorded", recorded);
+        w.key("reset").str(&self.reset).key("kind").str(&self.kind).key("reason").str(cut(&self.reason, MAX_TEXT));
+        w.opt_str("panic", self.panic.as_deref().map(|p| cut(p, MAX_TEXT)));
+        w.key("firmware");
+        self.firmware.write(&mut w);
+        w.opt_str("boot_id", self.boot_id.as_deref());
+        opt_num(&mut w, "uptime_s", self.uptime_s.map(|u| u as i64));
+        opt_num(&mut w, "time", self.time);
+        opt_num(&mut w, "core", self.core.map(i64::from));
+        w.key("task").str(cut(&self.task, 32)).key("registers").obj();
+        for (k, v) in [("pc", self.pc), ("a0", self.a0), ("sp", self.sp), ("excvaddr", self.excvaddr)] {
+            w.key(k);
+            hex(&mut w, v);
         }
+        w.key("exccause").num(self.exccause).end_obj().key("backtrace").arr();
+        for &p in self.backtrace.iter().take(32) {
+            hex(&mut w, p);
+        }
+        w.end_arr().key("backtrace_corrupted").num(self.backtrace_corrupted).key("alloc_failures");
+        match self.alloc_failures {
+            Some(a) => w.obj().key("count").num(a.count).key("last_size").num(a.last_size).key("last_caps").num(a.last_caps).key("last_ms").num(a.last_ms).end_obj(),
+            None => w.null(),
+        };
+        w.key("coredump").raw(&self.coredump.map_or("null".into(), |d| d.json()));
+        w.end_obj();
+        w.finish_value()
+    }
+
+    /// The log lines as a JSON array within [`LOG_BUDGET`] (the newest).
+    pub fn log_json(&self) -> Result<String, ApiError> {
+        let (mut used, mut first) = (2, self.log.len());
+        for (i, l) in self.log.iter().enumerate().rev() {
+            // A line, its quotes and comma, its escapes (as `Jw` writes them).
+            used += l.len() + 3 + l.bytes().map(|b| matches!(b, b'"' | b'\\' | b'\n') as usize + 5 * (b < 0x20 && b != b'\n') as usize).sum::<usize>();
+            if used > LOG_BUDGET {
+                break;
+            }
+            first = i;
+        }
+        let mut w = Jw::value(LOG_BUDGET.min(used))?;
+        w.arr();
+        for l in &self.log[first..] {
+            w.str(l);
+        }
+        w.end_arr();
+        w.finish_value()
     }
 }
 
-fn cut(s: &mut String, max: usize) {
-    if s.len() > max {
-        let mut n = max;
-        while !s.is_char_boundary(n) {
-            n -= 1;
-        }
-        s.truncate(n);
-    }
+fn key(prefix: &str, id: u32) -> String {
+    format!("{prefix}{id}")
+}
+
+fn record_ids(s: &dyn kv::Kv) -> Vec<u32> {
+    s.prefix(RECORD_PREFIX).filter_map(|(k, _)| k[RECORD_PREFIX.len()..].parse().ok()).collect()
 }
 
 /// A kept record.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Stored {
+pub struct Kept {
     /// Its ID (grows across clears).
     pub id: u32,
     /// The operator (or Home Assistant) has seen it.
-    pub acked: bool,
-    /// When the hub stored it (unix time, if the clock was set).
-    pub recorded: Option<i64>,
-    /// The report.
-    pub report: Report,
+    pub seen: bool,
+    /// Its JSON ([`Report::record_json`]).
+    pub json: String,
 }
 
-impl Stored {
-    fn decode(id: u32, bytes: &[u8]) -> Option<Self> {
-        let v: J = serde_json::from_slice(bytes).ok()?;
-        Some(Self {
-            id,
-            acked: v.get("acked").and_then(J::as_bool).unwrap_or(false),
-            recorded: v.get("recorded").and_then(J::as_i64),
-            report: Report::from_json(&v)?,
-        })
+impl Kept {
+    /// Written by the firmware whose ELF SHA-256 is `elf_sha256`.
+    pub fn same_build(&self, elf_sha256: &str) -> bool {
+        // Quotes inside JSON strings are escaped: only the field matches.
+        !elf_sha256.is_empty() && self.json.contains(&format!("\"elf_sha256\":\"{elf_sha256}\""))
+    }
+
+    /// Its crash wrote `dump`.
+    pub fn wrote(&self, dump: &Coredump) -> bool {
+        self.json.contains(&format!("\"coredump\":{}", dump.json()))
     }
 }
 
-fn key(id: u32) -> String {
-    format!("{RECORD_PREFIX}{id}")
-}
-
 /// The kept records, newest first.
-pub fn list(kv: &dyn KvStore) -> Vec<Stored> {
-    let mut out: Vec<Stored> = kv::with(kv, |s| {
-        s.prefix(RECORD_PREFIX)
-            .filter_map(|(k, v)| Stored::decode(k[RECORD_PREFIX.len()..].parse().ok()?, v))
+pub fn list(kv: &dyn KvStore) -> Vec<Kept> {
+    let mut out: Vec<Kept> = kv::with(kv, |s| {
+        let ids = record_ids(s);
+        ids.into_iter()
+            .filter_map(|id| {
+                let json = String::from_utf8_lossy(s.get(&key(RECORD_PREFIX, id))?).into_owned();
+                Some(Kept { id, seen: s.get(&key(SEEN_PREFIX, id)).is_some(), json })
+            })
             .collect()
     });
     hub_vecmap::sort::sort_by(&mut out, |a, b| a.id > b.id);
     out
 }
 
+/// How many records are kept and how many of them were not seen yet (the
+/// records are not read).
+pub fn counts(kv: &dyn KvStore) -> (usize, usize) {
+    kv::with(kv, |s| {
+        let ids = record_ids(s);
+        let unseen = ids.iter().filter(|&&id| s.get(&key(SEEN_PREFIX, id)).is_none()).count();
+        (ids.len(), unseen)
+    })
+}
+
+/// The log lines of record `id` (a JSON array; `[]` without any).
+pub fn log(kv: &dyn KvStore, id: u32) -> String {
+    kv::with(kv, |s| s.get(&key(LOG_PREFIX, id)).map(|b| String::from_utf8_lossy(b).into_owned())).unwrap_or_else(|| "[]".into())
+}
+
 /// Keeps `report` (the oldest beyond [`KEEP`] go); returns its ID.
 pub fn store(kv: &dyn KvStore, report: &Report, now: Option<i64>) -> Result<u32, String> {
+    let log = report.log_json().map_err(|e| e.message)?;
     kv::with(kv, |s| {
         let seq = s.get(SEQ_KEY).and_then(|b| std::str::from_utf8(b).ok()?.parse::<u32>().ok());
-        let mut ids: Vec<u32> = s.prefix(RECORD_PREFIX).filter_map(|(k, _)| k[RECORD_PREFIX.len()..].parse().ok()).collect();
+        let mut ids = record_ids(s);
         let id = seq.into_iter().chain(ids.iter().copied()).max().unwrap_or(0).wrapping_add(1).max(1);
-        let bytes = report.encode(id, false, now);
-        if bytes.is_empty() {
-            return Err("crash record too large".to_string());
+        let json = report.record_json(id, now).map_err(|e| e.message)?;
+        let e = |e: std::io::Error| e.to_string();
+        s.put(SEQ_KEY, id.to_string().as_bytes()).map_err(e)?;
+        s.put(&key(RECORD_PREFIX, id), json.as_bytes()).map_err(e)?;
+        if !report.log.is_empty() {
+            s.put(&key(LOG_PREFIX, id), log.as_bytes()).map_err(e)?;
         }
-        s.put(SEQ_KEY, id.to_string().as_bytes()).map_err(|e| e.to_string())?;
-        s.put(&key(id), &bytes).map_err(|e| e.to_string())?;
         hub_vecmap::sort::sort(&mut ids);
-        for old in ids.iter().take((ids.len() + 1).saturating_sub(KEEP)) {
-            s.delete(&key(*old)).map_err(|e| e.to_string())?;
+        for &old in ids.iter().take((ids.len() + 1).saturating_sub(KEEP)) {
+            remove(s, old).map_err(e)?;
         }
         Ok(id)
     })
 }
 
+fn remove(s: &mut dyn kv::Kv, id: u32) -> std::io::Result<()> {
+    [RECORD_PREFIX, LOG_PREFIX, SEEN_PREFIX].iter().try_for_each(|p| s.delete(&key(p, id)))
+}
+
 /// Marks a record (`None`: all) seen; returns how many changed.
 pub fn ack(kv: &dyn KvStore, id: Option<u32>) -> Result<usize, String> {
-    let mut n = 0;
-    for r in list(kv).into_iter().filter(|r| !r.acked && id.is_none_or(|id| r.id == id)) {
-        let bytes = r.report.encode(r.id, true, r.recorded);
-        kv::with(kv, |s| s.put(&key(r.id), &bytes)).map_err(|e| e.to_string())?;
-        n += 1;
-    }
-    Ok(n)
+    kv::with(kv, |s| {
+        let ids: Vec<u32> = record_ids(s).into_iter().filter(|&r| id.is_none_or(|id| r == id) && s.get(&key(SEEN_PREFIX, r)).is_none()).collect();
+        ids.iter().try_for_each(|&r| s.put(&key(SEEN_PREFIX, r), b"1")).map_err(|e| e.to_string())?;
+        Ok(ids.len())
+    })
 }
 
 /// Removes a record (`None`: all); returns how many.
 pub fn clear(kv: &dyn KvStore, id: Option<u32>) -> Result<usize, String> {
-    let ids: Vec<u32> = list(kv).iter().map(|r| r.id).filter(|r| id.is_none_or(|id| *r == id)).collect();
-    kv::with(kv, |s| ids.iter().try_for_each(|r| s.delete(&key(*r)))).map_err(|e| e.to_string())?;
-    Ok(ids.len())
+    kv::with(kv, |s| {
+        let ids: Vec<u32> = record_ids(s).into_iter().filter(|&r| id.is_none_or(|id| r == id)).collect();
+        ids.iter().try_for_each(|&r| remove(s, r)).map_err(|e| e.to_string())?;
+        Ok(ids.len())
+    })
 }
 
 /// The ELF core file inside ESP-IDF's core dump image (its 24-byte header
@@ -421,100 +365,11 @@ pub fn base64(data: &[u8]) -> String {
     out
 }
 
-/// `"1 h 3 min"`.
-fn duration(s: u64) -> String {
-    match s {
-        0..60 => format!("{s} s"),
-        60..3600 => format!("{} min {} s", s / 60, s % 60),
-        3600..86_400 => format!("{} h {} min", s / 3600, s / 60 % 60),
-        _ => format!("{} d {} h", s / 86_400, s / 3600 % 24),
-    }
-}
-
-/// The Markdown report of `s` (an issue's body): firmware, when, why,
-/// where, the backtrace and how to decode it, the failed allocations and
-/// the log before the crash. `dump`: the core dump in flash is this
-/// crash's.
-pub fn report_text(s: &Stored, dump: bool) -> String {
-    let r = &s.report;
-    let f = &r.firmware;
-    let mut t = format!("### zigbee-rs hub crash report #{}\n\n", s.id);
-    let commit = if f.commit.is_empty() { "unknown".to_string() } else { f.commit.chars().take(12).collect() };
-    t += &format!("- **Firmware:** `{}`, commit `{commit}`, ELF SHA-256 `{}`\n", f.version, f.elf_sha256);
-    let when = match r.time {
-        Some(at) => format!("{} UTC", crate::clock::civil(at, 0)),
-        None => "clock not set".into(),
-    };
-    let up = r.uptime_s.map_or(String::new(), |u| format!(", {} after boot", duration(u)));
-    let boot = r.boot_id.as_ref().map_or(String::new(), |b| format!(" (boot `{b}`)"));
-    t += &format!("- **Crashed:** {when}{up}{boot}\n");
-    let kind = if r.kind.is_empty() { String::new() } else { format!(", {}", r.kind) };
-    t += &format!("- **Reset:** {}{kind}\n", r.reset.replace('_', " "));
-    if !r.reason.is_empty() {
-        t += &format!("- **Reason:** `{}`\n", r.reason.replace('`', "'"));
-    }
-    if let Some(p) = &r.panic {
-        t += &format!("- **Rust panic:** `{}`\n", p.replace('`', "'").replace('\n', " "));
-    }
-    let core = r.core.map_or(String::new(), |c| format!(" on core {c}"));
-    t += &format!("- **Task:** `{}`{core}\n", r.task);
-    t += &format!(
-        "- **Registers:** PC {} A0 {} SP {} EXCCAUSE {} EXCVADDR {}\n",
-        hex32(r.pc),
-        hex32(r.a0),
-        hex32(r.sp),
-        r.exccause,
-        hex32(r.excvaddr)
-    );
-    if let Some(a) = r.alloc_failures.filter(|a| a.count > 0) {
-        t += &format!(
-            "- **Failed allocations:** {}, the last {} B (caps 0x{:x}) {} after boot\n",
-            a.count,
-            a.last_size,
-            a.last_caps,
-            duration(u64::from(a.last_ms) / 1000)
-        );
-    }
-    if let Some(c) = &r.coredump {
-        t += &format!(
-            "- **Core dump:** {} B, task `{}`{}\n",
-            c.size,
-            c.task,
-            if dump { " (in the hub's flash: Settings › Diagnostics › Download)" } else { " (no longer in flash)" }
-        );
-    }
-    let bt: Vec<String> = r.backtrace.iter().map(|&p| hex32(p)).collect();
-    t += &format!("\nBacktrace{}:\n```\n{}\n```\n", if r.backtrace_corrupted { " (corrupted after the last frame)" } else { "" }, bt.join(" "));
-    // A failed assert() in an image built with silent assertions is a bare
-    // abort(): its caller is the assert's place.
-    let caller = r.abort_caller().map(hex32);
-    if let Some(c) = &caller {
-        t += &format!("\nThe abort's caller (a failed `assert()` in images with silent assertions): `{c}`\n");
-    }
-    let addrs: Vec<&str> = caller.iter().chain(bt.iter().filter(|p| Some(*p) != caller.as_ref())).map(String::as_str).collect();
-    let chip = f.chip();
-    let elf = match f.release() {
-        Some(v) if !f.commit.ends_with("-dirty") => format!(
-            "the ELF whose SHA-256 is `{}` (`ELF-SHA256SUMS`) in `zigbee-rs-hub-{v}-elf.tar.zst` of https://github.com/{REPOSITORY}/releases/tag/hub-v{v}",
-            f.elf_sha256
-        ),
-        _ => format!("the ELF of this build (SHA-256 `{}`)", f.elf_sha256),
-    };
-    t += &format!(
-        "\nDecode with {elf}:\n```\nxtensa-{chip}-elf-addr2line -pfiaC -e app.elf {}\n{}```\n",
-        addrs.join(" "),
-        if r.coredump.is_some() { "espcoredump.py info_corefile -c dump.elf app.elf\n" } else { "" }
-    );
-    if !r.log.is_empty() {
-        t += &format!("\n<details><summary>Log before the crash</summary>\n\n```\n{}\n```\n</details>\n", r.log.join("\n").replace("```", "'''"));
-    }
-    t
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use hub_store::Store;
+    use serde_json::{Value as J, json};
 
     fn sample() -> Report {
         Report {
@@ -522,7 +377,7 @@ mod tests {
             kind: "abort".into(),
             reason: "abort() was called at PC 0x421bd48c on core 0".into(),
             panic: None,
-            firmware: Firmware { version: "tbr-hub-0.4.5".into(), commit: "6fdd8a347586".into(), elf_sha256: "bc2143b1".repeat(8) },
+            firmware: Firmware { version: "tbr-hub-0.4.5".into(), commit: "6fdd8a347586".into(), elf_sha256: "bc2143b1".repeat(8), release: true },
             boot_id: Some("33977575".into()),
             uptime_s: Some(3725),
             time: Some(1_764_536_400),
@@ -536,40 +391,47 @@ mod tests {
             backtrace: vec![0x4037_c315, 0x4037_c2dd, 0x421b_d489],
             backtrace_corrupted: false,
             alloc_failures: Some(AllocFailures { count: 2, last_size: 4096, last_caps: 0x1800, last_ms: 5000 }),
-            coredump: Some(Coredump { size: 25_548, elf_sha256: "bc2143b1b".into(), pc: 0x4037_c318, task: "zrhp-link".into() }),
-            log: vec!["11-30 20:50:09 INFO ncp: up".into(), "+3.250 WARN app: retry".into()],
+            coredump: Some(Coredump { size: 25_548, checksum: 0x1234_abcd }),
+            log: vec!["11-30 20:50:09 INFO ncp: up".into(), "+3.250 WARN app: \"retry\"".into()],
         }
     }
 
     #[test]
-    fn a_record_survives_its_encoding() {
+    fn a_record_is_kept_as_the_json_the_api_serves() {
         let r = sample();
-        assert_eq!(Report::from_json(&r.to_json()), Some(r.clone()));
-        let s = Stored::decode(7, &r.encode(7, true, Some(5))).unwrap();
-        assert_eq!((s.id, s.acked, s.recorded), (7, true, Some(5)));
-        assert_eq!(s.report, r);
-        // Registers read as hex text or numbers; unknown fields are ignored.
-        let v = json!({"reset": "task_watchdog", "registers": {"pc": 1074_000_000u32, "a0": "0x10"}, "x": 1});
-        let o = Report::from_json(&v).unwrap();
-        assert_eq!((o.pc, o.a0, o.task.as_str(), o.coredump), (1_074_000_000, 0x10, "", None));
-        assert!(Report::from_json(&json!({"kind": "abort"})).is_none(), "a record has its reset");
+        let v: J = serde_json::from_str(&r.record_json(7, Some(5)).unwrap()).unwrap();
+        assert_eq!(
+            v,
+            json!({
+                "id": 7, "recorded": 5, "reset": "panic", "kind": "abort",
+                "reason": "abort() was called at PC 0x421bd48c on core 0", "panic": null,
+                "firmware": {"version": "tbr-hub-0.4.5", "commit": "6fdd8a347586", "elf_sha256": "bc2143b1".repeat(8), "release": true},
+                "boot_id": "33977575", "uptime_s": 3725, "time": 1_764_536_400, "core": 0, "task": "zrhp-link",
+                "registers": {"pc": "0x4037c318", "a0": "0x8037c2e0", "sp": "0x3fcb1960", "excvaddr": "0x00000000", "exccause": 0},
+                "backtrace": ["0x4037c315", "0x4037c2dd", "0x421bd489"], "backtrace_corrupted": false,
+                "alloc_failures": {"count": 2, "last_size": 4096, "last_caps": 6144, "last_ms": 5000},
+                "coredump": {"size": 25_548, "checksum": "1234abcd"},
+            })
+        );
+        let v: J = serde_json::from_str(&r.log_json().unwrap()).unwrap();
+        assert_eq!(v, json!(["11-30 20:50:09 INFO ncp: up", "+3.250 WARN app: \"retry\""]));
+        // Unknown values are nulls; long texts are cut.
+        let o = Report { reset: "task_watchdog".into(), panic: Some("é".repeat(3000)), ..Report::default() };
+        let v: J = serde_json::from_str(&o.record_json(1, None).unwrap()).unwrap();
+        assert_eq!((&v["recorded"], &v["time"], &v["coredump"], &v["alloc_failures"]), (&J::Null, &J::Null, &J::Null, &J::Null));
+        assert_eq!(v["panic"].as_str().unwrap().len(), MAX_TEXT);
     }
 
     #[test]
-    fn a_large_record_loses_its_oldest_log_lines_first() {
+    fn a_long_log_keeps_its_newest_lines_within_the_budget() {
         let mut r = sample();
-        r.log = (0..200).map(|i| format!("line {i:03} {}", "x".repeat(40))).collect();
-        let b = r.encode(1, false, None);
-        assert!(b.len() <= MAX_RECORD_BYTES, "{}", b.len());
-        let s = Stored::decode(1, &b).unwrap();
-        assert!(!s.report.log.is_empty() && s.report.log.len() < 200);
-        assert!(s.report.log.last().unwrap().starts_with("line 199"), "the newest lines stay");
-        assert_eq!(s.report.backtrace, r.backtrace);
-        // Long texts are cut once the log is gone.
-        r.log.clear();
-        r.panic = Some("é".repeat(3000));
-        let s = Stored::decode(1, &r.encode(1, false, None)).unwrap();
-        assert!(s.report.panic.unwrap().len() <= 400);
+        r.log = (0..200).map(|i| format!("line {i:03} \"{}\"", "x".repeat(40))).collect();
+        let t = r.log_json().unwrap();
+        assert!(t.len() <= LOG_BUDGET, "{}", t.len());
+        let v: Vec<String> = serde_json::from_str(&t).unwrap();
+        assert!(v.len() > 40 && v.len() < 200 && t.len() > LOG_BUDGET - 60, "{} lines, {} bytes", v.len(), t.len());
+        assert!(v.last().unwrap().starts_with("line 199"), "the newest lines stay");
+        assert_eq!(&v[..], &r.log[200 - v.len()..]);
     }
 
     #[test]
@@ -582,19 +444,41 @@ mod tests {
         }
         let l = list(&kv);
         assert_eq!(l.iter().map(|r| r.id).collect::<Vec<_>>(), vec![5, 4, 3]);
-        assert_eq!(l[0].report.uptime_s, Some(4));
-        assert_eq!(l[0].recorded, Some(104));
-        assert!(l.iter().all(|r| !r.acked));
+        let v: J = serde_json::from_str(&l[0].json).unwrap();
+        assert_eq!((&v["uptime_s"], &v["recorded"]), (&json!(4), &json!(104)));
+        assert!(l.iter().all(|r| !r.seen));
+        assert_eq!(counts(&kv), (3, 3));
+        assert!(log(&kv, 5).contains("ncp: up"));
+        assert_eq!(log(&kv, 1), "[]", "evicted with its record");
         assert_eq!(ack(&kv, Some(4)), Ok(1));
         assert_eq!(ack(&kv, Some(4)), Ok(0));
-        assert_eq!(list(&kv).iter().map(|r| r.acked).collect::<Vec<_>>(), vec![false, true, false]);
+        assert_eq!(list(&kv).iter().map(|r| r.seen).collect::<Vec<_>>(), vec![false, true, false]);
+        assert_eq!(counts(&kv), (3, 2));
         assert_eq!(ack(&kv, None), Ok(2));
         assert_eq!(clear(&kv, Some(3)), Ok(1));
         assert_eq!(list(&kv).iter().map(|r| r.id).collect::<Vec<_>>(), vec![5, 4]);
         assert_eq!(clear(&kv, None), Ok(2));
         assert!(list(&kv).is_empty());
-        // After a clear the next crash does not reuse an ID a client saw.
-        assert_eq!(store(&kv, &sample(), None), Ok(6));
+        assert_eq!(counts(&kv), (0, 0));
+        // After a clear the next crash does not reuse an ID a client saw;
+        // nothing of the cleared ones is left behind.
+        assert_eq!(store(&kv, &Report { log: Vec::new(), ..sample() }, None), Ok(6));
+        assert_eq!(counts(&kv), (1, 1));
+        assert_eq!(kv::with(&kv, |s| s.prefix("crash/").map(|(k, _)| k.to_string()).collect::<Vec<_>>()), ["crash/r/6", "crash/seq"]);
+    }
+
+    #[test]
+    fn a_record_knows_its_build_and_its_core_dump() {
+        let r = sample();
+        let k = Kept { id: 1, seen: false, json: r.record_json(1, None).unwrap() };
+        assert!(k.same_build(&"bc2143b1".repeat(8)));
+        assert!(!k.same_build("bc2143b1") && !k.same_build(""));
+        assert!(k.wrote(&Coredump { size: 25_548, checksum: 0x1234_abcd }));
+        assert!(!k.wrote(&Coredump { size: 25_548, checksum: 0x1234_abce }));
+        // A panic message quoting a field cannot pass for it.
+        let r = Report { panic: Some(format!("\"elf_sha256\":\"{}\"", "00".repeat(32))), coredump: None, ..sample() };
+        let k = Kept { id: 1, seen: false, json: r.record_json(1, None).unwrap() };
+        assert!(!k.same_build(&"00".repeat(32)));
     }
 
     #[test]
@@ -619,55 +503,11 @@ mod tests {
     }
 
     #[test]
-    fn the_report_names_the_build_and_how_to_decode_it() {
-        let s = Stored { id: 3, acked: false, recorded: None, report: sample() };
-        let t = report_text(&s, true);
-        for want in [
-            "crash report #3",
-            "`tbr-hub-0.4.5`, commit `6fdd8a347586`",
-            "2025-11-30 21:00:00 UTC, 1 h 2 min after boot (boot `33977575`)",
-            "panic, abort",
-            "`abort() was called at PC 0x421bd48c on core 0`",
-            "`zrhp-link` on core 0",
-            "PC 0x4037c318 A0 0x8037c2e0 SP 0x3fcb1960",
-            "Failed allocations:** 2, the last 4096 B (caps 0x1800) 5 s after boot",
-            "0x4037c315 0x4037c2dd 0x421bd489",
-            "`zigbee-rs-hub-0.4.5-elf.tar.zst` of https://github.com/faronov/zigbee-rs-hub/releases/tag/hub-v0.4.5",
-            "The abort's caller (a failed `assert()` in images with silent assertions): `0x421bd48c`",
-            "xtensa-esp32s3-elf-addr2line -pfiaC -e app.elf 0x421bd48c 0x4037c315 0x4037c2dd 0x421bd489",
-            "espcoredump.py info_corefile -c dump.elf app.elf",
-            "Download)",
-            "+3.250 WARN app: retry",
-        ] {
-            assert!(t.contains(want), "{want:?} not in:\n{t}");
-        }
-        // A Dongle Max development build without a core dump.
-        let mut r = sample();
-        r.firmware = Firmware { version: "zrh-donglem-0.4.5".into(), commit: "abc-dirty".into(), elf_sha256: "12".repeat(32) };
-        r.coredump = None;
-        r.time = None;
-        r.reason = "LoadProhibited".into();
-        let t = report_text(&Stored { id: 1, acked: true, recorded: None, report: r }, false);
-        assert!(t.contains("xtensa-esp32-elf-addr2line") && t.contains("the ELF of this build") && t.contains("clock not set"), "{t}");
-        assert!(!t.contains("espcoredump") && !t.contains("abort's caller"), "{t}");
-    }
-
-    #[test]
     fn base64_as_the_standard_alphabet_with_padding() {
         use base64::Engine;
         let data: Vec<u8> = (0..=255u8).chain(0..7).collect();
         for n in [0, 1, 2, 3, 4, 5, 262] {
             assert_eq!(base64(&data[..n]), base64::engine::general_purpose::STANDARD.encode(&data[..n]), "{n} bytes");
         }
-    }
-
-    #[test]
-    fn firmware_identity_helpers() {
-        let f = Firmware { version: "tbr-hub-0.5.0-rc.1".into(), commit: String::new(), elf_sha256: "ABCDEF0123".into() };
-        assert_eq!(f.release(), Some("0.5.0-rc.1"));
-        assert!(f.same_elf("abcdef012"));
-        assert!(!f.same_elf("abcdef0"), "too short a prefix");
-        assert!(!f.same_elf("abcdef013"));
-        assert_eq!(Firmware { version: "custom".into(), ..f }.release(), None);
     }
 }

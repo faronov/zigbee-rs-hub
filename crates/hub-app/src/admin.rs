@@ -847,9 +847,9 @@ impl Admin {
                 Err(e) => Err(e),
             },
             "hub/developer/set" => self.set_developer(&**ctx.records, ctx.api, &ctx.out, v),
-            "hub/crash" => Ok(self.crashes(&**ctx.records)),
-            "hub/crash/coredump" => self.coredump_chunk(&**ctx.records, v),
-            "hub/crash/ack" | "hub/crash/clear" => self.crash_done(&**ctx.records, &ctx.out, head.ty == "hub/crash/clear", v),
+            "hub/crash" | "hub/crash/coredump" | "hub/crash/ack" | "hub/crash/clear" => {
+                return vec![self.crash(&**ctx.records, &ctx.out, id, &head.ty, v).unwrap_or_else(|e| frame(id, Err(e)))];
+            }
             "hub/wifi/set" => self.wifi(v),
             "hub/token/rotate" => self.rotate_token(ctx.api),
             "hub/reboot" => self.platform().and_then(|p| p.reboot().map_err(|e| ApiError::new("failed", e))).map(|_| json!({"rebooting": true})),
@@ -904,15 +904,9 @@ impl Admin {
             o.insert("time_synced".into(), hub_devices::device::time_synced().into());
             o.insert("boot_id".into(), format!("{:08x}", self.boot_id).into());
             if let Some(c) = o.get_mut("crash").and_then(J::as_object_mut) {
-                let kept = crash::list(&**ctx.records);
-                c.insert("records".into(), kept.len().into());
-                c.insert("unacked".into(), kept.iter().filter(|r| !r.acked).count().into());
-                c.insert(
-                    "last".into(),
-                    kept.first().map_or(J::Null, |r| {
-                        json!({"id": r.id, "reset": r.report.reset, "reason": r.report.reason, "time": r.report.time, "version": r.report.firmware.version})
-                    }),
-                );
+                let (records, unacked) = crash::counts(&**ctx.records);
+                c.insert("records".into(), records.into());
+                c.insert("unacked".into(), unacked.into());
             }
         }
         v
@@ -930,94 +924,109 @@ impl Admin {
     }
 
     /// The core dump in flash and the kept record whose crash wrote it.
-    fn coredump_owner(&self, kept: &[crash::Stored]) -> Option<(crash::Coredump, Option<u32>)> {
+    fn coredump_owner(&self, kept: &[crash::Kept]) -> Option<(crash::Coredump, Option<u32>)> {
         let d = self.platform.as_ref()?.coredump()?;
-        let owner = kept.iter().find(|r| r.report.coredump.as_ref().is_some_and(|c| c.same(&d))).map(|r| r.id);
-        Some((d, owner))
+        Some((d, kept.iter().find(|r| r.wrote(&d)).map(|r| r.id)))
     }
 
-    /// `hub/crash`: the kept records (newest first) with their reports,
-    /// the core dump and the running firmware.
+    /// `hub/crash*` (written as text: no JSON tree of the records).
     #[inline(never)]
-    fn crashes(&self, kv: &dyn KvStore) -> J {
-        let kept = crash::list(kv);
-        let running = self.platform.as_ref().and_then(|p| p.firmware());
-        let dump = self.coredump_owner(&kept);
-        let owner = dump.as_ref().and_then(|d| d.1);
-        let same = |sha: &str| running.as_ref().map(|f| f.same_elf(sha));
-        let records: Vec<J> = kept
-            .iter()
-            .map(|r| {
-                let mut v = r.report.to_json();
-                v["id"] = r.id.into();
-                v["acked"] = r.acked.into();
-                v["recorded"] = r.recorded.into();
-                v["running"] = same(&r.report.firmware.elf_sha256).into();
-                v["coredump_available"] = (owner == Some(r.id)).into();
-                v["report"] = crash::report_text(r, owner == Some(r.id)).into();
-                v
-            })
-            .collect();
-        let coredump = dump.map(|(d, owner)| {
-            json!({
-                "size": d.size, "elf_sha256": d.elf_sha256, "pc": format!("0x{:08x}", d.pc), "task": d.task,
-                "record": owner, "mismatch": owner.is_none(), "running": same(&d.elf_sha256),
-            })
-        });
-        let firmware = running.map(|f| json!({"version": f.version, "commit": f.commit, "elf_sha256": f.elf_sha256}));
-        json!({"records": records, "coredump": coredump, "firmware": firmware})
-    }
-
-    /// `hub/crash/coredump`: `length` bytes (default 4 KiB, at most 8 KiB)
-    /// of the core dump's ELF from `offset`, base64.
-    #[inline(never)]
-    fn coredump_chunk(&self, kv: &dyn KvStore, v: &J) -> Result<J, ApiError> {
-        let p = self.platform()?;
-        let (d, owner) = self.coredump_owner(&crash::list(kv)).ok_or_else(|| ApiError::new("not_found", "no core dump in flash"))?;
-        let offset = num::<usize>(v, "offset")?.unwrap_or(0);
-        let length = num::<usize>(v, "length")?.unwrap_or(crash::CHUNK_DEFAULT).clamp(1, crash::CHUNK_MAX);
-        if offset > d.size {
-            return Err(bad(format!("offset: at most {}", d.size)));
-        }
-        let mut buf = vec![0u8; length.min(d.size - offset)];
-        let n = p.coredump_read(offset, &mut buf).map_err(|e| ApiError::new("failed", e))?;
-        buf.truncate(n);
-        Ok(json!({
-            "offset": offset, "size": d.size, "done": offset + n >= d.size,
-            "data": crash::base64(&buf),
-            "elf_sha256": d.elf_sha256, "record": owner, "mismatch": owner.is_none(),
-        }))
-    }
-
-    /// `hub/crash/ack` (`record`, default all: seen) and `hub/crash/clear`
-    /// (`record`, default all: removed; with the record that owns the core
-    /// dump, or `coredump: true`, the dump is erased).
-    #[inline(never)]
-    fn crash_done(&self, kv: &dyn KvStore, out: &Out, clear: bool, v: &J) -> Result<J, ApiError> {
-        let id = num::<u32>(v, "record")?;
-        let failed = |e: String| ApiError::new("failed", e);
-        let kept = crash::list(kv);
-        if let Some(id) = id
-            && !kept.iter().any(|r| r.id == id)
+    fn crash(&self, kv: &dyn KvStore, out: &Out, id: u64, ty: &str, v: &J) -> Result<String, ApiError> {
+        let record = num::<u32>(v, "record")?;
+        let mut kept = crash::list(kv);
+        if let Some(r) = record
+            && !kept.iter().any(|k| k.id == r)
         {
-            return Err(ApiError::new("not_found", format!("no crash record {id}")));
+            return Err(ApiError::new("not_found", format!("no crash record {r}")));
         }
-        let result = if clear {
-            let owner = self.coredump_owner(&kept).map(|d| d.1);
-            let erase = flag(v, "coredump", false)? || (id.is_none() && owner.is_some()) || owner.flatten().is_some_and(|o| Some(o) == id);
-            let n = crash::clear(kv, id).map_err(failed)?;
-            if erase {
-                self.platform()?.coredump_erase().map_err(failed)?;
+        let dump = self.coredump_owner(&kept);
+        let failed = |e: String| ApiError::new("failed", e);
+        match ty {
+            "hub/crash" => {
+                let running = self.platform.as_ref().and_then(|p| p.firmware());
+                let log = record.map(|r| crash::log(kv, r));
+                kept.retain(|k| record.is_none_or(|r| k.id == r));
+                let size = kept.iter().map(|k| k.json.len() + 80).sum::<usize>() + log.as_ref().map_or(0, String::len) + 400;
+                let mut w = Jw::result(id, size)?;
+                w.obj().key("records").arr();
+                for k in &kept {
+                    w.obj().key("acked").num(k.seen).key("running");
+                    match &running {
+                        Some(f) => w.num(k.same_build(&f.elf_sha256)),
+                        None => w.null(),
+                    };
+                    w.key("coredump_available").num(dump.as_ref().is_some_and(|d| d.1 == Some(k.id)));
+                    // The stored object's members after these.
+                    w.raw(&k.json[1..k.json.len() - 1]);
+                    if let Some(l) = &log {
+                        w.key("log").raw(l);
+                    }
+                    w.end_obj();
+                }
+                w.end_arr().key("coredump");
+                match &dump {
+                    Some((d, owner)) => {
+                        w.obj().key("size").num(d.size).key("checksum").str(&format!("{:08x}", d.checksum)).key("record");
+                        match owner {
+                            Some(o) => w.num(o),
+                            None => w.null(),
+                        };
+                        w.key("mismatch").num(owner.is_none()).end_obj()
+                    }
+                    None => w.null(),
+                };
+                w.key("firmware");
+                match &running {
+                    Some(f) => f.write(&mut w),
+                    None => {
+                        w.null();
+                    }
+                }
+                w.end_obj();
+                w.finish()
             }
-            json!({"cleared": n, "coredump_erased": erase})
-        } else {
-            json!({"acked": crash::ack(kv, id).map_err(failed)?})
-        };
-        let kept = crash::list(kv);
-        out(JobOut::Event(json!({
-            "topic": "crash_updated", "records": kept.len(), "unacked": kept.iter().filter(|r| !r.acked).count(),
-        })));
-        Ok(result)
+            "hub/crash/coredump" => {
+                let p = self.platform()?;
+                let (d, owner) = dump.ok_or_else(|| ApiError::new("not_found", "no core dump in flash"))?;
+                let offset = num::<usize>(v, "offset")?.unwrap_or(0);
+                let length = num::<usize>(v, "length")?.unwrap_or(crash::CHUNK_DEFAULT).clamp(1, crash::CHUNK_MAX);
+                if offset > d.size {
+                    return Err(bad(format!("offset: at most {}", d.size)));
+                }
+                let mut buf = vec![0u8; length.min(d.size - offset)];
+                let n = p.coredump_read(offset, &mut buf).map_err(failed)?;
+                buf.truncate(n);
+                let data = crash::base64(&buf);
+                drop(buf);
+                let mut w = Jw::result(id, data.len() + 160)?;
+                w.obj().key("offset").num(offset).key("size").num(d.size).key("done").num(offset + n >= d.size).key("record");
+                match owner {
+                    Some(o) => w.num(o),
+                    None => w.null(),
+                };
+                w.key("mismatch").num(owner.is_none()).key("data").str(&data).end_obj();
+                w.finish()
+            }
+            _ => {
+                let mut w = Jw::result(id, 120)?;
+                if ty == "hub/crash/clear" {
+                    // With the record that owns the core dump (or all, or
+                    // `coredump: true`) the dump goes too.
+                    let owner = dump.map(|d| d.1);
+                    let erase = flag(v, "coredump", false)? || (record.is_none() && owner.is_some()) || owner.flatten().is_some_and(|o| Some(o) == record);
+                    let n = crash::clear(kv, record).map_err(failed)?;
+                    if erase {
+                        self.platform()?.coredump_erase().map_err(failed)?;
+                    }
+                    w.obj().key("cleared").num(n).key("coredump_erased").num(erase).end_obj();
+                } else {
+                    w.obj().key("acked").num(crash::ack(kv, record).map_err(failed)?).end_obj();
+                }
+                let (records, unacked) = crash::counts(kv);
+                out(JobOut::Event(json!({"topic": "crash_updated", "records": records, "unacked": unacked})));
+                w.finish()
+            }
+        }
     }
 
     fn logs(&self, v: &J) -> Result<J, ApiError> {

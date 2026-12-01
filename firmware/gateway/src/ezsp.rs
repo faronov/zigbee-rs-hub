@@ -133,9 +133,17 @@ fn printable(b: &[u8]) -> String {
 
 /// Run the probe (on its own thread: the host keeps a few KiB on the stack).
 pub fn info(init: bool) -> String {
-    let run = hub_coord::thread::spawn("ezsp-probe", 12 * 1024, move || probe(init));
+    on_thread(move || probe(init))
+}
+
+/// `f` on a thread of its own (the host keeps a few KiB on the stack).
+fn on_thread(f: impl FnOnce() -> String + Send + 'static) -> String {
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    let run = hub_coord::thread::spawn("ezsp-probe", 12 * 1024, move || {
+        let _ = tx.send(f());
+    });
     match run.map(|h| h.join()) {
-        Ok(Ok(s)) => s,
+        Ok(Ok(())) => rx.try_recv().unwrap_or_default(),
         Ok(Err(_)) => "probe thread panicked\r\n".into(),
         Err(e) => format!("probe thread: {e}\r\n"),
     }
@@ -356,12 +364,7 @@ pub fn config(sets: &[&str]) -> String {
             None => return format!("bad `{a}`: ID=value, e.g. 0x06=16\r\n"),
         }
     }
-    let run = hub_coord::thread::spawn("ezsp-probe", 12 * 1024, move || config_run(pairs));
-    match run.map(|h| h.join()) {
-        Ok(Ok(s)) => s,
-        Ok(Err(_)) => "probe thread panicked\r\n".into(),
-        Err(e) => format!("probe thread: {e}\r\n"),
-    }
+    on_thread(move || config_run(pairs))
 }
 
 fn config_run(pairs: Vec<(ConfigId, u16)>) -> String {

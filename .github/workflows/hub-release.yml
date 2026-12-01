@@ -17,7 +17,9 @@ name: Hub release
 # web console) and the otadata sector that selects it; the ELFs of the hub
 # images (zigbee-rs-hub-<version>-elf.tar.zst with ELF-SHA256SUMS: a crash
 # report's ELF SHA-256 names the file that decodes its backtrace and core
-# dump); release-manifest.json (the web flasher's input) and SHA256SUMS.
+# dump; a tagged run builds with ZRH_RELEASE=1, so the images' crash
+# reports point at this archive); release-manifest.json (the web flasher's
+# input) and SHA256SUMS.
 #
 # Dongle Max assets: on by default; the repository variable
 # HUB_RELEASE_DONGLEM=false leaves them out of a tagged release (the
@@ -82,6 +84,9 @@ env:
     CARGO_TERM_COLOR: always
     XTENSA_RUST: "1.90.0.0"
     ESPTOOL_VERSION: "5.1.0"
+    # Release builds (firmware/espapp/build.rs): their crash reports name the
+    # release's ELF archive. Not for dry runs, whose ELFs are not published.
+    ZRH_RELEASE: ${{ github.event_name == 'push' && '1' || '0' }}
 
 jobs:
     build:

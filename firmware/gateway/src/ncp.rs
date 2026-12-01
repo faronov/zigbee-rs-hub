@@ -338,10 +338,13 @@ const DETECT_STACK: usize = 16 * 1024;
 /// thread of its own, joined).
 pub fn boot_detect(board: &BoardProfile) -> Detection {
     let b = *board;
-    let run = hub_coord::thread::spawn("ncp-detect", DETECT_STACK, move || detect_now(&b));
-    match run.map(|h| h.join()) {
-        Ok(Ok(d)) => d,
-        Ok(Err(_)) | Err(_) => {
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    let run = hub_coord::thread::spawn("ncp-detect", DETECT_STACK, move || {
+        let _ = tx.send(detect_now(&b));
+    });
+    match run.ok().and_then(|h| h.join().ok()).and_then(|()| rx.try_recv().ok()) {
+        Some(d) => d,
+        None => {
             // No probe ran (or it panicked): the last backend, parked.
             error!("ncp: the backend detection failed; the UART stays parked");
             lines::reset_to_app();

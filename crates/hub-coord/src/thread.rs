@@ -18,20 +18,25 @@ pub fn set_namer(namer: Namer) {
     let _ = NAMER.set(namer);
 }
 
-fn builder(name: &str, stack: usize) -> Builder {
-    let b = Builder::new().name(name.into());
-    if stack > 0 { b.stack_size(stack) } else { b }
+/// `Builder::new().name(name).stack_size(stack).spawn(f)`, named on the
+/// RTOS too. A thread with a result sends it back (a channel).
+pub fn spawn(
+    name: &str,
+    stack: usize,
+    f: impl FnOnce() + Send + 'static,
+) -> io::Result<JoinHandle<()>> {
+    spawn_boxed(name, stack, Box::new(f))
 }
 
-/// `Builder::new().name(name).stack_size(stack).spawn(f)` (`stack` 0: the
-/// platform's default), named on the RTOS too.
-pub fn spawn<F, T>(name: &str, stack: usize, f: F) -> io::Result<JoinHandle<T>>
-where
-    F: FnOnce() -> T + Send + 'static,
-    T: Send + 'static,
-{
+/// The one body (std's spawn is generic: one instance for all threads).
+#[inline(never)]
+fn spawn_boxed(
+    name: &str,
+    stack: usize,
+    f: Box<dyn FnOnce() + Send>,
+) -> io::Result<JoinHandle<()>> {
     let restore = NAMER.get().map(|namer| namer(name));
-    let spawned = builder(name, stack).spawn(f);
+    let spawned = Builder::new().name(name.into()).stack_size(stack).spawn(f);
     if let Some(restore) = restore {
         restore();
     }
@@ -52,20 +57,16 @@ mod tests {
     #[test]
     fn the_thread_has_its_name_and_the_namer_sees_it() {
         super::set_namer(namer);
-        let h = super::spawn("zrhp-link", 64 * 1024, || {
-            std::thread::current().name().map(str::to_string)
+        let (tx, rx) = std::sync::mpsc::channel();
+        let h = super::spawn("zrhp-link", 64 * 1024, move || {
+            tx.send(std::thread::current().name().map(str::to_string))
+                .unwrap();
         })
         .unwrap();
-        assert_eq!(h.join().unwrap().as_deref(), Some("zrhp-link"));
+        h.join().unwrap();
+        assert_eq!(rx.recv().unwrap().as_deref(), Some("zrhp-link"));
         let named = NAMED.lock().unwrap().clone();
         let at = named.iter().position(|n| n == "zrhp-link").unwrap();
         assert_eq!(named[at + 1], "restored");
-        assert_eq!(
-            super::spawn("default-stack", 0, || 7)
-                .unwrap()
-                .join()
-                .unwrap(),
-            7
-        );
     }
 }

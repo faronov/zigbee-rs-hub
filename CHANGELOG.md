@@ -12,16 +12,19 @@ install instructions and the list of merged pull requests. A pre-release
 
 - **Crash reports** (API 1.7, [`docs/crash-reports.md`](docs/crash-reports.md)).
   A crash leaves a report that names the firmware that crashed (version,
-  commit, ELF SHA-256: a report survives a reflash, and until now a later
-  build showed an older build's crash as its own), when (the crashed
+  commit, `-dirty` for a modified tree, ELF SHA-256, release build or not:
+  a report survives a reflash, and until now a later build showed an
+  older build's crash as its own), when (the crashed
   boot's ID, uptime and time), why (panic, watchdog; the exception, abort
   or assert text; the Rust panic message, now with its thread, which the
   hub showed only at the boot right after), where (task, registers and a
   backtrace of up to 16 frames), the failed allocations and the last log
   lines before the crash (kept across the reset in RTC memory). The hub
-  keeps the last three until they are cleared; Settings › Diagnostics ›
-  Crashes shows them with **Copy report** (Markdown with the decode
-  commands) and, on the Thread BR board's S3, **Download coredump** (the
+  keeps the last three until they are cleared (as the JSON it serves:
+  replies are written around the stored text, `no_space` rather than an
+  abort when memory is short); Settings › Diagnostics › Crashes shows them
+  with **Copy report** (Markdown with the decode commands, written by the
+  page) and, on the Thread BR board's S3, **Download coredump** (the
   core dump in flash was readable only from a flash backup, and nothing
   said which crash wrote it). Every release now has
   `zigbee-rs-hub-<version>-elf.tar.zst` with the images' ELFs to decode
