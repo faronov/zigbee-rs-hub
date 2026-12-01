@@ -254,6 +254,13 @@ install instructions and the list of merged pull requests. A pre-release
   read as `01`, is refused too.
 
 
+- An uploaded definition (`definitions/upload`) whose Green Power clause
+  has an IEEE prefix that is not hex no longer stops the hub (zdefc
+  refuses such a prefix; the hub's decoder did not check it): the
+  prefix matches no device. The same for a stored device whose
+  self-description hash is not hex.
+
+
 - **A backup or migration file with another character in a hex field**
   (an address, a key, the PAN ID: `é`, `€`) no longer stops the hub:
   such a character could split a digit pair, and `network/restore`,
