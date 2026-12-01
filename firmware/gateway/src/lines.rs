@@ -78,6 +78,18 @@ fn pulse(c: &NcpControl) {
     }
 }
 
+/// Hold the NCP in reset (loader line released): idle while the hub runs
+/// on a remote radio.
+#[cfg(feature = "remote-radio")]
+pub fn hold_in_reset() {
+    with(|c| {
+        drive(&c.boot(), false);
+        if let Some(r) = &c.reset {
+            drive(r, true);
+        }
+    });
+}
+
 /// Reset the NCP into its application: loader line released, reset pulse.
 pub fn reset_to_app() {
     with(|c| {

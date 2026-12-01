@@ -38,7 +38,13 @@ method can remain Gecko in both cases. The onboard H2 cannot run TI's or
 Silicon Labs' NCP firmware.
 
 Every image, at every flash size, compiles **one backend**. There is no
-automatic protocol probing that resets an unknown coordinator. Do not fork
+automatic protocol probing that resets an unknown coordinator. A remote
+radio over TCP (`docs/remote-radio.md`) is another transport, not another
+backend: the S3 images run ZRHP radios behind a serial-over-TCP bridge
+too, the Dongle-M image ZRHP and EZSP ones. The S3's EZSP backend (feature
+`ezsp`) is in no image: the 8 MB image with it measured 3,196,064 B, more
+than its 3 MiB slot. The remote radio costs the 8 MB image about
+44 KB and the Dongle-M image about 47 KB (CI). Do not fork
 the device engine or scatter vendor checks through the UI.
 
 ## 2. Target hardware and readiness

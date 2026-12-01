@@ -15,6 +15,14 @@ The same hub application also runs on the **SONOFF Dongle Max** (classic
 ESP32 + EFR32MG24 with SONOFF's stock EmberZNet NCP) through the EZSP
 backend ([docs/dongle-max.md](docs/dongle-max.md)).
 
+Either board can also run on a **remote radio**: a Zigbee radio behind a
+serial-over-TCP bridge on the LAN (ESPHome `stream_server`, XZG/ZigStar,
+Tasmota; Zigbee2MQTT's `tcp://host:6638`), e.g. the radio of an old ESP32
+gateway too small for the hub ([docs/remote-radio.md](docs/remote-radio.md);
+Settings › Zigbee radio; ZRHP radios on both boards, EmberZNet (EZSP) on
+the Dongle Max; Ethernet recommended, the bridges are unauthenticated plain
+TCP).
+
 ## Hardware
 
 | Hardware | Host | Radio / backend | Image | Install | State |
@@ -167,20 +175,21 @@ The application runs on a coordinator backend chosen at build time
 
 | Build | Backend features | Notes |
 |---|---|---|
-| `tbr-hub` (Thread BR board) | `zrhp` (default; exactly one, else `compile_error!`) | the H2 NCP speaks ZRHP; not marked in the image (`app`, `mqtt`, `advanced`, `ota`, `ota-store` are) |
-| `hub-app` | `zrhp` (default), `ezsp`, `znp`, any together, or none | `App::start_backend(Backend::zrhp(hub) / Backend::ezsp(…) / Backend::znp(…))`; `App::start`/`start_with` need `zrhp` |
+| `tbr-hub` (Thread BR board) | `zrhp` (default, required: the H2 speaks ZRHP; not marked in the image), `remote-radio` (default: a remote radio over TCP, `docs/remote-radio.md`; not marked), optional `ezsp` (EZSP on a remote radio; marked; in no image: it does not fit the slots) | the H2 NCP, or a remote radio over TCP (ZRHP; EZSP with `ezsp`); `app`, `mqtt`, `advanced`, `ota`, `ota-store`, `ezsp` are marked in the image |
+| `hub-app` | `zrhp` (default), `ezsp`, `znp`, any together, or none; `remote-radio` (default) | `App::start_backend(Backend::zrhp(hub) / Backend::ezsp(…) / Backend::znp(…))`, `.remote(link)` on a remote radio (`remote-radio`); `App::start`/`start_with` need `zrhp` |
 | `hub-mqtt`, `hub-ota` | none | link no hub-ncp or zigbee-zrhp (CI checks the tree) |
-| `hubctl` | `zrhp` + `ezsp` + `znp` | `--sim` / `--serial` (ZRHP); `--backend ezsp --sim` (the EZSP simulated NCP, `serve`); `--backend znp --sim` or `--serial PATH` (a TI Z-Stack 3.x.0 coordinator stick, `serve`) |
-| `zrh-donglem` (Dongle Max) | `ezsp` (hub-app `ezsp`, `advanced`, `ota-store`) | the hub app on SONOFF's stock EmberZNet NCP (`docs/dongle-max.md`); no ZRHP code |
+| `hubctl` | `zrhp` + `ezsp` + `znp` + `remote-radio` | `--sim` / `--serial` / `--tcp` (ZRHP); `--backend ezsp --sim` (the EZSP simulated NCP, `serve`) or `--tcp` (a remote EmberZNet NCP); `--backend znp --sim` or `--serial PATH` (a TI Z-Stack 3.x.0 coordinator stick, `serve`) |
+| `zrh-donglem` (Dongle Max) | `ezsp` (hub-app `ezsp`, `advanced`, `ota-store`), `remote-radio` (default; `--no-default-features`: a lite edition without it); `zrh-slzb06` the same without `remote-radio` (`--features remote-radio` adds it) | the hub app on SONOFF's stock EmberZNet NCP (`docs/dongle-max.md`); no ZRHP code |
 
 ```sh
-cargo test -p hub-app                                         # ZRHP, OTA store (defaults)
-cargo test -p hub-app --no-default-features --features zrhp   # the 4 MB images' app
-cargo test -p hub-app --features ezsp                         # + EZSP: one suite on both backends
-cargo test -p hub-app --features ezsp,znp                     # + ZNP: the suite on all three
-cargo build -p hub-app --no-default-features                  # an app without a backend
-hubctl --backend ezsp --sim --sim-devices serve               # the app on the EZSP simulated NCP
-hubctl --backend znp --serial /dev/ttyUSB0 serve              # the app on a Z-Stack coordinator stick
+cargo test -p hub-app                                                       # ZRHP, OTA store, remote radio (defaults)
+cargo test -p hub-app --no-default-features --features zrhp,remote-radio    # the 4 MB images' app
+cargo test -p hub-app --no-default-features --features zrhp,ezsp,ota-store  # without the remote radio (SLZB-06)
+cargo test -p hub-app --features ezsp                                       # + EZSP: one suite on both backends
+cargo test -p hub-app --features ezsp,znp                                   # + ZNP: the suite on all three
+cargo build -p hub-app --no-default-features                                # an app without a backend
+hubctl --backend ezsp --sim --sim-devices serve                             # the app on the EZSP simulated NCP
+hubctl --backend znp --serial /dev/ttyUSB0 serve                            # the app on a Z-Stack coordinator stick
 ```
 
 ## Device support

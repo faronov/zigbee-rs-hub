@@ -580,6 +580,14 @@ pub trait NcpLine: Send + Sync + fmt::Debug {
     }
 }
 
+/// The link to a remote NCP (a radio behind a serial-over-TCP bridge,
+/// `hub-link`): the watchdog holds while it is down, as a reset would not
+/// reach the NCP and the NCP is not at fault.
+pub trait RemoteLink: Send + Sync + fmt::Debug {
+    /// Why the NCP cannot be reached now; `None` while the link is up.
+    fn down(&self) -> Option<&'static str>;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

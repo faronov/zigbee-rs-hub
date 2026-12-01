@@ -107,13 +107,23 @@ pub struct HubConfig {
     /// (its reset line), else with `SYS_RESET`. `None`: off; always off
     /// with [`ResumePolicy::read_only`].
     pub watchdog: Option<WatchdogConfig>,
+    /// A remote radio's link: the watchdog holds while it is down.
+    /// `None`: the NCP is the board's.
+    pub remote: Option<Arc<dyn hub_coord::watchdog::RemoteLink>>,
 }
 
 impl Default for HubConfig {
     fn default() -> Self {
-        Self { driver: DriverConfig::default(), resume: ResumePolicy::default(), watchdog: Some(WatchdogConfig::default()) }
+        Self { driver: DriverConfig::default(), resume: ResumePolicy::default(), watchdog: Some(WatchdogConfig::default()), remote: None }
     }
 }
+
+/// Why the records cannot be adopted or cleared while the NCP is another's
+/// ([`Hub::ncp_mismatch`]), and what replaces its network.
+pub const MISMATCH_HINT: &str = "the radio is not this hub's (ownership mismatch: another NCP, or another network): \
+     adopting or clearing the records cannot make its network the hub's, the hub does not hold that network's keys and \
+     frame counters; restore the hub's network or a backup onto it (network/restore), or replace its network \
+     (network/reset), or switch back to the hub's radio";
 
 /// Host store key of the NCP health watchdog's [`WatchdogMemory`] (its
 /// backoff across hub restarts; backend scope).
@@ -293,6 +303,9 @@ struct Inner {
     coex: Mutex<Option<bool>>,
     /// Set by [`Hub::shutdown`] under the store lock: no commits afterwards.
     closed: std::sync::atomic::AtomicBool,
+    /// The NCP of the last resume is not the store's, or runs another
+    /// network ([`Ownership::Mismatch`]): [`Hub::ncp_mismatch`].
+    mismatch: std::sync::atomic::AtomicBool,
     /// Whose the hub's network-scoped records are (locked after `store`).
     registry: Mutex<RegistryState>,
     /// The NCP's log in the hub's.
@@ -301,6 +314,8 @@ struct Inner {
     watchdog: Option<Mutex<WatchdogState>>,
     /// Operations it judges nothing during (backup, restore, …).
     holds: Holds,
+    /// A remote radio's link ([`HubConfig::remote`]).
+    remote: Option<Arc<dyn hub_coord::watchdog::RemoteLink>>,
 }
 
 /// The running hub core. Cheap to clone.
@@ -366,10 +381,12 @@ impl Hub {
             pending_fc: Mutex::new([0; 2]),
             coex: Mutex::new(None),
             closed: std::sync::atomic::AtomicBool::new(false),
+            mismatch: std::sync::atomic::AtomicBool::new(false),
             registry: Mutex::new(registry),
             log: ncplog::NcpLog::new(log_level),
             watchdog: watchdog.map(|wd| Mutex::new(WatchdogState { wd, seen: (0, 0) })),
             holds: Holds::default(),
+            remote: cfg.remote,
         });
         let hub = Hub { inner };
         let worker = hub.clone();
@@ -440,7 +457,19 @@ impl Hub {
     fn update(&self, f: impl FnOnce(&mut HubStatus)) {
         let mut g = self.inner.status.lock().unwrap();
         f(&mut g);
+        let mismatch = matches!(g.ownership, Ownership::Mismatch(_));
+        self.inner.mismatch.store(mismatch, std::sync::atomic::Ordering::SeqCst);
         self.inner.cv.notify_all();
+    }
+
+    /// The NCP the hub resumed last is not the store's, or runs another
+    /// network ([`Ownership::Mismatch`]: another radio, e.g. a remote one
+    /// with its own network): the hub's records are read-only meanwhile
+    /// ([`registry`](Self::registry) `Unverified`) and the application sends
+    /// no device traffic, until a restore, a network reset or the store's
+    /// NCP replaces it (a radio swap's checks).
+    pub fn ncp_mismatch(&self) -> bool {
+        self.inner.mismatch.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     fn note_error(&self, what: String) {
@@ -592,7 +621,8 @@ impl Hub {
 
     /// Why the watchdog judges nothing now: an operation's hold, an NCP
     /// image being staged or activated, a trial image not confirmed (a
-    /// reset rolls it back), the lines taken by an NCP updater.
+    /// reset rolls it back), a remote radio's link down, the lines taken
+    /// by an NCP updater.
     fn watchdog_held(&self) -> Option<&'static str> {
         if let Some(why) = self.inner.holds.current() {
             return Some(why);
@@ -605,6 +635,9 @@ impl Hub {
             if fw::running(&s.slots).is_some_and(|r| r.state == slot_state::RUNNING_TRIAL) {
                 return Some("trial image");
             }
+        }
+        if let Some(why) = self.inner.remote.as_ref().and_then(|r| r.down()) {
+            return Some(why);
         }
         self.inner.control.lock().unwrap().as_ref().and_then(|c| c.busy())
     }
@@ -965,6 +998,23 @@ impl Hub {
     }
 
     fn on_event(&self, m: &Message) {
+        // An NCP of another store or network (a remote radio, a swapped
+        // NCP): what it reports of its network is not the hub's; the store
+        // stays as it is (devices, frame counters, channel, table epoch).
+        if self.ncp_mismatch()
+            && matches!(
+                m.msg_id,
+                ids::EVT_CHANNEL_CHANGED
+                    | ids::EVT_FC_CHECKPOINT
+                    | ids::EVT_DEVICE_JOINED
+                    | ids::EVT_DEVICE_AUTHORIZED
+                    | ids::EVT_DEVICE_LEFT
+                    | ids::EVT_ADDRESS_CHANGED
+                    | ids::EVT_TBL_EPOCH_CHANGED
+            )
+        {
+            return;
+        }
         match m.msg_id {
             ids::EVT_NETWORK_STATE => {
                 if let Ok(e) = m.decode::<EvtNetworkState>() {
@@ -1226,14 +1276,22 @@ impl Hub {
 
     /// Whose the hub's network-scoped records are (`network/info.registry`):
     /// foreign ones are neither readable nor writable through
-    /// [`KvStore`](hub_store::KvStore).
+    /// [`KvStore`](hub_store::KvStore), unverified ones only readable: the
+    /// hub's own while the NCP is another's ([`ncp_mismatch`](Self::ncp_mismatch)).
     pub fn registry(&self) -> RegistryState {
-        *self.inner.registry.lock().unwrap()
+        let r = *self.inner.registry.lock().unwrap();
+        match r {
+            RegistryState::Owned | RegistryState::Untagged if self.ncp_mismatch() => RegistryState::Unverified,
+            r => r,
+        }
     }
 
     /// `network/registry/adopt`: the records become this hub's, of the
-    /// stored network.
+    /// stored network. Refused while the NCP is another's
+    /// ([`ncp_mismatch`](Self::ncp_mismatch)): the store does not hold its
+    /// network.
     pub fn registry_adopt(&self) -> std::io::Result<RegistryState> {
+        self.refuse_mismatch()?;
         let mut r = Err(std::io::ErrorKind::Interrupted.into());
         self.registry_op(&mut |s, state| {
             r = owner::adopt(s);
@@ -1243,8 +1301,10 @@ impl Hub {
     }
 
     /// `network/registry/clear`: the network-scoped records deleted, the
-    /// rest adopted; how many were deleted.
+    /// rest adopted; how many were deleted. Refused, deleting nothing, while
+    /// the NCP is another's, as [`registry_adopt`](Self::registry_adopt).
     pub fn registry_clear(&self) -> std::io::Result<usize> {
+        self.refuse_mismatch()?;
         let mut r = Err(std::io::ErrorKind::Interrupted.into());
         self.registry_op(&mut |s, state| {
             r = owner::clear(s);
@@ -1253,6 +1313,13 @@ impl Hub {
             }
         });
         r
+    }
+
+    fn refuse_mismatch(&self) -> std::io::Result<()> {
+        if self.ncp_mismatch() {
+            return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, MISMATCH_HINT));
+        }
+        Ok(())
     }
 
     /// The tag follows the stored network once it is owned or changed
@@ -1467,7 +1534,7 @@ impl hub_store::KvStore for Hub {
     /// Network-scoped records behind the registry's gate ([`Hub::registry`]).
     fn with_kv(&self, f: &mut dyn FnMut(&mut dyn hub_store::Kv)) {
         self.with_store(|s| {
-            let gate = owner::gate(*self.inner.registry.lock().unwrap());
+            let gate = owner::gate(self.registry());
             match gate {
                 hub_store::Gate::Open => f(s),
                 gate => f(&mut hub_store::Guarded::new(s, gate)),

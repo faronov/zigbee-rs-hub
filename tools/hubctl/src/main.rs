@@ -9,7 +9,12 @@
 //! hubctl --sim form --channel 17
 //! hubctl --serial … --store hubdata.bin fw-update ncp.bin --version 0x00010100
 //! hubctl --backend znp --serial /dev/cu.usbserial-0001 --store hubdata.bin serve
+//! hubctl --tcp 192.168.1.20:6638 --baud 115200 serve
 //! ```
+//!
+//! `--tcp` runs on a remote radio behind a serial-over-TCP bridge (ESPHome
+//! `stream_server`, XZG/ZigStar, Tasmota; `docs/remote-radio.md`), ZRHP or
+//! (`--backend ezsp`, `serve`) EZSP.
 //!
 //! The bridge follows the host's line coding (921 600 by default here) and
 //! does RTS/CTS towards the H2 itself; opening the port asserts DTR and
@@ -40,8 +45,8 @@ use hub_ncp::zrhp::msg::ids;
 use hub_ncp::zrhp::msg::system::SysEcho;
 
 const USAGE: &str = "\
-usage: hubctl (--serial PATH [--baud N] | --sim [--sim-demo] [--sim-devices | --sim-z2m-devices | --sim-ts011f] [--sim-ota] [--sim-unsupported ID,…] [--sim-crash]) [--store FILE] [--ota-store FILE] [--read-only] [--hold-trial] [-v|-vv] COMMAND
-       hubctl --backend ezsp --sim [--sim-devices] [--sim-crash] [--store FILE] [--ota-store FILE] [-v|-vv] serve …
+usage: hubctl (--serial PATH [--baud N] | --tcp HOST[:PORT] [--baud N] | --sim [--sim-demo] [--sim-devices | --sim-z2m-devices | --sim-ts011f] [--sim-ota] [--sim-unsupported ID,…] [--sim-crash]) [--store FILE] [--ota-store FILE] [--read-only] [--hold-trial] [-v|-vv] COMMAND
+       hubctl --backend ezsp (--sim [--sim-devices] [--sim-crash] | --tcp HOST[:PORT] [--baud N]) [--store FILE] [--ota-store FILE] [-v|-vv] serve …
        hubctl --backend znp (--serial PATH [--baud N] [--no-reset] [--znp-trace] | --sim [--sim-devices]) [--sim-crash] [--store FILE] [--ota-store FILE] [-v|-vv] serve …
 commands:
   status                    session, NCP, network, slots, counters (default)
@@ -77,14 +82,20 @@ commands:
 coordinator backend:
   --backend zrhp|ezsp|znp   zrhp (default): the ZRHP host core; ezsp: the hub app
                             on the EZSP backend, with --sim its simulated
-                            EmberZNet NCP (EZSP 13, a network already formed);
-                            znp: the hub app on the ZNP backend, a TI Z-Stack
-                            3.x.0 coordinator on --serial (115 200 baud by
-                            default; the stick is reset through RTS with DTR
-                            released, as TI ROM bootloader sticks are wired,
-                            unless --no-reset; --znp-trace logs the MT bytes)
-                            or its simulated NCP (--sim, a network already
-                            formed); serve only, --sim-devices as below
+                            EmberZNet NCP (EZSP 13, a network already formed)
+                            or --tcp a remote one; znp: the hub app on the ZNP
+                            backend, a TI Z-Stack 3.x.0 coordinator on --serial
+                            (115 200 baud by default; the stick is reset
+                            through RTS with DTR released, as TI ROM bootloader
+                            sticks are wired, unless --no-reset; --znp-trace
+                            logs the MT bytes) or its simulated NCP (--sim, a
+                            network already formed); serve only, --sim-devices
+                            as below
+remote radio:
+  --tcp HOST[:PORT]         the radio behind a serial-over-TCP bridge (port
+                            6638 by default), raw bytes; --baud: the bridge's
+                            UART rate if known (ZRHP paces its link by it);
+                            no hardware reset (`reset --hard` is refused)
 simulated NCP:
   --sim-demo                form on channel 15 and add a small mesh (routers
                             answering Mgmt_Lqi/Mgmt_Rtg) for the network map
@@ -437,6 +448,8 @@ fn echo_round(hub: &Hub, i: u32) -> Result<Duration, hub_ncp::driver::Error> {
 static HOLD_TRIAL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static OTA_STORE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
 /// `--sim-crash`: hub/system reports a crashed previous boot.
+/// The remote radio's link (`--tcp`).
+static REMOTE: std::sync::OnceLock<hub_link::TcpLink> = std::sync::OnceLock::new();
 static SIM_CRASH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// `serve`'s OTA area: `--ota-store FILE`, or RAM (512 KiB).
@@ -617,6 +630,9 @@ fn run(hub: &Hub, mut args: Args) -> Result<(), String> {
         }
         "reset" => {
             let hard = args.flag("--hard");
+            if hard && REMOTE.get().is_some() {
+                return Err("no reset line to a remote radio: `reset` resets it in software (SYS_RESET)".into());
+            }
             let before = hub.status().resumes;
             hub.reset_ncp(hard).map_err(|e| e.to_string())?;
             let resumed = hub.wait_status(Duration::from_secs(20), |s| s.resumes > before);
@@ -628,7 +644,14 @@ fn run(hub: &Hub, mut args: Args) -> Result<(), String> {
                 .client()
                 .call_empty(ids::SYS_GET_STATUS, CallOpts::default());
         }
-        "serve" => serve_app(&mut args, hub_app::Backend::zrhp(hub.clone()))?,
+        "serve" => {
+            let backend = hub_app::Backend::zrhp(hub.clone());
+            let backend = match REMOTE.get() {
+                Some(l) => backend.remote(l.clone()),
+                None => backend,
+            };
+            serve_app(&mut args, backend)?
+        }
         other => return Err(format!("unknown command {other:?}\n{USAGE}")),
     }
     Ok(())
@@ -694,18 +717,45 @@ fn serve_app(args: &mut Args, backend: hub_app::Backend) -> Result<(), String> {
     result
 }
 
+/// The remote radio of `--tcp` (`HOST[:PORT]` or `tcp://…`), its link
+/// started.
+fn tcp_link(arg: &str) -> Result<hub_link::TcpLink, String> {
+    let url = if arg.contains("://") { arg.to_string() } else { format!("tcp://{arg}") };
+    let radio = hub_link::Radio::parse(&url)?;
+    let addr = radio.tcp().ok_or("--tcp: a host and a port")?.clone();
+    let link = hub_link::TcpLink::start(hub_link::TcpConfig::new(addr)).map_err(|e| e.to_string())?;
+    log::info!("remote radio {}", link.url());
+    Ok(link)
+}
+
 /// `--backend ezsp`: the hub application on the EZSP backend and its
 /// simulated EmberZNet NCP (EZSP 13, EmberZNet 7.4.5 as on the SONOFF
-/// Dongle Max), which runs a network already. Only `serve`.
+/// Dongle Max), which runs a network already, or a remote EmberZNet NCP
+/// (`--tcp`). Only `serve`.
 fn run_ezsp(store: Store, sim: bool, sim_devices: bool, mut args: Args) -> Result<(), String> {
     use hub_ezsp::sim::{Faults, Sim, SimConfig};
-    if !sim {
-        return Err("--backend ezsp needs --sim: a serial EmberZNet NCP is not supported by hubctl yet".into());
+    let tcp = args.value("--tcp");
+    let baud = args.value("--baud").and_then(|b| b.parse::<u32>().ok());
+    if !sim && tcp.is_none() {
+        return Err("--backend ezsp needs --sim or --tcp: a serial EmberZNet NCP is not supported by hubctl yet".into());
     }
     if args.0.first().map(String::as_str) != Some("serve") {
         return Err(format!("--backend ezsp: only the serve command\n{USAGE}"));
     }
     args.0.remove(0);
+    if let Some(t) = tcp {
+        let link = tcp_link(&t)?;
+        let report = std::sync::Arc::new(std::sync::Mutex::new(hub_ezsp::coord::LinkReport::default()));
+        hub_link::ezsp::attach(&link, &report);
+        let opts = hub_ezsp::coord::EzspOptions {
+            baud: baud.unwrap_or(0),
+            link: Some(report),
+            remote: Some(std::sync::Arc::new(link.clone())),
+            ..Default::default()
+        };
+        let backend = hub_app::Backend::ezsp(link.port(), hub_ezsp::SystemClock::default(), opts, store);
+        return serve_app(&mut args, backend.remote(link));
+    }
     let cfg = SimConfig {
         ezsp_version: 13,
         stack_version: hub_ezsp::ezsp::StackVersion(0x7450),
@@ -1070,6 +1120,8 @@ fn main() -> ExitCode {
         }
     }
     let serial = args.value("--serial");
+    let tcp = args.value("--tcp");
+    let remote_baud = args.0.iter().any(|a| a == "--baud");
     let baud = args
         .value("--baud")
         .and_then(|b| b.parse().ok())
@@ -1093,6 +1145,20 @@ fn main() -> ExitCode {
         let (rx, tx) = host.split();
         cfg.driver.lines = vec![Line::BR_DEFAULT];
         Hub::start(cfg, rx, tx, None, store, urandom())
+    } else if let Some(t) = tcp {
+        let link = match tcp_link(&t) {
+            Ok(l) => l,
+            Err(e) => {
+                eprintln!("--tcp {t}: {e}");
+                return ExitCode::from(2);
+            }
+        };
+        hub_link::zrhp::driver(&mut cfg.driver, remote_baud.then_some(baud));
+        cfg.remote = Some(std::sync::Arc::new(link.clone()));
+        let hub = Hub::start(cfg, link.port(), link.port(), None, store, urandom());
+        hub_link::zrhp::attach(&link, &hub);
+        let _ = REMOTE.set(link);
+        hub
     } else if let Some(path) = serial {
         let port = match serialport::new(&path, baud)
             .timeout(Duration::from_millis(50))
@@ -1144,6 +1210,9 @@ fn main() -> ExitCode {
         }
     }
     let result = result.and_then(|()| run(&hub, args));
+    if let Some(l) = REMOTE.get() {
+        log::info!("{}", l.status().summary());
+    }
     let c = hub.client().counters();
     log::info!(
         "host link: tx {} retx {} rx {} bad {} dup {} rto {}",

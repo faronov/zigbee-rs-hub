@@ -31,6 +31,18 @@ jobs:
           cargo clippy -p hub-ezsp --all-targets --all-features -- -D warnings
           deps=$(cargo tree -p hub-ezsp -e normal --prefix none)
           if grep -E '^(zigbee-zrhp|hub-ncp) ' <<<"$deps"; then exit 1; fi
+      - name: hub-link (a remote radio's TCP link) fmt, clippy, tests over both simulated NCPs, and no backend code without its features
+        run: |
+          cargo fmt -p hub-link -- --check
+          cargo clippy -p hub-link --all-targets --all-features -- -D warnings
+          cargo test -p hub-link --all-features
+          deps=$(cargo tree -p hub-link -e normal --prefix none)
+          if grep -E '^(zigbee-zrhp|hub-ncp|hub-ezsp) ' <<<"$deps"; then exit 1; fi
+      - name: hub-app without the remote radio (feature remote-radio off, as in the SLZB-06 image) builds, passes its tests and links no hub-link
+        run: |
+          cargo test -p hub-app --no-default-features --features zrhp,ezsp,ota-store
+          deps=$(cargo tree -p hub-app --no-default-features --features zrhp,ezsp,znp,ota-store -e normal --prefix none)
+          if grep -E '^hub-link ' <<<"$deps"; then exit 1; fi
       - name: hub-ezsp core without the backend (std only)
         run: |
           cargo test -p hub-ezsp --no-default-features
@@ -59,7 +71,7 @@ jobs:
       # does not select it.
       - name: hub-app on ZRHP without OTA (the 4 MB images), and without a backend
         run: |
-          cargo test -p hub-app --no-default-features --features zrhp
+          cargo test -p hub-app --no-default-features --features zrhp,remote-radio
           cargo build -p hub-app --no-default-features
       - name: hub-app, hub-mqtt and hub-ota without a backend link no hub-ncp or zigbee-zrhp
         run: |
@@ -89,7 +101,7 @@ jobs:
       - run: cargo test -p hub-vecmap --all-features
       - run: cargo test -p hub-devices
       - run: cargo test -p hub-devices --features advanced
-      # The 4 MB images: no Zigbee device OTA (the ZRHP backend).
+      # ZRHP alone: no Zigbee device OTA (the 4 MB images), no remote radio.
       - run: cargo test -p hub-app --no-default-features --features zrhp
       - run: cargo test -p hub-web --no-default-features
       - name: hub-app without `ota` links no hub-ota
@@ -247,6 +259,14 @@ jobs:
       - name: Build tbr-hub with the MQTT bridge on its own client (option mqtt-lite, in no image)
         working-directory: firmware/hub
         run: cargo build --release --features mqtt-lite
+      - name: Build tbr-hub without the remote radio (feature remote-radio off, for a smaller edition; in no image; kept in target-4mb-off/, measured against the 4 MB image below)
+        run: |
+          (cd firmware/hub && cargo build --release --no-default-features --features zrhp,app,mqtt)
+          mkdir -p target-4mb-off/xtensa-esp32s3-espidf/release
+          cp target/xtensa-esp32s3-espidf/release/tbr-hub target-4mb-off/xtensa-esp32s3-espidf/release/
+      - name: Build tbr-hub with the EZSP backend for a remote radio (option ezsp, in no image, about 190 KB more than the slots have left)
+        working-directory: firmware/hub
+        run: cargo build --release --features ezsp
       - name: Rust atomics without S32C1I (the target enables it; firmware/hub/.cargo/config.toml removes it)
         run: |
           default=$(rustc +esp --print cfg --target xtensa-esp32s3-espidf)
@@ -282,6 +302,10 @@ jobs:
           TARGET_DIR=target-8mb-opi FLASH_SIZE=8MB MAX_APP_BYTES=3145728 tools/make-app-image.sh release target/tbr-hub-8mb-opi-app.bin tbr-hub
           FLASH_SIZE=4MB MAX_APP_BYTES=3014656 tools/make-app-image.sh release target/tbr-hub-4mb-dev-app.bin tbr-hub
           TARGET_DIR=target-opi FLASH_SIZE=4MB MAX_APP_BYTES=3014656 tools/make-app-image.sh release target/tbr-hub-4mb-dev-opi-app.bin tbr-hub
+          # What the remote radio (feature remote-radio) adds to the 4 MB image.
+          TARGET_DIR=target-4mb-off FLASH_SIZE=4MB MAX_APP_BYTES=3014656 tools/make-app-image.sh release target/tbr-hub-4mb-off.bin tbr-hub
+          on=$(stat -c %s target/tbr-hub-4mb-dev-app.bin) off=$(stat -c %s target/tbr-hub-4mb-off.bin)
+          echo "tbr-hub 4 MB image: $on bytes, $off without the remote radio (+$((on - off)) bytes)"
       - name: Partition tables (8 MB production, 4 MB dev)
         run: |
           tools/make-partition-table.sh firmware/hub/partitions-8mb.csv target/partitions-8mb.bin 8MB
@@ -399,6 +423,12 @@ jobs:
           (cd firmware/donglem && cargo build --release --features znp)
           after=$("$size" -A target/xtensa-esp32-espidf/release/zrh-donglem | awk '/^\.flash\.(text|rodata) /{s+=$2} END{print s}')
           echo "flash text+rodata: $before without znp, $after with (+$((after - before)) bytes)"
+      - name: zrh-donglem without the remote radio (--no-default-features, a lite edition; in no image; what the feature remote-radio adds)
+        run: |
+          (cd firmware/donglem && cargo build --release --no-default-features)
+          CHIP=esp32 FLASH_SIZE=16MB FLASH_FREQ=40m MIN_REV_FULL=300 MAX_APP_BYTES=6291456 tools/make-app-image.sh release target/zrh-donglem-lite.bin zrh-donglem
+          on=$(stat -c %s target/zrh-donglem-app.bin) off=$(stat -c %s target/zrh-donglem-lite.bin)
+          echo "zrh-donglem image: $on bytes, $off without the remote radio (+$((on - off)) bytes)"
 
   slzb06:
     name: zrh-slzb06 firmware (SMLIGHT SLZB-06, classic ESP32 without PSRAM; untested board profile)
@@ -456,3 +486,10 @@ jobs:
             target/partitions-slzb06.bin
             target/bootloader-slzb06.bin
             target/xtensa-esp32-espidf/release/zrh-slzb06
+      # After the upload: this build replaces the ELF.
+      - name: zrh-slzb06 with the remote radio (feature remote-radio, in no image; what it adds)
+        run: |
+          (cd firmware/slzb06 && cargo build --release --features remote-radio)
+          CHIP=esp32 FLASH_SIZE=16MB FLASH_FREQ=40m MAX_APP_BYTES=6291456 tools/make-app-image.sh release target/zrh-slzb06-radio.bin zrh-slzb06
+          off=$(stat -c %s target/zrh-slzb06-app.bin) on=$(stat -c %s target/zrh-slzb06-radio.bin)
+          echo "zrh-slzb06 image: $off bytes, $on with the remote radio (+$((on - off)) bytes)"

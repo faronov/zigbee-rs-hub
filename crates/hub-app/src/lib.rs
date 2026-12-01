@@ -21,6 +21,7 @@
 //! | [`crash`] | crash reports: the firmware's record of a crashed boot kept in the host store (the last 3), its Markdown report, the core dump's place in flash |
 //! | [`topology`] | network map: coordinator tables and Mgmt_Lqi/Mgmt_Rtg over the air |
 //! | [`platform`] | what the app needs from the machine ([`Platform`]), log ring |
+//! | [`radio`] | the radio setting (the board's NCP or a remote radio over TCP, `hub/radio`), the remote radio's status |
 //!
 //! The network side of the WebSocket JSON API (a desktop server in
 //! `hubctl serve`, `esp_http_server` on the S3) only moves text frames
@@ -43,6 +44,8 @@ pub mod ota;
 #[cfg(feature = "ota-store")]
 pub mod ota_store;
 pub mod platform;
+#[cfg(feature = "remote-radio")]
+pub mod radio;
 pub mod registry;
 pub mod removed;
 pub mod topology;

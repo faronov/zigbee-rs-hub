@@ -10,12 +10,14 @@ publish = false
 
 [dependencies]
 hub-ncp = { workspace = true, features = ["sim"] }
-hub-app = { workspace = true, features = ["advanced", "ota-store", "zrhp", "ezsp", "znp"] }
+hub-app = { workspace = true, features = ["advanced", "ota-store", "zrhp", "ezsp", "znp", "remote-radio"] }
 # `--backend ezsp --sim`: the simulated EmberZNet NCP.
 hub-ezsp = { workspace = true, features = ["sim"] }
 # `--backend znp`: the MT transport, and with --sim the simulated Z-Stack NCP.
 hub-znp = { workspace = true, features = ["sim"] }
 hub-ota = { workspace = true, features = ["store"] }
+# `--tcp`: a remote radio behind a serial-over-TCP bridge.
+hub-link = { workspace = true, features = ["zrhp", "ezsp"] }
 sha2 = "0.10"
 # `--sim-devices`: the engine's device simulator behind the simulated NCP.
 hub-devices = { workspace = true, features = ["sim"] }

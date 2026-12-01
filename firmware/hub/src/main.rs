@@ -15,8 +15,9 @@
 //! USB recovery (`s3 usj`, 1200 bps touch, mount timeout, crash safe mode)
 //! works the same in both modes.
 //!
-//! The coordinator backend is a feature, exactly one: `zrhp` (default; the
-//! board's H2 NCP).
+//! The coordinator backend is the feature `zrhp` (default; the board's H2
+//! NCP). A remote radio over TCP (`radio`, `docs/remote-radio.md`) can
+//! replace the H2: ZRHP, and EZSP with the feature `ezsp`.
 
 #[cfg(not(feature = "zrhp"))]
 compile_error!("tbr-hub: select exactly one coordinator backend: feature `zrhp` (the Thread BR board's H2 NCP speaks ZRHP)");
@@ -30,6 +31,8 @@ mod mqtt;
 mod net;
 #[cfg(feature = "app")]
 mod platform;
+#[cfg(feature = "remote-radio")]
+mod radio;
 #[cfg(feature = "app")]
 mod usbapi;
 
@@ -40,6 +43,7 @@ use std::time::Duration;
 use hub_ncp::driver::CallOpts;
 use hub_ncp::lifecycle::{FormRequest, Hub, HubConfig};
 use hub_ncp::store::Store;
+use hub_ncp::transport::{DynRx, DynTx};
 use hub_ncp::zrhp::codec::Rest;
 use hub_ncp::zrhp::msg::system::SysEcho;
 use hub_core::layout::Verdict;
@@ -68,7 +72,7 @@ hub firmware:\r
   hub permit <s>       open joining\r
   hub fw slots         NCP A/B slots\r
   hub fw confirm       FW_CONFIRM\r
-  hub ncp reset [hard] SYS_RESET, or an EN pulse\r
+  hub ncp reset [hard] SYS_RESET, or an EN pulse (H2 only)\r
   hub rom              reboot into the bridge with the H2 in its ROM loader\r
                        (manual recovery: esptool on CDC 0)\r
   hub crash            panic on purpose (tests the restart after a crash)\r
@@ -86,7 +90,31 @@ fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02X}")).collect()
 }
 
-fn status_text(hub: &Hub) -> String {
+fn status_text(hub: Option<&Hub>) -> String {
+    #[allow(unused_mut)]
+    let mut out = String::new();
+    #[cfg(feature = "remote-radio")]
+    {
+        out += &radio::status_text();
+    }
+    match hub {
+        Some(hub) => out += &zrhp_text(hub),
+        None => out += "hub: EZSP backend\r\n",
+    }
+    out += &unsafe {
+        format!(
+            "ram: internal free {} (min {}), PSRAM {} of {}\r\n",
+            esp_idf_svc::sys::heap_caps_get_free_size(esp_idf_svc::sys::MALLOC_CAP_INTERNAL),
+            esp_idf_svc::sys::heap_caps_get_minimum_free_size(esp_idf_svc::sys::MALLOC_CAP_INTERNAL),
+            esp_idf_svc::sys::heap_caps_get_free_size(esp_idf_svc::sys::MALLOC_CAP_SPIRAM),
+            esp_idf_svc::sys::heap_caps_get_total_size(esp_idf_svc::sys::MALLOC_CAP_SPIRAM)
+        )
+    };
+    out += &app_text();
+    out
+}
+
+fn zrhp_text(hub: &Hub) -> String {
     let s = hub.status();
     let mut out = format!("hub: session {:?}, ownership {:?}\r\n", s.session, s.ownership);
     if let Some(n) = &s.ncp {
@@ -129,18 +157,15 @@ fn status_text(hub: &Hub) -> String {
         c.rx_frames,
         c.rx_bad_frame
     );
-    out += &unsafe {
-        format!(
-            "ram: internal free {} (min {}), PSRAM {} of {}\r\n",
-            esp_idf_svc::sys::heap_caps_get_free_size(esp_idf_svc::sys::MALLOC_CAP_INTERNAL),
-            esp_idf_svc::sys::heap_caps_get_minimum_free_size(esp_idf_svc::sys::MALLOC_CAP_INTERNAL),
-            esp_idf_svc::sys::heap_caps_get_free_size(esp_idf_svc::sys::MALLOC_CAP_SPIRAM),
-            esp_idf_svc::sys::heap_caps_get_total_size(esp_idf_svc::sys::MALLOC_CAP_SPIRAM)
-        )
-    };
     if let Some(e) = &s.last_error {
         out += &format!("last error: {e}\r\n");
     }
+    out
+}
+
+fn app_text() -> String {
+    #[allow(unused_mut)]
+    let mut out = String::new();
     #[cfg(feature = "app")]
     if !resources::app_allowed() {
         out += &format!("app: not started. {}\r\n", resources::wrong_image());
@@ -219,7 +244,7 @@ fn extension(words: &[&str]) -> Option<String> {
                 s += &format!("last ESP-IDF panic, {p}\r\n");
             }
             s += &cpanic::alloc_failures();
-            if let Some(hub) = hub {
+            if hub.is_some() || remote() {
                 s += &status_text(hub);
             }
             s
@@ -241,11 +266,25 @@ fn extension(words: &[&str]) -> Option<String> {
                 Err(e) => format!("error: {e}\r\n"),
             }
         }
+        ["hub"] | ["hub", "status"] if hub_mode && remote() => status_text(hub),
+        // Also on a remote radio: the bridge boots with the H2 released.
+        ["hub", "rom"] if hub.is_some() || remote() => {
+            console_reply("rebooting into the bridge with the H2 in its ROM loader\r\n");
+            if let Some(h) = hub {
+                h.shutdown();
+            }
+            mode::restart_once(false)
+        }
         ["hub", ..] if hub.is_none() => match LAYOUT_ERROR.lock().unwrap().as_ref() {
             Some(e) => format!("hub not started: partition table does not belong to this flash ({e})\r\n"),
+            None if remote() => "the hub runs on a remote radio with the EZSP backend: `hub` shows its status\r\n".into(),
             None => not_hub(),
         },
-        ["hub"] | ["hub", "status"] => status_text(hub?),
+        ["hub"] | ["hub", "status"] => status_text(hub),
+        ["hub", "fw", ..] if remote() => "error: the hub runs on a remote radio: its firmware is not updated by the hub\r\n".into(),
+        ["hub", "ncp", "reset", "hard"] if remote() => {
+            "error: no reset line to a remote radio: `hub ncp reset` resets it in software (SYS_RESET)\r\n".into()
+        }
         ["hub", "stacks"] => format!("{}\r\n", tasks_snapshot()),
         ["hub", "crash"] => panic!("console: hub crash"),
         ["hub", "bench"] => cpu::bench(),
@@ -302,11 +341,6 @@ fn extension(words: &[&str]) -> Option<String> {
             Ok(()) => "NCP reset; the hub resumes it\r\n".into(),
             Err(e) => format!("error: {e}\r\n"),
         },
-        ["hub", "rom"] => {
-            console_reply("rebooting into the bridge with the H2 in its ROM loader\r\n");
-            hub?.shutdown();
-            mode::restart_once(false)
-        }
         #[cfg(feature = "app")]
         ["wifi"] => format!("wifi: {}\r\n", net::STATE.lock().unwrap()),
         #[cfg(feature = "app")]
@@ -370,24 +404,50 @@ fn start_hub() {
     let mut cfg = HubConfig::default();
     cfg.driver.host_name = format!("zigbee-rs-hub {}", env!("CARGO_PKG_VERSION"));
     stage(3);
-    let hub = cpu::named(c"zrhp", || Hub::start(cfg, esp::UartRx, esp::UartTx, Some(Box::new(esp::H2Lines)), store, esp::rng()));
+    #[cfg(feature = "remote-radio")]
+    if let Some(r) = radio::boot_config() {
+        let Some(backend) = radio::start(r, store, cfg.driver.host_name) else { return };
+        stage(4);
+        if resources::app_allowed() {
+            start_app(backend, verdict);
+        } else {
+            start_wrong_image(None);
+        }
+        return;
+    }
+    // Boxed ports: the driver's code once, also with a remote radio's.
+    let (rx, tx): (DynRx, DynTx) = (Box::new(esp::UartRx), Box::new(esp::UartTx));
+    let hub = cpu::named(c"zrhp", || Hub::start(cfg, rx, tx, Some(Box::new(esp::H2Lines)), store, esp::rng()));
     let _ = HUB.set(hub.clone());
     stage(4);
     #[cfg(feature = "app")]
     if resources::app_allowed() {
-        start_app(hub, verdict);
+        start_app(hub_app::Backend::zrhp(hub), verdict);
     } else {
-        start_wrong_image(hub);
+        start_wrong_image(Some(hub));
     }
 }
 
+/// This boot runs on a remote radio (`radio`), not on the H2.
+fn remote() -> bool {
+    #[cfg(feature = "remote-radio")]
+    return radio::boot_config().is_some();
+    #[cfg(not(feature = "remote-radio"))]
+    false
+}
+
 /// No PSRAM: the hub core only, plus Wi-Fi and a page that says so.
+/// `hub`: the H2's host core (PTA coexistence); `None` on a remote radio.
 #[cfg(feature = "app")]
-fn start_wrong_image(hub: Hub) {
+fn start_wrong_image(hub: Option<Hub>) {
     match esp_idf_svc::hal::peripherals::Peripherals::take() {
         Ok(p) => net::start(None, p.modem, move |up| {
             platform::wifi_changed(up);
-            if let Err(e) = hub.set_coex(up) {
+            #[cfg(feature = "remote-radio")]
+            if up && let Some(l) = radio::link() {
+                l.kick();
+            }
+            if let Some(Err(e)) = hub.as_ref().map(|h| h.set_coex(up)) {
                 warn!("coex_enable {up}: {e}");
             }
         }),
@@ -411,7 +471,7 @@ fn catalog_keys() -> String {
 /// `verdict`: the partition table check (the OTA image store needs the
 /// 8 MB production layout's inactive app slot).
 #[cfg(feature = "app")]
-fn start_app(hub: Hub, verdict: Verdict) {
+fn start_app(backend: hub_app::Backend, verdict: Verdict) {
     for line in catalog_keys().lines() {
         info!("{}", line.trim_end());
     }
@@ -456,19 +516,25 @@ fn start_app(hub: Hub, verdict: Verdict) {
     // must exist by then, the Wi-Fi starts it later (or never, unconfigured).
     zrh_espapp::init_lwip();
     stage(5);
-    let app = cpu::named(c"app", || hub_app::App::start_backend(hub_app::Backend::zrhp(hub), app_cfg, catalog));
+    let app = cpu::named(c"app", || hub_app::App::start_backend(backend, app_cfg, catalog));
     let _ = APP.set(app.clone());
     #[cfg(feature = "mqtt")]
     let _ = MQTT.set(mqtt::start(&app, resources::get()));
     stage(6);
     usbapi::start(app.clone());
     stage(7);
-    // PTA coexistence while the Wi-Fi is up (the backend's radio control).
-    let radio = app.radio().cloned();
+    // PTA coexistence while the Wi-Fi is up (the backend's radio control;
+    // none on a remote radio).
+    let radio_ctl = app.radio().cloned();
     match esp_idf_svc::hal::peripherals::Peripherals::take() {
         Ok(p) => net::start(Some(app), p.modem, move |up| {
             platform::wifi_changed(up);
-            if let Some(Err(e)) = radio.as_ref().map(|r| r.set_coex(up)) {
+            // A remote radio's link connects now, not after its retry delay.
+            #[cfg(feature = "remote-radio")]
+            if up && let Some(l) = radio::link() {
+                l.kick();
+            }
+            if let Some(Err(e)) = radio_ctl.as_ref().map(|r| r.set_coex(up)) {
                 warn!("coex_enable {up}: {e}");
             }
         }),
@@ -675,10 +741,18 @@ fn main() {
         Mode::Hub => {
             usb::BRIDGE_ENABLED.store(false, Ordering::SeqCst);
             h2::AUTO_LINES.store(false, Ordering::SeqCst);
+            // A remote radio instead of the H2: the H2 held in reset, its
+            // UART not installed.
+            #[cfg(feature = "remote-radio")]
+            let remote = radio::remote_at_boot();
+            #[cfg(not(feature = "remote-radio"))]
+            let remote = false;
             // The host link has RTS/CTS and credits; small rings also leave
             // room for the internal-RAM fallback.
             // Its event thread is a FreeRTOS task named as such.
-            cpu::named(c"h2-uart-ev", || uart::init_with_rings(hub_ncp::transport::Line::BR_DEFAULT.baud, 4096, 2048)).expect("H2 UART");
+            if !remote {
+                cpu::named(c"h2-uart-ev", || uart::init_with_rings(hub_ncp::transport::Line::BR_DEFAULT.baud, 4096, 2048)).expect("H2 UART");
+            }
             usb::init().expect("TinyUSB");
             stage(2);
             watch_stacks();
@@ -692,7 +766,9 @@ fn main() {
     // answers the hub: one EN pulse (BOOT released) when nothing answered
     // within NCP_ANSWER_WAIT of the hub's start. Not in bridge mode; `hub
     // rom` stops the hub first; never over an NCP image being activated.
+    // Never a remote radio (no reset line to it).
     if boot.mode == Mode::Hub
+        && !remote()
         && let Some(hub) = HUB.get()
     {
         hub.reset_if_silent(NCP_ANSWER_WAIT);

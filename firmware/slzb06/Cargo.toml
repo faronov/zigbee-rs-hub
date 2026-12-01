@@ -19,6 +19,12 @@ esp-idf-svc = "=0.53.0"
 hub-core = { workspace = true }
 zrh-gateway = { path = "../gateway" }
 
+[features]
+# A remote radio over TCP instead of the board's (`docs/remote-radio.md`):
+# in no SLZB-06 image (its own radio is the point of the board, and the
+# image has no PSRAM); CI measures what it adds.
+remote-radio = ["zrh-gateway/remote-radio"]
+
 [build-dependencies]
 embuild = "0.33"
 

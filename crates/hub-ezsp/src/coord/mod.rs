@@ -349,6 +349,9 @@ pub struct EzspOptions {
     /// Where the watchdog keeps its backoff across hub restarts (the
     /// hub's store); `None`: every start begins a new one.
     pub watchdog_store: Option<Arc<dyn hub_coord::watchdog::WatchdogStore>>,
+    /// A remote radio's link: the watchdog holds while it is down.
+    /// `None`: the NCP is the board's.
+    pub remote: Option<Arc<dyn hub_coord::watchdog::RemoteLink>>,
 }
 
 impl Default for EzspOptions {
@@ -373,6 +376,7 @@ impl Default for EzspOptions {
             watchdog: Some(hub_coord::watchdog::WatchdogConfig::default()),
             line: None,
             watchdog_store: None,
+            remote: None,
         }
     }
 }

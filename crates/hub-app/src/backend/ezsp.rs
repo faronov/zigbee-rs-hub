@@ -46,6 +46,9 @@ impl Backend {
             }),
             kv: records,
             radio: None,
+            kind: BackendKind::Ezsp,
+            #[cfg(feature = "remote-radio")]
+            remote: None,
         }
     }
 }

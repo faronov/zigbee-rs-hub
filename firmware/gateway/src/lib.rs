@@ -17,7 +17,8 @@
 //!    panic ([`esp`]);
 //! 3. the NCP UART at the profile's rate ([`uart`]) and an MG24 reset into
 //!    its application;
-//! 4. the hub ([`hub`]): the backend chosen ([`ncp`]: the setting, or the
+//! 4. the hub ([`hub`]): on a remote radio over TCP ([`radio`]: the MG24
+//!    held in reset), or the backend chosen ([`ncp`]: the setting, or the
 //!    MG24 asked: EZSP, ZRHP, or its Gecko bootloader after an update that
 //!    did not finish), the application on it over the NCP UART, its data
 //!    on SONOFF's `files` partition, claimed at the first boot ([`files`];
@@ -43,7 +44,8 @@
 //! no-PSRAM profile (`docs/no-psram.md`), its HTTP server started at boot.
 //!
 //! The stock partition table stays. No Bluetooth (off in sdkconfig, its
-//! RAM stays with the heap) and no network access to the MG24 UART.
+//! RAM stays with the heap) and no network access to the MG24 UART (a
+//! remote radio is a client connection to another device's bridge).
 
 pub mod console;
 pub mod entropy;
@@ -59,6 +61,7 @@ pub mod lines;
 pub mod ncp;
 pub mod net;
 pub mod platform;
+pub mod radio;
 pub mod settings;
 pub mod slots;
 pub mod uart;
@@ -243,6 +246,10 @@ fn on_network(up: bool, app_allowed: bool) {
 
 fn network_changed(up: bool, app_allowed: bool) {
     zrh_espapp::logs::network_changed(up);
+    // A remote radio's link connects now, not after its retry delay.
+    if up && let Some(l) = radio::link() {
+        l.kick();
+    }
     if up {
         start_server(app_allowed);
     }

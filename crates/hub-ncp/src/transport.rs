@@ -65,6 +65,36 @@ pub trait PortTx: Send {
     }
 }
 
+/// A type-erased receive half ([`PortRx`] for boxes).
+pub type DynRx = Box<dyn PortRx>;
+/// A type-erased transmit half.
+pub type DynTx = Box<dyn PortTx>;
+
+/// A boxed receive half, e.g. `Box<dyn PortRx>`: a firmware with more than
+/// one kind of port (its UART, a remote radio's TCP link) starts the
+/// driver on boxed ports, so its code exists once.
+impl<P: PortRx + ?Sized> PortRx for Box<P> {
+    fn read(&mut self, buf: &mut [u8], timeout: Duration) -> io::Result<usize> {
+        (**self).read(buf, timeout)
+    }
+    fn clear_input(&mut self) -> io::Result<()> {
+        (**self).clear_input()
+    }
+}
+
+/// A boxed transmit half (see the receive half's).
+impl<P: PortTx + ?Sized> PortTx for Box<P> {
+    fn write_all(&mut self, data: &[u8]) -> io::Result<()> {
+        (**self).write_all(data)
+    }
+    fn set_line(&mut self, line: Line) -> io::Result<()> {
+        (**self).set_line(line)
+    }
+    fn line_rate(&self, line: Line) -> u32 {
+        (**self).line_rate(line)
+    }
+}
+
 /// NCP reset and boot-strap lines.
 pub trait NcpControl: Send {
     /// Normal reset: BOOT released, EN pulsed low (≥ 10 ms).
