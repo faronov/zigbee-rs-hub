@@ -1128,10 +1128,12 @@ impl Runner {
     }
 
     /// `ieee` uses `nwk`: the passive map forgets the path of the address
-    /// it had.
+    /// it had (not for a frame without a short source: Z-Stack's 0xFFFE,
+    /// ZRHP's 0xFFFF).
     fn new_address(&mut self, ieee: u64, nwk: u16) {
         if let Some(old) = self.engine.transport.nwk.insert(ieee, nwk)
             && old != nwk
+            && nwk < 0xFFF8
         {
             self.admin.paths.lock().unwrap().forget(old);
         }
