@@ -200,10 +200,11 @@ commands, or disturb the hub's session. So:
   room still). Use the Dongle Max for an EmberZNet radio such as the
   ZB-GW03's.
 - One remote radio per hub, one hub per bridge.
-- **Cost** (CI app images, against main when it was merged): about 44 KB
-  in the Thread BR images (128 KiB still free in the 8 MB image's 3 MiB
-  slot) and 47 KB in the Dongle Max and SLZB-06 images, whether a remote
-  radio is used or not.
+- **Cost** (CI app images, with and without the build feature
+  `remote-radio`): about 42 KB of the Thread BR images (125 KiB still
+  free in the 8 MB image's 3 MiB slot) and 43 KB of the Dongle Max image,
+  whether a remote radio is used or not; the SLZB-06 image is built
+  without it.
 
 ## Tested on hardware
 
