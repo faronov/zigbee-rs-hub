@@ -794,7 +794,12 @@ impl<F: Flash> Journal<F> {
             }
         }
         self.clear(sector)?;
-        self.live_from += 1;
+        // Another sector with the same sequence (a damaged or foreign
+        // header) is still live: it goes next, before the sequence moves
+        // on and leaves it for free.
+        if !self.seqs.contains(&Some(self.live_from)) {
+            self.live_from += 1;
+        }
         self.generation += 1;
         Ok(true)
     }
@@ -1714,6 +1719,34 @@ mod tests {
         assert!(ok);
         assert_eq!(j.state(), &state);
         assert_eq!(j.stats().live_sectors, 1);
+        let j = Journal::open(j.into_flash()).unwrap();
+        assert_eq!(j.state(), &state);
+    }
+
+    /// Sectors with the same sequence (damaged or foreign headers with
+    /// their CRC right, found by the `store_journal` fuzz target): the
+    /// compaction freed the first and moved the sequence on, which left
+    /// the others, the old head with the newest records among them, for
+    /// free sectors; the records were gone at the next open.
+    #[test]
+    fn sectors_with_the_same_sequence_are_all_compacted() {
+        let mut flash = MemFlash::new(14, 256);
+        for sector in [5, 6, 11, 12] {
+            flash.write(sector * 256, &header_bytes(235_601_919)).unwrap();
+        }
+        let mut j = Journal::open(flash).unwrap();
+        for d in [93, 255] {
+            j.commit(Change::Device(dev(d))).unwrap();
+        }
+        j.compact().unwrap();
+        j.commit(Change::Device(dev(199))).unwrap();
+        j.compact().unwrap();
+        j.put("k0", &[0xFF; 1088], true).unwrap();
+        j.commit(Change::Device(dev(0))).unwrap();
+        j.put("k7", &[13; 941], true).unwrap();
+        let _ = j.compact();
+        let state = j.state().clone();
+        assert_eq!(state.devices.len(), 4);
         let j = Journal::open(j.into_flash()).unwrap();
         assert_eq!(j.state(), &state);
     }
