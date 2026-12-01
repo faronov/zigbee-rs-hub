@@ -516,8 +516,9 @@ mod tests {
         reg.flush(&kv, &e, 3, true);
         assert!(reg.take_unsaved().is_empty(), "reported once");
         assert_eq!(reg.errors, errors + 1, "written again");
-        // Room again (a device removed): saved.
+        // Room again (two devices removed): saved, and room for one more.
         e.forget_device("zb:00124b0000000001");
+        e.forget_device("zb:00124b0000000002");
         reg.note(&e.drain_events(), 4);
         reg.flush(&kv, &e, 5, true);
         reg.flush(&kv, &e, 6, true);

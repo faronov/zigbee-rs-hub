@@ -305,18 +305,7 @@ install instructions and the list of merged pull requests. A pre-release
 
 ### Upgrading
 
-- **Downgrading after the journal extended:** once a hub's records need
-  more than the journal's first 128 KiB (`hub/system` `store`
-  `journal_extended`: true; only on the 8 MB S3, the Dongle Max and the
-  SLZB-06, with ~36 devices or more), 0.4.4 and earlier read only those
-  128 KiB of it: they would start with part of the records (an older
-  network state, devices missing). Do not install an earlier release on
-  such a hub. Until then the journal stays in its first 128 KiB and
-  earlier releases read it as before; while its records fit well in half
-  of it (~40 KB: some 15 devices of 2.1 KB) the hub keeps half of it
-  free, so an earlier release also compacts it as it always did. With
-  more, an earlier release reads the records but cannot compact them (it
-  would have been full with as many devices itself).
+- Downgrading to 0.4.x after the journal has extended (`hub/system` `store.journal_extended`) requires erasing the store.
 
 ## 0.4.4 (2026-11-29)
 
