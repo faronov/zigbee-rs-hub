@@ -38,9 +38,9 @@ What the 4 MB layout leaves out, to fit the updater:
   `hub/crash/coredump` answers `not_found` and the web UI says the board
   has no core dump.
 - **No TLS in the hub.** The image is built with `mqtt-lite` (MQTT
-  without TLS) and without the in-app release check: the web UI and Home
-  Assistant look for releases (the Pages mirror's `releases.json`), the
-  updater does the HTTPS download and the signature check.
+  without TLS): the web UI and Home Assistant look for releases (the
+  Pages mirror's `releases.json`, GitHub's API), the updater does the
+  HTTPS download and the signature check.
 - **The catalog is on demand only.** No converter banks (the curated bank
   is 2 × 576 KiB on 8 MB): definitions are fetched one by one when a
   device needs one, through Home Assistant or the web UI, with the generic
@@ -57,7 +57,7 @@ What the 4 MB layout leaves out, to fit the updater:
 | `otadata` | 0xF000 | 8 KiB | |
 | `coredump` | 0x11000 | 60 KiB | ESP-IDF core dump |
 | `safeboot` (factory) | 0x20000 | 1 MiB | the updater |
-| `app` (ota_0) | 0x120000 | 4 MiB | the hub (all features, TLS, in-app release check) |
+| `app` (ota_0) | 0x120000 | 4 MiB | the hub (all features) |
 | `hubdata` | 0x520000 | 2 944 KiB | the gateways' 1 920 KiB map (journal 128, banks 2 × 576, local 128, web 256…), the journal's extension 192 KiB at 0x1B0000, the devices' OTA image store 1 MiB at 0x1E0000 |
 
 The `hubdata` maps are `hub_core::layout::HubdataMap::for_size`; the journal
@@ -207,9 +207,11 @@ registry survive any of these.
   with `mode: safeboot`; or `{"for": "online", "tag": …}` and only wait.
   Expect the hub away for 30–90 s (online installs take longer on slow
   links); the updater's page shows the progress.
-- The 4 MB hub has no in-app release check: the web UI and Home Assistant
-  read `https://faronov.github.io/zigbee-rs/flasher/releases.json` (CORS
-  open) and offer the newer `hub-v*` for the board id of `firmware/status`.
+- The hub has no release check of its own (none of the S3 images; a
+  daily in-app check on the 8 MB image is a follow-up): the web UI reads
+  `https://faronov.github.io/zigbee-rs/flasher/releases.json` (CORS open)
+  and Home Assistant GitHub's releases, and both offer the newer `hub-v*`
+  for the board id of `firmware/status`.
 
 ## Migration from 0.4.x
 

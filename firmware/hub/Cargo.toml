@@ -89,8 +89,8 @@ mqtt-lite = ["mqtt", "zrh-espapp/mqtt-lite"]
 # tools/build-hub-firmware.sh enables it, through `ota-store`, in the 8 MB
 # images only.
 ota = ["app", "hub-app/ota", "hub-web/ota"]
-# The devices' OTA image store in the inactive app slot of the 8 MB
-# production layout (the 4 MB dev layout has no second app slot).
+# The devices' OTA image store: the last MiB of `hubdata` on the 8 MB
+# safeboot layout (the 4 MB layout has no room for it).
 ota-store = ["ota", "hub-app/ota-store", "hub-web/ota-store"]
 # Rust log lines up to Warn only: Info compiled out as well as debug and
 # trace (log's `release_max_level_warn`), about 21 KB less image, for the

@@ -25,11 +25,10 @@ NCP releases (`ncp-v*`, its `ncp-release.yml`): `release-manifest.json.sig`,
 made by `tools/sign-manifest.py` (here) and `esp_release.py sign-manifest`
 (zigbee-rs). `crates/hub-update/build.rs` reads this file (and
 `release-manifest-ed25519-2.pub.pem`, a rotation key) into
-`hub_update::release::RELEASE_KEYS`, which the hub's online check and its
-updater (safeboot) verify signatures with. Without the file they report
-releases as `unchecked`; with it a bad signature or an unknown key refuses
-a release, and an unsigned one is offered with a warning (`unsigned`) but
-never installed by the updater.
+`hub_update::release::RELEASE_KEYS`, which the S3's updater (safeboot,
+docs/safeboot.md) verifies signatures with. Without the file it reports
+releases as `unchecked`; with it a bad signature, an unknown key or a
+release without a signature is refused.
 
 Once, by the maintainer (the private key stays offline, never committed):
 

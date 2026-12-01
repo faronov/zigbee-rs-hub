@@ -2,7 +2,7 @@
 """Signs a release's `release-manifest.json` (Ed25519, OpenSSL 3).
 
 Writes `release-manifest.json.sig` next to it, a JSON object the hub's
-online update check and its updater verify (`hub_update::release::verify_manifest`):
+updater verifies (`hub_update::release::verify_manifest`):
 
     {"alg": "ed25519", "key_id": "<16 hex digits>", "signature": "<base64>"}
 

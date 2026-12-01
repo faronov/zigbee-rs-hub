@@ -95,10 +95,10 @@ Every hub release has `zigbee-rs-hub-<version>-elf.tar.zst`: the ELF of
 each image, and `ELF-SHA256SUMS`. The report's ELF SHA-256 names the file:
 
 ```
-zstd -dc zigbee-rs-hub-0.4.5-elf.tar.zst | tar -x
+zstd -dc zigbee-rs-hub-0.5.0-elf.tar.zst | tar -x
 grep <elf_sha256> ELF-SHA256SUMS            # the ELF of the crashed image
-xtensa-esp32s3-elf-addr2line -pfiaC -e tbr-hub-0.4.5-4mb-dev-opi.elf <PCs of the report>
-espcoredump.py info_corefile -c dump.elf tbr-hub-0.4.5-4mb-dev-opi.elf
+xtensa-esp32s3-elf-addr2line -pfiaC -e tbr-hub-0.5.0-4mb-opi.elf <PCs of the report>
+espcoredump.py info_corefile -c dump.elf tbr-hub-0.5.0-8mb-opi.elf
 ```
 
 (`xtensa-esp32-elf-addr2line` for the classic ESP32's `zrh-*` images; the

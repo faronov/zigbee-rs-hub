@@ -68,8 +68,8 @@ LAYOUTS = [
         # As marked in the image: `ota-store` implies `ota`.
         "features": ["mqtt", "advanced", "ota", "ota-store"],
         "note": "Safeboot layout: the updater (1 MiB), one 4 MiB app slot, 2 944 KiB hubdata; with the "
-        "Zigbee2MQTT-compatible MQTT bridge, the advanced ZCL/Tuya console, the online update check and "
-        "the Zigbee device OTA server with its 1 MiB image store. Not yet run on an 8 MB board.",
+        "Zigbee2MQTT-compatible MQTT bridge, the advanced ZCL/Tuya console and the Zigbee device OTA "
+        "server with its 1 MiB image store. Not yet run on an 8 MB board.",
     },
     {
         "id": "thread-br-s3-hub-4mb",
