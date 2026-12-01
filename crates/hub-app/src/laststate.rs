@@ -51,15 +51,18 @@ impl LastValues {
     /// or when the app loads the network's records later.
     #[inline(never)]
     pub fn load<T: ZigbeeTransport>(&mut self, kv: &dyn KvStore, engine: &mut Engine<T>, now: Millis) {
-        let (gate, recs): (Gate, Vec<(String, Vec<u8>)>) = kv::with(kv, |s| {
-            (s.gate(), s.prefix(KEY).map(|(k, v)| (k[KEY.len()..].to_string(), v.to_vec())).collect())
+        // Under one lock with the gate, one record at a time.
+        let gate = kv::with(kv, |s| {
+            for key in s.keys(KEY) {
+                if let Some(v) = s.get(&key)
+                    && let Ok(t) = std::str::from_utf8(&v)
+                {
+                    self.restored += engine.restore_last_values(&key[KEY.len()..], t, now);
+                }
+            }
+            s.gate()
         });
         self.loaded = gate != Gate::Closed;
-        for (id, v) in recs {
-            if let Ok(t) = std::str::from_utf8(&v) {
-                self.restored += engine.restore_last_values(&id, t, now);
-            }
-        }
         self.last_save = now;
         self.last_slow = now;
         if self.restored > 0 {
@@ -125,19 +128,19 @@ impl LastValues {
         if ids.is_empty() && self.removed.is_empty() {
             return;
         }
-        let puts: Vec<(String, String)> =
-            ids.iter().filter_map(|id| engine.last_values(id).map(|t| (format!("{KEY}{id}"), t))).collect();
-        let dels: Vec<String> = self.removed.iter().map(|id| format!("{KEY}{id}")).collect();
         let (mut w, mut b, mut e) = (0, 0, 0);
+        // Under one lock, one device at a time: no copy of every text at once.
         let open = kv::with(kv, |s| {
             if s.gate() != Gate::Open {
                 return false;
             }
-            for (k, t) in &puts {
-                if s.get(k) == Some(t.as_bytes()) {
+            for id in &ids {
+                let Some(t) = engine.last_values(id) else { continue };
+                let k = format!("{KEY}{id}");
+                if s.holds(&k, t.as_bytes()) {
                     continue;
                 }
-                match s.put(k, t.as_bytes()) {
+                match s.put(&k, t.as_bytes()) {
                     Ok(()) => {
                         w += 1;
                         b += (k.len() + t.len()) as u64;
@@ -145,8 +148,9 @@ impl LastValues {
                     Err(_) => e += 1,
                 }
             }
-            for k in &dels {
-                if s.get(k).is_some() && s.delete(k).is_err() {
+            // A missing key's delete changes nothing.
+            for id in &self.removed {
+                if s.delete(&format!("{KEY}{id}")).is_err() {
                     e += 1;
                 }
             }

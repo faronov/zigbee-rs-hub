@@ -509,35 +509,41 @@ fn mask_json(text: &[u8], key: &str) -> Vec<u8> {
     out.into_bytes()
 }
 
-/// The store state with what follows the clock zeroed.
-fn normalized(state: &HostState) -> HostState {
-    let mut s = state.clone();
+/// The store of journal `j` with what follows the clock zeroed: its state
+/// without the key/value records, and those (values read back).
+fn normalized<F: Flash>(j: &Journal<F>) -> (HostState, Vec<(String, Vec<u8>)>) {
+    let mut s = j.state().clone();
     for d in s.devices.values_mut() {
         d.last_seen = 0;
     }
-    for (k, v) in s.kv.iter_mut() {
-        *v = normalize_kv(k, v);
-    }
-    s
+    let kv = s
+        .kv
+        .keys()
+        .map(|k| (k.clone(), normalize_kv(k, &j.kv_read(k).unwrap().unwrap())))
+        .collect();
+    s.kv = Default::default();
+    s.kv_pending = None;
+    (s, kv)
 }
 
-/// `state` written through [`Store`] into an empty 32 × 4 KiB journal
-/// (typed records with `commit`, key/value records with `kv_put`): the
-/// records it programmed and the image.
-fn store_golden(state: &HostState) -> (String, String) {
+/// `state` and the records `kv` written through [`Store`] into an empty
+/// 32 × 4 KiB journal (typed records with `commit`, key/value records with
+/// `kv_put`): the records it programmed and the image.
+fn store_golden(state: &HostState, kv: &[(String, Vec<u8>)]) -> (String, String) {
     let mem = SharedMem::new(32, 4096);
     let mut store = Store::open(Box::new(mem.clone())).unwrap();
-    for c in state
-        .snapshot()
-        .into_iter()
-        .filter(|c| !matches!(c, Change::KvPut { .. }))
-    {
+    for c in state.snapshot_without_kv() {
         store.commit(c).unwrap();
     }
-    for (k, v) in &state.kv {
+    for (k, v) in kv {
         store.kv_put(k, v).unwrap();
     }
-    assert_eq!(store.state(), state);
+    let mut got = store.state().clone();
+    got.kv = Default::default();
+    assert_eq!(&got, state);
+    for (k, v) in kv {
+        assert_eq!(store.kv_get(k).as_ref(), Some(v), "{k}");
+    }
     let mut listing = String::from(
         "# The scenario's host store, normalized (registry last_seen 0, normalize_kv), as Store writes it.\n",
     );
@@ -643,7 +649,8 @@ fn store_goldens(
         state,
         "the scenario's journal reopens to the store state"
     );
-    let (listing, image) = store_golden(&normalized(state));
+    let (state, kv) = normalized(&raw);
+    let (listing, image) = store_golden(&state, &kv);
     goldens.push(baseline::check(&format!("{name}.txt"), &listing));
     goldens.push(baseline::check(&format!("{name}.hex"), &image));
 }

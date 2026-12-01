@@ -46,8 +46,10 @@ fn foreign() -> SharedMem {
     mem
 }
 
+/// The key/value records of the journal in `mem`, values read back.
 fn kv(mem: &SharedMem) -> VecMap<String, Vec<u8>> {
-    Journal::open(mem.flash.lock().unwrap().clone()).unwrap().state().kv.clone()
+    let j = Journal::open(mem.flash.lock().unwrap().clone()).unwrap();
+    j.state().kv.keys().map(|k| (k.clone(), j.kv_read(k).unwrap().unwrap())).collect()
 }
 
 fn key_records(log: &[(u8, Vec<u8>)]) -> Vec<String> {
@@ -81,7 +83,7 @@ fn untagged_journal_gains_only_the_tag() {
 
     // One record, the tag of the stored network.
     assert_eq!(key_records(&mem.take_log()), [format!("20 {OWNER_KEY}")]);
-    let tag = OwnerTag::decode(store.kv_get(OWNER_KEY).unwrap()).unwrap();
+    let tag = OwnerTag::decode(&store.kv_get(OWNER_KEY).unwrap()).unwrap();
     assert_eq!(tag, OwnerTag::new(BackendKind::Zrhp, owner::identity(&before)));
     assert!(tag.identity.unwrap().key_id.is_some());
 
@@ -90,9 +92,11 @@ fn untagged_journal_gains_only_the_tag() {
     let changed: Vec<usize> = (0..old.len()).filter(|i| old[*i] != new[*i]).collect();
     let (first, last) = (changed[0], *changed.last().unwrap());
     assert!(old[first..=last].iter().all(|b| *b == 0xFF), "{first}..={last}");
+    let mut after = Journal::open(mem.flash.lock().unwrap().clone()).unwrap().state().clone();
     let mut want = before;
-    want.kv.insert(OWNER_KEY.into(), tag.encode().into_bytes());
-    assert_eq!(Journal::open(mem.flash.lock().unwrap().clone()).unwrap().state(), &want);
+    assert_eq!(after.kv.remove(OWNER_KEY).map(|e| e.holds(tag.encode().as_bytes())), Some(true));
+    want.kv_pending = None;
+    assert_eq!(after, want);
 
     // Started again: nothing more.
     drop(store);
@@ -462,12 +466,15 @@ struct Spy<'a> {
 }
 
 impl Kv for Spy<'_> {
-    fn get(&self, key: &str) -> Option<&[u8]> {
+    fn get(&self, key: &str) -> Option<Vec<u8>> {
         self.kv.get(key)
     }
-    fn prefix<'a>(&'a self, prefix: &'a str) -> Box<dyn Iterator<Item = (&'a str, &'a [u8])> + 'a> {
+    fn keys(&self, prefix: &str) -> Vec<String> {
         self.hit.set(self.hit.get() || prefix == self.after);
-        self.kv.prefix(prefix)
+        self.kv.keys(prefix)
+    }
+    fn holds(&self, key: &str, value: &[u8]) -> bool {
+        self.kv.holds(key, value)
     }
     fn put(&mut self, key: &str, value: &[u8]) -> io::Result<()> {
         self.kv.put(key, value)

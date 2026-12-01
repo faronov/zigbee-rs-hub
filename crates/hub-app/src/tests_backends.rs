@@ -516,7 +516,7 @@ impl Rig {
 
     /// The ownership tag's network.
     fn tag(&self) -> Option<NetworkIdentity> {
-        kv::with(&*self.kv, |s| s.get(OWNER_KEY).and_then(OwnerTag::decode)).and_then(|t| t.identity)
+        kv::with(&*self.kv, |s| s.get(OWNER_KEY).and_then(|t| OwnerTag::decode(&t))).and_then(|t| t.identity)
     }
 
     fn finish(mut self) {
@@ -1208,7 +1208,7 @@ fn untagged_records_wait_for_the_operator() {
     let (sid, rx) = session(&rig.app);
     let i = info(&rig.app, sid, &rx);
     assert_eq!((&i["registry"]["state"], &i["registry"]["backend"]), (&json!("foreign"), &json!("zrhp")), "{i}");
-    assert_eq!(kv::with(&*rig.kv, |s| s.get(OWNER_KEY).and_then(OwnerTag::decode)).unwrap().backend, "zrhp");
+    assert_eq!(kv::with(&*rig.kv, |s| s.get(OWNER_KEY).and_then(|t| OwnerTag::decode(&t))).unwrap().backend, "zrhp");
     assert_eq!(rules(&rig.app, sid, &rx), 0);
     let a = call(&rig.app, sid, &rx, 6, json!({"type": "network/registry/adopt", "confirm": true}));
     assert_eq!(ok(&a)["registry"]["state"], "owned", "{a}");
@@ -1227,12 +1227,12 @@ fn form_needs_records_that_are_the_hubs() {
     use hub_store::{Change, Meta, NetworkRecord};
     let refused = |rig: &Rig, what: &str| {
         let (sid, rx) = session(&rig.app);
-        let before = kv::with(&*rig.kv, |s| s.get(OWNER_KEY).map(<[u8]>::to_vec));
+        let before = kv::with(&*rig.kv, |s| s.get(OWNER_KEY));
         let f = call(&rig.app, sid, &rx, 1, json!({"type": "network/form"}));
         assert_eq!(f["error"]["code"], "registry_read_only", "{what}: {f}");
         thread::sleep(Duration::from_millis(200));
         assert_eq!(info(&rig.app, sid, &rx)["state"], "none", "{what}: nothing formed");
-        assert_eq!(kv::with(&*rig.kv, |s| s.get(OWNER_KEY).map(<[u8]>::to_vec)), before, "{what}: tag kept");
+        assert_eq!(kv::with(&*rig.kv, |s| s.get(OWNER_KEY)), before, "{what}: tag kept");
         (sid, rx)
     };
 
@@ -2097,7 +2097,7 @@ fn removed_device_stays_removed(kind: Kind, force: bool) {
     let leave = || answered.lock().unwrap().iter().any(|r| r.profile == 0 && r.cluster == 0x0034);
     wait(&format!("{what}: Mgmt_Leave_req"), leave);
     let kv = rig.kv.clone();
-    let stored = move || kv::with(&*kv, |s| s.get(crate::removed::KEY).map(<[u8]>::to_vec));
+    let stored = move || kv::with(&*kv, |s| s.get(crate::removed::KEY));
     wait(&format!("{what}: remembered"), || stored().is_some());
 
     // A new NCP session: the NCP lists the plug, the hub does not take it.

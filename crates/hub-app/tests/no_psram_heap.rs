@@ -265,8 +265,10 @@ fn devices_and_a_snapshot_fit_the_no_psram_budget() {
         snap.len()
     );
     // Host bounds (64-bit; a 32-bit hub needs about two thirds:
-    // docs/no-psram.md has both).
-    assert!(per_device < 24 * 1024, "{per_device} B per device");
+    // docs/no-psram.md has both). About 7.4 KB per device measured (22 KB
+    // before the engine and store memory work): the bound keeps the
+    // savings.
+    assert!(per_device < 8 * 1024, "{per_device} B per device");
     assert!(snapshot_peak < 4 * snap.len() as isize, "snapshot peak {snapshot_peak} B");
     drop((rx, rx2, snap));
     net.finish();

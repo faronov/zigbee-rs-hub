@@ -8,6 +8,11 @@
 //! engine's device registry and user definitions, spec device-support
 //! 16.1: everything shares the 128 KiB journal). Link keys and host-backed
 //! tables (`HOST_TABLES`) come later.
+//!
+//! The key/value records are not copied into RAM: the state indexes them
+//! (key, length, hash, where in the journal), values up to [`KV_INLINE`]
+//! bytes excepted, and [`Store::kv_get`] reads a value back when asked.
+//! "Unchanged" is answered from the length and hash ([`Store::kv_holds`]).
 
 pub mod crc;
 pub mod files;
@@ -26,7 +31,9 @@ use std::io;
 pub use flash::{FileFlash, Flash, Gated, MemFlash, WriteGate};
 pub use journal::{Journal, JournalStats};
 pub use kv::{Gate, Guarded, Kv, KvStore, OWNER_KEY, Scope};
-pub use state::{Change, DeviceRecord, EndpointRecord, FcRecord, FwPending, HostState, Meta, NetworkRecord};
+pub use state::{
+    Change, DeviceRecord, EndpointRecord, FcRecord, FwPending, HostState, KV_INLINE, KvData, KvEntry, Meta, NetworkRecord, kv_hash,
+};
 
 /// Journal size in `hubdata` (spec 3.4: 32 × 4 KiB).
 pub const JOURNAL_BYTES: u32 = 128 * 1024;
@@ -74,17 +81,22 @@ impl Store {
         Ok(())
     }
 
-    /// Store `value` under `key` (skipped when identical). Values larger
-    /// than one record are written as parts; a power cut in the middle
-    /// keeps the previous value.
+    /// Store `value` under `key` (skipped when identical: same length and
+    /// hash). Values larger than one record are written as parts; a power
+    /// cut in the middle keeps the previous value.
     pub fn kv_put(&mut self, key: &str, value: &[u8]) -> io::Result<()> {
         if key.is_empty() || key.len() > state::KV_KEY_MAX {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "key length"));
         }
-        if self.state().kv.get(key).map(Vec::as_slice) == Some(value) {
+        if self.kv_holds(key, value) {
             return Ok(());
         }
         self.journal.commit_many(&HostState::kv_changes(key, value))
+    }
+
+    /// Whether `key` holds `value` (no flash read).
+    pub fn kv_holds(&self, key: &str, value: &[u8]) -> bool {
+        self.state().kv.get(key).is_some_and(|e| e.holds(value))
     }
 
     /// Remove `key`.
@@ -92,18 +104,36 @@ impl Store {
         self.commit_if_changed(Change::KvDel(key.to_string()))
     }
 
-    /// The value of `key`.
-    pub fn kv_get(&self, key: &str) -> Option<&[u8]> {
-        self.state().kv.get(key).map(Vec::as_slice)
+    /// The value of `key` (`None` too when it cannot be read, logged: see
+    /// [`Store::kv_read`]).
+    #[inline(never)]
+    pub fn kv_get(&self, key: &str) -> Option<Vec<u8>> {
+        self.kv_read(key).unwrap_or_else(|e| {
+            log::warn!("host store: {key}: {e}");
+            None
+        })
     }
 
-    /// Keys starting with `prefix`, with their values.
-    pub fn kv_prefix<'a>(&'a self, prefix: &'a str) -> impl Iterator<Item = (&'a str, &'a [u8])> + 'a {
-        self.state()
-            .kv
-            .range(prefix.to_string()..)
-            .take_while(move |(k, _)| k.starts_with(prefix))
-            .map(|(k, v)| (k.as_str(), v.as_slice()))
+    /// The value of `key`, read from the journal unless short.
+    pub fn kv_read(&self, key: &str) -> io::Result<Option<Vec<u8>>> {
+        self.journal.kv_read(key)
+    }
+
+    /// Keys starting with `prefix`, ascending.
+    pub fn kv_keys(&self, prefix: &str) -> Vec<String> {
+        self.state().kv.keys().filter(|k| k.starts_with(prefix)).cloned().collect()
+    }
+
+    /// The records that rebuild the store (a snapshot, values read from
+    /// the journal): tests and exports.
+    pub fn records(&self) -> io::Result<Vec<Change>> {
+        let mut out = self.state().snapshot_without_kv();
+        for k in self.state().kv.keys() {
+            if let Some(v) = self.kv_read(k)? {
+                out.extend(HostState::kv_changes(k, &v));
+            }
+        }
+        Ok(out)
     }
 
     /// Journal occupancy.

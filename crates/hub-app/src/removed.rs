@@ -141,7 +141,7 @@ impl Removed {
         if self.loaded {
             return false;
         }
-        let (gate, stored) = kv::with(kv, |s| (s.gate(), s.get(KEY).map(<[u8]>::to_vec)));
+        let (gate, stored) = kv::with(kv, |s| (s.gate(), s.get(KEY)));
         if gate == Gate::Closed {
             return false;
         }
@@ -211,7 +211,7 @@ mod tests {
     use super::*;
 
     fn stored(kv: &Mutex<Store>) -> Option<Vec<u8>> {
-        kv::with(kv, |s| s.get(KEY).map(<[u8]>::to_vec))
+        kv::get(kv, KEY)
     }
 
     #[test]

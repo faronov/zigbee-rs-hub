@@ -220,7 +220,7 @@ impl Hub {
 
     /// The TX power the operator set (`None`: the NCP's default).
     pub fn stored_tx_power(&self) -> Option<i8> {
-        self.inner.store.lock().unwrap().kv_get(TX_POWER_KEY).and_then(|v| v.first()).map(|b| *b as i8)
+        self.inner.store.lock().unwrap().kv_get(TX_POWER_KEY).and_then(|v| v.first().copied()).map(|b| b as i8)
     }
 
     pub(super) fn apply_tx_power(&self, dbm: i8, during_resume: bool) -> Result<i8, Error> {

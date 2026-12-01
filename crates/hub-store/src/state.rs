@@ -119,10 +119,81 @@ pub struct HostState {
     pub fw_pending: Option<FwPending>,
     /// Host endpoints.
     pub endpoints: VecMap<u8, EndpointRecord>,
-    /// Application key/value records (device registry, user definitions).
-    pub kv: VecMap<String, Vec<u8>>,
-    /// A multi-part value being received: `(key, parts, data so far, next part)`.
-    pub kv_pending: Option<(String, u16, Vec<u8>, u16)>,
+    /// Application key/value records (device registry, user definitions):
+    /// where each value is (short ones in RAM, the others in the journal).
+    pub kv: VecMap<String, KvEntry>,
+    /// A multi-part value being received.
+    pub kv_pending: Option<Box<KvPending>>,
+}
+
+/// Values up to this size are kept in RAM ([`KvData::Inline`]); larger
+/// ones are read from the journal when asked for.
+pub const KV_INLINE: usize = 128;
+
+/// Where a key/value record's value is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KvData {
+    /// In RAM.
+    Inline(Box<[u8]>),
+    /// In the journal: `(offset, length)` of each part's data.
+    Flash(Box<[(u32, u16)]>),
+}
+
+/// A key/value record: its value's length, hash ([`kv_hash`]) and place.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KvEntry {
+    /// Length of the value.
+    pub len: u32,
+    /// [`kv_hash`] of the value.
+    pub hash: u64,
+    /// The value or where it is.
+    pub data: KvData,
+}
+
+impl KvEntry {
+    /// Whether this is the entry of `value` (length and hash; the bytes for
+    /// a value in RAM).
+    pub fn holds(&self, value: &[u8]) -> bool {
+        match &self.data {
+            KvData::Inline(v) => **v == *value,
+            KvData::Flash(_) => self.len as usize == value.len() && self.hash == kv_hash(value),
+        }
+    }
+}
+
+/// A multi-part value being received.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KvPending {
+    /// Key.
+    pub key: String,
+    /// Number of parts.
+    pub parts: u16,
+    /// The next part expected.
+    pub next: u16,
+    /// Length so far.
+    pub len: u32,
+    /// [`kv_hash`] state so far.
+    pub hash: u64,
+    /// Where the parts so far are.
+    pub at: Vec<(u32, u16)>,
+    /// The parts so far, for a state without a journal ([`HostState::apply`]).
+    #[cfg(test)]
+    pub acc: Vec<u8>,
+}
+
+const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+
+fn fnv(mut h: u64, data: &[u8]) -> u64 {
+    for b in data {
+        h = (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3);
+    }
+    h
+}
+
+/// 64-bit FNV-1a of a value: what tells a value to store from the stored
+/// one without reading it back.
+pub fn kv_hash(value: &[u8]) -> u64 {
+    fnv(FNV_OFFSET, value)
 }
 
 /// Largest data of one key/value record part (two parts fill a 4 KiB sector).
@@ -369,8 +440,16 @@ impl Change {
 }
 
 impl HostState {
-    /// Apply one change.
+    /// Apply one change to a state without a journal: values are kept in
+    /// RAM (tests).
+    #[cfg(test)]
     pub fn apply(&mut self, c: &Change) {
+        self.apply_at(c, None);
+    }
+
+    /// Apply one change; `data_at`: the journal offset of a key/value
+    /// part's data (its value is not kept in RAM unless short).
+    pub fn apply_at(&mut self, c: &Change, data_at: Option<u32>) {
         match c {
             Change::Meta(m) => self.meta = *m,
             Change::Network(n) => self.network = Some(*n),
@@ -396,27 +475,52 @@ impl HostState {
             }
             Change::KvPut { key, part, parts, data } => {
                 let pending = if *part == 0 {
-                    Some((key.clone(), *parts, data.clone(), 1))
+                    Some(KvPending {
+                        key: key.clone(),
+                        parts: *parts,
+                        next: 0,
+                        len: 0,
+                        hash: FNV_OFFSET,
+                        at: Vec::new(),
+                        #[cfg(test)]
+                        acc: Vec::new(),
+                    })
                 } else {
                     match self.kv_pending.take() {
-                        Some((k, n, mut acc, next)) if k == *key && n == *parts && next == *part => {
-                            acc.extend_from_slice(data);
-                            Some((k, n, acc, next + 1))
-                        }
+                        Some(p) if p.key == *key && p.parts == *parts && p.next == *part => Some(*p),
                         // Out of sequence (a torn put): drop it, keep the old value.
                         _ => None,
                     }
                 };
-                match pending {
-                    Some((k, n, acc, next)) if next >= n => {
-                        self.kv.insert(k, acc);
-                    }
-                    p => self.kv_pending = p,
+                let Some(mut p) = pending else {
+                    self.kv_pending = None;
+                    return;
+                };
+                p.next += 1;
+                p.len += data.len() as u32;
+                p.hash = fnv(p.hash, data);
+                match data_at {
+                    Some(at) => p.at.push((at, data.len() as u16)),
+                    #[cfg(test)]
+                    None => p.acc.extend_from_slice(data),
+                    #[cfg(not(test))]
+                    None => {}
                 }
+                if p.next < p.parts {
+                    self.kv_pending = Some(Box::new(p));
+                    return;
+                }
+                let data = match data_at {
+                    #[cfg(test)]
+                    None => KvData::Inline(p.acc.into_boxed_slice()),
+                    Some(_) if p.parts == 1 && data.len() <= KV_INLINE => KvData::Inline(data.as_slice().into()),
+                    _ => KvData::Flash(p.at.into_boxed_slice()),
+                };
+                self.kv.insert(p.key, KvEntry { len: p.len, hash: p.hash, data });
             }
             Change::KvDel(key) => {
                 self.kv.remove(key);
-                if self.kv_pending.as_ref().is_some_and(|p| p.0 == *key) {
+                if self.kv_pending.as_ref().is_some_and(|p| p.key == *key) {
                     self.kv_pending = None;
                 }
             }
@@ -452,8 +556,10 @@ impl HostState {
             .collect()
     }
 
-    /// The changes that rebuild this state from empty (a snapshot).
-    pub fn snapshot(&self) -> Vec<Change> {
+    /// The changes that rebuild this state from empty (a snapshot), but
+    /// for the key/value records (the journal writes those from where their
+    /// values are).
+    pub fn snapshot_without_kv(&self) -> Vec<Change> {
         let mut out = vec![Change::Meta(self.meta)];
         out.extend(self.network.map(Change::Network));
         for (i, f) in self.fc.iter().enumerate() {
@@ -464,9 +570,6 @@ impl HostState {
         out.extend(self.devices.values().map(|d| Change::Device(*d)));
         out.extend(self.fw_pending.map(Change::FwPending));
         out.extend(self.endpoints.values().cloned().map(Change::Endpoint));
-        for (k, v) in &self.kv {
-            out.extend(Self::kv_changes(k, v));
-        }
         out
     }
 }

@@ -742,7 +742,7 @@ fn open_catalog(kv: &dyn KvStore, setup: CatalogSetup, web: SharedWeb) -> Option
     if let Some(c) = &store.active {
         info!("catalog: bank generation {} ({} definitions, key {})", c.generation, c.definitions, c.kid);
     }
-    let cfg = load_config(kv::with(kv, |s| s.get(CONFIG_KEY).map(<[u8]>::to_vec)));
+    let cfg = load_config(kv::get(kv, CONFIG_KEY));
     let cat = StoreCatalog { bank, fetched: store.local.catalog(), ..Default::default() };
     Some((cat, CatalogService::new(setup.flash, store, cfg, web)))
 }
@@ -1832,7 +1832,7 @@ impl Runner {
             if self.engine.device(&id).is_none() {
                 continue;
             }
-            let stored = kv::with(&*self.records, |s| s.get(&format!("{}{id}", crate::registry::DEV)).is_some());
+            let stored = kv::get(&*self.records, &format!("{}{id}", crate::registry::DEV)).is_some();
             if self.ncp_imported.contains(&ieee) && !stored {
                 info!("app: {id} was removed: dropped");
                 self.engine.forget_device(&id);

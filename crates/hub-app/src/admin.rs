@@ -634,8 +634,9 @@ fn keep_or_last(kv: &dyn KvStore, b: &Backup, ext_pan_id: [u8; 8], key_id: [u8; 
 /// first (those missing from the order key, after an interrupted write,
 /// follow the ordered ones).
 fn replaced_order(s: &dyn kv::Kv) -> Vec<String> {
-    let kept: Vec<&str> = s.prefix(REPLACED_BACKUP_PREFIX).map(|(k, _)| &k[REPLACED_BACKUP_PREFIX.len()..]).collect();
-    let order = s.get(REPLACED_ORDER_KEY).and_then(|v| std::str::from_utf8(v).ok()).unwrap_or("");
+    let keys = s.keys(REPLACED_BACKUP_PREFIX);
+    let kept: Vec<&str> = keys.iter().map(|k| &k[REPLACED_BACKUP_PREFIX.len()..]).collect();
+    let order = s.get(REPLACED_ORDER_KEY).and_then(|v| String::from_utf8(v).ok()).unwrap_or_default();
     let mut out: Vec<String> = Vec::new();
     for e in order.split(',').filter(|e| kept.contains(e)).chain(kept.iter().copied()) {
         if !out.iter().any(|o| o == e) {
@@ -652,7 +653,8 @@ fn kept_backup(kv: &dyn KvStore, api: &ApiServer, id: u64, key: &str) -> String 
         return frame(id, Err(ApiError::new("unauthorized", "backups with keys need an API token")));
     }
     let r = kv::with(kv, |s| {
-        let last = s.get(key).and_then(|b| std::str::from_utf8(b).ok()).unwrap_or("null");
+        let last = s.get(key).and_then(|b| String::from_utf8(b).ok());
+        let last = last.as_deref().unwrap_or("null");
         let mut w = Jw::result(id, last.len() + 80)?;
         w.obj().key("backup").raw(last).end_obj();
         w.finish()
@@ -680,11 +682,11 @@ fn replaced_backup(kv: &dyn KvStore, api: &ApiServer, id: u64, v: &J) -> String 
             w.obj().key("backup").null().key("replaced").arr().end_arr().end_obj();
             return w.finish();
         };
-        let Some(file) = s.get(&format!("{REPLACED_BACKUP_PREFIX}{epid}")).and_then(|b| std::str::from_utf8(b).ok()) else {
+        let Some(file) = s.get(&format!("{REPLACED_BACKUP_PREFIX}{epid}")).and_then(|b| String::from_utf8(b).ok()) else {
             return Err(ApiError::new("not_found", format!("no backup of network {epid} is kept")));
         };
         let mut w = Jw::result(id, file.len() + 100 + 20 * order.len())?;
-        w.obj().key("backup").raw(file).key("replaced").arr();
+        w.obj().key("backup").raw(&file).key("replaced").arr();
         for e in &order {
             w.str(e);
         }
@@ -748,9 +750,9 @@ fn take_backup(net: &dyn NetworkAdmin, kv: &dyn KvStore, keys: bool, known: &[Kn
         host_devices: known.iter().map(|k| (k.ieee.to_le_bytes(), k.nwk)).collect(),
         // The hub's groups as stored (device-support 14.9).
         groups: kv::with(kv, |s| {
-            let v: Vec<&str> = s
-                .prefix(hub_devices::hub::zgroups::GROUP_KEY)
-                .filter_map(|(_, v)| std::str::from_utf8(v).ok())
+            let v: Vec<String> = kv::records(s, hub_devices::hub::zgroups::GROUP_KEY)
+                .into_iter()
+                .filter_map(|(_, v)| String::from_utf8(v).ok())
                 .collect();
             format!("[{}]", v.join(","))
         }),
@@ -1173,7 +1175,7 @@ impl Admin {
     #[inline(never)]
     pub fn load_clock(&mut self, kv: &dyn KvStore) {
         let (tz, name, ntp) = kv::with(kv, |s| {
-            let get = |k| s.get(k).and_then(|b| std::str::from_utf8(b).ok()).map(str::to_string);
+            let get = |k| s.get(k).and_then(|b| String::from_utf8(b).ok());
             (get(TZ_KEY), get(TZ_NAME_KEY), get(NTP_KEY))
         });
         if let Some(t) = tz.as_deref().and_then(clock::parse) {
@@ -1276,7 +1278,7 @@ impl Admin {
     pub fn load_developer(&mut self, kv: &dyn KvStore, api: &mut ApiServer) {
         api.set_info("edition", if cfg!(feature = "dev") { "devtools" } else { "standard" }.into());
         if cfg!(feature = "advanced") {
-            let on = kv::with(kv, |s| s.get(DEVELOPER_KEY).is_some());
+            let on = kv::get(kv, DEVELOPER_KEY).is_some();
             self.developer.store(on, Ordering::Relaxed);
             api.set_info("developer_mode", on.into());
         }

@@ -1318,6 +1318,7 @@ dependencies = [
  "hub-core",
  "hub-vecmap",
  "littlefs2-sys",
+ "log",
  "zigbee-zrhp",
 ]
 
