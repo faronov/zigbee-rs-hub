@@ -242,11 +242,15 @@ fn valid(v: &[u8]) -> bool {
 
 /// The kept records' IDs: those this version can serve, or `all`.
 fn record_ids(s: &dyn kv::Kv, all: bool) -> Vec<u32> {
-    s.prefix(RECORD_PREFIX).filter(|(_, v)| all || valid(v)).filter_map(|(k, _)| k[RECORD_PREFIX.len()..].parse().ok()).collect()
+    let id = |k: &str| k[RECORD_PREFIX.len()..].parse().ok();
+    if all {
+        return s.keys(RECORD_PREFIX).iter().filter_map(|k| id(k)).collect();
+    }
+    kv::records(s, RECORD_PREFIX).iter().filter(|(_, v)| valid(v)).filter_map(|(k, _)| id(k)).collect()
 }
 
 fn seq(s: &dyn kv::Kv) -> Option<u32> {
-    s.get(SEQ_KEY).and_then(|b| std::str::from_utf8(b).ok()?.parse().ok())
+    s.get(SEQ_KEY).and_then(|b| std::str::from_utf8(&b).ok()?.parse().ok())
 }
 
 /// A kept record.
@@ -289,7 +293,7 @@ pub fn list(kv: &dyn KvStore) -> Vec<Kept> {
         record_ids(s, false)
             .into_iter()
             .filter_map(|id| {
-                let json = String::from_utf8(s.get(&key(RECORD_PREFIX, id))?.to_vec()).ok()?;
+                let json = String::from_utf8(s.get(&key(RECORD_PREFIX, id))?).ok()?;
                 Some(Kept { id, seen: s.get(&key(SEEN_PREFIX, id)).is_some(), json })
             })
             .collect()
@@ -310,7 +314,7 @@ pub fn counts(kv: &dyn KvStore) -> (usize, usize) {
 
 /// The log lines of record `id` (a JSON array; `[]` without any).
 pub fn log(kv: &dyn KvStore, id: u32) -> String {
-    kv::with(kv, |s| s.get(&key(LOG_PREFIX, id)).map(|b| String::from_utf8_lossy(b).into_owned())).unwrap_or_else(|| "[]".into())
+    kv::get(kv, &key(LOG_PREFIX, id)).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_else(|| "[]".into())
 }
 
 /// Keeps `report` (the oldest beyond [`KEEP`] go); returns its ID.
@@ -507,7 +511,7 @@ mod tests {
         // nothing of the cleared ones is left behind.
         assert_eq!(store(&kv, &Report { log: Vec::new(), ..sample() }, None), Ok(6));
         assert_eq!(counts(&kv), (1, 1));
-        assert_eq!(kv::with(&kv, |s| s.prefix("crash/").map(|(k, _)| k.to_string()).collect::<Vec<_>>()), ["crash/r/6", "crash/seq"]);
+        assert_eq!(kv::with(&kv, |s| s.keys("crash/")), ["crash/r/6", "crash/seq"]);
     }
 
     #[test]
@@ -536,7 +540,7 @@ mod tests {
         assert_eq!(Kept { id: 6, seen: false, json: r#"{"acked":true,"id":6}"#.into() }.members(), None);
         assert_eq!(tidy(&kv), Ok(2), "5 and 6; 4 went beyond KEEP");
         assert_eq!(tidy(&kv), Ok(0));
-        let keys = kv::with(&kv, |s| s.prefix("crash/").map(|(k, _)| k.to_string()).collect::<Vec<_>>());
+        let keys = kv::with(&kv, |s| s.keys("crash/"));
         assert_eq!(keys, ["crash/l/7", "crash/r/7", "crash/s/7", "crash/seq"]);
         // The removed IDs stay given out (a lower `crash/seq` is raised).
         put("crash/seq", b"7");
