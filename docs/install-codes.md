@@ -120,7 +120,10 @@ capability. The design for the follow-up:
 
 - `hub-coord`: CRC and AES-MMO vectors (Zigbee R22 §C.5.1/§C.5.2, AN1089,
   Silicon Labs' install-code example), every code length, every text form
-  and its refusals, the pending table.
+  and its refusals, the pending table. AES-128 is a compact byte-wise
+  implementation of its own (FIPS-197 C.1 vector; the S-box computed at
+  build time): a few hundred bytes in the firmware instead of the `aes`
+  crate's tens of kilobytes, as speed does not matter here.
 - `hub-ezsp`, `hub-znp`: the simulated NCPs model the trust center's choice
   of key (`tc_admits`): the device with a code reads the network key only
   with its code's key, another device with the well-known key, and with

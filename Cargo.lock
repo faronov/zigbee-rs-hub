@@ -1204,7 +1204,6 @@ dependencies = [
 name = "hub-coord"
 version = "0.1.0"
 dependencies = [
- "aes",
  "serde",
  "sha2",
 ]

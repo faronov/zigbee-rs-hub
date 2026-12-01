@@ -8,9 +8,6 @@
 
 use std::fmt;
 
-use aes::Aes128;
-use aes::cipher::{BlockEncrypt, KeyInit, generic_array::GenericArray};
-
 use crate::{BackendKind, Code, CoordError, Kind};
 
 /// Code lengths without the CRC.
@@ -39,6 +36,98 @@ pub fn crc16_x25(data: &[u8]) -> u16 {
     !crc
 }
 
+/// Multiplication in GF(2⁸) modulo the AES polynomial x⁸ + x⁴ + x³ + x + 1.
+const fn gmul(mut a: u8, mut b: u8) -> u8 {
+    let mut p = 0;
+    while b != 0 {
+        if b & 1 != 0 {
+            p ^= a;
+        }
+        let carry = a & 0x80 != 0;
+        a <<= 1;
+        if carry {
+            a ^= 0x1B;
+        }
+        b >>= 1;
+    }
+    p
+}
+
+/// The AES S-box (FIPS-197 §5.1.1), computed: the multiplicative inverse
+/// (x²⁵⁴), then the affine transformation.
+const SBOX: [u8; 256] = {
+    let mut s = [0u8; 256];
+    let mut i = 0;
+    while i < 256 {
+        let mut inv = 0u8;
+        if i != 0 {
+            let (mut r, mut base, mut e) = (1u8, i as u8, 254u32);
+            while e > 0 {
+                if e & 1 != 0 {
+                    r = gmul(r, base);
+                }
+                base = gmul(base, base);
+                e >>= 1;
+            }
+            inv = r;
+        }
+        s[i] = inv
+            ^ inv.rotate_left(1)
+            ^ inv.rotate_left(2)
+            ^ inv.rotate_left(3)
+            ^ inv.rotate_left(4)
+            ^ 0x63;
+        i += 1;
+    }
+    s
+};
+
+/// AES-128 encryption of one block (FIPS-197), byte by byte with the round
+/// keys made on the way: a few hundred bytes of code where speed does not
+/// matter (two blocks per install code), instead of a table or bitsliced
+/// implementation of tens of kilobytes in the firmware.
+fn aes128_encrypt(key: &[u8; 16], block: &[u8; 16]) -> [u8; 16] {
+    let mut rk = *key;
+    let mut s = *block;
+    for (b, k) in s.iter_mut().zip(&rk) {
+        *b ^= k;
+    }
+    let mut rcon = 1u8;
+    for round in 1..=10 {
+        // SubBytes and ShiftRows (row r of column c from column c + r).
+        let mut t = [0u8; 16];
+        for c in 0..4 {
+            for r in 0..4 {
+                t[4 * c + r] = SBOX[usize::from(s[4 * ((c + r) % 4) + r])];
+            }
+        }
+        if round < 10 {
+            for col in t.chunks_mut(4) {
+                let [a0, a1, a2, a3] = [col[0], col[1], col[2], col[3]];
+                col[0] = gmul(a0, 2) ^ gmul(a1, 3) ^ a2 ^ a3;
+                col[1] = a0 ^ gmul(a1, 2) ^ gmul(a2, 3) ^ a3;
+                col[2] = a0 ^ a1 ^ gmul(a2, 2) ^ gmul(a3, 3);
+                col[3] = gmul(a0, 3) ^ a1 ^ a2 ^ gmul(a3, 2);
+            }
+        }
+        // The next round key.
+        let w = [
+            SBOX[usize::from(rk[13])] ^ rcon,
+            SBOX[usize::from(rk[14])],
+            SBOX[usize::from(rk[15])],
+            SBOX[usize::from(rk[12])],
+        ];
+        for i in 0..16 {
+            rk[i] ^= if i < 4 { w[i] } else { rk[i - 4] };
+        }
+        rcon = gmul(rcon, 2);
+        for (b, (x, k)) in s.iter_mut().zip(t.iter().zip(&rk)) {
+            *b = x ^ k;
+        }
+    }
+    s
+}
+
 /// The Matyas-Meyer-Oseas hash over AES-128 of a message shorter than
 /// 8 KiB (2¹⁶ bits, the padding with a 16-bit length): `H₀` zero, `Hᵢ =
 /// E(Hᵢ₋₁, Mᵢ) ⊕ Mᵢ` over the message, a 1 bit, zeros and its length in
@@ -50,8 +139,7 @@ pub fn aes_mmo_hash(msg: &[u8]) -> [u8; 16] {
     );
     let mut hash = [0u8; 16];
     let mut step = |block: &[u8; 16]| {
-        let mut out = GenericArray::clone_from_slice(block);
-        Aes128::new(&GenericArray::from(hash)).encrypt_block(&mut out);
+        let out = aes128_encrypt(&hash, block);
         for (h, (o, m)) in hash.iter_mut().zip(out.iter().zip(block)) {
             *h = o ^ m;
         }
@@ -543,6 +631,18 @@ mod tests {
         // The CRC catalogue's check value, and the AN1089 code's CRC.
         assert_eq!(crc16_x25(b"123456789"), 0x906E);
         assert_eq!(crc16_x25(&hex("83FED3407A939723A5C639B26916D505")), 0xB5C3);
+    }
+
+    #[test]
+    fn aes128_fips_197() {
+        // FIPS-197 Appendix C.1, and the S-box's ends (§5.1.1).
+        let key: [u8; 16] = std::array::from_fn(|i| i as u8);
+        let pt: [u8; 16] = std::array::from_fn(|i| (i as u8) * 0x11);
+        assert_eq!(
+            aes128_encrypt(&key, &pt).to_vec(),
+            hex("69C4E0D86A7B0430D8CDB78070B4C55A")
+        );
+        assert_eq!((SBOX[0x00], SBOX[0x53], SBOX[0xFF]), (0x63, 0xED, 0x16));
     }
 
     #[test]
