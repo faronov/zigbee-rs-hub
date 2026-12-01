@@ -915,6 +915,11 @@ impl Admin {
     /// The previous boot's crash from the platform into the host store
     /// (at the app's start).
     pub fn load_crash(&mut self, kv: &dyn KvStore) {
+        match crash::tidy(kv) {
+            Ok(0) => {}
+            Ok(n) => warn!("crash reports: {n} kept record(s) of an earlier format removed"),
+            Err(e) => warn!("crash reports: old records not removed: {e}"),
+        }
         let Some(r) = self.platform.as_ref().and_then(|p| p.take_crash()) else { return };
         let now = Some(wall_s()).filter(|t| *t >= clock::VALID_AFTER_UNIX);
         match crash::store(kv, &r, now) {
@@ -950,6 +955,8 @@ impl Admin {
                 let mut w = Jw::result(id, size)?;
                 w.obj().key("records").arr();
                 for k in &kept {
+                    // Only a record this version wrote is spliced (`list` skips others).
+                    let Some(members) = k.members() else { continue };
                     w.obj().key("acked").num(k.seen).key("running");
                     match &running {
                         Some(f) => w.num(k.same_build(&f.elf_sha256)),
@@ -957,7 +964,7 @@ impl Admin {
                     };
                     w.key("coredump_available").num(dump.as_ref().is_some_and(|d| d.1 == Some(k.id)));
                     // The stored object's members after these.
-                    w.raw(&k.json[1..k.json.len() - 1]);
+                    w.raw(members);
                     if let Some(l) = &log {
                         w.key("log").raw(l);
                     }

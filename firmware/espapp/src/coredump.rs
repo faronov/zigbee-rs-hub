@@ -49,6 +49,7 @@ mod imp {
         let mut header = [0u8; 28];
         read(addr, &mut header).ok()?;
         let (elf, size) = hub_app::crash::coredump_elf_span(&header, len)?;
+        // The image's last word: the CRC32, or the last word of the SHA-256.
         let mut sum = [0u8; 4];
         read(addr + len - 4, &mut sum).ok()?;
         Some(Dump { addr, elf, info: Coredump { size, checksum: u32::from_le_bytes(sum) } })

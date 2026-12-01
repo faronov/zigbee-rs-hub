@@ -21,7 +21,7 @@ API serves them (`hub/crash*`, device-support 14.6).
 | `backtrace` | the panic handler's stack walk, as ESP-IDF's panic output prints it (up to 16 PCs; `backtrace_corrupted` when it stopped at an invalid frame) |
 | `alloc_failures` | failed heap allocations of the crashed boot: count, the last one's size, capabilities and time |
 | `log` | the crashed boot's last log lines (a 2 KiB ring in RTC memory that a reset keeps; at most 2.5 KiB of them are kept, the newest), only in the reply for one report (`hub/crash` `record`) |
-| `coredump` | the core dump this crash wrote (S3): the size of its ELF and the image's checksum |
+| `coredump` | the core dump this crash wrote (S3): the size of its ELF and the image's checksum (its last word: the CRC32, or the last word of the SHA-256) |
 
 The hub keeps the last three reports in its host store, hub-scoped (kept
 whatever the network): each as the JSON `hub/crash` serves
@@ -29,7 +29,10 @@ whatever the network): each as the JSON `hub/crash` serves
 (`crash/s/<id>`). Replies are written as text around the stored JSON (no
 JSON tree in memory; a reply that does not fit the free heap is
 `no_space`, not an abort), and `hub/system` counts the reports without
-reading them. IDs only grow, so a client never mistakes a later crash for
+decoding them. Only a record this version wrote is served: a record of a
+development build of this feature (another format under the same key) or
+a damaged one is skipped and removed when the application starts; its ID
+stays given out. IDs only grow, so a client never mistakes a later crash for
 one it has seen. A report stays until someone clears it
 (`hub/crash/clear`, the web UI's Clear); `hub/crash/ack` (Home Assistant's
 repair issue, the web UI's Seen) marks it seen.

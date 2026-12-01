@@ -1543,6 +1543,32 @@ fn crash_reports_and_the_core_dump_in_chunks() {
 }
 
 #[test]
+fn crash_records_of_an_earlier_format_go_at_the_start() {
+    let mut st = Store::volatile();
+    st.kv_put("crash/seq", b"3").unwrap();
+    // A development build's record (`acked` and `log` inside): spliced, it
+    // gave a second `acked` that hid the seen marker.
+    st.kv_put("crash/r/2", br#"{"acked":true,"id":2,"log":["x"],"reset":"panic"}"#).unwrap();
+    let kept = crate::crash::Report { reset: "task_watchdog".into(), ..Default::default() };
+    st.kv_put("crash/r/3", kept.record_json(3, None).unwrap().as_bytes()).unwrap();
+    let r = rig(st);
+    let app = admin_app(&r, Some(Arc::new(TestPlatform::default())));
+    let (sid, rx) = session(&app);
+    let sys = call(&app, sid, &rx, 1, json!({"type": "hub/system"}));
+    assert_eq!(ok(&sys)["crash"], json!({"crashed": false, "records": 1, "unacked": 1}));
+    let l = call(&app, sid, &rx, 2, json!({"type": "hub/crash"}));
+    let recs = ok(&l)["records"].as_array().unwrap().clone();
+    assert_eq!(recs.iter().map(|r| (r["id"].as_u64(), r["acked"].as_bool())).collect::<Vec<_>>(), [(Some(3), Some(false))]);
+    let a = call(&app, sid, &rx, 3, json!({"type": "hub/crash/ack"}));
+    assert_eq!(ok(&a), &json!({"acked": 1}));
+    let l = call(&app, sid, &rx, 4, json!({"type": "hub/crash"}));
+    assert_eq!(ok(&l)["records"][0]["acked"], true);
+    let sys = call(&app, sid, &rx, 5, json!({"type": "hub/system"}));
+    assert_eq!(ok(&sys)["crash"]["unacked"], 0);
+    app.shutdown();
+}
+
+#[test]
 fn hub_settings_without_a_platform_are_unsupported() {
     let r = rig(Store::volatile());
     let app = admin_app(&r, None);

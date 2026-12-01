@@ -11,8 +11,11 @@
 //! JSON the API serves (`crash/r/<id>`, without the log) next to its log
 //! lines (`crash/l/<id>`, a JSON array) and, once seen, a marker
 //! (`crash/s/<id>`): replies splice the stored text, nothing is decoded.
-//! IDs only grow (`crash/seq`), so a client that saw one never mistakes a
-//! later crash for it. Clients (the web UI, Home Assistant) turn a record
+//! Only a value this version wrote is spliced ([`Kept::members`]); a
+//! record of an earlier development build (other fields first, `acked` and
+//! `log` inside) or a damaged one is skipped and, at the app's start,
+//! removed ([`tidy`]). IDs only grow (`crash/seq`), so a client that saw
+//! one never mistakes a later crash for it. Clients (the web UI, Home Assistant) turn a record
 //! into the text a user pastes into an issue.
 //!
 //! The core dump (S3 images: the `coredump` partition, ELF format) is not
@@ -91,7 +94,8 @@ pub struct AllocFailures {
 pub struct Coredump {
     /// Bytes of the ELF core file.
     pub size: usize,
-    /// The image's checksum (its CRC32, or the first word of its SHA-256).
+    /// The image's checksum: its last word (the CRC32, or the last word of
+    /// the SHA-256).
     pub checksum: u32,
 }
 
@@ -230,8 +234,19 @@ fn key(prefix: &str, id: u32) -> String {
     format!("{prefix}{id}")
 }
 
-fn record_ids(s: &dyn kv::Kv) -> Vec<u32> {
-    s.prefix(RECORD_PREFIX).filter_map(|(k, _)| k[RECORD_PREFIX.len()..].parse().ok()).collect()
+/// A record as this version writes it ([`Report::record_json`]): UTF-8,
+/// `{"id":` first and `}` last, so its members can be spliced.
+fn valid(v: &[u8]) -> bool {
+    v.starts_with(b"{\"id\":") && v.ends_with(b"}") && std::str::from_utf8(v).is_ok()
+}
+
+/// The kept records' IDs: those this version can serve, or `all`.
+fn record_ids(s: &dyn kv::Kv, all: bool) -> Vec<u32> {
+    s.prefix(RECORD_PREFIX).filter(|(_, v)| all || valid(v)).filter_map(|(k, _)| k[RECORD_PREFIX.len()..].parse().ok()).collect()
+}
+
+fn seq(s: &dyn kv::Kv) -> Option<u32> {
+    s.get(SEQ_KEY).and_then(|b| std::str::from_utf8(b).ok()?.parse().ok())
 }
 
 /// A kept record.
@@ -256,15 +271,25 @@ impl Kept {
     pub fn wrote(&self, dump: &Coredump) -> bool {
         self.json.contains(&format!("\"coredump\":{}", dump.json()))
     }
+
+    /// The members of its JSON object (`"id":…`), to splice into a reply
+    /// after other members; None for a value this version did not write.
+    pub fn members(&self) -> Option<&str> {
+        valid(self.json.as_bytes()).then(|| &self.json[1..self.json.len() - 1])
+    }
 }
 
 /// The kept records, newest first.
 pub fn list(kv: &dyn KvStore) -> Vec<Kept> {
     let mut out: Vec<Kept> = kv::with(kv, |s| {
-        let ids = record_ids(s);
-        ids.into_iter()
+        let skipped = record_ids(s, true).len() - record_ids(s, false).len();
+        if skipped > 0 {
+            log::warn!("crash reports: {skipped} kept record(s) of another format skipped");
+        }
+        record_ids(s, false)
+            .into_iter()
             .filter_map(|id| {
-                let json = String::from_utf8_lossy(s.get(&key(RECORD_PREFIX, id))?).into_owned();
+                let json = String::from_utf8(s.get(&key(RECORD_PREFIX, id))?.to_vec()).ok()?;
                 Some(Kept { id, seen: s.get(&key(SEEN_PREFIX, id)).is_some(), json })
             })
             .collect()
@@ -274,10 +299,10 @@ pub fn list(kv: &dyn KvStore) -> Vec<Kept> {
 }
 
 /// How many records are kept and how many of them were not seen yet (the
-/// records are not read).
+/// records are not decoded).
 pub fn counts(kv: &dyn KvStore) -> (usize, usize) {
     kv::with(kv, |s| {
-        let ids = record_ids(s);
+        let ids = record_ids(s, false);
         let unseen = ids.iter().filter(|&&id| s.get(&key(SEEN_PREFIX, id)).is_none()).count();
         (ids.len(), unseen)
     })
@@ -292,9 +317,8 @@ pub fn log(kv: &dyn KvStore, id: u32) -> String {
 pub fn store(kv: &dyn KvStore, report: &Report, now: Option<i64>) -> Result<u32, String> {
     let log = report.log_json().map_err(|e| e.message)?;
     kv::with(kv, |s| {
-        let seq = s.get(SEQ_KEY).and_then(|b| std::str::from_utf8(b).ok()?.parse::<u32>().ok());
-        let mut ids = record_ids(s);
-        let id = seq.into_iter().chain(ids.iter().copied()).max().unwrap_or(0).wrapping_add(1).max(1);
+        let mut ids = record_ids(s, true);
+        let id = seq(s).into_iter().chain(ids.iter().copied()).max().unwrap_or(0).wrapping_add(1).max(1);
         let json = report.record_json(id, now).map_err(|e| e.message)?;
         let e = |e: std::io::Error| e.to_string();
         s.put(SEQ_KEY, id.to_string().as_bytes()).map_err(e)?;
@@ -317,7 +341,7 @@ fn remove(s: &mut dyn kv::Kv, id: u32) -> std::io::Result<()> {
 /// Marks a record (`None`: all) seen; returns how many changed.
 pub fn ack(kv: &dyn KvStore, id: Option<u32>) -> Result<usize, String> {
     kv::with(kv, |s| {
-        let ids: Vec<u32> = record_ids(s).into_iter().filter(|&r| id.is_none_or(|id| r == id) && s.get(&key(SEEN_PREFIX, r)).is_none()).collect();
+        let ids: Vec<u32> = record_ids(s, false).into_iter().filter(|&r| id.is_none_or(|id| r == id) && s.get(&key(SEEN_PREFIX, r)).is_none()).collect();
         ids.iter().try_for_each(|&r| s.put(&key(SEEN_PREFIX, r), b"1")).map_err(|e| e.to_string())?;
         Ok(ids.len())
     })
@@ -326,9 +350,28 @@ pub fn ack(kv: &dyn KvStore, id: Option<u32>) -> Result<usize, String> {
 /// Removes a record (`None`: all); returns how many.
 pub fn clear(kv: &dyn KvStore, id: Option<u32>) -> Result<usize, String> {
     kv::with(kv, |s| {
-        let ids: Vec<u32> = record_ids(s).into_iter().filter(|&r| id.is_none_or(|id| r == id)).collect();
+        let ids: Vec<u32> = record_ids(s, true).into_iter().filter(|&r| id.is_none_or(|id| r == id)).collect();
         ids.iter().try_for_each(|&r| remove(s, r)).map_err(|e| e.to_string())?;
         Ok(ids.len())
+    })
+}
+
+/// Removes the kept records this version cannot serve (an earlier
+/// development build's format, or damaged) with their log and seen keys;
+/// their IDs stay given out. Returns how many went (at the app's start).
+pub fn tidy(kv: &dyn KvStore) -> Result<usize, String> {
+    kv::with(kv, |s| {
+        let all = record_ids(s, true);
+        let good = record_ids(s, false);
+        let stray: Vec<u32> = all.into_iter().filter(|id| !good.contains(id)).collect();
+        let e = |e: std::io::Error| e.to_string();
+        if let Some(&max) = stray.iter().max()
+            && seq(s).is_none_or(|q| q < max)
+        {
+            s.put(SEQ_KEY, max.to_string().as_bytes()).map_err(e)?;
+        }
+        stray.iter().try_for_each(|&id| remove(s, id)).map_err(e)?;
+        Ok(stray.len())
     })
 }
 
@@ -465,6 +508,41 @@ mod tests {
         assert_eq!(store(&kv, &Report { log: Vec::new(), ..sample() }, None), Ok(6));
         assert_eq!(counts(&kv), (1, 1));
         assert_eq!(kv::with(&kv, |s| s.prefix("crash/").map(|(k, _)| k.to_string()).collect::<Vec<_>>()), ["crash/r/6", "crash/seq"]);
+    }
+
+    #[test]
+    fn records_of_another_format_are_skipped_then_removed() {
+        let kv = std::sync::Mutex::new(Store::volatile());
+        let put = |k: &str, v: &[u8]| kv::with(&kv, |s| s.put(k, v)).unwrap();
+        // A development build's record (`acked` and `log` inside), its seen
+        // and log keys, a value too short to splice and one that ends in
+        // the middle of a character.
+        put("crash/seq", b"2");
+        put("crash/r/6", br#"{"acked":true,"id":6,"log":["x"],"report":"r","reset":"panic"}"#);
+        put("crash/s/6", b"1");
+        put("crash/l/6", b"[]");
+        put("crash/r/4", b"}");
+        put("crash/r/5", "{\"id\":5,\"t\":\"\u{e9}".as_bytes());
+        // (The app tidies first; without it the oldest of all goes beyond KEEP.)
+        assert_eq!(store(&kv, &sample(), None), Ok(7), "no ID given out again");
+        assert_eq!(list(&kv).iter().map(|r| r.id).collect::<Vec<_>>(), [7]);
+        assert_eq!(counts(&kv), (1, 1));
+        assert_eq!(ack(&kv, None), Ok(1));
+        assert_eq!(counts(&kv), (1, 0));
+        let k = &list(&kv)[0];
+        assert_eq!(k.members(), k.json.strip_prefix('{').and_then(|j| j.strip_suffix('}')));
+        assert!(k.members().unwrap().starts_with("\"id\":7,"));
+        assert_eq!(Kept { id: 4, seen: false, json: "}".into() }.members(), None);
+        assert_eq!(Kept { id: 6, seen: false, json: r#"{"acked":true,"id":6}"#.into() }.members(), None);
+        assert_eq!(tidy(&kv), Ok(2), "5 and 6; 4 went beyond KEEP");
+        assert_eq!(tidy(&kv), Ok(0));
+        let keys = kv::with(&kv, |s| s.prefix("crash/").map(|(k, _)| k.to_string()).collect::<Vec<_>>());
+        assert_eq!(keys, ["crash/l/7", "crash/r/7", "crash/s/7", "crash/seq"]);
+        // The removed IDs stay given out (a lower `crash/seq` is raised).
+        put("crash/seq", b"7");
+        put("crash/r/9", b"{}");
+        assert_eq!(tidy(&kv), Ok(1));
+        assert_eq!(store(&kv, &sample(), None), Ok(10));
     }
 
     #[test]
