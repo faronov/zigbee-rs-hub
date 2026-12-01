@@ -273,6 +273,16 @@ pub enum Verdict {
     Fatal(Mismatch),
 }
 
+impl Verdict {
+    /// The layout it found ([`Layout::Other`] unless [`Verdict::Ok`]).
+    pub fn layout(self) -> Layout {
+        match self {
+            Verdict::Ok(l) => l,
+            _ => Layout::Other,
+        }
+    }
+}
+
 /// Why a table is fatal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mismatch {
