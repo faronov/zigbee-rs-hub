@@ -248,6 +248,12 @@ install instructions and the list of merged pull requests. A pre-release
   a frame counter or a delete is written, so they are not refused for
   want of the room they would free.
 
+- The advanced console no longer stops the hub on a hex payload with
+  another character (`zcl/command`, `tuya/send`, an octet-string write);
+  it answers `invalid hex payload`. A payload such as `0x+1`, which was
+  read as `01`, is refused too.
+
+
 - **A backup or migration file with another character in a hex field**
   (an address, a key, the PAN ID: `é`, `€`) no longer stops the hub:
   such a character could split a digit pair, and `network/restore`,
