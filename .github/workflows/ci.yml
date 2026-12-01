@@ -84,8 +84,8 @@ jobs:
       - run: cargo clippy -p hub-ota --no-default-features --all-targets -- -D warnings
       - name: S3 flashing helpers (partition offsets from the device's table)
         run: python3 -m unittest discover -s tools/flow -p 'test_*.py'
-      - name: Firmware build selection, release image checks, size accounting
-        run: python3 -m unittest tools/test_hub_build.py tools/test_release_images.py tools/test_release_notes.py tools/test_size_report.py tools/test_make_otadata.py
+      - name: Firmware build selection, release image checks, size accounting, download retries
+        run: python3 -m unittest tools/test_hub_build.py tools/test_release_images.py tools/test_release_notes.py tools/test_size_report.py tools/test_make_otadata.py tools/test_ci_retry_download.py
 
   hub-devices:
     name: hub-devices (engine host tests, clippy, fmt)
@@ -265,13 +265,10 @@ jobs:
             echo "features: [$f]"
             cargo build -q -p zdef --release --target thumbv7em-none-eabihf --no-default-features --features "$f"
           done
-      - uses: esp-rs/xtensa-toolchain@v1.7.0
-        env:
-          # espup queries the GitHub API; unauthenticated calls hit the rate limit
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # espup's toolchain as esp-rs/xtensa-toolchain installs it, from the cache
+      # (one entry for every job), retried downloads on a miss.
+      - uses: ./.github/actions/xtensa-toolchain
         with:
-          default: false
-          buildtargets: esp32s3
           version: "1.90.0.0"
       - name: Build for xtensa-esp32s3 (hub target, Rust 1.90)
         working-directory: crates/zdef
@@ -312,42 +309,51 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: esp-rs/xtensa-toolchain@v1.7.0
-        env:
-          # espup queries the GitHub API; unauthenticated runners hit its rate limit.
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # espup's toolchain as esp-rs/xtensa-toolchain installs it, from the cache
+      # (one entry for every job), retried downloads on a miss.
+      - uses: ./.github/actions/xtensa-toolchain
         with:
           default: true
-          buildtargets: esp32s3
-          ldproxy: true
           # Same Xtensa Rust as the local builds (last release with an x86_64 macOS host build).
           version: "1.90.0.0"
-      - name: Cache ESP-IDF and cargo
+      # ESP-IDF, its tools and Python environment (.embuild/espressif), one
+      # entry for every firmware job; saved after the first build.
+      - name: Restore ESP-IDF and its tools
+        uses: ./.github/actions/esp-idf-cache
+        with:
+          mode: restore
+      # Crate sources: saved by this job (it builds the most crates), restored by the others.
+      - name: Cache crate sources
         uses: actions/cache@v4
         with:
           path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            .embuild
-          key: bridge-${{ runner.os }}-idf-v5.5.1-${{ hashFiles('Cargo.lock', 'components_esp32s3.lock') }}
-          restore-keys: bridge-${{ runner.os }}-idf-v5.5.1-
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
+      # tools/ci-retry-download.sh: a build that failed on a download (not on the code) runs again.
       - name: Build tbr-bridge
         working-directory: firmware/bridge
-        run: cargo build --release
+        run: ../../tools/ci-retry-download.sh cargo build --release
+      - name: Save ESP-IDF and its tools (installed by the build above)
+        uses: ./.github/actions/esp-idf-cache
+        with:
+          mode: save
       - name: Build tbr-hub without the application (ZRHP host core only)
         working-directory: firmware/hub
-        run: cargo build --release --no-default-features --features zrhp
+        run: ../../tools/ci-retry-download.sh cargo build --release --no-default-features --features zrhp
       - name: Build tbr-hub with the MQTT bridge on its own client (option mqtt-lite, in no image)
         working-directory: firmware/hub
-        run: cargo build --release --features mqtt-lite
+        run: ../../tools/ci-retry-download.sh cargo build --release --features mqtt-lite
       - name: Build tbr-hub without the remote radio (feature remote-radio off, for a smaller edition; in no image; kept in target-4mb-off/, measured against the 4 MB image below)
         run: |
-          (cd firmware/hub && cargo build --release --no-default-features --features zrhp,app,mqtt)
+          (cd firmware/hub && ../../tools/ci-retry-download.sh cargo build --release --no-default-features --features zrhp,app,mqtt)
           mkdir -p target-4mb-off/xtensa-esp32s3-espidf/release
           cp target/xtensa-esp32s3-espidf/release/tbr-hub target-4mb-off/xtensa-esp32s3-espidf/release/
       - name: Build tbr-hub with the EZSP backend for a remote radio (option ezsp, in no image, about 190 KB more than the slots have left)
         working-directory: firmware/hub
-        run: cargo build --release --features ezsp
+        run: ../../tools/ci-retry-download.sh cargo build --release --features ezsp
       - name: Rust atomics without S32C1I (the target enables it; firmware/hub/.cargo/config.toml removes it)
         run: |
           default=$(rustc +esp --print cfg --target xtensa-esp32s3-espidf)
@@ -356,7 +362,7 @@ jobs:
           if grep -qx 'target_feature="s32c1i"' <<<"$flagged"; then echo "-s32c1i did not remove the feature"; exit 1; fi
           grep -q '"target-feature=-s32c1i"' firmware/hub/.cargo/config.toml
       - name: Build tbr-hub (8 MB images with MQTT, the advanced console and Zigbee OTA with its image store; the 8 MB developer edition, devtools, feature dev; 4 MB images with MQTT only; quad and octal PSRAM)
-        run: tools/build-hub-firmware.sh
+        run: tools/ci-retry-download.sh tools/build-hub-firmware.sh
       - name: No S32C1I compare-and-set in the images' Rust code (every tbr-hub ELF a release packages, release-images.py --list-elfs)
         run: |
           od="$(find .embuild/espressif/tools -name xtensa-esp32s3-elf-objdump -type f | head -1)"
@@ -415,24 +421,27 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: esp-rs/xtensa-toolchain@v1.7.0
-        env:
-          # espup queries the GitHub API; unauthenticated runners hit its rate limit.
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # espup's toolchain as esp-rs/xtensa-toolchain installs it, from the cache
+      # (one entry for every job), retried downloads on a miss.
+      - uses: ./.github/actions/xtensa-toolchain
         with:
           default: true
-          buildtargets: esp32
-          ldproxy: true
           version: "1.90.0.0"
-      - name: Cache ESP-IDF and cargo
-        uses: actions/cache@v4
+      # ESP-IDF, its tools and Python environment (.embuild/espressif), one
+      # entry for every firmware job; saved after the first build.
+      - name: Restore ESP-IDF and its tools
+        uses: ./.github/actions/esp-idf-cache
+        with:
+          mode: restore
+      - name: Restore crate sources (saved by the tbr-bridge + tbr-hub job)
+        uses: actions/cache/restore@v4
         with:
           path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            .embuild
-          key: donglem-${{ runner.os }}-idf-v5.5.1-${{ hashFiles('Cargo.lock') }}
-          restore-keys: donglem-${{ runner.os }}-idf-v5.5.1-
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
       - name: Rust atomics without S32C1I (the target enables it; firmware/donglem/.cargo/config.toml removes it)
         run: |
           default=$(rustc +esp --print cfg --target xtensa-esp32-espidf)
@@ -442,15 +451,19 @@ jobs:
           grep -q '"target-feature=-s32c1i"' firmware/donglem/.cargo/config.toml
       - name: Build zrh-donglem developer edition (devtools, feature dev; kept in target-devtools/, where release-images.py reads it)
         run: |
-          (cd firmware/donglem && cargo build --release --features dev)
+          (cd firmware/donglem && ../../tools/ci-retry-download.sh cargo build --release --features dev)
           mkdir -p target-devtools/xtensa-esp32-espidf/release
           cp target/xtensa-esp32-espidf/release/zrh-donglem target-devtools/xtensa-esp32-espidf/release/
+      - name: Save ESP-IDF and its tools (installed by the build above)
+        uses: ./.github/actions/esp-idf-cache
+        with:
+          mode: save
       # Each ELF right after its build (the next build replaces it).
       - name: No S32C1I compare-and-set in the developer edition's Rust code
         run: tools/check-s32c1i.sh "$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)" target/xtensa-esp32-espidf/release/zrh-donglem
       - name: Build zrh-donglem
         working-directory: firmware/donglem
-        run: cargo build --release
+        run: ../../tools/ci-retry-download.sh cargo build --release
       - name: No S32C1I compare-and-set in Rust code (attributed through the line table and the symbol name)
         run: tools/check-s32c1i.sh "$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)" target/xtensa-esp32-espidf/release/zrh-donglem
       - name: S32C1I check, positive control (Rust atomics built with S32C1I for xtensa-esp32 must fail it, each found)
@@ -501,12 +514,12 @@ jobs:
         run: |
           size="$(find .embuild/espressif/tools -name xtensa-esp32-elf-size -type f | head -1)"
           before=$("$size" -A target/xtensa-esp32-espidf/release/zrh-donglem | awk '/^\.flash\.(text|rodata) /{s+=$2} END{print s}')
-          (cd firmware/donglem && cargo build --release --features znp)
+          (cd firmware/donglem && ../../tools/ci-retry-download.sh cargo build --release --features znp)
           after=$("$size" -A target/xtensa-esp32-espidf/release/zrh-donglem | awk '/^\.flash\.(text|rodata) /{s+=$2} END{print s}')
           echo "flash text+rodata: $before without znp, $after with (+$((after - before)) bytes)"
       - name: zrh-donglem without the remote radio (--no-default-features, a lite edition; in no image; what the feature remote-radio adds)
         run: |
-          (cd firmware/donglem && cargo build --release --no-default-features)
+          (cd firmware/donglem && ../../tools/ci-retry-download.sh cargo build --release --no-default-features)
           CHIP=esp32 FLASH_SIZE=16MB FLASH_FREQ=40m MIN_REV_FULL=300 MAX_APP_BYTES=6291456 tools/make-app-image.sh release target/zrh-donglem-lite.bin zrh-donglem
           on=$(stat -c %s target/zrh-donglem-app.bin) off=$(stat -c %s target/zrh-donglem-lite.bin)
           echo "zrh-donglem image: $on bytes, $off without the remote radio (+$((on - off)) bytes)"
@@ -516,27 +529,34 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: esp-rs/xtensa-toolchain@v1.7.0
-        env:
-          # espup queries the GitHub API; unauthenticated runners hit its rate limit.
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # espup's toolchain as esp-rs/xtensa-toolchain installs it, from the cache
+      # (one entry for every job), retried downloads on a miss.
+      - uses: ./.github/actions/xtensa-toolchain
         with:
           default: true
-          buildtargets: esp32
-          ldproxy: true
           version: "1.90.0.0"
-      - name: Cache ESP-IDF and cargo
-        uses: actions/cache@v4
+      # ESP-IDF, its tools and Python environment (.embuild/espressif), one
+      # entry for every firmware job; saved after the first build.
+      - name: Restore ESP-IDF and its tools
+        uses: ./.github/actions/esp-idf-cache
+        with:
+          mode: restore
+      - name: Restore crate sources (saved by the tbr-bridge + tbr-hub job)
+        uses: actions/cache/restore@v4
         with:
           path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            .embuild
-          key: slzb06-${{ runner.os }}-idf-v5.5.1-${{ hashFiles('Cargo.lock') }}
-          restore-keys: slzb06-${{ runner.os }}-idf-v5.5.1-
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
       - name: Build zrh-slzb06 (the no-PSRAM profile)
         working-directory: firmware/slzb06
-        run: cargo build --release
+        run: ../../tools/ci-retry-download.sh cargo build --release
+      - name: Save ESP-IDF and its tools (installed by the build above)
+        uses: ./.github/actions/esp-idf-cache
+        with:
+          mode: save
       - name: Built without PSRAM support (no-PSRAM profile), keeping S32C1I (atomic on internal RAM)
         run: |
           cfg="$(ls -t target/xtensa-esp32-espidf/release/build/esp-idf-sys-*/out/sdkconfig | head -1)"
@@ -570,7 +590,7 @@ jobs:
       # After the upload: this build replaces the ELF.
       - name: zrh-slzb06 with the remote radio (feature remote-radio, in no image; what it adds)
         run: |
-          (cd firmware/slzb06 && cargo build --release --features remote-radio)
+          (cd firmware/slzb06 && ../../tools/ci-retry-download.sh cargo build --release --features remote-radio)
           CHIP=esp32 FLASH_SIZE=16MB FLASH_FREQ=40m MAX_APP_BYTES=6291456 tools/make-app-image.sh release target/zrh-slzb06-radio.bin zrh-slzb06
           off=$(stat -c %s target/zrh-slzb06-app.bin) on=$(stat -c %s target/zrh-slzb06-radio.bin)
           echo "zrh-slzb06 image: $off bytes, $on with the remote radio (+$((on - off)) bytes)"
