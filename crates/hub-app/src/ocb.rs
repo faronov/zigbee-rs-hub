@@ -32,6 +32,7 @@
 use std::fmt::Write as _;
 
 use hub_coord::{BackupChild, BackupDevice, BackupItem, BackupLinkKey, BackupSink, CoordError, NetworkIdentity, RestoreEncoder};
+use hub_devices::record::wire::{R, W};
 use hub_vecmap::VecSet;
 use serde_json::Value as J;
 
@@ -619,6 +620,147 @@ pub fn from_export(export: Export, info: &ExportInfo, out: &mut String) -> Resul
     Ok(summary)
 }
 
+/// First byte of a kept backup in its stored form ([`pack`]).
+const PACKED: u8 = 0xBB;
+
+/// One entry of the backup's `devices`, as [`from_export`] writes it.
+struct PackedDevice {
+    ieee: [u8; 8],
+    nwk: Option<u16>,
+    child: bool,
+    link: Option<([u8; 16], u32, u32)>,
+}
+
+fn render_device(d: &PackedDevice, out: &mut String) {
+    let nwk = d.nwk.map_or_else(|| "null".into(), |n| format!("\"{n:04x}\""));
+    let _ = write!(out, "{{\"ieee_address\":\"{}\",\"nwk_address\":{nwk},\"is_child\":{}", hex(&d.ieee), d.child);
+    if let Some((key, tx, rx)) = &d.link {
+        let _ = write!(out, ",\"link_key\":{{\"key\":\"{}\",\"tx_counter\":{tx},\"rx_counter\":{rx}}}", hex(key));
+    }
+    out.push('}');
+}
+
+/// `out.len()` bytes of hex at the start of `s`, and the rest.
+fn unhex_into<'a>(s: &'a str, out: &mut [u8]) -> Option<&'a str> {
+    for (i, x) in out.iter_mut().enumerate() {
+        *x = u8::from_str_radix(s.get(2 * i..2 * i + 2)?, 16).ok()?;
+    }
+    s.get(2 * out.len()..)
+}
+
+fn number(s: &str) -> Option<(u32, &str)> {
+    let n = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
+    Some((s[..n].parse().ok()?, &s[n..]))
+}
+
+/// One device entry at the start of `s` (no check that it renders back).
+fn parse_device(s: &str) -> Option<(PackedDevice, &str)> {
+    let mut ieee = [0u8; 8];
+    let s = unhex_into(s.strip_prefix("{\"ieee_address\":\"")?, &mut ieee)?;
+    let s = s.strip_prefix("\",\"nwk_address\":")?;
+    let (nwk, s) = match s.strip_prefix("null") {
+        Some(s) => (None, s),
+        None => {
+            let mut n = [0u8; 2];
+            let s = unhex_into(s.strip_prefix('"')?, &mut n)?;
+            (Some(u16::from_be_bytes(n)), s.strip_prefix('"')?)
+        }
+    };
+    let s = s.strip_prefix(",\"is_child\":")?;
+    let (child, s) = match s.strip_prefix("true") {
+        Some(s) => (true, s),
+        None => (false, s.strip_prefix("false")?),
+    };
+    let (link, s) = match s.strip_prefix(",\"link_key\":{\"key\":\"") {
+        None => (None, s),
+        Some(s) => {
+            let mut key = [0u8; 16];
+            let s = unhex_into(s, &mut key)?;
+            let (tx, s) = number(s.strip_prefix("\",\"tx_counter\":")?)?;
+            let (rx, s) = number(s.strip_prefix(",\"rx_counter\":")?)?;
+            (Some((key, tx, rx)), s.strip_prefix('}')?)
+        }
+    };
+    Some((PackedDevice { ieee, nwk, child, link }, s.strip_prefix('}')?))
+}
+
+/// A kept backup's stored form: the file with its `devices` in ~30 B each
+/// instead of ~160 (address, NWK address, child flag, link key and
+/// counters), so that the journal's room does not shrink by 160 B per
+/// device: `PACKED`, the text up to the list, the devices (a flags byte:
+/// NWK address, child, link key; `END` after the last), the text after
+/// them. A device is packed only when it renders back to its text (the
+/// list's text from the first one that does not stays text); the file
+/// as it is when that gains nothing.
+#[inline(never)]
+pub fn pack(file: &str) -> Vec<u8> {
+    let Some(i) = file.rfind(",\"devices\":[") else { return file.into() };
+    let (head, mut rest) = file.split_at(i + 12);
+    let mut w = W(Vec::with_capacity(file.len() / 4));
+    w.u8(PACKED);
+    w.bytes(head.as_bytes());
+    let (mut text, mut first) = (String::new(), true);
+    loop {
+        let after = if first { Some(rest) } else { rest.strip_prefix(',') };
+        let Some((d, r)) = after.and_then(parse_device) else { break };
+        text.clear();
+        render_device(&d, &mut text);
+        if !after.is_some_and(|a| a.starts_with(text.as_str())) {
+            break;
+        }
+        (rest, first) = (r, false);
+        w.u8(u8::from(d.nwk.is_some()) | u8::from(d.child) << 1 | u8::from(d.link.is_some()) << 2);
+        w.raw(&d.ieee);
+        if let Some(n) = d.nwk {
+            w.u16(n);
+        }
+        if let Some((key, tx, rx)) = &d.link {
+            w.raw(key);
+            w.var((*tx).into());
+            w.var((*rx).into());
+        }
+    }
+    w.u8(END);
+    w.raw(rest.as_bytes());
+    if w.0.len() >= file.len() {
+        return file.into();
+    }
+    w.0
+}
+
+/// The flags byte after a packed backup's last device.
+const END: u8 = 0x80;
+
+/// The file of a stored backup ([`pack`]); `None` when it is damaged.
+#[inline(never)]
+pub fn unpack(b: &[u8]) -> Option<String> {
+    let Some((&PACKED, b)) = b.split_first() else { return String::from_utf8(b.to_vec()).ok() };
+    let r = &mut R::new(b);
+    let head = r.bytes();
+    let mut out = r.utf8(head);
+    let mut first = true;
+    loop {
+        let flags = r.u8();
+        if flags == END || flags & !7 != 0 || r.left() == 0 {
+            if flags != END {
+                r.fail("device flags");
+            }
+            break;
+        }
+        let ieee = r.array();
+        let nwk = (flags & 1 != 0).then(|| r.u16());
+        let link = (flags & 4 != 0).then(|| (r.array(), r.var32(), r.var32()));
+        if !first {
+            out.push(',');
+        }
+        first = false;
+        render_device(&PackedDevice { ieee, nwk, child: flags & 2 != 0, link }, &mut out);
+    }
+    let rest = r.take(r.left());
+    out += &r.utf8(rest);
+    r.finish().ok().map(|()| out)
+}
+
 /// RFC 3339 UTC time of a Unix timestamp (s); `None` before 2020 (the
 /// hub's clock is not set).
 pub fn rfc3339(unix_s: u64) -> Option<String> {
@@ -810,6 +952,40 @@ mod tests {
         }
         assert_eq!(&a[..], &b[..a.len()]);
         assert_eq!(b.len(), a.len() + 1);
+    }
+
+    /// A kept backup is stored with its devices packed and read back as
+    /// the same text; anything else is stored as it is; damaged packed
+    /// bytes read as nothing.
+    #[test]
+    fn kept_backups_pack_their_devices() {
+        let (r, a) = import(&serde_json::from_str(ZIGPY).unwrap()).unwrap();
+        let mut info = ExportInfo::default();
+        info.host_devices = (0..50u8).map(|i| ([i; 8], (i % 3 != 0).then_some(u16::from(i) * 257))).collect();
+        info.host_devices.push((r.devices[0].0, Some(0x4D32)));
+        let (_, text) = export(&a, &info);
+        let packed = pack(&text);
+        assert_eq!(packed[0], PACKED);
+        assert!(packed.len() * 3 < text.len(), "{} B of {} B", packed.len(), text.len());
+        assert_eq!(unpack(&packed).as_deref(), Some(text.as_str()));
+        for other in [ZIGPY, "{}", r#"{"x":1,"devices":[{"ieee_address":"00"}]}"#, ""] {
+            assert_eq!(pack(other), other.as_bytes(), "{other}");
+        }
+        for t in [ZIGPY, "{}", r#"{"x":1,"devices":[]}"#] {
+            assert_eq!(pack(t), t.as_bytes(), "nothing to gain");
+        }
+        // Upper-case hex (another writer): kept as text.
+        let upper = text.replacen("\"ieee_address\":\"00", "\"ieee_address\":\"0A", 1);
+        assert_eq!(pack(&upper), upper.as_bytes());
+        // From the device that does not render back on, the list stays text.
+        let third = text.match_indices("\"ieee_address\":\"").nth(2).unwrap().0 + 16;
+        let odd = format!("{}A{}", &text[..third], &text[third + 1..]);
+        let p = pack(&odd);
+        assert!(p[0] == PACKED && p.len() < odd.len());
+        assert_eq!(unpack(&p).as_deref(), Some(odd.as_str()));
+        for n in [1, packed.len() / 2, packed.len() - 1] {
+            assert!(unpack(&packed[..n]).is_none_or(|t| t != text));
+        }
     }
 
     /// What the EZSP backend exports (bellows' form; no real keys).

@@ -1,16 +1,22 @@
 //! `hubctl store export|import`: the host store's key/value records (device
 //! registry, last values, settings, user definitions, backups) as a
-//! portable JSON document. A device record is exported as its JSON
-//! snapshot (`{"device": …}`, whatever format the store holds it in) and
-//! stored compact on import; other values as `{"text": …}` (UTF-8) or
-//! `{"hex": …}`. The journal's typed records (network, frame counters, the
-//! NCP's tables) are not in it.
+//! portable JSON document. Whatever form the store holds them in, a device
+//! record is exported as its JSON snapshot (`{"device": …}`), last values
+//! as their JSON (`{"last_values": …}`), a kept network backup as its file
+//! (`{"backup": "…"}`, its parts put together), and stored compact again
+//! on import; other values as `{"text": …}` (UTF-8) or `{"hex": …}`. One
+//! that cannot be read or decoded (a damaged backup: its index and parts)
+//! is exported as it is stored, with `"error"`: the export goes on. The
+//! journal's typed records (network, frame counters, the NCP's tables) are
+//! not in it.
 
 use std::path::Path;
 
+use hub_app::laststate;
+use hub_app::ocb;
 use hub_app::registry::{self, DEV};
 use hub_devices::persist::DeviceSnapshot;
-use hub_ncp::store::{FileFlash, JOURNAL_BYTES, SECTOR, Store};
+use hub_ncp::store::{FileFlash, JOURNAL_BYTES, SECTOR, Store, kv};
 use serde_json::{Map, Value as J, json};
 
 /// `format` of the document.
@@ -30,8 +36,25 @@ fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
+/// A kept network backup's key, and whether it is one of its parts
+/// (`<key>/<generation>/<i>`, exported with it).
+fn backup(key: &str) -> Option<bool> {
+    let rest = key.strip_prefix("bkp/last").or_else(|| key.strip_prefix("bkp/replaced/").map(|r| r.get(16..).unwrap_or("x")))?;
+    match rest {
+        "" => Some(false),
+        r if r.starts_with('/') => Some(true),
+        _ => None,
+    }
+}
+
 /// A value's portable form.
 pub fn export_value(key: &str, v: &[u8]) -> J {
+    if key.starts_with(laststate::KEY) && v.first() != Some(&b'{') {
+        return match laststate::decode(v) {
+            Ok(j) => json!({"last_values": j}),
+            Err(e) => json!({"hex": hex(v), "error": e}),
+        };
+    }
     if key.starts_with(DEV) {
         return match registry::decode(v) {
             Ok(s) => json!({"device": serde_json::to_value(&s).expect("a snapshot serializes")}),
@@ -46,6 +69,12 @@ pub fn export_value(key: &str, v: &[u8]) -> J {
 
 /// The stored value of a portable one.
 pub fn import_value(v: &J) -> Result<Vec<u8>, String> {
+    if let Some(l) = v.get("last_values") {
+        return Ok(hub_devices::record::last::encode(l));
+    }
+    if let Some(b) = v.get("backup").and_then(J::as_str) {
+        return Ok(ocb::pack(b));
+    }
     if let Some(d) = v.get("device") {
         let s = DeviceSnapshot::from_bytes(&serde_json::to_vec(d).map_err(|e| e.to_string())?)?;
         return Ok(registry::encode(&s));
@@ -61,30 +90,71 @@ pub fn import_value(v: &J) -> Result<Vec<u8>, String> {
         .ok_or_else(|| format!("hex: {h}"))
 }
 
+/// The kept backup a part (`<key>/<generation>/<i>`) belongs to.
+fn part_of(key: &str) -> &str {
+    key.rsplitn(3, '/').last().unwrap_or(key)
+}
+
 /// The document of the store file `path`.
 pub fn export(path: &str) -> Result<J, String> {
     let store = open(path)?;
     let mut records = Map::new();
+    let mut damaged = Vec::new();
     for key in store.kv_keys("") {
-        let v = store.kv_read(&key).map_err(|e| format!("{key}: {e}"))?.unwrap_or_default();
-        records.insert(key.clone(), export_value(&key, &v));
+        if backup(&key) == Some(false) {
+            match kv::get_large(&store, &key).and_then(|b| ocb::unpack(&b)) {
+                Some(file) => {
+                    records.insert(key, json!({"backup": file}));
+                }
+                None => damaged.push(key),
+            }
+        }
+    }
+    for key in store.kv_keys("") {
+        let whole = match backup(&key) {
+            Some(false) => &key,
+            Some(true) => part_of(&key),
+            None => "",
+        };
+        if !whole.is_empty() && !damaged.iter().any(|d| d == whole) {
+            continue;
+        }
+        let j = match store.kv_read(&key) {
+            Err(e) => json!({"hex": "", "error": e.to_string()}),
+            Ok(v) if !whole.is_empty() => json!({"hex": hex(&v.unwrap_or_default()), "error": "a damaged backup"}),
+            Ok(v) => export_value(&key, &v.unwrap_or_default()),
+        };
+        records.insert(key, j);
     }
     Ok(json!({"format": FORMAT, "version": 1, "records": records}))
 }
 
 /// Writes the document's records into the store file `path` (made if
-/// missing); how many.
+/// missing); how many. A kept backup goes in parts as the hub stores it,
+/// any other value whole (the hub reads it so); one that could not be read
+/// when exported is skipped.
 pub fn import(path: &str, doc: &J) -> Result<usize, String> {
     if doc["format"] != FORMAT {
         return Err(format!("not a {FORMAT} document"));
     }
     let records = doc["records"].as_object().ok_or("records missing")?;
     let mut store = open(path)?;
+    let mut n = 0;
     for (key, v) in records {
+        if v.get("error").is_some() && v["hex"] == "" {
+            eprintln!("{key}: unreadable when exported ({}); skipped", v["error"]);
+            continue;
+        }
         let bytes = import_value(v).map_err(|e| format!("{key}: {e}"))?;
-        store.kv_put(key, &bytes).map_err(|e| format!("{key}: {e}"))?;
+        if backup(key) == Some(false) && v.get("backup").is_some() {
+            kv::put_large(&mut store, key, &bytes)
+        } else {
+            store.kv_put(key, &bytes)
+        }
+        .map_err(|e| format!("{key}: {e}"))?;
+        n += 1;
     }
-    Ok(records.len())
+    Ok(n)
 }
 
 /// `store export STORE [--out FILE]`, `store import STORE FILE`.

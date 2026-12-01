@@ -105,6 +105,12 @@ impl Store {
     /// cut in the middle keeps the previous value. A value the journal has
     /// no room for is refused (`ErrorKind::StorageFull`).
     pub fn kv_put(&mut self, key: &str, value: &[u8]) -> io::Result<()> {
+        self.kv_put_freeing(key, value, 0)
+    }
+
+    /// [`Store::kv_put`] of a value whose write frees `freed` bytes of
+    /// other values deleted right after it ([`Journal::put_freeing`]).
+    pub fn kv_put_freeing(&mut self, key: &str, value: &[u8], freed: usize) -> io::Result<()> {
         if key.is_empty() || key.len() > state::KV_KEY_MAX {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "key length"));
         }
@@ -114,7 +120,7 @@ impl Store {
         // The ownership tag and the backend's records (frame counters, the
         // NCP's network) are written even when the store is full.
         let always = key == kv::OWNER_KEY || kv::scope(key) == kv::Scope::Backend;
-        self.journal.put(key, value, always)
+        self.journal.put_freeing(key, value, always, u32::try_from(freed).unwrap_or(u32::MAX))
     }
 
     /// Whether `key` holds `value` (no flash read).

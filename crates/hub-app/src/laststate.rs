@@ -1,7 +1,10 @@
 //! The last known values of every device (entity states, `last_seen`,
 //! LQI, RSSI) in the host store, so that a restart does not blank the
 //! dashboard: `st/<device id>` → the engine's
-//! [`last_values`](hub_devices::hub::Hub::last_values) text.
+//! [`last_values`](hub_devices::hub::Hub::last_values), compact
+//! ([`hub_devices::record::last`], ~70 B where their JSON took ~360 B).
+//! The JSON of a release before 0.5.0 is read, and stored compact by the
+//! next save; a value that cannot be decoded is left as it is.
 //!
 //! Wear: a device whose states changed is written at most once per
 //! [`SAVE_MS`]; one whose only news is diagnostic (`last_seen`, LQI, RSSI:
@@ -13,10 +16,12 @@
 use hub_devices::device::Millis;
 use hub_devices::hub::{Hub as Engine, HubEvent, device_of_uid};
 use hub_devices::model::Category;
+use hub_devices::record::last;
 use hub_devices::transport::ZigbeeTransport;
 use hub_store::{Gate, KvStore, kv};
 use hub_vecmap::VecSet;
 use log::{info, warn};
+use serde_json::Value as J;
 
 /// Key prefix.
 pub const KEY: &str = "st/";
@@ -24,6 +29,15 @@ pub const KEY: &str = "st/";
 pub const SAVE_MS: Millis = 15 * 60_000;
 /// A device with only diagnostic news (`last_seen`, LQI, RSSI).
 pub const SLOW_MS: Millis = 6 * 3_600_000;
+
+/// Stored bytes → last values: compact, or the JSON of a release before
+/// 0.5.0.
+pub fn decode(b: &[u8]) -> Result<J, String> {
+    match b.first() {
+        Some(b'{') => serde_json::from_slice(b).map_err(|e| e.to_string()),
+        _ => last::decode(b).map_err(|e| e.to_string()),
+    }
+}
 
 /// Bookkeeping of the kept values.
 #[derive(Debug, Default)]
@@ -54,10 +68,15 @@ impl LastValues {
         // Under one lock with the gate, one record at a time.
         let gate = kv::with(kv, |s| {
             for key in s.keys(KEY) {
-                if let Some(v) = s.get(&key)
-                    && let Ok(t) = std::str::from_utf8(&v)
-                {
-                    self.restored += engine.restore_last_values(&key[KEY.len()..], t, now);
+                let Some(b) = s.get(&key) else { continue };
+                let id = &key[KEY.len()..];
+                match decode(&b) {
+                    Ok(v) => self.restored += engine.restore_last_values(id, &v, now),
+                    Err(e) => warn!("last values: {key}: {e}; kept as it is"),
+                }
+                // JSON: stored compact by the next save.
+                if b.first() == Some(&b'{') {
+                    self.dirty.insert(id.to_string());
                 }
             }
             s.gate()
@@ -135,12 +154,12 @@ impl LastValues {
                 return false;
             }
             for id in &ids {
-                let Some(t) = engine.last_values(id) else { continue };
-                let k = format!("{KEY}{id}");
-                if s.holds(&k, t.as_bytes()) {
+                let Some(v) = engine.last_values(id) else { continue };
+                let (k, t) = (format!("{KEY}{id}"), last::encode(&v));
+                if s.holds(&k, &t) {
                     continue;
                 }
-                match s.put(&k, t.as_bytes()) {
+                match s.put(&k, &t) {
                     Ok(()) => {
                         w += 1;
                         b += (k.len() + t.len()) as u64;
@@ -196,5 +215,27 @@ mod tests {
         lv.note(&[removed], &e);
         lv.flush(&kv, &e, 2, true);
         assert!(kv::with(&kv, |s| s.get("st/zb:1").is_none()), "removed for good");
+    }
+
+    /// Last values in the JSON of a release before 0.5.0 are restored and
+    /// stored compact by the next save; values that cannot be decoded are
+    /// left as they are.
+    #[test]
+    fn json_last_values_are_stored_compact_by_the_next_save() {
+        let kv = Mutex::new(Store::volatile());
+        let mut e = Engine::new(MockTransport::default(), HubConfig::default(), Box::new(MemoryCatalog::default()));
+        e.on_device_joined(0x00124B0000000001, 0x1001, 1);
+        let json = br#"{"e":{},"lqi":201,"rssi":-40,"seen":1795829871268}"#;
+        let bad = [hub_devices::record::last::MAGIC, 9, 9];
+        kv::with(&kv, |s| s.put("st/zb:00124b0000000001", json).and_then(|()| s.put("st/zb:00124b0000000002", &bad))).unwrap();
+        let mut lv = LastValues::default();
+        lv.load(&kv, &mut e, 10);
+        assert_eq!(e.device("zb:00124b0000000001").unwrap().lqi, Some(201));
+        lv.flush(&kv, &e, SAVE_MS + 10, false);
+        let stored = kv::with(&kv, |s| s.get("st/zb:00124b0000000001")).unwrap();
+        assert_eq!(stored[0], hub_devices::record::last::MAGIC);
+        assert_eq!(decode(&stored).unwrap()["lqi"], 201);
+        assert!(stored.len() < json.len() / 2, "{} B", stored.len());
+        assert_eq!(kv::with(&kv, |s| s.get("st/zb:00124b0000000002")).as_deref(), Some(&bad[..]), "kept");
     }
 }

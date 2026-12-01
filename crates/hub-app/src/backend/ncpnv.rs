@@ -120,11 +120,14 @@ impl Kv for Tagging<'_> {
         self.store.kv_holds(key, value)
     }
     fn put(&mut self, key: &str, value: &[u8]) -> io::Result<()> {
+        self.put_freeing(key, value, 0)
+    }
+    fn put_freeing(&mut self, key: &str, value: &[u8], freed: usize) -> io::Result<()> {
         if !self.tagged && scope(key) == Scope::Network && self.store.kv_get(OWNER_KEY).is_none() {
             self.store.kv_put(OWNER_KEY, OwnerTag::new(self.backend, None).encode().as_bytes())?;
             self.tagged = true;
         }
-        self.store.kv_put(key, value)
+        self.store.kv_put_freeing(key, value, freed)
     }
     fn delete(&mut self, key: &str) -> io::Result<()> {
         self.store.kv_delete(key)
