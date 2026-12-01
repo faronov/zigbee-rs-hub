@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
 # Builds tbr-hub for every image (CI and hub-release.yml): the 8 MB
-# production images with MQTT, the advanced console and the Zigbee device
-# OTA server with its image store (in the inactive app slot), the 4 MB
-# images with MQTT but without the console and without Zigbee OTA, and,
-# once firmware/hub has the feature `dev`, the 8 MB developer edition
-# ("devtools": the 8 MB image with `dev`), each for quad and octal PSRAM.
+# images with MQTT, the advanced console and the Zigbee device OTA server
+# with its image store, the 4 MB images (docs/safeboot.md: no TLS, no
+# remote radio) with the MQTT bridge's own client (`mqtt-lite`) and
+# without the console and Zigbee OTA, and, once firmware/hub has the
+# feature `dev`, the 8 MB developer edition ("devtools": the 8 MB image
+# with `dev`), each for quad and octal PSRAM; then the updater
+# (firmware/safeboot, one image for both: no PSRAM) in target-safeboot.
 # One cargo target dir per PSRAM mode (ESP-IDF is built once); the 8 MB
 # ELFs are kept as target-8mb[-devtools][-opi]/xtensa-esp32s3-espidf/release/tbr-hub,
 # where make-app-image.sh (TARGET_DIR) and release-images.py read them; the
 # latter checks the features and PSRAM mode marked in every image.
-#   tools/build-hub-firmware.sh [--layout all|4mb|8mb|devtools] [--psram all|quad|octal] [cargo args]
+#   tools/build-hub-firmware.sh [--layout all|4mb|8mb|devtools|safeboot] [--psram all|quad|octal] [cargo args]
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 layout=all
@@ -26,14 +28,14 @@ while [ "$#" -gt 0 ]; do
       shift 2
       ;;
     --help)
-      echo "usage: $0 [--layout all|4mb|8mb|devtools] [--psram all|quad|octal] [cargo args]"
+      echo "usage: $0 [--layout all|4mb|8mb|devtools|safeboot] [--psram all|quad|octal] [cargo args]"
       exit 0
       ;;
     --) shift; cargo_args+=("$@"); break ;;
     *) cargo_args+=("$1"); shift ;;
   esac
 done
-case "$layout" in all|4mb|8mb|devtools) ;; *) echo "error: unknown layout: $layout" >&2; exit 2 ;; esac
+case "$layout" in all|4mb|8mb|devtools|safeboot) ;; *) echo "error: unknown layout: $layout" >&2; exit 2 ;; esac
 case "$psram_mode" in all|quad|octal) ;; *) echo "error: unknown PSRAM mode: $psram_mode" >&2; exit 2 ;; esac
 cd "$root/firmware/hub"
 elf=xtensa-esp32s3-espidf/release/tbr-hub
@@ -67,6 +69,11 @@ for psram in quad octal; do
   fi
   # Last, so that target[-opi] holds the 4 MB ELF.
   if [ "$layout" = all ] || [ "$layout" = 4mb ]; then
-    CARGO_TARGET_DIR="$target" cargo build --release --features mqtt ${cargo_args[@]+"${cargo_args[@]}"}
+    CARGO_TARGET_DIR="$target" cargo build --release --no-default-features --features zrhp,app,mqtt-lite ${cargo_args[@]+"${cargo_args[@]}"}
   fi
 done
+# The updater: its own sdkconfig (firmware/safeboot/sdkconfig.defaults) and target dir.
+if [ "$layout" = all ] || [ "$layout" = safeboot ]; then
+  cd "$root/firmware/safeboot"
+  env -u ESP_IDF_SDKCONFIG_DEFAULTS CARGO_TARGET_DIR="$root/target-safeboot" cargo build --release ${cargo_args[@]+"${cargo_args[@]}"}
+fi

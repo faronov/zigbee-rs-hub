@@ -8,9 +8,10 @@ name: Hub release
 # tools/release-images.py also reads the versions back from the built apps.
 # CHANGELOG.md needs a `## <version>` section: it opens the release notes.
 # A tag with a suffix (hub-v0.2.0-rc.1) makes a pre-release. The release
-# carries, for the Thread Border Router board's S3 with 8 MB (production A/B
-# layout) and 4 MB (dev layout): full flash image, bootloader, partition
-# table, blank otadata (8 MB), app, the same set for the 8 MB developer
+# carries, for the Thread Border Router board's S3 with 8 MB and 4 MB (the
+# safeboot layouts, docs/safeboot.md): full flash image, bootloader,
+# partition table, otadata (selects the hub), the updater (zrh-safeboot,
+# one image per flash size), app, the same set for the 8 MB developer
 # edition ("devtools", tbr-hub feature dev, once firmware/hub has it: its
 # own web flasher entry), plus the tbr-bridge app; for the SONOFF
 # Dongle Max (experimental): the app for ota_1 (also the file for SONOFF's
@@ -95,6 +96,7 @@ on:
             - firmware/*/.cargo/config.toml
             - firmware/*/sdkconfig.defaults
             - firmware/*/partitions*.csv
+            - firmware/safeboot/**
             - tools/check-s32c1i.sh
             - tools/s32c1i-control/**
             - tools/ci-retry-download.sh
@@ -227,16 +229,17 @@ jobs:
                       ~/.cargo/git/db
                   key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
                   restore-keys: cargo-${{ runner.os }}-
-            - name: Build tbr-bridge and tbr-hub
+            - name: Build tbr-bridge, tbr-hub and the updater (zrh-safeboot)
               env:
                   SOURCE_DATE_EPOCH: ${{ steps.meta.outputs.epoch }}
               run: |
                   set -euo pipefail
                   # tools/ci-retry-download.sh: a build that failed on a download (not on the code) runs again.
                   (cd firmware/bridge && ../../tools/ci-retry-download.sh cargo build --release --locked)
-                  # Both sizes include MQTT; only 8 MB enables advanced and the OTA image store; the 8 MB
-                  # developer edition (devtools) once tbr-hub has the feature dev. Quad and octal PSRAM
-                  # (N4R8/N8R8/N16R8): ESP-IDF fixes the mode at build time.
+                  # Both sizes include MQTT (4 MB: mqtt-lite, no remote radio); only 8 MB enables advanced
+                  # and the OTA image store; the 8 MB developer edition (devtools) once tbr-hub has the
+                  # feature dev. Quad and octal PSRAM (N4R8/N8R8/N16R8): ESP-IDF fixes the mode at build
+                  # time. The updater last (target-safeboot/, one image for every S3 board).
                   tools/ci-retry-download.sh tools/build-hub-firmware.sh --locked
             - name: Build zrh-donglem (SONOFF Dongle Max, classic ESP32)
               if: steps.meta.outputs.donglem == 'true'

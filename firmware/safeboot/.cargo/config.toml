@@ -1,0 +1,26 @@
+[build]
+target = "xtensa-esp32s3-espidf"
+
+[target.xtensa-esp32s3-espidf]
+linker = "ldproxy"
+# No PSRAM in the updater: Rust atomics may use S32C1I (internal RAM only).
+# No panic locations (the updater's panics only restart it; its page and
+# log say what it does).
+rustflags = ["--cfg", "espidf_time64", "-Zlocation-detail=none"]
+
+[unstable]
+build-std = ["std", "panic_abort"]
+# A panic aborts at once: no panic message formatting in the image.
+build-std-features = ["panic_immediate_abort"]
+trim-paths = true
+
+[profile.release]
+trim-paths = "all"
+
+[env]
+MCU = "esp32s3"
+# Pinned so local and CI builds use the same ESP-IDF (as firmware/hub).
+ESP_IDF_VERSION = "v5.5.1"
+# The workspace root has no [package]; tell esp-idf-sys whose metadata
+# (sdkconfig.defaults) to use.
+ESP_IDF_SYS_ROOT_CRATE = "zrh-safeboot"

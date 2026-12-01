@@ -1,10 +1,12 @@
-# zigbee-rs-hub production layout, 8 MB S3 (README "S3 flash layout", ZRHP spec
-# 3.4/12.4, device-support 16.2): two 3 MiB app slots (A/B OTA) and hubdata.
+# zigbee-rs-hub, Thread BR S3 with 8 MB flash (N8R8, N16R8; build-only):
+# the safeboot layout (docs/safeboot.md). The updater (firmware/safeboot)
+# in factory, the hub in the one 4 MiB app slot, hubdata 2 944 KiB (the
+# gateways' 1 920 KiB map, the journal's 192 KiB extension, then the
+# devices' 1 MiB OTA image store).
 # Name,   Type, SubType,  Offset,   Size
 nvs,      data, nvs,      0x9000,   0x6000
 otadata,  data, ota,      0xF000,   0x2000
-phy_init, data, phy,      0x11000,  0x1000
-coredump, data, coredump, 0x12000,  0xE000
-ota_0,    app,  ota_0,    0x20000,  0x300000
-ota_1,    app,  ota_1,    0x320000, 0x300000
-hubdata,  data, 0x40,     0x620000, 0x1E0000
+coredump, data, coredump, 0x11000,  0xF000
+safeboot, app,  factory,  0x20000,  0x100000
+app,      app,  ota_0,    0x120000, 0x400000
+hubdata,  data, 0x40,     0x520000, 0x2E0000

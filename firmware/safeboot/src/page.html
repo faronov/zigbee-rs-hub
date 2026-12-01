@@ -1,0 +1,19 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>zigbee-rs hub: updater</title>
+<style>body{font:15px system-ui,sans-serif;max-width:34em;margin:1em auto;padding:0 1em;color:#222}h1{font-size:1.3em}.box{border:1px solid #ccc;border-radius:6px;padding:.6em .8em;margin:.7em 0}.w{color:#a40}.e{color:#b00}progress{width:100%}button{margin:.2em .3em .2em 0}input[type=text]{width:13em}small{color:#666}</style></head>
+<body><h1>zigbee-rs hub: updater</h1><div class="box" id="st">…</div><progress id="pr" max="1" value="0" hidden></progress>
+<div class="box"><b>Install from GitHub</b><br><input type="text" id="tag" placeholder="tag, e.g. hub-v0.5.1 (newest if empty)"> <button onclick="go('/install'+(tag.value?'?tag='+encodeURIComponent(tag.value):''))">Install</button></div>
+<div class="box"><b>Upload an image</b> <small>(the release's <code>…-app.bin</code> for this board)</small><br><input type="file" id="f"> <button onclick="up()">Upload</button></div>
+<div class="box"><button onclick="go('/boot')">Start the hub</button> <small>API token <input type="password" id="tk" size="12"></small></div>
+<script>
+const $=i=>document.getElementById(i),T=()=>{const t=$("tk").value.trim();if(t)localStorage.setItem("zrhToken",t);return localStorage.getItem("zrhToken")||""},H=()=>({Authorization:"Bearer "+T()});
+let gone=0;
+function show(s){const a=s.app||{};let h=`<b>${s.state}</b>: ${s.message||""}<br>Hub firmware: ${a.version||"none"} (${a.state})${s.good?`, last good ${s.good}`:""}<br>Board ${s.board}, updater ${s.safeboot}, ${s.network}`;
+if(s.release)h+=`<br>Release ${s.release}, signature <span class="${s.signature=="verified"?"":"w"}">${s.signature}</span>`;
+if(s.idle_exit_s!=null)h+=`<br><small>The hub starts again in ${s.idle_exit_s} s without a client.</small>`;
+$("st").innerHTML=h;$("st").className="box"+(s.state=="failed"?" e":"");const p=$("pr");p.hidden=!s.total;p.max=s.total||1;p.value=s.done||0}
+async function poll(){try{const r=await fetch("/status",{cache:"no-store"});const s=await r.json();if(s.mode!="safeboot")throw 0;gone=0;show(s)}catch(e){if(++gone>2){$("st").textContent="The hub is starting…";try{const r=await fetch("/",{cache:"no-store"});const t=await r.text();if(!t.includes("updater</title>")){location.replace("/");return}}catch(e){}}}setTimeout(poll,2000)}
+async function go(u){const r=await fetch(u,{method:"POST",headers:H()});if(!r.ok)alert((await r.json()).message)}
+function up(){const f=$("f").files[0];if(!f)return;const x=new XMLHttpRequest();x.open("POST","/upload");x.setRequestHeader("Authorization","Bearer "+T());
+x.upload.onprogress=e=>{$("pr").hidden=false;$("pr").max=e.total;$("pr").value=e.loaded};x.onload=()=>{if(x.status!=200)alert(JSON.parse(x.responseText).message)};x.send(f)}
+poll();
+</script></body></html>

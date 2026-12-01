@@ -1,0 +1,133 @@
+//! The online install: the hub's release from GitHub through its download
+//! URLs (`hub_update::release::check_direct`: the manifest, its signature,
+//! the board's file), streamed into the app slot in 4 KiB pieces with its
+//! size and SHA-256 checked (`hub_update::fetch::download`). Three attempts
+//! a minute apart; the request stays in NVS, so a reset starts it again.
+
+use std::time::Duration;
+
+use hub_update::fetch::{self, Expect};
+use hub_update::handoff::{Good, Request};
+use hub_update::release::{self, Spec};
+use log::{info, warn};
+use zrh_espupdate::https::Https;
+
+use crate::slot::Writer;
+use crate::state::{Phase, ST};
+
+/// The roots GitHub's hosts chain to (`firmware/safeboot/certs/README.md`).
+pub const ROOTS: &[&[u8]] = &[
+    include_bytes!("../certs/usertrust-ecc.der"),
+    include_bytes!("../certs/sectigo-e46.der"),
+    include_bytes!("../certs/usertrust-rsa.der"),
+    include_bytes!("../certs/sectigo-r46.der"),
+    include_bytes!("../certs/isrg-root-x1.der"),
+    include_bytes!("../certs/isrg-root-x2.der"),
+    include_bytes!("../certs/digicert-g2.der"),
+];
+
+/// A test build's server root (`ZRH_TEST_ROOT`, build.rs): empty in releases.
+pub const TEST_ROOT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/test-root.der"));
+
+/// Where the hub's releases are: GitHub's, or a test build's server.
+pub fn releases() -> String {
+    option_env!("ZRH_RELEASES_URL").map_or_else(|| release::releases_url(release::HUB_REPO), str::to_string)
+}
+
+/// The roots trusted.
+pub fn roots() -> Vec<&'static [u8]> {
+    let mut r = ROOTS.to_vec();
+    if !TEST_ROOT.is_empty() {
+        r.push(TEST_ROOT);
+    }
+    r
+}
+
+const HTTPS: Https = Https { user_agent: concat!("zigbee-rs-hub-safeboot/", env!("CARGO_PKG_VERSION")) };
+
+/// What to install.
+#[derive(Debug, Clone)]
+pub struct Job {
+    /// The tag (`None`: the newest release).
+    pub tag: Option<String>,
+    /// The board id.
+    pub board: String,
+    /// The app file the hub expected (size, SHA-256), if it knew them.
+    pub expect: Option<(u32, Option<[u8; 32]>)>,
+}
+
+impl Job {
+    /// The hub's request.
+    pub fn request(r: &Request) -> Job {
+        Job { tag: Some(r.tag.clone()).filter(|t| !t.is_empty()), board: r.board.clone(), expect: r.size.map(|n| (n, r.sha256)) }
+    }
+
+    /// The last good release.
+    pub fn good(g: &Good) -> Job {
+        Job { tag: Some(g.tag()), board: g.board.clone(), expect: None }
+    }
+}
+
+fn once(job: &Job) -> Result<String, String> {
+    let board = if job.board.is_empty() { ST.lock().unwrap().board.clone() } else { job.board.clone() };
+    ST.lock().unwrap().set(Phase::Checking, "looking up the release on GitHub");
+    let spec = Spec { repo: release::HUB_REPO, prefix: "hub-v", board: &board, current: None, tag: job.tag.as_deref() };
+    let offer = release::check_direct(&HTTPS, &releases(), &spec, &release::release_keys())?;
+    if let Some((size, sha)) = job.expect
+        && (size != offer.file.size || sha.is_some_and(|s| s != offer.file.sha256))
+    {
+        return Err(format!("{}: the hub expected another file than the signed manifest names", offer.tag));
+    }
+    {
+        let mut s = ST.lock().unwrap();
+        s.release = Some(offer.tag.clone());
+        s.signature = Some(offer.signature.as_str());
+        s.total = offer.file.size;
+        s.done = 0;
+        s.set(Phase::Writing, &format!("downloading {} ({})", offer.file.name, offer.signature.as_str()));
+    }
+    info!("installing {} {} ({} B, signature {})", offer.tag, offer.file.name, offer.file.size, offer.signature.as_str());
+    let mut w = Writer::new(Some(offer.file.size), Some(offer.file.sha256));
+    let expect = Expect::exact(u64::from(offer.file.size), offer.file.sha256);
+    fetch::download(&HTTPS, &offer.file.url, "application/octet-stream", &expect, 4096, &mut |at, b| {
+        w.write(b).map_err(|r| r.message)?;
+        ST.lock().unwrap().done = (at + b.len() as u64) as u32;
+        Ok(())
+    })?;
+    w.finish().map_err(|r| r.message)
+}
+
+/// Runs `job` on its own thread (TLS wants some 10 KiB of stack), unless
+/// an install or upload runs.
+pub fn start(job: Job, what: &'static str) {
+    {
+        let mut s = ST.lock().unwrap();
+        if s.busy() {
+            return;
+        }
+        s.set(Phase::Checking, what);
+    }
+    let spawned = std::thread::Builder::new().stack_size(16 * 1024).spawn(move || {
+        let mut last = String::new();
+        for attempt in 1..=3 {
+            match once(&job) {
+                Ok(version) => {
+                    let _ = crate::boot_app(&format!("{version} installed"));
+                    return;
+                }
+                Err(e) => {
+                    warn!("install, attempt {attempt}: {e}");
+                    last = e;
+                }
+            }
+            if attempt < 3 {
+                ST.lock().unwrap().set(Phase::Checking, &format!("attempt {attempt} failed: {last}; again in a minute"));
+                std::thread::sleep(Duration::from_secs(60));
+            }
+        }
+        ST.lock().unwrap().set(Phase::Failed, &last);
+    });
+    if let Err(e) = spawned {
+        ST.lock().unwrap().set(Phase::Failed, &format!("thread: {e}"));
+    }
+}

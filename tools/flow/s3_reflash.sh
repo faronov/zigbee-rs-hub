@@ -1,20 +1,20 @@
 #!/usr/bin/env bash
 # Button-free S3 reflash (README "Flashing the S3"): hand the USB PHY back to
 # USB-Serial-JTAG, take hwlab's guard backup, program the app partition of
-# the table on the device (factory on the 4 MB dev layout, else ota_0).
+# the table on the device (the hub's ota_0; SLOT safeboot: the updater).
 # Booting the new image needs the USJ RTS reset (hwlab uart plugin, MCP)
 # afterwards.
 #
 #   s3_reflash.sh IMAGE TAG [LAYOUT [SLOT]]
 #
-# LAYOUT (4mb-dev, 8mb or a CSV path) makes it refuse when the device's
+# LAYOUT (4mb, 8mb or a CSV path) makes it refuse when the device's
 # partition table is a different one; nothing is written on a refusal.
 set -euo pipefail
 img=$1; tag=$2; layout=${3:-}; slot=${4:-}
 here=$(cd "$(dirname "$0")" && pwd)
 case $layout in
   "") ;;
-  4mb-dev|8mb) layout=$here/../../firmware/hub/partitions-$layout.csv ;;
+  4mb|8mb) layout=$here/../../firmware/hub/partitions-$layout.csv ;;
 esac
 dev=espusbjtag/303a:1001:7C_DF_A1_FE_67_F0
 # Without the console port (safe mode, boot loop) the USJ is already there.

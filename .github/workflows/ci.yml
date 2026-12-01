@@ -357,21 +357,14 @@ jobs:
       - name: Build tbr-hub without the application (ZRHP host core only)
         working-directory: firmware/hub
         run: ../../tools/ci-retry-download.sh cargo build --release --no-default-features --features zrhp
-      - name: Build tbr-hub with the MQTT bridge on its own client (option mqtt-lite, in no image)
+      - name: Build tbr-hub with esp-mqtt (option mqtt, the 8 MB images' client, without their other features; in no 4 MB image)
         working-directory: firmware/hub
-        run: ../../tools/ci-retry-download.sh cargo build --release --features mqtt-lite
-      - name: Build tbr-hub without the remote radio (feature remote-radio off, for a smaller edition; in no image; kept in target-4mb-off/, measured against the 4 MB image below)
+        run: ../../tools/ci-retry-download.sh cargo build --release --no-default-features --features zrhp,app,mqtt
+      - name: Build tbr-hub with the remote radio on the 4 MB features (in no image; kept in target-4mb-rr/, measured against the 4 MB image below)
         run: |
-          (cd firmware/hub && ../../tools/ci-retry-download.sh cargo build --release --no-default-features --features zrhp,app,mqtt)
-          mkdir -p target-4mb-off/xtensa-esp32s3-espidf/release
-          cp target/xtensa-esp32s3-espidf/release/tbr-hub target-4mb-off/xtensa-esp32s3-espidf/release/
-      - name: Build tbr-hub with Rust logs up to Warn (feature log-warn, for the 4 MB safeboot image; kept in target-4mb-warn/, measured against the 4 MB image below)
-        run: |
-          (cd firmware/hub && ../../tools/ci-retry-download.sh cargo build --release --features mqtt,log-warn)
-          mkdir -p target-4mb-warn/xtensa-esp32s3-espidf/release
-          cp target/xtensa-esp32s3-espidf/release/tbr-hub target-4mb-warn/xtensa-esp32s3-espidf/release/
-          # Marked in the image (release-images.py checks the marks).
-          grep -aq 'tbr-hub-build:features=log-warn,mqtt;psram=quad;' target-4mb-warn/xtensa-esp32s3-espidf/release/tbr-hub
+          (cd firmware/hub && ../../tools/ci-retry-download.sh cargo build --release --features mqtt-lite)
+          mkdir -p target-4mb-rr/xtensa-esp32s3-espidf/release
+          cp target/xtensa-esp32s3-espidf/release/tbr-hub target-4mb-rr/xtensa-esp32s3-espidf/release/
       - name: Build tbr-hub with the EZSP backend for a remote radio (option ezsp, in no image, about 190 KB more than the slots have left)
         working-directory: firmware/hub
         run: ../../tools/ci-retry-download.sh cargo build --release --features ezsp
@@ -382,7 +375,7 @@ jobs:
           grep -qx 'target_feature="s32c1i"' <<<"$default"
           if grep -qx 'target_feature="s32c1i"' <<<"$flagged"; then echo "-s32c1i did not remove the feature"; exit 1; fi
           grep -q '"target-feature=-s32c1i"' firmware/hub/.cargo/config.toml
-      - name: Build tbr-hub (8 MB images with MQTT, the advanced console and Zigbee OTA with its image store; the 8 MB developer edition, devtools, feature dev; 4 MB images with MQTT only; quad and octal PSRAM)
+      - name: Build tbr-hub (8 MB images with MQTT, the advanced console and Zigbee OTA with its image store; the 8 MB developer edition, devtools, feature dev; 4 MB images with mqtt-lite only, no remote radio; quad and octal PSRAM) and the updater (zrh-safeboot)
         run: tools/ci-retry-download.sh tools/build-hub-firmware.sh
       - name: No S32C1I compare-and-set in the images' Rust code (every tbr-hub ELF a release packages, release-images.py --list-elfs)
         run: |
@@ -402,26 +395,24 @@ jobs:
           # Fails, and finds every one of the control's six atomics.
           test "$rc" -eq 1
           test "$(grep -c '^S32C1I compare-and-set in Rust' <<<"$out")" -eq 6
-      - name: App images (tbr-hub must fit the 3 MiB production slot, with MQTT, and the 2 944 KiB dev slot)
+      - name: App images (tbr-hub must fit the safeboot layouts' app slots, 4 MiB and 2 944 KiB; the updater the 4 MB table's 832 KiB slot)
         run: |
           pip install --quiet "esptool>=5,<6"
           tools/make-app-image.sh release target/tbr-bridge-app.bin tbr-bridge
-          TARGET_DIR=target-8mb FLASH_SIZE=8MB MAX_APP_BYTES=3145728 tools/make-app-image.sh release target/tbr-hub-8mb-app.bin tbr-hub
-          TARGET_DIR=target-8mb-opi FLASH_SIZE=8MB MAX_APP_BYTES=3145728 tools/make-app-image.sh release target/tbr-hub-8mb-opi-app.bin tbr-hub
-          FLASH_SIZE=4MB MAX_APP_BYTES=3014656 tools/make-app-image.sh release target/tbr-hub-4mb-dev-app.bin tbr-hub
-          TARGET_DIR=target-opi FLASH_SIZE=4MB MAX_APP_BYTES=3014656 tools/make-app-image.sh release target/tbr-hub-4mb-dev-opi-app.bin tbr-hub
-          # What the remote radio (feature remote-radio) adds to the 4 MB image.
-          TARGET_DIR=target-4mb-off FLASH_SIZE=4MB MAX_APP_BYTES=3014656 tools/make-app-image.sh release target/tbr-hub-4mb-off.bin tbr-hub
-          on=$(stat -c %s target/tbr-hub-4mb-dev-app.bin) off=$(stat -c %s target/tbr-hub-4mb-off.bin)
-          echo "tbr-hub 4 MB image: $on bytes, $off without the remote radio (+$((on - off)) bytes)"
-          # What compiling the Info lines out (feature log-warn) saves in the 4 MB image.
-          TARGET_DIR=target-4mb-warn FLASH_SIZE=4MB MAX_APP_BYTES=3014656 tools/make-app-image.sh release target/tbr-hub-4mb-warn.bin tbr-hub
-          warn=$(stat -c %s target/tbr-hub-4mb-warn.bin)
-          echo "tbr-hub 4 MB image: $on bytes, $warn with Rust logs up to Warn (feature log-warn, -$((on - warn)) bytes)"
-      - name: Partition tables (8 MB production, 4 MB dev)
+          TARGET_DIR=target-8mb FLASH_SIZE=8MB MAX_APP_BYTES=4194304 tools/make-app-image.sh release target/tbr-hub-8mb-app.bin tbr-hub
+          TARGET_DIR=target-8mb-opi FLASH_SIZE=8MB MAX_APP_BYTES=4194304 tools/make-app-image.sh release target/tbr-hub-8mb-opi-app.bin tbr-hub
+          FLASH_SIZE=4MB MAX_APP_BYTES=3014656 tools/make-app-image.sh release target/tbr-hub-4mb-app.bin tbr-hub
+          TARGET_DIR=target-opi FLASH_SIZE=4MB MAX_APP_BYTES=3014656 tools/make-app-image.sh release target/tbr-hub-4mb-opi-app.bin tbr-hub
+          TARGET_DIR=target-safeboot FLASH_SIZE=4MB MAX_APP_BYTES=851968 tools/make-app-image.sh release target/zrh-safeboot-4mb.bin zrh-safeboot
+          # What the remote radio (feature remote-radio) would add to the 4 MB image.
+          TARGET_DIR=target-4mb-rr FLASH_SIZE=4MB tools/make-app-image.sh release target/tbr-hub-4mb-rr.bin tbr-hub
+          on=$(stat -c %s target/tbr-hub-4mb-rr.bin) off=$(stat -c %s target/tbr-hub-4mb-app.bin) sb=$(stat -c %s target/zrh-safeboot-4mb.bin)
+          echo "tbr-hub 4 MB image: $off bytes of 3014656 ($((3014656 - off)) free), $on with the remote radio (+$((on - off)) bytes)"
+          echo "zrh-safeboot: $sb bytes of 851968 ($((851968 - sb)) free)"
+      - name: Partition tables (the 8 MB and 4 MB safeboot layouts)
         run: |
           tools/make-partition-table.sh firmware/hub/partitions-8mb.csv target/partitions-8mb.bin 8MB
-          tools/make-partition-table.sh firmware/hub/partitions-4mb-dev.csv target/partitions-4mb-dev.bin 4MB
+          tools/make-partition-table.sh firmware/hub/partitions-4mb.csv target/partitions-4mb.bin 4MB
       - name: Release images (dry run of hub-release.yml's assembly and version checks)
         run: |
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' firmware/hub/Cargo.toml | head -1)
@@ -433,13 +424,15 @@ jobs:
             target/tbr-bridge-app.bin
             target/tbr-hub-8mb-app.bin
             target/tbr-hub-8mb-opi-app.bin
-            target/tbr-hub-4mb-dev-app.bin
-            target/tbr-hub-4mb-dev-opi-app.bin
+            target/tbr-hub-4mb-app.bin
+            target/tbr-hub-4mb-opi-app.bin
+            target/zrh-safeboot-4mb.bin
             target/partitions-8mb.bin
-            target/partitions-4mb-dev.bin
+            target/partitions-4mb.bin
             target/release-dryrun/
             target/xtensa-esp32s3-espidf/release/tbr-bridge
             target/xtensa-esp32s3-espidf/release/tbr-hub
+            target-safeboot/xtensa-esp32s3-espidf/release/zrh-safeboot
 
   donglem:
     name: zrh-donglem firmware (SONOFF Dongle Max, classic ESP32, hub on EZSP)

@@ -72,22 +72,28 @@ def install_notes(m: dict) -> list[str]:
             app = b["files"]["app"]
             out.append(f"| {b['title']} | `{b['layout']}` | `{b['files']['merged']['name']}` | "
                        f"`{app['name']}` at 0x{app['offset']:X} |")
-        out.append("\nBoth flash sizes include the Zigbee2MQTT-compatible MQTT bridge. The 8 MB images also include "
-                   "the advanced ZCL/Tuya console and the Zigbee device OTA server; the 4 MB images have neither.")
+        out.append("\nBoth flash sizes have the **safeboot layout** (docs/safeboot.md): the updater (`zrh-safeboot`) "
+                   "in `factory`, the hub in its one app slot; the hub installs updates through the updater (an "
+                   "upload, or the signed release from GitHub). Both include the Zigbee2MQTT-compatible MQTT "
+                   "bridge. The 8 MB images also include the advanced ZCL/Tuya console, the online update check "
+                   "and the Zigbee device OTA server; the 4 MB images have neither (and no core dump partition).")
         if any(b.get("edition") == "devtools" for b in s3):
             out.append("\n**Developer edition** (`-8mb-devtools` files; its own entry in the web flasher): the 8 MB "
                        "image with the web UI's developer tools always on, without the developer mode switch. Same "
                        "layout as the 8 MB image: switching between the two keeps `nvs` and `hubdata`. For "
                        "developers; everyone else takes the standard image.")
         out.append("\nWith esptool, a first install (erases the S3):")
-        out.append("```\nesptool --chip esp32s3 --port <PORT> write-flash 0x0 tbr-hub-<v>-<8mb|4mb-dev>[-opi]-merged.bin\n```")
+        out.append("```\nesptool --chip esp32s3 --port <PORT> write-flash 0x0 tbr-hub-<v>-<8mb|4mb>[-opi]-merged.bin\n```")
         out.append("`-opi` images: modules with octal PSRAM (`esptool chip-id` shows \"Embedded PSRAM 8MB\" or 16MB: "
                    "WROOM-1 N4R8/N8R8/N16R8); the others: quad PSRAM (\"Embedded PSRAM 2MB\"/4MB: N4R2/N8R2, "
                    "S3FH4R2) or none. A wrong choice boots without PSRAM.")
-        out.append("Update keeping `nvs` and `hubdata` (8 MB layout; the 4 MB dev layout has no otadata and its app "
-                   "is at 0x10000):")
+        out.append("From a release before 0.5.0 (another table): back the network up (Settings › Backup), install the "
+                   "merged image (erases), set Wi-Fi again and restore the backup. Between safeboot releases, the "
+                   "hub updates itself (Settings › Hub firmware), or over USB keeping `nvs` and `hubdata` (4 MB; on "
+                   "8 MB the offsets are 0xF000, 0x20000 and 0x120000):")
         out.append("```\nesptool --chip esp32s3 --port <PORT> write-flash 0x0 <...-bootloader.bin> 0x8000 "
-                   "<...-partition-table.bin> 0xF000 <...-otadata-blank.bin> 0x20000 <...-app.bin>\n```")
+                   "<...-partition-table.bin> 0xE000 <...-otadata.bin> 0x10000 <zrh-safeboot-...-4mb.bin> 0xE0000 "
+                   "<...-app.bin>\n```")
     for b in dongle:
         app, otadata = b["files"]["app"], b["files"]["otadata_ota1"]
         out.append(f"\n## SONOFF Dongle Max (experimental: {b['hardware_status']})\n")

@@ -18,7 +18,7 @@ _spec.loader.exec_module(release_images)
 def marked_features(selected: str, manifest: Path = ROOT / "firmware/hub/Cargo.toml") -> list[str]:
     """The features firmware/hub/build.rs marks in an image built with
     `--features selected`: those and the tbr-hub features they imply,
-    without `default`, `app` and `remote-radio` (implied, not marked)."""
+    without `default`, `app`, `zrhp` and `remote-radio` (not marked)."""
     table = tomllib.loads(manifest.read_text())["features"]
     out, todo = set(), selected.split(",")
     while todo:
@@ -27,7 +27,7 @@ def marked_features(selected: str, manifest: Path = ROOT / "firmware/hub/Cargo.t
         if f in table and f not in out:
             out.add(f)
             todo.extend(table[f])
-    return sorted(out - {"default", "app", "remote-radio"})
+    return sorted(out - {"default", "app", "zrhp", "remote-radio"})
 
 
 class HubBuildTests(unittest.TestCase):
@@ -37,6 +37,7 @@ class HubBuildTests(unittest.TestCase):
         self.root = Path(self.tmp.name)
         (self.root / "tools").mkdir()
         (self.root / "firmware/hub").mkdir(parents=True)
+        (self.root / "firmware/safeboot").mkdir(parents=True)
         self.script = self.root / "tools/build-hub-firmware.sh"
         shutil.copyfile(ROOT / "tools/build-hub-firmware.sh", self.script)
         bindir = self.root / "bin"
@@ -47,7 +48,8 @@ import json, os, pathlib, sys
 with open(os.environ["CALL_LOG"], "a") as out:
     out.write(json.dumps({"args": sys.argv[1:], "target": os.environ["CARGO_TARGET_DIR"],
                           "sdkconfig": os.environ.get("ESP_IDF_SDKCONFIG_DEFAULTS")}) + "\\n")
-elf = pathlib.Path(os.environ["CARGO_TARGET_DIR"]) / "xtensa-esp32s3-espidf/release/tbr-hub"
+name = "zrh-safeboot" if pathlib.Path.cwd().name == "safeboot" else "tbr-hub"
+elf = pathlib.Path(os.environ["CARGO_TARGET_DIR"]) / "xtensa-esp32s3-espidf/release" / name
 elf.parent.mkdir(parents=True, exist_ok=True)
 elf.write_text(" ".join(sys.argv[1:]))
 """)
@@ -69,11 +71,17 @@ elf.write_text(" ".join(sys.argv[1:]))
     @staticmethod
     def features(call):
         args = call["args"]
-        return args[args.index("--features") + 1]
+        return args[args.index("--features") + 1] if "--features" in args else ""
+
+    @staticmethod
+    def hub(calls):
+        """The tbr-hub builds (the last call of a full build is the updater's)."""
+        return [c for c in calls if Path(c["target"]).name != "target-safeboot"]
 
     def test_four_mb_builds_only_basic_quad_and_octal(self):
         calls = self.run_build("--layout", "4mb", "--locked", "--offline")
-        self.assertEqual([self.features(c) for c in calls], ["mqtt", "mqtt"])
+        self.assertEqual([self.features(c) for c in calls], ["zrhp,app,mqtt-lite", "zrhp,app,mqtt-lite"])
+        self.assertTrue(all("--no-default-features" in c["args"] for c in calls), "no remote radio on 4 MB")
         self.assertEqual([Path(c["target"]).name for c in calls], ["target", "target-opi"])
         self.assertIsNone(calls[0]["sdkconfig"])
         self.assertTrue(calls[1]["sdkconfig"].endswith("firmware/hub/sdkconfig.octal"))
@@ -84,8 +92,12 @@ elf.write_text(" ".join(sys.argv[1:]))
         calls = self.run_build("--locked")
         self.assertEqual(
             [self.features(c) for c in calls],
-            ["mqtt,advanced,ota-store", "mqtt", "mqtt,advanced,ota-store", "mqtt"],
+            ["mqtt,advanced,ota-store", "zrhp,app,mqtt-lite", "mqtt,advanced,ota-store", "zrhp,app,mqtt-lite", ""],
         )
+        # The updater last, once, with its own sdkconfig and target dir.
+        self.assertEqual(Path(calls[-1]["target"]).name, "target-safeboot")
+        self.assertIsNone(calls[-1]["sdkconfig"])
+        self.assertTrue((self.root / "target-safeboot/xtensa-esp32s3-espidf/release/zrh-safeboot").is_file())
         for folder in ["target-8mb", "target-8mb-opi"]:
             elf = self.root / folder / "xtensa-esp32s3-espidf/release/tbr-hub"
             self.assertIn("mqtt,advanced,ota-store", elf.read_text())
@@ -96,7 +108,7 @@ elf.write_text(" ".join(sys.argv[1:]))
         # (with this tree's tbr-hub features: the developer edition once it
         # has `dev`).
         shutil.copyfile(ROOT / "firmware/hub/Cargo.toml", self.root / "firmware/hub/Cargo.toml")
-        calls = self.run_build("--psram", "quad")
+        calls = self.hub(self.run_build("--psram", "quad"))
         stashes = ["target-8mb"] + (["target-8mb-devtools"] if len(calls) == 3 else []) + ["target"]
         self.assertEqual(len(calls), len(stashes))
         built = {d: marked_features(self.features(c)) for d, c in zip(stashes, calls)}
@@ -107,25 +119,30 @@ elf.write_text(" ".join(sys.argv[1:]))
                 release_images.check_build(spec, built[spec["target"].removesuffix("-opi")], spec["psram"])
         # Zigbee device OTA in the 8 MB images only.
         self.assertEqual(built["target-8mb"], ["advanced", "mqtt", "ota", "ota-store"])
-        self.assertEqual(built["target"], ["mqtt"])
+        self.assertEqual(built["target"], ["mqtt", "mqtt-lite"])
 
     def test_developer_edition_once_tbr_hub_has_dev(self):
         manifest = self.root / "firmware/hub/Cargo.toml"
         manifest.write_text('[features]\nadvanced = []\nmqtt = []\nota = []\nota-store = ["ota"]\n'
                             'dev = ["advanced", "hub-web/dev"]\n')
-        calls = self.run_build("--locked")
-        self.assertEqual([self.features(c) for c in calls], ["mqtt,advanced,ota-store", "mqtt,dev,ota-store", "mqtt"] * 2)
+        calls = self.hub(self.run_build("--locked"))
+        self.assertEqual([self.features(c) for c in calls], ["mqtt,advanced,ota-store", "mqtt,dev,ota-store", "zrhp,app,mqtt-lite"] * 2)
         for folder in ["target-8mb-devtools", "target-8mb-devtools-opi"]:
             elf = self.root / folder / "xtensa-esp32s3-espidf/release/tbr-hub"
             self.assertIn("mqtt,dev,ota-store", elf.read_text())
         # The 4 MB build stays last: target[-opi] holds the 4 MB ELF.
         self.assertEqual((self.root / "target/xtensa-esp32s3-espidf/release/tbr-hub").read_text().split()[-2:],
-                         ["mqtt", "--locked"])
+                         ["zrhp,app,mqtt-lite", "--locked"])
         spec = next(b for b in release_images.BOARDS if b["id"] == "thread-br-s3-hub-8mb-devtools")
         release_images.check_build(spec, marked_features("mqtt,dev,ota-store", manifest), "quad")
         self.log.unlink()
         calls = self.run_build("--layout", "devtools", "--psram", "octal")
         self.assertEqual([(self.features(c), Path(c["target"]).name) for c in calls], [("mqtt,dev,ota-store", "target-opi")])
+
+    def test_safeboot_layout_builds_the_updater_only(self):
+        calls = self.run_build("--layout", "safeboot", "--locked")
+        self.assertEqual(len(calls), 1)
+        self.assertEqual((Path(calls[0]["target"]).name, calls[0]["args"]), ("target-safeboot", ["build", "--release", "--locked"]))
 
     def test_devtools_layout_needs_the_feature(self):
         result = subprocess.run(["bash", str(self.script), "--layout", "devtools"], env=self.env,
@@ -137,13 +154,13 @@ elf.write_text(" ".join(sys.argv[1:]))
     def test_one_psram_mode_and_extra_features_reach_cargo(self):
         calls = self.run_build("--layout", "4mb", "--psram", "octal", "--", "--features", "advanced")
         self.assertEqual(len(calls), 1)
-        self.assertEqual(self.features(calls[0]), "mqtt")
+        self.assertEqual(self.features(calls[0]), "zrhp,app,mqtt-lite")
         self.assertEqual(calls[0]["args"][-2:], ["--features", "advanced"])
         self.assertTrue(calls[0]["sdkconfig"].endswith("sdkconfig.octal"))
 
     def test_selection_after_cargo_args_is_still_a_selection(self):
         calls = self.run_build("--locked", "--layout", "4mb", "--psram", "quad")
-        self.assertEqual([self.features(c) for c in calls], ["mqtt"])
+        self.assertEqual([self.features(c) for c in calls], ["zrhp,app,mqtt-lite"])
         self.assertEqual(calls[0]["args"][-1], "--locked")
         self.assertNotIn("--layout", calls[0]["args"])
 

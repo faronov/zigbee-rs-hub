@@ -1,7 +1,7 @@
 //! ESP32-S3 platform glue for the host core: UART1 to the H2 (through the
 //! bridge's UART driver: IRAM ISR, 16 KiB RX ring, RTS/CTS on the reserved
 //! lines), H2 EN/BOOT, the `hubdata` journal (`zrh_espapp::flash`), the
-//! inactive app slot, the hardware RNG and the flash-size check.
+//! hardware RNG and the flash-size check.
 //!
 //! The H2 updater (`ncpflash`) borrows the UART and EN/BOOT from the host
 //! core by parking its ports ([`park`]): nothing goes out, nothing comes
@@ -156,15 +156,18 @@ pub fn rng() -> Rng {
 }
 
 /// The host store journal and its base sectors: the first 128 KiB of the
-/// `hubdata` data partition, then (8 MB layout) what the partition has
-/// beyond its map, which the journal extends into when its records need it.
+/// `hubdata` data partition, then (8 MB layout) the 192 KiB its map keeps
+/// for it ([`layout::HubdataMap::journal_more`]), which the journal extends
+/// into when its records need it. The 4 MB layout has only the 128 KiB.
 pub fn journal() -> Option<(Box<dyn Flash>, u32)> {
     let Some(base) = zrh_espapp::flash::Region::find(c"hubdata", 0, JOURNAL_BYTES) else {
         warn!("hubdata missing or smaller than the journal ({JOURNAL_BYTES} B)");
         return None;
     };
-    let more = layout::HubdataMap::for_size(layout::PRODUCTION_HUBDATA)
+    let size = zrh_espapp::flash::partition(c"hubdata").map_or(0, |p| unsafe { (*p).size });
+    let more = layout::HubdataMap::for_size(size)
         .map(|m| m.journal_more)
+        .filter(|a| a.size > 0)
         .and_then(|a| zrh_espapp::flash::Region::find(c"hubdata", a.offset, a.size));
     let flash: Box<dyn Flash> = match more {
         Some(more) => Box::new(hub_ncp::store::Joined::new(base, more)),
@@ -173,79 +176,8 @@ pub fn journal() -> Option<(Box<dyn Flash>, u32)> {
     Some((flash, JOURNAL_BYTES / SECTOR))
 }
 
-#[cfg(feature = "ota-store")]
-fn check(err: sys::esp_err_t) -> io::Result<()> {
-    if err == sys::ESP_OK { Ok(()) } else { Err(io::Error::other(format!("esp_partition: {err}"))) }
-}
-
-/// The inactive app slot of the 8 MB layout: the store of the devices'
-/// OTA images (`hub_app::ota_store`). Shared with the hub's own firmware
-/// update through `hub_app::ota_store::APP_SLOT`.
-#[cfg(feature = "ota-store")]
-pub struct InactiveSlot {
-    part: *const sys::esp_partition_t,
-    sectors: u32,
-    /// The slot's otadata entry is invalid (never booted from).
-    invalidated: bool,
-}
-
-// The partition descriptor is a static ESP-IDF table entry.
-#[cfg(feature = "ota-store")]
-unsafe impl Send for InactiveSlot {}
-
-#[cfg(feature = "ota-store")]
-impl InactiveSlot {
-    /// The slot, unless the running app still waits for its confirmation
-    /// (then the slot holds the previous app for a rollback).
-    pub fn find() -> Result<Self, String> {
-        let running = unsafe { sys::esp_ota_get_running_partition() };
-        let part = unsafe { sys::esp_ota_get_next_update_partition(core::ptr::null()) };
-        if part.is_null() || part == running {
-            return Err("no inactive app slot".into());
-        }
-        let mut state: sys::esp_ota_img_states_t = 0;
-        if unsafe { sys::esp_ota_get_state_partition(running, &mut state) } == sys::ESP_OK
-            && state == sys::esp_ota_img_states_t_ESP_OTA_IMG_PENDING_VERIFY
-        {
-            return Err("the running hub firmware is not confirmed yet: the inactive slot keeps the previous one for a rollback".into());
-        }
-        let size = unsafe { (*part).size };
-        let label = unsafe { CStr::from_ptr((*part).label.as_ptr()) }.to_string_lossy().into_owned();
-        info!("OTA image store: inactive app slot {label}, {} KiB", size / 1024);
-        Ok(Self { part, sectors: size / SECTOR, invalidated: false })
-    }
-}
-
-#[cfg(feature = "ota-store")]
-impl Flash for InactiveSlot {
-    fn sector_size(&self) -> u32 {
-        SECTOR
-    }
-    fn sectors(&self) -> u32 {
-        self.sectors
-    }
-    fn read(&mut self, offset: u32, buf: &mut [u8]) -> io::Result<()> {
-        check(unsafe { sys::esp_partition_read(self.part, offset as usize, buf.as_mut_ptr().cast(), buf.len()) })
-    }
-    fn write(&mut self, offset: u32, data: &[u8]) -> io::Result<()> {
-        check(unsafe { sys::esp_partition_write(self.part, offset as usize, data.as_ptr().cast(), data.len()) })
-    }
-    fn erase(&mut self, sector: u32) -> io::Result<()> {
-        // Before the first change: the bootloader must never fall back to
-        // this slot (it no longer holds an app).
-        if !self.invalidated {
-            self.invalidated = true;
-            let e = unsafe { sys::esp_ota_invalidate_inactive_ota_data_slot() };
-            if e != sys::ESP_OK {
-                info!("OTA image store: otadata of the inactive slot: {e}");
-            }
-        }
-        check(unsafe { sys::esp_partition_erase_range(self.part, (sector * SECTOR) as usize, SECTOR as usize) })
-    }
-}
-
 /// Detected S3 flash size and the boot check of the partition table
-/// (`hub_core::layout`: 8 MB production, 4 MB dev; spec 3.4, decision N9).
+/// (`hub_core::layout`: the 4 MB and 8 MB safeboot layouts; docs/safeboot.md).
 pub fn flash_layout() -> (u32, Verdict) {
     let mut size = 0u32;
     unsafe { sys::esp_flash_get_size(core::ptr::null_mut(), &mut size) };

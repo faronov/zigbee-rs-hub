@@ -4,8 +4,8 @@
 //!   board (ESP32-S3 host, ESP32-H2 NCP), checked against schematic v1.3.
 //! - [`lines`]: esptool auto-reset semantics (DTR/RTS → EN/BOOT) used by the
 //!   phase-0 USB bridge and, later, by the hub's NCP lifecycle.
-//! - [`layout`]: S3 flash layouts (8 MB production, 4 MB dev) and their
-//!   boot check.
+//! - [`layout`]: S3 flash layouts (the 4 MB and 8 MB safeboot layouts) and
+//!   their boot check, the `hubdata` maps.
 //! - [`profile`]: board profiles (Thread BR board, SONOFF Dongle-M): NCP
 //!   UART, reset/loader lines, Ethernet, LED, button, console, flash/PSRAM,
 //!   with a wiring check.

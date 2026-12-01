@@ -1,0 +1,11 @@
+# zigbee-rs-hub, Thread BR board S3 with 4 MB flash (N4R8, N4R2): the
+# safeboot layout (docs/safeboot.md). The updater (firmware/safeboot) in
+# factory, the hub in the one app slot, hubdata 256 KiB (host store journal
+# 128 KiB, the catalog on demand only). No core dump partition: the RTC
+# crash record stays. nvs where every earlier table had it.
+# Name,   Type, SubType,  Offset,   Size
+nvs,      data, nvs,      0x9000,   0x5000
+otadata,  data, ota,      0xE000,   0x2000
+safeboot, app,  factory,  0x10000,  0xD0000
+app,      app,  ota_0,    0xE0000,  0x2E0000
+hubdata,  data, 0x40,     0x3C0000, 0x40000

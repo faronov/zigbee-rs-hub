@@ -4,10 +4,12 @@ Border Router board) for both flash layouts and zrh-donglem (SONOFF Dongle
 Max, classic ESP32).
 
 Used by .github/workflows/hub-release.yml after `cargo build --release` of
-firmware/bridge, firmware/hub and firmware/donglem. Writes, for each S3
-board, the bootloader (the ESP-IDF build's, with the board's flash size in
-its header), the partition table, a blank otadata (8 MB A/B layout only),
-the app and a full flash image padded to the flash size. For the Dongle Max
+firmware/bridge, firmware/hub, firmware/safeboot and firmware/donglem.
+Writes, for each S3 board (the safeboot layout, docs/safeboot.md), the
+bootloader (the ESP-IDF build's, with the board's flash size in its
+header), the partition table, the otadata that selects the hub's slot, the
+updater (`zrh-safeboot`, the factory slot), the app (`ota_0`; also the file
+the updater installs) and a full flash image padded to the flash size. For the Dongle Max
 (SONOFF's partition table and bootloader are never written) only the app
 for `ota_1` (also the file for SONOFF's web console) and the `otadata`
 sector 1 that selects it. With --elf-archive, the ELFs the app images
@@ -58,29 +60,32 @@ LAYOUTS = [
         "id": "thread-br-s3-hub-8mb",
         "title": "Espressif Thread Border Router board, S3 (8 MB): zigbee-rs hub",
         "flash_size": "8MB",
-        "layout": "partitions-8mb",
+        "layout": "safeboot-8mb",
         "csv": "firmware/hub/partitions-8mb.csv",
-        "app_partition": "ota_0",
-        "max_app": 3 * 1024 * 1024,
+        "app_partition": "app",
+        "max_app": 4 * 1024 * 1024,
         "target": "target-8mb",
         # As marked in the image: `ota-store` implies `ota`.
         "features": ["mqtt", "advanced", "ota", "ota-store"],
-        "note": "Production layout: two 3 MiB app slots (A/B OTA) and 1 920 KiB hubdata; "
-        "with the Zigbee2MQTT-compatible MQTT bridge, advanced ZCL/Tuya console and "
-        "the Zigbee device OTA server with its image store in the inactive app slot.",
+        "note": "Safeboot layout: the updater (1 MiB), one 4 MiB app slot, 2 944 KiB hubdata; with the "
+        "Zigbee2MQTT-compatible MQTT bridge, the advanced ZCL/Tuya console, the online update check and "
+        "the Zigbee device OTA server with its 1 MiB image store. Not yet run on an 8 MB board.",
     },
     {
-        "id": "thread-br-s3-hub-4mb-dev",
-        "title": "Espressif Thread Border Router board, S3 (4 MB): zigbee-rs hub, dev layout",
+        "id": "thread-br-s3-hub-4mb",
+        "title": "Espressif Thread Border Router board, S3 (4 MB): zigbee-rs hub",
         "flash_size": "4MB",
-        "layout": "partitions-4mb-dev",
-        "csv": "firmware/hub/partitions-4mb-dev.csv",
-        "app_partition": "factory",
+        "layout": "safeboot-4mb",
+        "csv": "firmware/hub/partitions-4mb.csv",
+        "app_partition": "app",
         "max_app": 2944 * 1024,
         "target": "target",
-        "features": ["mqtt"],
-        "note": "Development layout: one 2 944 KiB app slot, no hub A/B OTA, 1 MiB hubdata; "
-        "esp-mqtt included, advanced console and Zigbee device OTA omitted.",
+        # `mqtt-lite` implies `mqtt`; no remote radio (--no-default-features).
+        "features": ["mqtt", "mqtt-lite"],
+        "note": "Safeboot layout: the updater (832 KiB), one 2 944 KiB app slot, 256 KiB hubdata (host "
+        "store journal 128 KiB, the device catalog on demand only, no core dump partition); the MQTT bridge "
+        "on its own client, no TLS in the hub (updates and their check through the updater, the web UI and "
+        "Home Assistant); no advanced console, no Zigbee device OTA, no remote radio.",
     },
     {
         # The developer edition ("devtools"): the 8 MB image with tbr-hub feature `dev`, built
@@ -89,10 +94,10 @@ LAYOUTS = [
         "id": "thread-br-s3-hub-8mb-devtools",
         "title": "Espressif Thread Border Router board, S3 (8 MB): zigbee-rs hub, Developer edition (devtools)",
         "flash_size": "8MB",
-        "layout": "partitions-8mb",
+        "layout": "safeboot-8mb",
         "csv": "firmware/hub/partitions-8mb.csv",
-        "app_partition": "ota_0",
-        "max_app": 3 * 1024 * 1024,
+        "app_partition": "app",
+        "max_app": 4 * 1024 * 1024,
         "target": "target-8mb-devtools",
         "features": ["mqtt", "advanced", "dev", "ota", "ota-store"],
         "edition": "devtools",
@@ -100,12 +105,16 @@ LAYOUTS = [
         "size_group": "thread-br-s3-hub-devtools",
         "size_group_title": "Espressif Thread Border Router board, S3 (8 MB, octal/quad PSRAM, detected): "
         "zigbee-rs hub, Developer edition (devtools)",
-        "note": "Developer edition of the 8 MB production image, for developers: the web UI's developer "
+        "note": "Developer edition of the 8 MB image, for developers: the web UI's developer "
         "tools (the ZCL/Tuya console) always on, without the developer mode switch; otherwise the 8 MB "
         "image (MQTT, Zigbee device OTA with its store). Same layout: switching between the two keeps "
         "nvs and hubdata.",
     },
 ]
+# The updater (firmware/safeboot): one ELF for every S3 board (no PSRAM),
+# an image per flash size (the header's), in the layout's `factory` slot.
+SAFEBOOT_PARTITION = "safeboot"
+SAFEBOOT_TARGET = "target-safeboot"
 # ESP-IDF fixes the PSRAM mode at build time. The web flasher picks the
 # variant by the chip's embedded PSRAM (eFuse PSRAM_CAP, esptool's
 # "Embedded PSRAM 8MB"); a wrong pick boots without PSRAM: the hub core keeps
@@ -141,7 +150,7 @@ def s3_boards() -> list[dict]:
 
 # Zigbee device OTA (tbr-hub feature `ota`; `ota-store` implies it) is in
 # the 8 MB images only.
-ZIGBEE_OTA_LAYOUTS = {"partitions-8mb"}
+ZIGBEE_OTA_LAYOUTS = {"safeboot-8mb"}
 PRESERVED = {
     "nvs": "Wi-Fi credentials, boot mode, API token",
     "hubdata": "device registry, settings, ZRHP host store (network backup)",
@@ -367,6 +376,38 @@ def cargo_version(manifest: str) -> str:
     return re.search(r'^version = "([^"]+)"', (ROOT / manifest).read_text(), re.M).group(1)
 
 
+def otadata_ota0(size: int) -> bytes:
+    """The `otadata` of a USB install: sector 0 selects `ota_0` (seq 1, valid: no trial), sector 1
+    blank. Without it the bootloader would start the updater (`factory`)."""
+    spec = importlib.util.spec_from_file_location("make_otadata", ROOT / "tools/make-otadata.py")
+    otadata = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(otadata)
+    if otadata.slot(1, ota_slots=1) != 0:
+        raise ReleaseError("otadata seq 1 must select ota_0")
+    data = otadata.sector(1) + b"\xff" * (size - OTADATA_SECTOR)
+    if len(data) != size:
+        raise ReleaseError(f"otadata of {size} B")
+    return data
+
+
+def build_safeboot(out: Path, flash_size: str, slot: int) -> tuple[Path, str, Path]:
+    """The updater's image for `flash_size` (its header), checked against its slot; (image, version, ELF)."""
+    version = cargo_version("firmware/safeboot/Cargo.toml")
+    image = out / f"zrh-safeboot-{version}-{flash_size.lower()}.bin"
+    elf = ROOT / SAFEBOOT_TARGET / "xtensa-esp32s3-espidf/release/zrh-safeboot"
+    if not image.exists():
+        run("tools/make-app-image.sh", "release", str(image), "zrh-safeboot",
+            env={"FLASH_SIZE": flash_size, "MAX_APP_BYTES": str(slot), "TARGET_DIR": str(ROOT / SAFEBOOT_TARGET)})
+    data = image.read_bytes()
+    if app_version(data) != f"zrh-safeboot-{version}":
+        raise ReleaseError(f"zrh-safeboot reports {app_version(data)!r}, Cargo.toml {version}")
+    if app_build_time(data):
+        raise ReleaseError("zrh-safeboot carries a build time: CONFIG_APP_COMPILE_TIME_DATE must stay off")
+    if BUILD_MARKER.search(data):
+        raise ReleaseError("the updater image carries a tbr-hub build marker")
+    return image, version, elf
+
+
 def build_board(spec: dict, version: str, out: Path, boot_src: Path) -> dict:
     stem = f"tbr-hub-{version}-{spec['id'].removeprefix('thread-br-s3-hub-')}"
     size = spec["flash_size"]
@@ -396,11 +437,16 @@ def build_board(spec: dict, version: str, out: Path, boot_src: Path) -> dict:
     }
     flash = ["bootloader", "partition_table"]
     images = ["0x0", str(boot), "0x8000", str(table)]
-    if "otadata" in parts:
-        otadata = out / f"{stem}-otadata-blank.bin"
-        otadata.write_bytes(b"\xff" * parts["otadata"][1])
-        files["otadata"] = file_entry(otadata, parts["otadata"][0])
-        flash.append("otadata")
+    otadata = out / f"{stem}-otadata.bin"
+    otadata.write_bytes(otadata_ota0(parts["otadata"][1]))
+    files["otadata"] = file_entry(otadata, parts["otadata"][0])
+    flash.append("otadata")
+    images += [hex(parts["otadata"][0]), str(otadata)]
+    sb_off, sb_slot = parts[SAFEBOOT_PARTITION]
+    safeboot, safeboot_version, safeboot_elf = build_safeboot(out, size, sb_slot)
+    files["safeboot"] = file_entry(safeboot, sb_off)
+    flash.append("safeboot")
+    images += [hex(sb_off), str(safeboot)]
     files["app"] = file_entry(app, app_off)
     flash.append("app")
     images += [hex(app_off), str(app)]
@@ -437,6 +483,8 @@ def build_board(spec: dict, version: str, out: Path, boot_src: Path) -> dict:
         "connect": CONNECT,
         "connect_steps": CONNECT_STEPS,
         "app_version": reported,
+        "safeboot_version": f"zrh-safeboot-{safeboot_version}",
+        "safeboot_elf_sha256": check_elf(spec["id"] + " updater", safeboot.read_bytes(), safeboot_elf),
         "files": files,
         "flash": flash,
         "preserved": [{"name": name, "offset": parts[name][0], "size": parts[name][1], "what": what}
@@ -663,6 +711,11 @@ def main() -> None:
             if has_feature("firmware/donglem/Cargo.toml", "dev"):
                 boards.append(build_dongle(args.version, out, devtools=True))
         elfs = [b.pop(ELF_KEY) for b in boards if ELF_KEY in b]
+        if tbr:
+            # The updater's ELF once (every S3 board's image is made from it).
+            sb_version = cargo_version("firmware/safeboot/Cargo.toml")
+            elfs.append((f"zrh-safeboot-{sb_version}.elf", ROOT / SAFEBOOT_TARGET / "xtensa-esp32s3-espidf/release/zrh-safeboot"))
+            components["zrh-safeboot (updater)"] = sb_version
         if args.elf_archive:
             epoch = int(os.environ.get("SOURCE_DATE_EPOCH", "0"))
             extra_files.append(elf_archive(elfs, out, args.version, epoch))
