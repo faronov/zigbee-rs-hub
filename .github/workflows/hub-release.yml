@@ -52,8 +52,12 @@ name: Hub release
 # artifact `hub-release` (a tagged run publishes that artifact in its
 # second job, the only one with write access).
 #
-# Pinned: Xtensa Rust 1.90.0.0, ESP-IDF v5.5.1 (embuild), esptool, --locked;
-# no Cargo build cache, SOURCE_DATE_EPOCH from the commit.
+# Pinned: Xtensa Rust 1.90.0.0 (espup and ldproxy pinned in
+# .github/actions/xtensa-toolchain), ESP-IDF v5.5.1 (embuild), esptool,
+# --locked; no Cargo build cache, SOURCE_DATE_EPOCH from the commit. The
+# toolchain, ESP-IDF with its tools and the crate sources come from the
+# caches ci.yml saves on main (restored only, never saved here); what is not
+# there is downloaded with retries (tools/ci-retry-download.sh).
 #
 # The web flasher (https://faronov.github.io/zigbee-rs/flasher/) lives in
 # faronov/zigbee-rs. With the secret FLASHER_DISPATCH_TOKEN (fine-grained
@@ -83,6 +87,8 @@ on:
             - firmware/*/partitions*.csv
             - tools/check-s32c1i.sh
             - tools/s32c1i-control/**
+            - tools/ci-retry-download.sh
+            - .github/actions/**
     workflow_dispatch:
         inputs:
             donglem:
@@ -190,35 +196,38 @@ jobs:
                     echo "epoch=$(git log -1 --format=%ct)"
                     echo "date=$(TZ=UTC git log -1 --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd)"
                   } >>"$GITHUB_OUTPUT"
-            - uses: esp-rs/xtensa-toolchain@v1.7.0
-              env:
-                  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+            # Xtensa Rust, ESP-IDF (pinned v5.5.1) with its tools and crate
+            # sources, as saved by ci.yml on main; restored only, never saved
+            # from a tag. No target/ cache.
+            - uses: ./.github/actions/xtensa-toolchain
               with:
                   default: true
-                  buildtargets: esp32,esp32s3
-                  ldproxy: true
                   version: ${{ env.XTENSA_RUST }}
-            # ESP-IDF (pinned v5.5.1) and crate sources, as saved by ci.yml on
-            # main; restored only, never saved from a tag. No target/ cache.
-            - name: Restore ESP-IDF and crate sources
+                  save: false
+            - name: Restore ESP-IDF and its tools
+              uses: ./.github/actions/esp-idf-cache
+              with:
+                  mode: restore
+            - name: Restore crate sources
               uses: actions/cache/restore@v4
               with:
                   path: |
-                      ~/.cargo/registry
-                      ~/.cargo/git
-                      .embuild
-                  key: bridge-${{ runner.os }}-idf-v5.5.1-${{ hashFiles('Cargo.lock', 'components_esp32s3.lock') }}
-                  restore-keys: bridge-${{ runner.os }}-idf-v5.5.1-
+                      ~/.cargo/registry/index
+                      ~/.cargo/registry/cache
+                      ~/.cargo/git/db
+                  key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+                  restore-keys: cargo-${{ runner.os }}-
             - name: Build tbr-bridge and tbr-hub
               env:
                   SOURCE_DATE_EPOCH: ${{ steps.meta.outputs.epoch }}
               run: |
                   set -euo pipefail
-                  (cd firmware/bridge && cargo build --release --locked)
+                  # tools/ci-retry-download.sh: a build that failed on a download (not on the code) runs again.
+                  (cd firmware/bridge && ../../tools/ci-retry-download.sh cargo build --release --locked)
                   # Both sizes include MQTT; only 8 MB enables advanced and the OTA image store; the 8 MB
                   # developer edition (devtools) once tbr-hub has the feature dev. Quad and octal PSRAM
                   # (N4R8/N8R8/N16R8): ESP-IDF fixes the mode at build time.
-                  tools/build-hub-firmware.sh --locked
+                  tools/ci-retry-download.sh tools/build-hub-firmware.sh --locked
             - name: Build zrh-donglem (SONOFF Dongle Max, classic ESP32)
               if: steps.meta.outputs.donglem == 'true'
               env:
@@ -228,11 +237,11 @@ jobs:
                   elf=xtensa-esp32-espidf/release/zrh-donglem
                   if grep -Eq '^dev[[:space:]]*=' firmware/donglem/Cargo.toml; then
                     # The developer edition first, kept in target-devtools/ (release-images.py reads it there).
-                    (cd firmware/donglem && cargo build --release --locked --features dev)
+                    (cd firmware/donglem && ../../tools/ci-retry-download.sh cargo build --release --locked --features dev)
                     mkdir -p "target-devtools/$(dirname "$elf")"
                     cp "target/$elf" "target-devtools/$elf"
                   fi
-                  (cd firmware/donglem && cargo build --release --locked)
+                  (cd firmware/donglem && ../../tools/ci-retry-download.sh cargo build --release --locked)
             - name: No S32C1I compare-and-set in the released hub images' Rust code
               env:
                   BOARDS: ${{ steps.meta.outputs.boards }}

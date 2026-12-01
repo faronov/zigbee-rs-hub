@@ -1,0 +1,105 @@
+name: Xtensa Rust toolchain
+description: >-
+  What esp-rs/xtensa-toolchain installs (espup's Xtensa Rust toolchain with its
+  GCC and LLVM libraries, and ldproxy), with pinned espup and ldproxy, from the
+  Actions cache. On a miss each download is retried with backoff (GitHub's
+  release downloads fail now and then: an error page instead of the zip,
+  "jwt:expired") and the result is saved, one entry for every job that asks for
+  the same toolchain.
+
+inputs:
+  version:
+    description: Xtensa Rust version (espup --toolchain-version)
+    required: true
+  default:
+    description: Make it the default toolchain
+    default: "false"
+  targets:
+    description: espup --targets (the Xtensa chips share one toolchain, GCC and LLVM)
+    default: esp32,esp32s3
+  save:
+    description: Save the toolchain to the cache after an install (false in release runs, which only restore)
+    default: "true"
+  espup-version:
+    description: espup release
+    default: "0.19.0"
+  ldproxy-version:
+    description: ldproxy release (esp-rs/embuild)
+    default: "0.3.2"
+  github-token:
+    description: espup queries the GitHub API; unauthenticated runners hit its rate limit
+    default: ${{ github.token }}
+
+outputs:
+  cache-hit:
+    description: The toolchain came from the cache
+    value: ${{ steps.restore.outputs.cache-hit }}
+
+runs:
+  using: composite
+  steps:
+    - name: Cache key
+      id: key
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+        TARGETS: ${{ inputs.targets }}
+        ESPUP_VERSION: ${{ inputs.espup-version }}
+        LDPROXY_VERSION: ${{ inputs.ldproxy-version }}
+      run: |
+        host=$(rustc -vV | sed -n 's/^host: //p')
+        echo "host=$host" >>"$GITHUB_OUTPUT"
+        # No commas in a cache key.
+        echo "key=xtensa-rust-$host-$VERSION-${TARGETS//,/+}-espup-$ESPUP_VERSION-ldproxy-$LDPROXY_VERSION" >>"$GITHUB_OUTPUT"
+    - name: Restore the Xtensa Rust toolchain
+      id: restore
+      uses: actions/cache/restore@v4
+      with:
+        path: |
+          ~/.rustup/toolchains/esp
+          ~/.espup
+          ~/.cargo/bin/espup
+          ~/.cargo/bin/ldproxy
+        key: ${{ steps.key.outputs.key }}
+    - name: Install ldproxy, espup and the Xtensa Rust toolchain (retried)
+      if: steps.restore.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        HOST: ${{ steps.key.outputs.host }}
+        TOOLCHAIN_VERSION: ${{ inputs.version }}
+        TARGETS: ${{ inputs.targets }}
+        ESPUP_VERSION: ${{ inputs.espup-version }}
+        LDPROXY_VERSION: ${{ inputs.ldproxy-version }}
+      run: bash "$GITHUB_ACTION_PATH/install.sh"
+    - name: Save the Xtensa Rust toolchain
+      if: steps.restore.outputs.cache-hit != 'true' && inputs.save == 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: |
+          ~/.rustup/toolchains/esp
+          ~/.espup
+          ~/.cargo/bin/espup
+          ~/.cargo/bin/ldproxy
+        key: ${{ steps.key.outputs.key }}
+    - name: Environment (espup's export file), default toolchain
+      shell: bash
+      env:
+        DEFAULT: ${{ inputs.default }}
+      run: |
+        f="$HOME/.espup/export-esp.sh"
+        test -f "$f" || { echo "::error::$f missing"; exit 1; }
+        cat "$f"
+        # As esp-rs/xtensa-toolchain does with the file.
+        # shellcheck source=/dev/null
+        source "$f"
+        echo "$PATH" >>"$GITHUB_PATH"
+        {
+          echo "LIBCLANG_PATH=${LIBCLANG_PATH:-}"
+          echo "CLANG_PATH=${CLANG_PATH:-}"
+          echo "ESPUP_EXPORT_FILE=$f"
+        } >>"$GITHUB_ENV"
+        if [ "$DEFAULT" = true ]; then rustup default esp; fi
+        rustup override unset || true
+        rustc +esp --version
+        command -v ldproxy

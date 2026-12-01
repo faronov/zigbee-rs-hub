@@ -1,0 +1,78 @@
+name: ESP-IDF cache
+description: >-
+  .embuild/espressif, what esp-idf-sys installs there: the ESP-IDF checkout,
+  its tools (installed, and their archives in dist/) and its Python
+  environment; the same for every firmware job (ESP32 and ESP32-S3 take the
+  same tools). Keyed by the ESP-IDF version (ESP_IDF_VERSION of
+  firmware/*/.cargo/config.toml) and the SHA-256 of its tools/tools.json.
+  `restore` before the first firmware build restores the newest entry of the
+  version (tools.json is not there yet); `save` after that build stores it when
+  its key is not the restored one, without partial downloads.
+
+inputs:
+  mode:
+    description: restore or save
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: ESP-IDF version
+      id: version
+      shell: bash
+      env:
+        MODE: ${{ inputs.mode }}
+      run: |
+        case "$MODE" in restore|save) ;; *) echo "::error::mode $MODE: restore or save"; exit 1 ;; esac
+        v=$(sed -n 's/^ESP_IDF_VERSION = "\(.*\)"$/\1/p' firmware/*/.cargo/config.toml | sort -u)
+        if [ -z "$v" ] || [ "$(wc -l <<<"$v")" -ne 1 ]; then
+          echo "::error::firmware/*/.cargo/config.toml: one ESP_IDF_VERSION expected, found: ${v:-none}"
+          exit 1
+        fi
+        echo "prefix=esp-idf-$RUNNER_OS-$RUNNER_ARCH-${v//\//_}-" >>"$GITHUB_OUTPUT"
+    - name: Restore ESP-IDF and its tools
+      id: restore
+      if: inputs.mode == 'restore'
+      uses: actions/cache/restore@v4
+      with:
+        path: .embuild/espressif
+        key: ${{ steps.version.outputs.prefix }}
+        restore-keys: ${{ steps.version.outputs.prefix }}
+    - name: Restored entry
+      if: inputs.mode == 'restore'
+      shell: bash
+      env:
+        MATCHED: ${{ steps.restore.outputs.cache-matched-key }}
+      run: |
+        echo "ESP_IDF_CACHE_RESTORED=$MATCHED" >>"$GITHUB_ENV"
+        if [ -n "$MATCHED" ]; then du -sh .embuild/espressif/*; else echo "no ESP-IDF cache entry: esp-idf-sys installs it"; fi
+    - name: ESP-IDF cache key
+      id: key
+      if: inputs.mode == 'save'
+      shell: bash
+      env:
+        PREFIX: ${{ steps.version.outputs.prefix }}
+      run: |
+        tools_json=$(find .embuild/espressif/esp-idf -maxdepth 3 -path '*/tools/tools.json' 2>/dev/null | head -1)
+        if [ -z "$tools_json" ]; then
+          echo "::warning::no ESP-IDF checkout in .embuild/espressif: nothing to save"
+          echo "save=false" >>"$GITHUB_OUTPUT"
+          exit 0
+        fi
+        key="$PREFIX$(sha256sum "$tools_json" | cut -d' ' -f1)"
+        echo "key=$key" >>"$GITHUB_OUTPUT"
+        if [ "$key" = "${ESP_IDF_CACHE_RESTORED:-}" ]; then
+          echo "restored $key: nothing to save"
+          echo "save=false" >>"$GITHUB_OUTPUT"
+          exit 0
+        fi
+        # Partial downloads (idf_tools.py's *.tmp) stay out.
+        find .embuild/espressif -name '*.tmp' -type f -print -delete
+        du -sh .embuild/espressif/*
+        echo "save=true" >>"$GITHUB_OUTPUT"
+    - name: Save ESP-IDF and its tools
+      if: inputs.mode == 'save' && steps.key.outputs.save == 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: .embuild/espressif
+        key: ${{ steps.key.outputs.key }}
