@@ -151,7 +151,11 @@ fn zrhp_text(hub: &Hub) -> String {
         s.ncp_restarts,
         s.fw,
         s.devices,
-        if s.store_volatile { "RAM" } else { "hubdata" },
+        match (s.journal.unavailable, s.store_volatile) {
+            (Some(_), _) => "UNAVAILABLE (RAM)",
+            (None, true) => "RAM",
+            (None, false) => "hubdata",
+        },
         c.tx_frames,
         c.tx_retransmissions,
         c.rx_frames,
@@ -393,7 +397,7 @@ fn start_hub() {
             }
             Some(Err(e)) => {
                 warn!("host store: hubdata journal unusable ({e}); RAM only");
-                Store::volatile()
+                Store::unavailable(&e)
             }
             None => {
                 warn!("host store: no usable hubdata partition; RAM only");

@@ -92,6 +92,7 @@ progress{width:12em}
 <!-- gateway:start -->
 <p id="gsban" class="card hide" style="color:var(--bad)"></p>
 <!-- gateway:end -->
+<p id="stban" class="card hide" style="color:var(--bad)"></p>
 <div data-tab="devices" data-title="Devices" class="tab">
 <div id="dash" class="tab">
 <section class="card"><h2>Network</h2>
@@ -279,6 +280,7 @@ addEventListener("hashchange",()=>tabs(1));
 function toast(m){const t=$("#toast");t.textContent=m;t.style.display="block";clearTimeout(t.h);t.h=setTimeout(()=>t.style.display="none",4000)}
 function status(s,c){$("#conn").textContent=s;$("#dot").className="dot "+c}
 function call(type,p={},q){return new Promise((ok,no)=>{if(!ws||ws.readyState!=1)return no(new Error("not connected"));const id=++rid;pend[id]={ok,no,q};ws.send(JSON.stringify(Object.assign({id,type},p)))})}
+function stBan(s){const u=s&&s.state=="unavailable",b=$("#stban");b.classList.toggle("hide",!u);if(u)b.textContent="Host store unavailable ("+s.error+"): the hub runs in RAM only, devices paired now are lost at the next restart"}
 function act(type,p){return call(type,p).catch(e=>{toast(type+": "+e.message);throw e})}
 {const m=/[#&]token=([^&]+)/.exec(location.hash);if(m){localStorage.setItem("zrhToken",decodeURIComponent(m[1]));const v=location.hash.slice(1).split("&").filter(x=>!x.startsWith("token=")).join("&");history.replaceState(null,"",location.pathname+(v?"#"+v:""))}}
 function connect(){
@@ -305,6 +307,7 @@ function onMsg(m,tok){
  if(m.type=="auth_required"){if(tok)ws.send(JSON.stringify({type:"auth",token:tok}));else{const w=ws;setTimeout(()=>{if(ws==w&&!authed){w.onclose=null;w.close();showLogin()}},500)}return}
  if(m.type=="auth_invalid"){localStorage.removeItem("zrhToken");ws.onclose=null;ws.close();toast("Wrong token");showLogin();return}
  if(m.type=="auth_ok"){authed=true;retry=1000;status("connected","on");$("#hub").textContent=m.hub||"zigbee-rs-hub";$("#app").classList.remove("hide");document.body.classList.add("in");tabs();
+  call("hub/system").then(s=>stBan(s.store)).catch(()=>{});
   call("hub/info").then(h=>{hub=h||{};if(hub.name)$("#hub").textContent=hub.name;renderNet();gate();tabs();
 // gateway:start
   gwBan();
@@ -355,7 +358,7 @@ function onEvent(e){
  case"permit_join":pjEnd=Date.now()+e.remaining_s*1000;pjTick();break;
  case"device_network":nlog.push(e);if(nlog.length>32)nlog.shift();nlDraw();break;
  case"store_refused":toast(((devs[e.device]||{}).name||e.device)+": storage full, the device is not saved");break;
- case"store":if(e.state=="full")toast("Storage full: new devices and settings are not saved");break;
+ case"store":stBan(e);if(e.state=="full")toast("Storage full: new devices and settings are not saved");break;
  case"network_state":case"network_updated":call("network/info").then(setNet).catch(()=>{});break;
  case"job_progress":if(KINDS.includes(e.kind)){if(JOB[e.kind]!=e.job){JOB[e.kind]=e.job;jobUi()}jobProg(e)}break;
  case"job_done":case"job_failed":jobEnd(e);break;
@@ -388,7 +391,8 @@ function pjTick(){
  $("#pjt").textContent=left?"open, "+left+" s left":"closed";$("#pjc").classList.toggle("hide",!left);
  if(left)pjTick.h=setTimeout(pjTick,1000);
 }
-$("#pj").onclick=()=>{const d=+$("#pjd").value;act("network/permit_join",{duration_s:d}).then(()=>{pjEnd=Date.now()+d*1000;pjTick()}).catch(()=>{})};
+function pjOpen(d,f){return call("network/permit_join",{duration_s:d,confirm_unsaved:f}).then(()=>{pjEnd=Date.now()+d*1000;pjTick()},e=>{if(!f&&/confirm_unsaved/.test(e.message)&&confirm(e.message+"\n\nOpen joining anyway?"))return pjOpen(d,true);toast("network/permit_join: "+e.message)})}
+$("#pj").onclick=()=>pjOpen(+$("#pjd").value,false);
 $("#pjc").onclick=()=>act("network/permit_join",{duration_s:0}).then(()=>{pjEnd=0;pjTick()}).catch(()=>{});
 function ago(t){if(!t)return"never";const s=Math.max(0,Date.now()/1000+skew-t);return s<60?Math.round(s)+" s ago":s<3600?Math.round(s/60)+" min ago":s<86400?Math.round(s/3600)+" h ago":Math.round(s/86400)+" d ago"}
 // The dashboard, or one device's page (#/device/<id>): its card in full.
@@ -823,7 +827,7 @@ function loadSys(){call("hub/system").then(s=>{const h=s.heap||{},w=s.wifi||{},a
   ["Board",s.board],["Ethernet",s.ethernet&&[s.ethernet.state,s.ethernet.ip].filter(Boolean).join(" · ")],
 // gateway:end
   ["Wi-Fi",[w.ssid,w.state,w.ip,w.rssi!=null&&w.rssi+" dBm",w.channel&&"channel "+w.channel].filter(Boolean).join(" · ")],["Reset reason",(s.crash&&s.crash.reset)||s.reset_reason],["Crashes",s.crash&&s.crash.records&&s.crash.records+" kept, "+s.crash.unacked+" new: Diagnostics › Crashes"],["NCP",n.fw&&n.fw+" · "+n.resumes+" resumes, "+n.restarts+" restarts"],["NCP error",n.last_error],
-  ["Store",s.store&&(s.store.volatile?"RAM only":"hubdata, generation "+s.store.journal_generation)],["App",a.devices+" devices, "+a.sessions+" sessions, APS "+(a.aps?(a.aps.delivered!=null?a.aps.delivered+" delivered / "+a.aps.not_delivered+" not delivered / "+(a.aps.busy+a.aps.failed)+" refused":a.aps.accepted+" ok / "+a.aps.failed+" failed"):"")]]);
+  ["Store",s.store&&(s.store.error?"unavailable, RAM only: "+s.store.error:s.store.volatile?"RAM only":"hubdata, generation "+s.store.journal_generation)],["App",a.devices+" devices, "+a.sessions+" sessions, APS "+(a.aps?(a.aps.delivered!=null?a.aps.delivered+" delivered / "+a.aps.not_delivered+" not delivered / "+(a.aps.busy+a.aps.failed)+" refused":a.aps.accepted+" ok / "+a.aps.failed+" failed"):"")]]);
  if(w.ssid&&!$("#wss").value)$("#wss").value=w.ssid}).catch(()=>{})}
 // MQTT bridge settings: checkboxes and fields map 1:1 to mqtt/config.
 const mqF={mqh:"host",mqp:"port",mqu:"username",mqc:"client_id",mqb:"base_topic",mqk:"keepalive_s",mqx:"discovery_prefix",mqq:"qos"},mqB={mqe:"enabled",mqd:"discovery",mqr:"retain_state",mqa:"retain_availability"};
@@ -839,7 +843,7 @@ $("#rbb").onclick=()=>{if(confirm("Reboot the hub?"))act("hub/reboot").then(()=>
 // Gateway (Dongle-M): the files partition claim and the hub's own firmware.
 let gfw={};
 function gwBan(g){if(!g)return has("storage")&&call("storage/status").then(gwBan).catch(()=>{});const b=$("#gsban");b.classList.toggle("hide",!g.ram_only);b.textContent="Hub data in RAM only, lost at every restart: "+g.ram_only+". Settings › Storage"}
-function loadGw(){if(has("storage"))call("storage/status").then(g=>{gwBan(g);kv($("#gst"),[["Hub data",g.in_use?"on the files partition":"RAM only: lost at restart"],["files",g.text||g.error],["Running",g.busy],["Last claim",g.last&&g.last.code+": "+g.last.message]]);const c=$("#gsb");c.disabled=g.claimed||!!g.busy;c.r=g.reformatted}).catch(()=>{});
+function loadGw(){if(has("storage"))call("storage/status").then(g=>{gwBan(g);kv($("#gst"),[["Hub data",g.ram_only?"RAM only: lost at restart":"on the files partition"],["files",g.text||g.error],["Running",g.busy],["Last claim",g.last&&g.last.code+": "+g.last.message]]);const c=$("#gsb");c.disabled=g.claimed||!!g.busy;c.r=g.reformatted}).catch(()=>{});
  if(has("firmware"))call("firmware/status").then(f=>{gfw=f;kv($("#gfw"),[["Running",f.version+" ("+f.running+")"],["Update writes",f.target+(f.target_holds?", now "+f.target_holds:"")],["Written",f.ready_version&&f.ready_version+": reboot to start it"]]);$("#gfl").classList.toggle("hide",!f.replaces_stock)}).catch(()=>{})}
 let gnc={};
 function loadNcp(){if(has("ncp_update"))call("ncp/update/status").then(n=>{gnc=n;const b=n.backend||{},u=n.update||{},i=n.image,j=n.job||{};

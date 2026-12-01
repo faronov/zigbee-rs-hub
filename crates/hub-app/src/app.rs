@@ -611,6 +611,9 @@ const AUTHORIZE_WAIT_MS: Millis = 5_000;
 /// A removed device that joins this long after joining closed is still
 /// paired again ([`Runner::joining_open`]).
 const JOIN_GRACE_MS: Millis = 10_000;
+/// The field of a `network/permit_join` that opens joining although the
+/// host store could not be opened (what joins is lost at the next restart).
+pub const CONFIRM_UNSAVED: &str = "confirm_unsaved";
 
 /// The wall clock once it is set (SNTP): anything before 2024 is a clock
 /// that still counts from its power-on.
@@ -1257,9 +1260,10 @@ impl Runner {
         }
     }
 
-    /// The host store filling up: an event (topic `network`, `store`) when
-    /// its state changes (`ok`, `almost_full` from 80 %, `full`), a log line
-    /// when it is not `ok`.
+    /// The host store filling up, or not opened: an event (topic `network`,
+    /// `store`) when its state changes (`ok`, `almost_full` from 80 %,
+    /// `full`, `unavailable` with the `error`), a log line when it is not
+    /// `ok`.
     fn store_tick(&mut self) {
         let j = self.records.stats();
         let state = crate::backend::store_state(&j, self.store_state);
@@ -1267,17 +1271,22 @@ impl Runner {
         if was == Some(state) || (was.is_none() && state == "ok") {
             return;
         }
-        if state != "ok" {
+        let mut ev = serde_json::json!({"topic": "store", "state": state, "fill_pct": j.fill_pct()});
+        if let Some(e) = j.unavailable {
+            warn!("host store unavailable ({e}): RAM only, what is paired now is lost at the next restart");
+            ev["error"] = e.into();
+        } else if state != "ok" {
             warn!("host store {state}: {} of {} bytes ({} %)", j.used_bytes, j.capacity_bytes, j.fill_pct());
         }
-        self.engine.network_event(serde_json::json!({"topic": "store", "state": state, "fill_pct": j.fill_pct()}));
+        self.engine.network_event(ev);
     }
 
     /// The refusal of a `network/permit_join` that opens joining while the
-    /// internal heap is below [`AppConfig::join_min_free`]; `None` lets it
-    /// through (closing always goes).
+    /// host store could not be opened (`store_unavailable`, unless
+    /// [`CONFIRM_UNSAVED`]) or the internal heap is below
+    /// [`AppConfig::join_min_free`]; `None` lets it through (closing always
+    /// goes).
     fn join_refused(&self, text: &str) -> Option<String> {
-        let min = self.cfg.join_min_free?;
         if !text.contains("\"network/permit_join\"") {
             return None;
         }
@@ -1285,19 +1294,30 @@ impl Runner {
         if v["type"] != "network/permit_join" || v["duration_s"].as_u64() == Some(0) {
             return None;
         }
-        let (free, _) = self.cfg.platform.as_ref()?.heap()?;
-        if free >= min {
-            return None;
-        }
-        let e = hub_devices::hub::ApiError::new(
-            "low_memory",
-            format!(
-                "{} KiB of internal RAM free, a new device needs the hub to keep {} KiB (no PSRAM): \
-                 remove a device or restart the hub",
-                free / 1024,
-                min / 1024
-            ),
-        );
+        let e = if let Some(why) = self.records.stats().unavailable.filter(|_| v[CONFIRM_UNSAVED] != true) {
+            hub_devices::hub::ApiError::new(
+                "store_unavailable",
+                format!(
+                    "the host store could not be opened ({why}): a device paired now is lost at the next restart. \
+                     Send again with \"{CONFIRM_UNSAVED}\": true to open joining anyway"
+                ),
+            )
+        } else {
+            let min = self.cfg.join_min_free?;
+            let (free, _) = self.cfg.platform.as_ref()?.heap()?;
+            if free >= min {
+                return None;
+            }
+            hub_devices::hub::ApiError::new(
+                "low_memory",
+                format!(
+                    "{} KiB of internal RAM free, a new device needs the hub to keep {} KiB (no PSRAM): \
+                     remove a device or restart the hub",
+                    free / 1024,
+                    min / 1024
+                ),
+            )
+        };
         Some(hub_devices::api::ServerMessage::err(v["id"].as_u64()?, e).to_text())
     }
 

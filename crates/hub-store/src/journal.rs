@@ -132,6 +132,9 @@ pub struct JournalStats {
     /// is full for it, whatever `fill_pct` says (the room is kept for
     /// compacting and for what must be written).
     pub refusing: bool,
+    /// The store could not be opened (why): its records stay in RAM this
+    /// boot ([`crate::Store::unavailable`]).
+    pub unavailable: Option<&'static str>,
 }
 
 impl JournalStats {
@@ -815,6 +818,7 @@ impl<F: Flash> Journal<F> {
             extended: self.n > self.base,
             refused: self.refused,
             refusing: self.refused_max > 0 && self.refuses(self.refused_max),
+            unavailable: None,
         }
     }
 

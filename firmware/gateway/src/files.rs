@@ -64,6 +64,8 @@ static BUSY: Mutex<Option<&'static str>> = Mutex::new(None);
 static LAST: Mutex<Option<(&'static str, String)>> = Mutex::new(None);
 /// The hub uses the region in this boot.
 static IN_USE: AtomicBool = AtomicBool::new(false);
+/// The journal on the region could not be opened in this boot (why).
+static JOURNAL_ERROR: Mutex<Option<String>> = Mutex::new(None);
 /// SONOFF's firmware reformatted the region after the hub's claim (found at
 /// boot).
 static REFORMATTED: AtomicBool = AtomicBool::new(false);
@@ -102,8 +104,17 @@ fn set_last(code: &'static str, msg: String) {
     *LAST.lock().unwrap() = Some((code, msg));
 }
 
+/// The journal on the region could not be opened (`error`): the hub's
+/// data stay in RAM this boot ([`ram_only_reason`]).
+pub fn journal_unusable(error: String) {
+    *JOURNAL_ERROR.lock().unwrap() = Some(error);
+}
+
 /// Why the hub's data are in RAM (`None`: on the region), for banners.
 pub fn ram_only_reason() -> Option<String> {
+    if let Some(e) = JOURNAL_ERROR.lock().unwrap().as_ref() {
+        return Some(format!("the hub's journal on the files partition could not be opened ({e})"));
+    }
     if in_use() {
         return None;
     }
