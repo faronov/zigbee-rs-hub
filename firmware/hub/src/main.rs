@@ -84,6 +84,7 @@ hub firmware:\r
   hub rom              reboot into the bridge with the H2 in its ROM loader\r
                        (manual recovery: esptool on CDC 0)\r
   hub crash            panic on purpose (tests the restart after a crash)\r
+  hub safeboot         reboot into the updater (safeboot layout, app build)\r
   hub cpu [ms]         CPU use per task over a window (default 2000 ms)\r
   hub atomics          lost updates of atomic adds from both cores, PSRAM and\r
                        internal RAM (Rust atomics and bare S32C1I)\r
@@ -301,6 +302,14 @@ fn extension(words: &[&str]) -> Option<String> {
         }
         ["hub", "stacks"] => format!("{}\r\n", tasks_snapshot()),
         ["hub", "crash"] => panic!("console: hub crash"),
+        #[cfg(feature = "app")]
+        ["hub", "safeboot"] => match update::to_safeboot(None, "console") {
+            Ok(()) => {
+                console_reply("rebooting into the updater (its page on port 80, upload on this USB port)\r\n");
+                mode::restart()
+            }
+            Err(e) => format!("error: {e}\r\n"),
+        },
         ["hub", "bench"] => cpu::bench(),
         ["hub", "atomics"] => cpu::atomics(),
         ["hub", "cpu", rest @ ..] => {
@@ -541,6 +550,10 @@ fn start_app(backend: hub_app::Backend, verdict: Verdict) {
     let _ = APP.set(app.clone());
     // The H2's firmware through its ROM loader.
     app.add_hook(Box::new(ncpflash::NcpHook));
+    // The hub's own firmware, installed by the updater (safeboot layout).
+    if update::safeboot_present() {
+        app.add_hook(Box::new(update::FirmwareHook));
+    }
     ncpflash::after_start();
     #[cfg(feature = "mqtt")]
     let _ = MQTT.set(mqtt::start(&app, resources::get()));
@@ -738,14 +751,22 @@ fn main() {
         unsafe { (&raw mut CRASH_REASON).write_volatile(0x4352_0000 | esp_idf_svc::sys::esp_reset_reason()) };
     }
     let boot = mode::boot();
+    // The updater's last request, the quick resets (safeboot layout).
+    #[cfg(feature = "app")]
+    update::at_boot();
     // A persisted hub restarts after a crash; only a crash loop falls back
-    // to the safe mode (which never returns, so the crashed boot's stage
-    // survives it).
+    // to the updater (safeboot layout) or the safe mode (which never
+    // returns, so the crashed boot's stage survives it).
     if !crashed {
         crash_streak_reset();
     } else if boot.mode == Mode::Hub && crash_streak_next() <= MAX_CRASH_RESTARTS {
         warn!("previous boot crashed: restarting the hub ({} of {MAX_CRASH_RESTARTS})", crash_streak());
     } else {
+        #[cfg(feature = "app")]
+        if update::safeboot_present() && update::to_safeboot(None, "crash loop").is_ok() {
+            crash_streak_reset();
+            mode::restart();
+        }
         tbr_bridge::safe_mode_if_crashed();
     }
     unsafe { (&raw mut STAGE_HEAP).write_volatile([0; 10]) };

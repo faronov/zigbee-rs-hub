@@ -97,6 +97,7 @@ User decisions (2026-11-19, third batch), closing the remaining questions:
 | D23 | **GP bindings (2026-11-19):** a GPD button or command can be bound to a device endpoint or a group with a ZCL command and payload. Two executors, one per binding: **(a) on-device**, programmed into a target that is a GP sink with CT-based commissioning and a Translation Table (gpsFunctionality bits 11 and 18) through ZRHP remote GP provisioning (GP Pairing Configuration + GP Translation Table Update); **(b) hub-side virtual binding**, the hub turning the NCP's `EVT_GP_FRAME` into ZCL commands to any light or group, including proxy-only lamps. Automatic choice, user override, listing, removal, drift repair, persistence in `hubdata`; GP event entities always still fire. | 13.8, 14.5 |
 | D22 | **Source formats (2026-11-19):** the canonical form in the definitions repository is **strict YAML 1.2** (core schema); `zdefc` also accepts **JSON, JSONC and JSON5** (one data model, one JSON Schema, identical CBOR). JSON5 is the alternative for authors who prefer explicit typing: it has comments, hexadecimal numbers and no implicit booleans. Catalog CI normalises contributed JSON/JSON5 files to the canonical YAML. | 6.1, 14.4 |
 | D24 | **S3 layouts (2026-11-20):** 8 MB boards are the product (two 3 MiB app slots, A/B OTA, `hubdata` 1 920 KiB); 4 MB samples get a development layout (one 2 944 KiB app slot, no OTA, `hubdata` 1 MiB holding the 896 KiB areas of 16.1); no 1.5 MiB app target. | 16.1, 16.2, 16.5 |
+| D25 | **S3 safeboot layouts (2026-12-01; supersedes D24's slots):** both flash sizes get an updater in `factory` and one app slot (docs/safeboot.md): 4 MB (the boards people have: N4R8, N4R2): updater 832 KiB, app 2 944 KiB, `hubdata` 256 KiB (journal 128 KiB, catalog on demand only, no banks, no web tools), no core dump partition, no TLS in the hub; 8 MB: updater 1 MiB, app 4 MiB, `hubdata` 2 944 KiB (the 1 920 KiB map, the journal's 192 KiB extension, the device OTA store 1 MiB). | 16.1, 16.2, 16.5 |
 
 Design goals derived from these:
 
@@ -3597,7 +3598,7 @@ its NCP's share a lock (`busy`: "an NCP firmware update is running").
 
 | Hub | `firmware` (the hub itself) | `ncp_update` (its NCP) |
 |---|---|---|
-| Thread BR board (`tbr-hub`) | not yet (USB; it comes with the safeboot layout) | the H2 through its ROM serial loader |
+| Thread BR board (`tbr-hub`) | through its updater, the safeboot layout's `factory` image ([safeboot.md](safeboot.md)) | the H2 through its ROM serial loader |
 | SONOFF Dongle Max (`zrh-donglem`; the SLZB-06's `zrh-slzb06` alike, images of its own family) | the other app slot of SONOFF's table, no rollback ([dongle-max.md](dongle-max.md#self-update)) | the MG24 through its Gecko bootloader ([dongle-max.md](dongle-max.md#api-ncp-maintenance-feature-ncp_update)) |
 
 **The hub's own firmware** (`firmware/*`, `hub_app::selfupdate`, shared by
@@ -3611,12 +3612,26 @@ the gateway hubs):
 | `firmware/end` | — | `version`, `target`: the image is selected for the next boot (`hub/reboot` starts it). Checked first: the size, the upload's SHA-256, then the whole image in flash (`esp_ota_end`: header, chip, segments, appended SHA-256) |
 | `firmware/abort` | — | — |
 
-The Thread BR board's bootloader has app rollback
-(`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`, release images after 0.4.4): an
-image selected by an update boots on trial (`trial: pending`) and confirms
-itself once it has run a minute with its API reachable (Wi-Fi up with an
-address, or an API session open; in bridge mode a minute of uptime). Its
-own `firmware/*` comes with the safeboot layout.
+**The Thread BR board** (the safeboot layout, [safeboot.md](safeboot.md))
+has one app slot: its updater (`zrh-safeboot`, in `factory`) writes it.
+Its `firmware/*`:
+
+| Type | Parameters | Result |
+|---|---|---|
+| `firmware/status` | — | `method` (`safeboot`), `running` (`app`), `version` (`tbr-hub-0.5.0`), `trial` (as above), `board` (`thread-br-s3-hub-4mb-opi` …), `safeboot` (the updater's version), `last_good` (the last release that confirmed itself, which the updater reinstalls after one that never does), `last_update` (the outcome of the last request, as the hub found it at its next boot), `upload_url` (`/upload`), `status_url` (`/status`), `offline_s` (90: how long a client should expect the hub away); also in `hub/system` `firmware` |
+| `firmware/safeboot` | `for`: `upload` (default), `online` (with `tag`, a `hub-v…` release; none: the newest) or `idle` | `rebooting`, `safeboot` (what the updater will do), `offline_s`, `upload_url`, `status_url`. The request goes into NVS (`sb/req`), the updater is selected and the hub restarts a second later. `busy` while an NCP update runs; `unsupported` without the updater (the 0.4.x tables) |
+| `firmware/begin`, `chunk`, `end`, `abort` | — | `unsupported`, naming `firmware/safeboot` |
+
+The updater answers on the hub's address (port 80): `GET /status`
+(`mode: safeboot`, its plan, progress and network), `POST /upload` (the
+image as the body, `Authorization: Bearer <API token>`, optional
+`X-Image-Sha256`), `POST /install[?tag=]` and `POST /boot`. The image it
+writes boots on trial (`trial: pending`) and confirms itself once it has
+run a minute with its API reachable (Wi-Fi up with an address, or an API
+session open; in bridge mode a minute of uptime); a reset before that
+brings the updater back. Six resets in a row within 10 s of boot, or a
+crash loop, start it too; with a valid hub and no client it boots the hub
+again after 10 minutes.
 
 **The NCP's firmware** (`ncp/update/*`): an image is uploaded and checked
 (`begin`, `chunk`, `end`), then flashed on a thread (`start`) with the
@@ -3680,12 +3695,16 @@ API.
 
 ## 16. Storage and RAM budgets
 
-### 16.1 Flash: 4 MB S3 (development layout, D24)
+### 16.1 Flash: 4 MB S3 (the safeboot layout, D25)
 
-4 MB boards are development samples: one 2 944 KiB app slot, no OTA,
-`hubdata` 1 MiB. `hubdata` holds raw areas (no file system), defined by
-`hub_core::layout::HubdataMap` (implemented 2026-11-21; every area is whole
-4 KiB sectors, the journal stays where earlier builds put it):
+The 4 MB safeboot layout (docs/safeboot.md) gives `hubdata` 256 KiB:
+journal 128 KiB, catalog state 8, manifest 24, local definitions 64,
+scratch 32 KiB; no converter banks (the catalog is on demand only), no web
+tools, no journal extension. `hubdata` holds raw areas (no file system),
+defined by `hub_core::layout::HubdataMap::for_size` (every area is whole
+4 KiB sectors, the journal always at the start). The map below is the
+1 MiB one, of the 4 MB development layout before 0.5.0 (D24) and of the
+Linux hub (`hubctl`):
 
 | Area | Offset | Size | Content |
 |---|---:|---:|---|
@@ -3700,11 +3719,14 @@ API.
 
 The map fills the 1 MiB exactly.
 
-### 16.2 Flash: 8 MB S3, the product (`hubdata` 1 920 KiB), approved (D20, D24)
+### 16.2 Flash: 8 MB S3 (`hubdata` 2 944 KiB), approved (D20, D24, D25)
 
-Two 3 MiB app slots with A/B OTA. Same order as 16.1; the journal keeps
-its 128 KiB (a larger journal would move every later area of a board that
-already holds data):
+The 8 MB safeboot layout (D25): the updater, one 4 MiB app slot,
+`hubdata` 2 944 KiB: this 1 920 KiB map (also the gateways' `files`
+window), the journal's extension in the 192 KiB after it, then the
+devices' OTA image store (1 MiB at 0x1E0000). Same order as 16.1; the
+journal keeps its 128 KiB at the start (a larger one would move every
+later area of a board that already holds data):
 
 | Area | Offset | Size |
 |---|---:|---:|
@@ -3714,7 +3736,8 @@ already holds data):
 | Local definitions | 0x148000 | 128 KiB |
 | Scratch | 0x168000 | 32 KiB |
 | Web tools | 0x170000 | 256 KiB |
-| Free | 0x1B0000 | 192 KiB |
+| Journal extension (`journal_more`) | 0x1B0000 | 192 KiB |
+| Device OTA store (8 MB layout only) | 0x1E0000 | 1 MiB |
 
 **16 MB (Dongle-M class, later):** `HubdataMap::for_size` gives every
 `hubdata` of at least 1 920 KiB the 8 MB map; a larger partition only adds
@@ -3772,8 +3795,8 @@ first frame or API access, then the CBOR is freed.
 
 ### 16.5 App code (estimate)
 
-The app slot is 3 MiB on 8 MB boards and 2 944 KiB on the 4 MB dev layout
-(D24); the measured application build (engine, ZRHP host core, Wi-Fi,
+The app slot is 4 MiB on 8 MB boards and 2 944 KiB on 4 MB boards (the
+safeboot layouts, docs/safeboot.md; D24); the measured application build (engine, ZRHP host core, Wi-Fi,
 WebSocket API: 2.1 MiB) is in the README ("Stage 2"). The estimate below
 covers the definition engine only.
 
@@ -4196,8 +4219,9 @@ For every generated definition the generator also emits test vectors:
 The bank builder fails if a bank exceeds its partition size, a definition
 exceeds 4 KiB, or an expression exceeds the verifier limits; it prints the
 size table (definitions, strings, index) per run. The hub CI checks the app
-against its slots: 3 MiB (8 MB production) and 2 944 KiB (4 MB dev layout,
-D24; README). The web page (`hub-web`, gzip as embedded) must stay within
+against its slots: 4 MiB (8 MB) and 2 944 KiB (4 MB), and the updater
+against the 4 MB table's 832 KiB (the safeboot layouts, docs/safeboot.md;
+D24). The web page (`hub-web`, gzip as embedded) must stay within
 46 KiB (47 104 B, `hub_web::PAGE_BUDGET`) in every image variant, each of
 the tab modules it loads on demand (Converters, Catalog, the ZCL console,
 Updates, the migration wizard, diagnostics) within its

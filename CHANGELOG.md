@@ -10,6 +10,31 @@ install instructions and the list of merged pull requests. A pre-release
 
 ### Highlights
 
+- **The Thread BR board updates itself: the safeboot layout**
+  ([docs/safeboot.md](docs/safeboot.md)). The S3's flash gets a small
+  updater (`zrh-safeboot`, 815 KB) in `factory` next to the hub's one app
+  slot, as Tasmota does: Settings › Hub firmware › Update (a file) or
+  Check online › Install, Home Assistant's update entity, or
+  `firmware/safeboot` from any client reboot the hub into the updater,
+  which takes the image on the hub's address (`POST /upload` with the API
+  token) or downloads the signed release from GitHub itself, checks it
+  (chip, firmware, flash size, the board's PSRAM build, size and SHA-256,
+  the release manifest's Ed25519 signature) and boots it on trial. The
+  new image confirms itself after a minute with its API reachable; one
+  that never does brings back the updater, which reinstalls the last good
+  release. The updater never touches the network, the devices or the
+  settings (it reads Wi-Fi and the token from NVS); a power cut at any
+  point ends in the old hub, the updater or the new hub. Six quick resets
+  in a row or a crash loop also start it; the web UI follows it and comes
+  back by itself. The 4 MB board (N4R8, N4R2: the board people have) gets
+  it too: its image drops what does not fit (no core dump partition: a
+  crash report keeps the backtrace and the log; no TLS in the hub: the
+  web UI and Home Assistant check the releases, the updater downloads
+  them; the definitions catalog on demand only; MQTT without TLS,
+  `mqtt-lite`; the journal 128 KiB, about 100 devices). Sizes: the 4 MB
+  hub 2 897 248 B of its 2 944 KiB slot (115 KiB free), the 8 MB hub in a
+  4 MiB slot. **Installing 0.5.0 on an S3 needs the web flasher's erase
+  install once** (see Upgrading).
 - **The hub on Linux** (`zigbee-rs-hub`, [docs/linux.md](docs/linux.md);
   its first release is hub 0.5.0): the same hub (device engine, web UI,
   the WebSocket API of the Home Assistant integration, MQTT bridge,
@@ -119,10 +144,8 @@ install instructions and the list of merged pull requests. A pre-release
   `hub_app::selfupdate`): the Dongle Max's and the SLZB-06's update is
   one shared implementation, which checks the first chunk before anything
   is written (an ESP image for this chip and this firmware family) and
-  the whole image at the end. The Thread BR hub's own update comes with
-  the safeboot layout; its bootloader already has **app rollback**: an
-  image selected by an update boots on trial and confirms itself after a
-  minute with its API reachable.
+  the whole image at the end. The Thread BR hub updates through its
+  updater instead (above).
 - **The hub flashes its H2 NCP itself** (both layouts): Settings › Zigbee
   radio firmware, or `ncp/update/*` with the same requests as the Dongle
   Max's MG24 updater. Upload the zigbee-rs NCP release's
@@ -138,12 +161,12 @@ install instructions and the list of merged pull requests. A pre-release
 - **Signed release manifests**: a release carries
   `release-manifest.json.sig` (Ed25519 over the manifest, which names
   every file's SHA-256) once the repository secret
-  `RELEASE_MANIFEST_SIGNING_KEY` exists; the hub's online update and its
-  updater check it with `keys/release-manifest-ed25519.pub.pem`
-  ([keys/README.md](keys/README.md)) and refuse an unsigned release. A
-  tagged release fails without the committed public key or the secret (an
-  updater is never updated in the field); development builds without the
-  key report releases as `unchecked`.
+  `RELEASE_MANIFEST_SIGNING_KEY` exists; the S3's updater checks it with
+  `keys/release-manifest-ed25519.pub.pem` ([keys/README.md](keys/README.md))
+  and refuses an unsigned release. A tagged release fails without the
+  committed public key or the secret (an updater is never updated in the
+  field); development builds without the key report releases as
+  `unchecked`.
 
 ### Changes
 
@@ -496,6 +519,16 @@ install instructions and the list of merged pull requests. A pre-release
   compact records: installing it again after that loses the devices
   (they have to be paired again). Keep a copy first (`hubctl store
   export`, or a `hubdata` backup) if you may go back.
+- **Thread BR board (S3): one erase install.** 0.5.0 has a new partition
+  table (the safeboot layout): install it with the web flasher's
+  **erase** install (or `esptool erase-flash`, then the release's
+  `…-merged.bin`). The erase takes the network, the devices, Wi-Fi and the
+  API token with it: back up the network first (Settings › Backup, or Home
+  Assistant's backup), set Wi-Fi again in the hub's access point, restore
+  the backup and pair the devices that need it.
+  `tools/flow/s3_relayout.py` keeps everything instead, from a full flash
+  backup (for those with esptool at hand). Later updates go through the
+  updater and keep everything.
 - Downgrading to 0.4.x after the journal has extended (`hub/system` `store.journal_extended`) requires erasing the store.
 
 ## 0.4.4 (2026-11-29)

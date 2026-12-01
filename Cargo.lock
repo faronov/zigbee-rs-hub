@@ -2645,6 +2645,7 @@ dependencies = [
  "hub-link",
  "hub-mqtt",
  "hub-ncp",
+ "hub-update",
  "hub-web",
  "log",
  "serde_json",
