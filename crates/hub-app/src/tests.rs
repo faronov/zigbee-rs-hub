@@ -2049,6 +2049,23 @@ fn jobs_run_on_the_worker_and_only_a_second_one_needs_heap() {
 }
 
 #[test]
+fn without_a_worker_every_job_takes_its_stack_when_it_runs() {
+    let r = rig(Store::volatile());
+    let p = Arc::new(TestPlatform::default());
+    let app = App::start(r.ncp.clone(), AppConfig { platform: Some(p.clone()), job_worker: false, ..cfg() });
+    assert!(app.wait(T, |s| s.endpoint_registered));
+    let (sid, rx) = session(&app);
+    form(&app, sid, &rx, 15);
+    ok(&call(&app, sid, &rx, 1, json!({"type": "network/diagnostics"})));
+    // No stack kept between jobs: a fragmented heap refuses the next one.
+    *p.heap.lock().unwrap() = Some((30 * 1024, 8 * 1024));
+    let d = call(&app, sid, &rx, 2, json!({"type": "network/diagnostics"}));
+    assert_eq!(err_code(&d), "busy");
+    *p.heap.lock().unwrap() = Some((60 * 1024, 31 * 1024));
+    ok(&call(&app, sid, &rx, 3, json!({"type": "network/diagnostics"})));
+}
+
+#[test]
 fn time_zone_and_servers_are_set_kept_and_reported() {
     let store = Store::volatile();
     let r = rig(store);

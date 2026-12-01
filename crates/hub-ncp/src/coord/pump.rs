@@ -234,7 +234,8 @@ impl ZrhpCoordinator {
             aps_slots: None,
             busy_until: None,
         };
-        hub_coord::thread::spawn("zrhp-pump", PUMP_STACK, move || pump.run()).expect("zrhp pump thread");
+        let stack = hub.pump_stack();
+        hub_coord::thread::spawn("zrhp-pump", stack, move || pump.run()).expect("zrhp pump thread");
         Self {
             hub,
             events,

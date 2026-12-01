@@ -112,11 +112,27 @@ pub struct HubConfig {
     /// A remote radio's link: the watchdog holds while it is down.
     /// `None`: the NCP is the board's.
     pub remote: Option<Arc<dyn hub_coord::watchdog::RemoteLink>>,
+    /// Stack of the `hub-lifecycle` thread (resume, NCP events into the
+    /// store).
+    pub lifecycle_stack: usize,
+    /// Stack of the coordinator's `zrhp-pump` thread
+    /// ([`PUMP_STACK`](crate::coord::pump::PUMP_STACK) by default).
+    pub pump_stack: usize,
 }
+
+/// Stack of the `hub-lifecycle` thread by default.
+pub const LIFECYCLE_STACK: usize = 12 * 1024;
 
 impl Default for HubConfig {
     fn default() -> Self {
-        Self { driver: DriverConfig::default(), resume: ResumePolicy::default(), watchdog: Some(WatchdogConfig::default()), remote: None }
+        Self {
+            driver: DriverConfig::default(),
+            resume: ResumePolicy::default(),
+            watchdog: Some(WatchdogConfig::default()),
+            remote: None,
+            lifecycle_stack: LIFECYCLE_STACK,
+            pump_stack: crate::coord::pump::PUMP_STACK,
+        }
     }
 }
 
@@ -318,6 +334,8 @@ struct Inner {
     holds: Holds,
     /// A remote radio's link ([`HubConfig::remote`]).
     remote: Option<Arc<dyn hub_coord::watchdog::RemoteLink>>,
+    /// [`HubConfig::pump_stack`].
+    pump_stack: usize,
 }
 
 /// The running hub core. Cheap to clone.
@@ -389,11 +407,17 @@ impl Hub {
             watchdog: watchdog.map(|wd| Mutex::new(WatchdogState { wd, seen: (0, 0) })),
             holds: Holds::default(),
             remote: cfg.remote,
+            pump_stack: cfg.pump_stack,
         });
         let hub = Hub { inner };
         let worker = hub.clone();
-        hub_coord::thread::spawn("hub-lifecycle", 12 * 1024, move || worker.run(events)).expect("hub lifecycle thread");
+        hub_coord::thread::spawn("hub-lifecycle", cfg.lifecycle_stack, move || worker.run(events)).expect("hub lifecycle thread");
         hub
+    }
+
+    /// Stack of the coordinator's pump thread ([`HubConfig::pump_stack`]).
+    pub fn pump_stack(&self) -> usize {
+        self.inner.pump_stack
     }
 
     /// The request client.

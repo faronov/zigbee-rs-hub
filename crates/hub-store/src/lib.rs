@@ -65,7 +65,13 @@ impl Store {
 
     /// A RAM-only store (lost at reset; used when no `hubdata` exists).
     pub fn volatile() -> Self {
-        let flash: Box<dyn Flash> = Box::new(MemFlash::new(JOURNAL_BYTES / SECTOR, SECTOR));
+        Self::volatile_sectors(JOURNAL_BYTES / SECTOR)
+    }
+
+    /// A RAM-only store of `sectors` 4 KiB sectors in one allocation (a
+    /// device without PSRAM has no 128 KiB block for [`Self::volatile`]).
+    pub fn volatile_sectors(sectors: u32) -> Self {
+        let flash: Box<dyn Flash> = Box::new(MemFlash::new(sectors, SECTOR));
         Self { journal: Journal::open(flash).expect("RAM journal"), volatile: true, unavailable: None }
     }
 
@@ -74,7 +80,13 @@ impl Store {
     /// does not open joining unasked. The message is kept for the
     /// process's life (once per boot).
     pub fn unavailable(error: &io::Error) -> Self {
-        Self { unavailable: Some(Box::leak(error.to_string().into_boxed_str())), ..Self::volatile() }
+        Self::unavailable_sectors(error, JOURNAL_BYTES / SECTOR)
+    }
+
+    /// [`Self::unavailable`] of `sectors` 4 KiB sectors (no PSRAM:
+    /// [`Self::volatile_sectors`]).
+    pub fn unavailable_sectors(error: &io::Error, sectors: u32) -> Self {
+        Self { unavailable: Some(Box::leak(error.to_string().into_boxed_str())), ..Self::volatile_sectors(sectors) }
     }
 
     /// Whether nothing survives a reset.
