@@ -28,6 +28,7 @@ them).
 | SONOFF ZBDongle-E | EFR32MG21, EmberZNet 7.4+ (EZSP 13+) | `/dev/serial/by-id/usb-ITead_Sonoff_Zigbee_3.0_USB_Dongle_Plus_V2_…` | `ezsp` (or `auto`) | 115200, `xonxoff`, optional `dtr-rts` |
 | SMLIGHT SLZB-06M, SLZB-06MG24 (and other EmberZNet bridges: XZG/ZigStar, ESPHome `stream_server`) | EFR32, EmberZNet 7.4+ | `tcp://192.168.1.30:6638` (the bridge's IP address; a `.local` name: below) | `ezsp` (or `auto`) | the bridge's own rate |
 | zigbee-rs NCP (EFR32MG24 boards, Silicon Labs BRD4187 through the WSTK VCOM) | ZRHP | `/dev/ttyACM0` | `zrhp` (or `auto`) | 115200, `none` |
+| zigbee-rs NCP on the nRF52840 DK (through its J-Link OB's virtual COM port) | nRF52840, ZRHP | `/dev/serial/by-id/usb-SEGGER_J-Link_<serial>-if00` | `zrhp` (or `auto`) | 1000000, `none`; `write_chunk` `auto`: 64-byte writes (below) |
 | SONOFF ZBDongle-P (and other TI sticks) | TI CC2652P/P7, CC1352P, Z-Stack 3.x.0 coordinator (ZNP) | `/dev/serial/by-id/usb-ITead_Sonoff_Zigbee_3.0_USB_Dongle_Plus_…` | `znp` (set it: `auto` does not ask for Z-Stack) | 115200, `none`, `dtr-rts` recommended; **experimental** ([docs/znp-backend.md](znp-backend.md): run on one ZBDongle-P from `hubctl`) |
 | SMLIGHT SLZB-06, HamGeek HMG-01 Plus (TI radios behind a TCP bridge) | TI CC2652P, Z-Stack | `tcp://…:6638` | `znp` | **not supported yet** over TCP (refused) |
 
@@ -39,6 +40,24 @@ before 13) is refused: update the radio with the vendor's flasher. A
 Z-Stack stick is not asked: set `backend = "znp"` (with `reset =
 "dtr-rts"`, its RTS pulses RESET with DTR, the ROM bootloader's pin,
 released, as zigpy-znp and Zigbee2MQTT do).
+
+**nRF52840 DK (SEGGER J-Link VCOM).** The DK's on-board J-Link OB carries
+the zigbee-rs NCP's UART (1 000 000 Bd, no flow control, `backend =
+"zrhp"`) as a USB virtual COM port. While the J-Link's mass-storage
+interface (its `JLINK` drive) is enabled, it corrupts or drops
+host-to-target USB transfers longer than one 64-byte packet, so a frame
+to the radio of more than 64 bytes (APS data with a larger payload, a
+backup restore, an install code) can be lost. `write_chunk = "auto"`, the
+default, finds a J-Link VCOM by its `/dev/serial/by-id/usb-SEGGER_J-Link_…`
+name or by the USB vendor ID 0x1366 in sysfs (also in a container without
+`/dev/serial`) and writes frames 64 bytes at a time, one write each (Linux
+sends each write as its own USB transfer); the start log says so (`radio:
+… write chunk 64 B (SEGGER J-Link VCOM, auto)`) and `--check-config`
+shows what `auto` picks. Or disable the mass-storage interface once with
+J-Link Commander and set `write_chunk = 0` for whole-frame writes:
+`JLinkExe -device NRF52840_XXAA -if SWD -speed 4000 -autoconnect 1 -SelectEmuBySN <serial>`,
+then `MSDDisable`, then power-cycle the board (`MSDEnable` turns it back
+on).
 
 A remote radio (`tcp://…`) is the ESP hubs' remote radio
 ([docs/remote-radio.md](remote-radio.md), the `hub-link` crate): the same
@@ -212,6 +231,7 @@ the result, `--help` all options.
 | `backend` | `auto` | `auto`, `zrhp`, `ezsp`, `znp` (a serial Z-Stack stick; experimental, never chosen by `auto`, refused over TCP) |
 | `baud` | 115200 | serial rate; for a TCP radio the bridge's UART rate if known (ZRHP paces its link by it) |
 | `flow` | `none` | `none`, `rtscts`, `xonxoff` (EZSP only) |
+| `write_chunk` | `auto` | bytes of a frame written to a serial radio at once, one write each: `0` (whole frames) to 4096; `auto` writes 64 to a SEGGER J-Link VCOM (the nRF52840 DK's, Radios) and whole frames to any other port. A set value, `0` included, overrides `auto`; a TCP radio is not affected |
 | `reset` | `none` | `dtr-rts`: reset the radio through DTR/RTS (the auto-reset circuit of the SONOFF ZBDongle-E/-P and ESP boards; not with `rtscts`, not over TCP): an EmberZNet radio at every start, before the auto detection's probes, and a zigbee-rs NCP that does not answer; a Z-Stack stick when its host resets it (RTS to RESET, DTR released) |
 | `serial_reopen` | `true` | open a serial radio that failed (unplugged) again, with its rate and flow control; `false`: exit at once instead (Behaviour) |
 | `exit_on_radio_loss` | 60 | seconds a serial radio may stay lost before the daemon exits with status 1, for systemd, Docker or the Supervisor to start it again; `0` (or `false`): never |
@@ -266,7 +286,8 @@ directory. Back up the network from the web UI or Home Assistant
   the daemon exits with status 1: the unit's `Restart=on-failure`, a
   container's restart policy or the add-on's watchdog start it again (a
   container's device node can be stale after a replug). `hub/system`
-  `radio.serial` reports the port (`connected`, `reopens`, `lost_s`).
+  `radio.serial` reports the port (`connected`, `reopens`, `lost_s`,
+  `write_chunk`: the bytes per write, 0 for whole frames).
 - **A TCP radio** behaves as on the ESP hubs (Radios): it connects again
   at once after a connection that lasted 30 s with valid frames, else
   after 0.5, 1, 2 … 10 s, and warns of a busy bridge; TCP keepalive (5 s

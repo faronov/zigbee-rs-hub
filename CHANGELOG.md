@@ -130,6 +130,22 @@ install instructions and the list of merged pull requests. A pre-release
   1.8: `hub/radio`, `hub/radio/set`, and the link's status as `radio` in
   `hub/info`, `network/info`, `network/diagnostics` and `hub/system`.
   `hubctl --tcp HOST[:PORT]`.
+- **Serial radios: chunked writes** (`write_chunk`: the Linux daemon's
+  key, `--write-chunk`, `ZRH_WRITE_CHUNK`; `hubctl --write-chunk`). A frame
+  to a serial radio can be written in pieces of at most N bytes, one write
+  each. `auto`, the default, writes 64 bytes at a time to a SEGGER
+  J-Link's virtual COM port, found on Linux by its `/dev/serial/by-id`
+  name or the USB vendor ID 0x1366: the J-Link OB of the nRF52840 DK
+  corrupts or drops host-to-radio USB transfers longer than one 64-byte
+  packet while its mass-storage interface is enabled, so larger frames
+  (APS data with larger payloads, backup restores, install codes) could
+  be lost. Other ports get whole frames, as before; `0` sets that for a
+  J-Link too (with its mass storage disabled: `MSDDisable`). `hubctl echo`
+  and `soak` take `--echo-size` (up to SYS_ECHO's 64 bytes) and
+  `--echo-depth` (echoes in flight, which the host batches into larger
+  frames); `soak` ends with a summary: rounds, failures, median and worst
+  latency, the frames written, and both ends' link counters (bad frames,
+  NAKs, retransmissions).
 
 ### Experimental
 

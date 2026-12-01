@@ -12,6 +12,11 @@
 //! hubctl --tcp 192.168.1.20:6638 --baud 115200 serve
 //! ```
 //!
+//! `--write-chunk N` writes a frame to a serial radio in pieces of at most
+//! N bytes (`auto`, the default: 64 on a SEGGER J-Link VCOM found through
+//! Linux's `/dev/serial/by-id` and sysfs, such as the nRF52840 DK's; else
+//! whole frames).
+//!
 //! `--tcp` runs on a remote radio behind a serial-over-TCP bridge (ESPHome
 //! `stream_server`, XZG/ZigStar, Tasmota; `docs/remote-radio.md`), ZRHP or
 //! (`--backend ezsp`, `serve`) EZSP.
@@ -25,7 +30,7 @@ mod ota;
 mod platform;
 mod push;
 
-use hub_host::serial::{BridgeLines, SerialRx, SerialTx};
+use hub_host::serial::{BridgeLines, MAX_WRITE_CHUNK, SerialRx, SerialTx, WriteChunk};
 use hub_host::server as serve;
 use hub_host::{simdev, simdev_z2m};
 
@@ -33,6 +38,7 @@ use std::io::{self, Read};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use hub_ncp::driver::{CallOpts, Message, SessionState};
@@ -40,19 +46,27 @@ use hub_ncp::fw::{FileSource, FwImage};
 use hub_ncp::lifecycle::{FormRequest, Hub, HubConfig, HubStatus, ResumePolicy, Rng};
 use hub_ncp::sim::SimNcp;
 use hub_ncp::store::{FileFlash, JOURNAL_BYTES, SECTOR, Store};
-use hub_ncp::transport::{Line, pipe};
+use hub_ncp::transport::{Line, PortTx, pipe};
 use hub_ncp::zrhp::codec::Rest;
 use hub_ncp::zrhp::msg::ids;
-use hub_ncp::zrhp::msg::system::SysEcho;
+use hub_ncp::zrhp::msg::system::{SysEcho, capacity};
 
 const USAGE: &str = "\
-usage: hubctl (--serial PATH [--baud N] | --tcp HOST[:PORT] [--baud N] | --sim [--sim-demo] [--sim-devices | --sim-z2m-devices | --sim-ts011f] [--sim-ota] [--sim-unsupported ID,…] [--sim-crash]) [--store FILE] [--ota-store FILE] [--read-only] [--hold-trial] [-v|-vv] COMMAND
+usage: hubctl (--serial PATH [--baud N] [--write-chunk N] | --tcp HOST[:PORT] [--baud N] | --sim [--sim-demo] [--sim-devices | --sim-z2m-devices | --sim-ts011f] [--sim-ota] [--sim-unsupported ID,…] [--sim-crash]) [--store FILE] [--ota-store FILE] [--read-only] [--hold-trial] [-v|-vv] COMMAND
        hubctl --backend ezsp (--sim [--sim-devices] [--sim-crash] | --tcp HOST[:PORT] [--baud N]) [--store FILE] [--ota-store FILE] [-v|-vv] serve …
-       hubctl --backend znp (--serial PATH [--baud N] [--no-reset] [--znp-trace] | --sim [--sim-devices]) [--sim-crash] [--store FILE] [--ota-store FILE] [-v|-vv] serve …
+       hubctl --backend znp (--serial PATH [--baud N] [--write-chunk N] [--no-reset] [--znp-trace] | --sim [--sim-devices]) [--sim-crash] [--store FILE] [--ota-store FILE] [-v|-vv] serve …
 commands:
   status                    session, NCP, network, slots, counters (default)
-  echo [N]                  N SYS_ECHO round trips (latency)
-  soak SECS                 echoes for SECS; NCP resets are resumed transparently
+  echo [N] [--echo-size B] [--echo-depth D]
+                            N SYS_ECHO round trips (latency) of B bytes (default
+                            32, at most 64: SYS_ECHO's limit), D in flight at
+                            once (default 1; the host batches them into one
+                            frame: larger frames); stops at the first failure
+  soak SECS [--echo-size B] [--echo-depth D]
+                            echoes for SECS; NCP resets are resumed
+                            transparently; a summary: rounds, failures,
+                            latency, the frames written and both ends' link
+                            counters (bad frames, NAKs, retransmissions)
   form [--channel N]        form a network with hub-chosen PAN ID, EPID and key
   permit SECS               open joining (whole network)
   listen SECS               print NCP events
@@ -92,6 +106,14 @@ coordinator backend:
                             logs the MT bytes) or its simulated NCP (--sim, a
                             network already formed); serve only, --sim-devices
                             as below
+serial radio:
+  --write-chunk N           write a frame in pieces of at most N bytes, one
+                            write each (0: whole frames, up to 4096); auto
+                            (default): 64 on a SEGGER J-Link VCOM (the
+                            nRF52840 DK's; it corrupts longer USB transfers
+                            while its mass storage is on), found on Linux by
+                            /dev/serial/by-id or the USB vendor 0x1366 in
+                            sysfs; elsewhere whole frames
 remote radio:
   --tcp HOST[:PORT]         the radio behind a serial-over-TCP bridge (port
                             6638 by default), raw bytes; --baud: the bridge's
@@ -371,8 +393,72 @@ fn print_event(m: &Message) {
     println!("event 0x{:04X} seq {} {}", m.msg_id, m.tid, hex(&m.payload));
 }
 
-fn echo_round(hub: &Hub, i: u32) -> Result<Duration, hub_ncp::driver::Error> {
-    let data = [(i & 0xFF) as u8; 32];
+/// SYS_ECHO's payload limit (ZRHP; the zigbee-rs NCP answers
+/// INVALID_PARAMETER above it).
+const MAX_ECHO: usize = 64;
+/// What an echo's response takes of the NCP's response budget besides its
+/// payload: the message header and the status.
+const ECHO_RESPONSE_OVERHEAD: usize = hub_ncp::zrhp::msg::HEADER_LEN + 1;
+
+/// `echo`'s and `soak`'s load: bytes per echo and echoes in flight.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct EchoLoad {
+    size: usize,
+    depth: usize,
+}
+
+impl EchoLoad {
+    /// `--echo-size` and `--echo-depth`; `budget`: the NCP's response
+    /// budget (capacity `host_response_bytes`), when it reports one: the
+    /// echoes in flight must fit, else it answers BUSY.
+    fn parse(args: &mut Args, budget: Option<u32>) -> Result<EchoLoad, String> {
+        let size = match args.value("--echo-size") {
+            None => 32,
+            Some(v) => v.parse().ok().filter(|n| (1..=MAX_ECHO).contains(n)).ok_or_else(|| {
+                format!(
+                    "--echo-size {v}: 1 to {MAX_ECHO} bytes (SYS_ECHO's limit; the zigbee-rs NCP answers INVALID_PARAMETER above it); \
+                     for larger frames keep echoes in flight: --echo-depth N batches N of them into one frame"
+                )
+            })?,
+        };
+        let depth = match args.value("--echo-depth") {
+            None => 1,
+            Some(v) => v
+                .parse()
+                .ok()
+                .filter(|n| (1..=64).contains(n))
+                .ok_or_else(|| format!("--echo-depth {v}: 1 to 64"))?,
+        };
+        let need = depth * (size + ECHO_RESPONSE_OVERHEAD);
+        match budget {
+            Some(b) if need > b as usize => Err(format!(
+                "--echo-depth {depth} x (--echo-size {size} + {ECHO_RESPONSE_OVERHEAD}) = {need} B: over the NCP's response budget \
+                 (host_response_bytes {b} B), it would answer BUSY"
+            )),
+            _ => Ok(EchoLoad { size, depth }),
+        }
+    }
+}
+
+impl std::fmt::Display for EchoLoad {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} B echoes, {} in flight", self.size, self.depth)
+    }
+}
+
+/// The NCP's response budget (capacity `host_response_bytes`), if reported.
+fn response_budget(hub: &Hub) -> Option<u32> {
+    hub.status()
+        .ncp?
+        .negotiated
+        .capacity(capacity::HOST_RESPONSE_BYTES)
+}
+
+/// One SYS_ECHO of `size` bytes (a pattern of round `i`), checked.
+fn echo_round(hub: &Hub, i: u32, size: usize) -> Result<Duration, hub_ncp::driver::Error> {
+    let data: Vec<u8> = (0..size)
+        .map(|k| (i as usize).wrapping_add(k * 7) as u8)
+        .collect();
     let t = Instant::now();
     let rsp = hub
         .client()
@@ -381,6 +467,133 @@ fn echo_round(hub: &Hub, i: u32) -> Result<Duration, hub_ncp::driver::Error> {
         return Err(hub_ncp::driver::Error::Other("echo mismatch".into()));
     }
     Ok(t.elapsed())
+}
+
+/// Echoes of `load`, `load.depth` at once, while `more(round)`; with
+/// `stop_on_error` no new round starts after one failed. Every round's
+/// result, in the order they ended.
+fn echo_rounds(
+    hub: &Hub,
+    load: EchoLoad,
+    stop_on_error: bool,
+    more: impl Fn(u32) -> bool + Sync,
+) -> Vec<Result<Duration, hub_ncp::driver::Error>> {
+    let next = AtomicU32::new(0);
+    let failed = AtomicBool::new(false);
+    let results = std::sync::Mutex::new(Vec::new());
+    std::thread::scope(|s| {
+        for _ in 0..load.depth {
+            s.spawn(|| {
+                loop {
+                    if stop_on_error && failed.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    if !more(i) {
+                        break;
+                    }
+                    let r = echo_round(hub, i, load.size);
+                    if r.is_err() {
+                        failed.store(true, Ordering::Relaxed);
+                    }
+                    results.lock().unwrap().push(r);
+                }
+            });
+        }
+    });
+    results.into_inner().unwrap()
+}
+
+/// `(median, worst)` of `times`.
+fn median_worst(times: &mut [Duration]) -> (Duration, Duration) {
+    times.sort_unstable();
+    let median = times.get(times.len() / 2).copied().unwrap_or_default();
+    (median, times.last().copied().unwrap_or_default())
+}
+
+/// Frames the ZRHP host core wrote (every `PortTx::write_all`): how many,
+/// the largest, and those longer than one 64-byte USB packet.
+static TX_WRITES: AtomicU64 = AtomicU64::new(0);
+static TX_LARGEST: AtomicUsize = AtomicUsize::new(0);
+static TX_OVER_64: AtomicU64 = AtomicU64::new(0);
+/// The serial radio's bytes per write (0: whole frames).
+static WRITE_CHUNK: AtomicUsize = AtomicUsize::new(0);
+
+/// A transmit half that counts what it writes ([`TX_WRITES`]).
+struct CountingTx<T>(T);
+
+impl<T: PortTx> PortTx for CountingTx<T> {
+    fn write_all(&mut self, data: &[u8]) -> io::Result<()> {
+        TX_WRITES.fetch_add(1, Ordering::Relaxed);
+        TX_LARGEST.fetch_max(data.len(), Ordering::Relaxed);
+        if data.len() > 64 {
+            TX_OVER_64.fetch_add(1, Ordering::Relaxed);
+        }
+        self.0.write_all(data)
+    }
+    fn set_line(&mut self, line: Line) -> io::Result<()> {
+        self.0.set_line(line)
+    }
+    fn line_rate(&self, line: Line) -> u32 {
+        self.0.line_rate(line)
+    }
+}
+
+/// What the host wrote since `before` (`TX_WRITES`, `TX_OVER_64`).
+fn tx_summary(before: (u64, u64)) -> String {
+    let chunk = match WRITE_CHUNK.load(Ordering::Relaxed) {
+        0 => "whole-frame writes".to_string(),
+        n => format!("write chunk {n} B"),
+    };
+    format!(
+        "{} frames, largest {} B, {} over 64 B ({chunk})",
+        TX_WRITES.load(Ordering::Relaxed) - before.0,
+        TX_LARGEST.load(Ordering::Relaxed),
+        TX_OVER_64.load(Ordering::Relaxed) - before.1
+    )
+}
+
+fn tx_snapshot() -> (u64, u64) {
+    (
+        TX_WRITES.load(Ordering::Relaxed),
+        TX_OVER_64.load(Ordering::Relaxed),
+    )
+}
+
+/// The NCP's link counters that tell of a damaged link (ZRHP 5.12).
+const NCP_LINK_COUNTERS: [(u16, &str); 6] = [
+    (0x0113, "rx_bad_frame"),
+    (0x0109, "naks_sent"),
+    (0x0119, "rx_overflow"),
+    (0x0114, "rx_duplicate"),
+    (0x0103, "tx_retransmissions"),
+    (0x0702, "busy_responses"),
+];
+
+/// The NCP's link and queue counters (`DIAG_GET_COUNTERS`), if it answers.
+fn ncp_counters(hub: &Hub) -> Option<Vec<(u16, u32)>> {
+    hub.diag_counters(0x01 | 0x40).ok()
+}
+
+/// What changed in [`NCP_LINK_COUNTERS`] since `before`.
+fn ncp_counters_delta(hub: &Hub, before: Option<&[(u16, u32)]>) -> String {
+    let (Some(before), Some(after)) = (before, ncp_counters(hub)) else {
+        return "unavailable".into();
+    };
+    let get = |l: &[(u16, u32)], id| l.iter().find(|(i, _)| *i == id).map(|(_, v)| *v);
+    let changed: Vec<String> = NCP_LINK_COUNTERS
+        .iter()
+        .filter_map(|&(id, name)| {
+            let (a, b) = (get(&after, id)?, get(before, id).unwrap_or(0));
+            // Counted again from 0 after an NCP restart.
+            Some(format!("{name} +{}", if a >= b { a - b } else { a }))
+        })
+        .collect();
+    if changed.is_empty() {
+        "no link counters reported".into()
+    } else {
+        changed.join(", ")
+    }
 }
 
 static HOLD_TRIAL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -429,33 +642,40 @@ fn run(hub: &Hub, mut args: Args) -> Result<(), String> {
             }
         }
         "echo" => {
+            let load = EchoLoad::parse(&mut args, response_budget(hub))?;
             let n = args.0.first().and_then(|s| s.parse().ok()).unwrap_or(10u32);
-            let mut worst = Duration::ZERO;
-            let mut total = Duration::ZERO;
             hub.client().take_latency();
-            for i in 0..n {
-                let d = echo_round(hub, i).map_err(|e| e.to_string())?;
-                worst = worst.max(d);
-                total += d;
+            let tx = tx_snapshot();
+            let t = Instant::now();
+            let results = echo_rounds(hub, load, true, |i| i < n);
+            let elapsed = t.elapsed();
+            let mut times = Vec::with_capacity(results.len());
+            for r in results {
+                times.push(r.map_err(|e| e.to_string())?);
             }
+            let total: Duration = times.iter().sum();
+            let rounds = times.len() as u32;
+            let (median, worst) = median_worst(&mut times);
             println!(
-                "echo x{n}: mean {:?} worst {worst:?}; {}",
-                total / n.max(1),
+                "echo x{rounds} ({load}) in {elapsed:?}: mean {:?} median {median:?} worst {worst:?}; {}",
+                total / rounds.max(1),
                 hub.client().take_latency()
             );
+            println!("host writes: {}", tx_summary(tx));
         }
         "soak" => {
+            let load = EchoLoad::parse(&mut args, response_budget(hub))?;
             let secs: u64 = args.0.first().and_then(|s| s.parse().ok()).unwrap_or(30);
+            let ncp_before = ncp_counters(hub);
+            let host_before = hub.client().counters();
+            let tx = tx_snapshot();
             let until = Instant::now() + Duration::from_secs(secs);
-            let (mut ok, mut failed, mut interrupted, mut worst) =
-                (0u64, 0u64, 0u64, Duration::ZERO);
-            let mut i = 0;
-            while Instant::now() < until {
-                match echo_round(hub, i) {
-                    Ok(d) => {
-                        ok += 1;
-                        worst = worst.max(d);
-                    }
+            let results = echo_rounds(hub, load, false, |_| Instant::now() < until);
+            let (mut failed, mut interrupted) = (0u64, 0u64);
+            let mut times = Vec::with_capacity(results.len());
+            for r in &results {
+                match r {
+                    Ok(d) => times.push(*d),
                     // In flight when the NCP rebooted: expected, not a failure.
                     Err(hub_ncp::driver::Error::LinkReset) => interrupted += 1,
                     Err(e) => {
@@ -463,14 +683,33 @@ fn run(hub: &Hub, mut args: Args) -> Result<(), String> {
                         log::warn!("echo: {e}");
                     }
                 }
-                i += 1;
             }
+            let (median, worst) = median_worst(&mut times);
             let s = hub.status();
             let c = hub.client().counters();
             println!(
-                "soak {secs} s: {ok} ok, {failed} failed, {interrupted} interrupted by NCP resets, worst {worst:?}; resumes {} NCP restarts {}; host link retx {} bad {} dup {}",
-                s.resumes, s.ncp_restarts, c.tx_retransmissions, c.rx_bad_frame, c.rx_duplicate
+                "soak {secs} s ({load}): {} rounds, {} ok, {failed} failed, {interrupted} interrupted by NCP resets",
+                results.len(),
+                times.len()
             );
+            println!("  latency: median {median:?} worst {worst:?}");
+            println!("  host writes: {}", tx_summary(tx));
+            println!(
+                "  host link: tx {} retx {} rto {} naks received {}; rx {} bad {} dup {}",
+                c.tx_frames.wrapping_sub(host_before.tx_frames),
+                c.tx_retransmissions
+                    .wrapping_sub(host_before.tx_retransmissions),
+                c.tx_rto_expiries.wrapping_sub(host_before.tx_rto_expiries),
+                c.naks_received.wrapping_sub(host_before.naks_received),
+                c.rx_frames.wrapping_sub(host_before.rx_frames),
+                c.rx_bad_frame.wrapping_sub(host_before.rx_bad_frame),
+                c.rx_duplicate.wrapping_sub(host_before.rx_duplicate)
+            );
+            println!(
+                "  NCP link: {}",
+                ncp_counters_delta(hub, ncp_before.as_deref())
+            );
+            println!("  resumes {} NCP restarts {}", s.resumes, s.ncp_restarts);
             if failed > 0 {
                 return Err("echo failures".into());
             }
@@ -717,6 +956,8 @@ struct ZnpSerial {
     reset: bool,
     /// `--znp-trace`: every byte written and read, logged.
     trace: bool,
+    /// Bytes per write (0: whole frames).
+    write_chunk: usize,
 }
 
 impl hub_znp::Transport for ZnpSerial {
@@ -725,7 +966,7 @@ impl hub_znp::Transport for ZnpSerial {
         if self.trace {
             log::info!("mt> {}", hex(data));
         }
-        self.port.write_all(data)?;
+        hub_host::serial::write_chunked(&mut self.port, data, self.write_chunk)?;
         self.port.flush()
     }
 
@@ -761,7 +1002,14 @@ impl hub_znp::Transport for ZnpSerial {
 /// `--backend znp`: the hub application on the ZNP backend, on a Z-Stack
 /// 3.x.0 coordinator at `serial` or on its simulated NCP (a network formed
 /// already). Only `serve`.
-fn run_znp(store: Store, sim: bool, sim_devices: bool, serial: Option<String>, mut args: Args) -> Result<(), String> {
+fn run_znp(
+    store: Store,
+    sim: bool,
+    sim_devices: bool,
+    serial: Option<String>,
+    write_chunk: WriteChunk,
+    mut args: Args,
+) -> Result<(), String> {
     let baud = args.value("--baud").and_then(|b| b.parse().ok()).unwrap_or(115_200u32);
     let reset = !args.flag("--no-reset");
     let trace = args.flag("--znp-trace");
@@ -788,8 +1036,16 @@ fn run_znp(store: Store, sim: bool, sim_devices: bool, serial: Option<String>, m
         // Released at once: an asserted DTR at a reset enters the ROM bootloader.
         let _ = port.write_data_terminal_ready(false);
         let _ = port.write_request_to_send(false);
+        let chunking = write_chunk.resolve(&path);
+        log::info!("{path}: {baud} Bd, {chunking}");
         let opts = hub_znp::coord::ZnpOptions { baud, ..Default::default() };
-        hub_app::Backend::znp(ZnpSerial { port, reset, trace }, hub_znp::SystemClock::default(), opts, store)
+        let port = ZnpSerial {
+            port,
+            reset,
+            trace,
+            write_chunk: chunking.bytes,
+        };
+        hub_app::Backend::znp(port, hub_znp::SystemClock::default(), opts, store)
     } else {
         return Err(format!("--backend znp needs --serial PATH or --sim\n{USAGE}"));
     };
@@ -1023,6 +1279,16 @@ fn main() -> ExitCode {
     let sim_ota = args.flag("--sim-ota");
     SIM_CRASH.store(args.flag("--sim-crash"), std::sync::atomic::Ordering::Relaxed);
     let _ = OTA_STORE.set(args.value("--ota-store"));
+    let write_chunk = match args.value("--write-chunk") {
+        None => WriteChunk::Auto,
+        Some(v) => match WriteChunk::parse(&v) {
+            Some(w) => w,
+            None => {
+                eprintln!("--write-chunk {v}: auto, or 0 to {MAX_WRITE_CHUNK} bytes");
+                return ExitCode::from(2);
+            }
+        },
+    };
     match args.value("--backend").as_deref() {
         None | Some("zrhp") => {}
         Some("ezsp") => {
@@ -1044,7 +1310,7 @@ fn main() -> ExitCode {
                 return ExitCode::from(2);
             }
             let serial = args.value("--serial");
-            return match run_znp(store, sim, sim_devices, serial, args) {
+            return match run_znp(store, sim, sim_devices, serial, write_chunk, args) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(e) => {
                     eprintln!("error: {e}");
@@ -1082,7 +1348,7 @@ fn main() -> ExitCode {
         sim_ncp = Some(s);
         let (rx, tx) = host.split();
         cfg.driver.lines = vec![Line::BR_DEFAULT];
-        Hub::start(cfg, rx, tx, None, store, urandom())
+        Hub::start(cfg, rx, CountingTx(tx), None, store, urandom())
     } else if let Some(t) = tcp {
         let link = match tcp_link(&t) {
             Ok(l) => l,
@@ -1093,7 +1359,14 @@ fn main() -> ExitCode {
         };
         hub_link::zrhp::driver(&mut cfg.driver, remote_baud.then_some(baud));
         cfg.remote = Some(std::sync::Arc::new(link.clone()));
-        let hub = Hub::start(cfg, link.port(), link.port(), None, store, urandom());
+        let hub = Hub::start(
+            cfg,
+            link.port(),
+            CountingTx(link.port()),
+            None,
+            store,
+            urandom(),
+        );
         hub_link::zrhp::attach(&link, &hub);
         let _ = REMOTE.set(link);
         hub
@@ -1124,10 +1397,13 @@ fn main() -> ExitCode {
             },
         ];
         cfg.driver.lines.dedup();
+        let chunking = write_chunk.resolve(&path);
+        log::info!("{path}: {baud} Bd, {chunking}");
+        WRITE_CHUNK.store(chunking.bytes, Ordering::Relaxed);
         Hub::start(
             cfg,
             SerialRx(rx),
-            SerialTx(port),
+            CountingTx(SerialTx(port, chunking.bytes)),
             Some(Box::new(BridgeLines(lines))),
             store,
             urandom(),
@@ -1174,5 +1450,46 @@ fn main() -> ExitCode {
             eprintln!("error: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn load(a: &str, budget: Option<u32>) -> Result<EchoLoad, String> {
+        let mut args = Args(a.split_whitespace().map(String::from).collect());
+        let load = EchoLoad::parse(&mut args, budget);
+        assert!(
+            args.0.iter().all(|a| !a.starts_with("--echo")),
+            "{a}: options left"
+        );
+        load
+    }
+
+    #[test]
+    fn echo_sizes_and_depths() {
+        assert_eq!(load("100", None), Ok(EchoLoad { size: 32, depth: 1 }));
+        assert_eq!(
+            load("--echo-size 64 --echo-depth 8", None),
+            Ok(EchoLoad { size: 64, depth: 8 })
+        );
+        for bad in ["--echo-size 65", "--echo-size 0", "--echo-size 300"] {
+            assert!(
+                load(bad, None).unwrap_err().contains("1 to 64 bytes"),
+                "{bad}"
+            );
+        }
+        assert!(load("--echo-depth 0", None).is_err());
+        // Within the NCP's response budget (zigbee-rs NCP: 896 B) only.
+        assert_eq!(
+            load("--echo-size 64 --echo-depth 12", Some(896)),
+            Ok(EchoLoad {
+                size: 64,
+                depth: 12
+            })
+        );
+        let e = load("--echo-size 64 --echo-depth 13", Some(896)).unwrap_err();
+        assert!(e.contains("936 B") && e.contains("BUSY"), "{e}");
     }
 }

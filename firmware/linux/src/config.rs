@@ -9,7 +9,7 @@ use std::fmt;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
-use hub_host::serial::Flow;
+use hub_host::serial::{Flow, MAX_WRITE_CHUNK, WriteChunk};
 
 /// The default configuration file, read when it exists.
 pub const DEFAULT_FILE: &str = "/etc/zigbee-rs-hub/config.toml";
@@ -40,6 +40,10 @@ serial-over-TCP bridge. Every option is also a configuration file key
                        radio only, never asked by auto; experimental)
   --baud N             serial rate (default 115200)
   --flow F             none (default), rtscts, xonxoff (EZSP only)
+  --write-chunk N      bytes of a frame written at once to a serial radio:
+                       auto (default: 64 on a SEGGER J-Link VCOM, as the
+                       nRF52840 DK's, else whole frames), 0 (whole frames)
+                       to 4096
   --reset R            none (default), dtr-rts: reset the radio through DTR
                        and RTS at start and when it is silent (the
                        auto-reset circuit of the SONOFF ZBDongle-E/-P and
@@ -215,6 +219,8 @@ pub struct Config {
     /// `baud` was set (a remote radio's link is paced by it only then).
     pub baud_set: bool,
     pub flow: Flow,
+    /// Bytes of a frame per write to a serial radio.
+    pub write_chunk: WriteChunk,
     pub reset: Reset,
     /// Open a lost serial port again.
     pub serial_reopen: bool,
@@ -245,6 +251,7 @@ impl Default for Config {
             baud: 115_200,
             baud_set: false,
             flow: Flow::None,
+            write_chunk: WriteChunk::Auto,
             reset: Reset::None,
             serial_reopen: true,
             exit_on_radio_loss: Some(std::time::Duration::from_secs(DEFAULT_RADIO_LOSS_S)),
@@ -279,6 +286,7 @@ const KEYS: &[&str] = &[
     "backend",
     "baud",
     "flow",
+    "write_chunk",
     "reset",
     "serial_reopen",
     "exit_on_radio_loss",
@@ -554,6 +562,10 @@ impl Config {
                 self.baud_set = true;
             }
             "flow" => self.flow = Flow::parse(v).ok_or_else(|| bad("none, rtscts or xonxoff"))?,
+            "write_chunk" => {
+                self.write_chunk = WriteChunk::parse(v)
+                    .ok_or_else(|| bad(&format!("auto, or 0 to {MAX_WRITE_CHUNK} bytes")))?
+            }
             "reset" => self.reset = Reset::parse(v).ok_or_else(|| bad("none or dtr-rts"))?,
             "serial_reopen" => {
                 self.serial_reopen = boolean(v).ok_or_else(|| bad("true or false"))?
@@ -659,11 +671,19 @@ impl Config {
         }
     }
 
-    /// The configuration as `--check-config` prints it (no token).
+    /// The configuration as `--check-config` prints it (no token); `auto`
+    /// with what it picks for a serial radio.
     pub fn describe(&self) -> String {
         let radio = self.radio.as_ref().map_or("-".into(), Radio::to_string);
+        let write_chunk = match (&self.radio, self.write_chunk) {
+            (Some(Radio::Serial(path)), WriteChunk::Auto) => match WriteChunk::Auto.resolve(path) {
+                c if c.bytes == 0 => "auto (whole frames)".to_string(),
+                c => format!("auto ({} B: SEGGER J-Link VCOM)", c.bytes),
+            },
+            (_, w) => w.to_string(),
+        };
         format!(
-            "config file: {}\ndata_dir: {}\nlisten: {}\nradio: {radio}\nbackend: {}\nbaud: {}\nflow: {}\nreset: {}\nserial_reopen: {}\nexit_on_radio_loss: {}\ntoken: {}\nlog_level: {}\nota_store_mb: {}\ntrusted_proxy: {}\nha_discovery: {}\n",
+            "config file: {}\ndata_dir: {}\nlisten: {}\nradio: {radio}\nbackend: {}\nbaud: {}\nflow: {}\nwrite_chunk: {write_chunk}\nreset: {}\nserial_reopen: {}\nexit_on_radio_loss: {}\ntoken: {}\nlog_level: {}\nota_store_mb: {}\ntrusted_proxy: {}\nha_discovery: {}\n",
             self.file
                 .as_ref()
                 .map_or("none".into(), |p| p.display().to_string()),
@@ -825,6 +845,60 @@ mod tests {
                 .unwrap_err()
                 .contains("seconds")
         );
+    }
+
+    #[test]
+    fn write_chunks() {
+        let c = load("--radio /dev/ttyACM0", &[], None).unwrap();
+        assert_eq!(c.write_chunk, WriteChunk::Auto);
+        let c = load("--radio /dev/ttyACM0 --write-chunk 64", &[], None).unwrap();
+        assert_eq!(c.write_chunk, WriteChunk::Bytes(64));
+        assert!(c.describe().contains("\nwrite_chunk: 64\n"));
+        // The command line over the environment over the file; 0 is a
+        // setting of its own (not auto).
+        let toml = "radio = \"/dev/ttyACM0\"\nwrite_chunk = 32\n";
+        let file = Some(("/etc/z.toml", toml));
+        let env = [("ZRH_CONFIG", "/etc/z.toml")];
+        assert_eq!(
+            load("", &env, file).unwrap().write_chunk,
+            WriteChunk::Bytes(32)
+        );
+        let env = [("ZRH_CONFIG", "/etc/z.toml"), ("ZRH_WRITE_CHUNK", "0")];
+        assert_eq!(
+            load("", &env, file).unwrap().write_chunk,
+            WriteChunk::Bytes(0)
+        );
+        let c = load("--write-chunk=auto", &env, file).unwrap();
+        assert_eq!(c.write_chunk, WriteChunk::Auto);
+        let json = r#"{"radio": "/dev/ttyACM0", "write_chunk": "auto"}"#;
+        let c = load("--config /o.json", &[], Some(("/o.json", json))).unwrap();
+        assert_eq!(c.write_chunk, WriteChunk::Auto);
+        let json = r#"{"radio": "/dev/ttyACM0", "write_chunk": 64}"#;
+        let c = load("--config /o.json", &[], Some(("/o.json", json))).unwrap();
+        assert_eq!(c.write_chunk, WriteChunk::Bytes(64));
+        for bad in ["-1", "4097", "64B", "yes"] {
+            let e = load(
+                &format!("--radio /dev/ttyACM0 --write-chunk {bad}"),
+                &[],
+                None,
+            )
+            .unwrap_err();
+            assert!(e.contains("auto, or 0 to 4096 bytes"), "{bad}: {e}");
+        }
+        // auto for a serial radio: what it picks (a J-Link by its by-id
+        // name on Linux); for other radios as set.
+        let jlink = "--radio /dev/serial/by-id/usb-SEGGER_J-Link_000683221804-if00";
+        let d = load(jlink, &[], None).unwrap().describe();
+        if cfg!(target_os = "linux") {
+            assert!(
+                d.contains("\nwrite_chunk: auto (64 B: SEGGER J-Link VCOM)\n"),
+                "{d}"
+            );
+        } else {
+            assert!(d.contains("\nwrite_chunk: auto (whole frames)\n"), "{d}");
+        }
+        let d = load("--radio sim", &[], None).unwrap().describe();
+        assert!(d.contains("\nwrite_chunk: auto\n"), "{d}");
     }
 
     #[test]

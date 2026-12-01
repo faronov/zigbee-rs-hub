@@ -18,6 +18,10 @@ backend = "auto"
 baud = 115200
 # none, rtscts, xonxoff (EZSP only: SONOFF ZBDongle-E's EmberZNet images).
 flow = "none"
+# Bytes of a frame written to a serial radio at once, one write each: auto
+# (64 on a SEGGER J-Link VCOM such as the nRF52840 DK's, else whole frames),
+# or 0 (whole frames) to 4096.
+# write_chunk = "auto"
 # none, dtr-rts (the reset circuit of the SONOFF ZBDongle-E/-P; znp: RTS to
 # RESET with DTR released).
 reset = "none"
