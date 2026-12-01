@@ -1380,9 +1380,13 @@ const DIFF="shard 44: SHA-256 differs from the installed manifest",BANK=["get ba
             // image folder. The fallback icon's SVG namespace is a name,
             // not a fetch, as is the release page a crash report's text
             // names.
+            // The releases mirror (Settings › Hub firmware, "Check online":
+            // the browser reads it, the 4 MB hub has no TLS) is the one
+            // fetch outside the hub, on a click only.
             let page = b
                 .page
                 .replacen("\"https://www.zigbee2mqtt.io/images/devices/\"", "", 1)
+                .replacen("REL=\"https://faronov.github.io/zigbee-rs/flasher/\"", "", 1)
                 .replace("xmlns=\"http://www.w3.org/2000/svg\"", "");
             let mut all = page.clone();
             for m in &b.modules {
@@ -1397,7 +1401,9 @@ const DIFF="shard 44: SHA-256 differs from the installed manifest",BANK=["get ba
             // hub's paths are relative to the page (Home Assistant's
             // ingress serves it under a path of its own).
             assert!(all.match_indices("import(").all(|(i, _)| all[i..].starts_with("import(\"./zdefc/")));
-            assert!(page.match_indices("fetch(").all(|(i, _)| page[i..].starts_with("fetch(\"ui/\"+UIB+\"/\"+n+\".js\")")));
+            let fetches = ["fetch(\"ui/\"+UIB+\"/\"+n+\".js\")", "fetch(\"status\",", "fetch(\"./\",", "fetch(REL+", "fetch(o.url)"];
+            assert!(page.match_indices("fetch(").all(|(i, _)| fetches.iter().any(|f| page[i..].starts_with(f))));
+            assert!(page.match_indices("XMLHttpRequest").all(|(i, _)| page[i..].starts_with("XMLHttpRequest;x.open(\"POST\",\"upload\")")));
             for m in &b.modules {
                 let ok = |i: usize| m.name == "catalog" && m.js[i..].starts_with("fetch(ct.config.base_url+");
                 assert!(m.js.match_indices("fetch(").all(|(i, _)| ok(i)), "{}: fetch", m.name);

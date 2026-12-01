@@ -193,10 +193,12 @@ progress{width:12em}
 <!-- gateway:start -->
 <label id="gfl" class="hide"><input type="checkbox" id="gfs"> Replace SONOFF's firmware (then only USB returns to it)</label>
 <!-- gateway:end -->
-<button class="p" id="gfb">Update</button><span id="gfp" class="mut"></span></div></section>
+<button class="p" id="gfb">Update</button><span id="gfp" class="mut"></span></div>
+<div class="row acts"><button id="gfc">Check online</button><span id="gfo" class="mut"></span><button class="p hide" id="gfi">Install</button></div></section>
 <section class="card f-ncp_update"><h2 id="gnt">Zigbee radio firmware</h2><dl class="kv" id="gnc"></dl>
 <p class="mut">The file goes onto the radio through its bootloader. The network is backed up and kept first; the hub restarts on the new firmware and puts the network back.</p>
-<div class="row acts"><input id="gnf" type="file" accept=".gbl,.bin"><button id="gnu">Upload</button><button class="d" id="gnb">Flash…</button><button id="gnr" class="hide">Restore network</button><span id="gnp" class="mut"></span></div></section>
+<div class="row acts"><input id="gnf" type="file" accept=".gbl,.bin"><button id="gnu">Upload</button><button class="d" id="gnb">Flash…</button><button id="gnr" class="hide">Restore network</button><span id="gnp" class="mut"></span></div>
+<div class="row acts"><span id="gno" class="mut"></span><button class="hide" id="gni">Install from GitHub</button></div></section>
 <section class="card"><h2>Hub</h2><dl class="kv" id="ssys"></dl>
 <div class="row acts f-wifi"><input id="wss" placeholder="Wi-Fi SSID" maxlength="32"><input id="wpw" type="password" placeholder="Wi-Fi password"><button id="wb">Save Wi-Fi</button></div>
 <div class="row acts" id="tzr"><label>Time zone <input id="tzn" list="tzl" size="20" placeholder="e.g. Europe/Berlin"></label><button id="tzu">Use this browser's zone</button><datalist id="tzl"></datalist></div>
@@ -847,8 +849,8 @@ $("#tkb").onclick=()=>{if(!confirm("Create a new API token? Other clients (Home 
 $("#rbb").onclick=()=>{if(confirm("Reboot the hub?"))act("hub/reboot").then(()=>toast("Rebooting…")).catch(()=>{})};
 // Firmware: the hub's own (firmware/*) and its radio's (ncp/update/*).
 let gfw={},gnc={},gfB=n=>({size:n});const gnChip=()=>gnc.chip||"MG24";
-const gfTrial={pending:"on trial for a minute (a reset boots the previous firmware)",no_rollback:"none (old bootloader: flash over USB once)"};
-function loadFw(){if(has("firmware"))call("firmware/status").then(f=>{gfw=f;kv($("#gfw"),[["Running",f.version+" ("+f.running+")"],["Update writes",f.target+(f.target_holds?", now "+f.target_holds:"")],["Rollback",gfTrial[f.trial]],["Busy",f.busy],["Written",f.ready_version&&f.ready_version+": reboot to start it"]]);
+const gfTrial={pending:"on trial for a minute (a reset before it confirms itself goes back)",no_rollback:"none (old bootloader: flash over USB once)"};
+function loadFw(){if(has("firmware"))call("firmware/status").then(f=>{gfw=f;kv($("#gfw"),f.method=="safeboot"?[["Running",f.version],["Updater",f.safeboot],["Last good",f.last_good],["Last update",f.last_update],["Rollback",gfTrial[f.trial]]]:[["Running",f.version+" ("+f.running+")"],["Update writes",f.target+(f.target_holds?", now "+f.target_holds:"")],["Rollback",gfTrial[f.trial]],["Busy",f.busy],["Written",f.ready_version&&f.ready_version+": reboot to start it"]]);
 // gateway:start
  $("#gfl").classList.toggle("hide",!f.replaces_stock);
 // gateway:end
@@ -856,20 +858,46 @@ function loadFw(){if(has("firmware"))call("firmware/status").then(f=>{gfw=f;kv($
 function loadNcp(){if(has("ncp_update"))call("ncp/update/status").then(n=>{gnc=n;const b=n.backend||{},u=n.update||{},i=n.image,j=n.job||{};$("#gnt").textContent="Zigbee radio firmware ("+gnChip()+")";
  kv($("#gnc"),[["Backend",b.running&&b.running+" ("+b.why+")"],["NCP",b.found],["Stored image",i&&(i.kind=="zrhp"?"zigbee-rs "+i.fw:i.kind+(i.app_version?" "+i.app_version:""))+", "+i.size+" B"+(i.known?" ("+i.known+")":"")],["Flashing",j.running&&j.phase+", "+Math.round(j.sent*100/(j.total||1))+" %"],["Last update",u.message],["Network",u.restore&&u.restore!="none"&&u.restore+(u.restore_message?": "+u.restore_message:"")]]);
  $("#gnr").classList.toggle("hide",!n.restore_offered);if(j.running)setTimeout(loadNcp,2000)}).catch(()=>{})}
-$("#gnu").onclick=e=>{const f=$("#gnf").files[0];if(f)busy(e.target,f.arrayBuffer().then(async b=>{const u=new Uint8Array(b),p=$("#gnp");await call("ncp/update/begin",{size:u.length});
+async function gnUp(u,sha256){const p=$("#gnp");await call("ncp/update/begin",{size:u.length,sha256});
  for(let at=0;at<u.length;at+=4096){await call("ncp/update/chunk",{offset:at,data:b64(u.subarray(at,at+4096))});p.textContent=Math.round(Math.min(at+4096,u.length)*100/u.length)+" %"}
- const r=await call("ncp/update/end");p.textContent="";toast(r.note);loadNcp()})).catch(x=>{$("#gnp").textContent="";toast(x.message)})};
+ const r=await call("ncp/update/end");p.textContent="";loadNcp();return r}
+$("#gnu").onclick=e=>{const f=$("#gnf").files[0];if(f)busy(e.target,f.arrayBuffer().then(b=>gnUp(new Uint8Array(b))).then(r=>toast(r.note))).catch(x=>{$("#gnp").textContent="";toast(x.message)})};
 $("#gnb").onclick=e=>{const i=gnc.image;if(!i)return toast("Upload an image first");const z=i.kind=="zrhp";
  if(confirm("Flash "+(z?"zigbee-rs "+i.fw:"this "+i.kind+" image (not a zigbee-rs NCP)")+" onto the "+gnChip()+"? The network is backed up first; the hub restarts on the new firmware."))busy(e.target,act("ncp/update/start",{confirm:true,foreign:!z}).then(()=>{toast("Flashing…");loadNcp()})).catch(()=>{})};
 $("#gnr").onclick=e=>{if(confirm("Put the network kept before the update onto the NCP?"))busy(e.target,act("ncp/update/restore",{confirm:true}).then(()=>setTimeout(loadNcp,3000))).catch(()=>{})};
-async function gfUp(u){const p=$("#gfp");await call("firmware/begin",gfB(u.length));
+async function gfUp(u,sha256){const p=$("#gfp");await call("firmware/begin",Object.assign(gfB(u.length),{sha256}));
  for(let at=0;at<u.length;at+=4096){await call("firmware/chunk",{offset:at,data:b64(u.subarray(at,at+4096))});p.textContent=Math.round(Math.min(at+4096,u.length)*100/u.length)+" %"}
  const r=await call("firmware/end");p.textContent="";toast(r.version+" written, rebooting");return act("hub/reboot")}
 $("#gfb").onclick=e=>{const f=$("#gff").files[0];if(!f)return;
 // gateway:start
  if(gfw.replaces_stock&&!$("#gfs").checked)return toast("This update replaces SONOFF's firmware: tick the box first");
 // gateway:end
- if(confirm("Update the hub with "+f.name+" and reboot into it?"))busy(e.target,f.arrayBuffer().then(b=>gfUp(new Uint8Array(b)))).catch(x=>{$("#gfp").textContent="";toast(x.message)})};
+ if(confirm("Update the hub with "+f.name+" and reboot into it?"))busy(e.target,gfw.method=="safeboot"?sbRun({for:"upload"},f):f.arrayBuffer().then(b=>gfUp(new Uint8Array(b)))).catch(gfErr)};
+const gfErr=x=>{$("#gfp").textContent="";toast(x.message)},sleep=ms=>new Promise(r=>setTimeout(r,ms));
+// The safeboot layout (docs/safeboot.md): the hub reboots into its updater, which takes the upload (or downloads the
+// signed release) on the same address; this page follows the updater's status until the hub is back, then reloads.
+const sbSt=()=>fetch("status",{cache:"no-store"}).then(r=>r.ok&&r.json()).then(s=>s&&s.mode=="safeboot"&&s,()=>0);
+async function sbRun(req,file){const say=t=>$("#gfp").textContent=t;await act("firmware/safeboot",req);say("Rebooting into the updater…");let s,t=Date.now();
+ while(!(s=await sbSt())){if(Date.now()-t>15e4)throw Error("the updater does not answer: open this address again in a minute");await sleep(2e3)}
+ if(file)await new Promise((ok,no)=>{const x=new XMLHttpRequest;x.open("POST","upload");x.setRequestHeader("Authorization","Bearer "+localStorage.getItem("zrhToken"));
+  x.upload.onprogress=e=>say("Uploading "+Math.round(e.loaded*100/e.total)+" %");x.onload=()=>x.status==200?ok():no(Error(x.responseText));x.onerror=()=>no(Error("upload failed"));x.send(file)});
+ while(s=await sbSt()){if(s.state=="failed")throw Error("updater: "+s.message);say("Updater: "+s.message+(s.total?", "+Math.round(s.done*100/s.total)+" %":""));await sleep(2e3)}
+ say("Starting the hub…");for(t=Date.now();Date.now()-t<12e4;await sleep(3e3))if(await fetch("./",{cache:"no-store"}).then(r=>r.ok,()=>0)&&!await sbSt())return location.reload();throw Error("the hub is not back yet")}
+// Releases of both repositories from the GitHub Pages mirror (CORS open), read by this browser on "Check online" only
+// (the 4 MB hub has no TLS): the page's one fetch outside the hub besides the catalog mirror.
+const REL="https://faronov.github.io/zigbee-rs/flasher/",verOf=v=>(/\d+\.\d+\.\d+[^\s)]*/.exec(v||"")||[""])[0],
+ newer=(a,b)=>{const n=v=>v.split("-")[0].split(".").map(Number),x=n(a),y=n(b);for(let i=0;i<3;i++)if(x[i]!=y[i])return x[i]>y[i];return!a.includes("-")&&b.includes("-")};
+let rel={};
+function relFind(d,prod,board){const p=d.products.find(p=>p.product==prod);for(const r of p?p.releases:[]){const b=!r.prerelease&&r.boards.find(b=>b.id==board),f=b&&b.files.find(f=>f.role=="app");if(f)return{tag:r.tag,v:r.version,f,url:REL+"releases/"+r.tag+"/"+f.name}}}
+const relBytes=o=>fetch(o.url).then(r=>r.arrayBuffer()).then(b=>{if(b.byteLength!=o.f.size)throw Error(o.f.name+": "+b.byteLength+" B, the release says "+o.f.size);return new Uint8Array(b)});
+$("#gfc").onclick=e=>busy(e.target,fetch(REL+"releases.json",{cache:"no-store"}).then(r=>r.json()).then(d=>{const h=rel.hub=relFind(d,"zigbee-rs-hub",gfw.board),hv=verOf(gfw.version),hn=h&&newer(h.v,hv);
+ $("#gfo").textContent=h?(hn?h.tag+" is out (running "+hv+")":"up to date ("+h.tag+")"):"no release for "+gfw.board;$("#gfi").classList.toggle("hide",!hn);
+ const n=rel.ncp=/H2/.test(gnChip())&&relFind(d,"zrhp-ncp","thread-br-h2-ncp"),nv=verOf(gnc.backend&&gnc.backend.found),nn=n&&nv&&newer(n.v,nv);
+ $("#gno").textContent=n?(nn?n.tag+" is out (running "+nv+")":"up to date ("+n.tag+")"):"";$("#gni").classList.toggle("hide",!nn)})).catch(x=>toast("Releases: "+x.message));
+$("#gfi").onclick=e=>{const h=rel.hub;if(h&&confirm("Install "+h.tag+"? "+(gfw.method=="safeboot"?"The hub reboots into its updater, which downloads the signed release and checks it.":"The hub downloads it through this browser and reboots into it.")))
+ busy(e.target,gfw.method=="safeboot"?sbRun({for:"online",tag:h.tag}):relBytes(h).then(u=>gfUp(u,h.f.sha256))).catch(gfErr)};
+$("#gni").onclick=e=>{const n=rel.ncp;if(n&&confirm("Download "+n.tag+" and flash it onto the H2? The network is backed up first; the hub restarts on the new firmware."))
+ busy(e.target,relBytes(n).then(u=>gnUp(u,n.f.sha256)).then(()=>act("ncp/update/start",{confirm:true})).then(()=>{toast("Flashing…");loadNcp()})).catch(x=>{$("#gnp").textContent="";toast(x.message)})};
 const fwOn=onTab.settings;onTab.settings=()=>{fwOn();if(authed){loadFw();loadNcp()}};
 // gateway:start
 // Gateway (Dongle-M): the files partition claim; SONOFF's application in the other slot.
