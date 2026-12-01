@@ -24,6 +24,7 @@ use hub_link::{TcpConfig, TcpLink};
 use hub_ncp::lifecycle::{Hub, HubConfig, Rng};
 use hub_ncp::transport::{Line, NcpControl};
 use hub_store::Store;
+use hub_znp::host::DynTransport;
 use serde_json::{Value as J, json};
 
 use crate::config::{self, Config, Radio, Reset};
@@ -392,10 +393,12 @@ pub fn start(cfg: &Config, data: &DataDir, store: Store, rng: Rng) -> Result<Sta
             };
             info.znp_link = Some(report.clone());
             match src {
+                // Boxed ports: the backend's code once for both.
                 Source::Serial(link) => {
                     opts.baud = cfg.baud;
                     opts.flow_control = cfg.flow == Flow::RtsCts;
-                    let port = ZnpPort::new(link.port(), cfg.reset == Reset::DtrRts);
+                    let port: DynTransport =
+                        Box::new(ZnpPort::new(link.port(), cfg.reset == Reset::DtrRts));
                     info.serial = Some(link);
                     Backend::znp(port, hub_znp::SystemClock::default(), opts, store)
                 }
@@ -407,7 +410,8 @@ pub fn start(cfg: &Config, data: &DataDir, store: Store, rng: Rng) -> Result<Sta
                     hub_link::znp::attach(&link, &report);
                     opts.baud = remote_baud(cfg).unwrap_or(0);
                     opts.remote = Some(Arc::new(link.clone()));
-                    let b = Backend::znp(link.port(), hub_znp::SystemClock::default(), opts, store);
+                    let port: DynTransport = Box::new(link.port());
+                    let b = Backend::znp(port, hub_znp::SystemClock::default(), opts, store);
                     info.tcp = Some(link.clone());
                     b.remote(link)
                 }

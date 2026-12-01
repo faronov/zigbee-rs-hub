@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use hub_app::backend::select::{self, Detection, Found, Probe, ProbeTimes, Prober, Setting};
 use hub_link::TcpLink;
 use hub_ncp::transport::{Line, NcpControl};
+use hub_znp::host::DynTransport;
 use serde_json::{Value as J, json};
 
 use crate::serial::SerialLink;
@@ -66,12 +67,15 @@ impl Prober for PortProber<'_> {
             }
             // The port as it is: no line touched (an asserted DTR at a
             // reset would hold a CC2652 in its ROM bootloader).
+            // Boxed, as the backend's: the host's code once.
             (Probe::Znp, Port::Serial(s)) => {
-                select::probe_znp(s.port(), hub_znp::SystemClock::default(), times)
+                let port: DynTransport = Box::new(s.port());
+                select::probe_znp(port, hub_znp::SystemClock::default(), times)
             }
             (Probe::Znp, Port::Tcp(t)) => {
                 times.znp_window = times.znp_window.max(ZNP_REMOTE_WINDOW);
-                select::probe_znp(t.port(), hub_znp::SystemClock::default(), times)
+                let port: DynTransport = Box::new(t.port());
+                select::probe_znp(port, hub_znp::SystemClock::default(), times)
             }
         }
     }

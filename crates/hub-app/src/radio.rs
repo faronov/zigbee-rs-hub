@@ -187,7 +187,9 @@ fn probe_on(link: &hub_link::TcpLink, baud: Option<u32>, cookie: u32, connect: D
         use crate::backend::select::ProbeTimes;
         // A ping's answer crosses the LAN twice: two seconds of pings.
         let times = ProbeTimes { znp_window: Duration::from_secs(2), ..ProbeTimes::default() };
-        match crate::backend::select::probe_znp(link.port(), hub_znp::SystemClock::default(), times) {
+        // Boxed, as the backend's: the host's code once.
+        let port: hub_znp::host::DynTransport = Box::new(link.port());
+        match crate::backend::select::probe_znp(port, hub_znp::SystemClock::default(), times) {
             Ok(f) => return Ok(f),
             Err(e) => why.push(format!("Z-Stack: {e}")),
         }
