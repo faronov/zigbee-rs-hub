@@ -1,0 +1,25 @@
+<dl class="kv" id="rdk"></dl>
+<p class="warn hide" id="rdw"></p>
+<div class="row"><label>Radio <select id="rdr"><option value="local">this board's own</option><option value="tcp">remote, over TCP</option></select></label><input id="rdh" placeholder="bridge host or IP" size="16"><input id="rdp" type="number" class="num" placeholder="6638"></div>
+<div class="row"><label>Backend <select id="rdb"></select></label><label>Bridge UART <input id="rdu" type="number" class="num" placeholder="unknown"> Bd</label></div>
+<p class="mut">A radio behind a serial-over-TCP bridge (ESPHome stream_server, XZG/ZigStar, Tasmota), as Zigbee2MQTT's <code>tcp://host:6638</code>. Plain TCP without authentication: keep it on a trusted LAN; Ethernet on the bridge if it can. One client at a time: stop Zigbee2MQTT or ZHA first. A radio with another network leaves the hub's devices alone until you restore the hub's network or a backup onto it, or reset its network (Network). Applies after a restart.</p>
+<div class="row acts"><button class="p" id="rds">Save</button><button id="rdx" class="hide">Restart now</button><span id="rdm" class="mut"></span></div>
+<script>
+// ---- Settings › Zigbee radio (docs/remote-radio.md) ----
+// A module in the page's scope (index.html ui()), with `radio` only: the
+// board's own radio or a remote one over TCP (hub/radio, hub/radio/set;
+// `auto` asks the radio when saved).
+function rdLoad(){return call("hub/radio").then(r=>{const n=r.running||{},c=r.configured||{},m=/^tcp:\/\/(\[[^\]]+\]|[^:/]+):(\d+)/.exec(c.radio||"");
+ kv($("#rdk"),[["Running",n.radio=="local"?"this board's radio ("+n.backend+")":n.radio+" ("+n.backend+"), "+n.state+(n.state!="connected"&&n.last_error?": "+n.last_error:"")],["After a restart",r.restart_required&&c.radio+(m?" ("+(c.backend=="auto"?"auto: "+(c.detected||"?"):c.backend)+")":"")]]);
+ const w=$("#rdw");w.textContent=n.warning||"";w.classList.toggle("hide",!n.warning);
+ $("#rdr").value=m?"tcp":"local";$("#rdh").value=m?m[1].replace(/[[\]]/g,""):"";$("#rdp").value=m?m[2]:"";$("#rdu").value=c.baud||"";
+ const b=$("#rdb");b.textContent="";for(const o of["auto",...r.backends])b.append(el("option",{},o));b.value=c.backend||"auto";
+ $("#rdx").classList.toggle("hide",!r.restart_required);rdSh()}).catch(()=>{})}
+function rdSh(){const t=$("#rdr").value=="tcp";for(const i of["#rdh","#rdp","#rdb","#rdu"])$(i).disabled=!t}
+$("#rdr").onchange=rdSh;
+$("#rds").onclick=e=>{const t=$("#rdr").value=="tcp",h=$("#rdh").value.trim(),p={radio:t?"tcp://"+(h.includes(":")?"["+h+"]":h)+":"+($("#rdp").value||6638):"local"};
+ if(t){p.backend=$("#rdb").value;const u=+$("#rdu").value;if(u)p.baud=u}
+ $("#rdm").textContent=t&&p.backend=="auto"?"asking the radio…":"";
+ busy(e.target,act("hub/radio/set",p).then(r=>{$("#rdm").textContent=r.found?"found: "+r.found:"";toast("Saved: restart the hub to switch");rdLoad()})).catch(()=>$("#rdm").textContent="")};
+$("#rdx").onclick=e=>{if(confirm("Restart the hub on the radio set? Its network stays on the radio it was on."))busy(e.target,act("hub/reboot").then(()=>toast("Restarting…"))).catch(()=>{})};
+</script>

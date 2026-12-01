@@ -16,7 +16,7 @@ use std::io;
 use std::sync::Arc;
 
 use hub_coord::{
-    BackendConfig, CoordStatus, Coordinator, EventQueue, NetworkAdmin, NetworkOwnership,
+    BackendConfig, BackendKind, CoordStatus, Coordinator, EventQueue, NetworkAdmin, NetworkOwnership,
     RadioControl, RegistryState,
 };
 use hub_store::KvStore;
@@ -81,6 +81,15 @@ pub trait Records: KvStore {
     /// requests meanwhile and sends them only once they are verified.
     fn deciding(&self) -> bool {
         false
+    }
+
+    /// Why `network/registry/adopt` and `clear` cannot make the records the
+    /// running network's now (`None`: they can). ZRHP: an NCP that is not
+    /// the store's ([`Ownership::Mismatch`](hub_coord::Ownership)) runs a
+    /// network the store does not hold (keys, frame counters); only a
+    /// restore or a network reset replaces it.
+    fn adopt_refused(&self) -> Option<&'static str> {
+        None
     }
 
     /// Whether `network/form` may take the records (it asks no
@@ -158,4 +167,23 @@ pub struct Backend {
     /// Wi-Fi coexistence, for the firmware's Wi-Fi callbacks
     /// ([`App::radio`](crate::App::radio)); `None`: the NCP has none.
     pub radio: Option<Arc<dyn RadioControl>>,
+    /// Which backend.
+    pub kind: BackendKind,
+    /// The remote radio's link when the backend runs on one
+    /// ([`Backend::remote`]): its status in `hub/info`, `network/info`,
+    /// `network/diagnostics` and `hub/system`.
+    #[cfg(feature = "remote-radio")]
+    pub remote: Option<hub_link::TcpLink>,
+}
+
+#[cfg(feature = "remote-radio")]
+impl Backend {
+    /// This backend on a remote radio over `link`: no Wi-Fi coexistence
+    /// (the radio is not wired to this board's Wi-Fi), the link's status
+    /// reported.
+    pub fn remote(mut self, link: hub_link::TcpLink) -> Backend {
+        self.radio = None;
+        self.remote = Some(link);
+        self
+    }
 }

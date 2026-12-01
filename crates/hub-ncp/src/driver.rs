@@ -709,12 +709,22 @@ pub fn encode_body<'a, T: Wire<'a>>(body: &T) -> Result<Vec<u8>, Error> {
 
 /// Start the reader and driver threads. `cookie` must be random, non-zero
 /// and new for every start (spec 5.5).
-pub fn start<R, T>(
-    cfg: DriverConfig,
-    mut rx: R,
-    tx: T,
-    cookie: u32,
-) -> (Client, Receiver<DriverEvent>)
+///
+/// # Panics
+///
+/// When a thread cannot be started ([`try_start`] says so instead).
+pub fn start<R, T>(cfg: DriverConfig, rx: R, tx: T, cookie: u32) -> (Client, Receiver<DriverEvent>)
+where
+    R: PortRx + 'static,
+    T: PortTx + 'static,
+{
+    try_start(cfg, rx, tx, cookie).expect("zrhp driver threads")
+}
+
+/// [`start`], or the error of a thread that could not be started (no
+/// memory for its stack): a probe made while the hub runs gives up
+/// instead of ending the hub.
+pub fn try_start<R, T>(cfg: DriverConfig, mut rx: R, tx: T, cookie: u32) -> std::io::Result<(Client, Receiver<DriverEvent>)>
 where
     R: PortRx + 'static,
     T: PortTx + 'static,
@@ -738,10 +748,7 @@ where
     };
 
     let reader_shared = shared.clone();
-    thread::Builder::new()
-        .name("zrhp-rx".into())
-        .stack_size(4096)
-        .spawn(move || {
+    hub_coord::thread::spawn("zrhp-rx", 4096, move || {
             let _ = rx.clear_input();
             let mut buf = vec![0u8; 1024];
             while !reader_shared.stop.load(Ordering::SeqCst) {
@@ -761,16 +768,17 @@ where
                 }
             }
             reader_shared.reader_done.store(true, Ordering::SeqCst);
-        })
-        .expect("zrhp reader thread");
+    })?;
 
     let stack = cfg.stack_size;
-    thread::Builder::new()
-        .name("zrhp-link".into())
-        .stack_size(stack)
-        .spawn(move || Driver::new(cfg, tx, cookie, events_tx, shared).run(inputs))
-        .expect("zrhp driver thread");
-    (client, events)
+    let stop = shared.clone();
+    let spawned = hub_coord::thread::spawn("zrhp-link", stack, move || Driver::new(cfg, tx, cookie, events_tx, shared).run(inputs));
+    if let Err(e) = spawned {
+        // The reader ends at its next read.
+        stop.stop.store(true, Ordering::SeqCst);
+        return Err(e);
+    }
+    Ok((client, events))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

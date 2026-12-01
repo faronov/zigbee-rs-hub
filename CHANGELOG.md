@@ -39,6 +39,37 @@ install instructions and the list of merged pull requests. A pre-release
 
 ### New
 
+- **Crash reports** (API 1.7, [`docs/crash-reports.md`](docs/crash-reports.md)).
+  A crash leaves a report that names the firmware that crashed (version,
+  commit, `-dirty` for a modified tree, ELF SHA-256, release build or not:
+  a report survives a reflash, and until now a later build showed an
+  older build's crash as its own), when (the crashed
+  boot's ID, uptime and time), why (panic, watchdog; the exception, abort
+  or assert text; the Rust panic message, now with its thread, which the
+  hub showed only at the boot right after), where (task, registers and a
+  backtrace of up to 16 frames), the failed allocations and the last log
+  lines before the crash (kept across the reset in RTC memory). The hub
+  keeps the last three until they are cleared (as the JSON it serves:
+  replies are written around the stored text, `no_space` rather than an
+  abort when memory is short); Settings › Diagnostics › Crashes shows them
+  with **Copy report** (Markdown with the decode commands, written by the
+  page) and, on the Thread BR board's S3, **Download coredump** (the
+  core dump in flash was readable only from a flash backup, and nothing
+  said which crash wrote it). Every release now has
+  `zigbee-rs-hub-<version>-elf.tar.zst` with the images' ELFs to decode
+  them. Home Assistant (integration 0.10.0) raises a repair issue per
+  crash. API: `hub/crash`, `hub/crash/coredump`, `hub/crash/ack`,
+  `hub/crash/clear`, the event `crash_updated`, `crash` in `hub/system`
+  also on the Dongle Max.
+- **Only real crashes count as crashes.** `hub/system` `crash.reset` tells
+  a panic or watchdog crash from an external reset (EN, JTAG, a flash
+  tool), a brownout or a software restart; a watchdog reset the panic
+  handler never saw (a debugger's) no longer counts toward the S3's crash
+  streak (safe mode) or the Dongle Max's ZRHP crash guard.
+- Rust threads have their names as FreeRTOS tasks (`zrhp-link`,
+  `hub-app`, `hub-mqtt`, …) instead of `pthread` for all of them: in crash
+  reports, core dumps and `hub cpu`.
+
 - **NCP health watchdog** (S3 with the H2, Dongle Max on ZRHP and on
   EmberZNet): an NCP whose link still answers but whose Zigbee stack is
   stuck is reset. Since 0.4.2 the Dongle Max keeps a running zigbee-rs NCP
@@ -59,6 +90,39 @@ install instructions and the list of merged pull requests. A pre-release
   (`watchdog`: resets, the last reason, the backoff, what holds it) and
   in the network log (`ncp_reset`).
 
+- **Remote radio over TCP** ([docs/remote-radio.md](docs/remote-radio.md)):
+  the hub can run on a Zigbee radio behind a serial-over-TCP bridge on the
+  LAN (ESPHome `stream_server`, XZG/ZigStar, Tasmota; Zigbee2MQTT's
+  `tcp://host:6638`) instead of its board's own, e.g. the radio of an old
+  ESP32 gateway too small for the hub. Settings › **Zigbee radio**: the
+  bridge's address, the backend (`auto` asks the radio when saved), the
+  bridge's UART rate if known; it applies after a restart. ZRHP (zigbee-rs
+  NCP) radios in the Thread BR and Dongle Max images (not the SLZB-06's:
+  its own radio is the point of that board, and it has no PSRAM; the
+  build feature `remote-radio`); EmberZNet (EZSP) radios on the Dongle
+  Max (the EZSP backend does not fit the Thread BR images; Z-Stack radios
+  not yet: the ZNP backend is in no image). The board's own radio is held
+  in reset meanwhile (bridge mode and `hub rom` unaffected on the Thread BR
+  board; the MG24's firmware update refused on the Dongle Max). A dropped
+  connection is a silent radio: requests end by their deadlines, the link
+  reconnects by itself (keepalive, `TCP_NODELAY`) and the session resumes;
+  there is no hardware reset over TCP (software resets only, also for the
+  NCP health watchdog, which waits while the connection is down) and no
+  firmware update of a remote radio. The hub's records stay: a remote
+  radio with another network meets the ownership checks of a radio swap,
+  nothing is overwritten without your confirmation. Protocol errors on the
+  stream (Zigbee2MQTT still connected to the bridge), or a bridge that
+  closes every connection at once (its one client slot taken), raise a
+  warning; such short connections are retried with a growing delay, not
+  in a loop, and the warning ends once a connection proves stable. The
+  Thread BR images have 16 sockets instead of 10 (the web server's took
+  all 10; the gateway images had 13), for the link, the probe of `auto`
+  and MQTT next to the web server. The bridges are plain TCP without
+  authentication: keep them on a trusted LAN, Ethernet recommended. API
+  1.8: `hub/radio`, `hub/radio/set`, and the link's status as `radio` in
+  `hub/info`, `network/info`, `network/diagnostics` and `hub/system`.
+  `hubctl --tcp HOST[:PORT]`.
+
 ### Experimental
 
 - **Experimental no-PSRAM profile** for classic ESP32 gateways
@@ -75,7 +139,39 @@ install instructions and the list of merged pull requests. A pre-release
 - Every image: a device takes about a quarter less memory (its resolution
   no longer keeps a second copy of each entity).
 
+### Changes
+
+- **Less RAM per device.** The device engine keeps one copy of each
+  entity definition for every device that uses it (all devices of a
+  model, and generic entities such as link quality or temperature that
+  devices of different models share), keeps each device in an allocation
+  of its own, and keeps what most devices never have (refused catalog
+  definitions, warnings, self-description, reporting readbacks, hub
+  options, Tuya and import bookkeeping) out of the device until it is
+  needed. A device takes about half of the engine's memory it took (a
+  32-bit build with plugs, lights and sensors: 15.2 → 7.9 KB per device,
+  7.0 KB with the no-PSRAM profile's 8 diagnostics frames; with Tuya and
+  other catalog devices: 24.7 → 9.3 KB). Nothing changes in the API or in
+  what the hub stores.
+- **Compact entity states and device records.** An entity keeps its
+  value, its parts and its two times in 56 bytes (what few entities have,
+  such as event attributes, a write in flight or the user's name, only
+  when they have it), and its uid is made when needed instead of kept;
+  the attribute cache packs each attribute's key and support into one
+  word and keeps values only where there are some; configure op keys and
+  results, part names, definition IDs and hashes are shared texts; the
+  diagnostics frames are kept as bytes. Engine memory per device halves
+  again (32-bit: plugs, lights and sensors 7.9 → 4.0 KB, 3.7 KB with 8
+  frames; Tuya and other catalog devices 9.3 → 4.7 KB). The API and what
+  the hub stores are unchanged.
+
 ### Fixes
+
+- Log lines between a restart and the application's start were stamped
+  with the UTC time as local time (two hours early in Eastern Europe), and
+  lines before SNTP with the clock kept over the restart, which a long
+  reset leaves minutes off; until SNTP has set the clock and the time zone
+  is applied, lines now carry the uptime (`+12.345`).
 
 - **Edit loads the whole automation into the form.** Up to 0.4.4 the
   Automations tab's Edit filled in only the name, the mode and the JSON:
@@ -119,6 +215,26 @@ install instructions and the list of merged pull requests. A pre-release
   `wifi clear` at every start, until the crash guard booted the safe
   mode. The network stack now starts with the hub (S3 and Dongle Max): a
   connection made before the network is up fails and is retried.
+- **The NCP's devices are read again right after an NCP reset.** When the
+  hub's read of the NCP's device list (devices the NCP knows and the hub
+  does not are added, removed ones skipped) was lost to an NCP reset or
+  a lost link, the next NCP session waited 30 seconds before reading it
+  again. The 30 seconds now apply only within the session whose read
+  failed; a new session reads at once. This also made the test of a
+  removed device after an NCP reset fail now and then.
+
+- **A zigbee-rs NCP that is not the hub's leaves the hub's records alone**
+  (found while testing the remote radio): an NCP whose network or store is
+  another's (a swapped H2, a remote radio with its own network) got the
+  hub's device traffic and had its devices imported and its events (joins,
+  frame counter checkpoints) written into the hub's store. Now the hub
+  reports `ownership: mismatch` with the records `unverified`
+  (read-only), sends nothing and stores nothing until a restore or a
+  network reset makes that network the hub's, as EmberZNet NCPs already
+  did. `network/registry/adopt` and `clear` are refused meanwhile
+  (`registry_read_only`, pointing to restore or reset) instead of
+  answering success with nothing changed (`clear` deleted the records,
+  the last backup with them, for no effect).
 
 ## 0.4.4 (2026-11-29)
 

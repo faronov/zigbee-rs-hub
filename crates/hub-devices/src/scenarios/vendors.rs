@@ -683,7 +683,7 @@ fn self_describing_zigbee_rs_device() {
     let sim = sim_join_one(&mut hub, dev, T0);
     let id = "zb:6d6b000000000001";
     let d = hub.device(id).unwrap();
-    assert!(d.schema.error.is_none(), "{:?}", d.schema.error);
+    assert!(d.cold.schema.error.is_none(), "{:?}", d.cold.schema.error);
     assert_eq!(
         d.resolution.layers.last().unwrap().source,
         crate::model::LayerSource::SelfDescription
@@ -723,7 +723,7 @@ fn self_describing_zigbee_rs_device() {
     {
         let d = hub.device_mut(id).unwrap();
         let i = d.entity_index(&format!("{id}:1:temperature")).unwrap();
-        d.entities[i].user_name = Some("Desk".into());
+        d.entities[i].cold.user_name = Some("Desk".into());
     }
     let snap =
         crate::persist::DeviceSnapshot::from_bytes(&hub.snapshot_device(id).unwrap().to_bytes())
@@ -745,7 +745,7 @@ fn self_describing_zigbee_rs_device() {
         crate::model::LayerSource::SelfDescription
     );
     let (_, e) = restored.entity(&format!("{id}:1:temperature")).unwrap();
-    assert_eq!(e.user_name.as_deref(), Some("Desk"));
+    assert_eq!(e.cold.user_name.as_deref(), Some("Desk"));
     assert!(restored.transport.sent.is_empty(), "restore sends nothing");
     // Reports are dispatched to the restored entities.
     restored.on_aps_indication(
@@ -768,7 +768,7 @@ fn self_describing_zigbee_rs_device() {
     bad.attrs.insert((1, 0xFC6B, 0x0100, m), ostr(&[0u8; 48]));
     sim_join_one(&mut hub2, bad, T0);
     let d = hub2.device(id).unwrap();
-    assert!(d.schema.error.is_some());
+    assert!(d.cold.schema.error.is_some());
     assert!(keys(&hub2, id).contains(&"1:temperature".to_string()));
     assert!(!keys(&hub2, id).contains(&"1:report_interval".to_string()));
 }
@@ -835,8 +835,8 @@ fn yaml_and_cbor_paths_agree() {
                 .iter()
                 .map(|e| {
                     (
-                        e.uid.clone(),
-                        hub.state_of(&e.uid).unwrap()["state"].clone(),
+                        e.uid(id),
+                        hub.state_of(&e.uid(id)).unwrap()["state"].clone(),
                     )
                 })
                 .collect::<Vec<_>>()

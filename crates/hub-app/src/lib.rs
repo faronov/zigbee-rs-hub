@@ -18,8 +18,10 @@
 //! | [`migrate`] | the import document of a migration from Zigbee2MQTT or ZHA (`network/import`) |
 //! | `ota` | (feature `ota`) OTA Upgrade server (cluster 0x0019, `hub-ota`): streamed images, `ota/*` requests, `ota` topic |
 //! | `ota_store` | (feature `ota-store`) the image store in the inactive app slot, its lock against the hub's own update |
+//! | [`crash`] | crash reports: the firmware's record of a crashed boot kept in the host store (the last 3), its Markdown report, the core dump's place in flash |
 //! | [`topology`] | network map: coordinator tables and Mgmt_Lqi/Mgmt_Rtg over the air |
 //! | [`platform`] | what the app needs from the machine ([`Platform`]), log ring |
+//! | [`radio`] | the radio setting (the board's NCP or a remote radio over TCP, `hub/radio`), the remote radio's status |
 //!
 //! The network side of the WebSocket JSON API (a desktop server in
 //! `hubctl serve`, `esp_http_server` on the S3) only moves text frames
@@ -31,6 +33,7 @@ pub mod backend;
 pub mod automations;
 pub mod catalog;
 pub mod clock;
+pub mod crash;
 pub mod jobs;
 pub mod jw;
 pub mod laststate;
@@ -41,6 +44,8 @@ pub mod ota;
 #[cfg(feature = "ota-store")]
 pub mod ota_store;
 pub mod platform;
+#[cfg(feature = "remote-radio")]
+pub mod radio;
 pub mod registry;
 pub mod removed;
 pub mod topology;
@@ -50,7 +55,7 @@ pub use app::{App, AppConfig, AppStatus, CatalogSetup, Pieces, RequestHook, Sess
 pub use backend::{Backend, NcpNvRecords, Records};
 #[cfg(feature = "ota-store")]
 pub use ota_store::OtaFlash;
-pub use platform::{LogRing, Platform};
+pub use platform::{KeptLog, LogRing, Platform};
 
 // The app on the ZRHP host core and its simulated NCP (`App::start`).
 #[cfg(all(test, feature = "ota", feature = "zrhp"))]

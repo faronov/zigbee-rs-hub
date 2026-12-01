@@ -38,7 +38,6 @@
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::thread;
 use std::time::{Duration, Instant};
 
 use hub_coord::{
@@ -235,11 +234,7 @@ impl ZrhpCoordinator {
             aps_slots: None,
             busy_until: None,
         };
-        thread::Builder::new()
-            .name("zrhp-pump".into())
-            .stack_size(PUMP_STACK)
-            .spawn(move || pump.run())
-            .expect("zrhp pump thread");
+        hub_coord::thread::spawn("zrhp-pump", PUMP_STACK, move || pump.run()).expect("zrhp pump thread");
         Self {
             hub,
             events,
@@ -821,6 +816,7 @@ impl Pump {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::thread;
     use crate::lifecycle::FormRequest;
     use crate::store::Store;
     use crate::tests::{T, start};

@@ -815,19 +815,20 @@ impl<T: ZigbeeTransport> Hub<T> {
         if !hub_vals.is_empty() {
             let d = self.devices.get_mut(&did).unwrap();
             for (k, v) in hub_vals {
-                d.options.insert(k, v.clone());
+                d.cold.options.insert(k, v.clone());
                 set_value(d, i, None, v, now);
             }
             self.publish_state(uid);
         }
         if let Some(s) = plan.reset_after_s {
             if let Some(d) = self.devices.get_mut(&did) {
-                d.entities[i].state.reset_at = Some(now + s * 1000);
+                d.entities[i].state.cold.reset_at = Some(now + s * 1000);
             }
         }
         if queued {
             if let Some(d) = self.devices.get_mut(&did) {
-                d.entities[i].state.pending = Some(json!({"command": command, "params": params}));
+                d.entities[i].state.cold.pending =
+                    Some(json!({"command": command, "params": params}));
             }
             self.publish_state(uid);
         }
@@ -858,7 +859,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             .devices
             .get(&did)
             .ok_or_else(|| ApiError::new("not_found", uid.to_string()))?;
-        if !d.entities.iter().any(|e| e.uid == uid) {
+        if !d.entities.iter().any(|e| e.is(&d.id, uid)) {
             return Err(ApiError::new("not_found", uid.to_string()));
         }
         if d.sleepy() || d.gp.is_some() {
@@ -877,7 +878,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         let e = self
             .devices
             .get(&did)
-            .and_then(|d| d.entities.iter().find(|e| e.uid == uid))
+            .and_then(|d| d.entities.iter().find(|e| e.is(&d.id, uid)))
             .ok_or_else(|| ApiError::new("not_found", uid.to_string()))?;
         let mut reads: VecMap<(u8, u16, Option<u16>), Vec<u16>> = VecMap::new();
         let mut tuya = false;
@@ -923,7 +924,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             .filter(|(_, d)| d.interview == InterviewStep::Done && d.gp.is_none())
             .flat_map(|(id, d)| d.entities.iter().map(move |e| (id, e)))
             .filter(|(_, e)| (e.state.last_reported.is_none() || e.state.restored) && !e.orphaned)
-            .map(|(id, e)| (id.clone(), e.uid.clone()))
+            .map(|(id, e)| (id.clone(), e.uid(id)))
             .collect();
         uids.iter()
             .filter(|(id, uid)| self.read_entity(id, uid, now).is_ok())
@@ -943,7 +944,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                     .filter(|e| {
                         (e.state.last_reported.is_none() || e.state.restored) && !e.orphaned
                     })
-                    .map(|e| e.uid.clone())
+                    .map(|e| e.uid(&d.id))
                     .collect()
             })
             .unwrap_or_default();
@@ -970,10 +971,10 @@ impl<T: ZigbeeTransport> Hub<T> {
             .entity_index(uid)
             .ok_or_else(|| ApiError::new("not_found", uid.to_string()))?;
         if let Some(n) = name {
-            d.entities[i].user_name = n;
+            d.entities[i].cold.user_name = n;
         }
         if let Some(en) = enabled {
-            d.entities[i].user_enabled = Some(en);
+            d.entities[i].cold.user_enabled = Some(en);
         }
         if let Some(v) = value {
             if !matches!(d.entities[i].r.def.value.binding, Binding::Hub { .. }) {
@@ -984,7 +985,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             }
             let v = Value::from_json(v);
             let key = d.entities[i].r.def.key.clone();
-            d.options.insert(key, v.clone());
+            d.cold.options.insert(key, v.clone());
             set_value(d, i, None, v, now);
         }
         let rec = d.entities[i].record(&did);

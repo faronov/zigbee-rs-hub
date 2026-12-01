@@ -414,7 +414,8 @@ fn approximate_definition_is_recorded_kept_and_rechecked() {
     );
     let d = hub.device(ID).unwrap();
     let ids = |d: &crate::device::Device| {
-        d.refused
+        d.cold
+            .refused
             .iter()
             .map(|r| (r.id.clone(), r.shard))
             .collect::<Vec<_>>()
@@ -464,8 +465,8 @@ fn approximate_definition_is_recorded_kept_and_rechecked() {
     let mut same = hub_with(&[]);
     same.restore_device(snap.clone(), None, T0).unwrap();
     let d = same.device(ID).unwrap();
-    assert_eq!((d.refused.len(), d.refused_version), (2, 8));
-    assert_eq!(d.refused[p3].requires, ["template.hue_light"]);
+    assert_eq!((d.cold.refused.len(), d.refused_version), (2, 8));
+    assert_eq!(d.cold.refused[p3].requires, ["template.hue_light"]);
     // A family template's sub-name (what the `tuya` code lacked): kept by
     // a build with the same template code, checked again by another (one
     // that may implement it now).
@@ -474,14 +475,18 @@ fn approximate_definition_is_recorded_kept_and_rechecked() {
     let mut same = hub_with(&[]);
     same.restore_device(sub.clone(), None, T0).unwrap();
     let d = same.device(ID).unwrap();
-    assert_eq!(d.refused[p3].requires, ["template.tuya.tuya_light"]);
-    assert!(!d.refused_recheck);
+    assert_eq!(d.cold.refused[p3].requires, ["template.tuya.tuya_light"]);
+    assert!(!d.cold.refused_recheck);
     sub.refused[p3].templates ^= 1;
     let mut other = hub_with(&[]);
     other.restore_device(sub, None, T0).unwrap();
     let d = other.device(ID).unwrap();
     assert_eq!(
-        (d.refused.len(), d.refused_version, d.refused_recheck),
+        (
+            d.cold.refused.len(),
+            d.refused_version,
+            d.cold.refused_recheck
+        ),
         (1, 0, true)
     );
     // By one that has it: plug_3 is dropped (to be fetched now), every
@@ -491,28 +496,36 @@ fn approximate_definition_is_recorded_kept_and_rechecked() {
     newer.restore_device(snap, None, T0).unwrap();
     let d = newer.device(ID).unwrap();
     assert_eq!(
-        d.refused.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+        d.cold
+            .refused
+            .iter()
+            .map(|r| r.id.as_str())
+            .collect::<Vec<_>>(),
         ["future/x"]
     );
     assert_eq!(
         (
             d.refused_version,
             d.refused_checked.len(),
-            d.refused_recheck
+            d.cold.refused_recheck
         ),
         (0, 0, true)
     );
     // The flag stays until every shard of the device is checked (a shard
     // checked for another device sharing it does not end the recheck).
     newer.note_refused(ID, 9, 0x10, &both, true, vec![]);
-    assert!(newer.device(ID).unwrap().refused_recheck);
+    assert!(newer.device(ID).unwrap().cold.refused_recheck);
     newer.note_refused(ID, 9, 0x20, &both, true, vec![]);
-    assert!(!newer.device(ID).unwrap().refused_recheck);
+    assert!(!newer.device(ID).unwrap().cold.refused_recheck);
     // A new fingerprint (re-interview): no shard counts as checked.
     assert_eq!(hub.device(ID).unwrap().refused_checked, [0x20]);
     hub.device_mut(ID).unwrap().fp.app_version = Some(70);
     hub.resolve_device(ID, T0 + 1);
     let d = hub.device(ID).unwrap();
     assert_eq!((d.refused_version, d.refused_checked.len()), (0, 0));
-    assert_eq!(d.refused.len(), 1, "what was found stays until checked");
+    assert_eq!(
+        d.cold.refused.len(),
+        1,
+        "what was found stays until checked"
+    );
 }

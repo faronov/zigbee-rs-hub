@@ -304,11 +304,19 @@ pub struct ProbeTimes {
     pub ezsp_reset_retries: u8,
     /// ZRHP: time on each line for a session.
     pub zrhp_per_line: std::time::Duration,
+    /// ZRHP: stack of the probe's link driver thread (the backend's by
+    /// default; a probe made while the hub runs takes less).
+    pub zrhp_stack: usize,
 }
 
 impl Default for ProbeTimes {
     fn default() -> Self {
-        ProbeTimes { ezsp_rstack_ms: 1500, ezsp_reset_retries: 1, zrhp_per_line: std::time::Duration::from_millis(1800) }
+        ProbeTimes {
+            ezsp_rstack_ms: 1500,
+            ezsp_reset_retries: 1,
+            zrhp_per_line: std::time::Duration::from_millis(1800),
+            zrhp_stack: 32 * 1024,
+        }
     }
 }
 
@@ -354,9 +362,11 @@ where
         auto_ready: true,
         // The NCP's log, its boot records first, is the backend's.
         log_credits: 0,
+        stack_size: times.zrhp_stack,
         ..DriverConfig::default()
     };
-    let (client, _events) = hub_ncp::driver::start(cfg, rx, tx, cookie.max(1));
+    let (client, _events) =
+        hub_ncp::driver::try_start(cfg, rx, tx, cookie.max(1)).map_err(|e| format!("the ZRHP probe's threads: {e}"))?;
     let got = client.wait_state(times.zrhp_per_line * n, |s| matches!(s, SessionState::Ready | SessionState::Incompatible));
     let session = client.session();
     // The port is the next probe's or the backend's: both threads have

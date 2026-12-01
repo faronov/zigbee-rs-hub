@@ -707,14 +707,14 @@ fn configure_group_step_follows_the_membership_outcome() {
     hub.on_outcome(id, Terminal::Refused(CoordError::Busy).into(), T0);
     let d = hub.device(IDR).unwrap();
     assert_eq!(d.diag.configure[key], "FAILURE");
-    assert!(d.warnings.contains(&"configure_failed".to_string()));
+    assert!(d.cold.warnings.contains(&"configure_failed".to_string()));
     // Retried after the back-off; done once the NCP took it.
     hub.tick(T0 + 61_000);
     let id = group_req(&mut hub);
     hub.on_outcome(id, Terminal::Done(Reply::None).into(), T0 + 61_000);
     let d = hub.device(IDR).unwrap();
     assert_eq!(d.diag.configure[key], "SUCCESS");
-    assert!(d.warnings.is_empty(), "{:?}", d.warnings);
+    assert!(d.cold.warnings.is_empty(), "{:?}", d.cold.warnings);
     assert_eq!(d.interview, InterviewStep::Done);
 }
 

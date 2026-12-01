@@ -230,13 +230,21 @@ impl<T: ZigbeeTransport> Hub<T> {
         {
             dev.fp = own.fp.clone();
             dev.attrs = own.attrs.clone();
-            dev.pinned = own.pinned.clone();
+            dev.cold.pinned = own.cold.pinned.clone();
         }
         let r = self.resolution_of(&dev);
         ImportPreview {
             action,
-            vendor: r.vendor.clone().or(dev.fp.manufacturer_name.clone()),
-            model: r.model.clone().or(dev.fp.model_id.clone()),
+            vendor: r
+                .vendor
+                .as_deref()
+                .map(String::from)
+                .or(dev.fp.manufacturer_name.clone()),
+            model: r
+                .model
+                .as_deref()
+                .map(String::from)
+                .or(dev.fp.model_id.clone()),
             entities: r.entities.len(),
             layers: r.layers,
         }
@@ -304,10 +312,10 @@ impl<T: ZigbeeTransport> Hub<T> {
         let Some(d) = self.devices.get_mut(id) else {
             return;
         };
-        if d.imported == 0 || d.import_contacted || d.gp.is_some() {
+        if d.imported == 0 || d.cold.import_contacted || d.gp.is_some() {
             return;
         }
-        d.import_contacted = true;
+        d.cold.import_contacted = true;
         if d.interview_partial || d.fp.endpoints.is_empty() {
             // The source never finished its interview.
             d.imported = 0;
@@ -321,7 +329,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                 if sleepy {
                     // Asleep when a slot frees: its next wake tries again.
                     if let Some(d) = self.devices.get_mut(id) {
-                        d.import_contacted = false;
+                        d.cold.import_contacted = false;
                     }
                 } else if !self.import_queue.iter().any(|q| q == id) {
                     self.import_queue.push_back(id.to_string());
@@ -340,13 +348,13 @@ impl<T: ZigbeeTransport> Hub<T> {
         let mut hub_side = false;
         if let Some(d) = self.devices.get_mut(id) {
             let ops = build_ops(d, coord, hub_ep, &DevEnv { dev: d, now, tz });
-            d.configure.hash = Some(configure_hash(&ops));
+            d.configure.hash = Some(configure_hash(&ops).into());
             for op in ops {
                 // The hub endpoint's group joins are the hub's: they run.
                 if matches!(op.kind, super::OpKind::Group { .. }) {
                     hub_side = true;
                 } else {
-                    d.configure.done.insert(op.key, true);
+                    d.configure.done.insert(op.key.into(), true);
                 }
             }
             d.imported = 0;
@@ -380,7 +388,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                 continue;
             }
             if d.sleepy() && now > d.awake_until {
-                d.import_contacted = false;
+                d.cold.import_contacted = false;
                 continue;
             }
             self.import_reconfigure(&id, now);
@@ -398,14 +406,14 @@ impl<T: ZigbeeTransport> Hub<T> {
             .values()
             .find(|d| {
                 d.imported != 0
-                    && !d.import_contacted
+                    && !d.cold.import_contacted
                     && d.gp.is_none()
                     && !d.sleepy()
                     && d.available
-                    && d.import_probes < IMPORT_PROBE_TRIES
-                    && d.import_probe_at.is_none_or(|t| {
+                    && d.cold.import_probes < IMPORT_PROBE_TRIES
+                    && d.cold.import_probe_at.is_none_or(|t| {
                         now.saturating_sub(t)
-                            >= IMPORT_PROBE_RETRY_MS << d.import_probes.saturating_sub(1)
+                            >= IMPORT_PROBE_RETRY_MS << d.cold.import_probes.saturating_sub(1)
                     })
             })
             .map(|d| d.id.clone());
@@ -416,8 +424,8 @@ impl<T: ZigbeeTransport> Hub<T> {
         let Some(d) = self.devices.get_mut(&id) else {
             return;
         };
-        d.import_probe_at = Some(now);
-        d.import_probes += 1;
+        d.cold.import_probe_at = Some(now);
+        d.cold.import_probes += 1;
         // Its answer is the contact that verifies it (or starts the
         // interview of an unfinished record).
         let basic = !d.interview_partial

@@ -454,8 +454,8 @@ impl Ota {
             .iter()
             .filter_map(|(id, d)| {
                 let ep = d.reading?;
-                match engine.device(id)?.attrs.map.get(&(ep, CLUSTER, attr::CURRENT_FILE_VERSION, None))?.value {
-                    Some(ZclValue::Uint(v)) => Some((id.clone(), v as u32)),
+                match engine.device(id)?.attrs.get(&(ep, CLUSTER, attr::CURRENT_FILE_VERSION, None))?.value {
+                    Some(&ZclValue::Uint(v)) => Some((id.clone(), v as u32)),
                     _ => None,
                 }
             })
@@ -550,7 +550,7 @@ impl Ota {
                 Action::ReadVersion { device, ep } => {
                     // A fresh answer replaces the cached value.
                     if let Some(d) = engine.device_mut(&device) {
-                        d.attrs.map.remove(&(ep, CLUSTER, attr::CURRENT_FILE_VERSION, None));
+                        d.attrs.remove(&(ep, CLUSTER, attr::CURRENT_FILE_VERSION, None));
                     }
                     // Attributes of the client cluster: server → client.
                     let header = ZclHeader {

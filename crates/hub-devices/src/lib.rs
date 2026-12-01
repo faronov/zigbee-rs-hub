@@ -20,6 +20,7 @@
 pub mod api;
 pub mod bankcat;
 pub mod codec;
+pub mod cold;
 pub mod commands;
 pub mod configure;
 #[cfg(feature = "advanced")]
@@ -30,6 +31,7 @@ pub mod fingerprint;
 pub mod generic;
 pub mod gp;
 pub mod hub;
+pub mod intern;
 pub mod last_values;
 pub mod model;
 pub mod persist;

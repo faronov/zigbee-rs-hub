@@ -19,7 +19,7 @@ pub use zrh_espapp::logs::{init_logger, network_changed as wifi_changed};
 pub struct S3;
 
 fn reboot_soon(why: &'static str) {
-    let _ = std::thread::Builder::new().stack_size(3072).spawn(move || {
+    let _ = hub_coord::thread::spawn("reboot", 3072, move || {
         info!("{why}: rebooting in 1 s");
         // The API reply goes out first.
         std::thread::sleep(Duration::from_secs(1));
@@ -40,15 +40,9 @@ impl hub_app::Platform for S3 {
             "persisted_mode": match mode::stored() { Some(Mode::Hub) => "hub", Some(Mode::Bridge) => "bridge", None => "unknown" },
             "wifi": net::info(),
             "reset_reason": unsafe { sys::esp_reset_reason() },
-            // The previous boot's crash: the Rust panic message (this boot
-            // only), the last ESP-IDF panic record (until a power-on) and
-            // the crashed boots in a row (0 after 10 min up).
-            "crash": {
-                "crashed": tbr_bridge::recovery::crashed_last_boot(),
-                "streak": crate::crash_streak(),
-                "panic": zrh_espapp::cpanic::last_panic(),
-                "exception": zrh_espapp::cpanic::last(),
-            },
+            // The previous boot's crash (cpanic::system_json) and the
+            // crashed boots in a row (0 after 10 min up).
+            "crash": zrh_espapp::cpanic::system_json(),
             "build": {"features": crate::resources::features(), "psram": crate::resources::psram_mode()},
             "memory_mode": r.memory_mode(),
             "limits": {
@@ -57,6 +51,7 @@ impl hub_app::Platform for S3 {
                 "ws_total_bytes": r.ws_total_bytes,
             },
         });
+        v["crash"]["streak"] = crate::crash_streak().into();
         #[cfg(feature = "ota")]
         {
             v["limits"]["ota_streams"] = r.ota_streams.into();
@@ -97,7 +92,37 @@ impl hub_app::Platform for S3 {
         logs::lines(max)
     }
     fn features(&self) -> Vec<&'static str> {
-        vec!["wifi", "reboot", "mode", "logs", "token_rotate", "time"]
+        let mut f = vec!["wifi", "reboot", "mode", "logs", "token_rotate", "time", "crash"];
+        if cfg!(feature = "remote-radio") {
+            f.push("radio");
+        }
+        f
+    }
+    fn take_crash(&self) -> Option<hub_app::crash::Report> {
+        zrh_espapp::cpanic::take_report()
+    }
+    fn firmware(&self) -> Option<hub_app::crash::Firmware> {
+        Some(zrh_espapp::cpanic::firmware_id())
+    }
+    fn coredump(&self) -> Option<hub_app::crash::Coredump> {
+        zrh_espapp::coredump::info()
+    }
+    fn coredump_read(&self, offset: usize, buf: &mut [u8]) -> Result<usize, String> {
+        zrh_espapp::coredump::read(offset, buf)
+    }
+    fn coredump_erase(&self) -> Result<(), String> {
+        zrh_espapp::coredump::erase()
+    }
+    fn boot_id(&self) -> Option<u32> {
+        Some(zrh_espapp::cpanic::boot_id())
+    }
+    #[cfg(feature = "remote-radio")]
+    fn radio_setting(&self) -> Option<String> {
+        crate::radio::stored()
+    }
+    #[cfg(feature = "remote-radio")]
+    fn set_radio_setting(&self, json: &str) -> Result<(), String> {
+        crate::radio::store(json)
     }
     fn time_source(&self) -> Option<&'static str> {
         logs::time_source()

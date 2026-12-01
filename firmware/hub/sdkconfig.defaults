@@ -56,10 +56,20 @@ CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
 CONFIG_LIBC_NEWLIB_NANO_FORMAT=y
 CONFIG_LWIP_IPV6=n
 
-# ESP-IDF assert() without its message: abort() at the failing PC (the
-# core dump and the UART0 backtrace still locate it with the ELF). Saves
-# 49 KB of flash and 5 KB of internal RAM (IRAM and DRAM strings).
+# ESP-IDF assert() without its message: abort() at the failing PC. The
+# crash report names the abort's caller (the assert's place) and the
+# release's ELF turns it into file and line (docs/crash-reports.md).
+# Measured with crash reports (4 MB octal image): the messages would cost
+# 48 KiB of flash and 4.8 KiB of internal RAM (2.6 KiB IRAM, 2.3 KiB DRAM).
 CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_SILENT=y
+
+# Sockets: the HTTP server's 7 (`hub_core::resources`) and its 3 internal
+# ones, the MQTT client, a remote radio's link and the probe of
+# `hub/radio/set` (`docs/remote-radio.md`), and headroom (the default 10
+# were all the HTTP server's). Each costs 20 B of internal RAM (lwIP's
+# socket table, measured: 16 take 320 B); its connection's memory comes
+# from the heap only while it is open.
+CONFIG_LWIP_MAX_SOCKETS=16
 
 # SNTP: up to three servers (hub/time/set).
 CONFIG_LWIP_SNTP_MAX_SERVERS=3

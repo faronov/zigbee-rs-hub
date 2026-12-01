@@ -822,6 +822,10 @@ struct TestPlatform {
     ring: Option<crate::LogRing>,
     /// Free heap the platform reports (None: unknown).
     heap: std::sync::Mutex<Option<(usize, usize)>>,
+    /// The previous boot's crash, the core dump in flash, this boot's ID.
+    crash: std::sync::Mutex<Option<crate::crash::Report>>,
+    dump: std::sync::Mutex<Option<(crate::crash::Coredump, Vec<u8>)>>,
+    boot: Option<u32>,
 }
 
 impl crate::Platform for TestPlatform {
@@ -829,7 +833,7 @@ impl crate::Platform for TestPlatform {
         *self.heap.lock().unwrap()
     }
     fn system(&self) -> J {
-        json!({"version": "test", "uptime_s": 12, "heap": {"free": 65000, "min_free": 57000}})
+        json!({"version": "test", "uptime_s": 12, "heap": {"free": 65000, "min_free": 57000}, "crash": {"crashed": false}})
     }
     fn wifi_channel(&self) -> Option<u8> {
         Some(6)
@@ -855,7 +859,30 @@ impl crate::Platform for TestPlatform {
         self.ring.as_ref().map(|r| r.lines(max)).unwrap_or_default()
     }
     fn features(&self) -> Vec<&'static str> {
-        vec!["wifi", "reboot", "logs", "token_rotate"]
+        vec!["wifi", "reboot", "logs", "token_rotate", "crash"]
+    }
+    fn take_crash(&self) -> Option<crate::crash::Report> {
+        self.crash.lock().unwrap().take()
+    }
+    fn firmware(&self) -> Option<crate::crash::Firmware> {
+        Some(crate::crash::Firmware { version: "tbr-hub-9.9.9".into(), commit: "c0ffee".into(), elf_sha256: "ab".repeat(32), release: true })
+    }
+    fn coredump(&self) -> Option<crate::crash::Coredump> {
+        self.dump.lock().unwrap().as_ref().map(|d| d.0)
+    }
+    fn coredump_read(&self, offset: usize, buf: &mut [u8]) -> Result<usize, String> {
+        let g = self.dump.lock().unwrap();
+        let b = &g.as_ref().ok_or("erased")?.1;
+        let n = buf.len().min(b.len().saturating_sub(offset));
+        buf[..n].copy_from_slice(&b[offset..offset + n]);
+        Ok(n)
+    }
+    fn coredump_erase(&self) -> Result<(), String> {
+        *self.dump.lock().unwrap() = None;
+        Ok(())
+    }
+    fn boot_id(&self) -> Option<u32> {
+        self.boot
     }
 }
 
@@ -1423,6 +1450,125 @@ fn hub_info_changes_are_announced() {
 }
 
 #[test]
+fn crash_reports_and_the_core_dump_in_chunks() {
+    use base64::Engine;
+    use crate::crash::{Coredump, Firmware, Report};
+    let r = rig(Store::volatile());
+    let fw = Firmware { version: "tbr-hub-9.9.8".into(), commit: "0123456789ab".into(), elf_sha256: "cd".repeat(32), release: false };
+    let dump = Coredump { size: 10_000, checksum: 0xfeed_beef };
+    let bytes: Vec<u8> = (0..10_000u32).map(|i| (i * 7 % 251) as u8).collect();
+    let crashed = Report {
+        reset: "panic".into(),
+        kind: "abort".into(),
+        reason: "abort() was called at PC 0x421bd48c on core 0".into(),
+        firmware: fw.clone(),
+        boot_id: Some("0badf00d".into()),
+        pc: 0x4037_c318,
+        backtrace: vec![0x4037_c315, 0x421b_d489],
+        coredump: Some(dump),
+        log: vec!["+1.000 INFO hub: started".into()],
+        ..Report::default()
+    };
+    let p = Arc::new(TestPlatform {
+        crash: std::sync::Mutex::new(Some(crashed)),
+        dump: std::sync::Mutex::new(Some((dump, bytes.clone()))),
+        boot: Some(0x1234_abcd),
+        ..TestPlatform::default()
+    });
+    let app = admin_app(&r, Some(p.clone()));
+    let (sid, rx) = session(&app);
+    let sys = call(&app, sid, &rx, 1, json!({"type": "hub/system"}));
+    let sys = ok(&sys);
+    // The platform's boot ID is the one its crash records keep.
+    assert_eq!(sys["boot_id"], "1234abcd");
+    assert_eq!((sys["crash"]["records"].as_u64(), sys["crash"]["unacked"].as_u64()), (Some(1), Some(1)), "{sys}");
+    let info = call(&app, sid, &rx, 2, json!({"type": "hub/info"}));
+    assert!(ok(&info)["maintenance"].as_array().unwrap().contains(&json!("crash")));
+    // The list: the records without their logs.
+    let l = call(&app, sid, &rx, 3, json!({"type": "hub/crash"}));
+    let l = ok(&l);
+    let rec = &l["records"][0];
+    assert_eq!((rec["id"].as_u64(), rec["acked"].as_bool(), rec["running"].as_bool()), (Some(1), Some(false), Some(false)), "{l}");
+    assert_eq!(rec["coredump_available"], true);
+    assert_eq!(rec["backtrace"], json!(["0x4037c315", "0x421bd489"]));
+    assert_eq!(rec["firmware"], json!({"version": "tbr-hub-9.9.8", "commit": "0123456789ab", "elf_sha256": "cd".repeat(32), "release": false}));
+    assert_eq!(rec["coredump"], json!({"size": 10_000, "checksum": "feedbeef"}));
+    assert!(rec.get("log").is_none() && rec.get("report").is_none(), "{rec}");
+    assert_eq!(l["coredump"], json!({"size": 10_000, "checksum": "feedbeef", "record": 1, "mismatch": false}));
+    assert_eq!(l["firmware"], json!({"version": "tbr-hub-9.9.9", "commit": "c0ffee", "elf_sha256": "ab".repeat(32), "release": true}));
+    // One record with its log.
+    let one = call(&app, sid, &rx, 4, json!({"type": "hub/crash", "record": 1}));
+    let one = ok(&one);
+    assert_eq!(one["records"].as_array().map(Vec::len), Some(1));
+    assert_eq!(one["records"][0]["log"], json!(["+1.000 INFO hub: started"]));
+    assert_eq!(one["records"][0]["reason"], rec["reason"]);
+    let c = call(&app, sid, &rx, 5, json!({"type": "hub/crash", "record": 2}));
+    assert_eq!(err_code(&c), "not_found");
+    // The dump's ELF in chunks.
+    let mut got = Vec::new();
+    for (i, want_done) in [false, false, true].into_iter().enumerate() {
+        let c = call(&app, sid, &rx, 10 + i as u64, json!({"type": "hub/crash/coredump", "offset": got.len(), "length": 4096}));
+        let c = ok(&c);
+        assert_eq!((c["size"].as_u64(), c["done"].as_bool(), c["record"].as_u64(), c["mismatch"].as_bool()), (Some(10_000), Some(want_done), Some(1), Some(false)));
+        got.extend(base64::engine::general_purpose::STANDARD.decode(c["data"].as_str().unwrap()).unwrap());
+    }
+    assert_eq!(got, bytes);
+    let c = call(&app, sid, &rx, 20, json!({"type": "hub/crash/coredump", "length": 1_000_000}));
+    assert_eq!(base64::engine::general_purpose::STANDARD.decode(ok(&c)["data"].as_str().unwrap()).unwrap().len(), crate::crash::CHUNK_MAX);
+    let c = call(&app, sid, &rx, 21, json!({"type": "hub/crash/coredump", "offset": 10_001}));
+    assert_eq!(err_code(&c), "invalid_value");
+    // A dump no record claims (another crash's) is a mismatch.
+    p.dump.lock().unwrap().as_mut().unwrap().0.checksum = 1;
+    let l = call(&app, sid, &rx, 22, json!({"type": "hub/crash"}));
+    assert_eq!((&ok(&l)["coredump"]["record"], &ok(&l)["coredump"]["mismatch"]), (&J::Null, &json!(true)));
+    assert_eq!(ok(&l)["records"][0]["coredump_available"], false);
+    p.dump.lock().unwrap().as_mut().unwrap().0.checksum = 0xfeed_beef;
+    // Seen, then removed with the dump it owns.
+    let a = call(&app, sid, &rx, 30, json!({"type": "hub/crash/ack", "record": 1}));
+    assert_eq!(ok(&a), &json!({"acked": 1}));
+    let sys = call(&app, sid, &rx, 31, json!({"type": "hub/system"}));
+    assert_eq!(ok(&sys)["crash"]["unacked"], 0);
+    let l = call(&app, sid, &rx, 32, json!({"type": "hub/crash"}));
+    assert_eq!(ok(&l)["records"][0]["acked"], true);
+    let c = call(&app, sid, &rx, 33, json!({"type": "hub/crash/clear", "record": 7}));
+    assert_eq!(err_code(&c), "not_found");
+    let c = call(&app, sid, &rx, 34, json!({"type": "hub/crash/clear", "record": 1}));
+    assert_eq!(ok(&c), &json!({"cleared": 1, "coredump_erased": true}));
+    assert!(p.dump.lock().unwrap().is_none());
+    let l = call(&app, sid, &rx, 35, json!({"type": "hub/crash"}));
+    assert_eq!((ok(&l)["records"].as_array().map(Vec::len), &ok(&l)["coredump"]), (Some(0), &J::Null));
+    let c = call(&app, sid, &rx, 36, json!({"type": "hub/crash/coredump"}));
+    assert_eq!(err_code(&c), "not_found");
+    app.shutdown();
+}
+
+#[test]
+fn crash_records_of_an_earlier_format_go_at_the_start() {
+    let mut st = Store::volatile();
+    st.kv_put("crash/seq", b"3").unwrap();
+    // A development build's record (`acked` and `log` inside): spliced, it
+    // gave a second `acked` that hid the seen marker.
+    st.kv_put("crash/r/2", br#"{"acked":true,"id":2,"log":["x"],"reset":"panic"}"#).unwrap();
+    let kept = crate::crash::Report { reset: "task_watchdog".into(), ..Default::default() };
+    st.kv_put("crash/r/3", kept.record_json(3, None).unwrap().as_bytes()).unwrap();
+    let r = rig(st);
+    let app = admin_app(&r, Some(Arc::new(TestPlatform::default())));
+    let (sid, rx) = session(&app);
+    let sys = call(&app, sid, &rx, 1, json!({"type": "hub/system"}));
+    assert_eq!(ok(&sys)["crash"], json!({"crashed": false, "records": 1, "unacked": 1}));
+    let l = call(&app, sid, &rx, 2, json!({"type": "hub/crash"}));
+    let recs = ok(&l)["records"].as_array().unwrap().clone();
+    assert_eq!(recs.iter().map(|r| (r["id"].as_u64(), r["acked"].as_bool())).collect::<Vec<_>>(), [(Some(3), Some(false))]);
+    let a = call(&app, sid, &rx, 3, json!({"type": "hub/crash/ack"}));
+    assert_eq!(ok(&a), &json!({"acked": 1}));
+    let l = call(&app, sid, &rx, 4, json!({"type": "hub/crash"}));
+    assert_eq!(ok(&l)["records"][0]["acked"], true);
+    let sys = call(&app, sid, &rx, 5, json!({"type": "hub/system"}));
+    assert_eq!(ok(&sys)["crash"]["unacked"], 0);
+    app.shutdown();
+}
+
+#[test]
 fn hub_settings_without_a_platform_are_unsupported() {
     let r = rig(Store::volatile());
     let app = admin_app(&r, None);
@@ -1830,4 +1976,197 @@ fn watchdog_reset_is_logged_and_counted() {
     stop(&app);
     ncp.shutdown();
     sim.stop();
+}
+
+// ── Remote radio (`hub/radio`, the link's status) ───────────────────────
+
+#[derive(Default)]
+struct RadioPlatform {
+    setting: std::sync::Mutex<Option<String>>,
+}
+
+impl crate::Platform for RadioPlatform {
+    fn random(&self, buf: &mut [u8]) {
+        buf.fill(0x5A);
+    }
+    fn radio_setting(&self) -> Option<String> {
+        self.setting.lock().unwrap().clone()
+    }
+    fn set_radio_setting(&self, json: &str) -> Result<(), String> {
+        *self.setting.lock().unwrap() = Some(json.into());
+        Ok(())
+    }
+    fn features(&self) -> Vec<&'static str> {
+        vec!["radio"]
+    }
+}
+
+/// An image without the feature `remote-radio` (the SLZB-06's): the remote
+/// radio is unsupported, also where the platform keeps a radio setting;
+/// `maintenance` has no `radio` (the web UI hides its card).
+#[cfg(not(feature = "remote-radio"))]
+#[test]
+fn without_the_remote_radio_it_is_unsupported() {
+    let r = rig(Store::volatile());
+    let p = Arc::new(RadioPlatform::default());
+    let mut c = cfg();
+    c.platform = Some(p.clone());
+    let app = App::start(r.ncp.clone(), c);
+    assert!(app.wait(T, |s| s.endpoint_registered));
+    let (sid, rx) = session(&app);
+    let info = call(&app, sid, &rx, 1, json!({"type": "hub/info"}));
+    assert!(!ok(&info)["maintenance"].as_array().unwrap().contains(&json!("radio")), "{info}");
+    assert_eq!(ok(&info).get("radio"), None);
+    for (i, ty) in [(2, "hub/radio"), (3, "hub/radio/set")] {
+        let a = call(&app, sid, &rx, i, json!({"type": ty, "radio": "tcp://gw:6638"}));
+        assert_eq!(err_code(&a), "unsupported", "{ty}: {a}");
+    }
+    assert_eq!(*p.setting.lock().unwrap(), None);
+    app.shutdown();
+}
+
+/// A simulated ZRHP NCP behind a loopback serial-over-TCP bridge.
+#[cfg(feature = "remote-radio")]
+fn bridged_ncp() -> (hub_link::bridge::Bridge, SimNcp) {
+    let (host, ncp_end) = pipe::pair();
+    let sim = SimNcp::start(ncp_end);
+    let (rx, tx) = host.split();
+    (hub_link::bridge::Bridge::start(hub_link::bridge::ZrhpSim(rx, tx)), sim)
+}
+
+#[cfg(feature = "remote-radio")]
+#[test]
+fn the_app_on_a_remote_radio_reports_it_and_sets_the_next_one() {
+    use hub_link::{TcpConfig, TcpLink};
+    let (bridge, sim) = bridged_ncp();
+    let link = TcpLink::start(TcpConfig::new(bridge.addr())).unwrap();
+    let mut hc = HubConfig::default();
+    hub_link::zrhp::driver(&mut hc.driver, None);
+    let ncp = Ncp::start(hc, link.port(), link.port(), None, Store::volatile(), rng());
+    let p = Arc::new(RadioPlatform::default());
+    let mut c = cfg();
+    c.platform = Some(p.clone());
+    let backend = crate::Backend::zrhp(ncp.clone()).remote(link.clone());
+    assert!(backend.radio.is_none(), "no Wi-Fi coexistence on a remote radio");
+    let app = App::start_backend(backend, c, None);
+    assert!(app.wait(T, |s| s.session_up));
+    let (sid, rx) = session(&app);
+    let url = link.url().to_string();
+    let info = call(&app, sid, &rx, 1, json!({"type": "hub/info"}));
+    assert_eq!(ok(&info)["radio"], json!({"url": url, "backend": "zrhp", "state": "connected", "warning": null}));
+    let net = call(&app, sid, &rx, 2, json!({"type": "network/info"}));
+    assert_eq!(ok(&net)["radio"]["state"], "connected");
+    assert!(ok(&net)["radio"]["rx_bytes"].as_u64() > Some(0));
+    let r = call(&app, sid, &rx, 3, json!({"type": "hub/radio"}));
+    let r = ok(&r);
+    assert_eq!((&r["running"]["radio"], &r["running"]["backend"]), (&json!(url), &json!("zrhp")));
+    assert_eq!(r["configured"]["radio"], "local");
+    assert_eq!(r["restart_required"], true);
+    assert!(r["backends"].as_array().unwrap().contains(&json!("zrhp")));
+
+    // `auto` on the radio running: what runs, without a probe (it would be
+    // a second client on the bridge).
+    let s = call(&app, sid, &rx, 4, json!({"type": "hub/radio/set", "radio": url, "backend": "auto", "baud": 115200}));
+    assert_eq!(ok(&s)["configured"], json!({"radio": url, "backend": "auto", "baud": 115200, "detected": "zrhp"}));
+    assert_eq!(bridge.clients(), 1);
+    let r = call(&app, sid, &rx, 5, json!({"type": "hub/radio"}));
+    assert_eq!(ok(&r)["restart_required"], false);
+
+    // `auto` on another radio: asked now.
+    let (other, other_sim) = bridged_ncp();
+    let other_url = format!("tcp://{}", other.addr());
+    let s = call(&app, sid, &rx, 6, json!({"type": "hub/radio/set", "radio": other_url, "backend": "auto"}));
+    assert_eq!(ok(&s)["configured"]["detected"], "zrhp", "{s}");
+    assert!(ok(&s)["found"].as_str().unwrap().contains("zigbee-rs ZRHP NCP"), "{s}");
+    let stored = crate::radio::RadioConfig::load(p.setting.lock().unwrap().as_deref());
+    assert_eq!(stored.radio.url(), other_url);
+
+    // Nothing there: refused, the setting stays.
+    let gone = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let s = call(&app, sid, &rx, 7, json!({"type": "hub/radio/set", "radio": format!("tcp://127.0.0.1:{gone}")}));
+    assert_eq!(err_code(&s), "failed");
+    assert!(s["error"]["message"].as_str().unwrap().contains("127.0.0.1"), "{s}");
+    assert_eq!(crate::radio::RadioConfig::load(p.setting.lock().unwrap().as_deref()), stored);
+    let s = call(&app, sid, &rx, 8, json!({"type": "hub/radio/set", "radio": "tcp://user@gw:6638"}));
+    assert_eq!(err_code(&s), "invalid_value");
+    #[cfg(not(feature = "ezsp"))]
+    assert_eq!(err_code(&call(&app, sid, &rx, 9, json!({"type": "hub/radio/set", "radio": url, "backend": "ezsp"}))), "unsupported");
+    let s = call(&app, sid, &rx, 10, json!({"type": "hub/radio/set", "radio": "local"}));
+    assert_eq!(ok(&s)["configured"]["radio"], "local");
+
+    // The bridge goes away: `hub/info` follows, the diagnostics say so;
+    // then the session is back.
+    bridge.outage(Duration::from_secs(4));
+    let down = |app: &App| {
+        let (s2, rx2) = session(app);
+        let i = call(app, s2, &rx2, 11, json!({"type": "hub/info"}));
+        ok(&i)["radio"]["state"] == "disconnected"
+    };
+    let t0 = std::time::Instant::now();
+    while !down(&app) {
+        assert!(t0.elapsed() < T, "hub/info radio never disconnected");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let d = call(&app, sid, &rx, 12, json!({"type": "network/diagnostics"}));
+    let d = ok(&d);
+    assert_eq!(d["radio"]["state"], "disconnected");
+    assert!(d["errors"].as_array().unwrap().iter().any(|e| e.as_str().unwrap().starts_with(&format!("remote radio {url} disconnected"))), "{d}");
+    assert!(ncp.wait_ready(Duration::from_secs(30)), "no session after the outage");
+    assert!(app.wait(T, |s| s.session_up));
+    let sys = call(&app, sid, &rx, 13, json!({"type": "hub/system"}));
+    assert_eq!(ok(&sys)["radio"]["drops"], 1);
+    stop(&app);
+    ncp.shutdown();
+    link.shutdown();
+    sim.stop();
+    other_sim.stop();
+}
+
+/// The NCP is not the store's (a remote radio with its own network, a
+/// swapped NCP): the hub's records stay as they are, read-only, until a
+/// restore or a network reset, and nothing goes out to that network's
+/// devices; adopt and clear are refused (the store does not hold that
+/// network), deleting nothing; the store's NCP back, they are the hub's
+/// again.
+#[test]
+fn another_ncp_leaves_the_records_alone() {
+    use hub_ncp::store::{Change, Meta};
+    let mut store = Store::volatile();
+    store.commit(Change::Meta(Meta { ncp_ieee: [9; 8], ..Meta::default() })).unwrap();
+    store.kv_put("bkp/last", b"{}").unwrap();
+    store.kv_put("auto/r1", b"{}").unwrap();
+    let r = rig(store);
+    let app = App::start(r.ncp.clone(), cfg());
+    let (sid, rx) = session(&app);
+    let n = call(&app, sid, &rx, 1, json!({"type": "network/info"}));
+    assert_eq!((&ok(&n)["ownership"], &ok(&n)["registry"]["state"]), (&json!("mismatch"), &json!("unverified")), "{n}");
+    let a = call(&app, sid, &rx, 2, json!({"type": "automations/create", "automation": {"name": "x", "triggers": [], "actions": []}}));
+    assert_eq!(err_code(&a), "registry_read_only");
+    join(&r.sim);
+    std::thread::sleep(Duration::from_millis(2500));
+    assert!(r.ncp.with_store(|s| s.kv_get("dev/zb:00158d0001a2b3c4").is_none()), "a record of another network's device");
+    assert!(r.ncp.store_state().devices.is_empty());
+    assert_eq!(app.status().aps.accepted, 0, "no traffic to that network");
+    for (i, ty) in [(10, "network/registry/adopt"), (11, "network/registry/clear")] {
+        let a = call(&app, sid, &rx, i, json!({"type": ty, "confirm": true}));
+        assert_eq!(err_code(&a), "registry_read_only", "{ty}: {a}");
+        assert!(a["error"]["message"].as_str().unwrap().contains("network/restore"), "{a}");
+    }
+    assert!(r.ncp.with_store(|s| s.kv_get("bkp/last").is_some() && s.kv_get("auto/r1").is_some()), "a record deleted");
+    assert_eq!(r.ncp.registry(), hub_coord::RegistryState::Unverified);
+    assert!(r.ncp.registry_clear().is_err() && r.ncp.registry_adopt().is_err());
+
+    let own = r.ncp.store_state().meta;
+    r.ncp.with_store(|s| s.commit(Change::Meta(Meta { ncp_ieee: [0x5A, 0x51, 0, 0, 0, 0, 0x01, 0x02], ..own }))).unwrap();
+    r.sim.reboot();
+    let t0 = std::time::Instant::now();
+    while r.ncp.ncp_mismatch() {
+        assert!(t0.elapsed() < T, "still a mismatch with the store's NCP");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let n = call(&app, sid, &rx, 3, json!({"type": "network/info"}));
+    assert_ne!(ok(&n)["registry"]["state"], "unverified", "{n}");
+    stop(&app);
+    r.ncp.shutdown();
+    r.sim.stop();
 }

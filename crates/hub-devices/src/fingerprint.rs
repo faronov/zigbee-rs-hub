@@ -81,7 +81,7 @@ pub struct Fingerprint {
     /// Self-description schema hash (8 bytes, hex).
     pub self_description: Option<String>,
     /// Green Power identity.
-    pub gp: Option<GpFingerprint>,
+    pub gp: Option<Box<GpFingerprint>>,
 }
 
 impl Fingerprint {

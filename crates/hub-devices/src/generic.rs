@@ -456,10 +456,11 @@ pub fn generic_entities(fp: &Fingerprint, input: &GenericInput<'_>) -> Vec<Entit
                         None,
                     );
                     e.value.access = ro();
-                    e.value.transforms.from = Some(NativeExpr::new("zone_bit", move |c| {
-                        c.x.as_i64()
-                            .map_or(Value::Null, |v| Value::Bool((v >> bit) & 1 == 1))
-                    }));
+                    e.value.transforms.from =
+                        Some(NativeExpr::with_param("zone_bit", bit.into(), move |c| {
+                            c.x.as_i64()
+                                .map_or(Value::Null, |v| Value::Bool((v >> bit) & 1 == 1))
+                        }));
                     push(e);
                 }
             }
@@ -1116,7 +1117,7 @@ fn lock_event() -> EntityDef {
 }
 
 fn payload_u8(i: usize) -> crate::expr::Expr {
-    NativeExpr::new("payload[i]", move |c| {
+    NativeExpr::with_param("payload[i]", i as u64, move |c| {
         c.payload
             .and_then(|p| p.get(i))
             .map_or(Value::Null, |&b| Value::Int(i64::from(b)))
@@ -1167,7 +1168,11 @@ fn fixed(cluster: u16, id: u8, ev: &str) -> Trigger {
 fn updown(up: &'static str, down: &'static str, down_mode: u8) -> crate::expr::Expr {
     // Level Control: mode 0 up, 1 down; Color Control: 1 up, 3 down.
     let up_mode = if down_mode == 1 { 0 } else { 1 };
-    NativeExpr::new("mode_updown", move |c| {
+    // `up` names it; the parameter tells the `down` event and mode.
+    let param = down.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    }) ^ u64::from(down_mode);
+    NativeExpr::with_param(up, param, move |c| {
         match c.payload.and_then(|p| p.first()).copied() {
             Some(m) if m == up_mode => Value::Str(up.into()),
             Some(m) if m == down_mode => Value::Str(down.into()),

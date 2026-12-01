@@ -9,6 +9,7 @@
 //! - [`NetworkAdmin`]: blocking administration for job threads;
 //! - [`RadioControl`]: Wi-Fi coexistence, called by the firmware;
 //! - [`watchdog`]: when a backend resets an NCP that stopped answering;
+//! - [`thread`]: threads named on the RTOS too (the firmware's namer);
 //! - [`CoordError`], [`Capabilities`], [`NetworkIdentity`] and
 //!   [`NetworkOwnership`];
 //! - the ownership tag of the hub's network-scoped records ([`OwnerTag`])
@@ -29,6 +30,7 @@ mod identity;
 mod owner;
 mod queue;
 mod request;
+pub mod thread;
 pub mod watchdog;
 
 pub use admin::{

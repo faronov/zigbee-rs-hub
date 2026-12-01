@@ -43,7 +43,7 @@ fn names(hub: &Hub<MockTransport>) -> Vec<(String, String)> {
         .map(|e| {
             let r = e.record(&d.id);
             (
-                e.uid.clone(),
+                e.uid(&d.id),
                 r["name"]
                     .as_str()
                     .unwrap_or(r["key"].as_str().unwrap())
@@ -198,7 +198,7 @@ fn a_key_on_two_endpoints_keeps_endpoint_names() {
     let n: Vec<_> = d
         .entities
         .iter()
-        .map(|e| (e.uid.clone(), e.record(&d.id)["name"].clone()))
+        .map(|e| (e.uid(&d.id), e.record(&d.id)["name"].clone()))
         .collect();
     let get = |u: &str| {
         n.iter()

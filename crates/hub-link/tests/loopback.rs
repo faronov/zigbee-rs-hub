@@ -1,0 +1,390 @@
+//! The link against a loopback "bridge": a TCP server that pumps the
+//! bytes between its client and a simulated NCP (ZRHP: `hub-ncp`'s
+//! simulator; EZSP: `hub-ezsp`'s), as ESPHome's `stream_server` pumps them
+//! between its client and the radio's UART. Connect, drop and reconnect,
+//! an outage longer than the backends' link timeouts, and garbage on the
+//! stream.
+
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use hub_coord::watchdog::WatchdogConfig;
+use hub_coord::{
+    BackendConfig, CoordEvent, Coordinator, EndpointConfig, EventQueue, NetworkAdmin, Request,
+    SessionState, Terminal,
+};
+use hub_ezsp::SystemClock;
+use hub_ezsp::coord::{EzspAdmin, EzspCoordinator, EzspOptions, LinkReport};
+use hub_ezsp::sim::{Faults, Sim, SimConfig, SimTransport};
+use hub_link::bridge::{Bridge, EzspSim, ZrhpSim};
+use hub_link::{LinkState, TcpAddr, TcpConfig, TcpLink};
+use hub_ncp::driver::CallOpts;
+use hub_ncp::lifecycle::{FormRequest, Hub, HubConfig, Rng};
+use hub_ncp::sim::SimNcp;
+use hub_ncp::store::Store;
+use hub_ncp::transport::pipe;
+use hub_ncp::zrhp::codec::Rest;
+use hub_ncp::zrhp::msg::system::SysEcho;
+
+const T: Duration = Duration::from_secs(30);
+
+fn link(addr: TcpAddr) -> TcpLink {
+    TcpLink::start(TcpConfig {
+        retry_min: Duration::from_millis(50),
+        retry_max: Duration::from_millis(250),
+        ..TcpConfig::new(addr)
+    })
+    .unwrap()
+}
+
+fn wait(what: &str, mut f: impl FnMut() -> bool) {
+    let t = Instant::now();
+    while !f() {
+        assert!(t.elapsed() < T, "timed out waiting for {what}");
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn rng() -> Rng {
+    let n = Arc::new(AtomicU32::new(0x5EED_1234));
+    Arc::new(move |buf: &mut [u8]| {
+        for b in buf {
+            let x = n.fetch_add(0x9E37_79B9, Ordering::Relaxed);
+            *b = (x >> 13) as u8 ^ (x >> 24) as u8;
+        }
+    })
+}
+
+fn echo(hub: &Hub, opts: CallOpts) -> Result<(), hub_ncp::Error> {
+    let data = [0x5A; 24];
+    let rsp = hub.client().call(&SysEcho { data: Rest(&data) }, opts)?;
+    assert_eq!(&rsp.payload[1..], &data[..]);
+    Ok(())
+}
+
+/// The NCP health watchdog's thresholds for the outage tests: keepalives
+/// every half second, a reset after two missed ones or two seconds not
+/// ready; nothing judged for `grace` after the start or a hold.
+fn quick_watchdog(grace: Duration) -> Option<WatchdogConfig> {
+    Some(WatchdogConfig {
+        probe_every: Duration::from_millis(500),
+        probe_timeout: Duration::from_millis(300),
+        probe_misses: 2,
+        not_ready: Duration::from_secs(2),
+        grace,
+        ..WatchdogConfig::default()
+    })
+}
+
+fn zrhp_hub(bridge: &Bridge) -> (Hub, TcpLink) {
+    zrhp_hub_with(bridge, |_, _| {})
+}
+
+fn zrhp_hub_with(bridge: &Bridge, f: impl FnOnce(&mut HubConfig, &TcpLink)) -> (Hub, TcpLink) {
+    let link = link(bridge.addr());
+    let mut cfg = HubConfig::default();
+    hub_link::zrhp::driver(&mut cfg.driver, Some(115_200));
+    f(&mut cfg, &link);
+    let hub = Hub::start(
+        cfg,
+        link.port(),
+        link.port(),
+        None,
+        Store::volatile(),
+        rng(),
+    );
+    hub_link::zrhp::attach(&link, &hub);
+    (hub, link)
+}
+
+#[test]
+fn zrhp_over_tcp_forms_and_resumes_after_drops() {
+    let (host, ncp) = pipe::pair();
+    let sim = SimNcp::start(ncp);
+    let (rx, tx) = host.split();
+    let bridge = Bridge::start(ZrhpSim(rx, tx));
+    let (hub, link) = zrhp_hub(&bridge);
+    assert!(hub.wait_ready(T), "no ZRHP session over TCP");
+    echo(&hub, CallOpts::default()).unwrap();
+    let net = hub
+        .form(FormRequest {
+            channel_mask: 1 << 15,
+            ..FormRequest::default()
+        })
+        .unwrap();
+    assert_eq!(net.channel, 15);
+    // The remote UART's rate paces the link, as on a wire.
+    assert_eq!(hub.client().session().unwrap().line.baud, 115_200);
+
+    // A short drop: the link connects again; the session carries on.
+    bridge.outage(Duration::from_millis(100));
+    wait("the reconnect", || link.status().connects == 2);
+    echo(&hub, CallOpts::default()).unwrap();
+
+    // An outage longer than the link timeout: a request made meanwhile
+    // gets its outcome by its deadline, and the session resumes (the same
+    // NCP, its network up) once the bridge is back.
+    bridge.outage(Duration::from_secs(5));
+    wait("the drop", || {
+        link.status().state == LinkState::Disconnected
+    });
+    assert!(echo(&hub, CallOpts::timeout(Duration::from_secs(1))).is_err());
+    wait("the reconnect after the outage", || {
+        link.status().connects == 3
+    });
+    assert!(hub.wait_ready(T), "no session after the outage");
+    echo(&hub, CallOpts::default()).unwrap();
+    assert!(hub.wait_status(T, |s| s.network_state == 2
+        && s.network.is_some_and(|n| n.channel == 15)));
+    let st = link.status();
+    assert_eq!((st.state, st.drops), (LinkState::Connected, 2));
+    assert!(st.rx_bytes > 0 && st.tx_bytes > 0);
+    assert_eq!(st.warning, None);
+    assert_eq!(bridge.clients(), 3);
+    hub.shutdown();
+    link.shutdown();
+    sim.stop();
+}
+
+/// The NCP health watchdog waits for the bridge: while the link is down it
+/// holds ("radio link down") instead of missing keepalives and resetting
+/// a radio no reset reaches.
+#[test]
+fn zrhp_watchdog_holds_while_the_bridge_is_away() {
+    let (host, ncp) = pipe::pair();
+    let sim = SimNcp::start(ncp);
+    let (rx, tx) = host.split();
+    let bridge = Bridge::start(ZrhpSim(rx, tx));
+    let (hub, link) = zrhp_hub_with(&bridge, |cfg, link| {
+        cfg.watchdog = quick_watchdog(Duration::from_secs(1));
+        cfg.remote = Some(Arc::new(link.clone()));
+    });
+    assert!(hub.wait_ready(T));
+    hub.form(FormRequest {
+        channel_mask: 1 << 15,
+        ..FormRequest::default()
+    })
+    .unwrap();
+    bridge.outage(Duration::from_secs(4));
+    wait("the hold", || {
+        hub.watchdog_report().unwrap().held == Some("radio link down")
+    });
+    wait("the reconnect", || link.status().connects == 2);
+    assert!(hub.wait_ready(T));
+    let probes = hub.watchdog_report().unwrap().probes;
+    wait("keepalives answered", || {
+        let r = hub.watchdog_report().unwrap();
+        r.held.is_none() && r.probes >= probes + 3
+    });
+    let r = hub.watchdog_report().unwrap();
+    assert_eq!((r.resets, r.probe_misses), (0, 0), "{r:?}");
+    echo(&hub, CallOpts::default()).unwrap();
+    hub.shutdown();
+    link.shutdown();
+    sim.stop();
+}
+
+#[test]
+fn zrhp_garbage_on_the_stream_is_reported() {
+    let (host, ncp) = pipe::pair();
+    let sim = SimNcp::start(ncp);
+    let (rx, tx) = host.split();
+    let bridge = Bridge::start(ZrhpSim(rx, tx));
+    let (hub, link) = zrhp_hub(&bridge);
+    assert!(hub.wait_ready(T));
+    assert_eq!(link.status().warning, None);
+    // Another client's frames, or a mismatched rate: bytes that are no
+    // ZRHP frames, each ended by a delimiter.
+    for i in 0..40u8 {
+        bridge.garbage(&[0x11, 0x22 ^ i, 0x33, 0x44, 0x55, i | 1, 0x00]);
+    }
+    wait("the warning", || link.status().warning.is_some());
+    let st = link.status();
+    assert!(st.protocol_errors >= 20, "{st:?}");
+    assert!(
+        st.summary()
+            .contains("another client connected to the bridge"),
+        "{}",
+        st.summary()
+    );
+    // The link itself copes.
+    echo(&hub, CallOpts::default()).unwrap();
+    hub.shutdown();
+    link.shutdown();
+    sim.stop();
+}
+
+struct EzspRig {
+    coord: EzspCoordinator,
+    admin: EzspAdmin,
+    report: Arc<Mutex<LinkReport>>,
+    link: TcpLink,
+    q: Arc<EventQueue>,
+}
+
+impl EzspRig {
+    /// The device inventory (read-only), and its terminal within `T`.
+    fn inventory(&mut self, deadline: Duration) -> Terminal {
+        let id = self
+            .coord
+            .submit(Request::DeviceInventory, Some(deadline))
+            .unwrap();
+        let t0 = Instant::now();
+        loop {
+            let mut got = None;
+            self.q.drain(64, |ev| {
+                if let CoordEvent::Done { id: done, t } = ev
+                    && done == id
+                {
+                    got = Some(t);
+                }
+            });
+            if let Some(t) = got {
+                return t;
+            }
+            assert!(t0.elapsed() < T, "no outcome of the inventory");
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+fn ezsp_rig(bridge: &Bridge) -> EzspRig {
+    ezsp_rig_with(bridge, |_, _| {})
+}
+
+fn ezsp_rig_with(bridge: &Bridge, f: impl FnOnce(&mut EzspOptions, &TcpLink)) -> EzspRig {
+    let link = link(bridge.addr());
+    let report = Arc::new(Mutex::new(LinkReport::default()));
+    let mut opts = EzspOptions {
+        retry_min: Duration::from_millis(200),
+        link: Some(report.clone()),
+        ..EzspOptions::default()
+    };
+    f(&mut opts, &link);
+    let q = Arc::new(EventQueue::new(64, Box::new(|| {})));
+    let ep = EndpointConfig {
+        ep: 1,
+        profile: 0x0104,
+        device_id: 0x0005,
+        version: 0,
+        in_clusters: vec![0],
+        out_clusters: vec![6],
+    };
+    let (coord, admin) = EzspCoordinator::start(
+        link.port(),
+        SystemClock::default(),
+        opts,
+        BackendConfig {
+            endpoints: vec![ep],
+        },
+        q.clone(),
+    )
+    .unwrap();
+    hub_link::ezsp::attach(&link, &report);
+    EzspRig {
+        coord,
+        admin,
+        report,
+        link,
+        q,
+    }
+}
+
+fn ezsp_sim() -> (Sim, SimTransport) {
+    let (sim, transport, _clock) = Sim::new(
+        SimConfig {
+            ezsp_version: 13,
+            ..SimConfig::default()
+        },
+        Faults::none(),
+    );
+    // The simulated NCP's clock follows real time (the host's is real).
+    sim.set_pace(Some(1));
+    (sim, transport)
+}
+
+#[test]
+fn ezsp_over_tcp_starts_and_recovers_after_an_outage() {
+    let (_sim, transport) = ezsp_sim();
+    let bridge = Bridge::start(EzspSim(transport));
+    let mut rig = ezsp_rig(&bridge);
+    let ready = |rig: &EzspRig| rig.coord.status().session == SessionState::Ready;
+    wait("an EZSP session over TCP", || ready(&rig));
+    assert_eq!(rig.report.lock().unwrap().sessions, 1);
+    assert!(matches!(
+        rig.inventory(Duration::from_secs(5)),
+        Terminal::Done(_)
+    ));
+
+    // A request during an outage gets its outcome by its deadline; its
+    // unacknowledged frames end the session (no hardware reset over TCP),
+    // which starts again with an ASH RST once the bridge is back.
+    bridge.outage(Duration::from_secs(8));
+    wait("the drop", || {
+        rig.link.status().state == LinkState::Disconnected
+    });
+    assert!(!matches!(
+        rig.inventory(Duration::from_secs(3)),
+        Terminal::Done(_)
+    ));
+    wait("a new EZSP session after the outage", || {
+        ready(&rig) && rig.report.lock().unwrap().sessions >= 2
+    });
+    assert!(matches!(
+        rig.inventory(Duration::from_secs(5)),
+        Terminal::Done(_)
+    ));
+    let st = rig.link.status();
+    assert_eq!(st.state, LinkState::Connected);
+    assert!(st.drops >= 1);
+    assert_eq!(st.warning, None);
+    rig.link.shutdown();
+}
+
+#[test]
+fn ezsp_garbage_on_the_stream_is_reported() {
+    let (_sim, transport) = ezsp_sim();
+    let bridge = Bridge::start(EzspSim(transport));
+    let rig = ezsp_rig(&bridge);
+    wait("an EZSP session over TCP", || {
+        rig.coord.status().session == SessionState::Ready
+    });
+    // ASH-looking frames with bad CRCs (another host's traffic cut up).
+    for i in 0..30u8 {
+        bridge.garbage(&[0x25 ^ i, 0x42, 0x21, 0xA8, 0x56, 0x12, i, 0x7E]);
+    }
+    wait("the warning", || rig.link.status().warning.is_some());
+    assert!(rig.link.status().protocol_errors >= 20);
+    rig.link.shutdown();
+}
+
+/// As on ZRHP: the watchdog holds while the bridge is away, instead of
+/// resetting the radio for a session that is down (no reset would reach
+/// it); the session comes back with the bridge.
+#[test]
+fn ezsp_watchdog_holds_while_the_bridge_is_away() {
+    let (_sim, transport) = ezsp_sim();
+    let bridge = Bridge::start(EzspSim(transport));
+    let rig = ezsp_rig_with(&bridge, |o, link| {
+        o.watchdog = quick_watchdog(Duration::from_secs(5));
+        o.remote = Some(Arc::new(link.clone()));
+    });
+    let report = || rig.admin.watchdog().unwrap_or_default();
+    wait("an EZSP session over TCP", || {
+        rig.coord.status().session == SessionState::Ready
+    });
+    bridge.outage(Duration::from_secs(8));
+    wait("the hold", || report().held == Some("radio link down"));
+    wait("a new EZSP session after the outage", || {
+        rig.link.status().connects == 2
+            && rig.coord.status().session == SessionState::Ready
+            && report().held.is_none()
+    });
+    thread::sleep(Duration::from_secs(2));
+    let r = report();
+    assert_eq!(r.resets, 0, "{r:?}");
+    assert_eq!(rig.coord.status().session, SessionState::Ready);
+    rig.link.shutdown();
+}

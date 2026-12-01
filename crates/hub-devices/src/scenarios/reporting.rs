@@ -91,7 +91,12 @@ fn configure_frames(sim: &Sim) -> Vec<(u16, u16, Vec<u8>)> {
 }
 
 fn hash(hub: &Hub<MockTransport>, ieee: u64) -> Option<String> {
-    hub.device(&id(ieee)).unwrap().configure.hash.clone()
+    hub.device(&id(ieee))
+        .unwrap()
+        .configure
+        .hash
+        .as_deref()
+        .map(String::from)
 }
 
 /// The rows of `entities/reporting` for a device, by uid (and part).
@@ -178,7 +183,13 @@ fn override_changes_the_hash_and_reconfigures_with_its_bytes() {
         (x["report"].clone(), x["source"].clone(), x.get("default")),
         (json!([30, 900, 50]), json!("default"), None)
     );
-    assert!(hub.device(&id(MAINS)).unwrap().report_overrides.is_empty());
+    assert!(
+        hub.device(&id(MAINS))
+            .unwrap()
+            .cold
+            .report_overrides
+            .is_empty()
+    );
     // Unchanged: nothing is sent.
     sim.log.clear();
     hub.set_entity_report(&uid, None, &json!("default"), T0 + 4000)
@@ -266,7 +277,13 @@ fn settings_are_validated() {
         "not_found"
     );
     // Nothing above changed anything.
-    assert!(hub.device(&id(SLEEPY)).unwrap().report_overrides.is_empty());
+    assert!(
+        hub.device(&id(SLEEPY))
+            .unwrap()
+            .cold
+            .report_overrides
+            .is_empty()
+    );
     // Valid settings.
     hub.set_entity_report(&lamp, Some("on_off"), &json!([0, 300]), T0)
         .unwrap();
@@ -581,8 +598,8 @@ fn overrides_persist_and_old_snapshots_load() {
     let mut restored = hub_with(&[]);
     restored.restore_device(back, None, T0 + 1000).unwrap();
     assert_eq!(
-        restored.device(&d).unwrap().report_overrides,
-        hub.device(&d).unwrap().report_overrides
+        restored.device(&d).unwrap().cold.report_overrides,
+        hub.device(&d).unwrap().cold.report_overrides
     );
     assert_eq!(
         restored.device(&d).unwrap().configure.hash,
@@ -911,7 +928,7 @@ fn api_requests() {
         json!({"id": 2, "type": "entities/update", "uid": uid, "name": "T", "report": "bogus"}),
     );
     assert_eq!(r["error"]["code"], "invalid_value");
-    assert_eq!(hub.entity(&uid).unwrap().1.user_name, None);
+    assert_eq!(hub.entity(&uid).unwrap().1.cold.user_name, None);
     // Name only: the override stays; null removes it.
     let r = call(
         &mut hub,
@@ -1203,7 +1220,13 @@ fn a_definition_op_with_report_off_is_not_inherited() {
     sim.run(&mut hub, T0 + 2000);
     let builtin = vec![0x00, 0x00, 0x00, 0x29, 30, 0, 0x84, 0x03, 50, 0];
     assert_eq!(configure_frames(&sim), [(0x6001, 0x0402, builtin.clone())]);
-    assert!(hub.device(&id(DEF)).unwrap().report_overrides.is_empty());
+    assert!(
+        hub.device(&id(DEF))
+            .unwrap()
+            .cold
+            .report_overrides
+            .is_empty()
+    );
     let x = row(&rows(&mut hub, &id(DEF)), &uid);
     assert_eq!(
         (x["report"].clone(), x["source"].clone()),

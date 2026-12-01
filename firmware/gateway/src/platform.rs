@@ -25,7 +25,7 @@ pub const PSRAM: &str = if cfg!(esp_idf_spiram) { "quad" } else { "none" };
 pub struct Gateway;
 
 fn reboot_soon(why: &'static str) {
-    let _ = std::thread::Builder::new().stack_size(3072).spawn(move || {
+    let _ = hub_coord::thread::spawn("reboot", 3072, move || {
         info!("{why}: rebooting in 1 s");
         // The API reply goes out first.
         std::thread::sleep(Duration::from_secs(1));
@@ -46,6 +46,7 @@ impl hub_app::Platform for Gateway {
             "wifi": net::wifi_info(),
             "ethernet": net::eth_info(),
             "reset_reason": unsafe { sys::esp_reset_reason() },
+            "crash": zrh_espapp::cpanic::system_json(),
             "build": {"features": FEATURES, "psram": PSRAM},
             "memory_mode": r.memory_mode(),
             "limits": {
@@ -93,7 +94,28 @@ impl hub_app::Platform for Gateway {
         logs::lines(max)
     }
     fn features(&self) -> Vec<&'static str> {
-        vec!["wifi", "reboot", "logs", "token_rotate", "time"]
+        let mut f = vec!["wifi", "reboot", "logs", "token_rotate", "time", "crash"];
+        if cfg!(feature = "remote-radio") {
+            f.push("radio");
+        }
+        f
+    }
+    fn take_crash(&self) -> Option<hub_app::crash::Report> {
+        zrh_espapp::cpanic::take_report()
+    }
+    fn firmware(&self) -> Option<hub_app::crash::Firmware> {
+        Some(zrh_espapp::cpanic::firmware_id())
+    }
+    fn boot_id(&self) -> Option<u32> {
+        Some(zrh_espapp::cpanic::boot_id())
+    }
+    #[cfg(feature = "remote-radio")]
+    fn radio_setting(&self) -> Option<String> {
+        crate::radio::stored()
+    }
+    #[cfg(feature = "remote-radio")]
+    fn set_radio_setting(&self, json: &str) -> Result<(), String> {
+        crate::radio::store(json)
     }
     fn time_source(&self) -> Option<&'static str> {
         logs::time_source()

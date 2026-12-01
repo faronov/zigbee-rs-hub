@@ -53,7 +53,7 @@ pub fn get_str(key: &str) -> Option<String> {
 }
 
 /// A longer string setting (up to `max` bytes), e.g. the MQTT settings.
-#[cfg(feature = "mqtt")]
+#[cfg(feature = "app")]
 pub fn get_long_str(key: &str, max: usize) -> Option<String> {
     let g = NVS.lock().unwrap();
     let mut buf = vec![0u8; max];

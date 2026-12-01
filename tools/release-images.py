@@ -10,8 +10,11 @@ its header), the partition table, a blank otadata (8 MB A/B layout only),
 the app and a full flash image padded to the flash size. For the Dongle Max
 (SONOFF's partition table and bootloader are never written) only the app
 for `ota_1` (also the file for SONOFF's web console) and the `otadata`
-sector 1 that selects it. Then `release-manifest.json` and `SHA256SUMS`
-for the GitHub release. The manifest format is the web flasher's input,
+sector 1 that selects it. With --elf-archive, the ELFs the app images
+were made from (`zigbee-rs-hub-<version>-elf.tar.zst`: a crash report's
+ELF SHA-256 names its file in ELF-SHA256SUMS, to decode its backtrace and
+core dump). Then `release-manifest.json` and `SHA256SUMS` for the GitHub
+release. The manifest format is the web flasher's input,
 shared with zigbee-rs (book: Getting Started / Web Flasher); a board with
 `"web_install": false` is listed by the flasher, never installed with ESP
 Web Tools (whose erase option would wipe the dongle's stock firmware).
@@ -19,6 +22,7 @@ Web Tools (whose erase option would wipe the dongle's stock firmware).
     tools/release-images.py --version 0.1.0 --commit SHA --tag hub-v0.1.0 --out dist
     tools/release-images.py ... --boards tbr      # S3 images and tbr-bridge only
     tools/release-images.py ... --boards donglem  # Dongle Max only
+    tools/release-images.py ... --elf-archive     # also the ELFs (needs zstd)
 """
 
 from __future__ import annotations
@@ -28,12 +32,14 @@ import datetime
 import glob
 import hashlib
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
 import sys
+import tarfile
 import tomllib
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -272,6 +278,47 @@ def app_version(image: bytes) -> str:
     return image[desc + 16:desc + 48].split(b"\0", 1)[0].decode()
 
 
+# esp_app_desc_t.app_elf_sha256 in an app image (make-app-image.sh --elf-sha256-offset 0xb0).
+APP_ELF_SHA256 = 0xB0
+ELF_SUMS = "ELF-SHA256SUMS"
+# A board entry's (archive name, ELF), taken out before the manifest is written.
+ELF_KEY = "_elf"
+
+
+def check_elf(board: str, image: bytes, elf: Path) -> str:
+    """The SHA-256 of `elf`, the ELF the app `image` was made from (the image carries it: a
+    crash record names its firmware by it)."""
+    want = sha256(elf)
+    if image[APP_ELF_SHA256:APP_ELF_SHA256 + 32].hex() != want:
+        raise ReleaseError(f"{board}: the app image was not made from {elf} (ELF SHA-256)")
+    return want
+
+
+def elf_archive(elfs: list[tuple[str, Path]], out: Path, version: str, epoch: int) -> dict:
+    """`zigbee-rs-hub-<version>-elf.tar.zst` in `out`: each (name, ELF) as `name`, and
+    ELF-SHA256SUMS; reproducible (sorted, mtime `epoch`, no owner), `zstd -19`."""
+    name = f"zigbee-rs-hub-{version}-elf.tar.zst"
+    tar_path = out / f".{name}.tar"
+    elfs = sorted(elfs)
+    sums = {n: sha256(p) for n, p in elfs}
+
+    def info(arcname: str, size: int) -> tarfile.TarInfo:
+        i = tarfile.TarInfo(arcname)
+        i.size, i.mtime, i.mode, i.uid, i.gid, i.uname, i.gname = size, epoch, 0o644, 0, 0, "", ""
+        return i
+
+    with tarfile.open(tar_path, "w", format=tarfile.GNU_FORMAT) as tar:
+        text = "".join(f"{sums[n]}  {n}\n" for n, _ in elfs).encode()
+        tar.addfile(info(ELF_SUMS, len(text)), io.BytesIO(text))
+        for n, p in elfs:
+            with p.open("rb") as f:
+                tar.addfile(info(n, p.stat().st_size), f)
+    run("zstd", "-q", "-19", "-T0", "-f", "--rm", str(tar_path), "-o", str(out / name))
+    return {"role": "the ELFs of the hub images with ELF-SHA256SUMS, to decode crash reports "
+                    "(backtraces, core dumps): match the report's ELF SHA-256",
+            **file_entry(out / name, None), "elf_sha256": sums}
+
+
 def app_build_time(image: bytes) -> str:
     """esp_app_desc_t time and date (empty with CONFIG_APP_COMPILE_TIME_DATE=n)."""
     desc = 24 + 8
@@ -332,6 +379,7 @@ def build_board(spec: dict, version: str, out: Path, boot_src: Path) -> dict:
     boot = out / f"{stem}-bootloader.bin"
     merged = out / f"{stem}-merged.bin"
     env = {"FLASH_SIZE": size, "MAX_APP_BYTES": str(slot), "TARGET_DIR": str(ROOT / spec["target"])}
+    elf = ROOT / spec["target"] / "xtensa-esp32s3-espidf/release/tbr-hub"
     if "elf" in spec:
         # In the variant's target directory (built first, see hub-release.yml).
         elf = ROOT / spec["target"] / spec["elf"]
@@ -372,6 +420,8 @@ def build_board(spec: dict, version: str, out: Path, boot_src: Path) -> dict:
     check_build(spec, *build_marker(app.read_bytes()))
     return {
         "id": spec["id"],
+        "elf_sha256": check_elf(spec["id"], app.read_bytes(), elf),
+        ELF_KEY: (f"{stem}.elf", elf),
         "title": spec["title"],
         "product": "zigbee-rs-hub",
         "firmware": "tbr-hub",
@@ -461,6 +511,7 @@ def build_dongle(version: str, out: Path, devtools: bool = False) -> dict:
     app = out / f"{stem}{'-devtools' if devtools else ''}-app.bin"
     env = {"CHIP": "esp32", "FLASH_SIZE": spec["flash_size"], "FLASH_FREQ": spec["flash_freq"],
            "MIN_REV_FULL": str(spec["min_rev_full"]), "MAX_APP_BYTES": str(slot)}
+    elf = ROOT / "target/xtensa-esp32-espidf/release/zrh-donglem"
     if devtools:
         elf = ROOT / "target-devtools/xtensa-esp32-espidf/release/zrh-donglem"
         if not elf.is_file():
@@ -470,8 +521,11 @@ def build_dongle(version: str, out: Path, devtools: bool = False) -> dict:
     check_dongle_app(app.read_bytes(), version)
     otadata = out / f"{stem}-otadata-ota1.bin"
     otadata.write_bytes(dongle_otadata())
-    return dongle_entry(version, parts, file_entry(app, app_off), file_entry(otadata, otadata_off + OTADATA_SECTOR),
-                        devtools)
+    entry = dongle_entry(version, parts, file_entry(app, app_off), file_entry(otadata, otadata_off + OTADATA_SECTOR),
+                         devtools)
+    entry["elf_sha256"] = check_elf(entry["id"], app.read_bytes(), elf)
+    entry[ELF_KEY] = (app.name.removesuffix("-app.bin") + ".elf", elf)
+    return entry
 
 
 def dongle_entry(version: str, parts: dict[str, tuple[int, int]], app: dict, otadata: dict,
@@ -570,6 +624,8 @@ def main() -> None:
     parser.add_argument("--toolchain", default="{}")
     parser.add_argument("--boards", choices=["all", "tbr", "donglem"], default="all",
                         help="tbr: the S3 images and tbr-bridge; donglem: the SONOFF Dongle Max (default: all)")
+    parser.add_argument("--elf-archive", action="store_true",
+                        help="also zigbee-rs-hub-<version>-elf.tar.zst with the hub ELFs (zstd; mtime SOURCE_DATE_EPOCH)")
     args = parser.parse_args()
     tbr = args.boards in ("all", "tbr")
     donglem = args.boards in ("all", "donglem")
@@ -606,6 +662,10 @@ def main() -> None:
             boards.append(build_dongle(args.version, out))
             if has_feature("firmware/donglem/Cargo.toml", "dev"):
                 boards.append(build_dongle(args.version, out, devtools=True))
+        elfs = [b.pop(ELF_KEY) for b in boards if ELF_KEY in b]
+        if args.elf_archive:
+            epoch = int(os.environ.get("SOURCE_DATE_EPOCH", "0"))
+            extra_files.append(elf_archive(elfs, out, args.version, epoch))
         rev = zigbee_rs_rev()
         protocol = zrhp_protocol(rev)
         manifest = {

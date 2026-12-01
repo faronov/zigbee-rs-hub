@@ -29,6 +29,10 @@ impl Runner {
         if head.v.get("confirm") != Some(&J::Bool(true)) {
             return admin::frame(id, Err(ApiError::new("invalid_value", "confirm: true is required")));
         }
+        // Before anything is forgotten: nothing to gain, nothing deleted.
+        if let Some(why) = self.records.adopt_refused() {
+            return admin::frame(id, Err(ApiError::new("registry_read_only", why)));
+        }
         let failed = |e: std::io::Error| ApiError::new("failed", e.to_string());
         let adopt = head.ty == "network/registry/adopt";
         // The NCP's network as the backend reports it now.

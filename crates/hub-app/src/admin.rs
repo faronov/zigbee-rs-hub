@@ -29,6 +29,7 @@ use serde_json::{Value as J, json};
 
 use crate::backend::Records;
 use crate::clock;
+use crate::crash;
 use crate::jobs::{self, Lane};
 use crate::jw::{Jw, oom};
 use crate::ocb;
@@ -69,6 +70,12 @@ pub const TYPES: &[&str] = &[
     "hub/time",
     "hub/time/set",
     "hub/developer/set",
+    "hub/crash",
+    "hub/crash/coredump",
+    "hub/crash/ack",
+    "hub/crash/clear",
+    "hub/radio",
+    "hub/radio/set",
 ];
 
 /// Host store keys of the time settings.
@@ -170,6 +177,8 @@ struct ClockState {
     offset_ms: i64,
     /// When the clock was first known this run, Unix s.
     last_set: Option<i64>,
+    /// The platform has the local time's offset (log times).
+    offset_sent: bool,
 }
 
 impl Default for ClockState {
@@ -182,6 +191,7 @@ impl Default for ClockState {
             source: None,
             offset_ms: 0,
             last_set: None,
+            offset_sent: false,
         }
     }
 }
@@ -220,6 +230,11 @@ pub struct Admin {
     /// Random per start of the application (`hub/system` `boot_id`): a
     /// client sees the hub restarted when it changes.
     boot_id: u32,
+    /// The backend the app runs on.
+    pub backend: Option<BackendKind>,
+    /// Its remote radio's link (`None`: the board's own radio).
+    #[cfg(feature = "remote-radio")]
+    pub remote: Option<hub_link::TcpLink>,
 }
 
 fn ncp_error(what: &str, e: CoordError) -> ApiError {
@@ -766,7 +781,10 @@ impl Admin {
     pub fn new(platform: Option<Arc<dyn Platform>>, source: String) -> Self {
         let mut b = [0u8; 4];
         match &platform {
-            Some(p) => p.random(&mut b),
+            Some(p) => match p.boot_id() {
+                Some(id) => b = id.to_le_bytes(),
+                None => p.random(&mut b),
+            },
             None => b = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos()) as u32).to_le_bytes(),
         }
         Self {
@@ -781,6 +799,9 @@ impl Admin {
             developer: Arc::default(),
             import_stage: None,
             import_hold: Arc::default(),
+            backend: None,
+            #[cfg(feature = "remote-radio")]
+            remote: None,
         }
     }
 
@@ -818,7 +839,9 @@ impl Admin {
                 }
             }
         }
-        f.extend(self.platform.as_ref().map(|p| p.features()).unwrap_or_default());
+        let platform = self.platform.as_ref().map(|p| p.features()).unwrap_or_default();
+        // `radio` (Settings › Zigbee radio) needs the remote radio here too.
+        f.extend(platform.into_iter().filter(|p| cfg!(feature = "remote-radio") || *p != "radio"));
         f
     }
 
@@ -836,10 +859,22 @@ impl Admin {
                 Err(e) => Err(e),
             },
             "hub/developer/set" => self.set_developer(&**ctx.records, ctx.api, &ctx.out, v),
+            "hub/crash" | "hub/crash/coredump" | "hub/crash/ack" | "hub/crash/clear" => {
+                return vec![self.crash(&**ctx.records, &ctx.out, id, &head.ty, v).unwrap_or_else(|e| frame(id, Err(e)))];
+            }
             "hub/wifi/set" => self.wifi(v),
             "hub/token/rotate" => self.rotate_token(ctx.api),
             "hub/reboot" => self.platform().and_then(|p| p.reboot().map_err(|e| ApiError::new("failed", e))).map(|_| json!({"rebooting": true})),
             "hub/mode/set" => self.mode(v),
+            #[cfg(feature = "remote-radio")]
+            "hub/radio" => Ok(self.radio_info()),
+            #[cfg(feature = "remote-radio")]
+            "hub/radio/set" => return self.radio_set(ctx, sid, id, v),
+            #[cfg(not(feature = "remote-radio"))]
+            "hub/radio" | "hub/radio/set" => Err(ApiError::new(
+                "unsupported",
+                "this firmware image has no remote radio (feature remote-radio): the hub runs on its own radio only",
+            )),
             "network/backup/last" => return vec![kept_backup(&**ctx.records, ctx.api, id, LAST_BACKUP_KEY)],
             "network/backup/replaced" => return vec![replaced_backup(&**ctx.records, ctx.api, id, v)],
             "network/topology" => match TopologyReq::from(v) {
@@ -889,8 +924,227 @@ impl Admin {
             o.insert("time".into(), ctx.now_s.into());
             o.insert("time_synced".into(), hub_devices::device::time_synced().into());
             o.insert("boot_id".into(), format!("{:08x}", self.boot_id).into());
+            if let Some(c) = o.get_mut("crash").and_then(J::as_object_mut) {
+                let (records, unacked) = crash::counts(&**ctx.records);
+                c.insert("records".into(), records.into());
+                c.insert("unacked".into(), unacked.into());
+            }
+            #[cfg(feature = "remote-radio")]
+            if let Some(l) = &self.remote {
+                o.insert("radio".into(), crate::radio::status_json(&l.status()));
+            }
         }
         v
+    }
+
+    /// The previous boot's crash from the platform into the host store
+    /// (at the app's start).
+    pub fn load_crash(&mut self, kv: &dyn KvStore) {
+        match crash::tidy(kv) {
+            Ok(0) => {}
+            Ok(n) => warn!("crash reports: {n} kept record(s) of an earlier format removed"),
+            Err(e) => warn!("crash reports: old records not removed: {e}"),
+        }
+        let Some(r) = self.platform.as_ref().and_then(|p| p.take_crash()) else { return };
+        let now = Some(wall_s()).filter(|t| *t >= clock::VALID_AFTER_UNIX);
+        match crash::store(kv, &r, now) {
+            Ok(id) => warn!("crash report {id}: the previous boot crashed ({}, {}: {})", r.firmware.version, r.reset, r.reason),
+            Err(e) => warn!("crash report not stored: {e}"),
+        }
+    }
+
+    /// The core dump in flash and the kept record whose crash wrote it.
+    fn coredump_owner(&self, kept: &[crash::Kept]) -> Option<(crash::Coredump, Option<u32>)> {
+        let d = self.platform.as_ref()?.coredump()?;
+        Some((d, kept.iter().find(|r| r.wrote(&d)).map(|r| r.id)))
+    }
+
+    /// `hub/crash*` (written as text: no JSON tree of the records).
+    #[inline(never)]
+    fn crash(&self, kv: &dyn KvStore, out: &Out, id: u64, ty: &str, v: &J) -> Result<String, ApiError> {
+        let record = num::<u32>(v, "record")?;
+        let mut kept = crash::list(kv);
+        if let Some(r) = record
+            && !kept.iter().any(|k| k.id == r)
+        {
+            return Err(ApiError::new("not_found", format!("no crash record {r}")));
+        }
+        let dump = self.coredump_owner(&kept);
+        let failed = |e: String| ApiError::new("failed", e);
+        match ty {
+            "hub/crash" => {
+                let running = self.platform.as_ref().and_then(|p| p.firmware());
+                let log = record.map(|r| crash::log(kv, r));
+                kept.retain(|k| record.is_none_or(|r| k.id == r));
+                let size = kept.iter().map(|k| k.json.len() + 80).sum::<usize>() + log.as_ref().map_or(0, String::len) + 400;
+                let mut w = Jw::result(id, size)?;
+                w.obj().key("records").arr();
+                for k in &kept {
+                    // Only a record this version wrote is spliced (`list` skips others).
+                    let Some(members) = k.members() else { continue };
+                    w.obj().key("acked").num(k.seen).key("running");
+                    match &running {
+                        Some(f) => w.num(k.same_build(&f.elf_sha256)),
+                        None => w.null(),
+                    };
+                    w.key("coredump_available").num(dump.as_ref().is_some_and(|d| d.1 == Some(k.id)));
+                    // The stored object's members after these.
+                    w.raw(members);
+                    if let Some(l) = &log {
+                        w.key("log").raw(l);
+                    }
+                    w.end_obj();
+                }
+                w.end_arr().key("coredump");
+                match &dump {
+                    Some((d, owner)) => {
+                        w.obj().key("size").num(d.size).key("checksum").str(&format!("{:08x}", d.checksum)).key("record");
+                        match owner {
+                            Some(o) => w.num(o),
+                            None => w.null(),
+                        };
+                        w.key("mismatch").num(owner.is_none()).end_obj()
+                    }
+                    None => w.null(),
+                };
+                w.key("firmware");
+                match &running {
+                    Some(f) => f.write(&mut w),
+                    None => {
+                        w.null();
+                    }
+                }
+                w.end_obj();
+                w.finish()
+            }
+            "hub/crash/coredump" => {
+                let p = self.platform()?;
+                let (d, owner) = dump.ok_or_else(|| ApiError::new("not_found", "no core dump in flash"))?;
+                let offset = num::<usize>(v, "offset")?.unwrap_or(0);
+                let length = num::<usize>(v, "length")?.unwrap_or(crash::CHUNK_DEFAULT).clamp(1, crash::CHUNK_MAX);
+                if offset > d.size {
+                    return Err(bad(format!("offset: at most {}", d.size)));
+                }
+                let mut buf = vec![0u8; length.min(d.size - offset)];
+                let n = p.coredump_read(offset, &mut buf).map_err(failed)?;
+                buf.truncate(n);
+                let data = crash::base64(&buf);
+                drop(buf);
+                let mut w = Jw::result(id, data.len() + 160)?;
+                w.obj().key("offset").num(offset).key("size").num(d.size).key("done").num(offset + n >= d.size).key("record");
+                match owner {
+                    Some(o) => w.num(o),
+                    None => w.null(),
+                };
+                w.key("mismatch").num(owner.is_none()).key("data").str(&data).end_obj();
+                w.finish()
+            }
+            _ => {
+                let mut w = Jw::result(id, 120)?;
+                if ty == "hub/crash/clear" {
+                    // With the record that owns the core dump (or all, or
+                    // `coredump: true`) the dump goes too.
+                    let owner = dump.map(|d| d.1);
+                    let erase = flag(v, "coredump", false)? || (record.is_none() && owner.is_some()) || owner.flatten().is_some_and(|o| Some(o) == record);
+                    let n = crash::clear(kv, record).map_err(failed)?;
+                    if erase {
+                        self.platform()?.coredump_erase().map_err(failed)?;
+                    }
+                    w.obj().key("cleared").num(n).key("coredump_erased").num(erase).end_obj();
+                } else {
+                    w.obj().key("acked").num(crash::ack(kv, record).map_err(failed)?).end_obj();
+                }
+                let (records, unacked) = crash::counts(kv);
+                out(JobOut::Event(json!({"topic": "crash_updated", "records": records, "unacked": unacked})));
+                w.finish()
+            }
+        }
+    }
+
+    /// The platform that keeps a radio setting (`hub/radio/set`).
+    #[cfg(feature = "remote-radio")]
+    fn radio_platform(&self) -> Option<&Arc<dyn Platform>> {
+        self.platform.as_ref().filter(|p| p.features().contains(&"radio"))
+    }
+
+    /// `hub/radio`: the radio running, the one set for the next boot, and
+    /// the backends this image runs on a remote radio.
+    #[cfg(feature = "remote-radio")]
+    fn radio_info(&self) -> J {
+        use crate::radio::{RadioConfig, remote_backends};
+        let kind = self.backend.map(BackendKind::as_str);
+        let running = match &self.remote {
+            Some(l) => {
+                let mut o = crate::radio::status_json(&l.status());
+                o["radio"] = l.url().into();
+                o["backend"] = kind.into();
+                o
+            }
+            None => json!({"radio": "local", "backend": kind}),
+        };
+        let configured = self.radio_platform().map(|p| RadioConfig::load(p.radio_setting().as_deref()));
+        let restart = configured.as_ref().is_some_and(|c| {
+            c.radio.url() != running["radio"].as_str().unwrap_or_default()
+                || (c.remote().is_some() && c.remote_backend().map(BackendKind::as_str) != kind)
+        });
+        json!({
+            "running": running,
+            "configured": configured.map(|c| c.to_json()),
+            "restart_required": restart,
+            "backends": remote_backends().into_iter().map(BackendKind::as_str).collect::<Vec<_>>(),
+            "default_port": hub_link::DEFAULT_PORT,
+        })
+    }
+
+    /// `hub/radio/set`: `radio` (`local`, `tcp://host:port`), `backend`
+    /// (`auto`, `ezsp`, `zrhp`), `baud` (the bridge's UART rate, optional),
+    /// stored for the next boot. `auto` asks the radio now (a job): a
+    /// remote radio boots with a definite backend.
+    #[cfg(feature = "remote-radio")]
+    fn radio_set(&mut self, ctx: Ctx<'_>, sid: SessionId, id: u64, v: &J) -> Vec<String> {
+        use crate::backend::select::Setting;
+        use crate::radio::{RadioConfig, remote_backends};
+        let fail = |e: ApiError| vec![frame(id, Err(e))];
+        let Some(p) = self.radio_platform().cloned() else {
+            return fail(ApiError::new("unsupported", "this hub runs on its own radio only"));
+        };
+        let mut cfg = match RadioConfig::from_json(v) {
+            Ok(c) => c,
+            Err(e) => return fail(bad(e)),
+        };
+        cfg.detected = None;
+        let Some(addr) = cfg.remote().cloned() else {
+            return vec![frame(id, store_radio(&*p, RadioConfig::default(), None))];
+        };
+        let backends = remote_backends();
+        if let Some(k) = cfg.backend.fixed()
+            && !backends.contains(&k)
+        {
+            let has: Vec<&str> = backends.iter().map(|b| b.as_str()).collect();
+            return fail(ApiError::new(
+                "unsupported",
+                format!("this firmware image has no {k} backend for a remote radio (it has: {})", has.join(", ")),
+            ));
+        }
+        if cfg.backend != Setting::Auto {
+            return vec![frame(id, store_radio(&*p, cfg, None))];
+        }
+        // The radio running now: what runs is what answers (a probe would
+        // be a second client on its bridge).
+        if self.remote.as_ref().is_some_and(|l| l.config().addr == addr) {
+            cfg.detected = self.backend;
+            return vec![frame(id, store_radio(&*p, cfg, None))];
+        }
+        let mut b = [0u8; 4];
+        while u32::from_le_bytes(b) == 0 {
+            p.random(&mut b);
+        }
+        let cookie = u32::from_le_bytes(b);
+        self.spawn("radio probe", ctx.out.clone(), sid, id, move |_| {
+            let found = crate::radio::probe(&addr, cfg.baud, cookie, Duration::from_secs(8)).map_err(|e| ApiError::new("failed", e))?;
+            cfg.detected = found.backend();
+            store_radio(&*p, cfg, Some(found.describe())).map(Reply::Json)
+        })
     }
 
     fn logs(&self, v: &J) -> Result<J, ApiError> {
@@ -944,10 +1198,13 @@ impl Admin {
         hub_devices::device::set_time_synced(source.is_some());
         let t = wall_ms / 1000;
         let off = c.tz.offset_at(t).0;
-        if i64::from(off) != engine.tz_offset_s
+        // Also at the first tick: until then the platform stamps its log
+        // lines with the uptime, not a wall time in a wrong zone.
+        if (i64::from(off) != engine.tz_offset_s || !c.offset_sent)
             && let Some(p) = &self.platform
         {
             p.set_utc_offset(off);
+            c.offset_sent = true;
         }
         engine.tz_offset_s = i64::from(off);
         engine.clock = clock::zcl_clock(&c.tz, t, source.is_some(), c.last_set);
@@ -1308,7 +1565,19 @@ impl Admin {
                     Err(e) => return fail(e),
                 };
                 let groups = q.groups.unwrap_or(0xFF);
-                self.spawn("diagnostics", out, sid, id, move |_| diagnostics(&net.diagnostics(groups, q.reset), id).map(Reply::Frame))
+                #[cfg(feature = "remote-radio")]
+                let remote = self.remote.clone();
+                self.spawn("diagnostics", out, sid, id, move |_| {
+                    #[cfg(feature = "remote-radio")]
+                    let radio = remote.map(|l| {
+                        let st = l.status();
+                        let down = st.state != hub_link::LinkState::Connected || st.warning.is_some();
+                        (crate::radio::status_json(&st), down.then(|| st.summary()))
+                    });
+                    #[cfg(not(feature = "remote-radio"))]
+                    let radio = None;
+                    diagnostics(&net.diagnostics(groups, q.reset), radio, id).map(Reply::Frame)
+                })
             }
             "network/backup" => {
                 let q = match BackupReq::from(v) {
@@ -1538,10 +1807,11 @@ impl Admin {
                 RegistryState::Owned => "the device registry holds a network the NCP no longer runs".to_string(),
                 s => format!("the device registry is {}", s.as_str()),
             };
-            return fail(ApiError::new(
-                "registry_read_only",
-                format!("{why}: network/registry/adopt or clear it, or replace the network with network/reset"),
-            ));
+            let hint = match ctx.records.adopt_refused() {
+                Some(h) => format!("{why}: {h}"),
+                None => format!("{why}: network/registry/adopt or clear it, or replace the network with network/reset"),
+            };
+            return fail(ApiError::new("registry_read_only", hint));
         }
         if !form_only && q.confirm != "RESET" {
             return fail(bad("confirm must be \"RESET\""));
@@ -1719,9 +1989,19 @@ fn energy_result(
     w.finish_value()
 }
 
-/// The `network/diagnostics` result frame.
-fn diagnostics(d: &Diagnostics, id: u64) -> Result<String, ApiError> {
-    let mut w = Jw::result(id, 950 + 75 * d.counters.len() + 50 * d.host_link.len())?;
+/// Stores the radio setting: the answer of `hub/radio/set`.
+#[cfg(feature = "remote-radio")]
+fn store_radio(p: &dyn Platform, cfg: crate::radio::RadioConfig, found: Option<String>) -> Result<J, ApiError> {
+    p.set_radio_setting(&cfg.to_json().to_string()).map_err(|e| ApiError::new("failed", e))?;
+    info!("radio: {} set for the next boot{}", cfg.radio.url(), found.as_ref().map_or(String::new(), |f| format!(" ({f})")));
+    Ok(json!({"configured": cfg.to_json(), "found": found, "applies": "at the next boot (hub/reboot)"}))
+}
+
+/// The `network/diagnostics` result frame; `radio`: the remote radio's
+/// link (its status, and for `errors` a connection that is down or garbage
+/// on the stream).
+fn diagnostics(d: &Diagnostics, radio: Option<(J, Option<String>)>, id: u64) -> Result<String, ApiError> {
+    let mut w = Jw::result(id, 1350 + 75 * d.counters.len() + 50 * d.host_link.len())?;
     w.obj().key("ncp");
     match &d.status {
         Some(s) => {
@@ -1794,12 +2074,18 @@ fn diagnostics(d: &Diagnostics, id: u64) -> Result<String, ApiError> {
         opt(&mut w, "not_ready_s", g.not_ready_s);
         w.key("deferred").num(g.deferred).key("failed").num(g.failed).key("reset_line").num(g.reset_line).end_obj();
     }
+    if let Some((r, _)) = &radio {
+        w.key("radio").raw(&r.to_string());
+    }
     w.key("unsupported").arr();
     for u in &d.unsupported {
         w.str(u);
     }
     w.end_arr().key("errors").arr();
     for e in &d.errors {
+        w.str(e);
+    }
+    if let Some((_, Some(e))) = &radio {
         w.str(e);
     }
     w.end_arr().end_obj();

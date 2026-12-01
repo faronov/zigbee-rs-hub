@@ -5,10 +5,12 @@ use std::collections::{BTreeMap, VecDeque};
 
 use serde_json::{Map, Value as J, json};
 
+use crate::cold::{Cold, ColdData};
 use crate::expr::Value;
 use crate::fingerprint::Fingerprint;
 use crate::generic::{AttrView, Support};
 use crate::gp::types::{GpSinkRecord, GpdId};
+use crate::intern::Sym;
 use crate::model::{Binding, Category, EntityDef, LayerSource, Platform, PowerKind, ValueDef};
 use crate::resolve::{Resolution, ResolvedEntity};
 use crate::transport::ApsRequest;
@@ -66,14 +68,70 @@ pub struct AttrEntry {
     pub value: Option<ZclValue>,
 }
 
-/// Attribute knowledge keyed by `(ep, cluster, attr, mfr)`.
-#[derive(Debug, Clone, Default)]
+/// An attribute in an [`AttrCache`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AttrRef<'a> {
+    /// Support.
+    pub support: Support,
+    /// Last value.
+    pub value: Option<&'a ZclValue>,
+}
+
+/// An attribute's key: `(ep, cluster, attr, mfr)`.
+pub type AttrKey = (u8, u16, u16, Option<u16>);
+
+/// The key in an [`AttrCache`]: ordered as the tuple, `None` before any
+/// manufacturer code.
+fn pack(k: &AttrKey) -> u64 {
+    let (ep, c, a, m) = *k;
+    u64::from(ep) << 49
+        | u64::from(c) << 33
+        | u64::from(a) << 17
+        | u64::from(m.is_some()) << 16
+        | u64::from(m.unwrap_or(0))
+}
+
+fn unpack(p: u64) -> AttrKey {
+    (
+        (p >> 49) as u8,
+        (p >> 33) as u16,
+        (p >> 17) as u16,
+        (p >> 16 & 1 == 1).then_some(p as u16),
+    )
+}
+
+fn support_bits(s: Support) -> u64 {
+    match s {
+        Support::Unknown => 0,
+        Support::Supported => 1,
+        Support::Unsupported => 2,
+    }
+}
+
+fn support_of(bits: u64) -> Support {
+    match bits & 3 {
+        1 => Support::Supported,
+        2 => Support::Unsupported,
+        _ => Support::Unknown,
+    }
+}
+
+/// Attribute knowledge keyed by `(ep, cluster, attr, mfr)`, in key order:
+/// one packed word per attribute (key and support), values only for the
+/// attributes that have one.
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct AttrCache {
-    /// Entries.
-    pub map: VecMap<(u8, u16, u16, Option<u16>), AttrEntry>,
+    /// `pack(key) << 2 | support`, sorted.
+    keys: Vec<u64>,
+    /// Values by packed key.
+    values: VecMap<u64, ZclValue>,
 }
 
 impl AttrCache {
+    fn find(&self, p: u64) -> Result<usize, usize> {
+        self.keys.binary_search_by(|x| (x >> 2).cmp(&p))
+    }
+
     /// Records a value; returns `(support changed, value changed)`.
     pub fn set(
         &mut self,
@@ -88,35 +146,109 @@ impl AttrCache {
         } else {
             Support::Unsupported
         };
-        let e = AttrEntry { support, value: v };
-        let old = self.map.insert((ep, cluster, attr, mfr), e.clone());
+        let old = self.insert((ep, cluster, attr, mfr), AttrEntry { support, value: v });
+        let new = self.get(&(ep, cluster, attr, mfr)).map(|e| e.value);
         (
             old.as_ref().map(|o| o.support) != Some(support),
-            old.as_ref().map(|o| &o.value) != Some(&e.value),
+            old.as_ref().map(|o| o.value.as_ref()) != new,
         )
+    }
+
+    /// The attribute `k`.
+    pub fn get(&self, k: &AttrKey) -> Option<AttrRef<'_>> {
+        let p = pack(k);
+        let i = self.find(p).ok()?;
+        Some(AttrRef {
+            support: support_of(self.keys[i]),
+            value: self.values.get(&p),
+        })
+    }
+
+    /// Whether `k` is known.
+    pub fn contains_key(&self, k: &AttrKey) -> bool {
+        self.find(pack(k)).is_ok()
+    }
+
+    /// Sets attribute `k`; returns what it was.
+    pub fn insert(&mut self, k: AttrKey, e: AttrEntry) -> Option<AttrEntry> {
+        let p = pack(&k);
+        let word = p << 2 | support_bits(e.support);
+        let value = match e.value {
+            Some(v) => self.values.insert(p, v),
+            None => self.values.remove(&p),
+        };
+        match self.find(p) {
+            Ok(i) => {
+                let old = std::mem::replace(&mut self.keys[i], word);
+                Some(AttrEntry {
+                    support: support_of(old),
+                    value,
+                })
+            }
+            Err(i) => {
+                self.keys.insert(i, word);
+                None
+            }
+        }
+    }
+
+    /// Forgets attribute `k`.
+    pub fn remove(&mut self, k: &AttrKey) -> Option<AttrEntry> {
+        let p = pack(k);
+        let i = self.find(p).ok()?;
+        let word = self.keys.remove(i);
+        Some(AttrEntry {
+            support: support_of(word),
+            value: self.values.remove(&p),
+        })
+    }
+
+    /// The keys in order.
+    pub fn keys(&self) -> impl Iterator<Item = AttrKey> + '_ {
+        self.keys.iter().map(|w| unpack(w >> 2))
+    }
+
+    /// `(key, attribute)` in key order.
+    pub fn iter(&self) -> impl Iterator<Item = (AttrKey, AttrRef<'_>)> + '_ {
+        self.keys.iter().map(|w| {
+            let p = w >> 2;
+            (
+                unpack(p),
+                AttrRef {
+                    support: support_of(*w),
+                    value: self.values.get(&p),
+                },
+            )
+        })
+    }
+
+    /// Attributes known.
+    pub fn len(&self) -> usize {
+        self.keys.len()
+    }
+
+    /// No attribute known.
+    pub fn is_empty(&self) -> bool {
+        self.keys.is_empty()
     }
 
     /// A known numeric attribute without manufacturer code, on any
     /// endpoint: the multipliers and divisors of the generic scaling (5.1).
     pub fn number(&self, cluster: u16, attr: u16) -> Option<f64> {
-        self.map
-            .iter()
+        self.iter()
             .find(|((_, c, a, m), _)| *c == cluster && *a == attr && m.is_none())
-            .and_then(|(_, e)| e.value.as_ref())
+            .and_then(|(_, e)| e.value)
             .and_then(ZclValue::as_f64)
     }
 }
 
 impl AttrView for AttrCache {
     fn support(&self, ep: u8, cluster: u16, attr: u16) -> Support {
-        self.map
-            .get(&(ep, cluster, attr, None))
+        self.get(&(ep, cluster, attr, None))
             .map_or(Support::Unknown, |e| e.support)
     }
     fn value(&self, ep: u8, cluster: u16, attr: u16) -> Option<&ZclValue> {
-        self.map
-            .get(&(ep, cluster, attr, None))
-            .and_then(|e| e.value.as_ref())
+        self.get(&(ep, cluster, attr, None)).and_then(|e| e.value)
     }
 }
 
@@ -165,13 +297,60 @@ pub struct EntityState {
     /// Own value (simple platforms).
     pub value: Value,
     /// Part values (composites).
-    pub parts: VecMap<String, Value>,
+    pub parts: VecMap<Sym, Value>,
+    /// `last_changed`, ms.
+    pub last_changed: Stamp,
+    /// `last_reported`, ms.
+    pub last_reported: Stamp,
+    /// Kept from before a restart; no report since (the API marks it).
+    pub restored: bool,
+    /// What few entities have at a time (event attributes, a write in
+    /// flight, an auto-reset, a held reading, errors): allocated when
+    /// first written.
+    pub cold: Cold<StateCold>,
+}
+
+/// An engine time or none, in 8 bytes (an `Option<Millis>` takes 16 on a
+/// 32-bit hub).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Stamp(Option<std::num::NonZeroU64>);
+
+impl Stamp {
+    /// None.
+    pub const NONE: Self = Self(None);
+
+    /// The time.
+    pub fn get(self) -> Option<Millis> {
+        self.0.map(|t| t.get() - 1)
+    }
+
+    /// Time `t`.
+    pub fn at(t: Millis) -> Self {
+        Self(std::num::NonZeroU64::new(t.wrapping_add(1)))
+    }
+
+    /// Whether there is a time.
+    pub fn is_some(self) -> bool {
+        self.0.is_some()
+    }
+
+    /// Whether there is none.
+    pub fn is_none(self) -> bool {
+        self.0.is_none()
+    }
+}
+
+impl From<Option<Millis>> for Stamp {
+    fn from(t: Option<Millis>) -> Self {
+        t.map_or(Self::NONE, Self::at)
+    }
+}
+
+/// The rarely used part of an [`EntityState`].
+#[derive(Debug, Clone, Default)]
+pub struct StateCold {
     /// Extra attributes (events, pending).
     pub attributes: Map<String, J>,
-    /// `last_changed`, ms.
-    pub last_changed: Option<Millis>,
-    /// `last_reported`, ms.
-    pub last_reported: Option<Millis>,
     /// Requested value of a write still in flight / queued.
     pub pending: Option<J>,
     /// Auto-reset deadline.
@@ -183,25 +362,47 @@ pub struct EntityState {
     pub last_event: Option<String>,
     /// Expression errors and map misses.
     pub errors: u32,
-    /// Kept from before a restart; no report since (the API marks it).
-    pub restored: bool,
+}
+
+impl ColdData for StateCold {
+    crate::cold_empty!(StateCold);
+    fn is_empty(&self) -> bool {
+        self.attributes.is_empty()
+            && self.pending.is_none()
+            && self.reset_at.is_none()
+            && self.held.is_none()
+            && self.last_event.is_none()
+            && self.errors == 0
+    }
 }
 
 /// Live entity: resolved definition + state.
 #[derive(Debug, Clone)]
 pub struct Entity {
-    /// `uid`.
-    pub uid: String,
     /// Resolved definition.
     pub r: ResolvedEntity,
     /// State.
     pub state: EntityState,
     /// Orphaned (3.4).
     pub orphaned: bool,
+    /// The user's overrides (few entities have any).
+    pub cold: Cold<EntityUser>,
+}
+
+/// The user's overrides of an entity ([`Entity::cold`]).
+#[derive(Debug, Clone, Default)]
+pub struct EntityUser {
     /// User name override.
     pub user_name: Option<String>,
     /// User enable override.
     pub user_enabled: Option<bool>,
+}
+
+impl ColdData for EntityUser {
+    crate::cold_empty!(EntityUser);
+    fn is_empty(&self) -> bool {
+        self.user_name.is_none() && self.user_enabled.is_none()
+    }
 }
 
 /// Frames a device's diagnostics keep by default
@@ -211,8 +412,8 @@ pub const DIAG_FRAMES: usize = 50;
 /// Per-device diagnostics (14.2 `devices/diagnostics`).
 #[derive(Debug, Clone, Default)]
 pub struct Diagnostics {
-    /// The last frames ([`DIAG_FRAMES`] by default): (ms, cluster, hex).
-    pub frames: VecDeque<(Millis, u16, String)>,
+    /// The last frames ([`DIAG_FRAMES`] by default).
+    pub frames: FrameLog,
     /// Attributes seen without an entity.
     pub unknown_attrs: VecMap<(u8, u16, u16), String>,
     /// Tuya DPs seen without an entity: dp → (type, hex, ms).
@@ -220,9 +421,9 @@ pub struct Diagnostics {
     /// GP data without an entity (manufacturer reports, 0xB0–0xBF).
     pub gp_data: BTreeMap<u8, String>,
     /// Configure results by op key.
-    pub configure: VecMap<String, String>,
+    pub configure: VecMap<Sym, Sym>,
     /// Dropped / counted events.
-    pub counters: VecMap<String, u64>,
+    pub counters: VecMap<Sym, u64>,
 }
 
 /// A catalog definition a device matches that this hub cannot run: it
@@ -273,15 +474,70 @@ impl Refused {
 impl Diagnostics {
     /// Increments a counter.
     pub fn count(&mut self, k: &str) {
-        *self.counters.entry(k.to_string()).or_default() += 1;
+        match self.counters.get_mut(k) {
+            Some(n) => *n += 1,
+            None => {
+                self.counters.insert(Sym::new(k), 1);
+            }
+        }
     }
     /// Remembers a frame; the oldest go beyond `keep`.
     pub fn frame(&mut self, now: Millis, cluster: u16, payload: &[u8], keep: usize) {
-        while self.frames.len() >= keep.max(1) {
-            self.frames.pop_front();
+        self.frames.push(now, cluster, payload, keep);
+    }
+}
+
+/// A device's last frames, oldest first, as records in one buffer: payload
+/// length (u16), cluster (u16), time (u64), payload (little endian; the
+/// API shows the payload as hex, made when asked).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FrameLog {
+    buf: Vec<u8>,
+    n: usize,
+}
+
+const FRAME_HEAD: usize = 12;
+
+impl FrameLog {
+    /// Adds a frame; the oldest go beyond `keep`.
+    pub fn push(&mut self, now: Millis, cluster: u16, payload: &[u8], keep: usize) {
+        let len = payload.len().min(usize::from(u16::MAX));
+        while self.n >= keep.max(1) {
+            let first = FRAME_HEAD + usize::from(u16::from_le_bytes([self.buf[0], self.buf[1]]));
+            self.buf.drain(..first);
+            self.n -= 1;
         }
-        self.frames
-            .push_back((now, cluster, crate::expr::hex(payload)));
+        // Grows to what the frames need, no more.
+        self.buf.reserve_exact(FRAME_HEAD + len);
+        self.buf.extend_from_slice(&(len as u16).to_le_bytes());
+        self.buf.extend_from_slice(&cluster.to_le_bytes());
+        self.buf.extend_from_slice(&now.to_le_bytes());
+        self.buf.extend_from_slice(&payload[..len]);
+        self.n += 1;
+    }
+
+    /// `(time, cluster, payload)`, oldest first.
+    pub fn iter(&self) -> impl Iterator<Item = (Millis, u16, &[u8])> + '_ {
+        let mut at = 0;
+        std::iter::from_fn(move || {
+            let h = self.buf.get(at..at + FRAME_HEAD)?;
+            let len = usize::from(u16::from_le_bytes([h[0], h[1]]));
+            let cluster = u16::from_le_bytes([h[2], h[3]]);
+            let time = u64::from_le_bytes(h[4..12].try_into().ok()?);
+            let payload = self.buf.get(at + FRAME_HEAD..at + FRAME_HEAD + len)?;
+            at += FRAME_HEAD + len;
+            Some((time, cluster, payload))
+        })
+    }
+
+    /// Frames kept.
+    pub fn len(&self) -> usize {
+        self.n
+    }
+
+    /// None kept.
+    pub fn is_empty(&self) -> bool {
+        self.n == 0
     }
 }
 
@@ -318,11 +574,11 @@ pub struct GpState {
 #[derive(Debug, Clone, Default)]
 pub struct ConfigureState {
     /// Hash of the current op list.
-    pub hash: Option<String>,
+    pub hash: Option<Sym>,
     /// Results by op key: `true` done.
-    pub done: VecMap<String, bool>,
+    pub done: VecMap<Sym, bool>,
     /// Next retry of failed ops (mains).
-    pub retry_at: Option<Millis>,
+    pub retry_at: Stamp,
     /// Current backoff, s.
     pub backoff_s: u64,
     /// Ops queued for execution.
@@ -389,13 +645,6 @@ pub struct Device {
     pub interview: InterviewStep,
     /// The interview could not complete some step.
     pub interview_partial: bool,
-    /// Partial interviews resumed on a rejoin since the last requested
-    /// interview this run (at most `INTERVIEW_RESUMES` in `hub.rs`); not
-    /// persisted. Above 0, the interview is such a resumption: it asks
-    /// only what the device lacks.
-    pub interview_resumes: u8,
-    /// The next resumption is not before this time; not persisted.
-    pub interview_resume_at: Millis,
     /// Attribute knowledge.
     pub attrs: AttrCache,
     /// Current resolution.
@@ -403,9 +652,9 @@ pub struct Device {
     /// Entities (live and orphaned).
     pub entities: Vec<Entity>,
     /// Last frame, ms.
-    pub last_seen: Option<Millis>,
+    pub last_seen: Stamp,
     /// When `last_seen` was last published (at most once a minute).
-    pub last_seen_published: Option<Millis>,
+    pub last_seen_published: Stamp,
     /// LQI.
     pub lqi: Option<u8>,
     /// RSSI.
@@ -431,18 +680,15 @@ pub struct Device {
     pub user_name: Option<String>,
     /// Disabled by the user.
     pub disabled: bool,
-    /// Pinned definition.
-    pub pinned: Option<String>,
-    /// Hub-binding option values (`opt.<key>`).
-    pub options: VecMap<String, Value>,
-    /// Warnings (`gp_unsecured`, configure failures).
-    pub warnings: Vec<String>,
     /// Diagnostics.
     pub diag: Diagnostics,
-    /// Catalog definitions the device matches that this firmware cannot
-    /// run (they need features it lacks), recorded when the catalog
-    /// service checks a shard for the device; kept with the device.
-    pub refused: Vec<Refused>,
+    /// What most devices never have (refused definitions, warnings,
+    /// self-description, reporting readbacks and overrides, hub options, a
+    /// pinned definition, Tuya and import bookkeeping): allocated when
+    /// first written.
+    pub cold: Cold<DeviceCold>,
+    /// Which entity values each attribute, DP or GP command feeds.
+    pub dispatch: crate::hub::Dispatch,
     /// The catalog version (`date << 16 | serial`) under which
     /// `refused_checked` were checked (0: never).
     pub refused_version: u64,
@@ -450,36 +696,15 @@ pub struct Device {
     /// holds what each of them found (until a newer catalog checks it
     /// again, an older catalog's findings stay).
     pub refused_checked: Vec<u8>,
-    /// Refused definitions this firmware can run now were dropped when the
-    /// device was restored (an update gained their features): its shards
-    /// are to be checked again, all of them, before this clears.
-    pub refused_recheck: bool,
     /// Tuya sequence number.
     pub tuya_seq: u16,
-    /// Tuya last time push, ms.
-    pub tuya_time_at: Option<Millis>,
-    /// The hub's Tuya requests the device may be answering: when they
-    /// went out, during which indication (`Hub::rx_n`), and a dataQuery
-    /// (`None`: any DP) or the write of a DP; not persisted.
-    pub tuya_asked: Vec<(Millis, u32, Option<u8>)>,
-    /// Tuya / ZCL event de-duplication memory.
-    pub dedup: VecDeque<(Millis, u64)>,
     /// GP specifics.
-    pub gp: Option<GpState>,
-    /// Self-description.
-    pub schema: SchemaState,
+    pub gp: Option<Box<GpState>>,
     /// Fingerprint hash of the current resolution.
-    pub fp_hash: Option<String>,
-    /// Next periodic Tuya query.
-    pub tuya_query_at: Option<Millis>,
+    pub fp_hash: Option<Sym>,
     /// Last read of Basic DateCode and SWBuildID (interview or identity
     /// refresh); not persisted.
-    pub identity_read_at: Option<Millis>,
-    /// Reporting configurations the device answered (`entities/reporting`
-    /// with `read`) by `(ep, cluster, attr)`; not persisted.
-    pub reporting: VecMap<(u8, u16, u16), crate::reporting::Applied>,
-    /// User reporting overrides by attribute (5.2, layer 5).
-    pub report_overrides: VecMap<crate::reporting::AttrKey, crate::reporting::ReportSetting>,
+    pub identity_read_at: Stamp,
     /// Imported from another coordinator's records and not verified yet
     /// ([`crate::hub::import`]): 0 no, [`IMPORT_VERIFY`] (the same
     /// coordinator IEEE: its binds and reporting still point at the hub),
@@ -488,6 +713,49 @@ pub struct Device {
     /// [`IMPORT_VERIFY`]: crate::hub::import::IMPORT_VERIFY
     /// [`IMPORT_RECONFIGURE`]: crate::hub::import::IMPORT_RECONFIGURE
     pub imported: u8,
+}
+
+/// The rarely used part of a [`Device`] ([`Device::cold`]).
+#[derive(Debug, Clone, Default)]
+pub struct DeviceCold {
+    /// Partial interviews resumed on a rejoin since the last requested
+    /// interview this run (at most `INTERVIEW_RESUMES` in `hub.rs`); not
+    /// persisted. Above 0, the interview is such a resumption: it asks
+    /// only what the device lacks.
+    pub interview_resumes: u8,
+    /// The next resumption is not before this time; not persisted.
+    pub interview_resume_at: Millis,
+    /// Pinned definition.
+    pub pinned: Option<String>,
+    /// Hub-binding option values (`opt.<key>`).
+    pub options: VecMap<String, Value>,
+    /// Warnings (`gp_unsecured`, configure failures).
+    pub warnings: Vec<String>,
+    /// Catalog definitions the device matches that this firmware cannot
+    /// run (they need features it lacks), recorded when the catalog
+    /// service checks a shard for the device; kept with the device.
+    pub refused: Vec<Refused>,
+    /// Refused definitions this firmware can run now were dropped when the
+    /// device was restored (an update gained their features): its shards
+    /// are to be checked again, all of them, before this clears.
+    pub refused_recheck: bool,
+    /// Tuya last time push, ms.
+    pub tuya_time_at: Option<Millis>,
+    /// The hub's Tuya requests the device may be answering: when they
+    /// went out, during which indication (`Hub::rx_n`), and a dataQuery
+    /// (`None`: any DP) or the write of a DP; not persisted.
+    pub tuya_asked: Vec<(Millis, u32, Option<u8>)>,
+    /// Tuya / ZCL event de-duplication memory.
+    pub dedup: VecDeque<(Millis, u64)>,
+    /// Self-description.
+    pub schema: SchemaState,
+    /// Next periodic Tuya query.
+    pub tuya_query_at: Option<Millis>,
+    /// Reporting configurations the device answered (`entities/reporting`
+    /// with `read`) by `(ep, cluster, attr)`; not persisted.
+    pub reporting: VecMap<(u8, u16, u16), crate::reporting::Applied>,
+    /// User reporting overrides by attribute (5.2, layer 5).
+    pub report_overrides: VecMap<crate::reporting::AttrKey, crate::reporting::ReportSetting>,
     /// An imported device was heard from this run (its verification
     /// started); not persisted.
     pub import_contacted: bool,
@@ -496,6 +764,43 @@ pub struct Device {
     pub import_probe_at: Option<Millis>,
     /// Probes sent to it this run (at most `IMPORT_PROBE_TRIES`).
     pub import_probes: u8,
+}
+
+impl SchemaState {
+    /// Nothing known (no self-description seen).
+    pub fn is_empty(&self) -> bool {
+        self.format.is_none()
+            && self.hash.is_none()
+            && self.length.is_none()
+            && self.chunk_size.is_none()
+            && self.chunks.is_empty()
+            && self.retries == 0
+            && self.fragment.is_none()
+            && self.error.is_none()
+    }
+}
+
+impl ColdData for DeviceCold {
+    crate::cold_empty!(DeviceCold);
+    fn is_empty(&self) -> bool {
+        self.interview_resumes == 0
+            && self.interview_resume_at == 0
+            && self.pinned.is_none()
+            && self.options.is_empty()
+            && self.warnings.is_empty()
+            && self.refused.is_empty()
+            && !self.refused_recheck
+            && self.tuya_time_at.is_none()
+            && self.tuya_asked.is_empty()
+            && self.dedup.is_empty()
+            && self.schema.is_empty()
+            && self.tuya_query_at.is_none()
+            && self.reporting.is_empty()
+            && self.report_overrides.is_empty()
+            && !self.import_contacted
+            && self.import_probe_at.is_none()
+            && self.import_probes == 0
+    }
 }
 
 impl Device {
@@ -509,13 +814,11 @@ impl Device {
             active_eps: Vec::new(),
             interview: InterviewStep::NodeDesc,
             interview_partial: false,
-            interview_resumes: 0,
-            interview_resume_at: 0,
             attrs: AttrCache::default(),
             resolution: Resolution::default(),
             entities: Vec::new(),
-            last_seen: Some(now),
-            last_seen_published: None,
+            last_seen: Stamp::at(now),
+            last_seen_published: Stamp::NONE,
             lqi: None,
             rssi: None,
             link_stale: false,
@@ -527,29 +830,16 @@ impl Device {
             awake_until: now,
             user_name: None,
             disabled: false,
-            pinned: None,
-            options: VecMap::new(),
-            warnings: Vec::new(),
             diag: Diagnostics::default(),
-            refused: Vec::new(),
+            cold: Cold::default(),
+            dispatch: Default::default(),
             refused_version: 0,
             refused_checked: Vec::new(),
-            refused_recheck: false,
             tuya_seq: 0,
-            tuya_time_at: None,
-            tuya_asked: Vec::new(),
-            dedup: VecDeque::new(),
             gp: None,
-            schema: SchemaState::default(),
             fp_hash: None,
-            tuya_query_at: None,
-            identity_read_at: None,
-            reporting: VecMap::new(),
-            report_overrides: VecMap::new(),
+            identity_read_at: Stamp::NONE,
             imported: 0,
-            import_contacted: false,
-            import_probe_at: None,
-            import_probes: 0,
         }
     }
 
@@ -580,7 +870,7 @@ impl Device {
     /// catalog definition (score, then priority) otherwise, none while a
     /// definition is pinned.
     pub fn refused_better(&self) -> Vec<&Refused> {
-        if self.refused.is_empty() {
+        if self.cold.refused.is_empty() {
             return Vec::new();
         }
         let chosen = self.resolution.layers.iter().rev().find(|l| {
@@ -591,10 +881,11 @@ impl Device {
         });
         let bar = match chosen {
             None => None,
-            Some(l) if self.pinned.is_some() || l.score.is_none() => return Vec::new(),
+            Some(l) if self.cold.pinned.is_some() || l.score.is_none() => return Vec::new(),
             Some(l) => Some((l.score.unwrap_or(0), l.priority)),
         };
         let mut v: Vec<&Refused> = self
+            .cold
             .refused
             .iter()
             .filter(|r| bar.is_none_or(|b| (r.score, r.priority) > b))
@@ -653,7 +944,12 @@ impl Device {
 
     /// Entity index by uid.
     pub fn entity_index(&self, uid: &str) -> Option<usize> {
-        self.entities.iter().position(|e| e.uid == uid)
+        self.entities.iter().position(|e| e.is(&self.id, uid))
+    }
+
+    /// The uid of entity `i`.
+    pub fn uid(&self, i: usize) -> String {
+        self.entities[i].uid(&self.id)
     }
 
     /// The state of entity `key` as an expression value (`state.<key>`).
@@ -668,7 +964,8 @@ impl Device {
     pub fn manufacturer(&self) -> Option<String> {
         self.resolution
             .vendor
-            .clone()
+            .as_deref()
+            .map(str::to_string)
             .or_else(|| self.fp.manufacturer_name.clone())
             .or_else(|| {
                 self.fp
@@ -683,7 +980,8 @@ impl Device {
     pub fn model(&self) -> Option<String> {
         self.resolution
             .model
-            .clone()
+            .as_deref()
+            .map(str::to_string)
             .or_else(|| self.fp.model_id.clone())
             .or_else(|| {
                 self.fp
@@ -727,10 +1025,10 @@ impl Device {
             "via": "hub",
             "power": power,
             "available": self.available,
-            "last_seen": self.last_seen.map(ts),
+            "last_seen": self.last_seen.get().map(ts),
             "lqi": self.lqi,
             "rssi": self.rssi,
-            "warnings": self.warnings,
+            "warnings": self.cold.warnings,
             "interview": match (self.interview, self.interview_partial) {
                 // Imported records not verified by the device yet.
                 _ if self.imported != 0 => "imported",
@@ -974,11 +1272,36 @@ pub fn capabilities(e: &EntityDef) -> Map<String, J> {
     c
 }
 
+/// Whether `uid` names the entity `(ep, key)` of device `dev`
+/// (`<dev>:<ep>:<key>`, the endpoint in decimal).
+pub fn uid_names(uid: &str, dev: &str, ep: u8, key: &str) -> bool {
+    let Some((e, k)) = uid
+        .strip_prefix(dev)
+        .and_then(|r| r.strip_prefix(':'))
+        .and_then(|r| r.split_once(':'))
+    else {
+        return false;
+    };
+    k == key && e.parse::<u8>().ok() == Some(ep) && (e == "0" || !e.starts_with(['0', '+']))
+}
+
 impl Entity {
+    /// The uid of this entity of device `device_id`: `<device id>:<ep>:<key>`
+    /// (made when asked, not kept).
+    pub fn uid(&self, device_id: &str) -> String {
+        format!("{device_id}:{}:{}", self.r.ep, self.r.def.key)
+    }
+
+    /// Whether this entity of device `device_id` is `uid`.
+    pub fn is(&self, device_id: &str, uid: &str) -> bool {
+        uid_names(uid, device_id, self.r.ep, &self.r.def.key)
+    }
+
     /// Entity record (4.2).
     pub fn record(&self, device_id: &str) -> J {
         let e = &self.r.def;
         let name = self
+            .cold
             .user_name
             .clone()
             .or_else(|| e.name.clone())
@@ -990,7 +1313,7 @@ impl Entity {
                     .map(|n| format!("{} {n}", e.key.replace('_', " ")))
             });
         json!({
-            "uid": self.uid,
+            "uid": self.uid(device_id),
             "device": device_id,
             "endpoint": self.r.ep,
             "key": e.key,
@@ -999,7 +1322,7 @@ impl Entity {
             "unit": e.unit,
             "state_class": e.state_class,
             "category": e.category,
-            "enabled_default": self.user_enabled.unwrap_or(e.enabled),
+            "enabled_default": self.cold.user_enabled.unwrap_or(e.enabled),
             "name": name,
             "translation_key": platform_name_key(e),
             "precision": e.value.transforms.precision,
@@ -1013,7 +1336,7 @@ impl Entity {
     pub fn ha_state(&self) -> (J, Map<String, J>) {
         let e = &self.r.def;
         let s = &self.state;
-        let mut attrs = s.attributes.clone();
+        let mut attrs = s.cold.attributes.clone();
         let pv = |n: &str| s.parts.get(n).cloned().unwrap_or_default();
         let onoff = |b: Value| match b.truthy() {
             Some(true) => J::from("on"),
@@ -1099,7 +1422,7 @@ impl Entity {
                 };
                 for (k, v) in &s.parts {
                     if k != primary {
-                        attrs.insert(k.clone(), v.to_json());
+                        attrs.insert(k.to_string(), v.to_json());
                     }
                 }
                 match e.platform {
@@ -1111,31 +1434,31 @@ impl Entity {
                     _ => pv(primary).to_json(),
                 }
             }
-            Platform::Event => s.last_reported.map_or(J::Null, |t| json!(ts(t))),
+            Platform::Event => s.last_reported.get().map_or(J::Null, |t| json!(ts(t))),
             Platform::Sensor if e.device_class.as_deref() == Some("timestamp") => {
                 s.value.as_f64().map_or(J::Null, |t| json!(t))
             }
             _ => s.value.to_json(),
         };
-        if let Some(p) = &s.pending {
+        if let Some(p) = &s.cold.pending {
             attrs.insert("pending".into(), p.clone());
         }
         (state, attrs)
     }
 
     /// State message (4.5).
-    pub fn state_msg(&self, available: bool) -> J {
+    pub fn state_msg(&self, device_id: &str, available: bool) -> J {
         let (state, mut attrs) = self.ha_state();
         if self.state.restored {
             attrs.insert("restored".into(), true.into());
         }
         json!({
-            "uid": self.uid,
+            "uid": self.uid(device_id),
             "state": state,
             "attributes": attrs,
             "available": available && !self.orphaned,
-            "last_changed": self.state.last_changed.map(ts),
-            "last_reported": self.state.last_reported.map(ts),
+            "last_changed": self.state.last_changed.get().map(ts),
+            "last_reported": self.state.last_reported.get().map(ts),
         })
     }
 }
@@ -1158,5 +1481,173 @@ pub fn source_name(s: LayerSource) -> &'static str {
         LayerSource::Fetched => "fetched",
         LayerSource::SelfDescription => "self_description",
         LayerSource::User => "user",
+    }
+}
+
+/// The engine's devices by ID, each in an allocation of its own: the map's
+/// B-tree nodes hold pointers, not devices (a node of devices inline was
+/// eleven devices' worth of contiguous memory, mostly unused).
+#[derive(Debug, Default)]
+pub struct DeviceMap(BTreeMap<String, Box<Device>>);
+
+impl DeviceMap {
+    /// A device.
+    pub fn get(&self, id: &str) -> Option<&Device> {
+        self.0.get(id).map(|d| &**d)
+    }
+    /// A device, mutable.
+    pub fn get_mut(&mut self, id: &str) -> Option<&mut Device> {
+        self.0.get_mut(id).map(|d| &mut **d)
+    }
+    /// Whether `id` is a device.
+    pub fn contains_key(&self, id: &str) -> bool {
+        self.0.contains_key(id)
+    }
+    /// Adds or replaces a device.
+    pub fn insert(&mut self, id: String, d: Device) {
+        self.0.insert(id, Box::new(d));
+    }
+    /// Device `id`, made by `make` if there is none.
+    pub fn get_or_insert_with(&mut self, id: String, make: impl FnOnce() -> Device) -> &mut Device {
+        self.0.entry(id).or_insert_with(|| Box::new(make()))
+    }
+    /// Drops a device.
+    pub fn remove(&mut self, id: &str) -> Option<Box<Device>> {
+        self.0.remove(id)
+    }
+    /// The devices in ID order.
+    pub fn values(&self) -> impl Iterator<Item = &Device> {
+        self.0.values().map(|d| &**d)
+    }
+    /// The devices in ID order, mutable.
+    pub fn values_mut(&mut self) -> impl Iterator<Item = &mut Device> {
+        self.0.values_mut().map(|d| &mut **d)
+    }
+    /// The IDs in order.
+    pub fn keys(&self) -> impl Iterator<Item = &String> {
+        self.0.keys()
+    }
+    /// `(ID, device)` in order.
+    pub fn iter(&self) -> impl Iterator<Item = (&String, &Device)> {
+        self.0.iter().map(|(k, d)| (k, &**d))
+    }
+    /// Number of devices.
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+    /// No devices.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl<K: std::borrow::Borrow<str> + ?Sized> std::ops::Index<&K> for DeviceMap {
+    type Output = Device;
+    fn index(&self, id: &K) -> &Device {
+        &self.0[id.borrow()]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_frame_log_keeps_the_last_frames_in_order() {
+        let mut f = FrameLog::default();
+        for i in 0..5u8 {
+            f.push(
+                1000 + u64::from(i),
+                0x0400 + u16::from(i),
+                &vec![i; usize::from(i)],
+                3,
+            );
+        }
+        let got: Vec<(Millis, u16, Vec<u8>)> =
+            f.iter().map(|(t, c, p)| (t, c, p.to_vec())).collect();
+        assert_eq!(
+            got,
+            [
+                (1002, 0x0402, vec![2, 2]),
+                (1003, 0x0403, vec![3, 3, 3]),
+                (1004, 0x0404, vec![4, 4, 4, 4]),
+            ]
+        );
+        assert_eq!(f.len(), 3);
+        // A smaller limit drops the oldest.
+        f.push(2000, 6, &[], 1);
+        assert_eq!(f.iter().map(|x| x.0).collect::<Vec<_>>(), [2000]);
+    }
+
+    #[test]
+    fn the_attribute_cache_is_in_key_order() {
+        let mut a = AttrCache::default();
+        let keys = [
+            (2, 0x0000, 0x0005, None),
+            (1, 0x0402, 0x0000, Some(0x115F)),
+            (1, 0x0402, 0x0000, None),
+            (1, 0x0000, 0xFFFF, None),
+            (1, 0xFCC0, 0x00F7, Some(0)),
+        ];
+        for (n, k) in keys.iter().enumerate() {
+            let v = (n % 2 == 0).then_some(ZclValue::Uint(n as u64));
+            a.insert(
+                *k,
+                AttrEntry {
+                    support: if v.is_some() {
+                        Support::Supported
+                    } else {
+                        Support::Unsupported
+                    },
+                    value: v,
+                },
+            );
+        }
+        let mut want = keys.to_vec();
+        want.sort();
+        assert_eq!(a.keys().collect::<Vec<_>>(), want);
+        assert_eq!(
+            a.get(&(2, 0, 5, None)).unwrap().value,
+            Some(&ZclValue::Uint(0))
+        );
+        assert_eq!(
+            a.get(&(1, 0x0402, 0, Some(0x115F))).unwrap().support,
+            Support::Unsupported
+        );
+        assert!(a.get(&(1, 0x0402, 0, Some(0x115E))).is_none());
+        // A value replaced by none, then the entry removed.
+        assert_eq!(a.set(2, 0, 5, None, None), (true, true));
+        assert_eq!(a.get(&(2, 0, 5, None)).unwrap().value, None);
+        assert!(a.remove(&(2, 0, 5, None)).is_some());
+        assert_eq!(a.len(), 4);
+    }
+
+    #[test]
+    fn uids_name_endpoint_and_key() {
+        assert!(uid_names(
+            "zb:00124b0001020304:1:temperature",
+            "zb:00124b0001020304",
+            1,
+            "temperature"
+        ));
+        assert!(uid_names("gp:0001:242:action", "gp:0001", 242, "action"));
+        assert!(!uid_names(
+            "zb:00124b0001020304:01:temperature",
+            "zb:00124b0001020304",
+            1,
+            "temperature"
+        ));
+        assert!(!uid_names(
+            "zb:00124b0001020304:1:temperature",
+            "zb:00124b000102030",
+            1,
+            "temperature"
+        ));
+        assert!(!uid_names(
+            "zb:00124b0001020304:2:temperature",
+            "zb:00124b0001020304",
+            1,
+            "temperature"
+        ));
     }
 }

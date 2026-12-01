@@ -166,7 +166,7 @@ proptest! {
         sim.join(&mut hub, sensor, now);
         sim.join(&mut hub, light, now);
         let uids = |h: &Hub<MockTransport>| {
-            let mut v: Vec<String> = h.devices().flat_map(|d| d.entities.iter().filter(|e| !e.orphaned).map(|e| e.uid.clone())).collect();
+            let mut v: Vec<String> = h.devices().flat_map(|d| d.entities.iter().filter(|e| !e.orphaned).map(|e| e.uid(&d.id))).collect();
             v.sort();
             v
         };
@@ -227,7 +227,7 @@ proptest! {
             prop_assert_eq!(uids(&hub), initial.clone(), "uids are stable");
             for d in hub.devices() {
                 for e in &d.entities {
-                    if let (Some(c), Some(r)) = (e.state.last_changed, e.state.last_reported) {
+                    if let (Some(c), Some(r)) = (e.state.last_changed.get(), e.state.last_reported.get()) {
                         prop_assert!(c <= r, "last_changed ≤ last_reported");
                     }
                 }

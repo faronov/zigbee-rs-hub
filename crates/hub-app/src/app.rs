@@ -418,6 +418,9 @@ impl App {
         let endpoints = BackendConfig { endpoints: vec![endpoint_config(&cfg.endpoint)] };
         let (coord, net) = (backend.coordinator)(endpoints, events.clone());
         let records = backend.kv;
+        let kind = backend.kind;
+        #[cfg(feature = "remote-radio")]
+        let remote = backend.remote;
         let st = status.clone();
         let stop = stopped.clone();
         let jobs = tx.clone();
@@ -425,11 +428,14 @@ impl App {
         let web2 = web.clone();
         let developer = Arc::new(AtomicBool::new(false));
         let dev2 = developer.clone();
-        thread::Builder::new()
-            .name("hub-app".into())
-            .stack_size(cfg.stack_size)
-            .spawn(move || Runner::new(records, coord, net, events, cfg, st, jobs, catalog, web2, dev2).run(rx, stop))
-            .expect("hub-app thread");
+        hub_coord::thread::spawn("hub-app", cfg.stack_size, move || {
+            let mut r = Runner::new(records, coord, net, events, cfg, st, jobs, catalog, web2, dev2);
+            r.admin.backend = Some(kind);
+            #[cfg(feature = "remote-radio")]
+            r.set_remote(kind, remote);
+            r.run(rx, stop)
+        })
+        .expect("hub-app thread");
         App { tx, status, stopped, next_session: Arc::new(AtomicU32::new(1)), web, radio: backend.radio, developer }
     }
 
@@ -519,6 +525,9 @@ impl App {
 struct Runner {
     /// The hub's records and whose they are.
     records: Arc<dyn Records>,
+    /// The backend and, on a remote radio, its link (`hub/info` `radio`).
+    #[cfg(feature = "remote-radio")]
+    remote: Option<(hub_coord::BackendKind, hub_link::TcpLink)>,
     cfg: AppConfig,
     engine: Engine<CoordTransport>,
     /// The coordinator's events.
@@ -535,7 +544,9 @@ struct Runner {
     registered: bool,
     /// NCP cookie of the session the last import ran in.
     imported_in: Option<u32>,
-    import_retry: Option<Instant>,
+    /// A failed inventory is asked again from then on in the same NCP
+    /// session (by cookie); a new session asks at once.
+    import_retry: Option<(u32, Instant)>,
     /// The device inventory in flight: request, NCP cookie, generation.
     import: Option<(RequestId, u32, u32)>,
     /// Bumped when the NCP's devices must be imported again (an inventory
@@ -792,8 +803,11 @@ impl Runner {
         admin.start_worker();
         admin.load_clock(&*records);
         admin.load_developer(&*records, &mut api);
+        admin.load_crash(&*records);
         let mut r = Self {
             records,
+            #[cfg(feature = "remote-radio")]
+            remote: None,
             cfg,
             engine,
             events,
@@ -1287,6 +1301,24 @@ impl Runner {
         }
     }
 
+    /// The remote radio's link of the backend the app runs on.
+    #[cfg(feature = "remote-radio")]
+    fn set_remote(&mut self, kind: hub_coord::BackendKind, remote: Option<hub_link::TcpLink>) {
+        self.admin.remote = remote.clone();
+        self.engine.transport.remote = remote.clone();
+        self.remote = remote.map(|l| (kind, l));
+        self.radio_tick();
+    }
+
+    /// `hub/info` `radio` of a remote radio (its state, a warning), once a
+    /// second; also samples the backend's protocol errors for the warning.
+    #[cfg(feature = "remote-radio")]
+    fn radio_tick(&mut self) {
+        let Some((kind, l)) = &self.remote else { return };
+        let v = crate::radio::info_json(&l.status(), *kind);
+        self.set_infos([("radio", v)]);
+    }
+
     /// `hub/info` `maintenance`: the admin features and the hooks'.
     fn set_maintenance(&mut self, caps: Option<&hub_coord::Capabilities>) {
         let mut f = self.admin.features(caps);
@@ -1562,6 +1594,8 @@ impl Runner {
             self.import_ncp_devices(cookie);
         }
         self.refresh(ready && verified, now);
+        #[cfg(feature = "remote-radio")]
+        self.radio_tick();
         self.admin.clock_tick(&mut self.engine.cfg, now);
         self.admin.import_tick();
         // Background maintenance jobs report progress once a second.
@@ -1638,14 +1672,17 @@ impl Runner {
     /// ([`Self::own_outcome`] imports them).
     fn import_ncp_devices(&mut self, cookie: Option<u32>) {
         let Some(cookie) = cookie else { return };
-        if self.imported_in == Some(cookie) || self.import.is_some() || self.import_retry.is_some_and(|t| Instant::now() < t) {
+        if self.imported_in == Some(cookie)
+            || self.import.is_some()
+            || self.import_retry.is_some_and(|(c, t)| c == cookie && Instant::now() < t)
+        {
             return;
         }
         match self.engine.transport.submit_own(Request::DeviceInventory) {
             Ok(id) => self.import = Some((id, cookie, self.import_gen)),
             Err(e) => {
                 warn!("app: NCP device inventory: {e}");
-                self.import_retry = Some(Instant::now() + Duration::from_secs(30));
+                self.import_retry = Some((cookie, Instant::now() + Duration::from_secs(30)));
             }
         }
     }
@@ -1667,7 +1704,7 @@ impl Runner {
                     }
                     _ => warn!("app: NCP device inventory: no devices in the answer"),
                 }
-                self.import_retry = Some(Instant::now() + Duration::from_secs(30));
+                self.import_retry = Some((cookie, Instant::now() + Duration::from_secs(30)));
             }
         }
         let ready = self.engine.transport.status().session == CoordSession::Ready && self.records.verified();

@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use crate::expr::{ExprCtx, ExprEnv, Value};
 use crate::fingerprint::Fingerprint;
+use crate::intern::Sym;
 use crate::model::*;
 use crate::zcl::{PROFILE_GP, cluster as cl};
 
@@ -409,14 +410,15 @@ pub fn best_match(
 /// One resolved entity.
 #[derive(Debug, Clone)]
 pub struct ResolvedEntity {
-    /// The definition with `ep` filled in.
-    pub def: EntityDef,
+    /// The definition with `ep` filled in; shared by every device whose
+    /// entity has an equal one (the engine interns them).
+    pub def: Arc<EntityDef>,
     /// Endpoint.
     pub ep: u8,
     /// Layer that produced it.
     pub source: LayerSource,
     /// Endpoint display name (`endpoints:`).
-    pub ep_name: Option<String>,
+    pub ep_name: Option<Sym>,
 }
 
 /// A referenced layer (resolution record, 3.4).
@@ -424,12 +426,12 @@ pub struct ResolvedEntity {
 pub struct LayerRef {
     /// Source.
     pub source: LayerSource,
-    /// Definition ID.
-    pub id: String,
+    /// Definition ID (shared by the devices of the definition).
+    pub id: Sym,
     /// Revision.
     pub revision: u32,
     /// Content hash.
-    pub content_hash: Option<String>,
+    pub content_hash: Option<Sym>,
     /// Match score.
     pub score: Option<u32>,
     /// Index of the match clause that scored (`match[n]` of the definition).
@@ -460,19 +462,19 @@ pub struct Resolution {
     pub power: Option<PowerKind>,
     /// Configure ops of the definitions, in layer order.
     pub configure: Vec<ConfigureOp>,
-    /// Tuya flags.
-    pub tuya: Option<TuyaFlags>,
-    /// GP flags.
-    pub gp: Option<GpFlags>,
+    /// Tuya flags (boxed: most devices have none).
+    pub tuya: Option<Box<TuyaFlags>>,
+    /// GP flags (boxed: most devices have none).
+    pub gp: Option<Box<GpFlags>>,
     /// Ignore rules.
     pub ignore: Vec<IgnoreRule>,
     /// Display vendor.
-    pub vendor: Option<String>,
+    pub vendor: Option<Sym>,
     /// Display model.
-    pub model: Option<String>,
+    pub model: Option<Sym>,
     /// Model of the definition that gave [`Self::model`] (differs for a
     /// white label): the web UI's second choice for a device picture.
-    pub def_model: Option<String>,
+    pub def_model: Option<Sym>,
     /// Diagnostics (`definition_skipped: …`).
     pub diagnostics: Vec<String>,
     /// Template `tuya_metering_zero_debounce` ([`crate::templates`]).
@@ -762,7 +764,7 @@ pub fn resolve(input: &ResolveInput<'_>) -> Resolution {
             &mut merged,
             &mut order,
             ResolvedEntity {
-                def: e,
+                def: Arc::new(e),
                 ep,
                 source: LayerSource::Generic,
                 ep_name: None,
@@ -775,9 +777,9 @@ pub fn resolve(input: &ResolveInput<'_>) -> Resolution {
     for (d, s) in &layers {
         res.layers.push(LayerRef {
             source: d.source,
-            id: d.id.clone(),
+            id: Sym::new(&d.id),
             revision: d.revision,
-            content_hash: d.content_hash.clone(),
+            content_hash: d.content_hash.as_deref().map(Sym::new),
             score: *s,
             clause: s.and_then(|_| best_clause(d, fp)),
             partial: d.partial(),
@@ -807,7 +809,7 @@ pub fn resolve(input: &ResolveInput<'_>) -> Resolution {
                 &mut merged,
                 &mut order,
                 ResolvedEntity {
-                    def,
+                    def: Arc::new(def),
                     ep,
                     source: d.source,
                     ep_name: None,
@@ -819,28 +821,28 @@ pub fn resolve(input: &ResolveInput<'_>) -> Resolution {
         res.lumi |= x.lumi;
         res.electrical_poll |= x.poll;
         res.ignore.extend(d.ignore.iter().copied());
-        if d.tuya.is_some() {
-            res.tuya.clone_from(&d.tuya);
+        if let Some(t) = &d.tuya {
+            res.tuya = Some(Box::new(t.clone()));
         }
-        if d.gp.is_some() {
-            res.gp.clone_from(&d.gp);
+        if let Some(g) = &d.gp {
+            res.gp = Some(Box::new(g.clone()));
         }
         res.metering_zero_debounce |= d
             .templates
             .iter()
             .any(|t| t.name == crate::templates::METERING_ZERO_DEBOUNCE);
         if !d.vendor.is_empty() {
-            res.vendor = Some(d.vendor.clone());
-            res.model = Some(d.model.clone());
-            res.def_model = Some(d.model.clone());
+            res.vendor = Some(Sym::new(&d.vendor));
+            res.model = Some(Sym::new(&d.model));
+            res.def_model = res.model.clone();
             let zfp =
                 (!d.white_label.is_empty()).then(|| crate::zdef_adapter::zdef_fingerprint(fp));
             if let Some(wl) = zfp
                 .as_ref()
                 .and_then(|zfp| d.white_label.iter().find(|w| w.selects(zfp)))
             {
-                res.vendor = Some(wl.vendor.clone());
-                res.model = Some(wl.model.clone());
+                res.vendor = Some(Sym::new(&wl.vendor));
+                res.model = Some(Sym::new(&wl.model));
             }
         }
     }
@@ -872,8 +874,11 @@ pub fn resolve(input: &ResolveInput<'_>) -> Resolution {
             && entities
                 .iter()
                 .any(|o| o.ep != ep && o.ep != 0 && o.def.key == key);
-        entities[i].ep_name =
-            shared.then(|| ep_names.get(&ep).cloned().unwrap_or_else(|| ep.to_string()));
+        entities[i].ep_name = shared.then(|| {
+            ep_names
+                .get(&ep)
+                .map_or_else(|| Sym::new(&ep.to_string()), |n| Sym::new(n))
+        });
     }
     res.entities = entities;
     res.device = device;

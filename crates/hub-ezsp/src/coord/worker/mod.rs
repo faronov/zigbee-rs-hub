@@ -205,14 +205,11 @@ impl EzspCoordinator {
             shared.clone(),
             events.clone(),
         ));
-        let handle = thread::Builder::new()
-            .name("ezsp-worker".into())
-            .stack_size(stack)
-            .spawn(move || {
-                let mut worker = worker;
-                worker.run()
-            })
-            .map_err(HostError::Io)?;
+        let handle = hub_coord::thread::spawn("ezsp-worker", stack, move || {
+            let mut worker = worker;
+            worker.run()
+        })
+        .map_err(HostError::Io)?;
         let admin = super::EzspAdmin {
             shared: shared.clone(),
         };
@@ -702,6 +699,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             .wd_hold
             .take()
             .or(self.restoring.as_ref().map(|_| "restore"))
+            .or_else(|| self.opts.remote.as_ref().and_then(|r| r.down()))
             .or_else(|| self.opts.line.as_ref().and_then(|l| l.busy()));
         let Some(wd) = self.wd.as_mut() else { return };
         // Any answer in this second: the NCP's stack runs.

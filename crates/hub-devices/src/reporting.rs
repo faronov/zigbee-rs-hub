@@ -573,7 +573,7 @@ pub fn zcl_attr(v: &ValueDef) -> Option<(u16, u16, ZclType, Option<u16>)> {
 /// of its attribute, else the resolved one (definition `configure: report`
 /// ops aside).
 pub fn value_report(d: &Device, ep: u8, v: &ValueDef) -> Option<ReportSpec> {
-    let user = zcl_attr(v).and_then(|(c, a, _, m)| d.report_overrides.get(&(ep, c, a, m)));
+    let user = zcl_attr(v).and_then(|(c, a, _, m)| d.cold.report_overrides.get(&(ep, c, a, m)));
     match user {
         Some(s) if s.is_override() => Some(s.spec()),
         _ => v.report,
@@ -675,7 +675,7 @@ fn shared(
     ZclType,
     Option<u16>,
     &ValueDef,
-    &str,
+    String,
 )> {
     d.entities
         .iter()
@@ -684,7 +684,7 @@ fn shared(
             reportable(e)
                 .into_iter()
                 .filter(|r| (r.1, r.2, r.3, r.5) == key)
-                .map(|r| (r.0, r.1, r.2, r.3, r.4, r.5, r.6, e.uid.as_str()))
+                .map(|r| (r.0, r.1, r.2, r.3, r.4, r.5, r.6, e.uid(&d.id)))
         })
         .collect()
 }
@@ -835,7 +835,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             let types: Vec<ZclType> = shared(d, key).into_iter().map(|r| r.4).collect();
             s.check(&types, max_cap(d)).map_err(bad)?;
         }
-        let cur = d.report_overrides.get(&key).copied();
+        let cur = d.cold.report_overrides.get(&key).copied();
         let next = match (setting, cur) {
             (Some(s), _) => Some(s),
             (None, Some(c)) if c.is_override() && !inherited_record(d, key) => {
@@ -849,8 +849,8 @@ impl<T: ZigbeeTransport> Hub<T> {
         }
         let d = self.devices.get_mut(&did).unwrap();
         match next {
-            Some(s) => d.report_overrides.insert(key, s),
-            None => d.report_overrides.remove(&key),
+            Some(s) => d.cold.report_overrides.insert(key, s),
+            None => d.cold.report_overrides.remove(&key),
         };
         self.reporting_changed(&did, now);
         Ok(())
@@ -922,11 +922,15 @@ impl<T: ZigbeeTransport> Hub<T> {
         for e in d
             .entities
             .iter()
-            .filter(|e| !e.orphaned && uid.is_none_or(|u| e.uid == u))
+            .filter(|e| !e.orphaned && uid.is_none_or(|u| e.is(&d.id, u)))
         {
             for (part, ep, cluster, attr, ty, mfr, v) in reportable(e) {
                 let key = (ep, cluster, attr, mfr);
-                let over = d.report_overrides.get(&key).filter(|s| s.is_override());
+                let over = d
+                    .cold
+                    .report_overrides
+                    .get(&key)
+                    .filter(|s| s.is_override());
                 let (inh, owner) = inherited(d, key);
                 let source = if over.is_some() {
                     "override"
@@ -937,7 +941,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                     label(o, ov)
                 };
                 let mut o = Map::new();
-                o.insert("uid".into(), e.uid.clone().into());
+                o.insert("uid".into(), e.uid(&d.id).into());
                 o.insert("part".into(), part.into());
                 o.insert("endpoint".into(), ep.into());
                 o.insert("cluster".into(), cluster.into());
@@ -964,7 +968,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                 }
                 let others: Vec<J> = shared(d, key)
                     .into_iter()
-                    .filter(|r| r.7 != e.uid)
+                    .filter(|r| !e.is(&d.id, &r.7))
                     .map(|r| J::from(r.7))
                     .collect();
                 if !others.is_empty() {
@@ -973,7 +977,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                 if let Some(c) = class_of(cluster, attr).filter(|_| mfr.is_none()) {
                     o.insert("class".into(), c.key.into());
                 }
-                if let Some(a) = d.reporting.get(&(ep, cluster, attr)) {
+                if let Some(a) = d.cold.reporting.get(&(ep, cluster, attr)) {
                     o.insert("applied".into(), a.to_json());
                 }
                 rows.push(J::Object(o));
@@ -1082,7 +1086,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             Ok(recs) => {
                 if let Some(d) = self.devices.get_mut(id) {
                     for r in recs {
-                        d.reporting.insert(
+                        d.cold.reporting.insert(
                             (ep, cluster, r.attr),
                             Applied {
                                 status: r.status,
@@ -1125,7 +1129,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             Ok(st) => {
                 if let Some(d) = self.devices.get_mut(id) {
                     for a in attrs {
-                        d.reporting.insert(
+                        d.cold.reporting.insert(
                             (*ep, *cluster, *a),
                             Applied {
                                 status: st,

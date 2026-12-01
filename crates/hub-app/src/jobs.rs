@@ -479,7 +479,7 @@ pub fn run(
 
 /// The one thread entry for jobs (one generic instance in the firmware).
 fn spawn_task(name: &str, stack: usize, task: Task) -> std::io::Result<()> {
-    std::thread::Builder::new().name(name.into()).stack_size(stack).spawn(task).map(drop)
+    hub_coord::thread::spawn(name, stack, task).map(drop)
 }
 
 #[cfg(test)]

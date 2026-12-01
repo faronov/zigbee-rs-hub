@@ -13,7 +13,7 @@
 
 use serde_json::{Map, Value as J};
 
-use crate::device::{Millis, time_synced, wall_ms};
+use crate::device::{Millis, Stamp, time_synced, wall_ms};
 use crate::expr::Value;
 use crate::hub::Hub;
 use crate::transport::ZigbeeTransport;
@@ -44,20 +44,20 @@ impl<T: ZigbeeTransport> Hub<T> {
                 // Inserted one by one: a collected map pulls a sort into the firmware.
                 let mut p = Map::new();
                 for (k, v) in &s.parts {
-                    p.insert(k.clone(), v.to_json());
+                    p.insert(k.to_string(), v.to_json());
                 }
                 o.insert("p".into(), p.into());
             }
-            for (k, t) in [("c", s.last_changed), ("r", s.last_reported)] {
+            for (k, t) in [("c", s.last_changed.get()), ("r", s.last_reported.get())] {
                 if let Some(t) = unix(t) {
                     o.insert(k.into(), t);
                 }
             }
-            let key = e.uid.get(d.id.len() + 1..).unwrap_or(&e.uid);
-            es.insert(key.into(), o.into());
+            // The uid after the device ID.
+            es.insert(format!("{}:{}", e.r.ep, e.r.def.key), o.into());
         }
         let mut v = Map::new();
-        if let Some(t) = unix(d.last_seen) {
+        if let Some(t) = unix(d.last_seen.get()) {
             v.insert("seen".into(), t);
         }
         if let Some(q) = d.lqi {
@@ -84,7 +84,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             return 0;
         };
         if let Some(t) = engine_ms(v.get("seen"), now) {
-            d.last_seen = Some(d.last_seen.map_or(t, |s| s.max(t).min(now)));
+            d.last_seen = Stamp::at(d.last_seen.get().map_or(t, |s| s.max(t).min(now)));
         }
         if d.lqi.is_none() {
             d.lqi = v
@@ -104,10 +104,9 @@ impl<T: ZigbeeTransport> Hub<T> {
         let Some(J::Object(es)) = v.get("e") else {
             return 0;
         };
-        let prefix = format!("{id}:");
         for e in d.entities.iter_mut() {
             let s = &mut e.state;
-            let Some(J::Object(o)) = e.uid.strip_prefix(&prefix).and_then(|k| es.get(k)) else {
+            let Some(J::Object(o)) = es.get(&format!("{}:{}", e.r.ep, e.r.def.key)) else {
                 continue;
             };
             if s.value != Value::Null || !s.parts.is_empty() || s.last_reported.is_some() {
@@ -116,11 +115,11 @@ impl<T: ZigbeeTransport> Hub<T> {
             s.value = o.get("v").map_or(Value::Null, Value::from_json);
             if let Some(J::Object(p)) = o.get("p") {
                 for (k, v) in p {
-                    s.parts.insert(k.clone(), Value::from_json(v));
+                    s.parts.insert(k.into(), Value::from_json(v));
                 }
             }
-            s.last_changed = engine_ms(o.get("c"), now);
-            s.last_reported = engine_ms(o.get("r"), now);
+            s.last_changed = engine_ms(o.get("c"), now).into();
+            s.last_reported = engine_ms(o.get("r"), now).into();
             s.restored = true;
             n += 1;
         }

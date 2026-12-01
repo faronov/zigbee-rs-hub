@@ -29,6 +29,7 @@ use crate::fingerprint::Fingerprint;
 use crate::generic::Support;
 use crate::gp::types::GpSinkRecord;
 use crate::hub::{Hub, HubEvent, Purpose, SchemaDecoder};
+use crate::intern::Sym;
 use crate::model::LayerSource;
 use crate::reporting::ReportSetting;
 use crate::transport::ZigbeeTransport;
@@ -229,19 +230,18 @@ impl DeviceSnapshot {
     pub fn of(d: &Device) -> Self {
         let attrs = d
             .attrs
-            .map
             .iter()
             .filter(|(_, e)| e.support != Support::Unknown)
-            .map(|(&(ep, cl, at, mfr), e)| {
+            .map(|((ep, cl, at, mfr), e)| {
                 let value = if persistent_value(cl, at) {
-                    e.value.clone()
+                    e.value.cloned()
                 } else {
                     None
                 };
                 (ep, cl, at, mfr, e.support == Support::Supported, value)
             })
             .collect();
-        let schema = match (&d.schema.hash, &d.schema.fragment) {
+        let schema = match (&d.cold.schema.hash, &d.cold.schema.fragment) {
             (Some(hash), Some(frag)) => {
                 frag.zdef
                     .as_ref()
@@ -267,17 +267,23 @@ impl DeviceSnapshot {
             attrs,
             user_name: d.user_name.clone(),
             disabled: d.disabled,
-            pinned: d.pinned.clone(),
+            pinned: d.cold.pinned.clone(),
             options: d
+                .cold
                 .options
                 .iter()
                 .map(|(k, v)| (k.clone(), v.to_json()))
                 .collect(),
-            configure_hash: d.configure.hash.clone(),
+            configure_hash: d.configure.hash.as_deref().map(String::from),
             paired: d.configure.paired,
-            configure_done: d.configure.done.clone(),
+            configure_done: d
+                .configure
+                .done
+                .iter()
+                .map(|(k, v)| (k.to_string(), *v))
+                .collect(),
             unreportable: d.configure.unreportable.clone(),
-            warnings: d.warnings.clone(),
+            warnings: d.cold.warnings.clone(),
             gp: d.gp.as_ref().map(|g| GpSnap {
                 sink: g.sink.clone(),
                 security_level: g.security_level,
@@ -286,14 +292,17 @@ impl DeviceSnapshot {
             entities: d
                 .entities
                 .iter()
-                .filter(|e| !e.orphaned && (e.user_name.is_some() || e.user_enabled.is_some()))
+                .filter(|e| {
+                    !e.orphaned && (e.cold.user_name.is_some() || e.cold.user_enabled.is_some())
+                })
                 .map(|e| EntitySnap {
-                    uid: e.uid.clone(),
-                    name: e.user_name.clone(),
-                    enabled: e.user_enabled,
+                    uid: e.uid(&d.id),
+                    name: e.cold.user_name.clone(),
+                    enabled: e.cold.user_enabled,
                 })
                 .collect(),
             reporting: d
+                .cold
                 .report_overrides
                 .iter()
                 .map(|(&(ep, cluster, attr, mfr), &report)| ReportSnap {
@@ -305,10 +314,10 @@ impl DeviceSnapshot {
                 })
                 .collect(),
             imported: d.imported,
-            refused: d.refused.clone(),
+            refused: d.cold.refused.clone(),
             refused_version: d.refused_version,
             refused_checked: d.refused_checked.clone(),
-            refused_recheck: d.refused_recheck,
+            refused_recheck: d.cold.refused_recheck,
         }
     }
 
@@ -387,14 +396,14 @@ impl<T: ZigbeeTransport> Hub<T> {
         // shards again).
         // Names compare as this build names the codes (`feature N` saved
         // by a build that did not know code N).
-        d.refused = s.refused;
+        d.cold.refused = s.refused;
         d.refused_version = s.refused_version;
         d.refused_checked = s.refused_checked;
-        d.refused_recheck = s.refused_recheck;
+        d.cold.refused_recheck = s.refused_recheck;
         // Refused by other template code: what its templates lacked may
         // be implemented now.
         let features = &self.features;
-        for r in &mut d.refused {
+        for r in &mut d.cold.refused {
             let other = r.templates != crate::templates::REVISION;
             r.requires = r
                 .requires
@@ -406,11 +415,11 @@ impl<T: ZigbeeTransport> Hub<T> {
                 })
                 .collect();
         }
-        if d.refused.iter().any(|r| r.requires.is_empty()) {
-            d.refused.retain(|r| !r.requires.is_empty());
+        if d.cold.refused.iter().any(|r| r.requires.is_empty()) {
+            d.cold.refused.retain(|r| !r.requires.is_empty());
             d.refused_version = 0;
             d.refused_checked.clear();
-            d.refused_recheck = true;
+            d.cold.refused_recheck = true;
         }
         for (ep, cl, at, mfr, supported, value) in s.attrs {
             let support = if supported {
@@ -418,37 +427,43 @@ impl<T: ZigbeeTransport> Hub<T> {
             } else {
                 Support::Unsupported
             };
-            d.attrs.map.insert(
+            d.attrs.insert(
                 (ep, cl, at, mfr),
                 crate::device::AttrEntry { support, value },
             );
         }
         d.user_name = s.user_name;
         d.disabled = s.disabled;
-        d.report_overrides = s
+        d.cold.report_overrides = s
             .reporting
             .into_iter()
             .map(|r| ((r.ep, r.cluster, r.attr, r.mfr), r.report))
             .collect();
-        d.pinned = s.pinned;
-        d.options = s
+        d.cold.pinned = s.pinned;
+        d.cold.options = s
             .options
             .iter()
             .map(|(k, v)| (k.clone(), Value::from_json(v)))
             .collect();
-        d.configure.hash = s.configure_hash;
+        d.configure.hash = s.configure_hash.as_deref().map(Sym::new);
         d.configure.paired = s.paired;
         // An imported one is verified or configured by the import.
         d.configure.restored = s.interviewed && s.imported == 0;
-        d.configure.done = s.configure_done;
+        d.configure.done = s
+            .configure_done
+            .iter()
+            .map(|(k, v)| (Sym::new(k), *v))
+            .collect();
         d.configure.unreportable = s.unreportable;
-        d.warnings = s.warnings;
-        d.gp = s.gp.map(|g| GpState {
-            frame_counter: g.sink.as_ref().map_or(0, |s| s.frame_counter),
-            sink: g.sink,
-            security_level: g.security_level,
-            contacts: 0,
-            recent: Default::default(),
+        d.cold.warnings = s.warnings;
+        d.gp = s.gp.map(|g| {
+            Box::new(GpState {
+                frame_counter: g.sink.as_ref().map_or(0, |s| s.frame_counter),
+                sink: g.sink,
+                security_level: g.security_level,
+                contacts: 0,
+                recent: Default::default(),
+            })
         });
         if let (Some(schema), Some(dec)) = (s.schema, decoder) {
             match dec.decode(&schema.cbor) {
@@ -458,10 +473,10 @@ impl<T: ZigbeeTransport> Hub<T> {
                     frag.content_hash = Some(crate::expr::hex(&sha2::Sha256::digest(&schema.cbor)));
                     let frag = Arc::new(frag);
                     self.schema_cache.insert(schema.hash.clone(), frag.clone());
-                    d.schema.hash = Some(schema.hash);
-                    d.schema.fragment = Some(frag);
+                    d.cold.schema.hash = Some(schema.hash);
+                    d.cold.schema.fragment = Some(frag);
                 }
-                Err(e) => d.schema.error = Some(format!("restore: {e}")),
+                Err(e) => d.cold.schema.error = Some(format!("restore: {e}")),
             }
         }
         let id = s.id.clone();
@@ -480,9 +495,10 @@ impl<T: ZigbeeTransport> Hub<T> {
         self.resolve_device(&id, now);
         if let Some(d) = self.devices.get_mut(&id) {
             for o in s.entities {
-                if let Some(e) = d.entities.iter_mut().find(|e| e.uid == o.uid) {
-                    e.user_name = o.name;
-                    e.user_enabled = o.enabled;
+                let dev = d.id.clone();
+                if let Some(e) = d.entities.iter_mut().find(|e| e.is(&dev, &o.uid)) {
+                    e.cold.user_name = o.name;
+                    e.cold.user_enabled = o.enabled;
                 }
             }
         }
@@ -516,7 +532,7 @@ mod tests {
         );
         d.attrs.set(1, 0x0402, 0x0000, None, None);
         d.user_name = Some("Kitchen".into());
-        d.options.insert("offset".into(), Value::Float(0.5));
+        d.cold.options.insert("offset".into(), Value::Float(0.5));
         d.configure.hash = Some("abc".into());
         d.configure.done.insert("bind:1:0402".into(), true);
         let s = DeviceSnapshot::of(&d);

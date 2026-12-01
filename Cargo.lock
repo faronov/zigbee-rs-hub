@@ -1185,6 +1185,7 @@ dependencies = [
  "hub-core",
  "hub-devices",
  "hub-ezsp",
+ "hub-link",
  "hub-ncp",
  "hub-ota",
  "hub-store",
@@ -1262,10 +1263,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-link"
+version = "0.1.0"
+dependencies = [
+ "hub-coord",
+ "hub-ezsp",
+ "hub-ncp",
+ "libc",
+ "log",
+]
+
+[[package]]
 name = "hub-mqtt"
 version = "0.1.0"
 dependencies = [
  "hub-app",
+ "hub-coord",
  "hub-devices",
  "hub-ncp",
  "hub-vecmap",
@@ -1341,6 +1354,7 @@ dependencies = [
  "hub-devices",
  "hub-ezsp",
  "hub-host",
+ "hub-link",
  "hub-mqtt",
  "hub-ncp",
  "hub-ota",
@@ -2596,7 +2610,10 @@ dependencies = [
  "embuild",
  "esp-idf-svc",
  "hub-app",
+ "hub-coord",
  "hub-core",
+ "hub-ezsp",
+ "hub-link",
  "hub-mqtt",
  "hub-ncp",
  "hub-web",
@@ -3446,6 +3463,7 @@ dependencies = [
  "hub-core",
  "hub-devices",
  "hub-ezsp",
+ "hub-link",
  "hub-mqtt",
  "hub-ncp",
  "hub-store",

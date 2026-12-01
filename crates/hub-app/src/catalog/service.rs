@@ -210,7 +210,7 @@ fn shard_targets<'a, T: ZigbeeTransport>(
 /// uploaded for another device checks only that shard), so `missing`
 /// lists it (`recheck`) also while it has a definition.
 fn recheck(store: &CatalogStore, d: &Device, version: u64) -> bool {
-    (d.refused_recheck || !d.refused.is_empty()) && !unchecked(store, d, version).is_empty()
+    (d.cold.refused_recheck || !d.cold.refused.is_empty()) && !unchecked(store, d, version).is_empty()
 }
 
 /// [`Device::refused_better`] as messages (`catalog/status` `missing`,
@@ -604,7 +604,7 @@ impl CatalogService {
             zdef::bank::shard_matches(shard, &keys).map_err(|e| err("verification_failed", format!("shard: {e}")))?;
         let used: Vec<String> = hub
             .devices()
-            .flat_map(|d| d.resolution.layers.iter().filter(|l| l.source == LayerSource::Fetched).map(|l| l.id.clone()))
+            .flat_map(|d| d.resolution.layers.iter().filter(|l| l.source == LayerSource::Fetched).map(|l| l.id.to_string()))
             .collect();
         // The keys every stored definition is found under, loadable or not:
         // a record adds to them only with keys of its own. A shard record

@@ -212,7 +212,7 @@ fn last_values_come_back_marked_restored_until_a_report() {
         .unwrap();
     assert!(restored.restore_last_values(id, &kept, T0 + 60_000) >= 2);
     let (d, e) = restored.entity(uid).unwrap();
-    let msg = e.state_msg(d.available);
+    let msg = e.state_msg(&d.id, d.available);
     assert_eq!(
         (msg["state"].clone(), msg["attributes"]["restored"].clone()),
         (json!(21.37), json!(true))
@@ -234,7 +234,7 @@ fn last_values_come_back_marked_restored_until_a_report() {
         T0 + 120_000,
     );
     let (d, e) = restored.entity(uid).unwrap();
-    let msg = e.state_msg(d.available);
+    let msg = e.state_msg(&d.id, d.available);
     assert_eq!(
         (msg["state"].clone(), msg["attributes"].get("restored")),
         (json!(22.0), None)
@@ -694,7 +694,7 @@ fn reinterview_keeps_uids_and_orphans_vanished_entities() {
         .unwrap();
     assert!(orphan.orphaned);
     assert_eq!(
-        hub.state_of(&orphan.uid.clone()).unwrap()["available"],
+        hub.state_of(&orphan.uid(&d.id)).unwrap()["available"],
         false
     );
     let ev = hub.drain_events();
@@ -888,7 +888,7 @@ fn a_complete_interview_is_not_resumed_on_a_rejoin() {
     );
     let d = hub.device("zb:0017880100aabbcc").unwrap();
     assert_eq!(d.record()["interview"], "complete");
-    assert_eq!(d.interview_resumes, 0);
+    assert_eq!(d.cold.interview_resumes, 0);
 }
 
 /// A router that keeps failing a step and keeps announcing itself: one
@@ -926,7 +926,7 @@ fn resumptions_back_off_however_often_the_device_announces() {
         announce(&mut hub, &mut sim, LIGHT, t);
         assert_eq!(zdo_sent(&mut sim, NODE_DESC_REQ), 1, "after {wait} min");
     }
-    assert_eq!(hub.device(id).unwrap().interview_resumes, 5);
+    assert_eq!(hub.device(id).unwrap().cold.interview_resumes, 5);
     announce(&mut hub, &mut sim, LIGHT, t + 24 * 60 * min);
     assert_eq!(zdo_sent(&mut sim, NODE_DESC_REQ), 0, "five per run");
 
@@ -1305,4 +1305,37 @@ fn the_gp_endpoint_is_kept_for_matching_only() {
     let dev = sim.dev(BULB);
     assert!(!dev.binds.iter().any(|b| b.0 == 242), "{:?}", dev.binds);
     assert!(!dev.reporting.iter().any(|r| r.0 == 242));
+}
+
+/// Two sensors of one model: their entities share one copy of each
+/// definition; the copies go with the last device that uses them.
+#[test]
+fn devices_of_one_model_share_their_entity_definitions() {
+    let other = 0x00158d0001a2b3c5;
+    let mut sim = Sim::default();
+    sim.devices.push(sensor());
+    let mut second = sensor();
+    (second.ieee, second.nwk) = (other, 0x1235);
+    sim.devices.push(second);
+    let mut hub = hub_with(&[]);
+    sim.join(&mut hub, SENSOR, T0);
+    let defs = hub.entity_defs();
+    assert!(defs > 0);
+    sim.join(&mut hub, other, T0 + 1000);
+    assert_eq!(hub.entity_defs(), defs, "nothing new for the second sensor");
+    let a = hub.device("zb:00158d0001a2b3c4").unwrap();
+    let b = hub.device("zb:00158d0001a2b3c5").unwrap();
+    assert_eq!(a.entities.len(), b.entities.len());
+    for (x, y) in a.entities.iter().zip(&b.entities) {
+        assert!(
+            std::sync::Arc::ptr_eq(&x.r.def, &y.r.def),
+            "{}",
+            x.uid(&a.id)
+        );
+        assert_ne!(x.uid(&a.id), y.uid(&b.id));
+    }
+    hub.forget_device("zb:00158d0001a2b3c4");
+    assert_eq!(hub.entity_defs(), defs);
+    hub.forget_device("zb:00158d0001a2b3c5");
+    assert_eq!(hub.entity_defs(), 0);
 }

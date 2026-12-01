@@ -180,6 +180,7 @@ progress{width:12em}
 <p class="mut">Leaves the current network and forms a new one; every device must then be paired again. The current network is backed up and the file offered first.</p>
 <div class="row"><label>Channel <select id="nch"><option value="">quietest</option></select></label><label>PAN ID <input id="npan" placeholder="random" size="6"></label><label>Ext. PAN ID <input id="nepid" placeholder="random" size="17"></label><label>TX power <input id="ntx" type="number" class="num" placeholder="keep"></label><label><input id="nlv" type="checkbox"> announce the leave on air</label></div>
 <div class="row acts"><input id="nconf" placeholder="type RESET" size="11"><button class="d" id="nrb">Back up and reset</button></div></section>
+<section class="card f-radio"><h2>Zigbee radio</h2><div data-mod="radio"></div></section>
 <!-- gateway:start -->
 <section class="card f-storage"><h2>Storage</h2><dl class="kv" id="gst"></dl>
 <p class="mut">The hub keeps its data on SONOFF's files partition (claimed at the first boot, SONOFF's files saved in it; <code>stock confirm</code> on the console gives them back). Unclaimed: RAM only, lost at every restart.</p>
@@ -213,7 +214,7 @@ progress{width:12em}
 <div class="row"><label>Base topic <input id="mqb" size="12"></label><label>Keepalive <input id="mqk" type="number" class="num"> s</label><label>QoS <select id="mqq"><option>0</option><option>1</option></select></label></div>
 <div class="row"><label><input type="checkbox" id="mqd"> HA discovery, prefix</label><input id="mqx" size="12"><label><input type="checkbox" id="mqr"> Retain states</label><label><input type="checkbox" id="mqa"> Retain availability</label></div>
 <div class="row acts"><button class="p" id="mqsv">Save MQTT</button></div></section>
-<section class="card"><h2>Diagnostics</h2><div class="row acts"><button id="dgb">Refresh</button><button id="dgr">Reset counters</button><button id="lgb" class="f-logs">Logs</button></div><div id="dg"></div><pre id="lg" class="hide"></pre></section>
+<section class="card"><h2>Diagnostics</h2><div class="row acts"><button id="dgb">Refresh</button><button id="dgr">Reset counters</button><button id="lgb" class="f-logs">Logs</button><button id="crb" class="f-crash">Crashes</button></div><div id="dg"></div><div id="cr"></div><pre id="lg" class="hide"></pre></section>
 </div>
 </main>
 <div id="toast"></div>
@@ -818,7 +819,7 @@ function loadSys(){call("hub/system").then(s=>{const h=s.heap||{},w=s.wifi||{},a
 // gateway:start
   ["Board",s.board],["Ethernet",s.ethernet&&[s.ethernet.state,s.ethernet.ip].filter(Boolean).join(" · ")],
 // gateway:end
-  ["Wi-Fi",[w.ssid,w.state,w.ip,w.rssi!=null&&w.rssi+" dBm",w.channel&&"channel "+w.channel].filter(Boolean).join(" · ")],["Reset reason",s.reset_reason],["NCP",n.fw&&n.fw+" · "+n.resumes+" resumes, "+n.restarts+" restarts"],["NCP error",n.last_error],
+  ["Wi-Fi",[w.ssid,w.state,w.ip,w.rssi!=null&&w.rssi+" dBm",w.channel&&"channel "+w.channel].filter(Boolean).join(" · ")],["Reset reason",(s.crash&&s.crash.reset)||s.reset_reason],["Crashes",s.crash&&s.crash.records&&s.crash.records+" kept, "+s.crash.unacked+" new: Diagnostics › Crashes"],["NCP",n.fw&&n.fw+" · "+n.resumes+" resumes, "+n.restarts+" restarts"],["NCP error",n.last_error],
   ["Store",s.store&&(s.store.volatile?"RAM only":"hubdata, generation "+s.store.journal_generation)],["App",a.devices+" devices, "+a.sessions+" sessions, APS "+(a.aps?(a.aps.delivered!=null?a.aps.delivered+" delivered / "+a.aps.not_delivered+" not delivered / "+(a.aps.busy+a.aps.failed)+" refused":a.aps.accepted+" ok / "+a.aps.failed+" failed"):"")]]);
  if(w.ssid&&!$("#wss").value)$("#wss").value=w.ssid}).catch(()=>{})}
 // MQTT bridge settings: checkboxes and fields map 1:1 to mqtt/config.
@@ -855,6 +856,8 @@ async function gfUp(u){const p=$("#gfp");await call("firmware/begin",{size:u.len
 $("#gfb").onclick=e=>{const f=$("#gff").files[0];if(!f)return;if(gfw.replaces_stock&&!$("#gfs").checked)return toast("This update replaces SONOFF's firmware: tick the box first");
  if(confirm("Update the hub with "+f.name+" and reboot into it?"))busy(e.target,f.arrayBuffer().then(b=>gfUp(new Uint8Array(b)))).catch(x=>{$("#gfp").textContent="";toast(x.message)})};
 // gateway:end
+// The Zigbee radio card (module radio): the board's own or a remote one.
+const rdOn=onTab.settings;onTab.settings=()=>{rdOn();if(authed&&has("radio"))ui("radio",1).then(rdLoad).catch(()=>{})};
 // devmode:start
 // Developer mode (a hub setting, hub/info developer_mode): the developer
 // tools of this image (the ZCL console); the hub serves their modules only then.
@@ -874,6 +877,7 @@ function diag(reset,b){busy(b,act("network/diagnostics",reset?{reset:true}:{}).t
  box.append(t);if(d.unsupported.length)box.append(el("p",{class:"mut"},"Not in this NCP firmware: "+d.unsupported.join(", ")));
  if(d.errors.length)box.append(el("p",{class:"warn"},d.errors.join("; ")))})).catch(()=>{})}
 $("#dgb").onclick=e=>diag(false,e.target);$("#dgr").onclick=e=>{if(confirm("Reset the NCP's counters?"))diag(true,e.target)};
+$("#crb").onclick=()=>ui("diag").then(crShow,()=>{});
 $("#lgb").onclick=()=>act("hub/logs",{lines:200}).then(r=>{const p=$("#lg");p.textContent=r.lines.join("\n");p.classList.remove("hide");p.scrollTop=p.scrollHeight}).catch(()=>{});
 let mapData=null;
 $("#mpb").onclick=()=>{if(JOB.topology)return jobStop("topology");$("#mpt").textContent="scanning…";jobStart("network/topology",{},"topology").catch(()=>$("#mpt").textContent="")};

@@ -87,7 +87,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         ) else {
             return;
         };
-        d.tuya_time_at = Some(now);
+        d.cold.tuya_time_at = Some(now);
         let ep = self.tuya_ep(id);
         let f = self.tuya_frame(cmd::MCU_SYNC_TIME, p);
         self.send_zcl(id, ep, cl::TUYA, f, Purpose::None, now);
@@ -137,7 +137,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         let Some(d) = self.devices.get_mut(id) else {
             return;
         };
-        let asked = &mut d.tuya_asked;
+        let asked = &mut d.cold.tuya_asked;
         asked.retain(|&(at, _, p)| asking(tickets, id, at, p, now));
         // Again: the same request refreshed in place.
         let mut note = |p: Option<u8>| match asked.iter_mut().find(|e| e.2 == p) {
@@ -174,7 +174,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             return false;
         };
         let mut answers = false;
-        d.tuya_asked.retain(|&(at, n, p)| {
+        d.cold.tuya_asked.retain(|&(at, n, p)| {
             let keep = asking(tickets, id, at, p, now);
             answers |= keep && n != rx && p.is_none_or(|p| p == dp);
             keep
@@ -196,7 +196,8 @@ impl<T: ZigbeeTransport> Hub<T> {
         let flags = d.resolution.tuya.clone().unwrap_or_default();
         // Forced time pushes on any message.
         if let Some(s) = flags.force_time_sync_s {
-            if d.tuya_time_at
+            if d.cold
+                .tuya_time_at
                 .is_none_or(|t| now.saturating_sub(t) >= u64::from(s) * 1000)
                 && flags.time_sync != TimeSync::Off
             {
@@ -240,8 +241,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                     for i in &idx {
                         set_value(d, *i, None, crate::expr::Value::Str(v.clone()), now);
                     }
-                    let uids: Vec<String> =
-                        idx.iter().map(|&i| d.entities[i].uid.clone()).collect();
+                    let uids: Vec<String> = idx.iter().map(|&i| d.uid(i)).collect();
                     for u in uids {
                         self.publish_state(&u);
                     }
@@ -271,20 +271,21 @@ impl<T: ZigbeeTransport> Hub<T> {
         };
         if dedup {
             let key = fnv(&[&seq.to_be_bytes(), &[r.dp, r.ty], &r.data]);
-            d.dedup.retain(|(t, _)| now.saturating_sub(*t) < 2_000);
-            if d.dedup.iter().any(|(_, k)| *k == key) {
+            d.cold.dedup.retain(|(t, _)| now.saturating_sub(*t) < 2_000);
+            if d.cold.dedup.iter().any(|(_, k)| *k == key) {
                 d.diag.count("tuya_duplicate");
                 return;
             }
-            d.dedup.push_back((now, key));
+            d.cold.dedup.push_back((now, key));
         }
         let raw = tuya::dp_value(r.ty, &r.data);
-        let bound = self
-            .dispatch
-            .get(id)
-            .and_then(|t| t.get(&DKey::Tuya(r.dp)))
-            .cloned()
-            .unwrap_or_default();
+        let bound: Vec<(usize, Option<usize>)> = self.devices.get(id).map_or_else(Vec::new, |d| {
+            d.dispatch
+                .get(&DKey::Tuya(r.dp))
+                .iter()
+                .map(crate::hub::Hit::at)
+                .collect()
+        });
         let d = self.devices.get_mut(id).unwrap();
         if bound.is_empty() {
             d.diag
@@ -319,7 +320,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                             t,
                             crate::expr::Value::Null,
                             &r.data,
-                            e.state.last_event.as_deref(),
+                            e.state.cold.last_event.as_deref(),
                             &env,
                         ) {
                             fired.push((i, ev.0, ev.1));

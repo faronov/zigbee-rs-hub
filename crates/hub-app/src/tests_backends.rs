@@ -2373,7 +2373,12 @@ impl<R: ReadBytes, W: WriteBytes> hub_ezsp::Transport for Line2<R, W> {
 }
 
 fn quick() -> crate::backend::select::ProbeTimes {
-    crate::backend::select::ProbeTimes { ezsp_rstack_ms: 600, ezsp_reset_retries: 0, zrhp_per_line: Duration::from_millis(1500) }
+    crate::backend::select::ProbeTimes {
+        ezsp_rstack_ms: 600,
+        ezsp_reset_retries: 0,
+        zrhp_per_line: Duration::from_millis(1500),
+        ..Default::default()
+    }
 }
 
 /// Each probe finds its own simulated NCP, and a probe of the other
@@ -2413,6 +2418,25 @@ fn backend_probes_find_their_ncp_and_leave_the_other_unchanged() {
     assert!(version.starts_with("EZSP 13"), "{version}");
     assert_eq!(*eui64, Some(0x000B_57FF_FE12_3456u64.to_le_bytes()));
     assert!(sim.ncp(|n| n.config().network_formed && n.config().network.extended_pan_id == [0xDD; 8]), "the network kept");
+}
+
+/// `auto` over TCP (`radio::probe`, `hub/radio/set`): an EmberZNet NCP
+/// behind a serial-over-TCP bridge answers the EZSP probe (its own named
+/// thread, the result back through a slot) after the ZRHP one found
+/// nothing, and keeps its network; one connection for both probes.
+#[cfg(feature = "remote-radio")]
+#[test]
+fn the_radio_probe_finds_an_ezsp_ncp_behind_a_bridge() {
+    use crate::backend::select::Found;
+    let (sim, transport, _clock) = hub_ezsp::sim::Sim::new(ezsp_sim(true, 0xDD), hub_ezsp::sim::Faults::none());
+    sim.set_pace(Some(1));
+    let bridge = hub_link::bridge::Bridge::start(hub_link::bridge::EzspSim(transport));
+    let found = crate::radio::probe(&bridge.addr(), None, 0x5EED_0004, Duration::from_secs(2)).unwrap();
+    let Found::Ezsp { version, eui64 } = &found else { panic!("{found:?}") };
+    assert!(version.starts_with("EZSP 13"), "{version}");
+    assert_eq!(*eui64, Some(0x000B_57FF_FE12_3456u64.to_le_bytes()));
+    assert!(sim.ncp(|n| n.config().network_formed && n.config().network.extended_pan_id == [0xDD; 8]), "the network kept");
+    assert_eq!(bridge.clients(), 1);
 }
 
 /// The SONOFF Dongle-M's MG24 gets the zigbee-rs NCP (EZSP → ZRHP): the

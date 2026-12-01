@@ -17,18 +17,25 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use hub_app::catalog::data::DataFlash;
+use hub_app::backend::select;
+#[cfg(feature = "remote-radio")]
+use hub_app::radio::RadioConfig;
 use hub_app::{App, AppConfig, Backend, CatalogSetup, OtaFlash, SessionSink};
+#[cfg(feature = "remote-radio")]
+use hub_link::{TcpConfig, TcpLink};
 use hub_coord::BackendKind;
 use hub_core::profile::BoardProfile;
 use hub_ezsp::SystemClock;
 use hub_ezsp::coord::{EzspOptions, LinkReport};
+use hub_ezsp::host::DynTransport;
 use hub_ncp::lifecycle::{Hub, HubConfig, Rng};
+use hub_ncp::transport::{DynRx, DynTx};
 use hub_store::Store;
 use log::{error, info, warn};
 use zrh_espapp::cpu;
 use zrh_espapp::mqtt::{SETTINGS_MAX, SettingsStore};
 
-use crate::{ezsp, files, ncp, platform, settings, uart, update, zrhp};
+use crate::{ezsp, files, lines, ncp, platform, radio, settings, uart, update, zrhp};
 
 /// The running application.
 pub static APP: OnceLock<App> = OnceLock::new();
@@ -71,13 +78,27 @@ pub fn token() -> String {
 /// Starts the application (before the network: the HTTP server starts
 /// when an interface has an address).
 pub fn start(board: &BoardProfile) -> Option<App> {
-    // The backend first, while the UART is free (the probes use it).
-    let detection = ncp::boot_detect(board);
-    let claim = match uart::claim(uart::User::Backend) {
-        Ok(c) => c,
-        Err(u) => {
-            error!("hub not started: the MG24 UART is in use ({u:?})");
-            return None;
+    let remote = radio::boot_config();
+    // The backend first, while the UART is free (the probes use it); on a
+    // remote radio the MG24 is held in reset, neither probed nor driven.
+    let local = match remote {
+        #[cfg(not(feature = "remote-radio"))]
+        Some(r) => match *r {},
+        #[cfg(feature = "remote-radio")]
+        Some(r) => {
+            lines::hold_in_reset();
+            info!("hub: remote radio {} (backend {}): the MG24 is held in reset", r.radio.url(), r.backend.as_str());
+            None
+        }
+        None => {
+            let detection = ncp::boot_detect(board);
+            match uart::claim(uart::User::Backend) {
+                Ok(c) => Some((detection, c)),
+                Err(u) => {
+                    error!("hub not started: the MG24 UART is in use ({u:?})");
+                    return None;
+                }
+            }
         }
     };
     // The token first (from an entropy source, before Wi-Fi), then the
@@ -128,21 +149,64 @@ pub fn start(board: &BoardProfile) -> Option<App> {
             extra_keys: Vec::new(),
         });
     }
-    let backend = match detection.backend {
+    let host_name = format!("zigbee-rs-hub {}", crate::esp::app_version());
+    let (backend, running) = match (local, remote) {
+        #[cfg(not(feature = "remote-radio"))]
+        (None, Some(r)) => match *r {},
+        #[cfg(feature = "remote-radio")]
+        (None, Some(r)) => match start_remote(r, store, host_name) {
+            Some(b) => {
+                let k = b.kind;
+                (b, k)
+            }
+            None => return None,
+        },
+        (Some((detection, claim)), _) => (start_local(board, &detection, claim, store, host_name), detection.backend),
+        (None, None) => return None,
+    };
+    // The MQTT bridge connects as soon as it has the app's snapshot: lwIP
+    // must exist by then, the network starts it later (or never, unconfigured).
+    zrh_espapp::init_lwip();
+    let app = cpu::named(c"hub-app", || App::start_backend(backend, cfg, catalog));
+    app.add_hook(Box::new(files::StorageHook));
+    app.add_hook(Box::new(update::FirmwareHook));
+    app.add_hook(Box::new(ncp::NcpHook));
+    let _ = MQTT.set(zrh_espapp::mqtt::start(&app, r, Arc::new(MqttSettings)));
+    if let Some(sid) = app.connect_trusted(Box::new(LocalSink)) {
+        let _ = LOCAL.set(sid);
+    }
+    let _ = APP.set(app.clone());
+    match (radio::link(), running) {
+        (Some(l), k) => info!("hub: application started on the {k} backend on the remote radio {}", l.url()),
+        (None, BackendKind::Zrhp) => info!("hub: application started on the ZRHP backend (zigbee-rs NCP)"),
+        #[cfg(feature = "znp")]
+        (None, BackendKind::Znp) => info!("hub: application started on the ZNP backend ({} Bd)", board.uart.line.baud),
+        (None, _) => info!("hub: application started on the EZSP backend ({} Bd)", board.uart.line.baud),
+    }
+    if radio::link().is_none() {
+        ncp::after_start();
+    }
+    Some(app)
+}
+
+/// The backend on the MG24, as the boot detected it.
+fn start_local(board: &BoardProfile, detection: &select::Detection, claim: uart::Claim, store: Store, host_name: String) -> Backend {
+    match detection.backend {
         BackendKind::Zrhp => {
             // The UART stays the backend's for the whole boot.
             std::mem::forget(claim);
             // Its first minute counts for the crash guard (ncp).
             ncp::guard_backend_start();
             let mut hc = HubConfig::default();
-            hc.driver.host_name = format!("zigbee-rs-hub {}", crate::esp::app_version());
+            hc.driver.host_name = host_name;
             hc.driver.lines = zrhp::LINES.to_vec();
-            if let Some(stack) = r.zrhp_driver_stack {
+            if let Some(stack) = zrh_espapp::resources::get().zrhp_driver_stack {
                 hc.driver.stack_size = stack;
             }
             let rng: Rng = Arc::new(crate::entropy::fill);
             let hub = cpu::named(c"zrhp", || {
-                Hub::start(hc, zrhp::Rx(zrhp::Gate::Backend), zrhp::Tx(zrhp::Gate::Backend), Some(Box::new(zrhp::Mg24Lines)), store, rng)
+                let (rx, tx): (DynRx, DynTx) = (Box::new(zrhp::Rx(zrhp::Gate::Backend)), Box::new(zrhp::Tx(zrhp::Gate::Backend)));
+                Hub::start(hc, rx, tx, Some(Box::new(zrhp::Mg24Lines)), store, rng)
             });
             let _ = ZRHP.set(hub.clone());
             Backend::zrhp(hub)
@@ -169,29 +233,61 @@ pub fn start(board: &BoardProfile) -> Option<App> {
                 line: Some(Arc::new(ezsp::Mg24Line)),
                 ..Default::default()
             };
+            let port: DynTransport = Box::new(port);
+            Backend::ezsp(port, SystemClock::default(), opts, store)
+        }
+    }
+}
+
+/// The backend on the remote radio `r` (its link started; the bridge is
+/// reached once the network is up): the setting's, or the one detected
+/// when it was set. No NCP control lines, no crash guard (it guards the
+/// MG24's ZRHP paths), no restore of a network kept by an MG24 update.
+#[cfg(feature = "remote-radio")]
+fn start_remote(r: &RadioConfig, store: Store, host_name: String) -> Option<Backend> {
+    let addr = r.remote()?.clone();
+    // Not before an interface is up: lwIP does not exist yet (the
+    // network's callback kicks it).
+    let link = match TcpLink::start(TcpConfig { wait_for_kick: true, ..TcpConfig::new(addr) }) {
+        Ok(l) => l,
+        Err(e) => {
+            error!("hub not started: the remote radio's link: {e}");
+            return None;
+        }
+    };
+    let kind = r.remote_backend().unwrap_or(BackendKind::Ezsp);
+    let _ = radio::LINK.set((link.clone(), kind));
+    let backend = match kind {
+        BackendKind::Zrhp => {
+            let mut hc = HubConfig::default();
+            hc.driver.host_name = host_name;
+            hub_link::zrhp::driver(&mut hc.driver, r.baud);
+            if let Some(stack) = zrh_espapp::resources::get().zrhp_driver_stack {
+                hc.driver.stack_size = stack;
+            }
+            hc.remote = Some(Arc::new(link.clone()));
+            let rng: Rng = Arc::new(crate::entropy::fill);
+            let (rx, tx): (DynRx, DynTx) = (Box::new(link.port()), Box::new(link.port()));
+            let hub = cpu::named(c"zrhp", || Hub::start(hc, rx, tx, None, store, rng));
+            hub_link::zrhp::attach(&link, &hub);
+            let _ = ZRHP.set(hub.clone());
+            Backend::zrhp(hub)
+        }
+        _ => {
+            let report = LINK.get_or_init(Arc::default).clone();
+            hub_link::ezsp::attach(&link, &report);
+            let opts = EzspOptions {
+                baud: r.baud.unwrap_or(0),
+                flow_control: false,
+                link: Some(report),
+                remote: Some(Arc::new(link.clone())),
+                ..Default::default()
+            };
+            let port: DynTransport = Box::new(link.port());
             Backend::ezsp(port, SystemClock::default(), opts, store)
         }
     };
-    // The MQTT bridge connects as soon as it has the app's snapshot: lwIP
-    // must exist by then, the network starts it later (or never, unconfigured).
-    zrh_espapp::init_lwip();
-    let app = cpu::named(c"hub-app", || App::start_backend(backend, cfg, catalog));
-    app.add_hook(Box::new(files::StorageHook));
-    app.add_hook(Box::new(update::FirmwareHook));
-    app.add_hook(Box::new(ncp::NcpHook));
-    let _ = MQTT.set(zrh_espapp::mqtt::start(&app, r, Arc::new(MqttSettings)));
-    if let Some(sid) = app.connect_trusted(Box::new(LocalSink)) {
-        let _ = LOCAL.set(sid);
-    }
-    let _ = APP.set(app.clone());
-    match detection.backend {
-        BackendKind::Zrhp => info!("hub: application started on the ZRHP backend (zigbee-rs NCP)"),
-        #[cfg(feature = "znp")]
-        BackendKind::Znp => info!("hub: application started on the ZNP backend ({} Bd)", board.uart.line.baud),
-        _ => info!("hub: application started on the EZSP backend ({} Bd)", board.uart.line.baud),
-    }
-    ncp::after_start();
-    Some(app)
+    Some(backend.remote(link))
 }
 
 /// Stops the application for `stock confirm` (it saves the registry
@@ -282,7 +378,7 @@ pub fn status_text() -> String {
         "hub: {} session {}, Zigbee network {}, permit join {} s\r\n\
          app: {} devices ({} restored, {} imported), {} API sessions, registry writes {} errors {}, APS ok {} busy {} failed {} delivered {} not delivered {} unconfirmed {}\r\n\
          store: {}\r\n",
-        ncp::running().map_or("-", BackendKind::as_str),
+        radio::backend().or_else(ncp::running).map_or("-", BackendKind::as_str),
         if a.session_up { "up" } else { "down" },
         if a.network_up { "up" } else { "not up" },
         a.permit_join_s,
@@ -300,7 +396,7 @@ pub fn status_text() -> String {
         a.aps.unconfirmed,
         files::ram_only_reason().map_or("files region".into(), |why| format!("!!! RAM only, lost at every restart: {why}")),
     );
-    ncp::status_text() + &text + &link_text() + &zrhp_text()
+    radio::status_text() + &ncp::status_text() + &text + &link_text() + &zrhp_text()
 }
 
 /// The ZRHP host core: session, NCP firmware, last error.

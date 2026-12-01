@@ -191,7 +191,7 @@ impl SnapshotStream {
                             }
                             PerDevice::States => {
                                 for e in &d.entities {
-                                    item(&mut s, &mut self.first, &e.state_msg(d.available));
+                                    item(&mut s, &mut self.first, &e.state_msg(&d.id, d.available));
                                 }
                             }
                         }

@@ -213,7 +213,7 @@ fn a_lumi_switch_s_reports_reach_its_entities() {
     hub.on_aps_indication(ind, T0 + 30_000);
     assert_eq!(state(&hub, &format!("{SWITCH_ID}:1:voltage")), json!(3005));
     let d = hub.device(SWITCH_ID).unwrap();
-    assert!(d.attrs.map.contains_key(&(1, 0x0000, 0xFF02, None)));
+    assert!(d.attrs.contains_key(&(1, 0x0000, 0xFF02, None)));
 }
 
 /// A device that reports its identity unasked (its interview could not read
