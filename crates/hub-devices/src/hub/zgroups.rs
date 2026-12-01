@@ -332,7 +332,7 @@ fn group_entity(uid: String, def: EntityDef) -> Entity {
     Entity {
         uid,
         r: crate::resolve::ResolvedEntity {
-            def,
+            def: std::sync::Arc::new(def),
             ep: GROUP_EP,
             source: LayerSource::Generic,
             ep_name: None,
@@ -631,7 +631,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         let mut out = Vec::new();
         if let Some((platform, rep)) = &ge.main {
             let mut def = match self.entity(rep) {
-                Some((_, e)) if full => e.r.def.clone(),
+                Some((_, e)) if full => (*e.r.def).clone(),
                 _ => EntityDef::new("", *platform),
             };
             def.key = platform.as_str().to_string();

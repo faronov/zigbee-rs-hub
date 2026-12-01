@@ -663,7 +663,7 @@ pub fn drop_generic(
     for k in gone {
         if let Some(r) = merged.remove(&k) {
             if remote(&k.1, &r) {
-                out = Some(r.def);
+                out = Some(std::sync::Arc::unwrap_or_clone(r.def));
             }
         }
     }

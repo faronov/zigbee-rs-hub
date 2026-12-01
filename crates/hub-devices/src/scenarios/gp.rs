@@ -215,7 +215,7 @@ fn flowerx_gp_model_bit_variants() {
         want.sort();
         assert_eq!(gp_keys(&hub, &id), want, "model 0x{model:04x}");
         assert_eq!(
-            d.warnings,
+            d.cold.warnings,
             ["gp_unsecured"],
             "level 0 commissioning is flagged"
         );
@@ -280,7 +280,7 @@ fn bgt1_identical_reports_refresh_every_time() {
     );
     let id = gpd.device_id();
     assert!(
-        hub.device(&id).unwrap().warnings.is_empty(),
+        hub.device(&id).unwrap().cold.warnings.is_empty(),
         "level 3 ≥ security_min 3"
     );
     hub.drain_events();

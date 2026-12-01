@@ -267,7 +267,7 @@ fn a_sleepy_device_tries_again_at_its_next_wake_when_the_slots_are_busy() {
     let id = "zb:00158d0001a2b3c4";
     let d = hub.device(id).unwrap();
     assert_eq!(
-        (d.interview, d.import_contacted),
+        (d.interview, d.cold.import_contacted),
         (InterviewStep::Done, false)
     );
     let mut t = T0 + 20;
@@ -419,7 +419,7 @@ fn a_silent_mains_device_is_probed_a_few_times_then_waits() {
         hub.devices.get_mut(id).unwrap().available = true;
         hub.tick(t);
         let _ = hub.transport.take();
-        if usize::from(hub.device(id).unwrap().import_probes) > probes.len() {
+        if usize::from(hub.device(id).unwrap().cold.import_probes) > probes.len() {
             probes.push((t - T0) / 60_000);
         }
         t += 60_000;
@@ -427,7 +427,7 @@ fn a_silent_mains_device_is_probed_a_few_times_then_waits() {
     // Minutes: at once, then 10, 20 and 40 minutes apart.
     assert_eq!(probes, vec![0, 10, 30, 70]);
     let d = hub.device(id).unwrap();
-    assert_eq!(d.import_probes, IMPORT_PROBE_TRIES);
+    assert_eq!(d.cold.import_probes, IMPORT_PROBE_TRIES);
     assert_eq!(d.imported, IMPORT_VERIFY, "still waits to be heard from");
     // Heard from at last: verified.
     let report = p.report(
@@ -504,7 +504,10 @@ fn an_unfinished_mains_record_is_probed_with_active_ep_req_and_interviewed() {
         );
         t += 60_000;
     }
-    assert_eq!(hub.device(id).unwrap().import_probes, IMPORT_PROBE_TRIES);
+    assert_eq!(
+        hub.device(id).unwrap().cold.import_probes,
+        IMPORT_PROBE_TRIES
+    );
     assert_eq!(clusters, vec![0x0005; usize::from(IMPORT_PROBE_TRIES)]);
 }
 
@@ -553,7 +556,7 @@ fn a_restart_mid_reconfigure_verifies_again() {
     again.restore_device(snap, None, T0 + 100).unwrap();
     let d = again.device(id).unwrap();
     assert_eq!(
-        (d.interview, d.imported, d.import_contacted),
+        (d.interview, d.imported, d.cold.import_contacted),
         (InterviewStep::Done, IMPORT_RECONFIGURE, false)
     );
     assert_eq!(d.record()["interview"], "imported");

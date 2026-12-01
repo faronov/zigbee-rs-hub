@@ -388,7 +388,7 @@ pub enum GpBinding {
 }
 
 /// Value source of an entity or a part.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub enum Binding {
     /// No value (buttons, events, composites with parts only).
     #[default]
@@ -459,7 +459,7 @@ pub struct AttrScale {
 }
 
 /// Value transforms (6.4).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Transforms {
     /// Named codec.
     pub codec: Option<Codec>,
@@ -501,7 +501,7 @@ pub struct Limits {
 }
 
 /// A binding with its transforms: the entity's own value or one part.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct ValueDef {
     /// Source.
     pub binding: Binding,
@@ -569,7 +569,7 @@ pub enum AttrTiming {
 }
 
 /// How a trigger chooses its event type.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum EventSel {
     /// Fixed type.
     Fixed(String),
@@ -578,7 +578,7 @@ pub enum EventSel {
 }
 
 /// One trigger of an event entity (6.7).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Trigger {
     /// Source.
     pub source: TriggerSource,
@@ -591,7 +591,7 @@ pub struct Trigger {
 }
 
 /// Press payload.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum PressPayload {
     /// Literal bytes.
     Bytes(Vec<u8>),
@@ -600,7 +600,7 @@ pub enum PressPayload {
 }
 
 /// `press:` of a button (6.7).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Press {
     /// A cluster command.
     Cmd {
@@ -639,8 +639,10 @@ pub enum Press {
     },
 }
 
-/// One entity definition (6.3).
-#[derive(Debug, Clone)]
+/// One entity definition (6.3). Equal definitions are kept once by the
+/// engine ([`crate::hub::Hub`] interns them): expressions compare as the
+/// same function ([`crate::expr::Expression::identity`]).
+#[derive(Debug, Clone, PartialEq)]
 pub struct EntityDef {
     /// Key.
     pub key: String,

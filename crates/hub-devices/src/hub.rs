@@ -506,10 +506,11 @@ pub struct Hub<T: ZigbeeTransport> {
     /// Source texts of user definitions by id: `(format, text)`; the hub
     /// never parses them (D15), it keeps them for the editor.
     pub user_sources: crate::vecmap::VecMap<String, (String, String)>,
-    pub(crate) devices: BTreeMap<String, Device>,
+    pub(crate) devices: crate::device::DeviceMap,
     /// New devices not added or restored at [`HubConfig::max_devices`].
     pub(crate) full_refused: u64,
-    pub(crate) dispatch: crate::vecmap::VecMap<String, Dispatch>,
+    /// The entity definitions the devices' entities share.
+    pub(crate) defs: crate::intern::DefTable,
     nwk_index: crate::vecmap::VecMap<u16, String>,
     zcl_tsn: u8,
     zdo_tsn: u8,
@@ -571,10 +572,8 @@ pub struct Hub<T: ZigbeeTransport> {
     /// the application ([`Hub::take_removed`]).
     removed: Vec<u64>,
     /// Devices whose interview the lumi quirk completed ([`lumi`]) this
-    /// run: their diagnostics' `interview_quirk`. Not a [`Device`] field:
-    /// a larger `Device` hits the Xtensa LLVM backend's instruction
-    /// selection bug in the device map's B-tree code ("Cannot select:
-    /// Constant<12288>").
+    /// run: their diagnostics' `interview_quirk` (a few devices: not a
+    /// field of every [`Device`]).
     pub(crate) interview_quirks: Vec<String>,
     /// The coordinator's group table refused the hub endpoint a group
     /// (`TableFull`): configure's group joins wait until the hub endpoint
@@ -641,7 +640,7 @@ impl ExprEnv for DevEnv<'_> {
         self.dev.state_value(k)
     }
     fn opt(&self, k: &str) -> Value {
-        if let Some(v) = self.dev.options.get(k) {
+        if let Some(v) = self.dev.cold.options.get(k) {
             return v.clone();
         }
         self.dev
@@ -691,9 +690,9 @@ impl<T: ZigbeeTransport> Hub<T> {
             catalog,
             user: MemoryCatalog::default(),
             user_sources: crate::vecmap::VecMap::new(),
-            devices: BTreeMap::new(),
+            devices: Default::default(),
             full_refused: 0,
-            dispatch: crate::vecmap::VecMap::new(),
+            defs: Default::default(),
             nwk_index: crate::vecmap::VecMap::new(),
             zcl_tsn: 0,
             zdo_tsn: 0,
@@ -1166,7 +1165,8 @@ impl<T: ZigbeeTransport> Hub<T> {
         let Some(dev) = self.devices.get_mut(dev_id) else {
             return;
         };
-        let q: Vec<Queued> = dev.queue.drain(..).collect();
+        // Taken whole: an emptied queue keeps no buffer.
+        let q = std::mem::take(&mut dev.queue);
         let groups = q.iter().any(|i| matches!(i.purpose, Purpose::Group(_)));
         for item in q {
             let zdo = item.req.profile == 0;
@@ -1325,8 +1325,10 @@ impl<T: ZigbeeTransport> Hub<T> {
         }
         d.interview_partial = false;
         // Asked for: the automatic resumptions start over.
-        d.interview_resumes = 0;
-        d.interview_resume_at = 0;
+        if d.cold.is_set() {
+            d.cold.interview_resumes = 0;
+            d.cold.interview_resume_at = 0;
+        }
         d.fp.endpoints.clear();
         d.awake_until = d.awake_until.max(now + AWAKE_AFTER_RX_MS);
         self.interview_quirks.retain(|x| x != id);
@@ -1432,13 +1434,13 @@ impl<T: ZigbeeTransport> Hub<T> {
             || d.interview != InterviewStep::Done
             || d.gp.is_some()
             || d.imported != 0
-            || d.interview_resumes >= INTERVIEW_RESUMES
-            || now < d.interview_resume_at
+            || d.cold.interview_resumes >= INTERVIEW_RESUMES
+            || now < d.cold.interview_resume_at
         {
             return false;
         }
-        d.interview_resume_at = now + (INTERVIEW_RESUME_MS << d.interview_resumes);
-        d.interview_resumes += 1;
+        d.cold.interview_resume_at = now + (INTERVIEW_RESUME_MS << d.cold.interview_resumes);
+        d.cold.interview_resumes += 1;
         d.interview_partial = false;
         let step = resume_step(d);
         self.interview_quirks.retain(|x| x != id);
@@ -1771,14 +1773,14 @@ impl<T: ZigbeeTransport> Hub<T> {
         };
         let gen_gp = |_p: PowerKind| crate::gp::generic::gp_generic_entities(fp, attrs);
         let generic: &dyn Fn(PowerKind) -> Vec<EntityDef> = if gp_seen { &gen_gp } else { &gen_zb };
-        let sd = d.schema.fragment.clone();
+        let sd = d.cold.schema.fragment.clone();
         resolve(&ResolveInput {
             fp,
             generic,
             catalog: self.catalog.as_ref(),
             user: &self.user,
             self_description: sd.as_deref(),
-            pinned: d.pinned.as_deref(),
+            pinned: d.cold.pinned.as_deref(),
             features: &self.features,
         })
     }
@@ -1790,7 +1792,10 @@ impl<T: ZigbeeTransport> Hub<T> {
         // The device's entities own the resolved ones; the resolution kept
         // with the device holds none (nothing reads them there, and a copy
         // per entity was a quarter of a device's memory).
-        let resolved = std::mem::take(&mut res.entities);
+        let mut resolved = std::mem::take(&mut res.entities);
+        for r in &mut resolved {
+            r.def = self.defs.intern(r.def.clone());
+        }
         let old_layers = d.resolution.layers.clone();
         let mut old: crate::vecmap::VecMap<String, Entity> =
             d.entities.drain(..).map(|e| (e.uid.clone(), e)).collect();
@@ -1817,6 +1822,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                     let mut st = EntityState::default();
                     if let Binding::Hub { default } = &r.def.value.binding {
                         st.value = d
+                            .cold
                             .options
                             .get(&r.def.key)
                             .cloned()
@@ -1860,12 +1866,13 @@ impl<T: ZigbeeTransport> Hub<T> {
             }
             entities.push(e);
         }
+        entities.shrink_to_fit();
         d.entities = entities;
         d.fp_hash = Some(d.fp.hash());
         let layers_changed = old_layers != res.layers;
         d.resolution = res;
-        let dispatch = build_dispatch(d);
-        self.dispatch.insert(id.to_string(), dispatch);
+        self.defs.purge();
+        d.dispatch = build_dispatch(d);
         for u in &added {
             self.emit(HubEvent::EntityAdded(u.clone()));
         }
@@ -2693,7 +2700,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         let valid = format.is_some_and(|f| f & 0x0F == 1 && (f >> 4) & 0x03 <= 1)
             && hash.as_ref().is_some_and(|h| h.len() == 8);
         if !valid {
-            d.schema.error = Some(format!("unsupported schema format {format:?}"));
+            d.cold.schema.error = Some(format!("unsupported schema format {format:?}"));
             if !was_configuring {
                 self.start_configure(id, now);
             }
@@ -2701,7 +2708,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         }
         let hash = hash.unwrap_or_default();
         d.fp.self_description = Some(crate::expr::hex(&hash));
-        if d.schema.hash.as_ref() == Some(&hash) && d.schema.fragment.is_some() {
+        if d.cold.schema.hash.as_ref() == Some(&hash) && d.cold.schema.fragment.is_some() {
             if !was_configuring {
                 self.resolve_device(id, now);
                 self.start_configure(id, now);
@@ -2710,8 +2717,8 @@ impl<T: ZigbeeTransport> Hub<T> {
         }
         if let Some(frag) = self.schema_cache.get(&hash).cloned() {
             let d = self.devices.get_mut(id).unwrap();
-            d.schema.hash = Some(hash);
-            d.schema.fragment = Some(frag);
+            d.cold.schema.hash = Some(hash);
+            d.cold.schema.fragment = Some(frag);
             self.resolve_device(id, now);
             if !was_configuring {
                 self.start_configure(id, now);
@@ -2720,7 +2727,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             }
             return;
         }
-        d.schema = SchemaState {
+        d.cold.schema = SchemaState {
             format,
             hash: Some(hash),
             length,
@@ -2728,7 +2735,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             ..Default::default()
         };
         if length.unwrap_or(0) == 0 || chunk.unwrap_or(0) == 0 {
-            d.schema.error = Some("empty schema".into());
+            d.cold.schema.error = Some("empty schema".into());
             if !was_configuring {
                 self.start_configure(id, now);
             }
@@ -2750,25 +2757,25 @@ impl<T: ZigbeeTransport> Hub<T> {
                 _ => None,
             });
         let Some(data) = data else {
-            d.schema.retries += 1;
-            if d.schema.retries > 3 {
-                d.schema.error = Some(format!("chunk {i} failed"));
+            d.cold.schema.retries += 1;
+            if d.cold.schema.retries > 3 {
+                d.cold.schema.error = Some(format!("chunk {i} failed"));
                 self.start_configure(id, now);
             } else {
                 self.interview_step(id, InterviewStep::SchemaChunk(i), now);
             }
             return;
         };
-        d.schema.retries = 0;
-        d.schema.chunks.insert(i, data);
-        let total: usize = d.schema.chunks.values().map(Vec::len).sum();
-        let len = usize::from(d.schema.length.unwrap_or(0));
+        d.cold.schema.retries = 0;
+        d.cold.schema.chunks.insert(i, data);
+        let total: usize = d.cold.schema.chunks.values().map(Vec::len).sum();
+        let len = usize::from(d.cold.schema.length.unwrap_or(0));
         if total < len && i < 255 {
             self.interview_step(id, InterviewStep::SchemaChunk(i + 1), now);
             return;
         }
-        let blob: Vec<u8> = d.schema.chunks.values().flatten().copied().collect();
-        let deflated = d.schema.format.is_some_and(|f| (f >> 4) & 0x03 == 1);
+        let blob: Vec<u8> = d.cold.schema.chunks.values().flatten().copied().collect();
+        let deflated = d.cold.schema.format.is_some_and(|f| (f >> 4) & 0x03 == 1);
         let result = (|| -> Result<Definition, String> {
             if blob.len() != len {
                 return Err(format!("schema length {} != {len}", blob.len()));
@@ -2781,7 +2788,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             };
             use sha2::Digest;
             let h = sha2::Sha256::digest(&cbor);
-            if Some(&h[..8]) != d.schema.hash.as_deref() {
+            if Some(&h[..8]) != d.cold.schema.hash.as_deref() {
                 return Err("schema hash mismatch".into());
             }
             let dec = self
@@ -2797,17 +2804,17 @@ impl<T: ZigbeeTransport> Hub<T> {
         match result {
             Ok(frag) => {
                 let frag = Arc::new(frag);
-                if let Some(h) = d.schema.hash.clone() {
+                if let Some(h) = d.cold.schema.hash.clone() {
                     self.schema_cache.insert(h, frag.clone());
                 }
                 let d = self.devices.get_mut(id).unwrap();
-                d.schema.fragment = Some(frag);
-                d.schema.chunks.clear();
+                d.cold.schema.fragment = Some(frag);
+                d.cold.schema.chunks.clear();
                 self.resolve_device(id, now);
             }
             Err(e) => {
-                d.schema.error = Some(e);
-                d.schema.chunks.clear();
+                d.cold.schema.error = Some(e);
+                d.cold.schema.chunks.clear();
             }
         }
         let configuring = matches!(self.devices[id].interview, InterviewStep::Done);
@@ -2847,16 +2854,20 @@ impl<T: ZigbeeTransport> Hub<T> {
         push: bool,
         now: Millis,
     ) {
-        let Some(table) = self.dispatch.get(id) else {
+        let Some(d) = self.devices.get(id).filter(|d| d.dispatch.built()) else {
             return;
         };
         let mut work: Vec<(usize, Option<usize>, Value)> = Vec::new();
         let mut unknown = Vec::new();
-        let d = &self.devices[id];
         for (attr, tv) in recs {
             let mut hit = false;
-            if let Some(list) = table.get(&DKey::Attr(ep, cluster, *attr, mfr)) {
-                for &(i, p) in list {
+            {
+                for (i, p) in d
+                    .dispatch
+                    .get(&DKey::Attr(ep, cluster, *attr, mfr))
+                    .iter()
+                    .map(Hit::at)
+                {
                     hit = true;
                     let e = &d.entities[i];
                     let vd = value_of(&e.r.def, p);
@@ -3010,12 +3021,14 @@ impl<T: ZigbeeTransport> Hub<T> {
             | (u64::from(cluster) << 24)
             | (u64::from(h.tsn) << 8)
             | u64::from(h.cmd);
-        d.dedup.retain(|(t, _)| now.saturating_sub(*t) < DEDUP_MS);
-        if d.dedup.iter().any(|(_, k)| *k == key) {
+        d.cold
+            .dedup
+            .retain(|(t, _)| now.saturating_sub(*t) < DEDUP_MS);
+        if d.cold.dedup.iter().any(|(_, k)| *k == key) {
             d.diag.count("duplicate_command");
             return true;
         }
-        d.dedup.push_back((now, key));
+        d.cold.dedup.push_back((now, key));
         false
     }
 
@@ -3340,6 +3353,10 @@ impl<T: ZigbeeTransport> Hub<T> {
         for id in ids {
             self.tick_device(&id, now);
         }
+        // What the devices' rarely used parts no longer hold goes.
+        for d in self.devices.values_mut() {
+            d.cold.tidy();
+        }
         self.removal_tick(now);
         // Interviews that waited long enough for the trust center.
         let due: Vec<String> = self
@@ -3389,7 +3406,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                     InterviewStep::Basic(i) => InterviewStep::Basic(i + 1),
                     InterviewStep::SchemaHeader | InterviewStep::SchemaChunk(_) => {
                         if let Some(d) = self.devices.get_mut(id) {
-                            d.schema.error = Some("schema read timed out".into());
+                            d.cold.schema.error = Some("schema read timed out".into());
                         }
                         InterviewStep::Configure
                     }
@@ -3481,7 +3498,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         let q = self
             .devices
             .get(id)
-            .and_then(|d| d.tuya_query_at)
+            .and_then(|d| d.cold.tuya_query_at)
             .is_some_and(|t| now >= t);
         if q {
             self.tuya_query(id, now);
@@ -3492,7 +3509,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                     .as_ref()
                     .and_then(|t| t.query_interval_s)
                     .unwrap_or(0);
-                d.tuya_query_at = (iv > 0).then(|| now + u64::from(iv) * 1000);
+                d.cold.tuya_query_at = (iv > 0).then(|| now + u64::from(iv) * 1000);
             }
         }
     }
@@ -3869,11 +3886,16 @@ impl<T: ZigbeeTransport> Hub<T> {
                 self.emit(HubEvent::EntityRemoved(e.uid.clone()));
             }
         }
-        self.dispatch.remove(id);
         self.pending.retain(|_, p| p.device != id);
         self.interview_quirks.retain(|x| x != id);
         self.notes.remove(id);
+        self.defs.purge();
         self.emit(HubEvent::DeviceRemoved(id.to_string()));
+    }
+
+    /// Distinct entity definitions the devices' entities share.
+    pub fn entity_defs(&self) -> usize {
+        self.defs.len()
     }
 
     /// Uploads (or replaces) a user definition; affected devices
@@ -3940,7 +3962,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             .devices
             .get_mut(id)
             .ok_or_else(|| ApiError::new("not_found", format!("no device {id}")))?;
-        d.pinned = def;
+        d.cold.pinned = def;
         self.resolve_device(id, now);
         self.redo_configure(id, now);
         Ok(())
@@ -3962,9 +3984,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             ));
         }
         d.entities.remove(i);
-        let did = d.id.clone();
-        let table = build_dispatch(self.devices.get(&did).unwrap());
-        self.dispatch.insert(did, table);
+        d.dispatch = build_dispatch(d);
         self.emit(HubEvent::EntityRemoved(uid.to_string()));
         Ok(())
     }
@@ -4018,7 +4038,7 @@ fn lacking(d: &Device, from: InterviewStep) -> InterviewStep {
 /// new or requested one) asks only what the device lacks, from `next` on,
 /// so that a failure there loses nothing it knew.
 fn next_asked(d: &Device, next: InterviewStep) -> InterviewStep {
-    if d.interview_resumes > 0 {
+    if d.cold.interview_resumes > 0 {
         lacking(d, next)
     } else {
         next
@@ -4169,16 +4189,53 @@ pub(crate) fn eval_trigger(
     Some((et, attrs))
 }
 
-/// A device's dispatch table: the entities (index, part) of each key.
-pub(crate) type Dispatch = crate::vecmap::VecMap<DKey, Vec<(usize, Option<usize>)>>;
+/// One entry of a dispatch table: a key and the entity value it feeds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Hit {
+    key: DKey,
+    entity: u16,
+    part: u8,
+}
+
+impl Hit {
+    /// `(entity index, part index)`.
+    pub fn at(&self) -> (usize, Option<usize>) {
+        let part = (self.part != u8::MAX).then_some(usize::from(self.part));
+        (usize::from(self.entity), part)
+    }
+}
+
+/// A device's dispatch table: the entity values (index, part) each key
+/// feeds, sorted by key (in entity order within one); none until the
+/// device's entities are first made.
+#[derive(Debug, Clone, Default)]
+pub struct Dispatch(Option<Box<[Hit]>>);
+
+impl Dispatch {
+    /// Whether the table was made.
+    pub fn built(&self) -> bool {
+        self.0.is_some()
+    }
+
+    /// The entity values `k` feeds.
+    pub fn get(&self, k: &DKey) -> &[Hit] {
+        let t = self.0.as_deref().unwrap_or_default();
+        let from = t.partition_point(|h| h.key < *k);
+        let to = from + t[from..].partition_point(|h| h.key == *k);
+        &t[from..to]
+    }
+}
 
 /// Builds the dispatch table of a device.
 pub(crate) fn build_dispatch(d: &Device) -> Dispatch {
-    let mut t = Dispatch::new();
+    let mut t: Vec<Hit> = Vec::new();
     for (i, e) in d.entities.iter().enumerate() {
         if e.orphaned {
             continue;
         }
+        let Ok(entity) = u16::try_from(i) else {
+            break;
+        };
         let mut add = |vd: &ValueDef, p: Option<usize>| {
             let k = match &vd.binding {
                 Binding::Zcl(z) => Some(DKey::Attr(e.r.ep, z.cluster, z.attr, z.mfr)),
@@ -4192,8 +4249,14 @@ pub(crate) fn build_dispatch(d: &Device) -> Dispatch {
                 Binding::Gp(GpBinding::Cmd(c)) => Some(DKey::GpCmd(*c)),
                 _ => None,
             };
-            if let Some(k) = k {
-                t.entry(k).or_default().push((i, p));
+            let part = match p {
+                None => Some(u8::MAX),
+                Some(p) => u8::try_from(p).ok().filter(|p| *p != u8::MAX),
+            };
+            if let (Some(key), Some(part)) = (k, part) {
+                // After the entries of the same key (entity order).
+                let at = t.partition_point(|h| h.key <= key);
+                t.insert(at, Hit { key, entity, part });
             }
         };
         add(&e.r.def.value, None);
@@ -4201,7 +4264,7 @@ pub(crate) fn build_dispatch(d: &Device) -> Dispatch {
             add(vd, Some(pi));
         }
     }
-    t
+    Dispatch(Some(t.into_boxed_slice()))
 }
 
 impl<T: ZigbeeTransport> Hub<T> {
@@ -4227,32 +4290,32 @@ impl<T: ZigbeeTransport> Hub<T> {
             return;
         };
         let old = (
-            d.refused.clone(),
+            d.cold.refused.clone(),
             d.refused_version,
             d.refused_checked.clone(),
-            d.refused_recheck,
+            d.cold.refused_recheck,
         );
         if d.refused_version != version {
             d.refused_version = version;
             d.refused_checked.clear();
         }
-        d.refused.retain(|r| r.shard != shard);
+        d.cold.refused.retain(|r| r.shard != shard);
         for mut r in found {
             r.shard = shard;
-            d.refused.push(r);
+            d.cold.refused.push(r);
         }
         if checked && !d.refused_checked.contains(&shard) {
             d.refused_checked.push(shard);
         }
         if device_shards.iter().all(|n| d.refused_checked.contains(n)) {
-            d.refused.retain(|r| device_shards.contains(&r.shard));
-            d.refused_recheck = false;
+            d.cold.refused.retain(|r| device_shards.contains(&r.shard));
+            d.cold.refused_recheck = false;
         }
         let now = (
-            &d.refused,
+            &d.cold.refused,
             d.refused_version,
             &d.refused_checked,
-            d.refused_recheck,
+            d.cold.refused_recheck,
         );
         if now != (&old.0, old.1, &old.2, old.3) {
             self.emit(HubEvent::DeviceUpdated(id.to_string()));
@@ -4282,9 +4345,9 @@ impl<T: ZigbeeTransport> Hub<T> {
             "counters": d.diag.counters,
             "expression_errors": d.entities.iter().filter(|e| e.state.errors > 0).map(|e| json!({"uid": e.uid, "errors": e.state.errors})).collect::<Vec<_>>(),
             "frames": d.diag.frames.iter().map(|(t, c, h)| json!({"time": ts(*t), "cluster": format!("0x{c:04x}"), "hex": h})).collect::<Vec<_>>(),
-            "schema_error": d.schema.error,
+            "schema_error": d.cold.schema.error,
             "interview_partial": d.interview_partial,
-            "interview_resumes": d.interview_resumes,
+            "interview_resumes": d.cold.interview_resumes,
             "interview_quirk": self.interview_quirks.iter().any(|x| x == id).then_some("lumi"),
             "interview_step": crate::hub::netlog::step_name(d.interview),
             "interview_since": self.notes.get(id).and_then(|n| n.partial_since).filter(|_| d.interview_partial).map(ts),

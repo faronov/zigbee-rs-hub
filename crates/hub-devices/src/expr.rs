@@ -168,6 +168,22 @@ pub trait Expression: Send + Sync + fmt::Debug {
     fn source(&self) -> Option<&str> {
         None
     }
+    /// What makes two separately made expressions the same function (a
+    /// native expression's name and parameters); `None`: only the same
+    /// expression object is.
+    fn identity(&self) -> Option<(&'static str, u64)> {
+        None
+    }
+}
+
+/// Expressions compare as the same function: the same object, or the same
+/// [`Expression::identity`]. Definitions that share their expressions
+/// compare equal (the engine keeps one copy of equal entity definitions).
+impl PartialEq for dyn Expression {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::addr_eq(self, other)
+            || self.identity().is_some_and(|i| other.identity() == Some(i))
+    }
 }
 
 /// Shared expression handle.
@@ -176,17 +192,30 @@ pub type Expr = Arc<dyn Expression>;
 /// An expression implemented natively (generic tier, tests).
 pub struct NativeExpr {
     name: &'static str,
+    param: u64,
     f: Box<dyn Fn(&ExprCtx<'_>) -> Value + Send + Sync>,
 }
 
 impl NativeExpr {
-    /// Wraps a closure.
+    /// Wraps a closure that captures nothing: `name` names the function
+    /// (two expressions of one name are the same function).
     pub fn new(
         name: &'static str,
         f: impl Fn(&ExprCtx<'_>) -> Value + Send + Sync + 'static,
     ) -> Expr {
+        Self::with_param(name, 0, f)
+    }
+
+    /// Wraps a closure whose captures `param` encodes: two expressions of
+    /// one name and parameter are the same function.
+    pub fn with_param(
+        name: &'static str,
+        param: u64,
+        f: impl Fn(&ExprCtx<'_>) -> Value + Send + Sync + 'static,
+    ) -> Expr {
         Arc::new(Self {
             name,
+            param,
             f: Box::new(f),
         })
     }
@@ -204,6 +233,9 @@ impl Expression for NativeExpr {
     }
     fn source(&self) -> Option<&str> {
         Some(self.name)
+    }
+    fn identity(&self) -> Option<(&'static str, u64)> {
+        Some((self.name, self.param))
     }
 }
 

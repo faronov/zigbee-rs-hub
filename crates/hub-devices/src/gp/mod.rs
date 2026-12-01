@@ -313,15 +313,14 @@ impl<T: ZigbeeTransport> Hub<T> {
                 // Re-commissioning without a payload keeps the known identity.
                 g = GpFingerprint {
                     security_level: level,
-                    ..old
+                    ..*old
                 };
             }
         }
-        let d = self
-            .devices
-            .entry(id.clone())
-            .or_insert_with(|| Device::new(id.clone(), DeviceKind::Gp { gpd_id }, now));
-        d.fp.gp = Some(g);
+        let d = self.devices.get_or_insert_with(id.clone(), || {
+            Device::new(id.clone(), DeviceKind::Gp { gpd_id }, now)
+        });
+        d.fp.gp = Some(Box::new(g));
         d.fp.endpoints = vec![EndpointFp {
             ep: GP_ENDPOINT,
             profile: PROFILE_GP,
@@ -331,13 +330,13 @@ impl<T: ZigbeeTransport> Hub<T> {
         }];
         d.interview = crate::device::InterviewStep::Done;
         d.last_seen = Some(now);
-        d.gp = Some(GpState {
+        d.gp = Some(Box::new(GpState {
             frame_counter: record.frame_counter,
             security_level: level,
             sink: Some(record),
             contacts: 0,
             recent: Default::default(),
-        });
+        }));
         if fresh {
             self.emit(HubEvent::DeviceAdded(id.clone()));
         }
@@ -363,9 +362,9 @@ impl<T: ZigbeeTransport> Hub<T> {
             .as_ref()
             .and_then(|g| g.security_min)
             .unwrap_or(0);
-        d.warnings.retain(|w| w != "gp_unsecured");
+        d.cold.warnings.retain(|w| w != "gp_unsecured");
         if level == 0 || level < min {
-            d.warnings.push("gp_unsecured".into());
+            d.cold.warnings.push("gp_unsecured".into());
         }
     }
 
@@ -448,12 +447,14 @@ impl<T: ZigbeeTransport> Hub<T> {
         // Hub-side de-duplication (the NCP already filters proxies' copies).
         {
             let d = self.devices.get_mut(&id).unwrap();
-            let g = d.gp.get_or_insert_with(|| GpState {
-                sink: None,
-                frame_counter: 0,
-                security_level: 0,
-                contacts: 0,
-                recent: Default::default(),
+            let g = d.gp.get_or_insert_with(|| {
+                Box::new(GpState {
+                    sink: None,
+                    frame_counter: 0,
+                    security_level: 0,
+                    contacts: 0,
+                    recent: Default::default(),
+                })
             });
             g.recent.retain(|(t, _, _)| now.saturating_sub(*t) < 2_000);
             if g.recent
@@ -510,22 +511,22 @@ impl<T: ZigbeeTransport> Hub<T> {
         if new_attr {
             self.resolve_device(id, now);
         }
-        let Some(table) = self.dispatch.get(id) else {
+        let Some(d) = self.devices.get(id).filter(|d| d.dispatch.built()) else {
             return;
         };
         let mut work = Vec::new();
         let mut unbound = Vec::new();
         for (c, a, m, v) in &recs {
-            match table.get(&DKey::GpAttr(*c, *a, *m)) {
-                Some(list) => work.extend(
-                    list.iter()
-                        .map(|&(i, p)| (i, p, crate::values::from_zcl(&v.value))),
-                ),
-                None => unbound.push(format!(
+            match d.dispatch.get(&DKey::GpAttr(*c, *a, *m)) {
+                [] => unbound.push(format!(
                     "0x{c:04x}/0x{a:04x}{}={:?}",
                     m.map_or(String::new(), |m| format!("@{m:04x}")),
                     v.value
                 )),
+                list => work.extend(list.iter().map(|h| {
+                    let (i, p) = h.at();
+                    (i, p, crate::values::from_zcl(&v.value))
+                })),
             }
         }
         if let Some(d) = self.devices.get_mut(id) {
@@ -565,16 +566,15 @@ impl<T: ZigbeeTransport> Hub<T> {
             self.resolve_device(id, now);
         }
         let d = &self.devices[id];
-        let work: Vec<_> = self
+        let work: Vec<_> = d
             .dispatch
-            .get(id)
-            .and_then(|t| t.get(&DKey::GpCmd(f.command_id)))
-            .map(|l| {
-                l.iter()
-                    .map(|&(i, p)| (i, p, Value::Bytes(f.payload.clone())))
-                    .collect()
+            .get(&DKey::GpCmd(f.command_id))
+            .iter()
+            .map(|h| {
+                let (i, p) = h.at();
+                (i, p, Value::Bytes(f.payload.clone()))
             })
-            .unwrap_or_default();
+            .collect();
         let mut fired = Vec::new();
         let contacts_before = d.gp.as_ref().map_or(0, |g| g.contacts);
         {
@@ -658,7 +658,6 @@ impl<T: ZigbeeTransport> Hub<T> {
         for e in &d.entities {
             self.emit(HubEvent::EntityRemoved(e.uid.clone()));
         }
-        self.dispatch.remove(id);
         self.emit(HubEvent::DeviceRemoved(id.to_string()));
         Ok(())
     }

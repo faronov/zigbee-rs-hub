@@ -570,7 +570,7 @@ impl ApiServer {
                     "configure_hash": d.configure.hash,
                                         "entities": d.entities.iter().filter(|e| !e.orphaned).count(),
                     "orphaned": d.entities.iter().filter(|e| e.orphaned).map(|e| e.uid.clone()).collect::<Vec<_>>(),
-                    "pinned": d.pinned,
+                    "pinned": d.cold.pinned,
                     // Where each entity's value comes from (converters view).
                     "mappings": d.entities.iter().filter(|e| !e.orphaned).map(|e| {
                         let mut m = serde_json::Map::new();
@@ -999,8 +999,8 @@ impl ApiServer {
             generic,
             catalog: hub.catalog(),
             user: &user,
-            self_description: dev.schema.fragment.as_deref(),
-            pinned: dev.pinned.as_deref(),
+            self_description: dev.cold.schema.fragment.as_deref(),
+            pinned: dev.cold.pinned.as_deref(),
             features: &hub.features,
         });
         let new: Vec<String> = res
@@ -1290,8 +1290,8 @@ impl<T: ZigbeeTransport> Hub<T> {
             for e in &d.entities {
                 self.events.push(HubEvent::EntityRemoved(e.uid.clone()));
             }
-            self.dispatch.remove(id);
             self.notes.remove(id);
+            self.defs.purge();
             self.events.push(HubEvent::DeviceRemoved(id.to_string()));
         }
     }
