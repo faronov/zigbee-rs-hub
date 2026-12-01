@@ -90,7 +90,7 @@ install instructions and the list of merged pull requests. A pre-release
   all 10; the gateway images had 13), for the link, the probe of `auto`
   and MQTT next to the web server. The bridges are plain TCP without
   authentication: keep them on a trusted LAN, Ethernet recommended. API
-  1.7: `hub/radio`, `hub/radio/set`, and the link's status as `radio` in
+  1.8: `hub/radio`, `hub/radio/set`, and the link's status as `radio` in
   `hub/info`, `network/info`, `network/diagnostics` and `hub/system`.
   `hubctl --tcp HOST[:PORT]`.
 
