@@ -106,7 +106,7 @@ pub fn start(board: &BoardProfile) -> Option<App> {
     let api_token = token();
     let on_flash = files::boot();
     let store = if on_flash {
-        match files::journal().map(|f| Store::open(Box::new(f))) {
+        match files::journal().map(|(f, base)| Store::open_with_base(f, base)) {
             Some(Ok(s)) => {
                 info!("host store: files journal {:?}", s.stats());
                 s

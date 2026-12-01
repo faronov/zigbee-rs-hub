@@ -86,6 +86,12 @@ pub struct Registry {
     /// (`max_devices`; an image with more memory loads them), and records
     /// that could not be read (a write of the record replaces them).
     unloaded: VecSet<String>,
+    /// Devices whose record the store refused (`storage full`): logged
+    /// once, written again at every flush and sweep until it is taken.
+    unsaved: VecSet<String>,
+    /// Devices that became unsaved (`true`) or saved again since the last
+    /// [`Registry::take_unsaved`].
+    unsaved_news: Vec<(String, bool)>,
 }
 
 impl Registry {
@@ -201,6 +207,7 @@ impl Registry {
                 HubEvent::DeviceRemoved(id) if id.starts_with("grp:") => continue,
                 HubEvent::DeviceRemoved(id) => {
                     self.dirty.remove(id);
+                    self.unsaved.remove(id);
                     self.removed.insert(id.clone());
                     self.dirty_since.get_or_insert(now);
                     continue;
@@ -339,16 +346,36 @@ impl Registry {
         if unreadable {
             let _ = s.delete(k);
         }
+        let device = k.strip_prefix(DEV);
         match s.put(k, v) {
             Ok(()) => {
                 self.writes += 1;
                 self.unloaded.remove(k);
+                if let Some(id) = device
+                    && self.unsaved.remove(id)
+                {
+                    self.unsaved_news.push((id.to_string(), false));
+                }
             }
             Err(e) => {
                 self.errors += 1;
-                warn!("registry: {k}: {e}");
+                match device {
+                    Some(id) if e.kind() == std::io::ErrorKind::StorageFull => {
+                        if self.unsaved.insert(id.to_string()) {
+                            warn!("registry: {k}: {e}; the device is not saved");
+                            self.unsaved_news.push((id.to_string(), true));
+                        }
+                    }
+                    _ => warn!("registry: {k}: {e}"),
+                }
             }
         }
+    }
+
+    /// Devices whose record the store refused (`true`) or took after all
+    /// since the last call.
+    pub fn take_unsaved(&mut self) -> Vec<(String, bool)> {
+        std::mem::take(&mut self.unsaved_news)
     }
 }
 
@@ -454,5 +481,52 @@ mod tests {
         reg.note(&e.drain_events(), SWEEP_MS + 50);
         reg.flush(&kv, &e, 2 * SWEEP_MS + 60, true);
         assert_eq!(kv::with(&kv, |s| s.keys(DEV)), [good], "removed");
+    }
+
+    /// A device record the store refuses (storage full) is reported once,
+    /// written again at each flush, and reported saved once it is taken (it
+    /// was only logged: the device looked fine and was gone after a
+    /// restart).
+    #[test]
+    fn a_record_the_store_refuses_is_reported() {
+        let kv = Mutex::new(Store::open(Box::new(hub_store::MemFlash::new(6, 1024))).unwrap());
+        let (mut e, mut reg) = (engine(), Registry::default());
+        reg.load(&kv, &mut e, 0);
+        let mut ieee = 0x00124B0000000000u64;
+        let refused = loop {
+            ieee += 1;
+            assert!(ieee < 0x00124B0000000040, "never refused");
+            e.on_device_joined(ieee, ieee as u16, 1);
+            reg.flush(&kv, &e, 2, true);
+            let news = reg.take_unsaved();
+            if !news.is_empty() {
+                break news;
+            }
+        };
+        let id = format!("zb:{ieee:016x}");
+        assert_eq!(refused, [(id.clone(), true)]);
+        assert!(kv.lock().unwrap().stats().refusing);
+        // Shown with the device (as the app does), once.
+        let not_saved = hub_devices::persist::NOT_SAVED;
+        e.drain_events();
+        assert!(e.set_warning(&id, not_saved, true) && !e.set_warning(&id, not_saved, true));
+        assert_eq!(e.device(&id).unwrap().cold.warnings, [not_saved]);
+        assert!(matches!(&e.drain_events()[..], [HubEvent::DeviceUpdated(d)] if *d == id));
+        let errors = reg.errors;
+        reg.flush(&kv, &e, 3, true);
+        assert!(reg.take_unsaved().is_empty(), "reported once");
+        assert_eq!(reg.errors, errors + 1, "written again");
+        // Room again (two devices removed): saved, and room for one more.
+        e.forget_device("zb:00124b0000000001");
+        e.forget_device("zb:00124b0000000002");
+        reg.note(&e.drain_events(), 4);
+        reg.flush(&kv, &e, 5, true);
+        reg.flush(&kv, &e, 6, true);
+        assert_eq!(reg.take_unsaved(), [(id.clone(), false)]);
+        let stored = kv.lock().unwrap().kv_read(&format!("{DEV}{id}")).unwrap().unwrap();
+        assert!(decode(&stored).unwrap().warnings.is_empty(), "not_saved is not stored");
+        assert!(!kv.lock().unwrap().stats().refusing);
+        assert!(e.set_warning(&id, not_saved, false));
+        assert!(e.device(&id).unwrap().cold.warnings.is_empty());
     }
 }

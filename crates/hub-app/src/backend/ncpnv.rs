@@ -558,12 +558,7 @@ impl Records for NcpNvRecords {
             let s = self.store();
             (s.is_volatile(), s.stats())
         };
-        let store = json!({
-            "volatile": volatile,
-            "journal_sectors": j.sectors,
-            "journal_live_sectors": j.live_sectors,
-            "journal_generation": j.generation,
-        });
+        let store = super::store_facts(volatile, &j);
         let ncp = json!({
             "backend": self.backend.as_str(),
             "fw": st.ncp.as_ref().map(|n| n.fw.clone()),

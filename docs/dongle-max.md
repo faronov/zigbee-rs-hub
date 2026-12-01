@@ -266,6 +266,8 @@ in `ota_0`**: `firmware/begin` refuses (`confirm_required`) unless
 `"replace_stock": true`, and the web UI asks for a tick. From then on the
 two slots alternate between hub images, and the way back to SONOFF's
 firmware is USB only. The hub's data are not touched by an update.
+Downgrading to 0.4.x after the journal has extended (`hub/system`
+`store.journal_extended`) requires erasing the store.
 
 ### Back to SONOFF's firmware
 

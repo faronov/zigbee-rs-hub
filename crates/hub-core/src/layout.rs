@@ -99,6 +99,10 @@ pub struct HubdataMap {
     pub scratch: Area,
     /// Web tools: the definition compiler for the web UI (zdefc WebAssembly).
     pub web: Area,
+    /// What the partition has beyond the areas: the host store journal
+    /// extends into it when its records need more than [`Self::journal`]
+    /// (192 KiB on the 8 MB layout and the Dongle-M; none on the 4 MB one).
+    pub journal_more: Area,
 }
 
 const KIB: u32 = 1024;
@@ -121,7 +125,7 @@ impl HubdataMap {
             at += n;
             a
         };
-        let map = HubdataMap {
+        let mut map = HubdataMap {
             journal: area(128 * KIB),
             catalog_state: area(8 * KIB),
             manifest: area(24 * KIB),
@@ -130,8 +134,11 @@ impl HubdataMap {
             local: area(local),
             scratch: area(32 * KIB),
             web: area(256 * KIB),
+            journal_more: Area { offset: 0, size: 0 },
         };
-        (map.web.end() <= size).then_some(map)
+        let end = map.web.end();
+        map.journal_more = Area { offset: end, size: size.saturating_sub(end) & !(4 * KIB - 1) };
+        (end <= size).then_some(map)
     }
 
     /// Bank slot `0` (A) or `1` (B).
@@ -140,7 +147,7 @@ impl HubdataMap {
     }
 
     /// All areas in order, with names.
-    pub fn areas(&self) -> [(&'static str, Area); 8] {
+    pub fn areas(&self) -> [(&'static str, Area); 9] {
         [
             ("journal", self.journal),
             ("catalog_state", self.catalog_state),
@@ -150,6 +157,7 @@ impl HubdataMap {
             ("local", self.local),
             ("scratch", self.scratch),
             ("web", self.web),
+            ("journal_more", self.journal_more),
         ]
     }
 }
@@ -332,6 +340,9 @@ mod tests {
         }
         assert_eq!(HubdataMap::for_size(DEV_HUBDATA).unwrap().web.end(), DEV_HUBDATA, "the 4 MB map is full");
         assert_eq!(HubdataMap::for_size(PRODUCTION_HUBDATA).unwrap().web.end(), 0x1B_0000, "192 KiB spare on 8 MB");
+        let more = |size| HubdataMap::for_size(size).unwrap().journal_more;
+        assert_eq!(more(PRODUCTION_HUBDATA), Area { offset: 0x1B_0000, size: 192 * KIB }, "the journal may extend into it");
+        assert_eq!(more(DEV_HUBDATA).size, 0);
         assert_eq!(HubdataMap::for_size(DEV_HUBDATA - 1), None);
     }
 

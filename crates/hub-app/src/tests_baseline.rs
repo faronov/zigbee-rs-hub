@@ -64,6 +64,10 @@ const VOLATILE: &[&str] = &[
     "/app/registry_writes",
     "/app/last_values/2",
     "/store/journal_live_sectors",
+    "/store/journal_generation",
+    "/store/used_bytes",
+    "/store/capacity_bytes",
+    "/store/fill_pct",
 ];
 
 /// The combo light (on/off + GP proxy/sink on EP 242, as in hub-devices'
@@ -218,6 +222,34 @@ fn describe(t: u8, p: &[u8], verbose: bool) -> String {
                 .to_string()
         }
     }
+}
+
+/// The records of a step as lines ([`describe`]), a key/value put as one
+/// line with its value's length: how it is split depends on where the
+/// journal's head is, and the threads of a step interleave.
+fn describe_writes(log: &[(u8, Vec<u8>)]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut value: Option<(String, Vec<u8>)> = None;
+    for (t, p) in log {
+        if *t != 0x20 {
+            out.push(describe(*t, p, false));
+            continue;
+        }
+        let n = usize::from(p[0]);
+        let k = String::from_utf8_lossy(&p[1..1 + n]).into_owned();
+        let part = u16::from_le_bytes([p[1 + n], p[2 + n]]);
+        let parts = u16::from_le_bytes([p[3 + n], p[4 + n]]);
+        if part == 0 {
+            value = Some((k.clone(), Vec::new()));
+        }
+        let Some((key, data)) = value.as_mut().filter(|(key, _)| *key == k) else { continue };
+        data.extend_from_slice(&p[5 + n..]);
+        if part + 1 == parts {
+            out.push(format!("kv_put {key} {} B", normalize_kv(key, data).len()));
+            value = None;
+        }
+    }
+    out
 }
 
 /// A fixed platform: `hub/system` facts, Wi-Fi channel, features.
@@ -407,12 +439,7 @@ impl Recorder {
             name: name.into(),
             reqs,
         });
-        let mut writes: Vec<String> = self
-            .mem
-            .take_log()
-            .iter()
-            .map(|(t, p)| describe(*t, p, false))
-            .collect();
+        let mut writes = describe_writes(&self.mem.take_log());
         writes.sort();
         self.writes.push((name.into(), writes));
     }
@@ -422,7 +449,8 @@ fn render_writes(steps: &[(String, Vec<String>)]) -> String {
     let mut s = String::from(
         "# Records the host store committed per scenario step (SharedMem's log of the journal's record writes),\n\
          # sorted within a step (threads interleave). The app writes its registry and last values at the end of\n\
-         # every step (hub/reboot). kv_put: key, part/parts, length; device: without last_seen.\n",
+         # every step (hub/reboot). kv_put: key, length (its parts together: where they split depends on the\n\
+         # journal's head); device: without last_seen.\n",
     );
     for (name, writes) in steps {
         s += &format!("@ {name}\n");
@@ -1028,13 +1056,13 @@ fn coordinator_boundary_scenario() {
 
 /// A fixed sequence through [`Store`], as raw `hubdata` bytes: every
 /// record type (`commit`), changes skipped and written (`commit_if_changed`),
-/// key/value records (`kv_put`: an identical put, a value of three parts, an
-/// empty one; `kv_delete`, also of a missing key), three compactions and the
-/// wrap of the ring. The on-flash format and the store's write rules, byte
-/// for byte.
+/// key/value records (`kv_put`: an identical put, a value of two parts, an
+/// empty one; `kv_delete`, also of a missing key), three sectors compacted
+/// and the wrap of the ring. The on-flash format and the store's write
+/// rules, byte for byte.
 #[test]
 fn journal_format_golden() {
-    let mem = SharedMem::new(6, 4096);
+    let mem = SharedMem::new(12, 4096);
     let mut store = Store::open(Box::new(mem.clone())).unwrap();
     let meta = Meta {
         ncp_ieee: [0x02, 0x01, 0, 0, 0, 0, 0x51, 0x5A],
@@ -1117,7 +1145,7 @@ fn journal_format_golden() {
     store.kv_delete("dev/zb:0000000000000002").unwrap();
     store.kv_delete("dev/zb:0000000000000002").unwrap();
     store.kv_delete("cfg/missing").unwrap();
-    // Appends until the third compaction (the ring has wrapped by then).
+    // Appends until the third sector compacted (the ring has wrapped by then).
     let mut round = 0u32;
     while store.stats().generation < 3 {
         store

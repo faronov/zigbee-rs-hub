@@ -199,12 +199,47 @@ install instructions and the list of merged pull requests. A pre-release
 
 ### Fixes
 
+- **The host store no longer fills up for good with ~16–28 devices.** Up
+  to 0.4.4 the journal (128 KiB) compacted by writing all of its records
+  again into free sectors once half of it was in use, so the records
+  could never take more than half of it, and values over 2000 bytes were
+  split so that a device record of 2.1 KB left most of a sector empty.
+  With device records of 1.5–2 KB (plus last values and the network
+  backup) a hub was healthy up to ~26 devices and full from ~28 (from
+  ~16 with 2.1 KB records), and a full journal stayed full across
+  restarts: nothing was saved any more (device records, last values,
+  frame-counter checkpoints, network records), and a ZRHP NCP could come
+  back below frame counters it had already used. The journal now
+  compacts one sector at a time, the oldest one: what it holds that is
+  still in force is written again at the head, then the sector is free.
+  The records may fill most of the journal, values are split to fill
+  sectors, and a hub holds about twice the devices: ~36 devices of 2.1 KB
+  (50 of 1.4 KB) in 128 KiB. Where `hubdata` has room (the 8 MB S3, the
+  Dongle Max, the SLZB-06: 192 KiB beyond its areas), the journal extends
+  into it once the records need more: ~100 devices of 2.1 KB (136 of
+  1.4 KB). Past that, a record that would take more is refused with
+  `storage full` (device records, last values, rules, settings; logged,
+  and in the API reply where the API writes it), while frame counters,
+  the network, the ownership tag and deletes are always written: the
+  journal keeps room for them and for compacting its largest value.
+  `hub/system` `store` shows `used_bytes`, `capacity_bytes`, `fill_pct`,
+  `refused` and `state` (`ok`, `almost_full` from 80 %, `full`: also
+  while records are refused, the fill then a little below 100 %); a
+  `store` event (topic `network`) tells when the state changes. A device
+  whose record is refused gets the warning `not_saved` (a "not saved"
+  badge in the web UI) and a `store_refused` event, once; it is written
+  again at every flush until it is taken. A journal 0.4.x left
+  full is taken up again at the first start, with what 0.4.x still wrote
+  after its snapshot failed (see the store entry above: the snapshot's
+  other sectors are free again, frame counters raised if 0.4.x could not
+  write them any more). With no sector free, a sector is compacted before
+  a frame counter or a delete is written, so they are not refused for
+  want of the room they would free.
 - Log lines between a restart and the application's start were stamped
   with the UTC time as local time (two hours early in Eastern Europe), and
   lines before SNTP with the clock kept over the restart, which a long
   reset leaves minutes off; until SNTP has set the clock and the time zone
   is applied, lines now carry the uptime (`+12.345`).
-
 - **Edit loads the whole automation into the form.** Up to 0.4.4 the
   Automations tab's Edit filled in only the name, the mode and the JSON:
   When, If and Then kept the values of the last rule edited (or
@@ -267,6 +302,10 @@ install instructions and the list of merged pull requests. A pre-release
   (`registry_read_only`, pointing to restore or reset) instead of
   answering success with nothing changed (`clear` deleted the records,
   the last backup with them, for no effect).
+
+### Upgrading
+
+- Downgrading to 0.4.x after the journal has extended (`hub/system` `store.journal_extended`) requires erasing the store.
 
 ## 0.4.4 (2026-11-29)
 

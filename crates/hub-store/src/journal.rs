@@ -1,6 +1,7 @@
 //! Log-structured host store journal (spec 3.4, 8.8).
 //!
-//! The region is a ring of sectors (128 KiB = 32 × 4 KiB in `hubdata`).
+//! The region is a ring of sectors (128 KiB = 32 × 4 KiB in `hubdata`;
+//! where `hubdata` has room, more sectors once the records need them).
 //! Every sector starts with a header `{magic "ZHJ1", u32 seq, u32 reserved,
 //! u32 crc32c}`; records follow back to back:
 //!
@@ -12,37 +13,48 @@
 //! only then committed by clearing the commit byte to `0x00` (a NOR write
 //! can only clear bits). A power cut leaves either no record, an
 //! uncommitted one or one with a bad CRC; recovery ignores it and the next
-//! append opens a fresh sector.
+//! append opens a fresh sector. A committed record damaged later (its CRC)
+//! is skipped; the records after it are read, but the sector is not
+//! written into any more.
 //!
-//! State = the newest complete snapshot (`SNAP_BEGIN{snap_gen}` … `SNAP_END{snap_gen,
-//! count}`) plus the delta records after it. When more than half of the ring
-//! is live, a new snapshot is written into fresh sectors; the previous one
-//! stays valid until the new `SNAP_END` is committed, and only sectors older
-//! than the newest complete snapshot are erased (lazily, when reused). This
-//! is the two-generation snapshot + append discipline of the NCP journals.
+//! State = the records of the live sectors in sequence order, from the
+//! newest complete snapshot (`SNAP_BEGIN{snap_gen}` … `SNAP_END{snap_gen,
+//! count}`, written by earlier releases) if there is one, else from the
+//! oldest valid sector. The journal is compacted one sector at a time, the
+//! oldest live one: the records of it still in force are appended again
+//! at the head (a value read back and checked against its hash; one that
+//! cannot be read is dropped, logged), then its header is cleared. A power
+//! cut in between leaves both copies (the same state). So the records may
+//! fill most of the ring instead of half of it (a snapshot needed a free
+//! half), and earlier releases read the ring as it is. Sectors older than
+//! a snapshot are cleared before its first sector is compacted (recovery
+//! then replays from the oldest valid sector).
+//!
+//! A value is written in parts that fill the head sector's room and then
+//! whole sectors (any part size reads in earlier releases), so a 2.1 KB
+//! record does not leave half a sector empty. A value that would take the
+//! records beyond [`FILL_MAX`] % of the ring (less the sectors kept free to
+//! compact the largest value) is refused (`StorageFull`): the room left is
+//! for the records the hub must never lose (frame counters, the network),
+//! which are always written, and for deletes. Where the region has more
+//! sectors than the base ring ([`Journal::open_with_base`]), the ring
+//! extends into them when the records need it (once; earlier releases read
+//! only the base sectors).
 //!
 //! Key/value values are not kept in RAM (but short ones): the state holds
 //! where each value's parts are in live sectors, with its length and hash,
-//! and [`Journal::kv_read`] reads it back. A compaction reads the values
-//! back one at a time (checked against their hash) into the new snapshot;
-//! the old locations stay valid until its `SNAP_END` is committed (live
-//! sectors are never erased). A value that cannot be read is left out of
-//! the snapshot (and logged) instead of stopping it.
+//! and [`Journal::kv_read`] reads it back.
 //!
-//! A snapshot that fails gives its sectors back at once: their headers are
-//! cleared and the ring goes on after the sector before them. Those found
-//! incomplete at open (a power cut, or a release before this one whose
-//! snapshot did not fit) are read as records like any others: they restate
-//! what the sectors before them hold, and the records written after them
-//! (an earlier release went on writing into the last sector: frame-counter
-//! checkpoints, values) count. Their beginnings are then made unreadable
-//! (plain records from then on); the sectors of the one that runs to the
-//! head are given back but its last, and the state is read again without
-//! them. When that one had filled the ring and its last sector (an earlier
-//! release's, which could not write any more), the frame-counter
-//! checkpoints are raised by [`FC_MARGIN`]. A committed record damaged
-//! later (its CRC) is skipped; the records after it are read, but the
-//! sector is not written into any more.
+//! Snapshots found incomplete at open (an earlier release's, cut short by
+//! a power cut or because it did not fit) are read as records like any
+//! others: they restate what the sectors before them hold, and the records
+//! written after them (that release went on writing into the last sector:
+//! frame-counter checkpoints, values) count. Their beginnings are then made
+//! unreadable (plain records from then on); the sectors of the one that
+//! runs to the head are given back but its last, and the state is read
+//! again without them. When that one had filled the ring and its last
+//! sector (that release could not write any more), the frame-counter
+//! checkpoints are raised by [`FC_MARGIN`].
 
 use std::cell::RefCell;
 use std::io;
@@ -51,7 +63,7 @@ use log::warn;
 
 use crate::crc::{Crc32c, crc32c};
 use crate::flash::Flash;
-use crate::state::{Change, FcRecord, HostState, KV_INLINE, KvData, kv_hash, rec};
+use crate::state::{Change, FcRecord, HostState, KvData, kv_hash, rec};
 
 const MAGIC: u32 = u32::from_le_bytes(*b"ZHJ1");
 /// How far the frame-counter checkpoints are raised when an incomplete
@@ -68,6 +80,13 @@ pub const FC_MARGIN: u32 = 1 << 24;
 const SECTOR_HEADER: u32 = 16;
 const RECORD_OVERHEAD: u32 = 8;
 const COMMITTED: u8 = 0x00;
+/// Values up to this many bytes are one record (in the next sector when
+/// the head sector has no room for it).
+const SPLIT_MIN: u32 = 512;
+/// The share of the ring (less the sectors kept free) the records may fill,
+/// in percent: compacting a fuller ring copies almost whole sectors to free
+/// a little.
+pub const FILL_MAX: u32 = 85;
 
 impl Flash for Box<dyn Flash> {
     fn sector_size(&self) -> u32 {
@@ -92,22 +111,46 @@ impl Flash for Box<dyn Flash> {
 pub struct JournalStats {
     /// Sectors in the ring.
     pub sectors: u32,
-    /// Sectors from the newest complete snapshot to the head.
+    /// Live sectors (those in force).
     pub live_sectors: u32,
-    /// Snapshot generation.
+    /// Sectors compacted (and a snapshot's generation found at open).
     pub generation: u32,
     /// Records appended since open.
     pub appended: u32,
     /// Torn or corrupt records skipped at open.
     pub torn: u32,
+    /// Bytes the records in force take.
+    pub used_bytes: u32,
+    /// Bytes they may take (with the sectors the ring can extend into).
+    pub capacity_bytes: u32,
+    /// The ring uses sectors beyond its base (earlier releases read only
+    /// the base).
+    pub extended: bool,
+    /// Values refused since open (`StorageFull`).
+    pub refused: u32,
+    /// A value as large as the largest one refused would still be: the store
+    /// is full for it, whatever `fill_pct` says (the room is kept for
+    /// compacting and for what must be written).
+    pub refusing: bool,
+}
+
+impl JournalStats {
+    /// `used_bytes` in percent of `capacity_bytes`.
+    pub fn fill_pct(&self) -> u32 {
+        (u64::from(self.used_bytes) * 100 / u64::from(self.capacity_bytes.max(1))) as u32
+    }
 }
 
 /// The journal and the state it holds.
 pub struct Journal<F: Flash> {
     /// The region (a cell: reading a value takes `&self`).
     flash: RefCell<F>,
+    /// Sectors in use: the base, or all of them once extended.
     n: u32,
+    /// Sectors of the base ring.
+    base: u32,
     size: u32,
+    /// Every sector of the region.
     seqs: Vec<Option<u32>>,
     head: Option<(u32, u32)>,
     head_seq: u32,
@@ -119,6 +162,9 @@ pub struct Journal<F: Flash> {
     /// After a compaction that failed, the next one waits for this sector
     /// sequence (no attempt at every commit).
     compact_from: u32,
+    refused: u32,
+    /// Bytes of the largest value refused (0: none).
+    refused_max: u32,
 }
 
 fn pad4(n: u32) -> u32 {
@@ -156,15 +202,32 @@ fn data_at(c: &Change, record: u32) -> Option<u32> {
     }
 }
 
+/// A value refused: no room left for it.
+fn full() -> io::Error {
+    io::Error::new(io::ErrorKind::StorageFull, "storage full: the hub's records fill its host store")
+}
+
+/// The records of a sector: `(offset, type, payload)`.
+type Records = Vec<(u32, u8, Vec<u8>)>;
+
 impl<F: Flash> Journal<F> {
-    /// Open (and recover) the journal in `flash`.
-    pub fn open(mut flash: F) -> io::Result<Self> {
+    /// Open (and recover) the journal in `flash`, all of it the ring.
+    pub fn open(flash: F) -> io::Result<Self> {
         let n = flash.sectors();
+        Self::open_with_base(flash, n)
+    }
+
+    /// Open (and recover) the journal in `flash`: a ring of its first
+    /// `base` sectors, which extends into the others when the records need
+    /// them (or has already).
+    pub fn open_with_base(mut flash: F, base: u32) -> io::Result<Self> {
+        let total = flash.sectors();
         let size = flash.sector_size();
-        if n < 4 || size < 256 {
+        let base = base.min(total);
+        if base < 4 || size < 256 {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "journal needs ≥ 4 sectors of ≥ 256 B"));
         }
-        let mut seqs = vec![None; n as usize];
+        let mut seqs = vec![None; total as usize];
         for (i, slot) in seqs.iter_mut().enumerate() {
             let mut h = [0u8; 16];
             flash.read(i as u32 * size, &mut h)?;
@@ -174,9 +237,11 @@ impl<F: Flash> Journal<F> {
                 *slot = Some(u32::from_le_bytes(h[4..8].try_into().unwrap()));
             }
         }
+        let n = if seqs[base as usize..].iter().any(Option::is_some) { total } else { base };
         let mut j = Self {
             flash: RefCell::new(flash),
             n,
+            base,
             size,
             seqs,
             head: None,
@@ -187,12 +252,52 @@ impl<F: Flash> Journal<F> {
             appended: 0,
             torn: 0,
             compact_from: 0,
+            refused: 0,
+            refused_max: 0,
         };
         let (begins, open) = j.recover()?;
         if !begins.is_empty() {
             j.drop_incomplete(&begins, open)?;
         }
         Ok(j)
+    }
+
+    /// The committed records of `sector`, and where it is open (its erased
+    /// end; `None`: full or torn). Torn and damaged records are counted.
+    fn read_sector(&self, sector: u32, torn: &mut u32) -> io::Result<(Records, Option<u32>)> {
+        let mut flash = self.flash.borrow_mut();
+        let base = sector * self.size;
+        let mut off = SECTOR_HEADER;
+        let mut out = Vec::new();
+        // After a damaged record what looks erased may be the rest of it:
+        // the sector is not written into any more.
+        let mut damaged = false;
+        while off + RECORD_OVERHEAD <= self.size {
+            let mut h = [0u8; 4];
+            flash.read(base + off, &mut h)?;
+            let len = u16::from_le_bytes([h[0], h[1]]);
+            if len == 0xFFFF && h[2] == 0xFF && h[3] == 0xFF {
+                return Ok((out, (!damaged).then_some(off)));
+            }
+            let total = pad4(RECORD_OVERHEAD + u32::from(len));
+            if off + total > self.size || h[3] != COMMITTED {
+                *torn += 1;
+                break;
+            }
+            let mut body = vec![0u8; len as usize + 4];
+            flash.read(base + off + 4, &mut body)?;
+            let crc = u32::from_le_bytes(body[len as usize..].try_into().unwrap());
+            body.truncate(len as usize);
+            // Committed, then damaged: skipped, the records after it are good.
+            if crc == record_crc(len, h[2], &body) {
+                out.push((base + off, h[2], body));
+            } else {
+                *torn += 1;
+                damaged = true;
+            }
+            off += total;
+        }
+        Ok((out, None))
     }
 
     /// Reads the state from the valid sectors; where the snapshots that
@@ -202,60 +307,25 @@ impl<F: Flash> Journal<F> {
         let mut order: Vec<(u32, u32)> =
             self.seqs.iter().enumerate().filter_map(|(i, s)| s.map(|s| (s, i as u32))).collect();
         hub_vecmap::sort::sort(&mut order);
-        // A ring without a snapshot is valid only from its oldest sector on.
+        // A ring without a snapshot is valid from its oldest sector on.
         self.live_from = order.first().map_or(0, |(s, _)| *s);
-        let flash = self.flash.get_mut();
         let mut current = HostState::default();
         let mut building: Option<(u32, HostState, u32, u32, u32)> = None;
         let mut begins = Vec::new();
+        let mut torn = 0;
         for (seq, sector) in order.iter().copied() {
-            let base = sector * self.size;
-            let mut off = SECTOR_HEADER;
-            let mut open_at = None;
-            // After a damaged record what looks erased may be the rest of
-            // it: the sector is not written into any more.
-            let mut damaged = false;
-            loop {
-                if off + RECORD_OVERHEAD > self.size {
-                    break;
-                }
-                let mut h = [0u8; 4];
-                flash.read(base + off, &mut h)?;
-                let len = u16::from_le_bytes([h[0], h[1]]);
-                if len == 0xFFFF && h[2] == 0xFF && h[3] == 0xFF {
-                    open_at = (!damaged).then_some(off);
-                    break;
-                }
-                let total = pad4(RECORD_OVERHEAD + u32::from(len));
-                if off + total > self.size {
-                    self.torn += 1;
-                    break;
-                }
-                let mut body = vec![0u8; len as usize + 4];
-                flash.read(base + off + 4, &mut body)?;
-                let (payload, crc) = body.split_at(len as usize);
-                let crc = u32::from_le_bytes(crc.try_into().unwrap());
-                if h[3] != COMMITTED {
-                    self.torn += 1;
-                    break;
-                }
-                // Committed, then damaged: the records after it are good.
-                if crc != record_crc(len, h[2], payload) {
-                    self.torn += 1;
-                    damaged = true;
-                    off += total;
-                    continue;
-                }
-                let mut r = payload;
+            let (records, open_at) = self.read_sector(sector, &mut torn)?;
+            for (at, t, payload) in records {
+                let mut r = &payload[..];
                 let u32_at = |r: &mut &[u8]| -> Option<u32> {
                     let (a, b) = r.split_at_checked(4)?;
                     *r = b;
                     Some(u32::from_le_bytes(a.try_into().unwrap()))
                 };
-                match h[2] {
+                match t {
                     rec::SNAP_BEGIN => {
                         if let Some(snap_gen) = u32_at(&mut r) {
-                            begins.extend(building.replace((snap_gen, HostState::default(), 0, seq, base + off)).map(|b| b.4));
+                            begins.extend(building.replace((snap_gen, HostState::default(), 0, seq, at)).map(|b| b.4));
                         }
                     }
                     rec::SNAP_END => {
@@ -272,8 +342,8 @@ impl<F: Flash> Journal<F> {
                         }
                     }
                     t => {
-                        if let Some(change) = Change::decode(t, payload) {
-                            let at = data_at(&change, base + off);
+                        if let Some(change) = Change::decode(t, &payload) {
+                            let at = data_at(&change, at);
                             if let Some((_, state, count, ..)) = building.as_mut() {
                                 state.apply_at(&change, at);
                                 *count += 1;
@@ -284,11 +354,11 @@ impl<F: Flash> Journal<F> {
                         }
                     }
                 }
-                off += total;
             }
             self.head_seq = seq;
             self.head = open_at.map(|o| (sector, o));
         }
+        self.torn += torn;
         self.state = current;
         if order.is_empty() {
             self.open_sector(0, 1)?;
@@ -299,6 +369,14 @@ impl<F: Flash> Journal<F> {
             bseq
         });
         Ok((begins, open))
+    }
+
+    /// Clears the header of `sector` (recovery ignores it; erased when
+    /// reused).
+    fn clear(&mut self, sector: usize) -> io::Result<()> {
+        self.flash.get_mut().write(sector as u32 * self.size, &[0; 4])?;
+        self.seqs[sector] = None;
+        Ok(())
     }
 
     /// Snapshots that never completed (beginning at `begins`, oldest
@@ -313,7 +391,7 @@ impl<F: Flash> Journal<F> {
         // was room in it, they were written there.)
         let fc_total = pad4(RECORD_OVERHEAD + 10); // a frame-counter record
         let full = open.is_some()
-            && !self.seqs.iter().any(|s| s.is_none_or(|q| q < self.live_from))
+            && self.free_sectors() == 0
             && self.head.is_none_or(|(_, off)| off + fc_total > self.size);
         warn!("host store: {} incomplete snapshot(s) found{}", begins.len(), if full { " in a full journal: frame counters raised" } else { "" });
         // Plain records from now on: their beginnings' payload and CRC
@@ -326,7 +404,13 @@ impl<F: Flash> Journal<F> {
         }
         let Some(from) = open else { return Ok(()) };
         // Its sectors but the last given back.
-        self.give_back(from, self.head_seq);
+        for i in 0..self.seqs.len() {
+            if self.seqs[i].is_some_and(|s| s >= from && s < self.head_seq)
+                && let Err(e) = self.clear(i)
+            {
+                warn!("host store: sector {i}: {e}");
+            }
+        }
         // Read again: the values' places in the sectors given back. Then the
         // checkpoints raised (that sector has no room for them: in one
         // given back; a power cut before leaves them as they were).
@@ -343,32 +427,6 @@ impl<F: Flash> Journal<F> {
         Ok(())
     }
 
-    /// Drops the sectors of a snapshot that did not complete, from sequence
-    /// `from` to the head, and the ring goes on after the sector before
-    /// them, as if the snapshot had not begun.
-    fn abandon(&mut self, from: u32) {
-        if self.head_seq < from {
-            return;
-        }
-        self.give_back(from, u32::MAX);
-        self.head_seq = from.saturating_sub(1);
-        self.head = None;
-    }
-
-    /// Clears the headers of the sectors of sequence `from` up to `to`
-    /// (recovery ignores them; erased when reused).
-    fn give_back(&mut self, from: u32, to: u32) {
-        let flash = self.flash.get_mut();
-        for (i, seq) in self.seqs.iter_mut().enumerate() {
-            if seq.is_some_and(|s| s >= from && s < to) {
-                if let Err(e) = flash.write(i as u32 * self.size, &[0; 4]) {
-                    warn!("host store: sector {i}: {e}");
-                }
-                *seq = None;
-            }
-        }
-    }
-
     fn open_sector(&mut self, sector: u32, seq: u32) -> io::Result<()> {
         let flash = self.flash.get_mut();
         flash.erase(sector)?;
@@ -379,13 +437,7 @@ impl<F: Flash> Journal<F> {
         Ok(())
     }
 
-    /// The sectors in use (those given back may lie anywhere).
-    fn live(&self) -> u32 {
-        self.seqs.iter().filter(|s| s.is_some_and(|q| q >= self.live_from)).count() as u32
-    }
-
-    /// Opens the next free sector of the ring after the head's (sectors
-    /// given back may lie anywhere).
+    /// Opens the next free sector of the ring after the head's.
     fn next_sector(&mut self) -> io::Result<()> {
         let cur = self.seqs.iter().position(|s| *s == Some(self.head_seq)).map_or(self.n - 1, |p| p as u32);
         for i in 1..=self.n {
@@ -394,7 +446,7 @@ impl<F: Flash> Journal<F> {
                 return self.open_sector(s, self.head_seq + 1);
             }
         }
-        Err(io::Error::other("host store journal full"))
+        Err(io::Error::new(io::ErrorKind::StorageFull, "host store journal full"))
     }
 
     /// Appends one record; returns its offset.
@@ -448,97 +500,275 @@ impl<F: Flash> Journal<F> {
 
     /// Durably append changes in order, applying each after its record is
     /// committed; compaction only runs after the last one (a multi-part
-    /// key/value put is never split by a snapshot).
+    /// key/value put is never split by it).
     pub fn commit_many(&mut self, changes: &[Change]) -> io::Result<()> {
+        // No sector free and no room at the head (the reserve used up): a
+        // sector compacted first, so a delete or a frame counter is not
+        // refused for want of the room it would free.
+        if self.free_sectors() == 0 {
+            let need: u32 = changes.iter().map(|c| pad4(RECORD_OVERHEAD + c.encode().1.len() as u32)).sum();
+            if self.head.is_none_or(|(_, off)| off + need > self.size) {
+                self.compact_from = 0;
+                self.maintain(1);
+            }
+        }
+        self.append(changes)?;
+        self.maintain(0);
+        Ok(())
+    }
+
+    fn append(&mut self, changes: &[Change]) -> io::Result<()> {
         for change in changes {
             let (t, payload) = change.encode();
             let at = self.write_record(t, &payload)?;
             self.state.apply_at(change, data_at(change, at));
             self.appended += 1;
         }
-        // The changes are durable whatever the compaction does.
-        if self.live() > self.n / 2
-            && self.head_seq >= self.compact_from
-            && let Err(e) = self.compact()
-        {
-            warn!("host store: compaction: {e}");
-        }
         Ok(())
     }
 
-    /// Write a new snapshot generation into fresh sectors. If it fails, its
-    /// sectors are given back and the state stays as it was.
-    pub fn compact(&mut self) -> io::Result<()> {
-        let from = self.head_seq + 1;
-        let snap_gen = self.generation.wrapping_add(1);
-        match self.write_snapshot(snap_gen) {
-            Ok((begin, places, dropped)) => {
-                self.live_from = begin;
-                self.generation = snap_gen;
-                for (e, at) in self.state.kv.values_mut().zip(places) {
-                    if let Some(at) = at {
-                        e.data = KvData::Flash(at);
-                    }
+    /// Store `value` under `key` (parts that fill the head sector, then
+    /// whole sectors). Refused (`StorageFull`) when it would take the
+    /// records beyond their room and the ring cannot extend, unless
+    /// `always` (a record the hub must not lose; the reserve has room for
+    /// it); a value no larger than the one it replaces is always written.
+    pub fn put(&mut self, key: &str, value: &[u8], always: bool) -> io::Result<()> {
+        let new = self.value_bytes(key.len(), value.len() as u32);
+        let old = self.state.kv.get(key).map_or(0, |e| self.value_bytes(key.len(), e.len));
+        if new > old && !always {
+            let used = self.used_bytes() - old + new;
+            let biggest = self.biggest().max(new);
+            if used > self.capacity(self.n, biggest) {
+                let total = self.seqs.len() as u32;
+                if used > self.capacity(total, biggest) {
+                    return Err(self.refuse(new));
                 }
-                for key in dropped {
-                    self.state.kv.remove(&key);
-                }
-                Ok(())
+                self.n = total;
+                warn!(
+                    "host store: the journal extends to {} KiB (releases before the extension read only its first {} KiB)",
+                    total * self.size / 1024,
+                    self.base * self.size / 1024
+                );
             }
-            Err(e) => {
-                self.abandon(from);
-                self.compact_from = self.head_seq + 1;
-                Err(e)
+        }
+        // Room first: the reserve stays free once the value is written.
+        let usable = self.size - SECTOR_HEADER;
+        self.maintain(new.div_ceil(usable));
+        if new > self.free_sectors() * usable + self.head.map_or(0, |(_, off)| self.size - off) {
+            return Err(self.refuse(new));
+        }
+        let changes = self.plan(key, value);
+        self.commit_many(&changes)
+    }
+
+    fn refuse(&mut self, bytes: u32) -> io::Error {
+        self.refused += 1;
+        self.refused_max = self.refused_max.max(bytes);
+        full()
+    }
+
+    /// Whether a new value of `bytes` would be refused (by the room the
+    /// records may take; the sectors free follow once compacted).
+    fn refuses(&self, bytes: u32) -> bool {
+        self.used_bytes() + bytes > self.capacity(self.seqs.len() as u32, self.biggest().max(bytes))
+    }
+
+    /// The records that store `value` under `key` from the head on: one
+    /// record up to [`SPLIT_MIN`] bytes, else parts that fill the head
+    /// sector's room (if it has some), then whole sectors.
+    fn plan(&self, key: &str, value: &[u8]) -> Vec<Change> {
+        let over = RECORD_OVERHEAD + 1 + key.len() as u32 + 4;
+        let full = (self.size - SECTOR_HEADER - over) as usize;
+        let room = self.head.map_or(0, |(_, off)| (self.size - off).saturating_sub(over)) as usize;
+        let mut sizes = Vec::new();
+        let mut left = value.len();
+        if left > SPLIT_MIN as usize && room >= SPLIT_MIN as usize / 2 {
+            sizes.push(room.min(left));
+            left -= room.min(left);
+        }
+        while left > 0 || sizes.is_empty() {
+            sizes.push(full.min(left));
+            left -= full.min(left);
+        }
+        let parts = sizes.len() as u16;
+        let mut at = 0;
+        sizes
+            .into_iter()
+            .enumerate()
+            .map(|(i, n)| {
+                at += n;
+                Change::KvPut { key: key.to_string(), part: i as u16, parts, data: value[at - n..at].to_vec() }
+            })
+            .collect()
+    }
+
+    /// Bytes a value of `len` bytes under a key of `key_len` takes.
+    fn value_bytes(&self, key_len: usize, len: u32) -> u32 {
+        let over = RECORD_OVERHEAD + 1 + key_len as u32 + 4;
+        let full = self.size - SECTOR_HEADER - over;
+        len + len.div_ceil(full).max(1) * (over + 3)
+    }
+
+    /// Bytes the records in force take (their payloads as
+    /// [`Change::encode`] writes them).
+    fn used_bytes(&self) -> u32 {
+        let s = &self.state;
+        let rec = |payload: u32| pad4(RECORD_OVERHEAD + payload);
+        let kv: u32 = s.kv.iter().map(|(k, e)| self.value_bytes(k.len(), e.len)).sum();
+        let endpoints: u32 =
+            s.endpoints.values().map(|e| rec(8 + 2 * (e.in_clusters.len() + e.out_clusters.len()) as u32)).sum();
+        kv + endpoints
+            + rec(24)
+            + s.network.map_or(0, |_| rec(36))
+            + s.fc.iter().flatten().count() as u32 * rec(10)
+            + s.devices.len() as u32 * rec(16)
+            + s.fw_pending.map_or(0, |_| rec(38))
+    }
+
+    /// Bytes of the largest value.
+    fn biggest(&self) -> u32 {
+        self.state.kv.iter().map(|(k, e)| self.value_bytes(k.len(), e.len)).max().unwrap_or(0)
+    }
+
+    /// Sectors kept free: one for what must be written (frame counters,
+    /// the network), one to compact into, and twice the largest value's (a
+    /// sector compacted may start one, copied whole; the sectors of the old
+    /// copy are freed only after it).
+    fn reserve(&self, biggest: u32) -> u32 {
+        2 + 2 * biggest.div_ceil(self.size - SECTOR_HEADER)
+    }
+
+    /// Bytes the records may take in a ring of `n` sectors.
+    fn capacity(&self, n: u32, biggest: u32) -> u32 {
+        let usable = u64::from(self.size - SECTOR_HEADER);
+        (u64::from(n.saturating_sub(self.reserve(biggest))) * usable * u64::from(FILL_MAX) / 100) as u32
+    }
+
+    /// The sectors in use (those given back may lie anywhere).
+    fn live(&self) -> u32 {
+        self.seqs.iter().filter(|s| s.is_some_and(|q| q >= self.live_from)).count() as u32
+    }
+
+    fn free_sectors(&self) -> u32 {
+        self.n.saturating_sub(self.live())
+    }
+
+    /// Keeps the reserve (and `extra` sectors) free: compacts the oldest
+    /// live sectors. While the records fit well in half of a ring not
+    /// extended, half of it stays free: an earlier release, which compacts
+    /// into a free half, then takes the journal over as it always did.
+    fn maintain(&mut self, extra: u32) {
+        if self.head_seq < self.compact_from {
+            return;
+        }
+        let half = self.n / 2;
+        let usable = self.size - SECTOR_HEADER;
+        let mut want = self.reserve(self.biggest());
+        if self.n == self.base && self.used_bytes() <= half.saturating_sub(want) * usable * FILL_MAX / 100 {
+            want = want.max(self.n - half);
+        }
+        let want = want + extra;
+        for _ in 0..self.n {
+            if self.free_sectors() >= want {
+                return;
+            }
+            match self.reclaim() {
+                Ok(true) => {}
+                Ok(false) => return,
+                Err(e) => {
+                    warn!("host store: compaction: {e}");
+                    self.compact_from = self.head_seq + 1;
+                    return;
+                }
             }
         }
     }
 
-    /// Writes the snapshot: its first sector, the new places of the values
-    /// read from flash (by key, `None`: in RAM) and the keys left out.
-    #[allow(clippy::type_complexity)]
-    fn write_snapshot(&mut self, snap_gen: u32) -> io::Result<(u32, Vec<Option<Box<[(u32, u16)]>>>, Vec<String>)> {
-        self.next_sector()?;
-        let begin = self.head_seq;
-        self.write_record(rec::SNAP_BEGIN, &snap_gen.to_le_bytes())?;
-        let mut count = 0;
-        self.write_changes(&self.state.snapshot_without_kv(), &mut count)?;
-        let n = self.state.kv.len();
-        let mut places = Vec::with_capacity(n);
-        let mut dropped = Vec::new();
-        // One value at a time, read back (checked against its hash).
-        for i in 0..n {
-            let Some(key) = self.state.kv.keys().nth(i).cloned() else { break };
-            places.push(match self.kv_read(&key) {
+    /// Compacts every live sector but the head's once (tests, tools).
+    pub fn compact(&mut self) -> io::Result<()> {
+        let head = self.head_seq;
+        while self.live_from < head && self.reclaim()? {}
+        Ok(())
+    }
+
+    /// Frees the oldest live sector: the records of it still in force are
+    /// appended again at the head (values read back and checked; one that
+    /// cannot be read is dropped), then its header is cleared. `false`:
+    /// nothing to free (the head is the only live sector).
+    fn reclaim(&mut self) -> io::Result<bool> {
+        if self.head_seq <= self.live_from {
+            return Ok(false);
+        }
+        // Once the oldest live sector is gone, recovery replays from the
+        // oldest valid one: older sectors (a snapshot's predecessors) go
+        // first.
+        for i in 0..self.seqs.len() {
+            if self.seqs[i].is_some_and(|s| s < self.live_from) {
+                self.clear(i)?;
+            }
+        }
+        let Some(sector) = self.seqs.iter().position(|s| *s == Some(self.live_from)) else {
+            self.live_from += 1;
+            return Ok(true);
+        };
+        let mut torn = 0;
+        let (records, _) = self.read_sector(sector as u32, &mut torn)?;
+        let (mut keep, mut keys): (Vec<Change>, Vec<String>) = (Vec::new(), Vec::new());
+        for (at, t, payload) in records {
+            let Some(c) = Change::decode(t, &payload) else { continue };
+            let s = &self.state;
+            let live = match &c {
+                Change::Meta(m) => s.meta == *m,
+                Change::Network(x) => s.network == Some(*x),
+                Change::Fc(d, f) => s.fc.get(usize::from(d.wrapping_sub(1))).is_some_and(|x| *x == Some(*f)),
+                Change::Device(d) => s.devices.get(&d.ieee) == Some(d),
+                Change::FwPending(f) => s.fw_pending == Some(*f),
+                Change::Endpoint(e) => s.endpoints.get(&e.ep) == Some(e),
+                Change::KvPut { key, parts, data, .. } => {
+                    let here = at + kv_skip(key.len());
+                    let current = match s.kv.get(key.as_str()).map(|e| &e.data) {
+                        Some(KvData::Flash(places)) => places.iter().any(|p| p.0 == here),
+                        Some(KvData::Inline(v)) => *parts == 1 && **v == **data,
+                        None => false,
+                    };
+                    if current && !keys.contains(key) {
+                        keys.push(key.clone());
+                    }
+                    false
+                }
+                // Deletes and snapshot markers: nothing older is left.
+                _ => false,
+            };
+            if live && !keep.contains(&c) {
+                keep.push(c);
+            }
+        }
+        let need: u32 = keep.iter().map(|c| pad4(RECORD_OVERHEAD + c.encode().1.len() as u32)).sum::<u32>()
+            + keys.iter().map(|k| self.value_bytes(k.len(), self.state.kv[k.as_str()].len)).sum::<u32>();
+        let room = self.head.map_or(0, |(_, off)| self.size - off);
+        if need > (self.free_sectors() * (self.size - SECTOR_HEADER)).saturating_sub(self.size - SECTOR_HEADER) + room {
+            return Err(io::Error::new(io::ErrorKind::StorageFull, "no room to compact"));
+        }
+        for c in &keep {
+            let (t, payload) = c.encode();
+            self.write_record(t, &payload)?;
+        }
+        for key in keys {
+            match self.kv_read(&key) {
                 Ok(v) => {
-                    let v = v.unwrap_or_default();
-                    let at = self.write_changes(&HostState::kv_changes(&key, &v), &mut count)?;
-                    (v.len() > KV_INLINE).then(|| at.into_boxed_slice())
+                    let changes = self.plan(&key, &v.unwrap_or_default());
+                    self.append(&changes)?;
                 }
                 Err(e) => {
-                    warn!("host store: {key}: {e}; left out of the snapshot");
-                    dropped.push(key);
-                    None
+                    warn!("host store: {key}: {e}; dropped");
+                    self.state.kv.remove(&key);
                 }
-            });
-        }
-        let mut end = snap_gen.to_le_bytes().to_vec();
-        end.extend_from_slice(&count.to_le_bytes());
-        self.write_record(rec::SNAP_END, &end)?;
-        Ok((begin, places, dropped))
-    }
-
-    /// Appends `changes` (counted); where their key/value parts' data are.
-    fn write_changes(&mut self, changes: &[Change], count: &mut u32) -> io::Result<Vec<(u32, u16)>> {
-        let mut at = Vec::new();
-        for change in changes {
-            let (t, payload) = change.encode();
-            let rec_at = self.write_record(t, &payload)?;
-            if let Change::KvPut { key, data, .. } = change {
-                at.push((rec_at + kv_skip(key.len()), data.len() as u16));
             }
-            *count += 1;
         }
-        Ok(at)
+        self.clear(sector)?;
+        self.live_from += 1;
+        self.generation += 1;
+        Ok(true)
     }
 
     /// The value of `key`: from RAM if short, else read from the journal
@@ -580,6 +810,11 @@ impl<F: Flash> Journal<F> {
             generation: self.generation,
             appended: self.appended,
             torn: self.torn,
+            used_bytes: self.used_bytes(),
+            capacity_bytes: self.capacity(self.seqs.len() as u32, self.biggest()),
+            extended: self.n > self.base,
+            refused: self.refused,
+            refusing: self.refused_max > 0 && self.refuses(self.refused_max),
         }
     }
 
@@ -593,7 +828,7 @@ impl<F: Flash> Journal<F> {
 mod tests {
     use super::*;
     use crate::flash::MemFlash;
-    use crate::state::{DeviceRecord, Meta};
+    use crate::state::{DeviceRecord, FcRecord, Meta};
 
     fn dev(i: u8) -> DeviceRecord {
         DeviceRecord { ieee: [i; 8], nwk: u16::from(i) << 8, capability: 0x8E, flags: 0, last_seen: u32::from(i) }
@@ -648,15 +883,12 @@ mod tests {
             flash.budget = None;
             let j = Journal::open(flash).unwrap();
             // Either the last commit landed (marker written just before the
-            // cut was noticed) or it did not: never anything else. (A cut in
-            // a compaction that filled the ring raises the checkpoint.)
-            let mut got = j.state().clone();
-            if let Some(f) = got.fc[1].as_mut()
-                && f.limit >= FC_MARGIN
-            {
-                f.limit -= FC_MARGIN;
-            }
-            assert!(got == states[done] || got == states[(done + 1).min(changes.len())], "budget {budget}: {done} commits");
+            // cut was noticed) or it did not: never anything else.
+            let got = j.state();
+            assert!(
+                got == &states[done] || got == &states[(done + 1).min(changes.len())],
+                "budget {budget}: {done} commits"
+            );
             if done == changes.len() {
                 break;
             }
@@ -750,6 +982,12 @@ mod tests {
         j.commit_many(&HostState::kv_changes(key, v)).unwrap();
     }
 
+    impl Journal<MemFlash> {
+        fn kv_delete_for_test(&mut self, key: &str) {
+            self.commit(Change::KvDel(key.to_string())).unwrap();
+        }
+    }
+
     fn fc(limit: u32) -> Change {
         Change::Fc(1, FcRecord { key_seq: 0, limit, generation: limit })
     }
@@ -787,7 +1025,7 @@ mod tests {
         }
         let st = j.stats();
         assert!(st.generation > generation + 5, "{st:?}");
-        assert!(st.live_sectors <= 17, "{st:?}");
+        assert!(st.live_sectors <= st.sectors - 2, "{st:?}");
         let check = |j: &Journal<MemFlash>| {
             assert_eq!(j.state().fc[0].unwrap().limit, 399);
             assert_eq!(j.kv_read("dev/3").unwrap(), None);
@@ -862,22 +1100,12 @@ mod tests {
             }
             j.commit(fc(2)).unwrap();
             put(&mut j, "k/new", &big(9, 3000));
-            let mut j = Journal::open(j.into_flash()).unwrap();
+            let j = Journal::open(j.into_flash()).unwrap();
             assert_eq!(j.state().fc[0].unwrap().limit, 2, "budget {budget}");
             assert_eq!(j.kv_read("k/new").unwrap(), Some(big(9, 3000)), "budget {budget}");
             for (k, v) in &want.1 {
                 assert_eq!(j.kv_read(k).unwrap().as_ref(), Some(v), "budget {budget}: {k}");
             }
-            // Sectors more after it: none taken for the snapshot cut short.
-            for i in 0..4u8 {
-                put(&mut j, &format!("k/more{i}"), &big(i, 3000));
-            }
-            let j = Journal::open(j.into_flash()).unwrap();
-            assert_eq!(j.state().fc[0].unwrap().limit, 2, "budget {budget}");
-            for i in 0..4u8 {
-                assert_eq!(j.kv_read(&format!("k/more{i}")).unwrap(), Some(big(i, 3000)), "budget {budget}");
-            }
-            assert_eq!(j.kv_read("k/new").unwrap(), Some(big(9, 3000)), "budget {budget}");
             if done {
                 break;
             }
@@ -885,16 +1113,200 @@ mod tests {
         assert!(cut_at.len() > 20, "{cut_at:?}");
     }
 
-    /// A release before this one left its snapshot cut short when the ring
-    /// filled up, then went on writing into its last sector (frame-counter
-    /// checkpoints, values, devices), maybe until that filled too. Those
-    /// records count; the snapshot's other sectors are given back, the
-    /// frame counters raised once if that sector was full (checkpoints may
-    /// have been lost), and the journal goes on.
+    /// An earlier release's journal: a snapshot of the state (its values
+    /// in parts of [`crate::state::KV_PART`] bytes) in fresh sectors.
+    fn write_old_snapshot(j: &mut Journal<MemFlash>) {
+        j.next_sector().unwrap();
+        let g = j.generation + 1;
+        j.write_record(rec::SNAP_BEGIN, &g.to_le_bytes()).unwrap();
+        let mut records = j.state.snapshot_without_kv();
+        for k in j.state.kv.keys().cloned().collect::<Vec<_>>() {
+            records.extend(HostState::kv_changes(&k, &j.kv_read(&k).unwrap().unwrap()));
+        }
+        for c in &records {
+            let (t, p) = c.encode();
+            j.write_record(t, &p).unwrap();
+        }
+        let mut end = g.to_le_bytes().to_vec();
+        end.extend_from_slice(&(records.len() as u32).to_le_bytes());
+        j.write_record(rec::SNAP_END, &end).unwrap();
+    }
+
+    /// Device records of ~2.1 KB and last values of ~190 B: a 128 KiB
+    /// journal held 26 devices before it filled up for good (a snapshot
+    /// needed a free half; 2 KB parts left half sectors empty). Now the
+    /// records fill most of the ring; past that, a value is refused while
+    /// frame counters, deletes and smaller values still go.
     #[test]
-    fn the_records_after_an_earlier_releases_full_snapshot_count() {
-        full_snapshot_then(false);
-        full_snapshot_then(true);
+    fn the_ring_holds_twice_the_devices_and_refuses_values_beyond() {
+        let mut j = Journal::open(MemFlash::new(32, 4096)).unwrap();
+        let mut n = 0u32;
+        let refused = loop {
+            if let Err(e) = j.put(&format!("dev/zb:00124b00{n:08x}"), &big(n as u8, 2100), false) {
+                break e;
+            }
+            if let Err(e) = j.put(&format!("st/zb:00124b00{n:08x}"), &big(!(n as u8), 190), false) {
+                break e;
+            }
+            j.commit(fc(n)).unwrap();
+            n += 1;
+        };
+        assert_eq!(refused.kind(), io::ErrorKind::StorageFull);
+        assert!(n >= 38, "{n} devices: {:?}", j.stats());
+        let st = j.stats();
+        assert!(st.fill_pct() >= 95, "{st:?}");
+        // Full for such a value, though the fill is below 100 %; still after
+        // a value rewritten as large as it was (it skips the room check).
+        assert!(st.refusing && st.refused == 1, "{st:?}");
+        j.put("dev/zb:00124b0000000003", &big(9, 2100), false).unwrap();
+        assert!(j.stats().refusing, "{:?}", j.stats());
+        // What must go still does, many times over.
+        j.put("hub/owner", &big(3, 300), true).unwrap();
+        for i in 0..500 {
+            j.commit(fc(1000 + i)).unwrap();
+            j.commit(Change::Device(dev((i % 4) as u8))).unwrap();
+        }
+        // A value no larger than its old one, and deletes.
+        j.put("st/zb:00124b0000000000", &big(7, 150), false).unwrap();
+        assert!(j.stats().refusing);
+        j.kv_delete_for_test("dev/zb:00124b0000000001");
+        j.kv_delete_for_test("dev/zb:00124b0000000002");
+        assert!(!j.stats().refusing, "{:?}", j.stats());
+        j.put(&format!("dev/zb:00124b00{n:08x}"), &big(1, 2000), false).unwrap();
+        let want = logical(&j);
+        let j = Journal::open(j.into_flash()).unwrap();
+        assert_eq!(logical(&j), want);
+        assert_eq!(j.state().fc[0].unwrap().limit, 1499);
+    }
+
+    /// With no sector free (an earlier release filled the ring), a frame
+    /// counter or a delete still goes: a sector is compacted first.
+    #[test]
+    fn a_full_ring_still_takes_frame_counters_and_deletes() {
+        let mut j = Journal::open(MemFlash::new(8, 512)).unwrap();
+        for i in 0..30 {
+            j.append(&[fc(i)]).unwrap();
+        }
+        j.append(&HostState::kv_changes("dev/a", &big(1, 300))).unwrap();
+        let mut i = 30;
+        while j.append(&[fc(i)]).is_ok() {
+            i += 1;
+        }
+        assert_eq!(j.free_sectors(), 0);
+        j.commit(fc(i)).unwrap();
+        j.commit(Change::KvDel("dev/a".into())).unwrap();
+        let j = Journal::open(j.into_flash()).unwrap();
+        assert_eq!(j.state().fc[0].unwrap().limit, i);
+        assert_eq!(j.kv_read("dev/a").unwrap(), None);
+    }
+
+    /// What the occupancy counts for each record is what it takes.
+    #[test]
+    fn used_bytes_count_every_record() {
+        use crate::state::{EndpointRecord, FwPending, Meta, NetworkRecord};
+        let mut j = Journal::open(MemFlash::new(8, 4096)).unwrap();
+        let net = NetworkRecord {
+            pan_id: 1,
+            ext_pan_id: [2; 8],
+            channel: 15,
+            channel_mask: 0,
+            network_key: [3; 16],
+            key_seq: 0,
+            nwk_update_id: 0,
+            tx_power: 0,
+            nwk_manager: 0,
+        };
+        for c in [
+            Change::Meta(Meta::default()),
+            Change::Network(net),
+            fc(1),
+            Change::Fc(2, FcRecord { key_seq: 0, limit: 2, generation: 2 }),
+            Change::Device(dev(1)),
+            Change::Device(dev(2)),
+            Change::FwPending(FwPending { version: 1, sha256: [0; 32], slot: 1, activated: false }),
+            Change::Endpoint(EndpointRecord { ep: 1, profile: 0x104, device_id: 5, version: 0, in_clusters: vec![0, 3, 6], out_clusters: vec![0x19] }),
+        ] {
+            j.commit(c).unwrap();
+        }
+        let want: u32 = j.state().snapshot_without_kv().iter().map(|c| pad4(RECORD_OVERHEAD + c.encode().1.len() as u32)).sum();
+        assert_eq!(j.used_bytes(), want);
+    }
+
+    /// While the records fit well in half of the ring, no more than half of
+    /// it is live: an earlier release, which compacts into a free half, can
+    /// take the journal over.
+    #[test]
+    fn small_networks_stay_within_half_the_ring() {
+        let mut j = Journal::open(MemFlash::new(32, 4096)).unwrap();
+        for i in 0..2000u32 {
+            let d = i % 12;
+            if i % 9 == 0 {
+                j.put(&format!("dev/{d}"), &big(i as u8, 2100), false).unwrap();
+            }
+            j.put(&format!("st/{d}"), &big(i as u8, 190), false).unwrap();
+            j.commit(fc(i)).unwrap();
+            assert!(j.stats().live_sectors <= 16, "{i}: {:?}", j.stats());
+        }
+    }
+
+    /// A value of 2.1 KB fills the room the head sector has: no sector is
+    /// left half empty.
+    #[test]
+    fn values_fill_the_sectors() {
+        let mut j = Journal::open(MemFlash::new(32, 4096)).unwrap();
+        for i in 0..20u8 {
+            j.put(&format!("dev/zb:00124b00000000{i:02x}"), &big(i, 2100), false).unwrap();
+        }
+        j.compact().unwrap();
+        let data: u32 = 20 * (2100 + 13 + 23 + 3);
+        assert!(j.stats().live_sectors <= data.div_ceil(4080) + 2, "{:?}", j.stats());
+        for i in 0..20u8 {
+            assert_eq!(j.kv_read(&format!("dev/zb:00124b00000000{i:02x}")).unwrap(), Some(big(i, 2100)));
+        }
+    }
+
+    /// An earlier release's journal (a snapshot, values in 2 KB parts) is
+    /// read and compacted sector by sector; a key deleted before the
+    /// snapshot does not come back once the snapshot's first sector is
+    /// compacted (the sectors before it go first), at any reopen.
+    #[test]
+    fn an_earlier_releases_snapshot_is_compacted_away() {
+        let mut j = Journal::open(MemFlash::new(16, 4096)).unwrap();
+        put(&mut j, "dev/gone", &big(1, 3000));
+        j.commit(Change::KvDel("dev/gone".into())).unwrap();
+        j.commit(Change::Device(dev(9))).unwrap();
+        j.commit(Change::DeviceDel([9; 8])).unwrap();
+        for k in 0..5u8 {
+            put(&mut j, &format!("dev/{k}"), &big(k, 2500));
+        }
+        write_old_snapshot(&mut j);
+        j.commit(fc(5)).unwrap();
+        put(&mut j, "dev/1", &big(0x11, 2600));
+        let want = logical(&j);
+        let mut j = Journal::open(j.into_flash()).unwrap();
+        assert_eq!(logical(&j), want);
+        for _ in 0..12 {
+            if !j.reclaim().unwrap() {
+                break;
+            }
+            let f = j.into_flash();
+            j = Journal::open(f).unwrap();
+            assert_eq!(logical(&j), want);
+            assert!(!j.state().kv.contains_key("dev/gone") && j.state().devices.is_empty());
+        }
+        assert!(j.stats().live_sectors <= 5, "{:?}", j.stats());
+    }
+
+    /// A journal an earlier release left full: its snapshot cut short when
+    /// the ring filled up, then it went on writing into the snapshot's last
+    /// sector (frame-counter checkpoints, values, devices), maybe until that
+    /// filled too. Those records count; the snapshot's other sectors are
+    /// given back, the frame counters raised once if that sector was full
+    /// (checkpoints may have been lost), and the journal goes on.
+    #[test]
+    fn a_journal_left_full_comes_back() {
+        left_full_then(false);
+        left_full_then(true);
     }
 
     /// Two snapshots an earlier release left incomplete: the first cut by
@@ -914,7 +1326,7 @@ mod tests {
             let (t, p) = c.encode();
             j.write_record(t, &p)
         };
-        // The first, cut after two values; then that release's records.
+        // The first, cut after a value; then that release's records.
         j.next_sector().unwrap();
         j.write_record(rec::SNAP_BEGIN, &2u32.to_le_bytes()).unwrap();
         for c in HostState::kv_changes(&values[0].0, &values[0].1) {
@@ -934,7 +1346,7 @@ mod tests {
         raw(&mut j, &fc(600)).unwrap();
         let mut j = Journal::open(j.into_flash()).unwrap();
         assert_eq!(j.state().fc[0].unwrap().limit, 600);
-        // Sectors more, no compaction (one that does not fit).
+        // Sectors more, no compaction.
         j.compact_from = u32::MAX;
         j.commit(fc(700)).unwrap();
         j.commit(Change::Device(dev(7))).unwrap();
@@ -971,8 +1383,7 @@ mod tests {
         assert_eq!(j.kv_read("dev/a").unwrap(), Some(big(1, 2500)));
     }
 
-    fn full_snapshot_then(fill_last: bool) {
-        assert_eq!(fc(1).encode().1.len(), 10, "the size open counts with");
+    fn left_full_then(fill_last: bool) {
         let mut j = Journal::open(MemFlash::new(16, 4096)).unwrap();
         let values: Vec<(String, Vec<u8>)> = (0..6u8).map(|k| (format!("dev/{k}"), big(k, 2500))).collect();
         for (k, v) in &values {
@@ -981,10 +1392,10 @@ mod tests {
         j.commit(Change::Device(dev(1))).unwrap();
         j.commit(fc(3)).unwrap();
         let live = j.stats().live_sectors;
-        assert!(live <= 8, "no compaction yet: {:?}", j.stats());
-        // That release's compaction: restating the state until the ring is full.
+        // That release's compaction: restating the state until the ring is
+        // full; then what it went on writing (its compactions failed).
         j.next_sector().unwrap();
-        j.write_record(rec::SNAP_BEGIN, &2u32.to_le_bytes()).unwrap();
+        j.write_record(rec::SNAP_BEGIN, &7u32.to_le_bytes()).unwrap();
         'full: for (k, v) in values.iter().cycle() {
             for c in HostState::kv_changes(k, v) {
                 let (t, payload) = c.encode();
@@ -993,13 +1404,14 @@ mod tests {
                 }
             }
         }
+        assert_eq!(j.free_sectors(), 0);
         assert!(j.head.is_some(), "room left in the last sector");
-        // Then what it went on writing (each commit's compaction failed).
-        j.commit(fc(500)).unwrap();
-        put(&mut j, "st/x", b"after");
-        j.commit(Change::Device(dev(2))).unwrap();
+        let old = |j: &mut Journal<MemFlash>, c: &[Change]| j.append(c);
+        old(&mut j, &[fc(500)]).unwrap();
+        old(&mut j, &HostState::kv_changes("st/x", b"after")).unwrap();
+        old(&mut j, &[Change::Device(dev(2))]).unwrap();
         let mut limit = 500;
-        while fill_last && j.commit(fc(limit + 1)).is_ok() {
+        while fill_last && old(&mut j, &[fc(limit + 1)]).is_ok() {
             limit += 1;
         }
         let limit = if fill_last { limit + FC_MARGIN } else { limit };
@@ -1018,15 +1430,184 @@ mod tests {
         // Raised once: the next opens find no snapshot cut short.
         let j2 = Journal::open(j.flash.borrow().clone()).unwrap();
         check(&j2, limit);
-        // And the journal goes on, compactions included.
-        let generation = j.stats().generation;
-        for round in 1..=60u32 {
+        // And the journal goes on.
+        for round in 1..=300u32 {
             j.commit(fc(limit + round)).unwrap();
-            put(&mut j, &values[round as usize % 6].0, &values[round as usize % 6].1);
+            let (k, v) = &values[round as usize % 6];
+            j.put(k, v, false).unwrap();
         }
-        assert!(j.stats().generation > generation, "{:?}", j.stats());
+        let want = logical(&j);
         let j = Journal::open(j.into_flash()).unwrap();
-        check(&j, limit + 60);
+        assert_eq!(logical(&j), want);
+        check(&j, limit + 300);
+    }
+
+    /// A power cut anywhere in the compaction of a sector keeps the state,
+    /// and what is committed after the restart survives the next one.
+    #[test]
+    fn a_power_cut_while_a_sector_is_compacted_keeps_the_state() {
+        let mut j = Journal::open(MemFlash::new(12, 4096)).unwrap();
+        // The oldest sectors hold values still in force, a short one too.
+        for i in 0..4u32 {
+            j.put(&format!("cold/{i}"), &big(i as u8, 1800 + i as usize * 400), false).unwrap();
+            j.put(&format!("st/{i}"), &big(i as u8, 100), false).unwrap();
+            j.commit(fc(i)).unwrap();
+        }
+        for i in 0..6u32 {
+            j.put("hot", &big(i as u8, 1500), false).unwrap();
+        }
+        let want = logical(&j);
+        let flash = j.into_flash();
+        let mut cuts = 0;
+        for budget in (0..12_000).step_by(97) {
+            let mut f = flash.clone();
+            f.budget = Some(budget);
+            let mut j = Journal::open(f).unwrap();
+            let done = j.reclaim().is_ok();
+            let mut f = j.into_flash();
+            f.budget = None;
+            let mut j = Journal::open(f).unwrap();
+            assert_eq!(logical(&j), want, "budget {budget}");
+            j.commit(fc(100)).unwrap();
+            j.put("dev/new", &big(9, 3000), false).unwrap();
+            let j = Journal::open(j.into_flash()).unwrap();
+            assert_eq!(j.state().fc[0].unwrap().limit, 100, "budget {budget}");
+            assert_eq!(j.kv_read("dev/new").unwrap(), Some(big(9, 3000)), "budget {budget}");
+            if done {
+                break;
+            }
+            cuts += 1;
+        }
+        assert!(cuts > 20, "{cuts}");
+    }
+
+    /// Values and frame counters in a small ring, a power cut after every
+    /// few bytes programmed: what opens is the state after the last
+    /// operation that returned, or after the one cut short.
+    #[test]
+    fn power_cut_at_every_point_of_puts_and_compactions() {
+        let ops: Vec<(u8, usize)> = (0..80).map(|i| ((i * 7 % 5) as u8, [20, 100, 300, 700][i * 3 % 4])).collect();
+        let run = |j: &mut Journal<MemFlash>, (k, n): (u8, usize), i: usize| -> io::Result<()> {
+            if k == 4 {
+                j.commit(fc(i as u32))
+            } else {
+                match j.put(&format!("k/{k}"), &big(i as u8, n), false) {
+                    Err(e) if e.kind() == io::ErrorKind::StorageFull => Ok(()),
+                    r => r,
+                }
+            }
+        };
+        let mut j = Journal::open(MemFlash::new(16, 512)).unwrap();
+        let mut states = vec![logical(&j)];
+        for (i, op) in ops.iter().enumerate() {
+            run(&mut j, *op, i).unwrap();
+            states.push(logical(&j));
+        }
+        assert!(j.stats().generation > 10, "{:?}", j.stats());
+        for budget in (0..60_000).step_by(53) {
+            let mut flash = MemFlash::new(16, 512);
+            flash.budget = Some(budget);
+            let mut done = 0;
+            if let Ok(mut j) = Journal::open(flash.clone()) {
+                for (i, op) in ops.iter().enumerate() {
+                    if run(&mut j, *op, i).is_err() {
+                        break;
+                    }
+                    done += 1;
+                }
+                flash = j.into_flash();
+            }
+            flash.budget = None;
+            let j = Journal::open(flash).unwrap();
+            let got = logical(&j);
+            assert!(got == states[done] || got == states[(done + 1).min(ops.len())], "budget {budget}: {done} operations");
+            if done == ops.len() {
+                assert!(budget > 20_000, "{budget}");
+                return;
+            }
+        }
+        panic!("the operations never completed");
+    }
+
+    /// Random puts, deletes, frame counters and devices against a model,
+    /// reopened now and then: the journal holds what the model holds.
+    #[test]
+    fn random_operations_match_a_model() {
+        let mut rng = 0x2545_F491_4F6C_DD1Du64;
+        let mut next = move |m: u64| {
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            rng % m
+        };
+        let mut model: std::collections::BTreeMap<String, Vec<u8>> = Default::default();
+        let mut j = Journal::open(MemFlash::new(16, 4096)).unwrap();
+        let (mut limit, mut reclaimed) = (0, 0);
+        for step in 0..3000 {
+            let key = format!("k/{}", next(24));
+            match next(10) {
+                0..=5 => {
+                    let n = [10, 120, 400, 900, 2100, 4500, 9000][next(7) as usize];
+                    let v = big(next(256) as u8, n);
+                    match j.put(&key, &v, false) {
+                        Ok(()) => {
+                            model.insert(key, v);
+                        }
+                        Err(e) => assert_eq!(e.kind(), io::ErrorKind::StorageFull, "step {step}"),
+                    }
+                }
+                6 => {
+                    j.commit(Change::KvDel(key.clone())).unwrap();
+                    model.remove(&key);
+                }
+                7 | 8 => {
+                    limit += 1;
+                    j.commit(fc(limit)).unwrap();
+                }
+                _ => {
+                    reclaimed += j.stats().generation;
+                    let f = j.into_flash();
+                    j = Journal::open(f).unwrap();
+                }
+            }
+            if step % 50 == 0 {
+                let got: std::collections::BTreeMap<String, Vec<u8>> = logical(&j).1.into_iter().collect();
+                assert_eq!(got, model, "step {step}");
+                assert_eq!(j.state().fc[0].map_or(0, |f| f.limit), limit, "step {step}");
+            }
+        }
+        assert!(reclaimed > 50, "{reclaimed}");
+    }
+
+    /// A ring that may extend: it stays in its base sectors (what earlier
+    /// releases read) until the records need more, then extends, and stays
+    /// extended when opened again.
+    #[test]
+    fn the_ring_extends_once_the_records_need_it() {
+        let mut j = Journal::open_with_base(MemFlash::new(80, 4096), 32).unwrap();
+        for i in 0..30u32 {
+            j.put(&format!("dev/{i:03}"), &big(i as u8, 2100), false).unwrap();
+            j.commit(fc(i)).unwrap();
+        }
+        for round in 0..20u32 {
+            j.put(&format!("dev/{:03}", round % 30), &big(round as u8, 2100), false).unwrap();
+        }
+        assert!(!j.stats().extended, "{:?}", j.stats());
+        let f = j.into_flash();
+        assert!(f.bytes()[32 * 4096..].iter().all(|b| *b == 0xFF), "nothing beyond the base");
+        let mut j = Journal::open_with_base(f, 32).unwrap();
+        assert_eq!(j.stats().sectors, 32);
+        let mut n = 30;
+        while j.put(&format!("dev/{n:03}"), &big(n as u8, 2100), false).is_ok() {
+            n += 1;
+        }
+        let st = j.stats();
+        assert!(st.extended && st.sectors == 80, "{st:?}");
+        assert!(n >= 100, "{n} devices: {st:?}");
+        let want = logical(&j);
+        let j = Journal::open_with_base(j.into_flash(), 32).unwrap();
+        assert!(j.stats().extended);
+        assert_eq!(logical(&j), want);
     }
 
     #[test]
