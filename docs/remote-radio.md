@@ -201,10 +201,10 @@ commands, or disturb the hub's session. So:
   ZB-GW03's.
 - One remote radio per hub, one hub per bridge.
 - **Cost** (CI app images, with and without the build feature
-  `remote-radio`): about 42 KB of the Thread BR images (125 KiB still
-  free in the 8 MB image's 3 MiB slot) and 43 KB of the Dongle Max image,
-  whether a remote radio is used or not; the SLZB-06 image is built
-  without it.
+  `remote-radio`): about 42 KB of the Thread BR images (112 KiB still
+  free in the 8 MB image's 3 MiB slot, with the crash reports) and 45 KB
+  of the Dongle Max image, whether a remote radio is used or not; the
+  SLZB-06 image is built without it.
 
 ## Tested on hardware
 
