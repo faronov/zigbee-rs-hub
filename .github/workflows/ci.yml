@@ -84,8 +84,8 @@ jobs:
       - run: cargo clippy -p hub-ota --no-default-features --all-targets -- -D warnings
       - name: S3 flashing helpers (partition offsets from the device's table)
         run: python3 -m unittest discover -s tools/flow -p 'test_*.py'
-      - name: Firmware build selection, release image checks, size accounting, download retries
-        run: python3 -m unittest tools/test_hub_build.py tools/test_release_images.py tools/test_release_notes.py tools/test_size_report.py tools/test_make_otadata.py tools/test_ci_retry_download.py
+      - name: Firmware build selection, release image checks, size accounting, download retries, toolchain checksums
+        run: python3 -m unittest tools/test_hub_build.py tools/test_release_images.py tools/test_release_notes.py tools/test_size_report.py tools/test_make_otadata.py tools/test_ci_retry_download.py tools/test_xtensa_install.py
 
   hub-devices:
     name: hub-devices (engine host tests, clippy, fmt)

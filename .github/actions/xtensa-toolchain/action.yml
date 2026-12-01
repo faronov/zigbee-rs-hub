@@ -1,8 +1,9 @@
 name: Xtensa Rust toolchain
 description: >-
   What esp-rs/xtensa-toolchain installs (espup's Xtensa Rust toolchain with its
-  GCC and LLVM libraries, and ldproxy), with pinned espup and ldproxy, from the
-  Actions cache. On a miss each download is retried with backoff (GitHub's
+  GCC and LLVM libraries, and ldproxy), with pinned espup and ldproxy (their
+  zips checked against SHA-256 sums pinned in install.sh), from the Actions
+  cache. On a miss each download is retried with backoff (GitHub's
   release downloads fail now and then: an error page instead of the zip,
   "jwt:expired") and the result is saved, one entry for every job that asks for
   the same toolchain.
@@ -21,10 +22,10 @@ inputs:
     description: Save the toolchain to the cache after an install (false in release runs, which only restore)
     default: "true"
   espup-version:
-    description: espup release
+    description: espup release (its zip's SHA-256 pinned in install.sh)
     default: "0.19.0"
   ldproxy-version:
-    description: ldproxy release (esp-rs/embuild)
+    description: ldproxy release (esp-rs/embuild; its zip's SHA-256 pinned in install.sh)
     default: "0.3.2"
   github-token:
     description: espup queries the GitHub API; unauthenticated runners hit its rate limit
@@ -49,8 +50,10 @@ runs:
       run: |
         host=$(rustc -vV | sed -n 's/^host: //p')
         echo "host=$host" >>"$GITHUB_OUTPUT"
-        # No commas in a cache key.
-        echo "key=xtensa-rust-$host-$VERSION-${TARGETS//,/+}-espup-$ESPUP_VERSION-ldproxy-$LDPROXY_VERSION" >>"$GITHUB_OUTPUT"
+        # No commas in a cache key. The install script's hash: an entry is what
+        # that script installed (and checked).
+        script=$(sha256sum "$GITHUB_ACTION_PATH/install.sh" | cut -c1-12)
+        echo "key=xtensa-rust-$host-$VERSION-${TARGETS//,/+}-espup-$ESPUP_VERSION-ldproxy-$LDPROXY_VERSION-$script" >>"$GITHUB_OUTPUT"
     - name: Restore the Xtensa Rust toolchain
       id: restore
       uses: actions/cache/restore@v4
