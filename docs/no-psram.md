@@ -162,10 +162,14 @@ read one device at a time.
   device's interview and configure knowledge in RAM (the device shell,
   attribute cache and configure records, read from the device's stored
   record when needed). That is an engine change for every image.
-- **Journal capacity.** A device's record is ~1.5–2 KB of JSON: the
-  128 KiB journal, which compacts when half of it is live, holds ~30
-  devices before it compacts at every write. More devices need a compact
-  record encoding or a larger journal (a persisted-format decision).
+- **Journal capacity.** A device's record is ~1.4–2.6 KB of JSON. The
+  journal compacts one sector at a time and its records may fill most of
+  it: the first 128 KiB hold ~36 devices of 2.1 KB (50 of 1.4 KB); on the
+  SLZB-06 (and the 8 MB S3, the Dongle Max) the journal extends into the
+  192 KiB `hubdata` has beyond its areas once the records need it: ~100
+  devices (136 of 1.4 KB). Past that, records are refused (`storage
+  full`); more needs a compact record encoding or more flash for the
+  journal.
 - **Wi-Fi.** A no-PSRAM image on a board with Ethernet never starts the
   station (stored credentials are kept); Wi-Fi-only use would need the
   Ethernet driver stopped first.

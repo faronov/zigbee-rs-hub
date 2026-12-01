@@ -11,9 +11,7 @@ use std::time::Duration;
 use esp_idf_svc::sys;
 use hub_core::layout::{self, Part, Verdict};
 use hub_ncp::Rng;
-use hub_ncp::store::JOURNAL_BYTES;
-#[cfg(feature = "ota-store")]
-use hub_ncp::store::{Flash, SECTOR};
+use hub_ncp::store::{Flash, JOURNAL_BYTES, SECTOR};
 use hub_ncp::transport::{Line, NcpControl, PortRx, PortTx};
 use log::{error, info, warn};
 use tbr_bridge::{h2, uart};
@@ -72,14 +70,22 @@ pub fn rng() -> Rng {
     Arc::new(|buf: &mut [u8]| unsafe { sys::esp_fill_random(buf.as_mut_ptr().cast(), buf.len()) })
 }
 
-/// The first 128 KiB of the `hubdata` data partition: the host store
-/// journal.
-pub fn journal() -> Option<zrh_espapp::flash::Region> {
-    let r = zrh_espapp::flash::Region::find(c"hubdata", 0, JOURNAL_BYTES);
-    if r.is_none() {
+/// The host store journal and its base sectors: the first 128 KiB of the
+/// `hubdata` data partition, then (8 MB layout) what the partition has
+/// beyond its map, which the journal extends into when its records need it.
+pub fn journal() -> Option<(Box<dyn Flash>, u32)> {
+    let Some(base) = zrh_espapp::flash::Region::find(c"hubdata", 0, JOURNAL_BYTES) else {
         warn!("hubdata missing or smaller than the journal ({JOURNAL_BYTES} B)");
-    }
-    r
+        return None;
+    };
+    let more = layout::HubdataMap::for_size(layout::PRODUCTION_HUBDATA)
+        .map(|m| m.journal_more)
+        .and_then(|a| zrh_espapp::flash::Region::find(c"hubdata", a.offset, a.size));
+    let flash: Box<dyn Flash> = match more {
+        Some(more) => Box::new(hub_ncp::store::Joined::new(base, more)),
+        None => Box::new(base),
+    };
+    Some((flash, JOURNAL_BYTES / SECTOR))
 }
 
 #[cfg(feature = "ota-store")]

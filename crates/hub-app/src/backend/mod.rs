@@ -187,3 +187,30 @@ impl Backend {
         self
     }
 }
+
+/// The host store's facts in `hub/system` (`store`): the journal and how
+/// full its records make it (`state`: `ok`, `almost_full` from 80 %, `full`).
+pub fn store_facts(volatile: bool, j: &hub_store::JournalStats) -> serde_json::Value {
+    serde_json::json!({
+        "volatile": volatile,
+        "journal_sectors": j.sectors,
+        "journal_live_sectors": j.live_sectors,
+        "journal_generation": j.generation,
+        "journal_extended": j.extended,
+        "used_bytes": j.used_bytes,
+        "capacity_bytes": j.capacity_bytes,
+        "fill_pct": j.fill_pct(),
+        "state": store_state(j.fill_pct(), None),
+    })
+}
+
+/// `ok`, `almost_full` (from 80 %) or `full` (100 %) for a fill of `pct`;
+/// `was`: the state before (back to `ok` below 75 %, not flapping).
+pub fn store_state(pct: u32, was: Option<&'static str>) -> &'static str {
+    match pct {
+        100.. => "full",
+        80.. => "almost_full",
+        75.. if was.is_some_and(|w| w != "ok") => "almost_full",
+        _ => "ok",
+    }
+}

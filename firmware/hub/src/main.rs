@@ -386,7 +386,7 @@ fn start_hub() {
             return;
         }
         Verdict::Foreign => Store::volatile(),
-        Verdict::Ok(_) => match esp::journal().map(|p| Store::open(Box::new(p))) {
+        Verdict::Ok(_) => match esp::journal().map(|(f, base)| Store::open_with_base(f, base)) {
             Some(Ok(s)) => {
                 info!("host store: hubdata journal {:?}", s.stats());
                 s

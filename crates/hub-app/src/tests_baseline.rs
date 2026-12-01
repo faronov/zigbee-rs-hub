@@ -64,6 +64,10 @@ const VOLATILE: &[&str] = &[
     "/app/registry_writes",
     "/app/last_values/2",
     "/store/journal_live_sectors",
+    "/store/journal_generation",
+    "/store/used_bytes",
+    "/store/capacity_bytes",
+    "/store/fill_pct",
 ];
 
 /// The combo light (on/off + GP proxy/sink on EP 242, as in hub-devices'
@@ -1028,13 +1032,13 @@ fn coordinator_boundary_scenario() {
 
 /// A fixed sequence through [`Store`], as raw `hubdata` bytes: every
 /// record type (`commit`), changes skipped and written (`commit_if_changed`),
-/// key/value records (`kv_put`: an identical put, a value of three parts, an
-/// empty one; `kv_delete`, also of a missing key), three compactions and the
-/// wrap of the ring. The on-flash format and the store's write rules, byte
-/// for byte.
+/// key/value records (`kv_put`: an identical put, a value of two parts, an
+/// empty one; `kv_delete`, also of a missing key), three sectors compacted
+/// and the wrap of the ring. The on-flash format and the store's write
+/// rules, byte for byte.
 #[test]
 fn journal_format_golden() {
-    let mem = SharedMem::new(6, 4096);
+    let mem = SharedMem::new(12, 4096);
     let mut store = Store::open(Box::new(mem.clone())).unwrap();
     let meta = Meta {
         ncp_ieee: [0x02, 0x01, 0, 0, 0, 0, 0x51, 0x5A],
@@ -1117,7 +1121,7 @@ fn journal_format_golden() {
     store.kv_delete("dev/zb:0000000000000002").unwrap();
     store.kv_delete("dev/zb:0000000000000002").unwrap();
     store.kv_delete("cfg/missing").unwrap();
-    // Appends until the third compaction (the ring has wrapped by then).
+    // Appends until the third sector compacted (the ring has wrapped by then).
     let mut round = 0u32;
     while store.stats().generation < 3 {
         store

@@ -49,7 +49,7 @@ use std::time::Duration;
 use hub_core::layout::dongle_files::{self as layout, Content};
 use hub_devices::hub::ApiError;
 use hub_store::files::{BootAction, CLAIM_RECORD, Claimed, CopyState, FilesError, FilesRegion, Need, Restored, SLOTS, ScanMethod, Status};
-use hub_store::{Gated, WriteGate};
+use hub_store::{Flash, Gated, Joined, WriteGate};
 use log::{error, info, warn};
 use serde_json::{Value as J, json};
 use zrh_espapp::flash::Region;
@@ -213,9 +213,20 @@ pub fn close_gate() {
     GATE.close();
 }
 
-/// The host store journal (start of the `hubdata` area), behind the gate.
-pub fn journal() -> Option<Gated<Region>> {
-    Region::find(LABEL, layout::HUBDATA.offset, hub_store::JOURNAL_BYTES).map(|r| Gated::new(r, GATE.clone()))
+/// The host store journal behind the gate, and its base sectors: the start
+/// of the `hubdata` area, then what the area has beyond its map, which the
+/// journal extends into when its records need it.
+pub fn journal() -> Option<(Box<dyn Flash>, u32)> {
+    let base = Region::find(LABEL, layout::HUBDATA.offset, hub_store::JOURNAL_BYTES)?;
+    let more = hub_core::layout::HubdataMap::for_size(layout::HUBDATA.size)
+        .map(|m| m.journal_more)
+        .filter(|a| a.size > 0)
+        .and_then(|a| Region::find(LABEL, layout::HUBDATA.offset + a.offset, a.size));
+    let flash: Box<dyn Flash> = match more {
+        Some(more) => Box::new(Gated::new(Joined::new(base, more), GATE.clone())),
+        None => Box::new(Gated::new(base, GATE.clone())),
+    };
+    Some((flash, hub_store::JOURNAL_BYTES / hub_store::SECTOR))
 }
 
 /// The catalog store (the whole `hubdata` area, mapped), behind the gate.
