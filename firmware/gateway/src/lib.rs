@@ -2,7 +2,10 @@
 //! [`BoardProfile`]: the SONOFF Dongle Max (Dongle-M: classic ESP32 +
 //! EFR32MG24 with SONOFF's EmberZNet NCP or, once the hub replaced it, the
 //! zigbee-rs ZRHP NCP; Ethernet) and, untested, the SMLIGHT SLZB-06 family
-//! (classic ESP32 without PSRAM, LAN8720, EmberZNet). The Thread BR board
+//! (classic ESP32 without PSRAM, LAN8720, EmberZNet) and the lite
+//! edition's HamGeek HMG-01 Plus (4 MB classic ESP32 without PSRAM,
+//! LAN8720, CC2652P7 with the zigbee-rs ZRHP NCP; feature `lite`,
+//! `firmware/lite`, `docs/lite-edition.md`). The Thread BR board
 //! keeps its own firmware (`firmware/hub`); what both need from ESP-IDF
 //! for the hub application is shared (`firmware/espapp`).
 //!
@@ -37,6 +40,11 @@
 //! backend instead ([`znp`]: a TI Z-Stack 3.x.0 coordinator on the NCP
 //! UART), without asking the NCP.
 //!
+//! Cargo features pick the parts: `ezsp` ([`ezsp`], [`gecko`], [`ncp`]),
+//! `files` ([`files`], [`slots`]), `self-update` ([`update`]), `mqtt`,
+//! `hubdata` ([`hubdata`]) and `ti-bsl` ([`bsl`]); the 16 MB gateways'
+//! images have the default set, the lite edition `lite`.
+//!
 //! `restart bringup` boots once without the hub: the bring-up console
 //! with the MG24 probes ([`ezsp`], [`gecko`]). An image built for PSRAM
 //! that finds none does not start the hub either (a page says why); an
@@ -47,24 +55,34 @@
 //! RAM stays with the heap) and no network access to the MG24 UART (a
 //! remote radio is a client connection to another device's bridge).
 
+#[cfg(feature = "ti-bsl")]
+pub mod bsl;
 pub mod console;
 pub mod entropy;
 pub mod esp;
 #[cfg(esp32)]
 pub mod eth;
+#[cfg(feature = "ezsp")]
 pub mod ezsp;
+#[cfg(feature = "files")]
 pub mod files;
+#[cfg(feature = "ezsp")]
 pub mod gecko;
 pub mod hub;
+#[cfg(feature = "hubdata")]
+pub mod hubdata;
 pub mod led;
 pub mod lines;
+#[cfg(feature = "ezsp")]
 pub mod ncp;
 pub mod net;
 pub mod platform;
 pub mod radio;
 pub mod settings;
+#[cfg(feature = "files")]
 pub mod slots;
 pub mod uart;
+#[cfg(feature = "self-update")]
 pub mod update;
 pub mod zrhp;
 #[cfg(feature = "znp")]
@@ -205,6 +223,7 @@ pub fn run(profile: &'static BoardProfile) -> ! {
                     p.mac,
                     (p.pins.gpio19, p.pins.gpio21, p.pins.gpio22, p.pins.gpio25, p.pins.gpio26, p.pins.gpio27),
                     p.pins.gpio0,
+                    p.pins.gpio17,
                 ),
             },
             move |up| on_network(up, app_allowed),
@@ -225,6 +244,11 @@ pub fn run(profile: &'static BoardProfile) -> ! {
     // else is left as is (SONOFF's bootloader very likely has no rollback:
     // docs/dongle-max.md).
     unsafe { esp_idf_svc::sys::esp_ota_mark_app_valid_cancel_rollback() };
+    // Without the EZSP builds' detection (which resets the NCP at boot): a
+    // radio that never answers (left in its ROM bootloader) is reset once.
+    if cfg!(not(feature = "ezsp")) && !bringup() {
+        hub::reset_if_silent(std::time::Duration::from_secs(10));
+    }
     console::run()
 }
 

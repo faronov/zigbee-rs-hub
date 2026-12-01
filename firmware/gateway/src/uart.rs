@@ -18,8 +18,9 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use esp_idf_svc::sys::{self, EspError, esp};
 use hub_core::profile::NcpUart;
 
-const RX_RING: i32 = 4 * 1024;
-const TX_RING: i32 = 2 * 1024;
+// The lite edition's radio runs at 115 200 Bd: 2 KiB are 170 ms of input.
+const RX_RING: i32 = if cfg!(feature = "lite") { 2 * 1024 } else { 4 * 1024 };
+const TX_RING: i32 = if cfg!(feature = "lite") { 1024 } else { 2 * 1024 };
 const RX_FULL_THRESHOLD: u16 = 64;
 /// RX timeout in symbol times.
 const RX_TIMEOUT_SYMBOLS: u8 = 2;
@@ -166,7 +167,9 @@ pub fn init(c: &NcpUart, baud: u32) -> Result<(), EspError> {
         esp!(sys::uart_set_rx_full_threshold(port, RX_FULL_THRESHOLD.into()))?;
         esp!(sys::uart_set_rx_timeout(port, RX_TIMEOUT_SYMBOLS))?;
         let q = queue as usize;
-        hub_coord::thread::spawn("ncp-uart-ev", 3072, move || count_events(q as sys::QueueHandle_t))
+        // Measured high water under 1 KB.
+        let stack = if cfg!(feature = "lite") { 2048 } else { 3072 };
+        hub_coord::thread::spawn("ncp-uart-ev", stack, move || count_events(q as sys::QueueHandle_t))
             .map_err(|_| EspError::from_infallible::<{ sys::ESP_ERR_NO_MEM }>())?;
     }
     PORT.store(c.port.into(), Ordering::Relaxed);

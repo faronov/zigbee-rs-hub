@@ -67,7 +67,7 @@ impl Transport for BackendPort {
 }
 
 /// The board's NCP reset line for the ZNP backend's NCP health watchdog;
-/// held while an NCP updater has the UART ([`crate::ncp::watchdog_hold`]).
+/// held while an NCP updater has the UART ([`crate::hub::ncp_hold`]).
 #[derive(Debug)]
 pub struct BoardLine;
 
@@ -80,6 +80,6 @@ impl hub_coord::watchdog::NcpLine for BoardLine {
     }
 
     fn busy(&self) -> Option<&'static str> {
-        crate::ncp::watchdog_hold()
+        crate::hub::ncp_hold()
     }
 }

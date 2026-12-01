@@ -1,5 +1,6 @@
 //! The [`Resources`] of this boot: buffer limits from the PSRAM detected
-//! (`hub_core::resources`).
+//! (`hub_core::resources`); the lite edition's image (feature `lite`) has
+//! its own, `Resources::LITE`.
 
 use std::sync::OnceLock;
 
@@ -11,7 +12,7 @@ pub fn get() -> &'static Resources {
     static RESOURCES: OnceLock<Resources> = OnceLock::new();
     RESOURCES.get_or_init(|| {
         let psram = unsafe { sys::heap_caps_get_total_size(sys::MALLOC_CAP_SPIRAM) };
-        Resources::for_psram(psram)
+        if cfg!(feature = "lite") && psram == 0 { Resources::LITE } else { Resources::for_psram(psram) }
     })
 }
 

@@ -14,6 +14,9 @@
 //! | `led` | LED brightness, 0–100 % |
 //! | `api_token` | the API token (generated at the first boot with the hub) |
 //! | `mqtt` | the MQTT bridge's settings (JSON) |
+//! | `eth` | `off`: no Ethernet driver (no-PSRAM images; console `net eth off`) |
+//! | `wifi` | `off`: the station stays off (no-PSRAM images; console `wifi off`) |
+//! | `ncp_backend` | the backend setting (`auto`, `ezsp`, `zrhp`, `znp`) |
 
 use std::sync::Mutex;
 

@@ -71,6 +71,19 @@ pub fn report(window: Duration) -> String {
     s
 }
 
+/// Every task's least free stack since it started (bytes), the least
+/// first: `stacks` on the gateway console.
+pub fn stacks() -> String {
+    let (tasks, _) = sample();
+    let mut rows: Vec<&Task> = tasks.values().collect();
+    hub_vecmap::sort::sort_by(&mut rows, |x, y| x.stack_free < y.stack_free);
+    let mut s = String::from("least free stack since the task started:\r\n");
+    for t in rows {
+        s += &format!("  {:<16} prio {:>2}  stack free {}\r\n", t.name, t.prio, t.stack_free);
+    }
+    s
+}
+
 /// `hub_coord::thread`'s namer: the threads the caller spawns next get
 /// `name` as their FreeRTOS task name (15 characters at most); the returned
 /// function restores the caller's pthread configuration.

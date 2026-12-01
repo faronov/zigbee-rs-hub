@@ -3,23 +3,28 @@
 //! 50 MHz reference clock from the board's oscillator into GPIO0, PHY
 //! power on GPIO5; data pins fixed: TXD0 19, TX_EN 21, TXD1 22, RXD0 25,
 //! RXD1 26, CRS_DV 27; SLZB-06: LAN8720 at address 1, its oscillator
-//! powered by GPIO16).
+//! powered by GPIO16; HMG-01 Plus: LAN8720 at address 0, powered by GPIO5,
+//! its 50 MHz clock from the ESP32's APLL out on GPIO17).
 //!
 //! GPIO0 is also the ESP32's download-mode strap. The PHY power line is
 //! driven high only here, after boot, as in SONOFF's ESPHome configuration.
 //!
 //! The Ethernet interface gets a higher route priority than the Wi-Fi
 //! station, so it is the default route whenever it has an address.
+//!
+//! [`start`] runs its own thread that reports the link (PSRAM images);
+//! [`install`] and [`state`] are the pieces the no-PSRAM images' network
+//! thread uses instead (`net`: Ethernet or Wi-Fi, one at a time).
 
 use std::time::Duration;
 
 use esp_idf_svc::eth::{BlockingEth, EspEth, EthDriver, RmiiClockConfig, RmiiEth, RmiiEthChipset};
 use esp_idf_svc::eventloop::EspSystemEventLoop;
-use esp_idf_svc::hal::gpio::{AnyIOPin, AnyOutputPin, Gpio0, Gpio19, Gpio21, Gpio22, Gpio25, Gpio26, Gpio27};
+use esp_idf_svc::hal::gpio::{AnyIOPin, AnyOutputPin, Gpio0, Gpio17, Gpio19, Gpio21, Gpio22, Gpio25, Gpio26, Gpio27};
 use esp_idf_svc::hal::mac::MAC;
 use esp_idf_svc::netif::{EspNetif, NetifConfiguration};
 use esp_idf_svc::sys::{self, EspError};
-use hub_core::profile::{Ethernet, Output, Phy};
+use hub_core::profile::{Ethernet, Output, Phy, RmiiClock};
 use log::warn;
 
 /// Route priority of the Ethernet interface (ESP-IDF defaults: Wi-Fi
@@ -29,11 +34,20 @@ const ROUTE_PRIORITY: u32 = 150;
 /// RMII fixed pins: TXD0, TX_EN, TXD1, RXD0, RXD1, CRS_DV.
 pub type RmiiPins = (Gpio19<'static>, Gpio21<'static>, Gpio22<'static>, Gpio25<'static>, Gpio26<'static>, Gpio27<'static>);
 
+/// The RMII reference clock's pin.
+enum ClockPin {
+    In0(Gpio0<'static>),
+    Out17(Gpio17<'static>),
+}
+
+/// The running driver.
+pub type Driver = BlockingEth<EspEth<'static, RmiiEth>>;
+
 /// The peripherals Ethernet takes.
 pub struct EthParts {
     mac: MAC<'static>,
     pins: RmiiPins,
-    clk: Gpio0<'static>,
+    clk: ClockPin,
     mdc: u8,
     mdio: u8,
     phy_addr: u8,
@@ -43,9 +57,13 @@ pub struct EthParts {
 
 impl EthParts {
     /// The board's RMII Ethernet, if any.
-    pub fn from_profile(eth: &Ethernet, mac: MAC<'static>, pins: RmiiPins, clk: Gpio0<'static>) -> Option<Self> {
+    pub fn from_profile(eth: &Ethernet, mac: MAC<'static>, pins: RmiiPins, gpio0: Gpio0<'static>, gpio17: Gpio17<'static>) -> Option<Self> {
         match *eth {
-            Ethernet::Rmii { phy, mdc, mdio, clk_in_gpio0: true, power, phy_addr } => {
+            Ethernet::Rmii { phy, mdc, mdio, clock, power, phy_addr } => {
+                let clk = match clock {
+                    RmiiClock::InGpio0 => ClockPin::In0(gpio0),
+                    RmiiClock::OutGpio17 => ClockPin::Out17(gpio17),
+                };
                 Some(Self { mac, pins, clk, mdc, mdio, phy_addr, power, phy })
             }
             _ => None,
@@ -66,13 +84,12 @@ fn power_on(o: &Output) {
     std::thread::sleep(Duration::from_millis(20));
 }
 
-/// Start the EMAC and a thread that reports the link state: `report(text,
-/// up, ip)`, `up` once the interface has an address.
-pub fn start(parts: EthParts, sys_loop: EspSystemEventLoop, report: impl Fn(String, bool, String) + Send + 'static) {
+/// Power the PHY and start the EMAC.
+pub fn install(parts: EthParts, sys_loop: EspSystemEventLoop) -> Result<Driver, EspError> {
     if let Some(p) = &parts.power {
         power_on(p);
     }
-    let result = (|| -> Result<BlockingEth<EspEth<'static, RmiiEth>>, EspError> {
+    (|| -> Result<Driver, EspError> {
         let (txd0, tx_en, txd1, rxd0, rxd1, crs_dv) = parts.pins;
         let driver = EthDriver::new_rmii(
             parts.mac,
@@ -84,7 +101,10 @@ pub fn start(parts: EthParts, sys_loop: EspSystemEventLoop, report: impl Fn(Stri
             tx_en,
             txd0,
             unsafe { AnyIOPin::steal(parts.mdio) },
-            RmiiClockConfig::Input(parts.clk),
+            match parts.clk {
+                ClockPin::In0(p) => RmiiClockConfig::Input(p),
+                ClockPin::Out17(p) => RmiiClockConfig::OutputInvertedGpio17(p),
+            },
             None::<AnyOutputPin>,
             match parts.phy {
                 Phy::Ip101 => RmiiEthChipset::IP101,
@@ -97,8 +117,26 @@ pub fn start(parts: EthParts, sys_loop: EspSystemEventLoop, report: impl Fn(Stri
         let mut eth = BlockingEth::wrap(EspEth::wrap_all(driver, EspNetif::new_with_conf(&conf)?)?, sys_loop)?;
         eth.start()?;
         Ok(eth)
-    })();
-    let eth = match result {
+    })()
+}
+
+/// The link state: text (`up 192.0.2.10`, `link up, waiting for DHCP`,
+/// `down (no link)`), whether the interface has an address, the address.
+pub fn state(eth: &Driver) -> (String, bool, String) {
+    let up = eth.is_up().unwrap_or(false);
+    let ip = if up { eth.eth().netif().get_ip_info().map(|i| i.ip.to_string()).unwrap_or_default() } else { String::new() };
+    let text = match (eth.is_connected().unwrap_or(false), up) {
+        (_, true) => format!("up {ip}"),
+        (true, false) => "link up, waiting for DHCP".into(),
+        (false, _) => "down (no link)".into(),
+    };
+    (text, up, ip)
+}
+
+/// Start the EMAC and a thread that reports the link state: `report(text,
+/// up, ip)`, `up` once the interface has an address.
+pub fn start(parts: EthParts, sys_loop: EspSystemEventLoop, report: impl Fn(String, bool, String) + Send + 'static) {
+    let eth = match install(parts, sys_loop) {
         Ok(e) => e,
         Err(e) => {
             warn!("ethernet: {e}");
@@ -110,13 +148,7 @@ pub fn start(parts: EthParts, sys_loop: EspSystemEventLoop, report: impl Fn(Stri
     let spawned = hub_coord::thread::spawn("eth", 4096, move || {
         let mut last = String::new();
         loop {
-            let up = eth.is_up().unwrap_or(false);
-            let ip = if up { eth.eth().netif().get_ip_info().map(|i| i.ip.to_string()).unwrap_or_default() } else { String::new() };
-            let text = match (eth.is_connected().unwrap_or(false), up) {
-                (_, true) => format!("up {ip}"),
-                (true, false) => "link up, waiting for DHCP".into(),
-                (false, _) => "down (no link)".into(),
-            };
+            let (text, up, ip) = state(&eth);
             if text != last {
                 // Losing the link or the address after the first report: a
                 // warning (kept in the crash report's log of a `log-warn`
