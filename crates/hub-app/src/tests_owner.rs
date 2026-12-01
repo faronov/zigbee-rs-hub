@@ -469,7 +469,7 @@ impl Kv for Spy<'_> {
     fn get(&self, key: &str) -> Option<Vec<u8>> {
         self.kv.get(key)
     }
-    fn keys<'a>(&'a self, prefix: &'a str) -> Box<dyn Iterator<Item = &'a str> + 'a> {
+    fn keys(&self, prefix: &str) -> Vec<String> {
         self.hit.set(self.hit.get() || prefix == self.after);
         self.kv.keys(prefix)
     }

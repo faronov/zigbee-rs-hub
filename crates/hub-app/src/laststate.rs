@@ -53,8 +53,7 @@ impl LastValues {
     pub fn load<T: ZigbeeTransport>(&mut self, kv: &dyn KvStore, engine: &mut Engine<T>, now: Millis) {
         // Under one lock with the gate, one record at a time.
         let gate = kv::with(kv, |s| {
-            let keys: Vec<String> = s.keys(KEY).map(str::to_string).collect();
-            for key in keys {
+            for key in s.keys(KEY) {
                 if let Some(v) = s.get(&key)
                     && let Ok(t) = std::str::from_utf8(&v)
                 {
@@ -129,52 +128,40 @@ impl LastValues {
         if ids.is_empty() && self.removed.is_empty() {
             return;
         }
-        let dels: Vec<String> = self.removed.iter().map(|id| format!("{KEY}{id}")).collect();
         let (mut w, mut b, mut e) = (0, 0, 0);
-        if kv::with(kv, |s| s.gate()) != Gate::Open {
-            // Kept for the first flush with the gate open.
-            self.dirty = ids;
-            return;
-        }
-        // One device at a time: no copy of every text at once.
-        for id in &ids {
-            let Some(t) = engine.last_values(id) else { continue };
-            let k = format!("{KEY}{id}");
-            let open = kv::with(kv, |s| {
-                if s.gate() != Gate::Open {
-                    return false;
-                }
-                if !s.holds(&k, t.as_bytes()) {
-                    match s.put(&k, t.as_bytes()) {
-                        Ok(()) => {
-                            w += 1;
-                            b += (k.len() + t.len()) as u64;
-                        }
-                        Err(_) => e += 1,
-                    }
-                }
-                true
-            });
-            if !open {
-                // The gate closed meanwhile: this one waits for it.
-                self.dirty.insert(id.clone());
-            }
-        }
+        // Under one lock, one device at a time: no copy of every text at once.
         let open = kv::with(kv, |s| {
             if s.gate() != Gate::Open {
                 return false;
             }
-            for k in &dels {
-                if s.keys(k).next() == Some(k.as_str()) && s.delete(k).is_err() {
+            for id in &ids {
+                let Some(t) = engine.last_values(id) else { continue };
+                let k = format!("{KEY}{id}");
+                if s.holds(&k, t.as_bytes()) {
+                    continue;
+                }
+                match s.put(&k, t.as_bytes()) {
+                    Ok(()) => {
+                        w += 1;
+                        b += (k.len() + t.len()) as u64;
+                    }
+                    Err(_) => e += 1,
+                }
+            }
+            // A missing key's delete changes nothing.
+            for id in &self.removed {
+                if s.delete(&format!("{KEY}{id}")).is_err() {
                     e += 1;
                 }
             }
             true
         });
-        // Removals wait for the gate open.
-        if open {
-            self.removed.clear();
+        if !open {
+            // Kept for the first flush with the gate open.
+            self.dirty = ids;
+            return;
         }
+        self.removed.clear();
         self.writes += w;
         self.bytes += b;
         if e > 0 {

@@ -113,8 +113,8 @@ impl Kv for Tagging<'_> {
     fn get(&self, key: &str) -> Option<Vec<u8>> {
         self.store.kv_get(key)
     }
-    fn keys<'a>(&'a self, prefix: &'a str) -> Box<dyn Iterator<Item = &'a str> + 'a> {
-        Box::new(self.store.kv_keys(prefix))
+    fn keys(&self, prefix: &str) -> Vec<String> {
+        self.store.keys(prefix)
     }
     fn holds(&self, key: &str, value: &[u8]) -> bool {
         self.store.kv_holds(key, value)

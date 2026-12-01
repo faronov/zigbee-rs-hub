@@ -158,7 +158,7 @@ impl Runner {
     /// The stored rules, unless the gate hides them; how many rules.
     fn load_rules(&mut self) -> usize {
         let (gate, rules) = kv::with(&*self.records, |s| {
-            (s.gate(), s.prefix(automations::PREFIX).map(|(k, v)| (k.to_string(), v.to_vec())).collect())
+            (s.gate(), kv::records(s, automations::PREFIX))
         });
         self.automations.loaded = gate != Gate::Closed;
         self.automations.load(rules)

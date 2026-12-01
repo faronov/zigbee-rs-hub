@@ -289,7 +289,7 @@ impl Ota {
     /// The settings from the journal (the hub's: always readable; the
     /// device states load with the network's records).
     pub fn load_settings(&mut self, kv: &dyn KvStore) {
-        if let Some(b) = kv::with(kv, |s| s.get(SETTINGS_KEY)) {
+        if let Some(b) = kv::get(kv, SETTINGS_KEY) {
             let tz = self.server.settings.tz_offset_s;
             self.server.settings = Settings::from_bytes(&b);
             self.server.settings.tz_offset_s = tz;
@@ -305,7 +305,7 @@ impl Ota {
     pub fn load_devices<T: ZigbeeTransport>(&mut self, kv: &dyn KvStore, engine: &Engine<T>, now: Millis) {
         type Records = Vec<(String, Vec<u8>)>;
         let (gate, devs): (Gate, Records) =
-            kv::with(kv, |s| (s.gate(), s.prefix(DEV_PREFIX).map(|(k, v)| (k.to_string(), v.to_vec())).collect()));
+            kv::with(kv, |s| (s.gate(), kv::records(s, DEV_PREFIX)));
         self.writable = gate == Gate::Open;
         if gate == Gate::Closed {
             self.sync_hold();

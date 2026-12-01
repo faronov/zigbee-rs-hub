@@ -59,7 +59,7 @@ pub fn scope(key: &str) -> Scope {
 
 /// Whether `kv` holds network-scoped records.
 pub fn has_network_records(kv: &dyn Kv) -> bool {
-    NETWORK.iter().any(|p| kv.keys(p).next().is_some_and(|k| scope(k) == Scope::Network))
+    NETWORK.iter().any(|p| kv.keys(p).iter().any(|k| scope(k) == Scope::Network))
 }
 
 /// Access to the network-scoped records.
@@ -81,12 +81,7 @@ pub trait Kv {
     /// The value of `key`.
     fn get(&self, key: &str) -> Option<Vec<u8>>;
     /// Keys starting with `prefix`, ascending.
-    fn keys<'a>(&'a self, prefix: &'a str) -> Box<dyn Iterator<Item = &'a str> + 'a>;
-    /// Keys starting with `prefix`, ascending, with their values (each read
-    /// when the iterator reaches it).
-    fn prefix<'a>(&'a self, prefix: &'a str) -> Box<dyn Iterator<Item = (&'a str, Vec<u8>)> + 'a> {
-        Box::new(self.keys(prefix).filter_map(move |k| Some((k, self.get(k)?))))
-    }
+    fn keys(&self, prefix: &str) -> Vec<String>;
     /// Whether `key` holds `value` (a store answers without reading it).
     fn holds(&self, key: &str, value: &[u8]) -> bool {
         self.get(key).as_deref() == Some(value)
@@ -130,11 +125,10 @@ impl Kv for Guarded<'_> {
     fn get(&self, key: &str) -> Option<Vec<u8>> {
         if self.hidden(key) { None } else { self.kv.get(key) }
     }
-    fn keys<'a>(&'a self, prefix: &'a str) -> Box<dyn Iterator<Item = &'a str> + 'a> {
-        if self.gate != Gate::Closed {
-            return self.kv.keys(prefix);
-        }
-        Box::new(self.kv.keys(prefix).filter(|k| scope(k) != Scope::Network))
+    fn keys(&self, prefix: &str) -> Vec<String> {
+        let mut keys = self.kv.keys(prefix);
+        keys.retain(|k| !self.hidden(k));
+        keys
     }
     fn holds(&self, key: &str, value: &[u8]) -> bool {
         !self.hidden(key) && self.kv.holds(key, value)
@@ -160,6 +154,19 @@ pub trait KvStore: Send + Sync {
     fn stats(&self) -> JournalStats;
 }
 
+/// The value of `key` in `store` (one lock).
+#[inline(never)]
+pub fn get(store: &dyn KvStore, key: &str) -> Option<Vec<u8>> {
+    with(store, |s| s.get(key))
+}
+
+/// The keys starting with `prefix`, ascending, with their values (all of
+/// them read at once).
+#[inline(never)]
+pub fn records(kv: &dyn Kv, prefix: &str) -> Vec<(String, Vec<u8>)> {
+    kv.keys(prefix).into_iter().filter_map(|k| Some((k.clone(), kv.get(&k)?))).collect()
+}
+
 /// [`KvStore::with_kv`] returning a value.
 pub fn with<S: KvStore + ?Sized, R>(store: &S, f: impl FnOnce(&mut dyn Kv) -> R) -> R {
     let mut f = Some(f);
@@ -176,8 +183,8 @@ impl Kv for Store {
     fn get(&self, key: &str) -> Option<Vec<u8>> {
         self.kv_get(key)
     }
-    fn keys<'a>(&'a self, prefix: &'a str) -> Box<dyn Iterator<Item = &'a str> + 'a> {
-        Box::new(self.kv_keys(prefix))
+    fn keys(&self, prefix: &str) -> Vec<String> {
+        self.kv_keys(prefix)
     }
     fn holds(&self, key: &str, value: &[u8]) -> bool {
         self.kv_holds(key, value)
@@ -213,7 +220,7 @@ mod tests {
             kv.delete("a/1").unwrap();
         });
         let dyn_store: &dyn KvStore = &store;
-        let keys: Vec<String> = with(dyn_store, |kv| kv.prefix("a/").map(|(k, _)| k.to_string()).collect());
+        let keys: Vec<String> = with(dyn_store, |kv| kv.keys("a/"));
         assert_eq!(keys, ["a/2"]);
         assert_eq!(with(&store, |kv| kv.get("b/1")), Some(b"z".to_vec()));
     }
@@ -244,7 +251,7 @@ mod tests {
             assert!(has_network_records(&store));
         }
         let before = store.state().clone();
-        let keys = |kv: &dyn Kv, p: &str| kv.prefix(p).map(|(k, _)| k.to_string()).collect::<Vec<_>>();
+        let keys = |kv: &dyn Kv, p: &str| records(kv, p).into_iter().map(|(k, _)| k).collect::<Vec<_>>();
         let denied = |r: io::Result<()>| r.is_err_and(|e| e.kind() == io::ErrorKind::PermissionDenied);
 
         let mut closed = Guarded::new(&mut store, Gate::Closed);

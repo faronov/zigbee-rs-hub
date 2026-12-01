@@ -144,7 +144,14 @@ install instructions and the list of merged pull requests. A pre-release
   records one at a time, so no step holds every record at once (the
   30-second sweep held all devices' records, a compaction the whole
   journal). About 150 bytes per device now. The journal's records are
-  unchanged: earlier releases read it as before.
+  unchanged: earlier releases read it as before. A record whose bytes
+  changed on flash (its hash or CRC no longer matches) is logged, left
+  out of the next compaction instead of stopping it, and the registry
+  keeps it instead of deleting it as an unknown device; at start, the
+  records after a damaged one are read. A compaction cut short (an error
+  or a power cut) gives its sectors back, and what the hub writes after
+  it is no longer taken for the rest of that snapshot and lost at the
+  next start (also in earlier releases).
 
 ### Fixes
 

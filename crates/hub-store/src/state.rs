@@ -123,7 +123,7 @@ pub struct HostState {
     /// where each value is (short ones in RAM, the others in the journal).
     pub kv: VecMap<String, KvEntry>,
     /// A multi-part value being received.
-    pub kv_pending: Option<KvPending>,
+    pub kv_pending: Option<Box<KvPending>>,
 }
 
 /// Values up to this size are kept in RAM ([`KvData::Inline`]); larger
@@ -177,6 +177,7 @@ pub struct KvPending {
     /// Where the parts so far are.
     pub at: Vec<(u32, u16)>,
     /// The parts so far, for a state without a journal ([`HostState::apply`]).
+    #[cfg(test)]
     pub acc: Vec<u8>,
 }
 
@@ -440,7 +441,8 @@ impl Change {
 
 impl HostState {
     /// Apply one change to a state without a journal: values are kept in
-    /// RAM.
+    /// RAM (tests).
+    #[cfg(test)]
     pub fn apply(&mut self, c: &Change) {
         self.apply_at(c, None);
     }
@@ -480,11 +482,12 @@ impl HostState {
                         len: 0,
                         hash: FNV_OFFSET,
                         at: Vec::new(),
+                        #[cfg(test)]
                         acc: Vec::new(),
                     })
                 } else {
                     match self.kv_pending.take() {
-                        Some(p) if p.key == *key && p.parts == *parts && p.next == *part => Some(p),
+                        Some(p) if p.key == *key && p.parts == *parts && p.next == *part => Some(*p),
                         // Out of sequence (a torn put): drop it, keep the old value.
                         _ => None,
                     }
@@ -498,16 +501,20 @@ impl HostState {
                 p.hash = fnv(p.hash, data);
                 match data_at {
                     Some(at) => p.at.push((at, data.len() as u16)),
+                    #[cfg(test)]
                     None => p.acc.extend_from_slice(data),
+                    #[cfg(not(test))]
+                    None => {}
                 }
                 if p.next < p.parts {
-                    self.kv_pending = Some(p);
+                    self.kv_pending = Some(Box::new(p));
                     return;
                 }
                 let data = match data_at {
+                    #[cfg(test)]
                     None => KvData::Inline(p.acc.into_boxed_slice()),
                     Some(_) if p.parts == 1 && data.len() <= KV_INLINE => KvData::Inline(data.as_slice().into()),
-                    Some(_) => KvData::Flash(p.at.into_boxed_slice()),
+                    _ => KvData::Flash(p.at.into_boxed_slice()),
                 };
                 self.kv.insert(p.key, KvEntry { len: p.len, hash: p.hash, data });
             }
@@ -564,10 +571,5 @@ impl HostState {
         out.extend(self.fw_pending.map(Change::FwPending));
         out.extend(self.endpoints.values().cloned().map(Change::Endpoint));
         out
-    }
-
-    /// The keys starting with `prefix`, ascending.
-    pub fn kv_keys<'a>(&'a self, prefix: &'a str) -> impl Iterator<Item = &'a str> + 'a {
-        self.kv.range(prefix.to_string()..).take_while(move |(k, _)| k.starts_with(prefix)).map(|(k, _)| k.as_str())
     }
 }

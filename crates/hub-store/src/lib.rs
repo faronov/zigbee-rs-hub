@@ -104,10 +104,14 @@ impl Store {
         self.commit_if_changed(Change::KvDel(key.to_string()))
     }
 
-    /// The value of `key` (`None` too when it cannot be read: see
+    /// The value of `key` (`None` too when it cannot be read, logged: see
     /// [`Store::kv_read`]).
+    #[inline(never)]
     pub fn kv_get(&self, key: &str) -> Option<Vec<u8>> {
-        self.kv_read(key).ok().flatten()
+        self.kv_read(key).unwrap_or_else(|e| {
+            log::warn!("host store: {key}: {e}");
+            None
+        })
     }
 
     /// The value of `key`, read from the journal unless short.
@@ -116,14 +120,8 @@ impl Store {
     }
 
     /// Keys starting with `prefix`, ascending.
-    pub fn kv_keys<'a>(&'a self, prefix: &'a str) -> impl Iterator<Item = &'a str> + 'a {
-        self.state().kv_keys(prefix)
-    }
-
-    /// Keys starting with `prefix`, with their values (each read when the
-    /// iterator reaches it; unreadable ones are left out).
-    pub fn kv_prefix<'a>(&'a self, prefix: &'a str) -> impl Iterator<Item = (&'a str, Vec<u8>)> + 'a {
-        self.kv_keys(prefix).filter_map(|k| Some((k, self.kv_get(k)?)))
+    pub fn kv_keys(&self, prefix: &str) -> Vec<String> {
+        self.state().kv.keys().filter(|k| k.starts_with(prefix)).cloned().collect()
     }
 
     /// The records that rebuild the store (a snapshot, values read from

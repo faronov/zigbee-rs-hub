@@ -211,7 +211,7 @@ mod tests {
     use super::*;
 
     fn stored(kv: &Mutex<Store>) -> Option<Vec<u8>> {
-        kv::with(kv, |s| s.get(KEY))
+        kv::get(kv, KEY)
     }
 
     #[test]

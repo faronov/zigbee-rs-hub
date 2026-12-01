@@ -23,16 +23,25 @@
 //!
 //! Key/value values are not kept in RAM (but short ones): the state holds
 //! where each value's parts are in live sectors, with its length and hash,
-//! and [`Journal::kv_read`] reads it back. A compaction copies the values
-//! record by record into the new snapshot; the old locations stay valid
-//! until its `SNAP_END` is committed (live sectors are never erased).
+//! and [`Journal::kv_read`] reads it back. A compaction reads the values
+//! back one at a time (checked against their hash) into the new snapshot;
+//! the old locations stay valid until its `SNAP_END` is committed (live
+//! sectors are never erased). A value that cannot be read is left out of
+//! the snapshot (and logged) instead of stopping it.
+//!
+//! A snapshot that does not complete (an error, a power cut) gives its
+//! sectors back: their headers are cleared and the ring goes on after the
+//! sector before them, at once or at the next open. A committed record
+//! damaged later (its CRC) is skipped; the records after it are read.
 
 use std::cell::RefCell;
 use std::io;
 
+use log::warn;
+
 use crate::crc::{Crc32c, crc32c};
 use crate::flash::Flash;
-use crate::state::{Change, HostState, KvData, KvEntry, kv_hash, rec};
+use crate::state::{Change, HostState, KV_INLINE, KvData, kv_hash, rec};
 
 const MAGIC: u32 = u32::from_le_bytes(*b"ZHJ1");
 const SECTOR_HEADER: u32 = 16;
@@ -86,6 +95,9 @@ pub struct Journal<F: Flash> {
     state: HostState,
     appended: u32,
     torn: u32,
+    /// After a compaction that failed, the next one waits for this sector
+    /// sequence (no attempt at every commit).
+    compact_from: u32,
 }
 
 fn pad4(n: u32) -> u32 {
@@ -109,11 +121,16 @@ fn record_crc(len: u16, t: u8, payload: &[u8]) -> u32 {
     c.finish()
 }
 
+/// Where a key/value part's data starts in its record: record header, key
+/// length, key, part, parts.
+fn kv_skip(key_len: usize) -> u32 {
+    4 + 1 + key_len as u32 + 4
+}
+
 /// Where the data of a key/value part in the record at `record` is.
 fn data_at(c: &Change, record: u32) -> Option<u32> {
     match c {
-        // Record header, key length, key, part, parts.
-        Change::KvPut { key, .. } => Some(record + 4 + 1 + key.len() as u32 + 4),
+        Change::KvPut { key, .. } => Some(record + kv_skip(key.len())),
         _ => None,
     }
 }
@@ -148,6 +165,7 @@ impl<F: Flash> Journal<F> {
             state: HostState::default(),
             appended: 0,
             torn: 0,
+            compact_from: 0,
         };
         j.recover()?;
         Ok(j)
@@ -186,9 +204,15 @@ impl<F: Flash> Journal<F> {
                 flash.read(base + off + 4, &mut body)?;
                 let (payload, crc) = body.split_at(len as usize);
                 let crc = u32::from_le_bytes(crc.try_into().unwrap());
-                if h[3] != COMMITTED || crc != record_crc(len, h[2], payload) {
+                if h[3] != COMMITTED {
                     self.torn += 1;
                     break;
+                }
+                // Committed, then damaged: the records after it are good.
+                if crc != record_crc(len, h[2], payload) {
+                    self.torn += 1;
+                    off += total;
+                    continue;
                 }
                 let mut r = payload;
                 let u32_at = |r: &mut &[u8]| -> Option<u32> {
@@ -235,7 +259,34 @@ impl<F: Flash> Journal<F> {
             self.open_sector(0, 1)?;
             self.live_from = 1;
         }
+        // A snapshot cut short (a snapshot always begins a sector): what is
+        // appended next must not land in it.
+        if let Some((.., bseq)) = building {
+            warn!("host store: an incomplete snapshot dropped");
+            self.abandon(bseq);
+        }
         Ok(())
+    }
+
+    /// Drops the sectors of a snapshot that did not complete, from sequence
+    /// `from` to the head: their headers are cleared (recovery ignores
+    /// them; erased when reused), and the ring goes on after the sector
+    /// before them, as if the snapshot had not begun.
+    fn abandon(&mut self, from: u32) {
+        if self.head_seq < from {
+            return;
+        }
+        let flash = self.flash.get_mut();
+        for (i, seq) in self.seqs.iter_mut().enumerate() {
+            if seq.is_some_and(|s| s >= from) {
+                if let Err(e) = flash.write(i as u32 * self.size, &[0; 4]) {
+                    warn!("host store: sector {i}: {e}");
+                }
+                *seq = None;
+            }
+        }
+        self.head_seq = from.saturating_sub(1);
+        self.head = None;
     }
 
     fn open_sector(&mut self, sector: u32, seq: u32) -> io::Result<()> {
@@ -321,52 +372,94 @@ impl<F: Flash> Journal<F> {
             self.state.apply_at(change, data_at(change, at));
             self.appended += 1;
         }
-        if self.head_seq + 1 - self.live_from > self.n / 2 {
-            self.compact()?;
+        // The changes are durable whatever the compaction does.
+        if self.head_seq + 1 - self.live_from > self.n / 2
+            && self.head_seq >= self.compact_from
+            && let Err(e) = self.compact()
+        {
+            warn!("host store: compaction: {e}");
         }
         Ok(())
     }
 
-    /// Write a new snapshot generation into fresh sectors.
+    /// Write a new snapshot generation into fresh sectors. If it fails, its
+    /// sectors are given back and the state stays as it was.
     pub fn compact(&mut self) -> io::Result<()> {
+        let from = self.head_seq + 1;
         let snap_gen = self.generation.wrapping_add(1);
+        match self.write_snapshot(snap_gen) {
+            Ok((begin, places, dropped)) => {
+                self.live_from = begin;
+                self.generation = snap_gen;
+                for (e, at) in self.state.kv.values_mut().zip(places) {
+                    if let Some(at) = at {
+                        e.data = KvData::Flash(at);
+                    }
+                }
+                for key in dropped {
+                    self.state.kv.remove(&key);
+                }
+                Ok(())
+            }
+            Err(e) => {
+                self.abandon(from);
+                self.compact_from = self.head_seq + 1;
+                Err(e)
+            }
+        }
+    }
+
+    /// Writes the snapshot: its first sector, the new places of the values
+    /// read from flash (by key, `None`: in RAM) and the keys left out.
+    #[allow(clippy::type_complexity)]
+    fn write_snapshot(&mut self, snap_gen: u32) -> io::Result<(u32, Vec<Option<Box<[(u32, u16)]>>>, Vec<String>)> {
         self.next_sector()?;
         let begin = self.head_seq;
         self.write_record(rec::SNAP_BEGIN, &snap_gen.to_le_bytes())?;
-        let records = self.state.snapshot_without_kv();
-        for change in &records {
-            let (t, payload) = change.encode();
-            self.write_record(t, &payload)?;
-        }
-        let mut count = records.len() as u32;
-        // The values one at a time, from where they are to the new
-        // snapshot; their new places count once its end is committed.
-        let keys: Vec<String> = self.state.kv.keys().cloned().collect();
-        let mut moved: Vec<(String, KvEntry)> = Vec::new();
-        for key in keys {
-            let Some(value) = self.kv_read(&key)? else { continue };
-            let mut state = HostState::default();
-            for change in &HostState::kv_changes(&key, &value) {
-                let (t, payload) = change.encode();
-                let at = self.write_record(t, &payload)?;
-                state.apply_at(change, data_at(change, at));
-                count += 1;
-            }
-            moved.extend(state.kv);
+        let mut count = 0;
+        self.write_changes(&self.state.snapshot_without_kv(), &mut count)?;
+        let n = self.state.kv.len();
+        let mut places = Vec::with_capacity(n);
+        let mut dropped = Vec::new();
+        // One value at a time, read back (checked against its hash).
+        for i in 0..n {
+            let Some(key) = self.state.kv.keys().nth(i).cloned() else { break };
+            places.push(match self.kv_read(&key) {
+                Ok(v) => {
+                    let v = v.unwrap_or_default();
+                    let at = self.write_changes(&HostState::kv_changes(&key, &v), &mut count)?;
+                    (v.len() > KV_INLINE).then(|| at.into_boxed_slice())
+                }
+                Err(e) => {
+                    warn!("host store: {key}: {e}; left out of the snapshot");
+                    dropped.push(key);
+                    None
+                }
+            });
         }
         let mut end = snap_gen.to_le_bytes().to_vec();
         end.extend_from_slice(&count.to_le_bytes());
         self.write_record(rec::SNAP_END, &end)?;
-        self.live_from = begin;
-        self.generation = snap_gen;
-        for (k, e) in moved {
-            self.state.kv.insert(k, e);
+        Ok((begin, places, dropped))
+    }
+
+    /// Appends `changes` (counted); where their key/value parts' data are.
+    fn write_changes(&mut self, changes: &[Change], count: &mut u32) -> io::Result<Vec<(u32, u16)>> {
+        let mut at = Vec::new();
+        for change in changes {
+            let (t, payload) = change.encode();
+            let rec_at = self.write_record(t, &payload)?;
+            if let Change::KvPut { key, data, .. } = change {
+                at.push((rec_at + kv_skip(key.len()), data.len() as u16));
+            }
+            *count += 1;
         }
-        Ok(())
+        Ok(at)
     }
 
     /// The value of `key`: from RAM if short, else read from the journal
     /// (and checked against its hash).
+    #[inline(never)]
     pub fn kv_read(&self, key: &str) -> io::Result<Option<Vec<u8>>> {
         let Some(e) = self.state.kv.get(key) else {
             return Ok(None);
@@ -380,12 +473,12 @@ impl<F: Flash> Journal<F> {
         let mut o = 0;
         for &(off, len) in at.iter() {
             let len = usize::from(len);
-            let part = v.get_mut(o..o + len).ok_or_else(|| io::Error::other("journal value length"))?;
+            let part = v.get_mut(o..o + len).ok_or(io::ErrorKind::InvalidData)?;
             flash.read(off, part)?;
             o += len;
         }
         if o != v.len() || kv_hash(&v) != e.hash {
-            return Err(io::Error::other(format!("journal value of {key} does not match its hash")));
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "the value does not match its hash"));
         }
         Ok(Some(v))
     }
@@ -558,6 +651,133 @@ mod tests {
         // Bits of the value cleared after it was committed (as a NOR write can).
         j.flash.get_mut().write(at + 10, &[0x00]).unwrap();
         assert!(j.kv_read("dev/x").is_err());
+    }
+
+    /// The state as the store's users see it: the records and every value.
+    fn logical(j: &Journal<MemFlash>) -> (Vec<Change>, Vec<(String, Vec<u8>)>) {
+        let kv = j.state().kv.keys().map(|k| (k.clone(), j.kv_read(k).unwrap().unwrap())).collect();
+        (j.state().snapshot_without_kv(), kv)
+    }
+
+    fn put(j: &mut Journal<MemFlash>, key: &str, v: &[u8]) {
+        j.commit_many(&HostState::kv_changes(key, v)).unwrap();
+    }
+
+    fn fc(limit: u32) -> Change {
+        Change::Fc(1, FcRecord { key_seq: 0, limit, generation: limit })
+    }
+
+    fn damage(j: &mut Journal<MemFlash>, key: &str, part: usize) {
+        let KvData::Flash(at) = &j.state().kv[key].data else { panic!("{key} in RAM") };
+        let at = at[part].0 + 3;
+        // Bits of a committed value cleared (as a NOR write can).
+        j.flash.get_mut().write(at, &[0x00]).unwrap();
+        assert!(j.kv_read(key).is_err(), "{key} damaged");
+    }
+
+    /// One value that cannot be read any more is left out of the next
+    /// snapshot; the compactions go on, and so do the frame counters and the
+    /// other values (one bad value used to stop every compaction: the
+    /// journal filled up for good).
+    #[test]
+    fn a_damaged_value_is_left_out_at_compaction() {
+        let mut j = Journal::open(MemFlash::new(32, 4096)).unwrap();
+        let mut last: Vec<Vec<u8>> = (0..10u8).map(|k| big(k, 1500 + usize::from(k) * 300)).collect();
+        for (k, v) in last.iter().enumerate() {
+            put(&mut j, &format!("dev/{k}"), v);
+        }
+        damage(&mut j, "dev/3", 0);
+        // A value of 3 parts damaged in its second: none of it is copied.
+        last[7] = big(0x77, 5000);
+        put(&mut j, "dev/7", &last[7]);
+        damage(&mut j, "dev/7", 1);
+        let generation = j.stats().generation;
+        for round in 0..400u32 {
+            j.commit(fc(round)).unwrap();
+            let k = [0, 1, 2, 4, 5, 6, 8, 9][round as usize % 8];
+            last[k] = big(round as u8 ^ k as u8, 1500 + k * 300);
+            put(&mut j, &format!("dev/{k}"), &last[k]);
+        }
+        let st = j.stats();
+        assert!(st.generation > generation + 5, "{st:?}");
+        assert!(st.live_sectors <= 17, "{st:?}");
+        let check = |j: &Journal<MemFlash>| {
+            assert_eq!(j.state().fc[0].unwrap().limit, 399);
+            assert_eq!(j.kv_read("dev/3").unwrap(), None);
+            assert_eq!(j.kv_read("dev/7").unwrap(), None);
+            for k in [0, 1, 2, 4, 5, 6, 8, 9] {
+                assert_eq!(j.kv_read(&format!("dev/{k}")).unwrap().as_ref(), Some(&last[k]), "dev/{k}");
+            }
+        };
+        check(&j);
+        let want = logical(&j);
+        let j = Journal::open(j.into_flash()).unwrap();
+        check(&j);
+        assert_eq!(logical(&j), want);
+        assert!(j.state().kv_pending.is_none());
+    }
+
+    /// A committed record damaged later is skipped at the next open; the
+    /// records after it in its sector still count.
+    #[test]
+    fn a_damaged_record_does_not_hide_the_records_after_it() {
+        let mut j = Journal::open(MemFlash::new(8, 4096)).unwrap();
+        put(&mut j, "dev/a", &big(1, 1000));
+        put(&mut j, "dev/b", &big(2, 600));
+        j.commit(fc(7)).unwrap();
+        put(&mut j, "dev/c", &big(3, 700));
+        damage(&mut j, "dev/b", 0);
+        let j = Journal::open(j.into_flash()).unwrap();
+        assert_eq!(j.stats().torn, 1);
+        assert_eq!(j.state().fc[0].unwrap().limit, 7);
+        assert_eq!(j.kv_read("dev/a").unwrap(), Some(big(1, 1000)));
+        assert_eq!(j.kv_read("dev/b").unwrap(), None);
+        assert_eq!(j.kv_read("dev/c").unwrap(), Some(big(3, 700)));
+    }
+
+    /// A power cut anywhere in a compaction keeps the state; the sectors of
+    /// the snapshot cut short are given back, and what is committed after
+    /// the restart survives the next one (it used to be taken for the rest
+    /// of the snapshot cut short, and lost).
+    #[test]
+    fn a_power_cut_during_compaction_keeps_the_values_and_what_follows() {
+        let mut j = Journal::open(MemFlash::new(16, 4096)).unwrap();
+        for k in 0..6u8 {
+            let n = [16, 100, 900, 2000, 2500, 4500][usize::from(k)];
+            put(&mut j, &format!("k/{k}"), &big(k, n));
+        }
+        j.commit(fc(1)).unwrap();
+        j.commit(Change::Device(dev(1))).unwrap();
+        let want = logical(&j);
+        let live = j.stats().live_sectors;
+        let flash = j.into_flash();
+        let mut cut_at = Vec::new();
+        for budget in (0..40_000).step_by(211) {
+            let mut f = flash.clone();
+            f.budget = Some(budget);
+            let mut j = Journal::open(f).unwrap();
+            let done = j.compact().is_ok();
+            let mut f = j.into_flash();
+            f.budget = None;
+            let mut j = Journal::open(f).unwrap();
+            assert_eq!(logical(&j), want, "budget {budget}");
+            if !done {
+                cut_at.push(budget);
+                assert!(j.stats().live_sectors <= live + 1, "budget {budget}: {:?}", j.stats());
+            }
+            j.commit(fc(2)).unwrap();
+            put(&mut j, "k/new", &big(9, 3000));
+            let j = Journal::open(j.into_flash()).unwrap();
+            assert_eq!(j.state().fc[0].unwrap().limit, 2, "budget {budget}");
+            assert_eq!(j.kv_read("k/new").unwrap(), Some(big(9, 3000)), "budget {budget}");
+            for (k, v) in &want.1 {
+                assert_eq!(j.kv_read(k).unwrap().as_ref(), Some(v), "budget {budget}: {k}");
+            }
+            if done {
+                break;
+            }
+        }
+        assert!(cut_at.len() > 20, "{cut_at:?}");
     }
 
     #[test]
