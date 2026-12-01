@@ -52,6 +52,7 @@
     "journal_generation": "<volatile>",
     "journal_live_sectors": "<volatile>",
     "journal_sectors": 32,
+    "refused": 0,
     "state": "ok",
     "used_bytes": "<volatile>",
     "volatile": false

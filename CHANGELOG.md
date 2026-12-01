@@ -222,9 +222,13 @@ install instructions and the list of merged pull requests. A pre-release
   and in the API reply where the API writes it), while frame counters,
   the network, the ownership tag and deletes are always written: the
   journal keeps room for them and for compacting its largest value.
-  `hub/system` `store` shows `used_bytes`, `capacity_bytes`, `fill_pct`
-  and `state` (`ok`, `almost_full` from 80 %, `full`); a `store` event
-  (topic `network`) tells when the state changes. A journal 0.4.x left
+  `hub/system` `store` shows `used_bytes`, `capacity_bytes`, `fill_pct`,
+  `refused` and `state` (`ok`, `almost_full` from 80 %, `full`: also
+  while records are refused, the fill then a little below 100 %); a
+  `store` event (topic `network`) tells when the state changes. A device
+  whose record is refused gets the warning `not_saved` (a "not saved"
+  badge in the web UI) and a `store_refused` event, once; it is written
+  again at every flush until it is taken. A journal 0.4.x left
   full is taken up again at the first start, with what 0.4.x still wrote
   after its snapshot failed (see the store entry above: the snapshot's
   other sectors are free again, frame counters raised if 0.4.x could not

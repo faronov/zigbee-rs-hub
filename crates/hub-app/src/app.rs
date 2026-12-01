@@ -1245,12 +1245,24 @@ impl Runner {
         }
     }
 
+    /// Devices whose record the store refused (`storage full`): the
+    /// warning `not_saved` (shown with the device) and an event (topic
+    /// `network`, `store_refused` with the `device`); cleared once the
+    /// record is taken.
+    fn note_unsaved(&mut self) {
+        for (id, on) in self.registry.take_unsaved() {
+            if self.engine.set_warning(&id, hub_devices::persist::NOT_SAVED, on) && on {
+                self.engine.network_event(serde_json::json!({"topic": "store_refused", "device": id}));
+            }
+        }
+    }
+
     /// The host store filling up: an event (topic `network`, `store`) when
     /// its state changes (`ok`, `almost_full` from 80 %, `full`), a log line
     /// when it is not `ok`.
     fn store_tick(&mut self) {
         let j = self.records.stats();
-        let state = crate::backend::store_state(j.fill_pct(), self.store_state);
+        let state = crate::backend::store_state(&j, self.store_state);
         let was = self.store_state.replace(state);
         if was == Some(state) || (was.is_none() && state == "ok") {
             return;
@@ -1899,6 +1911,7 @@ impl Runner {
         a.groups = self.engine.zg_merge_groups(&b.groups, now);
         let errors = self.registry.errors;
         self.registry.flush(&*self.records, &self.engine, now, true);
+        self.note_unsaved();
         let open = kv::with(&*self.records, |s| s.gate()) == hub_store::Gate::Open;
         a.stored = self.registry.loaded && open && self.registry.errors == errors;
         a.pending = self.engine.imported_pending();
@@ -1963,6 +1976,7 @@ impl Runner {
         self.pump_automations();
         self.note_removed(now);
         self.registry.flush(&*self.records, &self.engine, now, false);
+        self.note_unsaved();
         self.last.flush(&*self.records, &self.engine, now, false);
         self.removed.flush(&*self.records, now);
         let mut st = self.status.lock().unwrap();

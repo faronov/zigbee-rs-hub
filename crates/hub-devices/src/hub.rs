@@ -828,6 +828,25 @@ impl<T: ZigbeeTransport> Hub<T> {
         self.devices.get_mut(id)
     }
 
+    /// Sets or clears the warning `code` of a device (`device_updated`
+    /// when it changes); whether it changed.
+    pub fn set_warning(&mut self, id: &str, code: &str, on: bool) -> bool {
+        let Some(d) = self.devices.get_mut(id) else {
+            return false;
+        };
+        let has = d.cold.warnings.iter().any(|w| w == code);
+        if has == on {
+            return false;
+        }
+        if on {
+            d.cold.warnings.push(code.into());
+        } else if let Some(c) = d.cold.if_set() {
+            c.warnings.retain(|w| w != code);
+        }
+        self.emit(HubEvent::DeviceUpdated(id.to_string()));
+        true
+    }
+
     /// Entity by uid.
     pub fn entity(&self, uid: &str) -> Option<(&Device, &Entity)> {
         let dev = self.devices.get(device_of_uid(uid))?;

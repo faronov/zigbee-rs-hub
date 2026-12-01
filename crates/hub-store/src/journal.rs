@@ -125,6 +125,12 @@ pub struct JournalStats {
     /// The ring uses sectors beyond its base (earlier releases read only
     /// the base).
     pub extended: bool,
+    /// Values refused since open (`StorageFull`).
+    pub refused: u32,
+    /// A value as large as the last one refused would still be: the store
+    /// is full for it, whatever `fill_pct` says (the room is kept for
+    /// compacting and for what must be written).
+    pub refusing: bool,
 }
 
 impl JournalStats {
@@ -155,6 +161,9 @@ pub struct Journal<F: Flash> {
     /// After a compaction that failed, the next one waits for this sector
     /// sequence (no attempt at every commit).
     compact_from: u32,
+    refused: u32,
+    /// Bytes of the last value refused (0: none).
+    last_refused: u32,
 }
 
 fn pad4(n: u32) -> u32 {
@@ -242,6 +251,8 @@ impl<F: Flash> Journal<F> {
             appended: 0,
             torn: 0,
             compact_from: 0,
+            refused: 0,
+            last_refused: 0,
         };
         if let Some((from, begin_at)) = j.recover()? {
             j.drop_incomplete(from, begin_at)?;
@@ -517,7 +528,7 @@ impl<F: Flash> Journal<F> {
             if used > self.capacity(self.n, biggest) {
                 let total = self.seqs.len() as u32;
                 if used > self.capacity(total, biggest) {
-                    return Err(full());
+                    return Err(self.refuse(new));
                 }
                 self.n = total;
                 warn!(
@@ -531,10 +542,26 @@ impl<F: Flash> Journal<F> {
         let usable = self.size - SECTOR_HEADER;
         self.maintain(new.div_ceil(usable));
         if new > self.free_sectors() * usable + self.head.map_or(0, |(_, off)| self.size - off) {
-            return Err(full());
+            return Err(self.refuse(new));
         }
         let changes = self.plan(key, value);
-        self.commit_many(&changes)
+        self.commit_many(&changes)?;
+        if new >= self.last_refused {
+            self.last_refused = 0;
+        }
+        Ok(())
+    }
+
+    fn refuse(&mut self, bytes: u32) -> io::Error {
+        self.refused += 1;
+        self.last_refused = bytes;
+        full()
+    }
+
+    /// Whether a new value of `bytes` would be refused (by the room the
+    /// records may take; the sectors free follow once compacted).
+    fn refuses(&self, bytes: u32) -> bool {
+        self.used_bytes() + bytes > self.capacity(self.seqs.len() as u32, self.biggest().max(bytes))
     }
 
     /// The records that store `value` under `key` from the head on: one
@@ -777,6 +804,8 @@ impl<F: Flash> Journal<F> {
             used_bytes: self.used_bytes(),
             capacity_bytes: self.capacity(self.seqs.len() as u32, self.biggest()),
             extended: self.n > self.base,
+            refused: self.refused,
+            refusing: self.last_refused > 0 && self.refuses(self.last_refused),
         }
     }
 
@@ -1117,6 +1146,8 @@ mod tests {
         assert!(n >= 38, "{n} devices: {:?}", j.stats());
         let st = j.stats();
         assert!(st.fill_pct() >= 95, "{st:?}");
+        // Full for such a value, though the fill is below 100 %.
+        assert!(st.refusing && st.refused == 1, "{st:?}");
         // What must go still does, many times over.
         j.put("hub/owner", &big(3, 300), true).unwrap();
         for i in 0..500 {
@@ -1125,8 +1156,10 @@ mod tests {
         }
         // A value no larger than its old one, and deletes.
         j.put("st/zb:00124b0000000000", &big(7, 150), false).unwrap();
+        assert!(j.stats().refusing);
         j.kv_delete_for_test("dev/zb:00124b0000000001");
         j.kv_delete_for_test("dev/zb:00124b0000000002");
+        assert!(!j.stats().refusing, "{:?}", j.stats());
         j.put(&format!("dev/zb:00124b00{n:08x}"), &big(1, 2000), false).unwrap();
         let want = logical(&j);
         let j = Journal::open(j.into_flash()).unwrap();
