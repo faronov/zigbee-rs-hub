@@ -36,7 +36,7 @@ yet this backend) confirmed:
   answers 13, the host confirms 13).
 - Stack version 7.4.5.0 (`VERSION_INFO`: EmberZNet 7.4.5, build 0, type
   170 = 0xAA, GA).
-- `getEui64` (B0E8E8FFFE5D4D03), manufacturing tokens `STRING` "SONOFF" and
+- `getEui64` (the dongle's EUI-64), manufacturing tokens `STRING` "SONOFF" and
   `BOARD_NAME` "Dongle-M".
 - `networkInit` on the fresh NCP answers `NOT_JOINED`.
 - 115 200 Bd without flow control: no retransmission, NAK or CRC error over

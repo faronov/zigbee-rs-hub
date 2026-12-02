@@ -23,7 +23,7 @@ flashed over USB with hwlab esprom, SONOFF's bootloader and `ota_0` kept):
   `atomics` (0 lost on PSRAM and internal RAM), `stock`; LED blinks blue
   without network, button press flashes white.
 - MG24 (stock "1.0.0"): ASH v2, EZSP 13 after two version exchanges,
-  EmberZNet 7.4.5.0, EUI-64 `B0E8E8FFFE5D4D03`, mfg "SONOFF", board
+  EmberZNet 7.4.5.0, the dongle's EUI-64, mfg "SONOFF", board
   "Dongle-M", `networkInit` NOT_JOINED (no stored network), no ASH
   retransmissions or errors at 115200 Bd without flow control.
 - Gecko Bootloader v2.04.02 at 115200 Bd (menu: upload gbl / run / ebl
@@ -38,7 +38,7 @@ flashed over USB with hwlab esprom, SONOFF's bootloader and `ota_0` kept):
 - First boot: the automatic claim of `files` (4 blocks of SONOFF's data
   copied, 2.4 s); the app on the EZSP backend; internal heap 170 KiB free
   after start (minimum 166), PSRAM 1903 / 2048 KiB; no panic. Wi-Fi station
-  from the stored credentials; the hub formed its network (channel 20) and
+  from the stored credentials; the hub formed its network and
   runs as a second hub in Home Assistant.
 - **EZSP session start: 2.6 s** from the app's start to the session up
   with the network up (reset 2.2 s: an RST, the NCP's boot RSTACK, the RST
@@ -564,8 +564,8 @@ for a replacement:
   moves to the new firmware only under the same IEEE (below). The
   zigbee-rs NCP takes its IEEE as EmberZNet does: the custom EUI-64 token
   (user data page `0x0FE0_0002`) unless it is all `FF`, else DEVINFO; so the
-  coordinator IEEE stays the same either way (lab unit
-  `B0E8E8FFFE5D4D03`). It has no IEEE override from the host
+  coordinator IEEE stays the same either way (checked on
+  the lab unit). It has no IEEE override from the host
   (`IEEE_REWRITABLE`) yet.
 - **`EZSP_MFG_CTUNE`**: the crystal tuning SONOFF measured (unset: DEVINFO
   or the firmware's default, 100 on this board). The token lives in the

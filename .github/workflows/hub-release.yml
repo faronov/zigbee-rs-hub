@@ -43,9 +43,14 @@ name: Hub release
 # updater (safeboot) verifies it with the public key compiled in
 # (keys/release-manifest-ed25519.pub.pem, read by
 # crates/hub-update/build.rs; the step checks that the two belong
-# together). A tagged release fails without either: an updater is never
-# updated in the field, so one without the key would never check
-# signatures. Dry runs only warn and never sign (keys/README.md).
+# together). Strict mode (ALLOW_UNSIGNED "0" below): a tagged release fails
+# without either: an updater is never updated in the field, so one without
+# the key would never check signatures. ALLOW_UNSIGNED "1" (until the key
+# exists): a tagged release without them only warns, and its manifest
+# (`"signature": "unsigned"`) and release notes say it is unsigned; its
+# updater reports releases `unchecked` until it is reflashed over USB. A
+# release is signed whenever the secret exists. Dry runs only warn and
+# never sign (keys/README.md).
 #
 # Dongle Max assets: on by default; the repository variable
 # HUB_RELEASE_DONGLEM=false leaves them out of a tagged release (the
@@ -123,6 +128,12 @@ env:
     # Release builds (firmware/espapp/build.rs): their crash reports name the
     # release's ELF archive. Not for dry runs, whose ELFs are not published.
     ZRH_RELEASE: ${{ github.event_name == 'push' && '1' || '0' }}
+    # "1": a tagged release without the release signing key (the committed
+    # keys/release-manifest-ed25519.pub.pem, the secret
+    # RELEASE_MANIFEST_SIGNING_KEY) is published unsigned, with warnings and
+    # the unsigned marker in its manifest and notes. "0": strict, it fails.
+    # Set "0" once the key exists (keys/README.md).
+    ALLOW_UNSIGNED: "1"
 
 jobs:
     build:
@@ -143,6 +154,7 @@ jobs:
                   GH_TOKEN: ${{ github.token }}
                   DONGLEM_VAR: ${{ vars.HUB_RELEASE_DONGLEM }}
                   DONGLEM_INPUT: ${{ inputs.donglem }}
+                  HAS_SIGNING_KEY: ${{ secrets.RELEASE_MANIFEST_SIGNING_KEY != '' }}
               run: |
                   set -euo pipefail
                   cargo_version() { sed -n 's/^version = "\(.*\)"$/\1/p' "$1" | head -1; }
@@ -173,9 +185,22 @@ jobs:
                   }
                   check_app hub tbr-hub tbr-hub
                   # The updater (zrh-safeboot) is never updated in the field: one built without the release
-                  # key would install unchecked releases for good (keys/README.md).
+                  # key installs unchecked releases until it is reflashed over USB (keys/README.md).
+                  # ALLOW_UNSIGNED=1 publishes such a release with warnings; 0 fails it.
+                  unsigned() {
+                    if [ "$dry_run" = false ] && [ "$ALLOW_UNSIGNED" = 1 ]; then
+                      echo "::warning::$1; ALLOW_UNSIGNED=1: released unsigned (keys/README.md)"
+                    else
+                      fail "$1"
+                    fi
+                  }
                   [ -f keys/release-manifest-ed25519.pub.pem ] \
-                    || fail "keys/release-manifest-ed25519.pub.pem is not committed: this release's updater would never check release signatures (keys/README.md)"
+                    || unsigned "keys/release-manifest-ed25519.pub.pem is not committed: this release's updater never checks release signatures"
+                  signed=false
+                  if [ "$dry_run" = false ]; then
+                    if [ "$HAS_SIGNING_KEY" = true ]; then signed=true
+                    else unsigned "RELEASE_MANIFEST_SIGNING_KEY is not set: release-manifest.json is unsigned"; fi
+                  fi
                   [ "$(cargo_version firmware/linux/Cargo.toml)" = "$version" ] \
                     || { echo "::error::$tag but firmware/linux/Cargo.toml has $(cargo_version firmware/linux/Cargo.toml)"; exit 1; }
                   awk '$0 == "name = \"zigbee-rs-hub\"" {getline; print}' Cargo.lock | grep -qx "version = \"$version\"" \
@@ -207,6 +232,7 @@ jobs:
                     echo "version=$version"
                     echo "tag=$tag"
                     echo "dry_run=$dry_run"
+                    echo "signed=$signed"
                     echo "donglem=$donglem"
                     echo "boards=$([ "$donglem" = true ] && echo all || echo tbr)"
                     echo "prerelease=$([[ "$version" == *-* ]] && echo true || echo false)"
@@ -299,22 +325,21 @@ jobs:
                   pip install --quiet "esptool==${ESPTOOL_VERSION}"
                   command -v zstd >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q zstd; }
                   toolchain=$(jq -cn --arg rust "esp $XTENSA_RUST" --arg esptool "$ESPTOOL_VERSION" '{"xtensa-rust": $rust, esptool: $esptool, "esp-idf": "v5.5.1"}')
+                  unsigned=()
+                  [ "${{ steps.meta.outputs.signed }}" = true ] || unsigned=(--unsigned)
                   python3 tools/release-images.py --version "${{ steps.meta.outputs.version }}" --tag "${{ steps.meta.outputs.tag }}" \
                     --commit "$GITHUB_SHA" --date "${{ steps.meta.outputs.date }}" --toolchain "$toolchain" \
-                    --boards "${{ steps.meta.outputs.boards }}" --elf-archive --out dist
+                    --boards "${{ steps.meta.outputs.boards }}" --elf-archive "${unsigned[@]}" --out dist
                   ls -l dist
+            # A tagged release with the secret (without it the meta step failed it or, ALLOW_UNSIGNED=1,
+            # marked it unsigned).
             - name: Sign the release manifest
-              if: steps.meta.outputs.dry_run != 'true'
+              if: steps.meta.outputs.signed == 'true'
               env:
                   RELEASE_MANIFEST_SIGNING_KEY: ${{ secrets.RELEASE_MANIFEST_SIGNING_KEY }}
               run: |
                   set -euo pipefail
                   pub=keys/release-manifest-ed25519.pub.pem
-                  if [ -z "$RELEASE_MANIFEST_SIGNING_KEY" ]; then
-                    # Updaters with the key refuse an unsigned release: a release they cannot install.
-                    echo "::error::RELEASE_MANIFEST_SIGNING_KEY is not set: release-manifest.json would be unsigned (keys/README.md)"
-                    exit 1
-                  fi
                   key="$RUNNER_TEMP/manifest-key.pem"
                   (umask 077 && printf '%s\n' "$RELEASE_MANIFEST_SIGNING_KEY" >"$key")
                   trap 'rm -f "$key"' EXIT

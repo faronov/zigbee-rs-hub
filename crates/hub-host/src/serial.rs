@@ -89,7 +89,7 @@ pub const SEGGER_VID: u16 = 0x1366;
 pub const JLINK_WRITE_CHUNK: usize = 64;
 /// The largest write chunk that can be set.
 pub const MAX_WRITE_CHUNK: usize = 4096;
-/// In the USB names of SEGGER's probes (`/dev/serial/by-id/usb-SEGGER_J-Link_000683221804-if00`).
+/// In the USB names of SEGGER's probes (`/dev/serial/by-id/usb-SEGGER_J-Link_<serial>-if00`).
 const JLINK_NAME: &str = "SEGGER_J-Link";
 
 /// How many bytes of a frame go into one write: `auto`, or a number.

@@ -103,6 +103,12 @@ class NotesTests(unittest.TestCase):
         m = {**MANIFEST, "boards": MANIFEST["boards"][:1]}
         self.assertNotIn("Dongle Max", release_notes.notes(m, CHANGELOG, require=True))
 
+    def test_unsigned_release_says_so_before_its_changelog(self):
+        text = release_notes.notes({**MANIFEST, "signature": "unsigned"}, CHANGELOG, require=True)
+        self.assertIn("**Unsigned release:**", text)
+        self.assertLess(text.index("Unsigned release"), text.index("Crash fix."))
+        self.assertNotIn("Unsigned release", release_notes.notes(MANIFEST, CHANGELOG, require=True))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -5,8 +5,8 @@
 //! simulated NCP (`--sim`) for a fast development loop.
 //!
 //! ```text
-//! hubctl --serial /dev/cu.usbmodem7CDFA1FE67F01 --read-only status
-//! hubctl --sim form --channel 17
+//! hubctl --serial /dev/cu.usbmodem<MAC>1 --read-only status
+//! hubctl --sim form --channel <11-26>
 //! hubctl --serial … --store hubdata.bin fw-update ncp.bin --version 0x00010100
 //! hubctl --backend znp --serial /dev/cu.usbserial-0001 --store hubdata.bin serve
 //! hubctl --tcp 192.168.1.20:6638 --baud 115200 serve

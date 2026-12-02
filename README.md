@@ -443,13 +443,13 @@ hwlab's JTAG/flash access to the S3) is gone** — see Recovery.
 
 ### USB interface
 
-VID 0x303a, PID 0x4002, serial = S3 factory MAC (e.g. `7CDFA1FE67F0`).
+VID 0x303a, PID 0x4002, serial = the S3's factory MAC (12 hex digits, `<MAC>` below).
 macOS names the ports after the serial and interface number:
 
 | Port (this board) | Function |
 |---|---|
-| `/dev/cu.usbmodem7CDFA1FE67F01` | CDC 0: transparent bridge to the H2 UART |
-| `/dev/cu.usbmodem7CDFA1FE67F03` | CDC 1: control console (text, any baud) |
+| `/dev/cu.usbmodem<MAC>1` | CDC 0: transparent bridge to the H2 UART |
+| `/dev/cu.usbmodem<MAC>3` | CDC 1: control console (text, any baud) |
 
 CDC 0:
 
@@ -536,14 +536,14 @@ its flash; 256 KiB bulk transfers, 128 KiB for the stall case):
 
 ### Flashing the H2 through the bridge (for the zrhp-ncp work)
 
-Port `/dev/cu.usbmodem7CDFA1FE67F01`, esptool's default reset (the bridge is
+Port `/dev/cu.usbmodem<MAC>1`, esptool's default reset (the bridge is
 not PID 0x1001, so esptool uses its classic/UnixTight DTR/RTS sequence, which
 the bridge maps to EN/BOOT). The ROM syncs at 115 200, then esptool switches
 to `-b`:
 
 ```sh
-esptool --chip esp32h2 --port /dev/cu.usbmodem7CDFA1FE67F01 flash-id
-esptool --chip esp32h2 --port /dev/cu.usbmodem7CDFA1FE67F01 -b 460800 \
+esptool --chip esp32h2 --port /dev/cu.usbmodem<MAC>1 flash-id
+esptool --chip esp32h2 --port /dev/cu.usbmodem<MAC>1 -b 460800 \
   write-flash --flash-size 4MB 0x0 bootloader.bin 0x8000 partition-table.bin 0x10000 app.bin
 # --after hard-reset (default) boots the new image: RTS pulse with DTR released.
 ```
@@ -576,21 +576,21 @@ Phase 0 keeps the stock partition table and bootloader and replaces only
 (0.1.2 → 0.1.3 on 2026-11-18):
 
 1. Bridge console: `s3 usj` (or `s3 download`, or `stty -f
-   /dev/cu.usbmodem7CDFA1FE67F03 1200`). The bridge ports vanish and
-   `espusbjtag/303a:1001:7C_DF_A1_FE_67_F0` / `uart/cu.usbmodem1474301`
+   /dev/cu.usbmodem<MAC>3 1200`). The bridge ports vanish and
+   `espusbjtag/303a:1001:<MAC_WITH_UNDERSCORES>` / `uart/cu.usbmodem…`
    appear within about 1 s. The app keeps running with the bridge off.
 2. hwlab's program guard needs a verified backup that matches the current
    flash, so take one first (both cores are halted for it), then program:
 
    ```sh
-   hwlab target flash backup --yes --device espusbjtag/303a:1001:7C_DF_A1_FE_67_F0 --arg dir=$DIR
-   hwlab target flash program --yes --device espusbjtag/303a:1001:7C_DF_A1_FE_67_F0 \
+   hwlab target flash backup --yes --device espusbjtag/303a:1001:<MAC_WITH_UNDERSCORES> --arg dir=$DIR
+   hwlab target flash program --yes --device espusbjtag/303a:1001:<MAC_WITH_UNDERSCORES> \
      --config allow_flash=true --config allow_erase=true \
      --arg path=$HOME/.hwlab/artifacts/zigbee-rs-hub/tbr-bridge-<ver>-app.bin --arg address=0x20000 \
      --arg confirm=program-flash --arg backup=$DIR/esp-flash-5e4016-4096K-<sha>.bin
    ```
 3. Boot it with the USJ's RTS reset through hwlab's `uart` plugin (MCP):
-   `capture_start` on `uart/cu.usbmodem1474301` (baud 115200, no `dtr`/`rts`
+   `capture_start` on `uart/cu.usbmodem…` (the S3's USJ) (baud 115200, no `dtr`/`rts`
    config), then `device_invoke uart SerialTransport.set_lines {dtr:false,
    rts:false}`. Opening the port asserts both lines; dropping DTR first
    passes through (DTR=0, RTS=1) = reset, and releasing RTS boots the app.
@@ -755,9 +755,9 @@ partition table is a separate, explicit step.
 
 ```sh
 cargo run -p hubctl -- --sim status                     # simulated NCP
-cargo run -p hubctl -- --sim form --channel 17
-hubctl --serial /dev/cu.usbmodem7CDFA1FE67F01 --read-only status   # real NCP, observe only
-hubctl --serial … --store hubdata.bin form --channel 17            # store in a file
+cargo run -p hubctl -- --sim form --channel <11-26>
+hubctl --serial /dev/cu.usbmodem<MAC>1 --read-only status   # real NCP, observe only
+hubctl --serial … --store hubdata.bin form --channel <11-26>      # store in a file
 hubctl --serial … fw-update ncp.bin --version 0x00010100           # stream, trial boot, confirm
 hubctl --serial … soak 60                                          # echoes across NCP resets
 hubctl --serial /dev/ttyACM0 --baud 1000000 soak 60 --echo-size 64 --echo-depth 8   # larger frames, 8 echoes batched
@@ -802,13 +802,13 @@ The stock table's `ota_0` (1.6 MB) holds either.
   a torn record.
 - Hardware, 2026-11-20, `hubctl --read-only` on macOS through bridge 0.2.2
   to the shared H2 NCP (quick checks only): session at 921 600 in ~15 ms,
-  `SYS_NEGOTIATE`/`SYS_GET_INFO` (fw 0.1.0, 4 MB flash, RTS/CTS), PAN 0x1C06
-  on channel 17 up, slots (0: 0x00010000 running, 1: 0x00010001 inactive),
+  `SYS_NEGOTIATE`/`SYS_GET_INFO` (fw 0.1.0, 4 MB flash, RTS/CTS), the
+  network up, slots (0: 0x00010000 running, 1: 0x00010001 inactive),
   frame counters; 200 `SYS_ECHO`s, mean 11.4 ms, worst 15 ms, no
   retransmissions (the NCP's ACK arrives ~7 ms after a request over the USB
   bridge; the host core adds < 1 ms, 0.7 ms against the simulated NCP).
 - Hardware, 2026-11-20 (board handed over for the hub runs; H2 = master
-  NCP BR image, PAN 0x1C06, channel 17, the C6 sensor 0x93B2 joined):
+  NCP BR image, its network formed, a C6 test sensor joined):
   - `hubctl` with a store on macOS through the bridge: adopted the NCP's
     network; a 600 s soak with three H2 EN resets from the bridge console
     found that a rebooted NCP reports its network **formed but down**
@@ -925,7 +925,7 @@ stack (high water logged after each job); a 5-pass scan with two sessions
 reading diagnostics meanwhile runs, the extra reads are refused as low
 memory. Kept job results take at most 8 KB. On the hwlab board (2026-11-21): `hub/system`, `hub/logs`,
 `hub/reboot`, the network map (the C6 as the coordinator's child), backup,
-and channel change 17 → 25 → 17 (about 9 s each; the C6 followed within a
+and channel change to another channel and back (about 9 s each; the C6 followed within a
 minute) work; `hub/wifi/set` and `hub/mode/set` were not tried on the shared
 board. The first try of `network/diagnostics` there ran the heap out
 (minimum free 12.7 KB, then an abort and a reboot: its result was a
@@ -1263,8 +1263,8 @@ server purge the least recently used socket — the Home Assistant
 WebSocket — at its limit, now 7). Then: WebSocket ping/pong median 27 ms,
 `hub/info` median 57 ms / p90 73 ms (the Mac's own Wi-Fi: ~17 ms to the
 access point). PTA: the H2 NCP image does not implement it (no `PTA_COEX`
-capability), so `coex_enable` is not sent; Wi-Fi is on channel 11, Zigbee
-on 17 (no overlap). On macOS, Local Network privacy
+capability), so `coex_enable` is not sent; Wi-Fi and Zigbee were on
+channels that do not overlap. On macOS, Local Network privacy
 may block an unsigned `hubctl` from reaching LAN addresses ("No route to
 host" while `curl` works): allow it in System Settings, or relay through
 `nc` on localhost.

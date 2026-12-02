@@ -41,8 +41,18 @@ git add keys/release-manifest-ed25519.pub.pem   # commit it: the next build chec
 ```
 
 The release workflow verifies its signature with this file and fails on
-a mismatch (the secret and the committed key must be one pair). A tagged
-release fails without the committed public key or without the secret:
-the updater is never updated in the field, so one built without the key
-would never check signatures. Dry runs and CI only warn. Release both
-repositories once with the secret before shipping a hub with the key.
+a mismatch (the secret and the committed key must be one pair).
+
+**Unsigned releases for now.** Neither the key nor the secret exists yet:
+`hub-release.yml` has `ALLOW_UNSIGNED: "1"`, so a tagged release without
+them is published with warnings, its `release-manifest.json` carries
+`"signature": "unsigned"` and its notes say so (hub 0.5.0 is such a
+release). Its updater is built without a key and installs every release
+`unchecked`; the updater is never updated in the field, so **a unit whose
+updater was built without a key stays `unchecked` until the updater itself
+is reflashed over USB** (the web flasher's install or esptool's
+`zrh-safeboot-…` write, keeping `nvs` and `hubdata`) from a release built
+with the key. Once the key exists, set `ALLOW_UNSIGNED: "0"` (strict): a
+tagged release then fails without the committed public key or without the
+secret. Dry runs and CI only warn either way. Release both repositories
+once with the secret before shipping a hub with the key.

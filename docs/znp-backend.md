@@ -461,21 +461,21 @@ backdoor), then driven by `hubctl --backend znp --serial
 - **Resume**: a stored network comes up as `STARTUP_FROM_APP` "restored",
   `STATE_CHANGE_IND` 9, then BDB notifications 13 (network restored) and
   8 (formation failure: normal after a restore, zigpy-znp notes it).
-- **Forming**: on channel 25 in 4 s once the endpoints wait for the
-  network (90 s before, with them registered). On channel 15 (Wi-Fi
-  nearby, energy 120/255) 56 s once, and twice not within 150 s in a
+- **Forming**: on a quiet channel in 4 s once the endpoints wait for the
+  network (90 s before, with them registered). On a channel with Wi-Fi
+  nearby (energy 120/255) 56 s once, and twice not within 150 s in a
   bare MT script: hence the 120 s timeout and the late take-up.
-- **Energy scan**: 16 channels in 2.5 s; channels 21–23 busy (Wi-Fi), 25
-  the quietest. Both `ZDO_MGMT_NWK_UPDATE_NOTIFY` and the raw notify
+- **Energy scan**: 16 channels in 2.5 s; the channels under the lab's
+  Wi-Fi busy. Both `ZDO_MGMT_NWK_UPDATE_NOTIFY` and the raw notify
   arrive (one result).
 - **Permit join** (60 s, then 0): `ZDO_MGMT_PERMIT_JOIN_REQ` 0xFFFC,
   `ZDO_MGMT_PERMIT_JOIN_RSP` success; no `ZDO_PERMIT_JOIN_IND`.
 - **Groups**: `ZDO_EXT_ADD_GROUP` endpoint 1, group 1: success.
 - **TX power** 5 dBm: success, applied again after a channel change.
-- **Channel change** 25 → 24: update ID 1, the NIB on 24.
+- **Channel change**: update ID 1, the NIB on the new channel.
 - **Tables**: Mgmt_Lqi to the coordinator (no neighbors yet).
-- **Backup and restore**: a backup of the network (24, PAN 0x0893), then
-  another network formed (channel 15), then the backup restored with
+- **Backup and restore**: a backup of the network, then
+  another network formed (another channel), then the backup restored with
   `force` and `confirm` in ~35 s: extended PAN ID, PAN ID, channel,
   update ID, key and TCLK seed equal to the backup's; the NWK frame
   counter started at 12 501 (`floor_raised`: above the replaced
@@ -485,12 +485,12 @@ backdoor), then driven by `hubctl --backend znp --serial
   - `zigbee-rs-hub --radio /dev/cu.usbserial-0001 --probe`, without and
     with `--reset dtr-rts`, and `hubctl --serial … probe`: EZSP and ZRHP
     probes unanswered, then "Z-Stack 3.x.0 20250321 (MT 2.7.1, transport
-    2), IEEE 00124b0020cd1d7d" in 5.1 to 5.6 s; no reset, no BSL. With
+    2), IEEE 00124b00…" in 5.1 to 5.6 s; no reset, no BSL. With
     the stick's MT receiver left inside a frame first (`FE FF …` written
     to it), `hubctl --serial … --baud 115200 probe` and `--probe` found it
     too (6.6 s: the pings after the 256 skip bytes).
   - `backend = auto` on the serial port: the same, the session up 9.1 s
-    after the start, the network on channel 24, PAN 0x0893, `owned`;
+    after the start, the network up, `owned`;
     `hub/info` `ncp_fw` as above.
   - Behind a serial-over-TCP bridge on the same computer (the Python
     bridge of `docs/remote-radio.md`, `stream_server`'s semantics):

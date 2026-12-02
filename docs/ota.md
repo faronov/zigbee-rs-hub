@@ -508,7 +508,7 @@ Lab BR board, S3 N4R8 (octal PSRAM), 4 MB dev layout, H2 NCP 0.1.2. Image
 build `--features ota` (`mqtt,ota`), octal, 2 880 464 B, app only at
 0x10000. Console `hub atomics`: Rust `AtomicU32` on PSRAM 200 000 /
 200 000, 0 lost. C6 sensor (zigbee-rs master, 0x6D6B / 0x0001 / v3, hw 1,
-sleepy) on PAN 0x1C06 ch 17 with an IKEA remote; files built with
+sleepy) on the lab network with an IKEA remote; files built with
 zigbee-rs master 15ee9550 (`create-esp32-ota.py 4` / `5`, 399 618 /
 399 634 B). **Result: all steps pass, two full downloads, no panic.**
 
@@ -541,7 +541,7 @@ Lab BR board, S3 N4R8 (8 MB octal PSRAM), 4 MB dev layout. Image
 `zigbee-ota` 6d09647 (rebased on main 0.1.8), octal variant
 (`sdkconfig.octal`, `-opi`), 2 662 592 B, app only at 0x10000 (`nvs`,
 `hubdata` kept). H2 NCP 0.1.0 (caps 0xD683B8, `asdu_max` 82). C6 sensor
-child 0x93B2 (PAN 0x1C06, ch 17), Home Assistant connected.
+as a child, Home Assistant connected.
 **Result: all steps pass; one unexplained hub panic (below).**
 
 | Step | Result |
@@ -582,7 +582,7 @@ the USJ secondary console in TinyUSB mode) and a comparable soak of main
 2026-11-22, lab BR board (S3 without PSRAM, 4 MB dev layout), H2 NCP 0.1.0
 (zigbee-rs master 67fcb086, caps 0xD683B8, `max_asdu` 82), C6 sensor
 (`esp32c6-sensor` 0.1.0, light-sleep SED, firmware from before 0x6D6B) as
-child 0x93B2 of PAN 0x1C06 on channel 17. Home Assistant's integration stayed
+a child of the lab network. Home Assistant's integration stayed
 connected (one more API session). **Result: FAIL**, the hub runs out of heap.
 
 | Step | Result |

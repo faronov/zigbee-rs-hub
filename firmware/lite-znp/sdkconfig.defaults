@@ -2,4 +2,4 @@
 # zrh-lite's settings (firmware/lite/sdkconfig.defaults, applied before
 # this file), its partition tables (firmware/lite/partitions*.csv) and
 # bootloader; only the image's name differs.
-CONFIG_APP_PROJECT_VER="zrh-lite-znp-0.4.4"
+CONFIG_APP_PROJECT_VER="zrh-lite-znp-0.5.0"
