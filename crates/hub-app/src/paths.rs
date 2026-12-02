@@ -18,6 +18,7 @@
 use std::time::Instant;
 
 use hub_coord::ApsIndication;
+use hub_devices::hub::ApiError;
 
 use crate::jw::Jw;
 use crate::topology::Known;
@@ -30,6 +31,13 @@ pub const AGE_OUT_S: u32 = 24 * 3600;
 const NONE: u16 = 0xFFFF;
 const NO_ROUTE: u8 = 0xFF;
 const ZDO_DEVICE_ANNCE: u16 = 0x0013;
+
+/// The IEEE a Device_annce announces (the frame's source is its new
+/// address).
+pub fn announced(i: &ApsIndication) -> Option<u64> {
+    let p = i.payload.get(3..11).filter(|_| i.profile == 0 && i.cluster == ZDO_DEVICE_ANNCE)?;
+    Some(u64::from_le_bytes(p.try_into().ok()?))
+}
 
 /// A device's address (not the coordinator, not a broadcast).
 fn device(nwk: u16) -> bool {
@@ -401,76 +409,63 @@ impl Snapshot {
     }
 
     /// `paths`: one object per device.
+    /// `paths`: one object per device; fields without a value are left
+    /// out.
     fn write_paths(&self, w: &mut Jw) {
         let age = |t: u32| self.now.saturating_sub(t);
         w.key("paths").arr();
         for e in &self.entries {
-            w.obj().key("nwk").num(e.nwk).key("path");
-            let path = e.path();
-            match &path {
-                Some((p, ..)) => {
-                    w.arr();
-                    for n in p {
-                        w.num(n);
-                    }
-                    w.end_arr();
+            w.obj().key("nwk").num(e.nwk);
+            if let Some((p, exact, at)) = e.path() {
+                w.key("path").arr();
+                for n in p {
+                    w.num(n);
                 }
-                None => {
-                    w.null();
+                w.end_arr().key("exact").num(exact).key("path_age_s").num(age(at));
+            }
+            if let Some(r) = e.relays() {
+                w.key("relays").arr();
+                for n in r {
+                    w.num(n);
+                }
+                w.end_arr();
+                if usize::from(e.n) > MAX_RELAYS {
+                    w.key("relays_cut").num(usize::from(e.n) - MAX_RELAYS);
+                }
+                w.key("route_age_s").num(age(e.routed));
+            }
+            if e.hop != NONE {
+                w.key("last_hop").num(e.hop);
+            }
+            if e.sampled {
+                w.key("lqi").num(e.lqi);
+                if e.rssi != ApsIndication::RSSI_UNKNOWN {
+                    w.key("rssi").num(e.rssi);
                 }
             }
-            w.key("exact").num(path.as_ref().is_some_and(|p| p.1));
-            w.key("path_age_s");
-            match &path {
-                Some((_, _, at)) => w.num(age(*at)),
-                None => w.null(),
-            };
-            w.key("relays");
-            match e.relays() {
-                Some(r) => {
-                    w.arr();
-                    for n in r {
-                        w.num(n);
-                    }
-                    w.end_arr();
-                    if usize::from(e.n) > MAX_RELAYS {
-                        w.key("relays_cut").num(usize::from(e.n) - MAX_RELAYS);
-                    }
-                    w.key("route_age_s").num(age(e.routed));
-                }
-                None => {
-                    w.null().key("route_age_s").null();
-                }
-            }
-            w.key("last_hop");
-            if e.hop == NONE { w.null() } else { w.num(e.hop) };
-            w.key("lqi");
-            if e.sampled { w.num(e.lqi) } else { w.null() };
-            w.key("rssi");
-            if e.sampled && e.rssi != ApsIndication::RSSI_UNKNOWN { w.num(e.rssi) } else { w.null() };
             w.key("frames").num(e.frames).key("records").num(e.records).key("age_s").num(age(e.seen));
             w.end_obj();
         }
         w.end_arr();
     }
 
-    /// The fields of a passive link (after `source`/`target`, which name
+    /// The fields of a passive link besides `source`, `target` (which name
     /// `to` and `from`: the receiver reports the sender, as the active
-    /// map's links read).
+    /// map's links read), `origin` and `lqi`; `rssi` only when known.
     pub fn write_link_fields(w: &mut Jw, x: &Edge) {
         w.key("exact").num(x.exact).key("count").num(x.count).key("devices").num(x.devices).key("age_s").num(x.age_s);
-        w.key("rssi");
-        match x.rssi {
-            Some(r) => w.num(r),
-            None => w.null(),
-        };
+        if let Some(r) = x.rssi {
+            w.key("rssi").num(r);
+        }
     }
 
     /// The `network/paths` result: the passive map in the shape of the
-    /// active one (`nodes`, `links`, `notes`) with `paths`.
-    pub fn write_map(&self, w: &mut Jw, known: &[Known], coord_ieee: Option<[u8; 8]>, time: f64, notes: &[&str]) {
+    /// active one (`nodes`, `links`, `notes`) with `paths`; fields without
+    /// a value are left out. `omitted`: devices left out (the reply limit).
+    pub fn write_map(&self, w: &mut Jw, known: &[Known], coord_ieee: Option<[u8; 8]>, time: f64, notes: &[&str], omitted: usize) {
         let relays = self.relays();
         w.obj().key("time").num(time).key("capacity").num(self.capacity).key("evicted").num(self.evicted).key("age_out_s").num(AGE_OUT_S);
+        w.key("omitted").num(omitted);
         w.key("nodes").arr();
         for n in self.nodes() {
             let k = known.iter().find(|k| k.nwk == Some(n) && n != 0);
@@ -482,21 +477,24 @@ impl Snapshot {
                 (_, Some(k)) if k.end_device => "end_device",
                 _ => "unknown",
             };
-            w.obj().key("nwk").num(n);
-            w.opt_str("ieee", ieee.as_deref());
-            w.key("type").str(ty);
-            w.opt_str("device", k.map(|k| k.id.as_str()));
-            w.opt_str("name", k.and_then(|k| k.name.as_deref()));
-            w.key("scanned").num(false).end_obj();
+            w.obj().key("nwk").num(n).key("type").str(ty);
+            if let Some(i) = &ieee {
+                w.key("ieee").str(i);
+            }
+            if let Some(k) = k {
+                w.key("device").str(&k.id);
+                if let Some(name) = &k.name {
+                    w.key("name").str(name);
+                }
+            }
+            w.end_obj();
         }
         w.end_arr().key("links").arr();
         for x in self.edges() {
-            w.obj().key("source").num(x.to).key("target").num(x.from).key("lqi");
-            match x.lqi {
-                Some(q) => w.num(q),
-                None => w.null(),
-            };
-            w.key("relationship").null().key("depth").null().key("origin").str("passive");
+            w.obj().key("source").num(x.to).key("target").num(x.from).key("origin").str("passive");
+            if let Some(q) = x.lqi {
+                w.key("lqi").num(q);
+            }
             Self::write_link_fields(w, &x);
             w.end_obj();
         }
@@ -506,11 +504,40 @@ impl Snapshot {
         for n in notes {
             w.str(n);
         }
+        if omitted > 0 {
+            w.str("the devices heard longest ago are left out: the reply is kept within the client's send budget");
+        }
         w.end_arr().end_obj();
     }
 
-    /// Bytes [`write_map`](Self::write_map) takes, about (490 B a device
-    /// with a name, behind two relays).
+    /// Keeps the `n` most recently heard devices.
+    fn keep_freshest(&mut self, n: usize) {
+        self.entries.sort_unstable_by_key(|e| std::cmp::Reverse(e.seen));
+        self.entries.truncate(n);
+        self.entries.sort_unstable_by_key(|e| e.nwk);
+    }
+
+    /// The `network/paths` result frame for request `id`, at most `limit`
+    /// bytes (`Resources::paths_reply_bytes`: three quarters of a client's
+    /// send budget, the rest for frames already queued to it): the devices
+    /// heard longest ago are left out until it fits (a full table with
+    /// PSRAM takes up to ~135 KB).
+    pub fn reply(mut self, id: u64, known: &[Known], coord_ieee: Option<[u8; 8]>, time: f64, notes: &[&str], limit: usize) -> Result<String, ApiError> {
+        let heard = self.entries.len();
+        loop {
+            let mut w = Jw::result(id, self.json_size().min(limit))?;
+            self.write_map(&mut w, known, coord_ieee, time, notes, heard - self.entries.len());
+            let text = w.finish()?;
+            if text.len() <= limit || self.entries.is_empty() {
+                return Ok(text);
+            }
+            let keep = (self.entries.len() * limit / text.len()).min(self.entries.len() - 1);
+            self.keep_freshest(keep);
+        }
+    }
+
+    /// Bytes [`write_map`](Self::write_map) takes, about (520 B a device
+    /// with a long name, behind two relays).
     pub fn json_size(&self) -> usize {
         256 + 500 * self.entries.len()
     }
@@ -523,6 +550,8 @@ fn be(ieee: &[u8; 8]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::Value as J;
+
     use super::*;
 
     fn ind(src: u16, last_hop: Option<u16>, lqi: u8, rssi: i8) -> ApsIndication {
@@ -664,6 +693,40 @@ mod tests {
         t.rejoined(0x1111);
         let s = t.snapshot_at(3);
         assert_eq!((s.len(), path(&s, 0x1111)), (1, None));
+    }
+
+    /// A full table of devices behind two routers each, with long names:
+    /// the reply stays within the limit (with PSRAM: 96 KiB, below the
+    /// client's 128 KiB send budget), the devices heard longest ago are
+    /// the ones left out, and it says so.
+    #[test]
+    fn a_full_table_replies_within_the_limit() {
+        let limit = hub_core::resources::Resources::for_psram(1).paths_reply_bytes();
+        let mut t = Paths::new(256);
+        let mut known = Vec::new();
+        for n in 0..256u16 {
+            let nwk = 0x1000 + n;
+            let (r1, r2) = (0x1000 + (n + 1) % 256, 0x1000 + (n + 2) % 256);
+            t.route_record_at(nwk, &[r1, r2], u32::from(n));
+            t.frame_at(&ind(nwk, Some(r2), 150, -70), u32::from(n));
+            let ieee = 0x00158d0001000000 | u64::from(n);
+            known.push(Known { ieee, nwk: Some(nwk), id: format!("zb:{ieee:016x}"), name: Some(format!("Living room radiator thermostat {n}")), router: true, end_device: false });
+        }
+        let reply = |s: Snapshot, limit| -> J { serde_json::from_str(&s.reply(7, &known, Some([1; 8]), 1.0, &["note"], limit).unwrap()).unwrap() };
+        let full = t.snapshot_at(300);
+        let r = reply(full.clone(), limit);
+        let text = full.clone().reply(7, &known, Some([1; 8]), 1.0, &[], limit).unwrap();
+        assert!(text.len() <= limit, "{} B", text.len());
+        let paths = r["result"]["paths"].as_array().unwrap();
+        let omitted = r["result"]["omitted"].as_u64().unwrap() as usize;
+        assert_eq!(paths.len() + omitted, 256);
+        // The freshest stay (heard at n s).
+        let oldest_kept = paths.iter().map(|p| 300 - p["age_s"].as_u64().unwrap()).min().unwrap();
+        assert_eq!(oldest_kept as usize, omitted, "{omitted} left out");
+        assert!(r["result"]["notes"].as_array().unwrap().len() == 2);
+        // Within a generous limit, nothing is left out.
+        let r = reply(full, 1 << 20);
+        assert_eq!((r["result"]["paths"].as_array().unwrap().len(), &r["result"]["omitted"]), (256, &J::from(0)));
     }
 
     #[test]

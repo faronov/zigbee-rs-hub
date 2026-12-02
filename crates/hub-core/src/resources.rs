@@ -136,6 +136,15 @@ impl Resources {
         Self::NO_PSRAM
     }
 
+    /// The largest `network/paths` reply (the passive network map leaves
+    /// out the devices heard longest ago beyond it): three quarters of
+    /// [`ws_client_bytes`](Self::ws_client_bytes), the rest for frames
+    /// already queued to the client, as with
+    /// [`kept_map_bytes`](Self::kept_map_bytes).
+    pub const fn paths_reply_bytes(self) -> usize {
+        self.ws_client_bytes / 4 * 3
+    }
+
     pub const fn internal_fallback(self) -> bool {
         self.psram_bytes == 0
     }
@@ -205,6 +214,7 @@ mod tests {
             assert!(2 * r.snapshot_chunk_bytes <= r.ws_client_bytes / 2);
             assert!(r.ws_client_bytes <= r.ws_total_bytes);
             assert!(r.kept_map_bytes < r.ws_client_bytes);
+            assert!(r.paths_reply_bytes() < r.ws_client_bytes);
         }
     }
 }

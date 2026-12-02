@@ -237,6 +237,8 @@ pub struct Admin {
     /// The passive network map: the app thread feeds it, a map scan reads
     /// it at its end.
     pub paths: Arc<Mutex<Paths>>,
+    /// The largest `network/paths` reply.
+    pub paths_reply_bytes: usize,
     /// Its remote radio's link (`None`: the board's own radio).
     #[cfg(feature = "remote-radio")]
     pub remote: Option<hub_link::TcpLink>,
@@ -808,6 +810,7 @@ impl Admin {
             import_hold: Arc::default(),
             backend: None,
             paths: Arc::new(Mutex::new(Paths::new(hub_core::resources::Resources::for_psram(1).passive_paths))),
+            paths_reply_bytes: hub_core::resources::Resources::for_psram(1).paths_reply_bytes(),
             #[cfg(feature = "remote-radio")]
             remote: None,
         }
@@ -1650,9 +1653,7 @@ impl Admin {
         if snap.is_empty() {
             notes.push("no device heard yet");
         }
-        let mut w = Jw::result(id, snap.json_size())?;
-        snap.write_map(&mut w, &known, coord_ieee, ctx.now_s, &notes);
-        w.finish()
+        snap.reply(id, &known, coord_ieee, ctx.now_s, &notes, self.paths_reply_bytes)
     }
 
     fn job_topology(&mut self, ctx: Ctx<'_>, sid: SessionId, id: u64, q: TopologyReq) -> Vec<String> {

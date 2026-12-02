@@ -2823,3 +2823,30 @@ fn route_records_and_relayed_frames_make_the_passive_map() {
         rig.finish();
     }
 }
+
+/// A device the hub knows announcing a new address (an address conflict
+/// resolved without a rejoin) leaves no ghost of its old address in the
+/// passive map, also where the NCP names no source IEEE (EmberZNet).
+#[test]
+fn an_announced_new_address_drops_the_old_path() {
+    for &kind in ALL {
+        let mut rig = Rig::new(kind, true);
+        rig.devices(vec![plug()], Arc::new(Mutex::new(Vec::new())));
+        let (sid, rx) = session(&rig.app);
+        rig.link.join(PLUG, PLUG_NWK);
+        wait(&format!("{kind:?}: interviewed"), || state(&rig.app, sid, &rx, SWITCH) == json!(false));
+        let nwks = || -> Vec<u64> {
+            let m = ok(&call(&rig.app, sid, &rx, 7, json!({"type": "network/paths"}))).clone();
+            m["paths"].as_array().unwrap().iter().map(|p| p["nwk"].as_u64().unwrap()).collect()
+        };
+        assert!(nwks().contains(&u64::from(PLUG_NWK)), "{kind:?}");
+        let mut moved = plug();
+        moved.nwk = 0x5A77;
+        rig.link.indicate(&moved.ind(0, 0, 0x0013, hub_devices::zdo::device_annce(1, 0x5A77, PLUG, 0x8E)));
+        wait(&format!("{kind:?}: the old address goes"), || {
+            let n = nwks();
+            !n.contains(&u64::from(PLUG_NWK)) && n.contains(&0x5A77)
+        });
+        rig.finish();
+    }
+}

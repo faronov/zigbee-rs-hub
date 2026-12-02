@@ -88,42 +88,53 @@ in a vector that grows with the devices heard and never past the bound:
 - A device that left (not one that leaves to rejoin, nor a child that
   only aged out of the coordinator's child table) is dropped; one that
   joins or rejoins keeps its counts but its path is unknown until it is
-  heard again; one heard at a new address loses the old address's entry.
+  heard again; one heard at a new address (its frames, a join, or a
+  Device_annce of a device the hub knows, also without a rejoin: an
+  address conflict) loses the old address's entry.
 - Another network (`network/reset`, `network/form`, a restore or an
   import): every entry goes.
 
 Against the ~3.8 KB a device takes in the engine and the store (32-bit,
 [no-psram.md](no-psram.md)) the entry adds 1 %. A request
 copies the table (40 B per device) and writes its answer as text, about
-0.5 KB per device: 12 KB for the no-PSRAM profile's 24, under its 16 KiB
-WebSocket budget per client.
+0.5 KB per device, at most `Resources::paths_reply_bytes` (below).
 
 ## API
 
 `network/paths` (no parameters; answers at once, no job, no airtime):
 the passive map in the shape of the active one, so a client can draw it
-alone.
+alone. Fields without a value are left out.
 
-- `time`, `capacity`, `evicted`, `age_out_s`;
-- `nodes` [{`nwk`, `ieee`, `type`, `device`, `name`, `scanned: false`}]:
-  the coordinator and every address on a path; `type` from the device's
-  node descriptor, `router` for one that relays for another, else
-  `unknown`;
-- `links` [{`source`, `target`, `lqi`, `relationship: null`, `depth: null`,
-  `origin: "passive"`, `exact`, `count`, `devices`, `age_s`, `rssi`}]: each
-  hop of the current paths once, as the receiver (`source`) reports the
-  sender (`target`), the active map's way; `lqi` and `rssi` only on hops
-  into the coordinator (it measured them); `devices` whose path takes it,
-  `count` their frames and Route Records, `age_s` since the freshest of
-  those paths was learned; `exact: false` for a device-to-last-hop hop
-  with unknown routers between;
-- `paths` [{`nwk`, `path` (`[device, …relays, 0]` or null), `exact`,
-  `path_age_s`, `relays` (its last Route Record, or null), `relays_cut`
-  (only when cut), `route_age_s`, `last_hop` (null: the NCP does not say),
-  `lqi`, `rssi` (averages of the last hop; null when unknown), `frames`,
-  `records`, `age_s` (since last heard)}];
-- `notes`: what the backend can tell (above), or that no device was heard
-  yet.
+- `time`, `capacity`, `evicted`, `age_out_s`, `omitted` (below);
+- `nodes` [{`nwk`, `type`, `ieee`, `device`, `name`}]: the coordinator and
+  every address on a path; `type` from the device's node descriptor,
+  `router` for one that relays for another, else `unknown`; `ieee`,
+  `device` and `name` for the devices the hub knows (`ieee` also for the
+  coordinator);
+- `links` [{`source`, `target`, `origin: "passive"`, `lqi`, `exact`,
+  `count`, `devices`, `age_s`, `rssi`}]: each hop of the current paths
+  once, as the receiver (`source`) reports the sender (`target`), the
+  active map's way; `lqi` and `rssi` only on hops into the coordinator (it
+  measured them); `devices` whose path takes it, `count` their frames and
+  Route Records, `age_s` since the freshest of those paths was learned;
+  `exact: false` for a device-to-last-hop hop with unknown routers
+  between;
+- `paths` [{`nwk`, `path` (`[device, …relays, 0]`), `exact`,
+  `path_age_s`, `relays` (its last Route Record), `relays_cut` (when
+  cut), `route_age_s`, `last_hop` (absent: the NCP does not say), `lqi`,
+  `rssi` (averages of the last hop), `frames`, `records`, `age_s` (since
+  last heard)}];
+- `notes`: what the backend can tell (above), that no device was heard
+  yet, or that devices were left out.
+
+**Reply limit.** A full table with PSRAM (256 devices, long names, two
+relays each) writes some 135 KB, over the 128 KiB a client may have
+queued (`Resources::ws_client_bytes`; beyond it the hub closes a client
+with frames queued). The reply is kept within
+`Resources::paths_reply_bytes`, three quarters of that budget (96 KiB
+with PSRAM, 12 KiB without; the rest for frames already queued, as for
+the kept network map): the devices heard longest ago are left out until
+it fits, and `omitted` counts them.
 
 `network/topology` (the scan) merges the passive map as it is when the
 scan ends:
@@ -131,7 +142,7 @@ scan ends:
 - every link gets `origin`: `active` (only in a neighbour table), `both`
   (also a hop of a device's current path; then `age_s`, the path's
   freshness), `passive` (a hop only the traffic shows: the fields of a
-  `network/paths` link);
+  `network/paths` link, `relationship` and `depth` null);
 - nodes get `origin` the same way; a node only on a passive path has
   `scanned: false`;
 - the per-device `paths` are not repeated (the kept map stays within its

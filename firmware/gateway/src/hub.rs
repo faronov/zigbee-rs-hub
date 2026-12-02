@@ -137,6 +137,7 @@ pub fn start(board: &BoardProfile) -> Option<App> {
         ota_streams: r.ota_streams,
         kept_map_bytes: r.kept_map_bytes,
         passive_paths: r.passive_paths,
+        paths_reply_bytes: r.paths_reply_bytes(),
         max_devices: r.max_devices,
         diag_frames: r.diag_frames,
         join_min_free: r.join_min_free,
