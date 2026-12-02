@@ -2451,6 +2451,35 @@ impl<R: ReadBytes, W: WriteBytes> hub_ezsp::Transport for Line2<R, W> {
     }
 }
 
+#[cfg(feature = "znp")]
+impl<R: ReadBytes, W: WriteBytes> hub_znp::Transport for Line2<R, W> {
+    fn write_all(&mut self, data: &[u8]) -> std::io::Result<()> {
+        self.1.lock().unwrap().write_bytes(data)
+    }
+    fn read(&mut self, buf: &mut [u8], timeout: Duration) -> std::io::Result<usize> {
+        self.0.lock().unwrap().read_bytes(buf, timeout)
+    }
+}
+#[cfg(feature = "znp")]
+impl WriteBytes for Arc<Mutex<hub_znp::sim::SimTransport>> {
+    fn write_bytes(&mut self, data: &[u8]) -> std::io::Result<()> {
+        hub_znp::Transport::write_all(&mut *self.lock().unwrap(), data)
+    }
+}
+#[cfg(feature = "znp")]
+impl ReadBytes for Arc<Mutex<hub_znp::sim::SimTransport>> {
+    fn read_bytes(&mut self, buf: &mut [u8], timeout: Duration) -> std::io::Result<usize> {
+        let t0 = Instant::now();
+        loop {
+            let n = hub_znp::Transport::read(&mut *self.lock().unwrap(), buf, Duration::from_millis(5))?;
+            if n > 0 || t0.elapsed() >= timeout {
+                return Ok(n);
+            }
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
+}
+
 fn quick() -> crate::backend::select::ProbeTimes {
     crate::backend::select::ProbeTimes {
         ezsp_rstack_ms: 600,
@@ -2499,6 +2528,82 @@ fn backend_probes_find_their_ncp_and_leave_the_other_unchanged() {
     assert!(sim.ncp(|n| n.config().network_formed && n.config().network.extended_pan_id == [0xDD; 8]), "the network kept");
 }
 
+/// `auto` on a host that asks for TI radios too (the Linux daemon): on
+/// each of the three simulated NCPs every probe runs in `auto`'s order
+/// (EZSP, ZRHP, Z-Stack) until one answers, and the right backend is
+/// picked; the probes of the other protocols changed nothing there. A
+/// Z-Stack stick keeps its network and is neither reset nor written to
+/// (pings, `SYS_VERSION`, `SYS_GET_EXTADDR` only, the skip byte aside); the
+/// EmberZNet NCP and the zigbee-rs NCP answer as before after the ZNP
+/// probe.
+#[cfg(feature = "znp")]
+#[test]
+fn auto_picks_each_ncp_and_the_other_probes_leave_it_unchanged() {
+    use crate::backend::select::{Found, Probe, Prober, Setting, detect, probe_ezsp, probe_zrhp, probe_znp};
+    struct Probes<P> {
+        port: P,
+        line: hub_ncp::transport::Line,
+    }
+    impl<P> Prober for Probes<P>
+    where
+        P: hub_ezsp::Transport + hub_znp::Transport + hub_ncp::transport::PortRx + hub_ncp::transport::PortTx + Clone + 'static,
+    {
+        fn probe(&mut self, p: Probe) -> Result<Found, String> {
+            match p {
+                Probe::Ezsp => probe_ezsp(self.port.clone(), hub_ezsp::SystemClock::default(), quick()),
+                Probe::Zrhp => probe_zrhp(self.port.clone(), self.port.clone(), vec![self.line], 0x5EED_0030, quick()),
+                Probe::Znp => probe_znp(self.port.clone(), hub_znp::SystemClock::default(), quick()),
+                Probe::Bootloader => Err("not asked".into()),
+            }
+        }
+        fn reset_to_app(&mut self) {}
+        fn znp(&self) -> bool {
+            true
+        }
+    }
+    let asked = |d: &crate::backend::select::Detection| d.tried.iter().map(|(p, _)| *p).collect::<Vec<_>>();
+
+    // A TI Z-Stack stick: EZSP and ZRHP asked first, then Z-Stack.
+    let (sim, transport, _clock) = hub_znp::sim::Sim::new(znp_sim(true, 0xDD));
+    sim.set_pace(Some(1));
+    let shared = Arc::new(Mutex::new(transport));
+    let port = Line2(Arc::new(Mutex::new(shared.clone())), Arc::new(Mutex::new(shared)));
+    let nv = sim.ncp(|n| n.osal(hub_znp::types::nv::NIB).cloned());
+    let d = detect(Setting::Auto, None, false, &mut Probes { port: port.clone(), line: hub_ncp::transport::Line::BR_DEFAULT });
+    assert_eq!((d.backend, asked(&d)), (BackendKind::Znp, vec![Probe::Ezsp, Probe::Zrhp, Probe::Znp]));
+    let Some(Found::Znp { product: 1, revision: Some(20250321), ieee: Some(ieee), .. }) = d.found else { panic!("{:?}", d.found) };
+    assert_eq!(ieee, [0x7D, 0x1D, 0xCD, 0x20, 0x00, 0x4B, 0x12, 0x00]);
+    sim.ncp(|n| {
+        assert_eq!((n.resets(), n.formed(), n.osal(hub_znp::types::nv::NIB).cloned()), (0, true, nv), "not reset, NV as it was");
+        let ids: Vec<(u8, u8)> = n.requests().to_vec();
+        assert!(ids.iter().all(|r| [(1, 0x01), (1, 0x02), (1, 0x04)].contains(r)), "reads only: {ids:02X?}");
+    });
+
+    // SONOFF's EmberZNet NCP: found first; asked by Z-Stack before (its
+    // hint), it still answers EZSP and keeps its network.
+    let (sim, transport, _clock) = hub_ezsp::sim::Sim::new(ezsp_sim(true, 0xDD), hub_ezsp::sim::Faults::none());
+    sim.set_pace(Some(1));
+    let shared = Arc::new(Mutex::new(transport));
+    let port = Line2(Arc::new(Mutex::new(shared.clone())), Arc::new(Mutex::new(shared)));
+    let mut probes = Probes { port, line: hub_ncp::transport::Line::BR_DEFAULT };
+    let d = detect(Setting::Auto, Some(BackendKind::Znp), false, &mut probes);
+    assert_eq!((d.backend, asked(&d)), (BackendKind::Ezsp, vec![Probe::Znp, Probe::Ezsp]));
+    assert!(d.tried[0].1.as_deref().is_some_and(|e| e.contains("SYS_PING")), "{:?}", d.tried);
+    assert!(sim.ncp(|n| n.config().network_formed && n.config().network.extended_pan_id == [0xDD; 8]), "the network kept");
+
+    // The zigbee-rs NCP: the same, with SYSTEM requests only.
+    let (host, ncp_end) = hub_ncp::transport::pipe::pair();
+    let zsim = hub_ncp::sim::SimNcp::start(ncp_end);
+    let (rx, tx) = host.split();
+    let port = Line2(Arc::new(Mutex::new(rx)), Arc::new(Mutex::new(tx)));
+    let mut probes = Probes { port, line: hub_ncp::transport::Line::BR_DEFAULT };
+    let d = detect(Setting::Auto, Some(BackendKind::Znp), false, &mut probes);
+    assert_eq!((d.backend, asked(&d)), (BackendKind::Zrhp, vec![Probe::Znp, Probe::Ezsp, Probe::Zrhp]));
+    let asked: Vec<u16> = zsim.with(|s| s.log.iter().map(|(id, _)| *id).collect());
+    assert!(asked.iter().all(|id| *id < 0x0100), "SYSTEM requests only: {asked:04X?}");
+    zsim.stop();
+}
+
 /// `auto` over TCP (`radio::probe`, `hub/radio/set`): an EmberZNet NCP
 /// behind a serial-over-TCP bridge answers the EZSP probe (its own named
 /// thread, the result back through a slot) after the ZRHP one found
@@ -2516,6 +2621,87 @@ fn the_radio_probe_finds_an_ezsp_ncp_behind_a_bridge() {
     assert_eq!(*eui64, Some(0x000B_57FF_FE12_3456u64.to_le_bytes()));
     assert!(sim.ncp(|n| n.config().network_formed && n.config().network.extended_pan_id == [0xDD; 8]), "the network kept");
     assert_eq!(bridge.clients(), 1);
+}
+
+/// A ZRHP frame with an `FE` in it leaves Z-Stack's MT receiver taking
+/// the next LEN + 3 bytes as one frame (no search inside it): the ZNP
+/// probe's 256 skip bytes end that frame, and the pings after them are
+/// answered.
+#[cfg(feature = "znp")]
+#[test]
+fn the_znp_probe_ends_a_frame_another_probe_left_open() {
+    use crate::backend::select::{Found, probe_znp};
+    let (sim, mut transport, clock) = hub_znp::sim::Sim::new(znp_sim(true, 0xDD));
+    hub_znp::Transport::write_all(&mut transport, &[0x00, 0xFE, 0xFF, 0x42, 0x07]).unwrap();
+    let found = probe_znp(transport, clock, quick()).unwrap();
+    assert!(matches!(found, Found::Znp { product: 1, .. }), "{found:?}");
+    assert_eq!(sim.ncp(|n| n.resets()), 0);
+}
+
+/// `auto` over TCP with the ZNP backend built in: a TI Z-Stack stick
+/// behind a bridge (an SLZB-06 with Z-Stack firmware) answers the Z-Stack
+/// probe after ZRHP and EZSP found nothing, is not reset and keeps its
+/// network; one connection for all three.
+#[cfg(all(feature = "remote-radio", feature = "znp"))]
+#[test]
+fn the_radio_probe_finds_a_znp_ncp_behind_a_bridge() {
+    use crate::backend::select::Found;
+    let (sim, transport, _clock) = hub_znp::sim::Sim::new(znp_sim(true, 0xDD));
+    sim.set_pace(Some(1));
+    let bridge = hub_link::bridge::Bridge::start(hub_link::bridge::ZnpSim(transport));
+    let found = crate::radio::probe(&bridge.addr(), None, 0x5EED_0005, Duration::from_secs(2)).unwrap();
+    let Found::Znp { product: 1, ieee: Some(ieee), .. } = &found else { panic!("{found:?}") };
+    assert_eq!(*ieee, [0x7D, 0x1D, 0xCD, 0x20, 0x00, 0x4B, 0x12, 0x00]);
+    assert_eq!(found.backend(), Some(BackendKind::Znp));
+    assert!(sim.ncp(|n| n.resets() == 0 && n.formed()), "not reset, the network kept");
+    assert_eq!(bridge.clients(), 1);
+    assert!(crate::radio::remote_backends().contains(&BackendKind::Znp));
+}
+
+/// ZNP over TCP: while the link is down another host (Zigbee2MQTT on the
+/// same bridge) forms another network on the stick and registers its own
+/// endpoint 1. After the reconnect the hub does not take that network for
+/// its session's: the records are foreign (read-only, no device traffic)
+/// and the ownership tag keeps the hub's network.
+#[cfg(all(feature = "remote-radio", feature = "znp"))]
+#[test]
+fn znp_over_tcp_a_network_another_host_formed_meanwhile_is_foreign() {
+    let (sim, transport, _clock) = hub_znp::sim::Sim::new(znp_sim(true, 0xDD));
+    sim.set_pace(Some(1));
+    let bridge = hub_link::bridge::Bridge::start(hub_link::bridge::ZnpSim(transport));
+    let link = hub_link::TcpLink::start(hub_link::TcpConfig {
+        retry_min: Duration::from_millis(50),
+        retry_max: Duration::from_millis(250),
+        ..hub_link::TcpConfig::new(bridge.addr())
+    })
+    .unwrap();
+    let report = Arc::new(Mutex::new(hub_znp::coord::LinkReport::default()));
+    hub_link::znp::attach(&link, &report);
+    let opts = hub_znp::coord::ZnpOptions { retry_min: Duration::from_millis(200), link: Some(report.clone()), remote: Some(Arc::new(link.clone())), ..Default::default() };
+    let backend = Backend::znp(link.port(), hub_znp::SystemClock::default(), opts, Store::volatile()).remote(link.clone());
+    let mut rig = Rig::start(backend, Arc::new(Znp { sim: sim.clone(), seen: Mutex::new(0) }), None);
+    rig.znp = Some(sim.clone());
+    let rule = json!({"type": "automations/create", "rule": {"id": "r1", "triggers": [], "actions": [{"type": "notify", "message": "x"}]}});
+    let (sid, rx) = session(&rig.app);
+    wait("owned", || info(&rig.app, sid, &rx)["registry"]["state"] == "owned");
+    ok(&call(&rig.app, sid, &rx, 1, rule.clone()));
+
+    bridge.outage(Duration::from_secs(1));
+    wait("the drop", || link.status().state == hub_link::LinkState::Disconnected);
+    let other = hub_znp::sim::SimNetwork { pan_id: 0x2B2B, ext_pan_id: [0xEE; 8], channel: 20, channel_mask: 1 << 20, key: [0x77; 16], ..Default::default() };
+    sim.ncp(|n| n.another_host_runs(other, 1));
+    wait("foreign", || info(&rig.app, sid, &rx)["registry"]["state"] == "foreign");
+    let i = info(&rig.app, sid, &rx);
+    assert_eq!((&i["ownership"], &i["registry"]["why"]), (&json!("mismatch"), &json!("another extended PAN ID")), "{i}");
+    assert_eq!(report.lock().unwrap().sessions, 2, "a new session");
+    let refused = call(&rig.app, sid, &rx, 2, rule.clone());
+    assert_eq!(refused["error"]["code"], "registry_read_only", "{refused}");
+    let pj = call(&rig.app, sid, &rx, 3, json!({"type": "network/permit_join", "duration_s": 30}));
+    assert_eq!(pj["success"], false, "device traffic is held: {pj}");
+    assert_eq!(rig.tag().map(|t| t.ext_pan_id), Some([0xDD; 8]), "the tag kept");
+    assert!(sim.ncp(|n| n.formed() && n.network() == other), "the other network left as it is");
+    rig.finish();
+    link.shutdown();
 }
 
 /// The SONOFF Dongle-M's MG24 gets the zigbee-rs NCP (EZSP → ZRHP): the

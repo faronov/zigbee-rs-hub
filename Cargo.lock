@@ -1271,6 +1271,7 @@ dependencies = [
  "hub-coord",
  "hub-ezsp",
  "hub-ncp",
+ "hub-znp",
  "libc",
  "log",
 ]

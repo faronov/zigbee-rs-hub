@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
-description = "Desktop runner of the zigbee-rs-hub ZRHP host core (the real NCP through the phase-0 bridge, or a simulated NCP), of the hub app on the EZSP backend's simulated NCP and on the ZNP backend (a Z-Stack coordinator on a serial port, or its simulated NCP)"
+description = "Desktop runner of the zigbee-rs-hub ZRHP host core (the real NCP through the phase-0 bridge, or a simulated NCP), of the hub app on the EZSP backend's simulated NCP and on the ZNP backend (a Z-Stack coordinator on a serial port or behind a TCP bridge, or its simulated NCP), and of the backends' probes (probe)"
 publish = false
 
 [dependencies]
@@ -17,7 +17,7 @@ hub-ezsp = { workspace = true, features = ["sim"] }
 hub-znp = { workspace = true, features = ["sim"] }
 hub-ota = { workspace = true, features = ["store"] }
 # `--tcp`: a remote radio behind a serial-over-TCP bridge.
-hub-link = { workspace = true, features = ["zrhp", "ezsp"] }
+hub-link = { workspace = true, features = ["zrhp", "ezsp", "znp"] }
 sha2 = "0.10"
 # `--sim-devices`: the engine's device simulator behind the simulated NCP.
 hub-devices = { workspace = true, features = ["sim"] }
@@ -43,6 +43,8 @@ serialport = { version = "4.7", default-features = false }
 [dev-dependencies]
 # The import tests restore a converted backup.
 hub-coord = { workspace = true }
+# A loopback bridge to the simulated Z-Stack NCP (`probe`, `--backend znp --tcp`).
+hub-link = { workspace = true, features = ["bridge", "znp"] }
 
 [features]
 # The developer edition ("devtools", as those images): the web UI's

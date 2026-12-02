@@ -21,7 +21,7 @@ hub-ncp = { workspace = true }
 hub-ezsp = { workspace = true }
 hub-znp = { workspace = true }
 # A remote radio over TCP (`--radio tcp://…`), as the ESP hubs'.
-hub-link = { workspace = true, features = ["zrhp", "ezsp"] }
+hub-link = { workspace = true, features = ["zrhp", "ezsp", "znp"] }
 hub-store = { workspace = true }
 hub-coord = { workspace = true }
 hub-devices = { workspace = true }

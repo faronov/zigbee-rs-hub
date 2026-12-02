@@ -50,8 +50,9 @@ mqtt-lite = ["zrh-espapp/mqtt-lite"]
 # on, without the developer mode switch; `hub/info` `edition` "devtools".
 dev = ["hub-web/dev", "hub-app/dev"]
 # The ZNP backend (TI Z-Stack 3.x.0 coordinators, `ncp backend znp`), for
-# boards with a TI radio; in no image yet.
-znp = ["dep:hub-znp", "hub-app/znp"]
+# boards with a TI radio, and with `remote-radio` for a Z-Stack radio
+# behind a TCP bridge; in no image yet.
+znp = ["dep:hub-znp", "hub-app/znp", "hub-link?/znp"]
 # A remote radio over TCP instead of the board's (`docs/remote-radio.md`,
 # Settings › Zigbee radio): in the Dongle-M image, not in the SLZB-06's
 # (about 45 KB; its own radio is the point of that board).

@@ -1141,7 +1141,7 @@ impl Admin {
     }
 
     /// `hub/radio/set`: `radio` (`local`, `tcp://host:port`), `backend`
-    /// (`auto`, `ezsp`, `zrhp`), `baud` (the bridge's UART rate, optional),
+    /// (`auto`, `ezsp`, `zrhp`, `znp`), `baud` (the bridge's UART rate, optional),
     /// stored for the next boot. `auto` asks the radio now (a job): a
     /// remote radio boots with a definite backend.
     #[cfg(feature = "remote-radio")]

@@ -42,6 +42,7 @@
   ],
   "name": "zigbee-rs-hub",
   "ncp_board": "sim",
+  "ncp_fw": "sim-ncp 0.1.0",
   "ncp_product": "sim-ncp",
   "ota": "<feature>",
   "seq": "<volatile>"

@@ -1,9 +1,10 @@
 //! The radio and its coordinator backend: a serial port, or a remote radio
 //! over TCP (`hub_link`, as the ESP hubs' remote radio:
-//! `docs/remote-radio.md`), on the ZRHP or the EZSP backend (`auto`: the
-//! radio is asked, as the SONOFF Dongle Max firmware asks its MG24:
-//! `hub_app::backend::select`) or, on a serial port, the ZNP backend (a TI
-//! Z-Stack stick: set, never asked); or the simulated NCPs (`--radio sim`).
+//! `docs/remote-radio.md`), on the ZRHP, the EZSP or the ZNP backend
+//! (`auto`: the radio is asked, as the SONOFF Dongle Max firmware asks its
+//! MG24, and for a TI Z-Stack radio too: `hub_app::backend::select`); or
+//! the simulated NCPs (`--radio sim`). `--probe` asks and only prints what
+//! answered ([`probe`]).
 //!
 //! What only the ESP boards have stays off here: no GPIO reset of an H2 or
 //! MG24 (a USB adapter's DTR/RTS reset when configured), no Wi-Fi
@@ -13,15 +14,17 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use hub_app::Backend;
-use hub_app::backend::select::{self, Detection, Found, Probe, ProbeTimes, Prober, Setting};
+use hub_app::backend::select::{self, Detection, Prober, Setting};
 use hub_coord::BackendKind;
 use hub_ezsp::SystemClock;
 use hub_ezsp::coord::{EzspOptions, LinkReport};
+use hub_host::probe::{Port, PortProber};
 use hub_host::serial::{Flow, SerialLink, ZnpPort};
 use hub_link::{TcpConfig, TcpLink};
 use hub_ncp::lifecycle::{Hub, HubConfig, Rng};
 use hub_ncp::transport::{Line, NcpControl};
 use hub_store::Store;
+use hub_znp::host::DynTransport;
 use serde_json::{Value as J, json};
 
 use crate::config::{self, Config, Radio, Reset};
@@ -57,6 +60,8 @@ pub struct Info {
     pub serial: Option<SerialLink>,
     /// The EZSP worker's report.
     pub ezsp_link: Option<Arc<Mutex<LinkReport>>>,
+    /// The ZNP worker's report.
+    pub znp_link: Option<Arc<Mutex<hub_znp::coord::LinkReport>>>,
     settings: J,
 }
 
@@ -76,6 +81,7 @@ impl Info {
             tcp: None,
             serial: None,
             ezsp_link: None,
+            znp_link: None,
             settings,
         }
     }
@@ -102,6 +108,11 @@ impl Info {
         if let Some(l) = &self.ezsp_link {
             let r = l.lock().unwrap_or_else(|p| p.into_inner());
             v["ezsp"] = json!({"sessions": r.sessions, "failed_starts": r.failed_starts});
+        }
+        if let Some(l) = &self.znp_link {
+            let r = l.lock().unwrap_or_else(|p| p.into_inner());
+            v["znp"] =
+                json!({"sessions": r.sessions, "failed_starts": r.failed_starts, "fw": r.fw});
         }
         v
     }
@@ -156,50 +167,26 @@ fn remote_baud(cfg: &Config) -> Option<u32> {
     cfg.baud_set.then_some(cfg.baud)
 }
 
-struct LinuxProber<'a> {
-    src: &'a Source,
-    cfg: &'a Config,
-    rng: Rng,
-}
-
-impl Prober for LinuxProber<'_> {
-    fn probe(&mut self, p: Probe) -> Result<Found, String> {
-        let times = ProbeTimes::default();
-        match (p, self.src) {
-            (Probe::Bootloader, _) => Err("not asked on this host (no NCP update here)".into()),
-            (Probe::Ezsp, Source::Serial(s)) => {
-                select::probe_ezsp(s.port(), SystemClock::default(), times)
-            }
-            (Probe::Ezsp, Source::Tcp(t)) => {
-                select::probe_ezsp(t.port(), SystemClock::default(), times)
-            }
-            (Probe::Zrhp, Source::Serial(s)) => select::probe_zrhp(
-                s.port(),
-                s.port(),
-                vec![zrhp_line(self.cfg)],
-                cookie(&self.rng),
-                times,
-            ),
-            (Probe::Zrhp, Source::Tcp(t)) => select::probe_zrhp(
-                t.port(),
-                t.port(),
-                vec![Line {
-                    baud: remote_baud(self.cfg).unwrap_or(0),
-                    flow: false,
-                }],
-                cookie(&self.rng),
-                times,
-            ),
-        }
-    }
-
-    fn reset_to_app(&mut self) {
-        if self.cfg.reset == Reset::DtrRts
-            && let Source::Serial(s) = self.src
-            && let Err(e) = s.port().reset()
-        {
-            log::warn!("radio reset (DTR/RTS): {e}");
-        }
+/// `auto`'s probes on `src` (`hub_host::probe`): the configured serial
+/// line (DTR/RTS reset with `reset = "dtr-rts"`), or the remote radio's
+/// UART rate when configured.
+fn prober<'a>(src: &'a Source, cfg: &Config, rng: Rng) -> PortProber<'a> {
+    let (port, zrhp_line) = match src {
+        Source::Serial(s) => (Port::Serial(s), zrhp_line(cfg)),
+        Source::Tcp(t) => (
+            Port::Tcp(t),
+            Line {
+                baud: remote_baud(cfg).unwrap_or(0),
+                flow: false,
+            },
+        ),
+    };
+    PortProber {
+        port,
+        zrhp_line,
+        reset: cfg.reset == Reset::DtrRts,
+        cookie: Box::new(move || cookie(&rng)),
+        reset_at: None,
     }
 }
 
@@ -208,6 +195,7 @@ fn hint(data: &DataDir) -> Option<BackendKind> {
     match v["backend"].as_str()? {
         "zrhp" => Some(BackendKind::Zrhp),
         "ezsp" => Some(BackendKind::Ezsp),
+        "znp" => Some(BackendKind::Znp),
         _ => None,
     }
 }
@@ -216,8 +204,7 @@ fn hint(data: &DataDir) -> Option<BackendKind> {
 /// time first) and remembers the answer.
 fn detect(src: &Source, cfg: &Config, data: &DataDir, rng: Rng) -> Detection {
     let last = hint(data);
-    let mut prober = LinuxProber { src, cfg, rng };
-    let d = select::detect(Setting::Auto, last, false, &mut prober);
+    let d = select::detect(Setting::Auto, last, false, &mut prober(src, cfg, rng));
     for (p, e) in &d.tried {
         if let Some(e) = e {
             log::info!("radio probe {}: {e}", p.as_str());
@@ -236,8 +223,8 @@ fn detect(src: &Source, cfg: &Config, data: &DataDir, rng: Rng) -> Detection {
             }
         }
         None => log::warn!(
-            "radio: nothing answered; starting the {} backend ({}). A Z-Stack radio (SONOFF ZBDongle-P) is not asked: \
-             set backend znp; else check the device, --baud and --flow",
+            "radio: nothing answered; starting the {} backend ({}). Check the device, --baud (a Z-Stack radio: \
+             115200) and --flow, and that no other program uses the radio",
             d.backend.as_str(),
             d.why
         ),
@@ -259,14 +246,10 @@ fn tcp_link(addr: &hub_link::TcpAddr) -> Result<TcpLink, String> {
         .map_err(|e| format!("tcp://{addr}: {e}"))
 }
 
-/// Starts the radio's backend on `store` (the journal).
-pub fn start(cfg: &Config, data: &DataDir, store: Store, rng: Rng) -> Result<Started, String> {
-    let radio = cfg.radio.as_ref().ok_or("no radio")?;
-    let src = match radio {
-        #[cfg(feature = "sim")]
-        Radio::Sim => return start_sim(cfg, store, rng),
-        #[cfg(not(feature = "sim"))]
-        Radio::Sim => return Err("radio sim: this build has no simulated radio".into()),
+/// The radio of `cfg`, opened (a serial port) or its link started (TCP).
+fn open(radio: &Radio, cfg: &Config) -> Result<Source, String> {
+    match radio {
+        Radio::Sim => Err("radio sim: not a radio to open".into()),
         Radio::Serial(path) => {
             let link =
                 SerialLink::open(path, cfg.baud, cfg.flow, cfg.serial_reopen).map_err(|e| {
@@ -285,17 +268,47 @@ pub fn start(cfg: &Config, data: &DataDir, store: Store, rng: Rng) -> Result<Sta
                 cfg.flow.as_str(),
                 cfg.reset.as_str()
             );
-            Source::Serial(link)
+            Ok(Source::Serial(link))
         }
         Radio::Tcp(addr) => {
             let link = tcp_link(addr)?;
             log::info!("radio: {} (remote radio)", link.url());
-            if cfg.backend == config::Backend::Auto && !link.wait_connected(Duration::from_secs(10))
+            if (cfg.backend == config::Backend::Auto || cfg.probe)
+                && !link.wait_connected(Duration::from_secs(10))
             {
                 log::warn!("radio: {} does not answer yet", link.url());
             }
-            Source::Tcp(link)
+            Ok(Source::Tcp(link))
         }
+    }
+}
+
+/// `--probe`: asks the radio as `auto` does (EZSP, ZRHP, then Z-Stack;
+/// nothing written, the hint file neither read nor written) and returns
+/// what answered as JSON: `radio`, `backend` (null: nothing answered),
+/// `found` (one line), `firmware`, `ieee` and the protocol's details
+/// (Z-Stack: `version` with `SYS_VERSION`'s fields), `probes` (each with
+/// its failure).
+pub fn probe(cfg: &Config, rng: Rng) -> Result<J, String> {
+    let radio = cfg.radio.as_ref().ok_or("no radio")?;
+    let src = open(radio, cfg)?;
+    let (_, v) = hub_host::probe::report(&radio.to_string(), &mut prober(&src, cfg, rng));
+    match &src {
+        Source::Serial(s) => s.stop(),
+        Source::Tcp(t) => t.shutdown(),
+    }
+    Ok(v)
+}
+
+/// Starts the radio's backend on `store` (the journal).
+pub fn start(cfg: &Config, data: &DataDir, store: Store, rng: Rng) -> Result<Started, String> {
+    let radio = cfg.radio.as_ref().ok_or("no radio")?;
+    let src = match radio {
+        #[cfg(feature = "sim")]
+        Radio::Sim => return start_sim(cfg, store, rng),
+        #[cfg(not(feature = "sim"))]
+        Radio::Sim => return Err("radio sim: this build has no simulated radio".into()),
+        r => open(r, cfg)?,
     };
     let detection = match cfg.backend {
         config::Backend::Auto => Some(detect(&src, cfg, data, rng.clone())),
@@ -304,12 +317,7 @@ pub fn start(cfg: &Config, data: &DataDir, store: Store, rng: Rng) -> Result<Sta
         // host core resets a silent NCP itself and keeps a running one's
         // boot log; the ZNP host resets a stick through its transport).
         config::Backend::Ezsp => {
-            LinuxProber {
-                src: &src,
-                cfg,
-                rng: rng.clone(),
-            }
-            .reset_to_app();
+            prober(&src, cfg, rng.clone()).reset_to_app();
             None
         }
         _ => None,
@@ -377,19 +385,37 @@ pub fn start(cfg: &Config, data: &DataDir, store: Store, rng: Rng) -> Result<Sta
                 }
             }
         }
-        (BackendKind::Znp, Source::Serial(link)) => {
-            let opts = hub_znp::coord::ZnpOptions {
-                baud: cfg.baud,
-                flow_control: cfg.flow == Flow::RtsCts,
+        (BackendKind::Znp, src) => {
+            let report = Arc::new(Mutex::new(hub_znp::coord::LinkReport::default()));
+            let mut opts = hub_znp::coord::ZnpOptions {
+                link: Some(report.clone()),
                 ..Default::default()
             };
-            let port = ZnpPort::new(link.port(), cfg.reset == Reset::DtrRts);
-            info.serial = Some(link);
-            Backend::znp(port, hub_znp::SystemClock::default(), opts, store)
-        }
-        (BackendKind::Znp, Source::Tcp(link)) => {
-            link.shutdown();
-            return Err("backend znp: a serial radio only".into());
+            info.znp_link = Some(report.clone());
+            match src {
+                // Boxed ports: the backend's code once for both.
+                Source::Serial(link) => {
+                    opts.baud = cfg.baud;
+                    opts.flow_control = cfg.flow == Flow::RtsCts;
+                    let port: DynTransport =
+                        Box::new(ZnpPort::new(link.port(), cfg.reset == Reset::DtrRts));
+                    info.serial = Some(link);
+                    Backend::znp(port, hub_znp::SystemClock::default(), opts, store)
+                }
+                // As the ESP hubs' remote radio: no reset line (the
+                // watchdog's reset is SYS_RESET_REQ), the watchdog held
+                // while the link is down, the NCP checked after each new
+                // connection, the link's warnings fed by the MT counters.
+                Source::Tcp(link) => {
+                    hub_link::znp::attach(&link, &report);
+                    opts.baud = remote_baud(cfg).unwrap_or(0);
+                    opts.remote = Some(Arc::new(link.clone()));
+                    let port: DynTransport = Box::new(link.port());
+                    let b = Backend::znp(port, hub_znp::SystemClock::default(), opts, store);
+                    info.tcp = Some(link.clone());
+                    b.remote(link)
+                }
+            }
         }
     };
     Ok(Started {

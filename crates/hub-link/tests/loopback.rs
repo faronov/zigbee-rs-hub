@@ -1,9 +1,9 @@
 //! The link against a loopback "bridge": a TCP server that pumps the
 //! bytes between its client and a simulated NCP (ZRHP: `hub-ncp`'s
-//! simulator; EZSP: `hub-ezsp`'s), as ESPHome's `stream_server` pumps them
-//! between its client and the radio's UART. Connect, drop and reconnect,
-//! an outage longer than the backends' link timeouts, and garbage on the
-//! stream.
+//! simulator; EZSP: `hub-ezsp`'s; ZNP: `hub-znp`'s), as ESPHome's
+//! `stream_server` pumps them between its client and the radio's UART.
+//! Connect, drop and reconnect, an outage longer than the backends' link
+//! timeouts, an NCP reset seen and one missed, and garbage on the stream.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -18,7 +18,7 @@ use hub_coord::{
 use hub_ezsp::SystemClock;
 use hub_ezsp::coord::{EzspAdmin, EzspCoordinator, EzspOptions, LinkReport};
 use hub_ezsp::sim::{Faults, Sim, SimConfig, SimTransport};
-use hub_link::bridge::{Bridge, EzspSim, ZrhpSim};
+use hub_link::bridge::{Bridge, EzspSim, ZnpSim, ZrhpSim};
 use hub_link::{LinkState, TcpAddr, TcpConfig, TcpLink};
 use hub_ncp::driver::CallOpts;
 use hub_ncp::lifecycle::{FormRequest, Hub, HubConfig, Rng};
@@ -386,5 +386,282 @@ fn ezsp_watchdog_holds_while_the_bridge_is_away() {
     let r = report();
     assert_eq!(r.resets, 0, "{r:?}");
     assert_eq!(rig.coord.status().session, SessionState::Ready);
+    rig.link.shutdown();
+}
+
+struct ZnpRig {
+    coord: hub_znp::coord::ZnpCoordinator,
+    admin: hub_znp::coord::ZnpAdmin,
+    report: Arc<Mutex<hub_znp::coord::LinkReport>>,
+    link: TcpLink,
+    q: Arc<EventQueue>,
+}
+
+impl ZnpRig {
+    fn ready(&self) -> bool {
+        self.coord.status().session == SessionState::Ready
+    }
+
+    fn sessions(&self) -> u32 {
+        self.report.lock().unwrap().sessions
+    }
+
+    /// The device inventory (read-only), and its terminal within `T`.
+    fn inventory(&mut self, deadline: Duration) -> Terminal {
+        let id = self
+            .coord
+            .submit(Request::DeviceInventory, Some(deadline))
+            .unwrap();
+        let t0 = Instant::now();
+        loop {
+            let mut got = None;
+            self.q.drain(64, |ev| {
+                if let CoordEvent::Done { id: done, t } = ev
+                    && done == id
+                {
+                    got = Some(t);
+                }
+            });
+            if let Some(t) = got {
+                return t;
+            }
+            assert!(t0.elapsed() < T, "no outcome of the inventory");
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+/// A Koenkk Z-Stack 3.x.0 coordinator (CC2652P) with a network, behind
+/// the bridge; its clock follows real time.
+fn znp_sim() -> (hub_znp::sim::Sim, hub_znp::sim::SimTransport) {
+    let (sim, transport, _clock) = hub_znp::sim::Sim::new(hub_znp::sim::SimConfig::default());
+    sim.set_pace(Some(1));
+    (sim, transport)
+}
+
+fn znp_rig_with(
+    bridge: &Bridge,
+    f: impl FnOnce(&mut hub_znp::coord::ZnpOptions, &TcpLink),
+) -> ZnpRig {
+    let link = link(bridge.addr());
+    let report = Arc::new(Mutex::new(hub_znp::coord::LinkReport::default()));
+    let mut opts = hub_znp::coord::ZnpOptions {
+        retry_min: Duration::from_millis(200),
+        link: Some(report.clone()),
+        remote: Some(Arc::new(link.clone())),
+        ..Default::default()
+    };
+    f(&mut opts, &link);
+    let q = Arc::new(EventQueue::new(64, Box::new(|| {})));
+    let ep = EndpointConfig {
+        ep: 1,
+        profile: 0x0104,
+        device_id: 0x0005,
+        version: 0,
+        in_clusters: vec![0],
+        out_clusters: vec![6],
+    };
+    let (coord, admin) = hub_znp::coord::ZnpCoordinator::start(
+        link.port(),
+        hub_znp::SystemClock::default(),
+        opts,
+        BackendConfig {
+            endpoints: vec![ep],
+        },
+        q.clone(),
+    )
+    .unwrap();
+    hub_link::znp::attach(&link, &report);
+    ZnpRig {
+        coord,
+        admin,
+        report,
+        link,
+        q,
+    }
+}
+
+/// Z-Stack over TCP: the session starts, the paged tables come back
+/// exactly although Z-Stack answers each page twice (the AREQ and the raw
+/// ZDO frame), and a short drop changes nothing: the NCP kept its session
+/// (checked after the reconnect), no reset.
+#[test]
+fn znp_over_tcp_starts_reads_tables_and_rides_out_a_drop() {
+    let (sim, transport) = znp_sim();
+    let bridge = Bridge::start(ZnpSim(transport));
+    let mut rig = znp_rig_with(&bridge, |_, _| {});
+    wait("a ZNP session over TCP", || rig.ready());
+    assert!(matches!(
+        rig.inventory(Duration::from_secs(5)),
+        Terminal::Done(_)
+    ));
+    let devices: Vec<([u8; 8], u16)> = (1..=8u8).map(|i| ([i; 8], 0x1000 + u16::from(i))).collect();
+    sim.ncp(|n| {
+        for (ieee, nwk) in &devices {
+            n.add_device(*ieee, *nwk, nwk % 2 == 0, Some(0));
+        }
+        for i in 0..13u16 {
+            n.add_route(0x2000 + i, 0x1001, 0);
+        }
+    });
+    let t = rig.admin.coordinator_tables(true);
+    let n: Vec<_> = t
+        .neighbors
+        .unwrap()
+        .iter()
+        .map(|x| (x.ieee, x.nwk))
+        .collect();
+    assert_eq!(n, devices);
+    assert_eq!(t.routes.unwrap().unwrap().len(), 13);
+
+    let resets = sim.ncp(|n| n.resets());
+    let asked = sim.ncp(|n| n.requests().len());
+    bridge.outage(Duration::from_millis(300));
+    wait("the reconnect", || rig.link.status().connects == 2);
+    wait("the NCP checked", || {
+        sim.ncp(|n| n.requests().len()) >= asked + 3
+    });
+    assert!(matches!(
+        rig.inventory(Duration::from_secs(5)),
+        Terminal::Done(_)
+    ));
+    assert_eq!((rig.sessions(), sim.ncp(|n| n.resets())), (1, resets));
+    let st = rig.link.status();
+    assert_eq!((st.state, st.warning), (LinkState::Connected, None));
+    rig.coord.shutdown();
+    rig.link.shutdown();
+}
+
+/// The NCP restarts while the bridge is away: its `SYS_RESET_IND` goes
+/// nowhere, its endpoints and ZDO callbacks (RAM) are gone. The check
+/// after the reconnect finds it, and a new session registers them again.
+/// A reset while connected is seen at once.
+#[test]
+fn znp_ncp_resets_over_tcp_start_a_new_session() {
+    let (sim, transport) = znp_sim();
+    let bridge = Bridge::start(ZnpSim(transport));
+    let mut rig = znp_rig_with(&bridge, |_, _| {});
+    wait("a ZNP session over TCP", || rig.ready());
+    bridge.outage(Duration::from_secs(1));
+    wait("the drop", || {
+        rig.link.status().state == LinkState::Disconnected
+    });
+    sim.ncp(|n| n.spontaneous_reset());
+    wait("the reconnect", || rig.link.status().connects == 2);
+    wait("a new session after the missed reset", || {
+        rig.ready() && rig.sessions() == 2
+    });
+    assert!(sim.ncp(|n| n.endpoints() == [1] && n.msg_cb() && n.running()));
+    assert!(matches!(
+        rig.inventory(Duration::from_secs(5)),
+        Terminal::Done(_)
+    ));
+
+    sim.ncp(|n| n.spontaneous_reset());
+    wait("a new session after the reset", || {
+        rig.ready() && rig.sessions() == 3
+    });
+    assert_eq!(rig.link.status().connects, 2);
+    rig.coord.shutdown();
+    rig.link.shutdown();
+}
+
+/// While the bridge is away another host (Zigbee2MQTT on the same
+/// bridge) forms another network on the stick and registers its own
+/// endpoint 1, so the coordinator is started and the hub's endpoint looks
+/// kept: the network in NV is not the session's (or the session had none),
+/// and a new session reports the other network (whose records the app
+/// then keeps closed).
+#[test]
+fn znp_another_network_formed_while_away_starts_a_new_session() {
+    for formed in [true, false] {
+        let (sim, transport, _clock) = hub_znp::sim::Sim::new(hub_znp::sim::SimConfig {
+            formed,
+            ..Default::default()
+        });
+        sim.set_pace(Some(1));
+        let bridge = Bridge::start(ZnpSim(transport));
+        let rig = znp_rig_with(&bridge, |_, _| {});
+        wait("a ZNP session over TCP", || rig.ready());
+        let epid = |rig: &ZnpRig| match rig.coord.status().ownership {
+            hub_coord::NetworkOwnership::Observed(i) => Some(i.ext_pan_id),
+            _ => None,
+        };
+        assert_eq!(epid(&rig), formed.then_some([0xDD; 8]));
+        bridge.outage(Duration::from_secs(1));
+        wait("the drop", || {
+            rig.link.status().state == LinkState::Disconnected
+        });
+        let other = hub_znp::sim::SimNetwork {
+            pan_id: 0x2B2B,
+            ext_pan_id: [0xEE; 8],
+            channel: 20,
+            channel_mask: 1 << 20,
+            key: [0x77; 16],
+            ..Default::default()
+        };
+        sim.ncp(|n| n.another_host_runs(other, 1));
+        wait("the reconnect", || rig.link.status().connects == 2);
+        wait("a new session on the other network", || {
+            rig.ready() && rig.sessions() == 2 && epid(&rig) == Some([0xEE; 8])
+        });
+        let st = rig.coord.status();
+        let Some(n) = st.network else {
+            panic!("{st:?}")
+        };
+        assert_eq!((n.pan_id, n.channel), (0x2B2B, 20), "formed {formed}");
+        rig.coord.shutdown();
+        rig.link.shutdown();
+    }
+}
+
+/// No reset line over TCP: a Z-Stack that stops answering the keepalives
+/// is reset with `SYS_RESET_REQ`, and the session comes back. While the
+/// bridge is away the watchdog holds instead.
+#[test]
+fn znp_watchdog_over_tcp_resets_in_software_and_holds_while_away() {
+    let (sim, transport) = znp_sim();
+    let bridge = Bridge::start(ZnpSim(transport));
+    let rig = znp_rig_with(&bridge, |o, _| {
+        o.watchdog = quick_watchdog(Duration::from_secs(1));
+    });
+    let report = || rig.admin.watchdog().unwrap_or_default();
+    wait("a ZNP session over TCP", || rig.ready());
+    // Longer than an SREQ's timeout (6 s): one sent as the link dropped
+    // holds the worker, and its watchdog, that long.
+    bridge.outage(Duration::from_secs(8));
+    wait("the hold", || report().held == Some("radio link down"));
+    wait("the reconnect", || rig.link.status().connects == 2);
+    thread::sleep(Duration::from_secs(2));
+    assert_eq!((report().resets, rig.sessions()), (0, 1), "{:?}", report());
+
+    let resets = sim.ncp(|n| n.resets());
+    let keepalive = hub_znp::Request::GetDeviceInfo.ids();
+    sim.ncp(|n| n.stall(Some(keepalive)));
+    wait("the watchdog's reset", || report().resets == 1);
+    sim.ncp(|n| n.stall(None));
+    wait("a new session after it", || {
+        rig.ready() && rig.sessions() == 2
+    });
+    let w = report();
+    assert!(!w.reset_line, "{w:?}");
+    // SYS_RESET_REQ: the watchdog's, then the session's own.
+    assert!(sim.ncp(|n| n.resets()) >= resets + 2);
+    rig.coord.shutdown();
+    rig.link.shutdown();
+}
+
+#[test]
+fn znp_garbage_on_the_stream_is_reported() {
+    let (_sim, transport) = znp_sim();
+    let bridge = Bridge::start(ZnpSim(transport));
+    let rig = znp_rig_with(&bridge, |_, _| {});
+    wait("a ZNP session over TCP", || rig.ready());
+    // MT frames with bad check bytes (another host's traffic cut up).
+    for i in 0..30u8 {
+        bridge.garbage(&[0xFE, 0x02, 0x61, 0x01, i, 0x22, 0x00]);
+    }
+    wait("the warning", || rig.link.status().warning.is_some());
+    assert!(rig.link.status().protocol_errors >= 20);
     rig.link.shutdown();
 }

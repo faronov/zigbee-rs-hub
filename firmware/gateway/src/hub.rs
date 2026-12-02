@@ -220,7 +220,8 @@ fn start_local(board: &BoardProfile, detection: &select::Detection, claim: uart:
         // A TI Z-Stack coordinator on the NCP UART (`ncp backend znp`).
         #[cfg(feature = "znp")]
         BackendKind::Znp => {
-            let port = crate::znp::BackendPort::from_claim(claim);
+            // Boxed, as the remote radio's: the backend's code once.
+            let port: hub_znp::host::DynTransport = Box::new(crate::znp::BackendPort::from_claim(claim));
             let opts = hub_znp::coord::ZnpOptions {
                 baud: board.uart.line.baud,
                 flow_control: board.uart.line.flow,
@@ -278,6 +279,22 @@ fn start_remote(r: &RadioConfig, store: Store, host_name: String) -> Option<Back
             hub_link::zrhp::attach(&link, &hub);
             let _ = ZRHP.set(hub.clone());
             Backend::zrhp(hub)
+        }
+        // A TI Z-Stack radio (images with the ZNP backend): no reset line,
+        // the watchdog's reset is SYS_RESET_REQ, the NCP checked after
+        // each new connection.
+        #[cfg(feature = "znp")]
+        BackendKind::Znp => {
+            let report = Arc::new(std::sync::Mutex::new(hub_znp::coord::LinkReport::default()));
+            hub_link::znp::attach(&link, &report);
+            let opts = hub_znp::coord::ZnpOptions {
+                baud: r.baud.unwrap_or(0),
+                link: Some(report),
+                remote: Some(Arc::new(link.clone())),
+                ..Default::default()
+            };
+            let port: hub_znp::host::DynTransport = Box::new(link.port());
+            Backend::znp(port, hub_znp::SystemClock::default(), opts, store)
         }
         _ => {
             let report = LINK.get_or_init(Arc::default).clone();

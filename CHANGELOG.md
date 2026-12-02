@@ -19,9 +19,12 @@ install instructions and the list of merged pull requests. A pre-release
   remote radio over TCP (`tcp://host:6638`: SLZB-06M/-06MG24, XZG, ESPHome
   bridges; the ESP hubs' remote radio, `hub-link`, with its reconnects,
   keepalive and busy-bridge warning; a `.local` name by multicast DNS), on
-  the EmberZNet (EZSP) or the zigbee-rs (ZRHP) backend, or `auto`: the
-  radio is asked; a TI Z-Stack stick (SONOFF ZBDongle-P) on a serial port
-  with `backend = "znp"` (experimental). A serial radio unplugged is opened
+  the EmberZNet (EZSP), the zigbee-rs (ZRHP) or the TI Z-Stack (ZNP,
+  experimental: a SONOFF ZBDongle-P on USB, an SLZB-06/-06P7 or UZG-01 with
+  Z-Stack over TCP) backend, or `auto`: the radio is asked (EmberZNet,
+  zigbee-rs, then Z-Stack; nothing written, no reset); `--probe` prints
+  what the radio runs as JSON (backend, firmware, Z-Stack's `SYS_VERSION`,
+  IEEE) and exits, as `hubctl probe` does. A serial radio unplugged is opened
   again when it is back, and the daemon exits (status 1, for its service
   manager) when it stays lost for 60 s. A Rust panic leaves a crash record
   for the next start (`hub/crash`; no core dumps; without the API token
@@ -151,14 +154,17 @@ install instructions and the list of merged pull requests. A pre-release
   NCP) radios in the Thread BR and Dongle Max images (not the SLZB-06's:
   its own radio is the point of that board, and it has no PSRAM; the
   build feature `remote-radio`); EmberZNet (EZSP) radios on the Dongle
-  Max (the EZSP backend does not fit the Thread BR images; Z-Stack radios
-  not yet: the ZNP backend is in no image). The board's own radio is held
+  Max (the EZSP backend does not fit the Thread BR images); TI Z-Stack
+  (ZNP) radios on the Linux daemon (the ZNP backend is in no ESP image:
+  builds with it run them too, `auto` included). The board's own radio is held
   in reset meanwhile (bridge mode and `hub rom` unaffected on the Thread BR
   board; the MG24's firmware update refused on the Dongle Max). A dropped
   connection is a silent radio: requests end by their deadlines, the link
   reconnects by itself (keepalive, `TCP_NODELAY`) and the session resumes;
   there is no hardware reset over TCP (software resets only, also for the
-  NCP health watchdog, which waits while the connection is down) and no
+  NCP health watchdog, which waits while the connection is down; Z-Stack,
+  without a link layer of its own, is checked after each reconnect and
+  gets a new session if it restarted meanwhile) and no
   firmware update of a remote radio. The hub's records stay: a remote
   radio with another network meets the ownership checks of a radio swap,
   nothing is overwritten without your confirmation. Protocol errors on the
@@ -171,7 +177,8 @@ install instructions and the list of merged pull requests. A pre-release
   and MQTT next to the web server. The bridges are plain TCP without
   authentication: keep them on a trusted LAN, Ethernet recommended. API
   1.8: `hub/radio`, `hub/radio/set`, and the link's status as `radio` in
-  `hub/info`, `network/info`, `network/diagnostics` and `hub/system`.
+  `hub/info`, `network/info`, `network/diagnostics` and `hub/system`;
+  `hub/info` `ncp_fw`: the NCP's firmware as its backend names it.
   `hubctl --tcp HOST[:PORT]`.
 - **Serial radios: chunked writes** (`write_chunk`: the Linux daemon's
   key, `--write-chunk`, `ZRH_WRITE_CHUNK`; `hubctl --write-chunk`). A frame

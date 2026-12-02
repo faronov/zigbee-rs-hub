@@ -26,14 +26,18 @@
 //!   The backend adapters' `attach` connect both counts.
 //!
 //! The link is backend-agnostic: the ZRHP host core's `PortRx`/`PortTx`
-//! (feature `zrhp`) and the EZSP host's `Transport` (feature `ezsp`) are
-//! thin adapters over [`TcpPort::recv`], [`TcpPort::send`] and
-//! [`TcpPort::drain`]; another backend adds its own the same way.
+//! (feature `zrhp`), the EZSP host's `Transport` (feature `ezsp`) and the
+//! ZNP host's `Transport` (feature `znp`) are thin adapters over
+//! [`TcpPort::recv`], [`TcpPort::send`] and [`TcpPort::drain`]; another
+//! backend adds its own the same way.
 //!
 //! There is no hardware reset over TCP: the backends reset the radio in
-//! software (ASH `RST`, ZRHP `SYS_RESET`). With the backend features the
-//! link is a `hub_coord::watchdog::RemoteLink` (`HubConfig::remote`,
-//! `EzspOptions::remote`): the NCP health watchdog holds while it is down.
+//! software (ASH `RST`, ZRHP `SYS_RESET`, Z-Stack `SYS_RESET_REQ`). With
+//! the backend features the link is a `hub_coord::watchdog::RemoteLink`
+//! (`HubConfig::remote`, `EzspOptions::remote`, `ZnpOptions::remote`): the
+//! NCP health watchdog holds while it is down, and ZNP, which has no link
+//! layer to notice an NCP restart, checks the NCP after each new
+//! connection.
 //!
 //! Security: the bridges are unauthenticated plain TCP. The link connects
 //! to the configured host and port only, never listens, and carries
@@ -46,6 +50,8 @@ pub mod tcp;
 
 #[cfg(feature = "ezsp")]
 pub mod ezsp;
+#[cfg(feature = "znp")]
+pub mod znp;
 #[cfg(feature = "zrhp")]
 pub mod zrhp;
 

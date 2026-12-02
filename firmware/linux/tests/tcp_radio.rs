@@ -1,10 +1,11 @@
 //! A remote radio over TCP (`hub_link`, as on the ESP hubs): the simulated
-//! EmberZNet NCP and the simulated zigbee-rs NCP each behind a
-//! serial-over-TCP bridge (a thread pumping the bytes), the daemon
-//! connecting to `tcp://127.0.0.1:PORT`.
+//! EmberZNet NCP, the simulated zigbee-rs NCP and the simulated Z-Stack
+//! coordinator each behind a serial-over-TCP bridge (a thread pumping the
+//! bytes), the daemon connecting to `tcp://127.0.0.1:PORT`.
 //!
 //! - `backend = auto`: the probes find the right backend, it starts over
 //!   the link, and the answer is remembered for the next start.
+//! - `--probe`: what answered, as JSON, and the exit status.
 //! - A bridge whose only client slot is taken (it closes every connection
 //!   at once): the link backs off and `hub/info` `radio` warns.
 //! - A remote radio with another network: the hub's records stay as they
@@ -34,6 +35,28 @@ impl Ncp for Ezsp {
     }
     fn read(&mut self, buf: &mut [u8]) -> usize {
         hub_ezsp::Transport::read(&mut self.0, buf, Duration::from_millis(10)).unwrap_or(0)
+    }
+}
+
+struct Znp(hub_znp::sim::SimTransport);
+
+impl Ncp for Znp {
+    fn write(&mut self, data: &[u8]) {
+        hub_znp::Transport::write_all(&mut self.0, data).unwrap();
+    }
+    fn read(&mut self, buf: &mut [u8]) -> usize {
+        hub_znp::Transport::read(&mut self.0, buf, Duration::from_millis(10)).unwrap_or(0)
+    }
+}
+
+/// A radio that never answers.
+struct Silent;
+
+impl Ncp for Silent {
+    fn write(&mut self, _: &[u8]) {}
+    fn read(&mut self, _: &mut [u8]) -> usize {
+        thread::sleep(Duration::from_millis(10));
+        0
     }
 }
 
@@ -225,6 +248,17 @@ fn check(ncp: impl Ncp, ieee: &str, backend: &str) {
         "{info}"
     );
     assert_eq!(c.result("ncp/status")["link"]["state"], "connected");
+    if backend == "znp" {
+        assert_eq!(
+            info["ncp_fw"], "Z-Stack 3.x.0 20250321 (MT 2.7.1, transport 2)",
+            "{info}"
+        );
+        assert_eq!(
+            r["detection"]["identity"]["version"]["revision"], 20250321,
+            "{sys}"
+        );
+        assert_eq!(r["znp"]["sessions"], 1, "{sys}");
+    }
     drop(c);
     d.stop();
     let hint: J =
@@ -243,6 +277,17 @@ fn check(ncp: impl Ncp, ieee: &str, backend: &str) {
     drop(c);
     d.stop();
     let _ = std::fs::remove_dir_all(&data);
+}
+
+/// The simulated Z-Stack 3.x.0 coordinator (Koenkk 20250321, as on a
+/// SLZB-06 with Z-Stack firmware) with a network of extended PAN ID `epid`.
+fn znp_sim(epid: u8) -> Znp {
+    let mut cfg = hub_znp::sim::SimConfig::default();
+    cfg.network.ext_pan_id = [epid; 8];
+    let (sim, transport, _clock) = hub_znp::sim::Sim::new(cfg);
+    sim.set_pace(Some(1));
+    std::mem::forget(sim);
+    Znp(transport)
 }
 
 /// The simulated EmberZNet NCP of the SONOFF Dongle Max (EmberZNet 7.4.5,
@@ -265,6 +310,69 @@ fn ezsp_sim(epid: u8) -> Ezsp {
 #[test]
 fn an_emberznet_radio_over_tcp_is_found_and_used() {
     check(ezsp_sim(0xDD), "000b57fffe123456", "ezsp");
+}
+
+#[test]
+fn a_z_stack_radio_over_tcp_is_found_and_used() {
+    check(znp_sim(0xDD), "00124b0020cd1d7d", "znp");
+}
+
+/// `--probe` on each simulated radio, and on one that never answers: the
+/// JSON on stdout and the exit status.
+#[test]
+fn probe_prints_what_answers() {
+    let probe = |ncp: Box<dyn FnOnce() -> u16>| {
+        let radio = ncp();
+        let out = Command::new(env!("CARGO_BIN_EXE_zigbee-rs-hub"))
+            .arg("--radio")
+            .arg(format!("tcp://127.0.0.1:{radio}"))
+            .arg("--probe")
+            .env_remove("ZRH_CONFIG")
+            .stderr(Stdio::null())
+            .output()
+            .unwrap();
+        let v: J = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(v["radio"], format!("tcp://127.0.0.1:{radio}"), "{v}");
+        (out.status.success(), v)
+    };
+    let (ok, v) = probe(Box::new(|| bridge(znp_sim(0xDD))));
+    assert!(ok, "{v}");
+    assert_eq!(
+        (&v["backend"], &v["ieee"]),
+        (&json!("znp"), &json!("00124b0020cd1d7d")),
+        "{v}"
+    );
+    assert_eq!(
+        v["version"],
+        json!({"product": 1, "product_name": "Z-Stack 3.x.0", "transport": 2, "major": 2, "minor": 7, "maint": 1, "revision": 20250321}),
+        "{v}"
+    );
+    let asked: Vec<&str> = v["probes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["probe"].as_str().unwrap())
+        .collect();
+    assert_eq!(asked, ["ezsp", "zrhp", "znp"], "{v}");
+
+    let (ok, v) = probe(Box::new(|| bridge(ezsp_sim(0xDD))));
+    assert!(
+        ok && v["backend"] == "ezsp" && v["ieee"] == "000b57fffe123456",
+        "{v}"
+    );
+    let (ok, v) = probe(Box::new(|| {
+        let (host, ncp) = hub_ncp::transport::pipe::pair();
+        std::mem::forget(hub_ncp::sim::SimNcp::start(ncp));
+        let (rx, tx) = host.split();
+        bridge(Zrhp(rx, tx))
+    }));
+    assert!(
+        ok && v["backend"] == "zrhp" && v["ieee"] == "020100000000515a",
+        "{v}"
+    );
+    let (ok, v) = probe(Box::new(|| bridge(Silent)));
+    assert!(!ok && v["backend"].is_null() && v["found"].is_null(), "{v}");
+    assert_eq!(v["probes"].as_array().map(Vec::len), Some(4), "{v}");
 }
 
 #[test]
@@ -314,11 +422,29 @@ fn a_bridge_that_ends_every_connection_is_backed_off_and_warned_of() {
 
 #[test]
 fn a_remote_radio_with_another_network_leaves_the_records_alone() {
-    let data = data_dir("tcp-foreign");
+    foreign("ezsp", &|epid| Box::new(ezsp_sim(epid)));
+}
+
+#[test]
+fn a_remote_z_stack_radio_with_another_network_leaves_the_records_alone() {
+    foreign("znp", &|epid| Box::new(znp_sim(epid)));
+}
+
+impl Ncp for Box<dyn Ncp> {
+    fn write(&mut self, data: &[u8]) {
+        (**self).write(data)
+    }
+    fn read(&mut self, buf: &mut [u8]) -> usize {
+        (**self).read(buf)
+    }
+}
+
+fn foreign(backend: &str, sim: &dyn Fn(u8) -> Box<dyn Ncp>) {
+    let data = data_dir(&format!("tcp-foreign-{backend}"));
     let rule = json!({"type": "automations/create", "rule": {"id": "r1", "triggers": [], "actions": [{"type": "notify", "message": "x"}]}});
 
     // The hub's network: its records, a rule.
-    let d = Daemon::start(bridge(ezsp_sim(0xDD)), &data, &["--backend", "ezsp"]);
+    let d = Daemon::start(bridge(sim(0xDD)), &data, &["--backend", backend]);
     let mut c = d.client();
     c.until("network/info", "owned", |i| {
         i["registry"]["state"] == "owned"
@@ -328,7 +454,7 @@ fn a_remote_radio_with_another_network_leaves_the_records_alone() {
     d.stop();
 
     // A radio with another network: read-only, nothing changed.
-    let d = Daemon::start(bridge(ezsp_sim(0xEE)), &data, &["--backend", "ezsp"]);
+    let d = Daemon::start(bridge(sim(0xEE)), &data, &["--backend", backend]);
     let mut c = d.client();
     let i = c.until("network/info", "foreign", |i| {
         i["registry"]["state"] == "foreign"

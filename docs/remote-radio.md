@@ -5,8 +5,8 @@ bridge** on the LAN instead of its board's own radio: the hub (on a Thread
 BR board or a SONOFF Dongle Max) talks to the radio over a raw TCP stream,
 as Zigbee2MQTT does with `serial.port: tcp://host:6638` and ZHA with
 `socket://host:6638`. The Linux daemon runs on the same link
-(`--radio tcp://…`, ZRHP and EZSP; set in its configuration, not with
-`hub/radio/set`: `docs/linux.md`).
+(`--radio tcp://…`, ZRHP, EZSP and Z-Stack; set in its configuration, not
+with `hub/radio/set`: `docs/linux.md`).
 
 The case it was made for: old ESP32 Zigbee gateways whose ESP32 is too
 small for the hub (4 MB of flash, no PSRAM), such as the HMG-01 Plus
@@ -19,7 +19,7 @@ bridge firmware; the hub runs on a supported board and uses their radio.
 |---|---|---|
 | zigbee-rs NCP (ZRHP) | `zrhp` | the Thread BR and Dongle Max images (feature `remote-radio`, below); not the SLZB-06's |
 | EmberZNet NCP (EZSP, ASH) | `ezsp` | the Dongle Max image (`zrh-donglem`); not the Thread BR images (below) |
-| Z-Stack ZNP (CC2652P, CC1352P) | `znp` | not yet: the ZNP backend (`docs/znp-backend.md`) is in no image yet and has no adapter on the link; the link is ready for it |
+| Z-Stack ZNP (CC2652P/P7, CC1352P: SLZB-06/-06P7, UZG-01, HMG-01 Plus, XZG with Z-Stack firmware) | `znp` | **experimental**: the Linux daemon and `hubctl`; the ESP images only with the build feature `znp` (in no image yet: the ZNP backend, `docs/znp-backend.md`) |
 
 The bridges: anything that passes the radio's UART bytes through one TCP
 port unchanged.
@@ -43,8 +43,9 @@ bridge's UART rate is the bridge's setting; the hub cannot change it.
 3. Settings › **Zigbee radio**: *remote, over TCP*, the bridge's host name
    or IP address and port (6638 by default), the backend, optionally the
    bridge's UART rate, **Save**.
-   - `auto` asks the radio right then (ZRHP, then EZSP; nothing is
-     written to the radio) and keeps what answered: a remote radio always
+   - `auto` asks the radio right then (ZRHP, then EZSP, then Z-Stack in
+     images with the ZNP backend; nothing is written to the radio, and
+     nothing is reset) and keeps what answered: a remote radio always
      boots with a definite backend, nothing is probed at boot (the network
      may not be up yet). If nothing answers, nothing is stored.
    - *Bridge UART*: the radio's UART rate on the bridge (115 200 for most
@@ -122,9 +123,26 @@ A dropped connection is a silent radio, as when an NCP resets:
 - then the backend's session resumes: ZRHP resynchronises with the same
   NCP (nothing is replayed if it did not restart); EZSP starts a new
   session with an ASH `RST`, as after any link failure.
+- Z-Stack (ZNP) has no link layer of its own: its session goes on through
+  a drop. Requests sent meanwhile time out as on a UART (6 s, 40 s for
+  formation and startup; the timeouts are kept as they are, as a bridge's
+  buffers can delay an answer) and end `Unknown` or by their deadlines.
+  After each new connection the hub checks that the radio kept the
+  session: the same IEEE, the coordinator still started
+  (`UTIL_GET_DEVICE_INFO`), the same network in its NV (extended PAN ID,
+  PAN ID, channel, key), the hub's endpoint still registered (its
+  `AF_REGISTER` answered "duplicate"). A Z-Stack that restarted while the
+  bridge was away (its `SYS_RESET_IND` went nowhere, and its endpoints and
+  ZDO callbacks with it), one on which Zigbee2MQTT or ZHA formed or
+  restored another network meanwhile, or another radio behind the bridge,
+  gets a new session (a soft reset, the network resumed, the ownership
+  checks below: another network's records stay closed).
+  After a request timed out, the next one waits for a `SYS_PING` first, so
+  a late answer that a bridge buffered cannot be taken for it.
 
 There is **no hardware reset over TCP**: the backends reset a remote radio
-in software only (ZRHP `SYS_RESET`, ASH `RST`); `hub ncp reset hard` and
+in software only (ZRHP `SYS_RESET`, ASH `RST`, Z-Stack `SYS_RESET_REQ`);
+`hub ncp reset hard` and
 `hubctl reset --hard` are refused. A radio that answers neither needs a
 power cycle of its bridge. The NCP health watchdog
 ([device-support.md](device-support.md) 14.6) works the same way: it
@@ -144,7 +162,9 @@ sends both the radio's answers and mixes both clients' frames on its
 UART: neither works. The hub counts the protocol errors its backend sees
 on a connected stream (ZRHP: frames that do not decode, frames of another
 session or of none, resets that are not its own; EZSP: CRC errors, frames
-that do not decode, responses to commands it did not send); 20 within a
+that do not decode, responses to commands it did not send; ZNP: MT frames
+with a bad check byte or header, indications that do not decode,
+responses to requests it did not send); 20 within a
 minute raise the warning *"… protocol errors on the stream in
 the last minute: another client connected to the bridge (Zigbee2MQTT,
 ZHA, a second hub), or a bridge UART rate that does not match the
@@ -193,8 +213,11 @@ commands, or disturb the hub's session. So:
 - **No firmware updates of a remote radio**: update it the way its bridge
   offers (XZG/ZigStar's web page, a USB cable).
 - **No hardware reset** (above) and no change of the bridge's UART rate.
-- **Z-Stack (ZNP)** radios wait for the ZNP backend in an image and its
-  adapter on the link.
+- **Z-Stack (ZNP)** radios: the Linux daemon and `hubctl`; no ESP image
+  has the ZNP backend yet (`zrh-donglem --features znp` builds it with
+  the remote radio: a Z-Stack radio over TCP adds 11.7 KB to that build;
+  `docs/znp-backend.md`, "In the firmware").
+  As on a serial port: Z-Stack 3.x.0 only, no Green Power, experimental.
 - **The Thread BR images run ZRHP radios only.** The EZSP backend for
   them exists (`firmware/hub` feature `ezsp`, built by CI) but is in no
   image: it adds about 190 KB, and the 8 MB image with it measured
@@ -234,18 +257,29 @@ UART's bytes, every client's bytes go to the UART):
 - Back on the H2 (and the test's records replaced by the ones of before):
   channel 17, PAN 0x1C06, the same devices.
 
+Z-Stack (ZNP): the Linux daemon built for macOS on a SONOFF ZBDongle-P
+(CC2652P, Koenkk's Z-Stack 3.x.0 20250321) behind the same kind of
+bridge: `auto` and `--probe` found it, the session ran the stick's
+network, a bridge stopped and started again left the session as it was,
+and a stick reset while the bridge was away got a new session at the
+reconnect (`docs/znp-backend.md`, "On a CC2652P stick").
+
 Not run on hardware: EZSP over TCP (host tests only), the Dongle Max on a
 remote radio, ESPHome, XZG and Tasmota bridges themselves, a Wi-Fi bridge.
 
 ## For developers
 
-- `crates/hub-link`: the link (`TcpLink`, `TcpPort`, `Radio`), the ZRHP
-  and EZSP port traits behind features, a loopback bridge to the simulated
-  NCPs (feature `bridge`) and the tests: connect, drop and reconnect, an
-  outage longer than the link timeouts, garbage on the stream, the NCP
-  health watchdog held during an outage, over both simulators. With the
-  backend features `TcpLink` is a `hub_coord::watchdog::RemoteLink`
-  (`HubConfig::remote`, `EzspOptions::remote`).
+- `crates/hub-link`: the link (`TcpLink`, `TcpPort`, `Radio`), the ZRHP,
+  EZSP and ZNP port traits behind features, a loopback bridge to the
+  simulated NCPs (feature `bridge`) and the tests: connect, drop and
+  reconnect, an outage longer than the link timeouts, garbage on the
+  stream, the NCP health watchdog held during an outage, over the three
+  simulators; for Z-Stack also the tables read through the twin ZDO
+  answers, an NCP reset seen over TCP and one missed while the bridge was
+  away, and the watchdog's `SYS_RESET_REQ`. With the backend features
+  `TcpLink` is a `hub_coord::watchdog::RemoteLink` (`HubConfig::remote`,
+  `EzspOptions::remote`, `ZnpOptions::remote`; `connections()` for ZNP's
+  check after a reconnect).
 - The feature `remote-radio` (`hub-app`, `firmware/hub`, `firmware/gateway`)
   brings all of it in: on by default in `hub-app` and `tbr-hub` (every
   Thread BR image; implied, not marked in the image), enabled by
@@ -258,4 +292,6 @@ remote radio, ESPHome, XZG and Tasmota bridges themselves, a Wi-Fi bridge.
 - `hub_app::radio`: the setting (`RadioConfig`), the probe of `auto`, the
   status JSON; `Backend::remote(link)` reports it.
 - `hubctl --tcp HOST[:PORT] [--baud N] serve` runs the whole hub on a
-  remote radio from a desktop (`--backend ezsp` for EmberZNet).
+  remote radio from a desktop (`--backend ezsp` for EmberZNet, `--backend
+  znp` for Z-Stack); `hubctl --tcp HOST[:PORT] probe` prints what the
+  radio runs (JSON).

@@ -7,11 +7,14 @@
 //!   flow control and DTR/RTS reset lines, opened again after it fails.
 //! - [`mdns`]: a remote radio's `….local` name by multicast DNS (the
 //!   resolver of its `hub_link::TcpLink`).
+//! - [`probe`]: `auto`'s probes on a serial port or a remote radio, and
+//!   what answered as JSON (`--probe`, `hubctl probe`).
 //! - `simdev`, `simdev_z2m`, `simota` (feature `sim`): simulated devices
 //!   behind the simulated NCPs, for trying the hub and testing its clients
 //!   without radios.
 
 pub mod mdns;
+pub mod probe;
 pub mod serial;
 pub mod server;
 #[cfg(feature = "sim")]

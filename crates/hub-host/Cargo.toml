@@ -9,14 +9,15 @@ description = "zigbee-rs-hub on a general-purpose OS (hubctl, the Linux daemon z
 publish = false
 
 [dependencies]
-hub-app = { workspace = true }
+# The backends' probes (`probe`).
+hub-app = { workspace = true, features = ["zrhp", "ezsp", "znp"] }
 hub-web = { workspace = true }
 # The port traits of the backends' hosts.
 hub-ncp = { workspace = true }
 hub-ezsp = { workspace = true }
 hub-znp = { workspace = true }
-# The remote radio's link (its resolver: `mdns`).
-hub-link = { workspace = true }
+# The remote radio's link (its resolver: `mdns`; the probes' ports).
+hub-link = { workspace = true, features = ["zrhp", "ezsp", "znp"] }
 serde_json = "1"
 log = "0.4"
 # Errno values of a lost serial port; the interfaces multicast DNS asks on.

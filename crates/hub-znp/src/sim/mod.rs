@@ -809,6 +809,22 @@ impl SimZnp {
         self.write_network(&n);
     }
 
+    /// Another host (Zigbee2MQTT, ZHA on the same bridge) took the stick
+    /// meanwhile, as zigpy-znp and zigbee-herdsman do: a reset, network `n`
+    /// written to NV and started, its own endpoint `ep` (Home Automation)
+    /// and the ZDO callbacks registered. Its indications, the reset's
+    /// `SYS_RESET_IND` included, went to that host.
+    pub fn another_host_runs(&mut self, n: SimNetwork, ep: u8) {
+        self.reboot(0x00);
+        self.out.clear();
+        self.booting_until = self.now;
+        self.write_network(&n);
+        self.running = true;
+        self.dev_state = dev_state::ZB_COORD;
+        self.endpoints.push((ep, 0x0104));
+        self.msg_cb = true;
+    }
+
     /// The NCP restarts by itself (watchdog, brown-out).
     pub fn spontaneous_reset(&mut self) {
         self.reboot(0x02);
@@ -1516,11 +1532,52 @@ impl SimZnp {
     }
 }
 
+/// Z-Stack's MT receiver (`npi_frame_mt.c`): after an SOF it takes LEN
+/// and the LEN + 3 bytes after it as one frame, whatever they are, before
+/// it looks for the next SOF (no search inside a frame, no inter-byte
+/// timeout). Bytes of another protocol with an `FE` in them can leave it
+/// waiting for up to 258 more. A reset starts it afresh.
+#[derive(Debug, Default)]
+struct MtRx {
+    frame: Vec<u8>,
+    /// Bytes the frame has in all, once LEN is known.
+    len: Option<usize>,
+    /// The NCP's resets when it last started afresh.
+    resets: u32,
+}
+
+impl MtRx {
+    /// Whole candidate frames of `bytes`, each starting with its SOF.
+    fn push(&mut self, bytes: &[u8], out: &mut Vec<Vec<u8>>) {
+        for &b in bytes {
+            match self.len {
+                None if self.frame.is_empty() => {
+                    if b == crate::frame::SOF {
+                        self.frame.push(b);
+                    }
+                }
+                None => {
+                    self.frame.push(b);
+                    self.len = Some(2 + usize::from(b) + 3);
+                }
+                Some(n) => {
+                    self.frame.push(b);
+                    if self.frame.len() == n {
+                        out.push(std::mem::take(&mut self.frame));
+                        self.len = None;
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[derive(Debug)]
 struct World {
     now: Arc<AtomicU64>,
     pace: Option<u64>,
     ncp: SimZnp,
+    mt_rx: MtRx,
     deframer: Deframer,
     /// Host → NCP bytes in flight (due, bytes).
     to_ncp: VecDeque<(u64, Vec<u8>)>,
@@ -1541,8 +1598,24 @@ impl World {
                 break;
             }
             let (_, bytes) = self.to_ncp.pop_front().unwrap();
+            if self.mt_rx.resets != self.ncp.resets {
+                self.mt_rx = MtRx {
+                    resets: self.ncp.resets,
+                    ..MtRx::default()
+                };
+            }
+            let mut candidates = Vec::new();
+            self.mt_rx.push(&bytes, &mut candidates);
             let mut frames = Vec::new();
-            self.deframer.push(&bytes, &mut frames);
+            for c in candidates {
+                // A bad check byte drops the candidate whole (the
+                // deframer would search inside it).
+                let fcs = c[1..c.len() - 1].iter().fold(0u8, |a, b| a ^ b);
+                if fcs == c[c.len() - 1] {
+                    self.deframer.push(&c, &mut frames);
+                }
+                self.deframer.clear();
+            }
             for f in frames {
                 self.ncp.handle(f);
             }
@@ -1601,6 +1674,7 @@ impl Sim {
             now: now.clone(),
             pace: None,
             ncp: SimZnp::new(cfg),
+            mt_rx: MtRx::default(),
             deframer: Deframer::new(),
             to_ncp: VecDeque::new(),
             to_host: VecDeque::new(),

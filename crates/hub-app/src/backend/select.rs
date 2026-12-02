@@ -7,8 +7,10 @@
 //! **Probe order** ([`order`]). The NCP that answered last time
 //! (`hint`) is asked first, so a normal boot costs one probe; without a
 //! hint EZSP goes first (the stock firmware). The other protocol follows,
-//! then the Gecko bootloader's menu. When the last NCP update did not
-//! finish (`suspect_bootloader`) the bootloader goes first.
+//! then, on a host that asks for TI radios too ([`Prober::znp`]: the Linux
+//! daemon, a remote radio), Z-Stack, then the Gecko bootloader's menu. When
+//! the last NCP update did not finish (`suspect_bootloader`) the
+//! bootloader goes first.
 //!
 //! **A probe of the wrong protocol changes nothing on the NCP**: the EZSP
 //! probe is an ASH reset (`RST`, `1A C0 38 BC 7E` at 115 200 Bd) and the
@@ -20,6 +22,24 @@
 //! bootloader probe sends a newline: an application ignores it, the
 //! bootloader prints its menu (never `1` or `2`, which would start an
 //! upload or boot).
+//!
+//! The **ZNP probe** ([`probe_znp`]) is MT `SYS_PING` (`FE 00 21 01 20`)
+//! for a second, then the CC253x bootloader's skip byte `0xEF` 256 times
+//! and pings for another second, then `SYS_VERSION` and `SYS_GET_EXTADDR`:
+//! reads only, and no reset (neither `SYS_RESET_REQ` nor the DTR/RTS lines,
+//! which can hold a CC2652 in its ROM bootloader or reset an EFR32). To
+//! the others these bytes are noise: ASH has no flag byte (`7E`) in them,
+//! so they wait in (or overflow) the NCP's receive buffer until the EZSP
+//! probe's `1A` (cancel) discards them; a ZRHP NCP drops the COBS frames
+//! they make (a run without a delimiter is dropped at its length limit);
+//! the Gecko menu reprints itself for any key but `1`, `2`, `3`.
+//! The others' probes are noise to Z-Stack: no MT start of frame (`FE`)
+//! in the ASH reset, and a ZRHP frame that happened to hold a valid MT
+//! frame would be dropped by its check byte with near certainty. An `FE`
+//! in a ZRHP frame does leave Z-Stack's MT receiver taking the next LEN +
+//! 3 bytes (up to 258) as one frame: the 256 skip bytes end it, so the
+//! pings after them are read. Z-Stack runs at 115 200 Bd; the probe asks
+//! at the host's rate only.
 //!
 //! **A bootloader found** (an interrupted update): the hint's backend (or
 //! the setting's) starts with its UART parked ([`Detection::park`]): the
@@ -101,6 +121,9 @@ pub enum Probe {
     Zrhp,
     /// The Gecko bootloader's menu (115 200 Bd).
     Bootloader,
+    /// MT `SYS_PING` and `SYS_VERSION` of a TI Z-Stack coordinator
+    /// (115 200 Bd), on hosts that ask for one ([`Prober::znp`]).
+    Znp,
 }
 
 impl Probe {
@@ -110,11 +133,16 @@ impl Probe {
             Probe::Ezsp => "ezsp",
             Probe::Zrhp => "zrhp",
             Probe::Bootloader => "bootloader",
+            Probe::Znp => "znp",
         }
     }
 
-    fn of(kind: BackendKind) -> Probe {
-        if kind == BackendKind::Zrhp { Probe::Zrhp } else { Probe::Ezsp }
+    fn of(kind: BackendKind, znp: bool) -> Probe {
+        match kind {
+            BackendKind::Zrhp => Probe::Zrhp,
+            BackendKind::Znp if znp => Probe::Znp,
+            _ => Probe::Ezsp,
+        }
     }
 }
 
@@ -146,6 +174,32 @@ pub enum Found {
         /// Its version, e.g. `2.04.02`.
         version: Option<String>,
     },
+    /// A TI Z-Stack coordinator (`SYS_VERSION`).
+    Znp {
+        /// 0 Z-Stack Home 1.2, 1 Z-Stack 3.x.0, 2 Z-Stack 3.0.x.
+        product: u8,
+        /// The MT transport revision.
+        transport: u8,
+        /// The MT version.
+        major: u8,
+        minor: u8,
+        maint: u8,
+        /// The build (`CodeRevision`; Koenkk's builds: the date, e.g.
+        /// 20250321), when the firmware reports one.
+        revision: Option<u32>,
+        /// `SYS_GET_EXTADDR` (little endian), when it answered.
+        ieee: Option<[u8; 8]>,
+    },
+}
+
+/// The name of a Z-Stack `SYS_VERSION` product.
+fn znp_product(product: u8) -> String {
+    match product {
+        0 => "Z-Stack Home 1.2".into(),
+        1 => "Z-Stack 3.x.0".into(),
+        2 => "Z-Stack 3.0.x".into(),
+        p => format!("Z-Stack (product {p})"),
+    }
 }
 
 impl Found {
@@ -154,7 +208,64 @@ impl Found {
         match self {
             Found::Ezsp { .. } => Some(BackendKind::Ezsp),
             Found::Zrhp { .. } => Some(BackendKind::Zrhp),
+            Found::Znp { .. } => Some(BackendKind::Znp),
             Found::Bootloader { .. } => None,
+        }
+    }
+
+    /// Its IEEE address (little endian), when it told it.
+    pub fn ieee(&self) -> Option<[u8; 8]> {
+        match self {
+            Found::Ezsp { eui64, .. } => *eui64,
+            Found::Zrhp { ieee, .. } | Found::Znp { ieee, .. } => *ieee,
+            Found::Bootloader { .. } => None,
+        }
+    }
+
+    /// What it told, field by field (`--probe`, `hubctl probe`, the
+    /// detection's `identity`): `backend`, `firmware`, `ieee` (big-endian
+    /// hex, as the API shows IEEE addresses) and the protocol's own
+    /// details (Z-Stack: `SYS_VERSION`'s fields).
+    pub fn to_json(&self) -> J {
+        let mut o = serde_json::json!({
+            "backend": self.backend().map(BackendKind::as_str),
+            "ieee": self.ieee().map(|e| be_hex(&e)),
+        });
+        match self {
+            Found::Ezsp { version, .. } => o["firmware"] = version.clone().into(),
+            Found::Zrhp { fw, build_id, chip, baud, .. } => {
+                o["firmware"] = fw.clone().into();
+                o["build_id"] = hex(build_id).into();
+                o["chip"] = (*chip).into();
+                o["baud"] = (*baud).into();
+            }
+            Found::Bootloader { version } => o["bootloader"] = version.clone().into(),
+            Found::Znp { product, transport, major, minor, maint, revision, .. } => {
+                o["firmware"] = self.firmware().into();
+                o["version"] = serde_json::json!({
+                    "product": product,
+                    "product_name": znp_product(*product),
+                    "transport": transport,
+                    "major": major,
+                    "minor": minor,
+                    "maint": maint,
+                    "revision": revision,
+                });
+            }
+        }
+        o
+    }
+
+    /// Z-Stack: product, build, MT version and transport, as the ZNP
+    /// backend names its firmware (`hub_znp::command::Version::describe`).
+    fn firmware(&self) -> String {
+        match self {
+            Found::Znp { product, transport, major, minor, maint, revision, .. } => format!(
+                "{}{} (MT {major}.{minor}.{maint}, transport {transport})",
+                znp_product(*product),
+                revision.map_or(String::new(), |r| format!(" {r}"))
+            ),
+            _ => String::new(),
         }
     }
 
@@ -170,6 +281,11 @@ impl Found {
                 ieee.map_or(String::new(), |e| format!(", IEEE {}", be_hex(&e)))
             ),
             Found::Bootloader { version } => format!("Gecko bootloader{}", version.as_ref().map_or(String::new(), |v| format!(" v{v}"))),
+            Found::Znp { ieee, .. } => format!(
+                "TI Z-Stack NCP, {}{}",
+                self.firmware(),
+                ieee.map_or(String::new(), |e| format!(", IEEE {}", be_hex(&e)))
+            ),
         }
     }
 }
@@ -193,6 +309,12 @@ pub trait Prober {
     /// Resets the NCP into its application (the reset line, the loader
     /// line released).
     fn reset_to_app(&mut self);
+    /// Whether `auto` asks for a TI Z-Stack coordinator too
+    /// ([`Probe::Znp`]): hosts whose radio may be one (the Linux daemon, a
+    /// remote radio); never the Dongle-M's MG24.
+    fn znp(&self) -> bool {
+        false
+    }
 }
 
 /// The decision.
@@ -220,6 +342,7 @@ impl Detection {
             "setting": self.setting.as_str(),
             "running": self.backend.as_str(),
             "found": self.found.as_ref().map(Found::describe),
+            "identity": self.found.as_ref().map(Found::to_json),
             "why": self.why,
             "bootloader": self.park,
             "probes": self.tried.iter().map(|(p, e)| serde_json::json!({"probe": p.as_str(), "error": e})).collect::<Vec<_>>(),
@@ -227,16 +350,24 @@ impl Detection {
     }
 }
 
-/// The probes to make, in order.
-pub fn order(setting: Setting, hint: Option<BackendKind>, suspect_bootloader: bool) -> Vec<Probe> {
+/// The probes to make, in order; `znp`: Z-Stack too ([`Prober::znp`]),
+/// after the others unless it answered last time.
+pub fn order(setting: Setting, hint: Option<BackendKind>, suspect_bootloader: bool, znp: bool) -> Vec<Probe> {
     let mut v = Vec::new();
     if suspect_bootloader {
         v.push(Probe::Bootloader);
     }
     if setting == Setting::Auto {
-        let first = hint.map_or(Probe::Ezsp, Probe::of);
+        let first = hint.map_or(Probe::Ezsp, |k| Probe::of(k, znp));
         v.push(first);
-        v.push(if first == Probe::Ezsp { Probe::Zrhp } else { Probe::Ezsp });
+        for p in [Probe::Ezsp, Probe::Zrhp] {
+            if p != first {
+                v.push(p);
+            }
+        }
+        if znp && first != Probe::Znp {
+            v.push(Probe::Znp);
+        }
         if !suspect_bootloader {
             v.push(Probe::Bootloader);
         }
@@ -265,7 +396,8 @@ pub fn detect(setting: Setting, hint: Option<BackendKind>, suspect_bootloader: b
         }
     }
     prober.reset_to_app();
-    for p in order(setting, hint, suspect_bootloader) {
+    let znp = prober.znp();
+    for p in order(setting, hint, suspect_bootloader, znp) {
         match prober.probe(p) {
             Ok(found) => {
                 d.tried.push((p, None));
@@ -307,6 +439,9 @@ pub struct ProbeTimes {
     /// ZRHP: stack of the probe's link driver thread (the backend's by
     /// default; a probe made while the hub runs takes less).
     pub zrhp_stack: usize,
+    /// ZNP: how long `SYS_PING` is asked before the bootloader skip byte
+    /// (longer right after a reset line: Z-Stack boots for about 4 s).
+    pub znp_window: std::time::Duration,
 }
 
 impl Default for ProbeTimes {
@@ -316,6 +451,7 @@ impl Default for ProbeTimes {
             ezsp_reset_retries: 1,
             zrhp_per_line: std::time::Duration::from_millis(1800),
             zrhp_stack: 32 * 1024,
+            znp_window: std::time::Duration::from_secs(1),
         }
     }
 }
@@ -385,6 +521,63 @@ where
         (Some(SessionState::Incompatible), _) => Err("a ZRHP NCP of an incompatible protocol version".into()),
         _ => Err("no ZRHP session".into()),
     }
+}
+
+/// The ZNP probe (see the module's notes): `SYS_PING` for
+/// [`ProbeTimes::znp_window`], else the CC253x bootloader skip bytes (256:
+/// they also end a frame another protocol's bytes left Z-Stack's MT
+/// receiver in) and pings for a second more; then `SYS_VERSION` and `SYS_GET_EXTADDR`.
+/// Nothing written, no reset. Any Z-Stack is reported (also one the ZNP
+/// backend does not run: it says so when it starts).
+#[cfg(feature = "znp")]
+pub fn probe_znp<T, C>(transport: T, clock: C, times: ProbeTimes) -> Result<Found, String>
+where
+    T: hub_znp::Transport,
+    C: hub_znp::Clock,
+{
+    use hub_znp::{HostConfig, HostError, Request, Response, ZnpHost};
+    use std::time::Duration;
+    let cfg = HostConfig { ping_timeout: Duration::from_millis(500), sreq_timeout: Duration::from_secs(2), ..HostConfig::default() };
+    let mut host = ZnpHost::new(transport, clock, cfg);
+    let uart = |e: std::io::Error| format!("UART: {e}");
+    host.transport_mut().discard_input().map_err(uart)?;
+    let pings = |host: &mut ZnpHost<T, C>, window: Duration| -> Result<bool, String> {
+        let until = host.now_ms() + window.as_millis() as u64;
+        loop {
+            match host.call_with(&Request::Ping, Duration::from_millis(500)) {
+                Ok(Response::Ping { .. }) => return Ok(true),
+                Err(HostError::Io(e)) => return Err(uart(e)),
+                _ if host.now_ms() >= until => return Ok(false),
+                _ => {}
+            }
+        }
+    };
+    let mut answered = pings(&mut host, times.znp_window)?;
+    if !answered {
+        host.transport_mut().write_all(&hub_znp::host::SKIP_BOOTLOADER_RUN).map_err(uart)?;
+        answered = pings(&mut host, Duration::from_secs(1))?;
+    }
+    if !answered {
+        return Err("no answer to SYS_PING".into());
+    }
+    let v = match host.call(&Request::Version) {
+        Ok(Response::Version(v)) => v,
+        Ok(other) => return Err(format!("SYS_VERSION: unexpected {other:?}")),
+        Err(e) => return Err(format!("SYS_VERSION: {e}")),
+    };
+    let ieee = match host.call(&Request::GetExtAddr) {
+        Ok(Response::ExtAddr { ieee }) => Some(ieee),
+        _ => None,
+    };
+    Ok(Found::Znp {
+        product: v.product,
+        transport: v.transport,
+        major: v.major,
+        minor: v.minor,
+        maint: v.maint,
+        revision: v.code_revision,
+        ieee,
+    })
 }
 
 /// Boots in a row whose ZRHP code path crashed before the boot stops
@@ -752,6 +945,8 @@ mod tests {
         ezsp: bool,
         zrhp: bool,
         bootloader: bool,
+        /// Asks for Z-Stack (`Some`), and whether one answers.
+        znp: Option<bool>,
         asked: Vec<Probe>,
         resets: Vec<usize>,
     }
@@ -767,6 +962,7 @@ mod tests {
                 Probe::Ezsp => self.ezsp,
                 Probe::Zrhp => self.zrhp,
                 Probe::Bootloader => self.bootloader,
+                Probe::Znp => self.znp == Some(true),
             };
             if !ok {
                 return Err("no answer".into());
@@ -775,12 +971,25 @@ mod tests {
                 Probe::Ezsp => Found::Ezsp { version: "EZSP 13".into(), eui64: None },
                 Probe::Zrhp => Found::Zrhp { fw: "0.1.0".into(), build_id: [1; 8], chip: 12, ieee: None, baud: 460_800 },
                 Probe::Bootloader => Found::Bootloader { version: Some("2.04.02".into()) },
+                Probe::Znp => Found::Znp {
+                    product: 1,
+                    transport: 2,
+                    major: 2,
+                    minor: 7,
+                    maint: 1,
+                    revision: Some(20250321),
+                    ieee: Some([0x7D, 0x1D, 0xCD, 0x20, 0x00, 0x4B, 0x12, 0x00]),
+                },
             })
+        }
+
+        fn znp(&self) -> bool {
+            self.znp.is_some()
         }
     }
 
     fn ncp(ezsp: bool, zrhp: bool, bootloader: bool) -> Script {
-        Script { ezsp, zrhp, bootloader, asked: Vec::new(), resets: Vec::new() }
+        Script { ezsp, zrhp, bootloader, znp: None, asked: Vec::new(), resets: Vec::new() }
     }
 
     /// A zigbee-rs NCP that runs and answers is not reset (its log, boot
@@ -818,12 +1027,19 @@ mod tests {
     #[test]
     fn the_last_ncp_seen_is_asked_first() {
         use Probe::*;
-        assert_eq!(order(Setting::Auto, None, false), [Ezsp, Zrhp, Bootloader]);
-        assert_eq!(order(Setting::Auto, Some(BackendKind::Ezsp), false), [Ezsp, Zrhp, Bootloader]);
-        assert_eq!(order(Setting::Auto, Some(BackendKind::Zrhp), false), [Zrhp, Ezsp, Bootloader]);
-        assert_eq!(order(Setting::Auto, Some(BackendKind::Zrhp), true), [Bootloader, Zrhp, Ezsp]);
-        assert!(order(Setting::Ezsp, Some(BackendKind::Zrhp), false).is_empty(), "a fixed setting asks nothing");
-        assert_eq!(order(Setting::Zrhp, None, true), [Bootloader]);
+        assert_eq!(order(Setting::Auto, None, false, false), [Ezsp, Zrhp, Bootloader]);
+        assert_eq!(order(Setting::Auto, Some(BackendKind::Ezsp), false, false), [Ezsp, Zrhp, Bootloader]);
+        assert_eq!(order(Setting::Auto, Some(BackendKind::Zrhp), false, false), [Zrhp, Ezsp, Bootloader]);
+        assert_eq!(order(Setting::Auto, Some(BackendKind::Zrhp), true, false), [Bootloader, Zrhp, Ezsp]);
+        assert!(order(Setting::Ezsp, Some(BackendKind::Zrhp), false, false).is_empty(), "a fixed setting asks nothing");
+        assert_eq!(order(Setting::Zrhp, None, true, false), [Bootloader]);
+        // Z-Stack after the others, first when it answered last time; not
+        // asked where the radio cannot be one.
+        assert_eq!(order(Setting::Auto, None, false, true), [Ezsp, Zrhp, Znp, Bootloader]);
+        assert_eq!(order(Setting::Auto, Some(BackendKind::Zrhp), false, true), [Zrhp, Ezsp, Znp, Bootloader]);
+        assert_eq!(order(Setting::Auto, Some(BackendKind::Znp), false, true), [Znp, Ezsp, Zrhp, Bootloader]);
+        assert_eq!(order(Setting::Auto, Some(BackendKind::Znp), false, false), [Ezsp, Zrhp, Bootloader]);
+        assert!(order(Setting::Znp, None, false, true).is_empty());
     }
 
     #[test]
@@ -856,6 +1072,33 @@ mod tests {
         let mut s = ncp(false, false, true);
         let d = detect(Setting::Zrhp, Some(BackendKind::Ezsp), true, &mut s);
         assert_eq!((d.backend, d.park), (BackendKind::Zrhp, true));
+    }
+
+    /// A host that asks for Z-Stack too finds a TI stick after the
+    /// others found nothing, says what it runs, and asks it first the next
+    /// time (it answered: nothing else is sent).
+    #[test]
+    fn auto_finds_a_z_stack_radio_last_then_first() {
+        let mut s = Script { znp: Some(true), ..ncp(false, false, false) };
+        let d = detect(Setting::Auto, None, false, &mut s);
+        assert_eq!((d.backend, d.why), (BackendKind::Znp, "detected"));
+        assert_eq!(s.asked, [Probe::Ezsp, Probe::Zrhp, Probe::Znp]);
+        let f = d.found.as_ref().unwrap();
+        assert_eq!(f.describe(), "TI Z-Stack NCP, Z-Stack 3.x.0 20250321 (MT 2.7.1, transport 2), IEEE 00124b0020cd1d7d");
+        let id = &d.to_json()["identity"];
+        assert_eq!((&id["backend"], &id["ieee"]), (&json!("znp"), &json!("00124b0020cd1d7d")));
+        assert_eq!(id["version"], json!({"product": 1, "product_name": "Z-Stack 3.x.0", "transport": 2, "major": 2, "minor": 7, "maint": 1, "revision": 20250321}));
+
+        let mut s = Script { znp: Some(true), ..ncp(true, true, false) };
+        let d = detect(Setting::Auto, Some(BackendKind::Znp), false, &mut s);
+        assert_eq!((d.backend, s.asked.as_slice()), (BackendKind::Znp, &[Probe::Znp][..]));
+        // An EmberZNet stick in its place: Z-Stack asked first, then EZSP.
+        let mut s = Script { znp: Some(false), ..ncp(true, false, false) };
+        let d = detect(Setting::Auto, Some(BackendKind::Znp), false, &mut s);
+        assert_eq!((d.backend, s.asked.as_slice()), (BackendKind::Ezsp, &[Probe::Znp, Probe::Ezsp][..]));
+        // Nothing answers: the backend of the last radio seen.
+        let mut s = Script { znp: Some(false), ..ncp(false, false, false) };
+        assert_eq!(detect(Setting::Auto, Some(BackendKind::Znp), false, &mut s).backend, BackendKind::Znp);
     }
 
     #[test]
