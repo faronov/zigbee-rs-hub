@@ -77,7 +77,7 @@ impl<T: ZigbeeTransport> Hub<T> {
     /// reported since start (marked `restored`), `last_seen`, LQI, RSSI
     /// (marked `link_stale`). Returns the number of states restored.
     pub fn restore_last_values(&mut self, id: &str, text: &str, now: Millis) -> usize {
-        let Ok(J::Object(v)) = serde_json::from_str::<J>(text) else {
+        let Ok(J::Object(v)) = serde_json::from_slice::<J>(text.as_bytes()) else {
             return 0;
         };
         let Some(d) = self.device_mut(id) else {

@@ -89,7 +89,7 @@ impl Running {
 /// An event body from its text (the engine takes values; small events
 /// are cheaper to write as text than to build with `json!`).
 fn jv(text: &str) -> J {
-    serde_json::from_str(text).unwrap_or(J::Null)
+    serde_json::from_slice(text.as_bytes()).unwrap_or(J::Null)
 }
 
 /// The board.

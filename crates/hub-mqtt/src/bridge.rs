@@ -294,7 +294,7 @@ impl Bridge {
             self.on_snapshot(text);
             return;
         }
-        let Ok(v) = serde_json::from_str::<J>(text) else {
+        let Ok(v) = serde_json::from_slice::<J>(text.as_bytes()) else {
             return;
         };
         match v["type"].as_str() {
@@ -331,7 +331,7 @@ impl Bridge {
     fn on_snapshot(&mut self, text: &str) {
         let mut m = Model::default();
         for t in array_items(text, "devices").unwrap_or_default() {
-            if let Some(d) = serde_json::from_str::<J>(t)
+            if let Some(d) = serde_json::from_slice::<J>(t.as_bytes())
                 .ok()
                 .as_ref()
                 .and_then(Device::from_record)
@@ -340,7 +340,7 @@ impl Bridge {
             }
         }
         for t in array_items(text, "entities").unwrap_or_default() {
-            if let Some(e) = serde_json::from_str::<J>(t)
+            if let Some(e) = serde_json::from_slice::<J>(t.as_bytes())
                 .ok()
                 .as_ref()
                 .and_then(Entity::from_record)
@@ -349,7 +349,7 @@ impl Bridge {
             }
         }
         for t in array_items(text, "states").unwrap_or_default() {
-            if let Some((uid, st, _)) = serde_json::from_str::<J>(t)
+            if let Some((uid, st, _)) = serde_json::from_slice::<J>(t.as_bytes())
                 .ok()
                 .as_ref()
                 .and_then(State::from_msg)
@@ -358,8 +358,8 @@ impl Bridge {
                 e.st = Some(st);
             }
         }
-        if let Some(n) =
-            object_text(text, "network").and_then(|t| serde_json::from_str::<J>(t).ok())
+        if let Some(n) = object_text(text, "network")
+            .and_then(|t| serde_json::from_slice::<J>(t.as_bytes()).ok())
         {
             self.set_network(&n);
         }
@@ -899,8 +899,9 @@ impl Bridge {
             },
         };
         let text = String::from_utf8_lossy(payload);
-        let value =
-            |s: &str| serde_json::from_str::<J>(s).unwrap_or_else(|_| J::String(s.to_string()));
+        let value = |s: &str| {
+            serde_json::from_slice::<J>(s.as_bytes()).unwrap_or_else(|_| J::String(s.to_string()))
+        };
         let body: Map<String, J> = match prop {
             Some(p) => {
                 let mut m = Map::new();
@@ -978,7 +979,7 @@ impl Bridge {
 
     fn on_request(&mut self, req: &str, payload: &[u8]) {
         let text = String::from_utf8_lossy(payload);
-        let v: J = serde_json::from_str(text.trim())
+        let v: J = serde_json::from_slice(text.trim().as_bytes())
             .unwrap_or_else(|_| J::String(text.trim().to_string()));
         let transaction = v.get("transaction").cloned();
         let fail = |b: &mut Self, msg: String| {

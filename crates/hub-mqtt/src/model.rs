@@ -214,7 +214,8 @@ impl Entity {
 
     /// A capability.
     pub fn cap(&self, k: &str) -> Option<J> {
-        let mut m: Map<String, J> = serde_json::from_str(self.caps.as_deref()?).ok()?;
+        let mut m: Map<String, J> =
+            serde_json::from_slice(self.caps.as_deref()?.as_bytes()).ok()?;
         m.remove(k)
     }
 

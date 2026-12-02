@@ -132,7 +132,7 @@ struct Trace {
 }
 
 fn parse(text: &str) -> J {
-    serde_json::from_str(text).unwrap_or(J::Null)
+    serde_json::from_slice(text.as_bytes()).unwrap_or(J::Null)
 }
 
 impl Trace {

@@ -117,7 +117,7 @@ fn unhex32(s: &str) -> Option<[u8; 32]> {
 }
 
 fn state() -> J {
-    mode::get_long_str(STATE_KEY, 2048).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(J::Null)
+    mode::get_long_str(STATE_KEY, 2048).and_then(|s| serde_json::from_slice(s.as_bytes()).ok()).unwrap_or(J::Null)
 }
 
 fn save_state(v: &J) {

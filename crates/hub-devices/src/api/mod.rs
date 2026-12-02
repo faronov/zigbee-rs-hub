@@ -254,7 +254,7 @@ impl ApiServer {
             return Vec::new();
         };
         if !sess.authed {
-            return match serde_json::from_str::<Auth>(text) {
+            return match serde_json::from_slice::<Auth>(text.as_bytes()) {
                 Ok(a) if a.token == self.token => {
                     sess.authed = true;
                     one(ServerMessage::AuthOk {
@@ -271,7 +271,7 @@ impl ApiServer {
         }
         // Groups, scenes and bindings (14.9): parsed from the JSON value.
         if text.contains("groups/") || text.contains("scenes/") || text.contains("bindings/") {
-            if let Ok(raw) = serde_json::from_str::<J>(text)
+            if let Ok(raw) = serde_json::from_slice::<J>(text.as_bytes())
                 && let (Some(id), Some(kind)) = (raw["id"].as_u64(), raw["type"].as_str())
                 && (kind.starts_with("groups/")
                     || kind.starts_with("scenes/")
@@ -300,7 +300,7 @@ impl ApiServer {
         // Only requests an extension may serve are parsed twice.
         if let Some(ext) = ext
             && (text.contains("catalog/") || text.contains("definitions/fetch"))
-            && let Ok(raw) = serde_json::from_str::<J>(text)
+            && let Ok(raw) = serde_json::from_slice::<J>(text.as_bytes())
             && let (Some(id), Some(kind)) = (raw["id"].as_u64(), raw["type"].as_str())
             && let Some(r) = ext.request(hub, kind, &raw, now)
         {
@@ -309,10 +309,10 @@ impl ApiServer {
                 Err(e) => ServerMessage::err(id, e),
             });
         }
-        let env: Envelope = match serde_json::from_str(text) {
+        let env: Envelope = match serde_json::from_slice(text.as_bytes()) {
             Ok(e) => e,
             Err(e) => {
-                let id = serde_json::from_str::<J>(text)
+                let id = serde_json::from_slice::<J>(text.as_bytes())
                     .ok()
                     .and_then(|v| v["id"].as_u64())
                     .unwrap_or(0);

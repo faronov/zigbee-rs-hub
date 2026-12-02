@@ -74,7 +74,7 @@ pub fn head(text: &str) -> Option<(u64, String, J)> {
     if !text.contains("\"ota/") {
         return None;
     }
-    let v: J = serde_json::from_str(text).ok()?;
+    let v: J = serde_json::from_slice(text.as_bytes()).ok()?;
     let ty = v.get("type")?.as_str().filter(|t| TYPES.contains(t))?.to_string();
     Some((v.get("id")?.as_u64()?, ty, v))
 }
@@ -850,7 +850,7 @@ impl Ota {
             .num("not_delivered", c.not_delivered)
             .num("refused", c.refused)
             .num("unknown", c.unknown);
-        serde_json::from_str(&o.end()).unwrap_or_default()
+        serde_json::from_slice(o.end().as_bytes()).unwrap_or_default()
     }
 
     /// The NCP's `max_asdu` (blocks are cut to fit unfragmented frames).

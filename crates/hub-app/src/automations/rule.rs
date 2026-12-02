@@ -462,7 +462,7 @@ fn parse_full(v: &J, id: &str) -> Result<(Rule, Body), ApiError> {
 impl Rule {
     /// The rule's JSON.
     pub fn json(&self) -> J {
-        serde_json::from_str(&self.src).unwrap_or(J::Null)
+        serde_json::from_slice(self.src.as_bytes()).unwrap_or(J::Null)
     }
 
     /// Sets `enabled`, in the JSON too.

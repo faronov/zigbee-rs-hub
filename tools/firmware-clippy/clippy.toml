@@ -1,0 +1,11 @@
+# Clippy configuration for the library code the firmware images link
+# (CI: `CLIPPY_CONF_DIR=tools/firmware-clippy cargo clippy -p hub-app -p
+# hub-devices -p hub-mqtt -p hub-ota --all-features --lib -- -A clippy::all
+# -D clippy::disallowed_methods`); host tools and tests may use anything.
+disallowed-methods = [
+    # One JSON reader: `serde_json::from_slice` (text: `.as_bytes()`).
+    # `from_str` instantiates a second deserializer (StrRead) for every
+    # type it reads, some 6 KB more image on the S3 for the same JSON.
+    { path = "serde_json::from_str", reason = "the firmware's one JSON reader is serde_json::from_slice(text.as_bytes())" },
+    { path = "serde_json::from_reader", reason = "the firmware's one JSON reader is serde_json::from_slice" },
+]

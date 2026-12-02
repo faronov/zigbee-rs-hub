@@ -98,6 +98,9 @@ jobs:
       - run: cargo fmt -p hub-coord -p hub-devices -p hub-vecmap -- --check
       - run: cargo clippy -p hub-coord -p hub-devices --all-targets -- -D warnings
       - run: cargo clippy -p hub-vecmap --all-targets --all-features -- -D warnings
+      # One JSON deserializer per type in the images: tools/firmware-clippy.
+      - name: The firmware's library code reads JSON with serde_json::from_slice only (no second reader)
+        run: CLIPPY_CONF_DIR=tools/firmware-clippy cargo clippy -p hub-app -p hub-devices -p hub-mqtt -p hub-ota --all-features --lib -- -A clippy::all -D clippy::disallowed_methods
       - run: cargo test -p hub-vecmap --all-features
       - run: cargo test -p hub-devices
       - run: cargo test -p hub-devices --features advanced

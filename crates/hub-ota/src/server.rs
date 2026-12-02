@@ -299,11 +299,9 @@ impl Settings {
     /// From [`to_bytes`](Self::to_bytes); unknown or bad fields keep defaults.
     pub fn from_bytes(b: &[u8]) -> Settings {
         let mut s = Settings::default();
-        // `from_str` shares the deserializer instance the API already links.
-        if let Ok(v) = std::str::from_utf8(b)
-            .map_err(drop)
-            .and_then(|t| serde_json::from_str::<J>(t).map_err(drop))
-        {
+        // The firmware's one JSON reader (`from_slice`; `from_str` would link
+        // a second deserializer); not UTF-8 is not JSON either.
+        if let Ok(v) = serde_json::from_slice::<J>(b) {
             let _ = s.apply(&v);
             if let Some(t) = v.get("tz_offset_s").and_then(J::as_i64) {
                 s.tz_offset_s = t;
@@ -477,7 +475,7 @@ impl DevState {
 
     /// From [`to_bytes`](Self::to_bytes).
     pub fn from_bytes(b: &[u8], now: Millis) -> Option<DevState> {
-        let v: J = serde_json::from_str(std::str::from_utf8(b).ok()?).ok()?;
+        let v: J = serde_json::from_slice(b).ok()?;
         let ident = |x: &J| -> Option<Ident> {
             let a = x.as_array()?;
             Some((

@@ -241,7 +241,7 @@ fn policy() -> Policy {
 }
 
 fn load(key: &str) -> J {
-    settings::get_long(key, NVS_MAX).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(J::Null)
+    settings::get_long(key, NVS_MAX).and_then(|s| serde_json::from_slice(s.as_bytes()).ok()).unwrap_or(J::Null)
 }
 
 fn store(key: &str, v: &J) {

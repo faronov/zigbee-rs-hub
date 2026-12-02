@@ -130,7 +130,7 @@ pub fn head(text: &str) -> Option<Head> {
     if !TYPES.iter().any(|t| text.contains(t)) {
         return None;
     }
-    let v: J = serde_json::from_str(text).ok()?;
+    let v: J = serde_json::from_slice(text.as_bytes()).ok()?;
     let ty = v.get("type")?.as_str().filter(|t| TYPES.contains(t))?.to_string();
     Some(Head { id: v.get("id")?.as_u64()?, ty, v })
 }

@@ -112,7 +112,7 @@ impl MqttConfig {
     /// Stored settings; unreadable ones give the defaults.
     pub fn from_store(s: Option<&str>) -> Self {
         let mut c = Self::default();
-        if let Some(v) = s.and_then(|s| serde_json::from_str::<J>(s).ok())
+        if let Some(v) = s.and_then(|s| serde_json::from_slice::<J>(s.as_bytes()).ok())
             && let Some(o) = v.as_object()
         {
             // Stored values were validated when they were set.

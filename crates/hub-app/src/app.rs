@@ -164,7 +164,7 @@ const OPTIONAL_SERVICES: &[(&str, &str)] = &[
 /// build does not have.
 fn optional_missing(text: &str) -> Option<String> {
     let (prefix, why) = OPTIONAL_SERVICES.iter().find(|(p, _)| text.contains(p))?;
-    let v: serde_json::Value = serde_json::from_str(text).ok()?;
+    let v: serde_json::Value = serde_json::from_slice(text.as_bytes()).ok()?;
     v["type"].as_str().filter(|t| t.starts_with(prefix))?;
     let id = v["id"].as_u64()?;
     Some(hub_devices::api::ServerMessage::err(id, hub_devices::hub::ApiError::new("unsupported", *why)).to_text())
@@ -656,7 +656,7 @@ type RequestResults = Vec<(u64, ApiResult)>;
 
 /// A result frame of the internal session.
 fn reply(frame: &str) -> Option<(u64, Result<serde_json::Value, hub_devices::hub::ApiError>)> {
-    let r: serde_json::Value = serde_json::from_str(frame).ok()?;
+    let r: serde_json::Value = serde_json::from_slice(frame.as_bytes()).ok()?;
     let id = r["id"].as_u64().filter(|_| r["type"] == "result")?;
     Some((
         id,
@@ -1261,7 +1261,7 @@ impl Runner {
                 }
                 if self.api.is_authed(sid)
                     && text.contains("\"automations/")
-                    && let Ok(v) = serde_json::from_str::<serde_json::Value>(&text)
+                    && let Ok(v) = serde_json::from_slice::<serde_json::Value>(text.as_bytes())
                     && let (Some(id), Some(kind)) = (v["id"].as_u64(), v["type"].as_str())
                     && let Some(r) = {
                         self.automations.free_heap = self.cfg.platform.as_ref().and_then(|p| p.data_heap_free());
@@ -1368,7 +1368,7 @@ impl Runner {
         if !text.contains("\"network/permit_join\"") {
             return None;
         }
-        let v: serde_json::Value = serde_json::from_str(text).ok()?;
+        let v: serde_json::Value = serde_json::from_slice(text.as_bytes()).ok()?;
         let e = join_refused(&v, &*self.records, &self.cfg)?;
         Some(hub_devices::api::ServerMessage::err(v["id"].as_u64()?, e).to_text())
     }
@@ -1456,7 +1456,7 @@ impl Runner {
         if !self.hooks.iter().any(|h| text.contains(h.prefix())) {
             return optional_missing(text);
         }
-        let v: serde_json::Value = serde_json::from_str(text).ok()?;
+        let v: serde_json::Value = serde_json::from_slice(text.as_bytes()).ok()?;
         let ty = v["type"].as_str()?;
         let Some(h) = self.hooks.iter_mut().find(|h| ty.starts_with(h.prefix())) else {
             return optional_missing(text);
