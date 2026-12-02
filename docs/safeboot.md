@@ -129,7 +129,8 @@ clear sb/req, sb/last = outcome
    into the other otadata sector, and a crash on trial would boot the image
    a second time from it: `hub_update::otadata` models the bootloader.)
 4. **The hub boots on trial** and confirms itself after 60 s with its API
-   reachable (`esp_ota_mark_app_valid_cancel_rollback`), then records
+   reachable and its app thread answering (`hub/time` through a local
+   session; `esp_ota_mark_app_valid_cancel_rollback`), then records
    itself as the last good release (`sb/good`). At boot it clears the
    request and keeps its outcome (`sb/last`, `firmware/status`
    `last_update`). A reset before the confirmation (crash, watchdog, power)

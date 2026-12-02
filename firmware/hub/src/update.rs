@@ -117,6 +117,15 @@ pub fn to_safeboot(req: Option<&Request>, why: &str) -> Result<(), String> {
     }
 }
 
+/// The app's own thread answers a request (`hub/time`, through a trusted
+/// local session) within 5 s: Wi-Fi up with a stuck app thread does not
+/// confirm a trial.
+pub fn app_answers(app: &hub_app::App) -> bool {
+    zrh_espapp::local::Local::open(app)
+        .and_then(|mut l| l.call("hub/time", json!({}), Duration::from_secs(5)))
+        .is_ok()
+}
+
 /// Restarts after `ms` (an API reply goes out first) through `hub/reboot`,
 /// which saves the registry and the last states first.
 pub fn restart_soon(ms: u64) {

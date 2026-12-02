@@ -3628,7 +3628,8 @@ image as the body, `Authorization: Bearer <API token>`, optional
 `X-Image-Sha256`), `POST /install[?tag=]` and `POST /boot`. The image it
 writes boots on trial (`trial: pending`) and confirms itself once it has
 run a minute with its API reachable (Wi-Fi up with an address, or an API
-session open; in bridge mode a minute of uptime); a reset before that
+session open, and the app's thread answering a request, `hub/time` within
+5 s; in bridge mode a minute of uptime); a reset before that
 brings the updater back, and an image not healthy within 10 minutes
 restarts unconfirmed (`trial: failed` for an image otadata says failed
 its trial before: never confirmed). Six resets in a row within 10 s of boot, or a

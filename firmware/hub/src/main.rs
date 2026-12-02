@@ -816,7 +816,7 @@ fn main() {
     #[cfg(feature = "app")]
     update::confirm_when_healthy(move || match boot.mode {
         Mode::Bridge => true,
-        Mode::Hub => APP.get().is_some_and(|a| a.status().sessions > 0 || !net::info()["ip"].is_null()),
+        Mode::Hub => APP.get().is_some_and(|a| (a.status().sessions > 0 || !net::info()["ip"].is_null()) && update::app_answers(a)),
     });
     #[cfg(not(feature = "app"))]
     unsafe {
