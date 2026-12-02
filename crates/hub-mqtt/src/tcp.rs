@@ -1,7 +1,10 @@
 //! A plain MQTT 3.1.1 client over `std::net::TcpStream` ([`Transport`]) for
-//! `hubctl serve` and the tests. One reader thread per connection
-//! delivers events and keeps the connection alive (PINGREQ at half the
-//! keepalive, failure after 1.5 × keepalive without a packet).
+//! `hubctl serve`, the ESP hubs' `mqtt-lite` and the tests. One reader
+//! thread per connection delivers events and keeps the connection alive
+//! (PINGREQ at half the keepalive, failure after 1.5 × keepalive without a
+//! packet). The reader and the writers share one stream (`&TcpStream` reads
+//! and writes): ESP-IDF's sockets cannot be duplicated (`try_clone` answers
+//! ENOSYS there).
 
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Shutdown, TcpStream, ToSocketAddrs};
@@ -20,7 +23,9 @@ use crate::service::{ConnDiag, ConnectOptions, Event, EventFn, Transport};
 pub const MAX_PACKET: usize = 64 * 1024;
 
 struct Conn {
-    w: Mutex<(TcpStream, Instant)>,
+    stream: TcpStream,
+    /// Writes one at a time; the last one's time.
+    w: Mutex<Instant>,
     stop: AtomicBool,
     pid: AtomicU16,
 }
@@ -28,8 +33,8 @@ struct Conn {
 impl Conn {
     fn write(&self, p: &Packet) -> std::io::Result<()> {
         let mut g = self.w.lock().unwrap();
-        g.0.write_all(&p.encode())?;
-        g.1 = Instant::now();
+        (&self.stream).write_all(&p.encode())?;
+        *g = Instant::now();
         Ok(())
     }
 }
@@ -73,7 +78,6 @@ impl TcpTransport {
 
 fn reader(
     conn: Arc<Conn>,
-    mut s: TcpStream,
     keepalive: Duration,
     max: usize,
     mut diag: ConnDiag,
@@ -92,7 +96,7 @@ fn reader(
         if conn.stop.load(Ordering::SeqCst) {
             return;
         }
-        match s.read(&mut chunk) {
+        match (&conn.stream).read(&mut chunk) {
             Ok(0) => {
                 diag.closed();
                 return fail(&mut diag);
@@ -170,7 +174,7 @@ fn reader(
                 diag.error("keepalive timeout");
                 return fail(&mut diag);
             }
-            let idle = conn.w.lock().unwrap().1.elapsed();
+            let idle = conn.w.lock().unwrap().elapsed();
             if idle >= keepalive / 2 {
                 let _ = conn.write(&Packet::PingReq);
             }
@@ -191,9 +195,9 @@ impl Transport for TcpTransport {
         let _ = s.set_nodelay(true);
         s.set_read_timeout(Some(Duration::from_millis(200)))
             .map_err(|e| e.to_string())?;
-        let r = s.try_clone().map_err(|e| e.to_string())?;
         let conn = Arc::new(Conn {
-            w: Mutex::new((s, Instant::now())),
+            stream: s,
+            w: Mutex::new(Instant::now()),
             stop: AtomicBool::new(false),
             pid: AtomicU16::new(1),
         });
@@ -216,7 +220,7 @@ impl Transport for TcpTransport {
         let ka = Duration::from_secs(u64::from(o.keepalive_s));
         let max = self.max;
         let diag = ConnDiag::new(o.username.is_none());
-        let h = hub_coord::thread::spawn("mqtt-rx", self.stack, move || reader(c2, r, ka, max, diag, events)).map_err(|e| e.to_string())?;
+        let h = hub_coord::thread::spawn("mqtt-rx", self.stack, move || reader(c2, ka, max, diag, events)).map_err(|e| e.to_string())?;
         self.conn = Some(conn);
         self.reader = Some(h);
         Ok(())
@@ -226,7 +230,7 @@ impl Transport for TcpTransport {
         if let Some(c) = self.conn.take() {
             c.stop.store(true, Ordering::SeqCst);
             let _ = c.write(&Packet::Disconnect);
-            let _ = c.w.lock().unwrap().0.shutdown(Shutdown::Both);
+            let _ = c.stream.shutdown(Shutdown::Both);
         }
         if let Some(h) = self.reader.take()
             && h.thread().id() != thread::current().id()
