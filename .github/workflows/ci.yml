@@ -100,7 +100,10 @@ jobs:
       - run: cargo clippy -p hub-vecmap --all-targets --all-features -- -D warnings
       # One JSON deserializer per type in the images: tools/firmware-clippy.
       - name: The firmware's library code reads JSON with serde_json::from_slice only (no second reader)
-        run: CLIPPY_CONF_DIR=tools/firmware-clippy cargo clippy -p hub-app -p hub-devices -p hub-mqtt -p hub-ota --all-features --lib -- -A clippy::all -D clippy::disallowed_methods
+        run: |
+          CLIPPY_CONF_DIR=tools/firmware-clippy cargo clippy -p hub-app -p hub-devices -p hub-mqtt -p hub-ota --all-features --lib -- -A clippy::all -D clippy::disallowed_methods
+          # The ESP-only crates (no host build, no tests): the same rule by their text.
+          if grep -rnE 'serde_json::(\{[^}]*)?\b(from_str|from_reader)\b' firmware/espapp/src firmware/hub/src firmware/gateway/src firmware/donglem/src firmware/slzb06/src; then exit 1; fi
       - run: cargo test -p hub-vecmap --all-features
       - run: cargo test -p hub-devices
       - run: cargo test -p hub-devices --features advanced

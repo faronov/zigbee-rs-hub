@@ -2,6 +2,8 @@
 # (CI: `CLIPPY_CONF_DIR=tools/firmware-clippy cargo clippy -p hub-app -p
 # hub-devices -p hub-mqtt -p hub-ota --all-features --lib -- -A clippy::all
 # -D clippy::disallowed_methods`); host tools and tests may use anything.
+# The ESP-only crates (firmware/espapp, hub, gateway, donglem, slzb06)
+# have no host build: CI greps them for the same two functions.
 disallowed-methods = [
     # One JSON reader: `serde_json::from_slice` (text: `.as_bytes()`).
     # `from_str` instantiates a second deserializer (StrRead) for every
