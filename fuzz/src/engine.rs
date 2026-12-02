@@ -267,6 +267,8 @@ impl Engine {
             payload,
             lqi: 200,
             rssi: -60,
+            last_hop: None,
+            broadcast: false,
         }
     }
 
