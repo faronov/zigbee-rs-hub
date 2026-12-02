@@ -199,6 +199,16 @@ fn describe(t: u8, p: &[u8], verbose: bool) -> String {
                 line.push(' ');
                 line += &std::str::from_utf8(&data)
                     .map_or_else(|_| baseline::hex(&data), str::to_string);
+                // A compact device record, and its JSON for the reader.
+                if let Some(snapshot) = k
+                    .starts_with(crate::registry::DEV)
+                    .then(|| crate::registry::decode(&data).ok())
+                    .flatten()
+                    .filter(|_| parts == 1 && data.first() != Some(&b'{'))
+                {
+                    line += " = ";
+                    line += &String::from_utf8(snapshot.to_bytes()).unwrap();
+                }
             }
             line
         }

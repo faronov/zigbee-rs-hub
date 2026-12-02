@@ -31,6 +31,7 @@
 mod ota;
 mod platform;
 mod push;
+mod store;
 
 use hub_host::serial::{BridgeLines, MAX_WRITE_CHUNK, SerialRx, SerialTx, WriteChunk};
 use hub_host::server as serve;
@@ -188,6 +189,13 @@ also, without a hub:
   hubctl catalog-verify FILE...
                             check catalog banks (.zdb) and manifest.cose with
                             the firmware's trusted keys
+  hubctl store export STORE [--out FILE]
+  hubctl store import STORE FILE
+                            a store file's (--store) key/value records as a
+                            portable JSON document: device records as their
+                            JSON snapshots (stored compact again by import),
+                            other values as text or hex; not the network or
+                            frame-counter records
   hubctl import z2m DIR|FILE... [--url URL --token T] [--out FILE] [options]
   hubctl import zha ZIGBEE_DB [--backup FILE] [--ha-storage DIR] [--url …] [options]
   hubctl import doc FILE [--url …] [options]
@@ -1305,6 +1313,16 @@ fn main() -> ExitCode {
         }
         println!("{out}: {} B, manufacturer 0x{m:04X} image type 0x{t:04X} file version 0x{v:08X}", f.len());
         return ExitCode::SUCCESS;
+    }
+    if args.0.first().map(String::as_str) == Some("store") {
+        args.0.remove(0);
+        return match store::main(std::mem::take(&mut args.0)) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::FAILURE
+            }
+        };
     }
     if args.0.first().map(String::as_str) == Some("import") {
         args.0.remove(0);

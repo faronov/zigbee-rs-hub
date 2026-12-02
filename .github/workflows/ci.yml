@@ -113,7 +113,9 @@ jobs:
       - run: cargo test -p hub-vecmap --all-features
       - run: cargo test -p hub-devices
       - run: cargo test -p hub-devices --features advanced
-      # ZRHP alone: no Zigbee device OTA (the 4 MB images), no remote radio.
+      # ZRHP alone: no Zigbee device OTA (the 4 MB images), no remote radio,
+      # no JSON migration reader (as the lite edition: records of releases
+      # before 0.5.0 are kept unread; the no-default ZRHP runs above too).
       - run: cargo test -p hub-app --no-default-features --features zrhp
       - run: cargo test -p hub-web --no-default-features
       - name: hub-app without `ota` links no hub-ota

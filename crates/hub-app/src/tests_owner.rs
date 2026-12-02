@@ -2,6 +2,8 @@
 //! the first start of a tagging build on PR A's untagged journal, a start
 //! on records that are not this hub's, the operator's adopt and clear, and
 //! records that turn foreign between their loads at the start.
+// Most of them start on a journal of a release before 0.5.0 (JSON records).
+#![cfg_attr(not(feature = "json-migration"), allow(dead_code, unused_imports))]
 
 use std::cell::Cell;
 use std::io;
@@ -131,6 +133,8 @@ fn a_foreign_start_writes_and_deletes_nothing() {
 }
 
 #[test]
+// The journal of a release before 0.5.0: its device records in JSON.
+#[cfg(feature = "json-migration")]
 fn adopt_and_clear_need_confirm_and_do_what_they_say() {
     let mem = foreign();
     let r = rig(Store::open(Box::new(mem.clone())).unwrap());
@@ -179,6 +183,8 @@ fn adopt_and_clear_need_confirm_and_do_what_they_say() {
 }
 
 #[test]
+// The journal of a release before 0.5.0: its device records in JSON.
+#[cfg(feature = "json-migration")]
 fn a_network_formed_over_foreign_records_takes_them() {
     let mem = foreign();
     let r = rig(Store::open(Box::new(mem.clone())).unwrap());
@@ -241,6 +247,8 @@ fn frames_until(app: &App, sid: u64, rx: &Receiver<String>, id: u64, body: J) ->
 }
 
 #[test]
+// The journal of a release before 0.5.0: its device records in JSON.
+#[cfg(feature = "json-migration")]
 fn adopt_keeps_the_devices_imported_meanwhile_and_their_last_values() {
     let mem = foreign();
     let store = Store::open(Box::new(mem.clone())).unwrap();
@@ -313,6 +321,8 @@ fn rules_cannot_change_while_the_records_are_foreign() {
 /// adopt, dropped by clear.
 #[cfg(feature = "ota")]
 #[test]
+// The journal of a release before 0.5.0: its device records in JSON.
+#[cfg(feature = "json-migration")]
 fn ota_device_states_follow_the_registry() {
     let mem = foreign();
     let mut store = Store::open(Box::new(mem.clone())).unwrap();
@@ -638,23 +648,31 @@ fn gate_closes_during_the_start(after: &'static str, mut at_start: [bool; 4], ad
 }
 
 #[test]
+// The journal of a release before 0.5.0: its device records in JSON.
+#[cfg(feature = "json-migration")]
 fn records_hidden_after_the_devices_load_on_adopt() {
     // Groups and bindings are read with the devices; the rest after.
     gate_closes_during_the_start("dev/", [true, false, false, false], true);
 }
 
 #[test]
+// The journal of a release before 0.5.0: its device records in JSON.
+#[cfg(feature = "json-migration")]
 fn records_hidden_after_the_last_values_load_on_adopt() {
     gate_closes_during_the_start("st/", [true, true, false, false], true);
 }
 
 #[cfg(feature = "ota")]
 #[test]
+// The journal of a release before 0.5.0: its device records in JSON.
+#[cfg(feature = "json-migration")]
 fn ota_states_hidden_after_the_rules_load_on_adopt() {
     gate_closes_during_the_start("auto/", [true, true, true, false], true);
 }
 
 #[test]
+// The journal of a release before 0.5.0: its device records in JSON.
+#[cfg(feature = "json-migration")]
 fn records_hidden_during_the_start_load_once_readable() {
     gate_closes_during_the_start("dev/", [true, false, false, false], false);
 }
@@ -664,6 +682,8 @@ fn records_hidden_during_the_start_load_once_readable() {
 /// last values and OTA states wait for them (a value of a device not
 /// restored yet would be lost, its OTA state deleted).
 #[test]
+// The journal of a release before 0.5.0: its device records in JSON.
+#[cfg(feature = "json-migration")]
 fn records_readable_after_the_devices_wait_for_them() {
     let (mem, r, racy, app) = racy_start("dev/", 2, true);
     let (sid, rx) = session(&app);
@@ -680,6 +700,8 @@ fn records_readable_after_the_devices_wait_for_them() {
 /// write counts as failed; what changed meanwhile stays noted and is
 /// written once they are loaded with the gate open.
 #[test]
+// The journal of a release before 0.5.0: its device records in JSON.
+#[cfg(feature = "json-migration")]
 fn last_values_changed_before_they_load_wait_for_them() {
     use hub_ncp::sim::indication;
     use zigbee_zrhp::msg::ids;
@@ -731,6 +753,8 @@ fn last_values_changed_before_they_load_wait_for_them() {
 /// off fires at every report of off (twice in a row too), never at the
 /// restored value or a read response (a refresh).
 #[test]
+// The journal of a release before 0.5.0: its device records in JSON.
+#[cfg(feature = "json-migration")]
 fn state_triggers_compare_with_the_restored_values() {
     use hub_ncp::sim::indication;
     use zigbee_zrhp::msg::ids;

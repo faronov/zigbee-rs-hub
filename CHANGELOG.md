@@ -300,6 +300,20 @@ install instructions and the list of merged pull requests. A pre-release
   that last sector had filled up too, checkpoints may have been lost, so
   the frame counters are raised by 2^24 (a counter that jumps ahead is
   accepted by every device; 0.4 % of the counter space).
+- **Device records about 8× smaller.** The registry stores each device as a
+  compact binary record instead of JSON: 2.1 KB → ~260 B for a typical
+  device (1.4 KB → 140 B for a small sensor, 2.6 KB → 400 B for a TRV with
+  user settings), so the host store holds several times more devices and
+  a record is one short flash read. Nothing is lost or changed: the API,
+  Home Assistant and the network backup see the same devices, and
+  `hubctl store export STORE` gives the records as portable JSON
+  (`hubctl store import` stores such a document again). The store keeps
+  values of up to 16 bytes in RAM (was 128), so the small records stay in
+  flash too. A stored record that cannot be read or decoded is kept as it
+  is, never deleted by the hub, and listed (`hub/system`
+  `app.registry_unreadable`, `registry_unreadable_keys`); neither the
+  NCP's device tables nor a rejoin replace it, only pairing the device
+  again; `devices/remove` with `force` deletes it.
 
 ### Fixes
 
@@ -457,6 +471,19 @@ install instructions and the list of merged pull requests. A pre-release
 
 ### Upgrading
 
+- **Device records are converted once.** The first start of 0.5.0 on a
+  gateway (Dongle Max, SLZB-06) or on Linux reads the JSON records of
+  0.4.x and stores each device's compact record at the first registry
+  sweep, 30 s later (each one a journal write of its own: a power cut
+  leaves every record readable, and the next start goes on). The S3
+  images have no room for that reader (about 60 KB): they keep JSON
+  records unread (listed in `hub/system`, never overwritten); a one-off
+  image built with `--no-default-features --features
+  zrhp,app,json-migration` (firmware/hub, without the remote radio)
+  converts them, then the release image takes over. 0.4.x cannot read
+  compact records: installing it again after that loses the devices
+  (they have to be paired again). Keep a copy first (`hubctl store
+  export`, or a `hubdata` backup) if you may go back.
 - Downgrading to 0.4.x after the journal has extended (`hub/system` `store.journal_extended`) requires erasing the store.
 
 ## 0.4.4 (2026-11-29)
