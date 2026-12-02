@@ -293,7 +293,7 @@ compiler prototype: [`tools/zdefc-proto/`](tools/zdefc-proto/).
 | `tools/make-otadata.py` | One `otadata` sector selecting an OTA slot (the Dongle-M's first flash) |
 | `tools/check-s32c1i.sh` | Fails if Rust code in a firmware ELF has an S32C1I compare-and-set (SCOMPARE1 written, then S32C1I within 4 instructions in one straight run; in each function's own bytes, from its symbol's address and size; not on literal words; Rust by line table or mangled name). Data decoded as instructions (lone S32C1I/SCOMPARE1) is listed, not counted. CI runs it on every S3 and Dongle-M ELF and on a positive control (`tools/s32c1i-control`, built with S32C1I: each of its six atomics must be found) |
 | `tools/size-report.py` | Firmware size breakdown of an ELF: bytes per ESP-IDF component / library and per Rust crate (flash code, rodata, IRAM, DRAM), largest symbols |
-| `tools/flow/` | Reserved-line check, RAM-only H2 UART test program and the flow-control measurements (`reserved_lines.py`, `h2-uart-test/`, `flow_test.py`); button-free S3 reflash `s3_reflash.sh IMAGE TAG [4mb-dev or 8mb]` (the app offset comes from the partition table on the device via `s3_partition.py`; a different layout is refused) |
+| `tools/flow/` | Reserved-line check, RAM-only H2 UART test program and the flow-control measurements (`reserved_lines.py`, `h2-uart-test/`, `flow_test.py`); button-free S3 reflash `S3_MAC=<MAC> s3_reflash.sh IMAGE TAG [4mb-dev or 8mb]` (the app offset comes from the partition table on the device via `s3_partition.py`; a different layout is refused) |
 | `docs/device-support.md` | Device support design: tiers, definition format, expression language, self-description, Green Power, entity model, budgets |
 | `docs/ota.md` | Zigbee OTA Upgrade server: behaviour, image store, clients and the online index, NCP findings, OTA files for zigbee-rs devices |
 | `definitions/examples/` | Example device definitions (YAML source form) |
@@ -553,7 +553,7 @@ Equivalent manual sequence (console port): `h2 boot` → talk ROM protocol at
 460 800 (pyserial defaults DTR=RTS=1, no reset) for the NCP; `h2 reset` or an
 RTS pulse with DTR low resets the NCP.
 
-Back up first: the stock H2 image is in `~/.hwlab/artifacts/esp-thread-br-h2-backup/`.
+Back up the stock H2 image first.
 
 ### Building
 

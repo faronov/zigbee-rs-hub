@@ -978,7 +978,7 @@ mod tests {
                     minor: 7,
                     maint: 1,
                     revision: Some(20250321),
-                    ieee: Some([0x7D, 0x1D, 0xCD, 0x20, 0x00, 0x4B, 0x12, 0x00]),
+                    ieee: Some([0xD4, 0xC3, 0xB2, 0xA1, 0x00, 0x4B, 0x12, 0x00]),
                 },
             })
         }
@@ -1084,9 +1084,9 @@ mod tests {
         assert_eq!((d.backend, d.why), (BackendKind::Znp, "detected"));
         assert_eq!(s.asked, [Probe::Ezsp, Probe::Zrhp, Probe::Znp]);
         let f = d.found.as_ref().unwrap();
-        assert_eq!(f.describe(), "TI Z-Stack NCP, Z-Stack 3.x.0 20250321 (MT 2.7.1, transport 2), IEEE 00124b0020cd1d7d");
+        assert_eq!(f.describe(), "TI Z-Stack NCP, Z-Stack 3.x.0 20250321 (MT 2.7.1, transport 2), IEEE 00124b00a1b2c3d4");
         let id = &d.to_json()["identity"];
-        assert_eq!((&id["backend"], &id["ieee"]), (&json!("znp"), &json!("00124b0020cd1d7d")));
+        assert_eq!((&id["backend"], &id["ieee"]), (&json!("znp"), &json!("00124b00a1b2c3d4")));
         assert_eq!(id["version"], json!({"product": 1, "product_name": "Z-Stack 3.x.0", "transport": 2, "major": 2, "minor": 7, "maint": 1, "revision": 20250321}));
 
         let mut s = Script { znp: Some(true), ..ncp(true, true, false) };
@@ -1120,9 +1120,9 @@ mod tests {
     fn a_kept_network_goes_only_onto_an_empty_ncp_under_its_ieee() {
         let empty = json!({"state": "none", "ncp": {"ieee": "020100000000515a"}});
         assert_eq!(after_switch(&empty, &backup("020100000000515A")), AfterSwitch::Restore);
-        assert!(matches!(after_switch(&empty, &backup("b0e8e8fffe5d4d03")), AfterSwitch::Refuse(w) if w.contains("coordinator IEEE")));
+        assert!(matches!(after_switch(&empty, &backup("b0e8e8fffe0a0b0c")), AfterSwitch::Refuse(w) if w.contains("coordinator IEEE")));
         // The IEEE unknown (no SYS_GET_INFO): the NCP decides.
-        assert_eq!(after_switch(&json!({"state": "none"}), &backup("b0e8e8fffe5d4d03")), AfterSwitch::Restore);
+        assert_eq!(after_switch(&json!({"state": "none"}), &backup("b0e8e8fffe0a0b0c")), AfterSwitch::Restore);
         let same = json!({"state": "up", "ext_pan_id": "dddddddddddddddd"});
         assert_eq!(after_switch(&same, &backup("x")), AfterSwitch::Done);
         let other = json!({"state": "up", "ext_pan_id": "eeeeeeeeeeeeeeee"});
@@ -1193,7 +1193,7 @@ mod tests {
     /// firmware answers at a later boot (and by hand meanwhile).
     #[test]
     fn a_flash_cut_short_after_the_upload_still_restores_the_kept_network() {
-        let st = json!({"phase": "interrupted", "backup_epid": "e4358e4f02edf019", "restore": "wanted"});
+        let st = json!({"phase": "interrupted", "backup_epid": "4e5f6a7b8c9d0e1f", "restore": "wanted"});
         assert!(restore_offered(&st));
         assert_eq!(restore_after_interruption("wanted", true), Some("pending"));
         assert_eq!(restore_after_interruption("wanted", false), None, "no application answers: nothing yet");

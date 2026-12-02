@@ -116,7 +116,7 @@ pub struct SimConfig {
 impl Default for SimConfig {
     fn default() -> Self {
         SimConfig {
-            ieee: [0x7D, 0x1D, 0xCD, 0x20, 0x00, 0x4B, 0x12, 0x00],
+            ieee: [0xD4, 0xC3, 0xB2, 0xA1, 0x00, 0x4B, 0x12, 0x00],
             capabilities: 0x07D9,
             version: Version {
                 transport: 2,

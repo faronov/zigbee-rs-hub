@@ -1,11 +1,15 @@
 """Shared helpers: bridge console, H2 ROM loader access through the bridge."""
+import os
+import sys
 import time
 
 import serial
 from esptool.targets import ESP32H2ROM
 
-CON = '/dev/cu.usbmodem7CDFA1FE67F03'
-DATA = '/dev/cu.usbmodem7CDFA1FE67F01'
+# The S3's factory MAC is its USB serial number; macOS names the bridge ports after it.
+MAC = os.environ.get('S3_MAC') or sys.exit('set S3_MAC to the S3 factory MAC (12 hex digits)')
+CON = f'/dev/cu.usbmodem{MAC}3'
+DATA = f'/dev/cu.usbmodem{MAC}1'
 
 
 class Console:

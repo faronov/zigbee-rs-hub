@@ -128,10 +128,10 @@ fn a_lost_interview_request_does_not_touch_a_replaced_device() {
 
 #[test]
 fn restored_mains_device_reads_unknown_states() {
-    let ieee = 0x6055f90000f69688;
+    let ieee = 0x6055f90000c6c6c6;
     let mut sim = Sim::default();
     sim.devices.push(
-        SimDevice::new(ieee, 0x93B2, LogicalType::Router, true, 0x1037)
+        SimDevice::new(ieee, 0x4C21, LogicalType::Router, true, 0x1037)
             .endpoint(1, 0x0104, 0x0302, &[0x0000, 0x0003, 0x0402, 0x0405], &[])
             .basic("Zigbee-RS", "ESP32-C6-Sensor", 0x01)
             .attr(1, 0x0402, 0x0000, TypedValue::int(ZclType::I16, 2904))
@@ -142,11 +142,11 @@ fn restored_mains_device_reads_unknown_states() {
     sim.join(&mut hub, ieee, T0);
     sim.join(&mut hub, SENSOR, T0);
     let mut restored = hub_with(&[]);
-    for id in ["zb:6055f90000f69688", "zb:00158d0001a2b3c4"] {
+    for id in ["zb:6055f90000c6c6c6", "zb:00158d0001a2b3c4"] {
         let snap = hub.snapshot_device(id).unwrap();
         restored.restore_device(snap, None, T0 + 60_000).unwrap();
     }
-    let uid = "zb:6055f90000f69688:1:temperature";
+    let uid = "zb:6055f90000c6c6c6:1:temperature";
     assert_eq!(state(&restored, uid), J::Null);
     // Measured entities of both devices are read (battery, voltage,
     // temperature and humidity of the sleepy one); the sleepy device's
@@ -168,10 +168,10 @@ fn restored_mains_device_reads_unknown_states() {
             )
         })
         .collect();
-    assert_eq!(reads, [(0x0402, 0x93B2), (0x0405, 0x93B2)]);
+    assert_eq!(reads, [(0x0402, 0x4C21), (0x0405, 0x4C21)]);
     assert_eq!(state(&restored, uid), json!(29.04));
     assert_eq!(
-        state(&restored, "zb:6055f90000f69688:1:humidity"),
+        state(&restored, "zb:6055f90000c6c6c6:1:humidity"),
         json!(56.0)
     );
     // The sleepy sensor reports humidity: the queued reads go out.

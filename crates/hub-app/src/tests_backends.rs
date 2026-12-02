@@ -1637,7 +1637,7 @@ fn znp_backup_restores_onto_a_new_stick() {
     let b = call(&rig.app, sid, &rx, 1, json!({"type": "network/backup"}));
     let backup = ok(&b).clone();
     assert_eq!(backup["metadata"]["internal"]["znpVersion"], 1, "{backup}");
-    assert_eq!(backup["coordinator_ieee"], "00124b0020cd1d7d");
+    assert_eq!(backup["coordinator_ieee"], "00124b00a1b2c3d4");
     assert_eq!((&backup["pan_id"], &backup["extended_pan_id"], &backup["nwk_update_id"]), (&json!("1a62"), &json!("dd".repeat(8)), &json!(2)));
     assert_eq!(backup["network_key"]["key"], "6e".repeat(16));
     assert!(backup["network_key"]["frame_counter"].as_u64().unwrap() >= 50_000, "{backup}");
@@ -1665,7 +1665,7 @@ fn znp_backup_restores_onto_a_new_stick() {
     let start = rep["nwk_fc_start"].as_u64().unwrap();
     assert!(start > 50_000, "{rep}");
     sim.ncp(|n| {
-        assert_eq!(n.osal(nv::EXTADDR).cloned(), Some(hex_le("00124b0020cd1d7d")));
+        assert_eq!(n.osal(nv::EXTADDR).cloned(), Some(hex_le("00124b00a1b2c3d4")));
         let net = n.network();
         assert_eq!((net.ext_pan_id, net.key, net.update_id), ([0xDD; 8], [0x6E; 16], 2));
         assert_eq!(u64::from(n.frame_counter()), start);
@@ -1677,8 +1677,8 @@ fn znp_backup_restores_onto_a_new_stick() {
         i["ownership"] == "owned" && i["registry"]["state"] == "owned"
     });
     let t = rig.tag().unwrap();
-    assert_eq!((t.ext_pan_id, t.coordinator_ieee), ([0xDD; 8], 0x0012_4B00_20CD_1D7Du64.to_le_bytes()), "tag rewritten");
-    assert_eq!(coordinator(&rig), "00124b0020cd1d7d", "the restored IEEE in hub/info");
+    assert_eq!((t.ext_pan_id, t.coordinator_ieee), ([0xDD; 8], 0x0012_4B00_A1B2_C3D4u64.to_le_bytes()), "tag rewritten");
+    assert_eq!(coordinator(&rig), "00124b00a1b2c3d4", "the restored IEEE in hub/info");
     // The device's key is the backup's, whatever seed the stick keeps.
     let again = ok(&call(&rig.app, sid, &rx, 4, json!({"type": "network/backup"}))).clone();
     let dev = again["devices"].as_array().unwrap().iter().find(|d| d["ieee_address"] == "5a52530000000001").cloned().unwrap();
@@ -2572,7 +2572,7 @@ fn auto_picks_each_ncp_and_the_other_probes_leave_it_unchanged() {
     let d = detect(Setting::Auto, None, false, &mut Probes { port: port.clone(), line: hub_ncp::transport::Line::BR_DEFAULT });
     assert_eq!((d.backend, asked(&d)), (BackendKind::Znp, vec![Probe::Ezsp, Probe::Zrhp, Probe::Znp]));
     let Some(Found::Znp { product: 1, revision: Some(20250321), ieee: Some(ieee), .. }) = d.found else { panic!("{:?}", d.found) };
-    assert_eq!(ieee, [0x7D, 0x1D, 0xCD, 0x20, 0x00, 0x4B, 0x12, 0x00]);
+    assert_eq!(ieee, [0xD4, 0xC3, 0xB2, 0xA1, 0x00, 0x4B, 0x12, 0x00]);
     sim.ncp(|n| {
         assert_eq!((n.resets(), n.formed(), n.osal(hub_znp::types::nv::NIB).cloned()), (0, true, nv), "not reset, NV as it was");
         let ids: Vec<(u8, u8)> = n.requests().to_vec();
@@ -2651,7 +2651,7 @@ fn the_radio_probe_finds_a_znp_ncp_behind_a_bridge() {
     let bridge = hub_link::bridge::Bridge::start(hub_link::bridge::ZnpSim(transport));
     let found = crate::radio::probe(&bridge.addr(), None, 0x5EED_0005, Duration::from_secs(2)).unwrap();
     let Found::Znp { product: 1, ieee: Some(ieee), .. } = &found else { panic!("{found:?}") };
-    assert_eq!(*ieee, [0x7D, 0x1D, 0xCD, 0x20, 0x00, 0x4B, 0x12, 0x00]);
+    assert_eq!(*ieee, [0xD4, 0xC3, 0xB2, 0xA1, 0x00, 0x4B, 0x12, 0x00]);
     assert_eq!(found.backend(), Some(BackendKind::Znp));
     assert!(sim.ncp(|n| n.resets() == 0 && n.formed()), "not reset, the network kept");
     assert_eq!(bridge.clients(), 1);
