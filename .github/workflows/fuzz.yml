@@ -136,6 +136,7 @@ jobs:
           - ws_api
           - mdns
           - device_record
+          - install_code
     env:
       SECONDS_PER_TARGET: ${{ github.event.inputs.seconds || '600' }}
     steps:

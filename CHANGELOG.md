@@ -60,7 +60,8 @@ install instructions and the list of merged pull requests. A pre-release
   `bridge/request/install_code/add` (answered with the device, never the
   code). A code is used up by its device's announcement, not by the
   trust center's admission (a failed join tries again with it). Not on the
-  zigbee-rs NCP (ZRHP) yet.
+  zigbee-rs NCP (ZRHP) yet. The parser has a fuzz target (`fuzz/`,
+  `install_code`).
 - **Crash reports** (API 1.7, [`docs/crash-reports.md`](docs/crash-reports.md)).
   A crash leaves a report that names the firmware that crashed (version,
   commit, `-dirty` for a modified tree, ELF SHA-256, release build or not:

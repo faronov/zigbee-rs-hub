@@ -119,6 +119,9 @@ pub const TYPES: &[&str] = &[
     "network/import",
     "network/import/preview",
     "network/info",
+    "network/install_code/add",
+    "network/install_code/list",
+    "network/install_code/remove",
     "network/job/cancel",
     "network/job/result",
     "network/jobs",
@@ -249,6 +252,10 @@ pub const KEYS: &[&str] = &[
     "settings",
     "chunk",
     "commit",
+    "code",
+    "key",
+    "ttl_s",
+    "install_code_only",
 ];
 
 /// Values worth guessing: this hub's IDs and names.
