@@ -20,7 +20,7 @@ use esp_idf_svc::hal::mac::MAC;
 use esp_idf_svc::netif::{EspNetif, NetifConfiguration};
 use esp_idf_svc::sys::{self, EspError};
 use hub_core::profile::{Ethernet, Output, Phy};
-use log::{info, warn};
+use log::warn;
 
 /// Route priority of the Ethernet interface (ESP-IDF defaults: Wi-Fi
 /// station 100, Ethernet 50).
@@ -118,7 +118,12 @@ pub fn start(parts: EthParts, sys_loop: EspSystemEventLoop, report: impl Fn(Stri
                 (false, _) => "down (no link)".into(),
             };
             if text != last {
-                info!("ethernet: {text}");
+                // Losing the link or the address after the first report: a
+                // warning (kept in the crash report's log of a `log-warn`
+                // image too).
+                let rank = |t: &str| if t.starts_with("up") { 2 } else if t.starts_with("link up") { 1 } else { 0 };
+                let level = if !last.is_empty() && rank(&text) < rank(&last) { log::Level::Warn } else { log::Level::Info };
+                log::log!(level, "ethernet: {text}");
                 report(text.clone(), up, ip);
                 last = text;
             }

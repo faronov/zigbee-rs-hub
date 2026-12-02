@@ -138,10 +138,25 @@ fn crc32(data: &[u8]) -> u32 {
     !crc
 }
 
-/// Deterministic gzip (no file name, mtime 0, OS "unknown").
+/// Deterministic gzip (no file name, mtime 0, OS "unknown"), its deflate
+/// stream from Zopfli: 15 iterations, at most 15 block splits, the input
+/// in one chunk (the version pinned by Cargo.lock). Some 2 KB less of the
+/// firmware image than miniz_oxide's best level (10) did, the same
+/// `Content-Encoding: gzip` for browsers, nothing at run time. Zopfli
+/// without its `std` feature computes its costs with its own `log2`, not
+/// the host's libm: every host compresses to the same bytes (and ETags).
 pub fn gzip(data: &[u8]) -> Vec<u8> {
-    let mut gz = std::vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 2, 0xff];
-    gz.extend(miniz_oxide::deflate::compress_to_vec(data, 10));
+    use core::num::NonZeroU64;
+    use zopfli::Write;
+    let options = zopfli::Options {
+        iteration_count: NonZeroU64::new(15).unwrap(),
+        iterations_without_improvement: NonZeroU64::MAX,
+        maximum_block_splits: 15,
+    };
+    let header = std::vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 2, 0xff];
+    let mut deflate = zopfli::DeflateEncoder::new(options, zopfli::BlockType::Dynamic, header);
+    deflate.write_all(data).expect("deflate into a Vec");
+    let mut gz = deflate.finish().expect("deflate into a Vec");
     gz.extend(crc32(data).to_le_bytes());
     gz.extend((data.len() as u32).to_le_bytes());
     gz

@@ -70,7 +70,7 @@ impl Local {
             if !text.contains("\"result\"") {
                 continue;
             }
-            let Ok(mut v) = serde_json::from_str::<J>(&text) else { continue };
+            let Ok(mut v) = serde_json::from_slice::<J>(text.as_bytes()) else { continue };
             if v["type"] != "result" || v["id"] != id {
                 continue;
             }

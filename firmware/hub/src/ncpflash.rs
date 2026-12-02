@@ -103,7 +103,7 @@ static JOB: Mutex<Job> =
     Mutex::new(Job { running: false, phase: "", attempt: 0, sent: 0, total: 0, message: String::new(), image: J::Null });
 
 fn phase(p: &'static str) {
-    info!("ncp: {p}");
+    warn!("ncp: {p}");
     JOB.lock().unwrap().phase = p;
 }
 
@@ -117,7 +117,7 @@ fn unhex32(s: &str) -> Option<[u8; 32]> {
 }
 
 fn state() -> J {
-    mode::get_long_str(STATE_KEY, 2048).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(J::Null)
+    mode::get_long_str(STATE_KEY, 2048).and_then(|s| serde_json::from_slice(s.as_bytes()).ok()).unwrap_or(J::Null)
 }
 
 fn save_state(v: &J) {
@@ -200,7 +200,7 @@ fn chunk(req: &J) -> Result<J, ApiError> {
 
 fn end() -> Result<J, ApiError> {
     let (part, mut image) = staging(|s| s.end().map(|p| (p, s.image_json()))).map_err(|e| api(e.code, e.message))?;
-    info!("ncp: H2 {} staged: {image}", part.as_str());
+    warn!("ncp: H2 {} staged: {image}", part.as_str());
     let note = match (part, image["kind"].as_str()) {
         (Part::App, Some("zrhp")) => {
             "a zigbee-rs ZRHP NCP for this board: ncp/update/start flashes it"
@@ -320,7 +320,7 @@ fn start(o: StartOpts) -> Result<J, ApiError> {
         j.running = false;
         match r {
             Ok(m) => {
-                info!("ncp: {m}");
+                warn!("ncp: {m}");
                 j.phase = "done";
                 j.message = m;
             }
@@ -378,7 +378,7 @@ fn job(set: &Staging, image: &J, kind: Kind, o: StartOpts) -> Result<String, Str
             let a = app.as_ref().ok_or("the hub is not running")?;
             let r = Local::open(a)?.call("network/backup", json!({"keys": true, "keep": true}), Duration::from_secs(120));
             if let Some(epid) = select::backed_up(required, r)? {
-                info!("ncp: network {epid} backed up and kept");
+                warn!("ncp: network {epid} backed up and kept");
                 backup_epid = Some(epid);
             }
         }
@@ -553,7 +553,7 @@ fn spawn_restore() -> bool {
         let mut st = state();
         match &r {
             Ok(m) => {
-                info!("ncp: {m}");
+                warn!("ncp: {m}");
                 st["restore"] = "done".into();
                 st["restore_message"] = m.clone().into();
             }
@@ -591,7 +591,7 @@ fn restore_kept() -> Result<String, String> {
         AfterSwitch::Done => Ok("the NCP runs the kept network already (the H2 kept it in zbnv)".into()),
         AfterSwitch::Refuse(why) => Err(why),
         AfterSwitch::Restore => {
-            info!("ncp: restoring network {epid} onto the H2");
+            warn!("ncp: restoring network {epid} onto the H2");
             let r = l.call("network/restore", json!({"backup": backup, "confirm": true}), Duration::from_secs(240))?;
             Ok(format!(
                 "network {epid} restored onto the H2: PAN 0x{:04X}, channel {}, {} devices, NWK frame counter from {}",

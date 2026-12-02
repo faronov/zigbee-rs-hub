@@ -58,6 +58,15 @@ panic = "abort"
 opt-level = "z"
 debug = true
 
+# Zopfli (hub-web's build script and budget tests compress the web UI with
+# it) optimised in every profile: unoptimised, as build scripts' own
+# dependencies are by default, it takes seconds per build and minutes in
+# the tests. Only the compressor's speed: the same bytes come out.
+[profile.dev.package.zopfli]
+opt-level = 3
+[profile.release.package.zopfli]
+opt-level = 3
+
 # Size-optimised WebAssembly build of zdefc (crates/zdefc-wasm).
 [profile.wasm]
 inherits = "release"

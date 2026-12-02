@@ -37,6 +37,42 @@ use zigbee_zrhp::types::{Endpoint, Ieee, Status};
 use crate::fw::{sha256, slot_state};
 use crate::transport::{PortRx, pipe};
 
+/// A test process's logger, as the firmware's: lines up to Info are
+/// written (debug and trace are compiled out there), the target `ncp`'s
+/// kept for [`ncp_lines`]. The hub counts and rate-limits only the NCP log
+/// records its logger writes: a test that checks them installs it.
+pub struct TestLogger;
+
+static NCP_LINES: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
+
+impl log::Log for TestLogger {
+    fn enabled(&self, m: &log::Metadata<'_>) -> bool {
+        m.level() <= log::Level::Info
+    }
+    fn log(&self, r: &log::Record<'_>) {
+        if r.target() == "ncp" && self.enabled(r.metadata()) {
+            let mut l = NCP_LINES.lock().unwrap();
+            if l.len() == 1024 {
+                l.pop_front();
+            }
+            l.push_back(format!("{} {}", r.level(), r.args()));
+        }
+    }
+    fn flush(&self) {}
+}
+
+/// Installs [`TestLogger`] (once a process; a logger set before stays).
+pub fn install_logger() {
+    if log::set_logger(&TestLogger).is_ok() {
+        log::set_max_level(log::LevelFilter::Info);
+    }
+}
+
+/// The `ncp` lines [`TestLogger`] wrote, oldest first (the last 1024).
+pub fn ncp_lines() -> Vec<String> {
+    NCP_LINES.lock().unwrap().iter().cloned().collect()
+}
+
 /// Stride of the simulated frame-counter reservations.
 pub const STRIDE: u32 = 0x400;
 

@@ -328,7 +328,7 @@ pub fn request<T: ZigbeeTransport>(ota: &mut Ota, engine: &mut Engine<T>, ty: &s
             let s = ota.store.store.as_ref().unwrap();
             let text = image_text(s.image(id).unwrap(), s.sector_size(), &targets);
             info!("ota: image stored: {text}");
-            serde_json::from_str(&text).map_err(|e| err("failed", e.to_string()))
+            serde_json::from_slice(text.as_bytes()).map_err(|e| err("failed", e.to_string()))
         }
         "ota/upload/abort" => {
             let id = u16_("upload").ok_or_else(|| err("invalid_value", "upload"))?;

@@ -31,7 +31,11 @@ hub-store = { workspace = true }
 hub-vecmap = { workspace = true }
 # Debug and trace lines compiled out of the images (the logger passes up
 # to CONFIG_LOG_MAXIMUM_LEVEL, Info, so none of them was ever written).
-log = { version = "0.4", features = ["release_max_level_info"] }
+# `max_level_info`, not `release_max_level_info`: log decides a release
+# build by its `release_max_level_*` feature first, so an image may lower
+# the maximum further with one (firmware/hub `log-warn`); two of the same
+# kind do not build.
+log = { version = "0.4", features = ["max_level_info"] }
 hub-app = { workspace = true, optional = true }
 # The app slots (`ota`), shared with the updater.
 zrh-espupdate = { workspace = true, optional = true }

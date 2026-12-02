@@ -292,9 +292,18 @@ their names), std's `optimize_for_size` (stack, see
 `firmware/hub/.cargo/config.toml`) and `panic_immediate_abort` (no panic
 message). Left for later: the engine's device map, `Hub::tickets` and
 the resolver's merge map (B-trees, ~18 KB; 1.75 KB device values; the
-Tuya runtime and the vendor templates take the other two), serde_json's
-second reader for `from_str` callers (~5 KB), the `sha2` crate next to
-mbedTLS's hardware SHA (~5 KB). The web UI is 46 KB of gzip (level 10).
+Tuya runtime and the vendor templates take the other two), the `sha2`
+crate next to mbedTLS's hardware SHA (~5 KB). Since then (CI app images
+against main 2b8f08e): one JSON reader (serde_json `from_slice`
+everywhere, no second deserializer for `from_str` callers; kept by
+`tools/firmware-clippy`) and the web UI compressed with Zopfli instead of
+miniz_oxide level 10 (S3 4 MB page and modules 52,864 → 50,962 B of gzip)
+saved 7,792 B on the 4 MB images, 5,504 B on the 8 MB (5,232 B on its
+developer edition), 5,280 B on `zrh-donglem` and 5,296 B on
+`zrh-slzb06`. tbr-hub's feature `log-warn` (Rust Info lines compiled out
+as well, for the 4 MB safeboot image) took another 27,840 B off the 4 MB
+image; 21,264 B since the lines a support log needs (network, channel,
+NCP and Wi-Fi changes, reboots) are warnings (CI against main b7eed5f).
 
 Every image detects PSRAM at boot. An image built for PSRAM that finds
 none does not start the application (hardware run on the N4R8 lab board

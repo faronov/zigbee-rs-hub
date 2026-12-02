@@ -759,7 +759,7 @@ impl<T: ZigbeeTransport> ApiExtension<T> for CatalogService {
         let mut meta = String::with_capacity(text.len() - data.len());
         meta.push_str(&text[..a]);
         meta.push_str(&text[b..]);
-        let req = serde_json::from_str::<J>(&meta).ok()?;
+        let req = serde_json::from_slice::<J>(meta.as_bytes()).ok()?;
         let id = req["id"].as_u64()?;
         (req["type"] == "catalog/upload_chunk").then(|| (id, self.upload_chunk(&req, data, now)))
     }

@@ -56,7 +56,7 @@ impl RadioConfig {
     /// The stored setting (JSON text); an empty or damaged one is the
     /// local radio.
     pub fn load(text: Option<&str>) -> RadioConfig {
-        text.and_then(|t| serde_json::from_str::<J>(t).ok()).and_then(|v| RadioConfig::from_json(&v).ok()).unwrap_or_default()
+        text.and_then(|t| serde_json::from_slice::<J>(t.as_bytes()).ok()).and_then(|v| RadioConfig::from_json(&v).ok()).unwrap_or_default()
     }
 
     /// From `{"radio", "backend", "baud", "detected"}`.

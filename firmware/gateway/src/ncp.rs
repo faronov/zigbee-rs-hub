@@ -241,7 +241,7 @@ fn policy() -> Policy {
 }
 
 fn load(key: &str) -> J {
-    settings::get_long(key, NVS_MAX).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(J::Null)
+    settings::get_long(key, NVS_MAX).and_then(|s| serde_json::from_slice(s.as_bytes()).ok()).unwrap_or(J::Null)
 }
 
 fn store(key: &str, v: &J) {
@@ -539,7 +539,7 @@ fn end() -> Result<J, ApiError> {
     let info = up.parser.finish().map_err(|e| api(e.code(), format!("not an image for the MG24: {e}")))?;
     let image = image_json(&info, &digest);
     store(IMAGE_KEY, &image);
-    info!("ncp: MG24 image stored: {image}");
+    warn!("ncp: MG24 image stored: {image}");
     let mut r = image;
     r["note"] = match info.kind() {
         ImageKind::Zrhp => "a zigbee-rs ZRHP NCP image: ncp/update/start flashes it",
@@ -601,7 +601,7 @@ struct Job {
 static JOB: Mutex<Job> = Mutex::new(Job { running: false, phase: "", attempt: 0, sent: 0, total: 0, message: String::new() });
 
 fn phase(p: &'static str) {
-    info!("ncp: {p}");
+    warn!("ncp: {p}");
     let mut j = JOB.lock().unwrap();
     j.phase = p;
 }
@@ -649,7 +649,7 @@ pub fn start(o: StartOpts) -> Result<J, ApiError> {
         j.running = false;
         match r {
             Ok(m) => {
-                info!("ncp: {m}");
+                warn!("ncp: {m}");
                 j.phase = "done";
                 j.message = m;
             }
@@ -693,7 +693,7 @@ fn job(image: &J, o: StartOpts) -> Result<String, String> {
             phase("backing up the network");
             let r = local()?.call("network/backup", json!({"keys": true, "keep": true}), Duration::from_secs(120));
             if let Some(epid) = select::backed_up(required, r)? {
-                info!("ncp: network {epid} backed up and kept");
+                warn!("ncp: network {epid} backed up and kept");
                 backup_epid = Some(epid);
             }
         }
@@ -911,7 +911,7 @@ fn spawn_restore() -> bool {
         let mut st = state();
         match &r {
             Ok(m) => {
-                info!("ncp: {m}");
+                warn!("ncp: {m}");
                 st["restore"] = "done".into();
                 st["restore_message"] = m.clone().into();
             }
@@ -948,7 +948,7 @@ fn restore_kept() -> Result<String, String> {
         AfterSwitch::Done => Ok("the NCP runs the kept network already".into()),
         AfterSwitch::Refuse(why) => Err(why),
         AfterSwitch::Restore => {
-            info!("ncp: restoring network {epid} onto the new NCP");
+            warn!("ncp: restoring network {epid} onto the new NCP");
             let r = l.call("network/restore", json!({"backup": backup, "confirm": true}), Duration::from_secs(240))?;
             Ok(format!(
                 "network {epid} restored onto the new NCP: PAN 0x{:04X}, channel {}, {} devices, NWK frame counter from {}",

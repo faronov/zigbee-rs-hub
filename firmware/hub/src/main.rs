@@ -721,7 +721,13 @@ fn main() {
     load_prev_tasks();
     cpanic::init();
     hub_coord::thread::set_namer(cpu::task_name);
-    info!("tbr-hub {} starting (commit {}), reset: {}", env!("CARGO_PKG_VERSION"), cpanic::COMMIT, cpanic::reset_kind());
+    log::log!(
+        cpanic::boot_log_level(),
+        "tbr-hub {} starting (commit {}), reset: {}",
+        env!("CARGO_PKG_VERSION"),
+        cpanic::COMMIT,
+        cpanic::reset_kind()
+    );
     resources::log();
     // Only a boot whose panic handler ran crashed: a watchdog reset from
     // a debugger or flash tool is no crash (cpanic::reset_kind).

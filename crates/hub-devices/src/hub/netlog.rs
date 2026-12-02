@@ -173,7 +173,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             s.push_str(&e.text());
         }
         s.push(']');
-        serde_json::from_str(&s).unwrap_or_default()
+        serde_json::from_slice(s.as_bytes()).unwrap_or_default()
     }
 
     /// The network log.

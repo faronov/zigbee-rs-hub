@@ -76,16 +76,23 @@ pub fn ap() -> Option<(u8, i8)> {
 fn spawn(app: Option<App>, modem: Modem<'static>, ssid: String, pass: String, on_up: Box<dyn Fn(bool) + Send>) {
     let spawned = hub_coord::thread::spawn("wifi", 8192, move || {
         if let Err(e) = run(app, modem, ssid, pass, on_up) {
-            set_state(format!("error: {e}"));
+            set_failed(format!("error: {e}"));
         }
     });
     if let Err(e) = spawned {
-        set_state(format!("thread: {e}"));
+        set_failed(format!("thread: {e}"));
     }
 }
 
 fn set_state(s: String) {
     info!("wifi: {s}");
+    *STATE.lock().unwrap() = s;
+}
+
+/// [`set_state`] of a lost or failed station: a warning (kept in the
+/// crash report's log of a `log-warn` image too).
+fn set_failed(s: String) {
+    warn!("wifi: {s}");
     *STATE.lock().unwrap() = s;
 }
 
@@ -148,9 +155,9 @@ fn run(app: Option<App>, modem: Modem<'static>, mut ssid: String, pass: String, 
                     std::thread::sleep(Duration::from_secs(1));
                 }
                 on_up(false);
-                set_state("disconnected".into());
+                set_failed("disconnected".into());
             }
-            Err(e) => set_state(format!("connect failed: {e}")),
+            Err(e) => set_failed(format!("connect failed: {e}")),
         }
         let _ = wifi.disconnect();
         LINK.lock().unwrap().1.clear();

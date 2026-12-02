@@ -2971,6 +2971,8 @@ fn a_running_zrhp_ncps_boot_log_survives_the_hubs_start() {
         }
     }
 
+    // The hub counts the NCP's records its logger writes.
+    hub_ncp::sim::install_logger();
     for hint in [BackendKind::Zrhp, BackendKind::Ezsp] {
         let (host, ncp_end) = pipe::pair();
         let sim = hub_ncp::sim::SimNcp::start(ncp_end);
