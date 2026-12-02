@@ -24,7 +24,7 @@ the radio runs:
 | Hardware status | the zigbee-rs CC2652P7 NCP is untested on hardware | the ZNP backend ran on a CC2652P stick ([znp-backend.md](znp-backend.md)), not yet on an ESP32 |
 | Existing Zigbee network | the new NCP starts empty: imported from a Z2M/ZHA backup (Settings › Migration) | stays on the radio (Z-Stack keeps it in its NV, `NcpNv`): the hub starts on it; a Z2M/ZHA import brings the devices' names and settings |
 | NCP diagnostics | `ncp log` (the NCP's log over ZRHP), `ncp bsl` | `ncp bsl`; the Z-Stack watchdog resets a silent radio on the reset line (GPIO16) |
-| App image | 2.64 MB | 2.59 MB, 42 KB smaller ([Size](#size)) |
+| App image | 2.65 MB | 2.61 MB, 42 KB smaller ([Size](#size)) |
 | Free RAM, devices (Ethernet / Wi-Fi) | the ZRHP host core's threads and state: 12 / ~7 devices | ~35 KB more free: 20 / ~14 devices ([Device caps](#device-caps)) |
 
 Pick **`zrh-lite`** when the radio runs (or may be flashed with) the
@@ -76,21 +76,25 @@ what the image lacks (no MQTT sensor, no hub-firmware update entity).
 
 ### Layout
 
-| Partition | Now (`partitions.csv`) | Safeboot layout (`partitions-safeboot.csv`, later) |
+| Partition | Interim, the install table (`partitions.csv`) | Safeboot layout (`partitions-safeboot.csv`, [safeboot.md](safeboot.md#the-classic-esp32-lite-edition)) |
 |---|---|---|
 | bootloader | 0x1000 | same |
 | partition table | 0x8000 | same (rewritten) |
 | `nvs` | 0x9000, 20 KiB | same |
 | `otadata` | — | 0xE000, 8 KiB |
-| safeboot | — (0x10000–0xF0000 left blank) | `factory`, 0x10000, 896 KiB |
+| updater (safeboot) | — (0x10000–0xF0000 left blank) | `factory`, 0x10000, 896 KiB |
 | app | `factory`, **0xF0000, 2 880 KiB** | `ota_0`, 0xF0000, 2 880 KiB |
 | `hubdata` | 0x3C0000, 256 KiB | same |
 
-The app sits where the safeboot layout keeps it, so the move to safeboot
-writes the table, `otadata` and the safeboot image only; the hub's image,
-its settings (`nvs`) and its data (`hubdata`) stay. `hub_core::layout`
-takes both tables as `Layout::Lite` on 4 MB flash and refuses them on a
-larger one.
+The safeboot layout is the one `docs/safeboot.md` gives for the classic
+ESP32 (the updater `firmware/safeboot` built for `xtensa-esp32-espidf`,
+874 704 B of its 896 KiB, build-only). The app sits where that layout
+keeps it, so the move to safeboot writes the table, `otadata` and the
+updater only; the hub's image, its settings (`nvs`) and its data
+(`hubdata`) stay. `hub_core::layout` takes both tables as `Layout::Lite`
+on 4 MB flash and refuses them on a larger one. **The interim table stays
+the install table** until the lite app has its side of the handoff (the
+`firmware/*` hook and the trial confirmation, [Safeboot](#safeboot)).
 
 `hubdata` (`HubdataMap::for_size(256 KiB)`): host store journal 128 KiB,
 catalog state 8 KiB, manifest 24 KiB, fetched definitions 64 KiB, scratch
@@ -111,12 +115,13 @@ safeboot. The job's summary has the ZRHP/ZNP table below for every run.
 | Image | Bytes | Left in 2 880 KiB | Left in 2 752 KiB |
 |---|---:|---:|---:|
 | `zrh-slzb06` (the closest 16 MB image, main d8eacea) | 3 344 000 | −394 880 | −525 952 |
-| **`zrh-lite`** (ZRHP) | **2 636 864** | **312 256** | **181 184** |
-| **`zrh-lite-znp`** (ZNP) | **2 594 688** | **354 432** | **223 360** |
+| **`zrh-lite`** (ZRHP) | **2 647 360** | **301 760** | **170 688** |
+| **`zrh-lite-znp`** (ZNP) | **2 605 232** | **343 888** | **212 816** |
 
-Local builds on main 73f7270 (#143: compact device records; the lite
-images are built without the gateway's default features, so without
-`json-migration`). On main 2618da5 they were 2 664 976 and 2 596 176 B;
+Local builds on main c93ce39 (#143, #144: compact device records and last
+values; the lite images are built without the gateway's default
+features, so without `json-migration`). On main 2618da5 they were
+2 664 976 and 2 596 176 B;
 since then the ZNP backend gained its auto detection and probe (#153) and
 the app the passive network map and install codes (#151, #152). Static
 RAM is the same in both:
@@ -124,16 +129,16 @@ RAM is the same in both:
 (`zrh-slzb06`: 16 680 / 17 376 / 95 307).
 
 ZRHP against ZNP (image bytes by owner, `tools/size-report.py`): the ZNP
-image is **42 176 B smaller**.
+image is **42 128 B smaller**.
 
 | Owner | `zrh-lite` | `zrh-lite-znp` | Change |
 |---|---:|---:|---:|
 | `hub_ncp` + `zigbee_zrhp` (the ZRHP host core and protocol) | 137 542 | 0 | −137 542 |
 | `hub_znp` (the ZNP backend: MT host, NV, backup/restore, detection) | 0 | 113 409 | +113 409 |
-| Rust `std` + `core` + `alloc` (the ZRHP host's own threads, channels and generic code) | 349 627 | 324 531 | −25 096 |
-| `hub_app` + `hub_coord` (the app instantiated for its backend; ZNP's watchdog) | 315 759 | 330 552 | +14 793 |
-| `zrh_gateway` (`zrhp` glue: the NCP lines, `ncp log`) | 60 257 | 55 784 | −4 473 |
-| C and the rest | | | −3 267 |
+| Rust `std` + `core` + `alloc` (the ZRHP host's own threads, channels and generic code) | 349 984 | 324 888 | −25 096 |
+| `hub_app` + `hub_coord` (the app instantiated for its backend; ZNP's watchdog) | 317 802 | 332 693 | +14 891 |
+| `zrh_gateway` (`zrhp` glue: the NCP lines, `ncp log`) | 60 291 | 55 734 | −4 557 |
+| C and the rest | | | −3 233 |
 
 What the lite image leaves out, by owner (`tools/size-report.py`, image
 bytes, `zrh-lite` against `zrh-slzb06`, both on main d8eacea):
@@ -187,13 +192,18 @@ for the lite image only):
 - The interfaces have different addresses: clients (Home Assistant, the
   browser) reconnect to the other one after a switch. A DHCP reservation
   for each, or one interface in practice, avoids surprises.
-- Random numbers (the network key, PAN ID and extended PAN ID of a new
-  network, the API token) come from the hardware RNG with the radio as its
+- Random numbers come from the ESP32's hardware RNG with the radio as its
   entropy source while the station runs, and from the SAR ADC's noise
   (`bootloader_random_enable`) before it starts and after it is
   de-initialised: the teardown and the switch of the source happen under
   one lock (`firmware/gateway/src/entropy.rs`, the state in
-  `hub_core::entropy`).
+  `hub_core::entropy`). That covers the API token in both images and, in
+  `zrh-lite`, the network key, PAN ID and extended PAN ID of a new
+  network (the ZRHP host core forms it). In `zrh-lite-znp` Z-Stack forms
+  the network and the key comes from hub-znp's `random16`: std's
+  `RandomState` (seeded from `esp_fill_random`) XOR the radio's
+  `SYS_RANDOM` for every byte pair, so it is as strong as the CC2652's
+  TRNG whatever the ESP32's source was at that moment.
 
 `hub/system` `network_mode` is `exclusive` (images with PSRAM:
 `fallback`).
@@ -359,19 +369,21 @@ pieces, the CCFG sector last, `hub_core::tibsl`) is the next step.
 
 ## Safeboot
 
-The lite app has no TLS and no second app slot: the **safeboot** image
-(a separate factory app, being built for the S3 8 MB first) will install
-updates. Until it exists the lite image is installed over USB with the
-table above.
+The lite app has no TLS and no second app slot: the **updater**
+(`firmware/safeboot`, the S3's safeboot image built for the classic ESP32,
+#157; build-only, CI checks it fits 896 KiB) installs updates in the
+safeboot layout ([safeboot.md](safeboot.md#the-classic-esp32-lite-edition)).
+Until the lite app has its side of the handoff the lite images are
+installed over USB with the interim table above.
 
-What the lite app provides for it, and what it needs from it:
+What the lite app provides for it, and what it still needs:
 
 | | |
 |---|---|
-| App slot | `ota_0` at 0xF0000, 2 880 KiB; two image families, `zrh-lite` and `zrh-lite-znp` (`CONFIG_APP_PROJECT_VER` `zrh-lite-<version>`, `zrh-lite-znp-<version>`): an update keeps the family the hub runs (the radio's firmware decides it) |
-| Safeboot slot | `factory` at 0x10000, 896 KiB (a lean Ethernet + Wi-Fi + HTTPS safeboot measured 843 440 B) |
-| Kept by both | `nvs` (namespace `zrh`: `wifi_ssid`, `wifi_pass`, `api_token`, `eth`, `wifi`, `board`), `hubdata` (never written by safeboot) |
-| Board facts for safeboot's network | `hub_core::profile::HMG01_PLUS` (LAN8720 address 0, MDC 23, MDIO 18, clock out on GPIO17, PHY power GPIO5; button GPIO35, LED GPIO14) |
-| The handover (to do) | a `firmware/*` hook in the lite app (`firmware/gateway/src/hub.rs`, where the A/B hook is added for the 16 MB images): store the request in NVS namespace `sb`, `esp_ota_set_boot_partition(factory)`, restart |
+| App slot | `ota_0` at 0xF0000, 2 880 KiB; two image families, `zrh-lite` and `zrh-lite-znp` (`CONFIG_APP_PROJECT_VER` `zrh-lite-<version>`, `zrh-lite-znp-<version>`). The updater's image rule is the prefix `zrh-lite-` (`firmware/safeboot/src/board/lite.rs`), so an upload may switch between the variants (the radio's firmware has to match); the release manifest's `hmg01-plus` entry will need one entry per variant |
+| Updater slot | `factory` at 0x10000, 896 KiB (`zrh-safeboot` for the lite board: 874 704 B) |
+| Kept by both | `nvs` (namespace `zrh`: `wifi_ssid`, `wifi_pass`, `api_token`, `eth`, `wifi`, `board`; the updater reads `zrh` and its own `sb`), `hubdata` (never written by the updater) |
+| Board facts for the updater's network | `hub_core::profile::HMG01_PLUS` (LAN8720 address 0, MDC 23, MDIO 18, clock out on GPIO17, PHY power GPIO5; button GPIO35, LED GPIO14), as `firmware/safeboot/src/board/lite.rs` has them |
+| The handoff (to do in the lite app) | a `firmware/*` hook (`firmware/gateway/src/hub.rs`, behind the `self-update` hook of the 16 MB images): store the request in NVS namespace `sb` (`hub_update::handoff`), `esp_ota_set_boot_partition(factory)`, restart; at the next boot clear the request, report the outcome and confirm the trial (`hub_update::handoff`, `zrh_espapp::ota`) |
 | Recovery | the button held at reset (bootloader factory-reset GPIO35, no data erased), the crash streak, `esptool erase-region 0xE000 0x2000` |
-| Not needed in safeboot | MQTT, the hub API beyond `hub/info` and `firmware/*`, the NCP updater (the app keeps it) |
+| Not needed in the updater | MQTT, the hub API beyond `hub/info` and `firmware/*`, the NCP updater (the app keeps it) |

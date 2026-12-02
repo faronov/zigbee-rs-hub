@@ -242,10 +242,13 @@ install instructions and the list of merged pull requests. A pre-release
   first unit): `zrh-lite` on the zigbee-rs ZRHP NCP 0.1.7 and
   `zrh-lite-znp` on Koenkk's Z-Stack 3.x.0 coordinator (the radio left as
   XZG has it; 42 KB smaller). One backend each, no MQTT, no TLS,
-  no self-update yet (a safeboot image will do it; the app already sits
-  where that layout keeps it), Zigbee OTA streamed from a client, device
+  no self-update yet (the updater, build-only for the lite board, will
+  do it: `firmware/lite/partitions-safeboot.csv` is the lite safeboot
+  layout of `docs/safeboot.md`, and the app already sits in its `ota_0`;
+  the factory-only table stays the install table until the app has its
+  side of the handoff), Zigbee OTA streamed from a client, device
   definitions fetched into a 256 KiB `hubdata`, compact device records
-  only (no `json-migration`). 2.64 / 2.59 MB images
+  only (no `json-migration`). 2.65 / 2.61 MB images
   (2 880 KiB slot); up to 12 devices on Ethernet and about 7 on Wi-Fi
   with ZRHP, 20 and about 14 with ZNP (its backend leaves ~35 KB more
   RAM; measured on a proxy). `ncp bsl` on the console identifies the radio through its TI ROM
