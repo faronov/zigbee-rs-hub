@@ -449,7 +449,7 @@ impl Firmware {
         match selected {
             Ok(version) => {
                 let target = i.slot.target().map(|t| t.label).unwrap_or_default();
-                info!("firmware: {version} written to {target} and selected for the next boot");
+                warn!("firmware: {version} written to {target} and selected for the next boot");
                 i.ready = Some(version.clone());
                 Ok(json!({"version": version, "target": target, "reboot": "hub/reboot starts it"}))
             }
@@ -465,7 +465,7 @@ impl Firmware {
     fn abort(&self) -> J {
         let mut i = self.inner();
         if i.upload.is_some() {
-            info!("firmware: upload aborted");
+            warn!("firmware: upload aborted");
         }
         self.drop_upload(&mut i);
         json!({})

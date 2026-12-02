@@ -16,7 +16,7 @@
 use std::time::Duration;
 
 use hub_app::selfupdate::Trial;
-use log::{info, warn};
+use log::warn;
 use zrh_espapp::ota;
 
 /// Healthy run before an image on trial confirms itself.
@@ -38,7 +38,7 @@ pub fn confirm_when_healthy(healthy: impl Fn() -> bool + Send + 'static) {
         }
         _ => return,
     }
-    info!("firmware: on trial; it confirms itself after {} s of healthy run (a reset before boots the previous image)", CONFIRM_AFTER.as_secs());
+    warn!("firmware: on trial; it confirms itself after {} s of healthy run (a reset before boots the previous image)", CONFIRM_AFTER.as_secs());
     let spawned = spawn("fw-trial", 4096, Box::new(move || {
         loop {
             std::thread::sleep(Duration::from_secs(1));
@@ -48,7 +48,7 @@ pub fn confirm_when_healthy(healthy: impl Fn() -> bool + Send + 'static) {
             }
         }
         match ota::confirm() {
-            Ok(true) => info!("firmware: confirmed; the previous image is no longer the rollback target"),
+            Ok(true) => warn!("firmware: confirmed; the previous image is no longer the rollback target"),
             Ok(false) => {}
             Err(e) => warn!("firmware: {e}"),
         }

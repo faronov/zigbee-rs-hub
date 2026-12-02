@@ -234,7 +234,8 @@ install instructions and the list of merged pull requests. A pre-release
   Dongle Max and SLZB-06 images. Nothing changes in the web UI or the API.
 - **Warnings where a support log needs them.** The network going down or
   leaving, channel changes, a formed, adopted or restored network, the
-  NCP resetting or being updated, reboots and unexpected resets, Wi-Fi
+  NCP resetting, each step of an NCP firmware update (H2, MG24) and of
+  the hub's own update, reboots and unexpected resets, Wi-Fi
   losses (and, on the Dongle Max and SLZB-06, Ethernet losses), changed
   Wi-Fi credentials, a rotated API token, a remote radio set for the next
   boot, a denied join and a job result too large to keep are logged as
