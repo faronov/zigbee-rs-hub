@@ -31,8 +31,9 @@ install instructions and the list of merged pull requests. A pre-release
   crash report keeps the backtrace and the log; no TLS in the hub: the
   web UI and Home Assistant check the releases, the updater downloads
   them; the definitions catalog on demand only; MQTT without TLS,
-  `mqtt-lite`; the journal 128 KiB, about 100 devices). Sizes: the 4 MB
-  hub 2 897 248 B of its 2 944 KiB slot (115 KiB free), the 8 MB hub in a
+  `mqtt-lite`; Rust logs up to Warn, `log-warn`; the journal 128 KiB,
+  about 100 devices). Sizes: the 4 MB hub 2 909 008 B of its 2 944 KiB
+  slot (103 KiB free), the 8 MB hub in a
   4 MiB slot. **Installing 0.5.0 on an S3 needs the web flasher's erase
   install once** (see Upgrading).
 - **The hub on Linux** (`zigbee-rs-hub`, [docs/linux.md](docs/linux.md);
