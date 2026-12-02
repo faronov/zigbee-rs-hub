@@ -27,6 +27,24 @@ pub fn psram_mode() -> &'static str {
     build_field("psram")
 }
 
+/// The release manifest's board id of this image on `layout`
+/// (tools/release-images.py `BOARDS`).
+#[cfg(feature = "app")]
+pub fn board_id(layout: hub_core::layout::Layout) -> Option<&'static str> {
+    use hub_core::layout::Layout;
+    let dev = cfg!(feature = "dev");
+    let octal = psram_mode() == "octal";
+    Some(match (layout, dev, octal) {
+        (Layout::Production, false, false) => "thread-br-s3-hub-8mb",
+        (Layout::Production, false, true) => "thread-br-s3-hub-8mb-opi",
+        (Layout::Production, true, false) => "thread-br-s3-hub-8mb-devtools",
+        (Layout::Production, true, true) => "thread-br-s3-hub-8mb-devtools-opi",
+        (Layout::Dev, false, false) => "thread-br-s3-hub-4mb-dev",
+        (Layout::Dev, false, true) => "thread-br-s3-hub-4mb-dev-opi",
+        _ => return None,
+    })
+}
+
 /// The other PSRAM interface's image, for the wrong-image message.
 pub fn other_psram_mode() -> &'static str {
     if psram_mode() == "octal" { "quad" } else { "octal" }

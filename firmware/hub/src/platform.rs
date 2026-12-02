@@ -43,7 +43,11 @@ impl hub_app::Platform for S3 {
             // The previous boot's crash (cpanic::system_json) and the
             // crashed boots in a row (0 after 10 min up).
             "crash": zrh_espapp::cpanic::system_json(),
-            "build": {"features": crate::resources::features(), "psram": crate::resources::psram_mode()},
+            "build": {
+                "features": crate::resources::features(),
+                "psram": crate::resources::psram_mode(),
+                "board": crate::LAYOUT.get().and_then(|l| crate::resources::board_id(*l)),
+            },
             "memory_mode": r.memory_mode(),
             "limits": {
                 "http_sockets": r.http_sockets,

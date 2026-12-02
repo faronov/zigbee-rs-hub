@@ -15,6 +15,7 @@
 //! simulated NCP).
 
 use std::io;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 /// UART line settings the host applies on its side.
@@ -110,6 +111,46 @@ pub trait NcpControl: Send {
     /// meanwhile. `None`: they are.
     fn busy(&self) -> Option<&'static str> {
         None
+    }
+}
+
+/// An NCP updater's hold for an [`NcpControl::busy`] (the S3's H2
+/// updater): set from the update's start until the host runs on the new
+/// firmware (the backup, the borrowed port, the bootloader, the new
+/// firmware's first session), and while a network kept before the update
+/// is restored onto it. The watchdog judges nothing meanwhile.
+#[derive(Debug, Default)]
+pub struct UpdaterHold {
+    update: AtomicBool,
+    restore: AtomicBool,
+}
+
+impl UpdaterHold {
+    /// Nothing held.
+    pub const fn new() -> Self {
+        Self { update: AtomicBool::new(false), restore: AtomicBool::new(false) }
+    }
+
+    /// An update runs (`true`) or ended.
+    pub fn set_update(&self, on: bool) {
+        self.update.store(on, Ordering::SeqCst);
+    }
+
+    /// A kept network is being restored onto the NCP (`true`) or not.
+    pub fn set_restore(&self, on: bool) {
+        self.restore.store(on, Ordering::SeqCst);
+    }
+
+    /// What [`NcpControl::busy`] answers: `ncp update`, `restore` or
+    /// `None`.
+    pub fn busy(&self) -> Option<&'static str> {
+        if self.update.load(Ordering::SeqCst) {
+            Some("ncp update")
+        } else if self.restore.load(Ordering::SeqCst) {
+            Some("restore")
+        } else {
+            None
+        }
     }
 }
 

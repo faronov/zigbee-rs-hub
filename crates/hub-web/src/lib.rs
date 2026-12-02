@@ -1309,26 +1309,21 @@ const DIFF="shard 44: SHA-256 differs from the installed manifest",BANK=["get ba
         }
     }
 
-    /// The gateway's cards (storage claim, the hub's own firmware, the
-    /// MG24's firmware, Ethernet) only in the gateway's page.
+    /// The gateway's cards (storage claim, SONOFF's application in the
+    /// other slot, Ethernet) only in the gateway's page; the firmware cards
+    /// (the hub's own, the NCP's: the Dongle Max and the Thread BR board)
+    /// in every page, shown by the hub's maintenance features.
     #[test]
     fn gateway_cards_only_in_the_gateway_page() {
-        let items = [
-            "\"storage/claim\"",
-            "\"firmware/begin\"",
-            "\"firmware/chunk\"",
-            "replace_stock",
-            "s.ethernet",
-            "id=\"gsb\"",
-            "id=\"gsban\"",
-            "gwBan(",
-            "\"ncp/update/start\"",
-            "id=\"gnb\"",
-        ];
+        let items = ["\"storage/claim\"", "replace_stock", "s.ethernet", "id=\"gsb\"", "id=\"gsban\"", "gwBan(", "id=\"gfs\""];
+        let everywhere = ["\"firmware/begin\"", "\"firmware/chunk\"", "\"ncp/update/start\"", "id=\"gnb\"", "f-firmware", "f-ncp_update"];
         for f in Features::all() {
             let page = text(f);
             for item in items {
                 assert_eq!(page.contains(item), f.gateway, "{item}: {f:?}");
+            }
+            for item in everywhere {
+                assert!(page.contains(item), "{item}: {f:?}");
             }
         }
     }

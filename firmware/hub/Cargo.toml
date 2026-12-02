@@ -30,6 +30,10 @@ hub-link = { workspace = true, optional = true, features = ["zrhp"] }
 hub-ezsp = { workspace = true, optional = true }
 embedded-svc = { version = "0.29", optional = true }
 serde_json = { version = "1", optional = true }
+# The H2 updater (`ncpflash`): API errors, uploads, staged-file checks.
+hub-devices = { workspace = true, optional = true }
+base64 = { version = "0.22", optional = true }
+sha2 = { version = "0.10", optional = true }
 log = "0.4"
 tbr-bridge = { path = "../bridge" }
 # ESP-IDF glue shared with firmware/gateway (heap, panic recorder, HTTP
@@ -45,7 +49,7 @@ zrhp = ["dep:hub-ncp", "hub-app?/zrhp"]
 # The application (device engine, registry) with its WebSocket JSON API over
 # Wi-Fi and JSON lines on CDC 0. Without it (`--no-default-features`): the
 # phase-1 hub (ZRHP host core only).
-app = ["dep:hub-app", "dep:hub-web", "dep:embedded-svc", "dep:serde_json", "zrh-espapp/app"]
+app = ["dep:hub-app", "dep:hub-web", "dep:embedded-svc", "dep:serde_json", "dep:hub-devices", "dep:base64", "dep:sha2", "zrh-espapp/app"]
 # A remote radio over TCP instead of the H2 (`docs/remote-radio.md`,
 # Settings › Zigbee radio): in every image, implied like `app` (build.rs
 # does not mark it); about 45 KB. A build without it (a smaller edition):

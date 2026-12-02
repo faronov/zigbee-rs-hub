@@ -89,3 +89,10 @@ CONFIG_LWIP_TCPIP_TASK_STACK_SIZE=4096
 # stays for esp-mqtt).
 CONFIG_ESP_WIFI_ENTERPRISE_SUPPORT=n
 CONFIG_MBEDTLS_TLS_CLIENT_ONLY=y
+
+# App rollback (8 MB layout, `firmware/*`): an image selected by the hub's
+# own update boots on trial and confirms itself once healthy (src/update.rs);
+# a reset before that boots the previous one. The bootloader is the release's
+# (installed over USB); its app side only marks states, so the 4 MB dev
+# layout (one slot) is unaffected.
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y

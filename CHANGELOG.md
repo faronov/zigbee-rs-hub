@@ -112,6 +112,34 @@ install instructions and the list of merged pull requests. A pre-release
   `hub rom`. Each reset is in the hub's log, in `network/diagnostics`
   (`watchdog`: resets, the last reason, the backoff, what holds it) and
   in the network log (`ncp_reset`).
+- **One self-update for the gateway hubs** (`firmware/*`,
+  `hub_app::selfupdate`): the Dongle Max's and the SLZB-06's update is
+  one shared implementation, which checks the first chunk before anything
+  is written (an ESP image for this chip and this firmware family) and
+  the whole image at the end. The Thread BR hub's own update comes with
+  the safeboot layout; its bootloader already has **app rollback**: an
+  image selected by an update boots on trial and confirms itself after a
+  minute with its API reachable.
+- **The hub flashes its H2 NCP itself** (both layouts): Settings › Zigbee
+  radio firmware, or `ncp/update/*` with the same requests as the Dongle
+  Max's MG24 updater. Upload the zigbee-rs NCP release's
+  `zrhp-ncp-h2-br-<ver>-app.bin`; the hub backs the network up, puts the
+  H2 into its ROM serial loader and writes it over the board's UART
+  (bootloader and partition table only when uploaded and different),
+  verifies every region by MD5, boots it and restarts. The network stays
+  on the H2. An image for another chip or for the H2 DevKit (USB) is
+  refused. The NCP health watchdog leaves the H2 alone from the start of
+  the update until the hub runs on the new firmware (and while a failed
+  flash keeps the H2 in its ROM loader).
+
+### Changes
+
+- `firmware/status` gains `trial`, `board` and `busy`; the hub's update
+  and an NCP flash exclude each other on both hubs.
+- `hub/system` `build.board` on the Thread BR hub.
+- `ncp/update/status` gains `chip` (`EFR32MG24`, `ESP32-H2`).
+- The web UI's firmware cards are in every image (shown by the hub's
+  maintenance features).
 
 - **Remote radio over TCP** ([docs/remote-radio.md](docs/remote-radio.md)):
   the hub can run on a Zigbee radio behind a serial-over-TCP bridge on the
