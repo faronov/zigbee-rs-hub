@@ -65,6 +65,11 @@ pub struct State {
     pub signature: Option<&'static str>,
     /// The app slot was written to (it holds no valid image until a write ends).
     pub slot_written: bool,
+    /// Selecting the app slot failed (its image did not verify): the idle
+    /// exit does not try again.
+    pub select_failed: bool,
+    /// TLS roots loaded: online installs possible (`/status` `online`).
+    pub trust: bool,
     /// Bumped by every install start: a retry of an older one stops.
     pub job: u32,
     /// A client acted (a request other than `GET /status`): no automatic reinstall.
@@ -93,6 +98,8 @@ impl State {
             release: None,
             signature: None,
             slot_written: false,
+            select_failed: false,
+            trust: false,
             job: 0,
             touched: false,
             seen_s: 0,
@@ -146,12 +153,12 @@ impl State {
             Plan::Upload => "upload",
             Plan::Idle => "idle",
         };
-        let can_boot = !self.slot_written && matches!(self.app.state, AppState::Valid | AppState::Aborted);
+        let can_boot = !self.slot_written && !self.select_failed && matches!(self.app.state, AppState::Valid | AppState::Aborted);
         let idle_exit = can_boot.then(|| hub_update::handoff::IDLE_EXIT_S.saturating_sub(self.idle_s()));
         format!(
             "{{\"mode\":\"safeboot\",\"safeboot\":{},\"board\":{},\"app\":{{\"version\":{},\"state\":{}}},\"request\":{request},\
              \"good\":{},\"plan\":{},\"state\":{},\"message\":{},\"done\":{},\"total\":{},\"release\":{},\"signature\":{},\
-             \"network\":{},\"idle_exit_s\":{},\"uptime_s\":{}}}",
+             \"network\":{},\"online\":{},\"idle_exit_s\":{},\"uptime_s\":{}}}",
             s(crate::VERSION),
             s(&self.board),
             opt(self.app.version.as_deref()),
@@ -165,6 +172,7 @@ impl State {
             opt(self.release.as_deref()),
             opt(self.signature),
             s(&self.network),
+            self.trust,
             idle_exit.map_or("null".into(), |v| v.to_string()),
             uptime_s(),
         )

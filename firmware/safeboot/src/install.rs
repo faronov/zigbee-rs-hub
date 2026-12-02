@@ -106,6 +106,9 @@ fn once(job: &Job) -> Result<String, String> {
     w.finish().map_err(|r| r.message)
 }
 
+/// Why online installs are off (no TLS root loaded).
+pub const NO_TRUST: &str = "online install unavailable: no trusted roots (upload an image)";
+
 /// Runs `job` on its own thread (TLS wants some 10 KiB of stack), unless
 /// an install or upload runs. Between attempts the updater is not busy: an
 /// upload, a boot or another install takes over, and the retries stop.
@@ -113,6 +116,10 @@ pub fn start(job: Job, what: &'static str) {
     let id = {
         let mut s = ST.lock().unwrap();
         if s.busy() {
+            return;
+        }
+        if !s.trust {
+            s.set(Phase::Failed, NO_TRUST);
             return;
         }
         s.job = s.job.wrapping_add(1);

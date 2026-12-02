@@ -108,13 +108,17 @@ clear sb/req, sb/last = outcome
      good release (`sb/good`) is installed after 2 minutes unless a client
      acts first;
    - no request: wait; with a valid hub image, boot it again after 10
-     minutes without a client.
+     minutes without a client (the idle exit, under Recovery).
 3. **It installs.** Every image is checked as it arrives
    (`hub_update::image`: ESP32-S3, a `tbr-hub` image, the flash size, the
    board's PSRAM build) and as a whole (`esp_ota_end`: segments and the
-   appended SHA-256; the expected size and SHA-256), then otadata is
-   erased and `ota_0` selected **once** (one entry, state `NEW`) and the
-   updater restarts. (A second select would write the same sequence number
+   appended SHA-256; the expected size and SHA-256), then verified again
+   in flash, otadata erased and `ota_0` selected **once** (one entry,
+   state `NEW`), and the updater restarts. A write that does not finish
+   (the upload or download cut short, or the image refused at its end:
+   another PSRAM build, a different SHA-256) erases the slot's first
+   sector, so the slot reads empty, also after a reset, and an image that
+   failed its checks is never booted. (A second select would write the same sequence number
    into the other otadata sector, and a crash on trial would boot the image
    a second time from it: `hub_update::otadata` models the bootloader.)
 4. **The hub boots on trial** and confirms itself after 60 s with its API
@@ -176,7 +180,7 @@ NVS, so a reset starts it again.
 | Request | Token | What |
 |---|---|---|
 | `GET /` | no | the updater's page (state, progress, upload, install, boot) |
-| `GET /status` | no | JSON: `mode` = `safeboot`, `safeboot` (version), `board`, `app` {`version`, `state`: `valid`, `trial`, `not_confirmed`, `empty`}, `request`, `good`, `plan`, `state` (`idle`, `waiting`, `checking`, `retrying`: an attempt failed and the next starts in a minute, an upload or a boot may take over; `writing`, `rebooting`, `failed`), `message`, `done`/`total` (bytes), `release`, `signature`, `network`, `idle_exit_s`, `uptime_s` |
+| `GET /status` | no | JSON: `mode` = `safeboot`, `safeboot` (version), `board`, `app` {`version`, `state`: `valid`, `trial`, `not_confirmed`, `empty`}, `request`, `good`, `plan`, `state` (`idle`, `waiting`, `checking`, `retrying`: an attempt failed and the next starts in a minute, an upload or a boot may take over; `writing`, `rebooting`, `failed`), `message`, `done`/`total` (bytes), `release`, `signature`, `network`, `online` (false: no TLS root loaded, online install unavailable, the page says so and `POST /install` answers 503; uploads work), `idle_exit_s` (null when it will not boot the hub), `uptime_s` |
 | `POST /upload` | yes | an image (above) |
 | `POST /install[?tag=hub-v…]` | yes | the release from GitHub (default: the request's tag, else the newest) |
 | `POST /boot` | yes | boot the hub (its slot must hold a valid image) |
@@ -193,8 +197,14 @@ such path; the updater's answer has `"mode": "safeboot"`).
 - **An image that never confirms:** the bootloader starts the updater,
   which installs the last good release after 2 minutes. An image that is
   not healthy within 10 minutes of its trial restarts itself unconfirmed.
-- **The updater's own idle exit:** with a valid hub image and no client
-  for 10 minutes it boots the hub again.
+- **The updater's own idle exit** (`hub_update::handoff::idle_exit`): no
+  client for 10 minutes and the slot still holds the image it found at
+  its start: it boots the hub again. A slot that a write touched (cut
+  short or refused) is never booted from here; once per start the updater
+  installs the last good release instead (when it knows one and has its
+  TLS roots), otherwise it waits for an upload or an install. A select
+  that fails (the image does not verify) is not tried again, and
+  otadata is only erased after the image verified.
 - **USB:** the web flasher (erase install) or esptool on the USB port; the
   updater keeps the USB on USB-Serial-JTAG, so esptool and hwlab reach it.
 
@@ -203,7 +213,7 @@ such path; the updater's answer has `"mode": "safeboot"`).
 | Cut during | After power returns |
 |---|---|
 | the hub's request (NVS write) | the old request or none: the hub, or the updater with its plan |
-| the download/upload into `ota_0` | the updater again (`otadata` still erased): the slot holds no valid image; the online request starts again, an upload is sent again |
+| the download/upload into `ota_0` | the updater again (`otadata` still erased): the slot holds no valid image; the online request starts again, an upload is sent again (without a request: the last good release after 2 minutes) |
 | `esp_ota_end` / selecting `ota_0` | the slot checks whole or not at all; `otadata` written by sectors with a sequence number and a CRC |
 | the new image's trial | the bootloader marks it `ABORTED`: the updater, which reinstalls the last good release |
 

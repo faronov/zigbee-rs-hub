@@ -8,6 +8,7 @@
 const $=i=>document.getElementById(i),T=()=>{const t=$("tk").value.trim();if(t)localStorage.setItem("zrhToken",t);return localStorage.getItem("zrhToken")||""},H=()=>({Authorization:"Bearer "+T()});
 let gone=0;
 function show(s){const a=s.app||{};let h=`<b>${s.state}</b>: ${s.message||""}<br>Hub firmware: ${a.version||"none"} (${a.state})${s.good?`, last good ${s.good}`:""}<br>Board ${s.board}, updater ${s.safeboot}, ${s.network}`;
+if(s.online===false)h+=`<br><span class="w">Online install unavailable: no trusted roots (upload an image).</span>`;
 if(s.release)h+=`<br>Release ${s.release}, signature <span class="${s.signature=="verified"?"":"w"}">${s.signature}</span>`;
 if(s.idle_exit_s!=null)h+=`<br><small>The hub starts again in ${s.idle_exit_s} s without a client.</small>`;
 $("st").innerHTML=h;$("st").className="box"+(s.state=="failed"?" e":"");const p=$("pr");p.hidden=!s.total;p.max=s.total||1;p.value=s.done||0}

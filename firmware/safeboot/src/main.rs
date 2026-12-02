@@ -92,11 +92,14 @@ pub fn restart_soon(ms: u64) {
     });
 }
 
-/// Selects the app slot and restarts into it (its image on trial).
+/// Selects the app slot and restarts into it (its image on trial). A
+/// failed select is not tried again by the idle exit.
 pub fn boot_app(why: &str) -> Result<(), String> {
     if let Err(e) = slot::select() {
         warn!("selecting the hub: {e}");
-        ST.lock().unwrap().set(Phase::Failed, &format!("selecting the hub: {e}"));
+        let mut s = ST.lock().unwrap();
+        s.select_failed = true;
+        s.set(Phase::Failed, &format!("selecting the hub: {e}"));
         return Err(e);
     }
     info!("booting the hub: {why}");
@@ -162,8 +165,13 @@ fn main() {
     #[cfg(feature = "https")]
     match zrh_espupdate::https::set_roots(&install::roots()) {
         Ok(n) => info!("TLS: {n} trusted roots"),
-        // Online installs then fail with this message; uploads still work.
-        Err(e) => warn!("TLS roots: {e}"),
+        // No online install (`/status` `online: false`, the page says so);
+        // uploads still work.
+        Err(e) => warn!("TLS roots: {e}: online install unavailable"),
+    }
+    #[cfg(feature = "https")]
+    {
+        ST.lock().unwrap().trust = zrh_espupdate::https::trust_available();
     }
     // lwIP before the HTTP server's socket: the network thread's Wi-Fi
     // would initialize it too, but later (a socket before it aborts).
@@ -182,16 +190,33 @@ fn main() {
         std::thread::sleep(Duration::from_millis(500));
     }
     run_plan(&plan);
-    // Back to a valid hub after a while without a client.
+    // After a while without a client: back to the hub it found, untouched,
+    // or (nothing bootable) the last good release once (`handoff::idle_exit`).
+    let mut reinstalled = false;
     loop {
         std::thread::sleep(Duration::from_secs(5));
         let s = ST.lock().unwrap();
-        let idle = s.idle_s();
-        let can_boot = matches!(app.state, handoff::AppState::Valid | handoff::AppState::Aborted) && !s.busy();
-        if can_boot && idle >= handoff::IDLE_EXIT_S && s.phase != Phase::Rebooting {
-            drop(s);
-            if let Err(e) = boot_app("no client for 10 min") {
-                warn!("{e}");
+        let slot = handoff::SlotNow { app: s.app.state, written: s.slot_written, select_failed: s.select_failed };
+        let can_fetch = cfg!(feature = "https") && s.trust && s.good.is_some();
+        let exit = handoff::idle_exit(slot, s.idle_s(), s.busy(), can_fetch, reinstalled);
+        let good = s.good.clone();
+        drop(s);
+        match exit {
+            handoff::IdleExit::Stay => {}
+            handoff::IdleExit::Boot => {
+                if let Err(e) = boot_app("no client for 10 min") {
+                    warn!("{e}");
+                }
+            }
+            handoff::IdleExit::Reinstall => {
+                reinstalled = true;
+                #[cfg(feature = "https")]
+                if let Some(g) = good {
+                    info!("no client for 10 min and no bootable hub: installing the last good release, {}", g.version);
+                    install::start(install::Job::good(&g), "the last good release (no bootable hub)");
+                }
+                #[cfg(not(feature = "https"))]
+                let _ = good;
             }
         }
     }

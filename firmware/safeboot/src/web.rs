@@ -141,7 +141,7 @@ pub fn start(token: Option<String>) -> Option<EspHttpServer<'static>> {
                 return error(req, 401, "unauthorized", "the hub's API token is needed");
             }
             let s = ST.lock().unwrap();
-            let bootable = !s.busy() && !s.slot_written && s.app.state != hub_update::handoff::AppState::Empty;
+            let bootable = !s.busy() && !s.slot_written && !s.select_failed && s.app.state != hub_update::handoff::AppState::Empty;
             drop(s);
             if !bootable {
                 return error(req, 409, "unavailable", "the app slot holds no valid hub firmware: upload or install one");
@@ -159,6 +159,9 @@ pub fn start(token: Option<String>) -> Option<EspHttpServer<'static>> {
             let tag = req.uri().split_once("tag=").map(|(_, t)| t.split('&').next().unwrap_or("").to_string()).filter(|t| !t.is_empty());
             if ST.lock().unwrap().busy() {
                 return error(req, 409, "busy", "an install or upload is running");
+            }
+            if !ST.lock().unwrap().trust {
+                return error(req, 503, "unavailable", crate::install::NO_TRUST);
             }
             let board = ST.lock().unwrap().board.clone();
             crate::install::start(crate::install::Job { tag, board, expect: None }, "asked by a client");
