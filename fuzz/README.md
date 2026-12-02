@@ -75,6 +75,8 @@ export CXXFLAGS="-isystem $(xcrun --show-sdk-path)/usr/include/c++/v1"
 
 `.github/workflows/fuzz.yml`: on pull requests that touch a parser, every
 target for 30 s in one job; nightly (cron) and on demand, every target for
-10 minutes in a job of its own, with the corpus kept between runs. A crash
-fails the job and uploads `artifacts/`; a toolchain or tool install that
-fails only warns. The workflow is not a required check.
+10 minutes in a job of its own, with the corpus kept between runs. One
+build cache: the nightly runs on main save it, pull requests restore it
+and save none. A crash fails the job and uploads `artifacts/`; a
+toolchain or tool install that fails only warns. The workflow is not a
+required check.

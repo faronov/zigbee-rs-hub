@@ -5,12 +5,18 @@
 # - Pull requests that touch a parser: every target for 30 s, one job.
 # - Nightly (cron) and on demand: every target for 10 min, a job each,
 #   the corpus kept between runs (actions/cache).
+#
+# One build cache (rust-cache, shared key): saved by the nightly on main
+# only, restored by the pull requests, which save none (the repository's
+# 10 GB of caches).
 name: Fuzz
 
 on:
   pull_request:
     paths:
+      - "crates/hub-core/src/**"
       - "crates/hub-coord/src/**"
+      - "crates/hub-vecmap/src/**"
       - "crates/hub-ezsp/src/**"
       - "crates/hub-znp/src/**"
       - "crates/hub-ncp/src/**"
@@ -18,7 +24,7 @@ on:
       - "crates/hub-ota/src/**"
       - "crates/hub-app/src/**"
       - "crates/hub-store/src/**"
-      - "crates/hub-host/src/mdns.rs"
+      - "crates/hub-host/src/**"
       - "crates/zdef/src/**"
       - "tools/hubctl/src/import/**"
       - "Cargo.lock"
@@ -70,7 +76,8 @@ jobs:
         if: steps.setup.outcome == 'success'
         with:
           workspaces: fuzz -> target
-          key: ${{ env.TOOLCHAIN }}
+          shared-key: fuzz-${{ env.TOOLCHAIN }}
+          save-if: ${{ github.event_name != 'pull_request' }}
       - name: Build the targets
         if: steps.setup.outcome == 'success'
         working-directory: fuzz
@@ -148,7 +155,8 @@ jobs:
         if: steps.setup.outcome == 'success'
         with:
           workspaces: fuzz -> target
-          key: ${{ env.TOOLCHAIN }}
+          shared-key: fuzz-${{ env.TOOLCHAIN }}
+          save-if: ${{ github.event_name != 'pull_request' }}
       - name: Corpus of the last run
         if: steps.setup.outcome == 'success'
         uses: actions/cache@v4
