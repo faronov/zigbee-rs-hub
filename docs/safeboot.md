@@ -176,7 +176,7 @@ NVS, so a reset starts it again.
 | Request | Token | What |
 |---|---|---|
 | `GET /` | no | the updater's page (state, progress, upload, install, boot) |
-| `GET /status` | no | JSON: `mode` = `safeboot`, `safeboot` (version), `board`, `app` {`version`, `state`: `valid`, `trial`, `not_confirmed`, `empty`}, `request`, `good`, `plan`, `state` (`idle`, `waiting`, `checking`, `writing`, `rebooting`, `failed`), `message`, `done`/`total` (bytes), `release`, `signature`, `network`, `idle_exit_s`, `uptime_s` |
+| `GET /status` | no | JSON: `mode` = `safeboot`, `safeboot` (version), `board`, `app` {`version`, `state`: `valid`, `trial`, `not_confirmed`, `empty`}, `request`, `good`, `plan`, `state` (`idle`, `waiting`, `checking`, `retrying`: an attempt failed and the next starts in a minute, an upload or a boot may take over; `writing`, `rebooting`, `failed`), `message`, `done`/`total` (bytes), `release`, `signature`, `network`, `idle_exit_s`, `uptime_s` |
 | `POST /upload` | yes | an image (above) |
 | `POST /install[?tag=hub-v…]` | yes | the release from GitHub (default: the request's tag, else the newest) |
 | `POST /boot` | yes | boot the hub (its slot must hold a valid image) |

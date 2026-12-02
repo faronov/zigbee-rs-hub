@@ -2,7 +2,8 @@
 //! URLs (`hub_update::release::check_direct`: the manifest, its signature,
 //! the board's file), streamed into the app slot in 4 KiB pieces with its
 //! size and SHA-256 checked (`hub_update::fetch::download`). Three attempts
-//! a minute apart; the request stays in NVS, so a reset starts it again.
+//! a minute apart (`retrying` between them: an upload may take over); the
+//! request stays in NVS, so a reset starts it again.
 
 use std::time::Duration;
 
@@ -106,18 +107,29 @@ fn once(job: &Job) -> Result<String, String> {
 }
 
 /// Runs `job` on its own thread (TLS wants some 10 KiB of stack), unless
-/// an install or upload runs.
+/// an install or upload runs. Between attempts the updater is not busy: an
+/// upload, a boot or another install takes over, and the retries stop.
 pub fn start(job: Job, what: &'static str) {
-    {
+    let id = {
         let mut s = ST.lock().unwrap();
         if s.busy() {
             return;
         }
+        s.job = s.job.wrapping_add(1);
         s.set(Phase::Checking, what);
-    }
+        s.job
+    };
     let spawned = std::thread::Builder::new().stack_size(16 * 1024).spawn(move || {
         let mut last = String::new();
         for attempt in 1..=3 {
+            if attempt > 1 {
+                let mut s = ST.lock().unwrap();
+                if s.job != id || s.phase != Phase::Retrying {
+                    info!("install: attempt {attempt} not started ({})", s.phase.as_str());
+                    return;
+                }
+                s.set(Phase::Checking, "trying again");
+            }
             match once(&job) {
                 Ok(version) => {
                     let _ = crate::boot_app(&format!("{version} installed"));
@@ -129,7 +141,7 @@ pub fn start(job: Job, what: &'static str) {
                 }
             }
             if attempt < 3 {
-                ST.lock().unwrap().set(Phase::Checking, &format!("attempt {attempt} failed: {last}; again in a minute"));
+                ST.lock().unwrap().set(Phase::Retrying, &format!("attempt {attempt} failed: {last}; again in a minute (an upload may take over)"));
                 std::thread::sleep(Duration::from_secs(60));
             }
         }

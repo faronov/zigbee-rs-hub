@@ -14,6 +14,9 @@ pub enum Phase {
     Waiting,
     /// Looking up the release (manifest, signature).
     Checking,
+    /// An install attempt failed; the next starts in a minute unless an
+    /// upload, a boot or another install takes over.
+    Retrying,
     /// Writing an image into the app slot.
     Writing,
     /// The image is written and checked; booting it.
@@ -23,11 +26,12 @@ pub enum Phase {
 }
 
 impl Phase {
-    fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Phase::Idle => "idle",
             Phase::Waiting => "waiting",
             Phase::Checking => "checking",
+            Phase::Retrying => "retrying",
             Phase::Writing => "writing",
             Phase::Rebooting => "rebooting",
             Phase::Failed => "failed",
@@ -61,6 +65,8 @@ pub struct State {
     pub signature: Option<&'static str>,
     /// The app slot was written to (it holds no valid image until a write ends).
     pub slot_written: bool,
+    /// Bumped by every install start: a retry of an older one stops.
+    pub job: u32,
     /// A client acted (a request other than `GET /status`): no automatic reinstall.
     pub touched: bool,
     /// Uptime (s) of the last client request (`/status` too): the idle exit
@@ -87,6 +93,7 @@ impl State {
             release: None,
             signature: None,
             slot_written: false,
+            job: 0,
             touched: false,
             seen_s: 0,
             network: String::new(),
