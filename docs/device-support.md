@@ -3606,7 +3606,7 @@ the gateway hubs):
 
 | Type | Parameters | Result |
 |---|---|---|
-| `firmware/status` | — | `running` (slot), `version` (`zrh-donglem-0.4.5`), `target` (the slot an update writes), `target_size`, `target_holds`, `replaces_stock` (Dongle Max), `state` (`idle`, `uploading`, `ready`), `written`, `size`, `ready_version`, `chunk` (4096), `trial` (`off`: no rollback in this firmware; `pending`: the running image waits for its confirmation; `confirmed`; `no_rollback`: selected by an update but the bootloader has no rollback), `board` (the release manifest's board id of this image, e.g. `sonoff-dongle-max`), `busy` (an NCP update running); also in `hub/system` `firmware` |
+| `firmware/status` | — | `running` (slot), `version` (`zrh-donglem-0.4.5`), `target` (the slot an update writes), `target_size`, `target_holds`, `replaces_stock` (Dongle Max), `state` (`idle`, `uploading`, `ready`), `written`, `size`, `ready_version`, `chunk` (4096), `trial` (`off`: no rollback in this firmware; `pending`: the running image waits for its confirmation; `confirmed`; `no_rollback`: selected by an update but the bootloader has no rollback; `failed`: otadata says its trial failed before), `board` (the release manifest's board id of this image, e.g. `sonoff-dongle-max`), `busy` (an NCP update running); also in `hub/system` `firmware` |
 | `firmware/begin` | `size`, `sha256` (hex, optional), `replace_stock` (Dongle Max) | `target`, `chunk`. `busy` while the running image is on trial, while an image written waits for its reboot, or while the NCP is flashed |
 | `firmware/chunk` | `offset` (sequential), `data` (base64, ≤ 4096 B) | `written`. The first chunk (at least 176 B) is checked before anything is written: an ESP application image for this chip (header chip id) and this firmware family (`zrh-donglem…`, `zrh-slzb06…`): a Thread BR image or another family is refused (`unsupported`, the upload aborted, the slot untouched) |
 | `firmware/end` | — | `version`, `target`: the image is selected for the next boot (`hub/reboot` starts it). Checked first: the size, the upload's SHA-256, then the whole image in flash (`esp_ota_end`: header, chip, segments, appended SHA-256) |
@@ -3629,7 +3629,9 @@ image as the body, `Authorization: Bearer <API token>`, optional
 writes boots on trial (`trial: pending`) and confirms itself once it has
 run a minute with its API reachable (Wi-Fi up with an address, or an API
 session open; in bridge mode a minute of uptime); a reset before that
-brings the updater back. Six resets in a row within 10 s of boot, or a
+brings the updater back, and an image not healthy within 10 minutes
+restarts unconfirmed (`trial: failed` for an image otadata says failed
+its trial before: never confirmed). Six resets in a row within 10 s of boot, or a
 crash loop, start it too; with a valid hub and no client it boots the hub
 again after 10 minutes.
 

@@ -29,7 +29,7 @@ use esp_idf_svc::sys;
 use hub_app::selfupdate::Trial;
 use hub_devices::hub::ApiError;
 use hub_update::handoff::{self, Good, Kind, Request, nvs};
-use log::{info, warn};
+use log::{error, info, warn};
 use serde_json::{Value as J, json};
 use zrh_espapp::ota;
 
@@ -37,6 +37,10 @@ pub use hub_update::handoff::{QUICK_RESET_UPTIME_S, QUICK_RESETS};
 
 /// Healthy run before an image on trial confirms itself.
 pub const CONFIRM_AFTER: Duration = Duration::from_secs(60);
+/// An image on trial not healthy by then restarts unconfirmed: the
+/// bootloader then starts the updater, which puts the last good release
+/// back (a hang that crashes nothing must not keep a bad image).
+pub const TRIAL_DEADLINE: Duration = Duration::from_secs(10 * 60);
 /// How long the hub is away for an install, for clients (reboot, the
 /// updater's network and download, the new image's start).
 pub const OFFLINE_S: u32 = 90;
@@ -113,11 +117,12 @@ pub fn to_safeboot(req: Option<&Request>, why: &str) -> Result<(), String> {
     }
 }
 
-/// Restarts after `ms` (an API reply goes out first).
+/// Restarts after `ms` (an API reply goes out first) through `hub/reboot`,
+/// which saves the registry and the last states first.
 pub fn restart_soon(ms: u64) {
-    let _ = spawn("fw-reboot", 3072, Box::new(move || {
+    let _ = spawn("fw-reboot", 8192, Box::new(move || {
         std::thread::sleep(Duration::from_millis(ms));
-        crate::mode::restart()
+        crate::ncpflash::restart_hub()
     }));
 }
 
@@ -130,7 +135,13 @@ pub fn at_boot() {
     let Some(mut n) = sb() else { return };
     if let Some(s) = get(&n, nvs::REQUEST) {
         let msg = match Request::parse(&s) {
-            Ok(r) => handoff::outcome(&r, version()).message,
+            Ok(r) => {
+                let o = handoff::outcome(&r, version());
+                if o.installed {
+                    let _ = n.set_str(nvs::INSTALLED, version());
+                }
+                o.message
+            }
             Err(e) => format!("unreadable request ({e})"),
         };
         info!("firmware: the updater's request: {msg}");
@@ -138,6 +149,11 @@ pub fn at_boot() {
         if let Err(e) = n.remove(nvs::REQUEST) {
             warn!("firmware: the request stays: {e}");
         }
+    } else if let Some(inst) = get(&n, nvs::INSTALLED).filter(|v| v != version()) {
+        let msg = format!("{inst} did not confirm itself: the updater put {} back", version());
+        warn!("firmware: {msg}");
+        let _ = n.set_str(nvs::LAST, &msg);
+        let _ = n.remove(nvs::INSTALLED);
     }
     let quick = n.get_u8(nvs::QUICK).ok().flatten().unwrap_or(0).saturating_add(1);
     if quick >= QUICK_RESETS {
@@ -164,6 +180,7 @@ fn record_good() {
     let Some(board) = board() else { return };
     let good = Good { version: version().into(), board: board.into() };
     let Some(mut n) = sb() else { return };
+    let _ = n.remove(nvs::INSTALLED);
     let Ok(text) = good.encode() else { return };
     if get(&n, nvs::GOOD).as_deref() != Some(text.as_str()) {
         match n.set_str(nvs::GOOD, &text) {
@@ -183,15 +200,30 @@ pub fn confirm_when_healthy(healthy: impl Fn() -> bool + Send + 'static) {
             warn!("firmware: this image was selected by an update, but the bootloader has no rollback (0.4.4 or older)");
             return;
         }
-        _ => return record_good(),
+        Trial::Failed => {
+            // Otadata says this image's trial failed already (a second entry
+            // booted it again): neither confirmed nor recorded as good.
+            error!("firmware: this image's trial failed before: restarting unconfirmed (the updater puts the last good release back)");
+            restart_soon(10_000);
+            return;
+        }
+        Trial::Confirmed | Trial::Off => return record_good(),
     }
-    warn!("firmware: on trial; it confirms itself after {} s of healthy run (a reset before starts the updater)", CONFIRM_AFTER.as_secs());
+    warn!(
+        "firmware: on trial; it confirms itself after {} s of healthy run, else restarts after {} min (a reset before starts the updater)",
+        CONFIRM_AFTER.as_secs(),
+        TRIAL_DEADLINE.as_secs() / 60
+    );
     let spawned = spawn("fw-trial", 4096, Box::new(move || {
         loop {
             std::thread::sleep(Duration::from_secs(1));
             let up = Duration::from_micros(unsafe { sys::esp_timer_get_time() } as u64);
             if up >= CONFIRM_AFTER && healthy() {
                 break;
+            }
+            if up >= TRIAL_DEADLINE {
+                error!("firmware: not healthy within {} min of trial: restarting unconfirmed", TRIAL_DEADLINE.as_secs() / 60);
+                crate::mode::restart();
             }
         }
         match ota::confirm() {

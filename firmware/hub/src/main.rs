@@ -305,8 +305,8 @@ fn extension(words: &[&str]) -> Option<String> {
         #[cfg(feature = "app")]
         ["hub", "safeboot"] => match update::to_safeboot(None, "console") {
             Ok(()) => {
-                console_reply("rebooting into the updater (its page on port 80, upload on this USB port)\r\n");
-                mode::restart()
+                update::restart_soon(500);
+                "rebooting into the updater (its page on port 80, upload on this USB port)\r\n".into()
             }
             Err(e) => format!("error: {e}\r\n"),
         },
