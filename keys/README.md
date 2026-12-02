@@ -15,3 +15,32 @@ ff931767df347a7bccd14b69602d4eb7841ef8503f771248b717f4554f63c6a2
 
 The private key is kept offline by the maintainer and never committed. A
 second key slot in the firmware is reserved for rotation.
+
+# Release manifest signing key
+
+`release-manifest-ed25519.pub.pem` (not created yet) is the public half of
+the Ed25519 key that signs the `release-manifest.json` of the hub's
+releases (`hub-v*`, `.github/workflows/hub-release.yml`) and of zigbee-rs's
+NCP releases (`ncp-v*`, its `ncp-release.yml`): `release-manifest.json.sig`,
+made by `tools/sign-manifest.py` (here) and `esp_release.py sign-manifest`
+(zigbee-rs). `crates/hub-update/build.rs` reads this file (and
+`release-manifest-ed25519-2.pub.pem`, a rotation key) into
+`hub_update::release::RELEASE_KEYS`, which the hub's online check and its
+updater (safeboot) verify signatures with. Without the file they report
+releases as `unchecked`; with it a bad signature or an unknown key refuses
+a release, and an unsigned one is offered with a warning (`unsigned`).
+
+Once, by the maintainer (the private key stays offline, never committed):
+
+```sh
+openssl genpkey -algorithm ed25519 -out release-manifest-ed25519.pem
+gh secret set RELEASE_MANIFEST_SIGNING_KEY -R faronov/zigbee-rs-hub < release-manifest-ed25519.pem
+gh secret set RELEASE_MANIFEST_SIGNING_KEY -R faronov/zigbee-rs < release-manifest-ed25519.pem
+openssl pkey -in release-manifest-ed25519.pem -pubout -out keys/release-manifest-ed25519.pub.pem
+git add keys/release-manifest-ed25519.pub.pem   # commit it: the next build checks signatures
+```
+
+The release workflow verifies its signature with this file when both
+exist and fails on a mismatch (the secret and the committed key must be
+one pair). Release both repositories once with the secret before
+shipping a hub with the key.

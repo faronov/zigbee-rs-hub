@@ -1189,6 +1189,7 @@ dependencies = [
  "hub-ncp",
  "hub-ota",
  "hub-store",
+ "hub-update",
  "hub-vecmap",
  "hub-znp",
  "log",
@@ -1322,6 +1323,17 @@ dependencies = [
  "littlefs2-sys",
  "log",
  "zigbee-zrhp",
+]
+
+[[package]]
+name = "hub-update"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "ed25519-compact",
+ "hub-core",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]
@@ -3468,6 +3480,16 @@ dependencies = [
  "hub-web",
  "log",
  "serde_json",
+ "zrh-espupdate",
+]
+
+[[package]]
+name = "zrh-espupdate"
+version = "0.1.0"
+dependencies = [
+ "embuild",
+ "esp-idf-svc",
+ "hub-update",
 ]
 
 [[package]]

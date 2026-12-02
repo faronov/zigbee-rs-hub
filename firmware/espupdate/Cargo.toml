@@ -1,0 +1,26 @@
+[package]
+name = "zrh-espupdate"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "zigbee-rs-hub's update glue for ESP-IDF, shared by the hub firmwares and the updater (firmware/safeboot): HTTPS GET (esp_http_client, a certificate bundle, redirects) and the app slots (esp_ota_*), the trial and its confirmation"
+publish = false
+
+[lib]
+name = "zrh_espupdate"
+harness = false
+test = false
+doctest = false
+
+[dependencies]
+# All firmware crates pin the same version (firmware/espapp/Cargo.toml).
+esp-idf-svc = "=0.53.0"
+hub-update = { workspace = true }
+
+[build-dependencies]
+embuild = "0.33"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(esp_idf_mbedtls_certificate_bundle)"] }

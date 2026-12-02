@@ -1,13 +1,15 @@
-//! ESP-IDF's app slots as the hub's own update sees them
-//! (`hub_app::selfupdate::OtaSlot`): the other OTA slot written with
-//! `esp_ota_begin` (sequential writes), validated by `esp_ota_end`, selected
-//! with `esp_ota_set_boot_partition`; the running image's trial state with
-//! a rollback bootloader, and its confirmation.
+//! ESP-IDF's app slots as an update sees them
+//! ([`hub_update::slot::OtaSlot`]): the slot an update writes (the other OTA
+//! slot; from the updater's `factory`, `ota_0`) written with `esp_ota_begin`
+//! (sequential writes), validated by `esp_ota_end`, selected with
+//! `esp_ota_set_boot_partition`; the running image's trial state with a
+//! rollback bootloader, and its confirmation.
 
 use std::ffi::CStr;
 
 use esp_idf_svc::sys;
-use hub_app::selfupdate::{OtaSlot, Target, Trial};
+use hub_update::otadata::{self, Entry, SlotState};
+use hub_update::slot::{OtaSlot, Target, Trial};
 
 fn text(b: &[core::ffi::c_char]) -> String {
     unsafe { CStr::from_ptr(b.as_ptr()) }.to_string_lossy().into_owned()
@@ -31,23 +33,60 @@ pub fn target() -> *const sys::esp_partition_t {
     unsafe { sys::esp_ota_get_next_update_partition(core::ptr::null()) }
 }
 
+/// The two otadata entries and the number of OTA slots (`None`: no
+/// otadata partition, or unreadable).
+pub fn otadata() -> Option<([Entry; 2], u32)> {
+    let part = unsafe {
+        sys::esp_partition_find_first(
+            sys::esp_partition_type_t_ESP_PARTITION_TYPE_DATA,
+            sys::esp_partition_subtype_t_ESP_PARTITION_SUBTYPE_DATA_OTA,
+            core::ptr::null(),
+        )
+    };
+    if part.is_null() {
+        return None;
+    }
+    let mut e = [Entry::ERASED; 2];
+    for (i, x) in e.iter_mut().enumerate() {
+        let mut b = [0u8; otadata::ENTRY];
+        let r = unsafe { sys::esp_partition_read(part, i * 0x1000, b.as_mut_ptr().cast(), b.len()) };
+        if r != sys::ESP_OK {
+            return None;
+        }
+        *x = Entry::parse(&b)?;
+    }
+    Some((e, u32::from(unsafe { sys::esp_ota_get_app_partition_count() })))
+}
+
+/// The trial state of an OTA slot from otadata (`hub_update::otadata`).
+pub fn slot_state(slot: u32) -> Option<SlotState> {
+    otadata().map(|(e, n)| otadata::slot_state(&e, slot, n))
+}
+
 /// The running image's trial state (`rollback`: the firmware is built with
-/// `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`).
+/// `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`), from otadata's entries for its
+/// slot: a failed trial (`ABORTED`, `INVALID`) is never taken for confirmed.
 pub fn trial(rollback: bool) -> Trial {
     if !rollback {
         return Trial::Off;
     }
-    let mut state: sys::esp_ota_img_states_t = 0;
     let running = unsafe { sys::esp_ota_get_running_partition() };
-    if unsafe { sys::esp_ota_get_state_partition(running, &mut state) } != sys::ESP_OK {
-        // No otadata entry: installed over USB.
+    if running.is_null() {
         return Trial::Confirmed;
     }
-    match state {
-        sys::esp_ota_img_states_t_ESP_OTA_IMG_PENDING_VERIFY => Trial::Pending,
+    let sub = unsafe { (*running).subtype };
+    let ota0 = sys::esp_partition_subtype_t_ESP_PARTITION_SUBTYPE_APP_OTA_MIN;
+    if sub < ota0 || sub >= sys::esp_partition_subtype_t_ESP_PARTITION_SUBTYPE_APP_OTA_MAX {
+        // `factory`: never on trial.
+        return Trial::Confirmed;
+    }
+    match slot_state(sub - ota0) {
+        Some(SlotState::Pending) => Trial::Pending,
         // The bootloader turns NEW into PENDING_VERIFY when it has rollback.
-        sys::esp_ota_img_states_t_ESP_OTA_IMG_NEW => Trial::NoRollback,
-        _ => Trial::Confirmed,
+        Some(SlotState::New) => Trial::NoRollback,
+        Some(SlotState::Failed) => Trial::Failed,
+        // No entry selects it (installed over USB), or confirmed.
+        Some(SlotState::None | SlotState::Valid) | None => Trial::Confirmed,
     }
 }
 

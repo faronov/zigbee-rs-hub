@@ -18,13 +18,19 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
-      - run: cargo test -p hub-core -p hub-vecmap -p hub-store -p hub-coord -p hub-ncp -p hub-ota -p hub-app -p hub-web -p hub-mqtt -p hubctl -p hub-ezsp -p hub-znp
+      - run: cargo test -p hub-core -p hub-update -p hub-vecmap -p hub-store -p hub-coord -p hub-ncp -p hub-ota -p hub-app -p hub-web -p hub-mqtt -p hubctl -p hub-ezsp -p hub-znp
       - name: hub-store links no ZRHP code
         run: "! cargo tree -p hub-store -e normal | grep -q zigbee-zrhp"
       - name: hub-coord stays backend-neutral (no hub-store, hub-ncp or zigbee-zrhp)
         run: |
           deps=$(cargo tree -p hub-coord -e normal --prefix none)
           if grep -E '^(zigbee-zrhp|hub-ncp|hub-store) ' <<<"$deps"; then exit 1; fi
+      - name: hub-update fmt, clippy, and only hub-core of the workspace (the updater links it)
+        run: |
+          cargo fmt -p hub-update -- --check
+          cargo clippy -p hub-update --all-targets -- -D warnings
+          deps=$(cargo tree -p hub-update -e normal --prefix none)
+          if grep -E '^(hub-app|hub-devices|hub-ncp|hub-store|zdef|zigbee-zrhp) ' <<<"$deps"; then exit 1; fi
       - name: hub-ezsp fmt, clippy, and no ZRHP or hub-ncp dependency (ASH + EZSP core, simulated NCP, EZSP backend)
         run: |
           cargo fmt -p hub-ezsp -- --check
@@ -84,8 +90,8 @@ jobs:
       - run: cargo clippy -p hub-ota --no-default-features --all-targets -- -D warnings
       - name: S3 flashing helpers (partition offsets from the device's table)
         run: python3 -m unittest discover -s tools/flow -p 'test_*.py'
-      - name: Firmware build selection, release image checks, size accounting, download retries, toolchain checksums
-        run: python3 -m unittest tools/test_hub_build.py tools/test_release_images.py tools/test_release_notes.py tools/test_size_report.py tools/test_make_otadata.py tools/test_ci_retry_download.py tools/test_xtensa_install.py
+      - name: Firmware build selection, release image checks, size accounting, download retries, toolchain checksums, release manifest signing
+        run: python3 -m unittest tools/test_hub_build.py tools/test_release_images.py tools/test_release_notes.py tools/test_size_report.py tools/test_make_otadata.py tools/test_ci_retry_download.py tools/test_xtensa_install.py tools/test_sign_manifest.py
 
   hub-devices:
     name: hub-devices (engine host tests, clippy, fmt)

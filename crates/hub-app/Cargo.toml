@@ -28,6 +28,8 @@ miniz_oxide = "0.8"
 zdef = { path = "../zdef", features = ["std"] }
 serde_json = "1"
 hub-core = { workspace = true }
+# The update core: image checks, app slots (selfupdate).
+hub-update = { workspace = true }
 sha2 = "0.10"
 base64 = "0.22"
 

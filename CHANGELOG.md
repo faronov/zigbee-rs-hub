@@ -135,6 +135,14 @@ install instructions and the list of merged pull requests. A pre-release
   the update until the hub runs on the new firmware (and while a failed
   flash keeps the H2 in its ROM loader).
 
+- **Signed release manifests**: a release carries
+  `release-manifest.json.sig` (Ed25519 over the manifest, which names
+  every file's SHA-256) once the repository secret
+  `RELEASE_MANIFEST_SIGNING_KEY` exists; the hub's online update and its
+  updater check it with `keys/release-manifest-ed25519.pub.pem`
+  ([keys/README.md](keys/README.md)). Until then releases are unsigned and
+  the hubs say so.
+
 ### Changes
 
 - `firmware/status` gains `trial`, `board` and `busy`; the hub's update

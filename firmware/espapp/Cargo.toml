@@ -33,6 +33,8 @@ hub-vecmap = { workspace = true }
 # to CONFIG_LOG_MAXIMUM_LEVEL, Info, so none of them was ever written).
 log = { version = "0.4", features = ["release_max_level_info"] }
 hub-app = { workspace = true, optional = true }
+# The app slots (`ota`), shared with the updater.
+zrh-espupdate = { workspace = true, optional = true }
 hub-web = { workspace = true, optional = true }
 hub-mqtt = { workspace = true, optional = true }
 embedded-svc = { version = "0.29", optional = true }
@@ -42,7 +44,7 @@ serde_json = { version = "1", optional = true }
 default = []
 # The application's side: HTTP server with the web UI and the WebSocket
 # API, the log ring and SNTP, the catalog store on a flash region.
-app = ["dep:hub-app", "dep:hub-web", "dep:embedded-svc", "dep:serde_json"]
+app = ["dep:hub-app", "dep:hub-web", "dep:embedded-svc", "dep:serde_json", "dep:zrh-espupdate"]
 # The MQTT bridge's transport (esp-mqtt, plain TCP).
 mqtt = ["app", "dep:hub-mqtt"]
 # The bridge's own MQTT 3.1.1 client on lwIP sockets instead of esp-mqtt.
