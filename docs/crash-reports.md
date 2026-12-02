@@ -20,7 +20,7 @@ API serves them (`hub/crash*`, device-support 14.6).
 | `task`, `core`, `registers` | the crashed FreeRTOS task, PC, A0 (the caller), SP, EXCCAUSE, EXCVADDR |
 | `backtrace` | the panic handler's stack walk, as ESP-IDF's panic output prints it (up to 16 PCs; `backtrace_corrupted` when it stopped at an invalid frame) |
 | `alloc_failures` | failed heap allocations of the crashed boot: count, the last one's size, capabilities and time |
-| `log` | the crashed boot's last log lines (a 2 KiB ring in RTC memory that a reset keeps; at most 2.5 KiB of them are kept, the newest), only in the reply for one report (`hub/crash` `record`) |
+| `log` | the crashed boot's last log lines (a 2 KiB ring in RTC memory that a reset keeps; at most 2.5 KiB of them are kept, the newest; warnings and errors only in an image built with tbr-hub's `log-warn`, which compiles Info lines out), only in the reply for one report (`hub/crash` `record`) |
 | `coredump` | the core dump this crash wrote (S3): the size of its ELF and the image's checksum (its last word: the CRC32, or the last word of the SHA-256) |
 
 The hub keeps the last three reports in its host store, hub-scoped (kept

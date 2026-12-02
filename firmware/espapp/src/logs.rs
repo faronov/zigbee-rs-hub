@@ -2,13 +2,15 @@
 //!
 //! The firmware's console may not be visible (the S3's hub-mode logs go to
 //! UART0, which the lab host cannot see); [`Tee`] also keeps Rust log
-//! lines up to Info in a small RAM ring for `hub/logs` (ESP-IDF's own C
-//! logs are not in it), stamped with the local time once SNTP has set the
-//! clock this boot and the app has handed over the time zone, before that
-//! with the uptime (`+S.mmm`: the clock kept over a restart can be minutes
-//! off, and the zone is UTC until the app's first tick). The same lines also
-//! go to a 2 KiB ring in RTC memory that a reset keeps: the crash report's
-//! log before the crash ([`take_previous`]). SNTP
+//! lines up to Info (up to Warn in an image built with tbr-hub's
+//! `log-warn`, which compiles Info out) in a small RAM ring for
+//! `hub/logs` (ESP-IDF's own C logs are not in it), stamped with the local
+//! time once SNTP has set the clock this boot and the app has handed over
+//! the time zone, before that with the uptime (`+S.mmm`: the clock kept
+//! over a restart can be minutes off, and the zone is UTC until the app's
+//! first tick). The same lines also go to a 2 KiB ring in RTC memory that a
+//! reset keeps: the crash report's log before the crash
+//! ([`take_previous`]). SNTP
 //! (`esp_sntp`) runs with the servers the app keeps, from the first time
 //! the network is up; the clock survives a software restart, so the time
 //! is known at boot after the first synchronisation. Nothing logs keys.

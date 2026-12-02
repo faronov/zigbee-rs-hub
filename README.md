@@ -884,7 +884,8 @@ booted without any (console `wifi set` does the same in hub mode);
 `hub/token/rotate` stores the new token in NVS; `hub/reboot`;
 `hub/mode/set`; `hub/system` (internal heap free, minimum and largest block,
 uptime, Wi-Fi SSID/IP/RSSI/channel, reset reason and kind); `hub/logs` from a 3 KiB
-RAM ring of Rust log lines up to Info (ESP-IDF's C logs are not in it),
+RAM ring of Rust log lines up to Info (Warn in an image built with the
+feature `log-warn`; ESP-IDF's C logs are not in it),
 stamped with the local time once SNTP has set the clock and the time
 zone is applied, else with the uptime (`+S.mmm`). **Time:** SNTP
 (`esp_sntp`, default `pool.ntp.org`, up to three servers) starts with the

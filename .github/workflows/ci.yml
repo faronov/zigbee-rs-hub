@@ -354,6 +354,13 @@ jobs:
           (cd firmware/hub && ../../tools/ci-retry-download.sh cargo build --release --no-default-features --features zrhp,app,mqtt)
           mkdir -p target-4mb-off/xtensa-esp32s3-espidf/release
           cp target/xtensa-esp32s3-espidf/release/tbr-hub target-4mb-off/xtensa-esp32s3-espidf/release/
+      - name: Build tbr-hub with Rust logs up to Warn (feature log-warn, for the 4 MB safeboot image; kept in target-4mb-warn/, measured against the 4 MB image below)
+        run: |
+          (cd firmware/hub && ../../tools/ci-retry-download.sh cargo build --release --features mqtt,log-warn)
+          mkdir -p target-4mb-warn/xtensa-esp32s3-espidf/release
+          cp target/xtensa-esp32s3-espidf/release/tbr-hub target-4mb-warn/xtensa-esp32s3-espidf/release/
+          # Marked in the image (release-images.py checks the marks).
+          grep -aq 'tbr-hub-build:features=log-warn,mqtt;psram=quad;' target-4mb-warn/xtensa-esp32s3-espidf/release/tbr-hub
       - name: Build tbr-hub with the EZSP backend for a remote radio (option ezsp, in no image, about 190 KB more than the slots have left)
         working-directory: firmware/hub
         run: ../../tools/ci-retry-download.sh cargo build --release --features ezsp
@@ -396,6 +403,10 @@ jobs:
           TARGET_DIR=target-4mb-off FLASH_SIZE=4MB MAX_APP_BYTES=3014656 tools/make-app-image.sh release target/tbr-hub-4mb-off.bin tbr-hub
           on=$(stat -c %s target/tbr-hub-4mb-dev-app.bin) off=$(stat -c %s target/tbr-hub-4mb-off.bin)
           echo "tbr-hub 4 MB image: $on bytes, $off without the remote radio (+$((on - off)) bytes)"
+          # What compiling the Info lines out (feature log-warn) saves in the 4 MB image.
+          TARGET_DIR=target-4mb-warn FLASH_SIZE=4MB MAX_APP_BYTES=3014656 tools/make-app-image.sh release target/tbr-hub-4mb-warn.bin tbr-hub
+          warn=$(stat -c %s target/tbr-hub-4mb-warn.bin)
+          echo "tbr-hub 4 MB image: $on bytes, $warn with Rust logs up to Warn (feature log-warn, -$((on - warn)) bytes)"
       - name: Partition tables (8 MB production, 4 MB dev)
         run: |
           tools/make-partition-table.sh firmware/hub/partitions-8mb.csv target/partitions-8mb.bin 8MB
