@@ -1453,7 +1453,8 @@ fn install_code_keys_join_their_devices_beside_the_well_known_key() {
             &[(Eui64::from_u64(IC_DEV), IC_KEY), (Eui64([0xFF; 8]), ZA09)]
         );
     });
-    // The device joins: its code is used up.
+    // The trust center admits the device: the code stays (its key
+    // transport may fail, the device tries again) …
     rig.inject(|_| {
         tc_join(
             0x4321,
@@ -1466,7 +1467,30 @@ fn install_code_keys_join_their_devices_beside_the_well_known_key() {
         l.iter()
             .any(|e| matches!(e, CoordEvent::DeviceJoined { ieee, .. } if *ieee == IC_DEV))
     });
-    assert_eq!(rig.admin.install_codes().unwrap(), vec![]);
+    let listed = rig.admin.install_codes().unwrap();
+    assert_eq!((listed.len(), listed[0].admitted), (1, true));
+    // … also through a rebuild of the window's keys …
+    rig.admin.install_code_add(OTHER_DEV, [7; 16], ttl).unwrap();
+    assert_eq!(rig.admin.install_code_remove(OTHER_DEV), Ok(true));
+    rig.sim
+        .ncp(|n| assert_eq!(n.tc_admits(Eui64::from_u64(IC_DEV), IC_KEY), Some(true)));
+    // … and a window open to install codes only (its first attempt failed).
+    assert_eq!(permit(&mut rig, 60, true), Terminal::Done(Reply::None));
+    rig.sim
+        .ncp(|n| assert_eq!(n.tc_admits(Eui64::from_u64(IC_DEV), IC_KEY), Some(true)));
+    // Its Device_annce: the join is done, the code used up.
+    let mut annce = vec![0x05, 0x21, 0x43];
+    annce.extend_from_slice(&IC_DEV.to_le_bytes());
+    annce.push(0x80);
+    rig.inject(|n| incoming(n, 0x4321, 0, 0x0013, &annce));
+    let t = Instant::now();
+    while !rig.admin.install_codes().unwrap().is_empty() {
+        assert!(
+            t.elapsed() < T,
+            "the code still waits after the Device_annce"
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
     assert_eq!(permit(&mut rig, 0, false), Terminal::Done(Reply::None));
     rig.sim.ncp(|n| {
         assert!(n.transient_keys().is_empty());

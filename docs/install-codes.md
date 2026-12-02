@@ -56,11 +56,16 @@ digits) instead of a code.
 ## How it works
 
 The hub keeps the code (the derived key only) for its device until the
-device joins, the code is removed, or it expires: 1 hour by default
-(`ttl_s` 60 s to 24 h). At most 8 codes wait at once. Codes and keys are
-never logged nor returned (`list` shows the device and the time left). A
-network reset, a new formation or a restore drops them. A hub restart
-forgets them (they are kept in RAM).
+device has joined, the code is removed, or it expires: 1 hour by default
+(`ttl_s` 60 s to 24 h). The device has joined when it announces itself
+(its Device_annce): the trust center's admission alone does not use the
+code up, as the key transport or the link key exchange may still fail and
+the device try again with the same key (`list` shows such a code as
+`admitted`; it is still imported into every window, also one open to
+install codes only). At most 8 codes wait at once. Codes and keys are
+never logged nor returned (`list` shows the device and the time left; the
+MQTT answer names the device). A network reset, a new formation or a
+restore drops them. A hub restart forgets them (they are kept in RAM).
 
 Joining is opened as always (`network/permit_join`). By default every
 device may join: the one with an install code with its key, the others
@@ -73,7 +78,8 @@ waits); the policy ends with the window.
 | Key to the trust center | `importTransientKey(eui64, key)` (frame 0x0111; the SDK's transient key table) while joining is open: imported when a window opens, before the well-known key's wildcard entry (so that the device's own entry is found), and at once when a code is added during a window; the NCP drops transient keys 300 s after their import (`TRANSIENT_KEY_TIMEOUT_S`) and when joining closes (`clearTransientLinkKeys`) | `APP_CNF_BDB_ADD_INSTALLCODE` (0x2F 0x04) with format 2, the derived key, at once (Z-Stack keeps it in its TCLK table, NV): format 1, the code with its CRC, takes 16-byte codes only | not supported: `hub/info` has no `install_codes`, the requests answer `unsupported` |
 | Install codes only | trust center policy `ALLOW_JOINS \| ALLOW_UNSECURED_REJOINS \| JOINS_USE_INSTALL_CODE_KEY` (0x13) and no wildcard key | `APP_CNF_BDB_SET_JOINUSESINSTALLCODEKEY` (0x2F 0x06) on, off when the window closes or ends (also cleared by an NCP reset) | `unsupported` |
 | Removal, expiry | the transient key table rebuilt without it while joining is open | `ZDO_REMOVE_LINK_KEY` (clears the TCLK entry and its install code entry) | — |
-| The device joined | the code is used up (`trustCenterJoinHandler`); its transient key goes when joining closes | the code is used up (`ZDO_TC_DEV_IND`); the entry is the device's link key now and stays | — |
+| The device admitted (`trustCenterJoinHandler`, `ZDO_TC_DEV_IND`) | the code stays `admitted`, its transient key in every window | the code stays `admitted`; its entry is never erased from then on (it may be the device's link key), also when the code is removed or expires | — |
+| Its Device_annce | the code is used up; its transient key goes when joining closes | the code is used up; the entry is the device's link key now and stays | — |
 | `hub/info` `maintenance` | `install_codes`, `install_code_only` | `install_codes`, `install_code_only` | — |
 
 Notes:

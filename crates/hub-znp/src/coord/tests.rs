@@ -779,10 +779,33 @@ fn install_codes_reach_the_trust_center_and_go_again() {
         l.iter()
             .any(|e| matches!(e, CoordEvent::DeviceJoined { ieee, .. } if *ieee == IC_DEV))
     });
-    assert_eq!(r.admin.install_codes().unwrap(), vec![]);
+    // Admitted: the code waits for the device's Device_annce (a failed key
+    // transport is tried again with it) …
+    let listed = r.admin.install_codes().unwrap();
+    assert_eq!((listed.len(), listed[0].admitted), (1, true));
+    // … which uses it up; the entry stays, the device's key now.
+    r.sim.ncp(|n| n.announce(dev, 0x5151, 0x80, 10));
+    wait_for("used up", || r.admin.install_codes().unwrap().is_empty());
     assert_eq!(r.admin.install_code_remove(IC_DEV), Ok(false));
     r.sim
         .ncp(|n| assert_eq!(n.ic_keys(), &[(dev, IC_KEY)], "the device's key now"));
+    // An admitted device's code removed or expired: its entry is kept too.
+    r.admin
+        .install_code_add(5, [5; 16], Duration::from_secs(600))
+        .unwrap();
+    r.sim.ncp(|n| {
+        n.callback(Callback::TcDevice {
+            nwk: 0x5252,
+            ieee: 5u64.to_le_bytes(),
+            parent: 0,
+        })
+    });
+    wait_for("admitted", || r.admin.install_codes().unwrap()[0].admitted);
+    assert_eq!(r.admin.install_code_remove(5), Ok(true));
+    r.sim.ncp(|n| {
+        assert_eq!(n.ic_keys().len(), 2);
+        assert!(n.removals().is_empty());
+    });
     // Another code, removed: erased; one that expires: erased too.
     r.admin
         .install_code_add(7, [7; 16], Duration::from_secs(600))
@@ -791,8 +814,8 @@ fn install_codes_reach_the_trust_center_and_go_again() {
     r.admin
         .install_code_add(8, [8; 16], Duration::from_secs(5))
         .unwrap();
-    r.sim.ncp(|n| assert_eq!(n.ic_keys().len(), 2));
-    wait_for("expired", || r.sim.ncp(|n| n.ic_keys().len() == 1));
+    r.sim.ncp(|n| assert_eq!(n.ic_keys().len(), 3));
+    wait_for("expired", || r.sim.ncp(|n| n.ic_keys().len() == 2));
     r.sim.ncp(|n| {
         let erased: Vec<[u8; 8]> = n.removals().iter().map(|(i, _)| *i).collect();
         assert_eq!(erased, vec![7u64.to_le_bytes(), 8u64.to_le_bytes()]);
@@ -832,6 +855,37 @@ fn joining_open_to_install_codes_only() {
     assert_eq!(permit(&mut r, 60, true), Terminal::Done(Reply::None));
     assert_eq!(permit(&mut r, 0, false), Terminal::Done(Reply::None));
     assert!(!r.sim.ncp(|n| n.join_uses_ic()));
+    r.finish();
+}
+
+/// Joining open to install codes only through one router (review of
+/// #152): the flag goes on before the request and stays on while the
+/// router's answer is awaited (the loop's deadlines run meanwhile) and for
+/// the window; it goes off once, when the router's window ends.
+#[test]
+fn install_codes_only_through_one_router() {
+    let mut r = Rig::new(SimConfig::default());
+    r.wait_up(1);
+    r.admin
+        .install_code_add(IC_DEV, IC_KEY, Duration::from_secs(600))
+        .unwrap();
+    let flag = |r: &Rig| {
+        r.sim
+            .ncp(|n| n.requests().iter().filter(|q| **q == (0x0F, 0x06)).count())
+    };
+    let p = r.submit(Request::PermitJoin {
+        duration_s: 3,
+        target: Some(0x1111),
+        install_codes_only: true,
+    });
+    assert_eq!(r.terminal(p), Terminal::Done(Reply::None));
+    assert_eq!(flag(&r), 1, "on, not off again");
+    assert!(r.sim.ncp(|n| n.join_uses_ic()));
+    assert_eq!(r.coord().permit_join_s(), 0, "the coordinator stays closed");
+    wait_for("the router's window over", || {
+        !r.sim.ncp(|n| n.join_uses_ic())
+    });
+    assert_eq!(flag(&r), 2);
     r.finish();
 }
 

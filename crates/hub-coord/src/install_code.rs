@@ -516,6 +516,9 @@ pub struct PendingCode {
     pub ieee: u64,
     /// Seconds until it is dropped.
     pub expires_in_s: u32,
+    /// The trust center admitted the device; it has not announced itself
+    /// yet (its join may still fail and be tried again with the code).
+    pub admitted: bool,
 }
 
 /// One entry of [`PendingCodes`].
@@ -527,21 +530,28 @@ pub struct PendingEntry {
     pub key: [u8; 16],
     /// When it is dropped (the backend's clock, ms).
     pub expires_at: u64,
+    /// The trust center admitted the device ([`PendingCodes::admitted`]):
+    /// the key may be its link key now, so a backend that holds it in the
+    /// trust center's own table leaves it there.
+    pub admitted: bool,
 }
 
 impl fmt::Debug for PendingEntry {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "PendingEntry({:016X}, expires at {})",
-            self.ieee, self.expires_at
+            "PendingEntry({:016X}, expires at {}, admitted {})",
+            self.ieee, self.expires_at, self.admitted
         )
     }
 }
 
 /// The install-code keys a backend holds for devices that have not joined
-/// yet, each until it expires, is removed or its device joins (then the
-/// trust center has used it; the entry goes without touching the NCP).
+/// yet, each until it expires, is removed or its device announces itself
+/// (its Device_annce: the join with the code is done, [`Self::used`]). The
+/// trust center's admission alone does not use it up: the key transport or
+/// the link key exchange may still fail, and the device tries again with
+/// the same key ([`Self::admitted`]).
 #[derive(Debug, Default, Clone)]
 pub struct PendingCodes {
     entries: Vec<PendingEntry>,
@@ -554,6 +564,7 @@ impl PendingCodes {
         if let Some(e) = self.entries.iter_mut().find(|e| e.ieee == ieee) {
             e.key = key;
             e.expires_at = expires_at;
+            e.admitted = false;
             return true;
         }
         if self.entries.len() >= MAX_PENDING {
@@ -563,8 +574,28 @@ impl PendingCodes {
             ieee,
             key,
             expires_at,
+            admitted: false,
         });
         true
+    }
+
+    /// The trust center admitted `ieee` (a join, not a secured rejoin):
+    /// its entry stays until the device announces itself; `true` when it
+    /// has one.
+    pub fn admitted(&mut self, ieee: u64) -> bool {
+        match self.entries.iter_mut().find(|e| e.ieee == ieee) {
+            Some(e) => {
+                e.admitted = true;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// `ieee` announced itself (Device_annce): its code did its work and
+    /// goes, without touching the NCP.
+    pub fn used(&mut self, ieee: u64) -> Option<PendingEntry> {
+        self.remove(ieee)
     }
 
     /// Removes `ieee`'s entry.
@@ -608,6 +639,7 @@ impl PendingCodes {
             .map(|e| PendingCode {
                 ieee: e.ieee,
                 expires_in_s: (e.expires_at.saturating_sub(now)).div_ceil(1000) as u32,
+                admitted: e.admitted,
             })
             .collect()
     }
@@ -837,9 +869,14 @@ mod tests {
             t.list(1_500)[0],
             PendingCode {
                 ieee: 1,
-                expires_in_s: 19
+                expires_in_s: 19,
+                admitted: false
             }
         );
+        assert!(t.admitted(1) && !t.admitted(99));
+        assert!(t.list(1_500)[0].admitted);
+        assert!(t.add(1, [2; 16], 20_000));
+        assert!(!t.entries()[0].admitted, "a new code starts over");
         let gone = t.expire(5_000);
         assert_eq!(gone.len(), MAX_PENDING - 1);
         assert_eq!(t.entries()[0].key, [2; 16]);

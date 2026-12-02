@@ -1014,6 +1014,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             } => {
                 let ieee = u64::from_le_bytes(ieee);
                 self.learn(ieee, nwk);
+                self.code_used(ieee);
                 // The ZDO callback path brings the frame itself; this one
                 // only when it did not (dedup both ways).
                 if self.annce_seen(ieee) {
@@ -1043,10 +1044,12 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 let ieee = u64::from_le_bytes(ieee);
                 let kind = self.join_kind(parent);
                 debug!("znp: {ieee:016X} admitted as 0x{nwk:04X} via 0x{parent:04X}: {kind:?}");
-                // Its install code did its work: the trust center's entry
-                // is the device's link key now.
-                if self.codes.remove(ieee).is_some() {
-                    info!("znp: {ieee:016X} joined with its install code");
+                // Admitted with its install code: the code stays until its
+                // Device_annce (a failed key transport is tried again with
+                // it), and its trust center entry is never erased now (it
+                // may be the device's link key).
+                if self.codes.admitted(ieee) {
+                    info!("znp: {ieee:016X} admitted with its install code");
                 }
                 self.learn(ieee, nwk);
                 self.parents.retain(|(i, _)| *i != ieee);
@@ -1142,6 +1145,14 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             s => debug!("znp: device state {s}"),
         }
         self.publish();
+    }
+
+    /// `ieee` announced itself: its install code did its work (its trust
+    /// center entry is the device's link key now).
+    fn code_used(&mut self, ieee: u64) {
+        if self.codes.used(ieee).is_some() {
+            info!("znp: {ieee:016X} joined with its install code");
+        }
     }
 
     /// A Device_annce of `ieee` was passed on within [`ANNCE_DEDUP_MS`];
@@ -1318,6 +1329,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             let nwk = u16::from_le_bytes([data[0], data[1]]);
             let ieee = u64::from_le_bytes(data[2..10].try_into().unwrap());
             self.learn(ieee, nwk);
+            self.code_used(ieee);
             if self.annce_seen(ieee) {
                 return;
             }

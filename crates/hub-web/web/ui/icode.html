@@ -18,7 +18,7 @@ let iqS;
 function iqOpen(){const s=$("#iq"),h=s.dataset.on=="1"&&!s.classList.contains("hide");s.classList.toggle("hide",h);s.dataset.on="1";if(h)return iqStop();
  $("#iqol").classList.toggle("hide",!has("install_code_only"));$("#iqq").classList.toggle("hide",!("BarcodeDetector"in window));iqList()}
 function iqList(){call("network/install_code/list").then(r=>{const l=$("#iql");l.textContent="";
- for(const c of r.codes)l.append(el("li",{},el("span",{class:"n"},c.device),el("span",{class:"v mut"},Math.ceil(c.expires_in_s/60)+" min"),el("button",{onclick:e=>busy(e.target,act("network/install_code/remove",{device:c.device})).then(iqList,()=>{})},"Remove")))}).catch(()=>{})}
+ for(const c of r.codes)l.append(el("li",{},el("span",{class:"n"},c.device),el("span",{class:"v mut"},(c.admitted?"joining, ":"")+Math.ceil(c.expires_in_s/60)+" min"),el("button",{onclick:e=>busy(e.target,act("network/install_code/remove",{device:c.device})).then(iqList,()=>{})},"Remove")))}).catch(()=>{})}
 function iqAdd(pj){const p={code:$("#iqt").value.trim()},i=$("#iqi").value.trim();if(i)p.ieee=i;
  return act("network/install_code/add",p).then(r=>{$("#iqt").value="";$("#iqi").value="";$("#iqm").textContent="added: "+r.device+" ("+r.format+")";iqList();
  if(!pj)return;const d=+$("#pjd").value;return act("network/permit_join",{duration_s:d,install_code_only:$("#iqo").checked}).then(()=>{pjEnd=Date.now()+d*1000;pjTick()})})}

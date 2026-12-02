@@ -1064,12 +1064,11 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                     debug!(
                         "ezsp: {ieee:016X} joined as 0x{new_node_id:04X} via 0x{parent_of_new_node_id:04X} ({status:?})"
                     );
-                    // Its install code did its work (the transient key goes
-                    // when joining closes).
-                    if join_kind(status) != JoinKind::SecuredRejoin
-                        && self.codes.remove(ieee).is_some()
-                    {
-                        info!("ezsp: {ieee:016X} joined with its install code");
+                    // Admitted with its install code: the code stays (the
+                    // key transport or the link key exchange may fail, the
+                    // device tries again) until its Device_annce.
+                    if join_kind(status) != JoinKind::SecuredRejoin && self.codes.admitted(ieee) {
+                        info!("ezsp: {ieee:016X} admitted with its install code");
                     }
                     self.learn(ieee, new_node_id);
                     self.emit(CoordEvent::DeviceJoined {
@@ -1253,6 +1252,11 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 let nwk = u16::from_le_bytes([message[1], message[2]]);
                 let ieee = u64::from_le_bytes(message[3..11].try_into().unwrap());
                 self.learn(ieee, nwk);
+                // Its join with the install code is done (the transient
+                // key goes when joining closes).
+                if self.codes.used(ieee).is_some() {
+                    info!("ezsp: {ieee:016X} joined with its install code");
+                }
             }
             if let Some(i) = self.zdo.iter().position(|w| {
                 w.nwk == info.sender

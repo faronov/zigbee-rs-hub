@@ -216,10 +216,17 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     }
 
     /// [`hub_coord::NetworkAdmin::install_code_remove`]: its trust center
-    /// entry goes too.
+    /// entry goes too, unless the trust center admitted its device (the
+    /// entry may be its link key now).
     fn install_code_remove(&mut self, ieee: u64) -> Result<bool, CoordError> {
-        if self.codes.remove(ieee).is_none() {
+        let Some(e) = self.codes.remove(ieee) else {
             return Ok(false);
+        };
+        if e.admitted {
+            info!(
+                "znp: install code of {ieee:016X} removed (its device was admitted: the trust center keeps its key)"
+            );
+            return Ok(true);
         }
         if let Err(e) = self.drop_tc_key(ieee) {
             self.link_error(&e);

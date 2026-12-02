@@ -725,8 +725,10 @@ fn bridge_requests() {
     r.pump();
     assert_eq!(
         r.json("zigbee2mqtt/bridge/response/install_code/add"),
-        json!({"data": {"value": qr}, "status": "ok", "transaction": "i1"})
+        json!({"data": {"device": "zb:0017880108a1b2c3"}, "status": "ok", "transaction": "i1"})
     );
+    // The code is never echoed (docs/install-codes.md).
+    assert!(r.out.iter().all(|m| !String::from_utf8_lossy(&m.payload).contains("83FED340")));
     r.mqtt("zigbee2mqtt/bridge/request/install_code/add", "{}");
     assert_eq!(
         r.json("zigbee2mqtt/bridge/response/install_code/add")["status"],

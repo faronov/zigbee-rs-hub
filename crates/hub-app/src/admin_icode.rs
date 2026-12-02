@@ -124,7 +124,7 @@ impl Op {
             }
             Op::List => {
                 let codes: Vec<J> =
-                    net.install_codes().map_err(icode_error)?.iter().map(|c| json!({"device": device_id(c.ieee), "expires_in_s": c.expires_in_s})).collect();
+                    net.install_codes().map_err(icode_error)?.iter().map(|c| json!({"device": device_id(c.ieee), "expires_in_s": c.expires_in_s, "admitted": c.admitted})).collect();
                 json!({"codes": codes, "max": install_code::MAX_PENDING})
             }
         })

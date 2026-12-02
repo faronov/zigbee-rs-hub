@@ -470,6 +470,11 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             }
         }
         let only = only && secs > 0;
+        if only {
+            // Before the request: a router's answer is awaited with the
+            // loop's deadlines running, which would end the flag at once.
+            self.codes_only_until = self.now() + u64::from(secs) * 1000;
+        }
         if only != self.codes_only {
             let r = self
                 .host
@@ -490,9 +495,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             .unwrap_or(0);
         let r = self.open_joining(secs, target, build);
         let ok = matches!(r, Ok(Terminal::Done(_)));
-        if only && ok {
-            self.codes_only_until = self.now() + u64::from(secs) * 1000;
-        } else if only {
+        if only && !ok {
             self.joining_closed();
         }
         let coordinator = match target {
@@ -646,12 +649,15 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         Ok(())
     }
 
-    /// Drops the install codes that expired, and their trust center
-    /// entries (their devices never joined).
+    /// Drops the install codes that expired, and the trust center entries
+    /// of those whose devices it never admitted.
     #[inline(never)]
     pub(super) fn expire_codes(&mut self) {
         for e in self.codes.expire(self.now()) {
             info!("znp: the install code of {:016X} expired", e.ieee);
+            if e.admitted {
+                continue;
+            }
             if let Err(err) = self.drop_tc_key(e.ieee) {
                 warn!("znp: the install code of {:016X} not erased: {err}", e.ieee);
                 self.link_error(&err);
