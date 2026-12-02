@@ -103,10 +103,15 @@ buffering needs), the NCP health watchdog holds while the link is down,
 and there is no reset line, so its reset is `SYS_RESET_REQ`. After each
 new connection the worker checks that the NCP kept the session
 (`SYS_GET_EXTADDR`: the same IEEE; `UTIL_GET_DEVICE_INFO`: still
-`DEV_ZB_COORD` with the network up; `AF_REGISTER` of the hub endpoint
-answered `APS_DUPLICATE_ENTRY`): a Z-Stack that restarted while the bridge
-was away lost its endpoints and ZDO callbacks with its `SYS_RESET_IND`, and
-gets a new session; so does another radio. The ownership checks are the
+`DEV_ZB_COORD` with the network up; the NIB and the active key in NV: the
+session's extended PAN ID, PAN ID, channel, key sequence and key ID, or
+still no network; then `AF_REGISTER` of the hub endpoint answered
+`APS_DUPLICATE_ENTRY`): a Z-Stack that restarted while the bridge was away
+lost its endpoints and ZDO callbacks with its `SYS_RESET_IND`, and gets a
+new session; so does one on which another host (Zigbee2MQTT, ZHA, which
+register endpoint 1 too) formed or restored another network meanwhile, and
+another radio. The new session's ownership report keeps another network's
+records closed (read-only), as at a start. The ownership checks are the
 serial ones (`NcpNv`: a radio with another network keeps the records
 closed). Tests: `crates/hub-link/tests/loopback.rs` (the simulated stick
 behind a loopback bridge), `firmware/linux/tests/tcp_radio.rs`,

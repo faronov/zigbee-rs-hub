@@ -92,9 +92,13 @@
 //! deadlines or `Unknown(DeliveryUnknown)`), and the watchdog holds while
 //! the link is down. There is no reset line: its reset is `SYS_RESET_REQ`.
 //! After each new connection the session checks that the NCP kept it
-//! (the same IEEE, the coordinator still started, the hub endpoint still
-//! registered); an NCP that restarted while the link was down (its
-//! `SYS_RESET_IND` went nowhere) or another radio gets a new session. A
+//! (the same IEEE, the coordinator still started, the same network in NV:
+//! extended PAN ID, PAN ID, channel, key sequence and key ID; then the hub
+//! endpoint still registered); an NCP that restarted while the link was
+//! down (its `SYS_RESET_IND` went nowhere), one on which another host
+//! (Zigbee2MQTT, ZHA) formed or restored another network meanwhile, or
+//! another radio gets a new session, whose ownership report keeps another
+//! network's records closed. A
 //! late SRSP (the bridge's buffers, a stalled connection) cannot answer a
 //! later request: after a timeout the host pings first
 //! ([`ZnpHost::call_with`](crate::host::ZnpHost::call_with)).

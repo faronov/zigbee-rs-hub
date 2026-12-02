@@ -775,11 +775,17 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     /// A remote radio's link connected again since the session last
     /// looked: the NCP may have restarted meanwhile (the bridge's board
     /// lost power) and its `SYS_RESET_IND` gone nowhere, the endpoints and
-    /// the ZDO callback registration (RAM) with it. A started coordinator
-    /// stays `DEV_ZB_COORD`, and an endpoint it kept is registered again
-    /// with `APS_DUPLICATE_ENTRY`; another radio behind the bridge has
-    /// another IEEE. Otherwise the session starts again (and reports the
-    /// NCP's network for the ownership checks).
+    /// the ZDO callback registration (RAM) with it; or another host
+    /// (Zigbee2MQTT, ZHA on the same bridge) formed or restored another
+    /// network on it and registered its own endpoint 1. A started
+    /// coordinator stays `DEV_ZB_COORD` (one the session had not started
+    /// was not started meanwhile), its network in NV is the session's
+    /// (extended PAN ID, PAN ID, channel, key sequence and key ID; none
+    /// when the session had none), and an endpoint it kept is registered
+    /// again with `APS_DUPLICATE_ENTRY`; another radio behind the bridge
+    /// has another IEEE. Otherwise the session starts again and reports
+    /// the NCP's network for the ownership checks (another network's
+    /// records stay closed).
     fn check_reconnect(&mut self) {
         let Some(n) = self.opts.remote.as_ref().map(|r| r.connections()) else {
             return;
@@ -800,9 +806,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 self.link_seen = n;
             }
             Ok(Some(why)) => {
-                warn!(
-                    "znp: the NCP restarted while the radio link was down ({why}): a new session"
-                );
+                warn!("znp: the NCP changed while the radio link was down ({why}): a new session");
                 self.link_seen = n;
                 self.lost = true;
             }
@@ -828,6 +832,34 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             && i.state != dev_state::ZB_COORD
         {
             return Ok(Some("the coordinator is no longer started"));
+        }
+        // Before the endpoint is registered again: nothing goes to a
+        // network that is not the session's.
+        let net = self.net;
+        if net == NetState::FormedDown
+            && let Response::DeviceInfo(i) = self.host.call(&Request::GetDeviceInfo)?
+            && i.state == dev_state::ZB_COORD
+        {
+            return Ok(Some("a network was started"));
+        }
+        let was = match &self.ownership {
+            NetworkOwnership::Observed(i) => Some(*i),
+            _ => None,
+        };
+        match (net, was) {
+            (NetState::Up | NetState::FormedDown, Some(was)) => match self.nv_identity() {
+                Ok((_, now)) if now == was => {}
+                Ok(_) => return Ok(Some("the network changed")),
+                Err(HostError::Status { .. } | HostError::Malformed { .. }) => {
+                    return Ok(Some("the network is gone"));
+                }
+                Err(e) => return Err(e),
+            },
+            (NetState::Up, None) => return Ok(Some("the session's network is unknown")),
+            (NetState::None, _) if self.stored_network()?.is_some() => {
+                return Ok(Some("a network was formed"));
+            }
+            _ => {}
         }
         if self.registered
             && let Some(e) = self.endpoints.first().cloned()
@@ -1781,6 +1813,24 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     /// the build does not let the host read gives no key ID (EPID-only
     /// matching, design §8.5).
     fn read_network(&mut self) -> Result<(), HostError> {
+        let (nib, identity) = self.nv_identity()?;
+        self.key_readable = Some(identity.key_id.is_some());
+        let tx_power = self.tx_power.or(self.network.and_then(|n| n.tx_power));
+        self.network = Some(NetworkParams {
+            pan_id: nib.pan_id(),
+            ext_pan_id: nib.ext_pan_id(),
+            channel: nib.channel(),
+            nwk_update_id: nib.update_id(),
+            key_seq: identity.key_seq,
+            tx_power,
+        });
+        self.ownership = NetworkOwnership::Observed(identity);
+        Ok(())
+    }
+
+    /// The network NV holds now (NIB, the active key's sequence number
+    /// and ID) as its [`NetworkIdentity`], and the NIB.
+    fn nv_identity(&mut self) -> Result<(Nib, NetworkIdentity), HostError> {
         let Some(nib) = self.host.osal_read(nv::NIB)? else {
             return Err(HostError::Status {
                 subsystem: 0x01,
@@ -1801,26 +1851,16 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         let key_id = key
             .filter(|k| k.key != [0; 16])
             .map(|k| NetworkIdentity::key_id_for(&k.key));
-        self.key_readable = Some(key_id.is_some());
         let key_seq = key.map_or(0, |k| k.seq);
-        let tx_power = self.tx_power.or(self.network.and_then(|n| n.tx_power));
-        self.network = Some(NetworkParams {
-            pan_id: nib.pan_id(),
-            ext_pan_id: nib.ext_pan_id(),
-            channel: nib.channel(),
-            nwk_update_id: nib.update_id(),
-            key_seq,
-            tx_power,
-        });
-        self.ownership = NetworkOwnership::Observed(NetworkIdentity {
+        let identity = NetworkIdentity {
             ext_pan_id: nib.ext_pan_id(),
             key_id,
             pan_id: nib.pan_id(),
             channel: nib.channel(),
             key_seq,
             coordinator_ieee: self.ieee,
-        });
-        Ok(())
+        };
+        Ok((nib, identity))
     }
 
     /// The network came up or changed in the session: read again, the

@@ -809,6 +809,22 @@ impl SimZnp {
         self.write_network(&n);
     }
 
+    /// Another host (Zigbee2MQTT, ZHA on the same bridge) took the stick
+    /// meanwhile, as zigpy-znp and zigbee-herdsman do: a reset, network `n`
+    /// written to NV and started, its own endpoint `ep` (Home Automation)
+    /// and the ZDO callbacks registered. Its indications, the reset's
+    /// `SYS_RESET_IND` included, went to that host.
+    pub fn another_host_runs(&mut self, n: SimNetwork, ep: u8) {
+        self.reboot(0x00);
+        self.out.clear();
+        self.booting_until = self.now;
+        self.write_network(&n);
+        self.running = true;
+        self.dev_state = dev_state::ZB_COORD;
+        self.endpoints.push((ep, 0x0104));
+        self.msg_cb = true;
+    }
+
     /// The NCP restarts by itself (watchdog, brown-out).
     pub fn spontaneous_reset(&mut self) {
         self.reboot(0x02);

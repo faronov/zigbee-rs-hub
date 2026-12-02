@@ -566,6 +566,55 @@ fn znp_ncp_resets_over_tcp_start_a_new_session() {
     rig.link.shutdown();
 }
 
+/// While the bridge is away another host (Zigbee2MQTT on the same
+/// bridge) forms another network on the stick and registers its own
+/// endpoint 1, so the coordinator is started and the hub's endpoint looks
+/// kept: the network in NV is not the session's (or the session had none),
+/// and a new session reports the other network (whose records the app
+/// then keeps closed).
+#[test]
+fn znp_another_network_formed_while_away_starts_a_new_session() {
+    for formed in [true, false] {
+        let (sim, transport, _clock) = hub_znp::sim::Sim::new(hub_znp::sim::SimConfig {
+            formed,
+            ..Default::default()
+        });
+        sim.set_pace(Some(1));
+        let bridge = Bridge::start(ZnpSim(transport));
+        let rig = znp_rig_with(&bridge, |_, _| {});
+        wait("a ZNP session over TCP", || rig.ready());
+        let epid = |rig: &ZnpRig| match rig.coord.status().ownership {
+            hub_coord::NetworkOwnership::Observed(i) => Some(i.ext_pan_id),
+            _ => None,
+        };
+        assert_eq!(epid(&rig), formed.then_some([0xDD; 8]));
+        bridge.outage(Duration::from_secs(1));
+        wait("the drop", || {
+            rig.link.status().state == LinkState::Disconnected
+        });
+        let other = hub_znp::sim::SimNetwork {
+            pan_id: 0x2B2B,
+            ext_pan_id: [0xEE; 8],
+            channel: 20,
+            channel_mask: 1 << 20,
+            key: [0x77; 16],
+            ..Default::default()
+        };
+        sim.ncp(|n| n.another_host_runs(other, 1));
+        wait("the reconnect", || rig.link.status().connects == 2);
+        wait("a new session on the other network", || {
+            rig.ready() && rig.sessions() == 2 && epid(&rig) == Some([0xEE; 8])
+        });
+        let st = rig.coord.status();
+        let Some(n) = st.network else {
+            panic!("{st:?}")
+        };
+        assert_eq!((n.pan_id, n.channel), (0x2B2B, 20), "formed {formed}");
+        rig.coord.shutdown();
+        rig.link.shutdown();
+    }
+}
+
 /// No reset line over TCP: a Z-Stack that stops answering the keepalives
 /// is reset with `SYS_RESET_REQ`, and the session comes back. While the
 /// bridge is away the watchdog holds instead.

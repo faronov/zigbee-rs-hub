@@ -2658,6 +2658,52 @@ fn the_radio_probe_finds_a_znp_ncp_behind_a_bridge() {
     assert!(crate::radio::remote_backends().contains(&BackendKind::Znp));
 }
 
+/// ZNP over TCP: while the link is down another host (Zigbee2MQTT on the
+/// same bridge) forms another network on the stick and registers its own
+/// endpoint 1. After the reconnect the hub does not take that network for
+/// its session's: the records are foreign (read-only, no device traffic)
+/// and the ownership tag keeps the hub's network.
+#[cfg(all(feature = "remote-radio", feature = "znp"))]
+#[test]
+fn znp_over_tcp_a_network_another_host_formed_meanwhile_is_foreign() {
+    let (sim, transport, _clock) = hub_znp::sim::Sim::new(znp_sim(true, 0xDD));
+    sim.set_pace(Some(1));
+    let bridge = hub_link::bridge::Bridge::start(hub_link::bridge::ZnpSim(transport));
+    let link = hub_link::TcpLink::start(hub_link::TcpConfig {
+        retry_min: Duration::from_millis(50),
+        retry_max: Duration::from_millis(250),
+        ..hub_link::TcpConfig::new(bridge.addr())
+    })
+    .unwrap();
+    let report = Arc::new(Mutex::new(hub_znp::coord::LinkReport::default()));
+    hub_link::znp::attach(&link, &report);
+    let opts = hub_znp::coord::ZnpOptions { retry_min: Duration::from_millis(200), link: Some(report.clone()), remote: Some(Arc::new(link.clone())), ..Default::default() };
+    let backend = Backend::znp(link.port(), hub_znp::SystemClock::default(), opts, Store::volatile()).remote(link.clone());
+    let mut rig = Rig::start(backend, Arc::new(Znp { sim: sim.clone(), seen: Mutex::new(0) }), None);
+    rig.znp = Some(sim.clone());
+    let rule = json!({"type": "automations/create", "rule": {"id": "r1", "triggers": [], "actions": [{"type": "notify", "message": "x"}]}});
+    let (sid, rx) = session(&rig.app);
+    wait("owned", || info(&rig.app, sid, &rx)["registry"]["state"] == "owned");
+    ok(&call(&rig.app, sid, &rx, 1, rule.clone()));
+
+    bridge.outage(Duration::from_secs(1));
+    wait("the drop", || link.status().state == hub_link::LinkState::Disconnected);
+    let other = hub_znp::sim::SimNetwork { pan_id: 0x2B2B, ext_pan_id: [0xEE; 8], channel: 20, channel_mask: 1 << 20, key: [0x77; 16], ..Default::default() };
+    sim.ncp(|n| n.another_host_runs(other, 1));
+    wait("foreign", || info(&rig.app, sid, &rx)["registry"]["state"] == "foreign");
+    let i = info(&rig.app, sid, &rx);
+    assert_eq!((&i["ownership"], &i["registry"]["why"]), (&json!("mismatch"), &json!("another extended PAN ID")), "{i}");
+    assert_eq!(report.lock().unwrap().sessions, 2, "a new session");
+    let refused = call(&rig.app, sid, &rx, 2, rule.clone());
+    assert_eq!(refused["error"]["code"], "registry_read_only", "{refused}");
+    let pj = call(&rig.app, sid, &rx, 3, json!({"type": "network/permit_join", "duration_s": 30}));
+    assert_eq!(pj["success"], false, "device traffic is held: {pj}");
+    assert_eq!(rig.tag().map(|t| t.ext_pan_id), Some([0xDD; 8]), "the tag kept");
+    assert!(sim.ncp(|n| n.formed() && n.network() == other), "the other network left as it is");
+    rig.finish();
+    link.shutdown();
+}
+
 /// The SONOFF Dongle-M's MG24 gets the zigbee-rs NCP (EZSP → ZRHP): the
 /// backup kept before the flash (`network/backup` with `keep`) survives
 /// the backend change (hub-scoped), the new backend finds the records

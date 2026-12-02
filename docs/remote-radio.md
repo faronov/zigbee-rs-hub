@@ -129,11 +129,14 @@ A dropped connection is a silent radio, as when an NCP resets:
   buffers can delay an answer) and end `Unknown` or by their deadlines.
   After each new connection the hub checks that the radio kept the
   session: the same IEEE, the coordinator still started
-  (`UTIL_GET_DEVICE_INFO`), the hub's endpoint still registered (its
+  (`UTIL_GET_DEVICE_INFO`), the same network in its NV (extended PAN ID,
+  PAN ID, channel, key), the hub's endpoint still registered (its
   `AF_REGISTER` answered "duplicate"). A Z-Stack that restarted while the
   bridge was away (its `SYS_RESET_IND` went nowhere, and its endpoints and
-  ZDO callbacks with it), or another radio behind the bridge, gets a new
-  session (a soft reset, the network resumed, the ownership checks below).
+  ZDO callbacks with it), one on which Zigbee2MQTT or ZHA formed or
+  restored another network meanwhile, or another radio behind the bridge,
+  gets a new session (a soft reset, the network resumed, the ownership
+  checks below: another network's records stay closed).
   After a request timed out, the next one waits for a `SYS_PING` first, so
   a late answer that a bridge buffered cannot be taken for it.
 
