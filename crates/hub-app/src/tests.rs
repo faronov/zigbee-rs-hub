@@ -11,7 +11,7 @@ use hub_ncp::store::{MemFlash, Store};
 use hub_ncp::transport::{Line, pipe};
 use serde_json::{Value as J, json};
 use zigbee_zrhp::msg::ids;
-use zigbee_zrhp::msg::network::EvtDeviceJoined;
+use zigbee_zrhp::msg::network::{EvtDeviceJoined, EvtDeviceLeft};
 use zigbee_zrhp::types::Ieee;
 
 use crate::{App, AppConfig};
@@ -1112,7 +1112,23 @@ fn network_map_from_coordinator_tables_and_router_answers() {
             },
             SimRemote { nwk: 0x2222, ieee: r2, neighbors: vec![(r1, 0x1111, 1, 2, 140)], routes: vec![] },
         ];
+        s.route_records = true;
     });
+    // The passive map: the routers' own frames and an end device behind
+    // them that no neighbour table lists (it moved, or its parent's table
+    // is full).
+    r.sim.route(0x1111, 0x11, &[]);
+    r.sim.route(0x2222, 0x22, &[0x1111]);
+    r.sim.route(0x5555, 0x55, &[0x2222, 0x1111]);
+    for (nwk, ieee) in [(0x1111, 0x11), (0x2222, 0x22), (0x5555, 0x55)] {
+        r.sim.inject_event(ids::EVT_APS_DATA_INDICATION, hub_ncp::sim::indication(nwk, ieee, 1, 1, 0x0104, 0x0006, &[0x18, 1, 0x0B, 0, 0]));
+    }
+    let heard = || ok(&call(&app, sid, &rx, 9, json!({"type": "network/paths"})))["paths"].as_array().unwrap().iter().filter(|p| p["frames"] == 1).count();
+    let t = std::time::Instant::now();
+    while heard() < 3 {
+        assert!(t.elapsed() < T, "the passive map");
+        std::thread::sleep(Duration::from_millis(10));
+    }
     let sub = call(&app, sid, &rx, 1, json!({"type": "subscribe", "topics": ["network"]}));
     ok(&sub);
     let mut evs = Vec::new();
@@ -1132,7 +1148,7 @@ fn network_map_from_coordinator_tables_and_router_answers() {
     assert_eq!(ok(&kept)["result"], map);
     let nodes = map["nodes"].as_array().unwrap();
     let nwks: Vec<u64> = nodes.iter().map(|n| n["nwk"].as_u64().unwrap()).collect();
-    assert_eq!(nwks, vec![0, 0x1111, 0x2222, 0x3333, 0x4444], "the previous child is left out: {map}");
+    assert_eq!(nwks, vec![0, 0x1111, 0x2222, 0x3333, 0x4444, 0x5555], "the previous child is left out: {map}");
     let node = |nwk: u64| nodes.iter().find(|n| n["nwk"] == nwk).unwrap();
     assert_eq!(node(0)["type"], "coordinator");
     assert_eq!(node(0x2222)["type"], "router");
@@ -1141,6 +1157,18 @@ fn network_map_from_coordinator_tables_and_router_answers() {
     let links = map["links"].as_array().unwrap();
     assert!(links.iter().any(|l| l["source"] == 0x1111 && l["target"] == 0x2222 && l["lqi"] == 150));
     assert!(links.iter().any(|l| l["source"] == 0 && l["target"] == 0x3333 && l["relationship"] == "child"));
+    // Merged with the passive map: a hop both know, one only the scan
+    // found, one only the traffic shows (and its device).
+    let link = |s: u64, t: u64| links.iter().find(|l| l["source"] == s && l["target"] == t).unwrap();
+    assert_eq!(link(0, 0x1111)["origin"], "both", "{map}");
+    assert!(link(0, 0x1111)["age_s"].is_u64());
+    assert_eq!((&link(0x1111, 0x2222)["origin"], &link(0x2222, 0x1111)["origin"]), (&json!("both"), &json!("both")));
+    assert_eq!(link(0, 0x3333)["origin"], "active");
+    let only = link(0x2222, 0x5555);
+    assert_eq!((&only["origin"], &only["relationship"], &only["exact"]), (&json!("passive"), &J::Null, &json!(true)), "{only}");
+    assert!(only["age_s"].is_u64());
+    assert_eq!((&node(0x5555)["origin"], &node(0x5555)["scanned"], &node(0x1111)["origin"]), (&json!("passive"), &json!(false), &json!("both")));
+    assert_eq!((link(0, 0x1111).get("devices"), &link(0x2222, 0x5555)["devices"]), (None, &json!(1)), "the passive hop's details where the scan has none");
     let routes = map["routes"].as_array().unwrap();
     assert!(routes.iter().any(|x| x["source"] == 0 && x["dst"] == 0x2222 && x["next_hop"] == 0x1111));
     assert!(routes.iter().any(|x| x["source"] == 0x1111 && x["dst"] == 0x2222));
@@ -1149,6 +1177,46 @@ fn network_map_from_coordinator_tables_and_router_answers() {
     let cached = call(&app, sid, &rx, 3, json!({"type": "network/topology", "refresh": false}));
     assert_eq!(ok(&cached)["nodes"], map["nodes"]);
     assert_eq!(r.sim.state().aps.len(), aps, "no requests for the cached map");
+    app.shutdown();
+}
+
+/// The passive map holds `passive_paths` devices at most (the least
+/// recently heard goes), and a device that left, or took a new address,
+/// loses its path.
+#[test]
+fn the_passive_map_is_bounded() {
+    let r = rig(Store::volatile());
+    let app = App::start(r.ncp.clone(), AppConfig { passive_paths: 2, ..cfg() });
+    assert!(app.wait(T, |s| s.endpoint_registered));
+    let (sid, rx) = session(&app);
+    form(&app, sid, &rx, 15);
+    let map = |id| ok(&call(&app, sid, &rx, id, json!({"type": "network/paths"}))).clone();
+    let nwks = |m: &J| m["paths"].as_array().unwrap().iter().map(|p| p["nwk"].as_u64().unwrap()).collect::<Vec<_>>();
+    for (i, nwk) in [0x1111u16, 0x2222, 0x3333].into_iter().enumerate() {
+        r.sim.inject_event(ids::EVT_APS_DATA_INDICATION, hub_ncp::sim::indication(nwk, u64::from(nwk), 1, 1, 0x0104, 0x0006, &[0x18, 1, 0x0B, 0, 0]));
+        let t = std::time::Instant::now();
+        while !nwks(&map(1)).contains(&u64::from(nwk)) {
+            assert!(t.elapsed() < T, "{i}: heard");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    let m = map(2);
+    assert_eq!((nwks(&m), &m["capacity"], &m["evicted"]), (vec![0x2222, 0x3333], &json!(2), &json!(1)), "{m}");
+    let left = EvtDeviceLeft { nwk: 0x3333, ieee: Ieee::from_u64(0x3333), flags: 0, reason: 1 };
+    r.sim.inject_event(ids::EVT_DEVICE_LEFT, hub_ncp::driver::encode_body(&left).unwrap());
+    let t = std::time::Instant::now();
+    while nwks(&map(3)) != [0x2222] {
+        assert!(t.elapsed() < T, "left: its path goes");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // A new address: the old one's path goes too.
+    let joined = EvtDeviceJoined { nwk: 0x2A2A, ieee: Ieee::from_u64(0x2222), parent_nwk: 0, join_type: 1, capability: 0x8E, decision: 0 };
+    r.sim.inject_event(ids::EVT_DEVICE_JOINED, hub_ncp::driver::encode_body(&joined).unwrap());
+    let t = std::time::Instant::now();
+    while !nwks(&map(4)).is_empty() {
+        assert!(t.elapsed() < T, "a new address");
+        std::thread::sleep(Duration::from_millis(10));
+    }
     app.shutdown();
 }
 

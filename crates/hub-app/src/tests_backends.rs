@@ -74,6 +74,10 @@ trait SimLink: Send + Sync {
     fn permit_open(&self) -> bool;
     /// Groups the hub endpoint is a member of on the NCP.
     fn groups(&self) -> Vec<u16>;
+    /// `src` reaches the coordinator through `relays` from now on (Route
+    /// Record order; empty: a neighbour): its Route Record, and its frames
+    /// come from the last relay where the NCP names the last hop.
+    fn route(&self, src: u16, ieee: u64, relays: &[u16]);
 }
 
 struct Zrhp {
@@ -155,6 +159,9 @@ impl SimLink for Zrhp {
             }
         });
         g
+    }
+    fn route(&self, src: u16, ieee: u64, relays: &[u16]) {
+        self.sim.route(src, ieee, relays);
     }
 }
 
@@ -248,6 +255,9 @@ impl SimLink for Ezsp {
     fn groups(&self) -> Vec<u16> {
         self.sim.ncp(|n| n.multicast_table().iter().filter(|e| e.endpoint != 0).map(|e| e.multicast_id).collect())
     }
+    fn route(&self, src: u16, ieee: u64, relays: &[u16]) {
+        self.sim.ncp(|n| n.route_record(src, Eui64::from_u64(ieee), relays));
+    }
 }
 
 #[cfg(feature = "znp")]
@@ -305,6 +315,9 @@ impl SimLink for Znp {
 
     fn groups(&self) -> Vec<u16> {
         self.sim.ncp(|n| n.groups(1))
+    }
+    fn route(&self, src: u16, _ieee: u64, relays: &[u16]) {
+        self.sim.ncp(|n| n.route(src, relays));
     }
 }
 
@@ -2733,5 +2746,107 @@ fn a_running_zrhp_ncps_boot_log_survives_the_hubs_start() {
         }
         hub.shutdown();
         sim.stop();
+    }
+}
+
+/// A router beside the coordinator, and a sensor behind a second router
+/// and it.
+const RELAY: u16 = 0x5A31;
+const RELAY2: u16 = 0x5A32;
+const SENSOR: u16 = 0x5A33;
+
+/// A frame of a device the hub does not know.
+fn heard(nwk: u16) -> ApsIndication {
+    ApsIndication {
+        src_nwk: nwk,
+        src_ieee: Some(0x5A52_5300_0000_0000 | u64::from(nwk)),
+        src_ep: 1,
+        dst_ep: 1,
+        group: None,
+        profile: 0x0104,
+        cluster: 0x0006,
+        payload: vec![0x18, 0x01, 0x0B, 0x00, 0x00],
+        lqi: 150,
+        rssi: -70,
+        last_hop: None,
+        broadcast: false,
+    }
+}
+
+/// The passive map on every backend (`network/paths`): Route Records
+/// (EmberZNet `incomingRouteRecordHandler`, Z-Stack `ZDO_SRC_RTG_IND`, ZRHP
+/// `EVT_ROUTE_RECORD`, which no zigbee-rs NCP sends yet) and the last hop
+/// of every frame (Z-Stack, ZRHP; not EmberZNet). On today's zigbee-rs NCP
+/// a device behind routers shows its last hop only.
+#[test]
+fn route_records_and_relayed_frames_make_the_passive_map() {
+    let mut runs: Vec<(Kind, bool)> = ALL.iter().map(|k| (*k, true)).collect();
+    runs.push((Kind::Zrhp, false));
+    for (kind, records) in runs {
+        let rig = Rig::new(kind, true);
+        if let Some(s) = &rig.zsim {
+            s.with(|s| s.route_records = records);
+        }
+        let (sid, rx) = session(&rig.app);
+        rig.link.route(RELAY, heard(RELAY).src_ieee.unwrap(), &[]);
+        rig.link.route(SENSOR, heard(SENSOR).src_ieee.unwrap(), &[RELAY2, RELAY]);
+        rig.link.indicate(&heard(RELAY));
+        rig.link.indicate(&heard(SENSOR));
+        let map = || ok(&call(&rig.app, sid, &rx, 7, json!({"type": "network/paths"}))).clone();
+        let path = |m: &J, nwk: u16| m["paths"].as_array().unwrap().iter().find(|p| p["nwk"] == nwk).cloned().unwrap_or_default();
+        wait(&format!("{kind:?}: both heard"), || {
+            let m = map();
+            [RELAY, SENSOR].iter().all(|n| path(&m, *n)["frames"].as_u64() >= Some(1))
+        });
+        let m = map();
+        let (relay, sensor) = (path(&m, RELAY), path(&m, SENSOR));
+        assert_eq!(relay["path"], json!([RELAY, 0]), "{kind:?}: {m}");
+        if records {
+            assert_eq!((&sensor["path"], &sensor["exact"]), (&json!([SENSOR, RELAY2, RELAY, 0]), &json!(true)), "{kind:?}: {m}");
+            assert_eq!(sensor["relays"], json!([RELAY2, RELAY]));
+        } else {
+            assert_eq!((&sensor["path"], &sensor["exact"], &sensor["relays"]), (&json!([SENSOR, RELAY, 0]), &json!(false), &J::Null), "{m}");
+        }
+        let last_hop = if kind == Kind::Ezsp { J::Null } else { json!(RELAY) };
+        assert_eq!(sensor["last_hop"], last_hop, "{kind:?}: EmberZNet names no last hop");
+        // Links as the receiver reports the sender; the coordinator's side
+        // is measured.
+        let links = m["links"].as_array().unwrap();
+        let link = |s: u16, t: u16| links.iter().find(|l| l["source"] == s && l["target"] == t).cloned();
+        let into = link(0, RELAY).unwrap();
+        assert_eq!((&into["origin"], &into["devices"]), (&json!("passive"), &json!(2)), "{kind:?}: {into}");
+        assert!(into["lqi"].is_u64() && relay["lqi"] == into["lqi"], "{kind:?}: {m}");
+        assert_eq!(link(RELAY2, SENSOR).is_some(), records, "{kind:?}");
+        let node = |nwk: u16| m["nodes"].as_array().unwrap().iter().find(|n| n["nwk"] == nwk).cloned().unwrap();
+        assert_eq!((&node(RELAY)["type"], &node(0)["type"]), (&json!("router"), &json!("coordinator")), "it relays");
+        assert_eq!(m["capacity"], 256);
+        rig.finish();
+    }
+}
+
+/// A device the hub knows announcing a new address (an address conflict
+/// resolved without a rejoin) leaves no ghost of its old address in the
+/// passive map, also where the NCP names no source IEEE (EmberZNet).
+#[test]
+fn an_announced_new_address_drops_the_old_path() {
+    for &kind in ALL {
+        let mut rig = Rig::new(kind, true);
+        rig.devices(vec![plug()], Arc::new(Mutex::new(Vec::new())));
+        let (sid, rx) = session(&rig.app);
+        rig.link.join(PLUG, PLUG_NWK);
+        wait(&format!("{kind:?}: interviewed"), || state(&rig.app, sid, &rx, SWITCH) == json!(false));
+        let nwks = || -> Vec<u64> {
+            let m = ok(&call(&rig.app, sid, &rx, 7, json!({"type": "network/paths"}))).clone();
+            m["paths"].as_array().unwrap().iter().map(|p| p["nwk"].as_u64().unwrap()).collect()
+        };
+        assert!(nwks().contains(&u64::from(PLUG_NWK)), "{kind:?}");
+        let mut moved = plug();
+        moved.nwk = 0x5A77;
+        rig.link.indicate(&moved.ind(0, 0, 0x0013, hub_devices::zdo::device_annce(1, 0x5A77, PLUG, 0x8E)));
+        wait(&format!("{kind:?}: the old address goes"), || {
+            let n = nwks();
+            !n.contains(&u64::from(PLUG_NWK)) && n.contains(&0x5A77)
+        });
+        rig.finish();
     }
 }

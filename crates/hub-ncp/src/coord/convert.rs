@@ -8,7 +8,7 @@ use zigbee_zrhp::codec::List;
 use zigbee_zrhp::msg::data::{ApsDataRequest, ApsDst, EvtApsDataIndication, indication_flags, tx_options};
 use zigbee_zrhp::msg::gp as wg;
 use zigbee_zrhp::msg::ids;
-use zigbee_zrhp::msg::network::{EvtChildPoll, EvtDeviceAuthorized, EvtDeviceJoined, EvtDeviceLeft, EvtNetworkState, EvtPermitJoinState};
+use zigbee_zrhp::msg::network::{EvtChildPoll, EvtDeviceAuthorized, EvtDeviceJoined, EvtDeviceLeft, EvtNetworkState, EvtPermitJoinState, EvtRouteRecord};
 use zigbee_zrhp::records::Record;
 use zigbee_zrhp::types::Ieee;
 
@@ -80,6 +80,9 @@ pub fn coord_event(m: &Message) -> Option<CoordEvent> {
                 payload: e.asdu.0.to_vec(),
                 lqi: e.lqi,
                 rssi: e.rssi,
+                // 0xFFFF: the MAC source was an extended address.
+                last_hop: (e.dst_mode == 0x02 && e.last_hop_nwk < 0xFFF8).then_some(e.last_hop_nwk),
+                broadcast: e.dst_mode == 0x0F,
             })
         }
         ids::EVT_PERMIT_JOIN_STATE => {
@@ -124,6 +127,12 @@ pub fn coord_event(m: &Message) -> Option<CoordEvent> {
                 rejoin: Some(e.flags & 0x01 != 0),
                 aged_out: e.reason == LEFT_CHILD_TIMEOUT,
             }
+        }
+        // Spec 7.2: no zigbee-rs NCP sends it yet (the concentrator keeps
+        // its Route Records to itself); taken when one does.
+        ids::EVT_ROUTE_RECORD => {
+            let e: EvtRouteRecord = m.decode().ok()?;
+            CoordEvent::RouteRecord { src: e.src_nwk, relays: e.relays.iter().collect() }
         }
         // Only sent when the hub opted in (`host_caps` bit 4).
         ids::EVT_CHILD_POLL => {
@@ -355,6 +364,19 @@ mod tests {
         assert_eq!(i.src_ieee, Some(0x00158d0001a2b3c4));
         assert_eq!(i.group, Some(0x0B84));
         assert_eq!(i.payload, [0x18, 0x01, 0x0A]);
+        assert_eq!(i.last_hop, None, "a groupcast's last hop is not the device's route");
+        // A unicast relayed by 0x5678; one whose MAC source was extended.
+        let last_hop = |last_hop_nwk| {
+            let u = EvtApsDataIndication { dst_mode: 0x02, dst: 0, last_hop_nwk, ..ind.clone() };
+            let m = Message { kind: Kind::Event, msg_id: ids::EVT_APS_DATA_INDICATION, tid: 1, payload: crate::driver::encode_body(&u).unwrap() };
+            let Some(CoordEvent::Indication(i)) = coord_event(&m) else { panic!() };
+            i.last_hop
+        };
+        assert_eq!((last_hop(0x5678), last_hop(0xFFFF)), (Some(0x5678), None));
+        let b = EvtApsDataIndication { dst_mode: 0x0F, dst: 0xFFFD, ..ind.clone() };
+        let m = Message { kind: Kind::Event, msg_id: ids::EVT_APS_DATA_INDICATION, tid: 1, payload: crate::driver::encode_body(&b).unwrap() };
+        let Some(CoordEvent::Indication(i)) = coord_event(&m) else { panic!() };
+        assert_eq!((i.broadcast, i.last_hop, i.group), (true, None, None));
     }
 
     #[test]
@@ -383,6 +405,10 @@ mod tests {
         assert_eq!(poll(Some(Ieee::from_u64(7)), AckFramePending::Clear), child_poll(Some(7), false));
         assert_eq!(poll(None, AckFramePending::Set), child_poll(None, true));
         assert_eq!(poll(None, AckFramePending::Unknown), child_poll(None, false));
+        let relays = [0x3C4D, 0x1A2B];
+        let e = EvtRouteRecord { src_nwk: 0x4F21, src_ieee: Ieee::from_u64(7), relays: List::new(&relays) };
+        let rr = ev(ids::EVT_ROUTE_RECORD, crate::driver::encode_body(&e).unwrap());
+        assert_eq!(rr, Some(CoordEvent::RouteRecord { src: 0x4F21, relays: relays.to_vec() }));
     }
 
     #[test]

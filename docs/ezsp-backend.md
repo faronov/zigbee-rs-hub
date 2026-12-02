@@ -270,6 +270,14 @@ again (`hub_app::removed`). Statuses of these frames are logged, not
 errors. Same layouts in EZSP 13–18 (Gecko SDK 4.4.6, zigbee-herdsman's
 `ezsp.ts`); not run on a Dongle Max yet.
 
+`incomingRouteRecordHandler` (the coordinator runs as a high-RAM
+concentrator; each device's routers send a Route Record before its next
+frame after a many-to-one route request) becomes `RouteRecord` for the
+passive network map ([network-map.md](network-map.md)); the NCP keeps the
+source route itself. `incomingMessageHandler` names the sender and the
+last hop's LQI and RSSI, not the last hop: its `ApsIndication::last_hop`
+is `None`.
+
 ## Flow control
 
 - RTS/CTS: none on the Dongle Max. ASH nRdy covers callbacks only.

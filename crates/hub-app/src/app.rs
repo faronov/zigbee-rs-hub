@@ -210,6 +210,12 @@ pub struct AppConfig {
     /// The largest network map kept for every client, not only the one
     /// that asked for it (`Resources::kept_map_bytes` on the hub).
     pub kept_map_bytes: usize,
+    /// Devices whose path the passive network map keeps
+    /// (`Resources::passive_paths` on the hub).
+    pub passive_paths: usize,
+    /// The largest `network/paths` reply (`Resources::paths_reply_bytes`
+    /// on the hub).
+    pub paths_reply_bytes: usize,
     /// Devices the engine holds at most (`Resources::max_devices`).
     pub max_devices: Option<usize>,
     /// Frames each device keeps for its diagnostics
@@ -239,6 +245,8 @@ impl Default for AppConfig {
             ota_streams: hub_ota::stream::MAX_STREAMS,
             // As with PSRAM.
             kept_map_bytes: hub_core::resources::Resources::for_psram(1).kept_map_bytes,
+            passive_paths: hub_core::resources::Resources::for_psram(1).passive_paths,
+            paths_reply_bytes: hub_core::resources::Resources::for_psram(1).paths_reply_bytes(),
             max_devices: None,
             diag_frames: hub_devices::device::DIAG_FRAMES,
             join_min_free: None,
@@ -846,6 +854,8 @@ impl Runner {
         let mut admin = Admin::new(cfg.platform.clone(), cfg.hub_name.clone());
         admin.job_stack = cfg.admin_stack;
         admin.keep_maps_up_to(cfg.kept_map_bytes);
+        admin.paths = Arc::new(Mutex::new(crate::paths::Paths::new(cfg.passive_paths)));
+        admin.paths_reply_bytes = cfg.paths_reply_bytes;
         admin.developer = developer;
         admin.start_worker();
         admin.load_clock(&*records);
@@ -1036,9 +1046,9 @@ impl Runner {
                 if self.removed_heard(&i, now) {
                     return;
                 }
-                if let Some(ieee) = i.src_ieee {
-                    self.engine.transport.nwk.insert(ieee, i.src_nwk);
-                }
+                let announced = crate::paths::announced(&i);
+                self.new_address(i.src_ieee, i.src_nwk, announced);
+                self.admin.paths.lock().unwrap().frame(&i);
                 self.engine.on_aps_indication(i, now);
             }
             // A removed device paired again is adopted: a new join (an
@@ -1057,7 +1067,8 @@ impl Runner {
                     self.removed.clear(ieee);
                     info!("app: removed device {ieee:016x} joined again: paired again");
                 }
-                self.engine.transport.nwk.insert(ieee, nwk);
+                self.new_address(Some(ieee), nwk, Some(ieee));
+                self.admin.paths.lock().unwrap().rejoined(nwk);
                 self.engine.on_join(ieee, nwk, kind, now);
             }
             CoordEvent::DeviceAuthorized { ieee, nwk, result } => {
@@ -1079,9 +1090,13 @@ impl Runner {
             CoordEvent::DeviceLeft { ieee, nwk, rejoin, aged_out } => {
                 info!("app: device {ieee:016x} (0x{nwk:04X}) {}, rejoin {rejoin:?}", if aged_out { "aged out" } else { "left" });
                 let removed = self.removed.contains(ieee);
+                if !aged_out && rejoin != Some(true) {
+                    self.admin.paths.lock().unwrap().forget(nwk);
+                }
                 self.engine.on_leave(ieee, nwk, rejoin, removed, aged_out, now);
             }
             CoordEvent::ChildPoll { ieee, nwk, frame_pending } => self.engine.on_child_poll(ieee, nwk, frame_pending, now),
+            CoordEvent::RouteRecord { src, relays } => self.admin.paths.lock().unwrap().route_record(src, &relays),
             CoordEvent::Gp(e) => self.engine.on_gp_event(*e, now),
             CoordEvent::NetworkState(c) => {
                 let state = match c {
@@ -1113,6 +1128,22 @@ impl Runner {
             },
             CoordEvent::Ownership(o) => self.records.reported(&o, &self.engine.transport.status()),
             CoordEvent::Dropped { events } => warn!("app: {events} coordinator events lost"),
+        }
+    }
+
+    /// `ieee` uses `nwk`: the passive map forgets the path of the address
+    /// it had (not for a frame without a short source: Z-Stack's 0xFFFE,
+    /// ZRHP's 0xFFFF). `announced`: a join or a Device_annce, where the
+    /// engine's record has the address it had too (a conflict resolved
+    /// without a rejoin, an NCP that names no source IEEE: EmberZNet).
+    fn new_address(&mut self, ieee: Option<u64>, nwk: u16, announced: Option<u64>) {
+        let cached = ieee.and_then(|ieee| self.engine.transport.nwk.insert(ieee, nwk));
+        let known = announced.and_then(|ieee| self.engine.device(&hub_devices::hub::zigbee_id(ieee))?.nwk());
+        if nwk >= 0xFFF8 {
+            return;
+        }
+        for old in [cached, known].into_iter().flatten().filter(|old| *old != nwk) {
+            self.admin.paths.lock().unwrap().forget(old);
         }
     }
 
@@ -1282,6 +1313,9 @@ impl Runner {
                     self.import_retry = None;
                     self.import_gen = self.import_gen.wrapping_add(1);
                     self.removed.clear_all();
+                    // Another network (reset, form, restore, import): its
+                    // devices' addresses are new.
+                    self.admin.paths.lock().unwrap().clear();
                 }
                 JobOut::Import(b) => self.apply_import(*b, now),
             },
@@ -1441,6 +1475,7 @@ impl Runner {
                         id: d.id.clone(),
                         name: d.user_name.clone().or_else(|| d.model()),
                         router: d.fp.logical_type == Some(hub_devices::zdo::LogicalType::Router),
+                        end_device: d.fp.logical_type == Some(hub_devices::zdo::LogicalType::EndDevice),
                     })
                 })
                 .collect()

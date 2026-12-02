@@ -96,6 +96,7 @@ pub enum CoordEvent {                     // large variants boxed: bounded slots
     DeviceAuthorized { ieee: u64, nwk: u16, result: u8 },  // ZRHP EVT_DEVICE_AUTHORIZED: a new device's interview starts
     JoinDenied { ieee: u64, nwk: u16, kind: JoinKind },  // JoinKind: Association | SecuredRejoin | TcRejoin | Direct
     DeviceLeft { ieee: u64, nwk: u16, rejoin: Option<bool>, aged_out: bool }, Gp(Box<GpEvent>),  // aged_out: ZRHP reason 4
+    RouteRecord { src: u16, relays: Vec<u16> },  // a Route Record (Route Record order); ApsIndication::last_hop: MAC source
     Progress { id: RequestId, p: Progress }, Done { id: RequestId, t: Terminal },
     ScanProgress { scan: u8, done: u8, total: u8 }, Dropped { events: u32 },
 }

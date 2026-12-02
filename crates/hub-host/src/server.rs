@@ -780,10 +780,10 @@ mod tests {
     #[test]
     fn auth_ok_is_recognised() {
         assert!(auth_ok(
-            r#"{"type":"auth_ok","hub":"zigbee-rs-hub","api_version":"1.8","zdef_versions":[1],"features":[]}"#
+            r#"{"type":"auth_ok","hub":"zigbee-rs-hub","api_version":"1.9","zdef_versions":[1],"features":[]}"#
         ));
         assert!(!auth_ok(
-            r#"{"type":"auth_required","hub":"x","api_version":"1.8"}"#
+            r#"{"type":"auth_required","hub":"x","api_version":"1.9"}"#
         ));
         assert!(!auth_ok(r#"{"type":"auth_invalid","message":"auth_ok"}"#));
         assert!(!auth_ok("auth_ok"));

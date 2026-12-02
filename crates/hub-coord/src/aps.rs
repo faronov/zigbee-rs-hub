@@ -65,6 +65,15 @@ pub struct ApsIndication {
     /// RSSI (dBm); [`ApsIndication::RSSI_UNKNOWN`] when the NCP does not
     /// report it (Z-Stack's `AF_INCOMING_MSG` carries the LQI only).
     pub rssi: i8,
+    /// The neighbour a unicast frame came from (its MAC source: the source
+    /// itself when it is a neighbour, else the last relay), when the NCP
+    /// reports it (ZRHP `last_hop_nwk`, Z-Stack `MacSrcAddr`; EmberZNet
+    /// does not). `None` for broadcasts and groupcasts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_hop: Option<u16>,
+    /// Sent to a broadcast address (not a group), when the NCP says so.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub broadcast: bool,
 }
 
 impl ApsIndication {

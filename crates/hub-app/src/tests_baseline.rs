@@ -68,6 +68,7 @@ const VOLATILE: &[&str] = &[
     "/store/used_bytes",
     "/store/capacity_bytes",
     "/store/fill_pct",
+    "/links/*/age_s",
 ];
 
 /// The combo light (on/off + GP proxy/sink on EP 242, as in hub-devices'

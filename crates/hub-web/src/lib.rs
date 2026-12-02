@@ -785,6 +785,60 @@ eq(dA("zb:00158d00010000ff"),"zb:00158d00010000ff");eq(dA(D,"Plug").textContent,
         assert!(node(&js, page), "routes and links");
     }
 
+    /// The network map's "Actual routes" overlay (`drawMap`, run in Node
+    /// with a fake DOM): off, the scan's own nodes and links (the passive
+    /// ones it merged left out); on, the passive map (`network/paths`) is
+    /// added and every device's route drawn over it, faint when old, dotted
+    /// where hops are unknown; a tap redraws the same map; without a scan,
+    /// the passive map alone.
+    #[test]
+    fn the_map_overlays_actual_routes() {
+        let page = include_str!("../web/index.html");
+        let a = page.find("function drawMap(r){").expect("drawMap()");
+        let draw = &page[a..a + page[a..].find("\n}\n").expect("end of drawMap()") + 2];
+        let js = format!(
+            "{}\n{draw}\n{}",
+            r##"
+const E=t=>({tag:t,a:{},k:[],style:{},setAttribute(k,v){this.a[k]=String(v)},append(...x){this.k.push(...x)},
+ set textContent(v){this.k=v?[v]:[]},get textContent(){return this.k.map(x=>typeof x=="string"?x:x.textContent).join("")}});
+const document={createElementNS:(ns,t)=>E(t)},mkSvg=()=>Object.assign(E("svg"),{namespaceURI:"svg"});
+const el=(t,a,...k)=>{const e=E(t);Object.assign(e.a,a);e.append(...k.filter(x=>x!=null));return e};
+const box={},$=s=>box[s]||(box[s]=s=="#mprt"?{checked:false}:E(s)),rtOn=()=>$("#mprt").checked;
+let devs={},mpSel=null,mapData=null,mapPas=null,skew=0;
+const hex=(n,w)=>"0x"+n.toString(16).toUpperCase().padStart(w,"0"),ago=()=>"just now",pic=()=>null,dA=(d,l)=>l;
+const all=(e,t,o=[])=>{if(e&&typeof e=="object"){if(e.tag==t)o.push(e);for(const k of e.k)all(k,t,o)}return o};
+const eq=(a,b)=>{a=JSON.stringify(a);b=JSON.stringify(b);if(a!==b)throw new Error(a+" != "+b)};
+"##,
+            r##"
+const now=Date.now()/1000;
+const scan={time:now,duration_ms:1500,notes:[],routes:[],nodes:[{nwk:0,type:"coordinator",origin:"both"},{nwk:0x1111,type:"router",scanned:true,origin:"both"},
+ {nwk:0x5555,type:"unknown",scanned:false,origin:"passive"}],links:[{source:0,target:0x1111,lqi:200,origin:"both"},{source:0x1111,target:0x5555,lqi:null,origin:"passive"}]};
+const paths={time:now,notes:["from the traffic"],nodes:[{nwk:0,type:"coordinator"},{nwk:0x1111,type:"router"},{nwk:0x2222,type:"end_device"},{nwk:0x3333,type:"unknown"}],
+ links:[{source:0,target:0x1111,lqi:190,origin:"passive"},{source:0x1111,target:0x2222,lqi:null,origin:"passive"},{source:0x1111,target:0x3333,lqi:null,origin:"passive"}],
+ paths:[{nwk:0x1111,path:[0x1111,0],exact:true,path_age_s:10,lqi:190,rssi:-50},{nwk:0x2222,path:[0x2222,0x1111,0],exact:true,path_age_s:4000,lqi:150,rssi:null},
+  {nwk:0x3333,path:[0x3333,0x1111,0],exact:false,path_age_s:5,lqi:null,rssi:null},{nwk:0x4444,path:null,exact:false,path_age_s:null}]};
+const svg=()=>box["#mp"].k[0],count=()=>[all(svg(),"circle").length,all(svg(),"line").length,all(svg(),"polyline").length];
+// Off: the scan's own map.
+drawMap(scan);eq(count(),[2,1,0]);
+// On: the passive map over it; a route per device with a path.
+$("#mprt").checked=true;mapPas=paths;drawMap();eq(count(),[4,3,3]);
+const r=()=>all(svg(),"polyline");
+eq(r().map(x=>[x.a.points.split(" ").length,x.a["stroke-dasharray"],+x.a.opacity]),[[2,"",0.4],[3,"",0.15],[3,"1 9",0.4]]);
+if(!/from traffic/.test(box["#mpl"].textContent)||!/3 routes/.test(box["#mpt"].textContent))throw Error(box["#mpl"].textContent+" | "+box["#mpt"].textContent);
+// A tap on the router: its route and the ones through it on top, its details; the map stays the scan.
+all(svg(),"g")[1].onclick({stopPropagation(){}});
+eq([mapData===scan,mpSel,r().map(x=>x.a["stroke-width"])],[true,0x1111,["9","9","9"]]);
+eq(all(box["#mpd"],"p").map(p=>p.textContent).find(t=>t.startsWith("Actual")),"Actual route: 0x1111 → coordinator · just now · last hop LQI 190, -50 dBm");
+// No scan yet: the passive map alone.
+mapData=null;mpSel=null;drawMap(null);eq(count(),[4,3,3]);
+if(!/no scan/.test(box["#mpt"].textContent))throw Error(box["#mpt"].textContent);
+// Off again, still no scan: nothing drawn.
+$("#mprt").checked=false;drawMap();eq([box["#mp"].k.length,box["#mpt"].textContent],[0,""]);
+"##
+        );
+        assert!(node(&js, ""), "map overlay");
+    }
+
     /// Reconnection (the page's own `connect()` and Reconnect, run in Node
     /// with a fake clock and WebSocket, when Node is installed): a dropped
     /// session reconnects at once; one dropped again within a minute (the

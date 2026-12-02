@@ -146,6 +146,18 @@ install instructions and the list of merged pull requests. A pre-release
   frames); `soak` ends with a summary: rounds, failures, median and worst
   latency, the frames written, and both ends' link counters (bad frames,
   NAKs, retransmissions).
+- **Actual routes on the network map** (API 1.9,
+  [docs/network-map.md](docs/network-map.md)): the path each device's
+  frames took to the coordinator, learned from the traffic the
+  coordinator receives anyway (Route Records on EmberZNet and Z-Stack, the
+  last hop of every frame on Z-Stack and the zigbee-rs NCP): no scan, no
+  airtime, sleepy devices included. Map › Actual routes draws each
+  device's path over the map (or alone, before any scan) with its age and
+  last-hop LQI/RSSI. `network/paths`; a scan's links and nodes say
+  whether the scan, the traffic or both know them (`origin`). RAM only:
+  256 devices with PSRAM, 24 without, 40 B each; a path not heard for
+  24 h goes. On the zigbee-rs NCP a device behind routers shows its last
+  hop only until the NCP reports Route Records.
 
 ### Experimental
 

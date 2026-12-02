@@ -187,8 +187,9 @@ A confirm that never comes ends the request `Unknown` after
 
 - `AF_INCOMING_MSG` / `AF_INCOMING_MSG_EXT` → `ApsIndication` (profile of
   the registered endpoint, LQI; Z-Stack reports no RSSI:
-  `ApsIndication::RSSI_UNKNOWN`); loopbacks from 0x0000 are dropped
-  (counted).
+  `ApsIndication::RSSI_UNKNOWN`; `MacSrcAddr` as `last_hop` of a unicast,
+  for the passive network map, [network-map.md](network-map.md));
+  loopbacks from 0x0000 are dropped (counted).
 - `ZDO_MSG_CB_INCOMING` → a ZDO indication (sequence number + payload,
   the LQI of the source's last AF frame); the coordinator's own dropped.
 - `ZDO_TC_DEV_IND` (short address, IEEE, parent) → `DeviceJoined` and
@@ -217,9 +218,10 @@ A confirm that never comes ends the request `Unknown` after
 - `ZDO_LEAVE_IND` → `DeviceLeft` with its rejoin flag; the coordinator's
   own ignored.
 - `ZDO_STATE_CHANGE_IND`: 9 → network up (read again), 0/1 → down.
-- `APP_CNF_BDB_COMMISSIONING_NOTIFICATION`, `ZDO_SRC_RTG_IND`,
-  `ZDO_CONCENTRATOR_IND`: logged and counted. A Green Power AREQ is
-  ignored and counted.
+- `ZDO_SRC_RTG_IND` (the coordinator, a concentrator, stored a device's
+  Route Record) → `RouteRecord` (the passive network map), counted.
+- `APP_CNF_BDB_COMMISSIONING_NOTIFICATION`, `ZDO_CONCENTRATOR_IND`:
+  logged and counted. A Green Power AREQ is ignored and counted.
 
 ## Network operations
 

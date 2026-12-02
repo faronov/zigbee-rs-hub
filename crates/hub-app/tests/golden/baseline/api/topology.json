@@ -2,15 +2,19 @@
   "duration_ms": "<volatile>",
   "links": [
     {
+      "age_s": "<volatile>",
       "depth": null,
       "lqi": 200,
+      "origin": "both",
       "relationship": "sibling",
       "source": 0,
       "target": 17476
     },
     {
+      "age_s": "<volatile>",
       "depth": 1,
       "lqi": 220,
+      "origin": "both",
       "relationship": "sibling",
       "source": 17476,
       "target": 0
@@ -23,6 +27,7 @@
       "ieee": "020100000000515a",
       "name": null,
       "nwk": 0,
+      "origin": "both",
       "scanned": true,
       "type": "coordinator"
     },
@@ -32,6 +37,7 @@
       "ieee": "6d6b00000000c0b0",
       "name": "combo-light",
       "nwk": 17476,
+      "origin": "both",
       "scanned": true,
       "type": "router"
     }
