@@ -125,7 +125,8 @@ pub fn run(profile: &'static BoardProfile) -> ! {
     hub_coord::thread::set_namer(zrh_espapp::cpu::task_name);
     console::init(profile.console);
     let _ = BRINGUP.set(unsafe { (&raw mut ONE_SHOT).replace(0) } == BRINGUP_ONCE);
-    info!(
+    log::log!(
+        cpanic::boot_log_level(),
         "zrh-gateway {} on {}{} (commit {}), reset: {}",
         env!("CARGO_PKG_VERSION"),
         profile.name,

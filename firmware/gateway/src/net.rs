@@ -183,6 +183,7 @@ fn spawn(p: Pending, ssid: String, pass: String) {
         }
     });
     if let Err(e) = spawned {
+        warn!("wifi: thread: {e}");
         update(|s| s.wifi = format!("thread: {e}"));
     }
 }
@@ -248,13 +249,17 @@ fn wifi(modem: Modem<'static>, sys_loop: EspSystemEventLoop, mut ssid: String, p
                 while wifi.is_connected().unwrap_or(false) && SWITCH.lock().unwrap().is_none() {
                     std::thread::sleep(Duration::from_secs(1));
                 }
+                warn!("wifi: disconnected");
                 update(|s| {
                     s.wifi = "disconnected".into();
                     s.wifi_ip.clear();
                     s.wifi_up = false;
                 });
             }
-            Err(e) => update(|s| s.wifi = format!("connect failed: {e}")),
+            Err(e) => {
+                warn!("wifi: connect failed: {e}");
+                update(|s| s.wifi = format!("connect failed: {e}"));
+            }
         }
         let _ = wifi.disconnect();
         if SWITCH.lock().unwrap().is_none() {

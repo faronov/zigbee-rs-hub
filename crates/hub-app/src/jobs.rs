@@ -446,7 +446,7 @@ pub fn run(
                 let len = text.len();
                 let kept = board.lock().unwrap().keep(job, kind, text);
                 if !kept {
-                    log::info!("admin: {kind} result of {len} B not kept (too large), the previous one stays");
+                    log::warn!("admin: {kind} result of {len} B not kept (too large), the previous one stays");
                 }
                 kept
             }

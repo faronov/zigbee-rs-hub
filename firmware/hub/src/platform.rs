@@ -6,7 +6,7 @@
 use std::time::Duration;
 
 use esp_idf_svc::sys;
-use log::info;
+use log::warn;
 use serde_json::{Value as J, json};
 use zrh_espapp::logs;
 
@@ -20,7 +20,7 @@ pub struct S3;
 
 fn reboot_soon(why: &'static str) {
     let _ = hub_coord::thread::spawn("reboot", 3072, move || {
-        info!("{why}: rebooting in 1 s");
+        warn!("{why}: rebooting in 1 s");
         // The API reply goes out first.
         std::thread::sleep(Duration::from_secs(1));
         mode::restart()

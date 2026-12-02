@@ -301,8 +301,9 @@ miniz_oxide level 10 (S3 4 MB page and modules 52,864 → 50,962 B of gzip)
 saved 7,792 B on the 4 MB images, 5,504 B on the 8 MB (5,232 B on its
 developer edition), 5,280 B on `zrh-donglem` and 5,296 B on
 `zrh-slzb06`. tbr-hub's feature `log-warn` (Rust Info lines compiled out
-as well, for the 4 MB safeboot image) takes another 27,840 B off the 4 MB
-image.
+as well, for the 4 MB safeboot image) took another 27,840 B off the 4 MB
+image; 21,264 B since the lines a support log needs (network, channel,
+NCP and Wi-Fi changes, reboots) are warnings (CI against main b7eed5f).
 
 Every image detects PSRAM at boot. An image built for PSRAM that finds
 none does not start the application (hardware run on the N4R8 lab board

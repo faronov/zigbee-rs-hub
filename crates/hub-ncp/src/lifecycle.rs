@@ -769,7 +769,7 @@ impl Hub {
                         tx_power: nwk.tx_power,
                         nwk_manager: 0,
                     }));
-                    info!("hub: adopted network PAN 0x{:04X} channel {}", nwk.pan_id, nwk.channel);
+                    warn!("hub: adopted network PAN 0x{:04X} channel {}", nwk.pan_id, nwk.channel);
                     ownership = Ownership::Owned;
                 }
                 None => ownership = Ownership::Observed,
@@ -964,7 +964,7 @@ impl Hub {
                     self.update(|s| s.fw = FwState::RolledBack { expected: p.version, running: run.version });
                 } else if run.state == slot_state::RUNNING_TRIAL {
                     if self.inner.policy.hold_trial {
-                        info!("hub: trial image 0x{:08X} (slot {}) running, held unconfirmed", run.version, run.slot);
+                        warn!("hub: trial image 0x{:08X} (slot {}) running, held unconfirmed", run.version, run.slot);
                         return Ok(());
                     }
                     if !may_confirm {
@@ -972,7 +972,7 @@ impl Hub {
                         return Ok(());
                     }
                     c.call_empty(ids::FW_CONFIRM, self.opts(Duration::from_secs(10)))?;
-                    info!("hub: FW_CONFIRM 0x{:08X} (slot {})", run.version, run.slot);
+                    warn!("hub: FW_CONFIRM 0x{:08X} (slot {})", run.version, run.slot);
                     self.commit(Change::FwClear);
                     self.update(|s| s.fw = FwState::Confirmed { version: run.version });
                     if let Ok(slots) = fw::slots(c, self.opts(Duration::from_secs(5))) {
@@ -986,7 +986,7 @@ impl Hub {
             _ if run.state == slot_state::RUNNING_TRIAL => {
                 if self.inner.policy.confirm_foreign_trial && may_confirm {
                     c.call_empty(ids::FW_CONFIRM, self.opts(Duration::from_secs(10)))?;
-                    info!("hub: FW_CONFIRM of a trial image the hub did not start (policy)");
+                    warn!("hub: FW_CONFIRM of a trial image the hub did not start (policy)");
                 } else {
                     self.note_error(format!(
                         "NCP runs trial image 0x{:08X} not started by this hub; not confirming",
@@ -1020,7 +1020,10 @@ impl Hub {
         match m.msg_id {
             ids::EVT_NETWORK_STATE => {
                 if let Ok(e) = m.decode::<EvtNetworkState>() {
-                    info!("hub: network state {} (reason {}, zb 0x{:02X})", e.state, e.reason, e.zb_status);
+                    // Down (0) or leaving (3): a warning, kept in the
+                    // crash report's log of a `log-warn` image too.
+                    let level = if matches!(e.state, 0 | 3) { log::Level::Warn } else { log::Level::Info };
+                    log::log!(level, "hub: network state {} (reason {}, zb 0x{:02X})", e.state, e.reason, e.zb_status);
                     let state = match e.state {
                         2 => 2,
                         0 => 1,
@@ -1031,7 +1034,7 @@ impl Hub {
             }
             ids::EVT_CHANNEL_CHANGED => {
                 if let Ok(e) = m.decode::<zigbee_zrhp::msg::network::EvtChannelChanged>() {
-                    info!("hub: NCP on channel {} (update ID {})", e.channel, e.nwk_update_id);
+                    warn!("hub: NCP on channel {} (update ID {})", e.channel, e.nwk_update_id);
                     self.on_channel_changed(e.channel, e.nwk_update_id);
                 }
             }
@@ -1239,7 +1242,7 @@ impl Hub {
         self.commit(Change::Meta(meta));
         self.sync_owner(true);
         self.update(|s| s.ownership = Ownership::Owned);
-        info!("hub: formed PAN 0x{:04X} on channel {}", pan_id, nwk.channel);
+        warn!("hub: formed PAN 0x{:04X} on channel {}", pan_id, nwk.channel);
         Ok(record)
     }
 
@@ -1473,7 +1476,7 @@ impl Hub {
             return Err(e);
         }
         self.update(|s| s.fw = FwState::Activated { version: image.version });
-        info!("hub: NCP image 0x{:08X} staged in slot {slot}, trial boot", image.version);
+        warn!("hub: NCP image 0x{:08X} staged in slot {slot}, trial boot", image.version);
         Ok(slot)
     }
 

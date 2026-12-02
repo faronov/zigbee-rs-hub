@@ -1086,7 +1086,7 @@ impl Runner {
                 }
             }
             CoordEvent::JoinDenied { ieee, nwk, kind } => {
-                info!("app: {kind:?} of {ieee:016x} (0x{nwk:04X}) denied, joining {}", if self.permit_left == 0 { "closed" } else { "open" });
+                warn!("app: {kind:?} of {ieee:016x} (0x{nwk:04X}) denied, joining {}", if self.permit_left == 0 { "closed" } else { "open" });
                 self.engine.on_join_denied(ieee, nwk, kind, self.permit_left == 0, now);
             }
             // The device stays (unavailable with the reason `left` until it
@@ -1764,7 +1764,7 @@ impl Runner {
     fn register(&mut self, info: &NcpInfo) {
         if let Some(ieee) = info.ieee.map(u64::from_le_bytes) {
             if self.registered && ieee != self.engine.cfg.coordinator_ieee {
-                info!("app: coordinator now {ieee:016X} (was {:016X})", self.engine.cfg.coordinator_ieee);
+                warn!("app: coordinator now {ieee:016X} (was {:016X})", self.engine.cfg.coordinator_ieee);
             }
             self.engine.cfg.coordinator_ieee = ieee;
             self.status.lock().unwrap().coordinator_ieee = Some(ieee);

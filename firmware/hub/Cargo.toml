@@ -85,11 +85,14 @@ ota = ["app", "hub-app/ota", "hub-web/ota"]
 # production layout (the 4 MB dev layout has no second app slot).
 ota-store = ["ota", "hub-app/ota-store", "hub-web/ota-store"]
 # Rust log lines up to Warn only: Info compiled out as well as debug and
-# trace (log's `release_max_level_warn`), about 26 KB less image, for the
+# trace (log's `release_max_level_warn`), about 21 KB less image, for the
 # 4 MB safeboot image. `hub/logs` and the crash report's kept log still
-# have every warning and error; the Info lines (joins, network and Wi-Fi
-# changes, updates, the NCP's info records) are neither written nor kept.
-# Marked in the image (`log-warn` in `resources::BUILD`).
+# have every warning and error, among them network and channel changes,
+# NCP resets and firmware updates, Wi-Fi losses, reboots and unexpected
+# resets; Info lines (joins and leaves, the hub's progress) are neither
+# written nor kept, and the NCP is asked for warnings and errors only
+# (`network/ncp_log` level 2 at most). Marked in the image (`log-warn` in
+# `resources::BUILD`).
 log-warn = ["log/release_max_level_warn"]
 
 [build-dependencies]

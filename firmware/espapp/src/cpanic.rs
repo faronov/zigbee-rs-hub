@@ -360,6 +360,13 @@ pub fn crashed_last_boot() -> bool {
     matches!(reset_kind(), "panic" | "interrupt_watchdog" | "task_watchdog" | "watchdog")
 }
 
+/// The boot line's level: Warn after a crash, a brownout or an unknown
+/// reset (kept in the crash report's log of a `log-warn` image too), Info
+/// after a power-on, a software restart or an external reset.
+pub fn boot_log_level() -> log::Level {
+    if crashed_last_boot() || matches!(reset_kind(), "brownout" | "other") { log::Level::Warn } else { log::Level::Info }
+}
+
 /// This boot's ID (`hub/system` `boot_id`).
 pub fn boot_id() -> u32 {
     // SAFETY: written once by `init`.

@@ -178,7 +178,7 @@ impl Hub {
                 ev.channel
             )));
         }
-        info!("hub: network moved to channel {} (update ID {})", ev.channel, ev.nwk_update_id);
+        warn!("hub: network moved to channel {} (update ID {})", ev.channel, ev.nwk_update_id);
         Ok(ChannelChange { channel: ev.channel, nwk_update_id: ev.nwk_update_id })
     }
 
@@ -473,7 +473,7 @@ impl Hub {
             nwk = self.get_network_info(CallOpts::default())?;
         }
         self.update(|s| s.ownership = Ownership::Owned);
-        info!(
+        warn!(
             "hub: restored PAN 0x{:04X} on channel {} (state {}), {} children, {} keys on the NCP",
             nwk.pan_id, nwk.channel, nwk.state, report.children, report.link_keys_on_ncp
         );
@@ -505,7 +505,7 @@ impl Hub {
             s.ownership = Ownership::NoNetwork;
             s.permit_join_s = 0;
         });
-        info!("hub: the NCP left its network and wiped it{}", if announce { " (Leave broadcast)" } else { "" });
+        warn!("hub: the NCP left its network and wiped it{}", if announce { " (Leave broadcast)" } else { "" });
         Ok(())
     }
 

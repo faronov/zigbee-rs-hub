@@ -1375,7 +1375,7 @@ impl Admin {
             return Err(bad("password: empty (open network) or 8–63 characters"));
         }
         self.platform()?.set_wifi(&q.ssid, &q.password).map_err(|e| ApiError::new("failed", e))?;
-        info!("admin: Wi-Fi credentials changed (SSID {:?})", q.ssid);
+        warn!("admin: Wi-Fi credentials changed (SSID {:?})", q.ssid);
         Ok(json!({"stored": true, "reconnecting": true}))
     }
 
@@ -1386,7 +1386,7 @@ impl Admin {
         let token = hex(&b);
         p.save_token(&token).map_err(|e| ApiError::new("failed", e))?;
         api.set_token(token.clone());
-        info!("admin: API token rotated");
+        warn!("admin: API token rotated");
         Ok(json!({"token": token}))
     }
 
@@ -2059,7 +2059,7 @@ fn energy_result(
 #[cfg(feature = "remote-radio")]
 fn store_radio(p: &dyn Platform, cfg: crate::radio::RadioConfig, found: Option<String>) -> Result<J, ApiError> {
     p.set_radio_setting(&cfg.to_json().to_string()).map_err(|e| ApiError::new("failed", e))?;
-    info!("radio: {} set for the next boot{}", cfg.radio.url(), found.as_ref().map_or(String::new(), |f| format!(" ({f})")));
+    warn!("radio: {} set for the next boot{}", cfg.radio.url(), found.as_ref().map_or(String::new(), |f| format!(" ({f})")));
     Ok(json!({"configured": cfg.to_json(), "found": found, "applies": "at the next boot (hub/reboot)"}))
 }
 

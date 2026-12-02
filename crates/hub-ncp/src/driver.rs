@@ -1150,7 +1150,7 @@ impl<T: PortTx> Driver<T> {
     fn on_link(&mut self, ev: Owned) {
         match ev {
             Owned::PeerReset(cookie, change) => {
-                info!("zrhp: peer reset, cookie 0x{cookie:08X} ({change:?})");
+                warn!("zrhp: peer reset, cookie 0x{cookie:08X} ({change:?})");
                 self.session_lost();
                 self.emit(DriverEvent::PeerReset { cookie, change });
             }
