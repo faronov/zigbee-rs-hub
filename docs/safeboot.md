@@ -68,9 +68,9 @@ and the registry.
 
 | Image | Size | Slot | Free |
 |---|---|---|---|
-| safeboot (S3, one image for 4 MB and 8 MB, quad and octal) | 815 424 B | 851 968 B | 36 KB |
-| safeboot (lite: classic ESP32, Ethernet + Wi-Fi; build-only) | 867 120 B | 917 504 B | 50 KB |
-| hub, 4 MB octal (`zrhp,app,mqtt-lite`) | 2 895 792 B | 3 014 656 B | 116 KB |
+| safeboot (S3, one image for 4 MB and 8 MB, quad and octal) | 822 912 B | 851 968 B | 28 KB |
+| safeboot (lite: classic ESP32, Ethernet + Wi-Fi; build-only) | 874 704 B | 917 504 B | 42 KB |
+| hub, 4 MB octal (`zrhp,app,mqtt-lite,log-warn`) | 2 893 664 B | 3 014 656 B | 118 KB |
 | hub, 8 MB octal (all features) | about 3.2 MB | 4 194 304 B | about 1 MB |
 
 The release workflow refuses an image larger than its slot.
