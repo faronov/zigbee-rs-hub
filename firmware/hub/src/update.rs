@@ -103,7 +103,7 @@ pub fn to_safeboot(req: Option<&Request>, why: &str) -> Result<(), String> {
     if !safeboot_present() {
         return Err("this hub has no updater (the safeboot layout): install it over USB (the web flasher)".into());
     }
-    let mut n = sb().ok_or("NVS unavailable")?;
+    let n = sb().ok_or("NVS unavailable")?;
     match req {
         Some(r) => n.set_str(nvs::REQUEST, &r.encode()?).map_err(|e| e.to_string())?,
         None => n.remove(nvs::REQUEST).map(drop).map_err(|e| e.to_string())?,
@@ -141,7 +141,7 @@ pub fn at_boot() {
     if !safeboot_present() {
         return;
     }
-    let Some(mut n) = sb() else { return };
+    let Some(n) = sb() else { return };
     if let Some(s) = get(&n, nvs::REQUEST) {
         let msg = match Request::parse(&s) {
             Ok(r) => {
@@ -175,7 +175,7 @@ pub fn at_boot() {
     let _ = n.set_u8(nvs::QUICK, quick);
     let _ = spawn("fw-quick", 3072, Box::new(|| {
         std::thread::sleep(Duration::from_secs(u64::from(QUICK_RESET_UPTIME_S)));
-        if let Some(mut n) = sb() {
+        if let Some(n) = sb() {
             let _ = n.set_u8(nvs::QUICK, 0);
         }
     }));
@@ -188,7 +188,7 @@ fn record_good() {
     }
     let Some(board) = board() else { return };
     let good = Good { version: version().into(), board: board.into() };
-    let Some(mut n) = sb() else { return };
+    let Some(n) = sb() else { return };
     let _ = n.remove(nvs::INSTALLED);
     let Ok(text) = good.encode() else { return };
     if get(&n, nvs::GOOD).as_deref() != Some(text.as_str()) {
@@ -199,30 +199,66 @@ fn record_good() {
     }
 }
 
+/// The hub's failed runs in a row (`sb/fails`).
+fn fails() -> u8 {
+    sb().and_then(|n| n.get_u8(nvs::FAILS).ok().flatten()).unwrap_or(0)
+}
+
+/// One more failed run (`sb/fails`): a trial starts (cleared when it
+/// confirms), a failed trial restarts, a crash loop goes to the updater.
+/// The updater waits longer before it boots an image whose runs keep
+/// failing (`handoff::idle_exit_after_s`): otadata is not worn out by an
+/// image that fails every trial.
+pub fn add_failed_run() {
+    if !safeboot_present() {
+        return;
+    }
+    if let Some(n) = sb() {
+        let _ = n.set_u8(nvs::FAILS, fails().saturating_add(1));
+    }
+}
+
+/// A healthy run: the count of failed runs starts again.
+fn clear_failed_runs() {
+    if let Some(n) = sb()
+        && n.get_u8(nvs::FAILS).ok().flatten().unwrap_or(0) != 0
+    {
+        let _ = n.set_u8(nvs::FAILS, 0);
+    }
+}
+
 /// An image on trial confirms itself once `healthy` holds after
 /// [`CONFIRM_AFTER`] of uptime (checked every second, on a thread); a
-/// confirmed one records itself as the last good release.
+/// confirmed one records itself as the last good release. A trial counts as
+/// a failed run until it confirms (`sb/fails`); any image that runs healthy
+/// clears the count.
 pub fn confirm_when_healthy(healthy: impl Fn() -> bool + Send + 'static) {
-    match ota::trial(true) {
-        Trial::Pending => {}
+    let trial = ota::trial(true);
+    match trial {
+        Trial::Pending => {
+            add_failed_run();
+            warn!(
+                "firmware: on trial; it confirms itself after {} s of healthy run, else restarts after {} min (a reset before starts the updater)",
+                CONFIRM_AFTER.as_secs(),
+                TRIAL_DEADLINE.as_secs() / 60
+            );
+        }
         Trial::NoRollback => {
             warn!("firmware: this image was selected by an update, but the bootloader has no rollback (0.4.4 or older)");
-            return;
         }
         Trial::Failed => {
             // Otadata says this image's trial failed already (a second entry
             // booted it again): neither confirmed nor recorded as good.
             error!("firmware: this image's trial failed before: restarting unconfirmed (the updater puts the last good release back)");
+            add_failed_run();
             restart_soon(10_000);
             return;
         }
-        Trial::Confirmed | Trial::Off => return record_good(),
+        Trial::Confirmed | Trial::Off => record_good(),
     }
-    warn!(
-        "firmware: on trial; it confirms itself after {} s of healthy run, else restarts after {} min (a reset before starts the updater)",
-        CONFIRM_AFTER.as_secs(),
-        TRIAL_DEADLINE.as_secs() / 60
-    );
+    if trial != Trial::Pending && fails() == 0 {
+        return;
+    }
     let spawned = spawn("fw-trial", 4096, Box::new(move || {
         loop {
             std::thread::sleep(Duration::from_secs(1));
@@ -231,18 +267,25 @@ pub fn confirm_when_healthy(healthy: impl Fn() -> bool + Send + 'static) {
                 break;
             }
             if up >= TRIAL_DEADLINE {
-                error!("firmware: not healthy within {} min of trial: restarting unconfirmed", TRIAL_DEADLINE.as_secs() / 60);
-                crate::mode::restart();
+                if trial == Trial::Pending {
+                    error!("firmware: not healthy within {} min of trial: restarting unconfirmed", TRIAL_DEADLINE.as_secs() / 60);
+                    crate::mode::restart();
+                }
+                // Not healthy: the failed runs stay counted.
+                return;
             }
         }
-        match ota::confirm() {
-            Ok(true) => {
-                warn!("firmware: confirmed");
-                record_good();
+        if trial == Trial::Pending {
+            match ota::confirm() {
+                Ok(true) => {
+                    warn!("firmware: confirmed");
+                    record_good();
+                }
+                Ok(false) => {}
+                Err(e) => warn!("firmware: {e}"),
             }
-            Ok(false) => {}
-            Err(e) => warn!("firmware: {e}"),
         }
+        clear_failed_runs();
     }));
     if let Err(e) = spawned {
         warn!("firmware: the trial thread: {e}");

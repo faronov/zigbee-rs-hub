@@ -764,6 +764,8 @@ fn main() {
     } else {
         #[cfg(feature = "app")]
         if update::safeboot_present() && update::to_safeboot(None, "crash loop").is_ok() {
+            // The updater boots it again ever more rarely while this goes on.
+            update::add_failed_run();
             crash_streak_reset();
             mode::restart();
         }
