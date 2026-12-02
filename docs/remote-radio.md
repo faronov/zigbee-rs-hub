@@ -248,14 +248,14 @@ UART's bytes, every client's bytes go to the UART):
   back byte-identical after the session.
 - A second ZRHP host on the bridge: the warning within about 10 s.
 - The radio's own network restored onto it through the hub: `owned`,
-  channel 25, the network map over the air (a router, LQI 135/138); after
+  the network map over the air (a router, LQI 135/138); after
   `hub/reboot` the network was `owned` and up again 11 s later.
 - The bridge stopped for 15 s and for 3 min: `hub/info` `radio`
   `disconnected`, the diagnostics name it, requests end by their
   deadlines; connected again 7–9 s after the bridge came back, the session
   resumed at once, the network map worked.
 - Back on the H2 (and the test's records replaced by the ones of before):
-  channel 17, PAN 0x1C06, the same devices.
+  the same network and devices.
 
 Z-Stack (ZNP): the Linux daemon built for macOS on a SONOFF ZBDongle-P
 (CC2652P, Koenkk's Z-Stack 3.x.0 20250321) behind the same kind of

@@ -58,8 +58,8 @@ $ zigbee-rs-hub --radio tcp://192.168.1.31:6638 --probe
 {
   "backend": "znp",
   "firmware": "Z-Stack 3.x.0 20250321 (MT 2.7.1, transport 2)",
-  "found": "TI Z-Stack NCP, Z-Stack 3.x.0 20250321 (MT 2.7.1, transport 2), IEEE 00124b0020cd1d7d",
-  "ieee": "00124b0020cd1d7d",
+  "found": "TI Z-Stack NCP, Z-Stack 3.x.0 20250321 (MT 2.7.1, transport 2), IEEE 00124b00xxxxxxxx",
+  "ieee": "00124b00xxxxxxxx",
   "probes": [{"error": "no EZSP answer: …", "probe": "ezsp"}, {"error": "no ZRHP session", "probe": "zrhp"}, {"error": null, "probe": "znp"}],
   "radio": "tcp://192.168.1.31:6638",
   "version": {"maint": 1, "major": 2, "minor": 7, "product": 1, "product_name": "Z-Stack 3.x.0", "revision": 20250321, "transport": 2}

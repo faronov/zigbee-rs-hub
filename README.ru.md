@@ -383,13 +383,13 @@ JTAG/флешу S3) пропадает** — см. «Восстановлени�
 
 ### USB-интерфейс
 
-VID 0x303a, PID 0x4002, серийный номер = заводской MAC S3 (например,
-`7CDFA1FE67F0`). macOS называет порты по серийному номеру и номеру интерфейса:
+VID 0x303a, PID 0x4002, серийный номер = заводской MAC S3 (12
+шестнадцатеричных цифр, ниже `<MAC>`). macOS называет порты по серийному номеру и номеру интерфейса:
 
 | Порт (на этой плате) | Назначение |
 |---|---|
-| `/dev/cu.usbmodem7CDFA1FE67F01` | CDC 0: прозрачный мост к UART H2 |
-| `/dev/cu.usbmodem7CDFA1FE67F03` | CDC 1: консоль управления (текст, любая скорость) |
+| `/dev/cu.usbmodem<MAC>1` | CDC 0: прозрачный мост к UART H2 |
+| `/dev/cu.usbmodem<MAC>3` | CDC 1: консоль управления (текст, любая скорость) |
 
 CDC 0:
 
@@ -478,14 +478,14 @@ TinyUSB застрял в коде моста на 5 с; перед этим о�
 
 ### Прошивка H2 через мост (для работы zrhp-ncp)
 
-Порт `/dev/cu.usbmodem7CDFA1FE67F01`, сброс esptool по умолчанию (у моста не
+Порт `/dev/cu.usbmodem<MAC>1`, сброс esptool по умолчанию (у моста не
 PID 0x1001, поэтому esptool использует классическую последовательность
 DTR/RTS (classic/UnixTight), которую мост переводит в EN/BOOT). ROM
 синхронизируется на 115 200, затем esptool переключается на скорость из `-b`:
 
 ```sh
-esptool --chip esp32h2 --port /dev/cu.usbmodem7CDFA1FE67F01 flash-id
-esptool --chip esp32h2 --port /dev/cu.usbmodem7CDFA1FE67F01 -b 460800 \
+esptool --chip esp32h2 --port /dev/cu.usbmodem<MAC>1 flash-id
+esptool --chip esp32h2 --port /dev/cu.usbmodem<MAC>1 -b 460800 \
   write-flash --flash-size 4MB 0x0 bootloader.bin 0x8000 partition-table.bin 0x10000 app.bin
 # --after hard-reset (default) boots the new image: RTS pulse with DTR released.
 ```
@@ -519,23 +519,23 @@ cargo test                                       # host tests: hub-core, hub-ncp
 (0.1.2 → 0.1.3, 2026-11-18):
 
 1. Консоль моста: `s3 usj` (или `s3 download`, или `stty -f
-   /dev/cu.usbmodem7CDFA1FE67F03 1200`). Порты моста исчезают, примерно через
-   1 с появляются `espusbjtag/303a:1001:7C_DF_A1_FE_67_F0` /
-   `uart/cu.usbmodem1474301`. Приложение продолжает работать с выключенным
+   /dev/cu.usbmodem<MAC>3 1200`). Порты моста исчезают, примерно через
+   1 с появляются `espusbjtag/303a:1001:<MAC_WITH_UNDERSCORES>` /
+   `uart/cu.usbmodem…`. Приложение продолжает работать с выключенным
    мостом.
 2. Защита записи в hwlab требует проверенный бэкап, совпадающий с текущим
    флешем, поэтому сначала снимите его (оба ядра на это время
    останавливаются), затем прошивайте:
 
    ```sh
-   hwlab target flash backup --yes --device espusbjtag/303a:1001:7C_DF_A1_FE_67_F0 --arg dir=$DIR
-   hwlab target flash program --yes --device espusbjtag/303a:1001:7C_DF_A1_FE_67_F0 \
+   hwlab target flash backup --yes --device espusbjtag/303a:1001:<MAC_WITH_UNDERSCORES> --arg dir=$DIR
+   hwlab target flash program --yes --device espusbjtag/303a:1001:<MAC_WITH_UNDERSCORES> \
      --config allow_flash=true --config allow_erase=true \
      --arg path=$HOME/.hwlab/artifacts/zigbee-rs-hub/tbr-bridge-<ver>-app.bin --arg address=0x20000 \
      --arg confirm=program-flash --arg backup=$DIR/esp-flash-5e4016-4096K-<sha>.bin
    ```
 3. Запустите её сбросом через RTS USJ с помощью плагина `uart` в hwlab (MCP):
-   `capture_start` на `uart/cu.usbmodem1474301` (115200, без настроек
+   `capture_start` на `uart/cu.usbmodem…` (the S3's USJ) (115200, без настроек
    `dtr`/`rts`), затем `device_invoke uart SerialTransport.set_lines
    {dtr:false, rts:false}`. Открытие порта выставляет обе линии; сброс DTR
    первым проходит как (DTR=0, RTS=1) = сброс, а отпускание RTS загружает
@@ -709,9 +709,9 @@ NCP: перезагрузка в мост с H2 в ROM-загрузчике, д�
 
 ```sh
 cargo run -p hubctl -- --sim status                     # simulated NCP
-cargo run -p hubctl -- --sim form --channel 17
-hubctl --serial /dev/cu.usbmodem7CDFA1FE67F01 --read-only status   # real NCP, observe only
-hubctl --serial … --store hubdata.bin form --channel 17            # store in a file
+cargo run -p hubctl -- --sim form --channel <11-26>
+hubctl --serial /dev/cu.usbmodem<MAC>1 --read-only status   # real NCP, observe only
+hubctl --serial … --store hubdata.bin form --channel <11-26>      # store in a file
 hubctl --serial … fw-update ncp.bin --version 0x00010100           # stream, trial boot, confirm
 hubctl --serial … soak 60                                          # echoes across NCP resets
 hubctl --serial /dev/ttyACM0 --baud 1000000 soak 60 --echo-size 64 --echo-depth 8   # larger frames, 8 echoes batched
@@ -757,12 +757,12 @@ CI собирает обе прошивки и проверяет `tbr-hub` на
 - Железо, 2026-11-20, `hubctl --read-only` на macOS через мост 0.2.2 к
   общему NCP на H2 (только короткие проверки): сессия на 921 600 за ~15 мс,
   `SYS_NEGOTIATE`/`SYS_GET_INFO` (прошивка 0.1.0, флеш 4 МБ, RTS/CTS), сеть
-  PAN 0x1C06 на канале 17 поднята, слоты (0: 0x00010000 работает, 1:
+  поднята, слоты (0: 0x00010000 работает, 1:
   0x00010001 неактивен), счётчики кадров; 200 `SYS_ECHO`, в среднем 11,4 мс,
   худшее 15 мс, без повторов (ACK от NCP приходит через ~7 мс после запроса
   через USB-мост; ядро хоста добавляет < 1 мс, 0,7 мс с симулированным NCP).
 - Железо, 2026-11-20 (плата передана для прогонов хаба; H2 — master-образ
-  NCP для BR, PAN 0x1C06, канал 17, присоединён датчик C6 0x93B2):
+  NCP для BR, сеть создана, присоединён тестовый датчик C6):
   - `hubctl` с хранилищем на macOS через мост: сеть NCP принята; прогон
     600 с с тремя сбросами H2 по EN из консоли моста показал, что NCP после
     перезагрузки сообщает сеть **созданной, но не запущенной**
@@ -875,7 +875,7 @@ DstStart/End/Shift, StandardTime, LocalTime, LastSetTime) для термост�
 чтения получают отказ «low memory». Сохранённые результаты задач занимают
 не больше 8 КБ. На плате hwlab (2026-11-21) работают
 `hub/system`, `hub/logs`, `hub/reboot`, карта сети (C6 как ребёнок
-координатора), бэкап и смена канала 17 → 25 → 17 (около 9 с каждая, C6
+координатора), бэкап и смена канала на другой и обратно (около 9 с каждая, C6
 перешёл следом в течение минуты); `hub/wifi/set` и `hub/mode/set` на общей
 плате не проверялись. Первый вызов `network/diagnostics` там исчерпал кучу
 (минимум свободной памяти 12,7 КБ, затем abort и перезагрузка: результат
@@ -1215,8 +1215,8 @@ Wi-Fi (по умолчанию в ESP-IDF) выключено: хаб питае
 есть WebSocket Home Assistant). После этого: ping/pong WebSocket — медиана
 27 мс, `hub/info` — медиана 57 мс, p90 73 мс (собственный Wi-Fi Mac: ~17 мс
 до точки доступа). PTA: образ NCP на H2 его не реализует (нет возможности
-`PTA_COEX`), поэтому `coex_enable` не отправляется; Wi-Fi на канале 11,
-Zigbee на 17 (не пересекаются). На macOS защита локальной сети может не
+`PTA_COEX`), поэтому `coex_enable` не отправляется; Wi-Fi и Zigbee
+были на непересекающихся каналах. На macOS защита локальной сети может не
 пускать неподписанный `hubctl` к адресам LAN («No route to host», хотя
 `curl` работает): разрешите его в Системных настройках или пробросьте через
 `nc` на localhost.
