@@ -47,7 +47,7 @@ install instructions and the list of merged pull requests. A pre-release
 
 ### New
 
-- **Install codes** (API 1.9, [`docs/install-codes.md`](docs/install-codes.md)):
+- **Install codes** (API 1.10, [`docs/install-codes.md`](docs/install-codes.md)):
   devices that join only with their install code's key (Bosch,
   Schneider/Wiser, Danfoss, Legrand, Ubisys …) pair on the EmberZNet
   (EZSP) and Z-Stack (ZNP) backends. Network › *Install code…* takes the

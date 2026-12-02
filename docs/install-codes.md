@@ -11,7 +11,7 @@ trust center sends the network key encrypted with the well-known key
 
 - Web UI: Network › **Install code…** next to *Permit join*.
 - API: `network/install_code/add`, `/remove`, `/list` and
-  `network/permit_join` `install_code_only` (API 1.9,
+  `network/permit_join` `install_code_only` (API 1.10,
   [device-support 14.6](device-support.md#146-network-and-hub-maintenance-api-12)).
 - MQTT: Zigbee2MQTT's `bridge/request/install_code/add`
   ([14.10](device-support.md#1410-mqtt-bridge-zigbee2mqtt-compatible-api-13)).
