@@ -22,6 +22,9 @@ pub const INDEX_HTML_GZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/index
 // (gateway + advanced + OTA), so an ordinary UI change fits without a
 // budget change: when raised to 46 and 62 KiB (with the automation
 // editor's rows), about 6 KiB on the page, 7 KiB in all, 1 KiB per module.
+// A smaller compression keeps the margins it found: Zopfli (`bundle::gzip`,
+// some 1.7 KB less on the page and 2 KB in all) lowered the page and total
+// budgets by 2 KiB, so the bytes it saved stay saved.
 // The budgets only make growth deliberate; the firmware image's slot
 // (`tools/make-app-image.sh` `MAX_APP_BYTES`; 186 144 B, about 182 KiB,
 // free in the 8 MB S3 image at 0.4.4) is the hard limit. A change that
@@ -34,9 +37,9 @@ pub const INDEX_HTML_GZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/index
 /// device page's event entities and the catalog update before shards;
 /// since then the rare tabs are [`MODULES`]; from 36 KiB for the entity
 /// icons, some 5.3 KiB; from 40 KiB for the automation editor's rows, some
-/// 1.3 KiB; from 42 KiB to restore the headroom above); it counts in the
-/// firmware image.
-pub const PAGE_BUDGET: usize = 46 * 1024;
+/// 1.3 KiB; from 42 KiB to restore the headroom above; lowered from 46 KiB
+/// with Zopfli); it counts in the firmware image.
+pub const PAGE_BUDGET: usize = 44 * 1024;
 
 /// Budgets of the compressed modules (in any variant): Converters,
 /// Catalog, the ZCL console, Updates, the migration wizard, the device
@@ -60,14 +63,14 @@ pub const MODULE_BUDGETS: [(&str, usize); 8] = [
 /// from 44 KiB for the migration wizard's module, from 48 KiB for the
 /// entity icons, from 54 KiB for the automation editor's rows, from 56
 /// KiB, where the largest variant had under 1 KiB left, to restore the
-/// headroom above).
-pub const TOTAL_BUDGET: usize = 62 * 1024;
+/// headroom above; lowered from 62 KiB with Zopfli).
+pub const TOTAL_BUDGET: usize = 60 * 1024;
 
 /// [`TOTAL_BUDGET`] of the developer edition ("devtools": feature `dev`,
 /// the `tbr-hub-<ver>-8mb-devtools` and Dongle-M devtools images), with
-/// room for its developer tools (raised from 64 and 68 KiB with
-/// [`TOTAL_BUDGET`]).
-pub const DEV_TOTAL_BUDGET: usize = 76 * 1024;
+/// room for its developer tools (raised from 64 and 68 KiB, lowered from
+/// 76 KiB, with [`TOTAL_BUDGET`]).
+pub const DEV_TOTAL_BUDGET: usize = 74 * 1024;
 
 /// Strong ETag of [`INDEX_HTML_GZ`], with its quotes.
 pub const ETAG: &str = include_str!(concat!(env!("OUT_DIR"), "/etag"));
@@ -262,21 +265,33 @@ mod tests {
 
     /// The page (the core) within [`PAGE_BUDGET`], each module within its
     /// budget and all of them within the total budget, in every variant
-    /// (compressed as `build.rs` does); `--nocapture` prints the sizes.
+    /// (compressed as `build.rs` does, each variant on its own thread:
+    /// Zopfli takes about a second a variant); `--nocapture` prints the
+    /// sizes.
     #[test]
     fn every_variant_fits_its_budgets() {
+        let sizes: Vec<(Features, usize, Vec<(&str, usize)>)> = std::thread::scope(|s| {
+            let jobs: Vec<_> = Features::all()
+                .into_iter()
+                .map(|f| {
+                    s.spawn(move || {
+                        let b = build(f);
+                        let modules = b.modules.iter().map(|m| (m.name, bundle::gzip(m.js.as_bytes()).len())).collect();
+                        (f, bundle::gzip(b.page.as_bytes()).len(), modules)
+                    })
+                })
+                .collect();
+            jobs.into_iter().map(|j| j.join().unwrap()).collect()
+        });
         std::eprintln!("variant: page + modules = total (gzip, B)");
-        for f in Features::all() {
-            let b = build(f);
-            let page = bundle::gzip(b.page.as_bytes()).len();
+        for (f, page, modules) in sizes {
             let mut total = page;
             let mut row = format!("page {page}");
-            for m in &b.modules {
-                let gz = bundle::gzip(m.js.as_bytes()).len();
-                let budget = MODULE_BUDGETS.iter().find(|(n, _)| *n == m.name).expect("a module budget").1;
-                assert!(gz <= budget, "{f:?}: module {} {gz} B compressed, budget {budget}", m.name);
+            for (name, gz) in modules {
+                let budget = MODULE_BUDGETS.iter().find(|(n, _)| *n == name).expect("a module budget").1;
+                assert!(gz <= budget, "{f:?}: module {name} {gz} B compressed, budget {budget}");
                 total += gz;
-                row.push_str(&format!(" + {} {gz}", m.name));
+                row.push_str(&format!(" + {name} {gz}"));
             }
             assert!(page <= PAGE_BUDGET, "{f:?}: page {page} B compressed");
             let limit = if f.dev { DEV_TOTAL_BUDGET } else { TOTAL_BUDGET };
