@@ -80,8 +80,9 @@ LAYOUTS = [
         "app_partition": "app",
         "max_app": 2944 * 1024,
         "target": "target",
-        # `mqtt-lite` implies `mqtt`; no remote radio (--no-default-features).
-        "features": ["mqtt", "mqtt-lite"],
+        # `mqtt-lite` implies `mqtt`; no remote radio (--no-default-features); Rust logs up to
+        # Warn (`log-warn`: the Info lines compiled out).
+        "features": ["log-warn", "mqtt", "mqtt-lite"],
         "note": "Safeboot layout: the updater (832 KiB), one 2 944 KiB app slot, 256 KiB hubdata (host "
         "store journal 128 KiB, the device catalog on demand only, no core dump partition); the MQTT bridge "
         "on its own client, no TLS in the hub (updates and their check through the updater, the web UI and "

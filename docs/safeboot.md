@@ -46,6 +46,10 @@ What the 4 MB layout leaves out, to fit the updater:
   device needs one, through Home Assistant or the web UI, with the generic
   fallback until then.
 - **`remote-radio` off** (the board has its own H2), as are EZSP and ZNP.
+- **Rust logs up to Warn** (tbr-hub feature `log-warn`, about 28 KB):
+  `hub/logs` and a crash report's log keep the warnings and errors
+  (network, channel, NCP and Wi-Fi changes, firmware updates, reboots);
+  Info lines (joins, the hub's progress) are compiled out.
 - **The journal stays at 128 KiB** (no extension): with compact device
   records that is about 100 devices.
 

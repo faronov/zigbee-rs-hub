@@ -2,8 +2,8 @@
 # Builds tbr-hub for every image (CI and hub-release.yml): the 8 MB
 # images with MQTT, the advanced console and the Zigbee device OTA server
 # with its image store, the 4 MB images (docs/safeboot.md: no TLS, no
-# remote radio) with the MQTT bridge's own client (`mqtt-lite`) and
-# without the console and Zigbee OTA, and, once firmware/hub has the
+# remote radio, Rust logs up to Warn: `log-warn`) with the MQTT bridge's
+# own client (`mqtt-lite`) and without the console and Zigbee OTA, and, once firmware/hub has the
 # feature `dev`, the 8 MB developer edition ("devtools": the 8 MB image
 # with `dev`), each for quad and octal PSRAM; then the updater
 # (firmware/safeboot, one image for both: no PSRAM) in target-safeboot;
@@ -72,7 +72,7 @@ for psram in quad octal; do
   fi
   # Last, so that target[-opi] holds the 4 MB ELF.
   if [ "$layout" = all ] || [ "$layout" = 4mb ]; then
-    CARGO_TARGET_DIR="$target" cargo build --release --no-default-features --features zrhp,app,mqtt-lite ${cargo_args[@]+"${cargo_args[@]}"}
+    CARGO_TARGET_DIR="$target" cargo build --release --no-default-features --features zrhp,app,mqtt-lite,log-warn ${cargo_args[@]+"${cargo_args[@]}"}
   fi
 done
 # The updater: its own sdkconfig (firmware/safeboot/sdkconfig.defaults) and target dir.

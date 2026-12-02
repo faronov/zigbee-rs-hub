@@ -362,7 +362,7 @@ jobs:
         run: ../../tools/ci-retry-download.sh cargo build --release --no-default-features --features zrhp,app,mqtt
       - name: Build tbr-hub with the remote radio on the 4 MB features (in no image; kept in target-4mb-rr/, measured against the 4 MB image below)
         run: |
-          (cd firmware/hub && ../../tools/ci-retry-download.sh cargo build --release --features mqtt-lite)
+          (cd firmware/hub && ../../tools/ci-retry-download.sh cargo build --release --features mqtt-lite,log-warn)
           mkdir -p target-4mb-rr/xtensa-esp32s3-espidf/release
           cp target/xtensa-esp32s3-espidf/release/tbr-hub target-4mb-rr/xtensa-esp32s3-espidf/release/
       - name: Build tbr-hub with the EZSP backend for a remote radio (option ezsp, in no image, about 190 KB more than the slots have left)
@@ -375,7 +375,7 @@ jobs:
           grep -qx 'target_feature="s32c1i"' <<<"$default"
           if grep -qx 'target_feature="s32c1i"' <<<"$flagged"; then echo "-s32c1i did not remove the feature"; exit 1; fi
           grep -q '"target-feature=-s32c1i"' firmware/hub/.cargo/config.toml
-      - name: Build tbr-hub (8 MB images with MQTT, the advanced console and Zigbee OTA with its image store; the 8 MB developer edition, devtools, feature dev; 4 MB images with mqtt-lite only, no remote radio; quad and octal PSRAM) and the updater (zrh-safeboot)
+      - name: Build tbr-hub (8 MB images with MQTT, the advanced console and Zigbee OTA with its image store; the 8 MB developer edition, devtools, feature dev; 4 MB images with mqtt-lite only, Rust logs up to Warn (log-warn), no remote radio; quad and octal PSRAM) and the updater (zrh-safeboot)
         run: tools/ci-retry-download.sh tools/build-hub-firmware.sh
       - name: No S32C1I compare-and-set in the images' Rust code (every tbr-hub ELF a release packages, release-images.py --list-elfs)
         run: |
