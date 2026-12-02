@@ -67,6 +67,7 @@ impl Info {
             "setting": cfg.backend.as_str(),
             "baud": cfg.baud,
             "flow": cfg.flow.as_str(),
+            "write_chunk": cfg.write_chunk.to_string(),
             "reset": cfg.reset.as_str(),
         });
         Info {
@@ -95,6 +96,7 @@ impl Info {
                 "reopens": st.reopens,
                 "lost_s": st.lost_for.map(|d| d.as_secs()),
                 "last_error": st.last_error,
+                "write_chunk": s.write_chunk(),
             });
         }
         if let Some(l) = &self.ezsp_link {
@@ -275,8 +277,10 @@ pub fn start(cfg: &Config, data: &DataDir, store: Store, rng: Rng) -> Result<Sta
                     };
                     format!("{e}{hint}")
                 })?;
+            let chunking = cfg.write_chunk.resolve(path);
+            link.set_write_chunk(chunking.bytes);
             log::info!(
-                "radio: {path} at {} Bd, flow {}, reset {}",
+                "radio: {path} at {} Bd, flow {}, reset {}, {chunking}",
                 cfg.baud,
                 cfg.flow.as_str(),
                 cfg.reset.as_str()

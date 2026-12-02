@@ -745,6 +745,7 @@ hubctl --serial /dev/cu.usbmodem7CDFA1FE67F01 --read-only status   # real NCP, o
 hubctl --serial … --store hubdata.bin form --channel 17            # store in a file
 hubctl --serial … fw-update ncp.bin --version 0x00010100           # stream, trial boot, confirm
 hubctl --serial … soak 60                                          # echoes across NCP resets
+hubctl --serial /dev/ttyACM0 --baud 1000000 soak 60 --echo-size 64 --echo-depth 8   # larger frames, 8 echoes batched
 ```
 
 `--read-only` sends nothing that changes the NCP: handshake, negotiation
