@@ -1467,6 +1467,68 @@ fn the_no_psram_profile_keeps_no_network_map() {
     app.shutdown();
 }
 
+/// A large backup is kept with its devices packed (~30 B each instead of
+/// ~160) and in parts (no value of the journal larger than a sector, so
+/// its reserve does not grow with the network), and returned as it was; a
+/// smaller one replaces it, parts and all.
+#[test]
+fn a_large_backup_is_kept_in_parts() {
+    let r = rig(Store::volatile());
+    let app = admin_app(&r, None);
+    let (sid, rx) = session(&app);
+    form(&app, sid, &rx, 17);
+    let devs: Vec<[u8; 8]> = (0..160u8).map(|i| [i, 0xB3, 0xA2, 0x01, 0x00, 0x8D, 0x15, 0x00]).collect();
+    r.sim.with(|s| {
+        s.table_devices = devs.iter().enumerate().map(|(i, d)| (*d, 0x1000 + i as u16, Some(0x80))).collect();
+        s.link_keys = devs.iter().map(|d| (*d, [0x42; 16])).collect();
+    });
+    let backup = ok(&call(&app, sid, &rx, 1, json!({"type": "network/backup"}))).clone();
+    assert_eq!(backup["devices"].as_array().unwrap().len(), 160);
+    let state = r.ncp.store_state();
+    let stored: u32 = state.kv.iter().filter(|(k, _)| k.starts_with("bkp/last")).map(|(_, e)| e.len).sum();
+    assert!(stored * 3 < backup.to_string().len() as u32, "packed: {stored} B");
+    let parts: Vec<&String> = state.kv.keys().filter(|k| k.starts_with("bkp/last/")).collect();
+    assert!(parts.len() > 1, "{parts:?}");
+    assert!(state.kv.values().all(|e| e.len as usize <= hub_store::kv::PART.max(1024)), "no value larger than a part");
+    let last = call(&app, sid, &rx, 2, json!({"type": "network/backup/last"}));
+    assert_eq!(ok(&last)["backup"], backup);
+    r.sim.with(|s| s.table_devices.truncate(1));
+    let small = ok(&call(&app, sid, &rx, 3, json!({"type": "network/backup"}))).clone();
+    assert!(!r.ncp.store_state().kv.keys().any(|k| k.starts_with("bkp/last/")), "parts deleted");
+    assert_eq!(ok(&call(&app, sid, &rx, 4, json!({"type": "network/backup/last"})))["backup"], small);
+    app.shutdown();
+}
+
+/// A full store keeps taking the backup in parts no larger than the last
+/// one; one it cannot take is still answered, the last one stays.
+#[test]
+fn a_full_store_still_answers_the_backup() {
+    let r = rig(Store::volatile());
+    let app = admin_app(&r, None);
+    let (sid, rx) = session(&app);
+    form(&app, sid, &rx, 17);
+    let devs: Vec<[u8; 8]> = (0..200u8).map(|i| [i, 0xB3, 0xA2, 0x01, 0x00, 0x8D, 0x15, 0x00]).collect();
+    let net = |n: usize| {
+        r.sim.with(|s| {
+            s.table_devices = devs[..n].iter().enumerate().map(|(i, d)| (*d, 0x1000 + i as u16, Some(0x80))).collect();
+            s.link_keys = devs[..n].iter().map(|d| (*d, [0x42; 16])).collect();
+        })
+    };
+    net(160);
+    ok(&call(&app, sid, &rx, 1, json!({"type": "network/backup"})));
+    let filled = r.ncp.with_store(|s| (0..2000u32).take_while(|i| s.kv_put(&format!("x/{i:04}"), &[*i as u8; 260]).is_ok()).count());
+    assert!(r.ncp.with_store(|s| s.stats().refusing), "full after {filled}");
+    net(159);
+    let same = ok(&call(&app, sid, &rx, 2, json!({"type": "network/backup"}))).clone();
+    assert_eq!(same["devices"].as_array().unwrap().len(), 159);
+    assert_eq!(ok(&call(&app, sid, &rx, 3, json!({"type": "network/backup/last"})))["backup"], same, "rewritten");
+    net(200);
+    let larger = ok(&call(&app, sid, &rx, 4, json!({"type": "network/backup"}))).clone();
+    assert_eq!(larger["devices"].as_array().unwrap().len(), 200, "answered, not stored");
+    assert_eq!(ok(&call(&app, sid, &rx, 5, json!({"type": "network/backup/last"})))["backup"], same, "the last one stays");
+    app.shutdown();
+}
+
 #[test]
 fn backup_then_restore_onto_a_fresh_ncp_in_batches() {
     let r = rig(Store::volatile());
@@ -2126,7 +2188,8 @@ fn last_values_are_kept_over_a_restart() {
     // A clean stop writes them at once (else every 10 min).
     app.shutdown();
     let kept = r.ncp.with_store(|s| s.kv_get("st/zb:00158d0001a2b3c4")).expect("kept");
-    let kept: J = serde_json::from_slice(&kept).unwrap();
+    assert_eq!(kept[0], hub_devices::record::last::MAGIC, "compact");
+    let kept = crate::laststate::decode(&kept).unwrap();
     assert_eq!((kept["lqi"].as_u64(), kept["rssi"].as_i64()), (Some(177), Some(-61)));
     assert!(kept["seen"].as_i64().unwrap() > 1_700_000_000_000, "Unix ms: {kept}");
 

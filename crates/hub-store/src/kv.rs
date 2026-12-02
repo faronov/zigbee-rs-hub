@@ -38,8 +38,9 @@ pub enum Scope {
     Backend,
 }
 
-/// Network-scoped prefixes (a trailing `/`) and keys.
-const NETWORK: &[&str] = &["dev/", "st/", "grp/", "bnd/", "auto/", "ota/d/", "bkp/last", "removed"];
+/// Network-scoped prefixes (a trailing `/`) and keys (`bkp/last/`: the
+/// parts of a large last backup, [`put_large`]).
+const NETWORK: &[&str] = &["dev/", "st/", "grp/", "bnd/", "auto/", "ota/d/", "bkp/last", "bkp/last/", "removed"];
 const BACKEND: &[&str] = &["cfg/tx_power", "zrhp/", "ezsp/", "znp/"];
 
 fn listed(key: &str, list: &[&str]) -> bool {
@@ -88,6 +89,13 @@ pub trait Kv {
     }
     /// Store `value` under `key` (skipped when identical).
     fn put(&mut self, key: &str, value: &[u8]) -> io::Result<()>;
+    /// [`Kv::put`] of a value whose write frees `freed` bytes of other
+    /// values deleted right after it (the previous parts of a value in
+    /// parts, [`put_large`]): a full store takes it as if it replaced them.
+    fn put_freeing(&mut self, key: &str, value: &[u8], freed: usize) -> io::Result<()> {
+        let _ = freed;
+        self.put(key, value)
+    }
     /// Remove `key`.
     fn delete(&mut self, key: &str) -> io::Result<()>;
     /// Access to the network-scoped records.
@@ -137,6 +145,10 @@ impl Kv for Guarded<'_> {
         self.writable(key)?;
         self.kv.put(key, value)
     }
+    fn put_freeing(&mut self, key: &str, value: &[u8], freed: usize) -> io::Result<()> {
+        self.writable(key)?;
+        self.kv.put_freeing(key, value, freed)
+    }
     fn delete(&mut self, key: &str) -> io::Result<()> {
         self.writable(key)?;
         self.kv.delete(key)
@@ -179,6 +191,112 @@ pub fn with<S: KvStore + ?Sized, R>(store: &S, f: impl FnOnce(&mut dyn Kv) -> R)
     out.expect("KvStore::with_kv must call its closure")
 }
 
+/// Values longer than this are stored in parts ([`put_large`]).
+pub const PART: usize = 3584;
+
+/// First byte of the index of a value stored in parts (never `{`).
+const PARTS: u8 = 0xBA;
+
+/// A large value's index: `[PARTS, generation, parts u16, length u32,
+/// FNV-1a u32]`.
+fn parts_index(v: &[u8]) -> Option<(u8, usize, usize, u32)> {
+    let [PARTS, g, n0, n1, l0, l1, l2, l3, h0, h1, h2, h3] = *v else { return None };
+    Some((g, usize::from(u16::from_le_bytes([n0, n1])), u32::from_le_bytes([l0, l1, l2, l3]) as usize, u32::from_le_bytes([h0, h1, h2, h3])))
+}
+
+fn fnv32(b: &[u8]) -> u32 {
+    b.iter().fold(0x811C_9DC5, |h, x| (h ^ u32::from(*x)).wrapping_mul(0x0100_0193))
+}
+
+fn part_key(key: &str, generation: u8, i: usize) -> String {
+    format!("{key}/{generation}/{i}")
+}
+
+/// Stores `value` under `key`; one longer than [`PART`] as parts
+/// `key/<generation>/<i>` and then, under `key`, an index naming them, so
+/// that no value the journal holds is larger than a sector and its
+/// reserve (twice its largest value) stays small however large the value
+/// (a network backup grows ~100 B per device). The new parts are written
+/// before the index that names them and the previous ones deleted after
+/// it: a power cut leaves the old value or the new one. Parts no index
+/// names are deleted.
+#[inline(never)]
+pub fn put_large(s: &mut dyn Kv, key: &str, value: &[u8]) -> io::Result<()> {
+    let old_value = s.get(key);
+    let old = old_value.as_deref().and_then(parts_index);
+    // What the previous value frees under other keys once it is replaced
+    // (the journal counts a value replaced under the same key): its parts,
+    // or a whole value the index of new parts replaces. A full store takes
+    // a value no larger, in parts or not.
+    let (parts, whole) = match old {
+        Some((_, _, len, _)) => (len, 0),
+        None => (0, old_value.as_ref().map_or(0, Vec::len)),
+    };
+    drop(old_value);
+    let mut generation = None;
+    if value.len() <= PART {
+        s.put_freeing(key, value, parts)?;
+    } else {
+        let hash = fnv32(value);
+        let g = match old {
+            Some((_, _, len, h)) if len == value.len() && h == hash => return Ok(()),
+            Some((g, ..)) => g.wrapping_add(1),
+            None => 0,
+        };
+        if let Err(e) = put_parts(s, key, g, value, hash, parts + whole) {
+            // Refused part way (a full store): the parts written go too.
+            for k in s.keys(&format!("{key}/{g}/")) {
+                let _ = s.delete(&k);
+            }
+            return Err(e);
+        }
+        generation = Some(g);
+    }
+    let mine = generation.map(|g| format!("{key}/{g}/"));
+    for k in s.keys(&format!("{key}/")) {
+        if mine.as_deref().is_none_or(|m| !k.starts_with(m)) {
+            s.delete(&k)?;
+        }
+    }
+    Ok(())
+}
+
+/// The value of `key` stored by [`put_large`] (`None` also when a part is
+/// missing or does not match the index).
+#[inline(never)]
+pub fn get_large(s: &dyn Kv, key: &str) -> Option<Vec<u8>> {
+    let v = s.get(key)?;
+    let Some((generation, n, len, hash)) = parts_index(&v) else { return Some(v) };
+    let mut out = Vec::new();
+    for i in 0..n {
+        out.extend_from_slice(&s.get(&part_key(key, generation, i))?);
+    }
+    (out.len() == len && fnv32(&out) == hash).then_some(out)
+}
+
+/// Deletes `key` and its parts ([`put_large`]).
+/// The parts of `value` (generation `g`), then its index.
+fn put_parts(s: &mut dyn Kv, key: &str, g: u8, value: &[u8], hash: u32, mut freed: usize) -> io::Result<()> {
+    let mut n = 0u16;
+    for part in value.chunks(PART) {
+        s.put_freeing(&part_key(key, g, n.into()), part, freed)?;
+        freed = freed.saturating_sub(part.len());
+        n += 1;
+    }
+    let [n0, n1] = n.to_le_bytes();
+    let [l0, l1, l2, l3] = (value.len() as u32).to_le_bytes();
+    let [h0, h1, h2, h3] = hash.to_le_bytes();
+    s.put(key, &[PARTS, g, n0, n1, l0, l1, l2, l3, h0, h1, h2, h3])
+}
+
+pub fn delete_large(s: &mut dyn Kv, key: &str) -> io::Result<()> {
+    s.delete(key)?;
+    for k in s.keys(&format!("{key}/")) {
+        s.delete(&k)?;
+    }
+    Ok(())
+}
+
 impl Kv for Store {
     fn get(&self, key: &str) -> Option<Vec<u8>> {
         self.kv_get(key)
@@ -191,6 +309,9 @@ impl Kv for Store {
     }
     fn put(&mut self, key: &str, value: &[u8]) -> io::Result<()> {
         self.kv_put(key, value)
+    }
+    fn put_freeing(&mut self, key: &str, value: &[u8], freed: usize) -> io::Result<()> {
+        self.kv_put_freeing(key, value, freed)
     }
     fn delete(&mut self, key: &str) -> io::Result<()> {
         self.kv_delete(key)
@@ -223,6 +344,89 @@ mod tests {
         let keys: Vec<String> = with(dyn_store, |kv| kv.keys("a/"));
         assert_eq!(keys, ["a/2"]);
         assert_eq!(with(&store, |kv| kv.get("b/1")), Some(b"z".to_vec()));
+    }
+
+    /// A value larger than a part is stored in parts, read back whole,
+    /// and replaced without leaving parts behind; a power cut before its
+    /// index leaves the previous value.
+    #[test]
+    fn large_values_are_stored_in_parts() {
+        let mut s = Store::volatile();
+        let big = |n: usize, seed: u8| (0..n).map(|i| (i as u8).wrapping_mul(seed)).collect::<Vec<u8>>();
+        let a = big(3 * PART + 10, 7);
+        put_large(&mut s, "bkp/last", &a).unwrap();
+        assert_eq!(s.kv_keys("bkp/last/"), ["bkp/last/0/0", "bkp/last/0/1", "bkp/last/0/2", "bkp/last/0/3"]);
+        assert!(s.kv_keys("bkp/last").iter().all(|k| s.kv_get(k).unwrap().len() <= PART));
+        assert_eq!(get_large(&s, "bkp/last"), Some(a.clone()));
+        let writes = s.stats().appended;
+        put_large(&mut s, "bkp/last", &a).unwrap();
+        assert_eq!(s.stats().appended, writes, "unchanged: nothing written");
+        let b = big(PART + 1, 11);
+        put_large(&mut s, "bkp/last", &b).unwrap();
+        assert_eq!(s.kv_keys("bkp/last/"), ["bkp/last/1/0", "bkp/last/1/1"]);
+        assert_eq!(get_large(&s, "bkp/last"), Some(b.clone()));
+        // Cut after the parts, before the index: the old value, and the
+        // stray parts go with the next write.
+        s.kv_put("bkp/last/2/0", &a[..PART]).unwrap();
+        assert_eq!(get_large(&s, "bkp/last"), Some(b.clone()));
+        put_large(&mut s, "bkp/last", b"{}").unwrap();
+        assert_eq!((s.kv_keys("bkp/last/"), get_large(&s, "bkp/last")), (vec![], Some(b"{}".to_vec())));
+        // A part that does not match: no value.
+        put_large(&mut s, "bkp/last", &a).unwrap();
+        s.kv_put("bkp/last/0/1", b"x").unwrap();
+        assert_eq!(get_large(&s, "bkp/last"), None);
+        delete_large(&mut s, "bkp/last").unwrap();
+        assert!(s.kv_keys("bkp/last").is_empty());
+        assert_eq!(scope("bkp/last/3/1"), Scope::Network);
+    }
+
+    /// On a full store a value in parts is rewritten as long as it is no
+    /// larger than the one it replaces (its parts count as freed) and both
+    /// fit outside the reserve until the old one goes; else it is refused,
+    /// the previous one stays and no part of the new one is left.
+    #[test]
+    fn a_full_store_takes_a_large_value_no_larger_than_the_last() {
+        let open = || Store::open(Box::new(crate::MemFlash::new(32, 4096))).unwrap();
+        let mut s = open();
+        let big = |n: usize, seed: u8| (0..n).map(|i| (i as u8).wrapping_mul(seed) ^ seed).collect::<Vec<u8>>();
+        let fill = |s: &mut Store, from: u32| {
+            let mut i = from;
+            while s.kv_put(&format!("dev/{i:05}"), &big(260, i as u8)).is_ok() {
+                i += 1;
+                assert!(i < from + 1000, "never full");
+            }
+            assert!(s.stats().refusing, "full after {i} records");
+            i
+        };
+        put_large(&mut s, "bkp/last", &big(9000, 3)).unwrap();
+        let n = fill(&mut s, 0);
+        for (len, seed) in [(9000, 5), (9000, 6), (6000, 7), (6000, 8)] {
+            put_large(&mut s, "bkp/last", &big(len, seed)).unwrap_or_else(|e| panic!("{len} B: {e}"));
+            assert_eq!(get_large(&s, "bkp/last"), Some(big(len, seed)), "{len} B");
+        }
+        fill(&mut s, n);
+        let e = put_large(&mut s, "bkp/last", &big(9000, 9)).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::StorageFull, "larger than the last");
+        assert_eq!(get_large(&s, "bkp/last"), Some(big(6000, 8)), "the last one stays");
+        assert_eq!(s.keys("bkp/last/").len(), 2, "{:?}", s.keys("bkp/last/"));
+
+        let mut s = open();
+        put_large(&mut s, "bkp/last", &big(20_000, 3)).unwrap();
+        fill(&mut s, 0);
+        let e = put_large(&mut s, "bkp/last", &big(20_000, 4)).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::StorageFull, "both would take the reserve");
+        assert_eq!(get_large(&s, "bkp/last"), Some(big(20_000, 3)));
+        assert!(s.keys("bkp/last/").iter().all(|k| k.starts_with("bkp/last/0/")), "{:?}", s.keys("bkp/last/"));
+
+        // A whole value replaced by one under the same key is counted once.
+        let mut s = open();
+        put_large(&mut s, "bkp/last", &big(1500, 3)).unwrap();
+        fill(&mut s, 0);
+        let e = put_large(&mut s, "bkp/last", &big(3000, 4)).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::StorageFull, "twice the last");
+        put_large(&mut s, "bkp/last", &big(1500, 5)).unwrap();
+        assert_eq!(get_large(&s, "bkp/last"), Some(big(1500, 5)));
+        assert!(s.stats().fill_pct() <= 100, "{}", s.stats().fill_pct());
     }
 
     #[test]

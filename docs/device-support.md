@@ -3046,7 +3046,23 @@ such a device answers `not_found` saying so; with `force` it deletes the
 stored record and the device's last values, and the device is asked to
 leave when it is heard. `hubctl store export STORE` gives the records as
 portable JSON (device records as their JSON snapshots) and `hubctl store
-import STORE FILE` stores such a document again.
+import STORE FILE` stores such a document again. The last values (`st/<device id>`) are
+compact too (`hub_devices::record::last`: times as differences from
+`seen`, common entity keys as one byte; ~70 B where their JSON took
+~360 B); JSON ones of earlier releases are read and stored compact by the
+next save. The last backup (`bkp/last`) and the replaced networks'
+(`bkp/replaced/<ext_pan_id>`) keep their devices packed (`ocb::pack`:
+~30 B per device with a link key, where the file's text takes ~160 B;
+`network/backup/last` returns the same text) and, when that is larger
+than 3.5 KB, in parts (`<key>/<generation>/<i>`, the index under the key
+written last): no value of the journal is larger than a sector, so the
+room it keeps free to compact its largest value (twice that value) no
+longer grows with the network. A full store still takes a backup no
+larger than the one it replaces (whose parts are deleted once the new
+one is written) while both fit outside that room; a backup it cannot
+take is still answered (`network/backup`), the last one stays.
+`hubctl store export` puts a backup's parts together (a damaged one, as
+stored: `{"hex", "error"}`), and import stores only backups in parts.
 
 **Background jobs.** `network/energy_scan`, `network/active_scan` and
 `network/topology` (with `refresh`) answer at once with `{job, kind,

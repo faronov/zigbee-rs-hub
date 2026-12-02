@@ -314,6 +314,17 @@ install instructions and the list of merged pull requests. A pre-release
   `app.registry_unreadable`, `registry_unreadable_keys`); neither the
   NCP's device tables nor a rejoin replace it, only pairing the device
   again; `devices/remove` with `force` deletes it.
+- **Last values and backups smaller too.** A device's last values
+  (`st/`, shown after a restart until it reports) take ~70 B instead of
+  ~360 B, and the kept network backups store their devices in ~30 B each
+  instead of ~160 B, in parts of at most 3.5 KB: the journal's reserve
+  (room kept free to compact its largest value) no longer grows with the
+  network. With the compact device records the host store holds about
+  6× as many devices: ~210 on the 4 MB Thread BR board (was ~35) and
+  ~580 on the 8 MB one, the Dongle Max and the SLZB-06 (was ~100), for
+  typical devices (#140's model). A full store still takes a new backup
+  no larger than the last, and `network/backup` answers one it cannot
+  store.
 
 ### Fixes
 

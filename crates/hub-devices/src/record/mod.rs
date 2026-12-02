@@ -32,7 +32,8 @@
 //! Untrusted bytes (a damaged or foreign value) give an [`Error`], never a
 //! panic, and allocate no more than their length justifies.
 
-mod wire;
+pub mod last;
+pub mod wire;
 
 pub use wire::Error;
 use wire::{R, W};

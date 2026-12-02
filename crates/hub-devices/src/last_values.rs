@@ -1,6 +1,6 @@
 //! The last known values of a device (entity states, `last_seen`, LQI,
-//! RSSI) as a small JSON text, for the app to keep in the host store and
-//! hand back after a restart. Restored states are marked: the API shows
+//! RSSI) as a small JSON value, for the app to keep in the host store
+//! (compact: [`crate::record::last`]) and hand back after a restart. Restored states are marked: the API shows
 //! them with `restored: true` until the device reports again, restored
 //! LQI and RSSI with the device's `link_stale: true` until its next frame.
 //!
@@ -26,7 +26,7 @@ fn engine_ms(unix_ms: Option<&J>, now: Millis) -> Option<Millis> {
 
 impl<T: ZigbeeTransport> Hub<T> {
     /// A device's last values (None: unknown device or nothing to keep).
-    pub fn last_values(&self, id: &str) -> Option<String> {
+    pub fn last_values(&self, id: &str) -> Option<J> {
         let d = self.device(id)?;
         let synced = time_synced();
         let unix = |t: Option<Millis>| t.filter(|_| synced).map(|t| J::from(wall_ms(t)));
@@ -70,14 +70,14 @@ impl<T: ZigbeeTransport> Hub<T> {
             return None;
         }
         v.insert("e".into(), es.into());
-        serde_json::to_string(&v).ok()
+        Some(v.into())
     }
 
     /// Puts kept values back on a restored device: entity states not
     /// reported since start (marked `restored`), `last_seen`, LQI, RSSI
     /// (marked `link_stale`). Returns the number of states restored.
-    pub fn restore_last_values(&mut self, id: &str, text: &str, now: Millis) -> usize {
-        let Ok(J::Object(v)) = serde_json::from_slice::<J>(text.as_bytes()) else {
+    pub fn restore_last_values(&mut self, id: &str, v: &J, now: Millis) -> usize {
+        let J::Object(v) = v else {
             return 0;
         };
         let Some(d) = self.device_mut(id) else {

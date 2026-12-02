@@ -193,9 +193,10 @@ also, without a hub:
   hubctl store import STORE FILE
                             a store file's (--store) key/value records as a
                             portable JSON document: device records as their
-                            JSON snapshots (stored compact again by import),
-                            other values as text or hex; not the network or
-                            frame-counter records
+                            JSON snapshots, last values as JSON, kept network
+                            backups as their files (stored compact again by
+                            import), other values as text or hex; not the
+                            network or frame-counter records
   hubctl import z2m DIR|FILE... [--url URL --token T] [--out FILE] [options]
   hubctl import zha ZIGBEE_DB [--backup FILE] [--ha-storage DIR] [--url …] [options]
   hubctl import doc FILE [--url …] [options]

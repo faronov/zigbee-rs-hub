@@ -565,14 +565,32 @@ impl<F: Flash> Journal<F> {
     /// `always` (a record the hub must not lose; the reserve has room for
     /// it); a value no larger than the one it replaces is always written.
     pub fn put(&mut self, key: &str, value: &[u8], always: bool) -> io::Result<()> {
+        self.put_freeing(key, value, always, 0)
+    }
+
+    /// [`Journal::put`] of a value whose write frees `freed` bytes of other
+    /// values (deleted right after it: the previous parts of a value
+    /// stored in parts, `kv::put_large`): admitted as if it replaced them,
+    /// so a value rewritten in parts of the same size is taken on a full
+    /// store as a value rewritten in place is. Until they are deleted both
+    /// take room: the records must then still fit outside the reserve.
+    pub fn put_freeing(&mut self, key: &str, value: &[u8], always: bool, freed: u32) -> io::Result<()> {
         let new = self.value_bytes(key.len(), value.len() as u32);
-        let old = self.state.kv.get(key).map_or(0, |e| self.value_bytes(key.len(), e.len));
-        if new > old && !always {
-            let used = self.used_bytes() - old + new;
+        let old = match (self.state.kv.get(key).map(|e| e.len), freed) {
+            (None, 0) => 0,
+            (len, freed) => self.value_bytes(key.len(), len.unwrap_or(0).saturating_add(freed)),
+        };
+        let usable = self.size - SECTOR_HEADER;
+        if (new > old || freed > 0) && !always {
+            let used = self.used_bytes();
             let biggest = self.biggest().max(new);
-            if used > self.capacity(self.n, biggest) {
+            let fits = |j: &Self, n: u32| {
+                (new <= old || used.saturating_sub(old) + new <= j.capacity(n, biggest))
+                    && (freed == 0 || used + new <= n.saturating_sub(j.reserve(biggest)) * usable)
+            };
+            if !fits(self, self.n) {
                 let total = self.seqs.len() as u32;
-                if used > self.capacity(total, biggest) {
+                if !fits(self, total) {
                     return Err(self.refuse(new));
                 }
                 self.n = total;
@@ -584,7 +602,6 @@ impl<F: Flash> Journal<F> {
             }
         }
         // Room first: the reserve stays free once the value is written.
-        let usable = self.size - SECTOR_HEADER;
         self.maintain(new.div_ceil(usable));
         if new > self.free_sectors() * usable + self.head.map_or(0, |(_, off)| self.size - off) {
             return Err(self.refuse(new));

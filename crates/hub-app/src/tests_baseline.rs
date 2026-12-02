@@ -209,6 +209,22 @@ fn describe(t: u8, p: &[u8], verbose: bool) -> String {
                     line += " = ";
                     line += &String::from_utf8(snapshot.to_bytes()).unwrap();
                 }
+                // A packed backup, and its file.
+                if (k == "bkp/last" || k.starts_with("bkp/replaced/"))
+                    && data.first() != Some(&b'{')
+                    && let Some(file) = crate::ocb::unpack(&data)
+                {
+                    line += " = ";
+                    line += &file;
+                }
+                // Compact last values, and their JSON.
+                if k.starts_with(crate::laststate::KEY)
+                    && data.first() != Some(&b'{')
+                    && let Ok(v) = crate::laststate::decode(&data)
+                {
+                    line += " = ";
+                    line += &v.to_string();
+                }
             }
             line
         }
@@ -490,12 +506,30 @@ fn config() -> AppConfig {
 /// `seen`, the `last_seen` entity); in `bkp/last` and `bkp/replaced/`,
 /// `creation_time`.
 fn normalize_kv(key: &str, value: &[u8]) -> Vec<u8> {
-    if key.starts_with("st/") {
+    if key.starts_with("st/") && value.first() != Some(&b'{') {
+        let mut v = crate::laststate::decode(value).unwrap();
+        mask_numbers(&mut v);
+        hub_devices::record::last::encode(&v)
+    } else if key.starts_with("st/") {
         mask_times(value)
     } else if key == "bkp/last" || key.starts_with("bkp/replaced/") {
-        mask_json(value, "creation_time")
+        // A packed backup: its file masked, packed again.
+        match crate::ocb::unpack(value).filter(|_| value.first() != Some(&b'{')) {
+            Some(file) => crate::ocb::pack(std::str::from_utf8(&mask_json(file.as_bytes(), "creation_time")).unwrap()),
+            None => mask_json(value, "creation_time"),
+        }
     } else {
         value.to_vec()
+    }
+}
+
+/// Numbers of at least 10^9 → `0`.
+fn mask_numbers(v: &mut J) {
+    match v {
+        J::Number(n) if n.as_f64().is_some_and(|f| f.abs() >= 1e9) => *v = J::from(0),
+        J::Array(a) => a.iter_mut().for_each(mask_numbers),
+        J::Object(o) => o.values_mut().for_each(mask_numbers),
+        _ => {}
     }
 }
 

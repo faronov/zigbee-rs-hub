@@ -97,7 +97,10 @@ pub const NTP_KEY: &str = "cfg/ntp";
 /// Host store key of the developer mode (present: on).
 pub const DEVELOPER_KEY: &str = "cfg/dev";
 
-/// Host store key of the last complete backup (OCB text).
+/// Host store key of the last complete backup: the OCB file with its
+/// devices packed (`ocb::pack`, ~30 B each), in parts when it is large
+/// (`hub_store::kv::put_large`: the journal's reserve, twice its largest
+/// value, does not grow with the network).
 pub const LAST_BACKUP_KEY: &str = "bkp/last";
 /// Host store keys of the automatic backups of the networks a
 /// `network/reset` or `network/restore` replaced: `bkp/replaced/<extended
@@ -603,7 +606,7 @@ fn keep_replaced(kv: &dyn KvStore, b: &Backup) -> Result<(), ApiError> {
     }
     let epid = be_hex(&b.ext_pan_id);
     kv::with(kv, |s| {
-        s.put(&format!("{REPLACED_BACKUP_PREFIX}{epid}"), b.file().as_bytes())?;
+        kv::put_large(s, &format!("{REPLACED_BACKUP_PREFIX}{epid}"), &ocb::pack(b.file()))?;
         let mut order = replaced_order(&*s);
         order.retain(|e| *e != epid);
         order.insert(0, epid);
@@ -614,7 +617,7 @@ fn keep_replaced(kv: &dyn KvStore, b: &Backup) -> Result<(), ApiError> {
             warn!("admin: order of the replaced networks' backups not stored: {e}");
         }
         for e in gone {
-            if let Err(e) = s.delete(&format!("{REPLACED_BACKUP_PREFIX}{e}")) {
+            if let Err(e) = kv::delete_large(s, &format!("{REPLACED_BACKUP_PREFIX}{e}")) {
                 warn!("admin: an old replaced network's backup not deleted: {e}");
             }
         }
@@ -650,7 +653,8 @@ fn keep_or_last(kv: &dyn KvStore, b: &Backup, ext_pan_id: [u8; 8], key_id: [u8; 
 /// follow the ordered ones).
 fn replaced_order(s: &dyn kv::Kv) -> Vec<String> {
     let keys = s.keys(REPLACED_BACKUP_PREFIX);
-    let kept: Vec<&str> = keys.iter().map(|k| &k[REPLACED_BACKUP_PREFIX.len()..]).collect();
+    // Not the parts of a large one (`<epid>/<generation>/<i>`).
+    let kept: Vec<&str> = keys.iter().map(|k| &k[REPLACED_BACKUP_PREFIX.len()..]).filter(|e| !e.contains('/')).collect();
     let order = s.get(REPLACED_ORDER_KEY).and_then(|v| String::from_utf8(v).ok()).unwrap_or_default();
     let mut out: Vec<String> = Vec::new();
     for e in order.split(',').filter(|e| kept.contains(e)).chain(kept.iter().copied()) {
@@ -668,7 +672,7 @@ fn kept_backup(kv: &dyn KvStore, api: &ApiServer, id: u64, key: &str) -> String 
         return frame(id, Err(ApiError::new("unauthorized", "backups with keys need an API token")));
     }
     let r = kv::with(kv, |s| {
-        let last = s.get(key).and_then(|b| String::from_utf8(b).ok());
+        let last = kv::get_large(s, key).and_then(|b| ocb::unpack(&b));
         let last = last.as_deref().unwrap_or("null");
         let mut w = Jw::result(id, last.len() + 80)?;
         w.obj().key("backup").raw(last).end_obj();
@@ -697,7 +701,7 @@ fn replaced_backup(kv: &dyn KvStore, api: &ApiServer, id: u64, v: &J) -> String 
             w.obj().key("backup").null().key("replaced").arr().end_arr().end_obj();
             return w.finish();
         };
-        let Some(file) = s.get(&format!("{REPLACED_BACKUP_PREFIX}{epid}")).and_then(|b| String::from_utf8(b).ok()) else {
+        let Some(file) = kv::get_large(s, &format!("{REPLACED_BACKUP_PREFIX}{epid}")).and_then(|b| ocb::unpack(&b)) else {
             return Err(ApiError::new("not_found", format!("no backup of network {epid} is kept")));
         };
         let mut w = Jw::result(id, file.len() + 100 + 20 * order.len())?;
@@ -786,9 +790,9 @@ fn take_backup(net: &dyn NetworkAdmin, kv: &dyn KvStore, keys: bool, known: &[Kn
     info!("admin: backup taken ({} devices, {} link keys, complete {})", summary.devices, summary.link_keys, summary.complete);
     let mut b = Backup { frame, file: start..end, ext_pan_id, summary, stored: false, kept: "" };
     if b.summary.complete {
-        // A kept backup of another network (registry foreign) stays.
-        b.stored = kv::with(kv, |s| if s.gate() == hub_store::Gate::Open { s.put(LAST_BACKUP_KEY, b.file().as_bytes()).map(|()| true) } else { Ok(false) })
-            .map_err(|e| ApiError::new("failed", format!("backup not stored: {e}")))?;
+        // A kept backup of another network (registry foreign) stays; one
+        // the store cannot take (full) is still returned.
+        b.stored = kv::with(kv, |s| s.gate() == hub_store::Gate::Open && kv::put_large(s, LAST_BACKUP_KEY, &ocb::pack(b.file())).inspect_err(|e| warn!("admin: backup not stored: {e}")).is_ok());
     }
     Ok(b)
 }

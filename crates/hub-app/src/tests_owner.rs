@@ -280,7 +280,7 @@ fn adopt_keeps_the_devices_imported_meanwhile_and_their_last_values() {
     call(&app, sid, &rx, 5, json!({"type": "hub/reboot"}));
     let after = kv(&mem);
     assert!(after.contains_key(&st), "{after:?}");
-    let values = |b: &[u8]| serde_json::from_slice::<J>(b).unwrap()["e"].clone();
+    let values = |b: &[u8]| crate::laststate::decode(b).unwrap()["e"].clone();
     assert_eq!(values(&after[&st]), values(&stored_st));
     app.shutdown();
     r.ncp.shutdown();
@@ -488,6 +488,9 @@ impl Kv for Spy<'_> {
     }
     fn put(&mut self, key: &str, value: &[u8]) -> io::Result<()> {
         self.kv.put(key, value)
+    }
+    fn put_freeing(&mut self, key: &str, value: &[u8], freed: usize) -> io::Result<()> {
+        self.kv.put_freeing(key, value, freed)
     }
     fn delete(&mut self, key: &str) -> io::Result<()> {
         self.kv.delete(key)
@@ -711,7 +714,7 @@ fn last_values_changed_before_they_load_wait_for_them() {
     assert!(racy.foreign());
     let key = format!("st/{RACE_PLUG}");
     let stored = kv(&mem)[&key].clone();
-    let switch = |b: &[u8]| serde_json::from_slice::<J>(b).unwrap()["e"]["1:switch"]["v"].clone();
+    let switch = |b: &[u8]| crate::laststate::decode(b).unwrap()["e"]["1:switch"]["v"].clone();
     assert_eq!(switch(&stored), J::Bool(false), "{}", String::from_utf8_lossy(&stored));
     let uid = format!("{RACE_PLUG}:1:switch");
     let state = |id| ok(&call(&app, sid, &rx, id, json!({"type": "entities/states", "uids": [uid]})))[0]["state"].clone();

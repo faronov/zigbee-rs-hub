@@ -19,25 +19,25 @@ meta 5a510000000001020100e0e00000000000000000b379379f
 device b0c0000000006b6d 44448e00
 device b0c0000000006b6d 44448e01
 kv_put dev/zb:6d6b00000000c0b0 139 B
-kv_put st/zb:6d6b00000000c0b0 152 B
+kv_put st/zb:6d6b00000000c0b0 35 B
 @ permit join: close
 @ group: create, add member
 kv_put grp/0001 157 B
-kv_put st/zb:6d6b00000000c0b0 152 B
+kv_put st/zb:6d6b00000000c0b0 35 B
 @ group: delete
 kv_del grp/0001
-kv_put st/zb:6d6b00000000c0b0 152 B
+kv_put st/zb:6d6b00000000c0b0 35 B
 @ gp: sink config, commissioning
 kv_put dev/gp:00f40002 75 B
-kv_put st/gp:00f40002 97 B
+kv_put st/gp:00f40002 17 B
 @ gp: remote pairing (binding on the light)
 kv_put dev/zb:6d6b00000000c0b0 144 B
-kv_put st/zb:6d6b00000000c0b0 152 B
+kv_put st/zb:6d6b00000000c0b0 35 B
 @ app stop
 @ app restart: registry restored, NCP device import
-kv_put st/zb:6d6b00000000c0b0 186 B
+kv_put st/zb:6d6b00000000c0b0 41 B
 @ topology: network map
-kv_put st/zb:6d6b00000000c0b0 186 B
+kv_put st/zb:6d6b00000000c0b0 41 B
 @ remove: the light
 device_del b0c0000000006b6d
 kv_del dev/zb:6d6b00000000c0b0
@@ -45,7 +45,7 @@ kv_del st/zb:6d6b00000000c0b0
 kv_put removed 9 B
 @ api: network/info, hub/info, hub/system, network/diagnostics
 @ backup: export
-kv_put bkp/last 1055 B
+kv_put bkp/last 929 B
 @ reset: backup, leave, form, NCP device import
 kv_del removed
 kv_put bkp/last 895 B
@@ -61,6 +61,6 @@ fc 0100104f000000000000
 fc 0200102f000000000000
 kv_put dev/zb:5a52530000000001 126 B
 kv_put hub/owner 150 B
-kv_put st/zb:5a52530000000001 141 B
+kv_put st/zb:5a52530000000001 27 B
 network 2b1a04030201004b12000f00800000bcac9b8a7968584736251504f3e2d1c100007f0000
 @ shutdown

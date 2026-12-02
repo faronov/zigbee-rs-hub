@@ -30,15 +30,18 @@ fuzz_target!(|data: &[u8]| {
             }
         }
         1 => {
-            // A snapshot of a device that resolved, then its last values.
+            // A snapshot of a device that resolved, then its last values as
+            // stored (compact, or the JSON of a release before 0.5.0).
+            let Ok(v) = hub_app::laststate::decode(rest) else {
+                return;
+            };
             let mut e = Engine::new();
-            let text = String::from_utf8_lossy(rest);
             for id in [
                 "zb:00158d0000000002",
                 "zb:00158d0000000003",
                 "zb:00158d0000000004",
             ] {
-                let _ = e.hub.restore_last_values(id, &text, e.now);
+                let _ = e.hub.restore_last_values(id, &v, e.now);
             }
         }
         2 => {

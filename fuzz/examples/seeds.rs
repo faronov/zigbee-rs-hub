@@ -491,8 +491,15 @@ fn records() {
         write(&d, &format!("snapshot-{i}-deflated"), &with(0, &deflated));
         e.now += 10_000;
         e.hub.tick(e.now);
-        if let Some(t) = e.hub.last_values(id) {
-            write(&d, &format!("last-values-{i}"), &with(1, t.as_bytes()));
+        if let Some(v) = e.hub.last_values(id) {
+            let compact = hub_devices::record::last::encode(&v);
+            write(&d, &format!("last-values-{i}"), &with(1, &compact));
+            let json = v.to_string();
+            write(
+                &d,
+                &format!("last-values-{i}-json"),
+                &with(1, json.as_bytes()),
+            );
         }
     }
     write(
