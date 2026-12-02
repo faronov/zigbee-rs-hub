@@ -65,8 +65,9 @@ LAYOUTS = [
         "app_partition": "app",
         "max_app": 4 * 1024 * 1024,
         "target": "target-8mb",
-        # As marked in the image: `ota-store` implies `ota`.
-        "features": ["mqtt", "advanced", "ota", "ota-store"],
+        # As marked in the image: `ota-store` implies `ota`; `json-migration` reads 0.4.x's
+        # JSON device records.
+        "features": ["mqtt", "advanced", "json-migration", "ota", "ota-store"],
         "note": "Safeboot layout: the updater (1 MiB), one 4 MiB app slot, 2 944 KiB hubdata; with the "
         "Zigbee2MQTT-compatible MQTT bridge, the advanced ZCL/Tuya console and the Zigbee device OTA "
         "server with its 1 MiB image store. Not yet run on an 8 MB board.",
@@ -81,8 +82,8 @@ LAYOUTS = [
         "max_app": 2944 * 1024,
         "target": "target",
         # `mqtt-lite` implies `mqtt`; no remote radio (--no-default-features); Rust logs up to
-        # Warn (`log-warn`: the Info lines compiled out).
-        "features": ["log-warn", "mqtt", "mqtt-lite"],
+        # Warn (`log-warn`: the Info lines compiled out); 0.4.x's JSON device records read.
+        "features": ["json-migration", "log-warn", "mqtt", "mqtt-lite"],
         "note": "Safeboot layout: the updater (832 KiB), one 2 944 KiB app slot, 256 KiB hubdata (host "
         "store journal 128 KiB, the device catalog on demand only, no core dump partition); the MQTT bridge "
         "on its own client, no TLS in the hub (updates and their check through the updater, the web UI and "
@@ -100,7 +101,7 @@ LAYOUTS = [
         "app_partition": "app",
         "max_app": 4 * 1024 * 1024,
         "target": "target-8mb-devtools",
-        "features": ["mqtt", "advanced", "dev", "ota", "ota-store"],
+        "features": ["mqtt", "advanced", "dev", "json-migration", "ota", "ota-store"],
         "edition": "devtools",
         "requires_feature": "dev",
         "size_group": "thread-br-s3-hub-devtools",

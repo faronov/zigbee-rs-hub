@@ -362,7 +362,7 @@ jobs:
         run: ../../tools/ci-retry-download.sh cargo build --release --no-default-features --features zrhp,app,mqtt
       - name: Build tbr-hub with the remote radio on the 4 MB features (in no image; kept in target-4mb-rr/, measured against the 4 MB image below)
         run: |
-          (cd firmware/hub && ../../tools/ci-retry-download.sh cargo build --release --features mqtt-lite,log-warn)
+          (cd firmware/hub && ../../tools/ci-retry-download.sh cargo build --release --features mqtt-lite,log-warn,json-migration)
           mkdir -p target-4mb-rr/xtensa-esp32s3-espidf/release
           cp target/xtensa-esp32s3-espidf/release/tbr-hub target-4mb-rr/xtensa-esp32s3-espidf/release/
       - name: Build tbr-hub with the EZSP backend for a remote radio (option ezsp, in no image, about 190 KB more than the slots have left)

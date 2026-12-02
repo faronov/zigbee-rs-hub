@@ -46,6 +46,9 @@ What the 4 MB layout leaves out, to fit the updater:
   device needs one, through Home Assistant or the web UI, with the generic
   fallback until then.
 - **`remote-radio` off** (the board has its own H2), as are EZSP and ZNP.
+- **The JSON device records of 0.4.x are read** (`json-migration`, 58 KB
+  here) and stored compact by the first registry sweep, as on 8 MB and
+  the gateways.
 - **Rust logs up to Warn** (tbr-hub feature `log-warn`, about 28 KB):
   `hub/logs` and a crash report's log keep the warnings and errors
   (network, channel, NCP and Wi-Fi changes, firmware updates, reboots);
@@ -74,7 +77,7 @@ and the registry.
 |---|---|---|---|
 | safeboot (S3, one image for 4 MB and 8 MB, quad and octal) | 822 912 B | 851 968 B | 28 KB |
 | safeboot (lite: classic ESP32, Ethernet + Wi-Fi; build-only) | 874 704 B | 917 504 B | 42 KB |
-| hub, 4 MB octal (`zrhp,app,mqtt-lite,log-warn`) | 2 893 664 B | 3 014 656 B | 118 KB |
+| hub, 4 MB octal (`zrhp,app,mqtt-lite,log-warn,json-migration`) | 2 909 008 B | 3 014 656 B | 103 KB |
 | hub, 8 MB octal (all features) | about 3.2 MB | 4 194 304 B | about 1 MB |
 
 The release workflow refuses an image larger than its slot.

@@ -3,8 +3,9 @@
 # images with MQTT, the advanced console and the Zigbee device OTA server
 # with its image store, the 4 MB images (docs/safeboot.md: no TLS, no
 # remote radio, Rust logs up to Warn: `log-warn`) with the MQTT bridge's
-# own client (`mqtt-lite`) and without the console and Zigbee OTA, and, once firmware/hub has the
-# feature `dev`, the 8 MB developer edition ("devtools": the 8 MB image
+# own client (`mqtt-lite`) and without the console and Zigbee OTA, every
+# one reading 0.4.x's JSON device records (`json-migration`), and, once
+# firmware/hub has the feature `dev`, the 8 MB developer edition ("devtools": the 8 MB image
 # with `dev`), each for quad and octal PSRAM; then the updater
 # (firmware/safeboot, one image for both: no PSRAM) in target-safeboot;
 # `--layout safeboot-lite` (not in `all`) builds the updater for the lite
@@ -63,16 +64,16 @@ for psram in quad octal; do
     target="$root/target" stash="$root/target-8mb" devstash="$root/target-8mb-devtools"
   fi
   if [ "$layout" = all ] || [ "$layout" = 8mb ]; then
-    CARGO_TARGET_DIR="$target" cargo build --release --features mqtt,advanced,ota-store ${cargo_args[@]+"${cargo_args[@]}"}
+    CARGO_TARGET_DIR="$target" cargo build --release --features mqtt,advanced,ota-store,json-migration ${cargo_args[@]+"${cargo_args[@]}"}
     stash "$stash"
   fi
   if [ "$devtools" = true ] && { [ "$layout" = all ] || [ "$layout" = devtools ]; }; then
-    CARGO_TARGET_DIR="$target" cargo build --release --features mqtt,dev,ota-store ${cargo_args[@]+"${cargo_args[@]}"}
+    CARGO_TARGET_DIR="$target" cargo build --release --features mqtt,dev,ota-store,json-migration ${cargo_args[@]+"${cargo_args[@]}"}
     stash "$devstash"
   fi
   # Last, so that target[-opi] holds the 4 MB ELF.
   if [ "$layout" = all ] || [ "$layout" = 4mb ]; then
-    CARGO_TARGET_DIR="$target" cargo build --release --no-default-features --features zrhp,app,mqtt-lite,log-warn ${cargo_args[@]+"${cargo_args[@]}"}
+    CARGO_TARGET_DIR="$target" cargo build --release --no-default-features --features zrhp,app,mqtt-lite,log-warn,json-migration ${cargo_args[@]+"${cargo_args[@]}"}
   fi
 done
 # The updater: its own sdkconfig (firmware/safeboot/sdkconfig.defaults) and target dir.

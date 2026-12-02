@@ -474,15 +474,14 @@ install instructions and the list of merged pull requests. A pre-release
 ### Upgrading
 
 - **Device records are converted once.** The first start of 0.5.0 on a
-  gateway (Dongle Max, SLZB-06) or on Linux reads the JSON records of
-  0.4.x and stores each device's compact record at the first registry
-  sweep, 30 s later (each one a journal write of its own: a power cut
-  leaves every record readable, and the next start goes on). The S3
-  images have no room for that reader (about 60 KB): they keep JSON
-  records unread (listed in `hub/system`, never overwritten); a one-off
-  image built with `--no-default-features --features
-  zrhp,app,json-migration` (firmware/hub, without the remote radio)
-  converts them, then the release image takes over. 0.4.x cannot read
+  gateway (Dongle Max, SLZB-06), on the Thread BR board (S3, both sizes:
+  the safeboot layouts' slots have room for the reader, about 60 KB) or
+  on Linux reads the JSON records of 0.4.x and stores each device's
+  compact record at the first registry sweep, 30 s later (each one a
+  journal write of its own: a power cut leaves every record readable, and
+  the next start goes on). On the S3 that needs the devices kept through
+  the new layout (`tools/flow/s3_relayout.py`); an erase install starts
+  without them. 0.4.x cannot read
   compact records: installing it again after that loses the devices
   (they have to be paired again). Keep a copy first (`hubctl store
   export`, or a `hubdata` backup) if you may go back.

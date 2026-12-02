@@ -125,11 +125,13 @@ Moving from Zigbee2MQTT or ZHA without pairing the devices again:
 with an install code (or its QR code): [Install codes](docs/install-codes.md)
 (EZSP and ZNP backends).
 
-The 4 MB image keeps the existing partition table, `nvs`, `hubdata` and
-boot-mode selection. Standard images use feature `mqtt` (4 MB) and
-`mqtt,advanced,ota-store` (8 MB): normal ZCL, Tuya and Green Power devices,
-groups/scenes/bindings, local automations, the catalog, WebSocket/HA and
-ESP-IDF's esp-mqtt in both. The manual ZCL/Tuya console and live frame tap
+The S3 images use the safeboot layouts ([docs/safeboot.md](docs/safeboot.md)).
+Standard images use the features `mqtt-lite,log-warn,json-migration`
+without the remote radio (4 MB) and `mqtt,advanced,ota-store,json-migration`
+(8 MB): normal ZCL, Tuya and Green Power devices, groups/scenes/bindings,
+local automations, the catalog, WebSocket/HA and the MQTT bridge in both
+(its own client on 4 MB, ESP-IDF's esp-mqtt on 8 MB), and the reader of
+0.4.x's JSON device records. The manual ZCL/Tuya console and live frame tap
 are the optional `advanced` feature; an image without it answers those API
 requests with `unsupported`. `hub/info.advanced` reports whether they are
 present. The Zigbee device OTA server (`ota`; `ota-store` adds the image

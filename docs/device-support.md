@@ -3029,9 +3029,8 @@ as a compact binary record (`hub_devices::record`, since 0.5.0): about
 more devices and reading one back costs one short flash read. It starts
 with `0xB7` and a format byte; fields the record gives otherwise are not
 stored. Records in the JSON of earlier releases are read (hub-app feature
-`json-migration`, in the gateway and Linux builds; the S3 images have
-no room for it: a one-off image built with it and without the remote
-radio converts their records) and stored
+`json-migration`, in the gateway, Linux and S3 builds; not in the lite
+edition) and stored
 compact by the first registry sweep, 30 s after the start (each write a
 journal record of its own: a power cut leaves every record readable).
 A record that cannot be read or decoded (damaged, or of a later format)

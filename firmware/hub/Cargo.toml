@@ -57,11 +57,10 @@ app = ["dep:hub-app", "dep:hub-web", "dep:embedded-svc", "dep:serde_json", "dep:
 remote-radio = ["app", "dep:hub-link", "hub-app/remote-radio"]
 # Device records in the JSON of a release before 0.5.0 read, and stored
 # compact by the first registry sweep (hub-app `json-migration`, about
-# 60 KB). In no image: the slots have no room for it next to the remote
-# radio (the 8 MB image with both measured 3 151 680 B of 3 145 728).
-# Without it such records are kept unread (`hub/system` lists them), never
-# overwritten; a one-off image migrates them:
-# `--no-default-features --features zrhp,app,json-migration`.
+# 60 KB: 58 912 B on the 4 MB image). In every S3 image (the safeboot
+# layouts' slots have room: 4 MiB on 8 MB; 2 944 KiB on 4 MB, without the
+# remote radio, with `mqtt-lite` and `log-warn`). Without it such records
+# are kept unread (`hub/system` lists them), never overwritten.
 json-migration = ["app", "hub-app/json-migration"]
 # The EZSP backend for a remote radio over TCP (an EmberZNet NCP behind a
 # serial-over-TCP bridge; the H2 itself speaks ZRHP only). In no image: it
