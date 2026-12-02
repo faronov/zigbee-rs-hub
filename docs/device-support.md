@@ -4224,11 +4224,11 @@ size table (definitions, strings, index) per run. The hub CI checks the app
 against its slots: 4 MiB (8 MB) and 2 944 KiB (4 MB), and the updater
 against the 4 MB table's 832 KiB (the safeboot layouts, docs/safeboot.md;
 D24). The web page (`hub-web`, gzip as embedded) must stay within
-46 KiB (47 104 B, `hub_web::PAGE_BUDGET`) in every image variant, each of
+44 KiB (45 056 B, `hub_web::PAGE_BUDGET`) in every image variant, each of
 the tab modules it loads on demand (Converters, Catalog, the ZCL console,
 Updates, the migration wizard, diagnostics) within its
 `hub_web::MODULE_BUDGETS` entry, and the page with all of a variant's
-modules within `hub_web::TOTAL_BUDGET` (62 KiB; 76 KiB,
+modules within `hub_web::TOTAL_BUDGET` (68 KiB; 74 KiB,
 `DEV_TOTAL_BUDGET`, in the developer edition, devtools); its tests build each variant
 and fail above them. The budgets keep headroom above the largest variant
 (about 6 KiB on the page, 7 KiB in all, 1 KiB per module; the policy is
