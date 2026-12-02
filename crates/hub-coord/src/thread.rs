@@ -35,6 +35,10 @@ fn spawn_boxed(
     stack: usize,
     f: Box<dyn FnOnce() + Send>,
 ) -> io::Result<JoinHandle<()>> {
+    // The fuzz targets (`fuzz/`) run under AddressSanitizer, whose frames
+    // outgrow the stacks sized for the firmware.
+    #[cfg(fuzzing)]
+    let stack = stack.max(1 << 20);
     let restore = NAMER.get().map(|namer| namer(name));
     let spawned = Builder::new().name(name.into()).stack_size(stack).spawn(f);
     if let Some(restore) = restore {

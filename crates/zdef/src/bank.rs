@@ -231,7 +231,8 @@ impl BankStrings {
     pub fn from_cbor(data: Vec<u8>) -> Result<Self, BankError> {
         let mut r = crate::cbor::Reader::new(&data);
         let n = r.array().map_err(|_| BankError::Strings)?;
-        let mut spans = Vec::with_capacity(n);
+        // Each string takes a byte at least: the count cannot ask for more.
+        let mut spans = Vec::with_capacity(n.min(data.len()));
         for _ in 0..n {
             let before = r.position();
             let s = r.text().map_err(|_| BankError::Strings)?;
@@ -716,7 +717,7 @@ pub fn decode_shard(bytes: &[u8]) -> Result<Vec<ShardRecord>, DecodeError> {
             key_hashes.push(r.uint()?);
         }
         let k = r.array()?;
-        let mut requires = Vec::with_capacity(k);
+        let mut requires = Vec::with_capacity(k.min(bytes.len()));
         for _ in 0..k {
             requires.push(r.uint()? as u16);
         }
@@ -764,4 +765,22 @@ pub fn describe(h: &Header) -> String {
         h.blocks,
         h.strings
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An array head of 2^64 − 1 elements (CBOR `0x9B`, eight `0xFF`).
+    const HUGE: [u8; 9] = [0x9B, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF];
+
+    /// A count in the data sized an allocation: a shard record's
+    /// `requires` (found by the `zdef_bank` fuzz target) and a format 1
+    /// string table panicked ("capacity overflow") or aborted the allocator.
+    #[test]
+    fn a_huge_cbor_count_is_an_error() {
+        let shard = [&[0x81, 0x83, 0x00][..], &HUGE].concat();
+        assert!(decode_shard(&shard).is_err());
+        assert!(BankStrings::from_cbor(HUGE.to_vec()).is_err());
+    }
 }

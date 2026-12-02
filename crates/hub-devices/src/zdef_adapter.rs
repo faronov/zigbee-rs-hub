@@ -438,7 +438,10 @@ fn clause(c: &z::MatchClause) -> MatchClause {
             src_id: g.src_id,
             ieee_prefix: g.ieee.as_ref().and_then(|h| {
                 let n = (h.len() / 2).min(8) as u8;
-                u64::from_str_radix(&format!("{h:0<16}")[..16], 16)
+                // zdefc checks the digits, the CBOR decoder does not: an
+                // uploaded definition may put a character across byte 16.
+                let padded = format!("{h:0<16}");
+                u64::from_str_radix(padded.get(..16)?, 16)
                     .ok()
                     .map(|v| (v, n))
             }),
@@ -740,7 +743,7 @@ pub fn zdef_fingerprint(fp: &Fingerprint) -> zdef::Fingerprint {
             .collect(),
         self_description: fp.self_description.as_ref().and_then(|h| {
             let b: Vec<u8> = (0..h.len() / 2)
-                .filter_map(|i| u8::from_str_radix(&h[2 * i..2 * i + 2], 16).ok())
+                .filter_map(|i| u8::from_str_radix(h.get(2 * i..2 * i + 2)?, 16).ok())
                 .collect();
             b.try_into().ok()
         }),
@@ -816,6 +819,27 @@ mod tests {
                 Value::Null
             }
         }
+    }
+
+    /// Text that is not hex where the adapter reads hex (a GP clause's
+    /// IEEE prefix in an uploaded definition's CBOR, which zdefc would have
+    /// refused; a fingerprint's self-description hash from a stored
+    /// snapshot): a character of more than one byte across a slice bound
+    /// panicked.
+    #[test]
+    fn hex_fields_with_other_characters_do_not_panic() {
+        let src = include_str!("../../../definitions/examples/gp-zigbee-rs-switch.yaml");
+        let c = zdefc::compile_str(src, zdefc::Format::Yaml, &zdefc::Options::default()).unwrap();
+        let mut d = zdef::decode(&c.cbor).unwrap();
+        d.match_[0].gp.as_mut().unwrap().ieee = Some(format!("{}é", "a".repeat(15)));
+        let def = load_cbor(&d.encode().unwrap(), LayerSource::User).unwrap();
+        assert_eq!(def.matches[0].gp.as_ref().unwrap().ieee_prefix, None);
+
+        let fp = Fingerprint {
+            self_description: Some(format!("a{}", "é".repeat(16))),
+            ..Fingerprint::default()
+        };
+        assert_eq!(zdef_fingerprint(&fp).self_description, None);
     }
 
     const TRV: &str = r#"

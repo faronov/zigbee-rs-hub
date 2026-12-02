@@ -158,6 +158,13 @@ fn addresses(msg: &[u8], name: &str) -> Vec<Ipv4Addr> {
     out
 }
 
+/// [`addresses`] for the fuzz targets (`fuzz/`; built with `--cfg
+/// fuzzing` only).
+#[cfg(fuzzing)]
+pub fn fuzz_addresses(msg: &[u8], name: &str) -> Vec<Ipv4Addr> {
+    addresses(msg, name)
+}
+
 /// The IPv4 addresses of the interfaces that are up and take multicast
 /// (not the loopback).
 #[cfg(unix)]

@@ -1,0 +1,1 @@
+{"block_max":48,"blocks_per_s":20,"index_url":"https://raw.githubusercontent.com/Koenkk/zigbee-OTA/master/index.json","max_concurrent":2,"min_block_period_ms":0,"policy":"manual","stall_s":300,"tz_offset_s":0,"upgrade_delay_s":0,"window":null}

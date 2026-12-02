@@ -1,0 +1,192 @@
+# cargo-fuzz (libFuzzer, nightly) targets of the parsers (fuzz/README.md).
+# Not a required check: a crash fails its job and uploads the input; the
+# toolchain or tool install failing (flaky infrastructure) warns and skips.
+#
+# - Pull requests that touch a parser: every target for 30 s, one job.
+# - Nightly (cron) and on demand: every target for 10 min, a job each,
+#   the corpus kept between runs (actions/cache).
+#
+# One build cache (rust-cache, shared key): saved by the nightly on main
+# only, restored by the pull requests, which save none (the repository's
+# 10 GB of caches).
+name: Fuzz
+
+on:
+  pull_request:
+    paths:
+      - "crates/hub-core/src/**"
+      - "crates/hub-coord/src/**"
+      - "crates/hub-vecmap/src/**"
+      - "crates/hub-ezsp/src/**"
+      - "crates/hub-znp/src/**"
+      - "crates/hub-ncp/src/**"
+      - "crates/hub-devices/src/**"
+      - "crates/hub-ota/src/**"
+      - "crates/hub-app/src/**"
+      - "crates/hub-store/src/**"
+      - "crates/hub-host/src/**"
+      - "crates/zdef/src/**"
+      - "tools/hubctl/src/import/**"
+      - "Cargo.lock"
+      - "fuzz/**"
+      - ".github/workflows/fuzz.yml"
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: Seconds per target
+        default: "600"
+
+concurrency:
+  group: fuzz-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # Pinned: a nightly that breaks the build is infrastructure, not a finding.
+  TOOLCHAIN: nightly-2026-11-01
+  # libFuzzer options of every run: an input slower than 60 s is a hang
+  # (ws_api runs a whole hub), 4 GiB of RSS is a leak.
+  FUZZ_FLAGS: -timeout=60 -rss_limit_mb=4096 -print_final_stats=1
+  # The prebuilt cargo-fuzz is a musl build, whose default target would be
+  # x86_64-unknown-linux-musl (no sanitizers with a static libc).
+  TRIPLE: x86_64-unknown-linux-gnu
+
+jobs:
+  smoke:
+    name: Fuzz smoke (every target, 30 s)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        id: toolchain
+        continue-on-error: true
+        run: rustup toolchain install "$TOOLCHAIN" --profile minimal
+      - name: cargo-fuzz
+        id: setup
+        if: steps.toolchain.outcome == 'success'
+        continue-on-error: true
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-fuzz@0.13.2
+      - uses: Swatinem/rust-cache@v2
+        if: steps.setup.outcome == 'success'
+        with:
+          workspaces: fuzz -> target
+          shared-key: fuzz-${{ env.TOOLCHAIN }}
+          save-if: ${{ github.event_name != 'pull_request' }}
+      - name: Build the targets
+        if: steps.setup.outcome == 'success'
+        working-directory: fuzz
+        run: cargo +"$TOOLCHAIN" fuzz build --target "$TRIPLE"
+      - name: Run every target for 30 s
+        if: steps.setup.outcome == 'success'
+        working-directory: fuzz
+        run: |
+          failed=""
+          for t in $(cargo +"$TOOLCHAIN" fuzz list); do
+            echo "::group::$t"
+            mkdir -p "corpus/$t"
+            seeds=""; [ -d "seeds/$t" ] && seeds="seeds/$t"
+            dict=""; [ -f "dict/$t.dict" ] && dict="-dict=dict/$t.dict"
+            if ! cargo +"$TOOLCHAIN" fuzz run --target "$TRIPLE" "$t" "corpus/$t" $seeds -- -max_total_time=30 $FUZZ_FLAGS $dict; then
+              failed="$failed $t"
+            fi
+            echo "::endgroup::"
+          done
+          if [ -n "$failed" ]; then
+            echo "::error::crashed:$failed (inputs in the fuzz-artifacts artifact)"
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        if: failure() && steps.setup.outcome == 'success'
+        with:
+          name: fuzz-artifacts
+          path: fuzz/artifacts
+          if-no-files-found: ignore
+      - name: Infrastructure
+        if: steps.setup.outcome != 'success'
+        run: echo "::warning::the nightly toolchain or cargo-fuzz could not be installed; fuzzing skipped"
+
+  nightly:
+    name: Fuzz ${{ matrix.target }}
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - ash_frame
+          - ash_link
+          - ezsp_frame
+          - znp_frame
+          - zrhp_link
+          - zrhp_messages
+          - zcl_frame
+          - zcl_engine
+          - ota_file
+          - backup_import
+          - zha_db
+          - store_journal
+          - zdef_bank
+          - ws_api
+          - mdns
+          - device_record
+    env:
+      SECONDS_PER_TARGET: ${{ github.event.inputs.seconds || '600' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        id: toolchain
+        continue-on-error: true
+        run: rustup toolchain install "$TOOLCHAIN" --profile minimal
+      - name: cargo-fuzz
+        id: setup
+        if: steps.toolchain.outcome == 'success'
+        continue-on-error: true
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-fuzz@0.13.2
+      - uses: Swatinem/rust-cache@v2
+        if: steps.setup.outcome == 'success'
+        with:
+          workspaces: fuzz -> target
+          shared-key: fuzz-${{ env.TOOLCHAIN }}
+          save-if: ${{ github.event_name != 'pull_request' }}
+      - name: Corpus of the last run
+        if: steps.setup.outcome == 'success'
+        uses: actions/cache@v4
+        with:
+          path: fuzz/corpus/${{ matrix.target }}
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
+          restore-keys: fuzz-corpus-${{ matrix.target }}-
+      - name: Build
+        if: steps.setup.outcome == 'success'
+        working-directory: fuzz
+        run: cargo +"$TOOLCHAIN" fuzz build --target "$TRIPLE" ${{ matrix.target }}
+      - name: Run
+        if: steps.setup.outcome == 'success'
+        working-directory: fuzz
+        run: |
+          t=${{ matrix.target }}
+          mkdir -p "corpus/$t"
+          seeds=""; [ -d "seeds/$t" ] && seeds="seeds/$t"
+          dict=""; [ -f "dict/$t.dict" ] && dict="-dict=dict/$t.dict"
+          cargo +"$TOOLCHAIN" fuzz run --target "$TRIPLE" "$t" "corpus/$t" $seeds -- -max_total_time="$SECONDS_PER_TARGET" $FUZZ_FLAGS $dict
+      - name: Minimize the corpus
+        if: success() && steps.setup.outcome == 'success'
+        working-directory: fuzz
+        run: cargo +"$TOOLCHAIN" fuzz cmin --target "$TRIPLE" ${{ matrix.target }} "corpus/${{ matrix.target }}"
+      - uses: actions/upload-artifact@v4
+        if: failure() && steps.setup.outcome == 'success'
+        with:
+          name: fuzz-artifacts-${{ matrix.target }}
+          path: fuzz/artifacts
+          if-no-files-found: ignore
+      - name: Infrastructure
+        if: steps.setup.outcome != 'success'
+        run: echo "::warning::the nightly toolchain or cargo-fuzz could not be installed; fuzzing skipped"

@@ -129,9 +129,16 @@ pub fn unhex(s: &str) -> Result<Vec<u8>, ApiError> {
     if !s.len().is_multiple_of(2) {
         return Err(bad("hex payload needs an even number of digits"));
     }
-    (0..s.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).map_err(|_| bad("invalid hex payload")))
+    // By bytes: a digit pair of a string with other characters may not
+    // fall on character boundaries.
+    let digit = |b: u8| {
+        char::from(b)
+            .to_digit(16)
+            .ok_or_else(|| bad("invalid hex payload"))
+    };
+    s.as_bytes()
+        .chunks(2)
+        .map(|p| Ok((digit(p[0])? << 4 | digit(p[1])?) as u8))
         .collect()
 }
 
@@ -736,4 +743,18 @@ pub fn parse_dps(a: &J) -> Result<Vec<(u8, TuyaType, J)>, ApiError> {
             Ok((dp, ty, d["value"].clone()))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A character of more than one byte in a payload split a digit pair:
+    /// the slice panicked (`zcl/command`, `tuya/send`, octet-string writes).
+    #[test]
+    fn hex_with_other_characters_is_an_error() {
+        assert!(unhex("€0").is_err());
+        assert!(unhex("aéb").is_err());
+        assert_eq!(unhex("0a 0B").unwrap(), [0x0A, 0x0B]);
+    }
 }

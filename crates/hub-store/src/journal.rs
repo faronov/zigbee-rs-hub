@@ -280,7 +280,14 @@ impl<F: Flash> Journal<F> {
             flash.read(base + off, &mut h)?;
             let len = u16::from_le_bytes([h[0], h[1]]);
             if len == 0xFFFF && h[2] == 0xFF && h[3] == 0xFF {
-                return Ok((out, (!damaged).then_some(off)));
+                // Written into only if the rest is erased too: a bit a
+                // write cannot set (an erase cut short, foreign data) under
+                // a record's commit byte makes a record whose write failed
+                // read as committed.
+                let mut rest = vec![0u8; (self.size - off) as usize];
+                flash.read(base + off, &mut rest)?;
+                let erased = rest.iter().all(|b| *b == 0xFF);
+                return Ok((out, (!damaged && erased).then_some(off)));
             }
             let total = pad4(RECORD_OVERHEAD + u32::from(len));
             if off + total > self.size || h[3] != COMMITTED {
@@ -362,6 +369,10 @@ impl<F: Flash> Journal<F> {
             self.head = open_at.map(|o| (sector, o));
         }
         self.torn += torn;
+        // A value's parts are all written by one put: parts without the
+        // rest at the end are a put that stopped (and that a later put
+        // starts over), not one to go on with.
+        current.kv_pending = None;
         self.state = current;
         if order.is_empty() {
             self.open_sector(0, 1)?;
@@ -442,14 +453,23 @@ impl<F: Flash> Journal<F> {
 
     /// Opens the next free sector of the ring after the head's.
     fn next_sector(&mut self) -> io::Result<()> {
+        let seq = self.next_seq()?;
         let cur = self.seqs.iter().position(|s| *s == Some(self.head_seq)).map_or(self.n - 1, |p| p as u32);
         for i in 1..=self.n {
             let s = (cur + i) % self.n;
             if self.seqs[s as usize].is_none_or(|q| q < self.live_from) {
-                return self.open_sector(s, self.head_seq + 1);
+                return self.open_sector(s, seq);
             }
         }
         Err(io::Error::new(io::ErrorKind::StorageFull, "host store journal full"))
+    }
+
+    /// The sequence of the next sector. Only a damaged or foreign header
+    /// (its CRC right) can bring the head's to the end of the range: the
+    /// journal then takes no more writes (a sector numbered 0 would count
+    /// as the oldest, and what it took would be lost at the next open).
+    fn next_seq(&self) -> io::Result<u32> {
+        self.head_seq.checked_add(1).ok_or_else(|| io::Error::other("host store journal sequence exhausted"))
     }
 
     /// Appends one record; returns its offset.
@@ -523,7 +543,16 @@ impl<F: Flash> Journal<F> {
     fn append(&mut self, changes: &[Change]) -> io::Result<()> {
         for change in changes {
             let (t, payload) = change.encode();
-            let at = self.write_record(t, &payload)?;
+            let at = match self.write_record(t, &payload) {
+                Ok(at) => at,
+                Err(e) => {
+                    // A put cut short: its parts so far stay as the old
+                    // value's would (a compaction may drop them), none
+                    // pending (as the next open reads it).
+                    self.state.kv_pending = None;
+                    return Err(e);
+                }
+            };
             self.state.apply_at(change, data_at(change, at));
             self.appended += 1;
         }
@@ -680,7 +709,7 @@ impl<F: Flash> Journal<F> {
                 Ok(false) => return,
                 Err(e) => {
                     warn!("host store: compaction: {e}");
-                    self.compact_from = self.head_seq + 1;
+                    self.compact_from = self.head_seq.saturating_add(1);
                     return;
                 }
             }
@@ -711,7 +740,10 @@ impl<F: Flash> Journal<F> {
             }
         }
         let Some(sector) = self.seqs.iter().position(|s| *s == Some(self.live_from)) else {
-            self.live_from += 1;
+            // A gap (sectors given back, or a damaged header far ahead):
+            // on to the next sector there is, not one sequence at a time.
+            let next = self.seqs.iter().flatten().copied().filter(|s| *s > self.live_from).min();
+            self.live_from = next.unwrap_or(self.head_seq).min(self.head_seq);
             return Ok(true);
         };
         let mut torn = 0;
@@ -769,7 +801,12 @@ impl<F: Flash> Journal<F> {
             }
         }
         self.clear(sector)?;
-        self.live_from += 1;
+        // Another sector with the same sequence (a damaged or foreign
+        // header) is still live: it goes next, before the sequence moves
+        // on and leaves it for free.
+        if !self.seqs.contains(&Some(self.live_from)) {
+            self.live_from += 1;
+        }
         self.generation += 1;
         Ok(true)
     }
@@ -1612,6 +1649,133 @@ mod tests {
         let j = Journal::open_with_base(j.into_flash(), 32).unwrap();
         assert!(j.stats().extended);
         assert_eq!(logical(&j), want);
+    }
+
+    /// A sector header numbered `u32::MAX` with its CRC right (damaged or
+    /// foreign data, found by the `store_journal` fuzz target) leaves no
+    /// next sequence: a commit that needs a new sector fails, where it
+    /// panicked (overflow checks) or numbered the sector 0, the oldest at
+    /// the next open, and lost what it took.
+    #[test]
+    fn a_head_at_the_end_of_the_sequence_range_takes_no_new_sector() {
+        let mut flash = MemFlash::new(4, 256);
+        flash.write(0, &header_bytes(u32::MAX)).unwrap();
+        let mut j = Journal::open(flash).unwrap();
+        let mut n = 0;
+        while j.commit(Change::Device(dev(n))).is_ok() {
+            n += 1;
+            assert!(n < 100);
+        }
+        assert!(n > 0, "the head sector takes records");
+        let e = j.commit(Change::Device(dev(200))).unwrap_err();
+        assert!(e.to_string().contains("sequence exhausted"), "{e}");
+        assert!(j.put("k", &[7; 300], true).is_err());
+        let state = j.state().clone();
+        assert_eq!(state.devices.len(), usize::from(n));
+        let j = Journal::open(j.into_flash()).unwrap();
+        assert_eq!(j.state(), &state);
+    }
+
+    /// A put that fails part way (the journal full) left its parts pending
+    /// in RAM, where the next open, once a compaction had dropped them,
+    /// read nothing pending: the state in RAM was not the journal's (found
+    /// by the `store_journal` fuzz target, which reopens after every run).
+    #[test]
+    fn a_put_cut_short_leaves_nothing_pending() {
+        let mut j = Journal::open(MemFlash::new(4, 256)).unwrap();
+        j.commit(Change::KvDel("k3".into())).unwrap();
+        let mut j = Journal::open(j.into_flash()).unwrap();
+        assert!(j.put("k0", &[0xA4; 739], true).is_err());
+        assert!(j.state().kv_pending.is_none());
+        assert!(j.put("k0", &[0xC3; 735], true).is_err());
+        j.commit(Change::Device(dev(194))).unwrap();
+        assert!(j.put("k0", &[], false).is_err());
+        let state = j.state().clone();
+        let j = Journal::open(j.into_flash()).unwrap();
+        assert_eq!(j.state(), &state);
+        // Parts of a put cut by a power cut are not pending after an open.
+        let mut flash = MemFlash::new(8, 512);
+        flash.budget = Some(1200);
+        let mut j = Journal::open(flash).unwrap();
+        assert!(j.put("big", &[7; 1500], true).is_err());
+        let mut flash = j.into_flash();
+        flash.budget = None;
+        let j = Journal::open(flash).unwrap();
+        assert!(j.state().kv_pending.is_none());
+    }
+
+    /// A sector numbered far ahead of the others (a damaged header with its
+    /// CRC right, found by the `store_journal` fuzz target): the oldest
+    /// live sequence went up one at a time across the gap, so `compact`
+    /// ran for billions of steps, and the bounded compaction of every
+    /// commit never reached a sector to free.
+    #[test]
+    fn a_gap_in_the_sequence_is_crossed_at_once() {
+        let mut flash = MemFlash::new(4, 256);
+        flash.write(0, &header_bytes(0)).unwrap();
+        flash.write(256, &header_bytes(4_000_000_000)).unwrap();
+        let mut j = Journal::open(flash).unwrap();
+        j.commit(Change::Device(dev(1))).unwrap();
+        let state = j.state().clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let r = j.compact();
+            let _ = tx.send((r.is_ok(), j));
+        });
+        let (ok, j) = rx.recv_timeout(std::time::Duration::from_secs(10)).expect("compact ends");
+        assert!(ok);
+        assert_eq!(j.state(), &state);
+        assert_eq!(j.stats().live_sectors, 1);
+        let j = Journal::open(j.into_flash()).unwrap();
+        assert_eq!(j.state(), &state);
+    }
+
+    /// Sectors with the same sequence (damaged or foreign headers with
+    /// their CRC right, found by the `store_journal` fuzz target): the
+    /// compaction freed the first and moved the sequence on, which left
+    /// the others, the old head with the newest records among them, for
+    /// free sectors; the records were gone at the next open.
+    #[test]
+    fn sectors_with_the_same_sequence_are_all_compacted() {
+        let mut flash = MemFlash::new(14, 256);
+        for sector in [5, 6, 11, 12] {
+            flash.write(sector * 256, &header_bytes(235_601_919)).unwrap();
+        }
+        let mut j = Journal::open(flash).unwrap();
+        for d in [93, 255] {
+            j.commit(Change::Device(dev(d))).unwrap();
+        }
+        j.compact().unwrap();
+        j.commit(Change::Device(dev(199))).unwrap();
+        j.compact().unwrap();
+        j.put("k0", &[0xFF; 1088], true).unwrap();
+        j.commit(Change::Device(dev(0))).unwrap();
+        j.put("k7", &[13; 941], true).unwrap();
+        let _ = j.compact();
+        let state = j.state().clone();
+        assert_eq!(state.devices.len(), 4);
+        let j = Journal::open(j.into_flash()).unwrap();
+        assert_eq!(j.state(), &state);
+    }
+
+    /// The head sector looked erased at its first free record but was not
+    /// further on (found by the `store_journal` fuzz target): a record
+    /// written over a zero byte under its commit byte failed its read-back
+    /// (the commit refused) yet read as committed at the next open.
+    #[test]
+    fn a_head_sector_not_erased_beyond_its_records_takes_none() {
+        let mut j = Journal::open(MemFlash::new(4, 256)).unwrap();
+        j.commit(Change::Device(dev(1))).unwrap();
+        let mut flash = j.into_flash();
+        // The next record goes to 40..64, the one after it to 64..: its
+        // commit byte at 67.
+        flash.write(67, &[0]).unwrap();
+        let mut j = Journal::open(flash).unwrap();
+        j.commit(Change::Device(dev(2))).unwrap();
+        j.commit(Change::Fc(1, FcRecord { key_seq: 0, limit: 7, generation: 1 })).unwrap();
+        let state = j.state().clone();
+        let j = Journal::open(j.into_flash()).unwrap();
+        assert_eq!(j.state(), &state);
     }
 
     #[test]

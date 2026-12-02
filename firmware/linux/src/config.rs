@@ -316,14 +316,18 @@ fn boolean(s: &str) -> Option<bool> {
 }
 
 fn unhex32(s: &str) -> Option<[u8; 32]> {
-    let s = s.trim();
+    // By bytes: a digit pair of a string with other characters may not
+    // fall on character boundaries.
+    let s = s.trim().as_bytes();
     if s.len() != 64 {
         return None;
     }
-    let v: Option<Vec<u8>> = (0..32)
-        .map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).ok())
-        .collect();
-    v?.try_into().ok()
+    let digit = |b: u8| char::from(b).to_digit(16);
+    let mut out = [0u8; 32];
+    for (o, p) in out.iter_mut().zip(s.chunks(2)) {
+        *o = (digit(p[0])? << 4 | digit(p[1])?) as u8;
+    }
+    Some(out)
 }
 
 /// Settings of a configuration file's text.
@@ -845,6 +849,24 @@ mod tests {
                 .unwrap_err()
                 .contains("seconds")
         );
+    }
+
+    /// 64 bytes of text that are not 64 ASCII digits: a pair split a
+    /// character and the slice panicked at start.
+    #[test]
+    fn a_catalog_key_with_other_characters_is_refused() {
+        let key = format!("a{}a", "é".repeat(31));
+        assert_eq!(key.len(), 64);
+        assert_eq!(unhex32(&key), None);
+        assert_eq!(unhex32(&"0f".repeat(32)), Some([0x0f; 32]));
+        let file = format!("catalog_key = \"{key}\"\n");
+        let e = load(
+            "--config /c.toml --radio sim",
+            &[],
+            Some(("/c.toml", &file)),
+        )
+        .unwrap_err();
+        assert!(e.contains("64 hex digits"), "{e}");
     }
 
     #[test]

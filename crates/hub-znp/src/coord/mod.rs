@@ -128,6 +128,13 @@ pub use backup::BlobEncoder;
 pub use convert::{capabilities, energy_to_rssi, host_error, znp_error};
 pub use worker::{COMMAND_CAP, ZnpCoordinator};
 
+/// Whether a restore blob passes the restore's decoding and checks (the
+/// fuzz targets, `fuzz/`; built with `--cfg fuzzing` only).
+#[cfg(fuzzing)]
+pub fn fuzz_restore_plan(blob: &[u8]) -> bool {
+    backup::Plan::decode(blob).is_ok()
+}
+
 /// The oldest Koenkk Z-Stack 3.x.0 build this backend is verified with;
 /// older 3.x.0 builds run with a warning.
 pub const VERIFIED_BUILD: u32 = 20240710;
