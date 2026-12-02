@@ -216,6 +216,62 @@ class DongleImageTests(unittest.TestCase):
                     self.assertTrue(out.stdout.startswith(want), out.stdout)
 
 
+class LiteImageTests(unittest.TestCase):
+    def lite_image(self, **kw):
+        return esp_image(**{"size_freq": 0x20, "min_rev": 0, "version": b"zrh-lite-0.5.0", **kw})
+
+    def test_hmg01_plus_settings_pass(self):
+        release_images.check_lite_app(self.lite_image(), "zrh-lite", "0.5.0")
+        release_images.check_lite_app(self.lite_image(version=b"zrh-lite-znp-0.5.0"), "zrh-lite-znp", "0.5.0")
+
+    def test_other_versions_chips_or_flash_settings_are_refused(self):
+        for image, firmware, why in [
+            (self.lite_image(version=b"zrh-lite-znp-0.5.0"), "zrh-lite", "reports"),   # the other image
+            (self.lite_image(version=b"zrh-lite-0.4.4"), "zrh-lite", "reports"),
+            (self.lite_image(chip_id=9), "zrh-lite", "header"),                       # an S3 image
+            (self.lite_image(size_freq=0x40), "zrh-lite", "header"),                  # 16 MB
+            (self.lite_image(size_freq=0x2F), "zrh-lite", "header"),                  # 80 MHz
+            (self.lite_image(min_rev=300), "zrh-lite", "header"),
+            (self.lite_image() + b"tbr-hub-build:features=mqtt;psram=quad;", "zrh-lite", "marker"),
+        ]:
+            with self.subTest(why=why, image=image[:24].hex()), self.assertRaisesRegex(release_images.ReleaseError, why):
+                release_images.check_lite_app(image, firmware, "0.5.0")
+
+    def test_sdkconfig_without_psram_with_tls_off_and_4_mb(self):
+        good = 'CONFIG_MBEDTLS_TLS_DISABLED=y\nCONFIG_ESPTOOLPY_FLASHSIZE="4MB"\n'
+        release_images.check_lite_sdkconfig(good)
+        for bad in (good + "CONFIG_SPIRAM=y\n", good.replace("4MB", "16MB"), 'CONFIG_ESPTOOLPY_FLASHSIZE="4MB"\n'):
+            with self.subTest(bad=bad), self.assertRaises(release_images.ReleaseError):
+                release_images.check_lite_sdkconfig(bad)
+
+    def test_entries_list_the_shared_parts_and_are_not_web_installed(self):
+        parts = release_images.partitions(release_images.ROOT / release_images.LITE_CSV)
+        app_off, slot = parts[release_images.LITE_APP_PARTITION]
+        self.assertEqual((app_off, slot), (0xF0000, 2_949_120))
+        f = lambda name, off, size=4096: {"name": name, "size": size, "sha256": "0" * 64, "offset": off}
+        boot, table = f("zrh-lite-0.5.0-bootloader.bin", 0x1000, 26_000), f("zrh-lite-0.5.0-partitions.bin", 0x8000, 3072)
+        entries = [release_images.lite_entry(spec, "0.5.0", f(f"{spec['firmware']}-0.5.0-full.bin", 0, 3_600_000), boot,
+                                             table, f(f"{spec['firmware']}-0.5.0-app.bin", app_off, 2_650_000))
+                   for spec in release_images.LITE]
+        self.assertEqual([e["id"] for e in entries], ["hmg01-plus", "hmg01-plus-znp"])
+        for e in entries:
+            with self.subTest(board=e["id"]):
+                self.assertIs(e["web_install"], False)
+                self.assertEqual((e["edition"], e["chip_family"], e["flash_size"]), ("lite", "ESP32", "4MB"))
+                self.assertIn("untested", e["hardware_status"])
+                self.assertEqual(e["flash"], ["full"])
+                self.assertIs(e["usb_erase"], True)
+                self.assertEqual(e["files"]["bootloader"]["name"], "zrh-lite-0.5.0-bootloader.bin")
+                self.assertEqual(e["files"]["partition_table"]["name"], "zrh-lite-0.5.0-partitions.bin")
+                self.assertEqual(e["files"]["full"]["offset"], 0)
+                parts = sorted((e["files"][r]["offset"], e["files"][r]["offset"] + e["files"][r]["size"])
+                               for r in ("bootloader", "partition_table", "app"))
+                self.assertTrue(all(a[1] <= b[0] for a, b in zip(parts, parts[1:])), parts)
+                self.assertIn(f"write-flash 0x0 {e['firmware']}-0.5.0-full.bin", " ".join(e["install_steps"]))
+        self.assertEqual(entries[1]["app_version"], "zrh-lite-znp-0.5.0")
+        self.assertEqual(entries[1]["features"], ["lite", "znp"])
+
+
 class ElfTests(unittest.TestCase):
     def test_the_app_image_names_the_elf_it_was_made_from(self):
         with tempfile.TemporaryDirectory() as tmp:

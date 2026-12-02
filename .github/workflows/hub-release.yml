@@ -15,7 +15,12 @@ name: Hub release
 # edition ("devtools", tbr-hub feature dev, once firmware/hub has it: its
 # own web flasher entry), plus the tbr-bridge app; for the SONOFF
 # Dongle Max (experimental): the app for ota_1 (also the file for SONOFF's
-# web console) and the otadata sector that selects it; the ELFs of the hub
+# web console) and the otadata sector that selects it; for the HamGeek
+# HMG-01 Plus (lite edition, 4 MB classic ESP32 without PSRAM; untested on
+# hardware, listed but never installed by the web flasher, docs/hmg01-plus.md):
+# zrh-lite and zrh-lite-znp, each its full flash image and app, with the
+# bootloader and partition table they share (zrh-lite-<version>-bootloader.bin,
+# -partitions.bin; built into target-lite/); the ELFs of the hub
 # images (zigbee-rs-hub-<version>-elf.tar.zst with ELF-SHA256SUMS: a crash
 # report's ELF SHA-256 names the file that decodes its backtrace and core
 # dump; a tagged run builds with ZRH_RELEASE=1, so the images' crash
@@ -55,11 +60,12 @@ name: Hub release
 # Dongle Max assets: on by default; the repository variable
 # HUB_RELEASE_DONGLEM=false leaves them out of a tagged release (the
 # workflow_dispatch input `donglem` does the same for a dry run). A tagged
-# release with them first checks that the *live* web flasher knows
-# `web_install: false` (the revision in its status.json: tools/flasher_site.py
+# release first checks that the *live* web flasher knows `web_install: false`
+# and `usb_erase` (the revision in its status.json: tools/flasher_site.py
 # there and the deployed page): an older one would offer ESP Web Tools'
-# install, whose erase wipes the dongle's stock firmware. Tag only once the
-# live revision includes faronov/zigbee-rs#15.
+# install, whose erase wipes the dongle's stock firmware, or show the
+# HMG-01 Plus's USB lines without their erase. Tag only once the live
+# revision includes faronov/zigbee-rs#15 and #56.
 #
 # Dry run (no tag, nothing published): pull requests that touch the release
 # files, and workflow_dispatch on any branch (`gh workflow run hub-release.yml
@@ -207,27 +213,29 @@ jobs:
                     || { echo "::error::Cargo.lock is not at zigbee-rs-hub $version"; exit 1; }
                   if [ "$donglem" = true ]; then check_app donglem zrh-donglem zrh-donglem; fi
                   python3 tools/release-notes.py --check "$version" || fail "CHANGELOG.md has no section for $version"
-                  if [ "$donglem" = true ]; then
-                    # The live site, not master: a refresh builds the release set on the revision the live
-                    # site has (status.json, as tools/flasher_site.py resolve reads it), and only a master CI
-                    # deploy moves that revision. Its flasher_site.py and its page must know web_install.
-                    site=https://faronov.github.io/zigbee-rs
-                    rev=""
-                    for rel in flasher/sensor/status.json flasher/status.json; do
-                      rev=$(curl -fsSL --retry 3 "$site/$rel?t=$(date +%s)" 2>/dev/null | jq -r '.revision // empty' 2>/dev/null || true)
-                      [ -n "$rev" ] && break
-                    done
-                    live=false
-                    if [[ "$rev" =~ ^[0-9a-f]{40}$ ]]; then
-                      flasher=$(gh api -H "Accept: application/vnd.github.raw" \
-                        "repos/faronov/zigbee-rs/contents/tools/flasher_site.py?ref=$rev" 2>/dev/null || true)
-                      page=$(curl -fsSL --retry 3 "$site/flasher/?t=$(date +%s)" 2>/dev/null || true)
-                      if grep -q '"web_install"' <<<"$flasher" && grep -q 'web_install' <<<"$page"; then live=true; fi
-                    fi
-                    echo "live web flasher revision: ${rev:-unknown}, web_install support: $live"
-                    [ "$live" = true ] \
-                      || fail "the live web flasher ($site/flasher/, revision ${rev:-unknown}) does not handle web_install: tag only once the live status.json revision includes faronov/zigbee-rs#15 (its master CI deploy), or set the repository variable HUB_RELEASE_DONGLEM=false"
+                  # The live site, not master: a refresh builds the release set on the revision the live
+                  # site has (status.json, as tools/flasher_site.py resolve reads it), and only a master CI
+                  # deploy moves that revision. Its flasher_site.py and its page must know web_install (the
+                  # Dongle Max and the HMG-01 Plus are never installed by ESP Web Tools, faronov/zigbee-rs#15)
+                  # and usb_erase (the HMG-01 Plus's USB lines erase the chip after the backup, #56). Every
+                  # release has the HMG-01 Plus (--lite), so the check always runs.
+                  site=https://faronov.github.io/zigbee-rs
+                  rev=""
+                  for rel in flasher/sensor/status.json flasher/status.json; do
+                    rev=$(curl -fsSL --retry 3 "$site/$rel?t=$(date +%s)" 2>/dev/null | jq -r '.revision // empty' 2>/dev/null || true)
+                    [ -n "$rev" ] && break
+                  done
+                  live=false
+                  if [[ "$rev" =~ ^[0-9a-f]{40}$ ]]; then
+                    flasher=$(gh api -H "Accept: application/vnd.github.raw" \
+                      "repos/faronov/zigbee-rs/contents/tools/flasher_site.py?ref=$rev" 2>/dev/null || true)
+                    page=$(curl -fsSL --retry 3 "$site/flasher/?t=$(date +%s)" 2>/dev/null || true)
+                    if grep -q '"web_install"' <<<"$flasher" && grep -q 'web_install' <<<"$page" \
+                      && grep -q '"usb_erase"' <<<"$flasher" && grep -q 'usb_erase' <<<"$page"; then live=true; fi
                   fi
+                  echo "live web flasher revision: ${rev:-unknown}, web_install and usb_erase support: $live"
+                  [ "$live" = true ] \
+                    || fail "the live web flasher ($site/flasher/, revision ${rev:-unknown}) does not handle web_install and usb_erase: tag only once the live status.json revision includes faronov/zigbee-rs#15 and #56 (its master CI deploy)"
                   {
                     echo "version=$version"
                     echo "tag=$tag"
@@ -286,6 +294,16 @@ jobs:
                     cp "target/$elf" "target-devtools/$elf"
                   fi
                   (cd firmware/donglem && ../../tools/ci-retry-download.sh cargo build --release --locked)
+            # The lite edition (HMG-01 Plus, untested on hardware): one image per radio firmware, in
+            # target-lite/ (target/ holds the Dongle Max's ESP-IDF build, another sdkconfig).
+            - name: Build zrh-lite and zrh-lite-znp (lite edition, 4 MB classic ESP32 without PSRAM)
+              env:
+                  SOURCE_DATE_EPOCH: ${{ steps.meta.outputs.epoch }}
+                  CARGO_TARGET_DIR: ${{ github.workspace }}/target-lite
+              run: |
+                  set -euo pipefail
+                  (cd firmware/lite && ../../tools/ci-retry-download.sh cargo build --release --locked)
+                  (cd firmware/lite-znp && ../../tools/ci-retry-download.sh cargo build --release --locked)
             - name: No S32C1I compare-and-set in the released hub images' Rust code
               env:
                   BOARDS: ${{ steps.meta.outputs.boards }}
@@ -329,7 +347,7 @@ jobs:
                   [ "${{ steps.meta.outputs.signed }}" = true ] || unsigned=(--unsigned)
                   python3 tools/release-images.py --version "${{ steps.meta.outputs.version }}" --tag "${{ steps.meta.outputs.tag }}" \
                     --commit "$GITHUB_SHA" --date "${{ steps.meta.outputs.date }}" --toolchain "$toolchain" \
-                    --boards "${{ steps.meta.outputs.boards }}" --elf-archive "${unsigned[@]}" --out dist
+                    --boards "${{ steps.meta.outputs.boards }}" --lite --elf-archive "${unsigned[@]}" --out dist
                   ls -l dist
             # A tagged release with the secret (without it the meta step failed it or, ALLOW_UNSIGNED=1,
             # marked it unsigned).

@@ -51,8 +51,9 @@ ignores them for that boot.
 - The USB-C cable; the CH340C's port (`/dev/ttyUSB0` on Linux,
   `/dev/cu.usbserial-*` or `/dev/cu.wchusbserial*` on macOS, `COMx` on
   Windows).
-- The hub's files from the CI run (artifact `lite-firmware`) or, later,
-  the release: for `zrh-lite`, `zrh-lite-full.bin` (the whole flash
+- The hub's files from the release (hub 0.5.0 and later; the web flasher
+  lists them without an install button) or a CI run (artifact
+  `lite-firmware`): for `zrh-lite`, `zrh-lite-full.bin` (the whole flash
   image: bootloader, partition table, app; written at 0x0) or the parts
   `bootloader-lite.bin` (0x1000), `partitions-lite.bin` (0x8000) and
   `zrh-lite-app.bin` (0xF0000); for `zrh-lite-znp` the same with

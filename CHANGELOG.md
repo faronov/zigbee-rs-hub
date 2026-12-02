@@ -14,8 +14,9 @@ install** on the S3, then updates that keep everything), the hub on Linux
 Z-Stack (ZNP) backend and radios over TCP, install codes, crash reports,
 the passive network map, the NCP health watchdog, compact device records
 and a journal that no longer fills up. The Dongle Max updates itself and
-keeps all data (its device records are converted once). **Unsigned
-release** (see Known limitations).
+keeps all data (its device records are converted once). The lite edition
+for the HamGeek HMG-01 Plus, untested on hardware. **Unsigned release**
+(see Known limitations).
 
 ### Highlights
 
@@ -273,8 +274,12 @@ release** (see Known limitations).
   no longer keeps a second copy of each entity).
 - **Lite edition** for 4 MB classic ESP32 gateways without PSRAM
   ([`docs/lite-edition.md`](docs/lite-edition.md)): two images for the
-  HamGeek HMG-01 Plus (LAN8720, CC2652P7; **untested board profile**, no
-  release asset yet; [`docs/hmg01-plus.md`](docs/hmg01-plus.md) has the
+  HamGeek HMG-01 Plus (LAN8720, CC2652P7; **untested on hardware**;
+  release assets `zrh-lite-<version>-full.bin` and `-app.bin`,
+  `zrh-lite-znp-<version>-full.bin` and `-app.bin`, and the bootloader and
+  partition table they share, `zrh-lite-<version>-bootloader.bin` and
+  `-partitions.bin`, listed by the web flasher without an install button;
+  [`docs/hmg01-plus.md`](docs/hmg01-plus.md) has the
   installation over USB, which image to pick and the questions for the
   first unit): `zrh-lite` on the zigbee-rs ZRHP NCP 0.1.7 and
   `zrh-lite-znp` on Koenkk's Z-Stack 3.x.0 coordinator (the radio left as
@@ -583,8 +588,11 @@ release** (see Known limitations).
   still checked). The updater is never updated in the field: a unit stays
   `unchecked` until its updater is reflashed over USB from a release with
   the key ([keys/README.md](keys/README.md)).
-- The SLZB-06 and the lite edition (`zrh-lite`, `zrh-lite-znp`) are
-  untested board profiles, built in CI only: no release assets.
+- The lite edition (`zrh-lite`, `zrh-lite-znp`, HMG-01 Plus) is released
+  untested on hardware: no unit has run it yet; install it over USB as
+  [docs/hmg01-plus.md](docs/hmg01-plus.md) describes, after a backup of
+  the whole flash. The SLZB-06 is an untested board profile built in CI
+  only: no release asset.
 - Install codes need an EmberZNet or Z-Stack radio; the zigbee-rs NCP
   (ZRHP) answers `unsupported`.
 - The Linux hub does not update itself or its radio's firmware (the

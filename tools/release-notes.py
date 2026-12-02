@@ -4,8 +4,9 @@
 The notes are the release's section of CHANGELOG.md (`## X.Y.Z`; a
 pre-release X.Y.Z-rc.N uses its own section if there is one, else X.Y.Z's),
 then the install part generated from release-manifest.json: the asset table,
-the esptool commands, when the release has it, the SONOFF Dongle Max
-part, and the Home Assistant integration to use with it. GitHub's
+the esptool commands, when the release has them, the SONOFF Dongle Max
+and the HMG-01 Plus (lite edition) parts, and the Home Assistant
+integration to use with it. GitHub's
 generated list of merged pull requests follows them
 (`gh release create --generate-notes`).
 
@@ -137,6 +138,29 @@ def install_notes(m: dict) -> list[str]:
         out.append("- First boot: the hub claims SONOFF's `files` partition for its data after copying SONOFF's "
                    "files aside (`stock confirm` writes them back); console at 115200 8N1 on the dongle's USB port "
                    f"(`token` prints the API token). Details: {doc}")
+    lite = [b for b in m["boards"] if b.get("edition") == "lite"]
+    if lite:
+        doc = f"https://github.com/{m['repository']}/blob/{m['tag']}/docs/hmg01-plus.md"
+        boot, table = lite[0]["files"]["bootloader"], lite[0]["files"]["partition_table"]
+        out.append("\n## HamGeek HMG-01 Plus: lite edition (untested on hardware)\n")
+        out.append("The lite edition for 4 MB classic ESP32 gateways without PSRAM, first for the HamGeek HMG-01 "
+                   "Plus (LAN8720 Ethernet or Wi-Fi, CC2652P7). **Untested on hardware**: no unit has run it yet. "
+                   "Not offered by the web flasher: install it over USB as "
+                   f"[docs/hmg01-plus.md]({doc}) describes, after a backup of the whole flash (XZG's settings, "
+                   "the way back). One image per radio firmware:\n")
+        out.append("| Image | Radio firmware | Full flash image (0x0, after erase-flash) | App |")
+        out.append("|---|---|---|---|")
+        for b in lite:
+            app = b["files"]["app"]
+            out.append(f"| `{b['firmware']}` | {b['radio']} | `{b['files']['full']['name']}` | "
+                       f"`{app['name']}` at 0x{app['offset']:X} |")
+        out.append(f"\nShared parts: `{boot['name']}` (0x{boot['offset']:X}) and `{table['name']}` "
+                   f"(0x{table['offset']:X}).")
+        out.append("```\n"
+                   "esptool --chip esp32 -p <PORT> -b 460800 read-flash 0 ALL hmg01-esp32-a.bin   # keep it private\n"
+                   "esptool --chip esp32 -p <PORT> erase-flash\n"
+                   f"esptool --chip esp32 -p <PORT> -b 460800 write-flash 0x0 {lite[0]['files']['full']['name']}\n"
+                   "```")
     for f in m.get("extra_files", []):
         out.append(f"\n`{f['name']}`: {f['role']}.")
     v = m["version"]
