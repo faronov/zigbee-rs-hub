@@ -4,9 +4,9 @@
 use std::sync::{Arc, Mutex};
 
 use hub_coord::{
-    BackendKind, BackupSupport, Capabilities, CoordStatus, FwUpdateMethod, GpSupport, NcpInfo,
-    NetState, NetworkIdentity, NetworkOwnership, NetworkParams, OwnershipModel, RadioOps,
-    SessionState, Tables,
+    BackendKind, BackupSupport, Capabilities, CoordStatus, FwUpdateMethod, GpSupport,
+    InstallCodeSupport, NcpInfo, NetState, NetworkIdentity, NetworkOwnership, NetworkParams,
+    OwnershipModel, RadioOps, SessionState, Tables,
 };
 use zigbee_zrhp::msg::system::{capacity, caps};
 
@@ -99,6 +99,8 @@ pub fn capabilities(n: &Negotiated) -> Capabilities {
         },
         fw_update: n.has(caps::NCP_FW_UPDATE).then_some(FwUpdateMethod::ZrhpAb),
         diagnostics: true,
+        // ZRHP has no install-code command yet (`docs/install-codes.md`).
+        install_codes: InstallCodeSupport::default(),
     }
 }
 

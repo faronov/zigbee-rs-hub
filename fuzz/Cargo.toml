@@ -153,3 +153,10 @@ path = "fuzz_targets/device_record.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "install_code"
+path = "fuzz_targets/install_code.rs"
+test = false
+doc = false
+bench = false

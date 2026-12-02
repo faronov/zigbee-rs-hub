@@ -175,6 +175,11 @@ pub struct SimZnp {
     tx_power: i8,
     /// Groups (endpoint, group): the APS group table (kept in NV).
     groups: Vec<(u8, u16)>,
+    /// Install-code keys of the trust center (IEEE, key; kept in NV,
+    /// Z-Stack's TCLK entries with their install code entry).
+    ic_keys: Vec<([u8; 8], [u8; 16])>,
+    /// `bdbJoinUsesInstallCodeKey` (RAM).
+    join_uses_ic: bool,
     // Test control.
     sent: Vec<SentData>,
     requests: Vec<(u8, u8)>,
@@ -214,6 +219,8 @@ impl SimZnp {
             permit_until: 0,
             tx_power: 5,
             groups: Vec::new(),
+            ic_keys: Vec::new(),
+            join_uses_ic: false,
             sent: Vec::new(),
             requests: Vec::new(),
             unreachable: BTreeSet::new(),
@@ -455,6 +462,37 @@ impl SimZnp {
 
     pub fn tx_power(&self) -> i8 {
         self.tx_power
+    }
+
+    /// The trust center's install-code keys (IEEE in wire order, key).
+    pub fn ic_keys(&self) -> &[([u8; 8], [u8; 16])] {
+        &self.ic_keys
+    }
+
+    /// `bdbJoinUsesInstallCodeKey`.
+    pub fn join_uses_ic(&self) -> bool {
+        self.join_uses_ic
+    }
+
+    /// The trust center's answer to a new device `ieee` that holds the
+    /// link key `key`: `None` refused (joining closed, or
+    /// `bdbJoinUsesInstallCodeKey` and no install code of its own), else
+    /// whether it could read the network key, sent encrypted with its
+    /// install code's key if the trust center has one, else with the
+    /// well-known key.
+    pub fn tc_admits(&self, ieee: [u8; 8], key: [u8; 16]) -> Option<bool> {
+        if !self.permit_open() {
+            return None;
+        }
+        let own = self
+            .ic_keys
+            .iter()
+            .find(|(e, _)| *e == ieee)
+            .map(|(_, k)| *k);
+        if self.join_uses_ic && own.is_none() {
+            return None;
+        }
+        Some(own.unwrap_or(*b"ZigBeeAlliance09") == key)
     }
 
     /// `ZDO_EXT_SEC_APS_REMOVE_REQ`s and `ZDO_REMOVE_LINK_KEY`s (parent
@@ -786,9 +824,11 @@ impl SimZnp {
         self.msg_cb = false;
         self.bdb_primary = 0;
         self.permit_until = 0;
+        self.join_uses_ic = false;
         self.routes.clear();
         let opt = self.osal.get(&nv::STARTUP_OPTION).map_or(0, |v| v[0]);
         if opt & startup_option::CLEAR_STATE != 0 {
+            self.ic_keys.clear();
             let mut nib = Nib::blank();
             nib.set_pan_id(0xFFFE);
             self.osal.insert(nv::NIB, nib.0);
@@ -1361,8 +1401,24 @@ impl SimZnp {
                 self.removals.push((ieee, parent));
                 ok
             }
+            Request::BdbAddInstallCode { format, ieee, code } => {
+                // The hub sends the derived key (format 2) only.
+                match <[u8; 16]>::try_from(code.as_slice()) {
+                    Ok(key) if format == crate::command::install_code_format::KEY => {
+                        self.ic_keys.retain(|(e, _)| *e != ieee);
+                        self.ic_keys.push((ieee, key));
+                        ok
+                    }
+                    _ => st(Status::INVALID_PARAMETER),
+                }
+            }
+            Request::BdbSetJoinUsesInstallCodeKey { on } => {
+                self.join_uses_ic = on;
+                ok
+            }
             Request::RemoveLinkKey { ieee } => {
                 self.removals.push((ieee, 0xFFFF));
+                self.ic_keys.retain(|(e, _)| *e != ieee);
                 for sub in 0..self.cfg.tclk_table {
                     let e = TclkDevEntry::decode(&self.ex[&(exnv::TCLK_TABLE, sub)]).unwrap();
                     if e.ieee == ieee {

@@ -37,6 +37,11 @@ use crate::paths::Paths;
 use crate::platform::Platform;
 use crate::topology::{self, Known, ScanOpts};
 
+// Install codes need a backend that takes them (EZSP, ZNP): the ZRHP
+// images link none of it.
+#[cfg(any(feature = "ezsp", feature = "znp"))]
+#[path = "admin_icode.rs"]
+mod icode;
 #[path = "admin_import.rs"]
 mod import;
 
@@ -63,6 +68,9 @@ pub const TYPES: &[&str] = &[
     "network/form",
     "network/registry/adopt",
     "network/registry/clear",
+    "network/install_code/add",
+    "network/install_code/remove",
+    "network/install_code/list",
     "hub/system",
     "hub/logs",
     "hub/wifi/set",
@@ -844,6 +852,8 @@ impl Admin {
                 (c.backup.export, "backup"),
                 (c.backup.restore, "restore"),
                 (c.backend == BackendKind::Zrhp, "ncp_log"),
+                (c.install_codes.keys, "install_codes"),
+                (c.install_codes.only_policy, "install_code_only"),
             ] {
                 if has {
                     f.push(name);
@@ -917,6 +927,15 @@ impl Admin {
             "network/restore" => return self.restore(ctx, sid, id, v),
             "network/import/preview" => return self.import(ctx, sid, id, v, true),
             "network/import" => return self.import(ctx, sid, id, v, false),
+            #[cfg(any(feature = "ezsp", feature = "znp"))]
+            "network/install_code/add" | "network/install_code/remove" | "network/install_code/list" => {
+                return self.install_code(ctx, sid, head);
+            }
+            #[cfg(not(any(feature = "ezsp", feature = "znp")))]
+            "network/install_code/add" | "network/install_code/remove" | "network/install_code/list" => Err(ApiError::new(
+                "unsupported",
+                "this firmware image takes no install codes: its coordinator (the zigbee-rs NCP) has none (docs/install-codes.md)",
+            )),
             _ => return self.ncp_job(ctx, sid, head, v),
         };
         vec![frame(id, r)]
@@ -1416,7 +1435,7 @@ impl Admin {
     #[allow(clippy::too_many_arguments)]
     fn launch(&mut self, kind: &'static str, background: bool, passes: u32, estimate: Duration, out: Out, sid: SessionId, id: u64, body: jobs::BgBody) -> Vec<String> {
         // Reads and settings do not wait for a scan.
-        let lane = if !background && matches!(kind, "diagnostics" | "TX power") { Lane::Light } else { Lane::Heavy };
+        let lane = if !background && matches!(kind, "diagnostics" | "TX power" | "install code") { Lane::Light } else { Lane::Heavy };
         let (job, cancel) = match self.board.lock().unwrap().start(lane, kind, background, passes, estimate) {
             Ok(j) => j,
             Err(e) => return vec![frame(id, Err(e))],

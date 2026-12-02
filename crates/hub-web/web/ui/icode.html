@@ -1,0 +1,34 @@
+<div id="iq">
+<p class="mut">A device that joins with an install code: paste its code, or its QR code's text (a phone's camera app reads it), with the IEEE address if the text has none (docs/install-codes.md). The hub keeps it for an hour; the device's join uses it up.</p>
+<textarea id="iqt" rows="2" spellcheck="false" placeholder="Z:0017880108A1B2C3$I:83FE…C3B5 or the install code (hex)"></textarea>
+<div class="row"><input id="iqi" placeholder="IEEE address, if the text has none" size="26"><button id="iqq" class="hide">Scan QR</button><input id="iqf" type="file" accept="image/*" capture="environment" class="hide"></div>
+<video id="iqv" class="hide" playsinline muted style="max-width:100%"></video>
+<label id="iqol" class="hide"><input type="checkbox" id="iqo"> Only devices with an install code may join</label>
+<div class="row acts"><button class="p" id="iqa">Add and permit join</button><button id="iqn">Add only</button><span id="iqm" class="mut"></span></div>
+<ul class="ents" id="iql"></ul>
+</div>
+<script>
+// ---- Network › Install code (docs/install-codes.md) ----
+// A module in the page's scope (index.html ui()), with `install_codes`
+// only: network/install_code/add (the code, QR or label text checked by the
+// hub), then network/permit_join; the codes waiting for their devices.
+// QR scanning where the browser has BarcodeDetector: the camera live in a
+// secure context (HTTPS, e.g. Home Assistant's ingress), else a photo.
+let iqS;
+function iqOpen(){const s=$("#iq"),h=s.dataset.on=="1"&&!s.classList.contains("hide");s.classList.toggle("hide",h);s.dataset.on="1";if(h)return iqStop();
+ $("#iqol").classList.toggle("hide",!has("install_code_only"));$("#iqq").classList.toggle("hide",!("BarcodeDetector"in window));iqList()}
+function iqList(){call("network/install_code/list").then(r=>{const l=$("#iql");l.textContent="";
+ for(const c of r.codes)l.append(el("li",{},el("span",{class:"n"},c.device),el("span",{class:"v mut"},(c.admitted?"joining, ":"")+Math.ceil(c.expires_in_s/60)+" min"),el("button",{onclick:e=>busy(e.target,act("network/install_code/remove",{device:c.device})).then(iqList,()=>{})},"Remove")))}).catch(()=>{})}
+function iqAdd(pj){const p={code:$("#iqt").value.trim()},i=$("#iqi").value.trim();if(i)p.ieee=i;
+ return act("network/install_code/add",p).then(r=>{$("#iqt").value="";$("#iqi").value="";$("#iqm").textContent="added: "+r.device+" ("+r.format+")";iqList();
+ if(!pj)return;const d=+$("#pjd").value;return act("network/permit_join",{duration_s:d,install_code_only:$("#iqo").checked}).then(()=>{pjEnd=Date.now()+d*1000;pjTick()})})}
+$("#iqa").onclick=e=>busy(e.target,iqAdd(1)).catch(()=>{});
+$("#iqn").onclick=e=>busy(e.target,iqAdd(0)).catch(()=>{});
+function iqGot(t){$("#iqt").value=t;$("#iqm").textContent="QR code read";iqStop()}
+function iqStop(){if(iqS){iqS.getTracks().forEach(t=>t.stop());iqS=null}$("#iqv").classList.add("hide")}
+$("#iqq").onclick=()=>{const d=new BarcodeDetector({formats:["qr_code"]});
+ if(iqS)return iqStop();
+ if(!window.isSecureContext||!navigator.mediaDevices){$("#iqf").onchange=e=>{const f=e.target.files[0];if(f)createImageBitmap(f).then(b=>d.detect(b)).then(r=>r.length?iqGot(r[0].rawValue):toast("no QR code in the photo")).catch(x=>toast(x.message))};return $("#iqf").click()}
+ navigator.mediaDevices.getUserMedia({video:{facingMode:"environment"}}).then(s=>{iqS=s;const v=$("#iqv");v.srcObject=s;v.classList.remove("hide");v.play();
+  const look=()=>{if(!iqS)return;d.detect(v).then(r=>r.length?iqGot(r[0].rawValue):setTimeout(look,300)).catch(()=>setTimeout(look,300))};look()}).catch(x=>toast("camera: "+x.message))};
+</script>

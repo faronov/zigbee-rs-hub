@@ -293,7 +293,21 @@ impl ZrhpCoordinator {
                 nwk: nwk.unwrap_or(0xFFFF),
                 ieee: Ieee::from_u64(ieee).0,
             },
-            Request::PermitJoin { duration_s, target } => Cmd::PermitJoin {
+            // The zigbee-rs trust center takes no install-code keys yet
+            // (`docs/install-codes.md`, ZRHP follow-up).
+            Request::PermitJoin {
+                install_codes_only: true,
+                duration_s: 1..,
+                ..
+            } => {
+                return Err(CoordError::described(
+                    CoordError::Unsupported,
+                    "the zigbee-rs NCP takes no install codes yet: joining cannot be limited to them",
+                ));
+            }
+            Request::PermitJoin {
+                duration_s, target, ..
+            } => Cmd::PermitJoin {
                 secs: duration_s,
                 target,
             },
@@ -1301,6 +1315,7 @@ mod tests {
         Request::PermitJoin {
             duration_s: 60,
             target: None,
+            install_codes_only: false,
         }
     }
 

@@ -271,7 +271,7 @@ fn auth_subscribe_snapshot_deltas_and_commands() {
     assert_eq!(bad[0]["type"], "auth_invalid");
     let ok = parse(&api.handle_text(&mut hub, s, r#"{"type": "auth", "token": "secret"}"#, T0));
     assert_eq!(ok[0]["type"], "auth_ok");
-    assert_eq!(ok[0]["api_version"], "1.9");
+    assert_eq!(ok[0]["api_version"], "1.10");
     assert_eq!(ok[0]["zdef_versions"], json!([1]));
     assert!(ok[0]["features"].as_array().unwrap().contains(&json!("gp")));
 
@@ -1097,7 +1097,23 @@ fn control_request_results_follow_their_outcome() {
         req,
         Request::PermitJoin {
             duration_s: 60,
-            target: None
+            target: None,
+            install_codes_only: false,
+        }
+    );
+    // API 1.10: joining open to install codes only.
+    let (req, _) = ask(
+        &mut api,
+        &mut hub,
+        r#"{"id":9,"type":"network/permit_join","duration_s":30,"install_code_only":true}"#,
+        done(),
+    );
+    assert_eq!(
+        req,
+        Request::PermitJoin {
+            duration_s: 30,
+            target: None,
+            install_codes_only: true,
         }
     );
     assert_eq!(

@@ -6,8 +6,8 @@
 use std::collections::BTreeMap;
 
 use hub_coord::{
-    ApsIndication, BackendKind, BackupSupport, Capabilities, Code, CoordError, GpSupport, Kind,
-    OwnershipModel, RadioOps, Tables, Terminal,
+    ApsIndication, BackendKind, BackupSupport, Capabilities, Code, CoordError, GpSupport,
+    InstallCodeSupport, Kind, OwnershipModel, RadioOps, Tables, Terminal,
 };
 
 use crate::ezsp::types::*;
@@ -276,6 +276,12 @@ pub fn capabilities(config: &BTreeMap<u8, u16>, max_payload: Option<u8>) -> Capa
         },
         fw_update: None,
         diagnostics: true,
+        // Transient keys per device; the trust center policy's
+        // JOINS_USE_INSTALL_CODE_KEY.
+        install_codes: InstallCodeSupport {
+            keys: true,
+            only_policy: true,
+        },
     }
 }
 

@@ -55,7 +55,12 @@ pub(crate) enum Then {
     /// A configure step (`group` op).
     Configure { device: String, key: String },
     /// `network/permit_join`, then the GP window for `gp` seconds.
-    PermitJoin { gp: Option<u8>, at: Millis },
+    PermitJoin {
+        gp: Option<u8>,
+        at: Millis,
+        /// Opened to install codes only (its refusals keep their meaning).
+        codes_only: bool,
+    },
     /// The GP commissioning window opened.
     GpOpen {
         duration_s: u16,
@@ -126,12 +131,14 @@ impl<T: ZigbeeTransport> Hub<T> {
     }
 
     /// `network/permit_join` on one router or all; `include_gp` then opens
-    /// the GP commissioning window for as long.
+    /// the GP commissioning window for as long; `install_codes_only`: the
+    /// trust center admits devices with an install code only.
     pub fn permit_join(
         &mut self,
         duration_s: u8,
         target: Option<u16>,
         include_gp: bool,
+        install_codes_only: bool,
         now: Millis,
     ) -> Result<J, ApiError> {
         if duration_s > 0 && self.full() {
@@ -147,8 +154,13 @@ impl<T: ZigbeeTransport> Hub<T> {
         let then = Then::PermitJoin {
             gp: include_gp.then_some(duration_s),
             at: now,
+            codes_only: install_codes_only,
         };
-        let req = Request::PermitJoin { duration_s, target };
+        let req = Request::PermitJoin {
+            duration_s,
+            target,
+            install_codes_only,
+        };
         self.control(req, then, Some(ticket), now);
         self.answer(ticket)
     }
@@ -232,7 +244,8 @@ impl<T: ZigbeeTransport> Hub<T> {
                 self.configure_done(&device, &key, r.is_ok(), status.into(), now);
                 None
             }
-            Then::PermitJoin { gp, at } => match (r, gp) {
+            Then::PermitJoin { gp, at, codes_only } => match (r, gp) {
+                (Err(e), _) if codes_only => Some(Err(codes_only_error(e))),
                 (Err(e), _) => Some(Err(busy(e))),
                 (Ok(()), Some(d)) => {
                     self.gp_open(u16::from(d), true, false, answer, at);
@@ -337,4 +350,20 @@ impl<T: ZigbeeTransport> Hub<T> {
             self.gp.early.clear();
         }
     }
+}
+
+/// The failure of a permit join open to install codes only: `unsupported`
+/// (the coordinator has no such policy: ZRHP) and `invalid_value` (no
+/// install code waits for its device) keep their meaning; anything else is
+/// `busy`, as for every permit join.
+fn codes_only_error(e: CoordError) -> ApiError {
+    let code = match e.meaning() {
+        CoordError::Unsupported => "unsupported",
+        CoordError::Backend {
+            kind: hub_coord::Kind::InvalidState,
+            ..
+        } => "invalid_value",
+        _ => "busy",
+    };
+    ApiError::new(code, e.to_string())
 }

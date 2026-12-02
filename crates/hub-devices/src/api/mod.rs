@@ -541,6 +541,7 @@ impl ApiServer {
                 duration_s,
                 target,
                 include_gp,
+                install_code_only,
             } => {
                 let nwk = match target.as_deref() {
                     None | Some("all") => None,
@@ -550,7 +551,7 @@ impl ApiServer {
                             .ok_or_else(|| missing(t))?,
                     ),
                 };
-                hub.permit_join(duration_s, nwk, include_gp, now)?
+                hub.permit_join(duration_s, nwk, include_gp, install_code_only, now)?
             }
             R::DevicesList => hub
                 .devices()

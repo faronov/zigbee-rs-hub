@@ -99,8 +99,9 @@ progress{width:12em}
 <dl class="kv" id="net"></dl>
 <div class="row acts">
 <select id="pjd"><option value="60">1 min</option><option value="180" selected>3 min</option><option value="254">254 s</option></select>
-<button class="p" id="pj">Permit join</button><button id="pjc" class="hide">Close</button><span id="pjt" class="mut"></span>
+<button class="p" id="pj">Permit join</button><button id="pjc" class="hide">Close</button><button id="iqb" class="f-install_codes">Install code…</button><span id="pjt" class="mut"></span>
 </div>
+<div data-mod="icode" class="f-install_codes"></div>
 <details><summary class="mut">Network log</summary><ul class="ents" id="nlog"></ul></details>
 </section>
 <section><div class="row"><h2 style="flex:1;margin:0;font-size:1em">Devices <span id="nd" class="mut"></span></h2></div></section>
@@ -394,6 +395,7 @@ function pjTick(){
 function pjOpen(d,f){return call("network/permit_join",{duration_s:d,confirm_unsaved:f}).then(()=>{pjEnd=Date.now()+d*1000;pjTick()},e=>{if(!f&&/confirm_unsaved/.test(e.message)&&confirm(e.message+"\n\nOpen joining anyway?"))return pjOpen(d,true);toast("network/permit_join: "+e.message)})}
 $("#pj").onclick=()=>pjOpen(+$("#pjd").value,false);
 $("#pjc").onclick=()=>act("network/permit_join",{duration_s:0}).then(()=>{pjEnd=0;pjTick()}).catch(()=>{});
+$("#iqb").onclick=()=>ui("icode").then(iqOpen).catch(()=>{});
 function ago(t){if(!t)return"never";const s=Math.max(0,Date.now()/1000+skew-t);return s<60?Math.round(s)+" s ago":s<3600?Math.round(s/60)+" min ago":s<86400?Math.round(s/3600)+" h ago":Math.round(s/86400)+" d ago"}
 // The dashboard, or one device's page (#/device/<id>): its card in full.
 // Built before the old list goes: a device page keeps its reporting panel.

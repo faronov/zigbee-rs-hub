@@ -507,7 +507,43 @@ fn records() {
     write(&d, "owner-tag", &with(4, tag.encode().as_bytes()));
 }
 
+/// Install codes and their QR and label texts (`hub-coord` tests).
+fn install_code() {
+    let d = out("install_code");
+    let code = "83FED3407A939723A5C639B26916D505C3B5";
+    let ieee = "0017880108A1B2C3";
+    for (name, text) in [
+        ("hex", code.to_string()),
+        (
+            "hex-groups",
+            "83FE D340 7A93 9723 A5C6 39B2 6916 D505 C3B5".into(),
+        ),
+        ("code-6", "0102030405060EB8".into()),
+        ("code-12", "0102030405060708090A0B0CA528".into()),
+        ("pair", format!("{ieee},{code}")),
+        ("pipe", format!("|{ieee}|{code}|")),
+        ("csa", format!("Z:{ieee}$I:{code}%G$M:4100$S:1234AB$D:0")),
+        (
+            "aqara",
+            format!("G$M:751$S:357S00001579$D:FF015734$A:{ieee}$I:{code}"),
+        ),
+        ("hue", format!("HUE:Z:{code} M:{ieee} D:H3K A:100B")),
+        ("bosch", format!("RB01SG{}{ieee}DLK{code}", "0".repeat(34))),
+        (
+            "bosch-key",
+            format!(
+                "RB01SG{}{ieee}DLK66B6900981E1EE3CA4206B6B861C02BB",
+                "0".repeat(34)
+            ),
+        ),
+        ("ieee", "00:17:88:01:08:a1:b2:c3".into()),
+    ] {
+        write(&d, name, text.as_bytes());
+    }
+}
+
 fn main() {
+    install_code();
     ash();
     ezsp();
     znp();

@@ -472,6 +472,12 @@ impl Bridge {
             } => {
                 // A removal the device has not confirmed yet (a sleepy
                 // device, until it wakes up): accepted, not done.
+                if ok
+                    && req == "install_code/add"
+                    && let Some(d) = v["result"]["device"].as_str()
+                {
+                    data["device"] = d.into();
+                }
                 if ok && req == "device/remove" && v["result"]["status"] == "removing" {
                     data["removal"] = "removing".into();
                     let name = data["id"].as_str().unwrap_or_default();
@@ -1107,6 +1113,29 @@ impl Bridge {
                     Pending::Response {
                         req: req.into(),
                         data,
+                        transaction,
+                    },
+                );
+            }
+            // Zigbee2MQTT's `install_code/add`: `{"value": "<code or QR
+            // text>"}` or the text alone (`docs/install-codes.md`). The
+            // answer names the device, never the code.
+            "install_code/add" => {
+                let Some(value) = v.get("value").and_then(J::as_str).or(v.as_str()) else {
+                    return fail(
+                        self,
+                        "install_code/add: 'value' (the install code or its QR text)".into(),
+                    );
+                };
+                let value = value.to_string();
+                self.request(
+                    Obj::new()
+                        .with("type", "network/install_code/add")
+                        .with("code", value)
+                        .j(),
+                    Pending::Response {
+                        req: req.into(),
+                        data: J::Object(Map::new()),
                         transaction,
                     },
                 );

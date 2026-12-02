@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use hub_coord::install_code::PendingCodes;
 use hub_coord::watchdog::{Health, Stuck, Verdict, Watchdog, WatchdogReport};
 use hub_coord::{
     ApsDst, ApsRequest, BackendConfig, Beacon, ChannelChange, Child, Code, CoordError, CoordEvent,
@@ -75,10 +76,24 @@ fn join_kind(status: DeviceUpdate) -> JoinKind {
 
 /// A request as the worker runs it.
 pub(crate) enum Cmd {
-    Aps { req: ApsRequest, timeout: Duration },
-    Group { endpoint: u8, group: u16, add: bool },
-    Remove { ieee: u64, nwk: Option<u16> },
-    PermitJoin { secs: u8, target: Option<u16> },
+    Aps {
+        req: ApsRequest,
+        timeout: Duration,
+    },
+    Group {
+        endpoint: u8,
+        group: u16,
+        add: bool,
+    },
+    Remove {
+        ieee: u64,
+        nwk: Option<u16>,
+    },
+    PermitJoin {
+        secs: u8,
+        target: Option<u16>,
+        only: bool,
+    },
     Inventory,
 }
 
@@ -309,9 +324,14 @@ impl EzspCoordinator {
                 add,
             },
             Request::RemoveDevice { ieee, nwk } => Cmd::Remove { ieee, nwk },
-            Request::PermitJoin { duration_s, target } => Cmd::PermitJoin {
+            Request::PermitJoin {
+                duration_s,
+                target,
+                install_codes_only,
+            } => Cmd::PermitJoin {
                 secs: duration_s,
                 target,
+                only: install_codes_only,
             },
             Request::DeviceInventory => Cmd::Inventory,
             Request::Aps(_) | Request::Gp(_) => unreachable!("handled above"),
@@ -466,6 +486,11 @@ struct Worker<T: Transport, C: Clock> {
     groups: Vec<Option<MulticastTableEntry>>,
     permit_until: Option<u64>,
     permit_published: u32,
+    /// Install-code keys waiting for their devices: transient keys while
+    /// joining is open (`docs/install-codes.md`).
+    codes: PendingCodes,
+    /// The open window admits devices with an install code only.
+    codes_only: bool,
     zdo: Vec<ZdoWait>,
     nwk_cache: VecDeque<(u64, u16)>,
     zdo_tsn: u8,
@@ -601,6 +626,8 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             groups: Vec::new(),
             permit_until: None,
             permit_published: 0,
+            codes: PendingCodes::default(),
+            codes_only: false,
             zdo: Vec::new(),
             nwk_cache: VecDeque::new(),
             zdo_tsn: 0,
@@ -1037,6 +1064,12 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                     debug!(
                         "ezsp: {ieee:016X} joined as 0x{new_node_id:04X} via 0x{parent_of_new_node_id:04X} ({status:?})"
                     );
+                    // Admitted with its install code: the code stays (the
+                    // key transport or the link key exchange may fail, the
+                    // device tries again) until its Device_annce.
+                    if join_kind(status) != JoinKind::SecuredRejoin && self.codes.admitted(ieee) {
+                        info!("ezsp: {ieee:016X} admitted with its install code");
+                    }
                     self.learn(ieee, new_node_id);
                     self.emit(CoordEvent::DeviceJoined {
                         ieee,
@@ -1219,6 +1252,11 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 let nwk = u16::from_le_bytes([message[1], message[2]]);
                 let ieee = u64::from_le_bytes(message[3..11].try_into().unwrap());
                 self.learn(ieee, nwk);
+                // Its join with the install code is done (the transient
+                // key goes when joining closes).
+                if self.codes.used(ieee).is_some() {
+                    info!("ezsp: {ieee:016X} joined with its install code");
+                }
             }
             if let Some(i) = self.zdo.iter().position(|w| {
                 w.nwk == info.sender

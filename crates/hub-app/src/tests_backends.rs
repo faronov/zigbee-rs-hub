@@ -78,6 +78,11 @@ trait SimLink: Send + Sync {
     /// Record order; empty: a neighbour): its Route Record, and its frames
     /// come from the last relay where the NCP names the last hop.
     fn route(&self, src: u16, ieee: u64, relays: &[u16]);
+    /// Install-code keys the trust center holds now (EZSP: its transient
+    /// keys but the wildcard; ZNP: its install code entries).
+    fn install_keys(&self) -> Vec<(u64, [u8; 16])> {
+        Vec::new()
+    }
 }
 
 struct Zrhp {
@@ -252,6 +257,10 @@ impl SimLink for Ezsp {
         self.sim.ncp(|n| n.permit_joining() > 0)
     }
 
+    fn install_keys(&self) -> Vec<(u64, [u8; 16])> {
+        self.sim.ncp(|n| n.transient_keys().iter().filter(|(e, _)| e.0 != [0xFF; 8]).map(|(e, k)| (e.to_u64(), *k)).collect())
+    }
+
     fn groups(&self) -> Vec<u16> {
         self.sim.ncp(|n| n.multicast_table().iter().filter(|e| e.endpoint != 0).map(|e| e.multicast_id).collect())
     }
@@ -311,6 +320,10 @@ impl SimLink for Znp {
 
     fn permit_open(&self) -> bool {
         self.sim.ncp(|n| n.permit_open())
+    }
+
+    fn install_keys(&self) -> Vec<(u64, [u8; 16])> {
+        self.sim.ncp(|n| n.ic_keys().iter().map(|(e, k)| (u64::from_le_bytes(*e), *k)).collect())
     }
 
     fn groups(&self) -> Vec<u16> {
@@ -1037,6 +1050,59 @@ fn groups_and_permit_join() {
         ok(&call(&rig.app, sid, &rx, 4, json!({"type": "network/permit_join", "duration_s": 0})));
         wait(&format!("{kind:?}: joining closed"), || !rig.link.permit_open());
         wait(&format!("{kind:?}: joining closed in the app status"), || rig.app.status().permit_join_s == 0);
+        rig.finish();
+    }
+}
+
+/// Install codes (`docs/install-codes.md`) through the API: `hub/info`
+/// says which backends take them; a CSA QR text's code reaches the EZSP
+/// and ZNP trust centers as its derived key, joining opens to install
+/// codes only, the code is listed and removed again; ZRHP refuses both.
+#[test]
+fn install_codes_through_the_api() {
+    const QR: &str = "Z:0017880108A1B2C3$I:83FED3407A939723A5C639B26916D505C3B5%G$M:1";
+    const KEY: [u8; 16] = [0x66, 0xB6, 0x90, 0x09, 0x81, 0xE1, 0xEE, 0x3C, 0xA4, 0x20, 0x6B, 0x6B, 0x86, 0x1C, 0x02, 0xBB];
+    const DEV: u64 = 0x0017_8801_08A1_B2C3;
+    for &kind in ALL {
+        let rig = Rig::new(kind, true);
+        let (sid, rx) = session(&rig.app);
+        let mut maintenance = Vec::new();
+        wait(&format!("{kind:?}: maintenance in hub/info"), || {
+            let hub = call(&rig.app, sid, &rx, 1, json!({"type": "hub/info"}));
+            maintenance = ok(&hub)["maintenance"].as_array().cloned().unwrap_or_default();
+            !maintenance.is_empty()
+        });
+        let supported = kind != Kind::Zrhp;
+        assert_eq!(maintenance.contains(&json!("install_codes")), supported, "{kind:?}: {maintenance:?}");
+        assert_eq!(maintenance.contains(&json!("install_code_only")), supported, "{kind:?}");
+        let add = call(&rig.app, sid, &rx, 2, json!({"type": "network/install_code/add", "code": QR, "ttl_s": 600}));
+        let only = json!({"type": "network/permit_join", "duration_s": 60, "install_code_only": true});
+        if !supported {
+            assert_eq!(add["error"]["code"], "unsupported", "{add}");
+            let pj = call(&rig.app, sid, &rx, 3, only);
+            assert_eq!(pj["error"]["code"], "unsupported", "{pj}");
+            assert!(!rig.link.permit_open());
+            rig.finish();
+            continue;
+        }
+        let r = ok(&add);
+        assert_eq!((r["device"].as_str(), r["format"].as_str(), r["code_bytes"].as_u64()), (Some("zb:0017880108a1b2c3"), Some("csa_qr"), Some(16)), "{kind:?}");
+        let bad = call(&rig.app, sid, &rx, 4, json!({"type": "network/install_code/add", "ieee": "0017880108A1B2C3", "code": "83FED3407A939723A5C639B26916D505C3B4"}));
+        assert_eq!(bad["error"]["code"], "invalid_value", "{bad}");
+        let list = call(&rig.app, sid, &rx, 5, json!({"type": "network/install_code/list"}));
+        let codes = ok(&list)["codes"].as_array().unwrap().clone();
+        assert_eq!(codes.len(), 1);
+        assert_eq!(codes[0]["device"], "zb:0017880108a1b2c3");
+        assert!(!list.to_string().to_lowercase().contains("66b69009"), "no key in answers");
+        ok(&call(&rig.app, sid, &rx, 6, only));
+        wait(&format!("{kind:?}: joining open"), || rig.link.permit_open());
+        assert_eq!(rig.link.install_keys(), vec![(DEV, KEY)], "{kind:?}");
+        let removed = call(&rig.app, sid, &rx, 7, json!({"type": "network/install_code/remove", "device": "zb:0017880108a1b2c3"}));
+        assert_eq!(ok(&removed)["removed"], true);
+        assert_eq!(rig.link.install_keys(), vec![], "{kind:?}");
+        let list = call(&rig.app, sid, &rx, 8, json!({"type": "network/install_code/list"}));
+        assert_eq!(ok(&list)["codes"], json!([]));
+        ok(&call(&rig.app, sid, &rx, 9, json!({"type": "network/permit_join", "duration_s": 0})));
         rig.finish();
     }
 }

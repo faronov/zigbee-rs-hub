@@ -12,6 +12,8 @@
 //! - [`thread`]: threads named on the RTOS too (the firmware's namer);
 //! - [`CoordError`], [`Capabilities`], [`NetworkIdentity`] and
 //!   [`NetworkOwnership`];
+//! - [`install_code`]: install codes, their link keys and the backends'
+//!   table of codes waiting for their devices;
 //! - the ownership tag of the hub's network-scoped records ([`OwnerTag`])
 //!   and their [`RegistryState`];
 //! - the APS and Green Power types the engine exchanges with the backend
@@ -27,6 +29,7 @@ mod coord;
 mod error;
 pub mod gp;
 mod identity;
+pub mod install_code;
 mod owner;
 mod queue;
 mod request;
@@ -41,7 +44,8 @@ pub use admin::{
 };
 pub use aps::{ApsDst, ApsIndication, ApsRequest, TxOptions};
 pub use caps::{
-    BackupSupport, Capabilities, FwUpdateMethod, GpSupport, OwnershipModel, RadioOps, Tables,
+    BackupSupport, Capabilities, FwUpdateMethod, GpSupport, InstallCodeSupport, OwnershipModel,
+    RadioOps, Tables,
 };
 pub use coord::{
     BackendConfig, CoordEvent, CoordStatus, Coordinator, EndpointConfig, JoinKind, NcpInfo,

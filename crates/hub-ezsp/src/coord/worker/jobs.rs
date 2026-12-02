@@ -72,9 +72,73 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             Op::Diagnostics { reset } => Answer::Diagnostics(self.diagnostics(reset)),
             Op::Backup { keys } => Answer::Backup(self.backup_items(keys)),
             Op::RestoreCheck(plan, o) => Answer::Unit(self.restore_check(&plan, o).map(|_| ())),
-            Op::Restore(plan, o) => return self.restore_start(plan, o, slot),
+            Op::Restore(plan, o) => {
+                self.codes.clear();
+                return self.restore_start(plan, o, slot);
+            }
+            Op::InstallCodeAdd { ieee, key, ttl } => {
+                Answer::Unit(self.install_code_add(ieee, key, ttl))
+            }
+            Op::InstallCodeRemove(ieee) => Answer::Removed(self.install_code_remove(ieee)),
+            Op::InstallCodes => {
+                self.expire_codes();
+                Answer::Codes(self.codes.list(self.now()))
+            }
         };
         slot.answer(answer);
+    }
+
+    /// [`hub_coord::NetworkAdmin::install_code_add`]: kept until it
+    /// expires; while joining is open the window's transient keys are
+    /// imported again with it, before the wildcard (each window imports the
+    /// keys again, after the NCP's transient key timeout, 300 s, dropped
+    /// them). A key the NCP refuses is not kept.
+    fn install_code_add(
+        &mut self,
+        ieee: u64,
+        key: [u8; 16],
+        ttl: Duration,
+    ) -> Result<(), CoordError> {
+        self.expire_codes();
+        let expires_at = self.now().saturating_add(ttl.as_millis() as u64);
+        if !self.codes.add(ieee, key, expires_at) {
+            return Err(hub_coord::install_code::table_full(
+                hub_coord::BackendKind::Ezsp,
+            ));
+        }
+        if self.permit_until.is_some() {
+            let refused = self
+                .transient_keys(self.codes_only, true)
+                .map_err(|e| self.admin_error(e))?;
+            if let Some((_, e)) = refused.into_iter().find(|(i, _)| *i == ieee) {
+                self.codes.remove(ieee);
+                return Err(CoordError::described(
+                    host_error(&e),
+                    format!(
+                        "the NCP refused the install code's transient key ({e}): its transient key table full?"
+                    ),
+                ));
+            }
+        }
+        info!(
+            "ezsp: install code of {ieee:016X} added ({} s)",
+            ttl.as_secs()
+        );
+        Ok(())
+    }
+
+    /// [`hub_coord::NetworkAdmin::install_code_remove`]: while joining is
+    /// open the transient keys are imported again without it.
+    fn install_code_remove(&mut self, ieee: u64) -> Result<bool, CoordError> {
+        if self.codes.remove(ieee).is_none() {
+            return Ok(false);
+        }
+        if self.permit_until.is_some() {
+            self.transient_keys(self.codes_only, true)
+                .map_err(|e| self.admin_error(e))?;
+        }
+        info!("ezsp: install code of {ieee:016X} removed");
+        Ok(true)
     }
 
     /// A host failure of an admin job: the session ends on a link error.
@@ -133,6 +197,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     /// no frame counter reset, encrypted key required, a random root key
     /// hashed per device).
     pub(super) fn form(&mut self, p: FormParams) -> Result<NetworkParams, CoordError> {
+        self.codes.clear();
         // Only over a definite "no network" (networkInit NOT_JOINED, or
         // after leave_reset): the network is in the NCP's NVM, a form
         // would overwrite one that is merely down or unreadable.
@@ -293,6 +358,9 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         if self.permit_until.take().is_some() {
             self.emit(CoordEvent::PermitJoin { remaining_s: 0 });
         }
+        // The codes were for this network.
+        self.codes.clear();
+        self.codes_only = false;
         self.net = NetState::None;
         self.network = None;
         self.ownership = NetworkOwnership::NoNetwork;

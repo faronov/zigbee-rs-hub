@@ -121,7 +121,9 @@ merge); a tagged run with the Dongle Max checks that revision's
 Hardware/backend requirements and the feature/readiness matrix:
 [Firmware profiles and coordinator backends](docs/coordinator-profiles.md).
 Moving from Zigbee2MQTT or ZHA without pairing the devices again:
-[Migrating from Zigbee2MQTT or ZHA](docs/migration.md).
+[Migrating from Zigbee2MQTT or ZHA](docs/migration.md). Devices that join
+with an install code (or its QR code): [Install codes](docs/install-codes.md)
+(EZSP and ZNP backends).
 
 The 4 MB image keeps the existing partition table, `nvs`, `hubdata` and
 boot-mode selection. Standard images use feature `mqtt` (4 MB) and

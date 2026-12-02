@@ -47,6 +47,21 @@ install instructions and the list of merged pull requests. A pre-release
 
 ### New
 
+- **Install codes** (API 1.10, [`docs/install-codes.md`](docs/install-codes.md)):
+  devices that join only with their install code's key (Bosch,
+  Schneider/Wiser, Danfoss, Legrand, Ubisys …) pair on the EmberZNet
+  (EZSP) and Z-Stack (ZNP) backends. Network › *Install code…* takes the
+  code or the text of its QR code (CSA `Z:…$I:…`, Aqara, Hue, Bosch,
+  `<ieee>,<code>`), checks its CRC, derives the link key (AES-MMO) and
+  opens joining; a camera reads the QR code where the browser has
+  `BarcodeDetector`. Joining can be opened to devices with an install
+  code only. API: `network/install_code/add`, `/remove`, `/list`,
+  `network/permit_join` `install_code_only`; MQTT: Zigbee2MQTT's
+  `bridge/request/install_code/add` (answered with the device, never the
+  code). A code is used up by its device's announcement, not by the
+  trust center's admission (a failed join tries again with it). Not on the
+  zigbee-rs NCP (ZRHP) yet. The parser has a fuzz target (`fuzz/`,
+  `install_code`).
 - **Crash reports** (API 1.7, [`docs/crash-reports.md`](docs/crash-reports.md)).
   A crash leaves a report that names the firmware that crashed (version,
   commit, `-dirty` for a modified tree, ELF SHA-256, release build or not:

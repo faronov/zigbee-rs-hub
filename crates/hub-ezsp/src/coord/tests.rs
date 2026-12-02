@@ -1262,6 +1262,7 @@ fn permit_join_opens_the_trust_center_and_closes_it_again() {
     let open = rig.submit(Request::PermitJoin {
         duration_s: 60,
         target: None,
+        install_codes_only: false,
     });
     assert_eq!(rig.outcome(open), Terminal::Done(Reply::None));
     rig.sim.ncp(|n| {
@@ -1281,6 +1282,7 @@ fn permit_join_opens_the_trust_center_and_closes_it_again() {
     let close = rig.submit(Request::PermitJoin {
         duration_s: 0,
         target: None,
+        install_codes_only: false,
     });
     assert_eq!(rig.outcome(close), Terminal::Done(Reply::None));
     rig.sim.ncp(|n| {
@@ -1300,6 +1302,7 @@ fn permit_join_opens_the_trust_center_and_closes_it_again() {
     let router = rig.submit(Request::PermitJoin {
         duration_s: 2,
         target: Some(0x1234),
+        install_codes_only: false,
     });
     assert_eq!(rig.outcome(router), Terminal::Done(Reply::None));
     assert_eq!(permits(&rig), before);
@@ -1330,6 +1333,7 @@ fn a_failed_permit_join_leaves_nothing_open() {
     let open = rig.submit(Request::PermitJoin {
         duration_s: 60,
         target: None,
+        install_codes_only: false,
     });
     assert_eq!(rig.outcome(open), Terminal::Refused(CoordError::Busy));
     rig.sim.ncp(|n| {
@@ -1355,12 +1359,14 @@ fn a_new_permit_window_survives_the_end_of_the_previous_one() {
     let first = rig.submit(Request::PermitJoin {
         duration_s: 1,
         target: None,
+        install_codes_only: false,
     });
     assert_eq!(rig.outcome(first), Terminal::Done(Reply::None));
     rig.sim.ncp(|n| n.hold_message_sent(true));
     let router = rig.submit(Request::PermitJoin {
         duration_s: 60,
         target: Some(0x1234),
+        install_codes_only: false,
     });
     rig.sim_until("router request", |n| n.held_message_sent() == 1);
     // 3 s of virtual time: the first window has ended meanwhile.
@@ -1375,6 +1381,192 @@ fn a_new_permit_window_survives_the_end_of_the_previous_one() {
         assert_eq!(n.transient_keys().len(), 1);
     });
     assert!(rig.coord().status().permit_join_s > 50);
+    rig.finish();
+}
+
+/// The link key of the AN1089 install code 83FED3…C3B5.
+const IC_KEY: [u8; 16] = [
+    0x66, 0xB6, 0x90, 0x09, 0x81, 0xE1, 0xEE, 0x3C, 0xA4, 0x20, 0x6B, 0x6B, 0x86, 0x1C, 0x02, 0xBB,
+];
+const IC_DEV: u64 = 0x0017_8801_08A1_B2C3;
+const OTHER_DEV: u64 = 0x000B_57FF_FE07_A9E3;
+
+fn permit(rig: &mut Rig, duration_s: u8, install_codes_only: bool) -> Terminal {
+    let id = rig.submit(Request::PermitJoin {
+        duration_s,
+        target: None,
+        install_codes_only,
+    });
+    rig.outcome(id)
+}
+
+/// Install codes (`docs/install-codes.md`): a code added while joining is
+/// closed waits; the window imports its device's transient key before the
+/// well-known wildcard, so its device joins with its install-code key and
+/// every other device with the well-known key; closing clears both; the
+/// device's join uses the code up.
+#[test]
+fn install_code_keys_join_their_devices_beside_the_well_known_key() {
+    let mut rig = Rig::new(sim(13));
+    rig.next_up();
+    let caps = rig.coord().status().caps.unwrap();
+    assert!(caps.install_codes.keys && caps.install_codes.only_policy);
+    let ttl = Duration::from_secs(600);
+    rig.admin.install_code_add(IC_DEV, IC_KEY, ttl).unwrap();
+    rig.sim
+        .ncp(|n| assert!(n.transient_keys().is_empty(), "joining is closed"));
+    let listed = rig.admin.install_codes().unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].ieee, IC_DEV);
+    assert!((590..=600).contains(&listed[0].expires_in_s));
+
+    assert_eq!(permit(&mut rig, 60, false), Terminal::Done(Reply::None));
+    rig.sim.ncp(|n| {
+        assert_eq!(
+            n.transient_keys(),
+            &[(Eui64::from_u64(IC_DEV), IC_KEY), (Eui64([0xFF; 8]), ZA09)]
+        );
+        assert_eq!(n.policy(PolicyId::TRUST_CENTER_POLICY), Some(0x03));
+        assert_eq!(n.tc_admits(Eui64::from_u64(IC_DEV), IC_KEY), Some(true));
+        assert_eq!(n.tc_admits(Eui64::from_u64(IC_DEV), ZA09), Some(false));
+        assert_eq!(n.tc_admits(Eui64::from_u64(OTHER_DEV), ZA09), Some(true));
+    });
+    // A second code while open: at once, before the wildcard.
+    rig.admin.install_code_add(OTHER_DEV, [7; 16], ttl).unwrap();
+    rig.sim.ncp(|n| {
+        assert_eq!(
+            n.transient_keys(),
+            &[
+                (Eui64::from_u64(IC_DEV), IC_KEY),
+                (Eui64::from_u64(OTHER_DEV), [7; 16]),
+                (Eui64([0xFF; 8]), ZA09)
+            ]
+        );
+        assert_eq!(n.tc_admits(Eui64::from_u64(OTHER_DEV), [7; 16]), Some(true));
+    });
+    // Removed while open: the table again without it.
+    assert_eq!(rig.admin.install_code_remove(OTHER_DEV), Ok(true));
+    assert_eq!(rig.admin.install_code_remove(OTHER_DEV), Ok(false));
+    rig.sim.ncp(|n| {
+        assert_eq!(
+            n.transient_keys(),
+            &[(Eui64::from_u64(IC_DEV), IC_KEY), (Eui64([0xFF; 8]), ZA09)]
+        );
+    });
+    // The trust center admits the device: the code stays (its key
+    // transport may fail, the device tries again) …
+    rig.inject(|_| {
+        tc_join(
+            0x4321,
+            IC_DEV,
+            DeviceUpdate::STANDARD_SECURITY_UNSECURED_JOIN,
+            JoinDecision::USE_PRECONFIGURED_KEY,
+        )
+    });
+    rig.until("joined", |l| {
+        l.iter()
+            .any(|e| matches!(e, CoordEvent::DeviceJoined { ieee, .. } if *ieee == IC_DEV))
+    });
+    let listed = rig.admin.install_codes().unwrap();
+    assert_eq!((listed.len(), listed[0].admitted), (1, true));
+    // … also through a rebuild of the window's keys …
+    rig.admin.install_code_add(OTHER_DEV, [7; 16], ttl).unwrap();
+    assert_eq!(rig.admin.install_code_remove(OTHER_DEV), Ok(true));
+    rig.sim
+        .ncp(|n| assert_eq!(n.tc_admits(Eui64::from_u64(IC_DEV), IC_KEY), Some(true)));
+    // … and a window open to install codes only (its first attempt failed).
+    assert_eq!(permit(&mut rig, 60, true), Terminal::Done(Reply::None));
+    rig.sim
+        .ncp(|n| assert_eq!(n.tc_admits(Eui64::from_u64(IC_DEV), IC_KEY), Some(true)));
+    // Its Device_annce: the join is done, the code used up.
+    let mut annce = vec![0x05, 0x21, 0x43];
+    annce.extend_from_slice(&IC_DEV.to_le_bytes());
+    annce.push(0x80);
+    rig.inject(|n| incoming(n, 0x4321, 0, 0x0013, &annce));
+    let t = Instant::now();
+    while !rig.admin.install_codes().unwrap().is_empty() {
+        assert!(
+            t.elapsed() < T,
+            "the code still waits after the Device_annce"
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(permit(&mut rig, 0, false), Terminal::Done(Reply::None));
+    rig.sim.ncp(|n| {
+        assert!(n.transient_keys().is_empty());
+        assert_eq!(n.policy(PolicyId::TRUST_CENTER_POLICY), Some(0x02));
+    });
+    rig.finish();
+}
+
+/// Joining open to install codes only: no well-known key, and the policy
+/// admits a device with a transient key of its own only
+/// (`JOINS_USE_INSTALL_CODE_KEY`); without a code waiting it is refused;
+/// an expired code's key goes from the open window.
+#[test]
+fn joining_open_to_install_codes_only() {
+    let mut rig = Rig::new(sim(14));
+    rig.next_up();
+    match permit(&mut rig, 60, true) {
+        Terminal::Refused(e) => assert!(e.to_string().contains("no install code"), "{e}"),
+        t => panic!("{t:?}"),
+    }
+    rig.sim.ncp(|n| assert_eq!(n.permit_joining(), 0));
+    rig.admin
+        .install_code_add(IC_DEV, IC_KEY, Duration::from_secs(30))
+        .unwrap();
+    assert_eq!(permit(&mut rig, 120, true), Terminal::Done(Reply::None));
+    rig.sim.ncp(|n| {
+        assert_eq!(n.transient_keys(), &[(Eui64::from_u64(IC_DEV), IC_KEY)]);
+        assert_eq!(n.policy(PolicyId::TRUST_CENTER_POLICY), Some(0x13));
+        assert_eq!(n.tc_admits(Eui64::from_u64(IC_DEV), IC_KEY), Some(true));
+        assert_eq!(n.tc_admits(Eui64::from_u64(OTHER_DEV), ZA09), None);
+    });
+    // Opened again for everyone: the well-known key is back.
+    assert_eq!(permit(&mut rig, 120, false), Terminal::Done(Reply::None));
+    rig.sim.ncp(|n| {
+        assert_eq!(n.transient_keys().len(), 2);
+        assert_eq!(n.policy(PolicyId::TRUST_CENTER_POLICY), Some(0x03));
+    });
+    // The code expires after 30 s (virtual): its key goes, the window stays.
+    rig.sim_until("expired", |n| n.transient_keys().len() == 1);
+    rig.sim
+        .ncp(|n| assert_eq!(n.transient_keys(), &[(Eui64([0xFF; 8]), ZA09)]));
+    assert_eq!(rig.admin.install_codes().unwrap(), vec![]);
+    assert!(rig.coord().status().permit_join_s > 0);
+    rig.finish();
+}
+
+/// A full table refuses another device's code; leaving the network drops
+/// the codes.
+#[test]
+fn install_codes_are_bounded_and_go_with_the_network() {
+    let mut rig = Rig::new(sim(13));
+    rig.next_up();
+    let ttl = Duration::from_secs(600);
+    for i in 0..hub_coord::install_code::MAX_PENDING as u64 {
+        rig.admin
+            .install_code_add(0x1000 + i, [i as u8; 16], ttl)
+            .unwrap();
+    }
+    let e = rig
+        .admin
+        .install_code_add(0x2000, [0; 16], ttl)
+        .unwrap_err();
+    assert!(
+        matches!(
+            e.meaning(),
+            CoordError::Backend {
+                kind: Kind::TableFull,
+                ..
+            }
+        ),
+        "{e:?}"
+    );
+    // Its own code again replaces it.
+    rig.admin.install_code_add(0x1000, [9; 16], ttl).unwrap();
+    rig.admin.leave_reset(false).unwrap();
+    assert_eq!(rig.admin.install_codes().unwrap(), vec![]);
     rig.finish();
 }
 

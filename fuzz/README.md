@@ -39,6 +39,7 @@ Where the input is untrusted:
 | `zdef_bank` | Catalog banks (layout, signature, strings, blocks, definitions), the manifest, shards, the web tools bundle, single definitions as uploaded | uploads |
 | `ws_api` | The WebSocket JSON API of a running hub on the simulated NCP with simulated devices (two plugs, a sensor), unauthenticated and authenticated sessions | network |
 | `mdns` | Multicast DNS answers to the remote radio's resolver (`hub-host`) | network (LAN) |
+| `install_code` | Install codes as pasted or scanned (`hub-coord` `install_code`): hex, `<ieee>,<code>` pairs, the CSA, Aqara, Hue and Bosch QR texts, IEEE addresses and link keys; the CRC check and the AES-MMO hash of every code and of any message under 8 KiB | the user, a QR code (API, MQTT) |
 | `device_record` | Device snapshots (JSON and compact records, the latter round-tripped), last values, reporting defaults, OTA settings, owner tag, watchdog memory, as read from the store at start | flash |
 
 ## Seeds

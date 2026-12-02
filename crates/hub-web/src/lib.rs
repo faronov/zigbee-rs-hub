@@ -42,8 +42,8 @@ pub const PAGE_BUDGET: usize = 46 * 1024;
 /// Catalog, the ZCL console, Updates, the migration wizard, the device
 /// page's diagnostics (each raised by 1 KiB for the headroom above; the
 /// diagnostics again from 3 KiB for the crash reports' text, some 1 KiB),
-/// the Zigbee radio card.
-pub const MODULE_BUDGETS: [(&str, usize); 7] = [
+/// the Zigbee radio card, the install codes (Network).
+pub const MODULE_BUDGETS: [(&str, usize); 8] = [
     ("conv", 4 * 1024),
     ("catalog", 5 * 1024),
     ("zcl", 5 * 1024),
@@ -51,6 +51,7 @@ pub const MODULE_BUDGETS: [(&str, usize); 7] = [
     ("mig", 5 * 1024),
     ("diag", 4 * 1024),
     ("radio", 3 * 1024),
+    ("icode", 3 * 1024),
 ];
 
 /// Budget of the page and all its modules, compressed, in every variant
@@ -172,6 +173,7 @@ mod tests {
             "ui/mig.html" => include_str!("../web/ui/mig.html"),
             "ui/diag.html" => include_str!("../web/ui/diag.html"),
             "ui/radio.html" => include_str!("../web/ui/radio.html"),
+            "ui/icode.html" => include_str!("../web/ui/icode.html"),
             _ => panic!("no web/{name}"),
         }
         .to_string()
@@ -422,6 +424,7 @@ for(const order of [S.modules,S.modules.slice().reverse()]){
                     "mig" => "mgRead",
                     "diag" => "crShow",
                     "radio" => "rdLoad",
+                    "icode" => "iqOpen",
                     _ => "otEv",
                 });
             }
