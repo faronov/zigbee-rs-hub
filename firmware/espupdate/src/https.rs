@@ -6,12 +6,12 @@
 //! [`Https`] is the hubs' and the updater's [`hub_update::fetch::Fetch`]:
 //! the online update check, the updater's install, later the catalog's own
 //! fetch stream through `hub_update::fetch::download` (size cap, SHA-256 on
-//! the fly) into their staging. Servers are checked against ESP-IDF's
-//! certificate bundle (`CONFIG_MBEDTLS_CERTIFICATE_BUNDLE`), or against the
-//! roots a firmware gives [`set_roots`] (the updater: GitHub's and its
-//! asset hosts' roots only, no bundle in the image).
+//! the fly) into their staging. Servers are checked against the roots a
+//! firmware gives [`set_roots`] (esp-tls's global CA store: the updater has
+//! GitHub's and its asset hosts' roots only, no bundle in the image), else
+//! against ESP-IDF's certificate bundle (`CONFIG_MBEDTLS_CERTIFICATE_BUNDLE`).
 
-use std::ffi::{CString, c_void};
+use std::ffi::CString;
 use std::sync::OnceLock;
 
 use esp_idf_svc::sys;
@@ -29,49 +29,60 @@ impl hub_update::fetch::Fetch for Https {
     }
 }
 
-/// The trusted roots of [`set_roots`]: an mbedTLS chain parsed in place.
-struct Roots(*mut sys::mbedtls_x509_crt);
+/// [`set_roots`] filled esp-tls's global CA store.
+static ROOTS: OnceLock<usize> = OnceLock::new();
 
-// Written once, then only read by mbedTLS.
-unsafe impl Send for Roots {}
-unsafe impl Sync for Roots {}
-
-static ROOTS: OnceLock<Roots> = OnceLock::new();
-
-/// Trust only these root certificates (DER, kept in flash: parsed without
-/// copies) for every later connection, instead of ESP-IDF's bundle.
-pub fn set_roots(der: &[&'static [u8]]) -> Result<(), String> {
-    let chain = Box::leak(Box::new(unsafe { core::mem::zeroed::<sys::mbedtls_x509_crt>() }));
-    unsafe { sys::mbedtls_x509_crt_init(chain) };
+/// Trust only these root certificates (DER) for every later connection,
+/// through esp-tls's global CA store (`use_global_ca_store`): the updater
+/// has no ESP-IDF certificate bundle (`crt_bundle_attach` is ignored
+/// without `CONFIG_MBEDTLS_CERTIFICATE_BUNDLE`). The number of roots
+/// loaded; an error when none could be: the caller then has no HTTPS.
+pub fn set_roots(der: &[&'static [u8]]) -> Result<usize, String> {
+    if let Some(n) = ROOTS.get() {
+        return Ok(*n);
+    }
+    esp("esp_tls_init_global_ca_store", unsafe { sys::esp_tls_init_global_ca_store() })?;
+    let store = unsafe { sys::esp_tls_get_global_ca_store() };
+    if store.is_null() {
+        return Err("esp-tls has no global CA store".into());
+    }
+    let mut loaded = 0;
+    let mut errors = Vec::new();
     for (i, d) in der.iter().enumerate() {
-        let r = unsafe { sys::mbedtls_x509_crt_parse_der_nocopy(chain, d.as_ptr(), d.len()) };
-        if r != 0 {
-            return Err(format!("root certificate {i}: mbedTLS error -0x{:04X}", -r));
+        // The DER stays in flash: parsed in place.
+        match unsafe { sys::mbedtls_x509_crt_parse_der_nocopy(store, d.as_ptr(), d.len()) } {
+            0 => loaded += 1,
+            r => errors.push(format!("root {i}: mbedTLS error -0x{:04X}", -r)),
         }
     }
-    ROOTS.set(Roots(chain)).map_err(|_| "roots already set".into())
-}
-
-/// `crt_bundle_attach` with [`set_roots`]' chain.
-unsafe extern "C" fn attach_roots(conf: *mut c_void) -> sys::esp_err_t {
-    match ROOTS.get() {
-        Some(r) => {
-            unsafe { sys::mbedtls_ssl_conf_ca_chain(conf.cast(), r.0, core::ptr::null_mut()) };
-            sys::ESP_OK
-        }
-        None => sys::ESP_FAIL,
+    if loaded == 0 {
+        unsafe { sys::esp_tls_free_global_ca_store() };
+        return Err(format!("no root certificate loaded ({})", errors.join(", ")));
     }
+    let _ = ROOTS.set(loaded);
+    if errors.is_empty() { Ok(loaded) } else { Err(format!("{loaded} roots loaded; {}", errors.join(", "))) }
 }
 
-/// The trust anchors of a connection: [`set_roots`]' or ESP-IDF's bundle.
-fn attach() -> Result<unsafe extern "C" fn(*mut c_void) -> sys::esp_err_t, String> {
+/// Whether a connection can check a server: [`set_roots`]' store or
+/// ESP-IDF's bundle.
+pub fn trust_available() -> bool {
+    ROOTS.get().is_some() || cfg!(esp_idf_mbedtls_certificate_bundle)
+}
+
+/// A connection's trust anchors: [`set_roots`]' global CA store, else
+/// ESP-IDF's bundle.
+fn trust(cfg: &mut sys::esp_http_client_config_t) -> Result<(), String> {
     if ROOTS.get().is_some() {
-        return Ok(attach_roots);
+        cfg.use_global_ca_store = true;
+        return Ok(());
     }
     #[cfg(esp_idf_mbedtls_certificate_bundle)]
-    return Ok(sys::esp_crt_bundle_attach);
+    {
+        cfg.crt_bundle_attach = Some(sys::esp_crt_bundle_attach);
+        return Ok(());
+    }
     #[cfg(not(esp_idf_mbedtls_certificate_bundle))]
-    Err("no trusted roots (set_roots) and no certificate bundle".into())
+    Err("no trusted roots (set_roots) and no certificate bundle in this firmware".into())
 }
 
 /// Redirects followed (GitHub: the asset URL → `release-assets.githubusercontent.com`).
@@ -113,7 +124,7 @@ pub fn get(
     // GitHub's headers and its redirect locations (signed URLs of ~800 B).
     cfg.buffer_size = 4096;
     cfg.buffer_size_tx = 2048;
-    cfg.crt_bundle_attach = Some(attach()?);
+    trust(&mut cfg)?;
     cfg.disable_auto_redirect = true;
     let handle = unsafe { sys::esp_http_client_init(&cfg) };
     if handle.is_null() {

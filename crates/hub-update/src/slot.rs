@@ -17,6 +17,10 @@ pub enum Trial {
     /// built without rollback, installed before the hub had it): no
     /// automatic rollback until the hub is flashed over USB once.
     NoRollback,
+    /// Otadata says its trial already failed (`ABORTED`, `INVALID`): it
+    /// runs only because a second entry selected it again. Never confirmed
+    /// nor recorded as good.
+    Failed,
 }
 
 impl Trial {
@@ -27,6 +31,7 @@ impl Trial {
             Trial::Pending => "pending",
             Trial::Confirmed => "confirmed",
             Trial::NoRollback => "no_rollback",
+            Trial::Failed => "failed",
         }
     }
 }

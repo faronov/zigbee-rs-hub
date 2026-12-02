@@ -38,6 +38,10 @@ pub mod nvs {
     pub const GOOD: &str = "good";
     /// The outcome of the last request, as the application found it.
     pub const LAST: &str = "last";
+    /// The version the last request installed, until it confirms itself: a
+    /// boot of another version without a request (the updater put the last
+    /// good release back) reports that it did not.
+    pub const INSTALLED: &str = "inst";
     /// Quick resets in a row (u8): resets before the application has run
     /// [`super::QUICK_RESET_UPTIME_S`]; [`super::QUICK_RESETS`] of them
     /// boot the updater.

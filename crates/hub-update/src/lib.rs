@@ -11,12 +11,14 @@
 //! | [`json`] | a small JSON reader (a cursor over the bytes, the fields asked for) and string quoting: no serde in the updater |
 //! | [`image`] | what an ESP app image must be for this hub (chip, firmware family, flash size, build marker, size, SHA-256), checked as it streams |
 //! | [`slot`] | the platform's app slots: write, validate, select; the running image's trial |
+//! | [`otadata`] | ESP-IDF's otadata entries as the bootloader reads them: the active entry, a slot's trial state |
 //! | [`handoff`] | the app ↔ updater handoff on the safeboot layout: the request in NVS, the last good release, what the updater does at its start |
 
 pub mod fetch;
 pub mod handoff;
 pub mod image;
 pub mod json;
+pub mod otadata;
 pub mod release;
 pub mod slot;
 
