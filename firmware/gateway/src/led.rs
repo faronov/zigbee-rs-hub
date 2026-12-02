@@ -10,6 +10,17 @@
 //! | cyan | network up, no Zigbee network (none formed yet) |
 //! | green | network and Zigbee network up (bring-up boot: network up) |
 //!
+//! One single-colour LED (HMG-01 Plus) shows the same states as patterns:
+//!
+//! | Pattern | Meaning |
+//! |---|---|
+//! | on (button pressed) | as the white flash |
+//! | blinking fast (4 Hz) | the NCP does not answer, or the hub did not start; a bring-up probe |
+//! | blinking (1 Hz) | joining open |
+//! | a short flash every 2 s | no network |
+//! | on, a short gap every 2 s | network up, no Zigbee network |
+//! | on | network and Zigbee network up |
+//!
 //! Brightness: setting `led` (0–100 %, default [`DEFAULT_PCT`]).
 //!
 //! The button: a **short press** (under 3 s) opens joining for
@@ -57,7 +68,7 @@ pub fn brightness() -> u8 {
     PCT.load(Ordering::Relaxed)
 }
 
-fn configure_rgb(rgb: &[Output; 3]) -> Result<(), sys::EspError> {
+fn configure(leds: &[Output]) -> Result<(), sys::EspError> {
     unsafe {
         let mut t: sys::ledc_timer_config_t = core::mem::zeroed();
         t.speed_mode = MODE;
@@ -66,7 +77,7 @@ fn configure_rgb(rgb: &[Output; 3]) -> Result<(), sys::EspError> {
         t.freq_hz = 5000;
         t.clk_cfg = sys::soc_periph_ledc_clk_src_legacy_t_LEDC_AUTO_CLK;
         sys::esp!(sys::ledc_timer_config(&t))?;
-        for (i, o) in rgb.iter().enumerate() {
+        for (i, o) in leds.iter().enumerate() {
             let mut c: sys::ledc_channel_config_t = core::mem::zeroed();
             c.gpio_num = o.gpio.into();
             c.speed_mode = MODE;
@@ -81,9 +92,9 @@ fn configure_rgb(rgb: &[Output; 3]) -> Result<(), sys::EspError> {
     Ok(())
 }
 
-fn show(on: [bool; 3]) {
+fn show(on: &[bool]) {
     let duty = MAX_DUTY * u32::from(brightness()) / 100;
-    for (i, on) in on.into_iter().enumerate() {
+    for (i, &on) in on.iter().enumerate() {
         unsafe {
             sys::ledc_set_duty(MODE, i as sys::ledc_channel_t, if on { duty } else { 0 });
             sys::ledc_update_duty(MODE, i as sys::ledc_channel_t);
@@ -169,6 +180,25 @@ fn colour(t: u32, flash: bool, hub: Hub) -> [bool; 3] {
     }
 }
 
+/// The single LED at tick `t` (125 ms): the same states as [`colour`].
+fn single(t: u32, flash: bool, hub: Hub) -> bool {
+    let blink = |period: u32| t % period < period / 2;
+    if flash {
+        return true;
+    }
+    if uart::owner() == Some(uart::User::Console) || hub.stuck {
+        return blink(2);
+    }
+    if hub.status.is_some_and(|(_, _, permit)| permit > 0) {
+        return blink(8);
+    }
+    match (net::up(), hub.status) {
+        (false, _) => t % 16 == 0,
+        (true, Some((_, false, _))) => t % 16 != 0,
+        (true, _) => true,
+    }
+}
+
 fn short_press() {
     PRESSES.fetch_add(1, Ordering::Relaxed);
     if crate::hub::APP.get().is_none() {
@@ -185,16 +215,18 @@ pub fn start(board: &BoardProfile) {
     if let Some(p) = settings::get("led").and_then(|s| s.parse().ok()) {
         set_brightness(p);
     }
-    let rgb = match board.led {
-        Led::Rgb { rgb } => match configure_rgb(&rgb) {
-            Ok(()) => Some(rgb),
-            Err(e) => {
-                warn!("led: {e}");
-                None
-            }
-        },
+    let leds: Option<Vec<Output>> = match board.led {
+        Led::Rgb { rgb } => Some(rgb.to_vec()),
+        Led::Single { led } => Some(vec![led]),
         Led::None => None,
     };
+    let rgb = leds.filter(|l| match configure(l) {
+        Ok(()) => true,
+        Err(e) => {
+            warn!("led: {e}");
+            false
+        }
+    });
     let button = board.button;
     if rgb.is_none() && button.is_none() {
         return;
@@ -202,7 +234,10 @@ pub fn start(board: &BoardProfile) {
     if let Some(b) = &button {
         configure_in(b);
     }
-    let spawned = hub_coord::thread::spawn("led", 4096, move || {
+    // Without PSRAM a smaller stack (no formatting on this thread but the
+    // button's log lines).
+    let stack = if cfg!(esp_idf_spiram) { 4096 } else { 3072 };
+    let spawned = hub_coord::thread::spawn("led", stack, move || {
         let mut t = 0u32;
         let mut down_since: Option<Instant> = None;
         let mut flash_until = Instant::now();
@@ -230,9 +265,16 @@ pub fn start(board: &BoardProfile) {
                 }
             }
             // Button every 25 ms, LED every 125 ms.
-            if rgb.is_some() && t.is_multiple_of(5) {
+            if let Some(leds) = &rgb
+                && t.is_multiple_of(5)
+            {
                 let hub = hub_now(&mut session_since);
-                show(colour(t / 5, held_long || Instant::now() < flash_until, hub));
+                let flash = held_long || Instant::now() < flash_until;
+                if leds.len() == 3 {
+                    show(&colour(t / 5, flash, hub));
+                } else {
+                    show(&[single(t / 5, flash, hub)]);
+                }
             }
             t = t.wrapping_add(1);
             std::thread::sleep(Duration::from_millis(25));

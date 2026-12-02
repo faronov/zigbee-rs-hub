@@ -258,6 +258,35 @@ install instructions and the list of merged pull requests. A pre-release
   board profile**: no release asset yet.
 - Every image: a device takes about a quarter less memory (its resolution
   no longer keeps a second copy of each entity).
+- **Lite edition** for 4 MB classic ESP32 gateways without PSRAM
+  ([`docs/lite-edition.md`](docs/lite-edition.md)): two images for the
+  HamGeek HMG-01 Plus (LAN8720, CC2652P7; **untested board profile**, no
+  release asset yet; [`docs/hmg01-plus.md`](docs/hmg01-plus.md) has the
+  installation over USB, which image to pick and the questions for the
+  first unit): `zrh-lite` on the zigbee-rs ZRHP NCP 0.1.7 and
+  `zrh-lite-znp` on Koenkk's Z-Stack 3.x.0 coordinator (the radio left as
+  XZG has it; 42 KB smaller). One backend each, no MQTT, no TLS,
+  no self-update yet (the updater, build-only for the lite board, will
+  do it: `firmware/lite/partitions-safeboot.csv` is the lite safeboot
+  layout of `docs/safeboot.md`, and the app already sits in its `ota_0`;
+  the factory-only table stays the install table until the app has its
+  side of the handoff), Zigbee OTA streamed from a client, device
+  definitions fetched into a 256 KiB `hubdata`, compact device records
+  only (no `json-migration`). 2.65 / 2.61 MB images
+  (2 880 KiB slot); up to 12 devices on Ethernet and about 7 on Wi-Fi
+  with ZRHP, 20 and about 14 with ZNP (its backend leaves ~35 KB more
+  RAM; measured on a proxy). `ncp bsl` on the console identifies the radio through its TI ROM
+  bootloader.
+- The lite edition runs **Ethernet or Wi-Fi, one at a time**: the
+  station starts only while Ethernet has no address (and 68 KiB are free),
+  and is de-initialised when Ethernet is back; `wifi off|on`,
+  `net eth off|on` on the console. The SLZB-06 stays on Ethernet only
+  (its full station does not fit beside it; `net eth off` gives Wi-Fi
+  only). No-PSRAM RAM-only stores are 32 KiB (a 128 KiB one aborted the
+  boot without PSRAM).
+- The hardware RNG goes back to its SAR-ADC entropy source when the Wi-Fi
+  station is torn down (Ethernet back, `wifi off`): a network key or API
+  token made after that is random again, not only pseudo-random.
 
 ### Changes
 

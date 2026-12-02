@@ -8,7 +8,9 @@ the 40 KB margin**; see [Measurements](#measurements) and
 [What is missing](#what-is-missing).
 
 Gateways such as the SMLIGHT SLZB-06 family have a classic ESP32 with
-16 MB of flash and no PSRAM. Images for them are built without PSRAM
+16 MB of flash and no PSRAM. Those with 4 MB of flash get the lite
+edition ([lite-edition.md](lite-edition.md)), which builds on this
+profile with smaller limits of its own. Images for them are built without PSRAM
 support (`CONFIG_SPIRAM` off, `firmware/gateway/sdkconfig.no-psram`), and
 the application runs from the ESP32's internal RAM with the
 `hub_core::resources::Resources::NO_PSRAM` limits. An image built for
@@ -33,7 +35,8 @@ PSRAM that finds none still does not start the application.
 | ZRHP driver thread stack | 32 KiB | 12 KiB | high water 4.4 KB measured |
 | Log ring (`hub/logs`) | 3 KiB | 2 KiB | |
 | HTTP server | at the first address | at boot | its stack is taken while the heap is in one piece |
-| Wi-Fi station (board with Ethernet) | fallback after 10 s without an Ethernet address | never: Ethernet only | the station takes 54 KiB; with the Ethernet driver up the proxy aborted out of memory |
+| Wi-Fi station (board with Ethernet) | fallback after 10 s without an Ethernet address, kept up | off: Ethernet only (`net eth off` from the next boot: Wi-Fi only) | the full station (WPA3, Enterprise, roaming: 45–54 KiB) and Ethernet do not fit together; the lite edition's smaller station falls back with 68 KiB free, one interface at a time ([lite-edition.md](lite-edition.md#network-ethernet-or-wi-fi)) |
+| RAM-only store (no data region) | 128 KiB | 32 KiB | no 128 KiB block without PSRAM: the boot aborted |
 
 ESP-IDF settings of the profile (`sdkconfig.no-psram`): no PSRAM; Wi-Fi
 (the fallback uplink) with 4 static RX buffers, at most 16 dynamic RX and
@@ -171,9 +174,10 @@ read one device at a time.
   devices (136 of 1.4 KB). Past that, records are refused (`storage
   full`); more needs a compact record encoding or more flash for the
   journal.
-- **Wi-Fi.** A no-PSRAM image on a board with Ethernet never starts the
-  station (stored credentials are kept); Wi-Fi-only use would need the
-  Ethernet driver stopped first.
+- **Wi-Fi.** A no-PSRAM image runs the station only while Ethernet has no
+  address and enough memory is free, and de-initialises it when Ethernet
+  comes back (`docs/lite-edition.md`, "Network"); `net eth off` leaves
+  the Ethernet driver out for Wi-Fi-only use.
 - **On a unit:** the SLZB-06 pins, the LAN8720, the UART switch, the
   button, EZSP on the MG21/MG24 at 115 200 Bd with XON/XOFF, the NCP
   updater, the first boot's claim of a blank `files`, the self-update.

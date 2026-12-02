@@ -4,6 +4,7 @@
 use std::ffi::CStr;
 
 use esp_idf_svc::sys;
+#[cfg(feature = "files")]
 use hub_core::layout::dongle_files;
 use hub_core::layout::{self, Part, Verdict};
 use hub_core::profile::{BoardProfile, HostChip, Strap};
@@ -125,6 +126,7 @@ unsafe extern "C" {
     fn esp_chip_info(out: *mut ChipInfo);
 }
 
+#[cfg(feature = "files")]
 fn files_text() -> String {
     match crate::files::status() {
         Ok(st) => format!("files ({} KiB): {}", dongle_files::SIZE / 1024, st.describe()),
@@ -189,8 +191,13 @@ pub fn boot_report(board: &BoardProfile) -> Vec<String> {
         label(unsafe { sys::esp_ota_get_boot_partition() })
     ));
     out.extend(parts.into_iter().map(|p| format!("  {p}")));
-    out.push(crate::slots::ota0_text());
-    out.push(files_text());
+    #[cfg(feature = "files")]
+    {
+        out.push(crate::slots::ota0_text());
+        out.push(files_text());
+    }
+    #[cfg(feature = "hubdata")]
+    out.push(crate::hubdata::describe());
     out.extend(strapping_report(board).into_iter().map(|s| format!("strap: {s}")));
     out
 }

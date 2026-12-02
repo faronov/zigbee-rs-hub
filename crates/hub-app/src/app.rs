@@ -209,6 +209,11 @@ pub struct AppConfig {
     /// Stack of the maintenance job thread (network map, backup, …),
     /// started per job.
     pub admin_stack: usize,
+    /// One long-lived job thread started with the app
+    /// (`Resources::job_worker`); without it every job gets a thread of
+    /// its own while it runs (the lite edition: its stack stays free
+    /// between jobs).
+    pub job_worker: bool,
     /// The OTA image store's region (the inactive app slot on the hub; none:
     /// streamed images only).
     #[cfg(feature = "ota-store")]
@@ -248,6 +253,7 @@ impl Default for AppConfig {
             import_ncp_devices: true,
             platform: None,
             admin_stack: 16 * 1024,
+            job_worker: true,
             #[cfg(feature = "ota-store")]
             ota_flash: Default::default(),
             #[cfg(feature = "ota")]
@@ -869,7 +875,9 @@ impl Runner {
         admin.paths = Arc::new(Mutex::new(crate::paths::Paths::new(cfg.passive_paths)));
         admin.paths_reply_bytes = cfg.paths_reply_bytes;
         admin.developer = developer;
-        admin.start_worker();
+        if cfg.job_worker {
+            admin.start_worker();
+        }
         admin.load_clock(&*records);
         admin.load_developer(&*records, &mut api);
         admin.load_crash(&*records);

@@ -1,0 +1,34 @@
+[package]
+name = "zrh-lite-znp"
+version = "0.4.4"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "zigbee-rs-hub lite edition with the ZNP backend, for 4 MB classic ESP32 gateways without PSRAM whose TI radio keeps Z-Stack 3.x.0 (HamGeek HMG-01 Plus: LAN8720 Ethernet, CC2652P7 with Koenkk's Z-Stack coordinator; untested board profile): zrh-lite with the ZNP backend instead of ZRHP"
+publish = false
+
+[[bin]]
+name = "zrh-lite-znp"
+harness = false
+test = false
+
+[dependencies]
+# Exact, like firmware/espapp (its `record_error` depends on 0.53.0's layout).
+esp-idf-svc = "=0.53.0"
+hub-core = { workspace = true }
+zrh-gateway = { path = "../gateway", default-features = false, features = ["lite-znp"] }
+
+[features]
+# Measurement only (docs/lite-edition.md, "Memory"): the image on the
+# SONOFF Dongle Max's pins, as zrh-lite's. Its MG24 speaks no ZNP: the
+# backend keeps retrying, with no session.
+proxy-dongle-m = ["zrh-gateway/proxy-dongle-m"]
+
+[build-dependencies]
+embuild = "0.33"
+
+[package.metadata.esp-idf-sys]
+# zrh-lite's settings (the gateway's, the no-PSRAM profile's, the lite
+# edition's), then this image's name.
+esp_idf_sdkconfig_defaults = ["firmware/gateway/sdkconfig.defaults", "firmware/gateway/sdkconfig.no-psram", "firmware/lite/sdkconfig.defaults", "firmware/lite-znp/sdkconfig.defaults"]

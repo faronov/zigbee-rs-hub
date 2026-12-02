@@ -25,7 +25,7 @@ pub fn close_after(req: *mut esp_idf_svc::sys::httpd_req_t) {
 pub fn api_server(app: App) -> Result<EspHttpServer<'static>, EspError> {
     let r = crate::resources::get();
     let mut server = EspHttpServer::new(&server::Configuration {
-        stack_size: 8192,
+        stack_size: r.http_stack,
         // The web UI (page + WebSocket) and integrations at once; page
         // requests close their socket (`close_after`). With PSRAM the
         // least recently used socket is purged when they run out;

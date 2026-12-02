@@ -9,6 +9,7 @@
 //! | [`THREAD_BR`] | ESP32-S3 | ESP32-H2 | Wi-Fi (W5500 optional) | TinyUSB CDC | 8 MB (4 MB samples) / 2–8 MB |
 //! | [`DONGLE_M`] | ESP32-D0WDR2-V3 | EFR32MG24 | IP101 RMII Ethernet, Wi-Fi | UART0 (CP2102N) | 16 MB / 2 MB |
 //! | [`SLZB_06`] (untested) | classic ESP32 | EFR32MG21/MG24 (EZSP), CC2652P/P7 (ZNP, later) | LAN8720 RMII Ethernet, Wi-Fi | UART0 (USB bridge) | 16 MB / none |
+//! | [`HMG01_PLUS`] (untested) | ESP32-WROOM-32 (D0WD-V3) | CC2652P7 (RF-BM-2652P4I, zigbee-rs ZRHP NCP) | LAN8720 RMII Ethernet, Wi-Fi | UART0 (CH340C) | 4 MB / none (lite edition) |
 //!
 //! Sources: [`board`](crate::board) for the Thread BR board (`firmware/hub`
 //! still uses those constants directly). SONOFF Dongle Max (Dongle-M): the
@@ -25,7 +26,16 @@
 //! "SLZB-06": LAN8720 at address 1, PHY power GPIO16, MDC 23, MDIO 18,
 //! `ETH_CLOCK_GPIO0_IN`; radio TX 17, RX 5, reset 33, BSL 32; button 35
 //! idle high; UART switch GPIO4, driven low for the ESP32) and `main.cpp`
-//! (the switch's level); not checked on a unit.
+//! (the switch's level); not checked on a unit. HamGeek HMG-01 Plus (the
+//! ZigStar UZG-01 design): XZG boards "HG POE Plus" / "UZG-01" (Ethernet
+//! config 2: LAN8720 at address 0, power GPIO5, MDC 23, MDIO 18,
+//! `ETH_CLOCK_GPIO17_OUT`; radio config 0: TX 4, RX 36, reset 16, BSL 32;
+//! "mist" config 1: button 35 pressed low, UART switch 33 driven low,
+//! mode LED 12 and power LED 14 active high), the radio side from
+//! zigbee-rs `products/cc26x2-ncp` (variant `rf-bm-2652p4i`: UART DIO12/13
+//! at 115 200, BSL DIO15 active low) and the friend's unit (PCB "HMG01
+//! PLUS CC2652P7 V1.5", ESP32-D0WD-V3 rev v3.1, no PSRAM); the pins are
+//! not checked on a unit.
 
 use core::fmt;
 
@@ -212,6 +222,18 @@ pub enum NcpLoader {
         /// `boot` released this long after the reset release.
         release_ms: u32,
     },
+    /// TI CC13xx/CC26xx ROM serial bootloader: `boot` (the pin the
+    /// radio's CCFG names as the bootloader backdoor, DIO15 on the
+    /// RF-BM-2652P4I) asserted across a reset pulse and released
+    /// `hold_ms` after the reset release; the ROM bootloader then
+    /// auto-detects the rate on its UART (DIO12/DIO13, the NCP UART's
+    /// pins).
+    TiRom {
+        /// Bootloader backdoor line.
+        boot: Output,
+        /// `boot` stays asserted this long after the reset release.
+        hold_ms: u32,
+    },
 }
 
 /// NCP reset and loader lines.
@@ -229,7 +251,7 @@ impl NcpControl {
     /// The loader's entry line.
     pub const fn boot(&self) -> Output {
         match self.loader {
-            NcpLoader::EspRom { boot, .. } | NcpLoader::GeckoUart { boot, .. } => boot,
+            NcpLoader::EspRom { boot, .. } | NcpLoader::GeckoUart { boot, .. } | NcpLoader::TiRom { boot, .. } => boot,
         }
     }
 }
@@ -241,6 +263,26 @@ pub enum Phy {
     Ip101,
     /// Microchip LAN8720A.
     Lan8720,
+}
+
+/// The RMII 50 MHz reference clock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RmiiClock {
+    /// From the board's oscillator into GPIO0 (ESP-IDF `EMAC_CLK_EXT_IN`).
+    InGpio0,
+    /// From the ESP32's APLL, inverted, out on GPIO17 into the PHY's
+    /// REF_CLK (`EMAC_CLK_OUT_180_GPIO`, Arduino `ETH_CLOCK_GPIO17_OUT`).
+    OutGpio17,
+}
+
+impl RmiiClock {
+    /// The clock's GPIO and whether the host drives it.
+    pub const fn pin(self) -> (u8, bool) {
+        match self {
+            RmiiClock::InGpio0 => (0, false),
+            RmiiClock::OutGpio17 => (17, true),
+        }
+    }
 }
 
 /// Ethernet.
@@ -256,9 +298,8 @@ pub enum Ethernet {
         mdc: u8,
         /// MDIO.
         mdio: u8,
-        /// 50 MHz reference clock from an external oscillator into GPIO0
-        /// (ESP-IDF `EMAC_CLK_EXT_IN`).
-        clk_in_gpio0: bool,
+        /// 50 MHz reference clock.
+        clock: RmiiClock,
         /// PHY (and oscillator) power, asserted before the EMAC starts.
         power: Option<Output>,
         /// PHY MDIO address.
@@ -285,6 +326,11 @@ pub enum Led {
     Rgb {
         /// Red, green, blue.
         rgb: [Output; 3],
+    },
+    /// One single-colour LED: the state as blink patterns.
+    Single {
+        /// The LED.
+        led: Output,
     },
 }
 
@@ -314,6 +360,12 @@ pub enum FlashLayout {
     /// `files` region with the Dongle-M's map, claimed blank at the first
     /// boot.
     Gateway16,
+    /// The lite edition's 4 MB tables (`hub_core::layout::lite`): one app
+    /// slot of 2 880 KiB at 0xF0000 and `hubdata` of 256 KiB; the interim
+    /// `firmware/lite/partitions.csv` keeps 0x10000–0xF0000 free for the
+    /// updater (`firmware/safeboot`) of `partitions-safeboot.csv`, where
+    /// the app slot stays as it is.
+    Lite4,
 }
 
 /// Memory of the host module.
@@ -444,7 +496,7 @@ pub const DONGLE_M: BoardProfile = BoardProfile {
         phy: Phy::Ip101,
         mdc: 23,
         mdio: 18,
-        clk_in_gpio0: true,
+        clock: RmiiClock::InGpio0,
         power: Some(Output::high(5)),
         phy_addr: 1,
     },
@@ -487,7 +539,7 @@ pub const SLZB_06: BoardProfile = BoardProfile {
         phy: Phy::Lan8720,
         mdc: 23,
         mdio: 18,
-        clk_in_gpio0: true,
+        clock: RmiiClock::InGpio0,
         power: Some(Output::high(16)),
         phy_addr: 1,
     },
@@ -501,8 +553,57 @@ pub const SLZB_06: BoardProfile = BoardProfile {
     untested: true,
 };
 
+/// HamGeek HMG-01 Plus (the ZigStar UZG-01 design; cod.m CZC-1.0 and
+/// WGNETZG share XZG's pins) with the RF-BM-2652P4I module (CC2652P7)
+/// running the zigbee-rs ZRHP NCP: the **lite edition**'s board (classic
+/// ESP32-WROOM-32, 4 MB flash, no PSRAM; `docs/lite-edition.md`).
+/// **Untested**: XZG's pins, no unit has run the hub.
+pub const HMG01_PLUS: BoardProfile = BoardProfile {
+    id: "hmg01-plus",
+    name: "HamGeek HMG-01 Plus (untested)",
+    host: HostChip::Esp32,
+    ncp: NcpChip::Cc2652,
+    uart: NcpUart {
+        port: 1,
+        // Host TX → radio DIO12 (RX), radio DIO13 (TX) → GPIO36 (input only).
+        tx: 4,
+        rx: 36,
+        rts: None,
+        cts: None,
+        // The zigbee-rs CC2652P7 NCP's only rate (no flow control).
+        line: LineSpec { baud: 115_200, flow: false },
+        fallback: None,
+    },
+    control: NcpControl {
+        // The CC2652's nRESET has its own pull-up: released while the
+        // ESP32 resets (GPIO16 floats).
+        reset: Some(Output::low(16)),
+        reset_ms: 100,
+        loader: NcpLoader::TiRom { boot: Output::low(32), hold_ms: 200 },
+    },
+    ethernet: Ethernet::Rmii {
+        phy: Phy::Lan8720,
+        mdc: 23,
+        mdio: 18,
+        clock: RmiiClock::OutGpio17,
+        power: Some(Output::high(5)),
+        phy_addr: 0,
+    },
+    // XZG's power LED; its mode LED on GPIO12 (the MTDI strap) is not
+    // driven, as on the SLZB-06.
+    led: Led::Single { led: Output::high(14) },
+    button: Some(Input { gpio: 35, active_low: true, pull_up: false }),
+    console: Console::Uart0,
+    memory: Memory { flash: 4 * MIB, psram: 0, layout: FlashLayout::Lite4 },
+    pta: false,
+    // Low: the radio's UART to the ESP32 and the CH340C to UART0 (XZG
+    // drives it low at boot; high gives the CH340C the radio).
+    uart_mux: Some(Output::low(33)),
+    untested: true,
+};
+
 /// All profiles.
-pub const ALL: [&BoardProfile; 3] = [&THREAD_BR, &DONGLE_M, &SLZB_06];
+pub const ALL: [&BoardProfile; 4] = [&THREAD_BR, &DONGLE_M, &SLZB_06, &HMG01_PLUS];
 
 /// Look a profile up by [`BoardProfile::id`].
 pub fn by_id(id: &str) -> Option<&'static BoardProfile> {
@@ -610,12 +711,11 @@ impl BoardProfile {
         f(self.control.boot().gpio, true);
         match self.ethernet {
             Ethernet::None => {}
-            Ethernet::Rmii { mdc, mdio, clk_in_gpio0, power, .. } => {
+            Ethernet::Rmii { mdc, mdio, clock, power, .. } => {
                 f(mdc, true);
                 f(mdio, true);
-                if clk_in_gpio0 {
-                    f(0, false);
-                }
+                let (clk, driven) = clock.pin();
+                f(clk, driven);
                 if let Some(p) = power {
                     f(p.gpio, true);
                 }
@@ -630,10 +730,14 @@ impl BoardProfile {
                 }
             }
         }
-        if let Led::Rgb { rgb } = self.led {
-            for o in rgb {
-                f(o.gpio, true);
+        match self.led {
+            Led::None => {}
+            Led::Rgb { rgb } => {
+                for o in rgb {
+                    f(o.gpio, true);
+                }
             }
+            Led::Single { led } => f(led.gpio, true),
         }
         if let Some(b) = self.button {
             f(b.gpio, false);
@@ -812,7 +916,7 @@ mod tests {
         // GPIO16 powers its PHY: free without in-package PSRAM, the
         // D0WDR2-V3's PSRAM chip select on the Dongle-M.
         assert!(!p.is_reserved(16) && DONGLE_M.is_reserved(16));
-        assert_eq!(p.ethernet, Ethernet::Rmii { phy: Phy::Lan8720, mdc: 23, mdio: 18, clk_in_gpio0: true, power: Some(Output::high(16)), phy_addr: 1 });
+        assert_eq!(p.ethernet, Ethernet::Rmii { phy: Phy::Lan8720, mdc: 23, mdio: 18, clock: RmiiClock::InGpio0, power: Some(Output::high(16)), phy_addr: 1 });
         assert_eq!((p.uart.tx, p.uart.rx, p.uart.line.baud), (17, 5, 115_200));
         assert_eq!(p.uart_mux, Some(Output::low(4)));
         // The LEDs sit on the MTDI strap: the profile drives none.
@@ -821,6 +925,36 @@ mod tests {
         // The UART switch is one of the profile's lines.
         let mut d = p;
         assert_eq!(d.apply("rx=4"), Err(OverrideError::Wiring(Issue::Conflict(4))));
+    }
+
+    #[test]
+    fn hmg01_plus_is_the_lite_board() {
+        let p = HMG01_PLUS;
+        assert!(p.untested);
+        assert_eq!((p.memory.flash, p.memory.psram, p.memory.layout), (4 * MIB, 0, FlashLayout::Lite4));
+        assert_eq!((p.ncp, p.uart.tx, p.uart.rx, p.uart.line), (NcpChip::Cc2652, 4, 36, LineSpec { baud: 115_200, flow: false }));
+        assert_eq!(p.control.reset, Some(Output::low(16)));
+        assert_eq!(p.control.loader, NcpLoader::TiRom { boot: Output::low(32), hold_ms: 200 });
+        assert_eq!(p.control.boot(), Output::low(32));
+        // The LAN8720 takes its clock from GPIO17: GPIO16 (free without
+        // PSRAM) resets the radio, GPIO0 is left alone.
+        assert_eq!(
+            p.ethernet,
+            Ethernet::Rmii { phy: Phy::Lan8720, mdc: 23, mdio: 18, clock: RmiiClock::OutGpio17, power: Some(Output::high(5)), phy_addr: 0 }
+        );
+        assert!(!p.is_reserved(16) && !p.is_reserved(17));
+        let mut straps = [None; 8];
+        for (i, s) in p.straps().enumerate() {
+            straps[i] = Some(s);
+        }
+        assert_eq!(straps[..2], [Some(Strap::Benign(5)), None], "only the PHY power line is a strap");
+        assert_eq!(p.led, Led::Single { led: Output::high(14) });
+        assert_eq!(p.uart_mux, Some(Output::low(33)));
+        // GPIO17 is the clock, GPIO36 input only.
+        let mut d = p;
+        assert_eq!(d.apply("tx=17"), Err(OverrideError::Wiring(Issue::Conflict(17))));
+        assert_eq!(d.apply("tx=36 rx=4"), Err(OverrideError::Wiring(Issue::NotOutput(36))));
+        assert_eq!(d, HMG01_PLUS);
     }
 
     #[test]

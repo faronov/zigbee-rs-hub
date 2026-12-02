@@ -479,4 +479,16 @@ mod tests {
         assert_eq!(store.kv_get("dev/zb:1"), None);
         assert_eq!(store.kv_get("udef/b").as_deref(), Some(&b"v"[..]));
     }
+
+    #[test]
+    fn a_small_volatile_store_keeps_records_until_it_compacts() {
+        let mut store = Store::volatile_sectors(8);
+        assert!(store.is_volatile());
+        // More than its 32 KiB over time: compaction keeps the live records.
+        for i in 0..200u32 {
+            store.kv_put(&format!("st/zb:{}", i % 4), &[i as u8; 300]).unwrap();
+        }
+        assert_eq!(store.kv_get("st/zb:3"), Some(vec![199u8; 300]));
+    }
+
 }

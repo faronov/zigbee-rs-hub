@@ -23,7 +23,7 @@ zrh-gateway = { path = "../gateway" }
 default = ["remote-radio"]
 # A remote radio over TCP instead of the MG24 (Settings › Zigbee radio,
 # `docs/remote-radio.md`): in every Dongle-M image; `--no-default-features`
-# builds a lite edition without it (CI measures what it saves).
+# builds one without it (CI measures what it saves).
 remote-radio = ["zrh-gateway/remote-radio"]
 # The MQTT bridge on its own client instead of esp-mqtt (in no image).
 mqtt-lite = ["zrh-gateway/mqtt-lite"]

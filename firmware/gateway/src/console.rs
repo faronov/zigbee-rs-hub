@@ -13,22 +13,33 @@ use hub_core::profile::{BoardProfile, Console};
 
 use zrh_espapp::{cpanic, cpu};
 
-use crate::{board, esp, ezsp, files, gecko, hub, led, lines, ncp, net, settings, slots, uart};
+#[cfg(feature = "files")]
+use crate::{files, slots};
+use crate::{board, esp, hub, led, lines, net, settings, uart};
+#[cfg(feature = "ezsp")]
+use crate::{ezsp, gecko, ncp};
 
-const HELP: &str = "\
+const HELP_HEAD: &str = "\
 zigbee-rs-hub gateway console:\r
-  info                 firmware, chip, memory, partitions, ota_0, files, straps,\r
+  info                 firmware, chip, memory, partitions, data region, straps,\r
                        last panics, hub status\r
   hub                  hub status: NCP backend and session, Zigbee network,\r
                        devices, store\r
   permit [s]           open joining for s seconds (default 180, 0 closes)\r
   token                the API token (WebSocket API, web UI, Home Assistant)\r
+";
+#[cfg(feature = "files")]
+const HELP_FILES: &str = "\
   files                what SONOFF's files partition holds (claim, copy)\r
   files claim          what claiming it would copy, or why it is refused\r
   files claim confirm  claim it by hand (the first boot claims it unless that\r
                        is refused; SONOFF's files are saved first), restart\r
   files recover [confirm] claim it again after SONOFF's firmware reformatted\r
                        it, keeping the copy of SONOFF's files; restart\r
+";
+#[cfg(not(feature = "files"))]
+const HELP_FILES: &str = "";
+const HELP_BOARD: &str = "\
   board                pins of the board profile and stored overrides\r
   board set <k=v ...>  store NCP wiring overrides (tx rx rts cts reset reset_od\r
                        baud flow fallback), applied at the next boot; the\r
@@ -38,7 +49,21 @@ zigbee-rs-hub gateway console:\r
   wifi set <ssid> [pw] store Wi-Fi credentials and use them now (the station\r
                        runs when Ethernet has no address for 10 s)\r
   wifi clear           forget them (from the next boot)\r
+";
+#[cfg(not(esp_idf_spiram))]
+const HELP_NET: &str = "\
+  net eth <on|off>     the Ethernet driver at the next boot (off: Wi-Fi only,\r
+                       more RAM for devices)\r
+  wifi <on|off>        let the station run while Ethernet has no address, or\r
+                       keep it off (stored, applied now)\r
+";
+#[cfg(esp_idf_spiram)]
+const HELP_NET: &str = "";
+const HELP_LED: &str = "\
   led <0-100>          LED brightness in % (stored)\r
+";
+#[cfg(feature = "ezsp")]
+const HELP_NCP: &str = "\
   mg24                 MG24 lines and UART\r
   mg24 reset           reset the MG24 into its application (bring-up boot)\r
   mg24 bootloader      enter the Gecko bootloader, print its banner and menu,\r
@@ -65,21 +90,48 @@ zigbee-rs-hub gateway console:\r
   ncp log [on|off|level <0-5>] the zigbee-rs NCP's log in the hub's (stored;\r
                        on = 3, info, the default)\r
   ncp reset confirm    reset the MG24 into its application, restart the hub\r
+";
+#[cfg(not(feature = "ezsp"))]
+const HELP_NCP: &str = "\
+  ncp                  NCP lines and UART\r
+  ncp log [on|off|level <0-5>] the zigbee-rs NCP's log in the hub's (stored;\r
+                       on = 3, info, the default)\r
+  ncp reset            reset the radio into its firmware (the ZRHP session\r
+                       resumes)\r
+";
+#[cfg(feature = "ti-bsl")]
+const HELP_BSL: &str = "\
+  ncp bsl              reset the radio into its TI ROM bootloader, read its chip\r
+                       ID, flash size and IEEE address, reset it back (read only)\r
+";
+#[cfg(not(feature = "ti-bsl"))]
+const HELP_BSL: &str = "";
+#[cfg(feature = "files")]
+const HELP_STOCK: &str = "\
   stock                SONOFF's application in ota_0, and how to return to it\r
   stock confirm        give SONOFF's files back (if claimed), select ota_0 and\r
                        restart into SONOFF's firmware\r
+";
+#[cfg(not(feature = "files"))]
+const HELP_STOCK: &str = "";
+const HELP_TAIL: &str = "\
   mem                  internal heap (free, minimum, largest block) and the\r
                        Rust heap in bytes\r
   mem reset            start a new minimum and Rust heap peak\r
   mem regions          ESP-IDF's heap regions (internal RAM)\r
   cpu [ms]             CPU use per task\r
+  stacks               every task's least free stack\r
   atomics              lost updates of atomic adds from both cores (PSRAM and\r
                        internal RAM; Rust atomics must lose none)\r
   restart              restart the ESP32\r
-  restart bringup      restart once without the hub (the MG24 UART stays free\r
-                       for the mg24 commands)\r
+  restart bringup      restart once without the hub (the NCP UART stays free\r
+                       for the bring-up commands)\r
   crash                panic on purpose (tests the crash report)\r
 ";
+
+fn help() -> String {
+    [HELP_HEAD, HELP_FILES, HELP_BOARD, HELP_NET, HELP_LED, HELP_NCP, HELP_BSL, HELP_STOCK, HELP_TAIL].concat()
+}
 
 static PORT: OnceLock<Console> = OnceLock::new();
 
@@ -167,12 +219,14 @@ fn net_text() -> String {
     format!("ethernet: {}\r\nwifi: {}\r\n", n.eth, n.wifi)
 }
 
+/// The NCP's lines and UART (`mg24`, `ncp` without the EZSP tools).
 fn mg24_text() -> String {
     let (reset, boot) = lines::levels().unwrap_or((None, false));
     let level = |l: bool| if l { "high" } else { "low" };
     let b = board();
     format!(
-        "MG24 nRESET GPIO{} {}, bootloader GPIO{} {}\r\nUART {} Bd, user {:?}, overruns {}, line errors {}\r\n",
+        "NCP ({:?}) reset GPIO{} {}, bootloader GPIO{} {}\r\nUART {} Bd, user {:?}, overruns {}, line errors {}\r\n",
+        b.ncp,
         pin(b.control.reset.map(|r| r.gpio)),
         reset.map_or("-", level),
         b.control.boot().gpio,
@@ -194,7 +248,7 @@ fn stored(r: Result<(), String>, ok: &str) -> String {
 fn command(words: &[&str]) -> String {
     match words {
         [] => String::new(),
-        ["help"] => HELP.into(),
+        ["help"] => help(),
         ["info"] => info_text(),
         ["board"] => board_text(board()),
         ["board", "set", kv @ ..] => {
@@ -217,7 +271,24 @@ fn command(words: &[&str]) -> String {
             }
             _ => "usage: led <0-100>\r\n".into(),
         },
+        #[cfg(feature = "ezsp")]
         ["mg24"] => mg24_text(),
+        #[cfg(not(feature = "ezsp"))]
+        ["ncp"] => mg24_text(),
+        #[cfg(not(feature = "ezsp"))]
+        ["ncp", "reset"] => {
+            lines::reset_to_app();
+            "radio reset into its firmware\r\n".into()
+        }
+        #[cfg(feature = "ti-bsl")]
+        ["ncp", "bsl"] => crate::bsl::probe(),
+        #[cfg(not(esp_idf_spiram))]
+        ["wifi", v @ ("on" | "off")] => stored(net::set_wifi_enabled(*v == "on"), &format!("Wi-Fi {v}")),
+        #[cfg(not(esp_idf_spiram))]
+        ["net", "eth", v @ ("on" | "off")] => {
+            stored(settings::set("eth", (*v == "off").then_some("off")), &format!("Ethernet {v} from the next boot (`restart`)"))
+        }
+        #[cfg(feature = "ezsp")]
         ["mg24", "reset"] => match uart::owner() {
             Some(u) => format!("MG24 UART in use ({u:?})\r\n"),
             None => {
@@ -225,10 +296,15 @@ fn command(words: &[&str]) -> String {
                 "MG24 reset into its application\r\n".into()
             }
         },
+        #[cfg(feature = "ezsp")]
         ["mg24", "bootloader"] => gecko::banner(board()),
+        #[cfg(feature = "ezsp")]
         ["mg24", "ezsp", "info"] => ezsp::info(false),
+        #[cfg(feature = "ezsp")]
         ["mg24", "ezsp", "info", "init"] => ezsp::info(true),
+        #[cfg(feature = "ezsp")]
         ["mg24", "ezsp", "config", sets @ ..] => ezsp::config(sets),
+        #[cfg(feature = "ezsp")]
         ["mg24", "baud", rate] => match rate.parse::<u32>() {
             Ok(b) if (9_600..=3_000_000).contains(&b) => match uart::claim(uart::User::Console) {
                 Ok(_c) => {
@@ -239,12 +315,15 @@ fn command(words: &[&str]) -> String {
             },
             _ => "usage: mg24 baud <9600..3000000>\r\n".into(),
         },
+        #[cfg(feature = "ezsp")]
         ["ncp"] => ncp::status_text(),
+        #[cfg(feature = "ezsp")]
         ["ncp", "backend", b] => match hub_app::backend::select::Setting::parse(b) {
             Some(s) => stored(ncp::set_backend(s), &format!("backend {b} from the next boot (`restart`)")),
             None if cfg!(feature = "znp") => "usage: ncp backend <auto|ezsp|zrhp|znp>\r\n".into(),
             None => "usage: ncp backend <auto|ezsp|zrhp>\r\n".into(),
         },
+        #[cfg(feature = "ezsp")]
         ["ncp" | "mg24", "flash", opts @ ..] => {
             if !opts.contains(&"confirm") {
                 return "`ncp flash confirm [foreign] [force] [norestore]` replaces the MG24's firmware with the stored image (`ncp` shows it)\r\n".into();
@@ -256,15 +335,19 @@ fn command(words: &[&str]) -> String {
             }
         }
         ["ncp", "log", args @ ..] => hub::ncp_log(args),
+        #[cfg(feature = "ezsp")]
         ["ncp", "restore", "confirm"] => match ncp::restore_request() {
             Ok(()) => "restoring the kept network (`ncp` shows the result)\r\n".into(),
             Err(e) => format!("refused ({}): {}\r\n", e.code, e.message),
         },
+        #[cfg(feature = "ezsp")]
         ["ncp", "reset", "confirm"] => match ncp::reset_request() {
             Ok(()) => "MG24 reset; the hub restarts\r\n".into(),
             Err(e) => format!("refused ({}): {}\r\n", e.code, e.message),
         },
+        #[cfg(feature = "files")]
         ["stock"] => slots::stock(false),
+        #[cfg(feature = "files")]
         ["stock", "confirm"] => slots::stock(true),
         ["hub"] => hub::status_text(),
         ["permit", rest @ ..] => match rest.first().map_or(Ok(hub::BUTTON_PERMIT_S), |s| s.parse::<u32>()) {
@@ -278,9 +361,13 @@ fn command(words: &[&str]) -> String {
             Some(t) => format!("API token: {t}\r\n"),
             None => "no token yet (generated when the hub starts)\r\n".into(),
         },
+        #[cfg(feature = "files")]
         ["files"] => files::describe(),
+        #[cfg(feature = "files")]
         ["files", "claim"] => files::plan(false),
+        #[cfg(feature = "files")]
         ["files", "recover"] => files::plan(true),
+        #[cfg(feature = "files")]
         ["files", "claim" | "recover", "confirm"] => match files::start_claim(words[1] == "recover") {
             Ok(()) => "claiming: the hub restarts when it is done (`files` shows progress)\r\n".into(),
             Err((code, msg)) => format!("refused ({code}): {msg}\r\n"),
@@ -294,6 +381,7 @@ fn command(words: &[&str]) -> String {
             cpu::report(Duration::from_millis(ms))
         }
         ["atomics"] => cpu::atomics(),
+        ["stacks"] => cpu::stacks(),
         ["mem"] => esp::mem_text(),
         ["mem", "reset"] => {
             zrh_espapp::alloc::reset_peak();

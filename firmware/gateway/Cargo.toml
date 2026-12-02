@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
-description = "zigbee-rs-hub gateway firmware library for boards described by a hub-core board profile (SONOFF Dongle-M): the hub application on the EZSP or ZRHP backend over the NCP UART, the MG24 firmware replaced through its Gecko bootloader, data on SONOFF's files partition after a claim, Ethernet/Wi-Fi, web UI and WebSocket API, MQTT, Zigbee device OTA, self-update, LED, button, console"
+description = "zigbee-rs-hub gateway firmware library for boards described by a hub-core board profile (SONOFF Dongle-M, SMLIGHT SLZB-06, and the lite edition's HamGeek HMG-01 Plus): the hub application on the EZSP or ZRHP backend over the NCP UART, the MG24 firmware replaced through its Gecko bootloader, data on SONOFF's files partition after a claim (or a hubdata partition), Ethernet/Wi-Fi, web UI and WebSocket API, MQTT, Zigbee device OTA, self-update, LED, button, console"
 publish = false
 
 [lib]
@@ -20,47 +20,94 @@ esp-idf-svc = "=0.53.0"
 embedded-svc = "0.29"
 hub-core = { workspace = true }
 hub-store = { workspace = true }
-hub-ezsp = { workspace = true }
+# Feature `ezsp`: EmberZNet NCPs (and the MG24's backend detection and
+# Gecko bootloader updater).
+hub-ezsp = { workspace = true, optional = true }
 # Feature `znp`: the ZNP backend (a TI Z-Stack coordinator on the NCP UART).
 hub-znp = { workspace = true, optional = true }
-# The ZRHP host core, for the zigbee-rs NCP on the MG24.
-hub-ncp = { workspace = true }
+# Feature `zrhp`: the ZRHP host core, for a zigbee-rs NCP (the MG24, the
+# CC2652P7).
+hub-ncp = { workspace = true, optional = true }
 hub-coord = { workspace = true }
 # Feature `remote-radio`: a remote radio over TCP (ESPHome stream_server,
 # XZG/ZigStar, Tasmota bridges) instead of the board's radio.
 hub-link = { workspace = true, optional = true, features = ["zrhp", "ezsp"] }
 hub-devices = { workspace = true }
-# The application on the EZSP or the ZRHP backend (the boot picks one),
-# with the advanced console and the Zigbee OTA server with its image store
-# (in the files region).
-hub-app = { workspace = true, features = ["ezsp", "zrhp", "advanced", "ota-store"] }
-hub-web = { workspace = true, features = ["advanced", "ota-store", "gateway"] }
-hub-mqtt = { workspace = true }
-zrh-espapp = { path = "../espapp", features = ["app", "mqtt"] }
+# The application on the backends of the features (`zrhp`, `ezsp`, `znp`),
+# with (features) the advanced console and the Zigbee OTA server with its
+# image store (in the files region).
+hub-app = { workspace = true }
+hub-web = { workspace = true, features = ["gateway"] }
+hub-mqtt = { workspace = true, optional = true }
+zrh-espapp = { path = "../espapp", features = ["app"] }
 serde_json = "1"
 base64 = "0.22"
 sha2 = "0.10"
 log = "0.4"
 
 [features]
-default = ["json-migration"]
+# The 16 MB gateways' image (Dongle-M, SLZB-06): EZSP and the MG24 tools,
+# data on a `files` region, A/B self-update, MQTT, the advanced console,
+# Zigbee OTA with its image store, the migration of JSON device records.
+default = ["zrhp", "ezsp", "files", "self-update", "mqtt", "advanced", "ota-store", "json-migration"]
 # Device records in the JSON of a release before 0.5.0 read and stored
-# compact (hub-app `json-migration`).
+# compact (hub-app `json-migration`). Not in the lite images (no release
+# before 0.5.0 wrote their data).
 json-migration = ["hub-app/json-migration"]
+# The ZRHP backend: the zigbee-rs NCP through the ZRHP host core.
+zrhp = ["dep:hub-ncp", "hub-app/zrhp"]
+# EmberZNet NCPs: the EZSP backend, the boot's backend detection between
+# EZSP and ZRHP with its crash guard, the MG24's firmware replaced through
+# its Gecko bootloader (`ncp/update/*`), the bring-up probes.
+ezsp = ["zrhp", "dep:hub-ezsp", "hub-app/ezsp"]
+# The hub's data on a `files` region (SONOFF's partition, claimed; the
+# SLZB-06's blank one): journal, catalog, Zigbee OTA image store, the NCP
+# image; `storage/*`, the way back to SONOFF's firmware (`stock`).
+files = ["ota-store"]
+# The hub's data on a `hubdata` partition (the lite edition's 256 KiB:
+# journal and catalog, no banks, no OTA image store).
+hubdata = []
+# The hub's own firmware update into the other app slot (`firmware/*`).
+self-update = []
+# The MQTT bridge (esp-mqtt).
+mqtt = ["dep:hub-mqtt", "zrh-espapp/mqtt"]
 # The MQTT bridge on its own MQTT 3.1.1 client instead of esp-mqtt (as
 # firmware/hub; in no image).
-mqtt-lite = ["zrh-espapp/mqtt-lite"]
+mqtt-lite = ["mqtt", "zrh-espapp/mqtt-lite"]
+# The manual ZCL/Tuya console (web UI developer mode).
+advanced = ["hub-app/advanced", "hub-web/advanced"]
+# The Zigbee OTA Upgrade server with images streamed from a client.
+ota = ["hub-app/ota", "hub-web/ota"]
+# ... and its image store (in the files region).
+ota-store = ["ota", "hub-app/ota-store", "hub-web/ota-store"]
+# A TI radio's ROM serial bootloader (CC2652 BSL lines, `ncp bsl` on the
+# console).
+ti-bsl = []
+# The lite edition (`docs/lite-edition.md`, `firmware/lite`,
+# `firmware/lite-znp`): 4 MB, no PSRAM; one backend (with `zrhp` or
+# `znp`), data on `hubdata`, no MQTT, no self-update (the safeboot image
+# will do it), Ethernet or Wi-Fi one at a time, its own limits; the
+# Zigbee OTA server streams images from a client.
+lite = ["hubdata", "ti-bsl", "ota", "zrh-espapp/lite"]
+# The lite edition's ZNP image (`zrh-lite-znp`): ZNP alone, with its own
+# device limit (`Resources::LITE_ZNP`: no ZRHP host core in RAM).
+lite-znp = ["lite", "znp", "zrh-espapp/lite-znp"]
+# Measurement only (firmware/lite `proxy-dongle-m`): `hubdata` is a
+# 256 KiB window of the Dongle Max's claimed `files` region (its Zigbee OTA
+# image store's area), so the proxy keeps its journal in flash as the
+# lite board does.
+proxy-dongle-m = []
 # The developer edition ("devtools"): the web UI's developer tools always
 # on, without the developer mode switch; `hub/info` `edition` "devtools".
-dev = ["hub-web/dev", "hub-app/dev"]
-# The ZNP backend (TI Z-Stack 3.x.0 coordinators, `ncp backend znp`), for
-# boards with a TI radio, and with `remote-radio` for a Z-Stack radio
-# behind a TCP bridge; in no image yet.
+dev = ["advanced", "hub-web/dev", "hub-app/dev"]
+# The ZNP backend (TI Z-Stack 3.x.0 coordinators): with `zrhp` chosen by
+# `ncp backend znp`, alone the backend of the image (zrh-lite-znp); with
+# `remote-radio` also a Z-Stack radio behind a TCP bridge.
 znp = ["dep:hub-znp", "hub-app/znp", "hub-link?/znp"]
 # A remote radio over TCP instead of the board's (`docs/remote-radio.md`,
 # Settings › Zigbee radio): in the Dongle-M image, not in the SLZB-06's
 # (about 45 KB; its own radio is the point of that board).
-remote-radio = ["dep:hub-link", "hub-app/remote-radio"]
+remote-radio = ["ezsp", "dep:hub-link", "hub-app/remote-radio"]
 
 [build-dependencies]
 embuild = "0.33"

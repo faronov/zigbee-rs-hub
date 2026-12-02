@@ -11,10 +11,31 @@ use log::warn;
 use serde_json::{Value as J, json};
 use zrh_espapp::logs;
 
-use crate::{board, files, ncp, net, settings, update};
+use crate::{board, net, settings};
 
 /// Cargo features of the image's hub (`hub/system` `build`).
-pub const FEATURES: &str = "ezsp,zrhp,advanced,ota-store,mqtt";
+pub fn features() -> String {
+    let ota = if cfg!(feature = "ota-store") {
+        Some("ota-store")
+    } else if cfg!(feature = "ota") {
+        Some("ota")
+    } else {
+        None
+    };
+    [
+        cfg!(feature = "ezsp").then_some("ezsp"),
+        cfg!(feature = "zrhp").then_some("zrhp"),
+        cfg!(feature = "znp").then_some("znp"),
+        cfg!(feature = "advanced").then_some("advanced"),
+        ota,
+        cfg!(feature = "mqtt").then_some("mqtt"),
+        cfg!(feature = "lite").then_some("lite"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(",")
+}
 
 /// The PSRAM the image is built for (`hub/system` `build.psram`; Home
 /// Assistant picks the release image by it): the classic ESP32's quad
@@ -47,7 +68,7 @@ impl hub_app::Platform for Gateway {
             "ethernet": net::eth_info(),
             "reset_reason": unsafe { sys::esp_reset_reason() },
             "crash": zrh_espapp::cpanic::system_json(),
-            "build": {"features": FEATURES, "psram": PSRAM},
+            "build": {"features": features(), "psram": PSRAM},
             "memory_mode": r.memory_mode(),
             "limits": {
                 "http_sockets": r.http_sockets,
@@ -55,10 +76,28 @@ impl hub_app::Platform for Gateway {
                 "ws_total_bytes": r.ws_total_bytes,
                 "ota_streams": r.ota_streams,
             },
-            "storage": files::status_json(),
-            "firmware": update::status(),
-            "ncp_update": ncp::status_json(),
         });
+        #[cfg(feature = "files")]
+        {
+            v["storage"] = crate::files::status_json();
+        }
+        #[cfg(feature = "hubdata")]
+        {
+            v["storage"] = crate::hubdata::status_json();
+        }
+        #[cfg(feature = "self-update")]
+        {
+            v["firmware"] = crate::update::status();
+        }
+        #[cfg(feature = "ezsp")]
+        {
+            v["ncp_update"] = crate::ncp::status_json();
+        }
+        #[cfg(feature = "ti-bsl")]
+        {
+            v["ncp_bsl"] = crate::bsl::status_json();
+        }
+        v["network_mode"] = net::mode().into();
         if let Some(m) = r.max_devices {
             v["limits"]["max_devices"] = m.into();
         }

@@ -101,7 +101,8 @@ pub fn reset_to_app() {
 
 /// Reset the NCP into its serial loader. Gecko: boot asserted, reset
 /// pulse, boot released `release_ms` after the reset release (SONOFF's
-/// sequence: boot high 100 ms before a 100 ms GPIO15 pulse).
+/// sequence: boot high 100 ms before a 100 ms GPIO15 pulse). TI ROM: the
+/// backdoor line low across the reset pulse.
 pub fn enter_bootloader() -> Result<(), &'static str> {
     with(|c| match c.loader {
         NcpLoader::GeckoUart { boot, setup_ms, release_ms, .. } => {
@@ -114,6 +115,16 @@ pub fn enter_bootloader() -> Result<(), &'static str> {
         }
         NcpLoader::EspRom { boot, hold_ms } => {
             drive(&boot, true);
+            pulse(c);
+            ms(hold_ms);
+            drive(&boot, false);
+            Ok(())
+        }
+        // The CC26xx boot ROM samples the backdoor pin right after the
+        // reset release.
+        NcpLoader::TiRom { boot, hold_ms } => {
+            drive(&boot, true);
+            ms(10);
             pulse(c);
             ms(hold_ms);
             drive(&boot, false);

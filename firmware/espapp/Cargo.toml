@@ -53,6 +53,11 @@ app = ["dep:hub-app", "dep:hub-web", "dep:embedded-svc", "dep:serde_json", "dep:
 mqtt = ["app", "dep:hub-mqtt"]
 # The bridge's own MQTT 3.1.1 client on lwIP sockets instead of esp-mqtt.
 mqtt-lite = ["mqtt"]
+# The lite edition's limits (`hub_core::resources::Resources::LITE`) when
+# the module has no PSRAM; `lite-znp`: those of its ZNP image
+# (`Resources::LITE_ZNP`).
+lite = []
+lite-znp = ["lite"]
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(esp32)", "cfg(esp32s3)", "cfg(esp_idf_spiram)", "cfg(esp_idf_esp_coredump_enable_to_flash)"] }

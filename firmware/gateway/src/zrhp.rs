@@ -1,8 +1,8 @@
 //! The NCP UART as the ZRHP host core's port (`hub_ncp::transport`), for
 //! the zigbee-rs NCP on the MG24 (460 800 Bd product rate, 115 200 as the
 //! host's fallback, no flow control: zigbee-rs `docs/book/src/advanced/
-//! host-protocol.md` 4.4 and 7.9), and the MG24's reset line as its
-//! `NcpControl`.
+//! host-protocol.md` 4.4 and 7.9) or on the CC2652P7 (115 200 only), and
+//! the NCP's reset line as its `NcpControl`.
 //!
 //! The backend's ports ([`Gate::Backend`]) are parked while the NCP
 //! updater has the UART (`uart::lease`): nothing goes out, nothing comes
@@ -13,12 +13,22 @@
 use std::io;
 use std::time::Duration;
 
+use hub_core::profile::{BoardProfile, NcpChip};
 use hub_ncp::transport::{Line, NcpControl, PortRx, PortTx};
 
 use crate::{lines, uart};
 
 /// The MG24 ZRHP NCP's product rate, then the host's fallback.
 pub const LINES: [Line; 2] = [Line { baud: 460_800, flow: false }, Line { baud: 115_200, flow: false }];
+
+/// The line settings the host core tries: the MG24's ([`LINES`]), else
+/// the board's (the CC2652P7 NCP runs at 115 200 only).
+pub fn lines(board: &BoardProfile) -> Vec<Line> {
+    match board.ncp {
+        NcpChip::Efr32Mg24 => LINES.to_vec(),
+        _ => board.uart.lines().map(|l| Line { baud: l.baud, flow: l.flow }).collect(),
+    }
+}
 
 /// Whose port.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,11 +90,12 @@ impl PortTx for Tx {
     }
 }
 
-/// The MG24's reset line. The Gecko bootloader is the NCP updater's
-/// (`ncp`), not the host core's.
-pub struct Mg24Lines;
+/// The NCP's reset line. A bootloader is the NCP updater's (`ncp`: the
+/// MG24's Gecko bootloader; `bsl`: a TI radio's ROM bootloader), not the
+/// host core's.
+pub struct NcpLines;
 
-impl NcpControl for Mg24Lines {
+impl NcpControl for NcpLines {
     fn reset(&mut self) -> io::Result<()> {
         if !uart::parked() {
             lines::reset_to_app();
@@ -93,10 +104,10 @@ impl NcpControl for Mg24Lines {
     }
 
     fn enter_rom_loader(&mut self) -> io::Result<()> {
-        Err(io::Error::new(io::ErrorKind::Unsupported, "the MG24's Gecko bootloader is entered by the NCP updater (ncp/update/start)"))
+        Err(io::Error::new(io::ErrorKind::Unsupported, "the NCP's bootloader is entered by the NCP updater (ncp/update/start, or `ncp bsl` on the console)"))
     }
 
     fn busy(&self) -> Option<&'static str> {
-        crate::ncp::watchdog_hold()
+        crate::hub::ncp_hold()
     }
 }
