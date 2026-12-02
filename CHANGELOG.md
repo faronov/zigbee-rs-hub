@@ -6,7 +6,16 @@ section at the top of its GitHub release notes, above the generated
 install instructions and the list of merged pull requests. A pre-release
 `X.Y.Z-rc.N` uses its own section if there is one, else `X.Y.Z`'s.
 
-## Unreleased
+## 0.5.0 (2026-12-03)
+
+The Thread BR board's own updater (the safeboot layout: **one erase
+install** on the S3, then updates that keep everything), the hub on Linux
+(static binaries, a container image, a Home Assistant add-on), the TI
+Z-Stack (ZNP) backend and radios over TCP, install codes, crash reports,
+the passive network map, the NCP health watchdog, compact device records
+and a journal that no longer fills up. The Dongle Max updates itself and
+keeps all data (its device records are converted once). **Unsigned
+release** (see Known limitations).
 
 ### Highlights
 
@@ -17,9 +26,10 @@ install instructions and the list of merged pull requests. A pre-release
   Check online › Install, Home Assistant's update entity, or
   `firmware/safeboot` from any client reboot the hub into the updater,
   which takes the image on the hub's address (`POST /upload` with the API
-  token) or downloads the signed release from GitHub itself, checks it
-  (chip, firmware, flash size, the board's PSRAM build, size and SHA-256,
-  the release manifest's Ed25519 signature) and boots it on trial. The
+  token) or downloads the release from GitHub itself, checks it
+  (chip, firmware, flash size, the board's PSRAM build, size and SHA-256;
+  the release manifest's Ed25519 signature once releases are signed) and
+  boots it on trial. The
   new image confirms itself after a minute with its API reachable; one
   that never does brings back the updater, which reinstalls the last good
   release. The updater never touches the network, the devices or the
@@ -159,17 +169,20 @@ install instructions and the list of merged pull requests. A pre-release
   the update until the hub runs on the new firmware (and while a failed
   flash keeps the H2 in its ROM loader).
 
-- **Signed release manifests**: a release carries
-  `release-manifest.json.sig` (Ed25519 over the manifest, which names
-  every file's SHA-256) once the repository secret
-  `RELEASE_MANIFEST_SIGNING_KEY` exists; the S3's updater checks it with
+- **Release manifest signatures (prepared; 0.5.0 is unsigned)**: a
+  release carries `release-manifest.json.sig` (Ed25519 over the manifest,
+  which names every file's SHA-256) once the repository secret
+  `RELEASE_MANIFEST_SIGNING_KEY` exists; an updater built with
   `keys/release-manifest-ed25519.pub.pem` ([keys/README.md](keys/README.md))
-  and refuses an unsigned release. A tagged release fails without the
-  committed public key or the secret (an updater is never updated in the
-  field); development builds without the key report releases as
-  `unchecked`.
-
-### Changes
+  checks it and refuses an unsigned release. Neither exists yet: 0.5.0 is
+  released unsigned (`ALLOW_UNSIGNED: "1"` in hub-release.yml; its
+  `release-manifest.json` says `"signature": "unsigned"`, its notes say
+  so), and its updater has no key, so it installs releases `unchecked`
+  (SHA-256, size, chip and board are still checked). The updater is never
+  updated in the field: **a unit whose updater was built without a key
+  stays `unchecked` until the updater itself is reflashed over USB** from
+  a release with the key. With `ALLOW_UNSIGNED: "0"` (strict) a tagged
+  release fails without the committed public key or the secret.
 
 - `firmware/status` gains `trial`, `board` and `busy`; the hub's update
   and an NCP flash exclude each other on both hubs.
@@ -560,6 +573,22 @@ install instructions and the list of merged pull requests. A pre-release
   backup (for those with esptool at hand). Later updates go through the
   updater and keep everything.
 - Downgrading to 0.4.x after the journal has extended (`hub/system` `store.journal_extended`) requires erasing the store.
+
+### Known limitations
+
+- **Unsigned release.** No release signing key exists yet: 0.5.0 has no
+  `release-manifest.json.sig` (its manifest says `"signature":
+  "unsigned"`), and its updater has no key, so the S3 installs releases
+  `unchecked` (size, SHA-256, chip, firmware and the board's build are
+  still checked). The updater is never updated in the field: a unit stays
+  `unchecked` until its updater is reflashed over USB from a release with
+  the key ([keys/README.md](keys/README.md)).
+- The SLZB-06 and the lite edition (`zrh-lite`, `zrh-lite-znp`) are
+  untested board profiles, built in CI only: no release assets.
+- Install codes need an EmberZNet or Z-Stack radio; the zigbee-rs NCP
+  (ZRHP) answers `unsupported`.
+- The Linux hub does not update itself or its radio's firmware (the
+  package, the image or the add-on update it).
 
 ## 0.4.4 (2026-11-29)
 
