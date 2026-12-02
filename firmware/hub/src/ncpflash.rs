@@ -502,7 +502,7 @@ fn wait_session(want: &str) -> Result<String, String> {
 }
 
 /// Restarts the hub (the app saves its registry first).
-fn restart_hub() {
+pub(crate) fn restart_hub() {
     if let Some(app) = crate::APP.get()
         && let Ok(mut l) = Local::open(app)
     {

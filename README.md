@@ -1449,14 +1449,23 @@ app-slot lock. zigbee-rs devices advertise OTA manufacturer code 0x6D6B
 
 Settings › **Hub firmware** and **Zigbee radio firmware** in the web UI,
 or any API client (device-support 14.12): Home Assistant's update
-entities, `hubctl`, a script. The hub downloads nothing itself: the client
-uploads the release file, the hub checks and writes it.
+entities, `hubctl`, a script. *Check online* reads the releases in the
+browser (the GitHub Pages mirror); the hub itself downloads nothing.
 
-- **The hub (S3)**: over USB (the web flasher) for now; its own
-  `firmware/*` comes with the safeboot layout. The bootloader already has
-  **app rollback** (release images after 0.4.4): an image selected by an
-  update boots on trial and confirms itself after a minute with its API
-  reachable.
+- **The hub (S3): its updater** ([docs/safeboot.md](docs/safeboot.md)).
+  The safeboot layout keeps a small updater in `factory` next to the
+  hub's one app slot. *Update* with a file, or *Install* a release:
+  the hub reboots into the updater (`firmware/safeboot`), which takes the
+  file on the same address or downloads the signed release itself,
+  checks it, writes it and boots it on trial; the page follows it and
+  comes back. The new image confirms itself after a minute with its API
+  reachable; one that never does brings the updater back, which reinstalls
+  the last good release. The network, devices and settings stay. With
+  curl: `firmware/safeboot {"for": "upload"}`, then
+  `curl --data-binary @app.bin -H "Authorization: Bearer $TOKEN" http://<hub>/upload`.
+  Over USB: the web flasher, or `tools/safeboot-upload.py` on the
+  updater's USB console. The first install of 0.5.0 is an erase install
+  (new partition table).
 - **The H2 NCP (`ncp/update/*`, both layouts)**: the zigbee-rs NCP
   release's app file for this board (`zrhp-ncp-h2-br-<ver>-app.bin`;
   optionally its bootloader, partition table and otadata) is staged in

@@ -24,7 +24,8 @@ pub const INDEX_HTML_GZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/index
 // editor's rows), about 6 KiB on the page, 7 KiB in all, 1 KiB per module.
 // A smaller compression keeps the margins it found: Zopfli (`bundle::gzip`,
 // some 1.7 KB less on the page and 2 KB in all) lowered the page and total
-// budgets by 2 KiB, so the bytes it saved stay saved.
+// budgets by 2 KiB, so the bytes it saved stay saved. The total was raised
+// again for the updates through the S3's updater.
 // The budgets only make growth deliberate; the firmware image's slot
 // (`tools/make-app-image.sh` `MAX_APP_BYTES`; 186 144 B, about 182 KiB,
 // free in the 8 MB S3 image at 0.4.4) is the hard limit. A change that
@@ -63,8 +64,10 @@ pub const MODULE_BUDGETS: [(&str, usize); 8] = [
 /// from 44 KiB for the migration wizard's module, from 48 KiB for the
 /// entity icons, from 54 KiB for the automation editor's rows, from 56
 /// KiB, where the largest variant had under 1 KiB left, to restore the
-/// headroom above; lowered from 62 KiB with Zopfli).
-pub const TOTAL_BUDGET: usize = 60 * 1024;
+/// headroom above; lowered from 62 KiB with Zopfli; from 60 KiB, where the
+/// largest variant, 60 631 B, went to 62 074 B with the updates through the
+/// S3's updater (+1 443 B), to restore it again).
+pub const TOTAL_BUDGET: usize = 68 * 1024;
 
 /// [`TOTAL_BUDGET`] of the developer edition ("devtools": feature `dev`,
 /// the `tbr-hub-<ver>-8mb-devtools` and Dongle-M devtools images), with
@@ -1380,9 +1383,13 @@ const DIFF="shard 44: SHA-256 differs from the installed manifest",BANK=["get ba
             // image folder. The fallback icon's SVG namespace is a name,
             // not a fetch, as is the release page a crash report's text
             // names.
+            // The releases mirror (Settings › Hub firmware, "Check online":
+            // the browser reads it, the 4 MB hub has no TLS) is the one
+            // fetch outside the hub, on a click only.
             let page = b
                 .page
                 .replacen("\"https://www.zigbee2mqtt.io/images/devices/\"", "", 1)
+                .replacen("REL=\"https://faronov.github.io/zigbee-rs/flasher/\"", "", 1)
                 .replace("xmlns=\"http://www.w3.org/2000/svg\"", "");
             let mut all = page.clone();
             for m in &b.modules {
@@ -1397,7 +1404,9 @@ const DIFF="shard 44: SHA-256 differs from the installed manifest",BANK=["get ba
             // hub's paths are relative to the page (Home Assistant's
             // ingress serves it under a path of its own).
             assert!(all.match_indices("import(").all(|(i, _)| all[i..].starts_with("import(\"./zdefc/")));
-            assert!(page.match_indices("fetch(").all(|(i, _)| page[i..].starts_with("fetch(\"ui/\"+UIB+\"/\"+n+\".js\")")));
+            let fetches = ["fetch(\"ui/\"+UIB+\"/\"+n+\".js\")", "fetch(\"status\",", "fetch(\"./\",", "fetch(REL+", "fetch(o.url)"];
+            assert!(page.match_indices("fetch(").all(|(i, _)| fetches.iter().any(|f| page[i..].starts_with(f))));
+            assert!(page.match_indices("XMLHttpRequest").all(|(i, _)| page[i..].starts_with("XMLHttpRequest;x.open(\"POST\",\"upload\")")));
             for m in &b.modules {
                 let ok = |i: usize| m.name == "catalog" && m.js[i..].starts_with("fetch(ct.config.base_url+");
                 assert!(m.js.match_indices("fetch(").all(|(i, _)| ok(i)), "{}: fetch", m.name);

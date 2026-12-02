@@ -1,59 +1,367 @@
-//! The running image's trial after an update, and the updaters' threads.
+//! The hub's own firmware on the S3's safeboot layout (docs/safeboot.md):
+//! the updater (`factory`, `firmware/safeboot`) installs it, the hub asks
+//! for that and confirms itself afterwards.
 //!
-//! The bootloader has app rollback (`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`,
-//! release images after 0.4.4): an image selected by an update boots on
-//! trial and confirms itself ([`confirm_when_healthy`]) once it has run
-//! [`CONFIRM_AFTER`] with its API reachable (hub mode: the app started and
-//! Wi-Fi up with an address, or an API session open, e.g. over USB; bridge
-//! mode: the console runs). Any reset before that, a crash or a power cut,
-//! makes the bootloader leave it. A bootloader of 0.4.4 or older (installed
-//! over USB) has no rollback (`trial: no_rollback`).
-//!
-//! The S3's own `firmware/*` comes with the safeboot layout (the 8 MB
-//! table's A/B slots cannot hold the image with the online update); until
-//! then the S3 is updated over USB, its H2 through `ncp/update/*`.
+//! - **Install**: [`to_safeboot`] stores a request in NVS (`sb/req`,
+//!   `hub_update::handoff`) and boots the updater (`esp_ota_set_boot_partition`
+//!   of `factory` erases `otadata`). `firmware/safeboot` (the hook here)
+//!   and `updates/install` (8 MB: `online`) use it; the updater installs
+//!   an upload or the signed release and boots the new image on trial.
+//! - **At boot** ([`at_boot`]): the request's outcome (`sb/last`, in
+//!   `firmware/status`), the request cleared; [`QUICK_RESETS`] resets each
+//!   within [`QUICK_RESET_UPTIME_S`] (the EN button, power) boot the updater.
+//! - **Trial** ([`confirm_when_healthy`]): an image selected by the updater
+//!   boots on trial (`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`) and confirms
+//!   itself once it has run [`CONFIRM_AFTER`] with its API reachable (hub
+//!   mode: the app started and Wi-Fi up with an address, or an API session
+//!   open; bridge mode: the console runs); then it records itself as the
+//!   last good release (`sb/good`), which the updater installs again if a
+//!   later image never confirms. Any reset before that makes the bootloader
+//!   start the updater.
+//! - **Crash loop**: `main` sends the hub to the updater instead of the
+//!   bridge's safe mode ([`safeboot_present`]).
 
+use std::sync::OnceLock;
 use std::time::Duration;
 
+use esp_idf_svc::nvs::{EspNvs, NvsDefault};
+use esp_idf_svc::sys;
 use hub_app::selfupdate::Trial;
-use log::warn;
+use hub_devices::hub::ApiError;
+use hub_update::handoff::{self, Good, Kind, Request, nvs};
+use log::{error, warn};
+use serde_json::{Value as J, json};
 use zrh_espapp::ota;
+
+pub use hub_update::handoff::{QUICK_RESET_UPTIME_S, QUICK_RESETS};
 
 /// Healthy run before an image on trial confirms itself.
 pub const CONFIRM_AFTER: Duration = Duration::from_secs(60);
+/// An image on trial not healthy by then restarts unconfirmed: the
+/// bootloader then starts the updater, which puts the last good release
+/// back (a hang that crashes nothing must not keep a bad image).
+pub const TRIAL_DEADLINE: Duration = Duration::from_secs(10 * 60);
+/// How long the hub is away for an install, for clients (reboot, the
+/// updater's network and download, the new image's start).
+pub const OFFLINE_S: u32 = 90;
 
 /// A thread (one `spawn` instantiation for the updaters' closures).
 pub fn spawn(name: &str, stack: usize, f: Box<dyn FnOnce() + Send>) -> std::io::Result<()> {
     std::thread::Builder::new().name(name.into()).stack_size(stack).spawn(f).map(drop)
 }
 
+fn factory() -> *const sys::esp_partition_t {
+    unsafe {
+        sys::esp_partition_find_first(
+            sys::esp_partition_type_t_ESP_PARTITION_TYPE_APP,
+            sys::esp_partition_subtype_t_ESP_PARTITION_SUBTYPE_APP_FACTORY,
+            core::ptr::null(),
+        )
+    }
+}
+
+/// The table has the updater (`factory`) and the hub runs from `ota_0`.
+pub fn safeboot_present() -> bool {
+    let running = unsafe { sys::esp_ota_get_running_partition() };
+    !factory().is_null() && !running.is_null() && unsafe { (*running).subtype } == sys::esp_partition_subtype_t_ESP_PARTITION_SUBTYPE_APP_OTA_0
+}
+
+/// The updater's version (from its app description), if present.
+fn safeboot_version() -> Option<String> {
+    ota::app_in(factory()).map(|(_, v)| v)
+}
+
+fn sb() -> Option<EspNvs<NvsDefault>> {
+    let p = crate::mode::partition()?;
+    EspNvs::new(p, nvs::SB, true).map_err(|e| warn!("NVS {}: {e}", nvs::SB)).ok()
+}
+
+fn get(n: &EspNvs<NvsDefault>, key: &str) -> Option<String> {
+    let mut buf = vec![0u8; 512];
+    n.get_str(key, &mut buf).ok().flatten().map(str::to_string)
+}
+
+/// The running version (`0.5.0` of the app description's `tbr-hub-0.5.0`).
+pub fn version() -> &'static str {
+    static V: OnceLock<String> = OnceLock::new();
+    V.get_or_init(|| {
+        let d = unsafe { &*sys::esp_app_get_description() };
+        let v = unsafe { core::ffi::CStr::from_ptr(d.version.as_ptr()) }.to_string_lossy().into_owned();
+        handoff::plain(&v).to_string()
+    })
+}
+
+/// This image's release manifest board id.
+pub fn board() -> Option<&'static str> {
+    let layout = *crate::LAYOUT.get_or_init(|| crate::esp::flash_layout().1.layout());
+    crate::resources::board_id(layout)
+}
+
+/// Stores `req` (or none: the updater just waits) and selects the updater
+/// for the next boot; the caller restarts (after its reply).
+pub fn to_safeboot(req: Option<&Request>, why: &str) -> Result<(), String> {
+    if !safeboot_present() {
+        return Err("this hub has no updater (the safeboot layout): install it over USB (the web flasher)".into());
+    }
+    let n = sb().ok_or("NVS unavailable")?;
+    match req {
+        Some(r) => n.set_str(nvs::REQUEST, &r.encode()?).map_err(|e| e.to_string())?,
+        None => n.remove(nvs::REQUEST).map(drop).map_err(|e| e.to_string())?,
+    }
+    match unsafe { sys::esp_ota_set_boot_partition(factory()) } {
+        sys::ESP_OK => {
+            warn!("firmware: the updater starts at the next boot ({why})");
+            Ok(())
+        }
+        e => Err(format!("esp_ota_set_boot_partition(factory): error {e}")),
+    }
+}
+
+/// The app's own thread answers a request (`hub/time`, through a trusted
+/// local session) within 5 s: Wi-Fi up with a stuck app thread does not
+/// confirm a trial.
+pub fn app_answers(app: &hub_app::App) -> bool {
+    zrh_espapp::local::Local::open(app)
+        .and_then(|mut l| l.call("hub/time", json!({}), Duration::from_secs(5)))
+        .is_ok()
+}
+
+/// Restarts after `ms` (an API reply goes out first) through `hub/reboot`,
+/// which saves the registry and the last states first.
+pub fn restart_soon(ms: u64) {
+    let _ = spawn("fw-reboot", 8192, Box::new(move || {
+        std::thread::sleep(Duration::from_millis(ms));
+        crate::ncpflash::restart_hub()
+    }));
+}
+
+/// At boot (NVS open, before the hub starts): the last request's outcome,
+/// and the quick-reset count. Never returns when it boots the updater.
+pub fn at_boot() {
+    if !safeboot_present() {
+        return;
+    }
+    let Some(n) = sb() else { return };
+    if let Some(s) = get(&n, nvs::REQUEST) {
+        let msg = match Request::parse(&s) {
+            Ok(r) => {
+                let o = handoff::outcome(&r, version());
+                if o.installed {
+                    let _ = n.set_str(nvs::INSTALLED, version());
+                }
+                o.message
+            }
+            Err(e) => format!("unreadable request ({e})"),
+        };
+        warn!("firmware: the updater's request: {msg}");
+        let _ = n.set_str(nvs::LAST, &msg);
+        if let Err(e) = n.remove(nvs::REQUEST) {
+            warn!("firmware: the request stays: {e}");
+        }
+    } else if let Some(inst) = get(&n, nvs::INSTALLED).filter(|v| v != version()) {
+        let msg = format!("{inst} did not confirm itself: the updater put {} back", version());
+        warn!("firmware: {msg}");
+        let _ = n.set_str(nvs::LAST, &msg);
+        let _ = n.remove(nvs::INSTALLED);
+    }
+    let quick = n.get_u8(nvs::QUICK).ok().flatten().unwrap_or(0).saturating_add(1);
+    if quick >= QUICK_RESETS {
+        let _ = n.set_u8(nvs::QUICK, 0);
+        warn!("firmware: {quick} quick resets in a row: the updater");
+        if to_safeboot(None, "quick resets").is_ok() {
+            crate::mode::restart();
+        }
+    }
+    let _ = n.set_u8(nvs::QUICK, quick);
+    let _ = spawn("fw-quick", 3072, Box::new(|| {
+        std::thread::sleep(Duration::from_secs(u64::from(QUICK_RESET_UPTIME_S)));
+        if let Some(n) = sb() {
+            let _ = n.set_u8(nvs::QUICK, 0);
+        }
+    }));
+}
+
+/// Records the running image as the last good release (once confirmed).
+fn record_good() {
+    if !safeboot_present() {
+        return;
+    }
+    let Some(board) = board() else { return };
+    let good = Good { version: version().into(), board: board.into() };
+    let Some(n) = sb() else { return };
+    let _ = n.remove(nvs::INSTALLED);
+    let Ok(text) = good.encode() else { return };
+    if get(&n, nvs::GOOD).as_deref() != Some(text.as_str()) {
+        match n.set_str(nvs::GOOD, &text) {
+            Ok(()) => warn!("firmware: {} recorded as the last good release", good.version),
+            Err(e) => warn!("firmware: last good release: {e}"),
+        }
+    }
+}
+
+/// The hub's failed runs in a row (`sb/fails`).
+fn fails() -> u8 {
+    sb().and_then(|n| n.get_u8(nvs::FAILS).ok().flatten()).unwrap_or(0)
+}
+
+/// One more failed run (`sb/fails`): a trial starts (cleared when it
+/// confirms), a failed trial restarts, a crash loop goes to the updater.
+/// The updater waits longer before it boots an image whose runs keep
+/// failing (`handoff::idle_exit_after_s`): otadata is not worn out by an
+/// image that fails every trial.
+pub fn add_failed_run() {
+    if !safeboot_present() {
+        return;
+    }
+    if let Some(n) = sb() {
+        let _ = n.set_u8(nvs::FAILS, fails().saturating_add(1));
+    }
+}
+
+/// A healthy run: the count of failed runs starts again.
+fn clear_failed_runs() {
+    if let Some(n) = sb()
+        && n.get_u8(nvs::FAILS).ok().flatten().unwrap_or(0) != 0
+    {
+        let _ = n.set_u8(nvs::FAILS, 0);
+    }
+}
+
 /// An image on trial confirms itself once `healthy` holds after
-/// [`CONFIRM_AFTER`] of uptime (checked every second, on a thread).
+/// [`CONFIRM_AFTER`] of uptime (checked every second, on a thread); a
+/// confirmed one records itself as the last good release. A trial counts as
+/// a failed run until it confirms (`sb/fails`); any image that runs healthy
+/// clears the count.
 pub fn confirm_when_healthy(healthy: impl Fn() -> bool + Send + 'static) {
-    match ota::trial(true) {
-        Trial::Pending => {}
+    let trial = ota::trial(true);
+    match trial {
+        Trial::Pending => {
+            add_failed_run();
+            warn!(
+                "firmware: on trial; it confirms itself after {} s of healthy run, else restarts after {} min (a reset before starts the updater)",
+                CONFIRM_AFTER.as_secs(),
+                TRIAL_DEADLINE.as_secs() / 60
+            );
+        }
         Trial::NoRollback => {
             warn!("firmware: this image was selected by an update, but the bootloader has no rollback (0.4.4 or older)");
+        }
+        Trial::Failed => {
+            // Otadata says this image's trial failed already (a second entry
+            // booted it again): neither confirmed nor recorded as good.
+            error!("firmware: this image's trial failed before: restarting unconfirmed (the updater puts the last good release back)");
+            add_failed_run();
+            restart_soon(10_000);
             return;
         }
-        _ => return,
+        Trial::Confirmed | Trial::Off => record_good(),
     }
-    warn!("firmware: on trial; it confirms itself after {} s of healthy run (a reset before boots the previous image)", CONFIRM_AFTER.as_secs());
+    if trial != Trial::Pending && fails() == 0 {
+        return;
+    }
     let spawned = spawn("fw-trial", 4096, Box::new(move || {
         loop {
             std::thread::sleep(Duration::from_secs(1));
-            let up = Duration::from_micros(unsafe { esp_idf_svc::sys::esp_timer_get_time() } as u64);
+            let up = Duration::from_micros(unsafe { sys::esp_timer_get_time() } as u64);
             if up >= CONFIRM_AFTER && healthy() {
                 break;
             }
+            if up >= TRIAL_DEADLINE {
+                if trial == Trial::Pending {
+                    error!("firmware: not healthy within {} min of trial: restarting unconfirmed", TRIAL_DEADLINE.as_secs() / 60);
+                    crate::mode::restart();
+                }
+                // Not healthy: the failed runs stay counted.
+                return;
+            }
         }
-        match ota::confirm() {
-            Ok(true) => warn!("firmware: confirmed; the previous image is no longer the rollback target"),
-            Ok(false) => {}
-            Err(e) => warn!("firmware: {e}"),
+        if trial == Trial::Pending {
+            match ota::confirm() {
+                Ok(true) => {
+                    warn!("firmware: confirmed");
+                    record_good();
+                }
+                Ok(false) => {}
+                Err(e) => warn!("firmware: {e}"),
+            }
         }
+        clear_failed_runs();
     }));
     if let Err(e) = spawned {
         warn!("firmware: the trial thread: {e}");
+    }
+}
+
+static LAST: OnceLock<Option<String>> = OnceLock::new();
+
+/// `firmware/status`.
+pub fn status() -> J {
+    let last = LAST.get_or_init(|| sb().and_then(|n| get(&n, nvs::LAST)));
+    let good = sb().and_then(|n| get(&n, nvs::GOOD)).and_then(|s| Good::parse(&s).ok());
+    json!({
+        "method": "safeboot",
+        "running": "app",
+        "version": format!("tbr-hub-{}", version()),
+        "trial": ota::trial(true).as_str(),
+        "board": board(),
+        "safeboot": safeboot_version(),
+        "last_good": good.map(|g| g.version),
+        "last_update": last,
+        "upload_url": handoff::http::UPLOAD,
+        "status_url": handoff::http::STATUS,
+        "offline_s": OFFLINE_S,
+    })
+}
+
+fn api(code: &str, m: impl Into<String>) -> ApiError {
+    ApiError::new(code, m)
+}
+
+/// `firmware/safeboot {for: upload|online|idle, tag?}`: the request, then
+/// the reboot into the updater.
+pub fn request_safeboot(req: &J) -> Result<J, ApiError> {
+    if let Some(h) = hub_app::selfupdate::LOCK.holder() {
+        return Err(api("busy", format!("{h} is running")));
+    }
+    let board = board().unwrap_or_default().to_string();
+    let base = |kind| Request { kind, tag: String::new(), board: board.clone(), size: None, sha256: None, from: version().into() };
+    let (r, what) = match req["for"].as_str().unwrap_or("upload") {
+        "upload" => (Some(base(Kind::Upload)), "waits for an upload"),
+        "online" => {
+            let tag = req["tag"].as_str().unwrap_or_default();
+            if !tag.is_empty() && !tag.starts_with("hub-v") {
+                return Err(api("invalid_value", "tag: a hub release (hub-v…)"));
+            }
+            (Some(Request { tag: tag.into(), ..base(Kind::Online) }), "installs the release from GitHub")
+        }
+        "idle" => (None, "waits"),
+        f => return Err(api("invalid_value", format!("for {f:?}: upload, online or idle"))),
+    };
+    to_safeboot(r.as_ref(), what).map_err(|e| api("unsupported", e))?;
+    restart_soon(1000);
+    Ok(json!({"rebooting": true, "safeboot": what, "offline_s": OFFLINE_S, "upload_url": handoff::http::UPLOAD, "status_url": handoff::http::STATUS}))
+}
+
+/// `firmware/*` on the safeboot layout.
+pub struct FirmwareHook;
+
+impl hub_app::RequestHook for FirmwareHook {
+    fn prefix(&self) -> &'static str {
+        "firmware/"
+    }
+    fn feature(&self) -> Option<&'static str> {
+        Some("firmware")
+    }
+    fn request(&mut self, ty: &str, req: &J) -> Result<J, ApiError> {
+        match ty {
+            "firmware/status" => Ok(status()),
+            "firmware/safeboot" => request_safeboot(req),
+            "firmware/begin" | "firmware/chunk" | "firmware/end" | "firmware/abort" => Err(api(
+                "unsupported",
+                "this hub installs its firmware in its updater: firmware/safeboot {\"for\": \"upload\"}, then POST the image to \
+                 http://<hub>/upload (Authorization: Bearer <token>)",
+            )),
+            _ => Err(api("invalid_format", format!("unknown request {ty}"))),
+        }
     }
 }
