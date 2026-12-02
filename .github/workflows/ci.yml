@@ -669,6 +669,13 @@ jobs:
       # by owner.
       - name: Check and size zrh-lite (ZRHP) and zrh-lite-znp (ZNP)
         run: |
+          # No JSON migration reader of pre-0.5.0 device records (gateway
+          # feature json-migration, in the 16 MB images' defaults only).
+          for d in lite lite-znp; do
+            if (cd "firmware/$d" && cargo tree -e features -i hub-app) | grep -q 'hub-app feature "json-migration"'; then
+              echo "json-migration in firmware/$d"; exit 1
+            fi
+          done
           pip install --quiet "esptool>=5,<6"
           nm="$(find .embuild/espressif/tools -name xtensa-esp32-elf-nm -type f | head -1)"
           tools="$(dirname "$nm")"

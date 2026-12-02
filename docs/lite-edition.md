@@ -24,7 +24,7 @@ the radio runs:
 | Hardware status | the zigbee-rs CC2652P7 NCP is untested on hardware | the ZNP backend ran on a CC2652P stick ([znp-backend.md](znp-backend.md)), not yet on an ESP32 |
 | Existing Zigbee network | the new NCP starts empty: imported from a Z2M/ZHA backup (Settings › Migration) | stays on the radio (Z-Stack keeps it in its NV, `NcpNv`): the hub starts on it; a Z2M/ZHA import brings the devices' names and settings |
 | NCP diagnostics | `ncp log` (the NCP's log over ZRHP), `ncp bsl` | `ncp bsl`; the Z-Stack watchdog resets a silent radio on the reset line (GPIO16) |
-| App image | 2.66 MB | 2.60 MB, 69 KB smaller ([Size](#size)) |
+| App image | 2.64 MB | 2.59 MB, 42 KB smaller ([Size](#size)) |
 | Free RAM, devices (Ethernet / Wi-Fi) | the ZRHP host core's threads and state: 12 / ~7 devices | ~35 KB more free: 20 / ~14 devices ([Device caps](#device-caps)) |
 
 Pick **`zrh-lite`** when the radio runs (or may be flashed with) the
@@ -60,7 +60,8 @@ layout, safeboot) is the same in both.
 | Network backup, restore, Z2M/ZHA import, maps, energy scan | yes (jobs run on a thread of their own while they run) | yes |
 | Device definitions | generic support + definitions fetched by a client into `hubdata` (64 KiB) | + converter banks (576 KiB) and the web tools |
 | Zigbee device OTA | yes, images streamed from a client (one at a time) | + the image store in flash |
-| MQTT bridge | **no** | yes |
+| MQTT bridge | **no** (Home Assistant over the WebSocket API) | yes |
+| Device records of releases before 0.5.0 (JSON) | **not read**: compact records only (the gateway feature `json-migration` is off: the snapshots' serde readers, ~63 KB) | read and stored compact (`json-migration`, in the default features) |
 | TLS (online update checks, downloads) | **no**: the safeboot image will fetch releases | the hub's own |
 | Self-update (`firmware/*`) | **not yet**: USB; then safeboot ([Safeboot](#safeboot)) | A/B slots |
 | NCP firmware update | not yet (`ncp bsl` identifies the radio's ROM bootloader, read only) | MG24 through its Gecko bootloader |
@@ -94,8 +95,9 @@ larger one.
 `hubdata` (`HubdataMap::for_size(256 KiB)`): host store journal 128 KiB,
 catalog state 8 KiB, manifest 24 KiB, fetched definitions 64 KiB, scratch
 32 KiB; no converter banks, no web tools, no room for the journal to
-extend into. The 128 KiB journal holds ~36 device records of 2.1 KB
-(`docs/no-psram.md`, "Journal capacity"): more than the RAM allows. Any
+extend into. The 128 KiB journal holds ~36 device records of 2.1 KB in the JSON of
+earlier releases (`docs/no-psram.md`, "Journal capacity") and far more
+compact ones (~0.3 KB each, #143): more than the RAM allows. Any
 other table keeps the hub's data in RAM (32 KiB, lost at every restart)
 and says so.
 
@@ -109,24 +111,29 @@ safeboot. The job's summary has the ZRHP/ZNP table below for every run.
 | Image | Bytes | Left in 2 880 KiB | Left in 2 752 KiB |
 |---|---:|---:|---:|
 | `zrh-slzb06` (the closest 16 MB image, main d8eacea) | 3 344 000 | −394 880 | −525 952 |
-| **`zrh-lite`** (ZRHP) | **2 664 976** | **284 144** | **153 072** |
-| **`zrh-lite-znp`** (ZNP) | **2 596 176** | **352 944** | **222 128** |
+| **`zrh-lite`** (ZRHP) | **2 636 864** | **312 256** | **181 184** |
+| **`zrh-lite-znp`** (ZNP) | **2 594 688** | **354 432** | **223 360** |
 
-Local builds on main 2618da5; static RAM is the same in both:
+Local builds on main 73f7270 (#143: compact device records; the lite
+images are built without the gateway's default features, so without
+`json-migration`). On main 2618da5 they were 2 664 976 and 2 596 176 B;
+since then the ZNP backend gained its auto detection and probe (#153) and
+the app the passive network map and install codes (#151, #152). Static
+RAM is the same in both:
 `.dram0.data` 15 944 B, `.dram0.bss` 16 656 B, IRAM code 95 147 B
 (`zrh-slzb06`: 16 680 / 17 376 / 95 307).
 
 ZRHP against ZNP (image bytes by owner, `tools/size-report.py`): the ZNP
-image is **68 800 B smaller**.
+image is **42 176 B smaller**.
 
 | Owner | `zrh-lite` | `zrh-lite-znp` | Change |
 |---|---:|---:|---:|
-| `hub_ncp` + `zigbee_zrhp` (the ZRHP host core and protocol) | 137 196 | 0 | −137 196 |
-| `hub_znp` (the ZNP backend: MT host, NV, backup/restore) | 0 | 102 391 | +102 391 |
-| Rust `std` + `core` + `alloc` (the ZRHP host's own threads, channels and generic code) | 340 799 | 312 734 | −28 065 |
-| `hub_app` + `hub_coord` (the app instantiated for its backend; ZNP's watchdog) | 305 982 | 313 058 | +7 076 |
-| `zrh_gateway` (`zrhp` glue: the NCP lines, `ncp log`) | 60 250 | 55 432 | −4 818 |
-| C and the rest | | | −8 188 |
+| `hub_ncp` + `zigbee_zrhp` (the ZRHP host core and protocol) | 137 542 | 0 | −137 542 |
+| `hub_znp` (the ZNP backend: MT host, NV, backup/restore, detection) | 0 | 113 409 | +113 409 |
+| Rust `std` + `core` + `alloc` (the ZRHP host's own threads, channels and generic code) | 349 627 | 324 531 | −25 096 |
+| `hub_app` + `hub_coord` (the app instantiated for its backend; ZNP's watchdog) | 315 759 | 330 552 | +14 793 |
+| `zrh_gateway` (`zrhp` glue: the NCP lines, `ncp log`) | 60 257 | 55 784 | −4 473 |
+| C and the rest | | | −3 267 |
 
 What the lite image leaves out, by owner (`tools/size-report.py`, image
 bytes, `zrh-lite` against `zrh-slzb06`, both on main d8eacea):
