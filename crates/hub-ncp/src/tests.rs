@@ -605,6 +605,7 @@ fn until(what: &str, f: impl Fn() -> bool) {
 #[test]
 fn the_ncps_log_reaches_the_hubs() {
     use zigbee_zrhp::msg::log::EvtLogDropped;
+    crate::sim::install_logger();
     let (host, ncp) = pipe::pair();
     let sim = SimNcp::start(ncp);
     for text in ["CTUNE 0x78 from MFG_CTUNE", "IEEE from DEVINFO", "foreign NVM3 found: wiped", "NV journals ok"] {

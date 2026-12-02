@@ -13,13 +13,17 @@
 //! LOG endpoint, to which an NCP grants the host no credit: spec 3.3, and
 //! the zigbee-rs NCP). At most [`BURST`] records go out at once
 //! and [`PER_SEC`] a second after that; the others are counted
-//! ([`NcpLogStats`]) and their number logged with the next one.
+//! ([`NcpLogStats`]) and their number logged with the next one. Only
+//! records the hub's logger writes take a turn and count: an image whose
+//! log stops at Warn (`log::STATIC_MAX_LEVEL`, tbr-hub `log-warn`) caps
+//! the level at 2 (`max_level`), asks the NCP for no more in every
+//! session, and keeps the operator's level in the store for another image.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
-use log::{Level, warn};
+use log::{Level, LevelFilter, warn};
 use zigbee_zrhp::codec::{Bytes8, List};
 use zigbee_zrhp::msg::log::{EvtLogDropped, EvtLogRecord};
 use zigbee_zrhp::msg::system::{ConfigValue, SysSetConfig, SysSetConfigRsp, config};
@@ -37,10 +41,36 @@ pub const BURST: u32 = 16;
 /// Records a second after a burst.
 pub const PER_SEC: u32 = 2;
 
+/// The highest NCP log level this build writes, from log's static
+/// maximum (debug and trace records are written at info).
+pub fn max_level() -> u8 {
+    level_cap(log::STATIC_MAX_LEVEL)
+}
+
+fn level_cap(max: LevelFilter) -> u8 {
+    match max {
+        LevelFilter::Off => 0,
+        LevelFilter::Error => 1,
+        LevelFilter::Warn => 2,
+        _ => 5,
+    }
+}
+
+/// The level to send the NCP at a session's start: the one set, else
+/// nothing (the NCP keeps its default, info) unless this build writes
+/// less; never above `cap`.
+pub(super) fn session_level(set: Option<u8>, cap: u8) -> Option<u8> {
+    match set {
+        Some(l) => Some(l.min(cap)),
+        None => (cap < DEFAULT_LEVEL).then_some(cap),
+    }
+}
+
 /// The NCP log's level and counters.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct NcpLogStats {
-    /// 0 off, 1 error … 5 trace.
+    /// 0 off, 1 error … 5 trace (at most what the build writes: 2 in a
+    /// `log-warn` image).
     pub level: u8,
     /// Records written to the hub's log.
     pub forwarded: u32,
@@ -92,7 +122,7 @@ pub(super) struct NcpLog {
 impl NcpLog {
     pub(super) fn new(level: u8) -> Self {
         NcpLog {
-            level: AtomicU8::new(level.min(5)),
+            level: AtomicU8::new(level.min(max_level())),
             bucket: Mutex::new(Bucket::new(Instant::now())),
             forwarded: AtomicU32::new(0),
             suppressed: AtomicU32::new(0),
@@ -102,7 +132,24 @@ impl NcpLog {
 
     /// `EVT_LOG_RECORD`.
     pub(super) fn record(&self, e: &EvtLogRecord<'_>) {
+        self.record_if(e, |level| log::log_enabled!(target: "ncp", level));
+    }
+
+    /// [`record`](Self::record), `written(level)`: the hub's logger writes
+    /// a line of `level` (else the record neither takes a turn of the rate
+    /// limit nor counts).
+    fn record_if(&self, e: &EvtLogRecord<'_>, written: impl Fn(Level) -> bool) {
         if e.level == 0 || e.level > self.level.load(Ordering::Relaxed) {
+            return;
+        }
+        let (level, tag) = match e.level {
+            1 => (Level::Error, ""),
+            2 => (Level::Warn, ""),
+            3 => (Level::Info, ""),
+            4 => (Level::Info, "D: "),
+            _ => (Level::Info, "T: "),
+        };
+        if !written(level) {
             return;
         }
         let Some(held) = self.bucket.lock().unwrap().take(Instant::now()) else {
@@ -113,13 +160,6 @@ impl NcpLog {
             warn!(target: "ncp", "{held} NCP log records not shown (rate limit)");
         }
         self.forwarded.fetch_add(1, Ordering::Relaxed);
-        let (level, tag) = match e.level {
-            1 => (Level::Error, ""),
-            2 => (Level::Warn, ""),
-            3 => (Level::Info, ""),
-            4 => (Level::Info, "D: "),
-            _ => (Level::Info, "T: "),
-        };
         log::log!(target: "ncp", level, "[{} ms] {tag}{}", e.time_ms, String::from_utf8_lossy(e.text.0));
     }
 
@@ -135,10 +175,13 @@ impl NcpLog {
 impl Hub {
     /// The NCP log level: 0 off, 1 error … 5 trace (above 5: 5). Records
     /// up to it go into the hub's log; sent to the NCP now (with a session
-    /// up) and in every session, and kept in the host store.
+    /// up) and in every session, and kept in the host store. Above what
+    /// the build writes (log's static maximum) the hub logs and asks for
+    /// that, and keeps the level set in the store.
     pub fn set_ncp_log(&self, level: u8) -> Result<(), Error> {
         let level = level.min(5);
         self.with_store(|s| s.kv_put(LOG_KEY, &[level])).map_err(|e| Error::Other(e.to_string()))?;
+        let level = level.min(max_level());
         self.inner.log.level.store(level, Ordering::Relaxed);
         if self.inner.client.state() != SessionState::Ready {
             return Ok(());
@@ -179,36 +222,56 @@ impl Hub {
 mod tests {
     use super::*;
 
-    /// The firmware's logger: nothing below info is written.
-    struct Firmware;
-    static WRITTEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
-
-    impl log::Log for Firmware {
-        fn enabled(&self, m: &log::Metadata<'_>) -> bool {
-            m.level() <= Level::Info
-        }
-        fn log(&self, r: &log::Record<'_>) {
-            if r.target() == "ncp" && self.enabled(r.metadata()) {
-                WRITTEN.lock().unwrap().push(format!("{} {}", r.level(), r.args()));
-            }
-        }
-        fn flush(&self) {}
-    }
-
     /// At level 5 the NCP's debug and trace records are written at info,
     /// their level in the text; every record counted is written.
     #[test]
     fn debug_and_trace_records_are_written_at_info() {
-        let _ = log::set_logger(&Firmware);
-        log::set_max_level(log::LevelFilter::Info);
+        crate::sim::install_logger();
         let l = NcpLog::new(5);
         for (level, text) in [(4, "ncplog debug"), (5, "ncplog trace"), (2, "ncplog warning")] {
             let text = zigbee_zrhp::codec::Rest(text.as_bytes());
             l.record(&EvtLogRecord { time_ms: 7, level, module: 0, seq: 1, text });
         }
-        let written: Vec<String> = WRITTEN.lock().unwrap().iter().filter(|w| w.contains("ncplog")).cloned().collect();
+        let written: Vec<String> = crate::sim::ncp_lines().into_iter().filter(|w| w.contains("ncplog")).collect();
         assert_eq!(written, ["INFO [7 ms] D: ncplog debug", "INFO [7 ms] T: ncplog trace", "WARN [7 ms] ncplog warning"]);
         assert_eq!(l.forwarded.load(Ordering::Relaxed), 3);
+    }
+
+    /// A record the logger does not write (an image built with log's
+    /// `release_max_level_warn`: info) takes no turn of the rate limit and
+    /// is not counted: a burst of them leaves the NCP's warnings shown.
+    #[test]
+    fn records_not_written_neither_count_nor_spend_the_rate() {
+        let l = NcpLog::new(5);
+        let warn_only = |level: Level| level <= Level::Warn;
+        let record = |level, text: &'static str| EvtLogRecord {
+            time_ms: 7,
+            level,
+            module: 0,
+            seq: 1,
+            text: zigbee_zrhp::codec::Rest(text.as_bytes()),
+        };
+        for _ in 0..BURST * 2 {
+            l.record_if(&record(3, "info, compiled out"), warn_only);
+        }
+        l.record_if(&record(2, "a warning"), warn_only);
+        l.record_if(&record(1, "an error"), warn_only);
+        assert_eq!(l.forwarded.load(Ordering::Relaxed), 2);
+        assert_eq!(l.suppressed.load(Ordering::Relaxed), 0);
+    }
+
+    /// The level asked of the NCP never exceeds what the build writes; a
+    /// build that writes less than the NCP's default (info) asks for it
+    /// even with no level set.
+    #[test]
+    fn a_build_that_writes_less_asks_the_ncp_for_less() {
+        assert_eq!((level_cap(LevelFilter::Warn), level_cap(LevelFilter::Info), level_cap(LevelFilter::Trace)), (2, 5, 5));
+        assert_eq!(session_level(None, 5), None, "the NCP keeps its default");
+        assert_eq!(session_level(Some(4), 5), Some(4));
+        assert_eq!(session_level(None, 2), Some(2), "log-warn: no info records");
+        assert_eq!(session_level(Some(5), 2), Some(2));
+        assert_eq!(session_level(Some(1), 2), Some(1));
+        assert_eq!(max_level(), 5, "host tests: Info compiled in");
     }
 
     #[test]

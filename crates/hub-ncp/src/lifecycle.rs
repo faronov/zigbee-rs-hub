@@ -77,7 +77,9 @@ pub struct ResumePolicy {
     /// NCP log level to set in every session (`SYS_SET_CONFIG`
     /// `log_level`; `None`: leave it) unless the operator set one
     /// ([`Hub::set_ncp_log`]); also the level of the NCP's records the hub
-    /// logs (`None`: info).
+    /// logs (`None`: info). Never above what the build writes (log's
+    /// static maximum), which is sent even with `None` when it is below
+    /// info.
     pub log_level: Option<u8>,
 }
 
@@ -819,8 +821,8 @@ impl Hub {
         if policy.replay && ownership == Ownership::Owned {
             self.replay_tx_power()?;
         }
-        let level = Hub::stored_log_level(&self.inner.store.lock().unwrap()).or(policy.log_level);
-        if let Some(level) = level
+        let set = Hub::stored_log_level(&self.inner.store.lock().unwrap()).or(policy.log_level);
+        if let Some(level) = ncplog::session_level(set, ncplog::max_level())
             && let Err(e) = self.log_config(level, true)
         {
             warn!("hub: NCP log level {level}: {e}");
