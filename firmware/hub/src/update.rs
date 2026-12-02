@@ -29,7 +29,7 @@ use esp_idf_svc::sys;
 use hub_app::selfupdate::Trial;
 use hub_devices::hub::ApiError;
 use hub_update::handoff::{self, Good, Kind, Request, nvs};
-use log::{error, info, warn};
+use log::{error, warn};
 use serde_json::{Value as J, json};
 use zrh_espapp::ota;
 
@@ -110,7 +110,7 @@ pub fn to_safeboot(req: Option<&Request>, why: &str) -> Result<(), String> {
     }
     match unsafe { sys::esp_ota_set_boot_partition(factory()) } {
         sys::ESP_OK => {
-            info!("firmware: the updater starts at the next boot ({why})");
+            warn!("firmware: the updater starts at the next boot ({why})");
             Ok(())
         }
         e => Err(format!("esp_ota_set_boot_partition(factory): error {e}")),
@@ -153,7 +153,7 @@ pub fn at_boot() {
             }
             Err(e) => format!("unreadable request ({e})"),
         };
-        info!("firmware: the updater's request: {msg}");
+        warn!("firmware: the updater's request: {msg}");
         let _ = n.set_str(nvs::LAST, &msg);
         if let Err(e) = n.remove(nvs::REQUEST) {
             warn!("firmware: the request stays: {e}");
@@ -193,7 +193,7 @@ fn record_good() {
     let Ok(text) = good.encode() else { return };
     if get(&n, nvs::GOOD).as_deref() != Some(text.as_str()) {
         match n.set_str(nvs::GOOD, &text) {
-            Ok(()) => info!("firmware: {} recorded as the last good release", good.version),
+            Ok(()) => warn!("firmware: {} recorded as the last good release", good.version),
             Err(e) => warn!("firmware: last good release: {e}"),
         }
     }
