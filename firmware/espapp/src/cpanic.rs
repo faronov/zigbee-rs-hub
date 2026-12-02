@@ -27,6 +27,7 @@
 //! no panic message).
 
 use core::ffi::{c_char, c_void};
+use core::fmt::Write as _;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::OnceLock;
 
@@ -66,9 +67,11 @@ pub const COMMIT: &str = env!("ZRH_GIT_COMMIT");
 /// its ELF.
 pub const RELEASE: bool = cfg!(zrh_release);
 
-const MAGIC: u32 = u32::from_le_bytes(*b"CPN5");
+const MAGIC: u32 = u32::from_le_bytes(*b"CPN6");
 const BOOTS_MAGIC: u32 = u32::from_le_bytes(*b"BTC2");
-const BACKTRACE: usize = 16;
+/// Frames kept: a Rust panic's abort takes about 12 of them (abort, the
+/// panic machinery, the failed `unwrap`) before the code that panicked.
+const BACKTRACE: usize = 32;
 
 /// Boots since the RTC memory was last cleared (power-on): magic, count,
 /// this boot's ID.
@@ -408,33 +411,58 @@ pub fn last() -> Option<String> {
     ))
 }
 
-/// Records the message of a Rust panic (with its thread) before the
-/// default hook runs.
+/// Records the message of a Rust panic (with its thread) and prints it on
+/// the console, without the heap: a panic of an empty heap (0.5.0 HIL on
+/// the Dongle Max: a FreeRTOS semaphore of 92 B for a std `Mutex`) must
+/// not panic again in here. std's default hook is not called: it takes
+/// std's backtrace lock, a `Mutex` created at its first use (a semaphore
+/// from internal RAM); there it failed too and panicked inside the hook,
+/// so std aborted at once: the message kept was the first panic's, the
+/// record's backtrace the second's (16 frames of panic code).
+/// The thread's name is its task's (`hub_coord::thread` names both):
+/// `thread::current()` creates a handle for a thread std did not start.
 fn record_panics() {
-    let prev = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |info| {
-        let t = std::thread::current();
-        // A thread without a std name (C-created, the bridge's): its task's.
-        let name = t.name().map(str::to_string).unwrap_or_else(|| {
-            let task = unsafe { sys::pcTaskGetName(core::ptr::null_mut()) };
-            let mut b = [0u8; 16];
-            copy_c(&mut b, task);
-            text(&b)
-        });
-        let text = format!("thread '{name}' {info}");
+    std::panic::set_hook(Box::new(|info| {
+        let mut task = [0u8; 16];
+        // No task yet early in start-up: pcTaskGetName(NULL) would assert.
+        if !unsafe { sys::xTaskGetCurrentTaskHandle() }.is_null() {
+            copy_c(&mut task, unsafe { sys::pcTaskGetName(core::ptr::null_mut()) });
+        }
+        let name = core::str::from_utf8(&task[..task.iter().position(|&c| c == 0).unwrap_or(task.len())]).unwrap_or("?");
         let p = &raw mut PANIC_MSG;
         // SAFETY: written once by the panicking thread right before the reset.
         let buf = unsafe { &mut *p };
-        let mut n = text.len().min(buf.len() - 10);
-        while !text.is_char_boundary(n) {
-            n -= 1;
-        }
+        let mut w = Fixed { buf: &mut buf[10..], len: 0 };
+        let _ = write!(w, "thread '{name}' {info}");
+        let n = w.len;
         buf[4..8].copy_from_slice(&unsafe { (*(&raw const BOOTS))[1] }.to_le_bytes());
         buf[8..10].copy_from_slice(&(n as u16).to_le_bytes());
-        buf[10..10 + n].copy_from_slice(&text.as_bytes()[..n]);
         buf[..4].copy_from_slice(PANIC_MAGIC);
-        prev(info);
+        // As std prints it (the console's lock exists since its first line).
+        unsafe {
+            sys::write(2, buf[10..].as_ptr().cast(), n);
+            sys::write(2, c"\n".as_ptr().cast(), 1);
+        }
     }));
+}
+
+/// A `fmt::Write` into a fixed buffer: what fits (whole characters), the
+/// rest dropped.
+struct Fixed<'a> {
+    buf: &'a mut [u8],
+    len: usize,
+}
+
+impl core::fmt::Write for Fixed<'_> {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        let mut n = s.len().min(self.buf.len() - self.len);
+        while !s.is_char_boundary(n) {
+            n -= 1;
+        }
+        self.buf[self.len..self.len + n].copy_from_slice(&s.as_bytes()[..n]);
+        self.len += n;
+        Ok(())
+    }
 }
 
 /// The previous boot's Rust panic message (with its thread).

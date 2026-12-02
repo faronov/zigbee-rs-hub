@@ -934,6 +934,134 @@ pub fn restore_after_interruption(restore: &str, app: bool) -> Option<&'static s
     (app && restore == "wanted").then_some("pending")
 }
 
+/// The update record's message for a flash that ended in an interruption.
+pub const INTERRUPTED_MESSAGE: &str =
+    "the hub restarted during the MG24 update (a power cut or a reset): the MG24 may wait in its bootloader; flash the stored image again";
+
+/// At boot, before the detection, the update record (`ncp_update`) of an
+/// update that did not end: `flashing` (the hub restarted while the MG24
+/// was in its bootloader) becomes `interrupted`. `true` when it changed:
+/// stored before the probes, so a crash in them does not repeat it.
+///
+/// The phases: `flashing` while the image goes into the MG24's bootloader;
+/// `flashed` once it is written and started, when the updater restarts the
+/// hub at once and this boot's detection checks the new firmware
+/// ([`update_after_detection`]: the updater asks nothing itself, see
+/// there); `done`; `failed` (the upload failed, or the MG24 stays in its
+/// bootloader); `interrupted`.
+pub fn update_interrupted(state: &mut J) -> bool {
+    if state["phase"] != "flashing" {
+        return false;
+    }
+    state["phase"] = "interrupted".into();
+    state["message"] = INTERRUPTED_MESSAGE.into();
+    true
+}
+
+/// Whether the boot asks the Gecko bootloader first: an update that did
+/// not end (`interrupted`, `failed`) and did not leave the application
+/// running (`in_bootloader` not `false`).
+pub fn update_suspect(state: &J) -> bool {
+    matches!(state["phase"].as_str(), Some("interrupted" | "failed")) && state["in_bootloader"] != false
+}
+
+/// The NCP runs the stored image's firmware: a ZRHP image's `fw` and
+/// `build_id`, as its `SYS_NEGOTIATE` tells them.
+fn runs_image(image: &J, found: Option<&Found>) -> bool {
+    match found {
+        Some(Found::Zrhp { fw, build_id, .. }) => {
+            image["kind"] == "zrhp" && image["fw"].as_str() == Some(fw.as_str()) && image["build_id"].as_str() == Some(hex(build_id).as_str())
+        }
+        _ => false,
+    }
+}
+
+/// At boot, after the detection (`d`), the outcome of the update the
+/// record describes; `true` when it changed.
+///
+/// - `flashed`: the check of the new firmware. ZRHP image: its `fw` and
+///   `build_id` must answer; another application: an EmberZNet NCP; a
+///   maintenance image (no application): the application that was there.
+///   `done` with `verified`, `found` and the message, or `failed` with
+///   `in_bootloader` when the bootloader answered. The check runs here and
+///   not in the updater: a second ZRHP driver (its two threads' stacks,
+///   36 KiB of internal RAM) beside the backend's and the updater's left
+///   the classic ESP32's internal RAM empty (0.5.0 HIL: the hub panicked
+///   in the probe's `zrhp-link`, or the probe could not start and the new
+///   firmware was reported as answering nothing).
+/// - `interrupted` and the NCP runs exactly the stored ZRHP image (its
+///   `fw` and `build_id`): the flash completed before the hub restarted
+///   (a crash or a power cut while the new firmware was started or
+///   asked): `done` as after `flashed`, a `wanted` restore `pending`.
+/// - `interrupted`, `failed` otherwise: `in_bootloader` from the
+///   detection; a `wanted` restore becomes `pending` when an application
+///   answers ([`restore_after_interruption`]).
+pub fn update_after_detection(state: &mut J, d: &Detection) -> bool {
+    let found = d.found.as_ref();
+    let app = found.and_then(Found::backend).is_some();
+    match state["phase"].as_str() {
+        Some("flashed") => {
+            checked(state, found, d, false);
+            true
+        }
+        Some("interrupted") if runs_image(&state["image"], found) => {
+            checked(state, found, d, true);
+            if let Some(r) = restore_after_interruption(state["restore"].as_str().unwrap_or_default(), app) {
+                state["restore"] = r.into();
+            }
+            true
+        }
+        Some("interrupted" | "failed") => {
+            state["in_bootloader"] = d.park.into();
+            if let Some(r) = restore_after_interruption(state["restore"].as_str().unwrap_or_default(), app) {
+                state["restore"] = r.into();
+            }
+            true
+        }
+        _ => false,
+    }
+}
+
+/// The record of a written image after the boot's detection.
+fn checked(state: &mut J, found: Option<&Found>, d: &Detection, after_interruption: bool) {
+    let kind = state["image"]["kind"].as_str().unwrap_or_default().to_string();
+    let said = found.map_or_else(
+        || {
+            let why: Vec<String> = d.tried.iter().filter_map(|(p, e)| e.as_ref().map(|e| format!("{}: {e}", p.as_str()))).collect();
+            if why.is_empty() { "nothing was asked".to_string() } else { why.join("; ") }
+        },
+        Found::describe,
+    );
+    let verified = match (found, kind.as_str()) {
+        (Some(Found::Zrhp { .. }), "zrhp") => runs_image(&state["image"], found),
+        (Some(Found::Ezsp { .. }), "other") => true,
+        // No new application: the one that was there answers.
+        (Some(f), "maintenance") => f.backend().is_some(),
+        _ => false,
+    };
+    let bootloader = matches!(found, Some(Found::Bootloader { .. }));
+    let message = match (found.and_then(Found::backend).is_some(), verified, kind.as_str()) {
+        _ if bootloader => {
+            format!("written, but the MG24 stays in its bootloader ({said}): flash the image again (ncp/update/start) or another one")
+        }
+        (true, true, "maintenance") => format!("written (no application in the image); the MG24's application runs: {said}"),
+        (false, _, "maintenance") => format!("written (no application in the image); the MG24's application did not answer ({said})"),
+        (true, true, _) => format!("flashed and running: {said}"),
+        (true, false, _) => format!("flashed; the NCP answers but not as the image says: {said}"),
+        (false, _, _) => format!("flashed; the new firmware did not answer ({said})"),
+    };
+    state["phase"] = if bootloader { "failed" } else { "done" }.into();
+    state["in_bootloader"] = bootloader.into();
+    state["found"] = said.into();
+    state["verified"] = verified.into();
+    state["message"] = if after_interruption {
+        format!("{message} (found at the boot after the hub restarted during the update)")
+    } else {
+        message
+    }
+    .into();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1199,6 +1327,105 @@ mod tests {
         assert_eq!(restore_after_interruption("wanted", false), None, "no application answers: nothing yet");
         assert_eq!(restore_after_interruption("held", true), None);
         assert_eq!(restore_after_interruption("done", true), None);
+    }
+
+    /// The image `Script`'s ZRHP NCP runs.
+    fn zrhp_image() -> J {
+        json!({"kind": "zrhp", "fw": "0.1.0", "build_id": "0101010101010101"})
+    }
+
+    /// One boot after an update as `ncp::detect_now` runs it: the record
+    /// before the probes, the detection, the record after it.
+    fn boot_after_update(st: &mut J, s: &mut Script) -> Detection {
+        update_interrupted(st);
+        let d = detect(Setting::Auto, Some(BackendKind::Zrhp), update_suspect(st), s);
+        update_after_detection(st, &d);
+        d
+    }
+
+    /// The updater writes the image, starts it and restarts the hub at
+    /// once (`flashed`); the boot after it checks the new firmware, not the
+    /// updater (0.5.0 HIL on the Dongle Max: a second ZRHP driver beside
+    /// the backend's ran the internal RAM dry).
+    #[test]
+    fn a_flash_is_checked_by_the_boot_after_it() {
+        let flashed = json!({"phase": "flashed", "image": zrhp_image(), "in_bootloader": false, "restore": "pending", "backup_epid": "dd"});
+        assert!(!update_suspect(&flashed), "the application was started: asked first, without a reset");
+
+        let mut st = flashed.clone();
+        let mut s = ncp(false, true, true);
+        boot_after_update(&mut st, &mut s);
+        assert_eq!(s.asked, [Probe::Zrhp]);
+        assert_eq!((&st["phase"], &st["verified"], &st["in_bootloader"]), (&json!("done"), &json!(true), &json!(false)));
+        assert_eq!(st["message"], "flashed and running: zigbee-rs ZRHP NCP 0.1.0 (build 0101010101010101, chip 12) at 460800 Bd");
+        assert_eq!(st["restore"], "pending", "the kept network follows once the session is up");
+        assert!(!update_after_detection(&mut st, &detect(Setting::Auto, None, false, &mut ncp(false, true, false))), "done stays");
+
+        // Another build answers.
+        let mut st = json!({"phase": "flashed", "image": {"kind": "zrhp", "fw": "0.1.0", "build_id": "0202020202020202"}});
+        boot_after_update(&mut st, &mut ncp(false, true, false));
+        assert_eq!((&st["phase"], &st["verified"]), (&json!("done"), &json!(false)));
+        assert!(st["message"].as_str().unwrap().starts_with("flashed; the NCP answers but not as the image says"));
+
+        // Nothing answers: why, probe by probe.
+        let mut st = flashed.clone();
+        boot_after_update(&mut st, &mut ncp(false, false, false));
+        assert_eq!((&st["phase"], &st["verified"]), (&json!("done"), &json!(false)));
+        assert_eq!(st["found"], "zrhp: no answer; zrhp: no answer; ezsp: no answer; bootloader: no answer");
+        assert!(st["message"].as_str().unwrap().starts_with("flashed; the new firmware did not answer (zrhp: no answer;"));
+
+        // The application did not start: the bootloader answers.
+        let mut st = flashed.clone();
+        boot_after_update(&mut st, &mut ncp(false, false, true));
+        assert_eq!((&st["phase"], &st["in_bootloader"], &st["verified"]), (&json!("failed"), &json!(true), &json!(false)));
+        assert!(update_suspect(&st), "the next boot asks the bootloader first");
+
+        // SONOFF's EmberZNet (another application) and an NV clear (no application).
+        let mut st = json!({"phase": "flashed", "image": {"kind": "other"}});
+        boot_after_update(&mut st, &mut ncp(true, false, false));
+        assert_eq!((&st["phase"], &st["verified"]), (&json!("done"), &json!(true)));
+        let mut st = json!({"phase": "flashed", "image": {"kind": "maintenance"}});
+        boot_after_update(&mut st, &mut ncp(false, true, false));
+        assert_eq!((&st["phase"], &st["verified"]), (&json!("done"), &json!(true)));
+        assert!(st["message"].as_str().unwrap().starts_with("written (no application in the image); the MG24's application runs"));
+    }
+
+    /// 0.5.0 HIL: the flash completed and the hub crashed before the
+    /// update ended (`flashing` left in NVS). The boot finds the stored
+    /// image running: `done`, not `interrupted` with "flash the stored
+    /// image again"; another firmware or the bootloader keep `interrupted`.
+    #[test]
+    fn a_flash_cut_short_after_the_upload_is_done_when_the_image_answers() {
+        let flashing = json!({"phase": "flashing", "image": zrhp_image(), "restore": "wanted", "backup_epid": "dd"});
+        let mut st = flashing.clone();
+        assert!(update_interrupted(&mut st));
+        assert_eq!((&st["phase"], &st["message"]), (&json!("interrupted"), &json!(INTERRUPTED_MESSAGE)));
+        assert!(update_suspect(&st), "the bootloader first");
+
+        let mut st = flashing.clone();
+        let mut s = ncp(false, true, false);
+        let d = boot_after_update(&mut st, &mut s);
+        assert_eq!(s.asked, [Probe::Bootloader, Probe::Zrhp], "the menu did not answer, the application did");
+        assert_eq!(d.backend, BackendKind::Zrhp);
+        assert_eq!((&st["phase"], &st["verified"], &st["in_bootloader"]), (&json!("done"), &json!(true), &json!(false)));
+        assert!(st["message"].as_str().unwrap().starts_with("flashed and running: zigbee-rs ZRHP NCP 0.1.0"));
+        assert!(st["message"].as_str().unwrap().ends_with("(found at the boot after the hub restarted during the update)"));
+        assert_eq!(st["restore"], "pending");
+
+        // An `interrupted` record of an earlier boot is corrected too.
+        let mut st = json!({"phase": "interrupted", "message": INTERRUPTED_MESSAGE, "image": zrhp_image(), "restore": "done"});
+        boot_after_update(&mut st, &mut ncp(false, true, false));
+        assert_eq!((&st["phase"], &st["restore"]), (&json!("done"), &json!("done")));
+
+        // The old firmware (another build) answers: still interrupted.
+        let mut st = json!({"phase": "flashing", "image": {"kind": "zrhp", "fw": "0.1.0", "build_id": "0202020202020202"}, "restore": "wanted"});
+        boot_after_update(&mut st, &mut ncp(false, true, false));
+        assert_eq!((&st["phase"], &st["in_bootloader"], &st["restore"]), (&json!("interrupted"), &json!(false), &json!("pending")));
+        assert_eq!(st["message"], INTERRUPTED_MESSAGE);
+        // The bootloader: parked, flash again.
+        let mut st = flashing.clone();
+        boot_after_update(&mut st, &mut ncp(false, false, true));
+        assert_eq!((&st["phase"], &st["in_bootloader"], &st["restore"]), (&json!("interrupted"), &json!(true), &json!("wanted")));
     }
 
     /// The guard in NVS: every change stored at once.

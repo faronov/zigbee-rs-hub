@@ -36,15 +36,22 @@
 //!    MG24 is reset into its application, the UART given back). A failed
 //!    upload leaves the MG24 in its bootloader (which survives every
 //!    upload) and the UART parked: flash again, or another image;
-//! 4. `2` (run), the new firmware asked for (ZRHP: its `build_id` and
-//!    version must be the image's ZRHP record; EZSP: its version; after a
-//!    maintenance image without an application, the application that was
-//!    there), the NCP seen remembered (`ncp_seen`), and the hub restarts on
-//!    it (the registry saved first).
+//! 4. `2` (run), the update recorded `flashed` and the hub restarted at
+//!    once (the registry saved first); the image's protocol is the backend
+//!    seen (`ncp_seen`), asked first. The boot's detection checks the new
+//!    firmware (`select::update_after_detection`; ZRHP: its `build_id` and
+//!    version must be the image's ZRHP record; EZSP: an EmberZNet NCP;
+//!    after a maintenance image without an application, the application
+//!    that was there): `done`, or `failed` when the bootloader stays. Not
+//!    the updater: its probe would be a second ZRHP driver beside the
+//!    backend's, whose stacks the classic ESP32's internal RAM does not
+//!    hold next to the updater's thread (0.5.0: a panic before the
+//!    restart).
 //!
 //! A power cut during the flash leaves `flashing` in NVS: the next boot
 //! calls it `interrupted`, looks for the bootloader first and offers to
-//! flash the stored image again.
+//! flash the stored image again; when the stored image answers instead
+//! (the flash had completed), the update is `done`.
 //!
 //! **Crash guard** (`select::ZrhpGuard`, NVS `zrh/ncp_zguard`): a ZRHP
 //! code path (the probe, at boot or after a flash, and the ZRHP backend's
@@ -57,7 +64,7 @@
 //! boot-loop the hub; after 10 minutes without a crash the next boot tries
 //! ZRHP once more. Another hub firmware starts afresh, and
 //! `ncp/update/reset`, `ncp/backend/set` and a new NCP image end the
-//! streak; the check of a freshly flashed firmware always runs. The
+//! streak (the boot after a flash checks the new firmware). The
 //! detection runs on a thread of its own (16 KiB), not on the 8 KiB main
 //! task.
 //!
@@ -77,7 +84,7 @@ use std::time::{Duration, Instant};
 
 use base64::Engine;
 use hub_app::backend::select::{
-    self, AfterSwitch, BeforeFlash, Detection, Found, GuardCell, GuardedProber, Probe, ProbeTimes, Prober, Setting, ZrhpGuard,
+    self, AfterSwitch, BeforeFlash, Detection, Found, GuardCell, Probe, ProbeTimes, Prober, Setting, ZrhpGuard,
 };
 use hub_app::selfupdate::{LOCK, NCP_UPDATE};
 use hub_coord::BackendKind;
@@ -369,14 +376,11 @@ fn detect_now(board: &BoardProfile) -> Detection {
     let setting = setting();
     let hint = settings::get(SEEN_KEY).and_then(|s| kind_of(&s));
     let mut st = state();
-    let phase = st["phase"].as_str().unwrap_or("idle").to_string();
-    if phase == "flashing" {
-        st["phase"] = "interrupted".into();
-        st["message"] = "the hub restarted during the MG24 update (a power cut or a reset): the MG24 may wait in its bootloader; flash the stored image again".into();
+    if select::update_interrupted(&mut st) {
         save_state(&st);
         warn!("ncp: the last MG24 update was interrupted");
     }
-    let suspect = matches!(phase.as_str(), "flashing" | "interrupted" | "failed") && st["in_bootloader"] != false;
+    let suspect = select::update_suspect(&st);
     // Under the crash guard: a ZRHP path that crashed the last boots does
     // not run again.
     let last = guard();
@@ -402,15 +406,13 @@ fn detect_now(board: &BoardProfile) -> Detection {
     {
         warn!("ncp: {SEEN_KEY} not stored: {e}");
     }
-    if st.is_object() && matches!(phase.as_str(), "flashing" | "interrupted" | "failed") {
-        st["in_bootloader"] = d.park.into();
-        // The flash may have completed (cut short while the new firmware
-        // was asked): an application answers, the kept network follows.
-        let app = d.found.as_ref().and_then(Found::backend).is_some();
-        if let Some(r) = select::restore_after_interruption(st["restore"].as_str().unwrap_or_default(), app) {
-            st["restore"] = r.into();
-        }
+    if select::update_after_detection(&mut st, &d) {
         save_state(&st);
+        match st["phase"].as_str() {
+            Some("done") => warn!("ncp: MG24 update: {}", st["message"].as_str().unwrap_or_default()),
+            Some("failed") => error!("ncp: MG24 update: {}", st["message"].as_str().unwrap_or_default()),
+            _ => {}
+        }
     }
     if d.park {
         uart::park_from_boot();
@@ -682,8 +684,15 @@ fn job(image: &J, o: StartOpts) -> Result<String, String> {
     // retry after a failed upload; the second image of a rollback, after
     // which the NCP runs no network to back up).
     let mut backup_epid = select::carried(&state());
-    let net = match crate::hub::APP.get() {
-        Some(_) => Some(local()?.call("network/info", json!({}), Duration::from_secs(10))?),
+    // One session of the app's API for the whole flash, the restart at its
+    // end included: its lock and signal are created now, not when the
+    // internal RAM may be short.
+    let mut session = match crate::hub::APP.get() {
+        Some(_) => Some(local()?),
+        None => None,
+    };
+    let net = match session.as_mut() {
+        Some(l) => Some(l.call("network/info", json!({}), Duration::from_secs(10))?),
         None => None,
     };
     match select::before_flash(net.as_ref(), backup_epid.is_some(), o.force) {
@@ -691,7 +700,10 @@ fn job(image: &J, o: StartOpts) -> Result<String, String> {
         BeforeFlash::Skip => {}
         BeforeFlash::Backup { required } => {
             phase("backing up the network");
-            let r = local()?.call("network/backup", json!({"keys": true, "keep": true}), Duration::from_secs(120));
+            let r = match session.as_mut() {
+                Some(l) => l.call("network/backup", json!({"keys": true, "keep": true}), Duration::from_secs(120)),
+                None => Err("the hub is not running".into()),
+            };
             if let Some(epid) = select::backed_up(required, r)? {
                 warn!("ncp: network {epid} backed up and kept");
                 backup_epid = Some(epid);
@@ -783,83 +795,50 @@ fn job(image: &J, o: StartOpts) -> Result<String, String> {
     }
 
     // A new NCP firmware: the crashes of the old one's ZRHP path no longer
-    // count (its check below runs armed).
+    // count (its check at the next boot runs armed).
     clear_guard();
     phase("starting the new firmware");
     if gecko::run(&mut port).is_err() {
         lines::reset_to_app();
     }
-    std::thread::sleep(Duration::from_millis(1500));
-    phase("asking the firmware");
-    let kind = info.kind();
-    let found = verify_running(kind, from);
-    let detected = found.as_ref().ok().and_then(Found::backend);
-    let verified = match (&found, kind, info.zrhp) {
-        (Ok(Found::Zrhp { fw, build_id, .. }), ImageKind::Zrhp, Some(z)) => *build_id == z.build_id && fw.as_bytes() == z.fw_bytes(),
-        (Ok(Found::Ezsp { .. }), ImageKind::Other, _) => true,
-        // No new firmware: the application that was there answers.
-        (Ok(_), ImageKind::Maintenance, _) => detected.is_some(),
-        _ => false,
+    // The new firmware is checked by the next boot's detection
+    // (`select::update_after_detection`), not here: a ZRHP probe now is a
+    // second driver beside the backend's, two more threads whose stacks
+    // (36 KiB) the classic ESP32's internal RAM does not have next to this
+    // one's (0.5.0: the hub panicked in the probe, or the probe could not
+    // start). The image's protocol is asked first.
+    let expect = match info.kind() {
+        ImageKind::Zrhp => Some(BackendKind::Zrhp),
+        ImageKind::Other => Some(BackendKind::Ezsp),
+        ImageKind::Maintenance => None,
     };
-    if let Some(b) = detected
+    if let Some(b) = expect
         && let Err(e) = settings::set(SEEN_KEY, Some(b.as_str()))
     {
         warn!("ncp: {SEEN_KEY} not stored: {e}");
     }
-    let said = found.as_ref().map_or_else(|e| e.clone(), Found::describe);
-    st["phase"] = "done".into();
+    st["phase"] = "flashed".into();
     st["in_bootloader"] = false.into();
-    st["found"] = said.clone().into();
-    st["verified"] = verified.into();
     // Whether the kept network goes onto the NCP is decided once its
     // session is up (`select::after_switch`: only onto an NCP without a
     // network; nothing when it runs that network already).
     st["restore"] = select::restore_after_flash(restore).into();
-    st["message"] = match (&found, verified, kind) {
-        (Ok(_), true, ImageKind::Maintenance) => format!("written (no application in the image); the MG24's application runs: {said}"),
-        (Err(_), _, ImageKind::Maintenance) => {
-            format!("written (no application in the image); the MG24's application answers neither EZSP nor ZRHP ({said})")
-        }
-        (Ok(_), true, _) => format!("flashed and running: {said}"),
-        (Ok(_), false, _) => format!("flashed; the NCP answers but not as the image says: {said}"),
-        (Err(_), _, _) => format!("flashed; the new firmware answers neither EZSP nor ZRHP ({said})"),
-    }
-    .into();
+    st["message"] = "written and started: the hub restarts and checks the new firmware".into();
     save_state(&st);
     phase("restarting the hub on the new firmware");
-    restart_hub();
+    restart_hub_with(session);
     Ok(st["message"].as_str().unwrap_or_default().to_string())
-}
-
-/// The firmware's answer after the flash: the image's protocol first; for
-/// a maintenance image, the backend's that ran before.
-fn verify_running(kind: ImageKind, from: Option<BackendKind>) -> Result<Found, String> {
-    let zrhp_first = match kind {
-        ImageKind::Zrhp => true,
-        ImageKind::Other => false,
-        ImageKind::Maintenance => from == Some(BackendKind::Zrhp),
-    };
-    let order = if zrhp_first { [Probe::Zrhp, Probe::Ezsp] } else { [Probe::Ezsp, Probe::Zrhp] };
-    // Armed, never skipped: a crash counts, a guarded boot still checks
-    // the firmware it just wrote.
-    let mut uart = UartProber { ezsp_baud: crate::board().uart.line.baud };
-    let mut prober = GuardedProber { inner: &mut uart, cell: &NvsGuard, skip: false };
-    let mut why = String::new();
-    for _ in 0..3 {
-        for p in order {
-            match prober.probe(p) {
-                Ok(f) => return Ok(f),
-                Err(e) => why = e,
-            }
-        }
-        std::thread::sleep(Duration::from_secs(1));
-    }
-    Err(why)
 }
 
 /// Restarts the hub (the app saves its registry first).
 fn restart_hub() {
-    if let Ok(mut l) = local() {
+    restart_hub_with(local().ok())
+}
+
+/// [`restart_hub`] through `session`; at once without one, or when the
+/// app's restart did not start (no internal RAM for its thread).
+fn restart_hub_with(session: Option<Local>) {
+    if let Some(mut l) = session {
         match l.call("hub/reboot", json!({}), Duration::from_secs(5)) {
             Ok(_) => {
                 std::thread::sleep(Duration::from_secs(8));

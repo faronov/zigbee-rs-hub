@@ -45,13 +45,17 @@ pub const PSRAM: &str = if cfg!(esp_idf_spiram) { "quad" } else { "none" };
 /// The gateway platform.
 pub struct Gateway;
 
-fn reboot_soon(why: &'static str) {
-    let _ = hub_coord::thread::spawn("reboot", 3072, move || {
+/// A thread that restarts the hub in a second (the API reply goes out
+/// first); its error when it could not start (no internal RAM for its
+/// stack): the caller says so instead of a restart that never comes.
+fn reboot_soon(why: &'static str) -> Result<(), String> {
+    hub_coord::thread::spawn("reboot", 3072, move || {
         warn!("{why}: rebooting in 1 s");
-        // The API reply goes out first.
         std::thread::sleep(Duration::from_secs(1));
         crate::restart()
-    });
+    })
+    .map(drop)
+    .map_err(|e| format!("the restart could not start: {e}"))
 }
 
 impl hub_app::Platform for Gateway {
@@ -122,8 +126,7 @@ impl hub_app::Platform for Gateway {
         settings::set("api_token", Some(token))
     }
     fn reboot(&self) -> Result<(), String> {
-        reboot_soon("hub/reboot");
-        Ok(())
+        reboot_soon("hub/reboot")
     }
     fn random(&self, buf: &mut [u8]) {
         // Token rotation: from an entropy source also without the radio.
