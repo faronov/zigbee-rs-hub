@@ -16,7 +16,8 @@ sector 1 that selects it. With --elf-archive, the ELFs the app images
 were made from (`zigbee-rs-hub-<version>-elf.tar.zst`: a crash report's
 ELF SHA-256 names its file in ELF-SHA256SUMS, to decode its backtrace and
 core dump). Then `release-manifest.json` and `SHA256SUMS` for the GitHub
-release. The manifest format is the web flasher's input,
+release (with --unsigned the manifest says `"signature": "unsigned"`: no
+`release-manifest.json.sig` will follow). The manifest format is the web flasher's input,
 shared with zigbee-rs (book: Getting Started / Web Flasher); a board with
 `"web_install": false` is listed by the flasher, never installed with ESP
 Web Tools (whose erase option would wipe the dongle's stock firmware).
@@ -25,6 +26,7 @@ Web Tools (whose erase option would wipe the dongle's stock firmware).
     tools/release-images.py ... --boards tbr      # S3 images and tbr-bridge only
     tools/release-images.py ... --boards donglem  # Dongle Max only
     tools/release-images.py ... --elf-archive     # also the ELFs (needs zstd)
+    tools/release-images.py ... --unsigned        # a release without a signature (hub-release.yml ALLOW_UNSIGNED)
 """
 
 from __future__ import annotations
@@ -676,6 +678,8 @@ def main() -> None:
                         help="tbr: the S3 images and tbr-bridge; donglem: the SONOFF Dongle Max (default: all)")
     parser.add_argument("--elf-archive", action="store_true",
                         help="also zigbee-rs-hub-<version>-elf.tar.zst with the hub ELFs (zstd; mtime SOURCE_DATE_EPOCH)")
+    parser.add_argument("--unsigned", action="store_true",
+                        help='mark the manifest "signature": "unsigned" (the release gets no release-manifest.json.sig)')
     args = parser.parse_args()
     tbr = args.boards in ("all", "tbr")
     donglem = args.boards in ("all", "donglem")
@@ -740,6 +744,8 @@ def main() -> None:
             "extra_files": extra_files,
             "boards": boards,
         }
+        if args.unsigned:
+            manifest["signature"] = "unsigned"
         (out / "release-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
         names = sorted(p.name for p in out.iterdir() if p.is_file() and p.name != "SHA256SUMS")
         (out / "SHA256SUMS").write_text("".join(f"{sha256(out / n)}  {n}\n" for n in names))

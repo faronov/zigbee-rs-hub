@@ -27,10 +27,15 @@ HEADING = re.compile(r"^## \[?v?([0-9][0-9A-Za-z.+-]*)\]?(?:\s.*)?$")
 # the notes name the version to use with this hub release. Raise it when a
 # hub release needs a newer integration.
 HA_INTEGRATION_REPO = "faronov/ha-zigbee-rs-hub"
-HA_INTEGRATION_VERSION = "0.6.1"
+HA_INTEGRATION_VERSION = "0.10.0"
 # The Linux hub's Home Assistant add-on (its image is this release's).
 HA_ADDONS_REPO = "faronov/ha-addons"
 REPO = "https://github.com/faronov/zigbee-rs-hub"
+# A manifest marked `"signature": "unsigned"` (release-images.py --unsigned).
+UNSIGNED = ("**Unsigned release:** `release-manifest.json` has no signature (`release-manifest.json.sig`); "
+            "check downloads against `SHA256SUMS`. The Thread BR board's updater of this release has no release "
+            "key and installs releases `unchecked`, until it is reflashed over USB from a release with the key "
+            "(keys/README.md).")
 
 
 class NotesError(Exception):
@@ -74,7 +79,7 @@ def install_notes(m: dict) -> list[str]:
                        f"`{app['name']}` at 0x{app['offset']:X} |")
         out.append("\nBoth flash sizes have the **safeboot layout** (docs/safeboot.md): the updater (`zrh-safeboot`) "
                    "in `factory`, the hub in its one app slot; the hub installs updates through the updater (an "
-                   "upload, or the signed release from GitHub). Both include the Zigbee2MQTT-compatible MQTT "
+                   "upload, or the release from GitHub). Both include the Zigbee2MQTT-compatible MQTT "
                    "bridge. The 8 MB images also include the advanced ZCL/Tuya console and the Zigbee device OTA "
                    "server; the 4 MB images have neither (and no core dump partition).")
         if any(b.get("edition") == "devtools" for b in s3):
@@ -152,6 +157,8 @@ def notes(m: dict, changelog: str | None, require: bool) -> str:
     zrhp = f", ZRHP {m['zrhp']['protocol']}" if m.get("zrhp") else ""
     out = [f"zigbee-rs hub {m['version']}{zrhp}, commit `{m['commit'][:12]}`; "
            + ", ".join(f"{k} {v}" for k, v in m["components"].items()) + ".\n"]
+    if m.get("signature") == "unsigned":
+        out.append(UNSIGNED + "\n")
     body = changelog_section(changelog, m["version"]) if changelog is not None else None
     if body is None and require:
         raise NotesError(f"CHANGELOG.md has no section for {m['version']}")

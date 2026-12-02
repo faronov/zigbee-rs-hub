@@ -160,10 +160,13 @@ NVS, so a reset starts it again.
   ESP-IDF bundle in the image), and the release
   manifest's Ed25519 signature against `keys/release-manifest-ed25519.pub.pem`
   (compiled in; keys/README.md). An updater with a key refuses an unsigned
-  release, a bad signature and an unknown key; without a key (development
-  builds) releases are `unchecked` and the page says so. A tagged release
-  fails without the committed key (an updater is never updated in the
-  field).
+  release, a bad signature and an unknown key; without a key releases are
+  `unchecked` and the page says so. Releases are unsigned for now (0.5.0:
+  `ALLOW_UNSIGNED` in hub-release.yml, the manifest's `"signature":
+  "unsigned"`), so the released updaters have no key; an updater is never
+  updated in the field, so a unit stays `unchecked` until its updater is
+  reflashed over USB from a release with the key. With `ALLOW_UNSIGNED`
+  off, a tagged release fails without the committed key.
 - **Size:** the manifest is read up to 256 KiB (about 31 KB today), the
   signature 4 KiB.
 
