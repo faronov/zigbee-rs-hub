@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
 # Convert a firmware ELF into an ESP app image. Same elf2image arguments as
 # the ESP-IDF build.
-#   tools/make-app-image.sh [profile] [out.bin] [app]   (app: tbr-bridge | tbr-hub | zrh-donglem)
+#   tools/make-app-image.sh [profile] [out.bin] [app]   (app: tbr-bridge | tbr-hub | zrh-safeboot | zrh-donglem)
 # CHIP (default esp32s3; esp32 for zrh-donglem) selects the target and the
 # ELF directory. FLASH_SIZE (default 4MB) and FLASH_FREQ (default 80m; 40m
 # for the Dongle-M, as its stock bootloader) go into the image header, with
 # the chip revision range: MIN_REV_FULL (default 0; 300 for the Dongle-M,
 # CONFIG_ESP32_REV_MIN_3) up to ESP-IDF's default maximum (S3 v0.99, ESP32
 # v3.99). With MAX_APP_BYTES set, fail if the image is larger (app slots:
-# 3 MiB = 3145728 on the 8 MB production layout, 2 944 KiB = 3014656 on the
-# 4 MB dev layout, 6 MiB = 6291456 on the Dongle-M's stock table).
+# 4 MiB = 4194304 on the 8 MB safeboot layout, 2 944 KiB = 3014656 on the
+# 4 MB one, the updater's 832 KiB = 851968 there; 6 MiB = 6291456 on the
+# Dongle-M's stock table).
 # TARGET_DIR (default target/) selects the cargo target directory, e.g.
 # target-opi for the octal PSRAM build.
 set -euo pipefail

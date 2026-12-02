@@ -25,10 +25,10 @@ NCP releases (`ncp-v*`, its `ncp-release.yml`): `release-manifest.json.sig`,
 made by `tools/sign-manifest.py` (here) and `esp_release.py sign-manifest`
 (zigbee-rs). `crates/hub-update/build.rs` reads this file (and
 `release-manifest-ed25519-2.pub.pem`, a rotation key) into
-`hub_update::release::RELEASE_KEYS`, which the hub's online check and its
-updater (safeboot) verify signatures with. Without the file they report
-releases as `unchecked`; with it a bad signature or an unknown key refuses
-a release, and an unsigned one is offered with a warning (`unsigned`).
+`hub_update::release::RELEASE_KEYS`, which the S3's updater (safeboot,
+docs/safeboot.md) verifies signatures with. Without the file it reports
+releases as `unchecked`; with it a bad signature, an unknown key or a
+release without a signature is refused.
 
 Once, by the maintainer (the private key stays offline, never committed):
 
@@ -40,7 +40,9 @@ openssl pkey -in release-manifest-ed25519.pem -pubout -out keys/release-manifest
 git add keys/release-manifest-ed25519.pub.pem   # commit it: the next build checks signatures
 ```
 
-The release workflow verifies its signature with this file when both
-exist and fails on a mismatch (the secret and the committed key must be
-one pair). Release both repositories once with the secret before
-shipping a hub with the key.
+The release workflow verifies its signature with this file and fails on
+a mismatch (the secret and the committed key must be one pair). A tagged
+release fails without the committed public key or without the secret:
+the updater is never updated in the field, so one built without the key
+would never check signatures. Dry runs and CI only warn. Release both
+repositories once with the secret before shipping a hub with the key.

@@ -7,8 +7,9 @@ MANIFEST is the JSON hwlab writes next to a flash backup; its `partitions`
 are parsed from the table on the device (0x8000). Prints the app partition's
 offset (hex) for IMAGE and exits non-zero, with the reason, when:
 
-- the device has no such app partition (`--slot`, default: `factory`, else
-  `ota_0`),
+- the device has no such app partition (`--slot LABEL`, e.g. `safeboot`
+  for the updater; default: the hub's slot, `ota_0`, else `factory` on a
+  table without OTA slots),
 - IMAGE is not an ESP app image (magic 0xE9) or does not fit the partition,
 - `--layout` is given and the device's table differs from that CSV
   (`firmware/hub/partitions-*.csv`): flashing an app built for another
@@ -71,11 +72,15 @@ def from_manifest(path):
 
 def choose_app(parts, slot=None):
     apps = {p["label"]: p for p in parts if p["type"] == APP}
-    names = [slot] if slot else ["factory", "ota_0"]
-    for name in names:
-        if name in apps:
-            return apps[name]
-    raise Refused(f"no app partition {' / '.join(names)} on the device (has: {', '.join(apps) or 'none'})")
+    if slot:
+        if slot in apps:
+            return apps[slot]
+        raise Refused(f"no app partition {slot} on the device (has: {', '.join(apps) or 'none'})")
+    for subtype in (0x10, 0x00):
+        for p in apps.values():
+            if p["subtype"] == subtype:
+                return p
+    raise Refused(f"no app partition ota_0 / factory on the device (has: {', '.join(apps) or 'none'})")
 
 
 def same_layout(device, layout):

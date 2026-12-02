@@ -59,8 +59,8 @@ from a JTAG flash counted too.
 
 ## Core dump
 
-The S3 images write an ELF core dump to the `coredump` partition at every
-panic (the crashed task first, three more; ESP-IDF keeps it until the next
+The S3 images with a `coredump` partition (the 8 MB layout) write an ELF
+core dump to it at every panic (the crashed task first, three more; ESP-IDF keeps it until the next
 panic). `hub/crash/coredump` reads it in pieces (base64, at most 8 KiB),
 and it belongs to the report of the crash that wrote it: every boot notes
 the dump's identity (the length of its ELF and the image's checksum) in
@@ -68,8 +68,11 @@ RTC memory, and a dump that changed since the boot before was written by
 that boot's crash. `hub/crash` marks a dump no kept report claims (`mismatch`: an older
 crash's, or its report was cleared). Clearing the report that owns it, or
 all reports, erases the dump. The classic ESP32 gateways (Dongle Max,
-SLZB-06) have no `coredump` partition in their tables: their reports have
-the panic handler's backtrace only.
+SLZB-06) and the 4 MB S3 (the safeboot layout, docs/safeboot.md: the
+partition gave its room to the updater) have no `coredump` partition in
+their tables: their reports have the panic handler's backtrace and the log
+before the crash, `hub/crash` says `coredump_kept: false` and
+`hub/crash/coredump` answers `not_found`.
 
 ## On Linux
 
@@ -92,10 +95,10 @@ Every hub release has `zigbee-rs-hub-<version>-elf.tar.zst`: the ELF of
 each image, and `ELF-SHA256SUMS`. The report's ELF SHA-256 names the file:
 
 ```
-zstd -dc zigbee-rs-hub-0.4.5-elf.tar.zst | tar -x
+zstd -dc zigbee-rs-hub-0.5.0-elf.tar.zst | tar -x
 grep <elf_sha256> ELF-SHA256SUMS            # the ELF of the crashed image
-xtensa-esp32s3-elf-addr2line -pfiaC -e tbr-hub-0.4.5-4mb-dev-opi.elf <PCs of the report>
-espcoredump.py info_corefile -c dump.elf tbr-hub-0.4.5-4mb-dev-opi.elf
+xtensa-esp32s3-elf-addr2line -pfiaC -e tbr-hub-0.5.0-4mb-opi.elf <PCs of the report>
+espcoredump.py info_corefile -c dump.elf tbr-hub-0.5.0-8mb-opi.elf
 ```
 
 (`xtensa-esp32-elf-addr2line` for the classic ESP32's `zrh-*` images; the

@@ -18,3 +18,5 @@ zdef-signing*
 
 # Python bytecode of the tools
 __pycache__/
+/target-safeboot
+/target-4mb-rr

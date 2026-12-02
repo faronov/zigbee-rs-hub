@@ -46,6 +46,11 @@ pub mod nvs {
     /// [`super::QUICK_RESET_UPTIME_S`]; [`super::QUICK_RESETS`] of them
     /// boot the updater.
     pub const QUICK: &str = "quick";
+    /// Failed runs in a row (u8): the hub adds one when it starts a trial
+    /// and when a crash loop sends it to the updater, and clears it once it
+    /// has run healthy. The updater's idle exit waits longer for each
+    /// ([`super::idle_exit_after_s`]); quick resets do not count.
+    pub const FAILS: &str = "fails";
 }
 
 /// The updater's HTTP endpoints (port 80, as the hub's).
@@ -69,6 +74,19 @@ pub const QUICK_RESETS: u8 = 6;
 /// The updater boots a valid application again after this long without a
 /// client (it was entered without a request, or the request is done).
 pub const IDLE_EXIT_S: u32 = 600;
+/// The longest idle wait before booting an image whose runs keep failing
+/// ([`idle_exit_after_s`]): at most some 6 selects (otadata erases) a day.
+pub const IDLE_EXIT_MAX_S: u32 = 4 * 3600;
+
+/// How long the updater waits without a client before it boots the
+/// application, after `fails` failed runs in a row ([`nvs::FAILS`]):
+/// [`IDLE_EXIT_S`] for none or one, doubled for each further one, at most
+/// [`IDLE_EXIT_MAX_S`]. An image that fails every trial is booted again
+/// ever more rarely instead of every cycle (each select erases otadata).
+pub fn idle_exit_after_s(fails: u8) -> u32 {
+    let doubled = u64::from(IDLE_EXIT_S) << u32::from(fails.saturating_sub(1).min(16));
+    doubled.min(u64::from(IDLE_EXIT_MAX_S)) as u32
+}
 /// The updater installs the last good release this long after it found
 /// an image that never confirmed itself, unless a client acts first.
 pub const REINSTALL_AFTER_S: u32 = 120;
@@ -359,6 +377,67 @@ pub fn outcome(req: &Request, running: &str) -> Outcome {
     Outcome { installed, message }
 }
 
+/// The application slot during the updater's run, for [`idle_exit`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SlotNow {
+    /// What it held at the updater's start, [`AppState::Empty`] once a
+    /// write that did not finish erased its first sector.
+    pub app: AppState,
+    /// A write began and did not finish (cut short or refused): the slot no
+    /// longer holds what it held, or holds an image that failed its checks.
+    pub written: bool,
+    /// Selecting it failed (its image did not verify): never tried again.
+    pub select_failed: bool,
+    /// The hub's failed runs in a row ([`nvs::FAILS`]).
+    pub fails: u8,
+}
+
+/// What the updater does when no client has acted for [`IDLE_EXIT_S`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IdleExit {
+    /// Nothing (not idle long enough, busy, or nothing it may do).
+    Stay,
+    /// Boot the application: the image it found at its start, untouched.
+    Boot,
+    /// Install the last good release: the slot holds nothing bootable.
+    /// Once per start of the updater.
+    Reinstall,
+}
+
+/// The updater's idle exit, asked every few seconds: `idle_s` since the
+/// last client request, `busy` while an install, upload or reboot runs,
+/// `can_fetch` when it can install the last good release (it knows one and
+/// trusts TLS roots), `reinstalled` once it tried that. A slot a write
+/// touched, or one whose select failed, is never booted from here: every
+/// select erases otadata, and the image would not be the one checked. A
+/// bootable image is booted after [`idle_exit_after_s`] of the hub's
+/// failed runs, so one that fails every trial does not wear otadata out.
+pub fn idle_exit(
+    slot: SlotNow,
+    idle_s: u32,
+    busy: bool,
+    can_fetch: bool,
+    reinstalled: bool,
+) -> IdleExit {
+    if busy || idle_s < IDLE_EXIT_S {
+        return IdleExit::Stay;
+    }
+    let bootable = !slot.written
+        && !slot.select_failed
+        && matches!(slot.app, AppState::Valid | AppState::Aborted);
+    if bootable {
+        if idle_s >= idle_exit_after_s(slot.fails) {
+            IdleExit::Boot
+        } else {
+            IdleExit::Stay
+        }
+    } else if can_fetch && !reinstalled {
+        IdleExit::Reinstall
+    } else {
+        IdleExit::Stay
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -502,5 +581,200 @@ mod tests {
         assert_eq!(plain("hub-v0.5.1"), "0.5.1");
         assert_eq!(plain("zrh-slzb06-0.5.1"), "0.5.1");
         assert_eq!(plain("zrh-lite-0.5.0-rc.1"), "0.5.0-rc.1");
+    }
+
+    /// The updater's loop (every 5 s for a day) with the slot's select as
+    /// the firmware does it: the image verified first, then otadata erased
+    /// and the slot selected. Counts the selects tried, the otadata erases
+    /// and the reinstalls started.
+    fn day(mut slot: SlotNow, image_verifies: bool, can_fetch: bool) -> (u32, u32, u32) {
+        let (mut selects, mut erases, mut reinstalls) = (0, 0, 0);
+        let mut reinstalled = false;
+        // A client acted at 0 (the upload); nobody after.
+        for t in (0..24 * 3600).step_by(5) {
+            match idle_exit(slot, t, false, can_fetch, reinstalled) {
+                IdleExit::Stay => {}
+                IdleExit::Boot => {
+                    selects += 1;
+                    if image_verifies {
+                        erases += 1;
+                        return (selects, erases, reinstalls);
+                    }
+                    slot.select_failed = true;
+                }
+                IdleExit::Reinstall => {
+                    reinstalls += 1;
+                    // It fails too (no network): the slot stays as it is.
+                    reinstalled = true;
+                }
+            }
+        }
+        (selects, erases, reinstalls)
+    }
+
+    #[test]
+    fn a_valid_image_boots_after_the_idle_time() {
+        let slot = SlotNow {
+            app: AppState::Valid,
+            written: false,
+            select_failed: false,
+            fails: 0,
+        };
+        assert_eq!(
+            idle_exit(slot, IDLE_EXIT_S - 1, false, true, false),
+            IdleExit::Stay
+        );
+        assert_eq!(
+            idle_exit(slot, IDLE_EXIT_S, true, true, false),
+            IdleExit::Stay,
+            "busy"
+        );
+        assert_eq!(
+            idle_exit(slot, IDLE_EXIT_S, false, false, false),
+            IdleExit::Boot
+        );
+        let aborted = SlotNow {
+            app: AppState::Aborted,
+            ..slot
+        };
+        assert_eq!(
+            idle_exit(aborted, IDLE_EXIT_S, false, true, false),
+            IdleExit::Boot
+        );
+        assert_eq!(day(slot, true, true), (1, 1, 0));
+    }
+
+    #[test]
+    fn a_write_cut_short_or_refused_is_never_booted() {
+        // An interrupted upload, or an image refused at its end (PSRAM
+        // variant, SHA-256): the write erased the slot's first sector.
+        let slot = SlotNow {
+            app: AppState::Empty,
+            written: true,
+            select_failed: false,
+            fails: 0,
+        };
+        assert_eq!(
+            day(slot, false, true),
+            (0, 0, 1),
+            "the last good release, once"
+        );
+        assert_eq!(
+            day(slot, false, false),
+            (0, 0, 0),
+            "nothing to install: it waits"
+        );
+        // The slot's state from the start is stale; the write counts.
+        let stale = SlotNow {
+            app: AppState::Valid,
+            ..slot
+        };
+        assert_eq!(day(stale, true, false), (0, 0, 0));
+    }
+
+    #[test]
+    fn a_failed_select_is_not_tried_again() {
+        // Before: a select every 5 s, each erasing otadata (17 280 a day).
+        let slot = SlotNow {
+            app: AppState::Valid,
+            written: false,
+            select_failed: false,
+            fails: 0,
+        };
+        assert_eq!(day(slot, false, false), (1, 0, 0));
+        assert_eq!(day(slot, false, true), (1, 0, 1));
+    }
+
+    #[test]
+    fn the_idle_wait_doubles_with_failed_runs() {
+        let waits: Vec<u32> = (0..=8).map(idle_exit_after_s).collect();
+        assert_eq!(
+            waits,
+            [600, 600, 1200, 2400, 4800, 9600, 14_400, 14_400, 14_400]
+        );
+        assert_eq!(idle_exit_after_s(u8::MAX), IDLE_EXIT_MAX_S);
+    }
+
+    /// An image that fails every trial, and no reinstall that helps (the
+    /// last good release fails too, or no network): updater start, idle
+    /// exit, select (one otadata erase), the hub's trial (it adds a failed
+    /// run) failing after `trial_s`, the updater again. Selects in each of
+    /// `days` days.
+    fn failing_trials(days: u32, trial_s: u32, fails_counted: bool) -> Vec<u32> {
+        let mut fails: u8 = 0;
+        let mut t: u64 = 0;
+        let mut per_day = vec![0; days as usize];
+        let end = u64::from(days) * 86_400;
+        while t < end {
+            // The updater: nobody comes; every 5 s it asks.
+            let slot = SlotNow {
+                app: AppState::Aborted,
+                written: false,
+                select_failed: false,
+                fails: if fails_counted { fails } else { 0 },
+            };
+            let mut idle = 0;
+            while idle_exit(slot, idle, false, false, false) != IdleExit::Boot {
+                idle += 5;
+            }
+            t += u64::from(idle);
+            if t >= end {
+                break;
+            }
+            per_day[(t / 86_400) as usize] += 1;
+            // The hub on trial: one more failed run, then back.
+            fails = fails.saturating_add(1);
+            t += u64::from(trial_s);
+        }
+        per_day
+    }
+
+    #[test]
+    fn an_image_failing_every_trial_is_booted_ever_more_rarely() {
+        // Before: every cycle, some 75 to 140 selects a day (a crash at
+        // once, or the 10-minute trial deadline).
+        assert!(failing_trials(1, 30, false)[0] > 130);
+        assert!(failing_trials(1, 600, false)[0] >= 70);
+        for trial_s in [30, 600] {
+            let days = failing_trials(30, trial_s, true);
+            assert!(days[0] <= 12, "first day {days:?}");
+            assert!(
+                days[1..].iter().all(|&n| n <= 6),
+                "then at most 6 a day: {days:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_healthy_run_brings_the_ten_minutes_back() {
+        let slot = SlotNow {
+            app: AppState::Valid,
+            written: false,
+            select_failed: false,
+            fails: 5,
+        };
+        assert_eq!(
+            idle_exit(slot, IDLE_EXIT_S, false, true, false),
+            IdleExit::Stay
+        );
+        assert_eq!(
+            idle_exit(slot, idle_exit_after_s(5), false, true, false),
+            IdleExit::Boot
+        );
+        // The hub ran healthy and cleared the count.
+        let healthy = SlotNow { fails: 0, ..slot };
+        assert_eq!(
+            idle_exit(healthy, IDLE_EXIT_S, false, true, false),
+            IdleExit::Boot
+        );
+        // Nothing bootable: the last good release after 10 minutes whatever the count.
+        let empty = SlotNow {
+            app: AppState::Empty,
+            ..slot
+        };
+        assert_eq!(
+            idle_exit(empty, IDLE_EXIT_S, false, true, false),
+            IdleExit::Reinstall
+        );
     }
 }

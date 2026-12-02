@@ -108,6 +108,9 @@ impl hub_app::Platform for S3 {
     fn firmware(&self) -> Option<hub_app::crash::Firmware> {
         Some(zrh_espapp::cpanic::firmware_id())
     }
+    fn coredump_kept(&self) -> bool {
+        zrh_espapp::coredump::kept()
+    }
     fn coredump(&self) -> Option<hub_app::crash::Coredump> {
         zrh_espapp::coredump::info()
     }

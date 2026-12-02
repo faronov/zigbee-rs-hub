@@ -45,10 +45,10 @@ class BuildCheckTests(unittest.TestCase):
                 release_images.check_build(spec, list(spec["features"]), spec["psram"])
 
     def test_zigbee_ota_only_in_eight_mb_images(self):
-        for board_id in ["thread-br-s3-hub-4mb-dev", "thread-br-s3-hub-4mb-dev-opi"]:
+        for board_id in ["thread-br-s3-hub-4mb", "thread-br-s3-hub-4mb-opi"]:
             spec = self.board(board_id)
             self.assertNotIn("ota", spec["features"])
-            for features in [["mqtt", "ota"], ["mqtt", "ota", "ota-store"], ["mqtt", "ota-store"]]:
+            for features in [["mqtt", "mqtt-lite", "ota"], ["mqtt", "mqtt-lite", "ota", "ota-store"], ["mqtt", "mqtt-lite", "ota-store"]]:
                 with self.subTest(board=board_id, features=features), \
                         self.assertRaisesRegex(release_images.ReleaseError, "with Zigbee device OTA"):
                     release_images.check_build(spec, features, spec["psram"])
@@ -101,8 +101,8 @@ class BuildCheckTests(unittest.TestCase):
             self.assertEqual(release_images.hub_elfs(False, True), [("esp32", release_images.ROOT / "target/xtensa-esp32-espidf/release/zrh-donglem")])
 
     def test_other_features_and_psram_mode_must_match(self):
-        spec = self.board("thread-br-s3-hub-4mb-dev")
-        for features, psram in [(["mqtt", "advanced"], "quad"), ([], "quad"), (["mqtt"], "octal")]:
+        spec = self.board("thread-br-s3-hub-4mb")
+        for features, psram in [(["mqtt", "mqtt-lite", "advanced"], "quad"), ([], "quad"), (["mqtt"], "quad"), (["mqtt", "mqtt-lite"], "octal")]:
             with self.subTest(features=features, psram=psram), self.assertRaises(release_images.ReleaseError):
                 release_images.check_build(spec, features, psram)
 
@@ -143,6 +143,13 @@ class DongleImageTests(unittest.TestCase):
         ]:
             with self.subTest(why=why, image=image[:24].hex()), self.assertRaisesRegex(release_images.ReleaseError, why):
                 release_images.check_dongle_app(image, "0.3.0")
+
+    def test_s3_otadata_boots_the_hub_not_the_updater(self):
+        data = release_images.otadata_ota0(0x2000)
+        self.assertEqual(len(data), 0x2000)
+        self.assertEqual(int.from_bytes(data[:4], "little"), 1, "seq 1: ota_0 of one OTA slot")
+        self.assertEqual(int.from_bytes(data[24:28], "little"), 2, "valid: no trial after a USB install")
+        self.assertEqual(data[0x1000:], b"\xff" * 0x1000)
 
     def test_otadata_sector_selects_ota_1_over_sonoff_entry(self):
         sector = release_images.dongle_otadata()

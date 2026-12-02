@@ -1055,6 +1055,7 @@ impl Admin {
                     }
                     None => w.null(),
                 };
+                w.key("coredump_kept").num(self.platform.as_ref().is_none_or(|p| p.coredump_kept()));
                 w.key("firmware");
                 match &running {
                     Some(f) => f.write(&mut w),

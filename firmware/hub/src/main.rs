@@ -524,11 +524,13 @@ fn start_app(backend: hub_app::Backend, verdict: Verdict) {
         flash: std::sync::Arc::new(std::sync::Mutex::new(Box::new(f) as Box<dyn hub_app::catalog::data::DataFlash>)),
         extra_keys: Vec::new(),
     });
+    // The devices' OTA images: the 8 MB layout's area of hubdata.
     #[cfg(feature = "ota-store")]
-    if verdict == Verdict::Ok(hub_core::layout::Layout::Production) {
-        match esp::InactiveSlot::find() {
-            Ok(slot) => app_cfg.ota_flash = hub_app::OtaFlash::app_slot(Box::new(slot)),
-            Err(e) => warn!("OTA image store: {e}; streamed images only"),
+    if verdict == Verdict::Ok(hub_core::layout::Layout::Safeboot8) {
+        let area = hub_core::layout::HubdataMap::for_size(hub_core::layout::HUBDATA_8MB).map(|m| m.ota_store);
+        match area.and_then(|a| zrh_espapp::flash::Region::find(c"hubdata", a.offset, a.size)) {
+            Some(r) => app_cfg.ota_flash = hub_app::OtaFlash::new(Box::new(r)),
+            None => warn!("OTA image store: no area in hubdata; streamed images only"),
         }
     }
     // The MQTT bridge connects as soon as it has the app's snapshot: lwIP

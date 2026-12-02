@@ -1,0 +1,41 @@
+[package]
+name = "zrh-safeboot"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "The hub's updater (safeboot): the factory image of the safeboot layout (the Thread BR board's ESP32-S3; the lite edition's classic ESP32, build-only), which installs the hub into its one app slot over the network (an upload, or a signed release from GitHub) or the S3's USB console"
+publish = false
+
+[[bin]]
+name = "zrh-safeboot"
+harness = false
+test = false
+
+[dependencies]
+# All firmware crates pin the same version (firmware/espapp/Cargo.toml).
+esp-idf-svc = "=0.53.0"
+embedded-svc = "0.29"
+log = "0.4"
+hub-core = { workspace = true }
+hub-update = { workspace = true }
+zrh-espupdate = { workspace = true }
+
+[features]
+default = ["wifi", "serial", "https"]
+# Wi-Fi station with the hub's settings; an access point without them.
+wifi = []
+# Upload over the USB console (the S3's USB-Serial-JTAG): tools/safeboot-upload.py.
+serial = []
+# The signed release from GitHub (the online install).
+https = []
+
+[build-dependencies]
+embuild = "0.33"
+
+[package.metadata.esp-idf-sys]
+esp_idf_sdkconfig_defaults = ["firmware/safeboot/sdkconfig.defaults"]
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(esp32s3)", "cfg(esp32)"] }

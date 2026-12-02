@@ -35,12 +35,12 @@ pub fn board_id(layout: hub_core::layout::Layout) -> Option<&'static str> {
     let dev = cfg!(feature = "dev");
     let octal = psram_mode() == "octal";
     Some(match (layout, dev, octal) {
-        (Layout::Production, false, false) => "thread-br-s3-hub-8mb",
-        (Layout::Production, false, true) => "thread-br-s3-hub-8mb-opi",
-        (Layout::Production, true, false) => "thread-br-s3-hub-8mb-devtools",
-        (Layout::Production, true, true) => "thread-br-s3-hub-8mb-devtools-opi",
-        (Layout::Dev, false, false) => "thread-br-s3-hub-4mb-dev",
-        (Layout::Dev, false, true) => "thread-br-s3-hub-4mb-dev-opi",
+        (Layout::Safeboot8, false, false) => "thread-br-s3-hub-8mb",
+        (Layout::Safeboot8, false, true) => "thread-br-s3-hub-8mb-opi",
+        (Layout::Safeboot8, true, false) => "thread-br-s3-hub-8mb-devtools",
+        (Layout::Safeboot8, true, true) => "thread-br-s3-hub-8mb-devtools-opi",
+        (Layout::Safeboot4, false, false) => "thread-br-s3-hub-4mb",
+        (Layout::Safeboot4, false, true) => "thread-br-s3-hub-4mb-opi",
         _ => return None,
     })
 }

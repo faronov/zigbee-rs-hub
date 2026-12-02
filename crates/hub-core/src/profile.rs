@@ -300,10 +300,10 @@ pub enum Console {
 /// Partition table a board's firmware runs with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FlashLayout {
-    /// 4 MB development layout (`firmware/hub/partitions-4mb-dev.csv`).
-    Dev4,
-    /// 8 MB production layout (`firmware/hub/partitions-8mb.csv`).
-    Production8,
+    /// The 4 MB safeboot layout (`firmware/hub/partitions-4mb.csv`).
+    Safeboot4,
+    /// The 8 MB safeboot layout (`firmware/hub/partitions-8mb.csv`).
+    Safeboot8,
     /// SONOFF's stock 16 MB table of the Dongle-M, never changed
     /// (`firmware/donglem/partitions.csv`): the stock application in
     /// `ota_0`, the hub in `ota_1` (6 MiB each); the hub's data go into
@@ -399,7 +399,7 @@ pub const THREAD_BR: BoardProfile = {
         led: Led::None,
         button: None,
         console: Console::TinyUsbCdc,
-        memory: Memory { flash: 8 * MIB, psram: 2 * MIB, layout: FlashLayout::Production8 },
+        memory: Memory { flash: 8 * MIB, psram: 2 * MIB, layout: FlashLayout::Safeboot8 },
         pta: true,
         uart_mux: None,
         untested: false,
