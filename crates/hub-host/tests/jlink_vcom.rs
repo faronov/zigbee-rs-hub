@@ -38,7 +38,7 @@ fn tree() -> PathBuf {
         fs::write(dev.join(tty), b"").unwrap();
     }
     for (alias, tty) in [
-        ("usb-SEGGER_J-Link_000683221804-if00", "ttyACM0"),
+        ("usb-SEGGER_J-Link_000123456789-if00", "ttyACM0"),
         (
             "usb-Silicon_Labs_CP2102N_USB_to_UART_Bridge-if00-port0",
             "ttyUSB0",
@@ -75,10 +75,10 @@ fn a_jlink_vcom_by_its_name_alias_or_usb_vendor() {
     for (path, want) in [
         // The name, even where nothing is behind it.
         (
-            PathBuf::from("/dev/serial/by-id/usb-SEGGER_J-Link_000683221804-if00"),
+            PathBuf::from("/dev/serial/by-id/usb-SEGGER_J-Link_000123456789-if00"),
             true,
         ),
-        (by_id.join("usb-SEGGER_J-Link_000683221804-if00"), true),
+        (by_id.join("usb-SEGGER_J-Link_000123456789-if00"), true),
         // Its by-id alias (and its USB vendor).
         (dev.join("ttyACM0"), true),
         // The USB vendor 0x1366, through a symbolic link.

@@ -48,7 +48,7 @@ fn sim_ieee(kind: Kind) -> &'static str {
         Kind::Zrhp => "020100000000515a",
         Kind::Ezsp => "000b57fffe123456",
         #[cfg(feature = "znp")]
-        Kind::Znp => "00124b0020cd1d7d",
+        Kind::Znp => "00124b00a1b2c3d4",
     }
 }
 

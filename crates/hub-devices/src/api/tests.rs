@@ -1020,7 +1020,7 @@ fn network_info_and_network_events() {
     assert_eq!(r["success"], false);
     assert_eq!(r["error"]["code"], "unsupported");
 
-    hub.transport.network = Some(json!({"pan_id": 0x1C06, "channel": 17, "permit_join_s": 0}));
+    hub.transport.network = Some(json!({"pan_id": 0x5E6F, "channel": 17, "permit_join_s": 0}));
     let r = call(&mut api, &mut hub, s, 2, json!({"type": "network/info"}));
     assert_eq!(r["result"]["channel"], 17);
     assert_eq!(r["result"]["time"], crate::device::ts(T0 + 10_000));
@@ -1033,7 +1033,7 @@ fn network_info_and_network_events() {
         T0,
     ));
     assert_eq!(out[0]["success"], true);
-    assert_eq!(out[1]["event"]["network"]["pan_id"], 0x1C06);
+    assert_eq!(out[1]["event"]["network"]["pan_id"], 0x5E6F);
     hub.network_event(json!({"topic": "permit_join", "remaining_s": 120}));
     let ev = parse(
         &api.pump(&mut hub)

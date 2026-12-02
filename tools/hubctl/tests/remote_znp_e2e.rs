@@ -26,7 +26,7 @@ fn probe_and_serve_a_z_stack_radio_over_tcp() {
         .unwrap();
     assert!(out.status.success(), "{out:?}");
     let v: J = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!((&v["backend"], &v["ieee"]), (&json!("znp"), &json!("00124b0020cd1d7d")), "{v}");
+    assert_eq!((&v["backend"], &v["ieee"]), (&json!("znp"), &json!("00124b00a1b2c3d4")), "{v}");
     assert_eq!(v["version"]["revision"], 20250321, "{v}");
     assert_eq!(v["firmware"], "Z-Stack 3.x.0 20250321 (MT 2.7.1, transport 2)", "{v}");
     assert_eq!(sim.ncp(|n| n.resets()), 0, "the probe resets nothing");
@@ -67,7 +67,7 @@ fn probe_and_serve_a_z_stack_radio_over_tcp() {
                 break f["result"].clone();
             }
         };
-        if r["coordinator_ieee"] == "00124b0020cd1d7d" {
+        if r["coordinator_ieee"] == "00124b00a1b2c3d4" {
             break r;
         }
         assert!(Instant::now() < until, "{r}");

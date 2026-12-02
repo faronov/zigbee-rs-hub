@@ -918,7 +918,7 @@ mod tests {
         }
         // auto for a serial radio: what it picks (a J-Link by its by-id
         // name on Linux); for other radios as set.
-        let jlink = "--radio /dev/serial/by-id/usb-SEGGER_J-Link_000683221804-if00";
+        let jlink = "--radio /dev/serial/by-id/usb-SEGGER_J-Link_000123456789-if00";
         let d = load(jlink, &[], None).unwrap().describe();
         if cfg!(target_os = "linux") {
             assert!(

@@ -314,7 +314,7 @@ fn an_emberznet_radio_over_tcp_is_found_and_used() {
 
 #[test]
 fn a_z_stack_radio_over_tcp_is_found_and_used() {
-    check(znp_sim(0xDD), "00124b0020cd1d7d", "znp");
+    check(znp_sim(0xDD), "00124b00a1b2c3d4", "znp");
 }
 
 /// `--probe` on each simulated radio, and on one that never answers: the
@@ -339,7 +339,7 @@ fn probe_prints_what_answers() {
     assert!(ok, "{v}");
     assert_eq!(
         (&v["backend"], &v["ieee"]),
-        (&json!("znp"), &json!("00124b0020cd1d7d")),
+        (&json!("znp"), &json!("00124b00a1b2c3d4")),
         "{v}"
     );
     assert_eq!(

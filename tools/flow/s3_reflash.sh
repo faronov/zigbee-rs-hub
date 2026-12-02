@@ -5,7 +5,7 @@
 # Booting the new image needs the USJ RTS reset (hwlab uart plugin, MCP)
 # afterwards.
 #
-#   s3_reflash.sh IMAGE TAG [LAYOUT [SLOT]]
+#   S3_MAC=<the S3's factory MAC> s3_reflash.sh IMAGE TAG [LAYOUT [SLOT]]
 #
 # LAYOUT (4mb, 8mb or a CSV path) makes it refuse when the device's
 # partition table is a different one; nothing is written on a refusal.
@@ -16,11 +16,12 @@ case $layout in
   "") ;;
   4mb|8mb) layout=$here/../../firmware/hub/partitions-$layout.csv ;;
 esac
-dev=espusbjtag/303a:1001:7C_DF_A1_FE_67_F0
+mac=${S3_MAC:?set S3_MAC to the S3 factory MAC (12 hex digits)}
+dev=espusbjtag/303a:1001:$(echo "$mac" | sed 's/../&_/g; s/_$//')
 # Without the console port (safe mode, boot loop) the USJ is already there.
-python3 - <<'PY'
-import os, serial, time
-port = '/dev/cu.usbmodem7CDFA1FE67F03'
+python3 - "$mac" <<'PY'
+import os, serial, sys, time
+port = f'/dev/cu.usbmodem{sys.argv[1]}3'
 if os.path.exists(port):
     c = serial.Serial(port, 115200, timeout=0.3)
     c.write(b's3 usj\r'); time.sleep(0.3)

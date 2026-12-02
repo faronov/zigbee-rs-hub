@@ -1309,7 +1309,7 @@ mod chunk_tests {
             assert_eq!(WriteChunk::parse(bad), None, "{bad:?}");
         }
         // An explicit value, 0 included, is taken as it is.
-        let jlink = "/dev/serial/by-id/usb-SEGGER_J-Link_000683221804-if00";
+        let jlink = "/dev/serial/by-id/usb-SEGGER_J-Link_000123456789-if00";
         let c = WriteChunk::Bytes(0).resolve(jlink);
         assert_eq!(
             (c.bytes, c.to_string()),
