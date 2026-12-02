@@ -732,6 +732,8 @@ def lite_entry(spec: dict, version: str, full: dict, boot: dict, table: dict, ap
         # Listed with its install steps, never installed through ESP Web Tools: untested on
         # hardware, and the procedure starts with a backup of XZG's flash.
         "web_install": False,
+        # Over USB: the backup, an erase (XZG's nvs and data must not stay), then `flash`.
+        "usb_erase": True,
         "note": "Lite edition (docs/lite-edition.md) for the HamGeek HMG-01 Plus: 4 MB classic ESP32 without "
         "PSRAM, LAN8720 Ethernet or Wi-Fi, CC2652P7 radio. Untested on hardware. No MQTT, no TLS, no "
         f"self-update yet; one backend per image. Radio: {spec['radio']}.",
@@ -746,7 +748,8 @@ def lite_entry(spec: dict, version: str, full: dict, boot: dict, table: dict, ap
             "partition_table": {**table, "use": "shared by zrh-lite and zrh-lite-znp"},
             "app": {**app, "partition": LITE_APP_PARTITION},
         },
-        "flash": ["bootloader", "partition_table", "app"],
+        # The full image at 0x0 after the erase (the parts: the same bytes, for a manual install).
+        "flash": ["full"],
         "preserved": [],
         "fw_update": None,
     }
