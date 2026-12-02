@@ -19,6 +19,8 @@ pub struct Settings {
     pub token: Option<String>,
     pub request: Option<Request>,
     pub good: Option<Good>,
+    /// The hub's failed runs in a row (`sb/fails`).
+    pub fails: u8,
 }
 
 struct Handle(sys::nvs_handle_t);
@@ -33,6 +35,12 @@ fn open(ns: &str) -> Option<Handle> {
     let ns = CString::new(ns).ok()?;
     let mut h: sys::nvs_handle_t = 0;
     (unsafe { sys::nvs_open(ns.as_ptr(), sys::nvs_open_mode_t_NVS_READONLY, &mut h) } == sys::ESP_OK).then_some(Handle(h))
+}
+
+fn get_u8(h: &Handle, key: &str) -> Option<u8> {
+    let key = CString::new(key).ok()?;
+    let mut v: u8 = 0;
+    (unsafe { sys::nvs_get_u8(h.0, key.as_ptr(), &mut v) } == sys::ESP_OK).then_some(v)
 }
 
 fn get(h: &Handle, key: &str) -> Option<String> {
@@ -65,6 +73,7 @@ pub fn read() -> Settings {
     if let Some(h) = open(nvs::SB) {
         s.request = get(&h, nvs::REQUEST).and_then(|v| Request::parse(&v).map_err(|e| warn!("request: {e}")).ok());
         s.good = get(&h, nvs::GOOD).and_then(|v| Good::parse(&v).map_err(|e| warn!("last good: {e}")).ok());
+        s.fails = get_u8(&h, nvs::FAILS).unwrap_or(0);
     }
     s
 }

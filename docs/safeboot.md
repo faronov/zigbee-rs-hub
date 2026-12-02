@@ -184,7 +184,7 @@ NVS, so a reset starts it again.
 | Request | Token | What |
 |---|---|---|
 | `GET /` | no | the updater's page (state, progress, upload, install, boot) |
-| `GET /status` | no | JSON: `mode` = `safeboot`, `safeboot` (version), `board`, `app` {`version`, `state`: `valid`, `trial`, `not_confirmed`, `empty`}, `request`, `good`, `plan`, `state` (`idle`, `waiting`, `checking`, `retrying`: an attempt failed and the next starts in a minute, an upload or a boot may take over; `writing`, `rebooting`, `failed`), `message`, `done`/`total` (bytes), `release`, `signature`, `network`, `online` (false: no TLS root loaded, online install unavailable, the page says so and `POST /install` answers 503; uploads work), `idle_exit_s` (null when it will not boot the hub), `uptime_s` |
+| `GET /status` | no | JSON: `mode` = `safeboot`, `safeboot` (version), `board`, `app` {`version`, `state`: `valid`, `trial`, `not_confirmed`, `empty`}, `request`, `good`, `plan`, `state` (`idle`, `waiting`, `checking`, `retrying`: an attempt failed and the next starts in a minute, an upload or a boot may take over; `writing`, `rebooting`, `failed`), `message`, `done`/`total` (bytes), `release`, `signature`, `network`, `online` (false: no TLS root loaded, online install unavailable, the page says so and `POST /install` answers 503; uploads work), `failed_runs` (`sb/fails`), `idle_exit_s` (null when it will not boot the hub; longer after failed runs), `uptime_s` |
 | `POST /upload` | yes | an image (above) |
 | `POST /install[?tag=hub-v…]` | yes | the release from GitHub (default: the request's tag, else the newest) |
 | `POST /boot` | yes | boot the hub (its slot must hold a valid image) |
@@ -209,6 +209,15 @@ such path; the updater's answer has `"mode": "safeboot"`).
   TLS roots), otherwise it waits for an upload or an install. A select
   that fails (the image does not verify) is not tried again, and
   otadata is only erased after the image verified.
+- **An image whose runs keep failing** (it fails every trial, the last
+  good release too, or no reinstall can run; a crash loop): the hub counts
+  its failed runs in NVS (`sb/fails`: one more when a trial starts, when a
+  failed trial restarts and when a crash loop sends it to the updater;
+  cleared once it runs healthy, quick resets not counted). The updater
+  reads it and waits longer before its idle exit boots such an image:
+  10 minutes for one, doubled for each further one, at most 4 hours
+  (`handoff::idle_exit_after_s`). Every select erases otadata: an image
+  failing every trial is then selected some 6 times a day, not 70 to 140.
 - **USB:** the web flasher (erase install) or esptool on the USB port; the
   updater keeps the USB on USB-Serial-JTAG, so esptool and hwlab reach it.
 

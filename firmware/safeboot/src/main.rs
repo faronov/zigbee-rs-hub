@@ -159,6 +159,7 @@ fn main() {
         s.app = app.clone();
         s.request = settings.request.clone();
         s.good = settings.good.clone();
+        s.fails = settings.fails;
         s.plan = plan.clone();
         s.set(if plan == Plan::Upload { Phase::Waiting } else { Phase::Idle }, &why);
     }
@@ -190,13 +191,21 @@ fn main() {
         std::thread::sleep(Duration::from_millis(500));
     }
     run_plan(&plan);
-    // After a while without a client: back to the hub it found, untouched,
-    // or (nothing bootable) the last good release once (`handoff::idle_exit`).
+    // After a while without a client: back to the hub it found, untouched
+    // (after longer waits while the hub's runs keep failing, `sb/fails`), or
+    // (nothing bootable) the last good release once (`handoff::idle_exit`).
+    if settings.fails > 0 {
+        warn!(
+            "the hub failed {} runs in a row: it boots again after {} min without a client",
+            settings.fails,
+            handoff::idle_exit_after_s(settings.fails) / 60
+        );
+    }
     let mut reinstalled = false;
     loop {
         std::thread::sleep(Duration::from_secs(5));
         let s = ST.lock().unwrap();
-        let slot = handoff::SlotNow { app: s.app.state, written: s.slot_written, select_failed: s.select_failed };
+        let slot = handoff::SlotNow { app: s.app.state, written: s.slot_written, select_failed: s.select_failed, fails: s.fails };
         let can_fetch = cfg!(feature = "https") && s.trust && s.good.is_some();
         let exit = handoff::idle_exit(slot, s.idle_s(), s.busy(), can_fetch, reinstalled);
         let good = s.good.clone();
@@ -204,7 +213,8 @@ fn main() {
         match exit {
             handoff::IdleExit::Stay => {}
             handoff::IdleExit::Boot => {
-                if let Err(e) = boot_app("no client for 10 min") {
+                let why = format!("no client for {} min", handoff::idle_exit_after_s(slot.fails) / 60);
+                if let Err(e) = boot_app(&why) {
                     warn!("{e}");
                 }
             }

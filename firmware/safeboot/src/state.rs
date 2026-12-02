@@ -70,6 +70,9 @@ pub struct State {
     pub select_failed: bool,
     /// TLS roots loaded: online installs possible (`/status` `online`).
     pub trust: bool,
+    /// The hub's failed runs in a row (`sb/fails`): the idle exit waits
+    /// `handoff::idle_exit_after_s` for them.
+    pub fails: u8,
     /// Bumped by every install start: a retry of an older one stops.
     pub job: u32,
     /// A client acted (a request other than `GET /status`): no automatic reinstall.
@@ -100,6 +103,7 @@ impl State {
             slot_written: false,
             select_failed: false,
             trust: false,
+            fails: 0,
             job: 0,
             touched: false,
             seen_s: 0,
@@ -154,11 +158,11 @@ impl State {
             Plan::Idle => "idle",
         };
         let can_boot = !self.slot_written && !self.select_failed && matches!(self.app.state, AppState::Valid | AppState::Aborted);
-        let idle_exit = can_boot.then(|| hub_update::handoff::IDLE_EXIT_S.saturating_sub(self.idle_s()));
+        let idle_exit = can_boot.then(|| hub_update::handoff::idle_exit_after_s(self.fails).saturating_sub(self.idle_s()));
         format!(
             "{{\"mode\":\"safeboot\",\"safeboot\":{},\"board\":{},\"app\":{{\"version\":{},\"state\":{}}},\"request\":{request},\
              \"good\":{},\"plan\":{},\"state\":{},\"message\":{},\"done\":{},\"total\":{},\"release\":{},\"signature\":{},\
-             \"network\":{},\"online\":{},\"idle_exit_s\":{},\"uptime_s\":{}}}",
+             \"network\":{},\"online\":{},\"failed_runs\":{},\"idle_exit_s\":{},\"uptime_s\":{}}}",
             s(crate::VERSION),
             s(&self.board),
             opt(self.app.version.as_deref()),
@@ -173,6 +177,7 @@ impl State {
             opt(self.signature),
             s(&self.network),
             self.trust,
+            self.fails,
             idle_exit.map_or("null".into(), |v| v.to_string()),
             uptime_s(),
         )
