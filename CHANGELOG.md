@@ -227,6 +227,11 @@ install instructions and the list of merged pull requests. A pre-release
 
 ### Changes
 
+- **Smaller images.** The firmware reads all JSON through one
+  deserializer, and the web UI is compressed with Zopfli at build time
+  (the same gzip for the browser, some 2 KB less): about 7.8 KB less in
+  the 4 MB Thread BR images, 5.5 KB in the 8 MB ones, 5.3 KB in the
+  Dongle Max and SLZB-06 images. Nothing changes in the web UI or the API.
 - **EmberZNet: routes right after a restart.** The hub now asks the NCP
   for a many-to-one route request as soon as the network is up (after a
   hub start, an NCP reset or the watchdog's), not 10 s or more later, so
