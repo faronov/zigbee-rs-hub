@@ -165,6 +165,10 @@ install instructions and the list of merged pull requests. A pre-release
 
 ### Changes
 
+- **EmberZNet: routes right after a restart.** The hub now asks the NCP
+  for a many-to-one route request as soon as the network is up (after a
+  hub start, an NCP reset or the watchdog's), not 10 s or more later, so
+  messages to devices behind routers find their source routes at once.
 - **Less RAM per device.** The device engine keeps one copy of each
   entity definition for every device that uses it (all devices of a
   model, and generic entities such as link quality or temperature that

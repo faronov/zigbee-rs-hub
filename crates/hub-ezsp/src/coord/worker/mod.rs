@@ -1620,6 +1620,18 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 .is_none_or(|s| !s.is_success())
             {
                 warn!("ezsp: setConcentrator: {r:?}");
+            } else {
+                // A many-to-one route request now rather than after
+                // `min_time`: routers set up source routes to the
+                // coordinator right after a hub or NCP restart.
+                match self.try_call(&Command::SetSourceRouteDiscoveryMode {
+                    mode: source_route_discovery::RESCHEDULE,
+                })? {
+                    Some(Response::SetSourceRouteDiscoveryMode { remaining }) => {
+                        debug!("ezsp: MTORR rescheduled, next in {remaining}")
+                    }
+                    r => warn!("ezsp: setSourceRouteDiscoveryMode: {r:?}"),
+                }
             }
         }
         if let Some(dbm) = self.tx_power {

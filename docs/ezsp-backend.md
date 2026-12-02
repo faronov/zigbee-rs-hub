@@ -146,8 +146,11 @@ state (configuration, endpoints, policies, multicast table) in RAM:
 7. EUI64 and the manufacturing tokens `BOARD_NAME` / `STRING`.
 8. The multicast table, written again.
 9. With the network up: network parameters, network key info and key ID,
-   `maximumPayloadLength`, the extended security bitmask, the concentrator,
-   the operator's TX power.
+   `maximumPayloadLength`, the extended security bitmask, the concentrator
+   (`setConcentrator`, then `setSourceRouteDiscoveryMode(RESCHEDULE)`: the
+   first many-to-one route request goes out at once, not `min_time` later,
+   so routers have source routes right after a hub or NCP restart; a
+   failure is only logged), the operator's TX power.
 10. `Ownership`, `Session::Up` (new epoch), `NetworkState(Up)`; then the
     callbacks that came meanwhile.
 

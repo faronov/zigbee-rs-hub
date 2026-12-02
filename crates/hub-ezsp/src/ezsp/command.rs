@@ -69,6 +69,7 @@ pub mod id {
     pub const SET_POLICY: u16 = 0x0055;
     pub const INVALID_COMMAND: u16 = 0x0058;
     pub const INCOMING_ROUTE_RECORD_HANDLER: u16 = 0x0059;
+    pub const SET_SOURCE_ROUTE_DISCOVERY_MODE: u16 = 0x005A;
     pub const LOOKUP_NODE_ID_BY_EUI64: u16 = 0x0060;
     pub const GET_MULTICAST_TABLE_ENTRY: u16 = 0x0063;
     pub const SET_MULTICAST_TABLE_ENTRY: u16 = 0x0064;
@@ -340,6 +341,13 @@ pub enum Command {
         delivery_failure_threshold: u8,
         max_hops: u8,
     },
+    /// `setSourceRouteDiscoveryMode`: the many-to-one route request
+    /// schedule ([`source_route_discovery`]). Same frame and layout in
+    /// EZSP 13 (Gecko SDK 4.4.2/4.5.0 `command-functions.h`) and ≥ 14
+    /// (Simplicity SDK 2024.12.2/2025.6.2).
+    SetSourceRouteDiscoveryMode {
+        mode: u8,
+    },
     /// ZDO Mgmt_NWK_Update_req; `duration` 0xFE is a channel change
     /// (`emberChannelChangeRequest`, Gecko SDK 4.4.6
     /// `zigbee-device-stack.h`).
@@ -497,6 +505,7 @@ impl Command {
             Command::ImportTransientKey { .. } => id::IMPORT_TRANSIENT_KEY,
             Command::ClearTransientLinkKeys => id::CLEAR_TRANSIENT_LINK_KEYS,
             Command::SetConcentrator { .. } => id::SET_CONCENTRATOR,
+            Command::SetSourceRouteDiscoveryMode { .. } => id::SET_SOURCE_ROUTE_DISCOVERY_MODE,
             Command::EnergyScanRequest { .. } => id::ENERGY_SCAN_REQUEST,
             Command::GetRandomNumber => id::GET_RANDOM_NUMBER,
             Command::GetMfgToken { .. } => id::GET_MFG_TOKEN,
@@ -615,6 +624,7 @@ impl Command {
                 w.u8(*delivery_failure_threshold);
                 w.u8(*max_hops);
             }
+            Command::SetSourceRouteDiscoveryMode { mode } => w.u8(*mode),
             Command::EnergyScanRequest {
                 target,
                 channels,
@@ -895,6 +905,9 @@ impl Command {
                 delivery_failure_threshold: r.u8()?,
                 max_hops: r.u8()?,
             },
+            id::SET_SOURCE_ROUTE_DISCOVERY_MODE => {
+                Command::SetSourceRouteDiscoveryMode { mode: r.u8()? }
+            }
             id::ENERGY_SCAN_REQUEST => Command::EnergyScanRequest {
                 target: r.u16()?,
                 channels: r.u32()?,
@@ -1082,6 +1095,12 @@ pub enum Response {
     SetConcentrator {
         status: Status,
     },
+    /// Time until the next many-to-one route request (`u32::MAX` when
+    /// discovery is off). UG100 gives milliseconds; the SDK's concentrator
+    /// CLI prints it as quarter seconds.
+    SetSourceRouteDiscoveryMode {
+        remaining: u32,
+    },
     EnergyScanRequest {
         status: Status,
     },
@@ -1193,6 +1212,7 @@ impl Response {
             Response::ImportTransientKey { .. } => id::IMPORT_TRANSIENT_KEY,
             Response::ClearTransientLinkKeys => id::CLEAR_TRANSIENT_LINK_KEYS,
             Response::SetConcentrator { .. } => id::SET_CONCENTRATOR,
+            Response::SetSourceRouteDiscoveryMode { .. } => id::SET_SOURCE_ROUTE_DISCOVERY_MODE,
             Response::EnergyScanRequest { .. } => id::ENERGY_SCAN_REQUEST,
             Response::GetRandomNumber { .. } => id::GET_RANDOM_NUMBER,
             Response::GetMfgToken { .. } => id::GET_MFG_TOKEN,
@@ -1407,6 +1427,9 @@ impl Response {
             id::SET_CONCENTRATOR => Response::SetConcentrator {
                 status: st(&mut r, Ember)?,
             },
+            id::SET_SOURCE_ROUTE_DISCOVERY_MODE => Response::SetSourceRouteDiscoveryMode {
+                remaining: r.u32()?,
+            },
             id::ENERGY_SCAN_REQUEST => Response::EnergyScanRequest {
                 status: st(&mut r, Ember)?,
             },
@@ -1550,6 +1573,7 @@ impl Response {
                 entry.write(&mut w);
             }
             Response::MaximumPayloadLength { aps_length } => w.u8(*aps_length),
+            Response::SetSourceRouteDiscoveryMode { remaining } => w.u32(*remaining),
             Response::Nop | Response::ClearTransientLinkKeys => {}
             Response::SetPolicy { status } => st(&mut w, status, Ezsp)?,
             Response::SetInitialSecurityState { status }

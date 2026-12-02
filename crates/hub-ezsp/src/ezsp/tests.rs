@@ -450,6 +450,9 @@ fn coordinator_commands() -> Vec<Command> {
             delivery_failure_threshold: 1,
             max_hops: 0,
         },
+        Command::SetSourceRouteDiscoveryMode {
+            mode: source_route_discovery::RESCHEDULE,
+        },
         Command::EnergyScanRequest {
             target: 0xFFFF,
             channels: 1 << 20,
@@ -603,6 +606,7 @@ fn coordinator_frames_round_trip_for_every_verified_version() {
             Response::SetConcentrator {
                 status: ok(ver, Ember),
             },
+            Response::SetSourceRouteDiscoveryMode { remaining: 10_000 },
             Response::EnergyScanRequest {
                 status: ok(ver, Ember),
             },
@@ -740,6 +744,20 @@ fn coordinator_frames_match_the_sdk_byte_order() {
         transient.encode_params(v(18)).unwrap(),
         hex(&format!("FF FF FF FF FF FF FF FF {zb09}"))
     );
+
+    // setSourceRouteDiscoveryMode: u8 mode, u32 remaining time, in every
+    // version.
+    for ver in [13, 18] {
+        let mode = Command::SetSourceRouteDiscoveryMode {
+            mode: source_route_discovery::RESCHEDULE,
+        };
+        assert_eq!(mode.encode_params(v(ver)).unwrap(), vec![0x02]);
+        assert_eq!(mode.frame_id(), 0x005A);
+        assert_eq!(
+            Response::decode(0x005A, v(ver), &hex("10 27 00 00")).unwrap(),
+            Response::SetSourceRouteDiscoveryMode { remaining: 10_000 }
+        );
+    }
 
     // exportKey: the context of the network key (type 1), 18 bytes.
     let ctx = "01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00";

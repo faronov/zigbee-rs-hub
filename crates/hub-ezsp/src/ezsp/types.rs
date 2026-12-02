@@ -810,6 +810,14 @@ pub mod concentrator {
     pub const HIGH_RAM: u16 = 0xFFF9;
 }
 
+/// Modes of `setSourceRouteDiscoveryMode` (`sl_zigbee_types.h`).
+pub mod source_route_discovery {
+    pub const OFF: u8 = 0x00;
+    pub const ON: u8 = 0x01;
+    /// Send a many-to-one route request now, then periodically.
+    pub const RESCHEDULE: u8 = 0x02;
+}
+
 code_type! {
     /// `EzspNetworkScanType` (u8).
     ScanType(u8) {
