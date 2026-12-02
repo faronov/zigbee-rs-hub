@@ -91,9 +91,10 @@ fn upload(mut req: Req<'_, '_>) -> Res {
     match result {
         Ok(version) => {
             info!("upload: {version} written");
-            let r = reply(req, 200, &format!("{{\"version\":{},\"rebooting\":true}}", hub_update::json::quote(&version)));
-            let _ = crate::boot_app(&format!("{version} uploaded"));
-            r
+            match crate::boot_app(&format!("{version} uploaded")) {
+                Ok(()) => reply(req, 200, &format!("{{\"version\":{},\"rebooting\":true}}", hub_update::json::quote(&version))),
+                Err(e) => error(req, 500, "failed", &format!("{version} written, not selected: {e}")),
+            }
         }
         Err(e) => {
             warn!("upload: {e}");

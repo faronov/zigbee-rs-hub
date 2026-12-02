@@ -140,8 +140,10 @@ install instructions and the list of merged pull requests. A pre-release
   every file's SHA-256) once the repository secret
   `RELEASE_MANIFEST_SIGNING_KEY` exists; the hub's online update and its
   updater check it with `keys/release-manifest-ed25519.pub.pem`
-  ([keys/README.md](keys/README.md)). Until then releases are unsigned and
-  the hubs say so.
+  ([keys/README.md](keys/README.md)) and refuse an unsigned release. A
+  tagged release fails without the committed public key or the secret (an
+  updater is never updated in the field); development builds without the
+  key report releases as `unchecked`.
 
 ### Changes
 

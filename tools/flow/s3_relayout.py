@@ -20,6 +20,10 @@ Writes into OUT_DIR:
   catalog is on demand only.
 - `parts.txt`: offset and file of each part.
 
+Only a backup with the exact 0.4.x 4 MB partition table is moved; a board
+already on the safeboot table is reported as such, any other table is
+refused (moving from it would put app code into the journal).
+
 The NVS image is made by ESP-IDF's generator (`esp_idf_nvs_partition_gen`,
 in the .embuild Python environment, or `--python`).
 """
@@ -43,6 +47,13 @@ KIB = 1024
 HUBDATA_MOVES = [(0, 0, 160 * KIB), (672 * KIB, 160 * KIB, 64 * KIB)]
 SECTOR = 4096
 NS = "hub"
+PT_OFFSET = 0x8000
+# (label, type, subtype, offset, size): the 0.4.x 4 MB table (the only one this moves from) and the
+# safeboot table (firmware/hub/partitions-4mb.csv: already moved).
+OLD_TABLE = [("nvs", 1, 2, 0x9000, 0x6000), ("phy_init", 1, 1, 0xF000, 0x1000), ("factory", 0, 0, 0x10000, 0x2E0000),
+             ("coredump", 1, 3, 0x2F0000, 0x10000), ("hubdata", 1, 0x40, 0x300000, 0x100000)]
+NEW_TABLE = [("nvs", 1, 2, 0x9000, 0x5000), ("otadata", 1, 0, 0xE000, 0x2000), ("safeboot", 0, 0, 0x10000, 0xD0000),
+             ("app", 0, 0x10, 0xE0000, 0x2E0000), ("hubdata", 1, 0x40, 0x3C0000, 0x40000)]
 
 PAGE_ACTIVE, PAGE_FULL = 0xFFFFFFFE, 0xFFFFFFFC
 T_U8, T_I8, T_U16, T_I16, T_U32, T_I32, T_U64, T_I64, T_STR = 0x01, 0x11, 0x02, 0x12, 0x04, 0x14, 0x08, 0x18, 0x21
@@ -110,6 +121,29 @@ def moved_hubdata(old: bytes) -> bytes:
     return bytes(new)
 
 
+def partition_table(flash: bytes) -> list[tuple[str, int, int, int, int]]:
+    """The partition table at 0x8000 as (label, type, subtype, offset, size) entries."""
+    out = []
+    for at in range(PT_OFFSET, PT_OFFSET + 0xC00, 32):
+        e = flash[at:at + 32]
+        if e[:2] != b"\xaa\x50":  # the end (0xFFFF) or the MD5 entry (0xEBEB)
+            break
+        ty, sub, off, size = struct.unpack_from("<BBII", e, 2)
+        out.append((e[12:28].split(b"\0")[0].decode(errors="replace"), ty, sub, off, size))
+    return out
+
+
+def check_table(flash: bytes) -> None:
+    """Refuses any backup but one with the exact 0.4.x 4 MB table: copying from another layout would put
+    app code into the journal (and the parts would overwrite the real journal at 0x3C0000)."""
+    table = partition_table(flash)
+    if table == NEW_TABLE:
+        raise Refused("already migrated: the backup has the safeboot table (firmware/hub/partitions-4mb.csv)")
+    if table != OLD_TABLE:
+        shown = ", ".join(f"{label} {off:#x}/{size:#x}" for label, _, _, off, size in table) or "none"
+        raise Refused(f"not the 0.4.x 4 MB table (nvs, phy_init, factory, coredump, hubdata 1 MiB at 0x300000): {shown}")
+
+
 def default_python() -> str:
     envs = sorted((ROOT / ".embuild/espressif/python_env").glob("idf*_env/bin/python"))
     return str(envs[-1]) if envs else sys.executable
@@ -125,6 +159,7 @@ def main(argv=None) -> int:
         flash = Path(a.backup).read_bytes()
         if len(flash) != 4 << 20:
             raise Refused(f"{a.backup}: {len(flash)} B, a 4 MB backup expected")
+        check_table(flash)
         out = Path(a.out)
         out.mkdir(parents=True, exist_ok=True)
         old_nvs = flash[OLD_NVS[0]:OLD_NVS[0] + OLD_NVS[1]]

@@ -94,7 +94,11 @@ pub fn restart_soon(ms: u64) {
 
 /// Selects the app slot and restarts into it (its image on trial).
 pub fn boot_app(why: &str) -> Result<(), String> {
-    slot::select()?;
+    if let Err(e) = slot::select() {
+        warn!("selecting the hub: {e}");
+        ST.lock().unwrap().set(Phase::Failed, &format!("selecting the hub: {e}"));
+        return Err(e);
+    }
     info!("booting the hub: {why}");
     ST.lock().unwrap().set(Phase::Rebooting, why);
     restart_soon(500);
@@ -156,8 +160,10 @@ fn main() {
         s.set(if plan == Plan::Upload { Phase::Waiting } else { Phase::Idle }, &why);
     }
     #[cfg(feature = "https")]
-    if let Err(e) = zrh_espupdate::https::set_roots(&install::roots()) {
-        warn!("TLS roots: {e}");
+    match zrh_espupdate::https::set_roots(&install::roots()) {
+        Ok(n) => info!("TLS: {n} trusted roots"),
+        // Online installs then fail with this message; uploads still work.
+        Err(e) => warn!("TLS roots: {e}"),
     }
     // lwIP before the HTTP server's socket: the network thread's Wi-Fi
     // would initialize it too, but later (a socket before it aborts).

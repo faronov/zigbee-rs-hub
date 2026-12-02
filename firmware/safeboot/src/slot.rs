@@ -5,6 +5,7 @@ use std::ffi::CStr;
 
 use esp_idf_svc::sys;
 use hub_update::handoff::{App, AppState};
+use hub_update::otadata::SlotState;
 use hub_update::image::{Check, Refused};
 
 use crate::state::ST;
@@ -34,16 +35,13 @@ pub fn app() -> App {
     let mut d: sys::esp_app_desc_t = unsafe { core::mem::zeroed() };
     let version = (unsafe { sys::esp_ota_get_partition_description(p, &mut d) } == sys::ESP_OK)
         .then(|| unsafe { CStr::from_ptr(d.version.as_ptr()) }.to_string_lossy().into_owned());
-    let mut st: sys::esp_ota_img_states_t = 0;
-    let state = match unsafe { sys::esp_ota_get_state_partition(p, &mut st) } {
-        sys::ESP_OK => match st {
-            sys::esp_ota_img_states_t_ESP_OTA_IMG_NEW | sys::esp_ota_img_states_t_ESP_OTA_IMG_PENDING_VERIFY => AppState::Trial,
-            sys::esp_ota_img_states_t_ESP_OTA_IMG_ABORTED => AppState::Aborted,
-            sys::esp_ota_img_states_t_ESP_OTA_IMG_INVALID => AppState::Empty,
-            _ => AppState::Valid,
-        },
-        // No otadata entry (the hub erased it to come here, or installed over USB).
-        _ => AppState::Valid,
+    // From the otadata entries as the bootloader reads them: a trial that
+    // failed in one sector is not taken for valid by another.
+    let state = match zrh_espupdate::ota::slot_state(0) {
+        Some(SlotState::New | SlotState::Pending) => AppState::Trial,
+        Some(SlotState::Failed) => AppState::Aborted,
+        // No entry (the hub erased otadata to come here, or installed over USB), or confirmed.
+        Some(SlotState::None | SlotState::Valid) | None => AppState::Valid,
     };
     App { version, state }
 }
@@ -52,12 +50,27 @@ fn esp(what: &str, e: sys::esp_err_t) -> Result<(), String> {
     if e == sys::ESP_OK { Ok(()) } else { Err(format!("{what}: error {e}")) }
 }
 
-/// Selects the app slot for the next boot (its image on trial).
+fn factory() -> *const sys::esp_partition_t {
+    unsafe {
+        sys::esp_partition_find_first(
+            sys::esp_partition_type_t_ESP_PARTITION_TYPE_APP,
+            sys::esp_partition_subtype_t_ESP_PARTITION_SUBTYPE_APP_FACTORY,
+            core::ptr::null(),
+        )
+    }
+}
+
+/// Selects the app slot for the next boot (its image on one trial): otadata
+/// erased first (by selecting `factory`), then one entry for the slot. A
+/// second select would write the same sequence number into the other
+/// sector, and a crash on trial would boot the image again from there
+/// (`hub_update::otadata`); call it once per boot of the hub.
 pub fn select() -> Result<(), String> {
     let p = part();
     if p.is_null() {
         return Err("no app slot".into());
     }
+    esp("esp_ota_set_boot_partition(factory)", unsafe { sys::esp_ota_set_boot_partition(factory()) })?;
     esp("esp_ota_set_boot_partition", unsafe { sys::esp_ota_set_boot_partition(p) })
 }
 
@@ -94,13 +107,13 @@ impl Writer {
     }
 
     /// After the last piece: size, SHA-256, build marker, then the whole
-    /// image in flash (`esp_ota_end`); selects it. Its version.
+    /// image in flash (`esp_ota_end`). Its version; the caller boots it
+    /// (`crate::boot_app`, which selects it once).
     pub fn finish(mut self) -> Result<String, Refused> {
         self.check.finish()?;
         let h = self.handle.take().ok_or(Refused { code: "invalid_value", message: "nothing written".into() })?;
         let fail = |m: String| Refused { code: "failed", message: m };
         esp("esp_ota_end (the image is not valid)", unsafe { sys::esp_ota_end(h) }).map_err(fail)?;
-        select().map_err(fail)?;
         ST.lock().unwrap().slot_written = false;
         Ok(self.check.version().unwrap_or_default().to_string())
     }

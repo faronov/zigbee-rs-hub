@@ -23,6 +23,10 @@ pub const ROOTS: &[&[u8]] = &[
     include_bytes!("../certs/sectigo-r46.der"),
     include_bytes!("../certs/isrg-root-x1.der"),
     include_bytes!("../certs/isrg-root-x2.der"),
+    // Let's Encrypt's next generation (2025, not yet in use): a chain
+    // change must not break updaters in the field.
+    include_bytes!("../certs/isrg-root-yr.der"),
+    include_bytes!("../certs/isrg-root-ye.der"),
     include_bytes!("../certs/digicert-g2.der"),
 ];
 

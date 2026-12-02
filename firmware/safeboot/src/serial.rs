@@ -88,10 +88,10 @@ pub fn start() {
             let sha = it.next().and_then(hub_update::unhex32);
             info!("USB console: upload of {size} B");
             match upload(size, sha) {
-                Ok(v) => {
-                    write(&format!("OK {v}\n"));
-                    let _ = crate::boot_app(&format!("{v} uploaded on the USB console"));
-                }
+                Ok(v) => match crate::boot_app(&format!("{v} uploaded on the USB console")) {
+                    Ok(()) => write(&format!("OK {v}\n")),
+                    Err(e) => write(&format!("ERR {v} written, not selected: {e}\n")),
+                },
                 Err(e) => {
                     warn!("USB console upload: {e}");
                     ST.lock().unwrap().set(Phase::Failed, &e);

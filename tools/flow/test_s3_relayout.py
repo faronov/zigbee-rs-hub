@@ -48,5 +48,35 @@ class RelayoutTests(unittest.TestCase):
         self.assertEqual(new[224 * 1024:], b"\xff" * (32 * 1024), "scratch blank")
 
 
+def flash_with(table):
+    """A 4 MB image with `table` at 0x8000 (its MD5 entry after it)."""
+    pt = b"".join(b"\xaa\x50" + struct.pack("<BBII", ty, sub, off, size) + label.encode().ljust(16, b"\0") + b"\0" * 4
+                  for label, ty, sub, off, size in table)
+    pt += b"\xeb\xeb" + b"\xff" * 14 + b"\0" * 16
+    flash = bytearray(b"\xff" * (4 << 20))
+    flash[r.PT_OFFSET:r.PT_OFFSET + len(pt)] = pt
+    return bytes(flash)
+
+
+class TableTests(unittest.TestCase):
+    def test_only_the_04x_table_is_moved(self):
+        self.assertEqual(r.partition_table(flash_with(r.OLD_TABLE)), r.OLD_TABLE)
+        r.check_table(flash_with(r.OLD_TABLE))
+        with self.assertRaisesRegex(r.Refused, "already migrated"):
+            r.check_table(flash_with(r.NEW_TABLE))
+        half = r.OLD_TABLE[:4] + [("hubdata", 1, 0x40, 0x3C0000, 0x40000)]
+        with self.assertRaisesRegex(r.Refused, "not the 0.4.x 4 MB table.*hubdata 0x3c0000/0x40000"):
+            r.check_table(flash_with(half))
+        with self.assertRaisesRegex(r.Refused, "table.*: none"):
+            r.check_table(b"\xff" * (4 << 20))
+        # main() refuses before it writes anything.
+        import tempfile, pathlib
+        with tempfile.TemporaryDirectory() as d:
+            backup = pathlib.Path(d) / "b.bin"
+            backup.write_bytes(flash_with(r.NEW_TABLE))
+            self.assertEqual(r.main([str(backup), str(pathlib.Path(d) / "out")]), 1)
+            self.assertFalse((pathlib.Path(d) / "out" / "hubdata.bin").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

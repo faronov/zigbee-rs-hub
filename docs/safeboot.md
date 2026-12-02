@@ -112,15 +112,23 @@ clear sb/req, sb/last = outcome
 3. **It installs.** Every image is checked as it arrives
    (`hub_update::image`: ESP32-S3, a `tbr-hub` image, the flash size, the
    board's PSRAM build) and as a whole (`esp_ota_end`: segments and the
-   appended SHA-256; the expected size and SHA-256), then `ota_0` is
-   selected (state `NEW`) and the updater restarts.
+   appended SHA-256; the expected size and SHA-256), then otadata is
+   erased and `ota_0` selected **once** (one entry, state `NEW`) and the
+   updater restarts. (A second select would write the same sequence number
+   into the other otadata sector, and a crash on trial would boot the image
+   a second time from it: `hub_update::otadata` models the bootloader.)
 4. **The hub boots on trial** and confirms itself after 60 s with its API
    reachable (`esp_ota_mark_app_valid_cancel_rollback`), then records
    itself as the last good release (`sb/good`). At boot it clears the
    request and keeps its outcome (`sb/last`, `firmware/status`
    `last_update`). A reset before the confirmation (crash, watchdog, power)
    makes the bootloader mark the image `ABORTED` and start the updater,
-   which installs the last good release.
+   which installs the last good release; the hub then reports that the
+   image did not confirm itself. An image that is not healthy within 10
+   minutes restarts unconfirmed (a hang that crashes nothing must not keep
+   it), and one that otadata says already failed its trial
+   (`ABORTED`/`INVALID`, read from the otadata entries themselves, never
+   taken for confirmed) restarts too.
 
 The updater **never writes** NVS, `hubdata`, the bootloader or the
 partition table; only `ota_0` and `otadata`.
@@ -134,12 +142,16 @@ the board's app file, streamed into `ota_0` in 4 KiB pieces with its size
 and SHA-256 checked. Three attempts a minute apart; the request stays in
 NVS, so a reset starts it again.
 
-- **Trust:** the TLS roots GitHub's hosts chain to
-  (`firmware/safeboot/certs/`, not ESP-IDF's bundle) and the release
+- **Trust:** the TLS roots GitHub's hosts chain to, and Let's Encrypt's
+  next roots (ISRG Root YR and YE) for a chain change in the field
+  (`firmware/safeboot/certs/`, loaded into esp-tls's global CA store; no
+  ESP-IDF bundle in the image), and the release
   manifest's Ed25519 signature against `keys/release-manifest-ed25519.pub.pem`
   (compiled in; keys/README.md). An updater with a key refuses an unsigned
   release, a bad signature and an unknown key; without a key (development
-  builds) releases are `unchecked` and the page says so.
+  builds) releases are `unchecked` and the page says so. A tagged release
+  fails without the committed key (an updater is never updated in the
+  field).
 - **Size:** the manifest is read up to 256 KiB (about 31 KB today), the
   signature 4 KiB.
 
@@ -179,7 +191,8 @@ such path; the updater's answer has `"mode": "safeboot"`).
 - **Quick resets:** 6 resets in a row each within 10 s of boot (the RST
   button, a power cycle) boot the updater.
 - **An image that never confirms:** the bootloader starts the updater,
-  which installs the last good release after 2 minutes.
+  which installs the last good release after 2 minutes. An image that is
+  not healthy within 10 minutes of its trial restarts itself unconfirmed.
 - **The updater's own idle exit:** with a valid hub image and no client
   for 10 minutes it boots the hub again.
 - **USB:** the web flasher (erase install) or esptool on the USB port; the

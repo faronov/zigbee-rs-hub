@@ -40,7 +40,9 @@ openssl pkey -in release-manifest-ed25519.pem -pubout -out keys/release-manifest
 git add keys/release-manifest-ed25519.pub.pem   # commit it: the next build checks signatures
 ```
 
-The release workflow verifies its signature with this file when both
-exist and fails on a mismatch (the secret and the committed key must be
-one pair). Release both repositories once with the secret before
-shipping a hub with the key.
+The release workflow verifies its signature with this file and fails on
+a mismatch (the secret and the committed key must be one pair). A tagged
+release fails without the committed public key or without the secret:
+the updater is never updated in the field, so one built without the key
+would never check signatures. Dry runs and CI only warn. Release both
+repositories once with the secret before shipping a hub with the key.
