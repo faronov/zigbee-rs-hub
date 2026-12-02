@@ -48,7 +48,7 @@ layout, safeboot) is the same in both.
 | Board profile | `hub_core::profile::HMG01_PLUS` (untested) |
 | Limits | `hub_core::resources::Resources::LITE`, `Resources::LITE_ZNP` (`zrh-lite-znp`: more devices) |
 | Layout | `firmware/lite/partitions.csv`, `hub_core::layout::lite` (both images) |
-| Release assets (not yet published) | per image: `<image>-<version>-full.bin` (written at 0x0) and `<image>-<version>-app.bin` (0xF0000); shared: `zrh-lite-<version>-bootloader.bin` (0x1000), `zrh-lite-<version>-partitions.bin` (0x8000). CI artifact `lite-firmware`: `zrh-lite-full.bin`, `zrh-lite-app.bin`, `zrh-lite-znp-full.bin`, `zrh-lite-znp-app.bin`, `bootloader-lite.bin`, `partitions-lite.bin` |
+| Release assets (hub 0.5.0 and later; the web flasher lists them, untested on hardware, without an install button) | per image: `<image>-<version>-full.bin` (written at 0x0) and `<image>-<version>-app.bin` (0xF0000); shared: `zrh-lite-<version>-bootloader.bin` (0x1000), `zrh-lite-<version>-partitions.bin` (0x8000). CI artifact `lite-firmware`: `zrh-lite-full.bin`, `zrh-lite-app.bin`, `zrh-lite-znp-full.bin`, `zrh-lite-znp-app.bin`, `bootloader-lite.bin`, `partitions-lite.bin` |
 
 ## What it has and what it leaves out
 
@@ -380,7 +380,7 @@ What the lite app provides for it, and what it still needs:
 
 | | |
 |---|---|
-| App slot | `ota_0` at 0xF0000, 2 880 KiB; two image families, `zrh-lite` and `zrh-lite-znp` (`CONFIG_APP_PROJECT_VER` `zrh-lite-<version>`, `zrh-lite-znp-<version>`). The updater's image rule is the prefix `zrh-lite-` (`firmware/safeboot/src/board/lite.rs`), so an upload may switch between the variants (the radio's firmware has to match); the release manifest's `hmg01-plus` entry will need one entry per variant |
+| App slot | `ota_0` at 0xF0000, 2 880 KiB; two image families, `zrh-lite` and `zrh-lite-znp` (`CONFIG_APP_PROJECT_VER` `zrh-lite-<version>`, `zrh-lite-znp-<version>`). The updater's image rule is the prefix `zrh-lite-` (`firmware/safeboot/src/board/lite.rs`), so an upload may switch between the variants (the radio's firmware has to match); the release manifest has one entry per variant (`hmg01-plus`: `zrh-lite`; `hmg01-plus-znp`: `zrh-lite-znp`) |
 | Updater slot | `factory` at 0x10000, 896 KiB (`zrh-safeboot` for the lite board: 874 704 B) |
 | Kept by both | `nvs` (namespace `zrh`: `wifi_ssid`, `wifi_pass`, `api_token`, `eth`, `wifi`, `board`; the updater reads `zrh` and its own `sb`), `hubdata` (never written by the updater) |
 | Board facts for the updater's network | `hub_core::profile::HMG01_PLUS` (LAN8720 address 0, MDC 23, MDIO 18, clock out on GPIO17, PHY power GPIO5; button GPIO35, LED GPIO14), as `firmware/safeboot/src/board/lite.rs` has them |

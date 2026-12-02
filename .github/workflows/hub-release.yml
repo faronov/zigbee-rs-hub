@@ -15,7 +15,12 @@ name: Hub release
 # edition ("devtools", tbr-hub feature dev, once firmware/hub has it: its
 # own web flasher entry), plus the tbr-bridge app; for the SONOFF
 # Dongle Max (experimental): the app for ota_1 (also the file for SONOFF's
-# web console) and the otadata sector that selects it; the ELFs of the hub
+# web console) and the otadata sector that selects it; for the HamGeek
+# HMG-01 Plus (lite edition, 4 MB classic ESP32 without PSRAM; untested on
+# hardware, listed but never installed by the web flasher, docs/hmg01-plus.md):
+# zrh-lite and zrh-lite-znp, each its full flash image and app, with the
+# bootloader and partition table they share (zrh-lite-<version>-bootloader.bin,
+# -partitions.bin; built into target-lite/); the ELFs of the hub
 # images (zigbee-rs-hub-<version>-elf.tar.zst with ELF-SHA256SUMS: a crash
 # report's ELF SHA-256 names the file that decodes its backtrace and core
 # dump; a tagged run builds with ZRH_RELEASE=1, so the images' crash
@@ -286,6 +291,16 @@ jobs:
                     cp "target/$elf" "target-devtools/$elf"
                   fi
                   (cd firmware/donglem && ../../tools/ci-retry-download.sh cargo build --release --locked)
+            # The lite edition (HMG-01 Plus, untested on hardware): one image per radio firmware, in
+            # target-lite/ (target/ holds the Dongle Max's ESP-IDF build, another sdkconfig).
+            - name: Build zrh-lite and zrh-lite-znp (lite edition, 4 MB classic ESP32 without PSRAM)
+              env:
+                  SOURCE_DATE_EPOCH: ${{ steps.meta.outputs.epoch }}
+                  CARGO_TARGET_DIR: ${{ github.workspace }}/target-lite
+              run: |
+                  set -euo pipefail
+                  (cd firmware/lite && ../../tools/ci-retry-download.sh cargo build --release --locked)
+                  (cd firmware/lite-znp && ../../tools/ci-retry-download.sh cargo build --release --locked)
             - name: No S32C1I compare-and-set in the released hub images' Rust code
               env:
                   BOARDS: ${{ steps.meta.outputs.boards }}
@@ -329,7 +344,7 @@ jobs:
                   [ "${{ steps.meta.outputs.signed }}" = true ] || unsigned=(--unsigned)
                   python3 tools/release-images.py --version "${{ steps.meta.outputs.version }}" --tag "${{ steps.meta.outputs.tag }}" \
                     --commit "$GITHUB_SHA" --date "${{ steps.meta.outputs.date }}" --toolchain "$toolchain" \
-                    --boards "${{ steps.meta.outputs.boards }}" --elf-archive "${unsigned[@]}" --out dist
+                    --boards "${{ steps.meta.outputs.boards }}" --lite --elf-archive "${unsigned[@]}" --out dist
                   ls -l dist
             # A tagged release with the secret (without it the meta step failed it or, ALLOW_UNSIGNED=1,
             # marked it unsigned).
