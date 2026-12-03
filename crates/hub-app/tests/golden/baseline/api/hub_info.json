@@ -31,6 +31,7 @@
     "diagnostics",
     "topology",
     "paths",
+    "health",
     "change_channel",
     "reset",
     "energy_scan",

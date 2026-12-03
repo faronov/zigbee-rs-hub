@@ -147,6 +147,7 @@ progress{width:12em}
 <p class="mut">The coordinator's tables, then every router asked for its neighbours (Mgmt_Lqi) and routes. Lines: LQI as each side reports it (A/B when they differ), green ≥ 150, orange ≥ 80, red below, thicker is better; dashed: an end device and its parent. Actual routes: the path each device's frames took to the coordinator, from the traffic (Route Records, last hops; no scan): a wide band, strong when learned in the last 15 min, faint when older, dotted where hops between are unknown. Tap a device for its links and routes.</p>
 <div id="mp"></div><div id="mpd"></div><div id="mpl"></div></section>
 </div>
+<div data-tab="health" data-title="Health" data-mod="health" class="tab"></div>
 <div data-tab="auto" data-title="Automations" class="tab">
 <section class="card"><h2>Automations</h2><p id="aut" class="mut"></p><ul class="ents" id="aul"></ul></section>
 <section class="card"><h2 id="auh">New automation</h2>
@@ -364,6 +365,7 @@ function onEvent(e){
 // advanced:end
  case"permit_join":pjEnd=Date.now()+e.remaining_s*1000;pjTick();break;
  case"device_network":nlog.push(e);if(nlog.length>32)nlog.shift();nlDraw();break;
+ case"health":uiDo("health",()=>hhEv(e));break;
  case"store_refused":toast(((devs[e.device]||{}).name||e.device)+": storage full, the device is not saved");break;
  case"store":stBan(e);if(e.state=="full")toast("Storage full: new devices and settings are not saved");break;
  case"network_state":case"network_updated":call("network/info").then(setNet).catch(()=>{});break;

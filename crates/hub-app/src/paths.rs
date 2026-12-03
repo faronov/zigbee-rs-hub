@@ -250,6 +250,17 @@ impl Paths {
         }
     }
 
+    /// What [`crate::health`] needs of `nwk` after a frame or a Route
+    /// Record: the hash of its current path
+    /// ([`path_hash`](crate::health::path_hash); `None`: not known) and the
+    /// neighbour its LQI and RSSI averages are of (`None`: not known).
+    pub fn route_of(&self, nwk: u16) -> Option<(Option<u32>, Option<u16>)> {
+        let e = &self.entries[self.entries.binary_search_by_key(&nwk, |e| e.nwk).ok()?];
+        let hash = e.path().map(|(p, ..)| crate::health::path_hash(&p));
+        let link = if e.sampled { Some(e.link) } else { e.current_hop() };
+        Some((hash, link.filter(|l| *l != NONE)))
+    }
+
     /// Devices it holds now.
     pub fn len(&self) -> usize {
         self.entries.len()
@@ -378,6 +389,13 @@ impl Snapshot {
             }
         }
         out
+    }
+
+    /// The current path of `nwk` (`[device, …relays, 0]`), whether every
+    /// hop is known, and since when, s.
+    pub fn path_of(&self, nwk: u16) -> Option<(Vec<u16>, bool, u32)> {
+        let e = &self.entries[self.entries.binary_search_by_key(&nwk, |e| e.nwk).ok()?];
+        e.path().map(|(p, exact, at)| (p, exact, self.now.saturating_sub(at)))
     }
 
     /// Every short address on a path, the coordinator first.

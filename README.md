@@ -1119,7 +1119,11 @@ restart), `network/diagnostics` (NCP status incl. PTA, DIAG counters, frame
 counters, host link counters), `network/topology` (map from the
 coordinator's tables and Mgmt_Lqi/Mgmt_Rtg over the air), `network/paths`
 (the passive map: each device's path from the traffic, no airtime;
-[docs/network-map.md](docs/network-map.md)),
+[docs/network-map.md](docs/network-map.md)), `network/health` and
+`devices/health` (each device's hourly LQI/RSSI, route changes, rejoins
+and failed deliveries, a weak-link flag, the NCP's counters, tables and
+energy scans, a score with its reasons; the web UI's Health tab;
+[docs/network-health.md](docs/network-health.md)),
 `network/backup` / `network/backup/last` / `network/restore` (Open ZigBee
 Coordinator Backup, as zigpy/ZHA and Z2M write it; restore in device batches to a
 fresh NCP), `network/reset` (confirm `RESET`: automatic backup, leave,

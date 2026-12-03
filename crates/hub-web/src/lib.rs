@@ -46,8 +46,8 @@ pub const PAGE_BUDGET: usize = 44 * 1024;
 /// Catalog, the ZCL console, Updates, the migration wizard, the device
 /// page's diagnostics (each raised by 1 KiB for the headroom above; the
 /// diagnostics again from 3 KiB for the crash reports' text, some 1 KiB),
-/// the Zigbee radio card, the install codes (Network).
-pub const MODULE_BUDGETS: [(&str, usize); 8] = [
+/// the Zigbee radio card, the install codes (Network), the Health tab.
+pub const MODULE_BUDGETS: [(&str, usize); 9] = [
     ("conv", 4 * 1024),
     ("catalog", 5 * 1024),
     ("zcl", 5 * 1024),
@@ -56,6 +56,7 @@ pub const MODULE_BUDGETS: [(&str, usize); 8] = [
     ("diag", 4 * 1024),
     ("radio", 3 * 1024),
     ("icode", 3 * 1024),
+    ("health", 6 * 1024),
 ];
 
 /// Budget of the page and all its modules, compressed, in every variant
@@ -180,6 +181,7 @@ mod tests {
             "ui/diag.html" => include_str!("../web/ui/diag.html"),
             "ui/radio.html" => include_str!("../web/ui/radio.html"),
             "ui/icode.html" => include_str!("../web/ui/icode.html"),
+            "ui/health.html" => include_str!("../web/ui/health.html"),
             _ => panic!("no web/{name}"),
         }
         .to_string()
@@ -443,6 +445,7 @@ for(const order of [S.modules,S.modules.slice().reverse()]){
                     "diag" => "crShow",
                     "radio" => "rdLoad",
                     "icode" => "iqOpen",
+                    "health" => "hhEv",
                     _ => "otEv",
                 });
             }
@@ -762,7 +765,7 @@ for(const t of TABS)onTab[t.dataset.tab]=()=>shown.push(t.dataset.tab);
             r##"
 const eq=(a,b)=>{a=JSON.stringify(a);b=JSON.stringify(b);if(a!==b)throw new Error(a+" != "+b)};
 const D="zb:00158d0001000001",ids=TABS.map(t=>t.dataset.tab);
-eq(ids,["devices","groups","gp","conv","zcl","catalog","map","auto","ota","settings"]);
+eq(ids,["devices","groups","gp","conv","zcl","catalog","map","health","auto","ota","settings"]);
 // Route → page.
 eq(route("#/devices"),{t:"devices",d:null,g:null});
 eq(route("#/device/"+D),{t:"devices",d:D,g:null});
@@ -781,7 +784,7 @@ const go=h=>{location.hash=h;shown=[];tabs(1);const l=NAV.children,on=l.filter(x
  if(l.some(x=>x.tag!="a")||on.length!=1||!on[0].c.has("on")||l.filter(x=>x.c.has("on")).length!=1)throw Error(h+": one current link");
  return[on[0].textContent,TABS.filter(t=>!t.c.has("hide")).map(t=>t.dataset.tab).join(),shown.join()]};
 eq(go("#/map"),["Map","map","map"]);
-eq(NAV.children.map(x=>x.a.href),["#/devices","#/groups","#/gp","#/conv","#/catalog","#/map","#/auto","#/settings"]);
+eq(NAV.children.map(x=>x.a.href),["#/devices","#/groups","#/gp","#/conv","#/catalog","#/map","#/health","#/auto","#/settings"]);
 eq(go("#/device/"+D),["Devices","devices","devices"]);
 eq(go("#device/"+D),["Devices","devices","devices"]);
 eq(go("#/group/4097"),["Groups","groups","groups"]);
@@ -790,7 +793,7 @@ eq(go("#/nope"),["Devices","devices","devices"]);
 eq(go("#/ota"),["Devices","devices","devices"]);
 hub={ota:true,developer_mode:true};
 eq(go("#/ota"),["Updates","ota",""]);
-eq(NAV.children.map(x=>x.a.href).join(" "),"#/devices #/groups #/gp #/conv #/zcl #/catalog #/map #/auto #/ota #/settings");
+eq(NAV.children.map(x=>x.a.href).join(" "),"#/devices #/groups #/gp #/conv #/zcl #/catalog #/map #/health #/auto #/ota #/settings");
 // Clicks: the current link again reloads its tab in the page; another
 // link, or a modified click, is the browser's (no preventDefault).
 const click=(h,x)=>{const ev=Object.assign({button:0,preventDefault(){ev.p=1}},x);shown=[];NAV.children.find(l=>l.a.href==h).on.click(ev);return[!!ev.p,shown.join()]};
@@ -804,6 +807,58 @@ eq(dA("zb:00158d00010000ff"),"zb:00158d00010000ff");eq(dA(D,"Plug").textContent,
 "##
         );
         assert!(node(&js, page), "routes and links");
+    }
+
+    /// The Health tab (`health` module, run in Node with a fake DOM) draws
+    /// the synthetic network of hub-app's health goldens: the score and
+    /// its reasons, a row per device sorted weak links first and by any
+    /// column, a device's hours, the counters and the energy scans.
+    #[test]
+    fn the_health_tab_draws_the_goldens() {
+        let m = src("ui/health.html");
+        let js = format!(
+            "{}\n{}\n{}",
+            r##"
+const E=t=>({tag:t,a:{},k:[],style:{},offsetParent:1,setAttribute(k,v){this.a[k]=String(v)},append(...x){this.k.push(...x.filter(y=>y!=null&&y!==""))},
+ set innerHTML(v){this.h=v},set textContent(v){this.k=v||v===0?[String(v)]:[]},get textContent(){return this.k.map(x=>typeof x=="object"?x.textContent:String(x)).join("")}});
+const box={},$=s=>box[s]||(box[s]=E(s)),document={createElementNS:(ns,t)=>E(t)},mkSvg=()=>Object.assign(E("svg"),{namespaceURI:"svg"});
+const el=(t,a,...k)=>{const e=E(t);for(const x in a||{})if(x=="onclick")e.onclick=a[x];else e.a[x]=a[x];e.append(...k);return e};
+const kv=(b,rows)=>{b.textContent="";for(const[k,v]of rows)if(v!=null&&v!==""&&v!==false)b.append(el("dt",{},k),el("dd",{},String(v)))};
+const hex=(n,w)=>"0x"+n.toString(16).toUpperCase().padStart(w,"0"),ago=t=>t?"ago":"never",dur=s=>s+" s",dA=(id,t)=>t,toast=m=>{throw Error(m)},busy=(b,p)=>p,act=()=>Promise.resolve({}),onTab={};
+let jobEnd=()=>{},jobStart=()=>Promise.resolve();
+const G0=JSON.parse(require("fs").readFileSync(0,"utf8")),G={net:G0.net.result,dev:G0.dev.result},calls=[];
+const call=(t,p)=>{calls.push([t,p]);return Promise.resolve(t=="network/health"?Object.assign({},G.net,{devices:p.offset?G.net.devices.slice(5):G.net.devices.slice(0,5),offset:p.offset||0,next:p.offset?null:5}):G.dev)};
+"##,
+            script(&m),
+            r##"
+const rows=()=>$("#hhd").k.slice(1).filter(r=>r.k.length==8),name=r=>r.k[0].k[0];
+(async()=>{
+ await onTab.health();
+ const eq=(a,b)=>{a=JSON.stringify(a);b=JSON.stringify(b);if(a!==b)throw Error(a+" != "+b)};
+ eq(calls.map(c=>c[1].offset),[0,5]);
+ eq($("#hhs").textContent,"58fair");
+ eq($("#hhw").k.map(l=>l.k[0].textContent),["weak links","requests not delivered"]);
+ // Weak links first (the most reasons, then the lowest LQI), then the
+ // others, the lowest LQI first.
+ eq(rows().map(name),["Garage door","Bedroom thermostat","Garden light","Office lamp","Hallway motion","Kitchen plug","Living room plug","Balcony sensor"]);
+ eq($("#hhc").textContent,"8, 4 weak");
+ // By LQI, highest first; again: lowest first.
+ const th=k=>$("#hhd").k[0].k.find(h=>h.textContent.startsWith(k));
+ th("LQI").onclick();eq(name(rows()[0]),"Living room plug");
+ th("LQI").onclick();eq(name(rows()[0]),"Balcony sensor");
+ // A device's hours under its row.
+ rows()[1].onclick();await new Promise(r=>setTimeout(r,0));
+ if(!box["#hhx"]||!$("#hhx").k.length)throw Error("no hours");
+ eq($("#hhk").k.length,1+G.net.counters.items.length);
+ if(!$("#hhg").k.length)throw Error("no energy chart");
+})().catch(e=>{console.error(e);process.exit(1)});
+"##
+        );
+        let net = include_str!("../../hub-app/tests/golden/baseline/health/network_health.json");
+        let dev = include_str!("../../hub-app/tests/golden/baseline/health/device_health.json");
+        // The goldens are result frames.
+        let input = format!("{{\"net\":{net},\"dev\":{dev}}}");
+        assert!(node(&js, &input), "the health tab");
     }
 
     /// The network map's "Actual routes" overlay (`drawMap`, run in Node

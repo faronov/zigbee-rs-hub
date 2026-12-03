@@ -33,6 +33,7 @@ use crate::crash;
 use crate::jobs::{self, Lane};
 use crate::jw::{Jw, oom};
 use crate::ocb;
+use crate::health::{Health, Member, Sampled, View};
 use crate::paths::Paths;
 use crate::platform::Platform;
 use crate::topology::{self, Known, ScanOpts};
@@ -55,6 +56,9 @@ pub const TYPES: &[&str] = &[
     "network/diagnostics",
     "network/topology",
     "network/paths",
+    "network/health",
+    "network/health/set",
+    "devices/health",
     "network/backup",
     "network/backup/last",
     "network/backup/replaced",
@@ -96,6 +100,12 @@ pub const TZ_NAME_KEY: &str = "cfg/tz_name";
 pub const NTP_KEY: &str = "cfg/ntp";
 /// Host store key of the developer mode (present: on).
 pub const DEVELOPER_KEY: &str = "cfg/dev";
+/// Host store key of the network health settings (`network/health/set`):
+/// `{"light_scan_h": n}`.
+pub const HEALTH_KEY: &str = "cfg/health";
+/// The session of the hub's own jobs (the health sample, the light scan):
+/// no client's, their frames go nowhere.
+pub const INTERNAL_SESSION: SessionId = 1 << 41;
 
 /// Host store key of the last complete backup: the OCB file with its
 /// devices packed (`ocb::pack`, ~30 B each), in parts when it is large
@@ -173,6 +183,13 @@ pub struct Ctx<'a> {
     pub known: &'a dyn Fn() -> Vec<Known>,
     /// Application facts for `hub/system`.
     pub app_facts: &'a dyn Fn() -> J,
+    /// The engine's Zigbee devices for the health page, sorted by IEEE.
+    pub members: &'a dyn Fn() -> Vec<Member>,
+    /// The hub's delivery counters (`app.aps` `delivered`, `not_delivered`).
+    pub aps: (u64, u64),
+    /// The host store's state as the app last announced it (`store`
+    /// events: back to `ok` only below 75 %); `None` before the first.
+    pub store_state: Option<&'static str>,
     /// Delivery of job results.
     pub out: Out,
     /// Wall clock, s.
@@ -248,8 +265,14 @@ pub struct Admin {
     /// The passive network map: the app thread feeds it, a map scan reads
     /// it at its end.
     pub paths: Arc<Mutex<Paths>>,
-    /// The largest `network/paths` reply.
+    /// The largest `network/paths` reply (and `network/health` page).
     pub paths_reply_bytes: usize,
+    /// The network's health: the app thread feeds it, the health jobs
+    /// add the NCP's counters and energy scans.
+    pub health: Arc<Mutex<Health>>,
+    /// Nothing waits on the radio now (no APS request in flight, joining
+    /// closed, no other job): the light scan goes on only then.
+    pub idle: Arc<AtomicBool>,
     /// Its remote radio's link (`None`: the board's own radio).
     #[cfg(feature = "remote-radio")]
     pub remote: Option<hub_link::TcpLink>,
@@ -300,6 +323,9 @@ fn raw_frame(id: u64, json_text: &str) -> Result<String, ApiError> {
 }
 
 type Job = Box<dyn FnOnce(&Out) -> Result<Reply, ApiError> + Send>;
+
+/// The `network/health` answer a health job writes once it has sampled.
+type HealthAnswer = Box<dyn FnOnce(&Health) -> Result<String, ApiError> + Send>;
 
 /// Result of a job.
 pub enum Reply {
@@ -823,6 +849,11 @@ impl Admin {
             backend: None,
             paths: Arc::new(Mutex::new(Paths::new(hub_core::resources::Resources::for_psram(1).passive_paths))),
             paths_reply_bytes: hub_core::resources::Resources::for_psram(1).paths_reply_bytes(),
+            health: Arc::new(Mutex::new(Health::new(
+                hub_core::resources::Resources::for_psram(1).health_devices,
+                hub_core::resources::Resources::for_psram(1).health_hours,
+            ))),
+            idle: Arc::default(),
             #[cfg(feature = "remote-radio")]
             remote: None,
         }
@@ -848,7 +879,7 @@ impl Admin {
     /// `hub/info` `maintenance`: what this hub and its NCP (`caps`)
     /// support.
     pub fn features(&self, caps: Option<&Capabilities>) -> Vec<&'static str> {
-        let mut f = vec!["diagnostics", "topology", "paths", "change_channel", "reset"];
+        let mut f = vec!["diagnostics", "topology", "paths", "health", "change_channel", "reset"];
         if let Some(c) = caps {
             for (has, name) in [
                 (c.radio.energy_scan, "energy_scan"),
@@ -912,6 +943,13 @@ impl Admin {
                 Err(e) => Err(e),
             },
             "network/paths" => return vec![self.passive_map(&ctx, id).unwrap_or_else(|e| frame(id, Err(e)))],
+            "network/health" => match flag(v, "refresh", false) {
+                Ok(true) => return self.health_job(&ctx, sid, Some((id, v))),
+                Ok(false) => return vec![self.health_reply(&ctx, id, v).unwrap_or_else(|e| frame(id, Err(e)))],
+                Err(e) => Err(e),
+            },
+            "devices/health" => return vec![self.device_health(&ctx, id, v).unwrap_or_else(|e| frame(id, Err(e)))],
+            "network/health/set" => self.set_health(&**ctx.records, v),
             "network/jobs" => {
                 let r = self.board.lock().unwrap().list_frame(id);
                 return vec![r.unwrap_or_else(|e| frame(id, Err(e)))];
@@ -953,7 +991,8 @@ impl Admin {
         let mut v = self.platform.as_ref().map(|p| p.system()).unwrap_or_else(|| json!({}));
         if let Some(o) = v.as_object_mut() {
             o.insert("app".into(), (ctx.app_facts)());
-            let (store, ncp) = ctx.records.system(ctx.status);
+            let (mut store, ncp) = ctx.records.system(ctx.status);
+            remembered_state(&mut store, &ctx.records.stats(), ctx.store_state);
             o.insert("store".into(), store);
             o.insert("ncp".into(), ncp);
             o.insert("time".into(), ctx.now_s.into());
@@ -1440,7 +1479,7 @@ impl Admin {
     #[allow(clippy::too_many_arguments)]
     fn launch(&mut self, kind: &'static str, background: bool, passes: u32, estimate: Duration, out: Out, sid: SessionId, id: u64, body: jobs::BgBody) -> Vec<String> {
         // Reads and settings do not wait for a scan.
-        let lane = if !background && matches!(kind, "diagnostics" | "TX power" | "install code") { Lane::Light } else { Lane::Heavy };
+        let lane = if !background && matches!(kind, "diagnostics" | "TX power" | "install code" | "health") { Lane::Light } else { Lane::Heavy };
         let (job, cancel) = match self.board.lock().unwrap().start(lane, kind, background, passes, estimate) {
             Ok(j) => j,
             Err(e) => return vec![frame(id, Err(e))],
@@ -1500,6 +1539,7 @@ impl Admin {
                 };
                 let wifi = self.platform.as_ref().and_then(|p| p.wifi_channel());
                 let est = scan_estimate(mask, duration);
+                let health = self.health.clone();
                 self.start_bg(
                     "energy_scan",
                     passes,
@@ -1527,6 +1567,15 @@ impl Admin {
                                 bg.partial(&text);
                             }
                         }
+                        // The health page's history of scans.
+                        let seen: Vec<(u8, u8, u8)> = (11u8..=26)
+                            .filter(|c| mask & (1 << c) != 0 && done > 0)
+                            .map(|c| {
+                                let a = agg[usize::from(c - 11)];
+                                (c, (a.0 / done) as u8, a.1)
+                            })
+                            .collect();
+                        health.lock().unwrap().scan(&seen, false);
                         Ok(text)
                     }),
                 )
@@ -1678,6 +1727,153 @@ impl Admin {
             notes.push("no device heard yet");
         }
         snap.reply(id, &known, coord_ieee, ctx.now_s, &notes, self.paths_reply_bytes)
+    }
+
+    /// What `network/health` notes of this backend and the samples.
+    fn health_notes(&self, health: &Health) -> Vec<&'static str> {
+        let mut notes: Vec<&'static str> = Vec::new();
+        notes.extend(match self.backend {
+            Some(BackendKind::Ezsp) => Some("EmberZNet names no last hop: a device's LQI and RSSI are its last relay's once its Route Record says it is relayed"),
+            Some(BackendKind::Zrhp) => Some("the zigbee-rs NCP sends no Route Records yet: route changes are changes of a device's last hop"),
+            Some(BackendKind::Znp) => Some("Z-Stack reports no RSSI and few NCP counters: the hub's own delivery counters stand in"),
+            None => None,
+        });
+        if !health.sampled() {
+            notes.push("the NCP's counters are read five minutes after the start, then hourly (refresh reads them now)");
+        }
+        notes
+    }
+
+    /// `network/health` at once: the network and a page of devices
+    /// (`offset`, `limit`), within the reply limit.
+    fn health_reply(&self, ctx: &Ctx<'_>, id: u64, v: &J) -> Result<String, ApiError> {
+        let (offset, limit) = (num::<usize>(v, "offset")?.unwrap_or(0), num::<usize>(v, "limit")?);
+        let members = (ctx.members)();
+        let snap = self.paths.lock().unwrap().snapshot();
+        let channel = ctx.status.network.as_ref().map(|n| n.channel);
+        let h = self.health.lock().unwrap();
+        let notes = self.health_notes(&h);
+        let view = View { members: &members, paths: Some(&snap), channel, now_s: ctx.now_s, notes: &notes };
+        h.reply(id, &view, offset, limit, self.paths_reply_bytes)
+    }
+
+    /// `devices/health`: one device with every hour of its ring.
+    fn device_health(&self, ctx: &Ctx<'_>, id: u64, v: &J) -> Result<String, ApiError> {
+        let dev = need(text(v, "device")?, "device")?;
+        let members = (ctx.members)();
+        let m = members.iter().find(|m| m.id == dev).ok_or_else(|| ApiError::new("not_found", format!("no Zigbee device {dev}")))?;
+        let snap = self.paths.lock().unwrap().snapshot();
+        let channel = ctx.status.network.as_ref().map(|n| n.channel);
+        let view = View { members: &members, paths: Some(&snap), channel, now_s: ctx.now_s, notes: &[] };
+        self.health.lock().unwrap().device_reply(id, m, &view)
+    }
+
+    /// `network/health/set`: `light_scan_h` (0 off, 1–24: the periodic
+    /// light scan's interval), kept in the host store.
+    fn set_health(&mut self, kv: &dyn KvStore, v: &J) -> Result<J, ApiError> {
+        let h: u8 = need(num(v, "light_scan_h")?, "light_scan_h")?;
+        if h > 24 {
+            return Err(bad("light_scan_h: 0 (off) to 24"));
+        }
+        let text = format!("{{\"light_scan_h\":{h}}}");
+        kv::with(kv, |s| s.put(HEALTH_KEY, text.as_bytes())).map_err(|e| ApiError::new("failed", format!("not stored: {e}")))?;
+        self.health.lock().unwrap().light_scan_h = h;
+        Ok(json!({"light_scan_h": h}))
+    }
+
+    /// The health settings from the host store (at the start).
+    pub fn load_health(&mut self, kv: &dyn KvStore) {
+        let v = kv::with(kv, |s| s.get(HEALTH_KEY)).and_then(|b| serde_json::from_slice::<J>(&b).ok());
+        if let Some(h) = v.as_ref().and_then(|v| v["light_scan_h"].as_u64()).filter(|h| *h <= 24) {
+            self.health.lock().unwrap().light_scan_h = h as u8;
+        }
+    }
+
+    /// A health sample on the light lane: the NCP's counters and the
+    /// coordinator's tables into [`Self::health`]; with `reply` (request
+    /// `id` and its frame) the `network/health` answer follows it.
+    fn health_job(&mut self, ctx: &Ctx<'_>, sid: SessionId, reply: Option<(u64, &J)>) -> Vec<String> {
+        let net = ctx.net.clone();
+        let health = self.health.clone();
+        let aps = ctx.aps;
+        let (id, answer) = match reply {
+            Some((id, v)) => {
+                let page = match (num::<usize>(v, "offset"), num::<usize>(v, "limit")) {
+                    (Ok(o), Ok(l)) => (o.unwrap_or(0), l),
+                    (Err(e), _) | (_, Err(e)) => return vec![frame(id, Err(e))],
+                };
+                let members = (ctx.members)();
+                let paths = self.paths.clone();
+                let channel = ctx.status.network.as_ref().map(|n| n.channel);
+                let notes = self.health_notes(&health.lock().unwrap());
+                let (now_s, max) = (ctx.now_s, self.paths_reply_bytes);
+                let answer: HealthAnswer = Box::new(move |h| {
+                    let snap = paths.lock().unwrap().snapshot();
+                    let view = View { members: &members, paths: Some(&snap), channel, now_s, notes: &notes };
+                    h.reply(id, &view, page.0, page.1, max)
+                });
+                (id, Some(answer))
+            }
+            None => (0, None),
+        };
+        self.spawn("health", ctx.out.clone(), sid, id, move |_| {
+            take_sample(&*net, &health, aps);
+            let h = health.lock().unwrap();
+            match answer {
+                Some(a) => a(&h).map(Reply::Frame),
+                None => Ok(Reply::Frame(String::new())),
+            }
+        })
+    }
+
+    /// The hourly health sample (the app's tick): nothing when a light job
+    /// runs, the next tick tries again.
+    pub fn health_sample(&mut self, net: &Arc<dyn NetworkAdmin>, out: Out, aps: (u64, u64)) {
+        let health = self.health.clone();
+        let net = net.clone();
+        let r = self.spawn("health", out, INTERNAL_SESSION, 0, move |_| {
+            take_sample(&*net, &health, aps);
+            Ok(Reply::Frame(String::new()))
+        });
+        if !r.is_empty() {
+            log::debug!("health: sample not taken now (a light job runs)");
+        }
+    }
+
+    /// The periodic light scan (heavy lane, the app's tick): each channel
+    /// alone at the shortest duration (15.36 ms × 3), the network's first,
+    /// half a second apart, each only while [`Self::idle`] (up to a minute
+    /// each; else it ends there and keeps what it has).
+    pub fn light_scan(&mut self, net: &Arc<dyn NetworkAdmin>, out: Out) {
+        let health = self.health.clone();
+        let idle = self.idle.clone();
+        let net = net.clone();
+        let r = self.spawn("light_scan", out, INTERNAL_SESSION, 0, move |_| {
+            let own = current_channel(&*net);
+            let order = own.into_iter().chain((11u8..=26).filter(|c| Some(*c) != own));
+            let mut seen: Vec<(u8, u8, u8)> = Vec::new();
+            'channels: for c in order {
+                let t = std::time::Instant::now();
+                while !idle.load(Ordering::Relaxed) {
+                    if t.elapsed() > Duration::from_secs(60) {
+                        break 'channels;
+                    }
+                    std::thread::sleep(Duration::from_secs(1));
+                }
+                match net.energy_scan(1 << c, 1) {
+                    Ok(r) => seen.extend(r.iter().filter(|e| e.channel == c).map(|e| (c, e.energy, e.energy))),
+                    Err(e) if matches!(e.meaning(), CoordError::Unsupported) => break,
+                    Err(e) => warn!("health: light scan of channel {c}: {e}"),
+                }
+                std::thread::sleep(LIGHT_SCAN_GAP);
+            }
+            info!("health: light scan, {} channels", seen.len());
+            health.lock().unwrap().scan(&seen, true);
+            Ok(Reply::Frame(String::new()))
+        });
+        if !r.is_empty() {
+            log::debug!("health: light scan not started now (a heavy job runs)");
+        }
     }
 
     fn job_topology(&mut self, ctx: Ctx<'_>, sid: SessionId, id: u64, q: TopologyReq) -> Vec<String> {
@@ -1980,6 +2176,26 @@ fn note_name(n: u8) -> &'static str {
         .unwrap_or("unknown")
 }
 
+/// `hub/system` `store.state` as the `store` events last announced it
+/// (`was`): `almost_full` stays until the fill is below 75 %, so a client
+/// that connects sees the state the others were told.
+fn remembered_state(store: &mut J, j: &hub_store::JournalStats, was: Option<&'static str>) {
+    if let Some(o) = store.as_object_mut() {
+        o.insert("state".into(), crate::backend::store_state(j, was).into());
+    }
+}
+
+/// The NCP's counters and the coordinator's tables (and capacities) into
+/// `health`, with the hub's delivery counters `aps` (a job thread: the
+/// reads block).
+fn take_sample(net: &dyn NetworkAdmin, health: &Mutex<Health>, aps: (u64, u64)) {
+    let d = net.diagnostics(0xFF, false);
+    let t = net.coordinator_tables(true);
+    let caps = net.status().and_then(|s| s.caps);
+    let sample = Sampled::new(&d, &t, caps.as_deref(), aps);
+    health.lock().unwrap().sample(&sample);
+}
+
 /// The NCP's network state as the backend reports it now.
 fn network_state(net: &dyn NetworkAdmin) -> NetState {
     net.status().map_or(NetState::None, |s| s.network_state)
@@ -1999,6 +2215,10 @@ fn replace<T>(net: &dyn NetworkAdmin, records: &dyn Records, f: impl FnOnce() ->
     records.replaced(now.as_ref().map(|(o, e)| (o, *e)));
     r
 }
+
+/// Between two channels of the light scan: the radio back on the
+/// network's channel.
+const LIGHT_SCAN_GAP: Duration = Duration::from_millis(if cfg!(test) { 1 } else { 500 });
 
 /// Heap a job needs besides its stack (its result, frames in flight).
 const JOB_HEAP_RESERVE: usize = 16 * 1024;
@@ -2238,6 +2458,87 @@ mod tests {
             let a = ncp_error("x", hub_ncp::coord::coord_error(e.clone()));
             assert_eq!((a.code, a.message), want, "{e:?}");
         }
+    }
+
+    /// `hub/system` `store.state` keeps the state the `store` events
+    /// announced (back to `ok` below 75 %), not the fill's alone.
+    #[test]
+    fn the_system_store_state_is_the_announced_one() {
+        let j = |used: u32| hub_store::JournalStats {
+            sectors: 8,
+            live_sectors: 4,
+            generation: 0,
+            appended: 0,
+            torn: 0,
+            used_bytes: used,
+            capacity_bytes: 1000,
+            extended: false,
+            refused: 0,
+            refusing: false,
+            unavailable: None,
+        };
+        let state = |used, was| {
+            let mut v = crate::backend::store_facts(false, &j(used));
+            remembered_state(&mut v, &j(used), was);
+            v["state"].clone()
+        };
+        assert_eq!(crate::backend::store_facts(false, &j(770))["state"], "ok", "the fill alone");
+        assert_eq!(state(770, Some("almost_full")), "almost_full");
+        assert_eq!(state(770, Some("ok")), "ok");
+        assert_eq!(state(770, None), "ok");
+        assert_eq!(state(740, Some("almost_full")), "ok");
+        assert_eq!(state(810, Some("ok")), "almost_full");
+    }
+
+    /// The periodic light scan: every channel alone at the shortest
+    /// duration, the network's first, each only while the radio is idle;
+    /// kept as a light scan in the health's history.
+    #[test]
+    fn the_light_scan_takes_a_channel_at_a_time_while_idle() {
+        struct Net(Mutex<Vec<(u32, u8)>>);
+        impl NetworkAdmin for Net {
+            fn status(&self) -> Option<CoordStatus> {
+                let network = hub_coord::NetworkParams { pan_id: 1, ext_pan_id: [2; 8], channel: 25, nwk_update_id: 0, key_seq: 0, tx_power: None };
+                Some(CoordStatus {
+                    session: hub_coord::SessionState::Ready,
+                    epoch: None,
+                    ncp: None,
+                    caps: None,
+                    network_state: NetState::Up,
+                    network: Some(network),
+                    ownership: NetworkOwnership::Unknown,
+                    permit_join_s: 0,
+                })
+            }
+            fn energy_scan(&self, mask: u32, exp: u8) -> Result<Vec<EnergyChannel>, CoordError> {
+                self.0.lock().unwrap().push((mask, exp));
+                let channel = mask.trailing_zeros() as u8;
+                Ok(vec![EnergyChannel { channel, max_rssi_dbm: -90, energy: channel * 2 }])
+            }
+        }
+        let net = Arc::new(Net(Mutex::default()));
+        let mut a = Admin::new(None, "test".into());
+        let out: Out = Arc::new(|_| {});
+        // Busy: nothing yet.
+        a.light_scan(&(net.clone() as Arc<dyn NetworkAdmin>), out.clone());
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(net.0.lock().unwrap().is_empty());
+        a.idle.store(true, Ordering::Relaxed);
+        let t = std::time::Instant::now();
+        while net.0.lock().unwrap().len() < 16 || !a.health.lock().unwrap().sampled_scans() {
+            assert!(t.elapsed() < Duration::from_secs(10), "{:?}", net.0.lock().unwrap());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let calls = net.0.lock().unwrap().clone();
+        let order: Vec<u32> = calls.iter().map(|(m, _)| m.trailing_zeros()).collect();
+        assert_eq!(order, [25, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 26]);
+        assert!(calls.iter().all(|(m, e)| m.count_ones() == 1 && *e == 1));
+        let h = a.health.lock().unwrap();
+        let members: Vec<Member> = Vec::new();
+        let view = View { members: &members, paths: None, channel: Some(25), now_s: 0.0, notes: &[] };
+        let r: J = serde_json::from_str(&h.reply(1, &view, 0, None, 64 * 1024).unwrap()).unwrap();
+        let scan = &r["result"]["energy"]["scans"][0];
+        assert_eq!((&scan["light"], &scan["channels"][9]), (&json!(true), &json!(40)), "{scan}");
     }
 
     #[test]

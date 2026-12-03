@@ -23,6 +23,7 @@
 //! | [`selfupdate`] | the hub's own firmware update (`firmware/*`) into its other app slot, shared by the hubs with two slots; the update lock shared with the NCP's |
 //! | [`topology`] | network map: coordinator tables and Mgmt_Lqi/Mgmt_Rtg over the air |
 //! | [`paths`] | passive network map: each device's path to the coordinator from Route Records and the last hop of its frames (no airtime) |
+//! | [`health`] | network health: each device's hourly link history, rejoins, route changes and deliveries; the NCP's counters, tables and energy scans; a score with its reasons |
 //! | [`platform`] | what the app needs from the machine ([`Platform`]), log ring |
 //! | [`radio`] | the radio setting (the board's NCP or a remote radio over TCP, `hub/radio`), the remote radio's status |
 //!
@@ -48,6 +49,7 @@ pub mod ota;
 #[cfg(feature = "ota-store")]
 pub mod ota_store;
 pub mod paths;
+pub mod health;
 pub mod platform;
 #[cfg(feature = "remote-radio")]
 pub mod radio;

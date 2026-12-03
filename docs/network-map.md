@@ -148,6 +148,10 @@ scan ends:
 - the per-device `paths` are not repeated (the kept map stays within its
   budget); clients read them from `network/paths`.
 
+Each device's path and how often it changes also feed its link health
+([network-health.md](network-health.md): route changes a day, the
+neighbour its LQI is of).
+
 `hub/info` `maintenance` lists `paths`. Home Assistant's integration
 reads `relationship` and `depth` of the links, which passive links leave
 null: it needs no change.

@@ -25,6 +25,7 @@ PSRAM that finds none still does not start the application.
 | Diagnostics frames per device | 50 | 8 | 12 B each plus the payload |
 | Network map kept for every client | ≤ 96 KiB | none | the requester gets its map; `network/topology` with `refresh: false` answers `null` |
 | Passive network map (`passive_paths`) | 256 devices | 24 devices | 40 B each, RAM only ([network-map.md](network-map.md)) |
+| Network health (`health_devices`, `health_hours`) | 256 devices, 24 h | 24 devices, 6 h | 440 / 152 B each, RAM only ([network-health.md](network-health.md)) |
 | HTTP sockets | 7, LRU purge | 3, no purge | one browser, one integration, one short request |
 | WebSocket queue per client / all | 128 / 384 KiB | 16 / 32 KiB | |
 | Snapshot pieces | 8 KiB | 4 KiB | |

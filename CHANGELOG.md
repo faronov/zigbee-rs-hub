@@ -60,6 +60,22 @@ install instructions and the list of merged pull requests. A pre-release
   what they miss (`catalog/missing`, the event `definition_needed`); the
   Home Assistant integration fetches it in the background (its option,
   on by default) and the web UI as before.
+- **Network health** ([docs/network-health.md](docs/network-health.md),
+  API 1.11): a **Health** tab with a score from 100 down and its reasons;
+  every device's link over the last hours (24 with PSRAM, 6 without:
+  hourly LQI/RSSI minimum, average and maximum, as sparklines), last seen,
+  rejoins and their likely cause, its route and route changes a day (from
+  the passive map), the hub's requests to it that were not delivered, and
+  a **weak link** flag with its reasons, in a table sorted by any column;
+  the NCP's counters (TX failures, retries, lost ACKs: the zigbee-rs NCP's
+  new `0x0230`, replays) sampled hourly, the coordinator's neighbour,
+  child and route tables against their capacities, and the energy scans
+  per channel, with an optional light scan (off by default). RAM only,
+  nothing over the air. `network/health`, `devices/health`,
+  `network/health/set` and the event `health` for clients.
+- `hub/system` `store.state` stays `almost_full` until the fill is below
+  75 %, as the `store` events say: a client that connects sees the state
+  the others were told.
 
 ## 0.5.0 (2026-12-03)
 
