@@ -45,9 +45,10 @@ pub const TRIAL_DEADLINE: Duration = Duration::from_secs(10 * 60);
 /// updater's network and download, the new image's start).
 pub const OFFLINE_S: u32 = 90;
 
-/// A thread (one `spawn` instantiation for the updaters' closures).
+/// A thread (one `spawn` instantiation for the updaters' closures), named
+/// on the RTOS too (crash records name the task).
 pub fn spawn(name: &str, stack: usize, f: Box<dyn FnOnce() + Send>) -> std::io::Result<()> {
-    std::thread::Builder::new().name(name.into()).stack_size(stack).spawn(f).map(drop)
+    hub_coord::thread::spawn(name, stack, f).map(drop)
 }
 
 fn factory() -> *const sys::esp_partition_t {

@@ -628,12 +628,21 @@ the image uploaded through the API). What happens, on a thread of its own:
    sends per block), and the bootloader's verdict (`Serial upload
    complete`, or `aborted` with its error code). Up to 3 attempts, each
    from a new bootloader entry.
-4. `2` (run); the new firmware is asked: a ZRHP NCP must report the
-   image's build ID and version (`SYS_NEGOTIATE`), an EmberZNet NCP its EZSP
-   version; after a maintenance image no new firmware is expected, the
-   application that was there must answer. The NCP seen is remembered
-   (`zrh/ncp_seen`) and the hub restarts on it (the registry saved
-   first).
+4. `2` (run); the state `flashed` is stored and **the hub restarts at
+   once** (the registry saved first). The boot's detection checks the new
+   firmware with `auto`'s probes whatever `ncp_backend` says, the image's
+   protocol asked first (`zrh/ncp_seen`): a ZRHP NCP
+   must report the image's build ID and version (`SYS_NEGOTIATE`), an
+   EmberZNet NCP answer EZSP; after a maintenance image no new firmware is
+   expected, the application that was there must answer. The update is
+   `done` (`verified`, `found`), or `failed` when the MG24 stays in its
+   bootloader (the hub then runs with the UART parked: flash again). The
+   updater asks nothing itself: its ZRHP probe was a second driver beside
+   the backend's, two more threads whose stacks (36 KiB) the classic
+   ESP32's internal RAM does not hold next to the updater's own (0.5.0
+   HIL: the hub panicked in the probe before its restart, or the probe
+   could not start and the new firmware was reported as answering
+   nothing).
 5. On the new backend, once its NCP session is up, the kept network goes
    onto the NCP (`network/restore` with `confirm`) when the NCP has no
    network and reports the backup's coordinator IEEE (or none):
@@ -662,9 +671,10 @@ during the flash** leaves `flashing` stored: the next boot calls it
 starts the hub with the UART parked (it runs, shows the state, and never
 sends anything to the bootloader's menu: no boot loop) and offers to flash
 the stored image again; the kept network is restored afterwards. When an
-application answers instead (the flash had completed and was cut short
-while the new firmware was asked), the kept network is restored onto it
-at that boot, as after a completed flash.
+application answers instead (the flash had completed and the hub restarted
+before it ended), the kept network is restored onto it at that boot, as
+after a completed flash; when that application is the stored ZRHP image
+(its build ID and version), the update is `done`, not `interrupted`.
 
 ### Which backend runs
 
@@ -672,8 +682,11 @@ at that boot, as after a completed flash.
 (default), `ezsp` or `zrhp`, from the next boot (and `znp`, a TI Z-Stack
 coordinator, in builds with the feature `znp`: in no Dongle-M image,
 `docs/znp-backend.md`). A fixed setting starts
-that backend without asking (but for the bootloader after an update that
-did not finish, and `zrhp`'s one probe before any reset, below). `auto` asks the MG24 (`hub_app::backend::select`): the
+that backend without asking (but for `zrhp`'s one probe before any reset,
+below), except at a boot that checks an NCP update (after a flash, or one
+that did not finish): then it asks as `auto` does, so the new firmware or
+the bootloader it left is found, and the setting chooses the backend
+only (with its UART parked when the bootloader answered). `auto` asks the MG24 (`hub_app::backend::select`): the
 backend whose NCP answered last first (one probe at a normal boot; EZSP
 first without a history: the stock firmware), then the other, then the
 bootloader's menu. Nothing answering starts the last backend (it keeps
@@ -707,7 +720,8 @@ recovered too. It leaves the MG24 alone while the NCP updater has its UART
 (an update, the Gecko bootloader found at boot) and while the network kept
 before an update goes onto the new firmware.
 
-**Crash guard.** The ZRHP probe (at boot and after a flash) and the
+**Crash guard.** The ZRHP probe at boot (also the check of a freshly
+flashed firmware) and the
 ZRHP backend's start (until its session is up and 10 s later, at most a
 minute) run armed (NVS `zrh/ncp_zguard`). A boot that finds the marker
 after a panic or a watchdog reset counts a crash (a power cut counts
@@ -719,8 +733,8 @@ EmberZNet NCP that answers runs normally), `ncp/update/status`
 flash another image. After 10 minutes without a crash the next boot tries
 ZRHP once more (`zrhp_guard.retry_next_boot`). The count belongs to the
 hub firmware (its ELF SHA-256): a hub update starts afresh.
-`ncp/update/reset`, `ncp/backend/set` and a new NCP image end the streak;
-the check of a freshly flashed firmware runs even while ZRHP is skipped.
+`ncp/update/reset`, `ncp/backend/set` and a new NCP image end the streak
+(so the boot after a flash checks the new firmware).
 (HIL of 974b3241: the probe's ZRHP link driver ran on a 16 KiB stack and
 its thread entry alone reserved 16 240 B, an inlined `Link::new` that only
 another link profile needs; the overflow crashed the hub during the

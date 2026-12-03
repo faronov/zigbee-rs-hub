@@ -401,6 +401,35 @@ for the HamGeek HMG-01 Plus, untested on hardware. **Unsigned release**
 
 ### Fixes
 
+- **The Dongle Max's MG24 update no longer empties its internal RAM**
+  (found in this release's hardware test). After writing the image, the
+  updater asked the new firmware itself, with a second ZRHP driver beside
+  the backend's: two more threads whose stacks (36 KiB) the classic
+  ESP32's internal RAM does not hold next to the updater's own thread. As
+  the heap lay, the hub panicked in that probe before its planned restart
+  (a mutex's 92 B FreeRTOS semaphore failed), and the update then said
+  `interrupted`, "flash the stored image again", although the new firmware
+  ran; or the probe could not start and the update said the new firmware
+  answered neither EZSP nor ZRHP. Now the updater records the update
+  `flashed` and restarts the hub at once, and the boot's detection checks
+  the new firmware (`done`, `verified`), with `auto`'s probes also under a
+  fixed `ncp_backend` (which then only chooses the backend; the bootloader
+  is found too and the UART parked). A boot that finds the stored ZRHP
+  image running after an update cut short (a crash or a power cut after
+  the upload) says `done` too, not `interrupted`. The radio's firmware was
+  written either way; the network and the devices were kept.
+- **Crash reports keep a panic of an empty heap whole.** The panic hook
+  formatted the message on the heap and called std's default hook, whose
+  lock is created at its first use from internal RAM: with that heap
+  empty it panicked again, std aborted at once, and the report's
+  backtrace was that second panic's (panic code only). The hook needs no
+  heap now and prints the message itself; the backtrace keeps up to 32
+  frames (was 16), enough to reach the code that panicked.
+- `hub/system` `heap.dram` (API 1.10) on the Dongle Max: its `heap.free` counts IRAM
+  that only 32-bit accesses reach (about 29 KB); `dram` is the
+  byte-accessible part, which runs out first. `hub/reboot` answers
+  `failed` when its restart thread cannot start, instead of a restart that
+  never comes.
 - **A boot whose host store could not be opened is reported.** The hub
   then runs on a RAM store (lost at the next restart), but said nothing
   beyond a log line: `hub/system` showed the store `ok`, the Dongle Max's
