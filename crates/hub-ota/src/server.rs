@@ -28,7 +28,7 @@
 //! are told NO_IMAGE_AVAILABLE and notified when a slot frees.
 
 use hub_vecmap::VecMap;
-use serde_json::{Value as J, json};
+use serde_json::Value as J;
 
 use crate::images::{Fetch, Images, Offer};
 use crate::json::Obj;
@@ -210,19 +210,34 @@ fn parse_hm(s: &str) -> Option<u16> {
 }
 
 impl Settings {
-    /// As JSON.
-    pub fn to_json(&self) -> J {
-        json!({
-            "policy": self.policy.name(),
-            "window": self.window.map(|(a, b)| json!({"start": hm(a), "end": hm(b)})),
-            "max_concurrent": self.max_concurrent,
-            "block_max": self.block_max,
-            "min_block_period_ms": self.min_block_period_ms,
-            "blocks_per_s": self.blocks_per_s,
-            "upgrade_delay_s": self.upgrade_delay_s,
-            "stall_s": self.stall_s,
-            "index_url": self.index_url,
-        })
+    /// As JSON text (the API's `settings`; keys sorted, as they always
+    /// were).
+    pub fn to_json(&self) -> String {
+        self.json(None)
+    }
+
+    /// The text of [`to_json`](Self::to_json), with `tz_offset_s` if given
+    /// (the persisted form): written, not built as a `Value` tree.
+    fn json(&self, tz_offset_s: Option<i64>) -> String {
+        let window = self.window.map(|(a, b)| {
+            let mut w = Obj::new();
+            w.str("end", &hm(b)).str("start", &hm(a));
+            w.end()
+        });
+        let mut o = Obj::new();
+        o.num("block_max", self.block_max)
+            .num("blocks_per_s", self.blocks_per_s)
+            .str("index_url", &self.index_url)
+            .num("max_concurrent", self.max_concurrent)
+            .num("min_block_period_ms", self.min_block_period_ms)
+            .str("policy", self.policy.name())
+            .num("stall_s", self.stall_s);
+        if let Some(tz) = tz_offset_s {
+            o.num("tz_offset_s", tz);
+        }
+        o.num("upgrade_delay_s", self.upgrade_delay_s)
+            .raw("window", window.as_deref().unwrap_or("null"));
+        o.end()
     }
 
     /// Applies the fields present in `v` (all or nothing).
@@ -291,9 +306,7 @@ impl Settings {
 
     /// Persisted form (the API JSON plus the time zone).
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut v = self.to_json();
-        v["tz_offset_s"] = self.tz_offset_s.into();
-        v.to_string().into_bytes()
+        self.json(Some(self.tz_offset_s)).into_bytes()
     }
 
     /// From [`to_bytes`](Self::to_bytes); unknown or bad fields keep defaults.
@@ -452,25 +465,30 @@ fn hex32(v: u32) -> String {
 }
 
 impl DevState {
-    /// Persisted form.
+    /// Persisted form (JSON text, keys sorted as they always were).
     pub fn to_bytes(&self) -> Vec<u8> {
+        let ident = |(m, t, v): Ident| format!("[{m},{t},{v}]");
         let job = self.job.as_ref().map(|j| {
-            json!({
-                "target": j.target.map(|(m, t, v)| [u64::from(m), u64::from(t), u64::from(v)]),
-                "size": j.size, "state": j.state.name(), "offset": j.offset, "manual": j.manual,
-                "force": j.force, "error": j.error, "started": j.started_s,
-            })
+            let mut o = Obj::new();
+            o.ostr("error", j.error.as_deref())
+                .bool("force", j.force)
+                .bool("manual", j.manual)
+                .num("offset", j.offset)
+                .num("size", j.size)
+                .num("started", j.started_s)
+                .str("state", j.state.name())
+                .raw("target", j.target.map(ident).as_deref().unwrap_or("null"));
+            o.end()
         });
-        json!({
-            "ep": self.ep,
-            "current": self.current.map(|(m, t, v)| [u64::from(m), u64::from(t), u64::from(v)]),
-            "hw": self.hw,
-            "policy": self.policy.map(Policy::name),
-            "job": job,
-            "q": self.last_query_s,
-        })
-        .to_string()
-        .into_bytes()
+        let current = self.current.map(ident);
+        let mut o = Obj::new();
+        o.raw("current", current.as_deref().unwrap_or("null"))
+            .opt("ep", self.ep)
+            .opt("hw", self.hw)
+            .raw("job", job.as_deref().unwrap_or("null"))
+            .ostr("policy", self.policy.map(Policy::name))
+            .opt("q", self.last_query_s);
+        o.end().into_bytes()
     }
 
     /// From [`to_bytes`](Self::to_bytes).

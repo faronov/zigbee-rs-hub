@@ -8,6 +8,21 @@ install instructions and the list of merged pull requests. A pre-release
 
 ## Unreleased
 
+- **The Zigbee OTA server writes its JSON as text** (images with OTA: the
+  8 MB S3, the Dongle Max, the SLZB-06, the lite edition): the `ota/*`
+  results (`ota/status`, `ota/settings/set`, `ota/stream/offer`, the image
+  store's requests), the `ota` snapshot, the `ota_images` event and the
+  stored settings and device states are no longer built as
+  `serde_json::Value` trees. The same fields, values, nulls and key order
+  (sorted, as the `Value`s had them); a result too large for the free
+  heap answers `no_space` instead of stopping the hub. Two differences a
+  client may see, neither in a value: the result frames of `ota/*`
+  requests start `{"id":…,"type":"result",…}` as the lists' already did,
+  and `ota/upload/commit` returns the image with the keys in the order of
+  its `ota/images/list` entry. The 4 MB S3 images still have no Zigbee
+  OTA: the server adds about 77 KB there, more than their slot has left
+  ([docs/ota.md](docs/ota.md)).
+
 - **The lite edition updates through its updater** (HamGeek HMG-01 Plus,
   `zrh-lite`, `zrh-lite-znp`; still untested on hardware). The lite images
   install with the safeboot table (`firmware/lite/partitions-safeboot.csv`):

@@ -21,7 +21,7 @@ use hub_ota::server::{JobState, Server};
 use hub_ota::store::{Image, ImageState};
 use hub_ota::{ImageStore, StoreError, UploadMeta};
 use log::{info, warn};
-use serde_json::{Value as J, json};
+use serde_json::Value as J;
 
 use crate::ota::{Ota, err};
 
@@ -198,31 +198,33 @@ impl StoreState {
         true
     }
 
-    /// `area` of `ota/status`.
-    pub fn area_json(&self) -> J {
+    /// `area` of `ota/status` (keys sorted, as when it was a `Value`).
+    pub fn area_text(&self) -> String {
+        let mut o = Obj::new();
         match &self.store {
-            Some(s) => json!({
-                "capacity": s.capacity(),
-                "used": s.used(),
-                "free": s.capacity() - s.used(),
-                "largest_free": s.largest_free(),
-                "foreign": s.is_foreign(),
-                "store": true,
-                "app_slot": self.app_slot,
-            }),
-            None => json!({"capacity": 0, "store": true, "error": self.error}),
-        }
+            Some(s) => o
+                .bool("app_slot", self.app_slot)
+                .num("capacity", s.capacity())
+                .bool("foreign", s.is_foreign())
+                .num("free", s.capacity() - s.used())
+                .num("largest_free", s.largest_free())
+                .bool("store", true)
+                .num("used", s.used()),
+            None => o.num("capacity", 0).ostr("error", self.error.as_deref()).bool("store", true),
+        };
+        o.end()
     }
 
-    /// Store fields of `ota/status`.
-    pub fn status(&self, r: &mut J) {
-        r["chunk_max"] = CHUNK_MAX.into();
-        r["upload"] = self
-            .store
-            .as_ref()
-            .and_then(|s| s.upload())
-            .map(|u| json!({"upload": u.id, "name": u.name, "size": u.size, "written": u.written}))
-            .unwrap_or(J::Null);
+    /// `upload` of `ota/status`: the upload in progress or `null`.
+    pub fn upload_text(&self) -> String {
+        match self.store.as_ref().and_then(|s| s.upload()) {
+            Some(u) => {
+                let mut o = Obj::new();
+                o.str("name", &u.name).num("size", u.size).num("upload", u.id).num("written", u.written);
+                o.end()
+            }
+            None => "null".into(),
+        }
     }
 
     /// Store fields of `hub/info` `ota`.
@@ -246,10 +248,9 @@ impl StoreState {
     }
 }
 
-/// The store's `ota/*` requests.
 /// `ota/upload/chunk` taken from the request text: decoded into a stack
 /// buffer, no `Value` copy (`None`: the generic path).
-pub fn upload_chunk_text(ota: &mut Ota, text: &str) -> Option<(u64, Result<J, ApiError>)> {
+pub fn upload_chunk_text(ota: &mut Ota, text: &str) -> Option<(u64, Result<String, ApiError>)> {
     use hub_ota::json::{base64_decode_into, base64_len, string_span, uint_field};
     if !text.contains("\"ota/upload/chunk\"") {
         return None;
@@ -270,12 +271,18 @@ pub fn upload_chunk_text(ota: &mut Ota, text: &str) -> Option<(u64, Result<J, Ap
         let mut buf = [0u8; CHUNK_MAX];
         let n = base64_decode_into(data, &mut buf).map_err(|e| err("invalid_format", format!("data: {e}")))?;
         let written = ota.store.get()?.write(upload, offset, &buf[..n]).map_err(store_err)?;
-        Ok(json!({"written": written}))
+        Ok(written_text(written))
     })();
     Some((id, r))
 }
 
-pub fn request<T: ZigbeeTransport>(ota: &mut Ota, engine: &mut Engine<T>, ty: &str, v: &J, now: Millis) -> Result<J, ApiError> {
+/// `{"written":…}` of `ota/upload/chunk`.
+fn written_text(written: u32) -> String {
+    format!("{{\"written\":{written}}}")
+}
+
+/// The store's `ota/*` requests: their results as JSON text.
+pub fn request<T: ZigbeeTransport>(ota: &mut Ota, engine: &mut Engine<T>, ty: &str, v: &J, now: Millis) -> Result<String, ApiError> {
     let str_ = |k: &str| v.get(k).and_then(J::as_str);
     let u16_ = |k: &str| v.get(k).and_then(J::as_u64).and_then(|n| u16::try_from(n).ok());
     match ty {
@@ -290,7 +297,7 @@ pub fn request<T: ZigbeeTransport>(ota: &mut Ota, engine: &mut Engine<T>, ty: &s
             }
             ota.store.get()?.delete(id).map_err(store_err)?;
             ota.images_changed(engine, now);
-            Ok(J::Null)
+            Ok("null".into())
         }
         "ota/upload/begin" => {
             let size = v.get("size").and_then(J::as_u64).and_then(|n| u32::try_from(n).ok()).ok_or_else(|| err("invalid_value", "size"))?;
@@ -307,7 +314,7 @@ pub fn request<T: ZigbeeTransport>(ota: &mut Ota, engine: &mut Engine<T>, ty: &s
                 replace: v.get("replace").and_then(J::as_bool).unwrap_or(false),
             };
             let (id, offset) = ota.store.get()?.begin(size, meta, (now / 1000) as u32).map_err(store_err)?;
-            Ok(json!({"upload": id, "offset": offset, "chunk_max": CHUNK_MAX}))
+            Ok(format!("{{\"chunk_max\":{CHUNK_MAX},\"offset\":{offset},\"upload\":{id}}}"))
         }
         "ota/upload/chunk" => {
             let id = u16_("upload").ok_or_else(|| err("invalid_value", "upload"))?;
@@ -318,7 +325,7 @@ pub fn request<T: ZigbeeTransport>(ota: &mut Ota, engine: &mut Engine<T>, ty: &s
                 return Err(err("invalid_value", format!("chunks of at most {CHUNK_MAX} B")));
             }
             let written = ota.store.get()?.write(id, offset, &data).map_err(store_err)?;
-            Ok(json!({"written": written}))
+            Ok(written_text(written))
         }
         "ota/upload/commit" => {
             let id = u16_("upload").ok_or_else(|| err("invalid_value", "upload"))?;
@@ -328,7 +335,9 @@ pub fn request<T: ZigbeeTransport>(ota: &mut Ota, engine: &mut Engine<T>, ty: &s
             let s = ota.store.store.as_ref().unwrap();
             let text = image_text(s.image(id).unwrap(), s.sector_size(), &targets);
             info!("ota: image stored: {text}");
-            serde_json::from_slice(text.as_bytes()).map_err(|e| err("failed", e.to_string()))
+            // The image as `ota/images/list` has it (the same fields, in
+            // its order).
+            Ok(text)
         }
         "ota/upload/abort" => {
             let id = u16_("upload").ok_or_else(|| err("invalid_value", "upload"))?;
@@ -338,7 +347,7 @@ pub fn request<T: ZigbeeTransport>(ota: &mut Ota, engine: &mut Engine<T>, ty: &s
             }
             s.delete(id).map_err(store_err)?;
             ota.images_changed(engine, now);
-            Ok(J::Null)
+            Ok("null".into())
         }
         "ota/store/format" => {
             if str_("confirm") != Some("FORMAT") {
@@ -346,7 +355,7 @@ pub fn request<T: ZigbeeTransport>(ota: &mut Ota, engine: &mut Engine<T>, ty: &s
             }
             ota.store.get()?.format().map_err(store_err)?;
             ota.images_changed(engine, now);
-            Ok(ota.store.area_json())
+            Ok(ota.store.area_text())
         }
         _ => Err(err("unsupported", ty.to_string())),
     }
