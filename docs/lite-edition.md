@@ -97,9 +97,12 @@ The install table is the safeboot layout (`firmware/lite/partitions-safeboot.csv
 0.5.0 installed the lite images with an interim table (`partitions.csv`:
 the app in `factory` at the same 0xF0000, 0x10000–0xF0000 blank, no
 `otadata`); the images still run on it (no updater there, USB updates
-only). Moving such a unit to the safeboot table writes the bootloader, the
-table, `otadata` and the updater only: the hub's image, its settings
-(`nvs`) and its data (`hubdata`) stay ([hmg01-plus.md](hmg01-plus.md#from-050s-interim-table)).
+only). Moving such a unit to the safeboot table writes, over USB without
+an erase, the bootloader, the table, `otadata`, the updater **and the new
+app** (in the same place, 0xF0000): its settings (`nvs`) and its data
+(`hubdata`) stay. Without the new app the 0.5.0 app stays in `ota_0`, with
+no `firmware/*`: it would never hand itself to the updater
+([hmg01-plus.md](hmg01-plus.md#from-050s-interim-table)).
 `hub_core::layout` takes both tables as `Layout::Lite` on 4 MB flash and
 refuses them on a larger one.
 
@@ -390,8 +393,9 @@ The lite app has no TLS and one app slot: its **updater**
 
 - **The request.** `firmware/safeboot {"for": "upload" | "online", "tag"?}`
   (the web UI's Settings › Hub firmware, Home Assistant's update entity;
-  console `safeboot`) stores it in NVS (`sb/req`), selects `factory` and
-  restarts. `firmware/status` says `method: safeboot`, the board id
+  console `safeboot`) arms the restart (its thread first: without it
+  nothing changes and the request fails), stores it in NVS (`sb/req`),
+  selects `factory` and restarts. `firmware/status` says `method: safeboot`, the board id
   (`hmg01-plus` for `zrh-lite`, `hmg01-plus-znp` for `zrh-lite-znp`: the
   release manifest's entry the updater installs online), the updater's
   version, the trial state, the last good release and the last update's

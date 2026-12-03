@@ -303,11 +303,8 @@ fn extension(words: &[&str]) -> Option<String> {
         ["hub", "stacks"] => format!("{}\r\n", tasks_snapshot()),
         ["hub", "crash"] => panic!("console: hub crash"),
         #[cfg(feature = "app")]
-        ["hub", "safeboot"] => match update::to_safeboot(None, "console") {
-            Ok(()) => {
-                update::restart_soon(500);
-                "rebooting into the updater (its page on port 80, upload on this USB port)\r\n".into()
-            }
+        ["hub", "safeboot"] => match update::hand_over(None, "console", 500) {
+            Ok(()) => "rebooting into the updater (its page on port 80, upload on this USB port)\r\n".into(),
             Err(e) => format!("error: {e}\r\n"),
         },
         ["hub", "bench"] => cpu::bench(),

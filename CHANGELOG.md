@@ -26,8 +26,11 @@ install instructions and the list of merged pull requests. A pre-release
   the app; shared `zrh-lite-<version>-bootloader.bin`, `-partitions.bin`,
   `-otadata.bin` and the updater `zrh-safeboot-<version>-lite.bin`. Install
   over USB as before (backup, erase, the full image); a unit installed with
-  0.5.0's interim table moves without losing its data by writing the
-  bootloader, table, otadata and updater ([docs/hmg01-plus.md](docs/hmg01-plus.md)).
+  0.5.0's interim table moves without losing its settings and data by
+  writing, over USB without an erase, the bootloader, table, otadata,
+  updater **and the new app** (0.5.0's app left in `ota_0` has no
+  `firmware/*` and could not be updated through the updater;
+  [docs/hmg01-plus.md](docs/hmg01-plus.md)).
 - [docs/hmg01-plus.md](docs/hmg01-plus.md): what a first unit showed under
   its stock firmware (XZG with the UZG-01 preset, Ethernet working; Koenkk's
   Z-Stack 20240710 on the radio, so `zrh-lite-znp` needs no radio flash;

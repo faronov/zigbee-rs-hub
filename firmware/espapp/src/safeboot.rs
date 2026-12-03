@@ -5,11 +5,13 @@
 //! confirms itself afterwards. The firmware gives its board's facts once,
 //! before [`at_boot`] ([`init`]).
 //!
-//! - **Install**: [`to_safeboot`] stores a request in NVS (`sb/req`,
-//!   `hub_update::handoff`) and boots the updater (`esp_ota_set_boot_partition`
-//!   of `factory` erases `otadata`). `firmware/safeboot` ([`FirmwareHook`])
-//!   and the consoles use it; the updater installs an upload or the signed
-//!   release and boots the new image on trial.
+//! - **Install**: [`hand_over`] arms the restart (its thread started
+//!   first), then [`to_safeboot`] stores a request in NVS (`sb/req`,
+//!   `hub_update::handoff`) and selects the updater (`esp_ota_set_boot_partition`
+//!   of `factory` erases `otadata`), then the hub restarts into it. Without
+//!   the restart thread nothing changes. `firmware/safeboot`
+//!   ([`FirmwareHook`]) and the consoles use it; the updater installs an
+//!   upload or the signed release and boots the new image on trial.
 //! - **At boot** ([`at_boot`]): the request's outcome (`sb/last`, in
 //!   `firmware/status`), the request cleared; [`QUICK_RESETS`] resets each
 //!   within [`QUICK_RESET_UPTIME_S`] (the EN button, power) boot the updater.
@@ -24,7 +26,7 @@
 //! - **Crash loop**: the firmware sends the hub to the updater
 //!   ([`to_safeboot`], [`add_failed_run`]).
 
-use std::sync::OnceLock;
+use std::sync::{OnceLock, mpsc};
 use std::time::Duration;
 
 use esp_idf_svc::nvs::{EspDefaultNvsPartition, EspNvs, NvsDefault};
@@ -32,6 +34,7 @@ use esp_idf_svc::sys;
 use hub_app::App;
 use hub_devices::hub::ApiError;
 use hub_update::handoff::{self, Good, Kind, Request, nvs};
+use hub_update::otadata::SlotState;
 use hub_update::slot::Trial;
 use log::{error, warn};
 use serde_json::{Value as J, json};
@@ -127,11 +130,15 @@ fn board() -> Option<&'static str> {
     HOST.get().and_then(|h| (h.board)())
 }
 
+const NO_UPDATER: &str = "this hub has no updater (the safeboot layout): install it over USB (the web flasher)";
+
 /// Stores `req` (or none: the updater just waits) and selects the updater
-/// for the next boot; the caller restarts (after its reply).
+/// for the next boot; the caller restarts at once ([`hand_over`] when a
+/// reply goes out first). A select that fails is undone: the request
+/// removed, the hub's slot selected again if the erase got that far.
 pub fn to_safeboot(req: Option<&Request>, why: &str) -> Result<(), String> {
     if !safeboot_present() {
-        return Err("this hub has no updater (the safeboot layout): install it over USB (the web flasher)".into());
+        return Err(NO_UPDATER.into());
     }
     let n = sb().ok_or("NVS unavailable")?;
     match req {
@@ -143,8 +150,61 @@ pub fn to_safeboot(req: Option<&Request>, why: &str) -> Result<(), String> {
             warn!("firmware: the updater starts at the next boot ({why})");
             Ok(())
         }
-        e => Err(format!("esp_ota_set_boot_partition(factory): error {e}")),
+        e => {
+            let _ = n.remove(nvs::REQUEST);
+            reselect_running();
+            Err(format!("esp_ota_set_boot_partition(factory): error {e}"))
+        }
     }
+}
+
+/// After a failed select of `factory`: the hub's slot (`ota_0`) again when
+/// no otadata entry selects it any more (the erase got that far), so the
+/// next reset does not start the updater. Its new entry puts it on trial.
+fn reselect_running() {
+    let running = unsafe { sys::esp_ota_get_running_partition() };
+    if running.is_null() || ota::slot_state(0) != Some(SlotState::None) {
+        return;
+    }
+    match unsafe { sys::esp_ota_set_boot_partition(running) } {
+        sys::ESP_OK => warn!("firmware: the hub's slot selected again"),
+        e => error!("firmware: the hub's slot not selected again (error {e}): the next reset starts the updater"),
+    }
+}
+
+/// The armed restart of [`hand_over`]: its thread waits for the go-ahead.
+struct RestartThread(mpsc::Sender<bool>);
+
+impl handoff::Armed for RestartThread {
+    fn go(self) {
+        let _ = self.0.send(true);
+    }
+    fn cancel(self) {
+        let _ = self.0.send(false);
+    }
+}
+
+/// A thread (its 8 KiB stack taken now) that restarts through `hub/reboot`
+/// `ms` after the go-ahead; it ends when cancelled.
+fn arm_restart(ms: u64) -> Result<RestartThread, String> {
+    let (tx, rx) = mpsc::channel();
+    spawn("fw-reboot", 8192, Box::new(move || {
+        if rx.recv() == Ok(true) {
+            std::thread::sleep(Duration::from_millis(ms));
+            restart_hub()
+        }
+    }))
+    .map_err(|e| format!("the restart thread did not start ({e}); nothing changed, try again"))?;
+    Ok(RestartThread(tx))
+}
+
+/// Stores `req`, selects the updater and restarts into it after `ms` (an
+/// API reply goes out first), through `hub/reboot` (the registry saved
+/// first). The restart thread starts first: when it cannot (no stack free
+/// on a fragmented heap) nothing changes; otadata never points at the
+/// updater while the hub keeps running (`handoff::hand_over`).
+pub fn hand_over(req: Option<&Request>, why: &str, ms: u64) -> Result<(), String> {
+    handoff::hand_over(|| arm_restart(ms), || to_safeboot(req, why))
 }
 
 /// The app's own thread answers a request (`hub/time`, through a trusted
@@ -172,13 +232,19 @@ fn restart_hub() -> ! {
     (h.restart)()
 }
 
-/// Restarts after `ms` (an API reply goes out first) through `hub/reboot`,
-/// which saves the registry and the last states first.
-pub fn restart_soon(ms: u64) {
-    let _ = spawn("fw-reboot", 8192, Box::new(move || {
+/// Restarts after `ms` through `hub/reboot`, which saves the registry and
+/// the last states first; at once when its thread cannot start.
+fn restart_soon(ms: u64) {
+    if let Err(e) = spawn("fw-reboot", 8192, Box::new(move || {
         std::thread::sleep(Duration::from_millis(ms));
         restart_hub()
-    }));
+    })) {
+        warn!("firmware: the restart thread: {e}: restarting now");
+        match HOST.get() {
+            Some(h) => (h.restart)(),
+            None => unsafe { sys::esp_restart() },
+        }
+    }
 }
 
 /// At boot (NVS open, before the hub starts): the last request's outcome,
@@ -369,10 +435,14 @@ fn api(code: &str, m: impl Into<String>) -> ApiError {
 }
 
 /// `firmware/safeboot {for: upload|online|idle, tag?}`: the request, then
-/// the reboot into the updater.
+/// the reboot into the updater (`failed`, nothing changed, when it cannot
+/// be armed).
 pub fn request_safeboot(req: &J) -> Result<J, ApiError> {
     if let Some(h) = hub_app::selfupdate::LOCK.holder() {
         return Err(api("busy", format!("{h} is running")));
+    }
+    if !safeboot_present() {
+        return Err(api("unsupported", NO_UPDATER));
     }
     let board = board().unwrap_or_default().to_string();
     let base = |kind| Request { kind, tag: String::new(), board: board.clone(), size: None, sha256: None, from: version().into() };
@@ -388,8 +458,7 @@ pub fn request_safeboot(req: &J) -> Result<J, ApiError> {
         "idle" => (None, "waits"),
         f => return Err(api("invalid_value", format!("for {f:?}: upload, online or idle"))),
     };
-    to_safeboot(r.as_ref(), what).map_err(|e| api("unsupported", e))?;
-    restart_soon(1000);
+    hand_over(r.as_ref(), what, 1000).map_err(|e| api("failed", e))?;
     Ok(json!({"rebooting": true, "safeboot": what, "offline_s": OFFLINE_S, "upload_url": handoff::http::UPLOAD, "status_url": handoff::http::STATUS}))
 }
 

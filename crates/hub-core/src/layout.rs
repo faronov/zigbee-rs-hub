@@ -274,10 +274,11 @@ pub mod dongle_files {
 
 /// The lite edition's 4 MB tables (classic ESP32 without PSRAM, the
 /// HamGeek HMG-01 Plus; `docs/lite-edition.md`, docs/safeboot.md "The
-/// classic ESP32"). The app stays at [`APP_OFFSET`] in both, and `nvs` and
-/// `hubdata` keep their places, so moving to the safeboot table rewrites
-/// the table, `otadata` and the updater's slot only: the hub's image,
-/// settings and data stay. `hubdata` has the 4 MB map
+/// classic ESP32"). The app is at [`APP_OFFSET`] in both, and `nvs` and
+/// `hubdata` keep their places, so moving to the safeboot table writes the
+/// bootloader, the table, `otadata`, the updater's slot and the new app
+/// (0.5.0's has no `firmware/*`) without an erase: the hub's settings and
+/// data stay. `hubdata` has the 4 MB map
 /// ([`super::HubdataMap::for_size`] of [`super::HUBDATA_4MB`]).
 ///
 /// | Partition | 0.5.0's interim table (`firmware/lite/partitions.csv`) | Safeboot, the install table (`partitions-safeboot.csv`) |

@@ -3,9 +3,10 @@
 //! for that and confirms itself afterwards (`zrh_espapp::safeboot`, shared
 //! with the lite edition; this module gives it the S3's facts).
 //!
-//! - **Install**: [`to_safeboot`] stores a request in NVS (`sb/req`,
-//!   `hub_update::handoff`) and boots the updater. `firmware/safeboot` (the
-//!   hook) and `hub safeboot` on the console use it.
+//! - **Install**: [`hand_over`] arms the restart, stores a request in NVS
+//!   (`sb/req`, `hub_update::handoff`) and boots the updater
+//!   ([`to_safeboot`]). `firmware/safeboot` (the hook) and `hub safeboot` on
+//!   the console use it.
 //! - **At boot** ([`at_boot`], after [`init`]): the request's outcome, the
 //!   quick resets.
 //! - **Trial** ([`confirm_when_healthy`]): hub mode: the app started and
@@ -16,7 +17,7 @@
 
 use zrh_espapp::safeboot::Host;
 pub use zrh_espapp::safeboot::{
-    FirmwareHook, add_failed_run, app_answers, at_boot, confirm_when_healthy, restart_soon, safeboot_present, spawn, status, to_safeboot,
+    FirmwareHook, add_failed_run, app_answers, at_boot, confirm_when_healthy, hand_over, safeboot_present, spawn, status, to_safeboot,
 };
 
 /// This image's release manifest board id.

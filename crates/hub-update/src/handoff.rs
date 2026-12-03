@@ -438,6 +438,40 @@ pub fn idle_exit(
     }
 }
 
+/// A restart armed before the application hands itself to the updater
+/// ([`hand_over`]): a thread that waits for the go-ahead.
+pub trait Armed {
+    /// Restart (after the reply to the client).
+    fn go(self);
+    /// No restart: the thread ends.
+    fn cancel(self);
+}
+
+/// The application hands itself to the updater: the restart is armed
+/// first (`arm`: a thread waiting for the go-ahead, its stack taken now),
+/// then the request is stored and `factory` selected (`select`), then the
+/// restart goes ahead. A restart that cannot start changes nothing: otadata
+/// must never point at the updater while the application keeps running (a
+/// client would wait for a restart that never comes, and the next unrelated
+/// reset would start the updater, waiting for an upload nobody sends). A
+/// select that fails cancels the restart.
+pub fn hand_over<A: Armed>(
+    arm: impl FnOnce() -> Result<A, String>,
+    select: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    let armed = arm()?;
+    match select() {
+        Ok(()) => {
+            armed.go();
+            Ok(())
+        }
+        Err(e) => {
+            armed.cancel();
+            Err(e)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -776,5 +810,57 @@ mod tests {
             idle_exit(empty, IDLE_EXIT_S, false, true, false),
             IdleExit::Reinstall
         );
+    }
+
+    /// What happened to an armed restart.
+    #[derive(Debug, PartialEq)]
+    enum Restart {
+        Waiting,
+        Go,
+        Cancelled,
+    }
+
+    struct Fake<'a>(&'a std::cell::RefCell<Restart>);
+
+    impl Armed for Fake<'_> {
+        fn go(self) {
+            *self.0.borrow_mut() = Restart::Go;
+        }
+        fn cancel(self) {
+            *self.0.borrow_mut() = Restart::Cancelled;
+        }
+    }
+
+    #[test]
+    fn the_restart_is_armed_before_anything_points_at_the_updater() {
+        let restart = std::cell::RefCell::new(Restart::Waiting);
+        let selected = std::cell::Cell::new(false);
+        let select = |ok: bool| {
+            let selected = &selected;
+            move || {
+                selected.set(true);
+                if ok {
+                    Ok(())
+                } else {
+                    Err("NVS unavailable".to_string())
+                }
+            }
+        };
+
+        // The restart thread cannot start (no stack free): nothing selected.
+        let r = hand_over(|| Err::<Fake<'_>, _>("no 8 KiB stack".into()), select(true));
+        assert_eq!(r, Err("no 8 KiB stack".into()));
+        assert!(!selected.get());
+
+        // The select fails: the armed restart is cancelled.
+        let r = hand_over(|| Ok(Fake(&restart)), select(false));
+        assert_eq!(r, Err("NVS unavailable".into()));
+        assert!(selected.get());
+        assert_eq!(*restart.borrow(), Restart::Cancelled);
+
+        // Both work: the restart goes ahead.
+        *restart.borrow_mut() = Restart::Waiting;
+        assert_eq!(hand_over(|| Ok(Fake(&restart)), select(true)), Ok(()));
+        assert_eq!(*restart.borrow(), Restart::Go);
     }
 }

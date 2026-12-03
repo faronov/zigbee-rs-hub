@@ -104,7 +104,12 @@ clear sb/req, sb/last = outcome
    stores the request in NVS (`sb/req`, `v1;k=v…`: kind, tag, board, the
    expected size and SHA-256 if known, the version asking), selects
    `factory` (which erases `otadata`) and restarts after its reply. The
-   reply says how long the hub is away (`offline_s`: 90).
+   reply says how long the hub is away (`offline_s`: 90). The restart's
+   thread starts first (`zrh_espapp::safeboot::hand_over`,
+   `hub_update::handoff::hand_over`): when it cannot (no stack free on a
+   fragmented heap) nothing is stored or selected and the request fails
+   (`failed`); a select that fails is undone. Otadata never points at the
+   updater while the hub keeps running.
 2. **The updater starts** (about 3 s), takes the USB PHY back from the
    hub's TinyUSB (the routing bits survive a software reset), reads the
    hub's NVS **read only** (Wi-Fi, the API token, the request, the last good
@@ -306,8 +311,10 @@ inside the lite images' full flash image) and this table,
 | `hubdata` | 0x3C0000 | 256 KiB |
 
 (0.5.0's interim table had the app in `factory` at the same 0xF0000 and
-no updater; the move rewrites only the bootloader, the table, `otadata`
-and the updater's slot: docs/hmg01-plus.md.)
+no updater. The move writes over USB, without an erase, the bootloader,
+the table, `otadata`, the updater and the new app; `nvs` and `hubdata`
+stay. The 0.5.0 app, left alone in `ota_0`, has no `firmware/*`:
+docs/hmg01-plus.md.)
 
 The hub's side is the S3's (`zrh_espapp::safeboot`); the gateway firmware
 gives it its board's facts (`firmware/gateway/src/safeboot.rs`, feature

@@ -19,7 +19,7 @@ use esp_idf_svc::sys;
 use log::warn;
 use zrh_espapp::safeboot::Host;
 pub use zrh_espapp::safeboot::{
-    FirmwareHook, add_failed_run, at_boot, confirm_when_healthy, restart_soon, safeboot_present as present, status, to_safeboot,
+    FirmwareHook, add_failed_run, at_boot, confirm_when_healthy, hand_over, safeboot_present as present, status, to_safeboot,
 };
 
 /// The release manifest's board id of this image on the HMG-01 Plus:
@@ -105,13 +105,11 @@ pub fn healthy() -> bool {
     crate::net::up() && crate::hub::APP.get().is_some_and(zrh_espapp::safeboot::app_answers)
 }
 
-/// `safeboot` on the console: the updater at the next boot, now.
+/// `safeboot` on the console: the updater at the next boot, now (nothing
+/// changed when the restart cannot be armed).
 pub fn console() -> String {
-    match to_safeboot(None, "console") {
-        Ok(()) => {
-            restart_soon(500);
-            "restarting into the updater (it waits for an upload or an install on this address, port 80)\r\n".into()
-        }
+    match hand_over(None, "console", 500) {
+        Ok(()) => "restarting into the updater (it waits for an upload or an install on this address, port 80)\r\n".into(),
         Err(e) => format!("error: {e}\r\n"),
     }
 }

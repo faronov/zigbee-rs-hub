@@ -209,9 +209,12 @@ erase) installs everything again.
 ### From 0.5.0's interim table
 
 Hub 0.5.0 installed the lite images with a table that had no updater (the
-app in `factory` at 0xF0000). To move such a unit without losing its data,
-write the new bootloader, table, otadata and updater (no erase: `nvs`,
-the app and `hubdata` stay where they are), then the app:
+app in `factory` at 0xF0000). To move such a unit without losing its
+settings and data, write over USB, **without an erase**, the new
+bootloader, table, otadata and updater **and the new app** (`nvs` and
+`hubdata` stay where they are; the app goes to the same 0xF0000). The app
+is needed: the 0.5.0 app left in `ota_0` has no `firmware/*` and would
+never hand itself to the updater.
 
 ```sh
 esptool --chip esp32 -p PORT -b 460800 write-flash 0x1000 zrh-lite-<version>-bootloader.bin \

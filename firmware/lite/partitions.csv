@@ -2,9 +2,10 @@
 # partitions-safeboot.csv, the install table since: hub_core::layout::lite).
 # Kept because a board installed with it runs newer lite images too (no
 # updater there: USB updates only, `firmware/*` absent). The app slot sits
-# where the safeboot table keeps `ota_0`: moving to that table rewrites the
-# bootloader, the table, otadata and the updater's slot only; nvs and
-# hubdata keep their places (docs/hmg01-plus.md).
+# where the safeboot table keeps `ota_0`: moving to that table writes the
+# bootloader, the table, otadata, the updater's slot and the new app (0.5.0's
+# has no `firmware/*`) without an erase; nvs and hubdata keep their places
+# (docs/hmg01-plus.md).
 # Name,   Type, SubType,  Offset,   Size
 nvs,      data, nvs,      0x9000,   0x5000
 factory,  app,  factory,  0xF0000,  0x2D0000
