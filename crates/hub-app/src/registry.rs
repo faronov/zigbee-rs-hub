@@ -90,7 +90,7 @@ pub fn decode(b: &[u8]) -> Result<DeviceSnapshot, String> {
         #[cfg(feature = "json-migration")]
         Some(b'{') => DeviceSnapshot::from_bytes(b),
         #[cfg(not(feature = "json-migration"))]
-        Some(b'{') => Err("the JSON of a release before 0.5.0: this image reads compact records only".into()),
+        Some(b'{') => Err("the JSON of a release before 0.5.0: this image reads compact records only (an image with the JSON reader, such as 0.5.0 on the 4 MB Thread BR board, stores it compact; else pair the device again)".into()),
         _ => record::decode(b).map_err(|e| format!("compact record: {e}")),
     }
 }
@@ -796,6 +796,8 @@ mod tests {
         let (mut e, mut reg) = (engine(), Registry::default());
         reg.load(&kv, &mut e, 0);
         assert_eq!((reg.restored, reg.unreadable_count()), (0, recs.len()));
+        // `hub/system` says why, and what reads them.
+        assert!(reg.unreadable().all(|(_, why)| why.contains("JSON of a release before 0.5.0") && why.contains("JSON reader")));
         let i = recs.iter().position(|(k, _)| k.starts_with("dev/zb:")).unwrap();
         let id = &recs[i].0[DEV.len()..];
         e.on_device_joined(u64::from_str_radix(&id[3..], 16).unwrap(), 0x1001, 1);

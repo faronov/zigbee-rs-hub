@@ -169,18 +169,20 @@ with an install code (or its QR code): [Install codes](docs/install-codes.md)
 (EZSP and ZNP backends).
 
 The S3 images use the safeboot layouts ([docs/safeboot.md](docs/safeboot.md)).
-Standard images use the features `mqtt-lite,log-warn,json-migration`
+Standard images use the features `mqtt-lite,log-warn,ota`
 without the remote radio (4 MB) and `mqtt,advanced,ota-store,json-migration`
 (8 MB): normal ZCL, Tuya and Green Power devices, groups/scenes/bindings,
 local automations, the catalog, WebSocket/HA and the MQTT bridge in both
-(its own client on 4 MB, ESP-IDF's esp-mqtt on 8 MB), and the reader of
-0.4.x's JSON device records. The manual ZCL/Tuya console and live frame tap
+(its own client on 4 MB, ESP-IDF's esp-mqtt on 8 MB), the Zigbee device
+OTA server in both, and on 8 MB the reader of 0.4.x's JSON device
+records. The manual ZCL/Tuya console and live frame tap
 are the optional `advanced` feature; an image without it answers those API
 requests with `unsupported`. `hub/info.advanced` reports whether they are
 present. The Zigbee device OTA server (`ota`; `ota-store` adds the image
-store in the 8 MB layout's second app slot and implies it) is in the 8 MB
-images only: the 4 MB images are built without it (no `ota` in
-`hub/info`, `ota/*` answers `unsupported`, no Updates tab). The network
+store in the 8 MB layout's second app slot and implies it) is in every
+image: the 4 MB images have it for streamed images (the Updates tab or
+Home Assistant serves the file) and, to make room, no reader of 0.4.x's
+JSON device records (a 4 MB board on 0.4.x updates through 0.5.0 first). The network
 health's extras (`health-extras`: the NCP's counters and tables, the
 energy scans and the light scan, a device's hours) are in every image but
 the 4 MB S3's, whose Health tab has the devices' links and the score
@@ -1483,12 +1485,11 @@ store** (8 MB images only, feature `ota-store`): uploads (web UI, Home
 Assistant, `hubctl ota-upload`; resumable, `replace` at begin, checked in
 flash: header, sub-elements, SHA-256) go to the **inactive app slot**
 (3 MiB) — locked against hub self-updates both ways, lost when the hub
-updates itself, re-checked at boot. **Zigbee OTA is in the 8 MB images
-only** (feature `ota`, implied by `ota-store`): the 4 MB images are built
-without it (`ota/*` answers `unsupported`, the hub endpoint does not list
-0x0019 — an endpoint stored by an older image is registered again at
-start — and a device's Query Next Image gets only the Default Response it
-asks for, as before the server). The
+updates itself, re-checked at boot. **Zigbee OTA is in every image**
+(feature `ota`, implied by `ota-store`): the 4 MB images (after 0.5.0)
+serve streamed images only; up to 0.5.0 they had no server (`ota/*`
+answered `unsupported`; an endpoint stored by an older image is
+registered again at start). The
 Koenkk/zigbee-OTA index is fetched by Home Assistant (the web page has no
 index search; the page budget is 36 KiB gzip, the Updates module's 3 KiB). Per device: policy
 `manual` (default), `auto` (schedule window) or `off` (never: `ota/start`

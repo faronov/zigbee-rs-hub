@@ -59,8 +59,8 @@ ota-store = ["ota", "hub-ota/store"]
 # Device records in the JSON of a release before 0.5.0 read, and stored
 # compact by the first registry sweep. Without it such a record is kept
 # unread (listed in `hub/system`). The snapshots' serde readers: about
-# 60 KB of a classic ESP32 image (SLZB-06): in the gateway, Linux and S3
-# builds (the safeboot layouts' slots), not in the lite edition.
+# 60 KB of a classic ESP32 image (SLZB-06): in the gateway, Linux and 8 MB
+# S3 builds, not in the lite edition nor (after 0.5.0) the 4 MB S3 images.
 json-migration = []
 # The hub's own catalog download (`catalog::sync`) through the platform's
 # HTTPS client (`CatalogSetup::fetch`): the images with TLS (the 8 MB S3,
