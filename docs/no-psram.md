@@ -234,9 +234,11 @@ Safety:
 - A record that cannot be read or decoded when the knowledge is needed
   gives knowledge rebuilt from the identity in RAM: the device keeps
   working (its frames, entities and commands use nothing else) and its
-  record is not written from that. The record is read once more at the
-  next tick (a store closed for another network's records, a flash read
-  error); if it still cannot be read the device gets the warning
+  record is not written from that. While the store hides the network's
+  records (another network's, until adopted or cleared) the device waits
+  for them, and `devices/reinterview` answers `busy`. Otherwise the record
+  is read once more at the next tick (a flash read error); if it still
+  cannot be read the device gets the warning
   `record_unreadable` and is interviewed again. The record is not written
   until that interview is done, which writes it anew.
 - The persisted format is unchanged: a record written with the knowledge

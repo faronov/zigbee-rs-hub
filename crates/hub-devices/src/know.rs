@@ -1287,7 +1287,8 @@ impl<T: ZigbeeTransport> Hub<T> {
             })
             .map(|d| d.id.clone())
             .collect();
-        let readable = self.devices.source().is_none_or(|s| s.readable());
+        // Asked of the store only when a device waits for its record.
+        let readable = lost.is_empty() || self.devices.source().is_none_or(|s| s.readable());
         for id in lost {
             let Some(d) = self.devices.get_mut(&id) else {
                 continue;

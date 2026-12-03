@@ -615,6 +615,12 @@ fn a_store_that_hides_the_records_keeps_the_device_waiting_and_its_changes() {
         assert!(hub.snapshot_device(&th).is_none());
     }
 
+    assert_eq!(
+        hub.reinterview(&th, T0 + 28_000).unwrap_err().code,
+        "busy",
+        "not interviewed while its record is hidden"
+    );
+
     // Adopted: read back whole, with the change made meanwhile.
     mem.closed.store(false, Ordering::Relaxed);
     hub.tick(T0 + 30_000);

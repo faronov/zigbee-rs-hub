@@ -1384,6 +1384,22 @@ impl<T: ZigbeeTransport> Hub<T> {
 
     /// Restarts the interview (`devices/reinterview`).
     pub fn reinterview(&mut self, id: &str, now: Millis) -> Result<(), ApiError> {
+        // Knowledge out of RAM, or what a record that could not be read
+        // left, while the store hides the network's records: interviewed
+        // now (the device unreachable too), the record would be replaced by
+        // what that interview learnt.
+        #[cfg(feature = "cold-data")]
+        if self
+            .devices
+            .get(id)
+            .is_some_and(|d| !d.know.resident() || d.know.degraded())
+            && self.devices.source().is_some_and(|s| !s.readable())
+        {
+            return Err(ApiError::new(
+                "busy",
+                "the device's stored record cannot be read now (the network's records are not adopted)",
+            ));
+        }
         let d = self
             .devices
             .get_mut(id)
