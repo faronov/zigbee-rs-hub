@@ -1017,8 +1017,10 @@ pub struct Device {
     pub interview_partial: bool,
     /// Attribute knowledge.
     pub attrs: AttrCache,
-    /// Current resolution.
-    pub resolution: Resolution,
+    /// Current resolution (without its entities: [`Device::entities`]),
+    /// shared by the devices whose resolutions are equal (devices of a
+    /// model).
+    pub resolution: std::sync::Arc<Resolution>,
     /// Entities (live and orphaned).
     pub entities: Vec<Entity>,
     /// Last frame, ms.
@@ -1186,7 +1188,7 @@ impl Device {
             interview: InterviewStep::NodeDesc,
             interview_partial: false,
             attrs: AttrCache::default(),
-            resolution: Resolution::default(),
+            resolution: Resolution::none(),
             entities: Vec::new(),
             last_seen: Stamp::at(now),
             last_seen_published: Stamp::NONE,

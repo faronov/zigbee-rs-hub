@@ -412,7 +412,7 @@ pub fn best_match(
 }
 
 /// One resolved entity.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedEntity {
     /// The definition with `ep` filled in; shared by every device whose
     /// entity has an equal one (the engine interns them).
@@ -452,7 +452,7 @@ fn is_zero(p: &i32) -> bool {
 }
 
 /// The merged result for one device.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Resolution {
     /// Layers used, bottom to top.
     pub layers: Vec<LayerRef>,
@@ -489,6 +489,12 @@ pub struct Resolution {
 }
 
 impl Resolution {
+    /// The empty resolution of a device not resolved yet (one shared copy).
+    pub fn none() -> Arc<Self> {
+        static NONE: std::sync::OnceLock<Arc<Resolution>> = std::sync::OnceLock::new();
+        NONE.get_or_init(|| Arc::new(Self::default())).clone()
+    }
+
     /// Entity by `(ep, key)`.
     pub fn entity(&self, ep: u8, key: &str) -> Option<&ResolvedEntity> {
         self.entities

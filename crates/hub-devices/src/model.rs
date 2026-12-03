@@ -882,7 +882,7 @@ pub struct GenericKnobs {
 }
 
 /// Configure op (6.8).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum ConfigureOp {
     /// Bind clusters to the hub.
     Bind {
