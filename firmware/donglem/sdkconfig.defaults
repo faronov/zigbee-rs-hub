@@ -25,8 +25,8 @@ CONFIG_ETH_USE_ESP32_EMAC=y
 # TLS for the catalog's own download (feature `catalog-fetch`): a client
 # only, trusting the pinned roots of `hub_update::roots` (no certificate
 # bundle in the image), as firmware/hub. mbedTLS allocates from PSRAM
-# first, internal RAM only without PSRAM (zrh_espapp::alloc::
-# esp_mbedtls_mem_calloc), not from internal RAM only (its default: some 30
+# first, internal RAM only without PSRAM (the allocator zrh_espapp::alloc::
+# init sets), not from internal RAM only (its default: some 30
 # KB of the DRAM this board runs short of, per TLS session; malloc's rule
 # still kept 18 KB of small blocks internal); without the features neither
 # the download nor WPA2/WPA3 needs, as firmware/hub.

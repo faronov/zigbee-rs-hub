@@ -1975,8 +1975,8 @@ starts without a chosen mode keeps `full`.
   after 15 min, doubling up to 6 h (a shard at most hourly per device),
   and `catalog/status` `sync.last_error` says why.
 - **Memory on the ESP hubs.** mbedTLS allocates from PSRAM first
-  (`CONFIG_MBEDTLS_CUSTOM_MEM_ALLOC`, `zrh_espapp::alloc::esp_mbedtls_mem_calloc`;
-  internal RAM only without PSRAM): the TLS session and the parsed roots
+  (`CONFIG_MBEDTLS_CUSTOM_MEM_ALLOC`, the allocator `zrh_espapp::alloc::init`
+  sets; internal RAM only without PSRAM): the TLS session and the parsed roots
   leave the DRAM alone. The roots are parsed into esp-tls's global CA store
   when a download thread starts and freed when it ends. That thread's
   12 KiB stack is internal RAM (it writes flash, which a task with its stack

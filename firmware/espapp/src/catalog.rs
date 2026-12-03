@@ -137,7 +137,7 @@ impl DataFlash for HubData {
 /// download writes flash, which a task whose stack is in PSRAM must not;
 /// the classic ESP32 allows no PSRAM task stacks besides), a few KiB of
 /// lwIP and esp-tls, and room left for the rest of the hub. mbedTLS takes
-/// PSRAM (`crate::alloc::esp_mbedtls_mem_calloc`).
+/// PSRAM (the allocator [`crate::alloc::init`] sets).
 #[cfg(feature = "catalog-fetch")]
 pub const FETCH_MIN_INTERNAL: usize = 36 * 1024;
 

@@ -99,8 +99,11 @@ fn counted(p: *mut u8, add: usize, sub: usize) -> *mut u8 {
     p
 }
 
-/// Rust allocations go to PSRAM from now on, if the module has some.
+/// Rust allocations go to PSRAM from now on, if the module has some; so do
+/// mbedTLS's with `CONFIG_MBEDTLS_CUSTOM_MEM_ALLOC`.
 pub fn init() -> bool {
+    #[cfg(esp_idf_mbedtls_custom_mem_alloc)]
+    mbedtls::init();
     let has = unsafe { sys::heap_caps_get_total_size(sys::MALLOC_CAP_SPIRAM) } > 0;
     PSRAM.store(has, Ordering::Release);
     has
@@ -189,25 +192,39 @@ unsafe impl GlobalAlloc for PreferPsram {
 }
 
 /// mbedTLS's allocator (`CONFIG_MBEDTLS_CUSTOM_MEM_ALLOC`: the S3 and
-/// Dongle-M images, for the catalog's download): PSRAM first, internal RAM
-/// when the module has none or it is full. mbedTLS's own default takes
-/// everything from internal RAM, malloc's rule (its "default" mode) still
-/// every block up to `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL` (1 KiB): a
-/// TLS handshake's and the parsed roots' many small ones, measured at some
-/// 18 KB of the Dongle-M's DRAM besides the download thread's stack. mbedTLS
-/// runs in tasks only (the download thread, Wi-Fi's supplicant), never with
-/// the cache off; ESP-IDF's PSRAM mode (`CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC`)
-/// relies on the same, but has no fallback for a board without PSRAM.
+/// Dongle-M images, for the catalog's download), set by [`init`]: PSRAM
+/// first, internal RAM when the module has none or it is full. mbedTLS's
+/// own default takes everything from internal RAM; malloc's rule (its
+/// "default" mode) still every block up to
+/// `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL` (1 KiB): a TLS handshake's and the
+/// parsed roots' many small ones, measured at some 18 KB of the Dongle-M's
+/// DRAM besides the download thread's stack. mbedTLS runs in tasks only
+/// (the download thread, Wi-Fi's supplicant), never with the cache off;
+/// ESP-IDF's PSRAM mode (`CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC`) relies on the
+/// same, but has no fallback for a board without PSRAM. Blocks mbedTLS took
+/// before [`init`] free here as well (`heap_caps_free` takes any heap's).
 #[cfg(esp_idf_mbedtls_custom_mem_alloc)]
-#[unsafe(no_mangle)]
-pub extern "C" fn esp_mbedtls_mem_calloc(n: usize, size: usize) -> *mut c_void {
-    let (psram, internal) = (sys::MALLOC_CAP_SPIRAM | sys::MALLOC_CAP_8BIT, sys::MALLOC_CAP_INTERNAL | sys::MALLOC_CAP_8BIT);
-    unsafe { sys::heap_caps_calloc_prefer(n, size, 2, psram, internal) }
-}
+mod mbedtls {
+    use core::ffi::c_void;
+    use esp_idf_svc::sys;
 
-/// See [`esp_mbedtls_mem_calloc`].
-#[cfg(esp_idf_mbedtls_custom_mem_alloc)]
-#[unsafe(no_mangle)]
-pub extern "C" fn esp_mbedtls_mem_free(ptr: *mut c_void) {
-    unsafe { sys::heap_caps_free(ptr) }
+    unsafe extern "C" {
+        fn mbedtls_platform_set_calloc_free(
+            calloc: Option<unsafe extern "C" fn(usize, usize) -> *mut c_void>,
+            free: Option<unsafe extern "C" fn(*mut c_void)>,
+        ) -> i32;
+    }
+
+    unsafe extern "C" fn calloc(n: usize, size: usize) -> *mut c_void {
+        let (psram, internal) = (sys::MALLOC_CAP_SPIRAM | sys::MALLOC_CAP_8BIT, sys::MALLOC_CAP_INTERNAL | sys::MALLOC_CAP_8BIT);
+        unsafe { sys::heap_caps_calloc_prefer(n, size, 2, psram, internal) }
+    }
+
+    unsafe extern "C" fn free(ptr: *mut c_void) {
+        unsafe { sys::heap_caps_free(ptr) }
+    }
+
+    pub fn init() {
+        unsafe { mbedtls_platform_set_calloc_free(Some(calloc), Some(free)) };
+    }
 }
