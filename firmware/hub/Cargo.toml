@@ -72,7 +72,7 @@ ezsp = ["remote-radio", "dep:hub-ezsp", "hub-app/ezsp", "hub-link/ezsp"]
 # The network health's extras (`docs/network-health.md`): the NCP's
 # counters and tables sampled hourly, the energy scans and the light scan,
 # a device's hours. In the 8 MB images (implied like the remote radio:
-# build.rs does not mark it); about 7 KB, left out of the 4 MB image
+# build.rs does not mark it); about 14 KB, left out of the 4 MB image
 # (`--no-default-features`).
 health-extras = ["app", "hub-app/health-extras", "hub-web/health-extras"]
 # Manual ZCL/Tuya console and frame viewer: in the 8 MB images (its web

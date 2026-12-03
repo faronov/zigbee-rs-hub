@@ -75,7 +75,7 @@ install instructions and the list of merged pull requests. A pre-release
   the air. `network/health`, `devices/health`, `network/health/set` and
   the event `health` for clients. The 4 MB S3 image leaves out the
   counters, tables, energy scans, light scan and a device's hours (about
-  7 KB): its tab has the devices' links and the score from them.
+  14 KB): its tab has the devices' links and the score from them.
 - `hub/system` `store.state` stays `almost_full` until the fill is below
   75 %, as the `store` events say: a client that connects sees the state
   the others were told.

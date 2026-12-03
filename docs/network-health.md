@@ -21,7 +21,7 @@ score's reasons from them), the energy scans with the light scan
 (`network/health/set`) and a device's hours (`devices/health` `hours`, the
 web UI's chart under a row) are in every image but the **4 MB S3's**
 (`tools/build-hub-firmware.sh --layout 4mb`), which leaves them out for
-its slot: about 7 KB of code and 2.2 KB of the web module.
+its slot: about 14 KB of the image, 2.2 KB of it the web module's.
 
 ## Per device
 
@@ -204,10 +204,12 @@ devices the engine knows are tracked; a removed device goes at the next
 evaluation, and another network (reset, form, restore, import) clears it
 all.
 
-Code: about 32 KB of flash per image (CI, against main 2e8a19e: the S3's
-images +32.6 KB, the 4 MB one +33.0 KB, 58 752 B left in its slot; the
-Dongle Max +32.4 KB, the SLZB-06 +31.9 KB, the lite images +32.1 and
-+32.3 KB), of which 4.8 KB is the web module; static RAM +16 B.
+Code (CI, against main 2e8a19e, before the catalog modes): about 32 KB
+of flash per image with the extras (the 8 MB S3 +31.9 KB, the Dongle Max
++31.8 KB, the SLZB-06 +31.6 KB, the lite images +31.8 KB), 4.9 KB of it
+the web module; the 4 MB S3 without them +18.8 KB (2.7 KB the web
+module), 72 928 B left in its slot then (octal 71 744 B). Static RAM
++16 B.
 
 ## Home Assistant
 

@@ -127,12 +127,12 @@ updater's size for every run.
 | Image | Bytes | Left in its slot | Left in 2 752 KiB |
 |---|---:|---:|---:|
 | `zrh-slzb06` (the closest 16 MB image, main d8eacea) | 3 344 000 | −394 880 | −525 952 |
-| **`zrh-lite`** (ZRHP) | **2 709 328** | **239 792** | **108 720** |
-| **`zrh-lite-znp`** (ZNP) | **2 670 544** | **278 576** | **147 504** |
+| **`zrh-lite`** (ZRHP; #168 on main 2e8a19e) | **2 709 104** | **240 016** | **108 944** |
+| **`zrh-lite-znp`** (ZNP; #168 on main 2e8a19e) | **2 670 064** | **279 056** | **147 984** |
 | `zrh-safeboot` (the updater for the classic ESP32) | 874 736 | 42 768 | |
 
-CI builds with the network health ([network-health.md](network-health.md):
-about 32 KB per image; main 2e8a19e: 2 677 264 and 2 638 272 B) and the
+CI builds with the network health and its extras
+([network-health.md](network-health.md): about 32 KB per image; main 2e8a19e: 2 677 264 and 2 638 272 B) and the
 updater's handoff (the app's side of [Updates](#updates): about 23–24 KB
 per image; main c2dc445, hub 0.5.0: 2 647 952 and 2 606 416 B). Earlier: local builds on main c93ce39 (#143, #144: compact device records and last
 values; the lite images are built without the gateway's default

@@ -71,7 +71,7 @@ catalog-fetch = []
 # counters and the coordinator's tables sampled hourly with the score's
 # reasons from them, the energy scans kept and the periodic light scan
 # (`network/health/set`), every hour of a device in `devices/health`.
-# Without it (the 4 MB S3 image, about 7 KB less) the page has the devices'
+# Without it (the 4 MB S3 image, about 14 KB less) the page has the devices'
 # links, rejoins, routes and deliveries and the score from those.
 health-extras = []
 
