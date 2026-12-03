@@ -89,8 +89,9 @@ install instructions and the list of merged pull requests. A pre-release
   8 MB layout's second slot). To make room (the server takes about 77 KB)
   they no longer read the JSON device records of 0.4.x (`json-migration`,
   about 60 KB); the 8 MB images, the Dongle Max, the SLZB-06 and Linux
-  keep the reader. The 4 MB images grow by 16.9 KB (2 967 760 / 2 968 928 B,
-  quad / octal: about 46 KB of their 2 944 KiB slot left).
+  keep the reader. The 4 MB images grow by 16.9 KB; with the setup access
+  point above they are 2 994 448 / 2 995 616 B (quad / octal, CI): about
+  20 / 19 KB of their 2 944 KiB slot left.
 - **Upgrading a 4 MB board from 0.4.x** is the erase install as for 0.5.0
   (back the network up, install, restore): no 0.4.x record survives it.
   **To keep a 0.4.x board's devices with `tools/flow/s3_relayout.py`,

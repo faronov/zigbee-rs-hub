@@ -97,7 +97,7 @@ and the registry.
 | safeboot (S3, one image for 4 MB and 8 MB, quad and octal) | 822 912 B | 851 968 B | 28 KB |
 | safeboot (lite: classic ESP32, Ethernet + Wi-Fi) | 874 736 B | 917 504 B | 42 KB |
 | hub, 4 MB octal (`zrhp,app,mqtt-lite,log-warn,json-migration`) | 2 909 008 B | 3 014 656 B | 103 KB |
-| hub, 4 MB quad / octal after 0.5.0 (`zrhp,app,mqtt-lite,log-warn,ota`; CI) | 2 967 760 / 2 968 928 B | 3 014 656 B | 46 896 / 45 728 B |
+| hub, 4 MB quad / octal after 0.5.0 (`zrhp,app,mqtt-lite,log-warn,ota`, with the setup access point; CI) | 2 994 448 / 2 995 616 B | 3 014 656 B | 20 208 / 19 040 B |
 | hub, 8 MB octal (all features) | about 3.2 MB | 4 194 304 B | about 1 MB |
 
 The release workflow refuses an image larger than its slot.
