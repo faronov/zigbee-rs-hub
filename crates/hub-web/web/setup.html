@@ -10,6 +10,7 @@ button{background:#1565c0;color:#fff;border:0;border-radius:6px}button.s{backgro
 </style></head><body>
 <h1 id="t">Hub setup</h1>
 <p class="m" id="n"></p>
+<p class="w">This setup network is open (no password): what crosses it, the Wi-Fi password you type here included, can be read by anyone nearby, as on any open setup network. Set the hub up close to it and briefly: the network closes once the hub is online.</p>
 <section><b>Wi-Fi</b>
 <select id="l"><option value="">network…</option></select><input id="i" placeholder="network name" maxlength="32">
 <input id="p" type="password" placeholder="password" maxlength="64">
@@ -17,8 +18,7 @@ button{background:#1565c0;color:#fff;border:0;border-radius:6px}button.s{backgro
 <button id="sc" class="s">Scan again</button></section>
 <section id="es" hidden><b>Ethernet only</b><p class="m">No Wi-Fi: the hub waits for its network cable and this setup network stays closed (console <code>setup on</code> opens it again).</p>
 <button id="eo" class="s">Keep Ethernet only</button></section>
-<section><b>API token</b><p class="m">The web UI and Home Assistant ask for it. Safest on the hub's USB console (<code>token</code>): this setup network is open, so whatever it carries can be read nearby.</p>
-<button id="tk" class="s">Show the API token</button><p id="tv"></p></section>
+<p class="m">Each change needs a confirmation on the hub: hold its button for 3–10 s when this page asks (a short press opens joining instead), or type <code>setup confirm</code> on its USB console. The API token never crosses this network: read it on the hub's USB console (<code>token</code>, also the web flasher's console) or ask whoever set the hub up.</p>
 <p id="msg" class="w" hidden></p>
 <script>
 "use strict";
@@ -31,14 +31,13 @@ function show(){const e=st.eth||{},w=st.wifi||{};$("#t").textContent=(st.board||
  $("#es").hidden=!st.ethernet;const l=$("#l"),v=l.value;l.length=1;for(const[n,r,o]of(st.networks||[]).sort((a,b)=>b[1]-a[1]))l.add(new Option(n+" ("+r+" dBm"+(o?", open":"")+")",n));l.value=v;
  if(w.ip&&w.state&&w.state.startsWith("up"))say("The hub is on "+(w.ssid||"Wi-Fi")+" at http://"+w.ip+" (this setup network closes in a minute): join your own network and open that address.")}
 function poll(){fetch("/setup/state?s="+S,{cache:"no-store"}).then(r=>r.json()).then(j=>{st=j;show();
- if(want&&j.proof=="granted"){const f=want;want=null;f()}else if(want&&j.proof=="conflict"){want=null;say("Two devices on this setup network asked at once, so the press counts for neither: wait two minutes or press once, then try again.")}
- else if(want&&j.proof!="waiting"&&Date.now()-wantAt>5e3){want=null;say("No press within two minutes: try again.")}}).catch(()=>{}).finally(()=>setTimeout(poll,2000))}
-// What changes the hub needs a press of its button (or `setup confirm` on its USB console) first.
-function act(f){if(st.proof=="granted")return f();post("/setup/confirm").then(j=>{if(j.proof=="granted")return f();if(j.proof=="conflict")return say("Another device on this setup network asked at the same time: try again in two minutes.");want=f;wantAt=Date.now();say("Now press "+(st.press||"the hub's button")+" once (or type setup confirm on its USB console).")}).catch(e=>say(e.message))}
+ if(want&&j.proof=="granted"){const f=want;want=null;f()}else if(want&&j.proof=="conflict"){want=null;say("Two devices on this setup network asked at once, so the confirmation counts for neither: wait two minutes, then try again.")}
+ else if(want&&j.proof!="waiting"&&Date.now()-wantAt>5e3){want=null;say("No confirmation within two minutes: try again.")}}).catch(()=>{}).finally(()=>setTimeout(poll,2000))}
+// A change needs the hub's confirmation first (its button held 3-10 s, or `setup confirm` on its USB console): one per change.
+function act(f){if(st.proof=="granted")return f();post("/setup/confirm").then(j=>{if(j.proof=="granted")return f();if(j.proof=="conflict")return say("Another device on this setup network asked at the same time: try again in two minutes.");want=f;wantAt=Date.now();say("Now hold "+(st.press||"the hub's button")+" for 3–10 s, then release (or type setup confirm on its USB console).")}).catch(e=>say(e.message))}
 $("#l").onchange=()=>{if($("#l").value)$("#i").value=$("#l").value};
-$("#sc").onclick=()=>post("/setup/scan").then(()=>say("Scanning…")).catch(e=>say(e.message));
+$("#sc").onclick=()=>post("/setup/scan").then(j=>say(j.retry_s?"The next scan in "+j.retry_s+" s.":"Scanning…")).catch(e=>say(e.message));
 $("#sv").onclick=()=>{const ssid=$("#i").value.trim();if(!ssid)return say("Choose or type a network name.");act(()=>post("/setup/wifi",{ssid,pass:$("#p").value}).then(()=>say("Saved: the hub connects to "+ssid+"…")).catch(e=>say(e.message)))};
 $("#eo").onclick=()=>act(()=>post("/setup/ethernet").then(()=>say("Ethernet only: this setup network closes now.")).catch(e=>say(e.message)));
-$("#tk").onclick=()=>act(()=>post("/setup/token").then(j=>{$("#tv").innerHTML="";$("#tv").append(Object.assign(document.createElement("code"),{textContent:j.token}));say("")}).catch(e=>say(e.message)));
 poll();
 </script></body></html>

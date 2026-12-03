@@ -231,8 +231,10 @@ for the lite image only):
 **Setup access point.** With no address on any interface for 30 s after
 boot (2 min with Wi-Fi credentials stored) the hub opens an open access
 point `zrh-hmg01-plus-XXXX` with a setup page at `http://192.168.71.1/`
-(Wi-Fi network and password, **Ethernet only**, the API token; each after
-a press of the button, or `setup confirm` on the console). It runs on the
+(Wi-Fi network and password, **Ethernet only**; each change after a
+confirmation on the hub: the button held 3–10 s, or `setup confirm` on the
+console; never the API token: the access point is open, and what crosses
+it, the Wi-Fi password included, can be read nearby). It runs on the
 Wi-Fi fallback's driver (`CONFIG_ESP_WIFI_SOFTAP_SUPPORT`, off in the
 no-PSRAM profile, is on in the lite images), so it obeys the same rules:
 only while Ethernet has no address, only with the 68 KiB free, gone with
@@ -392,11 +394,13 @@ MTDI strap, is left alone):
 | blinking (1 Hz) | joining open |
 | blinking fast (4 Hz) | the NCP does not answer, or the hub did not start |
 | on while pressed | the button |
+| blinking fast while held | held 3–10 s while the setup page waits: release to confirm (then on for a second) |
 
 The button (GPIO35, pulled up on the board: the pad has no internal
-pull-up): a short press opens joining for 180 s, or, while the setup
-access point's page waits for it, confirms the page's change; held while
-the gateway starts, it ignores stored board overrides for that boot.
+pull-up): a short press (under 3 s) always opens joining for 180 s; held
+3–10 s it confirms the setup access point's page's change (only then, and
+never instead of permit join); held while the gateway starts, it ignores
+stored board overrides for that boot.
 
 ## Radio firmware
 

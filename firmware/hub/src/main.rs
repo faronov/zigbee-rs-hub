@@ -93,7 +93,7 @@ hub firmware:\r
   wifi clear           forget them\r
   setup                the setup access point (opens when the Wi-Fi has no\r
                        address after boot: Wi-Fi from a phone; app build)\r
-  setup confirm        confirm the setup page's change (as the BOOT button)\r
+  setup confirm        confirm the setup page's change (as BOOT held 3-10 s)\r
   token                the API token (generated at the first hub boot)\r
   catalog              trusted definitions-catalog keys (app build)\r
 ";
@@ -394,14 +394,14 @@ fn extension(words: &[&str]) -> Option<String> {
         #[cfg(feature = "app")]
         ["setup"] => match net::setup_ap() {
             Some((ssid, ip)) => format!(
-                "setup access point {ssid} open: join it, open http://{ip}/; its changes need the BOOT button (or `setup confirm`){}\r\n",
+                "setup access point {ssid} open: join it, open http://{ip}/; each change needs BOOT held 3-10 s (or `setup confirm`){}\r\n",
                 if zrh_espapp::setup::waiting() { "; a page waits for the confirmation now" } else { "" }
             ),
             None => "setup access point closed (it opens when the Wi-Fi has no address within 30 s of boot, 2 min with credentials)\r\n".into(),
         },
         #[cfg(feature = "app")]
         ["setup", "confirm"] => match zrh_espapp::setup::press() {
-            true => "confirmed: the setup page may change the hub for 10 minutes\r\n".into(),
+            true => "confirmed: the setup page may make one change within 2 minutes\r\n".into(),
             false => "no setup page waits for a confirmation\r\n".into(),
         },
         ["token"] => match mode::get_str("api_token") {
@@ -578,7 +578,6 @@ fn start_app(backend: hub_app::Backend, verdict: Verdict) {
     zrh_espapp::setup::init(zrh_espapp::setup::Host {
         board: hub_core::profile::THREAD_BR.name,
         press: "the S3's BOOT button",
-        token: || mode::get_str("api_token"),
         set_wifi: net::configure,
         ethernet_only: None,
         net: || serde_json::json!({"wifi": net::info()}),

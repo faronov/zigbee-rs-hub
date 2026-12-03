@@ -6,19 +6,22 @@
 //! ([`opened`] … [`closed`]):
 //!
 //! - `/setup` (the page, `hub_web::SETUP_HTML_GZ`), `/setup/state`
-//!   (networks in range, the hub's Ethernet and Wi-Fi, where the page's
-//!   session stands), and the POSTs `/setup/confirm` (ask for a press),
-//!   `/setup/wifi`, `/setup/ethernet`, `/setup/token` (each only for a
-//!   session a press granted) and `/setup/scan` answer only requests to the
-//!   access point's own address;
+//!   (networks in range, the hub's Ethernet and Wi-Fi, where the page
+//!   stands), and the POSTs `/setup/confirm` (ask for the confirmation),
+//!   `/setup/wifi`, `/setup/ethernet` (one change per confirmation, for the
+//!   page and the station that asked: `hub_core::setup::Peer`, its address
+//!   and the MAC holding that address's DHCP lease) and `/setup/scan` (at
+//!   most every 30 s) answer only requests to the access point's own
+//!   address. None returns the API token: it never crosses the open
+//!   access point (the USB console's `token`, the web UI on the LAN);
 //! - the web UI and the WebSocket API refuse requests through the access
 //!   point ([`via_ap`]): the page would send a browser's stored API token
 //!   over an open network. `/` sends them to `/setup`, `/api` closes the
 //!   socket before `auth_required`.
 //!
-//! The press: [`press`] from the board's button or the console's
-//! `setup confirm`; while a page waits for one ([`waiting`]) the button's
-//! usual function (permit join) is skipped.
+//! The confirmation: [`press`] from the board's button held 3–10 s
+//! (`hub_core::setup::gesture`: a short press stays permit join) or the
+//! console's `setup confirm`.
 
 use std::ffi::{CStr, CString};
 use std::sync::{Mutex, OnceLock};
@@ -27,7 +30,7 @@ use embedded_svc::wifi::{AccessPointConfiguration, AuthMethod};
 use esp_idf_svc::handle::RawHandle;
 use esp_idf_svc::http::server::EspHttpServer;
 use esp_idf_svc::sys::{self, EspError};
-use hub_core::setup::{Proof, ProofState, parse_session};
+use hub_core::setup::{Peer, Proof, ProofState, ScanLimit, parse_session};
 use log::{info, warn};
 use serde_json::{Value as J, json};
 
@@ -35,10 +38,9 @@ use serde_json::{Value as J, json};
 pub struct Host {
     /// The board's name (the page's title).
     pub board: &'static str,
-    /// How to press (`the hub's button`, `the S3's BOOT button`).
+    /// How to confirm (`the hub's button`, `the S3's BOOT button`), held
+    /// 3–10 s.
     pub press: &'static str,
-    /// The API token.
-    pub token: fn() -> Option<String>,
     /// Store Wi-Fi credentials and use them now.
     pub set_wifi: fn(&str, &str) -> Result<(), String>,
     /// Ethernet only: no Wi-Fi, the access point closed for good (boards
@@ -56,6 +58,7 @@ struct Shared {
     /// SSID, RSSI, open.
     networks: Vec<(String, i8, bool)>,
     scan: bool,
+    scans: ScanLimit,
 }
 
 static SHARED: Mutex<Option<Shared>> = Mutex::new(None);
@@ -98,10 +101,12 @@ pub fn opened(ssid: &str, ap_ip: [u8; 4]) {
     with(|s| {
         s.open = true;
         s.ap_ip = ap_ip;
-        s.scan = true;
+        s.scan = s.scans.allow(now_ms()).is_ok();
     });
     let ip = std::net::Ipv4Addr::from(ap_ip);
-    warn!("setup: access point {ssid:?} open (no password): join it and open http://{ip}/ (changes need a press of the button, or `setup confirm` here)");
+    warn!(
+        "setup: access point {ssid:?} open (no password): join it and open http://{ip}/ (a change needs the button held 3-10 s, or `setup confirm` here)"
+    );
 }
 
 /// The network thread closed it.
@@ -115,13 +120,14 @@ pub fn is_open() -> bool {
     with(|s| s.open)
 }
 
-/// Whether a page waits for a press.
+/// Whether a page waits for the confirmation (the LED shows it while the
+/// button is held).
 pub fn waiting() -> bool {
     with(|s| s.open && s.proof.waiting(now_ms()))
 }
 
-/// The button or `setup confirm`: grants the waiting page; true when it
-/// did (or ended a conflict): the press was the setup's.
+/// The confirmation (the button held 3–10 s, `setup confirm`): grants the
+/// waiting page one change; true when it did.
 pub fn press() -> bool {
     let (was, granted) = with(|s| {
         let now = now_ms();
@@ -129,16 +135,22 @@ pub fn press() -> bool {
         (was, was && s.proof.press(now))
     });
     if granted {
-        warn!("setup: press accepted: the setup page may change the hub for 10 minutes");
+        warn!("setup: confirmed: the setup page may make one change within 2 minutes");
     } else if was {
-        warn!("setup: press ended a conflict (two pages asked): ask again on the page");
+        warn!("setup: the confirmation ended a conflict (two pages asked): ask again on the page");
     }
-    was
+    granted
 }
 
 /// The network thread: a scan was asked for (taken).
 pub fn take_scan() -> bool {
     with(|s| std::mem::take(&mut s.scan))
+}
+
+/// The network thread could not scan now (its station connects): the scan
+/// waits for the next turn (not counted again).
+pub fn scan_later() {
+    with(|s| s.scan = true);
 }
 
 /// Networks the page lists at most.
@@ -240,16 +252,53 @@ fn uri(req: *mut sys::httpd_req_t) -> String {
     unsafe { CStr::from_ptr((*req).uri.as_ptr()) }.to_string_lossy().into_owned()
 }
 
-/// The page's session from `?s=` or the body's `s`.
-fn session(text: &str) -> Option<hub_core::setup::Session> {
-    parse_session(text)
+/// The MAC that holds `ip`'s DHCP lease on the access point (its stations
+/// and the DHCP server's leases).
+#[cfg(esp_idf_esp_wifi_softap_support)]
+fn lease_mac(ip: [u8; 4]) -> Option<[u8; 6]> {
+    let mut list: sys::wifi_sta_list_t = unsafe { core::mem::zeroed() };
+    if unsafe { sys::esp_wifi_ap_get_sta_list(&mut list) } != sys::ESP_OK {
+        return None;
+    }
+    let netif = unsafe { sys::esp_netif_get_handle_from_ifkey(c"WIFI_AP_DEF".as_ptr()) };
+    let n = usize::try_from(list.num).unwrap_or(0).min(list.sta.len());
+    if netif.is_null() || n == 0 {
+        return None;
+    }
+    let mut pairs: Vec<sys::esp_netif_pair_mac_ip_t> = list.sta[..n]
+        .iter()
+        .map(|st| {
+            let mut p: sys::esp_netif_pair_mac_ip_t = unsafe { core::mem::zeroed() };
+            p.mac = st.mac;
+            p
+        })
+        .collect();
+    if unsafe { sys::esp_netif_dhcps_get_clients_by_mac(netif, n as i32, pairs.as_mut_ptr()) } != sys::ESP_OK {
+        return None;
+    }
+    // In memory in network byte order: the address's octets.
+    pairs.iter().find(|p| p.ip.addr == u32::from_ne_bytes(ip)).map(|p| p.mac)
+}
+
+#[cfg(not(esp_idf_esp_wifi_softap_support))]
+fn lease_mac(_: [u8; 4]) -> Option<[u8; 6]> {
+    None
+}
+
+/// Who asks: the page's session (`?s=` or the body's `s`), the request's
+/// source address and the MAC holding that address's DHCP lease. None for
+/// a station without a lease.
+fn peer(req: *mut sys::httpd_req_t, session: Option<&str>) -> Option<Peer> {
+    let session = parse_session(session?)?;
+    let ip = sock_ip(req, true)?;
+    Some(Peer { session, ip, mac: lease_mac(ip)? })
 }
 
 /// `/setup/state`: never the token.
-fn state(s: Option<hub_core::setup::Session>) -> J {
+fn state(p: Option<Peer>) -> J {
     let Some(h) = HOST.get() else { return json!({}) };
     let (proof, networks) = with(|sh| {
-        let proof = s.map_or(ProofState::None, |s| sh.proof.state(now_ms(), s));
+        let proof = p.map_or(ProofState::None, |p| sh.proof.state(now_ms(), p));
         (proof, sh.networks.iter().map(|(n, r, o)| json!([n, r, o])).collect::<Vec<_>>())
     });
     let mut v = (h.net)();
@@ -269,8 +318,8 @@ unsafe extern "C" fn get(req: *mut sys::httpd_req_t) -> sys::esp_err_t {
         return redirect(req, "/");
     }
     if let Some(q) = uri.strip_prefix("/setup/state") {
-        let s = q.split_once("s=").and_then(|(_, v)| session(v.get(..16)?));
-        return reply(req, c"200 OK", &state(s));
+        let s = q.split_once("s=").and_then(|(_, v)| v.get(..16));
+        return reply(req, c"200 OK", &state(peer(req, s)));
     }
     send(req, c"200 OK", c"text/html; charset=utf-8", &[(c"Content-Encoding", "gzip")], hub_web::SETUP_HTML_GZ)
 }
@@ -295,66 +344,66 @@ unsafe extern "C" fn post(req: *mut sys::httpd_req_t) -> sys::esp_err_t {
         return reply(req, c"403 Forbidden", &json!({"error": "setup is closed"}));
     }
     let Some(h) = HOST.get() else { return reply(req, c"503 Service Unavailable", &json!({"error": "starting"})) };
-    let Some(s) = v["s"].as_str().and_then(session) else { return reply(req, c"400 Bad Request", &json!({"error": "no session"})) };
     let now = now_ms();
     if uri == "/setup/scan" {
-        with(|sh| sh.scan = true);
-        return reply(req, c"200 OK", &json!({}));
+        return match with(|sh| sh.scans.allow(now).map(|()| sh.scan = true)) {
+            Ok(()) => reply(req, c"200 OK", &json!({})),
+            Err(ms) => reply(req, c"200 OK", &json!({"retry_s": ms.div_ceil(1000)})),
+        };
     }
+    let Some(p) = peer(req, v["s"].as_str()) else {
+        return reply(req, c"400 Bad Request", &json!({"error": "no session, or no DHCP lease of this device on the setup network"}));
+    };
     if uri == "/setup/confirm" {
-        let p = with(|sh| sh.proof.request(now, s));
-        if p == ProofState::Waiting {
-            warn!("setup: the setup page asks for a press of {} (or `setup confirm` on the console)", h.press);
+        let st = with(|sh| sh.proof.request(now, p));
+        if st == ProofState::Waiting {
+            warn!("setup: the setup page asks for the confirmation: hold {} for 3-10 s (or `setup confirm` on the console)", h.press);
         }
-        return reply(req, c"200 OK", &json!({"proof": p.as_str()}));
+        return reply(req, c"200 OK", &json!({"proof": st.as_str()}));
     }
-    if !with(|sh| sh.proof.granted(now, s)) {
-        return reply(req, c"403 Forbidden", &json!({"error": format!("press {} first", h.press)}));
+    if !matches!(uri.as_str(), "/setup/wifi" | "/setup/ethernet") {
+        return reply(req, c"404 Not Found", &json!({"error": "not found"}));
     }
-    let r: Result<J, String> = match uri.as_str() {
-        "/setup/wifi" => {
-            let (ssid, pass) = (v["ssid"].as_str().unwrap_or(""), v["pass"].as_str().unwrap_or(""));
-            if ssid.is_empty() || ssid.len() > 32 || (!pass.is_empty() && !(8..=64).contains(&pass.len())) {
-                Err("a network name of 1–32 bytes and a password of 8–64 characters (or none)".into())
-            } else {
-                info!("setup: Wi-Fi {ssid:?} from the setup page");
-                (h.set_wifi)(ssid, pass).map(|()| json!({}))
-            }
+    // One confirmation, one change, for this page from this device.
+    if !with(|sh| sh.proof.take(now, p)) {
+        return reply(req, c"403 Forbidden", &json!({"error": format!("hold {} for 3-10 s first", h.press)}));
+    }
+    let r: Result<(), String> = if uri == "/setup/wifi" {
+        let (ssid, pass) = (v["ssid"].as_str().unwrap_or(""), v["pass"].as_str().unwrap_or(""));
+        if ssid.is_empty() || ssid.len() > 32 || (!pass.is_empty() && !(8..=64).contains(&pass.len())) {
+            Err("a network name of 1–32 bytes and a password of 8–64 characters (or none)".into())
+        } else {
+            info!("setup: Wi-Fi {ssid:?} from the setup page");
+            (h.set_wifi)(ssid, pass)
         }
-        "/setup/ethernet" => match h.ethernet_only {
+    } else {
+        match h.ethernet_only {
             Some(f) => {
                 info!("setup: Ethernet only, from the setup page");
-                f().map(|()| json!({}))
+                f()
             }
             None => Err("this hub has no Ethernet".into()),
-        },
-        "/setup/token" => {
-            warn!("setup: the API token shown on the setup page");
-            (h.token)().map(|t| json!({"token": t})).ok_or_else(|| "no API token yet".into())
         }
-        _ => return reply(req, c"404 Not Found", &json!({"error": "not found"})),
     };
     match r {
-        Ok(v) => reply(req, c"200 OK", &v),
+        Ok(()) => reply(req, c"200 OK", &json!({})),
         Err(e) => reply(req, c"400 Bad Request", &json!({"error": e})),
     }
 }
 
-/// The page and its requests on `server`.
+/// The page and its requests on `server` (`hub_core::setup::POST_ROUTES`:
+/// no token among them).
 pub fn register(server: &EspHttpServer<'static>) -> Result<(), EspError> {
     let get_fn = get as unsafe extern "C" fn(*mut sys::httpd_req_t) -> sys::esp_err_t;
     let post_fn = post as unsafe extern "C" fn(*mut sys::httpd_req_t) -> sys::esp_err_t;
-    let routes = [
-        (c"/setup", sys::http_method_HTTP_GET, get_fn),
-        (c"/setup/state", sys::http_method_HTTP_GET, get_fn),
-        (c"/setup/confirm", sys::http_method_HTTP_POST, post_fn),
-        (c"/setup/wifi", sys::http_method_HTTP_POST, post_fn),
-        (c"/setup/ethernet", sys::http_method_HTTP_POST, post_fn),
-        (c"/setup/token", sys::http_method_HTTP_POST, post_fn),
-        (c"/setup/scan", sys::http_method_HTTP_POST, post_fn),
-    ];
-    for (uri, method, handler) in routes {
-        let u = sys::httpd_uri_t { uri: uri.as_ptr(), method: method as _, handler: Some(handler), ..Default::default() };
+    let mut routes = vec![(c"/setup".to_owned(), sys::http_method_HTTP_GET, get_fn), (c"/setup/state".to_owned(), sys::http_method_HTTP_GET, get_fn)];
+    for r in hub_core::setup::POST_ROUTES {
+        routes.push((CString::new(r).expect("a route"), sys::http_method_HTTP_POST, post_fn));
+    }
+    for (uri, method, handler) in &routes {
+        // esp_http_server keeps the URI pointer: the strings live for good.
+        let uri: &'static CStr = Box::leak(uri.clone().into_boxed_c_str());
+        let u = sys::httpd_uri_t { uri: uri.as_ptr(), method: *method as _, handler: Some(*handler), ..Default::default() };
         sys::esp!(unsafe { sys::httpd_register_uri_handler(server.handle(), &u) })?;
     }
     Ok(())

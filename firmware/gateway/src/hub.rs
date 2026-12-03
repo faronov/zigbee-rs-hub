@@ -238,7 +238,6 @@ fn setup_page(board: &BoardProfile) {
     zrh_espapp::setup::init(zrh_espapp::setup::Host {
         board: board.name,
         press: if board.button.is_some() { "the hub's button" } else { "nothing (no button on this board)" },
-        token: || crate::settings::get("api_token"),
         set_wifi: crate::net::configure,
         ethernet_only: (board.ethernet != hub_core::profile::Ethernet::None).then_some(ethernet_only),
         net: || serde_json::json!({"eth": crate::net::eth_info(), "wifi": crate::net::wifi_info()}),

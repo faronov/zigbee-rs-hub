@@ -67,6 +67,9 @@ const CONNECT_RETRY: Duration = Duration::from_secs(10);
 /// ... while the setup access point is open (each attempt hops channels,
 /// which the access point's clients notice).
 const CONNECT_RETRY_AP: Duration = Duration::from_secs(30);
+/// A connection attempt this recent may still run: no scan for the setup
+/// page before (it would end the attempt).
+const SCAN_AFTER_CONNECT: Duration = Duration::from_secs(12);
 /// Without PSRAM: a station stopped less than [`FLAP_WINDOW`] ago starts
 /// again only after this long without Ethernet (a flapping link does not
 /// start and stop the Wi-Fi driver every few seconds).
@@ -598,15 +601,14 @@ impl Network {
         update(|s| s.setup_ap = None);
     }
 
-    /// A scan the setup page asked for, on the running driver.
+    /// A scan the setup page asked for (rate-limited there), on the running
+    /// driver. Never at the cost of the station: not while it connects
+    /// (the scan waits for its next turn; ESP-IDF refuses one then anyway).
     fn scan(&mut self) {
         let Some(r) = self.radio.as_mut().filter(|r| r.ap) else { return };
-        if !zrh_espapp::setup::take_scan() {
+        let connecting = r.ssid.is_some() && !r.up && r.tried.is_none_or(|t| t.elapsed() < SCAN_AFTER_CONNECT);
+        if connecting || !zrh_espapp::setup::take_scan() {
             return;
-        }
-        // A connection attempt in progress refuses the scan.
-        if !r.up {
-            let _ = r.wifi.disconnect();
         }
         match r.wifi.scan() {
             Ok(found) => zrh_espapp::setup::scanned(
@@ -616,9 +618,11 @@ impl Network {
                     .map(|a| (a.ssid.to_string(), a.signal_strength, a.auth_method == Some(AuthMethod::None)))
                     .collect(),
             ),
-            Err(e) => warn!("setup: scan: {e}"),
+            Err(e) => {
+                warn!("setup: scan: {e}");
+                zrh_espapp::setup::scan_later();
+            }
         }
-        r.tried = None;
     }
 
     /// The station goes; the driver too unless the access point runs on it.

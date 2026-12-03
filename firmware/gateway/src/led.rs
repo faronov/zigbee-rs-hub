@@ -2,7 +2,8 @@
 //!
 //! | Colour | Meaning |
 //! |---|---|
-//! | white flash | button pressed (white steady: held for 10 s or more) |
+//! | white flash | button pressed (white steady: held for 10 s or more; a second: the setup page's change confirmed) |
+//! | white, fast blink | held 3–10 s while the setup page waits: release to confirm |
 //! | magenta, fast blink | MG24 probe or bootloader banner running (bring-up boot) |
 //! | yellow, blinking | joining open (permit join) |
 //! | red, blinking | the MG24 does not answer (no EZSP session for [`ERROR_AFTER`]), or the hub did not start |
@@ -15,6 +16,7 @@
 //! | Pattern | Meaning |
 //! |---|---|
 //! | on (button pressed) | as the white flash |
+//! | blinking fast while held | held 3–10 s while the setup page waits: release to confirm |
 //! | blinking fast (4 Hz) | the NCP does not answer, or the hub did not start; a bring-up probe |
 //! | blinking (1 Hz) | joining open |
 //! | a short flash every 2 s | no network |
@@ -23,14 +25,17 @@
 //!
 //! Brightness: setting `led` (0–100 %, default [`DEFAULT_PCT`]).
 //!
-//! The button: a **short press** (under 3 s) opens joining for
-//! [`BUTTON_PERMIT_S`](crate::hub::BUTTON_PERMIT_S) s, as the web UI's
-//! "Permit join"; while the setup access point's page waits for a press
-//! (`zrh_espapp::setup`) it confirms the page's change instead. A press of 3 s or more does nothing; held for 10 s or
-//! more the LED turns white and nothing happens either (no factory reset
-//! from the button: nothing destructive without the console or the web
-//! UI). Held while the dongle powers up or resets, it ignores the stored
-//! board overrides for that boot.
+//! The button (`hub_core::setup::gesture`): a **short press** (under 3 s)
+//! always opens joining for [`BUTTON_PERMIT_S`](crate::hub::BUTTON_PERMIT_S)
+//! s, as the web UI's "Permit join" (the setup page never takes it). A
+//! **hold of 3–10 s** confirms the setup access point's page's change
+//! (`zrh_espapp::setup`): from 3 s, while a page waits for it, the LED
+//! blinks fast (release now); a confirmation taken lights it for a second;
+//! otherwise it does nothing. Held for 10 s or more the LED turns white and
+//! nothing happens either (no factory reset from the button: nothing
+//! destructive without the console or the web UI). Held while the dongle
+//! powers up or resets, it ignores the stored board overrides for that
+//! boot.
 
 use std::sync::atomic::{AtomicU32, AtomicU8, Ordering};
 use std::time::{Duration, Instant};
@@ -39,6 +44,7 @@ use hub_app::AppStatus;
 
 use esp_idf_svc::sys;
 use hub_core::profile::{BoardProfile, HostChip, Input, Led, Output};
+use hub_core::setup::{Gesture, gesture};
 use log::{info, warn};
 
 use crate::{net, settings, uart};
@@ -50,10 +56,6 @@ static PCT: AtomicU8 = AtomicU8::new(DEFAULT_PCT);
 pub static PRESSES: AtomicU32 = AtomicU32::new(0);
 /// No EZSP session this long: the LED shows an error.
 pub const ERROR_AFTER: Duration = Duration::from_secs(30);
-/// Longest short press.
-const SHORT_PRESS: Duration = Duration::from_secs(3);
-/// A long press (no function).
-const LONG_PRESS: Duration = Duration::from_secs(10);
 
 const MODE: sys::ledc_mode_t = sys::ledc_mode_t_LEDC_LOW_SPEED_MODE;
 const TIMER: sys::ledc_timer_t = sys::ledc_timer_t_LEDC_TIMER_0;
@@ -205,10 +207,6 @@ fn single(t: u32, flash: bool, hub: Hub) -> bool {
 
 fn short_press() {
     PRESSES.fetch_add(1, Ordering::Relaxed);
-    // The setup page waits for a press: it is that, not permit join.
-    if zrh_espapp::setup::press() {
-        return;
-    }
     if crate::hub::APP.get().is_none() {
         return;
     }
@@ -250,34 +248,52 @@ pub fn start(board: &BoardProfile) {
         let mut down_since: Option<Instant> = None;
         let mut flash_until = Instant::now();
         let mut session_since = Instant::now();
+        // While held in the confirmation's window: whether a setup page
+        // waits (checked once per hold).
+        let mut confirm_hint: Option<bool> = None;
         loop {
-            let mut held_long = false;
+            let mut held = Gesture::Ignore;
             if let Some(btn) = &button {
                 match (pressed(btn), down_since) {
                     (true, None) => down_since = Some(Instant::now()),
-                    (true, Some(since)) => held_long = since.elapsed() >= LONG_PRESS,
+                    (true, Some(since)) => held = gesture(since.elapsed().as_millis() as u64),
                     (false, Some(since)) => {
                         down_since = None;
-                        let held = since.elapsed();
-                        if held >= LONG_PRESS {
-                            info!("button: held for {} s: no function", held.as_secs());
-                        } else if held >= SHORT_PRESS {
-                            info!("button: pressed for {} ms: no function (short press: permit join)", held.as_millis());
-                        } else if held >= Duration::from_millis(40) {
-                            info!("button: pressed for {} ms", held.as_millis());
-                            flash_until = Instant::now() + Duration::from_millis(250);
-                            short_press();
+                        confirm_hint = None;
+                        let ms = since.elapsed().as_millis() as u64;
+                        match gesture(ms) {
+                            Gesture::Ignore => {}
+                            Gesture::PermitJoin => {
+                                info!("button: pressed for {ms} ms");
+                                flash_until = Instant::now() + Duration::from_millis(250);
+                                short_press();
+                            }
+                            Gesture::SetupConfirm => {
+                                if zrh_espapp::setup::press() {
+                                    info!("button: held for {ms} ms: the setup page's change confirmed");
+                                    flash_until = Instant::now() + Duration::from_secs(1);
+                                } else {
+                                    info!("button: held for {ms} ms: no setup page waits for a confirmation");
+                                }
+                            }
+                            Gesture::TooLong => info!("button: held for {} s: no function", ms / 1000),
                         }
                     }
                     _ => {}
                 }
+            }
+            if held == Gesture::SetupConfirm && confirm_hint.is_none() {
+                confirm_hint = Some(zrh_espapp::setup::waiting());
             }
             // Button every 25 ms, LED every 125 ms.
             if let Some(leds) = &rgb
                 && t.is_multiple_of(5)
             {
                 let hub = hub_now(&mut session_since);
-                let flash = held_long || Instant::now() < flash_until;
+                // Held 10 s: steady; held 3-10 s with a setup page waiting:
+                // fast blink (release now to confirm).
+                let release_now = held == Gesture::SetupConfirm && confirm_hint == Some(true) && (t / 5) % 2 == 0;
+                let flash = held == Gesture::TooLong || release_now || Instant::now() < flash_until;
                 if leds.len() == 3 {
                     show(&colour(t / 5, flash, hub));
                 } else {

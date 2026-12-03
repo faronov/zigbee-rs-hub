@@ -276,9 +276,11 @@ starts after 10 s without an Ethernet address. With a cable the station
 stays off (lite: one network interface at a time). Without either, 30 s
 after boot the hub opens the setup access point `zrh-hmg01-plus-XXXX`:
 join it from a phone, open `http://192.168.71.1/`, pick the network,
-press the hub's button when the page asks, and the hub joins it (or
-choose **Ethernet only**). The page shows the API token after a press too;
-the console's `token` is safer (the access point is open).
+hold the hub's button for 3–10 s when the page asks (a short press opens
+joining), and the hub joins it (or choose **Ethernet only**). The access
+point is open: the Wi-Fi password crosses it unencrypted, so do it close
+to the hub and briefly. The API token is never shown there: read it on
+the console (`token`).
 
 Open `http://<address>/`, enter the token, form a network
 (Settings › Zigbee network) or import the old one (Settings › Migration),

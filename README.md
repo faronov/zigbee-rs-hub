@@ -86,15 +86,24 @@ station keeps failing) opens an **open setup access point**
 `zrh-<board>-XXXX` (`zrh-hmg01-plus-XXXX`, `zrh-thread-br-XXXX`; XXXX from
 its MAC). Join it from a phone and open `http://192.168.71.1/` (the
 console's `setup` and the log print the address): the setup page lists
-the networks in range and takes Wi-Fi credentials, offers **Ethernet only**
-on boards with Ethernet (no station, no access point again; console
-`setup on` undoes it), and shows the API token. Anyone in range may join
-an open access point, so the page changes nothing and shows no token
-until the hub's **button is pressed** after the page asked for it (the
-S3's BOOT button; or `setup confirm` on the USB console); two pages asking
-at once void each other. The web UI and the WebSocket API refuse requests
-that come through the access point (a browser would send its stored token
-over it). The access point closes a minute after an interface got an
+the networks in range (a scan at most every 30 s, never while the station
+connects) and takes Wi-Fi credentials, and offers **Ethernet only** on
+boards with Ethernet (no station, no access point again; console
+`setup on` undoes it).
+
+The access point is **open**: anyone in range may join it and read what
+crosses it, the Wi-Fi password typed on the page included, as on any open
+setup network; set the hub up close to it and briefly. So the page alone
+changes nothing: each change needs a **confirmation on the hub** after the
+page asked for it, the **button held for 3–10 s** (the S3's BOOT button;
+a short press stays permit join, whatever the page does) or
+`setup confirm` on the USB console. One confirmation allows one change
+within 2 minutes, by the page that asked from the device that asked (its
+address and the MAC holding its DHCP lease); two pages asking at once void
+each other. The **API token never crosses the access point**: the USB
+console's `token`, or the web UI on the LAN. The web UI and the WebSocket
+API refuse requests that come through the access point (a browser would
+send its stored token over it). The access point closes a minute after an interface got an
 address. Without PSRAM (the lite edition) it opens only while Ethernet has
 no address, on the Wi-Fi fallback's driver and its heap check; the
 SLZB-06's Ethernet-only image has none. Code: `hub_core::setup` (when, the

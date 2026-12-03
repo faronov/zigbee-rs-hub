@@ -19,8 +19,8 @@ mod variant;
 pub const INDEX_HTML_GZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/index.html.gz"));
 
 /// The setup access point's page (`web/setup.html`, gzip-compressed): Wi-Fi
-/// credentials, Ethernet only, the API token after a press of the hub's
-/// button, through the `/setup/*` requests only (never the API).
+/// credentials and Ethernet only, each after a confirmation on the hub,
+/// through the `/setup/*` requests only (never the API, never the token).
 pub const SETUP_HTML_GZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/setup.html.gz"));
 
 /// Budget of [`SETUP_HTML_GZ`] (it counts in every image).
@@ -431,6 +431,43 @@ mod tests {
         }
     }
 
+    /// A release's whole-flash (merged) image taken apart in the page (run
+    /// in Node when it is installed): the H2's (bootloader at 0) gives its
+    /// app (ota_0), bootloader and table, each as long as its image header
+    /// says; the classic ESP32's (bootloader at 0x1000; the lite table's
+    /// factory is the updater) its ota_0 app and no bootloader; an app file
+    /// stays as it is; a table without an app is refused. The NCP firmware
+    /// line names its protocol by backend (none for Z-Stack, whose MT
+    /// version is in its text).
+    #[test]
+    fn merged_images_and_ncp_protocols() {
+        let page = include_str!("../web/index.html");
+        let a = page.find("function unmerge(u){").expect("unmerge()");
+        let unmerge = &page[a..a + page[a..].find("table:u.subarray(0x8000,0x8C00)}}\n").expect("its end") + 34];
+        let ncp = page.lines().find(|l| l.starts_with("const ncpFw=")).expect("ncpFw");
+        let js = format!(
+            "{unmerge}\n{ncp}\n{}",
+            r#"
+const eq=(a,b)=>{a=JSON.stringify(a);b=JSON.stringify(b);if(a!==b)throw new Error(a+" != "+b)};
+// An ESP image at o: n segments of the given lengths, the hash appended or not; its length.
+function img(u,o,segs,hash){u[o]=0xE9;u[o+1]=segs.length;u[o+23]=hash?1:0;let p=o+24;for(const l of segs){new DataView(u.buffer).setUint32(p+4,l,true);p+=8+l}return((p+16)&~15)-o+(hash?32:0)}
+function table(u,rows){let o=0x8000;for(const[t,s,off]of rows){u[o]=0xAA;u[o+1]=0x50;u[o+2]=t;u[o+3]=s;new DataView(u.buffer).setUint32(o+4,off,true);o+=32}}
+let u=new Uint8Array(0x40000).fill(0xFF);const bl=img(u,0,[100,30],false);table(u,[[1,2,0x9000],[1,0,0xD000],[0,0x10,0x10000]]);const ap=img(u,0x10000,[5000,7,333],true);
+let m=unmerge(u);eq([m.app.length,m.app.byteOffset,m.bootloader.length,m.table.length],[ap,0x10000,bl,0xC00]);
+u=new Uint8Array(0x40000).fill(0xFF);img(u,0x1000,[64],false);table(u,[[1,2,0x9000],[0,0,0x10000],[0,0x10,0x20000]]);const hub=img(u,0x20000,[1000],true);img(u,0x10000,[50],true);
+m=unmerge(u);eq([m.app.byteOffset,m.app.length,m.bootloader],[0x20000,hub,null]);
+eq(unmerge(u.subarray(0x20000,0x20000+hub)),null);
+u=new Uint8Array(0x10000).fill(0xFF);img(u,0,[10],false);table(u,[[1,2,0x9000]]);
+let t="";try{unmerge(u)}catch(e){t=e.message}if(!t.includes("-app.bin"))throw Error("no hint: "+t);
+eq(ncpFw({fw:"zigbee-rs NCP 0.1.7",protocol:"2.7",backend:"zrhp"}),"zigbee-rs NCP 0.1.7 · ZRHP 2.7");
+eq(ncpFw({fw:"EmberZNet 7.4.4",protocol:"13.0",backend:"ezsp"}),"EmberZNet 7.4.4 · EZSP 13");
+eq(ncpFw({fw:"Z-Stack 3.x.0 20250321 (MT 2.7.1, transport 2)",protocol:"2.7",backend:"znp"}),"Z-Stack 3.x.0 20250321 (MT 2.7.1, transport 2)");
+eq(ncpFw({fw:"x",protocol:"2.7"}),"x");
+"#
+        );
+        assert!(node(&js, ""), "merged images and the NCP firmware line");
+    }
+
     /// The Firmware card's note on a hub without `firmware/*` (run in Node
     /// when it is installed): the lite edition's 0.5.0 interim table says
     /// how one USB install moves it to the updater and what the reserved
@@ -454,7 +491,7 @@ has(gfNote({method:"usb"},{}),"web flasher");
 
     /// The setup access point's page: within its budget, its script parses,
     /// and it talks only to `/setup/*` with its session (never the API, never
-    /// a stored token: the access point is open).
+    /// a token, stored or the hub's: the access point is open).
     #[test]
     fn setup_page_talks_only_to_setup() {
         let page = include_str!("../web/setup.html");
@@ -465,9 +502,14 @@ has(gfNote({method:"usb"},{}),"web flasher");
         assert!(!js.contains("/api") && !js.contains("localStorage") && !js.contains("WebSocket"));
         let urls: Vec<&str> = js.split('"').filter(|t| t.starts_with('/')).collect();
         assert!(!urls.is_empty() && urls.iter().all(|u| u.starts_with("/setup/")), "{urls:?}");
-        for u in ["/setup/confirm", "/setup/wifi", "/setup/ethernet", "/setup/token", "/setup/scan", "/setup/state?s="] {
+        for u in ["/setup/confirm", "/setup/wifi", "/setup/ethernet", "/setup/scan", "/setup/state?s="] {
             assert!(urls.contains(&u), "{u}");
         }
+        // The token never crosses the open access point: no request for it,
+        // and the page says so, and that the network is open.
+        assert!(!urls.iter().any(|u| u.contains("token")) && !js.contains(".token"));
+        assert!(page.contains("This setup network is open (no password)") && page.contains("The API token never crosses this network"));
+        assert!(page.contains("hold its button for 3–10 s"));
         // Every POST carries the page's session.
         assert!(js.contains("JSON.stringify(Object.assign({s:S},b||{}))"));
         assert!(node("new Function(require('fs').readFileSync(0,'utf8'))", &js), "the setup page's script does not parse");

@@ -16,14 +16,19 @@
 //! address and closes it with the Wi-Fi driver when Ethernet comes back.
 //!
 //! **Proof.** The access point is open (no password): anyone in range may
-//! join it, so the setup page alone changes nothing and never sees the API
-//! token. Its changes (Wi-Fi credentials, Ethernet only) and the token's
-//! display need a press of the hub's button (or `setup confirm` on its USB
-//! console) after the page asked for one: the page asks
-//! ([`Proof::request`]), the owner presses within [`PRESS_WINDOW_MS`]
-//! ([`Proof::press`]), and that page's session may act for
-//! [`GRANT_MS`] ([`Proof::granted`]). Two pages asking within one window
-//! void both (whose press it was is unknown): the owner asks again.
+//! join it and read what crosses it, the page's requests and the Wi-Fi
+//! password typed there included. So the page alone changes nothing, and
+//! the API token never crosses it (no request returns it: the USB console's
+//! `token` does, or the web UI on the LAN). A change (Wi-Fi credentials,
+//! Ethernet only) needs a confirmation on the hub after the page asked:
+//! the page asks ([`Proof::request`]); the owner holds the hub's button
+//! for 3–10 s ([`gesture`]; a short press is always permit join), or types
+//! `setup confirm` on the USB console, within [`PRESS_WINDOW_MS`]
+//! ([`Proof::press`]); then that page, from the same station (its address
+//! and the MAC holding that address's DHCP lease, [`Peer`]), may make
+//! **one** change within [`GRANT_MS`] ([`Proof::take`]). Two pages asking
+//! within one window (or one session from two stations) void both: the
+//! owner asks again. The page's scans are rate-limited ([`ScanLimit`]).
 
 /// No address on any interface this long after boot opens the access
 /// point (no Wi-Fi credentials stored).
@@ -34,8 +39,8 @@ pub const OPEN_AFTER_CONFIGURED_MS: u64 = 120_000;
 pub const LINGER_MS: u64 = 60_000;
 /// A page's request for a press waits this long.
 pub const PRESS_WINDOW_MS: u64 = 120_000;
-/// A press lets the page's session act this long.
-pub const GRANT_MS: u64 = 600_000;
+/// A confirmation lets the page make one change within this long.
+pub const GRANT_MS: u64 = 120_000;
 
 /// The network as the firmware sees it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -147,14 +152,25 @@ pub fn parse_session(s: &str) -> Option<Session> {
     Some(out)
 }
 
-/// Where a session stands.
+/// Who asks: the page's session and the station it came from (its address
+/// on the access point and the MAC that holds that address's DHCP lease).
+/// The session alone crosses the open access point in clear: a grant is
+/// bound to all three.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Peer {
+    pub session: Session,
+    pub ip: [u8; 4],
+    pub mac: [u8; 6],
+}
+
+/// Where a page stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProofState {
-    /// Nothing asked (or the window passed).
+    /// Nothing asked (or the window passed, or the grant was used).
     None,
-    /// Waiting for the press.
+    /// Waiting for the hold of the button.
     Waiting,
-    /// Pressed: the session may act.
+    /// Confirmed: the page may make one change.
     Granted,
     /// Another page asked in the same window: neither counts; ask again.
     Conflict,
@@ -172,84 +188,94 @@ impl ProofState {
     }
 }
 
-/// The physical proof for the setup page (module docs).
+/// The physical proof for the setup page (module docs): one confirmation
+/// (the button held 3–10 s, or `setup confirm` on the console) lets the
+/// page that asked, from the station that asked, make **one** change
+/// within [`GRANT_MS`].
 #[derive(Debug, Clone, Default)]
 pub struct Proof {
-    /// The session waiting for a press, until.
-    pending: Option<(Session, u64)>,
-    /// The session a press granted, until.
-    granted: Option<(Session, u64)>,
-    /// Two sessions asked in one window: every request void until.
+    /// The page waiting for the confirmation, until.
+    pending: Option<(Peer, u64)>,
+    /// The page a confirmation granted one change, until.
+    granted: Option<(Peer, u64)>,
+    /// Two pages asked in one window: every request void until.
     void_until: Option<u64>,
 }
 
 impl Proof {
-    /// The page of `s` asks for a press.
-    pub fn request(&mut self, now_ms: u64, s: Session) -> ProofState {
+    /// `peer` asks for a confirmation.
+    pub fn request(&mut self, now_ms: u64, peer: Peer) -> ProofState {
         self.expire(now_ms);
-        if self.granted.is_some_and(|(g, _)| g == s) {
+        if self.granted.is_some_and(|(g, _)| g == peer) {
             return ProofState::Granted;
         }
         if self.void_until.is_some() {
             return ProofState::Conflict;
         }
         match self.pending {
-            Some((p, _)) if p != s => {
+            // Another page, or the same session from another station (a
+            // replay of what crossed the open access point): neither counts.
+            Some((p, _)) if p != peer => {
                 self.pending = None;
                 self.void_until = Some(now_ms + PRESS_WINDOW_MS);
                 ProofState::Conflict
             }
             _ => {
-                self.pending = Some((s, now_ms + PRESS_WINDOW_MS));
+                self.pending = Some((peer, now_ms + PRESS_WINDOW_MS));
                 ProofState::Waiting
             }
         }
     }
 
-    /// The button pressed (or `setup confirm` on the console): grants the
-    /// waiting session; true when there was one. A press during a conflict
-    /// ends it (the owner asks again).
+    /// The confirmation (the button held 3–10 s, `setup confirm`): grants
+    /// the waiting page one change; true when there was one. One during a
+    /// conflict ends it (the owner asks again).
     pub fn press(&mut self, now_ms: u64) -> bool {
         self.expire(now_ms);
         if self.void_until.take().is_some() {
             return false;
         }
         match self.pending.take() {
-            Some((s, _)) => {
-                self.granted = Some((s, now_ms + GRANT_MS));
+            Some((p, _)) => {
+                self.granted = Some((p, now_ms + GRANT_MS));
                 true
             }
             None => false,
         }
     }
 
-    /// Whether a page asks for a press now (the button's press goes here,
-    /// not to its usual function).
+    /// Whether a page waits for a confirmation.
     pub fn waiting(&mut self, now_ms: u64) -> bool {
         self.expire(now_ms);
         self.pending.is_some() || self.void_until.is_some()
     }
 
-    /// Whether `s` may act now.
-    pub fn granted(&mut self, now_ms: u64, s: Session) -> bool {
-        self.state(now_ms, s) == ProofState::Granted
+    /// Uses `peer`'s grant for one change: true once per confirmation, for
+    /// that page from that station only.
+    pub fn take(&mut self, now_ms: u64, peer: Peer) -> bool {
+        self.expire(now_ms);
+        if self.granted.is_some_and(|(g, _)| g == peer) {
+            self.granted = None;
+            return true;
+        }
+        false
     }
 
-    /// Where `s` stands.
-    pub fn state(&mut self, now_ms: u64, s: Session) -> ProofState {
+    /// Where `peer` stands.
+    pub fn state(&mut self, now_ms: u64, peer: Peer) -> ProofState {
         self.expire(now_ms);
-        if self.granted.is_some_and(|(g, _)| g == s) {
+        if self.granted.is_some_and(|(g, _)| g == peer) {
             ProofState::Granted
         } else if self.void_until.is_some() {
             ProofState::Conflict
-        } else if self.pending.is_some_and(|(p, _)| p == s) {
+        } else if self.pending.is_some_and(|(p, _)| p == peer) {
             ProofState::Waiting
         } else {
             ProofState::None
         }
     }
 
-    /// Forget every grant (the access point closed).
+    /// Forget everything (the access point closed).
     pub fn reset(&mut self) {
         *self = Self::default();
     }
@@ -266,6 +292,63 @@ impl Proof {
         }
     }
 }
+
+/// What a press of the hub's button means, by how long it was held (the
+/// gateway's button, the S3's BOOT button).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Gesture {
+    /// Under 40 ms: a bounce.
+    Ignore,
+    /// Under 3 s: **always** permit join; never taken by the setup page (a
+    /// stranger's pending request cannot swallow it).
+    PermitJoin,
+    /// 3–10 s: the setup page's confirmation ([`Proof::press`]).
+    SetupConfirm,
+    /// 10 s or more: nothing.
+    TooLong,
+}
+
+/// A hold of this long confirms the setup page's change.
+pub const CONFIRM_HOLD_MS: u64 = 3_000;
+/// ... up to this long.
+pub const CONFIRM_HOLD_MAX_MS: u64 = 10_000;
+
+/// The gesture of a press held `held_ms`.
+pub fn gesture(held_ms: u64) -> Gesture {
+    match held_ms {
+        0..40 => Gesture::Ignore,
+        40..CONFIRM_HOLD_MS => Gesture::PermitJoin,
+        CONFIRM_HOLD_MS..CONFIRM_HOLD_MAX_MS => Gesture::SetupConfirm,
+        _ => Gesture::TooLong,
+    }
+}
+
+/// At most one scan the page asks for per this long (each one takes the
+/// radio off the access point's channel for a moment).
+pub const SCAN_EVERY_MS: u64 = 30_000;
+
+/// The page's scans, rate-limited.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ScanLimit {
+    last: Option<u64>,
+}
+
+impl ScanLimit {
+    /// A scan now (`Ok`), or not before `Err(ms)` from now.
+    pub fn allow(&mut self, now_ms: u64) -> Result<(), u64> {
+        match self.last {
+            Some(t) if now_ms < t + SCAN_EVERY_MS => Err(t + SCAN_EVERY_MS - now_ms),
+            _ => {
+                self.last = Some(now_ms);
+                Ok(())
+            }
+        }
+    }
+}
+
+/// The page's POST requests (`/setup/state` and `/setup` are GETs). The
+/// API token has none: it never crosses the open access point.
+pub const POST_ROUTES: [&str; 4] = ["/setup/confirm", "/setup/wifi", "/setup/ethernet", "/setup/scan"];
 
 /// The access point's name: `zrh-<board id>-XXXX`, the last two bytes of
 /// its MAC in hex (at most 32 bytes, an SSID's limit).
@@ -352,28 +435,55 @@ mod tests {
         assert_eq!(p.tick(32 * S, Net::default()), ApAction::Open);
     }
 
-    const A: Session = *b"pageAAAA";
-    const B: Session = *b"pageBBBB";
+    const A: Peer = Peer { session: *b"pageAAAA", ip: [192, 168, 71, 2], mac: [2, 0, 0, 0, 0, 0xA] };
+    const B: Peer = Peer { session: *b"pageBBBB", ip: [192, 168, 71, 3], mac: [2, 0, 0, 0, 0, 0xB] };
 
     #[test]
-    fn a_press_grants_the_page_that_asked() {
+    fn a_confirmation_grants_one_change_to_the_page_that_asked() {
         let mut p = Proof::default();
         assert_eq!(p.state(0, A), ProofState::None);
-        assert!(!p.press(0), "a press with no page waiting grants nothing");
+        assert!(!p.press(0), "a confirmation with no page waiting grants nothing");
         assert_eq!(p.request(1000, A), ProofState::Waiting);
         assert!(p.waiting(2000));
-        assert!(!p.granted(2000, A));
+        assert!(!p.take(2000, A), "nothing before the confirmation");
         assert!(p.press(3000));
-        assert!(p.granted(3000, A) && !p.granted(3000, B));
+        assert_eq!(p.state(3000, A), ProofState::Granted);
         assert!(!p.waiting(3000));
-        assert_eq!(p.request(4000, A), ProofState::Granted);
-        // The grant ends.
-        assert!(p.granted(3000 + GRANT_MS - 1, A));
-        assert!(!p.granted(3000 + GRANT_MS, A));
+        // One confirmation, one change.
+        assert!(p.take(4000, A));
+        assert!(!p.take(4000, A));
+        assert_eq!(p.state(4000, A), ProofState::None);
+        // A grant not used within GRANT_MS lapses.
+        p.request(5000, A);
+        p.press(5000);
+        assert!(!p.take(5000 + GRANT_MS, A));
+    }
+
+    /// The session crosses the open access point in clear: a grant holds
+    /// only for the same session from the same address and the same MAC.
+    #[test]
+    fn a_grant_is_bound_to_the_station_that_asked() {
+        let mut p = Proof::default();
+        p.request(0, A);
+        p.press(1000);
+        // A sniffer replaying A's session from its own station.
+        let replay = Peer { ip: B.ip, mac: B.mac, ..A };
+        assert!(!p.take(2000, replay));
+        assert_eq!(p.state(2000, replay), ProofState::None);
+        // A's address taken by another station (its lease now another MAC).
+        assert!(!p.take(2000, Peer { mac: B.mac, ..A }));
+        assert!(!p.take(2000, Peer { ip: B.ip, ..A }));
+        assert!(p.take(2000, A), "the grant is still A's");
+        // The same session asking from a second station voids the request.
+        let mut p = Proof::default();
+        p.request(0, A);
+        assert_eq!(p.request(1000, replay), ProofState::Conflict);
+        assert!(!p.press(2000));
+        assert!(!p.take(2000, A) && !p.take(2000, replay));
     }
 
     #[test]
-    fn a_request_expires_unpressed() {
+    fn a_request_expires_unconfirmed() {
         let mut p = Proof::default();
         p.request(0, A);
         assert!(!p.press(PRESS_WINDOW_MS));
@@ -387,23 +497,48 @@ mod tests {
         assert_eq!(p.request(1000, B), ProofState::Conflict);
         assert_eq!(p.state(1000, A), ProofState::Conflict);
         assert!(p.waiting(1000));
-        // The press ends the conflict and grants neither.
+        // The confirmation ends the conflict and grants neither.
         assert!(!p.press(2000));
-        assert!(!p.granted(2000, A) && !p.granted(2000, B));
-        // The owner asks again and presses.
+        assert!(!p.take(2000, A) && !p.take(2000, B));
+        // The owner asks again and confirms.
         assert_eq!(p.request(3000, A), ProofState::Waiting);
-        assert!(p.press(4000) && p.granted(4000, A));
-        // A conflict also voids an earlier grant of another page.
-        let mut p = Proof::default();
-        p.request(0, A);
-        p.press(0);
-        p.request(1000, B);
-        assert_eq!(p.request(2000, *b"pageCCCC"), ProofState::Conflict);
-        assert!(p.granted(2000, A), "a granted page keeps its grant");
-        // Unpressed, the conflict ends with its window.
-        assert_eq!(p.state(2000 + PRESS_WINDOW_MS, B), ProofState::None);
+        assert!(p.press(4000) && p.take(4000, A));
+        // Unconfirmed, a conflict ends with its window.
+        p.request(5000, A);
+        p.request(5000, B);
+        assert_eq!(p.state(5000 + PRESS_WINDOW_MS, B), ProofState::None);
         p.reset();
-        assert!(!p.granted(0, A));
+        assert!(!p.waiting(0));
+    }
+
+    /// A short press is permit join whatever the setup page does: only a
+    /// hold of 3–10 s confirms, so a stranger's pending request never
+    /// swallows the owner's press.
+    #[test]
+    fn a_short_press_is_always_permit_join() {
+        for ms in [40, 100, 500, 2999] {
+            assert_eq!(gesture(ms), Gesture::PermitJoin, "{ms} ms");
+        }
+        assert_eq!(gesture(39), Gesture::Ignore);
+        for ms in [3000, 5000, 9999] {
+            assert_eq!(gesture(ms), Gesture::SetupConfirm, "{ms} ms");
+        }
+        assert_eq!(gesture(10_000), Gesture::TooLong);
+    }
+
+    #[test]
+    fn the_page_scans_at_most_every_30_s() {
+        let mut l = ScanLimit::default();
+        assert_eq!(l.allow(1000), Ok(()));
+        assert_eq!(l.allow(2000), Err(SCAN_EVERY_MS - 1000));
+        assert_eq!(l.allow(1000 + SCAN_EVERY_MS - 1), Err(1));
+        assert_eq!(l.allow(1000 + SCAN_EVERY_MS), Ok(()));
+    }
+
+    /// No request of the page returns the API token.
+    #[test]
+    fn no_route_serves_the_token() {
+        assert!(POST_ROUTES.iter().all(|r| r.starts_with("/setup/") && !r.contains("token")));
     }
 
     #[test]

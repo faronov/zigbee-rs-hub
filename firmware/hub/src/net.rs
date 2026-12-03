@@ -9,9 +9,10 @@
 //! **The setup access point** (`hub_core::setup`, `zrh_espapp::setup`):
 //! when the station has had no address since boot for 30 s (no
 //! credentials) or 2 min (credentials stored), an open access point
-//! `zrh-thread-br-XXXX` with the setup page (Wi-Fi, the API token after a
-//! press of the S3's BOOT button or `setup confirm` on the console), next
-//! to the station; it closes a minute after the station got an address.
+//! `zrh-thread-br-XXXX` with the setup page (Wi-Fi credentials, one change
+//! per confirmation: the S3's BOOT button held 3–10 s, or `setup confirm`
+//! on the console; never the API token), next to the station; it closes a
+//! minute after the station got an address.
 //! Not in the wrong-image mode (no app, no page).
 
 use std::sync::Mutex;
@@ -24,7 +25,7 @@ use esp_idf_svc::http::server::EspHttpServer;
 use esp_idf_svc::sys::{self, EspError, esp};
 use esp_idf_svc::wifi::EspWifi;
 use hub_app::App;
-use hub_core::setup::{ApAction, ApPolicy, Net};
+use hub_core::setup::{ApAction, ApPolicy, Gesture, Net, gesture};
 use log::{info, warn};
 
 use crate::mode;
@@ -44,6 +45,9 @@ static SETUP_AP: Mutex<Option<(String, String)>> = Mutex::new(None);
 /// hops channels, which its clients notice).
 const CONNECT_RETRY: Duration = Duration::from_secs(10);
 const CONNECT_RETRY_AP: Duration = Duration::from_secs(30);
+/// A connection attempt this recent may still run: no scan for the setup
+/// page before (it would end the attempt).
+const SCAN_AFTER_CONNECT: Duration = Duration::from_secs(12);
 
 /// The S3's BOOT button (GPIO0, pulled up, low while pressed): the setup
 /// page's press.
@@ -155,8 +159,8 @@ struct Wifi {
     ap: ApPolicy,
     ap_open: bool,
     ap_ssid: String,
-    /// The BOOT button was down at the last poll.
-    pressed: bool,
+    /// The BOOT button down since.
+    down_since: Option<Instant>,
 }
 
 fn run(app: Option<App>, modem: Modem<'static>, on_up: Box<dyn Fn(bool) + Send>) -> Result<(), EspError> {
@@ -174,18 +178,27 @@ fn run(app: Option<App>, modem: Modem<'static>, on_up: Box<dyn Fn(bool) + Send>)
         server_up: false,
         ap_open: false,
         ap_ssid: zrh_espapp::setup::ssid("thread-br"),
-        pressed: false,
+        down_since: None,
     };
     loop {
         w.tick()?;
-        // The BOOT button every 50 ms while the setup page waits for it.
+        // The BOOT button every 50 ms while the access point is open: held
+        // 3-10 s it confirms the setup page's change (`gesture`; a short
+        // press does nothing here, as before).
         for _ in 0..10 {
             if w.ap_open {
                 let down = unsafe { sys::gpio_get_level(BUTTON) } == 0;
-                if down && !w.pressed && zrh_espapp::setup::waiting() {
-                    zrh_espapp::setup::press();
+                match (down, w.down_since) {
+                    (true, None) => w.down_since = Some(Instant::now()),
+                    (false, Some(since)) => {
+                        w.down_since = None;
+                        let ms = since.elapsed().as_millis() as u64;
+                        if gesture(ms) == Gesture::SetupConfirm && !zrh_espapp::setup::press() {
+                            info!("setup: BOOT held for {ms} ms: no setup page waits for a confirmation");
+                        }
+                    }
+                    _ => {}
                 }
-                w.pressed = down;
             }
             std::thread::sleep(Duration::from_millis(50));
         }
@@ -337,15 +350,15 @@ impl Wifi {
     }
 
     /// A scan the setup page asked for.
+    /// A scan the setup page asked for (rate-limited there). Never at the
+    /// cost of the station: not while it connects (the scan waits for its
+    /// next turn).
     fn scan(&mut self) {
-        if !self.ap_open || !zrh_espapp::setup::take_scan() {
+        let connecting = self.creds.is_some() && !self.up && self.tried.is_none_or(|t| t.elapsed() < SCAN_AFTER_CONNECT);
+        if !self.ap_open || connecting || !zrh_espapp::setup::take_scan() {
             return;
         }
         let Some(w) = self.wifi.as_mut() else { return };
-        // A connection attempt in progress refuses the scan.
-        if !self.up {
-            let _ = w.disconnect();
-        }
         match w.scan() {
             Ok(found) => zrh_espapp::setup::scanned(
                 found
@@ -354,9 +367,11 @@ impl Wifi {
                     .map(|a| (a.ssid.to_string(), a.signal_strength, a.auth_method == Some(AuthMethod::None)))
                     .collect(),
             ),
-            Err(e) => warn!("setup: scan: {e}"),
+            Err(e) => {
+                warn!("setup: scan: {e}");
+                zrh_espapp::setup::scan_later();
+            }
         }
-        self.tried = None;
     }
 }
 

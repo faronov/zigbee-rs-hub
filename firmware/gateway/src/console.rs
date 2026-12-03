@@ -54,7 +54,8 @@ const HELP_BOARD: &str = "\
   wifi clear           forget them (the station stops)\r
   setup                the setup access point (opens when no network comes\r
                        up after boot: Wi-Fi from a phone)\r
-  setup confirm        confirm the setup page's change (as the button)\r
+  setup confirm        confirm the setup page's change (as the button held\r
+                       3-10 s)\r
   setup <on|off>       off: Ethernet only (no station, no setup access point)\r
 ";
 #[cfg(not(esp_idf_spiram))]
@@ -241,7 +242,7 @@ fn setup_text() -> String {
     let n = net::STATE.lock().unwrap().clone();
     match n.setup_ap {
         Some((ssid, ip)) => format!(
-            "setup access point {ssid} open: join it, open http://{ip}/; its changes need the button (or `setup confirm`){}\r\n",
+            "setup access point {ssid} open: join it, open http://{ip}/; each change needs the button held 3-10 s (or `setup confirm`){}\r\n",
             if zrh_espapp::setup::waiting() { "; a page waits for the confirmation now" } else { "" }
         ),
         None if settings::get("setup_ap").as_deref() == Some("off") => "setup access point off (Ethernet only; `setup on` undoes it)\r\n".into(),
@@ -296,7 +297,7 @@ fn command(words: &[&str]) -> String {
         ["wifi", "clear"] => stored(net::clear(), "Wi-Fi credentials removed"),
         ["setup"] => setup_text(),
         ["setup", "confirm"] => match zrh_espapp::setup::press() {
-            true => "confirmed: the setup page may change the hub for 10 minutes\r\n".into(),
+            true => "confirmed: the setup page may make one change within 2 minutes\r\n".into(),
             false => "no setup page waits for a confirmation\r\n".into(),
         },
         ["setup", v @ ("on" | "off")] => stored(net::set_ethernet_only(*v == "off"), &format!("setup access point {v}")),
