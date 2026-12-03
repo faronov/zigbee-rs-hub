@@ -39,7 +39,8 @@
 //! 4. `2` (run), the update recorded `flashed` and the hub restarted at
 //!    once (the registry saved first); the image's protocol is the backend
 //!    seen (`ncp_seen`), asked first. The boot's detection checks the new
-//!    firmware (`select::update_after_detection`; ZRHP: its `build_id` and
+//!    firmware with `auto`'s probes whatever the setting
+//!    (`select::detect_update`, `select::update_after_detection`; ZRHP: its `build_id` and
 //!    version must be the image's ZRHP record; EZSP: an EmberZNet NCP;
 //!    after a maintenance image without an application, the application
 //!    that was there): `done`, or `failed` when the bootloader stays. Not
@@ -381,15 +382,17 @@ fn detect_now(board: &BoardProfile) -> Detection {
         warn!("ncp: the last MG24 update was interrupted");
     }
     let suspect = select::update_suspect(&st);
+    // An update to check: `auto`'s probes whatever the setting.
+    let check = select::update_check(&st);
     // Under the crash guard: a ZRHP path that crashed the last boots does
     // not run again.
     let last = guard();
     let (crashed, fw) = (crash_reset(), firmware_id());
     let (d, skip) = match uart::claim(uart::User::Updater) {
         Ok(_claim) => {
-            select::detect_guarded(setting, hint, suspect, &mut UartProber { ezsp_baud: board.uart.line.baud }, &NvsGuard, crashed, &fw)
+            select::detect_guarded(setting, hint, suspect, check, &mut UartProber { ezsp_baud: board.uart.line.baud }, &NvsGuard, crashed, &fw)
         }
-        Err(u) => select::detect_guarded(setting, hint, suspect, &mut Busy(u), &NvsGuard, crashed, &fw),
+        Err(u) => select::detect_guarded(setting, hint, suspect, check, &mut Busy(u), &NvsGuard, crashed, &fw),
     };
     ZRHP_SKIPPED.store(skip, Ordering::Relaxed);
     if last.armed && crashed && last.firmware == fw {

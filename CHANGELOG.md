@@ -412,7 +412,9 @@ for the HamGeek HMG-01 Plus, untested on hardware. **Unsigned release**
   ran; or the probe could not start and the update said the new firmware
   answered neither EZSP nor ZRHP. Now the updater records the update
   `flashed` and restarts the hub at once, and the boot's detection checks
-  the new firmware (`done`, `verified`). A boot that finds the stored ZRHP
+  the new firmware (`done`, `verified`), with `auto`'s probes also under a
+  fixed `ncp_backend` (which then only chooses the backend; the bootloader
+  is found too and the UART parked). A boot that finds the stored ZRHP
   image running after an update cut short (a crash or a power cut after
   the upload) says `done` too, not `interrupted`. The radio's firmware was
   written either way; the network and the devices were kept.
@@ -423,7 +425,7 @@ for the HamGeek HMG-01 Plus, untested on hardware. **Unsigned release**
   backtrace was that second panic's (panic code only). The hook needs no
   heap now and prints the message itself; the backtrace keeps up to 32
   frames (was 16), enough to reach the code that panicked.
-- `hub/system` `heap.dram` on the Dongle Max: its `heap.free` counts IRAM
+- `hub/system` `heap.dram` (API 1.10) on the Dongle Max: its `heap.free` counts IRAM
   that only 32-bit accesses reach (about 29 KB); `dram` is the
   byte-accessible part, which runs out first. `hub/reboot` answers
   `failed` when its restart thread cannot start, instead of a restart that

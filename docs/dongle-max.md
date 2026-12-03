@@ -630,7 +630,8 @@ the image uploaded through the API). What happens, on a thread of its own:
    from a new bootloader entry.
 4. `2` (run); the state `flashed` is stored and **the hub restarts at
    once** (the registry saved first). The boot's detection checks the new
-   firmware, the image's protocol asked first (`zrh/ncp_seen`): a ZRHP NCP
+   firmware with `auto`'s probes whatever `ncp_backend` says, the image's
+   protocol asked first (`zrh/ncp_seen`): a ZRHP NCP
    must report the image's build ID and version (`SYS_NEGOTIATE`), an
    EmberZNet NCP answer EZSP; after a maintenance image no new firmware is
    expected, the application that was there must answer. The update is
@@ -681,8 +682,11 @@ after a completed flash; when that application is the stored ZRHP image
 (default), `ezsp` or `zrhp`, from the next boot (and `znp`, a TI Z-Stack
 coordinator, in builds with the feature `znp`: in no Dongle-M image,
 `docs/znp-backend.md`). A fixed setting starts
-that backend without asking (but for the bootloader after an update that
-did not finish, and `zrhp`'s one probe before any reset, below). `auto` asks the MG24 (`hub_app::backend::select`): the
+that backend without asking (but for `zrhp`'s one probe before any reset,
+below), except at a boot that checks an NCP update (after a flash, or one
+that did not finish): then it asks as `auto` does, so the new firmware or
+the bootloader it left is found, and the setting chooses the backend
+only (with its UART parked when the bootloader answered). `auto` asks the MG24 (`hub_app::backend::select`): the
 backend whose NCP answered last first (one probe at a normal boot; EZSP
 first without a history: the stock firmware), then the other, then the
 bootloader's menu. Nothing answering starts the last backend (it keeps

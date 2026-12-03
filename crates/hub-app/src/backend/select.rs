@@ -427,6 +427,27 @@ pub fn detect(setting: Setting, hint: Option<BackendKind>, suspect_bootloader: b
     d
 }
 
+/// [`detect`] at a boot that checks an NCP update (`check`: a `flashed`
+/// record, or [`update_suspect`]): whatever the setting, `auto`'s probes
+/// (the backend seen last first: the image's protocol, which the updater
+/// stored; then the other; the bootloader, first when suspect), so the
+/// new firmware or a bootloader it left is found also under a fixed
+/// `ncp_backend` (whose own probes are its protocol at most). A fixed
+/// setting then chooses the backend only; `park` stays when the bootloader
+/// answered. Without `check`, [`detect`].
+pub fn detect_update(setting: Setting, hint: Option<BackendKind>, suspect_bootloader: bool, check: bool, prober: &mut dyn Prober) -> Detection {
+    let Some(fixed) = setting.fixed().filter(|_| check || suspect_bootloader) else {
+        return detect(setting, hint, suspect_bootloader, prober);
+    };
+    let mut d = detect(Setting::Auto, hint, suspect_bootloader, prober);
+    d.setting = setting;
+    d.backend = fixed;
+    if !d.park {
+        d.why = if d.found.as_ref().and_then(Found::backend) == Some(fixed) { "detected" } else { "setting" };
+    }
+    d
+}
+
 /// Short answers of the probes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProbeTimes {
@@ -746,15 +767,18 @@ impl Prober for GuardedProber<'_> {
     }
 }
 
-/// The boot's [`detect`] under the crash guard ([`ZrhpGuard`]): `crashed`,
-/// the last boot ended in a panic or a watchdog reset; `firmware`, the
-/// running hub firmware's identity. The detection and whether ZRHP is
-/// skipped in this boot. The caller arms the guard again when it starts
-/// the ZRHP backend and ends the streak once its start window passed.
+/// The boot's [`detect_update`] under the crash guard ([`ZrhpGuard`]):
+/// `crashed`, the last boot ended in a panic or a watchdog reset;
+/// `firmware`, the running hub firmware's identity. The detection and
+/// whether ZRHP is skipped in this boot. The caller arms the guard again
+/// when it starts the ZRHP backend and ends the streak once its start
+/// window passed.
+#[allow(clippy::too_many_arguments)]
 pub fn detect_guarded(
     setting: Setting,
     hint: Option<BackendKind>,
     suspect_bootloader: bool,
+    check_update: bool,
     prober: &mut dyn Prober,
     cell: &dyn GuardCell,
     crashed: bool,
@@ -762,7 +786,7 @@ pub fn detect_guarded(
 ) -> (Detection, bool) {
     let mut skip = false;
     cell.update(&mut |g| skip = g.boot(crashed, firmware));
-    let mut d = detect(setting, hint, suspect_bootloader, &mut GuardedProber { inner: prober, cell, skip });
+    let mut d = detect_update(setting, hint, suspect_bootloader, check_update, &mut GuardedProber { inner: prober, cell, skip });
     if skip {
         apply_zrhp_guard(&mut d);
     }
@@ -965,6 +989,13 @@ pub fn update_suspect(state: &J) -> bool {
     matches!(state["phase"].as_str(), Some("interrupted" | "failed")) && state["in_bootloader"] != false
 }
 
+/// Whether the boot checks an NCP update ([`detect_update`]): a `flashed`
+/// record (the new firmware), or [`update_suspect`] (a flash that did not
+/// end: the bootloader, or the image that answers after all).
+pub fn update_check(state: &J) -> bool {
+    state["phase"] == "flashed" || update_suspect(state)
+}
+
 /// The NCP runs the stored image's firmware: a ZRHP image's `fw` and
 /// `build_id`, as its `SYS_NEGOTIATE` tells them.
 fn runs_image(image: &J, found: Option<&Found>) -> bool {
@@ -989,23 +1020,27 @@ fn runs_image(image: &J, found: Option<&Found>) -> bool {
 ///   the classic ESP32's internal RAM empty (0.5.0 HIL: the hub panicked
 ///   in the probe's `zrhp-link`, or the probe could not start and the new
 ///   firmware was reported as answering nothing).
-/// - `interrupted` and the NCP runs exactly the stored ZRHP image (its
-///   `fw` and `build_id`): the flash completed before the hub restarted
-///   (a crash or a power cut while the new firmware was started or
-///   asked): `done` as after `flashed`, a `wanted` restore `pending`.
+/// - [`update_suspect`] (`interrupted`; `failed` with the bootloader left)
+///   and the NCP runs exactly the stored ZRHP image (its `fw` and
+///   `build_id`): the flash completed (the hub restarted while the new
+///   firmware was started or asked, a crash or a power cut; or the
+///   application started at a later reset): `done` as after `flashed`, a
+///   `wanted` restore `pending`.
 /// - `interrupted`, `failed` otherwise: `in_bootloader` from the
 ///   detection; a `wanted` restore becomes `pending` when an application
 ///   answers ([`restore_after_interruption`]).
 pub fn update_after_detection(state: &mut J, d: &Detection) -> bool {
     let found = d.found.as_ref();
     let app = found.and_then(Found::backend).is_some();
-    match state["phase"].as_str() {
+    let phase = state["phase"].as_str().map(str::to_string);
+    match phase.as_deref() {
         Some("flashed") => {
-            checked(state, found, d, false);
+            checked(state, found, d, None);
             true
         }
-        Some("interrupted") if runs_image(&state["image"], found) => {
-            checked(state, found, d, true);
+        Some(p @ ("interrupted" | "failed")) if update_suspect(state) && runs_image(&state["image"], found) => {
+            let note = if p == "interrupted" { "found at the boot after the hub restarted during the update" } else { "found at a later boot" };
+            checked(state, found, d, Some(note));
             if let Some(r) = restore_after_interruption(state["restore"].as_str().unwrap_or_default(), app) {
                 state["restore"] = r.into();
             }
@@ -1023,7 +1058,8 @@ pub fn update_after_detection(state: &mut J, d: &Detection) -> bool {
 }
 
 /// The record of a written image after the boot's detection.
-fn checked(state: &mut J, found: Option<&Found>, d: &Detection, after_interruption: bool) {
+/// `note`: how the outcome was found, after the message.
+fn checked(state: &mut J, found: Option<&Found>, d: &Detection, note: Option<&str>) {
     let kind = state["image"]["kind"].as_str().unwrap_or_default().to_string();
     let said = found.map_or_else(
         || {
@@ -1054,10 +1090,9 @@ fn checked(state: &mut J, found: Option<&Found>, d: &Detection, after_interrupti
     state["in_bootloader"] = bootloader.into();
     state["found"] = said.into();
     state["verified"] = verified.into();
-    state["message"] = if after_interruption {
-        format!("{message} (found at the boot after the hub restarted during the update)")
-    } else {
-        message
+    state["message"] = match note {
+        Some(n) => format!("{message} ({n})"),
+        None => message,
     }
     .into();
 }
@@ -1337,8 +1372,12 @@ mod tests {
     /// One boot after an update as `ncp::detect_now` runs it: the record
     /// before the probes, the detection, the record after it.
     fn boot_after_update(st: &mut J, s: &mut Script) -> Detection {
+        boot_after_update_with(Setting::Auto, Some(BackendKind::Zrhp), st, s)
+    }
+
+    fn boot_after_update_with(setting: Setting, hint: Option<BackendKind>, st: &mut J, s: &mut Script) -> Detection {
         update_interrupted(st);
-        let d = detect(Setting::Auto, Some(BackendKind::Zrhp), update_suspect(st), s);
+        let d = detect_update(setting, hint, update_suspect(st), update_check(st), s);
         update_after_detection(st, &d);
         d
     }
@@ -1388,6 +1427,45 @@ mod tests {
         boot_after_update(&mut st, &mut ncp(false, true, false));
         assert_eq!((&st["phase"], &st["verified"]), (&json!("done"), &json!(true)));
         assert!(st["message"].as_str().unwrap().starts_with("written (no application in the image); the MG24's application runs"));
+
+        // A fixed `ncp_backend`: the check asks as `auto` does (a fixed
+        // setting alone asks its protocol at most, `ezsp` nothing); the
+        // setting then chooses the backend. The updater stored the image's
+        // protocol as the one seen last.
+        use BackendKind::{Ezsp, Zrhp};
+        for (setting, fixed) in [(Setting::Ezsp, Ezsp), (Setting::Zrhp, Zrhp)] {
+            // The zigbee-rs image runs.
+            let mut st = flashed.clone();
+            let mut s = ncp(false, true, false);
+            let d = boot_after_update_with(setting, Some(Zrhp), &mut st, &mut s);
+            assert_eq!((&st["phase"], &st["verified"]), (&json!("done"), &json!(true)), "{setting:?}");
+            assert_eq!(s.asked, [Probe::Zrhp], "{setting:?}");
+            assert_eq!((d.setting, d.backend, d.park), (setting, fixed, false), "{setting:?}");
+            assert_eq!(d.why, if fixed == Zrhp { "detected" } else { "setting" }, "{setting:?}");
+            // SONOFF's EmberZNet image runs.
+            let mut st = json!({"phase": "flashed", "image": {"kind": "other"}});
+            let d = boot_after_update_with(setting, Some(Ezsp), &mut st, &mut ncp(true, false, false));
+            assert_eq!((&st["phase"], &st["verified"]), (&json!("done"), &json!(true)), "{setting:?}");
+            assert_eq!((d.backend, d.park), (fixed, false), "{setting:?}");
+            // The MG24 stays in its bootloader: found, the UART parked.
+            let mut st = flashed.clone();
+            let mut s = ncp(false, false, true);
+            let d = boot_after_update_with(setting, Some(Zrhp), &mut st, &mut s);
+            assert_eq!(s.asked.last(), Some(&Probe::Bootloader), "{setting:?}");
+            assert_eq!((&st["phase"], &st["in_bootloader"]), (&json!("failed"), &json!(true)), "{setting:?}");
+            assert_eq!((d.backend, d.park), (fixed, true), "{setting:?}");
+            // The next boot asks the bootloader first; the image answers after all.
+            let mut s = ncp(false, true, false);
+            let d = boot_after_update_with(setting, Some(Zrhp), &mut st, &mut s);
+            assert_eq!(s.asked, [Probe::Bootloader, Probe::Zrhp], "{setting:?}");
+            assert_eq!((&st["phase"], &st["verified"], d.backend, d.park), (&json!("done"), &json!(true), fixed, false), "{setting:?}");
+            assert!(st["message"].as_str().unwrap().ends_with("(found at a later boot)"), "{setting:?}");
+            // Without an update to check, a fixed setting asks as before.
+            let mut s = ncp(true, true, true);
+            let d = detect_update(setting, Some(Zrhp), false, false, &mut s);
+            assert_eq!(s.asked, if fixed == Zrhp { vec![Probe::Zrhp] } else { vec![] }, "{setting:?}");
+            assert_eq!(d.backend, fixed);
+        }
     }
 
     /// 0.5.0 HIL: the flash completed and the hub crashed before the
@@ -1493,7 +1571,7 @@ mod tests {
     /// backend's start window: armed, the streak ended once it passed).
     fn boot(nvs: &Nvs, last_crashed: bool, fw: &str, hint: Option<BackendKind>, ezsp: bool, zrhp: bool, crash: Crash) -> Boot {
         let mut mg24 = Mg24 { nvs, ezsp, zrhp, crash, crashed_with: None, asked: Vec::new() };
-        let (d, skipped) = detect_guarded(Setting::Auto, hint, false, &mut mg24, nvs, last_crashed, fw);
+        let (d, skipped) = detect_guarded(Setting::Auto, hint, false, false, &mut mg24, nvs, last_crashed, fw);
         let asked = std::mem::take(&mut mg24.asked);
         if let Some(at) = mg24.crashed_with {
             *nvs.0.borrow_mut() = at;
