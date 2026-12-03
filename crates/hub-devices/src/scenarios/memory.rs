@@ -124,3 +124,35 @@ fn the_frame_budget_takes_from_the_device_holding_the_most() {
     assert_eq!(frames(&hub, PLUG).len(), 8);
     assert!(frames(&hub, TH).len() > 1);
 }
+
+/// The short-address index holds IEEE addresses, not copies of the IDs: a
+/// device is found by its current address only; the device map finds and
+/// lists the devices in ID order.
+#[test]
+fn devices_are_found_by_id_and_short_address() {
+    for ieee in [0, 1, 0x0012_4B00_0102_0304, u64::MAX, 0xF0E1_D2C3_B4A5_9687] {
+        assert_eq!(
+            crate::hub::zigbee_id_in(ieee, &mut [0; 19]),
+            crate::hub::zigbee_id(ieee)
+        );
+    }
+    let (mut hub, _) = joined(HubConfig::default());
+    let by_nwk = |hub: &Hub<MockTransport>, nwk| hub.device_by_nwk(nwk).and_then(|d| d.ieee());
+    assert_eq!(
+        (by_nwk(&hub, 0x2001), by_nwk(&hub, 0x2002)),
+        (Some(PLUG), Some(TH))
+    );
+    hub.on_device_joined(PLUG, 0x3001, T0 + 60_000);
+    assert_eq!(
+        (by_nwk(&hub, 0x3001), by_nwk(&hub, 0x2001)),
+        (Some(PLUG), None)
+    );
+    let ids: Vec<&str> = hub.devices().map(|d| d.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        [crate::hub::zigbee_id(PLUG), crate::hub::zigbee_id(TH)]
+    );
+    hub.forget_device(&crate::hub::zigbee_id(PLUG));
+    assert_eq!(by_nwk(&hub, 0x3001), None);
+    assert!(hub.device(&crate::hub::zigbee_id(TH)).is_some());
+}

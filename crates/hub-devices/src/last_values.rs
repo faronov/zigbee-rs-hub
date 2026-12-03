@@ -33,22 +33,25 @@ impl<T: ZigbeeTransport> Hub<T> {
         let mut es = Map::new();
         for e in d.entities.iter().filter(|e| !e.orphaned) {
             let s = &e.state;
-            if s.value == Value::Null && s.parts.is_empty() {
+            if s.value == Value::Null && s.parts().is_empty() {
                 continue;
             }
             let mut o = Map::new();
             if s.value != Value::Null {
                 o.insert("v".into(), s.value.to_json());
             }
-            if !s.parts.is_empty() {
+            if !s.parts().is_empty() {
                 // Inserted one by one: a collected map pulls a sort into the firmware.
                 let mut p = Map::new();
-                for (k, v) in s.parts.iter() {
+                for (k, v) in s.parts().iter() {
                     p.insert(k.to_string(), v.to_json());
                 }
                 o.insert("p".into(), p.into());
             }
-            for (k, t) in [("c", s.last_changed.get()), ("r", s.last_reported.get())] {
+            for (k, t) in [
+                ("c", s.last_changed().get()),
+                ("r", s.last_reported().get()),
+            ] {
                 if let Some(t) = unix(t) {
                     o.insert(k.into(), t);
                 }
@@ -109,18 +112,18 @@ impl<T: ZigbeeTransport> Hub<T> {
             let Some(J::Object(o)) = es.get(&format!("{}:{}", e.r.ep, e.r.def.key)) else {
                 continue;
             };
-            if s.value != Value::Null || !s.parts.is_empty() || s.last_reported.is_some() {
+            if s.value != Value::Null || !s.parts().is_empty() || s.last_reported().is_some() {
                 continue;
             }
             s.value = o.get("v").map_or(Value::Null, Value::from_json);
             if let Some(J::Object(p)) = o.get("p") {
                 for (k, v) in p {
-                    s.parts.insert(k.into(), Value::from_json(v));
+                    s.parts_mut().insert(k.into(), Value::from_json(v));
                 }
             }
-            s.last_changed = engine_ms(o.get("c"), now).into();
-            s.last_reported = engine_ms(o.get("r"), now).into();
-            s.restored = true;
+            s.set_changed(engine_ms(o.get("c"), now).into());
+            s.set_reported(engine_ms(o.get("r"), now).into());
+            s.set_restored(true);
             n += 1;
         }
         n

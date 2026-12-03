@@ -606,10 +606,11 @@ impl<T: ZigbeeTransport> Hub<T> {
         }
         drop(k);
         // A superseded op whose key is current again: its result counts.
-        d.configure
-            .stale
-            .retain(|k| !ops.iter().any(|o| o.key == *k));
-        if std::mem::take(&mut d.configure.reports_changed) {
+        let reports_changed = d.configure.if_set().is_some_and(|c| {
+            c.stale.retain(|k| !ops.iter().any(|o| o.key == *k));
+            std::mem::take(&mut c.reports_changed)
+        });
+        if reports_changed {
             // Reporting settings changed: forget the results of superseded
             // Configure Reporting ops (so that going back re-sends the old
             // one), drop them from the queue, and ignore the result of one
@@ -619,6 +620,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             d.k_mut().configure_done.retain(|k, _| live(k));
             d.configure.queue.retain(|o| live(&o.key));
             let in_flight = d
+                .wait
                 .queue
                 .iter()
                 .map(|q| &q.purpose)
@@ -690,9 +692,12 @@ impl<T: ZigbeeTransport> Hub<T> {
             if d.configure.in_flight {
                 return;
             }
-            let Some(op) = d.configure.queue.pop_front() else {
+            let Some(op) = d.configure.if_set().and_then(|c| c.queue.pop_front()) else {
                 // A drained queue keeps no buffer.
-                d.configure.queue = Default::default();
+                if let Some(c) = d.configure.if_set() {
+                    c.queue = Default::default();
+                }
+                d.configure.tidy();
                 if d.interview == InterviewStep::Configure {
                     d.interview = InterviewStep::Done;
                     // An imported device configured again: verified.

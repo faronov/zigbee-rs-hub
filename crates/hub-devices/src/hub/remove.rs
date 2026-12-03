@@ -165,10 +165,10 @@ impl<T: ZigbeeTransport> Hub<T> {
         );
         // First when a sleeping device wakes up: its other requests can
         // wait, it may not stay awake for all of them.
-        if let Some(d) = self.devices.get_mut(id) {
-            if let Some(i) = d.queue.iter().position(|q| q.purpose == Purpose::Remove) {
-                let q = d.queue.remove(i).unwrap();
-                d.queue.push_front(q);
+        if let Some(w) = self.devices.get_mut(id).and_then(|d| d.wait.if_set()) {
+            if let Some(i) = w.queue.iter().position(|q| q.purpose == Purpose::Remove) {
+                let q = w.queue.remove(i).unwrap();
+                w.queue.push_front(q);
             }
         }
     }
@@ -205,7 +205,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             nwk: Some(nwk),
         };
         self.control(req, control::Then::Nothing, None, now);
-        if self.nwk_index.get(&nwk).is_some_and(|x| x == id) {
+        if self.nwk_finds(nwk, id) {
             self.nwk_index.remove(&nwk);
         }
         self.removed.push(ieee);
@@ -348,8 +348,8 @@ impl<T: ZigbeeTransport> Hub<T> {
     /// The leave request of a removal, queued or waiting for its answer,
     /// is dropped.
     fn drop_leave(&mut self, id: &str) {
-        if let Some(d) = self.devices.get_mut(id) {
-            d.queue.retain(|q| q.purpose != Purpose::Remove);
+        if let Some(w) = self.devices.get_mut(id).and_then(|d| d.wait.if_set()) {
+            w.queue.retain(|q| q.purpose != Purpose::Remove);
         }
         self.pending
             .retain(|_, p| !(p.device == id && p.purpose == Purpose::Remove));

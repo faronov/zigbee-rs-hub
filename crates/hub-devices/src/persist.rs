@@ -505,8 +505,10 @@ impl<T: ZigbeeTransport> Hub<T> {
             .map(|(k, v)| (k.clone(), Value::from_json(v)))
             .collect();
         // An imported one is verified or configured by the import.
-        d.configure.restored = s.interviewed && s.imported == 0;
-        d.configure.unreportable = s.unreportable;
+        d.configure_restored = s.interviewed && s.imported == 0;
+        if !s.unreportable.is_empty() {
+            d.configure.unreportable = s.unreportable;
+        }
         d.cold.warnings = s.warnings;
         d.gp = s.gp.map(|g| {
             Box::new(GpState {
@@ -532,12 +534,12 @@ impl<T: ZigbeeTransport> Hub<T> {
             }
         }
         let id = s.id.clone();
-        let nwk = d.nwk();
+        let nwk = d.nwk().zip(d.ieee());
         let interviewed = s.interviewed;
         let is_zigbee = matches!(d.kind, DeviceKind::Zigbee { .. });
         self.devices.insert(id.clone(), d);
-        if let Some(nwk) = nwk {
-            self.index_nwk(nwk, &id);
+        if let Some((nwk, ieee)) = nwk {
+            self.index_nwk(nwk, ieee);
         }
         self.emit(if replaced {
             HubEvent::DeviceUpdated(id.clone())

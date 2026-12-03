@@ -404,7 +404,8 @@ impl<T: ZigbeeTransport> Hub<T> {
 
     fn zg_queued(&self, dev: &str) -> bool {
         self.devices.get(dev).is_some_and(|d| {
-            d.queue
+            d.wait
+                .queue
                 .iter()
                 .any(|q| matches!(q.purpose, Purpose::Group(_)))
         })
@@ -803,7 +804,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             .map(|(d, i)| &self.devices[d].entities[*i].state)
             .collect();
         let on = |s: &EntityState| match platform {
-            Platform::Light => s.parts.get("on_off").and_then(Value::truthy),
+            Platform::Light => s.parts().get("on_off").and_then(Value::truthy),
             _ => s.value.truthy(),
         };
         let any_on = states.iter().any(|s| on(s) == Some(true));
@@ -813,19 +814,21 @@ impl<T: ZigbeeTransport> Hub<T> {
         } else {
             Value::Null
         };
-        let mut st = EntityState {
-            last_changed: states
+        let mut st = EntityState::default();
+        st.set_changed(
+            states
                 .iter()
-                .filter_map(|s| s.last_changed.get())
+                .filter_map(|s| s.last_changed().get())
                 .max()
                 .into(),
-            last_reported: states
+        );
+        st.set_reported(
+            states
                 .iter()
-                .filter_map(|s| s.last_reported.get())
+                .filter_map(|s| s.last_reported().get())
                 .max()
                 .into(),
-            ..Default::default()
-        };
+        );
         if platform == Platform::Light {
             // Brightness: the mean over the lit members (all when none is).
             let lit: Vec<&EntityState> = states
@@ -835,11 +838,11 @@ impl<T: ZigbeeTransport> Hub<T> {
                 .collect();
             let b: Vec<f64> = lit
                 .iter()
-                .filter_map(|s| s.parts.get("brightness").and_then(Value::as_f64))
+                .filter_map(|s| s.parts().get("brightness").and_then(Value::as_f64))
                 .collect();
             if !b.is_empty() {
                 let mean = b.iter().sum::<f64>() / b.len() as f64;
-                st.parts
+                st.parts_mut()
                     .insert("brightness".into(), Value::Int(mean.round() as i64));
             }
             for k in [
@@ -852,12 +855,12 @@ impl<T: ZigbeeTransport> Hub<T> {
             ] {
                 if let Some(v) = lit
                     .iter()
-                    .find_map(|s| s.parts.get(k).filter(|v| !v.is_null()))
+                    .find_map(|s| s.parts().get(k).filter(|v| !v.is_null()))
                 {
-                    st.parts.insert(k.into(), v.clone());
+                    st.parts_mut().insert(k.into(), v.clone());
                 }
             }
-            st.parts.insert("on_off".into(), onoff);
+            st.parts_mut().insert("on_off".into(), onoff);
         } else {
             st.value = onoff;
         }

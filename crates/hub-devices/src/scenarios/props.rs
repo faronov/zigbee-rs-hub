@@ -227,7 +227,7 @@ proptest! {
             prop_assert_eq!(uids(&hub), initial.clone(), "uids are stable");
             for d in hub.devices() {
                 for e in &d.entities {
-                    if let (Some(c), Some(r)) = (e.state.last_changed.get(), e.state.last_reported.get()) {
+                    if let (Some(c), Some(r)) = (e.state.last_changed().get(), e.state.last_reported().get()) {
                         prop_assert!(c <= r, "last_changed ≤ last_reported");
                     }
                 }

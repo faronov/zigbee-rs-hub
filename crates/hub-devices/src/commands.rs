@@ -370,7 +370,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                             plan.optimistic
                                 .push((Some("brightness".into()), Value::Int(i64::from(level))));
                         } else if !has_color
-                            || ent.state.parts.get("on_off").and_then(Value::truthy) != Some(true)
+                            || ent.state.parts().get("on_off").and_then(Value::truthy) != Some(true)
                         {
                             plan.actions.push(cmd(cl::ON_OFF, 0x01, Vec::new()));
                         }
@@ -419,7 +419,8 @@ impl<T: ZigbeeTransport> Hub<T> {
                             "turn_on" => true,
                             "turn_off" => false,
                             _ => {
-                                ent.state.parts.get("on_off").and_then(Value::truthy) != Some(true)
+                                ent.state.parts().get("on_off").and_then(Value::truthy)
+                                    != Some(true)
                             }
                         };
                         self.part_write(d, e, ep, "on_off", Value::Bool(on), now, &mut plan)?;
@@ -822,12 +823,12 @@ impl<T: ZigbeeTransport> Hub<T> {
         }
         if let Some(s) = plan.reset_after_s {
             if let Some(d) = self.devices.get_mut(&did) {
-                d.entities[i].state.cold.reset_at = Some(now + s * 1000);
+                d.entities[i].state.cold_mut().reset_at = Some(now + s * 1000);
             }
         }
         if queued {
             if let Some(d) = self.devices.get_mut(&did) {
-                d.entities[i].state.cold.pending =
+                d.entities[i].state.cold_mut().pending =
                     Some(json!({"command": command, "params": params}));
             }
             self.publish_state(uid);
@@ -923,7 +924,9 @@ impl<T: ZigbeeTransport> Hub<T> {
             .iter()
             .filter(|(_, d)| d.interview == InterviewStep::Done && d.gp.is_none())
             .flat_map(|(id, d)| d.entities.iter().map(move |e| (id, e)))
-            .filter(|(_, e)| (e.state.last_reported.is_none() || e.state.restored) && !e.orphaned)
+            .filter(|(_, e)| {
+                (e.state.last_reported().is_none() || e.state.restored()) && !e.orphaned
+            })
             .map(|(id, e)| (id.clone(), e.uid(id)))
             .collect();
         uids.iter()
@@ -942,7 +945,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                 d.entities
                     .iter()
                     .filter(|e| {
-                        (e.state.last_reported.is_none() || e.state.restored) && !e.orphaned
+                        (e.state.last_reported().is_none() || e.state.restored()) && !e.orphaned
                     })
                     .map(|e| e.uid(&d.id))
                     .collect()

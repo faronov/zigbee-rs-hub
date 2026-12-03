@@ -622,7 +622,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                         t,
                         Value::Null,
                         &f.payload,
-                        e.state.cold.last_event.as_deref(),
+                        e.state.cold().last_event.as_deref(),
                         &env,
                     ) {
                         fired.push((i, ev.0, ev.1));
