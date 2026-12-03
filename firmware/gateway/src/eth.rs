@@ -12,20 +12,19 @@
 //! The Ethernet interface gets a higher route priority than the Wi-Fi
 //! station, so it is the default route whenever it has an address.
 //!
-//! [`start`] runs its own thread that reports the link (PSRAM images);
-//! [`install`] and [`state`] are the pieces the no-PSRAM images' network
-//! thread uses instead (`net`: Ethernet or Wi-Fi, one at a time).
+//! [`install`] and [`state`] are the pieces the network thread uses
+//! (`net`).
 
 use std::time::Duration;
 
-use esp_idf_svc::eth::{BlockingEth, EspEth, EthDriver, RmiiClockConfig, RmiiEth, RmiiEthChipset};
+use esp_idf_svc::eth::{EthDriver, RmiiClockConfig, RmiiEth, RmiiEthChipset};
 use esp_idf_svc::eventloop::EspSystemEventLoop;
 use esp_idf_svc::hal::gpio::{AnyIOPin, AnyOutputPin, Gpio0, Gpio17, Gpio19, Gpio21, Gpio22, Gpio25, Gpio26, Gpio27};
 use esp_idf_svc::hal::mac::MAC;
+use esp_idf_svc::handle::RawHandle;
 use esp_idf_svc::netif::{EspNetif, NetifConfiguration};
-use esp_idf_svc::sys::{self, EspError};
+use esp_idf_svc::sys::{self, EspError, esp};
 use hub_core::profile::{Ethernet, Output, Phy, RmiiClock};
-use log::warn;
 
 /// Route priority of the Ethernet interface (ESP-IDF defaults: Wi-Fi
 /// station 100, Ethernet 50).
@@ -40,8 +39,56 @@ enum ClockPin {
     Out17(Gpio17<'static>),
 }
 
-/// The running driver.
-pub type Driver = BlockingEth<EspEth<'static, RmiiEth>>;
+/// The running driver: the EMAC driver and its interface, joined by
+/// ESP-IDF's netif glue here rather than by esp-idf-svc's
+/// `EspEth::wrap_all`, which stops the driver before it attaches the glue
+/// (at boot it was never started: ESP-IDF logs `esp_eth_stop(…): driver
+/// not started yet` as an error).
+pub struct Driver {
+    driver: EthDriver<'static, RmiiEth>,
+    netif: EspNetif,
+    glue: sys::esp_eth_netif_glue_handle_t,
+}
+
+// The glue handle is only passed back to ESP-IDF (drop).
+unsafe impl Send for Driver {}
+
+impl Driver {
+    fn attach(driver: EthDriver<'static, RmiiEth>, netif: EspNetif) -> Result<Self, EspError> {
+        let glue = unsafe { sys::esp_eth_new_netif_glue(driver.handle()) };
+        if glue.is_null() {
+            return Err(EspError::from_infallible::<{ sys::ESP_ERR_NO_MEM }>());
+        }
+        // From here on dropping it detaches the glue again.
+        let d = Self { driver, netif, glue };
+        esp!(unsafe { sys::esp_netif_attach(d.netif.handle(), d.glue.cast()) })?;
+        Ok(d)
+    }
+
+    /// The PHY reports a link.
+    pub fn is_connected(&self) -> bool {
+        self.driver.is_connected().unwrap_or(false)
+    }
+
+    /// The link is up and the interface has an address.
+    pub fn is_up(&self) -> bool {
+        self.is_connected() && self.netif.is_up().unwrap_or(false)
+    }
+
+    /// The interface.
+    pub fn netif(&self) -> &EspNetif {
+        &self.netif
+    }
+}
+
+impl Drop for Driver {
+    fn drop(&mut self) {
+        // Only an install that failed after the attach gets here (the
+        // driver runs for the rest of the boot otherwise).
+        let _ = self.driver.stop();
+        unsafe { sys::esp_eth_del_netif_glue(self.glue) };
+    }
+}
 
 /// The peripherals Ethernet takes.
 pub struct EthParts {
@@ -111,11 +158,11 @@ pub fn install(parts: EthParts, sys_loop: EspSystemEventLoop) -> Result<Driver, 
                 Phy::Lan8720 => RmiiEthChipset::LAN87XX,
             },
             Some(parts.phy_addr.into()),
-            sys_loop.clone(),
+            sys_loop,
         )?;
         let conf = NetifConfiguration { route_priority: ROUTE_PRIORITY, ..NetifConfiguration::eth_default_client() };
-        let mut eth = BlockingEth::wrap(EspEth::wrap_all(driver, EspNetif::new_with_conf(&conf)?)?, sys_loop)?;
-        eth.start()?;
+        let mut eth = Driver::attach(driver, EspNetif::new_with_conf(&conf)?)?;
+        eth.driver.start()?;
         Ok(eth)
     })()
 }
@@ -123,46 +170,12 @@ pub fn install(parts: EthParts, sys_loop: EspSystemEventLoop) -> Result<Driver, 
 /// The link state: text (`up 192.0.2.10`, `link up, waiting for DHCP`,
 /// `down (no link)`), whether the interface has an address, the address.
 pub fn state(eth: &Driver) -> (String, bool, String) {
-    let up = eth.is_up().unwrap_or(false);
-    let ip = if up { eth.eth().netif().get_ip_info().map(|i| i.ip.to_string()).unwrap_or_default() } else { String::new() };
-    let text = match (eth.is_connected().unwrap_or(false), up) {
+    let up = eth.is_up();
+    let ip = if up { eth.netif().get_ip_info().map(|i| i.ip.to_string()).unwrap_or_default() } else { String::new() };
+    let text = match (eth.is_connected(), up) {
         (_, true) => format!("up {ip}"),
         (true, false) => "link up, waiting for DHCP".into(),
         (false, _) => "down (no link)".into(),
     };
     (text, up, ip)
-}
-
-/// Start the EMAC and a thread that reports the link state: `report(text,
-/// up, ip)`, `up` once the interface has an address.
-pub fn start(parts: EthParts, sys_loop: EspSystemEventLoop, report: impl Fn(String, bool, String) + Send + 'static) {
-    let eth = match install(parts, sys_loop) {
-        Ok(e) => e,
-        Err(e) => {
-            warn!("ethernet: {e}");
-            report(format!("error: {e}"), false, String::new());
-            return;
-        }
-    };
-    report("down (no link)".into(), false, String::new());
-    let spawned = hub_coord::thread::spawn("eth", 4096, move || {
-        let mut last = String::new();
-        loop {
-            let (text, up, ip) = state(&eth);
-            if text != last {
-                // Losing the link or the address after the first report: a
-                // warning (kept in the crash report's log of a `log-warn`
-                // image too).
-                let rank = |t: &str| if t.starts_with("up") { 2 } else if t.starts_with("link up") { 1 } else { 0 };
-                let level = if !last.is_empty() && rank(&text) < rank(&last) { log::Level::Warn } else { log::Level::Info };
-                log::log!(level, "ethernet: {text}");
-                report(text.clone(), up, ip);
-                last = text;
-            }
-            std::thread::sleep(Duration::from_secs(1));
-        }
-    });
-    if let Err(e) = spawned {
-        warn!("ethernet thread: {e}");
-    }
 }

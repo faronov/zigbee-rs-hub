@@ -29,11 +29,14 @@
 //!    ([`entropy`]), the `storage/*`, `firmware/*` ([`update`]: self-update
 //!    into the other app slot) and `ncp/*` requests ([`ncp`]: the MG24's
 //!    firmware replaced through its Gecko bootloader), MQTT;
-//! 5. network: Ethernet, Wi-Fi station as the fallback ([`net`]); the
-//!    HTTP server (web UI, WebSocket API) once an interface has an address;
-//! 6. LED and button ([`led`]: short press = permit join), then the
-//!    console on the calling thread ([`console`]), with the way back to
-//!    SONOFF's application in `ota_0` ([`slots`]).
+//! 5. network: Ethernet, Wi-Fi station as the fallback, the setup access
+//!    point when neither comes up ([`net`]); the HTTP server (web UI,
+//!    WebSocket API, the setup page) once an interface has an address or
+//!    the access point opens;
+//! 6. LED and button ([`led`]: short press = permit join, or the setup
+//!    page's confirmation), then the console on the calling thread
+//!    ([`console`], with Improv Serial), with the way back to SONOFF's
+//!    application in `ota_0` ([`slots`]).
 //!
 //! With the feature `znp` the hub runs on the ZNP backend ([`znp`]: a TI
 //! Z-Stack 3.x.0 coordinator on the NCP UART), without asking the NCP: in
@@ -176,7 +179,7 @@ pub fn run(profile: &'static BoardProfile) -> ! {
     if let Some(o) = settings::get("board") {
         // Escape hatch: the button held at power-up or reset boots with the
         // profile's wiring (`board clear` then removes the overrides).
-        if profile.button.as_ref().is_some_and(led::held_at_boot) {
+        if profile.button.as_ref().is_some_and(|b| led::held_at_boot(profile.host, b)) {
             warn!("button held at boot: board overrides {o:?} ignored for this boot (`board clear` removes them)");
         } else {
             match board.apply(&o) {
@@ -250,6 +253,7 @@ pub fn run(profile: &'static BoardProfile) -> ! {
                 ),
             },
             move |up| on_network(up, app_allowed),
+            move || on_setup_ap(app_allowed),
         ),
         Err(e) => error!("peripherals: {e}"),
     }
@@ -285,9 +289,12 @@ pub fn run(profile: &'static BoardProfile) -> ! {
 /// Only a bootloader with app rollback puts an image on trial
 /// (PENDING_VERIFY); then this confirms it once the core runs. Anything
 /// else is left as is (SONOFF's bootloader very likely has no rollback:
-/// docs/dongle-max.md).
+/// docs/dongle-max.md). A table without `otadata` (the lite edition's
+/// 0.5.0 interim table) has no trial to confirm.
 fn confirm_now() {
-    unsafe { esp_idf_svc::sys::esp_ota_mark_app_valid_cancel_rollback() };
+    if esp::has_otadata() {
+        unsafe { esp_idf_svc::sys::esp_ota_mark_app_valid_cancel_rollback() };
+    }
 }
 
 fn no_psram() -> String {
@@ -304,6 +311,16 @@ fn on_network(up: bool, app_allowed: bool) {
     let spawned = hub_coord::thread::spawn("net-up", stack, move || network_changed(up, app_allowed));
     if let Err(e) = spawned {
         warn!("network: {e}");
+    }
+}
+
+/// The setup access point opened: the HTTP server must run (its page).
+fn on_setup_ap(app_allowed: bool) {
+    if cfg!(esp_idf_spiram) {
+        let spawned = hub_coord::thread::spawn("net-ap", 8192, move || start_server(app_allowed));
+        if let Err(e) = spawned {
+            warn!("network: {e}");
+        }
     }
 }
 

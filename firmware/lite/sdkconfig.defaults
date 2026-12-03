@@ -20,6 +20,11 @@ CONFIG_ESPTOOLPY_FLASHFREQ_40M=y
 # `n` (SONOFF's bootloader has none).
 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
 
+# The setup access point (firmware/gateway `net`: open, two clients, only
+# while Ethernet has no address and the Wi-Fi fallback's heap is free):
+# soft-AP support, which the no-PSRAM profile leaves out, back on.
+CONFIG_ESP_WIFI_SOFTAP_SUPPORT=y
+
 # Console and logs on UART0 (the board's CH340C).
 CONFIG_ESP_CONSOLE_UART_DEFAULT=y
 CONFIG_ESP_CONSOLE_UART_BAUDRATE=115200

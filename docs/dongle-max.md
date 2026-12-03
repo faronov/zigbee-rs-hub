@@ -75,7 +75,7 @@ Decided 2026-11-24; `zrh-donglem` 0.2.0 (0.3.0: the version of the hub release):
 | Web UI with the advanced console, WebSocket API | yes: the page with the gateway cards (`hub-web` feature `gateway`, 31,117 B of the 36 KiB budget; with its five tab modules 44,932 B of the 48 KiB total); the ZCL console with developer mode (Settings › Hub); a developer edition (devtools, feature `dev`, CI-built) has it always |
 | MQTT with Home Assistant discovery | yes (esp-mqtt, plain TCP; off until enabled, settings in NVS `zrh/mqtt`) |
 | Zigbee device OTA | yes: the 1 MiB image store in the claimed `files` region (`ota_store`), larger images streamed from a client; streamed only until the claim |
-| ESP32 self-update | yes: `firmware/*` requests, Settings › Hub firmware; into the other app slot (the first one replaces SONOFF's application, after a confirmation) |
+| ESP32 self-update | yes: `firmware/*` requests, Settings › Firmware; into the other app slot (the first one replaces SONOFF's application, after a confirmation) |
 | Ethernet (also PoE-powered) and Wi-Fi | yes: Ethernet first, the Wi-Fi station after 10 s without an Ethernet address |
 | Network backup/restore (Open Coordinator Backup) | yes: `network/backup` and `network/restore` on the EZSP backend, in the format zigpy/ZHA and Zigbee2MQTT use (`docs/ezsp-backend.md`, "Backup and restore"); host-tested against the simulated NCP (EZSP 13–18); an export and a restore onto the same network ran on the lab unit (0.3.0, the joined sensor kept working) |
 | Green Power through EZSP | later |
@@ -183,7 +183,7 @@ its application into `ota_1`, a USB write at 0x660000 overwrites the
 running application and the web console writes `ota_0`; after `stock
 confirm` or a hub self-update (seq 3 and up) the seq 2 sector is never
 booted. Then flash nothing: the way forward is the hub's own update
-(Settings › Hub firmware) or, from SONOFF's firmware, a return to the
+(Settings › Firmware) or, from SONOFF's firmware, a return to the
 stock slots first (SONOFF Dongle Flasher, or the backup's `otadata`).
 
 The first boot claims SONOFF's `files` partition for the hub's data
@@ -231,7 +231,7 @@ claim) stays, and so do the Zigbee network in the MG24 and the hub's
 
 - **before updating over USB, download a hub backup** (Settings ›
   Backup), and write the app before the `otadata` sector as above;
-- **make the first update a self-update** (Settings › Hub firmware, with
+- **make the first update a self-update** (Settings › Firmware, with
   *Replace SONOFF's firmware* ticked): it puts a hub image into `ota_0`, so from
   then on the fallback of an image that does not boot is the previous hub
   image, which keeps the region. The price: the way back to SONOFF's
@@ -244,7 +244,7 @@ claim) stays, and so do the Zigbee network in the MG24 and the hub's
 
 ### Self-update
 
-Settings › Hub firmware in the web UI, or a client with the API
+Settings › Firmware in the web UI, or a client with the API
 (`firmware/*`, maintenance feature `firmware`):
 
 | Request | Fields | Result |

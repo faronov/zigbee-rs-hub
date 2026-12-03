@@ -1,0 +1,349 @@
+//! The setup access point's side of the HTTP server and of the Wi-Fi
+//! driver, shared by the gateway firmware and the S3
+//! (`hub_core::setup`: when it opens, the press that guards it).
+//!
+//! While the firmware's network thread keeps the access point open
+//! ([`opened`] … [`closed`]):
+//!
+//! - `/setup` (the page, `hub_web::SETUP_HTML_GZ`), `/setup/state`
+//!   (networks in range, the hub's Ethernet and Wi-Fi, where the page's
+//!   session stands), and the POSTs `/setup/confirm` (ask for a press),
+//!   `/setup/wifi`, `/setup/ethernet`, `/setup/token` (each only for a
+//!   session a press granted) and `/setup/scan` answer only requests to the
+//!   access point's own address;
+//! - the web UI and the WebSocket API refuse requests through the access
+//!   point ([`via_ap`]): the page would send a browser's stored API token
+//!   over an open network. `/` sends them to `/setup`, `/api` closes the
+//!   socket before `auth_required`.
+//!
+//! The press: [`press`] from the board's button or the console's
+//! `setup confirm`; while a page waits for one ([`waiting`]) the button's
+//! usual function (permit join) is skipped.
+
+use std::ffi::{CStr, CString};
+use std::sync::{Mutex, OnceLock};
+
+use embedded_svc::wifi::{AccessPointConfiguration, AuthMethod};
+use esp_idf_svc::handle::RawHandle;
+use esp_idf_svc::http::server::EspHttpServer;
+use esp_idf_svc::sys::{self, EspError};
+use hub_core::setup::{Proof, ProofState, parse_session};
+use log::{info, warn};
+use serde_json::{Value as J, json};
+
+/// What the page needs of the firmware.
+pub struct Host {
+    /// The board's name (the page's title).
+    pub board: &'static str,
+    /// How to press (`the hub's button`, `the S3's BOOT button`).
+    pub press: &'static str,
+    /// The API token.
+    pub token: fn() -> Option<String>,
+    /// Store Wi-Fi credentials and use them now.
+    pub set_wifi: fn(&str, &str) -> Result<(), String>,
+    /// Ethernet only: no Wi-Fi, the access point closed for good (boards
+    /// with Ethernet).
+    pub ethernet_only: Option<fn() -> Result<(), String>>,
+    /// `{"eth": {...}, "wifi": {...}}` as `hub/system` has them.
+    pub net: fn() -> J,
+}
+
+#[derive(Default)]
+struct Shared {
+    open: bool,
+    ap_ip: [u8; 4],
+    proof: Proof,
+    /// SSID, RSSI, open.
+    networks: Vec<(String, i8, bool)>,
+    scan: bool,
+}
+
+static SHARED: Mutex<Option<Shared>> = Mutex::new(None);
+static HOST: OnceLock<Host> = OnceLock::new();
+
+fn with<R>(f: impl FnOnce(&mut Shared) -> R) -> R {
+    f(SHARED.lock().unwrap().get_or_insert_with(Shared::default))
+}
+
+fn now_ms() -> u64 {
+    (unsafe { sys::esp_timer_get_time() } / 1000) as u64
+}
+
+/// The firmware's facts; at the app's start.
+pub fn init(host: Host) {
+    let _ = HOST.set(host);
+}
+
+/// Whether the page can run (the app started): without it the access
+/// point stays closed.
+pub fn available() -> bool {
+    HOST.get().is_some()
+}
+
+/// The access point's name: `zrh-<board id>-XXXX`.
+pub fn ssid(board_id: &str) -> String {
+    let mut mac = [0u8; 6];
+    unsafe { sys::esp_read_mac(mac.as_mut_ptr(), sys::esp_mac_type_t_ESP_MAC_WIFI_SOFTAP) };
+    let mut buf = [0u8; 32];
+    hub_core::setup::ap_ssid(board_id, mac, &mut buf).to_string()
+}
+
+/// The access point's configuration: open (module docs), two clients.
+pub fn ap_configuration(ssid: &str) -> AccessPointConfiguration {
+    AccessPointConfiguration { ssid: ssid.try_into().unwrap_or_default(), auth_method: AuthMethod::None, max_connections: 2, ..Default::default() }
+}
+
+/// The network thread opened the access point at `ap_ip`.
+pub fn opened(ssid: &str, ap_ip: [u8; 4]) {
+    with(|s| {
+        s.open = true;
+        s.ap_ip = ap_ip;
+        s.scan = true;
+    });
+    let ip = std::net::Ipv4Addr::from(ap_ip);
+    warn!("setup: access point {ssid:?} open (no password): join it and open http://{ip}/ (changes need a press of the button, or `setup confirm` here)");
+}
+
+/// The network thread closed it.
+pub fn closed() {
+    with(|s| *s = Shared::default());
+    info!("setup: access point closed");
+}
+
+/// Whether the access point is open.
+pub fn is_open() -> bool {
+    with(|s| s.open)
+}
+
+/// Whether a page waits for a press.
+pub fn waiting() -> bool {
+    with(|s| s.open && s.proof.waiting(now_ms()))
+}
+
+/// The button or `setup confirm`: grants the waiting page; true when it
+/// did (or ended a conflict): the press was the setup's.
+pub fn press() -> bool {
+    let (was, granted) = with(|s| {
+        let now = now_ms();
+        let was = s.open && s.proof.waiting(now);
+        (was, was && s.proof.press(now))
+    });
+    if granted {
+        warn!("setup: press accepted: the setup page may change the hub for 10 minutes");
+    } else if was {
+        warn!("setup: press ended a conflict (two pages asked): ask again on the page");
+    }
+    was
+}
+
+/// The network thread: a scan was asked for (taken).
+pub fn take_scan() -> bool {
+    with(|s| std::mem::take(&mut s.scan))
+}
+
+/// The scan's result.
+pub fn scanned(mut nets: Vec<(String, i8, bool)>) {
+    nets.sort_by(|a, b| b.1.cmp(&a.1));
+    nets.dedup_by(|a, b| a.0 == b.0);
+    nets.truncate(20);
+    with(|s| s.networks = nets);
+}
+
+/// The local (`peer` false) or remote IPv4 address of the request's
+/// connection (also an IPv4-mapped IPv6 one).
+fn sock_ip(req: *mut sys::httpd_req_t, peer: bool) -> Option<[u8; 4]> {
+    let fd = unsafe { sys::httpd_req_to_sockfd(req) };
+    let mut ss: sys::sockaddr_storage = unsafe { core::mem::zeroed() };
+    let mut len = core::mem::size_of::<sys::sockaddr_storage>() as sys::socklen_t;
+    let r = unsafe {
+        if peer {
+            sys::lwip_getpeername(fd, (&raw mut ss).cast(), &mut len)
+        } else {
+            sys::lwip_getsockname(fd, (&raw mut ss).cast(), &mut len)
+        }
+    };
+    if r != 0 {
+        return None;
+    }
+    let b: &[u8] = unsafe { core::slice::from_raw_parts((&raw const ss).cast(), core::mem::size_of::<sys::sockaddr_storage>()) };
+    match u32::from(b[1]) {
+        sys::AF_INET => b.get(4..8)?.try_into().ok(),
+        // Without IPv6 lwIP defines AF_INET6 as AF_UNSPEC (0).
+        f if f != 0 && f == sys::AF_INET6 && b.get(8..18)?.iter().all(|&x| x == 0) && b.get(18..20)? == [0xFF, 0xFF] => {
+            b.get(20..24)?.try_into().ok()
+        }
+        _ => None,
+    }
+}
+
+/// Whether the request came through the open access point: to its address,
+/// or from its subnet (lwIP takes a packet for another interface's address
+/// on any interface). Unknown while it is open: through it.
+pub fn via_ap(req: *mut sys::httpd_req_t) -> bool {
+    let Some((true, ap)) = SHARED.lock().unwrap().as_ref().map(|s| (s.open, s.ap_ip)) else { return false };
+    match (sock_ip(req, false), sock_ip(req, true)) {
+        (Some(local), Some(peer)) => local == ap || peer[..3] == ap[..3],
+        _ => true,
+    }
+}
+
+/// Where `/` sends a request through the access point.
+pub fn redirect_target() -> String {
+    let ip = with(|s| s.ap_ip);
+    format!("http://{}/setup", std::net::Ipv4Addr::from(ip))
+}
+
+/// To the open access point's own address (the page answers only there).
+fn to_ap(req: *mut sys::httpd_req_t) -> bool {
+    let Some((true, ap)) = SHARED.lock().unwrap().as_ref().map(|s| (s.open, s.ap_ip)) else { return false };
+    sock_ip(req, false) == Some(ap)
+}
+
+fn send(req: *mut sys::httpd_req_t, status: &CStr, ctype: &CStr, headers: &[(&CStr, &str)], body: &[u8]) -> sys::esp_err_t {
+    crate::http::close_after(req);
+    // esp_http_server keeps the pointers until the response is sent.
+    let values: Vec<CString> = headers.iter().map(|(_, v)| CString::new(*v).unwrap_or_default()).collect();
+    unsafe {
+        sys::httpd_resp_set_status(req, status.as_ptr());
+        sys::httpd_resp_set_type(req, ctype.as_ptr());
+        for ((k, _), v) in headers.iter().zip(&values) {
+            sys::httpd_resp_set_hdr(req, k.as_ptr(), v.as_ptr());
+        }
+        sys::httpd_resp_set_hdr(req, c"Cache-Control".as_ptr(), c"no-store".as_ptr());
+        sys::httpd_resp_set_hdr(req, c"Connection".as_ptr(), c"close".as_ptr());
+        sys::httpd_resp_send(req, body.as_ptr().cast(), body.len() as isize)
+    }
+}
+
+fn reply(req: *mut sys::httpd_req_t, status: &CStr, body: &J) -> sys::esp_err_t {
+    send(req, status, c"application/json", &[], body.to_string().as_bytes())
+}
+
+/// A `302` to `to`.
+pub fn redirect(req: *mut sys::httpd_req_t, to: &str) -> sys::esp_err_t {
+    send(req, c"302 Found", c"text/plain", &[(c"Location", to)], b"")
+}
+
+fn uri(req: *mut sys::httpd_req_t) -> String {
+    unsafe { CStr::from_ptr((*req).uri.as_ptr()) }.to_string_lossy().into_owned()
+}
+
+/// The page's session from `?s=` or the body's `s`.
+fn session(text: &str) -> Option<hub_core::setup::Session> {
+    parse_session(text)
+}
+
+/// `/setup/state`: never the token.
+fn state(s: Option<hub_core::setup::Session>) -> J {
+    let Some(h) = HOST.get() else { return json!({}) };
+    let (proof, networks) = with(|sh| {
+        let proof = s.map_or(ProofState::None, |s| sh.proof.state(now_ms(), s));
+        (proof, sh.networks.iter().map(|(n, r, o)| json!([n, r, o])).collect::<Vec<_>>())
+    });
+    let mut v = (h.net)();
+    let d = unsafe { &*sys::esp_app_get_description() };
+    v["version"] = unsafe { CStr::from_ptr(d.version.as_ptr()) }.to_string_lossy().into();
+    v["board"] = h.board.into();
+    v["press"] = h.press.into();
+    v["ethernet"] = h.ethernet_only.is_some().into();
+    v["networks"] = networks.into();
+    v["proof"] = proof.as_str().into();
+    v
+}
+
+unsafe extern "C" fn get(req: *mut sys::httpd_req_t) -> sys::esp_err_t {
+    let uri = uri(req);
+    if !to_ap(req) {
+        return redirect(req, "/");
+    }
+    if let Some(q) = uri.strip_prefix("/setup/state") {
+        let s = q.split_once("s=").and_then(|(_, v)| session(v.get(..16)?));
+        return reply(req, c"200 OK", &state(s));
+    }
+    send(req, c"200 OK", c"text/html; charset=utf-8", &[(c"Content-Encoding", "gzip")], hub_web::SETUP_HTML_GZ)
+}
+
+fn post_json(req: *mut sys::httpd_req_t) -> J {
+    let mut body = [0u8; 256];
+    let want = unsafe { (*req).content_len }.min(body.len());
+    let mut n = 0;
+    while n < want {
+        match unsafe { sys::httpd_req_recv(req, body[n..].as_mut_ptr().cast(), want - n) } {
+            k if k > 0 => n += k as usize,
+            _ => break,
+        }
+    }
+    serde_json::from_slice(&body[..n]).unwrap_or(J::Null)
+}
+
+unsafe extern "C" fn post(req: *mut sys::httpd_req_t) -> sys::esp_err_t {
+    let uri = uri(req);
+    let v = post_json(req);
+    if !to_ap(req) {
+        return reply(req, c"403 Forbidden", &json!({"error": "setup is closed"}));
+    }
+    let Some(h) = HOST.get() else { return reply(req, c"503 Service Unavailable", &json!({"error": "starting"})) };
+    let Some(s) = v["s"].as_str().and_then(session) else { return reply(req, c"400 Bad Request", &json!({"error": "no session"})) };
+    let now = now_ms();
+    if uri == "/setup/scan" {
+        with(|sh| sh.scan = true);
+        return reply(req, c"200 OK", &json!({}));
+    }
+    if uri == "/setup/confirm" {
+        let p = with(|sh| sh.proof.request(now, s));
+        if p == ProofState::Waiting {
+            warn!("setup: the setup page asks for a press of {} (or `setup confirm` on the console)", h.press);
+        }
+        return reply(req, c"200 OK", &json!({"proof": p.as_str()}));
+    }
+    if !with(|sh| sh.proof.granted(now, s)) {
+        return reply(req, c"403 Forbidden", &json!({"error": format!("press {} first", h.press)}));
+    }
+    let r: Result<J, String> = match uri.as_str() {
+        "/setup/wifi" => {
+            let (ssid, pass) = (v["ssid"].as_str().unwrap_or(""), v["pass"].as_str().unwrap_or(""));
+            if ssid.is_empty() || ssid.len() > 32 || (!pass.is_empty() && !(8..=64).contains(&pass.len())) {
+                Err("a network name of 1–32 bytes and a password of 8–64 characters (or none)".into())
+            } else {
+                info!("setup: Wi-Fi {ssid:?} from the setup page");
+                (h.set_wifi)(ssid, pass).map(|()| json!({}))
+            }
+        }
+        "/setup/ethernet" => match h.ethernet_only {
+            Some(f) => {
+                info!("setup: Ethernet only, from the setup page");
+                f().map(|()| json!({}))
+            }
+            None => Err("this hub has no Ethernet".into()),
+        },
+        "/setup/token" => {
+            warn!("setup: the API token shown on the setup page");
+            (h.token)().map(|t| json!({"token": t})).ok_or_else(|| "no API token yet".into())
+        }
+        _ => return reply(req, c"404 Not Found", &json!({"error": "not found"})),
+    };
+    match r {
+        Ok(v) => reply(req, c"200 OK", &v),
+        Err(e) => reply(req, c"400 Bad Request", &json!({"error": e})),
+    }
+}
+
+/// The page and its requests on `server`.
+pub fn register(server: &EspHttpServer<'static>) -> Result<(), EspError> {
+    let get_fn = get as unsafe extern "C" fn(*mut sys::httpd_req_t) -> sys::esp_err_t;
+    let post_fn = post as unsafe extern "C" fn(*mut sys::httpd_req_t) -> sys::esp_err_t;
+    let routes = [
+        (c"/setup", sys::http_method_HTTP_GET, get_fn),
+        (c"/setup/state", sys::http_method_HTTP_GET, get_fn),
+        (c"/setup/confirm", sys::http_method_HTTP_POST, post_fn),
+        (c"/setup/wifi", sys::http_method_HTTP_POST, post_fn),
+        (c"/setup/ethernet", sys::http_method_HTTP_POST, post_fn),
+        (c"/setup/token", sys::http_method_HTTP_POST, post_fn),
+        (c"/setup/scan", sys::http_method_HTTP_POST, post_fn),
+    ];
+    for (uri, method, handler) in routes {
+        let u = sys::httpd_uri_t { uri: uri.as_ptr(), method: method as _, handler: Some(handler), ..Default::default() };
+        sys::esp!(unsafe { sys::httpd_register_uri_handler(server.handle(), &u) })?;
+    }
+    Ok(())
+}

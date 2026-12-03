@@ -25,7 +25,8 @@
 //!
 //! The button: a **short press** (under 3 s) opens joining for
 //! [`BUTTON_PERMIT_S`](crate::hub::BUTTON_PERMIT_S) s, as the web UI's
-//! "Permit join". A press of 3 s or more does nothing; held for 10 s or
+//! "Permit join"; while the setup access point's page waits for a press
+//! (`zrh_espapp::setup`) it confirms the page's change instead. A press of 3 s or more does nothing; held for 10 s or
 //! more the LED turns white and nothing happens either (no factory reset
 //! from the button: nothing destructive without the console or the web
 //! UI). Held while the dongle powers up or resets, it ignores the stored
@@ -37,7 +38,7 @@ use std::time::{Duration, Instant};
 use hub_app::AppStatus;
 
 use esp_idf_svc::sys;
-use hub_core::profile::{BoardProfile, Input, Led, Output};
+use hub_core::profile::{BoardProfile, HostChip, Input, Led, Output};
 use log::{info, warn};
 
 use crate::{net, settings, uart};
@@ -102,13 +103,16 @@ fn show(on: &[bool]) {
     }
 }
 
-fn configure_in(i: &Input) {
+fn configure_in(host: HostChip, i: &Input) {
     // gpio_config, not gpio_reset_pin: the latter always enables the pull-up,
-    // which input-only pads (ESP32 GPIO34–39, the Dongle-M button) lack.
+    // which input-only pads (ESP32 GPIO34–39, the Dongle-M button) lack; a
+    // pull-up only where the pad has one (`BoardProfile::check` refuses a
+    // profile that asks otherwise).
+    let pull_up = i.pull_up && host.has_pulls(i.gpio);
     let cfg = sys::gpio_config_t {
         pin_bit_mask: 1u64 << i.gpio,
         mode: sys::gpio_mode_t_GPIO_MODE_INPUT,
-        pull_up_en: if i.pull_up { sys::gpio_pullup_t_GPIO_PULLUP_ENABLE } else { sys::gpio_pullup_t_GPIO_PULLUP_DISABLE },
+        pull_up_en: if pull_up { sys::gpio_pullup_t_GPIO_PULLUP_ENABLE } else { sys::gpio_pullup_t_GPIO_PULLUP_DISABLE },
         pull_down_en: sys::gpio_pulldown_t_GPIO_PULLDOWN_DISABLE,
         intr_type: sys::gpio_int_type_t_GPIO_INTR_DISABLE,
         ..Default::default()
@@ -125,8 +129,8 @@ fn pressed(i: &Input) -> bool {
 
 /// The button held down for 100 ms at boot (the escape from stored board
 /// overrides).
-pub(crate) fn held_at_boot(i: &Input) -> bool {
-    configure_in(i);
+pub(crate) fn held_at_boot(host: HostChip, i: &Input) -> bool {
+    configure_in(host, i);
     (0..5).all(|_| {
         let p = pressed(i);
         std::thread::sleep(Duration::from_millis(20));
@@ -201,6 +205,10 @@ fn single(t: u32, flash: bool, hub: Hub) -> bool {
 
 fn short_press() {
     PRESSES.fetch_add(1, Ordering::Relaxed);
+    // The setup page waits for a press: it is that, not permit join.
+    if zrh_espapp::setup::press() {
+        return;
+    }
     if crate::hub::APP.get().is_none() {
         return;
     }
@@ -232,7 +240,7 @@ pub fn start(board: &BoardProfile) {
         return;
     }
     if let Some(b) = &button {
-        configure_in(b);
+        configure_in(board.host, b);
     }
     // Without PSRAM a smaller stack (no formatting on this thread but the
     // button's log lines).

@@ -1,8 +1,9 @@
 //! The hub's HTTP server (esp_http_server): the web UI (a pre-compressed
 //! page and the tab modules it loads on demand, `crates/hub-web`), the web
-//! tools from the catalog store (`/zdefc/…`) and the WebSocket JSON API on
-//! `/api` ([`crate::ws`]). One server for every interface (it listens on
-//! all addresses).
+//! tools from the catalog store (`/zdefc/…`), the WebSocket JSON API on
+//! `/api` ([`crate::ws`]) and the setup access point's page
+//! ([`crate::setup`]). One server for every interface (it listens on all
+//! addresses).
 
 use embedded_svc::http::Method;
 use embedded_svc::io::Write;
@@ -42,6 +43,12 @@ pub fn api_server(app: App) -> Result<EspHttpServer<'static>, EspError> {
     // The web UI: one pre-compressed page that talks to /api (crates/hub-web).
     server.fn_handler("/", Method::Get, |mut req| {
         close_after(req.connection().handle());
+        // Through the open setup access point: its page instead (the web UI
+        // would send a stored API token over it).
+        if crate::setup::via_ap(req.connection().handle()) {
+            let to = crate::setup::redirect_target();
+            return req.into_response(302, Some("Found"), &[("Location", to.as_str()), ("Connection", "close")]).map(|_| ());
+        }
         if req.header("If-None-Match").is_some_and(hub_web::not_modified) {
             let headers = [("ETag", hub_web::ETAG), ("Cache-Control", "no-cache"), ("Connection", "close")];
             return req.into_response(304, Some("Not Modified"), &headers).map(|_| ());
@@ -102,6 +109,7 @@ pub fn api_server(app: App) -> Result<EspHttpServer<'static>, EspError> {
         })?;
     }
     crate::ws::register(&server, app)?;
+    crate::setup::register(&server)?;
     Ok(server)
 }
 

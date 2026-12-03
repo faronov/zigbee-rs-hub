@@ -1,7 +1,9 @@
 //! Line console on the board's console port (UART0 behind the CP2102N on
 //! the Dongle-M): input read byte by byte from the ESP-IDF driver, local
 //! echo, output and logs through stdout on the same driver, one command per
-//! line (`help`).
+//! line (`help`). Improv Serial packets on the same port (the web
+//! flasher's Wi-Fi setup after a USB install, `hub_core::improv`) are
+//! picked out of the input and answered.
 
 use std::io::Write;
 use std::sync::OnceLock;
@@ -9,6 +11,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use esp_idf_svc::sys;
+use hub_core::improv;
 use hub_core::profile::{BoardProfile, Console};
 
 use zrh_espapp::{cpanic, cpu};
@@ -48,7 +51,11 @@ const HELP_BOARD: &str = "\
   net                  Ethernet / Wi-Fi state\r
   wifi set <ssid> [pw] store Wi-Fi credentials and use them now (the station\r
                        runs when Ethernet has no address for 10 s)\r
-  wifi clear           forget them (from the next boot)\r
+  wifi clear           forget them (the station stops)\r
+  setup                the setup access point (opens when no network comes\r
+                       up after boot: Wi-Fi from a phone)\r
+  setup confirm        confirm the setup page's change (as the button)\r
+  setup <on|off>       off: Ethernet only (no station, no setup access point)\r
 ";
 #[cfg(not(esp_idf_spiram))]
 const HELP_NET: &str = "\
@@ -223,7 +230,23 @@ fn info_text() -> String {
 
 fn net_text() -> String {
     let n = net::STATE.lock().unwrap().clone();
-    format!("ethernet: {}\r\nwifi: {}\r\n", n.eth, n.wifi)
+    let mut s = format!("ethernet: {}\r\nwifi: {}\r\n", n.eth, n.wifi);
+    if let Some((ssid, ip)) = n.setup_ap {
+        s += &format!("setup access point: {ssid} (open), page http://{ip}/\r\n");
+    }
+    s
+}
+
+fn setup_text() -> String {
+    let n = net::STATE.lock().unwrap().clone();
+    match n.setup_ap {
+        Some((ssid, ip)) => format!(
+            "setup access point {ssid} open: join it, open http://{ip}/; its changes need the button (or `setup confirm`){}\r\n",
+            if zrh_espapp::setup::waiting() { "; a page waits for the confirmation now" } else { "" }
+        ),
+        None if settings::get("setup_ap").as_deref() == Some("off") => "setup access point off (Ethernet only; `setup on` undoes it)\r\n".into(),
+        None => "setup access point closed (it opens when no network comes up within 30 s of boot, 2 min with Wi-Fi credentials)\r\n".into(),
+    }
 }
 
 /// The NCP's lines and UART (`mg24`, `ncp` without the EZSP tools).
@@ -270,7 +293,13 @@ fn command(words: &[&str]) -> String {
         ["board", "clear"] => stored(settings::set("board", None), "overrides removed; the next boot uses the profile"),
         ["net"] | ["wifi"] | ["eth"] => net_text(),
         ["wifi", "set", ssid, rest @ ..] => stored(net::configure(ssid, &rest.join(" ")), "stored; used now"),
-        ["wifi", "clear"] => stored(settings::set("wifi_ssid", None).and_then(|_| settings::set("wifi_pass", None)), "Wi-Fi credentials removed"),
+        ["wifi", "clear"] => stored(net::clear(), "Wi-Fi credentials removed"),
+        ["setup"] => setup_text(),
+        ["setup", "confirm"] => match zrh_espapp::setup::press() {
+            true => "confirmed: the setup page may change the hub for 10 minutes\r\n".into(),
+            false => "no setup page waits for a confirmation\r\n".into(),
+        },
+        ["setup", v @ ("on" | "off")] => stored(net::set_ethernet_only(*v == "off"), &format!("setup access point {v}")),
         ["led", pct] => match pct.parse::<u8>() {
             Ok(p) if p <= 100 => {
                 led::set_brightness(p);
@@ -434,34 +463,152 @@ fn read_byte(b: &mut [u8; 1]) -> bool {
     }
 }
 
+/// Improv Serial on the console (`hub_core::improv`): Wi-Fi credentials
+/// from the web flasher right after a USB install.
+#[derive(Default)]
+struct Improv {
+    parser: improv::Parser,
+    /// Credentials came: waiting for the network since.
+    provisioning: Option<std::time::Instant>,
+}
+
+/// Credentials from Improv that bring no network within this long fail.
+const IMPROV_CONNECT: Duration = Duration::from_secs(40);
+
+/// A packet out, past the stdout VFS (its LF → CRLF would change the
+/// packet's bytes).
+fn improv_send(ty: u8, data: &[u8]) {
+    let mut buf = [0u8; 300];
+    if let Some(n) = improv::packet(ty, data, &mut buf) {
+        improv_raw(&buf[..n]);
+    }
+}
+
+fn improv_raw(b: &[u8]) {
+    if PORT.get() == Some(&Console::Uart0) {
+        let _ = std::io::stdout().flush();
+        unsafe { sys::uart_write_bytes(0, b.as_ptr().cast(), b.len()) };
+    }
+}
+
+/// The hub's address once some interface has one (Wi-Fi first: the
+/// credentials were for it).
+fn improv_url() -> Option<String> {
+    let n = net::STATE.lock().unwrap().clone();
+    let ip = if n.wifi_up { n.wifi_ip } else if n.eth_up { n.eth_ip } else { return None };
+    Some(format!("http://{ip}/"))
+}
+
+/// The current state; provisioned with the address once the network is up.
+fn improv_state(command: u8) {
+    match improv_url() {
+        Some(url) => {
+            improv_send(improv::ty::CURRENT_STATE, &[improv::state::PROVISIONED]);
+            let mut buf = [0u8; 300];
+            if let Some(n) = improv::rpc_result(command, &[&url], &mut buf) {
+                improv_raw(&buf[..n]);
+            }
+        }
+        None => improv_send(improv::ty::CURRENT_STATE, &[improv::state::AUTHORIZED]),
+    }
+}
+
+impl Improv {
+    fn packet(&mut self, ty: u8, data: &[u8]) {
+        if ty != improv::ty::RPC {
+            return;
+        }
+        match improv::command(data) {
+            improv::Command::CurrentState => improv_state(improv::cmd::CURRENT_STATE),
+            improv::Command::DeviceInfo => {
+                let (family, version) = (esp::app_family(), env!("CARGO_PKG_VERSION"));
+                let chip = match board().host {
+                    hub_core::profile::HostChip::Esp32 => "ESP32",
+                    hub_core::profile::HostChip::Esp32S3 => "ESP32-S3",
+                };
+                let mut buf = [0u8; 300];
+                if let Some(n) = improv::rpc_result(improv::cmd::DEVICE_INFO, &[&family, version, chip, board().name], &mut buf) {
+                    improv_raw(&buf[..n]);
+                }
+            }
+            improv::Command::WifiSettings { ssid, password } => match net::configure(ssid, password) {
+                Ok(()) => {
+                    log::info!("improv: Wi-Fi {ssid:?} from the serial port");
+                    improv_send(improv::ty::CURRENT_STATE, &[improv::state::PROVISIONING]);
+                    self.provisioning = Some(std::time::Instant::now());
+                }
+                Err(e) => {
+                    log::warn!("improv: {e}");
+                    improv_send(improv::ty::ERROR_STATE, &[improv::error::INVALID_RPC]);
+                }
+            },
+            improv::Command::Scan | improv::Command::Unknown(_) => improv_send(improv::ty::ERROR_STATE, &[improv::error::UNKNOWN_RPC]),
+            improv::Command::Invalid => improv_send(improv::ty::ERROR_STATE, &[improv::error::INVALID_RPC]),
+        }
+    }
+
+    /// Credentials given: the network up (Wi-Fi, or Ethernet, where the
+    /// station is the fallback) answers them, else the time runs out.
+    fn poll(&mut self) {
+        let Some(since) = self.provisioning else { return };
+        let n = net::STATE.lock().unwrap().clone();
+        if n.wifi_up || n.eth_up {
+            self.provisioning = None;
+            improv_state(improv::cmd::WIFI_SETTINGS);
+        } else if since.elapsed() >= IMPROV_CONNECT {
+            self.provisioning = None;
+            improv_send(improv::ty::ERROR_STATE, &[improv::error::UNABLE_TO_CONNECT]);
+            improv_send(improv::ty::CURRENT_STATE, &[improv::state::AUTHORIZED]);
+        }
+    }
+}
+
 /// Run the console on the calling thread.
 pub fn run() -> ! {
     let mut line = Vec::new();
     let mut b = [0u8; 1];
+    let mut improv = Improv::default();
     reply("\r\nzigbee-rs-hub gateway console (`help`)\r\n> ");
     loop {
+        improv.poll();
         if !read_byte(&mut b) {
             continue;
         }
-        match b[0] {
-            b'\r' | b'\n' => {
-                reply("\r\n");
-                let text = String::from_utf8_lossy(&line).into_owned();
-                line.clear();
-                let words: Vec<&str> = text.split_whitespace().collect();
-                reply(&command(&words));
-                reply("> ");
+        let text: Vec<u8> = match improv.parser.push(b[0]) {
+            improv::Input::Text(t) => t.to_vec(),
+            improv::Input::Held => continue,
+            improv::Input::Packet(ty, data) => {
+                let data = data.to_vec();
+                improv.packet(ty, &data);
+                continue;
             }
-            0x08 | 0x7F => {
-                if line.pop().is_some() {
-                    reply("\x08 \x08");
-                }
-            }
-            c if (0x20..0x7F).contains(&c) && line.len() < 256 => {
-                line.push(c);
-                reply(core::str::from_utf8(&[c]).unwrap_or(""));
-            }
-            _ => {}
+        };
+        for c in text {
+            key(&mut line, c);
         }
+    }
+}
+
+/// One byte of console input.
+fn key(line: &mut Vec<u8>, c: u8) {
+    match c {
+        b'\r' | b'\n' => {
+            reply("\r\n");
+            let text = String::from_utf8_lossy(line).into_owned();
+            line.clear();
+            let words: Vec<&str> = text.split_whitespace().collect();
+            reply(&command(&words));
+            reply("> ");
+        }
+        0x08 | 0x7F => {
+            if line.pop().is_some() {
+                reply("\x08 \x08");
+            }
+        }
+        c if (0x20..0x7F).contains(&c) && line.len() < 256 => {
+            line.push(c);
+            reply(core::str::from_utf8(&[c]).unwrap_or(""));
+        }
+        _ => {}
     }
 }

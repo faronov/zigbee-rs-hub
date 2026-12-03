@@ -23,6 +23,45 @@ install instructions and the list of merged pull requests. A pre-release
   OTA: the server adds about 77 KB there, more than their slot has left
   ([docs/ota.md](docs/ota.md)).
 
+- **Setup without a network.** A hub with no network address 30 s after
+  boot (2 min with Wi-Fi credentials stored) opens an open setup access
+  point `zrh-<board>-XXXX` with a page at `http://192.168.71.1/`: pick a
+  Wi-Fi network, or **Ethernet only**; the API token is shown there too.
+  Nothing changes and no token is shown before a press of the hub's
+  button (the S3's BOOT button; or `setup confirm` on the USB console)
+  after the page asked; two pages asking at once void each other. The web
+  UI and the API refuse requests through the access point. It closes a
+  minute after the network is up. The lite edition opens it only while
+  Ethernet is down, on its Wi-Fi fallback's driver and heap check (soft-AP
+  support is back in its sdkconfig: about 44 KB of flash); the SLZB-06's
+  Ethernet-only image has none. Console `setup`, `setup confirm`,
+  `setup on|off`.
+- **Improv Serial** on the gateways' console port (the lite edition, the
+  Dongle Max): right after a USB install the web flasher offers *Connect to
+  Wi-Fi*. The HMG-01 Plus's web flasher entries install (the full image at
+  0x0 with an erase, after the backup the page asks for).
+- **Web UI shows only what the hub has.** The MQTT card only with the MQTT
+  bridge (not in the lite edition), the Green Power tab only on the
+  zigbee-rs NCP (EZSP and ZNP refuse `gp/*`), the beacon scan only where the
+  NCP has one (not Z-Stack's ZNP), the firmware upload only with
+  `firmware/*`; new maintenance features `active_scan` and `green_power`
+  (API 1.11), and a `hub_updated` with a new list gates the page again.
+  **Converters** is gone: one **Catalog** tab, with the user-definition
+  editor in it as **Device definitions**. Fewer other products' names in
+  the page's text (kept where the feature is about them: the migration,
+  the MQTT bridge's topics, the pictures' site).
+- **Settings › Firmware** is there on every hub: upload a firmware file and
+  check for an update where the image updates itself; on the lite
+  edition's 0.5.0 interim table it explains that one USB install of the
+  next release moves the board to the updater layout (after which updates
+  come from the web UI or Home Assistant) and that the 896 KiB before the
+  app are kept for that updater (`hub/system` `firmware` {`method`:
+  `usb`}).
+- Lite edition boot log (from the first HMG-01 Plus run, `zrh-lite-znp`
+  0.5.0): no pull-up asked for on input-only pads (the radio's RX on
+  GPIO36), no Ethernet stop before its first start (the netif attached
+  without esp-idf-svc's stop), and no OTA calls on a table without
+  `otadata` (`not found otadata`).
 - **The lite edition updates through its updater** (HamGeek HMG-01 Plus,
   `zrh-lite`, `zrh-lite-znp`; still untested on hardware). The lite images
   install with the safeboot table (`firmware/lite/partitions-safeboot.csv`):

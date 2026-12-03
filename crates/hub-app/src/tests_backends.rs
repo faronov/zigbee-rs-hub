@@ -1060,6 +1060,26 @@ fn groups_and_permit_join() {
     }
 }
 
+/// `hub/info` `maintenance` lists only what the backend runs (API 1.11:
+/// the web UI hides the rest): Green Power on the zigbee-rs NCP only, the
+/// beacon scan where the NCP has one (not Z-Stack's ZNP).
+#[test]
+fn maintenance_lists_what_the_backend_runs() {
+    for &kind in ALL {
+        let rig = Rig::new(kind, true);
+        let (sid, rx) = session(&rig.app);
+        let mut maintenance = Vec::new();
+        wait(&format!("{kind:?}: maintenance in hub/info"), || {
+            let hub = call(&rig.app, sid, &rx, 1, json!({"type": "hub/info"}));
+            maintenance = ok(&hub)["maintenance"].as_array().cloned().unwrap_or_default();
+            !maintenance.is_empty()
+        });
+        assert_eq!(maintenance.contains(&json!("green_power")), kind == Kind::Zrhp, "{kind:?}: {maintenance:?}");
+        assert_eq!(maintenance.contains(&json!("active_scan")), matches!(kind, Kind::Zrhp | Kind::Ezsp), "{kind:?}: {maintenance:?}");
+        rig.finish();
+    }
+}
+
 /// Install codes (`docs/install-codes.md`) through the API: `hub/info`
 /// says which backends take them; a CSA QR text's code reaches the EZSP
 /// and ZNP trust centers as its derived key, joining opens to install

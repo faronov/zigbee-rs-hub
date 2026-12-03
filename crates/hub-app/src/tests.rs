@@ -1076,7 +1076,7 @@ fn energy_scan_channel_change_tx_power_and_diagnostics() {
     assert_eq!(formed["backup"], J::Null, "no network before: nothing to back up");
     let info = call(&app, sid, &rx, 1, json!({"type": "hub/info"}));
     let maint = ok(&info)["maintenance"].as_array().unwrap().clone();
-    for f in ["energy_scan", "tx_power", "backup", "restore", "topology", "wifi", "ncp_log"] {
+    for f in ["energy_scan", "active_scan", "tx_power", "backup", "restore", "topology", "wifi", "ncp_log", "green_power"] {
         assert!(maint.contains(&json!(f)), "{f} in {maint:?}");
     }
 

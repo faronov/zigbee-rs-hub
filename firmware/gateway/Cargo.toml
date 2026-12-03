@@ -131,4 +131,4 @@ remote-radio = ["ezsp", "dep:hub-link", "hub-app/remote-radio"]
 embuild = "0.33"
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(esp32)", "cfg(esp32s3)", "cfg(esp_idf_heap_task_tracking)", "cfg(esp_idf_spiram)"] }
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(esp32)", "cfg(esp32s3)", "cfg(esp_idf_heap_task_tracking)", "cfg(esp_idf_spiram)", "cfg(esp_idf_esp_wifi_softap_support)"] }

@@ -1,13 +1,14 @@
 # Lite edition (4 MB classic ESP32 without PSRAM)
 
-**Status: experimental, untested on its board.** Both images and their
-updater build in CI with size gates, the board profile and layout are
-host-tested, and their memory was measured on a proxy (the SONOFF Dongle
-Max with its PSRAM unused, [Memory](#memory)). No HMG-01 Plus has run them;
-a first unit was inspected under its stock firmware (XZG with the UZG-01
-preset, Ethernet working; the radio on Z-Stack 20240710; no oscillator on
-its LAN8720A). Installation, what that unit showed and the questions for
-the first run are in [hmg01-plus.md](hmg01-plus.md).
+**Status: experimental.** Both images and their updater build in CI
+with size gates, the board profile and layout are host-tested, and their
+memory was measured on a proxy (the SONOFF Dongle Max with its PSRAM
+unused, [Memory](#memory)). A first HMG-01 Plus ran `zrh-lite-znp` 0.5.0
+(USB install, boot, the ZNP session on Koenkk's Z-Stack 20240710, the
+network adopted, the web UI over Ethernet); `zrh-lite`, Wi-Fi, the setup
+access point and the updater have not run on the board yet. Installation,
+what that unit showed and the open questions are in
+[hmg01-plus.md](hmg01-plus.md).
 
 The lite edition is the hub for gateways with a classic ESP32, **4 MB of
 flash and no PSRAM**, and a radio on the ESP32's UART. First board: the
@@ -52,7 +53,7 @@ layout, safeboot) is the same in both.
 | Limits | `hub_core::resources::Resources::LITE`, `Resources::LITE_ZNP` (`zrh-lite-znp`: more devices) |
 | Layout | the safeboot table `firmware/lite/partitions-safeboot.csv` (its updater in `factory`), `hub_core::layout::lite` (both images) |
 | Updater | `firmware/safeboot` for the classic ESP32 (`zrh-safeboot`, LAN8720 with the board profile's pins and the Wi-Fi station; [Updates](#updates)) |
-| Release assets (the web flasher lists them, untested on hardware, without an install button: USB steps with an erase) | per image: `<image>-<version>-full.bin` (the whole 4 MB, written at 0x0) and `<image>-<version>-app.bin` (`ota_0` at 0xF0000; also the update file); shared: `zrh-lite-<version>-bootloader.bin` (0x1000, app rollback), `zrh-lite-<version>-partitions.bin` (0x8000), `zrh-lite-<version>-otadata.bin` (0xE000: selects the hub), `zrh-safeboot-<version>-lite.bin` (the updater, 0x10000). CI artifact `lite-firmware`: the same files (`release-dryrun-lite/`), the ELFs and the size reports |
+| Release assets (the web flasher installs the full image at 0x0 with an erase, after the backup it asks for; then Improv Serial's Wi-Fi setup) | per image: `<image>-<version>-full.bin` (the whole 4 MB, written at 0x0) and `<image>-<version>-app.bin` (`ota_0` at 0xF0000; also the update file); shared: `zrh-lite-<version>-bootloader.bin` (0x1000, app rollback), `zrh-lite-<version>-partitions.bin` (0x8000), `zrh-lite-<version>-otadata.bin` (0xE000: selects the hub), `zrh-safeboot-<version>-lite.bin` (the updater, 0x10000). CI artifact `lite-firmware`: the same files (`release-dryrun-lite/`), the ELFs and the size reports |
 
 ## What it has and what it leaves out
 
@@ -227,6 +228,25 @@ for the lite image only):
 `hub/system` `network_mode` is `exclusive` (images with PSRAM:
 `fallback`).
 
+**Setup access point.** With no address on any interface for 30 s after
+boot (2 min with Wi-Fi credentials stored) the hub opens an open access
+point `zrh-hmg01-plus-XXXX` with a setup page at `http://192.168.71.1/`
+(Wi-Fi network and password, **Ethernet only**, the API token; each after
+a press of the button, or `setup confirm` on the console). It runs on the
+Wi-Fi fallback's driver (`CONFIG_ESP_WIFI_SOFTAP_SUPPORT`, off in the
+no-PSRAM profile, is on in the lite images), so it obeys the same rules:
+only while Ethernet has no address, only with the 68 KiB free, gone with
+the driver once Ethernet has had an address for 5 s; with credentials the
+station joins it on the same driver and keeps trying every 30 s. It
+closes a minute after an interface got an address, and never opens again
+in that boot once one had. `setup off` (Ethernet only) keeps it closed;
+`setup` on the console says where it stands. Details:
+[README](../README.md#setup-without-a-network).
+
+**Improv Serial.** The console answers Improv Serial (115 200 Bd, the
+CH340C's port): the web flasher's *Connect to Wi-Fi* right after a USB
+install stores the credentials; the station then starts as above.
+
 ## Memory
 
 ### Limits (`Resources::LITE`, `Resources::LITE_ZNP`)
@@ -373,8 +393,10 @@ MTDI strap, is left alone):
 | blinking fast (4 Hz) | the NCP does not answer, or the hub did not start |
 | on while pressed | the button |
 
-The button (GPIO35): a short press opens joining for 180 s; held while the
-gateway starts, it ignores stored board overrides for that boot.
+The button (GPIO35, pulled up on the board: the pad has no internal
+pull-up): a short press opens joining for 180 s, or, while the setup
+access point's page waits for it, confirms the page's change; held while
+the gateway starts, it ignores stored board overrides for that boot.
 
 ## Radio firmware
 
@@ -403,7 +425,7 @@ The lite app has no TLS and one app slot: its **updater**
 `firmware/gateway/src/safeboot.rs`, feature `safeboot` in `lite`):
 
 - **The request.** `firmware/safeboot {"for": "upload" | "online", "tag"?}`
-  (the web UI's Settings › Hub firmware, Home Assistant's update entity;
+  (the web UI's Settings › Firmware, Home Assistant's update entity;
   console `safeboot`) arms the restart (its thread first: without it
   nothing changes and the request fails), stores it in NVS (`sb/req`),
   selects `factory` and restarts. `firmware/status` says `method: safeboot`, the board id
@@ -447,4 +469,4 @@ The lite app has no TLS and one app slot: its **updater**
 | Updater slot | `factory` at 0x10000, 896 KiB (`zrh-safeboot` for the lite board: [Size](#size); CI fails above the slot) |
 | Kept by both | `nvs` (namespace `zrh`: `wifi_ssid`, `wifi_pass`, `api_token`, `eth`, `wifi`, `board`; the hub's `sb`), `hubdata` (never written by the updater) |
 | Not in the updater | MQTT, the hub API, the NCP (the radio keeps running its firmware; the hub takes it back after the update) |
-| On 0.5.0's interim table | no updater: no `firmware/*`, USB updates only (or the move to the safeboot table, [hmg01-plus.md](hmg01-plus.md#from-050s-interim-table)) |
+| On 0.5.0's interim table | no updater: no `firmware/*`, USB updates only (or the move to the safeboot table, [hmg01-plus.md](hmg01-plus.md#from-050s-interim-table)); `hub/system` `firmware` {`method`: `usb`, `layout`: `lite-interim`, `reserved_kib`: 896}, and the web UI's Settings › Firmware says so: one USB install of a release with the updater moves the board to the safeboot table, after which updates come from the web UI or Home Assistant without USB; the 896 KiB blank before the app (0x10000–0xF0000) is where that updater goes. No OTA call is made there (no `otadata`: ESP-IDF would log `not found otadata`) |

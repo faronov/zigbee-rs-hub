@@ -1,6 +1,7 @@
 # HamGeek HMG-01 Plus: installing the lite edition
 
-**Status: untested.** No HMG-01 Plus has run the hub yet. The pins come
+**Status: experimental.** A first unit has run `zrh-lite-znp` 0.5.0
+([below](#what-the-first-unit-showed)); the rest is untested. The pins come
 from XZG's board presets and the zigbee-rs radio guide; a first unit has
 been inspected under its stock firmware ([What the first unit
 showed](#what-the-first-unit-showed)), which confirms the chip, the flash,
@@ -41,9 +42,21 @@ espefuse and inspected on its PCB, under its stock firmware:
 | PCB | the LAN8720A has **no 50 MHz oscillator** of its own: the clock comes from the ESP32 (GPIO17 out, as the profile has it); the ESP32's JTAG pads on the back (TDI is GPIO12, the flash-voltage strap: attach a JTAG probe only after the ESP32 has booted); a PoE footprint, not populated (USB power) |
 | Stock partition table | XZG's: `nvs` 20 KiB at 0x9000, `otadata` 8 KiB at 0xE000, `app0` 1 280 KiB at 0x10000, `app1` 1 280 KiB at 0x150000, `spiffs` 1 408 KiB at 0x290000, `coredump` 64 KiB at 0x3F0000. The hub's install erases the chip and writes its own ([Flash layout](#flash-layout)); the flash backup is the way back to XZG |
 
-Still open (the hub has not run): the button (GPIO35) and the LED (GPIO14)
-as the profile has them, Ethernet and Wi-Fi under the hub, the ZNP
-session on the ESP32, the updater ([questions](#questions-for-the-first-run-of-the-hub)).
+**First run of the hub (`zrh-lite-znp` 0.5.0, the interim table,
+Koenkk's 20240710 on the radio).** The USB install worked; the hub booted,
+the ZNP session came up on GPIO4/GPIO36, the network on the radio was
+adopted, and the web UI worked over Ethernet. Its boot log had three
+error lines, gone since: a pull-up asked for on GPIO36 (an input-only pad:
+`gpio_pullup_en … GPIO number error`), an Ethernet stop before the first
+start (`esp_eth_stop … driver not started yet`, from esp-idf-svc's netif
+attach) and `not found otadata` twice (the interim table has none; the
+hub no longer makes OTA calls there). Without a network it had no way to
+set up Wi-Fi but the console: since then the setup access point and
+Improv Serial ([First boot](#4-first-boot)).
+
+Still open: the button (GPIO35) and the LED (GPIO14) as the profile has
+them, Wi-Fi under the hub, the setup access point, the updater
+([questions](#questions-for-the-first-run-of-the-hub)).
 
 ## Board profile
 
@@ -147,6 +160,13 @@ radio firmware.
 
 ## 3. The ESP32: the hub's lite edition
 
+**From the browser:** the web flasher's HMG-01 Plus entries
+(<https://faronov.github.io/zigbee-rs/flasher/>, Chrome or Edge) install
+the full image at 0x0 with an erase, after the backup of step 1; the
+CH340C's port shows in the browser (and in the flasher's console). After
+the install it offers *Connect to Wi-Fi* (Improv Serial; from the first
+release with it). Or over USB with esptool:
+
 ```sh
 esptool --chip esp32 -p PORT erase-flash
 esptool --chip esp32 -p PORT -b 460800 write-flash 0x0 zrh-lite-znp-<version>-full.bin   # or zrh-lite-<version>-full.bin
@@ -179,9 +199,9 @@ The lite edition's safeboot table (`firmware/lite/partitions-safeboot.csv`,
 Once the hub runs, it updates through its updater and keeps its settings,
 the network and the devices ([safeboot.md](safeboot.md)):
 
-- **Web UI:** Settings › Hub firmware: **Check online** (the browser reads
+- **Web UI:** Settings › Firmware: **Check for update** (the browser reads
   the release list) and **Install** (the updater downloads the signed
-  release from GitHub; the hub has no TLS), or **Update** with an app file
+  release from GitHub; the hub has no TLS), or **Upload firmware file** with an app file
   (`<image>-<version>-app.bin`). The page follows the updater until the
   hub is back (30–90 s; longer on a slow link).
 - **Home Assistant:** the hub's **Hub firmware** update entity (the
@@ -253,7 +273,12 @@ safeboot    restart into the updater (updates, above)
 
 Without an Ethernet cable: `wifi set <ssid> <password>`; the station
 starts after 10 s without an Ethernet address. With a cable the station
-stays off (lite: one network interface at a time).
+stays off (lite: one network interface at a time). Without either, 30 s
+after boot the hub opens the setup access point `zrh-hmg01-plus-XXXX`:
+join it from a phone, open `http://192.168.71.1/`, pick the network,
+press the hub's button when the page asks, and the hub joins it (or
+choose **Ethernet only**). The page shows the API token after a press too;
+the console's `token` is safer (the access point is open).
 
 Open `http://<address>/`, enter the token, form a network
 (Settings › Zigbee network) or import the old one (Settings › Migration),
@@ -293,7 +318,7 @@ and network names removed:
 4. The updater: `safeboot` on the console, then the updater's page at
    `http://<address>/` (Ethernet and, without the cable, Wi-Fi): does it
    answer, and does an upload of the same `-app.bin` through the web UI
-   (Settings › Hub firmware › Update) bring the hub back with
+   (Settings › Firmware › Upload firmware file) bring the hub back with
    `firmware/status` `trial: confirmed` a minute later?
 5. `mem` and `stacks` after an hour with Home Assistant connected, and
    how many Zigbee devices the network has.
