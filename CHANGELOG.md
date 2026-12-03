@@ -22,17 +22,18 @@ install instructions and the list of merged pull requests. A pre-release
   its `ota/images/list` entry. The 4 MB S3 images still have no Zigbee
   OTA: the server adds about 77 KB there, more than their slot has left
   ([docs/ota.md](docs/ota.md)).
-
 - **Setup without a network.** A hub with no network address 30 s after
   boot (2 min with Wi-Fi credentials stored) opens an open setup access
   point `zrh-<board>-XXXX` with a page at `http://192.168.71.1/`: pick a
   Wi-Fi network, or **Ethernet only**. The access point is open (the
   Wi-Fi password crosses it unencrypted: set up nearby and briefly), so
-  each change needs a confirmation on the hub after the page asked: the
-  button held 3–10 s (the S3's BOOT button; a short press stays permit
-  join) or `setup confirm` on the USB console; one confirmation, one
-  change within 2 minutes, for the page and the device (address and DHCP
-  lease's MAC) that asked; two pages asking at once void each other. The
+  the change goes with the page's request and waits up to 2 minutes for
+  a confirmation on the hub, which applies exactly it: the button held
+  3–10 s (the S3's BOOT button; a short press stays permit join) or
+  `setup confirm` on the USB console. Any other request meanwhile
+  (another device or change, or the page's session from another device:
+  address and DHCP lease's MAC) voids it for the rest of the 2 minutes,
+  visibly on the page. The
   API token never crosses the access point (USB console `token`). Scans
   at most every 30 s, never while the station connects. The web UI and the
   API refuse requests through the access point. It closes a
@@ -58,7 +59,11 @@ install instructions and the list of merged pull requests. A pre-release
 - **Whole-flash (merged) images** in the web UI's uploads: Settings ›
   Zigbee radio firmware takes a release's `…-merged.bin` apart (the H2's
   app, bootloader and partition table, each as long as its image header
-  says) and Settings › Firmware uploads only its app; the hub's refusal of
+  says; another layout than the H2 NCP's is refused before any upload)
+  and Settings › Firmware uploads only its app (a file whose image at 0
+  carries an app description is an app, whatever lies at 0x8000). The
+  H2's staged set is all or nothing: a refused part, or
+  `ncp/update/abort`, drops the whole set. The hub's refusal of
   one (an app larger than its slot, an image without an application
   description) says to choose the release's `…-app.bin` or Install from
   GitHub.

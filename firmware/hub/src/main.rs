@@ -395,14 +395,18 @@ fn extension(words: &[&str]) -> Option<String> {
         ["setup"] => match net::setup_ap() {
             Some((ssid, ip)) => format!(
                 "setup access point {ssid} open: join it, open http://{ip}/; each change needs BOOT held 3-10 s (or `setup confirm`){}\r\n",
-                if zrh_espapp::setup::waiting() { "; a page waits for the confirmation now" } else { "" }
+                match zrh_espapp::setup::pending() {
+                    Some(what) => format!("; waiting: {what} (`setup confirm` applies it)"),
+                    None if zrh_espapp::setup::waiting() => "; two requests voided each other: none counts for 2 minutes".into(),
+                    None => String::new(),
+                }
             ),
             None => "setup access point closed (it opens when the Wi-Fi has no address within 30 s of boot, 2 min with credentials)\r\n".into(),
         },
         #[cfg(feature = "app")]
         ["setup", "confirm"] => match zrh_espapp::setup::press() {
-            true => "confirmed: the setup page may make one change within 2 minutes\r\n".into(),
-            false => "no setup page waits for a confirmation\r\n".into(),
+            Some(what) => format!("confirmed: {what}, applied now\r\n"),
+            None => "nothing to confirm (no setup page's change waits, or two requests voided each other)\r\n".into(),
         },
         ["token"] => match mode::get_str("api_token") {
             Some(t) => format!("API token: {t}\r\n"),

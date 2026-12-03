@@ -9,10 +9,12 @@
 //! **The setup access point** (`hub_core::setup`, `zrh_espapp::setup`):
 //! when the station has had no address since boot for 30 s (no
 //! credentials) or 2 min (credentials stored), an open access point
-//! `zrh-thread-br-XXXX` with the setup page (Wi-Fi credentials, one change
-//! per confirmation: the S3's BOOT button held 3–10 s, or `setup confirm`
-//! on the console; never the API token), next to the station; it closes a
-//! minute after the station got an address.
+//! `zrh-thread-br-XXXX` with the setup page (Wi-Fi credentials, sent with
+//! the request for a confirmation that applies exactly them: the S3's BOOT
+//! button held 3–10 s, or `setup confirm` on the console; never the API
+//! token), next to the station; it closes a minute after the station got
+//! an address. The network thread applies a confirmed change
+//! (`zrh_espapp::setup::apply_confirmed`).
 //! Not in the wrong-image mode (no app, no page).
 
 use std::sync::Mutex;
@@ -193,8 +195,8 @@ fn run(app: Option<App>, modem: Modem<'static>, on_up: Box<dyn Fn(bool) + Send>)
                     (false, Some(since)) => {
                         w.down_since = None;
                         let ms = since.elapsed().as_millis() as u64;
-                        if gesture(ms) == Gesture::SetupConfirm && !zrh_espapp::setup::press() {
-                            info!("setup: BOOT held for {ms} ms: no setup page waits for a confirmation");
+                        if gesture(ms) == Gesture::SetupConfirm && zrh_espapp::setup::press().is_none() {
+                            info!("setup: BOOT held for {ms} ms: no setup page's change waits for a confirmation");
                         }
                     }
                     _ => {}
@@ -255,6 +257,7 @@ impl Wifi {
     }
 
     fn tick(&mut self) -> Result<(), EspError> {
+        zrh_espapp::setup::apply_confirmed();
         if let Some(creds) = SWITCH.lock().unwrap().take() {
             self.creds = creds;
             self.tried = None;
@@ -349,7 +352,6 @@ impl Wifi {
         *SETUP_AP.lock().unwrap() = None;
     }
 
-    /// A scan the setup page asked for.
     /// A scan the setup page asked for (rate-limited there). Never at the
     /// cost of the station: not while it connects (the scan waits for its
     /// next turn).

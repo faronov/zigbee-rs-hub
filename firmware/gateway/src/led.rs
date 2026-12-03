@@ -269,11 +269,11 @@ pub fn start(board: &BoardProfile) {
                                 short_press();
                             }
                             Gesture::SetupConfirm => {
-                                if zrh_espapp::setup::press() {
-                                    info!("button: held for {ms} ms: the setup page's change confirmed");
+                                if let Some(what) = zrh_espapp::setup::press() {
+                                    info!("button: held for {ms} ms: the setup page's change confirmed ({what})");
                                     flash_until = Instant::now() + Duration::from_secs(1);
                                 } else {
-                                    info!("button: held for {ms} ms: no setup page waits for a confirmation");
+                                    info!("button: held for {ms} ms: no setup page's change waits for a confirmation");
                                 }
                             }
                             Gesture::TooLong => info!("button: held for {} s: no function", ms / 1000),

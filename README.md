@@ -94,13 +94,18 @@ boards with Ethernet (no station, no access point again; console
 The access point is **open**: anyone in range may join it and read what
 crosses it, the Wi-Fi password typed on the page included, as on any open
 setup network; set the hub up close to it and briefly. So the page alone
-changes nothing: each change needs a **confirmation on the hub** after the
-page asked for it, the **button held for 3–10 s** (the S3's BOOT button;
-a short press stays permit join, whatever the page does) or
-`setup confirm` on the USB console. One confirmation allows one change
-within 2 minutes, by the page that asked from the device that asked (its
-address and the MAC holding its DHCP lease); two pages asking at once void
-each other. The **API token never crosses the access point**: the USB
+changes nothing: the change (Wi-Fi credentials, Ethernet only) goes with
+the page's request and waits up to 2 minutes for a **confirmation on the
+hub**, the **button held for 3–10 s** (the S3's BOOT button; a short
+press stays permit join, whatever the page does) or `setup confirm` on
+the USB console (`setup` shows the change waiting). The confirmation
+applies exactly that change: no request follows it, so nothing is left
+for someone else on the access point to race. Any other request in the
+meantime (another device, another change, or the same page's session
+replayed from another device: address and DHCP lease's MAC) voids the
+waiting change for the rest of the 2 minutes, and the page says so; a
+page also warns when another device's change is waiting. The **API token
+never crosses the access point**: the USB
 console's `token`, or the web UI on the LAN. The web UI and the WebSocket
 API refuse requests that come through the access point (a browser would
 send its stored token over it). The access point closes a minute after an interface got an

@@ -20,15 +20,17 @@
 //! password typed there included. So the page alone changes nothing, and
 //! the API token never crosses it (no request returns it: the USB console's
 //! `token` does, or the web UI on the LAN). A change (Wi-Fi credentials,
-//! Ethernet only) needs a confirmation on the hub after the page asked:
-//! the page asks ([`Proof::request`]); the owner holds the hub's button
-//! for 3–10 s ([`gesture`]; a short press is always permit join), or types
+//! Ethernet only) travels **with** the page's request for a confirmation
+//! ([`Proof::request`]); the owner holds the hub's button for 3–10 s
+//! ([`gesture`]; a short press is always permit join), or types
 //! `setup confirm` on the USB console, within [`PRESS_WINDOW_MS`]
-//! ([`Proof::press`]); then that page, from the same station (its address
-//! and the MAC holding that address's DHCP lease, [`Peer`]), may make
-//! **one** change within [`GRANT_MS`] ([`Proof::take`]). Two pages asking
-//! within one window (or one session from two stations) void both: the
-//! owner asks again. The page's scans are rate-limited ([`ScanLimit`]).
+//! ([`Proof::press`]), and that hold applies exactly the change waiting:
+//! no follow-up request a sniffer could race. Another request in the
+//! window (another change, another page, or the same session from another
+//! station: its address and the MAC holding that address's DHCP lease,
+//! [`Peer`]) voids the waiting one for the rest of the window, a hold
+//! included: a stranger can only cancel, and the owner's page shows it.
+//! The page's scans are rate-limited ([`ScanLimit`]).
 
 /// No address on any interface this long after boot opens the access
 /// point (no Wi-Fi credentials stored).
@@ -37,10 +39,9 @@ pub const OPEN_AFTER_MS: u64 = 30_000;
 pub const OPEN_AFTER_CONFIGURED_MS: u64 = 120_000;
 /// The access point stays this long after an interface got an address.
 pub const LINGER_MS: u64 = 60_000;
-/// A page's request for a press waits this long.
+/// A page's change waits this long for the confirmation (and two
+/// requests void every change for this long).
 pub const PRESS_WINDOW_MS: u64 = 120_000;
-/// A confirmation lets the page make one change within this long.
-pub const GRANT_MS: u64 = 120_000;
 
 /// The network as the firmware sees it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -154,7 +155,7 @@ pub fn parse_session(s: &str) -> Option<Session> {
 
 /// Who asks: the page's session and the station it came from (its address
 /// on the access point and the MAC that holds that address's DHCP lease).
-/// The session alone crosses the open access point in clear: a grant is
+/// The session alone crosses the open access point in clear: a request is
 /// bound to all three.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Peer {
@@ -166,13 +167,15 @@ pub struct Peer {
 /// Where a page stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProofState {
-    /// Nothing asked (or the window passed, or the grant was used).
+    /// Nothing asked (or the window passed).
     None,
-    /// Waiting for the hold of the button.
+    /// Its change waits for the hold of the button.
     Waiting,
-    /// Confirmed: the page may make one change.
-    Granted,
-    /// Another page asked in the same window: neither counts; ask again.
+    /// Its change was confirmed (and handed to the firmware).
+    Done,
+    /// Another station's change waits: a hold now would apply that one.
+    Other,
+    /// Two requests within one window: no change counts until it passes.
     Conflict,
 }
 
@@ -182,96 +185,91 @@ impl ProofState {
         match self {
             ProofState::None => "none",
             ProofState::Waiting => "waiting",
-            ProofState::Granted => "granted",
+            ProofState::Done => "done",
+            ProofState::Other => "other",
             ProofState::Conflict => "conflict",
         }
     }
 }
 
-/// The physical proof for the setup page (module docs): one confirmation
-/// (the button held 3–10 s, or `setup confirm` on the console) lets the
-/// page that asked, from the station that asked, make **one** change
-/// within [`GRANT_MS`].
-#[derive(Debug, Clone, Default)]
-pub struct Proof {
-    /// The page waiting for the confirmation, until.
-    pending: Option<(Peer, u64)>,
-    /// The page a confirmation granted one change, until.
-    granted: Option<(Peer, u64)>,
-    /// Two pages asked in one window: every request void until.
+/// The physical proof for the setup page (module docs): the change a page
+/// asked for (`C`: Wi-Fi credentials, Ethernet only) waits for one
+/// confirmation (the button held 3–10 s, or `setup confirm` on the
+/// console), which applies exactly it.
+#[derive(Debug, Clone)]
+pub struct Proof<C> {
+    /// The change waiting for the confirmation, whose page, until.
+    pending: Option<(Peer, C, u64)>,
+    /// The page whose change was confirmed, shown until.
+    done: Option<(Peer, u64)>,
+    /// Two requests in one window: every change void until.
     void_until: Option<u64>,
 }
 
-impl Proof {
-    /// `peer` asks for a confirmation.
-    pub fn request(&mut self, now_ms: u64, peer: Peer) -> ProofState {
+impl<C> Default for Proof<C> {
+    fn default() -> Self {
+        Self { pending: None, done: None, void_until: None }
+    }
+}
+
+impl<C: PartialEq> Proof<C> {
+    /// `peer` asks for `change`. The same request again keeps it waiting;
+    /// any other (another change, page or station) voids both for the rest
+    /// of the window.
+    pub fn request(&mut self, now_ms: u64, peer: Peer, change: C) -> ProofState {
         self.expire(now_ms);
-        if self.granted.is_some_and(|(g, _)| g == peer) {
-            return ProofState::Granted;
-        }
         if self.void_until.is_some() {
             return ProofState::Conflict;
         }
-        match self.pending {
-            // Another page, or the same session from another station (a
-            // replay of what crossed the open access point): neither counts.
-            Some((p, _)) if p != peer => {
+        match &self.pending {
+            Some((p, c, _)) if *p == peer && *c == change => ProofState::Waiting,
+            Some(_) => {
                 self.pending = None;
                 self.void_until = Some(now_ms + PRESS_WINDOW_MS);
                 ProofState::Conflict
             }
-            _ => {
-                self.pending = Some((peer, now_ms + PRESS_WINDOW_MS));
+            None => {
+                self.done = None;
+                self.pending = Some((peer, change, now_ms + PRESS_WINDOW_MS));
                 ProofState::Waiting
             }
         }
     }
 
-    /// The confirmation (the button held 3–10 s, `setup confirm`): grants
-    /// the waiting page one change; true when there was one. One during a
-    /// conflict ends it (the owner asks again).
-    pub fn press(&mut self, now_ms: u64) -> bool {
+    /// The confirmation (the button held 3–10 s, `setup confirm`): the
+    /// waiting change, taken for the firmware to apply. None when nothing
+    /// waits, or during a conflict (it stays until its window passes).
+    pub fn press(&mut self, now_ms: u64) -> Option<C> {
         self.expire(now_ms);
-        if self.void_until.take().is_some() {
-            return false;
+        if self.void_until.is_some() {
+            return None;
         }
-        match self.pending.take() {
-            Some((p, _)) => {
-                self.granted = Some((p, now_ms + GRANT_MS));
-                true
-            }
-            None => false,
-        }
+        let (peer, change, _) = self.pending.take()?;
+        self.done = Some((peer, now_ms + PRESS_WINDOW_MS));
+        Some(change)
     }
 
-    /// Whether a page waits for a confirmation.
+    /// The change waiting for the confirmation.
+    pub fn pending(&mut self, now_ms: u64) -> Option<&C> {
+        self.expire(now_ms);
+        self.pending.as_ref().map(|(_, c, _)| c)
+    }
+
+    /// Whether a page waits for a confirmation (or two void each other).
     pub fn waiting(&mut self, now_ms: u64) -> bool {
         self.expire(now_ms);
         self.pending.is_some() || self.void_until.is_some()
     }
 
-    /// Uses `peer`'s grant for one change: true once per confirmation, for
-    /// that page from that station only.
-    pub fn take(&mut self, now_ms: u64, peer: Peer) -> bool {
-        self.expire(now_ms);
-        if self.granted.is_some_and(|(g, _)| g == peer) {
-            self.granted = None;
-            return true;
-        }
-        false
-    }
-
     /// Where `peer` stands.
     pub fn state(&mut self, now_ms: u64, peer: Peer) -> ProofState {
         self.expire(now_ms);
-        if self.granted.is_some_and(|(g, _)| g == peer) {
-            ProofState::Granted
-        } else if self.void_until.is_some() {
-            ProofState::Conflict
-        } else if self.pending.is_some_and(|(p, _)| p == peer) {
-            ProofState::Waiting
-        } else {
-            ProofState::None
+        match &self.pending {
+            _ if self.void_until.is_some() => ProofState::Conflict,
+            Some((p, _, _)) if *p == peer => ProofState::Waiting,
+            Some(_) => ProofState::Other,
+            None if self.done.is_some_and(|(p, _)| p == peer) => ProofState::Done,
+            None => ProofState::None,
         }
     }
 
@@ -281,11 +279,11 @@ impl Proof {
     }
 
     fn expire(&mut self, now_ms: u64) {
-        if self.pending.is_some_and(|(_, t)| now_ms >= t) {
+        if self.pending.as_ref().is_some_and(|(_, _, t)| now_ms >= *t) {
             self.pending = None;
         }
-        if self.granted.is_some_and(|(_, t)| now_ms >= t) {
-            self.granted = None;
+        if self.done.is_some_and(|(_, t)| now_ms >= t) {
+            self.done = None;
         }
         if self.void_until.is_some_and(|t| now_ms >= t) {
             self.void_until = None;
@@ -346,9 +344,11 @@ impl ScanLimit {
     }
 }
 
-/// The page's POST requests (`/setup/state` and `/setup` are GETs). The
-/// API token has none: it never crosses the open access point.
-pub const POST_ROUTES: [&str; 4] = ["/setup/confirm", "/setup/wifi", "/setup/ethernet", "/setup/scan"];
+/// The page's POST requests (`/setup/state` and `/setup` are GETs): a
+/// change goes with its request for the confirmation (`/setup/confirm`),
+/// so no request follows the hold. The API token has none: it never
+/// crosses the open access point.
+pub const POST_ROUTES: [&str; 2] = ["/setup/confirm", "/setup/scan"];
 
 /// The access point's name: `zrh-<board id>-XXXX`, the last two bytes of
 /// its MAC in hex (at most 32 bytes, an SSID's limit).
@@ -437,76 +437,63 @@ mod tests {
 
     const A: Peer = Peer { session: *b"pageAAAA", ip: [192, 168, 71, 2], mac: [2, 0, 0, 0, 0, 0xA] };
     const B: Peer = Peer { session: *b"pageBBBB", ip: [192, 168, 71, 3], mac: [2, 0, 0, 0, 0, 0xB] };
+    const HOME: &str = "wifi:home";
+    const OTHER: &str = "wifi:other";
 
     #[test]
-    fn a_confirmation_grants_one_change_to_the_page_that_asked() {
+    fn the_hold_applies_the_change_the_page_asked_for() {
         let mut p = Proof::default();
         assert_eq!(p.state(0, A), ProofState::None);
-        assert!(!p.press(0), "a confirmation with no page waiting grants nothing");
-        assert_eq!(p.request(1000, A), ProofState::Waiting);
+        assert_eq!(p.press(0), None, "a confirmation with no page waiting applies nothing");
+        assert_eq!(p.request(1000, A, HOME), ProofState::Waiting);
         assert!(p.waiting(2000));
-        assert!(!p.take(2000, A), "nothing before the confirmation");
-        assert!(p.press(3000));
-        assert_eq!(p.state(3000, A), ProofState::Granted);
+        assert_eq!(p.pending(2000), Some(&HOME));
+        // The page polls; asking the same again changes nothing.
+        assert_eq!(p.request(2000, A, HOME), ProofState::Waiting);
+        assert_eq!(p.press(3000), Some(HOME));
+        assert_eq!(p.state(3000, A), ProofState::Done);
         assert!(!p.waiting(3000));
-        // One confirmation, one change.
-        assert!(p.take(4000, A));
-        assert!(!p.take(4000, A));
-        assert_eq!(p.state(4000, A), ProofState::None);
-        // A grant not used within GRANT_MS lapses.
-        p.request(5000, A);
-        p.press(5000);
-        assert!(!p.take(5000 + GRANT_MS, A));
+        // One confirmation, one change: a second hold applies nothing.
+        assert_eq!(p.press(4000), None);
+        // A change waits PRESS_WINDOW_MS for its confirmation.
+        p.request(5000, A, HOME);
+        assert_eq!(p.press(5000 + PRESS_WINDOW_MS), None);
+        assert_eq!(p.state(5000 + PRESS_WINDOW_MS, A), ProofState::None);
     }
 
-    /// The session crosses the open access point in clear: a grant holds
-    /// only for the same session from the same address and the same MAC.
+    /// No request follows the hold, so nothing is left to race: whoever
+    /// sends another request (a stranger, or a sniffer replaying the
+    /// owner's session from its station or with the owner's address and
+    /// MAC) only voids the waiting change, and the owner's page shows it.
     #[test]
-    fn a_grant_is_bound_to_the_station_that_asked() {
-        let mut p = Proof::default();
-        p.request(0, A);
-        p.press(1000);
-        // A sniffer replaying A's session from its own station.
+    fn another_request_can_only_void_the_waiting_change() {
         let replay = Peer { ip: B.ip, mac: B.mac, ..A };
-        assert!(!p.take(2000, replay));
-        assert_eq!(p.state(2000, replay), ProofState::None);
-        // A's address taken by another station (its lease now another MAC).
-        assert!(!p.take(2000, Peer { mac: B.mac, ..A }));
-        assert!(!p.take(2000, Peer { ip: B.ip, ..A }));
-        assert!(p.take(2000, A), "the grant is still A's");
-        // The same session asking from a second station voids the request.
-        let mut p = Proof::default();
-        p.request(0, A);
-        assert_eq!(p.request(1000, replay), ProofState::Conflict);
-        assert!(!p.press(2000));
-        assert!(!p.take(2000, A) && !p.take(2000, replay));
+        let spoofed = A;
+        for (who, change) in [(B, HOME), (B, OTHER), (replay, HOME), (Peer { mac: B.mac, ..A }, HOME), (spoofed, OTHER)] {
+            let mut p = Proof::default();
+            p.request(0, A, HOME);
+            assert_eq!(p.request(1000, who, change), ProofState::Conflict, "{who:?} {change}");
+            assert_eq!(p.state(1000, A), ProofState::Conflict);
+            assert_eq!(p.press(2000), None, "{who:?} {change}");
+            // The conflict stays until its window passes, a hold included.
+            assert_eq!(p.request(3000, A, HOME), ProofState::Conflict);
+            assert_eq!(p.press(4000), None);
+            assert_eq!(p.request(1000 + PRESS_WINDOW_MS, A, HOME), ProofState::Waiting);
+            assert_eq!(p.press(2000 + PRESS_WINDOW_MS), Some(HOME));
+        }
     }
 
+    /// While another station's change waits, every other page sees it:
+    /// the owner does not hold the button for a change it did not ask for.
     #[test]
-    fn a_request_expires_unconfirmed() {
+    fn a_page_sees_another_stations_change_waiting() {
         let mut p = Proof::default();
-        p.request(0, A);
-        assert!(!p.press(PRESS_WINDOW_MS));
-        assert_eq!(p.state(PRESS_WINDOW_MS, A), ProofState::None);
-    }
-
-    #[test]
-    fn two_pages_in_one_window_void_both() {
-        let mut p = Proof::default();
-        p.request(0, A);
-        assert_eq!(p.request(1000, B), ProofState::Conflict);
-        assert_eq!(p.state(1000, A), ProofState::Conflict);
-        assert!(p.waiting(1000));
-        // The confirmation ends the conflict and grants neither.
-        assert!(!p.press(2000));
-        assert!(!p.take(2000, A) && !p.take(2000, B));
-        // The owner asks again and confirms.
-        assert_eq!(p.request(3000, A), ProofState::Waiting);
-        assert!(p.press(4000) && p.take(4000, A));
-        // Unconfirmed, a conflict ends with its window.
-        p.request(5000, A);
-        p.request(5000, B);
-        assert_eq!(p.state(5000 + PRESS_WINDOW_MS, B), ProofState::None);
+        assert_eq!(p.request(0, B, OTHER), ProofState::Waiting);
+        assert_eq!(p.state(1000, A), ProofState::Other);
+        assert_eq!(p.state(1000, B), ProofState::Waiting);
+        // The owner's own request then voids the stranger's.
+        assert_eq!(p.request(2000, A, HOME), ProofState::Conflict);
+        assert_eq!(p.press(3000), None);
         p.reset();
         assert!(!p.waiting(0));
     }

@@ -243,7 +243,11 @@ fn setup_text() -> String {
     match n.setup_ap {
         Some((ssid, ip)) => format!(
             "setup access point {ssid} open: join it, open http://{ip}/; each change needs the button held 3-10 s (or `setup confirm`){}\r\n",
-            if zrh_espapp::setup::waiting() { "; a page waits for the confirmation now" } else { "" }
+            match zrh_espapp::setup::pending() {
+                Some(what) => format!("; waiting: {what} (`setup confirm` applies it)"),
+                None if zrh_espapp::setup::waiting() => "; two requests voided each other: none counts for 2 minutes".into(),
+                None => String::new(),
+            }
         ),
         None if settings::get("setup_ap").as_deref() == Some("off") => "setup access point off (Ethernet only; `setup on` undoes it)\r\n".into(),
         None => "setup access point closed (it opens when no network comes up within 30 s of boot, 2 min with Wi-Fi credentials)\r\n".into(),
@@ -297,8 +301,8 @@ fn command(words: &[&str]) -> String {
         ["wifi", "clear"] => stored(net::clear(), "Wi-Fi credentials removed"),
         ["setup"] => setup_text(),
         ["setup", "confirm"] => match zrh_espapp::setup::press() {
-            true => "confirmed: the setup page may make one change within 2 minutes\r\n".into(),
-            false => "no setup page waits for a confirmation\r\n".into(),
+            Some(what) => format!("confirmed: {what}, applied now\r\n"),
+            None => "nothing to confirm (no setup page's change waits, or two requests voided each other)\r\n".into(),
         },
         ["setup", v @ ("on" | "off")] => stored(net::set_ethernet_only(*v == "off"), &format!("setup access point {v}")),
         ["led", pct] => match pct.parse::<u8>() {

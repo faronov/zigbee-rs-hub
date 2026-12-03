@@ -28,7 +28,9 @@
 //! The flash writes the bootloader and the partition table only when they
 //! were uploaded and the H2's flash holds something else (MD5), then the
 //! app, then otadata (the uploaded one, or blank: the H2 boots `ota_0`).
-//! Uploading an app starts a new set (earlier parts are dropped).
+//! Uploading an app starts a new set (earlier parts are dropped). A refused
+//! upload, or `ncp/update/abort`, drops the whole set: the flash never
+//! writes part of a set (a bootloader without the table that went with it).
 
 use hub_core::espimage::{self, Finder, HeadBuf, Header, chip, partitions};
 use serde_json::{Value as J, json};
@@ -211,9 +213,23 @@ fn h2_header(part: Part, head: &[u8]) -> Result<Header, StageError> {
 }
 
 impl Staging {
+    /// A refusal drops the whole set (module docs).
+    fn dropping<T>(&mut self, r: Result<T, StageError>) -> Result<T, StageError> {
+        r.map_err(|e| {
+            let had = self.parts.iter().any(Option::is_some);
+            self.clear();
+            if had { StageError { message: format!("{}; the staged files dropped: upload the set again, the app first", e.message), ..e } } else { e }
+        })
+    }
+
     /// Starts the upload of `part` (`size` bytes, `expect`: its SHA-256);
     /// `app_max`: the H2's `ota_0`. An app starts a new set.
     pub fn begin(&mut self, part: Part, size: u32, expect: Option<[u8; 32]>, app_max: u32) -> Result<(), StageError> {
+        let r = self.try_begin(part, size, expect, app_max);
+        self.dropping(r)
+    }
+
+    fn try_begin(&mut self, part: Part, size: u32, expect: Option<[u8; 32]>, app_max: u32) -> Result<(), StageError> {
         let (min, max) = match part {
             Part::App => (espimage::HEAD_LEN as u32, app_max),
             Part::Bootloader => (24, TABLE_OFFSET),
@@ -255,6 +271,11 @@ impl Staging {
 
     /// The bytes at `offset`; the bytes received so far.
     pub fn chunk(&mut self, offset: u64, bytes: &[u8]) -> Result<u32, StageError> {
+        let r = self.try_chunk(offset, bytes);
+        self.dropping(r)
+    }
+
+    fn try_chunk(&mut self, offset: u64, bytes: &[u8]) -> Result<u32, StageError> {
         let up = self.upload.as_mut().ok_or_else(|| refuse("not_found", "no upload in progress (ncp/update/begin)"))?;
         if offset != up.data.len() as u64 {
             return Err(refuse("invalid_value", format!("offset {offset}: expected {}", up.data.len())));
@@ -311,6 +332,11 @@ impl Staging {
 
     /// Ends the upload: the whole file checked and staged; the part.
     pub fn end(&mut self) -> Result<Part, StageError> {
+        let r = self.try_end();
+        self.dropping(r)
+    }
+
+    fn try_end(&mut self) -> Result<Part, StageError> {
         let up = self.upload.take().ok_or_else(|| refuse("not_found", "no upload in progress (ncp/update/begin)"))?;
         let part = up.part;
         if up.data.len() != up.size as usize {
@@ -361,9 +387,10 @@ impl Staging {
         Ok(part)
     }
 
-    /// Drops the upload under way.
+    /// Drops the upload under way and the staged set (a client that gives
+    /// up on a set leaves nothing of it to flash).
     pub fn abort(&mut self) {
-        self.upload = None;
+        self.clear();
     }
 
     /// Drops everything.
@@ -542,14 +569,46 @@ mod tests {
         // An application uploaded as the bootloader.
         let e = upload(&mut s, Part::Bootloader, &app[..4000]).unwrap_err();
         assert!(e.message.contains("not a bootloader"), "{e:?}");
-        // A table of another layout; one whose ota_0 cannot hold the app.
+        // A table of another layout; one whose ota_0 cannot hold the app; a
+        // short otadata. Each drops the set (`a_refused_part_drops_the_whole_set`).
         let mut t = table(0x1E_0000);
         t[36..40].copy_from_slice(&0x20000u32.to_le_bytes());
-        assert_eq!(upload(&mut s, Part::PartitionTable, &t).unwrap_err().code, "unsupported");
-        assert_eq!(upload(&mut s, Part::PartitionTable, &table(0x1000)).unwrap_err().code, "too_large");
-        assert_eq!(upload(&mut s, Part::Otadata, &[0xFF; 100]).unwrap_err().code, "invalid_value");
-        // Still staged.
-        assert_eq!(s.app().unwrap().version, "0.1.6");
+        for (part, data, code) in
+            [(Part::PartitionTable, t, "unsupported"), (Part::PartitionTable, table(0x1000), "too_large"), (Part::Otadata, vec![0xFF; 100], "invalid_value")]
+        {
+            upload(&mut s, Part::App, &app).unwrap();
+            assert_eq!(upload(&mut s, part, &data).unwrap_err().code, code);
+            assert!(s.app().is_none());
+        }
+    }
+
+    /// A part refused within a set (here a foreign layout's table after its
+    /// bootloader) drops the whole set: the flash cannot write that
+    /// bootloader without its table. So does an abort.
+    #[test]
+    fn a_refused_part_drops_the_whole_set() {
+        let mut boot = image(chip::ESP32H2, "", "", &[], 3000);
+        boot[32..36].fill(0);
+        // Another layout's table: otadata at 0xD000.
+        let mut foreign = table(0x1E_0000);
+        foreign[4..8].copy_from_slice(&0xD000u32.to_le_bytes());
+        let mut s = Staging::default();
+        upload(&mut s, Part::App, &br_ncp(20_000)).unwrap();
+        upload(&mut s, Part::Bootloader, &boot).unwrap();
+        let e = upload(&mut s, Part::PartitionTable, &foreign).unwrap_err();
+        assert!(e.code == "unsupported" && e.message.contains("the staged files dropped"), "{e:?}");
+        assert!(s.get(Part::App).is_none() && s.get(Part::Bootloader).is_none() && s.app().is_none());
+        assert!(s.regions(&[0xFF; 4]).is_empty(), "nothing left to flash");
+        // A refused begin of a later part, too.
+        upload(&mut s, Part::App, &br_ncp(20_000)).unwrap();
+        upload(&mut s, Part::Bootloader, &boot).unwrap();
+        assert!(s.begin(Part::Otadata, 100, None, 0x1E_0000).is_err());
+        assert!(s.get(Part::Bootloader).is_none() && s.get(Part::App).is_none());
+        // An abort mid-set.
+        upload(&mut s, Part::App, &br_ncp(20_000)).unwrap();
+        s.begin(Part::Bootloader, 3000, None, 0x1E_0000).unwrap();
+        s.abort();
+        assert!(s.uploading().is_none() && s.get(Part::App).is_none());
     }
 
     #[test]

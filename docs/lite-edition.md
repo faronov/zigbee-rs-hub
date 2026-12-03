@@ -231,9 +231,10 @@ for the lite image only):
 **Setup access point.** With no address on any interface for 30 s after
 boot (2 min with Wi-Fi credentials stored) the hub opens an open access
 point `zrh-hmg01-plus-XXXX` with a setup page at `http://192.168.71.1/`
-(Wi-Fi network and password, **Ethernet only**; each change after a
-confirmation on the hub: the button held 3–10 s, or `setup confirm` on the
-console; never the API token: the access point is open, and what crosses
+(Wi-Fi network and password, **Ethernet only**; the change waits with
+the page's request for a confirmation on the hub, which applies exactly
+it: the button held 3–10 s, or `setup confirm` on the console; never the
+API token: the access point is open, and what crosses
 it, the Wi-Fi password included, can be read nearby). It runs on the
 Wi-Fi fallback's driver (`CONFIG_ESP_WIFI_SOFTAP_SUPPORT`, off in the
 no-PSRAM profile, is on in the lite images), so it obeys the same rules:

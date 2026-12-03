@@ -18,26 +18,27 @@ button{background:#1565c0;color:#fff;border:0;border-radius:6px}button.s{backgro
 <button id="sc" class="s">Scan again</button></section>
 <section id="es" hidden><b>Ethernet only</b><p class="m">No Wi-Fi: the hub waits for its network cable and this setup network stays closed (console <code>setup on</code> opens it again).</p>
 <button id="eo" class="s">Keep Ethernet only</button></section>
-<p class="m">Each change needs a confirmation on the hub: hold its button for 3–10 s when this page asks (a short press opens joining instead), or type <code>setup confirm</code> on its USB console. The API token never crosses this network: read it on the hub's USB console (<code>token</code>, also the web flasher's console) or ask whoever set the hub up.</p>
+<p class="m">Each change waits for a confirmation on the hub: hold its button for 3–10 s when this page asks (a short press opens joining instead), or type <code>setup confirm</code> on its USB console; the hold applies exactly the change this page sent. The API token never crosses this network: read it on the hub's USB console (<code>token</code>, also the web flasher's console) or ask whoever set the hub up.</p>
 <p id="msg" class="w" hidden></p>
 <script>
 "use strict";
 const $=s=>document.querySelector(s),S=[...crypto.getRandomValues(new Uint8Array(8))].map(b=>b.toString(16).padStart(2,"0")).join("");
-let st={},want=null,wantAt=0;
+let st={},want=null,wantAt=0,warned=0;
 const say=t=>{$("#msg").hidden=!t;$("#msg").textContent=t||""};
 const post=(u,b)=>fetch(u,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(Object.assign({s:S},b||{}))}).then(r=>r.json().then(j=>{if(!r.ok)throw Error(j.error||r.status);return j}));
 function show(){const e=st.eth||{},w=st.wifi||{};$("#t").textContent=(st.board||"Hub")+" setup";
  $("#n").textContent=[st.version,"Ethernet: "+(e.state||"-")+(e.ip?" "+e.ip:""),"Wi-Fi: "+(w.state||"-")+(w.ip?" "+w.ip:"")].filter(Boolean).join(" · ");
  $("#es").hidden=!st.ethernet;const l=$("#l"),v=l.value;l.length=1;for(const[n,r,o]of(st.networks||[]).sort((a,b)=>b[1]-a[1]))l.add(new Option(n+" ("+r+" dBm"+(o?", open":"")+")",n));l.value=v;
  if(w.ip&&w.state&&w.state.startsWith("up"))say("The hub is on "+(w.ssid||"Wi-Fi")+" at http://"+w.ip+" (this setup network closes in a minute): join your own network and open that address.")}
-function poll(){fetch("/setup/state?s="+S,{cache:"no-store"}).then(r=>r.json()).then(j=>{st=j;show();
- if(want&&j.proof=="granted"){const f=want;want=null;f()}else if(want&&j.proof=="conflict"){want=null;say("Two devices on this setup network asked at once, so the confirmation counts for neither: wait two minutes, then try again.")}
- else if(want&&j.proof!="waiting"&&Date.now()-wantAt>5e3){want=null;say("No confirmation within two minutes: try again.")}}).catch(()=>{}).finally(()=>setTimeout(poll,2000))}
-// A change needs the hub's confirmation first (its button held 3-10 s, or `setup confirm` on its USB console): one per change.
-function act(f){if(st.proof=="granted")return f();post("/setup/confirm").then(j=>{if(j.proof=="granted")return f();if(j.proof=="conflict")return say("Another device on this setup network asked at the same time: try again in two minutes.");want=f;wantAt=Date.now();say("Now hold "+(st.press||"the hub's button")+" for 3–10 s, then release (or type setup confirm on its USB console).")}).catch(e=>say(e.message))}
+function poll(){fetch("/setup/state?s="+S,{cache:"no-store"}).then(r=>r.json()).then(j=>{st=j;show();const p=j.proof;
+ if(want&&p=="done"){say(j.error?"The hub could not apply it: "+j.error:want);want=null}else if(want&&p=="conflict"){want=null;say("Another request reached the hub while yours waited, so none counts: wait two minutes, then try again.")}
+ else if(want&&p!="waiting"&&Date.now()-wantAt>5e3){want=null;say("No confirmation within two minutes: try again.")}
+ else if(!want&&p=="other"&&!warned){warned=1;say("Another device on this setup network asked the hub for a change: do not hold its button for it.")}}).catch(()=>{}).finally(()=>setTimeout(poll,2000))}
+// The change goes with the request for the hub's confirmation (its button held 3-10 s, or `setup confirm` on its USB console), which applies exactly it.
+function ask(change,done){post("/setup/confirm",change).then(j=>{if(j.proof=="conflict")return say("Another device on this setup network asked at the same time, so none counts: try again in two minutes.");want=done;wantAt=Date.now();say("Now hold "+(st.press||"the hub's button")+" for 3–10 s, then release (or type setup confirm on its USB console).")}).catch(e=>say(e.message))}
 $("#l").onchange=()=>{if($("#l").value)$("#i").value=$("#l").value};
 $("#sc").onclick=()=>post("/setup/scan").then(j=>say(j.retry_s?"The next scan in "+j.retry_s+" s.":"Scanning…")).catch(e=>say(e.message));
-$("#sv").onclick=()=>{const ssid=$("#i").value.trim();if(!ssid)return say("Choose or type a network name.");act(()=>post("/setup/wifi",{ssid,pass:$("#p").value}).then(()=>say("Saved: the hub connects to "+ssid+"…")).catch(e=>say(e.message)))};
-$("#eo").onclick=()=>act(()=>post("/setup/ethernet").then(()=>say("Ethernet only: this setup network closes now.")).catch(e=>say(e.message)));
+$("#sv").onclick=()=>{const ssid=$("#i").value.trim();if(!ssid)return say("Choose or type a network name.");ask({wifi:{ssid,pass:$("#p").value}},"Saved: the hub connects to "+ssid+"…")};
+$("#eo").onclick=()=>ask({ethernet:true},"Ethernet only: this setup network closes now.");
 poll();
 </script></body></html>

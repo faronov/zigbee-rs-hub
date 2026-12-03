@@ -7,13 +7,13 @@
 //!
 //! - `/setup` (the page, `hub_web::SETUP_HTML_GZ`), `/setup/state`
 //!   (networks in range, the hub's Ethernet and Wi-Fi, where the page
-//!   stands), and the POSTs `/setup/confirm` (ask for the confirmation),
-//!   `/setup/wifi`, `/setup/ethernet` (one change per confirmation, for the
-//!   page and the station that asked: `hub_core::setup::Peer`, its address
-//!   and the MAC holding that address's DHCP lease) and `/setup/scan` (at
-//!   most every 30 s) answer only requests to the access point's own
-//!   address. None returns the API token: it never crosses the open
-//!   access point (the USB console's `token`, the web UI on the LAN);
+//!   stands), and the POSTs `/setup/confirm` (the change, Wi-Fi
+//!   credentials or Ethernet only, with the request for its confirmation:
+//!   `hub_core::setup::Proof`, bound to the page and the station that
+//!   asked, `hub_core::setup::Peer`) and `/setup/scan` (at most every
+//!   30 s) answer only requests to the access point's own address. None
+//!   returns the API token: it never crosses the open access point (the
+//!   USB console's `token`, the web UI on the LAN);
 //! - the web UI and the WebSocket API refuse requests through the access
 //!   point ([`via_ap`]): the page would send a browser's stored API token
 //!   over an open network. `/` sends them to `/setup`, `/api` closes the
@@ -21,7 +21,9 @@
 //!
 //! The confirmation: [`press`] from the board's button held 3–10 s
 //! (`hub_core::setup::gesture`: a short press stays permit join) or the
-//! console's `setup confirm`.
+//! console's `setup confirm` takes exactly the waiting change; the network
+//! thread applies it ([`apply_confirmed`]: the button's thread has a small
+//! stack, the settings' writes want more).
 
 use std::ffi::{CStr, CString};
 use std::sync::{Mutex, OnceLock};
@@ -50,11 +52,47 @@ pub struct Host {
     pub net: fn() -> J,
 }
 
+/// A change the page asks for: it waits for the confirmation.
+#[derive(Clone, PartialEq)]
+enum Change {
+    Wifi { ssid: String, pass: String },
+    EthernetOnly,
+}
+
+impl Change {
+    /// What it is, for the log and the console (never the password).
+    fn describe(&self) -> String {
+        match self {
+            Change::Wifi { ssid, .. } => format!("Wi-Fi {ssid:?}"),
+            Change::EthernetOnly => "Ethernet only".into(),
+        }
+    }
+
+    /// The page's request's change (`wifi` {`ssid`, `pass`} or `ethernet`).
+    fn parse(v: &J, h: &Host) -> Result<Change, String> {
+        if v["ethernet"] == true {
+            return match h.ethernet_only {
+                Some(_) => Ok(Change::EthernetOnly),
+                None => Err("this hub has no Ethernet".into()),
+            };
+        }
+        let (ssid, pass) = (v["wifi"]["ssid"].as_str().unwrap_or(""), v["wifi"]["pass"].as_str().unwrap_or(""));
+        if ssid.is_empty() || ssid.len() > 32 || (!pass.is_empty() && !(8..=64).contains(&pass.len())) {
+            return Err("a network name of 1–32 bytes and a password of 8–64 characters (or none)".into());
+        }
+        Ok(Change::Wifi { ssid: ssid.into(), pass: pass.into() })
+    }
+}
+
 #[derive(Default)]
 struct Shared {
     open: bool,
     ap_ip: [u8; 4],
-    proof: Proof,
+    proof: Proof<Change>,
+    /// Confirmed, for the network thread to apply.
+    confirmed: Option<Change>,
+    /// Why the confirmed change failed (shown to its page).
+    failed: Option<String>,
     /// SSID, RSSI, open.
     networks: Vec<(String, i8, bool)>,
     scan: bool,
@@ -126,20 +164,47 @@ pub fn waiting() -> bool {
     with(|s| s.open && s.proof.waiting(now_ms()))
 }
 
-/// The confirmation (the button held 3–10 s, `setup confirm`): grants the
-/// waiting page one change; true when it did.
-pub fn press() -> bool {
-    let (was, granted) = with(|s| {
+/// The confirmation (the button held 3–10 s, `setup confirm`): takes the
+/// waiting change for the network thread ([`apply_confirmed`]); what it is,
+/// or None (nothing waits, or two requests voided each other).
+pub fn press() -> Option<String> {
+    let (what, void) = with(|s| {
         let now = now_ms();
-        let was = s.open && s.proof.waiting(now);
-        (was, was && s.proof.press(now))
+        let void = s.open && s.proof.waiting(now) && s.proof.pending(now).is_none();
+        let c = if s.open { s.proof.press(now) } else { None };
+        let what = c.as_ref().map(Change::describe);
+        if c.is_some() {
+            s.confirmed = c;
+            s.failed = None;
+        }
+        (what, void)
     });
-    if granted {
-        warn!("setup: confirmed: the setup page may make one change within 2 minutes");
-    } else if was {
-        warn!("setup: the confirmation ended a conflict (two pages asked): ask again on the page");
+    match &what {
+        Some(w) => warn!("setup: confirmed: {w}"),
+        None if void => warn!("setup: two requests voided each other: nothing to confirm until their window passes"),
+        None => {}
     }
-    granted
+    what
+}
+
+/// The change waiting for the confirmation (the console's `setup`).
+pub fn pending() -> Option<String> {
+    with(|s| s.proof.pending(now_ms()).map(Change::describe))
+}
+
+/// The network thread, each turn: applies a confirmed change.
+pub fn apply_confirmed() {
+    let Some(c) = with(|s| s.confirmed.take()) else { return };
+    let Some(h) = HOST.get() else { return };
+    let r = match &c {
+        Change::Wifi { ssid, pass } => (h.set_wifi)(ssid, pass),
+        Change::EthernetOnly => h.ethernet_only.map_or_else(|| Err("this hub has no Ethernet".into()), |f| f()),
+    };
+    match &r {
+        Ok(()) => info!("setup: {} applied", c.describe()),
+        Err(e) => warn!("setup: {}: {e}", c.describe()),
+    }
+    with(|s| s.failed = r.err());
 }
 
 /// The network thread: a scan was asked for (taken).
@@ -297,9 +362,10 @@ fn peer(req: *mut sys::httpd_req_t, session: Option<&str>) -> Option<Peer> {
 /// `/setup/state`: never the token.
 fn state(p: Option<Peer>) -> J {
     let Some(h) = HOST.get() else { return json!({}) };
-    let (proof, networks) = with(|sh| {
+    let (proof, failed, networks) = with(|sh| {
         let proof = p.map_or(ProofState::None, |p| sh.proof.state(now_ms(), p));
-        (proof, sh.networks.iter().map(|(n, r, o)| json!([n, r, o])).collect::<Vec<_>>())
+        let failed = sh.failed.clone().filter(|_| proof == ProofState::Done);
+        (proof, failed, sh.networks.iter().map(|(n, r, o)| json!([n, r, o])).collect::<Vec<_>>())
     });
     let mut v = (h.net)();
     let d = unsafe { &*sys::esp_app_get_description() };
@@ -309,6 +375,9 @@ fn state(p: Option<Peer>) -> J {
     v["ethernet"] = h.ethernet_only.is_some().into();
     v["networks"] = networks.into();
     v["proof"] = proof.as_str().into();
+    if let Some(e) = failed {
+        v["error"] = e.into();
+    }
     v
 }
 
@@ -325,7 +394,7 @@ unsafe extern "C" fn get(req: *mut sys::httpd_req_t) -> sys::esp_err_t {
 }
 
 fn post_json(req: *mut sys::httpd_req_t) -> J {
-    let mut body = [0u8; 256];
+    let mut body = [0u8; 384];
     let want = unsafe { (*req).content_len }.min(body.len());
     let mut n = 0;
     while n < want {
@@ -354,41 +423,24 @@ unsafe extern "C" fn post(req: *mut sys::httpd_req_t) -> sys::esp_err_t {
     let Some(p) = peer(req, v["s"].as_str()) else {
         return reply(req, c"400 Bad Request", &json!({"error": "no session, or no DHCP lease of this device on the setup network"}));
     };
-    if uri == "/setup/confirm" {
-        let st = with(|sh| sh.proof.request(now, p));
-        if st == ProofState::Waiting {
-            warn!("setup: the setup page asks for the confirmation: hold {} for 3-10 s (or `setup confirm` on the console)", h.press);
-        }
-        return reply(req, c"200 OK", &json!({"proof": st.as_str()}));
-    }
-    if !matches!(uri.as_str(), "/setup/wifi" | "/setup/ethernet") {
+    if uri != "/setup/confirm" {
         return reply(req, c"404 Not Found", &json!({"error": "not found"}));
     }
-    // One confirmation, one change, for this page from this device.
-    if !with(|sh| sh.proof.take(now, p)) {
-        return reply(req, c"403 Forbidden", &json!({"error": format!("hold {} for 3-10 s first", h.press)}));
-    }
-    let r: Result<(), String> = if uri == "/setup/wifi" {
-        let (ssid, pass) = (v["ssid"].as_str().unwrap_or(""), v["pass"].as_str().unwrap_or(""));
-        if ssid.is_empty() || ssid.len() > 32 || (!pass.is_empty() && !(8..=64).contains(&pass.len())) {
-            Err("a network name of 1–32 bytes and a password of 8–64 characters (or none)".into())
-        } else {
-            info!("setup: Wi-Fi {ssid:?} from the setup page");
-            (h.set_wifi)(ssid, pass)
-        }
-    } else {
-        match h.ethernet_only {
-            Some(f) => {
-                info!("setup: Ethernet only, from the setup page");
-                f()
-            }
-            None => Err("this hub has no Ethernet".into()),
-        }
+    // The change goes with the request: the hold applies exactly it, no
+    // request follows it.
+    let change = match Change::parse(&v, h) {
+        Ok(c) => c,
+        Err(e) => return reply(req, c"400 Bad Request", &json!({"error": e})),
     };
-    match r {
-        Ok(()) => reply(req, c"200 OK", &json!({})),
-        Err(e) => reply(req, c"400 Bad Request", &json!({"error": e})),
+    let what = change.describe();
+    let st = with(|sh| sh.proof.request(now, p, change));
+    match st {
+        ProofState::Waiting => {
+            warn!("setup: the setup page asks for {what}: hold {} for 3-10 s to apply it (or `setup confirm` on the console)", h.press)
+        }
+        _ => warn!("setup: another request while one waited: no change counts for 2 minutes"),
     }
+    reply(req, c"200 OK", &json!({"proof": st.as_str()}))
 }
 
 /// The page and its requests on `server` (`hub_core::setup::POST_ROUTES`:

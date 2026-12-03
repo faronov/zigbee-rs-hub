@@ -402,6 +402,7 @@ impl Network {
     }
 
     fn tick(&mut self, sys_loop: &EspSystemEventLoop) {
+        zrh_espapp::setup::apply_confirmed();
         if let Some(creds) = SWITCH.lock().unwrap().take() {
             // From the settings: the next start now.
             self.wait_until = None;

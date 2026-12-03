@@ -443,7 +443,7 @@ mod tests {
     fn merged_images_and_ncp_protocols() {
         let page = include_str!("../web/index.html");
         let a = page.find("function unmerge(u){").expect("unmerge()");
-        let unmerge = &page[a..a + page[a..].find("table:u.subarray(0x8000,0x8C00)}}\n").expect("its end") + 34];
+        let unmerge = &page[a..a + page[a..].find("\nasync function gnUp").expect("its end")];
         let ncp = page.lines().find(|l| l.starts_with("const ncpFw=")).expect("ncpFw");
         let js = format!(
             "{unmerge}\n{ncp}\n{}",
@@ -451,9 +451,15 @@ mod tests {
 const eq=(a,b)=>{a=JSON.stringify(a);b=JSON.stringify(b);if(a!==b)throw new Error(a+" != "+b)};
 // An ESP image at o: n segments of the given lengths, the hash appended or not; its length.
 function img(u,o,segs,hash){u[o]=0xE9;u[o+1]=segs.length;u[o+23]=hash?1:0;let p=o+24;for(const l of segs){new DataView(u.buffer).setUint32(p+4,l,true);p+=8+l}return((p+16)&~15)-o+(hash?32:0)}
-function table(u,rows){let o=0x8000;for(const[t,s,off]of rows){u[o]=0xAA;u[o+1]=0x50;u[o+2]=t;u[o+3]=s;new DataView(u.buffer).setUint32(o+4,off,true);o+=32}}
+function table(u,rows){let o=0x8000;u.fill(0xFF,o,0x8C00);for(const[t,s,off,sz]of rows){u[o]=0xAA;u[o+1]=0x50;u[o+2]=t;u[o+3]=s;const d=new DataView(u.buffer);d.setUint32(o+4,off,true);if(sz)d.setUint32(o+8,sz,true);o+=32}}
 let u=new Uint8Array(0x40000).fill(0xFF);const bl=img(u,0,[100,30],false);table(u,[[1,2,0x9000],[1,0,0xD000],[0,0x10,0x10000]]);const ap=img(u,0x10000,[5000,7,333],true);
-let m=unmerge(u);eq([m.app.length,m.app.byteOffset,m.bootloader.length,m.table.length],[ap,0x10000,bl,0xC00]);
+let m=unmerge(u);eq([m.app.length,m.app.byteOffset,m.bootloader.length,m.table.length,m.h2],[ap,0x10000,bl,0xC00,false]);
+// The H2 NCP's layout: otadata at 0x9000, an ota_0 at 0x10000 that holds the app; else refused before any upload.
+table(u,[[1,0,0x9000,0x2000],[0,0x10,0x10000,0x1E0000]]);eq(unmerge(u).h2,true);
+table(u,[[1,0,0x9000,0x2000],[0,0x10,0x10000,0x1000]]);eq(unmerge(u).h2,false);
+table(u,[[1,0,0xA000,0x2000],[0,0x10,0x10000,0x1E0000]]);eq(unmerge(u).h2,false);
+// A plain app with AA 50 at 0x8000 by chance (its description at 0x20): not taken apart.
+const p=new Uint8Array(0x10000).fill(7);img(p,0,[0x9000],true);new DataView(p.buffer).setUint32(32,0xABCD5432,true);p[0x8000]=0xAA;p[0x8001]=0x50;eq(unmerge(p),null);
 u=new Uint8Array(0x40000).fill(0xFF);img(u,0x1000,[64],false);table(u,[[1,2,0x9000],[0,0,0x10000],[0,0x10,0x20000]]);const hub=img(u,0x20000,[1000],true);img(u,0x10000,[50],true);
 m=unmerge(u);eq([m.app.byteOffset,m.app.length,m.bootloader],[0x20000,hub,null]);
 eq(unmerge(u.subarray(0x20000,0x20000+hub)),null);
@@ -502,9 +508,14 @@ has(gfNote({method:"usb"},{}),"web flasher");
         assert!(!js.contains("/api") && !js.contains("localStorage") && !js.contains("WebSocket"));
         let urls: Vec<&str> = js.split('"').filter(|t| t.starts_with('/')).collect();
         assert!(!urls.is_empty() && urls.iter().all(|u| u.starts_with("/setup/")), "{urls:?}");
-        for u in ["/setup/confirm", "/setup/wifi", "/setup/ethernet", "/setup/scan", "/setup/state?s="] {
+        for u in ["/setup/confirm", "/setup/scan", "/setup/state?s="] {
             assert!(urls.contains(&u), "{u}");
         }
+        // The change goes with the request for the confirmation, which
+        // applies exactly it: no request follows the hold.
+        assert!(urls.len() == 3 && !js.contains("/setup/wifi") && !js.contains("/setup/ethernet"), "{urls:?}");
+        assert!(js.contains(r#"post("/setup/confirm",change)"#) && js.contains("ask({wifi:{ssid,pass:") && js.contains("ask({ethernet:true}"));
+        assert!(js.contains(r#"p=="other""#), "the page warns of another station's change waiting");
         // The token never crosses the open access point: no request for it,
         // and the page says so, and that the network is open.
         assert!(!urls.iter().any(|u| u.contains("token")) && !js.contains(".token"));
