@@ -1958,8 +1958,11 @@ starts without a chosen mode keeps `full`.
   no manifest yet, after a switch to `full`, and on `catalog/update`.
   The configured mirror first, the release downloads
   (`releases/latest/download`) after it. A shard that differs from the
-  installed manifest (the mirror moved on) makes the run fetch the newer
-  manifest and the shard once more.
+  installed manifest (the mirror moved on) makes the run check the
+  mirror's manifest and fetch the shard once more; if it still differs
+  (the mirror serves an older release than a client installed, or its
+  manifest was refused), that error ends the run. A run keeps its first 8
+  errors (the rest are counted).
 - **Resumable, power-cut safe.** A bank streams into the inactive slot;
   the active-bank record flips only after the file's SHA-256, its
   signature and body hash check out, so the old bank serves until then.
@@ -1970,8 +1973,23 @@ starts without a chosen mode keeps `full`.
   manifest come into RAM (at most the scratch and manifest areas).
 - **Offline.** A failed run changes nothing the hub has; it is retried
   after 15 min, doubling up to 6 h (a shard at most hourly per device),
-  and `catalog/status` `sync.last_error` says why. The ESP hubs start a
-  download only with 40 KiB of internal RAM free.
+  and `catalog/status` `sync.last_error` says why.
+- **Memory on the ESP hubs.** mbedTLS allocates through malloc
+  (`CONFIG_MBEDTLS_DEFAULT_MEM_ALLOC`): blocks above 1 KiB (the TLS record
+  buffers, certificates, the HTTP client's buffers) come from PSRAM, only
+  the small ones from internal RAM. The pinned roots are parsed into
+  esp-tls's global CA store when a download thread starts and freed when it
+  ends. That thread's 16 KiB stack is internal RAM (it writes flash, which a
+  task with its stack in PSRAM must not; the classic ESP32 allows no PSRAM
+  task stacks besides) and exists only while a run downloads; a run starts
+  only with 48 KiB of byte-accessible internal RAM free (and a 16 KiB
+  block), else it fails as offline would. mbedTLS carries only what the
+  download and WPA2/WPA3 need (the updater's trims).
+- **Times.** `last_check` and `last_update` are Unix seconds, kept only
+  while the hub knows the time (SNTP, `hub/time/set`; before, its clock
+  counts from the boot); `sync.last_check_age_s` and `last_update_age_s`
+  are the ages by the hub's own clock (this boot, else from the Unix
+  time): clients use those.
 - **Hubs without TLS** (the 4 MB S3, the lite edition, the SLZB-06):
   the hub asks — the event `definition_needed` and `catalog/missing` —
   and the web UI and the Home Assistant integration fetch and upload (9.3,
@@ -2874,7 +2892,7 @@ size, content_hash, requires}`, `decompile(cbor, format)`,
 | `definitions/preview` | `device`, `cbor` | the resolution the device *would* get: entities added/changed/removed, configure diff; nothing applied |
 | `definitions/scaffold` | `device` | the material for a starter definition (JSON): identity, a match clause, every attribute and Tuya DP seen with its type and last value, the generic entities; the UI renders it as YAML |
 | `definitions/fetch` | `device` | `{device, shards, refused?}`: the shards (numbers) a client fetches from the mirror and uploads (target `shard`) for this device (9.3); `refused`: matching definitions already fetched that this firmware cannot run (`id (vendor model) requires features`) |
-| `catalog/status` | — | `installed` (generation, date, serial, definitions, signing kid, size), `active_slot`, `manifest` (version, date, serial, zhc), `wants` {`bank`, `web`: {name, size, sha256} or null}, `missing` [{`device`, `shards`, `refused?`}], `upload` {`target`, `written`}, `web_tools`, `local` (fetched definitions, bytes used/size), `slot_size`, `config`, `warnings`, `engine`; API 1.11: `mode` (as `catalog/mode/get`), `space` {`bank` (bytes of the active bank), `bank_slots`, `cache`, `cache_size` (the local area's live half), `definitions`, `shards` (cached), `used`}, `stale`, `last_update` (Unix s of the last change of the installed catalog, or null), `sync` {`self_fetch`; on a hub that downloads: `state` (`idle`, `checking`, `downloading`, `fetching`, `working`), `file`, `written`, `size`, `queued`, `last_check` (Unix s), `last_error`, `failures`, `next_check_s`} |
+| `catalog/status` | — | `installed` (generation, date, serial, definitions, signing kid, size), `active_slot`, `manifest` (version, date, serial, zhc), `wants` {`bank`, `web`: {name, size, sha256} or null}, `missing` [{`device`, `shards`, `refused?`}], `upload` {`target`, `written`}, `web_tools`, `local` (fetched definitions, bytes used/size), `slot_size`, `config`, `warnings`, `engine`; API 1.11: `mode` (as `catalog/mode/get`), `space` {`bank` (bytes of the active bank), `bank_slots`, `cache`, `cache_size` (the local area's live half), `definitions`, `shards` (cached), `used`}, `stale`, `last_update` (Unix s of the last change of the installed catalog, or null while unknown), `last_update_age_s` (its age by the hub's clock, or null), `sync` {`self_fetch`; on a hub that downloads: `state` (`idle`, `checking`, `downloading`, `fetching`, `working`), `file`, `written`, `size`, `queued`, `last_check` (Unix s, or null), `last_check_age_s`, `last_error`, `failures`, `next_check_s`} |
 | `catalog/upload_chunk` | `target` (`manifest`, `bank`, `web`, `shard`), `offset`, `data` (base64 of ≤ 4 KiB: without PSRAM the hub holds the frame, the parsed request and the decoded bytes at once); at offset 0 optionally `size`, `sha256` | `{written}`; offset 0 starts a new upload (and drops an unfinished one of the same target; another target's upload that advanced in the last 30 s makes it fail with `busy`) |
 | `catalog/commit` | `target`; `shard` (0–255) for shards, `device` (optional) ; `force` (bank anti-rollback) | manifest: `{version, catalog_date, catalog_serial, wants}`; bank: `{sha256, generation, definitions, devices: [{device, from, to, added, removed, orphaned}]}`; web: `{size, files}`; shard: `{definitions, skipped, refused: {device: [...]}, devices}`. `verification_failed` for a wrong signature, hash, version or decode |
 | `catalog/abort` | — | drops an upload; API 1.11: also stops the hub's own download |

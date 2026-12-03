@@ -155,6 +155,10 @@ pub struct CatalogService {
     pub state: CatalogState,
     /// [`Self::state`] changed (to persist).
     pub state_dirty: bool,
+    /// Engine time of the last catalog change in this boot.
+    updated_at: Option<Millis>,
+    /// Engine time of the last [`Self::poll`].
+    now: Millis,
     /// The hub's own download (images with TLS).
     #[cfg(feature = "catalog-fetch")]
     pub(crate) sync: Option<super::sync::Sync>,
@@ -332,6 +336,8 @@ impl CatalogService {
             profile,
             state,
             state_dirty: false,
+            updated_at: None,
+            now: 0,
             #[cfg(feature = "catalog-fetch")]
             sync,
         }
@@ -461,6 +467,7 @@ impl CatalogService {
         s["space"] = self.space_json();
         s["stale"] = self.stale_shards().into();
         s["last_update"] = (self.state.last_update > 0).then_some(self.state.last_update).into();
+        s["last_update_age_s"] = state::age(self.updated_at, self.state.last_update, self.now).into();
         s["sync"] = self.sync_json();
         s
     }
@@ -669,8 +676,11 @@ impl CatalogService {
 
     /// The installed catalog changed now.
     fn touch(&mut self, now: Millis) {
-        self.state.last_update = now / 1000;
-        self.state_dirty = true;
+        self.updated_at = Some(now);
+        if let Some(t) = state::unix(now) {
+            self.state.last_update = t;
+            self.state_dirty = true;
+        }
     }
 
     /// Activates a checked bank (an upload, the hub's own download) and
@@ -1095,15 +1105,13 @@ impl CatalogService {
         cat.bank = None;
         cat.fetched = self.store.local.catalog();
         let devices = hub.reresolve(None, now);
-        // Of the bank's release: current while the manifest is of the same.
-        if let Some(m) = &self.store.manifest
-            && bank_version == Some(m.version())
-        {
-            for n in keep.iter().flat_map(|k| k.1.iter().map(|h| zdef::bank::shard_of(*h))) {
-                if let Some(h) = self.store.manifest_shard(n) {
-                    self.state.note_shard(n, state::tag(&h));
-                }
-            }
+        // Of the bank's release: current while the manifest is of the same;
+        // else (a newer manifest, or none) stale at once: a tag no shard
+        // has, so their shards are fetched and the definitions renewed.
+        let current = self.store.manifest.as_ref().is_some_and(|m| bank_version == Some(m.version()));
+        for n in keep.iter().flat_map(|k| k.1.iter().map(|h| zdef::bank::shard_of(*h))) {
+            let tag = self.store.manifest_shard(n).filter(|_| current).map_or([0; state::SHARD_TAG], |h| state::tag(&h));
+            self.state.note_shard(n, tag);
         }
         self.state.retain_shards(&self.store.local.shards());
         self.touch(now);
@@ -1134,6 +1142,7 @@ impl CatalogService {
     /// The hub's own download: what the worker finished, the next step, a
     /// check when due ([`super::sync`]). Every tick.
     pub fn poll<T: ZigbeeTransport>(&mut self, hub: &mut Hub<T>, now: Millis) {
+        self.now = now;
         #[cfg(feature = "catalog-fetch")]
         super::sync::poll(self, hub, now);
         #[cfg(not(feature = "catalog-fetch"))]

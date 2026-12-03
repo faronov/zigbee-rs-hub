@@ -197,13 +197,14 @@ fn full_mode_downloads_the_release_and_resumes_a_dropped_bank() {
     let flash = hubdata(1 << 20);
     let app = start(&r, &flash, Some(&mirror), true);
     let (sid, rx) = session(&app);
-    let st = status_when(&app, sid, &rx, |s| idle(s) && s["installed"]["generation"] == 3 && s["sync"]["last_check"].is_u64());
+    let st =
+        status_when(&app, sid, &rx, |s| idle(s) && s["installed"]["generation"] == 3 && s["sync"]["last_check_age_s"].is_u64());
     assert_eq!(mirror.asked("bank-4m.zdb"), [0, cut as u64], "the rest asked for after the drop");
     assert_eq!(st["mode"]["mode"], "full", "{st}");
     assert_eq!(st["mode"]["self_fetch"], true, "{st}");
     assert_eq!(st["space"]["bank"], files["bank-4m.zdb"].len(), "{st}");
     assert_eq!(st["sync"]["last_error"], J::Null, "{st}");
-    assert!(st["last_update"].is_u64(), "{st}");
+    assert!(st["last_update_age_s"].as_u64().is_some_and(|a| a < 60), "{st}");
     assert_eq!(st["web_tools"]["installed"], true, "{st}");
     // The motion sensor is not in the bank: its shard came in the same run.
     let st = status_when(&app, sid, &rx, |s| idle(s) && s["local"]["definitions"] == 1);
@@ -433,6 +434,71 @@ fn an_update_renews_the_definitions_fetched_on_demand() {
     assert_eq!(st["sync"]["last_error"], J::Null, "{st}");
     let t = top(&app, sid, &rx, PLUG);
     assert_eq!((t["id"].as_str(), t["revision"].as_u64()), (Some("tuya/ts011f_plug_1"), Some(3)), "{t}");
+    stop(&app);
+    r.ncp.shutdown();
+    r.sim.stop();
+}
+
+/// The mirror serves an older release than the one a client installed: a
+/// shard the hub fetches for a device differs from the installed manifest,
+/// the hub checks the mirror's manifest once (older: not installed), the
+/// shard still differs, and the run ends with that error (it looped between
+/// the manifest and the shard, about one request a second).
+#[test]
+fn a_shard_that_still_differs_after_the_manifest_check_ends_the_run() {
+    let old = ts011f_release_edited(&["ts011f_plug_1"], 1, |s| s.to_string());
+    let new = ts011f_release_edited(&["ts011f_plug_1"], 2, |s| s.replace("revision: 2", "revision: 3"));
+    let mirror = Mirror::new(&old);
+    mirror.offline.store(true, Ordering::Relaxed);
+    let r = rig(store());
+    put(&r, &ts011f_device(0xa4c1380000000001, "_TZ3000_gjnozsaz", 77, 1));
+    let app = start(&r, &hubdata(1 << 20), Some(&mirror), false);
+    let (sid, rx) = session(&app);
+    // The first check fails (offline): the next one is a while away.
+    status_when(&app, sid, &rx, |s| idle(s) && s["sync"]["failures"] == 1);
+    mirror.offline.store(false, Ordering::Relaxed);
+    let before = mirror.names().len();
+    let mut id = 0;
+    upload(&app, sid, &rx, &mut id, "manifest", &new["manifest.cose"], 0, json!({}));
+    let shards = call(&app, sid, &rx, 1, json!({"type": "catalog/missing"}))["result"]["shards"].as_array().unwrap().len();
+    assert!(shards >= 1);
+    let st = status_when(&app, sid, &rx, |s| idle(s) && s["sync"]["last_error"].as_str().is_some_and(|e| e.contains(sync::DIFFERS)));
+    std::thread::sleep(Duration::from_secs(3));
+    let asked = mirror.names()[before..].to_vec();
+    assert_eq!(asked.iter().filter(|n| *n == "manifest.cose").count(), 1, "{asked:?}");
+    assert!(asked.len() <= shards + 2, "{asked:?}");
+    assert_eq!(status_when(&app, sid, &rx, idle)["sync"]["state"], "idle", "{st}");
+    stop(&app);
+    r.ncp.shutdown();
+    r.sim.stop();
+}
+
+/// On demand from a bank older than the installed manifest: the kept
+/// definitions' shards are stale at once (a newer release may have changed
+/// them); fetched again, they are current.
+#[test]
+fn definitions_kept_from_an_older_bank_are_stale() {
+    let (bank3, newer) = (release_files(3), release_files(5));
+    let r = rig(store());
+    put(&r, &innr_snapshot());
+    let app = start(&r, &hubdata(1 << 20), None, true);
+    let (sid, rx) = session(&app);
+    let mut id = 0;
+    upload(&app, sid, &rx, &mut id, "manifest", &bank3["manifest.cose"], 0, json!({}));
+    upload(&app, sid, &rx, &mut id, "bank", &bank3["bank-4m.zdb"], 0, json!({}));
+    upload(&app, sid, &rx, &mut id, "manifest", &newer["manifest.cose"], 0, json!({}));
+    let s = call(&app, sid, &rx, 1, json!({"type": "catalog/mode/set", "mode": "on_demand"}))["result"].clone();
+    assert_eq!(s["kept"], json!(["innr/sp-120"]), "{s}");
+    let m = call(&app, sid, &rx, 2, json!({"type": "catalog/missing"}))["result"].clone();
+    let stale: Vec<u64> = m["stale"].as_array().unwrap().iter().map(|n| n.as_u64().unwrap()).collect();
+    assert!(!stale.is_empty(), "{m}");
+    for n in stale {
+        let c = upload(&app, sid, &rx, &mut id, "shard", &newer[&format!("shard-{n:02x}.cbor")], 0, json!({"shard": n}));
+        assert_eq!(c["success"], true, "{c}");
+    }
+    let st = call(&app, sid, &rx, 3, json!({"type": "catalog/status"}))["result"].clone();
+    assert_eq!(st["stale"], json!([]), "{st}");
+    assert_eq!(top(&app, sid, &rx, INNR)["id"], "innr/sp-120");
     stop(&app);
     r.ncp.shutdown();
     r.sim.stop();

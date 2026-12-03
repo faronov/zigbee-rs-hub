@@ -12,7 +12,7 @@
 //! against ESP-IDF's certificate bundle (`CONFIG_MBEDTLS_CERTIFICATE_BUNDLE`).
 
 use std::ffi::CString;
-use std::sync::OnceLock;
+use std::sync::{Mutex, MutexGuard};
 
 use esp_idf_svc::sys;
 
@@ -40,17 +40,24 @@ impl hub_update::fetch::Fetch for Https {
     }
 }
 
-/// [`set_roots`] filled esp-tls's global CA store.
-static ROOTS: OnceLock<usize> = OnceLock::new();
+/// The roots [`set_roots`] loaded into esp-tls's global CA store (0:
+/// none, the store freed).
+static ROOTS: Mutex<usize> = Mutex::new(0);
+
+fn roots() -> MutexGuard<'static, usize> {
+    ROOTS.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 /// Trust only these root certificates (DER) for every later connection,
 /// through esp-tls's global CA store (`use_global_ca_store`): the updater
 /// has no ESP-IDF certificate bundle (`crt_bundle_attach` is ignored
 /// without `CONFIG_MBEDTLS_CERTIFICATE_BUNDLE`). The number of roots
 /// loaded; an error when none could be: the caller then has no HTTPS.
+/// Loaded again after [`free_roots`].
 pub fn set_roots(der: &[&'static [u8]]) -> Result<usize, String> {
-    if let Some(n) = ROOTS.get() {
-        return Ok(*n);
+    let mut held = roots();
+    if *held > 0 {
+        return Ok(*held);
     }
     esp("esp_tls_init_global_ca_store", unsafe { sys::esp_tls_init_global_ca_store() })?;
     let store = unsafe { sys::esp_tls_get_global_ca_store() };
@@ -70,20 +77,31 @@ pub fn set_roots(der: &[&'static [u8]]) -> Result<usize, String> {
         unsafe { sys::esp_tls_free_global_ca_store() };
         return Err(format!("no root certificate loaded ({})", errors.join(", ")));
     }
-    let _ = ROOTS.set(loaded);
+    *held = loaded;
     if errors.is_empty() { Ok(loaded) } else { Err(format!("{loaded} roots loaded; {}", errors.join(", "))) }
+}
+
+/// Frees the global CA store [`set_roots`] filled (the parsed roots take
+/// some KiB: the hub keeps them only while it downloads). No connection
+/// may be open.
+pub fn free_roots() {
+    let mut held = roots();
+    if *held > 0 {
+        unsafe { sys::esp_tls_free_global_ca_store() };
+        *held = 0;
+    }
 }
 
 /// Whether a connection can check a server: [`set_roots`]' store or
 /// ESP-IDF's bundle.
 pub fn trust_available() -> bool {
-    ROOTS.get().is_some() || cfg!(esp_idf_mbedtls_certificate_bundle)
+    *roots() > 0 || cfg!(esp_idf_mbedtls_certificate_bundle)
 }
 
 /// A connection's trust anchors: [`set_roots`]' global CA store, else
 /// ESP-IDF's bundle.
 fn trust(cfg: &mut sys::esp_http_client_config_t) -> Result<(), String> {
-    if ROOTS.get().is_some() {
+    if *roots() > 0 {
         cfg.use_global_ca_store = true;
         return Ok(());
     }

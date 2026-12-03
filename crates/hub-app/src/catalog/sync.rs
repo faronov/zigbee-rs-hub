@@ -73,6 +73,8 @@ const PIECE: usize = 4096;
 const ACCEPT: &str = "application/octet-stream";
 /// Pause between attempts of a file.
 const PAUSE: Duration = if cfg!(test) { Duration::from_millis(20) } else { Duration::from_secs(5) };
+/// Errors a run keeps (the rest are counted).
+pub const MAX_ERRORS: usize = 8;
 /// In an error: the file is not the one the installed manifest lists.
 pub const DIFFERS: &str = "SHA-256 differs from the installed manifest";
 /// In an error: stopped (`catalog/abort`).
@@ -134,14 +136,27 @@ enum Doing {
     Shard(u8),
 }
 
+impl Run {
+    /// Keeps `e` among the first [`MAX_ERRORS`], else counts it.
+    fn error(&mut self, e: String) {
+        if self.errors.len() < MAX_ERRORS {
+            self.errors.push(e);
+        } else {
+            self.more_errors += 1;
+        }
+    }
+}
+
 #[derive(Default)]
 struct Run {
     /// Check the mirror's manifest (first).
     manifest: bool,
     manifest_done: bool,
-    /// A newer manifest came in this run (a shard that still differs is
-    /// an error, not a reason to check again).
-    refreshed: bool,
+    /// The mirror's manifest was handled in this run, whatever came of it
+    /// (installed, the same, older than the installed one, refused, not
+    /// there): a shard that still differs from the installed manifest is
+    /// an error that ends the run, not a reason to check again.
+    rechecked: bool,
     /// The bank and the web tools are wanted in this run (a check).
     files: bool,
     /// The bank, the web tools were started (or found not wanted).
@@ -153,7 +168,10 @@ struct Run {
     /// Shards that differed from the installed manifest, fetched again
     /// after a newer one.
     retry: Vec<u8>,
+    /// The first [`MAX_ERRORS`] errors.
     errors: Vec<String>,
+    /// Errors past them.
+    more_errors: usize,
     /// `catalog/update`: no retry limits.
     manual: bool,
     /// The manifest could not be fetched: nothing else will be.
@@ -180,6 +198,8 @@ pub struct Sync {
     tried: BTreeMap<u8, Millis>,
     /// The bank bytes saved for a resume.
     saved_at: u32,
+    /// Engine time of the last successful check in this boot.
+    checked_at: Option<Millis>,
     now: Millis,
 }
 
@@ -199,6 +219,7 @@ impl Sync {
             last_error: None,
             tried: BTreeMap::new(),
             saved_at: 0,
+            checked_at: None,
             now: 0,
         }
     }
@@ -244,6 +265,7 @@ impl Sync {
             "self_fetch": true,
             "state": state,
             "last_check": (st.last_check > 0).then_some(st.last_check),
+            "last_check_age_s": super::state::age(self.checked_at, st.last_check, self.now),
             "last_error": self.last_error.clone(),
             "failures": self.failures,
             "next_check_s": self.next_check.saturating_sub(self.now) / 1000,
@@ -268,13 +290,17 @@ impl Sync {
 
     fn send(&mut self, c: Cmd) -> Result<(), String> {
         if self.worker.is_none() {
+            self.fetch.ready()?;
             let (cmds, rx) = mpsc::channel::<Cmd>();
             let (tx, msgs) = mpsc::channel::<Msg>();
             let cancel = Arc::new(AtomicBool::new(false));
             let written = Arc::new(AtomicU32::new(0));
             let (f, c2, w2) = (self.fetch.clone(), cancel.clone(), written.clone());
-            hub_coord::thread::spawn("catalog-dl", self.stack, move || work(&*f, rx, tx, &c2, &w2))
-                .map_err(|e| format!("download thread: {e}"))?;
+            if let Err(e) = hub_coord::thread::spawn("catalog-dl", self.stack, move || work(&*f, rx, tx, &c2, &w2)) {
+                // What `ready` took is given back.
+                self.fetch.finished();
+                return Err(format!("download thread: {e}"));
+            }
             self.worker = Some(Worker { cmds, msgs, cancel, written });
         }
         let w = self.worker.as_ref().unwrap();
@@ -317,6 +343,7 @@ fn work(f: &dyn Fetch, cmds: Receiver<Cmd>, out: Sender<Msg>, cancel: &AtomicBoo
             break;
         }
     }
+    f.finished();
 }
 
 /// A small file into RAM (at most `max` bytes; `sha`: what it must hash to).
@@ -415,7 +442,7 @@ pub(crate) fn poll<T: ZigbeeTransport>(svc: &mut CatalogService, hub: &mut Hub<T
                 }
                 sync.doing = None;
                 if let Some(r) = sync.run.as_mut() {
-                    r.errors.push("the download thread ended".into());
+                    r.error("the download thread ended".into());
                     r.offline = true;
                 }
                 break;
@@ -519,7 +546,7 @@ fn step<T: ZigbeeTransport>(sync: &mut Sync, svc: &mut CatalogService, hub: &mut
                     return;
                 }
                 Err(e) => {
-                    run_mut(sync).errors.push(e);
+                    run_mut(sync).error(e);
                     break;
                 }
             }
@@ -550,10 +577,10 @@ fn step<T: ZigbeeTransport>(sync: &mut Sync, svc: &mut CatalogService, hub: &mut
                     Err(e) => {
                         // The sink went with the command: end what it began.
                         svc.store.end_install();
-                        run_mut(sync).errors.push(e);
+                        run_mut(sync).error(e);
                     }
                 },
-                Some(Err(e)) => run_mut(sync).errors.push(e),
+                Some(Err(e)) => run_mut(sync).error(e),
                 None => run_mut(sync).files = false,
             }
             continue;
@@ -568,7 +595,7 @@ fn step<T: ZigbeeTransport>(sync: &mut Sync, svc: &mut CatalogService, hub: &mut
                 return;
             }
             Err(e) => {
-                run_mut(sync).errors.push(e);
+                run_mut(sync).error(e);
                 break;
             }
         }
@@ -644,6 +671,7 @@ fn on_msg<T: ZigbeeTransport>(sync: &mut Sync, svc: &mut CatalogService, hub: &m
     match m {
         Msg::Got(Get::Manifest, r) => {
             run.manifest_done = true;
+            run.rechecked = true;
             match r {
                 Ok(bytes) => {
                     let before = manifest_version(&svc.store);
@@ -653,7 +681,6 @@ fn on_msg<T: ZigbeeTransport>(sync: &mut Sync, svc: &mut CatalogService, hub: &m
                     };
                     match installed {
                         Ok(m) => {
-                            run.refreshed = true;
                             if m.version() != before {
                                 info!("catalog: manifest {}.{} installed", m.catalog_date, m.catalog_serial);
                                 svc.manifest_installed(&m, before, now);
@@ -661,12 +688,12 @@ fn on_msg<T: ZigbeeTransport>(sync: &mut Sync, svc: &mut CatalogService, hub: &m
                         }
                         // The mirror lags behind a release a client installed.
                         Err(e) if e.contains("older than") => log::debug!("catalog: {e}"),
-                        Err(e) => run.errors.push(e),
+                        Err(e) => run.error(e),
                     }
                 }
                 Err(e) => {
                     run.offline = e != CANCELLED;
-                    run.errors.push(format!("manifest.cose: {e}"));
+                    run.error(format!("manifest.cose: {e}"));
                 }
             }
         }
@@ -681,9 +708,9 @@ fn on_msg<T: ZigbeeTransport>(sync: &mut Sync, svc: &mut CatalogService, hub: &m
                         "catalog: shard {n:02x}: {}",
                         v["definitions"].as_array().map_or(0, |a| a.len())
                     ),
-                    Err(e) => run.errors.push(format!("shard {n:02x}: {}", e.message)),
+                    Err(e) => run.error(format!("shard {n:02x}: {}", e.message)),
                 },
-                Err(e) if e.contains(DIFFERS) && !run.refreshed => {
+                Err(e) if e.contains(DIFFERS) && !run.rechecked => {
                     // The mirror moved on: its manifest first, then again.
                     run.retry.push(n);
                     run.manifest = true;
@@ -691,10 +718,11 @@ fn on_msg<T: ZigbeeTransport>(sync: &mut Sync, svc: &mut CatalogService, hub: &m
                     run.planned = false;
                 }
                 Err(e) => {
-                    // Not there (no route, the mirror down): the other
-                    // shards wait for their next turn.
-                    run.offline = !e.contains(DIFFERS);
-                    run.errors.push(format!("shard-{n:02x}.cbor: {e}"));
+                    // Not there (no route, the mirror down), or still not
+                    // the installed manifest's after a check of the
+                    // mirror's: the other shards wait for their next turn.
+                    run.offline = true;
+                    run.error(format!("shard-{n:02x}.cbor: {e}"));
                 }
             }
         }
@@ -710,7 +738,7 @@ fn on_msg<T: ZigbeeTransport>(sync: &mut Sync, svc: &mut CatalogService, hub: &m
                     // Not the file the manifest lists: from the start next time.
                     svc.state.resume = None;
                     svc.state_dirty = true;
-                    run.errors.push(format!("bank: {e}"));
+                    run.error(format!("bank: {e}"));
                 }
             }
             (Stream::Bank(ins), Err(e)) => {
@@ -721,7 +749,7 @@ fn on_msg<T: ZigbeeTransport>(sync: &mut Sync, svc: &mut CatalogService, hub: &m
                     svc.state.resume = Some(Resume { sha256, slot: ins.slot, at });
                     svc.state_dirty = true;
                 }
-                run.errors.push(format!("bank: {e}"));
+                run.error(format!("bank: {e}"));
             }
             (Stream::Web(w), Ok(())) => {
                 let r = {
@@ -733,10 +761,10 @@ fn on_msg<T: ZigbeeTransport>(sync: &mut Sync, svc: &mut CatalogService, hub: &m
                         let i = svc.web_installed();
                         svc.event("web_tools_updated", i);
                     }
-                    Err(e) => run.errors.push(format!("{}: {e}", web::ASSET)),
+                    Err(e) => run.error(format!("{}: {e}", web::ASSET)),
                 }
             }
-            (Stream::Web(_), Err(e)) => run.errors.push(format!("{}: {e}", web::ASSET)),
+            (Stream::Web(_), Err(e)) => run.error(format!("{}: {e}", web::ASSET)),
         },
     }
 }
@@ -764,12 +792,18 @@ fn finish(sync: &mut Sync, svc: &mut CatalogService, now: Millis) {
         sync.failures = 0;
         sync.last_error = None;
         if checked {
-            svc.state.last_check = now / 1000;
-            svc.state_dirty = true;
+            sync.checked_at = Some(now);
+            if let Some(t) = super::state::unix(now) {
+                svc.state.last_check = t;
+                svc.state_dirty = true;
+            }
             sync.next_check = now + CHECK_EVERY_MS;
         }
     } else {
-        let e = if run.cancelled { CANCELLED.to_string() } else { run.errors.join("; ") };
+        let mut e = if run.cancelled { CANCELLED.to_string() } else { run.errors.join("; ") };
+        if run.more_errors > 0 {
+            e.push_str(&format!(" (and {} more)", run.more_errors));
+        }
         warn!("catalog: download: {e}");
         sync.last_error = Some(e);
         if run.manifest || run.bank_tried || run.web_tried || run.cancelled {

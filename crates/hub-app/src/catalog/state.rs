@@ -4,6 +4,7 @@
 //! newer catalog changed it: the update of the devices' definitions on
 //! demand), and how far a bank download got (resumed after a restart).
 
+use hub_devices::device::Millis;
 use serde_json::Value as J;
 
 /// Journal key.
@@ -28,10 +29,11 @@ pub struct Resume {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CatalogState {
     /// Unix seconds of the last change of the installed catalog (manifest,
-    /// bank, fetched definitions); 0: never.
+    /// bank, fetched definitions); 0: never, or only while the hub did not
+    /// know the time.
     pub last_update: u64,
     /// Unix seconds of the hub's last successful check of the mirror; 0:
-    /// never.
+    /// never, or only while the hub did not know the time.
     pub last_check: u64,
     /// Fetched shards: number and the first [`SHARD_TAG`] bytes of the
     /// SHA-256 the manifest listed when it was fetched, ascending.
@@ -106,6 +108,19 @@ impl CatalogState {
     pub fn shard(&self, n: u8) -> Option<[u8; SHARD_TAG]> {
         self.shards.binary_search_by_key(&n, |(k, _)| *k).ok().map(|i| self.shards[i].1)
     }
+}
+
+/// Unix seconds at engine time `now`, when the hub knows the time (SNTP,
+/// `hub/time`): before, the engine's clock counts from the boot.
+pub fn unix(now: Millis) -> Option<u64> {
+    hub_devices::device::time_synced().then(|| (hub_devices::device::wall_ms(now).max(0) / 1000) as u64)
+}
+
+/// Seconds since an event: from its engine time `at` (this boot), else from
+/// its Unix time `unix_at` (0: unknown) while the hub knows the time.
+pub fn age(at: Option<Millis>, unix_at: u64, now: Millis) -> Option<u64> {
+    at.map(|a| now.saturating_sub(a) / 1000)
+        .or_else(|| (unix_at > 0).then(|| unix(now)).flatten().map(|n| n.saturating_sub(unix_at)))
 }
 
 /// The tag of a SHA-256.

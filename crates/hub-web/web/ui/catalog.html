@@ -15,14 +15,16 @@
 // (the devices' definitions only). A hub with TLS (mode.self_fetch)
 // downloads itself: this page then only asks it to (catalog/update).
 let ct={config:{},mode:{}};const KB=n=>Math.round(n/1024)+" KiB",ctSelf=()=>ct.mode&&ct.mode.self_fetch;
+// Ages (s) as the hub counts them: right also before its clock is set.
+const ctAgo=a=>a==null?null:ago(Date.now()/1000+skew-a);
 const ctLoad=()=>call("catalog/status").then(s=>{ct=s;const kv=$("#ctl"),i=s.installed,m=s.manifest,w=s.wants||{},o=s.mode||{},p=s.space||{},y=s.sync||{};kv.textContent="";
  kvAdd(kv,"Bank",i?i.catalog_date+"."+i.catalog_serial+" · "+i.definitions+" definitions · slot "+s.active_slot+" · key "+i.kid:"none");
  kvAdd(kv,"Manifest",m&&m.catalog_date+"."+m.catalog_serial+(m.source?" · zhc "+m.source:""));
  kvAdd(kv,"To install",[w.bank&&w.bank.name,w.web&&w.web.name].filter(Boolean).join(", "));
  kvAdd(kv,"Compiler",s.web_tools.installed?KB(s.web_tools.size):"not installed");
  kvAdd(kv,"Space",p.bank!=null?"bank "+KB(p.bank)+" of "+KB(p.bank_slots/2)+" · fetched "+p.definitions+" definitions from "+p.shards+" shards, "+KB(p.cache)+" of "+KB(p.cache_size):s.local.definitions+" definitions");
- kvAdd(kv,"Updated",s.last_update&&ago(s.last_update));
- kvAdd(kv,"Downloads",o.self_fetch?"by the hub: "+(y.state=="idle"?"checked "+ago(y.last_check)+(y.last_error?" · "+y.last_error:""):y.state+" "+(y.file||"")+(y.size?" "+Math.round(100*y.written/y.size)+" %":"")):"by this page and Home Assistant");
+ kvAdd(kv,"Updated",ctAgo(s.last_update_age_s));
+ kvAdd(kv,"Downloads",o.self_fetch?"by the hub: "+(y.state=="idle"?"checked "+(ctAgo(y.last_check_age_s)||"never")+(y.last_error?" · "+y.last_error:""):y.state+" "+(y.file||"")+(y.size?" "+Math.round(100*y.written/y.size)+" %":"")):"by this page and Home Assistant");
  kvAdd(kv,"Without definition",(s.missing||[]).filter(x=>!x.recheck).map(x=>devs[x.device]&&devs[x.device].name||x.device).join(", "));
  kvAdd(kv,"To refresh",(s.stale||[]).length&&s.stale.length+" shards of a newer release");
  for(const x of s.warnings||[])kvAdd(kv,"Warning",x);

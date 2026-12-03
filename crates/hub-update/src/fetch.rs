@@ -55,6 +55,17 @@ pub trait Fetch {
         Ok(n.saturating_sub(from))
     }
 
+    /// Whether a download may start now (the caller asks before it starts
+    /// the thread that downloads): a platform short of memory says why not.
+    /// The ESP hubs load their pinned roots here.
+    fn ready(&self) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// The thread that downloaded ends (called on it): what the platform
+    /// held for the downloads goes (the ESP hubs free their parsed roots).
+    fn finished(&self) {}
+
     /// The whole body (at most `max` bytes), for small files (an API
     /// answer, a manifest).
     fn get_all(&self, url: &str, accept: &str, max: u64) -> Result<Vec<u8>, String> {
