@@ -208,7 +208,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             Some(d)
                 if d.imported != 0
                     || d.interview != InterviewStep::Done
-                    || d.ident().eps.is_empty() =>
+                    || !d.ident().has_eps() =>
             {
                 ImportAction::Replace
             }
@@ -228,7 +228,14 @@ impl<T: ZigbeeTransport> Hub<T> {
         if action == ImportAction::Keep
             && let Some(own) = self.devices.get(&dev.id)
         {
+            // The attribute values the cache marks as the knowledge's come
+            // with it.
+            #[cfg(feature = "cold-data")]
             dev.know.set((*own.k()).clone());
+            #[cfg(not(feature = "cold-data"))]
+            {
+                dev.k_mut().fp = own.k().fp.clone();
+            }
             dev.attrs = own.attrs.clone();
             dev.cold.pinned = own.cold.pinned.clone();
         }
@@ -240,12 +247,12 @@ impl<T: ZigbeeTransport> Hub<T> {
                 .vendor
                 .as_deref()
                 .map(String::from)
-                .or(ident.manufacturer_name.as_deref().map(String::from)),
+                .or(ident.manufacturer_name().map(String::from)),
             model: r
                 .model
                 .as_deref()
                 .map(String::from)
-                .or(ident.model_id.as_deref().map(String::from)),
+                .or(ident.model_id().map(String::from)),
             entities: r.entities.len(),
             layers: r.layers,
         }
@@ -317,7 +324,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             return;
         }
         d.cold.import_contacted = true;
-        if d.interview_partial || d.ident().eps.is_empty() {
+        if d.interview_partial || !d.ident().has_eps() {
             // The source never finished its interview.
             d.imported = 0;
             self.emit(HubEvent::DeviceUpdated(id.to_string()));

@@ -103,6 +103,8 @@ jobs:
           components: clippy, rustfmt
       - run: cargo fmt -p hub-coord -p hub-devices -p hub-vecmap -- --check
       - run: cargo clippy -p hub-coord -p hub-devices --all-targets -- -D warnings
+      # The images without PSRAM: device knowledge read from the records.
+      - run: cargo clippy -p hub-devices --all-targets --features cold-data -- -D warnings
       - run: cargo clippy -p hub-vecmap --all-targets --all-features -- -D warnings
       # One JSON deserializer per type in the images: tools/firmware-clippy.
       - name: The firmware's library code reads JSON with serde_json::from_slice only (no second reader)
@@ -114,16 +116,20 @@ jobs:
       - run: cargo test -p hub-devices
       - run: cargo test -p hub-devices --features advanced
       # Every scenario with each device's interview knowledge out of RAM
-      # whenever its record holds it (no PSRAM, docs/no-psram.md "Cold
-      # device data"): the same answers, events and records.
-      - run: HUB_COLD_STRESS=1 cargo test -p hub-devices --features advanced
+      # whenever its record holds it (feature cold-data, the images without
+      # PSRAM; docs/no-psram.md "Cold device data"): the same answers,
+      # events and records.
+      - run: HUB_COLD_STRESS=1 cargo test -p hub-devices --features advanced,cold-data
       # ZRHP alone: no Zigbee device OTA (the 4 MB images), no remote radio,
       # no JSON migration reader (as the lite edition: records of releases
       # before 0.5.0 are kept unread; the no-default ZRHP runs above too),
       # no health extras (the 4 MB image; its page below).
       - run: cargo test -p hub-app --no-default-features --features zrhp
-      # The app's suite (its baseline goldens included) likewise.
-      - run: HUB_COLD_STRESS=1 cargo test -p hub-app --no-default-features --features zrhp --lib
+      # As the lite edition: with the knowledge read from the records (the
+      # no-PSRAM heap bound, the registry's cold tests), and the app's
+      # suite (its baseline goldens included) with it out of RAM.
+      - run: cargo test -p hub-app --no-default-features --features zrhp,cold-data
+      - run: HUB_COLD_STRESS=1 cargo test -p hub-app --no-default-features --features zrhp,cold-data --lib
       - run: cargo test -p hub-web --no-default-features
       - name: hub-app without `ota` links no hub-ota
         run: "! cargo tree -p hub-app --no-default-features -e normal | grep -q ' hub-ota v'"

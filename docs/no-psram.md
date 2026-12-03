@@ -155,7 +155,9 @@ records instead of a copy (a device's records, ~2.2 KB of JSON, took
 read one device at a time. The devices' interview knowledge read from
 their records when needed ([Cold device data](#cold-device-data)) brings
 the engine to 2.8 KB per device (catalog 3.7 KB), the app on the host
-(16 devices, 4 devices' knowledge in RAM) to 6.4 KB.
+(16 devices, 4 devices' knowledge in RAM) to 6.9 KB (7.9 KB with every
+device's knowledge in RAM; both with the network health's link
+history).
 
 ## Cold device data
 
@@ -171,7 +173,13 @@ PSRAM the engine keeps the knowledge of the `cold_cache` devices it used
 last (4; the lite edition 2), and drops another device's once the store
 holds its record unchanged (compared by length and hash, no read); when
 it needs it again it reads the record (one flash read of ~150–400 B and
-its decoding; nothing is kept on the heap beyond the decoded knowledge):
+its decoding; nothing is kept on the heap beyond the decoded knowledge).
+Only the images without PSRAM are built with this (cargo feature
+`cold-data` of hub-app and hub-devices: `zrh-lite`, `zrh-lite-znp`,
+`zrh-slzb06`; about 18 KB of code). The images with PSRAM (the S3 hubs,
+the Dongle Max) and the Linux hub are built without it: every device's
+knowledge stays in RAM and none of that code is in them (they stay
+within 0.5 KB of their size before: the shared accessors). The reads:
 
 - for a change (an interview step, a configure result, an identity read,
   a rejoin, the first frame after a start: the configure ops queued before
@@ -234,9 +242,10 @@ Safety:
 `hub/system` `app.knowledge` (API 1.11): `in_ram`, `cache`, `loads`
 (records read into RAM for a change), `reads` (read for one answer),
 `failed`, `evictions`. Tests: `HUB_COLD_STRESS=1 cargo test -p
-hub-devices` and `-p hub-app` run every scenario with each device's
-knowledge out of RAM whenever its record holds it; the answers, events
-and stored records are the same (the app's baseline goldens included).
+hub-devices --features cold-data` and `-p hub-app --features
+zrhp,cold-data` run every scenario with each device's knowledge out of
+RAM whenever its record holds it; the answers, events and stored records
+are the same (the app's baseline goldens included).
 
 ## What is missing
 

@@ -646,7 +646,7 @@ impl Ota {
                 .ostr("name", d.user_name.clone().or_else(|| d.model()).as_deref())
                 .ostr("model", d.model().as_deref())
                 .ostr("manufacturer", d.manufacturer().as_deref())
-                .ostr("sw_version", d.ident().sw_build_id.as_deref())
+                .ostr("sw_version", d.ident().sw_build_id())
                 .bool("sleepy", d.sleepy())
                 .bool("available_device", d.available)
                 .num("tx_failed", self.tx_failed.iter().find(|(d, _)| d == id).map_or(0, |x| x.1));

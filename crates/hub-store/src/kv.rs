@@ -179,14 +179,17 @@ pub fn records(kv: &dyn Kv, prefix: &str) -> Vec<(String, Vec<u8>)> {
     kv.keys(prefix).into_iter().filter_map(|k| Some((k.clone(), kv.get(&k)?))).collect()
 }
 
+#[cfg(feature = "held-here")]
 std::thread_local! {
     /// [`with`] calls running on this thread.
     static HELD: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
 /// Counts a [`with`] call on this thread while it runs.
+#[cfg(feature = "held-here")]
 struct Held;
 
+#[cfg(feature = "held-here")]
 impl Held {
     fn enter() -> Self {
         HELD.with(|h| h.set(h.get() + 1));
@@ -194,6 +197,7 @@ impl Held {
     }
 }
 
+#[cfg(feature = "held-here")]
 impl Drop for Held {
     fn drop(&mut self) {
         HELD.with(|h| h.set(h.get().saturating_sub(1)));
@@ -202,12 +206,14 @@ impl Drop for Held {
 
 /// Whether this thread is inside [`with`] (it holds a store's lock: a
 /// second call would wait for itself).
+#[cfg(feature = "held-here")]
 pub fn held_here() -> bool {
     HELD.with(|h| h.get() > 0)
 }
 
 /// [`KvStore::with_kv`] returning a value.
 pub fn with<S: KvStore + ?Sized, R>(store: &S, f: impl FnOnce(&mut dyn Kv) -> R) -> R {
+    #[cfg(feature = "held-here")]
     let _held = Held::enter();
     let mut f = Some(f);
     let mut out = None;

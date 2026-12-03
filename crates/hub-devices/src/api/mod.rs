@@ -876,7 +876,7 @@ impl ApiServer {
                 .filter(|d| d.gp.is_some())
                 .map(|d| {
                     let mut r = d.record();
-                    if let Some(g) = &d.ident().gp {
+                    if let Some(g) = d.ident().gp() {
                         let mut cmds = g.commands.clone();
                         cmds.extend(d.attrs.keys().filter_map(|(ep, c, a, _)| {
                             (ep == crate::gp::GP_ENDPOINT && c == crate::gp::generic::SEEN_COMMANDS)

@@ -17,7 +17,7 @@ test = false
 # Exact, like firmware/espapp (its `record_error` depends on 0.53.0's layout).
 esp-idf-svc = "=0.53.0"
 hub-core = { workspace = true }
-zrh-gateway = { path = "../gateway" }
+zrh-gateway = { path = "../gateway", features = ["cold-data"] }
 
 [features]
 # A remote radio over TCP instead of the board's (`docs/remote-radio.md`):

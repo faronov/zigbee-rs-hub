@@ -309,11 +309,11 @@ impl<T: ZigbeeTransport> Hub<T> {
         let level = record.security_level;
         let mut g = fp_from_payload(gpd_id, device_id, payload.as_deref(), level);
         if payload.is_none() {
-            if let Some(old) = self.devices.get(&id).and_then(|d| d.ident().gp.clone()) {
+            if let Some(old) = self.devices.get(&id).and_then(|d| d.ident().gp().cloned()) {
                 // Re-commissioning without a payload keeps the known identity.
                 g = GpFingerprint {
                     security_level: level,
-                    ..*old
+                    ..old
                 };
             }
         }
@@ -554,8 +554,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             );
             let known_list = d
                 .ident()
-                .gp
-                .as_ref()
+                .gp()
                 .is_some_and(|g| g.commands.contains(&f.command_id));
             let new = !d.attrs.contains_key(&k) && !known_list;
             d.attrs.insert(

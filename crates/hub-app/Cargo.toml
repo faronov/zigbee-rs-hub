@@ -74,6 +74,13 @@ catalog-fetch = []
 # Without it (the 4 MB S3 image, about 14 KB less) the page has the devices'
 # links, rejoins, routes and deliveries and the score from those.
 health-extras = []
+# The images without PSRAM (lite, SLZB-06): the devices' interview
+# knowledge read from their stored records when needed, beyond
+# `AppConfig::cold_cache` devices (hub-devices `cold-data`,
+# docs/no-psram.md "Cold device data"); `hub/system` `app.knowledge`.
+# About 18 KB of an image; the images with PSRAM keep every device's
+# knowledge in RAM without it.
+cold-data = ["hub-devices/cold-data", "hub-store/held-here"]
 
 [dev-dependencies]
 zdefc = { path = "../zdefc" }

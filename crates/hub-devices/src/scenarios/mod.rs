@@ -3,6 +3,7 @@
 
 mod app_frames;
 mod bank;
+#[cfg(feature = "cold-data")]
 mod cold;
 #[cfg(feature = "advanced")]
 mod console;

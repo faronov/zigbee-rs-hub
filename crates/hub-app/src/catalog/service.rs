@@ -228,7 +228,7 @@ fn shard_targets<'a, T: ZigbeeTransport>(
 ) -> impl Iterator<Item = &'a Device> + 'a {
     hub.devices().filter(move |d| {
         d.interview == InterviewStep::Done
-            && (d.ident().model_id.is_some() || d.ident().gp.is_some())
+            && (d.ident().model_id().is_some() || d.ident().gp().is_some())
             && (d.resolution.layers.iter().all(|l| matches!(l.source, LayerSource::Generic | LayerSource::Fetched))
                 || recheck(store, d, version))
     })

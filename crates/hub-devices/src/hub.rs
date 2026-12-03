@@ -72,7 +72,9 @@ pub struct HubConfig {
     pub max_devices: Option<usize>,
     /// Devices whose [`Knowledge`] stays in RAM once their stored record
     /// holds it, the most recently used ones (`None`: every device's; with
-    /// [`Hub::set_device_records`] only, `crate::know`).
+    /// [`Hub::set_device_records`] only, `crate::know`; feature
+    /// `cold-data`).
+    #[cfg(feature = "cold-data")]
     pub cold_cache: Option<usize>,
 }
 
@@ -105,6 +107,7 @@ impl Default for HubConfig {
             authorize_wait_ms: None,
             diag_frames: crate::device::DIAG_FRAMES,
             max_devices: None,
+            #[cfg(feature = "cold-data")]
             cold_cache: None,
         }
     }
@@ -596,6 +599,7 @@ pub struct Hub<T: ZigbeeTransport> {
     /// authorization, until when ([`HubConfig::authorize_wait_ms`]).
     pub(crate) awaiting_auth: Vec<(String, Millis)>,
     /// Devices' knowledge dropped from RAM ([`crate::know`]).
+    #[cfg(feature = "cold-data")]
     pub(crate) cold_evictions: u64,
 }
 
@@ -662,20 +666,24 @@ impl ExprEnv for DevEnv<'_> {
             .unwrap_or_default()
     }
     fn gpd(&self, f: &str) -> Value {
-        crate::resolve::gpd_field(self.dev.ident().gp.as_deref(), f)
+        crate::resolve::gpd_field(self.dev.ident().gp(), f)
     }
+    #[cfg(not(feature = "cold-data"))]
+    fn fp(&self, f: &str) -> Value {
+        FpEnv(&self.dev.k().fp).fp(f)
+    }
+    #[cfg(feature = "cold-data")]
     fn fp(&self, f: &str) -> Value {
         let i = self.dev.ident();
         match f {
             "hw_version" => i
-                .hw_version
+                .hw_version()
                 .map_or(Value::Null, |v| Value::Int(i64::from(v))),
             "sw_build" => i
-                .sw_build_id
-                .as_deref()
+                .sw_build_id()
                 .map_or(Value::Null, |s| Value::Str(s.to_string())),
-            "manufacturer" => crate::resolve::name_field(i.manufacturer_name.as_deref()),
-            "model" => crate::resolve::name_field(i.model_id.as_deref()),
+            "manufacturer" => crate::resolve::name_field(i.manufacturer_name()),
+            "model" => crate::resolve::name_field(i.model_id()),
             // In the stored record (rarely asked for).
             _ => FpEnv(&self.dev.k().fp).fp(f),
         }
@@ -753,11 +761,13 @@ impl<T: ZigbeeTransport> Hub<T> {
             notes: crate::vecmap::VecMap::new(),
             removals: crate::vecmap::VecMap::new(),
             awaiting_auth: Vec::new(),
+            #[cfg(feature = "cold-data")]
             cold_evictions: 0,
         };
-        // `HUB_COLD_STRESS=1 cargo test`: every test with each device's
-        // knowledge out of RAM after every step (`crate::know`).
-        #[cfg(test)]
+        // `HUB_COLD_STRESS=1 cargo test --features cold-data`: every test
+        // with each device's knowledge out of RAM after every step
+        // (`crate::know`).
+        #[cfg(all(test, feature = "cold-data"))]
         if std::env::var_os("HUB_COLD_STRESS").is_some() && hub.cfg.cold_cache.is_none() {
             hub.cfg.cold_cache = Some(0);
             hub.set_device_records(Box::new(Arc::new(crate::know::MemRecords::default())));
@@ -828,6 +838,7 @@ impl<T: ZigbeeTransport> Hub<T> {
     /// Takes the outbox.
     pub fn drain_events(&mut self) -> Vec<HubEvent> {
         self.drains += 1;
+        #[cfg(feature = "cold-data")]
         self.trim_if_loaded();
         std::mem::take(&mut self.events)
     }
@@ -1194,7 +1205,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             payload,
             options: TxOptions {
                 ack: true,
-                extended_timeout: dev.sleepy() || !dev.ident().node_desc,
+                extended_timeout: dev.sleepy() || !dev.ident().node_desc(),
             },
         };
         self.send_tracked(dev_id, req, purpose, tsn, true, now);
@@ -1392,7 +1403,10 @@ impl<T: ZigbeeTransport> Hub<T> {
         let mut k = d.k_mut();
         k.fp.endpoints.clear();
         // What a record that could not be read lost is learnt again.
-        k.degraded = false;
+        #[cfg(feature = "cold-data")]
+        {
+            k.degraded = false;
+        }
         drop(k);
         d.awake_until = d.awake_until.max(now + AWAKE_AFTER_RX_MS);
         self.interview_quirks.retain(|x| x != id);
@@ -1664,7 +1678,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                 self.renumber(&did, nwk);
                 if let Some(d) = self.devices.get_mut(&did) {
                     d.awake_until = now + AWAKE_AFTER_RX_MS;
-                    if capability & 0x08 == 0 && d.ident().rx_on_when_idle != Some(false) {
+                    if capability & 0x08 == 0 && d.ident().rx_on_when_idle() != Some(false) {
                         d.k_mut().fp.rx_on_when_idle = Some(false);
                     }
                 }
@@ -1831,7 +1845,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         // Knowledge rebuilt from a record that could not be read gives no
         // resolution: the device keeps its entities until it is
         // interviewed again.
-        if k.degraded {
+        if k.is_degraded() {
             return;
         }
         let res = self.resolution_with(d, &k);
@@ -1860,6 +1874,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         let gen_gp = |_p: PowerKind| crate::gp::generic::gp_generic_entities(fp, &d.attrs);
         let generic: &dyn Fn(PowerKind) -> Vec<EntityDef> = if gp_seen { &gen_gp } else { &gen_zb };
         let sd = d.cold.schema.fragment.clone();
+        #[cfg_attr(not(feature = "cold-data"), allow(unused_mut))]
         let mut res = resolve(&ResolveInput {
             fp,
             generic,
@@ -1871,7 +1886,9 @@ impl<T: ZigbeeTransport> Hub<T> {
         });
         // The endpoint of a reporting op without one, as `build_ops` takes
         // it: what the device's reporting and availability read with every
-        // report and tick, without the fingerprint.
+        // report and tick, without the fingerprint (`cold-data`: no record
+        // read per report).
+        #[cfg(feature = "cold-data")]
         for op in &mut res.configure {
             if let ConfigureOp::Report { ep, cluster, .. } = op {
                 ep.get_or_insert_with(|| crate::configure::first_ep_with(fp, *cluster));
@@ -1971,10 +1988,13 @@ impl<T: ZigbeeTransport> Hub<T> {
         let layers_changed = old_layers != res.layers;
         // Kept with the device: no room beyond what it holds (a vector's
         // first push makes room for four).
-        res.layers.shrink_to_fit();
-        res.configure.shrink_to_fit();
-        res.ignore.shrink_to_fit();
-        res.diagnostics.shrink_to_fit();
+        #[cfg(feature = "cold-data")]
+        {
+            res.layers.shrink_to_fit();
+            res.configure.shrink_to_fit();
+            res.ignore.shrink_to_fit();
+            res.diagnostics.shrink_to_fit();
+        }
         d.resolution = res;
         self.defs.purge();
         d.dispatch = build_dispatch(d);
@@ -2111,6 +2131,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             self.handle_zcl(&id, &ind, now);
         }
         self.pump_configure(&id, now);
+        #[cfg(feature = "cold-data")]
         self.trim_if_loaded();
     }
 
@@ -2492,8 +2513,8 @@ impl<T: ZigbeeTransport> Hub<T> {
             return;
         };
         let i = d.ident();
-        if i.active
-            || !i.eps.iter().all(|e| e.has(Ep::STUB))
+        if i.active()
+            || !i.eps().all(|e| e.has(Ep::STUB))
             || d.gp.is_some()
             || !(1..=240).contains(&ep)
         {
@@ -2535,6 +2556,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         };
         // Unasked, only what is unknown is filled: known from the identity
         // in RAM, nothing to read.
+        #[cfg(feature = "cold-data")]
         if !solicited && recs.iter().all(|(a, _)| basic_known(d.ident(), *a)) {
             return false;
         }
@@ -3468,23 +3490,33 @@ impl<T: ZigbeeTransport> Hub<T> {
             self.tick_device(&id, now);
         }
         // What the devices' rarely used parts no longer hold goes, and
-        // the room their tables grew beyond what they hold (they grow by
-        // doubling while a device is interviewed and configured).
+        // (`cold-data`) the room their tables grew beyond what they hold
+        // (they grow by doubling while a device is interviewed and
+        // configured).
         for d in self.devices.values_mut() {
-            if let Some(c) = d.cold.if_set() {
-                // Duplicates are looked for within DEDUP_MS (Tuya DPs too).
-                c.dedup.retain(|(t, _)| now.saturating_sub(*t) < DEDUP_MS);
+            #[cfg(feature = "cold-data")]
+            {
+                if let Some(c) = d.cold.if_set() {
+                    // Duplicates are looked for within DEDUP_MS (Tuya DPs too).
+                    c.dedup.retain(|(t, _)| now.saturating_sub(*t) < DEDUP_MS);
+                }
             }
             d.cold.tidy();
-            d.attrs.shrink();
-            d.diag.configure.shrink_to_fit();
-            d.diag.counters.shrink_to_fit();
-            d.configure.unreportable.shrink_to_fit();
+            #[cfg(feature = "cold-data")]
+            {
+                d.attrs.shrink();
+                d.diag.configure.shrink_to_fit();
+                d.diag.counters.shrink_to_fit();
+                d.configure.unreportable.shrink_to_fit();
+            }
             for e in &mut d.entities {
                 e.state.cold.tidy();
-                e.state.parts.tidy();
-                if let Some(p) = e.state.parts.if_set() {
-                    p.0.shrink_to_fit();
+                #[cfg(feature = "cold-data")]
+                {
+                    e.state.parts.tidy();
+                    if let Some(p) = e.state.parts.if_set() {
+                        p.0.shrink_to_fit();
+                    }
                 }
             }
         }
@@ -3503,6 +3535,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         self.gp_window_tick(now);
         self.zg_tick(now);
         self.import_tick(now);
+        #[cfg(feature = "cold-data")]
         self.cold_tick(now);
     }
 
@@ -3715,7 +3748,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         if let Some(t) = d.resolution.device.availability_timeout_s {
             return Some(t);
         }
-        if let Some(g) = &d.ident().gp {
+        if let Some(g) = d.ident().gp() {
             if d.power() == PowerKind::EnergyHarvesting
                 || crate::gp::generic::is_switch(g.device_id)
                     && d.resolution
@@ -4153,8 +4186,8 @@ fn lacking(d: &Device, from: InterviewStep) -> InterviewStep {
     use InterviewStep::{ActiveEp, Basic, NodeDesc, SimpleDesc};
     let i = d.ident();
     let first = match from {
-        NodeDesc if !i.node_desc => return NodeDesc,
-        NodeDesc | ActiveEp if !i.active => return ActiveEp,
+        NodeDesc if !i.node_desc() => return NodeDesc,
+        NodeDesc | ActiveEp if !i.active() => return ActiveEp,
         NodeDesc | ActiveEp => 0,
         SimpleDesc(i) => i,
         s => return s,
@@ -4201,18 +4234,19 @@ fn schema_endpoint(d: &Device) -> Option<u8> {
 
 /// Whether the fingerprint field Basic attribute `attr` fills is known
 /// (any other attribute: nothing to fill).
+#[cfg(feature = "cold-data")]
 fn basic_known(i: &crate::know::Ident, attr: u16) -> bool {
     use crate::know::Ident as I;
     match attr {
-        0x0000 => i.knows & I::KNOWS_ZCL_VERSION != 0,
-        0x0001 => i.knows & I::KNOWS_APP_VERSION != 0,
-        0x0002 => i.knows & I::KNOWS_STACK_VERSION != 0,
-        0x0003 => i.hw_version.is_some(),
-        0x0004 => i.manufacturer_name.is_some(),
-        0x0005 => i.model_id.is_some(),
-        0x0006 => i.knows & I::KNOWS_DATE_CODE != 0,
-        0x0007 => i.power_source.is_some(),
-        0x4000 => i.sw_build_id.is_some(),
+        0x0000 => i.knows(I::KNOWS_ZCL_VERSION),
+        0x0001 => i.knows(I::KNOWS_APP_VERSION),
+        0x0002 => i.knows(I::KNOWS_STACK_VERSION),
+        0x0003 => i.hw_version().is_some(),
+        0x0004 => i.manufacturer_name().is_some(),
+        0x0005 => i.model_id().is_some(),
+        0x0006 => i.knows(I::KNOWS_DATE_CODE),
+        0x0007 => i.power_source().is_some(),
+        0x4000 => i.sw_build_id().is_some(),
         _ => true,
     }
 }

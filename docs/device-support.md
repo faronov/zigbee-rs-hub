@@ -3163,10 +3163,11 @@ journal record of its own: a power cut leaves every record readable).
 A record that cannot be read or decoded (damaged, or of a later format)
 is kept as it is, never deleted by the hub itself, and listed in
 `hub/system` (`app.registry_unreadable`, `registry_unreadable_keys`).
-Without PSRAM the engine reads a device's interview knowledge
-(fingerprint, descriptors, Basic and other attribute values, configure
-results) back from this record when it needs it, and keeps only a few
-devices' in RAM ([no-psram.md](no-psram.md#cold-device-data)). A
+In the images without PSRAM (feature `cold-data`) the engine reads a
+device's interview knowledge (fingerprint, descriptors, Basic and other
+attribute values, configure results) back from this record when it
+needs it, and keeps only a few devices' in RAM
+([no-psram.md](no-psram.md#cold-device-data)). A
 device whose stored record is not loaded (such a record, or one beyond
 the hub's device limit) is not imported from the NCP's tables, and a
 device the hub makes otherwise (a rejoin while joining is closed) does

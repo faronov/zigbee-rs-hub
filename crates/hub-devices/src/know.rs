@@ -25,25 +25,40 @@
 //! device keeps working on what is in RAM, its record is not written from
 //! that, and the device is interviewed again (`record_unreadable`
 //! warning until then).
+//!
+//! The reading from records is feature `cold-data` (the images without
+//! PSRAM). Without it every device's knowledge is in RAM and
+//! [`cold_value`] names no attribute: their values stay in the attribute
+//! cache.
 
+#[cfg(feature = "cold-data")]
 use std::fmt;
 use std::ops::{Deref, DerefMut};
+#[cfg(feature = "cold-data")]
 use std::sync::Arc;
+#[cfg(feature = "cold-data")]
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
+#[cfg(feature = "cold-data")]
 use crate::device::Millis;
 use crate::fingerprint::{EndpointFp, Fingerprint, GpFingerprint};
+#[cfg(feature = "cold-data")]
 use crate::hub::{Hub, HubEvent};
 use crate::intern::Sym;
 use crate::model::PowerKind;
-use crate::persist::{DeviceSnapshot, persistent_value};
+use crate::persist::DeviceSnapshot;
+#[cfg(feature = "cold-data")]
+use crate::persist::persistent_value;
+#[cfg(feature = "cold-data")]
 use crate::transport::ZigbeeTransport;
 use crate::vecmap::VecMap;
+#[cfg(feature = "cold-data")]
 use crate::zcl::ZclValue;
 use crate::zdo::{LogicalType, NodeDescriptor};
 
 /// Where the engine reads the device records it does not keep in RAM (the
 /// app's host store, keys `dev/<id>`).
+#[cfg(feature = "cold-data")]
 pub trait DeviceRecords: Send + Sync {
     /// The stored record of device `id` (`crate::record` bytes).
     fn read(&self, id: &str) -> Option<Vec<u8>>;
@@ -58,12 +73,22 @@ pub trait DeviceRecords: Send + Sync {
 /// limits, battery ratings). The scaling attributes of metering and
 /// electrical measurement (read with every report) and Basic's
 /// manufacturer-specific attributes (Xiaomi's 0xFF01 heartbeat) stay.
+/// None without `cold-data`.
+#[cfg(feature = "cold-data")]
 pub fn cold_value(cluster: u16, attr: u16) -> bool {
     match cluster {
         0x0000 => attr < 0xF000,
         0x0702 | 0x0B04 => false,
         _ => persistent_value(cluster, attr),
     }
+}
+
+/// Attribute values kept in the device's [`Knowledge`]: none without
+/// `cold-data` (every value stays in the attribute cache).
+#[cfg(not(feature = "cold-data"))]
+#[inline(always)]
+pub fn cold_value(_cluster: u16, _attr: u16) -> bool {
+    false
 }
 
 /// What the stored record holds of a device beyond what stays in RAM.
@@ -77,6 +102,7 @@ pub struct Knowledge {
     pub active_eps: Vec<u8>,
     /// Values of the [`cold_value`] attributes, by packed key
     /// (`crate::device::AttrCache`).
+    #[cfg(feature = "cold-data")]
     pub(crate) values: VecMap<u64, ZclValue>,
     /// Hash of the current configure op list.
     pub configure_hash: Option<Sym>,
@@ -88,23 +114,28 @@ pub struct Knowledge {
     /// (3.4).
     pub paired: u32,
     /// Rebuilt from the [`Ident`] because the record could not be read or
-    /// decoded: not written to the record.
+    /// decoded: not written to the record (`cold-data`).
+    #[cfg(feature = "cold-data")]
     pub degraded: bool,
 }
 
 impl Knowledge {
-    /// The knowledge a stored record gives.
-    pub fn of(s: &DeviceSnapshot) -> Self {
+    /// The knowledge a stored record gives, taken out of it (the
+    /// fingerprint, endpoints and configure results are left empty).
+    pub fn take(s: &mut DeviceSnapshot) -> Self {
+        #[cfg(feature = "cold-data")]
         let mut values = VecMap::new();
+        #[cfg(feature = "cold-data")]
         for (ep, cl, at, mfr, _, v) in &s.attrs {
             if let (true, Some(v)) = (cold_value(*cl, *at), v) {
                 values.insert(crate::device::pack_key(&(*ep, *cl, *at, *mfr)), v.clone());
             }
         }
         Self {
-            fp: s.fp.clone(),
+            fp: std::mem::take(&mut s.fp),
             node_desc: s.node_desc,
-            active_eps: s.active_eps.clone(),
+            active_eps: std::mem::take(&mut s.active_eps),
+            #[cfg(feature = "cold-data")]
             values,
             configure_hash: s.configure_hash.as_deref().map(Sym::new),
             configure_done: s
@@ -113,12 +144,24 @@ impl Knowledge {
                 .map(|(k, v)| (Sym::new(k), *v))
                 .collect(),
             paired: s.paired,
+            #[cfg(feature = "cold-data")]
             degraded: false,
         }
     }
 
+    /// Rebuilt from a record that could not be read (always `false`
+    /// without `cold-data`).
+    #[inline(always)]
+    pub fn is_degraded(&self) -> bool {
+        #[cfg(feature = "cold-data")]
+        return self.degraded;
+        #[cfg(not(feature = "cold-data"))]
+        false
+    }
+
     /// What can be rebuilt from `ident` alone (a record that could not be
     /// read): the identity and the endpoints without their clusters.
+    #[cfg(feature = "cold-data")]
     fn rebuilt(ident: &Ident) -> Self {
         let fp = Fingerprint {
             manufacturer_name: ident.manufacturer_name.as_deref().map(String::from),
@@ -158,6 +201,7 @@ impl Knowledge {
 }
 
 /// An endpoint as the device's frames need it ([`Ident::eps`]).
+#[cfg(feature = "cold-data")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Ep {
     /// Endpoint.
@@ -166,29 +210,68 @@ pub struct Ep {
     pub profile: u16,
     /// Device ID (the catalog's index keys).
     pub device_id: u16,
-    /// [`Ep::STUB`], [`Ep::BASIC`] … .
-    pub flags: u16,
+    flags: u16,
 }
 
+/// An endpoint as the device's frames need it ([`Ident::eps`]): the
+/// fingerprint's (without `cold-data`).
+#[cfg(not(feature = "cold-data"))]
+#[derive(Debug, Clone, Copy)]
+pub struct Ep<'a> {
+    /// Endpoint.
+    pub ep: u8,
+    /// Profile.
+    pub profile: u16,
+    /// Device ID (the catalog's index keys).
+    pub device_id: u16,
+    e: &'a EndpointFp,
+}
+
+macro_rules! ep_flags {
+    () => {
+        /// Known from frames only ([`crate::hub::is_stub`]).
+        pub const STUB: u16 = 1;
+        /// Basic is a server cluster.
+        pub const BASIC: u16 = 1 << 1;
+        /// Tuya (0xEF00) is a server cluster.
+        pub const TUYA: u16 = 1 << 2;
+        /// The zigbee-rs Device Schema cluster (0xFC6B) is a server cluster.
+        pub const SCHEMA: u16 = 1 << 3;
+        /// On/Off is a client cluster and not a server cluster (a remote).
+        pub const ONOFF_CLIENT: u16 = 1 << 4;
+        /// IAS Zone is a server cluster.
+        pub const IAS: u16 = 1 << 5;
+        /// OTA Upgrade (0x0019) is a client cluster.
+        pub const OTA_CLIENT: u16 = 1 << 6;
+        /// Groups is a server cluster.
+        pub const GROUPS: u16 = 1 << 7;
+        /// Scenes is a server cluster.
+        pub const SCENES: u16 = 1 << 8;
+    };
+}
+
+/// Whether endpoint `e` has [`Ep`] flag `flag` (one flag).
+#[inline(always)]
+fn ep_test(e: &EndpointFp, flag: u16) -> bool {
+    use crate::zcl::cluster as cl;
+    let server = |c: u16| e.in_clusters.contains(&c);
+    match flag {
+        Ep::STUB => crate::hub::is_stub(e),
+        Ep::BASIC => server(cl::BASIC),
+        Ep::TUYA => server(cl::TUYA),
+        Ep::SCHEMA => server(cl::ZRS_SCHEMA),
+        Ep::ONOFF_CLIENT => e.out_clusters.contains(&cl::ON_OFF) && !server(cl::ON_OFF),
+        Ep::IAS => server(cl::IAS_ZONE),
+        Ep::OTA_CLIENT => e.out_clusters.contains(&0x0019),
+        Ep::GROUPS => server(cl::GROUPS),
+        Ep::SCENES => server(cl::SCENES),
+        _ => false,
+    }
+}
+
+#[cfg(feature = "cold-data")]
 impl Ep {
-    /// Known from frames only ([`crate::hub::is_stub`]).
-    pub const STUB: u16 = 1;
-    /// Basic is a server cluster.
-    pub const BASIC: u16 = 1 << 1;
-    /// Tuya (0xEF00) is a server cluster.
-    pub const TUYA: u16 = 1 << 2;
-    /// The zigbee-rs Device Schema cluster (0xFC6B) is a server cluster.
-    pub const SCHEMA: u16 = 1 << 3;
-    /// On/Off is a client cluster and not a server cluster (a remote).
-    pub const ONOFF_CLIENT: u16 = 1 << 4;
-    /// IAS Zone is a server cluster.
-    pub const IAS: u16 = 1 << 5;
-    /// OTA Upgrade (0x0019) is a client cluster.
-    pub const OTA_CLIENT: u16 = 1 << 6;
-    /// Groups is a server cluster.
-    pub const GROUPS: u16 = 1 << 7;
-    /// Scenes is a server cluster.
-    pub const SCENES: u16 = 1 << 8;
+    ep_flags!();
 
     /// Whether `flag` is set.
     pub fn has(self, flag: u16) -> bool {
@@ -196,24 +279,19 @@ impl Ep {
     }
 
     fn of(e: &EndpointFp) -> Self {
-        use crate::zcl::cluster as cl;
-        let server = |c: u16| e.in_clusters.contains(&c);
         let mut flags = 0;
-        for (on, f) in [
-            (crate::hub::is_stub(e), Self::STUB),
-            (server(cl::BASIC), Self::BASIC),
-            (server(cl::TUYA), Self::TUYA),
-            (server(cl::ZRS_SCHEMA), Self::SCHEMA),
-            (
-                e.out_clusters.contains(&cl::ON_OFF) && !server(cl::ON_OFF),
-                Self::ONOFF_CLIENT,
-            ),
-            (server(cl::IAS_ZONE), Self::IAS),
-            (e.out_clusters.contains(&0x0019), Self::OTA_CLIENT),
-            (server(cl::GROUPS), Self::GROUPS),
-            (server(cl::SCENES), Self::SCENES),
+        for f in [
+            Self::STUB,
+            Self::BASIC,
+            Self::TUYA,
+            Self::SCHEMA,
+            Self::ONOFF_CLIENT,
+            Self::IAS,
+            Self::OTA_CLIENT,
+            Self::GROUPS,
+            Self::SCENES,
         ] {
-            if on {
+            if ep_test(e, f) {
                 flags |= f;
             }
         }
@@ -226,42 +304,61 @@ impl Ep {
     }
 }
 
+#[cfg(not(feature = "cold-data"))]
+impl<'a> Ep<'a> {
+    ep_flags!();
+
+    /// Whether `flag` is set.
+    #[inline(always)]
+    pub fn has(self, flag: u16) -> bool {
+        ep_test(self.e, flag)
+    }
+
+    #[inline(always)]
+    fn at(e: &'a EndpointFp) -> Self {
+        Self {
+            ep: e.ep,
+            profile: e.profile,
+            device_id: e.device_id,
+            e,
+        }
+    }
+}
+
 /// What the device's frames, availability and the API's device record
-/// read of its fingerprint, kept in RAM ([`Device::ident`]); made from the
-/// fingerprint whenever that changes.
+/// read of its fingerprint ([`Device::ident`]). With `cold-data` a copy in
+/// RAM, made from the fingerprint whenever that changes (the fingerprint
+/// may be in the stored record only); without it the knowledge itself.
 ///
 /// [`Device::ident`]: crate::device::Device::ident
+#[cfg(feature = "cold-data")]
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Ident {
-    /// Basic 0x0004.
-    pub manufacturer_name: Option<Sym>,
-    /// Basic 0x0005.
-    pub model_id: Option<Sym>,
-    /// Basic 0x4000.
-    pub sw_build_id: Option<Sym>,
-    /// Basic 0x0003.
-    pub hw_version: Option<u32>,
-    /// Basic 0x0007.
-    pub power_source: Option<u8>,
-    /// Node descriptor logical type.
-    pub logical_type: Option<LogicalType>,
-    /// Node descriptor RxOnWhenIdle.
-    pub rx_on_when_idle: Option<bool>,
-    /// Node descriptor MAC "mains powered" bit.
-    pub mac_mains: Option<bool>,
-    /// Node descriptor manufacturer code.
-    pub mfr_code: Option<u16>,
-    /// The active endpoints are known.
-    pub active: bool,
-    /// The node descriptor is known.
-    pub node_desc: bool,
-    /// Fingerprint fields known that are not kept here ([`Ident::KNOWS_DATE_CODE`] …).
-    pub knows: u8,
-    /// The fingerprint's endpoints.
-    pub eps: Box<[Ep]>,
-    /// Green Power identity.
-    pub gp: Option<Box<GpFingerprint>>,
+    manufacturer_name: Option<Sym>,
+    model_id: Option<Sym>,
+    sw_build_id: Option<Sym>,
+    hw_version: Option<u32>,
+    power_source: Option<u8>,
+    logical_type: Option<LogicalType>,
+    rx_on_when_idle: Option<bool>,
+    mac_mains: Option<bool>,
+    mfr_code: Option<u16>,
+    active: bool,
+    node_desc: bool,
+    knows: u8,
+    eps: Box<[Ep]>,
+    gp: Option<Box<GpFingerprint>>,
 }
+
+/// What the device's frames, availability and the API's device record
+/// read of its fingerprint ([`Device::ident`]): the knowledge itself
+/// (without `cold-data`).
+///
+/// [`Device::ident`]: crate::device::Device::ident
+#[cfg(not(feature = "cold-data"))]
+#[derive(Debug, Clone, Default, PartialEq)]
+#[repr(transparent)]
+pub struct Ident(Knowledge);
 
 impl Ident {
     /// Basic 0x0006 is known.
@@ -272,6 +369,54 @@ impl Ident {
     pub const KNOWS_APP_VERSION: u8 = 1 << 2;
     /// Basic 0x0002 is known.
     pub const KNOWS_STACK_VERSION: u8 = 1 << 3;
+
+    /// A lumi device (`hub::lumi`).
+    pub fn is_lumi(&self) -> bool {
+        self.model_id().is_some_and(|m| m.starts_with("lumi."))
+    }
+}
+
+#[cfg(feature = "cold-data")]
+impl Ident {
+    /// Basic 0x0004.
+    pub fn manufacturer_name(&self) -> Option<&str> {
+        self.manufacturer_name.as_deref()
+    }
+
+    /// Basic 0x0005.
+    pub fn model_id(&self) -> Option<&str> {
+        self.model_id.as_deref()
+    }
+
+    /// Basic 0x4000.
+    pub fn sw_build_id(&self) -> Option<&str> {
+        self.sw_build_id.as_deref()
+    }
+
+    /// Basic 0x0003.
+    pub fn hw_version(&self) -> Option<u32> {
+        self.hw_version
+    }
+
+    /// Basic 0x0007.
+    pub fn power_source(&self) -> Option<u8> {
+        self.power_source
+    }
+
+    /// Node descriptor logical type.
+    pub fn logical_type(&self) -> Option<LogicalType> {
+        self.logical_type
+    }
+
+    /// Node descriptor RxOnWhenIdle.
+    pub fn rx_on_when_idle(&self) -> Option<bool> {
+        self.rx_on_when_idle
+    }
+
+    /// Green Power identity.
+    pub fn gp(&self) -> Option<&GpFingerprint> {
+        self.gp.as_deref()
+    }
 
     /// Whether it differs from what `k` gives.
     fn stale(&self, k: &Knowledge) -> bool {
@@ -335,6 +480,31 @@ impl Ident {
         }
     }
 
+    /// The active endpoints are known.
+    pub fn active(&self) -> bool {
+        self.active
+    }
+
+    /// The node descriptor is known.
+    pub fn node_desc(&self) -> bool {
+        self.node_desc
+    }
+
+    /// Whether fingerprint field `flag` is known ([`Ident::KNOWS_DATE_CODE`] …).
+    pub fn knows(&self, flag: u8) -> bool {
+        self.knows & flag != 0
+    }
+
+    /// The fingerprint's endpoints.
+    pub fn eps(&self) -> impl Iterator<Item = Ep> + '_ {
+        self.eps.iter().copied()
+    }
+
+    /// Whether the fingerprint has endpoints.
+    pub fn has_eps(&self) -> bool {
+        !self.eps.is_empty()
+    }
+
     /// Endpoint `ep`.
     pub fn ep(&self, ep: u8) -> Option<Ep> {
         self.eps.iter().copied().find(|e| e.ep == ep)
@@ -366,13 +536,6 @@ impl Ident {
         self.gp.is_none() && self.rx_on_when_idle == Some(false)
     }
 
-    /// A lumi device (`hub::lumi`).
-    pub fn is_lumi(&self) -> bool {
-        self.model_id
-            .as_deref()
-            .is_some_and(|m| m.starts_with("lumi."))
-    }
-
     /// The catalog's index keys of the device
     /// ([`crate::bankcat::fingerprint_keys`]: names, manufacturer code,
     /// endpoint profiles and device IDs, the GP identity).
@@ -399,8 +562,116 @@ impl Ident {
     }
 }
 
+#[cfg(not(feature = "cold-data"))]
+impl Ident {
+    /// Basic 0x0004.
+    pub fn manufacturer_name(&self) -> Option<&str> {
+        self.0.fp.manufacturer_name.as_deref()
+    }
+
+    /// Basic 0x0005.
+    pub fn model_id(&self) -> Option<&str> {
+        self.0.fp.model_id.as_deref()
+    }
+
+    /// Basic 0x4000.
+    pub fn sw_build_id(&self) -> Option<&str> {
+        self.0.fp.sw_build_id.as_deref()
+    }
+
+    /// Basic 0x0003.
+    pub fn hw_version(&self) -> Option<u32> {
+        self.0.fp.hw_version
+    }
+
+    /// Basic 0x0007.
+    pub fn power_source(&self) -> Option<u8> {
+        self.0.fp.power_source
+    }
+
+    /// Node descriptor logical type.
+    pub fn logical_type(&self) -> Option<LogicalType> {
+        self.0.fp.logical_type
+    }
+
+    /// Node descriptor RxOnWhenIdle.
+    pub fn rx_on_when_idle(&self) -> Option<bool> {
+        self.0.fp.rx_on_when_idle
+    }
+
+    /// Green Power identity.
+    pub fn gp(&self) -> Option<&GpFingerprint> {
+        self.0.fp.gp.as_deref()
+    }
+
+    /// The active endpoints are known.
+    pub fn active(&self) -> bool {
+        !self.0.active_eps.is_empty()
+    }
+
+    /// The node descriptor is known.
+    pub fn node_desc(&self) -> bool {
+        self.0.node_desc.is_some()
+    }
+
+    /// Whether fingerprint field `flag` is known ([`Ident::KNOWS_DATE_CODE`] …).
+    pub fn knows(&self, flag: u8) -> bool {
+        let fp = &self.0.fp;
+        match flag {
+            Self::KNOWS_DATE_CODE => fp.date_code.is_some(),
+            Self::KNOWS_ZCL_VERSION => fp.zcl_version.is_some(),
+            Self::KNOWS_APP_VERSION => fp.app_version.is_some(),
+            Self::KNOWS_STACK_VERSION => fp.stack_version.is_some(),
+            _ => false,
+        }
+    }
+
+    /// The fingerprint's endpoints.
+    pub fn eps(&self) -> impl Iterator<Item = Ep<'_>> + '_ {
+        self.0.fp.endpoints.iter().map(Ep::at)
+    }
+
+    /// Whether the fingerprint has endpoints.
+    pub fn has_eps(&self) -> bool {
+        !self.0.fp.endpoints.is_empty()
+    }
+
+    /// Endpoint `ep`.
+    pub fn ep(&self, ep: u8) -> Option<Ep<'_>> {
+        self.0.fp.endpoint(ep).map(Ep::at)
+    }
+
+    /// The first endpoint with `flag` ([`Ep::BASIC`] …).
+    #[inline(always)]
+    pub fn ep_with(&self, flag: u16) -> Option<u8> {
+        self.0
+            .fp
+            .endpoints
+            .iter()
+            .find(|e| ep_test(e, flag))
+            .map(|e| e.ep)
+    }
+
+    /// Power source ([`Fingerprint::power`]).
+    pub fn power(&self) -> PowerKind {
+        self.0.fp.power()
+    }
+
+    /// Sleepy end device ([`Fingerprint::sleepy`]).
+    pub fn sleepy(&self) -> bool {
+        self.0.fp.sleepy()
+    }
+
+    /// The catalog's index keys of the device
+    /// ([`crate::bankcat::fingerprint_keys`]).
+    pub fn index_keys(&self) -> Vec<u64> {
+        crate::bankcat::fingerprint_keys(&self.0.fp)
+    }
+}
+
 /// The records a hub's devices read their knowledge from, and the counts
 /// of those reads.
+#[cfg(feature = "cold-data")]
 pub struct ColdSource {
     records: Box<dyn DeviceRecords>,
     /// Use order of the devices' knowledge.
@@ -415,6 +686,7 @@ pub struct ColdSource {
     pub failed: AtomicU32,
 }
 
+#[cfg(feature = "cold-data")]
 impl ColdSource {
     /// A source of `records`.
     pub fn new(records: Box<dyn DeviceRecords>) -> Self {
@@ -445,7 +717,7 @@ impl ColdSource {
             .read(id)
             .and_then(|b| crate::record::decode(&b).ok());
         match decoded {
-            Some(s) if s.id == id => Knowledge::of(&s),
+            Some(mut s) if s.id == id => Knowledge::take(&mut s),
             _ => {
                 self.failed.fetch_add(1, Ordering::Relaxed);
                 Knowledge::rebuilt(ident)
@@ -454,6 +726,7 @@ impl ColdSource {
     }
 }
 
+#[cfg(feature = "cold-data")]
 impl fmt::Debug for ColdSource {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ColdSource")
@@ -465,6 +738,7 @@ impl fmt::Debug for ColdSource {
 }
 
 /// A device's [`Ident`] and its [`Knowledge`], in RAM or in the record.
+#[cfg(feature = "cold-data")]
 pub struct Know {
     ident: Ident,
     k: Option<Box<Knowledge>>,
@@ -476,6 +750,15 @@ pub struct Know {
     pub(crate) rec: u32,
 }
 
+/// A device's [`Knowledge`], in RAM, and its [`Ident`] (a view of it)
+/// without `cold-data`.
+#[cfg(not(feature = "cold-data"))]
+#[derive(Debug, Clone, Default)]
+pub struct Know {
+    ident: Ident,
+}
+
+#[cfg(feature = "cold-data")]
 impl Default for Know {
     fn default() -> Self {
         Self {
@@ -488,6 +771,7 @@ impl Default for Know {
     }
 }
 
+#[cfg(feature = "cold-data")]
 impl Clone for Know {
     fn clone(&self) -> Self {
         Self {
@@ -500,6 +784,7 @@ impl Clone for Know {
     }
 }
 
+#[cfg(feature = "cold-data")]
 impl fmt::Debug for Know {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Know")
@@ -511,6 +796,7 @@ impl fmt::Debug for Know {
 
 /// A device's knowledge for reading: in RAM, or read from its record for
 /// this use.
+#[cfg(feature = "cold-data")]
 pub enum KRef<'a> {
     /// Kept in RAM.
     Here(&'a Knowledge),
@@ -518,13 +804,20 @@ pub enum KRef<'a> {
     Read(Box<Knowledge>),
 }
 
+/// A device's knowledge for reading (in RAM without `cold-data`).
+#[cfg(not(feature = "cold-data"))]
+pub struct KRef<'a>(&'a Knowledge, Scope);
+
 impl Deref for KRef<'_> {
     type Target = Knowledge;
     fn deref(&self) -> &Knowledge {
-        match self {
+        #[cfg(feature = "cold-data")]
+        return match self {
             Self::Here(k) => k,
             Self::Read(k) => k,
-        }
+        };
+        #[cfg(not(feature = "cold-data"))]
+        return self.0;
     }
 }
 
@@ -532,27 +825,89 @@ impl Deref for KRef<'_> {
 /// the fingerprint when this is dropped.
 pub struct KMut<'a> {
     know: &'a mut Know,
+    #[cfg(not(feature = "cold-data"))]
+    _scope: Scope,
 }
 
 impl Deref for KMut<'_> {
     type Target = Knowledge;
     fn deref(&self) -> &Knowledge {
-        self.know.k.as_deref().expect("knowledge in RAM")
+        #[cfg(feature = "cold-data")]
+        return self.know.k.as_deref().expect("knowledge in RAM");
+        #[cfg(not(feature = "cold-data"))]
+        return &self.know.ident.0;
     }
 }
 
 impl DerefMut for KMut<'_> {
     fn deref_mut(&mut self) -> &mut Knowledge {
-        self.know.k.as_deref_mut().expect("knowledge in RAM")
+        #[cfg(feature = "cold-data")]
+        return self.know.k.as_deref_mut().expect("knowledge in RAM");
+        #[cfg(not(feature = "cold-data"))]
+        return &mut self.know.ident.0;
     }
 }
 
+#[cfg(feature = "cold-data")]
 impl Drop for KMut<'_> {
     fn drop(&mut self) {
         self.know.sync();
     }
 }
 
+/// Without `cold-data` the guards hold a reference and this: they need a
+/// drop (ending one with `drop` reads the same in both builds) without
+/// one of their own (their borrow ends as a reference's).
+#[cfg(not(feature = "cold-data"))]
+#[derive(Debug, Default)]
+pub(crate) struct Scope;
+
+#[cfg(not(feature = "cold-data"))]
+impl Drop for Scope {
+    #[inline(always)]
+    fn drop(&mut self) {}
+}
+
+#[cfg(not(feature = "cold-data"))]
+impl Know {
+    /// The identity.
+    pub fn ident(&self) -> &Ident {
+        &self.ident
+    }
+
+    /// The knowledge (in RAM).
+    #[inline(always)]
+    pub fn get(&self, _id: &str) -> KRef<'_> {
+        KRef(&self.ident.0, Scope)
+    }
+
+    /// The knowledge for a change.
+    #[inline(always)]
+    pub fn get_mut(&mut self, _id: &str) -> KMut<'_> {
+        KMut {
+            know: self,
+            _scope: Scope,
+        }
+    }
+
+    /// The knowledge of stored record `s` (a restored device), taken out
+    /// of it ([`Knowledge::take`]) in place.
+    pub(crate) fn restore(&mut self, s: &mut DeviceSnapshot) {
+        let k = &mut self.ident.0;
+        k.fp = std::mem::take(&mut s.fp);
+        k.node_desc = s.node_desc;
+        k.active_eps = std::mem::take(&mut s.active_eps);
+        k.configure_hash = s.configure_hash.as_deref().map(Sym::new);
+        k.configure_done = s
+            .configure_done
+            .iter()
+            .map(|(k, v)| (Sym::new(k), *v))
+            .collect();
+        k.paired = s.paired;
+    }
+}
+
+#[cfg(feature = "cold-data")]
 impl Know {
     /// The identity.
     pub fn ident(&self) -> &Ident {
@@ -614,6 +969,12 @@ impl Know {
         KMut { know: self }
     }
 
+    /// The knowledge of stored record `s` (a restored device), taken out
+    /// of it ([`Knowledge::take`]).
+    pub(crate) fn restore(&mut self, s: &mut DeviceSnapshot) {
+        self.set(Knowledge::take(s));
+    }
+
     /// Sets the knowledge (a restored or imported device).
     pub(crate) fn set(&mut self, k: Knowledge) {
         self.k = Some(Box::new(k));
@@ -649,7 +1010,7 @@ impl Know {
 
 /// A [`DeviceRecords`] in RAM (tests, the memory probe): `holds` stores
 /// what it is asked about, as if the registry had just written it.
-#[cfg(any(test, feature = "sim"))]
+#[cfg(all(feature = "cold-data", any(test, feature = "sim")))]
 #[derive(Debug, Default)]
 pub struct MemRecords {
     /// Records by device ID.
@@ -658,7 +1019,7 @@ pub struct MemRecords {
     pub reads: AtomicU32,
 }
 
-#[cfg(any(test, feature = "sim"))]
+#[cfg(all(feature = "cold-data", any(test, feature = "sim")))]
 impl DeviceRecords for Arc<MemRecords> {
     fn read(&self, id: &str) -> Option<Vec<u8>> {
         self.reads.fetch_add(1, Ordering::Relaxed);
@@ -674,6 +1035,7 @@ impl DeviceRecords for Arc<MemRecords> {
 }
 
 /// The knowledge cache of a hub ([`Hub::cold_stats`]).
+#[cfg(feature = "cold-data")]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
 pub struct ColdStats {
     /// Devices whose knowledge is in RAM.
@@ -693,8 +1055,10 @@ pub struct ColdStats {
 
 /// Warning of a device whose stored record could not be read when its
 /// knowledge was needed: it is interviewed again.
+#[cfg(feature = "cold-data")]
 pub const RECORD_UNREADABLE: &str = "record_unreadable";
 
+#[cfg(feature = "cold-data")]
 impl<T: ZigbeeTransport> Hub<T> {
     /// Sets where the devices' knowledge is read from (the app's host
     /// store): with [`HubConfig::cold_cache`](crate::hub::HubConfig) the

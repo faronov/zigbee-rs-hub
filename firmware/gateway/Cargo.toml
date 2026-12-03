@@ -102,7 +102,7 @@ ti-bsl = []
 # `znp`), data on `hubdata`, no MQTT, updates through the updater
 # (`safeboot`), Ethernet or Wi-Fi one at a time, its own limits; the
 # Zigbee OTA server streams images from a client.
-lite = ["hubdata", "ti-bsl", "ota", "safeboot", "health-extras", "zrh-espapp/lite"]
+lite = ["hubdata", "ti-bsl", "ota", "safeboot", "health-extras", "cold-data", "zrh-espapp/lite"]
 # The lite edition's ZNP image (`zrh-lite-znp`): ZNP alone, with its own
 # device limit (`Resources::LITE_ZNP`: no ZRHP host core in RAM).
 lite-znp = ["lite", "znp", "zrh-espapp/lite-znp"]
@@ -111,6 +111,10 @@ lite-znp = ["lite", "znp", "zrh-espapp/lite-znp"]
 # image store's area), so the proxy keeps its journal in flash as the
 # lite board does.
 proxy-dongle-m = []
+# The images without PSRAM (lite, SLZB-06): the devices' interview
+# knowledge read from their stored records when needed (hub-app
+# `cold-data`, `Resources::cold_cache`).
+cold-data = ["hub-app/cold-data"]
 # The developer edition ("devtools"): the web UI's developer tools always
 # on, without the developer mode switch; `hub/info` `edition` "devtools".
 dev = ["advanced", "hub-web/dev", "hub-app/dev"]

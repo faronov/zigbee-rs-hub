@@ -54,8 +54,10 @@ pub const FLUSH_MS: Millis = 2_000;
 
 /// The device records the engine reads the knowledge of the devices it
 /// does not keep in RAM from (`hub_devices::know`; `Resources::cold_cache`).
+#[cfg(feature = "cold-data")]
 pub struct StoreRecords(pub std::sync::Arc<dyn KvStore>);
 
+#[cfg(feature = "cold-data")]
 impl hub_devices::know::DeviceRecords for StoreRecords {
     // Never while this thread holds the store (the engine is not asked
     // for a record then: it would wait for itself).
@@ -209,6 +211,7 @@ impl Registry {
                 // Beyond the engine's knowledge cache (no PSRAM): what the
                 // record holds leaves RAM again at once (not every device's
                 // at the start).
+                #[cfg(feature = "cold-data")]
                 if engine.cold_over() {
                     let s = &*s;
                     engine.trim_cold_with(&|id, b| s.holds(&format!("{DEV}{id}"), b));
@@ -286,6 +289,7 @@ impl Registry {
 
     /// Device `id`'s record is to be written with the next flush (the
     /// engine keeps its knowledge until then).
+    #[cfg(feature = "cold-data")]
     pub fn mark(&mut self, id: String, now: Millis) {
         self.removed.remove(&id);
         self.dirty.insert(id);
@@ -327,11 +331,13 @@ impl Registry {
         // and whose record holds the rest unchanged is not read back.
         let mut stored = false;
         for id in &ids {
+            #[cfg(feature = "cold-data")]
             if engine.record_current(id) {
                 continue;
             }
             let Some(bytes) = engine.snapshot_device(id).map(|s| encode(&s)) else { continue };
             if kv::with(kv, |s| self.put(s, &format!("{DEV}{id}"), &bytes)) {
+                #[cfg(feature = "cold-data")]
                 engine.record_stored(id);
                 stored = true;
             }
@@ -844,7 +850,7 @@ mod tests {
 
 /// The engine's knowledge out of RAM with the host store as its records
 /// (`hub_devices::know`, `Resources::cold_cache`).
-#[cfg(test)]
+#[cfg(all(test, feature = "cold-data"))]
 mod cold_tests {
     use std::sync::{Arc, Mutex};
 

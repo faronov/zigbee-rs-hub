@@ -90,7 +90,9 @@ install instructions and the list of merged pull requests. A pre-release
   registry's sweep read none. 32-bit, per device: 3.7 → 2.8 KB (generic)
   and 4.5 → 3.7 KB (catalog devices) in the engine; the lite edition
   takes **13 devices on `zrh-lite` and 22 on `zrh-lite-znp`** (12 and 20).
-  Images with PSRAM keep every device's knowledge in RAM. A record that
+  Only the images without PSRAM carry it (cargo feature `cold-data`,
+  ~18 KB of code); the images with PSRAM and the Linux hub keep every
+  device's knowledge in RAM without that code. A record that
   cannot be read leaves the device working; it is interviewed again
   (warning `record_unreadable`). Records and API answers are unchanged;
   `hub/system` `app.knowledge` (API 1.11).

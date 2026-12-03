@@ -179,7 +179,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         let Some(d) = self.devices.get(id) else {
             return;
         };
-        let extended = d.sleepy() || !d.ident().node_desc;
+        let extended = d.sleepy() || !d.ident().node_desc();
         if let DeviceKind::Zigbee { ieee, nwk } = d.kind {
             self.send_mgmt_leave(ieee, nwk, extended);
         }

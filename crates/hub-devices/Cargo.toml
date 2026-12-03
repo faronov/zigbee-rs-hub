@@ -31,6 +31,12 @@ advanced = []
 # The device simulator of the host tests (`testutil::sim`), for
 # `hubctl --sim-devices`.
 sim = []
+# The images without PSRAM (lite, SLZB-06): a device's interview knowledge
+# read from its stored record when needed (`Hub::set_device_records`,
+# `HubConfig::cold_cache`) and the devices' RAM trimmed with it
+# (`crate::know`, docs/no-psram.md "Cold device data"). Without it every
+# device keeps its knowledge in RAM and none of that code is built.
+cold-data = []
 
 [dev-dependencies]
 zdefc = { path = "../zdefc" }

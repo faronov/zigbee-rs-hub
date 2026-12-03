@@ -71,7 +71,8 @@ pub struct Resources {
     /// their stored record holds it, the most recently used (`None`:
     /// every device's, no record read back). The others' is read from
     /// their record when needed (`hub_devices::know`,
-    /// `docs/no-psram.md`).
+    /// `docs/no-psram.md`; in the images built with hub-app's `cold-data`,
+    /// those without PSRAM).
     pub cold_cache: Option<usize>,
     /// Stack of the application thread (gateway firmware).
     pub app_stack: usize,

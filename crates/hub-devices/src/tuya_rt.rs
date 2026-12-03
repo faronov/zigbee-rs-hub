@@ -49,8 +49,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             .get(id)
             .and_then(|d| {
                 d.ident()
-                    .eps
-                    .iter()
+                    .eps()
                     .filter(|e| e.profile != PROFILE_GP)
                     .find(|e| e.has(crate::know::Ep::TUYA))
                     .map(|e| e.ep)

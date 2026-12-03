@@ -241,6 +241,23 @@ impl DeviceSnapshot {
         // `not_saved` is the store's word on this record: not stored.
         let mut warnings = d.cold.warnings.clone();
         warnings.retain(|w| w != NOT_SAVED);
+        #[cfg(not(feature = "cold-data"))]
+        let _ = k;
+        #[cfg(not(feature = "cold-data"))]
+        let attrs = d
+            .attrs
+            .iter()
+            .filter(|(_, e)| e.support != Support::Unknown)
+            .map(|((ep, cl, at, mfr), e)| {
+                let value = if persistent_value(cl, at) {
+                    e.value.cloned()
+                } else {
+                    None
+                };
+                (ep, cl, at, mfr, e.support == Support::Supported, value)
+            })
+            .collect();
+        #[cfg(feature = "cold-data")]
         let attrs = d
             .attrs
             .words()
@@ -354,6 +371,7 @@ impl DeviceSnapshot {
 /// identity, names and settings, attribute support …): with the
 /// knowledge out of RAM, a change of it means a record to write
 /// ([`Hub::record_current`]).
+#[cfg(feature = "cold-data")]
 pub fn hot_hash(d: &Device) -> u32 {
     static EMPTY: std::sync::OnceLock<Knowledge> = std::sync::OnceLock::new();
     let b = crate::record::encode(&DeviceSnapshot::with(
@@ -374,7 +392,7 @@ impl<T: ZigbeeTransport> Hub<T> {
     pub fn snapshot_device(&self, id: &str) -> Option<DeviceSnapshot> {
         let d = self.devices.get(id)?;
         let k = d.k();
-        (!k.degraded).then(|| DeviceSnapshot::with(d, &k))
+        (!k.is_degraded()).then(|| DeviceSnapshot::with(d, &k))
     }
 
     /// Re-creates a device from its snapshot (hub start): resolves it with
@@ -387,7 +405,7 @@ impl<T: ZigbeeTransport> Hub<T> {
     /// dropped (late answers and timeouts find no request).
     pub fn restore_device(
         &mut self,
-        s: DeviceSnapshot,
+        mut s: DeviceSnapshot,
         decoder: Option<&dyn SchemaDecoder>,
         now: Millis,
     ) -> Result<(), String> {
@@ -416,7 +434,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         }
         // Not heard from yet: a sleepy device's requests wait for it.
         d.awake_until = 0;
-        let kn = Knowledge::of(&s);
+        d.know.restore(&mut s);
         d.interview = if s.interviewed {
             InterviewStep::Done
         } else {
@@ -484,7 +502,6 @@ impl<T: ZigbeeTransport> Hub<T> {
             .collect();
         // An imported one is verified or configured by the import.
         d.configure.restored = s.interviewed && s.imported == 0;
-        d.know.set(kn);
         d.configure.unreportable = s.unreportable;
         d.cold.warnings = s.warnings;
         d.gp = s.gp.map(|g| {

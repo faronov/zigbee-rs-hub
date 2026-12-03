@@ -147,9 +147,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         let Some(d) = self.devices.get(id) else {
             return false;
         };
-        let known = LAYOUTS
-            .iter()
-            .any(|l| d.ident().model_id.as_deref() == Some(l.0));
+        let known = LAYOUTS.iter().any(|l| d.ident().model_id() == Some(l.0));
         if !d.ident().is_lumi()
             || d.gp.is_some()
             || !(known || final_failure)

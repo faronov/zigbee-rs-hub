@@ -10,7 +10,9 @@ use crate::expr::Value;
 use crate::generic::{AttrView, Support};
 use crate::gp::types::{GpSinkRecord, GpdId};
 use crate::intern::Sym;
-use crate::know::{ColdSource, Ident, KMut, KRef, Know, Knowledge};
+#[cfg(feature = "cold-data")]
+use crate::know::ColdSource;
+use crate::know::{Ident, KMut, KRef, Know, Knowledge};
 use crate::model::{Binding, Category, EntityDef, LayerSource, Platform, PowerKind, ValueDef};
 use crate::resolve::{Resolution, ResolvedEntity};
 use crate::transport::ApsRequest;
@@ -81,6 +83,7 @@ pub type AttrKey = (u8, u16, u16, Option<u16>);
 
 /// The key in an [`AttrCache`]: ordered as the tuple, `None` before any
 /// manufacturer code.
+#[cfg(feature = "cold-data")]
 pub(crate) fn pack_key(k: &AttrKey) -> u64 {
     pack(k)
 }
@@ -136,8 +139,13 @@ pub struct AttrCache {
     values: VecMap<u64, ZclValue>,
 }
 
-/// The word's bit: the attribute's value is in the device's knowledge.
-const COLD: u64 = 1 << 2;
+/// The word's bit: the attribute's value is in the device's knowledge
+/// (none without `cold-data`).
+const COLD: u64 = if cfg!(feature = "cold-data") {
+    1 << 2
+} else {
+    0
+};
 
 impl AttrCache {
     fn find(&self, p: u64) -> Result<usize, usize> {
@@ -145,6 +153,7 @@ impl AttrCache {
     }
 
     /// Whether `k`'s value is in the device's knowledge.
+    #[cfg(feature = "cold-data")]
     pub fn cold(&self, k: &AttrKey) -> bool {
         self.find(pack(k)).is_ok_and(|i| self.keys[i] & COLD != 0)
     }
@@ -249,6 +258,7 @@ impl AttrCache {
     }
 
     /// `(key, attribute, value in the knowledge)` in key order.
+    #[cfg(feature = "cold-data")]
     pub fn words(&self) -> impl Iterator<Item = (AttrKey, Support, bool)> + '_ {
         self.keys
             .iter()
@@ -275,6 +285,7 @@ impl AttrCache {
     }
 
     /// Releases the room beyond the attributes (a few words each).
+    #[cfg(feature = "cold-data")]
     pub fn shrink(&mut self) {
         self.keys.shrink_to_fit();
         self.values.shrink_to_fit();
@@ -308,11 +319,41 @@ impl AttrView for AttrCache {
 /// A device's attributes with all their values ([`Device::attrs_view`]):
 /// the device's knowledge is read (once) when a value kept there is asked
 /// for.
+#[cfg(feature = "cold-data")]
 pub struct AttrsView<'a> {
     dev: &'a Device,
     k: std::cell::OnceCell<KRef<'a>>,
 }
 
+/// A device's attributes with all their values ([`Device::attrs_view`]):
+/// its attribute cache (without `cold-data`).
+#[cfg(not(feature = "cold-data"))]
+pub struct AttrsView<'a>(&'a AttrCache);
+
+#[cfg(not(feature = "cold-data"))]
+impl AttrsView<'_> {
+    /// The attribute `k`.
+    pub fn get(&self, k: &AttrKey) -> Option<AttrRef<'_>> {
+        self.0.get(k)
+    }
+
+    /// `(key, attribute)` in key order.
+    pub fn iter(&self) -> impl Iterator<Item = (AttrKey, AttrRef<'_>)> + '_ {
+        self.0.iter()
+    }
+}
+
+#[cfg(not(feature = "cold-data"))]
+impl AttrView for AttrsView<'_> {
+    fn support(&self, ep: u8, cluster: u16, attr: u16) -> Support {
+        self.0.support(ep, cluster, attr)
+    }
+    fn value(&self, ep: u8, cluster: u16, attr: u16) -> Option<&ZclValue> {
+        self.0.value(ep, cluster, attr)
+    }
+}
+
+#[cfg(feature = "cold-data")]
 impl<'a> AttrsView<'a> {
     fn knowledge(&self) -> &Knowledge {
         self.k.get_or_init(|| self.dev.k())
@@ -344,6 +385,7 @@ impl<'a> AttrsView<'a> {
     }
 }
 
+#[cfg(feature = "cold-data")]
 impl AttrView for AttrsView<'_> {
     fn support(&self, ep: u8, cluster: u16, attr: u16) -> Support {
         self.dev.attrs.support(ep, cluster, attr)
@@ -397,8 +439,9 @@ pub enum InterviewStep {
 pub struct EntityState {
     /// Own value (simple platforms).
     pub value: Value,
-    /// Part values (composites; allocated for those only).
-    pub parts: Cold<Parts>,
+    /// Part values (composites; with `cold-data` allocated for those
+    /// only).
+    pub parts: PartsField,
     /// `last_changed`, ms.
     pub last_changed: Stamp,
     /// `last_reported`, ms.
@@ -410,6 +453,15 @@ pub struct EntityState {
     /// first written.
     pub cold: Cold<StateCold>,
 }
+
+/// [`EntityState::parts`]: boxed with `cold-data` (no RAM for the
+/// entities without parts), inline without.
+#[cfg(feature = "cold-data")]
+pub type PartsField = Cold<Parts>;
+/// [`EntityState::parts`]: boxed with `cold-data` (no RAM for the
+/// entities without parts), inline without.
+#[cfg(not(feature = "cold-data"))]
+pub type PartsField = Parts;
 
 /// Part values of a composite entity ([`EntityState::parts`]).
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -428,6 +480,7 @@ impl std::ops::DerefMut for Parts {
     }
 }
 
+#[cfg(feature = "cold-data")]
 impl ColdData for Parts {
     crate::cold_empty!(Parts);
     fn is_empty(&self) -> bool {
@@ -1000,6 +1053,21 @@ impl Device {
         mfr: Option<u16>,
         v: Option<ZclValue>,
     ) -> (bool, bool) {
+        #[cfg(not(feature = "cold-data"))]
+        return self.attrs.set(ep, cluster, attr, mfr, v);
+        #[cfg(feature = "cold-data")]
+        self.attr_set_cold(ep, cluster, attr, mfr, v)
+    }
+
+    #[cfg(feature = "cold-data")]
+    fn attr_set_cold(
+        &mut self,
+        ep: u8,
+        cluster: u16,
+        attr: u16,
+        mfr: Option<u16>,
+        v: Option<ZclValue>,
+    ) -> (bool, bool) {
         if !crate::know::cold_value(cluster, attr) {
             return self.attrs.set(ep, cluster, attr, mfr, v);
         }
@@ -1026,6 +1094,14 @@ impl Device {
 
     /// Sets attribute `k` where it is kept ([`Self::attr_set`]).
     pub fn attr_insert(&mut self, k: AttrKey, e: AttrEntry) {
+        #[cfg(not(feature = "cold-data"))]
+        self.attrs.insert(k, e);
+        #[cfg(feature = "cold-data")]
+        self.attr_insert_cold(k, e);
+    }
+
+    #[cfg(feature = "cold-data")]
+    fn attr_insert_cold(&mut self, k: AttrKey, e: AttrEntry) {
         if !crate::know::cold_value(k.1, k.2) || e.support == Support::Unknown {
             self.attrs.insert(k, e);
             return;
@@ -1048,6 +1124,7 @@ impl Device {
 
     /// Forgets attribute `k`.
     pub fn attr_remove(&mut self, k: &AttrKey) {
+        #[cfg(feature = "cold-data")]
         if self.attrs.cold(k) {
             self.k_mut().values.remove(&pack(k));
         }
@@ -1057,6 +1134,9 @@ impl Device {
     /// The attributes with all their values (those of the knowledge read
     /// when one is asked for).
     pub fn attrs_view(&self) -> AttrsView<'_> {
+        #[cfg(not(feature = "cold-data"))]
+        return AttrsView(&self.attrs);
+        #[cfg(feature = "cold-data")]
         AttrsView {
             dev: self,
             k: std::cell::OnceCell::new(),
@@ -1065,10 +1145,13 @@ impl Device {
 
     /// The attributes with all their values, those of the knowledge from
     /// `k`.
-    pub fn attrs_with<'a>(&'a self, k: &'a Knowledge) -> AttrsView<'a> {
+    pub fn attrs_with<'a>(&'a self, _k: &'a Knowledge) -> AttrsView<'a> {
+        #[cfg(not(feature = "cold-data"))]
+        return AttrsView(&self.attrs);
+        #[cfg(feature = "cold-data")]
         AttrsView {
             dev: self,
-            k: std::cell::OnceCell::from(KRef::Here(k)),
+            k: std::cell::OnceCell::from(KRef::Here(_k)),
         }
     }
 
@@ -1181,11 +1264,10 @@ impl Device {
             .vendor
             .as_deref()
             .map(str::to_string)
-            .or_else(|| self.ident().manufacturer_name.as_deref().map(String::from))
+            .or_else(|| self.ident().manufacturer_name().map(String::from))
             .or_else(|| {
                 self.ident()
-                    .gp
-                    .as_ref()
+                    .gp()
                     .and_then(|g| g.manufacturer_id)
                     .map(|m| format!("0x{m:04X}"))
             })
@@ -1197,11 +1279,10 @@ impl Device {
             .model
             .as_deref()
             .map(str::to_string)
-            .or_else(|| self.ident().model_id.as_deref().map(String::from))
+            .or_else(|| self.ident().model_id().map(String::from))
             .or_else(|| {
                 self.ident()
-                    .gp
-                    .as_ref()
+                    .gp()
                     .map(|g| format!("GPD 0x{:02X}", g.device_id))
             })
     }
@@ -1213,12 +1294,12 @@ impl Device {
             DeviceKind::Gp { gpd_id } => (None, Some(gpd_id.device_id()[3..].to_string())),
         };
         let ident = self.ident();
-        let model_id = match &ident.gp {
+        let model_id = match ident.gp() {
             Some(g) => match (g.manufacturer_id, g.model_id) {
                 (Some(m), Some(md)) => Some(format!("0x{m:04X}/0x{md:04X}")),
                 _ => None,
             },
-            None => ident.model_id.as_deref().map(String::from),
+            None => ident.model_id().map(String::from),
         };
         let power = match self.power() {
             PowerKind::Mains => "mains",
@@ -1235,8 +1316,8 @@ impl Device {
             "model_id": model_id,
             // Herdsman model of the resolved definition (device pictures).
             "definition_model": self.resolution.def_model,
-            "sw_version": ident.sw_build_id.as_deref(),
-            "hw_version": ident.hw_version,
+            "sw_version": ident.sw_build_id(),
+            "hw_version": ident.hw_version(),
             "name": self.user_name.clone().or_else(|| self.model()),
             "via": "hub",
             "power": power,
@@ -1275,10 +1356,10 @@ impl Device {
             v["sleepy"] = true.into();
         }
         // The Node descriptor's logical type and receiver (API 1.4).
-        if let Some(t) = ident.logical_type {
+        if let Some(t) = ident.logical_type() {
             v["logical_type"] = serde_json::to_value(t).unwrap_or_default();
         }
-        if let Some(rx) = ident.rx_on_when_idle {
+        if let Some(rx) = ident.rx_on_when_idle() {
             v["rx_on_when_idle"] = rx.into();
         }
         // Network events this run (absent: none).
@@ -1706,7 +1787,7 @@ pub fn source_name(s: LayerSource) -> &'static str {
 #[derive(Debug, Default)]
 pub struct DeviceMap(
     BTreeMap<String, Box<Device>>,
-    Option<std::sync::Arc<ColdSource>>,
+    #[cfg(feature = "cold-data")] Option<std::sync::Arc<ColdSource>>,
 );
 
 impl DeviceMap {
@@ -1723,12 +1804,24 @@ impl DeviceMap {
         self.0.contains_key(id)
     }
     /// Adds or replaces a device.
+    #[cfg(not(feature = "cold-data"))]
+    pub fn insert(&mut self, id: String, d: Device) {
+        self.0.insert(id, Box::new(d));
+    }
+    /// Device `id`, made by `make` if there is none.
+    #[cfg(not(feature = "cold-data"))]
+    pub fn get_or_insert_with(&mut self, id: String, make: impl FnOnce() -> Device) -> &mut Device {
+        self.0.entry(id).or_insert_with(|| Box::new(make()))
+    }
+    /// Adds or replaces a device.
+    #[cfg(feature = "cold-data")]
     pub fn insert(&mut self, id: String, mut d: Device) {
         d.know.src.clone_from(&self.1);
         d.know.added();
         self.0.insert(id, Box::new(d));
     }
     /// Device `id`, made by `make` if there is none.
+    #[cfg(feature = "cold-data")]
     pub fn get_or_insert_with(&mut self, id: String, make: impl FnOnce() -> Device) -> &mut Device {
         let src = &self.1;
         self.0.entry(id).or_insert_with(|| {
@@ -1739,10 +1832,12 @@ impl DeviceMap {
         })
     }
     /// Where the devices' knowledge is read from ([`crate::know`]).
+    #[cfg(feature = "cold-data")]
     pub fn source(&self) -> Option<&std::sync::Arc<ColdSource>> {
         self.1.as_ref()
     }
     /// Sets where the devices' knowledge is read from.
+    #[cfg(feature = "cold-data")]
     pub fn set_source(&mut self, src: Option<std::sync::Arc<ColdSource>>) {
         for d in self.0.values_mut() {
             d.know.src.clone_from(&src);

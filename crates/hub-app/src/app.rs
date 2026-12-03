@@ -243,7 +243,8 @@ pub struct AppConfig {
     pub diag_frames: usize,
     /// Devices whose interview knowledge stays in RAM; the others' is read
     /// from their stored record when needed (`Resources::cold_cache`;
-    /// `None`: every device's).
+    /// `None`: every device's; feature `cold-data`).
+    #[cfg(feature = "cold-data")]
     pub cold_cache: Option<usize>,
     /// Joining opens only with this much internal heap free
     /// ([`Platform::heap`](crate::Platform::heap); `Resources::join_min_free`):
@@ -277,6 +278,7 @@ impl Default for AppConfig {
             health_eval_s: 60,
             max_devices: None,
             diag_frames: hub_devices::device::DIAG_FRAMES,
+            #[cfg(feature = "cold-data")]
             cold_cache: None,
             join_min_free: None,
         }
@@ -357,6 +359,7 @@ pub struct AppStatus {
     /// decoded: how many, the first [`UNREADABLE_LISTED`] (key, why).
     pub registry_unreadable: (usize, Vec<(String, String)>),
     /// The engine's knowledge cache, with [`AppConfig::cold_cache`].
+    #[cfg(feature = "cold-data")]
     pub knowledge: Option<hub_devices::know::ColdStats>,
     /// APS outcome counters.
     pub aps: ApsCounters,
@@ -901,9 +904,10 @@ impl Runner {
                 }
                 _ => (Box::new(builtin), None),
             };
-        // `HUB_COLD_STRESS=1 cargo test`: every app of the tests with its
-        // devices' knowledge out of RAM whenever their records hold it.
-        #[cfg(test)]
+        // `HUB_COLD_STRESS=1 cargo test --features cold-data`: every app of
+        // the tests with its devices' knowledge out of RAM whenever their
+        // records hold it.
+        #[cfg(all(test, feature = "cold-data"))]
         let cfg = AppConfig {
             cold_cache: if std::env::var_os("HUB_COLD_STRESS").is_some() { Some(0) } else { cfg.cold_cache },
             ..cfg
@@ -912,12 +916,14 @@ impl Runner {
             tz_offset_s: cfg.tz_offset_s,
             max_devices: cfg.max_devices,
             diag_frames: cfg.diag_frames,
+            #[cfg(feature = "cold-data")]
             cold_cache: cfg.cold_cache,
             ..HubConfig::default()
         };
         let mut transport = CoordTransport::new(coord, net.clone());
         transport.records = Some(records.clone());
         let mut engine = Engine::new(transport, hub_cfg, catalog);
+        #[cfg(feature = "cold-data")]
         if cfg.cold_cache.is_some() {
             let kv: Arc<dyn hub_store::KvStore> = records.clone();
             engine.set_device_records(Box::new(crate::registry::StoreRecords(kv)));
@@ -1736,8 +1742,8 @@ impl Runner {
                         nwk: d.nwk(),
                         id: d.id.clone(),
                         name: d.user_name.clone().or_else(|| d.model()),
-                        router: d.ident().logical_type == Some(hub_devices::zdo::LogicalType::Router),
-                        end_device: d.ident().logical_type == Some(hub_devices::zdo::LogicalType::EndDevice),
+                        router: d.ident().logical_type() == Some(hub_devices::zdo::LogicalType::Router),
+                        end_device: d.ident().logical_type() == Some(hub_devices::zdo::LogicalType::EndDevice),
                     })
                 })
                 .collect()
@@ -1746,6 +1752,7 @@ impl Runner {
         let sessions = self.sinks.len();
         let app_facts = || {
             let a = status.lock().unwrap().clone();
+            #[cfg_attr(not(feature = "cold-data"), allow(unused_mut))]
             let mut v = serde_json::json!({
                 "devices": a.devices,
                 "sessions": sessions,
@@ -1762,6 +1769,7 @@ impl Runner {
             });
             // API 1.11, without PSRAM: devices whose interview knowledge is
             // in RAM, the cache, the records read back.
+            #[cfg(feature = "cold-data")]
             if let Some(k) = a.knowledge {
                 v["knowledge"] = serde_json::json!({
                     "in_ram": k.resident, "cache": k.cache, "loads": k.loads, "reads": k.reads,
@@ -1779,7 +1787,7 @@ impl Runner {
                     Some(crate::health::Member {
                         ieee: d.ieee()?,
                         id: d.id.clone(),
-                        role: match d.ident().logical_type {
+                        role: match d.ident().logical_type() {
                             Some(hub_devices::zdo::LogicalType::Router) => "router",
                             Some(hub_devices::zdo::LogicalType::EndDevice) => "end_device",
                             _ => "unknown",
@@ -2367,7 +2375,9 @@ impl Runner {
         }
         self.pump_automations();
         self.note_removed(now);
-        if self.registry.flush(&*self.records, &mut self.engine, now, false) && self.engine.cold_over() {
+        let _stored = self.registry.flush(&*self.records, &mut self.engine, now, false);
+        #[cfg(feature = "cold-data")]
+        if _stored && self.engine.cold_over() {
             // Devices whose record now holds their knowledge: out of RAM;
             // the record of others beyond the cache is written first.
             for id in self.engine.trim_cold() {
@@ -2384,7 +2394,10 @@ impl Runner {
         st.restored = self.registry.restored;
         st.registry_writes = self.registry.writes;
         st.registry_errors = self.registry.errors;
-        st.knowledge = self.engine.cfg.cold_cache.map(|_| self.engine.cold_stats());
+        #[cfg(feature = "cold-data")]
+        {
+            st.knowledge = self.engine.cfg.cold_cache.map(|_| self.engine.cold_stats());
+        }
         // Records become unreadable at a load, readable one at a time.
         let n = self.registry.unreadable_count();
         if st.registry_unreadable.0 != n {

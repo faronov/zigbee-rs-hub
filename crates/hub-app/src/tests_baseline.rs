@@ -1018,9 +1018,10 @@ fn coordinator_boundary_scenario() {
             v["ota"] = "<feature>".into();
         }
         if ty == "hub/system" {
-            // With a knowledge cache only (no PSRAM; `HUB_COLD_STRESS`):
-            // the rest is the same.
-            assert_eq!(v["app"].get("knowledge").is_some(), std::env::var_os("HUB_COLD_STRESS").is_some(), "{v}");
+            // With a knowledge cache only (no PSRAM, feature `cold-data`;
+            // `HUB_COLD_STRESS`): the rest is the same.
+            let cache = cfg!(feature = "cold-data") && std::env::var_os("HUB_COLD_STRESS").is_some();
+            assert_eq!(v["app"].get("knowledge").is_some(), cache, "{v}");
             if let Some(a) = v["app"].as_object_mut() {
                 a.remove("knowledge");
             }
