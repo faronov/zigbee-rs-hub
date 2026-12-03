@@ -79,7 +79,7 @@ and the registry.
 | Image | Size | Slot | Free |
 |---|---|---|---|
 | safeboot (S3, one image for 4 MB and 8 MB, quad and octal) | 822 912 B | 851 968 B | 28 KB |
-| safeboot (lite: classic ESP32, Ethernet + Wi-Fi) | LITE_SB_SIZE | 917 504 B | LITE_SB_FREE |
+| safeboot (lite: classic ESP32, Ethernet + Wi-Fi) | 874 736 B | 917 504 B | 42 KB |
 | hub, 4 MB octal (`zrhp,app,mqtt-lite,log-warn,json-migration`) | 2 909 008 B | 3 014 656 B | 103 KB |
 | hub, 8 MB octal (all features) | about 3.2 MB | 4 194 304 B | about 1 MB |
 

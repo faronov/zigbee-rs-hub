@@ -292,7 +292,7 @@ pub mod lite {
     pub const APP_OFFSET: u32 = 0xF_0000;
     /// The updater's slot (the safeboot table's `factory`).
     pub const SAFEBOOT_OFFSET: u32 = 0x1_0000;
-    /// Its size (`zrh-safeboot` for the lite board: 874 704 B, build-only).
+    /// Its size (`zrh-safeboot` for the lite board: 874 736 B).
     pub const SAFEBOOT_SIZE: u32 = 0xE_0000;
     /// `hubdata`'s offset in both tables.
     pub const HUBDATA_OFFSET: u32 = 0x3C_0000;

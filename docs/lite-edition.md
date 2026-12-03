@@ -27,7 +27,7 @@ the radio runs:
 | Hardware status | the zigbee-rs CC2652P7 NCP is untested on hardware | the ZNP backend ran on a CC2652P stick ([znp-backend.md](znp-backend.md)), not yet on an ESP32 |
 | Existing Zigbee network | the new NCP starts empty: imported from a Z2M/ZHA backup (Settings › Migration) | stays on the radio (Z-Stack keeps it in its NV, `NcpNv`): the hub starts on it; a Z2M/ZHA import brings the devices' names and settings |
 | NCP diagnostics | `ncp log` (the NCP's log over ZRHP), `ncp bsl` | `ncp bsl`; the Z-Stack watchdog resets a silent radio on the reset line (GPIO16) |
-| App image | 2.65 MB | 2.61 MB, 42 KB smaller ([Size](#size)) |
+| App image | 2.67 MB | 2.63 MB, 41 KB smaller ([Size](#size)) |
 | Free RAM, devices (Ethernet / Wi-Fi) | the ZRHP host core's threads and state: 12 / ~7 devices | ~35 KB more free: 20 / ~14 devices ([Device caps](#device-caps)) |
 
 Pick **`zrh-lite`** when the radio runs (or may be flashed with) the
@@ -114,18 +114,23 @@ and says so.
 
 ### Size
 
-The CI job `lite` builds both images and fails when either app image
-exceeds **2 949 120 B** (the 2 880 KiB slot of the lean safeboot layout);
-the safeboot analysis also gives 2 752 KiB (2 818 048 B) with a standard
-safeboot. The job's summary has the ZRHP/ZNP table below for every run.
+The CI job `lite` builds both images and their updater and fails when
+either app image exceeds **2 949 120 B** (the 2 880 KiB slot of the lean
+safeboot layout) or the updater **917 504 B** (its 896 KiB `factory`
+slot); the safeboot analysis also gives 2 752 KiB (2 818 048 B) with a
+standard safeboot. The job's summary has the ZRHP/ZNP table below and the
+updater's size for every run.
 
-| Image | Bytes | Left in 2 880 KiB | Left in 2 752 KiB |
+| Image | Bytes | Left in its slot | Left in 2 752 KiB |
 |---|---:|---:|---:|
 | `zrh-slzb06` (the closest 16 MB image, main d8eacea) | 3 344 000 | −394 880 | −525 952 |
-| **`zrh-lite`** (ZRHP) | **2 647 360** | **301 760** | **170 688** |
-| **`zrh-lite-znp`** (ZNP) | **2 605 232** | **343 888** | **212 816** |
+| **`zrh-lite`** (ZRHP) | **2 671 072** | **278 048** | **146 976** |
+| **`zrh-lite-znp`** (ZNP) | **2 630 432** | **318 688** | **187 616** |
+| `zrh-safeboot` (the updater for the classic ESP32) | 874 736 | 42 768 | |
 
-Local builds on main c93ce39 (#143, #144: compact device records and last
+CI builds with the updater's handoff (the app's side of
+[Updates](#updates): about 23–24 KB per image; main c2dc445, hub 0.5.0:
+2 647 952 and 2 606 416 B). Earlier: local builds on main c93ce39 (#143, #144: compact device records and last
 values; the lite images are built without the gateway's default
 features, so without `json-migration`). On main 2618da5 they were
 2 664 976 and 2 596 176 B;
