@@ -178,6 +178,11 @@ devices the engine knows are tracked; a removed device goes at the next
 evaluation, and another network (reset, form, restore, import) clears it
 all.
 
+Code: about 32 KB of flash per image (CI, against main 2e8a19e: the S3's
+images +32.6 KB, the 4 MB one +33.0 KB, 58 752 B left in its slot; the
+Dongle Max +32.4 KB, the SLZB-06 +31.9 KB, the lite images +32.1 and
++32.3 KB), of which 4.8 KB is the web module; static RAM +16 B.
+
 ## Home Assistant
 
 The integration (`ha-zigbee-rs-hub`) adds a hub sensor **Network health
