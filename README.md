@@ -100,7 +100,9 @@ hub**, the **button held for 3–10 s** (the S3's BOOT button; a short
 press stays permit join, whatever the page does) or `setup confirm` on
 the USB console (`setup` shows the change waiting). The confirmation
 applies exactly that change: no request follows it, so nothing is left
-for someone else on the access point to race. Any other request in the
+for someone else on the access point to race, and a hold counts only for
+a change that was waiting when it began (one asked for during the hold
+is voided). Any other request in the
 meantime (another device, another change, or the same page's session
 replayed from another device: address and DHCP lease's MAC) voids the
 waiting change for the rest of the 2 minutes, and the page says so; a

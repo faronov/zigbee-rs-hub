@@ -164,23 +164,28 @@ pub fn waiting() -> bool {
     with(|s| s.open && s.proof.waiting(now_ms()))
 }
 
-/// The confirmation (the button held 3–10 s, `setup confirm`): takes the
-/// waiting change for the network thread ([`apply_confirmed`]); what it is,
-/// or None (nothing waits, or two requests voided each other).
-pub fn press() -> Option<String> {
-    let (what, void) = with(|s| {
+/// The confirmation, released `held_ms` after the hold began (the button
+/// held 3–10 s; 0 for `setup confirm`): takes the waiting change for the
+/// network thread ([`apply_confirmed`]) if it was waiting when the hold
+/// began; what it is, or None (nothing waits, two requests voided each
+/// other, or the change was asked for during the hold: voided).
+pub fn press(held_ms: u64) -> Option<String> {
+    let (what, void, late) = with(|s| {
         let now = now_ms();
         let void = s.open && s.proof.waiting(now) && s.proof.pending(now).is_none();
-        let c = if s.open { s.proof.press(now) } else { None };
+        let had = s.open && s.proof.pending(now).is_some();
+        let c = if s.open { s.proof.press(now, held_ms) } else { None };
         let what = c.as_ref().map(Change::describe);
         if c.is_some() {
             s.confirmed = c;
             s.failed = None;
         }
-        (what, void)
+        let late = had && what.is_none();
+        (what, void, late)
     });
     match &what {
         Some(w) => warn!("setup: confirmed: {w}"),
+        None if late => warn!("setup: the change waiting was asked for after the hold began: voided, not applied (2 minutes)"),
         None if void => warn!("setup: two requests voided each other: nothing to confirm until their window passes"),
         None => {}
     }

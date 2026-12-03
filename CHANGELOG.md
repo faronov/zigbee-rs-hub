@@ -29,8 +29,9 @@ install instructions and the list of merged pull requests. A pre-release
   Wi-Fi password crosses it unencrypted: set up nearby and briefly), so
   the change goes with the page's request and waits up to 2 minutes for
   a confirmation on the hub, which applies exactly it: the button held
-  3–10 s (the S3's BOOT button; a short press stays permit join) or
-  `setup confirm` on the USB console. Any other request meanwhile
+  3–10 s (the S3's BOOT button; a short press stays permit join; only a
+  change waiting when the hold began counts) or `setup confirm` on the
+  USB console. Any other request meanwhile
   (another device or change, or the page's session from another device:
   address and DHCP lease's MAC) voids it for the rest of the 2 minutes,
   visibly on the page. The

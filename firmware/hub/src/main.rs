@@ -404,7 +404,7 @@ fn extension(words: &[&str]) -> Option<String> {
             None => "setup access point closed (it opens when the Wi-Fi has no address within 30 s of boot, 2 min with credentials)\r\n".into(),
         },
         #[cfg(feature = "app")]
-        ["setup", "confirm"] => match zrh_espapp::setup::press() {
+        ["setup", "confirm"] => match zrh_espapp::setup::press(0) {
             Some(what) => format!("confirmed: {what}, applied now\r\n"),
             None => "nothing to confirm (no setup page's change waits, or two requests voided each other)\r\n".into(),
         },

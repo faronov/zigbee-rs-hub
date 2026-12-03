@@ -25,7 +25,9 @@
 //! ([`gesture`]; a short press is always permit join), or types
 //! `setup confirm` on the USB console, within [`PRESS_WINDOW_MS`]
 //! ([`Proof::press`]), and that hold applies exactly the change waiting:
-//! no follow-up request a sniffer could race. Another request in the
+//! no follow-up request a sniffer could race. Only a change that was
+//! waiting when the hold **began** counts: one asked for during the hold
+//! (say right after the owner's expired) is voided, not applied. Another request in the
 //! window (another change, another page, or the same session from another
 //! station: its address and the MAC holding that address's DHCP lease,
 //! [`Peer`]) voids the waiting one for the rest of the window, a hold
@@ -198,7 +200,7 @@ impl ProofState {
 /// console), which applies exactly it.
 #[derive(Debug, Clone)]
 pub struct Proof<C> {
-    /// The change waiting for the confirmation, whose page, until.
+    /// The change waiting for the confirmation, whose page, asked when.
     pending: Option<(Peer, C, u64)>,
     /// The page whose change was confirmed, shown until.
     done: Option<(Peer, u64)>,
@@ -230,18 +232,27 @@ impl<C: PartialEq> Proof<C> {
             }
             None => {
                 self.done = None;
-                self.pending = Some((peer, change, now_ms + PRESS_WINDOW_MS));
+                self.pending = Some((peer, change, now_ms));
                 ProofState::Waiting
             }
         }
     }
 
-    /// The confirmation (the button held 3–10 s, `setup confirm`): the
-    /// waiting change, taken for the firmware to apply. None when nothing
-    /// waits, or during a conflict (it stays until its window passes).
-    pub fn press(&mut self, now_ms: u64) -> Option<C> {
+    /// The confirmation, `held_ms` after the hold began (the button held
+    /// 3–10 s; 0 for `setup confirm`): the waiting change, taken for the
+    /// firmware to apply. None when nothing waits, or during a conflict (it
+    /// stays until its window passes). A change asked for after the hold
+    /// began is not the one the owner holds the button for: voided, as a
+    /// conflict.
+    pub fn press(&mut self, now_ms: u64, held_ms: u64) -> Option<C> {
         self.expire(now_ms);
         if self.void_until.is_some() {
+            return None;
+        }
+        let began = now_ms.saturating_sub(held_ms);
+        if self.pending.as_ref().is_some_and(|(_, _, asked)| *asked > began) {
+            self.pending = None;
+            self.void_until = Some(now_ms + PRESS_WINDOW_MS);
             return None;
         }
         let (peer, change, _) = self.pending.take()?;
@@ -279,7 +290,7 @@ impl<C: PartialEq> Proof<C> {
     }
 
     fn expire(&mut self, now_ms: u64) {
-        if self.pending.as_ref().is_some_and(|(_, _, t)| now_ms >= *t) {
+        if self.pending.as_ref().is_some_and(|(_, _, asked)| now_ms >= asked + PRESS_WINDOW_MS) {
             self.pending = None;
         }
         if self.done.is_some_and(|(_, t)| now_ms >= t) {
@@ -444,20 +455,20 @@ mod tests {
     fn the_hold_applies_the_change_the_page_asked_for() {
         let mut p = Proof::default();
         assert_eq!(p.state(0, A), ProofState::None);
-        assert_eq!(p.press(0), None, "a confirmation with no page waiting applies nothing");
+        assert_eq!(p.press(0, 0), None, "a confirmation with no page waiting applies nothing");
         assert_eq!(p.request(1000, A, HOME), ProofState::Waiting);
         assert!(p.waiting(2000));
         assert_eq!(p.pending(2000), Some(&HOME));
         // The page polls; asking the same again changes nothing.
         assert_eq!(p.request(2000, A, HOME), ProofState::Waiting);
-        assert_eq!(p.press(3000), Some(HOME));
+        assert_eq!(p.press(3000, 0), Some(HOME));
         assert_eq!(p.state(3000, A), ProofState::Done);
         assert!(!p.waiting(3000));
         // One confirmation, one change: a second hold applies nothing.
-        assert_eq!(p.press(4000), None);
+        assert_eq!(p.press(4000, 0), None);
         // A change waits PRESS_WINDOW_MS for its confirmation.
         p.request(5000, A, HOME);
-        assert_eq!(p.press(5000 + PRESS_WINDOW_MS), None);
+        assert_eq!(p.press(5000 + PRESS_WINDOW_MS, 0), None);
         assert_eq!(p.state(5000 + PRESS_WINDOW_MS, A), ProofState::None);
     }
 
@@ -474,13 +485,37 @@ mod tests {
             p.request(0, A, HOME);
             assert_eq!(p.request(1000, who, change), ProofState::Conflict, "{who:?} {change}");
             assert_eq!(p.state(1000, A), ProofState::Conflict);
-            assert_eq!(p.press(2000), None, "{who:?} {change}");
+            assert_eq!(p.press(2000, 0), None, "{who:?} {change}");
             // The conflict stays until its window passes, a hold included.
             assert_eq!(p.request(3000, A, HOME), ProofState::Conflict);
-            assert_eq!(p.press(4000), None);
+            assert_eq!(p.press(4000, 0), None);
             assert_eq!(p.request(1000 + PRESS_WINDOW_MS, A, HOME), ProofState::Waiting);
-            assert_eq!(p.press(2000 + PRESS_WINDOW_MS), Some(HOME));
+            assert_eq!(p.press(2000 + PRESS_WINDOW_MS, 0), Some(HOME));
         }
+    }
+
+    /// The owner asked at 0 and holds from 115 s; the request expires at
+    /// 120 s, a sniffer asks for its own change at 121 s, the owner
+    /// releases at 124 s: the hold began before that change existed, so it
+    /// is voided, not applied. A change waiting before the hold began is.
+    #[test]
+    fn a_change_asked_for_during_the_hold_is_not_applied() {
+        let mut p = Proof::default();
+        p.request(0, A, HOME);
+        assert_eq!(p.request(121 * S, B, OTHER), ProofState::Waiting);
+        assert_eq!(p.press(124 * S, 9 * S), None);
+        assert_eq!(p.state(124 * S, A), ProofState::Conflict);
+        assert_eq!(p.pending(124 * S), None);
+        // Within one window: asked at 5 s, the hold from 3 s to 8 s.
+        let mut p = Proof::default();
+        p.request(5 * S, A, HOME);
+        assert_eq!(p.press(8 * S, 5 * S), None);
+        // Asked at 5 s, held from 6 s: applied; the console (no hold) too.
+        let mut p = Proof::default();
+        p.request(5 * S, A, HOME);
+        assert_eq!(p.press(10 * S, 4 * S), Some(HOME));
+        p.request(11 * S, A, OTHER);
+        assert_eq!(p.press(11 * S, 0), Some(OTHER));
     }
 
     /// While another station's change waits, every other page sees it:
@@ -493,7 +528,7 @@ mod tests {
         assert_eq!(p.state(1000, B), ProofState::Waiting);
         // The owner's own request then voids the stranger's.
         assert_eq!(p.request(2000, A, HOME), ProofState::Conflict);
-        assert_eq!(p.press(3000), None);
+        assert_eq!(p.press(3000, 0), None);
         p.reset();
         assert!(!p.waiting(0));
     }

@@ -300,7 +300,7 @@ fn command(words: &[&str]) -> String {
         ["wifi", "set", ssid, rest @ ..] => stored(net::configure(ssid, &rest.join(" ")), "stored; used now"),
         ["wifi", "clear"] => stored(net::clear(), "Wi-Fi credentials removed"),
         ["setup"] => setup_text(),
-        ["setup", "confirm"] => match zrh_espapp::setup::press() {
+        ["setup", "confirm"] => match zrh_espapp::setup::press(0) {
             Some(what) => format!("confirmed: {what}, applied now\r\n"),
             None => "nothing to confirm (no setup page's change waits, or two requests voided each other)\r\n".into(),
         },

@@ -195,7 +195,7 @@ fn run(app: Option<App>, modem: Modem<'static>, on_up: Box<dyn Fn(bool) + Send>)
                     (false, Some(since)) => {
                         w.down_since = None;
                         let ms = since.elapsed().as_millis() as u64;
-                        if gesture(ms) == Gesture::SetupConfirm && zrh_espapp::setup::press().is_none() {
+                        if gesture(ms) == Gesture::SetupConfirm && zrh_espapp::setup::press(ms).is_none() {
                             info!("setup: BOOT held for {ms} ms: no setup page's change waits for a confirmation");
                         }
                     }

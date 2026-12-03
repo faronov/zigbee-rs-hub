@@ -269,7 +269,7 @@ pub fn start(board: &BoardProfile) {
                                 short_press();
                             }
                             Gesture::SetupConfirm => {
-                                if let Some(what) = zrh_espapp::setup::press() {
+                                if let Some(what) = zrh_espapp::setup::press(ms) {
                                     info!("button: held for {ms} ms: the setup page's change confirmed ({what})");
                                     flash_until = Instant::now() + Duration::from_secs(1);
                                 } else {
