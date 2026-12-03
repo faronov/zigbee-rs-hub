@@ -214,9 +214,100 @@ pub struct SimState {
     /// Config `0x000D` `concentrator` mode (`SYS_GET_CONFIG`): 2 high-RAM,
     /// the full-capacity images' default; 0 off, as on the `compact` tier.
     pub concentrator_mode: u8,
+    /// Advertise `INSTALL_KEYS` (capability bit 27, capacity 22
+    /// [`SIM_INSTALL_KEY_TABLE`]) and take `SEC_SET_INSTALL_KEY` and
+    /// `NWK_PERMIT_JOIN` flags bit 1; `false`: an NCP before them, which
+    /// answers the command `UNSUPPORTED_COMMAND` and ignores the flag.
+    pub install_codes: bool,
+    /// The trust center's install-key table (RAM: a reboot,
+    /// `NWK_LEAVE_RESET`, `NWK_FORM` and a restore drop it).
+    pub install_keys: Vec<SimInstallKey>,
+    /// The open window admits devices with an install key only.
+    pub codes_only: bool,
+    /// The window the last `NWK_PERMIT_JOIN` opened.
+    pub permit_until: Option<Instant>,
 }
 
+/// One entry of the simulated trust center's install-key table.
+#[derive(Clone)]
+pub struct SimInstallKey {
+    /// The device.
+    pub ieee: u64,
+    /// Its link key.
+    pub key: [u8; 16],
+    /// When the entry goes.
+    pub until: Instant,
+    /// The device associated and was admitted with the key.
+    pub admitted: bool,
+}
+
+/// Without the key.
+impl std::fmt::Debug for SimInstallKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "SimInstallKey({:016X}, admitted {})", self.ieee, self.admitted)
+    }
+}
+
+/// Entries of the simulated install-key table (capacity 22), as the
+/// zigbee-rs NCP's.
+pub const SIM_INSTALL_KEY_TABLE: usize = 8;
+
+/// The well-known trust center link key.
+pub const ZIGBEE_ALLIANCE_09: [u8; 16] = *b"ZigBeeAlliance09";
+
 impl SimState {
+    /// Joining is open.
+    pub fn permit_open(&self) -> bool {
+        self.permit_until.is_some_and(|t| Instant::now() < t)
+    }
+
+    /// The live install-key entries (expired ones go).
+    fn live_keys(&mut self) -> &mut Vec<SimInstallKey> {
+        let now = Instant::now();
+        self.install_keys.retain(|k| k.until > now);
+        &mut self.install_keys
+    }
+
+    /// The network or the RAM is gone: the install keys and the window's
+    /// policy with it.
+    fn drop_install_keys(&mut self) {
+        self.install_keys.clear();
+        self.codes_only = false;
+        self.permit_until = None;
+    }
+
+    /// `SEC_SET_INSTALL_KEY` as the zigbee-rs NCP takes it.
+    fn set_install_key(&mut self, payload: &[u8]) -> Status {
+        use crate::install_key::{MAX_TTL_S, SecSetInstallKey};
+        let Ok(r) = zigbee_zrhp::codec::Reader::new(payload).read::<SecSetInstallKey>() else {
+            return Status::InvalidParameter;
+        };
+        let ieee = r.ieee.to_u64();
+        if ieee == 0 || ieee == u64::MAX || r.ttl_s > MAX_TTL_S {
+            return Status::InvalidParameter;
+        }
+        if r.ttl_s == 0 {
+            self.live_keys().retain(|k| k.ieee != ieee);
+            return Status::Success;
+        }
+        if r.key == [0; 16] {
+            return Status::InvalidParameter;
+        }
+        if self.network_state != 2 {
+            return Status::InvalidState;
+        }
+        let until = Instant::now() + Duration::from_secs(r.ttl_s.into());
+        let keys = self.live_keys();
+        if let Some(k) = keys.iter_mut().find(|k| k.ieee == ieee) {
+            *k = SimInstallKey { ieee, key: r.key, until, admitted: false };
+        } else if keys.len() >= SIM_INSTALL_KEY_TABLE {
+            return Status::NoSpace;
+        } else {
+            keys.push(SimInstallKey { ieee, key: r.key, until, admitted: false });
+        }
+        Status::Success
+    }
+
     /// A unicast indication of a device behind routers comes from its last
     /// relay.
     fn relay(&self, payload: &mut [u8]) {
@@ -374,6 +465,10 @@ impl SimNcp {
             paths: Vec::new(),
             route_records: false,
             concentrator_mode: 2,
+            install_codes: true,
+            install_keys: Vec::new(),
+            codes_only: false,
+            permit_until: None,
         }));
         let inject = Arc::new(Mutex::new(Vec::new()));
         let sim = Self {
@@ -455,6 +550,62 @@ impl SimNcp {
         }
     }
 
+    /// The install keys the trust center holds now: `(ieee, key)`.
+    pub fn install_keys(&self) -> Vec<(u64, [u8; 16])> {
+        self.with(|s| s.live_keys().iter().map(|k| (k.ieee, k.key)).collect())
+    }
+
+    /// The trust center's answer to a device `ieee` joining with the link
+    /// key `key` (a MAC association, direct or through a router): `None`
+    /// refused (joining closed, or open to install codes only and no entry
+    /// for `ieee`), else whether the device could read the network key,
+    /// sent under its install key if the trust center holds one, else
+    /// under the well-known key.
+    pub fn tc_admits(&self, ieee: u64, key: [u8; 16]) -> Option<bool> {
+        self.with(|s| {
+            if !s.permit_open() {
+                return None;
+            }
+            let own = s.live_keys().iter().find(|k| k.ieee == ieee).map(|k| k.key);
+            if s.codes_only && own.is_none() {
+                return None;
+            }
+            Some(own.unwrap_or(ZIGBEE_ALLIANCE_09) == key)
+        })
+    }
+
+    /// A device associates (`EVT_DEVICE_JOINED`, join type 0, parent the
+    /// coordinator): refused (decision 1) while joining is open to install
+    /// codes only and the trust center holds no key of `ieee`, else
+    /// admitted (its entry marked so). Joining need not be open: the
+    /// simulated devices' scripted joins come without a window. `true`
+    /// when admitted.
+    pub fn associate(&self, ieee: u64, nwk: u16) -> bool {
+        let admitted = self.with(|s| {
+            let codes_only = s.codes_only && s.permit_open();
+            match s.live_keys().iter_mut().find(|k| k.ieee == ieee) {
+                Some(k) => {
+                    k.admitted = true;
+                    true
+                }
+                None => !codes_only,
+            }
+        });
+        let e = zigbee_zrhp::msg::network::EvtDeviceJoined {
+            nwk,
+            ieee: Ieee::from_u64(ieee),
+            parent_nwk: 0,
+            join_type: 0,
+            capability: 0x8E,
+            decision: u8::from(!admitted),
+        };
+        let mut b = vec![0u8; 32];
+        let n = zigbee_zrhp::codec::encode_into(&e, &mut b).unwrap();
+        b.truncate(n);
+        self.inject_event(ids::EVT_DEVICE_JOINED, b);
+        admitted
+    }
+
     /// An `EVT_LOG_RECORD` (LOG endpoint: sent once the host grants it
     /// credit).
     pub fn log_record(&self, level: u8, text: &str) {
@@ -490,6 +641,7 @@ impl SimNcp {
             s.trial = false;
         }
         s.endpoints.clear();
+        s.drop_install_keys();
         s.staging = None;
         s.nwk_limit += STRIDE;
         s.aps_limit += STRIDE;
@@ -667,6 +819,9 @@ impl SimNcp {
                     capacities.push(Capacity { id: capacity::TX_POWER_MIN_DBM, value: i32::from(min) as u32 });
                     capacities.push(Capacity { id: capacity::TX_POWER_MAX_DBM, value: i32::from(max) as u32 });
                 }
+                if s.install_codes {
+                    capacities.push(Capacity { id: crate::install_key::INSTALL_KEY_TABLE, value: SIM_INSTALL_KEY_TABLE as u32 });
+                }
                 ok(encode!(SysNegotiateRsp {
                     major: 1,
                     minor: 0,
@@ -677,7 +832,8 @@ impl SimNcp {
                         | if s.unsupported.contains(&ids::NWK_ENERGY_SCAN) { 0 } else { caps::ENERGY_SCAN }
                         | if s.unsupported.contains(&ids::NWK_SET_TX_POWER) { 0 } else { caps::TX_POWER }
                         | if s.child_polls { caps::CHILD_POLL_EVENTS } else { 0 }
-                        | if s.route_records { crate::driver::NCP_ROUTE_RECORD_EVENTS } else { 0 },
+                        | if s.route_records { crate::driver::NCP_ROUTE_RECORD_EVENTS } else { 0 }
+                        | if s.install_codes { crate::install_key::INSTALL_KEYS } else { 0 },
                     capacities: List::new(&capacities),
                     fw: Bytes8(b"sim-ncp 0.1.0"),
                     build_id: [0x51; 8],
@@ -721,6 +877,7 @@ impl SimNcp {
                 if s.network_state != 0 {
                     status(Status::InvalidState)
                 } else {
+                    s.drop_install_keys();
                     let form: NwkForm = m.decode().unwrap();
                     s.pan_id = form.pan_id;
                     s.ext_pan_id = form.ext_pan_id;
@@ -826,6 +983,7 @@ impl SimNcp {
                 ok(encode!(NwkSetTxPowerRsp { applied_dbm: s.tx_power }))
             }
             ids::NWK_LEAVE_RESET => {
+                s.drop_install_keys();
                 s.network_state = 0;
                 s.pan_id = 0;
                 s.ext_pan_id = [0; 8];
@@ -977,6 +1135,7 @@ impl SimNcp {
                         s.aps_limit = s.aps_limit.max(aps_fc.saturating_add(aps_margin));
                         s.network_state = 2;
                         s.restored = Some(stream);
+                        s.drop_install_keys();
                         ok(encode!(BkpRestoreCommitRsp {
                             nwk_fc_start: s.nwk_limit,
                             aps_fc_start: s.aps_limit,
@@ -993,6 +1152,9 @@ impl SimNcp {
             }
             ids::NWK_PERMIT_JOIN => {
                 let p: NwkPermitJoin = m.decode().unwrap();
+                s.permit_until = (p.duration_s > 0).then(|| Instant::now() + Duration::from_secs(p.duration_s.into()));
+                // An NCP without INSTALL_KEYS ignores flags bit 1.
+                s.codes_only = s.install_codes && p.duration_s > 0 && p.flags & crate::install_key::PERMIT_INSTALL_CODES_ONLY != 0;
                 if !s.silent_permit_join {
                     actions.push((Duration::from_millis(5), event(&EvtPermitJoinState { remaining_s: p.duration_s })));
                 }
@@ -1253,6 +1415,11 @@ impl SimNcp {
             ids::FW_ABORT => {
                 s.staging = None;
                 status(Status::Success)
+            }
+            crate::install_key::SEC_SET_INSTALL_KEY if s.install_codes => {
+                s.log.push((m.header.msg_id, m.payload.to_vec()));
+                let st = s.set_install_key(m.payload);
+                status(st)
             }
             _ => status(Status::UnsupportedCommand),
         };

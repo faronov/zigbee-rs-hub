@@ -10,7 +10,9 @@
 //! 3. network: adopt the NCP's network into an empty store, refuse to touch
 //!    a network that does not match the stored one, `NWK_INIT` with the
 //!    frame-counter floors of the checkpoint log (`last + 9 × fc_stride`);
-//! 4. replay: host endpoints, the open permit-join remainder;
+//! 4. replay: host endpoints, the install codes waiting for their devices
+//!    (`icodes`: the NCP keeps them in RAM), the open permit-join remainder
+//!    (open to install codes only if it was);
 //! 5. `TBL_SYNC` with the store's epochs;
 //! 6. NCP firmware: confirm the hub's own trial image (`FW_CONFIRM` after
 //!    the resume), report a rollback;
@@ -45,6 +47,7 @@ use zigbee_zrhp::types::Status;
 use crate::coord::owner;
 use crate::driver::{self, CallOpts, Client, Confirm, DriverConfig, DriverEvent, Error, Message, NcpSession, SessionState};
 use crate::fw::{self, FwImage, FwSource, Slot, slot_state};
+use crate::install_key::{INSTALL_KEYS, permit_flags};
 use crate::store::{Change, DeviceRecord, EndpointRecord, FcRecord, FwPending, JournalStats, Meta, NetworkRecord, Store};
 use crate::store::state::device_flags;
 use crate::transport::{Line, NcpControl, PortRx, PortTx};
@@ -54,6 +57,8 @@ mod netops;
 pub use netops::{ChannelChange, EnergyChannel, RestoreOptions, RestoreReport, TX_POWER_KEY, end_record};
 #[path = "ncplog.rs"]
 mod ncplog;
+#[path = "icodes.rs"]
+mod icodes;
 pub use ncplog::{LOG_KEY, NcpLogStats};
 
 /// Fallback `fc_stride` (spec 8.4: `0x400`).
@@ -336,6 +341,8 @@ struct Inner {
     remote: Option<Arc<dyn hub_coord::watchdog::RemoteLink>>,
     /// [`HubConfig::pump_stack`].
     pump_stack: usize,
+    /// Install codes waiting for their devices (`icodes`).
+    icodes: Mutex<icodes::InstallCodes>,
 }
 
 /// The running hub core. Cheap to clone.
@@ -408,6 +415,7 @@ impl Hub {
             holds: Holds::default(),
             remote: cfg.remote,
             pump_stack: cfg.pump_stack,
+            icodes: Mutex::default(),
         });
         let hub = Hub { inner };
         let worker = hub.clone();
@@ -564,7 +572,10 @@ impl Hub {
             DriverEvent::PeerReset { .. } | DriverEvent::LinkLost { .. } | DriverEvent::LinkUp(_) => {
                 self.update(|_| {});
             }
-            DriverEvent::Tick => self.watchdog_tick(),
+            DriverEvent::Tick => {
+                self.watchdog_tick();
+                self.install_codes_tick();
+            }
             DriverEvent::Stopped => return false,
         }
         true
@@ -830,10 +841,22 @@ impl Hub {
             for ep in &endpoints {
                 self.send_endpoint(ep, true)?;
             }
+            // Before the window: the device of a code may be joining.
+            self.replay_install_codes(negotiated)?;
             let remaining = self.inner.permit_until.lock().unwrap().and_then(|t| t.checked_duration_since(Instant::now()));
             if let Some(left) = remaining {
                 let secs = left.as_secs().clamp(1, 254) as u8;
-                c.call(&NwkPermitJoin { duration_s: secs, target: 0xFFFC, flags: 1 }, self.opts(Duration::from_secs(5)))?;
+                let only = self.window_only();
+                if only && !negotiated.has(INSTALL_KEYS) {
+                    // This NCP would ignore flags bit 1: open to everyone.
+                    warn!("hub: joining was open to install codes only, which this NCP cannot limit it to: not reopened");
+                    *self.inner.permit_until.lock().unwrap() = None;
+                    self.set_window_only(false);
+                    self.update(|s| s.permit_join_s = 0);
+                } else {
+                    let flags = permit_flags(only);
+                    c.call(&NwkPermitJoin { duration_s: secs, target: 0xFFFC, flags }, self.opts(Duration::from_secs(5)))?;
+                }
             }
         }
         if policy.replay {
@@ -1068,6 +1091,7 @@ impl Hub {
                 }
             }
             ids::EVT_DEVICE_JOINED => {
+                self.install_codes_event(m);
                 if let Ok(e) = m.decode::<EvtDeviceJoined>() {
                     info!("hub: device {:02X?} 0x{:04X} joined (decision {})", e.ieee.0, e.nwk, e.decision);
                     if e.decision == 0 {
@@ -1123,9 +1147,13 @@ impl Hub {
                     self.update(|s| s.permit_join_s = e.remaining_s);
                     if e.remaining_s == 0 {
                         *self.inner.permit_until.lock().unwrap() = None;
+                        // The window closed, and its install-codes-only policy with it.
+                        self.set_window_only(false);
                     }
                 }
             }
+            // A Device_annce uses its device's install code up.
+            ids::EVT_APS_DATA_INDICATION => self.install_codes_event(m),
             ids::EVT_TBL_EPOCH_CHANGED => {
                 if let Some(epoch) = m.payload.get(..4) {
                     let epoch = u32::from_le_bytes(epoch.try_into().unwrap());
@@ -1251,6 +1279,8 @@ impl Hub {
             nwk_manager: 0,
         };
         let opts = CallOpts { confirm: Some(Confirm::network_state(Duration::from_secs(60))), ..CallOpts::default() };
+        // The NCP drops its install keys with the old network.
+        self.install_codes_clear();
         let outcome = self.inner.client.call_raw(NwkForm::ID, &driver::encode_body(&body)?, opts)?;
         let ev: EvtNetworkState = outcome.confirm.as_ref().ok_or(Error::Codec)?.decode()?;
         if ev.state != 2 {
@@ -1283,10 +1313,7 @@ impl Hub {
     /// Open joining on the whole network (TC significance) for `secs`; the
     /// remainder is replayed after an NCP restart.
     pub fn permit_join(&self, secs: u8) -> Result<(), Error> {
-        self.inner.client.call(&NwkPermitJoin { duration_s: secs, target: 0xFFFC, flags: 1 }, CallOpts::default())?;
-        *self.inner.permit_until.lock().unwrap() =
-            (secs > 0).then(|| Instant::now() + Duration::from_secs(secs.into()));
-        Ok(())
+        self.permit_join_with(secs, None, false)
     }
 
     /// Run `f` on the host store (also used for the application's
@@ -1372,14 +1399,30 @@ impl Hub {
     /// `NWK_PERMIT_JOIN` on one router (`Some(nwk)`, not replayed) or the
     /// whole network (`None`, as [`permit_join`](Self::permit_join)).
     pub fn permit_join_on(&self, secs: u8, target: Option<u16>) -> Result<(), Error> {
-        match target {
-            None => self.permit_join(secs),
-            Some(t) => self
-                .inner
-                .client
-                .call(&NwkPermitJoin { duration_s: secs, target: t, flags: 1 }, CallOpts::default())
-                .map(|_| ()),
+        self.permit_join_with(secs, target, false)
+    }
+
+    /// [`permit_join_on`](Self::permit_join_on); `codes_only` (with
+    /// `secs` > 0): the trust center admits only devices with an install
+    /// code ([`Hub::install_code_add`]) while the window lasts (flags bit
+    /// 1, replayed with the window's remainder). Only an NCP with
+    /// capability bit 27 (`INSTALL_KEYS`) honours the bit (an older one
+    /// would open joining to every device): without it nothing is sent
+    /// and the answer is `UNSUPPORTED_COMMAND`.
+    pub fn permit_join_with(&self, secs: u8, target: Option<u16>, codes_only: bool) -> Result<(), Error> {
+        let only = codes_only && secs > 0;
+        if only && !self.ncp_has(INSTALL_KEYS) {
+            return Err(Error::Status(Status::UnsupportedCommand));
         }
+        let body = NwkPermitJoin { duration_s: secs, target: target.unwrap_or(0xFFFC), flags: permit_flags(only) };
+        self.inner.client.call(&body, CallOpts::default())?;
+        // The trust center's policy is the last accepted request's.
+        self.set_window_only(only);
+        if target.is_none() {
+            *self.inner.permit_until.lock().unwrap() =
+                (secs > 0).then(|| Instant::now() + Duration::from_secs(secs.into()));
+        }
+        Ok(())
     }
 
     /// `NWK_GROUP_MEMBERSHIP` (`op` 1 add, 2 remove, 3 clear) of a host

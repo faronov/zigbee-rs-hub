@@ -41,9 +41,9 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use hub_coord::{
-    ApsDst, BackendConfig, CoordError, CoordEvent, CoordStatus, Coordinator, EndpointConfig,
-    EventQueue, Inventory, InventoryDevice, Progress, RadioControl, Reply, Request, RequestId,
-    SessionEvent, Terminal,
+    ApsDst, BackendConfig, BackendKind, Code, CoordError, CoordEvent, CoordStatus, Coordinator,
+    EndpointConfig, EventQueue, Inventory, InventoryDevice, Kind, Progress, RadioControl, Reply,
+    Request, RequestId, SessionEvent, Terminal,
 };
 use log::{debug, info, warn};
 use zigbee_zrhp::msg::ids;
@@ -57,6 +57,7 @@ use super::error::{
 use super::status::{self, Facts};
 use crate::Hub;
 use crate::driver::{CallOpts, Confirm, Error, Message, Outcome, SessionState, Ticket};
+use crate::install_key::INSTALL_KEYS;
 use crate::store::EndpointRecord;
 
 /// Stack of the `zrhp-pump` thread. It makes the control calls the
@@ -116,6 +117,8 @@ enum Cmd {
     PermitJoin {
         secs: u8,
         target: Option<u16>,
+        /// Open to install codes only.
+        only: bool,
     },
     Inventory,
 }
@@ -294,27 +297,50 @@ impl ZrhpCoordinator {
                 nwk: nwk.unwrap_or(0xFFFF),
                 ieee: Ieee::from_u64(ieee).0,
             },
-            // The zigbee-rs trust center takes no install-code keys yet
-            // (`docs/install-codes.md`, ZRHP follow-up).
             Request::PermitJoin {
-                install_codes_only: true,
-                duration_s: 1..,
-                ..
-            } => {
-                return Err(CoordError::described(
-                    CoordError::Unsupported,
-                    "the zigbee-rs NCP takes no install codes yet: joining cannot be limited to them",
-                ));
-            }
-            Request::PermitJoin {
-                duration_s, target, ..
-            } => Cmd::PermitJoin {
-                secs: duration_s,
+                duration_s,
                 target,
-            },
+                install_codes_only,
+            } => {
+                let only = install_codes_only && duration_s > 0;
+                if only {
+                    self.codes_only_check()?;
+                }
+                Cmd::PermitJoin {
+                    secs: duration_s,
+                    target,
+                    only,
+                }
+            }
             Request::DeviceInventory => Cmd::Inventory,
             Request::Aps(_) => unreachable!(),
         })
+    }
+
+    /// Joining may open to install codes only (`docs/install-codes.md`):
+    /// the NCP has capability bit 27 (an older one ignores the flag: it
+    /// would open to every device) and a code waits for its device.
+    fn codes_only_check(&self) -> Result<(), CoordError> {
+        if !self.hub.ncp_has(INSTALL_KEYS) {
+            return Err(CoordError::described(
+                CoordError::Unsupported,
+                "this zigbee-rs NCP takes no install codes (capability bit 27): joining cannot be limited to them",
+            ));
+        }
+        if self.hub.install_codes().is_empty() {
+            return Err(CoordError::described(
+                CoordError::Backend {
+                    code: Code {
+                        backend: BackendKind::Zrhp,
+                        value: 0,
+                        text: None,
+                    },
+                    kind: Kind::InvalidState,
+                },
+                "no install code waits for its device: add one before opening joining to install codes only",
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -817,7 +843,9 @@ impl Pump {
                 endpoint,
             } => control_outcome(hub.group_membership(op, group, endpoint)),
             Cmd::Remove { nwk, ieee } => control_outcome(hub.purge_device(nwk, ieee)),
-            Cmd::PermitJoin { secs, target } => control_outcome(hub.permit_join_on(secs, target)),
+            Cmd::PermitJoin { secs, target, only } => {
+                control_outcome(hub.permit_join_with(secs, target, only))
+            }
             Cmd::Inventory => match hub.ncp_devices() {
                 Ok(inv) => Terminal::Done(Reply::Inventory(Box::new(inventory(inv)))),
                 Err(e @ Error::Status(_)) => Terminal::Refused(coord_error(e)),
@@ -1318,6 +1346,72 @@ mod tests {
             target: None,
             install_codes_only: false,
         }
+    }
+
+    /// Joining opens to install codes only (`docs/install-codes.md`) with
+    /// a code waiting, as `NWK_PERMIT_JOIN` flags bit 1; without one the
+    /// request is refused at once (`InvalidState`), and on an NCP without
+    /// capability bit 27 too (`Unsupported`: it would ignore the bit), as
+    /// the capabilities say. Closing never needs either.
+    #[test]
+    fn joining_opens_to_install_codes_only_on_an_ncp_with_them() {
+        let (hub, sim, mut coord, q) = rig();
+        let epoch = events_until(&q, |e| up(e).is_some())
+            .iter()
+            .find_map(up)
+            .unwrap();
+        let caps = coord.status().caps.unwrap();
+        assert!(caps.install_codes.keys && caps.install_codes.only_policy);
+        let only = |duration_s| Request::PermitJoin {
+            duration_s,
+            target: None,
+            install_codes_only: true,
+        };
+        let e = coord.submit(only(60), None).unwrap_err();
+        assert!(
+            matches!(
+                e.meaning(),
+                CoordError::Backend {
+                    kind: Kind::InvalidState,
+                    ..
+                }
+            ),
+            "{e:?}"
+        );
+        assert!(e.to_string().contains("no install code waits"), "{e}");
+        hub.install_code_add(0x5A52_5300_0000_00C1, [0xA5; 16], Duration::from_secs(600))
+            .unwrap();
+        for (req, flags) in [(only(60), 0x03), (only(0), 0x01), (permit_join(), 0x01)] {
+            let id = coord.submit(req, None).unwrap();
+            let evs = events_until(&q, |e| done(e, id));
+            assert!(
+                evs.iter().any(|e| matches!(e, CoordEvent::Done { id: i, t: Terminal::Done(Reply::None) } if *i == id)),
+                "{evs:?}"
+            );
+            let last = sim.with(|s| {
+                s.trace
+                    .as_ref()
+                    .unwrap()
+                    .iter()
+                    .rev()
+                    .find(|(m, _)| *m == ids::NWK_PERMIT_JOIN)
+                    .map(|(_, p)| p[3])
+            });
+            assert_eq!(last, Some(flags));
+        }
+        // The NCP restarts as an image without install keys.
+        sim.with(|s| s.install_codes = false);
+        sim.reboot();
+        events_until(&q, |e| up(e).is_some_and(|e| e != epoch));
+        let caps = coord.status().caps.unwrap();
+        assert!(!caps.install_codes.keys && !caps.install_codes.only_policy);
+        let e = coord.submit(only(60), None).unwrap_err();
+        assert_eq!(e.meaning(), &CoordError::Unsupported, "{e:?}");
+        let id = coord.submit(only(0), None).unwrap();
+        events_until(&q, |e| done(e, id));
+        drop(coord);
+        hub.shutdown();
+        sim.stop();
     }
 
     fn outcomes(evs: &[CoordEvent]) -> Vec<(RequestId, Terminal)> {

@@ -79,7 +79,8 @@ trait SimLink: Send + Sync {
     /// come from the last relay where the NCP names the last hop.
     fn route(&self, src: u16, ieee: u64, relays: &[u16]);
     /// Install-code keys the trust center holds now (EZSP: its transient
-    /// keys but the wildcard; ZNP: its install code entries).
+    /// keys but the wildcard; ZNP: its install code entries; ZRHP: its
+    /// install-key table).
     fn install_keys(&self) -> Vec<(u64, [u8; 16])> {
         Vec::new()
     }
@@ -151,6 +152,10 @@ impl SimLink for Zrhp {
             let last = s.trace.iter().flatten().rev().find(|(id, _)| *id == zigbee_zrhp::msg::ids::NWK_PERMIT_JOIN);
             last.is_some_and(|(_, p)| p[0] > 0)
         })
+    }
+
+    fn install_keys(&self) -> Vec<(u64, [u8; 16])> {
+        self.sim.install_keys()
     }
 
     fn groups(&self) -> Vec<u16> {
@@ -464,7 +469,12 @@ impl Rig {
     }
 
     fn zrhp_with(store: Store, formed: bool) -> Rig {
-        let r = crate::tests::rig(store);
+        Rig::zrhp_prepared(store, formed, |_| {})
+    }
+
+    /// ZRHP on a simulated NCP set up by `prepare` before the host connects.
+    fn zrhp_prepared(store: Store, formed: bool, prepare: impl FnOnce(&hub_ncp::sim::SimNcp)) -> Rig {
+        let r = crate::tests::rig_with(store, prepare);
         if formed {
             r.ncp.form(hub_ncp::FormRequest { channel_mask: 1 << 15, ..hub_ncp::FormRequest::default() }).unwrap();
         }
@@ -1085,37 +1095,20 @@ fn maintenance_lists_what_the_backend_runs() {
     }
 }
 
-/// Install codes (`docs/install-codes.md`) through the API: `hub/info`
-/// says which backends take them; a CSA QR text's code reaches the EZSP
-/// and ZNP trust centers as its derived key, joining opens to install
-/// codes only, the code is listed and removed again; ZRHP refuses both.
+/// Install codes (`docs/install-codes.md`) through the API, on every
+/// backend: `hub/info` lists them, a CSA QR text's code reaches the trust
+/// center as its derived key (ZRHP: `SEC_SET_INSTALL_KEY`), joining opens
+/// to install codes only, the code is listed and removed again; a bad CRC
+/// is refused.
 #[test]
 fn install_codes_through_the_api() {
-    const QR: &str = "Z:0017880108A1B2C3$I:83FED3407A939723A5C639B26916D505C3B5%G$M:1";
-    const KEY: [u8; 16] = [0x66, 0xB6, 0x90, 0x09, 0x81, 0xE1, 0xEE, 0x3C, 0xA4, 0x20, 0x6B, 0x6B, 0x86, 0x1C, 0x02, 0xBB];
-    const DEV: u64 = 0x0017_8801_08A1_B2C3;
     for &kind in ALL {
         let rig = Rig::new(kind, true);
         let (sid, rx) = session(&rig.app);
-        let mut maintenance = Vec::new();
-        wait(&format!("{kind:?}: maintenance in hub/info"), || {
-            let hub = call(&rig.app, sid, &rx, 1, json!({"type": "hub/info"}));
-            maintenance = ok(&hub)["maintenance"].as_array().cloned().unwrap_or_default();
-            !maintenance.is_empty()
-        });
-        let supported = kind != Kind::Zrhp;
-        assert_eq!(maintenance.contains(&json!("install_codes")), supported, "{kind:?}: {maintenance:?}");
-        assert_eq!(maintenance.contains(&json!("install_code_only")), supported, "{kind:?}");
-        let add = call(&rig.app, sid, &rx, 2, json!({"type": "network/install_code/add", "code": QR, "ttl_s": 600}));
-        let only = json!({"type": "network/permit_join", "duration_s": 60, "install_code_only": true});
-        if !supported {
-            assert_eq!(add["error"]["code"], "unsupported", "{add}");
-            let pj = call(&rig.app, sid, &rx, 3, only);
-            assert_eq!(pj["error"]["code"], "unsupported", "{pj}");
-            assert!(!rig.link.permit_open());
-            rig.finish();
-            continue;
-        }
+        let maintenance = maintenance(&rig.app, sid, &rx);
+        assert!(maintenance.contains(&json!("install_codes")), "{kind:?}: {maintenance:?}");
+        assert!(maintenance.contains(&json!("install_code_only")), "{kind:?}");
+        let add = call(&rig.app, sid, &rx, 2, json!({"type": "network/install_code/add", "code": IC_QR, "ttl_s": 600}));
         let r = ok(&add);
         assert_eq!((r["device"].as_str(), r["format"].as_str(), r["code_bytes"].as_u64()), (Some("zb:0017880108a1b2c3"), Some("csa_qr"), Some(16)), "{kind:?}");
         let bad = call(&rig.app, sid, &rx, 4, json!({"type": "network/install_code/add", "ieee": "0017880108A1B2C3", "code": "83FED3407A939723A5C639B26916D505C3B4"}));
@@ -1125,9 +1118,9 @@ fn install_codes_through_the_api() {
         assert_eq!(codes.len(), 1);
         assert_eq!(codes[0]["device"], "zb:0017880108a1b2c3");
         assert!(!list.to_string().to_lowercase().contains("66b69009"), "no key in answers");
-        ok(&call(&rig.app, sid, &rx, 6, only));
+        ok(&call(&rig.app, sid, &rx, 6, ic_only()));
         wait(&format!("{kind:?}: joining open"), || rig.link.permit_open());
-        assert_eq!(rig.link.install_keys(), vec![(DEV, KEY)], "{kind:?}");
+        assert_eq!(rig.link.install_keys(), vec![(IC_DEV, IC_KEY)], "{kind:?}");
         let removed = call(&rig.app, sid, &rx, 7, json!({"type": "network/install_code/remove", "device": "zb:0017880108a1b2c3"}));
         assert_eq!(ok(&removed)["removed"], true);
         assert_eq!(rig.link.install_keys(), vec![], "{kind:?}");
@@ -1136,6 +1129,145 @@ fn install_codes_through_the_api() {
         ok(&call(&rig.app, sid, &rx, 9, json!({"type": "network/permit_join", "duration_s": 0})));
         rig.finish();
     }
+}
+
+/// The CSA QR text of the AN1089 install code 83FED3…C3B5 for a made-up
+/// device, the code's link key and the device.
+const IC_QR: &str = "Z:0017880108A1B2C3$I:83FED3407A939723A5C639B26916D505C3B5%G$M:1";
+const IC_KEY: [u8; 16] = [0x66, 0xB6, 0x90, 0x09, 0x81, 0xE1, 0xEE, 0x3C, 0xA4, 0x20, 0x6B, 0x6B, 0x86, 0x1C, 0x02, 0xBB];
+const IC_DEV: u64 = 0x0017_8801_08A1_B2C3;
+const IC_NWK: u16 = 0x5A31;
+
+/// `network/permit_join` for 60 s, to install codes only.
+fn ic_only() -> J {
+    json!({"type": "network/permit_join", "duration_s": 60, "install_code_only": true})
+}
+
+/// `hub/info` `maintenance` once the session has made it.
+fn maintenance(app: &App, sid: u64, rx: &Receiver<String>) -> Vec<J> {
+    let mut m = Vec::new();
+    wait("maintenance in hub/info", || {
+        let hub = call(app, sid, rx, 1, json!({"type": "hub/info"}));
+        m = ok(&hub)["maintenance"].as_array().cloned().unwrap_or_default();
+        !m.is_empty()
+    });
+    m
+}
+
+/// `(duration_s, flags)` of the `NWK_PERMIT_JOIN`s the simulated ZRHP NCP
+/// took (its trace).
+fn zrhp_permits(sim: &hub_ncp::sim::SimNcp) -> Vec<(u8, u8)> {
+    sim.with(|s| {
+        s.trace.iter().flatten().filter(|(id, _)| *id == zigbee_zrhp::msg::ids::NWK_PERMIT_JOIN).map(|(_, p)| (p[0], p[3])).collect()
+    })
+}
+
+/// `(ieee, ttl_s)` of the `SEC_SET_INSTALL_KEY`s the simulated ZRHP NCP
+/// took.
+fn zrhp_install_keys_sent(sim: &hub_ncp::sim::SimNcp) -> Vec<(u64, u32)> {
+    use zigbee_zrhp::codec::{Reader, Wire};
+    sim.state()
+        .log
+        .iter()
+        .filter(|(id, _)| *id == hub_ncp::install_key::SEC_SET_INSTALL_KEY)
+        .map(|(_, p)| {
+            let r = hub_ncp::install_key::SecSetInstallKey::read(&mut Reader::new(p)).unwrap();
+            (r.ieee.to_u64(), r.ttl_s)
+        })
+        .collect()
+}
+
+/// ZRHP (zigbee-rs NCP with capability bit 27): joining open to install
+/// codes only goes out as `NWK_PERMIT_JOIN` flags bit 1, so the trust
+/// center admits the device with its code (the network key under its
+/// key) and refuses another one (logged as a refused join); the code is
+/// `admitted`; an NCP restart drops the NCP's table and the hub replays
+/// the code and the window, still to install codes only; the device's
+/// Device_annce uses the code up and removes the NCP's entry; closing
+/// ends the policy; without a code waiting the window is refused.
+#[test]
+fn zrhp_install_codes_survive_an_ncp_restart_until_the_device_announces() {
+    const STRANGER: u64 = 0x5A52_5300_0000_00FE;
+    let rig = Rig::new(Kind::Zrhp, true);
+    let sim = rig.zsim.clone().unwrap();
+    let hub = rig.zrhp.clone().unwrap();
+    let (sid, rx) = session(&rig.app);
+    let only = call(&rig.app, sid, &rx, 2, ic_only());
+    assert_eq!(only["error"]["code"], "invalid_value", "no code waits: {only}");
+    assert!(only["error"]["message"].as_str().unwrap().contains("no install code"), "{only}");
+    assert!(zrhp_permits(&sim).is_empty(), "nothing sent");
+    ok(&call(&rig.app, sid, &rx, 3, json!({"type": "network/install_code/add", "code": IC_QR, "ttl_s": 600})));
+    assert_eq!(zrhp_install_keys_sent(&sim), [(IC_DEV, 600)]);
+    ok(&call(&rig.app, sid, &rx, 4, ic_only()));
+    assert_eq!(zrhp_permits(&sim), [(60, 0x03)]);
+    assert_eq!(sim.tc_admits(IC_DEV, IC_KEY), Some(true));
+    assert_eq!(sim.tc_admits(IC_DEV, *b"ZigBeeAlliance09"), Some(false));
+    assert_eq!(sim.tc_admits(STRANGER, *b"ZigBeeAlliance09"), None);
+
+    // The stranger is refused, the device admitted with its code.
+    let log = || ok(&call(&rig.app, sid, &rx, 5, json!({"type": "network/events"}))).as_array().unwrap().clone();
+    assert!(!sim.associate(STRANGER, 0x5AFE));
+    assert!(sim.associate(IC_DEV, IC_NWK));
+    wait("both joins in the network log", || log().len() >= 2);
+    let l = log();
+    let stranger = l.iter().find(|e| e["device"] == "zb:5a525300000000fe").unwrap();
+    assert_eq!((&stranger["decision"], &stranger["reason"]), (&json!("denied"), &json!("refused")), "{l:?}");
+    let list = || ok(&call(&rig.app, sid, &rx, 6, json!({"type": "network/install_code/list"})))["codes"].clone();
+    wait("admitted", || list()[0]["admitted"] == true);
+
+    // The NCP restarts: the code and the window come back.
+    let resumes = hub.status().resumes;
+    sim.reboot();
+    assert!(hub.wait_status(T, |s| s.resumes > resumes));
+    assert_eq!(sim.install_keys(), [(IC_DEV, IC_KEY)], "replayed");
+    let (ieee, ttl) = *zrhp_install_keys_sent(&sim).last().unwrap();
+    assert!(ieee == IC_DEV && (580..=600).contains(&ttl), "{ttl}");
+    let (secs, flags) = *zrhp_permits(&sim).last().unwrap();
+    assert!((50..=60).contains(&secs) && flags == 0x03, "{:?}", zrhp_permits(&sim));
+    assert_eq!(sim.tc_admits(STRANGER, *b"ZigBeeAlliance09"), None, "still install codes only");
+    assert_eq!(list()[0]["admitted"], true);
+
+    // Its Device_annce: the code is used up, the NCP's entry goes.
+    let dev = SimDevice::new(IC_DEV, IC_NWK, LogicalType::EndDevice, false, 0x1234);
+    rig.link.indicate(&dev.ind(0, 0, 0x0013, hub_devices::zdo::device_annce(1, IC_NWK, IC_DEV, 0x80)));
+    wait("used up", || list() == json!([]));
+    wait("the NCP's entry removed", || sim.install_keys().is_empty());
+    assert_eq!(zrhp_install_keys_sent(&sim).last(), Some(&(IC_DEV, 0)));
+
+    // Closing ends the policy; a removed code leaves the NCP too.
+    ok(&call(&rig.app, sid, &rx, 7, json!({"type": "network/permit_join", "duration_s": 0})));
+    assert_eq!(zrhp_permits(&sim).last(), Some(&(0, 0x01)));
+    assert!(!sim.with(|s| s.codes_only));
+    ok(&call(&rig.app, sid, &rx, 8, json!({"type": "network/install_code/add", "code": IC_QR})));
+    assert_eq!(sim.install_keys().len(), 1);
+    let removed = call(&rig.app, sid, &rx, 9, json!({"type": "network/install_code/remove", "ieee": "00:17:88:01:08:A1:B2:C3"}));
+    assert_eq!(ok(&removed)["removed"], true);
+    assert!(sim.install_keys().is_empty());
+    rig.finish();
+}
+
+/// A zigbee-rs NCP without capability bit 27 (an image before install
+/// keys): `hub/info` has neither `install_codes` nor `install_code_only`,
+/// the requests answer `unsupported`, and no `NWK_PERMIT_JOIN` with flags
+/// bit 1 goes out (the NCP would ignore it and admit every device).
+#[test]
+fn zrhp_without_install_keys_answers_unsupported() {
+    let rig = Rig::zrhp_prepared(Store::volatile(), true, |s| s.with(|s| s.install_codes = false));
+    let sim = rig.zsim.clone().unwrap();
+    let (sid, rx) = session(&rig.app);
+    let m = maintenance(&rig.app, sid, &rx);
+    assert!(!m.contains(&json!("install_codes")) && !m.contains(&json!("install_code_only")), "{m:?}");
+    let add = call(&rig.app, sid, &rx, 2, json!({"type": "network/install_code/add", "code": IC_QR}));
+    assert_eq!(add["error"]["code"], "unsupported", "{add}");
+    assert!(add["error"]["message"].as_str().unwrap().contains("capability bit 27"), "{add}");
+    let list = call(&rig.app, sid, &rx, 3, json!({"type": "network/install_code/list"}));
+    assert_eq!(list["error"]["code"], "unsupported", "{list}");
+    let pj = call(&rig.app, sid, &rx, 4, ic_only());
+    assert_eq!(pj["error"]["code"], "unsupported", "{pj}");
+    assert!(!rig.link.permit_open());
+    assert!(zrhp_permits(&sim).is_empty());
+    assert!(zrhp_install_keys_sent(&sim).is_empty());
+    rig.finish();
 }
 
 #[test]
