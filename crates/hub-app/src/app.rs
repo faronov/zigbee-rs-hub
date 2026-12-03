@@ -1274,7 +1274,7 @@ impl Runner {
             h.evaluate(channel)
         };
         for ev in events {
-            self.engine.network_event(ev);
+            self.engine.app_event_text("network", ev);
         }
         if !ready || st.network_state != NetState::Up {
             return;
@@ -1718,8 +1718,10 @@ impl Runner {
                     "delivered": a.aps.delivered, "not_delivered": a.aps.not_delivered, "unconfirmed": a.aps.unconfirmed},
             })
         };
+        // The engine's order (by id, `zb:` and the IEEE in hex) keeps pages
+        // stable.
         let members = || {
-            let mut m: Vec<crate::health::Member> = engine
+            engine
                 .devices()
                 .filter_map(|d| {
                     Some(crate::health::Member {
@@ -1737,9 +1739,7 @@ impl Runner {
                         last_seen: d.last_seen.get().map(hub_devices::device::ts),
                     })
                 })
-                .collect();
-            m.sort_unstable_by_key(|m| m.ieee);
-            m
+                .collect::<Vec<_>>()
         };
         let aps = (self.engine.transport.counters.delivered, self.engine.transport.counters.not_delivered);
         let out = self.job_out();

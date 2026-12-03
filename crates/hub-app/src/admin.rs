@@ -324,9 +324,6 @@ fn raw_frame(id: u64, json_text: &str) -> Result<String, ApiError> {
 
 type Job = Box<dyn FnOnce(&Out) -> Result<Reply, ApiError> + Send>;
 
-/// The `network/health` answer a health job writes once it has sampled.
-type HealthAnswer = Box<dyn FnOnce(&Health) -> Result<String, ApiError> + Send>;
-
 /// Result of a job.
 pub enum Reply {
     /// A small JSON value.
@@ -944,7 +941,7 @@ impl Admin {
             },
             "network/paths" => return vec![self.passive_map(&ctx, id).unwrap_or_else(|e| frame(id, Err(e)))],
             "network/health" => match flag(v, "refresh", false) {
-                Ok(true) => return self.health_job(&ctx, sid, Some((id, v))),
+                Ok(true) => return self.health_job(&ctx, sid, id, v),
                 Ok(false) => return vec![self.health_reply(&ctx, id, v).unwrap_or_else(|e| frame(id, Err(e)))],
                 Err(e) => Err(e),
             },
@@ -1789,40 +1786,24 @@ impl Admin {
         }
     }
 
-    /// A health sample on the light lane: the NCP's counters and the
-    /// coordinator's tables into [`Self::health`]; with `reply` (request
-    /// `id` and its frame) the `network/health` answer follows it.
-    fn health_job(&mut self, ctx: &Ctx<'_>, sid: SessionId, reply: Option<(u64, &J)>) -> Vec<String> {
-        let net = ctx.net.clone();
-        let health = self.health.clone();
-        let aps = ctx.aps;
-        let (id, answer) = match reply {
-            Some((id, v)) => {
-                let page = match (num::<usize>(v, "offset"), num::<usize>(v, "limit")) {
-                    (Ok(o), Ok(l)) => (o.unwrap_or(0), l),
-                    (Err(e), _) | (_, Err(e)) => return vec![frame(id, Err(e))],
-                };
-                let members = (ctx.members)();
-                let paths = self.paths.clone();
-                let channel = ctx.status.network.as_ref().map(|n| n.channel);
-                let notes = self.health_notes(&health.lock().unwrap());
-                let (now_s, max) = (ctx.now_s, self.paths_reply_bytes);
-                let answer: HealthAnswer = Box::new(move |h| {
-                    let snap = paths.lock().unwrap().snapshot();
-                    let view = View { members: &members, paths: Some(&snap), channel, now_s, notes: &notes };
-                    h.reply(id, &view, page.0, page.1, max)
-                });
-                (id, Some(answer))
-            }
-            None => (0, None),
+    /// `network/health` with `refresh`: a health sample on the light lane
+    /// (the NCP's counters and the coordinator's tables into
+    /// [`Self::health`]), then the answer.
+    fn health_job(&mut self, ctx: &Ctx<'_>, sid: SessionId, id: u64, v: &J) -> Vec<String> {
+        let page = match (num::<usize>(v, "offset"), num::<usize>(v, "limit")) {
+            (Ok(o), Ok(l)) => (o.unwrap_or(0), l),
+            (Err(e), _) | (_, Err(e)) => return vec![frame(id, Err(e))],
         };
+        let (net, health, paths, aps) = (ctx.net.clone(), self.health.clone(), self.paths.clone(), ctx.aps);
+        let members = (ctx.members)();
+        let channel = ctx.status.network.as_ref().map(|n| n.channel);
+        let notes = self.health_notes(&health.lock().unwrap());
+        let (now_s, max) = (ctx.now_s, self.paths_reply_bytes);
         self.spawn("health", ctx.out.clone(), sid, id, move |_| {
             take_sample(&*net, &health, aps);
-            let h = health.lock().unwrap();
-            match answer {
-                Some(a) => a(&h).map(Reply::Frame),
-                None => Ok(Reply::Frame(String::new())),
-            }
+            let snap = paths.lock().unwrap().snapshot();
+            let view = View { members: &members, paths: Some(&snap), channel, now_s, notes: &notes };
+            health.lock().unwrap().reply(id, &view, page.0, page.1, max).map(Reply::Frame)
         })
     }
 

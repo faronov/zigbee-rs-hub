@@ -25,7 +25,6 @@ use std::time::Instant;
 
 use hub_coord::{Capabilities, Diagnostics, TablesRead};
 use hub_devices::hub::ApiError;
-use serde_json::{Value as J, json};
 
 use crate::jw::Jw;
 use crate::paths::Snapshot;
@@ -779,16 +778,16 @@ impl Health {
     }
 
     /// Once a minute: every device judged again and the score; the events
-    /// (topic `network`, `health`) of the devices whose reasons changed
-    /// and of the network when its grade changed or its score moved by 5
-    /// or more. `channel`: the network's (its last scan counts).
-    pub fn evaluate(&mut self, channel: Option<u8>) -> Vec<J> {
+    /// (topic `network`, `health`; JSON text) of the devices whose reasons
+    /// changed and of the network when its grade changed or its score
+    /// moved by 5 or more. `channel`: the network's (its last scan counts).
+    pub fn evaluate(&mut self, channel: Option<u8>) -> Vec<String> {
         let now = self.now();
         self.evaluate_at(channel, now)
     }
 
     /// [`evaluate`](Self::evaluate) at `now`.
-    pub fn evaluate_at(&mut self, channel: Option<u8>, now: u32) -> Vec<J> {
+    pub fn evaluate_at(&mut self, channel: Option<u8>, now: u32) -> Vec<String> {
         let mut out = Vec::new();
         for i in 0..self.devs.len() {
             let r = self.judge(i, now);
@@ -797,26 +796,32 @@ impl Health {
             }
             self.devs[i].flags = r;
             let s = self.sum(i, now);
-            let d = &self.devs[i];
-            out.push(json!({
-                "topic": "health",
-                "device": hub_devices::hub::zigbee_id(d.ieee),
-                "weak_link": r != 0,
-                "reasons": reasons(r),
-                "lqi": s.lqi(),
-                "rssi": s.rssi(),
-            }));
+            let Ok(mut w) = Jw::value(160) else { continue };
+            w.obj().key("topic").str("health").key("device").str(&hub_devices::hub::zigbee_id(self.devs[i].ieee));
+            w.key("weak_link").num(r != 0).key("reasons").arr();
+            for x in reasons(r) {
+                w.str(x);
+            }
+            w.end_arr();
+            for (k, v) in [("lqi", s.lqi().map(i16::from)), ("rssi", s.rssi().map(i16::from))] {
+                match v {
+                    Some(v) => w.key(k).num(v),
+                    None => w.key(k).null(),
+                };
+            }
+            w.end_obj();
+            out.extend(w.finish_value().ok());
         }
         let s = self.score_at(channel, now);
         let grade = s.grade();
         let moved = self.announced.is_some_and(|(n, g)| g != grade || n.abs_diff(s.score) >= 5);
-        if moved {
-            out.push(json!({
-                "topic": "health",
-                "score": s.score,
-                "grade": grade,
-                "reasons": s.reasons.iter().map(|r| r.code).collect::<Vec<_>>(),
-            }));
+        if moved && let Ok(mut w) = Jw::value(160) {
+            w.obj().key("topic").str("health").key("score").num(s.score).key("grade").str(grade).key("reasons").arr();
+            for r in &s.reasons {
+                w.str(r.code);
+            }
+            w.end_arr().end_obj();
+            out.extend(w.finish_value().ok());
         }
         if moved || self.announced.is_none() {
             self.announced = Some((s.score, grade));
@@ -1019,7 +1024,8 @@ fn reasons(bits: u8) -> Vec<&'static str> {
 
 /// What a reply needs besides the table.
 pub struct View<'a> {
-    /// The devices the engine knows, sorted by IEEE.
+    /// The devices the engine knows, in a stable order (the engine's: by
+    /// IEEE).
     pub members: &'a [Member],
     /// The passive map now (routes).
     pub paths: Option<&'a Snapshot>,
@@ -1257,9 +1263,14 @@ impl Health {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::Value as J;
+    use serde_json::{Value as J, json};
 
     use super::*;
+
+    /// [`Health::evaluate_at`]'s events as values.
+    fn events(t: &mut Health, channel: Option<u8>, now: u32) -> Vec<J> {
+        t.evaluate_at(channel, now).iter().map(|e| serde_json::from_str(e).unwrap()).collect()
+    }
 
     const A: u64 = 0x5A52_5300_0000_00A1;
     const B: u64 = 0x5A52_5300_0000_00B2;
@@ -1367,7 +1378,7 @@ mod tests {
             // B's frames come through 0x1111: its LQI is the relay's.
             t.frame_at(B, 0x2222, Some(60), Some(-88), Some(0x1111), None, k);
         }
-        let ev = t.evaluate_at(Some(15), 10);
+        let ev = events(&mut t, Some(15), 10);
         assert_eq!(ev.len(), 1, "{ev:?}");
         assert_eq!((&ev[0]["device"], &ev[0]["reasons"]), (&json!(hub_devices::hub::zigbee_id(A)), &json!(["low_lqi", "low_rssi"])));
         assert_eq!((&ev[0]["lqi"], &ev[0]["rssi"]), (&json!(60), &json!(-88)));
@@ -1375,11 +1386,11 @@ mod tests {
         for _ in 0..20 {
             t.frame_at(A, 0x1111, Some(95), Some(-83), Some(0x1111), None, 20);
         }
-        assert!(t.evaluate_at(Some(15), 30).is_empty(), "average {:?} within the margin", t.sum(0, 30).lqi());
+        assert!(events(&mut t, Some(15), 30).is_empty(), "average {:?} within the margin", t.sum(0, 30).lqi());
         for _ in 0..100 {
             t.frame_at(A, 0x1111, Some(200), Some(-60), Some(0x1111), None, 40);
         }
-        let ev = t.evaluate_at(Some(15), 50);
+        let ev = events(&mut t, Some(15), 50);
         assert_eq!((&ev[0]["weak_link"], &ev[0]["reasons"]), (&json!(false), &json!([])));
         // Route changes: three in the first hour.
         for (k, r) in [1u32, 2, 1, 2].into_iter().enumerate() {
@@ -1394,7 +1405,7 @@ mod tests {
         for k in 0..3 {
             t.rejoined_at(0x44, 0x4444, false, 80 + k);
         }
-        let mut ev = t.evaluate_at(Some(15), 90);
+        let mut ev = events(&mut t, Some(15), 90);
         ev.retain(|e| e.get("device").is_some());
         ev.sort_by_key(|e| e["device"].as_str().unwrap().to_string());
         let r: Vec<_> = ev.iter().map(|e| (e["device"].as_str().unwrap()[17..].to_string(), e["reasons"].clone())).collect();
@@ -1408,7 +1419,7 @@ mod tests {
         );
         assert_eq!(t.weak_at(90), 3);
         // Nothing changed: no events.
-        assert!(t.evaluate_at(Some(15), 100).is_empty());
+        assert!(events(&mut t, Some(15), 100).is_empty());
     }
 
     /// The cause of a rejoin: what the hub saw shortly before.
@@ -1495,7 +1506,7 @@ mod tests {
             t.frame_at(A, 0x1111, Some(40), Some(-90), None, None, k);
         }
         t.ncp_reset_at(100);
-        t.evaluate_at(Some(15), 4000);
+        events(&mut t, Some(15), 4000);
         let sc = t.score_at(Some(15), 4000);
         let codes: Vec<(&str, u8, u32)> = sc.reasons.iter().map(|r| (r.code, r.penalty, r.value)).collect();
         assert_eq!(
@@ -1518,16 +1529,16 @@ mod tests {
     #[test]
     fn the_network_event_follows_the_grade() {
         let mut t = Health::new(8, 24);
-        assert!(t.evaluate_at(None, 0).is_empty(), "the first evaluation announces nothing");
+        assert!(events(&mut t, None, 0).is_empty(), "the first evaluation announces nothing");
         for ieee in [A, B, C] {
             for k in 0..4 {
                 t.frame_at(ieee, 0x1000 | (ieee as u16 & 0xFF), Some(30), None, None, None, k);
             }
         }
-        let ev = t.evaluate_at(None, 10);
+        let ev = events(&mut t, None, 10);
         let net = ev.iter().find(|e| e.get("score").is_some()).unwrap();
         assert_eq!((&net["score"], &net["grade"], &net["reasons"]), (&json!(76), &json!("fair"), &json!(["weak_links"])));
-        assert!(t.evaluate_at(None, 20).is_empty());
+        assert!(events(&mut t, None, 20).is_empty());
     }
 
     /// `network/health` pages: the devices past the byte limit go to the
@@ -1546,7 +1557,7 @@ mod tests {
             t.delivery_at(ieee, n % 7 != 0, 23 * HOUR_S);
         }
         members.push(member(0x5A52_5300_0002_0000, 0x2000, "router"));
-        t.evaluate_at(Some(15), 23 * HOUR_S + 1);
+        events(&mut t, Some(15), 23 * HOUR_S + 1);
         let limit = hub_core::resources::Resources::for_psram(1).health_reply_bytes();
         let v = view(&members);
         let mut offset = 0;
