@@ -1984,7 +1984,11 @@ starts without a chosen mode keeps `full`.
   and exists only while a run downloads; a run starts only with 36 KiB of
   byte-accessible internal RAM free (and a 12 KiB block), else it fails as
   offline would. mbedTLS carries only what the download and WPA2/WPA3 need
-  (the updater's trims).
+  (the updater's trims). Measured on the Dongle Max downloading the bank
+  (218 KB over Wi-Fi in 9 s): internal RAM free 56 KB before, 40.7 KB
+  during, lowest 36.3 KB, 55.7 KB after; the thread used 4.8 KB of its
+  stack. With malloc's rule instead (blocks up to 1 KiB internal) and a
+  16 KiB stack it fell to 21.5 KB, lowest 17 KB.
 - **Times.** `last_check` and `last_update` are Unix seconds, kept only
   while the hub knows the time (SNTP, `hub/time/set`; before, its clock
   counts from the boot); `sync.last_check_age_s` and `last_update_age_s`
