@@ -753,7 +753,10 @@ fn main() {
     let boot = mode::boot();
     // The updater's last request, the quick resets (safeboot layout).
     #[cfg(feature = "app")]
-    update::at_boot();
+    {
+        update::init();
+        update::at_boot();
+    }
     // A persisted hub restarts after a crash; only a crash loop falls back
     // to the updater (safeboot layout) or the safe mode (which never
     // returns, so the crashed boot's stage survives it).

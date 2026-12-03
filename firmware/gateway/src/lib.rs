@@ -43,10 +43,11 @@
 //! Cargo features pick the parts: `zrhp` ([`zrhp`]), `znp` ([`znp`]),
 //! `ezsp` ([`ezsp`], [`gecko`], [`ncp`]),
 //! `files` ([`files`], [`slots`]), `self-update` ([`update`]), `mqtt`,
-//! `hubdata` ([`hubdata`]) and `ti-bsl` ([`bsl`]); the 16 MB gateways'
-//! images have the default set, the lite edition `lite` with `zrhp`
-//! (`zrh-lite`) or `lite-znp` (`lite` with `znp` and its device limit:
-//! `zrh-lite-znp`).
+//! `hubdata` ([`hubdata`]), `safeboot` ([`safeboot`]: updates through the
+//! updater of the lite edition's safeboot table) and `ti-bsl` ([`bsl`]);
+//! the 16 MB gateways' images have the default set, the lite edition
+//! `lite` with `zrhp` (`zrh-lite`) or `lite-znp` (`lite` with `znp` and its
+//! device limit: `zrh-lite-znp`).
 //!
 //! `restart bringup` boots once without the hub: the bring-up console
 //! with the MG24 probes ([`ezsp`], [`gecko`]). An image built for PSRAM
@@ -54,9 +55,11 @@
 //! image built without PSRAM support (`firmware/slzb06`) runs it in the
 //! no-PSRAM profile (`docs/no-psram.md`), its HTTP server started at boot.
 //!
-//! The stock partition table stays. No Bluetooth (off in sdkconfig, its
-//! RAM stays with the heap) and no network access to the MG24 UART (a
-//! remote radio is a client connection to another device's bridge).
+//! The 16 MB gateways keep their stock partition table; the lite edition
+//! runs on its own (`firmware/lite/partitions-safeboot.csv`). No Bluetooth
+//! (off in sdkconfig, its RAM stays with the heap) and no network access to
+//! the MG24 UART (a remote radio is a client connection to another device's
+//! bridge).
 
 #[cfg(feature = "ti-bsl")]
 pub mod bsl;
@@ -81,6 +84,8 @@ pub mod ncp;
 pub mod net;
 pub mod platform;
 pub mod radio;
+#[cfg(feature = "safeboot")]
+pub mod safeboot;
 pub mod settings;
 #[cfg(feature = "files")]
 pub mod slots;
@@ -198,6 +203,14 @@ pub fn run(profile: &'static BoardProfile) -> ! {
     if let Some(p) = cpanic::last_panic() {
         warn!("previous boot panicked: {p}");
     }
+    // The lite edition on its safeboot table: the updater's last request,
+    // the quick resets and the crash loop (each may boot the updater).
+    #[cfg(feature = "safeboot")]
+    {
+        safeboot::init();
+        safeboot::at_boot();
+        safeboot::crash_loop();
+    }
 
     match uart::init(&board.uart, board.uart.line.baud) {
         Ok(()) => info!("NCP UART{}: tx {} rx {} at {} Bd, no flow control", board.uart.port, board.uart.tx, board.uart.rx, board.uart.line.baud),
@@ -249,17 +262,32 @@ pub fn run(profile: &'static BoardProfile) -> ! {
         start_server(app_allowed);
     }
     led::start(&board);
-    // Only a bootloader with app rollback puts an image on trial
-    // (PENDING_VERIFY); then this confirms it once the core runs. Anything
-    // else is left as is (SONOFF's bootloader very likely has no rollback:
-    // docs/dongle-max.md).
-    unsafe { esp_idf_svc::sys::esp_ota_mark_app_valid_cancel_rollback() };
+    // The lite edition on its safeboot table: an image the updater put on
+    // trial confirms itself once healthy (an interface up, the app
+    // answering), else restarts unconfirmed and the updater puts the last
+    // good release back; one installed over USB is recorded as good.
+    #[cfg(feature = "safeboot")]
+    if safeboot::present() {
+        safeboot::confirm_when_healthy(safeboot::healthy);
+    } else {
+        confirm_now();
+    }
+    #[cfg(not(feature = "safeboot"))]
+    confirm_now();
     // Without the EZSP builds' detection (which resets the NCP at boot): a
     // radio that never answers (left in its ROM bootloader) is reset once.
     if cfg!(not(feature = "ezsp")) && !bringup() {
         hub::reset_if_silent(std::time::Duration::from_secs(10));
     }
     console::run()
+}
+
+/// Only a bootloader with app rollback puts an image on trial
+/// (PENDING_VERIFY); then this confirms it once the core runs. Anything
+/// else is left as is (SONOFF's bootloader very likely has no rollback:
+/// docs/dongle-max.md).
+fn confirm_now() {
+    unsafe { esp_idf_svc::sys::esp_ota_mark_app_valid_cancel_rollback() };
 }
 
 fn no_psram() -> String {

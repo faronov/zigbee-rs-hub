@@ -69,6 +69,11 @@ files = ["ota-store"]
 hubdata = []
 # The hub's own firmware update into the other app slot (`firmware/*`).
 self-update = []
+# The hub's firmware installed by its updater on the safeboot table (the
+# lite edition: `firmware/lite/partitions-safeboot.csv`, docs/safeboot.md):
+# `firmware/*` hands the request to it, an image on trial confirms itself
+# once healthy (zrh-espapp `safeboot`, shared with the S3).
+safeboot = []
 # The MQTT bridge (esp-mqtt).
 mqtt = ["dep:hub-mqtt", "zrh-espapp/mqtt"]
 # The MQTT bridge on its own MQTT 3.1.1 client instead of esp-mqtt (as
@@ -85,10 +90,10 @@ ota-store = ["ota", "hub-app/ota-store", "hub-web/ota-store"]
 ti-bsl = []
 # The lite edition (`docs/lite-edition.md`, `firmware/lite`,
 # `firmware/lite-znp`): 4 MB, no PSRAM; one backend (with `zrhp` or
-# `znp`), data on `hubdata`, no MQTT, no self-update (the safeboot image
-# will do it), Ethernet or Wi-Fi one at a time, its own limits; the
+# `znp`), data on `hubdata`, no MQTT, updates through the updater
+# (`safeboot`), Ethernet or Wi-Fi one at a time, its own limits; the
 # Zigbee OTA server streams images from a client.
-lite = ["hubdata", "ti-bsl", "ota", "zrh-espapp/lite"]
+lite = ["hubdata", "ti-bsl", "ota", "safeboot", "zrh-espapp/lite"]
 # The lite edition's ZNP image (`zrh-lite-znp`): ZNP alone, with its own
 # device limit (`Resources::LITE_ZNP`: no ZRHP host core in RAM).
 lite-znp = ["lite", "znp", "zrh-espapp/lite-znp"]

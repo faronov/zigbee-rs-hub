@@ -55,7 +55,7 @@ pub fn boot() -> bool {
     let why = match (verdict, size()) {
         (Verdict::Ok(Layout::Lite), Some(n)) if n >= LITE_HUBDATA => None,
         (Verdict::Ok(Layout::Lite), n) => Some(format!("no hubdata partition of {} KiB ({n:?})", LITE_HUBDATA / 1024)),
-        (v, _) => Some(format!("the partition table is not the lite edition's ({v:?}): flash firmware/lite/partitions.csv")),
+        (v, _) => Some(format!("the partition table is not the lite edition's ({v:?}): flash firmware/lite/partitions-safeboot.csv")),
     };
     match &why {
         None => info!("hubdata: {} KiB, the hub's data", size().unwrap_or(0) / 1024),

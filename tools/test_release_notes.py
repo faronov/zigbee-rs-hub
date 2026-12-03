@@ -108,14 +108,17 @@ class NotesTests(unittest.TestCase):
                  "radio": f"radio{s}", "files": {
                      "full": entry(f"zrh-lite{s}-0.5.0-full.bin", 0), "app": entry(f"zrh-lite{s}-0.5.0-app.bin", 0xF0000),
                      "bootloader": entry("zrh-lite-0.5.0-bootloader.bin", 0x1000),
-                     "partition_table": entry("zrh-lite-0.5.0-partitions.bin", 0x8000)}}
+                     "partition_table": entry("zrh-lite-0.5.0-partitions.bin", 0x8000),
+                     "otadata": entry("zrh-lite-0.5.0-otadata.bin", 0xE000),
+                     "safeboot": entry("zrh-safeboot-0.1.0-lite.bin", 0x10000)}}
                 for s in ("", "-znp")]
         text = release_notes.notes({**MANIFEST, "boards": MANIFEST["boards"] + lite}, CHANGELOG, require=True)
         part = text[text.index("## HamGeek HMG-01 Plus"):]
         self.assertIn("untested on hardware", part.splitlines()[0])
         for name in ("zrh-lite-0.5.0-full.bin", "zrh-lite-znp-0.5.0-full.bin", "zrh-lite-0.5.0-app.bin` at 0xF0000",
                      "zrh-lite-znp-0.5.0-app.bin", "zrh-lite-0.5.0-bootloader.bin` (0x1000)",
-                     "zrh-lite-0.5.0-partitions.bin` (0x8000)", "write-flash 0x0 zrh-lite-0.5.0-full.bin"):
+                     "zrh-lite-0.5.0-partitions.bin` (0x8000)", "zrh-lite-0.5.0-otadata.bin` (0xE000)",
+                     "zrh-safeboot-0.1.0-lite.bin` (0x10000)", "write-flash 0x0 zrh-lite-0.5.0-full.bin", "its updater"):
             self.assertIn(name, part)
         self.assertNotIn("zrh-lite", text[:text.index("## HamGeek HMG-01 Plus")], "not in the web flasher's table")
         self.assertNotIn("HMG-01", release_notes.notes(MANIFEST, CHANGELOG, require=True))

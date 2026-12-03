@@ -14,9 +14,12 @@ the updater installs) and a full flash image padded to the flash size. For the D
 for `ota_1` (also the file for SONOFF's web console) and the `otadata`
 sector 1 that selects it. With --lite, the lite edition for the HamGeek
 HMG-01 Plus (4 MB classic ESP32 without PSRAM, docs/hmg01-plus.md; untested
-on hardware): per image (`zrh-lite`, `zrh-lite-znp`) the app and the full
-flash image, and the bootloader and partition table they share; listed,
-never installed by the web flasher. With --elf-archive, the ELFs the app images
+on hardware) on its safeboot table: per image (`zrh-lite`, `zrh-lite-znp`)
+the app (`ota_0`; also the file its updater installs) and a full flash
+image padded to 4 MB, and what they share: the bootloader, the partition
+table, the otadata that selects the hub's slot and the updater
+(`zrh-safeboot` for the classic ESP32, the factory slot); listed, never
+installed by the web flasher (USB steps with an erase). With --elf-archive, the ELFs the app images
 were made from (`zigbee-rs-hub-<version>-elf.tar.zst`: a crash report's
 ELF SHA-256 names its file in ELF-SHA256SUMS, to decode its backtrace and
 core dump). Then `release-manifest.json` and `SHA256SUMS` for the GitHub
@@ -30,7 +33,8 @@ Web Tools (whose erase option would wipe the dongle's stock firmware).
     tools/release-images.py ... --boards tbr      # S3 images and tbr-bridge only
     tools/release-images.py ... --boards donglem  # Dongle Max only
     tools/release-images.py ... --elf-archive     # also the ELFs (needs zstd)
-    tools/release-images.py ... --lite            # also the lite edition (built into target-lite/)
+    tools/release-images.py ... --lite            # also the lite edition (built into target-lite/, its updater into target-safeboot/)
+    tools/release-images.py ... --boards lite     # the lite edition only (CI's dry run)
     tools/release-images.py ... --unsigned        # a release without a signature (hub-release.yml ALLOW_UNSIGNED)
 """
 
@@ -199,13 +203,17 @@ DONGLE = {
 
 # The lite edition (docs/lite-edition.md, docs/hmg01-plus.md): the HamGeek
 # HMG-01 Plus, 4 MB classic ESP32 without PSRAM, an untested board profile.
-# Two images, one per radio firmware, with the bootloader and partition table
-# they share (the install table, firmware/lite/partitions.csv: the app where
-# the safeboot table keeps `ota_0`, 0xF0000). hub-release.yml builds both
-# into target-lite/ (not target/: the Dongle Max's ESP-IDF build is there).
+# Two images, one per radio firmware, on the safeboot table
+# (firmware/lite/partitions-safeboot.csv, docs/safeboot.md: the updater in
+# `factory`, the hub in `ota_0` at 0xF0000), with the bootloader (with app
+# rollback), partition table, otadata and updater they share. hub-release.yml
+# builds both into target-lite/ (not target/: the Dongle Max's ESP-IDF build
+# is there), the updater for the classic ESP32 into target-safeboot/
+# (tools/build-hub-firmware.sh --layout safeboot-lite).
 LITE_TARGET = "target-lite"
-LITE_CSV = "firmware/lite/partitions.csv"
-LITE_APP_PARTITION = "factory"
+LITE_CSV = "firmware/lite/partitions-safeboot.csv"
+LITE_APP_PARTITION = "app"
+LITE_SAFEBOOT_ELF = "xtensa-esp32-espidf/release/zrh-safeboot"
 LITE_HEADER = {"chip": "esp32", "flash_mode": "dio", "flash_size": "4MB", "flash_freq": "40m"}
 LITE_HARDWARE_STATUS = "untested on hardware: no unit has run it yet"
 LITE = [
@@ -659,33 +667,36 @@ def dongle_entry(version: str, parts: dict[str, tuple[int, int]], app: dict, ota
 
 
 def check_lite_sdkconfig(text: str) -> None:
-    """The lite ESP-IDF build: no PSRAM, no TLS, 4 MB flash (as ci.yml checks)."""
+    """The lite ESP-IDF build: no PSRAM, no TLS, 4 MB flash, a bootloader with app rollback (the
+    updater's trial; as ci.yml checks)."""
     lines = set(text.splitlines())
     if "CONFIG_SPIRAM=y" in lines:
         raise ReleaseError("PSRAM support in the lite build")
-    for want in ("CONFIG_MBEDTLS_TLS_DISABLED=y", 'CONFIG_ESPTOOLPY_FLASHSIZE="4MB"'):
+    for want in ("CONFIG_MBEDTLS_TLS_DISABLED=y", 'CONFIG_ESPTOOLPY_FLASHSIZE="4MB"',
+                 "CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y"):
         if want not in lines:
             raise ReleaseError(f"the lite build's sdkconfig lacks {want}")
 
 
-def lite_bootloader() -> Path:
+def lite_bootloader(target: str = LITE_TARGET) -> Path:
     """The bootloader of the lite ESP-IDF build (zrh-lite and zrh-lite-znp share it)."""
     found = []
-    for out in glob.glob(str(ROOT / LITE_TARGET / "xtensa-esp32-espidf/release/build/esp-idf-sys-*/out")):
+    for out in glob.glob(str(ROOT / target / "xtensa-esp32-espidf/release/build/esp-idf-sys-*/out")):
         sdkconfig = Path(out, "sdkconfig")
         boot = Path(out, "build/bootloader/bootloader.bin")
         if boot.is_file() and sdkconfig.is_file() and 'CONFIG_APP_PROJECT_VER="zrh-lite-' in sdkconfig.read_text():
             check_lite_sdkconfig(sdkconfig.read_text())
             found.append(boot)
     if not found:
-        raise ReleaseError(f"no lite ESP-IDF bootloader in {LITE_TARGET}/ (build firmware/lite first, see hub-release.yml)")
+        raise ReleaseError(f"no lite ESP-IDF bootloader in {target}/ (build firmware/lite first, see hub-release.yml)")
     if len({b.read_bytes() for b in found}) != 1:
         raise ReleaseError(f"the lite builds' bootloaders differ: {found}")
     return found[0]
 
 
 def check_lite_app(image: bytes, firmware: str, version: str) -> None:
-    """A lite app image: its version, no tbr-hub marker, the HMG-01 Plus's flash settings."""
+    """A lite app image (or `zrh-safeboot`, the lite updater): its version, no tbr-hub marker, the
+    HMG-01 Plus's flash settings."""
     reported = app_version(image)
     if reported != f"{firmware}-{version}":
         raise ReleaseError(f"{firmware} reports {reported!r}, the release is {version}")
@@ -697,24 +708,32 @@ def check_lite_app(image: bytes, firmware: str, version: str) -> None:
         raise ReleaseError(f"{firmware} image header {header}, expected {want}")
 
 
-def lite_install_steps(firmware: str, full: str, boot: str, table: str, app: str, app_off: int) -> list[str]:
+def lite_install_steps(full: str, parts: list[tuple[int, str]], app: str) -> list[str]:
     """Shown by the web flasher instead of an install button (docs/hmg01-plus.md has the whole procedure)."""
     return [
         "Untested on hardware: no HMG-01 Plus has run the lite edition yet. Follow docs/hmg01-plus.md "
-        "(which image for which radio firmware, the radio, the questions for the first unit).",
-        "First, over USB (the CH340C's port): back up the whole flash twice and compare the copies "
-        "(esptool --chip esp32 -p PORT -b 460800 read-flash 0 ALL hmg01-esp32-a.bin, then -b.bin); "
-        "the backup holds XZG's settings and is the way back.",
+        "(which image for which radio firmware, the radio, the first boot). esptool 5; esptool 4.x spells "
+        "the commands with underscores (read_flash, erase_flash, write_flash).",
+        "First, over USB (the CH340C's port; esptool resets the ESP32 into its ROM loader by itself): back "
+        "up the whole flash twice and compare the copies (esptool --chip esp32 -p PORT -b 460800 read-flash "
+        "0 ALL hmg01-esp32-a.bin, then -b.bin); the backup holds the gateway's firmware and settings (XZG's) "
+        "and is the way back.",
         f"Install: esptool --chip esp32 -p PORT erase-flash, then esptool --chip esp32 -p PORT -b 460800 "
-        f"write-flash 0x0 {full} (or the parts: write-flash 0x1000 {boot} 0x8000 {table} 0x{app_off:X} {app}).",
-        f"Switching to the other lite image later: write-flash 0x{app_off:X} with its app file, no erase "
-        "(the settings stay; the network moves through a backup and Settings › Migration).",
+        f"write-flash 0x0 {full} (the whole 4 MB: bootloader, partition table, otadata, the updater and the "
+        "hub; or the parts: write-flash " + " ".join(f"0x{off:X} {name}" for off, name in parts) + ").",
+        "Updates keep the settings and the data: Settings › Hub firmware in the hub's web UI, or Home "
+        "Assistant's update entity (the hub reboots into its updater, which installs the release from "
+        f"GitHub or the uploaded app file). The other lite image is the same upload of its app file ({app} "
+        "names this one; the radio's firmware has to match).",
         "First boot: console on the same port at 115200 8N1 (token prints the API token); the web UI "
         "is at http://<address>/ once Ethernet (DHCP) or Wi-Fi (wifi set <ssid> <password>) is up.",
     ]
 
 
-def lite_entry(spec: dict, version: str, full: dict, boot: dict, table: dict, app: dict) -> dict:
+def lite_entry(spec: dict, version: str, full: dict, shared: dict[str, dict], app: dict,
+               safeboot_version: str) -> dict:
+    """`shared`: the bootloader, partition_table, otadata and safeboot files of both images."""
+    parts = sorted((f["offset"], f["name"]) for f in [*shared.values(), app])
     return {
         "id": spec["id"],
         "title": spec["title"],
@@ -724,7 +743,7 @@ def lite_entry(spec: dict, version: str, full: dict, boot: dict, table: dict, ap
         "chip": "esp32",
         "chip_family": "ESP32",
         "flash_size": LITE_HEADER["flash_size"],
-        "layout": "lite-4mb",
+        "layout": "safeboot-lite-4mb",
         "psram": None,
         "features": spec["features"],
         "experimental": True,
@@ -732,21 +751,30 @@ def lite_entry(spec: dict, version: str, full: dict, boot: dict, table: dict, ap
         # Listed with its install steps, never installed through ESP Web Tools: untested on
         # hardware, and the procedure starts with a backup of XZG's flash.
         "web_install": False,
-        # Over USB: the backup, an erase (XZG's nvs and data must not stay), then `flash`.
+        # Over USB: the backup, an erase (XZG's table, nvs and data must not stay), then `flash`.
         "usb_erase": True,
         "note": "Lite edition (docs/lite-edition.md) for the HamGeek HMG-01 Plus: 4 MB classic ESP32 without "
-        "PSRAM, LAN8720 Ethernet or Wi-Fi, CC2652P7 radio. Untested on hardware. No MQTT, no TLS, no "
-        f"self-update yet; one backend per image. Radio: {spec['radio']}.",
-        "connect": "The HMG-01 Plus's USB-C port (CH340C, UART0 of the ESP32).",
-        "install_steps": lite_install_steps(spec["firmware"], full["name"], boot["name"], table["name"],
-                                            app["name"], app["offset"]),
+        "PSRAM, LAN8720 Ethernet or Wi-Fi, CC2652P7 radio. Untested on hardware. Safeboot layout: the updater "
+        "(896 KiB), one 2 880 KiB app slot, 256 KiB hubdata; updates through the updater (it downloads the "
+        "release; no TLS in the hub). No MQTT; one backend per image. "
+        f"Radio: {spec['radio']}.",
+        "connect": "The HMG-01 Plus's USB-C port (CH340C, UART0 of the ESP32); esptool's DTR/RTS reset "
+        "starts its ROM loader.",
+        "install_steps": lite_install_steps(full["name"], parts, app["name"]),
         "radio": spec["radio"],
         "app_version": f"{spec['firmware']}-{version}",
+        "safeboot_version": f"zrh-safeboot-{safeboot_version}",
         "files": {
-            "full": {**full, "use": "after erase-flash, at 0x0: the bootloader, the partition table and the app"},
-            "bootloader": {**boot, "use": "shared by zrh-lite and zrh-lite-znp"},
-            "partition_table": {**table, "use": "shared by zrh-lite and zrh-lite-znp"},
-            "app": {**app, "partition": LITE_APP_PARTITION},
+            "full": {**full, "use": "after erase-flash, at 0x0: the whole 4 MB (bootloader, partition table, "
+                     "otadata, the updater, the app)"},
+            "bootloader": {**shared["bootloader"], "use": "shared by zrh-lite and zrh-lite-znp (app rollback)"},
+            "partition_table": {**shared["partition_table"], "use": "shared by zrh-lite and zrh-lite-znp"},
+            "otadata": {**shared["otadata"], "partition": "otadata",
+                        "use": "a USB install: selects the hub's slot (ota_0), no trial"},
+            "safeboot": {**shared["safeboot"], "partition": SAFEBOOT_PARTITION,
+                         "use": "the updater (factory slot), shared by zrh-lite and zrh-lite-znp"},
+            "app": {**app, "partition": LITE_APP_PARTITION,
+                    "use": "ota_0; also the file the updater installs (an upload, or the online install)"},
         },
         # The full image at 0x0 after the erase (the parts: the same bytes, for a manual install).
         "flash": ["full"],
@@ -755,21 +783,47 @@ def lite_entry(spec: dict, version: str, full: dict, boot: dict, table: dict, ap
     }
 
 
-def build_lite(version: str, out: Path) -> list[dict]:
-    """The HMG-01 Plus entries: `zrh-lite` and `zrh-lite-znp`, built into target-lite/."""
+def build_lite_safeboot(out: Path, slot: int) -> tuple[Path, str, Path]:
+    """The updater for the classic ESP32 (tools/build-hub-firmware.sh --layout safeboot-lite), checked
+    against the lite table's factory slot; (image, version, ELF)."""
+    version = cargo_version("firmware/safeboot/Cargo.toml")
+    image = out / f"zrh-safeboot-{version}-lite.bin"
+    elf = ROOT / SAFEBOOT_TARGET / LITE_SAFEBOOT_ELF
+    if not elf.is_file():
+        raise ReleaseError(f"{elf.relative_to(ROOT)} missing (tools/build-hub-firmware.sh --layout safeboot-lite)")
+    run("tools/make-app-image.sh", "release", str(image), "zrh-safeboot",
+        env={"CHIP": "esp32", "FLASH_SIZE": LITE_HEADER["flash_size"], "FLASH_FREQ": LITE_HEADER["flash_freq"],
+             "MAX_APP_BYTES": str(slot), "TARGET_DIR": str(ROOT / SAFEBOOT_TARGET)})
+    data = image.read_bytes()
+    check_lite_app(data, "zrh-safeboot", version)
+    if app_build_time(data):
+        raise ReleaseError("zrh-safeboot (lite) carries a build time: CONFIG_APP_COMPILE_TIME_DATE must stay off")
+    return image, version, elf
+
+
+def build_lite(version: str, out: Path, target: str = LITE_TARGET) -> tuple[list[dict], list[tuple[str, Path]]]:
+    """The HMG-01 Plus entries (`zrh-lite` and `zrh-lite-znp`, built into `target`, target-lite/ by
+    default; their updater in target-safeboot/) and the updater's ELF for the archive."""
     for spec in LITE:
         if cargo_version(f"{spec['crate']}/Cargo.toml") != version:
             raise ReleaseError(f"{spec['crate']}/Cargo.toml is at {cargo_version(spec['crate'] + '/Cargo.toml')}, "
                                f"the release is {version} (the hub images of one release share its version)")
     parts = partitions(ROOT / LITE_CSV)
     app_off, slot = parts[LITE_APP_PARTITION]
+    otadata_off, otadata_size = parts["otadata"]
+    sb_off, sb_slot = parts[SAFEBOOT_PARTITION]
     stem = f"zrh-lite-{version}"
     boot = out / f"{stem}-bootloader.bin"
-    boot.write_bytes(lite_bootloader().read_bytes())
+    boot.write_bytes(lite_bootloader(target).read_bytes())
     if {k: v for k, v in image_header(boot.read_bytes()).items() if k in LITE_HEADER} != LITE_HEADER:
         raise ReleaseError(f"the lite bootloader's header {image_header(boot.read_bytes())}, expected {LITE_HEADER}")
     table = out / f"{stem}-partitions.bin"
     run("tools/make-partition-table.sh", LITE_CSV, str(table), LITE_HEADER["flash_size"])
+    otadata = out / f"{stem}-otadata.bin"
+    otadata.write_bytes(otadata_ota0(otadata_size))
+    safeboot, sb_version, sb_elf = build_lite_safeboot(out, sb_slot)
+    shared = {"bootloader": file_entry(boot, 0x1000), "partition_table": file_entry(table, 0x8000),
+              "otadata": file_entry(otadata, otadata_off), "safeboot": file_entry(safeboot, sb_off)}
     entries = []
     for spec in LITE:
         fw = spec["firmware"]
@@ -777,22 +831,27 @@ def build_lite(version: str, out: Path) -> list[dict]:
         full = out / f"{fw}-{version}-full.bin"
         run("tools/make-app-image.sh", "release", str(app), fw,
             env={"CHIP": "esp32", "FLASH_SIZE": LITE_HEADER["flash_size"], "FLASH_FREQ": LITE_HEADER["flash_freq"],
-                 "MAX_APP_BYTES": str(slot), "TARGET_DIR": str(ROOT / LITE_TARGET)})
+                 "MAX_APP_BYTES": str(slot), "TARGET_DIR": str(ROOT / target)})
         check_lite_app(app.read_bytes(), fw, version)
         # merge-bin keeps the bootloader's header (checked above): the parts are byte-identical inside.
+        # Padded to the flash size, as the S3's: the whole flash written, nothing of XZG left behind.
+        pieces = [(0x1000, boot), (0x8000, table), (otadata_off, otadata), (sb_off, safeboot), (app_off, app)]
         run("esptool", "--chip", "esp32", "merge-bin", "-o", str(full), "--flash-mode", "keep", "--flash-freq", "keep",
-            "--flash-size", "keep", "0x1000", str(boot), "0x8000", str(table), hex(app_off), str(app))
+            "--flash-size", "keep", "--pad-to-size", LITE_HEADER["flash_size"],
+            *[x for off, piece in pieces for x in (hex(off), str(piece))])
         data = full.read_bytes()
-        for off, piece in ((0x1000, boot), (0x8000, table), (app_off, app)):
+        if len(data) != 4 * 1024 * 1024:
+            raise ReleaseError(f"{full.name}: {len(data)} B, not the 4 MB flash")
+        for off, piece in pieces:
             if data[off:off + piece.stat().st_size] != piece.read_bytes():
                 raise ReleaseError(f"{fw}: {piece.name} differs inside {full.name}")
-        entry = lite_entry(spec, version, file_entry(full, 0), file_entry(boot, 0x1000), file_entry(table, 0x8000),
-                           file_entry(app, app_off))
-        elf = ROOT / LITE_TARGET / "xtensa-esp32-espidf/release" / fw
+        entry = lite_entry(spec, version, file_entry(full, 0), shared, file_entry(app, app_off), sb_version)
+        elf = ROOT / target / "xtensa-esp32-espidf/release" / fw
         entry["elf_sha256"] = check_elf(spec["id"], app.read_bytes(), elf)
+        entry["safeboot_elf_sha256"] = check_elf(spec["id"] + " updater", safeboot.read_bytes(), sb_elf)
         entry[ELF_KEY] = (f"{fw}-{version}.elf", elf)
         entries.append(entry)
-    return entries
+    return entries, [(f"zrh-safeboot-{sb_version}-lite.elf", sb_elf)]
 
 
 def zigbee_rs_rev() -> str:
@@ -839,17 +898,22 @@ def main() -> None:
     parser.add_argument("--date")
     parser.add_argument("--repository", default=os.environ.get("GITHUB_REPOSITORY", "faronov/zigbee-rs-hub"))
     parser.add_argument("--toolchain", default="{}")
-    parser.add_argument("--boards", choices=["all", "tbr", "donglem"], default="all",
-                        help="tbr: the S3 images and tbr-bridge; donglem: the SONOFF Dongle Max (default: all)")
+    parser.add_argument("--boards", choices=["all", "tbr", "donglem", "lite"], default="all",
+                        help="tbr: the S3 images and tbr-bridge; donglem: the SONOFF Dongle Max; lite: the lite "
+                        "edition only (default: all)")
     parser.add_argument("--elf-archive", action="store_true",
                         help="also zigbee-rs-hub-<version>-elf.tar.zst with the hub ELFs (zstd; mtime SOURCE_DATE_EPOCH)")
     parser.add_argument("--lite", action="store_true",
-                        help="also the lite edition (HMG-01 Plus: zrh-lite, zrh-lite-znp; built into target-lite/)")
+                        help="also the lite edition (HMG-01 Plus: zrh-lite, zrh-lite-znp, built into target-lite/; their "
+                        "updater, tools/build-hub-firmware.sh --layout safeboot-lite)")
+    parser.add_argument("--lite-target", default=LITE_TARGET,
+                        help=f"the cargo target dir of the lite builds (default {LITE_TARGET}/; ci.yml: target/)")
     parser.add_argument("--unsigned", action="store_true",
                         help='mark the manifest "signature": "unsigned" (the release gets no release-manifest.json.sig)')
     args = parser.parse_args()
     tbr = args.boards in ("all", "tbr")
     donglem = args.boards in ("all", "donglem")
+    lite = args.lite or args.boards == "lite"
     if args.list_elfs:
         for chip, elf in hub_elfs(tbr, donglem):
             print(chip, elf.relative_to(ROOT))
@@ -883,9 +947,12 @@ def main() -> None:
             boards.append(build_dongle(args.version, out))
             if has_feature("firmware/donglem/Cargo.toml", "dev"):
                 boards.append(build_dongle(args.version, out, devtools=True))
-        if args.lite:
-            boards += build_lite(args.version, out)
-        elfs = [b.pop(ELF_KEY) for b in boards if ELF_KEY in b]
+        lite_elfs = []
+        if lite:
+            lite_boards, lite_elfs = build_lite(args.version, out, args.lite_target)
+            boards += lite_boards
+            components["zrh-safeboot (updater)"] = cargo_version("firmware/safeboot/Cargo.toml")
+        elfs = [b.pop(ELF_KEY) for b in boards if ELF_KEY in b] + lite_elfs
         if tbr:
             # The updater's ELF once (every S3 board's image is made from it).
             sb_version = cargo_version("firmware/safeboot/Cargo.toml")

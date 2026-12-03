@@ -93,6 +93,10 @@ impl hub_app::Platform for Gateway {
         {
             v["firmware"] = crate::update::status();
         }
+        #[cfg(feature = "safeboot")]
+        if crate::safeboot::present() {
+            v["firmware"] = crate::safeboot::status();
+        }
         #[cfg(feature = "ezsp")]
         {
             v["ncp_update"] = crate::ncp::status_json();

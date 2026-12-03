@@ -9,12 +9,12 @@
 //! |---|---|---|---|---|
 //! | [`Layout::Safeboot4`] | 4 MB (N4R8, N4R2: the Thread BR board) | 832 KiB at 0x10000 | 2 944 KiB at 0xE0000 | 256 KiB at 0x3C0000 |
 //! | [`Layout::Safeboot8`] | 8 MB (N8R8, N16R8) | 1 MiB at 0x20000 | 4 MiB at 0x120000 | 2 944 KiB at 0x520000 |
-//! | [`Layout::Lite`] | 4 MB (classic ESP32: the lite edition, [`lite`]) | 896 KiB at 0x10000 (or none yet) | 2 880 KiB at 0xF0000 | 256 KiB at 0x3C0000 |
+//! | [`Layout::Lite`] | 4 MB (classic ESP32: the lite edition, [`lite`]) | 896 KiB at 0x10000 (none on 0.5.0's interim table) | 2 880 KiB at 0xF0000 | 256 KiB at 0x3C0000 |
 //!
 //! The tables are `firmware/hub/partitions-4mb.csv` and
 //! `partitions-8mb.csv`, and the lite edition's
-//! `firmware/lite/partitions-safeboot.csv` and its interim
-//! `partitions.csv`. A table that does not belong to the detected
+//! `firmware/lite/partitions-safeboot.csv` (its install table) and 0.5.0's
+//! interim `partitions.csv`. A table that does not belong to the detected
 //! flash size is a fatal configuration error; any other table (the stock
 //! Thread BR table during bring-up, a table of 0.4.x) runs with the host
 //! store in RAM.
@@ -280,7 +280,7 @@ pub mod dongle_files {
 /// settings and data stay. `hubdata` has the 4 MB map
 /// ([`super::HubdataMap::for_size`] of [`super::HUBDATA_4MB`]).
 ///
-/// | Partition | Interim (`firmware/lite/partitions.csv`) | Safeboot (`partitions-safeboot.csv`) |
+/// | Partition | 0.5.0's interim table (`firmware/lite/partitions.csv`) | Safeboot, the install table (`partitions-safeboot.csv`) |
 /// |---|---|---|
 /// | `nvs` | 0x9000, 20 KiB | same |
 /// | `otadata` | – | 0xE000, 8 KiB |

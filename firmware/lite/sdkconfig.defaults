@@ -9,9 +9,16 @@ CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
 CONFIG_ESPTOOLPY_FLASHMODE_DIO=y
 CONFIG_ESPTOOLPY_FLASHFREQ_40M=y
 
-# The partition table is firmware/lite/partitions.csv, made with
-# tools/make-partition-table.sh: one app slot at 0xF0000 and hubdata; the
-# safeboot table (partitions-safeboot.csv) keeps both where they are.
+# The partition table is firmware/lite/partitions-safeboot.csv, made with
+# tools/make-partition-table.sh: the updater (firmware/safeboot) in
+# `factory`, the hub in `ota_0` at 0xF0000, hubdata (docs/safeboot.md).
+
+# App rollback (as firmware/hub): an image the updater selected boots on
+# trial and confirms itself once healthy (zrh-espapp `safeboot`); a reset
+# before that makes this build's bootloader (the release's) start the
+# updater, which puts the last good release back. Overrides the gateway's
+# `n` (SONOFF's bootloader has none).
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
 
 # Console and logs on UART0 (the board's CH340C).
 CONFIG_ESP_CONSOLE_UART_DEFAULT=y

@@ -1,10 +1,11 @@
-# The lite edition's safeboot layout (docs/safeboot.md, "The classic ESP32";
-# docs/lite-edition.md, "Safeboot"; hub_core::layout::lite): the updater
+# The lite edition's install table, 4 MB (docs/safeboot.md, "The classic
+# ESP32"; docs/lite-edition.md; hub_core::layout::lite): the updater
 # (firmware/safeboot for xtensa-esp32-espidf, `tools/build-hub-firmware.sh
 # --layout safeboot-lite`) in `factory`, started when otadata selects
-# nothing; the hub in `ota_0`, at the offset of partitions.csv's factory
-# slot. Not the install table yet: the lite app has no handoff to the
-# updater (`firmware/*` hook) and no trial confirmation so far.
+# nothing; the hub in `ota_0`. The release's full image adds the otadata
+# that selects `ota_0` (tools/release-images.py). No phy_init (no PHY
+# calibration data stored), no coredump partition (the crash record is in
+# RTC memory and NVS).
 # Name,   Type, SubType,  Offset,   Size
 nvs,      data, nvs,      0x9000,   0x5000
 otadata,  data, ota,      0xE000,   0x2000
