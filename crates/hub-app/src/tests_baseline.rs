@@ -1005,7 +1005,7 @@ fn coordinator_boundary_scenario() {
             v["developer_mode"] = "<feature>".into();
             assert_eq!(v["edition"], if cfg!(feature = "dev") { "devtools" } else { "standard" }, "{v}");
             v["edition"] = "<feature>".into();
-            // Zigbee OTA (feature `ota`, the 8 MB images) likewise.
+            // Zigbee OTA (feature `ota`, every released image) likewise.
             assert_eq!(v.get("ota").is_some(), cfg!(feature = "ota"), "{v}");
             #[cfg(feature = "ota")]
             {

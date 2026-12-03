@@ -58,9 +58,10 @@ What the 4 MB layout leaves out, to fit the updater:
 - **The JSON device records of 0.4.x are not read** after 0.5.0 (no
   `json-migration`, about 60 KB: the room for the OTA server). 0.5.0's
   4 MB images read them and stored them compact at their first registry
-  sweep, 30 s after the start, so **a 4 MB board on 0.4.x updates through
-  0.5.0 first** (moved with `tools/flow/s3_relayout.py`: its first start
-  is 0.5.0's app) and lets it run a minute with the network up. A record
+  sweep, 30 s after the start. The erase install from 0.4.x brings no such
+  record; **to keep a 0.4.x board's devices with
+  `tools/flow/s3_relayout.py`, start 0.5.0's app first** and let it run a
+  minute with the network up, then update. A record
   still in JSON is kept as it is, never overwritten, and listed in
   `hub/system` (`app.registry_unreadable_keys`, saying why) until the
   device is paired again or a 0.5.0 image converts it. Only device

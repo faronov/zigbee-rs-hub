@@ -170,19 +170,21 @@ with an install code (or its QR code): [Install codes](docs/install-codes.md)
 
 The S3 images use the safeboot layouts ([docs/safeboot.md](docs/safeboot.md)).
 Standard images use the features `mqtt-lite,log-warn,ota`
-without the remote radio (4 MB) and `mqtt,advanced,ota-store,json-migration`
-(8 MB): normal ZCL, Tuya and Green Power devices, groups/scenes/bindings,
-local automations, the catalog, WebSocket/HA and the MQTT bridge in both
-(its own client on 4 MB, ESP-IDF's esp-mqtt on 8 MB), the Zigbee device
-OTA server in both, and on 8 MB the reader of 0.4.x's JSON device
-records. The manual ZCL/Tuya console and live frame tap
-are the optional `advanced` feature; an image without it answers those API
+without the remote radio (4 MB) and
+`mqtt,advanced,ota-store,json-migration,catalog-fetch` (8 MB): normal ZCL,
+Tuya and Green Power devices, groups/scenes/bindings, local automations,
+the catalog, WebSocket/HA and the MQTT bridge in both (its own client on
+4 MB, ESP-IDF's esp-mqtt on 8 MB), the Zigbee device OTA server in both,
+and on 8 MB the reader of 0.4.x's JSON device records and the catalog's
+own download. The manual ZCL/Tuya console and live frame tap are the
+optional `advanced` feature; an image without it answers those API
 requests with `unsupported`. `hub/info.advanced` reports whether they are
 present. The Zigbee device OTA server (`ota`; `ota-store` adds the image
 store in the 8 MB layout's second app slot and implies it) is in every
 image: the 4 MB images have it for streamed images (the Updates tab or
 Home Assistant serves the file) and, to make room, no reader of 0.4.x's
-JSON device records (a 4 MB board on 0.4.x updates through 0.5.0 first). The network
+JSON device records (to keep a 0.4.x board's devices with
+`tools/flow/s3_relayout.py`, start 0.5.0's app first). The network
 health's extras (`health-extras`: the NCP's counters and tables, the
 energy scans and the light scan, a device's hours) are in every image but
 the 4 MB S3's, whose Health tab has the devices' links and the score

@@ -21,8 +21,9 @@ handling, pacing and the transfer state inlined into the app thread's
 loop: about 18 KB; the `ota/*` requests: 12 KB; the rest of `hub-ota`),
 not its JSON. The room comes from the reader of 0.4.x's JSON device
 records (`json-migration`, about 60 KB), which the 4 MB images leave out
-after 0.5.0: a 4 MB board on 0.4.x updates through 0.5.0 first, whose
-first registry sweep stores those records compact (docs/safeboot.md).
+after 0.5.0 (a 0.4.x board's devices kept with `tools/flow/s3_relayout.py`
+start 0.5.0's app first, whose first registry sweep stores those records
+compact; docs/safeboot.md).
 The lite edition (classic ESP32) has the server too, streamed images
 only. Cargo features (hub-app, hub-web, tbr-hub): `ota` is the server
 with streamed images, `ota-store` adds the image store and implies `ota`.

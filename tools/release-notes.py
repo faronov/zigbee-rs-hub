@@ -83,8 +83,9 @@ def install_notes(m: dict) -> list[str]:
                    "upload, or the release from GitHub). Both include the Zigbee2MQTT-compatible MQTT "
                    "bridge and the Zigbee device OTA server (Updates tab; on 4 MB for images the web UI or Home "
                    "Assistant streams, on 8 MB with an image store too). The 8 MB images also include the advanced "
-                   "ZCL/Tuya console and read the device records of 0.4.x; the 4 MB images do neither (a 4 MB "
-                   "board on 0.4.x updates through 0.5.0 first) and have no core dump partition.")
+                   "ZCL/Tuya console and read the device records of 0.4.x; the 4 MB images do neither (to keep "
+                   "a 0.4.x board's devices with tools/flow/s3_relayout.py, start 0.5.0's app first) and have no "
+                   "core dump partition.")
         if any(b.get("edition") == "devtools" for b in s3):
             out.append("\n**Developer edition** (`-8mb-devtools` files; its own entry in the web flasher): the 8 MB "
                        "image with the web UI's developer tools always on, without the developer mode switch. Same "

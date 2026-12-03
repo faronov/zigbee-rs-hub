@@ -3166,8 +3166,8 @@ more devices and reading one back costs one short flash read. It starts
 with `0xB7` and a format byte; fields the record gives otherwise are not
 stored. Records in the JSON of earlier releases are read (hub-app feature
 `json-migration`, in the gateway, Linux and 8 MB S3 builds; not in the
-lite edition nor, after 0.5.0, the 4 MB S3 images: a 4 MB board on 0.4.x
-updates through 0.5.0 first) and stored
+lite edition nor, after 0.5.0, the 4 MB S3 images: a 0.4.x board's
+devices kept with `tools/flow/s3_relayout.py` start 0.5.0's app first) and stored
 compact by the first registry sweep, 30 s after the start (each write a
 journal record of its own: a power cut leaves every record readable).
 A record that cannot be read or decoded (damaged, or of a later format)

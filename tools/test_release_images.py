@@ -49,7 +49,7 @@ class BuildCheckTests(unittest.TestCase):
             spec = self.board(board_id)
             self.assertIn("ota", spec["features"])
             self.assertNotIn("ota-store", spec["features"])
-            # 0.4.x's JSON device records are not read on 4 MB (through 0.5.0 first).
+            # 0.4.x's JSON device records are not read on 4 MB (kept with s3_relayout.py: 0.5.0 first).
             self.assertNotIn("json-migration", spec["features"])
             for features in [["log-warn", "mqtt", "mqtt-lite", "ota", "ota-store"], ["log-warn", "mqtt", "mqtt-lite", "ota-store"]]:
                 with self.subTest(board=board_id, features=features), \

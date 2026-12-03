@@ -104,7 +104,8 @@ LAYOUTS = [
         "Home Assistant, which also fetch the definitions the hub's devices need); the Zigbee device OTA "
         "server for images a client streams (the web UI's Updates tab, Home Assistant), no image store; no "
         "advanced console, no remote radio; the Health tab without the counters, energy scans and a device's "
-        "hours. Device records of 0.4.x are not read: update a 0.4.x board through 0.5.0 first.",
+        "hours. Device records of 0.4.x are not read: to keep a 0.4.x board's devices with "
+        "tools/flow/s3_relayout.py, start 0.5.0's app first.",
     },
     {
         # The developer edition ("devtools"): the 8 MB image with tbr-hub feature `dev`, built

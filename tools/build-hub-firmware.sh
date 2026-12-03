@@ -6,7 +6,8 @@
 # (docs/safeboot.md: no TLS, no remote radio, Rust logs up to Warn:
 # `log-warn`) with the MQTT bridge's own client (`mqtt-lite`) and the Zigbee
 # device OTA server for streamed images (`ota`), without the console and
-# without the JSON reader (a 4 MB board updates from 0.4.x through 0.5.0),
+# without the JSON reader (a 0.4.x board's data kept with s3_relayout.py
+# starts 0.5.0's app first),
 # and, once firmware/hub has the feature `dev`, the 8 MB developer edition
 # ("devtools": the 8 MB image with `dev`), each for quad and octal PSRAM;
 # then the updater

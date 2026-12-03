@@ -91,14 +91,16 @@ install instructions and the list of merged pull requests. A pre-release
   about 60 KB); the 8 MB images, the Dongle Max, the SLZB-06 and Linux
   keep the reader. The 4 MB images grow by 16.9 KB (2 967 760 / 2 968 928 B,
   quad / octal: about 46 KB of their 2 944 KiB slot left).
-- **Upgrading a 4 MB board from 0.4.x: through 0.5.0 first.** 0.5.0 stores
-  0.4.x's device records compact at its first registry sweep, 30 s after
-  the start with the network up (also after a move with
-  `tools/flow/s3_relayout.py`: start 0.5.0's app first). Later 4 MB images
-  keep a record still in JSON as it is, never overwritten, and list it in
-  `hub/system` (`app.registry_unreadable_keys`, saying why) until the
-  device is paired again. Only device records need this: last values,
-  kept backups and every other record of 0.4.x are read by every image.
+- **Upgrading a 4 MB board from 0.4.x** is the erase install as for 0.5.0
+  (back the network up, install, restore): no 0.4.x record survives it.
+  **To keep a 0.4.x board's devices with `tools/flow/s3_relayout.py`,
+  start 0.5.0's app first**: it stores 0.4.x's device records compact at
+  its first registry sweep, 30 s after the start with the network up.
+  Later 4 MB images keep a record still in JSON as it is, never
+  overwritten, and list it in `hub/system` (`app.registry_unreadable_keys`,
+  saying why) until the device is paired again. Only device records need
+  this: last values, kept backups and every other record of 0.4.x are read
+  by every image.
 
 - **The lite edition updates through its updater** (HamGeek HMG-01 Plus,
   `zrh-lite`, `zrh-lite-znp`; still untested on hardware). The lite images

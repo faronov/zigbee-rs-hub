@@ -150,18 +150,22 @@ Dongle Max он показывает без кнопки установки (`"w
 Переезд с Zigbee2MQTT или ZHA без повторного сопряжения устройств:
 [Migrating from Zigbee2MQTT or ZHA](docs/migration.md) (на английском).
 
-Образ 4 МБ сохраняет таблицу разделов, `nvs`, `hubdata` и выбор режима
-загрузки. Обычные сборки — фичи `mqtt-lite,log-warn,ota` (4 МБ) и
-`mqtt,advanced,ota-store,json-migration` (8 МБ): в обеих остаются устройства ZCL, Tuya и Green Power,
-группы/сцены/привязки, автоматизации, каталог, WebSocket/HA и ESP-IDF
-esp-mqtt. Ручная ZCL/Tuya-консоль и просмотр живых кадров вынесены в фичу
-`advanced`; без неё соответствующий API отвечает `unsupported`. Наличие
+Образы S3 используют разметку safeboot ([docs/safeboot.md](docs/safeboot.md)).
+Обычные сборки — фичи `mqtt-lite,log-warn,ota` без удалённого радио
+(4 МБ) и `mqtt,advanced,ota-store,json-migration,catalog-fetch` (8 МБ): в
+обеих остаются устройства ZCL, Tuya и Green Power, группы/сцены/привязки,
+автоматизации, каталог, WebSocket/HA и MQTT-мост (на 4 МБ — собственный
+клиент `mqtt-lite`, на 8 МБ — ESP-IDF esp-mqtt), OTA-сервер Zigbee для
+устройств, а на 8 МБ ещё и чтение JSON-записей устройств 0.4.x и
+собственная загрузка каталога. Ручная ZCL/Tuya-консоль и просмотр живых
+кадров вынесены в фичу `advanced`; без неё соответствующий API отвечает `unsupported`. Наличие
 консоли сообщает `hub/info.advanced`. OTA-сервер Zigbee для устройств
 (`ota`; `ota-store` добавляет хранилище образов во втором слоте
 приложения разметки 8 МБ и включает `ota`) есть во всех образах: в
 образах 4 МБ — для потоковой передачи образа (файл отдаёт вкладка Updates
 или Home Assistant), а чтобы он поместился, в них нет чтения JSON-записей
-устройств 0.4.x (плату 4 МБ с 0.4.x сначала обновляют до 0.5.0).
+устройств 0.4.x (чтобы сохранить устройства платы с 0.4.x через
+`tools/flow/s3_relayout.py`, сначала запускают приложение 0.5.0).
 
 ```sh
 RUSTUP_TOOLCHAIN=esp tools/build-hub-firmware.sh --layout 4mb --locked
