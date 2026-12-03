@@ -162,7 +162,7 @@ impl Store {
 
     /// Keys starting with `prefix`, ascending.
     pub fn kv_keys(&self, prefix: &str) -> Vec<String> {
-        self.state().kv.keys().filter(|k| k.starts_with(prefix)).cloned().collect()
+        self.state().kv.keys().filter(|k| k.starts_with(prefix)).map(|k| k.to_string()).collect()
     }
 
     /// The records that rebuild the store (a snapshot, values read from

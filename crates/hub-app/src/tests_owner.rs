@@ -51,7 +51,7 @@ fn foreign() -> SharedMem {
 /// The key/value records of the journal in `mem`, values read back.
 fn kv(mem: &SharedMem) -> VecMap<String, Vec<u8>> {
     let j = Journal::open(mem.flash.lock().unwrap().clone()).unwrap();
-    j.state().kv.keys().map(|k| (k.clone(), j.kv_read(k).unwrap().unwrap())).collect()
+    j.state().kv.keys().map(|k| (k.to_string(), j.kv_read(k).unwrap().unwrap())).collect()
 }
 
 fn key_records(log: &[(u8, Vec<u8>)]) -> Vec<String> {

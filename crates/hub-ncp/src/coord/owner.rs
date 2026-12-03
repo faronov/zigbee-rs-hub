@@ -101,7 +101,7 @@ pub fn adopt(store: &mut Store) -> io::Result<RegistryState> {
 /// `network/registry/clear`: every network-scoped record deleted, then
 /// [`adopt`]; how many were deleted.
 pub fn clear(store: &mut Store) -> io::Result<usize> {
-    let keys: Vec<String> = store.state().kv.keys().filter(|k| scope(k) == Scope::Network).cloned().collect();
+    let keys: Vec<String> = store.state().kv.keys().filter(|k| scope(k) == Scope::Network).map(|k| k.to_string()).collect();
     for k in &keys {
         store.kv_delete(k)?;
     }
@@ -264,7 +264,7 @@ mod tests {
 
         s.kv_put(OWNER_KEY, OwnerTag::new(BackendKind::Ezsp, None).encode().as_bytes()).unwrap();
         assert_eq!(clear(&mut s).unwrap(), 7);
-        let left: Vec<&str> = s.state().kv.keys().map(String::as_str).collect();
+        let left: Vec<&str> = s.state().kv.keys().map(|k| &**k).collect();
         assert_eq!(left, ["cfg/tx_power", "cfg/tz", OWNER_KEY, "ota/cfg", "udef/a", "usrc/a"]);
         assert_eq!(check(&s, identity(s.state()).as_ref()), RegistryState::Owned);
     }

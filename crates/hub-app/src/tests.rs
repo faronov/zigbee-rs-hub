@@ -1492,7 +1492,7 @@ fn a_large_backup_is_kept_in_parts() {
     let state = r.ncp.store_state();
     let stored: u32 = state.kv.iter().filter(|(k, _)| k.starts_with("bkp/last")).map(|(_, e)| e.len).sum();
     assert!(stored * 3 < backup.to_string().len() as u32, "packed: {stored} B");
-    let parts: Vec<&String> = state.kv.keys().filter(|k| k.starts_with("bkp/last/")).collect();
+    let parts: Vec<&Box<str>> = state.kv.keys().filter(|k| k.starts_with("bkp/last/")).collect();
     assert!(parts.len() > 1, "{parts:?}");
     assert!(state.kv.values().all(|e| e.len as usize <= hub_store::kv::PART.max(1024)), "no value larger than a part");
     let last = call(&app, sid, &rx, 2, json!({"type": "network/backup/last"}));
