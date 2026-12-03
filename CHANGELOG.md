@@ -191,6 +191,25 @@ install instructions and the list of merged pull requests. A pre-release
   cannot be read leaves the device working; it is interviewed again
   (warning `record_unreadable`). Records and API answers are unchanged;
   `hub/system` `app.knowledge` (API 1.11).
+- **Less RAM per device in every image.** Devices of a model share one
+  resolution and one dispatch table; entity definitions are compact
+  (208 B instead of 456 on a 32-bit hub; a value's transforms and limits
+  are allocated only when it has any); an entity state takes 32 B
+  instead of 48; a device's configure state, availability check and
+  sleepy queue are allocated only while it has any, and its ID is no
+  longer copied as a map key or into the short-address index (the
+  device's fixed part: 296 B instead of 592); interned texts are one
+  pointer; the store's index entries are lighter (~110 B per device
+  instead of ~145). Without PSRAM all devices' diagnostics frames share
+  a budget (3 KiB, the lite edition 2 KiB): each device still keeps up
+  to 8, and beyond the budget the device holding the most loses its
+  oldest. 32-bit, per device in the engine: 2.8 → 1.9 KB (generic) and
+  3.7 → 2.3 KB (catalog devices) on the lite edition, 3.7 → 2.7 KB and
+  4.5 → 3.0 KB without `cold-data` (as the images with PSRAM, 8 frames).
+  The lite edition takes **20 devices on `zrh-lite` and 36 on
+  `zrh-lite-znp`** (13 and 22), the no-PSRAM profile (SLZB-06) 24 (16);
+  the joining guard still stops where the heap ends. API answers, events
+  and records are unchanged.
 
 ## 0.5.0 (2026-12-03)
 

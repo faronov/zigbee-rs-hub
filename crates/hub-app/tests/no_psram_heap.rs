@@ -289,11 +289,12 @@ fn devices_and_a_snapshot_fit_the_no_psram_budget() {
         snap.len()
     );
     // Host bounds (64-bit; a 32-bit hub needs about two thirds:
-    // docs/no-psram.md has both). About 6.5–6.7 KB per device measured
-    // with 4 devices' interview knowledge in RAM (`cold-data`; 7.4 KB with
-    // all of it, the network health's link history included; 22 KB before
-    // the engine and store memory work): the bound keeps the savings.
-    let bound = if cfg!(feature = "cold-data") { 7 * 1024 } else { 8 * 1024 };
+    // docs/no-psram.md has both). About 5.3–5.5 KB per device measured
+    // with the profile's 24 devices, 4 of them with their interview
+    // knowledge in RAM (`cold-data`; 6.2–6.4 KB with all of it, the network
+    // health's link history included; 22 KB before the engine and store
+    // memory work): the bound keeps the savings.
+    let bound = if cfg!(feature = "cold-data") { 6 * 1024 } else { 7 * 1024 };
     assert!(per_device < bound, "{per_device} B per device");
     assert!(snapshot_peak < 4 * snap.len() as isize, "snapshot peak {snapshot_peak} B");
     drop((rx, rx2, snap));

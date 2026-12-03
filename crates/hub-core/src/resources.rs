@@ -210,6 +210,9 @@ impl Resources {
         mqtt_queue_bytes: 0,
         mqtt_devices_bytes: 0,
         max_devices: Some(LITE_MAX_DEVICES),
+        // Both lite images' devices and some they have not met.
+        passive_paths: LITE_ZNP_MAX_DEVICES + 8,
+        health_devices: LITE_ZNP_MAX_DEVICES + 8,
         cold_cache: Some(LITE_COLD_CACHE),
         // Every device's 8 frames up to about 10 devices, fewer each
         // beyond (4 at 20).
@@ -276,8 +279,12 @@ impl Resources {
     }
 }
 
-/// Devices of the no-PSRAM profile (see [`Resources::max_devices`]).
-pub const NO_PSRAM_MAX_DEVICES: usize = 16;
+/// Devices of the no-PSRAM profile (see [`Resources::max_devices`]): the
+/// RAM its first 16 devices took (~3.9 KB each, 8 diagnostics frames
+/// included) at ~2.4 KB per catalog device, the frames a fixed 3 KiB
+/// (docs/no-psram.md). The joining guard (`join_min_free`) still stops
+/// where the heap ends.
+pub const NO_PSRAM_MAX_DEVICES: usize = 24;
 
 /// Devices whose interview knowledge stays in RAM without PSRAM (see
 /// [`Resources::cold_cache`]; ~0.7 KB each on the ESP32).
@@ -287,17 +294,17 @@ pub const NO_PSRAM_COLD_CACHE: usize = 4;
 pub const LITE_COLD_CACHE: usize = 2;
 
 /// Devices of the lite edition on Ethernet (see [`Resources::max_devices`];
-/// on Wi-Fi the joining guard stops earlier, at about 8): what the
-/// measured heap holds at ~3.0–3.9 KB per device, the devices'
-/// interview knowledge read from their records (docs/lite-edition.md,
-/// "Device caps").
-pub const LITE_MAX_DEVICES: usize = 13;
+/// on Wi-Fi the joining guard stops earlier, at about 9): what the
+/// measured heap holds at ~2.0–2.4 KB per device (generic to catalog
+/// devices), the devices' interview knowledge read from their records
+/// (docs/lite-edition.md, "Device caps").
+pub const LITE_MAX_DEVICES: usize = 20;
 
 /// Devices of the lite edition's ZNP image on Ethernet (see
 /// [`Resources::max_devices`]; on Wi-Fi the joining guard stops at about
-/// 17): the ZRHP image's budget plus the ~40 KB the ZNP backend leaves
-/// free, at ~3.0–3.9 KB per device (docs/lite-edition.md, "Device caps").
-pub const LITE_ZNP_MAX_DEVICES: usize = 22;
+/// 25): the ZRHP image's budget plus the ~40 KB the ZNP backend leaves
+/// free, at ~2.0–2.4 KB per device (docs/lite-edition.md, "Device caps").
+pub const LITE_ZNP_MAX_DEVICES: usize = 36;
 
 #[cfg(test)]
 mod tests {
@@ -393,7 +400,8 @@ mod tests {
         let (p, n, l) = (Resources::for_psram(1), Resources::NO_PSRAM, Resources::LITE);
         assert_eq!((p.health_devices, p.health_hours), (256, 24));
         assert_eq!((n.health_devices, n.health_hours), (NO_PSRAM_MAX_DEVICES + 8, 6));
-        assert_eq!((l.health_devices, l.health_hours), (n.health_devices, n.health_hours));
+        assert_eq!((l.health_devices, l.health_hours), (LITE_ZNP_MAX_DEVICES + 8, n.health_hours));
         assert!(l.health_devices >= LITE_ZNP_MAX_DEVICES && n.health_devices >= n.max_devices.unwrap());
+        assert_eq!(l.passive_paths, l.health_devices);
     }
 }
