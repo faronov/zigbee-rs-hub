@@ -110,7 +110,7 @@ does not mean implemented.
 | Backup restore within the same backend | Existing | Later, after the core stage | Later, after the core stage |
 | Migration of an existing network between different stacks | No general claim | Separate project | Separate project |
 | Import of a Zigbee2MQTT or ZHA network with its device records (`network/import`, [migration.md](migration.md)) | Existing (host-tested; IEEE override by the NCP) | Existing (host-tested; IEEE through the token rules of the restore) | — |
-| Install-code joining and the install-codes-only policy ([install-codes.md](install-codes.md)) | Not yet (needs a ZRHP command and trust center support in zigbee-rs) | Existing (simulator-tested; `importTransientKey`, `JOINS_USE_INSTALL_CODE_KEY`) | Existing (simulator-tested; `APP_CNF_BDB_ADD_INSTALLCODE`, `BDB_SET_JOINUSESINSTALLCODEKEY`) |
+| Install-code joining and the install-codes-only policy ([install-codes.md](install-codes.md)) | Existing on the host (simulator-tested; `SEC_SET_INSTALL_KEY`, `NWK_PERMIT_JOIN` flags bit 1) for a zigbee-rs NCP with capability bit 27; hardware pending | Existing (simulator-tested; `importTransientKey`, `JOINS_USE_INSTALL_CODE_KEY`) | Existing (simulator-tested; `APP_CNF_BDB_ADD_INSTALLCODE`, `BDB_SET_JOINUSESINSTALLCODEKEY`) |
 | Green Power sink/proxy operations | Existing ZRHP capabilities | Later / capability-gated | Later / capability-gated |
 | Vendor-specific tables, diagnostics and tuning | Existing where exposed | Capability-gated | Capability-gated |
 
