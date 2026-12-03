@@ -159,6 +159,14 @@ fn start(r: &Rig, flash: &SharedFlash, mirror: Option<&Arc<Mirror>>, full_defaul
     app
 }
 
+/// [`start`] without a download of its own, the hub's clock never set.
+fn start_unsynced(r: &Rig, flash: &SharedFlash) -> App {
+    let setup = CatalogSetup { extra_keys: vec![key().public()], unsynced: true, ..CatalogSetup::new(flash.clone()) };
+    let app = App::start_with(r.ncp.clone(), AppConfig { builtin_catalog: false, ..cfg() }, Some(setup));
+    assert!(app.wait(crate::tests::T, |s| s.endpoint_registered));
+    app
+}
+
 /// `catalog/status` once `pred` holds (30 s at most).
 fn status_when(app: &App, sid: u64, rx: &Rx, pred: impl Fn(&J) -> bool) -> J {
     let until = Instant::now() + Duration::from_secs(30);
@@ -473,15 +481,16 @@ fn a_shard_that_still_differs_after_the_manifest_check_ends_the_run() {
     r.sim.stop();
 }
 
-/// On demand from a bank older than the installed manifest: the kept
-/// definitions' shards are stale at once (a newer release may have changed
-/// them); fetched again, they are current.
+/// On demand from a bank older than the installed manifest, on a hub whose
+/// clock was never set: the kept definitions' shards are stale at once, also
+/// after a restart; fetched again, they are current.
 #[test]
 fn definitions_kept_from_an_older_bank_are_stale() {
     let (bank3, newer) = (release_files(3), release_files(5));
     let r = rig(store());
     put(&r, &innr_snapshot());
-    let app = start(&r, &hubdata(1 << 20), None, true);
+    let flash = hubdata(1 << 20);
+    let app = start_unsynced(&r, &flash);
     let (sid, rx) = session(&app);
     let mut id = 0;
     upload(&app, sid, &rx, &mut id, "manifest", &bank3["manifest.cose"], 0, json!({}));
@@ -492,6 +501,12 @@ fn definitions_kept_from_an_older_bank_are_stale() {
     let m = call(&app, sid, &rx, 2, json!({"type": "catalog/missing"}))["result"].clone();
     let stale: Vec<u64> = m["stale"].as_array().unwrap().iter().map(|n| n.as_u64().unwrap()).collect();
     assert!(!stale.is_empty(), "{m}");
+    stop(&app);
+
+    let app = start_unsynced(&r, &flash);
+    let (sid, rx) = session(&app);
+    let m = call(&app, sid, &rx, 1, json!({"type": "catalog/missing"}))["result"].clone();
+    assert_eq!(m["stale"], json!(stale), "still tracked after a restart: {m}");
     for n in stale {
         let c = upload(&app, sid, &rx, &mut id, "shard", &newer[&format!("shard-{n:02x}.cbor")], 0, json!({"shard": n}));
         assert_eq!(c["success"], true, "{c}");

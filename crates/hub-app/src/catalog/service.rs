@@ -155,6 +155,9 @@ pub struct CatalogService {
     pub state: CatalogState,
     /// [`Self::state`] changed (to persist).
     pub state_dirty: bool,
+    /// Tests: the hub's clock is never set ([`crate::CatalogSetup`]).
+    #[cfg(test)]
+    pub(crate) unsynced: bool,
     /// Engine time of the last catalog change in this boot.
     updated_at: Option<Millis>,
     /// Engine time of the last [`Self::poll`].
@@ -336,6 +339,8 @@ impl CatalogService {
             profile,
             state,
             state_dirty: false,
+            #[cfg(test)]
+            unsynced: false,
             updated_at: None,
             now: 0,
             #[cfg(feature = "catalog-fetch")]
@@ -674,10 +679,19 @@ impl CatalogService {
         r
     }
 
+    /// [`state::unix`].
+    fn unix(&self, now: Millis) -> Option<u64> {
+        #[cfg(test)]
+        if self.unsynced {
+            return None;
+        }
+        state::unix(now)
+    }
+
     /// The installed catalog changed now.
     fn touch(&mut self, now: Millis) {
         self.updated_at = Some(now);
-        if let Some(t) = state::unix(now) {
+        if let Some(t) = self.unix(now) {
             self.state.last_update = t;
             self.state_dirty = true;
         }
@@ -1114,6 +1128,7 @@ impl CatalogService {
             self.state.note_shard(n, tag);
         }
         self.state.retain_shards(&self.store.local.shards());
+        self.state_dirty = true;
         self.touch(now);
         self.announced.clear();
         info!(

@@ -381,13 +381,24 @@ pub struct CatalogSetup {
     /// The hub's own download (images with TLS; needs the feature
     /// `catalog-fetch`).
     pub fetch: Option<crate::catalog::FetchSetup>,
+    /// Tests: this hub's clock is never set (the process's clock state is
+    /// shared with the other tests' hubs, which set it).
+    #[cfg(test)]
+    pub unsynced: bool,
 }
 
 impl CatalogSetup {
     /// `hubdata` in `flash`, the built-in keys, the full catalog by default
     /// where it fits, no download of its own.
     pub fn new(flash: SharedFlash) -> Self {
-        Self { flash, extra_keys: Vec::new(), full_default: true, fetch: None }
+        Self {
+            flash,
+            extra_keys: Vec::new(),
+            full_default: true,
+            fetch: None,
+            #[cfg(test)]
+            unsynced: false,
+        }
     }
 }
 
@@ -831,7 +842,15 @@ fn open_catalog(kv: &dyn KvStore, setup: CatalogSetup, web: SharedWeb) -> Option
     let state = load_state(kv::get(kv, crate::catalog::state::KEY));
     let profile = crate::catalog::mode::Profile { slot_size: map.bank_a.size, full_default: setup.full_default, self_fetch: false };
     let cat = StoreCatalog { bank, fetched: store.local.catalog(), ..Default::default() };
-    Some((cat, CatalogService::new(setup.flash, store, cfg, web, profile, state, setup.fetch)))
+    #[cfg(test)]
+    let unsynced = setup.unsynced;
+    #[allow(unused_mut)]
+    let mut svc = CatalogService::new(setup.flash, store, cfg, web, profile, state, setup.fetch);
+    #[cfg(test)]
+    {
+        svc.unsynced = unsynced;
+    }
+    Some((cat, svc))
 }
 
 /// Opened, closed (or expired), or re-opened since the last look; the
