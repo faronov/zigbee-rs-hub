@@ -141,11 +141,23 @@ pub fn take_scan() -> bool {
     with(|s| std::mem::take(&mut s.scan))
 }
 
-/// The scan's result.
-pub fn scanned(mut nets: Vec<(String, i8, bool)>) {
-    nets.sort_by(|a, b| b.1.cmp(&a.1));
-    nets.dedup_by(|a, b| a.0 == b.0);
-    nets.truncate(20);
+/// Networks the page lists at most.
+const MAX_NETWORKS: usize = 20;
+
+/// The scan's result: one entry per SSID (its strongest signal), the
+/// strongest [`MAX_NETWORKS`]; the page sorts them (no sort here: its code
+/// would cost the image some 4 KB).
+pub fn scanned(found: Vec<(String, i8, bool)>) {
+    let mut nets: Vec<(String, i8, bool)> = Vec::with_capacity(MAX_NETWORKS);
+    for (ssid, rssi, open) in found {
+        if let Some(n) = nets.iter_mut().find(|n| n.0 == ssid) {
+            n.1 = n.1.max(rssi);
+        } else if nets.len() < MAX_NETWORKS {
+            nets.push((ssid, rssi, open));
+        } else if let Some(weakest) = nets.iter_mut().min_by_key(|n| n.1).filter(|w| w.1 < rssi) {
+            *weakest = (ssid, rssi, open);
+        }
+    }
     with(|s| s.networks = nets);
 }
 
