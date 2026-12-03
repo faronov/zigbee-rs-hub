@@ -1402,12 +1402,21 @@ impl<T: ZigbeeTransport> Hub<T> {
         }
         let mut k = d.k_mut();
         k.fp.endpoints.clear();
-        // What a record that could not be read lost is learnt again.
+        // What a record that could not be read lost is learnt again; the
+        // record is not written until then (`know::rebuilding`).
         #[cfg(feature = "cold-data")]
-        {
-            k.degraded = false;
-        }
+        let lost = std::mem::take(&mut k.degraded);
         drop(k);
+        #[cfg(feature = "cold-data")]
+        if lost
+            && !d
+                .cold
+                .warnings
+                .iter()
+                .any(|w| w == crate::know::RECORD_UNREADABLE)
+        {
+            d.cold.warnings.push(crate::know::RECORD_UNREADABLE.into());
+        }
         d.awake_until = d.awake_until.max(now + AWAKE_AFTER_RX_MS);
         self.interview_quirks.retain(|x| x != id);
         self.note_interview_start(id, true);

@@ -233,9 +233,12 @@ Safety:
   knowledge comes back from whichever it is.
 - A record that cannot be read or decoded when the knowledge is needed
   gives knowledge rebuilt from the identity in RAM: the device keeps
-  working (its frames, entities and commands use nothing else), its
-  record is not written from that, it gets the warning
-  `record_unreadable` and is interviewed again, which writes it anew.
+  working (its frames, entities and commands use nothing else) and its
+  record is not written from that. The record is read once more at the
+  next tick (a store closed for another network's records, a flash read
+  error); if it still cannot be read the device gets the warning
+  `record_unreadable` and is interviewed again. The record is not written
+  until that interview is done, which writes it anew.
 - The persisted format is unchanged: a record written with the knowledge
   out of RAM is the one written with it in RAM.
 

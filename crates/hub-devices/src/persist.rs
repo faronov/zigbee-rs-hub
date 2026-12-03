@@ -387,10 +387,14 @@ impl<T: ZigbeeTransport> Hub<T> {
     /// The persistent part of device `id` (its knowledge read from its
     /// record when it is not in RAM).
     /// None while its knowledge is what a record that could not be read
-    /// left (`crate::know`): that record stays until the device is
-    /// interviewed again.
+    /// left (`crate::know`): that record stays until the device's interview
+    /// again is done.
     pub fn snapshot_device(&self, id: &str) -> Option<DeviceSnapshot> {
         let d = self.devices.get(id)?;
+        #[cfg(feature = "cold-data")]
+        if crate::know::rebuilding(d) {
+            return None;
+        }
         let k = d.k();
         (!k.is_degraded()).then(|| DeviceSnapshot::with(d, &k))
     }

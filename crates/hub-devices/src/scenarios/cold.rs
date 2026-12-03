@@ -522,6 +522,15 @@ fn a_device_whose_record_cannot_be_read_keeps_working_and_is_interviewed_again()
     let d = hub.device(&th).unwrap();
     assert!(d.cold.warnings.iter().any(|w| w == RECORD_UNREADABLE));
     assert_eq!(d.record()["interview"], "in_progress");
+    assert!(
+        hub.snapshot_device(&th).is_none(),
+        "not written until the interview again is done"
+    );
+    hub.trim_cold();
+    assert!(
+        hub.device(&th).unwrap().know.resident(),
+        "kept in RAM until then"
+    );
     sim.run(&mut hub, T0 + 22_000);
     for k in 0..3 {
         hub.tick(T0 + 23_000 + k * 1000);
@@ -538,4 +547,33 @@ fn a_device_whose_record_cannot_be_read_keeps_working_and_is_interviewed_again()
     let s = hub.snapshot_device(&th).expect("written again");
     assert!(s.fp.endpoints[0].in_clusters.contains(&0x0402));
     assert_eq!(hub.device(&th).unwrap().entities.len(), entities);
+}
+
+#[test]
+fn a_record_unreadable_for_a_moment_gives_the_knowledge_back_without_an_interview() {
+    let mut hub = hub();
+    let mem = Arc::new(MemRecords::default());
+    cold(&mut hub, 0, Box::new(mem.clone()));
+    let mut sim = joined(&mut hub);
+    let th = id(TH);
+    assert!(!hub.device(&th).unwrap().know.resident());
+    let good = mem.records.lock().unwrap().remove(&th).unwrap();
+
+    // Needed for a change while the store does not give the record.
+    hub.refresh_identity(&th, true, T0 + 21_000);
+    sim.run(&mut hub, T0 + 21_000);
+    assert!(hub.device(&th).unwrap().know.degraded());
+    assert!(hub.snapshot_device(&th).is_none());
+
+    // The store gives it again: read back whole at the next tick.
+    mem.records.lock().unwrap().insert(th.clone(), good);
+    hub.tick(T0 + 22_000);
+    let d = hub.device(&th).unwrap();
+    assert!(!d.know.degraded());
+    assert!(!d.cold.warnings.iter().any(|w| w == RECORD_UNREADABLE));
+    assert_eq!(d.record()["interview"], "complete");
+    let s = hub
+        .snapshot_device(&th)
+        .expect("written from the record's knowledge");
+    assert!(s.fp.endpoints[0].in_clusters.contains(&0x0402));
 }

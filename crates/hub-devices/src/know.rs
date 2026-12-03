@@ -22,9 +22,10 @@
 //! A record that cannot be read or decoded when the knowledge is needed
 //! gives knowledge rebuilt from the [`Ident`] (no clusters, attribute
 //! values or configure results), marked [`Knowledge::degraded`]: the
-//! device keeps working on what is in RAM, its record is not written from
-//! that, and the device is interviewed again (`record_unreadable`
-//! warning until then).
+//! device keeps working on what is in RAM, the record is read once more
+//! at the next tick, and if it still cannot be read the device is
+//! interviewed again (`record_unreadable` warning until then). Its record
+//! is not written until that interview is done.
 //!
 //! The reading from records is feature `cold-data` (the images without
 //! PSRAM). Without it every device's knowledge is in RAM and
@@ -969,6 +970,22 @@ impl Know {
         KMut { know: self }
     }
 
+    /// The knowledge read from device `id`'s record again, in place of
+    /// what a record that could not be read left; `false` when it still
+    /// cannot be read.
+    pub(crate) fn reread(&mut self, id: &str) -> bool {
+        let Some(s) = self.src.clone() else {
+            return false;
+        };
+        let k = s.read(id, &self.ident);
+        if k.degraded {
+            return false;
+        }
+        s.loads.fetch_add(1, Ordering::Relaxed);
+        self.set(k);
+        true
+    }
+
     /// The knowledge of stored record `s` (a restored device), taken out
     /// of it ([`Knowledge::take`]).
     pub(crate) fn restore(&mut self, s: &mut DeviceSnapshot) {
@@ -1058,6 +1075,16 @@ pub struct ColdStats {
 #[cfg(feature = "cold-data")]
 pub const RECORD_UNREADABLE: &str = "record_unreadable";
 
+/// Device `d` is interviewed again because its record could not be read
+/// ([`RECORD_UNREADABLE`]) and that interview is not done: its knowledge
+/// lacks what the record held, so neither is the record written from it
+/// nor does it leave RAM.
+#[cfg(feature = "cold-data")]
+pub(crate) fn rebuilding(d: &crate::device::Device) -> bool {
+    d.interview != crate::device::InterviewStep::Done
+        && d.cold.warnings.iter().any(|w| w == RECORD_UNREADABLE)
+}
+
 #[cfg(feature = "cold-data")]
 impl<T: ZigbeeTransport> Hub<T> {
     /// Sets where the devices' knowledge is read from (the app's host
@@ -1141,7 +1168,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                 continue;
             };
             let k = d.k();
-            if k.degraded {
+            if k.degraded || rebuilding(d) {
                 continue;
             }
             let bytes = crate::record::encode(&DeviceSnapshot::with(d, &k));
@@ -1210,6 +1237,12 @@ impl<T: ZigbeeTransport> Hub<T> {
             let Some(d) = self.devices.get_mut(&id) else {
                 continue;
             };
+            // A record that could not be read a moment ago (the store closed
+            // for another network's records, a flash read error) may be
+            // readable now: the knowledge comes back whole.
+            if d.know.reread(&id) {
+                continue;
+            }
             if d.gp.is_some() {
                 // A GP device's identity is all its fingerprint holds.
                 d.k_mut().degraded = false;
