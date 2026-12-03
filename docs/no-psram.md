@@ -22,11 +22,11 @@ PSRAM that finds none still does not start the application.
 |---|---|---|---|
 | Devices (`max_devices`) | no limit | 24 | each device is internal RAM (~2–2.5 KB, measured below) |
 | Devices' interview knowledge in RAM (`cold_cache`) | every device's | 4 devices' (the lite edition: 2) | the others' is read from their stored record when needed ([Cold device data](#cold-device-data)) |
-| Joining (`join_min_free`) | always | only with 56 KiB of internal RAM free | a 40 KiB margin plus one more device |
+| Joining (`join_min_free`) | always | only with 56 KiB of internal RAM free | a 40 KiB margin plus one more device; checked when joining opens and at every device added while it is open (it then closes) |
 | Diagnostics frames (`diag_frames`, `diag_frames_bytes`) | 50 per device | 8 per device, 3 KiB for all (the lite edition: 2 KiB) | 12 B each plus the payload; over the budget the device holding the most loses its oldest |
 | Network map kept for every client | ≤ 96 KiB | none | the requester gets its map; `network/topology` with `refresh: false` answers `null` |
-| Passive network map (`passive_paths`) | 256 devices | 32 devices (the lite edition: 44) | 40 B each, RAM only ([network-map.md](network-map.md)) |
-| Network health (`health_devices`, `health_hours`) | 256 devices, 24 h | 32 devices (the lite edition: 44), 6 h | 440 / 152 B each, RAM only ([network-health.md](network-health.md)) |
+| Passive network map (`passive_paths`) | 256 devices | 32 devices (the device limit and 8; the lite edition 26, ZNP 41) | 40 B each, RAM only ([network-map.md](network-map.md)) |
+| Network health (`health_devices`, `health_hours`) | 256 devices, 24 h | 32 devices (as the map), 6 h | 440 / 152 B each, RAM only ([network-health.md](network-health.md)) |
 | HTTP sockets | 7, LRU purge | 3, no purge | one browser, one integration, one short request |
 | WebSocket queue per client / all | 128 / 384 KiB | 16 / 32 KiB | |
 | Snapshot pieces | 8 KiB | 4 KiB | |
@@ -50,7 +50,10 @@ The image keeps S32C1I for Rust's atomics (atomic on internal RAM;
 At the device limit `network/permit_join` answers `device_limit`; a device
 that joins anyway (through a router still open) is not added; stored
 devices beyond the limit are not loaded and stay stored (an image with
-PSRAM loads them). Below `join_min_free` it answers `low_memory`.
+PSRAM loads them). Below `join_min_free` it answers `low_memory`, and a
+device added while joining is open with less free closes joining (event
+`join_closed`, topic `network`). Devices restored at boot or imported
+are bounded by the device limit only.
 
 The NCP health watchdog (device-support 14.6) runs as with PSRAM, with
 the same thresholds and its backoff kept in the store. Its state is
@@ -163,10 +166,12 @@ store index entries, a slimmer device shell and 32-byte entity states,
 compact entity definitions, resolutions and dispatch tables shared by the
 devices of a model) brings the engine to 1.9 KB per device (catalog
 2.3 KB; without `cold-data`, as with PSRAM, 2.7 / 3.0 KB with 8 frames)
-and the app on the host (16 devices) to 5.3 KB (6.2 KB with every
-device's knowledge in RAM). The profile's device limit follows: the RAM
-its first 16 devices took at ~3.9 KB each holds 24 at ~2.4 KB, the
-frames a fixed 3 KiB.
+and the app on the host (the profile's 24 devices,
+`crates/hub-app/tests/no_psram_heap.rs`) to 5.3–5.5 KB (6.2–6.4 KB with
+every device's knowledge in RAM). The profile's device limit follows: the RAM
+its first 16 devices took at ~4.05 KB each (with their link history and
+8 frames) holds 24 at ~2.57 KB per catalog device with its link history,
+the frames a fixed 3 KiB.
 
 ## Cold device data
 
@@ -269,12 +274,13 @@ are the same (the app's baseline goldens included).
   roughly 50–60 KB more (estimate, not measured), i.e. room for a few
   devices; `join_min_free` stops joining where the heap ends, whatever
   the board.
-- **Per-device RAM.** ~2.0 KB per device (engine 1.8 KB without the
-  frames' fixed budget, store index 0.11 KB, passive map 0.04 KB; 32-bit,
-  generic devices; Tuya and other catalog devices 2.4 KB) with the
-  interview knowledge read from the records ([Cold device
-  data](#cold-device-data)); ~3.0 / 3.9 KB before the engine memory work,
-  ~3.9 / 4.7 KB before that. 50–64 devices need ~1.5 KB each. What is
+- **Per-device RAM.** ~2.1 KB per device (engine 1.8 KB without the
+  frames' fixed budget, store index 0.11 KB, passive map 0.04 KB, link
+  history 0.15 KB; 32-bit, generic devices; Tuya and other catalog
+  devices 2.6 KB) with the interview knowledge read from the records
+  ([Cold device data](#cold-device-data)); ~3.0 / 3.9 KB before the
+  engine memory work (without the link history), ~3.9 / 4.7 KB before
+  that. 50–64 devices need ~1.5 KB each. What is
   left per device: the device shell (~0.3 KB: 296 B inline), the
   entities (48 B each: 0.3 KB for a plug or sensor, 0.7 KB for a TRV with
   15), the attribute keys and values (0.14–0.25 KB; the measured values

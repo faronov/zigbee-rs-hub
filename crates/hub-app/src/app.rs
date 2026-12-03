@@ -2258,6 +2258,33 @@ impl Runner {
         }
     }
 
+    /// Joining is open and a device was added while the internal heap is
+    /// below [`AppConfig::join_min_free`]: joining closes, as opening it
+    /// would have been refused (`low_memory`), and the event `join_closed`
+    /// (topic `network`) says why. Opening checks the heap once; devices
+    /// that join during the window are checked here. Devices restored at
+    /// boot or imported are bounded by the device limit only.
+    fn guard_joining(&mut self, events: &[hub_devices::hub::HubEvent], now: Millis) {
+        let Some(min) = self.cfg.join_min_free else {
+            return;
+        };
+        if self.engine.transport.permit_join_s() == 0
+            || !events.iter().any(|e| matches!(e, hub_devices::hub::HubEvent::DeviceAdded(_)))
+        {
+            return;
+        }
+        let Some((free, _)) = self.cfg.platform.as_ref().and_then(|p| p.heap()) else {
+            return;
+        };
+        if free >= min {
+            return;
+        }
+        warn!("app: {free} B of internal RAM free, below {min} B: joining closed");
+        let _ = self.engine.permit_join(0, None, false, false, now);
+        let text = format!("{{\"topic\":\"join_closed\",\"reason\":\"low_memory\",\"free\":{free},\"min\":{min}}}");
+        self.engine.app_event_text("network", text);
+    }
+
     /// The removed devices, once their record is readable; devices the
     /// NCP device import added before (the records were hidden) and that
     /// the registry does not hold go again.
@@ -2373,6 +2400,7 @@ impl Runner {
             }
             self.registry.note(&events, now);
             self.note_added(&events);
+            self.guard_joining(&events, now);
             self.last.note(&events, &self.engine);
             self.with_automations(|a, w, clk| a.observe(&events, w, clk));
             for (sid, frame) in self.api.pump_events(&mut self.engine, events) {
