@@ -13,6 +13,8 @@
 //!   join) are passed on as soon as the app has them
 //!   ([`CoordTransport::take_control`]).
 //! - The app's own requests (the device inventory) come back to the app.
+//! - The confirmed outcome of each acknowledged unicast is kept by its
+//!   destination for the link health ([`CoordTransport::take_deliveries`]).
 //! - Device traffic is refused while the [`Records`] do not vouch for the
 //!   NCP's network (`NcpNv` backends: until the NCP's network of the
 //!   session matches the ownership tag, design §2.7). While they wait for
@@ -25,7 +27,7 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use hub_coord::{CoordStatus, Coordinator, NetState, NetworkAdmin, RegistryState};
+use hub_coord::{ApsDst, CoordStatus, Coordinator, NetState, NetworkAdmin, RegistryState};
 use hub_devices::transport::{CoordError, Outcome, Request, RequestId, Terminal, ZigbeeTransport};
 
 use crate::backend::Records;
@@ -81,6 +83,9 @@ pub fn count(c: &mut ApsCounters, t: &Terminal) {
     }
 }
 
+/// Delivery outcomes kept between two looks (the app looks every second).
+pub const MAX_DELIVERIES: usize = 64;
+
 /// Removes `id` from `ids`; `false` when it was not there.
 fn not_verified() -> CoordError {
     CoordError::described(CoordError::LinkDown, "the NCP's network is not verified as this hub's (network/info.registry)")
@@ -100,6 +105,10 @@ pub struct CoordTransport {
     /// The engine's APS requests in flight (`Vec`s: far less code than
     /// B-tree sets on the hub).
     aps: Vec<RequestId>,
+    /// The destinations of the acknowledged unicasts among them.
+    dsts: Vec<(RequestId, ApsDst)>,
+    /// Their confirmed outcomes since the last look: delivered or not.
+    deliveries: Vec<(ApsDst, bool)>,
     /// The engine's control requests in flight.
     controls: Vec<RequestId>,
     /// The app's own requests in flight.
@@ -132,6 +141,8 @@ impl CoordTransport {
             admin,
             nwk: hub_vecmap::VecMap::new(),
             aps: Vec::new(),
+            dsts: Vec::new(),
+            deliveries: Vec::new(),
             controls: Vec::new(),
             own: Vec::new(),
             submitted: 0,
@@ -183,6 +194,7 @@ impl CoordTransport {
             let t = Terminal::Refused(not_verified());
             if take(&mut self.aps, id) {
                 count(&mut self.counters, &t);
+                self.delivered(id, &t);
                 self.done.push((id, t));
             } else if take(&mut self.controls, id) {
                 self.control.push_back((id, Outcome::Done(t)));
@@ -223,6 +235,7 @@ impl CoordTransport {
         match o {
             Outcome::Done(t) if take(&mut self.aps, id) => {
                 count(&mut self.counters, &t);
+                self.delivered(id, &t);
                 self.done.push((id, t));
             }
             o => {
@@ -251,6 +264,33 @@ impl CoordTransport {
         std::mem::take(&mut self.done)
     }
 
+    /// The confirmed outcomes of acknowledged unicasts since the last
+    /// call, by destination: `true` delivered, `false` not (no APS ACK, no
+    /// route). Refusals, timeouts and broadcasts are not the link's.
+    pub fn take_deliveries(&mut self) -> Vec<(ApsDst, bool)> {
+        std::mem::take(&mut self.deliveries)
+    }
+
+    /// APS requests of the engine in flight.
+    pub fn aps_in_flight(&self) -> usize {
+        self.aps.len()
+    }
+
+    /// Keeps the outcome of `id` if it was an acknowledged unicast (at most
+    /// [`MAX_DELIVERIES`] between two looks).
+    fn delivered(&mut self, id: RequestId, t: &Terminal) {
+        let Some(i) = self.dsts.iter().position(|(x, _)| *x == id) else { return };
+        let (_, dst) = self.dsts.swap_remove(i);
+        let ok = match t {
+            Terminal::Delivered => true,
+            Terminal::NotDelivered(_) => false,
+            _ => return,
+        };
+        if self.deliveries.len() < MAX_DELIVERIES {
+            self.deliveries.push((dst, ok));
+        }
+    }
+
     /// The next outcome of a control request.
     pub fn take_control(&mut self) -> Option<(RequestId, Outcome)> {
         self.control.pop_front()
@@ -272,12 +312,19 @@ impl ZigbeeTransport for CoordTransport {
         };
         let wait = self.held()?;
         let aps = matches!(req, Request::Aps(_));
+        let unicast = match &req {
+            Request::Aps(a) if a.options.ack && !matches!(a.dst, ApsDst::Group(_)) => Some(a.dst),
+            _ => None,
+        };
         let id = self.coord.submit(req, None)?;
         if wait {
             self.waiting.push(id);
         }
         if aps {
             self.aps.push(id);
+            if let Some(d) = unicast {
+                self.dsts.push((id, d));
+            }
         } else {
             self.controls.push(id);
             self.submitted += 1;

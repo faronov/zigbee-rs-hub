@@ -9,8 +9,9 @@ use std::vec::Vec;
 /// `gateway` (the gateway firmware's storage claim, firmware update and
 /// Ethernet); `dev` (the developer edition: its tools always on) and
 /// `devmode` (`advanced` without `dev`: the console behind the hub's
-/// developer mode, Settings › Hub).
-pub const SECTIONS: [&str; 7] = ["advanced", "ota", "store", "stream", "gateway", "dev", "devmode"];
+/// developer mode, Settings › Hub); `hx` (the network health's extras:
+/// the counters, the energy scans and the light scan, a device's hours).
+pub const SECTIONS: [&str; 8] = ["advanced", "ota", "store", "stream", "gateway", "dev", "devmode", "hx"];
 
 /// The page features of a build (the crate's cargo features).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -20,6 +21,9 @@ pub struct Features {
     pub ota_store: bool,
     pub gateway: bool,
     pub dev: bool,
+    /// The network health's extras (hub-app `health-extras`: every image
+    /// but the 4 MB S3's).
+    pub health_extras: bool,
 }
 
 impl Features {
@@ -28,10 +32,12 @@ impl Features {
     #[allow(dead_code)]
     pub fn all() -> Vec<Features> {
         let mut v = Vec::new();
-        for gateway in [false, true] {
-            for (advanced, dev) in [(false, false), (true, false), (true, true)] {
-                for (ota, ota_store) in [(false, false), (true, false), (true, true)] {
-                    v.push(Features { advanced, ota, ota_store, gateway, dev });
+        for health_extras in [false, true] {
+            for gateway in [false, true] {
+                for (advanced, dev) in [(false, false), (true, false), (true, true)] {
+                    for (ota, ota_store) in [(false, false), (true, false), (true, true)] {
+                        v.push(Features { advanced, ota, ota_store, gateway, dev, health_extras });
+                    }
                 }
             }
         }
@@ -39,7 +45,7 @@ impl Features {
     }
 
     /// The sections a build includes.
-    pub fn sections(self) -> [(&'static str, bool); 7] {
+    pub fn sections(self) -> [(&'static str, bool); 8] {
         let ota = self.ota || self.ota_store;
         let advanced = self.advanced || self.dev;
         [
@@ -50,6 +56,7 @@ impl Features {
             ("gateway", self.gateway),
             ("dev", self.dev),
             ("devmode", advanced && !self.dev),
+            ("hx", self.health_extras),
         ]
     }
 }

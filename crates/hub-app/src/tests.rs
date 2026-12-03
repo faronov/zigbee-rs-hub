@@ -2482,3 +2482,72 @@ fn another_ncp_leaves_the_records_alone() {
     r.ncp.shutdown();
     r.sim.stop();
 }
+
+/// The link health counts the confirms of each device's acknowledged
+/// unicasts: a device whose requests are not delivered becomes a weak link
+/// (`delivery_failures`), the event `health` (topic `network`) says so,
+/// and `network/health` shows it.
+#[test]
+fn undelivered_requests_make_a_weak_link_and_an_event() {
+    let r = rig(Store::volatile());
+    r.sim.with(|s| s.undeliverable.push((0x1234, 0xA8)));
+    let app = App::start(r.ncp.clone(), AppConfig { health_eval_s: 1, ..cfg() });
+    assert!(app.wait(T, |s| s.endpoint_registered));
+    let (sid, rx) = session(&app);
+    ok(&call(&app, sid, &rx, 1, json!({"type": "subscribe", "topics": ["network"]})));
+    join(&r.sim);
+    // The interview's requests and a second interview's: none delivered.
+    assert!(app.wait(Duration::from_secs(4), |s| s.aps.not_delivered >= 3), "{:?}", app.status().aps);
+    ok(&call(&app, sid, &rx, 9, json!({"type": "devices/reinterview", "device": "zb:00158d0001a2b3c4"})));
+    let ev = loop {
+        let f: J = serde_json::from_str(&rx.recv_timeout(T).unwrap()).unwrap();
+        if f["type"] == "event" && f["event"]["topic"] == "health" && f["event"].get("device").is_some() {
+            break f["event"].clone();
+        }
+    };
+    assert_eq!((&ev["device"], &ev["weak_link"], &ev["reasons"]), (&json!("zb:00158d0001a2b3c4"), &json!(true), &json!(["delivery_failures"])), "{ev}");
+    let d = call(&app, sid, &rx, 2, json!({"type": "devices/health", "device": "zb:00158d0001a2b3c4"}));
+    let d = ok(&d);
+    assert!(d["failed"].as_u64() >= Some(5) && d["failed"] == d["sent"], "{d}");
+    let n = call(&app, sid, &rx, 3, json!({"type": "network/health"}));
+    assert_eq!(ok(&n)["network"]["weak_links"], 1, "{n}");
+    app.shutdown();
+    r.ncp.shutdown();
+    r.sim.stop();
+}
+
+/// The health page's energy scans (the operator's are kept) and its
+/// setting, the periodic light scan's interval, kept in the host store;
+/// without `health-extras` neither.
+#[test]
+fn energy_scans_are_kept_and_the_light_scan_is_set() {
+    let r = rig(Store::volatile());
+    let app = admin_app(&r, Some(Arc::new(TestPlatform::default())));
+    let (sid, rx) = session(&app);
+    form(&app, sid, &rx, 15);
+    ok(&job(&app, sid, &rx, 2, json!({"type": "network/energy_scan", "duration_exp": 2, "channels": [15, 22, 25]})));
+    let h = call(&app, sid, &rx, 3, json!({"type": "network/health"}));
+    if !cfg!(feature = "health-extras") {
+        assert!(ok(&h).get("energy").is_none(), "{h}");
+        assert_eq!(err_code(&call(&app, sid, &rx, 4, json!({"type": "network/health/set", "light_scan_h": 6}))), "unsupported");
+        app.shutdown();
+        r.ncp.shutdown();
+        r.sim.stop();
+        return;
+    }
+    let e = &ok(&h)["energy"];
+    assert_eq!((&e["channel"], &e["light_scan_h"]), (&json!(15), &json!(0)), "{e}");
+    let scans = e["scans"].as_array().unwrap();
+    assert_eq!((scans.len(), &scans[0]["light"]), (1, &json!(false)), "{e}");
+    let ch = scans[0]["channels"].as_array().unwrap();
+    assert_eq!((ch.len(), &ch[0], ch[4].is_u64()), (16, &J::Null, true), "channels 11–26, the unscanned null: {e}");
+    let set = call(&app, sid, &rx, 4, json!({"type": "network/health/set", "light_scan_h": 6}));
+    assert_eq!(ok(&set)["light_scan_h"], 6);
+    assert_eq!(err_code(&call(&app, sid, &rx, 5, json!({"type": "network/health/set", "light_scan_h": 25}))), "invalid_value");
+    let kept = r.ncp.with_store(|s| s.kv_get(crate::admin::HEALTH_KEY));
+    assert_eq!(kept.as_deref(), Some(&br#"{"light_scan_h":6}"#[..]));
+    assert_eq!(ok(&call(&app, sid, &rx, 6, json!({"type": "network/health"})))["energy"]["light_scan_h"], 6);
+    app.shutdown();
+    r.ncp.shutdown();
+    r.sim.stop();
+}

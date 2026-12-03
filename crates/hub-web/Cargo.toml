@@ -24,6 +24,10 @@ gateway = []
 # Dongle-M devtools images): the developer tools always on, without the
 # developer mode switch.
 dev = ["advanced"]
+# The network health's extras (hub-app `health-extras`): the Health tab's
+# counters and energy cards, the light scan setting and a device's hours.
+# In every image but the 4 MB S3's.
+health-extras = []
 
 # Zopfli compresses the page and modules (`src/bundle.rs`) at build time;
 # without its default features (`std`): its own `log2`, the same bytes on

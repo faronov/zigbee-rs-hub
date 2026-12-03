@@ -113,6 +113,9 @@ impl SimLink for Zrhp {
 
     fn indicate(&self, i: &ApsIndication) {
         let mut p = hub_ncp::sim::indication(i.src_nwk, i.src_ieee.unwrap_or(0), i.src_ep, i.dst_ep, i.profile, i.cluster, &i.payload);
+        // The frame's link quality (after dst mode, group, dst ep, src NWK,
+        // IEEE, src ep, profile, cluster and flags).
+        (p[20], p[21]) = (i.lqi, i.rssi as u8);
         if let Some(g) = i.group {
             // The NCP's APS drops a groupcast to a group without the hub endpoint.
             if !self.groups().contains(&g) {
@@ -218,7 +221,10 @@ impl SimLink for Ezsp {
             sequence: 0,
         };
         self.sim.ncp(|n| {
-            let cb = n.incoming_message(kind, aps, i.src_nwk, &i.payload);
+            let mut cb = n.incoming_message(kind, aps, i.src_nwk, &i.payload);
+            if let Callback::IncomingMessage { info, .. } = &mut cb {
+                (info.last_hop_lqi, info.last_hop_rssi) = (i.lqi, i.rssi);
+            }
             n.callback(cb);
         });
     }
@@ -3101,6 +3107,96 @@ fn an_announced_new_address_drops_the_old_path() {
             let n = nwks();
             !n.contains(&u64::from(PLUG_NWK)) && n.contains(&0x5A77)
         });
+        rig.finish();
+    }
+}
+
+/// A unicast frame of the plug at link quality `lqi`, `rssi`.
+fn plug_frame(lqi: u8, rssi: i8) -> ApsIndication {
+    ApsIndication { src_ieee: Some(PLUG), lqi, rssi, ..heard(PLUG_NWK) }
+}
+
+/// The link health on every backend (`network/health`, `devices/health`):
+/// the LQI and RSSI of a device's frames hour by hour (Z-Stack reports no
+/// RSSI), its route changes (Route Records; last hops where the NCP names
+/// them), its rejoins with their kind, and the weak-link flag with the
+/// reasons they make; the reply pages and its counters.
+#[test]
+fn link_health_on_every_backend() {
+    for &kind in ALL {
+        let mut rig = Rig::new(kind, true);
+        rig.devices(vec![plug()], Arc::new(Mutex::new(Vec::new())));
+        let (sid, rx) = session(&rig.app);
+        rig.link.join(PLUG, PLUG_NWK);
+        wait(&format!("{kind:?}: interviewed"), || state(&rig.app, sid, &rx, SWITCH) == json!(false));
+        let dev = |id: u64| ok(&call(&rig.app, sid, &rx, id, json!({"type": "devices/health", "device": "zb:5a52530000000001"}))).clone();
+        // Its route changes: behind a relay, back next to the coordinator,
+        // behind it again, next to the coordinator again.
+        rig.link.route(PLUG_NWK, PLUG, &[]);
+        rig.link.indicate(&plug_frame(200, -50));
+        wait(&format!("{kind:?}: heard"), || dev(2)["route"]["path"] == json!([PLUG_NWK, 0]));
+        // The interview's requests were confirmed (counted once a second).
+        wait(&format!("{kind:?}: deliveries"), || dev(2)["totals"]["sent"].as_u64() > Some(0));
+        for (k, relays) in [&[RELAY][..], &[], &[RELAY], &[]].into_iter().enumerate() {
+            rig.link.route(PLUG_NWK, PLUG, relays);
+            rig.link.indicate(&plug_frame(200, -50));
+            wait(&format!("{kind:?}: route change {k}"), || dev(3)["route_changes"].as_u64() == Some(k as u64 + 1));
+        }
+        // A weak link: frames at LQI 30, RSSI −100, from next to the
+        // coordinator (its own link).
+        let before = dev(4)["frames"].as_u64().unwrap();
+        // (A frame at a time: the EZSP simulator's link drops callbacks
+        // beyond its window.)
+        for k in 1..=60 {
+            rig.link.indicate(&plug_frame(30, -100));
+            wait(&format!("{kind:?}: weak frame {k}"), || dev(5)["frames"].as_u64() >= Some(before + k));
+        }
+        // Rejoins (Z-Stack reported its join as one already: joining was
+        // closed).
+        let r0 = dev(6)["rejoins"].as_u64().unwrap();
+        for k in 1..=3 {
+            rig.link.join_as(PLUG, PLUG_NWK, 1, false);
+            rig.link.indicate(&plug_frame(30, -100));
+            wait(&format!("{kind:?}: rejoin {k}"), || dev(6)["rejoins"].as_u64() >= Some(r0 + k));
+        }
+        // A rejoin forgets the path until it is heard again (EmberZNet: its
+        // next Route Record): the same one, no change.
+        let before = dev(7)["frames"].as_u64().unwrap();
+        rig.link.route(PLUG_NWK, PLUG, &[]);
+        rig.link.indicate(&plug_frame(30, -100));
+        wait(&format!("{kind:?}: heard again"), || dev(7)["frames"].as_u64() > Some(before));
+        let d = dev(7);
+        let mut want = vec!["low_lqi", "low_rssi", "route_changes", "rejoins"];
+        #[cfg(feature = "znp")]
+        if kind == Kind::Znp {
+            // Z-Stack reports no RSSI.
+            want.retain(|r| *r != "low_rssi");
+            assert_eq!((d.get("rssi"), d["hours"][23].get("rssi")), (None, None), "{d}");
+        }
+        assert_eq!((&d["weak_link"], &d["reasons"]), (&json!(true), &json!(want)), "{kind:?}: {d}");
+        assert!(d["lqi"].as_u64().unwrap() < 80 && d["lqi_min"] == 30, "{kind:?}: {d}");
+        assert_eq!((&d["route"]["path"], &d["route_changes"], &d["last_rejoin"]["how"]), (&json!([PLUG_NWK, 0]), &json!(4), &json!("secured")), "{kind:?}: {d}");
+        if cfg!(feature = "health-extras") {
+            let hours = d["hours"].as_array().unwrap();
+            assert_eq!((hours.len(), &d["hours"][23]["rejoins"], &d["hours"][0]), (24, &json!(r0 + 3), &J::Null), "{kind:?}: the hour now, none before");
+        }
+        // The network: one weak link, a page of one device.
+        let n = ok(&call(&rig.app, sid, &rx, 8, json!({"type": "network/health"}))).clone();
+        assert_eq!((&n["total"], &n["next"], &n["network"]["weak_links"], &n["network"]["routers"]), (&json!(1), &J::Null, &json!(1), &json!(1)), "{kind:?}: {n}");
+        assert_eq!(n["devices"][0]["device"], "zb:5a52530000000001");
+        assert!(n["reasons"].as_array().unwrap().iter().any(|r| r["code"] == "weak_links") && n["score"].as_u64() < Some(100), "{n}");
+        assert!(ok(&call(&rig.app, sid, &rx, 9, json!({"type": "hub/info"})))["maintenance"].as_array().unwrap().contains(&json!("health")));
+        // A refresh reads the NCP's counters (and tables) first (without
+        // the extras: none to read, the answer at once).
+        let n = ok(&call(&rig.app, sid, &rx, 10, json!({"type": "network/health", "refresh": true}))).clone();
+        if cfg!(feature = "health-extras") {
+            assert!(n["counters"]["items"].as_array().unwrap().iter().any(|c| c["key"] == "hub_delivered"), "{kind:?}: {n}");
+            assert!(n["network"]["tables"].is_object(), "{kind:?}: {n}");
+        } else {
+            assert!(n.get("counters").is_none() && n["network"].get("tables").is_none() && n["total"] == 1, "{kind:?}: {n}");
+        }
+        let bad = call(&rig.app, sid, &rx, 11, json!({"type": "devices/health", "device": "zb:0000000000000099"}));
+        assert_eq!(bad["error"]["code"], "not_found");
         rig.finish();
     }
 }

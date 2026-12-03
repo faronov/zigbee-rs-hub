@@ -13,8 +13,8 @@ name = "zigbee-rs-hub"
 path = "src/main.rs"
 
 [dependencies]
-hub-app = { workspace = true, features = ["zrhp", "ezsp", "znp", "remote-radio", "advanced", "ota-store", "json-migration"] }
-hub-web = { workspace = true, features = ["advanced", "ota-store"] }
+hub-app = { workspace = true, features = ["zrhp", "ezsp", "znp", "remote-radio", "advanced", "ota-store", "json-migration", "health-extras"] }
+hub-web = { workspace = true, features = ["advanced", "ota-store", "health-extras"] }
 hub-host = { workspace = true }
 hub-mqtt = { workspace = true }
 hub-ncp = { workspace = true }

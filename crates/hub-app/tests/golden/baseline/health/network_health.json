@@ -1,0 +1,616 @@
+{
+  "id": 1,
+  "result": {
+    "capacity": 32,
+    "counters": {
+      "age_s": 3240,
+      "items": [
+        {
+          "delta": 13800,
+          "key": "mac_tx",
+          "value": 23800
+        },
+        {
+          "delta": 207,
+          "key": "mac_tx_failures",
+          "value": 357
+        },
+        {
+          "delta": 23,
+          "key": "mac_rx_retransmissions",
+          "value": 35
+        },
+        {
+          "delta": 0,
+          "key": "cca_failures",
+          "value": 3
+        },
+        {
+          "delta": 12650,
+          "key": "rx",
+          "value": 21650
+        },
+        {
+          "delta": 2,
+          "key": "replay_drops",
+          "value": 3
+        },
+        {
+          "delta": 4600,
+          "key": "aps_tx",
+          "value": 7933
+        },
+        {
+          "delta": 52,
+          "key": "aps_tx_failed",
+          "value": 89
+        },
+        {
+          "delta": 0,
+          "key": "indications_dropped",
+          "value": 0
+        },
+        {
+          "delta": 690,
+          "key": "hub_delivered",
+          "value": 1090
+        },
+        {
+          "delta": 46,
+          "key": "hub_not_delivered",
+          "value": 52
+        }
+      ],
+      "window_s": 82800
+    },
+    "devices": [
+      {
+        "device": "zb:5a52530000000010",
+        "failed": 0,
+        "frames": 144,
+        "lqi": 222,
+        "lqi_h": [
+          221,
+          229,
+          226,
+          224,
+          226,
+          220,
+          228,
+          227,
+          222,
+          225,
+          223,
+          221,
+          227,
+          227,
+          228,
+          225,
+          223,
+          229,
+          197,
+          198,
+          204,
+          225,
+          226,
+          223
+        ],
+        "lqi_max": 234,
+        "lqi_min": 191,
+        "reasons": [],
+        "rejoins": 0,
+        "rejoins_total": 0,
+        "route": {
+          "age_s": 540,
+          "exact": true,
+          "hops": 1,
+          "parent": 0,
+          "path": [
+            6657,
+            0
+          ]
+        },
+        "route_changes": 0,
+        "route_changes_per_day": 0,
+        "route_since_s": 86340,
+        "rssi": -48,
+        "rssi_max": -46,
+        "rssi_min": -54,
+        "sent": 72,
+        "tracked": true,
+        "weak_link": false
+      },
+      {
+        "device": "zb:5a52530000000011",
+        "failed": 0,
+        "frames": 144,
+        "lqi": 176,
+        "lqi_h": [
+          181,
+          177,
+          182,
+          175,
+          181,
+          175,
+          178,
+          183,
+          181,
+          180,
+          182,
+          180,
+          180,
+          174,
+          182,
+          179,
+          183,
+          179,
+          147,
+          158,
+          151,
+          178,
+          178,
+          180
+        ],
+        "lqi_max": 194,
+        "lqi_min": 140,
+        "reasons": [],
+        "rejoins": 0,
+        "rejoins_total": 0,
+        "route": {
+          "age_s": 535,
+          "exact": true,
+          "hops": 1,
+          "parent": 0,
+          "path": [
+            6658,
+            0
+          ]
+        },
+        "route_changes": 0,
+        "route_changes_per_day": 0,
+        "route_since_s": 86335,
+        "rssi": -63,
+        "rssi_max": -60,
+        "rssi_min": -69,
+        "sent": 0,
+        "tracked": true,
+        "weak_link": false
+      },
+      {
+        "device": "zb:5a52530000000012",
+        "failed": 0,
+        "frames": 144,
+        "lqi": 165,
+        "lqi_h": [
+          163,
+          167,
+          161,
+          168,
+          164,
+          166,
+          164,
+          158,
+          161,
+          164,
+          165,
+          165,
+          168,
+          165,
+          164,
+          168,
+          170,
+          172,
+          165,
+          173,
+          163,
+          161,
+          167,
+          165
+        ],
+        "lqi_max": 179,
+        "lqi_min": 150,
+        "reasons": [],
+        "rejoins": 0,
+        "rejoins_total": 0,
+        "route": {
+          "age_s": 531,
+          "exact": false,
+          "hops": 2,
+          "parent": 6658,
+          "path": [
+            6659,
+            6658,
+            0
+          ]
+        },
+        "route_changes": 0,
+        "route_changes_per_day": 0,
+        "route_since_s": 86331,
+        "rssi": -68,
+        "rssi_max": -66,
+        "rssi_min": -70,
+        "sent": 0,
+        "tracked": true,
+        "via": 6658,
+        "weak_link": false
+      },
+      {
+        "device": "zb:5a52530000000013",
+        "failed": 0,
+        "frames": 144,
+        "lqi": 69,
+        "lqi_h": [
+          72,
+          73,
+          71,
+          68,
+          69,
+          68,
+          70,
+          73,
+          69,
+          69,
+          71,
+          67,
+          74,
+          68,
+          68,
+          73,
+          71,
+          72,
+          61,
+          61,
+          55,
+          71,
+          76,
+          70
+        ],
+        "lqi_max": 84,
+        "lqi_min": 47,
+        "reasons": [
+          "low_lqi",
+          "low_rssi"
+        ],
+        "rejoins": 0,
+        "rejoins_total": 0,
+        "route": {
+          "age_s": 527,
+          "exact": true,
+          "hops": 1,
+          "parent": 0,
+          "path": [
+            6660,
+            0
+          ]
+        },
+        "route_changes": 0,
+        "route_changes_per_day": 0,
+        "route_since_s": 86327,
+        "rssi": -88,
+        "rssi_max": -86,
+        "rssi_min": -91,
+        "sent": 0,
+        "tracked": true,
+        "weak_link": true
+      },
+      {
+        "device": "zb:5a52530000000014",
+        "failed": 0,
+        "frames": 144,
+        "lqi": 139,
+        "lqi_h": [
+          146,
+          146,
+          148,
+          143,
+          126,
+          125,
+          142,
+          131,
+          145,
+          142,
+          143,
+          139,
+          132,
+          130,
+          142,
+          135,
+          144,
+          139,
+          141,
+          136,
+          142,
+          137,
+          144,
+          146
+        ],
+        "lqi_max": 159,
+        "lqi_min": 120,
+        "reasons": [
+          "route_changes"
+        ],
+        "rejoins": 0,
+        "rejoins_total": 0,
+        "route": {
+          "age_s": 523,
+          "exact": false,
+          "hops": 2,
+          "parent": 6657,
+          "path": [
+            6661,
+            6657,
+            0
+          ]
+        },
+        "route_changes": 23,
+        "route_changes_per_day": 23,
+        "route_since_s": 4723,
+        "rssi": -72,
+        "rssi_max": -70,
+        "rssi_min": -75,
+        "sent": 0,
+        "tracked": true,
+        "via": 6657,
+        "weak_link": true
+      },
+      {
+        "device": "zb:5a52530000000015",
+        "failed": 0,
+        "frames": 48,
+        "last_rejoin": {
+          "age_s": 7110,
+          "cause": "unknown",
+          "how": "secured"
+        },
+        "lqi": 127,
+        "lqi_h": [
+          129,
+          133,
+          121,
+          127,
+          131,
+          128,
+          135,
+          118,
+          124,
+          124,
+          130,
+          138,
+          132,
+          125,
+          121,
+          115,
+          127,
+          126,
+          126,
+          113,
+          128,
+          130,
+          132,
+          125
+        ],
+        "lqi_max": 139,
+        "lqi_min": 110,
+        "reasons": [
+          "rejoins"
+        ],
+        "rejoins": 3,
+        "rejoins_total": 3,
+        "route": {
+          "age_s": 1719,
+          "exact": true,
+          "hops": 1,
+          "parent": 0,
+          "path": [
+            6662,
+            0
+          ]
+        },
+        "route_changes": 0,
+        "route_changes_per_day": 0,
+        "route_since_s": 86319,
+        "rssi": -76,
+        "rssi_max": -74,
+        "rssi_min": -78,
+        "sent": 0,
+        "tracked": true,
+        "weak_link": true
+      },
+      {
+        "device": "zb:5a52530000000016",
+        "failed": 23,
+        "frames": 144,
+        "lqi": 153,
+        "lqi_h": [
+          157,
+          152,
+          152,
+          151,
+          155,
+          148,
+          156,
+          154,
+          150,
+          151,
+          160,
+          152,
+          154,
+          157,
+          150,
+          157,
+          153,
+          149,
+          146,
+          151,
+          151,
+          154,
+          160,
+          154
+        ],
+        "lqi_max": 169,
+        "lqi_min": 140,
+        "reasons": [
+          "delivery_failures"
+        ],
+        "rejoins": 0,
+        "rejoins_total": 0,
+        "route": {
+          "age_s": 515,
+          "exact": true,
+          "hops": 1,
+          "parent": 0,
+          "path": [
+            6663,
+            0
+          ]
+        },
+        "route_changes": 0,
+        "route_changes_per_day": 0,
+        "route_since_s": 86315,
+        "rssi": -66,
+        "rssi_max": -64,
+        "rssi_min": -68,
+        "sent": 72,
+        "tracked": true,
+        "weak_link": true
+      },
+      {
+        "device": "zb:5a52530000000017",
+        "reasons": [],
+        "tracked": false,
+        "weak_link": false
+      }
+    ],
+    "energy": {
+      "channel": 15,
+      "light_scan_h": 6,
+      "scans": [
+        {
+          "age_s": 79140,
+          "channels": [
+            40,
+            35,
+            30,
+            60,
+            70,
+            170,
+            160,
+            120,
+            45,
+            30,
+            28,
+            70,
+            90,
+            60,
+            25,
+            20
+          ],
+          "light": false,
+          "max": [
+            80,
+            75,
+            70,
+            100,
+            110,
+            210,
+            200,
+            160,
+            85,
+            70,
+            68,
+            110,
+            130,
+            100,
+            65,
+            60
+          ]
+        },
+        {
+          "age_s": 14340,
+          "channels": [
+            42,
+            33,
+            31,
+            58,
+            65,
+            180,
+            150,
+            110,
+            40,
+            33,
+            30,
+            75,
+            95,
+            55,
+            22,
+            24
+          ],
+          "light": true,
+          "max": [
+            82,
+            73,
+            71,
+            98,
+            105,
+            220,
+            190,
+            150,
+            80,
+            73,
+            70,
+            115,
+            135,
+            95,
+            62,
+            64
+          ]
+        }
+      ]
+    },
+    "evicted": 0,
+    "grade": "fair",
+    "hours": 24,
+    "network": {
+      "devices": 8,
+      "end_devices": 4,
+      "routers": 4,
+      "sleepy": 4,
+      "tables": {
+        "age_s": 3240,
+        "children": 3,
+        "children_max": 32,
+        "neighbors": 5,
+        "neighbors_max": 26,
+        "routers": 4,
+        "routes": 6,
+        "routes_max": 16
+      },
+      "unavailable": 1,
+      "weak_links": 4
+    },
+    "next": null,
+    "notes": [
+      "the zigbee-rs NCP sends no Route Records yet: route changes are changes of a device's last hop"
+    ],
+    "offset": 0,
+    "ram_bytes": "<volatile>",
+    "reasons": [
+      {
+        "code": "weak_links",
+        "penalty": 32,
+        "value": 4
+      },
+      {
+        "code": "delivery_failures",
+        "penalty": 10,
+        "value": 6
+      }
+    ],
+    "score": 58,
+    "time": 1800000000,
+    "total": 8,
+    "tracked": 7
+  },
+  "success": true,
+  "type": "result"
+}

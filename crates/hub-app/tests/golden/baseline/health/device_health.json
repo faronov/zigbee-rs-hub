@@ -1,0 +1,485 @@
+{
+  "id": 2,
+  "result": {
+    "device": "zb:5a52530000000015",
+    "failed": 0,
+    "frames": 48,
+    "hour_age_s": 3540,
+    "hours": [
+      {
+        "failed": 0,
+        "frames": 2,
+        "lqi": [
+          125,
+          129,
+          133
+        ],
+        "rejoins": 0,
+        "routes": 0,
+        "rssi": [
+          -78,
+          -76,
+          -75
+        ],
+        "sent": 0
+      },
+      {
+        "failed": 0,
+        "frames": 2,
+        "lqi": [
+          127,
+          133,
+          139
+        ],
+        "rejoins": 0,
+        "routes": 0,
+        "rssi": [
+          -78,
+          -77,
+          -76
+        ],
+        "sent": 0
+      },
+      {
+        "failed": 0,
+        "frames": 2,
+        "lqi": [
+          114,
+          121,
+          128
+        ],
+        "rejoins": 0,
+        "routes": 0,
+        "rssi": [
+          -78,
+          -78,
+          -78
+        ],
+        "sent": 0
+      },
+      {
+        "failed": 0,
+        "frames": 2,
+        "lqi": [
+          122,
+          127,
+          132
+        ],
+        "rejoins": 0,
+        "routes": 0,
+        "rssi": [
+          -75,
+          -74,
+          -74
+        ],
+        "sent": 0
+      },
+      {
+        "failed": 0,
+        "frames": 2,
+        "lqi": [
+          126,
+          131,
+          135
+        ],
+        "rejoins": 0,
+        "routes": 0,
+        "rssi": [
+          -75,
+          -74,
+          -74
+        ],
+        "sent": 0
+      },
+      {
+        "failed": 0,
+        "frames": 2,
+        "lqi": [
+          122,
+          128,
+          134
+        ],
+        "rejoins": 0,
+        "routes": 0,
+        "rssi": [
+          -77,
+          -76,
+          -76
+        ],
+        "sent": 0
+      },
+      {
+        "failed": 0,
+        "frames": 2,
+        "lqi": [
+          134,
+          135,
+          136
+        ],
+        "rejoins": 0,
+        "routes": 0,
+        "rssi": [
+          -78,
+          -76,
+          -74
+        ],
+        "sent": 0
+      },
+      {
+        "failed": 0,
+        "frames": 2,
+        "lqi": [
+          110,
+          118,
+          125
+        ],
+        "rejoins": 0,
+        "routes": 0,
+        "rssi": [
+          -78,
+          -77,
+          -76
+        ],
+        "sent": 0
+      },
+      {
+        "failed": 0,
+        "frames": 2,
+        "lqi": [
+          116,
+          124,
+          132
+        ],
+        "rejoins": 0,
+        "routes": 0,
+        "rssi": [
+          -77,
+          -76,
+          -76
+        ],
+        "sent": 0
+      },
+      {
+        "failed": 0,
+        "frames": 2,
+        "lqi": [
+          121,
+          124,
+          127
+        ],
+        "rejoins": 1,
+        "routes": 0,
+        "rssi": [
+          -78,
+          -78,
+          -78
+        ],
+        "sent": 0
+      },
+      {
+        "failed": 0,
+        "frames": 2,
+        "lqi": [
+          120,
+          130,
+          139
+        ],
+        "rejoins": 0,
+        "routes": 0,
+        "rssi": [
+          -78,
+          -78,
+          -78
+        ],
+        "sent": 0
+      },
+      {
+        "failed": 0,
+        "frames": 2,
+        "lqi": [
+          137,
+          138,
+          138
+        ],
+        "rejoins": 0,
+        "routes": 0,
+        "rssi": [
+          -78,
+          -77,
+          -77
+        ],
+        "sent": 0
+      },
+      {
+        "failed": 0,
+        "frames": 2,
+        "lqi": [
+          127,
+          132,
+          136
+        ],
+        "rejoins": 0,
+        "routes": 0,
+        "rssi": [
+          -78,
+          -78,
+          -78
+        ],
+        "sent": 0
+      },
+      {
+        "failed": 0,
+        "frames": 2,
+        "lqi": [
+          112,
+          125,
+          137
+        ],
+        "rejoins": 0,
+        "routes": 0,
+        "rssi": [
+          -77,
+          -75,
+          -74
+        ],
+        "sent": 0
+      },
+      {
+        "failed": 0,
+        "frames": 2,
+        "lqi": [
+          117,
+          121,
+          124
+        ],
+        "rejoins": 0,
+        "routes": 0,
+        "rssi": [
+          -77,
+          -75,
+          -74
+        ],
+        "sent": 0
+      },
+      {
+        "failed": 0,
+        "frames": 2,
+        "lqi": [
+          113,
+          115,
+          116
+        ],
+        "rejoins": 1,
+        "routes": 0,
+        "rssi": [
+          -75,
+          -74,
+          -74
+        ],
+        "sent": 0
+      },
+      {
+        "failed": 0,
+        "frames": 2,
+        "lqi": [
+          119,
+          127,
+          134
+        ],
+        "rejoins": 0,
+        "routes": 0,
+        "rssi": [
+          -78,
+          -77,
+          -76
+        ],
+        "sent": 0
+      },
+      {
+        "failed": 0,
+        "frames": 2,
+        "lqi": [
+          115,
+          126,
+          137
+        ],
+        "rejoins": 0,
+        "routes": 0,
+        "rssi": [
+          -78,
+          -78,
+          -78
+        ],
+        "sent": 0
+      },
+      {
+        "failed": 0,
+        "frames": 2,
+        "lqi": [
+          121,
+          126,
+          130
+        ],
+        "rejoins": 0,
+        "routes": 0,
+        "rssi": [
+          -76,
+          -75,
+          -74
+        ],
+        "sent": 0
+      },
+      {
+        "failed": 0,
+        "frames": 2,
+        "lqi": [
+          113,
+          113,
+          113
+        ],
+        "rejoins": 0,
+        "routes": 0,
+        "rssi": [
+          -75,
+          -74,
+          -74
+        ],
+        "sent": 0
+      },
+      {
+        "failed": 0,
+        "frames": 2,
+        "lqi": [
+          127,
+          128,
+          129
+        ],
+        "rejoins": 0,
+        "routes": 0,
+        "rssi": [
+          -75,
+          -75,
+          -75
+        ],
+        "sent": 0
+      },
+      {
+        "failed": 0,
+        "frames": 2,
+        "lqi": [
+          129,
+          130,
+          130
+        ],
+        "rejoins": 0,
+        "routes": 0,
+        "rssi": [
+          -78,
+          -77,
+          -76
+        ],
+        "sent": 0
+      },
+      {
+        "failed": 0,
+        "frames": 2,
+        "lqi": [
+          128,
+          132,
+          135
+        ],
+        "rejoins": 1,
+        "routes": 0,
+        "rssi": [
+          -77,
+          -75,
+          -74
+        ],
+        "sent": 0
+      },
+      {
+        "failed": 0,
+        "frames": 2,
+        "lqi": [
+          114,
+          125,
+          135
+        ],
+        "rejoins": 0,
+        "routes": 0,
+        "rssi": [
+          -76,
+          -75,
+          -74
+        ],
+        "sent": 0
+      }
+    ],
+    "last_rejoin": {
+      "age_s": 7110,
+      "cause": "unknown",
+      "how": "secured"
+    },
+    "lqi": 127,
+    "lqi_h": [
+      129,
+      133,
+      121,
+      127,
+      131,
+      128,
+      135,
+      118,
+      124,
+      124,
+      130,
+      138,
+      132,
+      125,
+      121,
+      115,
+      127,
+      126,
+      126,
+      113,
+      128,
+      130,
+      132,
+      125
+    ],
+    "lqi_max": 139,
+    "lqi_min": 110,
+    "reasons": [
+      "rejoins"
+    ],
+    "rejoins": 3,
+    "rejoins_total": 3,
+    "route": {
+      "age_s": 1719,
+      "exact": true,
+      "hops": 1,
+      "parent": 0,
+      "path": [
+        6662,
+        0
+      ]
+    },
+    "route_changes": 0,
+    "route_changes_per_day": 0,
+    "route_since_s": 86319,
+    "rssi": -76,
+    "rssi_max": -74,
+    "rssi_min": -78,
+    "sent": 0,
+    "time": 1800000000,
+    "totals": {
+      "failed": 0,
+      "route_changes": 0,
+      "sent": 0
+    },
+    "tracked": true,
+    "weak_link": true
+  },
+  "success": true,
+  "type": "result"
+}

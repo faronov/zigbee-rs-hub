@@ -810,6 +810,11 @@ impl<T: ZigbeeTransport> Hub<T> {
         self.devices.get(id)
     }
 
+    /// The device that uses short address `nwk` now.
+    pub fn device_by_nwk(&self, nwk: u16) -> Option<&Device> {
+        self.devices.get(self.nwk_index.get(&nwk)?)
+    }
+
     /// The engine holds [`HubConfig::max_devices`] devices.
     pub fn full(&self) -> bool {
         self.cfg

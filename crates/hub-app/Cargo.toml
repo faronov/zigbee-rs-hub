@@ -34,7 +34,7 @@ sha2 = "0.10"
 base64 = "0.22"
 
 [features]
-default = ["ota-store", "zrhp", "remote-radio", "json-migration", "catalog-fetch"]
+default = ["ota-store", "zrhp", "remote-radio", "json-migration", "catalog-fetch", "health-extras"]
 # The ZRHP backend (`hub-ncp`): `Backend::zrhp`, `App::start`, `App::start_with`.
 zrhp = ["dep:hub-ncp", "hub-link?/zrhp"]
 # The EZSP backend (`hub-ezsp`, EmberZNet NCPs): `Backend::ezsp`.
@@ -67,6 +67,13 @@ json-migration = []
 # the Dongle Max, the Linux hub). Without it clients fetch and upload, as
 # on the 4 MB S3 and the lite edition.
 catalog-fetch = []
+# The network health's extras (`docs/network-health.md`): the NCP's
+# counters and the coordinator's tables sampled hourly with the score's
+# reasons from them, the energy scans kept and the periodic light scan
+# (`network/health/set`), every hour of a device in `devices/health`.
+# Without it (the 4 MB S3 image, about 14 KB less) the page has the devices'
+# links, rejoins, routes and deliveries and the score from those.
+health-extras = []
 
 [dev-dependencies]
 zdefc = { path = "../zdefc" }

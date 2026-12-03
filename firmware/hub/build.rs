@@ -4,10 +4,11 @@ fn main() {
     println!("cargo:rustc-link-arg=-Wl,--wrap=esp_panic_handler");
     println!("cargo::rustc-check-cfg=cfg(esp_idf_spiram_mode_oct)");
     // The image's features for `resources::BUILD` (default, app, the
-    // remote radio and the board's one coordinator backend are implied).
+    // remote radio, the health extras and the board's one coordinator
+    // backend are implied).
     let mut features: Vec<String> = std::env::vars()
         .filter_map(|(k, _)| k.strip_prefix("CARGO_FEATURE_").map(|f| f.to_ascii_lowercase().replace('_', "-")))
-        .filter(|f| !matches!(f.as_str(), "default" | "app" | "zrhp" | "remote-radio"))
+        .filter(|f| !matches!(f.as_str(), "default" | "app" | "zrhp" | "remote-radio" | "health-extras"))
         .collect();
     features.sort();
     println!("cargo:rustc-env=TBR_HUB_FEATURES={}", features.join(","));

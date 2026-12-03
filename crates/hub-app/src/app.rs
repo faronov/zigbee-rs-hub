@@ -227,9 +227,15 @@ pub struct AppConfig {
     /// Devices whose path the passive network map keeps
     /// (`Resources::passive_paths` on the hub).
     pub passive_paths: usize,
-    /// The largest `network/paths` reply (`Resources::paths_reply_bytes`
-    /// on the hub).
+    /// The largest `network/paths` reply and `network/health` page
+    /// (`Resources::paths_reply_bytes`, `health_reply_bytes` on the hub).
     pub paths_reply_bytes: usize,
+    /// Devices whose link health the hub keeps and the hours of it
+    /// (`Resources::health_devices`, `health_hours` on the hub).
+    pub health_devices: usize,
+    pub health_hours: usize,
+    /// How often the link health is judged again (its `health` events), s.
+    pub health_eval_s: u64,
     /// Devices the engine holds at most (`Resources::max_devices`).
     pub max_devices: Option<usize>,
     /// Frames each device keeps for its diagnostics
@@ -262,6 +268,9 @@ impl Default for AppConfig {
             kept_map_bytes: hub_core::resources::Resources::for_psram(1).kept_map_bytes,
             passive_paths: hub_core::resources::Resources::for_psram(1).passive_paths,
             paths_reply_bytes: hub_core::resources::Resources::for_psram(1).paths_reply_bytes(),
+            health_devices: hub_core::resources::Resources::for_psram(1).health_devices,
+            health_hours: hub_core::resources::Resources::for_psram(1).health_hours,
+            health_eval_s: 60,
             max_devices: None,
             diag_frames: hub_devices::device::DIAG_FRAMES,
             join_min_free: None,
@@ -910,6 +919,7 @@ impl Runner {
         admin.keep_maps_up_to(cfg.kept_map_bytes);
         admin.paths = Arc::new(Mutex::new(crate::paths::Paths::new(cfg.passive_paths)));
         admin.paths_reply_bytes = cfg.paths_reply_bytes;
+        admin.health = Arc::new(Mutex::new(crate::health::Health::new(cfg.health_devices, cfg.health_hours)));
         admin.developer = developer;
         if cfg.job_worker {
             admin.start_worker();
@@ -917,6 +927,8 @@ impl Runner {
         admin.load_clock(&*records);
         admin.load_developer(&*records, &mut api);
         admin.load_crash(&*records);
+        #[cfg(feature = "health-extras")]
+        admin.load_health(&*records);
         let mut r = Self {
             records,
             #[cfg(feature = "remote-radio")]
@@ -1108,6 +1120,7 @@ impl Runner {
                 }
                 self.new_address(i.src_ieee, i.src_nwk, announced);
                 self.admin.paths.lock().unwrap().frame(&i);
+                self.health_frame(&i);
                 self.engine.on_aps_indication(i, now);
             }
             // A removed device paired again is adopted: a new join (an
@@ -1131,6 +1144,9 @@ impl Runner {
                 }
                 self.new_address(Some(ieee), nwk, Some(ieee));
                 self.admin.paths.lock().unwrap().rejoined(nwk);
+                if matches!(kind, JoinKind::SecuredRejoin | JoinKind::TcRejoin) {
+                    self.admin.health.lock().unwrap().rejoined(ieee, nwk, kind == JoinKind::TcRejoin);
+                }
                 self.engine.on_join(ieee, nwk, kind, now);
             }
             CoordEvent::DeviceAuthorized { ieee, nwk, result } => {
@@ -1155,10 +1171,23 @@ impl Runner {
                 if !aged_out && rejoin != Some(true) {
                     self.admin.paths.lock().unwrap().forget(nwk);
                 }
+                let who = Some(ieee).filter(|i| *i != 0).or_else(|| self.engine.device_by_nwk(nwk).and_then(|d| d.ieee()));
+                if let Some(who) = who {
+                    self.admin.health.lock().unwrap().left(who, rejoin, aged_out);
+                }
                 self.engine.on_leave(ieee, nwk, rejoin, removed, aged_out, now);
             }
             CoordEvent::ChildPoll { ieee, nwk, frame_pending } => self.engine.on_child_poll(ieee, nwk, frame_pending, now),
-            CoordEvent::RouteRecord { src, relays } => self.admin.paths.lock().unwrap().route_record(src, &relays),
+            CoordEvent::RouteRecord { src, relays } => {
+                let route = {
+                    let mut p = self.admin.paths.lock().unwrap();
+                    p.route_record(src, &relays);
+                    p.route_of(src).and_then(|r| r.0)
+                };
+                if let (Some(r), Some(ieee)) = (route, self.engine.device_by_nwk(src).and_then(|d| d.ieee())) {
+                    self.admin.health.lock().unwrap().route(ieee, src, r);
+                }
+            }
             CoordEvent::Gp(e) => self.engine.on_gp_event(*e, now),
             CoordEvent::NetworkState(c) => {
                 let state = match c {
@@ -1191,6 +1220,111 @@ impl Runner {
             CoordEvent::Ownership(o) => self.records.reported(&o, &self.engine.transport.status()),
             CoordEvent::Dropped { events } => warn!("app: {events} coordinator events lost"),
         }
+    }
+
+    /// A frame for the link health ([`crate::health`]): a unicast of a
+    /// Zigbee device the engine knows, with its path and measured hop as
+    /// the passive map has them now.
+    fn health_frame(&mut self, i: &hub_devices::transport::ApsIndication) {
+        let unicast = !i.broadcast && i.group.is_none() && crate::paths::announced(i).is_none();
+        if !unicast || i.src_nwk == 0 || i.src_nwk >= 0xFFF8 {
+            return;
+        }
+        let Some(ieee) = self.engine.device_by_nwk(i.src_nwk).and_then(|d| d.ieee()) else { return };
+        let (route, link) = self.admin.paths.lock().unwrap().route_of(i.src_nwk).unwrap_or((None, None));
+        // Z-Stack's ZDO frames carry no LQI (the backend says 0, RSSI unknown).
+        let lqi = Some(i.lqi).filter(|q| *q > 0 || i.rssi().is_some());
+        self.admin.health.lock().unwrap().frame(ieee, i.src_nwk, lqi, i.rssi(), link, route);
+    }
+
+    /// Once a second: the delivery outcomes into the link health (with
+    /// `health-extras`: whether the radio is idle, the light scan waits for
+    /// it); once a minute the health judged again (its events) and the
+    /// hourly sample and the light scan when due.
+    #[inline(never)]
+    #[cfg_attr(not(feature = "health-extras"), allow(unused_variables))]
+    fn health_tick(&mut self, ready: bool) {
+        let deliveries = self.engine.transport.take_deliveries();
+        if !deliveries.is_empty() {
+            let who: Vec<(u64, bool)> = deliveries
+                .into_iter()
+                .filter_map(|(dst, ok)| {
+                    let ieee = match dst {
+                        hub_coord::ApsDst::Ieee(i) => i,
+                        hub_coord::ApsDst::Nwk(n) => self.engine.device_by_nwk(n)?.ieee()?,
+                        hub_coord::ApsDst::Group(_) => return None,
+                    };
+                    Some((ieee, ok))
+                })
+                .collect();
+            let mut h = self.admin.health.lock().unwrap();
+            for (ieee, ok) in who {
+                h.delivery(ieee, ok);
+            }
+        }
+        #[cfg(feature = "health-extras")]
+        {
+            // A device OTA transfer has nothing in flight between its
+            // blocks, but the next one is due any moment.
+            #[cfg(feature = "ota")]
+            let ota = self.ota.transferring();
+            #[cfg(not(feature = "ota"))]
+            let ota = false;
+            let idle = ready
+                && self.permit_left == 0
+                && self.admin.jobs_running() <= 1
+                && self.engine.transport.aps_in_flight() == 0
+                && !ota
+                && crate::selfupdate::LOCK.holder().is_none();
+            self.admin.idle.store(idle, Ordering::Relaxed);
+        }
+        if !self.t0.elapsed().as_secs().is_multiple_of(self.cfg.health_eval_s.max(1)) {
+            return;
+        }
+        let st = self.engine.transport.status();
+        let channel = st.network.as_ref().map(|n| n.channel);
+        let engine = &self.engine;
+        let events = {
+            let mut h = self.admin.health.lock().unwrap();
+            h.retain(|ieee| engine.device(&hub_devices::hub::zigbee_id(ieee)).is_some());
+            h.evaluate(channel)
+        };
+        for ev in events {
+            self.engine.app_event_text("network", ev);
+        }
+        #[cfg(feature = "health-extras")]
+        self.health_jobs(ready, &st);
+    }
+
+    /// The hourly sample and the light scan when due (each counts once its
+    /// job started).
+    #[cfg(feature = "health-extras")]
+    fn health_jobs(&mut self, ready: bool, st: &hub_coord::CoordStatus) {
+        if !ready || st.network_state != NetState::Up {
+            return;
+        }
+        let out = self.job_out();
+        let (sample, light) = {
+            let h = self.admin.health.lock().unwrap();
+            let scan = st.caps.as_ref().is_some_and(|c| c.radio.energy_scan);
+            (h.sample_due(), scan && h.light_scan_due())
+        };
+        let aps = &self.engine.transport.counters;
+        let aps = (aps.delivered, aps.not_delivered);
+        if sample {
+            self.admin.health_sample(&self.net, out.clone(), aps);
+        }
+        if light {
+            self.admin.light_scan(&self.net, out);
+        }
+    }
+
+    /// Delivery of a job's results to the app thread.
+    fn job_out(&self) -> admin::Out {
+        let jobs = Mutex::new(self.jobs.clone());
+        Arc::new(move |o| {
+            let _ = jobs.lock().unwrap().send(Input::Admin(o));
+        })
     }
 
     /// `ieee` uses `nwk`: the passive map forgets the path of the address
@@ -1384,6 +1518,7 @@ impl Runner {
                     // Another network (reset, form, restore, import): its
                     // devices' addresses are new.
                     self.admin.paths.lock().unwrap().clear();
+                    self.admin.health.lock().unwrap().clear();
                 }
                 JobOut::Import(b) => self.apply_import(*b, now),
             },
@@ -1607,7 +1742,28 @@ impl Runner {
                     "delivered": a.aps.delivered, "not_delivered": a.aps.not_delivered, "unconfirmed": a.aps.unconfirmed},
             })
         };
-        let jobs = Mutex::new(self.jobs.clone());
+        // The engine's order (by id, `zb:` and the IEEE in hex) keeps pages
+        // stable.
+        let members = || {
+            engine
+                .devices()
+                .filter_map(|d| {
+                    Some(crate::health::Member {
+                        ieee: d.ieee()?,
+                        id: d.id.clone(),
+                        role: match d.fp.logical_type {
+                            Some(hub_devices::zdo::LogicalType::Router) => "router",
+                            Some(hub_devices::zdo::LogicalType::EndDevice) => "end_device",
+                            _ => "unknown",
+                        },
+                        sleepy: d.sleepy(),
+                        available: d.available,
+                    })
+                })
+                .collect::<Vec<_>>()
+        };
+        let aps = (self.engine.transport.counters.delivered, self.engine.transport.counters.not_delivered);
+        let out = self.job_out();
         let st = self.engine.transport.status();
         let preview = |d: &hub_devices::hub::import::ImportedDevice| engine.preview_import(d);
         let ctx = admin::Ctx {
@@ -1618,9 +1774,10 @@ impl Runner {
             api: &mut self.api,
             known: &known,
             app_facts: &app_facts,
-            out: Arc::new(move |o| {
-                let _ = jobs.lock().unwrap().send(Input::Admin(o));
-            }),
+            members: &members,
+            aps,
+            store_state: self.store_state,
+            out,
             now_s: hub_devices::device::ts(now),
         };
         self.admin.handle(ctx, sid, head)
@@ -1782,6 +1939,7 @@ impl Runner {
         {
             let reason = w.last_reason.map_or("", |r| r.as_str());
             self.engine.on_ncp_reset(self.engine.cfg.coordinator_ieee, reason, now);
+            self.admin.health.lock().unwrap().ncp_reset();
         }
         let cookie = st.epoch;
         if ready && self.maintenance_for != cookie {
@@ -1825,6 +1983,7 @@ impl Runner {
         for (id, t) in self.engine.transport.take_done() {
             self.engine.on_outcome(id, t.into(), now);
         }
+        self.health_tick(ready && verified);
         self.engine.tick(now);
         self.settled();
         self.with_automations(|a, w, clk| a.tick(w, clk));

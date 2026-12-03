@@ -51,6 +51,15 @@ pub struct Resources {
     /// keeps (`network/paths`; about 40 B each, RAM only): the least
     /// recently heard goes first.
     pub passive_paths: usize,
+    /// Devices whose link health the hub keeps (`network/health`,
+    /// `docs/network-health.md`; RAM only): the least recently heard goes
+    /// first.
+    pub health_devices: usize,
+    /// Hours of link history each of them keeps (16 B an hour): hourly
+    /// LQI/RSSI minimum, average and maximum, route changes, rejoins and
+    /// delivery failures; also the NCP counter samples and energy scans
+    /// the health page keeps.
+    pub health_hours: usize,
     /// Devices the hub holds at most (`None`: no limit). Without PSRAM
     /// every device lives in internal RAM (`docs/no-psram.md`, measured
     /// per device).
@@ -106,6 +115,8 @@ impl Resources {
         ota_streams: 4,
         kept_map_bytes: 96 * 1024,
         passive_paths: 256,
+        health_devices: 256,
+        health_hours: 24,
         max_devices: None,
         diag_frames: 50,
         app_stack: 40 * 1024,
@@ -141,6 +152,9 @@ impl Resources {
         // Every device it may hold and some it has not met (a removed
         // device, another network's).
         passive_paths: NO_PSRAM_MAX_DEVICES + 8,
+        // As many, with a quarter of the day: about 150 B each.
+        health_devices: NO_PSRAM_MAX_DEVICES + 8,
+        health_hours: 6,
         max_devices: Some(NO_PSRAM_MAX_DEVICES),
         diag_frames: 8,
         // Measured high water: 22.5 KB at idle (40 KiB with PSRAM).
@@ -219,6 +233,13 @@ impl Resources {
     /// [`kept_map_bytes`](Self::kept_map_bytes).
     pub const fn paths_reply_bytes(self) -> usize {
         self.ws_client_bytes / 4 * 3
+    }
+
+    /// The largest `network/health` reply: the same three quarters of
+    /// [`ws_client_bytes`](Self::ws_client_bytes) (the devices beyond it go
+    /// to the next page).
+    pub const fn health_reply_bytes(self) -> usize {
+        self.paths_reply_bytes()
     }
 
     pub const fn internal_fallback(self) -> bool {
@@ -325,6 +346,16 @@ mod tests {
             assert!(r.ws_client_bytes <= r.ws_total_bytes);
             assert!(r.kept_map_bytes < r.ws_client_bytes);
             assert!(r.paths_reply_bytes() < r.ws_client_bytes);
+            assert!(r.health_reply_bytes() < r.ws_client_bytes);
         }
+    }
+
+    #[test]
+    fn link_history_is_a_day_with_psram_and_a_quarter_without() {
+        let (p, n, l) = (Resources::for_psram(1), Resources::NO_PSRAM, Resources::LITE);
+        assert_eq!((p.health_devices, p.health_hours), (256, 24));
+        assert_eq!((n.health_devices, n.health_hours), (NO_PSRAM_MAX_DEVICES + 8, 6));
+        assert_eq!((l.health_devices, l.health_hours), (n.health_devices, n.health_hours));
+        assert!(l.health_devices >= LITE_ZNP_MAX_DEVICES && n.health_devices >= n.max_devices.unwrap());
     }
 }

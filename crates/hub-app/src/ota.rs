@@ -375,6 +375,12 @@ impl Ota {
         self.server.next_due()
     }
 
+    /// A device downloads an image now (its next block request may come
+    /// any moment), or a paced response is due.
+    pub fn transferring(&self) -> bool {
+        self.next_due().is_some() || self.server.devices.values().any(|d| d.job.as_ref().is_some_and(|j| j.state == hub_ota::server::JobState::Downloading))
+    }
+
     fn device<T: ZigbeeTransport>(engine: &Engine<T>, id: &str) -> Option<Device> {
         let d = engine.device(id)?;
         Some(Device { id: id.to_string(), ieee: d.ieee()?, sleepy: d.sleepy() })
@@ -980,10 +986,14 @@ mod tests {
             period_told: false,
         };
         ota.server.devices.insert(id.into(), DevState { ep: Some(1), job: Some(job), ..Default::default() });
+        // Between two blocks nothing is due, but the download goes on (the
+        // health's light scan waits).
+        assert!(ota.next_due().is_none() && ota.transferring());
         ota.load_devices(&kv, &engine, 0);
         assert_eq!(ota.server.devices[id].policy, Some(Policy::Off));
         ota.poll(&mut engine, &kv, 2_000);
         let stored = DevState::from_bytes(&kv::with(&kv, |s| s.get(&key).unwrap().to_vec()), 2_000).unwrap();
         assert_eq!((stored.policy, stored.job.map(|j| j.state)), (Some(Policy::Off), Some(JobState::Aborted)));
+        assert!(!ota.transferring());
     }
 }

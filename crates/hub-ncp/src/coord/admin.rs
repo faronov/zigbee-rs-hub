@@ -78,6 +78,8 @@ const COUNTER_NAMES: &[(u16, &str)] = &[
     (0x0220, "coex_denied"),
     (0x0221, "coex_ack_rx_denied"),
     (0x0222, "coex_ack_tx_denied"),
+    (0x0223, "coex_adapter_faults"),
+    (0x0230, "mac_rx_retransmissions"),
     (0x0301, "nwk_secured_rx"),
     (0x0302, "nwk_decrypt_failures"),
     (0x0303, "nwk_missing_key"),
@@ -97,6 +99,11 @@ const COUNTER_NAMES: &[(u16, &str)] = &[
     (0x0703, "indications_dropped"),
     (0x0704, "log_dropped"),
     (0x0705, "bad_batches"),
+    (0x0706, "child_poll_events"),
+    (0x0707, "child_polls_coalesced"),
+    (0x0708, "child_polls_dropped"),
+    (0x0709, "stack_high_water"),
+    (0x070A, "stack_size"),
 ];
 
 fn counter_name(id: u16) -> Option<&'static str> {
@@ -437,6 +444,9 @@ mod tests {
         assert_eq!(counter_name(0x0702), Some("busy_responses"));
         assert_eq!(counter_name(0x0203), Some("mac_tx_no_ack"));
         assert_eq!(counter_name(0x0505), Some("devices_left"));
+        // NCP 0.1.7 (spec 7.8): MAC retransmissions caught before NWK.
+        assert_eq!(counter_name(0x0230), Some("mac_rx_retransmissions"));
+        assert_eq!(counter_name(0x070A), Some("stack_size"));
         assert_eq!(counter_name(0x0805), None);
         assert_eq!(group_name(0x0805), "gp");
         assert_eq!(

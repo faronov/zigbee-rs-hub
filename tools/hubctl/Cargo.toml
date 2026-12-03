@@ -10,7 +10,7 @@ publish = false
 
 [dependencies]
 hub-ncp = { workspace = true, features = ["sim"] }
-hub-app = { workspace = true, features = ["advanced", "ota-store", "zrhp", "ezsp", "znp", "remote-radio", "json-migration"] }
+hub-app = { workspace = true, features = ["advanced", "ota-store", "zrhp", "ezsp", "znp", "remote-radio", "json-migration", "health-extras"] }
 # `--backend ezsp --sim`: the simulated EmberZNet NCP.
 hub-ezsp = { workspace = true, features = ["sim"] }
 # `--backend znp`: the MT transport, and with --sim the simulated Z-Stack NCP.
@@ -22,7 +22,7 @@ sha2 = "0.10"
 # `--sim-devices`: the engine's device simulator behind the simulated NCP.
 hub-devices = { workspace = true, features = ["sim"] }
 zigbee-zrhp = { workspace = true, features = ["std"] }
-hub-web = { workspace = true, features = ["advanced", "ota-store"] }
+hub-web = { workspace = true, features = ["advanced", "ota-store", "health-extras"] }
 hub-mqtt = { workspace = true }
 # The HTTP server, serial ports and simulated devices (shared with the
 # Linux daemon, firmware/linux).

@@ -137,7 +137,11 @@ requests with `unsupported`. `hub/info.advanced` reports whether they are
 present. The Zigbee device OTA server (`ota`; `ota-store` adds the image
 store in the 8 MB layout's second app slot and implies it) is in the 8 MB
 images only: the 4 MB images are built without it (no `ota` in
-`hub/info`, `ota/*` answers `unsupported`, no Updates tab).
+`hub/info`, `ota/*` answers `unsupported`, no Updates tab). The network
+health's extras (`health-extras`: the NCP's counters and tables, the
+energy scans and the light scan, a device's hours) are in every image but
+the 4 MB S3's, whose Health tab has the devices' links and the score
+([docs/network-health.md](docs/network-health.md)).
 
 ```sh
 RUSTUP_TOOLCHAIN=esp tools/build-hub-firmware.sh --layout 4mb --locked
@@ -1119,7 +1123,12 @@ restart), `network/diagnostics` (NCP status incl. PTA, DIAG counters, frame
 counters, host link counters), `network/topology` (map from the
 coordinator's tables and Mgmt_Lqi/Mgmt_Rtg over the air), `network/paths`
 (the passive map: each device's path from the traffic, no airtime;
-[docs/network-map.md](docs/network-map.md)),
+[docs/network-map.md](docs/network-map.md)), `network/health` and
+`devices/health` (each device's hourly LQI/RSSI, route changes, rejoins
+and failed deliveries, a weak-link flag, a score with its reasons, and
+outside the 4 MB image the NCP's counters, tables and energy scans; the
+web UI's Health tab;
+[docs/network-health.md](docs/network-health.md)),
 `network/backup` / `network/backup/last` / `network/restore` (Open ZigBee
 Coordinator Backup, as zigpy/ZHA and Z2M write it; restore in device batches to a
 fresh NCP), `network/reset` (confirm `RESET`: automatic backup, leave,

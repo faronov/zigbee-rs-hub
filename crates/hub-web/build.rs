@@ -28,6 +28,7 @@ fn main() {
         ota_store: cfg!(feature = "ota-store"),
         gateway: cfg!(feature = "gateway"),
         dev: cfg!(feature = "dev"),
+        health_extras: cfg!(feature = "health-extras"),
     };
     let read = |name: &str| fs::read_to_string(Path::new("web").join(name)).unwrap_or_else(|e| panic!("web/{name}: {e}"));
     let b = bundle::bundle(f, &read).unwrap_or_else(|e| panic!("web/{e}"));
