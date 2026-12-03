@@ -311,7 +311,8 @@ less in the 8 MB images, 7.3 KB in `zrh-donglem`, 7.0 KB in `zrh-slzb06`,
 4.8 / 5.3 KB in `zrh-lite` / `zrh-lite-znp`) and the 4 MB images trade
 the 0.4.x JSON reader (`json-migration`) for the Zigbee OTA server
 (`ota`, streamed images): 16,896 B more than with the reader; with the
-setup access point 2,994,448 / 2,995,616 B (CI; 20,208 / 19,040 B left).
+setup access point 2,994,448 B quad (CI; 20,208 B left; octal about 1.2 KB
+less).
 
 Every image detects PSRAM at boot. An image built for PSRAM that finds
 none does not start the application (hardware run on the N4R8 lab board
