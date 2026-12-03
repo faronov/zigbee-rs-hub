@@ -11,6 +11,7 @@ mod gp;
 mod groups;
 mod import;
 mod lumi;
+mod memory;
 mod merge;
 mod plain;
 mod props;

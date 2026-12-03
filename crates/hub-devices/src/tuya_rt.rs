@@ -292,6 +292,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         let d = self.devices.get_mut(id).unwrap();
         if bound.is_empty() {
             d.diag
+                .more
                 .tuya_dps
                 .insert(r.dp, (r.ty, crate::expr::hex(&r.data), now));
         }

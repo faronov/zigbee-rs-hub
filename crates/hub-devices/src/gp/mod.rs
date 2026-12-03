@@ -486,6 +486,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             0xA8 => {
                 if let Some(d) = self.devices.get_mut(&id) {
                     d.diag
+                        .more
                         .gp_data
                         .insert(f.command_id, crate::expr::hex(&f.payload));
                 }
@@ -499,6 +500,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             if let Some(d) = self.devices.get_mut(id) {
                 d.diag.count("gp_malformed_report");
                 d.diag
+                    .more
                     .gp_data
                     .insert(f.command_id, crate::expr::hex(&f.payload));
             }
@@ -535,7 +537,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         }
         if let Some(d) = self.devices.get_mut(id) {
             if !unbound.is_empty() {
-                d.diag.gp_data.insert(f.command_id, unbound.join(" "));
+                d.diag.more.gp_data.insert(f.command_id, unbound.join(" "));
             }
         }
         // Every accepted report refreshes the states (D16): apply_raw
@@ -637,6 +639,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         if work.is_empty() && fired.is_empty() && matches!(f.command_id, 0xB0..=0xBF) {
             if let Some(d) = self.devices.get_mut(id) {
                 d.diag
+                    .more
                     .gp_data
                     .insert(f.command_id, crate::expr::hex(&f.payload));
             }

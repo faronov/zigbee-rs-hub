@@ -66,6 +66,11 @@ pub struct Resources {
     pub max_devices: Option<usize>,
     /// Frames kept per device for `devices/diagnostics`.
     pub diag_frames: usize,
+    /// Bytes all devices' kept frames take together at most (`None`: no
+    /// budget): beyond it the device holding the most frames loses its
+    /// oldest (`HubConfig::diag_frames_bytes`). Without PSRAM a fixed
+    /// amount instead of `diag_frames` per device.
+    pub diag_frames_bytes: Option<usize>,
     /// Devices whose interview knowledge (fingerprint, descriptors,
     /// attribute values, configure results) the engine keeps in RAM once
     /// their stored record holds it, the most recently used (`None`:
@@ -127,6 +132,7 @@ impl Resources {
         health_hours: 24,
         max_devices: None,
         diag_frames: 50,
+        diag_frames_bytes: None,
         cold_cache: None,
         app_stack: 40 * 1024,
         admin_stack: 12 * 1024,
@@ -166,6 +172,9 @@ impl Resources {
         health_hours: 6,
         max_devices: Some(NO_PSRAM_MAX_DEVICES),
         diag_frames: 8,
+        // Every device's 8 frames up to about 15 devices (frames of
+        // ~26 B), fewer each beyond.
+        diag_frames_bytes: Some(3 * 1024),
         // Devices being interviewed or configured, a rejoining one.
         cold_cache: Some(NO_PSRAM_COLD_CACHE),
         // Measured high water: 22.5 KB at idle (40 KiB with PSRAM).
@@ -202,6 +211,9 @@ impl Resources {
         mqtt_devices_bytes: 0,
         max_devices: Some(LITE_MAX_DEVICES),
         cold_cache: Some(LITE_COLD_CACHE),
+        // Every device's 8 frames up to about 10 devices, fewer each
+        // beyond (4 at 20).
+        diag_frames_bytes: Some(2 * 1024),
         job_worker: false,
         // High water measured on the lite proxy (docs/lite-edition.md):
         // application 20.5 KB, ZRHP driver 4.7 KB, lifecycle 3.3 KB, pump
@@ -312,6 +324,8 @@ mod tests {
         // Devices' interview knowledge: from their records without PSRAM,
         // all in RAM with it (no record read back).
         assert_eq!((fallback.cold_cache, normal.cold_cache), (Some(NO_PSRAM_COLD_CACHE), None));
+        // Frames: a fixed budget without PSRAM, per device with it.
+        assert!(fallback.diag_frames_bytes.is_some() && normal.diag_frames_bytes.is_none());
         assert!(fallback.diag_frames < normal.diag_frames);
         assert!(fallback.app_stack < normal.app_stack);
         assert!(fallback.zrhp_driver_stack.is_some() && normal.zrhp_driver_stack.is_none());

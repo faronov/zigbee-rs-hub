@@ -241,6 +241,9 @@ pub struct AppConfig {
     /// Frames each device keeps for its diagnostics
     /// (`Resources::diag_frames`).
     pub diag_frames: usize,
+    /// Bytes all devices' kept frames take together at most
+    /// (`Resources::diag_frames_bytes`).
+    pub diag_frames_bytes: Option<usize>,
     /// Devices whose interview knowledge stays in RAM; the others' is read
     /// from their stored record when needed (`Resources::cold_cache`;
     /// `None`: every device's; feature `cold-data`).
@@ -278,6 +281,7 @@ impl Default for AppConfig {
             health_eval_s: 60,
             max_devices: None,
             diag_frames: hub_devices::device::DIAG_FRAMES,
+            diag_frames_bytes: None,
             #[cfg(feature = "cold-data")]
             cold_cache: None,
             join_min_free: None,
@@ -917,6 +921,7 @@ impl Runner {
             tz_offset_s: cfg.tz_offset_s,
             max_devices: cfg.max_devices,
             diag_frames: cfg.diag_frames,
+            diag_frames_bytes: cfg.diag_frames_bytes,
             #[cfg(feature = "cold-data")]
             cold_cache: cfg.cold_cache,
             ..HubConfig::default()

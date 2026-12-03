@@ -62,9 +62,14 @@ pub struct HubConfig {
     /// unless it announces itself first; `None`: it starts at the join
     /// (EZSP).
     pub authorize_wait_ms: Option<Millis>,
-    /// Frames kept per device for `devices/diagnostics` (each holds its
-    /// payload as hex: ~45 B on a 32-bit hub plus the payload twice).
+    /// Frames kept per device for `devices/diagnostics` (each takes 12 B
+    /// and its payload).
     pub diag_frames: usize,
+    /// Bytes all devices' kept frames take together at most (`None`: no
+    /// such budget). Beyond it the device holding the most frames loses its
+    /// oldest one: a hub without PSRAM spends a fixed amount on frames, not
+    /// an amount per device.
+    pub diag_frames_bytes: Option<usize>,
     /// Devices the engine holds at most (`None`: no limit). A hub without
     /// PSRAM keeps every device in its internal RAM: at the limit joining
     /// is refused, a new device that joins anyway (through a router still
@@ -106,6 +111,7 @@ impl Default for HubConfig {
             hub_groups_max: None,
             authorize_wait_ms: None,
             diag_frames: crate::device::DIAG_FRAMES,
+            diag_frames_bytes: None,
             max_devices: None,
             #[cfg(feature = "cold-data")]
             cold_cache: None,
@@ -773,6 +779,31 @@ impl<T: ZigbeeTransport> Hub<T> {
             hub.set_device_records(Box::new(Arc::new(crate::know::MemRecords::default())));
         }
         hub
+    }
+
+    /// Drops the oldest frame of the device holding the most (of those
+    /// with as many, the oldest frame) until every device's kept frames
+    /// fit in `budget` bytes ([`HubConfig::diag_frames_bytes`]).
+    fn frames_budget(&mut self, budget: usize) {
+        loop {
+            let mut total = 0;
+            let mut pick: Option<(usize, Millis, usize)> = None;
+            for (i, d) in self.devices.values().enumerate() {
+                let f = &d.diag.frames;
+                total += f.bytes();
+                if let Some(t) = f.oldest()
+                    && pick.is_none_or(|(n, at, _)| f.len() > n || (f.len() == n && t < at))
+                {
+                    pick = Some((f.len(), t, i));
+                }
+            }
+            let (true, Some((_, _, i))) = (total > budget, pick) else {
+                return;
+            };
+            if let Some(d) = self.devices.values_mut().nth(i) {
+                d.diag.frames.pop_oldest();
+            }
+        }
     }
 
     /// The IEEE addresses of the Zigbee devices `devices/remove` removed
@@ -2146,6 +2177,9 @@ impl<T: ZigbeeTransport> Hub<T> {
             d.diag
                 .frame(now, ind.cluster, &ind.payload, self.cfg.diag_frames);
         }
+        if let Some(budget) = self.cfg.diag_frames_bytes {
+            self.frames_budget(budget);
+        }
         self.flush_queue(&id, now);
         // Before the frame is handled: what it changes (a new SWBuildID)
         // finds the imported device verified.
@@ -3059,7 +3093,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         }
         if let Some(d) = self.devices.get_mut(id) {
             for (a, v) in unknown {
-                d.diag.unknown_attrs.insert((ep, cluster, a), v);
+                d.diag.more.unknown_attrs.insert((ep, cluster, a), v);
             }
         }
         self.apply_raw(id, work, push, now);
@@ -3527,6 +3561,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                 }
             }
             d.cold.tidy();
+            d.diag.more.tidy();
             #[cfg(feature = "cold-data")]
             {
                 d.attrs.shrink();
@@ -4556,9 +4591,9 @@ impl<T: ZigbeeTransport> Hub<T> {
             "definition_approximate": d.approximate_json(),
             "configure_hash": k.configure_hash,
             "configure": d.diag.configure,
-            "unknown_attributes": d.diag.unknown_attrs.iter().map(|((ep, c, a), v)| json!({"ep": ep, "cluster": format!("0x{c:04x}"), "attr": format!("0x{a:04x}"), "value": v})).collect::<Vec<_>>(),
-            "tuya_dps": d.diag.tuya_dps.iter().map(|(dp, (t, hex, at))| json!({"dp": dp, "type": t, "data": hex, "time": ts(*at)})).collect::<Vec<_>>(),
-            "gp_data": d.diag.gp_data,
+            "unknown_attributes": d.diag.more.unknown_attrs.iter().map(|((ep, c, a), v)| json!({"ep": ep, "cluster": format!("0x{c:04x}"), "attr": format!("0x{a:04x}"), "value": v})).collect::<Vec<_>>(),
+            "tuya_dps": d.diag.more.tuya_dps.iter().map(|(dp, (t, hex, at))| json!({"dp": dp, "type": t, "data": hex, "time": ts(*at)})).collect::<Vec<_>>(),
+            "gp_data": d.diag.more.gp_data,
             "counters": d.diag.counters,
             "expression_errors": d.entities.iter().filter(|e| e.state.cold.errors > 0).map(|e| json!({"uid": e.uid(&d.id), "errors": e.state.cold.errors})).collect::<Vec<_>>(),
             "frames": d.diag.frames.iter().map(|(t, c, p)| json!({"time": ts(t), "cluster": format!("0x{c:04x}"), "hex": crate::expr::hex(p)})).collect::<Vec<_>>(),
