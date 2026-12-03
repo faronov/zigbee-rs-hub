@@ -66,6 +66,12 @@ pub trait DeviceRecords: Send + Sync {
     /// Whether the store holds exactly `bytes` as device `id`'s record
     /// (answered from the store's index, without reading the record).
     fn holds(&self, id: &str, bytes: &[u8]) -> bool;
+    /// Whether the store gives records now: not while it hides the
+    /// network's records (another network's, until adopted or cleared).
+    /// A record that cannot be read then is not lost, only not given.
+    fn readable(&self) -> bool {
+        true
+    }
 }
 
 /// Attribute values kept in the device's [`Knowledge`] rather than in RAM:
@@ -444,6 +450,38 @@ impl Ident {
             || self.gp.as_deref() != fp.gp.as_deref()
     }
 
+    /// The identity fields of `fp` (knowledge a record that could not be
+    /// read left: its endpoints lack their clusters, so the endpoint flags
+    /// and the rest stay as they are).
+    fn take_scalars(&mut self, fp: &Fingerprint) {
+        let sym = |s: &Option<String>| s.as_deref().map(Sym::new);
+        self.manufacturer_name = sym(&fp.manufacturer_name);
+        self.model_id = sym(&fp.model_id);
+        self.sw_build_id = sym(&fp.sw_build_id);
+        self.hw_version = fp.hw_version;
+        self.power_source = fp.power_source;
+        self.logical_type = fp.logical_type;
+        self.rx_on_when_idle = fp.rx_on_when_idle;
+        self.mac_mains = fp.mac_mains;
+        self.mfr_code = fp.mfr_code;
+    }
+
+    /// Its identity fields into `fp` (a record read back after a failed
+    /// read: what changed since, an identity read or a Device_annce, is
+    /// kept).
+    fn give_scalars(&self, fp: &mut Fingerprint) {
+        let s = |a: &Option<Sym>| a.as_deref().map(String::from);
+        fp.manufacturer_name = s(&self.manufacturer_name);
+        fp.model_id = s(&self.model_id);
+        fp.sw_build_id = s(&self.sw_build_id);
+        fp.hw_version = self.hw_version;
+        fp.power_source = self.power_source;
+        fp.logical_type = self.logical_type;
+        fp.rx_on_when_idle = self.rx_on_when_idle;
+        fp.mac_mains = self.mac_mains;
+        fp.mfr_code = self.mfr_code;
+    }
+
     fn knows_of(fp: &Fingerprint) -> u8 {
         let mut k = 0;
         for (on, f) in [
@@ -704,6 +742,11 @@ impl ColdSource {
     /// Whether the store holds `bytes` as device `id`'s record.
     pub fn holds(&self, id: &str, bytes: &[u8]) -> bool {
         self.records.holds(id, bytes)
+    }
+
+    /// Whether the store gives records now ([`DeviceRecords::readable`]).
+    pub fn readable(&self) -> bool {
+        self.records.readable()
     }
 
     fn tick(&self) -> u32 {
@@ -977,10 +1020,11 @@ impl Know {
         let Some(s) = self.src.clone() else {
             return false;
         };
-        let k = s.read(id, &self.ident);
+        let mut k = s.read(id, &self.ident);
         if k.degraded {
             return false;
         }
+        self.ident.give_scalars(&mut k.fp);
         s.loads.fetch_add(1, Ordering::Relaxed);
         self.set(k);
         true
@@ -1018,7 +1062,9 @@ impl Know {
     /// The identity from the fingerprint.
     fn sync(&mut self) {
         if let Some(k) = &self.k {
-            if self.ident.stale(k) {
+            if k.degraded {
+                self.ident.take_scalars(&k.fp);
+            } else if self.ident.stale(k) {
                 self.ident = Ident::of(k);
             }
         }
@@ -1034,13 +1080,21 @@ pub struct MemRecords {
     pub records: std::sync::Mutex<VecMap<String, Vec<u8>>>,
     /// Count of `read`s.
     pub reads: AtomicU32,
+    /// Gives no record (a store that hides the network's records).
+    pub closed: AtomicBool,
 }
 
 #[cfg(all(feature = "cold-data", any(test, feature = "sim")))]
 impl DeviceRecords for Arc<MemRecords> {
     fn read(&self, id: &str) -> Option<Vec<u8>> {
         self.reads.fetch_add(1, Ordering::Relaxed);
+        if self.closed.load(Ordering::Relaxed) {
+            return None;
+        }
         self.records.lock().unwrap().get(id).cloned()
+    }
+    fn readable(&self) -> bool {
+        !self.closed.load(Ordering::Relaxed)
     }
     fn holds(&self, id: &str, bytes: &[u8]) -> bool {
         self.records
@@ -1233,19 +1287,25 @@ impl<T: ZigbeeTransport> Hub<T> {
             })
             .map(|d| d.id.clone())
             .collect();
+        let readable = self.devices.source().is_none_or(|s| s.readable());
         for id in lost {
             let Some(d) = self.devices.get_mut(&id) else {
                 continue;
             };
-            // A record that could not be read a moment ago (the store closed
-            // for another network's records, a flash read error) may be
-            // readable now: the knowledge comes back whole.
-            if d.know.reread(&id) {
-                continue;
-            }
             if d.gp.is_some() {
                 // A GP device's identity is all its fingerprint holds.
                 d.k_mut().degraded = false;
+                continue;
+            }
+            // The store hides the network's records (another network's,
+            // until adopted or cleared): the record is not lost, and nothing
+            // is written meanwhile. Read again once it gives them.
+            if !readable {
+                continue;
+            }
+            // A record that could not be read a moment ago (a flash read
+            // error) may be readable now: the knowledge comes back whole.
+            if d.know.reread(&id) {
                 continue;
             }
             d.cold.warnings.push(RECORD_UNREADABLE.into());

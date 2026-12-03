@@ -577,3 +577,51 @@ fn a_record_unreadable_for_a_moment_gives_the_knowledge_back_without_an_intervie
         .expect("written from the record's knowledge");
     assert!(s.fp.endpoints[0].in_clusters.contains(&0x0402));
 }
+
+#[test]
+fn a_store_that_hides_the_records_keeps_the_device_waiting_and_its_changes() {
+    use crate::know::Ep;
+    use std::sync::atomic::Ordering;
+    let mut hub = hub();
+    let mem = Arc::new(MemRecords::default());
+    cold(&mut hub, 0, Box::new(mem.clone()));
+    let mut sim = joined(&mut hub);
+    let th = id(TH);
+    assert!(!hub.device(&th).unwrap().know.resident());
+    let flags = |hub: &Hub<MockTransport>| {
+        hub.device(&th)
+            .unwrap()
+            .know
+            .ident()
+            .eps()
+            .map(|e| e.has(Ep::BASIC))
+            .collect::<Vec<_>>()
+    };
+    let before = flags(&hub);
+    assert!(before.contains(&true));
+
+    // Another network's records: the store gives none until adopted.
+    mem.closed.store(true, Ordering::Relaxed);
+    hub.device_mut(&th).unwrap().k_mut().fp.sw_build_id = Some("2.0-ota".into());
+    assert!(hub.device(&th).unwrap().know.degraded());
+    assert_eq!(flags(&hub), before, "the endpoints' flags stay");
+    for k in 0..5 {
+        hub.tick(T0 + 22_000 + k * 1000);
+        sim.run(&mut hub, T0 + 22_000 + k * 1000);
+        let d = hub.device(&th).unwrap();
+        assert!(d.know.degraded(), "waits for the store");
+        assert!(!d.cold.warnings.iter().any(|w| w == RECORD_UNREADABLE));
+        assert_eq!(d.record()["interview"], "complete", "not interviewed again");
+        assert!(hub.snapshot_device(&th).is_none());
+    }
+
+    // Adopted: read back whole, with the change made meanwhile.
+    mem.closed.store(false, Ordering::Relaxed);
+    hub.tick(T0 + 30_000);
+    let d = hub.device(&th).unwrap();
+    assert!(!d.know.degraded());
+    assert_eq!(d.know.ident().sw_build_id(), Some("2.0-ota"));
+    let s = hub.snapshot_device(&th).expect("written again");
+    assert!(s.fp.endpoints[0].in_clusters.contains(&0x0402));
+    assert_eq!(s.fp.sw_build_id.as_deref(), Some("2.0-ota"));
+}

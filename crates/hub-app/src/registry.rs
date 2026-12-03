@@ -72,6 +72,9 @@ impl hub_devices::know::DeviceRecords for StoreRecords {
     fn holds(&self, id: &str, bytes: &[u8]) -> bool {
         !kv::held_here() && kv::with(&*self.0, |s| s.holds(&format!("{DEV}{id}"), bytes))
     }
+    fn readable(&self) -> bool {
+        !kv::held_here() && kv::with(&*self.0, |s| s.gate()) != Gate::Closed
+    }
 }
 
 /// Snapshot bytes as stored: its compact record.
