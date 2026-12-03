@@ -335,7 +335,6 @@ fn group_entity(def: EntityDef) -> Entity {
             def: std::sync::Arc::new(def),
             ep: GROUP_EP,
             source: LayerSource::Generic,
-            ep_name: None,
         },
         state: Default::default(),
         orphaned: false,

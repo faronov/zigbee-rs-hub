@@ -274,13 +274,15 @@ fn value_def(cx: &Cx, e: &z::Entity) -> Result<ValueDef, AdaptError> {
             offset: num(&e.offset),
             precision: e.precision,
             attr_scale: None,
-        },
+        }
+        .into(),
         limits: Limits {
             min: num(&e.min),
             max: num(&e.max),
             step: num(&e.step),
             mode: m.mode.map(|v| v.as_str().to_string()),
-        },
+        }
+        .into(),
         report: e.report.as_ref().map(report),
         access: access(e.access),
     })
@@ -345,28 +347,31 @@ fn entity(cx: &Cx, e: &z::Entity) -> Result<EntityDef, AdaptError> {
         });
     }
     d.event_types = m.event_types.clone();
-    d.press = match &m.press {
-        None => None,
-        Some(z::Press::Cmd { cmd, payload }) => Some(Press::Cmd {
-            cluster: cmd.cluster,
-            id: cmd.id,
-            mfr: cmd.mfr,
-            ep: cmd.ep,
-            payload: payload.as_ref().map(|p| PressPayload::Expr(cx.expr(p))),
-        }),
-        Some(z::Press::Write(w)) => Some(Press::Write {
-            cluster: w.cluster,
-            attr: w.attr,
-            ty: ZclType(w.zcl_type),
-            value: scalar(&w.value),
-            mfr: w.mfr,
-        }),
-        Some(z::Press::Tuya { dp, value }) => Some(Press::Tuya {
-            dp: dp.dp,
-            ty: tuya_ty(dp.ty),
-            value: scalar(value),
-        }),
-    };
+    d.press = Option::map(
+        match &m.press {
+            None => None,
+            Some(z::Press::Cmd { cmd, payload }) => Some(Press::Cmd {
+                cluster: cmd.cluster,
+                id: cmd.id,
+                mfr: cmd.mfr,
+                ep: cmd.ep,
+                payload: payload.as_ref().map(|p| PressPayload::Expr(cx.expr(p))),
+            }),
+            Some(z::Press::Write(w)) => Some(Press::Write {
+                cluster: w.cluster,
+                attr: w.attr,
+                ty: ZclType(w.zcl_type),
+                value: scalar(&w.value),
+                mfr: w.mfr,
+            }),
+            Some(z::Press::Tuya { dp, value }) => Some(Press::Tuya {
+                dp: dp.dp,
+                ty: tuya_ty(dp.ty),
+                value: scalar(value),
+            }),
+        },
+        Box::new,
+    );
     d.reset_after = cx.opt_expr(&m.reset_after);
     d.present_if = cx.opt_expr(&m.present_if);
     d.invert = m.invert.unwrap_or(false);

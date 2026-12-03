@@ -421,8 +421,6 @@ pub struct ResolvedEntity {
     pub ep: u8,
     /// Layer that produced it.
     pub source: LayerSource,
-    /// Endpoint display name (`endpoints:`).
-    pub ep_name: Option<Sym>,
 }
 
 /// A referenced layer (resolution record, 3.4).
@@ -530,7 +528,7 @@ fn bound_cluster(e: &EntityDef) -> Option<(u16, bool)> {
     if let Some(c) = e.values().find_map(|(_, v)| of(&v.binding)) {
         return Some(c);
     }
-    if let Some(p) = &e.press {
+    if let Some(p) = e.press.as_deref() {
         return match p {
             Press::Cmd { cluster, .. } => Some((*cluster, false)),
             Press::Write { cluster, .. } => Some((*cluster, true)),
@@ -560,7 +558,7 @@ pub fn default_endpoint(e: &EntityDef, fp: &Fingerprint) -> u8 {
     if fp.gp.is_some() || is_gp_entity(e) {
         return crate::gp::GP_ENDPOINT;
     }
-    if let Some(ep) = e.press.as_ref().and_then(|p| match p {
+    if let Some(ep) = e.press.as_deref().and_then(|p| match p {
         Press::Cmd { ep, .. } => *ep,
         _ => None,
     }) {
@@ -771,7 +769,6 @@ pub fn resolve(input: &ResolveInput<'_>) -> Resolution {
                 def: Arc::new(e),
                 ep,
                 source: LayerSource::Generic,
-                ep_name: None,
             },
         );
     }
@@ -816,7 +813,6 @@ pub fn resolve(input: &ResolveInput<'_>) -> Resolution {
                     def: Arc::new(def),
                     ep,
                     source: d.source,
-                    ep_name: None,
                 },
             );
         }
@@ -878,11 +874,13 @@ pub fn resolve(input: &ResolveInput<'_>) -> Resolution {
             && entities
                 .iter()
                 .any(|o| o.ep != ep && o.ep != 0 && o.def.key == key);
-        entities[i].ep_name = shared.then(|| {
-            ep_names
-                .get(&ep)
-                .map_or_else(|| Sym::new(&ep.to_string()), |n| Sym::new(n))
-        });
+        if shared {
+            Arc::make_mut(&mut entities[i].def).ep_name = Some(
+                ep_names
+                    .get(&ep)
+                    .map_or_else(|| Sym::new(&ep.to_string()), |n| Sym::new(n)),
+            );
+        }
     }
     res.entities = entities;
     res.device = device;

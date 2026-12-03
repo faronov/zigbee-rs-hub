@@ -288,13 +288,15 @@ fn value_def(v: &Y) -> R<ValueDef> {
             offset: opt_num(v, "offset")?,
             precision: opt_int(v, "precision")?.map(|p| p as u8),
             attr_scale: None,
-        },
+        }
+        .into(),
         limits: Limits {
             min: opt_num(v, "min")?,
             max: opt_num(v, "max")?,
             step: opt_num(v, "step")?,
             mode: opt_s(v, "mode")?,
-        },
+        }
+        .into(),
         report: get(v, "report").map(report).transpose()?,
         access: opt_s(v, "access")?
             .map(|a| Access::parse(&a).ok_or(format!("access {a}")))
@@ -394,7 +396,7 @@ fn entity(v: &Y) -> R<EntityDef> {
     if let Some(Y::Sequence(t)) = get(v, "event_types") {
         e.event_types = t.iter().map(s).collect::<R<_>>()?;
     }
-    e.press = get(v, "press").map(press).transpose()?;
+    e.press = get(v, "press").map(press).transpose()?.map(Box::new);
     e.reset_after = opt_expr(v, "reset_after")?;
     e.present_if = opt_expr(v, "present_if")?;
     e.invert = get(v, "invert").and_then(Y::as_bool).unwrap_or(false);

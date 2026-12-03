@@ -506,7 +506,8 @@ pub fn generic_entities(fp: &Fingerprint, input: &GenericInput<'_>) -> Vec<Entit
                     max: Some(2.5),
                     step: Some(0.1),
                     mode: None,
-                };
+                }
+                .into();
                 push(e);
             }
             if supported(ep, cl::THERMOSTAT, 0x0008) {
@@ -741,13 +742,13 @@ pub fn generic_entities(fp: &Fingerprint, input: &GenericInput<'_>) -> Vec<Entit
             let mut e = EntityDef::new("identify", Platform::Button);
             e.device_class = Some("identify".into());
             e.category = Some(Category::Config);
-            e.press = Some(Press::Cmd {
+            e.press = Some(Box::new(Press::Cmd {
                 cluster: cl::IDENTIFY,
                 id: 0x00,
                 mfr: None,
                 ep: Some(ep),
                 payload: Some(PressPayload::Bytes(vec![5, 0])),
-            });
+            }));
             push(e);
         }
         for (c, key, platform, ty) in [

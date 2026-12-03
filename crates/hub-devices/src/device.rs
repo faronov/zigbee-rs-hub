@@ -1809,8 +1809,7 @@ impl Entity {
             .or_else(|| e.name.clone())
             .or_else(|| {
                 // Disambiguate keys on several endpoints by name, not key (4.2).
-                self.r
-                    .ep_name
+                e.ep_name
                     .as_ref()
                     .map(|n| format!("{} {n}", e.key.replace('_', " ")))
             });

@@ -274,7 +274,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                     now,
                     tz: self.cfg.tz_offset_s,
                 };
-                match e.press.as_ref().ok_or_else(unsupported)? {
+                match e.press.as_deref().ok_or_else(unsupported)? {
                     Press::Cmd {
                         cluster,
                         id,

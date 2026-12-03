@@ -88,8 +88,8 @@ proptest! {
     fn transforms_invert(div in prop::sample::select(vec![1.0, 2.0, 10.0, 100.0, 1000.0]), offset in -50i32..50, raw in -30000i64..30000) {
         let vd = ValueDef {
             binding: Binding::Zcl(ZclBinding { cluster: 1, attr: 1, ty: ZclType::I16, mfr: None, write: ZclWrite::Attribute }),
-            transforms: Transforms { div: Some(div), offset: Some(f64::from(offset)), ..Default::default() },
-            limits: Limits::default(),
+            transforms: Transforms { div: Some(div), offset: Some(f64::from(offset)), ..Default::default() }.into(),
+            limits: Limits::default().into(),
             ..Default::default()
         };
         let none = |_: u16, _: u16| None;
