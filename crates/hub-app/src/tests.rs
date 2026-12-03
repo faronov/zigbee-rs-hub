@@ -2517,7 +2517,8 @@ fn undelivered_requests_make_a_weak_link_and_an_event() {
 }
 
 /// The health page's energy scans (the operator's are kept) and its
-/// setting, the periodic light scan's interval, kept in the host store.
+/// setting, the periodic light scan's interval, kept in the host store;
+/// without `health-extras` neither.
 #[test]
 fn energy_scans_are_kept_and_the_light_scan_is_set() {
     let r = rig(Store::volatile());
@@ -2526,6 +2527,14 @@ fn energy_scans_are_kept_and_the_light_scan_is_set() {
     form(&app, sid, &rx, 15);
     ok(&job(&app, sid, &rx, 2, json!({"type": "network/energy_scan", "duration_exp": 2, "channels": [15, 22, 25]})));
     let h = call(&app, sid, &rx, 3, json!({"type": "network/health"}));
+    if !cfg!(feature = "health-extras") {
+        assert!(ok(&h).get("energy").is_none(), "{h}");
+        assert_eq!(err_code(&call(&app, sid, &rx, 4, json!({"type": "network/health/set", "light_scan_h": 6}))), "unsupported");
+        app.shutdown();
+        r.ncp.shutdown();
+        r.sim.stop();
+        return;
+    }
     let e = &ok(&h)["energy"];
     assert_eq!((&e["channel"], &e["light_scan_h"]), (&json!(15), &json!(0)), "{e}");
     let scans = e["scans"].as_array().unwrap();

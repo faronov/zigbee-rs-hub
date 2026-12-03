@@ -1,0 +1,74 @@
+[
+  {
+    "available": true,
+    "id": "zb:5a52530000000010",
+    "last_seen": 1800000000.0,
+    "name": "Living room plug",
+    "nwk": 6657,
+    "role": "router",
+    "sleepy": false
+  },
+  {
+    "available": true,
+    "id": "zb:5a52530000000011",
+    "last_seen": 1799999940.0,
+    "name": "Kitchen plug",
+    "nwk": 6658,
+    "role": "router",
+    "sleepy": false
+  },
+  {
+    "available": true,
+    "id": "zb:5a52530000000012",
+    "last_seen": 1799999880.0,
+    "name": "Hallway motion",
+    "nwk": 6659,
+    "role": "end_device",
+    "sleepy": true
+  },
+  {
+    "available": true,
+    "id": "zb:5a52530000000013",
+    "last_seen": 1799999820.0,
+    "name": "Garage door",
+    "nwk": 6660,
+    "role": "end_device",
+    "sleepy": true
+  },
+  {
+    "available": true,
+    "id": "zb:5a52530000000014",
+    "last_seen": 1799999760.0,
+    "name": "Garden light",
+    "nwk": 6661,
+    "role": "router",
+    "sleepy": false
+  },
+  {
+    "available": true,
+    "id": "zb:5a52530000000015",
+    "last_seen": 1799999700.0,
+    "name": "Bedroom thermostat",
+    "nwk": 6662,
+    "role": "end_device",
+    "sleepy": true
+  },
+  {
+    "available": true,
+    "id": "zb:5a52530000000016",
+    "last_seen": 1799999640.0,
+    "name": "Office lamp",
+    "nwk": 6663,
+    "role": "router",
+    "sleepy": false
+  },
+  {
+    "available": false,
+    "id": "zb:5a52530000000017",
+    "last_seen": 1799910000.0,
+    "name": "Balcony sensor",
+    "nwk": 6664,
+    "role": "end_device",
+    "sleepy": true
+  }
+]

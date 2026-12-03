@@ -100,7 +100,8 @@ LAYOUTS = [
         "store journal 128 KiB, the device catalog on demand only, no core dump partition); the MQTT bridge "
         "on its own client, no TLS in the hub (updates and their check through the updater, the web UI and "
         "Home Assistant, which also fetch the definitions the hub's devices need); no advanced console, no "
-        "Zigbee device OTA, no remote radio.",
+        "Zigbee device OTA, no remote radio; the Health tab without the counters, energy scans and a device's "
+        "hours.",
     },
     {
         # The developer edition ("devtools"): the 8 MB image with tbr-hub feature `dev`, built

@@ -3176,18 +3176,25 @@ fn link_health_on_every_backend() {
         assert_eq!((&d["weak_link"], &d["reasons"]), (&json!(true), &json!(want)), "{kind:?}: {d}");
         assert!(d["lqi"].as_u64().unwrap() < 80 && d["lqi_min"] == 30, "{kind:?}: {d}");
         assert_eq!((&d["route"]["path"], &d["route_changes"], &d["last_rejoin"]["how"]), (&json!([PLUG_NWK, 0]), &json!(4), &json!("secured")), "{kind:?}: {d}");
-        let hours = d["hours"].as_array().unwrap();
-        assert_eq!((hours.len(), &d["hours"][23]["rejoins"], &d["hours"][0]), (24, &json!(r0 + 3), &J::Null), "{kind:?}: the hour now, none before");
+        if cfg!(feature = "health-extras") {
+            let hours = d["hours"].as_array().unwrap();
+            assert_eq!((hours.len(), &d["hours"][23]["rejoins"], &d["hours"][0]), (24, &json!(r0 + 3), &J::Null), "{kind:?}: the hour now, none before");
+        }
         // The network: one weak link, a page of one device.
         let n = ok(&call(&rig.app, sid, &rx, 8, json!({"type": "network/health"}))).clone();
         assert_eq!((&n["total"], &n["next"], &n["network"]["weak_links"], &n["network"]["routers"]), (&json!(1), &J::Null, &json!(1), &json!(1)), "{kind:?}: {n}");
         assert_eq!(n["devices"][0]["device"], "zb:5a52530000000001");
         assert!(n["reasons"].as_array().unwrap().iter().any(|r| r["code"] == "weak_links") && n["score"].as_u64() < Some(100), "{n}");
         assert!(ok(&call(&rig.app, sid, &rx, 9, json!({"type": "hub/info"})))["maintenance"].as_array().unwrap().contains(&json!("health")));
-        // A refresh reads the NCP's counters (and tables) first.
+        // A refresh reads the NCP's counters (and tables) first (without
+        // the extras: none to read, the answer at once).
         let n = ok(&call(&rig.app, sid, &rx, 10, json!({"type": "network/health", "refresh": true}))).clone();
-        assert!(n["counters"]["items"].as_array().unwrap().iter().any(|c| c["key"] == "hub_delivered"), "{kind:?}: {n}");
-        assert!(n["network"]["tables"].is_object(), "{kind:?}: {n}");
+        if cfg!(feature = "health-extras") {
+            assert!(n["counters"]["items"].as_array().unwrap().iter().any(|c| c["key"] == "hub_delivered"), "{kind:?}: {n}");
+            assert!(n["network"]["tables"].is_object(), "{kind:?}: {n}");
+        } else {
+            assert!(n.get("counters").is_none() && n["network"].get("tables").is_none() && n["total"] == 1, "{kind:?}: {n}");
+        }
         let bad = call(&rig.app, sid, &rx, 11, json!({"type": "devices/health", "device": "zb:0000000000000099"}));
         assert_eq!(bad["error"]["code"], "not_found");
         rig.finish();

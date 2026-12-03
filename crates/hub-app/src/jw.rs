@@ -12,6 +12,15 @@ use std::fmt::{Display, Write as _};
 
 use hub_devices::hub::ApiError;
 
+/// Where a [`Jw`] was ([`Jw::mark`]), to go back to.
+#[derive(Debug, Clone, Copy)]
+pub struct Mark {
+    len: usize,
+    comma: bool,
+    after_key: bool,
+    oom: bool,
+}
+
 /// The writer. Values after [`key`](Self::key) or inside arrays get their
 /// commas automatically.
 pub struct Jw {
@@ -170,6 +179,22 @@ impl Jw {
         if self.oom { Err(oom()) } else { Ok(self.s) }
     }
 
+    /// Where it is now.
+    pub fn mark(&self) -> Mark {
+        Mark { len: self.s.len(), comma: self.comma, after_key: self.after_key, oom: self.oom }
+    }
+
+    /// What was written since `m` goes (a value that did not fit).
+    pub fn rollback(&mut self, m: Mark) {
+        self.s.truncate(m.len);
+        (self.comma, self.after_key, self.oom) = (m.comma, m.after_key, m.oom);
+    }
+
+    /// Memory ran out on the way (the text is incomplete).
+    pub fn is_oom(&self) -> bool {
+        self.oom
+    }
+
     /// Bytes written so far.
     pub fn len(&self) -> usize {
         self.s.len()
@@ -212,5 +237,24 @@ mod tests {
             v["result"],
             json!({"a": 1, "s": "q\"\\\n\u{1}é", "l": [{"i": 0, "t": true}, {"i": 1, "t": false}, {"i": 2, "t": true}], "n": null, "e": [], "r": {"x": [1]}})
         );
+    }
+
+    /// A value taken back leaves the text as it was, its commas too.
+    #[test]
+    fn a_rollback_takes_a_value_back() {
+        let mut w = Jw::value(8).unwrap();
+        w.arr().num(1);
+        let m = w.mark();
+        w.obj().key("x").arr().num(2).end_arr().end_obj();
+        w.rollback(m);
+        w.num(3).end_arr();
+        assert_eq!(w.finish_value().unwrap(), "[1,3]");
+        let mut w = Jw::value(8).unwrap();
+        w.obj().key("l").arr();
+        let m = w.mark();
+        w.str("gone");
+        w.rollback(m);
+        w.str("kept").end_arr().end_obj();
+        assert_eq!(w.finish_value().unwrap(), "{\"l\":[\"kept\"]}");
     }
 }

@@ -115,16 +115,17 @@ jobs:
       - run: cargo test -p hub-devices --features advanced
       # ZRHP alone: no Zigbee device OTA (the 4 MB images), no remote radio,
       # no JSON migration reader (as the lite edition: records of releases
-      # before 0.5.0 are kept unread; the no-default ZRHP runs above too).
+      # before 0.5.0 are kept unread; the no-default ZRHP runs above too),
+      # no health extras (the 4 MB image; its page below).
       - run: cargo test -p hub-app --no-default-features --features zrhp
       - run: cargo test -p hub-web --no-default-features
       - name: hub-app without `ota` links no hub-ota
         run: "! cargo tree -p hub-app --no-default-features -e normal | grep -q ' hub-ota v'"
       - run: cargo test -p hub-web --features advanced
-      # The gateway's page (zrh-donglem): advanced, OTA store, gateway cards.
-      - run: cargo test -p hub-web --features advanced,ota-store,gateway
-      # The lite edition's page (zrh-lite): streamed OTA, gateway cards, no advanced console.
-      - run: cargo test -p hub-web --features ota,gateway
+      # The gateway's page (zrh-donglem): advanced, OTA store, gateway cards, the health extras.
+      - run: cargo test -p hub-web --features advanced,ota-store,gateway,health-extras
+      # The lite edition's page (zrh-lite): streamed OTA, gateway cards, the health extras, no advanced console.
+      - run: cargo test -p hub-web --features ota,gateway,health-extras
       # The developer edition's pages (devtools: the ZCL console module always served), S3 and Dongle-M.
       - run: cargo test -p hub-web --features dev,ota-store
       - run: cargo test -p hub-web --features dev,ota-store,gateway
@@ -139,8 +140,8 @@ jobs:
       - run: cargo test -p hub-app --features ezsp
       # An EZSP image's app: no ZRHP code.
       - run: cargo test -p hub-app --no-default-features --features ezsp
-      # The Dongle-M image's app: EZSP, the advanced console, the OTA store.
-      - run: cargo test -p hub-app --no-default-features --features ezsp,advanced,ota-store
+      # The Dongle-M image's app: EZSP, the advanced console, the OTA store, the health extras.
+      - run: cargo test -p hub-app --no-default-features --features ezsp,advanced,ota-store,health-extras
       - name: hub-app with EZSP only links no hub-ncp or zigbee-zrhp
         run: |
           deps=$(cargo tree -p hub-app --no-default-features --features ezsp -e normal --prefix none)

@@ -927,6 +927,7 @@ impl Runner {
         admin.load_clock(&*records);
         admin.load_developer(&*records, &mut api);
         admin.load_crash(&*records);
+        #[cfg(feature = "health-extras")]
         admin.load_health(&*records);
         let mut r = Self {
             records,
@@ -1236,11 +1237,12 @@ impl Runner {
         self.admin.health.lock().unwrap().frame(ieee, i.src_nwk, lqi, i.rssi(), link, route);
     }
 
-    /// Once a second: the delivery outcomes into the link health, whether
-    /// the radio is idle (the light scan waits for it); once a minute the
-    /// health judged again (its events), the hourly sample and the light
-    /// scan when due.
+    /// Once a second: the delivery outcomes into the link health (with
+    /// `health-extras`: whether the radio is idle, the light scan waits for
+    /// it); once a minute the health judged again (its events) and the
+    /// hourly sample and the light scan when due.
     #[inline(never)]
+    #[cfg_attr(not(feature = "health-extras"), allow(unused_variables))]
     fn health_tick(&mut self, ready: bool) {
         let deliveries = self.engine.transport.take_deliveries();
         if !deliveries.is_empty() {
@@ -1260,8 +1262,22 @@ impl Runner {
                 h.delivery(ieee, ok);
             }
         }
-        let idle = ready && self.permit_left == 0 && self.admin.jobs_running() <= 1 && self.engine.transport.aps_in_flight() == 0;
-        self.admin.idle.store(idle, Ordering::Relaxed);
+        #[cfg(feature = "health-extras")]
+        {
+            // A device OTA transfer has nothing in flight between its
+            // blocks, but the next one is due any moment.
+            #[cfg(feature = "ota")]
+            let ota = self.ota.transferring();
+            #[cfg(not(feature = "ota"))]
+            let ota = false;
+            let idle = ready
+                && self.permit_left == 0
+                && self.admin.jobs_running() <= 1
+                && self.engine.transport.aps_in_flight() == 0
+                && !ota
+                && crate::selfupdate::LOCK.holder().is_none();
+            self.admin.idle.store(idle, Ordering::Relaxed);
+        }
         if !self.t0.elapsed().as_secs().is_multiple_of(self.cfg.health_eval_s.max(1)) {
             return;
         }
@@ -1276,12 +1292,20 @@ impl Runner {
         for ev in events {
             self.engine.app_event_text("network", ev);
         }
+        #[cfg(feature = "health-extras")]
+        self.health_jobs(ready, &st);
+    }
+
+    /// The hourly sample and the light scan when due (each counts once its
+    /// job started).
+    #[cfg(feature = "health-extras")]
+    fn health_jobs(&mut self, ready: bool, st: &hub_coord::CoordStatus) {
         if !ready || st.network_state != NetState::Up {
             return;
         }
         let out = self.job_out();
         let (sample, light) = {
-            let mut h = self.admin.health.lock().unwrap();
+            let h = self.admin.health.lock().unwrap();
             let scan = st.caps.as_ref().is_some_and(|c| c.radio.energy_scan);
             (h.sample_due(), scan && h.light_scan_due())
         };
@@ -1727,8 +1751,6 @@ impl Runner {
                     Some(crate::health::Member {
                         ieee: d.ieee()?,
                         id: d.id.clone(),
-                        name: d.user_name.clone().or_else(|| d.model()),
-                        nwk: d.nwk(),
                         role: match d.fp.logical_type {
                             Some(hub_devices::zdo::LogicalType::Router) => "router",
                             Some(hub_devices::zdo::LogicalType::EndDevice) => "end_device",
@@ -1736,7 +1758,6 @@ impl Runner {
                         },
                         sleepy: d.sleepy(),
                         available: d.available,
-                        last_seen: d.last_seen.get().map(hub_devices::device::ts),
                     })
                 })
                 .collect::<Vec<_>>()

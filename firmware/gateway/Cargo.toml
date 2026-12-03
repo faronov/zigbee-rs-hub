@@ -49,11 +49,15 @@ log = "0.4"
 # The 16 MB gateways' image (Dongle-M, SLZB-06): EZSP and the MG24 tools,
 # data on a `files` region, A/B self-update, MQTT, the advanced console,
 # Zigbee OTA with its image store, the migration of JSON device records.
-default = ["zrhp", "ezsp", "files", "self-update", "mqtt", "advanced", "ota-store", "json-migration"]
+default = ["zrhp", "ezsp", "files", "self-update", "mqtt", "advanced", "ota-store", "json-migration", "health-extras"]
 # Device records in the JSON of a release before 0.5.0 read and stored
 # compact (hub-app `json-migration`). Not in the lite images (no release
 # before 0.5.0 wrote their data).
 json-migration = ["hub-app/json-migration"]
+# The network health's extras (hub-app `health-extras`): the NCP's
+# counters and tables, the energy scans and the light scan, a device's
+# hours. In every gateway image, the lite ones too.
+health-extras = ["hub-app/health-extras", "hub-web/health-extras"]
 # The ZRHP backend: the zigbee-rs NCP through the ZRHP host core.
 zrhp = ["dep:hub-ncp", "hub-app/zrhp"]
 # EmberZNet NCPs: the EZSP backend, the boot's backend detection between
@@ -98,7 +102,7 @@ ti-bsl = []
 # `znp`), data on `hubdata`, no MQTT, updates through the updater
 # (`safeboot`), Ethernet or Wi-Fi one at a time, its own limits; the
 # Zigbee OTA server streams images from a client.
-lite = ["hubdata", "ti-bsl", "ota", "safeboot", "zrh-espapp/lite"]
+lite = ["hubdata", "ti-bsl", "ota", "safeboot", "health-extras", "zrh-espapp/lite"]
 # The lite edition's ZNP image (`zrh-lite-znp`): ZNP alone, with its own
 # device limit (`Resources::LITE_ZNP`: no ZRHP host core in RAM).
 lite-znp = ["lite", "znp", "zrh-espapp/lite-znp"]

@@ -65,11 +65,9 @@
     },
     "devices": [
       {
-        "available": true,
         "device": "zb:5a52530000000010",
         "failed": 0,
         "frames": 144,
-        "last_seen": 1800000000,
         "lqi": 222,
         "lqi_h": [
           221,
@@ -99,12 +97,9 @@
         ],
         "lqi_max": 234,
         "lqi_min": 191,
-        "name": "Living room plug",
-        "nwk": 6657,
         "reasons": [],
         "rejoins": 0,
         "rejoins_total": 0,
-        "role": "router",
         "route": {
           "age_s": 540,
           "exact": true,
@@ -122,16 +117,13 @@
         "rssi_max": -46,
         "rssi_min": -54,
         "sent": 72,
-        "sleepy": false,
         "tracked": true,
         "weak_link": false
       },
       {
-        "available": true,
         "device": "zb:5a52530000000011",
         "failed": 0,
         "frames": 144,
-        "last_seen": 1799999940,
         "lqi": 176,
         "lqi_h": [
           181,
@@ -161,12 +153,9 @@
         ],
         "lqi_max": 194,
         "lqi_min": 140,
-        "name": "Kitchen plug",
-        "nwk": 6658,
         "reasons": [],
         "rejoins": 0,
         "rejoins_total": 0,
-        "role": "router",
         "route": {
           "age_s": 535,
           "exact": true,
@@ -184,16 +173,13 @@
         "rssi_max": -60,
         "rssi_min": -69,
         "sent": 0,
-        "sleepy": false,
         "tracked": true,
         "weak_link": false
       },
       {
-        "available": true,
         "device": "zb:5a52530000000012",
         "failed": 0,
         "frames": 144,
-        "last_seen": 1799999880,
         "lqi": 165,
         "lqi_h": [
           163,
@@ -223,12 +209,9 @@
         ],
         "lqi_max": 179,
         "lqi_min": 150,
-        "name": "Hallway motion",
-        "nwk": 6659,
         "reasons": [],
         "rejoins": 0,
         "rejoins_total": 0,
-        "role": "end_device",
         "route": {
           "age_s": 531,
           "exact": false,
@@ -247,17 +230,14 @@
         "rssi_max": -66,
         "rssi_min": -70,
         "sent": 0,
-        "sleepy": true,
         "tracked": true,
         "via": 6658,
         "weak_link": false
       },
       {
-        "available": true,
         "device": "zb:5a52530000000013",
         "failed": 0,
         "frames": 144,
-        "last_seen": 1799999820,
         "lqi": 69,
         "lqi_h": [
           72,
@@ -287,15 +267,12 @@
         ],
         "lqi_max": 84,
         "lqi_min": 47,
-        "name": "Garage door",
-        "nwk": 6660,
         "reasons": [
           "low_lqi",
           "low_rssi"
         ],
         "rejoins": 0,
         "rejoins_total": 0,
-        "role": "end_device",
         "route": {
           "age_s": 527,
           "exact": true,
@@ -313,16 +290,13 @@
         "rssi_max": -86,
         "rssi_min": -91,
         "sent": 0,
-        "sleepy": true,
         "tracked": true,
         "weak_link": true
       },
       {
-        "available": true,
         "device": "zb:5a52530000000014",
         "failed": 0,
         "frames": 144,
-        "last_seen": 1799999760,
         "lqi": 139,
         "lqi_h": [
           146,
@@ -352,14 +326,11 @@
         ],
         "lqi_max": 159,
         "lqi_min": 120,
-        "name": "Garden light",
-        "nwk": 6661,
         "reasons": [
           "route_changes"
         ],
         "rejoins": 0,
         "rejoins_total": 0,
-        "role": "router",
         "route": {
           "age_s": 523,
           "exact": false,
@@ -378,13 +349,11 @@
         "rssi_max": -70,
         "rssi_min": -75,
         "sent": 0,
-        "sleepy": false,
         "tracked": true,
         "via": 6657,
         "weak_link": true
       },
       {
-        "available": true,
         "device": "zb:5a52530000000015",
         "failed": 0,
         "frames": 48,
@@ -393,7 +362,6 @@
           "cause": "unknown",
           "how": "secured"
         },
-        "last_seen": 1799999700,
         "lqi": 127,
         "lqi_h": [
           129,
@@ -423,14 +391,11 @@
         ],
         "lqi_max": 139,
         "lqi_min": 110,
-        "name": "Bedroom thermostat",
-        "nwk": 6662,
         "reasons": [
           "rejoins"
         ],
         "rejoins": 3,
         "rejoins_total": 3,
-        "role": "end_device",
         "route": {
           "age_s": 1719,
           "exact": true,
@@ -448,16 +413,13 @@
         "rssi_max": -74,
         "rssi_min": -78,
         "sent": 0,
-        "sleepy": true,
         "tracked": true,
         "weak_link": true
       },
       {
-        "available": true,
         "device": "zb:5a52530000000016",
         "failed": 23,
         "frames": 144,
-        "last_seen": 1799999640,
         "lqi": 153,
         "lqi_h": [
           157,
@@ -487,14 +449,11 @@
         ],
         "lqi_max": 169,
         "lqi_min": 140,
-        "name": "Office lamp",
-        "nwk": 6663,
         "reasons": [
           "delivery_failures"
         ],
         "rejoins": 0,
         "rejoins_total": 0,
-        "role": "router",
         "route": {
           "age_s": 515,
           "exact": true,
@@ -512,19 +471,12 @@
         "rssi_max": -64,
         "rssi_min": -68,
         "sent": 72,
-        "sleepy": false,
         "tracked": true,
         "weak_link": true
       },
       {
-        "available": false,
         "device": "zb:5a52530000000017",
-        "last_seen": 1799910000,
-        "name": "Balcony sensor",
-        "nwk": 6664,
         "reasons": [],
-        "role": "end_device",
-        "sleepy": true,
         "tracked": false,
         "weak_link": false
       }

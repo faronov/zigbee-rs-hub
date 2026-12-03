@@ -43,7 +43,7 @@ tbr-bridge = { path = "../bridge" }
 zrh-espapp = { path = "../espapp" }
 
 [features]
-default = ["zrhp", "app", "remote-radio"]
+default = ["zrhp", "app", "remote-radio", "health-extras"]
 # The coordinator backend; exactly one (`compile_error!` otherwise). The
 # Thread BR board's H2 NCP speaks ZRHP: the only one this firmware has.
 # Implied like `app`: build.rs does not mark it in the image.
@@ -69,6 +69,12 @@ json-migration = ["app", "hub-app/json-migration"]
 # adds about 190 KB, more than the slots have left (the 8 MB image with it
 # measured 3 196 064 B of 3 145 728); CI builds it.
 ezsp = ["remote-radio", "dep:hub-ezsp", "hub-app/ezsp", "hub-link/ezsp"]
+# The network health's extras (`docs/network-health.md`): the NCP's
+# counters and tables sampled hourly, the energy scans and the light scan,
+# a device's hours. In the 8 MB images (implied like the remote radio:
+# build.rs does not mark it); about 7 KB, left out of the 4 MB image
+# (`--no-default-features`).
+health-extras = ["app", "hub-app/health-extras", "hub-web/health-extras"]
 # Manual ZCL/Tuya console and frame viewer: in the 8 MB images (its web
 # tab behind the hub's developer mode, Settings › Hub), also buildable for
 # 4 MB. Every image detects PSRAM at boot (`resources`).

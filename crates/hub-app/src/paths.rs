@@ -115,24 +115,31 @@ impl Entry {
     /// Record's, unless a later frame came from another neighbour; then
     /// the device and that neighbour (others may be between them).
     fn path(&self) -> Option<(Vec<u16>, bool, u32)> {
+        let (r, exact, at) = self.between()?;
+        let mut p = Vec::with_capacity(r.len() + 2);
+        p.push(self.nwk);
+        p.extend_from_slice(r);
+        p.push(0);
+        Some((p, exact, at))
+    }
+
+    /// [`path`](Self::path) without its ends (the device, the
+    /// coordinator): the nodes between them.
+    fn between(&self) -> Option<(&[u16], bool, u32)> {
         let hop_newer = self.hop != NONE && (self.n == NO_ROUTE || self.hop_at > self.routed);
         if let Some(r) = self.relays()
             && !(hop_newer && self.recorded_hop() != Some(self.hop))
         {
-            let mut p = Vec::with_capacity(r.len() + 2);
-            p.push(self.nwk);
-            p.extend_from_slice(r);
-            p.push(0);
             let at = if self.hop == self.recorded_hop().unwrap_or(NONE) { self.routed.max(self.hop_at) } else { self.routed };
-            return Some((p, usize::from(self.n) <= MAX_RELAYS, at));
+            return Some((r, usize::from(self.n) <= MAX_RELAYS, at));
         }
         if self.hop == NONE {
             return None;
         }
         if self.hop == self.nwk {
-            return Some((vec![self.nwk, 0], true, self.hop_at));
+            return Some((&[], true, self.hop_at));
         }
-        Some((vec![self.nwk, self.hop, 0], false, self.hop_at))
+        Some((std::slice::from_ref(&self.hop), false, self.hop_at))
     }
 }
 
@@ -256,7 +263,7 @@ impl Paths {
     /// neighbour its LQI and RSSI averages are of (`None`: not known).
     pub fn route_of(&self, nwk: u16) -> Option<(Option<u32>, Option<u16>)> {
         let e = &self.entries[self.entries.binary_search_by_key(&nwk, |e| e.nwk).ok()?];
-        let hash = e.path().map(|(p, ..)| crate::health::path_hash(&p));
+        let hash = e.between().map(|(r, ..)| crate::health::path_hash([e.nwk].iter().chain(r).chain(&[0])));
         let link = if e.sampled { Some(e.link) } else { e.current_hop() };
         Some((hash, link.filter(|l| *l != NONE)))
     }

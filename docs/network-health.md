@@ -10,9 +10,18 @@ RAM for this run (`hub_app::health`). The pieces:
   map, [network-map.md](network-map.md)), its rejoins with their likely
   cause, the hub's requests to it that were not delivered, and a **weak
   link** flag with its reasons;
-- **network**: the NCP's counters, the coordinator's neighbour, child and
-  route tables against their capacities, energy scans per channel, and a
-  **score** from 100 down with the reasons.
+- **network**: devices, routers and end devices, weak links, and a
+  **score** from 100 down with the reasons; with the extras also the
+  NCP's counters, the coordinator's neighbour, child and route tables
+  against their capacities, and energy scans per channel.
+
+**Extras** (hub-app feature `health-extras`): every image has the devices'
+links and the score from them; the NCP's counters and tables (and the
+score's reasons from them), the energy scans with the light scan
+(`network/health/set`) and a device's hours (`devices/health` `hours`, the
+web UI's chart under a row) are in every image but the **4 MB S3's**
+(`tools/build-hub-firmware.sh --layout 4mb`), which leaves them out for
+its slot: about 7 KB of code and 2.2 KB of the web module.
 
 ## Per device
 
@@ -57,7 +66,11 @@ A device whose reasons change sends the event `health` (topic `network`):
 
 ## Network
 
-**NCP counters.** The hub reads them (with the coordinator's tables) on
+**Devices.** `devices`, `routers`, `end_devices` (from the devices' node
+descriptors), `sleepy`, `unavailable` and `weak_links` of the devices the
+engine knows.
+
+**NCP counters** (extras). The hub reads them (with the coordinator's tables) on
 the light job lane five minutes after the start and then hourly
 (`network/health` with `refresh: true` reads them at once), and keeps the
 samples about an hour apart over the ring's hours: `value` is the
@@ -82,18 +95,22 @@ key, summed where a backend splits them:
 | `indications_dropped` | `indications_dropped` | the host's `dropped_callbacks` | the host's `dropped_callbacks` |
 | `hub_delivered`, `hub_not_delivered` | the hub's own confirms (`hub/system` `app.aps`), every backend | | |
 
-**Tables.** `neighbors` (of them `routers`), `children`, `routes` (route
-table entries not inactive) with the capacities the NCP reports
-(`neighbors_max`, `children_max`, `routes_max`). The router and end device
-counts come from the devices' node descriptors.
+A sample (or a light scan) refused because another job runs counts only
+once its job starts: the next evaluation, a minute later, tries again.
 
-**Energy scans.** The operator's `network/energy_scan` results are kept
+**Tables** (extras). `neighbors` (of them `routers`), `children`, `routes`
+(route table entries not inactive) with the capacities the NCP reports
+(`neighbors_max`, `children_max`, `routes_max`), read with the counters.
+
+**Energy scans** (extras). The operator's `network/energy_scan` results are kept
 (average and peak per channel), with those of the optional **light scan**
 (`network/health/set` `light_scan_h`: 0 off, the default; 1–24 h): each
 channel alone at the shortest duration (15.36 ms × 3 = 46 ms), the
 network's channel first, half a second apart, each only while nothing
 waits on the radio (no APS request in flight, joining closed, no other
-job; it waits up to a minute per channel, else it ends there). While the
+job, no device's OTA transfer: its next block request may come any
+moment, no hub or NCP firmware update; it waits up to a minute per
+channel, else it ends there). While the
 coordinator measures another channel it hears nothing on its own: frames
 sent to it then are repeated by the MAC and APS retries, which a busy
 network may still miss. Off by default for that reason.
@@ -101,7 +118,8 @@ network may still miss. Off by default for that reason.
 ### Score
 
 100 less each reason's penalty (at least 0); `good` from 80, `fair` from
-50, else `poor`. The counters' reasons need two samples.
+50, else `poor`. The counters' reasons need two samples; they, the
+tables' and the channel's come with the extras only.
 
 | Reason (`code`) | Penalty | `value` |
 |---|---|---|
@@ -124,20 +142,23 @@ or more.
 ## API
 
 `network/health` (answers at once from what the hub holds; with
-`refresh: true` it reads the NCP's counters first, a light job):
-`offset`, `limit` (a page of the devices, sorted by IEEE), `refresh`.
+`refresh: true` it reads the NCP's counters first, a light job; without
+the extras there is nothing to read and it answers at once): `offset`,
+`limit` (a page of the devices, sorted by IEEE), `refresh`.
 
 - `time`, `hours` (the ring's), `capacity`, `tracked`, `evicted`,
   `ram_bytes`;
 - `score`, `grade`, `reasons` [{`code`, `penalty`, `value`}];
 - `network` {`devices`, `routers`, `end_devices`, `sleepy`, `unavailable`,
-  `weak_links`, `tables` {`age_s`, `neighbors`, `neighbors_max`,
+  `weak_links`, `tables` (extras) {`age_s`, `neighbors`, `neighbors_max`,
   `routers`, `children`, `children_max`, `routes`, `routes_max`}};
-- `counters` {`age_s`, `window_s`, `items` [{`key`, `value`, `delta`}]};
-- `energy` {`channel`, `light_scan_h`, `scans` [{`age_s`, `light`,
-  `channels` (16: 11–26, null where not scanned), `max`}]};
-- `devices` [{`device`, `name`, `nwk`, `role`, `sleepy`, `available`,
-  `last_seen`, `tracked` (false: not heard since the start), `frames`,
+- `counters` (extras) {`age_s`, `window_s`, `items` [{`key`, `value`,
+  `delta`}]};
+- `energy` (extras) {`channel`, `light_scan_h`, `scans` [{`age_s`,
+  `light`, `channels` (16: 11–26, null where not scanned), `max`}]};
+- `devices` [{`device` (its name, address, role, availability and last
+  seen are the device list's: `devices/list`, the `devices` snapshot),
+  `tracked` (false: not heard since the start), `frames`,
   `lqi`, `lqi_min`, `lqi_max`, `rssi`, `rssi_min`, `rssi_max`, `via` (the
   router its LQI and RSSI are of), `lqi_h` (the average of each hour,
   oldest first, null without frames), `route` {`path`, `exact`, `hops`,
@@ -150,16 +171,20 @@ or more.
 A page stays within `Resources::health_reply_bytes`, three quarters of a
 client's send budget as for `network/paths` (96 KiB with PSRAM, 12 KiB
 without; the lite edition 9 KiB): a full table of 256 devices takes two
-pages, 24 devices of 6 hours one.
+pages, 24 devices of 6 hours one. The devices are written straight into
+the frame (reserved once, for the limit and one device more); the one
+that goes past the limit is taken back for the next page.
 
-`devices/health` (`device`): one device as above plus `time`, `hours`,
-`totals` {`route_changes`, `sent`, `failed`} (this run) and `hours`
-[{`frames`, `lqi` [min, avg, max], `rssi` [min, avg, max], `routes`,
-`rejoins`, `sent`, `failed`} or null], oldest first; `hour_age_s`: since
-the newest hour began. `not_found` for a device the hub does not know.
+`devices/health` (`device`): one device as above plus `time`, `totals`
+{`route_changes`, `sent`, `failed`} (this run) and with the extras
+`hours` [{`frames`, `lqi` [min, avg, max], `rssi` [min, avg, max],
+`routes`, `rejoins`, `sent`, `failed`} or null], oldest first, and
+`hour_age_s` (since the newest hour began). `not_found` for a device the
+hub does not know.
 
-`network/health/set` (`light_scan_h` 0–24): kept in the host store
-(`cfg/health`). `hub/info` `maintenance` lists `health`.
+`network/health/set` (`light_scan_h` 0–24, extras; `unsupported` without
+them): kept in the host store (`cfg/health`). `hub/info` `maintenance`
+lists `health`.
 
 ## Memory
 
@@ -168,12 +193,13 @@ profile (`hub_core::resources`):
 
 | Profile | Devices (`health_devices`) | Hours (`health_hours`) | Per device | At most |
 |---|---|---|---|---|
-| With PSRAM (S3, Dongle Max, Linux) | 256 | 24 | 440 B (56 + 24 × 16) | 110 KiB devices + 2.7 KiB samples and scans (PSRAM) |
+| With PSRAM (S3, Dongle Max, Linux) | 256 | 24 | 440 B (56 + 24 × 16) | 110 KiB devices + 3.1 KiB samples and scans (extras; PSRAM) |
 | No PSRAM (SLZB-06) | 24 | 6 | 152 B (56 + 6 × 16) | 3.6 KiB + 0.7 KiB (internal) |
 | Lite edition | 24 (the engine holds 12, ZNP 20) | 6 | 152 B | 1.8 KiB (12 devices) + 0.7 KiB |
 
 The rings grow with the devices heard, in blocks of at least four (1 KiB
-and more with PSRAM: smaller blocks would stay in internal RAM). Only
+and more with PSRAM: smaller blocks would stay in internal RAM; the scans
+too, 1.5 KiB). Only
 devices the engine knows are tracked; a removed device goes at the next
 evaluation, and another network (reset, form, restore, import) clears it
 all.

@@ -2,21 +2,34 @@
 <div class="row" style="gap:1.2em;align-items:flex-start;margin-top:.6em"><div id="hhs" style="text-align:center;min-width:6em"></div><ul id="hhw" class="ents" style="flex:1;min-width:14em;margin:0"></ul><dl class="kv" id="hhn" style="flex:1;min-width:14em"></dl></div>
 <p class="mut" id="hhno"></p></section>
 <section class="card" style="min-width:0"><h2>Devices <span id="hhc" class="mut"></span></h2><div style="overflow-x:auto"><table id="hhd" style="width:100%"></table></div>
-<p class="mut">LQI and RSSI: the coordinator's measure of each device's frames over the last hours (minimum–maximum, the line hour by hour); through a router (↳) they are that router's. A weak link: an average LQI below 80 or RSSI below −85 dBm, 12 or more route changes a day, a fifth of the hub's requests not delivered, or 3 rejoins. Tap a row for its hours.</p></section>
+<p class="mut">LQI and RSSI: the coordinator's measure of each device's frames over the last hours (minimum–maximum, the line hour by hour); through a router (↳) they are that router's. A weak link: an average LQI below 80 or RSSI below −85 dBm, 12 or more route changes a day, a fifth of the hub's requests not delivered, or 3 rejoins.
+<!-- hx:start -->
+Tap a row for its hours.
+<!-- hx:end -->
+</p></section>
+<!-- hx:start -->
 <section class="card" style="min-width:0;overflow-x:auto"><h2>Radio counters</h2><table id="hhk"></table><p class="mut" id="hhkn"></p></section>
 <section class="card"><div class="row"><h2 style="flex:1;margin:0">Channel energy</h2><button id="hhe" class="f-energy_scan">Scan channels</button><label class="mut f-energy_scan">light scan <select id="hhl"><option value="0">off</option><option value="1">hourly</option><option value="6">every 6 h</option><option value="12">every 12 h</option><option value="24">daily</option></select></label></div>
 <div id="hhg"></div><p class="mut">Lower is better. The light scan measures one channel at a time for 46 ms, only while nothing is being sent.</p></section>
+<!-- hx:end -->
 <script>
 // ---- Network health (docs/network-health.md) ----
 // A module in the page's scope (index.html ui()): network/health (all its
-// pages), devices/health for a row's hours, network/health/set (the light
-// scan); a `health` event reloads it while the tab is shown.
-let hhD=[],hhR={},hhK="weak",hhA=0,hhO=null;
-const hhT={weak_links:"weak links",mac_tx_failures:"MAC sends failing",delivery_failures:"requests not delivered",lost_acks:"lost ACKs (frames repeated)",cca_failures:"channel busy (CCA)",replay_drops:"replayed frames",decrypt_failures:"frames not decrypted",route_table_full:"route table full",child_table_full:"child table full",channel_energy:"interference on the channel",rejoins:"rejoins",ncp_resets:"NCP resets",
- low_lqi:"low LQI",low_rssi:"low RSSI",route_changes:"route changes"},
- hhP=new Set(["mac_tx_failures","delivery_failures","lost_acks","cca_failures","route_table_full","child_table_full"]),
- hhN=n=>{const d=hhD.find(x=>x.nwk==n);return n==0?"coordinator":d?d.name||d.device:hex(n,4)},
+// pages); with the extras (`hx`: not in the 4 MB image) devices/health for
+// a row's hours and network/health/set (the light scan); a `health` event
+// reloads it while the tab is shown. Names, addresses, availability and
+// last seen are the device list's (`devs`).
+let hhD=[],hhR={},hhK="weak",hhA=0,hhO=null,hhRow=d=>({style:"border-top:1px solid var(--line)"}),hhRf=()=>hhLoad();
+const hhT={weak_links:"weak links",delivery_failures:"requests not delivered",rejoins:"rejoins",ncp_resets:"NCP resets",low_lqi:"low LQI",low_rssi:"low RSSI",route_changes:"route changes"},
+ hhP=new Set(),hhI=d=>devs[d.device]||{},hhM=d=>hhI(d).name||d.device,
+ hhN=n=>{const d=Object.values(devs).find(x=>x.nwk==n);return n==0?"coordinator":d?d.name||d.id:hex(n,4)},
  hhC=q=>q==null?"var(--mut)":q>=150?"var(--ok)":q>=80?"var(--warn)":"var(--bad)";
+// hx:start
+Object.assign(hhT,{mac_tx_failures:"MAC sends failing",lost_acks:"lost ACKs (frames repeated)",cca_failures:"channel busy (CCA)",replay_drops:"replayed frames",decrypt_failures:"frames not decrypted",route_table_full:"route table full",child_table_full:"child table full",channel_energy:"interference on the channel"});
+for(const k of["mac_tx_failures","delivery_failures","lost_acks","cca_failures","route_table_full","child_table_full"])hhP.add(k);
+hhRow=d=>({style:"cursor:pointer;border-top:1px solid var(--line)",onclick:()=>hhOpen(d)});
+hhRf=()=>call("network/health",{refresh:true,limit:0}).then(hhLoad);
+// hx:end
 async function hhLoad(){let o=0,d=[],r;try{do{r=await call("network/health",{offset:o});d=d.concat(r.devices);o=r.next}while(o!=null&&d.length<2e3)}catch(e){return toast("network/health: "+e.message)}
  hhD=d;hhR=r;hhDraw()}
 // The LQI range a chart shows: its values ± 8, at least 40 wide.
@@ -31,23 +44,28 @@ function hhDraw(){const r=hhR,n=r.network||{},t=n.tables||{},s=$("#hhs"),g={good
  if(!r.reasons.length)w.append(el("li",{class:"mut"},"Nothing to fix."));
  const pc=(a,b)=>a!=null&&b?a+" of "+b+" ("+Math.round(a*100/b)+" %)":a;
  kv($("#hhn"),[["Devices",n.devices+(n.unavailable?", "+n.unavailable+" unavailable":"")],["Routers / end devices",n.routers+" / "+n.end_devices],["Coordinator's neighbours",pc(t.neighbors,t.neighbors_max)],["Children",pc(t.children,t.children_max)],["Route table",pc(t.routes,t.routes_max)]]);
- $("#hhno").textContent=(r.notes||[]).join(". ");$("#hht").textContent=r.hours+" h of history";$("#hhl").value=(r.energy||{}).light_scan_h||0;
- hhTab();hhCnt();hhEn();if(typeof gate=="function")gate()}
-const hhV={name:d=>(d.name||d.device).toLowerCase(),lqi:d=>d.lqi??-1,rssi:d=>d.rssi??-999,seen:d=>d.last_seen||0,rejoins:d=>d.rejoins,route:d=>d.route_changes_per_day,del:d=>d.sent?d.failed/d.sent:-1,weak:d=>(d.weak_link?100:0)+d.reasons.length-(d.lqi??255)/1e3};
+ $("#hhno").textContent=(r.notes||[]).join(". ");$("#hht").textContent=r.hours+" h of history";
+ hhTab();
+// hx:start
+ $("#hhl").value=(r.energy||{}).light_scan_h||0;hhCnt();hhEn();
+// hx:end
+ if(typeof gate=="function")gate()}
+const hhV={name:d=>hhM(d).toLowerCase(),lqi:d=>d.lqi??-1,rssi:d=>d.rssi??-999,seen:d=>hhI(d).last_seen||0,rejoins:d=>d.rejoins,route:d=>d.route_changes_per_day,del:d=>d.sent?d.failed/d.sent:-1,weak:d=>(d.weak_link?100:0)+d.reasons.length-(d.lqi??255)/1e3};
 function hhTab(){const t=$("#hhd"),H=[["name","Device"],["lqi","LQI"],["rssi","RSSI"],["seen","Last seen"],["rejoins","Rejoins"],["route","Route"],["del","Delivery"],["weak","Flags"]],f=hhV[hhK];
  const l=hhD.slice().sort((a,b)=>{const x=f(a),y=f(b);return(x<y?-1:x>y?1:0)*(hhA?1:-1)});$("#hhc").textContent=hhD.length+(n=>n?", "+n+" weak":"")(hhD.filter(d=>d.weak_link).length);
  t.textContent="";t.append(el("tr",{},...H.map(([k,h])=>el("th",{style:"cursor:pointer;white-space:nowrap",onclick:()=>{hhA=hhK==k?!hhA:k=="name";hhK=k;hhTab()}},h+(hhK==k?hhA?" ▲":" ▼":"")))));
  for(const d of l){const ro=d.route,via=d.via!=null?"↳ "+hhN(d.via):"",q=d.lqi;
-  t.append(el("tr",{style:"cursor:pointer;border-top:1px solid var(--line)",onclick:()=>hhOpen(d)},
-   el("td",{},dA(d.device,d.name||d.device),d.available?"":el("span",{class:"mut"}," unavailable")),
+  t.append(el("tr",hhRow(d),
+   el("td",{},dA(d.device,hhM(d)),hhI(d).available===false?el("span",{class:"mut"}," unavailable"):""),
    el("td",{},el("b",{style:"color:"+hhC(q)},q??"–"),d.lqi_min!=null?el("span",{class:"mut"}," "+d.lqi_min+"–"+d.lqi_max):"",d.lqi_h&&d.frames?hhSp(d.lqi_h,64,18):"",via?el("div",{class:"mut"},via):""),
-   el("td",{},d.rssi!=null?d.rssi+" dBm":"–"),el("td",{},ago(d.last_seen)),
+   el("td",{},d.rssi!=null?d.rssi+" dBm":"–"),el("td",{},ago(hhI(d).last_seen)),
    el("td",{},d.rejoins_total||0,d.last_rejoin?el("div",{class:"mut"},"last: "+d.last_rejoin.cause.replace("_"," ")):""),
    el("td",{},ro?ro.hops==1?"direct":"via "+hhN(ro.path[ro.path.length-2])+(ro.hops>2?" +"+(ro.hops-2):""):"–",d.route_changes?el("div",{class:"mut"},d.route_changes_per_day+"/day"):""),
    el("td",{},d.sent?Math.round(100-d.failed*100/d.sent)+" %":"–",d.sent?el("div",{class:"mut"},d.failed+"/"+d.sent+" failed"):""),
    el("td",{},...d.reasons.map(x=>el("span",{class:"badge bad"},hhT[x]||x)),d.tracked?"":el("span",{class:"mut"},"not heard"))));
   if(hhO==d.device)t.append(el("tr",{},el("td",{colspan:8,id:"hhx"})))}
  if(hhO)hhOne()}
+// hx:start
 function hhOpen(d){hhO=hhO==d.device?null:d.device;hhTab()}
 // One device's hours: minimum–maximum band and the average, LQI and RSSI.
 function hhOne(){const id=hhO;call("devices/health",{device:id}).then(d=>{const x=$("#hhx");if(!x||hhO!=id)return;x.textContent="";
@@ -71,10 +89,11 @@ function hhEn(){const e=hhR.energy||{},S=e.scans||[],x=$("#hhg");x.textContent="
  // The scans kept, oldest at the top: a row each, darker is busier.
  S.forEach((s,j)=>s.channels.forEach((v,i)=>v!=null&&add("rect",{x:i*40+4,y:146+12*j,width:32,height:10,fill:"var(--warn)",opacity:(.08+v/255*.92).toFixed(2)}).append(Object.assign(document.createElementNS(ns,"title"),{textContent:"channel "+(i+11)+": "+v+", "+dur(s.age_s)+" ago"+(s.light?" (light scan)":"")}))));
  x.append(svg,el("p",{class:"mut"},"Bars: the last scan, "+dur(last.age_s)+" ago"+(last.light?" (light)":"")+"; bold: the network's channel. Rows: the "+S.length+" scans kept, oldest first."))}
-$("#hhr").onclick=e=>busy(e.target,call("network/health",{refresh:true,limit:0}).then(hhLoad)).catch(x=>toast(x.message));
 $("#hhl").onchange=e=>act("network/health/set",{light_scan_h:+e.target.value}).catch(()=>{});
 $("#hhe").onclick=e=>busy(e.target,jobStart("network/energy_scan",{passes:1,duration_exp:3},"energy_scan")).catch(()=>{});
 {const je=jobEnd;jobEnd=e=>{je(e);if(e.kind=="energy_scan"&&$("#hhd").offsetParent)setTimeout(hhLoad,500)}}
+// hx:end
+$("#hhr").onclick=e=>busy(e.target,hhRf()).catch(x=>toast(x.message));
 function hhEv(){if($("#hhd").offsetParent){clearTimeout(hhEv.t);hhEv.t=setTimeout(hhLoad,1000)}}
 onTab.health=hhLoad;
 </script>

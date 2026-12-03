@@ -207,9 +207,10 @@ mod tests {
         ota_store: cfg!(feature = "ota-store"),
         gateway: cfg!(feature = "gateway"),
         dev: cfg!(feature = "dev"),
+        health_extras: cfg!(feature = "health-extras"),
     };
 
-    const PLAIN: Features = Features { advanced: false, ota: false, ota_store: false, gateway: false, dev: false };
+    const PLAIN: Features = Features { advanced: false, ota: false, ota_store: false, gateway: false, dev: false, health_extras: false };
 
     fn gunzip(gz: &[u8]) -> String {
         assert_eq!(&gz[..4], &[0x1f, 0x8b, 8, 0], "gzip, deflate, no optional fields");
@@ -812,13 +813,17 @@ eq(dA("zb:00158d00010000ff"),"zb:00158d00010000ff");eq(dA(D,"Plug").textContent,
     /// The Health tab (`health` module, run in Node with a fake DOM) draws
     /// the synthetic network of hub-app's health goldens: the score and
     /// its reasons, a row per device sorted weak links first and by any
-    /// column, a device's hours, the counters and the energy scans.
+    /// column (names, availability and last seen from the device list),
+    /// with the extras a device's hours, the counters and the energy scans;
+    /// without them (the 4 MB image) none of those.
     #[test]
     fn the_health_tab_draws_the_goldens() {
         let m = src("ui/health.html");
-        let js = format!(
-            "{}\n{}\n{}",
-            r##"
+        for extras in [true, false] {
+            let m = select(&m, &Features { health_extras: extras, ..PLAIN }.sections()).unwrap();
+            let js = format!(
+                "{}\n{}\n{}",
+                r##"
 const E=t=>({tag:t,a:{},k:[],style:{},offsetParent:1,setAttribute(k,v){this.a[k]=String(v)},append(...x){this.k.push(...x.filter(y=>y!=null&&y!==""))},
  set innerHTML(v){this.h=v},set textContent(v){this.k=v||v===0?[String(v)]:[]},get textContent(){return this.k.map(x=>typeof x=="object"?x.textContent:String(x)).join("")}});
 const box={},$=s=>box[s]||(box[s]=E(s)),document={createElementNS:(ns,t)=>E(t)},mkSvg=()=>Object.assign(E("svg"),{namespaceURI:"svg"});
@@ -826,11 +831,12 @@ const el=(t,a,...k)=>{const e=E(t);for(const x in a||{})if(x=="onclick")e.onclic
 const kv=(b,rows)=>{b.textContent="";for(const[k,v]of rows)if(v!=null&&v!==""&&v!==false)b.append(el("dt",{},k),el("dd",{},String(v)))};
 const hex=(n,w)=>"0x"+n.toString(16).toUpperCase().padStart(w,"0"),ago=t=>t?"ago":"never",dur=s=>s+" s",dA=(id,t)=>t,toast=m=>{throw Error(m)},busy=(b,p)=>p,act=()=>Promise.resolve({}),onTab={};
 let jobEnd=()=>{},jobStart=()=>Promise.resolve();
-const G0=JSON.parse(require("fs").readFileSync(0,"utf8")),G={net:G0.net.result,dev:G0.dev.result},calls=[];
+const G0=JSON.parse(require("fs").readFileSync(0,"utf8")),G={net:G0.net.result,dev:G0.dev.result},calls=[],devs={};
+for(const d of G0.devs)devs[d.id]=d;
 const call=(t,p)=>{calls.push([t,p]);return Promise.resolve(t=="network/health"?Object.assign({},G.net,{devices:p.offset?G.net.devices.slice(5):G.net.devices.slice(0,5),offset:p.offset||0,next:p.offset?null:5}):G.dev)};
 "##,
-            script(&m),
-            r##"
+                script(&m),
+                r##"
 const rows=()=>$("#hhd").k.slice(1).filter(r=>r.k.length==8),name=r=>r.k[0].k[0];
 (async()=>{
  await onTab.health();
@@ -839,26 +845,36 @@ const rows=()=>$("#hhd").k.slice(1).filter(r=>r.k.length==8),name=r=>r.k[0].k[0]
  eq($("#hhs").textContent,"58fair");
  eq($("#hhw").k.map(l=>l.k[0].textContent),["weak links","requests not delivered"]);
  // Weak links first (the most reasons, then the lowest LQI), then the
- // others, the lowest LQI first.
+ // others, the lowest LQI first; the names are the device list's.
  eq(rows().map(name),["Garage door","Bedroom thermostat","Garden light","Office lamp","Hallway motion","Kitchen plug","Living room plug","Balcony sensor"]);
  eq($("#hhc").textContent,"8, 4 weak");
+ eq(rows()[7].k[0].textContent,"Balcony sensor unavailable");
+ // The route through the kitchen plug, by its name.
+ eq(rows().find(r=>name(r)=="Hallway motion").k[5].k[0],"via Kitchen plug");
  // By LQI, highest first; again: lowest first.
  const th=k=>$("#hhd").k[0].k.find(h=>h.textContent.startsWith(k));
  th("LQI").onclick();eq(name(rows()[0]),"Living room plug");
  th("LQI").onclick();eq(name(rows()[0]),"Balcony sensor");
- // A device's hours under its row.
- rows()[1].onclick();await new Promise(r=>setTimeout(r,0));
- if(!box["#hhx"]||!$("#hhx").k.length)throw Error("no hours");
- eq($("#hhk").k.length,1+G.net.counters.items.length);
- if(!$("#hhg").k.length)throw Error("no energy chart");
+ if(EXTRAS){
+  // A device's hours under its row.
+  rows()[1].onclick();await new Promise(r=>setTimeout(r,0));
+  if(!box["#hhx"]||!$("#hhx").k.length)throw Error("no hours");
+  eq($("#hhk").k.length,1+G.net.counters.items.length);
+  if(!$("#hhg").k.length)throw Error("no energy chart");
+ }else{
+  if(rows()[1].onclick||box["#hhk"]||box["#hhg"]||calls.some(c=>c[0]!="network/health"))throw Error("extras in the 4 MB page");
+ }
 })().catch(e=>{console.error(e);process.exit(1)});
 "##
-        );
-        let net = include_str!("../../hub-app/tests/golden/baseline/health/network_health.json");
-        let dev = include_str!("../../hub-app/tests/golden/baseline/health/device_health.json");
-        // The goldens are result frames.
-        let input = format!("{{\"net\":{net},\"dev\":{dev}}}");
-        assert!(node(&js, &input), "the health tab");
+            )
+            .replace("EXTRAS", if extras { "true" } else { "false" });
+            let net = include_str!("../../hub-app/tests/golden/baseline/health/network_health.json");
+            let dev = include_str!("../../hub-app/tests/golden/baseline/health/device_health.json");
+            let devs = include_str!("../../hub-app/tests/golden/baseline/health/devices.json");
+            // The goldens are result frames (the device list a plain list).
+            let input = format!("{{\"net\":{net},\"dev\":{dev},\"devs\":{devs}}}");
+            assert!(node(&js, &input), "the health tab, extras {extras}");
+        }
     }
 
     /// The network map's "Actual routes" overlay (`drawMap`, run in Node

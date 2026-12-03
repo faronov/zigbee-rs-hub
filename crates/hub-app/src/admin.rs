@@ -33,7 +33,9 @@ use crate::crash;
 use crate::jobs::{self, Lane};
 use crate::jw::{Jw, oom};
 use crate::ocb;
-use crate::health::{Health, Member, Sampled, View};
+#[cfg(feature = "health-extras")]
+use crate::health::Sampled;
+use crate::health::{Health, Member, View};
 use crate::paths::Paths;
 use crate::platform::Platform;
 use crate::topology::{self, Known, ScanOpts};
@@ -100,8 +102,8 @@ pub const TZ_NAME_KEY: &str = "cfg/tz_name";
 pub const NTP_KEY: &str = "cfg/ntp";
 /// Host store key of the developer mode (present: on).
 pub const DEVELOPER_KEY: &str = "cfg/dev";
-/// Host store key of the network health settings (`network/health/set`):
-/// `{"light_scan_h": n}`.
+/// Host store key of the network health settings (`network/health/set`,
+/// feature `health-extras`): `{"light_scan_h": n}`.
 pub const HEALTH_KEY: &str = "cfg/health";
 /// The session of the hub's own jobs (the health sample, the light scan):
 /// no client's, their frames go nowhere.
@@ -183,7 +185,8 @@ pub struct Ctx<'a> {
     pub known: &'a dyn Fn() -> Vec<Known>,
     /// Application facts for `hub/system`.
     pub app_facts: &'a dyn Fn() -> J,
-    /// The engine's Zigbee devices for the health page, sorted by IEEE.
+    /// The engine's Zigbee devices for the health page, in the engine's
+    /// order (by IEEE).
     pub members: &'a dyn Fn() -> Vec<Member>,
     /// The hub's delivery counters (`app.aps` `delivered`, `not_delivered`).
     pub aps: (u64, u64),
@@ -271,7 +274,9 @@ pub struct Admin {
     /// add the NCP's counters and energy scans.
     pub health: Arc<Mutex<Health>>,
     /// Nothing waits on the radio now (no APS request in flight, joining
-    /// closed, no other job): the light scan goes on only then.
+    /// closed, no other job, no device OTA transfer, no firmware update):
+    /// the light scan goes on only then.
+    #[cfg(feature = "health-extras")]
     pub idle: Arc<AtomicBool>,
     /// Its remote radio's link (`None`: the board's own radio).
     #[cfg(feature = "remote-radio")]
@@ -850,6 +855,7 @@ impl Admin {
                 hub_core::resources::Resources::for_psram(1).health_devices,
                 hub_core::resources::Resources::for_psram(1).health_hours,
             ))),
+            #[cfg(feature = "health-extras")]
             idle: Arc::default(),
             #[cfg(feature = "remote-radio")]
             remote: None,
@@ -941,8 +947,10 @@ impl Admin {
             },
             "network/paths" => return vec![self.passive_map(&ctx, id).unwrap_or_else(|e| frame(id, Err(e)))],
             "network/health" => match flag(v, "refresh", false) {
+                #[cfg(feature = "health-extras")]
                 Ok(true) => return self.health_job(&ctx, sid, id, v),
-                Ok(false) => return vec![self.health_reply(&ctx, id, v).unwrap_or_else(|e| frame(id, Err(e)))],
+                // Without the counters there is nothing to read first.
+                Ok(_) => return vec![self.health_reply(&ctx, id, v).unwrap_or_else(|e| frame(id, Err(e)))],
                 Err(e) => Err(e),
             },
             "devices/health" => return vec![self.device_health(&ctx, id, v).unwrap_or_else(|e| frame(id, Err(e)))],
@@ -1536,6 +1544,7 @@ impl Admin {
                 };
                 let wifi = self.platform.as_ref().and_then(|p| p.wifi_channel());
                 let est = scan_estimate(mask, duration);
+                #[cfg(feature = "health-extras")]
                 let health = self.health.clone();
                 self.start_bg(
                     "energy_scan",
@@ -1565,14 +1574,17 @@ impl Admin {
                             }
                         }
                         // The health page's history of scans.
-                        let seen: Vec<(u8, u8, u8)> = (11u8..=26)
-                            .filter(|c| mask & (1 << c) != 0 && done > 0)
-                            .map(|c| {
-                                let a = agg[usize::from(c - 11)];
-                                (c, (a.0 / done) as u8, a.1)
-                            })
-                            .collect();
-                        health.lock().unwrap().scan(&seen, false);
+                        #[cfg(feature = "health-extras")]
+                        {
+                            let seen: Vec<(u8, u8, u8)> = (11u8..=26)
+                                .filter(|c| mask & (1 << c) != 0 && done > 0)
+                                .map(|c| {
+                                    let a = agg[usize::from(c - 11)];
+                                    (c, (a.0 / done) as u8, a.1)
+                                })
+                                .collect();
+                            health.lock().unwrap().scan(&seen, false);
+                        }
                         Ok(text)
                     }),
                 )
@@ -1727,6 +1739,7 @@ impl Admin {
     }
 
     /// What `network/health` notes of this backend and the samples.
+    #[cfg_attr(not(feature = "health-extras"), allow(unused_variables))]
     fn health_notes(&self, health: &Health) -> Vec<&'static str> {
         let mut notes: Vec<&'static str> = Vec::new();
         notes.extend(match self.backend {
@@ -1735,6 +1748,7 @@ impl Admin {
             Some(BackendKind::Znp) => Some("Z-Stack reports no RSSI and few NCP counters: the hub's own delivery counters stand in"),
             None => None,
         });
+        #[cfg(feature = "health-extras")]
         if !health.sampled() {
             notes.push("the NCP's counters are read five minutes after the start, then hourly (refresh reads them now)");
         }
@@ -1754,7 +1768,8 @@ impl Admin {
         h.reply(id, &view, offset, limit, self.paths_reply_bytes)
     }
 
-    /// `devices/health`: one device with every hour of its ring.
+    /// `devices/health`: one device (with `health-extras` every hour of its
+    /// ring).
     fn device_health(&self, ctx: &Ctx<'_>, id: u64, v: &J) -> Result<String, ApiError> {
         let dev = need(text(v, "device")?, "device")?;
         let members = (ctx.members)();
@@ -1767,6 +1782,7 @@ impl Admin {
 
     /// `network/health/set`: `light_scan_h` (0 off, 1–24: the periodic
     /// light scan's interval), kept in the host store.
+    #[cfg(feature = "health-extras")]
     fn set_health(&mut self, kv: &dyn KvStore, v: &J) -> Result<J, ApiError> {
         let h: u8 = need(num(v, "light_scan_h")?, "light_scan_h")?;
         if h > 24 {
@@ -1774,21 +1790,29 @@ impl Admin {
         }
         let text = format!("{{\"light_scan_h\":{h}}}");
         kv::with(kv, |s| s.put(HEALTH_KEY, text.as_bytes())).map_err(|e| ApiError::new("failed", format!("not stored: {e}")))?;
-        self.health.lock().unwrap().light_scan_h = h;
+        self.health.lock().unwrap().set_light_scan_h(h);
         Ok(json!({"light_scan_h": h}))
     }
 
+    /// Without `health-extras`: no light scan to set.
+    #[cfg(not(feature = "health-extras"))]
+    fn set_health(&mut self, _kv: &dyn KvStore, _v: &J) -> Result<J, ApiError> {
+        Err(ApiError::new("unsupported", "this image has no light scan (the 4 MB image leaves out the health extras)"))
+    }
+
     /// The health settings from the host store (at the start).
+    #[cfg(feature = "health-extras")]
     pub fn load_health(&mut self, kv: &dyn KvStore) {
         let v = kv::with(kv, |s| s.get(HEALTH_KEY)).and_then(|b| serde_json::from_slice::<J>(&b).ok());
         if let Some(h) = v.as_ref().and_then(|v| v["light_scan_h"].as_u64()).filter(|h| *h <= 24) {
-            self.health.lock().unwrap().light_scan_h = h as u8;
+            self.health.lock().unwrap().set_light_scan_h(h as u8);
         }
     }
 
     /// `network/health` with `refresh`: a health sample on the light lane
     /// (the NCP's counters and the coordinator's tables into
     /// [`Self::health`]), then the answer.
+    #[cfg(feature = "health-extras")]
     fn health_job(&mut self, ctx: &Ctx<'_>, sid: SessionId, id: u64, v: &J) -> Vec<String> {
         let page = match (num::<usize>(v, "offset"), num::<usize>(v, "limit")) {
             (Ok(o), Ok(l)) => (o.unwrap_or(0), l),
@@ -1808,7 +1832,9 @@ impl Admin {
     }
 
     /// The hourly health sample (the app's tick): nothing when a light job
-    /// runs, the next tick tries again.
+    /// runs, the next evaluation tries again (the sample counts once its
+    /// job started).
+    #[cfg(feature = "health-extras")]
     pub fn health_sample(&mut self, net: &Arc<dyn NetworkAdmin>, out: Out, aps: (u64, u64)) {
         let health = self.health.clone();
         let net = net.clone();
@@ -1816,7 +1842,9 @@ impl Admin {
             take_sample(&*net, &health, aps);
             Ok(Reply::Frame(String::new()))
         });
-        if !r.is_empty() {
+        if r.is_empty() {
+            self.health.lock().unwrap().sample_started();
+        } else {
             log::debug!("health: sample not taken now (a light job runs)");
         }
     }
@@ -1824,7 +1852,9 @@ impl Admin {
     /// The periodic light scan (heavy lane, the app's tick): each channel
     /// alone at the shortest duration (15.36 ms × 3), the network's first,
     /// half a second apart, each only while [`Self::idle`] (up to a minute
-    /// each; else it ends there and keeps what it has).
+    /// each; else it ends there and keeps what it has). Refused while a
+    /// heavy job runs: the next evaluation tries again.
+    #[cfg(feature = "health-extras")]
     pub fn light_scan(&mut self, net: &Arc<dyn NetworkAdmin>, out: Out) {
         let health = self.health.clone();
         let idle = self.idle.clone();
@@ -1852,7 +1882,9 @@ impl Admin {
             health.lock().unwrap().scan(&seen, true);
             Ok(Reply::Frame(String::new()))
         });
-        if !r.is_empty() {
+        if r.is_empty() {
+            self.health.lock().unwrap().light_scan_started();
+        } else {
             log::debug!("health: light scan not started now (a heavy job runs)");
         }
     }
@@ -2169,6 +2201,7 @@ fn remembered_state(store: &mut J, j: &hub_store::JournalStats, was: Option<&'st
 /// The NCP's counters and the coordinator's tables (and capacities) into
 /// `health`, with the hub's delivery counters `aps` (a job thread: the
 /// reads block).
+#[cfg(feature = "health-extras")]
 fn take_sample(net: &dyn NetworkAdmin, health: &Mutex<Health>, aps: (u64, u64)) {
     let d = net.diagnostics(0xFF, false);
     let t = net.coordinator_tables(true);
@@ -2199,6 +2232,7 @@ fn replace<T>(net: &dyn NetworkAdmin, records: &dyn Records, f: impl FnOnce() ->
 
 /// Between two channels of the light scan: the radio back on the
 /// network's channel.
+#[cfg(feature = "health-extras")]
 const LIGHT_SCAN_GAP: Duration = Duration::from_millis(if cfg!(test) { 1 } else { 500 });
 
 /// Heap a job needs besides its stack (its result, frames in flight).
@@ -2474,6 +2508,7 @@ mod tests {
     /// The periodic light scan: every channel alone at the shortest
     /// duration, the network's first, each only while the radio is idle;
     /// kept as a light scan in the health's history.
+    #[cfg(feature = "health-extras")]
     #[test]
     fn the_light_scan_takes_a_channel_at_a_time_while_idle() {
         struct Net(Mutex<Vec<(u32, u8)>>);

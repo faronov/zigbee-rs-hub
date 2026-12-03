@@ -10,11 +10,14 @@
 //!   map, [`crate::paths`]), rejoins and the confirmed outcomes of the
 //!   hub's acknowledged unicasts to it; its rejoins this run with the last
 //!   one's kind and likely cause; a **weak link** flag with its reasons.
-//! - **Network**: the NCP's counters (sampled about hourly on the light
-//!   job lane; deltas over the ring's hours), the coordinator's tables
-//!   (neighbours, children and routes against their capacities), energy
-//!   scans (the operator's, and an optional light scan, off by default)
-//!   and a score from 100 down with the reasons.
+//! - **Network**: devices, routers and end devices, weak links, NCP
+//!   resets and rejoins, and a score from 100 down with the reasons; with
+//!   feature `health-extras` ([`extras`]: every image but the 4 MB S3's)
+//!   also the NCP's counters (sampled about hourly on the light job lane;
+//!   deltas over the ring's hours), the coordinator's tables (neighbours,
+//!   children and routes against their capacities), energy scans (the
+//!   operator's, and an optional light scan, off by default) and every
+//!   hour of a device in `devices/health`.
 //!
 //! The app thread feeds it (frames, Route Records, joins, leaves,
 //! deliveries), evaluates it once a minute (event `health` when a device's
@@ -23,11 +26,15 @@
 
 use std::time::Instant;
 
-use hub_coord::{Capabilities, Diagnostics, TablesRead};
 use hub_devices::hub::ApiError;
 
 use crate::jw::Jw;
 use crate::paths::Snapshot;
+
+#[cfg(feature = "health-extras")]
+mod extras;
+#[cfg(feature = "health-extras")]
+pub use extras::{COUNTERS, Sampled, Tables};
 
 /// One bucket's length, s.
 pub const HOUR_S: u32 = 3600;
@@ -72,42 +79,6 @@ const REJOINS: u8 = 1 << 4;
 /// What makes a link weak, as the API names it.
 pub const REASONS: [(u8, &str); 5] =
     [(LOW_LQI, "low_lqi"), (LOW_RSSI, "low_rssi"), (ROUTES, "route_changes"), (DELIVERY, "delivery_failures"), (REJOINS, "rejoins")];
-
-/// The network's counters, each from the NCP counters of any backend
-/// named here (a backend has only its own names; several are summed:
-/// EmberZNet's unicast and broadcast), then two of the hub's own (every
-/// backend: the confirms of its acknowledged unicasts, `hub/system`
-/// `app.aps`).
-pub const COUNTERS: [(&str, &[&str]); 16] = [
-    ("mac_tx", &["mac_tx", "mac_tx_unicast_success", "mac_tx_unicast_failed", "mac_tx_broadcast"]),
-    ("mac_tx_failures", &["mac_tx_no_ack", "mac_tx_unicast_failed"]),
-    ("mac_retries", &["mac_tx_unicast_retry"]),
-    ("mac_rx_retransmissions", &["mac_rx_retransmissions"]),
-    ("cca_failures", &["phy_cca_fail_count", "mac_tx_errors"]),
-    ("coex_denied", &["coex_denied", "pta_lo_pri_denied", "pta_hi_pri_denied"]),
-    ("rx", &["nwk_secured_rx", "mac_rx_unicast", "mac_rx_broadcast"]),
-    ("nwk_decrypt_failures", &["nwk_decrypt_failures", "nwk_decryption_failure"]),
-    ("replay_drops", &["nwk_replay_rejects", "nwk_frame_counter_failure"]),
-    ("aps_tx", &["aps_tx", "aps_data_tx_unicast_success", "aps_data_tx_unicast_failed"]),
-    ("aps_tx_failed", &["aps_tx_failed", "aps_data_tx_unicast_failed"]),
-    ("aps_retries", &["aps_data_tx_unicast_retry"]),
-    ("route_discoveries", &["route_discovery_initiated", "route_discoveries"]),
-    ("indications_dropped", &["indications_dropped", "dropped_callbacks"]),
-    ("hub_delivered", &[]),
-    ("hub_not_delivered", &[]),
-];
-const NK: usize = COUNTERS.len();
-const K_MAC_TX: usize = 0;
-const K_MAC_FAIL: usize = 1;
-const K_RX_RETX: usize = 3;
-const K_CCA: usize = 4;
-const K_RX: usize = 6;
-const K_DECRYPT: usize = 7;
-const K_REPLAY: usize = 8;
-const K_HUB_OK: usize = 14;
-const K_HUB_FAIL: usize = 15;
-/// A counter the NCP does not report.
-const ABSENT: u32 = u32::MAX;
 
 /// A short address not known.
 const NONE: u16 = 0xFFFF;
@@ -239,93 +210,17 @@ impl Sum {
     }
 }
 
-/// One sample of the NCP's counters ([`COUNTERS`], [`ABSENT`] when not
-/// reported).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Sample {
-    at: u32,
-    v: [u32; NK],
-}
-
-/// The coordinator's tables at one sample.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Tables {
-    /// Neighbours, of them routers.
-    pub neighbors: Option<u16>,
-    pub routers: Option<u16>,
-    /// Children.
-    pub children: Option<u16>,
-    /// Route table entries in use (not inactive).
-    pub routes: Option<u16>,
-    /// Capacities the NCP reports.
-    pub neighbors_max: Option<u16>,
-    pub children_max: Option<u16>,
-    pub routes_max: Option<u16>,
-}
-
-/// What a sample job read: the NCP's counters, the hub's own delivery
-/// counters and the coordinator's tables.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Sampled {
-    v: [u32; NK],
-    pub tables: Tables,
-}
-
-impl Sampled {
-    /// From the NCP's diagnostics, its tables and capacities, and the
-    /// hub's `(delivered, not_delivered)` (`hub/system` `app.aps`).
-    pub fn new(d: &Diagnostics, t: &TablesRead, caps: Option<&Capabilities>, hub: (u64, u64)) -> Self {
-        let mut v = [ABSENT; NK];
-        for (k, (_, names)) in COUNTERS.iter().enumerate() {
-            for c in d.counters.iter().chain(&d.host_link) {
-                if c.name.is_some_and(|n| names.contains(&n)) {
-                    v[k] = if v[k] == ABSENT { c.value } else { v[k].wrapping_add(c.value) };
-                }
-            }
-        }
-        v[K_HUB_OK] = hub.0 as u32;
-        v[K_HUB_FAIL] = hub.1 as u32;
-        let len = |n: usize| u16::try_from(n).unwrap_or(u16::MAX);
-        let tc = caps.map(|c| c.tables);
-        let tables = Tables {
-            neighbors: t.neighbors.as_ref().ok().map(|n| len(n.len())),
-            routers: t.neighbors.as_ref().ok().map(|n| len(n.iter().filter(|n| n.device_type == 1).count())),
-            children: t.children.as_ref().ok().map(|c| len(c.len())),
-            // Mgmt_Rtg status 3: inactive.
-            routes: t.routes.as_ref().and_then(|r| r.as_ref().ok()).map(|r| len(r.iter().filter(|r| r.status != 3).count())),
-            neighbors_max: tc.and_then(|t| t.neighbors),
-            children_max: tc.and_then(|t| t.children),
-            routes_max: tc.and_then(|t| t.routes),
-        };
-        Sampled { v, tables }
-    }
-}
-
-/// One energy scan: average and peak energy per channel 11–26.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Scan {
-    at: u32,
-    /// The periodic light scan (else the operator's).
-    light: bool,
-    mask: u32,
-    avg: [u8; 16],
-    max: [u8; 16],
-}
-
-/// A device the engine knows, as `network/health` shows it.
+/// A device the engine knows, as `network/health` counts it (its name,
+/// address and last seen are the device list's).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Member {
     pub ieee: u64,
     /// `zb:<ieee>`.
     pub id: String,
-    pub name: Option<String>,
-    pub nwk: Option<u16>,
     /// `router`, `end_device` or `unknown` (no node descriptor yet).
     pub role: &'static str,
     pub sleepy: bool,
     pub available: bool,
-    /// When it was last heard (the device record's), Unix s.
-    pub last_seen: Option<f64>,
 }
 
 /// One reason of the score.
@@ -367,21 +262,14 @@ pub struct Health {
     evicted: u32,
     t0: Instant,
     ncp_resets: Vec<u32>,
-    /// Oldest first, about an hour apart (the newest the latest).
-    samples: Vec<Sample>,
-    tables: Option<(u32, Tables)>,
-    /// Oldest first.
-    scans: Vec<Scan>,
-    /// The periodic light scan's interval, h (0: off).
-    pub light_scan_h: u8,
-    light_at: Option<u32>,
-    sample_at: Option<u32>,
+    #[cfg(feature = "health-extras")]
+    x: extras::Extras,
     /// The score last announced.
     announced: Option<(u8, &'static str)>,
 }
 
 /// A path's hash for [`Health::frame`] (never 0).
-pub fn path_hash(path: &[u16]) -> u32 {
+pub fn path_hash<'a>(path: impl IntoIterator<Item = &'a u16>) -> u32 {
     let mut h: u32 = 0x811C_9DC5;
     for n in path {
         for b in n.to_le_bytes() {
@@ -389,10 +277,6 @@ pub fn path_hash(path: &[u16]) -> u32 {
         }
     }
     h.max(1)
-}
-
-fn pct(part: u32, of: u32) -> u32 {
-    (u64::from(part) * 100 / u64::from(of.max(1))) as u32
 }
 
 impl Health {
@@ -408,12 +292,8 @@ impl Health {
             evicted: 0,
             t0: Instant::now(),
             ncp_resets: Vec::new(),
-            samples: Vec::new(),
-            tables: None,
-            scans: Vec::new(),
-            light_scan_h: 0,
-            light_at: None,
-            sample_at: None,
+            #[cfg(feature = "health-extras")]
+            x: extras::Extras::default(),
             announced: None,
         }
     }
@@ -440,12 +320,10 @@ impl Health {
 
     /// Bytes it holds (the API's `ram_bytes`).
     pub fn ram_bytes(&self) -> usize {
-        self.devs.capacity() * size_of::<Dev>()
-            + self.ring.capacity() * size_of::<Hour>()
-            + self.free.capacity() * 2
-            + self.samples.capacity() * size_of::<Sample>()
-            + self.scans.capacity() * size_of::<Scan>()
-            + self.ncp_resets.capacity() * 4
+        let n = self.devs.capacity() * size_of::<Dev>() + self.ring.capacity() * size_of::<Hour>() + self.free.capacity() * 2 + self.ncp_resets.capacity() * 4;
+        #[cfg(feature = "health-extras")]
+        let n = n + self.x.ram_bytes();
+        n
     }
 
     fn find(&self, ieee: u64) -> Option<usize> {
@@ -695,9 +573,8 @@ impl Health {
         self.ring.shrink_to_fit();
         self.free.clear();
         self.free.shrink_to_fit();
-        self.samples.clear();
-        self.tables = None;
-        self.scans.clear();
+        #[cfg(feature = "health-extras")]
+        self.x.clear();
         self.announced = None;
     }
 
@@ -829,16 +706,6 @@ impl Health {
         out
     }
 
-    /// An energy scan is kept.
-    pub fn sampled_scans(&self) -> bool {
-        !self.scans.is_empty()
-    }
-
-    /// The NCP's counters were read at least once.
-    pub fn sampled(&self) -> bool {
-        !self.samples.is_empty()
-    }
-
     /// Weak links now.
     pub fn weak_links(&self) -> usize {
         let now = self.now();
@@ -847,105 +714,6 @@ impl Health {
 
     fn weak_at(&self, now: u32) -> usize {
         (0..self.devs.len()).filter(|i| self.judge(*i, now) != 0).count()
-    }
-
-    /// The NCP's counters read now, with the coordinator's tables. A
-    /// sample less than an hour after the one before the newest replaces
-    /// the newest: the ring keeps samples about an hour apart over its
-    /// hours, and the newest is the latest.
-    pub fn sample(&mut self, s: &Sampled) {
-        let now = self.now();
-        self.sample_at(s, now);
-    }
-
-    /// [`sample`](Self::sample) at `now`.
-    pub fn sample_at(&mut self, s: &Sampled, now: u32) {
-        let x = Sample { at: now, v: s.v };
-        let n = self.samples.len();
-        if n >= 2 && now.saturating_sub(self.samples[n - 2].at) < HOUR_S {
-            self.samples[n - 1] = x;
-        } else {
-            if n > self.hours {
-                self.samples.remove(0);
-            }
-            if self.samples.capacity() == 0 {
-                self.samples.reserve_exact(self.hours + 1);
-            }
-            self.samples.push(x);
-        }
-        self.tables = Some((now, s.tables));
-    }
-
-    /// A sample is due ([`FIRST_SAMPLE_S`] after the start, then hourly);
-    /// it is taken now (the attempt counts).
-    pub fn sample_due(&mut self) -> bool {
-        let now = self.now();
-        let due = self.sample_at.map_or(now >= FIRST_SAMPLE_S, |t| now.saturating_sub(t) >= SAMPLE_S);
-        if due {
-            self.sample_at = Some(now);
-        }
-        due
-    }
-
-    /// The periodic light scan is due ([`light_scan_h`](Self::light_scan_h)
-    /// on; the first ten minutes after the start, then at its interval);
-    /// it starts now (the attempt counts).
-    pub fn light_scan_due(&mut self) -> bool {
-        let now = self.now();
-        let every = u32::from(self.light_scan_h) * HOUR_S;
-        let due = every > 0 && self.light_at.map_or(now >= 2 * FIRST_SAMPLE_S, |t| now.saturating_sub(t) >= every);
-        if due {
-            self.light_at = Some(now);
-        }
-        due
-    }
-
-    /// An energy scan's result: per channel `(channel, average, peak)`;
-    /// `light`: the periodic light scan's.
-    pub fn scan(&mut self, channels: &[(u8, u8, u8)], light: bool) {
-        let now = self.now();
-        self.scan_at(channels, light, now);
-    }
-
-    /// [`scan`](Self::scan) at `now`.
-    pub fn scan_at(&mut self, channels: &[(u8, u8, u8)], light: bool, now: u32) {
-        let mut s = Scan { at: now, light, mask: 0, avg: [0; 16], max: [0; 16] };
-        for &(c, avg, max) in channels.iter().filter(|c| (11..=26).contains(&c.0)) {
-            let k = usize::from(c - 11);
-            (s.avg[k], s.max[k]) = (avg, max);
-            s.mask |= 1 << c;
-        }
-        if s.mask == 0 {
-            return;
-        }
-        if self.scans.len() >= self.hours {
-            self.scans.remove(0);
-        }
-        if self.scans.capacity() == 0 {
-            self.scans.reserve_exact(self.hours);
-        }
-        self.scans.push(s);
-    }
-
-    /// The counters' deltas over the ring's samples (an NCP that restarted
-    /// counts from 0 again), and the span they cover, s.
-    fn deltas(&self) -> ([Option<u32>; NK], u32) {
-        let mut d: [Option<u32>; NK] = [None; NK];
-        for w in self.samples.windows(2) {
-            for (k, x) in d.iter_mut().enumerate() {
-                let (a, b) = (w[0].v[k], w[1].v[k]);
-                if a == ABSENT || b == ABSENT {
-                    continue;
-                }
-                let inc = if b >= a { b - a } else { b };
-                *x = Some(x.unwrap_or(0).saturating_add(inc));
-            }
-        }
-        let span = match (self.samples.first(), self.samples.last()) {
-            (Some(a), Some(b)) => b.at - a.at,
-            _ => 0,
-        };
-        (d, span)
     }
 
     /// The network's score (see `docs/network-health.md`): 100 less each
@@ -957,57 +725,20 @@ impl Health {
     /// [`score`](Self::score) at `now`.
     pub fn score_at(&self, channel: Option<u8>, now: u32) -> Score {
         let mut r = Vec::new();
-        let mut add = |code, penalty, value| r.push(Reason { code, penalty, value });
+        let mut add = |code: &'static str, penalty: u8, value: u32| r.push(Reason { code, penalty, value });
         let weak = self.weak_at(now) as u32;
         if weak > 0 {
             add("weak_links", (8 * weak).min(40) as u8, weak);
         }
-        let (d, _) = self.deltas();
-        let share = |a: usize, b: usize, min: u32| match (d[a], d[b]) {
-            (Some(x), Some(t)) if t >= min => Some(pct(x, t)),
-            _ => None,
-        };
-        if let Some(p) = share(K_MAC_FAIL, K_MAC_TX, 100).filter(|p| *p >= 5) {
-            add("mac_tx_failures", if p >= 15 { 20 } else { 10 }, p);
-        }
-        if let (Some(ok), Some(no)) = (d[K_HUB_OK], d[K_HUB_FAIL])
-            && ok + no >= 20
-            && pct(no, ok + no) >= 5
-        {
-            let p = pct(no, ok + no);
-            add("delivery_failures", if p >= 20 { 20 } else { 10 }, p);
-        }
-        if let Some(p) = share(K_RX_RETX, K_RX, 100).filter(|p| *p >= 5) {
-            add("lost_acks", 5, p);
-        }
-        if let Some(p) = share(K_CCA, K_MAC_TX, 100).filter(|p| *p >= 10) {
-            add("cca_failures", 10, p);
-        }
-        for (k, code) in [(K_REPLAY, "replay_drops"), (K_DECRYPT, "decrypt_failures")] {
-            if let Some(n) = d[k].filter(|n| *n >= 10) {
-                add(code, 5, n);
-            }
-        }
-        if let Some((_, t)) = &self.tables {
-            let full = |n: Option<u16>, max: Option<u16>| Some(pct(u32::from(n?), u32::from(max.filter(|m| *m > 0)?)));
-            if let Some(p) = full(t.routes, t.routes_max).filter(|p| *p >= 90) {
-                add("route_table_full", 10, p);
-            }
-            if let Some(p) = full(t.children, t.children_max).filter(|p| *p >= 90) {
-                add("child_table_full", 5, p);
-            }
-        }
-        let window = self.window_s();
-        if let Some(c) = channel.filter(|c| (11..=26).contains(c))
-            && let Some(s) = self.scans.iter().rev().find(|s| s.mask & (1 << c) != 0 && now.saturating_sub(s.at) < window)
-            && s.avg[usize::from(c - 11)] >= 128
-        {
-            add("channel_energy", 10, u32::from(s.avg[usize::from(c - 11)]));
-        }
+        #[cfg(feature = "health-extras")]
+        self.extra_reasons(channel, now, &mut add);
+        #[cfg(not(feature = "health-extras"))]
+        let _ = channel;
         let rejoins: u32 = (0..self.devs.len()).map(|i| self.sum(i, now).rejoins).sum();
         if rejoins >= 5 {
             add("rejoins", 5, rejoins);
         }
+        let window = self.window_s();
         let resets = self.ncp_resets.iter().filter(|t| now.saturating_sub(**t) < window).count() as u32;
         if resets > 0 {
             add("ncp_resets", 10, resets);
@@ -1044,20 +775,13 @@ fn opt<T: std::fmt::Display>(w: &mut Jw, k: &str, v: Option<T>) {
 
 impl Health {
     /// One device's object: its summary over the ring's hours (and with
-    /// `detail` every hour's bucket).
+    /// `detail` its totals and, with `health-extras`, every hour's
+    /// bucket). Its name, address and last seen are the device list's.
     fn write_device(&self, w: &mut Jw, m: &Member, v: &View<'_>, now: u32, detail: bool) {
         w.obj().key("device").str(&m.id);
         if detail {
-            w.key("time").num(v.now_s).key("hours").num(self.hours);
+            w.key("time").num(v.now_s);
         }
-        w.opt_str("name", m.name.as_deref());
-        opt(w, "nwk", m.nwk);
-        w.key("role").str(m.role).key("sleepy").num(m.sleepy).key("available").num(m.available);
-        w.key("last_seen");
-        match m.last_seen {
-            Some(t) => w.num(t),
-            None => w.null(),
-        };
         let Some(i) = self.find(m.ieee) else {
             w.key("tracked").num(false).key("weak_link").num(false).key("reasons").arr().end_arr().end_obj();
             return;
@@ -1114,30 +838,14 @@ impl Health {
         if detail {
             w.key("totals").obj().key("route_changes").num(d.routes);
             w.key("sent").num(d.sent).key("failed").num(d.failed).end_obj();
-            // Seconds since the newest hour began: hour k (0 the oldest)
-            // began (hours − 1 − k) × 3600 s before that.
-            w.key("hour_age_s").num(now % HOUR_S).key("hours").arr();
-            for b in self.hours_of(i, now) {
-                let Some(b) = b else {
-                    w.null();
-                    continue;
-                };
-                w.obj().key("frames").num(b.frames);
-                if let Some(a) = b.lqi_avg() {
-                    w.key("lqi").arr().num(b.lqi_min).num(a).num(b.lqi_max).end_arr();
-                }
-                if let Some(a) = b.rssi_avg() {
-                    w.key("rssi").arr().num(b.rssi_min).num(a).num(b.rssi_max).end_arr();
-                }
-                w.key("routes").num(b.routes).key("rejoins").num(b.rejoins).key("sent").num(b.sent).key("failed").num(b.failed);
-                w.end_obj();
-            }
-            w.end_arr();
+            #[cfg(feature = "health-extras")]
+            self.write_hours(w, i, now);
         }
         w.end_obj();
     }
 
-    /// `score`, `grade`, `reasons`, `network`, `counters`, `energy`.
+    /// `score`, `grade`, `reasons`, `network` (with `health-extras`:
+    /// `counters`, `energy`).
     fn write_network(&self, w: &mut Jw, v: &View<'_>, now: u32) {
         let s = self.score_at(v.channel, now);
         w.key("score").num(s.score).key("grade").str(s.grade()).key("reasons").arr();
@@ -1150,52 +858,11 @@ impl Health {
         w.key("network").obj().key("devices").num(v.members.len()).key("routers").num(count(&|m| m.role == "router"));
         w.key("end_devices").num(count(&|m| m.role == "end_device")).key("sleepy").num(count(&|m| m.sleepy));
         w.key("unavailable").num(count(&|m| !m.available)).key("weak_links").num(weak);
-        if let Some((at, t)) = &self.tables {
-            w.key("tables").obj().key("age_s").num(now.saturating_sub(*at));
-            for (k, x) in [
-                ("neighbors", t.neighbors),
-                ("neighbors_max", t.neighbors_max),
-                ("routers", t.routers),
-                ("children", t.children),
-                ("children_max", t.children_max),
-                ("routes", t.routes),
-                ("routes_max", t.routes_max),
-            ] {
-                opt(w, k, x);
-            }
-            w.end_obj();
-        }
+        #[cfg(feature = "health-extras")]
+        self.write_tables(w, now);
         w.end_obj();
-        let (d, span) = self.deltas();
-        w.key("counters").obj();
-        if let Some(last) = self.samples.last() {
-            w.key("age_s").num(now.saturating_sub(last.at)).key("window_s").num(span).key("items").arr();
-            for (k, (key, _)) in COUNTERS.iter().enumerate() {
-                if last.v[k] == ABSENT {
-                    continue;
-                }
-                w.obj().key("key").str(key).key("value").num(last.v[k]);
-                opt(w, "delta", d[k]);
-                w.end_obj();
-            }
-            w.end_arr();
-        }
-        w.end_obj();
-        w.key("energy").obj();
-        opt(w, "channel", v.channel);
-        w.key("light_scan_h").num(self.light_scan_h).key("scans").arr();
-        for s in &self.scans {
-            w.obj().key("age_s").num(now.saturating_sub(s.at)).key("light").num(s.light);
-            for (k, a) in [("channels", &s.avg), ("max", &s.max)] {
-                w.key(k).arr();
-                for (c, e) in a.iter().enumerate() {
-                    if s.mask & (1 << (c + 11)) != 0 { w.num(e) } else { w.null() };
-                }
-                w.end_arr();
-            }
-            w.end_obj();
-        }
-        w.end_arr().end_obj();
+        #[cfg(feature = "health-extras")]
+        self.write_counters_energy(w, v, now);
     }
 
     /// The `network/health` result frame for request `id`: the network,
@@ -1207,9 +874,14 @@ impl Health {
         self.reply_at(id, v, offset, limit, max_bytes, now)
     }
 
-    /// [`reply`](Self::reply) at `now`.
+    /// [`reply`](Self::reply) at `now`. The devices are written into the
+    /// frame itself: the one that goes past the limit is taken back.
     pub fn reply_at(&self, id: u64, v: &View<'_>, offset: usize, limit: Option<usize>, max_bytes: usize, now: u32) -> Result<String, ApiError> {
-        let mut w = Jw::result(id, 2048)?;
+        let total = v.members.len();
+        let start = offset.min(total);
+        let end = limit.map_or(total, |l| start.saturating_add(l).min(total));
+        // The frame reserved once: the limit and the device taken back.
+        let mut w = Jw::result(id, (2048 + 640 * (end - start)).min(max_bytes + 1024))?;
         w.obj().key("time").num(v.now_s).key("hours").num(self.hours).key("capacity").num(self.cap);
         w.key("tracked").num(self.devs.len()).key("evicted").num(self.evicted).key("ram_bytes").num(self.ram_bytes());
         self.write_network(&mut w, v, now);
@@ -1218,31 +890,25 @@ impl Health {
             w.str(n);
         }
         w.end_arr();
-        let total = v.members.len();
-        let start = offset.min(total);
-        let end = limit.map_or(total, |l| start.saturating_add(l).min(total));
-        // Room for the devices: what the rest leaves, less the tail.
-        let room = max_bytes.saturating_sub(w.len() + 96);
-        let mut devices = Jw::value(room.min(512 * (end - start) + 16))?;
-        devices.arr();
-        let mut next = None;
+        w.key("total").num(total).key("offset").num(start).key("devices").arr();
+        let mut next = (end < total).then_some(end);
+        // The tail (`],"next":…}}`) after the devices.
+        let room = max_bytes.saturating_sub(32);
         for (k, m) in v.members[start..end].iter().enumerate() {
-            let mut one = Jw::value(640)?;
-            self.write_device(&mut one, m, v, now, false);
-            let one = one.finish_value()?;
-            if k > 0 && devices.len() + one.len() + 2 > room {
+            let mark = w.mark();
+            self.write_device(&mut w, m, v, now, false);
+            if k > 0 && (w.len() > room || w.is_oom()) {
+                w.rollback(mark);
                 next = Some(start + k);
                 break;
             }
-            devices.raw(&one);
         }
-        devices.end_arr();
-        w.key("total").num(total).key("offset").num(start).key("next");
-        match next.or((end < total).then_some(end)) {
+        w.end_arr().key("next");
+        match next {
             Some(n) => w.num(n),
             None => w.null(),
         };
-        w.key("devices").raw(&devices.finish_value()?).end_obj();
+        w.end_obj();
         w.finish()
     }
 
@@ -1276,17 +942,8 @@ mod tests {
     const B: u64 = 0x5A52_5300_0000_00B2;
     const C: u64 = 0x5A52_5300_0000_00C3;
 
-    fn member(ieee: u64, nwk: u16, role: &'static str) -> Member {
-        Member {
-            ieee,
-            id: hub_devices::hub::zigbee_id(ieee),
-            name: Some(format!("Device {:02x}", ieee & 0xFF)),
-            nwk: Some(nwk),
-            role,
-            sleepy: role == "end_device",
-            available: true,
-            last_seen: Some(1_700_000_000.0),
-        }
+    fn member(ieee: u64, role: &'static str) -> Member {
+        Member { ieee, id: hub_devices::hub::zigbee_id(ieee), role, sleepy: role == "end_device", available: true }
     }
 
     fn view<'a>(members: &'a [Member]) -> View<'a> {
@@ -1451,7 +1108,9 @@ mod tests {
         assert!(t.find(B).is_none());
     }
 
+    #[cfg(feature = "health-extras")]
     fn sampled(pairs: &[(&'static str, u32)], hub: (u64, u64)) -> Sampled {
+        use hub_coord::{Diagnostics, TablesRead};
         let d = Diagnostics {
             counters: pairs.iter().enumerate().map(|(k, (n, v))| hub_coord::DiagCounter { id: k as u16, group: "mac", name: Some(n), value: *v }).collect(),
             ..Diagnostics::default()
@@ -1462,8 +1121,10 @@ mod tests {
 
     /// The counters of any backend under one key (EmberZNet's summed),
     /// their deltas across an NCP restart, and the samples an hour apart.
+    #[cfg(feature = "health-extras")]
     #[test]
     fn counters_by_key_and_their_deltas() {
+        use extras::{ABSENT, K_CCA, K_MAC_FAIL, K_MAC_TX, K_RX, K_RX_RETX};
         let ezsp = sampled(&[("mac_tx_unicast_success", 90), ("mac_tx_unicast_failed", 10), ("mac_tx_broadcast", 5)], (0, 0));
         assert_eq!((ezsp.v[K_MAC_TX], ezsp.v[K_MAC_FAIL], ezsp.v[K_RX_RETX]), (105, 10, ABSENT));
         let mut t = Health::new(4, 6);
@@ -1472,7 +1133,7 @@ mod tests {
         t.sample_at(&zrhp(150, 2, 1, 200), 120);
         // Less than an hour after the one before the newest: replaces it.
         t.sample_at(&zrhp(200, 3, 2, 300), 600);
-        assert_eq!(t.samples.iter().map(|s| s.at).collect::<Vec<_>>(), [60, 600]);
+        assert_eq!(t.x.samples.iter().map(|s| s.at).collect::<Vec<_>>(), [60, 600]);
         t.sample_at(&zrhp(300, 4, 3, 400), 3700);
         // The NCP restarted: its counters start from 0.
         t.sample_at(&zrhp(50, 40, 30, 60), 7300);
@@ -1485,11 +1146,12 @@ mod tests {
         for h in 3..20 {
             t.sample_at(&zrhp(400, 4, 3, 400), h * HOUR_S + 100);
         }
-        assert_eq!(t.samples.len(), 7);
-        assert!(t.samples.capacity() <= 7);
+        assert_eq!(t.x.samples.len(), 7);
+        assert!(t.x.samples.capacity() <= 7);
     }
 
     /// The score: 100 less each reason's penalty, with the reasons.
+    #[cfg(feature = "health-extras")]
     #[test]
     fn the_score_and_its_reasons() {
         let mut t = Health::new(8, 24);
@@ -1550,13 +1212,13 @@ mod tests {
         let mut members = Vec::new();
         for n in 0..256u64 {
             let ieee = 0x5A52_5300_0001_0000 | n;
-            members.push(member(ieee, 0x1000 + n as u16, if n % 3 == 0 { "router" } else { "end_device" }));
+            members.push(member(ieee, if n % 3 == 0 { "router" } else { "end_device" }));
             for h in 0..24 {
                 t.frame_at(ieee, 0x1000 + n as u16, Some((n % 200) as u8 + 30), Some(-60 - (n % 30) as i8), Some(0x1000), Some(h % 3 + 1), h * HOUR_S);
             }
             t.delivery_at(ieee, n % 7 != 0, 23 * HOUR_S);
         }
-        members.push(member(0x5A52_5300_0002_0000, 0x2000, "router"));
+        members.push(member(0x5A52_5300_0002_0000, "router"));
         events(&mut t, Some(15), 23 * HOUR_S + 1);
         let limit = hub_core::resources::Resources::for_psram(1).health_reply_bytes();
         let v = view(&members);
@@ -1592,13 +1254,32 @@ mod tests {
         assert_eq!((&r["result"]["devices"][0]["tracked"], &r["result"]["devices"][0]["weak_link"]), (&json!(false), &json!(false)));
         // Without PSRAM: 24 devices of 6 hours fit 12 KiB in one page.
         let mut small = Health::new(24, 6);
-        for m in &members[..24] {
-            small.frame_at(m.ieee, m.nwk.unwrap(), Some(100), Some(-70), None, Some(1), 0);
+        for (n, m) in members[..24].iter().enumerate() {
+            small.frame_at(m.ieee, 0x1000 + n as u16, Some(100), Some(-70), None, Some(1), 0);
         }
         let limit = hub_core::resources::Resources::NO_PSRAM.health_reply_bytes();
         let text = small.reply_at(7, &view(&members[..24]), 0, None, limit, 10).unwrap();
         assert!(text.len() <= limit, "{} B", text.len());
         assert_eq!(parse(&text)["result"]["next"], J::Null);
+        // The page is written once: the frame's buffer stays near the limit.
+        let text = small.reply_at(7, &view(&members), 0, None, limit, 10).unwrap();
+        assert!(text.capacity() <= limit + 1024, "{} B for {limit}", text.capacity());
+    }
+
+    /// Without `health-extras` the replies leave out the counters, the
+    /// energy and a device's hours.
+    #[test]
+    fn the_extras_come_with_their_feature() {
+        let mut t = Health::new(4, 6);
+        t.frame_at(A, 0x1111, Some(100), Some(-60), None, None, 10);
+        let members = [member(A, "router")];
+        let v = view(&members);
+        let net = parse(&t.reply_at(1, &v, 0, None, 12 * 1024, 20).unwrap());
+        let dev = parse(&t.device_reply_at(2, &members[0], &v, 20).unwrap());
+        let on = cfg!(feature = "health-extras");
+        let has = |v: &J, k: &str| v["result"].get(k).is_some();
+        assert_eq!([has(&net, "counters"), has(&net, "energy"), has(&dev, "hours")], [on; 3]);
+        assert_eq!((&net["result"]["devices"][0]["lqi"], &dev["result"]["totals"]["sent"]), (&json!(100), &json!(0)));
     }
 
     /// A day of a small synthetic network (made-up addresses), for the
@@ -1606,9 +1287,9 @@ mod tests {
     /// coordinator, an end device behind one, a weak link, a router whose
     /// route flaps, a thermostat that rejoins, a lamp whose requests fail,
     /// and a sensor not heard since the start.
-    #[cfg(feature = "zrhp")]
-    fn scenario() -> (Health, crate::paths::Paths, Vec<Member>, u32) {
-        use hub_coord::ApsIndication;
+    #[cfg(all(feature = "zrhp", feature = "health-extras"))]
+    fn scenario() -> (Health, crate::paths::Paths, Vec<Member>, J, u32) {
+        use hub_coord::{ApsIndication, Diagnostics, TablesRead};
         let names = [
             ("Living room plug", "router", false),
             ("Kitchen plug", "router", false),
@@ -1621,18 +1302,16 @@ mod tests {
         ];
         let ieee = |k: usize| 0x5A52_5300_0000_0010 + k as u64;
         let nwk = |k: usize| 0x1A01 + k as u16;
-        let members: Vec<Member> = names
+        let members: Vec<Member> =
+            names.iter().enumerate().map(|(k, (_, role, sleepy))| Member { ieee: ieee(k), id: hub_devices::hub::zigbee_id(ieee(k)), role, sleepy: *sleepy, available: k != 7 }).collect();
+        // The same devices as the device list has them (their names,
+        // addresses and last seen: the web UI's and the screenshots').
+        let list: Vec<J> = names
             .iter()
             .enumerate()
-            .map(|(k, (n, role, sleepy))| Member {
-                ieee: ieee(k),
-                id: hub_devices::hub::zigbee_id(ieee(k)),
-                name: Some(n.to_string()),
-                nwk: Some(nwk(k)),
-                role,
-                sleepy: *sleepy,
-                available: k != 7,
-                last_seen: Some(1_800_000_000.0 - if k == 7 { 90_000.0 } else { 60.0 * k as f64 }),
+            .map(|(k, (n, role, sleepy))| {
+                json!({"id": hub_devices::hub::zigbee_id(ieee(k)), "name": n, "nwk": nwk(k), "role": role, "sleepy": sleepy, "available": k != 7,
+                    "last_seen": 1_800_000_000.0 - if k == 7 { 90_000.0 } else { 60.0 * k as f64 }})
             })
             .collect();
         let mut h = Health::new(32, 24);
@@ -1729,24 +1408,25 @@ mod tests {
         let ch = |base: [u8; 16]| (11u8..=26).zip(base).map(|(c, e)| (c, e, e.saturating_add(40))).collect::<Vec<_>>();
         h.scan_at(&ch([40, 35, 30, 60, 70, 170, 160, 120, 45, 30, 28, 70, 90, 60, 25, 20]), false, 2 * HOUR_S);
         h.scan_at(&ch([42, 33, 31, 58, 65, 180, 150, 110, 40, 33, 30, 75, 95, 55, 22, 24]), true, 20 * HOUR_S);
-        h.light_scan_h = 6;
+        h.set_light_scan_h(6);
         h.evaluate_at(Some(15), end);
-        (h, p, members, end)
+        (h, p, members, J::Array(list), end)
     }
 
-    /// `network/health` and `devices/health` of [`scenario`], as goldens.
-    #[cfg(feature = "zrhp")]
+    /// `network/health` and `devices/health` of [`scenario`], as goldens
+    /// (with the device list for the web UI's test).
+    #[cfg(all(feature = "zrhp", feature = "health-extras"))]
     #[test]
     fn health_goldens() {
-        let (h, mut p, members, now) = scenario();
+        let (h, mut p, members, list, now) = scenario();
         let snap = p.snapshot_at(now);
         let notes = ["the zigbee-rs NCP sends no Route Records yet: route changes are changes of a device's last hop"];
         let v = View { members: &members, paths: Some(&snap), channel: Some(15), now_s: 1_800_000_000.0, notes: &notes };
         let net = parse(&h.reply_at(1, &v, 0, None, 96 * 1024, now).unwrap());
         let dev = parse(&h.device_reply_at(2, &members[5], &v, now).unwrap());
         let r = &net["result"];
-        let weak: Vec<(&str, &J)> =
-            r["devices"].as_array().unwrap().iter().filter(|d| d["weak_link"] == true).map(|d| (d["name"].as_str().unwrap(), &d["reasons"])).collect();
+        let name = |id: &J| list.as_array().unwrap().iter().find(|d| d["id"] == *id).unwrap()["name"].as_str().unwrap();
+        let weak: Vec<(&str, &J)> = r["devices"].as_array().unwrap().iter().filter(|d| d["weak_link"] == true).map(|d| (name(&d["device"]), &d["reasons"])).collect();
         assert_eq!(
             weak,
             [
@@ -1764,6 +1444,7 @@ mod tests {
         crate::baseline::assert_all(vec![
             crate::baseline::check("health/network_health.json", &crate::baseline::json(&net, &["/result/ram_bytes"])),
             crate::baseline::check("health/device_health.json", &crate::baseline::json(&dev, &[])),
+            crate::baseline::check("health/devices.json", &crate::baseline::json(&list, &[])),
         ]);
     }
 

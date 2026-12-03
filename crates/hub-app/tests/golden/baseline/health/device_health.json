@@ -1,7 +1,6 @@
 {
   "id": 2,
   "result": {
-    "available": true,
     "device": "zb:5a52530000000015",
     "failed": 0,
     "frames": 48,
@@ -421,7 +420,6 @@
       "cause": "unknown",
       "how": "secured"
     },
-    "last_seen": 1799999700,
     "lqi": 127,
     "lqi_h": [
       129,
@@ -451,14 +449,11 @@
     ],
     "lqi_max": 139,
     "lqi_min": 110,
-    "name": "Bedroom thermostat",
-    "nwk": 6662,
     "reasons": [
       "rejoins"
     ],
     "rejoins": 3,
     "rejoins_total": 3,
-    "role": "end_device",
     "route": {
       "age_s": 1719,
       "exact": true,
@@ -476,7 +471,6 @@
     "rssi_max": -74,
     "rssi_min": -78,
     "sent": 0,
-    "sleepy": true,
     "time": 1800000000,
     "totals": {
       "failed": 0,
