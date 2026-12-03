@@ -690,7 +690,12 @@ fn on_msg<T: ZigbeeTransport>(sync: &mut Sync, svc: &mut CatalogService, hub: &m
                     run.manifest_done = false;
                     run.planned = false;
                 }
-                Err(e) => run.errors.push(format!("shard-{n:02x}.cbor: {e}")),
+                Err(e) => {
+                    // Not there (no route, the mirror down): the other
+                    // shards wait for their next turn.
+                    run.offline = !e.contains(DIFFERS);
+                    run.errors.push(format!("shard-{n:02x}.cbor: {e}"));
+                }
             }
         }
         Msg::Streamed(sink, r) => match (*sink, r) {
