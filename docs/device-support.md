@@ -1974,17 +1974,17 @@ starts without a chosen mode keeps `full`.
 - **Offline.** A failed run changes nothing the hub has; it is retried
   after 15 min, doubling up to 6 h (a shard at most hourly per device),
   and `catalog/status` `sync.last_error` says why.
-- **Memory on the ESP hubs.** mbedTLS allocates through malloc
-  (`CONFIG_MBEDTLS_DEFAULT_MEM_ALLOC`): blocks above 1 KiB (the TLS record
-  buffers, certificates, the HTTP client's buffers) come from PSRAM, only
-  the small ones from internal RAM. The pinned roots are parsed into
-  esp-tls's global CA store when a download thread starts and freed when it
-  ends. That thread's 16 KiB stack is internal RAM (it writes flash, which a
-  task with its stack in PSRAM must not; the classic ESP32 allows no PSRAM
-  task stacks besides) and exists only while a run downloads; a run starts
-  only with 48 KiB of byte-accessible internal RAM free (and a 16 KiB
-  block), else it fails as offline would. mbedTLS carries only what the
-  download and WPA2/WPA3 need (the updater's trims).
+- **Memory on the ESP hubs.** mbedTLS allocates from PSRAM first
+  (`CONFIG_MBEDTLS_CUSTOM_MEM_ALLOC`, `zrh_espapp::alloc::esp_mbedtls_mem_calloc`;
+  internal RAM only without PSRAM): the TLS session and the parsed roots
+  leave the DRAM alone. The roots are parsed into esp-tls's global CA store
+  when a download thread starts and freed when it ends. That thread's
+  12 KiB stack is internal RAM (it writes flash, which a task with its stack
+  in PSRAM must not; the classic ESP32 allows no PSRAM task stacks besides)
+  and exists only while a run downloads; a run starts only with 36 KiB of
+  byte-accessible internal RAM free (and a 12 KiB block), else it fails as
+  offline would. mbedTLS carries only what the download and WPA2/WPA3 need
+  (the updater's trims).
 - **Times.** `last_check` and `last_update` are Unix seconds, kept only
   while the hub knows the time (SNTP, `hub/time/set`; before, its clock
   counts from the boot); `sync.last_check_age_s` and `last_update_age_s`

@@ -72,7 +72,7 @@ lite = []
 lite-znp = ["lite"]
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(esp32)", "cfg(esp32s3)", "cfg(esp_idf_spiram)", "cfg(esp_idf_esp_coredump_enable_to_flash)"] }
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(esp32)", "cfg(esp32s3)", "cfg(esp_idf_spiram)", "cfg(esp_idf_esp_coredump_enable_to_flash)", "cfg(esp_idf_mbedtls_custom_mem_alloc)"] }
 
 [build-dependencies]
 embuild = "0.33"

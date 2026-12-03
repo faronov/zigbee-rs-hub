@@ -92,10 +92,11 @@ CONFIG_LWIP_TCPIP_TASK_STACK_SIZE=4096
 CONFIG_ESP_WIFI_ENTERPRISE_SUPPORT=n
 CONFIG_MBEDTLS_TLS_CLIENT_ONLY=y
 CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=n
-# mbedTLS allocates through malloc, not from internal RAM only (its
-# default): blocks above SPIRAM_MALLOC_ALWAYSINTERNAL (1 KiB) — the TLS
-# record buffers, certificates — come from PSRAM; Wi-Fi's crypto as well.
-CONFIG_MBEDTLS_DEFAULT_MEM_ALLOC=y
+# mbedTLS allocates from PSRAM first, internal RAM only without PSRAM
+# (zrh_espapp::alloc::esp_mbedtls_mem_calloc), not from internal RAM only
+# (its default; malloc's rule keeps the many blocks up to 1 KiB internal):
+# the TLS session, the parsed roots, Wi-Fi's crypto.
+CONFIG_MBEDTLS_CUSTOM_MEM_ALLOC=y
 # What neither the catalog's download (GitHub's hosts and GitHub Pages:
 # ECDHE with P-256/P-384, AES-GCM, X.509 in DER) nor WPA2/WPA3 needs, as
 # in the updater (firmware/safeboot/sdkconfig.defaults); no certificate

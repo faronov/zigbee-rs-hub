@@ -187,3 +187,27 @@ unsafe impl GlobalAlloc for PreferPsram {
         }
     }
 }
+
+/// mbedTLS's allocator (`CONFIG_MBEDTLS_CUSTOM_MEM_ALLOC`: the S3 and
+/// Dongle-M images, for the catalog's download): PSRAM first, internal RAM
+/// when the module has none or it is full. mbedTLS's own default takes
+/// everything from internal RAM, malloc's rule (its "default" mode) still
+/// every block up to `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL` (1 KiB): a
+/// TLS handshake's and the parsed roots' many small ones, measured at some
+/// 18 KB of the Dongle-M's DRAM besides the download thread's stack. mbedTLS
+/// runs in tasks only (the download thread, Wi-Fi's supplicant), never with
+/// the cache off; ESP-IDF's PSRAM mode (`CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC`)
+/// relies on the same, but has no fallback for a board without PSRAM.
+#[cfg(esp_idf_mbedtls_custom_mem_alloc)]
+#[unsafe(no_mangle)]
+pub extern "C" fn esp_mbedtls_mem_calloc(n: usize, size: usize) -> *mut c_void {
+    let (psram, internal) = (sys::MALLOC_CAP_SPIRAM | sys::MALLOC_CAP_8BIT, sys::MALLOC_CAP_INTERNAL | sys::MALLOC_CAP_8BIT);
+    unsafe { sys::heap_caps_calloc_prefer(n, size, 2, psram, internal) }
+}
+
+/// See [`esp_mbedtls_mem_calloc`].
+#[cfg(esp_idf_mbedtls_custom_mem_alloc)]
+#[unsafe(no_mangle)]
+pub extern "C" fn esp_mbedtls_mem_free(ptr: *mut c_void) {
+    unsafe { sys::heap_caps_free(ptr) }
+}

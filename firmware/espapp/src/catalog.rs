@@ -134,20 +134,18 @@ impl DataFlash for HubData {
 
 /// Byte-accessible internal RAM (DRAM) a download needs free before its
 /// thread starts: the thread's stack ([`FETCH_STACK`], internal: the
-/// download writes flash, and a task whose stack is in PSRAM must not;
-/// the classic ESP32 allows no PSRAM stacks besides) and mbedTLS's small
-/// allocations (`CONFIG_MBEDTLS_DEFAULT_MEM_ALLOC`: malloc's rule, blocks
-/// above `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL` (1 KiB) from PSRAM, among
-/// them the TLS record buffers and the HTTP client's), with room left for
-/// the rest of the hub.
+/// download writes flash, which a task whose stack is in PSRAM must not;
+/// the classic ESP32 allows no PSRAM task stacks besides), a few KiB of
+/// lwIP and esp-tls, and room left for the rest of the hub. mbedTLS takes
+/// PSRAM (`crate::alloc::esp_mbedtls_mem_calloc`).
 #[cfg(feature = "catalog-fetch")]
-pub const FETCH_MIN_INTERNAL: usize = 48 * 1024;
+pub const FETCH_MIN_INTERNAL: usize = 36 * 1024;
 
-/// Stack of the download thread, internal RAM, only while a run downloads
-/// (TLS wants some 10 KiB; the updater's install thread has 16 KiB). Its
-/// high-water mark is logged when the thread ends.
+/// Stack of the download thread, internal RAM, only while a run downloads:
+/// 4.8 KB used on the Dongle-M (TLS to GitHub Pages, a bank streamed into
+/// flash), logged when the thread ends.
 #[cfg(feature = "catalog-fetch")]
-pub const FETCH_STACK: usize = 16 * 1024;
+pub const FETCH_STACK: usize = 12 * 1024;
 
 /// HTTPS with the pinned roots loaded only while a download thread runs
 /// (parsed, they take some KiB), and only when internal RAM has room.
