@@ -63,6 +63,22 @@ install instructions and the list of merged pull requests. A pre-release
     (reserved).
   - [docs/zbbridge-pro.md](docs/zbbridge-pro.md).
 
+- **Smaller images: ESP-IDF features nothing uses are left out** (an audit
+  of every image's sdkconfig; no feature lost). Every hub image and both
+  updaters: no directories, termios or `/dev/null` in the VFS (no file
+  system is mounted; the consoles, Improv and the radio links use the UART
+  driver), log levels fixed at build time (nothing changes them per tag),
+  no events posted from interrupts, no esp_netif traffic events, mbedTLS
+  without GCM's software fallback for non-AES ciphers and without keeping
+  the server's certificate after the handshake, the S3 TLS client without
+  the Digital Signature peripheral (no client certificate). Images with
+  the setup access point: no WPA3 for the soft-AP (the access point is
+  open; the station keeps WPA2 and WPA3). The SLZB-06's image also drops
+  Wi-Fi Enterprise (802.1X; the hub joins with a passphrase), which had
+  linked a TLS server, and takes the Dongle Max's trimmed mbedTLS
+  settings, now shared by the gateway images. App images (CI, against
+  the previous build): __SIZES__. tbr-bridge is unchanged.
+
 - **The Zigbee OTA server writes its JSON as text** (images with OTA: the
   8 MB S3, the Dongle Max, the SLZB-06, the lite edition): the `ota/*`
   results (`ota/status`, `ota/settings/set`, `ota/stream/offer`, the image

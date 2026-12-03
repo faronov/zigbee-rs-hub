@@ -200,13 +200,15 @@ sdkconfig of the lite edition (`firmware/lite/sdkconfig.defaults`, after
 the gateway's and the no-PSRAM profile's): 4 MB DIO flash; no TLS
 (`CONFIG_MBEDTLS_TLS_DISABLED`), no certificate bundle, no Wi-Fi
 Enterprise, WPA3, GCMP, roaming, MBO or 802.11k/v (WPA2-Personal stays);
-4 + 4 Ethernet DMA buffers; 10 lwIP sockets; esp_timer's stack 2.5 KiB.
+4 + 4 Ethernet DMA buffers; 10 lwIP sockets; esp_timer's stack 2.5 KiB;
+from the gateway's settings no directories, termios or `/dev/null` in the
+VFS and no per-tag log levels (nothing uses them).
 
 ## Network: Ethernet or Wi-Fi
 
 In the lite edition one thread runs both, never at once (the SLZB-06's
-no-PSRAM image keeps Ethernet only: its station, with WPA3, Enterprise
-and roaming, takes 45–54 KiB; `Resources::wifi_fallback_min_free` is set
+no-PSRAM image keeps Ethernet only: its station, with WPA3, takes
+45–54 KiB, measured when it also had Wi-Fi Enterprise; `Resources::wifi_fallback_min_free` is set
 for the lite image only):
 
 - Ethernet is preferred. The Ethernet driver starts at boot and stays

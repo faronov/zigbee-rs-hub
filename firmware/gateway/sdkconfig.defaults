@@ -68,6 +68,65 @@ CONFIG_MQTT_TRANSPORT_WEBSOCKET_SECURE=n
 CONFIG_LWIP_SNTP_MAX_SERVERS=3
 CONFIG_LWIP_TCPIP_TASK_STACK_SIZE=4096
 
+# No Wi-Fi Enterprise (802.1X/EAP: the hub joins with a passphrase) and a
+# TLS client only, without what neither the Dongle Max's catalog download
+# (GitHub's hosts and GitHub Pages: ECDHE with P-256/P-384, AES-GCM, X.509
+# in DER) nor WPA2/WPA3 needs, as firmware/hub; no certificate bundle (the
+# download trusts the pinned roots of `hub_update::roots`). The SLZB-06's
+# image has no TLS user but Enterprise's EAP (its TLS client and server
+# were linked); the lite edition has no TLS at all
+# (firmware/lite/sdkconfig.defaults).
+CONFIG_ESP_WIFI_ENTERPRISE_SUPPORT=n
+CONFIG_MBEDTLS_TLS_CLIENT_ONLY=y
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=n
+CONFIG_MBEDTLS_HAVE_TIME_DATE=n
+CONFIG_MBEDTLS_SSL_RENEGOTIATION=n
+CONFIG_MBEDTLS_X509_CRL_PARSE_C=n
+CONFIG_MBEDTLS_X509_CSR_PARSE_C=n
+CONFIG_MBEDTLS_PEM_PARSE_C=n
+CONFIG_MBEDTLS_PEM_WRITE_C=n
+CONFIG_MBEDTLS_ERROR_STRINGS=n
+CONFIG_MBEDTLS_CLIENT_SSL_SESSION_TICKETS=n
+CONFIG_MBEDTLS_SSL_CONTEXT_SERIALIZATION=n
+CONFIG_MBEDTLS_KEY_EXCHANGE_RSA=n
+CONFIG_MBEDTLS_KEY_EXCHANGE_DHE_RSA=n
+CONFIG_MBEDTLS_KEY_EXCHANGE_ECDH_ECDSA=n
+CONFIG_MBEDTLS_KEY_EXCHANGE_ECDH_RSA=n
+CONFIG_MBEDTLS_CCM_C=n
+CONFIG_MBEDTLS_CHACHA20_C=n
+CONFIG_MBEDTLS_POLY1305_C=n
+CONFIG_MBEDTLS_ECP_DP_SECP192R1_ENABLED=n
+CONFIG_MBEDTLS_ECP_DP_SECP224R1_ENABLED=n
+CONFIG_MBEDTLS_ECP_DP_SECP521R1_ENABLED=n
+CONFIG_MBEDTLS_ECP_DP_SECP192K1_ENABLED=n
+CONFIG_MBEDTLS_ECP_DP_SECP224K1_ENABLED=n
+CONFIG_MBEDTLS_ECP_DP_SECP256K1_ENABLED=n
+CONFIG_MBEDTLS_ECP_DP_BP256R1_ENABLED=n
+CONFIG_MBEDTLS_ECP_DP_BP384R1_ENABLED=n
+CONFIG_MBEDTLS_ECP_DP_BP512R1_ENABLED=n
+CONFIG_MBEDTLS_ECP_DP_CURVE25519_ENABLED=n
+# Nor the server's certificate after the handshake (checked during it) or
+# GCM with a cipher other than AES (its software fallback).
+CONFIG_MBEDTLS_SSL_KEEP_PEER_CERTIFICATE=n
+CONFIG_MBEDTLS_GCM_SUPPORT_NON_AES_CIPHER=n
+
+# Size, no feature lost (sdkconfig audit), as firmware/hub: ESP-IDF code
+# nothing here uses. WPA3 (SAE) for the soft-AP (the setup access point is
+# open; the station keeps WPA3). No file system is mounted and no UART is
+# set up through termios (the consoles and the NCP link use the UART
+# driver; stdout still goes through the VFS): no directories, termios or
+# /dev/null in the VFS. Log levels are the build's (nothing calls
+# esp_log_level_set). Nothing posts events from an interrupt or asks
+# esp_netif for traffic events.
+CONFIG_ESP_WIFI_SOFTAP_SAE_SUPPORT=n
+CONFIG_VFS_SUPPORT_DIR=n
+CONFIG_VFS_SUPPORT_TERMIOS=n
+CONFIG_VFS_INITIALIZE_DEV_NULL=n
+CONFIG_LOG_DYNAMIC_LEVEL_CONTROL=n
+CONFIG_LOG_TAG_LEVEL_IMPL_NONE=y
+CONFIG_ESP_EVENT_POST_FROM_ISR=n
+CONFIG_ESP_NETIF_REPORT_DATA_TRAFFIC=n
+
 # Internal RAM is the classic ESP32's limit (docs/dongle-max.md, RAM
 # budget), as in firmware/hub: no IPv6 (no address is ever configured), C
 # printf from ROM without 64-bit/float conversions, assert() without its
