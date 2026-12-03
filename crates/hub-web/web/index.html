@@ -384,10 +384,12 @@ function onEvent(e){
 // Counters (Network card, Settings › Hub) follow joins, removals and re-resolution.
 function cnt(){renderNet();clearTimeout(cnt.h);cnt.h=setTimeout(()=>{if($("#ssys").offsetParent)loadSys()},500)}
 function setNet(n){net=n||{};if(net.time)skew=net.time-Date.now()/1000;if(net.permit_join_s)pjEnd=Date.now()+net.permit_join_s*1000;renderNet();renderSNet();pjTick()}
+// The NCP's firmware and its protocol, named by its backend (Z-Stack's MT version is in its firmware text).
+const ncpFw=c=>c.fw&&c.fw+((p=>p?" · "+p:"")(c.protocol&&{zrhp:"ZRHP "+c.protocol,ezsp:"EZSP "+parseInt(c.protocol)}[c.backend]));
 function renderNet(){
  const n=net,c=n.ncp||{};
  kv($("#net"),[["State",n.state+(n.ownership&&n.ownership!="owned"?" ("+n.ownership+")":"")],["PAN ID",n.pan_id!=null&&hex(n.pan_id,4)],["Coordinator",hub.coordinator_ieee],["Channel",n.channel],["Extended PAN ID",n.ext_pan_id],
-  ["NCP firmware",c.fw&&(c.fw+(c.protocol?" · ZRHP "+c.protocol:""))],["NCP IEEE",c.ieee],["NCP board",c.board],["NCP link",c.baud&&c.baud+" baud"+(c.flow_control?", RTS/CTS":"")],
+  ["NCP firmware",ncpFw(c)],["NCP IEEE",c.ieee],["NCP board",c.board],["NCP link",c.baud&&c.baud+" baud"+(c.flow_control?", RTS/CTS":"")],
   ["Hub API",hub.api_version&&hub.api_version+" · "+Object.keys(devs).length+" devices, "+Object.values(ents).filter(x=>!x.orphaned).length+" entities"]]);
 }
 // Joins, refusals, rejoins, announcements and leaves, newest first; a known
@@ -862,10 +864,20 @@ function loadFw(){$("#gfn").textContent="";$("#gfc").classList.toggle("hide",!ha
 function loadNcp(){if(has("ncp_update"))call("ncp/update/status").then(n=>{gnc=n;const b=n.backend||{},u=n.update||{},i=n.image,j=n.job||{};$("#gnt").textContent="Zigbee radio firmware ("+gnChip()+")";
  kv($("#gnc"),[["Backend",b.running&&b.running+" ("+b.why+")"],["NCP",b.found],["Stored image",i&&(i.kind=="zrhp"?"zigbee-rs "+i.fw:i.kind+(i.app_version?" "+i.app_version:""))+", "+i.size+" B"+(i.known?" ("+i.known+")":"")],["Flashing",j.running&&j.phase+", "+Math.round(j.sent*100/(j.total||1))+" %"],["Last update",u.message],["Network",u.restore&&u.restore!="none"&&u.restore+(u.restore_message?": "+u.restore_message:"")]]);
  $("#gnr").classList.toggle("hide",!n.restore_offered);if(j.running)setTimeout(loadNcp,2000)}).catch(()=>{})}
-async function gnUp(u,sha256){const p=$("#gnp");await call("ncp/update/begin",{size:u.length,sha256});
+// A release's whole-flash (merged) image: its partition table at 0x8000 (magic AA 50) and an ESP image (E9) at 0
+// (the S3, the H2) or 0x1000 (the classic ESP32). Taken apart: the app (ota_0, else factory) and, with a bootloader
+// at 0, the bootloader and the table, each as long as its ESP image header says. null for any other file.
+function unmerge(u){if(u.length<0x9000||u[0x8000]!=0xAA||u[0x8001]!=0x50||u[0]!=0xE9&&u[0x1000]!=0xE9)return null;
+ const d=new DataView(u.buffer,u.byteOffset),L=o=>d.getUint32(o,true),len=o=>{let p=o+24;for(let n=u[o+1];n--;)p+=8+L(p+4);return((p+16)&~15)-o+(u[o+23]?32:0)};
+ let a,f;for(let o=0x8000;o<0x8C00&&u[o]==0xAA&&u[o+1]==0x50;o+=32)if(!u[o+2])u[o+3]==0x10?a=L(o+4):u[o+3]||(f=L(o+4));a=a??f;
+ if(a==null||u[a]!=0xE9)throw Error("a whole-flash image without an app: choose the release's …-app.bin file");
+ return{app:u.subarray(a,a+len(a)),bootloader:u[0]==0xE9?u.subarray(0,len(0)):null,table:u.subarray(0x8000,0x8C00)}}
+async function gnUp(u,sha256,part){const p=$("#gnp");await call("ncp/update/begin",{size:u.length,sha256,part});
  for(let at=0;at<u.length;at+=4096){await call("ncp/update/chunk",{offset:at,data:b64(u.subarray(at,at+4096))});p.textContent=Math.round(Math.min(at+4096,u.length)*100/u.length)+" %"}
  const r=await call("ncp/update/end");p.textContent="";loadNcp();return r}
-$("#gnu").onclick=e=>{const f=$("#gnf").files[0];if(f)busy(e.target,f.arrayBuffer().then(b=>gnUp(new Uint8Array(b))).then(r=>toast(r.note))).catch(x=>{$("#gnp").textContent="";toast(x.message)})};
+// A merged image goes up as its parts: the app first (it starts a new set), then the bootloader and the table.
+$("#gnu").onclick=e=>{const f=$("#gnf").files[0];if(f)busy(e.target,f.arrayBuffer().then(async b=>{const u=new Uint8Array(b),m=unmerge(u);if(!m)return gnUp(u);
+ const r=await gnUp(m.app);if(m.bootloader)await gnUp(m.bootloader,void 0,"bootloader");await gnUp(m.table,void 0,"partition_table");r.note="whole-flash image: its app, bootloader and partition table uploaded";return r}).then(r=>toast(r.note))).catch(x=>{$("#gnp").textContent="";toast(x.message)})};
 $("#gnb").onclick=e=>{const i=gnc.image;if(!i)return toast("Upload an image first");const z=i.kind=="zrhp";
  if(confirm("Flash "+(z?"zigbee-rs "+i.fw:"this "+i.kind+" image (not a zigbee-rs NCP)")+" onto the "+gnChip()+"? The network is backed up first; the hub restarts on the new firmware."))busy(e.target,act("ncp/update/start",{confirm:true,foreign:!z}).then(()=>{toast("Flashing…");loadNcp()})).catch(()=>{})};
 $("#gnr").onclick=e=>{if(confirm("Put the network kept before the update onto the NCP?"))busy(e.target,act("ncp/update/restore",{confirm:true}).then(()=>setTimeout(loadNcp,3000))).catch(()=>{})};
@@ -876,7 +888,8 @@ $("#gfb").onclick=e=>{const f=$("#gff").files[0];if(!f)return;
 // gateway:start
  if(gfw.replaces_stock&&!$("#gfs").checked)return toast("This update replaces SONOFF's firmware: tick the box first");
 // gateway:end
- if(confirm("Update the hub with "+f.name+" and reboot into it?"))busy(e.target,gfw.method=="safeboot"?sbRun({for:"upload"},f):f.arrayBuffer().then(b=>gfUp(new Uint8Array(b)))).catch(gfErr)};
+ // A whole-flash (merged) image: only its app goes up.
+ if(confirm("Update the hub with "+f.name+" and reboot into it?"))busy(e.target,f.arrayBuffer().then(b=>{const u=new Uint8Array(b),m=unmerge(u),a=m?m.app:u;return gfw.method=="safeboot"?sbRun({for:"upload"},new Blob([a])):gfUp(a)})).catch(gfErr)};
 const gfErr=x=>{$("#gfp").textContent="";toast(x.message)},sleep=ms=>new Promise(r=>setTimeout(r,ms));
 // The safeboot layout (docs/safeboot.md): the hub reboots into its updater, which takes the upload (or downloads the
 // signed release) on the same address; this page follows the updater's status until the hub is back, then reloads.

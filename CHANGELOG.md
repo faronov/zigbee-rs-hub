@@ -26,11 +26,16 @@ install instructions and the list of merged pull requests. A pre-release
 - **Setup without a network.** A hub with no network address 30 s after
   boot (2 min with Wi-Fi credentials stored) opens an open setup access
   point `zrh-<board>-XXXX` with a page at `http://192.168.71.1/`: pick a
-  Wi-Fi network, or **Ethernet only**; the API token is shown there too.
-  Nothing changes and no token is shown before a press of the hub's
-  button (the S3's BOOT button; or `setup confirm` on the USB console)
-  after the page asked; two pages asking at once void each other. The web
-  UI and the API refuse requests through the access point. It closes a
+  Wi-Fi network, or **Ethernet only**. The access point is open (the
+  Wi-Fi password crosses it unencrypted: set up nearby and briefly), so
+  each change needs a confirmation on the hub after the page asked: the
+  button held 3–10 s (the S3's BOOT button; a short press stays permit
+  join) or `setup confirm` on the USB console; one confirmation, one
+  change within 2 minutes, for the page and the device (address and DHCP
+  lease's MAC) that asked; two pages asking at once void each other. The
+  API token never crosses the access point (USB console `token`). Scans
+  at most every 30 s, never while the station connects. The web UI and the
+  API refuse requests through the access point. It closes a
   minute after the network is up. The lite edition opens it only while
   Ethernet is down, on its Wi-Fi fallback's driver and heap check (soft-AP
   support is back in its sdkconfig: about 44 KB of flash); the SLZB-06's
@@ -50,6 +55,16 @@ install instructions and the list of merged pull requests. A pre-release
   editor in it as **Device definitions**. Fewer other products' names in
   the page's text (kept where the feature is about them: the migration,
   the MQTT bridge's topics, the pictures' site).
+- **Whole-flash (merged) images** in the web UI's uploads: Settings ›
+  Zigbee radio firmware takes a release's `…-merged.bin` apart (the H2's
+  app, bootloader and partition table, each as long as its image header
+  says) and Settings › Firmware uploads only its app; the hub's refusal of
+  one (an app larger than its slot, an image without an application
+  description) says to choose the release's `…-app.bin` or Install from
+  GitHub.
+- The Network card names the NCP's protocol by its backend (`network/info`
+  `ncp.backend`, API 1.11): `ZRHP 2.7`, `EZSP 13`, none for Z-Stack (its MT
+  version is in its firmware text), no longer "ZRHP" on every radio.
 - **Settings › Firmware** is there on every hub: upload a firmware file and
   check for an update where the image updates itself; on the lite
   edition's 0.5.0 interim table it explains that one USB install of the

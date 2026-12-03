@@ -1062,7 +1062,8 @@ fn groups_and_permit_join() {
 
 /// `hub/info` `maintenance` lists only what the backend runs (API 1.11:
 /// the web UI hides the rest): Green Power on the zigbee-rs NCP only, the
-/// beacon scan where the NCP has one (not Z-Stack's ZNP).
+/// beacon scan where the NCP has one (not Z-Stack's ZNP); `network/info`
+/// names the backend whose protocol version `ncp.protocol` is.
 #[test]
 fn maintenance_lists_what_the_backend_runs() {
     for &kind in ALL {
@@ -1076,6 +1077,10 @@ fn maintenance_lists_what_the_backend_runs() {
         });
         assert_eq!(maintenance.contains(&json!("green_power")), kind == Kind::Zrhp, "{kind:?}: {maintenance:?}");
         assert_eq!(maintenance.contains(&json!("active_scan")), matches!(kind, Kind::Zrhp | Kind::Ezsp), "{kind:?}: {maintenance:?}");
+        // `network/info` `ncp.backend` names whose `protocol` it is.
+        let info = call(&rig.app, sid, &rx, 2, json!({"type": "network/info"}));
+        let want = format!("{kind:?}").to_lowercase();
+        assert_eq!(ok(&info)["ncp"]["backend"].as_str(), Some(want.as_str()), "{kind:?}: {info}");
         rig.finish();
     }
 }

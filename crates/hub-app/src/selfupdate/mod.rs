@@ -240,7 +240,12 @@ impl Firmware {
         let mut i = self.inner();
         let t = i.slot.target().ok_or_else(|| err("unsupported", "no other app slot to update into"))?;
         if size < 1024 || size > u64::from(t.size) {
-            return Err(err("invalid_value", format!("size {size}: the {} slot holds {} bytes", t.label, t.size)));
+            let hint = if size > u64::from(t.size) {
+                ": a whole-flash (merged) image? Choose the release's …-app.bin file (the web UI takes a merged image apart by itself)"
+            } else {
+                ""
+            };
+            return Err(err("invalid_value", format!("size {size}: the {} slot holds {} bytes{hint}", t.label, t.size)));
         }
         if i.slot.trial() == Trial::Pending {
             return Err(err(

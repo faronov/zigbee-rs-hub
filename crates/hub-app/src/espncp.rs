@@ -53,6 +53,10 @@ pub const NCP_PRODUCT: &[u8] = b"zigbee-rs-ncp";
 /// The Thread BR board build's `SYS_GET_INFO.board`.
 pub const NCP_BOARD: &[u8] = b"esp-thread-br-zigbee-gw";
 
+/// Said when an app upload looks like a release's whole-flash image.
+pub const MERGED_HINT: &str = ": a whole-flash (merged) image? Choose the release's …-app.bin file (the web UI takes a merged \
+     image apart by itself), or use Install from GitHub";
+
 /// `ota_0` of the zigbee-rs H2 NCP layout for a flash size: 1 920 KiB on
 /// 4 MB, 896 KiB on 2 MB.
 pub fn app_slot(flash_size: u32) -> u32 {
@@ -217,9 +221,12 @@ impl Staging {
             Part::Otadata => (OTADATA_SIZE, OTADATA_SIZE),
         };
         if size < min || size > max {
+            // A file larger than the H2's whole app slot is most likely a
+            // release's whole-flash image (`…-merged.bin`, 4 MiB).
+            let hint = if part == Part::App && size > max { MERGED_HINT } else { "" };
             return Err(refuse(
                 if size > max { "too_large" } else { "invalid_value" },
-                format!("{} of {size} B: {min} to {max} bytes", part.as_str()),
+                format!("{} of {size} B: {min} to {max} bytes{hint}", part.as_str()),
             ));
         }
         self.upload = None;
@@ -290,7 +297,10 @@ impl Staging {
                 up.app = Some(AppInfo { kind, version: app.version.as_str().to_string(), project });
                 Ok(())
             }
-            (Part::App, None) => Err(refuse("unsupported", "app: an ESP image without an application description (a bootloader?)")),
+            (Part::App, None) => Err(refuse(
+                "unsupported",
+                format!("app: an ESP image without an application description (a bootloader?){MERGED_HINT}"),
+            )),
             (_, Some(app)) => Err(refuse(
                 "unsupported",
                 format!("bootloader: an application ({} {}), not a bootloader", app.project.as_str(), app.version.as_str()),
@@ -515,8 +525,12 @@ mod tests {
         let e = upload(&mut s, Part::App, &usj).unwrap_err();
         assert!(e.message.contains("for another board"), "{e:?}");
         assert!(s.app().is_none());
-        // Too large for ota_0.
-        assert_eq!(s.begin(Part::App, 0x1E_0001, None, 0x1E_0000).unwrap_err().code, "too_large");
+        // Too large for ota_0: a release's merged image (4 MiB) says what to
+        // upload instead.
+        let e = s.begin(Part::App, 0x40_0000, None, 0x1E_0000).unwrap_err();
+        assert_eq!(e.code, "too_large");
+        assert!(e.message.contains("whole-flash (merged) image") && e.message.contains("-app.bin"), "{e:?}");
+        assert!(!s.begin(Part::Otadata, 0x4000, None, 0x1E_0000).unwrap_err().message.contains("merged"));
         // A SHA-256 that differs.
         let app = br_ncp(9000);
         s.begin(Part::App, 9000, Some([0; 32]), 0x1E_0000).unwrap();
