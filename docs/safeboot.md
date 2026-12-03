@@ -46,8 +46,10 @@ What the 4 MB layout leaves out, to fit the updater:
   HTTPS download and the signature check.
 - **The catalog is on demand only.** No converter banks (the curated bank
   is 2 × 576 KiB on 8 MB): definitions are fetched one by one when a
-  device needs one, through Home Assistant or the web UI, with the generic
-  fallback until then.
+  device needs one, through Home Assistant or the web UI (the hub asks:
+  `catalog/missing`, the event `definition_needed`; no TLS in this image),
+  with the generic fallback until then. The 8 MB image holds the full
+  catalog and downloads it itself (device-support 9.6).
 - **`remote-radio` off** (the board has its own H2), as are EZSP and ZNP.
 - **The JSON device records of 0.4.x are read** (`json-migration`, 58 KB
   here) and stored compact by the first registry sweep, as on 8 MB and
@@ -164,7 +166,7 @@ NVS, so a reset starts it again.
 
 - **Trust:** the TLS roots GitHub's hosts chain to, and Let's Encrypt's
   next roots (ISRG Root YR and YE) for a chain change in the field
-  (`firmware/safeboot/certs/`, loaded into esp-tls's global CA store; no
+  (`crates/hub-update/certs/`, shared with the hubs' own catalog download; loaded into esp-tls's global CA store; no
   ESP-IDF bundle in the image), and the release
   manifest's Ed25519 signature against `keys/release-manifest-ed25519.pub.pem`
   (compiled in; keys/README.md). An updater with a key refuses an unsigned

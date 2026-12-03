@@ -190,9 +190,16 @@ fn run(cfg: &Config, signals: libc::sigset_t) -> Result<bool, String> {
         MemData::file(&catalog_file, CATALOG_BYTES)
             .map_err(|e| format!("{}: {e}", catalog_file.display()))?,
     );
+    // The full catalog by default; downloaded by the hub itself (HTTPS
+    // with the pinned roots) unless built without `https` (MIPS).
     let catalog = CatalogSetup {
-        flash: Arc::new(Mutex::new(flash)),
         extra_keys: cfg.catalog_key.into_iter().collect(),
+        #[cfg(feature = "https")]
+        fetch: Some(hub_host::https::Https::setup(concat!(
+            "zigbee-rs-hub/",
+            env!("CARGO_PKG_VERSION")
+        ))),
+        ..CatalogSetup::new(Arc::new(Mutex::new(flash)))
     };
     let ota_flash = if cfg.ota_store_mb > 0 {
         let f = data.file("ota.bin");

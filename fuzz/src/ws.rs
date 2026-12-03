@@ -410,10 +410,7 @@ fn start() -> Hub {
     let app = App::start_with(
         ncp.clone(),
         cfg,
-        Some(CatalogSetup {
-            flash: catalog,
-            extra_keys: vec![],
-        }),
+        Some(CatalogSetup::new(catalog)),
     );
     assert!(
         app.wait(Duration::from_secs(30), |s| s.endpoint_registered),

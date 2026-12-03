@@ -9,10 +9,14 @@
 //!   resolver of its `hub_link::TcpLink`).
 //! - [`probe`]: `auto`'s probes on a serial port or a remote radio, and
 //!   what answered as JSON (`--probe`, `hubctl probe`).
+//! - `https` (feature `https`): HTTPS with the pinned roots for the hub's
+//!   own catalog download.
 //! - `simdev`, `simdev_z2m`, `simota` (feature `sim`): simulated devices
 //!   behind the simulated NCPs, for trying the hub and testing its clients
 //!   without radios.
 
+#[cfg(feature = "https")]
+pub mod https;
 pub mod mdns;
 pub mod probe;
 pub mod serial;

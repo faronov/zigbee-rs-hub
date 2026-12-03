@@ -42,7 +42,11 @@ name = "tcp_radio"
 required-features = ["sim"]
 
 [features]
-default = ["sim"]
+default = ["sim", "https"]
+# The hub's own catalog download (HTTPS: ureq with rustls and the pinned
+# roots). Not in the MIPS builds (`--no-default-features`, tools/build-linux.sh):
+# clients (the web UI, Home Assistant) fetch the catalog for those.
+https = ["hub-host/https"]
 # `--radio sim`: the simulated NCPs and devices (not on 32-bit MIPS, which
 # lacks the 64-bit atomics of the EZSP simulator).
 sim = ["hub-host/sim"]

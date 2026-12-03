@@ -37,6 +37,29 @@ install instructions and the list of merged pull requests. A pre-release
   XZG's partition table; no oscillator on the LAN8720A; esptool's
   auto-reset works; VDD_SDIO from the GPIO12 strap) and the questions for
   the first run of the hub.
+- **Catalog modes: the full catalog or only what the hub's devices need**
+  (API 1.11, [docs/device-support.md](docs/device-support.md) 9.6).
+  Catalog › Mode: `full` (the whole definitions catalog as a bank, the
+  default on the 8 MB S3, the Dongle Max and the Linux hub) or `on demand`
+  (only the definitions of the devices present, a few KiB: the default
+  without PSRAM, and the only mode on the 4 MB S3 and the lite edition).
+  Switching to on demand keeps the definitions the devices use and frees
+  the bank; back to full downloads it again. The fetched definitions are a
+  cache that drops the oldest unused ones first and never one a device
+  uses.
+- **The hub downloads the catalog itself** where the image has TLS (the
+  8 MB S3, the Dongle Max, the Linux hub except MIPS): a daily check of
+  the mirror, the bank in full mode (continued where it stopped, also
+  after a power cut; the old bank serves until the new one is checked),
+  the definitions a new device needs, and, on demand, the newer releases
+  of the definitions the devices use. Only GitHub's and GitHub Pages'
+  certificate roots are trusted; every file is checked against the signed
+  manifest as an upload is. Without Internet the hub keeps everything it
+  has. Catalog › Update now, Space, Downloads; `catalog/update`.
+- Hubs without TLS (the 4 MB S3, the lite edition, the SLZB-06) ask for
+  what they miss (`catalog/missing`, the event `definition_needed`); the
+  Home Assistant integration fetches it in the background (its option,
+  on by default) and the web UI as before.
 
 ## 0.5.0 (2026-12-03)
 

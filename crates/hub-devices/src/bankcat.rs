@@ -187,6 +187,49 @@ impl BankCatalog {
             .collect()
     }
 
+    /// Definition `id` as a device of `fp` finds it: its standalone CBOR
+    /// and the index keys of `fp` that lead to it (what a fetched
+    /// definition is stored with, spec 9.2), for keeping it when the bank
+    /// goes (the catalog on demand).
+    pub fn export(&self, fp: &Fingerprint, id: &str) -> Option<(Vec<u64>, Vec<u8>)> {
+        // Locations looked at: whether they hold `id`.
+        let mut seen: Vec<(BankLocation, bool)> = Vec::new();
+        let mut cbor = None;
+        let mut keys = Vec::new();
+        for h in fingerprint_keys(fp) {
+            for e in self.bank.lookup(h) {
+                let loc = BankLocation {
+                    block: e.block,
+                    slot: e.slot,
+                };
+                let hit = match seen.iter().find(|(l, _)| *l == loc) {
+                    Some((_, hit)) => *hit,
+                    None => {
+                        let Work {
+                            mut inflate,
+                            mut buf,
+                        } = self.work();
+                        let zd = self
+                            .bank
+                            .load(inflate.as_mut(), &self.strings, &e, &mut buf)
+                            .ok()
+                            .filter(|zd| zd.id.as_deref() == Some(id));
+                        if cbor.is_none() {
+                            cbor = zd.as_ref().and_then(|zd| zd.encode().ok());
+                        }
+                        seen.push((loc, zd.is_some()));
+                        zd.is_some()
+                    }
+                };
+                if hit && !keys.contains(&h) {
+                    keys.push(h);
+                }
+            }
+        }
+        keys.sort_unstable();
+        Some((keys, cbor?))
+    }
+
     /// Bank facts for `catalog/status`.
     pub fn status(&self) -> J {
         let h = &self.bank.header;

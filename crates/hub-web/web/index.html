@@ -375,8 +375,9 @@ function onEvent(e){
  case"ota_device":case"ota_images":uiDo("ota",()=>otEv(e));break;
 // ota:end
  // Catalog events go to its module once loaded; definition_needed loads it
- // when fetching for new devices is on (it fetches the device's shards).
- default:if(/^automation_/.test(e.topic))auEv(e);else if(/^gp\//.test(e.topic))gpEv(e);else if(/^(catalog_|definition_|web_tools)/.test(e.topic)){if(e.topic=="definition_needed"&&!UI.catalog)call("catalog/status").then(s=>s.config.auto_fetch&&ui("catalog",1).then(()=>ctEv(e))).catch(()=>{});else uiDo("catalog",()=>ctEv(e))}
+ // when fetching for new devices is on and the hub does not download
+ // itself (it fetches the device's shards).
+ default:if(/^automation_/.test(e.topic))auEv(e);else if(/^gp\//.test(e.topic))gpEv(e);else if(/^(catalog_|definition_|web_tools)/.test(e.topic)){if(e.topic=="definition_needed"&&!UI.catalog)call("catalog/status").then(s=>s.config.auto_fetch&&!(s.mode||{}).self_fetch&&ui("catalog",1).then(()=>ctEv(e))).catch(()=>{});else uiDo("catalog",()=>ctEv(e))}
  }
 }
 // Counters (Network card, Settings › Hub) follow joins, removals and re-resolution.

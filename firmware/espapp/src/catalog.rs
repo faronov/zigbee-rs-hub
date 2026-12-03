@@ -1,8 +1,9 @@
 //! The definitions catalog's flash (device-support 9): a window of a data
 //! partition (`hubdata` on the S3, the `hubdata` area of the Dongle-M's
 //! claimed `files` region) memory-mapped for in-place reads of the banks,
-//! local definitions and web tools, written through `esp_partition`. The
-//! hub downloads nothing: clients upload the signed release files.
+//! local definitions and web tools, written through `esp_partition`.
+//! Clients upload the signed release files; with the feature
+//! `catalog-fetch` the hub downloads them itself as well ([`fetcher`]).
 
 use std::ffi::CStr;
 use std::io;
@@ -129,4 +130,113 @@ impl DataFlash for HubData {
         // trait's contract for writes.
         unsafe { core::slice::from_raw_parts(self.base.add(offset as usize), (end - offset) as usize) }
     }
+}
+
+/// Byte-accessible internal RAM (DRAM) a download needs free before its
+/// thread starts: the thread's stack ([`FETCH_STACK`], internal: the
+/// download writes flash, which a task whose stack is in PSRAM must not;
+/// the classic ESP32 allows no PSRAM task stacks besides), a few KiB of
+/// lwIP and esp-tls, and room left for the rest of the hub. mbedTLS takes
+/// PSRAM (the allocator [`crate::alloc::init`] sets).
+#[cfg(feature = "catalog-fetch")]
+pub const FETCH_MIN_INTERNAL: usize = 36 * 1024;
+
+/// Stack of the download thread, internal RAM, only while a run downloads:
+/// 4.8 KB used on the Dongle-M (TLS to GitHub Pages, a bank streamed into
+/// flash), logged when the thread ends.
+#[cfg(feature = "catalog-fetch")]
+pub const FETCH_STACK: usize = 12 * 1024;
+
+/// HTTPS with the pinned roots loaded only while a download thread runs
+/// (parsed, they take some KiB), and only when internal RAM has room.
+#[cfg(feature = "catalog-fetch")]
+struct Guarded {
+    https: zrh_espupdate::https::Https,
+    /// Download threads that hold the roots.
+    users: std::sync::Mutex<usize>,
+}
+
+/// The pinned roots into esp-tls's global CA store (some may fail to parse:
+/// the others still serve).
+#[cfg(feature = "catalog-fetch")]
+fn load_roots() -> Result<usize, String> {
+    match zrh_espupdate::https::set_roots(hub_update::roots::GITHUB) {
+        Ok(n) => Ok(n),
+        Err(e) if zrh_espupdate::https::trust_available() => {
+            warn!("catalog: {e}");
+            Ok(0)
+        }
+        Err(e) => Err(e),
+    }
+}
+
+#[cfg(feature = "catalog-fetch")]
+fn dram_free() -> (usize, usize) {
+    let caps = sys::MALLOC_CAP_INTERNAL | sys::MALLOC_CAP_8BIT;
+    unsafe { (sys::heap_caps_get_free_size(caps), sys::heap_caps_get_largest_free_block(caps)) }
+}
+
+#[cfg(feature = "catalog-fetch")]
+impl hub_update::fetch::Fetch for Guarded {
+    fn get(&self, url: &str, accept: &str, max: u64, sink: &mut dyn FnMut(&[u8]) -> Result<(), String>) -> Result<u64, String> {
+        self.https.get(url, accept, max, sink)
+    }
+
+    fn get_from(
+        &self,
+        url: &str,
+        accept: &str,
+        from: u64,
+        max: u64,
+        sink: &mut dyn FnMut(&[u8]) -> Result<(), String>,
+    ) -> Result<u64, String> {
+        self.https.get_from(url, accept, from, max, sink)
+    }
+
+    fn ready(&self) -> Result<(), String> {
+        let (free, largest) = dram_free();
+        if free < FETCH_MIN_INTERNAL || largest < FETCH_STACK {
+            return Err(format!(
+                "low memory: {free} B of internal RAM free (largest block {largest} B), a download needs {FETCH_MIN_INTERNAL}"
+            ));
+        }
+        let mut users = self.users.lock().unwrap_or_else(|e| e.into_inner());
+        if *users == 0 {
+            load_roots().map_err(|e| format!("TLS roots: {e}"))?;
+        }
+        *users += 1;
+        Ok(())
+    }
+
+    fn finished(&self) {
+        // On the download thread: its stack's high-water mark (bytes on ESP-IDF).
+        let left = unsafe { sys::uxTaskGetStackHighWaterMark(core::ptr::null_mut()) };
+        let (free, _) = dram_free();
+        info!("catalog: download thread ends, {left} B of its {FETCH_STACK} B stack never used, {free} B internal RAM free");
+        let mut users = self.users.lock().unwrap_or_else(|e| e.into_inner());
+        *users = users.saturating_sub(1);
+        if *users == 0 {
+            zrh_espupdate::https::free_roots();
+        }
+    }
+}
+
+/// The hub's own catalog download (`hub_app::catalog::sync`): HTTPS with
+/// the pinned roots of GitHub's hosts and the catalog's mirror
+/// (`hub_update::roots`, loaded into esp-tls's global CA store while a
+/// download runs). `None` (clients fetch and upload, as before) when they
+/// do not parse.
+#[cfg(feature = "catalog-fetch")]
+pub fn fetcher(user_agent: &'static str) -> Option<hub_app::catalog::FetchSetup> {
+    let loaded = load_roots();
+    zrh_espupdate::https::free_roots();
+    match loaded {
+        Ok(n) => info!("catalog: downloads trust the pinned roots ({n} parsed)"),
+        Err(e) => {
+            warn!("catalog: no download of its own: {e}");
+            return None;
+        }
+    }
+    let fetch = std::sync::Arc::new(Guarded { https: zrh_espupdate::https::Https { user_agent }, users: std::sync::Mutex::new(0) });
+    Some(hub_app::catalog::FetchSetup { fetch, stack: FETCH_STACK })
 }

@@ -1,7 +1,8 @@
 //! `hubctl catalog-push`: the catalog client the web UI and the Home
-//! Assistant integration also implement (device-support 9.3/14.4). The hub
-//! downloads nothing; this fetches the signed release files from the
-//! catalog mirror (GitHub Pages, or a directory) and uploads them:
+//! Assistant integration also implement (device-support 9.3/14.4), for hubs
+//! that do not download the catalog themselves (no TLS) or from a
+//! directory; this fetches the signed release files from the catalog
+//! mirror (GitHub Pages, or a directory) and uploads them:
 //!
 //! 1. `manifest.cose` → target `manifest`; the answer's `wants` names the
 //!    bank for the hub's slot size (if newer) and the web tools (if they

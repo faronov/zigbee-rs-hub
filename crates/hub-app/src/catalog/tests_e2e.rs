@@ -20,13 +20,13 @@ use super::data::{DataFlash, MemData, SharedFlash};
 use crate::tests::{T, call, cfg, rig, session};
 use crate::{App, CatalogSetup};
 
-const SML: &str = "zb:0017880103334444";
+pub(super) const SML: &str = "zb:0017880103334444";
 
-fn key() -> SigningKey {
+pub(super) fn key() -> SigningKey {
     SigningKey::from_seed([42; 32])
 }
 
-fn items() -> Vec<Item> {
+pub(super) fn items() -> Vec<Item> {
     let dir = format!("{}/../../definitions/examples", env!("CARGO_MANIFEST_DIR"));
     let mut paths: Vec<_> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).collect();
     paths.sort();
@@ -54,8 +54,22 @@ fn release(dir: &Path, generation: u32) -> Vec<u8> {
 }
 
 /// The files of [`release`] by name.
-fn release_files(generation: u32) -> BTreeMap<String, Vec<u8>> {
-    let all = items();
+pub(super) fn release_files(generation: u32) -> BTreeMap<String, Vec<u8>> {
+    release_files_with(generation, 0)
+}
+
+/// [`release_files`] with `filler` made-up definitions more (a bank of
+/// some tens of KiB: downloads that break off and resume).
+pub(super) fn release_files_with(generation: u32, filler: usize) -> BTreeMap<String, Vec<u8>> {
+    let mut all = items();
+    for i in 0..filler {
+        let noise = hex(&sha256(format!("{i}").as_bytes()));
+        let src = format!(
+            "zdef: 1\nid: test/filler-{i}\nrevision: 1\nvendor: Filler\nmodel: F{i}\ndescription: {noise}\nmatch: [{{model: F{i}}}]\n"
+        );
+        let c = zdefc::compile_str(&src, zdefc::Format::Yaml, &zdefc::Options::default()).unwrap();
+        all.push(Item::new(&format!("filler-{i}"), c.cbor).unwrap());
+    }
     let refs: Vec<&Item> = all.iter().collect();
     let bank_items: Vec<&Item> = all.iter().filter(|i| !i.name.contains("sml001")).collect();
     let params = BankParams {
@@ -102,7 +116,7 @@ fn release_files(generation: u32) -> BTreeMap<String, Vec<u8>> {
     files
 }
 
-fn sml001_snapshot() -> DeviceSnapshot {
+pub(super) fn sml001_snapshot() -> DeviceSnapshot {
     let fp = Fingerprint {
         manufacturer_name: Some("Signify Netherlands B.V.".into()),
         model_id: Some("SML001".into()),
@@ -162,7 +176,7 @@ fn tmp(name: &str) -> PathBuf {
     d
 }
 
-fn web_bundle() -> Vec<u8> {
+pub(super) fn web_bundle() -> Vec<u8> {
     let files = vec![
         ("zdefc_wasm.js".to_string(), "text/javascript".to_string(), zdefc::web::gzip(b"export default 1;")),
         ("zdefc_wasm_bg.wasm".to_string(), "application/wasm".to_string(), zdefc::web::gzip(&[0, 0x61, 0x73, 0x6d])),
@@ -171,16 +185,16 @@ fn web_bundle() -> Vec<u8> {
 }
 
 fn start(r: &crate::tests::Rig, flash: &SharedFlash) -> App {
-    let setup = CatalogSetup { flash: flash.clone(), extra_keys: vec![key().public()] };
+    let setup = CatalogSetup { extra_keys: vec![key().public()], ..CatalogSetup::new(flash.clone()) };
     let app = App::start_with(r.ncp.clone(), crate::AppConfig { builtin_catalog: false, ..cfg() }, Some(setup));
     assert!(app.wait(T, |s| s.endpoint_registered));
     app
 }
 
-type Rx = std::sync::mpsc::Receiver<String>;
+pub(super) type Rx = std::sync::mpsc::Receiver<String>;
 
 /// Uploads `bytes` to `target` in 8 KiB chunks from `from`, then commits.
-fn upload(app: &App, sid: u64, rx: &Rx, id: &mut u64, target: &str, bytes: &[u8], from: usize, commit: J) -> J {
+pub(super) fn upload(app: &App, sid: u64, rx: &Rx, id: &mut u64, target: &str, bytes: &[u8], from: usize, commit: J) -> J {
     for (i, c) in bytes[from..].chunks(UPLOAD_CHUNK_MAX).enumerate() {
         let off = from + i * UPLOAD_CHUNK_MAX;
         let mut req = json!({"type": "catalog/upload_chunk", "target": target, "offset": off,
@@ -200,7 +214,7 @@ fn upload(app: &App, sid: u64, rx: &Rx, id: &mut u64, target: &str, bytes: &[u8]
     call(app, sid, rx, *id, c)
 }
 
-fn layers(app: &App, sid: u64, rx: &Rx, id: u64) -> J {
+pub(super) fn layers(app: &App, sid: u64, rx: &Rx, id: u64) -> J {
     call(app, sid, rx, id, json!({"type": "devices/get", "device": SML}))["result"]["resolution"]["layers"].clone()
 }
 
@@ -329,21 +343,21 @@ fn uploads_install_fetch_restart_resume_and_corruption() {
     r.sim.stop();
 }
 
-const PLUG: &str = "zb:a4c1380000000001";
+pub(super) const PLUG: &str = "zb:a4c1380000000001";
 
 /// A Tuya TS011F plug as the interview stores it.
-fn ts011f_snapshot(manufacturer: &str, app: u32) -> DeviceSnapshot {
+pub(super) fn ts011f_snapshot(manufacturer: &str, app: u32) -> DeviceSnapshot {
     ts011f_device(0xa4c1380000000001, manufacturer, app, 1)
 }
 
 /// A Tuya TS011F at `ieee` with `gangs` outlets (endpoints 1..=gangs; the
 /// first with metering).
-fn ts011f_device(ieee: u64, manufacturer: &str, app: u32, gangs: u8) -> DeviceSnapshot {
+pub(super) fn ts011f_device(ieee: u64, manufacturer: &str, app: u32, gangs: u8) -> DeviceSnapshot {
     tuya_device(ieee, manufacturer, "TS011F", app, gangs)
 }
 
 /// A Tuya device (model ID `model`) shaped like [`ts011f_device`].
-fn tuya_device(ieee: u64, manufacturer: &str, model: &str, app: u32, gangs: u8) -> DeviceSnapshot {
+pub(super) fn tuya_device(ieee: u64, manufacturer: &str, model: &str, app: u32, gangs: u8) -> DeviceSnapshot {
     let endpoints = (1..=gangs)
         .map(|ep| EndpointFp {
             ep,
@@ -377,13 +391,13 @@ fn tuya_device(ieee: u64, manufacturer: &str, model: &str, app: u32, gangs: u8) 
 
 /// A release of the TS011F fixtures `names`, each source passed through
 /// `edit`: signed manifest and shards (no bank: shard-only definitions).
-fn ts011f_release_edited(names: &[&str], serial: u16, edit: fn(&str) -> String) -> BTreeMap<String, Vec<u8>> {
+pub(super) fn ts011f_release_edited(names: &[&str], serial: u16, edit: fn(&str) -> String) -> BTreeMap<String, Vec<u8>> {
     let items = names.iter().map(|n| Item::new(n, ts011f_fixture(n, edit)).unwrap()).collect();
     release_of(items, serial)
 }
 
 /// A TS011F fixture, passed through `edit`, as standalone CBOR.
-fn ts011f_fixture(name: &str, edit: fn(&str) -> String) -> Vec<u8> {
+pub(super) fn ts011f_fixture(name: &str, edit: fn(&str) -> String) -> Vec<u8> {
     let p = format!("{}/../hub-devices/tests/fixtures/ts011f/{name}.yaml", env!("CARGO_MANIFEST_DIR"));
     let src = edit(&std::fs::read_to_string(&p).unwrap());
     zdefc::compile_str(&src, zdefc::Format::Yaml, &Default::default()).unwrap().cbor
@@ -409,7 +423,7 @@ fn with_inching(s: &str) -> String {
 const INCHING: &str = "template.tuya.tuya_on_off.inchingSwitch";
 
 /// A signed manifest and the shards of `items` (no bank).
-fn release_of(items: Vec<Item>, serial: u16) -> BTreeMap<String, Vec<u8>> {
+pub(super) fn release_of(items: Vec<Item>, serial: u16) -> BTreeMap<String, Vec<u8>> {
     let (shards, digest) = zdefc::bank::build_shards(&items.iter().collect::<Vec<_>>()).unwrap();
     let params = BankParams { catalog_date: 20261124, catalog_serial: serial, ..Default::default() };
     let m = zdefc::bank::manifest(&params, &[], &shards, vec![], Some(digest), vec![]);
@@ -804,12 +818,12 @@ fn upload_part(app: &App, sid: u64, rx: &Rx, id: &mut u64, target: &str, bytes: 
     assert_eq!(call(app, sid, rx, *id, req)["success"], true);
 }
 
-fn sha256(b: &[u8]) -> [u8; 32] {
+pub(super) fn sha256(b: &[u8]) -> [u8; 32] {
     use sha2::Digest;
     sha2::Sha256::digest(b).into()
 }
 
-fn hex(b: &[u8]) -> String {
+pub(super) fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 

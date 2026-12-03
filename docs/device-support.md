@@ -1740,10 +1740,12 @@ Implemented (2026-11-21):
 - self-description schemas (12): still in the device registry.
 
 Budget: 64 KiB on 4 MB (two 32 KiB halves; decided, D10; 16.1), 128 KiB on
-8 MB. When a fetched definition does not fit, the definitions no paired
-device resolves to are dropped while compacting; if it still does not fit,
-it is refused (`no_space` in the `definition_fetched` report's `skipped`).
-User definitions are never evicted.
+8 MB. The area is a cache, least recently stored first out (API 1.11):
+when a fetched definition does not fit, compaction keeps every definition
+a paired device resolves to (pinned) and as many of the others as fit,
+newest first; if it still does not fit next to the pinned ones, it is
+refused (`no_space` in the `definition_fetched` report's `skipped`).
+Pinned definitions and user definitions are never evicted.
 
 ### 9.3 On-demand fetch
 
@@ -1799,8 +1801,10 @@ GET {base}/bank-8m.zdb            bank for 8 MB hubs
   model.
 - A fetched definition goes to the local area (9.2), then resolution
   reruns. Fetches are rate-limited (one per device per hour).
-- **Implementation** (2026-11-21, `hub_app::catalog::service`): **the hub
-  downloads nothing** (no TLS stack in the firmware). The release is
+- **Implementation** (2026-11-21, `hub_app::catalog::service`): at first
+  **the hub downloaded nothing** (no TLS stack in the firmware); since API
+  1.11 the images with TLS download it themselves (9.6), and the others
+  still work as follows. The release is
   mirrored to GitHub Pages (`https://faronov.github.io/zigbee-rs-definitions/latest/`,
   which, unlike release assets, allows cross-origin reads), and clients
   with Internet access fetch the files and upload them in chunks through
@@ -1891,11 +1895,110 @@ The catalog is versioned and released independently of the hub app:
 A bank built for a newer hub (definitions it cannot run) is still usable:
 those definitions are skipped by `requires`.
 
+Since API 1.11 a hub with TLS checks the mirror itself, daily (9.6); on
+demand an update refreshes the shards a newer manifest changed that the
+device's fetched definitions came from (`stale`), and the devices
+re-resolve to the new revisions (definitions are immutable and shared:
+a changed one is a new record that supersedes the old).
+
 ### 9.5 Precedence of sources (summary)
 
 user definition > self-description (unless the catalog definition says
 `self_description: ignore/under`) > catalog bank = fetched cache (higher
 score wins; equal score: fetched, because it is newer) > generic.
+
+### 9.6 Catalog modes and the hub's own download
+
+Implemented (API 1.11, `hub_app::catalog::{mode, sync, state}`). Each hub
+holds the catalog in one of two modes (`catalog/mode/get`,
+`catalog/mode/set`):
+
+- **`full`**: the whole catalog as a bank (9.1), installed and updated as a
+  whole; definitions the bank lacks are still fetched on demand.
+- **`on_demand`**: no bank; only the definitions of the devices present,
+  fetched shard by shard (9.3) into the local area (9.2, a cache that
+  never evicts what a paired device runs). Nobody has every device: a
+  few KiB instead of the bank's few hundred.
+
+| Hub | `hubdata` | Default | `full` offered | Downloads itself |
+|---|---|---|---|---|
+| S3, 8 MB (PSRAM) | 2 944 KiB: 2 × 576 KiB banks | `full` | yes | yes (TLS) |
+| SONOFF Dongle Max (16 MB, PSRAM) | 1 920 KiB window: 2 × 576 KiB banks | `full` | yes | yes (TLS) |
+| Linux hub | `catalog.bin`, 1 MiB: 2 × 256 KiB banks | `full` | yes | yes (HTTPS; not the MIPS builds) |
+| SLZB-06 (16 MB, no PSRAM) | 1 920 KiB window | `on_demand` | yes | no |
+| S3, 4 MB | 256 KiB: no banks | `on_demand` | no | no |
+| Lite edition (4 MB, no PSRAM) | 256 KiB: no banks | `on_demand` | no | no |
+
+Without PSRAM the default is `on_demand` (a bank lookup's block buffer and
+decoding come out of the heap); `full` is offered wherever bank slots exist
+and the manifest's bank fits them. A hub that already holds a bank when it
+starts without a chosen mode keeps `full`.
+
+- **Switching** to `on_demand` copies the definitions the devices run from
+  the bank into the local area first (standalone CBOR under the index keys
+  that lead to them, `BankCatalog::export`), then forgets the bank (the
+  record's active slot; the slots are free for a later install), and the
+  devices re-resolve to the copies: they keep working, also without
+  Internet. If the copies do not fit next to the pinned fetched
+  definitions, the switch is refused (`no_space`) and nothing changes.
+  The reply has `freed` (the bank's bytes) and `kept` (definition ids).
+  Switching to `full` makes the bank wanted again (`wants.bank`; the hub
+  downloads it, or clients upload it). A bank upload is refused on demand.
+- **The hub's own download** (images with TLS, feature `catalog-fetch`:
+  the 8 MB S3 and the Dongle Max through `esp_http_client`, the Linux hub
+  through rustls; both trust only the pinned roots of `hub_update::roots`
+  — GitHub's hosts and GitHub Pages, no certificate bundle). A run, on a
+  thread of its own: the mirror's `manifest.cose` (signature and
+  anti-rollback as an upload), in `full` mode the bank and the web tools
+  the manifest lists, then the shards of the devices without a definition
+  (`missing`, with `auto_fetch`) and the `stale` ones (with
+  `auto_update`), each checked against the installed manifest's SHA-256.
+  Runs: daily with `auto_update` (the first a minute after the start), at
+  once for a device that needs a definition (`auto_fetch`), when there is
+  no manifest yet, after a switch to `full`, and on `catalog/update`.
+  The configured mirror first, the release downloads
+  (`releases/latest/download`) after it. A shard that differs from the
+  installed manifest (the mirror moved on) makes the run check the
+  mirror's manifest and fetch the shard once more; if it still differs
+  (the mirror serves an older release than a client installed, or its
+  manifest was refused), that error ends the run. A run keeps its first 8
+  errors (the rest are counted).
+- **Resumable, power-cut safe.** A bank streams into the inactive slot;
+  the active-bank record flips only after the file's SHA-256, its
+  signature and body hash check out, so the old bank serves until then.
+  Within a run a dropped connection asks for the rest (`Range`); the
+  progress (whole sectors, every 64 KiB, and where a run failed) is kept
+  in the journal (`cat/state`): after a restart the written part is read
+  back for the hash and the download continues there. Shards and the
+  manifest come into RAM (at most the scratch and manifest areas).
+- **Offline.** A failed run changes nothing the hub has; it is retried
+  after 15 min, doubling up to 6 h (a shard at most hourly per device),
+  and `catalog/status` `sync.last_error` says why.
+- **Memory on the ESP hubs.** mbedTLS allocates from PSRAM first
+  (`CONFIG_MBEDTLS_CUSTOM_MEM_ALLOC`, the allocator `zrh_espapp::alloc::init`
+  sets; internal RAM only without PSRAM): the TLS session and the parsed roots
+  leave the DRAM alone. The roots are parsed into esp-tls's global CA store
+  when a download thread starts and freed when it ends. That thread's
+  12 KiB stack is internal RAM (it writes flash, which a task with its stack
+  in PSRAM must not; the classic ESP32 allows no PSRAM task stacks besides)
+  and exists only while a run downloads; a run starts only with 36 KiB of
+  byte-accessible internal RAM free (and a 12 KiB block), else it fails as
+  offline would. mbedTLS carries only what the download and WPA2/WPA3 need
+  (the updater's trims). Measured on the Dongle Max downloading the bank
+  (218 KB over Wi-Fi in 9 s): internal RAM free 56 KB before, 40.7 KB
+  during, lowest 36.3 KB, 55.7 KB after; the thread used 4.8 KB of its
+  stack. With malloc's rule instead (blocks up to 1 KiB internal) and a
+  16 KiB stack it fell to 21.5 KB, lowest 17 KB.
+- **Times.** `last_check` and `last_update` are Unix seconds, kept only
+  while the hub knows the time (SNTP, `hub/time/set`; before, its clock
+  counts from the boot); `sync.last_check_age_s` and `last_update_age_s`
+  are the ages by the hub's own clock (this boot, else from the Unix
+  time): clients use those.
+- **Hubs without TLS** (the 4 MB S3, the lite edition, the SLZB-06):
+  the hub asks — the event `definition_needed` and `catalog/missing` —
+  and the web UI and the Home Assistant integration fetch and upload (9.3,
+  9.4), the integration automatically in the background (its option,
+  default on).
 
 ---
 
@@ -2646,7 +2749,11 @@ code feels familiar:
   and `install_code_only`, and the MQTT bridge's
   `bridge/request/install_code/add` (14.10). Added later within 1.10:
   `ncp_fw` in `hub/info` (the NCP's firmware, Z-Stack's `SYS_VERSION`
-  details included).
+  details included). 1.11 added the catalog modes and the hub's own
+  catalog download (9.6): `catalog/mode/get`, `catalog/mode/set`,
+  `catalog/missing`, `catalog/update`, `mode`, `space`, `stale`,
+  `last_update` and `sync` in `catalog/status`, and the events
+  `catalog_sync` and `catalog_mode`.
 - Subscriptions first deliver a **snapshot** (all devices/entities/states with
   the current `seq`), then deltas with increasing `seq`, so a client never
   misses a change between "list" and "subscribe".
@@ -2789,15 +2896,22 @@ size, content_hash, requires}`, `decompile(cbor, format)`,
 | `definitions/preview` | `device`, `cbor` | the resolution the device *would* get: entities added/changed/removed, configure diff; nothing applied |
 | `definitions/scaffold` | `device` | the material for a starter definition (JSON): identity, a match clause, every attribute and Tuya DP seen with its type and last value, the generic entities; the UI renders it as YAML |
 | `definitions/fetch` | `device` | `{device, shards, refused?}`: the shards (numbers) a client fetches from the mirror and uploads (target `shard`) for this device (9.3); `refused`: matching definitions already fetched that this firmware cannot run (`id (vendor model) requires features`) |
-| `catalog/status` | — | `installed` (generation, date, serial, definitions, signing kid, size), `active_slot`, `manifest` (version, date, serial, zhc), `wants` {`bank`, `web`: {name, size, sha256} or null}, `missing` [{`device`, `shards`, `refused?`}], `upload` {`target`, `written`}, `web_tools`, `local` (fetched definitions, bytes used/size), `slot_size`, `config`, `warnings`, `engine` |
+| `catalog/status` | — | `installed` (generation, date, serial, definitions, signing kid, size), `active_slot`, `manifest` (version, date, serial, zhc), `wants` {`bank`, `web`: {name, size, sha256} or null}, `missing` [{`device`, `shards`, `refused?`}], `upload` {`target`, `written`}, `web_tools`, `local` (fetched definitions, bytes used/size), `slot_size`, `config`, `warnings`, `engine`; API 1.11: `mode` (as `catalog/mode/get`), `space` {`bank` (bytes of the active bank), `bank_slots`, `cache`, `cache_size` (the local area's live half), `definitions`, `shards` (cached), `used`}, `stale`, `last_update` (Unix s of the last change of the installed catalog, or null while unknown), `last_update_age_s` (its age by the hub's clock, or null), `sync` {`self_fetch`; on a hub that downloads: `state` (`idle`, `checking`, `downloading`, `fetching`, `working`), `file`, `written`, `size`, `queued`, `last_check` (Unix s, or null), `last_check_age_s`, `last_error`, `failures`, `next_check_s`} |
 | `catalog/upload_chunk` | `target` (`manifest`, `bank`, `web`, `shard`), `offset`, `data` (base64 of ≤ 4 KiB: without PSRAM the hub holds the frame, the parsed request and the decoded bytes at once); at offset 0 optionally `size`, `sha256` | `{written}`; offset 0 starts a new upload (and drops an unfinished one of the same target; another target's upload that advanced in the last 30 s makes it fail with `busy`) |
 | `catalog/commit` | `target`; `shard` (0–255) for shards, `device` (optional) ; `force` (bank anti-rollback) | manifest: `{version, catalog_date, catalog_serial, wants}`; bank: `{sha256, generation, definitions, devices: [{device, from, to, added, removed, orphaned}]}`; web: `{size, files}`; shard: `{definitions, skipped, refused: {device: [...]}, devices}`. `verification_failed` for a wrong signature, hash, version or decode |
-| `catalog/abort` | — | drops an upload |
-| `catalog/config` | `base_url` (the mirror), `auto_update`, `auto_fetch` (each optional) | the settings clients follow (stored in the journal, `cfg/catalog`) |
+| `catalog/abort` | — | drops an upload; API 1.11: also stops the hub's own download |
+| `catalog/config` | `base_url` (the mirror), `auto_update`, `auto_fetch` (each optional) | the settings clients follow, and the hub's own download (stored in the journal, `cfg/catalog`, with the chosen `mode`) |
+| `catalog/mode/get` | — | API 1.11 (9.6): `{mode, default, explicit, available, self_fetch, slot_size}`: `full` or `on_demand`; `available` lists `full` only where the bank slots exist and the manifest's bank fits them; `self_fetch`: the hub downloads the catalog itself |
+| `catalog/mode/set` | `mode` | API 1.11: as `catalog/mode/get`, with `freed` (bytes of the dropped bank), `kept` (definitions copied from it) and, for `full`, `wants`. `invalid_value` (unknown mode, `full` without room), `no_space` (the devices' definitions do not fit the local area: stays `full`), `busy` (a bank is being installed). Event `catalog_mode` |
+| `catalog/missing` | — | API 1.11: `{missing, stale, shards, self_fetch}`: `missing` as in `catalog/status`, `stale` (shards a newer manifest changed that fetched definitions came from), `shards` (all to fetch, ascending) |
+| `catalog/update` | — | API 1.11: the hub's own check now (manifest, bank in `full` mode, missing and stale shards): `{started, sync}`; `unsupported` on a hub without TLS (clients fetch and upload) |
 
 Topic `catalog` (subscribe): `catalog_manifest`, `catalog_updated`,
-`web_tools_updated`, `definition_fetched` (the commit results) and
-`definition_needed` {`device`, `shards`}; API 1.4: `definition_missing`
+`web_tools_updated`, `definition_fetched` (the commit results, also of the
+hub's own download) and
+`definition_needed` {`device`, `shards`}; API 1.11: `catalog_sync` (the
+status's `sync` when a run starts, a file starts, every 64 KiB of a bank and
+when it ends) and `catalog_mode` (the `catalog/mode/set` result); API 1.4: `definition_missing`
 {`device`, `status` (`none`: no catalog definition matches it, or
 `refused`: those that do need features this firmware lacks), `refused`
 (the messages of `catalog/status` `missing`)} once per device and start,

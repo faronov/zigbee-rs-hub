@@ -143,6 +143,34 @@ impl Install {
         self.writer.len()
     }
 
+    /// The area it writes.
+    pub fn area(&self) -> Area {
+        self.area
+    }
+
+    /// Continues an install interrupted after `at` bytes (a power cut, a
+    /// restart): those bytes are read back from the slot for the hash, the
+    /// next write erases from `at` on. `at` must be a whole number of
+    /// sectors (the progress is saved only there: the sector after it may
+    /// hold bytes written before the interruption), at most the expected
+    /// size. False (nothing changed) otherwise.
+    #[inline(never)]
+    pub fn resume(&mut self, f: &dyn DataFlash, at: u32) -> bool {
+        if at == 0
+            || !at.is_multiple_of(SECTOR)
+            || at > self.area.size
+            || self.expect_size.is_some_and(|n| at > n)
+            || !self.writer.is_empty()
+        {
+            return false;
+        }
+        for piece in f.map(self.area.offset, at).chunks(SECTOR as usize) {
+            self.hash.update(piece);
+        }
+        self.writer = AreaWriter::resumed(self.area.offset, self.area.size, at);
+        true
+    }
+
     /// Appends a chunk.
     pub fn write(&mut self, f: &mut dyn DataFlash, data: &[u8]) -> io::Result<()> {
         if self.expect_size.is_some_and(|n| self.writer.len() as u64 + data.len() as u64 > n as u64) {
@@ -374,6 +402,18 @@ impl CatalogStore {
             return Err(format!("manifest of {len} bytes is too large"));
         }
         let staged = f.map(self.map.scratch.offset, len);
+        self.install_manifest_bytes(f, staged)
+    }
+
+    /// Installs a verified manifest from `staged` (the scratch area, or RAM
+    /// for the hub's own download), anti-rollback on its version; the
+    /// installed one again writes nothing.
+    #[inline(never)]
+    pub fn install_manifest_bytes(&mut self, f: &mut dyn DataFlash, staged: &[u8]) -> Result<Manifest, String> {
+        let len = staged.len() as u32;
+        if len > self.map.manifest.size {
+            return Err(format!("manifest of {len} bytes is too large"));
+        }
         let (m, p) = Manifest::verify_summary(staged, &self.keys).map_err(|e| format!("manifest: {e:?}"))?;
         // Where the payload sits in the file, for the copy in its own area.
         let (poff, plen) = ((p.as_ptr() as usize - staged.as_ptr() as usize) as u32, p.len() as u32);
@@ -384,27 +424,45 @@ impl CatalogStore {
                 self.record.min_manifest
             ));
         }
-        // The installed one again (a client's periodic check): no flash wear.
-        if self.manifest.is_some()
-            && self.record.manifest_len == len
-            && f.map(self.map.manifest.offset, len) == f.map(self.map.scratch.offset, len)
-        {
+        // The installed one again (a periodic check): no flash wear.
+        if self.manifest.is_some() && self.record.manifest_len == len && f.map(self.map.manifest.offset, len) == staged {
             return Ok(m);
         }
         let mut w = AreaWriter::new(self.map.manifest.offset, self.map.manifest.size);
         let mut buf = [0u8; 512];
-        let mut at = 0;
-        while at < len {
-            let n = (len - at).min(buf.len() as u32) as usize;
-            f.read(self.map.scratch.offset + at, &mut buf[..n]).map_err(|e| e.to_string())?;
-            w.write(f, &buf[..n]).map_err(|e| e.to_string())?;
-            at += n as u32;
+        for piece in staged.chunks(buf.len()) {
+            // Through RAM: `staged` may be mapped flash.
+            buf[..piece.len()].copy_from_slice(piece);
+            w.write(f, &buf[..piece.len()]).map_err(|e| e.to_string())?;
         }
         let r = Record { manifest_len: len, min_manifest: self.record.min_manifest.max(m.version()), ..self.record };
         self.write_record(f, r).map_err(|e| format!("record: {e}"))?;
         self.manifest = Some(m.clone());
         self.manifest_payload = f.map(self.map.manifest.offset + poff, plen);
         Ok(m)
+    }
+
+    /// No active bank any more (the catalog on demand): the record forgets
+    /// it, the slots are free for a later install; anti-rollback stays.
+    /// The bytes it took.
+    #[inline(never)]
+    pub fn deactivate(&mut self, f: &mut dyn DataFlash) -> Result<u32, String> {
+        if self.busy {
+            return Err("busy: a catalog update is in progress".into());
+        }
+        if self.record.active.is_none() {
+            return Ok(0);
+        }
+        let freed = self.record.size;
+        let r = Record { active: None, size: 0, sha256: [0; 32], ..self.record };
+        self.write_record(f, r).map_err(|e| format!("record: {e}"))?;
+        self.active = None;
+        Ok(freed)
+    }
+
+    /// Bytes the active bank takes (0: none).
+    pub fn bank_bytes(&self) -> u32 {
+        if self.active.is_some() { self.record.size } else { 0 }
     }
 
     /// Hash of shard `n` in the installed manifest (`None`: no manifest, an

@@ -290,7 +290,7 @@ the result, `--help` all options.
 | File | What | On the ESP hubs |
 |---|---|---|
 | `journal.bin` | host store: network and its keys, device registry, settings (128 KiB) | the `hubdata` journal |
-| `catalog.bin` | definitions catalog and web tools (1 MiB) | the `hubdata` catalog area |
+| `catalog.bin` | definitions catalog and web tools (1 MiB): the full catalog by default, downloaded by the hub itself over HTTPS (pinned roots; not in the MIPS builds, whose catalog the web UI or Home Assistant fetch); Catalog › Mode `on demand` keeps only the devices' definitions | the `hubdata` catalog area |
 | `ota.bin` | Zigbee device OTA images (`ota_store_mb`) | the inactive app slot |
 | `mqtt.json` | MQTT bridge settings | NVS |
 | `token` | the API token (0600) | NVS |
