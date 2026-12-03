@@ -5,7 +5,10 @@
 //! (classic ESP32 without PSRAM, LAN8720, EmberZNet) and the lite
 //! edition's HamGeek HMG-01 Plus (4 MB classic ESP32 without PSRAM,
 //! LAN8720, CC2652P7 with the zigbee-rs ZRHP NCP; feature `lite`,
-//! `firmware/lite`, `docs/lite-edition.md`). The Thread BR board
+//! `firmware/lite`, `docs/lite-edition.md`) and, untested, the SONOFF
+//! Zigbee Bridge Pro (classic ESP32 with 2 MB PSRAM, Wi-Fi only, CC2652P1F
+//! on Z-Stack: `lite-znp` built with PSRAM support, `firmware/zbbp`,
+//! `docs/zbbridge-pro.md`). The Thread BR board
 //! keeps its own firmware (`firmware/hub`); what both need from ESP-IDF
 //! for the hub application is shared (`firmware/espapp`).
 //!

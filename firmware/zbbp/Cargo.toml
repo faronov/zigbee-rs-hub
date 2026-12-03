@@ -1,0 +1,30 @@
+[package]
+name = "zrh-zbbp"
+version = "0.5.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "zigbee-rs-hub lite edition with the ZNP backend and PSRAM support, for the SONOFF Zigbee Bridge Pro (ZBBridge-P: ESP32-D0WD-V3, 2 MB PSRAM, 4 MB flash, Wi-Fi only, CC2652P1F with a Z-Stack ZNP coordinator; untested board profile): zrh-lite-znp's features on the PSRAM profile"
+publish = false
+
+[[bin]]
+name = "zrh-zbbp"
+harness = false
+test = false
+
+[dependencies]
+# Exact, like firmware/espapp (its `record_error` depends on 0.53.0's layout).
+esp-idf-svc = "=0.53.0"
+hub-core = { workspace = true }
+zrh-gateway = { path = "../gateway", default-features = false, features = ["lite-znp"] }
+
+[build-dependencies]
+embuild = "0.33"
+
+[package.metadata.esp-idf-sys]
+# The gateway's settings (PSRAM support, as the Dongle Max's image), the
+# lite edition's (4 MB, the safeboot table's bootloader with app rollback,
+# no TLS, the setup access point), then this board's: not the no-PSRAM
+# profile (firmware/gateway/sdkconfig.no-psram) of zrh-lite-znp.
+esp_idf_sdkconfig_defaults = ["firmware/gateway/sdkconfig.defaults", "firmware/lite/sdkconfig.defaults", "firmware/zbbp/sdkconfig.defaults"]

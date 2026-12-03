@@ -302,6 +302,63 @@ class LiteImageTests(unittest.TestCase):
         self.assertEqual(entries[1]["features"], ["lite", "znp"])
 
 
+class ZbbpImageTests(unittest.TestCase):
+    GOOD = ("CONFIG_SPIRAM=y\nCONFIG_SPIRAM_IGNORE_NOTFOUND=y\nCONFIG_D0WD_PSRAM_CS_IO=18\nCONFIG_D0WD_PSRAM_CLK_IO=5\n"
+            "CONFIG_ESP32_REV_MIN_FULL=300\nCONFIG_MBEDTLS_TLS_DISABLED=y\nCONFIG_ESPTOOLPY_FLASHSIZE=\"4MB\"\n"
+            "CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y\n")
+
+    def test_sdkconfig_with_psram_on_the_boards_pins_and_revision_3(self):
+        release_images.check_zbbp_sdkconfig(self.GOOD)
+        for bad in (self.GOOD.replace("CONFIG_SPIRAM=y", "CONFIG_SPIRAM=n"),
+                    # ESP-IDF's default PSRAM pins: the board has GPIO18 and GPIO5.
+                    self.GOOD.replace("CS_IO=18", "CS_IO=16"), self.GOOD.replace("CLK_IO=5", "CLK_IO=17"),
+                    # Older chips: the PSRAM cache workaround would be built in.
+                    self.GOOD.replace("REV_MIN_FULL=300", "REV_MIN_FULL=0"),
+                    self.GOOD.replace("ROLLBACK_ENABLE=y", "ROLLBACK_ENABLE=n"), self.GOOD.replace("4MB", "16MB")):
+            with self.subTest(bad=bad), self.assertRaises(release_images.ReleaseError):
+                release_images.check_zbbp_sdkconfig(bad)
+
+    def test_the_app_is_for_chip_revision_3(self):
+        image = esp_image(size_freq=0x20, min_rev=300, version=b"zrh-zbbp-0.5.0")
+        release_images.check_lite_app(image, "zrh-zbbp", "0.5.0", release_images.ZBBP_MIN_REV_FULL)
+        for bad, firmware in [(esp_image(size_freq=0x20, min_rev=0, version=b"zrh-zbbp-0.5.0"), "zrh-zbbp"),
+                              (esp_image(size_freq=0x20, min_rev=300, version=b"zrh-lite-znp-0.5.0"), "zrh-zbbp")]:
+            with self.subTest(firmware=firmware), self.assertRaises(release_images.ReleaseError):
+                release_images.check_lite_app(bad, firmware, "0.5.0", release_images.ZBBP_MIN_REV_FULL)
+
+    def test_entry_is_listed_with_manual_steps_on_the_lite_table(self):
+        parts = release_images.partitions(release_images.ROOT / release_images.LITE_CSV)
+        app_off, _ = parts[release_images.LITE_APP_PARTITION]
+        f = lambda name, off, size=4096: {"name": name, "size": size, "sha256": "0" * 64, "offset": off}
+        files = {"bootloader": f("zrh-zbbp-0.5.0-bootloader.bin", 0x1000, 27_000),
+                 "partition_table": f("zrh-zbbp-0.5.0-partitions.bin", 0x8000, 3072),
+                 "otadata": f("zrh-zbbp-0.5.0-otadata.bin", 0xE000, 0x2000),
+                 "safeboot": f("zrh-safeboot-0.1.0-zbbp.bin", 0x10000, 800_000)}
+        e = release_images.zbbp_entry("0.5.0", f("zrh-zbbp-0.5.0-full.bin", 0, 4 << 20), files,
+                                      f("zrh-zbbp-0.5.0-app.bin", app_off, 2_780_000), "0.1.0")
+        self.assertEqual((e["id"], e["firmware"], e["app_version"]), ("zbbridge-pro", "zrh-zbbp", "zrh-zbbp-0.5.0"))
+        self.assertEqual((e["edition"], e["layout"], e["psram"], e["flash_size"]), ("lite", "safeboot-lite-4mb", "quad", "4MB"))
+        self.assertIn("untested", e["hardware_status"])
+        # Listed, never installed by the page: no install button, and no `usb_erase` with the full image
+        # alone (the web flasher would make that its erase-only install).
+        self.assertIs(e["web_install"], False)
+        self.assertNotIn("usb_erase", e)
+        self.assertNotIn("improv", e)
+        self.assertEqual(e["flash"], ["full"])
+        self.assertEqual(e["files"]["safeboot"]["name"], "zrh-safeboot-0.1.0-zbbp.bin")
+        steps = " ".join(e["install_steps"])
+        for want in ("J3", "GPIO0", "read-flash 0 0x400000 zbbp-esp32-a.bin", "-b.bin", "cmp", "erase-flash",
+                     "write-flash 0x0 zrh-zbbp-0.5.0-full.bin", "0x10000 zrh-safeboot-0.1.0-zbbp.bin 0xF0000 zrh-zbbp-0.5.0-app.bin",
+                     "Z-Stack 3.x.0", "docs/zbbridge-pro.md"):
+            self.assertIn(want, steps)
+
+    def test_its_elf_is_scanned_for_s32c1i(self):
+        with mock.patch.object(release_images, "has_feature", return_value=False):
+            self.assertEqual(release_images.hub_elfs(False, False, "target-zbbp"),
+                             [("esp32", release_images.ROOT / "target-zbbp/xtensa-esp32-espidf/release/zrh-zbbp")])
+            self.assertEqual(release_images.hub_elfs(False, False), [])
+
+
 class ElfTests(unittest.TestCase):
     def test_the_app_image_names_the_elf_it_was_made_from(self):
         with tempfile.TemporaryDirectory() as tmp:

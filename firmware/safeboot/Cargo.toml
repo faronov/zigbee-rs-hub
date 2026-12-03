@@ -30,6 +30,10 @@ wifi = []
 serial = []
 # The signed release from GitHub (the online install).
 https = []
+# The classic ESP32 build for the SONOFF Zigbee Bridge Pro (`zrh-zbbp`:
+# Wi-Fi only, src/board/zbbp.rs) instead of the HMG-01 Plus (`zrh-lite`,
+# `zrh-lite-znp`: LAN8720 Ethernet, src/board/lite.rs).
+board-zbbp = []
 
 [build-dependencies]
 embuild = "0.33"

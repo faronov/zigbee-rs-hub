@@ -21,4 +21,7 @@ __pycache__/
 /target-safeboot
 # The lite edition's builds (hub-release.yml, tools/release-images.py --lite)
 /target-lite
+# The Zigbee Bridge Pro's build and its updater (hub-release.yml, tools/release-images.py --zbbp)
+/target-zbbp
+/target-safeboot-zbbp
 /target-4mb-rr

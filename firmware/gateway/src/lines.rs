@@ -6,7 +6,8 @@
 //! high only inside [`enter_bootloader`], never across an ESP32 reset the
 //! firmware starts. Open-drain lines only ever pull low and release to the
 //! target's pull-up. A board's UART switch (SLZB-06: GPIO4) is driven to
-//! connect the NCP to the host.
+//! connect the NCP to the host, a buzzer (the Zigbee Bridge Pro's GPIO4)
+//! to its silent level.
 
 use std::sync::{Mutex, OnceLock};
 use std::thread::sleep;
@@ -44,9 +45,9 @@ fn ms(n: u32) {
     sleep(Duration::from_millis(n.into()));
 }
 
-/// Configure the NCP lines released (boot line first) and the board's UART
-/// switch towards the host. Call first in `main`; again if overrides
-/// changed them.
+/// Configure the NCP lines released (boot line first), the board's UART
+/// switch towards the host and its buzzer silent. Call first in `main`;
+/// again if overrides changed them.
 pub fn init(board: &BoardProfile) -> Result<(), EspError> {
     let c = board.control;
     configure(&c.boot())?;
@@ -56,6 +57,9 @@ pub fn init(board: &BoardProfile) -> Result<(), EspError> {
     if let Some(m) = &board.uart_mux {
         configure(m)?;
         drive(m, true);
+    }
+    if let Some(b) = &board.buzzer {
+        configure(b)?;
     }
     match LINES.get() {
         Some(m) => *m.lock().unwrap() = c,
