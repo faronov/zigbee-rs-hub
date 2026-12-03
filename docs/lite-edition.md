@@ -1,10 +1,13 @@
 # Lite edition (4 MB classic ESP32 without PSRAM)
 
-**Status: experimental, untested on its board.** Both images build in CI
-with a size gate, the board profile and layout are host-tested, and their
-memory was measured on a proxy (the SONOFF Dongle Max with its PSRAM
-unused, [Memory](#memory)). No HMG-01 Plus has run them: installation and
-the questions for the first unit are in [hmg01-plus.md](hmg01-plus.md).
+**Status: experimental, untested on its board.** Both images and their
+updater build in CI with size gates, the board profile and layout are
+host-tested, and their memory was measured on a proxy (the SONOFF Dongle
+Max with its PSRAM unused, [Memory](#memory)). No HMG-01 Plus has run them;
+a first unit was inspected under its stock firmware (XZG with the UZG-01
+preset, Ethernet working; the radio on Z-Stack 20240710; no oscillator on
+its LAN8720A). Installation, what that unit showed and the questions for
+the first run are in [hmg01-plus.md](hmg01-plus.md).
 
 The lite edition is the hub for gateways with a classic ESP32, **4 MB of
 flash and no PSRAM**, and a radio on the ESP32's UART. First board: the
@@ -19,12 +22,12 @@ the radio runs:
 | | **`zrh-lite`** (ZRHP, the default) | **`zrh-lite-znp`** (ZNP, the fallback) |
 |---|---|---|
 | Radio firmware | the zigbee-rs NCP: NCP 0.1.7 or later, `zrhp-ncp-cc2652p7-rf-bm-2652p4i-<version>.bin` (GitHub release `ncp-v<version>` of faronov/zigbee-rs) | TI Z-Stack 3.x.0 coordinator, Koenkk's build for CC2652P7 modules: `CC1352P7_coordinator_20240710` or `_20250321` (`Koenkk/Z-Stack-firmware`, `coordinator/Z-Stack_3.x.0`); older 3.x.0 builds run with a warning |
-| Flashing the radio | needed once: XZG's "flash Zigbee from URL" or `cc2538-bsl.py` over USB ([hmg01-plus.md](hmg01-plus.md#2-the-radio)) | nothing to do when the gateway already runs Koenkk's Z-Stack (XZG ships it); check the build in XZG's Zigbee page |
+| Flashing the radio | needed once: XZG's "flash Zigbee from URL" or `cc2538-bsl.py` over USB ([hmg01-plus.md](hmg01-plus.md#2-the-radio)) | nothing to do when the gateway already runs Koenkk's Z-Stack (XZG ships it; the first unit had 20240710); check the build in XZG's Zigbee page |
 | Firmware (`firmware/gateway` features) | `lite`, `zrhp` (`firmware/lite`) | `lite-znp` = `lite`, `znp` and its limits (`firmware/lite-znp`) |
 | Hardware status | the zigbee-rs CC2652P7 NCP is untested on hardware | the ZNP backend ran on a CC2652P stick ([znp-backend.md](znp-backend.md)), not yet on an ESP32 |
 | Existing Zigbee network | the new NCP starts empty: imported from a Z2M/ZHA backup (Settings › Migration) | stays on the radio (Z-Stack keeps it in its NV, `NcpNv`): the hub starts on it; a Z2M/ZHA import brings the devices' names and settings |
 | NCP diagnostics | `ncp log` (the NCP's log over ZRHP), `ncp bsl` | `ncp bsl`; the Z-Stack watchdog resets a silent radio on the reset line (GPIO16) |
-| App image | 2.65 MB | 2.61 MB, 42 KB smaller ([Size](#size)) |
+| App image | 2.67 MB | 2.63 MB, 41 KB smaller ([Size](#size)) |
 | Free RAM, devices (Ethernet / Wi-Fi) | the ZRHP host core's threads and state: 12 / ~7 devices | ~35 KB more free: 20 / ~14 devices ([Device caps](#device-caps)) |
 
 Pick **`zrh-lite`** when the radio runs (or may be flashed with) the
@@ -32,11 +35,11 @@ zigbee-rs NCP: it is the hub's own stack, the one that gets new radio
 features first. Pick **`zrh-lite-znp`** to keep TI's Z-Stack on the
 radio: no radio flashing, the way to run the hub while the zigbee-rs
 CC2652P7 NCP has not run on hardware yet, and today the one with room
-for more devices. Switching later is a USB flash of the other image's app
-(settings stay; the Zigbee network lives in the radio's firmware and the
-hub's records are tagged with the backend that made them, so moving a
-network between the stacks goes through a backup and Settings ›
-Migration).
+for more devices. Switching later is an update with the other image's app
+file (its updater takes both; or a USB flash of it): the settings stay;
+the Zigbee network lives in the radio's firmware and the hub's records are
+tagged with the backend that made them, so moving a network between the
+stacks goes through a backup and Settings › Migration.
 
 Everything else (web UI, API, limits but the device cap, network,
 layout, safeboot) is the same in both.
@@ -47,8 +50,9 @@ layout, safeboot) is the same in both.
 | Firmware | `firmware/gateway` with the feature `lite` and one backend (the 16 MB gateways' firmware with fewer parts) |
 | Board profile | `hub_core::profile::HMG01_PLUS` (untested) |
 | Limits | `hub_core::resources::Resources::LITE`, `Resources::LITE_ZNP` (`zrh-lite-znp`: more devices) |
-| Layout | `firmware/lite/partitions.csv`, `hub_core::layout::lite` (both images) |
-| Release assets (hub 0.5.0 and later; the web flasher lists them, untested on hardware, without an install button) | per image: `<image>-<version>-full.bin` (written at 0x0) and `<image>-<version>-app.bin` (0xF0000); shared: `zrh-lite-<version>-bootloader.bin` (0x1000), `zrh-lite-<version>-partitions.bin` (0x8000). CI artifact `lite-firmware`: `zrh-lite-full.bin`, `zrh-lite-app.bin`, `zrh-lite-znp-full.bin`, `zrh-lite-znp-app.bin`, `bootloader-lite.bin`, `partitions-lite.bin` |
+| Layout | the safeboot table `firmware/lite/partitions-safeboot.csv` (its updater in `factory`), `hub_core::layout::lite` (both images) |
+| Updater | `firmware/safeboot` for the classic ESP32 (`zrh-safeboot`, LAN8720 with the board profile's pins and the Wi-Fi station; [Updates](#updates)) |
+| Release assets (the web flasher lists them, untested on hardware, without an install button: USB steps with an erase) | per image: `<image>-<version>-full.bin` (the whole 4 MB, written at 0x0) and `<image>-<version>-app.bin` (`ota_0` at 0xF0000; also the update file); shared: `zrh-lite-<version>-bootloader.bin` (0x1000, app rollback), `zrh-lite-<version>-partitions.bin` (0x8000), `zrh-lite-<version>-otadata.bin` (0xE000: selects the hub), `zrh-safeboot-<version>-lite.bin` (the updater, 0x10000). CI artifact `lite-firmware`: the same files (`release-dryrun-lite/`), the ELFs and the size reports |
 
 ## What it has and what it leaves out
 
@@ -62,39 +66,45 @@ layout, safeboot) is the same in both.
 | Zigbee device OTA | yes, images streamed from a client (one at a time) | + the image store in flash |
 | MQTT bridge | **no** (Home Assistant over the WebSocket API) | yes |
 | Device records of releases before 0.5.0 (JSON) | **not read**: compact records only (the gateway feature `json-migration` is off: the snapshots' serde readers, ~63 KB) | read and stored compact (`json-migration`, in the default features) |
-| TLS (online update checks, downloads) | **no**: the safeboot image will fetch releases | the hub's own |
-| Self-update (`firmware/*`) | **not yet**: USB; then safeboot ([Safeboot](#safeboot)) | A/B slots |
+| TLS (online update checks, downloads) | **no**: the web UI and Home Assistant check for releases, the updater downloads them | the hub's own |
+| Firmware updates (`firmware/*`) | through its **updater** in `factory` ([Updates](#updates)): an upload or the signed release, on trial | A/B slots |
 | NCP firmware update | not yet (`ncp bsl` identifies the radio's ROM bootloader, read only) | MG24 through its Gecko bootloader |
 | Network | Ethernet **or** Wi-Fi, one at a time | Ethernet, Wi-Fi fallback, both kept |
 | Remote radio, EZSP, developer console | no | features |
 
 For Home Assistant nothing changes: the integration uses the WebSocket
 API, and the features the hub lists (`hub/info` `maintenance`) leave out
-what the image lacks (no MQTT sensor, no hub-firmware update entity).
+what the image lacks (no MQTT sensor). The hub-firmware update entity
+installs through the updater, as on the Thread BR board's S3.
 
 ## Flash
 
 ### Layout
 
-| Partition | Interim, the install table (`partitions.csv`) | Safeboot layout (`partitions-safeboot.csv`, [safeboot.md](safeboot.md#the-classic-esp32-lite-edition)) |
-|---|---|---|
-| bootloader | 0x1000 | same |
-| partition table | 0x8000 | same (rewritten) |
-| `nvs` | 0x9000, 20 KiB | same |
-| `otadata` | — | 0xE000, 8 KiB |
-| updater (safeboot) | — (0x10000–0xF0000 left blank) | `factory`, 0x10000, 896 KiB |
-| app | `factory`, **0xF0000, 2 880 KiB** | `ota_0`, 0xF0000, 2 880 KiB |
-| `hubdata` | 0x3C0000, 256 KiB | same |
+The install table is the safeboot layout (`firmware/lite/partitions-safeboot.csv`,
+[safeboot.md](safeboot.md#the-classic-esp32-lite-edition)):
 
-The safeboot layout is the one `docs/safeboot.md` gives for the classic
-ESP32 (the updater `firmware/safeboot` built for `xtensa-esp32-espidf`,
-874 704 B of its 896 KiB, build-only). The app sits where that layout
-keeps it, so the move to safeboot writes the table, `otadata` and the
-updater only; the hub's image, its settings (`nvs`) and its data
-(`hubdata`) stay. `hub_core::layout` takes both tables as `Layout::Lite`
-on 4 MB flash and refuses them on a larger one. **The interim table stays
-the install table** until the lite app has its side of the handoff (the
-`firmware/*` hook and the trial confirmation, [Safeboot](#safeboot)).
+| Partition | Offset, size | Contents |
+|---|---|---|
+| bootloader | 0x1000 | ESP-IDF's, with app rollback (`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`) |
+| partition table | 0x8000 | |
+| `nvs` | 0x9000, 20 KiB | settings (`zrh`), the updater's handoff (`sb`) |
+| `otadata` | 0xE000, 8 KiB | which slot boots, the trial state |
+| `safeboot` (factory) | 0x10000, 896 KiB | the updater (`firmware/safeboot` for `xtensa-esp32-espidf`) |
+| `app` (ota_0) | **0xF0000, 2 880 KiB** | the hub |
+| `hubdata` | 0x3C0000, 256 KiB | the hub's data |
+
+0.5.0 installed the lite images with an interim table (`partitions.csv`:
+the app in `factory` at the same 0xF0000, 0x10000–0xF0000 blank, no
+`otadata`); the images still run on it (no updater there, USB updates
+only). Moving such a unit to the safeboot table writes, over USB without
+an erase, the bootloader, the table, `otadata`, the updater **and the new
+app** (in the same place, 0xF0000): its settings (`nvs`) and its data
+(`hubdata`) stay. Without the new app the 0.5.0 app stays in `ota_0`, with
+no `firmware/*`: it would never hand itself to the updater
+([hmg01-plus.md](hmg01-plus.md#from-050s-interim-table)).
+`hub_core::layout` takes both tables as `Layout::Lite` on 4 MB flash and
+refuses them on a larger one.
 
 `hubdata` (`HubdataMap::for_size(256 KiB)`): host store journal 128 KiB,
 catalog state 8 KiB, manifest 24 KiB, fetched definitions 64 KiB, scratch
@@ -107,18 +117,23 @@ and says so.
 
 ### Size
 
-The CI job `lite` builds both images and fails when either app image
-exceeds **2 949 120 B** (the 2 880 KiB slot of the lean safeboot layout);
-the safeboot analysis also gives 2 752 KiB (2 818 048 B) with a standard
-safeboot. The job's summary has the ZRHP/ZNP table below for every run.
+The CI job `lite` builds both images and their updater and fails when
+either app image exceeds **2 949 120 B** (the 2 880 KiB slot of the lean
+safeboot layout) or the updater **917 504 B** (its 896 KiB `factory`
+slot); the safeboot analysis also gives 2 752 KiB (2 818 048 B) with a
+standard safeboot. The job's summary has the ZRHP/ZNP table below and the
+updater's size for every run.
 
-| Image | Bytes | Left in 2 880 KiB | Left in 2 752 KiB |
+| Image | Bytes | Left in its slot | Left in 2 752 KiB |
 |---|---:|---:|---:|
 | `zrh-slzb06` (the closest 16 MB image, main d8eacea) | 3 344 000 | −394 880 | −525 952 |
-| **`zrh-lite`** (ZRHP) | **2 647 360** | **301 760** | **170 688** |
-| **`zrh-lite-znp`** (ZNP) | **2 605 232** | **343 888** | **212 816** |
+| **`zrh-lite`** (ZRHP) | **2 671 072** | **278 048** | **146 976** |
+| **`zrh-lite-znp`** (ZNP) | **2 630 432** | **318 688** | **187 616** |
+| `zrh-safeboot` (the updater for the classic ESP32) | 874 736 | 42 768 | |
 
-Local builds on main c93ce39 (#143, #144: compact device records and last
+CI builds with the updater's handoff (the app's side of
+[Updates](#updates): about 23–24 KB per image; main c2dc445, hub 0.5.0:
+2 647 952 and 2 606 416 B). Earlier: local builds on main c93ce39 (#143, #144: compact device records and last
 values; the lite images are built without the gateway's default
 features, so without `json-migration`). On main 2618da5 they were
 2 664 976 and 2 596 176 B;
@@ -367,23 +382,58 @@ radio back into its firmware (`hub/system` `ncp_bsl` keeps the result).
 Read only. Flashing the NCP from the hub (streamed from a client in
 pieces, the CCFG sector last, `hub_core::tibsl`) is the next step.
 
-## Safeboot
+## Updates
 
-The lite app has no TLS and no second app slot: the **updater**
-(`firmware/safeboot`, the S3's safeboot image built for the classic ESP32,
-#157; build-only, CI checks it fits 896 KiB) installs updates in the
-safeboot layout ([safeboot.md](safeboot.md#the-classic-esp32-lite-edition)).
-Until the lite app has its side of the handoff the lite images are
-installed over USB with the interim table above.
+The lite app has no TLS and one app slot: its **updater**
+(`firmware/safeboot`, the S3's updater built for the classic ESP32, in
+`factory`) installs the hub, as on the Thread BR board's S3
+([safeboot.md](safeboot.md); the handoff is the S3's, shared in
+`zrh_espapp::safeboot`, with the gateway's glue in
+`firmware/gateway/src/safeboot.rs`, feature `safeboot` in `lite`):
 
-What the lite app provides for it, and what it still needs:
+- **The request.** `firmware/safeboot {"for": "upload" | "online", "tag"?}`
+  (the web UI's Settings › Hub firmware, Home Assistant's update entity;
+  console `safeboot`) arms the restart (its thread first: without it
+  nothing changes and the request fails), stores it in NVS (`sb/req`),
+  selects `factory` and restarts. `firmware/status` says `method: safeboot`, the board id
+  (`hmg01-plus` for `zrh-lite`, `hmg01-plus-znp` for `zrh-lite-znp`: the
+  release manifest's entry the updater installs online), the updater's
+  version, the trial state, the last good release and the last update's
+  outcome. The release check is the client's (the web UI reads the
+  Pages mirror's `releases.json`, Home Assistant GitHub's releases): the
+  hub itself fetches nothing.
+- **The updater** reads the hub's NVS (`zrh`: `wifi_ssid`, `wifi_pass`,
+  `api_token`; `sb`) and never writes it nor `hubdata`. Its network:
+  the LAN8720 with the pins of `hub_core::profile::HMG01_PLUS` (the clock
+  out on GPIO17) **and** the Wi-Fi station at once (it has the RAM the hub
+  is not using), an open access point `zrh-safeboot-XXXX` without
+  either after 45 s. Normally the hub's address (the same MACs, DHCP), so
+  clients find it where the hub was; its page and API on port 80 (`GET /status`,
+  `POST /upload`, `POST /install`, `POST /boot`). It takes both lite
+  images (the rule is the image name's prefix `zrh-lite-`, an ESP32 image
+  for 4 MB flash), so an upload may switch between them (the radio's
+  firmware has to match). Its console is UART0 (the CH340C); no upload
+  over USB there (`tools/safeboot-upload.py` is the S3's).
+- **The trial.** The new image boots on trial (the release's bootloader
+  has app rollback) and confirms itself after a minute **healthy**: an
+  interface with an address (Ethernet or the Wi-Fi station, whichever
+  runs: one at a time) and the app thread answering `hub/time` through a
+  local session; then it records itself as the last good release
+  (`sb/good`). Not healthy within 10 minutes, or a reset before: the
+  bootloader starts the updater, which puts the last good release back.
+  A trial counts as a failed run until it confirms (`sb/fails`); the
+  updater waits longer before booting an image whose runs keep failing.
+  An image installed over USB is confirmed at once and recorded as good.
+- **Recovery.** Six quick resets in a row (each within 10 s of the start)
+  and a fourth crash in a row (the hub restarts itself after three; 10
+  minutes without a crash end the streak) boot the updater. Over USB:
+  `esptool erase-region 0xE000 0x2000` (otadata) starts the updater; the
+  full image with an erase installs everything again.
 
 | | |
 |---|---|
-| App slot | `ota_0` at 0xF0000, 2 880 KiB; two image families, `zrh-lite` and `zrh-lite-znp` (`CONFIG_APP_PROJECT_VER` `zrh-lite-<version>`, `zrh-lite-znp-<version>`). The updater's image rule is the prefix `zrh-lite-` (`firmware/safeboot/src/board/lite.rs`), so an upload may switch between the variants (the radio's firmware has to match); the release manifest has one entry per variant (`hmg01-plus`: `zrh-lite`; `hmg01-plus-znp`: `zrh-lite-znp`) |
-| Updater slot | `factory` at 0x10000, 896 KiB (`zrh-safeboot` for the lite board: 874 704 B) |
-| Kept by both | `nvs` (namespace `zrh`: `wifi_ssid`, `wifi_pass`, `api_token`, `eth`, `wifi`, `board`; the updater reads `zrh` and its own `sb`), `hubdata` (never written by the updater) |
-| Board facts for the updater's network | `hub_core::profile::HMG01_PLUS` (LAN8720 address 0, MDC 23, MDIO 18, clock out on GPIO17, PHY power GPIO5; button GPIO35, LED GPIO14), as `firmware/safeboot/src/board/lite.rs` has them |
-| The handoff (to do in the lite app) | a `firmware/*` hook (`firmware/gateway/src/hub.rs`, behind the `self-update` hook of the 16 MB images): store the request in NVS namespace `sb` (`hub_update::handoff`), `esp_ota_set_boot_partition(factory)`, restart; at the next boot clear the request, report the outcome and confirm the trial (`hub_update::handoff`, `zrh_espapp::ota`) |
-| Recovery | the button held at reset (bootloader factory-reset GPIO35, no data erased), the crash streak, `esptool erase-region 0xE000 0x2000` |
-| Not needed in the updater | MQTT, the hub API beyond `hub/info` and `firmware/*`, the NCP updater (the app keeps it) |
+| App slot | `ota_0` at 0xF0000, 2 880 KiB; two image families, `zrh-lite` and `zrh-lite-znp` (`CONFIG_APP_PROJECT_VER` `zrh-lite-<version>`, `zrh-lite-znp-<version>`); the release manifest has one entry per variant (`hmg01-plus`, `hmg01-plus-znp`) |
+| Updater slot | `factory` at 0x10000, 896 KiB (`zrh-safeboot` for the lite board: [Size](#size); CI fails above the slot) |
+| Kept by both | `nvs` (namespace `zrh`: `wifi_ssid`, `wifi_pass`, `api_token`, `eth`, `wifi`, `board`; the hub's `sb`), `hubdata` (never written by the updater) |
+| Not in the updater | MQTT, the hub API, the NCP (the radio keeps running its firmware; the hub takes it back after the update) |
+| On 0.5.0's interim table | no updater: no `firmware/*`, USB updates only (or the move to the safeboot table, [hmg01-plus.md](hmg01-plus.md#from-050s-interim-table)) |

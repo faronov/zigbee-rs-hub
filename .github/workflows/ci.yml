@@ -411,13 +411,6 @@ jobs:
           on=$(stat -c %s target/tbr-hub-4mb-rr.bin) off=$(stat -c %s target/tbr-hub-4mb-app.bin) sb=$(stat -c %s target/zrh-safeboot-4mb.bin)
           echo "tbr-hub 4 MB image: $off bytes of 3014656 ($((3014656 - off)) free), $on with the remote radio (+$((on - off)) bytes)"
           echo "zrh-safeboot: $sb bytes of 851968 ($((851968 - sb)) free)"
-      - name: The updater for the lite edition's classic ESP32 (build-only; the lite safeboot table's 896 KiB factory slot)
-        run: |
-          tools/ci-retry-download.sh tools/build-hub-firmware.sh --layout safeboot-lite
-          esptool --chip esp32 elf2image --flash-mode dio --flash-freq 40m --flash-size 4MB --elf-sha256-offset 0xb0 -o target/zrh-safeboot-lite.bin target-safeboot/xtensa-esp32-espidf/release/zrh-safeboot
-          sb=$(stat -c %s target/zrh-safeboot-lite.bin)
-          echo "zrh-safeboot (lite): $sb bytes of 917504 ($((917504 - sb)) free)"
-          test "$sb" -le 917504
       - name: Partition tables (the 8 MB and 4 MB safeboot layouts)
         run: |
           tools/make-partition-table.sh firmware/hub/partitions-8mb.csv target/partitions-8mb.bin 8MB
@@ -436,7 +429,6 @@ jobs:
             target/tbr-hub-4mb-app.bin
             target/tbr-hub-4mb-opi-app.bin
             target/zrh-safeboot-4mb.bin
-            target/zrh-safeboot-lite.bin
             target/partitions-8mb.bin
             target/partitions-4mb.bin
             target/release-dryrun/
@@ -624,7 +616,7 @@ jobs:
           echo "zrh-slzb06 image: $off bytes, $on with the remote radio (+$((on - off)) bytes)"
 
   lite:
-    name: zrh-lite and zrh-lite-znp firmware (lite edition, 4 MB classic ESP32 without PSRAM; HMG-01 Plus, untested board profile)
+    name: zrh-lite, zrh-lite-znp and their updater (lite edition, 4 MB classic ESP32 without PSRAM; HMG-01 Plus, untested board profile)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -659,15 +651,19 @@ jobs:
       - name: Build zrh-lite-znp (ZNP)
         working-directory: firmware/lite-znp
         run: ../../tools/ci-retry-download.sh cargo build --release
+      # firmware/safeboot for xtensa-esp32-espidf (target-safeboot/): LAN8720 with the HMG-01 Plus's
+      # pins (hub_core::profile::HMG01_PLUS) and the Wi-Fi station.
+      - name: Build the updater for the classic ESP32 (zrh-safeboot, the lite safeboot table's factory slot)
+        run: tools/ci-retry-download.sh tools/build-hub-firmware.sh --layout safeboot-lite
       - name: Save ESP-IDF and its tools (installed by the builds above)
         uses: ./.github/actions/esp-idf-cache
         with:
           mode: save
       # Each: no PSRAM, no TLS, no EZSP, MQTT or remote radio, only its own
-      # backend; the app image (DIO 40 MHz, 4 MB) within the 2 880 KiB app
-      # slot of the safeboot layout (size gate); the full flash image; size
-      # by owner.
-      - name: Check and size zrh-lite (ZRHP) and zrh-lite-znp (ZNP)
+      # backend, a bootloader with app rollback; the app image (DIO 40 MHz,
+      # 4 MB) within the 2 880 KiB app slot of the safeboot layout and the
+      # updater within its 896 KiB factory slot (size gates); size by owner.
+      - name: Check and size zrh-lite (ZRHP), zrh-lite-znp (ZNP) and the updater
         run: |
           # No JSON migration reader of pre-0.5.0 device records (gateway
           # feature json-migration, in the 16 MB images' defaults only).
@@ -679,15 +675,18 @@ jobs:
           pip install --quiet "esptool>=5,<6"
           nm="$(find .embuild/espressif/tools -name xtensa-esp32-elf-nm -type f | head -1)"
           tools="$(dirname "$nm")"
-          tools/make-partition-table.sh firmware/lite/partitions.csv target/partitions-lite.bin 4MB
-          tools/make-partition-table.sh firmware/lite/partitions-safeboot.csv target/partitions-lite-safeboot.bin 4MB
+          # 0.5.0's interim table still builds (boards installed with it run newer images).
+          tools/make-partition-table.sh firmware/lite/partitions.csv target/partitions-lite-interim.bin 4MB
           # The ESP-IDF configuration both were built with.
           cfg="$(ls -t target/xtensa-esp32-espidf/release/build/esp-idf-sys-*/out/sdkconfig | head -1)"
           if grep -qx 'CONFIG_SPIRAM=y' "$cfg"; then echo "PSRAM support in the lite images"; exit 1; fi
           grep -qx 'CONFIG_MBEDTLS_TLS_DISABLED=y' "$cfg"
           grep -qx 'CONFIG_ESPTOOLPY_FLASHSIZE="4MB"' "$cfg"
-          boot="$(ls -t target/xtensa-esp32-espidf/release/build/esp-idf-sys-*/out/build/bootloader/bootloader.bin | head -1)"
-          cp "$boot" target/bootloader-lite.bin
+          grep -qx 'CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y' "$cfg"
+          # The updater in the lite table's 896 KiB factory slot.
+          TARGET_DIR=target-safeboot CHIP=esp32 FLASH_SIZE=4MB FLASH_FREQ=40m MAX_APP_BYTES=917504 tools/make-app-image.sh release target/zrh-safeboot-lite.bin zrh-safeboot
+          sb=$(stat -c %s target/zrh-safeboot-lite.bin)
+          echo "zrh-safeboot (lite): $sb bytes of 917504 ($((917504 - sb)) free)"
           for v in zrh-lite zrh-lite-znp; do
             echo "::group::$v"
             elf="target/xtensa-esp32-espidf/release/$v"
@@ -702,15 +701,19 @@ jobs:
             grep -q "$own" <<<"$syms" || { echo "$v has no $own"; exit 1; }
             CHIP=esp32 FLASH_SIZE=4MB FLASH_FREQ=40m MAX_APP_BYTES=2949120 tools/make-app-image.sh release "target/$v-app.bin" "$v"
             esptool --chip esp32 image-info "target/$v-app.bin" | grep -q "App version: $v-[0-9]"
-            # The app at 0xF0000 (where the safeboot table keeps it); written at 0x0.
-            esptool --chip esp32 merge-bin -o "target/$v-full.bin" --flash-mode dio --flash-freq 40m --flash-size 4MB \
-              0x1000 target/bootloader-lite.bin 0x8000 target/partitions-lite.bin 0xF0000 "target/$v-app.bin"
             PATH="$tools:$PATH" NM=xtensa-esp32-elf-nm CPPFILT=xtensa-esp32-elf-c++filt \
               python3 tools/size-report.py --top 60 "$elf" > "target/$v-size.txt"
             "$tools/xtensa-esp32-elf-size" -A "$elf" > "target/$v-sections.txt"
             cp "$elf" "target/$v.elf"
             echo "::endgroup::"
           done
+      # hub-release.yml's lite assembly: per image the full flash image (bootloader, table, otadata,
+      # the updater, the app; padded to 4 MB) and the app, the shared parts, their manifest entries.
+      - name: Release images of the lite edition (dry run)
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' firmware/hub/Cargo.toml | head -1)
+          python3 tools/release-images.py --version "$version" --tag "hub-v$version" --commit "$GITHUB_SHA" --boards lite --lite-target target --out target/release-dryrun-lite
+          ls -l target/release-dryrun-lite
       - name: zrh-lite (ZRHP) and zrh-lite-znp (ZNP) side by side
         run: |
           app() { stat -c %s "target/$1-app.bin"; }
@@ -731,6 +734,9 @@ jobs:
             row "hub_coord, code + rodata" "$(own zrh-lite hub_coord)" "$(own zrh-lite-znp hub_coord)"
             row "Static internal DRAM (.dram0.data + .bss)" "$(ram zrh-lite)" "$(ram zrh-lite-znp)"
             row "IRAM (.iram0.text)" "$(sec zrh-lite .iram0.text)" "$(sec zrh-lite-znp .iram0.text)"
+            sb=$(stat -c %s target/zrh-safeboot-lite.bin)
+            echo
+            echo "Their updater (zrh-safeboot for the classic ESP32): $sb bytes, $((917504 - sb)) left in the 896 KiB factory slot."
           } | tee -a "$GITHUB_STEP_SUMMARY"
           for v in zrh-lite zrh-lite-znp; do
             echo "== $v: size by owner (top 60)"; cat "target/$v-size.txt"
@@ -740,13 +746,7 @@ jobs:
         with:
           name: lite-firmware
           path: |
-            target/zrh-lite-app.bin
-            target/zrh-lite-full.bin
-            target/zrh-lite-znp-app.bin
-            target/zrh-lite-znp-full.bin
-            target/partitions-lite.bin
-            target/partitions-lite-safeboot.bin
-            target/bootloader-lite.bin
+            target/release-dryrun-lite/
             target/zrh-lite-size.txt
             target/zrh-lite-znp-size.txt
             target/zrh-lite.elf

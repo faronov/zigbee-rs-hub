@@ -6,6 +6,38 @@ section at the top of its GitHub release notes, above the generated
 install instructions and the list of merged pull requests. A pre-release
 `X.Y.Z-rc.N` uses its own section if there is one, else `X.Y.Z`'s.
 
+## Unreleased
+
+- **The lite edition updates through its updater** (HamGeek HMG-01 Plus,
+  `zrh-lite`, `zrh-lite-znp`; still untested on hardware). The lite images
+  install with the safeboot table (`firmware/lite/partitions-safeboot.csv`):
+  the S3's updater built for the classic ESP32 in `factory` (LAN8720
+  Ethernet with the board profile's pins and the Wi-Fi station), the hub in
+  `ota_0`. The web UI's Settings › Hub firmware and Home Assistant's update
+  entity install an uploaded app file or the signed release, as on the
+  S3: the hub stores the request and reboots into the updater, the new
+  image runs on trial and confirms itself after a minute with Ethernet or
+  Wi-Fi up and its app answering, else (within 10 minutes, or after a
+  reset) the updater puts the last good release back. Six quick resets or
+  a fourth crash in a row boot the updater; console `safeboot`. The S3's
+  side of the handoff is now shared (`zrh_espapp::safeboot`), unchanged.
+- Lite release assets: per image the full flash image (now the whole 4 MB:
+  bootloader with app rollback, table, otadata, the updater, the hub) and
+  the app; shared `zrh-lite-<version>-bootloader.bin`, `-partitions.bin`,
+  `-otadata.bin` and the updater `zrh-safeboot-<version>-lite.bin`. Install
+  over USB as before (backup, erase, the full image); a unit installed with
+  0.5.0's interim table moves without losing its settings and data by
+  writing, over USB without an erase, the bootloader, table, otadata,
+  updater **and the new app** (0.5.0's app left in `ota_0` has no
+  `firmware/*` and could not be updated through the updater;
+  [docs/hmg01-plus.md](docs/hmg01-plus.md)).
+- [docs/hmg01-plus.md](docs/hmg01-plus.md): what a first unit showed under
+  its stock firmware (XZG with the UZG-01 preset, Ethernet working; Koenkk's
+  Z-Stack 20240710 on the radio, so `zrh-lite-znp` needs no radio flash;
+  XZG's partition table; no oscillator on the LAN8720A; esptool's
+  auto-reset works; VDD_SDIO from the GPIO12 strap) and the questions for
+  the first run of the hub.
+
 ## 0.5.0 (2026-12-03)
 
 The Thread BR board's own updater (the safeboot layout: **one erase

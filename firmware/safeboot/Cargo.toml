@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
-description = "The hub's updater (safeboot): the factory image of the safeboot layout (the Thread BR board's ESP32-S3; the lite edition's classic ESP32, build-only), which installs the hub into its one app slot over the network (an upload, or a signed release from GitHub) or the S3's USB console"
+description = "The hub's updater (safeboot): the factory image of the safeboot layout (the Thread BR board's ESP32-S3; the lite edition's classic ESP32, the HMG-01 Plus), which installs the hub into its one app slot over the network (an upload, or a signed release from GitHub) or the S3's USB console"
 publish = false
 
 [[bin]]

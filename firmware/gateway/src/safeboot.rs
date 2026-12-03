@@ -1,0 +1,115 @@
+//! The lite edition's updates through its updater (feature `safeboot`, in
+//! `lite`; docs/safeboot.md, "The classic ESP32"; docs/lite-edition.md,
+//! "Updates"): `zrh_espapp::safeboot` (shared with the S3) with this
+//! board's facts, the crash loop's way to the updater, and the trial's
+//! health check.
+//!
+//! On the safeboot table (`firmware/lite/partitions-safeboot.csv`: the
+//! updater in `factory`, the hub in `ota_0`) the hub serves `firmware/*`
+//! ([`FirmwareHook`]: `firmware/safeboot` stores the request in NVS `sb` and
+//! boots the updater), reports the last request's outcome at boot
+//! ([`at_boot`]), and an image on trial confirms itself once it has run a
+//! minute healthy: an interface up with an address (Ethernet or the Wi-Fi
+//! station, whichever runs: one at a time without PSRAM) and the app
+//! answering `hub/time` ([`healthy`]). On any other table (0.5.0's interim
+//! one, the proxy's) none of this applies and the image confirms itself at
+//! once, as before.
+
+use esp_idf_svc::sys;
+use log::warn;
+use zrh_espapp::safeboot::Host;
+pub use zrh_espapp::safeboot::{
+    FirmwareHook, add_failed_run, at_boot, confirm_when_healthy, hand_over, safeboot_present as present, status, to_safeboot,
+};
+
+/// The release manifest's board id of this image on the HMG-01 Plus:
+/// `hmg01-plus` (`zrh-lite`), `hmg01-plus-znp` (`zrh-lite-znp`). None on
+/// another board (the memory proxy): nothing is recorded as good there.
+fn board() -> Option<&'static str> {
+    (crate::BOARD.get()?.id == hub_core::profile::HMG01_PLUS.id).then_some(if cfg!(feature = "znp") { "hmg01-plus-znp" } else { "hmg01-plus" })
+}
+
+/// The board's facts for the handoff; after the settings are open and the
+/// board is set, before [`at_boot`].
+pub fn init() {
+    zrh_espapp::safeboot::init(Host { nvs: crate::settings::partition, board, app: || crate::hub::APP.get(), restart: crate::restart });
+}
+
+/// Crashed boots in a row (RTC memory: [`STREAK_MAGIC`] `| n`).
+#[unsafe(link_section = ".rtc_noinit")]
+static mut CRASH_STREAK: u32 = 0;
+const STREAK_MAGIC: u32 = 0x4353_0000;
+/// Crashes the hub restarts from; the next one in a row boots the updater
+/// (as the S3).
+const MAX_CRASH_RESTARTS: u32 = 3;
+/// A boot this long without a crash ends the streak.
+const HEALTHY_UPTIME_US: u64 = 10 * 60 * 1_000_000;
+
+fn streak() -> u32 {
+    let v = unsafe { (&raw const CRASH_STREAK).read_volatile() };
+    if v >> 16 == STREAK_MAGIC >> 16 { v & 0xFFFF } else { 0 }
+}
+
+fn set_streak(n: u32) {
+    unsafe { (&raw mut CRASH_STREAK).write_volatile(STREAK_MAGIC | n) };
+}
+
+unsafe extern "C" fn healthy_uptime(_: *mut core::ffi::c_void) {
+    set_streak(0);
+}
+
+/// At boot, after [`at_boot`]: a crashed boot counts; after
+/// [`MAX_CRASH_RESTARTS`] in a row the updater starts instead (never
+/// returns then; it boots the hub again ever more rarely while its runs
+/// keep failing). 10 minutes without a crash end the streak (an
+/// `esp_timer`: no thread's stack for it).
+pub fn crash_loop() {
+    if !present() {
+        return;
+    }
+    if !zrh_espapp::cpanic::crashed_last_boot() {
+        set_streak(0);
+    } else {
+        let n = streak() + 1;
+        if n <= MAX_CRASH_RESTARTS {
+            warn!("previous boot crashed: restarting the hub ({n} of {MAX_CRASH_RESTARTS})");
+            set_streak(n);
+        } else {
+            set_streak(0);
+            if to_safeboot(None, "crash loop").is_ok() {
+                add_failed_run();
+                crate::restart();
+            }
+        }
+    }
+    let args = sys::esp_timer_create_args_t {
+        callback: Some(healthy_uptime),
+        name: c"crash-streak".as_ptr(),
+        ..Default::default()
+    };
+    let mut timer: sys::esp_timer_handle_t = core::ptr::null_mut();
+    let started = unsafe { sys::esp_timer_create(&args, &mut timer) == sys::ESP_OK && sys::esp_timer_start_once(timer, HEALTHY_UPTIME_US) == sys::ESP_OK };
+    if !started {
+        warn!("firmware: the crash streak's timer did not start");
+    }
+}
+
+/// The trial's health: the hub runs with an interface up (Ethernet or the
+/// Wi-Fi station, one at a time on the lite board) and its app thread
+/// answers `hub/time`. A bring-up boot (`restart bringup`: no hub, the
+/// console) counts as healthy, as the S3's bridge mode.
+pub fn healthy() -> bool {
+    if crate::bringup() {
+        return true;
+    }
+    crate::net::up() && crate::hub::APP.get().is_some_and(zrh_espapp::safeboot::app_answers)
+}
+
+/// `safeboot` on the console: the updater at the next boot, now (nothing
+/// changed when the restart cannot be armed).
+pub fn console() -> String {
+    match hand_over(None, "console", 500) {
+        Ok(()) => "restarting into the updater (it waits for an upload or an install on this address, port 80)\r\n".into(),
+        Err(e) => format!("error: {e}\r\n"),
+    }
+}

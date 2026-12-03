@@ -114,6 +114,13 @@ const HELP_STOCK: &str = "\
 ";
 #[cfg(not(feature = "files"))]
 const HELP_STOCK: &str = "";
+#[cfg(feature = "safeboot")]
+const HELP_SAFEBOOT: &str = "\
+  safeboot             restart into the updater (safeboot table): it waits\r
+                       for an upload or an install on port 80\r
+";
+#[cfg(not(feature = "safeboot"))]
+const HELP_SAFEBOOT: &str = "";
 const HELP_TAIL: &str = "\
   mem                  internal heap (free, minimum, largest block) and the\r
                        Rust heap in bytes\r
@@ -130,7 +137,7 @@ const HELP_TAIL: &str = "\
 ";
 
 fn help() -> String {
-    [HELP_HEAD, HELP_FILES, HELP_BOARD, HELP_NET, HELP_LED, HELP_NCP, HELP_BSL, HELP_STOCK, HELP_TAIL].concat()
+    [HELP_HEAD, HELP_FILES, HELP_BOARD, HELP_NET, HELP_LED, HELP_NCP, HELP_BSL, HELP_STOCK, HELP_SAFEBOOT, HELP_TAIL].concat()
 }
 
 static PORT: OnceLock<Console> = OnceLock::new();
@@ -345,6 +352,8 @@ fn command(words: &[&str]) -> String {
             Ok(()) => "MG24 reset; the hub restarts\r\n".into(),
             Err(e) => format!("refused ({}): {}\r\n", e.code, e.message),
         },
+        #[cfg(feature = "safeboot")]
+        ["safeboot"] => crate::safeboot::console(),
         #[cfg(feature = "files")]
         ["stock"] => slots::stock(false),
         #[cfg(feature = "files")]

@@ -7,10 +7,13 @@ writes its own slot; it asks the updater, which installs the new image and
 boots it on trial. The bootloader returns to the updater when a new image
 never confirms itself.
 
-The gateways (Dongle Max, SLZB-06) keep their A/B slots and update
-themselves (`firmware/*`, docs/device-support.md 14.12). The S3 boards with
-the 0.4.x tables (one `factory` app) update over USB only, until they move
-to this layout (Migration below).
+The lite edition's classic ESP32 (HamGeek HMG-01 Plus, `zrh-lite`,
+`zrh-lite-znp`) uses the same updater and handoff on its own table
+([The classic ESP32](#the-classic-esp32-lite-edition)). The 16 MB gateways
+(Dongle Max, SLZB-06) keep their A/B slots and update themselves
+(`firmware/*`, docs/device-support.md 14.12). The S3 boards with the 0.4.x
+tables (one `factory` app) update over USB only, until they move to this
+layout (Migration below).
 
 ## Layouts
 
@@ -76,7 +79,7 @@ and the registry.
 | Image | Size | Slot | Free |
 |---|---|---|---|
 | safeboot (S3, one image for 4 MB and 8 MB, quad and octal) | 822 912 B | 851 968 B | 28 KB |
-| safeboot (lite: classic ESP32, Ethernet + Wi-Fi; build-only) | 874 704 B | 917 504 B | 42 KB |
+| safeboot (lite: classic ESP32, Ethernet + Wi-Fi) | 874 736 B | 917 504 B | 42 KB |
 | hub, 4 MB octal (`zrhp,app,mqtt-lite,log-warn,json-migration`) | 2 909 008 B | 3 014 656 B | 103 KB |
 | hub, 8 MB octal (all features) | about 3.2 MB | 4 194 304 B | about 1 MB |
 
@@ -101,7 +104,12 @@ clear sb/req, sb/last = outcome
    stores the request in NVS (`sb/req`, `v1;k=v…`: kind, tag, board, the
    expected size and SHA-256 if known, the version asking), selects
    `factory` (which erases `otadata`) and restarts after its reply. The
-   reply says how long the hub is away (`offline_s`: 90).
+   reply says how long the hub is away (`offline_s`: 90). The restart's
+   thread starts first (`zrh_espapp::safeboot::hand_over`,
+   `hub_update::handoff::hand_over`): when it cannot (no stack free on a
+   fragmented heap) nothing is stored or selected and the request fails
+   (`failed`); a select that fails is undone. Otadata never points at the
+   updater while the hub keeps running.
 2. **The updater starts** (about 3 s), takes the USB PHY back from the
    hub's TinyUSB (the routing bits survive a software reset), reads the
    hub's NVS **read only** (Wi-Fi, the API token, the request, the last good
@@ -287,10 +295,12 @@ never set them.
 
 ## The classic ESP32 (lite edition)
 
-The lite edition (HamGeek HMG-01 Plus, `zrh-lite`, 4 MB classic ESP32
-without PSRAM) uses the same updater, built for `xtensa-esp32-espidf`
-(`tools/build-hub-firmware.sh --layout safeboot-lite`; build-only until a
-board runs it):
+The lite edition (HamGeek HMG-01 Plus, `zrh-lite` and `zrh-lite-znp`, 4 MB
+classic ESP32 without PSRAM; untested on hardware) installs with the same
+updater built for `xtensa-esp32-espidf` (`tools/build-hub-firmware.sh
+--layout safeboot-lite`; released as `zrh-safeboot-<version>-lite.bin`,
+inside the lite images' full flash image) and this table,
+`firmware/lite/partitions-safeboot.csv`:
 
 | Partition | Offset | Size |
 |---|---|---|
@@ -300,17 +310,37 @@ board runs it):
 | `app` (ota_0) | 0xF0000 | 2 880 KiB |
 | `hubdata` | 0x3C0000 | 256 KiB |
 
-(`firmware/lite/partitions-safeboot.csv` of the lite edition; its interim
-table already keeps the app, `nvs` and `hubdata` at these offsets, so the
-move rewrites only the table, `otadata` and the safeboot slot.)
+(0.5.0's interim table had the app in `factory` at the same 0xF0000 and
+no updater. The move writes over USB, without an erase, the bootloader,
+the table, `otadata`, the updater and the new app; `nvs` and `hubdata`
+stay. The 0.5.0 app, left alone in `ota_0`, has no `firmware/*`:
+docs/hmg01-plus.md.)
 
-What differs is in `firmware/safeboot/src/board/` (one module per board,
-chosen by the target): the settings namespace (`zrh`: `wifi_ssid`,
-`wifi_pass`, `api_token`), the image rules (`zrh-lite-`, ESP32, 4 MB, no
-PSRAM marker), the board id (`hmg01-plus`), the console (UART0 through the
-CH340C; no USB upload) and the network: the LAN8720 on the internal EMAC
-(PHY address 0, MDC 23, MDIO 18, power GPIO5, the 50 MHz clock out on
-GPIO17 — unconfirmed on hardware: it may be an oscillator into GPIO0, a
-constant in `lite.rs`) besides the Wi-Fi station. The handoff is the same
-(`sb` in NVS); the lite hub's `firmware/*` hook stores the request, boots
-`factory` and restarts.
+The hub's side is the S3's (`zrh_espapp::safeboot`); the gateway firmware
+gives it its board's facts (`firmware/gateway/src/safeboot.rs`, feature
+`safeboot` in `lite`): its NVS (namespace `zrh` for the settings), its
+board id (`hmg01-plus`, `hmg01-plus-znp`), the restart. What differs:
+
+- **Health of a trial:** an interface with an address (Ethernet or the
+  Wi-Fi station, whichever runs: the lite edition runs one at a time) and
+  the app answering `hub/time`; the same minute, the same 10-minute
+  deadline, the same `sb/fails`.
+- **Crash loop:** the gateway has no bridge safe mode; a fourth crash in a
+  row boots the updater (an `esp_timer` ends the streak after 10 minutes
+  without a crash).
+- **Console:** `safeboot` (UART0 through the CH340C) instead of `hub
+  safeboot`; the updater's own console is UART0 too, without an upload
+  protocol (no USB-Serial-JTAG on this chip).
+- **The bootloader** is the lite build's with app rollback
+  (`firmware/lite/sdkconfig.defaults` overrides the gateway's `n`).
+
+In the updater, `firmware/safeboot/src/board/` (one module per board,
+chosen by the target) has what differs there: the settings namespace
+(`zrh`: `wifi_ssid`, `wifi_pass`, `api_token`), the image rules
+(`zrh-lite-`: both lite images, ESP32, 4 MB, no PSRAM marker), the default
+board id (`hmg01-plus`; the request's or the last good release's when it
+has one), the UART switch (GPIO33 driven as the hub drives it, so its log
+reaches the CH340C) and the network: the LAN8720 on the internal EMAC with
+the pins of `hub_core::profile::HMG01_PLUS` (PHY address 0, MDC 23, MDIO
+18, power GPIO5, the 50 MHz clock out on GPIO17: the first unit's LAN8720A
+has no oscillator of its own) and the Wi-Fi station at the same time.

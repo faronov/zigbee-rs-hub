@@ -17,8 +17,12 @@
 //! | `eth` | `off`: no Ethernet driver (no-PSRAM images; console `net eth off`) |
 //! | `wifi` | `off`: the station stays off (no-PSRAM images; console `wifi off`) |
 //! | `ncp_backend` | the backend setting (`auto`, `ezsp`, `zrhp`, `znp`) |
+//!
+//! The lite edition also keeps the updater's handoff in the namespace `sb`
+//! (`zrh_espapp::safeboot`); the updater reads `zrh` (`wifi_ssid`,
+//! `wifi_pass`, `api_token`) and `sb`, and never writes NVS.
 
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 use esp_idf_svc::nvs::{EspDefaultNvsPartition, EspNvs, NvsDefault};
 use log::warn;
@@ -26,17 +30,28 @@ use log::warn;
 const NAMESPACE: &str = "zrh";
 
 static NVS: Mutex<Option<EspNvs<NvsDefault>>> = Mutex::new(None);
+/// The partition, for the other namespaces (the lite edition's `sb`: the
+/// updater's handoff, `zrh_espapp::safeboot`).
+static PARTITION: OnceLock<EspDefaultNvsPartition> = OnceLock::new();
 
 /// Open NVS (once, at boot).
 pub fn open() {
     // `false`: no erase when the partition is full or has a newer format.
     match EspDefaultNvsPartition::take_with(false) {
-        Ok(p) => match EspNvs::new(p, NAMESPACE, true) {
-            Ok(nvs) => *NVS.lock().unwrap() = Some(nvs),
-            Err(e) => warn!("NVS namespace {NAMESPACE} unavailable ({e}); settings are not persisted"),
-        },
+        Ok(p) => {
+            let _ = PARTITION.set(p.clone());
+            match EspNvs::new(p, NAMESPACE, true) {
+                Ok(nvs) => *NVS.lock().unwrap() = Some(nvs),
+                Err(e) => warn!("NVS namespace {NAMESPACE} unavailable ({e}); settings are not persisted"),
+            }
+        }
         Err(e) => warn!("NVS unavailable ({e}); settings are not persisted"),
     }
+}
+
+/// The default NVS partition, once [`open`] took it.
+pub fn partition() -> Option<EspDefaultNvsPartition> {
+    PARTITION.get().cloned()
 }
 
 /// A string setting.

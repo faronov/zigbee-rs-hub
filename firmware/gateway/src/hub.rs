@@ -16,9 +16,9 @@
 //! The lite edition (features `lite`: no `ezsp`, `files`, `self-update`
 //! or `mqtt`) starts the ZRHP backend without asking the NCP (`ncp
 //! backend znp` with the feature `znp`), keeps its data on the `hubdata`
-//! partition ([`hubdata`](crate::hubdata)) and has no `firmware/*`
-//! requests yet: the safeboot image will install updates
-//! (`docs/lite-edition.md`, "Safeboot").
+//! partition ([`hubdata`](crate::hubdata)) and hands `firmware/*` to its
+//! updater on the safeboot table ([`safeboot`](crate::safeboot),
+//! `docs/safeboot.md`).
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -202,12 +202,15 @@ pub fn start(board: &BoardProfile) -> Option<App> {
     let app = cpu::named(c"hub-app", || App::start_backend(backend, cfg, catalog));
     #[cfg(feature = "files")]
     app.add_hook(Box::new(files::StorageHook));
-    // `firmware/*`: the A/B self-update. The lite edition has none yet:
-    // there a hook will hand the request to the safeboot image (NVS `sb`
-    // request, `esp_ota_set_boot_partition(factory)`, restart;
-    // docs/lite-edition.md, "Safeboot").
+    // `firmware/*`: the A/B self-update; on the lite edition's safeboot
+    // table the hand-off to the updater (NVS `sb` request,
+    // `esp_ota_set_boot_partition(factory)`, restart; docs/safeboot.md).
     #[cfg(feature = "self-update")]
     app.add_hook(update::firmware().hook());
+    #[cfg(feature = "safeboot")]
+    if crate::safeboot::present() {
+        app.add_hook(Box::new(crate::safeboot::FirmwareHook));
+    }
     #[cfg(feature = "ezsp")]
     app.add_hook(Box::new(ncp::NcpHook));
     #[cfg(feature = "mqtt")]

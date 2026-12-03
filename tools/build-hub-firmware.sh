@@ -9,7 +9,7 @@
 # with `dev`), each for quad and octal PSRAM; then the updater
 # (firmware/safeboot, one image for both: no PSRAM) in target-safeboot;
 # `--layout safeboot-lite` (not in `all`) builds the updater for the lite
-# edition's classic ESP32 there too (xtensa-esp32-espidf, build-only).
+# edition's classic ESP32 there too (xtensa-esp32-espidf: the HMG-01 Plus's).
 # One cargo target dir per PSRAM mode (ESP-IDF is built once); the 8 MB
 # ELFs are kept as target-8mb[-devtools][-opi]/xtensa-esp32s3-espidf/release/tbr-hub,
 # where make-app-image.sh (TARGET_DIR) and release-images.py read them; the

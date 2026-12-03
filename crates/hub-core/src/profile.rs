@@ -361,10 +361,10 @@ pub enum FlashLayout {
     /// boot.
     Gateway16,
     /// The lite edition's 4 MB tables (`hub_core::layout::lite`): one app
-    /// slot of 2 880 KiB at 0xF0000 and `hubdata` of 256 KiB; the interim
-    /// `firmware/lite/partitions.csv` keeps 0x10000–0xF0000 free for the
-    /// updater (`firmware/safeboot`) of `partitions-safeboot.csv`, where
-    /// the app slot stays as it is.
+    /// slot of 2 880 KiB at 0xF0000 and `hubdata` of 256 KiB; the install
+    /// table `firmware/lite/partitions-safeboot.csv` has the updater
+    /// (`firmware/safeboot`) at 0x10000, which 0.5.0's interim
+    /// `partitions.csv` left free (its app slot at the same place).
     Lite4,
 }
 

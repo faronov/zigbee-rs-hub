@@ -141,7 +141,8 @@ def install_notes(m: dict) -> list[str]:
     lite = [b for b in m["boards"] if b.get("edition") == "lite"]
     if lite:
         doc = f"https://github.com/{m['repository']}/blob/{m['tag']}/docs/hmg01-plus.md"
-        boot, table = lite[0]["files"]["bootloader"], lite[0]["files"]["partition_table"]
+        shared = [lite[0]["files"][r] for r in ("bootloader", "partition_table", "otadata", "safeboot")
+                  if r in lite[0]["files"]]
         out.append("\n## HamGeek HMG-01 Plus: lite edition (untested on hardware)\n")
         out.append("The lite edition for 4 MB classic ESP32 gateways without PSRAM, first for the HamGeek HMG-01 "
                    "Plus (LAN8720 Ethernet or Wi-Fi, CC2652P7). **Untested on hardware**: no unit has run it yet. "
@@ -154,8 +155,11 @@ def install_notes(m: dict) -> list[str]:
             app = b["files"]["app"]
             out.append(f"| `{b['firmware']}` | {b['radio']} | `{b['files']['full']['name']}` | "
                        f"`{app['name']}` at 0x{app['offset']:X} |")
-        out.append(f"\nShared parts: `{boot['name']}` (0x{boot['offset']:X}) and `{table['name']}` "
-                   f"(0x{table['offset']:X}).")
+        out.append("\nShared parts: " + ", ".join(f"`{f['name']}` (0x{f['offset']:X})" for f in shared) + ".")
+        if "safeboot" in lite[0]["files"]:
+            out.append("The full image holds the safeboot layout with its updater: after the USB install the hub "
+                       "updates through it (the web UI's Settings › Hub firmware, Home Assistant's update entity), "
+                       "keeping its settings and data.")
         out.append("```\n"
                    "esptool --chip esp32 -p <PORT> -b 460800 read-flash 0 ALL hmg01-esp32-a.bin   # keep it private\n"
                    "esptool --chip esp32 -p <PORT> erase-flash\n"

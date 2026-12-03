@@ -5,9 +5,10 @@
 //!
 //! - [`s3`]: the Thread BR board's ESP32-S3 (`tbr-hub`, 4 MB and 8 MB, quad
 //!   or octal PSRAM): Wi-Fi, USB-Serial-JTAG (the console and the upload).
-//! - `lite`: the lite edition's classic ESP32 (`zrh-lite`, the HamGeek
-//!   HMG-01 Plus, 4 MB, no PSRAM): LAN8720 Ethernet and Wi-Fi, the console
-//!   on UART0. Build-only until a board runs it.
+//! - `lite`: the lite edition's classic ESP32 (`zrh-lite`, `zrh-lite-znp`;
+//!   the HamGeek HMG-01 Plus, 4 MB, no PSRAM): LAN8720 Ethernet with the
+//!   pins of `hub_core::profile::HMG01_PLUS` and Wi-Fi, the console on
+//!   UART0. Released with the lite images; not yet run on a board.
 
 #[cfg(esp32s3)]
 mod s3;

@@ -19,4 +19,6 @@ zdef-signing*
 # Python bytecode of the tools
 __pycache__/
 /target-safeboot
+# The lite edition's builds (hub-release.yml, tools/release-images.py --lite)
+/target-lite
 /target-4mb-rr

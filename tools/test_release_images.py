@@ -223,6 +223,8 @@ class LiteImageTests(unittest.TestCase):
     def test_hmg01_plus_settings_pass(self):
         release_images.check_lite_app(self.lite_image(), "zrh-lite", "0.5.0")
         release_images.check_lite_app(self.lite_image(version=b"zrh-lite-znp-0.5.0"), "zrh-lite-znp", "0.5.0")
+        # The lite updater: the same flash settings.
+        release_images.check_lite_app(self.lite_image(version=b"zrh-safeboot-0.1.0"), "zrh-safeboot", "0.1.0")
 
     def test_other_versions_chips_or_flash_settings_are_refused(self):
         for image, firmware, why in [
@@ -237,10 +239,12 @@ class LiteImageTests(unittest.TestCase):
             with self.subTest(why=why, image=image[:24].hex()), self.assertRaisesRegex(release_images.ReleaseError, why):
                 release_images.check_lite_app(image, firmware, "0.5.0")
 
-    def test_sdkconfig_without_psram_with_tls_off_and_4_mb(self):
-        good = 'CONFIG_MBEDTLS_TLS_DISABLED=y\nCONFIG_ESPTOOLPY_FLASHSIZE="4MB"\n'
+    def test_sdkconfig_without_psram_with_tls_off_4_mb_and_rollback(self):
+        good = 'CONFIG_MBEDTLS_TLS_DISABLED=y\nCONFIG_ESPTOOLPY_FLASHSIZE="4MB"\nCONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y\n'
         release_images.check_lite_sdkconfig(good)
-        for bad in (good + "CONFIG_SPIRAM=y\n", good.replace("4MB", "16MB"), 'CONFIG_ESPTOOLPY_FLASHSIZE="4MB"\n'):
+        for bad in (good + "CONFIG_SPIRAM=y\n", good.replace("4MB", "16MB"), good.replace("TLS_DISABLED=y", "TLS_DISABLED=n"),
+                    # The gateway's default: an update's trial never ends in the updater.
+                    good.replace("ROLLBACK_ENABLE=y", "ROLLBACK_ENABLE=n")):
             with self.subTest(bad=bad), self.assertRaises(release_images.ReleaseError):
                 release_images.check_lite_sdkconfig(bad)
 
@@ -248,10 +252,15 @@ class LiteImageTests(unittest.TestCase):
         parts = release_images.partitions(release_images.ROOT / release_images.LITE_CSV)
         app_off, slot = parts[release_images.LITE_APP_PARTITION]
         self.assertEqual((app_off, slot), (0xF0000, 2_949_120))
+        self.assertEqual(parts[release_images.SAFEBOOT_PARTITION], (0x10000, 917_504))
+        self.assertEqual(parts["otadata"], (0xE000, 0x2000))
         f = lambda name, off, size=4096: {"name": name, "size": size, "sha256": "0" * 64, "offset": off}
-        boot, table = f("zrh-lite-0.5.0-bootloader.bin", 0x1000, 26_000), f("zrh-lite-0.5.0-partitions.bin", 0x8000, 3072)
-        entries = [release_images.lite_entry(spec, "0.5.0", f(f"{spec['firmware']}-0.5.0-full.bin", 0, 3_600_000), boot,
-                                             table, f(f"{spec['firmware']}-0.5.0-app.bin", app_off, 2_650_000))
+        shared = {"bootloader": f("zrh-lite-0.5.0-bootloader.bin", 0x1000, 26_000),
+                  "partition_table": f("zrh-lite-0.5.0-partitions.bin", 0x8000, 3072),
+                  "otadata": f("zrh-lite-0.5.0-otadata.bin", 0xE000, 0x2000),
+                  "safeboot": f("zrh-safeboot-0.1.0-lite.bin", 0x10000, 880_000)}
+        entries = [release_images.lite_entry(spec, "0.5.0", f(f"{spec['firmware']}-0.5.0-full.bin", 0, 4 << 20), shared,
+                                             f(f"{spec['firmware']}-0.5.0-app.bin", app_off, 2_650_000), "0.1.0")
                    for spec in release_images.LITE]
         self.assertEqual([e["id"] for e in entries], ["hmg01-plus", "hmg01-plus-znp"])
         for e in entries:
@@ -263,11 +272,18 @@ class LiteImageTests(unittest.TestCase):
                 self.assertIs(e["usb_erase"], True)
                 self.assertEqual(e["files"]["bootloader"]["name"], "zrh-lite-0.5.0-bootloader.bin")
                 self.assertEqual(e["files"]["partition_table"]["name"], "zrh-lite-0.5.0-partitions.bin")
-                self.assertEqual(e["files"]["full"]["offset"], 0)
-                parts = sorted((e["files"][r]["offset"], e["files"][r]["offset"] + e["files"][r]["size"])
-                               for r in ("bootloader", "partition_table", "app"))
+                self.assertEqual(e["files"]["safeboot"]["name"], "zrh-safeboot-0.1.0-lite.bin")
+                self.assertEqual(e["safeboot_version"], "zrh-safeboot-0.1.0")
+                self.assertEqual((e["files"]["full"]["offset"], e["files"]["app"]["partition"]), (0, "app"))
+                roles = ("bootloader", "partition_table", "otadata", "safeboot", "app")
+                parts = sorted((e["files"][r]["offset"], e["files"][r]["offset"] + e["files"][r]["size"]) for r in roles)
                 self.assertTrue(all(a[1] <= b[0] for a, b in zip(parts, parts[1:])), parts)
-                self.assertIn(f"write-flash 0x0 {e['firmware']}-0.5.0-full.bin", " ".join(e["install_steps"]))
+                steps = " ".join(e["install_steps"])
+                self.assertIn(f"write-flash 0x0 {e['firmware']}-0.5.0-full.bin", steps)
+                # The parts in flash order, the updater and otadata among them.
+                self.assertIn("write-flash 0x1000 zrh-lite-0.5.0-bootloader.bin 0x8000 zrh-lite-0.5.0-partitions.bin "
+                              "0xE000 zrh-lite-0.5.0-otadata.bin 0x10000 zrh-safeboot-0.1.0-lite.bin "
+                              f"0xF0000 {e['firmware']}-0.5.0-app.bin", steps)
         self.assertEqual(entries[1]["app_version"], "zrh-lite-znp-0.5.0")
         self.assertEqual(entries[1]["features"], ["lite", "znp"])
 

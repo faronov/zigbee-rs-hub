@@ -17,10 +17,13 @@ name: Hub release
 # Dongle Max (experimental): the app for ota_1 (also the file for SONOFF's
 # web console) and the otadata sector that selects it; for the HamGeek
 # HMG-01 Plus (lite edition, 4 MB classic ESP32 without PSRAM; untested on
-# hardware, listed but never installed by the web flasher, docs/hmg01-plus.md):
-# zrh-lite and zrh-lite-znp, each its full flash image and app, with the
-# bootloader and partition table they share (zrh-lite-<version>-bootloader.bin,
-# -partitions.bin; built into target-lite/); the ELFs of the hub
+# hardware, listed but never installed by the web flasher, docs/hmg01-plus.md;
+# the safeboot layout): zrh-lite and zrh-lite-znp, each its full flash image
+# (padded to 4 MB) and app, with what they share: the bootloader (app
+# rollback), the partition table, the otadata that selects the hub
+# (zrh-lite-<version>-bootloader.bin, -partitions.bin, -otadata.bin; built
+# into target-lite/) and the updater for the classic ESP32
+# (zrh-safeboot-<version>-lite.bin, target-safeboot/); the ELFs of the hub
 # images (zigbee-rs-hub-<version>-elf.tar.zst with ELF-SHA256SUMS: a crash
 # report's ELF SHA-256 names the file that decodes its backtrace and core
 # dump; a tagged run builds with ZRH_RELEASE=1, so the images' crash
@@ -295,8 +298,9 @@ jobs:
                   fi
                   (cd firmware/donglem && ../../tools/ci-retry-download.sh cargo build --release --locked)
             # The lite edition (HMG-01 Plus, untested on hardware): one image per radio firmware, in
-            # target-lite/ (target/ holds the Dongle Max's ESP-IDF build, another sdkconfig).
-            - name: Build zrh-lite and zrh-lite-znp (lite edition, 4 MB classic ESP32 without PSRAM)
+            # target-lite/ (target/ holds the Dongle Max's ESP-IDF build, another sdkconfig), and
+            # their updater for the classic ESP32 (target-safeboot/, besides the S3's).
+            - name: Build zrh-lite, zrh-lite-znp and their updater (lite edition, 4 MB classic ESP32 without PSRAM)
               env:
                   SOURCE_DATE_EPOCH: ${{ steps.meta.outputs.epoch }}
                   CARGO_TARGET_DIR: ${{ github.workspace }}/target-lite
@@ -304,6 +308,7 @@ jobs:
                   set -euo pipefail
                   (cd firmware/lite && ../../tools/ci-retry-download.sh cargo build --release --locked)
                   (cd firmware/lite-znp && ../../tools/ci-retry-download.sh cargo build --release --locked)
+                  tools/ci-retry-download.sh tools/build-hub-firmware.sh --layout safeboot-lite --locked
             - name: No S32C1I compare-and-set in the released hub images' Rust code
               env:
                   BOARDS: ${{ steps.meta.outputs.boards }}

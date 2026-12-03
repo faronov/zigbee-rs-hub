@@ -37,6 +37,11 @@ hub-vecmap = { workspace = true }
 # kind do not build.
 log = { version = "0.4", features = ["max_level_info"] }
 hub-app = { workspace = true, optional = true }
+# `safeboot`: the hub's side of the updater's handoff (`hub_update::handoff`),
+# its API errors, threads named on the RTOS.
+hub-update = { workspace = true, optional = true }
+hub-devices = { workspace = true, optional = true }
+hub-coord = { workspace = true, optional = true }
 # The app slots (`ota`), shared with the updater.
 zrh-espupdate = { workspace = true, optional = true }
 hub-web = { workspace = true, optional = true }
@@ -47,8 +52,9 @@ serde_json = { version = "1", optional = true }
 [features]
 default = []
 # The application's side: HTTP server with the web UI and the WebSocket
-# API, the log ring and SNTP, the catalog store on a flash region.
-app = ["dep:hub-app", "dep:hub-web", "dep:embedded-svc", "dep:serde_json", "dep:zrh-espupdate"]
+# API, the log ring and SNTP, the catalog store on a flash region, the
+# hub's side of the safeboot layout's updater.
+app = ["dep:hub-app", "dep:hub-web", "dep:embedded-svc", "dep:serde_json", "dep:zrh-espupdate", "dep:hub-update", "dep:hub-devices", "dep:hub-coord"]
 # The MQTT bridge's transport (esp-mqtt, plain TCP).
 mqtt = ["app", "dep:hub-mqtt"]
 # The bridge's own MQTT 3.1.1 client on lwIP sockets instead of esp-mqtt.
