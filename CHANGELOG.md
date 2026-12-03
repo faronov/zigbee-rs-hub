@@ -16,12 +16,11 @@ install instructions and the list of merged pull requests. A pre-release
   `serde_json::Value` trees. The same fields, values, nulls and key order
   (sorted, as the `Value`s had them); a result too large for the free
   heap answers `no_space` instead of stopping the hub. Two differences a
-  client may see, neither in a value: the result frames of `ota/*`
-  requests start `{"id":…,"type":"result",…}` as the lists' already did,
-  and `ota/upload/commit` returns the image with the keys in the order of
-  its `ota/images/list` entry. The 4 MB S3 images still have no Zigbee
-  OTA: the server adds about 77 KB there, more than their slot has left
-  ([docs/ota.md](docs/ota.md)).
+  client may see, neither in a value: successful `ota/*` results other
+  than `ota/block_data`'s start `{"id":…,"type":"result",…}` as the lists'
+  already did (`ota/block_data`'s, answered from the frame's text, and
+  every error answer still start `{"type":"result","id":…}`), and `ota/upload/commit` returns the image
+  with the keys in the order of its `ota/images/list` entry.
 - **Setup without a network.** A hub with no network address 30 s after
   boot (2 min with Wi-Fi credentials stored) opens an open setup access
   point `zrh-<board>-XXXX` with a page at `http://192.168.71.1/`: pick a
