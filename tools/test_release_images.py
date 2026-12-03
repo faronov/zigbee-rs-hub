@@ -248,7 +248,7 @@ class LiteImageTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(release_images.ReleaseError):
                 release_images.check_lite_sdkconfig(bad)
 
-    def test_entries_list_the_shared_parts_and_are_not_web_installed(self):
+    def test_entries_list_the_shared_parts_and_install_with_an_erase(self):
         parts = release_images.partitions(release_images.ROOT / release_images.LITE_CSV)
         app_off, slot = parts[release_images.LITE_APP_PARTITION]
         self.assertEqual((app_off, slot), (0xF0000, 2_949_120))
@@ -265,7 +265,9 @@ class LiteImageTests(unittest.TestCase):
         self.assertEqual([e["id"] for e in entries], ["hmg01-plus", "hmg01-plus-znp"])
         for e in entries:
             with self.subTest(board=e["id"]):
-                self.assertIs(e["web_install"], False)
+                # The web flasher installs it, the full image at 0x0 with an erase only, then Improv.
+                self.assertIs(e["web_install"], True)
+                self.assertEqual(e["improv"], {"firmware": e["firmware"], "wait_time": 20})
                 self.assertEqual((e["edition"], e["chip_family"], e["flash_size"]), ("lite", "ESP32", "4MB"))
                 self.assertIn("untested", e["hardware_status"])
                 self.assertEqual(e["flash"], ["full"])

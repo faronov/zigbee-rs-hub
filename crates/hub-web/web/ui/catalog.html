@@ -7,8 +7,9 @@
 <div class="row acts"><input id="ctb" size="48"><label><input type="checkbox" id="cta"> daily update</label><label><input type="checkbox" id="ctx"> fetch for new devices</label><button id="cts">Save</button></div>
 <div class="row"><progress id="ctp" class="hide"></progress><span id="ctm" class="mut"></span></div></section>
 <section class="card"><h2>Search</h2><input id="ctq" placeholder="vendor, model or id" size="30"><ul class="ents" id="ctr"></ul></section>
+<div data-mod="defs"></div>
 <script>
-// ---- Catalog tab (device-support 9, 14.4) ----
+// ---- Catalog tab (device-support 9, 14.4): the catalog, then the device definitions (defs) ----
 // A module run in the page's scope (index.html ui()); also loaded for the
 // device page's Find definition and for definition_needed events.
 // The mode (API 1.11, device-support 9.6): full (the bank) or on demand
@@ -19,7 +20,7 @@ let ct={config:{},mode:{}};const KB=n=>Math.round(n/1024)+" KiB",ctSelf=()=>ct.m
 const ctAgo=a=>a==null?null:ago(Date.now()/1000+skew-a);
 const ctLoad=()=>call("catalog/status").then(s=>{ct=s;const kv=$("#ctl"),i=s.installed,m=s.manifest,w=s.wants||{},o=s.mode||{},p=s.space||{},y=s.sync||{};kv.textContent="";
  kvAdd(kv,"Bank",i?i.catalog_date+"."+i.catalog_serial+" · "+i.definitions+" definitions · slot "+s.active_slot+" · key "+i.kid:"none");
- kvAdd(kv,"Manifest",m&&m.catalog_date+"."+m.catalog_serial+(m.source?" · zhc "+m.source:""));
+ kvAdd(kv,"Manifest",m&&m.catalog_date+"."+m.catalog_serial+(m.source?" · source "+m.source:""));
  kvAdd(kv,"To install",[w.bank&&w.bank.name,w.web&&w.web.name].filter(Boolean).join(", "));
  kvAdd(kv,"Compiler",s.web_tools.installed?KB(s.web_tools.size):"not installed");
  kvAdd(kv,"Space",p.bank!=null?"bank "+KB(p.bank)+" of "+KB(p.bank_slots/2)+" · fetched "+p.definitions+" definitions from "+p.shards+" shards, "+KB(p.cache)+" of "+KB(p.cache_size):s.local.definitions+" definitions");
@@ -33,8 +34,9 @@ const ctLoad=()=>call("catalog/status").then(s=>{ct=s;const kv=$("#ctl"),i=s.ins
 $("#ctmo").onchange=e=>act("catalog/mode/set",{mode:e.target.value}).then(r=>{ctMsg("mode "+r.mode.replace("_"," ")+(r.freed?", "+KB(r.freed)+" freed, "+r.kept.length+" definitions kept":""));if(!ctSelf()&&r.wants&&r.wants.bank)ctSerial(()=>ctWants(r)).catch(x=>ctMsg(x.message)).then(ctLoad);else ctLoad()},ctLoad);
 // With daily updates on, opening the tab installs the mirror's newer
 // release (and, with fetching on, the definitions it has for new devices);
-// a hub that downloads itself does that on its own.
-onTab.catalog=()=>ctLoad().then(()=>{if(ct.config.auto_update&&!ctSelf())ctSerial(async()=>{const m=await ctNewer(1);if(m){if(ct.config.auto_fetch)await ctGo(()=>ctMiss(),0);ctMsg(ctTxt(m))}}).catch(e=>ctMsg(e.message)).then(ctLoad)});
+// a hub that downloads itself does that on its own. Device definitions (the
+// defs module) below.
+onTab.catalog=()=>{ui("defs",1).then(dfTab).catch(()=>{});return ctLoad().then(()=>{if(ct.config.auto_update&&!ctSelf())ctSerial(async()=>{const m=await ctNewer(1);if(m){if(ct.config.auto_fetch)await ctGo(()=>ctMiss(),0);ctMsg(ctTxt(m))}}).catch(e=>ctMsg(e.message)).then(ctLoad)})};
 $("#cts").onclick=()=>act("catalog/config",{base_url:V("ctb"),auto_update:$("#cta").checked,auto_fetch:$("#ctx").checked}).then(ctLoad).catch(()=>{});
 const ctMsg=m=>$("#ctm").textContent=m,ctSay=m=>{ctMsg(m);toast(m)},ctTxt=m=>"catalog updated to "+m.catalog_date+"."+m.catalog_serial;
 async function ctGet(n){if(!ct.config.base_url)ct=await call("catalog/status");const r=await fetch(ct.config.base_url+"/"+n,{cache:"no-cache"});if(!r.ok)throw new Error(n+": HTTP "+r.status);return new Uint8Array(await r.arrayBuffer())}

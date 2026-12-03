@@ -18,6 +18,14 @@ mod variant;
 /// The page, gzip-compressed at build time (`Content-Encoding: gzip`).
 pub const INDEX_HTML_GZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/index.html.gz"));
 
+/// The setup access point's page (`web/setup.html`, gzip-compressed): Wi-Fi
+/// credentials and Ethernet only, each after a confirmation on the hub,
+/// through the `/setup/*` requests only (never the API, never the token).
+pub const SETUP_HTML_GZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/setup.html.gz"));
+
+/// Budget of [`SETUP_HTML_GZ`] (it counts in every image).
+pub const SETUP_BUDGET: usize = 2560;
+
 // Headroom policy: every budget stays a margin above the largest variant
 // (gateway + advanced + OTA), so an ordinary UI change fits without a
 // budget change: when raised to 46 and 62 KiB (with the automation
@@ -42,13 +50,13 @@ pub const INDEX_HTML_GZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/index
 /// with Zopfli); it counts in the firmware image.
 pub const PAGE_BUDGET: usize = 44 * 1024;
 
-/// Budgets of the compressed modules (in any variant): Converters,
-/// Catalog, the ZCL console, Updates, the migration wizard, the device
+/// Budgets of the compressed modules (in any variant): the device
+/// definitions (`defs`, in the Catalog tab), Catalog, the ZCL console, Updates, the migration wizard, the device
 /// page's diagnostics (each raised by 1 KiB for the headroom above; the
 /// diagnostics again from 3 KiB for the crash reports' text, some 1 KiB),
 /// the Zigbee radio card, the install codes (Network), the Health tab.
 pub const MODULE_BUDGETS: [(&str, usize); 9] = [
-    ("conv", 4 * 1024),
+    ("defs", 4 * 1024),
     ("catalog", 5 * 1024),
     ("zcl", 5 * 1024),
     ("ota", 4 * 1024),
@@ -112,7 +120,8 @@ pub enum Gate {
 /// first line the build hash and the tab's markup.
 #[derive(Debug)]
 pub struct Module {
-    /// The `data-mod` of its tab: `conv`, `catalog`, `zcl`, `ota`, `mig`
+    /// The `data-mod` of its tab: `catalog` (with `defs`, the device
+    /// definitions, inside), `zcl`, `ota`, `mig`
     /// (the migration wizard in Settings), `diag` (the device page's
     /// diagnostics; its markup is empty, the panel is built per device).
     pub name: &'static str,
@@ -173,7 +182,7 @@ mod tests {
     fn src(name: &str) -> String {
         match name {
             "index.html" => include_str!("../web/index.html"),
-            "ui/conv.html" => include_str!("../web/ui/conv.html"),
+            "ui/defs.html" => include_str!("../web/ui/defs.html"),
             "ui/catalog.html" => include_str!("../web/ui/catalog.html"),
             "ui/zcl.html" => include_str!("../web/ui/zcl.html"),
             "ui/ota.html" => include_str!("../web/ui/ota.html"),
@@ -324,7 +333,10 @@ mod tests {
             assert!(!b.page.contains(bundle::BUILD_PLACEHOLDER));
             for m in &b.modules {
                 assert!(m.js.starts_with(&bundle::header(&b.build, m.name)), "{}", m.name);
-                assert!(b.page.contains(&format!("data-mod=\"{}\"", m.name)), "{f:?}: no tab for {}", m.name);
+                // Its place: in the page, or in another module (defs in the Catalog's).
+                let place = format!("data-mod=\"{}\"", m.name);
+                let host = b.modules.iter().any(|o| o.name != m.name && o.js.contains(&format!("data-mod=\\\"{}\\\"", m.name)) || o.js.contains(&place));
+                assert!(b.page.contains(&place) || host, "{f:?}: no place for {}", m.name);
             }
         }
         let changed = |name: &str| {
@@ -332,7 +344,7 @@ mod tests {
             bundle::bundle(BUILT, &alt).unwrap()
         };
         let b = build(BUILT);
-        for name in ["index.html", "ui/conv.html", "ui/catalog.html"] {
+        for name in ["index.html", "ui/defs.html", "ui/catalog.html"] {
             let c = changed(name);
             assert_ne!(c.build, b.build, "{name}");
             assert!(c.modules.iter().all(|m| !m.js.starts_with(&bundle::header(&b.build, m.name))));
@@ -378,6 +390,140 @@ mod tests {
         // A gated module is not kept by the browser past the gate.
         assert!(m(Gate::Always).cache_control().contains("immutable"));
         assert_eq!(m(Gate::DeveloperMode).cache_control(), "no-cache");
+    }
+
+    /// Every variant shows only what the hub has (API 1.11): the MQTT card,
+    /// the Green Power tab and the beacon scan behind their `maintenance`
+    /// features (gated again when `hub_updated` brings them); one Catalog tab
+    /// with the device definitions in it, no "Converters"; a Firmware card
+    /// in Settings in every image, its upload behind `firmware`; other
+    /// products named only where the feature is about them (the migration,
+    /// the MQTT bridge's topics, the pictures' site).
+    #[test]
+    fn every_variant_shows_only_what_the_hub_has() {
+        let allowed = ["Migrate from Zigbee2MQTT or ZHA", "pictures from zigbee2mqtt.io", "Zigbee2MQTT's topics and payloads", "www.zigbee2mqtt.io/images"];
+        for f in Features::all() {
+            let b = build(f);
+            for item in [
+                r#"<section class="card f-mqtt" id="mqcard"><h2>MQTT</h2>"#,
+                r#"data-tab="gp" data-title="Green Power" data-feat="green_power""#,
+                r#"<section class="card f-active_scan"><h2>Zigbee networks nearby</h2>"#,
+                r#"<section class="card"><h2>Firmware</h2>"#,
+                r#"<div class="row acts f-firmware"><label>Upload firmware file"#,
+                "&&(!t.dataset.feat||has(t.dataset.feat))",
+                "if(e.maintenance)gate();",
+            ] {
+                assert!(b.page.contains(item), "{f:?}: {item}");
+            }
+            assert!(b.page.matches("data-tab=\"catalog\"").count() == 1 && !b.page.contains("data-tab=\"conv\""), "{f:?}");
+            let defs = b.modules.iter().find(|m| m.name == "defs").expect("defs module");
+            assert!(defs.js.contains("<h2>Device definitions</h2>"), "{f:?}");
+            assert!(b.modules.iter().any(|m| m.name == "catalog" && m.js.contains("ui(\"defs\",1).then(dfTab)")), "{f:?}");
+            for js in std::iter::once(&b.page).chain(b.modules.iter().filter(|m| m.name != "mig").map(|m| &m.js)) {
+                assert!(!js.contains("Converter") && !js.contains("zhc "), "{f:?}");
+                for (i, _) in ["Zigbee2MQTT", "zigbee2mqtt", "ZHA"].iter().flat_map(|n| js.match_indices(n)) {
+                    let lo = (0..=i.saturating_sub(40)).rev().find(|&k| js.is_char_boundary(k)).unwrap_or(0);
+                    let hi = ((i + 50).min(js.len())..=js.len()).find(|&k| js.is_char_boundary(k)).unwrap_or(js.len());
+                    let around = &js[lo..hi];
+                    assert!(allowed.iter().any(|a| around.contains(a)), "{f:?}: another product named: {around}");
+                }
+            }
+        }
+    }
+
+    /// A release's whole-flash (merged) image taken apart in the page (run
+    /// in Node when it is installed): the H2's (bootloader at 0) gives its
+    /// app (ota_0), bootloader and table, each as long as its image header
+    /// says; the classic ESP32's (bootloader at 0x1000; the lite table's
+    /// factory is the updater) its ota_0 app and no bootloader; an app file
+    /// stays as it is; a table without an app is refused. The NCP firmware
+    /// line names its protocol by backend (none for Z-Stack, whose MT
+    /// version is in its text).
+    #[test]
+    fn merged_images_and_ncp_protocols() {
+        let page = include_str!("../web/index.html");
+        let a = page.find("function unmerge(u){").expect("unmerge()");
+        let unmerge = &page[a..a + page[a..].find("\nasync function gnUp").expect("its end")];
+        let ncp = page.lines().find(|l| l.starts_with("const ncpFw=")).expect("ncpFw");
+        let js = format!(
+            "{unmerge}\n{ncp}\n{}",
+            r#"
+const eq=(a,b)=>{a=JSON.stringify(a);b=JSON.stringify(b);if(a!==b)throw new Error(a+" != "+b)};
+// An ESP image at o: n segments of the given lengths, the hash appended or not; its length.
+function img(u,o,segs,hash){u[o]=0xE9;u[o+1]=segs.length;u[o+23]=hash?1:0;let p=o+24;for(const l of segs){new DataView(u.buffer).setUint32(p+4,l,true);p+=8+l}return((p+16)&~15)-o+(hash?32:0)}
+function table(u,rows){let o=0x8000;u.fill(0xFF,o,0x8C00);for(const[t,s,off,sz]of rows){u[o]=0xAA;u[o+1]=0x50;u[o+2]=t;u[o+3]=s;const d=new DataView(u.buffer);d.setUint32(o+4,off,true);if(sz)d.setUint32(o+8,sz,true);o+=32}}
+let u=new Uint8Array(0x40000).fill(0xFF);const bl=img(u,0,[100,30],false);table(u,[[1,2,0x9000],[1,0,0xD000],[0,0x10,0x10000]]);const ap=img(u,0x10000,[5000,7,333],true);
+let m=unmerge(u);eq([m.app.length,m.app.byteOffset,m.bootloader.length,m.table.length,m.h2],[ap,0x10000,bl,0xC00,false]);
+// The H2 NCP's layout: otadata at 0x9000, an ota_0 at 0x10000 that holds the app; else refused before any upload.
+table(u,[[1,0,0x9000,0x2000],[0,0x10,0x10000,0x1E0000]]);eq(unmerge(u).h2,true);
+table(u,[[1,0,0x9000,0x2000],[0,0x10,0x10000,0x1000]]);eq(unmerge(u).h2,false);
+table(u,[[1,0,0xA000,0x2000],[0,0x10,0x10000,0x1E0000]]);eq(unmerge(u).h2,false);
+// A plain app with AA 50 at 0x8000 by chance (its description at 0x20): not taken apart.
+const p=new Uint8Array(0x10000).fill(7);img(p,0,[0x9000],true);new DataView(p.buffer).setUint32(32,0xABCD5432,true);p[0x8000]=0xAA;p[0x8001]=0x50;eq(unmerge(p),null);
+u=new Uint8Array(0x40000).fill(0xFF);img(u,0x1000,[64],false);table(u,[[1,2,0x9000],[0,0,0x10000],[0,0x10,0x20000]]);const hub=img(u,0x20000,[1000],true);img(u,0x10000,[50],true);
+m=unmerge(u);eq([m.app.byteOffset,m.app.length,m.bootloader],[0x20000,hub,null]);
+eq(unmerge(u.subarray(0x20000,0x20000+hub)),null);
+u=new Uint8Array(0x10000).fill(0xFF);img(u,0,[10],false);table(u,[[1,2,0x9000]]);
+let t="";try{unmerge(u)}catch(e){t=e.message}if(!t.includes("-app.bin"))throw Error("no hint: "+t);
+eq(ncpFw({fw:"zigbee-rs NCP 0.1.7",protocol:"2.7",backend:"zrhp"}),"zigbee-rs NCP 0.1.7 · ZRHP 2.7");
+eq(ncpFw({fw:"EmberZNet 7.4.4",protocol:"13.0",backend:"ezsp"}),"EmberZNet 7.4.4 · EZSP 13");
+eq(ncpFw({fw:"Z-Stack 3.x.0 20250321 (MT 2.7.1, transport 2)",protocol:"2.7",backend:"znp"}),"Z-Stack 3.x.0 20250321 (MT 2.7.1, transport 2)");
+eq(ncpFw({fw:"x",protocol:"2.7"}),"x");
+"#
+        );
+        assert!(node(&js, ""), "merged images and the NCP firmware line");
+    }
+
+    /// The Firmware card's note on a hub without `firmware/*` (run in Node
+    /// when it is installed): the lite edition's 0.5.0 interim table says
+    /// how one USB install moves it to the updater and what the reserved
+    /// region is for; a Linux hub its package; any other the web flasher.
+    #[test]
+    fn firmware_note_explains_how_to_update() {
+        let page = include_str!("../web/index.html");
+        let line = page.lines().find(|l| l.starts_with("const gfNote=")).expect("gfNote");
+        let js = format!(
+            "{line}\n{}",
+            r#"
+const has=(t,w)=>{if(!t.includes(w))throw new Error(JSON.stringify(w)+" not in: "+t)};
+let t=gfNote({method:"usb",layout:"lite-interim",reserved_kib:896,board:"hmg01-plus-znp"},{});
+for(const w of["0.5.0 layout","One USB install of the next release","back up first","without USB","896 KiB","updater"])has(t,w);
+has(gfNote({},{mode:"linux"}),"package or container");
+has(gfNote({method:"usb"},{}),"web flasher");
+"#
+        );
+        assert!(node(&js, ""), "firmware note");
+    }
+
+    /// The setup access point's page: within its budget, its script parses,
+    /// and it talks only to `/setup/*` with its session (never the API, never
+    /// a token, stored or the hub's: the access point is open).
+    #[test]
+    fn setup_page_talks_only_to_setup() {
+        let page = include_str!("../web/setup.html");
+        assert_eq!(gunzip(SETUP_HTML_GZ), page);
+        assert!(SETUP_HTML_GZ.len() <= SETUP_BUDGET, "setup page {} B compressed", SETUP_HTML_GZ.len());
+        std::eprintln!("setup page: {} B compressed", SETUP_HTML_GZ.len());
+        let js = script(page);
+        assert!(!js.contains("/api") && !js.contains("localStorage") && !js.contains("WebSocket"));
+        let urls: Vec<&str> = js.split('"').filter(|t| t.starts_with('/')).collect();
+        assert!(!urls.is_empty() && urls.iter().all(|u| u.starts_with("/setup/")), "{urls:?}");
+        for u in ["/setup/confirm", "/setup/scan", "/setup/state?s="] {
+            assert!(urls.contains(&u), "{u}");
+        }
+        // The change goes with the request for the confirmation, which
+        // applies exactly it: no request follows the hold.
+        assert!(urls.len() == 3 && !js.contains("/setup/wifi") && !js.contains("/setup/ethernet"), "{urls:?}");
+        assert!(js.contains(r#"post("/setup/confirm",change)"#) && js.contains("ask({wifi:{ssid,pass:") && js.contains("ask({ethernet:true}"));
+        assert!(js.contains(r#"p=="other""#), "the page warns of another station's change waiting");
+        // The token never crosses the open access point: no request for it,
+        // and the page says so, and that the network is open.
+        assert!(!urls.iter().any(|u| u.contains("token")) && !js.contains(".token"));
+        assert!(page.contains("This setup network is open (no password)") && page.contains("The API token never crosses this network"));
+        assert!(page.contains("hold its button for 3–10 s"));
+        // Every POST carries the page's session.
+        assert!(js.contains("JSON.stringify(Object.assign({s:S},b||{}))"));
+        assert!(node("new Function(require('fs').readFileSync(0,'utf8'))", &js), "the setup page's script does not parse");
     }
 
     /// The page's and the modules' scripts, minified and not, parse (when
@@ -439,7 +585,7 @@ for(const order of [S.modules,S.modules.slice().reverse()]){
             }
             for m in &b.modules {
                 need.push(match m.name {
-                    "conv" => "onTab.conv",
+                    "defs" => "dfTab",
                     "catalog" => "onTab.catalog",
                     "zcl" => "zFrame",
                     "mig" => "mgRead",
@@ -723,7 +869,7 @@ eq(picL({model:"EIGHTREE Socket",definition_model:"TS011F_plug_1"})[0],I+"EIGHTR
             r#"
 const eq=(a,b)=>{a=JSON.stringify(a);b=JSON.stringify(b);if(a!==b)throw new Error(a+" != "+b)};
 eq(apx({definition_model:"TS011F_plug_1",definition_approximate:{better:"tuya/ts011f_3_gang (Tuya TS011F_3_gang)",needs:["template.tuya"]}}),
- "Zigbee2MQTT uses tuya/ts011f_3_gang (Tuya TS011F_3_gang), which needs template.tuya; this hub uses TS011F_plug_1 until it is supported");
+ "The best match, tuya/ts011f_3_gang (Tuya TS011F_3_gang), needs template.tuya; this hub uses TS011F_plug_1 until it is supported");
 eq(apx({definition_model:"TS011F_plug_1"}),"");
 "#
         );
@@ -754,10 +900,10 @@ const E=t=>{const e={tag:t,a:{},k:[],c:new Set,dataset:{},on:{},setAttribute(k,v
  e.classList={add:c=>e.c.add(c),toggle:(c,o)=>o?e.c.add(c):e.c.delete(c),contains:c=>e.c.has(c)};return e};
 const P=require("fs").readFileSync(0,"utf8"),TABS=[];
 for(const m of P.matchAll(/<div data-tab="(\w+)" data-title="([^"]+)"([^>]*)>/g)){if(TABS.some(t=>t.dataset.tab==m[1]))continue;
- const t=E("div"),n=/data-need="(\w+)"/.exec(m[3]),d=/data-mod="(\w+)"/.exec(m[3]);Object.assign(t.dataset,{tab:m[1],title:m[2]},n?{need:n[1]}:{},d?{mod:d[1]}:{});TABS.push(t)}
+ const t=E("div"),n=/data-need="(\w+)"/.exec(m[3]),d=/data-mod="(\w+)"/.exec(m[3]),f=/data-feat="(\w+)"/.exec(m[3]);Object.assign(t.dataset,{tab:m[1],title:m[2]},n?{need:n[1]}:{},d?{mod:d[1]}:{},f?{feat:f[1]}:{});TABS.push(t)}
 const document={createElement:E,activeElement:null,querySelectorAll:()=>TABS},NAV=E("nav"),mnb=E("button"),$=s=>s=="#tabs"?NAV:null;
 let location={hash:""},hub={},devs={"zb:00158d0001000001":{name:"Kitchen plug"}},shown=[];
-const onTab={},ui=()=>Promise.resolve(),mn=()=>{},gpNm=id=>devs[id]&&devs[id].name||id;
+const onTab={},ui=()=>Promise.resolve(),mn=()=>{},gpNm=id=>devs[id]&&devs[id].name||id,has=f=>(hub.maintenance||[]).includes(f);
 for(const t of TABS)onTab[t.dataset.tab]=()=>shown.push(t.dataset.tab);
 "##,
             line("const el="),
@@ -766,13 +912,13 @@ for(const t of TABS)onTab[t.dataset.tab]=()=>shown.push(t.dataset.tab);
             r##"
 const eq=(a,b)=>{a=JSON.stringify(a);b=JSON.stringify(b);if(a!==b)throw new Error(a+" != "+b)};
 const D="zb:00158d0001000001",ids=TABS.map(t=>t.dataset.tab);
-eq(ids,["devices","groups","gp","conv","zcl","catalog","map","health","auto","ota","settings"]);
+eq(ids,["devices","groups","gp","zcl","catalog","map","health","auto","ota","settings"]);
 // Route → page.
 eq(route("#/devices"),{t:"devices",d:null,g:null});
 eq(route("#/device/"+D),{t:"devices",d:D,g:null});
 eq(route("#device/"+D),{t:"devices",d:D,g:null});
 eq(route("#/group/4097"),{t:"groups",d:null,g:"4097"});
-eq(["#/converters","#/automations","#/conv","#/auto","#/settings/mqtt","#/map"].map(h=>route(h).t),["conv","auto","conv","auto","settings","map"]);
+eq(["#/converters","#/automations","#/conv","#/definitions","#/auto","#/settings/mqtt","#/map"].map(h=>route(h).t),["catalog","auto","catalog","catalog","auto","settings","map"]);
 if(route("#/device/").d||route("#/devices").d||route("#/group/").g)throw Error("no id, no page");
 // Unknown routes, and tabs this hub does not have, show Devices.
 for(const h of["","#","#/","#/nope","#/nope/1","#token","#/zcl"])eq(tabOf(h,ids.filter(t=>t!="zcl")),"devices");
@@ -785,16 +931,18 @@ const go=h=>{location.hash=h;shown=[];tabs(1);const l=NAV.children,on=l.filter(x
  if(l.some(x=>x.tag!="a")||on.length!=1||!on[0].c.has("on")||l.filter(x=>x.c.has("on")).length!=1)throw Error(h+": one current link");
  return[on[0].textContent,TABS.filter(t=>!t.c.has("hide")).map(t=>t.dataset.tab).join(),shown.join()]};
 eq(go("#/map"),["Map","map","map"]);
-eq(NAV.children.map(x=>x.a.href),["#/devices","#/groups","#/gp","#/conv","#/catalog","#/map","#/health","#/auto","#/settings"]);
+eq(NAV.children.map(x=>x.a.href),["#/devices","#/groups","#/catalog","#/map","#/health","#/auto","#/settings"]);
 eq(go("#/device/"+D),["Devices","devices","devices"]);
 eq(go("#device/"+D),["Devices","devices","devices"]);
 eq(go("#/group/4097"),["Groups","groups","groups"]);
 eq(go("#/automations"),["Automations","auto","auto"]);
 eq(go("#/nope"),["Devices","devices","devices"]);
 eq(go("#/ota"),["Devices","devices","devices"]);
-hub={ota:true,developer_mode:true};
+eq(go("#/gp"),["Devices","devices","devices"]);
+hub={ota:true,developer_mode:true,maintenance:["green_power"]};
 eq(go("#/ota"),["Updates","ota",""]);
-eq(NAV.children.map(x=>x.a.href).join(" "),"#/devices #/groups #/gp #/conv #/zcl #/catalog #/map #/health #/auto #/ota #/settings");
+eq(go("#/gp"),["Green Power","gp","gp"]);
+eq(NAV.children.map(x=>x.a.href).join(" "),"#/devices #/groups #/gp #/zcl #/catalog #/map #/health #/auto #/ota #/settings");
 // Clicks: the current link again reloads its tab in the page; another
 // link, or a modified click, is the browser's (no preventDefault).
 const click=(h,x)=>{const ev=Object.assign({button:0,preventDefault(){ev.p=1}},x);shown=[];NAV.children.find(l=>l.a.href==h).on.click(ev);return[!!ev.p,shown.join()]};
@@ -1359,7 +1507,8 @@ const DIFF="shard 44: SHA-256 differs from the installed manifest",BANK=["get ba
         for item in [
             "entities/command",
             "data-tab=\"groups\"",
-            "data-tab=\"conv\"",
+            "data-tab=\"catalog\"",
+            "data-mod=\"defs\"",
             "entities/reporting",
             "reporting/defaults/set",
         ] {
@@ -1454,7 +1603,7 @@ const DIFF="shard 44: SHA-256 differs from the installed manifest",BANK=["get ba
             // image folder. The fallback icon's SVG namespace is a name,
             // not a fetch, as is the release page a crash report's text
             // names.
-            // The releases mirror (Settings › Hub firmware, "Check online":
+            // The releases mirror (Settings › Firmware, "Check for update":
             // the browser reads it, the 4 MB hub has no TLS) is the one
             // fetch outside the hub, on a click only.
             let page = b

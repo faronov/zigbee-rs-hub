@@ -14,6 +14,10 @@
 //!   UART, reset/loader lines, Ethernet, LED, button, console, flash/PSRAM,
 //!   with a wiring check.
 //! - [`resources`]: buffer limits from the PSRAM detected at boot.
+//! - [`improv`]: Improv Serial packets on the console (Wi-Fi credentials
+//!   right after a USB install from the web flasher).
+//! - [`setup`]: the setup access point of a hub without a network: when it
+//!   opens and closes, the button press that guards its page.
 //! - [`gecko`]: the Silicon Labs Gecko bootloader's UART XMODEM path to an
 //!   EFR32 NCP (the Dongle-M's MG24): GBL validation, XMODEM-CRC, the menu.
 //! - [`espimage`]: ESP-IDF image headers and app descriptions, partition
@@ -37,8 +41,10 @@ pub mod entropy;
 pub mod espimage;
 pub mod esprom;
 pub mod gecko;
+pub mod improv;
 pub mod layout;
 pub mod lines;
 pub mod profile;
 pub mod resources;
+pub mod setup;
 pub mod tibsl;

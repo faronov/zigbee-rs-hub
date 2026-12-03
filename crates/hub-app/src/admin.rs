@@ -886,10 +886,15 @@ impl Admin {
         if let Some(c) = caps {
             for (has, name) in [
                 (c.radio.energy_scan, "energy_scan"),
+                // API 1.11: the web UI shows only what this NCP runs.
+                (c.radio.active_scan, "active_scan"),
                 (c.radio.tx_power, "tx_power"),
                 (c.backup.export, "backup"),
                 (c.backup.restore, "restore"),
                 (c.backend == BackendKind::Zrhp, "ncp_log"),
+                // Green Power: the zigbee-rs NCP's sink only (EZSP and ZNP
+                // refuse `gp/*`).
+                (c.backend == BackendKind::Zrhp, "green_power"),
                 (c.install_codes.keys, "install_codes"),
                 (c.install_codes.only_policy, "install_code_only"),
             ] {

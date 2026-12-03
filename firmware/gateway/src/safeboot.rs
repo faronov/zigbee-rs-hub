@@ -105,6 +105,24 @@ pub fn healthy() -> bool {
     crate::net::up() && crate::hub::APP.get().is_some_and(zrh_espapp::safeboot::app_answers)
 }
 
+/// `hub/system` `firmware` on a table without the updater (API 1.11):
+/// updates over USB only (`board`: the release manifest's board id, for the
+/// web UI's check for a newer release). On 0.5.0's interim table (the app in `factory`
+/// at 0xF0000, no `otadata`) `layout` `lite-interim` and the region before
+/// the app kept free for the updater (`reserved_kib`, 896): one USB install
+/// of a release with the updater moves the board to the safeboot table.
+pub fn usb_only() -> serde_json::Value {
+    let running = unsafe { sys::esp_ota_get_running_partition() };
+    let factory = !running.is_null() && unsafe { (*running).subtype } == sys::esp_partition_subtype_t_ESP_PARTITION_SUBTYPE_APP_FACTORY;
+    let at = if running.is_null() { 0 } else { unsafe { (*running).address } };
+    let mut v = serde_json::json!({"method": "usb", "board": board(), "version": zrh_espapp::safeboot::version()});
+    if factory && !crate::esp::has_otadata() && at > 0x10000 {
+        v["layout"] = "lite-interim".into();
+        v["reserved_kib"] = ((at - 0x10000) / 1024).into();
+    }
+    v
+}
+
 /// `safeboot` on the console: the updater at the next boot, now (nothing
 /// changed when the restart cannot be armed).
 pub fn console() -> String {

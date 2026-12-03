@@ -35,10 +35,12 @@
     "change_channel",
     "reset",
     "energy_scan",
+    "active_scan",
     "tx_power",
     "backup",
     "restore",
     "ncp_log",
+    "green_power",
     "logs"
   ],
   "name": "zigbee-rs-hub",

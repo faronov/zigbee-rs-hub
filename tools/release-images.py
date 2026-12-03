@@ -18,8 +18,9 @@ on hardware) on its safeboot table: per image (`zrh-lite`, `zrh-lite-znp`)
 the app (`ota_0`; also the file its updater installs) and a full flash
 image padded to 4 MB, and what they share: the bootloader, the partition
 table, the otadata that selects the hub's slot and the updater
-(`zrh-safeboot` for the classic ESP32, the factory slot); listed, never
-installed by the web flasher (USB steps with an erase). With --elf-archive, the ELFs the app images
+(`zrh-safeboot` for the classic ESP32, the factory slot); the web flasher
+installs the full image with an erase only (`usb_erase`: after the backup
+it asks for) and then offers Improv Serial's Wi-Fi setup (`improv`). With --elf-archive, the ELFs the app images
 were made from (`zigbee-rs-hub-<version>-elf.tar.zst`: a crash report's
 ELF SHA-256 names its file in ELF-SHA256SUMS, to decode its backtrace and
 core dump). Then `release-manifest.json` and `SHA256SUMS` for the GitHub
@@ -218,7 +219,7 @@ LITE_CSV = "firmware/lite/partitions-safeboot.csv"
 LITE_APP_PARTITION = "app"
 LITE_SAFEBOOT_ELF = "xtensa-esp32-espidf/release/zrh-safeboot"
 LITE_HEADER = {"chip": "esp32", "flash_mode": "dio", "flash_size": "4MB", "flash_freq": "40m"}
-LITE_HARDWARE_STATUS = "untested on hardware: no unit has run it yet"
+LITE_HARDWARE_STATUS = "experimental: a first unit ran zrh-lite-znp 0.5.0 (boot, ZNP, Ethernet, web UI); the rest is untested"
 LITE = [
     {"id": "hmg01-plus", "firmware": "zrh-lite", "crate": "firmware/lite", "features": ["lite", "zrhp"],
      "title": "HamGeek HMG-01 Plus (4 MB ESP32, CC2652P7): zigbee-rs hub lite edition on the zigbee-rs NCP "
@@ -714,7 +715,7 @@ def check_lite_app(image: bytes, firmware: str, version: str) -> None:
 def lite_install_steps(full: str, parts: list[tuple[int, str]], app: str) -> list[str]:
     """Shown by the web flasher instead of an install button (docs/hmg01-plus.md has the whole procedure)."""
     return [
-        "Untested on hardware: no HMG-01 Plus has run the lite edition yet. Follow docs/hmg01-plus.md "
+        "Experimental: a first HMG-01 Plus ran zrh-lite-znp 0.5.0; the rest is untested. Follow docs/hmg01-plus.md "
         "(which image for which radio firmware, the radio, the first boot). esptool 5; esptool 4.x spells "
         "the commands with underscores (read_flash, erase_flash, write_flash).",
         "First, over USB (the CH340C's port; esptool resets the ESP32 into its ROM loader by itself): back "
@@ -724,7 +725,7 @@ def lite_install_steps(full: str, parts: list[tuple[int, str]], app: str) -> lis
         f"Install: esptool --chip esp32 -p PORT erase-flash, then esptool --chip esp32 -p PORT -b 460800 "
         f"write-flash 0x0 {full} (the whole 4 MB: bootloader, partition table, otadata, the updater and the "
         "hub; or the parts: write-flash " + " ".join(f"0x{off:X} {name}" for off, name in parts) + ").",
-        "Updates keep the settings and the data: Settings › Hub firmware in the hub's web UI, or Home "
+        "Updates keep the settings and the data: Settings › Firmware in the hub's web UI, or Home "
         "Assistant's update entity (the hub reboots into its updater, which installs the release from "
         f"GitHub or the uploaded app file). The other lite image is the same upload of its app file ({app} "
         "names this one; the radio's firmware has to match).",
@@ -751,13 +752,15 @@ def lite_entry(spec: dict, version: str, full: dict, shared: dict[str, dict], ap
         "features": spec["features"],
         "experimental": True,
         "hardware_status": LITE_HARDWARE_STATUS,
-        # Listed with its install steps, never installed through ESP Web Tools: untested on
-        # hardware, and the procedure starts with a backup of XZG's flash.
-        "web_install": False,
-        # Over USB: the backup, an erase (XZG's table, nvs and data must not stay), then `flash`.
+        # Installed by the web flasher: the full image with an erase only (`usb_erase`: XZG's table,
+        # nvs and data must not stay), after the backup its page asks for; the same over USB.
+        "web_install": True,
         "usb_erase": True,
+        # After the install ESP Web Tools offers Wi-Fi through Improv Serial on the console (the
+        # firmware reports its image family as the Improv firmware name).
+        "improv": {"firmware": spec["firmware"], "wait_time": 20},
         "note": "Lite edition (docs/lite-edition.md) for the HamGeek HMG-01 Plus: 4 MB classic ESP32 without "
-        "PSRAM, LAN8720 Ethernet or Wi-Fi, CC2652P7 radio. Untested on hardware. Safeboot layout: the updater "
+        "PSRAM, LAN8720 Ethernet or Wi-Fi, CC2652P7 radio. Experimental. Safeboot layout: the updater "
         "(896 KiB), one 2 880 KiB app slot, 256 KiB hubdata; updates through the updater (it downloads the "
         "release; no TLS in the hub). No MQTT; one backend per image. "
         f"Radio: {spec['radio']}.",

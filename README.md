@@ -78,6 +78,49 @@ details in the zigbee-rs book, "Web Flasher").
 - The 8 MB images have not run on an 8 MB board yet (only the 4 MB sample
   so far).
 
+### Setup without a network
+
+A hub that has had no network address since boot for 30 s (no Ethernet
+address, no Wi-Fi credentials; 2 min when credentials are stored and the
+station keeps failing) opens an **open setup access point**
+`zrh-<board>-XXXX` (`zrh-hmg01-plus-XXXX`, `zrh-thread-br-XXXX`; XXXX from
+its MAC). Join it from a phone and open `http://192.168.71.1/` (the
+console's `setup` and the log print the address): the setup page lists
+the networks in range (a scan at most every 30 s, never while the station
+connects) and takes Wi-Fi credentials, and offers **Ethernet only** on
+boards with Ethernet (no station, no access point again; console
+`setup on` undoes it).
+
+The access point is **open**: anyone in range may join it and read what
+crosses it, the Wi-Fi password typed on the page included, as on any open
+setup network; set the hub up close to it and briefly. So the page alone
+changes nothing: the change (Wi-Fi credentials, Ethernet only) goes with
+the page's request and waits up to 2 minutes for a **confirmation on the
+hub**, the **button held for 3–10 s** (the S3's BOOT button; a short
+press stays permit join, whatever the page does) or `setup confirm` on
+the USB console (`setup` shows the change waiting). The confirmation
+applies exactly that change: no request follows it, so nothing is left
+for someone else on the access point to race, and a hold counts only for
+a change that was waiting when it began (one asked for during the hold
+is voided). Any other request in the
+meantime (another device, another change, or the same page's session
+replayed from another device: address and DHCP lease's MAC) voids the
+waiting change for the rest of the 2 minutes, and the page says so; a
+page also warns when another device's change is waiting. The **API token
+never crosses the access point**: the USB
+console's `token`, or the web UI on the LAN. The web UI and the WebSocket
+API refuse requests that come through the access point (a browser would
+send its stored token over it). The access point closes a minute after an interface got an
+address. Without PSRAM (the lite edition) it opens only while Ethernet has
+no address, on the Wi-Fi fallback's driver and its heap check; the
+SLZB-06's Ethernet-only image has none. Code: `hub_core::setup` (when, the
+press), `zrh_espapp::setup` (the page's requests), the firmwares' `net`.
+
+**Improv Serial.** The gateway images (the lite edition, the Dongle Max)
+answer Improv Serial on their console port: right after a USB install the
+web flasher offers *Connect to Wi-Fi* and stores the credentials over the
+same cable (`hub_core::improv`; no scan list, the network name is typed).
+
 **Making a release:** set the version in `firmware/hub/Cargo.toml` and
 `CONFIG_APP_PROJECT_VER` (`firmware/hub/sdkconfig.defaults`), and the same
 version in `firmware/donglem` (`zrh-donglem`: the hub images of one release
@@ -1019,8 +1062,8 @@ and, on narrower ones, in a menu that the button ☰ (with the open tab's
 title) opens over the page: each `<div class="tab" data-tab="id" data-title="…">`
 in `<main>` becomes one, in document order, and `onTab[id]` runs when it is
 shown, so a feature adds its own tab without touching the others. Every
-page is a link to a hash route — `#/<tab>` (`#/converters` and
-`#/automations` too), a device's page `#/device/<id>` (0.4.3's
+page is a link to a hash route — `#/<tab>` (`#/automations` too, and
+`#/definitions`, 0.5's `#/converters` and `#/conv` for the Catalog), a device's page `#/device/<id>` (0.4.3's
 `#device/<id>` too), a group's `#/group/<id>`; any other shows Devices —:
 the sidebar, device cards and names, groups, Green Power devices, binding
 targets, the network log's and the map's device names and the back
@@ -1035,7 +1078,7 @@ up 30 s since) says too many hub tabs or clients may be open, or the link
 is weak (the hub also drops a client too slow for its queues), and
 retries once a minute instead of dropping another at once (Reconnect: now)
 until a connection stays up 30 s. The
-rarely used tabs — Converters, Catalog, the ZCL console and Updates — and
+rarely used tabs — Catalog (with the device definitions), the ZCL console and Updates — and
 rarely used parts of others — Settings' migration wizard, the device page's
 Diagnostics — are modules (`crates/hub-web/web/ui/<name>.html`: the tab's markup, then its
 script; the tab's `data-mod`) that the page loads when the tab is first
@@ -1472,9 +1515,9 @@ app-slot lock. zigbee-rs devices advertise OTA manufacturer code 0x6D6B
 
 ## Updating the hub and its radio
 
-Settings › **Hub firmware** and **Zigbee radio firmware** in the web UI,
+Settings › **Firmware** and **Zigbee radio firmware** in the web UI,
 or any API client (device-support 14.12): Home Assistant's update
-entities, `hubctl`, a script. *Check online* reads the releases in the
+entities, `hubctl`, a script. *Check for update* reads the releases in the
 browser (the GitHub Pages mirror); the hub itself downloads nothing.
 
 - **The hub (S3): its updater** ([docs/safeboot.md](docs/safeboot.md)).

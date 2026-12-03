@@ -116,6 +116,11 @@ unsafe extern "C" fn handle(req: *mut httpd_req_t) -> esp_err_t {
         )
     };
     if method == http_method_HTTP_GET as i32 {
+        // Through the open setup access point: closed before
+        // `auth_required`, so a client never sends its token over it.
+        if crate::setup::via_ap(req) {
+            return ESP_FAIL;
+        }
         endpoint.open(hd, fd);
         return ESP_OK;
     }

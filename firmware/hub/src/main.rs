@@ -91,6 +91,9 @@ hub firmware:\r
   wifi                 Wi-Fi state and the API address (hub mode, app build)\r
   wifi set <ssid> [pw] store Wi-Fi credentials (hub mode: connect with them now)\r
   wifi clear           forget them\r
+  setup                the setup access point (opens when the Wi-Fi has no\r
+                       address after boot: Wi-Fi from a phone; app build)\r
+  setup confirm        confirm the setup page's change (as BOOT held 3-10 s)\r
   token                the API token (generated at the first hub boot)\r
   catalog              trusted definitions-catalog keys (app build)\r
 ";
@@ -379,9 +382,31 @@ fn extension(words: &[&str]) -> Option<String> {
                 Err(e) => format!("error: {e}\r\n"),
             }
         }
+        #[cfg(feature = "app")]
+        ["wifi", "clear"] if hub_mode && APP.get().is_some() => match net::clear() {
+            Ok(()) => "Wi-Fi credentials removed\r\n".into(),
+            Err(e) => format!("error: {e}\r\n"),
+        },
         ["wifi", "clear"] => match mode::set_str("wifi_ssid", None).and_then(|_| mode::set_str("wifi_pass", None)) {
             Ok(()) => "Wi-Fi credentials removed\r\n".into(),
             Err(e) => format!("error: {e}\r\n"),
+        },
+        #[cfg(feature = "app")]
+        ["setup"] => match net::setup_ap() {
+            Some((ssid, ip)) => format!(
+                "setup access point {ssid} open: join it, open http://{ip}/; each change needs BOOT held 3-10 s (or `setup confirm`){}\r\n",
+                match zrh_espapp::setup::pending() {
+                    Some(what) => format!("; waiting: {what} (`setup confirm` applies it)"),
+                    None if zrh_espapp::setup::waiting() => "; two requests voided each other: none counts for 2 minutes".into(),
+                    None => String::new(),
+                }
+            ),
+            None => "setup access point closed (it opens when the Wi-Fi has no address within 30 s of boot, 2 min with credentials)\r\n".into(),
+        },
+        #[cfg(feature = "app")]
+        ["setup", "confirm"] => match zrh_espapp::setup::press(0) {
+            Some(what) => format!("confirmed: {what}, applied now\r\n"),
+            None => "nothing to confirm (no setup page's change waits, or two requests voided each other)\r\n".into(),
         },
         ["token"] => match mode::get_str("api_token") {
             Some(t) => format!("API token: {t}\r\n"),
@@ -553,6 +578,14 @@ fn start_app(backend: hub_app::Backend, verdict: Verdict) {
     stage(5);
     let app = cpu::named(c"app", || hub_app::App::start_backend(backend, app_cfg, catalog));
     let _ = APP.set(app.clone());
+    // The setup access point's page (`net`).
+    zrh_espapp::setup::init(zrh_espapp::setup::Host {
+        board: hub_core::profile::THREAD_BR.name,
+        press: "the S3's BOOT button",
+        set_wifi: net::configure,
+        ethernet_only: None,
+        net: || serde_json::json!({"wifi": net::info()}),
+    });
     // The H2's firmware through its ROM loader.
     app.add_hook(Box::new(ncpflash::NcpHook));
     // The hub's own firmware, installed by the updater (safeboot layout).

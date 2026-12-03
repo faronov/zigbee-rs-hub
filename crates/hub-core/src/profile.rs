@@ -94,6 +94,14 @@ impl HostChip {
         }
     }
 
+    /// Whether `gpio` has internal pull-up and pull-down resistors: the
+    /// ESP32's input-only GPIO34–39 have none (ESP-IDF's `gpio_pullup_en`
+    /// refuses them with an error), so a line there is pulled on the board
+    /// (the HMG-01 Plus's radio RX on GPIO36, its button on GPIO35).
+    pub const fn has_pulls(self, gpio: u8) -> bool {
+        self.is_output_capable(gpio)
+    }
+
     /// ESP-IDF target name.
     pub const fn idf_target(self) -> &'static str {
         match self {
@@ -628,6 +636,9 @@ pub enum Issue {
     ConsoleUart,
     /// The serial loader has no reset line.
     LoaderLines,
+    /// An internal pull-up asked for on a GPIO without one (ESP32
+    /// GPIO34–39).
+    NoPullUp(u8),
 }
 
 impl fmt::Display for Issue {
@@ -640,6 +651,7 @@ impl fmt::Display for Issue {
             Issue::FlowWithoutPins => write!(f, "flow control needs both RTS and CTS"),
             Issue::ConsoleUart => write!(f, "the NCP UART is the console UART"),
             Issue::LoaderLines => write!(f, "the serial loader needs a reset line"),
+            Issue::NoPullUp(g) => write!(f, "GPIO{g} has no internal pull-up"),
         }
     }
 }
@@ -799,6 +811,12 @@ impl BoardProfile {
         if self.control.reset.is_none() {
             return Err(Issue::LoaderLines);
         }
+        if let Some(b) = self.button
+            && b.pull_up
+            && !self.host.has_pulls(b.gpio)
+        {
+            return Err(Issue::NoPullUp(b.gpio));
+        }
         Ok(())
     }
 
@@ -878,6 +896,26 @@ mod tests {
             assert_eq!(p.check(), Ok(()), "{}", p.id);
             assert_eq!(by_id(p.id), Some(p));
         }
+    }
+
+    /// The ESP32's input-only pads have no pull resistors: the firmware
+    /// leaves the HMG-01 Plus's radio RX (GPIO36) and button (GPIO35)
+    /// without one, and a profile that asks for one there is refused.
+    #[test]
+    fn input_only_pads_get_no_pull() {
+        for g in 34..=39 {
+            assert!(HostChip::Esp32.is_input_capable(g) && !HostChip::Esp32.has_pulls(g), "GPIO{g}");
+        }
+        assert!([0, 4, 5, 16, 32, 33].into_iter().all(|g| HostChip::Esp32.has_pulls(g)));
+        assert!((0..=21).chain(33..=48).all(|g| HostChip::Esp32S3.has_pulls(g)));
+        assert!(!HMG01_PLUS.host.has_pulls(HMG01_PLUS.uart.rx));
+        let b = HMG01_PLUS.button.unwrap();
+        assert!(!b.pull_up && !HMG01_PLUS.host.has_pulls(b.gpio));
+        let mut p = HMG01_PLUS;
+        p.button = Some(Input { pull_up: true, ..b });
+        assert_eq!(p.check(), Err(Issue::NoPullUp(35)));
+        p.button = Some(Input { gpio: 13, ..b });
+        assert_eq!(p.check(), Ok(()));
     }
 
     #[test]

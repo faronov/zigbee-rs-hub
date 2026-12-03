@@ -1,17 +1,18 @@
 <style>
 @media(max-width:600px){#cvd{width:100%}}
 </style>
-<section class="card"><div class="row"><select id="cvd"></select><button id="cvr">Re-interview</button><button id="cvc">Reconfigure</button><button id="cvf">Find definition</button><button id="cvs">Scaffold</button></div>
+<section class="card"><h2>Device definitions</h2><p class="mut">What the hub knows of a device: the definitions that describe it and its entities; your own definitions override the catalog's.</p><div class="row"><select id="cvd"></select><button id="cvr">Re-interview</button><button id="cvc">Reconfigure</button><button id="cvf">Find definition</button><button id="cvs">Scaffold</button></div>
 <dl class="kv" id="cvl"></dl><div class="row acts"><label>Definition <select id="cvp"></select></label></div><ul class="ents" id="cvm"></ul></section>
 <section class="card"><h2>Definition <span id="cvi" class="mut"></span></h2><textarea id="cvt" rows="18" spellcheck="false"></textarea>
 <div class="row acts"><button id="cvk">Check</button><button id="cvv">Preview</button><button class="p" id="cvu">Upload as user definition</button><button class="d" id="cvx">Delete user definition</button></div><pre id="cvo"></pre></section>
 <script>
-// ---- Converters tab (device-support 9, 14.4) ----
-// A module run in the page's scope (index.html ui()).
+// ---- Device definitions, in the Catalog tab (device-support 9, 14.4) ----
+// A module run in the page's scope (index.html ui()), loaded by the Catalog
+// module (its markup goes below the catalog's).
 let zc,cvDev,cvDef;
 async function zdefc(){if(zc)return zc;try{const m=await import("./zdefc/zdefc_wasm.js");await m.default({module_or_path:"./zdefc/zdefc_wasm_bg.wasm"});return zc=m}catch(e){throw new Error("definition compiler not installed (Catalog: update)")}}
 const unb64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
-onTab.conv=()=>{const s=$("#cvd"),v=s.value||cvDev;s.textContent="";for(const id of Object.keys(devs).filter(i=>devs[i].group==null).sort())s.append(el("option",{value:id},(devs[id].name||id)+(devs[id].model?" · "+devs[id].model:"")));if(v&&devs[v])s.value=v;if(s.value)cvLoad(s.value)};
+function dfTab(){const s=$("#cvd"),v=s.value||cvDev;s.textContent="";for(const id of Object.keys(devs).filter(i=>devs[i].group==null).sort())s.append(el("option",{value:id},(devs[id].name||id)+(devs[id].model?" · "+devs[id].model:"")));if(v&&devs[v])s.value=v;if(s.value)cvLoad(s.value)}
 $("#cvd").onchange=e=>cvLoad(e.target.value);
 async function cvLoad(id){
  cvDev=id;const d=await act("devices/get",{device:id}),r=d.resolution||{},kv=$("#cvl");kv.textContent="";

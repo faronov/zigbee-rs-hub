@@ -162,8 +162,12 @@ pub fn init(c: &NcpUart, baud: u32) -> Result<(), EspError> {
         esp!(sys::uart_driver_install(port, RX_RING, TX_RING, 16, &mut queue, sys::ESP_INTR_FLAG_IRAM as i32))?;
         esp!(sys::uart_param_config(port, &cfg))?;
         esp!(sys::uart_set_pin(port, c.tx.into(), c.rx.into(), -1, -1))?;
-        // The NCP's TX floats while the NCP is in reset.
-        esp!(sys::gpio_set_pull_mode(c.rx.into(), sys::gpio_pull_mode_t_GPIO_PULLUP_ONLY))?;
+        // The NCP's TX floats while the NCP is in reset: pulled up, where the
+        // pad has a pull-up (the ESP32's input-only GPIO34–39 have none:
+        // the HMG-01 Plus's GPIO36 is pulled on the board).
+        if crate::BOARD.get().is_none_or(|b| b.host.has_pulls(c.rx)) {
+            esp!(sys::gpio_set_pull_mode(c.rx.into(), sys::gpio_pull_mode_t_GPIO_PULLUP_ONLY))?;
+        }
         esp!(sys::uart_set_rx_full_threshold(port, RX_FULL_THRESHOLD.into()))?;
         esp!(sys::uart_set_rx_timeout(port, RX_TIMEOUT_SYMBOLS))?;
         let q = queue as usize;

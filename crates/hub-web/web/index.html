@@ -114,7 +114,7 @@ progress{width:12em}
 <p class="mut">Members join with ZCL Add Group; a group with lights or switches gets its own device and entity, one groupcast per command. A sleepy device is asked when it next wakes: press one of its buttons.</p></section>
 <section class="devs" id="grps"></section>
 </div>
-<div data-tab="gp" data-title="Green Power" class="tab">
+<div data-tab="gp" data-title="Green Power" data-feat="green_power" class="tab">
 <section class="card"><h2>Commissioning</h2>
 <div class="row"><select id="gpdu"><option value="60">1 min</option><option value="180" selected>3 min</option><option value="600">10 min</option></select>
 <label><input type="checkbox" id="gpx" checked> involve proxies</label><label><input type="checkbox" id="gpf"> exit on first pairing</label>
@@ -134,7 +134,6 @@ progress{width:12em}
 <p id="gcw" class="badge bad hide"></p>
 </section>
 </div>
-<div data-tab="conv" data-title="Converters" data-mod="conv" class="tab"></div>
 <!-- devmode:start -->
 <div data-tab="zcl" data-title="ZCL" data-need="developer_mode" data-mod="zcl" class="tab"></div>
 <!-- devmode:end -->
@@ -173,9 +172,9 @@ progress{width:12em}
 <details class="f-energy_scan"><summary class="mut">options</summary><div class="row"><label>Show <select id="esm"><option value="avg">average</option><option value="max">peak</option></select></label><label>Other Wi-Fi channels <input id="eswf" placeholder="e.g. 1,6,11" size="9"></label></div></details>
 <p class="mut hide" id="esno">This NCP firmware has no energy scan.</p>
 <div id="es"></div></section>
-<section class="card"><h2>Zigbee networks nearby</h2><div class="row acts"><button id="asb">Find Zigbee networks</button><span id="ast" class="mut"></span></div><div id="as"></div></section>
+<section class="card f-active_scan"><h2>Zigbee networks nearby</h2><div class="row acts"><button id="asb">Find Zigbee networks</button><span id="ast" class="mut"></span></div><div id="as"></div></section>
 <section class="card"><h2>Backup and restore</h2>
-<p class="mut">Open ZigBee Coordinator Backup (zigpy/ZHA, Zigbee2MQTT). The file holds the network key: keep it private.</p>
+<p class="mut">In the Open ZigBee Coordinator Backup format, which other Zigbee coordinator software restores too. The file holds the network key: keep it private.</p>
 <div class="row acts f-backup"><button class="p" id="bkb">Download backup</button><button id="bkl">Last automatic backup</button></div>
 <div class="row acts f-restore"><label>Restore from a file <input id="rsf" type="file" accept=".json,application/json"></label></div><div id="bks" class="mut"></div></section>
 <section class="card f-restore"><h2>Migrate from Zigbee2MQTT or ZHA</h2><p class="mut">Moves their network and devices to this hub without pairing again; names and groups come along.</p><button id="mgo">Start</button><div data-mod="mig"></div></section>
@@ -189,13 +188,13 @@ progress{width:12em}
 <p class="mut">The hub keeps its data on SONOFF's files partition (claimed at the first boot, SONOFF's files saved in it; <code>stock confirm</code> on the console gives them back). Unclaimed: RAM only, lost at every restart.</p>
 <div class="row acts"><button class="p" id="gsb">Claim storage…</button></div></section>
 <!-- gateway:end -->
-<section class="card f-firmware"><h2>Hub firmware</h2><dl class="kv" id="gfw"></dl>
-<div class="row acts"><input id="gff" type="file" accept=".bin">
+<section class="card"><h2>Firmware</h2><dl class="kv" id="gfw"></dl><p class="mut" id="gfn"></p>
+<div class="row acts f-firmware"><label>Upload firmware file <input id="gff" type="file" accept=".bin"></label>
 <!-- gateway:start -->
 <label id="gfl" class="hide"><input type="checkbox" id="gfs"> Replace SONOFF's firmware (then only USB returns to it)</label>
 <!-- gateway:end -->
 <button class="p" id="gfb">Update</button><span id="gfp" class="mut"></span></div>
-<div class="row acts"><button id="gfc">Check online</button><span id="gfo" class="mut"></span><button class="p hide" id="gfi">Install</button></div></section>
+<div class="row acts"><button id="gfc">Check for update</button><span id="gfo" class="mut"></span><button class="p hide" id="gfi">Install</button></div></section>
 <section class="card f-ncp_update"><h2 id="gnt">Zigbee radio firmware</h2><dl class="kv" id="gnc"></dl>
 <p class="mut">The file goes onto the radio through its bootloader. The network is backed up and kept first; the hub restarts on the new firmware and puts the network back.</p>
 <div class="row acts"><input id="gnf" type="file" accept=".gbl,.bin"><button id="gnu">Upload</button><button class="d" id="gnb">Flash…</button><button id="gnr" class="hide">Restore network</button><span id="gnp" class="mut"></span></div>
@@ -213,8 +212,7 @@ progress{width:12em}
 <!-- dev:end -->
 <div class="row acts"><button id="tkb" class="f-token_rotate">New API token</button><button id="rbb" class="f-reboot">Reboot</button><button id="mdb" class="f-mode">Bridge mode…</button></div></section>
 <section class="card"><h2>Reporting defaults</h2><p class="mut">Generic attributes: min max change (s, s, raw units) or off; empty = built-in. Definitions and per-device settings win; devices are reconfigured.</p><table id="rpd"></table><div class="row acts"><button class="p" id="rpb">Save</button></div></section>
-<section class="card" id="mqcard"><h2>MQTT (Zigbee2MQTT-compatible)</h2>
-<p class="mut hide" id="mqno">Not in this firmware build: the MQTT bridge is built with the feature mqtt (in the 4 MB and 8 MB release images).</p>
+<section class="card f-mqtt" id="mqcard"><h2>MQTT</h2>
 <p class="mut">Devices on an MQTT broker with Zigbee2MQTT's topics and payloads (Node-RED, ioBroker, openHAB, Home Assistant MQTT). Plain MQTT over TCP, no TLS: use a broker on your LAN. Home Assistant: use either the hub's integration or MQTT discovery, not both.</p>
 <dl class="kv" id="mqs"></dl>
 <p class="warn hide" id="mqah">The broker refuses anonymous clients. Home Assistant's Mosquitto add-on needs a user: create one (Settings → People → Users, or the add-on's logins) and enter it here.</p>
@@ -235,7 +233,8 @@ const hex=(n,w)=>"0x"+n.toString(16).toUpperCase().padStart(w,"0");
 let ws,rid=0,pend={},devs={},ents={},states={},net={},hub={},pjEnd=0,retry=1000,authed=false,skew=0,drop=0;
 // Tabs: every `<div class="tab" data-tab="id" data-title="Title">` in
 // <main> is a tab (in document order), shown when the hub/info flag
-// `data-need` (if any) is set; `onTab[id]` runs when it is shown, after its
+// `data-need` (if any) is set and the `maintenance` feature `data-feat` (if
+// any) listed; `onTab[id]` runs when it is shown, after its
 // module `data-mod` (if any) is loaded. tabs(u): u when the user asked
 // (a tab clicked, a link followed), else for the hub (connect, hub/info).
 // The tabs are a sidebar; on a narrow screen a menu that the button ☰ (with
@@ -269,12 +268,12 @@ const uiDo=(n,f)=>UI[n]&&UI[n].then(f,()=>{});
 // another one shows the first tab (Devices). Every way there is a link
 // (hr): a plain click stays in the page (hashchange), a modified one (mod:
 // Ctrl/Cmd/Shift, the middle button) is the browser's, a new tab.
-const RA={device:"devices",group:"groups",converters:"conv",automations:"auto"},hr=(t,i)=>"#/"+t+(i!=null?"/"+i:""),route=h=>{const[,k,i]=/^#\/?(\w+)(?:\/(.+))?/.exec(h)||[];return{t:RA[k]||k,d:k=="device"?i:null,g:k=="group"?i:null}},tabOf=(h,ids)=>{const t=route(h).t;return ids.includes(t)?t:ids[0]},mod=e=>e.button||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey;
+const RA={device:"devices",group:"groups",converters:"catalog",conv:"catalog",definitions:"catalog",automations:"auto"},hr=(t,i)=>"#/"+t+(i!=null?"/"+i:""),route=h=>{const[,k,i]=/^#\/?(\w+)(?:\/(.+))?/.exec(h)||[];return{t:RA[k]||k,d:k=="device"?i:null,g:k=="group"?i:null}},tabOf=(h,ids)=>{const t=route(h).t;return ids.includes(t)?t:ids[0]},mod=e=>e.button||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey;
 // A link to a device's page (if it has one), else the text.
 const dA=(id,t)=>{t=t??gpNm(id);return devs[id]?el("a",{href:hr("device",id),class:"l"},t):t};
 function tabs(u){
  const nav=$("#tabs"),a=document.activeElement,fo=nav.contains(a)&&a.textContent;nav.textContent="";
- const tabsAll=[...document.querySelectorAll("main>.tab")],all=tabsAll.filter(t=>!t.dataset.need||hub[t.dataset.need]);
+ const tabsAll=[...document.querySelectorAll("main>.tab")],all=tabsAll.filter(t=>(!t.dataset.need||hub[t.dataset.need])&&(!t.dataset.feat||has(t.dataset.feat)));
  for(const t of tabsAll)t.classList.add("hide");
  const w=tabOf(location.hash,all.map(t=>t.dataset.tab)),cur=all.find(t=>t.dataset.tab==w);
  for(const t of all){const h=hr(t.dataset.tab);t.classList.toggle("hide",t!=cur);nav.append(el("a",{href:h,class:t==cur?"on":null,"aria-current":t==cur?"page":null,onclick:e=>{if(mod(e))return;if(mnb.offsetParent){mn(0);mnb.focus()}if(location.hash==h){e.preventDefault();tabs(1)}}},t.dataset.title))}
@@ -372,7 +371,7 @@ function onEvent(e){
  case"job_progress":if(KINDS.includes(e.kind)){if(JOB[e.kind]!=e.job){JOB[e.kind]=e.job;jobUi()}jobProg(e)}break;
  case"job_done":case"job_failed":jobEnd(e);break;
  // hub/info fields that changed (developer_mode, from any client).
- case"hub_updated":{const d=hub.developer_mode;for(const k in e)if(k!="topic")hub[k]=e[k];if(hub.developer_mode!==d)tabs()}break;
+ case"hub_updated":{const d=hub.developer_mode;for(const k in e)if(k!="topic")hub[k]=e[k];if(e.maintenance)gate();if(hub.developer_mode!==d||e.maintenance)tabs()}break;
 // ota:start
  case"ota_device":case"ota_images":uiDo("ota",()=>otEv(e));break;
 // ota:end
@@ -385,10 +384,12 @@ function onEvent(e){
 // Counters (Network card, Settings › Hub) follow joins, removals and re-resolution.
 function cnt(){renderNet();clearTimeout(cnt.h);cnt.h=setTimeout(()=>{if($("#ssys").offsetParent)loadSys()},500)}
 function setNet(n){net=n||{};if(net.time)skew=net.time-Date.now()/1000;if(net.permit_join_s)pjEnd=Date.now()+net.permit_join_s*1000;renderNet();renderSNet();pjTick()}
+// The NCP's firmware and its protocol, named by its backend (Z-Stack's MT version is in its firmware text).
+const ncpFw=c=>c.fw&&c.fw+((p=>p?" · "+p:"")(c.protocol&&{zrhp:"ZRHP "+c.protocol,ezsp:"EZSP "+parseInt(c.protocol)}[c.backend]));
 function renderNet(){
  const n=net,c=n.ncp||{};
  kv($("#net"),[["State",n.state+(n.ownership&&n.ownership!="owned"?" ("+n.ownership+")":"")],["PAN ID",n.pan_id!=null&&hex(n.pan_id,4)],["Coordinator",hub.coordinator_ieee],["Channel",n.channel],["Extended PAN ID",n.ext_pan_id],
-  ["NCP firmware",c.fw&&(c.fw+(c.protocol?" · ZRHP "+c.protocol:""))],["NCP IEEE",c.ieee],["NCP board",c.board],["NCP link",c.baud&&c.baud+" baud"+(c.flow_control?", RTS/CTS":"")],
+  ["NCP firmware",ncpFw(c)],["NCP IEEE",c.ieee],["NCP board",c.board],["NCP link",c.baud&&c.baud+" baud"+(c.flow_control?", RTS/CTS":"")],
   ["Hub API",hub.api_version&&hub.api_version+" · "+Object.keys(devs).length+" devices, "+Object.values(ents).filter(x=>!x.orphaned).length+" entities"]]);
 }
 // Joins, refusals, rejoins, announcements and leaves, newest first; a known
@@ -448,8 +449,8 @@ const eg=e=>e.category=="diagnostic"?4:e.category?3:e.platform=="event"?2:/senso
  dL=d=>(d.definition||[]).filter(l=>l.source!="generic"),
  // No definition matched: generic ZCL support only.
  gn=d=>d.interview=="complete"&&!dL(d).length,
- // A lower-scoring definition while Zigbee2MQTT's needs what this firmware lacks.
- apx=d=>{const a=d.definition_approximate;return a?"Zigbee2MQTT uses "+a.better+", which needs "+a.needs.join(", ")+"; this hub uses "+(d.definition_model||"another definition")+" until it is supported":""},
+ // A lower-scoring definition while the best match needs what this firmware lacks.
+ apx=d=>{const a=d.definition_approximate;return a?"The best match, "+a.better+", needs "+a.needs.join(", ")+"; this hub uses "+(d.definition_model||"another definition")+" until it is supported":""},
  // A sleepy device answers when it is awake: the hint while it is waited for.
  WK="press a button on the device to wake it",
  bdg=d=>[d.interview=="complete"?"":el("span",{class:"badge"},d.interview=="partial"?"partial interview":"interviewing"+(d.step?": "+d.step:"")+(d.sleepy?" · "+WK:"")),
@@ -705,7 +706,7 @@ setInterval(()=>{if(authed)for(const id in devs){const c=document.getElementById
 // ── Views: map and settings (API 1.2, device-support 14.6) ──
 const has=f=>(hub.maintenance||[]).includes(f);
 onTab.map=()=>{if(!authed)return;if(!mapData)call("network/topology",{refresh:false}).then(drawMap).catch(()=>{});if(rtOn())rtGet()};
-onTab.settings=()=>{if(authed){renderSNet();loadTime();loadMqtt();loadRep();for(const k of["energy_scan","active_scan"])if(!(k=="energy_scan"?Object.keys(esAgg).length:asNets))call("network/job/result",{kind:k}).then(jobRes).catch(()=>{})}};
+onTab.settings=()=>{if(authed){renderSNet();loadTime();loadMqtt();loadRep();for(const k of["energy_scan","active_scan"])if(has(k)&&!(k=="energy_scan"?Object.keys(esAgg).length:asNets))call("network/job/result",{kind:k}).then(jobRes).catch(()=>{})}};
 function gate(){$("#esno").classList.toggle("hide",!hub.maintenance||has("energy_scan"));for(const e of document.querySelectorAll("[class*=f-]")){const f=[...e.classList].find(c=>c.startsWith("f-"));if(f)e.classList.toggle("hide",!has(f.slice(2)))}}
 const kv=(box,rows)=>{box.textContent="";for(const[k,v]of rows)if(v!=null&&v!==""&&v!==false)box.append(el("dt",{},k),el("dd",{},String(v)))};
 const dur=s=>s<3600?Math.round(s/60)+" min":s<86400?(s/3600).toFixed(1)+" h":(s/86400).toFixed(1)+" d";
@@ -842,7 +843,7 @@ function loadSys(){call("hub/system").then(s=>{const h=s.heap||{},w=s.wifi||{},a
  if(w.ssid&&!$("#wss").value)$("#wss").value=w.ssid}).catch(()=>{})}
 // MQTT bridge settings: checkboxes and fields map 1:1 to mqtt/config.
 const mqF={mqh:"host",mqp:"port",mqu:"username",mqc:"client_id",mqb:"base_topic",mqk:"keepalive_s",mqx:"discovery_prefix",mqq:"qos"},mqB={mqe:"enabled",mqd:"discovery",mqr:"retain_state",mqa:"retain_availability"};
-function loadMqtt(){const on=has("mqtt");$("#mqno").classList.toggle("hide",on);for(const e of $("#mqcard").querySelectorAll("input,select,button"))e.disabled=!on;if(on)Promise.all([call("mqtt/config/get"),call("mqtt/status")]).then(([c,s])=>{for(const k in mqF)$("#"+k).value=c[mqF[k]];for(const k in mqB)$("#"+k).checked=c[mqB[k]];$("#mqw").value="";$("#mqw").placeholder=c.password_set?"password (unchanged)":"password";
+function loadMqtt(){if(has("mqtt"))Promise.all([call("mqtt/config/get"),call("mqtt/status")]).then(([c,s])=>{for(const k in mqF)$("#"+k).value=c[mqF[k]];for(const k in mqB)$("#"+k).checked=c[mqB[k]];$("#mqw").value="";$("#mqw").placeholder=c.password_set?"password (unchanged)":"password";
  kv($("#mqs"),[["State",s.state+(s.retry_in_s!=null?" (retry in "+s.retry_in_s+" s)":"")],["Last error",s.last_error],["Devices",s.devices],["Messages",s.published+" out, "+s.received+" in, "+s.dropped+" dropped, "+s.errors+" errors"]]);$("#mqah").classList.toggle("hide",!!c.username||!/authori|user name/.test(s.last_error))}).catch(()=>{})}
 $("#mqsv").onclick=e=>{const p={};for(const k in mqF){const f=mqF[k],v=$("#"+k).value.trim(),n=["port","keepalive_s","qos"].includes(f);if(!(n&&v===""))p[f]=n?+v:v}for(const k in mqB)p[mqB[k]]=$("#"+k).checked;if($("#mqw").value)p.password=$("#mqw").value;
  busy(e.target,act("mqtt/config/set",p).then(()=>{toast("MQTT settings saved");setTimeout(loadMqtt,1500)})).catch(()=>{})};
@@ -853,7 +854,9 @@ $("#rbb").onclick=()=>{if(confirm("Reboot the hub?"))act("hub/reboot").then(()=>
 // Firmware: the hub's own (firmware/*) and its radio's (ncp/update/*).
 let gfw={},gnc={},gfB=n=>({size:n});const gnChip=()=>gnc.chip||"MG24";
 const gfTrial={pending:"on trial for a minute (a reset before it confirms itself goes back)",no_rollback:"none (old bootloader: flash over USB once)"};
-function loadFw(){if(has("firmware"))call("firmware/status").then(f=>{gfw=f;kv($("#gfw"),f.method=="safeboot"?[["Running",f.version],["Updater",f.safeboot],["Last good",f.last_good],["Last update",f.last_update],["Rollback",gfTrial[f.trial]]]:[["Running",f.version+" ("+f.running+")"],["Update writes",f.target+(f.target_holds?", now "+f.target_holds:"")],["Rollback",gfTrial[f.trial]],["Busy",f.busy],["Written",f.ready_version&&f.ready_version+": reboot to start it"]]);
+// Without firmware/* (hub/system firmware.method "usb"): why, and the check for a newer release still runs.
+const gfNote=(f,s)=>s.mode=="linux"?"Update the hub's package or container.":f.layout=="lite-interim"?"This board still has the 0.5.0 layout, without the updater, so the hub cannot update itself yet. One USB install of the next release with the web flasher moves it to the updater layout (back up first: that install erases the hub's settings); from then on updates come from here or Home Assistant, without USB. The "+f.reserved_kib+" KiB before the app are kept free for that updater.":"This firmware is updated over USB, with the web flasher.";
+function loadFw(){$("#gfn").textContent="";$("#gfc").classList.toggle("hide",!has("firmware"));if(!has("firmware"))return call("hub/system").then(s=>{const f=gfw=s.firmware||{};kv($("#gfw"),[["Running",f.version||s.version]]);$("#gfn").textContent=gfNote(f,s);$("#gfc").classList.toggle("hide",!f.board)}).catch(()=>{});call("firmware/status").then(f=>{gfw=f;kv($("#gfw"),f.method=="safeboot"?[["Running",f.version],["Updater",f.safeboot],["Last good",f.last_good],["Last update",f.last_update],["Rollback",gfTrial[f.trial]]]:[["Running",f.version+" ("+f.running+")"],["Update writes",f.target+(f.target_holds?", now "+f.target_holds:"")],["Rollback",gfTrial[f.trial]],["Busy",f.busy],["Written",f.ready_version&&f.ready_version+": reboot to start it"]]);
 // gateway:start
  $("#gfl").classList.toggle("hide",!f.replaces_stock);
 // gateway:end
@@ -861,10 +864,26 @@ function loadFw(){if(has("firmware"))call("firmware/status").then(f=>{gfw=f;kv($
 function loadNcp(){if(has("ncp_update"))call("ncp/update/status").then(n=>{gnc=n;const b=n.backend||{},u=n.update||{},i=n.image,j=n.job||{};$("#gnt").textContent="Zigbee radio firmware ("+gnChip()+")";
  kv($("#gnc"),[["Backend",b.running&&b.running+" ("+b.why+")"],["NCP",b.found],["Stored image",i&&(i.kind=="zrhp"?"zigbee-rs "+i.fw:i.kind+(i.app_version?" "+i.app_version:""))+", "+i.size+" B"+(i.known?" ("+i.known+")":"")],["Flashing",j.running&&j.phase+", "+Math.round(j.sent*100/(j.total||1))+" %"],["Last update",u.message],["Network",u.restore&&u.restore!="none"&&u.restore+(u.restore_message?": "+u.restore_message:"")]]);
  $("#gnr").classList.toggle("hide",!n.restore_offered);if(j.running)setTimeout(loadNcp,2000)}).catch(()=>{})}
-async function gnUp(u,sha256){const p=$("#gnp");await call("ncp/update/begin",{size:u.length,sha256});
+// A release's whole-flash (merged) image: its partition table at 0x8000 (magic AA 50) and an ESP image (E9) at 0
+// (the S3, the H2) or 0x1000 (the classic ESP32), not an app (its description's magic ABCD5432 at 0x20). Taken apart:
+// the app (ota_0, else factory) and, with a bootloader at 0, the bootloader and the table, each as long as its ESP
+// image header says; h2: the H2 NCP's layout (otadata at 0x9000, an ota_0 at 0x10000 the app fits). null for any other file.
+function unmerge(u){if(u.length<0x9000||u[0x8000]!=0xAA||u[0x8001]!=0x50||u[0]!=0xE9&&u[0x1000]!=0xE9)return null;
+ const d=new DataView(u.buffer,u.byteOffset),L=o=>d.getUint32(o,true),len=o=>{let p=o+24;for(let n=u[o+1];n--;)p+=8+L(p+4);return((p+16)&~15)-o+(u[o+23]?32:0)};
+ if(u[0]==0xE9&&L(32)==0xABCD5432)return null;
+ let a,f,z,od;for(let o=0x8000;o<0x8C00&&u[o]==0xAA&&u[o+1]==0x50;o+=32)if(!u[o+2])u[o+3]==0x10?(a=L(o+4),z=L(o+8)):u[o+3]||(f=L(o+4));else u[o+2]==1&&!u[o+3]&&(od=L(o+4));
+ const h=a==0x10000&&od==0x9000;a=a??f;
+ if(a==null||u[a]!=0xE9)throw Error("a whole-flash image without an app: choose the release's …-app.bin file");
+ const app=u.subarray(a,a+len(a));return{app,bootloader:u[0]==0xE9?u.subarray(0,len(0)):null,table:u.subarray(0x8000,0x8C00),h2:h&&z>=app.length}}
+async function gnUp(u,sha256,part){const p=$("#gnp");await call("ncp/update/begin",{size:u.length,sha256,part});
  for(let at=0;at<u.length;at+=4096){await call("ncp/update/chunk",{offset:at,data:b64(u.subarray(at,at+4096))});p.textContent=Math.round(Math.min(at+4096,u.length)*100/u.length)+" %"}
  const r=await call("ncp/update/end");p.textContent="";loadNcp();return r}
-$("#gnu").onclick=e=>{const f=$("#gnf").files[0];if(f)busy(e.target,f.arrayBuffer().then(b=>gnUp(new Uint8Array(b))).then(r=>toast(r.note))).catch(x=>{$("#gnp").textContent="";toast(x.message)})};
+// A merged image goes up as its parts, its layout checked first: the app (it starts a new set), then the bootloader
+// and the table. A part that fails drops the set (ncp/update/abort): nothing of it is flashed.
+$("#gnu").onclick=e=>{const f=$("#gnf").files[0];if(f)busy(e.target,f.arrayBuffer().then(async b=>{const u=new Uint8Array(b),m=unmerge(u);if(!m)return gnUp(u);
+ if(!m.h2)throw Error("a whole-flash image of another layout (the H2 NCP keeps otadata at 0x9000 and its app in an ota_0 at 0x10000): nothing uploaded");
+ try{const r=await gnUp(m.app);if(m.bootloader)await gnUp(m.bootloader,void 0,"bootloader");await gnUp(m.table,void 0,"partition_table");r.note="whole-flash image: its app, bootloader and partition table uploaded";return r}
+ catch(x){call("ncp/update/abort").then(loadNcp,()=>{});throw x}}).then(r=>toast(r.note))).catch(x=>{$("#gnp").textContent="";toast(x.message)})};
 $("#gnb").onclick=e=>{const i=gnc.image;if(!i)return toast("Upload an image first");const z=i.kind=="zrhp";
  if(confirm("Flash "+(z?"zigbee-rs "+i.fw:"this "+i.kind+" image (not a zigbee-rs NCP)")+" onto the "+gnChip()+"? The network is backed up first; the hub restarts on the new firmware."))busy(e.target,act("ncp/update/start",{confirm:true,foreign:!z}).then(()=>{toast("Flashing…");loadNcp()})).catch(()=>{})};
 $("#gnr").onclick=e=>{if(confirm("Put the network kept before the update onto the NCP?"))busy(e.target,act("ncp/update/restore",{confirm:true}).then(()=>setTimeout(loadNcp,3000))).catch(()=>{})};
@@ -875,7 +894,8 @@ $("#gfb").onclick=e=>{const f=$("#gff").files[0];if(!f)return;
 // gateway:start
  if(gfw.replaces_stock&&!$("#gfs").checked)return toast("This update replaces SONOFF's firmware: tick the box first");
 // gateway:end
- if(confirm("Update the hub with "+f.name+" and reboot into it?"))busy(e.target,gfw.method=="safeboot"?sbRun({for:"upload"},f):f.arrayBuffer().then(b=>gfUp(new Uint8Array(b)))).catch(gfErr)};
+ // A whole-flash (merged) image: only its app goes up.
+ if(confirm("Update the hub with "+f.name+" and reboot into it?"))busy(e.target,f.arrayBuffer().then(b=>{const u=new Uint8Array(b),m=unmerge(u),a=m?m.app:u;return gfw.method=="safeboot"?sbRun({for:"upload"},new Blob([a])):gfUp(a)})).catch(gfErr)};
 const gfErr=x=>{$("#gfp").textContent="";toast(x.message)},sleep=ms=>new Promise(r=>setTimeout(r,ms));
 // The safeboot layout (docs/safeboot.md): the hub reboots into its updater, which takes the upload (or downloads the
 // signed release) on the same address; this page follows the updater's status until the hub is back, then reloads.
@@ -886,7 +906,7 @@ async function sbRun(req,file){const say=t=>$("#gfp").textContent=t;await act("f
   x.upload.onprogress=e=>say("Uploading "+Math.round(e.loaded*100/e.total)+" %");x.onload=()=>x.status==200?ok():no(Error(x.responseText));x.onerror=()=>no(Error("upload failed"));x.send(file)});
  while(s=await sbSt()){if(s.state=="failed")throw Error("updater: "+s.message);say("Updater: "+s.message+(s.total?", "+Math.round(s.done*100/s.total)+" %":""));await sleep(2e3)}
  say("Starting the hub…");for(t=Date.now();Date.now()-t<12e4;await sleep(3e3))if(await fetch("./",{cache:"no-store"}).then(r=>r.ok,()=>0)&&!await sbSt())return location.reload();throw Error("the hub is not back yet")}
-// Releases of both repositories from the GitHub Pages mirror (CORS open), read by this browser on "Check online" only
+// Releases of both repositories from the GitHub Pages mirror (CORS open), read by this browser on "Check for update" only
 // (the 4 MB hub has no TLS): the page's one fetch outside the hub besides the catalog mirror.
 const REL="https://faronov.github.io/zigbee-rs/flasher/",verOf=v=>(/\d+\.\d+\.\d+[^\s)]*/.exec(v||"")||[""])[0],
  newer=(a,b)=>{const n=v=>v.split("-")[0].split(".").map(Number),x=n(a),y=n(b);for(let i=0;i<3;i++)if(x[i]!=y[i])return x[i]>y[i];return!a.includes("-")&&b.includes("-")};
@@ -894,7 +914,7 @@ let rel={};
 function relFind(d,prod,board){const p=d.products.find(p=>p.product==prod);for(const r of p?p.releases:[]){const b=!r.prerelease&&r.boards.find(b=>b.id==board),f=b&&b.files.find(f=>f.role=="app");if(f)return{tag:r.tag,v:r.version,f,url:REL+"releases/"+r.tag+"/"+f.name}}}
 const relBytes=o=>fetch(o.url).then(r=>r.arrayBuffer()).then(b=>{if(b.byteLength!=o.f.size)throw Error(o.f.name+": "+b.byteLength+" B, the release says "+o.f.size);return new Uint8Array(b)});
 $("#gfc").onclick=e=>busy(e.target,fetch(REL+"releases.json",{cache:"no-store"}).then(r=>r.json()).then(d=>{const h=rel.hub=relFind(d,"zigbee-rs-hub",gfw.board),hv=verOf(gfw.version),hn=h&&newer(h.v,hv);
- $("#gfo").textContent=h?(hn?h.tag+" is out (running "+hv+")":"up to date ("+h.tag+")"):"no release for "+gfw.board;$("#gfi").classList.toggle("hide",!hn);
+ $("#gfo").textContent=h?(hn?h.tag+" is out (running "+hv+")"+(gfw.method=="usb"?": install it with the web flasher":""):"up to date ("+h.tag+")"):"no release for "+gfw.board;$("#gfi").classList.toggle("hide",!hn||gfw.method=="usb");
  const n=rel.ncp=/H2/.test(gnChip())&&relFind(d,"zrhp-ncp","thread-br-h2-ncp"),nv=verOf(gnc.backend&&gnc.backend.found),nn=n&&nv&&newer(n.v,nv);
  $("#gno").textContent=n?(nn?n.tag+" is out (running "+nv+")":"up to date ("+n.tag+")"):"";$("#gni").classList.toggle("hide",!nn)})).catch(x=>toast("Releases: "+x.message));
 $("#gfi").onclick=e=>{const h=rel.hub;if(h&&confirm("Install "+h.tag+"? "+(gfw.method=="safeboot"?"The hub reboots into its updater, which downloads the signed release and checks it.":"The hub downloads it through this browser and reboots into it.")))

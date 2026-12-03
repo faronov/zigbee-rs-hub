@@ -1,21 +1,33 @@
-//! Hub-mode network: Wi-Fi station (credentials in NVS `hub/wifi_ssid`,
-//! `hub/wifi_pass`, set from the console or `hub/wifi/set`) and the
-//! WebSocket JSON API on `ws://<ip>/api` (esp_http_server,
+//! Hub-mode network: the Wi-Fi station (credentials in NVS `hub/wifi_ssid`,
+//! `hub/wifi_pass`, set from the console, `hub/wifi/set` or the setup page)
+//! and the WebSocket JSON API on `ws://<ip>/api` (esp_http_server,
 //! `zrh_espapp::http`), one API session per socket.
 //!
-//! New credentials from the API take effect at once: the station thread
-//! reconnects with them, or starts if the hub had none at boot.
+//! New credentials take effect at once: the station reconnects with them,
+//! or starts if the hub had none.
+//!
+//! **The setup access point** (`hub_core::setup`, `zrh_espapp::setup`):
+//! when the station has had no address since boot for 30 s (no
+//! credentials) or 2 min (credentials stored), an open access point
+//! `zrh-thread-br-XXXX` with the setup page (Wi-Fi credentials, sent with
+//! the request for a confirmation that applies exactly them: the S3's BOOT
+//! button held 3–10 s, or `setup confirm` on the console; never the API
+//! token), next to the station; it closes a minute after the station got
+//! an address. The network thread applies a confirmed change
+//! (`zrh_espapp::setup::apply_confirmed`).
+//! Not in the wrong-image mode (no app, no page).
 
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use embedded_svc::wifi::{AuthMethod, ClientConfiguration, Configuration};
 use esp_idf_svc::eventloop::EspSystemEventLoop;
 use esp_idf_svc::hal::modem::Modem;
 use esp_idf_svc::http::server::EspHttpServer;
-use esp_idf_svc::sys::{EspError, esp};
-use esp_idf_svc::wifi::{BlockingWifi, EspWifi};
+use esp_idf_svc::sys::{self, EspError, esp};
+use esp_idf_svc::wifi::EspWifi;
 use hub_app::App;
+use hub_core::setup::{ApAction, ApPolicy, Gesture, Net, gesture};
 use log::{info, warn};
 
 use crate::mode;
@@ -23,34 +35,45 @@ use crate::mode;
 /// Wi-Fi state for `hub status`.
 pub static STATE: Mutex<String> = Mutex::new(String::new());
 
-/// What the station thread needs; kept here while no credentials exist.
-struct Pending {
-    app: Option<App>,
-    modem: Modem<'static>,
-    on_up: Box<dyn Fn(bool) + Send>,
-}
-
-static PENDING: Mutex<Option<Pending>> = Mutex::new(None);
-/// Credentials to switch to (from `hub/wifi/set`).
-static SWITCH: Mutex<Option<(String, String)>> = Mutex::new(None);
+/// New credentials (`Some`) or none any more (`None`) for the Wi-Fi thread.
+static SWITCH: Mutex<Option<Option<(String, String)>>> = Mutex::new(None);
 /// SSID and IP address of the running station.
 static LINK: Mutex<(String, String)> = Mutex::new((String::new(), String::new()));
+/// The open setup access point's SSID and address.
+static SETUP_AP: Mutex<Option<(String, String)>> = Mutex::new(None);
+
+/// A connection attempt that has not come up is made again after this
+/// long; while the setup access point is open, more rarely (each attempt
+/// hops channels, which its clients notice).
+const CONNECT_RETRY: Duration = Duration::from_secs(10);
+const CONNECT_RETRY_AP: Duration = Duration::from_secs(30);
+/// A connection attempt this recent may still run: no scan for the setup
+/// page before (it would end the attempt).
+const SCAN_AFTER_CONNECT: Duration = Duration::from_secs(12);
+
+/// The S3's BOOT button (GPIO0, pulled up, low while pressed): the setup
+/// page's press.
+const BUTTON: sys::gpio_num_t = 0;
 
 /// Store new credentials and use them now: reconnect, or start the
 /// station if the hub booted without any.
 pub fn configure(ssid: &str, pass: &str) -> Result<(), String> {
     mode::set_str("wifi_ssid", Some(ssid))?;
     mode::set_str("wifi_pass", Some(pass))?;
-    let pending = PENDING.lock().unwrap().take();
-    match pending {
-        Some(p) => spawn(p.app, p.modem, ssid.to_string(), pass.to_string(), p.on_up),
-        None => *SWITCH.lock().unwrap() = Some((ssid.to_string(), pass.to_string())),
-    }
+    *SWITCH.lock().unwrap() = Some(Some((ssid.to_string(), pass.to_string())));
     Ok(())
 }
 
-/// `hub/system` `wifi`: SSID, state, IP, and the AP's RSSI and channel while
-/// connected.
+/// Forget the credentials (console `wifi clear`): the station stops.
+pub fn clear() -> Result<(), String> {
+    mode::set_str("wifi_ssid", None)?;
+    mode::set_str("wifi_pass", None)?;
+    *SWITCH.lock().unwrap() = Some(None);
+    Ok(())
+}
+
+/// `hub/system` `wifi`: SSID, state, IP, the AP's RSSI and channel while
+/// connected, and the open setup access point (`setup_ap`: SSID, IP).
 pub fn info() -> serde_json::Value {
     let (ssid, ip) = LINK.lock().unwrap().clone();
     let mut v = serde_json::json!({"state": STATE.lock().unwrap().clone()});
@@ -64,29 +87,29 @@ pub fn info() -> serde_json::Value {
         v["channel"] = channel.into();
         v["rssi"] = rssi.into();
     }
+    if let Some((ssid, ip)) = SETUP_AP.lock().unwrap().clone() {
+        v["setup_ap"] = serde_json::json!({"ssid": ssid, "ip": ip});
+    }
     v
+}
+
+/// The open setup access point, for the console.
+pub fn setup_ap() -> Option<(String, String)> {
+    SETUP_AP.lock().unwrap().clone()
 }
 
 /// Primary channel and RSSI of the access point, while associated.
 pub fn ap() -> Option<(u8, i8)> {
-    let mut rec: esp_idf_svc::sys::wifi_ap_record_t = unsafe { core::mem::zeroed() };
-    (unsafe { esp_idf_svc::sys::esp_wifi_sta_get_ap_info(&mut rec) } == esp_idf_svc::sys::ESP_OK).then_some((rec.primary, rec.rssi))
-}
-
-fn spawn(app: Option<App>, modem: Modem<'static>, ssid: String, pass: String, on_up: Box<dyn Fn(bool) + Send>) {
-    let spawned = hub_coord::thread::spawn("wifi", 8192, move || {
-        if let Err(e) = run(app, modem, ssid, pass, on_up) {
-            set_failed(format!("error: {e}"));
-        }
-    });
-    if let Err(e) = spawned {
-        set_failed(format!("thread: {e}"));
-    }
+    let mut rec: sys::wifi_ap_record_t = unsafe { core::mem::zeroed() };
+    (unsafe { sys::esp_wifi_sta_get_ap_info(&mut rec) } == sys::ESP_OK).then_some((rec.primary, rec.rssi))
 }
 
 fn set_state(s: String) {
-    info!("wifi: {s}");
-    *STATE.lock().unwrap() = s;
+    let mut st = STATE.lock().unwrap();
+    if *st != s {
+        info!("wifi: {s}");
+        *st = s;
+    }
 }
 
 /// [`set_state`] of a lost or failed station: a warning (kept in the
@@ -96,75 +119,266 @@ fn set_failed(s: String) {
     *STATE.lock().unwrap() = s;
 }
 
-/// Starts Wi-Fi (if configured) and the API server on a thread; without
-/// an app (no PSRAM) only the wrong-image page.
+/// Starts the Wi-Fi thread (station, setup access point, the API server
+/// once either is up); without an app (no PSRAM) only the wrong-image page.
 pub fn start(app: Option<App>, modem: Modem<'static>, on_up: impl Fn(bool) + Send + 'static) {
-    let Some(ssid) = mode::get_str("wifi_ssid") else {
-        set_state("not configured (console: wifi set <ssid> <password>, or hub/wifi/set)".into());
-        *PENDING.lock().unwrap() = Some(Pending { app, modem, on_up: Box::new(on_up) });
-        return;
+    if mode::get_str("wifi_ssid").is_none() {
+        set_state("not configured (console: wifi set <ssid> <password>, hub/wifi/set, or the setup access point)".into());
+    }
+    let spawned = hub_coord::thread::spawn("wifi", 8192, move || {
+        if let Err(e) = run(app, modem, Box::new(on_up)) {
+            set_failed(format!("error: {e}"));
+        }
+    });
+    if let Err(e) = spawned {
+        set_failed(format!("thread: {e}"));
+    }
+}
+
+fn client(creds: &Option<(String, String)>) -> ClientConfiguration {
+    match creds {
+        Some((ssid, pass)) => ClientConfiguration {
+            ssid: ssid.as_str().try_into().unwrap_or_default(),
+            password: pass.as_str().try_into().unwrap_or_default(),
+            auth_method: if pass.is_empty() { AuthMethod::None } else { AuthMethod::WPA2Personal },
+            ..Default::default()
+        },
+        None => ClientConfiguration::default(),
+    }
+}
+
+/// The Wi-Fi thread's state.
+struct Wifi {
+    app: Option<App>,
+    sys_loop: EspSystemEventLoop,
+    modem: Option<Modem<'static>>,
+    wifi: Option<EspWifi<'static>>,
+    creds: Option<(String, String)>,
+    up: bool,
+    tried: Option<Instant>,
+    on_up: Box<dyn Fn(bool) + Send>,
+    server_up: bool,
+    ap: ApPolicy,
+    ap_open: bool,
+    ap_ssid: String,
+    /// The BOOT button down since.
+    down_since: Option<Instant>,
+}
+
+fn run(app: Option<App>, modem: Modem<'static>, on_up: Box<dyn Fn(bool) + Send>) -> Result<(), EspError> {
+    let creds = mode::get_str("wifi_ssid").map(|s| (s, mode::get_str("wifi_pass").unwrap_or_default()));
+    let mut w = Wifi {
+        ap: ApPolicy::new(app.is_none() || !zrh_espapp::setup::available()),
+        app,
+        sys_loop: EspSystemEventLoop::take()?,
+        modem: Some(modem),
+        wifi: None,
+        creds,
+        up: false,
+        tried: None,
+        on_up,
+        server_up: false,
+        ap_open: false,
+        ap_ssid: zrh_espapp::setup::ssid("thread-br"),
+        down_since: None,
     };
-    let pass = mode::get_str("wifi_pass").unwrap_or_default();
-    spawn(app, modem, ssid, pass, Box::new(on_up));
-}
-
-fn client(ssid: &str, pass: &str) -> Configuration {
-    Configuration::Client(ClientConfiguration {
-        ssid: ssid.try_into().unwrap_or_default(),
-        password: pass.try_into().unwrap_or_default(),
-        auth_method: if pass.is_empty() { AuthMethod::None } else { AuthMethod::WPA2Personal },
-        ..Default::default()
-    })
-}
-
-fn run(app: Option<App>, modem: Modem<'static>, mut ssid: String, pass: String, on_up: Box<dyn Fn(bool) + Send>) -> Result<(), EspError> {
-    let sys_loop = EspSystemEventLoop::take()?;
-    let mut wifi = BlockingWifi::wrap(EspWifi::new(modem, sys_loop.clone(), mode::partition())?, sys_loop)?;
-    wifi.set_configuration(&client(&ssid, &pass))?;
-    wifi.start()?;
-    // The hub is mains powered: modem sleep (the default) holds frames to the
-    // hub until the next DTIM beacon, adding 100-300 ms and lost pings.
-    esp!(unsafe { esp_idf_svc::sys::esp_wifi_set_ps(esp_idf_svc::sys::wifi_ps_type_t_WIFI_PS_NONE) })?;
-    let mut server_up = false;
     loop {
-        if let Some((s, p)) = SWITCH.lock().unwrap().take() {
-            info!("wifi: switching to {s:?}");
-            let _ = wifi.disconnect();
-            wifi.set_configuration(&client(&s, &p))?;
-            ssid = s;
-        }
-        *LINK.lock().unwrap() = (ssid.clone(), String::new());
-        set_state(format!("connecting to {ssid:?}"));
-        match wifi.connect().and_then(|_| wifi.wait_netif_up()) {
-            Ok(()) => {
-                let ip = wifi.wifi().sta_netif().get_ip_info().map(|i| i.ip.to_string()).unwrap_or_default();
-                set_state(format!("up, ws://{ip}/api"));
-                LINK.lock().unwrap().1 = ip.clone();
-                on_up(true);
-                if !server_up {
-                    match api_server(app.clone()) {
-                        Ok(s) => {
-                            // Runs for the rest of the boot.
-                            std::mem::forget(s);
-                            server_up = true;
+        w.tick()?;
+        // The BOOT button every 50 ms while the access point is open: held
+        // 3-10 s it confirms the setup page's change (`gesture`; a short
+        // press does nothing here, as before).
+        for _ in 0..10 {
+            if w.ap_open {
+                let down = unsafe { sys::gpio_get_level(BUTTON) } == 0;
+                match (down, w.down_since) {
+                    (true, None) => w.down_since = Some(Instant::now()),
+                    (false, Some(since)) => {
+                        w.down_since = None;
+                        let ms = since.elapsed().as_millis() as u64;
+                        if gesture(ms) == Gesture::SetupConfirm && zrh_espapp::setup::press(ms).is_none() {
+                            info!("setup: BOOT held for {ms} ms: no setup page's change waits for a confirmation");
                         }
-                        Err(e) => warn!("api server: {e}"),
                     }
+                    _ => {}
                 }
-                while wifi.is_connected().unwrap_or(false) && SWITCH.lock().unwrap().is_none() {
-                    std::thread::sleep(Duration::from_secs(1));
-                }
-                on_up(false);
-                set_failed("disconnected".into());
             }
-            Err(e) => set_failed(format!("connect failed: {e}")),
-        }
-        let _ = wifi.disconnect();
-        LINK.lock().unwrap().1.clear();
-        if SWITCH.lock().unwrap().is_none() {
-            std::thread::sleep(Duration::from_secs(5));
+            std::thread::sleep(Duration::from_millis(50));
         }
     }
+}
+
+impl Wifi {
+    /// The driver, started (created at the first need; it stays).
+    fn driver(&mut self, conf: &Configuration) -> Result<&mut EspWifi<'static>, EspError> {
+        if self.wifi.is_none() {
+            let Some(modem) = self.modem.take() else { return Err(EspError::from_infallible::<{ sys::ESP_FAIL }>()) };
+            let mut wifi = EspWifi::new(modem, self.sys_loop.clone(), mode::partition())?;
+            wifi.set_configuration(conf)?;
+            wifi.start()?;
+            // The hub is mains powered: modem sleep (the default) holds frames
+            // to the hub until the next DTIM beacon, adding 100-300 ms and
+            // lost pings.
+            esp!(unsafe { sys::esp_wifi_set_ps(sys::wifi_ps_type_t_WIFI_PS_NONE) })?;
+            self.wifi = Some(wifi);
+        } else if let Some(w) = self.wifi.as_mut() {
+            w.set_configuration(conf)?;
+        }
+        Ok(self.wifi.as_mut().expect("driver"))
+    }
+
+    fn conf(&self) -> Configuration {
+        if self.ap_open {
+            Configuration::Mixed(client(&self.creds), zrh_espapp::setup::ap_configuration(&self.ap_ssid))
+        } else {
+            Configuration::Client(client(&self.creds))
+        }
+    }
+
+    fn start_server(&mut self) {
+        if self.server_up {
+            return;
+        }
+        match api_server(self.app.clone()) {
+            Ok(s) => {
+                // Runs for the rest of the boot.
+                std::mem::forget(s);
+                self.server_up = true;
+            }
+            Err(e) => warn!("api server: {e}"),
+        }
+    }
+
+    fn down(&mut self) {
+        if self.up {
+            self.up = false;
+            LINK.lock().unwrap().1.clear();
+            (self.on_up)(false);
+        }
+    }
+
+    fn tick(&mut self) -> Result<(), EspError> {
+        zrh_espapp::setup::apply_confirmed();
+        if let Some(creds) = SWITCH.lock().unwrap().take() {
+            self.creds = creds;
+            self.tried = None;
+            self.down();
+            if let Some(w) = self.wifi.as_mut() {
+                let _ = w.disconnect();
+            }
+            if self.wifi.is_some() {
+                let conf = self.conf();
+                self.driver(&conf)?;
+            }
+            match &self.creds {
+                Some((ssid, _)) => info!("wifi: switching to {ssid:?}"),
+                None => set_state("not configured (credentials removed)".into()),
+            }
+        }
+        let net = Net { eth_up: false, wifi_up: self.up, wifi_configured: self.creds.is_some() };
+        match self.ap.tick(now_ms(), net) {
+            ApAction::Open => self.open_ap(),
+            ApAction::Close => self.close_ap(),
+            ApAction::Keep => {}
+        }
+        self.scan();
+        let Some((ssid, _)) = self.creds.clone() else { return Ok(()) };
+        if self.wifi.is_none() {
+            let conf = self.conf();
+            self.driver(&conf)?;
+        }
+        let Some(w) = self.wifi.as_ref() else { return Ok(()) };
+        let up = w.is_connected().unwrap_or(false) && w.sta_netif().is_up().unwrap_or(false);
+        let ip = if up { w.sta_netif().get_ip_info().map(|i| i.ip.to_string()).unwrap_or_default() } else { String::new() };
+        if up && !self.up {
+            self.up = true;
+            *LINK.lock().unwrap() = (ssid.clone(), ip.clone());
+            set_state(format!("up, ws://{ip}/api"));
+            (self.on_up)(true);
+            self.start_server();
+            return Ok(());
+        }
+        if !up && self.up {
+            self.down();
+            set_failed("disconnected".into());
+        }
+        let retry = if self.ap_open { CONNECT_RETRY_AP } else { CONNECT_RETRY };
+        if !up && self.tried.is_none_or(|t| t.elapsed() >= retry)
+            && let Some(w) = self.wifi.as_mut()
+        {
+            self.tried = Some(Instant::now());
+            let _ = w.disconnect();
+            *LINK.lock().unwrap() = (ssid.clone(), String::new());
+            match w.connect() {
+                Ok(()) => set_state(format!("connecting to {ssid:?}")),
+                Err(e) => set_failed(format!("connect failed: {e}")),
+            }
+        }
+        Ok(())
+    }
+
+    fn open_ap(&mut self) {
+        self.ap_open = true;
+        let conf = self.conf();
+        let ip = self.driver(&conf).and_then(|w| w.ap_netif().get_ip_info());
+        match ip {
+            Ok(i) => {
+                zrh_espapp::setup::opened(&self.ap_ssid, i.ip.octets());
+                *SETUP_AP.lock().unwrap() = Some((self.ap_ssid.clone(), i.ip.to_string()));
+                unsafe {
+                    sys::gpio_reset_pin(BUTTON);
+                    sys::gpio_set_direction(BUTTON, sys::gpio_mode_t_GPIO_MODE_INPUT);
+                    sys::gpio_set_pull_mode(BUTTON, sys::gpio_pull_mode_t_GPIO_PULLUP_ONLY);
+                }
+                self.start_server();
+            }
+            Err(e) => {
+                warn!("setup: the access point did not open: {e}");
+                self.ap_open = false;
+                self.ap.mark_closed();
+            }
+        }
+    }
+
+    fn close_ap(&mut self) {
+        if !self.ap_open {
+            return;
+        }
+        self.ap_open = false;
+        let conf = self.conf();
+        if let Err(e) = self.driver(&conf) {
+            warn!("wifi: {e}");
+        }
+        zrh_espapp::setup::closed();
+        *SETUP_AP.lock().unwrap() = None;
+    }
+
+    /// A scan the setup page asked for (rate-limited there). Never at the
+    /// cost of the station: not while it connects (the scan waits for its
+    /// next turn).
+    fn scan(&mut self) {
+        let connecting = self.creds.is_some() && !self.up && self.tried.is_none_or(|t| t.elapsed() < SCAN_AFTER_CONNECT);
+        if !self.ap_open || connecting || !zrh_espapp::setup::take_scan() {
+            return;
+        }
+        let Some(w) = self.wifi.as_mut() else { return };
+        match w.scan() {
+            Ok(found) => zrh_espapp::setup::scanned(
+                found
+                    .into_iter()
+                    .filter(|a| !a.ssid.is_empty())
+                    .map(|a| (a.ssid.to_string(), a.signal_strength, a.auth_method == Some(AuthMethod::None)))
+                    .collect(),
+            ),
+            Err(e) => {
+                warn!("setup: scan: {e}");
+                zrh_espapp::setup::scan_later();
+            }
+        }
+    }
+}
+
+fn now_ms() -> u64 {
+    (unsafe { sys::esp_timer_get_time() } / 1000) as u64
 }
 
 fn api_server(app: Option<App>) -> Result<EspHttpServer<'static>, EspError> {

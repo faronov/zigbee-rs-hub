@@ -400,6 +400,11 @@ pub fn network_info(st: &CoordStatus, tx_power_requested: Option<i8>, registry: 
             "baud": s.baud,
             "flow_control": s.flow_control,
         });
+        // API 1.11: whose protocol `protocol` is (`zrhp`, `ezsp`, `znp`: ZRHP,
+        // EZSP or Z-Stack's MT version).
+        if let Some(c) = &st.caps {
+            ncp_o["backend"] = c.backend.as_str().into();
+        }
         // What SYS_GET_INFO told, when the NCP answered it.
         if let Some(ieee) = &s.ieee {
             ncp_o["ieee"] = be(ieee).into();

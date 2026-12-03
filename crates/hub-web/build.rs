@@ -2,7 +2,8 @@
 //! `index.html.gz` (deterministic gzip: no file name, mtime 0, OS
 //! "unknown") with its quoted strong ETag `etag` (from the SHA-256 of the
 //! compressed bytes), `ui/<name>.js.gz` for each module of the build, and
-//! `ui.rs` (the build hash and the module table). No node toolchain: the
+//! `ui.rs` (the build hash and the module table); `setup.html.gz`, the
+//! setup access point's page (`web/setup.html`, compressed as is). No node toolchain: the
 //! page is hand-written, minified line by line (`src/minify.rs`), split
 //! and compressed (`src/bundle.rs`).
 
@@ -16,7 +17,7 @@ mod minify;
 mod variant;
 
 fn main() {
-    for f in ["src/bundle.rs", "src/minify.rs", "src/variant.rs", "web/index.html"] {
+    for f in ["src/bundle.rs", "src/minify.rs", "src/variant.rs", "web/index.html", "web/setup.html"] {
         println!("cargo:rerun-if-changed={f}");
     }
     for m in bundle::SOURCES {
@@ -37,6 +38,8 @@ fn main() {
     let gz = bundle::gzip(b.page.as_bytes());
     fs::write(out.join("index.html.gz"), &gz).unwrap();
     fs::write(out.join("etag"), bundle::etag(&gz)).unwrap();
+    // The setup access point's page: on its own, compressed as is.
+    fs::write(out.join("setup.html.gz"), bundle::gzip(read("setup.html").as_bytes())).unwrap();
     fs::create_dir_all(out.join("ui")).unwrap();
     let mut rs = format!("/// The build hash of the page and its modules.\npub const BUILD: &str = \"{}\";\n\n", b.build);
     rs.push_str("/// The tab modules of this build.\npub const MODULES: &[Module] = &[\n");

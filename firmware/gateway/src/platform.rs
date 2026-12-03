@@ -94,8 +94,8 @@ impl hub_app::Platform for Gateway {
             v["firmware"] = crate::update::status();
         }
         #[cfg(feature = "safeboot")]
-        if crate::safeboot::present() {
-            v["firmware"] = crate::safeboot::status();
+        {
+            v["firmware"] = if crate::safeboot::present() { crate::safeboot::status() } else { crate::safeboot::usb_only() };
         }
         #[cfg(feature = "ezsp")]
         {

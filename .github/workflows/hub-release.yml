@@ -63,12 +63,14 @@ name: Hub release
 # Dongle Max assets: on by default; the repository variable
 # HUB_RELEASE_DONGLEM=false leaves them out of a tagged release (the
 # workflow_dispatch input `donglem` does the same for a dry run). A tagged
-# release first checks that the *live* web flasher knows `web_install: false`
-# and `usb_erase` (the revision in its status.json: tools/flasher_site.py
-# there and the deployed page): an older one would offer ESP Web Tools'
-# install, whose erase wipes the dongle's stock firmware, or show the
-# HMG-01 Plus's USB lines without their erase. Tag only once the live
-# revision includes faronov/zigbee-rs#15 and #56.
+# release first checks that the *live* web flasher knows `web_install: false`,
+# `usb_erase` and `erase_only` (the revision in its status.json:
+# tools/flasher_site.py there and the deployed page): an older one would
+# offer ESP Web Tools' install, whose erase wipes the dongle's stock
+# firmware, show the HMG-01 Plus's USB lines without their erase, or offer
+# its install without the erase (the lite boards have `web_install: true`
+# since the release after 0.5.0). Tag only once the live revision includes
+# faronov/zigbee-rs#15, #56 and #60.
 #
 # Dry run (no tag, nothing published): pull requests that touch the release
 # files, and workflow_dispatch on any branch (`gh workflow run hub-release.yml
@@ -220,8 +222,9 @@ jobs:
                   # site has (status.json, as tools/flasher_site.py resolve reads it), and only a master CI
                   # deploy moves that revision. Its flasher_site.py and its page must know web_install (the
                   # Dongle Max and the HMG-01 Plus are never installed by ESP Web Tools, faronov/zigbee-rs#15)
-                  # and usb_erase (the HMG-01 Plus's USB lines erase the chip after the backup, #56). Every
-                  # release has the HMG-01 Plus (--lite), so the check always runs.
+                  # and usb_erase (the HMG-01 Plus's USB lines erase the chip after the backup, #56), and
+                  # erase_only (its install button erases first, #60). Every release has the HMG-01 Plus
+                  # (--lite), so the check always runs.
                   site=https://faronov.github.io/zigbee-rs
                   rev=""
                   for rel in flasher/sensor/status.json flasher/status.json; do
@@ -234,11 +237,12 @@ jobs:
                       "repos/faronov/zigbee-rs/contents/tools/flasher_site.py?ref=$rev" 2>/dev/null || true)
                     page=$(curl -fsSL --retry 3 "$site/flasher/?t=$(date +%s)" 2>/dev/null || true)
                     if grep -q '"web_install"' <<<"$flasher" && grep -q 'web_install' <<<"$page" \
-                      && grep -q '"usb_erase"' <<<"$flasher" && grep -q 'usb_erase' <<<"$page"; then live=true; fi
+                      && grep -q '"usb_erase"' <<<"$flasher" && grep -q 'usb_erase' <<<"$page" \
+                      && grep -q '"erase_only"' <<<"$flasher" && grep -q 'erase_only' <<<"$page"; then live=true; fi
                   fi
-                  echo "live web flasher revision: ${rev:-unknown}, web_install and usb_erase support: $live"
+                  echo "live web flasher revision: ${rev:-unknown}, web_install, usb_erase and erase_only support: $live"
                   [ "$live" = true ] \
-                    || fail "the live web flasher ($site/flasher/, revision ${rev:-unknown}) does not handle web_install and usb_erase: tag only once the live status.json revision includes faronov/zigbee-rs#15 and #56 (its master CI deploy)"
+                    || fail "the live web flasher ($site/flasher/, revision ${rev:-unknown}) does not handle web_install, usb_erase and erase_only: tag only once the live status.json revision includes faronov/zigbee-rs#15, #56 and #60 (its master CI deploy)"
                   {
                     echo "version=$version"
                     echo "tag=$tag"

@@ -217,6 +217,7 @@ pub fn start(board: &BoardProfile) -> Option<App> {
         let _ = LOCAL.set(sid);
     }
     let _ = APP.set(app.clone());
+    setup_page(board);
     match (radio::link(), running) {
         (Some(l), k) => info!("hub: application started on the {k} backend on the remote radio {}", l.url()),
         (None, BackendKind::Zrhp) => info!("hub: application started on the ZRHP backend (zigbee-rs NCP)"),
@@ -229,6 +230,18 @@ pub fn start(board: &BoardProfile) -> Option<App> {
         ncp::after_start();
     }
     Some(app)
+}
+
+/// The setup access point's page (`net`, `zrh_espapp::setup`): its facts.
+fn setup_page(board: &BoardProfile) {
+    let ethernet_only: fn() -> Result<(), String> = || crate::net::set_ethernet_only(true);
+    zrh_espapp::setup::init(zrh_espapp::setup::Host {
+        board: board.name,
+        press: if board.button.is_some() { "the hub's button" } else { "nothing (no button on this board)" },
+        set_wifi: crate::net::configure,
+        ethernet_only: (board.ethernet != hub_core::profile::Ethernet::None).then_some(ethernet_only),
+        net: || serde_json::json!({"eth": crate::net::eth_info(), "wifi": crate::net::wifi_info()}),
+    });
 }
 
 /// The catalog on the board's data region: the full catalog by default with

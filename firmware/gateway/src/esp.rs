@@ -78,6 +78,22 @@ fn label(p: *const sys::esp_partition_t) -> String {
     format!("{} @0x{:06X}", unsafe { CStr::from_ptr(p.label.as_ptr()) }.to_string_lossy(), p.address)
 }
 
+/// The partition table has `otadata`. Without it (the lite edition's
+/// 0.5.0 interim table) the app runs from `factory` and ESP-IDF's OTA calls
+/// that read it (`esp_ota_get_boot_partition`,
+/// `esp_ota_mark_app_valid_cancel_rollback`) only log `not found otadata`
+/// as an error: they are not made.
+pub fn has_otadata() -> bool {
+    !unsafe {
+        sys::esp_partition_find_first(
+            sys::esp_partition_type_t_ESP_PARTITION_TYPE_DATA,
+            sys::esp_partition_subtype_t_ESP_PARTITION_SUBTYPE_DATA_OTA,
+            core::ptr::null(),
+        )
+    }
+    .is_null()
+}
+
 /// Detected flash size, the partition table and its verdict
 /// (`hub_core::layout`: the Dongle-M's stock table is `Foreign`, i.e. no
 /// `hubdata`).
@@ -188,7 +204,7 @@ pub fn boot_report(board: &BoardProfile) -> Vec<String> {
         size / 1024,
         verdict,
         label(unsafe { sys::esp_ota_get_running_partition() }),
-        label(unsafe { sys::esp_ota_get_boot_partition() })
+        if has_otadata() { label(unsafe { sys::esp_ota_get_boot_partition() }) } else { "factory (no otadata)".into() }
     ));
     out.extend(parts.into_iter().map(|p| format!("  {p}")));
     #[cfg(feature = "files")]
