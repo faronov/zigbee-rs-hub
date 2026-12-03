@@ -1349,10 +1349,10 @@ fn session_correlates_and_classifies() {
 fn incoming_messages_with_a_trailing_byte_are_taken() {
     let mut s = Session::new();
     s.set_version(v(13));
-    // Node_Desc_rsp (ZDO 0x8002, TSN 1) from 0x12D2, an end device.
+    // Node_Desc_rsp (ZDO 0x8002, TSN 1) from 0x3C5B, an end device.
     let node_desc = hex(
-        "62 90 01 45 00 00 00 00 02 80 00 00 40 00 00 00 01 FF E7 D2 12 FF FF 11 \
-         01 00 D2 12 02 40 80 00 00 7F 7F 00 00 2C 7F 00 00 02",
+        "62 90 01 45 00 00 00 00 02 80 00 00 40 00 00 00 01 FF E7 5B 3C FF FF 11 \
+         01 00 5B 3C 02 40 80 00 00 7F 7F 00 00 2C 7F 00 00 02",
     );
     match s.on_frame(&node_desc) {
         Ok(Inbound::Callback {
@@ -1372,11 +1372,11 @@ fn incoming_messages_with_a_trailing_byte_are_taken() {
             assert_eq!(aps.options, ApsOptions::RETRY);
             assert_eq!(aps.sequence, 1);
             assert_eq!((info.last_hop_lqi, info.last_hop_rssi), (0xFF, -25));
-            assert_eq!(info.sender, 0x12D2);
+            assert_eq!(info.sender, 0x3C5B);
             assert_eq!(message.len(), 17);
             assert_eq!(
                 &message[..4],
-                &[0x01, 0x00, 0xD2, 0x12],
+                &[0x01, 0x00, 0x5B, 0x3C],
                 "TSN, status, NWK address"
             );
             assert_eq!(trailing, 1);
@@ -1385,8 +1385,8 @@ fn incoming_messages_with_a_trailing_byte_are_taken() {
     }
     // Its Device_annce broadcast (ZDO 0x0013).
     let annce = hex(
-        "62 90 01 45 00 04 00 00 13 00 00 00 00 00 00 00 00 FF E8 D2 12 FF FF 0C \
-         F2 D2 12 88 96 F6 00 00 F9 55 60 80 02",
+        "62 90 01 45 00 04 00 00 13 00 00 00 00 00 00 00 00 FF E8 5B 3C FF FF 0C \
+         F2 5B 3C 0C 0B 0A 00 00 F9 55 60 80 02",
     );
     assert!(matches!(
         s.on_frame(&annce),
@@ -1394,7 +1394,7 @@ fn incoming_messages_with_a_trailing_byte_are_taken() {
             callback: Callback::IncomingMessage { kind: IncomingMessageType::BROADCAST, ref message, .. },
             trailing: 1,
             ..
-        }) if message.len() == 12 && message[3..11] == [0x88, 0x96, 0xF6, 0x00, 0x00, 0xF9, 0x55, 0x60]
+        }) if message.len() == 12 && message[3..11] == [0x0C, 0x0B, 0x0A, 0x00, 0x00, 0xF9, 0x55, 0x60]
     ));
     // A message that is cut short still fails.
     let cut = &node_desc[..node_desc.len() - 3];

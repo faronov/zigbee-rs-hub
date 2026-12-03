@@ -1048,14 +1048,14 @@ mod tests {
     fn a_router_child_is_exported_as_a_plain_device() {
         // A zigbee-rs NCP lists a router that joined through it as a child
         // (FFD, rx-on); an end device child stays a child.
-        let router = [0xAE, 0x31, 0x37, 0xFE, 0xFF, 0x02, 0x38, 0x40];
+        let router = [0x2E, 0x1D, 0x0C, 0xFE, 0xFF, 0x02, 0x38, 0x40];
         let sleepy = [0x5B, 0x1A, 0x7C, 0x01, 0x00, 0x8D, 0x15, 0x00];
-        let link = BackupLinkKey { key: [0x49; 16], key_seq: 0, attrs: 2, origin: 2, tx_counter: 22_528, rx_floor: 0 };
+        let link = BackupLinkKey { key: [0x49; 16], key_seq: 0, attrs: 2, origin: 2, tx_counter: 16_384, rx_floor: 0 };
         let mut items = ezsp_items();
         items.retain(|i| !matches!(i, BackupItem::Device(_)));
         items.push(BackupItem::Device(BackupDevice {
             ieee: router,
-            nwk: Some(0x4D9A),
+            nwk: Some(0x2B6E),
             is_child: true,
             child: Some(BackupChild { capability: 0xCE, timeout_exp: 8 }),
             link: Some(link),
@@ -1070,7 +1070,7 @@ mod tests {
         let (summary, text) = export(&items, &ExportInfo::default());
         assert_eq!(summary.link_keys, 1);
         let v: J = serde_json::from_str(&text).unwrap();
-        assert_eq!(v["devices"][0]["ieee_address"], "403802fffe3731ae");
+        assert_eq!(v["devices"][0]["ieee_address"], "403802fffe0c1d2e");
         assert_eq!(v["devices"][0]["is_child"], false, "a router is not an end device child");
         assert_eq!(v["devices"][1]["is_child"], true);
         // A restore of that file: the router keeps its key and address but
@@ -1085,7 +1085,7 @@ mod tests {
             .collect();
         assert_eq!(
             devices[0],
-            BackupDevice { ieee: router, nwk: Some(0x4D9A), is_child: false, child: None, link: Some(BackupLinkKey { origin: 3, ..link }) }
+            BackupDevice { ieee: router, nwk: Some(0x2B6E), is_child: false, child: None, link: Some(BackupLinkKey { origin: 3, ..link }) }
         );
         assert_eq!(devices[1].child, Some(BackupChild { capability: 0x80, timeout_exp: 8 }));
     }
