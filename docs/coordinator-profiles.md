@@ -310,8 +310,8 @@ After 0.5.0 the OTA server's results are written as text (#172: 7.2 KB
 less in the 8 MB images, 7.3 KB in `zrh-donglem`, 7.0 KB in `zrh-slzb06`,
 4.8 / 5.3 KB in `zrh-lite` / `zrh-lite-znp`) and the 4 MB images trade
 the 0.4.x JSON reader (`json-migration`) for the Zigbee OTA server
-(`ota`, streamed images): 2,967,616 / 2,968,800 B (local builds;
-47,040 / 45,856 B left, 16.6 KB more than with the reader).
+(`ota`, streamed images): 2,967,760 / 2,968,928 B (CI; 46,896 /
+45,728 B left, 16,896 B more than with the reader).
 
 Every image detects PSRAM at boot. An image built for PSRAM that finds
 none does not start the application (hardware run on the N4R8 lab board

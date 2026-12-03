@@ -89,8 +89,8 @@ install instructions and the list of merged pull requests. A pre-release
   8 MB layout's second slot). To make room (the server takes about 77 KB)
   they no longer read the JSON device records of 0.4.x (`json-migration`,
   about 60 KB); the 8 MB images, the Dongle Max, the SLZB-06 and Linux
-  keep the reader. The 4 MB images grow by about 16.6 KB (about 46 KB of
-  their 2 944 KiB slot left).
+  keep the reader. The 4 MB images grow by 16.9 KB (2 967 760 / 2 968 928 B,
+  quad / octal: about 46 KB of their 2 944 KiB slot left).
 - **Upgrading a 4 MB board from 0.4.x: through 0.5.0 first.** 0.5.0 stores
   0.4.x's device records compact at its first registry sweep, 30 s after
   the start with the network up (also after a move with
