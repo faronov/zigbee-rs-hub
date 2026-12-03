@@ -42,6 +42,8 @@ use hub_store::{Gate, KvStore, kv};
 use log::{debug, info, warn};
 use serde_json::{Value as J, json};
 
+use crate::jw::Jw;
+
 /// Journal key of the settings.
 pub const SETTINGS_KEY: &str = "ota/cfg";
 /// Journal key prefix of the device states.
@@ -88,23 +90,29 @@ pub fn ota_ep(d: &EngineDevice) -> Option<u8> {
     d.fp.endpoints.iter().find(|e| e.out_clusters.contains(&CLUSTER)).map(|e| e.ep)
 }
 
-/// A request's result: a JSON value, or JSON text (lists, written without
-/// a `Value` tree).
-pub enum Reply {
-    /// Value.
-    Json(J),
-    /// Text.
-    Text(String),
-}
+/// A request's result as JSON text: written with [`Jw`] (or
+/// [`Obj`] for list entries), never as a `Value` tree. Objects keep the
+/// sorted keys the API had when they were `Value`s; lists and device
+/// records keep their own order.
+pub struct Reply(pub String);
 
 impl Reply {
-    /// The result frame of request `id`.
+    /// The result frame of request `id` (`no_space` if it does not fit).
     pub fn frame(self, id: u64) -> String {
-        match self {
-            Reply::Json(v) => hub_devices::api::ServerMessage::ok(id, v).to_text(),
-            Reply::Text(t) => format!("{{\"id\":{id},\"type\":\"result\",\"success\":true,\"result\":{t}}}"),
-        }
+        let r = Jw::result(id, self.0.len() + 64).and_then(|mut w| {
+            w.raw(&self.0);
+            w.finish()
+        });
+        r.unwrap_or_else(|e| hub_devices::api::ServerMessage::err(id, e).to_text())
     }
+}
+
+/// The result of the requests that return nothing.
+const NULL: &str = "null";
+
+/// `{"sleepy":…}` of `ota/start` and `ota/devices/check`.
+fn sleepy(s: bool) -> String {
+    if s { "{\"sleepy\":true}" } else { "{\"sleepy\":false}" }.into()
 }
 
 /// An offer as an image-list entry (JSON text).
@@ -234,7 +242,7 @@ impl Ota {
         #[cfg(feature = "ota-store")]
         if let Some((id, r)) = crate::ota_store::upload_chunk_text(self, text) {
             return Some(match r {
-                Ok(v) => hub_devices::api::ServerMessage::ok(id, v).to_text(),
+                Ok(t) => Reply(t).frame(id),
                 Err(e) => hub_devices::api::ServerMessage::err(id, e).to_text(),
             });
         }
@@ -507,24 +515,30 @@ impl Ota {
         }
         if self.snapshot_dirty {
             self.snapshot_dirty = false;
-            let snap = self.summary(engine);
-            engine.app_snapshots.insert("ota", snap.to_string());
+            let snap = self.summary(engine, None);
+            engine.app_snapshots.insert("ota", snap);
         }
     }
 
-    /// The `ota` snapshot and `ota_images` body: the area and counts
-    /// (clients list devices and images with `ota/devices/list` and
-    /// `ota/images/list`).
-    fn summary<T: ZigbeeTransport>(&self, engine: &Engine<T>) -> J {
+    /// The `ota` snapshot and `ota_images` body (with its `topic`): the
+    /// area and counts (clients list devices and images with
+    /// `ota/devices/list` and `ota/images/list`).
+    fn summary<T: ZigbeeTransport>(&self, engine: &Engine<T>, topic: Option<&str>) -> String {
         let devices = engine.devices().filter(|d| ota_ep(d).is_some() || self.server.devices.contains_key(&d.id)).count();
-        json!({"area": self.area_json(), "devices": devices, "images": self.view().offers().len()})
+        let mut o = Obj::new();
+        o.raw("area", &self.area_text()).num("devices", devices).num("images", self.view().offers().len());
+        if let Some(t) = topic {
+            o.str("topic", t);
+        }
+        o.end()
     }
 
-    fn area_json(&self) -> J {
+    /// `area` of `ota/status` and the snapshot.
+    fn area_text(&self) -> String {
         #[cfg(feature = "ota-store")]
-        return self.store.area_json();
+        return self.store.area_text();
         #[cfg(not(feature = "ota-store"))]
-        json!({"capacity": 0, "store": false})
+        "{\"capacity\":0,\"store\":false}".into()
     }
 
     pub(crate) fn exec<T: ZigbeeTransport>(&mut self, engine: &mut Engine<T>, actions: Vec<Action>, now: Millis) {
@@ -676,9 +690,8 @@ impl Ota {
 
     pub(crate) fn images_changed<T: ZigbeeTransport>(&mut self, engine: &mut Engine<T>, now: Millis) {
         self.snapshot_dirty = true;
-        let mut body = self.summary(engine);
-        body["topic"] = "ota_images".into();
-        engine.app_event("ota", body);
+        let body = self.summary(engine, Some("ota_images"));
+        engine.app_event_text("ota", body);
         // Available updates may have changed for every device.
         let ids: Vec<String> = self.server.devices.keys().cloned().collect();
         for id in ids {
@@ -713,15 +726,12 @@ impl Ota {
         array(items)
     }
 
-    /// One `ota/*` request of session `sid`.
+    /// One `ota/*` request of session `sid`: its result as JSON text.
     pub fn request<T: ZigbeeTransport>(&mut self, engine: &mut Engine<T>, kv: &dyn KvStore, sid: u64, ty: &str, v: &J, now: Millis) -> Result<Reply, ApiError> {
-        self.request_json(engine, kv, sid, ty, v, now).map(|r| match r {
-            J::String(t) if ty.ends_with("/list") => Reply::Text(t),
-            v => Reply::Json(v),
-        })
+        self.request_text(engine, kv, sid, ty, v, now).map(Reply)
     }
 
-    fn request_json<T: ZigbeeTransport>(&mut self, engine: &mut Engine<T>, kv: &dyn KvStore, sid: u64, ty: &str, v: &J, now: Millis) -> Result<J, ApiError> {
+    fn request_text<T: ZigbeeTransport>(&mut self, engine: &mut Engine<T>, kv: &dyn KvStore, sid: u64, ty: &str, v: &J, now: Millis) -> Result<String, ApiError> {
         let str_ = |k: &str| v.get(k).and_then(J::as_str);
         let u32_ = |k: &str| v.get(k).and_then(J::as_u64).and_then(|n| u32::try_from(n).ok());
         let device = || -> Result<Device, ApiError> {
@@ -729,38 +739,15 @@ impl Ota {
             Self::device(engine, id).ok_or_else(|| err("not_found", format!("no device {id}")))
         };
         match ty {
-            "ota/status" => {
-                let streams: Vec<J> = self
-                    .streams
-                    .list()
-                    .iter()
-                    .map(|s| json!({"session": s.offer.id, "name": s.offer.name, "file_version": s.offer.header.file_version, "size": s.offer.size, "received": s.received, "asks": s.asks, "waits": s.waits, "memory": s.memory(), "client": s.owner.is_some()}))
-                    .collect();
-                let mut r = json!({
-                    "area": self.area_json(),
-                    "store": self.has_store(),
-                    "settings": self.server.settings.to_json(),
-                    "block_max": self.server.block_cap(),
-                    "asdu_max": self.server.asdu_max,
-                    "stream_chunk": STREAM_CHUNK,
-                    "stream_paused": self.streams.low_heap(),
-                    "streams": streams,
-                    "tx": self.tx_json(),
-                });
-                #[cfg(feature = "ota-store")]
-                self.store.status(&mut r);
-                let _ = &mut r;
-                Ok(r)
-            }
+            "ota/status" => self.status_text(),
             "ota/settings/set" => {
                 self.server.settings.apply(v).map_err(|m| err("invalid_value", m))?;
                 kv::with(kv, |s| s.put(SETTINGS_KEY, &self.server.settings.to_bytes())).map_err(|e| err("failed", e.to_string()))?;
                 self.snapshot_dirty = true;
                 Ok(self.server.settings.to_json())
             }
-            // Lists are JSON text (see `request`).
-            "ota/images/list" => Ok(J::String(self.images_text(engine))),
-            "ota/devices/list" => Ok(J::String(self.devices_text(engine, now)?)),
+            "ota/images/list" => Ok(self.images_text(engine)),
+            "ota/devices/list" => self.devices_text(engine, now),
             "ota/stream/offer" => {
                 let size = u32_("size").ok_or_else(|| err("invalid_value", "size"))?;
                 let head = hub_ota::json::base64_decode(str_("header").ok_or_else(|| err("invalid_value", "header: the file's first bytes (base64)"))?)
@@ -775,21 +762,30 @@ impl Ota {
                 let o = self.streams.list().iter().find(|s| s.offer.id == id).map(|s| s.offer.clone()).unwrap();
                 info!("ota: stream {id}: {} 0x{:08X}, {} B", o.name, o.header.file_version, o.size);
                 self.images_changed(engine, now);
-                Ok(json!({
-                    "session": id,
-                    "manufacturer_code": o.header.manufacturer,
-                    "image_type": o.header.image_type,
-                    "file_version": o.header.file_version,
-                    "chunk": STREAM_CHUNK,
-                    "devices": self.targets_of(engine, id),
-                }))
+                let devices = self.targets_of(engine, id);
+                let mut w = Jw::value(160 + 32 * devices.len())?;
+                w.obj().key("chunk").num(STREAM_CHUNK).key("devices").arr();
+                for d in &devices {
+                    w.str(d);
+                }
+                w.end_arr()
+                    .key("file_version")
+                    .num(o.header.file_version)
+                    .key("image_type")
+                    .num(o.header.image_type)
+                    .key("manufacturer_code")
+                    .num(o.header.manufacturer)
+                    .key("session")
+                    .num(id)
+                    .end_obj();
+                w.finish_value()
             }
             "ota/block_data" => {
                 let id = u32_("session").ok_or_else(|| err("invalid_value", "session"))?;
                 let offset = u32_("offset").ok_or_else(|| err("invalid_value", "offset"))?;
                 let data = str_("data").ok_or_else(|| err("invalid_value", "data"))?;
                 self.streams.data_base64(sid, id, offset, data).map_err(|m| err("invalid_value", m))?;
-                Ok(J::Null)
+                Ok(NULL.into())
             }
             "ota/stream/close" => {
                 let id = u32_("session").ok_or_else(|| err("invalid_value", "session"))?;
@@ -797,14 +793,14 @@ impl Ota {
                     return Err(err("not_found", "no such stream of this session"));
                 }
                 self.images_changed(engine, now);
-                Ok(J::Null)
+                Ok(NULL.into())
             }
             "ota/devices/check" => {
                 let d = device()?;
                 let ep = engine.device(&d.id).and_then(ota_ep);
                 let out = self.server.check(&d, ep).map_err(|e| err(e.code, e.message))?;
                 self.exec(engine, out, now);
-                Ok(json!({"sleepy": d.sleepy}))
+                Ok(sleepy(d.sleepy))
             }
             "ota/devices/policy" => {
                 let d = device()?;
@@ -817,7 +813,7 @@ impl Ota {
                     self.server.devices.get_mut(&d.id).unwrap().ep.get_or_insert(e);
                 }
                 self.exec(engine, vec![Action::Changed { device: d.id.clone(), persist: true, structural: true }], now);
-                Ok(J::Null)
+                Ok(NULL.into())
             }
             "ota/start" => {
                 let d = device()?;
@@ -829,13 +825,13 @@ impl Ota {
                 }
                 .map_err(|e| err(e.code, e.message))?;
                 self.exec(engine, out, now);
-                Ok(json!({"sleepy": d.sleepy}))
+                Ok(sleepy(d.sleepy))
             }
             "ota/abort" => {
                 let d = device()?;
                 let out = self.server.abort(&d.id, now).map_err(|e| err(e.code, e.message))?;
                 self.exec(engine, out, now);
-                Ok(J::Null)
+                Ok(NULL.into())
             }
             #[cfg(feature = "ota-store")]
             _ => crate::ota_store::request(self, engine, ty, v, now),
@@ -844,19 +840,76 @@ impl Ota {
         }
     }
 
-    /// `ota/status` `tx`.
-    fn tx_json(&self) -> J {
+    /// `ota/status` (keys sorted, as when it was a `Value`).
+    fn status_text(&self) -> Result<String, ApiError> {
+        let streams = self.streams.list();
+        let mut w = Jw::value(900 + 200 * streams.len())?;
+        w.obj()
+            .key("area")
+            .raw(&self.area_text())
+            .key("asdu_max")
+            .num(self.server.asdu_max)
+            .key("block_max")
+            .num(self.server.block_cap());
+        #[cfg(feature = "ota-store")]
+        w.key("chunk_max").num(crate::ota_store::CHUNK_MAX);
+        w.key("settings")
+            .raw(&self.server.settings.to_json())
+            .key("store")
+            .num(self.has_store())
+            .key("stream_chunk")
+            .num(STREAM_CHUNK)
+            .key("stream_paused")
+            .num(self.streams.low_heap())
+            .key("streams")
+            .arr();
+        for s in streams {
+            w.obj()
+                .key("asks")
+                .num(s.asks)
+                .key("client")
+                .num(s.owner.is_some())
+                .key("file_version")
+                .num(s.offer.header.file_version)
+                .key("memory")
+                .num(s.memory())
+                .key("name")
+                .str(&s.offer.name)
+                .key("received")
+                .num(s.received)
+                .key("session")
+                .num(s.offer.id)
+                .key("size")
+                .num(s.offer.size)
+                .key("waits")
+                .num(s.waits)
+                .end_obj();
+        }
         let c = &self.tx_counts;
-        let mut o = Obj::new();
-        o.num("submitted", c.submitted)
-            .num("queued", c.queued)
-            .num("in_flight", self.tx.len())
-            .num("delivered", c.delivered)
-            .num("sent", c.sent)
-            .num("not_delivered", c.not_delivered)
-            .num("refused", c.refused)
-            .num("unknown", c.unknown);
-        serde_json::from_slice(o.end().as_bytes()).unwrap_or_default()
+        w.end_arr()
+            .key("tx")
+            .obj()
+            .key("delivered")
+            .num(c.delivered)
+            .key("in_flight")
+            .num(self.tx.len())
+            .key("not_delivered")
+            .num(c.not_delivered)
+            .key("queued")
+            .num(c.queued)
+            .key("refused")
+            .num(c.refused)
+            .key("sent")
+            .num(c.sent)
+            .key("submitted")
+            .num(c.submitted)
+            .key("unknown")
+            .num(c.unknown)
+            .end_obj();
+        #[cfg(feature = "ota-store")]
+        w.key("upload").raw(&self.store.upload_text());
+        w.end_obj();
+        w.finish_value()
     }
 
     /// The NCP's `max_asdu` (blocks are cut to fit unfragmented frames).
@@ -877,6 +930,10 @@ impl Ota {
         v
     }
 }
+
+#[cfg(test)]
+#[path = "ota_json_tests.rs"]
+mod json_tests;
 
 #[cfg(test)]
 mod tests {

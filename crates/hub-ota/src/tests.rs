@@ -841,6 +841,95 @@ fn settings_round_trip_and_validation() {
     );
 }
 
+/// The persisted forms and `settings` are written as text: byte for byte
+/// what the `serde_json::Value` building wrote (sorted keys, nulls).
+#[test]
+fn persisted_forms_are_the_text_the_value_building_wrote() {
+    use crate::server::{DevState, Job, JobState};
+    use serde_json::json;
+
+    let hm = |m: u16| format!("{:02}:{:02}", m / 60, m % 60);
+    let old_settings = |s: &Settings| {
+        json!({
+            "policy": s.policy.name(),
+            "window": s.window.map(|(a, b)| json!({"start": hm(a), "end": hm(b)})),
+            "max_concurrent": s.max_concurrent,
+            "block_max": s.block_max,
+            "min_block_period_ms": s.min_block_period_ms,
+            "blocks_per_s": s.blocks_per_s,
+            "upgrade_delay_s": s.upgrade_delay_s,
+            "stall_s": s.stall_s,
+            "index_url": s.index_url,
+        })
+    };
+    let mut s = Settings::default();
+    assert_eq!(s.to_json(), old_settings(&s).to_string());
+    s.apply(&json!({"policy": "auto", "window": {"start": "23:30", "end": "05:00"}, "index_url": "https://example.org/a\"b\\c"}))
+        .unwrap();
+    s.tz_offset_s = -3600;
+    assert_eq!(s.to_json(), old_settings(&s).to_string());
+    let mut old = old_settings(&s);
+    old["tz_offset_s"] = s.tz_offset_s.into();
+    assert_eq!(s.to_bytes(), old.to_string().into_bytes());
+
+    let old_dev = |d: &DevState| {
+        let job = d.job.as_ref().map(|j| {
+            json!({
+                "target": j.target.map(|(m, t, v)| [u64::from(m), u64::from(t), u64::from(v)]),
+                "size": j.size, "state": j.state.name(), "offset": j.offset, "manual": j.manual,
+                "force": j.force, "error": j.error, "started": j.started_s,
+            })
+        });
+        json!({
+            "ep": d.ep,
+            "current": d.current.map(|(m, t, v)| [u64::from(m), u64::from(t), u64::from(v)]),
+            "hw": d.hw,
+            "policy": d.policy.map(Policy::name),
+            "job": job,
+            "q": d.last_query_s,
+        })
+        .to_string()
+        .into_bytes()
+    };
+    let mut d = DevState::default();
+    assert_eq!(d.to_bytes(), old_dev(&d));
+    let job = Job {
+        target: Some((MFR, TYPE, 0xFFFF_FFFF)),
+        size: 123_456,
+        state: JobState::Failed,
+        offset: 4096,
+        manual: true,
+        force: false,
+        error: Some("the device said \"no\"".into()),
+        started_s: 1_795_230_000,
+        updated: 1,
+        notified: 2,
+        poked: 3,
+        installing_since: 0,
+        period_told: true,
+    };
+    d = DevState {
+        ep: Some(242),
+        current: Some((MFR, TYPE, 7)),
+        hw: Some(0xFFFF),
+        policy: Some(Policy::Off),
+        job: Some(job.clone()),
+        last_query_s: Some(u64::MAX),
+        ..Default::default()
+    };
+    assert_eq!(d.to_bytes(), old_dev(&d));
+    d.job = Some(Job {
+        target: None,
+        error: None,
+        ..job
+    });
+    assert_eq!(d.to_bytes(), old_dev(&d));
+    assert_eq!(
+        DevState::from_bytes(&d.to_bytes(), T0).map(|x| x.to_bytes()),
+        Some(d.to_bytes())
+    );
+}
+
 fn ident_payload(first: u8, version: u32) -> Vec<u8> {
     let mut p = vec![first];
     p.extend(MFR.to_le_bytes());

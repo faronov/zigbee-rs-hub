@@ -11,10 +11,19 @@ ota-upload` / `ota-stream` / `ota-make` / `--sim-ota`. The API is in
 [device-support 14.11](device-support.md#1411-ota-upgrade).
 
 **Zigbee OTA is in the 8 MB images only** (decided 2026-11-24): the
-server costs about 100 KB of app image, which would fill the 4 MB dev
-slot to 95 %. Cargo features (hub-app, hub-web, tbr-hub): `ota` is the
-server with streamed images, `ota-store` adds the image store and implies
-`ota`. `tools/build-hub-firmware.sh` builds the 8 MB images with
+server does not fit the 4 MB image. Measured again 2026-12-03 (local
+builds of the 4 MB features with `-- --features ota`, quad PSRAM): it adds
+77 056 B (3 028 080 B against 2 951 024 B; 81 904 B before its results
+were written as text), more than the 63 KB the 2 944 KiB slot has left
+(octal: 3 029 264 B, 14 608 B over the slot). Most of it is the server
+itself (query, block, page and upgrade-end handling, pacing and the
+transfer state inlined into the app thread's loop: about 18 KB; the
+`ota/*` requests: 12 KB; the rest of `hub-ota`), not its JSON. The lite
+edition's image (classic ESP32) has the Updates tab because its slot has
+room: about 220 KB of its 2 880 KiB left with the server (no MQTT bridge,
+no reader of 0.4.x device records). Cargo features (hub-app, hub-web,
+tbr-hub): `ota` is the server with streamed images, `ota-store` adds the
+image store and implies `ota`. `tools/build-hub-firmware.sh` builds the 8 MB images with
 `ota-store` and the 4 MB images without `ota`; `tools/release-images.py`
 refuses a 4 MB image with Zigbee OTA and an 8 MB one without it. Without
 `ota` the hub has no `ota` in `hub/info`, answers `ota/*` with
