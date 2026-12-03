@@ -39,7 +39,7 @@ and the hops only the traffic shows are added (below). The web UI's
 |---|---|---|---|
 | EZSP (EmberZNet) | yes: `incomingRouteRecordHandler` | no (`incomingMessageHandler` names the sender only) | yes / yes |
 | ZNP (Z-Stack 3.x.0) | yes: `ZDO_SRC_RTG_IND` (Z-Stack's source route table took a Route Record) | yes: `AF_INCOMING_MSG(_EXT)` `MacSrcAddr` (AF frames; ZDO frames have none) | yes / no (Z-Stack reports none) |
-| ZRHP (zigbee-rs NCP) | the hub takes `EVT_ROUTE_RECORD` (0x0185), but no zigbee-rs NCP sends it yet ([below](#zrhp-the-route-record-event)) | yes: `EVT_APS_DATA_INDICATION` `last_hop_nwk` | yes / yes |
+| ZRHP (zigbee-rs NCP) | yes: `EVT_ROUTE_RECORD` (0x0185) from an NCP with capability bit 26, which the hub opts in to ([below](#zrhp-the-route-record-event)); older NCPs: no | yes: `EVT_APS_DATA_INDICATION` `last_hop_nwk` | yes / yes |
 
 So on EZSP and ZNP every device's path is known hop by hop once it sends a
 Route Record. On ZRHP today a device behind routers shows only its last
@@ -171,35 +171,23 @@ module.
 
 ## ZRHP: the Route Record event
 
-The ZRHP protocol has `EVT_ROUTE_RECORD` (0x0185: `u16 src_nwk, [8]
-src_ieee (0 if unknown), u8 n, n×u16 relays`, Route Record order) and the
-hub takes it (`hub_ncp::coord::convert`), but the zigbee-rs NCP does not
-send it: before zigbee-rs PR #44 it is no concentrator (no many-to-one
-route requests, so routers send no Route Records), and #44 stores the
-Route Records for its own source routing without reporting them. Until it
-does, the hub shows ZRHP devices behind routers by their last hop. What
-the NCP needs (zigbee-rs, after #44):
+`EVT_ROUTE_RECORD` (0x0185: `u16 src_nwk, [8] src_ieee (0 if unknown),
+u8 n, n×u16 relays`, Route Record order) comes from a zigbee-rs NCP that
+advertises capability bit 26 `ROUTE_RECORD_EVENTS` (zigbee-rs spec 7.2,
+zigbee-rs PR #58, on top of the concentrator PR #44). The hub opts in:
+`hub_ncp::driver::host_caps_for` sets `host_caps` bit5 when the NCP has
+bit 26 (an older NCP never gets the bit), and `hub_ncp::coord::convert`
+turns each event into `CoordEvent::RouteRecord`. The NCP sends one per
+Route Record it accepts as a concentrator, at most one per device per
+discovery period (60 s by default) unless the device's path changed, within
+a budget of 16 events and then 10/s; counters `0x070B`–`0x070D` count
+the events sent, held back and dropped. A device whose record the NCP held
+back keeps the path it reported before.
 
-1. A capability bit `ROUTE_RECORD_EVENTS` (the next free one, after
-   `CHILD_POLL_EVENTS`) and a `host_caps` opt-in bit (`1 << 5`, after
-   `CHILD_POLL_EVENTS`' `1 << 4`): only a host that asks gets the events,
-   as with `EVT_CHILD_POLL`.
-2. While a concentrator, for each Route Record it accepts (also one with
-   no relays, from a neighbour), `EVT_ROUTE_RECORD` with the relays as
-   received and the originator's IEEE from its address map.
-3. At most one event per device per `max_s` of `NWK_CONCENTRATOR` unless
-   the path changed, and a burst limit for all devices (as
-   `EVT_CHILD_POLL`'s); the ones not sent counted in a DIAG counter.
-   Routers send a Route Record after every many-to-one route request, so
-   without the limit every device costs an event per period.
-4. No new state: the last report time can live in the source route cache
-   entry the Route Record updates (2–4 B).
-
-On the hub: `hub_ncp::driver::host_caps_for` sets the opt-in bit when the
-NCP advertises the capability (one line); nothing else changes. Until
-then, `DIAG_GET_SOURCE_ROUTES` (the NCP's stored paths) could fill the
-passive map at scan time, but it is a request per page, not traffic the
-hub gets for free.
+Until an NCP with bit 26 runs, a ZRHP device behind routers shows only its
+last hop, as described above; `DIAG_GET_SOURCE_ROUTES` (the NCP's stored
+paths) could fill the passive map at scan time, but it is a request per
+page, not traffic the hub gets for free.
 
 ## Not verified on hardware
 

@@ -39,6 +39,13 @@ install instructions and the list of merged pull requests. A pre-release
     (Koenkk's Z-Stack builds; Tasmota's for the Bridge Pro).
     [docs/lite-edition.md](docs/lite-edition.md#radio-firmware).
 
+- **Actual routes from the zigbee-rs NCP.** The hub opts in to
+  `EVT_ROUTE_RECORD` (`host_caps` bit5) when the NCP advertises it
+  (capability bit 26, a zigbee-rs NCP release after 0.1.7): the passive
+  network map then shows every hop of a device behind routers, as on
+  EmberZNet and Z-Stack, instead of its last hop only
+  ([docs/network-map.md](docs/network-map.md#zrhp-the-route-record-event)).
+  Older NCPs are unchanged.
 - **SONOFF Zigbee Bridge Pro (untested board profile)**: `zrh-zbbp`, the
   lite edition's ZNP image built with PSRAM support, for the ZBBridge-P.
   The board has an ESP32-D0WD-V3, 2 MB of PSRAM on GPIO18/GPIO5, 4 MB of

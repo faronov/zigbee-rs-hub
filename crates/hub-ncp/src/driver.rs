@@ -28,7 +28,8 @@
 //!   fallback); the link paces itself by the line's rate when the transport
 //!   has one ([`PortTx::line_rate`], spec 5.6);
 //! - host capabilities the NCP must advertise first
-//!   ([`host_caps_for`]: `CHILD_POLL_EVENTS`) are set by a second
+//!   ([`host_caps_for`]: `CHILD_POLL_EVENTS`, `ROUTE_RECORD_EVENTS`) are
+//!   set by a second
 //!   `SYS_NEGOTIATE` in the same session once its answer shows them.
 
 use std::collections::VecDeque;
@@ -142,7 +143,8 @@ impl Default for DriverConfig {
             host_name: "zigbee-rs-hub".into(),
             host_caps: host_caps::FC_CHECKPOINTS
                 | host_caps::RETRY_CACHE
-                | host_caps::CHILD_POLL_EVENTS,
+                | host_caps::CHILD_POLL_EVENTS
+                | HOST_ROUTE_RECORD_EVENTS,
             lines: vec![Line::BR_DEFAULT, Line::BR_FALLBACK],
             hunt_after: Duration::from_secs(4),
             ready_timeout: Duration::from_secs(2),
@@ -315,13 +317,28 @@ pub struct Negotiated {
     pub tx_power_range: Option<(i8, i8)>,
 }
 
+/// `host_caps` bit5 `ROUTE_RECORD_EVENTS` (zigbee-rs spec 8.8): the host
+/// consumes `EVT_ROUTE_RECORD`, which a zigbee-rs NCP with capability bit
+/// 26 ([`NCP_ROUTE_RECORD_EVENTS`]) then sends for the Route Records it
+/// accepts as a concentrator (`coord::convert` turns them into
+/// `CoordEvent::RouteRecord` for the passive map). The pinned
+/// `zigbee-zrhp` predates both bits: switch to `host_caps::` /
+/// `caps::ROUTE_RECORD_EVENTS` with its next revision.
+pub const HOST_ROUTE_RECORD_EVENTS: u64 = 1 << 5;
+/// Capability bit 26 `ROUTE_RECORD_EVENTS` (zigbee-rs spec 7.2).
+pub const NCP_ROUTE_RECORD_EVENTS: u64 = 1 << 26;
+
 /// `(host_caps bit, ncp_caps bit)`: host capabilities sent only to an NCP
 /// that advertises the matching capability.
-const OPT_IN: [(u64, u64); 1] = [(host_caps::CHILD_POLL_EVENTS, caps::CHILD_POLL_EVENTS)];
+const OPT_IN: [(u64, u64); 2] = [
+    (host_caps::CHILD_POLL_EVENTS, caps::CHILD_POLL_EVENTS),
+    (HOST_ROUTE_RECORD_EVENTS, NCP_ROUTE_RECORD_EVENTS),
+];
 
 /// The `host_caps` to negotiate with an NCP of `ncp_caps`: `wanted`
 /// without the opt-in bits it does not advertise (`EVT_CHILD_POLL` only
-/// from an NCP with capability bit 25, spec 7.2).
+/// from an NCP with capability bit 25, `EVT_ROUTE_RECORD` only from one
+/// with bit 26; spec 7.2).
 pub fn host_caps_for(wanted: u64, ncp_caps: u64) -> u64 {
     OPT_IN.iter().fold(
         wanted,

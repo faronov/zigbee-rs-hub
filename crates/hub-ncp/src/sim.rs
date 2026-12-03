@@ -208,9 +208,8 @@ pub struct SimState {
     /// Route Record order)`. Their unicasts reach the NCP from the last
     /// relay (`last_hop_nwk`).
     pub paths: Vec<(u16, Vec<u16>)>,
-    /// [`SimNcp::route`] also sends `EVT_ROUTE_RECORD`, as an NCP that
-    /// reports the Route Records it receives would (no zigbee-rs NCP does
-    /// yet).
+    /// [`SimNcp::route`] also sends `EVT_ROUTE_RECORD`, as a zigbee-rs
+    /// NCP with capability bit 26 does for a host that opted in.
     pub route_records: bool,
 }
 
@@ -672,7 +671,8 @@ impl SimNcp {
                         | caps::BACKUP_RESTORE
                         | if s.unsupported.contains(&ids::NWK_ENERGY_SCAN) { 0 } else { caps::ENERGY_SCAN }
                         | if s.unsupported.contains(&ids::NWK_SET_TX_POWER) { 0 } else { caps::TX_POWER }
-                        | if s.child_polls { caps::CHILD_POLL_EVENTS } else { 0 },
+                        | if s.child_polls { caps::CHILD_POLL_EVENTS } else { 0 }
+                        | if s.route_records { crate::driver::NCP_ROUTE_RECORD_EVENTS } else { 0 },
                     capacities: List::new(&capacities),
                     fw: Bytes8(b"sim-ncp 0.1.0"),
                     build_id: [0x51; 8],
