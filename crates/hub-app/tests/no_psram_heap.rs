@@ -202,6 +202,8 @@ impl Net {
             kept_map_bytes: r.kept_map_bytes,
             max_devices: r.max_devices,
             diag_frames: r.diag_frames,
+            #[cfg(feature = "cold-data")]
+            cold_cache: r.cold_cache,
             ..AppConfig::default()
         };
         let app = App::start_backend(Backend::zrhp(ncp.clone()), cfg, None);
@@ -246,8 +248,29 @@ fn devices_and_a_snapshot_fit_the_no_psram_budget() {
         join(&net.sim, &device(i));
     }
     wait_interviewed(&net.app, sid, &rx, usize::from(n));
-    // Reads after the interview, registry writes.
-    thread::sleep(Duration::from_secs(2));
+    // Reads after the interview, registry writes (2 s coalesced), the
+    // devices' knowledge out of RAM beyond the cache once stored (feature
+    // `cold-data`, the images without PSRAM).
+    #[cfg(not(feature = "cold-data"))]
+    let knowledge = {
+        thread::sleep(Duration::from_secs(2));
+        serde_json::Value::Null
+    };
+    #[cfg(feature = "cold-data")]
+    let knowledge = {
+        let cache = Resources::no_psram().cold_cache.unwrap();
+        let t = Instant::now();
+        let k = loop {
+            thread::sleep(Duration::from_millis(500));
+            let k = call(&net.app, sid, &rx, 901, json!({"type": "hub/system"}))["result"]["app"]["knowledge"].clone();
+            if k["in_ram"].as_u64().is_some_and(|r| r <= cache as u64) || t.elapsed() > Duration::from_secs(10) {
+                break k;
+            }
+        };
+        assert!(k["in_ram"].as_u64().is_some_and(|r| r <= cache as u64), "{k}");
+        assert_eq!(k["failed"], 0, "{k}");
+        k
+    };
     let with_devices = live() - before - sim_devices_bytes(n);
     let per_device = (with_devices - started) / n as isize;
 
@@ -260,15 +283,17 @@ fn devices_and_a_snapshot_fit_the_no_psram_budget() {
     let snap = rx2.recv_timeout(T).unwrap();
     let snapshot_peak = PEAK.load(Ordering::SeqCst) - base;
     eprintln!(
-        "no-PSRAM profile, host (64-bit) heap: app started {started} B; {n} devices {with_devices} B ({per_device} B per device); \
-         snapshot of {} B, peak +{snapshot_peak} B",
+        "no-PSRAM profile, host (64-bit) heap: app started {started} B; {n} devices {with_devices} B ({per_device} B per device, \
+         knowledge {knowledge}); snapshot of {} B, peak +{snapshot_peak} B",
         snap.len()
     );
     // Host bounds (64-bit; a 32-bit hub needs about two thirds:
-    // docs/no-psram.md has both). About 7.4 KB per device measured (22 KB
-    // before the engine and store memory work): the bound keeps the
-    // savings.
-    assert!(per_device < 8 * 1024, "{per_device} B per device");
+    // docs/no-psram.md has both). About 6.9 KB per device measured with 4
+    // devices' interview knowledge in RAM (`cold-data`; 7.9 KB with all of
+    // it, the network health's link history included; 22 KB before the
+    // engine and store memory work): the bound keeps the savings.
+    let bound = if cfg!(feature = "cold-data") { 7 * 1024 } else { 8 * 1024 };
+    assert!(per_device < bound, "{per_device} B per device");
     assert!(snapshot_peak < 4 * snap.len() as isize, "snapshot peak {snapshot_peak} B");
     drop((rx, rx2, snap));
     net.finish();

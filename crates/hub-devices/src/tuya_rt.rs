@@ -48,10 +48,10 @@ impl<T: ZigbeeTransport> Hub<T> {
         self.devices
             .get(id)
             .and_then(|d| {
-                d.fp.endpoints
-                    .iter()
+                d.ident()
+                    .eps()
                     .filter(|e| e.profile != PROFILE_GP)
-                    .find(|e| e.in_clusters.contains(&cl::TUYA))
+                    .find(|e| e.has(crate::know::Ep::TUYA))
                     .map(|e| e.ep)
             })
             .unwrap_or(1)
@@ -174,11 +174,14 @@ impl<T: ZigbeeTransport> Hub<T> {
             return false;
         };
         let mut answers = false;
-        d.cold.tuya_asked.retain(|&(at, n, p)| {
-            let keep = asking(tickets, id, at, p, now);
-            answers |= keep && n != rx && p.is_none_or(|p| p == dp);
-            keep
-        });
+        // Nothing asked: nothing allocated for it.
+        if let Some(c) = d.cold.if_set() {
+            c.tuya_asked.retain(|&(at, n, p)| {
+                let keep = asking(tickets, id, at, p, now);
+                answers |= keep && n != rx && p.is_none_or(|p| p == dp);
+                keep
+            });
+        }
         answers
     }
 

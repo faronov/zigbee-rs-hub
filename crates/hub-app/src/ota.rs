@@ -85,7 +85,7 @@ pub(crate) fn err(code: &str, m: impl Into<String>) -> ApiError {
 
 /// The device's OTA client endpoint (client cluster 0x0019).
 pub fn ota_ep(d: &EngineDevice) -> Option<u8> {
-    d.fp.endpoints.iter().find(|e| e.out_clusters.contains(&CLUSTER)).map(|e| e.ep)
+    d.ident().ep_with(hub_devices::know::Ep::OTA_CLIENT)
 }
 
 /// A request's result: a JSON value, or JSON text (lists, written without
@@ -646,7 +646,7 @@ impl Ota {
                 .ostr("name", d.user_name.clone().or_else(|| d.model()).as_deref())
                 .ostr("model", d.model().as_deref())
                 .ostr("manufacturer", d.manufacturer().as_deref())
-                .ostr("sw_version", d.fp.sw_build_id.as_deref())
+                .ostr("sw_version", d.ident().sw_build_id())
                 .bool("sleepy", d.sleepy())
                 .bool("available_device", d.available)
                 .num("tx_failed", self.tx_failed.iter().find(|(d, _)| d == id).map_or(0, |x| x.1));
@@ -950,7 +950,7 @@ mod tests {
         let read = engine.transport.sent.iter().any(|s| matches!(s, Sent::Aps(a) if a.cluster == 0x0000 && a.payload[3..] == [0x06, 0x00, 0x00, 0x40]));
         assert!(read, "{:?}", engine.transport.sent);
         sim.run(&mut engine, 1000);
-        assert_eq!(engine.device(id).unwrap().fp.sw_build_id.as_deref(), Some("0.0.0_0030"));
+        assert_eq!(engine.device(id).unwrap().k().fp.sw_build_id.as_deref(), Some("0.0.0_0030"));
     }
 
     /// Loaded later (adopt): a job that ran meanwhile is kept with the

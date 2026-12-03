@@ -32,6 +32,7 @@ pub mod generic;
 pub mod gp;
 pub mod hub;
 pub mod intern;
+pub mod know;
 pub mod last_values;
 pub mod model;
 pub mod persist;

@@ -16,6 +16,12 @@ hub-vecmap = { workspace = true }
 # Records that cannot be read (logged, skipped at compaction).
 log = "0.4"
 
+[features]
+# `kv::held_here`: whether this thread is inside `kv::with` (a count in
+# every call). hub-app's `cold-data` asks it before the engine reads a
+# device record.
+held-here = []
+
 [dev-dependencies]
 # Cross-check of the CRC against the ZRHP crate's implementation.
 zigbee-zrhp = { workspace = true }

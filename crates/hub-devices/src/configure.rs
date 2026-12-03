@@ -7,6 +7,7 @@
 use sha2::{Digest, Sha256};
 
 use crate::device::{Device, InterviewStep, Millis, Stamp};
+use crate::fingerprint::Fingerprint;
 use crate::hub::control::Then;
 use crate::hub::zgroups::BindEntry;
 use crate::hub::{Hub, HubEvent, OpKind, OpRun, Purpose};
@@ -26,13 +27,13 @@ fn mfr_s(m: Option<u16>) -> String {
 
 /// `cluster` is a client cluster of endpoint `ep` (the device sends its
 /// commands).
-fn client_cluster(d: &Device, ep: u8, cluster: u16) -> bool {
-    d.fp.endpoint(ep)
+fn client_cluster(fp: &Fingerprint, ep: u8, cluster: u16) -> bool {
+    fp.endpoint(ep)
         .is_some_and(|e| e.out_clusters.contains(&cluster) && !e.in_clusters.contains(&cluster))
 }
 
-pub(crate) fn first_ep_with(d: &Device, cluster: u16) -> u8 {
-    let app = d.fp.endpoints.iter().filter(|e| e.profile != PROFILE_GP);
+pub(crate) fn first_ep_with(fp: &Fingerprint, cluster: u16) -> u8 {
+    let app = fp.endpoints.iter().filter(|e| e.profile != PROFILE_GP);
     app.clone()
         .find(|e| e.in_clusters.contains(&cluster) || e.out_clusters.contains(&cluster))
         .or_else(|| app.clone().next())
@@ -55,12 +56,14 @@ pub fn build_ops(
     if d.gp.is_some() {
         return ops;
     }
+    let k = d.k();
+    let fp = &k.fp;
     let tuya = d.resolution.tuya.clone();
-    let basic_ep =
-        d.fp.endpoints
-            .iter()
-            .find(|e| e.in_clusters.contains(&cl::BASIC))
-            .map_or_else(|| first_ep_with(d, cl::BASIC), |e| e.ep);
+    let basic_ep = fp
+        .endpoints
+        .iter()
+        .find(|e| e.in_clusters.contains(&cl::BASIC))
+        .map_or_else(|| first_ep_with(fp, cl::BASIC), |e| e.ep);
     if tuya.as_ref().is_some_and(|t| t.magic_packet) {
         let attrs = vec![0x0004, 0x0000, 0x0001, 0x0005, 0x0007, 0xFFFE];
         push(
@@ -81,7 +84,7 @@ pub fn build_ops(
     let mut binds: Vec<(u8, u16)> = Vec::new();
     // Xiaomi devices report on their own and refuse most binds: they get
     // binds and reporting only where a definition asks (hub::lumi).
-    let lumi = crate::hub::lumi::is_lumi(&d.fp);
+    let lumi = crate::hub::lumi::is_lumi(fp);
     for e in d.entities.iter().filter(|e| !e.orphaned) {
         let asked = !lumi || e.r.source != LayerSource::Generic;
         for (_, v) in e.r.def.values() {
@@ -140,10 +143,10 @@ pub fn build_ops(
         // Client clusters whose commands become events (5.4).
         for t in e.r.def.triggers.iter().filter(|_| !lumi) {
             if let TriggerSource::Cmd { ep, cluster, .. } = t.source {
-                for epd in
-                    d.fp.endpoints.iter().filter(|x| {
-                        x.out_clusters.contains(&cluster) && ep.is_none_or(|e| e == x.ep)
-                    })
+                for epd in fp
+                    .endpoints
+                    .iter()
+                    .filter(|x| x.out_clusters.contains(&cluster) && ep.is_none_or(|e| e == x.ep))
                 {
                     if !binds.contains(&(epd.ep, cluster)) {
                         binds.push((epd.ep, cluster));
@@ -152,7 +155,7 @@ pub fn build_ops(
             }
         }
     }
-    for (ep, cluster, attrs) in crate::generic::probe_reads(&d.fp) {
+    for (ep, cluster, attrs) in crate::generic::probe_reads(fp) {
         let l = reads.entry((ep, cluster, None)).or_default();
         for a in attrs {
             if !l.contains(&a) {
@@ -160,18 +163,18 @@ pub fn build_ops(
             }
         }
     }
-    let has_poll =
-        d.fp.endpoints
-            .iter()
-            .find(|e| e.in_clusters.contains(&cl::POLL_CONTROL))
-            .map(|e| e.ep);
+    let has_poll = fp
+        .endpoints
+        .iter()
+        .find(|e| e.in_clusters.contains(&cl::POLL_CONTROL))
+        .map(|e| e.ep);
     if let Some(ep) = has_poll.filter(|_| !lumi) {
         binds.push((ep, cl::POLL_CONTROL));
     }
     if tuya.as_ref().is_some_and(|t| t.bind_basic) {
         binds.push((basic_ep, cl::BASIC));
     }
-    if crate::hub::ikea::group_only(&d.fp) {
+    if crate::hub::ikea::group_only(fp) {
         // An IKEA remote that binds to a group only (hub::ikea): the hub
         // endpoint joins the groups, On/Off goes to the bind group, and no
         // client cluster is bound to the hub.
@@ -195,7 +198,7 @@ pub fn build_ops(
                 group: Some(g),
             },
         );
-        binds.retain(|&(ep, c)| !client_cluster(d, ep, c));
+        binds.retain(|&(ep, c)| !client_cluster(fp, ep, c));
     }
     for (ep, cluster) in binds {
         push(
@@ -231,10 +234,10 @@ pub fn build_ops(
         }
     }
     // IAS enrollment: CIE address before the reads of ZoneState/ZoneType.
-    for epd in
-        d.fp.endpoints
-            .iter()
-            .filter(|e| e.in_clusters.contains(&cl::IAS_ZONE))
+    for epd in fp
+        .endpoints
+        .iter()
+        .filter(|e| e.in_clusters.contains(&cl::IAS_ZONE))
     {
         push(
             &mut ops,
@@ -271,7 +274,7 @@ pub fn build_ops(
         match op {
             ConfigureOp::Bind { ep, clusters } => {
                 for &c in clusters {
-                    let ep = ep.unwrap_or_else(|| first_ep_with(d, c));
+                    let ep = ep.unwrap_or_else(|| first_ep_with(fp, c));
                     push(
                         &mut ops,
                         format!("bind:{ep}:{c:04x}"),
@@ -291,7 +294,7 @@ pub fn build_ops(
                 value,
                 mfr,
             } => {
-                let ep = ep.unwrap_or_else(|| first_ep_with(d, *cluster));
+                let ep = ep.unwrap_or_else(|| first_ep_with(fp, *cluster));
                 if let Ok(v) = values::to_zcl(*ty, value) {
                     push(
                         &mut ops,
@@ -312,7 +315,7 @@ pub fn build_ops(
                 attrs,
                 mfr,
             } => {
-                let ep = ep.unwrap_or_else(|| first_ep_with(d, *cluster));
+                let ep = ep.unwrap_or_else(|| first_ep_with(fp, *cluster));
                 for chunk in attrs.chunks(5) {
                     let desc: Vec<String> = chunk.iter().map(|a| format!("{a:04x}")).collect();
                     push(
@@ -335,7 +338,7 @@ pub fn build_ops(
                 report,
                 mfr,
             } => {
-                let ep = ep.unwrap_or_else(|| first_ep_with(d, *cluster));
+                let ep = ep.unwrap_or_else(|| first_ep_with(fp, *cluster));
                 let ReportSpec::Config { min, max, change } = *report else {
                     continue;
                 };
@@ -384,7 +387,7 @@ pub fn build_ops(
                 mfr,
                 payload,
             } => {
-                let ep = ep.unwrap_or_else(|| first_ep_with(d, *cluster));
+                let ep = ep.unwrap_or_else(|| first_ep_with(fp, *cluster));
                 let payload = match payload {
                     PressPayload::Bytes(b) => Ok(b.clone()),
                     PressPayload::Expr(x) => match x.eval(&crate::expr::ExprCtx {
@@ -430,7 +433,7 @@ pub fn build_ops(
                 );
             }
             ConfigureOp::Checkin { interval_qs } => {
-                let ep = has_poll.unwrap_or_else(|| first_ep_with(d, cl::POLL_CONTROL));
+                let ep = has_poll.unwrap_or_else(|| first_ep_with(fp, cl::POLL_CONTROL));
                 push(
                     &mut ops,
                     format!("write:{ep}:0020:-:0000={interval_qs}"),
@@ -446,7 +449,7 @@ pub fn build_ops(
         }
     }
     if let Some(t) = &tuya {
-        let ep = first_ep_with(d, cl::TUYA);
+        let ep = first_ep_with(fp, cl::TUYA);
         if t.mcu_version {
             push(
                 &mut ops,
@@ -505,8 +508,9 @@ fn configured(d: &mut Device) {
             .layers
             .iter()
             .any(|l| l.source != crate::model::LayerSource::Generic)
+        && d.k().paired != 0
     {
-        d.configure.paired = 0;
+        d.k_mut().paired = 0;
     }
 }
 
@@ -545,8 +549,10 @@ impl<T: ZigbeeTransport> Hub<T> {
             .devices
             .get_mut(id)
             .ok_or_else(|| crate::hub::ApiError::new("not_found", id.to_string()))?;
-        d.configure.done.clear();
-        d.configure.hash = None;
+        let mut k = d.k_mut();
+        k.configure_done.clear();
+        k.configure_hash = None;
+        drop(k);
         // Asked for: an imported device does not wait for its turn.
         d.imported = 0;
         self.redo_configure(id, now);
@@ -580,8 +586,11 @@ impl<T: ZigbeeTransport> Hub<T> {
             // An imported device waits for its turn (`import_reconfigure`).
             return;
         }
+        // In RAM for the change (build_ops reads it too).
+        d.k_mut();
         let ops = build_ops(d, coord, hub_ep, &crate::hub::DevEnv { dev: d, now, tz });
         let hash = configure_hash(&ops);
+        let mut k = d.know.get_mut(&d.id);
         // A device configured under a definition, or paired by a build with
         // other templates, that gets another resolution (a new definition,
         // a firmware that now runs one): an attribute a setting entity
@@ -590,9 +599,12 @@ impl<T: ZigbeeTransport> Hub<T> {
         // reconfigure. One paired by this build whose first definition
         // comes after its interview (a fetched one) still writes them.
         let redefined = d.interview == InterviewStep::Done
-            && d.configure.hash.as_ref().is_some_and(|h| **h != *hash)
-            && d.configure.paired != crate::templates::REVISION;
-        d.configure.hash = Some(Sym::new(&hash));
+            && k.configure_hash.as_ref().is_some_and(|h| **h != *hash)
+            && k.paired != crate::templates::REVISION;
+        if k.configure_hash.as_deref() != Some(hash.as_str()) {
+            k.configure_hash = Some(Sym::new(&hash));
+        }
+        drop(k);
         // A superseded op whose key is current again: its result counts.
         d.configure
             .stale
@@ -604,7 +616,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             // already sent. An attribute that will be configured again
             // learns anew whether the device refuses it.
             let live = |k: &str| !k.starts_with("report:") || ops.iter().any(|o| o.key == k);
-            d.configure.done.retain(|k, _| live(k));
+            d.k_mut().configure_done.retain(|k, _| live(k));
             d.configure.queue.retain(|o| live(&o.key));
             let in_flight = d
                 .queue
@@ -626,7 +638,8 @@ impl<T: ZigbeeTransport> Hub<T> {
                     d.configure.stale.push(k);
                 }
             }
-            let done = &d.configure.done;
+            let kn = d.know.get(&d.id);
+            let done = &kn.configure_done;
             d.configure.unreportable.retain(|&(ep, c, a)| {
                 !ops.iter().any(|o| match &o.kind {
                     OpKind::Report {
@@ -646,15 +659,13 @@ impl<T: ZigbeeTransport> Hub<T> {
         }
         let queued: Vec<String> = d.configure.queue.iter().map(|o| o.key.clone()).collect();
         for op in ops {
-            if d.configure.done.get(op.key.as_str()) == Some(&true) || queued.contains(&op.key) {
+            let done = d.k().configure_done.get(op.key.as_str()).copied();
+            if done == Some(true) || queued.contains(&op.key) {
                 continue;
             }
             // Never sent (a failed one is retried).
-            if redefined
-                && sets_setting(d, &op.kind)
-                && !d.configure.done.contains_key(op.key.as_str())
-            {
-                d.configure.done.insert(Sym::from(op.key), true);
+            if redefined && sets_setting(d, &op.kind) && done.is_none() {
+                d.k_mut().configure_done.insert(Sym::from(op.key), true);
                 continue;
             }
             d.configure.queue.push_back(op);
@@ -697,7 +708,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                 }
                 return;
             };
-            if d.configure.done.get(op.key.as_str()) == Some(&true) {
+            if d.k().configure_done.get(op.key.as_str()) == Some(&true) {
                 continue;
             }
             d.configure.in_flight = true;
@@ -806,7 +817,9 @@ impl<T: ZigbeeTransport> Hub<T> {
             self.pump_configure(id, now);
             return;
         }
-        d.configure.done.insert(Sym::new(key), ok);
+        if d.k().configure_done.get(key) != Some(&ok) {
+            d.k_mut().configure_done.insert(Sym::new(key), ok);
+        }
         configured(d);
         d.diag.configure.insert(Sym::new(key), Sym::from(status));
         if ok {
@@ -826,11 +839,8 @@ impl<T: ZigbeeTransport> Hub<T> {
                 d.cold.warnings.push("configure_failed".into());
             }
         }
-        if let Some(c) = d
-            .cold
-            .if_set()
-            .filter(|_| d.configure.done.values().all(|v| *v))
-        {
+        let all_done = d.k().configure_done.values().all(|v| *v);
+        if let Some(c) = d.cold.if_set().filter(|_| all_done) {
             c.warnings.retain(|w| w != "configure_failed");
         }
         if let Some(e) = self.remote_bind(id, key).filter(|_| ok) {
@@ -848,7 +858,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         let cluster = u16::from_str_radix(p.next()?, 16).ok()?;
         let dst = match p.next() {
             Some(g) => BindDst::Group(u16::from_str_radix(g, 16).ok()?),
-            None if client_cluster(self.devices.get(id)?, ep, cluster) => {
+            None if client_cluster(&self.devices.get(id)?.k().fp, ep, cluster) => {
                 BindDst::Ieee(self.cfg.coordinator_ieee, self.cfg.hub_endpoint)
             }
             None => return None,

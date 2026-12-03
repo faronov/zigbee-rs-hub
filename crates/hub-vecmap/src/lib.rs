@@ -95,6 +95,11 @@ impl<K, V> VecMap<K, V> {
         self.e.clear();
     }
 
+    /// Releases the room beyond the entries.
+    pub fn shrink_to_fit(&mut self) {
+        self.e.shrink_to_fit();
+    }
+
     /// The entries in key order.
     pub fn iter(&self) -> Iter<'_, K, V> {
         Iter(self.e.iter())

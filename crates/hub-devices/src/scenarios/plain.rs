@@ -87,14 +87,14 @@ fn replaced_mid_interview(
         other.transport.take();
     }
     other.restore_device(snap, None, T0 + 100).unwrap();
-    (other, hub.device(&id).unwrap().fp.clone())
+    (other, hub.device(&id).unwrap().k().fp.clone())
 }
 
 fn untouched(h: &Hub<MockTransport>, id: &str, fp: &crate::fingerprint::Fingerprint) {
     let d = h.device(id).unwrap();
     assert_eq!(d.interview, InterviewStep::Done);
     assert!(!d.interview_partial);
-    assert_eq!(&d.fp, fp);
+    assert_eq!(&d.k().fp, fp);
 }
 
 /// The interview a replaced device was in is over: a late answer does not
@@ -385,8 +385,8 @@ fn temperature_sensor_interview_configure_and_reports() {
     sim.join(&mut hub, SENSOR, T0);
     let id = "zb:00158d0001a2b3c4";
     let d = hub.device(id).unwrap();
-    assert_eq!(d.fp.manufacturer_name.as_deref(), Some("ACME"));
-    assert_eq!(d.fp.model_id.as_deref(), Some("TH-1"));
+    assert_eq!(d.k().fp.manufacturer_name.as_deref(), Some("ACME"));
+    assert_eq!(d.k().fp.model_id.as_deref(), Some("TH-1"));
     assert!(d.sleepy());
     assert_eq!(d.interview, crate::device::InterviewStep::Done);
     assert_eq!(
@@ -786,15 +786,15 @@ fn a_resumed_interview_asks_only_what_the_device_lacks() {
     sim.join(&mut hub, LIGHT, T0);
     let d = hub.device(id).unwrap();
     assert!(d.interview_partial && d.entity(11, "light").is_some());
-    let eps = d.fp.endpoints.clone();
+    let eps = d.k().fp.endpoints.clone();
 
     sim.dev(LIGHT).zdo_failing = [SIMPLE_DESC_REQ].into();
     sim.log.clear();
     announce(&mut hub, &mut sim, LIGHT, T0 + 60_000);
     let d = hub.device(id).unwrap();
-    assert_eq!(d.fp.endpoints, eps);
+    assert_eq!(d.k().fp.endpoints, eps);
     assert!(d.entity(11, "light").is_some());
-    assert!(d.node_desc.is_some());
+    assert!(d.k().node_desc.is_some());
     assert_eq!(d.record()["interview"], "complete");
     let zdo: Vec<u16> = sim
         .aps()
@@ -846,7 +846,7 @@ fn a_devices_own_zdo_request_with_the_hubs_tsn_does_not_answer_it() {
     }
     sim.run(&mut hub, T0 + 400);
     let d = hub.device(id).unwrap();
-    assert_eq!(d.node_desc, Some(sim.dev(SENSOR).node));
+    assert_eq!(d.k().node_desc, Some(sim.dev(SENSOR).node));
     assert_eq!(d.record()["interview"], "complete");
     assert_eq!(hub.diagnostics(id).unwrap()["interview_failed"], json!([]));
 }
@@ -862,11 +862,11 @@ fn a_resumed_interview_stores_a_descriptor_in_the_interview_order() {
     sim.devices
         .push(light().endpoint(12, 0x0104, 0x0100, &[0x0000, 0x0006], &[]));
     sim.join(&mut hub, LIGHT, T0);
-    let eps = hub.device(id).unwrap().fp.endpoints.clone();
+    let eps = hub.device(id).unwrap().k().fp.endpoints.clone();
     assert_eq!(eps.iter().map(|e| e.ep).collect::<Vec<_>>(), [11, 12]);
     // Endpoint 11's descriptor failed.
     let d = hub.device_mut(id).unwrap();
-    d.fp.endpoints.remove(0);
+    d.k_mut().fp.endpoints.remove(0);
     d.interview_partial = true;
 
     sim.log.clear();
@@ -879,7 +879,7 @@ fn a_resumed_interview_stores_a_descriptor_in_the_interview_order() {
         .collect();
     assert_eq!(asked, [11]);
     let d = hub.device(id).unwrap();
-    assert_eq!(d.fp.endpoints, eps);
+    assert_eq!(d.k().fp.endpoints, eps);
     assert_eq!(d.record()["interview"], "complete");
 }
 
@@ -1282,7 +1282,7 @@ fn the_identity_is_read_again_after_an_upgrade_and_on_rejoin() {
     hub.refresh_identity(id, true, T0 + 1000);
     sim.run(&mut hub, T0 + 1000);
     assert_eq!(
-        hub.device(id).unwrap().fp.sw_build_id.as_deref(),
+        hub.device(id).unwrap().k().fp.sw_build_id.as_deref(),
         Some("2.0")
     );
     assert_eq!(model(&hub).as_deref(), Some("TH-1 v2"));
@@ -1336,7 +1336,7 @@ fn the_gp_endpoint_is_kept_for_matching_only() {
     sim.join(&mut hub, BULB, T0);
     let d = hub.device(id).unwrap();
     assert!(!d.interview_partial);
-    let eps: Vec<u8> = d.fp.endpoints.iter().map(|e| e.ep).collect();
+    let eps: Vec<u8> = d.k().fp.endpoints.iter().map(|e| e.ep).collect();
     assert_eq!(eps, [1, 242]);
     let layers: Vec<&str> = d.resolution.layers.iter().map(|l| l.id.as_str()).collect();
     assert!(layers.contains(&"acme/bulb"), "{layers:?}");

@@ -93,8 +93,8 @@ fn configure_frames(sim: &Sim) -> Vec<(u16, u16, Vec<u8>)> {
 fn hash(hub: &Hub<MockTransport>, ieee: u64) -> Option<String> {
     hub.device(&id(ieee))
         .unwrap()
-        .configure
-        .hash
+        .k()
+        .configure_hash
         .as_deref()
         .map(String::from)
 }
@@ -602,15 +602,15 @@ fn overrides_persist_and_old_snapshots_load() {
         hub.device(&d).unwrap().cold.report_overrides
     );
     assert_eq!(
-        restored.device(&d).unwrap().configure.hash,
-        hub.device(&d).unwrap().configure.hash
+        restored.device(&d).unwrap().k().configure_hash,
+        hub.device(&d).unwrap().k().configure_hash
     );
     // The configure hash after a rebuild matches too: nothing to send.
     restored.transport.take();
     restored.redo_configure(&d, T0 + 2000);
     assert_eq!(
-        restored.device(&d).unwrap().configure.hash,
-        hub.device(&d).unwrap().configure.hash
+        restored.device(&d).unwrap().k().configure_hash,
+        hub.device(&d).unwrap().k().configure_hash
     );
     assert!(restored.transport.take().is_empty());
 
@@ -1287,7 +1287,7 @@ fn a_setting_superseded_twice_while_asleep_counts_when_set_again() {
     sim.run(&mut hub, t + 62_000);
     assert!(sim.aps().is_empty(), "{:?}", sim.aps());
     let dev = hub.device(&d).unwrap();
-    assert!(dev.configure.done.values().all(|v| *v));
+    assert!(dev.k().configure_done.values().all(|v| *v));
     assert!(dev.configure.stale.is_empty());
 }
 

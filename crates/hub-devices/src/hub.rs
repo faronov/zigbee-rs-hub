@@ -17,6 +17,7 @@ use crate::fingerprint::EndpointFp;
 use crate::generic::{GenericInput, generic_entities};
 use crate::gp::types::GpdId;
 use crate::intern::Sym;
+use crate::know::{Ep, Knowledge};
 use crate::model::*;
 use crate::reporting::value_report;
 use crate::resolve::{Catalog, FpEnv, HUB_FEATURES, MemoryCatalog, ResolveInput, resolve};
@@ -69,6 +70,12 @@ pub struct HubConfig {
     /// is refused, a new device that joins anyway (through a router still
     /// open) is not added, and restored records beyond it are not loaded.
     pub max_devices: Option<usize>,
+    /// Devices whose [`Knowledge`] stays in RAM once their stored record
+    /// holds it, the most recently used ones (`None`: every device's; with
+    /// [`Hub::set_device_records`] only, `crate::know`; feature
+    /// `cold-data`).
+    #[cfg(feature = "cold-data")]
+    pub cold_cache: Option<usize>,
 }
 
 /// What the Time cluster (0x000A) server on the hub endpoint reports.
@@ -100,6 +107,8 @@ impl Default for HubConfig {
             authorize_wait_ms: None,
             diag_frames: crate::device::DIAG_FRAMES,
             max_devices: None,
+            #[cfg(feature = "cold-data")]
+            cold_cache: None,
         }
     }
 }
@@ -589,6 +598,9 @@ pub struct Hub<T: ZigbeeTransport> {
     /// New devices whose interview waits for the trust center's
     /// authorization, until when ([`HubConfig::authorize_wait_ms`]).
     pub(crate) awaiting_auth: Vec<(String, Millis)>,
+    /// Devices' knowledge dropped from RAM ([`crate::know`]).
+    #[cfg(feature = "cold-data")]
+    pub(crate) cold_evictions: u64,
 }
 
 /// A cluster command for the application (see [`Hub::app_clusters`]).
@@ -654,10 +666,27 @@ impl ExprEnv for DevEnv<'_> {
             .unwrap_or_default()
     }
     fn gpd(&self, f: &str) -> Value {
-        FpEnv(&self.dev.fp).gpd(f)
+        crate::resolve::gpd_field(self.dev.ident().gp(), f)
     }
+    #[cfg(not(feature = "cold-data"))]
     fn fp(&self, f: &str) -> Value {
-        FpEnv(&self.dev.fp).fp(f)
+        FpEnv(&self.dev.k().fp).fp(f)
+    }
+    #[cfg(feature = "cold-data")]
+    fn fp(&self, f: &str) -> Value {
+        let i = self.dev.ident();
+        match f {
+            "hw_version" => i
+                .hw_version()
+                .map_or(Value::Null, |v| Value::Int(i64::from(v))),
+            "sw_build" => i
+                .sw_build_id()
+                .map_or(Value::Null, |s| Value::Str(s.to_string())),
+            "manufacturer" => crate::resolve::name_field(i.manufacturer_name()),
+            "model" => crate::resolve::name_field(i.model_id()),
+            // In the stored record (rarely asked for).
+            _ => FpEnv(&self.dev.k().fp).fp(f),
+        }
     }
     fn battery_percent(&self, mv: f64) -> Value {
         let curve = self
@@ -685,7 +714,8 @@ pub fn zigbee_id(ieee: u64) -> String {
 impl<T: ZigbeeTransport> Hub<T> {
     /// A new engine.
     pub fn new(transport: T, cfg: HubConfig, catalog: Box<dyn Catalog>) -> Self {
-        Self {
+        #[allow(unused_mut)]
+        let mut hub = Self {
             transport,
             cfg,
             catalog,
@@ -731,7 +761,18 @@ impl<T: ZigbeeTransport> Hub<T> {
             notes: crate::vecmap::VecMap::new(),
             removals: crate::vecmap::VecMap::new(),
             awaiting_auth: Vec::new(),
+            #[cfg(feature = "cold-data")]
+            cold_evictions: 0,
+        };
+        // `HUB_COLD_STRESS=1 cargo test --features cold-data`: every test
+        // with each device's knowledge out of RAM after every step
+        // (`crate::know`).
+        #[cfg(all(test, feature = "cold-data"))]
+        if std::env::var_os("HUB_COLD_STRESS").is_some() && hub.cfg.cold_cache.is_none() {
+            hub.cfg.cold_cache = Some(0);
+            hub.set_device_records(Box::new(Arc::new(crate::know::MemRecords::default())));
         }
+        hub
     }
 
     /// The IEEE addresses of the Zigbee devices `devices/remove` removed
@@ -797,6 +838,8 @@ impl<T: ZigbeeTransport> Hub<T> {
     /// Takes the outbox.
     pub fn drain_events(&mut self) -> Vec<HubEvent> {
         self.drains += 1;
+        #[cfg(feature = "cold-data")]
+        self.trim_if_loaded();
         std::mem::take(&mut self.events)
     }
 
@@ -992,7 +1035,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         cluster: u16,
         frame: &ZclFrame,
     ) -> ApsRequest {
-        let profile = dev.fp.endpoint(ep).map_or(crate::zcl::PROFILE_HA, |e| {
+        let profile = dev.ident().ep(ep).map_or(crate::zcl::PROFILE_HA, |e| {
             if e.profile == crate::zcl::PROFILE_ZLL {
                 crate::zcl::PROFILE_HA
             } else {
@@ -1162,7 +1205,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             payload,
             options: TxOptions {
                 ack: true,
-                extended_timeout: dev.sleepy() || dev.node_desc.is_none(),
+                extended_timeout: dev.sleepy() || !dev.ident().node_desc(),
             },
         };
         self.send_tracked(dev_id, req, purpose, tsn, true, now);
@@ -1301,7 +1344,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         }
         let mut d = Device::new(id.clone(), DeviceKind::Zigbee { ieee, nwk }, now);
         d.awake_until = now + AWAKE_AFTER_JOIN_MS;
-        d.configure.paired = crate::templates::REVISION;
+        d.k_mut().paired = crate::templates::REVISION;
         self.devices.insert(id.clone(), d);
         self.nwk_index.insert(nwk, id.clone());
         self.emit(HubEvent::DeviceAdded(id.clone()));
@@ -1341,6 +1384,22 @@ impl<T: ZigbeeTransport> Hub<T> {
 
     /// Restarts the interview (`devices/reinterview`).
     pub fn reinterview(&mut self, id: &str, now: Millis) -> Result<(), ApiError> {
+        // Knowledge out of RAM, or what a record that could not be read
+        // left, while the store hides the network's records: interviewed
+        // now (the device unreachable too), the record would be replaced by
+        // what that interview learnt.
+        #[cfg(feature = "cold-data")]
+        if self
+            .devices
+            .get(id)
+            .is_some_and(|d| !d.know.resident() || d.know.degraded())
+            && self.devices.source().is_some_and(|s| !s.readable())
+        {
+            return Err(ApiError::new(
+                "busy",
+                "the device's stored record cannot be read now (the network's records are not adopted)",
+            ));
+        }
         let d = self
             .devices
             .get_mut(id)
@@ -1357,7 +1416,23 @@ impl<T: ZigbeeTransport> Hub<T> {
             d.cold.interview_resumes = 0;
             d.cold.interview_resume_at = 0;
         }
-        d.fp.endpoints.clear();
+        let mut k = d.k_mut();
+        k.fp.endpoints.clear();
+        // What a record that could not be read lost is learnt again; the
+        // record is not written until then (`know::rebuilding`).
+        #[cfg(feature = "cold-data")]
+        let lost = std::mem::take(&mut k.degraded);
+        drop(k);
+        #[cfg(feature = "cold-data")]
+        if lost
+            && !d
+                .cold
+                .warnings
+                .iter()
+                .any(|w| w == crate::know::RECORD_UNREADABLE)
+        {
+            d.cold.warnings.push(crate::know::RECORD_UNREADABLE.into());
+        }
         d.awake_until = d.awake_until.max(now + AWAKE_AFTER_RX_MS);
         self.interview_quirks.retain(|x| x != id);
         self.note_interview_start(id, true);
@@ -1538,11 +1613,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                 None => self.interview_step(id, InterviewStep::Basic(0), now),
             },
             InterviewStep::Basic(i) => {
-                let ep =
-                    d.fp.endpoints
-                        .iter()
-                        .find(|e| e.in_clusters.contains(&cl::BASIC))
-                        .map(|e| e.ep);
+                let ep = d.ident().ep_with(Ep::BASIC);
                 match (ep, Self::BASIC_ATTRS.get(i)) {
                     (Some(ep), Some(attr)) => self.read_attrs(
                         id,
@@ -1632,8 +1703,8 @@ impl<T: ZigbeeTransport> Hub<T> {
                 self.renumber(&did, nwk);
                 if let Some(d) = self.devices.get_mut(&did) {
                     d.awake_until = now + AWAKE_AFTER_RX_MS;
-                    if capability & 0x08 == 0 {
-                        d.fp.rx_on_when_idle = Some(false);
+                    if capability & 0x08 == 0 && d.ident().rx_on_when_idle() != Some(false) {
+                        d.k_mut().fp.rx_on_when_idle = Some(false);
                     }
                 }
                 // An uplink like any other: heard from, awake, what waits
@@ -1695,11 +1766,13 @@ impl<T: ZigbeeTransport> Hub<T> {
         };
         match (step, msg) {
             (InterviewStep::NodeDesc, ZdoMessage::NodeDesc { desc: Some(nd), .. }) => {
-                d.fp.mfr_code = Some(nd.manufacturer_code);
-                d.fp.logical_type = Some(nd.logical_type);
-                d.fp.rx_on_when_idle = Some(nd.rx_on_when_idle());
-                d.fp.mac_mains = Some(nd.mains_powered());
-                d.node_desc = Some(nd);
+                let mut k = d.k_mut();
+                k.fp.mfr_code = Some(nd.manufacturer_code);
+                k.fp.logical_type = Some(nd.logical_type);
+                k.fp.rx_on_when_idle = Some(nd.rx_on_when_idle());
+                k.fp.mac_mains = Some(nd.mains_powered());
+                k.node_desc = Some(nd);
+                drop(k);
                 let next = next_asked(d, InterviewStep::ActiveEp);
                 self.interview_step(id, next, now);
             }
@@ -1713,8 +1786,10 @@ impl<T: ZigbeeTransport> Hub<T> {
             ) => {
                 // Descriptors of the endpoints it still has stay until
                 // read again (`reinterview` clears them all).
-                d.fp.endpoints.retain(|e| endpoints.contains(&e.ep));
-                d.active_eps = endpoints;
+                let mut k = d.k_mut();
+                k.fp.endpoints.retain(|e| endpoints.contains(&e.ep));
+                k.active_eps = endpoints;
+                drop(k);
                 let next = next_asked(d, InterviewStep::SimpleDesc(0));
                 self.interview_step(id, next, now);
             }
@@ -1732,7 +1807,8 @@ impl<T: ZigbeeTransport> Hub<T> {
                     // read keeps what was known.
                     let order = interview_eps(d);
                     let at = |ep: u8| order.iter().position(|x| *x == ep).unwrap_or(usize::MAX);
-                    let eps = &mut d.fp.endpoints;
+                    let mut k = d.k_mut();
+                    let eps = &mut k.fp.endpoints;
                     match eps.iter().position(|x| x.ep == e.ep) {
                         Some(j) => eps[j] = e,
                         None => {
@@ -1790,25 +1866,41 @@ impl<T: ZigbeeTransport> Hub<T> {
         let Some(d) = self.devices.get(id) else {
             return;
         };
-        let res = self.resolution_of(d);
-        self.materialize(id, res, now);
+        let k = d.k();
+        // Knowledge rebuilt from a record that could not be read gives no
+        // resolution: the device keeps its entities until it is
+        // interviewed again.
+        if k.is_degraded() {
+            return;
+        }
+        let res = self.resolution_with(d, &k);
+        let fp_hash = k.fp.hash();
+        drop(k);
+        self.materialize(id, res, fp_hash, now);
     }
 
     /// What the definitions make of `d` now (nothing materialized).
     pub(crate) fn resolution_of(&self, d: &Device) -> crate::resolve::Resolution {
-        let fp = &d.fp;
+        self.resolution_with(d, &d.k())
+    }
+
+    /// [`Self::resolution_of`] with `d`'s knowledge `k`.
+    pub(crate) fn resolution_with(&self, d: &Device, k: &Knowledge) -> crate::resolve::Resolution {
+        let fp = &k.fp;
         let gp_seen = d.gp.is_some();
-        let attrs = &d.attrs;
+        let view = d.attrs_with(k);
+        let attrs = &view;
         let defaults = &self.report_defaults;
         let gen_zb = |power: PowerKind| {
             let mut v = generic_entities(fp, &GenericInput { attrs, power });
             defaults.apply(&mut v);
             v
         };
-        let gen_gp = |_p: PowerKind| crate::gp::generic::gp_generic_entities(fp, attrs);
+        let gen_gp = |_p: PowerKind| crate::gp::generic::gp_generic_entities(fp, &d.attrs);
         let generic: &dyn Fn(PowerKind) -> Vec<EntityDef> = if gp_seen { &gen_gp } else { &gen_zb };
         let sd = d.cold.schema.fragment.clone();
-        resolve(&ResolveInput {
+        #[cfg_attr(not(feature = "cold-data"), allow(unused_mut))]
+        let mut res = resolve(&ResolveInput {
             fp,
             generic,
             catalog: self.catalog.as_ref(),
@@ -1816,10 +1908,27 @@ impl<T: ZigbeeTransport> Hub<T> {
             self_description: sd.as_deref(),
             pinned: d.cold.pinned.as_deref(),
             features: &self.features,
-        })
+        });
+        // The endpoint of a reporting op without one, as `build_ops` takes
+        // it: what the device's reporting and availability read with every
+        // report and tick, without the fingerprint (`cold-data`: no record
+        // read per report).
+        #[cfg(feature = "cold-data")]
+        for op in &mut res.configure {
+            if let ConfigureOp::Report { ep, cluster, .. } = op {
+                ep.get_or_insert_with(|| crate::configure::first_ep_with(fp, *cluster));
+            }
+        }
+        res
     }
 
-    fn materialize(&mut self, id: &str, mut res: crate::resolve::Resolution, now: Millis) {
+    fn materialize(
+        &mut self,
+        id: &str,
+        mut res: crate::resolve::Resolution,
+        fp_hash: String,
+        now: Millis,
+    ) {
         let Some(d) = self.devices.get_mut(id) else {
             return;
         };
@@ -1877,7 +1986,6 @@ impl<T: ZigbeeTransport> Hub<T> {
         // pin): it is gone for good, so it is removed (HA drops it). After a
         // re-interview that changed the fingerprint it is kept as an orphan
         // (its endpoint may come back).
-        let fp_hash = d.fp.hash();
         let same_fp = d.fp_hash.as_deref() == Some(fp_hash.as_str());
         // Another fingerprint (a re-interview) has other index keys: none
         // of its shards counts as checked any more, so Find definition and
@@ -1903,6 +2011,15 @@ impl<T: ZigbeeTransport> Hub<T> {
         d.entities = entities;
         d.fp_hash = Some(Sym::new(&fp_hash));
         let layers_changed = old_layers != res.layers;
+        // Kept with the device: no room beyond what it holds (a vector's
+        // first push makes room for four).
+        #[cfg(feature = "cold-data")]
+        {
+            res.layers.shrink_to_fit();
+            res.configure.shrink_to_fit();
+            res.ignore.shrink_to_fit();
+            res.diagnostics.shrink_to_fit();
+        }
         d.resolution = res;
         self.defs.purge();
         d.dispatch = build_dispatch(d);
@@ -1927,6 +2044,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         // New entities start from what the hub already knows (a read that
         // made an optional attribute appear, a GP report that created it).
         let d = &self.devices[id];
+        let view = d.attrs_view();
         let mut work = Vec::new();
         for (i, e) in d.entities.iter().enumerate() {
             let uid = e.uid(&d.id);
@@ -1948,7 +2066,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                     }) => Some((e.r.ep, *cluster, *attr, *mfr)),
                     _ => None,
                 };
-                if let Some(v) = key.and_then(|k| d.attrs.get(&k)).and_then(|a| a.value) {
+                if let Some(v) = key.and_then(|k| view.get(&k)).and_then(|a| a.value) {
                     work.push((i, pi, values::from_zcl(v)));
                 }
             }
@@ -2038,6 +2156,8 @@ impl<T: ZigbeeTransport> Hub<T> {
             self.handle_zcl(&id, &ind, now);
         }
         self.pump_configure(&id, now);
+        #[cfg(feature = "cold-data")]
+        self.trim_if_loaded();
     }
 
     /// A child of the NCP polled it (ZRHP `EVT_CHILD_POLL`): as an uplink,
@@ -2181,7 +2301,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                     for r in &recs {
                         match (&r.value, r.status) {
                             (Some(v), _) => {
-                                let (sc, vc) = d.attrs.set(
+                                let (sc, vc) = d.attr_set(
                                     ep,
                                     ind.cluster,
                                     r.attr,
@@ -2192,7 +2312,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                                 values.push((r.attr, v.clone()));
                             }
                             (None, Status::UNSUPPORTED_ATTRIBUTE) => {
-                                structural |= d.attrs.set(ep, ind.cluster, r.attr, h.mfr, None).0;
+                                structural |= d.attr_set(ep, ind.cluster, r.attr, h.mfr, None).0;
                             }
                             _ => {}
                         }
@@ -2234,7 +2354,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                         && ep == 1
                         && matches!(ind.cluster, cl::ELECTRICAL | cl::METERING);
                     for (a, v) in &recs {
-                        let (sc, vc) = d.attrs.set(ep, ind.cluster, *a, mfr, Some(v.value.clone()));
+                        let (sc, vc) = d.attr_set(ep, ind.cluster, *a, mfr, Some(v.value.clone()));
                         structural |= sc || (vc && is_structural(ind.cluster, *a));
                         if polled {
                             d.configure.poll_at.insert((1, ind.cluster, *a), now);
@@ -2329,8 +2449,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                             let zs = u16::from_le_bytes([frame.payload[0], frame.payload[1]]);
                             let tv = TypedValue::uint(ZclType::MAP16, u64::from(zs));
                             if let Some(d) = self.devices.get_mut(id) {
-                                d.attrs
-                                    .set(ep, cl::IAS_ZONE, 0x0002, None, Some(tv.value.clone()));
+                                d.attr_set(ep, cl::IAS_ZONE, 0x0002, None, Some(tv.value.clone()));
                             }
                             self.dispatch_attrs(
                                 id,
@@ -2418,20 +2537,23 @@ impl<T: ZigbeeTransport> Hub<T> {
         let Some(d) = self.devices.get_mut(id) else {
             return;
         };
-        if !d.active_eps.is_empty()
-            || !d.fp.endpoints.iter().all(is_stub)
+        let i = d.ident();
+        if i.active()
+            || !i.eps().all(|e| e.has(Ep::STUB))
             || d.gp.is_some()
             || !(1..=240).contains(&ep)
         {
             return;
         }
         let basic = cluster == cl::BASIC;
-        match d.fp.endpoints.iter_mut().find(|e| e.ep == ep) {
-            Some(e) if is_stub(e) && basic && !e.in_clusters.contains(&cl::BASIC) => {
-                e.in_clusters.push(cl::BASIC)
+        match i.ep(ep) {
+            Some(e) if e.has(Ep::STUB) && basic && !e.has(Ep::BASIC) => {
+                if let Some(e) = d.k_mut().fp.endpoints.iter_mut().find(|e| e.ep == ep) {
+                    e.in_clusters.push(cl::BASIC);
+                }
             }
             Some(_) => {}
-            None => d.fp.endpoints.push(EndpointFp {
+            None => d.k_mut().fp.endpoints.push(EndpointFp {
                 ep,
                 profile,
                 device_id: STUB_DEVICE_ID,
@@ -2457,7 +2579,14 @@ impl<T: ZigbeeTransport> Hub<T> {
         let Some(d) = self.devices.get_mut(id) else {
             return false;
         };
-        let fp = &mut d.fp;
+        // Unasked, only what is unknown is filled: known from the identity
+        // in RAM, nothing to read.
+        #[cfg(feature = "cold-data")]
+        if !solicited && recs.iter().all(|(a, _)| basic_known(d.ident(), *a)) {
+            return false;
+        }
+        let mut k = d.k_mut();
+        let fp = &mut k.fp;
         let mut changed = false;
         for (attr, v) in recs {
             let n = v.value.as_i64().map(|x| x as u32);
@@ -2498,6 +2627,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                 }
             }
         }
+        drop(k);
         if !changed {
             return false;
         }
@@ -2656,7 +2786,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             return;
         };
         if !matches!(d.kind, DeviceKind::Zigbee { .. })
-            || (!force && lumi::is_lumi(&d.fp))
+            || (!force && d.ident().is_lumi())
             || !matches!(d.interview, InterviewStep::Done | InterviewStep::Configure)
             || (!force
                 && d.identity_read_at
@@ -2665,12 +2795,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         {
             return;
         }
-        let Some(ep) =
-            d.fp.endpoints
-                .iter()
-                .find(|e| e.in_clusters.contains(&cl::BASIC))
-                .map(|e| e.ep)
-        else {
+        let Some(ep) = d.ident().ep_with(Ep::BASIC) else {
             return;
         };
         d.identity_read_at = Stamp::at(now);
@@ -2690,13 +2815,14 @@ impl<T: ZigbeeTransport> Hub<T> {
             return;
         };
         let mut changed = false;
+        let mut k = d.k_mut();
         for r in recs {
             let Some(v) = r.value.as_ref().and_then(|v| basic_text(&v.value)) else {
                 continue;
             };
             let slot = match r.attr {
-                0x0006 => &mut d.fp.date_code,
-                0x4000 => &mut d.fp.sw_build_id,
+                0x0006 => &mut k.fp.date_code,
+                0x4000 => &mut k.fp.sw_build_id,
                 _ => continue,
             };
             if slot.as_deref() != Some(v.as_str()) {
@@ -2704,6 +2830,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                 changed = true;
             }
         }
+        drop(k);
         if changed {
             self.reresolve(Some(&[id.to_string()]), now);
             self.emit(HubEvent::DeviceUpdated(id.to_string()));
@@ -2741,7 +2868,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             return;
         }
         let hash = hash.unwrap_or_default();
-        d.fp.self_description = Some(crate::expr::hex(&hash));
+        d.k_mut().fp.self_description = Some(crate::expr::hex(&hash));
         if d.cold.schema.hash.as_ref() == Some(&hash) && d.cold.schema.fragment.is_some() {
             if !was_configuring {
                 self.resolve_device(id, now);
@@ -3387,11 +3514,35 @@ impl<T: ZigbeeTransport> Hub<T> {
         for id in ids {
             self.tick_device(&id, now);
         }
-        // What the devices' rarely used parts no longer hold goes.
+        // What the devices' rarely used parts no longer hold goes, and
+        // (`cold-data`) the room their tables grew beyond what they hold
+        // (they grow by doubling while a device is interviewed and
+        // configured).
         for d in self.devices.values_mut() {
+            #[cfg(feature = "cold-data")]
+            {
+                if let Some(c) = d.cold.if_set() {
+                    // Duplicates are looked for within DEDUP_MS (Tuya DPs too).
+                    c.dedup.retain(|(t, _)| now.saturating_sub(*t) < DEDUP_MS);
+                }
+            }
             d.cold.tidy();
+            #[cfg(feature = "cold-data")]
+            {
+                d.attrs.shrink();
+                d.diag.configure.shrink_to_fit();
+                d.diag.counters.shrink_to_fit();
+                d.configure.unreportable.shrink_to_fit();
+            }
             for e in &mut d.entities {
                 e.state.cold.tidy();
+                #[cfg(feature = "cold-data")]
+                {
+                    e.state.parts.tidy();
+                    if let Some(p) = e.state.parts.if_set() {
+                        p.0.shrink_to_fit();
+                    }
+                }
             }
         }
         self.removal_tick(now);
@@ -3409,6 +3560,8 @@ impl<T: ZigbeeTransport> Hub<T> {
         self.gp_window_tick(now);
         self.zg_tick(now);
         self.import_tick(now);
+        #[cfg(feature = "cold-data")]
+        self.cold_tick(now);
     }
 
     fn fail_purpose(&mut self, id: &str, purpose: &Purpose, err: ApiError, now: Millis) {
@@ -3620,7 +3773,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         if let Some(t) = d.resolution.device.availability_timeout_s {
             return Some(t);
         }
-        if let Some(g) = &d.fp.gp {
+        if let Some(g) = d.ident().gp() {
             if d.power() == PowerKind::EnergyHarvesting
                 || crate::gp::generic::is_switch(g.device_id)
                     && d.resolution
@@ -3715,11 +3868,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         };
         let Some((left, _)) = d.check else { return };
         d.check = Some((left.saturating_sub(1), now + 10_000));
-        let ep =
-            d.fp.endpoints
-                .iter()
-                .find(|e| e.in_clusters.contains(&cl::BASIC))
-                .map_or(1, |e| e.ep);
+        let ep = d.ident().ep_with(Ep::BASIC).unwrap_or(1);
         self.read_attrs(id, ep, cl::BASIC, None, &[0x0000], Purpose::Check, now);
     }
 
@@ -3957,7 +4106,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         let matching: Vec<String> = self
             .devices
             .values()
-            .filter(|d| crate::resolve::score(&def, &d.fp).is_some())
+            .filter(|d| crate::resolve::score(&def, &d.k().fp).is_some())
             .map(|d| d.id.clone())
             .collect();
         // A user definition of the same model under another ID is replaced.
@@ -4045,7 +4194,7 @@ pub fn interview_endpoints(active: &[u8]) -> Vec<u8> {
 }
 
 fn interview_eps(d: &Device) -> Vec<u8> {
-    interview_endpoints(&d.active_eps)
+    interview_endpoints(&d.k().active_eps)
 }
 
 /// Where a partial interview resumes: the first answer it lacks
@@ -4060,9 +4209,10 @@ fn resume_step(d: &Device) -> InterviewStep {
 /// any later step as it is.
 fn lacking(d: &Device, from: InterviewStep) -> InterviewStep {
     use InterviewStep::{ActiveEp, Basic, NodeDesc, SimpleDesc};
+    let i = d.ident();
     let first = match from {
-        NodeDesc if d.node_desc.is_none() => return NodeDesc,
-        NodeDesc | ActiveEp if d.active_eps.is_empty() => return ActiveEp,
+        NodeDesc if !i.node_desc() => return NodeDesc,
+        NodeDesc | ActiveEp if !i.active() => return ActiveEp,
         NodeDesc | ActiveEp => 0,
         SimpleDesc(i) => i,
         s => return s,
@@ -4070,7 +4220,7 @@ fn lacking(d: &Device, from: InterviewStep) -> InterviewStep {
     let missing = interview_eps(d)
         .iter()
         .skip(first)
-        .position(|&ep| d.fp.endpoint(ep).is_none_or(is_stub));
+        .position(|&ep| i.ep(ep).is_none_or(|e| e.has(Ep::STUB)));
     missing.map_or(Basic(0), |j| SimpleDesc(first + j))
 }
 
@@ -4104,10 +4254,26 @@ fn gp_step(d: &Device, step: InterviewStep) -> bool {
 
 /// The schema endpoint of a device (0xFC6B server).
 fn schema_endpoint(d: &Device) -> Option<u8> {
-    d.fp.endpoints
-        .iter()
-        .find(|e| e.in_clusters.contains(&cl::ZRS_SCHEMA))
-        .map(|e| e.ep)
+    d.ident().ep_with(Ep::SCHEMA)
+}
+
+/// Whether the fingerprint field Basic attribute `attr` fills is known
+/// (any other attribute: nothing to fill).
+#[cfg(feature = "cold-data")]
+fn basic_known(i: &crate::know::Ident, attr: u16) -> bool {
+    use crate::know::Ident as I;
+    match attr {
+        0x0000 => i.knows(I::KNOWS_ZCL_VERSION),
+        0x0001 => i.knows(I::KNOWS_APP_VERSION),
+        0x0002 => i.knows(I::KNOWS_STACK_VERSION),
+        0x0003 => i.hw_version().is_some(),
+        0x0004 => i.manufacturer_name().is_some(),
+        0x0005 => i.model_id().is_some(),
+        0x0006 => i.knows(I::KNOWS_DATE_CODE),
+        0x0007 => i.power_source().is_some(),
+        0x4000 => i.sw_build_id().is_some(),
+        _ => true,
+    }
 }
 
 /// A Basic character string as the fingerprint keeps it: up to a NUL,
@@ -4380,14 +4546,15 @@ impl<T: ZigbeeTransport> Hub<T> {
     /// Diagnostics of a device (`devices/diagnostics`).
     pub fn diagnostics(&self, id: &str) -> Option<J> {
         let d = self.devices.get(id)?;
+        let k = d.k();
         Some(json!({
-            "fingerprint": d.fp,
+            "fingerprint": k.fp,
             "fingerprint_hash": d.fp_hash,
             "layers": d.resolution.layers,
             "resolution_diagnostics": d.resolution.diagnostics,
             "catalog_refused": d.refused_better().iter().map(|r| r.message()).collect::<Vec<_>>(),
             "definition_approximate": d.approximate_json(),
-            "configure_hash": d.configure.hash,
+            "configure_hash": k.configure_hash,
             "configure": d.diag.configure,
             "unknown_attributes": d.diag.unknown_attrs.iter().map(|((ep, c, a), v)| json!({"ep": ep, "cluster": format!("0x{c:04x}"), "attr": format!("0x{a:04x}"), "value": v})).collect::<Vec<_>>(),
             "tuya_dps": d.diag.tuya_dps.iter().map(|(dp, (t, hex, at))| json!({"dp": dp, "type": t, "data": hex, "time": ts(*at)})).collect::<Vec<_>>(),

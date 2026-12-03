@@ -563,12 +563,13 @@ impl ApiServer {
             }
             R::DevicesGet { id } => {
                 let d = hub.device(&id).ok_or_else(|| missing(&id))?;
+                let k = d.k();
                 let mut r = hub.device_record(d);
-                r["endpoints"] = serde_json::to_value(&d.fp.endpoints).unwrap_or_default();
+                r["endpoints"] = serde_json::to_value(&k.fp.endpoints).unwrap_or_default();
                 r["resolution"] = json!({
                     "layers": d.resolution.layers,
                     "fingerprint_hash": d.fp_hash,
-                    "configure_hash": d.configure.hash,
+                    "configure_hash": k.configure_hash,
                                         "entities": d.entities.iter().filter(|e| !e.orphaned).count(),
                     "orphaned": d.entities.iter().filter(|e| e.orphaned).map(|e| e.uid(&d.id)).collect::<Vec<_>>(),
                     "pinned": d.cold.pinned,
@@ -619,7 +620,7 @@ impl ApiServer {
             R::DevicesReconfigure { id } => {
                 hub.reconfigure(&id, now)?;
                 let d = hub.device(&id).ok_or_else(|| missing(&id))?;
-                json!({"configure_hash": d.configure.hash, "steps": d.diag.configure})
+                json!({"configure_hash": d.k().configure_hash, "steps": d.diag.configure})
             }
             R::DevicesDiagnostics { id } => hub.diagnostics(&id).ok_or_else(|| missing(&id))?,
             R::DevicesPinDefinition { id, definition } => {
@@ -749,7 +750,7 @@ impl ApiServer {
                     // fingerprint (a bank is never listed whole).
                     let fp = hub
                         .device(dev)
-                        .map(|x| x.fp.clone())
+                        .map(|x| x.k().fp.clone())
                         .ok_or_else(|| missing(dev))?;
                     let mut all = hub.catalog().candidates(&fp);
                     all.extend(hub.user_definitions().candidates(&fp));
@@ -875,7 +876,7 @@ impl ApiServer {
                 .filter(|d| d.gp.is_some())
                 .map(|d| {
                     let mut r = d.record();
-                    if let Some(g) = &d.fp.gp {
+                    if let Some(g) = d.ident().gp() {
                         let mut cmds = g.commands.clone();
                         cmds.extend(d.attrs.keys().filter_map(|(ep, c, a, _)| {
                             (ep == crate::gp::GP_ENDPOINT && c == crate::gp::generic::SEEN_COMMANDS)
@@ -954,7 +955,7 @@ impl ApiServer {
                     "requires": d.used_features(),
                     "content_hash": d.content_hash,
                     "size": bytes.len(),
-                    "matches": hub.devices().filter(|x| crate::resolve::score(&d, &x.fp).is_some()).map(|x| x.id.clone()).collect::<Vec<_>>(),
+                    "matches": hub.devices().filter(|x| crate::resolve::score(&d, &x.k().fp).is_some()).map(|x| x.id.clone()).collect::<Vec<_>>(),
                 }),
                 Err(e) => {
                     json!({"ok": false, "errors": [{"path": "", "message": e.0}], "warnings": [], "size": bytes.len()})
@@ -983,18 +984,20 @@ impl ApiServer {
         d: Definition,
     ) -> Result<J, ApiError> {
         let dev = hub.device(device).ok_or_else(|| missing(device))?;
-        if crate::resolve::score(&d, &dev.fp).is_none() {
+        let k = dev.k();
+        if crate::resolve::score(&d, &k.fp).is_none() {
             return Ok(json!({"matches": false}));
         }
         let mut user = MemoryCatalog::default();
         user.defs.extend(hub.user_definitions().all());
         user.insert(d);
-        let fp = dev.fp.clone();
-        let attrs = &dev.attrs;
+        let fp = k.fp.clone();
+        let view = dev.attrs_with(&k);
+        let attrs = &view;
         let gen_zb = |power| {
             crate::generic::generic_entities(&fp, &crate::generic::GenericInput { attrs, power })
         };
-        let gen_gp = |_| crate::gp::generic::gp_generic_entities(&fp, attrs);
+        let gen_gp = |_| crate::gp::generic::gp_generic_entities(&fp, &dev.attrs);
         let generic: &dyn Fn(crate::model::PowerKind) -> Vec<crate::model::EntityDef> =
             if dev.gp.is_some() { &gen_gp } else { &gen_zb };
         let res = resolve(&ResolveInput {
@@ -1042,20 +1045,23 @@ impl ApiServer {
 
     fn scaffold<T: ZigbeeTransport>(hub: &Hub<T>, device: &str) -> Result<J, ApiError> {
         let d = hub.device(device).ok_or_else(|| missing(device))?;
+        let k = d.k();
+        let fp = &k.fp;
         let mut clause = json!({});
-        if let Some(m) = &d.fp.model_id {
+        if let Some(m) = &fp.model_id {
             clause["model"] = m.clone().into();
         }
-        if let Some(m) = &d.fp.manufacturer_name {
+        if let Some(m) = &fp.manufacturer_name {
             clause["manufacturer"] = m.clone().into();
         }
-        if let Some(g) = &d.fp.gp {
+        if let Some(g) = &fp.gp {
             clause = json!({"gp": {"device_id": g.device_id, "manufacturer_id": g.manufacturer_id, "model_id": g.model_id}});
         }
+        let view = d.attrs_with(&k);
         Ok(json!({
-            "identity": {"manufacturer": d.fp.manufacturer_name, "model": d.fp.model_id, "mfr_code": d.fp.mfr_code, "sw_build": d.fp.sw_build_id},
+            "identity": {"manufacturer": fp.manufacturer_name, "model": fp.model_id, "mfr_code": fp.mfr_code, "sw_build": fp.sw_build_id},
             "match": [clause],
-            "attributes": d.attrs.iter().filter(|(_, e)| e.value.is_some()).map(|((ep, c, a, m), e)| json!({
+            "attributes": view.iter().filter(|(_, e)| e.value.is_some()).map(|((ep, c, a, m), e)| json!({
                 "ep": ep, "cluster": format!("0x{c:04X}"), "attr": format!("0x{a:04X}"), "mfr": m.map(|m| format!("0x{m:04X}")), "value": format!("{:?}", e.value),
             })).collect::<Vec<_>>(),
             "tuya_dps": d.diag.tuya_dps.iter().map(|(dp, (t, hex, _))| json!({"dp": dp, "type": t, "data": hex})).collect::<Vec<_>>(),

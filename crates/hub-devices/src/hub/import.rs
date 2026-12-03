@@ -208,7 +208,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             Some(d)
                 if d.imported != 0
                     || d.interview != InterviewStep::Done
-                    || d.fp.endpoints.is_empty() =>
+                    || !d.ident().has_eps() =>
             {
                 ImportAction::Replace
             }
@@ -221,30 +221,38 @@ impl<T: ZigbeeTransport> Hub<T> {
         let action = self.import_action(d.ieee);
         let s = snapshot(d, IMPORT_VERIFY);
         let mut dev = Device::new(s.id.clone(), s.kind.clone(), 0);
-        dev.fp = s.fp;
+        dev.k_mut().fp = s.fp;
         for (ep, c, a, mfr, _, v) in s.attrs {
-            dev.attrs.set(ep, c, a, mfr, v);
+            dev.attr_set(ep, c, a, mfr, v);
         }
         if action == ImportAction::Keep
             && let Some(own) = self.devices.get(&dev.id)
         {
-            dev.fp = own.fp.clone();
+            // The attribute values the cache marks as the knowledge's come
+            // with it.
+            #[cfg(feature = "cold-data")]
+            dev.know.set((*own.k()).clone());
+            #[cfg(not(feature = "cold-data"))]
+            {
+                dev.k_mut().fp = own.k().fp.clone();
+            }
             dev.attrs = own.attrs.clone();
             dev.cold.pinned = own.cold.pinned.clone();
         }
         let r = self.resolution_of(&dev);
+        let ident = dev.ident();
         ImportPreview {
             action,
             vendor: r
                 .vendor
                 .as_deref()
                 .map(String::from)
-                .or(dev.fp.manufacturer_name.clone()),
+                .or(ident.manufacturer_name().map(String::from)),
             model: r
                 .model
                 .as_deref()
                 .map(String::from)
-                .or(dev.fp.model_id.clone()),
+                .or(ident.model_id().map(String::from)),
             entities: r.entities.len(),
             layers: r.layers,
         }
@@ -316,7 +324,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             return;
         }
         d.cold.import_contacted = true;
-        if d.interview_partial || d.fp.endpoints.is_empty() {
+        if d.interview_partial || !d.ident().has_eps() {
             // The source never finished its interview.
             d.imported = 0;
             self.emit(HubEvent::DeviceUpdated(id.to_string()));
@@ -347,16 +355,19 @@ impl<T: ZigbeeTransport> Hub<T> {
         );
         let mut hub_side = false;
         if let Some(d) = self.devices.get_mut(id) {
+            d.k_mut();
             let ops = build_ops(d, coord, hub_ep, &DevEnv { dev: d, now, tz });
-            d.configure.hash = Some(configure_hash(&ops).into());
+            let mut k = d.k_mut();
+            k.configure_hash = Some(configure_hash(&ops).into());
             for op in ops {
                 // The hub endpoint's group joins are the hub's: they run.
                 if matches!(op.kind, super::OpKind::Group { .. }) {
                     hub_side = true;
                 } else {
-                    d.configure.done.insert(op.key.into(), true);
+                    k.configure_done.insert(op.key.into(), true);
                 }
             }
+            drop(k);
             d.imported = 0;
         }
         if hub_side {
@@ -428,11 +439,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         d.cold.import_probes += 1;
         // Its answer is the contact that verifies it (or starts the
         // interview of an unfinished record).
-        let basic = !d.interview_partial
-            && d.fp
-                .endpoints
-                .iter()
-                .any(|e| e.in_clusters.contains(&cl::BASIC));
+        let basic = !d.interview_partial && d.ident().ep_with(crate::know::Ep::BASIC).is_some();
         let nwk = d.nwk().unwrap_or(0xFFFE);
         if basic {
             self.refresh_identity(&id, true, now);

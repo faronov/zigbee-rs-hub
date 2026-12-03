@@ -52,6 +52,31 @@ pub const SWEEP_MS: Millis = 30_000;
 /// Coalescing delay of event-driven writes.
 pub const FLUSH_MS: Millis = 2_000;
 
+/// The device records the engine reads the knowledge of the devices it
+/// does not keep in RAM from (`hub_devices::know`; `Resources::cold_cache`).
+#[cfg(feature = "cold-data")]
+pub struct StoreRecords(pub std::sync::Arc<dyn KvStore>);
+
+#[cfg(feature = "cold-data")]
+impl hub_devices::know::DeviceRecords for StoreRecords {
+    // Never while this thread holds the store (the engine is not asked
+    // for a record then: it would wait for itself).
+    fn read(&self, id: &str) -> Option<Vec<u8>> {
+        if kv::held_here() {
+            debug_assert!(false, "{DEV}{id} read with the store held");
+            warn!("registry: {DEV}{id} asked for with the store held");
+            return None;
+        }
+        kv::get(&*self.0, &format!("{DEV}{id}"))
+    }
+    fn holds(&self, id: &str, bytes: &[u8]) -> bool {
+        !kv::held_here() && kv::with(&*self.0, |s| s.holds(&format!("{DEV}{id}"), bytes))
+    }
+    fn readable(&self) -> bool {
+        !kv::held_here() && kv::with(&*self.0, |s| s.gate()) != Gate::Closed
+    }
+}
+
 /// Snapshot bytes as stored: its compact record.
 pub fn encode(s: &DeviceSnapshot) -> Vec<u8> {
     record::encode(s)
@@ -186,6 +211,14 @@ impl Registry {
                         self.unloaded.insert(key);
                     }
                 }
+                // Beyond the engine's knowledge cache (no PSRAM): what the
+                // record holds leaves RAM again at once (not every device's
+                // at the start).
+                #[cfg(feature = "cold-data")]
+                if engine.cold_over() {
+                    let s = &*s;
+                    engine.trim_cold_with(&|id, b| s.holds(&format!("{DEV}{id}"), b));
+                }
             }
             let mut zg = s.keys(GROUP_KEY);
             zg.extend(s.keys(BIND_KEY));
@@ -257,9 +290,20 @@ impl Registry {
         self.last_sweep = self.last_sweep.min(now.saturating_sub(SWEEP_MS - FLUSH_MS));
     }
 
+    /// Device `id`'s record is to be written with the next flush (the
+    /// engine keeps its knowledge until then).
+    #[cfg(feature = "cold-data")]
+    pub fn mark(&mut self, id: String, now: Millis) {
+        self.removed.remove(&id);
+        self.dirty.insert(id);
+        self.dirty_since.get_or_insert(now);
+    }
+
     /// Writes what changed: coalesced event-driven writes, and a sweep of
-    /// every device and user definition every [`SWEEP_MS`].
-    pub fn flush<T: ZigbeeTransport>(&mut self, kv: &dyn KvStore, engine: &Engine<T>, now: Millis, force: bool) {
+    /// every device and user definition every [`SWEEP_MS`]. Whether a
+    /// device record was written or found stored (the engine's knowledge
+    /// of such a device may leave RAM).
+    pub fn flush<T: ZigbeeTransport>(&mut self, kv: &dyn KvStore, engine: &mut Engine<T>, now: Millis, force: bool) -> bool {
         let sweep = force || now.saturating_sub(self.last_sweep) >= SWEEP_MS;
         let due = force || self.dirty_since.is_some_and(|t| now.saturating_sub(t) >= FLUSH_MS);
         let defaults = engine.reporting_defaults();
@@ -277,7 +321,7 @@ impl Registry {
             }
         }
         if !sweep && !due {
-            return;
+            return false;
         }
         let ids: Vec<String> = if sweep {
             engine.devices().map(|d| d.id.clone()).collect()
@@ -286,10 +330,20 @@ impl Registry {
         };
         // One device at a time (no copy of every record at once): its
         // record is made, compared with the stored one by length and hash,
-        // and written if it changed.
+        // and written if it changed. A device whose knowledge is out of RAM
+        // and whose record holds the rest unchanged is not read back.
+        let mut stored = false;
         for id in &ids {
+            #[cfg(feature = "cold-data")]
+            if engine.record_current(id) {
+                continue;
+            }
             let Some(bytes) = engine.snapshot_device(id).map(|s| encode(&s)) else { continue };
-            kv::with(kv, |s| self.put(s, &format!("{DEV}{id}"), &bytes));
+            if kv::with(kv, |s| self.put(s, &format!("{DEV}{id}"), &bytes)) {
+                #[cfg(feature = "cold-data")]
+                engine.record_stored(id);
+                stored = true;
+            }
         }
         let mut puts: Records = Vec::new();
         let mut dels: Vec<String> =
@@ -352,6 +406,7 @@ impl Registry {
                 }
             }
         });
+        stored
     }
 }
 
@@ -414,13 +469,16 @@ impl Registry {
     /// Writes `v` under `k` unless the store holds it already (one that
     /// could not be read is written again). Network records are written
     /// (and swept) once they are in the engine, and only while they are
-    /// this hub's.
-    fn put(&mut self, s: &mut dyn kv::Kv, k: &str, v: &[u8]) {
+    /// this hub's. Whether the store holds `v` under `k` now.
+    fn put(&mut self, s: &mut dyn kv::Kv, k: &str, v: &[u8]) -> bool {
         let network = self.loaded && s.gate() == Gate::Open;
         let unreadable = self.unloaded.contains(k);
         let kept = unreadable && k.starts_with(DEV) && !self.released.contains(k);
-        if (!network && kv::scope(k) == Scope::Network) || kept || (!unreadable && s.holds(k, v)) {
-            return;
+        if (!network && kv::scope(k) == Scope::Network) || kept {
+            return false;
+        }
+        if !unreadable && s.holds(k, v) {
+            return true;
         }
         // The store would take the same value for the one it holds.
         if unreadable {
@@ -438,6 +496,7 @@ impl Registry {
                 {
                     self.unsaved_news.push((id.to_string(), false));
                 }
+                true
             }
             Err(e) => {
                 self.errors += 1;
@@ -450,6 +509,7 @@ impl Registry {
                     }
                     _ => warn!("registry: {k}: {e}"),
                 }
+                false
             }
         }
     }
@@ -486,22 +546,22 @@ mod tests {
         let kv = Mutex::new(Store::volatile());
         let (mut e, mut reg) = (engine(), Registry::default());
         reg.load(&kv, &mut e, 0);
-        reg.flush(&kv, &e, 1, true);
+        reg.flush(&kv, &mut e, 1, true);
         // Nothing edited: nothing written (stores of earlier builds stay as they were).
         assert_eq!(stored(&kv), None);
         e.set_reporting_defaults(&json!({"temperature": [60, 3600, 20]}), 2).unwrap();
         // Written with the next flush, not only at the sweep.
-        reg.flush(&kv, &e, 3, false);
+        reg.flush(&kv, &mut e, 3, false);
         assert_eq!(stored(&kv).as_deref(), Some(&br#"{"temperature":[60,3600,20]}"#[..]));
         // A restart reads them before the devices.
         let (mut e2, mut reg2) = (engine(), Registry::default());
         reg2.load(&kv, &mut e2, 10);
         assert_eq!(e2.reporting_defaults().record(), e.reporting_defaults().record());
-        reg2.flush(&kv, &e2, 11, true);
+        reg2.flush(&kv, &mut e2, 11, true);
         assert_eq!(reg2.writes, 0);
         // Back to the built-in table: the key goes.
         e2.set_reporting_defaults(&json!({"temperature": "default"}), 12).unwrap();
-        reg2.flush(&kv, &e2, 13, false);
+        reg2.flush(&kv, &mut e2, 13, false);
         assert_eq!(stored(&kv), None);
     }
 
@@ -539,7 +599,7 @@ mod tests {
         reg.load(&kv, &mut e, 0);
         e.on_device_joined(0x00124B0000000001, 0x1001, 1);
         e.on_device_joined(0x00124B0000000002, 0x1002, 1);
-        reg.flush(&kv, &e, 2, true);
+        reg.flush(&kv, &mut e, 2, true);
         let (good, bad) = ("dev/zb:00124b0000000001", "dev/zb:00124b0000000002");
         let at = match &kv.lock().unwrap().state().kv[bad].data {
             hub_store::KvData::Flash(at) => at[0].0,
@@ -552,20 +612,20 @@ mod tests {
         reg.load(&kv, &mut e, 10);
         assert_eq!(reg.restored, 1);
         assert!(e.device("zb:00124b0000000002").is_none());
-        reg.flush(&kv, &e, SWEEP_MS + 20, true);
+        reg.flush(&kv, &mut e, SWEEP_MS + 20, true);
         let keys = kv::with(&kv, |s| s.keys(DEV));
         assert_eq!(keys, [good, bad], "swept");
         // Made again (a rejoin, the NCP's tables) it does not replace the
         // damaged record; paired again, its new record does.
         e.on_device_joined(0x00124B0000000002, 0x1002, SWEEP_MS + 30);
-        reg.flush(&kv, &e, SWEEP_MS + 40, true);
+        reg.flush(&kv, &mut e, SWEEP_MS + 40, true);
         assert!(kv.lock().unwrap().kv_read(bad).is_err(), "kept");
         assert!(reg.release("zb:00124b0000000002"));
-        reg.flush(&kv, &e, SWEEP_MS + 45, true);
+        reg.flush(&kv, &mut e, SWEEP_MS + 45, true);
         assert!(kv.lock().unwrap().kv_read(bad).unwrap().is_some());
         e.forget_device("zb:00124b0000000002");
         reg.note(&e.drain_events(), SWEEP_MS + 50);
-        reg.flush(&kv, &e, 2 * SWEEP_MS + 60, true);
+        reg.flush(&kv, &mut e, 2 * SWEEP_MS + 60, true);
         assert_eq!(kv::with(&kv, |s| s.keys(DEV)), [good], "removed");
     }
 
@@ -583,7 +643,7 @@ mod tests {
             ieee += 1;
             assert!(ieee < 0x00124B0000000040, "never refused");
             e.on_device_joined(ieee, ieee as u16, 1);
-            reg.flush(&kv, &e, 2, true);
+            reg.flush(&kv, &mut e, 2, true);
             let news = reg.take_unsaved();
             if !news.is_empty() {
                 break news;
@@ -599,15 +659,15 @@ mod tests {
         assert_eq!(e.device(&id).unwrap().cold.warnings, [not_saved]);
         assert!(matches!(&e.drain_events()[..], [HubEvent::DeviceUpdated(d)] if *d == id));
         let errors = reg.errors;
-        reg.flush(&kv, &e, 3, true);
+        reg.flush(&kv, &mut e, 3, true);
         assert!(reg.take_unsaved().is_empty(), "reported once");
         assert_eq!(reg.errors, errors + 1, "written again");
         // Room again (two devices removed): saved, and room for one more.
         e.forget_device("zb:00124b0000000001");
         e.forget_device("zb:00124b0000000002");
         reg.note(&e.drain_events(), 4);
-        reg.flush(&kv, &e, 5, true);
-        reg.flush(&kv, &e, 6, true);
+        reg.flush(&kv, &mut e, 5, true);
+        reg.flush(&kv, &mut e, 6, true);
         assert_eq!(reg.take_unsaved(), [(id.clone(), false)]);
         let stored = kv.lock().unwrap().kv_read(&format!("{DEV}{id}")).unwrap().unwrap();
         assert!(decode(&stored).unwrap().warnings.is_empty(), "not_saved is not stored");
@@ -676,9 +736,9 @@ mod tests {
         reg.load(&kv, &mut e, 0);
         assert_eq!((reg.restored, reg.unreadable().count()), (recs.len(), 0));
         let before = devices(&e);
-        reg.flush(&kv, &e, SWEEP_MS - 1, false);
+        reg.flush(&kv, &mut e, SWEEP_MS - 1, false);
         assert_eq!(records(&kv), recs, "nothing before the sweep");
-        reg.flush(&kv, &e, SWEEP_MS, false);
+        reg.flush(&kv, &mut e, SWEEP_MS, false);
         assert_eq!(reg.writes as usize, recs.len());
         let after = records(&kv);
         assert!(after.iter().all(|(_, v)| v[0] == record::MAGIC));
@@ -689,7 +749,7 @@ mod tests {
         let (mut e2, mut reg2) = (engine(), Registry::default());
         reg2.load(&kv, &mut e2, 0);
         assert!(devices(&e2) == before);
-        reg2.flush(&kv, &e2, 2 * SWEEP_MS, true);
+        reg2.flush(&kv, &mut e2, 2 * SWEEP_MS, true);
         assert_eq!(reg2.writes, 0);
     }
 
@@ -707,7 +767,7 @@ mod tests {
             reg.load(&kv, &mut e, 0);
             let before = devices(&e);
             flash.0.lock().unwrap().budget = Some(budget);
-            reg.flush(&kv, &e, SWEEP_MS, false);
+            reg.flush(&kv, &mut e, SWEEP_MS, false);
             flash.0.lock().unwrap().budget = None;
             drop(kv);
             let kv = Mutex::new(Store::open(Box::new(flash.clone())).unwrap());
@@ -717,7 +777,7 @@ mod tests {
             reg2.load(&kv, &mut e2, 0);
             assert_eq!(reg2.restored, recs.len(), "cut after {budget} B: {compact} compact");
             assert!(devices(&e2) == before, "cut after {budget} B");
-            reg2.flush(&kv, &e2, SWEEP_MS, false);
+            reg2.flush(&kv, &mut e2, SWEEP_MS, false);
             assert_eq!(reg2.errors, 0);
             assert!(records(&kv).iter().all(|(_, v)| v[0] == record::MAGIC), "cut after {budget} B");
         }
@@ -740,10 +800,10 @@ mod tests {
         let id = &recs[i].0[DEV.len()..];
         e.on_device_joined(u64::from_str_radix(&id[3..], 16).unwrap(), 0x1001, 1);
         reg.note(&e.drain_events(), 1);
-        reg.flush(&kv, &e, SWEEP_MS + 10, true);
+        reg.flush(&kv, &mut e, SWEEP_MS + 10, true);
         assert!(records(&kv) == recs, "kept");
         assert!(reg.release(id));
-        reg.flush(&kv, &e, SWEEP_MS + 20, true);
+        reg.flush(&kv, &mut e, SWEEP_MS + 20, true);
         let after = records(&kv);
         assert_eq!(after[i].1[0], record::MAGIC, "replaced");
         assert!(after.iter().enumerate().all(|(j, r)| j == i || *r == recs[j]));
@@ -760,7 +820,7 @@ mod tests {
         let kv = Mutex::new(Store::volatile());
         reg.load(&kv, &mut e, 0);
         e.on_device_joined(0x00124B0000000001, 0x1001, 1);
-        reg.flush(&kv, &e, 2, true);
+        reg.flush(&kv, &mut e, 2, true);
         let later = [record::MAGIC, record::FORMAT + 1, 0, 1, 2];
         let (b, c) = ("dev/zb:00124b0000000002", "dev/zb:00124b0000000003");
         kv::with(&kv, |s| s.put(b, &later).and_then(|()| s.put(c, br#"{"v":1,"id":"#))).unwrap();
@@ -772,21 +832,286 @@ mod tests {
         assert_eq!((reg.restored, reg.unloaded_device("zb:00124b0000000003")), (1, Some(listed[1].1)));
         assert_eq!(reg.unloaded_device("zb:00124b0000000001"), None, "loaded");
         for t in [SWEEP_MS + 10, 2 * SWEEP_MS + 10] {
-            reg.flush(&kv, &e, t, true);
+            reg.flush(&kv, &mut e, t, true);
             assert_eq!(kv::with(&kv, |s| s.get(b)).as_deref(), Some(&later[..]), "kept");
             assert!(kv::with(&kv, |s| s.get(c)).is_some(), "kept");
         }
         e.on_device_joined(0x00124B0000000002, 0x1002, 3 * SWEEP_MS);
         reg.note(&e.drain_events(), 3 * SWEEP_MS);
-        reg.flush(&kv, &e, 3 * SWEEP_MS + FLUSH_MS, false);
+        reg.flush(&kv, &mut e, 3 * SWEEP_MS + FLUSH_MS, false);
         assert_eq!(kv::with(&kv, |s| s.get(b)).as_deref(), Some(&later[..]), "kept: not paired again");
         assert!(reg.release("zb:00124b0000000002") && !reg.release("zb:00124b0000000001"));
-        reg.flush(&kv, &e, 3 * SWEEP_MS + 2 * FLUSH_MS, true);
+        reg.flush(&kv, &mut e, 3 * SWEEP_MS + 2 * FLUSH_MS, true);
         assert!(decode(&kv::with(&kv, |s| s.get(b)).unwrap()).is_ok(), "replaced");
         assert_eq!(reg.unreadable().count(), 1);
         kv::with(&kv, |s| s.put("st/zb:00124b0000000003", b"{}")).unwrap();
         reg.forget(&kv, "zb:00124b0000000003").unwrap();
         assert_eq!(kv::with(&kv, |s| s.keys("dev/").len() + s.keys("st/zb:00124b0000000003").len()), 2, "deleted");
         assert_eq!((reg.unreadable().count(), reg.unloaded_device("zb:00124b0000000003")), (0, None));
+    }
+}
+
+/// The engine's knowledge out of RAM with the host store as its records
+/// (`hub_devices::know`, `Resources::cold_cache`).
+#[cfg(all(test, feature = "cold-data"))]
+mod cold_tests {
+    use std::sync::{Arc, Mutex};
+
+    use hub_devices::hub::HubConfig;
+    use hub_devices::resolve::MemoryCatalog;
+    use hub_devices::testutil::sim::{Sim, SimDevice};
+    use hub_devices::transport::MockTransport;
+    use hub_devices::zcl::{TypedValue, ZclType, ZclValue};
+    use hub_devices::zdo::LogicalType;
+    use hub_store::{MemFlash, Store};
+
+    use super::*;
+
+    const T0: Millis = 1_795_089_600_000;
+    const TH: u64 = 0x5A52_5300_0001_0003;
+
+    fn sensors(n: u64) -> Vec<SimDevice> {
+        (0..n)
+            .map(|i| {
+                SimDevice::new(
+                    TH + i,
+                    0x1003 + i as u16,
+                    LogicalType::EndDevice,
+                    true,
+                    0x1234,
+                )
+                .endpoint(
+                    1,
+                    0x0104,
+                    0x0302,
+                    &[0x0000, 0x0001, 0x0003, 0x0402, 0x0405],
+                    &[],
+                )
+                .basic("zigbee-rs", "SIM-TH", 3)
+                .attr(
+                    1,
+                    0x0000,
+                    0x4000,
+                    TypedValue::new(ZclType::CHAR_STR, ZclValue::String("1.0".into())),
+                )
+                .attr(
+                    1,
+                    0x0402,
+                    0x0000,
+                    TypedValue::new(ZclType::I16, ZclValue::Int(2150)),
+                )
+            })
+            .collect()
+    }
+
+    /// The store's region, shared with the test (which cuts its power).
+    #[derive(Clone)]
+    struct Shared(Arc<Mutex<MemFlash>>);
+
+    impl hub_store::Flash for Shared {
+        fn sector_size(&self) -> u32 {
+            self.0.lock().unwrap().sector_size()
+        }
+        fn sectors(&self) -> u32 {
+            self.0.lock().unwrap().sectors()
+        }
+        fn read(&mut self, offset: u32, buf: &mut [u8]) -> std::io::Result<()> {
+            self.0.lock().unwrap().read(offset, buf)
+        }
+        fn write(&mut self, offset: u32, data: &[u8]) -> std::io::Result<()> {
+            self.0.lock().unwrap().write(offset, data)
+        }
+        fn erase(&mut self, sector: u32) -> std::io::Result<()> {
+            self.0.lock().unwrap().erase(sector)
+        }
+    }
+
+    /// An engine keeping `cache` devices' knowledge, reading the others'
+    /// from `kv`, with the registry loaded from it.
+    fn start(
+        kv: &Arc<Mutex<Store>>,
+        cache: usize,
+        now: Millis,
+    ) -> (Engine<MockTransport>, Registry) {
+        let cfg = HubConfig {
+            cold_cache: Some(cache),
+            ..HubConfig::default()
+        };
+        let mut e = Engine::new(
+            MockTransport::default(),
+            cfg,
+            Box::new(MemoryCatalog::default()),
+        );
+        let store: Arc<dyn KvStore> = kv.clone();
+        e.set_device_records(Box::new(StoreRecords(store)));
+        let mut reg = Registry::default();
+        reg.load(&**kv, &mut e, now);
+        (e, reg)
+    }
+
+    /// The app's round: events to the registry, its flush, the cache trim.
+    fn settle(kv: &Mutex<Store>, e: &mut Engine<MockTransport>, reg: &mut Registry, now: Millis) {
+        reg.note(&e.drain_events(), now);
+        if reg.flush(kv, e, now, true) && e.cold_over() {
+            for id in e.trim_cold() {
+                reg.mark(id, now);
+            }
+        }
+    }
+
+    fn joined(kv: &Arc<Mutex<Store>>, n: u64) -> (Engine<MockTransport>, Registry, Sim) {
+        let (mut e, mut reg) = start(kv, 1, T0);
+        let mut sim = Sim {
+            devices: sensors(n),
+            ..Sim::default()
+        };
+        for i in 0..n {
+            sim.join(&mut e, TH + i, T0 + i * 100);
+            settle(kv, &mut e, &mut reg, T0 + i * 100 + 50);
+        }
+        (e, reg, sim)
+    }
+
+    #[test]
+    fn knowledge_leaves_ram_once_stored_and_comes_back_from_the_record() {
+        let kv = Arc::new(Mutex::new(
+            Store::open(Box::new(MemFlash::new(64, 4096))).unwrap(),
+        ));
+        let (mut e, mut reg, sim) = joined(&kv, 4);
+        let st = e.cold_stats();
+        assert!(st.resident <= 1 && st.evictions >= 3, "{st:?}");
+        // Sweeps, reports: nothing read back, nothing written again.
+        let writes = reg.writes;
+        for k in 1..4 {
+            let ind = sim.devices[1].report(
+                1,
+                0x0402,
+                None,
+                &[(
+                    0x0000,
+                    TypedValue::new(ZclType::I16, ZclValue::Int(2000 + k)),
+                )],
+            );
+            e.on_aps_indication(ind, T0 + k as u64 * SWEEP_MS);
+            settle(&kv, &mut e, &mut reg, T0 + k as u64 * SWEEP_MS + 10);
+        }
+        assert_eq!(reg.writes, writes, "{:?}", e.cold_stats());
+        assert_eq!(
+            (e.cold_stats().loads, e.cold_stats().reads),
+            (st.loads, st.reads)
+        );
+        // A rename (the record's other part) while its knowledge is out:
+        // written, the knowledge read back for it.
+        let id = hub_devices::hub::zigbee_id(TH + 2);
+        assert!(!e.device(&id).unwrap().know.resident());
+        e.device_mut(&id).unwrap().user_name = Some("Hall".into());
+        settle(&kv, &mut e, &mut reg, T0 + 5 * SWEEP_MS);
+        assert_eq!(reg.writes, writes + 1);
+        let stored = decode(&kv::get(&*kv, &format!("{DEV}{id}")).unwrap()).unwrap();
+        assert_eq!(stored.user_name.as_deref(), Some("Hall"));
+        assert!(
+            stored.fp.endpoints[0].in_clusters.contains(&0x0402),
+            "knowledge kept"
+        );
+        // And not again at the next sweep.
+        settle(&kv, &mut e, &mut reg, T0 + 6 * SWEEP_MS);
+        assert_eq!(reg.writes, writes + 1);
+
+        // A restart: one record at a time, the knowledge out again at once.
+        let (e2, reg2) = start(&kv, 1, T0 + 7 * SWEEP_MS);
+        assert_eq!(reg2.restored, 4);
+        assert!(e2.cold_stats().resident <= 1, "{:?}", e2.cold_stats());
+        // As before the restart, but what a restart does not keep.
+        let record = |d: &hub_devices::device::Device| {
+            let mut r = d.record();
+            for k in ["last_seen", "lqi", "rssi"] {
+                r[k] = serde_json::Value::Null;
+            }
+            r
+        };
+        for d in e.devices() {
+            let d2 = e2.device(&d.id).unwrap();
+            assert_eq!(record(d2), record(d));
+            assert_eq!(DeviceSnapshot::of(d2), DeviceSnapshot::of(d));
+        }
+    }
+
+    /// A power cut while a device's record is written: the knowledge stays
+    /// in RAM (the store does not hold it), and after the restart the
+    /// device is back from its previous record or its new one.
+    #[test]
+    fn a_power_cut_while_a_record_is_rewritten_loses_neither() {
+        let flash = Shared(Arc::new(Mutex::new(MemFlash::new(16, 4096))));
+        let kv = Arc::new(Mutex::new(Store::open(Box::new(flash.clone())).unwrap()));
+        let (e, mut reg, _) = joined(&kv, 2);
+        reg.flush(&*kv, &mut { e }, T0 + SWEEP_MS, true);
+        drop(kv);
+        let base = flash.0.lock().unwrap().clone();
+        let id = hub_devices::hub::zigbee_id(TH);
+        let mut outcomes = (0, 0);
+        for budget in (0..1200).step_by(11) {
+            let flash = Shared(Arc::new(Mutex::new(base.clone())));
+            let kv = Arc::new(Mutex::new(Store::open(Box::new(flash.clone())).unwrap()));
+            let (mut e, mut reg) = start(&kv, 0, T0 + 2 * SWEEP_MS);
+            assert!(!e.device(&id).unwrap().know.resident());
+            // A firmware update of the device: its record changes.
+            let mut sim = Sim {
+                devices: sensors(2),
+                ..Sim::default()
+            };
+            sim.devices[0].attrs.insert(
+                (1, 0, 0x4000, None),
+                TypedValue::new(ZclType::CHAR_STR, ZclValue::String("2.0".into())),
+            );
+            e.refresh_identity(&id, true, T0 + 2 * SWEEP_MS);
+            sim.run(&mut e, T0 + 2 * SWEEP_MS);
+            assert_eq!(
+                e.device(&id).unwrap().k().fp.sw_build_id.as_deref(),
+                Some("2.0")
+            );
+            flash.0.lock().unwrap().budget = Some(budget);
+            settle(&kv, &mut e, &mut reg, T0 + 2 * SWEEP_MS + 10);
+            let cut = flash.0.lock().unwrap().budget == Some(0);
+            if cut {
+                // Not stored: kept in RAM.
+                assert!(e.device(&id).unwrap().know.resident(), "budget {budget}");
+                assert!(e.trim_cold().contains(&id), "budget {budget}");
+            }
+            // Power back.
+            flash.0.lock().unwrap().budget = None;
+            let bytes = flash.0.lock().unwrap().clone();
+            let kv = Arc::new(Mutex::new(
+                Store::open(Box::new(Shared(Arc::new(Mutex::new(bytes))))).unwrap(),
+            ));
+            let (mut e2, reg2) = start(&kv, 0, T0 + 3 * SWEEP_MS);
+            assert_eq!(reg2.restored, 2, "budget {budget}");
+            assert_eq!(reg2.unreadable_count(), 0, "budget {budget}");
+            let sw = e2.device(&id).unwrap().k().fp.sw_build_id.clone();
+            match sw.as_deref() {
+                Some("1.0") => outcomes.0 += 1,
+                Some("2.0") => outcomes.1 += 1,
+                other => panic!("budget {budget}: {other:?}"),
+            }
+            assert_eq!(e2.cold_stats().failed, 0);
+            // It works: its report updates its state.
+            let ind = sim.devices[0].report(
+                1,
+                0x0402,
+                None,
+                &[(0x0000, TypedValue::new(ZclType::I16, ZclValue::Int(1999)))],
+            );
+            e2.on_aps_indication(ind, T0 + 3 * SWEEP_MS + 10);
+            let uid = format!("{id}:1:temperature");
+            assert_eq!(
+                e2.state_of(&uid).unwrap()["state"],
+                serde_json::json!(19.99),
+                "budget {budget}"
+            );
+            if !cut {
+                break;
+            }
+        }
+        assert!(outcomes.0 > 3, "{outcomes:?}");
+        assert!(outcomes.1 >= 1, "{outcomes:?}");
     }
 }

@@ -202,7 +202,8 @@ pub(crate) fn to_fetch<'a, T: ZigbeeTransport>(
 /// The device's shards (those the manifest lists) not checked yet under
 /// catalog `version`: all of them under an older one.
 fn unchecked(store: &CatalogStore, d: &Device, version: u64) -> Vec<u8> {
-    let all = shards_of(store, &fingerprint_keys(&d.fp));
+    // The identity in RAM gives the index keys: no record read per tick.
+    let all = shards_of(store, &d.ident().index_keys());
     if d.refused_version != version {
         return all;
     }
@@ -227,7 +228,7 @@ fn shard_targets<'a, T: ZigbeeTransport>(
 ) -> impl Iterator<Item = &'a Device> + 'a {
     hub.devices().filter(move |d| {
         d.interview == InterviewStep::Done
-            && (d.fp.model_id.is_some() || d.fp.gp.is_some())
+            && (d.ident().model_id().is_some() || d.ident().gp().is_some())
             && (d.resolution.layers.iter().all(|l| matches!(l.source, LayerSource::Generic | LayerSource::Fetched))
                 || recheck(store, d, version))
     })
@@ -759,7 +760,7 @@ impl CatalogService {
             Some(id) => {
                 vec![(
                     id.to_string(),
-                    hub.device(id).ok_or_else(|| err("not_found", format!("no device {id}")))?.fp.clone(),
+                    hub.device(id).ok_or_else(|| err("not_found", format!("no device {id}")))?.k().fp.clone(),
                     None,
                     None,
                 )]
@@ -770,7 +771,7 @@ impl CatalogService {
                         matches!(l.source, LayerSource::Catalog | LayerSource::Fetched | LayerSource::User)
                     });
                     let runs = top.filter(|l| l.source == LayerSource::Fetched).map(|l| l.id.to_string());
-                    (d.id.clone(), d.fp.clone(), top.map(|l| (l.score.unwrap_or(u32::MAX), l.priority)), runs)
+                    (d.id.clone(), d.k().fp.clone(), top.map(|l| (l.score.unwrap_or(u32::MAX), l.priority)), runs)
                 })
                 .collect(),
         };
@@ -1060,12 +1061,12 @@ impl CatalogService {
         if self.store.busy || matches!(self.upload, Some(Upload::Bank(_))) {
             return Err(err("busy", "a bank is being installed: wait for it to end, or stop it (catalog/abort)"));
         }
-        let wanted: Vec<(hub_devices::fingerprint::Fingerprint, String)> = hub
-            .devices()
-            .flat_map(|d| {
-                d.resolution.layers.iter().filter(|l| l.source == LayerSource::Catalog).map(|l| (d.fp.clone(), l.id.to_string()))
-            })
-            .collect();
+        let mut wanted: Vec<(hub_devices::fingerprint::Fingerprint, String)> = Vec::new();
+        for d in hub.devices() {
+            for l in d.resolution.layers.iter().filter(|l| l.source == LayerSource::Catalog) {
+                wanted.push((d.k().fp.clone(), l.id.to_string()));
+            }
+        }
         let mut used: Vec<String> = hub
             .devices()
             .flat_map(|d| d.resolution.layers.iter().filter(|l| l.source == LayerSource::Fetched).map(|l| l.id.to_string()))
@@ -1218,7 +1219,7 @@ impl<T: ZigbeeTransport> ApiExtension<T> for CatalogService {
                 match (hub.device(id), &self.store.manifest) {
                     (None, _) => Err(err("not_found", format!("no device {id}"))),
                     (Some(_), None) => Err(err("not_found", "no catalog manifest installed")),
-                    (Some(d), Some(_)) => Ok(fetch_entry(d, shards_of(&self.store, &fingerprint_keys(&d.fp)))),
+                    (Some(d), Some(_)) => Ok(fetch_entry(d, shards_of(&self.store, &d.ident().index_keys()))),
                 }
             }
             _ => return None,

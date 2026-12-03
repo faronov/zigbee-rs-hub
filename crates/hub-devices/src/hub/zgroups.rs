@@ -1453,7 +1453,9 @@ impl<T: ZigbeeTransport> Hub<T> {
         if d.gp.is_some() {
             return Vec::new();
         }
-        let ikea = super::ikea::group_only(&d.fp).then_some(super::ikea::HUB_GROUPS);
+        let i = d.ident();
+        let ikea = super::ikea::group_only_of(i.model_id(), i.sw_build_id())
+            .then_some(super::ikea::HUB_GROUPS);
         let defs = d.resolution.configure.iter().filter_map(|op| match op {
             ConfigureOp::Group { ep, group } => ep
                 .is_none_or(|e| e == self.cfg.hub_endpoint)
@@ -1485,8 +1487,8 @@ impl<T: ZigbeeTransport> Hub<T> {
             return;
         }
         for d in self.devices.values_mut() {
-            if d.configure
-                .done
+            if d.k()
+                .configure_done
                 .iter()
                 .any(|(k, ok)| !ok && k.starts_with("group:"))
             {
@@ -1708,7 +1710,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             .filter(|d| d.ieee().is_some())
             .ok_or_else(|| ApiError::new("not_found", format!("no Zigbee device {dev}")))?;
         let ep = num(v, "endpoint").map(|e| e as u8);
-        if let Some(e) = ep.filter(|e| d.fp.endpoint(*e).is_none()) {
+        if let Some(e) = ep.filter(|e| d.ident().ep(*e).is_none()) {
             return Err(bad(format!("{dev} has no endpoint {e}")));
         }
         Ok((dev, ep))
@@ -1720,7 +1722,27 @@ impl<T: ZigbeeTransport> Hub<T> {
             .get(dev)
             .filter(|d| d.ieee().is_some())
             .map_or(Vec::new(), |d| {
-                d.fp.endpoints
+                // Groups and Scenes: known from the identity in RAM (no
+                // record read).
+                #[cfg(feature = "cold-data")]
+                {
+                    let flag = match cluster {
+                        cl::GROUPS => Some(crate::know::Ep::GROUPS),
+                        cl::SCENES => Some(crate::know::Ep::SCENES),
+                        _ => None,
+                    };
+                    if let Some(f) = flag {
+                        return d
+                            .ident()
+                            .eps()
+                            .filter(|e| ep.is_none_or(|x| x == e.ep) && e.has(f))
+                            .map(|e| e.ep)
+                            .collect();
+                    }
+                }
+                d.k()
+                    .fp
+                    .endpoints
                     .iter()
                     .filter(|e| ep.is_none_or(|x| x == e.ep) && e.in_clusters.contains(&cluster))
                     .map(|e| e.ep)
@@ -1876,10 +1898,8 @@ impl<T: ZigbeeTransport> Hub<T> {
                     ));
                 }
             }
-            let e = self.devices[&dev]
-                .fp
-                .endpoint(ep)
-                .ok_or_else(|| bad("missing endpoint"))?;
+            let k = self.devices[&dev].k();
+            let e = k.fp.endpoint(ep).ok_or_else(|| bad("missing endpoint"))?;
             if let Some(c) = clusters
                 .iter()
                 .find(|c| !e.in_clusters.contains(c) && !e.out_clusters.contains(c))
@@ -2024,27 +2044,28 @@ impl<T: ZigbeeTransport> Hub<T> {
         Ok(match kind {
             "groups/list" => J::Array(self.groups_list()),
             // The pickers of the web UI: every Zigbee endpoint's clusters.
-            "groups/endpoints" => self
-                .devices
-                .values()
-                .filter(|d| d.ieee().is_some())
-                .flat_map(|d| {
-                    d.fp.endpoints.iter().filter(|e| e.profile != crate::zcl::PROFILE_GP).map(move |e| {
-                        json!({"device": d.id, "endpoint": e.ep, "in": e.in_clusters, "out": e.out_clusters})
-                    })
-                })
-                .collect(),
+            "groups/endpoints" => {
+                let mut out = Vec::new();
+                for d in self.devices.values().filter(|d| d.ieee().is_some()) {
+                    let k = d.k();
+                    for e in
+                        k.fp.endpoints
+                            .iter()
+                            .filter(|e| e.profile != crate::zcl::PROFILE_GP)
+                    {
+                        out.push(json!({"device": d.id, "endpoint": e.ep, "in": e.in_clusters, "out": e.out_clusters}));
+                    }
+                }
+                J::Array(out)
+            }
             "groups/create" => {
                 let id = opt_num(v, "group", 0xFFFF)?.map(|g| g as u16);
                 let hub = v["hub_member"] != false;
                 self.group_create(text(v, "name")?, id, hub, now)?
             }
-            "groups/update" => self.group_update(
-                gid()?,
-                v["name"].as_str(),
-                v["hub_member"].as_bool(),
-                now,
-            )?,
+            "groups/update" => {
+                self.group_update(gid()?, v["name"].as_str(), v["hub_member"].as_bool(), now)?
+            }
             "groups/delete" => {
                 self.group_delete(gid()?, v["force"] == true, now)?;
                 J::Null
@@ -2116,7 +2137,12 @@ impl<T: ZigbeeTransport> Hub<T> {
             }
             "bindings/create" => self.binding_change(v, false, now)?,
             "bindings/delete" => self.binding_change(v, true, now)?,
-            _ => return Err(ApiError::new("invalid_format", format!("unknown request {kind}"))),
+            _ => {
+                return Err(ApiError::new(
+                    "invalid_format",
+                    format!("unknown request {kind}"),
+                ));
+            }
         })
     }
 

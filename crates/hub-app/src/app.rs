@@ -241,6 +241,11 @@ pub struct AppConfig {
     /// Frames each device keeps for its diagnostics
     /// (`Resources::diag_frames`).
     pub diag_frames: usize,
+    /// Devices whose interview knowledge stays in RAM; the others' is read
+    /// from their stored record when needed (`Resources::cold_cache`;
+    /// `None`: every device's; feature `cold-data`).
+    #[cfg(feature = "cold-data")]
+    pub cold_cache: Option<usize>,
     /// Joining opens only with this much internal heap free
     /// ([`Platform::heap`](crate::Platform::heap); `Resources::join_min_free`):
     /// a new device's records and models come out of it.
@@ -273,6 +278,8 @@ impl Default for AppConfig {
             health_eval_s: 60,
             max_devices: None,
             diag_frames: hub_devices::device::DIAG_FRAMES,
+            #[cfg(feature = "cold-data")]
+            cold_cache: None,
             join_min_free: None,
         }
     }
@@ -351,6 +358,9 @@ pub struct AppStatus {
     /// Stored registry records kept because they could not be read or
     /// decoded: how many, the first [`UNREADABLE_LISTED`] (key, why).
     pub registry_unreadable: (usize, Vec<(String, String)>),
+    /// The engine's knowledge cache, with [`AppConfig::cold_cache`].
+    #[cfg(feature = "cold-data")]
+    pub knowledge: Option<hub_devices::know::ColdStats>,
     /// APS outcome counters.
     pub aps: ApsCounters,
     /// The hub endpoint is registered with the NCP.
@@ -894,15 +904,30 @@ impl Runner {
                 }
                 _ => (Box::new(builtin), None),
             };
+        // `HUB_COLD_STRESS=1 cargo test --features cold-data`: every app of
+        // the tests with its devices' knowledge out of RAM whenever their
+        // records hold it.
+        #[cfg(all(test, feature = "cold-data"))]
+        let cfg = AppConfig {
+            cold_cache: if std::env::var_os("HUB_COLD_STRESS").is_some() { Some(0) } else { cfg.cold_cache },
+            ..cfg
+        };
         let hub_cfg = HubConfig {
             tz_offset_s: cfg.tz_offset_s,
             max_devices: cfg.max_devices,
             diag_frames: cfg.diag_frames,
+            #[cfg(feature = "cold-data")]
+            cold_cache: cfg.cold_cache,
             ..HubConfig::default()
         };
         let mut transport = CoordTransport::new(coord, net.clone());
         transport.records = Some(records.clone());
         let mut engine = Engine::new(transport, hub_cfg, catalog);
+        #[cfg(feature = "cold-data")]
+        if cfg.cold_cache.is_some() {
+            let kv: Arc<dyn hub_store::KvStore> = records.clone();
+            engine.set_device_records(Box::new(crate::registry::StoreRecords(kv)));
+        }
         engine.set_schema_decoder(Box::new(ZdefSchemaDecoder));
         // Without the OTA server, OTA cluster commands take the engine's
         // generic path (a requested Default Response, no OTA answer).
@@ -1089,7 +1114,7 @@ impl Runner {
             self.after(&mut next_tick);
         }
         let now = self.now();
-        self.registry.flush(&*self.records, &self.engine, now, true);
+        self.registry.flush(&*self.records, &mut self.engine, now, true);
         self.last.flush(&*self.records, &self.engine, now, true);
         self.removed.flush(&*self.records, now);
         // The coordinator (its pump) stops with the engine.
@@ -1440,7 +1465,7 @@ impl Runner {
                     && let Some(head) = admin::head(&text)
                 {
                     if matches!(head.ty.as_str(), "hub/reboot" | "hub/mode/set") {
-                        self.registry.flush(&*self.records, &self.engine, now, true);
+                        self.registry.flush(&*self.records, &mut self.engine, now, true);
                         self.last.flush(&*self.records, &self.engine, now, true);
                         self.removed.flush(&*self.records, now);
                     }
@@ -1717,8 +1742,8 @@ impl Runner {
                         nwk: d.nwk(),
                         id: d.id.clone(),
                         name: d.user_name.clone().or_else(|| d.model()),
-                        router: d.fp.logical_type == Some(hub_devices::zdo::LogicalType::Router),
-                        end_device: d.fp.logical_type == Some(hub_devices::zdo::LogicalType::EndDevice),
+                        router: d.ident().logical_type() == Some(hub_devices::zdo::LogicalType::Router),
+                        end_device: d.ident().logical_type() == Some(hub_devices::zdo::LogicalType::EndDevice),
                     })
                 })
                 .collect()
@@ -1727,7 +1752,8 @@ impl Runner {
         let sessions = self.sinks.len();
         let app_facts = || {
             let a = status.lock().unwrap().clone();
-            serde_json::json!({
+            #[cfg_attr(not(feature = "cold-data"), allow(unused_mut))]
+            let mut v = serde_json::json!({
                 "devices": a.devices,
                 "sessions": sessions,
                 "restored": a.restored,
@@ -1740,7 +1766,17 @@ impl Runner {
                 "last_values": [a.last_values.0, a.last_values.1, a.last_values.2, a.last_values.3],
                 "aps": {"accepted": a.aps.accepted, "busy": a.aps.busy, "failed": a.aps.failed,
                     "delivered": a.aps.delivered, "not_delivered": a.aps.not_delivered, "unconfirmed": a.aps.unconfirmed},
-            })
+            });
+            // API 1.11, without PSRAM: devices whose interview knowledge is
+            // in RAM, the cache, the records read back.
+            #[cfg(feature = "cold-data")]
+            if let Some(k) = a.knowledge {
+                v["knowledge"] = serde_json::json!({
+                    "in_ram": k.resident, "cache": k.cache, "loads": k.loads, "reads": k.reads,
+                    "failed": k.failed, "evictions": k.evictions,
+                });
+            }
+            v
         };
         // The engine's order (by id, `zb:` and the IEEE in hex) keeps pages
         // stable.
@@ -1751,7 +1787,7 @@ impl Runner {
                     Some(crate::health::Member {
                         ieee: d.ieee()?,
                         id: d.id.clone(),
-                        role: match d.fp.logical_type {
+                        role: match d.ident().logical_type() {
                             Some(hub_devices::zdo::LogicalType::Router) => "router",
                             Some(hub_devices::zdo::LogicalType::EndDevice) => "end_device",
                             _ => "unknown",
@@ -2274,7 +2310,7 @@ impl Runner {
         }
         a.groups = self.engine.zg_merge_groups(&b.groups, now);
         let errors = self.registry.errors;
-        self.registry.flush(&*self.records, &self.engine, now, true);
+        self.registry.flush(&*self.records, &mut self.engine, now, true);
         self.note_unsaved();
         let open = kv::with(&*self.records, |s| s.gate()) == hub_store::Gate::Open;
         a.stored = self.registry.loaded && open && self.registry.errors == errors;
@@ -2339,7 +2375,15 @@ impl Runner {
         }
         self.pump_automations();
         self.note_removed(now);
-        self.registry.flush(&*self.records, &self.engine, now, false);
+        let _stored = self.registry.flush(&*self.records, &mut self.engine, now, false);
+        #[cfg(feature = "cold-data")]
+        if _stored && self.engine.cold_over() {
+            // Devices whose record now holds their knowledge: out of RAM;
+            // the record of others beyond the cache is written first.
+            for id in self.engine.trim_cold() {
+                self.registry.mark(id, now);
+            }
+        }
         self.note_unsaved();
         self.last.flush(&*self.records, &self.engine, now, false);
         self.removed.flush(&*self.records, now);
@@ -2350,6 +2394,10 @@ impl Runner {
         st.restored = self.registry.restored;
         st.registry_writes = self.registry.writes;
         st.registry_errors = self.registry.errors;
+        #[cfg(feature = "cold-data")]
+        {
+            st.knowledge = self.engine.cfg.cold_cache.map(|_| self.engine.cold_stats());
+        }
         // Records become unreadable at a load, readable one at a time.
         let n = self.registry.unreadable_count();
         if st.registry_unreadable.0 != n {

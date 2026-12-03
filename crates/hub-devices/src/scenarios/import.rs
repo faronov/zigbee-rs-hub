@@ -51,10 +51,10 @@ fn imported(dev: &SimDevice) -> ImportedDevice {
         nwk: dev.nwk,
         name: Some(format!(
             "{} at the source",
-            d.fp.model_id.clone().unwrap_or_default()
+            d.k().fp.model_id.clone().unwrap_or_default()
         )),
-        fp: d.fp.clone(),
-        node_desc: d.node_desc,
+        fp: d.k().fp.clone(),
+        node_desc: d.k().node_desc,
         attrs: Vec::new(),
         partial: false,
     }
@@ -121,7 +121,7 @@ fn a_mains_device_is_probed_and_verified_without_reconfigure() {
     assert_eq!(d.imported, 0, "verified by its answer");
     assert_eq!(d.record()["interview"], "complete");
     assert!(
-        d.configure.hash.is_some(),
+        d.k().configure_hash.is_some(),
         "the previous coordinator's configure is taken as done"
     );
     assert_eq!(binds(&sim), 0, "same coordinator IEEE: no binds");
@@ -400,8 +400,8 @@ fn an_unfinished_source_interview_is_interviewed_when_heard_from() {
             "{case}"
         );
         assert_eq!(dev.record()["interview"], "complete", "{case}");
-        assert_eq!(dev.fp.endpoints[0].in_clusters.len(), 3, "{case}");
-        assert_eq!(dev.fp.model_id.as_deref(), Some("SIM-PLUG"), "{case}");
+        assert_eq!(dev.k().fp.endpoints[0].in_clusters.len(), 3, "{case}");
+        assert_eq!(dev.k().fp.model_id.as_deref(), Some("SIM-PLUG"), "{case}");
         assert_eq!(dev.user_name.as_deref(), Some("SIM-PLUG at the source"));
     }
     assert!(!imported(&p).incomplete());
@@ -484,7 +484,7 @@ fn an_unfinished_mains_record_is_probed_with_active_ep_req_and_interviewed() {
             (dev.interview, dev.imported, dev.interview_partial),
             (InterviewStep::Done, 0, false)
         );
-        assert_eq!(dev.fp.endpoints[0].in_clusters.len(), 3);
+        assert_eq!(dev.k().fp.endpoints[0].in_clusters.len(), 3);
     }
     // Silent: as many probes as any other, all Active_EP_req (the
     // availability check's Basic reads aside).

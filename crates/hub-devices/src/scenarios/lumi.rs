@@ -101,13 +101,13 @@ fn a_lumi_switch_that_never_answers_completes_from_its_model() {
             hub.diagnostics(SWITCH_ID).unwrap()["interview_quirk"],
             "lumi"
         );
-        assert_eq!(d.fp.model_id.as_deref(), Some("lumi.sensor_switch"));
-        assert_eq!(d.fp.manufacturer_name.as_deref(), Some("LUMI"));
-        assert_eq!(d.fp.mfr_code, Some(0x1037));
+        assert_eq!(d.k().fp.model_id.as_deref(), Some("lumi.sensor_switch"));
+        assert_eq!(d.k().fp.manufacturer_name.as_deref(), Some("LUMI"));
+        assert_eq!(d.k().fp.mfr_code, Some(0x1037));
         assert!(d.sleepy());
         assert_eq!(d.record()["power"], "battery");
-        assert_eq!(d.fp.endpoints.len(), 1);
-        let e = &d.fp.endpoints[0];
+        assert_eq!(d.k().fp.endpoints.len(), 1);
+        let e = &d.k().fp.endpoints[0];
         assert_eq!((e.ep, e.profile, e.device_id), (1, 0x0104, 0x0104));
         assert_eq!(
             (&e.in_clusters[..], &e.out_clusters[..]),
@@ -149,8 +149,8 @@ fn the_lumi_quirk_is_skipped_when_the_definition_needs_binds() {
     sim.run(&mut hub, T0 + 25_000);
     let d = hub.device(SWITCH_ID).unwrap();
     assert_eq!(d.interview, InterviewStep::NodeDesc);
-    assert!(d.fp.endpoints.iter().all(crate::hub::is_stub));
-    assert_eq!(d.fp.manufacturer_name, None);
+    assert!(d.k().fp.endpoints.iter().all(crate::hub::is_stub));
+    assert_eq!(d.k().fp.manufacturer_name, None);
     assert!(hub.diagnostics(SWITCH_ID).unwrap()["interview_quirk"].is_null());
 }
 
@@ -237,7 +237,7 @@ fn an_unsolicited_basic_report_fills_the_identity() {
     );
     sim.join(&mut hub, PLUG, T0);
     let d = hub.device(id).unwrap();
-    assert_eq!(d.fp.model_id, None);
+    assert_eq!(d.k().fp.model_id, None);
     assert!(!d.resolution.layers.iter().any(|l| l.id == "innr/sp-120"));
 
     let s = sim.dev(PLUG).clone();
@@ -253,9 +253,9 @@ fn an_unsolicited_basic_report_fills_the_identity() {
     );
     hub.on_aps_indication(ind, T0 + 10_000);
     let d = hub.device(id).unwrap();
-    assert_eq!(d.fp.model_id.as_deref(), Some("SP 120"));
-    assert_eq!(d.fp.manufacturer_name.as_deref(), Some("innr"));
-    assert_eq!(d.fp.app_version, Some(7));
+    assert_eq!(d.k().fp.model_id.as_deref(), Some("SP 120"));
+    assert_eq!(d.k().fp.manufacturer_name.as_deref(), Some("innr"));
+    assert_eq!(d.k().fp.app_version, Some(7));
     assert!(d.resolution.layers.iter().any(|l| l.id == "innr/sp-120"));
     assert_eq!(d.record()["model"], "SP 120");
 
@@ -264,7 +264,7 @@ fn an_unsolicited_basic_report_fills_the_identity() {
         T0 + 20_000,
     );
     assert_eq!(
-        hub.device(id).unwrap().fp.model_id.as_deref(),
+        hub.device(id).unwrap().k().fp.model_id.as_deref(),
         Some("SP 120")
     );
 }
@@ -315,7 +315,7 @@ fn a_sleepy_device_that_keeps_failing_a_step_ends_partial() {
     let d = hub.device(id).unwrap();
     assert_eq!(d.record()["interview"], "complete");
     assert!(d.entity(1, "temperature").is_some());
-    assert_eq!(d.fp.endpoints[0].device_id, 0x0302);
+    assert_eq!(d.k().fp.endpoints[0].device_id, 0x0302);
 }
 
 /// The interview reads Basic one attribute per request, the identity
@@ -350,5 +350,5 @@ fn basic_is_read_one_attribute_at_a_time() {
     assert_eq!(reads[1], [0x04, 0x00]);
     let d = hub.device(id).unwrap();
     assert_eq!(d.record()["interview"], "complete");
-    assert_eq!(d.fp.model_id.as_deref(), Some("Lamp"));
+    assert_eq!(d.k().fp.model_id.as_deref(), Some("Lamp"));
 }

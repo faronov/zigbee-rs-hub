@@ -91,7 +91,9 @@ pub(crate) fn report_mfr(
 /// Fills what the interview did not learn as zigbee-herdsman's quirk
 /// does, and the endpoints of [`LAYOUTS`] when only stubs are known.
 fn fill(d: &mut Device) {
-    let fp = &mut d.fp;
+    let mut k = d.k_mut();
+    let k = &mut *k;
+    let fp = &mut k.fp;
     fp.manufacturer_name.get_or_insert_with(|| "LUMI".into());
     fp.mfr_code.get_or_insert(LUMI_MFR);
     // The Node descriptor is unknown: an end device asleep while idle.
@@ -112,14 +114,16 @@ fn fill(d: &mut Device) {
             in_clusters: l.4.to_vec(),
             out_clusters: l.5.to_vec(),
         }];
-        d.active_eps = vec![l.1];
+        k.active_eps = vec![l.1];
     }
 }
 
 /// The resolution needs what a guessed layout cannot give: IAS
 /// enrollment, or binds or reporting a definition asks for.
 fn needs_configure(d: &Device, res: &crate::resolve::Resolution) -> bool {
-    d.fp.endpoints
+    d.k()
+        .fp
+        .endpoints
         .iter()
         .any(|e| e.in_clusters.contains(&cl::IAS_ZONE))
         || res
@@ -143,10 +147,8 @@ impl<T: ZigbeeTransport> Hub<T> {
         let Some(d) = self.devices.get(id) else {
             return false;
         };
-        let known = LAYOUTS
-            .iter()
-            .any(|l| d.fp.model_id.as_deref() == Some(l.0));
-        if !is_lumi(&d.fp)
+        let known = LAYOUTS.iter().any(|l| d.ident().model_id() == Some(l.0));
+        if !d.ident().is_lumi()
             || d.gp.is_some()
             || !(known || final_failure)
             || !matches!(
@@ -164,13 +166,20 @@ impl<T: ZigbeeTransport> Hub<T> {
         let Some(d) = self.devices.get_mut(id) else {
             return false;
         };
-        let saved = (d.fp.clone(), d.active_eps.clone());
+        let saved = {
+            let k = d.k_mut();
+            (k.fp.clone(), k.active_eps.clone())
+        };
         fill(d);
         let d = &self.devices[id];
-        let res = self.resolution_of(d);
+        let k = d.k();
+        let res = self.resolution_with(d, &k);
+        let fp_hash = k.fp.hash();
+        drop(k);
         if needs_configure(d, &res) {
             let d = self.devices.get_mut(id).unwrap();
-            (d.fp, d.active_eps) = saved;
+            let mut k = d.k_mut();
+            (k.fp, k.active_eps) = saved;
             return false;
         }
         self.pending
@@ -186,7 +195,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             self.interview_quirks.push(id.to_string());
         }
         self.note_interview_failed(id, step, now);
-        self.materialize(id, res, now);
+        self.materialize(id, res, fp_hash, now);
         self.start_configure(id, now);
         true
     }
@@ -208,10 +217,8 @@ impl<T: ZigbeeTransport> Hub<T> {
         let client = self
             .devices
             .get(id)
-            .and_then(|d| d.fp.endpoint(ep))
-            .is_some_and(|e| {
-                e.out_clusters.contains(&cl::ON_OFF) && !e.in_clusters.contains(&cl::ON_OFF)
-            });
+            .and_then(|d| d.ident().ep(ep))
+            .is_some_and(|e| e.has(crate::know::Ep::ONOFF_CLIENT));
         if !client {
             return;
         }
