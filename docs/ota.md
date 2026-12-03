@@ -10,24 +10,28 @@ UI's **Updates** tab, the Home Assistant `update` platform and `hubctl
 ota-upload` / `ota-stream` / `ota-make` / `--sim-ota`. The API is in
 [device-support 14.11](device-support.md#1411-ota-upgrade).
 
-**Zigbee OTA is in the 8 MB images only** (decided 2026-11-24): the
-server does not fit the 4 MB image. Measured again 2026-12-03 (local
-builds of the 4 MB features with `-- --features ota`, quad PSRAM): it adds
-77 056 B (3 028 080 B against 2 951 024 B; 81 904 B before its results
-were written as text), more than the 63 KB the 2 944 KiB slot has left
-(octal: 3 029 264 B, 14 608 B over the slot). Most of it is the server
-itself (query, block, page and upgrade-end handling, pacing and the
-transfer state inlined into the app thread's loop: about 18 KB; the
-`ota/*` requests: 12 KB; the rest of `hub-ota`), not its JSON. The lite
-edition's image (classic ESP32) has the Updates tab because its slot has
-room: about 220 KB of its 2 880 KiB left with the server (no MQTT bridge,
-no reader of 0.4.x device records). Cargo features (hub-app, hub-web,
-tbr-hub): `ota` is the server with streamed images, `ota-store` adds the
-image store and implies `ota`. `tools/build-hub-firmware.sh` builds the 8 MB images with
-`ota-store` and the 4 MB images without `ota`; `tools/release-images.py`
-refuses a 4 MB image with Zigbee OTA and an 8 MB one without it. Without
-`ota` the hub has no `ota` in `hub/info`, answers `ota/*` with
-`unsupported`, the web page has no Updates tab and a device's OTA cluster
+**Zigbee OTA is in every S3 image** (decided 2026-12-03; before that,
+from 2026-11-24, in the 8 MB images only): the 8 MB images with the image
+store (`ota-store`), the 4 MB images for streamed images only (`ota`). On
+4 MB the server takes about 77 KB of the 2 944 KiB slot (local builds of
+the 4 MB features with `-- --features ota`, quad PSRAM: 3 028 080 B
+against 2 951 024 B; 81 904 B before its results were written as text);
+most of it is the server itself (query, block, page and upgrade-end
+handling, pacing and the transfer state inlined into the app thread's
+loop: about 18 KB; the `ota/*` requests: 12 KB; the rest of `hub-ota`),
+not its JSON. The room comes from the reader of 0.4.x's JSON device
+records (`json-migration`, about 60 KB), which the 4 MB images leave out
+after 0.5.0 (a 0.4.x board's devices kept with `tools/flow/s3_relayout.py`
+start 0.5.0's app first, whose first registry sweep stores those records
+compact; docs/safeboot.md).
+The lite edition (classic ESP32) has the server too, streamed images
+only. Cargo features (hub-app, hub-web, tbr-hub): `ota` is the server
+with streamed images, `ota-store` adds the image store and implies `ota`.
+`tools/build-hub-firmware.sh` builds the 8 MB images with `ota-store` and
+the 4 MB images with `ota`; `tools/release-images.py` refuses an S3 image
+without Zigbee OTA, a 4 MB one with the store and an 8 MB one without it.
+A build without `ota` (none is released) has no `ota` in `hub/info`,
+answers `ota/*` with `unsupported`, the web page has no Updates tab and a device's OTA cluster
 commands take the engine's generic path as before the server existed (a
 Query Next Image gets the Default Response it asks for, SUCCESS, and no
 Query Next Image Response, unchanged for devices that found the server
@@ -35,7 +39,7 @@ before). The hub endpoint lists OTA Upgrade (0x0019) as a server cluster
 only with `ota` (decided 2026-11-24): the endpoint is stored in the host
 store and replayed on every NCP resume, so at start the app compares the
 stored record with this image's and, when they differ (a 4 MB hub updated
-from an image with OTA, or the other way), sends `NWK_ADD_ENDPOINT` again
+from 0.5.0 or earlier, whose images had no OTA), sends `NWK_ADD_ENDPOINT` again
 and stores the new record; the zigbee-rs NCP replaces an endpoint with the
 same number (`upsert_endpoint`, since ncp-v0.1.0), no removal and no
 factory reset needed.
@@ -43,13 +47,12 @@ factory reset needed.
 **The hub downloads nothing.** There is no TLS on the hub. Images reach
 the devices in one of two ways:
 
-| | 8 MB images (`ota-store`) | 4 MB images | build with `ota` only |
-|---|---|---|---|
-| **Stream** (a connected client serves the image on demand) | yes | no Zigbee OTA | yes (the only way) |
-| **Store** (uploaded, kept on the hub) | yes: the inactive app slot (3 MiB) | no Zigbee OTA | no |
+| | 8 MB images (`ota-store`) | 4 MB images and the lite edition (`ota`) |
+|---|---|---|
+| **Stream** (a connected client serves the image on demand) | yes | yes (the only way) |
+| **Store** (uploaded, kept on the hub) | yes: the inactive app slot (3 MiB) | no |
 
-A build with `ota` but without `ota-store` (e.g. a 4 MB lab image,
-`-- --features ota`, see the hardware test) is in no release.
+The 4 MB images released up to 0.5.0 have no Zigbee OTA.
 
 ## Streaming
 
@@ -226,8 +229,9 @@ chunks of the hub's `chunk_max` from the returned offset,
 `ota/upload/commit` (`replace` at begin replaces a stored image of the
 same identity). Stream: see above. The web page is built for the image
 (hub-web features `ota` and `ota-store`, set with the firmware's): without
-`ota` (4 MB) it has no Updates tab at all; with a store (8 MB) it offers
-**Upload to the hub**; with `ota` alone **Install from this tab**, where
+`ota` (no released image) it has no Updates tab at all; with a store (8 MB)
+it offers **Upload to the hub**; with `ota` alone (4 MB, the lite edition)
+**Install from this tab**, where
 the tab serves the image and asks to stay open until the update is done
 (it also warns before closing). It also hides the tab when `hub/info` has
 no `ota`.
@@ -388,8 +392,9 @@ newer than the running one; the image inside is what the product's
   store; a streamed download served by the test's API session; the
   outcomes of the server's frames in `ota/status` `tx` and `tx_failed`
   (delivered, then a device out of reach: the frames of a check not
-  delivered). Without
-  `ota` (`--no-default-features`, the 4 MB combination): `ota/*` answers
+  delivered); the results as text byte for byte what the `Value`
+  building wrote (`ota_json_tests.rs`). Without
+  `ota` (`--no-default-features`): `ota/*` answers
   `unsupported`, `hub/info` has no `ota`, a Query Next Image gets the
   generic Default Response; CI checks with `cargo tree` that this build
   links no `hub-ota`.
@@ -398,9 +403,9 @@ newer than the running one; the image inside is what the product's
   and parsing; without `ota` no Updates tab, no module and no `ota/*`
   request.
 - Release tooling (`tools/test_release_images.py`,
-  `tools/test_hub_build.py`): a 4 MB image marked with `ota` or an 8 MB
-  one without it is refused; the board entries are the features the build
-  script selects.
+  `tools/test_hub_build.py`): an S3 image marked without `ota`, a 4 MB one
+  with `ota-store` or an 8 MB one without it is refused; the board entries
+  are the features the build script selects.
 - Home Assistant: the update entity (versions, install, progress, a
   device added later, a hub without OTA, install from the index with
   upload, streaming to a hub without a store incl. a reconnect that
@@ -425,9 +430,9 @@ with this branch's 8 MB image (or the 4 MB lab build with `ota`).
 
 The lab's 4 MB BR board (since 2026-11-22 an **N4R8, octal PSRAM**; its
 standard state is hub main's octal 4 MB dev image) with **a lab build of
-this branch's octal 4 MB dev image with feature `ota`** (the released
-4 MB images have no Zigbee OTA; this build has no image store: streaming
-only; no layout change) and the zigbee-rs **ESP32-C6 sensor**
+this branch's octal 4 MB dev image with feature `ota`** (the 4 MB images
+released up to 0.5.0 have no Zigbee OTA, later ones are built this way;
+no image store: streaming only; no layout change) and the zigbee-rs **ESP32-C6 sensor**
 (`products/esp32-zigbee-devkit`, image type 0x0001, hardware version 1)
 joined to it. The Mac runs `hubctl` and reaches the hub over Wi-Fi.
 `<hub>` is the hub's IP, `<t>` its API token (hub console `token`), `<c6>`
@@ -438,8 +443,8 @@ the C6's `zb:<ieee>`.
    version) — both are restored at the end.
 2. **Build.** In this branch: `cargo build -p hubctl --release`; the
    octal 4 MB hub image with the OTA server (features `mqtt,ota`: no
-   image store; not the CI artifact, whose 4 MB images have no Zigbee
-   OTA):
+   image store; after 0.5.0 the 4 MB CI artifact is such an image, built
+   without `-- --features ota`):
    ```sh
    . ~/export-esp.sh
    RUSTUP_TOOLCHAIN=esp tools/build-hub-firmware.sh --layout 4mb --psram octal --locked -- --features ota

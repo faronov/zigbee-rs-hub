@@ -95,14 +95,17 @@ LAYOUTS = [
         "max_app": 2944 * 1024,
         "target": "target",
         # `mqtt-lite` implies `mqtt`; no remote radio (--no-default-features); Rust logs up to
-        # Warn (`log-warn`: the Info lines compiled out); 0.4.x's JSON device records read.
-        "features": ["json-migration", "log-warn", "mqtt", "mqtt-lite"],
+        # Warn (`log-warn`: the Info lines compiled out); Zigbee device OTA for streamed images
+        # (`ota`, no store); 0.4.x's JSON device records not read (no `json-migration`).
+        "features": ["log-warn", "mqtt", "mqtt-lite", "ota"],
         "note": "Safeboot layout: the updater (832 KiB), one 2 944 KiB app slot, 256 KiB hubdata (host "
         "store journal 128 KiB, the device catalog on demand only, no core dump partition); the MQTT bridge "
         "on its own client, no TLS in the hub (updates and their check through the updater, the web UI and "
-        "Home Assistant, which also fetch the definitions the hub's devices need); no advanced console, no "
-        "Zigbee device OTA, no remote radio; the Health tab without the counters, energy scans and a device's "
-        "hours.",
+        "Home Assistant, which also fetch the definitions the hub's devices need); the Zigbee device OTA "
+        "server for images a client streams (the web UI's Updates tab, Home Assistant), no image store; no "
+        "advanced console, no remote radio; the Health tab without the counters, energy scans and a device's "
+        "hours. Device records of 0.4.x are not read: to keep a 0.4.x board's devices with "
+        "tools/flow/s3_relayout.py, start 0.5.0's app first.",
     },
     {
         # The developer edition ("devtools"): the 8 MB image with tbr-hub feature `dev`, built
@@ -165,9 +168,9 @@ def s3_boards() -> list[dict]:
     return [b for b in BOARDS if "requires_feature" not in b or has_feature("firmware/hub/Cargo.toml", b["requires_feature"])]
 
 
-# Zigbee device OTA (tbr-hub feature `ota`; `ota-store` implies it) is in
-# the 8 MB images only.
-ZIGBEE_OTA_LAYOUTS = {"safeboot-8mb"}
+# Zigbee device OTA (tbr-hub feature `ota`) is in every S3 image; its image
+# store (`ota-store`, implies `ota`) in the 8 MB images only.
+OTA_STORE_LAYOUTS = {"safeboot-8mb"}
 PRESERVED = {
     "nvs": "Wi-Fi credentials, boot mode, API token",
     "hubdata": "device registry, settings, ZRHP host store (network backup)",
@@ -392,9 +395,12 @@ def build_marker(image: bytes) -> tuple[list[str], str]:
 
 def check_build(spec: dict, features: list[str], psram: str) -> None:
     """The features and PSRAM mode marked in an image against its board entry."""
-    ota = "ota" in features or "ota-store" in features
-    if ota != (spec["layout"] in ZIGBEE_OTA_LAYOUTS):
-        raise ReleaseError(f"{spec['id']}: image built {'with' if ota else 'without'} Zigbee device OTA "
+    if "ota" not in features and "ota-store" not in features:
+        raise ReleaseError(f"{spec['id']}: image built without Zigbee device OTA (features {features}); "
+                           "every S3 image has it")
+    store = "ota-store" in features
+    if store != (spec["layout"] in OTA_STORE_LAYOUTS):
+        raise ReleaseError(f"{spec['id']}: image built {'with' if store else 'without'} the OTA image store "
                            f"(features {features}); it belongs to the 8 MB images only")
     if sorted(features) != sorted(spec["features"]) or psram != spec["psram"]:
         raise ReleaseError(f"{spec['id']}: image built with features {features} for {psram} PSRAM, "

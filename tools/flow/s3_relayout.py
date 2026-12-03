@@ -24,6 +24,12 @@ Only a backup with the exact 0.4.x 4 MB partition table is moved; a board
 already on the safeboot table is reported as such, any other table is
 refused (moving from it would put app code into the journal).
 
+Install 0.5.0's 4 MB app with the parts: the journal holds 0.4.x's JSON
+device records, which only an image with the JSON reader (`json-migration`)
+stores compact (its first registry sweep, 30 s after the start); the later
+4 MB images have no reader and keep such records unread. Update from there
+once 0.5.0 has run a minute with the network up.
+
 The NVS image is made by ESP-IDF's generator (`esp_idf_nvs_partition_gen`,
 in the .embuild Python environment, or `--python`).
 """

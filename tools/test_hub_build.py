@@ -81,7 +81,7 @@ elf.write_text(" ".join(sys.argv[1:]))
 
     def test_four_mb_builds_only_basic_quad_and_octal(self):
         calls = self.run_build("--layout", "4mb", "--locked", "--offline")
-        self.assertEqual([self.features(c) for c in calls], ["zrhp,app,mqtt-lite,log-warn,json-migration", "zrhp,app,mqtt-lite,log-warn,json-migration"])
+        self.assertEqual([self.features(c) for c in calls], ["zrhp,app,mqtt-lite,log-warn,ota", "zrhp,app,mqtt-lite,log-warn,ota"])
         self.assertTrue(all("--no-default-features" in c["args"] for c in calls), "no remote radio on 4 MB")
         self.assertEqual([Path(c["target"]).name for c in calls], ["target", "target-opi"])
         self.assertIsNone(calls[0]["sdkconfig"])
@@ -93,7 +93,7 @@ elf.write_text(" ".join(sys.argv[1:]))
         calls = self.run_build("--locked")
         self.assertEqual(
             [self.features(c) for c in calls],
-            ["mqtt,advanced,ota-store,json-migration,catalog-fetch", "zrhp,app,mqtt-lite,log-warn,json-migration", "mqtt,advanced,ota-store,json-migration,catalog-fetch", "zrhp,app,mqtt-lite,log-warn,json-migration", ""],
+            ["mqtt,advanced,ota-store,json-migration,catalog-fetch", "zrhp,app,mqtt-lite,log-warn,ota", "mqtt,advanced,ota-store,json-migration,catalog-fetch", "zrhp,app,mqtt-lite,log-warn,ota", ""],
         )
         # The updater last, once, with its own sdkconfig and target dir.
         self.assertEqual(Path(calls[-1]["target"]).name, "target-safeboot")
@@ -118,22 +118,23 @@ elf.write_text(" ".join(sys.argv[1:]))
         for spec in boards:
             with self.subTest(board=spec["id"]):
                 release_images.check_build(spec, built[spec["target"].removesuffix("-opi")], spec["psram"])
-        # Zigbee device OTA and the catalog's own download (TLS) in the 8 MB images only.
+        # Zigbee device OTA in every S3 image (its store, the catalog's own
+        # download and the 0.4.x JSON reader in the 8 MB images only).
         self.assertEqual(built["target-8mb"], ["advanced", "catalog-fetch", "json-migration", "mqtt", "ota", "ota-store"])
-        self.assertEqual(built["target"], ["json-migration", "log-warn", "mqtt", "mqtt-lite"])
+        self.assertEqual(built["target"], ["log-warn", "mqtt", "mqtt-lite", "ota"])
 
     def test_developer_edition_once_tbr_hub_has_dev(self):
         manifest = self.root / "firmware/hub/Cargo.toml"
         manifest.write_text('[features]\nadvanced = []\nmqtt = []\nota = []\nota-store = ["ota"]\n'
                             'json-migration = ["app"]\ncatalog-fetch = ["app"]\ndev = ["advanced", "hub-web/dev"]\n')
         calls = self.hub(self.run_build("--locked"))
-        self.assertEqual([self.features(c) for c in calls], ["mqtt,advanced,ota-store,json-migration,catalog-fetch", "mqtt,dev,ota-store,json-migration,catalog-fetch", "zrhp,app,mqtt-lite,log-warn,json-migration"] * 2)
+        self.assertEqual([self.features(c) for c in calls], ["mqtt,advanced,ota-store,json-migration,catalog-fetch", "mqtt,dev,ota-store,json-migration,catalog-fetch", "zrhp,app,mqtt-lite,log-warn,ota"] * 2)
         for folder in ["target-8mb-devtools", "target-8mb-devtools-opi"]:
             elf = self.root / folder / "xtensa-esp32s3-espidf/release/tbr-hub"
             self.assertIn("mqtt,dev,ota-store,json-migration,catalog-fetch", elf.read_text())
         # The 4 MB build stays last: target[-opi] holds the 4 MB ELF.
         self.assertEqual((self.root / "target/xtensa-esp32s3-espidf/release/tbr-hub").read_text().split()[-2:],
-                         ["zrhp,app,mqtt-lite,log-warn,json-migration", "--locked"])
+                         ["zrhp,app,mqtt-lite,log-warn,ota", "--locked"])
         spec = next(b for b in release_images.BOARDS if b["id"] == "thread-br-s3-hub-8mb-devtools")
         release_images.check_build(spec, marked_features("mqtt,dev,ota-store,json-migration,catalog-fetch", manifest), "quad")
         self.log.unlink()
@@ -162,13 +163,13 @@ elf.write_text(" ".join(sys.argv[1:]))
     def test_one_psram_mode_and_extra_features_reach_cargo(self):
         calls = self.run_build("--layout", "4mb", "--psram", "octal", "--", "--features", "advanced")
         self.assertEqual(len(calls), 1)
-        self.assertEqual(self.features(calls[0]), "zrhp,app,mqtt-lite,log-warn,json-migration")
+        self.assertEqual(self.features(calls[0]), "zrhp,app,mqtt-lite,log-warn,ota")
         self.assertEqual(calls[0]["args"][-2:], ["--features", "advanced"])
         self.assertTrue(calls[0]["sdkconfig"].endswith("sdkconfig.octal"))
 
     def test_selection_after_cargo_args_is_still_a_selection(self):
         calls = self.run_build("--locked", "--layout", "4mb", "--psram", "quad")
-        self.assertEqual([self.features(c) for c in calls], ["zrhp,app,mqtt-lite,log-warn,json-migration"])
+        self.assertEqual([self.features(c) for c in calls], ["zrhp,app,mqtt-lite,log-warn,ota"])
         self.assertEqual(calls[0]["args"][-1], "--locked")
         self.assertNotIn("--layout", calls[0]["args"])
 

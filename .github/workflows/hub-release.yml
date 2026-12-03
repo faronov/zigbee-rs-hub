@@ -282,8 +282,9 @@ jobs:
                   set -euo pipefail
                   # tools/ci-retry-download.sh: a build that failed on a download (not on the code) runs again.
                   (cd firmware/bridge && ../../tools/ci-retry-download.sh cargo build --release --locked)
-                  # Both sizes include MQTT (4 MB: mqtt-lite, no remote radio); only 8 MB enables advanced
-                  # and the OTA image store; the 8 MB developer edition (devtools) once tbr-hub has the
+                  # Both sizes include MQTT (4 MB: mqtt-lite, no remote radio) and Zigbee device OTA; only
+                  # 8 MB enables advanced, the OTA image store and the 0.4.x JSON reader (json-migration);
+                  # the 8 MB developer edition (devtools) once tbr-hub has the
                   # feature dev. Quad and octal PSRAM (N4R8/N8R8/N16R8): ESP-IDF fixes the mode at build
                   # time. The updater last (target-safeboot/, one image for every S3 board).
                   tools/ci-retry-download.sh tools/build-hub-firmware.sh --locked

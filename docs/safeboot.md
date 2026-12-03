@@ -51,9 +51,23 @@ What the 4 MB layout leaves out, to fit the updater:
   with the generic fallback until then. The 8 MB image holds the full
   catalog and downloads it itself (device-support 9.6).
 - **`remote-radio` off** (the board has its own H2), as are EZSP and ZNP.
-- **The JSON device records of 0.4.x are read** (`json-migration`, 58 KB
-  here) and stored compact by the first registry sweep, as on 8 MB and
-  the gateways.
+- **Zigbee device OTA for streamed images** (`ota`, about 77 KB): the web
+  UI's Updates tab or Home Assistant holds the file and serves it while a
+  device downloads; no image store (that is the 8 MB layout's second
+  slot). In the 4 MB images after 0.5.0.
+- **The JSON device records of 0.4.x are not read** after 0.5.0 (no
+  `json-migration`, about 60 KB: the room for the OTA server). 0.5.0's
+  4 MB images read them and stored them compact at their first registry
+  sweep, 30 s after the start. The erase install from 0.4.x brings no such
+  record; **to keep a 0.4.x board's devices with
+  `tools/flow/s3_relayout.py`, start 0.5.0's app first** and let it run a
+  minute with the network up, then update. A record
+  still in JSON is kept as it is, never overwritten, and listed in
+  `hub/system` (`app.registry_unreadable_keys`, saying why) until the
+  device is paired again or a 0.5.0 image converts it. Only device
+  records (`dev/`) need the reader: last values (`st/`), kept backups
+  (`bkp/`) and every other record of 0.4.x are read by every image. The
+  8 MB images and the gateways keep the reader.
 - **Rust logs up to Warn** (tbr-hub feature `log-warn`, about 28 KB):
   `hub/logs` and a crash report's log keep the warnings and errors
   (network, channel, NCP and Wi-Fi changes, firmware updates, reboots);
@@ -83,6 +97,7 @@ and the registry.
 | safeboot (S3, one image for 4 MB and 8 MB, quad and octal) | 822 912 B | 851 968 B | 28 KB |
 | safeboot (lite: classic ESP32, Ethernet + Wi-Fi) | 874 736 B | 917 504 B | 42 KB |
 | hub, 4 MB octal (`zrhp,app,mqtt-lite,log-warn,json-migration`) | 2 909 008 B | 3 014 656 B | 103 KB |
+| hub, 4 MB quad / octal after 0.5.0 (`zrhp,app,mqtt-lite,log-warn,ota`, with the setup access point; CI) | 2 994 448 B / about 1.2 KB more | 3 014 656 B | 20 208 B / about 19 KB |
 | hub, 8 MB octal (all features) | about 3.2 MB | 4 194 304 B | about 1 MB |
 
 The release workflow refuses an image larger than its slot.

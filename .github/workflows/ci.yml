@@ -69,13 +69,14 @@ jobs:
       # hubctl enables `advanced`; the images without it build hub-mqtt alone.
       - name: hub-mqtt without the advanced console
         run: cargo test -p hub-mqtt
-      # The OTA server with streamed images only (feature `ota` without `ota-store`).
-      - name: hub-ota and hub-app without the OTA image store
+      # The OTA server with streamed images only (feature `ota` without `ota-store`): the 4 MB
+      # images' hub-app (ZRHP, streamed OTA, no JSON migration reader, no health extras).
+      - name: hub-ota and hub-app without the OTA image store (the 4 MB images)
         run: cargo test -p hub-ota --no-default-features && cargo test -p hub-app --no-default-features --features ota,zrhp
-      # Backend selection (docs/coordinator-boundary.md §6): the 4 MB image's
-      # combination, an app without any backend, and no ZRHP code in what
-      # does not select it.
-      - name: hub-app on ZRHP without OTA (the 4 MB images), and without a backend
+      # Backend selection (docs/coordinator-boundary.md §6): ZRHP with the
+      # remote radio and without OTA, an app without any backend, and no ZRHP
+      # code in what does not select it.
+      - name: hub-app on ZRHP without OTA, and without a backend
         run: |
           cargo test -p hub-app --no-default-features --features zrhp,remote-radio
           cargo build -p hub-app --no-default-features
@@ -120,10 +121,10 @@ jobs:
       # PSRAM; docs/no-psram.md "Cold device data"): the same answers,
       # events and records.
       - run: HUB_COLD_STRESS=1 cargo test -p hub-devices --features advanced,cold-data
-      # ZRHP alone: no Zigbee device OTA (the 4 MB images), no remote radio,
-      # no JSON migration reader (as the lite edition: records of releases
+      # ZRHP alone: no Zigbee device OTA, no remote radio, no JSON migration
+      # reader (as the lite edition and the 4 MB images: records of releases
       # before 0.5.0 are kept unread; the no-default ZRHP runs above too),
-      # no health extras (the 4 MB image; its page below).
+      # no health extras.
       - run: cargo test -p hub-app --no-default-features --features zrhp
       # As the lite edition: with the knowledge read from the records (the
       # no-PSRAM heap bound, the registry's cold tests), and the app's
@@ -131,6 +132,8 @@ jobs:
       - run: cargo test -p hub-app --no-default-features --features zrhp,cold-data
       - run: HUB_COLD_STRESS=1 cargo test -p hub-app --no-default-features --features zrhp,cold-data --lib
       - run: cargo test -p hub-web --no-default-features
+      # The 4 MB S3 image's page: streamed OTA (Updates tab), no health extras.
+      - run: cargo test -p hub-web --features ota
       - name: hub-app without `ota` links no hub-ota
         run: "! cargo tree -p hub-app --no-default-features -e normal | grep -q ' hub-ota v'"
       - run: cargo test -p hub-web --features advanced
@@ -377,7 +380,7 @@ jobs:
         run: ../../tools/ci-retry-download.sh cargo build --release --no-default-features --features zrhp,app,mqtt
       - name: Build tbr-hub with the remote radio on the 4 MB features (in no image; kept in target-4mb-rr/, measured against the 4 MB image below)
         run: |
-          (cd firmware/hub && ../../tools/ci-retry-download.sh cargo build --release --features mqtt-lite,log-warn,json-migration)
+          (cd firmware/hub && ../../tools/ci-retry-download.sh cargo build --release --features mqtt-lite,log-warn,ota)
           mkdir -p target-4mb-rr/xtensa-esp32s3-espidf/release
           cp target/xtensa-esp32s3-espidf/release/tbr-hub target-4mb-rr/xtensa-esp32s3-espidf/release/
       - name: Build tbr-hub with the EZSP backend for a remote radio (option ezsp, in no image, about 190 KB more than the slots have left)
@@ -390,7 +393,7 @@ jobs:
           grep -qx 'target_feature="s32c1i"' <<<"$default"
           if grep -qx 'target_feature="s32c1i"' <<<"$flagged"; then echo "-s32c1i did not remove the feature"; exit 1; fi
           grep -q '"target-feature=-s32c1i"' firmware/hub/.cargo/config.toml
-      - name: Build tbr-hub (8 MB images with MQTT, the advanced console and Zigbee OTA with its image store; the 8 MB developer edition, devtools, feature dev; 4 MB images with mqtt-lite only, Rust logs up to Warn (log-warn), no remote radio; quad and octal PSRAM) and the updater (zrh-safeboot)
+      - name: Build tbr-hub (8 MB images with MQTT, the advanced console, Zigbee OTA with its image store and the 0.4.x JSON reader; the 8 MB developer edition, devtools, feature dev; 4 MB images with mqtt-lite, Zigbee OTA for streamed images, Rust logs up to Warn (log-warn), no remote radio, no JSON reader; quad and octal PSRAM) and the updater (zrh-safeboot)
         run: tools/ci-retry-download.sh tools/build-hub-firmware.sh
       - name: No S32C1I compare-and-set in the images' Rust code (every tbr-hub ELF a release packages, release-images.py --list-elfs)
         run: |

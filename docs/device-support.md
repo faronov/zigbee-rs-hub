@@ -3165,8 +3165,9 @@ as a compact binary record (`hub_devices::record`, since 0.5.0): about
 more devices and reading one back costs one short flash read. It starts
 with `0xB7` and a format byte; fields the record gives otherwise are not
 stored. Records in the JSON of earlier releases are read (hub-app feature
-`json-migration`, in the gateway, Linux and S3 builds; not in the lite
-edition) and stored
+`json-migration`, in the gateway, Linux and 8 MB S3 builds; not in the
+lite edition nor, after 0.5.0, the 4 MB S3 images: a 0.4.x board's
+devices kept with `tools/flow/s3_relayout.py` start 0.5.0's app first) and stored
 compact by the first registry sweep, 30 s after the start (each write a
 journal record of its own: a power cut leaves every record readable).
 A record that cannot be read or decoded (damaged, or of a later format)
@@ -3692,14 +3693,15 @@ with a store `chunk_max`, `capacity`} and accepts the topic `ota`; these
 are additions for the next minor API version. Versions are the 32-bit OTA
 file versions as numbers. Image IDs: stored images 1–65535, streams
 (sessions) from 65536. Without a store, the store's requests answer
-`unsupported`. Only the 8 MB images have the server (tbr-hub feature
-`ota`, with the store `ota-store`); the 4 MB images are built without it:
-no `ota` in `hub/info`, every `ota/*` request answers `unsupported`, the
-web page has no Updates tab, the hub endpoint does not list 0x0019 (a
-stored endpoint that still does is registered again at start), and OTA
-cluster commands from devices take the engine's generic path (a Query
-Next Image gets the Default Response it asks for, no Query Next Image
-Response).
+`unsupported`. Every image has the server (tbr-hub feature `ota`): the
+8 MB S3 images and the gateways with the store (`ota-store`), the 4 MB S3
+images (after 0.5.0; up to 0.5.0 they had no server) and the lite edition
+for streamed images only. A build without it has no `ota` in `hub/info`,
+answers every `ota/*` request with `unsupported`, its web page has no
+Updates tab, the hub endpoint does not list 0x0019 (a stored endpoint
+that differs is registered again at start), and OTA cluster commands
+from devices take the engine's generic path (a Query Next Image gets the
+Default Response it asks for, no Query Next Image Response).
 
 | Type | Parameters | Result |
 |---|---|---|

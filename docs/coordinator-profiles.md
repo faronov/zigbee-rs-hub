@@ -143,7 +143,8 @@ explicit error and are not advertised by the API/UI.
 | Local automations, groups/scenes/bindings | Kept | Kept | Kept (shared engine) |
 | Signed catalog and user definitions | Compact catalog/storage areas | Larger areas | The 8 MB areas, in SONOFF's `files` region once claimed |
 | Hub application A/B slots | No: existing single-slot layout | Yes | Yes: `ota_0`/`ota_1` of SONOFF's table (6 MiB each); the first self-update replaces SONOFF's application |
-| Zigbee device OTA server (`ota`; branch `zigbee-ota-v2`) | **Not included** (it would fill the slot to 95 %); `ota/*` answers `unsupported`, the hub endpoint does not advertise 0x0019 | Included: streamed images and the image store in the inactive app slot (`ota-store`) | Yes: 1 MiB store in the claimed `files` region, larger images streamed; separate OTA qualification |
+| Zigbee device OTA server (`ota`) | Included after 0.5.0: streamed images only (`ota`, about 77 KB; the web UI's Updates tab or Home Assistant holds the file), no image store. Up to 0.5.0 not included | Included: streamed images and the image store in the inactive app slot (`ota-store`) | Yes: 1 MiB store in the claimed `files` region, larger images streamed; separate OTA qualification |
+| Reader of 0.4.x's JSON device records (`json-migration`) | Up to 0.5.0 only (about 60 KB; its room went to the OTA server): the erase install from 0.4.x brings no such record; **to keep a 0.4.x board's devices with `tools/flow/s3_relayout.py`, start 0.5.0's app first**; a JSON record left is kept unread and listed in `hub/system` | Included | Included |
 | Wi-Fi | Open and WPA2/WPA3-Personal | same | same, as the fallback of Ethernet; no Bluetooth |
 
 The `advanced` flag does not control normal Tuya datapoint decoding or
@@ -305,6 +306,13 @@ developer edition), 5,280 B on `zrh-donglem` and 5,296 B on
 as well, for the 4 MB safeboot image) took another 27,840 B off the 4 MB
 image; 21,264 B since the lines a support log needs (network, channel,
 NCP and Wi-Fi changes, reboots) are warnings (CI against main b7eed5f).
+After 0.5.0 the OTA server's results are written as text (#172: 7.2 KB
+less in the 8 MB images, 7.3 KB in `zrh-donglem`, 7.0 KB in `zrh-slzb06`,
+4.8 / 5.3 KB in `zrh-lite` / `zrh-lite-znp`) and the 4 MB images trade
+the 0.4.x JSON reader (`json-migration`) for the Zigbee OTA server
+(`ota`, streamed images): 16,896 B more than with the reader; with the
+setup access point 2,994,448 B quad (CI; 20,208 B left; octal about 1.2 KB
+less).
 
 Every image detects PSRAM at boot. An image built for PSRAM that finds
 none does not start the application (hardware run on the N4R8 lab board

@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
 # Builds tbr-hub for every image (CI and hub-release.yml): the 8 MB
 # images with MQTT, the advanced console, the Zigbee device OTA server
-# with its image store and the catalog's own download (TLS), the 4 MB images (docs/safeboot.md: no TLS, no
-# remote radio, Rust logs up to Warn: `log-warn`) with the MQTT bridge's
-# own client (`mqtt-lite`) and without the console and Zigbee OTA, every
-# one reading 0.4.x's JSON device records (`json-migration`), and, once
-# firmware/hub has the feature `dev`, the 8 MB developer edition ("devtools": the 8 MB image
-# with `dev`), each for quad and octal PSRAM; then the updater
+# with its image store, the catalog's own download (TLS) and the reader of
+# 0.4.x's JSON device records (`json-migration`), the 4 MB images
+# (docs/safeboot.md: no TLS, no remote radio, Rust logs up to Warn:
+# `log-warn`) with the MQTT bridge's own client (`mqtt-lite`) and the Zigbee
+# device OTA server for streamed images (`ota`), without the console and
+# without the JSON reader (a 0.4.x board's data kept with s3_relayout.py
+# starts 0.5.0's app first),
+# and, once firmware/hub has the feature `dev`, the 8 MB developer edition
+# ("devtools": the 8 MB image with `dev`), each for quad and octal PSRAM;
+# then the updater
 # (firmware/safeboot, one image for both: no PSRAM) in target-safeboot;
 # `--layout safeboot-lite` (not in `all`) builds the updater for the lite
 # edition's classic ESP32 there too (xtensa-esp32-espidf: the HMG-01 Plus's).
@@ -73,7 +77,7 @@ for psram in quad octal; do
   fi
   # Last, so that target[-opi] holds the 4 MB ELF.
   if [ "$layout" = all ] || [ "$layout" = 4mb ]; then
-    CARGO_TARGET_DIR="$target" cargo build --release --no-default-features --features zrhp,app,mqtt-lite,log-warn,json-migration ${cargo_args[@]+"${cargo_args[@]}"}
+    CARGO_TARGET_DIR="$target" cargo build --release --no-default-features --features zrhp,app,mqtt-lite,log-warn,ota ${cargo_args[@]+"${cargo_args[@]}"}
   fi
 done
 # The updater: its own sdkconfig (firmware/safeboot/sdkconfig.defaults) and target dir.

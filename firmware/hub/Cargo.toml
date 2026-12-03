@@ -58,11 +58,14 @@ app = ["dep:hub-app", "dep:hub-web", "dep:embedded-svc", "dep:serde_json", "dep:
 # `--no-default-features --features zrhp,app,…`.
 remote-radio = ["app", "dep:hub-link", "hub-app/remote-radio"]
 # Device records in the JSON of a release before 0.5.0 read, and stored
-# compact by the first registry sweep (hub-app `json-migration`, about
-# 60 KB: 58 912 B on the 4 MB image). In every S3 image (the safeboot
-# layouts' slots have room: 4 MiB on 8 MB; 2 944 KiB on 4 MB, without the
-# remote radio, with `mqtt-lite` and `log-warn`). Without it such records
-# are kept unread (`hub/system` lists them), never overwritten.
+# compact by the first registry sweep, 30 s after the start (hub-app
+# `json-migration`, about 60 KB: 60 576 B on the 4 MB image with `ota`).
+# In the 8 MB images. Not in the 4 MB images after 0.5.0 (their slot holds
+# the Zigbee OTA server instead): such records are kept unread there
+# (`hub/system` lists them, saying why), never overwritten. Such records
+# reach a 4 MB board only when a 0.4.x board's data is kept with
+# tools/flow/s3_relayout.py (the erase install from 0.4.x brings none):
+# start 0.5.0's app first, whose first sweep stores them compact.
 json-migration = ["app", "hub-app/json-migration"]
 # The EZSP backend for a remote radio over TCP (an EmberZNet NCP behind a
 # serial-over-TCP bridge; the H2 itself speaks ZRHP only). In no image: it
@@ -92,9 +95,10 @@ mqtt = ["app", "dep:hub-mqtt", "zrh-espapp/mqtt"]
 # TCP). An option, off in every image.
 mqtt-lite = ["mqtt", "zrh-espapp/mqtt-lite"]
 # The Zigbee OTA Upgrade server for the devices (cluster 0x0019) with
-# streamed images (an API client holds the file). Not in the 4 MB images:
-# tools/build-hub-firmware.sh enables it, through `ota-store`, in the 8 MB
-# images only.
+# streamed images (an API client holds the file: the web UI's Updates tab,
+# Home Assistant). In every image: tools/build-hub-firmware.sh enables it
+# alone in the 4 MB images (about 77 KB there) and through `ota-store` in
+# the 8 MB ones.
 ota = ["app", "hub-app/ota", "hub-web/ota"]
 # The devices' OTA image store: the last MiB of `hubdata` on the 8 MB
 # safeboot layout (the 4 MB layout has no room for it).

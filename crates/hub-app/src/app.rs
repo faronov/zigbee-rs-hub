@@ -157,7 +157,7 @@ const OPTIONAL_SERVICES: &[(&str, &str)] = &[
     ),
     ("ncp/", "this hub has no NCP firmware updater"),
     #[cfg(not(feature = "ota"))]
-    ("ota/", "Zigbee device OTA is not in this firmware build (8 MB images only)"),
+    ("ota/", "Zigbee device OTA is not in this firmware build"),
 ];
 
 /// The `unsupported` result of a request for an optional service this
@@ -286,10 +286,11 @@ impl Default for AppConfig {
 }
 
 /// The hub endpoint (1, HA profile). Server clusters: Basic, Identify, Time
-/// and, with the OTA server (`ota`: the 8 MB images), OTA Upgrade (0x0019),
-/// so devices without it find no OTA server. A stored endpoint that
-/// differs (an image with the other feature set ran before) is registered
-/// again at start (`NWK_ADD_ENDPOINT` replaces it on the NCP) and stored.
+/// and, with the OTA server (`ota`: every released image, the 4 MB S3
+/// images after 0.5.0), OTA Upgrade (0x0019), so devices find no OTA
+/// server in a build without it. A stored endpoint that differs (an image
+/// with the other feature set ran before) is registered again at start
+/// (`NWK_ADD_ENDPOINT` replaces it on the NCP) and stored.
 pub fn hub_endpoint(ota: bool) -> EndpointRecord {
     let mut in_clusters = vec![0x0000, 0x0003, 0x000A];
     if ota {

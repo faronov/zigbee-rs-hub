@@ -44,23 +44,34 @@ class BuildCheckTests(unittest.TestCase):
             with self.subTest(board=spec["id"]):
                 release_images.check_build(spec, list(spec["features"]), spec["psram"])
 
-    def test_zigbee_ota_only_in_eight_mb_images(self):
+    def test_zigbee_ota_in_every_image_its_store_in_eight_mb_only(self):
         for board_id in ["thread-br-s3-hub-4mb", "thread-br-s3-hub-4mb-opi"]:
             spec = self.board(board_id)
-            self.assertNotIn("ota", spec["features"])
-            for features in [["mqtt", "mqtt-lite", "ota"], ["mqtt", "mqtt-lite", "ota", "ota-store"], ["mqtt", "mqtt-lite", "ota-store"]]:
+            self.assertIn("ota", spec["features"])
+            self.assertNotIn("ota-store", spec["features"])
+            # 0.4.x's JSON device records are not read on 4 MB (kept with s3_relayout.py: 0.5.0 first).
+            self.assertNotIn("json-migration", spec["features"])
+            for features in [["log-warn", "mqtt", "mqtt-lite", "ota", "ota-store"], ["log-warn", "mqtt", "mqtt-lite", "ota-store"]]:
                 with self.subTest(board=board_id, features=features), \
-                        self.assertRaisesRegex(release_images.ReleaseError, "with Zigbee device OTA"):
+                        self.assertRaisesRegex(release_images.ReleaseError, "with the OTA image store"):
                     release_images.check_build(spec, features, spec["psram"])
+            with self.subTest(board=board_id), \
+                    self.assertRaisesRegex(release_images.ReleaseError, "without Zigbee device OTA"):
+                release_images.check_build(spec, ["log-warn", "mqtt", "mqtt-lite"], spec["psram"])
+            # The 0.5.0 4 MB image (the JSON reader, no OTA) is not this one.
+            with self.subTest(board=board_id), self.assertRaises(release_images.ReleaseError):
+                release_images.check_build(spec, ["json-migration", "log-warn", "mqtt", "mqtt-lite"], spec["psram"])
         for board_id in ["thread-br-s3-hub-8mb", "thread-br-s3-hub-8mb-opi"]:
             spec = self.board(board_id)
             self.assertIn("ota", spec["features"])
             self.assertIn("ota-store", spec["features"])
+            self.assertIn("json-migration", spec["features"])
             with self.subTest(board=board_id), \
                     self.assertRaisesRegex(release_images.ReleaseError, "without Zigbee device OTA"):
                 release_images.check_build(spec, ["advanced", "mqtt"], spec["psram"])
             # Streamed images only (no store) is not the 8 MB image either.
-            with self.subTest(board=board_id), self.assertRaises(release_images.ReleaseError):
+            with self.subTest(board=board_id), \
+                    self.assertRaisesRegex(release_images.ReleaseError, "without the OTA image store"):
                 release_images.check_build(spec, ["advanced", "mqtt", "ota"], spec["psram"])
 
     def test_developer_edition_is_its_own_group_and_marker(self):
@@ -102,7 +113,8 @@ class BuildCheckTests(unittest.TestCase):
 
     def test_other_features_and_psram_mode_must_match(self):
         spec = self.board("thread-br-s3-hub-4mb")
-        for features, psram in [(["mqtt", "mqtt-lite", "advanced"], "quad"), ([], "quad"), (["mqtt"], "quad"), (["mqtt", "mqtt-lite"], "octal")]:
+        for features, psram in [(["mqtt", "mqtt-lite", "advanced", "ota"], "quad"), ([], "quad"), (["mqtt", "ota"], "quad"),
+                                (["log-warn", "mqtt", "mqtt-lite", "ota"], "octal")]:
             with self.subTest(features=features, psram=psram), self.assertRaises(release_images.ReleaseError):
                 release_images.check_build(spec, features, psram)
 

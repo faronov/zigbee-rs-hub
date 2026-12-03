@@ -16,12 +16,11 @@ install instructions and the list of merged pull requests. A pre-release
   `serde_json::Value` trees. The same fields, values, nulls and key order
   (sorted, as the `Value`s had them); a result too large for the free
   heap answers `no_space` instead of stopping the hub. Two differences a
-  client may see, neither in a value: the result frames of `ota/*`
-  requests start `{"id":…,"type":"result",…}` as the lists' already did,
-  and `ota/upload/commit` returns the image with the keys in the order of
-  its `ota/images/list` entry. The 4 MB S3 images still have no Zigbee
-  OTA: the server adds about 77 KB there, more than their slot has left
-  ([docs/ota.md](docs/ota.md)).
+  client may see, neither in a value: successful `ota/*` results other
+  than `ota/block_data`'s start `{"id":…,"type":"result",…}` as the lists'
+  already did (`ota/block_data`'s, answered from the frame's text, and
+  every error answer still start `{"type":"result","id":…}`), and `ota/upload/commit` returns the image
+  with the keys in the order of its `ota/images/list` entry.
 - **Setup without a network.** A hub with no network address 30 s after
   boot (2 min with Wi-Fi credentials stored) opens an open setup access
   point `zrh-<board>-XXXX` with a page at `http://192.168.71.1/`: pick a
@@ -83,6 +82,27 @@ install instructions and the list of merged pull requests. A pre-release
   GPIO36), no Ethernet stop before its first start (the netif attached
   without esp-idf-svc's stop), and no OTA calls on a table without
   `otadata` (`not found otadata`).
+- **The 4 MB Thread BR images get Zigbee device OTA** (the web UI's
+  Updates tab, Home Assistant's update entities), for streamed images as
+  on the lite edition: the browser tab or Home Assistant holds the file
+  and serves it while the device downloads; no image store (that is the
+  8 MB layout's second slot). To make room (the server takes about 77 KB)
+  they no longer read the JSON device records of 0.4.x (`json-migration`,
+  about 60 KB); the 8 MB images, the Dongle Max, the SLZB-06 and Linux
+  keep the reader. The 4 MB images grow by 16.9 KB; with the setup access
+  point above the quad image is 2 994 448 B (CI; the octal one about
+  1.2 KB more): about 20 / 19 KB of their 2 944 KiB slot left.
+- **Upgrading a 4 MB board from 0.4.x** is the erase install as for 0.5.0
+  (back the network up, install, restore): no 0.4.x record survives it.
+  **To keep a 0.4.x board's devices with `tools/flow/s3_relayout.py`,
+  start 0.5.0's app first**: it stores 0.4.x's device records compact at
+  its first registry sweep, 30 s after the start with the network up.
+  Later 4 MB images keep a record still in JSON as it is, never
+  overwritten, and list it in `hub/system` (`app.registry_unreadable_keys`,
+  saying why) until the device is paired again. Only device records need
+  this: last values, kept backups and every other record of 0.4.x are read
+  by every image.
+
 - **The lite edition updates through its updater** (HamGeek HMG-01 Plus,
   `zrh-lite`, `zrh-lite-znp`; still untested on hardware). The lite images
   install with the safeboot table (`firmware/lite/partitions-safeboot.csv`):

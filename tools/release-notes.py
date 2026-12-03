@@ -81,8 +81,11 @@ def install_notes(m: dict) -> list[str]:
         out.append("\nBoth flash sizes have the **safeboot layout** (docs/safeboot.md): the updater (`zrh-safeboot`) "
                    "in `factory`, the hub in its one app slot; the hub installs updates through the updater (an "
                    "upload, or the release from GitHub). Both include the Zigbee2MQTT-compatible MQTT "
-                   "bridge. The 8 MB images also include the advanced ZCL/Tuya console and the Zigbee device OTA "
-                   "server; the 4 MB images have neither (and no core dump partition).")
+                   "bridge and the Zigbee device OTA server (Updates tab; on 4 MB for images the web UI or Home "
+                   "Assistant streams, on 8 MB with an image store too). The 8 MB images also include the advanced "
+                   "ZCL/Tuya console and read the device records of 0.4.x; the 4 MB images do neither (to keep "
+                   "a 0.4.x board's devices with tools/flow/s3_relayout.py, start 0.5.0's app first) and have no "
+                   "core dump partition.")
         if any(b.get("edition") == "devtools" for b in s3):
             out.append("\n**Developer edition** (`-8mb-devtools` files; its own entry in the web flasher): the 8 MB "
                        "image with the web UI's developer tools always on, without the developer mode switch. Same "
