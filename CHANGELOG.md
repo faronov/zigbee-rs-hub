@@ -79,6 +79,21 @@ install instructions and the list of merged pull requests. A pre-release
 - `hub/system` `store.state` stays `almost_full` until the fill is below
   75 %, as the `store` events say: a client that connects sees the state
   the others were told.
+- **Less RAM per device without PSRAM: a device's interview knowledge is
+  read from its stored record when needed** (lite edition, SLZB-06;
+  [docs/no-psram.md](docs/no-psram.md#cold-device-data)). The
+  fingerprint, descriptors, Basic and other attribute values and
+  configure results of all but the 2 (lite) or 4 most recently used
+  devices leave RAM once their record holds them and come back with one
+  flash read when the interview, configure, a re-resolution or the device
+  page need them; frames, entity states, the WebSocket snapshot and the
+  registry's sweep read none. 32-bit, per device: 3.7 → 2.8 KB (generic)
+  and 4.5 → 3.7 KB (catalog devices) in the engine; the lite edition
+  takes **13 devices on `zrh-lite` and 22 on `zrh-lite-znp`** (12 and 20).
+  Images with PSRAM keep every device's knowledge in RAM. A record that
+  cannot be read leaves the device working; it is interviewed again
+  (warning `record_unreadable`). Records and API answers are unchanged;
+  `hub/system` `app.knowledge` (API 1.11).
 
 ## 0.5.0 (2026-12-03)
 

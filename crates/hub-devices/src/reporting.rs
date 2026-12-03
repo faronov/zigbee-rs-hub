@@ -593,7 +593,8 @@ pub fn op_report(d: &Device, key: AttrKey) -> Option<ReportSpec> {
             ..
         } if (*cluster, *attr, *mfr) == (key.1, key.2, key.3)
             && matches!(report, ReportSpec::Config { .. })
-            && ep.unwrap_or_else(|| crate::configure::first_ep_with(d, *cluster)) == key.0 =>
+            && ep.unwrap_or_else(|| crate::configure::first_ep_with(&d.k().fp, *cluster))
+                == key.0 =>
         {
             Some(*report)
         }

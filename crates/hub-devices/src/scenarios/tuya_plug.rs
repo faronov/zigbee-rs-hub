@@ -519,7 +519,7 @@ fn approximate_definition_is_recorded_kept_and_rechecked() {
     assert!(!newer.device(ID).unwrap().cold.refused_recheck);
     // A new fingerprint (re-interview): no shard counts as checked.
     assert_eq!(hub.device(ID).unwrap().refused_checked, [0x20]);
-    hub.device_mut(ID).unwrap().fp.app_version = Some(70);
+    hub.device_mut(ID).unwrap().k_mut().fp.app_version = Some(70);
     hub.resolve_device(ID, T0 + 1);
     let d = hub.device(ID).unwrap();
     assert_eq!((d.refused_version, d.refused_checked.len()), (0, 0));

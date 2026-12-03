@@ -34,7 +34,12 @@ const MODELS: [&str; 4] = [
 /// An IKEA remote whose SWBuildID is below 2.3.075 (compared as zhc
 /// does: dot-separated numbers, a part that is not a number never newer).
 pub fn group_only(fp: &Fingerprint) -> bool {
-    let (Some(model), Some(sw)) = (fp.model_id.as_deref(), fp.sw_build_id.as_deref()) else {
+    group_only_of(fp.model_id.as_deref(), fp.sw_build_id.as_deref())
+}
+
+/// [`group_only`] of a model and SWBuildID.
+pub fn group_only_of(model: Option<&str>, sw: Option<&str>) -> bool {
+    let (Some(model), Some(sw)) = (model, sw) else {
         return false;
     };
     if !MODELS.contains(&model) {

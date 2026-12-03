@@ -607,7 +607,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         let d = self.devices.get(&gpd.device_id());
         let g = d.and_then(|d| d.gp.as_ref());
         let sink = g.and_then(|g| g.sink.clone());
-        let fp = d.and_then(|d| d.fp.gp.as_ref());
+        let fp = d.and_then(|d| d.ident().gp.as_ref());
         let level = g.map_or(0, |g| g.security_level);
         let mut flags = 0;
         if level > 0 {

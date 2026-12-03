@@ -7,16 +7,15 @@ use serde_json::{Map, Value as J, json};
 
 use crate::cold::{Cold, ColdData};
 use crate::expr::Value;
-use crate::fingerprint::Fingerprint;
 use crate::generic::{AttrView, Support};
 use crate::gp::types::{GpSinkRecord, GpdId};
 use crate::intern::Sym;
+use crate::know::{ColdSource, Ident, KMut, KRef, Know, Knowledge};
 use crate::model::{Binding, Category, EntityDef, LayerSource, Platform, PowerKind, ValueDef};
 use crate::resolve::{Resolution, ResolvedEntity};
 use crate::transport::ApsRequest;
 use crate::vecmap::VecMap;
 use crate::zcl::ZclValue;
-use crate::zdo::NodeDescriptor;
 
 /// Milliseconds since the Unix epoch.
 pub type Millis = u64;
@@ -82,6 +81,10 @@ pub type AttrKey = (u8, u16, u16, Option<u16>);
 
 /// The key in an [`AttrCache`]: ordered as the tuple, `None` before any
 /// manufacturer code.
+pub(crate) fn pack_key(k: &AttrKey) -> u64 {
+    pack(k)
+}
+
 fn pack(k: &AttrKey) -> u64 {
     let (ep, c, a, m) = *k;
     u64::from(ep) << 49
@@ -118,18 +121,52 @@ fn support_of(bits: u64) -> Support {
 
 /// Attribute knowledge keyed by `(ep, cluster, attr, mfr)`, in key order:
 /// one packed word per attribute (key and support), values only for the
-/// attributes that have one.
+/// attributes that have one. The values of [`cold_value`] attributes are
+/// in the device's [`Knowledge`] (the word says that there is one); the
+/// device's methods ([`Device::attr_set`], [`Device::attrs_view`]) see
+/// both.
+///
+/// [`cold_value`]: crate::know::cold_value
+/// [`Knowledge`]: crate::know::Knowledge
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct AttrCache {
-    /// `pack(key) << 2 | support`, sorted.
+    /// `pack(key) << 3 | value in the knowledge << 2 | support`, sorted.
     keys: Vec<u64>,
     /// Values by packed key.
     values: VecMap<u64, ZclValue>,
 }
 
+/// The word's bit: the attribute's value is in the device's knowledge.
+const COLD: u64 = 1 << 2;
+
 impl AttrCache {
     fn find(&self, p: u64) -> Result<usize, usize> {
-        self.keys.binary_search_by(|x| (x >> 2).cmp(&p))
+        self.keys.binary_search_by(|x| (x >> 3).cmp(&p))
+    }
+
+    /// Whether `k`'s value is in the device's knowledge.
+    pub fn cold(&self, k: &AttrKey) -> bool {
+        self.find(pack(k)).is_ok_and(|i| self.keys[i] & COLD != 0)
+    }
+
+    /// Sets `k`'s support, and whether its value is in the knowledge
+    /// (none here); returns the support it had.
+    pub(crate) fn set_cold(
+        &mut self,
+        k: &AttrKey,
+        support: Support,
+        value: bool,
+    ) -> Option<Support> {
+        let p = pack(k);
+        let word = p << 3 | if value { COLD } else { 0 } | support_bits(support);
+        self.values.remove(&p);
+        match self.find(p) {
+            Ok(i) => Some(support_of(std::mem::replace(&mut self.keys[i], word))),
+            Err(i) => {
+                self.keys.insert(i, word);
+                None
+            }
+        }
     }
 
     /// Records a value; returns `(support changed, value changed)`.
@@ -169,10 +206,13 @@ impl AttrCache {
         self.find(pack(k)).is_ok()
     }
 
-    /// Sets attribute `k`; returns what it was.
+    /// Sets attribute `k` (a value kept here, not a [`cold_value`]
+    /// attribute's: [`Device::attr_insert`]); returns what it was.
+    ///
+    /// [`cold_value`]: crate::know::cold_value
     pub fn insert(&mut self, k: AttrKey, e: AttrEntry) -> Option<AttrEntry> {
         let p = pack(&k);
-        let word = p << 2 | support_bits(e.support);
+        let word = p << 3 | support_bits(e.support);
         let value = match e.value {
             Some(v) => self.values.insert(p, v),
             None => self.values.remove(&p),
@@ -205,13 +245,20 @@ impl AttrCache {
 
     /// The keys in order.
     pub fn keys(&self) -> impl Iterator<Item = AttrKey> + '_ {
-        self.keys.iter().map(|w| unpack(w >> 2))
+        self.keys.iter().map(|w| unpack(w >> 3))
     }
 
-    /// `(key, attribute)` in key order.
+    /// `(key, attribute, value in the knowledge)` in key order.
+    pub fn words(&self) -> impl Iterator<Item = (AttrKey, Support, bool)> + '_ {
+        self.keys
+            .iter()
+            .map(|w| (unpack(w >> 3), support_of(*w), w & COLD != 0))
+    }
+
+    /// `(key, attribute)` in key order (the values kept here).
     pub fn iter(&self) -> impl Iterator<Item = (AttrKey, AttrRef<'_>)> + '_ {
         self.keys.iter().map(|w| {
-            let p = w >> 2;
+            let p = w >> 3;
             (
                 unpack(p),
                 AttrRef {
@@ -225,6 +272,12 @@ impl AttrCache {
     /// Attributes known.
     pub fn len(&self) -> usize {
         self.keys.len()
+    }
+
+    /// Releases the room beyond the attributes (a few words each).
+    pub fn shrink(&mut self) {
+        self.keys.shrink_to_fit();
+        self.values.shrink_to_fit();
     }
 
     /// No attribute known.
@@ -246,6 +299,54 @@ impl AttrView for AttrCache {
     fn support(&self, ep: u8, cluster: u16, attr: u16) -> Support {
         self.get(&(ep, cluster, attr, None))
             .map_or(Support::Unknown, |e| e.support)
+    }
+    fn value(&self, ep: u8, cluster: u16, attr: u16) -> Option<&ZclValue> {
+        self.get(&(ep, cluster, attr, None)).and_then(|e| e.value)
+    }
+}
+
+/// A device's attributes with all their values ([`Device::attrs_view`]):
+/// the device's knowledge is read (once) when a value kept there is asked
+/// for.
+pub struct AttrsView<'a> {
+    dev: &'a Device,
+    k: std::cell::OnceCell<KRef<'a>>,
+}
+
+impl<'a> AttrsView<'a> {
+    fn knowledge(&self) -> &Knowledge {
+        self.k.get_or_init(|| self.dev.k())
+    }
+
+    /// The attribute `k`.
+    pub fn get(&self, k: &AttrKey) -> Option<AttrRef<'_>> {
+        let a = &self.dev.attrs;
+        let e = a.get(k)?;
+        if !a.cold(k) {
+            return Some(e);
+        }
+        Some(AttrRef {
+            support: e.support,
+            value: self.knowledge().values.get(&pack(k)),
+        })
+    }
+
+    /// `(key, attribute)` in key order.
+    pub fn iter(&self) -> impl Iterator<Item = (AttrKey, AttrRef<'_>)> + '_ {
+        self.dev.attrs.words().map(move |(k, support, cold)| {
+            let value = if cold {
+                self.knowledge().values.get(&pack(&k))
+            } else {
+                self.dev.attrs.get(&k).and_then(|e| e.value)
+            };
+            (k, AttrRef { support, value })
+        })
+    }
+}
+
+impl AttrView for AttrsView<'_> {
+    fn support(&self, ep: u8, cluster: u16, attr: u16) -> Support {
+        self.dev.attrs.support(ep, cluster, attr)
     }
     fn value(&self, ep: u8, cluster: u16, attr: u16) -> Option<&ZclValue> {
         self.get(&(ep, cluster, attr, None)).and_then(|e| e.value)
@@ -296,8 +397,8 @@ pub enum InterviewStep {
 pub struct EntityState {
     /// Own value (simple platforms).
     pub value: Value,
-    /// Part values (composites).
-    pub parts: VecMap<Sym, Value>,
+    /// Part values (composites; allocated for those only).
+    pub parts: Cold<Parts>,
     /// `last_changed`, ms.
     pub last_changed: Stamp,
     /// `last_reported`, ms.
@@ -308,6 +409,30 @@ pub struct EntityState {
     /// flight, an auto-reset, a held reading, errors): allocated when
     /// first written.
     pub cold: Cold<StateCold>,
+}
+
+/// Part values of a composite entity ([`EntityState::parts`]).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Parts(pub VecMap<Sym, Value>);
+
+impl std::ops::Deref for Parts {
+    type Target = VecMap<Sym, Value>;
+    fn deref(&self) -> &VecMap<Sym, Value> {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Parts {
+    fn deref_mut(&mut self) -> &mut VecMap<Sym, Value> {
+        &mut self.0
+    }
+}
+
+impl ColdData for Parts {
+    crate::cold_empty!(Parts);
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
 }
 
 /// An engine time or none, in 8 bytes (an `Option<Millis>` takes 16 on a
@@ -570,13 +695,10 @@ pub struct GpState {
     pub recent: VecDeque<(Millis, u32, u8)>,
 }
 
-/// Configure state (5.3).
+/// Configure state (5.3); the op list's hash and the results are the
+/// device's [`Knowledge`](crate::know::Knowledge).
 #[derive(Debug, Clone, Default)]
 pub struct ConfigureState {
-    /// Hash of the current op list.
-    pub hash: Option<Sym>,
-    /// Results by op key: `true` done.
-    pub done: VecMap<Sym, bool>,
     /// Next retry of failed ops (mains).
     pub retry_at: Stamp,
     /// Current backoff, s.
@@ -596,11 +718,6 @@ pub struct ConfigureState {
     /// key, dropped when the key is current again): their results are not
     /// recorded.
     pub stale: Vec<String>,
-    /// [`crate::templates::REVISION`] when it joined, until configured
-    /// under a definition — every op of it has a result — (then 0; also 0
-    /// when paired by a build before): a definition that comes later than
-    /// that keeps the device's settings (3.4).
-    pub paired: u32,
     /// Restored at boot, not heard from since: its first frame rebuilds
     /// the ops and queues those without a result (queued before the
     /// restart: the queue is not stored).
@@ -635,12 +752,10 @@ pub struct Device {
     pub id: String,
     /// Kind.
     pub kind: DeviceKind,
-    /// Fingerprint so far.
-    pub fp: Fingerprint,
-    /// Node descriptor.
-    pub node_desc: Option<NodeDescriptor>,
-    /// Endpoints from Active_EP_rsp.
-    pub active_eps: Vec<u8>,
+    /// The identity in RAM and the knowledge of the stored record
+    /// ([`crate::know`]): [`Device::ident`], [`Device::k`],
+    /// [`Device::k_mut`].
+    pub know: Know,
     /// Interview step.
     pub interview: InterviewStep,
     /// The interview could not complete some step.
@@ -809,9 +924,7 @@ impl Device {
         Self {
             id,
             kind,
-            fp: Fingerprint::default(),
-            node_desc: None,
-            active_eps: Vec::new(),
+            know: Know::default(),
             interview: InterviewStep::NodeDesc,
             interview_partial: false,
             attrs: AttrCache::default(),
@@ -859,9 +972,111 @@ impl Device {
         }
     }
 
+    /// The identity ([`Ident`]), in RAM.
+    pub fn ident(&self) -> &Ident {
+        self.know.ident()
+    }
+
+    /// The knowledge ([`crate::know`]), read from the stored record (for
+    /// this use) when it is not in RAM.
+    pub fn k(&self) -> KRef<'_> {
+        self.know.get(&self.id)
+    }
+
+    /// The knowledge for a change, read from the stored record into RAM
+    /// when it is not there; the identity follows the fingerprint.
+    pub fn k_mut(&mut self) -> KMut<'_> {
+        self.know.get_mut(&self.id)
+    }
+
+    /// Records attribute `(ep, cluster, attr, mfr)`'s value (`None`:
+    /// unsupported) where it is kept ([`crate::know::cold_value`]);
+    /// returns `(support changed, value changed)`.
+    pub fn attr_set(
+        &mut self,
+        ep: u8,
+        cluster: u16,
+        attr: u16,
+        mfr: Option<u16>,
+        v: Option<ZclValue>,
+    ) -> (bool, bool) {
+        if !crate::know::cold_value(cluster, attr) {
+            return self.attrs.set(ep, cluster, attr, mfr, v);
+        }
+        let k = (ep, cluster, attr, mfr);
+        let support = if v.is_some() {
+            Support::Supported
+        } else {
+            Support::Unsupported
+        };
+        let had = self.attrs.cold(&k);
+        let old = self.attrs.set_cold(&k, support, v.is_some());
+        let changed = if had || v.is_some() {
+            let p = pack(&k);
+            let mut kn = self.k_mut();
+            match v {
+                Some(v) => kn.values.insert(p, v.clone()).filter(|o| *o == v).is_none(),
+                None => kn.values.remove(&p).is_some(),
+            }
+        } else {
+            false
+        };
+        (old != Some(support), changed)
+    }
+
+    /// Sets attribute `k` where it is kept ([`Self::attr_set`]).
+    pub fn attr_insert(&mut self, k: AttrKey, e: AttrEntry) {
+        if !crate::know::cold_value(k.1, k.2) || e.support == Support::Unknown {
+            self.attrs.insert(k, e);
+            return;
+        }
+        let had = self.attrs.cold(&k);
+        self.attrs.set_cold(&k, e.support, e.value.is_some());
+        if had || e.value.is_some() {
+            let p = pack(&k);
+            let mut kn = self.k_mut();
+            match e.value {
+                Some(v) => {
+                    kn.values.insert(p, v);
+                }
+                None => {
+                    kn.values.remove(&p);
+                }
+            }
+        }
+    }
+
+    /// Forgets attribute `k`.
+    pub fn attr_remove(&mut self, k: &AttrKey) {
+        if self.attrs.cold(k) {
+            self.k_mut().values.remove(&pack(k));
+        }
+        self.attrs.remove(k);
+    }
+
+    /// The attributes with all their values (those of the knowledge read
+    /// when one is asked for).
+    pub fn attrs_view(&self) -> AttrsView<'_> {
+        AttrsView {
+            dev: self,
+            k: std::cell::OnceCell::new(),
+        }
+    }
+
+    /// The attributes with all their values, those of the knowledge from
+    /// `k`.
+    pub fn attrs_with<'a>(&'a self, k: &'a Knowledge) -> AttrsView<'a> {
+        AttrsView {
+            dev: self,
+            k: std::cell::OnceCell::from(KRef::Here(k)),
+        }
+    }
+
     /// Effective power.
     pub fn power(&self) -> PowerKind {
-        self.resolution.power.unwrap_or_else(|| self.fp.power())
+        self.resolution
+            .power
+            .unwrap_or_else(|| self.ident().power())
     }
 
     /// The refused catalog definitions (best first) that would be chosen
@@ -932,7 +1147,7 @@ impl Device {
         self.resolution
             .device
             .sleepy
-            .unwrap_or_else(|| self.fp.sleepy())
+            .unwrap_or_else(|| self.ident().sleepy())
     }
 
     /// Live entity by `(ep, key)`.
@@ -966,9 +1181,9 @@ impl Device {
             .vendor
             .as_deref()
             .map(str::to_string)
-            .or_else(|| self.fp.manufacturer_name.clone())
+            .or_else(|| self.ident().manufacturer_name.as_deref().map(String::from))
             .or_else(|| {
-                self.fp
+                self.ident()
                     .gp
                     .as_ref()
                     .and_then(|g| g.manufacturer_id)
@@ -982,9 +1197,9 @@ impl Device {
             .model
             .as_deref()
             .map(str::to_string)
-            .or_else(|| self.fp.model_id.clone())
+            .or_else(|| self.ident().model_id.as_deref().map(String::from))
             .or_else(|| {
-                self.fp
+                self.ident()
                     .gp
                     .as_ref()
                     .map(|g| format!("GPD 0x{:02X}", g.device_id))
@@ -997,12 +1212,13 @@ impl Device {
             DeviceKind::Zigbee { ieee, .. } => (Some(format!("{ieee:016x}")), None),
             DeviceKind::Gp { gpd_id } => (None, Some(gpd_id.device_id()[3..].to_string())),
         };
-        let model_id = match &self.fp.gp {
+        let ident = self.ident();
+        let model_id = match &ident.gp {
             Some(g) => match (g.manufacturer_id, g.model_id) {
                 (Some(m), Some(md)) => Some(format!("0x{m:04X}/0x{md:04X}")),
                 _ => None,
             },
-            None => self.fp.model_id.clone(),
+            None => ident.model_id.as_deref().map(String::from),
         };
         let power = match self.power() {
             PowerKind::Mains => "mains",
@@ -1019,8 +1235,8 @@ impl Device {
             "model_id": model_id,
             // Herdsman model of the resolved definition (device pictures).
             "definition_model": self.resolution.def_model,
-            "sw_version": self.fp.sw_build_id,
-            "hw_version": self.fp.hw_version,
+            "sw_version": ident.sw_build_id.as_deref(),
+            "hw_version": ident.hw_version,
             "name": self.user_name.clone().or_else(|| self.model()),
             "via": "hub",
             "power": power,
@@ -1059,10 +1275,10 @@ impl Device {
             v["sleepy"] = true.into();
         }
         // The Node descriptor's logical type and receiver (API 1.4).
-        if let Some(t) = self.fp.logical_type {
+        if let Some(t) = ident.logical_type {
             v["logical_type"] = serde_json::to_value(t).unwrap_or_default();
         }
-        if let Some(rx) = self.fp.rx_on_when_idle {
+        if let Some(rx) = ident.rx_on_when_idle {
             v["rx_on_when_idle"] = rx.into();
         }
         // Network events this run (absent: none).
@@ -1359,7 +1575,7 @@ impl Entity {
                     put("hs_color", json!([h, sa]));
                 }
                 put("color_mode", pv("color_mode").to_json());
-                for (k, v) in &s.parts {
+                for (k, v) in s.parts.iter() {
                     if !matches!(
                         k.as_str(),
                         "on_off"
@@ -1398,7 +1614,7 @@ impl Entity {
                 }
             }
             Platform::Cover | Platform::Valve => {
-                for (k, v) in &s.parts {
+                for (k, v) in s.parts.iter() {
                     if k != "state" {
                         let name = match k.as_str() {
                             "position" => "current_position",
@@ -1420,7 +1636,7 @@ impl Entity {
                     Platform::Lock => "state",
                     _ => "on_off",
                 };
-                for (k, v) in &s.parts {
+                for (k, v) in s.parts.iter() {
                     if k != primary {
                         attrs.insert(k.to_string(), v.to_json());
                     }
@@ -1488,7 +1704,10 @@ pub fn source_name(s: LayerSource) -> &'static str {
 /// B-tree nodes hold pointers, not devices (a node of devices inline was
 /// eleven devices' worth of contiguous memory, mostly unused).
 #[derive(Debug, Default)]
-pub struct DeviceMap(BTreeMap<String, Box<Device>>);
+pub struct DeviceMap(
+    BTreeMap<String, Box<Device>>,
+    Option<std::sync::Arc<ColdSource>>,
+);
 
 impl DeviceMap {
     /// A device.
@@ -1504,12 +1723,32 @@ impl DeviceMap {
         self.0.contains_key(id)
     }
     /// Adds or replaces a device.
-    pub fn insert(&mut self, id: String, d: Device) {
+    pub fn insert(&mut self, id: String, mut d: Device) {
+        d.know.src.clone_from(&self.1);
+        d.know.added();
         self.0.insert(id, Box::new(d));
     }
     /// Device `id`, made by `make` if there is none.
     pub fn get_or_insert_with(&mut self, id: String, make: impl FnOnce() -> Device) -> &mut Device {
-        self.0.entry(id).or_insert_with(|| Box::new(make()))
+        let src = &self.1;
+        self.0.entry(id).or_insert_with(|| {
+            let mut d = make();
+            d.know.src.clone_from(src);
+            d.know.added();
+            Box::new(d)
+        })
+    }
+    /// Where the devices' knowledge is read from ([`crate::know`]).
+    pub fn source(&self) -> Option<&std::sync::Arc<ColdSource>> {
+        self.1.as_ref()
+    }
+    /// Sets where the devices' knowledge is read from.
+    pub fn set_source(&mut self, src: Option<std::sync::Arc<ColdSource>>) {
+        for d in self.0.values_mut() {
+            d.know.src.clone_from(&src);
+            d.know.added();
+        }
+        self.1 = src;
     }
     /// Drops a device.
     pub fn remove(&mut self, id: &str) -> Option<Box<Device>> {

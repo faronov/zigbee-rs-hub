@@ -309,7 +309,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         let level = record.security_level;
         let mut g = fp_from_payload(gpd_id, device_id, payload.as_deref(), level);
         if payload.is_none() {
-            if let Some(old) = self.devices.get(&id).and_then(|d| d.fp.gp.clone()) {
+            if let Some(old) = self.devices.get(&id).and_then(|d| d.ident().gp.clone()) {
                 // Re-commissioning without a payload keeps the known identity.
                 g = GpFingerprint {
                     security_level: level,
@@ -320,14 +320,16 @@ impl<T: ZigbeeTransport> Hub<T> {
         let d = self.devices.get_or_insert_with(id.clone(), || {
             Device::new(id.clone(), DeviceKind::Gp { gpd_id }, now)
         });
-        d.fp.gp = Some(Box::new(g));
-        d.fp.endpoints = vec![EndpointFp {
+        let mut k = d.k_mut();
+        k.fp.gp = Some(Box::new(g));
+        k.fp.endpoints = vec![EndpointFp {
             ep: GP_ENDPOINT,
             profile: PROFILE_GP,
             device_id: u16::from(device_id),
             in_clusters: Vec::new(),
             out_clusters: Vec::new(),
         }];
+        drop(k);
         d.interview = crate::device::InterviewStep::Done;
         d.last_seen = crate::device::Stamp::at(now);
         d.gp = Some(Box::new(GpState {
@@ -506,7 +508,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         if let Some(d) = self.devices.get_mut(id) {
             for (c, a, m, v) in &recs {
                 let known = d.attrs.contains_key(&(GP_ENDPOINT, *c, *a, *m));
-                d.attrs.set(GP_ENDPOINT, *c, *a, *m, Some(v.value.clone()));
+                d.attr_set(GP_ENDPOINT, *c, *a, *m, Some(v.value.clone()));
                 new_attr |= !known && m.is_none();
             }
         }
@@ -550,10 +552,11 @@ impl<T: ZigbeeTransport> Hub<T> {
                 u16::from(f.command_id),
                 None,
             );
-            let known_list =
-                d.fp.gp
-                    .as_ref()
-                    .is_some_and(|g| g.commands.contains(&f.command_id));
+            let known_list = d
+                .ident()
+                .gp
+                .as_ref()
+                .is_some_and(|g| g.commands.contains(&f.command_id));
             let new = !d.attrs.contains_key(&k) && !known_list;
             d.attrs.insert(
                 k,

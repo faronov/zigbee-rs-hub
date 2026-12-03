@@ -156,6 +156,7 @@ pub fn start(board: &BoardProfile) -> Option<App> {
         health_hours: r.health_hours,
         max_devices: r.max_devices,
         diag_frames: r.diag_frames,
+        cold_cache: r.cold_cache,
         join_min_free: r.join_min_free,
         job_worker: r.job_worker,
         #[cfg(feature = "ota")]

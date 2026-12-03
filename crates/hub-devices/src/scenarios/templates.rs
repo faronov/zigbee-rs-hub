@@ -410,8 +410,8 @@ fn ts004f_mode_write_queued_before_a_restart_is_sent_after_it() {
     assert_eq!(mode_writes(&mut sim), 1);
     let d = hub.device(KNOB_ID).unwrap();
     let done = |k: &crate::intern::Sym| k.starts_with("write:1:0006:-:8004");
-    assert!(d.configure.done.iter().any(|(k, ok)| done(k) && *ok));
-    assert_eq!(d.configure.paired, 0, "configured under its definition");
+    assert!(d.k().configure_done.iter().any(|(k, ok)| done(k) && *ok));
+    assert_eq!(d.k().paired, 0, "configured under its definition");
     let configure = |a: &&&crate::transport::ApsRequest| {
         let global = |c: u8| {
             zf::ZclFrame::parse(&a.payload)
@@ -458,13 +458,13 @@ fn ts004f_failed_mode_write_survives_a_reporting_change() {
     assert_eq!(mode_writes(&mut sim), 1);
     let d = hub.devices.get_mut(KNOB_ID).unwrap();
     let key = d
-        .configure
-        .done
+        .k()
+        .configure_done
         .keys()
         .find(|k| k.starts_with("write:1:0006:-:8004"))
         .unwrap()
         .clone();
-    d.configure.done.insert(key.clone(), false);
+    d.k_mut().configure_done.insert(key.clone(), false);
     let t = T0 + 5000;
     let mode = format!("{KNOB_ID}:1:operation_mode");
     hub.set_entity_report(&mode, None, &json!([60, 3600]), t)
@@ -473,7 +473,7 @@ fn ts004f_failed_mode_write_survives_a_reporting_change() {
     hub.on_aps_indication(cmd(&s, 1, 0x0006, 1, 0xFD, &[0x00]), t);
     sim.run(&mut hub, t);
     assert_eq!(mode_writes(&mut sim), 2);
-    assert!(hub.device(KNOB_ID).unwrap().configure.done[&key]);
+    assert!(hub.device(KNOB_ID).unwrap().k().configure_done[&key]);
 }
 
 const LIDL: u64 = 0xa4c1_3800_0000_0103;
@@ -1205,12 +1205,13 @@ fn opple_buttons_without_their_descriptors() {
     assert_eq!(layer(&hub, OPPLE_ID), "aqara/wxcjkg13lm");
     let d = hub.device(OPPLE_ID).unwrap();
     assert!(
-        !d.fp
+        !d.k()
+            .fp
             .endpoints
             .iter()
             .any(|e| e.ep == 3 && e.in_clusters.contains(&0x0012)),
         "{:?}",
-        d.fp.endpoints
+        d.k().fp.endpoints
     );
     let s = sim.dev(OPPLE).clone();
     let uid = format!("{OPPLE_ID}:1:action");

@@ -1017,6 +1017,14 @@ fn coordinator_boundary_scenario() {
             }
             v["ota"] = "<feature>".into();
         }
+        if ty == "hub/system" {
+            // With a knowledge cache only (no PSRAM; `HUB_COLD_STRESS`):
+            // the rest is the same.
+            assert_eq!(v["app"].get("knowledge").is_some(), std::env::var_os("HUB_COLD_STRESS").is_some(), "{v}");
+            if let Some(a) = v["app"].as_object_mut() {
+                a.remove("knowledge");
+            }
+        }
         goldens.push(baseline::check(
             &format!("api/{name}.json"),
             &baseline::json(&v, VOLATILE),

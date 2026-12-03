@@ -27,8 +27,8 @@ the radio runs:
 | Hardware status | the zigbee-rs CC2652P7 NCP is untested on hardware | the ZNP backend ran on a CC2652P stick ([znp-backend.md](znp-backend.md)), not yet on an ESP32 |
 | Existing Zigbee network | the new NCP starts empty: imported from a Z2M/ZHA backup (Settings › Migration) | stays on the radio (Z-Stack keeps it in its NV, `NcpNv`): the hub starts on it; a Z2M/ZHA import brings the devices' names and settings |
 | NCP diagnostics | `ncp log` (the NCP's log over ZRHP), `ncp bsl` | `ncp bsl`; the Z-Stack watchdog resets a silent radio on the reset line (GPIO16) |
-| App image | 2.67 MB | 2.63 MB, 41 KB smaller ([Size](#size)) |
-| Free RAM, devices (Ethernet / Wi-Fi) | the ZRHP host core's threads and state: 12 / ~7 devices | ~35 KB more free: 20 / ~14 devices ([Device caps](#device-caps)) |
+| App image | 2.71 MB | 2.67 MB, 39 KB smaller ([Size](#size)) |
+| Free RAM, devices (Ethernet / Wi-Fi) | the ZRHP host core's threads and state: 13 / ~8 devices | ~35 KB more free: 22 / ~17 devices ([Device caps](#device-caps)) |
 
 Pick **`zrh-lite`** when the radio runs (or may be flashed with) the
 zigbee-rs NCP: it is the hub's own stack, the one that gets new radio
@@ -134,7 +134,10 @@ updater's size for every run.
 CI builds with the network health and its extras
 ([network-health.md](network-health.md): about 32 KB per image; main 2e8a19e: 2 677 264 and 2 638 272 B) and the
 updater's handoff (the app's side of [Updates](#updates): about 23–24 KB
-per image; main c2dc445, hub 0.5.0: 2 647 952 and 2 606 416 B). Earlier: local builds on main c93ce39 (#143, #144: compact device records and last
+per image; main c2dc445, hub 0.5.0: 2 647 952 and 2 606 416 B). The
+devices' knowledge read from their records
+([no-psram.md](no-psram.md#cold-device-data), feature `cold-data`) adds
+17–18 KB per image to these. Earlier: local builds on main c93ce39 (#143, #144: compact device records and last
 values; the lite images are built without the gateway's default
 features, so without `json-migration`). On main 2618da5 they were
 2 664 976 and 2 596 176 B;
@@ -197,7 +200,7 @@ for the lite image only):
   **68 KiB of internal heap free**: the station (24.6 KB connected,
   measured), a client connecting (20 KB) and the 24 KiB margin. Otherwise
   `wifi` says how much is free and how much it needs, and it tries again
-  every 30 s. With more than about 7 devices (`zrh-lite`; 15 with
+  every 30 s. With more than about 8 devices (`zrh-lite`; 18 with
   `zrh-lite-znp`) the fallback cannot start: such a hub needs its cable
   (or `net eth off` and Wi-Fi only).
 - Once Ethernet has had an address for 5 s, the station is stopped and its
@@ -230,8 +233,9 @@ for the lite image only):
 
 | Limit | No-PSRAM profile (SLZB-06) | Lite | Why |
 |---|---|---|---|
-| Devices (`max_devices`) | 16 | **12** (`zrh-lite`), **20** (`zrh-lite-znp`) | [Device caps](#device-caps) |
-| Joining (`join_min_free`) | 56 KiB free | **48 KiB** free | the 24 KiB margin, a client connecting (20 KB) and one more device (4–4.5 KB); on Wi-Fi it stops joining at about 7 devices |
+| Devices (`max_devices`) | 16 | **13** (`zrh-lite`), **22** (`zrh-lite-znp`) | [Device caps](#device-caps) |
+| Devices' interview knowledge in RAM (`cold_cache`) | 4 | **2** | the others' is read from the device's stored record when needed ([no-psram.md](no-psram.md#cold-device-data)) |
+| Joining (`join_min_free`) | 56 KiB free | **48 KiB** free | the 24 KiB margin, a client connecting (20 KB) and one more device (3–4 KB); on Wi-Fi it stops joining at about 8 devices |
 | WebSocket queue per client / all | 16 / 32 KiB | 12 / 24 KiB | one browser tab and Home Assistant |
 | Snapshot pieces | 4 KiB | 3 KiB | |
 | HTTP server stack | 8 KiB | 5 KiB | high water 2.3 KB |
@@ -308,41 +312,47 @@ thread of its own (the network thread runs it).
 
 ### Device caps
 
-Per device on the ESP32: the engine 3.7–4.5 KB (generic to catalog
-devices, 8 diagnostics frames; 32-bit probe, `docs/no-psram.md`) and the
-store index ~0.15 KB: **4–4.5 KB**, the same on both backends (the ZNP
-backend's own per-device caches are tens of bytes). Kept free at peak: a
-client connecting (20 KB) and the 24 KiB margin (24.6 KB).
+Per device on the ESP32: the engine 2.8–3.7 KB (generic to catalog
+devices, 8 diagnostics frames, the interview knowledge of all but 2
+devices read from their records, [no-psram.md](no-psram.md#cold-device-data);
+32-bit probe), the store index ~0.15 KB and the passive network map
+0.04 KB: **3.0–3.9 KB** (4–4.5 KB with every device's knowledge in RAM,
+hub 0.5.0), the same on both backends (the ZNP backend's own per-device
+caches are tens of bytes). The 2 devices' knowledge kept in RAM take
+~1.5 KB. Kept free at peak: a client connecting (20 KB) and the 24 KiB
+margin (24.6 KB).
 
 `zrh-lite` (ZRHP, measured with its session and one device):
 
-| Mode | Idle, 1 device | Room at peak | Devices (4–4.5 KB) | With ~1.5 KB per device |
-|---|---:|---:|---:|---:|
-| **Ethernet** (station de-initialised; 99.5 KB measured − ~1.5 KB for the link) | ~98 KB | ~53 KB | **12–14** | ~35 |
-| **Wi-Fi** (Ethernet driver installed) | 75.4 KB | 31 KB | **7–8** | ~20 |
-| Wi-Fi only (`net eth off`, main c5ea071) | 87.9 KB | 43 KB | 10–11 | ~29 |
+| Mode | Idle, 1 device | Room at peak | Devices (3.0–3.9 KB) | 0.5.0 (4–4.5 KB) | With ~1.5 KB per device |
+|---|---:|---:|---:|---:|---:|
+| **Ethernet** (station de-initialised; 99.5 KB measured − ~1.5 KB for the link) | ~98 KB | ~53 KB | **13–17** | 12–14 | ~35 |
+| **Wi-Fi** (Ethernet driver installed) | 75.4 KB | 31 KB | **7–9** | 7–8 | ~20 |
+| Wi-Fi only (`net eth off`, main c5ea071) | 87.9 KB | 43 KB | 10–13 | 10–11 | ~29 |
 
 `zrh-lite-znp` (ZNP, measured without a session or devices; the session
 estimated at ~4 KB):
 
-| Mode | Idle, no device | Room at peak | Devices (4–4.5 KB) |
-|---|---:|---:|---:|
-| **Ethernet** (141.5 KB measured − ~1.5 KB for the link − ~4 KB session) | ~136 KB | ~91 KB | **20–22** |
-| **Wi-Fi** (Ethernet driver installed) | ~113 KB | ~69 KB | **15–17** |
+| Mode | Idle, no device | Room at peak | Devices (3.0–3.9 KB) | 0.5.0 (4–4.5 KB) |
+|---|---:|---:|---:|---:|
+| **Ethernet** (141.5 KB measured − ~1.5 KB for the link − ~4 KB session) | ~136 KB | ~91 KB | **22–29** | 20–22 |
+| **Wi-Fi** (Ethernet driver installed) | ~113 KB | ~69 KB | **17–22** | 15–17 |
 
-So `max_devices` is **12** for `zrh-lite` and **20** for `zrh-lite-znp`
-(Ethernet, catalog devices); the joining guard (48 KiB free) stops at
-about 7 (ZRHP) and 14 (ZNP) on Wi-Fi, and before the cap when devices
-take more. The Wi-Fi fallback (68 KiB free) can start with up to about
-7 devices on `zrh-lite` and 15 on `zrh-lite-znp`. **The target of 20 on
-Ethernet is met by the ZNP image only** (an estimate until a Z-Stack
-session runs on an ESP32); `zrh-lite` needs the per-device RAM down to
-~2.5 KB or less (the compact device records read on demand, #143/#144;
-"device knowledge on demand" in the engine) or a smaller ZRHP host core
-(its threads and buffers are the ~35 KB difference above), which the
-measured base supports at ~35 devices on Ethernet. Raising a cap then is
-a change of `LITE_MAX_DEVICES` / `LITE_ZNP_MAX_DEVICES` with a new
-measurement.
+So `max_devices` is **13** for `zrh-lite` and **22** for `zrh-lite-znp`
+(Ethernet, catalog devices; 12 and 20 in 0.5.0); the joining guard
+(48 KiB free) stops at about 8 (ZRHP) and 17 (ZNP) on Wi-Fi, and before
+the cap when devices take more. The Wi-Fi fallback (68 KiB free) can
+start with up to about 8 devices on `zrh-lite` and 18 on `zrh-lite-znp`.
+**The target of 20 on Ethernet is met by the ZNP image only** (an
+estimate until a Z-Stack session runs on an ESP32); with generic devices
+(plugs, lights, sensors: 3.0 KB) `zrh-lite` would hold 17. 20 Tuya or
+other catalog devices on `zrh-lite` need ~2.5 KB per device: what is
+left is mostly the entities (72 B each; a TRV has 15) and their
+definitions (one copy per model, ~0.5 KB per entity of a catalog model),
+the device shell (~0.66 KB) and the diagnostics (~0.4 KB) (no-psram.md,
+"What is missing"), or a smaller ZRHP host core (its threads and buffers
+are the ~35 KB difference above). Raising a cap then is a change of
+`LITE_MAX_DEVICES` / `LITE_ZNP_MAX_DEVICES` with a new measurement.
 
 Not measured: Ethernet with a link (the proxy has no cable; estimated
 from `wifi off`), the HMG-01 Plus itself (its LAN8720 with the clock out

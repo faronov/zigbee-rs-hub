@@ -29,7 +29,7 @@ use crate::fingerprint::Fingerprint;
 use crate::generic::Support;
 use crate::gp::types::GpSinkRecord;
 use crate::hub::{Hub, HubEvent, Purpose, SchemaDecoder};
-use crate::intern::Sym;
+use crate::know::Knowledge;
 use crate::model::LayerSource;
 use crate::reporting::ReportSetting;
 use crate::transport::ZigbeeTransport;
@@ -230,22 +230,30 @@ fn report_snaps<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<ReportSnap
 }
 
 impl DeviceSnapshot {
-    /// The persistent part of `d`.
+    /// The persistent part of `d` (its knowledge read from its record when
+    /// it is not in RAM).
     pub fn of(d: &Device) -> Self {
+        Self::with(d, &d.k())
+    }
+
+    /// The persistent part of `d` with knowledge `k`.
+    pub(crate) fn with(d: &Device, k: &Knowledge) -> Self {
         // `not_saved` is the store's word on this record: not stored.
         let mut warnings = d.cold.warnings.clone();
         warnings.retain(|w| w != NOT_SAVED);
         let attrs = d
             .attrs
-            .iter()
-            .filter(|(_, e)| e.support != Support::Unknown)
-            .map(|((ep, cl, at, mfr), e)| {
-                let value = if persistent_value(cl, at) {
-                    e.value.cloned()
-                } else {
+            .words()
+            .filter(|(_, support, _)| *support != Support::Unknown)
+            .map(|(key @ (ep, cl, at, mfr), support, cold)| {
+                let value = if !persistent_value(cl, at) {
                     None
+                } else if cold {
+                    k.values.get(&crate::device::pack_key(&key)).cloned()
+                } else {
+                    d.attrs.get(&key).and_then(|e| e.value.cloned())
                 };
-                (ep, cl, at, mfr, e.support == Support::Supported, value)
+                (ep, cl, at, mfr, support == Support::Supported, value)
             })
             .collect();
         let schema = match (&d.cold.schema.hash, &d.cold.schema.fragment) {
@@ -264,9 +272,9 @@ impl DeviceSnapshot {
             v: SNAPSHOT_VERSION,
             id: d.id.clone(),
             kind: d.kind.clone(),
-            fp: d.fp.clone(),
-            node_desc: d.node_desc,
-            active_eps: d.active_eps.clone(),
+            fp: k.fp.clone(),
+            node_desc: k.node_desc,
+            active_eps: k.active_eps.clone(),
             // An imported device that is being configured again keeps its
             // imported records: a restart verifies it again.
             interviewed: d.interview == InterviewStep::Done || d.imported != 0,
@@ -281,11 +289,10 @@ impl DeviceSnapshot {
                 .iter()
                 .map(|(k, v)| (k.clone(), v.to_json()))
                 .collect(),
-            configure_hash: d.configure.hash.as_deref().map(String::from),
-            paired: d.configure.paired,
-            configure_done: d
-                .configure
-                .done
+            configure_hash: k.configure_hash.as_deref().map(String::from),
+            paired: k.paired,
+            configure_done: k
+                .configure_done
                 .iter()
                 .map(|(k, v)| (k.to_string(), *v))
                 .collect(),
@@ -343,10 +350,31 @@ impl DeviceSnapshot {
     }
 }
 
+/// A hash of what `d`'s record holds besides its knowledge (its
+/// identity, names and settings, attribute support …): with the
+/// knowledge out of RAM, a change of it means a record to write
+/// ([`Hub::record_current`]).
+pub fn hot_hash(d: &Device) -> u32 {
+    static EMPTY: std::sync::OnceLock<Knowledge> = std::sync::OnceLock::new();
+    let b = crate::record::encode(&DeviceSnapshot::with(
+        d,
+        EMPTY.get_or_init(Knowledge::default),
+    ));
+    b.iter().fold(0x811C_9DC5u32, |h, x| {
+        (h ^ u32::from(*x)).wrapping_mul(0x0100_0193)
+    })
+}
+
 impl<T: ZigbeeTransport> Hub<T> {
-    /// The persistent part of device `id`.
+    /// The persistent part of device `id` (its knowledge read from its
+    /// record when it is not in RAM).
+    /// None while its knowledge is what a record that could not be read
+    /// left (`crate::know`): that record stays until the device is
+    /// interviewed again.
     pub fn snapshot_device(&self, id: &str) -> Option<DeviceSnapshot> {
-        self.devices.get(id).map(DeviceSnapshot::of)
+        let d = self.devices.get(id)?;
+        let k = d.k();
+        (!k.degraded).then(|| DeviceSnapshot::with(d, &k))
     }
 
     /// Re-creates a device from its snapshot (hub start): resolves it with
@@ -388,9 +416,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         }
         // Not heard from yet: a sleepy device's requests wait for it.
         d.awake_until = 0;
-        d.fp = s.fp;
-        d.node_desc = s.node_desc;
-        d.active_eps = s.active_eps;
+        let kn = Knowledge::of(&s);
         d.interview = if s.interviewed {
             InterviewStep::Done
         } else {
@@ -434,10 +460,14 @@ impl<T: ZigbeeTransport> Hub<T> {
             } else {
                 Support::Unsupported
             };
-            d.attrs.insert(
-                (ep, cl, at, mfr),
-                crate::device::AttrEntry { support, value },
-            );
+            let key = (ep, cl, at, mfr);
+            if crate::know::cold_value(cl, at) {
+                // The value is the knowledge's.
+                d.attrs.set_cold(&key, support, value.is_some());
+            } else {
+                d.attrs
+                    .insert(key, crate::device::AttrEntry { support, value });
+            }
         }
         d.user_name = s.user_name;
         d.disabled = s.disabled;
@@ -452,15 +482,9 @@ impl<T: ZigbeeTransport> Hub<T> {
             .iter()
             .map(|(k, v)| (k.clone(), Value::from_json(v)))
             .collect();
-        d.configure.hash = s.configure_hash.as_deref().map(Sym::new);
-        d.configure.paired = s.paired;
         // An imported one is verified or configured by the import.
         d.configure.restored = s.interviewed && s.imported == 0;
-        d.configure.done = s
-            .configure_done
-            .iter()
-            .map(|(k, v)| (Sym::new(k), *v))
-            .collect();
+        d.know.set(kn);
         d.configure.unreportable = s.unreportable;
         d.cold.warnings = s.warnings;
         d.gp = s.gp.map(|g| {
@@ -530,18 +554,18 @@ mod tests {
             },
             5,
         );
-        d.attrs.set(
+        d.attr_set(
             1,
             0x0000,
             0x0005,
             None,
             Some(ZclValue::String("lumi.sensor".into())),
         );
-        d.attrs.set(1, 0x0402, 0x0000, None, None);
+        d.attr_set(1, 0x0402, 0x0000, None, None);
         d.user_name = Some("Kitchen".into());
         d.cold.options.insert("offset".into(), Value::Float(0.5));
-        d.configure.hash = Some("abc".into());
-        d.configure.done.insert("bind:1:0402".into(), true);
+        d.k_mut().configure_hash = Some("abc".into());
+        d.k_mut().configure_done.insert("bind:1:0402".into(), true);
         let s = DeviceSnapshot::of(&d);
         let back = DeviceSnapshot::from_bytes(&s.to_bytes()).unwrap();
         assert_eq!(back, s);
@@ -552,11 +576,9 @@ mod tests {
                 .any(|a| a.2 == 0x0005 && a.4 && a.5.is_some())
         );
         // Measured values are not kept: a report does not change the snapshot.
-        d.attrs
-            .set(1, 0x0402, 0x0000, None, Some(ZclValue::Int(2137)));
+        d.attr_set(1, 0x0402, 0x0000, None, Some(ZclValue::Int(2137)));
         let with_value = DeviceSnapshot::of(&d);
-        d.attrs
-            .set(1, 0x0402, 0x0000, None, Some(ZclValue::Int(2250)));
+        d.attr_set(1, 0x0402, 0x0000, None, Some(ZclValue::Int(2250)));
         assert_eq!(DeviceSnapshot::of(&d), with_value);
         // `not_saved` (the store refused the record) is not stored.
         d.cold.warnings.push("configure_failed".into());

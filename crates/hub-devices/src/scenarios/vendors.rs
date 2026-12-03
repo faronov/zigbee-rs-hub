@@ -739,7 +739,10 @@ fn self_describing_zigbee_rs_device() {
     assert_eq!(keys(&restored, id), keys(&hub, id));
     let d = restored.device(id).unwrap();
     assert_eq!(d.interview, crate::device::InterviewStep::Done);
-    assert_eq!(d.configure.hash, hub.device(id).unwrap().configure.hash);
+    assert_eq!(
+        d.k().configure_hash,
+        hub.device(id).unwrap().k().configure_hash
+    );
     assert_eq!(
         d.resolution.layers.last().unwrap().source,
         crate::model::LayerSource::SelfDescription

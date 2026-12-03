@@ -3,6 +3,7 @@
 
 mod app_frames;
 mod bank;
+mod cold;
 #[cfg(feature = "advanced")]
 mod console;
 mod gp;
@@ -126,7 +127,7 @@ pub fn assert_zdef_resolve_agrees(hub: &Hub<MockTransport>, id: &str, example: &
         .collect();
     engine.sort();
     let zd = zdef::load(&golden_cbor(example), &crate::zdef_adapter::hub_features()).unwrap();
-    let fp = crate::zdef_adapter::zdef_fingerprint(&d.fp);
+    let fp = crate::zdef_adapter::zdef_fingerprint(&d.k().fp);
     let layers = zdef::resolve::Layers {
         generic: &[],
         generic_consts: &[],

@@ -66,6 +66,13 @@ pub struct Resources {
     pub max_devices: Option<usize>,
     /// Frames kept per device for `devices/diagnostics`.
     pub diag_frames: usize,
+    /// Devices whose interview knowledge (fingerprint, descriptors,
+    /// attribute values, configure results) the engine keeps in RAM once
+    /// their stored record holds it, the most recently used (`None`:
+    /// every device's, no record read back). The others' is read from
+    /// their record when needed (`hub_devices::know`,
+    /// `docs/no-psram.md`).
+    pub cold_cache: Option<usize>,
     /// Stack of the application thread (gateway firmware).
     pub app_stack: usize,
     /// Stack of a maintenance job's thread (network map, backup), while it
@@ -119,6 +126,7 @@ impl Resources {
         health_hours: 24,
         max_devices: None,
         diag_frames: 50,
+        cold_cache: None,
         app_stack: 40 * 1024,
         admin_stack: 12 * 1024,
         job_worker: true,
@@ -157,6 +165,8 @@ impl Resources {
         health_hours: 6,
         max_devices: Some(NO_PSRAM_MAX_DEVICES),
         diag_frames: 8,
+        // Devices being interviewed or configured, a rejoining one.
+        cold_cache: Some(NO_PSRAM_COLD_CACHE),
         // Measured high water: 22.5 KB at idle (40 KiB with PSRAM).
         app_stack: 32 * 1024,
         admin_stack: 12 * 1024,
@@ -190,6 +200,7 @@ impl Resources {
         mqtt_queue_bytes: 0,
         mqtt_devices_bytes: 0,
         max_devices: Some(LITE_MAX_DEVICES),
+        cold_cache: Some(LITE_COLD_CACHE),
         job_worker: false,
         // High water measured on the lite proxy (docs/lite-edition.md):
         // application 20.5 KB, ZRHP driver 4.7 KB, lifecycle 3.3 KB, pump
@@ -199,7 +210,7 @@ impl Resources {
         zrhp_lifecycle_stack: Some(8 * 1024),
         zrhp_pump_stack: Some(7 * 1024),
         // A 24 KiB margin at peak, a client connecting (20 KB) and one more
-        // device (4–4.5 KB), measured on the proxy.
+        // device (3–4 KB), measured on the proxy.
         join_min_free: Some(48 * 1024),
         // The lite sdkconfig's station (24.6 KB connected, measured: no
         // WPA3 or Enterprise), a client connecting (20 KB), the 24 KiB
@@ -255,17 +266,25 @@ impl Resources {
 /// Devices of the no-PSRAM profile (see [`Resources::max_devices`]).
 pub const NO_PSRAM_MAX_DEVICES: usize = 16;
 
+/// Devices whose interview knowledge stays in RAM without PSRAM (see
+/// [`Resources::cold_cache`]; ~0.7 KB each on the ESP32).
+pub const NO_PSRAM_COLD_CACHE: usize = 4;
+
+/// [`NO_PSRAM_COLD_CACHE`] of the lite edition.
+pub const LITE_COLD_CACHE: usize = 2;
+
 /// Devices of the lite edition on Ethernet (see [`Resources::max_devices`];
-/// on Wi-Fi the joining guard stops earlier, at about 7): what the
-/// measured heap holds with today's ~4–4.5 KB per device
-/// (docs/lite-edition.md, "Device caps").
-pub const LITE_MAX_DEVICES: usize = 12;
+/// on Wi-Fi the joining guard stops earlier, at about 8): what the
+/// measured heap holds at ~3.0–3.9 KB per device, the devices'
+/// interview knowledge read from their records (docs/lite-edition.md,
+/// "Device caps").
+pub const LITE_MAX_DEVICES: usize = 13;
 
 /// Devices of the lite edition's ZNP image on Ethernet (see
 /// [`Resources::max_devices`]; on Wi-Fi the joining guard stops at about
-/// 14): the ZRHP image's budget plus the ~40 KB the ZNP backend leaves
-/// free, at ~4–4.5 KB per device (docs/lite-edition.md, "Device caps").
-pub const LITE_ZNP_MAX_DEVICES: usize = 20;
+/// 17): the ZRHP image's budget plus the ~40 KB the ZNP backend leaves
+/// free, at ~3.0–3.9 KB per device (docs/lite-edition.md, "Device caps").
+pub const LITE_ZNP_MAX_DEVICES: usize = 22;
 
 #[cfg(test)]
 mod tests {
@@ -289,6 +308,9 @@ mod tests {
         // Internal RAM bounds what the hub holds; PSRAM does not.
         assert_eq!(fallback.max_devices, Some(NO_PSRAM_MAX_DEVICES));
         assert_eq!(normal.max_devices, None);
+        // Devices' interview knowledge: from their records without PSRAM,
+        // all in RAM with it (no record read back).
+        assert_eq!((fallback.cold_cache, normal.cold_cache), (Some(NO_PSRAM_COLD_CACHE), None));
         assert!(fallback.diag_frames < normal.diag_frames);
         assert!(fallback.app_stack < normal.app_stack);
         assert!(fallback.zrhp_driver_stack.is_some() && normal.zrhp_driver_stack.is_none());
@@ -329,6 +351,7 @@ mod tests {
         assert_eq!((base.zrhp_lifecycle_stack, base.zrhp_pump_stack), (None, None), "the no-PSRAM profile keeps the core's");
         assert!(!lite.job_worker && base.job_worker && Resources::PSRAM.job_worker);
         assert_eq!(lite.max_devices, Some(LITE_MAX_DEVICES));
+        assert!(lite.cold_cache < base.cold_cache && lite.cold_cache.is_some());
         assert!(lite.join_min_free < base.join_min_free);
         // The SLZB-06's full Wi-Fi stays Ethernet-only; the lite station is
         // the measured fallback.

@@ -159,21 +159,7 @@ pub struct FpEnv<'a>(pub &'a Fingerprint);
 
 impl ExprEnv for FpEnv<'_> {
     fn gpd(&self, f: &str) -> Value {
-        let Some(g) = &self.0.gp else {
-            return Value::Null;
-        };
-        match f {
-            "device_id" => Value::Int(i64::from(g.device_id)),
-            "manufacturer_id" => g
-                .manufacturer_id
-                .map_or(Value::Null, |v| Value::Int(i64::from(v))),
-            "model_id" => g.model_id.map_or(Value::Null, |v| Value::Int(i64::from(v))),
-            "src_id" => g
-                .gpd_id
-                .src_id()
-                .map_or(Value::Null, |v| Value::Int(i64::from(v))),
-            _ => Value::Null,
-        }
+        gpd_field(self.0.gp.as_deref(), f)
     }
     fn fp(&self, f: &str) -> Value {
         let o = |v: Option<u32>| v.map_or(Value::Null, |v| Value::Int(i64::from(v)));
@@ -185,18 +171,36 @@ impl ExprEnv for FpEnv<'_> {
             "sw_build" => self.0.sw_build_id.clone().map_or(Value::Null, Value::Str),
             "zcl_version" => o(self.0.zcl_version),
             "date_code" => self.0.date_code.clone().map_or(Value::Null, Value::Str),
-            "manufacturer" => self
-                .0
-                .manufacturer_name
-                .as_deref()
-                .map_or(Value::Null, |m| {
-                    Value::Str(zdef::matching::trim_name(m).to_string())
-                }),
-            "model" => self.0.model_id.as_deref().map_or(Value::Null, |m| {
-                Value::Str(zdef::matching::trim_name(m).to_string())
-            }),
+            "manufacturer" => name_field(self.0.manufacturer_name.as_deref()),
+            "model" => name_field(self.0.model_id.as_deref()),
             _ => Value::Null,
         }
+    }
+}
+
+/// `fp.manufacturer` / `fp.model`: the name as matching trims it.
+pub(crate) fn name_field(s: Option<&str>) -> Value {
+    s.map_or(Value::Null, |m| {
+        Value::Str(zdef::matching::trim_name(m).to_string())
+    })
+}
+
+/// `gpd.<f>` of a GP identity.
+pub(crate) fn gpd_field(g: Option<&crate::fingerprint::GpFingerprint>, f: &str) -> Value {
+    let Some(g) = g else {
+        return Value::Null;
+    };
+    match f {
+        "device_id" => Value::Int(i64::from(g.device_id)),
+        "manufacturer_id" => g
+            .manufacturer_id
+            .map_or(Value::Null, |v| Value::Int(i64::from(v))),
+        "model_id" => g.model_id.map_or(Value::Null, |v| Value::Int(i64::from(v))),
+        "src_id" => g
+            .gpd_id
+            .src_id()
+            .map_or(Value::Null, |v| Value::Int(i64::from(v))),
+        _ => Value::Null,
     }
 }
 

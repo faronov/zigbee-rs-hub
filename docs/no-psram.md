@@ -20,7 +20,8 @@ PSRAM that finds none still does not start the application.
 
 | Limit | With PSRAM | No PSRAM | Why |
 |---|---|---|---|
-| Devices (`max_devices`) | no limit | 16 | each device's records and models are internal RAM (~15 KB, measured below) |
+| Devices (`max_devices`) | no limit | 16 | each device is internal RAM (~3–4 KB, measured below) |
+| Devices' interview knowledge in RAM (`cold_cache`) | every device's | 4 devices' (the lite edition: 2) | the others' is read from their stored record when needed ([Cold device data](#cold-device-data)) |
 | Joining (`join_min_free`) | always | only with 56 KiB of internal RAM free | a 40 KiB margin plus one more device |
 | Diagnostics frames per device | 50 | 8 | 12 B each plus the payload |
 | Network map kept for every client | ≤ 96 KiB | none | the requester gets its map; `network/topology` with `refresh: false` answers `null` |
@@ -151,7 +152,91 @@ attribute caches, configure records and frames to 3.7 KB (catalog
 4.5 KB), the app on the host to 7.2 KB. The store keeps an index of its
 records instead of a copy (a device's records, ~2.2 KB of JSON, took
 4.2 KB of RAM: 150 B now); the registry and last values are written and
-read one device at a time.
+read one device at a time. The devices' interview knowledge read from
+their records when needed ([Cold device data](#cold-device-data)) brings
+the engine to 2.8 KB per device (catalog 3.7 KB), the app on the host
+(16 devices, 4 devices' knowledge in RAM) to 6.4 KB.
+
+## Cold device data
+
+What the interview learnt of a device and only the interview, configure,
+resolution and diagnostics read is its **knowledge**
+(`hub_devices::know`): the fingerprint (Basic strings and versions,
+endpoints and their clusters), the node descriptor, the active endpoints,
+the values of the attributes the resolution reads (Basic, descriptions,
+colour capabilities, thermostat limits, battery ratings), the configure
+results and the configure hash. All of it is in the device's stored
+record (`dev/<id>`, the compact record of `hub_devices::record`). Without
+PSRAM the engine keeps the knowledge of the `cold_cache` devices it used
+last (4; the lite edition 2), and drops another device's once the store
+holds its record unchanged (compared by length and hash, no read); when
+it needs it again it reads the record (one flash read of ~150–400 B and
+its decoding; nothing is kept on the heap beyond the decoded knowledge):
+
+- for a change (an interview step, a configure result, an identity read,
+  a rejoin, the first frame after a start: the configure ops queued before
+  the restart): read into RAM, written by the registry with the record,
+  then dropped again;
+- to look at it (the device page, `devices/diagnostics`,
+  `definitions/scaffold`, a re-resolution, `groups/endpoints`): read for
+  that answer and dropped.
+
+What stays in RAM is what a device's frames, its entities, availability,
+the API's device and entity records and the WebSocket snapshot use every
+time: its address, its identity (`Ident`: manufacturer, model, software
+build, hardware version, power, logical type, the endpoints with their
+profile, device ID and a few cluster flags, the GP identity), the
+resolution's layers and flags, the entities and their states, the
+attribute keys and the values frames update (measured values, metering
+and electrical scaling), the diagnostics, the user's settings. So frames,
+ticks, the snapshot and the registry's sweep read no record: a device's
+knowledge is read when something changes it or a client looks at it.
+
+| Operation (30 devices, lite cache, 32-bit build on the host) | Time | Records read |
+|---|---:|---:|
+| Attribute report | 8.8 µs | 0 |
+| WebSocket snapshot (devices, entities, groups) | 1.8 ms (catalog devices 4.3 ms) | 0 |
+| Device page (`devices/get` and `devices/diagnostics`) | 105 µs (78 µs before) | 2 |
+| `devices/reconfigure` of one device, with its answers | 0.22 ms | 1 |
+| Re-resolving every device (a catalog change) | 2.2 ms (2.1 ms before) | 28 |
+| Interview of a new device | 0.8 ms | 0 |
+| Registry sweep (every device's record made and compared) | 0.08 ms (0.54 ms before) | 0 |
+| A start: each restored device's knowledge | dropped again at once | 0; 1 at the device's first frame |
+
+On the classic ESP32 (measured on the Dongle Max with a no-PSRAM build:
+240 MHz, flash DIO at 40 MHz, one device's knowledge read 20 times) a
+record read costs ~5.6 ms: 1.1 ms to read a 190 B record from the
+journal and 4.5 ms to decode it (the code runs from flash, and the flash
+cache's misses take most of that time). So the device page takes ~11 ms
+more, a reconfigure ~6 ms more, and a re-resolution of 30 devices
+~170 ms more. Dropping a device's knowledge (its record made twice and
+compared) takes 8 ms and gave back 0.75 KB of the Rust heap. Over 5
+minutes of the device's reports, the WebSocket snapshot and idle time,
+nothing was read.
+
+Safety:
+
+- Knowledge leaves RAM only when the store holds exactly the record the
+  engine would write. A change is kept in RAM until the registry wrote it
+  (event-driven within 2 s, else at the sweep); a refused write (`storage
+  full`, the records of another network) keeps it in RAM.
+- A power cut while a record is written leaves the previous record or the
+  new one (journal records are committed after their read-back); the
+  knowledge comes back from whichever it is.
+- A record that cannot be read or decoded when the knowledge is needed
+  gives knowledge rebuilt from the identity in RAM: the device keeps
+  working (its frames, entities and commands use nothing else), its
+  record is not written from that, it gets the warning
+  `record_unreadable` and is interviewed again, which writes it anew.
+- The persisted format is unchanged: a record written with the knowledge
+  out of RAM is the one written with it in RAM.
+
+`hub/system` `app.knowledge` (API 1.11): `in_ram`, `cache`, `loads`
+(records read into RAM for a change), `reads` (read for one answer),
+`failed`, `evictions`. Tests: `HUB_COLD_STRESS=1 cargo test -p
+hub-devices` and `-p hub-app` run every scenario with each device's
+knowledge out of RAM whenever its record holds it; the answers, events
+and stored records are the same (the app's baseline goldens included).
 
 ## What is missing
 
@@ -161,12 +246,17 @@ read one device at a time.
   roughly 50–60 KB more (estimate, not measured), i.e. room for a few
   devices; `join_min_free` stops joining where the heap ends, whatever
   the board.
-- **Per-device RAM.** ~3.8 KB per device (engine and store, 32-bit, 8
-  frames) bounds a hub without PSRAM to ~25 devices beside its other
-  needs. 50–64 devices need ~1.5 KB each: still to come is less of each
-  device's interview and configure knowledge in RAM (the device shell,
-  attribute cache and configure records, read from the device's stored
-  record when needed). That is an engine change for every image.
+- **Per-device RAM.** ~3.0 KB per device (engine 2.8 KB, store index
+  0.15 KB, passive map 0.04 KB; 32-bit, 8 frames, generic devices; Tuya
+  and other catalog devices 3.9 KB) with the interview knowledge read
+  from the records ([Cold device data](#cold-device-data)); ~3.9 / 4.7 KB
+  before. 50–64 devices need ~1.5 KB each. What is left per device: the
+  device shell (~0.66 KB), the entities (72 B each: 0.46 KB for a plug or
+  sensor, 1.1 KB for a TRV with 15), the shared entity definitions (one
+  copy per model, ~0.5 KB per entity of a catalog model), the attribute
+  keys and measured values (0.15–0.25 KB), the diagnostics (frames and
+  configure statuses, 0.3–0.4 KB). The next levers are compact entity
+  definitions and lists of entities shared by the devices of a model.
 - **Journal capacity.** A device's record is ~1.4–2.6 KB of JSON. The
   journal compacts one sector at a time and its records may fill most of
   it: the first 128 KiB hold ~36 devices of 2.1 KB (50 of 1.4 KB); on the

@@ -193,8 +193,8 @@ fn an_imported_old_ikea_remote_is_heard_through_its_group_at_once() {
         ieee: REMOTE,
         nwk: dev.nwk,
         name: None,
-        fp: d.fp.clone(),
-        node_desc: d.node_desc,
+        fp: d.k().fp.clone(),
+        node_desc: d.k().node_desc,
         attrs: Vec::new(),
         partial: false,
     };
