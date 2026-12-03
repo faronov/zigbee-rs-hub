@@ -20,9 +20,13 @@ pub struct Https {
 impl Https {
     /// A client sending `user_agent` (`zigbee-rs-hub/0.5.0`).
     pub fn new(user_agent: &str) -> Self {
-        let roots: Vec<ureq::tls::Certificate<'static>> =
-            hub_update::roots::GITHUB.iter().map(|d| ureq::tls::Certificate::from_der(d)).collect();
-        let tls = ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::new_with_certs(&roots)).build();
+        let roots: Vec<ureq::tls::Certificate<'static>> = hub_update::roots::GITHUB
+            .iter()
+            .map(|d| ureq::tls::Certificate::from_der(d))
+            .collect();
+        let tls = ureq::tls::TlsConfig::builder()
+            .root_certs(ureq::tls::RootCerts::new_with_certs(&roots))
+            .build();
         let agent = ureq::Agent::config_builder()
             .tls_config(tls)
             .user_agent(user_agent)
@@ -37,7 +41,10 @@ impl Https {
 
     /// The catalog's download through it.
     pub fn setup(user_agent: &str) -> FetchSetup {
-        FetchSetup { fetch: Arc::new(Self::new(user_agent)), stack: 256 * 1024 }
+        FetchSetup {
+            fetch: Arc::new(Self::new(user_agent)),
+            stack: 256 * 1024,
+        }
     }
 }
 
@@ -76,7 +83,9 @@ impl Fetch for Https {
         let mut buf = vec![0u8; 16 * 1024];
         let mut total = 0u64;
         loop {
-            let n = body.read(&mut buf).map_err(|e| format!("{url}: {e} after {total} B"))?;
+            let n = body
+                .read(&mut buf)
+                .map_err(|e| format!("{url}: {e} after {total} B"))?;
             if n == 0 {
                 return Ok(total);
             }

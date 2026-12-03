@@ -195,7 +195,10 @@ fn run(cfg: &Config, signals: libc::sigset_t) -> Result<bool, String> {
     let catalog = CatalogSetup {
         extra_keys: cfg.catalog_key.into_iter().collect(),
         #[cfg(feature = "https")]
-        fetch: Some(hub_host::https::Https::setup(concat!("zigbee-rs-hub/", env!("CARGO_PKG_VERSION")))),
+        fetch: Some(hub_host::https::Https::setup(concat!(
+            "zigbee-rs-hub/",
+            env!("CARGO_PKG_VERSION")
+        ))),
         ..CatalogSetup::new(Arc::new(Mutex::new(flash)))
     };
     let ota_flash = if cfg.ota_store_mb > 0 {
