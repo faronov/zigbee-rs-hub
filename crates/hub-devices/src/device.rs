@@ -434,92 +434,117 @@ pub enum InterviewStep {
     Done,
 }
 
-/// Per-entity runtime state: 32 B on a 32-bit hub. `last_reported` is
-/// held relative to `last_changed` (±12 days to the millisecond; beyond,
-/// in [`StateMore`]), the `restored` flag in the same word.
+/// Per-entity runtime state: 32 B on a 32-bit hub. The two times and the
+/// `restored` flag share 12 bytes, to the millisecond: `last_changed` in 48
+/// bits, `last_reported` as an offset from it in 47 (±2,200 years: a value
+/// that stays the same for months keeps its times inline).
 #[derive(Debug, Clone, Default)]
 pub struct EntityState {
     /// Own value (simple platforms).
     pub value: Value,
-    /// `last_changed`, ms.
-    changed: Stamp,
-    /// [`RESTORED`] and `last_reported` (0: none, [`FAR`]: in
-    /// [`StateMore::reported`], else `last_changed + code - MID`).
-    rep: u32,
-    /// Part values, a `last_reported` too far from `last_changed`, and
-    /// [`StateCold`]: allocated when first written.
+    /// `last_changed + 1` in bits 0–47 (0: none), the `last_reported` code
+    /// in bits 48–94 (0: none, else `last_reported - last_changed + R_MID`,
+    /// `last_changed` taken as 0 when there is none), [`RESTORED`] in bit
+    /// 95. A field all ones: that time is in [`StateMore`] (not an engine
+    /// time: 2^48 ms are 8,900 years).
+    t: [u32; 3],
+    /// Part values, a time out of range, and [`StateCold`]: allocated when
+    /// first written.
     more: Cold<StateMore>,
 }
 
-/// [`EntityState::rep`]: kept from before a restart, no report since.
+/// [`EntityState::t`]: kept from before a restart, no report since (bit 95).
 const RESTORED: u32 = 1 << 31;
-/// [`EntityState::rep`]: `last_reported` is in [`StateMore::reported`].
-const FAR: u32 = RESTORED - 1;
-/// [`EntityState::rep`]: the code of `last_reported == last_changed`.
-const MID: i64 = 1 << 30;
+/// [`EntityState::t`]: the `last_changed` field; all ones: in [`StateMore`].
+const C_MASK: u64 = (1 << 48) - 1;
+/// [`EntityState::t`]: the `last_reported` field; all ones: in [`StateMore`].
+const R_MASK: u64 = (1 << 47) - 1;
+/// [`EntityState::t`]: the code of `last_reported == last_changed`.
+const R_MID: i64 = 1 << 46;
 
 impl EntityState {
+    fn c_code(&self) -> u64 {
+        u64::from(self.t[0]) | u64::from(self.t[1] & 0xFFFF) << 32
+    }
+
+    fn r_code(&self) -> u64 {
+        u64::from(self.t[1] >> 16) | u64::from(self.t[2] & !RESTORED) << 16
+    }
+
+    fn set_codes(&mut self, c: u64, r: u64) {
+        self.t[0] = c as u32;
+        self.t[1] = (c >> 32) as u32 & 0xFFFF | (r as u32) << 16;
+        self.t[2] = (r >> 16) as u32 & !RESTORED | self.t[2] & RESTORED;
+    }
+
     /// `last_changed`, ms.
     pub fn last_changed(&self) -> Stamp {
-        self.changed
+        match self.c_code() {
+            0 => Stamp::NONE,
+            C_MASK => self.more.changed,
+            c => Stamp::at(c - 1),
+        }
     }
 
     /// `last_reported`, ms.
     pub fn last_reported(&self) -> Stamp {
-        match self.rep & !RESTORED {
+        match self.r_code() {
             0 => Stamp::NONE,
-            FAR => self.more.reported,
-            c => match self.changed.get() {
-                Some(t) => Stamp::at((t as i64).wrapping_add(i64::from(c) - MID) as Millis),
-                None => Stamp::NONE,
-            },
+            R_MASK => self.more.reported,
+            r => {
+                let base = self.last_changed().get().unwrap_or(0);
+                Stamp::at(base.wrapping_add((r as i64 - R_MID) as Millis))
+            }
         }
     }
 
     /// Sets `last_changed` (`last_reported` stays).
     pub fn set_changed(&mut self, t: Stamp) {
         let r = self.last_reported();
-        self.changed = t;
+        let c = match t.get() {
+            None => 0,
+            Some(x) if x < C_MASK - 1 => x + 1,
+            Some(_) => C_MASK,
+        };
+        if c == C_MASK {
+            self.more.changed = t;
+        } else if let Some(m) = self.more.if_set() {
+            m.changed = Stamp::NONE;
+        }
+        self.set_codes(c, self.r_code());
         self.set_reported(r);
     }
 
     /// Sets `last_reported`.
     pub fn set_reported(&mut self, t: Stamp) {
-        let near = match (t.get(), self.changed.get()) {
-            (None, _) => Some(0),
-            (Some(r), Some(c)) => {
-                let code = (r as i64).wrapping_sub(c as i64).saturating_add(MID);
-                (1..i64::from(FAR)).contains(&code).then_some(code as u32)
-            }
-            (Some(_), None) => None,
+        let base = self.last_changed().get().unwrap_or(0);
+        let r = match t.get() {
+            None => 0,
+            Some(x) => (x.wrapping_sub(base) as i64)
+                .checked_add(R_MID)
+                .filter(|c| (1..R_MASK as i64).contains(c))
+                .map_or(R_MASK, |c| c as u64),
         };
-        let code = match near {
-            Some(code) => {
-                if let Some(m) = self.more.if_set() {
-                    m.reported = Stamp::NONE;
-                }
-                code
-            }
-            None => {
-                self.more.reported = t;
-                FAR
-            }
-        };
-        self.rep = self.rep & RESTORED | code;
+        if r == R_MASK {
+            self.more.reported = t;
+        } else if let Some(m) = self.more.if_set() {
+            m.reported = Stamp::NONE;
+        }
+        self.set_codes(self.c_code(), r);
     }
 
     /// Kept from before a restart; no report since (the API marks it).
     pub fn restored(&self) -> bool {
-        self.rep & RESTORED != 0
+        self.t[2] & RESTORED != 0
     }
 
     /// Sets [`Self::restored`].
     pub fn set_restored(&mut self, r: bool) {
-        self.rep = if r {
-            self.rep | RESTORED
+        if r {
+            self.t[2] |= RESTORED;
         } else {
-            self.rep & !RESTORED
-        };
+            self.t[2] &= !RESTORED;
+        }
     }
 
     /// Part values (composites).
@@ -566,8 +591,9 @@ impl EntityState {
 pub struct StateMore {
     /// Part values of a composite.
     parts: Parts,
-    /// `last_reported` when it is more than ±12 days from
-    /// `last_changed` (or there is no `last_changed`).
+    /// `last_changed` out of [`EntityState::t`]'s range.
+    changed: Stamp,
+    /// `last_reported` out of [`EntityState::t`]'s range.
     reported: Stamp,
     /// The rarely used part.
     cold: Cold<StateCold>,
@@ -576,7 +602,10 @@ pub struct StateMore {
 impl ColdData for StateMore {
     crate::cold_empty!(StateMore);
     fn is_empty(&self) -> bool {
-        self.parts.is_empty() && self.reported.is_none() && !self.cold.is_set()
+        self.parts.is_empty()
+            && self.changed.is_none()
+            && self.reported.is_none()
+            && !self.cold.is_set()
     }
 }
 
@@ -2078,8 +2107,9 @@ impl<K: std::borrow::Borrow<str> + ?Sized> std::ops::Index<&K> for DeviceMap {
 mod tests {
     use super::*;
 
-    /// `last_reported` comes back to the millisecond wherever it is from
-    /// `last_changed`, `set_changed` keeps it, and `restored` is apart.
+    /// Both times come back to the millisecond, inline for any engine time
+    /// (a value unchanged for years, a report without a change known),
+    /// `set_changed` keeps `last_reported`, and `restored` is apart.
     #[test]
     fn entity_state_times_survive_their_compact_form() {
         const DAY: u64 = 86_400_000;
@@ -2089,26 +2119,24 @@ mod tests {
             (s.last_changed(), s.last_reported(), s.restored()),
             (Stamp::NONE, Stamp::NONE, false)
         );
-        // Reported without a change known: kept apart.
+        // Reported without a change known.
         s.set_reported(Stamp::at(t0));
         assert_eq!(s.last_reported(), Stamp::at(t0));
-        assert!(s.more.is_set());
         s.set_changed(Stamp::at(t0 - 5));
         assert_eq!(
             (s.last_changed(), s.last_reported()),
             (Stamp::at(t0 - 5), Stamp::at(t0))
         );
-        s.tidy(true);
-        assert!(!s.more.is_set(), "near again: nothing apart");
+        assert!(!s.more.is_set());
         for r in [
             t0,
             t0 + 1,
             t0 - 1,
-            t0 + 12 * DAY,
-            t0 - 12 * DAY,
             t0 + 13 * DAY,
             t0 - 13 * DAY,
+            t0 + 30 * DAY,
             t0 + 400 * DAY,
+            t0 + 100 * 365 * DAY,
             0,
         ] {
             for restored in [false, true] {
@@ -2119,14 +2147,10 @@ mod tests {
                     (Stamp::at(r), Stamp::at(t0 - 5), restored)
                 );
                 s.tidy(true);
-                assert_eq!(
-                    s.more.is_set(),
-                    r.abs_diff(t0 - 5) > 12 * DAY + DAY / 2,
-                    "{r}"
-                );
+                assert!(!s.more.is_set(), "{r}");
             }
         }
-        // A change keeps the report time, near or far.
+        // A change keeps the report time.
         s.set_reported(Stamp::at(t0));
         s.set_changed(Stamp::at(t0 - 20 * DAY));
         assert_eq!(s.last_reported(), Stamp::at(t0));
@@ -2134,6 +2158,21 @@ mod tests {
         assert_eq!(
             (s.last_changed(), s.last_reported()),
             (Stamp::NONE, Stamp::at(t0))
+        );
+        // Not engine times (beyond 2^48 ms): kept apart, still exact.
+        let far = u64::MAX - 10;
+        s.set_changed(Stamp::at(far));
+        assert_eq!(
+            (s.last_changed(), s.last_reported()),
+            (Stamp::at(far), Stamp::at(t0))
+        );
+        assert!(s.more.is_set());
+        s.set_reported(Stamp::at(far - 3));
+        assert_eq!(s.last_reported(), Stamp::at(far - 3));
+        s.set_changed(Stamp::at(t0));
+        assert_eq!(
+            (s.last_changed(), s.last_reported()),
+            (Stamp::at(t0), Stamp::at(far - 3))
         );
         s.set_reported(Stamp::NONE);
         s.tidy(true);
