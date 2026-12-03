@@ -414,9 +414,9 @@ mod tests {
     #[test]
     fn translation_payload_modes_round_trip() {
         let req = eg::GpRequest::TranslationUpdate {
-            dst: 0x7C87,
+            dst: 0x6A1D,
             action: 0,
-            gpd_id: eg::GpdId::SrcId(0x7A6B9879),
+            gpd_id: eg::GpdId::SrcId(0x7C1D3E41),
             translations: vec![
                 eg::GpTranslation { gpd_command: 0x20, endpoint: 1, profile: 0x0104, cluster: 6, zcl_command: 0, payload: eg::TranslationPayload::Fixed(vec![]) },
                 eg::GpTranslation { gpd_command: 0x22, endpoint: 1, profile: 0x0104, cluster: 8, zcl_command: 4, payload: eg::TranslationPayload::Derived },
