@@ -169,17 +169,11 @@ pub fn start(board: &BoardProfile) -> Option<App> {
             Some(f) => cfg.ota_flash = OtaFlash::new(Box::new(f)),
             None => warn!("OTA image store: no ota_store area; streamed images only"),
         }
-        catalog = files::catalog().map(|f| CatalogSetup {
-            flash: Arc::new(Mutex::new(Box::new(f) as Box<dyn DataFlash>)),
-            extra_keys: Vec::new(),
-        });
+        catalog = files::catalog().map(|f| catalog_setup(Box::new(f)));
     }
     #[cfg(feature = "hubdata")]
     if hubdata::in_use() {
-        catalog = hubdata::catalog().map(|f| CatalogSetup {
-            flash: Arc::new(Mutex::new(Box::new(f) as Box<dyn DataFlash>)),
-            extra_keys: Vec::new(),
-        });
+        catalog = hubdata::catalog().map(|f| catalog_setup(Box::new(f)));
     }
     let host_name = format!("zigbee-rs-hub {}", crate::esp::app_version());
     let (backend, running) = match (local, remote) {
@@ -231,6 +225,19 @@ pub fn start(board: &BoardProfile) -> Option<App> {
         ncp::after_start();
     }
     Some(app)
+}
+
+/// The catalog on the board's data region: the full catalog by default with
+/// PSRAM (the Dongle Max), on demand without (the SLZB-06, the lite
+/// edition); the hub downloads it itself with `catalog-fetch` (TLS).
+#[cfg(any(feature = "files", feature = "hubdata"))]
+fn catalog_setup(flash: Box<dyn DataFlash>) -> CatalogSetup {
+    CatalogSetup {
+        full_default: zrh_espapp::resources::get().psram_bytes > 0,
+        #[cfg(feature = "catalog-fetch")]
+        fetch: zrh_espapp::catalog::fetcher(Box::leak(format!("zigbee-rs-hub/{}", crate::esp::app_version()).into_boxed_str())),
+        ..CatalogSetup::new(Arc::new(Mutex::new(flash)))
+    }
 }
 
 /// The store: the journal on the board's data region, RAM only without one.

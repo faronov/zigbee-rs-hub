@@ -359,6 +359,7 @@ dependencies = [
  "hub-ncp",
  "hub-ota",
  "hub-store",
+ "hub-update",
  "hub-vecmap",
  "hub-znp",
  "log",
@@ -438,6 +439,7 @@ dependencies = [
  "hub-link",
  "hub-ncp",
  "hub-ota",
+ "hub-update",
  "hub-web",
  "hub-znp",
  "libc",
@@ -445,6 +447,7 @@ dependencies = [
  "serde_json",
  "serialport",
  "tungstenite",
+ "ureq",
  "zigbee-zrhp",
 ]
 
@@ -502,6 +505,16 @@ dependencies = [
  "hub-core",
  "hub-vecmap",
  "log",
+]
+
+[[package]]
+name = "hub-update"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "ed25519-compact",
+ "hub-core",
+ "sha2",
 ]
 
 [[package]]

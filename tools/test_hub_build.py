@@ -93,7 +93,7 @@ elf.write_text(" ".join(sys.argv[1:]))
         calls = self.run_build("--locked")
         self.assertEqual(
             [self.features(c) for c in calls],
-            ["mqtt,advanced,ota-store,json-migration", "zrhp,app,mqtt-lite,log-warn,json-migration", "mqtt,advanced,ota-store,json-migration", "zrhp,app,mqtt-lite,log-warn,json-migration", ""],
+            ["mqtt,advanced,ota-store,json-migration,catalog-fetch", "zrhp,app,mqtt-lite,log-warn,json-migration", "mqtt,advanced,ota-store,json-migration,catalog-fetch", "zrhp,app,mqtt-lite,log-warn,json-migration", ""],
         )
         # The updater last, once, with its own sdkconfig and target dir.
         self.assertEqual(Path(calls[-1]["target"]).name, "target-safeboot")
@@ -101,7 +101,7 @@ elf.write_text(" ".join(sys.argv[1:]))
         self.assertTrue((self.root / "target-safeboot/xtensa-esp32s3-espidf/release/zrh-safeboot").is_file())
         for folder in ["target-8mb", "target-8mb-opi"]:
             elf = self.root / folder / "xtensa-esp32s3-espidf/release/tbr-hub"
-            self.assertIn("mqtt,advanced,ota-store,json-migration", elf.read_text())
+            self.assertIn("mqtt,advanced,ota-store,json-migration,catalog-fetch", elf.read_text())
 
     def test_release_board_features_are_what_the_build_selects(self):
         # release-images.py checks each image's marker against its board
@@ -118,27 +118,27 @@ elf.write_text(" ".join(sys.argv[1:]))
         for spec in boards:
             with self.subTest(board=spec["id"]):
                 release_images.check_build(spec, built[spec["target"].removesuffix("-opi")], spec["psram"])
-        # Zigbee device OTA in the 8 MB images only.
-        self.assertEqual(built["target-8mb"], ["advanced", "json-migration", "mqtt", "ota", "ota-store"])
+        # Zigbee device OTA and the catalog's own download (TLS) in the 8 MB images only.
+        self.assertEqual(built["target-8mb"], ["advanced", "catalog-fetch", "json-migration", "mqtt", "ota", "ota-store"])
         self.assertEqual(built["target"], ["json-migration", "log-warn", "mqtt", "mqtt-lite"])
 
     def test_developer_edition_once_tbr_hub_has_dev(self):
         manifest = self.root / "firmware/hub/Cargo.toml"
         manifest.write_text('[features]\nadvanced = []\nmqtt = []\nota = []\nota-store = ["ota"]\n'
-                            'json-migration = ["app"]\ndev = ["advanced", "hub-web/dev"]\n')
+                            'json-migration = ["app"]\ncatalog-fetch = ["app"]\ndev = ["advanced", "hub-web/dev"]\n')
         calls = self.hub(self.run_build("--locked"))
-        self.assertEqual([self.features(c) for c in calls], ["mqtt,advanced,ota-store,json-migration", "mqtt,dev,ota-store,json-migration", "zrhp,app,mqtt-lite,log-warn,json-migration"] * 2)
+        self.assertEqual([self.features(c) for c in calls], ["mqtt,advanced,ota-store,json-migration,catalog-fetch", "mqtt,dev,ota-store,json-migration,catalog-fetch", "zrhp,app,mqtt-lite,log-warn,json-migration"] * 2)
         for folder in ["target-8mb-devtools", "target-8mb-devtools-opi"]:
             elf = self.root / folder / "xtensa-esp32s3-espidf/release/tbr-hub"
-            self.assertIn("mqtt,dev,ota-store,json-migration", elf.read_text())
+            self.assertIn("mqtt,dev,ota-store,json-migration,catalog-fetch", elf.read_text())
         # The 4 MB build stays last: target[-opi] holds the 4 MB ELF.
         self.assertEqual((self.root / "target/xtensa-esp32s3-espidf/release/tbr-hub").read_text().split()[-2:],
                          ["zrhp,app,mqtt-lite,log-warn,json-migration", "--locked"])
         spec = next(b for b in release_images.BOARDS if b["id"] == "thread-br-s3-hub-8mb-devtools")
-        release_images.check_build(spec, marked_features("mqtt,dev,ota-store,json-migration", manifest), "quad")
+        release_images.check_build(spec, marked_features("mqtt,dev,ota-store,json-migration,catalog-fetch", manifest), "quad")
         self.log.unlink()
         calls = self.run_build("--layout", "devtools", "--psram", "octal")
-        self.assertEqual([(self.features(c), Path(c["target"]).name) for c in calls], [("mqtt,dev,ota-store,json-migration", "target-opi")])
+        self.assertEqual([(self.features(c), Path(c["target"]).name) for c in calls], [("mqtt,dev,ota-store,json-migration,catalog-fetch", "target-opi")])
 
     def test_safeboot_layout_builds_the_updater_only(self):
         calls = self.run_build("--layout", "safeboot", "--locked")

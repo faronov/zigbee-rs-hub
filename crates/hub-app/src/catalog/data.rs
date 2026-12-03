@@ -147,6 +147,12 @@ impl AreaWriter {
         Self { offset, size, written: 0, erased: 0 }
     }
 
+    /// A writer for an area whose first `written` bytes (whole sectors)
+    /// are written already: the next write erases from there on.
+    pub fn resumed(offset: u32, size: u32, written: u32) -> Self {
+        Self { offset, size, written, erased: written }
+    }
+
     /// Bytes written.
     pub fn len(&self) -> u32 {
         self.written

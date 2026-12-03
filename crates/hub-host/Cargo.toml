@@ -29,6 +29,10 @@ serialport = { version = "4.7", default-features = false }
 hub-devices = { workspace = true, optional = true }
 hub-ota = { workspace = true, optional = true }
 zigbee-zrhp = { workspace = true, optional = true }
+# `https`: the catalog's own download (ureq with rustls, the pinned roots
+# of hub-update).
+ureq = { version = "3", optional = true }
+hub-update = { workspace = true, optional = true }
 
 [dev-dependencies]
 # The server's tests: an app on the simulated ZRHP NCP.
@@ -39,6 +43,10 @@ hub-ncp = { workspace = true, features = ["sim"] }
 default = []
 # The simulated devices behind the simulated NCPs (`--sim-devices`,
 # `--sim-z2m-devices`, `--sim-ota`) and the simulated NCPs themselves.
+# HTTPS for the hub's own catalog download (`https`): the Linux daemon,
+# `hubctl serve --catalog-fetch`. Not in the MIPS builds (no default
+# features there).
+https = ["dep:ureq", "dep:hub-update", "hub-app/catalog-fetch"]
 sim = ["hub-ncp/sim", "hub-ezsp/sim", "hub-znp/sim", "dep:hub-devices", "hub-devices/sim", "dep:hub-ota", "dep:zigbee-zrhp", "zigbee-zrhp/std"]
 
 [lints.rust]

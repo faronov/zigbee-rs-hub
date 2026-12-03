@@ -1255,6 +1255,7 @@ dependencies = [
  "hub-link",
  "hub-ncp",
  "hub-ota",
+ "hub-update",
  "hub-web",
  "hub-znp",
  "libc",
@@ -1262,6 +1263,7 @@ dependencies = [
  "serde_json",
  "serialport",
  "tungstenite",
+ "ureq",
  "zigbee-zrhp",
 ]
 

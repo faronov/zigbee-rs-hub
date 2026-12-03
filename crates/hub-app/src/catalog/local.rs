@@ -17,9 +17,11 @@
 //! (power lost while appending) ends it too, and the next append first
 //! compacts into the other half: the kept records are copied, then the new
 //! header is written last, so a power cut during compaction leaves the old
-//! half live. Fetched definitions are a cache: what does not fit after
-//! dropping the unused ones is refused (`no_space`), never written over
-//! data.
+//! half live. Fetched definitions are a cache, least recently stored first
+//! out: a compaction for room keeps every pinned record (a paired device
+//! resolves to it) and as many of the others as fit, newest first; what
+//! does not fit next to the pinned ones is refused (`no_space`), never
+//! written over data.
 
 use std::io;
 
@@ -48,6 +50,11 @@ fn header(generation: u32) -> [u8; 16] {
 fn parse_header(b: &[u8]) -> Option<u32> {
     (b.len() >= 16 && &b[..4] == MAGIC && crc32c(&b[..8]).to_le_bytes() == b[8..12])
         .then(|| u32::from_le_bytes(b[4..8].try_into().unwrap()))
+}
+
+/// Bytes a record of `keys` index keys and `cbor` takes in the area.
+pub fn record_len(keys: usize, cbor: usize) -> u32 {
+    align4((8 + keys * 8 + cbor) as u32)
 }
 
 fn record(keys: &[u64], cbor: &[u8]) -> io::Result<Vec<u8>> {
@@ -162,21 +169,57 @@ impl LocalDefs {
         (self.end, self.half)
     }
 
+    /// The shards (top byte of the index keys) the records were found
+    /// under, ascending.
+    pub fn shards(&self) -> Vec<u8> {
+        let mut v: Vec<u8> = Vec::new();
+        for n in self.defs.iter().flat_map(|d| d.keys.iter().map(|k| zdef::bank::shard_of(*k))) {
+            if let Err(i) = v.binary_search(&n) {
+                v.insert(i, n);
+            }
+        }
+        v
+    }
+
+    /// Whether records of `sizes` (each [`record_len`]) fit next to the
+    /// live ones `keep` pins, without the others.
+    pub fn fits(&self, keep: &dyn Fn(&Fetched) -> bool, sizes: &[u32]) -> bool {
+        let pinned: u32 = self.defs.iter().filter(|d| keep(d)).map(|d| record_len(d.keys.len(), d.cbor.len())).sum();
+        HEADER + pinned + sizes.iter().sum::<u32>() <= self.half
+    }
+
     fn base(&self, half: u8) -> u32 {
         self.offset + half as u32 * self.half
     }
 
-    /// Copies the records `keep` accepts into the other half and makes it
-    /// live; records superseded by a later one of the same definition
-    /// (stored again under more keys) are dropped.
+    /// Copies the live records into the other half and makes it live,
+    /// leaving `room` bytes free if it can: every record `keep` pins, then
+    /// the others newest first while they fit (the oldest go first);
+    /// records superseded by a later one of the same definition (stored
+    /// again under more keys) are dropped.
     #[inline(never)]
-    pub fn compact(&mut self, f: &mut dyn DataFlash, keep: &dyn Fn(&Fetched) -> bool) -> io::Result<()> {
+    pub fn compact(&mut self, f: &mut dyn DataFlash, keep: &dyn Fn(&Fetched) -> bool, room: u32) -> io::Result<()> {
         let to = 1 - self.live;
         let base = self.base(to);
+        let gone = FetchedCatalog::superseded(&self.defs);
+        let size = |d: &Fetched| record_len(d.keys.len(), d.cbor.len());
+        let pinned: Vec<bool> = self.defs.iter().map(keep).collect();
+        let mut budget = self.half.saturating_sub(HEADER + room);
+        for (i, d) in self.defs.iter().enumerate() {
+            if pinned[i] && !gone[i] {
+                budget = budget.saturating_sub(size(d));
+            }
+        }
+        let mut kept: Vec<bool> = pinned.iter().zip(&gone).map(|(p, g)| *p && !g).collect();
+        for i in (0..self.defs.len()).rev() {
+            if !kept[i] && !gone[i] && size(&self.defs[i]) <= budget {
+                budget -= size(&self.defs[i]);
+                kept[i] = true;
+            }
+        }
         f.erase(base, self.half)?;
         let mut at = HEADER;
-        let gone = FetchedCatalog::superseded(&self.defs);
-        for (d, _) in self.defs.iter().zip(gone).filter(|(d, g)| !g && keep(d)) {
+        for (d, _) in self.defs.iter().zip(kept).filter(|(_, k)| *k) {
             let r = record(&d.keys, d.cbor)?;
             f.write(base + at, &r)?;
             at += r.len() as u32;
@@ -193,8 +236,8 @@ impl LocalDefs {
     }
 
     /// Appends a definition. Compacts first after a torn record, or when it
-    /// does not fit (dropping what `keep` refuses); `no_space` (OutOfMemory)
-    /// if it still does not fit.
+    /// does not fit (dropping the oldest records `keep` does not pin);
+    /// `no_space` (OutOfMemory) if it still does not fit.
     #[inline(never)]
     pub fn append(
         &mut self,
@@ -205,7 +248,7 @@ impl LocalDefs {
     ) -> io::Result<()> {
         let r = record(keys, cbor)?;
         if !self.clean || self.end + r.len() as u32 > self.half {
-            self.compact(f, keep)?;
+            self.compact(f, keep, r.len() as u32)?;
         }
         if self.end + r.len() as u32 > self.half {
             return Err(io::Error::new(io::ErrorKind::OutOfMemory, "local definitions area full"));
@@ -267,6 +310,27 @@ mod tests {
         assert!(l.defs().iter().any(|d| d.keys == [5]));
     }
 
+    /// The cache drops the oldest records no device runs first and never a
+    /// pinned one: a record that fits only without one is refused.
+    #[test]
+    fn a_full_area_drops_the_oldest_unpinned_records_first() {
+        let mut f = MemData::new(OFF + SIZE);
+        let mut l = LocalDefs::open(&mut f, OFF, SIZE).unwrap();
+        for k in [1u64, 2, 3] {
+            l.append(&mut f, &[k], &vec![k as u8; 2000], &keep_all).unwrap();
+        }
+        let keys = |l: &LocalDefs| l.defs().iter().map(|d| d.keys[0]).collect::<Vec<_>>();
+        let pinned = |d: &Fetched| d.keys == [1] || d.keys == [4];
+        assert!(l.fits(&pinned, &[record_len(1, 3000)]));
+        l.append(&mut f, &[4], &[4; 3000], &pinned).unwrap();
+        assert_eq!(keys(&l), [1, 3, 4], "2, the oldest unpinned, went; 3 still fits");
+        assert!(!l.fits(&keep_all, &[record_len(1, 4000)]));
+        let err = l.append(&mut f, &[5], &[5; 4000], &keep_all).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::OutOfMemory);
+        assert_eq!(keys(&LocalDefs::open(&mut f, OFF, SIZE).unwrap()), [1, 3, 4]);
+        assert_eq!(l.shards(), [0]);
+    }
+
     #[test]
     fn compaction_interrupted_before_its_header_keeps_the_old_half() {
         let mut f = MemData::new(OFF + SIZE);
@@ -298,7 +362,7 @@ mod tests {
             l.append(&mut f, keys, cbor, &keep_all).unwrap();
         }
         assert_eq!(l.catalog().all().len(), 3, "x under [9], x under [1, 2], y");
-        l.compact(&mut f, &keep_all).unwrap();
+        l.compact(&mut f, &keep_all, 0).unwrap();
         let keys: Vec<Vec<u64>> = l.defs().iter().map(|d| d.keys.clone()).collect();
         assert_eq!(keys, [vec![9], vec![1, 2], vec![3]]);
     }

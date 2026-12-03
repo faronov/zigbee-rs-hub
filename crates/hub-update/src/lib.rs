@@ -13,6 +13,7 @@
 //! | [`slot`] | the platform's app slots: write, validate, select; the running image's trial |
 //! | [`otadata`] | ESP-IDF's otadata entries as the bootloader reads them: the active entry, a slot's trial state |
 //! | [`handoff`] | the app ↔ updater handoff on the safeboot layout: the request in NVS, the last good release, what the updater does at its start |
+//! | [`roots`] | the TLS roots of GitHub's hosts and the catalog mirror (GitHub Pages), pinned for the hubs' and the updater's downloads |
 
 pub mod fetch;
 pub mod handoff;
@@ -20,6 +21,7 @@ pub mod image;
 pub mod json;
 pub mod otadata;
 pub mod release;
+pub mod roots;
 pub mod slot;
 
 /// Lowercase hex.

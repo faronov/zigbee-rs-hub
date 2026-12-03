@@ -39,7 +39,7 @@ use crate::admin::{self, Admin, JobOut};
 use crate::backend::{Backend, Records};
 use crate::automations::{self, Automations, Clock, World};
 use crate::catalog::data::SharedFlash;
-use crate::catalog::service::{CONFIG_KEY, CatalogService, load_config};
+use crate::catalog::service::{CONFIG_KEY, CatalogService, load_config, load_state};
 use crate::catalog::store::CatalogStore;
 use crate::catalog::web::SharedWeb;
 use crate::platform::Platform;
@@ -366,14 +366,29 @@ pub struct AppStatus {
     pub jobs: usize,
 }
 
-/// The definitions catalog in `hubdata` (device-support 9). The hub never
-/// downloads: clients upload the signed release files.
+/// The definitions catalog in `hubdata` (device-support 9). Clients upload
+/// the signed release files; a hub with TLS (`fetch`) downloads them
+/// itself as well.
 pub struct CatalogSetup {
     /// `hubdata`.
     pub flash: SharedFlash,
     /// Signing keys trusted besides the built-in ones (raw Ed25519 public
     /// keys: private catalogs, tests).
     pub extra_keys: Vec<[u8; 32]>,
+    /// The full catalog by default where the bank slots exist (boards with
+    /// PSRAM, the Linux hub); otherwise on demand (`catalog::mode`).
+    pub full_default: bool,
+    /// The hub's own download (images with TLS; needs the feature
+    /// `catalog-fetch`).
+    pub fetch: Option<crate::catalog::FetchSetup>,
+}
+
+impl CatalogSetup {
+    /// `hubdata` in `flash`, the built-in keys, the full catalog by default
+    /// where it fits, no download of its own.
+    pub fn new(flash: SharedFlash) -> Self {
+        Self { flash, extra_keys: Vec::new(), full_default: true, fetch: None }
+    }
 }
 
 enum Input {
@@ -813,8 +828,10 @@ fn open_catalog(kv: &dyn KvStore, setup: CatalogSetup, web: SharedWeb) -> Option
         info!("catalog: bank generation {} ({} definitions, key {})", c.generation, c.definitions, c.kid);
     }
     let cfg = load_config(kv::get(kv, CONFIG_KEY));
+    let state = load_state(kv::get(kv, crate::catalog::state::KEY));
+    let profile = crate::catalog::mode::Profile { slot_size: map.bank_a.size, full_default: setup.full_default, self_fetch: false };
     let cat = StoreCatalog { bank, fetched: store.local.catalog(), ..Default::default() };
-    Some((cat, CatalogService::new(setup.flash, store, cfg, web)))
+    Some((cat, CatalogService::new(setup.flash, store, cfg, web, profile, state, setup.fetch)))
 }
 
 /// Opened, closed (or expired), or re-opened since the last look; the
@@ -1792,10 +1809,12 @@ impl Runner {
         self.engine.tick(now);
         self.settled();
         self.with_automations(|a, w, clk| a.tick(w, clk));
+        let now = self.now();
         if let Some(c) = self.catalog.as_mut()
             && self.registered
         {
             c.tick(&self.engine);
+            c.poll(&mut self.engine, now);
         }
     }
 
@@ -1809,6 +1828,13 @@ impl Runner {
             let v = c.cfg.to_json().to_string();
             if let Err(e) = kv::with(&*self.records, |s| s.put(CONFIG_KEY, v.as_bytes())) {
                 warn!("catalog: saving the settings: {e}");
+            }
+        }
+        if c.state_dirty {
+            c.state_dirty = false;
+            let v = c.state.to_json().to_string();
+            if let Err(e) = kv::with(&*self.records, |s| s.put(crate::catalog::state::KEY, v.as_bytes())) {
+                warn!("catalog: saving its state: {e}");
             }
         }
         for e in evs {
@@ -2111,7 +2137,7 @@ impl Runner {
         if !self.outboxes.is_empty() {
             self.pump_outboxes(now);
         }
-        if self.catalog.as_ref().is_some_and(|c| c.config_dirty || !c.events.is_empty()) {
+        if self.catalog.as_ref().is_some_and(|c| c.needs_pump()) {
             self.pump_catalog();
         }
         #[cfg(feature = "ota")]

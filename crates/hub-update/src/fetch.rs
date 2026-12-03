@@ -7,10 +7,11 @@
 //!
 //! Users: the hub's online update (the release manifest, the NCP's file
 //! into RAM), the updater (safeboot: the hub's image into its app slot),
-//! and later the catalog's own fetch (its signed manifest, banks and
-//! shards): the manifest names each file's size and SHA-256, [`download`]
-//! writes the file into staging, and the caller activates it only after
-//! [`download`] returned `Ok`.
+//! and the catalog's own download (`hub_app::catalog::sync`: its signed
+//! manifest and shards into RAM, a bank into the inactive slot, resumed
+//! with [`Fetch::get_from`]): the manifest names each file's size and
+//! SHA-256, the file goes into staging, and the caller activates it only
+//! after both matched.
 
 use sha2::{Digest, Sha256};
 
@@ -27,6 +28,32 @@ pub trait Fetch {
         max: u64,
         sink: &mut dyn FnMut(&[u8]) -> Result<(), String>,
     ) -> Result<u64, String>;
+
+    /// GETs `url` from byte `from` on (a resumed download): the body
+    /// from there goes to `sink`, at most `max` bytes of it. A client
+    /// that can sends `Range: bytes=from-` and takes a 206; this default
+    /// (and a server that answers the whole file, 200) reads the first
+    /// `from` bytes and drops them. The bytes after `from`.
+    fn get_from(
+        &self,
+        url: &str,
+        accept: &str,
+        from: u64,
+        max: u64,
+        sink: &mut dyn FnMut(&[u8]) -> Result<(), String>,
+    ) -> Result<u64, String> {
+        let mut skip = from;
+        let n = self.get(url, accept, from.saturating_add(max), &mut |b| {
+            let drop = skip.min(b.len() as u64) as usize;
+            skip -= drop as u64;
+            if drop < b.len() {
+                sink(&b[drop..])
+            } else {
+                Ok(())
+            }
+        })?;
+        Ok(n.saturating_sub(from))
+    }
 
     /// The whole body (at most `max` bytes), for small files (an API
     /// answer, a manifest).
@@ -252,6 +279,23 @@ mod tests {
         )
         .r;
         assert!(r.unwrap_err().contains("4000 of 5000 B"));
+    }
+
+    #[test]
+    fn a_resumed_get_skips_what_the_server_sends_again() {
+        let body = data(9000);
+        let f = fake(body.clone(), 1000);
+        let mut out = Vec::new();
+        let n = f
+            .get_from("u", "*/*", 4096, 10_000, &mut |b| {
+                out.extend_from_slice(b);
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!((n, &out[..]), (9000 - 4096, &body[4096..]));
+        // The cap counts from `from`.
+        let r = f.get_from("u", "*/*", 1000, 100, &mut |_| Ok(()));
+        assert!(r.unwrap_err().contains("more than 1100 B"));
     }
 
     #[test]

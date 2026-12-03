@@ -16,20 +16,9 @@ use zrh_espupdate::https::Https;
 use crate::slot::Writer;
 use crate::state::{Phase, ST};
 
-/// The roots GitHub's hosts chain to (`firmware/safeboot/certs/README.md`).
-pub const ROOTS: &[&[u8]] = &[
-    include_bytes!("../certs/usertrust-ecc.der"),
-    include_bytes!("../certs/sectigo-e46.der"),
-    include_bytes!("../certs/usertrust-rsa.der"),
-    include_bytes!("../certs/sectigo-r46.der"),
-    include_bytes!("../certs/isrg-root-x1.der"),
-    include_bytes!("../certs/isrg-root-x2.der"),
-    // Let's Encrypt's next generation (2025, not yet in use): a chain
-    // change must not break updaters in the field.
-    include_bytes!("../certs/isrg-root-yr.der"),
-    include_bytes!("../certs/isrg-root-ye.der"),
-    include_bytes!("../certs/digicert-g2.der"),
-];
+/// The roots GitHub's hosts chain to (`hub_update::roots`,
+/// `crates/hub-update/certs/README.md`).
+pub const ROOTS: &[&[u8]] = hub_update::roots::GITHUB;
 
 /// A test build's server root (`ZRH_TEST_ROOT`, build.rs): empty in releases.
 pub const TEST_ROOT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/test-root.der"));

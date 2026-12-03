@@ -20,7 +20,9 @@ hub-core = { workspace = true }
 zrh-gateway = { path = "../gateway" }
 
 [features]
-default = ["remote-radio"]
+default = ["remote-radio", "catalog-fetch"]
+# The hub's own catalog download (TLS, pinned roots): in every Dongle-M image.
+catalog-fetch = ["zrh-gateway/catalog-fetch"]
 # A remote radio over TCP instead of the MG24 (Settings › Zigbee radio,
 # `docs/remote-radio.md`): in every Dongle-M image; `--no-default-features`
 # builds one without it (CI measures what it saves).

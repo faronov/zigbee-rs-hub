@@ -26,7 +26,7 @@ hub-web = { workspace = true, features = ["advanced", "ota-store"] }
 hub-mqtt = { workspace = true }
 # The HTTP server, serial ports and simulated devices (shared with the
 # Linux daemon, firmware/linux).
-hub-host = { workspace = true, features = ["sim"] }
+hub-host = { workspace = true, features = ["sim", "https"] }
 serde_json = "1"
 # `catalog-push`: the catalog mirror over HTTPS.
 ureq = "3"

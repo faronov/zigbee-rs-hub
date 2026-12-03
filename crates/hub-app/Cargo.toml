@@ -34,7 +34,7 @@ sha2 = "0.10"
 base64 = "0.22"
 
 [features]
-default = ["ota-store", "zrhp", "remote-radio", "json-migration"]
+default = ["ota-store", "zrhp", "remote-radio", "json-migration", "catalog-fetch"]
 # The ZRHP backend (`hub-ncp`): `Backend::zrhp`, `App::start`, `App::start_with`.
 zrhp = ["dep:hub-ncp", "hub-link?/zrhp"]
 # The EZSP backend (`hub-ezsp`, EmberZNet NCPs): `Backend::ezsp`.
@@ -62,6 +62,11 @@ ota-store = ["ota", "hub-ota/store"]
 # 60 KB of a classic ESP32 image (SLZB-06): in the gateway, Linux and S3
 # builds (the safeboot layouts' slots), not in the lite edition.
 json-migration = []
+# The hub's own catalog download (`catalog::sync`) through the platform's
+# HTTPS client (`CatalogSetup::fetch`): the images with TLS (the 8 MB S3,
+# the Dongle Max, the Linux hub). Without it clients fetch and upload, as
+# on the 4 MB S3 and the lite edition.
+catalog-fetch = []
 
 [dev-dependencies]
 zdefc = { path = "../zdefc" }

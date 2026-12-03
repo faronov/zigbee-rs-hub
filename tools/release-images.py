@@ -77,11 +77,12 @@ LAYOUTS = [
         "max_app": 4 * 1024 * 1024,
         "target": "target-8mb",
         # As marked in the image: `ota-store` implies `ota`; `json-migration` reads 0.4.x's
-        # JSON device records.
-        "features": ["mqtt", "advanced", "json-migration", "ota", "ota-store"],
+        # JSON device records; `catalog-fetch`: the hub downloads the device catalog itself.
+        "features": ["mqtt", "advanced", "catalog-fetch", "json-migration", "ota", "ota-store"],
         "note": "Safeboot layout: the updater (1 MiB), one 4 MiB app slot, 2 944 KiB hubdata; with the "
-        "Zigbee2MQTT-compatible MQTT bridge, the advanced ZCL/Tuya console and the Zigbee device OTA "
-        "server with its 1 MiB image store. Not yet run on an 8 MB board.",
+        "Zigbee2MQTT-compatible MQTT bridge, the advanced ZCL/Tuya console, the Zigbee device OTA "
+        "server with its 1 MiB image store, and the full device catalog, which the hub downloads and "
+        "updates itself. Not yet run on an 8 MB board.",
     },
     {
         "id": "thread-br-s3-hub-4mb",
@@ -98,7 +99,8 @@ LAYOUTS = [
         "note": "Safeboot layout: the updater (832 KiB), one 2 944 KiB app slot, 256 KiB hubdata (host "
         "store journal 128 KiB, the device catalog on demand only, no core dump partition); the MQTT bridge "
         "on its own client, no TLS in the hub (updates and their check through the updater, the web UI and "
-        "Home Assistant); no advanced console, no Zigbee device OTA, no remote radio.",
+        "Home Assistant, which also fetch the definitions the hub's devices need); no advanced console, no "
+        "Zigbee device OTA, no remote radio.",
     },
     {
         # The developer edition ("devtools"): the 8 MB image with tbr-hub feature `dev`, built
@@ -112,7 +114,7 @@ LAYOUTS = [
         "app_partition": "app",
         "max_app": 4 * 1024 * 1024,
         "target": "target-8mb-devtools",
-        "features": ["mqtt", "advanced", "dev", "json-migration", "ota", "ota-store"],
+        "features": ["mqtt", "advanced", "catalog-fetch", "dev", "json-migration", "ota", "ota-store"],
         "edition": "devtools",
         "requires_feature": "dev",
         "size_group": "thread-br-s3-hub-devtools",
@@ -186,7 +188,7 @@ DONGLE = {
     "layout": "sonoff-dongle-m-stock",
     "psram": "quad",
     # firmware/gateway/Cargo.toml (no marker in the image): `ota-store` implies `ota`.
-    "features": ["ezsp", "zrhp", "mqtt", "advanced", "ota", "ota-store"],
+    "features": ["ezsp", "zrhp", "mqtt", "advanced", "ota", "ota-store", "catalog-fetch"],
     "hardware_status": "bring-up tested; the hub runs on one lab unit; full hub HIL pending",
     "note": "Experimental: the hub application on SONOFF's stock EmberZNet NCP (EZSP backend), with "
     "SONOFF's partition table, bootloader and application (ota_0) kept. The image also runs on the "

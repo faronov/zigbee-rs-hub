@@ -83,7 +83,7 @@ commands:
   fw-confirm                FW_CONFIRM
   reset [--hard]            SYS_RESET, or an EN pulse through the bridge's DTR/RTS
   serve [--listen ADDR] [--token T] [--for SECS] [--wifi-channel N]
-                [--hubdata FILE] [--catalog-key HEX]
+                [--hubdata FILE] [--catalog-key HEX] [--catalog-fetch]
                             the hub application (device engine, registry in the
                             store) with its WebSocket JSON API and the web UI
                             (default 127.0.0.1:8099, token from HUB_TOKEN or
@@ -91,6 +91,8 @@ commands:
                             energy-scan advice avoids; the catalog store in a
                             1 MiB hubdata image (FILE, or RAM); an extra
                             trusted signing key (raw Ed25519, hex);
+                            --catalog-fetch: the hub downloads the catalog
+                            itself (HTTPS, pinned roots), as the Linux hub;
                             --ota-store FILE: the OTA images' area (512 KiB,
                             RAM without it)
                 [--mqtt HOST[:PORT]] [--mqtt-base TOPIC] [--mqtt-discovery]
@@ -267,7 +269,14 @@ fn catalog_setup(args: &mut Args) -> Result<hub_app::CatalogSetup, String> {
         }
         None => vec![],
     };
-        Ok(hub_app::CatalogSetup { flash: std::sync::Arc::new(std::sync::Mutex::new(flash)), extra_keys })
+    let fetch = args
+        .flag("--catalog-fetch")
+        .then(|| hub_host::https::Https::setup(concat!("hubctl/", env!("CARGO_PKG_VERSION"))));
+    Ok(hub_app::CatalogSetup {
+        extra_keys,
+        fetch,
+        ..hub_app::CatalogSetup::new(std::sync::Arc::new(std::sync::Mutex::new(flash)))
+    })
 }
 
 fn unhex(s: &str) -> Option<Vec<u8>> {

@@ -93,6 +93,11 @@ ota = ["app", "hub-app/ota", "hub-web/ota"]
 # The devices' OTA image store: the last MiB of `hubdata` on the 8 MB
 # safeboot layout (the 4 MB layout has no room for it).
 ota-store = ["ota", "hub-app/ota-store", "hub-web/ota-store"]
+# The hub's own catalog download (hub-app `catalog-fetch`): esp_http_client
+# with the pinned roots of `hub_update::roots` (TLS client only). In the
+# 8 MB images (tools/build-hub-firmware.sh); the 4 MB images have no TLS:
+# the web UI and Home Assistant fetch the catalog's files for them.
+catalog-fetch = ["app", "zrh-espapp/catalog-fetch"]
 # Rust log lines up to Warn only: Info compiled out as well as debug and
 # trace (log's `release_max_level_warn`), about 21 KB less image, for the
 # 4 MB safeboot image. `hub/logs` and the crash report's kept log still

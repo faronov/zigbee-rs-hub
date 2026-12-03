@@ -937,13 +937,19 @@ now written as text into the result frame with fallible allocation
 three sessions.
 
 **Definitions catalog.** The hub keeps the signed catalog of
-`faronov/zigbee-rs-definitions` in `hubdata` but downloads nothing itself
-(no TLS in the firmware): the release is mirrored to GitHub Pages
+`faronov/zigbee-rs-definitions` in `hubdata`, in one of two modes (API
+1.11, device-support 9.6): `full` (the whole catalog as a bank: the
+default on the 8 MB S3, the Dongle Max and the Linux hub) or `on demand`
+(only the definitions of the devices present: without PSRAM, and the only
+mode on the 4 MB S3 and the lite edition). Images with TLS (the 8 MB S3,
+the Dongle Max, the Linux hub) download and update it themselves, with
+pinned roots; for the others the release is mirrored to GitHub Pages
 (`faronov.github.io/zigbee-rs-definitions/latest/`), and clients with
 Internet access — the web UI, the Home Assistant integration, `hubctl
 catalog-push` — fetch the files and upload them in resumable chunks
 (`catalog/upload_chunk` + `catalog/commit`, targets `manifest`, `bank`,
-`web`, `shard`). The hub streams each upload into flash (one chunk in RAM),
+`web`, `shard`; the Home Assistant integration does this in the background
+for hubs without TLS). The hub streams each upload into flash (one chunk in RAM),
 checks it in place (Ed25519 COSE signature of the manifest with the
 built-in key and its version; the SHA-256 the manifest lists for every
 other file; a bank also by its own signature and body hash, its
@@ -1339,8 +1345,9 @@ Assistant's MQTT discovery, scripts. `crates/hub-mqtt` is a client of the
 hub's own WebSocket API (an in-process session), so it sees what the web
 UI and the HA integration see.
 
-- **Plain MQTT 3.1.1 over TCP, no TLS** (the hub does no TLS; esp-mqtt's
-  SSL and WebSocket transports are compiled out): use a broker on your LAN
+- **Plain MQTT 3.1.1 over TCP, no TLS** (esp-mqtt's SSL and WebSocket
+  transports are compiled out; the hub's only TLS is its catalog
+  download): use a broker on your LAN
   (mosquitto, the HA add-on …), optionally with a user name and password.
 - **Settings**: web UI → Settings → MQTT, or the API (`mqtt/config/get`,
   `mqtt/config/set`, `mqtt/status`; device-support 14.10); stored in NVS.

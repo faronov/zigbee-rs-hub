@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds tbr-hub for every image (CI and hub-release.yml): the 8 MB
-# images with MQTT, the advanced console and the Zigbee device OTA server
-# with its image store, the 4 MB images (docs/safeboot.md: no TLS, no
+# images with MQTT, the advanced console, the Zigbee device OTA server
+# with its image store and the catalog's own download (TLS), the 4 MB images (docs/safeboot.md: no TLS, no
 # remote radio, Rust logs up to Warn: `log-warn`) with the MQTT bridge's
 # own client (`mqtt-lite`) and without the console and Zigbee OTA, every
 # one reading 0.4.x's JSON device records (`json-migration`), and, once
@@ -64,11 +64,11 @@ for psram in quad octal; do
     target="$root/target" stash="$root/target-8mb" devstash="$root/target-8mb-devtools"
   fi
   if [ "$layout" = all ] || [ "$layout" = 8mb ]; then
-    CARGO_TARGET_DIR="$target" cargo build --release --features mqtt,advanced,ota-store,json-migration ${cargo_args[@]+"${cargo_args[@]}"}
+    CARGO_TARGET_DIR="$target" cargo build --release --features mqtt,advanced,ota-store,json-migration,catalog-fetch ${cargo_args[@]+"${cargo_args[@]}"}
     stash "$stash"
   fi
   if [ "$devtools" = true ] && { [ "$layout" = all ] || [ "$layout" = devtools ]; }; then
-    CARGO_TARGET_DIR="$target" cargo build --release --features mqtt,dev,ota-store,json-migration ${cargo_args[@]+"${cargo_args[@]}"}
+    CARGO_TARGET_DIR="$target" cargo build --release --features mqtt,dev,ota-store,json-migration,catalog-fetch ${cargo_args[@]+"${cargo_args[@]}"}
     stash "$devstash"
   fi
   # Last, so that target[-opi] holds the 4 MB ELF.

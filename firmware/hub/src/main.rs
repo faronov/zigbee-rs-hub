@@ -525,10 +525,16 @@ fn start_app(backend: hub_app::Backend, verdict: Verdict) {
         admin_stack: ADMIN_STACK,
         ..Default::default()
     };
-    // The catalog store in hubdata (banks read in place from the mapping).
+    // The catalog store in hubdata (banks read in place from the mapping):
+    // the full catalog by default with PSRAM; the 8 MB images download it
+    // themselves (TLS).
     let catalog = zrh_espapp::catalog::HubData::open().map(|f| hub_app::CatalogSetup {
-        flash: std::sync::Arc::new(std::sync::Mutex::new(Box::new(f) as Box<dyn hub_app::catalog::data::DataFlash>)),
-        extra_keys: Vec::new(),
+        full_default: resources::get().psram_bytes > 0,
+        #[cfg(feature = "catalog-fetch")]
+        fetch: zrh_espapp::catalog::fetcher(concat!("zigbee-rs-hub/", env!("CARGO_PKG_VERSION"))),
+        ..hub_app::CatalogSetup::new(std::sync::Arc::new(std::sync::Mutex::new(
+            Box::new(f) as Box<dyn hub_app::catalog::data::DataFlash>
+        )))
     });
     // The devices' OTA images: the 8 MB layout's area of hubdata.
     #[cfg(feature = "ota-store")]

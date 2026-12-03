@@ -24,11 +24,34 @@ macro_rules! obj {
 
 pub mod data;
 pub mod local;
+pub mod mode;
 pub mod service;
+pub mod state;
 pub mod store;
+#[cfg(feature = "catalog-fetch")]
+pub mod sync;
 #[cfg(all(test, feature = "zrhp"))]
 mod tests_e2e;
+#[cfg(all(test, feature = "zrhp", feature = "catalog-fetch"))]
+mod tests_sync;
 pub mod web;
+
+use std::sync::Arc;
+
+/// The platform's HTTPS client for the hub's own catalog download (an
+/// image with TLS: `zrh_espupdate::https::Https` with the pinned roots of
+/// `hub_update::roots` on the ESP hubs, `hub_host::https` on Linux).
+pub type Fetcher = Arc<dyn hub_update::fetch::Fetch + Send + Sync>;
+
+/// The hub's own catalog download.
+#[derive(Clone)]
+pub struct FetchSetup {
+    /// HTTPS client.
+    pub fetch: Fetcher,
+    /// Stack of the download thread (started per run): TLS needs some
+    /// (mbedTLS on the ESP hubs).
+    pub stack: usize,
+}
 
 use zdef::bank::{Bank, BankError};
 use zdef::sign::{Manifest, ManifestError, TrustedKey, key_id};

@@ -1,0 +1,439 @@
+//! The catalog modes and the hub's own download end to end on the
+//! simulated NCP, against a mirror in memory (a stub of the platform's
+//! HTTPS client that can drop a connection, refuse every request, or
+//! honour `Range`): the full mode with a bank resumed within a run and
+//! after a restart, the catalog on demand fetching only the shards of the
+//! devices present and working on without Internet, the switch between
+//! modes, and an update renewing the definitions fetched on demand.
+
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use hub_devices::fingerprint::{EndpointFp, Fingerprint};
+use hub_devices::persist::DeviceSnapshot;
+use hub_ncp::store::{MemFlash, Store};
+use hub_update::fetch::Fetch;
+use serde_json::{Value as J, json};
+
+use super::data::{DataFlash, MemData, SharedFlash};
+use super::service::DEFAULT_BASE;
+use super::tests_e2e::{
+    PLUG, Rx, SML, key, layers, release_files, release_files_with, sml001_snapshot, ts011f_device,
+    ts011f_release_edited, upload,
+};
+use super::{FetchSetup, sync};
+use crate::tests::{Rig, call, cfg, rig, session, stop};
+use crate::{App, AppConfig, CatalogSetup};
+
+/// A made-up Innr SP 120 plug: in the test release's bank and shards.
+const INNR: &str = "zb:00158d00000000a1";
+
+fn innr_snapshot() -> DeviceSnapshot {
+    let fp = Fingerprint {
+        manufacturer_name: Some("innr".into()),
+        model_id: Some("SP 120".into()),
+        power_source: Some(1),
+        endpoints: vec![EndpointFp {
+            ep: 1,
+            profile: 0x0104,
+            device_id: 0x010A,
+            in_clusters: vec![0x0000, 0x0003, 0x0004, 0x0005, 0x0006, 0x0702, 0x0B04],
+            out_clusters: vec![0x0019],
+        }],
+        ..Default::default()
+    };
+    DeviceSnapshot {
+        id: INNR.into(),
+        kind: hub_devices::device::DeviceKind::Zigbee { ieee: 0x00158d00000000a1, nwk: 0x00a1 },
+        fp,
+        active_eps: vec![1],
+        ..sml001_snapshot()
+    }
+}
+
+/// The catalog mirror (`DEFAULT_BASE`) in memory.
+#[derive(Default)]
+struct Mirror {
+    files: Mutex<BTreeMap<String, Vec<u8>>>,
+    offline: AtomicBool,
+    /// File and offset: its next response breaks there (once).
+    cut_once: Mutex<Option<(String, usize)>>,
+    /// File and offset: every response of it breaks there.
+    broken_at: Mutex<Option<(String, usize)>>,
+    /// Requests: file and the offset asked from.
+    log: Mutex<Vec<(String, u64)>>,
+}
+
+impl Mirror {
+    fn new(files: &BTreeMap<String, Vec<u8>>) -> Arc<Self> {
+        let m = Mirror::default();
+        m.set(files);
+        Arc::new(m)
+    }
+
+    fn set(&self, files: &BTreeMap<String, Vec<u8>>) {
+        *self.files.lock().unwrap() = files.clone();
+    }
+
+    /// The offsets file `name` was asked from, in order.
+    fn asked(&self, name: &str) -> Vec<u64> {
+        self.log.lock().unwrap().iter().filter(|(n, _)| n == name).map(|(_, o)| *o).collect()
+    }
+
+    /// Every file asked for.
+    fn names(&self) -> Vec<String> {
+        self.log.lock().unwrap().iter().map(|(n, _)| n.clone()).collect()
+    }
+}
+
+impl Fetch for Mirror {
+    fn get(
+        &self,
+        url: &str,
+        accept: &str,
+        max: u64,
+        sink: &mut dyn FnMut(&[u8]) -> Result<(), String>,
+    ) -> Result<u64, String> {
+        self.get_from(url, accept, 0, max, sink)
+    }
+
+    fn get_from(
+        &self,
+        url: &str,
+        _accept: &str,
+        from: u64,
+        max: u64,
+        sink: &mut dyn FnMut(&[u8]) -> Result<(), String>,
+    ) -> Result<u64, String> {
+        // Only the mirror: the release downloads are another host.
+        let Some(name) = url.strip_prefix(DEFAULT_BASE).and_then(|n| n.strip_prefix('/')) else {
+            return Err(format!("{url}: HTTP 404"));
+        };
+        self.log.lock().unwrap().push((name.to_string(), from));
+        if self.offline.load(Ordering::Relaxed) {
+            return Err(format!("{url}: connect: network unreachable"));
+        }
+        let body = self.files.lock().unwrap().get(name).cloned().ok_or_else(|| format!("{url}: HTTP 404"))?;
+        let from = from as usize;
+        if from > body.len() {
+            return Err(format!("{url}: HTTP 416"));
+        }
+        if (body.len() - from) as u64 > max {
+            return Err(format!("{url}: more than {max} B"));
+        }
+        let mut end = body.len();
+        if let Some((_, at)) = self.cut_once.lock().unwrap().take_if(|(n, _)| n == name) {
+            end = at;
+        }
+        if let Some((_, at)) = self.broken_at.lock().unwrap().as_ref().filter(|(n, _)| n == name) {
+            end = end.min(*at);
+        }
+        let data = &body[from..end.max(from)];
+        for c in data.chunks(1500) {
+            sink(c)?;
+        }
+        if end < body.len() { Err(format!("{url}: connection reset after {end} B")) } else { Ok(data.len() as u64) }
+    }
+}
+
+fn store() -> Store {
+    Store::open(Box::new(MemFlash::new(32, 4096)) as Box<dyn hub_ncp::store::Flash>).unwrap()
+}
+
+fn hubdata(size: u32) -> SharedFlash {
+    Arc::new(Mutex::new(Box::new(MemData::new(size)) as Box<dyn DataFlash>))
+}
+
+fn put(r: &Rig, s: &DeviceSnapshot) {
+    r.ncp.with_store(|st| st.kv_put(&format!("dev/{}", s.id), &crate::registry::encode(s))).unwrap();
+}
+
+/// The app with the catalog in `flash`, its own download through `mirror`.
+fn start(r: &Rig, flash: &SharedFlash, mirror: Option<&Arc<Mirror>>, full_default: bool) -> App {
+    let fetch = mirror.map(|m| FetchSetup { fetch: m.clone(), stack: 256 * 1024 });
+    let setup = CatalogSetup { extra_keys: vec![key().public()], full_default, fetch, ..CatalogSetup::new(flash.clone()) };
+    let app = App::start_with(r.ncp.clone(), AppConfig { builtin_catalog: false, ..cfg() }, Some(setup));
+    assert!(app.wait(crate::tests::T, |s| s.endpoint_registered));
+    app
+}
+
+/// `catalog/status` once `pred` holds (30 s at most).
+fn status_when(app: &App, sid: u64, rx: &Rx, pred: impl Fn(&J) -> bool) -> J {
+    let until = Instant::now() + Duration::from_secs(30);
+    let mut id = 10_000;
+    loop {
+        id += 1;
+        let st = call(app, sid, rx, id, json!({"type": "catalog/status"}))["result"].clone();
+        if pred(&st) {
+            return st;
+        }
+        assert!(Instant::now() < until, "catalog/status never got there: {st}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn idle(st: &J) -> bool {
+    st["sync"]["state"] == "idle"
+}
+
+fn top(app: &App, sid: u64, rx: &Rx, dev: &str) -> J {
+    let d = call(app, sid, rx, 9000, json!({"type": "devices/get", "device": dev}))["result"].clone();
+    d["resolution"]["layers"].as_array().unwrap().last().cloned().unwrap_or(J::Null)
+}
+
+/// Full mode: the hub fetches the manifest, the bank (a dropped connection
+/// continues with a `Range` request) and the web tools, and the shard of a
+/// device the bank lacks.
+#[test]
+fn full_mode_downloads_the_release_and_resumes_a_dropped_bank() {
+    let files = release_files_with(3, 600);
+    let cut = files["bank-4m.zdb"].len() / 2;
+    let mirror = Mirror::new(&files);
+    *mirror.cut_once.lock().unwrap() = Some(("bank-4m.zdb".into(), cut));
+    let r = rig(store());
+    put(&r, &sml001_snapshot());
+    let flash = hubdata(1 << 20);
+    let app = start(&r, &flash, Some(&mirror), true);
+    let (sid, rx) = session(&app);
+    let st = status_when(&app, sid, &rx, |s| idle(s) && s["installed"]["generation"] == 3 && s["sync"]["last_check"].is_u64());
+    assert_eq!(mirror.asked("bank-4m.zdb"), [0, cut as u64], "the rest asked for after the drop");
+    assert_eq!(st["mode"]["mode"], "full", "{st}");
+    assert_eq!(st["mode"]["self_fetch"], true, "{st}");
+    assert_eq!(st["space"]["bank"], files["bank-4m.zdb"].len(), "{st}");
+    assert_eq!(st["sync"]["last_error"], J::Null, "{st}");
+    assert!(st["last_update"].is_u64(), "{st}");
+    assert_eq!(st["web_tools"]["installed"], true, "{st}");
+    // The motion sensor is not in the bank: its shard came in the same run.
+    let st = status_when(&app, sid, &rx, |s| idle(s) && s["local"]["definitions"] == 1);
+    assert_eq!(st["missing"], json!([]), "{st}");
+    assert_eq!(layers(&app, sid, &rx, 1).as_array().unwrap().last().unwrap()["source"], "fetched");
+    // Nothing newer: an update now asks for the manifest only.
+    let before = mirror.names().len();
+    let u = call(&app, sid, &rx, 2, json!({"type": "catalog/update"}));
+    assert_eq!(u["success"], true, "{u}");
+    status_when(&app, sid, &rx, |s| idle(s) && mirror.names().len() > before);
+    assert_eq!(mirror.names()[before..], ["manifest.cose"]);
+    stop(&app);
+    r.ncp.shutdown();
+    r.sim.stop();
+}
+
+/// A newer bank whose download breaks off: the active bank stays, the
+/// progress is kept, and after a restart the download continues from the
+/// last saved sector instead of the start.
+#[test]
+fn a_bank_download_continues_after_a_restart() {
+    let mirror = Mirror::new(&release_files_with(3, 600));
+    let r = rig(store());
+    let flash = hubdata(1 << 20);
+    let app = start(&r, &flash, Some(&mirror), true);
+    let (sid, rx) = session(&app);
+    status_when(&app, sid, &rx, |s| idle(s) && s["installed"]["generation"] == 3);
+    let newer = release_files_with(5, 600);
+    mirror.set(&newer);
+    let len = newer["bank-4m.zdb"].len();
+    let at = len * 2 / 3;
+    let saved = (at as u32 / sync::SAVE_EVERY * sync::SAVE_EVERY) as u64;
+    assert!(saved >= 2 * sync::SAVE_EVERY as u64, "a bank of {len} B");
+    *mirror.broken_at.lock().unwrap() = Some(("bank-4m.zdb".into(), at));
+    call(&app, sid, &rx, 1, json!({"type": "catalog/update"}));
+    let st = status_when(&app, sid, &rx, |s| idle(s) && s["sync"]["last_error"].is_string());
+    assert!(st["sync"]["last_error"].as_str().unwrap().contains("connection reset"), "{st}");
+    assert_eq!(st["installed"]["generation"], 3, "the active bank stays: {st}");
+    assert_eq!(st["manifest"]["catalog_serial"], 5, "{st}");
+    assert_eq!(st["wants"]["bank"]["name"], "bank-4m.zdb", "{st}");
+    let state: J = serde_json::from_slice(&r.ncp.with_store(|s| s.kv_get("cat/state")).unwrap()).unwrap();
+    assert_eq!(state["r"]["at"].as_u64(), Some(saved), "{state}");
+    stop(&app);
+
+    // Restarted with the mirror whole again.
+    *mirror.broken_at.lock().unwrap() = None;
+    let from = mirror.asked("bank-4m.zdb").len();
+    let app = start(&r, &flash, Some(&mirror), true);
+    let (sid, rx) = session(&app);
+    let st = status_when(&app, sid, &rx, |s| idle(s) && s["installed"]["generation"] == 5);
+    assert_eq!(mirror.asked("bank-4m.zdb")[from..], [saved], "{st}");
+    assert_eq!(st["sync"]["last_error"], J::Null, "{st}");
+    assert_eq!(st["space"]["bank"], newer["bank-4m.zdb"].len(), "{st}");
+    stop(&app);
+    r.ncp.shutdown();
+    r.sim.stop();
+}
+
+/// On demand (a board without PSRAM): no bank, only the shards of the
+/// devices present; without Internet the hub keeps what it has, also
+/// across a restart.
+#[test]
+fn on_demand_fetches_only_the_devices_shards_and_works_offline() {
+    let files = release_files(3);
+    let mirror = Mirror::new(&files);
+    let r = rig(store());
+    put(&r, &sml001_snapshot());
+    put(&r, &innr_snapshot());
+    let flash = hubdata(1 << 20);
+    let app = start(&r, &flash, Some(&mirror), false);
+    let (sid, rx) = session(&app);
+    let st = status_when(&app, sid, &rx, |s| idle(s) && s["local"]["definitions"] == 2);
+    assert_eq!((st["mode"]["mode"].as_str(), st["mode"]["default"].as_str()), (Some("on_demand"), Some("on_demand")));
+    assert_eq!(st["mode"]["available"], json!(["full", "on_demand"]), "{st}");
+    assert_eq!((st["installed"].clone(), st["wants"]["bank"].clone()), (J::Null, J::Null), "{st}");
+    assert_eq!(st["space"]["bank"], 0, "{st}");
+    // The shards asked for are the two devices' and no others; no bank.
+    let mut want: Vec<String> = Vec::new();
+    for (i, d) in [SML, INNR].iter().enumerate() {
+        let f = call(&app, sid, &rx, 100 + i as u64, json!({"type": "definitions/fetch", "device": d}));
+        want.extend(f["result"]["shards"].as_array().unwrap().iter().map(|n| format!("shard-{:02x}.cbor", n.as_u64().unwrap())));
+    }
+    want.sort();
+    want.dedup();
+    let mut asked: Vec<String> = mirror.names().into_iter().filter(|n| n.starts_with("shard-")).collect();
+    asked.sort();
+    asked.dedup();
+    assert_eq!(asked, want);
+    assert!(!mirror.names().iter().any(|n| n.ends_with(".zdb")), "{:?}", mirror.names());
+    assert!(st["space"]["shards"].as_u64().unwrap() >= 1, "{st}");
+    assert_eq!(top(&app, sid, &rx, INNR)["id"], "innr/sp-120");
+    assert_eq!(top(&app, sid, &rx, SML)["source"], "fetched");
+
+    // No Internet: the check fails, nothing is lost.
+    mirror.offline.store(true, Ordering::Relaxed);
+    call(&app, sid, &rx, 1, json!({"type": "catalog/update"}));
+    let st = status_when(&app, sid, &rx, |s| idle(s) && s["sync"]["last_error"].is_string());
+    assert!(st["sync"]["last_error"].as_str().unwrap().contains("unreachable"), "{st}");
+    assert!(st["sync"]["next_check_s"].as_u64().unwrap() >= sync::RETRY_MIN_MS / 1000 - 1, "{st}");
+    assert_eq!(st["local"]["definitions"], 2, "{st}");
+    stop(&app);
+    let app = start(&r, &flash, Some(&mirror), false);
+    let (sid, rx) = session(&app);
+    let st = status_when(&app, sid, &rx, |s| idle(s) && s["sync"]["last_error"].is_string());
+    assert_eq!(st["missing"], json!([]), "{st}");
+    assert_eq!(top(&app, sid, &rx, INNR)["source"], "fetched");
+    assert_eq!(top(&app, sid, &rx, SML)["id"], "philips/sml001");
+    stop(&app);
+    r.ncp.shutdown();
+    r.sim.stop();
+}
+
+/// Clients' hub (no download of its own): `catalog/missing`; full to on
+/// demand keeps the definitions the devices run from the bank and frees
+/// the bank, and back; a board without bank slots has no full mode; a hub
+/// that holds a bank keeps the full mode whatever its default.
+#[test]
+fn switching_modes_keeps_the_devices_and_frees_the_bank() {
+    let files = release_files(3);
+    let r = rig(store());
+    put(&r, &sml001_snapshot());
+    put(&r, &innr_snapshot());
+    let flash = hubdata(1 << 20);
+    let app = start(&r, &flash, None, true);
+    let (sid, rx) = session(&app);
+    let mut id = 0;
+    upload(&app, sid, &rx, &mut id, "manifest", &files["manifest.cose"], 0, json!({}));
+    let b = upload(&app, sid, &rx, &mut id, "bank", &files["bank-4m.zdb"], 0, json!({}));
+    assert_eq!(b["result"]["generation"], 3, "{b}");
+    assert_eq!(top(&app, sid, &rx, INNR)["source"], "catalog");
+    let m = call(&app, sid, &rx, 900, json!({"type": "catalog/missing"}))["result"].clone();
+    assert_eq!(m["missing"][0]["device"], SML, "{m}");
+    assert_eq!((m["shards"].clone(), m["self_fetch"].clone()), (m["missing"][0]["shards"].clone(), json!(false)), "{m}");
+    let u = call(&app, sid, &rx, 901, json!({"type": "catalog/update"}));
+    assert_eq!(u["error"]["code"], "unsupported", "{u}");
+    stop(&app);
+
+    // Restarted as a board without PSRAM (default on demand): the bank it
+    // holds keeps it full.
+    let app = start(&r, &flash, None, false);
+    let (sid, rx) = session(&app);
+    let g = call(&app, sid, &rx, 1, json!({"type": "catalog/mode/get"}))["result"].clone();
+    assert_eq!(
+        (g["mode"].as_str(), g["default"].as_str(), g["explicit"].as_bool()),
+        (Some("full"), Some("on_demand"), Some(true)),
+        "{g}"
+    );
+    let bad = call(&app, sid, &rx, 2, json!({"type": "catalog/mode/set", "mode": "most"}));
+    assert_eq!(bad["error"]["code"], "invalid_value", "{bad}");
+    let s = call(&app, sid, &rx, 3, json!({"type": "catalog/mode/set", "mode": "on_demand"}))["result"].clone();
+    assert_eq!(s["mode"], "on_demand", "{s}");
+    assert_eq!(s["freed"], files["bank-4m.zdb"].len(), "{s}");
+    assert_eq!(s["kept"], json!(["innr/sp-120"]), "{s}");
+    let st = call(&app, sid, &rx, 4, json!({"type": "catalog/status"}))["result"].clone();
+    assert_eq!((st["installed"].clone(), st["wants"]["bank"].clone()), (J::Null, J::Null), "{st}");
+    assert_eq!((st["space"]["bank"].clone(), st["space"]["definitions"].clone()), (json!(0), json!(1)), "{st}");
+    let t = top(&app, sid, &rx, INNR);
+    assert_eq!((t["id"].as_str(), t["source"].as_str()), (Some("innr/sp-120"), Some("fetched")), "{t}");
+    let no = call(
+        &app,
+        sid,
+        &rx,
+        5,
+        json!({"type": "catalog/upload_chunk", "target": "bank", "offset": 0, "data": "AAAA", "size": 3}),
+    );
+    assert_eq!(no["error"]["code"], "invalid_value", "a bank is refused on demand: {no}");
+    stop(&app);
+
+    // The choice and the kept definition survive a restart; back to full.
+    let app = start(&r, &flash, None, true);
+    let (sid, rx) = session(&app);
+    assert_eq!(top(&app, sid, &rx, INNR)["source"], "fetched");
+    let g = call(&app, sid, &rx, 1, json!({"type": "catalog/mode/get"}))["result"].clone();
+    assert_eq!(g["mode"], "on_demand", "{g}");
+    let s = call(&app, sid, &rx, 2, json!({"type": "catalog/mode/set", "mode": "full"}))["result"].clone();
+    assert_eq!((s["mode"].as_str(), s["wants"]["bank"]["name"].as_str()), (Some("full"), Some("bank-4m.zdb")), "{s}");
+    stop(&app);
+    r.ncp.shutdown();
+    r.sim.stop();
+
+    // The 4 MB S3's map: no bank slots, on demand only.
+    let r = rig(store());
+    let app = start(&r, &hubdata(256 * 1024), None, true);
+    let (sid, rx) = session(&app);
+    let g = call(&app, sid, &rx, 1, json!({"type": "catalog/mode/get"}))["result"].clone();
+    assert_eq!((g["mode"].clone(), g["available"].clone()), (json!("on_demand"), json!(["on_demand"])), "{g}");
+    let no = call(&app, sid, &rx, 2, json!({"type": "catalog/mode/set", "mode": "full"}));
+    assert_eq!(no["error"]["code"], "invalid_value", "{no}");
+    stop(&app);
+    r.ncp.shutdown();
+    r.sim.stop();
+}
+
+/// A catalog update on demand: the shard a device's fetched definition
+/// came from changed in the newer release (`stale`); fetched again, the
+/// device runs the new revision.
+#[test]
+fn an_update_renews_the_definitions_fetched_on_demand() {
+    let old = ts011f_release_edited(&["ts011f_plug_1"], 1, |s| s.to_string());
+    let new = ts011f_release_edited(&["ts011f_plug_1"], 2, |s| s.replace("revision: 2", "revision: 3"));
+    let mirror = Mirror::new(&old);
+    let r = rig(store());
+    put(&r, &ts011f_device(0xa4c1380000000001, "_TZ3000_gjnozsaz", 77, 1));
+    let flash = hubdata(1 << 20);
+    let app = start(&r, &flash, Some(&mirror), false);
+    let (sid, rx) = session(&app);
+    status_when(&app, sid, &rx, |s| idle(s) && s["local"]["definitions"] == 1);
+    let t = top(&app, sid, &rx, PLUG);
+    assert_eq!((t["id"].as_str(), t["revision"].as_u64()), (Some("tuya/ts011f_plug_1"), Some(2)), "{t}");
+
+    // A client installs the newer manifest while the hub is offline: the
+    // shard is stale, for clients and the hub alike.
+    mirror.offline.store(true, Ordering::Relaxed);
+    let mut id = 0;
+    upload(&app, sid, &rx, &mut id, "manifest", &new["manifest.cose"], 0, json!({}));
+    let m = call(&app, sid, &rx, 1, json!({"type": "catalog/missing"}))["result"].clone();
+    assert_eq!(m["stale"].as_array().map(Vec::len), Some(1), "{m}");
+    assert_eq!(m["shards"], m["stale"], "{m}");
+    let n = m["stale"][0].as_u64().unwrap();
+    // Online again: the hub fetches it.
+    mirror.set(&new);
+    mirror.offline.store(false, Ordering::Relaxed);
+    let before = mirror.names().len();
+    call(&app, sid, &rx, 2, json!({"type": "catalog/update"}));
+    let st = status_when(&app, sid, &rx, |s| idle(s) && s["stale"] == json!([]) && mirror.names().len() > before);
+    assert!(mirror.names()[before..].contains(&format!("shard-{n:02x}.cbor")), "{:?}", mirror.names());
+    assert_eq!(st["sync"]["last_error"], J::Null, "{st}");
+    let t = top(&app, sid, &rx, PLUG);
+    assert_eq!((t["id"].as_str(), t["revision"].as_u64()), (Some("tuya/ts011f_plug_1"), Some(3)), "{t}");
+    stop(&app);
+    r.ncp.shutdown();
+    r.sim.stop();
+}
