@@ -176,17 +176,23 @@ pub fn lines(max: usize) -> Vec<String> {
     LOGS.lines(max)
 }
 
-/// The internal RAM the heap guards and `hub/system` count. A no-PSRAM
-/// image counts the byte-accessible RAM only: on the classic ESP32
-/// `MALLOC_CAP_INTERNAL` also has ~30–55 KB of IRAM that only 32-bit loads
-/// and stores reach (no Rust data, stack or buffer goes there).
-pub const INTERNAL_CAPS: u32 =
-    if cfg!(esp_idf_spiram) { sys::MALLOC_CAP_INTERNAL } else { sys::MALLOC_CAP_INTERNAL | sys::MALLOC_CAP_8BIT };
+/// The byte-accessible internal RAM (DRAM): thread stacks, FreeRTOS
+/// objects, C and DMA buffers come from it. Admission checks (job threads,
+/// streams, Wi-Fi, MQTT, joining) use it.
+pub const DRAM_CAPS: u32 = sys::MALLOC_CAP_INTERNAL | sys::MALLOC_CAP_8BIT;
 
-/// `Platform::heap`: internal RAM free and its largest block.
-pub fn internal_heap() -> (usize, usize) {
-    let caps = INTERNAL_CAPS;
-    unsafe { (sys::heap_caps_get_free_size(caps), sys::heap_caps_get_largest_free_block(caps)) }
+/// The internal RAM `hub/system` `heap` reports, for diagnostics only. An
+/// image with PSRAM support counts all of it: on the classic ESP32 (the
+/// Dongle Max) also ~30–55 KB of IRAM that only 32-bit loads and stores
+/// reach (no Rust data, stack or buffer goes there), so it is never an
+/// admission figure ([`DRAM_CAPS`], `heap.dram`). A no-PSRAM image counts
+/// DRAM only.
+pub const INTERNAL_ALL_CAPS: u32 = if cfg!(esp_idf_spiram) { sys::MALLOC_CAP_INTERNAL } else { DRAM_CAPS };
+
+/// `Platform::heap`: byte-accessible internal RAM ([`DRAM_CAPS`]) free and
+/// its largest block.
+pub fn dram_heap() -> (usize, usize) {
+    unsafe { (sys::heap_caps_get_free_size(DRAM_CAPS), sys::heap_caps_get_largest_free_block(DRAM_CAPS)) }
 }
 
 /// `Platform::data_heap_free`: internal RAM and, on modules with it, the
@@ -201,30 +207,41 @@ pub fn stack_high_water() -> usize {
 }
 
 /// `hub/system` `heap`: free, minimum free and largest block of internal
-/// RAM, total PSRAM.
+/// RAM ([`INTERNAL_ALL_CAPS`]), total PSRAM.
 pub fn heap_json() -> serde_json::Value {
     let (free, min, largest, psram) = unsafe {
         (
-            sys::heap_caps_get_free_size(INTERNAL_CAPS),
-            sys::heap_caps_get_minimum_free_size(INTERNAL_CAPS),
-            sys::heap_caps_get_largest_free_block(INTERNAL_CAPS),
+            sys::heap_caps_get_free_size(INTERNAL_ALL_CAPS),
+            sys::heap_caps_get_minimum_free_size(INTERNAL_ALL_CAPS),
+            sys::heap_caps_get_largest_free_block(INTERNAL_ALL_CAPS),
             sys::heap_caps_get_total_size(sys::MALLOC_CAP_SPIRAM),
         )
     };
     let mut v = serde_json::json!({"free": free, "min_free": min, "largest_block": largest, "psram": psram});
     // The classic ESP32 with PSRAM: `free` counts IRAM too, which only
     // 32-bit accesses reach; thread stacks, FreeRTOS objects and C buffers
-    // need the byte-accessible part (DRAM), what runs out first.
-    const DRAM: u32 = sys::MALLOC_CAP_INTERNAL | sys::MALLOC_CAP_8BIT;
-    if INTERNAL_CAPS != DRAM && unsafe { sys::heap_caps_get_total_size(DRAM) != sys::heap_caps_get_total_size(INTERNAL_CAPS) } {
+    // need the byte-accessible part (DRAM), what runs out first and what
+    // the admission checks use.
+    if INTERNAL_ALL_CAPS != DRAM_CAPS
+        && unsafe { sys::heap_caps_get_total_size(DRAM_CAPS) != sys::heap_caps_get_total_size(INTERNAL_ALL_CAPS) }
+    {
         let (free, min, largest) = unsafe {
-            (sys::heap_caps_get_free_size(DRAM), sys::heap_caps_get_minimum_free_size(DRAM), sys::heap_caps_get_largest_free_block(DRAM))
+            (
+                sys::heap_caps_get_free_size(DRAM_CAPS),
+                sys::heap_caps_get_minimum_free_size(DRAM_CAPS),
+                sys::heap_caps_get_largest_free_block(DRAM_CAPS),
+            )
         };
         v["dram"] = serde_json::json!({"free": free, "min_free": min, "largest_block": largest});
     }
     // A no-PSRAM image: the Rust heap's share of it.
     if let Some((live, peak, blocks)) = crate::alloc::rust_heap() {
         v["rust"] = serde_json::json!({"bytes": live, "peak": peak, "blocks": blocks});
+    }
+    // With PSRAM: Rust allocations it could not take, which went to
+    // internal RAM instead.
+    if let Some((count, bytes)) = crate::alloc::psram_fallbacks() {
+        v["psram_fallback"] = serde_json::json!({"count": count, "bytes": bytes});
     }
     v
 }

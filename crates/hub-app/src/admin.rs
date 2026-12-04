@@ -1495,15 +1495,25 @@ impl Admin {
         };
         // A job thread needs its stack in one block plus room for its
         // result and the frames in flight: without it, refuse instead of
-        // running the heap dry (the S3 has no PSRAM). The worker's stack
-        // exists already; only a second job needs its own.
+        // running the heap dry. Both in byte-accessible internal RAM
+        // (`Platform::heap`), where thread stacks are: on the Dongle Max
+        // the internal RAM in all also counts IRAM that no stack can use.
+        // The worker's stack exists already; only a second job needs its
+        // own.
         let own_stack = self.worker.as_ref().is_none_or(jobs::Worker::is_busy);
         let need = if own_stack { self.job_stack } else { 0 };
         if let Some((free, largest)) = self.platform.as_ref().and_then(|p| p.heap())
             && (free < need + JOB_HEAP_RESERVE || largest < need)
         {
             self.board.lock().unwrap().finish(job);
-            let e = ApiError::new("busy", format!("low memory ({} KB free): try again when the running job ended", free / 1024));
+            let e = ApiError::new(
+                "busy",
+                format!(
+                    "low memory ({} KB free, largest block {} KB, of byte-accessible internal RAM): try again when the running job ended",
+                    free / 1024,
+                    largest / 1024
+                ),
+            );
             return vec![frame(id, Err(e))];
         }
         let exec = jobs::Exec { worker: self.worker.as_ref(), stack: self.job_stack, platform: self.platform.clone() };

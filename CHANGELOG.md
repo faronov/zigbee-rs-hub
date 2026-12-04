@@ -8,6 +8,18 @@ install instructions and the list of merged pull requests. A pre-release
 
 ## Unreleased
 
+- **Dongle Max: jobs are admitted by the RAM a thread stack can use.**
+  The classic ESP32's internal RAM in all includes IRAM that only 32-bit
+  accesses reach. No thread stack, FreeRTOS object or C buffer can use
+  it. The gateway gave that figure to the checks that start a
+  maintenance job's thread and pause Zigbee OTA streams: a job could
+  start with too little byte-accessible RAM left. They now use the
+  byte-accessible part (`hub/system` `heap.dram`); `heap.free` stays as
+  it was, for diagnostics. A staged import is admitted by the heap its
+  data come from (PSRAM included). The `busy` answer gives the free bytes
+  and the largest block. API 1.11, additive: `heap.psram_fallback`
+  {`count`, `bytes`}, the Rust allocations PSRAM could not take, counted
+  without a log line.
 - **The lite edition's hub flashes its TI radio itself** (HMG-01 Plus,
   Zigbee Bridge Pro; untested on hardware): Settings › Zigbee radio
   firmware takes an Intel HEX file or a whole-flash `.bin` and writes it

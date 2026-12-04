@@ -218,10 +218,11 @@ pub fn boot_report(board: &BoardProfile) -> Vec<String> {
     out
 }
 
-/// Free heap, largest block, internal and PSRAM (and the Rust heap of a
-/// no-PSRAM image).
+/// Free heap, largest block, internal (and its byte-accessible part where
+/// that is less: the classic ESP32 with PSRAM) and PSRAM (and the Rust heap
+/// of a no-PSRAM image).
 pub fn memory_report() -> String {
-    let caps = zrh_espapp::logs::INTERNAL_CAPS;
+    let caps = zrh_espapp::logs::INTERNAL_ALL_CAPS;
     let mut s = unsafe {
         let internal = sys::heap_caps_get_free_size(caps);
         let largest = sys::heap_caps_get_largest_free_block(caps);
@@ -237,6 +238,15 @@ pub fn memory_report() -> String {
             psram_total / 1024
         )
     };
+    let (dram, dram_largest) = zrh_espapp::logs::dram_heap();
+    if caps != zrh_espapp::logs::DRAM_CAPS {
+        s += &format!(", byte-accessible {} KiB (largest block {} KiB)", dram / 1024, dram_largest / 1024);
+    }
+    if let Some((count, bytes)) = zrh_espapp::alloc::psram_fallbacks()
+        && count > 0
+    {
+        s += &format!(", {count} allocations PSRAM could not take ({} KiB internal)", bytes / 1024);
+    }
     if let Some((live, peak, blocks)) = zrh_espapp::alloc::rust_heap() {
         s += &format!(", Rust heap {} KiB in {blocks} blocks (peak {} KiB)", live / 1024, peak / 1024);
     }

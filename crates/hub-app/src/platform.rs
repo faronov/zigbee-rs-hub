@@ -49,8 +49,13 @@ pub trait Platform: Send + Sync {
     /// Fill `buf` with random bytes (tokens).
     fn random(&self, buf: &mut [u8]);
 
-    /// `(free, largest free block)` of the heap job threads come from;
-    /// None where it does not matter (desktop).
+    /// `(free, largest free block)` of the byte-accessible internal RAM
+    /// (DRAM), the heap thread stacks, FreeRTOS objects and C buffers come
+    /// from: what jobs, streams and joining are admitted by. Not all
+    /// internal RAM: on the classic ESP32 with PSRAM (the Dongle Max) that
+    /// also counts IRAM only 32-bit accesses reach, a figure for
+    /// diagnostics only (`hub/system` `heap.free`; this one is
+    /// `heap.dram`). None where it does not matter (desktop).
     fn heap(&self) -> Option<(usize, usize)> {
         None
     }
