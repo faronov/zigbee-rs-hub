@@ -1547,7 +1547,6 @@ impl<T: PortTx> Driver<T> {
                     match encode_body(&body) {
                         Ok(payload) => {
                             self.internal(Internal::GetConcentrator, ids::SYS_GET_CONFIG, payload);
-                            return;
                         }
                         Err(_) => {
                             let info = self.pending_info.take();
