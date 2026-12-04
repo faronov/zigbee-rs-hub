@@ -107,9 +107,49 @@ pub fn token() -> String {
     })
 }
 
+/// Stack of the hub's start ([`start_joined`]): internal RAM, given back
+/// when the start is done. Its deepest path, the EZSP backend's (the
+/// coordinator's start: the worker built and boxed, the ASH/EZSP host),
+/// takes about 8 KB of frames (`tools/stack-check.py` in CI, with 1 KiB
+/// left for the interrupt frame and the canary); the rest is headroom.
+pub const START_STACK: usize = 12 * 1024;
+
+/// Starts the application on a thread of its own and waits for it: not on
+/// the ESP-IDF main task, whose 8 KiB (`CONFIG_ESP_MAIN_TASK_STACK_SIZE`)
+/// stay for good (the console runs on it). On it, 0.5.0's start overflowed
+/// that stack on the EZSP backend (SONOFF's EmberZNet NCP): the main task's
+/// frames, the start's and the EZSP coordinator's came to about 9 KB. The
+/// thread runs where the main task did (core 0, its priority); what it
+/// used of its stack is logged.
+pub fn start_joined(board: &BoardProfile) {
+    let b = *board;
+    let spawned = cpu::like_caller(|| hub_coord::thread::spawn("hub-start", START_STACK, move || start_thread(&b)));
+    match spawned {
+        // The image aborts on a panic: the join returns.
+        Ok(h) => {
+            let _ = h.join();
+        }
+        Err(e) => error!("hub not started: no thread for its start ({e}; {START_STACK} B of internal RAM)"),
+    }
+}
+
+/// The start thread's body (out of line: `tools/stack-check.py` takes it
+/// as the thread's root).
+#[inline(never)]
+fn start_thread(board: &BoardProfile) {
+    let started = start(board).is_some();
+    let left = zrh_espapp::logs::stack_high_water();
+    let used = START_STACK.saturating_sub(left);
+    if left < 2048 {
+        warn!("hub: the start used {used} B of its {START_STACK} B stack, {left} B never used: START_STACK is too small");
+    } else {
+        info!("hub: {} on its own thread, {used} B of its {START_STACK} B stack used", if started { "started" } else { "not started" });
+    }
+}
+
 /// Starts the application (before the network: the HTTP server starts
-/// when an interface has an address).
-pub fn start(board: &BoardProfile) -> Option<App> {
+/// when an interface has an address), on the calling thread: [`start_joined`].
+fn start(board: &BoardProfile) -> Option<App> {
     let remote = radio::boot_config();
     // The backend first, while the UART is free (the probes use it); on a
     // remote radio the MG24 is held in reset, neither probed nor driven.
@@ -198,7 +238,7 @@ pub fn start(board: &BoardProfile) -> Option<App> {
     // The MQTT bridge connects as soon as it has the app's snapshot: lwIP
     // must exist by then, the network starts it later (or never, unconfigured).
     zrh_espapp::init_lwip();
-    let app = cpu::named(c"hub-app", || App::start_backend(backend, cfg, catalog));
+    let app = start_app(backend, cfg, catalog);
     #[cfg(feature = "files")]
     app.add_hook(Box::new(files::StorageHook));
     // `firmware/*`: the A/B self-update; on the lite edition's safeboot
@@ -238,6 +278,15 @@ pub fn start(board: &BoardProfile) -> Option<App> {
         crate::tiflash::after_start();
     }
     Some(app)
+}
+
+/// [`App::start_backend`], out of line: it starts the backend's
+/// coordinator through its closure (a `Box<dyn FnOnce>`, which a static
+/// call graph does not show); the CI's stack check adds the coordinators'
+/// closures to this function (`tools/stack-check.py --dyn`).
+#[inline(never)]
+fn start_app(backend: Backend, cfg: AppConfig, catalog: Option<hub_app::CatalogSetup>) -> App {
+    cpu::named(c"hub-app", || App::start_backend(backend, cfg, catalog))
 }
 
 /// The setup access point's page (`net`, `zrh_espapp::setup`): its facts.

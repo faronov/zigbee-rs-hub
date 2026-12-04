@@ -297,6 +297,45 @@ If writing back fails, `ota_0` is not selected (`stock confirm` again, or
 replaced SONOFF's application, the way back is SONOFF Dongle Flasher (USB
 or web serial) or the esprom backup; the console says so.
 
+### 0.5.0 on SONOFF's EmberZNet NCP: boot loop (stack overflow in task main)
+
+0.5.0 restarts at every boot when the MG24 runs SONOFF's EmberZNet NCP
+(the EZSP backend): the log ends with `catalog: files at 0x2000 mapped …`
+and `***ERROR*** A stack overflow in task main has been detected.` It
+started the hub on the ESP-IDF main task (8 KiB of stack), and the EZSP
+coordinator's start does not fit on top of the start-up's frames (about
+9 KB). The zigbee-rs NCP (ZRHP) was not affected. From the next release
+the hub starts on a thread of its own (12 KiB, freed after the start); the
+boot log shows what the start used of it and of the main task's stack.
+Until the release, the CI artifact `donglem-firmware` of the fix (or of
+`main` after it) has the images: `zrh-donglem-app.bin`, and the developer
+edition in `release-dryrun/`.
+
+The boot loop changes nothing on the MG24 and nothing in the hub's data
+beyond the first boot's claim (SONOFF's files are in the region's copy).
+Recovery over USB (the CP2102N port; esptool 5 spells the commands
+`read-flash`/`write-flash`, esptool 4 `read_flash`/`write_flash`):
+
+```sh
+# 1. Back up the whole flash first (it holds the device's credentials).
+esptool --chip esp32 -p PORT -b 460800 read-flash 0 0x1000000 dongle-max-before.bin
+# 2. The slot that boots: the boot log's "running ota_0 @0x060000" (or ota_1 @0x660000).
+# 3. The fixed application into that same slot; otadata stays as it is.
+esptool --chip esp32 -p PORT -b 460800 write-flash 0x60000 zrh-donglem-app.bin    # running ota_0
+esptool --chip esp32 -p PORT -b 460800 write-flash 0x660000 zrh-donglem-app.bin   # running ota_1
+```
+
+The hub then boots with its claim, its data and its API token. A hub
+written into `ota_0` by hand has replaced SONOFF's application: the way
+back to SONOFF's firmware is then a whole-flash backup taken before
+(`write-flash 0 <backup>.bin`), or SONOFF's application back into `ota_0`
+(SONOFF Dongle Flasher, or the `ota_0` region of a backup) with the fixed
+hub in `ota_1` selected (the release's `otadata-ota1` sector at 0x5D000,
+only from the stock `otadata` state, "Installation"), then `stock confirm`,
+which writes SONOFF's files back before SONOFF's firmware boots. Never boot
+SONOFF's firmware on the claimed region without it: it reformats the
+region.
+
 ## The hub's data region: SONOFF's `files` partition
 
 With the table unchanged, `files` is the only space for the hub's data
@@ -1071,3 +1110,9 @@ verified").
     Nerivec's 40 KiB NVM3 clear), the zigbee-rs NCP still answering after
     it; then SONOFF's stock GBL: EZSP with the network restored; `stock
     confirm` afterwards.
+15. The hub's start on SONOFF's EmberZNet NCP (EZSP), on an existing claim
+    and on a fresh one (`files` and `nvs` back to SONOFF's state from the
+    backup): no `stack overflow in task main`; the boot log's
+    `hub: started on its own thread, … B of its 12288 B stack used` and
+    `main task: … B of its 8192 B stack used by the start-up`, the same on
+    ZRHP (0.5.0 boot-looped on EZSP; its HIL ran on ZRHP only).

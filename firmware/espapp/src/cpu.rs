@@ -126,6 +126,29 @@ pub fn named<R>(name: &'static CStr, f: impl FnOnce() -> R) -> R {
     r
 }
 
+/// Runs `f` so that the threads it spawns run as the caller does: on its
+/// core (or any, when the caller is not pinned) and at its priority, not
+/// at ESP-IDF's pthread defaults (any core, priority 5). For work moved
+/// off a task that keeps its place (the gateway's hub start, off the
+/// main task: core 0, priority 1).
+pub fn like_caller<R>(f: impl FnOnce() -> R) -> R {
+    let prev = unsafe {
+        let mut prev = sys::esp_pthread_get_default_config();
+        if sys::esp_pthread_get_cfg(&mut prev) != sys::ESP_OK {
+            prev = sys::esp_pthread_get_default_config();
+        }
+        let mut cfg = prev;
+        cfg.pin_to_core = sys::xTaskGetCoreID(core::ptr::null_mut()) as i32;
+        cfg.prio = sys::uxTaskPriorityGet(core::ptr::null_mut()) as usize;
+        cfg.inherit_cfg = false;
+        sys::esp_pthread_set_cfg(&cfg);
+        prev
+    };
+    let r = f();
+    unsafe { sys::esp_pthread_set_cfg(&prev) };
+    r
+}
+
 /// `hub bench`: thread hand-over latency of std channels (round trips
 /// between two threads), plain and with the timeouts the ZRHP driver uses.
 pub fn bench() -> String {

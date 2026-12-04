@@ -8,6 +8,28 @@ install instructions and the list of merged pull requests. A pre-release
 
 ## Unreleased
 
+- **Fix (urgent): the Dongle Max boot-looped on SONOFF's EmberZNet NCP**
+  (0.5.0, "A stack overflow in task main has been detected" right after
+  `catalog: files … mapped`). Every gateway image started the hub on the
+  ESP-IDF main task, whose stack is 8 KiB. On the EZSP backend the start
+  of the coordinator (its worker built and boxed, the ASH/EZSP host) came
+  on top of the start-up's own frames: about 9 KB, every boot on a stock
+  MG24, with or without a claimed `files` region. The lab unit ran the
+  zigbee-rs NCP (ZRHP), whose start fits, so 0.5.0's HIL never took that
+  path; 0.4.0 had about 3 KB less on it.
+  - The hub now starts on a thread of its own with a 12 KiB stack (internal
+    RAM, freed once the start is done; core 0 and the main task's priority,
+    as before), on every gateway image (Dongle Max, SLZB-06, lite edition,
+    Zigbee Bridge Pro) and backend. The main task keeps its 8 KiB for the
+    console. The boot log says how much of each stack the start-up used
+    (`hub: started on its own thread, … B of its 12288 B stack used`,
+    `main task: … B of its 8192 B stack used by the start-up`), with a
+    warning when little is left.
+  - CI checks each gateway image's worst static stack depth from the ELF
+    (`tools/stack-check.py`, `tools/check-gateway-stacks.sh`): the main
+    task, and the start thread with the backends' coordinator start.
+  - A Dongle Max in this boot loop: write the fixed image over USB
+    ([docs/dongle-max.md](docs/dongle-max.md#050-on-sonoffs-emberznet-ncp-boot-loop-stack-overflow-in-task-main)).
 - **Dongle Max: jobs are admitted by the RAM a thread stack can use.**
   The classic ESP32's internal RAM in all includes IRAM that only 32-bit
   accesses reach. No thread stack, FreeRTOS object or C buffer can use

@@ -92,7 +92,7 @@ jobs:
       - name: S3 flashing helpers (partition offsets from the device's table)
         run: python3 -m unittest discover -s tools/flow -p 'test_*.py'
       - name: Firmware build selection, release image checks, size accounting, download retries, toolchain checksums, release manifest signing
-        run: python3 -m unittest tools/test_hub_build.py tools/test_release_images.py tools/test_release_notes.py tools/test_size_report.py tools/test_make_otadata.py tools/test_ci_retry_download.py tools/test_xtensa_install.py tools/test_sign_manifest.py
+        run: python3 -m unittest tools/test_hub_build.py tools/test_release_images.py tools/test_release_notes.py tools/test_size_report.py tools/test_make_otadata.py tools/test_ci_retry_download.py tools/test_xtensa_install.py tools/test_sign_manifest.py tools/test_stack_check.py
 
   hub-devices:
     name: hub-devices (engine host tests, clippy, fmt)
@@ -516,11 +516,16 @@ jobs:
       # Each ELF right after its build (the next build replaces it).
       - name: No S32C1I compare-and-set in the developer edition's Rust code
         run: tools/check-s32c1i.sh "$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)" target/xtensa-esp32-espidf/release/zrh-donglem
+      # 0.5.0 overflowed the main task's 8 KiB starting the hub on EZSP.
+      - name: Stacks of the developer edition (the main task, the hub's start thread with the backends' coordinator start)
+        run: tools/check-gateway-stacks.sh "$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)" target/xtensa-esp32-espidf/release/zrh-donglem
       - name: Build zrh-donglem
         working-directory: firmware/donglem
         run: ../../tools/ci-retry-download.sh cargo build --release
       - name: No S32C1I compare-and-set in Rust code (attributed through the line table and the symbol name)
         run: tools/check-s32c1i.sh "$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)" target/xtensa-esp32-espidf/release/zrh-donglem
+      - name: Stacks (the main task, the hub's start thread with the backends' coordinator start)
+        run: tools/check-gateway-stacks.sh "$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)" target/xtensa-esp32-espidf/release/zrh-donglem
       - name: S32C1I check, positive control (Rust atomics built with S32C1I for xtensa-esp32 must fail it, each found)
         run: |
           cargo +esp rustc -q --release -Zbuild-std=core --target xtensa-esp32-none-elf --manifest-path tools/s32c1i-control/Cargo.toml --target-dir target/s32c1i-control -- --emit=obj -Zfunction-sections=no
@@ -617,6 +622,8 @@ jobs:
           cfg="$(ls -t target/xtensa-esp32-espidf/release/build/esp-idf-sys-*/out/sdkconfig | head -1)"
           if grep -qx 'CONFIG_SPIRAM=y' "$cfg"; then echo "PSRAM support in the no-PSRAM image"; exit 1; fi
           if grep -q 'target-feature=-s32c1i' firmware/slzb06/.cargo/config.toml; then echo "-s32c1i needs PSRAM's __atomic_* functions"; exit 1; fi
+      - name: Stacks (the main task, the hub's start thread with the backends' coordinator start)
+        run: tools/check-gateway-stacks.sh "$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)" target/xtensa-esp32-espidf/release/zrh-slzb06
       - name: App image (DIO 40 MHz; must fit the 6 MiB A/B slots), partition table, bootloader, full flash image
         run: |
           pip install --quiet "esptool>=5,<6"
@@ -686,6 +693,12 @@ jobs:
       - name: Build zrh-lite-znp (ZNP)
         working-directory: firmware/lite-znp
         run: ../../tools/ci-retry-download.sh cargo build --release
+      - name: Stacks of zrh-lite and zrh-lite-znp (the main task, the hub's start thread with the backend's coordinator start)
+        run: |
+          od="$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)"
+          for v in zrh-lite zrh-lite-znp; do
+            echo "::group::$v"; tools/check-gateway-stacks.sh "$od" "target/xtensa-esp32-espidf/release/$v"; echo "::endgroup::"
+          done
       # firmware/safeboot for xtensa-esp32-espidf (target-safeboot/): LAN8720 with the HMG-01 Plus's
       # pins (hub_core::profile::HMG01_PLUS) and the Wi-Fi station.
       - name: Build the updater for the classic ESP32 (zrh-safeboot, the lite safeboot table's factory slot)
@@ -822,6 +835,8 @@ jobs:
         run: tools/ci-retry-download.sh tools/build-hub-firmware.sh --layout safeboot-zbbp
       - name: No S32C1I compare-and-set in Rust code
         run: tools/check-s32c1i.sh "$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)" target/xtensa-esp32-espidf/release/zrh-zbbp
+      - name: Stacks (the main task, the hub's start thread with the backend's coordinator start)
+        run: tools/check-gateway-stacks.sh "$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)" target/xtensa-esp32-espidf/release/zrh-zbbp
       # PSRAM support on the board's pins (GPIO18/GPIO5), chip revision 3, no TLS, 4 MB, a bootloader
       # with app rollback; no EZSP, MQTT, remote radio or ZRHP host; the app image (DIO 40 MHz, chip
       # v3.0+) within the 2 880 KiB app slot and the updater within its 896 KiB factory slot.
