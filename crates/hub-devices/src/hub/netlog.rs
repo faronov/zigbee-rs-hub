@@ -269,12 +269,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         now: Millis,
     ) {
         let ieee = match ieee {
-            0 => self
-                .nwk_index
-                .get(&nwk)
-                .and_then(|id| self.devices.get(id))
-                .and_then(Device::ieee)
-                .unwrap_or(0),
+            0 => self.device_by_nwk(nwk).and_then(Device::ieee).unwrap_or(0),
             i => i,
         };
         let id = zigbee_id(ieee);

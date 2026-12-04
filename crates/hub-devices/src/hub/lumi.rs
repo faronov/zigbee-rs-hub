@@ -187,8 +187,10 @@ impl<T: ZigbeeTransport> Hub<T> {
         let Some(d) = self.devices.get_mut(id) else {
             return false;
         };
-        d.queue
-            .retain(|x| !matches!(x.purpose, Purpose::Interview(_)));
+        if let Some(w) = d.wait.if_set() {
+            w.queue
+                .retain(|x| !matches!(x.purpose, Purpose::Interview(_)));
+        }
         d.interview_partial = true;
         let step = d.interview;
         if !self.interview_quirks.iter().any(|x| x == id) {

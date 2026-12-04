@@ -90,10 +90,10 @@ pub(crate) fn zero_debounce(d: &mut Device, decoded: &mut Decoded, now: Millis) 
             }
             if v.as_f64() == Some(0.0) {
                 let at = now + hold_ms(d, i);
-                d.entities[i].state.cold.held = Some((at, v));
+                d.entities[i].state.cold_mut().held = Some((at, v));
                 continue;
             }
-            if let Some(c) = d.entities[i].state.cold.if_set() {
+            if let Some(c) = d.entities[i].state.cold_if_set() {
                 c.held = None;
             }
         }
@@ -107,8 +107,7 @@ pub(crate) fn zero_debounce(d: &mut Device, decoded: &mut Decoded, now: Millis) 
                 Some(k) => zero_like(&out.remove(k).2),
                 None => d.entities[pw]
                     .state
-                    .cold
-                    .if_set()
+                    .cold_if_set()
                     .and_then(|c| c.held.take())
                     .map_or_else(|| zero_like(&d.entities[pw].state.value), |h| h.1),
             };
@@ -126,15 +125,14 @@ pub(crate) fn due(d: &mut Device, now: Millis) -> Vec<(usize, Value, Millis)> {
     for i in 0..d.entities.len() {
         let Some((at, v)) = d.entities[i]
             .state
-            .cold
-            .if_set()
+            .cold_if_set()
             .and_then(|c| c.held.take_if(|h| now >= h.0))
         else {
             continue;
         };
         if let Some((ep, RMS_CURRENT)) = zcl_of(d, i, ELECTRICAL) {
             if let Some(pw) = find(d, ep, ELECTRICAL, ACTIVE_POWER) {
-                if let Some(c) = d.entities[pw].state.cold.if_set() {
+                if let Some(c) = d.entities[pw].state.cold_if_set() {
                     c.held = None;
                 }
                 out.retain(|(j, ..)| *j != pw);

@@ -434,34 +434,180 @@ pub enum InterviewStep {
     Done,
 }
 
-/// Per-entity runtime state.
+/// Per-entity runtime state: 32 B on a 32-bit hub. The two times and the
+/// `restored` flag share 12 bytes, to the millisecond: `last_changed` in 48
+/// bits, `last_reported` as an offset from it in 47 (±2,200 years: a value
+/// that stays the same for months keeps its times inline).
 #[derive(Debug, Clone, Default)]
 pub struct EntityState {
     /// Own value (simple platforms).
     pub value: Value,
-    /// Part values (composites; with `cold-data` allocated for those
-    /// only).
-    pub parts: PartsField,
-    /// `last_changed`, ms.
-    pub last_changed: Stamp,
-    /// `last_reported`, ms.
-    pub last_reported: Stamp,
-    /// Kept from before a restart; no report since (the API marks it).
-    pub restored: bool,
-    /// What few entities have at a time (event attributes, a write in
-    /// flight, an auto-reset, a held reading, errors): allocated when
+    /// `last_changed + 1` in bits 0–47 (0: none), the `last_reported` code
+    /// in bits 48–94 (0: none, else `last_reported - last_changed + R_MID`,
+    /// `last_changed` taken as 0 when there is none), [`RESTORED`] in bit
+    /// 95. A field all ones: that time is in [`StateMore`] (not an engine
+    /// time: 2^48 ms are 8,900 years).
+    t: [u32; 3],
+    /// Part values, a time out of range, and [`StateCold`]: allocated when
     /// first written.
-    pub cold: Cold<StateCold>,
+    more: Cold<StateMore>,
 }
 
-/// [`EntityState::parts`]: boxed with `cold-data` (no RAM for the
-/// entities without parts), inline without.
-#[cfg(feature = "cold-data")]
-pub type PartsField = Cold<Parts>;
-/// [`EntityState::parts`]: boxed with `cold-data` (no RAM for the
-/// entities without parts), inline without.
-#[cfg(not(feature = "cold-data"))]
-pub type PartsField = Parts;
+/// [`EntityState::t`]: kept from before a restart, no report since (bit 95).
+const RESTORED: u32 = 1 << 31;
+/// [`EntityState::t`]: the `last_changed` field; all ones: in [`StateMore`].
+const C_MASK: u64 = (1 << 48) - 1;
+/// [`EntityState::t`]: the `last_reported` field; all ones: in [`StateMore`].
+const R_MASK: u64 = (1 << 47) - 1;
+/// [`EntityState::t`]: the code of `last_reported == last_changed`.
+const R_MID: i64 = 1 << 46;
+
+impl EntityState {
+    fn c_code(&self) -> u64 {
+        u64::from(self.t[0]) | u64::from(self.t[1] & 0xFFFF) << 32
+    }
+
+    fn r_code(&self) -> u64 {
+        u64::from(self.t[1] >> 16) | u64::from(self.t[2] & !RESTORED) << 16
+    }
+
+    fn set_codes(&mut self, c: u64, r: u64) {
+        self.t[0] = c as u32;
+        self.t[1] = (c >> 32) as u32 & 0xFFFF | (r as u32) << 16;
+        self.t[2] = (r >> 16) as u32 & !RESTORED | self.t[2] & RESTORED;
+    }
+
+    /// `last_changed`, ms.
+    pub fn last_changed(&self) -> Stamp {
+        match self.c_code() {
+            0 => Stamp::NONE,
+            C_MASK => self.more.changed,
+            c => Stamp::at(c - 1),
+        }
+    }
+
+    /// `last_reported`, ms.
+    pub fn last_reported(&self) -> Stamp {
+        match self.r_code() {
+            0 => Stamp::NONE,
+            R_MASK => self.more.reported,
+            r => {
+                let base = self.last_changed().get().unwrap_or(0);
+                Stamp::at(base.wrapping_add((r as i64 - R_MID) as Millis))
+            }
+        }
+    }
+
+    /// Sets `last_changed` (`last_reported` stays).
+    pub fn set_changed(&mut self, t: Stamp) {
+        let r = self.last_reported();
+        let c = match t.get() {
+            None => 0,
+            Some(x) if x < C_MASK - 1 => x + 1,
+            Some(_) => C_MASK,
+        };
+        if c == C_MASK {
+            self.more.changed = t;
+        } else if let Some(m) = self.more.if_set() {
+            m.changed = Stamp::NONE;
+        }
+        self.set_codes(c, self.r_code());
+        self.set_reported(r);
+    }
+
+    /// Sets `last_reported`.
+    pub fn set_reported(&mut self, t: Stamp) {
+        let base = self.last_changed().get().unwrap_or(0);
+        let r = match t.get() {
+            None => 0,
+            Some(x) => (x.wrapping_sub(base) as i64)
+                .checked_add(R_MID)
+                .filter(|c| (1..R_MASK as i64).contains(c))
+                .map_or(R_MASK, |c| c as u64),
+        };
+        if r == R_MASK {
+            self.more.reported = t;
+        } else if let Some(m) = self.more.if_set() {
+            m.reported = Stamp::NONE;
+        }
+        self.set_codes(self.c_code(), r);
+    }
+
+    /// Kept from before a restart; no report since (the API marks it).
+    pub fn restored(&self) -> bool {
+        self.t[2] & RESTORED != 0
+    }
+
+    /// Sets [`Self::restored`].
+    pub fn set_restored(&mut self, r: bool) {
+        if r {
+            self.t[2] |= RESTORED;
+        } else {
+            self.t[2] &= !RESTORED;
+        }
+    }
+
+    /// Part values (composites).
+    pub fn parts(&self) -> &Parts {
+        &self.more.parts
+    }
+
+    /// Part values, mutable (allocates [`StateMore`]).
+    pub fn parts_mut(&mut self) -> &mut Parts {
+        &mut self.more.parts
+    }
+
+    /// What few entities have at a time (event attributes, a write in
+    /// flight, an auto-reset, a held reading, errors).
+    pub fn cold(&self) -> &StateCold {
+        &self.more.cold
+    }
+
+    /// [`Self::cold`], mutable (allocates it).
+    pub fn cold_mut(&mut self) -> &mut StateCold {
+        &mut self.more.cold
+    }
+
+    /// [`Self::cold`] if it is allocated.
+    pub fn cold_if_set(&mut self) -> Option<&mut StateCold> {
+        self.more.if_set().and_then(|m| m.cold.if_set())
+    }
+
+    /// Releases what no longer holds anything (`shrink`: and the room
+    /// beyond the parts).
+    pub fn tidy(&mut self, shrink: bool) {
+        if let Some(m) = self.more.if_set() {
+            m.cold.tidy();
+            if shrink {
+                m.parts.0.shrink_to_fit();
+            }
+        }
+        self.more.tidy();
+    }
+}
+
+/// The parts of an [`EntityState`] most entities do not have.
+#[derive(Debug, Clone, Default)]
+pub struct StateMore {
+    /// Part values of a composite.
+    parts: Parts,
+    /// `last_changed` out of [`EntityState::t`]'s range.
+    changed: Stamp,
+    /// `last_reported` out of [`EntityState::t`]'s range.
+    reported: Stamp,
+    /// The rarely used part.
+    cold: Cold<StateCold>,
+}
+
+impl ColdData for StateMore {
+    crate::cold_empty!(StateMore);
+    fn is_empty(&self) -> bool {
+        self.parts.is_empty()
+            && self.changed.is_none()
+            && self.reported.is_none()
+            && !self.cold.is_set()
+    }
+}
 
 /// Part values of a composite entity ([`EntityState::parts`]).
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -477,14 +623,6 @@ impl std::ops::Deref for Parts {
 impl std::ops::DerefMut for Parts {
     fn deref_mut(&mut self) -> &mut VecMap<Sym, Value> {
         &mut self.0
-    }
-}
-
-#[cfg(feature = "cold-data")]
-impl ColdData for Parts {
-    crate::cold_empty!(Parts);
-    fn is_empty(&self) -> bool {
-        self.0.is_empty()
     }
 }
 
@@ -786,7 +924,8 @@ pub struct GpState {
 }
 
 /// Configure state (5.3); the op list's hash and the results are the
-/// device's [`Knowledge`](crate::know::Knowledge).
+/// device's [`Knowledge`](crate::know::Knowledge). Allocated while there
+/// is any ([`Device::configure`]).
 #[derive(Debug, Clone, Default)]
 pub struct ConfigureState {
     /// Next retry of failed ops (mains).
@@ -808,10 +947,36 @@ pub struct ConfigureState {
     /// key, dropped when the key is current again): their results are not
     /// recorded.
     pub stale: Vec<String>,
-    /// Restored at boot, not heard from since: its first frame rebuilds
-    /// the ops and queues those without a result (queued before the
-    /// restart: the queue is not stored).
-    pub restored: bool,
+}
+
+impl ColdData for ConfigureState {
+    crate::cold_empty!(ConfigureState);
+    fn is_empty(&self) -> bool {
+        self.retry_at.is_none()
+            && self.backoff_s == 0
+            && self.queue.is_empty()
+            && !self.in_flight
+            && self.unreportable.is_empty()
+            && self.poll_at.is_empty()
+            && !self.reports_changed
+            && self.stale.is_empty()
+    }
+}
+
+/// What a device has only while the hub waits on it ([`Device::wait`]).
+#[derive(Debug, Clone, Default)]
+pub struct Waiting {
+    /// Active availability check: tries left and next try.
+    pub check: Option<(u8, Millis)>,
+    /// Sleepy send queue.
+    pub queue: VecDeque<Queued>,
+}
+
+impl ColdData for Waiting {
+    crate::cold_empty!(Waiting);
+    fn is_empty(&self) -> bool {
+        self.check.is_none() && self.queue.is_empty()
+    }
 }
 
 /// Self-description progress (12.3).
@@ -873,12 +1038,15 @@ pub struct Device {
     /// unavailable (`unavailable_reason: "left"`) until its next frame or
     /// rejoin. Not stored.
     pub left: bool,
-    /// Active availability check: tries left and next try.
-    pub check: Option<(u8, Millis)>,
-    /// Configure.
-    pub configure: ConfigureState,
-    /// Sleepy send queue.
-    pub queue: VecDeque<Queued>,
+    /// An availability check and the sleepy send queue (allocated while
+    /// there is either).
+    pub wait: Cold<Waiting>,
+    /// Configure (allocated while there is any state).
+    pub configure: Cold<ConfigureState>,
+    /// Restored at boot, not heard from since: its first frame rebuilds
+    /// the configure ops and queues those without a result (queued before
+    /// the restart: the queue is not stored).
+    pub configure_restored: bool,
     /// Sleepy device considered awake until.
     pub awake_until: Millis,
     /// User name.
@@ -1027,9 +1195,9 @@ impl Device {
             link_stale: false,
             available: true,
             left: false,
-            check: None,
-            configure: ConfigureState::default(),
-            queue: VecDeque::new(),
+            wait: Cold::default(),
+            configure: Cold::default(),
+            configure_restored: false,
             awake_until: now,
             user_name: None,
             disabled: false,
@@ -1670,8 +1838,8 @@ impl Entity {
     pub fn ha_state(&self) -> (J, Map<String, J>) {
         let e = &self.r.def;
         let s = &self.state;
-        let mut attrs = s.cold.attributes.clone();
-        let pv = |n: &str| s.parts.get(n).cloned().unwrap_or_default();
+        let mut attrs = s.cold().attributes.clone();
+        let pv = |n: &str| s.parts().get(n).cloned().unwrap_or_default();
         let onoff = |b: Value| match b.truthy() {
             Some(true) => J::from("on"),
             Some(false) => J::from("off"),
@@ -1693,7 +1861,7 @@ impl Entity {
                     put("hs_color", json!([h, sa]));
                 }
                 put("color_mode", pv("color_mode").to_json());
-                for (k, v) in s.parts.iter() {
+                for (k, v) in s.parts().iter() {
                     if !matches!(
                         k.as_str(),
                         "on_off"
@@ -1732,7 +1900,7 @@ impl Entity {
                 }
             }
             Platform::Cover | Platform::Valve => {
-                for (k, v) in s.parts.iter() {
+                for (k, v) in s.parts().iter() {
                     if k != "state" {
                         let name = match k.as_str() {
                             "position" => "current_position",
@@ -1742,7 +1910,7 @@ impl Entity {
                         attrs.insert(name.into(), v.to_json());
                     }
                 }
-                match (s.parts.get("state"), pv("position").as_f64()) {
+                match (s.parts().get("state"), pv("position").as_f64()) {
                     (Some(st), _) if !st.is_null() => st.to_json(),
                     (_, Some(p)) => J::from(if p > 0.0 { "open" } else { "closed" }),
                     _ => J::Null,
@@ -1754,7 +1922,7 @@ impl Entity {
                     Platform::Lock => "state",
                     _ => "on_off",
                 };
-                for (k, v) in s.parts.iter() {
+                for (k, v) in s.parts().iter() {
                     if k != primary {
                         attrs.insert(k.to_string(), v.to_json());
                     }
@@ -1768,13 +1936,13 @@ impl Entity {
                     _ => pv(primary).to_json(),
                 }
             }
-            Platform::Event => s.last_reported.get().map_or(J::Null, |t| json!(ts(t))),
+            Platform::Event => s.last_reported().get().map_or(J::Null, |t| json!(ts(t))),
             Platform::Sensor if e.device_class.as_deref() == Some("timestamp") => {
                 s.value.as_f64().map_or(J::Null, |t| json!(t))
             }
             _ => s.value.to_json(),
         };
-        if let Some(p) = &s.cold.pending {
+        if let Some(p) = &s.cold().pending {
             attrs.insert("pending".into(), p.clone());
         }
         (state, attrs)
@@ -1783,7 +1951,7 @@ impl Entity {
     /// State message (4.5).
     pub fn state_msg(&self, device_id: &str, available: bool) -> J {
         let (state, mut attrs) = self.ha_state();
-        if self.state.restored {
+        if self.state.restored() {
             attrs.insert("restored".into(), true.into());
         }
         json!({
@@ -1791,8 +1959,8 @@ impl Entity {
             "state": state,
             "attributes": attrs,
             "available": available && !self.orphaned,
-            "last_changed": self.state.last_changed.get().map(ts),
-            "last_reported": self.state.last_reported.get().map(ts),
+            "last_changed": self.state.last_changed().get().map(ts),
+            "last_reported": self.state.last_reported().get().map(ts),
         })
     }
 }
@@ -1818,56 +1986,67 @@ pub fn source_name(s: LayerSource) -> &'static str {
     }
 }
 
-/// The engine's devices by ID, each in an allocation of its own: the map's
-/// B-tree nodes hold pointers, not devices (a node of devices inline was
-/// eleven devices' worth of contiguous memory, mostly unused).
+/// The engine's devices in ID order, each in an allocation of its own,
+/// found by binary search on [`Device::id`]: one pointer per device (no
+/// second copy of the ID as a key, no B-tree nodes).
+// Boxed: no block of every device's worth of contiguous RAM, and adding or
+// removing one moves pointers only.
+#[allow(clippy::vec_box)]
 #[derive(Debug, Default)]
 pub struct DeviceMap(
-    BTreeMap<String, Box<Device>>,
+    Vec<Box<Device>>,
     #[cfg(feature = "cold-data")] Option<std::sync::Arc<ColdSource>>,
 );
 
 impl DeviceMap {
+    fn find(&self, id: &str) -> Result<usize, usize> {
+        self.0.binary_search_by(|d| d.id.as_str().cmp(id))
+    }
     /// A device.
     pub fn get(&self, id: &str) -> Option<&Device> {
-        self.0.get(id).map(|d| &**d)
+        self.find(id).ok().map(|i| &*self.0[i])
     }
     /// A device, mutable.
     pub fn get_mut(&mut self, id: &str) -> Option<&mut Device> {
-        self.0.get_mut(id).map(|d| &mut **d)
+        let i = self.find(id).ok()?;
+        Some(&mut *self.0[i])
     }
     /// Whether `id` is a device.
     pub fn contains_key(&self, id: &str) -> bool {
-        self.0.contains_key(id)
+        self.find(id).is_ok()
     }
-    /// Adds or replaces a device.
-    #[cfg(not(feature = "cold-data"))]
-    pub fn insert(&mut self, id: String, d: Device) {
-        self.0.insert(id, Box::new(d));
+    /// Adds or replaces a device (`id` is its [`Device::id`]).
+    pub fn insert(&mut self, id: String, mut d: Device) {
+        debug_assert_eq!(id, d.id);
+        self.adopt(&mut d);
+        match self.find(&d.id) {
+            Ok(i) => *self.0[i] = d,
+            Err(i) => self.0.insert(i, Box::new(d)),
+        }
     }
     /// Device `id`, made by `make` if there is none.
-    #[cfg(not(feature = "cold-data"))]
     pub fn get_or_insert_with(&mut self, id: String, make: impl FnOnce() -> Device) -> &mut Device {
-        self.0.entry(id).or_insert_with(|| Box::new(make()))
+        let i = match self.find(&id) {
+            Ok(i) => i,
+            Err(i) => {
+                let mut d = make();
+                debug_assert_eq!(id, d.id);
+                self.adopt(&mut d);
+                self.0.insert(i, Box::new(d));
+                i
+            }
+        };
+        &mut self.0[i]
     }
-    /// Adds or replaces a device.
+    /// A device joining the map.
     #[cfg(feature = "cold-data")]
-    pub fn insert(&mut self, id: String, mut d: Device) {
+    fn adopt(&self, d: &mut Device) {
         d.know.src.clone_from(&self.1);
         d.know.added();
-        self.0.insert(id, Box::new(d));
     }
-    /// Device `id`, made by `make` if there is none.
-    #[cfg(feature = "cold-data")]
-    pub fn get_or_insert_with(&mut self, id: String, make: impl FnOnce() -> Device) -> &mut Device {
-        let src = &self.1;
-        self.0.entry(id).or_insert_with(|| {
-            let mut d = make();
-            d.know.src.clone_from(src);
-            d.know.added();
-            Box::new(d)
-        })
-    }
+    /// A device joining the map.
+    #[cfg(not(feature = "cold-data"))]
+    fn adopt(&self, _: &mut Device) {}
     /// Where the devices' knowledge is read from ([`crate::know`]).
     #[cfg(feature = "cold-data")]
     pub fn source(&self) -> Option<&std::sync::Arc<ColdSource>> {
@@ -1876,7 +2055,7 @@ impl DeviceMap {
     /// Sets where the devices' knowledge is read from.
     #[cfg(feature = "cold-data")]
     pub fn set_source(&mut self, src: Option<std::sync::Arc<ColdSource>>) {
-        for d in self.0.values_mut() {
+        for d in &mut self.0 {
             d.know.src.clone_from(&src);
             d.know.added();
         }
@@ -1884,23 +2063,28 @@ impl DeviceMap {
     }
     /// Drops a device.
     pub fn remove(&mut self, id: &str) -> Option<Box<Device>> {
-        self.0.remove(id)
+        let i = self.find(id).ok()?;
+        let d = self.0.remove(i);
+        if self.0.len() < self.0.capacity() / 2 {
+            self.0.shrink_to_fit();
+        }
+        Some(d)
     }
     /// The devices in ID order.
     pub fn values(&self) -> impl Iterator<Item = &Device> {
-        self.0.values().map(|d| &**d)
+        self.0.iter().map(|d| &**d)
     }
     /// The devices in ID order, mutable.
     pub fn values_mut(&mut self) -> impl Iterator<Item = &mut Device> {
-        self.0.values_mut().map(|d| &mut **d)
+        self.0.iter_mut().map(|d| &mut **d)
     }
     /// The IDs in order.
     pub fn keys(&self) -> impl Iterator<Item = &String> {
-        self.0.keys()
+        self.0.iter().map(|d| &d.id)
     }
     /// `(ID, device)` in order.
     pub fn iter(&self) -> impl Iterator<Item = (&String, &Device)> {
-        self.0.iter().map(|(k, d)| (k, &**d))
+        self.0.iter().map(|d| (&d.id, &**d))
     }
     /// Number of devices.
     pub fn len(&self) -> usize {
@@ -1915,13 +2099,96 @@ impl DeviceMap {
 impl<K: std::borrow::Borrow<str> + ?Sized> std::ops::Index<&K> for DeviceMap {
     type Output = Device;
     fn index(&self, id: &K) -> &Device {
-        &self.0[id.borrow()]
+        self.get(id.borrow()).expect("no such device")
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Both times come back to the millisecond, inline for any engine time
+    /// (a value unchanged for years, a report without a change known),
+    /// `set_changed` keeps `last_reported`, and `restored` is apart.
+    #[test]
+    fn entity_state_times_survive_their_compact_form() {
+        const DAY: u64 = 86_400_000;
+        let t0 = 1_700_000_000_123;
+        let mut s = EntityState::default();
+        assert_eq!(
+            (s.last_changed(), s.last_reported(), s.restored()),
+            (Stamp::NONE, Stamp::NONE, false)
+        );
+        // Reported without a change known.
+        s.set_reported(Stamp::at(t0));
+        assert_eq!(s.last_reported(), Stamp::at(t0));
+        s.set_changed(Stamp::at(t0 - 5));
+        assert_eq!(
+            (s.last_changed(), s.last_reported()),
+            (Stamp::at(t0 - 5), Stamp::at(t0))
+        );
+        assert!(!s.more.is_set());
+        for r in [
+            t0,
+            t0 + 1,
+            t0 - 1,
+            t0 + 13 * DAY,
+            t0 - 13 * DAY,
+            t0 + 30 * DAY,
+            t0 + 400 * DAY,
+            t0 + 100 * 365 * DAY,
+            0,
+        ] {
+            for restored in [false, true] {
+                s.set_restored(restored);
+                s.set_reported(Stamp::at(r));
+                assert_eq!(
+                    (s.last_reported(), s.last_changed(), s.restored()),
+                    (Stamp::at(r), Stamp::at(t0 - 5), restored)
+                );
+                s.tidy(true);
+                assert!(!s.more.is_set(), "{r}");
+            }
+        }
+        // A change keeps the report time.
+        s.set_reported(Stamp::at(t0));
+        s.set_changed(Stamp::at(t0 - 20 * DAY));
+        assert_eq!(s.last_reported(), Stamp::at(t0));
+        s.set_changed(Stamp::NONE);
+        assert_eq!(
+            (s.last_changed(), s.last_reported()),
+            (Stamp::NONE, Stamp::at(t0))
+        );
+        // Not engine times (beyond 2^48 ms): kept apart, still exact.
+        let far = u64::MAX - 10;
+        s.set_changed(Stamp::at(far));
+        assert_eq!(
+            (s.last_changed(), s.last_reported()),
+            (Stamp::at(far), Stamp::at(t0))
+        );
+        assert!(s.more.is_set());
+        s.set_reported(Stamp::at(far - 3));
+        assert_eq!(s.last_reported(), Stamp::at(far - 3));
+        s.set_changed(Stamp::at(t0));
+        assert_eq!(
+            (s.last_changed(), s.last_reported()),
+            (Stamp::at(t0), Stamp::at(far - 3))
+        );
+        s.set_reported(Stamp::NONE);
+        s.tidy(true);
+        assert_eq!(s.last_reported(), Stamp::NONE);
+        assert!(!s.more.is_set());
+        // Parts and the cold part share the one allocation.
+        s.parts_mut().insert(Sym::new("x"), Value::Int(1));
+        s.cold_mut().errors = 1;
+        assert_eq!(s.parts().get("x"), Some(&Value::Int(1)));
+        s.cold_mut().errors = 0;
+        s.tidy(true);
+        assert!(s.more.is_set() && s.cold_if_set().is_none());
+        s.parts_mut().clear();
+        s.tidy(true);
+        assert!(!s.more.is_set());
+    }
 
     #[test]
     fn the_frame_log_keeps_the_last_frames_in_order() {

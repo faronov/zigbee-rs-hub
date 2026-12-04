@@ -324,7 +324,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                             t,
                             crate::expr::Value::Null,
                             &r.data,
-                            e.state.cold.last_event.as_deref(),
+                            e.state.cold().last_event.as_deref(),
                             &env,
                         ) {
                             fired.push((i, ev.0, ev.1));
