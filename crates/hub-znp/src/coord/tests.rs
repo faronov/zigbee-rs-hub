@@ -274,6 +274,31 @@ fn a_firmware_without_a_build_revision_is_incompatible() {
     }
 }
 
+/// Which message a stack without a build revision gets: the CC253x stacks
+/// their product's (no 3.x.0 build exists for them), others the missing
+/// revision's.
+#[test]
+fn only_stacks_other_than_cc253x_are_refused_for_no_revision() {
+    use super::worker::unrevised;
+    use crate::command::Version;
+    let v = |product, major, minor, maint, code_revision| Version {
+        transport: 2,
+        product,
+        major,
+        minor,
+        maint,
+        code_revision,
+    };
+    // SONOFF's Bridge Pro radio firmware and TI's unmodified sample.
+    assert!(unrevised(&v(product::ZSTACK_3X0, 2, 7, 11, Some(0))));
+    assert!(unrevised(&v(product::ZSTACK_12, 2, 7, 11, None)));
+    // CC2530/CC2531: Home 1.2 on MT 2.6, 3.0.x.
+    assert!(!unrevised(&v(product::ZSTACK_12, 2, 6, 3, None)));
+    assert!(!unrevised(&v(product::ZSTACK_30X, 2, 7, 2, None)));
+    // A Koenkk build.
+    assert!(!unrevised(&v(product::ZSTACK_3X0, 2, 7, 1, Some(20240710))));
+}
+
 #[test]
 fn a_stick_that_does_not_answer_is_reset_by_its_line() {
     let mut r = Rig::new(SimConfig::default());

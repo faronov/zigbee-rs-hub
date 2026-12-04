@@ -1574,8 +1574,10 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         // No build revision (none in SYS_VERSION, or 0): no published Z-Stack
         // coordinator build, but a vendor's own radio firmware (SONOFF's on
         // the Zigbee Bridge Pro: MT 2.7.11, revision 0) or TI's unmodified
-        // sample, whose settings and behaviour nobody has checked.
-        if v.code_revision.unwrap_or(0) == 0 {
+        // sample, whose settings and behaviour nobody has checked. The
+        // CC253x stacks (Home 1.2 on MT 2.6, 3.0.x) send none either: they
+        // get their product's message below.
+        if unrevised(&v) {
             self.incompatible(&format!(
                 "the NCP's Z-Stack reports no build revision (product {}, MT {}.{}.{}): a vendor's own radio firmware, not a \
                  Z-Stack 3.x.0 coordinator build; flash one, e.g. Koenkk's {} (on the SONOFF Zigbee Bridge Pro the builds made \
@@ -2080,4 +2082,13 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         }
         Ok(out)
     }
+}
+
+/// A Z-Stack that reports no build revision (none, or 0) and is not one of
+/// the CC253x stacks (Z-Stack Home 1.2 on MT 2.6, Z-Stack 3.0.x), which are
+/// refused with their product's own message.
+pub(crate) fn unrevised(v: &crate::command::Version) -> bool {
+    v.code_revision.unwrap_or(0) == 0
+        && v.product != product::ZSTACK_30X
+        && !(v.product == product::ZSTACK_12 && v.major == 2 && v.minor == 6)
 }
