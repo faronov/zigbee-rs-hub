@@ -1,0 +1,34 @@
+# The zrhp-skew NCP harness against one zigbee-rs checkout. build-ncps.py
+# renders this file per pin (@STACK@: the checkout) next to a copy of
+# src/ and of the checkout's apps/ncp-coordinator/Cargo.lock, so every
+# shared dependency resolves to the version that revision was tested with.
+
+[package]
+name = "zrhp-skew-ncp"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+# Its own workspace: the rendered copy lives under the hub's target/.
+[workspace]
+
+[dependencies]
+# The NCP under test, with the features of its own manifest. The others are
+# the crates its host simulator (examples/ncp_sim.rs) composes it with;
+# their features unify with the ones ncp-coordinator-app asks for.
+ncp-coordinator-app = { path = "@STACK@/apps/ncp-coordinator" }
+router-app = { path = "@STACK@/apps/router", default-features = false }
+zigbee-runtime = { path = "@STACK@/zigbee-runtime", default-features = false }
+zigbee-mac = { path = "@STACK@/zigbee-mac", features = ["mock"] }
+zigbee-nwk = { path = "@STACK@/zigbee-nwk" }
+zigbee-aps = { path = "@STACK@/zigbee-aps" }
+zigbee-types = { path = "@STACK@/zigbee-types" }
+zigbee-zcl = { path = "@STACK@/zigbee-zcl", default-features = false }
+critical-section = { version = "1.2", features = ["std"] }
+log = "0.4"
+pollster = "0.4"
+
+[profile.dev]
+opt-level = 1
+debug = false

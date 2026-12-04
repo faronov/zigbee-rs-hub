@@ -1301,6 +1301,7 @@ dependencies = [
  "hub-store",
  "hub-vecmap",
  "log",
+ "serde_json",
  "sha2",
  "zigbee-zrhp",
 ]
