@@ -4,8 +4,8 @@
 //! no wired network: the Wi-Fi station with the hub's settings (or the
 //! updater's access point), the console on UART0 (header J3). Nothing but
 //! the buzzer is driven: the radio's lines stay as the ESP32's reset left
-//! them, and GPIO16/17 (the PSRAM's chip select and clock) are never
-//! touched.
+//! them, and GPIO18/GPIO5 (this board's PSRAM chip select and clock) are
+//! never touched.
 
 use esp_idf_svc::eventloop::EspSystemEventLoop;
 use esp_idf_svc::hal::modem::Modem;

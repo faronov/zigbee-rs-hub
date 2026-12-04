@@ -188,11 +188,13 @@ is the way back for the ESP32.
 ## 2. The radio
 
 **SONOFF's own radio firmware is not usable.** It answers Z-Stack's MT
-protocol at 115 200 Bd, but its `SYS_VERSION` says product 0, MT 2.7.11
-(Tasmota's log in #14419: "The pre-flashed version is ZNP 2.7.11"). The
-hub's ZNP backend refuses it at the first session: "the NCP runs Z-Stack
-Home 1.2 (product 0, MT 2.7.11): only Z-Stack 3.x.0 coordinator firmware
-is supported". Tasmota users also report that devices do not pair on it.
+protocol at 115 200 Bd. In Tasmota's log (#14419) its `SYS_VERSION` reads
+MT 2.7.11 with build revision 0 ("The pre-flashed version is ZNP
+2.7.11"). No published Z-Stack 3.x.0 coordinator build reports revision
+0, so the hub's ZNP backend refuses it at the first session: "the NCP's
+Z-Stack reports no build revision (…): a vendor's own radio firmware, not
+a Z-Stack 3.x.0 coordinator build; flash one, …". Tasmota users also
+report that devices do not pair on it.
 
 The radio needs a **Z-Stack 3.x.0 coordinator built for this module**:
 Tasmota's `SonoffZBPro_coord_<date>.hex`. These are Koenkk's
@@ -343,8 +345,8 @@ to Home Assistant.
      `esp_psram` messages).
 3. **Radio on ZNP.** `hub` shows the ZNP session with Z-Stack 3.x.0 and
    build 20240710; the web UI's Network card shows it too.
-   - "only Z-Stack 3.x.0 coordinator firmware is supported" means the
-     radio still runs SONOFF's firmware ([step 2](#2-the-radio)).
+   - "reports no build revision" means the radio still runs SONOFF's
+     firmware ([step 2](#2-the-radio)).
    - No answer at all: run `ncp bsl`. A chip ID means the wiring and the
      bootloader line are right and the firmware is the problem.
 4. **Wi-Fi and the web UI.** `net` shows the station up with an address,

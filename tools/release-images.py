@@ -255,8 +255,8 @@ ZBBP = {"id": "zbbridge-pro", "firmware": "zrh-zbbp", "crate": "firmware/zbbp", 
         "lite edition on Z-Stack 3.x.0 (untested on hardware)",
         "radio": "a Z-Stack 3.x.0 ZNP coordinator on the CC2652P1F: Koenkk's 20240710 build with the "
         "bootloader pin moved to DIO_8 (Tasmota's SonoffZBPro_coord_20240710.hex, flashed through "
-        "Tasmota, docs/zbbridge-pro.md); SONOFF's own radio firmware is refused (it reports Z-Stack "
-        "Home 1.2's product id)"}
+        "Tasmota, docs/zbbridge-pro.md); SONOFF's own radio firmware is refused (it reports no build "
+        "revision)"}
 ZBBP_HARDWARE_STATUS = "untested: no unit has run the hub; pins from Tasmota's template and flasher"
 
 

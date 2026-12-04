@@ -37,6 +37,7 @@ UART runs at 115 200 Bd without flow control (the builds' default).
 | Z-Stack 3.0.x (CC2530/CC2531 3.0 builds) | 2 | refused (`SessionEvent::Incompatible`) |
 | Z-Stack Home 1.2 (CC2530/CC2531) | 0 | refused |
 | a 3.x.0 build with packed structures (`UTIL_ASSOC_FIND_DEVICE` entry of 28 bytes) | 1 | refused: the NV layouts here are the aligned (36-byte) ones |
+| any firmware without a build revision (none in `SYS_VERSION`, or 0: a vendor's own, such as SONOFF's on the Zigbee Bridge Pro, MT 2.7.11; TI's unmodified sample) | any | refused, whatever `accept_old_builds`; the message names a coordinator build to flash |
 
 The build date is `SYS_VERSION`'s code revision (Koenkk's builds:
 `YYYYMMDD`). Version-dependent behaviour: the coordinator is sent its own

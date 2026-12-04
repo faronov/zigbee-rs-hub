@@ -20,8 +20,11 @@ install instructions and the list of merged pull requests. A pre-release
   - The release lists it with manual steps: there is no USB bridge on the
     board, so it is installed with an adapter on header J3.
   - The radio needs a Z-Stack 3.x.0 coordinator such as Tasmota's
-    `SonoffZBPro_coord_20240710.hex`, flashed through Tasmota. SONOFF's own
-    radio firmware reports Z-Stack Home 1.2's product id and is refused.
+    `SonoffZBPro_coord_20240710.hex`, flashed through Tasmota.
+  - The ZNP backend refuses a Z-Stack that reports no build revision (none,
+    or 0), naming the fix. Before, it ran with the old builds' warning.
+    SONOFF's own radio firmware on the Bridge Pro reports MT 2.7.11 with
+    revision 0.
   - One image for both lite boards would not work: the PSRAM's pins are
     fixed in the build and are the HMG-01 Plus's Ethernet pins. Board
     profiles now name a buzzer (held silent) and a PSRAM chip's own pins

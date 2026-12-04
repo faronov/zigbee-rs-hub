@@ -1571,6 +1571,23 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             );
         }
         let v = hello.version;
+        // No build revision (none in SYS_VERSION, or 0): no published Z-Stack
+        // coordinator build, but a vendor's own radio firmware (SONOFF's on
+        // the Zigbee Bridge Pro: MT 2.7.11, revision 0) or TI's unmodified
+        // sample, whose settings and behaviour nobody has checked.
+        if v.code_revision.unwrap_or(0) == 0 {
+            self.incompatible(&format!(
+                "the NCP's Z-Stack reports no build revision (product {}, MT {}.{}.{}): a vendor's own radio firmware, not a \
+                 Z-Stack 3.x.0 coordinator build; flash one, e.g. Koenkk's {} (on the SONOFF Zigbee Bridge Pro the builds made \
+                 for its DIO_8 bootloader pin, Tasmota's SonoffZBPro_coord_20240710 or _20230507)",
+                v.product,
+                v.major,
+                v.minor,
+                v.maint,
+                super::VERIFIED_BUILD
+            ));
+            return Ok(false);
+        }
         if v.product != product::ZSTACK_3X0 || !hello.zstack3() {
             let what = match v.product {
                 product::ZSTACK_12 => "Z-Stack Home 1.2",

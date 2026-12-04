@@ -63,6 +63,11 @@ def changelog_section(text: str, version: str) -> str | None:
     return None
 
 
+# Board ids of the release manifest (tools/release-images.py LITE, ZBBP).
+HMG01_IDS = ("hmg01-plus", "hmg01-plus-znp")
+ZBBP_ID = "zbbridge-pro"
+
+
 def install_notes(m: dict) -> list[str]:
     out = []
     s3 = [b for b in m["boards"] if b.get("web_install", True) and "merged" in b["files"]]
@@ -141,7 +146,9 @@ def install_notes(m: dict) -> list[str]:
         out.append("- First boot: the hub claims SONOFF's `files` partition for its data after copying SONOFF's "
                    "files aside (`stock confirm` writes them back); console at 115200 8N1 on the dongle's USB port "
                    f"(`token` prints the API token). Details: {doc}")
-    lite = [b for b in m["boards"] if b.get("edition") == "lite"]
+    # The HMG-01 Plus's images only: they share its bootloader and updater (Ethernet on its pins, `zrh-lite-`
+    # images only); the Zigbee Bridge Pro has its own (below).
+    lite = [b for b in m["boards"] if b.get("edition") == "lite" and b["id"] in HMG01_IDS]
     if lite:
         doc = f"https://github.com/{m['repository']}/blob/{m['tag']}/docs/hmg01-plus.md"
         shared = [lite[0]["files"][r] for r in ("bootloader", "partition_table", "otadata", "safeboot")
@@ -167,6 +174,25 @@ def install_notes(m: dict) -> list[str]:
                    "esptool --chip esp32 -p <PORT> -b 460800 read-flash 0 ALL hmg01-esp32-a.bin   # keep it private\n"
                    "esptool --chip esp32 -p <PORT> erase-flash\n"
                    f"esptool --chip esp32 -p <PORT> -b 460800 write-flash 0x0 {lite[0]['files']['full']['name']}\n"
+                   "```")
+    for b in (b for b in m["boards"] if b["id"] == ZBBP_ID):
+        doc = f"https://github.com/{m['repository']}/blob/{m['tag']}/docs/zbbridge-pro.md"
+        files = b["files"]
+        parts = [files[r] for r in ("bootloader", "partition_table", "otadata", "safeboot", "app") if r in files]
+        out.append("\n## SONOFF Zigbee Bridge Pro: lite edition with PSRAM support (untested on hardware)\n")
+        out.append(f"`{b['firmware']}` for the ZBBridge-P (ESP32-D0WD-V3 with 2 MB PSRAM, 4 MB flash, Wi-Fi only, "
+                   "CC2652P1F). **Untested on hardware**: no unit has run it yet. Listed by the web flasher without "
+                   "an install button: the board has no USB-serial chip, so it is installed with a 3.3 V USB-UART "
+                   f"adapter on its header J3 (GPIO0 held low at power-up), as [docs/zbbridge-pro.md]({doc}) "
+                   "describes, after a backup of the whole flash. Its bootloader and updater are its own (Wi-Fi "
+                   "only, its pins), never the HMG-01 Plus's (whose updater drives this board's radio pins). "
+                   f"Radio: {b['radio']}.\n")
+        out.append(f"Full flash image (0x0, after erase-flash): `{files['full']['name']}`; or the parts: "
+                   + ", ".join(f"`{f['name']}` (0x{f['offset']:X})" for f in parts) + ".")
+        out.append("```\n"
+                   "esptool --chip esp32 -p <PORT> -b 460800 read-flash 0 0x400000 zbbp-esp32-a.bin   # twice, compare; keep it private\n"
+                   "esptool --chip esp32 -p <PORT> erase-flash\n"
+                   f"esptool --chip esp32 -p <PORT> -b 460800 write-flash 0x0 {files['full']['name']}\n"
                    "```")
     for f in m.get("extra_files", []):
         out.append(f"\n`{f['name']}`: {f['role']}.")

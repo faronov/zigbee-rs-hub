@@ -253,6 +253,27 @@ fn older_stacks_are_incompatible() {
     r.finish();
 }
 
+/// A Z-Stack that reports no build revision (none, or 0: SONOFF's own radio
+/// firmware on the Zigbee Bridge Pro answers MT 2.7.11 with revision 0) is
+/// no coordinator build anyone publishes: refused, not run with the old
+/// builds' warning, whatever `accept_old_builds`.
+#[test]
+fn a_firmware_without_a_build_revision_is_incompatible() {
+    for revision in [None, Some(0)] {
+        let mut cfg = SimConfig::default();
+        cfg.version.maint = 11;
+        cfg.version.code_revision = revision;
+        let mut r = Rig::new(cfg);
+        r.until("incompatible", incompatible);
+        assert_eq!(
+            r.coord().status().session,
+            SessionState::Incompatible,
+            "{revision:?}"
+        );
+        r.finish();
+    }
+}
+
 #[test]
 fn a_stick_that_does_not_answer_is_reset_by_its_line() {
     let mut r = Rig::new(SimConfig::default());
