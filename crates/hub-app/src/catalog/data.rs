@@ -1,23 +1,34 @@
 //! Raw access to the `hubdata` partition for the catalog areas
 //! (`hub_core::layout::HubdataMap`): banks, manifest, local definitions,
-//! scratch. Installed areas are read in place through [`DataFlash::map`]
-//! (memory-mapped flash on the S3), so a catalog lookup copies nothing.
+//! scratch. Installed areas are read in place through [`DataFlash::view`]
+//! (memory-mapped flash on the ESP hubs, the store's own buffer on the
+//! host), so a catalog lookup copies nothing.
+//!
+//! A view holds its region ([`Leases`]): until the last [`Held`] of it is
+//! dropped, a write or an erase that overlaps it fails
+//! ([`io::ErrorKind::ResourceBusy`]) instead of changing bytes a reader has.
+//! A bank stays the bytes a lookup started on while the next one is
+//! installed into the other slot; the slot is reused only after its
+//! catalog is gone.
 
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+pub use hub_devices::held::Held;
+
 /// Flash sector (erase unit).
 pub const SECTOR: u32 = 4096;
 
 /// `hubdata` access. Offsets are from the start of the partition.
 ///
-/// Contract of [`map`](Self::map): the returned bytes stay valid for the
-/// whole process; their content changes when the area is written. The
-/// catalog store never writes or erases an area while a catalog it opened
-/// maps it (it installs into the inactive bank slot, swaps, and only then
-/// reuses the old slot; local definitions alternate between two halves).
+/// [`view`](Self::view) holds the region it returns: [`write`](Self::write)
+/// and [`erase`](Self::erase) fail where they overlap a view that is still
+/// held, so a view's bytes never change. The catalog store writes only
+/// regions nothing reads (the inactive bank slot, the free end of the
+/// local definitions' live half, the other half, the scratch area) and
+/// drops its own views of a region before it reuses it.
 pub trait DataFlash: Send {
     /// Partition size.
     fn size(&self) -> u32;
@@ -27,8 +38,9 @@ pub trait DataFlash: Send {
     fn write(&mut self, offset: u32, data: &[u8]) -> io::Result<()>;
     /// Erases `[offset, offset + len)`; both multiples of [`SECTOR`].
     fn erase(&mut self, offset: u32, len: u32) -> io::Result<()>;
-    /// `[offset, offset + len)` as memory.
-    fn map(&self, offset: u32, len: u32) -> &'static [u8];
+    /// `[offset, offset + len)` (cut at the partition's end) as memory,
+    /// held while the view, a clone or a slice of it lives.
+    fn view(&self, offset: u32, len: u32) -> Held;
 }
 
 /// Shared handle (the app thread reads and swaps, the download worker
@@ -42,49 +54,175 @@ fn range(size: u32, offset: u32, len: usize) -> io::Result<()> {
     Ok(())
 }
 
-/// `hubdata` in memory, optionally backed by a file (desktop runs of
-/// `hubctl serve --hubdata FILE`, tests). Bytes start erased (0xFF).
-pub struct MemData {
+/// The regions of a partition its views hold (`[start, end)`, by lease).
+#[derive(Default)]
+pub struct Leases {
+    held: Mutex<LeaseTable>,
+}
+
+#[derive(Default)]
+struct LeaseTable {
+    next: u64,
+    regions: Vec<(u64, u32, u32)>,
+}
+
+/// One view's hold on its region; released when the view's last holder
+/// drops it.
+struct Lease {
+    leases: Arc<Leases>,
+    id: u64,
+    _memory: Option<Arc<dyn Send + Sync>>,
+}
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        let mut t = self.leases.held.lock().unwrap_or_else(|e| e.into_inner());
+        t.regions.retain(|r| r.0 != self.id);
+    }
+}
+
+impl Leases {
+    /// A new table.
+    pub fn new() -> Arc<Leases> {
+        Arc::default()
+    }
+
+    /// `Err` (`ResourceBusy`) when `[offset, offset + len)` overlaps a held
+    /// view: the bytes a reader has may not change.
+    pub fn check(&self, offset: u32, len: u32) -> io::Result<()> {
+        let end = offset.saturating_add(len);
+        let t = self.held.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(r) = t.regions.iter().find(|r| offset < r.2 && r.1 < end) {
+            return Err(io::Error::new(
+                io::ErrorKind::ResourceBusy,
+                format!("hubdata 0x{:X}..0x{:X} is being read", r.1, r.2),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Regions held now (tests, diagnostics).
+    pub fn held(&self) -> Vec<(u32, u32)> {
+        self.held.lock().unwrap_or_else(|e| e.into_inner()).regions.iter().map(|r| (r.1, r.2)).collect()
+    }
+
+    /// A held view of `[offset, offset + len)` of the partition of `size`
+    /// bytes at `base`, cut at its end; `memory` (if any) keeps that memory
+    /// allocated.
+    ///
+    /// # Safety
+    ///
+    /// `base..base + size` must stay readable while `memory` (or, without
+    /// it, the process) lives, and change only through writes and erases
+    /// that pass [`Self::check`] of this table first.
+    pub unsafe fn view(
+        self: &Arc<Self>,
+        base: *const u8,
+        size: u32,
+        offset: u32,
+        len: u32,
+        memory: Option<Arc<dyn Send + Sync>>,
+    ) -> Held {
+        let end = offset.saturating_add(len).min(size);
+        let offset = offset.min(end);
+        let id = {
+            let mut t = self.held.lock().unwrap_or_else(|e| e.into_inner());
+            t.next += 1;
+            let id = t.next;
+            if end > offset {
+                t.regions.push((id, offset, end));
+            }
+            id
+        };
+        let lease = Lease { leases: self.clone(), id, _memory: memory };
+        // SAFETY: inside the partition (cut above), readable while `memory`
+        // lives (the caller's contract; the lease keeps it), and unchanged
+        // while the lease holds the region: writes and erases check it.
+        unsafe { Held::new(base.add(offset as usize), (end - offset) as usize, Box::new(lease)) }
+    }
+}
+
+/// The heap buffer of a [`MemData`], freed when the partition and every
+/// view of it are gone. Reached only through raw pointers: a read or a
+/// view makes a shared slice of its own range, a write or an erase a
+/// mutable one of the range it changes (which no view holds), never of the
+/// whole buffer.
+struct Buffer {
     ptr: *mut u8,
+    len: usize,
+}
+
+// SAFETY: the buffer is plain bytes; concurrent access is limited to
+// shared reads of held regions and the owner's writes elsewhere (leases).
+unsafe impl Send for Buffer {}
+// SAFETY: as above.
+unsafe impl Sync for Buffer {}
+
+impl Drop for Buffer {
+    fn drop(&mut self) {
+        // SAFETY: `ptr` and `len` came from `Box::into_raw` of a boxed slice
+        // in `MemData::from_bytes`, freed only here.
+        drop(unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(self.ptr, self.len)) });
+    }
+}
+
+/// `hubdata` in memory, optionally backed by a file (desktop runs of
+/// `hubctl serve --hubdata FILE`, the Linux hub's `catalog.bin`, tests).
+/// Bytes start erased (0xFF).
+pub struct MemData {
+    buf: Arc<Buffer>,
     size: u32,
+    leases: Arc<Leases>,
     file: Option<File>,
 }
 
-// The buffer is leaked and only reached through this handle (and the
-// read-only views of `map`, see the trait contract).
-unsafe impl Send for MemData {}
-
 impl MemData {
+    fn from_bytes(bytes: Box<[u8]>) -> Self {
+        let size = bytes.len() as u32;
+        let len = bytes.len();
+        let ptr = Box::into_raw(bytes) as *mut u8;
+        Self { buf: Arc::new(Buffer { ptr, len }), size, leases: Leases::new(), file: None }
+    }
+
     /// An erased partition of `size` bytes in RAM.
     pub fn new(size: u32) -> Self {
-        let buf = vec![0xFFu8; size as usize].into_boxed_slice();
-        Self { ptr: Box::leak(buf).as_mut_ptr(), size, file: None }
+        Self::from_bytes(vec![0xFFu8; size as usize].into_boxed_slice())
     }
 
     /// A partition image in `path` (created erased, grown to `size`).
     pub fn file(path: &Path, size: u32) -> io::Result<Self> {
-        let mut m = Self::new(size);
+        let mut bytes = vec![0xFFu8; size as usize].into_boxed_slice();
         let mut f = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path)?;
         let len = f.metadata()?.len();
-        if len > 0 {
+        let n = (len as usize).min(size as usize);
+        if n > 0 {
             use io::Read;
-            let n = (len as usize).min(size as usize);
-            f.read_exact(&mut m.bytes_mut()[..n])?;
+            f.read_exact(&mut bytes[..n])?;
         }
-        if len < size as u64 {
+        if n < size as usize {
             use io::{Seek, Write};
-            f.seek(io::SeekFrom::Start(len))?;
-            // The buffer's rest is still erased: written from it (no second
-            // buffer of up to the partition's size).
-            f.write_all(&m.bytes_mut()[len as usize..])?;
+            // The erased rest of the partition, from the buffer itself.
+            f.seek(io::SeekFrom::Start(n as u64))?;
+            f.write_all(&bytes[n..])?;
         }
+        let mut m = Self::from_bytes(bytes);
         m.file = Some(f);
         Ok(m)
     }
 
-    fn bytes_mut(&mut self) -> &mut [u8] {
-        // SAFETY: the leaked buffer of `size` bytes, owned by this handle.
-        unsafe { std::slice::from_raw_parts_mut(self.ptr, self.size as usize) }
+    /// The regions its views hold now.
+    pub fn leases(&self) -> &Arc<Leases> {
+        &self.leases
+    }
+
+    /// `[offset, offset + len)` to change: no view holds it.
+    fn changed(&mut self, offset: u32, len: usize) -> io::Result<&mut [u8]> {
+        range(self.size, offset, len)?;
+        self.leases.check(offset, len as u32)?;
+        // SAFETY: inside the buffer; no view holds the range (checked), and
+        // `&mut self` keeps this handle's other accesses out while the slice
+        // lives.
+        Ok(unsafe { std::slice::from_raw_parts_mut(self.buf.ptr.add(offset as usize), len) })
     }
 
     fn persist(&mut self, offset: u32, len: usize) -> io::Result<()> {
@@ -93,8 +231,8 @@ impl MemData {
         };
         use io::{Seek, Write};
         f.seek(io::SeekFrom::Start(offset as u64))?;
-        // SAFETY: as in `bytes_mut`, read-only.
-        let data = unsafe { std::slice::from_raw_parts(self.ptr.add(offset as usize), len) };
+        // SAFETY: the range just written, inside the buffer; read only.
+        let data = unsafe { std::slice::from_raw_parts(self.buf.ptr.add(offset as usize), len) };
         f.write_all(data)
     }
 }
@@ -105,13 +243,12 @@ impl DataFlash for MemData {
     }
     fn read(&mut self, offset: u32, buf: &mut [u8]) -> io::Result<()> {
         range(self.size, offset, buf.len())?;
-        buf.copy_from_slice(&self.bytes_mut()[offset as usize..offset as usize + buf.len()]);
+        // SAFETY: inside the buffer; a copy, no reference to its bytes.
+        unsafe { std::ptr::copy_nonoverlapping(self.buf.ptr.add(offset as usize), buf.as_mut_ptr(), buf.len()) };
         Ok(())
     }
     fn write(&mut self, offset: u32, data: &[u8]) -> io::Result<()> {
-        range(self.size, offset, data.len())?;
-        let o = offset as usize;
-        for (d, s) in self.bytes_mut()[o..o + data.len()].iter_mut().zip(data) {
+        for (d, s) in self.changed(offset, data.len())?.iter_mut().zip(data) {
             // NOR flash: a write only clears bits.
             *d &= *s;
         }
@@ -121,16 +258,14 @@ impl DataFlash for MemData {
         if offset % SECTOR != 0 || len % SECTOR != 0 {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "erase not sector aligned"));
         }
-        range(self.size, offset, len as usize)?;
-        let o = offset as usize;
-        self.bytes_mut()[o..o + len as usize].fill(0xFF);
+        self.changed(offset, len as usize)?.fill(0xFF);
         self.persist(offset, len as usize)
     }
-    fn map(&self, offset: u32, len: u32) -> &'static [u8] {
-        let end = (offset.saturating_add(len)).min(self.size);
-        let offset = offset.min(end);
-        // SAFETY: inside the leaked buffer; see the trait contract.
-        unsafe { std::slice::from_raw_parts(self.ptr.add(offset as usize), (end - offset) as usize) }
+    fn view(&self, offset: u32, len: u32) -> Held {
+        let memory: Arc<dyn Send + Sync> = self.buf.clone();
+        // SAFETY: the buffer stays allocated while `memory` lives and
+        // changes only through `changed`, which checks the leases.
+        unsafe { self.leases.view(self.buf.ptr, self.size, offset, len, Some(memory)) }
     }
 }
 
@@ -213,6 +348,7 @@ mod tests {
     /// file, which is grown to the size (never shrunk), and kept across a
     /// write and a reopen.
     #[test]
+    #[cfg_attr(miri, ignore = "files")]
     fn a_partition_file_is_read_and_grown_erased() {
         const SIZE: u32 = 3 * SECTOR;
         let held: Vec<u8> = (0..SIZE as usize).map(|i| [0x00, 0xFF, 0x5A, i as u8][i % 4]).collect();
@@ -229,7 +365,7 @@ mod tests {
             let mut want = vec![0xFF; SIZE as usize];
             want[..had].copy_from_slice(&content.unwrap_or_default()[..had]);
             let mut m = MemData::file(&file.0, SIZE).unwrap();
-            assert!(m.map(0, SIZE) == &want[..], "{name}: in RAM");
+            assert!(*m.view(0, SIZE) == want[..], "{name}: in RAM");
             let on_disk = std::fs::read(&file.0).unwrap();
             let len = content.map_or(0, <[u8]>::len).max(SIZE as usize);
             assert_eq!(on_disk.len(), len, "{name}");
@@ -239,7 +375,75 @@ mod tests {
             drop(m);
             want[SIZE as usize - 4..].iter_mut().for_each(|b| *b &= 0x0F);
             let m = MemData::file(&file.0, SIZE).unwrap();
-            assert!(m.map(0, SIZE) == &want[..], "{name}: reopened");
+            assert!(*m.view(0, SIZE) == want[..], "{name}: reopened");
         }
+    }
+
+    fn busy(r: io::Result<()>) -> bool {
+        r.is_err_and(|e| e.kind() == io::ErrorKind::ResourceBusy)
+    }
+
+    #[test]
+    fn a_view_holds_its_region_until_its_last_holder_goes() {
+        let mut f = MemData::new(4 * SECTOR);
+        f.write(SECTOR, &[1, 2, 3, 4]).unwrap();
+        let v = f.view(SECTOR, 4);
+        let part = v.slice(1..3);
+        assert_eq!((&*v, &*part), (&[1u8, 2, 3, 4][..], &[2u8, 3][..]));
+        assert_eq!(f.leases().held(), [(SECTOR, SECTOR + 4)]);
+        // Overlapping writes and erases fail; the bytes stay.
+        assert!(busy(f.write(SECTOR + 3, &[0])));
+        assert!(busy(f.write(SECTOR - 1, &[0, 0])));
+        assert!(busy(f.erase(0, 2 * SECTOR)));
+        // Anything else goes on.
+        f.write(SECTOR + 4, &[0x55]).unwrap();
+        f.erase(2 * SECTOR, SECTOR).unwrap();
+        let mut b = [0; 5];
+        f.read(SECTOR, &mut b).unwrap();
+        assert_eq!(b, [1, 2, 3, 4, 0x55]);
+        drop(v);
+        assert!(busy(f.erase(0, 2 * SECTOR)), "a slice still holds it");
+        assert_eq!(&*part, &[2, 3]);
+        drop(part);
+        assert!(f.leases().held().is_empty());
+        f.erase(0, 2 * SECTOR).unwrap();
+        assert_eq!(&*f.view(SECTOR, 2), &[0xFF, 0xFF]);
+    }
+
+    /// A reader that spans a change of generation (the store writes the
+    /// other region, then wants this one back) finishes on the bytes it
+    /// started with, also after the partition handle is gone.
+    #[test]
+    fn readers_spanning_a_generation_change_keep_the_old_bytes() {
+        let shared: SharedFlash = Arc::new(Mutex::new(Box::new(MemData::new(4 * SECTOR)) as Box<dyn DataFlash>));
+        let (a, b) = (0, 2 * SECTOR);
+        shared.lock().unwrap().write(a, b"generation 1").unwrap();
+        let old = shared.lock().unwrap().view(a, 12);
+        let reader = {
+            let old = old.clone();
+            std::thread::spawn(move || {
+                let mut sum = 0u32;
+                for _ in 0..200 {
+                    sum = sum.wrapping_add(old.iter().map(|x| *x as u32).sum::<u32>());
+                    std::thread::yield_now();
+                }
+                (sum, old.to_vec())
+            })
+        };
+        {
+            let mut f = shared.lock().unwrap();
+            f.erase(b, 2 * SECTOR).unwrap();
+            f.write(b, b"generation 2").unwrap();
+            // The old region is not reused while it is read.
+            assert!(busy(f.erase(a, 2 * SECTOR)));
+        }
+        let (sum, seen) = reader.join().unwrap();
+        assert_eq!(seen, b"generation 1");
+        assert_eq!(sum, 200 * b"generation 1".iter().map(|x| *x as u32).sum::<u32>());
+        let new = shared.lock().unwrap().view(b, 12);
+        assert_eq!(&*new, b"generation 2");
+        drop(shared);
+        assert_eq!(&*old, b"generation 1", "the views keep the buffer");
+        drop(old);
     }
 }

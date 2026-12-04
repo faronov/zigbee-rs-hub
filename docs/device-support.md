@@ -1721,6 +1721,16 @@ definitions enter the table, the largest saving first.
   runs with "no catalog" (generic, user and fetched definitions still work)
   until the next update. A bank whose generation is below the last accepted
   one is refused (anti-rollback; `force` overrides for uploads).
+- **Readers hold what they read** (`hub_app::catalog::data`): every
+  in-place read of `hubdata` (the active bank, the installed manifest's
+  shard hashes, the fetched definitions, the web tools) is a view that
+  holds its region (`hub_devices::held::Held`, a lease in the partition's
+  table): until the last holder drops it, a write or an erase overlapping
+  it fails (`ResourceBusy`; an upload answers `busy`) instead of changing
+  bytes a reader has. A lookup that runs across a bank change finishes on
+  the generation it started on; the old slot takes the next bank only once
+  its catalog is gone. The same on the ESP hubs (the mapping) and on the
+  host (`MemData`, whose writes touch only the bytes they change).
 
 ### 9.2 Local definitions
 
@@ -1733,7 +1743,8 @@ Implemented (2026-11-21):
   16-byte header (`"ZLD1"`, generation, CRC-32C) and 4-byte aligned records
   (u16 length, u8 key count, u8 kind, CRC-32C, the index-key hashes, the
   standalone CBOR). They are read in place from the mapping (no RAM until a
-  fingerprint asks for them). A torn record (power lost while appending)
+  fingerprint asks for them), through one view of the live half's used part
+  (appends write after it, compactions the other half). A torn record (power lost while appending)
   ends the log and the next append compacts into the other half; the new
   header is written last, so a power cut during compaction keeps the old
   half;

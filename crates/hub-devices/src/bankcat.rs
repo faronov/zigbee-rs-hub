@@ -2,7 +2,8 @@
 //! hub memory-maps the active bank from `hubdata` and looks definitions up
 //! by the index keys of a fingerprint; only the block buffer, the inflater
 //! and the candidates' decoded definitions take heap (format 2 banks keep
-//! their string table in flash as well).
+//! their string table in flash as well). The bank and the fetched
+//! definitions are [`Held`] bytes: they stay as they are while read.
 //!
 //! Fetched definitions (9.2, 9.3) are a [`FetchedCatalog`]: standalone CBOR
 //! with their index keys, decoded when a fingerprint asks for them.
@@ -20,6 +21,7 @@ use zdef::codec::{DecodeOptions, peek_summary};
 use zdef::matching::{Identity, lookup_hashes};
 
 use crate::fingerprint::Fingerprint;
+use crate::held::Held;
 use crate::model::{Definition, LayerSource};
 use crate::resolve::Catalog;
 #[cfg(feature = "bank")]
@@ -71,11 +73,15 @@ struct Work {
 }
 
 #[cfg(feature = "bank")]
-/// A catalog over a bank in memory-mapped flash (or any `'static` bytes).
+/// A catalog over a bank in memory-mapped flash (or any held bytes).
 pub struct BankCatalog {
+    // Borrow from `bytes` (declared before it: dropped first). Their
+    // `'static` never leaves this struct: [`Self::bank`] hands out
+    // `&self`'s lifetime.
     bank: Bank<'static>,
     strings: Strings<'static>,
     inflater: InflaterFactory,
+    bytes: Held,
 }
 
 #[cfg(feature = "bank")]
@@ -87,13 +93,19 @@ fn bank_err(e: BankError) -> String {
 impl BankCatalog {
     /// Opens a bank (layout checks; the signature is the store's job, done
     /// once when the bank is installed and at boot).
-    pub fn open(bytes: &'static [u8], inflater: InflaterFactory) -> Result<Self, String> {
-        let bank = Bank::parse(bytes).map_err(bank_err)?;
+    pub fn open(bytes: Held, inflater: InflaterFactory) -> Result<Self, String> {
+        // SAFETY: `bytes` keeps its memory readable and unchanged while it
+        // lives (`Held`), and the memory does not move with it; it is kept
+        // in `self` after the bank and the strings that borrow it, which
+        // are only handed out for `&self`'s lifetime.
+        let b: &'static [u8] = unsafe { &*(&*bytes as *const [u8]) };
+        let bank = Bank::parse(b).map_err(bank_err)?;
         let strings = bank.strings(inflater().as_mut()).map_err(bank_err)?;
         Ok(Self {
             bank,
             strings,
             inflater,
+            bytes,
         })
     }
 
@@ -105,8 +117,13 @@ impl BankCatalog {
     }
 
     /// The bank.
-    pub fn bank(&self) -> &Bank<'static> {
+    pub fn bank(&self) -> &Bank<'_> {
         &self.bank
+    }
+
+    /// The bank's bytes.
+    pub fn bytes(&self) -> &Held {
+        &self.bytes
     }
 
     /// Heap the open catalog holds between lookups (the string table of a
@@ -318,7 +335,7 @@ pub struct Fetched {
     /// Index-key hashes (from the shard record).
     pub keys: Vec<u64>,
     /// Standalone CBOR (in place in the local area of `hubdata`).
-    pub cbor: &'static [u8],
+    pub cbor: Held,
 }
 
 /// Fetched definitions (9.2, 9.3), decoded on demand.
@@ -337,7 +354,7 @@ impl FetchedCatalog {
         let ids: Vec<Option<String>> = recs
             .iter()
             .map(|f| {
-                peek_summary(f.cbor, &DecodeOptions::default())
+                peek_summary(&f.cbor, &DecodeOptions::default())
                     .ok()
                     .and_then(|s| s.id)
             })
@@ -364,7 +381,7 @@ impl FetchedCatalog {
     }
 
     fn load(f: &Fetched) -> Option<Definition> {
-        let mut d = crate::zdef_adapter::load_cbor(f.cbor, LayerSource::Fetched).ok()?;
+        let mut d = crate::zdef_adapter::load_cbor(&f.cbor, LayerSource::Fetched).ok()?;
         d.source = LayerSource::Fetched;
         Some(d)
     }
@@ -397,7 +414,7 @@ impl Catalog for FetchedCatalog {
 
     fn get(&self, id: &str) -> Option<Arc<Definition>> {
         self.defs.iter().rev().find_map(|f| {
-            let s = zdef::codec::peek_summary(f.cbor, &DecodeOptions::default()).ok()?;
+            let s = zdef::codec::peek_summary(&f.cbor, &DecodeOptions::default()).ok()?;
             (s.id.as_deref() == Some(id))
                 .then(|| Self::load(f))
                 .flatten()

@@ -9,14 +9,15 @@ use serde_json::{Value as J, json};
 use super::*;
 use crate::api::ApiServer;
 use crate::bankcat::{BankCatalog, Fetched, FetchedCatalog, StoreCatalog, fingerprint_keys};
+use crate::held::Held;
 use crate::model::LayerSource;
 use crate::resolve::Catalog;
 use crate::testutil::sim::{Sim, SimDevice};
 use crate::zcl::{TypedValue, ZclType};
 use crate::zdo::LogicalType;
 
-/// A format 2 bank of every example definition, leaked like a mapping.
-fn example_bank() -> &'static [u8] {
+/// A format 2 bank of every example definition.
+fn example_bank() -> Held {
     let dir = format!("{}/../../definitions/examples", env!("CARGO_MANIFEST_DIR"));
     let mut items = Vec::new();
     let mut paths: Vec<_> = std::fs::read_dir(dir)
@@ -38,7 +39,7 @@ fn example_bank() -> &'static [u8] {
     let refs: Vec<&zdefc::bank::Item> = items.iter().collect();
     let b = zdefc::bank::build_bank(&refs, &zdefc::bank::BankParams::default()).unwrap();
     assert_eq!(&b.bytes[4..6], &zdef::bank::FORMAT_V2.to_le_bytes());
-    Box::leak(b.bytes.into_boxed_slice())
+    Held::from(b.bytes)
 }
 
 fn bank_catalog() -> BankCatalog {
@@ -227,12 +228,12 @@ fn engine_on_a_bank_store_catalog() {
 
 #[test]
 fn fetched_definitions_resolve_and_pin() {
-    let cbor: &'static [u8] = Box::leak(golden_cbor("philips-sml001-motion").into_boxed_slice());
+    let cbor = Held::from(golden_cbor("philips-sml001-motion"));
     let fp = sml001_fp();
     let fetched = FetchedCatalog {
         defs: vec![Fetched {
             keys: fingerprint_keys(&fp)[..1].to_vec(),
-            cbor,
+            cbor: cbor.clone(),
         }],
     };
     let (hub, _sim) = hub_on(StoreCatalog {
@@ -286,7 +287,7 @@ fn partial_fetched_definition_is_applied_and_marked() {
     let fetched = FetchedCatalog {
         defs: vec![Fetched {
             keys: fingerprint_keys(&fp),
-            cbor: Box::leak(c.cbor.into_boxed_slice()),
+            cbor: Held::from(c.cbor),
         }],
     };
     let mut hub = Hub::new(

@@ -159,6 +159,26 @@ jobs:
       - run: cargo test -p hub-web --features dev,ota-store
       - run: cargo test -p hub-web --features dev,ota-store,gateway
 
+  miri:
+    name: Miri (hubdata views, leases and the held bytes they hand out)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # A pinned nightly with Miri (the stable toolchain has none).
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-08-01
+          components: miri
+      # Stacked Borrows (Miri's default) and Tree Borrows: views of hubdata
+      # read while other regions are written (also from another thread), a
+      # compaction refused under a reader, owned and leased bytes.
+      - name: hub-devices held bytes, hub-app hubdata views and local definitions
+        run: |
+          for flags in "" "-Zmiri-tree-borrows"; do
+            MIRIFLAGS="$flags" cargo miri test -p hub-devices --lib -- held
+            MIRIFLAGS="$flags" cargo miri test -p hub-app --no-default-features --lib -- catalog::data catalog::local
+          done
+
   hub-app-ezsp:
     name: hub-app on the EZSP backend (NcpNv ownership, the suite on both backends)
     runs-on: ubuntu-latest
