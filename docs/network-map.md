@@ -184,8 +184,20 @@ a budget of 16 events and then 10/s; counters `0x070B`–`0x070D` count
 the events sent, held back and dropped. A device whose record the NCP held
 back keeps the path it reported before.
 
-Until an NCP with bit 26 runs, a ZRHP device behind routers shows only its
-last hop, as described above; `DIAG_GET_SOURCE_ROUTES` (the NCP's stored
+Bit 26 says the image *can* report: records reach the hub only while the
+NCP's many-to-one concentrator runs (config `0x000D`, mode ≠ 0). The hub
+reads that config with every session of an NCP with bit 26 (the
+`SYS_GET_CONFIG` after `SYS_GET_INFO`; it sends no `NWK_CONCENTRATOR`, so
+the value cannot change within a session from the hub's side) and sets
+the coordinator capability `route_records` only when both hold;
+`network/paths` and `network/health` keep their "no Route Records" note
+otherwise. The full-capacity images run the concentrator by default; the
+`compact` images (the CC2652P7 tier) do not, and the hub leaves it off
+there: their source-route cache (64 paths) cannot serve the 128 devices
+the tier is sized for, and the RAM is the tier's device capacity.
+
+Until an NCP with bit 26 and a running concentrator is in use, a ZRHP
+device behind routers shows only its last hop, as described above; `DIAG_GET_SOURCE_ROUTES` (the NCP's stored
 paths) could fill the passive map at scan time, but it is a request per
 page, not traffic the hub gets for free.
 
@@ -196,5 +208,5 @@ page, not traffic the hub gets for free.
   and Z-Stack's; a reversed list would draw the relays of a two-relay
   path the wrong way round (the last hop, `last_hop`, is unaffected).
 - Tested on the simulated NCPs (EZSP, Z-Stack, ZRHP with and without
-  `EVT_ROUTE_RECORD`) and with `hubctl --sim-devices` (its sensor reports
+  `EVT_ROUTE_RECORD`, and with bit 26 but the concentrator off) and with `hubctl --sim-devices` (its sensor reports
   through the first plug on every backend).

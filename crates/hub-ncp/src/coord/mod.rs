@@ -34,7 +34,7 @@ pub use error::{
     zrhp_not_delivered,
 };
 pub use pump::{ZrhpCoordinator, ZrhpRadio, aps_terminal};
-pub use status::{DEFAULT_ASDU, capabilities, ncp_info};
+pub use status::{DEFAULT_ASDU, capabilities, ncp_info, session_capabilities};
 
 use hub_coord::CoordEvent;
 

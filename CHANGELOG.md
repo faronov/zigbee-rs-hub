@@ -46,7 +46,9 @@ install instructions and the list of merged pull requests. A pre-release
   EmberZNet and Z-Stack, instead of its last hop only
   ([docs/network-map.md](docs/network-map.md#zrhp-the-route-record-event)).
   `network/paths` and `network/health` then no longer note that the NCP
-  sends no Route Records. Older NCPs are unchanged.
+  sends no Route Records: only while its concentrator runs (config
+  `0x000D`, read with every session; off on the compact images, where the
+  hub leaves it off). Older NCPs are unchanged.
 - **SONOFF Zigbee Bridge Pro (untested board profile)**: `zrh-zbbp`, the
   lite edition's ZNP image built with PSRAM support, for the ZBBridge-P.
   The board has an ESP32-D0WD-V3, 2 MB of PSRAM on GPIO18/GPIO5, 4 MB of

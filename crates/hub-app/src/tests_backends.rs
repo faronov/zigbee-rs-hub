@@ -3060,17 +3060,31 @@ fn heard(nwk: u16) -> ApsIndication {
 
 /// The passive map on every backend (`network/paths`): Route Records
 /// (EmberZNet `incomingRouteRecordHandler`, Z-Stack `ZDO_SRC_RTG_IND`, ZRHP
-/// `EVT_ROUTE_RECORD`, which no zigbee-rs NCP sends yet) and the last hop
-/// of every frame (Z-Stack, ZRHP; not EmberZNet). On today's zigbee-rs NCP
-/// a device behind routers shows its last hop only.
+/// `EVT_ROUTE_RECORD` from an NCP with capability bit 26 whose concentrator
+/// runs) and the last hop of every frame (Z-Stack, ZRHP; not EmberZNet).
+/// Without Route Records (an older zigbee-rs NCP, or one whose concentrator
+/// is off, as on the compact images) a device behind routers shows its
+/// last hop only, and the map's note says so.
 #[test]
 fn route_records_and_relayed_frames_make_the_passive_map() {
-    let mut runs: Vec<(Kind, bool)> = ALL.iter().map(|k| (*k, true)).collect();
-    runs.push((Kind::Zrhp, false));
-    for (kind, records) in runs {
+    // (kind, the NCP can report records, its concentrator runs)
+    let mut runs: Vec<(Kind, bool, bool)> = ALL.iter().map(|k| (*k, true, true)).collect();
+    runs.push((Kind::Zrhp, false, true));
+    runs.push((Kind::Zrhp, true, false));
+    for (kind, can_report, concentrator) in runs {
+        let records = can_report && concentrator;
         let rig = Rig::new(kind, true);
         if let Some(s) = &rig.zsim {
-            s.with(|s| s.route_records = records);
+            // Set before a (re)negotiation: the hub reads both with the
+            // session.
+            s.with(|s| {
+                s.route_records = can_report;
+                s.concentrator_mode = if concentrator { 2 } else { 0 };
+            });
+            let ncp = rig.zrhp.as_ref().unwrap();
+            let resumes = ncp.status().resumes;
+            s.reboot();
+            wait(&format!("{kind:?}: resumed"), || ncp.status().resumes > resumes);
         }
         let (sid, rx) = session(&rig.app);
         rig.link.route(RELAY, heard(RELAY).src_ieee.unwrap(), &[]);
@@ -3091,6 +3105,10 @@ fn route_records_and_relayed_frames_make_the_passive_map() {
             assert_eq!(sensor["relays"], json!([RELAY2, RELAY]));
         } else {
             assert_eq!((&sensor["path"], &sensor["exact"], &sensor["relays"]), (&json!([SENSOR, RELAY, 0]), &json!(false), &J::Null), "{m}");
+        }
+        if kind == Kind::Zrhp {
+            let no_records = m["notes"].as_array().unwrap().iter().any(|n| n.as_str().is_some_and(|n| n.contains("sends no Route Records")));
+            assert_eq!(no_records, !records, "can report {can_report}, concentrator {concentrator}: {m}");
         }
         let last_hop = if kind == Kind::Ezsp { J::Null } else { json!(RELAY) };
         assert_eq!(sensor["last_hop"], last_hop, "{kind:?}: EmberZNet names no last hop");
