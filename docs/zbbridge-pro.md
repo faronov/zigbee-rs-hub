@@ -215,9 +215,34 @@ The radio firmware is not part of the hub's releases. The TI SDK's
 license is "without modification" for binaries, and Tasmota's files have
 no stated license, so get them from their sources.
 
-The hub cannot flash the radio. `ncp bsl` reads the chip's identity only
-(read-only, through the same DIO_8 entry). Tasmota does it, and the hub
-is installed afterwards:
+There are two ways to flash it.
+
+**From the hub** (the simplest; untested on hardware):
+
+1. Install the hub first ([step 3](#3-the-esp32-the-hubs-lite-edition))
+   and set its Wi-Fi.
+2. In Settings › **Zigbee radio firmware**, upload
+   `SonoffZBPro_coord_20240710.hex`.
+
+The hub then:
+
+- resets the radio into its ROM bootloader through DIO_8 (GPIO22 low).
+  SONOFF's firmware keeps that entry enabled: Tasmota's flasher and its
+  dump use it too;
+- refuses a file whose bootloader pin is not DIO_8 low before it writes
+  anything, as Tasmota's `check()` does;
+- writes the file, compares the chip's CRC32 with the file's, and
+  restarts on the new firmware.
+
+SONOFF's firmware gives the hub no session, so there is no network to
+back up: the page says so and asks before it writes anyway. It takes
+about a minute. If the upload is cut short, the radio waits in its ROM
+bootloader: upload the file again. The hub does not read the radio's
+flash out, so it makes no copy of SONOFF's firmware. Details:
+[lite-edition.md](lite-edition.md#flashing-the-radio-from-the-hub).
+
+**Through Tasmota**, before the hub. This way also gives a copy of
+SONOFF's radio firmware (step 4):
 
 1. Flash Tasmota over J3 (after step 1's backup):
    `esptool --chip esp32 -p PORT -b 460800 write-flash 0x0 tasmota32-zbbrdgpro.factory.bin`,
@@ -346,7 +371,8 @@ to Home Assistant.
 3. **Radio on ZNP.** `hub` shows the ZNP session with Z-Stack 3.x.0 and
    build 20240710; the web UI's Network card shows it too.
    - "reports no build revision" means the radio still runs SONOFF's
-     firmware ([step 2](#2-the-radio)).
+     firmware: flash it from Settings › Zigbee radio firmware
+     ([step 2](#2-the-radio)).
    - No answer at all: run `ncp bsl`. A chip ID means the wiring and the
      bootloader line are right and the firmware is the problem.
 4. **Wi-Fi and the web UI.** `net` shows the station up with an address,
@@ -366,6 +392,8 @@ esptool --chip esp32 -p PORT -b 460800 write-flash 0x0 zbbp-esp32-a.bin
 ```
 
 Do this over J3, with GPIO0 low at power-up. SONOFF's ESP32 firmware
-expects SONOFF's radio firmware: bring that back from the radio backup of
-[step 2](#2-the-radio) through Tasmota's `cc2652_flasher`, or keep the
+expects SONOFF's radio firmware. Before that, upload the radio backup of
+[step 2](#2-the-radio) (`cc2652-sonoff.bin`, a whole-flash image with
+SONOFF's DIO_8 bootloader) in the hub's Settings › Zigbee radio firmware,
+or bring it back through Tasmota's `cc2652_flasher`, or keep the
 radio on Z-Stack for Tasmota, ZHA or Zigbee2MQTT.

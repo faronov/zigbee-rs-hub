@@ -24,8 +24,9 @@
 //!   tables (the checks before the hub writes its own or the H2's image).
 //! - [`esprom`]: the Espressif serial ROM loader (the Thread BR board's H2
 //!   NCP flashed by the S3): SLIP, commands, write and MD5 verify.
-//! - [`tibsl`]: the TI CC13xx/CC26xx ROM serial bootloader's packets and
-//!   replies (the lite edition's CC2652P7).
+//! - [`tibsl`]: the TI CC13xx/CC26xx ROM serial bootloader: packets, a
+//!   session, the radio's flash written from a stream with its CCFG
+//!   checked first and written last (the lite edition's CC2652 radios).
 //! - `zrhp` (feature `zrhp`): re-export of the `zigbee-zrhp` protocol crate.
 
 #![no_std]

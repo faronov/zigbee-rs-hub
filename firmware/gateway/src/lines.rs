@@ -126,7 +126,7 @@ pub fn enter_bootloader() -> Result<(), &'static str> {
         }
         // The CC26xx boot ROM samples the backdoor pin right after the
         // reset release.
-        NcpLoader::TiRom { boot, hold_ms } => {
+        NcpLoader::TiRom { boot, hold_ms, .. } => {
             drive(&boot, true);
             ms(10);
             pulse(c);

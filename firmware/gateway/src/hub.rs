@@ -212,6 +212,9 @@ pub fn start(board: &BoardProfile) -> Option<App> {
     }
     #[cfg(feature = "ezsp")]
     app.add_hook(Box::new(ncp::NcpHook));
+    // The TI radio flashed through its ROM bootloader (the lite edition).
+    #[cfg(all(feature = "ti-bsl", not(feature = "ezsp")))]
+    app.add_hook(Box::new(crate::tiflash::TiHook));
     #[cfg(feature = "mqtt")]
     let _ = MQTT.set(zrh_espapp::mqtt::start(&app, r, Arc::new(MqttSettings)));
     if let Some(sid) = app.connect_trusted(Box::new(LocalSink)) {
@@ -229,6 +232,10 @@ pub fn start(board: &BoardProfile) -> Option<App> {
     #[cfg(feature = "ezsp")]
     if radio::link().is_none() {
         ncp::after_start();
+    }
+    #[cfg(all(feature = "ti-bsl", not(feature = "ezsp")))]
+    if radio::link().is_none() {
+        crate::tiflash::after_start();
     }
     Some(app)
 }
@@ -315,7 +322,7 @@ pub fn ncp_hold() -> Option<&'static str> {
     #[cfg(feature = "ezsp")]
     return ncp::watchdog_hold();
     #[cfg(all(feature = "ti-bsl", not(feature = "ezsp")))]
-    return crate::bsl::hold();
+    return crate::bsl::hold().or_else(crate::tiflash::hold);
     #[cfg(not(any(feature = "ezsp", feature = "ti-bsl")))]
     None
 }
@@ -568,7 +575,7 @@ pub fn status_text() -> String {
         "hub: {} session {}, Zigbee network {}, permit join {} s\r\n\
          app: {} devices ({} restored, {} imported), {} API sessions, registry writes {} errors {}, APS ok {} busy {} failed {} delivered {} not delivered {} unconfirmed {}\r\n\
          store: {}\r\n",
-        radio::backend().or_else(running_backend).map_or("-", BackendKind::as_str),
+        radio::backend().or_else(backend_kind).map_or("-", BackendKind::as_str),
         if a.session_up { "up" } else { "down" },
         if a.network_up { "up" } else { "not up" },
         a.permit_join_s,
@@ -603,8 +610,14 @@ fn store_text() -> String {
     "RAM only".into()
 }
 
+/// The backend the hub runs on its local NCP (`ncp/update/status`).
+#[cfg(feature = "ti-bsl")]
+pub fn running_backend() -> Option<&'static str> {
+    backend_kind().map(BackendKind::as_str)
+}
+
 /// The backend the hub runs on its local NCP.
-fn running_backend() -> Option<BackendKind> {
+fn backend_kind() -> Option<BackendKind> {
     #[cfg(feature = "ezsp")]
     return ncp::running();
     #[cfg(all(not(feature = "ezsp"), feature = "zrhp"))]

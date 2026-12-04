@@ -54,8 +54,9 @@ pub const PAGE_BUDGET: usize = 44 * 1024;
 /// definitions (`defs`, in the Catalog tab), Catalog, the ZCL console, Updates, the migration wizard, the device
 /// page's diagnostics (each raised by 1 KiB for the headroom above; the
 /// diagnostics again from 3 KiB for the crash reports' text, some 1 KiB),
-/// the Zigbee radio card, the install codes (Network), the Health tab.
-pub const MODULE_BUDGETS: [(&str, usize); 9] = [
+/// the Zigbee radio card, the install codes (Network), the Health tab, the
+/// TI radio's streamed update (the gateway's).
+pub const MODULE_BUDGETS: [(&str, usize); 10] = [
     ("defs", 4 * 1024),
     ("catalog", 5 * 1024),
     ("zcl", 5 * 1024),
@@ -65,6 +66,7 @@ pub const MODULE_BUDGETS: [(&str, usize); 9] = [
     ("radio", 3 * 1024),
     ("icode", 3 * 1024),
     ("health", 6 * 1024),
+    ("tiup", 2 * 1024),
 ];
 
 /// Budget of the page and all its modules, compressed, in every variant
@@ -75,8 +77,10 @@ pub const MODULE_BUDGETS: [(&str, usize); 9] = [
 /// KiB, where the largest variant had under 1 KiB left, to restore the
 /// headroom above; lowered from 62 KiB with Zopfli; from 60 KiB, where the
 /// largest variant, 60 631 B, went to 62 074 B with the updates through the
-/// S3's updater (+1 443 B), to restore it again).
-pub const TOTAL_BUDGET: usize = 68 * 1024;
+/// S3's updater (+1 443 B), to restore it again; from 68 KiB, where the
+/// largest variant, 68 676 B, went to 69 973 B with the TI radio's
+/// streamed update in the gateway's, +1 297 B).
+pub const TOTAL_BUDGET: usize = 72 * 1024;
 
 /// [`TOTAL_BUDGET`] of the developer edition ("devtools": feature `dev`,
 /// the `tbr-hub-<ver>-8mb-devtools` and Dongle-M devtools images), with
@@ -191,6 +195,7 @@ mod tests {
             "ui/radio.html" => include_str!("../web/ui/radio.html"),
             "ui/icode.html" => include_str!("../web/ui/icode.html"),
             "ui/health.html" => include_str!("../web/ui/health.html"),
+            "ui/tiup.html" => include_str!("../web/ui/tiup.html"),
             _ => panic!("no web/{name}"),
         }
         .to_string()
@@ -474,6 +479,34 @@ eq(ncpFw({fw:"x",protocol:"2.7"}),"x");
         assert!(node(&js, ""), "merged images and the NCP firmware line");
     }
 
+    /// The TI radio's image as the page streams it (run in Node when it is
+    /// installed): an Intel HEX file's records (extended linear and segment
+    /// addresses) at their addresses, 0xFF between them, up to the last
+    /// 8 KiB sector; a bad checksum or a file without its end record
+    /// refused; the CRC-32 the hub checks (zlib's).
+    #[test]
+    fn ti_hex_files_become_the_flash_image() {
+        let m = src("ui/tiup.html");
+        let a = m.find("function tiHex(t){").expect("tiHex()");
+        let code = &m[a..m.find("\n// begin (its plan").expect("its end")];
+        let js = format!(
+            "{code}\n{}",
+            r#"
+const eq=(a,b)=>{a=JSON.stringify(a);b=JSON.stringify(b);if(a!==b)throw new Error(a+" != "+b)};
+const rec=(y,a,d)=>{const b=[d.length,a>>8,a&255,y,...d];return":"+[...b,-b.reduce((s,x)=>s+x)&255].map(x=>x.toString(16).padStart(2,"0")).join("").toUpperCase()};
+let t=[rec(4,0,[0,0]),rec(0,0,[0x00,0x40,0x01,0x20,0xC1,0x00,0x00,0x00]),rec(4,0,[0,5]),rec(0,0x7FFE,[0xAA,0xBB]),rec(1,0,[])].join("\r\n");
+let u=tiHex(t);eq([u.length,u[0],u[1],u[8],u[0x57FFE],u[0x57FFF],u[0x57FFD]],[0x58000,0,0x40,255,0xAA,0xBB,255]);
+eq(tiHex([rec(2,0,[0x10,0]),rec(0,0x10,[1]),rec(1,0,[])].join("\n")).length,0x12000);
+const bad=t.replace(":027FFE00AABB",":027FFE00AABC"),err=s=>{try{tiHex(s)}catch(e){return e.message}return""};
+if(!err(bad).includes("bad record"))throw Error("a bad checksum taken: "+err(bad));
+if(!err(t.split("\r\n").slice(0,4).join("\n")).includes("no end record"))throw Error("a file cut short taken");
+if(!err("hello").includes("not an Intel HEX"))throw Error("text taken");
+eq(tiCrc(new TextEncoder().encode("123456789")),0xCBF43926);
+"#
+        );
+        assert!(node(&js, ""), "TI HEX images");
+    }
+
     /// The Firmware card's note on a hub without `firmware/*` (run in Node
     /// when it is installed): the lite edition's 0.5.0 interim table says
     /// how one USB install moves it to the updater and what the reserved
@@ -593,6 +626,7 @@ for(const order of [S.modules,S.modules.slice().reverse()]){
                     "radio" => "rdLoad",
                     "icode" => "iqOpen",
                     "health" => "hhEv",
+                    "tiup" => "tiUp",
                     _ => "otEv",
                 });
             }

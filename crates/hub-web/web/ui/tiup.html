@@ -1,0 +1,25 @@
+<script>
+// The TI radio of the lite edition's boards (ncp/update/status mode "stream"): the image goes onto it through its ROM
+// bootloader while it uploads, nothing staged on the hub. An Intel HEX file or a whole-flash .bin as long as the
+// radio's flash, its CCFG in the last 88 bytes (the hub refuses one that would lock its bootloader out before anything).
+// tiHex: the HEX file's image, 0xFF between its records, up to its last 8 KiB sector; its checksums and end record checked.
+function tiHex(t){const r=[];let hi=0,top=0,end=0;
+ for(let l of t.split("\n")){l=l.trim();if(!l)continue;if(end||!/^:([0-9A-Fa-f]{2}){5,}$/.test(l))throw Error("not an Intel HEX file");
+  const b=l.slice(1).match(/../g).map(x=>parseInt(x,16)),n=b[0],y=b[3];if(b.length!=n+5||b.reduce((s,x)=>s+x)&255)throw Error("Intel HEX: a bad record");
+  if(y==1)end=1;else if(y==2||y==4)hi=(b[4]<<8|b[5])*(y==2?16:65536);else if(!y){const a=hi+(b[1]<<8|b[2]);r.push([a,b.slice(4,4+n)]);top=Math.max(top,a+n)}}
+ if(!end)throw Error("Intel HEX: no end record (a file cut short)");if(top>1<<20)throw Error("Intel HEX: data above 1 MiB");
+ const u=new Uint8Array(top+8191&~8191).fill(255);for(const[a,d]of r)u.set(d,a);return u}
+const tiCrc=u=>{let c=-1;for(const x of u){c^=x;for(let k=8;k--;)c=c>>>1^(c&1?0xEDB88320:0)}return~c>>>0};
+// begin (its plan: size, CRC-32, first 8 bytes, CCFG), the job's preparation (the network backed up, the radio into its
+// bootloader, its flash erased) followed until "receiving", then the chunks in order and end; a failure aborts. A radio
+// whose network cannot be backed up (one that does not answer, such as a vendor's firmware the hub refuses) only with force.
+async function tiUp(f){const b=new Uint8Array(await f.arrayBuffer()),u=b[0]==58?tiHex(new TextDecoder().decode(b)):b;
+ if(confirm("Write this image ("+u.length+" B) onto the "+gnChip()+" through its ROM bootloader? The network is backed up first, then the radio's flash is erased and written while the file uploads: keep this page open. The hub then restarts on the new firmware and puts the network back."))return tiGo(u)}
+async function tiGo(u,force){const p=$("#gnp"),n=u.length,h=x=>Array.from(x,v=>(v<16?"0":"")+v.toString(16)).join("");
+ await call("ncp/update/begin",{confirm:true,force,size:n,crc32:tiCrc(u),head:h(u.subarray(0,8)),ccfg:h(u.subarray(n-88))});
+ for(let j;;await new Promise(r=>setTimeout(r,1500))){j=(await call("ncp/update/status")).job||{};if(j.phase=="receiving")break;
+  if(!j.running){const m=j.message||"the update did not start";if(!force&&/send force/.test(m)&&confirm(m.split("; send force")[0]+". Write the image anyway?"))return tiGo(u,true);throw Error(m)}p.textContent=j.phase}
+ try{for(let at=0;at<n;at+=4096){await call("ncp/update/chunk",{offset:at,data:b64(u.subarray(at,at+4096))});p.textContent=Math.round(Math.min(at+4096,n)*100/n)+" %"}
+ await call("ncp/update/end")}catch(x){call("ncp/update/abort").catch(()=>{});throw x}
+ p.textContent="";loadNcp();return{note:"Uploaded: the radio is checked and started, then the hub restarts"}}
+</script>

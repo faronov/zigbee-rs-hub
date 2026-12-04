@@ -248,14 +248,17 @@ pub enum NcpLoader {
         release_ms: u32,
     },
     /// TI CC13xx/CC26xx ROM serial bootloader: `boot` (the pin the
-    /// radio's CCFG names as the bootloader backdoor, DIO15 on the
-    /// RF-BM-2652P4I) asserted across a reset pulse and released
-    /// `hold_ms` after the reset release; the ROM bootloader then
-    /// auto-detects the rate on its UART (DIO12/DIO13, the NCP UART's
-    /// pins).
+    /// radio's CCFG names as the bootloader backdoor: `dio`, DIO15 on the
+    /// RF-BM-2652P4I, DIO8 on the Zigbee Bridge Pro's SM-031) asserted
+    /// across a reset pulse and released `hold_ms` after the reset
+    /// release; the ROM bootloader then auto-detects the rate on its UART
+    /// (the NCP UART's pins). A radio image's CCFG must keep that pin and
+    /// `boot`'s active level ([`crate::tibsl::Plan::check`]).
     TiRom {
         /// Bootloader backdoor line.
         boot: Output,
+        /// The radio's DIO the backdoor line reaches.
+        dio: u8,
         /// `boot` stays asserted this long after the reset release.
         hold_ms: u32,
     },
@@ -273,6 +276,15 @@ pub struct NcpControl {
 }
 
 impl NcpControl {
+    /// The TI ROM bootloader's backdoor as a radio image's CCFG must name
+    /// it (`None`: another loader).
+    pub const fn ti_backdoor(&self) -> Option<crate::tibsl::Backdoor> {
+        match self.loader {
+            NcpLoader::TiRom { boot, dio, .. } => Some(crate::tibsl::Backdoor { dio, active_high: boot.active_high }),
+            _ => None,
+        }
+    }
+
     /// The loader's entry line.
     pub const fn boot(&self) -> Output {
         match self.loader {
@@ -617,7 +629,7 @@ pub const HMG01_PLUS: BoardProfile = BoardProfile {
         // ESP32 resets (GPIO16 floats).
         reset: Some(Output::low(16)),
         reset_ms: 100,
-        loader: NcpLoader::TiRom { boot: Output::low(32), hold_ms: 200 },
+        loader: NcpLoader::TiRom { boot: Output::low(32), dio: 15, hold_ms: 200 },
     },
     ethernet: Ethernet::Rmii {
         phy: Phy::Lan8720,
@@ -672,7 +684,7 @@ pub const ZBBRIDGE_PRO: BoardProfile = BoardProfile {
         // "Zigbee Rst 2": the CCFG's bootloader backdoor DIO_8, active low
         // (in Tasmota's coordinator builds; SONOFF's own radio firmware
         // may have none).
-        loader: NcpLoader::TiRom { boot: Output::low(22), hold_ms: 200 },
+        loader: NcpLoader::TiRom { boot: Output::low(22), dio: 8, hold_ms: 200 },
     },
     ethernet: Ethernet::None,
     // "LedLink_i": the blue Wi-Fi LED, on when low; "Led_i 1" on GPIO21
@@ -1098,7 +1110,7 @@ mod tests {
         assert_eq!((p.memory.flash, p.memory.psram, p.memory.layout), (4 * MIB, 0, FlashLayout::Lite4));
         assert_eq!((p.ncp, p.uart.tx, p.uart.rx, p.uart.line), (NcpChip::Cc2652, 4, 36, LineSpec { baud: 115_200, flow: false }));
         assert_eq!(p.control.reset, Some(Output::low(16)));
-        assert_eq!(p.control.loader, NcpLoader::TiRom { boot: Output::low(32), hold_ms: 200 });
+        assert_eq!(p.control.loader, NcpLoader::TiRom { boot: Output::low(32), dio: 15, hold_ms: 200 });
         assert_eq!(p.control.boot(), Output::low(32));
         // The LAN8720 takes its clock from GPIO17: GPIO16 (free without
         // PSRAM) resets the radio, GPIO0 is left alone.

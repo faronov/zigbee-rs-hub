@@ -23,7 +23,7 @@ pub const BUILD_PLACEHOLDER: &str = "__UI_BUILD__";
 
 /// Every module source, `web/ui/<name>.html`.
 #[allow(dead_code)]
-pub const SOURCES: [&str; 9] = ["defs", "catalog", "zcl", "ota", "mig", "diag", "radio", "icode", "health"];
+pub const SOURCES: [&str; 10] = ["defs", "catalog", "zcl", "ota", "mig", "diag", "radio", "icode", "health", "tiup"];
 
 /// The modules of a build: name (the `data-mod` of its tab, or of its place
 /// in another module: `defs` in the Catalog's) and whether the hub's
@@ -31,7 +31,8 @@ pub const SOURCES: [&str; 9] = ["defs", "catalog", "zcl", "ota", "mig", "diag", 
 /// always in the developer edition (`dev`); Updates with `ota`; the
 /// migration wizard and the Zigbee radio card (Settings), the device
 /// page's diagnostics, the install codes (Network) and the Health tab
-/// always.
+/// always; the TI radio's streamed update (`tiup`, script only: the
+/// radio card's) in the gateway's.
 pub fn modules(f: Features) -> Vec<(&'static str, bool)> {
     let mut m = std::vec![("defs", false), ("catalog", false), ("mig", false), ("diag", false), ("radio", false), ("icode", false), ("health", false)];
     if f.advanced || f.dev {
@@ -39,6 +40,9 @@ pub fn modules(f: Features) -> Vec<(&'static str, bool)> {
     }
     if f.ota || f.ota_store {
         m.push(("ota", false));
+    }
+    if f.gateway {
+        m.push(("tiup", false));
     }
     m
 }

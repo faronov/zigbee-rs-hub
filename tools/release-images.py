@@ -254,9 +254,9 @@ ZBBP = {"id": "zbbridge-pro", "firmware": "zrh-zbbp", "crate": "firmware/zbbp", 
         "title": "SONOFF Zigbee Bridge Pro (ZBBridge-P, 4 MB ESP32 + 2 MB PSRAM, CC2652P1F): zigbee-rs hub "
         "lite edition on Z-Stack 3.x.0 (untested on hardware)",
         "radio": "a Z-Stack 3.x.0 ZNP coordinator on the CC2652P1F: Koenkk's 20240710 build with the "
-        "bootloader pin moved to DIO_8 (Tasmota's SonoffZBPro_coord_20240710.hex, flashed through "
-        "Tasmota, docs/zbbridge-pro.md); SONOFF's own radio firmware is refused (it reports no build "
-        "revision)"}
+        "bootloader pin moved to DIO_8 (Tasmota's SonoffZBPro_coord_20240710.hex, flashed from the "
+        "hub's web UI or through Tasmota, docs/zbbridge-pro.md); SONOFF's own radio firmware is refused (it "
+        "reports no build revision)"}
 ZBBP_HARDWARE_STATUS = "untested: no unit has run the hub; pins from Tasmota's template and flasher"
 
 
@@ -928,7 +928,7 @@ def zbbp_install_steps(full: str, parts: list[tuple[int, str]]) -> list[str]:
         "read-flash 0 0x400000 zbbp-esp32-a.bin, then -b.bin; cmp, or fc /b on Windows); the backup holds "
         "SONOFF's firmware and settings (or Tasmota's) and is the way back.",
         "The radio: a Z-Stack 3.x.0 coordinator on the CC2652P1F (SONOFF's own radio firmware is refused); "
-        "docs/zbbridge-pro.md says how (through Tasmota, before this install).",
+        "docs/zbbridge-pro.md says how (from the hub's web UI after this install, or through Tasmota before it).",
         f"Install: esptool --chip esp32 -p PORT erase-flash, then esptool --chip esp32 -p PORT -b 460800 "
         f"write-flash 0x0 {full} (the whole 4 MB: bootloader, partition table, otadata, the updater and the "
         "hub; or the parts: write-flash " + " ".join(f"0x{off:X} {name}" for off, name in parts) + ").",
