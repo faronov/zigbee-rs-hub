@@ -15,7 +15,7 @@ use zigbee_zrhp::link::{Link, LinkConfig, LinkEvent};
 use zigbee_zrhp::msg::backup::{
     BkpExportBegin, BkpExportBeginRsp, BkpExportRead, BkpRestoreBegin, BkpRestoreBeginRsp, BkpRestoreCommitRsp, BkpRestorePutRsp, RestoreNote,
 };
-use zigbee_zrhp::msg::data::{ApsDataRequest, EvtApsDataConfirm};
+use zigbee_zrhp::msg::data::{ApsDataRequest, EvtApsDataConfirm, tx_options};
 use zigbee_zrhp::msg::diag::{
     Child, Counter, DiagGetChildren, DiagGetChildrenRsp, DiagGetCounters, DiagGetCountersRsp, DiagGetNeighbors, DiagGetNeighborsRsp, DiagGetRoutes,
     DiagGetRoutesRsp, DiagResetCounters, Neighbor, Route,
@@ -1183,7 +1183,16 @@ impl SimNcp {
                     return (status(Status::Busy), actions);
                 }
                 let zb_status = s.undeliverable.iter().find(|u| u.0 == dst).map_or(0, |u| u.1);
-                let (st, flags) = if zb_status == 0 { (0, 1) } else { (1, 0) };
+                // As the zigbee-rs NCP: flags bit0 (APS ACK received) only for a
+                // unicast that asked for the ACK; the others are confirmed after
+                // the transmission.
+                let acked = req.tx_options & tx_options::APS_ACK != 0
+                    && match req.dst {
+                        zigbee_zrhp::msg::data::ApsDst::Nwk(n) => n < 0xFFF8,
+                        zigbee_zrhp::msg::data::ApsDst::Ieee(_) => true,
+                        _ => false,
+                    };
+                let (st, flags) = if zb_status == 0 { (0, u8::from(acked)) } else { (1, 0) };
                 if let Some(hook) = self.aps_hook.lock().unwrap().as_mut() {
                     let a = SimAps { dst, dst_ep: req.dst_ep, src_ep: req.src_ep, profile: req.profile, cluster: req.cluster, asdu: req.asdu };
                     for p in hook(&a) {

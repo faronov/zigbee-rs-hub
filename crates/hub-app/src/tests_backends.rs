@@ -600,6 +600,126 @@ fn epid_of(info: &J) -> [u8; 8] {
     b
 }
 
+/// The same APS requests end with the same terminals on every backend
+/// (`hub_coord::Terminal`): `Delivered` only for a unicast whose APS ACK
+/// came, `Sent` for a unicast without APS ACK, a broadcast and a groupcast
+/// (the NCP confirms their transmission only). ZRHP reported `Delivered`
+/// for all four, EZSP and ZNP `Sent` for the last three.
+#[test]
+fn aps_terminals_are_the_same_on_every_backend() {
+    use hub_coord::{
+        BackendConfig, CoordEvent, Coordinator, EndpointConfig, EventQueue, Request, SessionEvent, Terminal,
+    };
+    let requests = [
+        ("acked unicast", ApsDst::Nwk(PLUG_NWK), true),
+        ("unacked unicast", ApsDst::Nwk(PLUG_NWK), false),
+        ("broadcast", ApsDst::Nwk(0xFFFD), false),
+        ("groupcast", ApsDst::Group(0x2A2A), false),
+    ];
+    let want = vec![
+        ("acked unicast", "Delivered"),
+        ("unacked unicast", "Sent"),
+        ("broadcast", "Sent"),
+        ("groupcast", "Sent"),
+    ];
+    let endpoint = EndpointConfig {
+        ep: 1,
+        profile: 0x0104,
+        device_id: 0x0005,
+        version: 0,
+        in_clusters: vec![0x0000],
+        out_clusters: vec![0x0006],
+    };
+    for &kind in ALL {
+        // The backend's coordinator on its simulated NCP with a network up,
+        // without the app (nor its records' gate on traffic).
+        let cfg = BackendConfig { endpoints: vec![endpoint.clone()] };
+        let q = Arc::new(EventQueue::new(hub_coord::EVENT_SLOTS, Box::new(|| {})));
+        let mut zrhp = None;
+        let mut ezsp = None;
+        #[cfg(feature = "znp")]
+        let mut znp = None;
+        let mut coord: Box<dyn Coordinator> = match kind {
+            Kind::Zrhp => {
+                let r = crate::tests::rig(Store::volatile());
+                r.ncp.form(hub_ncp::FormRequest { channel_mask: 1 << 15, ..hub_ncp::FormRequest::default() }).unwrap();
+                let c = hub_ncp::coord::ZrhpCoordinator::start(r.ncp.clone(), cfg, q.clone());
+                zrhp = Some(r);
+                Box::new(c)
+            }
+            Kind::Ezsp => {
+                let (sim, transport, clock) = hub_ezsp::sim::Sim::new(ezsp_sim(true, 0xDD), hub_ezsp::sim::Faults::none());
+                sim.set_pace(Some(1));
+                ezsp = Some(sim);
+                let opts = hub_ezsp::coord::EzspOptions::default();
+                Box::new(hub_ezsp::coord::EzspCoordinator::start(transport, clock, opts, cfg, q.clone()).unwrap().0)
+            }
+            #[cfg(feature = "znp")]
+            Kind::Znp => {
+                let (sim, transport, clock) = hub_znp::sim::Sim::new(znp_sim(true, 0xDD));
+                sim.set_pace(Some(1));
+                znp = Some(sim);
+                let opts = hub_znp::coord::ZnpOptions::default();
+                Box::new(hub_znp::coord::ZnpCoordinator::start(transport, clock, opts, cfg, q.clone()).unwrap().0)
+            }
+        };
+        let mut events = Vec::new();
+        let drain = |events: &mut Vec<CoordEvent>| {
+            q.drain(usize::MAX, |e| events.push(e));
+        };
+        wait(&format!("{kind:?}: the NCP session"), || {
+            drain(&mut events);
+            events.iter().any(|e| matches!(e, CoordEvent::Session(s) if matches!(**s, SessionEvent::Up { .. })))
+        });
+        let mut got = Vec::new();
+        for (what, dst, ack) in requests {
+            let req = Request::Aps(ApsRequest {
+                dst,
+                dst_ep: 1,
+                src_ep: 1,
+                profile: 0x0104,
+                cluster: 0x0006,
+                payload: vec![0x01, 0x01, 0x02],
+                options: TxOptions { ack, extended_timeout: false },
+            });
+            // A backend still bringing its network up refuses: once more.
+            let t0 = Instant::now();
+            let t = loop {
+                let id = coord.submit(req.clone(), None).unwrap();
+                let mut t = None;
+                wait(&format!("{kind:?}: the terminal of the {what}"), || {
+                    drain(&mut events);
+                    t = events.iter().find_map(|e| match e {
+                        CoordEvent::Done { id: i, t } if *i == id => Some(t.clone()),
+                        _ => None,
+                    });
+                    t.is_some()
+                });
+                match t.unwrap() {
+                    Terminal::Refused(_) | Terminal::Unknown(_) if t0.elapsed() < T => {
+                        thread::sleep(Duration::from_millis(100));
+                    }
+                    t => break t,
+                }
+            };
+            let name = match t {
+                Terminal::Delivered => "Delivered",
+                Terminal::Sent => "Sent",
+                t => panic!("{kind:?}: the {what} ended {t:?}"),
+            };
+            got.push((what, name));
+        }
+        assert_eq!(got, want, "{kind:?}");
+        drop(coord);
+        if let Some(r) = zrhp {
+            r.ncp.shutdown();
+        }
+        drop(ezsp);
+        #[cfg(feature = "znp")]
+        drop(znp);
+    }
+}
+
 #[test]
 fn join_interview_command_and_report() {
     for &kind in ALL {
