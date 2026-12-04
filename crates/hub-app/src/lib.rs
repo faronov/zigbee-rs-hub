@@ -80,6 +80,8 @@ mod tests_baseline;
 mod tests_groups;
 #[cfg(all(test, feature = "zrhp"))]
 mod tests_owner;
+#[cfg(all(test, feature = "zrhp"))]
+mod tests_route;
 // One suite on every backend (ZRHP, EZSP and, with `znp`, ZNP; simulated
 // NCPs).
 #[cfg(all(test, feature = "zrhp", feature = "ezsp"))]

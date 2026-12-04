@@ -261,17 +261,6 @@ fn fetch_entry(d: &Device, shards: Vec<u8>) -> J {
     e
 }
 
-/// Byte range of the string value of key `key` in a JSON text (the first
-/// `"key": "` occurrence; good enough for the flat objects clients send).
-fn string_span(text: &str, key: &str) -> Option<(usize, usize)> {
-    let pat = format!("\"{key}\"");
-    text.match_indices(&pat).find_map(|(at, _)| {
-        let rest = text[at + pat.len()..].trim_start().strip_prefix(':')?.trim_start().strip_prefix('"')?;
-        let start = text.len() - rest.len();
-        Some((start, start + rest.find('"')?))
-    })
-}
-
 /// Shards holding a device's keys (only those the manifest lists),
 /// ascending (insertion: a sort or a collected set costs kilobytes).
 fn shards_of(store: &CatalogStore, keys: &[u64]) -> Vec<u8> {
@@ -1168,22 +1157,10 @@ impl CatalogService {
 
 impl<T: ZigbeeTransport> ApiExtension<T> for CatalogService {
     fn request_text(&mut self, _hub: &mut Hub<T>, text: &str, now: Millis) -> Option<(u64, Result<J, ApiError>)> {
-        if !text.contains("catalog/upload_chunk") {
-            return None;
-        }
         // The base64 stays in the frame; the rest is parsed without it
-        // (a serde derive would cost kilobytes of firmware).
-        let (a, b) = string_span(text, "data")?;
-        let data = &text[a..b];
-        if data.contains('\\') {
-            return None; // escaped: the `Value` path
-        }
-        let mut meta = String::with_capacity(text.len() - data.len());
-        meta.push_str(&text[..a]);
-        meta.push_str(&text[b..]);
-        let req = serde_json::from_slice::<J>(meta.as_bytes()).ok()?;
-        let id = req["id"].as_u64()?;
-        (req["type"] == "catalog/upload_chunk").then(|| (id, self.upload_chunk(&req, data, now)))
+        // (escaped base64: the `Value` path).
+        let (head, data) = hub_devices::api::Head::bulk(text, "catalog/upload_chunk", "data")?;
+        Some((head.id, self.upload_chunk(&head.v, data, now)))
     }
 
     fn request(&mut self, hub: &mut Hub<T>, kind: &str, req: &J, now: Millis) -> Option<Result<J, ApiError>> {
@@ -1244,18 +1221,4 @@ pub fn load_config(bytes: Option<Vec<u8>>) -> CatalogConfig {
 /// The stored state ([`state::KEY`]).
 pub fn load_state(bytes: Option<Vec<u8>>) -> CatalogState {
     bytes.and_then(|v| serde_json::from_slice::<J>(&v).ok()).map_or_else(CatalogState::default, |j| CatalogState::from_json(&j))
-}
-
-#[cfg(test)]
-mod span_tests {
-    use super::string_span;
-
-    #[test]
-    fn string_span_finds_the_value() {
-        let t = r#"{"id":3,"type":"catalog/upload_chunk","target":"data","offset":0, "data" : "QUJD","size":3}"#;
-        let (a, b) = string_span(t, "data").unwrap();
-        assert_eq!(&t[a..b], "QUJD");
-        assert_eq!(string_span(r#"{"data":3}"#, "data"), None);
-        assert_eq!(string_span(r#"{"x":"y"}"#, "data"), None);
-    }
 }

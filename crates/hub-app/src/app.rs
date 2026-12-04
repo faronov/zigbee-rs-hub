@@ -24,7 +24,7 @@ use hub_coord::{
     BackendConfig, BackendKind, CoordEvent, JoinKind, EVENT_SLOTS, EndpointConfig, EventQueue, NcpInfo, NetChange, NetState, NetworkAdmin,
     RadioControl, Reply, Request, RequestId, SessionEvent, SessionState as CoordSession, Terminal,
 };
-use hub_devices::api::{ApiExtension, ApiServer, Frame, SessionId};
+use hub_devices::api::{ApiExtension, ApiServer, Frame, Head, SessionId};
 use hub_devices::bankcat::StoreCatalog;
 use hub_devices::device::Millis;
 use hub_devices::hub::{Hub as Engine, HubConfig};
@@ -166,12 +166,18 @@ const OPTIONAL_SERVICES: &[(&str, &str)] = &[
 
 /// The `unsupported` result of a request for an optional service this
 /// build does not have.
-fn optional_missing(text: &str) -> Option<String> {
-    let (prefix, why) = OPTIONAL_SERVICES.iter().find(|(p, _)| text.contains(p))?;
-    let v: serde_json::Value = serde_json::from_slice(text.as_bytes()).ok()?;
-    v["type"].as_str().filter(|t| t.starts_with(prefix))?;
-    let id = v["id"].as_u64()?;
-    Some(hub_devices::api::ServerMessage::err(id, hub_devices::hub::ApiError::new("unsupported", *why)).to_text())
+fn optional_missing(head: &Head) -> Option<String> {
+    let (_, why) = OPTIONAL_SERVICES.iter().find(|(p, _)| head.ty.starts_with(p))?;
+    Some(result(head.id, Err(hub_devices::hub::ApiError::new("unsupported", *why))))
+}
+
+/// The result frame of request `id`.
+fn result(id: u64, r: Result<serde_json::Value, hub_devices::hub::ApiError>) -> String {
+    match r {
+        Ok(v) => hub_devices::api::ServerMessage::ok(id, v),
+        Err(e) => hub_devices::api::ServerMessage::err(id, e),
+    }
+    .to_text()
 }
 
 /// Period of [`SessionSink::keepalive`].
@@ -815,7 +821,16 @@ impl AppWorld<'_> {
         *self.next_id += 1;
         let id = *self.next_id;
         req["id"] = id.into();
-        let frames = self.api.handle_text(self.engine, AUTOMATIONS_SESSION, &req.to_string(), self.now);
+        let head = match Head::of(req) {
+            Ok(head) => head,
+            Err((_, m)) => return (id, Some(Err(hub_devices::hub::ApiError::new("invalid_format", m)))),
+        };
+        let frames: Vec<String> = self
+            .api
+            .handle_head(self.engine, AUTOMATIONS_SESSION, head, self.now, None)
+            .into_iter()
+            .map(|f| f.render(self.engine, self.now))
+            .collect();
         settle(self.engine, self.now);
         if frames.is_empty() {
             return (id, self.api.take_result(self.engine, AUTOMATIONS_SESSION, id));
@@ -1501,82 +1516,13 @@ impl Runner {
             // `room` is given back once the request has been handled.
             Input::Text(room, text) => {
                 let sid = room.session();
-                #[cfg(feature = "ota")]
-                if self.api.is_authed(sid)
-                    && let Some(frame) = self.ota_request(sid, &text, now)
-                {
-                    drop(text);
-                    self.send_owned(sid, frame);
-                    return;
-                }
-                if self.api.is_authed(sid)
-                    && let Some(frame) = self.hook_request(&text)
-                {
-                    self.send(sid, &frame);
-                    return;
-                }
-                if self.api.is_authed(sid)
-                    && let Some(head) = admin::head(&text)
-                {
-                    if matches!(head.ty.as_str(), "hub/reboot" | "hub/mode/set") {
-                        self.registry.flush(&*self.records, &mut self.engine, now, true);
-                        self.last.flush(&*self.records, &self.engine, now, true);
-                        self.removed.flush(&*self.records, now);
+                if self.api.is_authed(sid) {
+                    self.request(sid, text, now);
+                } else {
+                    // Authentication first: nothing is routed before it.
+                    for frame in self.api.handle_text_frames(&mut self.engine, sid, &text, now, None) {
+                        self.deliver(sid, frame, now);
                     }
-                    for frame in self.admin_request(sid, &head, now) {
-                        self.send(sid, &frame);
-                    }
-                    return;
-                }
-                if self.api.is_authed(sid)
-                    && text.contains("\"automations/")
-                    && let Ok(v) = serde_json::from_slice::<serde_json::Value>(text.as_bytes())
-                    && let (Some(id), Some(kind)) = (v["id"].as_u64(), v["type"].as_str())
-                    && let Some(r) = {
-                        self.automations.free_heap = self.cfg.platform.as_ref().and_then(|p| p.data_heap_free());
-                        match self.automations_refused(kind) {
-                            Some(e) => Some(Err(e)),
-                            None => self.with_automations(|a, w, clk| a.request(kind, &v, w, clk)),
-                        }
-                    }
-                {
-                    // A run waiting for its request action (or deferred behind
-                    // one) answers once it goes on, as it did when the result
-                    // was known in place.
-                    if kind == "automations/run"
-                        && let Ok(v) = &r
-                        && let Some(run) = v["run"].as_u64().map(|r| r as u32).filter(|r| self.automations.pending(*r))
-                    {
-                        self.run_answers.push((sid, id, run));
-                        self.pump_automations();
-                        return;
-                    }
-                    let m = match r {
-                        Ok(v) => hub_devices::api::ServerMessage::ok(id, v),
-                        Err(e) => hub_devices::api::ServerMessage::err(id, e),
-                    };
-                    self.send(sid, &m.to_text());
-                    self.pump_automations();
-                    return;
-                }
-                if self.api.is_authed(sid)
-                    && let Some(frame) = self.join_refused(&text)
-                {
-                    self.send(sid, &frame);
-                    return;
-                }
-                if self.api.is_authed(sid)
-                    && let Some(frame) = self.remove_stored(&text)
-                {
-                    self.send(sid, &frame);
-                    return;
-                }
-                let ext = self.catalog.as_mut().map(|c| c as &mut dyn ApiExtension<CoordTransport>);
-                for frame in self.api.handle_text_frames(&mut self.engine, sid, &text, now, ext) {
-                    self.deliver(sid, frame, now);
-                }
-                if text.contains("\"definitions/upload\"") || text.contains("\"definitions/delete\"") {
-                    self.registry.definitions_changed(now);
                 }
             }
             Input::Disconnect(sid) => self.drop_session(sid),
@@ -1602,6 +1548,97 @@ impl Runner {
                 JobOut::Import(b) => self.apply_import(*b, now),
             },
             Input::Shutdown => {}
+        }
+    }
+
+    /// A request of an authenticated session. Bulk uploads keep their
+    /// base64 in the frame ([`Head::bulk`]); any other request is parsed
+    /// once, its frame dropped, and routed by its top-level `type`
+    /// ([`Runner::route`]).
+    fn request(&mut self, sid: SessionId, text: String, now: Millis) {
+        #[cfg(feature = "ota")]
+        if let Some(frame) = self.ota.block_data_text(sid, &text) {
+            drop(text);
+            return self.send_owned(sid, frame);
+        }
+        if let Some(c) = self.catalog.as_mut()
+            && let Some((id, r)) = ApiExtension::<CoordTransport>::request_text(c, &mut self.engine, &text, now)
+        {
+            drop(text);
+            return self.send_owned(sid, result(id, r));
+        }
+        let head = match Head::parse(&text) {
+            Ok(head) => head,
+            Err(m) => return self.send_owned(sid, m.into_text()),
+        };
+        drop(text);
+        self.route(sid, head, now);
+    }
+
+    /// Where a request goes, by its `type`: the OTA server, a hook (or an
+    /// optional service this build lacks), the maintenance requests, the
+    /// automations, the app's checks before the engine's own requests,
+    /// then the engine with the catalog.
+    fn route(&mut self, sid: SessionId, head: Head, now: Millis) {
+        let ty = head.ty.as_str();
+        #[cfg(feature = "ota")]
+        if crate::ota::TYPES.contains(&ty) {
+            let frame = self.ota_request(sid, &head, now);
+            return self.send_owned(sid, frame);
+        }
+        if let Some(frame) = self.hook_request(&head) {
+            return self.send_owned(sid, frame);
+        }
+        if admin::TYPES.contains(&ty) {
+            if matches!(ty, "hub/reboot" | "hub/mode/set") {
+                self.registry.flush(&*self.records, &mut self.engine, now, true);
+                self.last.flush(&*self.records, &self.engine, now, true);
+                self.removed.flush(&*self.records, now);
+            }
+            for frame in self.admin_request(sid, &head, now) {
+                self.send_owned(sid, frame);
+            }
+            return;
+        }
+        if ty.starts_with("automations/")
+            && let Some(r) = {
+                self.automations.free_heap = self.cfg.platform.as_ref().and_then(|p| p.data_heap_free());
+                match self.automations_refused(ty) {
+                    Some(e) => Some(Err(e)),
+                    None => self.with_automations(|a, w, clk| a.request(ty, &head.v, w, clk)),
+                }
+            }
+        {
+            // A run waiting for its request action (or deferred behind
+            // one) answers once it goes on, as it did when the result
+            // was known in place.
+            if ty == "automations/run"
+                && let Ok(v) = &r
+                && let Some(run) = v["run"].as_u64().map(|r| r as u32).filter(|r| self.automations.pending(*r))
+            {
+                self.run_answers.push((sid, head.id, run));
+                self.pump_automations();
+                return;
+            }
+            self.send_owned(sid, result(head.id, r));
+            self.pump_automations();
+            return;
+        }
+        if let Some(e) = join_refused(&head.v, &*self.records, &self.cfg) {
+            return self.send_owned(sid, result(head.id, Err(e)));
+        }
+        if ty == "devices/remove"
+            && let Some(frame) = self.remove_stored(&head)
+        {
+            return self.send_owned(sid, frame);
+        }
+        let changed = matches!(ty, "definitions/upload" | "definitions/delete");
+        let ext = self.catalog.as_mut().map(|c| c as &mut dyn ApiExtension<CoordTransport>);
+        for frame in self.api.handle_head(&mut self.engine, sid, head, now, ext) {
+            self.deliver(sid, frame, now);
+        }
+        if changed {
+            self.registry.definitions_changed(now);
         }
     }
 
@@ -1638,30 +1675,16 @@ impl Runner {
         self.engine.network_event(ev);
     }
 
-    /// The refusal frame of a `network/permit_join` from a session
-    /// ([`join_refused`]).
-    fn join_refused(&self, text: &str) -> Option<String> {
-        if !text.contains("\"network/permit_join\"") {
-            return None;
-        }
-        let v: serde_json::Value = serde_json::from_slice(text.as_bytes()).ok()?;
-        let e = join_refused(&v, &*self.records, &self.cfg)?;
-        Some(hub_devices::api::ServerMessage::err(v["id"].as_u64()?, e).to_text())
-    }
-
     /// `devices/remove` of a device the engine lacks whose record is stored
     /// but not loaded (it could not be read or decoded, the engine holds
     /// its limit): `not_found` saying so; with `force` its stored record
     /// and last values are deleted, and it is not imported from the NCP
     /// again unless it is paired again.
     #[inline(never)]
-    fn remove_stored(&mut self, text: &str) -> Option<String> {
-        if !text.contains("\"devices/remove\"") {
-            return None;
-        }
-        let v: serde_json::Value = serde_json::from_slice(text.as_bytes()).ok()?;
-        let (id, device) = (v["id"].as_u64()?, v["device"].as_str()?);
-        if v["type"] != "devices/remove" || v["cancel"] == true || self.engine.device(device).is_some() {
+    fn remove_stored(&mut self, head: &Head) -> Option<String> {
+        let (id, v) = (head.id, &head.v);
+        let device = v["device"].as_str()?;
+        if v["cancel"] == true || self.engine.device(device).is_some() {
             return None;
         }
         let why = self.registry.unloaded_device(device)?;
@@ -1683,24 +1706,20 @@ impl Runner {
         .to_text())
     }
 
-    /// An `ota/*` request (`ota/block_data` read from the text): its
-    /// result frame, `None` for other requests.
+    /// An `ota/*` request's result frame.
     #[cfg(feature = "ota")]
-    fn ota_request(&mut self, sid: SessionId, text: &str, now: Millis) -> Option<String> {
-        if let Some(frame) = self.ota.block_data_text(sid, text) {
-            return Some(frame);
-        }
-        let (id, ty, v) = crate::ota::head(text)?;
+    fn ota_request(&mut self, sid: SessionId, head: &Head, now: Millis) -> String {
+        let (id, ty) = (head.id, head.ty.as_str());
         // A job and a device's policy are network records (see `ota`).
-        if matches!(ty.as_str(), "ota/start" | "ota/devices/policy")
+        if matches!(ty, "ota/start" | "ota/devices/policy")
             && let Some(e) = self.registry_read_only()
         {
-            return Some(hub_devices::api::ServerMessage::err(id, e).to_text());
+            return hub_devices::api::ServerMessage::err(id, e).to_text();
         }
-        Some(match self.ota.request(&mut self.engine, &*self.records, sid, &ty, &v, now) {
+        match self.ota.request(&mut self.engine, &*self.records, sid, ty, &head.v, now) {
             Ok(r) => r.frame(id),
             Err(e) => hub_devices::api::ServerMessage::err(id, e).to_text(),
-        })
+        }
     }
 
     /// The OTA server: client commands, paced responses, persistence and
@@ -1757,32 +1776,19 @@ impl Runner {
         }
     }
 
-    /// A request of a [`RequestHook`]: the result frame, `None` when no
-    /// hook serves it.
-    fn hook_request(&mut self, text: &str) -> Option<String> {
-        // A cheap filter first; then the hook by the request's type (a
-        // prefix may also occur in a field, e.g. `ncp/` in a firmware
-        // chunk's base64).
-        if !self.hooks.iter().any(|h| text.contains(h.prefix())) {
-            return optional_missing(text);
-        }
-        let v: serde_json::Value = serde_json::from_slice(text.as_bytes()).ok()?;
-        let ty = v["type"].as_str()?;
+    /// A request of a [`RequestHook`] (by its type's prefix), or of an
+    /// optional service this build lacks: the result frame; `None` for
+    /// other requests.
+    fn hook_request(&mut self, head: &Head) -> Option<String> {
+        let ty = head.ty.as_str();
         let Some(h) = self.hooks.iter_mut().find(|h| ty.starts_with(h.prefix())) else {
-            return optional_missing(text);
+            return optional_missing(head);
         };
-        let id = v["id"].as_u64()?;
-        Some(
-            match h.request(ty, &v) {
-                Ok(r) => hub_devices::api::ServerMessage::ok(id, r),
-                Err(e) => hub_devices::api::ServerMessage::err(id, e),
-            }
-            .to_text(),
-        )
+        Some(result(head.id, h.request(ty, &head.v)))
     }
 
     /// A maintenance request (`admin`), with what it may need from here.
-    fn admin_request(&mut self, sid: SessionId, head: &admin::Head, now: Millis) -> Vec<String> {
+    fn admin_request(&mut self, sid: SessionId, head: &Head, now: Millis) -> Vec<String> {
         if head.ty.starts_with("network/registry/") {
             return vec![self.registry_request(head, now)];
         }

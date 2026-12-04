@@ -128,27 +128,10 @@ pub const REPLACED_KEPT: usize = 3;
 /// Devices a staged restore accepts.
 pub const MAX_RESTORE_DEVICES: usize = 2000;
 
-/// A request this module handles: `id`, `type` and the whole frame.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Head {
-    /// Request ID.
-    pub id: u64,
-    /// Request type.
-    pub ty: String,
-    /// The frame (parameters are read from it; no serde derives, which
-    /// cost kilobytes of firmware each).
-    pub v: J,
-}
-
-/// The request if its type is one of [`TYPES`].
-pub fn head(text: &str) -> Option<Head> {
-    if !TYPES.iter().any(|t| text.contains(t)) {
-        return None;
-    }
-    let v: J = serde_json::from_slice(text.as_bytes()).ok()?;
-    let ty = v.get("type")?.as_str().filter(|t| TYPES.contains(t))?.to_string();
-    Some(Head { id: v.get("id")?.as_u64()?, ty, v })
-}
+/// A request this module handles (one of [`TYPES`]): `id`, `type` and the
+/// whole frame, parameters read from it (no serde derives, which cost
+/// kilobytes of firmware each).
+pub use hub_devices::api::Head;
 
 /// What a job sends back to the app thread.
 pub enum JobOut {
@@ -2572,13 +2555,5 @@ mod tests {
         let r: J = serde_json::from_str(&h.reply(1, &view, 0, None, 64 * 1024).unwrap()).unwrap();
         let scan = &r["result"]["energy"]["scans"][0];
         assert_eq!((&scan["light"], &scan["channels"][9]), (&json!(true), &json!(40)), "{scan}");
-    }
-
-    #[test]
-    fn heads_only_for_maintenance_types() {
-        assert_eq!(head(r#"{"id": 3, "type": "network/energy_scan"}"#).unwrap().id, 3);
-        assert!(head(r#"{"id": 3, "type": "network/info"}"#).is_none());
-        assert!(head(r#"{"id": 3, "type": "devices/update", "name": "network/reset"}"#).is_none());
-        assert!(head("not json network/reset").is_none());
     }
 }

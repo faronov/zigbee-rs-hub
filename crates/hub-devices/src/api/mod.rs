@@ -48,6 +48,88 @@ impl Frame {
 /// A connection.
 pub type SessionId = u64;
 
+/// A request frame's top level, read once: its `id`, its `type` and the
+/// object itself (handlers read their parameters from it). Requests are
+/// routed by `ty`, never by the frame's text: a method name inside a value
+/// routes nothing, and any JSON encoding of a request (spacing, key order,
+/// escapes) is the same request. No serde derive: an internally tagged
+/// one cost ~66 KB of flash (`messages.rs`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Head {
+    /// Request ID.
+    pub id: u64,
+    /// Request type.
+    pub ty: String,
+    /// The whole object, `id` and `type` included.
+    pub v: J,
+}
+
+impl Head {
+    /// Parses a request frame; a frame that is not one gets its
+    /// `invalid_format` answer, with its `id` when it has one (0
+    /// otherwise).
+    pub fn parse(text: &str) -> Result<Head, ServerMessage> {
+        let bad = |id, m: String| ServerMessage::err(id, ApiError::new("invalid_format", m));
+        let v: J = serde_json::from_slice(text.as_bytes()).map_err(|e| bad(0, e.to_string()))?;
+        Self::of(v).map_err(|(id, m)| bad(id, m))
+    }
+
+    /// The head of a parsed object; `Err` with the `id` (0 without one)
+    /// and why it is not a request.
+    pub fn of(v: J) -> Result<Head, (u64, String)> {
+        if !v.is_object() {
+            return Err((0, "a request is a JSON object".into()));
+        }
+        let id = match &v["id"] {
+            J::Null => return Err((0, "missing field `id`".into())),
+            n => n
+                .as_u64()
+                .ok_or((0, format!("id: {n} is not a request ID")))?,
+        };
+        let ty = match &v["type"] {
+            J::Null => return Err((id, "missing field `type`".into())),
+            t => t
+                .as_str()
+                .ok_or_else(|| (id, format!("type: {t} is not a string")))?
+                .to_string(),
+        };
+        Ok(Head { id, ty, v })
+    }
+
+    /// A bulk upload of type `ty` whose base64 field `key` stays in the
+    /// frame: its head, parsed without the payload, and the payload.
+    /// `None` for another request (by its top-level `type`, and the `key`
+    /// taken out being the top level's), or a payload with escapes (the
+    /// parsed path takes those).
+    pub fn bulk<'a>(text: &'a str, ty: &str, key: &str) -> Option<(Head, &'a str)> {
+        if !text.contains(ty) {
+            return None;
+        }
+        let pat = format!("\"{key}\"");
+        let (a, b) = text.match_indices(&pat).find_map(|(at, _)| {
+            let rest = text[at + pat.len()..]
+                .trim_start()
+                .strip_prefix(':')?
+                .trim_start()
+                .strip_prefix('"')?;
+            let start = text.len() - rest.len();
+            Some((start, start + rest.find('"')?))
+        })?;
+        let data = &text[a..b];
+        if data.contains('\\') {
+            return None;
+        }
+        let mut meta = String::with_capacity(text.len() - data.len());
+        meta.push_str(&text[..a]);
+        meta.push_str(&text[b..]);
+        let v: J = serde_json::from_slice(meta.as_bytes()).ok()?;
+        if v[key] != "" || v["type"] != ty {
+            return None;
+        }
+        Some((Self::of(v).ok()?, data))
+    }
+}
+
 /// Subscriptions one session holds at most (API 1.11): each has its own
 /// snapshot and copy of every event. Another one answers `no_space`; a
 /// `subscribe` with the ID of one it holds replaces that one.
@@ -274,23 +356,6 @@ impl ApiServer {
                 }),
             };
         }
-        // Groups, scenes and bindings (14.9): parsed from the JSON value.
-        if text.contains("groups/") || text.contains("scenes/") || text.contains("bindings/") {
-            if let Ok(raw) = serde_json::from_slice::<J>(text.as_bytes())
-                && let (Some(id), Some(kind)) = (raw["id"].as_u64(), raw["type"].as_str())
-                && (kind.starts_with("groups/")
-                    || kind.starts_with("scenes/")
-                    || kind.starts_with("bindings/"))
-            {
-                hub.deferred = None;
-                let r = hub.zg_request(kind, &raw, now);
-                return self
-                    .answer(hub, s, id, r)
-                    .map(|m| Frame::Text(m.into_text()))
-                    .into_iter()
-                    .collect();
-            }
-        }
         // An extension may take a request from its text (uploads: no copy
         // of the payload in a `Value`).
         let mut ext = ext;
@@ -302,32 +367,54 @@ impl ApiServer {
                 Err(e) => ServerMessage::err(id, e),
             });
         }
-        // Only requests an extension may serve are parsed twice.
+        match Head::parse(text) {
+            Ok(head) => self.handle_head(hub, s, head, now, ext),
+            Err(m) => one(m),
+        }
+    }
+
+    /// A request of an authenticated session, parsed once ([`Head`]):
+    /// groups, scenes and bindings (14.9) from its object, an
+    /// [`ApiExtension`]'s (`catalog/*`, `definitions/fetch`), the others
+    /// typed from its fields ([`Request::from_fields`]). A subscription
+    /// snapshot is left to the caller to render ([`Frame::Snapshot`]).
+    pub fn handle_head<T: ZigbeeTransport>(
+        &mut self,
+        hub: &mut Hub<T>,
+        s: SessionId,
+        head: Head,
+        now: Millis,
+        ext: Option<&mut dyn ApiExtension<T>>,
+    ) -> Vec<Frame> {
+        if !self.is_authed(s) {
+            return Vec::new();
+        }
+        let Head { id, ty, v } = head;
+        if ty.starts_with("groups/") || ty.starts_with("scenes/") || ty.starts_with("bindings/") {
+            hub.deferred = None;
+            let r = hub.zg_request(&ty, &v, now);
+            return self
+                .answer(hub, s, id, r)
+                .map(|m| Frame::Text(m.into_text()))
+                .into_iter()
+                .collect();
+        }
         if let Some(ext) = ext
-            && (text.contains("catalog/") || text.contains("definitions/fetch"))
-            && let Ok(raw) = serde_json::from_slice::<J>(text.as_bytes())
-            && let (Some(id), Some(kind)) = (raw["id"].as_u64(), raw["type"].as_str())
-            && let Some(r) = ext.request(hub, kind, &raw, now)
+            && (ty.starts_with("catalog/") || ty == "definitions/fetch")
+            && let Some(r) = ext.request(hub, &ty, &v, now)
         {
             return one(match r {
                 Ok(v) => ServerMessage::ok(id, v),
                 Err(e) => ServerMessage::err(id, e),
             });
         }
-        let env: Envelope = match serde_json::from_slice(text.as_bytes()) {
-            Ok(e) => e,
-            Err(e) => {
-                let id = serde_json::from_slice::<J>(text.as_bytes())
-                    .ok()
-                    .and_then(|v| v["id"].as_u64())
-                    .unwrap_or(0);
-                return one(ServerMessage::err(
-                    id,
-                    ApiError::new("invalid_format", e.to_string()),
-                ));
-            }
+        let J::Object(m) = v else {
+            unreachable!("a Head is an object")
         };
-        self.handle_frames(hub, s, env, now)
+        match Request::from_fields(m) {
+            Ok(request) => self.handle_frames(hub, s, Envelope { id, request }, now),
+            Err(e) => one(ServerMessage::err(id, ApiError::new("invalid_format", e))),
+        }
     }
 
     /// Handles one typed request.
@@ -1269,8 +1356,8 @@ impl ApiServer {
 }
 
 /// Requests served outside the engine (the application's catalog store:
-/// `catalog/*`, `definitions/fetch`). Asked first for every request of an
-/// authenticated session; `None` = not handled here.
+/// `catalog/*`, `definitions/fetch`): asked for those types; `None` = not
+/// handled here.
 pub trait ApiExtension<T: ZigbeeTransport> {
     /// Handles request `kind`; `req` is the whole request object.
     fn request(
@@ -1281,9 +1368,9 @@ pub trait ApiExtension<T: ZigbeeTransport> {
         now: Millis,
     ) -> Option<Result<J, ApiError>>;
 
-    /// Handles a request from its text before any parsing (`None`: not
-    /// this extension's, or not handled this way); returns the request id
-    /// and the result.
+    /// Handles a request from its text before any parsing (a bulk upload,
+    /// [`Head::bulk`]; `None`: not this extension's, or not handled this
+    /// way); returns the request id and the result.
     fn request_text(
         &mut self,
         _hub: &mut Hub<T>,

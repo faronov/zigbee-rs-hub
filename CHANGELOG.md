@@ -49,6 +49,15 @@ install instructions and the list of merged pull requests. A pre-release
   and the largest block. API 1.11, additive: `heap.psram_fallback`
   {`count`, `bytes`}, the Rust allocations PSRAM could not take, counted
   without a log line.
+- **Requests are routed by their parsed `type`, read once.** The hub
+  picked some request families out of the frame's text (groups, scenes
+  and bindings, network and hub maintenance, automations, OTA, the
+  optional services): an escaped `type` (`"groups\/list"`) missed them,
+  and a frame was parsed again by each. Now every request of an
+  authenticated session is parsed once and goes where its top-level
+  `type` says; a method name inside a value routes nothing, and errors
+  keep the request's `id`. Bulk uploads keep their base64 in the frame.
+  docs/device-support.md 14.1.
 - **Clients' requests and the Linux daemon's queues are bounded in
   bytes.** A client that sends requests faster than the hub handles them
   no longer grows the hub's memory: room for a request is reserved before

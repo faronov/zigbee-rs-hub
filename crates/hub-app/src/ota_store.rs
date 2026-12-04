@@ -251,19 +251,13 @@ impl StoreState {
 /// `ota/upload/chunk` taken from the request text: decoded into a stack
 /// buffer, no `Value` copy (`None`: the generic path).
 pub fn upload_chunk_text(ota: &mut Ota, text: &str) -> Option<(u64, Result<String, ApiError>)> {
-    use hub_ota::json::{base64_decode_into, base64_len, string_span, uint_field};
-    if !text.contains("\"ota/upload/chunk\"") {
-        return None;
-    }
-    let (a, b) = string_span(text, "data")?;
-    let data = &text[a..b];
-    if data.contains('\\') {
-        return None;
-    }
-    let id = uint_field(text, "id")?;
+    use hub_ota::json::{base64_decode_into, base64_len};
+    let (head, data) = hub_devices::api::Head::bulk(text, "ota/upload/chunk", "data")?;
+    let id = head.id;
+    let num = |k: &str| head.v[k].as_u64();
     let r = (|| {
-        let upload = uint_field(text, "upload").and_then(|n| u16::try_from(n).ok()).ok_or_else(|| err("invalid_value", "upload"))?;
-        let offset = uint_field(text, "offset").and_then(|n| u32::try_from(n).ok()).ok_or_else(|| err("invalid_value", "offset"))?;
+        let upload = num("upload").and_then(|n| u16::try_from(n).ok()).ok_or_else(|| err("invalid_value", "upload"))?;
+        let offset = num("offset").and_then(|n| u32::try_from(n).ok()).ok_or_else(|| err("invalid_value", "offset"))?;
         let n = base64_len(data).map_err(|e| err("invalid_format", format!("data: {e}")))?;
         if n > CHUNK_MAX {
             return Err(err("invalid_value", format!("chunks of at most {CHUNK_MAX} B")));
