@@ -123,6 +123,39 @@ class StackCheckTests(unittest.TestCase):
         self.assertIn(f"main: worst path {48 + 0x400 + 0xB00 + 0xAD0 + 0x550} B, budget 7168 B", text)
         self.assertIn("TOO DEEP", text)
 
+    def apply_dyn(self, g, dyn=(), dyn_if=()):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = sc.apply_dyn(g, list(dyn), [list(x) for x in dyn_if])
+        return rc, out.getvalue()
+
+    def test_each_dyn_pattern_must_match_a_closure_of_its_own(self):
+        g = sc.Graph.parse(DIS.splitlines())
+        # One pattern matching does not cover another that matches nothing
+        # (an image with two backends: a renamed one's path would be lost).
+        rc, text = self.apply_dyn(g, ["app::hub::start=EzspHost<T,C>::new&spawn_boxed", "app::hub::start=RenamedHost::new&spawn_boxed"])
+        self.assertEqual(rc, 2)
+        self.assertIn("no closure loads RenamedHost::new&spawn_boxed", text)
+        rc, text = self.apply_dyn(g, ["app::no_such_caller=EzspHost<T,C>::new"])
+        self.assertEqual(rc, 2)
+        self.assertIn("not in the ELF", text)
+
+    def test_dyn_if_is_required_when_its_backend_is_in_the_image_and_skipped_otherwise(self):
+        g = sc.Graph.parse(DIS.splitlines())
+        rc, text = self.apply_dyn(g, dyn_if=[("hub_ezsp::host", "app::hub::start=EzspHost<T,C>::new&spawn_boxed"),
+                                             ("hub_znp::", "app::hub::start=ZnpHost::new&spawn_boxed")])
+        self.assertEqual(rc, 0, text)
+        self.assertIn("not in this image", text)
+        self.assertIn(g.find("core::ops::function::FnOnce::call_once{{vtable.shim}}")[0], g.callees[g.find("app::hub::start")[0]])
+        # The backend is linked but its closure no longer matches: fail.
+        rc, text = self.apply_dyn(sc.Graph.parse(DIS.splitlines()), dyn_if=[("hub_ezsp::host", "app::hub::start=EzspHost<T,C>::new&renamed_spawn")])
+        self.assertEqual(rc, 2)
+        self.assertIn("although the image has 'hub_ezsp::host'", text)
+        # No condition holds at all (every backend renamed): fail too.
+        rc, text = self.apply_dyn(sc.Graph.parse(DIS.splitlines()), dyn_if=[("hub_znp::", "app::hub::start=ZnpHost::new")])
+        self.assertEqual(rc, 2)
+        self.assertIn("none of the conditions holds", text)
+
     def test_within_budget_passes_and_a_missing_root_fails(self):
         g = sc.Graph.parse(DIS.splitlines())
         rc, text = run(g, [("console", 1024, 0, "app::console")])

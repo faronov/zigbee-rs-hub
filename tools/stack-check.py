@@ -19,9 +19,14 @@ thread's stack), the panic, abort and out-of-memory paths (the boot ends
 there) and calls through a vtable, which the disassembly does not show.
 `--dyn CALLER=PATTERN` adds such calls back: edges from CALLER to every
 `FnOnce` vtable shim that loads a function whose name contains PATTERN
-(`A&B`: one with A and one with B). The gateway's hub start needs it:
-`App::start_backend` starts the backend's coordinator through a
-`Box<dyn FnOnce>` closure. Recursion counts one level.
+(`A&B`: one with A and one with B). Each pattern must match a closure,
+else the check fails (exit 2): a pattern that no longer matches the code
+would drop its path silently. `--dyn-if WHEN CALLER=PATTERN` is the same,
+required only when a function's name contains WHEN (a backend the image
+links), skipped otherwise; at least one WHEN must hold. The gateway's hub
+start needs them: `App::start_backend` starts the backend's coordinator
+through a `Box<dyn FnOnce>` closure, one per backend in the image.
+Recursion counts one level.
 
 objdump prints some functions undecoded, as data, following the ELF's
 `.xt.prop` table (0.5.0's `Backend::ezsp` among them): the ELF is copied
@@ -30,10 +35,12 @@ without `.xt.prop` and `.xt.lit` first (`objcopy`, found next to objdump).
     tools/stack-check.py <xtensa objdump> <elf> \\
         --task main=8192:main_task \\
         --task hub-start=12288:zrh_gateway::hub::start_thread \\
-        --dyn 'zrh_gateway::hub::start_app=hub_coord::watchdog::Watchdog::start&spawn_boxed'
+        --dyn-if 'EzspCoordinator as hub_coord::coord::Coordinator' \\
+            'zrh_gateway::hub::start_app=hub_ezsp::&hub_coord::watchdog::Watchdog::start'
 
 Exit 1 when a task's worst path does not fit, 2 when a root or a caller
-is missing (inlined: it needs `#[inline(never)]`).
+is missing (inlined: it needs `#[inline(never)]`) or a required `--dyn`
+pattern matches no closure.
 """
 
 import argparse
@@ -236,6 +243,38 @@ def disassemble(objdump, elf):
     return out.splitlines()
 
 
+def apply_dyn(g, dyn, dyn_if):
+    """Adds the `--dyn` edges (each required) and the `--dyn-if` ones
+    (required when their condition holds, at least one condition must).
+    0, or 2 when a caller is missing or a required pattern matches no
+    closure: the pattern no longer matches the code, and the check would
+    pass without the path it stands for (one pattern per backend: an image
+    with two backends has two closures, and one matching must not hide the
+    other's)."""
+    specs = [(None, d) for d in dyn] + [(when, d) for when, d in dyn_if]
+    held = 0
+    for when, d in specs:
+        caller, _, pattern = d.partition("=")
+        if when is not None:
+            if not any(when in n for n in g.name.values()):
+                print(f"dyn: {pattern}: not in this image (no function with {when!r})")
+                continue
+            held += 1
+        if not g.find(caller):
+            print(f"--dyn: caller {caller} not in the ELF (inlined? mark it #[inline(never)])")
+            return 2
+        shims = g.add_dyn(caller, pattern)
+        print(f"dyn: {caller} -> {len(shims)} closure(s) loading {pattern}: " + ", ".join(f"{s:08x} ({g.frame[s]} B)" for s in shims))
+        if not shims:
+            why = f" although the image has {when!r}" if when is not None else ""
+            print(f"--dyn: no closure loads {pattern}{why}: the pattern no longer matches the code")
+            return 2
+    if dyn_if and not held:
+        print("--dyn-if: none of the conditions holds (" + ", ".join(repr(w) for w, _ in dyn_if) + "): renamed code?")
+        return 2
+    return 0
+
+
 def parse_task(spec):
     try:
         name, rest = spec.split("=", 1)
@@ -275,28 +314,20 @@ def main(argv=None):
     p.add_argument("objdump")
     p.add_argument("elf")
     p.add_argument("--task", action="append", type=parse_task, default=[], metavar="NAME=SIZE[/RESERVE]:ROOT")
-    p.add_argument("--dyn", action="append", default=[], metavar="CALLER=PATTERN")
+    p.add_argument("--dyn", action="append", default=[], metavar="CALLER=PATTERN",
+                   help="calls through a vtable: CALLER to the closures loading PATTERN (each must match)")
+    p.add_argument("--dyn-if", action="append", default=[], nargs=2, metavar=("WHEN", "CALLER=PATTERN"),
+                   help="as --dyn, required when a function's name contains WHEN (a backend in the image), "
+                        "skipped otherwise; at least one WHEN must hold")
     p.add_argument("--reserve", type=int, default=1024, help="bytes of each stack not for frames (default 1024)")
     p.add_argument("--exclude", action="append", default=[], help="also not followed (a function's name, or a path prefix ending in ::)")
     p.add_argument("--show", type=int, default=30, help="path entries shown")
     p.add_argument("--frames", type=int, default=0, help="also list the N largest frames")
     a = p.parse_args(argv)
     g = Graph.parse(disassemble(a.objdump, a.elf))
-    found = {}
-    for d in a.dyn:
-        caller, _, pattern = d.partition("=")
-        if not g.find(caller):
-            print(f"--dyn: caller {caller} not in the ELF (inlined? mark it #[inline(never)])")
-            return 2
-        shims = g.add_dyn(caller, pattern)
-        found[caller] = found.get(caller, 0) + len(shims)
-        print(f"dyn: {caller} -> {len(shims)} closure(s) loading {pattern}: " + ", ".join(f"{s:08x} ({g.frame[s]} B)" for s in shims))
-    # Each caller's patterns together must find a closure: else they no
-    # longer match the code and the check would miss its deepest path.
-    for caller, n in found.items():
-        if n == 0:
-            print(f"--dyn: no closure for {caller} matches its patterns (renamed code?)")
-            return 2
+    rc = apply_dyn(g, a.dyn, a.dyn_if)
+    if rc:
+        return rc
     if a.frames:
         print(f"largest frames:")
         for f, n in sorted(((g.frame[x], g.name[x]) for x in g.name), reverse=True)[: a.frames]:
