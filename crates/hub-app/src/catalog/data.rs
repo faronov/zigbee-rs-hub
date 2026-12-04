@@ -74,7 +74,9 @@ impl MemData {
         if len < size as u64 {
             use io::{Seek, Write};
             f.seek(io::SeekFrom::Start(len))?;
-            f.write_all(&vec![0xFF; size as usize - len as usize])?;
+            // The buffer's rest is still erased: written from it (no second
+            // buffer of up to the partition's size).
+            f.write_all(&m.bytes_mut()[len as usize..])?;
         }
         m.file = Some(f);
         Ok(m)
@@ -177,5 +179,67 @@ impl AreaWriter {
         f.write(self.offset + self.written, data)?;
         self.written = end;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A file of the test's own next to the test binary (in the target
+    /// directory), removed when dropped.
+    struct TestFile(std::path::PathBuf);
+
+    impl TestFile {
+        fn new(name: &str, content: Option<&[u8]>) -> Self {
+            let dir = std::env::current_exe().unwrap().parent().unwrap().to_path_buf();
+            let path = dir.join(format!("hub-app-memdata-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_file(&path);
+            if let Some(c) = content {
+                std::fs::write(&path, c).unwrap();
+            }
+            Self(path)
+        }
+    }
+
+    impl Drop for TestFile {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    /// A partition file opened when missing, empty, short, full or longer:
+    /// what it held is read, the rest is erased (`0xFF`) in RAM and in the
+    /// file, which is grown to the size (never shrunk), and kept across a
+    /// write and a reopen.
+    #[test]
+    fn a_partition_file_is_read_and_grown_erased() {
+        const SIZE: u32 = 3 * SECTOR;
+        let held: Vec<u8> = (0..SIZE as usize).map(|i| [0x00, 0xFF, 0x5A, i as u8][i % 4]).collect();
+        let cases: [(&str, Option<&[u8]>); 5] = [
+            ("missing", None),
+            ("empty", Some(&[])),
+            ("short", Some(&held[..1000])),
+            ("full", Some(&held)),
+            ("longer", Some(&[0x11; SIZE as usize + 10])),
+        ];
+        for (name, content) in cases {
+            let file = TestFile::new(name, content);
+            let had = content.map_or(0, <[u8]>::len).min(SIZE as usize);
+            let mut want = vec![0xFF; SIZE as usize];
+            want[..had].copy_from_slice(&content.unwrap_or_default()[..had]);
+            let mut m = MemData::file(&file.0, SIZE).unwrap();
+            assert!(m.map(0, SIZE) == &want[..], "{name}: in RAM");
+            let on_disk = std::fs::read(&file.0).unwrap();
+            let len = content.map_or(0, <[u8]>::len).max(SIZE as usize);
+            assert_eq!(on_disk.len(), len, "{name}");
+            assert!(on_disk[..SIZE as usize] == want[..], "{name}: in the file");
+            // Written through and read again.
+            m.write(SIZE - 4, &[0x0F; 4]).unwrap();
+            drop(m);
+            want[SIZE as usize - 4..].iter_mut().for_each(|b| *b &= 0x0F);
+            let m = MemData::file(&file.0, SIZE).unwrap();
+            assert!(m.map(0, SIZE) == &want[..], "{name}: reopened");
+        }
     }
 }

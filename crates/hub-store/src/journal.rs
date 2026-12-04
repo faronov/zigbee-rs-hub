@@ -83,6 +83,8 @@ const COMMITTED: u8 = 0x00;
 /// Values up to this many bytes are one record (in the next sector when
 /// the head sector has no room for it).
 const SPLIT_MIN: u32 = 512;
+/// Bytes read at a time when the erased end of a sector is checked.
+const SCAN_PIECE: usize = 256;
 /// The share of the ring (less the sectors kept free) the records may fill,
 /// in percent: compacting a fuller ring copies almost whole sectors to free
 /// a little.
@@ -283,10 +285,17 @@ impl<F: Flash> Journal<F> {
                 // Written into only if the rest is erased too: a bit a
                 // write cannot set (an erase cut short, foreign data) under
                 // a record's commit byte makes a record whose write failed
-                // read as committed.
-                let mut rest = vec![0u8; (self.size - off) as usize];
-                flash.read(base + off, &mut rest)?;
-                let erased = rest.iter().all(|b| *b == 0xFF);
+                // read as committed. Read in pieces (no buffer of the
+                // sector's rest), up to the first byte not erased.
+                let mut piece = [0u8; SCAN_PIECE];
+                let mut at = off + 4;
+                let mut erased = true;
+                while erased && at < self.size {
+                    let n = (self.size - at).min(SCAN_PIECE as u32) as usize;
+                    flash.read(base + at, &mut piece[..n])?;
+                    erased = piece[..n].iter().all(|b| *b == 0xFF);
+                    at += n as u32;
+                }
                 return Ok((out, (!damaged && erased).then_some(off)));
             }
             let total = pad4(RECORD_OVERHEAD + u32::from(len));
@@ -1792,6 +1801,33 @@ mod tests {
         let state = j.state().clone();
         let j = Journal::open(j.into_flash()).unwrap();
         assert_eq!(j.state(), &state);
+    }
+
+    /// The erased end of a sector is read in pieces, to its last byte: a
+    /// bit cleared anywhere in it (the end or the start of a piece, the
+    /// sector's last byte) closes the sector; none, and the next record
+    /// goes there.
+    #[test]
+    fn the_erased_end_is_checked_to_the_sectors_last_byte() {
+        // The head after one device record: 16 + 24; its pieces from 44.
+        let first = 40 + 4 + SCAN_PIECE as u32;
+        for cleared in [None, Some(first - 1), Some(first), Some(4095)] {
+            let mut j = Journal::open(MemFlash::new(4, 4096)).unwrap();
+            j.commit(Change::Device(dev(1))).unwrap();
+            assert_eq!(j.head, Some((0, 40)));
+            let mut flash = j.into_flash();
+            if let Some(at) = cleared {
+                flash.write(at, &[0x7F]).unwrap();
+            }
+            let mut j = Journal::open(flash).unwrap();
+            assert_eq!(j.head.is_some(), cleared.is_none(), "{cleared:?}");
+            j.commit(Change::Device(dev(2))).unwrap();
+            assert_eq!(j.head_seq > 1, cleared.is_some(), "{cleared:?}");
+            let state = j.state().clone();
+            let j = Journal::open(j.into_flash()).unwrap();
+            assert_eq!(j.state(), &state, "{cleared:?}");
+            assert_eq!(j.state().devices.len(), 2);
+        }
     }
 
     #[test]
