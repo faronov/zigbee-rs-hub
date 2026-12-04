@@ -913,7 +913,8 @@ stack from its measured high water, fewer HTTP sockets.
 
 **PSRAM (2 MB)**: `hub_core::resources` gives a 2 MB board the same
 limits as any PSRAM size (7 HTTP sockets with LRU purge, 128 KiB queued per
-WebSocket client and 384 KiB in all, 8 KiB snapshot pieces, the built-in
+WebSocket client and 384 KiB in all, 64 KiB and 160 KiB of requests waiting
+for the application, 8 KiB snapshot pieces, the built-in
 catalog, MQTT queue 64 KiB and device model 256 KiB, 4 OTA streams); the
 worst case fits with margin:
 
@@ -921,11 +922,11 @@ worst case fits with margin:
 |---|---:|
 | Application baseline: definitions, decoded example catalog (~90 KB), registry (S3 SuperMini 2 MB, measured) | ~160 |
 | Devices: ~2–3.4 KB per device in the registry and models | 100 devices: ≤ 350 |
-| WebSocket queues (≤ 128 KB per client, ≤ 384 KB total) | ≤ 384 |
+| WebSocket queues (≤ 128 KB per client, ≤ 384 KB total; requests ≤ 64 KB per client, ≤ 160 KB total) | ≤ 544 |
 | MQTT queue (≤ 64 KB) and device model (≤ 256 KB) | ≤ 320 |
 | Wi-Fi/lwIP dynamic buffers | 30–100 |
 | HTTP/OTA/self-update chunks (4 KiB), OTA streams (fixed, ≤ 4), snapshot pieces (8 KB) | < 64 |
-| **Worst case** | **≈ 1 280 of 2 048** |
+| **Worst case** | **≈ 1 440 of 2 048** |
 
 ## First flash of the lab unit (esprom, USB)
 

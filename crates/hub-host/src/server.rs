@@ -16,6 +16,15 @@
 //! [`ServerOptions::max_message`] closes the session (1009) before it is
 //! buffered.
 //!
+//! Queues are bounded in bytes (`Resources::HOST`). A request read while
+//! the app has no room for it ([`App::reserve`]) waits on its connection
+//! (the next is not read meanwhile: TCP holds the client back). Frames to
+//! a client are counted until written: one that falls
+//! [`ServerOptions::max_queued`] behind, or that would take the server
+//! past [`ServerOptions::max_queued_total`], is closed (1013 "too far
+//! behind") and subscribes again; a subscription snapshot goes as the
+//! fragments of one message, each made once the earlier ones are written.
+//!
 //! Home Assistant ingress ([`ServerOptions::trusted_proxy`]): a WebSocket
 //! upgrade that carries `X-Ingress-Path` and comes from the Supervisor's
 //! proxy address is authenticated already (Home Assistant checked its
@@ -32,8 +41,10 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use hub_app::{App, SessionSink};
-use tungstenite::protocol::frame::coding::CloseCode;
+use hub_app::{App, Pieces, SessionSink};
+use hub_core::resources::{HOST_MAX_MESSAGE, Resources};
+use tungstenite::protocol::frame::Frame;
+use tungstenite::protocol::frame::coding::{CloseCode, Data, OpCode};
 use tungstenite::protocol::{CloseFrame, WebSocketConfig};
 use tungstenite::{Message, WebSocket};
 
@@ -65,6 +76,14 @@ pub struct ServerOptions {
     pub max_message: usize,
     /// A WebSocket peer that takes no frame for this long is dropped.
     pub write_timeout: Duration,
+    /// Bytes of frames queued to one WebSocket client and not written yet;
+    /// a client that falls further behind is closed (1013). A single
+    /// message to a client with nothing queued always goes.
+    pub max_queued: usize,
+    /// The same for all clients together.
+    pub max_queued_total: usize,
+    /// Size of the pieces a subscription snapshot is sent in.
+    pub snapshot_piece: usize,
 }
 
 impl Default for ServerOptions {
@@ -76,9 +95,42 @@ impl Default for ServerOptions {
             max_per_ip: 16,
             head_timeout: Duration::from_secs(5),
             auth_timeout: Duration::from_secs(10),
-            max_message: 64 * 1024,
+            max_message: HOST_MAX_MESSAGE,
             write_timeout: Duration::from_secs(30),
+            max_queued: Resources::HOST.ws_client_bytes,
+            max_queued_total: Resources::HOST.ws_total_bytes,
+            snapshot_piece: Resources::HOST.snapshot_chunk_bytes,
         }
+    }
+}
+
+/// Bytes a queued frame costs besides its text (the channel slot, the
+/// message).
+const FRAME_OVERHEAD: usize = 64;
+
+/// The WebSocket clients' queues of a server ([`run_with`]).
+#[derive(Debug, Default)]
+pub struct ServerStats {
+    queued: AtomicUsize,
+    high_water: AtomicUsize,
+    behind: AtomicUsize,
+}
+
+impl ServerStats {
+    /// Bytes queued to all clients and not written yet.
+    pub fn queued(&self) -> usize {
+        self.queued.load(Ordering::Relaxed)
+    }
+
+    /// The most that was ever queued.
+    pub fn high_water(&self) -> usize {
+        self.high_water.load(Ordering::Relaxed)
+    }
+
+    /// Clients closed for falling behind (their queue, or the app's
+    /// frames held behind their snapshot).
+    pub fn closed_behind(&self) -> usize {
+        self.behind.load(Ordering::Relaxed)
     }
 }
 
@@ -303,38 +355,147 @@ fn http_page(
 
 /// What the app hands a connection's thread.
 enum Out {
-    Text(String),
+    /// A whole message.
+    Text(Queued),
+    /// A fragment of a message: whether it opens it, whether it ends it.
+    Piece(Queued, bool, bool),
     Ping,
     Close,
+}
+
+/// A connection, as its thread and the app's sink see it.
+struct Conn {
+    /// Bytes queued to it and not written yet.
+    queued: AtomicUsize,
+    /// Its thread still runs.
+    open: AtomicBool,
+    /// It fell behind, or the app dropped its session: what is queued
+    /// is discarded and it is closed.
+    closing: AtomicBool,
+}
+
+/// A frame's text, counted in its connection's and the server's queue
+/// until it is dropped: written, discarded, or left in the channel of a
+/// connection that ended.
+struct Queued {
+    text: String,
+    cost: usize,
+    conn: Arc<Conn>,
+    stats: Arc<ServerStats>,
+}
+
+impl Queued {
+    fn take(mut self) -> String {
+        std::mem::take(&mut self.text)
+    }
+}
+
+impl Drop for Queued {
+    fn drop(&mut self) {
+        self.conn.queued.fetch_sub(self.cost, Ordering::Relaxed);
+        self.stats.queued.fetch_sub(self.cost, Ordering::Relaxed);
+    }
 }
 
 /// The app's end of a WebSocket connection.
 struct Sink {
     tx: mpsc::Sender<Out>,
-    open: Arc<AtomicBool>,
+    conn: Arc<Conn>,
+    stats: Arc<ServerStats>,
+    max_queued: usize,
+    max_total: usize,
+    piece: usize,
+}
+
+impl Sink {
+    /// Queues a frame without waiting; a client with frames queued that
+    /// this one would take over its or the server's budget is closed.
+    fn queue(&mut self, text: String, piece: Option<(bool, bool)>) -> bool {
+        if self.conn.closing.load(Ordering::Relaxed) {
+            return false;
+        }
+        let cost = text.len() + FRAME_OVERHEAD;
+        let mine = self.conn.queued.fetch_add(cost, Ordering::Relaxed);
+        let total = self.stats.queued.fetch_add(cost, Ordering::Relaxed);
+        let q = Queued {
+            text,
+            cost,
+            conn: self.conn.clone(),
+            stats: self.stats.clone(),
+        };
+        if mine == 0 || (mine + cost <= self.max_queued && total + cost <= self.max_total) {
+            self.stats
+                .high_water
+                .fetch_max(total + cost, Ordering::Relaxed);
+        } else {
+            drop(q);
+            log::warn!("ws: a client {mine} B behind ({total} B queued in all), closing it");
+            self.close();
+            return false;
+        }
+        let out = match piece {
+            None => Out::Text(q),
+            Some((first, last)) => Out::Piece(q, first, last),
+        };
+        self.tx.send(out).is_ok()
+    }
 }
 
 impl SessionSink for Sink {
     fn send(&mut self, text: &str) -> bool {
-        self.tx.send(Out::Text(text.to_string())).is_ok()
+        self.queue(text.to_string(), None)
     }
     fn send_owned(&mut self, text: String) -> bool {
-        self.tx.send(Out::Text(text)).is_ok()
+        self.queue(text, None)
     }
     fn alive(&self) -> bool {
-        self.open.load(Ordering::Relaxed)
+        self.conn.open.load(Ordering::Relaxed)
     }
     fn keepalive(&mut self) -> bool {
         self.tx.send(Out::Ping).is_ok()
     }
-    fn close(&mut self) {
-        let _ = self.tx.send(Out::Close);
+    fn pieces(&self) -> Option<Pieces> {
+        Some(Pieces {
+            size: self.piece,
+            backlog: (self.max_queued / 2).saturating_sub(self.piece),
+            held: self.max_queued,
+        })
     }
+    fn backlog(&self) -> usize {
+        self.conn.queued.load(Ordering::Relaxed)
+    }
+    fn send_piece(&mut self, text: String, first: bool, last: bool) -> bool {
+        self.queue(text, Some((first, last)))
+    }
+    fn close(&mut self) {
+        // The app drops a connected client's session when it fell behind.
+        if !self.conn.closing.swap(true, Ordering::Relaxed)
+            && self.conn.open.load(Ordering::Relaxed)
+        {
+            self.stats.behind.fetch_add(1, Ordering::Relaxed);
+            let _ = self.tx.send(Out::Close);
+        }
+    }
+}
+
+/// Closes a WebSocket with `code` and `reason` (best effort).
+fn close_ws<S: Read + Write>(ws: &mut WebSocket<S>, code: CloseCode, reason: &str) {
+    let _ = ws.close(Some(CloseFrame {
+        code,
+        reason: reason.into(),
+    }));
+    let _ = ws.flush();
 }
 
 /// One connection: the web UI, or text frames to the app and the app's
 /// frames back.
-fn connection(app: App, mut stream: TcpStream, opts: &ServerOptions, stop: &AtomicBool) {
+fn connection(
+    app: App,
+    mut stream: TcpStream,
+    opts: &ServerOptions,
+    stop: &AtomicBool,
+    stats: &Arc<ServerStats>,
+) {
     let deadline = Instant::now() + opts.head_timeout;
     let peer = stream
         .peer_addr()
@@ -393,10 +554,18 @@ fn connection(app: App, mut stream: TcpStream, opts: &ServerOptions, stop: &Atom
         .stream()
         .set_read_timeout(Some(Duration::from_millis(20)));
     let (tx, rx) = mpsc::channel::<Out>();
-    let open = Arc::new(AtomicBool::new(true));
+    let conn = Arc::new(Conn {
+        queued: AtomicUsize::new(0),
+        open: AtomicBool::new(true),
+        closing: AtomicBool::new(false),
+    });
     let sink = Box::new(Sink {
         tx,
-        open: open.clone(),
+        conn: conn.clone(),
+        stats: stats.clone(),
+        max_queued: opts.max_queued,
+        max_total: opts.max_queued_total,
+        piece: opts.snapshot_piece,
     });
     let Some(sid) = (if trusted {
         app.connect_trusted(sink)
@@ -411,53 +580,76 @@ fn connection(app: App, mut stream: TcpStream, opts: &ServerOptions, stop: &Atom
     );
     let mut authed = trusted;
     let auth_by = Instant::now() + opts.auth_timeout;
+    // A request the app had no room for: it goes first, before more is read.
+    let mut waiting: Option<String> = None;
     'conn: loop {
         if stop.load(Ordering::Relaxed) {
             // What the app answered last (a `hub/reboot`) goes first.
-            while let Ok(Out::Text(frame)) = rx.try_recv() {
-                let _ = ws.send(Message::text(frame));
+            while let Ok(Out::Text(q)) = rx.try_recv() {
+                let _ = ws.send(Message::text(q.take()));
             }
-            let _ = ws.close(Some(CloseFrame {
-                code: CloseCode::Away,
-                reason: "the hub stops".into(),
-            }));
-            let _ = ws.flush();
+            close_ws(&mut ws, CloseCode::Away, "the hub stops");
             break;
         }
-        match ws.read() {
-            Ok(Message::Text(t)) => app.text(sid, t.to_string()),
-            Ok(Message::Close(_)) => break,
-            Ok(_) => {}
-            Err(e) if timed_out(&e) => {}
-            Err(tungstenite::Error::Capacity(e)) => {
-                log::warn!("ws {peer}: {e}");
-                let _ = ws.close(Some(CloseFrame {
-                    code: CloseCode::Size,
-                    reason: "message too long".into(),
-                }));
-                let _ = ws.flush();
-                break;
+        if let Some(t) = waiting.take() {
+            match app.reserve(sid, t.len()) {
+                Some(room) => {
+                    if !app.text_reserved(room, t) {
+                        break;
+                    }
+                }
+                None => {
+                    waiting = Some(t);
+                    thread::sleep(Duration::from_millis(5));
+                }
             }
-            Err(e) => {
-                log::info!("ws {peer}: {e}");
-                break;
+        } else {
+            match ws.read() {
+                Ok(Message::Text(t)) => {
+                    let t = t.to_string();
+                    match app.reserve(sid, t.len()) {
+                        Some(room) => {
+                            if !app.text_reserved(room, t) {
+                                break;
+                            }
+                        }
+                        None => waiting = Some(t),
+                    }
+                }
+                Ok(Message::Close(_)) => break,
+                Ok(_) => {}
+                Err(e) if timed_out(&e) => {}
+                Err(tungstenite::Error::Capacity(e)) => {
+                    log::warn!("ws {peer}: {e}");
+                    close_ws(&mut ws, CloseCode::Size, "message too long");
+                    break;
+                }
+                Err(e) => {
+                    log::info!("ws {peer}: {e}");
+                    break;
+                }
             }
         }
         while let Ok(out) = rx.try_recv() {
+            // Behind, or dropped by the app: the rest is discarded.
+            let closing = conn.closing.load(Ordering::Relaxed);
             let sent = match out {
-                Out::Text(frame) => {
+                Out::Text(_) | Out::Piece(..) if closing => continue,
+                Out::Text(q) => {
+                    let frame = q.take();
                     if !authed && auth_ok(&frame) {
                         authed = true;
                     }
                     ws.send(Message::text(frame))
                 }
+                Out::Piece(q, first, last) => {
+                    let kind = if first { Data::Text } else { Data::Continue };
+                    let frame = Frame::message(q.take().into_bytes(), OpCode::Data(kind), last);
+                    ws.send(Message::Frame(frame))
+                }
                 Out::Ping => ws.send(Message::Ping(Vec::new().into())),
                 Out::Close => {
-                    let _ = ws.close(Some(CloseFrame {
-                        code: CloseCode::Again,
-                        reason: "too far behind".into(),
-                    }));
-                    let _ = ws.flush();
+                    close_ws(&mut ws, CloseCode::Again, "too far behind");
                     break 'conn;
                 }
             };
@@ -471,15 +663,11 @@ fn connection(app: App, mut stream: TcpStream, opts: &ServerOptions, stop: &Atom
                 "ws {peer}: not authenticated within {:?}",
                 opts.auth_timeout
             );
-            let _ = ws.close(Some(CloseFrame {
-                code: CloseCode::Policy,
-                reason: "authentication timed out".into(),
-            }));
-            let _ = ws.flush();
+            close_ws(&mut ws, CloseCode::Policy, "authentication timed out");
             break;
         }
     }
-    open.store(false, Ordering::Relaxed);
+    conn.open.store(false, Ordering::Relaxed);
     app.disconnect(sid);
     log::info!("ws {peer}: closed");
 }
@@ -507,6 +695,18 @@ pub fn run(
     stop: Arc<AtomicBool>,
     until: Option<Instant>,
 ) -> io::Result<()> {
+    run_with(app, listener, opts, stop, until, Arc::default())
+}
+
+/// [`run`], counting the WebSocket clients' queues in `stats`.
+pub fn run_with(
+    app: &App,
+    listener: TcpListener,
+    opts: ServerOptions,
+    stop: Arc<AtomicBool>,
+    until: Option<Instant>,
+    stats: Arc<ServerStats>,
+) -> io::Result<()> {
     listener.set_nonblocking(true)?;
     let opts = Arc::new(opts);
     let slots = Arc::new(Slots::default());
@@ -525,9 +725,9 @@ pub fn run(
                     continue;
                 };
                 stream.set_nonblocking(false)?;
-                let (app, o, s) = (app.clone(), opts.clone(), stop.clone());
+                let (app, o, s, st) = (app.clone(), opts.clone(), stop.clone(), stats.clone());
                 let spawned = thread::Builder::new().name("http".into()).spawn(move || {
-                    connection(app, stream, &o, &s);
+                    connection(app, stream, &o, &s, &st);
                     drop(slot);
                 });
                 if let Err(e) = spawned {

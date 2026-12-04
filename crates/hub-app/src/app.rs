@@ -42,6 +42,7 @@ use crate::catalog::data::SharedFlash;
 use crate::catalog::service::{CONFIG_KEY, CatalogService, load_config, load_state};
 use crate::catalog::store::CatalogStore;
 use crate::catalog::web::SharedWeb;
+use crate::inbound::{Inbound, InboundLimits, InboundStats, Reservation};
 use crate::platform::Platform;
 use crate::registry::Registry;
 use crate::removed::Removed;
@@ -117,6 +118,8 @@ pub struct Pieces {
 #[derive(Default)]
 struct Outbox {
     items: std::collections::VecDeque<Queued>,
+    /// Bytes the items hold: the frames and the snapshots' device lists
+    /// (at most [`Pieces::held`]).
     held: usize,
     /// The front snapshot's first piece has been sent.
     started: bool,
@@ -124,7 +127,8 @@ struct Outbox {
 
 enum Queued {
     Frame(String),
-    Snapshot(hub_devices::api::SnapshotStream),
+    /// A snapshot and the bytes it holds ([`SnapshotStream::held_bytes`](hub_devices::api::SnapshotStream::held_bytes)).
+    Snapshot(hub_devices::api::SnapshotStream, usize),
 }
 
 /// Requests served by a service outside the engine (the MQTT bridge's
@@ -253,6 +257,10 @@ pub struct AppConfig {
     /// ([`Platform::heap`](crate::Platform::heap); `Resources::join_min_free`):
     /// a new device's records and models come out of it.
     pub join_min_free: Option<usize>,
+    /// Request bytes waiting for the app thread, per session and in all
+    /// (`Resources::ws_in_client_bytes`, `ws_in_total_bytes`;
+    /// [`App::reserve`]).
+    pub inbound: InboundLimits,
 }
 
 impl Default for AppConfig {
@@ -285,6 +293,8 @@ impl Default for AppConfig {
             #[cfg(feature = "cold-data")]
             cold_cache: None,
             join_min_free: None,
+            // The Linux daemon's (an ESP image sets its profile's).
+            inbound: InboundLimits::of(&hub_core::resources::Resources::HOST),
         }
     }
 }
@@ -426,13 +436,18 @@ impl CatalogSetup {
     }
 }
 
+/// The app thread's mailbox. Only [`Input::Text`] comes from a client's
+/// data, within its [`Reservation`]; the others are control, bounded by
+/// what they are (a connection's start and end, one doorbell for the
+/// coordinator's bounded [`EventQueue`], a job's results).
 enum Input {
     /// Coordinator events are queued ([`EventQueue`]).
     Coord,
     Connect(SessionId, Box<dyn SessionSink>),
     ConnectTrusted(SessionId, Box<dyn SessionSink>),
     Hook(Box<dyn RequestHook>),
-    Text(SessionId, String),
+    /// A request frame; its room is given back once it is handled.
+    Text(Reservation, String),
     Disconnect(SessionId),
     Admin(JobOut),
     Shutdown,
@@ -449,6 +464,7 @@ pub struct App {
     web: SharedWeb,
     radio: Option<Arc<dyn RadioControl>>,
     developer: Arc<AtomicBool>,
+    inbound: Arc<Inbound>,
 }
 
 fn endpoint_config(e: &EndpointRecord) -> EndpointConfig {
@@ -507,15 +523,18 @@ impl App {
         let web2 = web.clone();
         let developer = Arc::new(AtomicBool::new(false));
         let dev2 = developer.clone();
+        let inbound = Inbound::new(cfg.inbound);
+        let inbound2 = inbound.clone();
         hub_coord::thread::spawn("hub-app", cfg.stack_size, move || {
             let mut r = Runner::new(records, coord, net, events, cfg, st, jobs, catalog, web2, dev2);
+            r.inbound = inbound2;
             r.admin.backend = Some(kind);
             #[cfg(feature = "remote-radio")]
             r.set_remote(kind, remote);
             r.run(rx, stop)
         })
         .expect("hub-app thread");
-        App { tx, status, stopped, next_session: Arc::new(AtomicU32::new(1)), web, radio: backend.radio, developer }
+        App { tx, status, stopped, next_session: Arc::new(AtomicU32::new(1)), web, radio: backend.radio, developer, inbound }
     }
 
     /// The backend's Wi-Fi coexistence control (the firmware's Wi-Fi
@@ -550,9 +569,31 @@ impl App {
         let _ = self.tx.send(Input::Hook(hook));
     }
 
-    /// A text frame from a connection.
-    pub fn text(&self, s: SessionId, text: String) {
-        let _ = self.tx.send(Input::Text(s, text));
+    /// Room for a request frame of `len` bytes from session `s`, reserved
+    /// before the transport reads (and allocates) it; `None` when the
+    /// session or all sessions have as much waiting for the app thread as
+    /// they may ([`AppConfig::inbound`]): the transport closes the client
+    /// or reads the frame later. Never waits.
+    pub fn reserve(&self, s: SessionId, len: usize) -> Option<Reservation> {
+        self.inbound.reserve(s, len)
+    }
+
+    /// A text frame from a connection, within the room reserved for it
+    /// ([`App::reserve`]); `false` when the app has stopped.
+    pub fn text_reserved(&self, room: Reservation, text: String) -> bool {
+        self.tx.send(Input::Text(room, text)).is_ok()
+    }
+
+    /// A text frame from a connection; `false` when it does not fit
+    /// ([`App::reserve`]) or the app has stopped. Never waits.
+    pub fn text(&self, s: SessionId, text: String) -> bool {
+        self.reserve(s, text.len()).is_some_and(|room| self.text_reserved(room, text))
+    }
+
+    /// Request bytes waiting for the app thread, the most there were and
+    /// the frames refused.
+    pub fn inbound(&self) -> InboundStats {
+        self.inbound.stats()
     }
 
     /// A closed connection.
@@ -674,6 +715,8 @@ struct Runner {
     /// The OTA Upgrade server.
     #[cfg(feature = "ota")]
     ota: crate::ota::Ota,
+    /// The clients' requests waiting (`hub/system` `app.inbound`).
+    inbound: Arc<Inbound>,
 }
 
 /// The session automations send their `request` actions through.
@@ -960,6 +1003,8 @@ impl Runner {
         admin.load_crash(&*records);
         #[cfg(feature = "health-extras")]
         admin.load_health(&*records);
+        // Replaced by the one the App handle shares.
+        let inbound = Inbound::new(cfg.inbound);
         let mut r = Self {
             records,
             #[cfg(feature = "remote-radio")]
@@ -1002,6 +1047,7 @@ impl Runner {
             hooks: Vec::new(),
             #[cfg(feature = "ota")]
             ota,
+            inbound,
         };
         let now = r.now();
         let mut registry = std::mem::take(&mut r.registry);
@@ -1452,7 +1498,9 @@ impl Runner {
                     self.set_maintenance(self.engine.transport.status().caps.as_deref());
                 }
             }
-            Input::Text(sid, text) => {
+            // `room` is given back once the request has been handled.
+            Input::Text(room, text) => {
+                let sid = room.session();
                 #[cfg(feature = "ota")]
                 if self.api.is_authed(sid)
                     && let Some(frame) = self.ota_request(sid, &text, now)
@@ -1756,6 +1804,7 @@ impl Runner {
         };
         let status = self.status.clone();
         let sessions = self.sinks.len();
+        let inbound = self.inbound.stats();
         let app_facts = || {
             let a = status.lock().unwrap().clone();
             #[cfg_attr(not(feature = "cold-data"), allow(unused_mut))]
@@ -1772,6 +1821,8 @@ impl Runner {
                 "last_values": [a.last_values.0, a.last_values.1, a.last_values.2, a.last_values.3],
                 "aps": {"accepted": a.aps.accepted, "busy": a.aps.busy, "failed": a.aps.failed,
                     "delivered": a.aps.delivered, "not_delivered": a.aps.not_delivered, "unconfirmed": a.aps.unconfirmed},
+                // API 1.11: the clients' request bytes waiting for the app.
+                "inbound": {"queued": inbound.queued, "high_water": inbound.high_water, "refused": inbound.refused},
             });
             // API 1.11, without PSRAM: devices whose interview knowledge is
             // in RAM, the cache, the records read back.
@@ -1860,8 +1911,19 @@ impl Runner {
         match frame {
             Frame::Text(t) => self.send_owned(sid, t),
             Frame::Snapshot(snap) => {
-                if self.sinks.get(&sid).is_some_and(|s| s.pieces().is_some()) {
-                    self.outboxes.entry(sid).or_default().items.push_back(Queued::Snapshot(snap));
+                if let Some(p) = self.sinks.get(&sid).and_then(|s| s.pieces()) {
+                    // A client subscribing again and again while it reads
+                    // nothing holds a device list each time (the one being
+                    // sent does not count).
+                    let out = self.outboxes.entry(sid).or_default();
+                    let cost = if out.items.is_empty() { 0 } else { snap.held_bytes() };
+                    out.held += cost;
+                    if out.held > p.held {
+                        warn!("api: session {sid}: {} B held behind its snapshot, dropping it", out.held);
+                        self.drop_session(sid);
+                        return;
+                    }
+                    out.items.push_back(Queued::Snapshot(snap, cost));
                     self.pump_outboxes(now);
                 } else {
                     let text = snap.render(&mut self.engine, now);
@@ -1909,20 +1971,23 @@ impl Runner {
                         out.held -= f.len();
                         ok = sink.send_owned(f);
                     }
-                    Some(Queued::Snapshot(snap)) => {
+                    Some(Queued::Snapshot(snap, cost)) => {
                         if sink.backlog() > p.backlog {
                             break;
                         }
+                        let cost = *cost;
                         match snap.next_piece(&mut self.engine, now, p.size) {
                             Some((piece, last)) => {
                                 ok = sink.send_piece(piece, !out.started, last);
                                 out.started = !last;
                                 if last {
                                     out.items.pop_front();
+                                    out.held -= cost;
                                 }
                             }
                             None => {
                                 out.items.pop_front();
+                                out.held -= cost;
                                 out.started = false;
                             }
                         }

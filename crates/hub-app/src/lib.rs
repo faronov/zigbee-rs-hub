@@ -50,6 +50,7 @@ pub mod ota;
 pub mod ota_store;
 pub mod paths;
 pub mod health;
+pub mod inbound;
 pub mod platform;
 #[cfg(feature = "remote-radio")]
 pub mod radio;
@@ -61,6 +62,7 @@ pub mod transport;
 
 pub use app::{App, AppConfig, AppStatus, CatalogSetup, Pieces, RequestHook, SessionSink, builtin_catalog};
 pub use backend::{Backend, NcpNvRecords, Records};
+pub use inbound::{InboundLimits, InboundStats, Reservation};
 #[cfg(feature = "ota-store")]
 pub use ota_store::OtaFlash;
 pub use platform::{KeptLog, LogRing, Platform};

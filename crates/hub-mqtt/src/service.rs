@@ -429,6 +429,9 @@ struct Runner {
     api_gen: u32,
     sid: Option<u64>,
     lost: Arc<AtomicBool>,
+    /// When the app last had no room for a request: the bridge
+    /// resynchronises a second later (not at once while the app is busy).
+    refused_at: Option<Instant>,
     backoff: Duration,
     next_attempt: Instant,
     t0: Instant,
@@ -456,6 +459,7 @@ fn run(sh: Arc<Shared>, cfg: MqttConfig, tx: SyncSender<In>, rx: Receiver<In>) {
         api_gen: 0,
         sid: None,
         lost: Arc::new(AtomicBool::new(false)),
+        refused_at: None,
         backoff: BACKOFF_MIN,
         next_attempt: Instant::now(),
         t0: Instant::now(),
@@ -657,9 +661,21 @@ impl Runner {
             self.resyncs += 1;
             self.open_api();
         }
+        if self.refused_at.is_some_and(|t| t.elapsed() >= Duration::from_secs(1)) {
+            warn!("mqtt: the hub API had no room for a request; resynchronising");
+            self.refused_at = None;
+            self.resyncs += 1;
+            self.open_api();
+        }
         for req in self.bridge.take_api() {
-            if let Some(sid) = self.sid {
-                self.sh.app.text(sid, req);
+            // A request the app has no room for (its requests waiting, or
+            // all clients'): it and those after it are lost, the bridge
+            // resynchronises on a new session.
+            if let Some(sid) = self.sid
+                && self.refused_at.is_none()
+                && !self.sh.app.text(sid, req)
+            {
+                self.refused_at = Some(Instant::now());
             }
         }
         self.bridge.tick(self.t0.elapsed().as_millis() as u64);

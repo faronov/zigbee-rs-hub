@@ -548,6 +548,7 @@ fn start_app(backend: hub_app::Backend, verdict: Verdict) {
         paths_reply_bytes: resources::get().paths_reply_bytes(),
         health_devices: resources::get().health_devices,
         health_hours: resources::get().health_hours,
+        inbound: hub_app::InboundLimits::of(resources::get()),
         platform: Some(std::sync::Arc::new(platform::S3)),
         admin_stack: ADMIN_STACK,
         ..Default::default()

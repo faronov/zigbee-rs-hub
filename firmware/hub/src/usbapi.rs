@@ -51,8 +51,23 @@ pub fn start(app: App) {
                 match b {
                     b'\n' | b'\r' => {
                         if !line.is_empty() {
-                            app.text(sid, String::from_utf8_lossy(&line).into_owned());
+                            let text = String::from_utf8_lossy(&line).into_owned();
                             line.clear();
+                            // Room for it among the requests waiting for the
+                            // app: this thread waits (USB holds the host's
+                            // writes back), never the app.
+                            let room = loop {
+                                if let Some(room) = app.reserve(sid, text.len()) {
+                                    break Some(room);
+                                }
+                                if !usb::bridge_open() {
+                                    break None;
+                                }
+                                std::thread::sleep(Duration::from_millis(10));
+                            };
+                            if let Some(room) = room {
+                                app.text_reserved(room, text);
+                            }
                         }
                     }
                     _ if line.len() < 16 * 1024 => line.push(b),

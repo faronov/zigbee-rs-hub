@@ -26,6 +26,14 @@
 //! budget is closed and subscribes again. A subscription snapshot goes as
 //! the fragments of one message, each made once the earlier ones are sent
 //! (`hub_app::Pieces`).
+//!
+//! So are a client's requests waiting for the app thread
+//! (`Resources::ws_in_client_bytes`): room for a text frame is reserved
+//! ([`App::reserve`]) before it is read, and its buffer allocated without
+//! aborting on a full heap; a client whose frame does not fit is closed
+//! (1013) and connects again. Frames the API does not take (binary,
+//! fragmented) close the client (1003) unread; control frames are read
+//! into a stack buffer.
 
 use std::collections::VecDeque;
 use std::ffi::c_void;
@@ -51,7 +59,10 @@ use hub_vecmap::VecMap;
 use log::{info, warn};
 
 /// Largest API frame accepted from a client.
-const MAX_FRAME: usize = 16 * 1024;
+const MAX_FRAME: usize = hub_core::resources::WS_MAX_FRAME;
+
+/// Largest control frame payload (RFC 6455 5.5).
+const MAX_CONTROL: usize = 125;
 
 /// Bytes a queued frame costs besides its payload (job, box, header).
 const FRAME_OVERHEAD: usize = 64;
@@ -192,44 +203,85 @@ impl Endpoint {
         }
     }
 
-    /// Reads one whole frame and acts on it.
+    /// Reads one whole frame and acts on it. An error closes the socket
+    /// (esp_http_server, once the handler returns).
     fn frame(&self, req: *mut httpd_req_t, fd: i32) -> Result<(), EspError> {
         let mut frame = httpd_ws_frame_t::default();
         esp!(unsafe { httpd_ws_recv_frame(req, &mut frame, 0) })?;
-        if frame.len > MAX_FRAME {
-            return Err(EspError::from_infallible::<ESP_ERR_INVALID_SIZE>());
-        }
-        let mut payload = vec![0u8; frame.len];
-        if frame.len > 0 {
-            frame.payload = payload.as_mut_ptr();
-            esp!(unsafe { httpd_ws_recv_frame(req, &mut frame, payload.len()) })?;
-        }
         #[allow(non_upper_case_globals)]
         match frame.type_ {
-            httpd_ws_type_t_HTTPD_WS_TYPE_TEXT if frame.final_ => {
-                let session = self.sessions.lock().unwrap().get(&fd).copied();
-                if let (Some(sid), Ok(text)) = (session, String::from_utf8(payload)) {
-                    self.app.text(sid, text);
+            httpd_ws_type_t_HTTPD_WS_TYPE_PING
+            | httpd_ws_type_t_HTTPD_WS_TYPE_PONG
+            | httpd_ws_type_t_HTTPD_WS_TYPE_CLOSE => {
+                if frame.len > MAX_CONTROL {
+                    return Err(EspError::from_infallible::<ESP_ERR_INVALID_SIZE>());
                 }
+                let mut buf = [0u8; MAX_CONTROL];
+                let payload = &mut buf[..frame.len];
+                if !payload.is_empty() {
+                    frame.payload = payload.as_mut_ptr();
+                    esp!(unsafe { httpd_ws_recv_frame(req, &mut frame, payload.len()) })?;
+                }
+                match frame.type_ {
+                    httpd_ws_type_t_HTTPD_WS_TYPE_PING => {
+                        reply(req, httpd_ws_type_t_HTTPD_WS_TYPE_PONG, payload)?;
+                    }
+                    httpd_ws_type_t_HTTPD_WS_TYPE_CLOSE => {
+                        // A browser closing the page; esp_http_server closes
+                        // the socket after this handler.
+                        let _ = reply(req, httpd_ws_type_t_HTTPD_WS_TYPE_CLOSE, &mut []);
+                        self.close(fd);
+                    }
+                    _ => {}
+                }
+                Ok(())
             }
-            httpd_ws_type_t_HTTPD_WS_TYPE_PING => {
-                reply(req, httpd_ws_type_t_HTTPD_WS_TYPE_PONG, &mut payload)?;
+            httpd_ws_type_t_HTTPD_WS_TYPE_TEXT if frame.final_ => {
+                if frame.len > MAX_FRAME {
+                    return refuse(req, fd, 1009, "message too long");
+                }
+                let Some(sid) = self.sessions.lock().unwrap().get(&fd).copied() else {
+                    return refuse(req, fd, 1011, "no session");
+                };
+                // Room first: a client whose requests the app has not taken
+                // yet is closed before its frame takes any memory.
+                let Some(room) = self.app.reserve(sid, frame.len) else {
+                    return refuse(req, fd, 1013, "too many requests waiting");
+                };
+                let mut payload = Vec::new();
+                if payload.try_reserve_exact(frame.len).is_err() {
+                    return refuse(req, fd, 1013, "out of memory");
+                }
+                payload.resize(frame.len, 0);
+                if frame.len > 0 {
+                    frame.payload = payload.as_mut_ptr();
+                    esp!(unsafe { httpd_ws_recv_frame(req, &mut frame, payload.len()) })?;
+                }
+                if let Ok(text) = String::from_utf8(payload) {
+                    self.app.text_reserved(room, text);
+                }
+                Ok(())
             }
-            httpd_ws_type_t_HTTPD_WS_TYPE_CLOSE => {
-                // A browser closing the page; esp_http_server closes the
-                // socket after this handler.
-                let _ = reply(req, httpd_ws_type_t_HTTPD_WS_TYPE_CLOSE, &mut []);
-                self.close(fd);
-            }
-            // Fragmented and binary messages are not part of the API.
-            httpd_ws_type_t_HTTPD_WS_TYPE_PONG
-            | httpd_ws_type_t_HTTPD_WS_TYPE_TEXT
+            // Fragmented and binary messages are not part of the API: the
+            // client is closed instead of their payload read.
+            httpd_ws_type_t_HTTPD_WS_TYPE_TEXT
             | httpd_ws_type_t_HTTPD_WS_TYPE_BINARY
-            | httpd_ws_type_t_HTTPD_WS_TYPE_CONTINUE => {}
-            _ => return Err(EspError::from_infallible::<ESP_FAIL>()),
+            | httpd_ws_type_t_HTTPD_WS_TYPE_CONTINUE => refuse(req, fd, 1003, "single-frame text messages only"),
+            _ => Err(EspError::from_infallible::<ESP_FAIL>()),
         }
-        Ok(())
     }
+}
+
+/// Sends a CLOSE frame with `code` and `reason` (best effort); the error
+/// makes esp_http_server close the socket after the handler.
+fn refuse(req: *mut httpd_req_t, fd: i32, code: u16, reason: &str) -> Result<(), EspError> {
+    warn!("api: socket {fd}: {reason} ({code})");
+    let mut payload = [0u8; 64];
+    let n = 2 + reason.len().min(payload.len() - 2);
+    payload[..2].copy_from_slice(&code.to_be_bytes());
+    payload[2..n].copy_from_slice(&reason.as_bytes()[..n - 2]);
+    let _ = reply(req, httpd_ws_type_t_HTTPD_WS_TYPE_CLOSE, &mut payload[..n]);
+    Err(EspError::from_infallible::<ESP_FAIL>())
 }
 
 fn reply(req: *mut httpd_req_t, kind: httpd_ws_type_t, payload: &mut [u8]) -> Result<(), EspError> {
