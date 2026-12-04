@@ -32,11 +32,17 @@ HA_INTEGRATION_VERSION = "0.10.0"
 # The Linux hub's Home Assistant add-on (its image is this release's).
 HA_ADDONS_REPO = "faronov/ha-addons"
 REPO = "https://github.com/faronov/zigbee-rs-hub"
-# A manifest marked `"signature": "unsigned"` (release-images.py --unsigned).
-UNSIGNED = ("**Unsigned release:** `release-manifest.json` has no signature (`release-manifest.json.sig`); "
-            "check downloads against `SHA256SUMS`. The Thread BR board's updater of this release has no release "
-            "key and installs releases `unchecked`, until it is reflashed over USB from a release with the key "
-            "(keys/README.md).")
+# A manifest marked `"signature": "unsigned"` (release-images.py --unsigned): a development build
+# (`-dev.N`; hub-release.yml publishes no other release unsigned).
+UNSIGNED = ("**Development build, unsigned:** `release-manifest.json` has no signature and no image statements; "
+            "Home Assistant, the web UI and the updaters with a release key do not offer or install it as an update. "
+            "Install it over USB or as a local upload (labelled `unauthenticated`); check downloads against `SHA256SUMS` "
+            "([docs/release-signing.md](https://github.com/faronov/zigbee-rs-hub/blob/main/docs/release-signing.md)).")
+# A signed release (hub-release.yml signs every release but a development build).
+SIGNED = ("**Signed:** `release-manifest.json.sig` (Ed25519, release key {keys}) signs the manifest, which names every "
+          "file's SHA-256; `image-signatures.json` signs each file for the hub's own updaters. Verify with "
+          "`tools/sign-manifest.py --verify --pubkey keys/release-manifest-ed25519.pub.pem --manifest release-manifest.json` "
+          "([docs/release-signing.md](https://github.com/faronov/zigbee-rs-hub/blob/main/docs/release-signing.md)).")
 
 
 class NotesError(Exception):
@@ -216,6 +222,8 @@ def notes(m: dict, changelog: str | None, require: bool) -> str:
            + ", ".join(f"{k} {v}" for k, v in m["components"].items()) + ".\n"]
     if m.get("signature") == "unsigned":
         out.append(UNSIGNED + "\n")
+    elif (m.get("trust") or {}).get("release_keys"):
+        out.append(SIGNED.format(keys=", ".join(f"`{k}`" for k in m["trust"]["release_keys"])) + "\n")
     body = changelog_section(changelog, m["version"]) if changelog is not None else None
     if body is None and require:
         raise NotesError(f"CHANGELOG.md has no section for {m['version']}")

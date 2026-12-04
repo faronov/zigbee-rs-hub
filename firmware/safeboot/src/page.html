@@ -10,6 +10,8 @@ let gone=0;
 function show(s){const a=s.app||{};let h=`<b>${s.state}</b>: ${s.message||""}<br>Hub firmware: ${a.version||"none"} (${a.state})${s.good?`, last good ${s.good}`:""}<br>Board ${s.board}, updater ${s.safeboot}, ${s.network}`;
 if(s.online===false)h+=`<br><span class="w">Online install unavailable: no trusted roots (upload an image).</span>`;
 if(s.release)h+=`<br>Release ${s.release}, signature <span class="${s.signature=="verified"?"":"w"}">${s.signature}</span>`;
+else if(s.signature)h+=`<br>Upload: <span class="w">${s.signature}</span> (not a signed release)`;
+h+=(s.keys||[]).length?`<br><small>Release keys: ${s.keys.join(", ")}</small>`:`<br><span class="w">This updater has no release key: it installs releases unchecked. Reflash it over USB (docs/release-signing.md).</span>`;
 if(s.idle_exit_s!=null)h+=`<br><small>The hub starts again in ${s.idle_exit_s} s without a client.</small>`;
 $("st").innerHTML=h;$("st").className="box"+(s.state=="failed"?" e":"");const p=$("pr");p.hidden=!s.total;p.max=s.total||1;p.value=s.done||0}
 async function poll(){try{const r=await fetch("/status",{cache:"no-store"});const s=await r.json();if(s.mode!="safeboot")throw 0;gone=0;show(s)}catch(e){if(++gone>2){$("st").textContent="The hub is starting…";try{const r=await fetch("/",{cache:"no-store"});const t=await r.text();if(!t.includes("updater</title>")){location.replace("/");return}}catch(e){}}}setTimeout(poll,2000)}

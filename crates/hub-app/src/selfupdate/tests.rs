@@ -335,3 +335,83 @@ fn sonoffs_application_is_replaced_only_when_asked() {
     // The Dongle Max's store is not in the app slot.
     assert!(!slot_taken(&f));
 }
+
+/// A release statement of `img` for `board`, signed with a throwaway key of this test.
+fn statement(img: &[u8], board: &str) -> (J, [u8; 32]) {
+    let kp = ed25519_compact::KeyPair::from_seed(ed25519_compact::Seed::new([0x24; 32]));
+    let s = hub_update::statement::Statement {
+        repository: hub_update::release::HUB_REPO.into(),
+        tag: "hub-v0.4.5".into(),
+        board: board.into(),
+        role: "app".into(),
+        name: "tbr-hub-0.4.5-8mb-opi-app.bin".into(),
+        size: img.len() as u32,
+        sha256: Sha256::digest(img).into(),
+    };
+    let sig = json!({
+        "alg": "ed25519",
+        "key_id": hub_update::hex(&hub_update::release::key_id(&kp.pk)),
+        "signature": base64::engine::general_purpose::STANDARD.encode(*kp.sk.sign(s.text(), None)),
+    });
+    (json!({"statement": s.text(), "signature": sig}), *kp.pk)
+}
+
+fn with_keys(f: Firmware, keys: Vec<[u8; 32]>) -> Firmware {
+    Firmware { keys: Arc::new(keys), ..f }
+}
+
+fn upload_with(f: &Firmware, data: &[u8], release: J) -> Result<J, ApiError> {
+    let begin = call(f, "firmware/begin", json!({"size": data.len(), "release": release}))?;
+    for (n, c) in data.chunks(CHUNK_MAX).enumerate() {
+        let b64 = base64::engine::general_purpose::STANDARD.encode(c);
+        call(f, "firmware/chunk", json!({"offset": n * CHUNK_MAX, "data": b64}))?;
+    }
+    let end = call(f, "firmware/end", json!({}))?;
+    assert_eq!(begin["authenticity"], end["authenticity"]);
+    Ok(end)
+}
+
+#[test]
+fn a_release_statement_makes_the_update_verified_and_an_upload_without_one_is_labelled() {
+    let img = s3_image();
+    let (release, key) = statement(&img, "thread-br-s3-hub-8mb-opi");
+    let slot = FakeSlot::default();
+    let f = with_keys(Firmware::isolated(Box::new(slot.clone()), s3_policy()), vec![key]);
+    let r = upload_with(&f, &img, release.clone()).unwrap();
+    assert_eq!((r["authenticity"].as_str(), r["release"].as_str()), (Some("verified"), Some("hub-v0.4.5")));
+    let st = f.status();
+    assert_eq!((st["ready_authenticity"].as_str(), st["ready_release"].as_str()), (Some("verified"), Some("hub-v0.4.5")));
+    // The offline path: an upload without a statement is still taken, labelled.
+    let f = with_keys(Firmware::isolated(Box::new(FakeSlot::default()), s3_policy()), vec![key]);
+    let r = upload(&f, &img, CHUNK_MAX).unwrap();
+    assert_eq!((r["authenticity"].as_str(), r["release"].as_str()), (Some("unauthenticated"), None));
+    assert_eq!(f.status()["ready_authenticity"], "unauthenticated");
+    // An image built without a release key cannot check it: unchecked, never verified.
+    let f = with_keys(Firmware::isolated(Box::new(FakeSlot::default()), s3_policy()), vec![]);
+    assert_eq!(upload_with(&f, &img, release).unwrap()["authenticity"], "unchecked");
+}
+
+#[test]
+fn a_statement_for_another_board_or_file_refuses_the_update() {
+    let img = s3_image();
+    let slot = FakeSlot::default();
+    let (release, key) = statement(&img, "thread-br-s3-hub-8mb");
+    let f = with_keys(Firmware::isolated(Box::new(slot.clone()), s3_policy()), vec![key]);
+    // The quad PSRAM board's statement: refused at begin, nothing written, the lock free.
+    let e = upload_with(&f, &img, release).unwrap_err();
+    assert_eq!(e.code, "verification_failed", "{e:?}");
+    assert!(e.message.contains("board thread-br-s3-hub-8mb"), "{}", e.message);
+    assert!(slot.st().begun.is_none() && f.lock.holder().is_none());
+    // The right statement, another image of the same size: refused at the end, not selected.
+    let (release, key) = statement(&img, "thread-br-s3-hub-8mb-opi");
+    let f = with_keys(Firmware::isolated(Box::new(slot.clone()), s3_policy()), vec![key]);
+    let mut other = img.clone();
+    let last = other.len() - 1;
+    other[last] ^= 1;
+    let e = upload_with(&f, &other, release.clone()).unwrap_err();
+    assert_eq!(e.code, "verification_failed", "{e:?}");
+    assert!(!slot.st().activated && f.status()["state"] == "idle");
+    // A statement nobody signed with a trusted key.
+    let f = with_keys(Firmware::isolated(Box::new(FakeSlot::default()), s3_policy()), vec![[9; 32]]);
+    assert_eq!(upload_with(&f, &img, release).unwrap_err().code, "verification_failed");
+}

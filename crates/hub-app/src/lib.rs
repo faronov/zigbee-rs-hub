@@ -51,6 +51,7 @@ pub mod ota_store;
 pub mod paths;
 pub mod health;
 pub mod platform;
+pub mod provenance;
 #[cfg(feature = "remote-radio")]
 pub mod radio;
 pub mod registry;

@@ -1,31 +1,59 @@
 #!/usr/bin/env python3
-"""Signs a release's `release-manifest.json` (Ed25519, OpenSSL 3).
+"""Signs a release's `release-manifest.json` and its image statements (Ed25519, OpenSSL 3).
 
-Writes `release-manifest.json.sig` next to it, a JSON object the hub's
-updater verifies (`hub_update::release::verify_manifest`):
+The release key (docs/release-signing.md) signs two things:
 
-    {"alg": "ed25519", "key_id": "<16 hex digits>", "signature": "<base64>"}
+- `release-manifest.json.sig`: a JSON object over the manifest's exact
+  bytes, which name every file's SHA-256 (the updater's online install,
+  Home Assistant and the web flasher verify it):
 
-`signature` is the Ed25519 signature of the manifest's exact bytes;
-`key_id` the first 8 bytes of the SHA-256 of the raw 32-byte public key
-(as zdef's catalog key ids). With `--sums` the signature file's line is
-appended to SHA256SUMS. The release workflows (hub-release.yml here,
-ncp-release.yml in faronov/zigbee-rs) run it when their secret
-RELEASE_MANIFEST_SIGNING_KEY (a PEM private key: `openssl genpkey
--algorithm ed25519`) exists.
+      {"alg": "ed25519", "key_id": "<16 hex digits>", "signature": "<base64>"}
 
-    tools/sign-manifest.py --key key.pem --manifest dist/release-manifest.json [--sums dist/SHA256SUMS]
-    tools/sign-manifest.py --verify --pubkey keys/release-manifest-ed25519.pub.pem --manifest dist/release-manifest.json
-    tools/sign-manifest.py --pubkey-hex --key key.pem      # the hub's RELEASE_KEYS entry
+  `key_id` is the first 8 bytes of the SHA-256 of the raw 32-byte public
+  key (as zdef's catalog key ids).
+- with `--images`, `image-signatures.json`: one signed statement per file
+  the manifest lists (`hub_update::statement`), for the hub's updaters
+  that take uploads and cannot hold the whole manifest (`firmware/begin`,
+  `ncp/update/begin`):
+
+      zigbee-rs-release-image 1
+      repository faronov/zigbee-rs-hub
+      tag hub-v0.6.0
+      board thread-br-s3-hub-4mb
+      role app
+      name tbr-hub-0.6.0-4mb-app.bin
+      size 2976368
+      sha256 <64 hex digits>
+
+  Files of `boards[].files.<role>` (`fw_update.file`: role `fw_update`),
+  `<list>[].file` (role `file`: `gecko_images`), `<list>[].files.<role>`
+  (`ti_images`, `nrf_images`) and `extra_files[]` (board `-`, role
+  `extra`).
+
+With `--sums` the new files' lines go into SHA256SUMS. `--verify` checks
+the signature with the trusted public keys (`--pubkey`, repeatable: the
+current and the next key) and, when `image-signatures.json` is there (or
+`--require-images`), every statement: signed by a trusted key, naming
+exactly the manifest's files. The release workflows (hub-release.yml here,
+ncp-release.yml in faronov/zigbee-rs, which carries a copy of this file)
+sign in their protected `release-signing` environment and verify again
+before publishing.
+
+    tools/sign-manifest.py --key key.pem --manifest dist/release-manifest.json --images [--sums dist/SHA256SUMS]
+    tools/sign-manifest.py --verify --pubkey keys/release-manifest-ed25519.pub.pem [--pubkey keys/release-manifest-ed25519-2.pub.pem] --manifest dist/release-manifest.json [--require-images]
+    tools/sign-manifest.py --pubkey-hex --pubkey keys/release-manifest-ed25519.pub.pem   # the raw public key (hex; Home Assistant's anchor)
+    tools/sign-manifest.py --key-id --pubkey keys/release-manifest-ed25519.pub.pem
 """
 
 from __future__ import annotations
 
 import argparse
 import base64
+import functools
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -33,6 +61,10 @@ from pathlib import Path
 
 OPENSSL = os.environ.get("OPENSSL", "openssl")
 SIG_SUFFIX = ".sig"
+IMAGES = "image-signatures.json"
+MAGIC = "zigbee-rs-release-image 1"
+NO_BOARD = "-"
+VALUE = re.compile(r"^[A-Za-z0-9._+/-]{1,200}$")
 
 
 class SignError(Exception):
@@ -59,58 +91,183 @@ def key_id(raw: bytes) -> str:
     return hashlib.sha256(raw).digest()[:8].hex()
 
 
-def sign(key: Path, manifest: Path) -> dict:
-    sig = _run(["pkeyutl", "-sign", "-inkey", str(key), "-rawin", "-in", str(manifest)])
+@functools.lru_cache(maxsize=None)
+def _public_key_id(pub: Path) -> str:
+    return key_id(raw_public_key(pub, public=True))
+
+
+def sign_bytes(key: Path, data: bytes, kid: str | None = None) -> dict:
+    with tempfile.TemporaryDirectory() as d:
+        msg = Path(d, "msg")
+        msg.write_bytes(data)
+        sig = _run(["pkeyutl", "-sign", "-inkey", str(key), "-rawin", "-in", str(msg)])
     if len(sig) != 64:
         raise SignError(f"openssl gave a {len(sig)}-byte signature")
-    return {"alg": "ed25519", "key_id": key_id(raw_public_key(key)), "signature": base64.b64encode(sig).decode()}
+    return {"alg": "ed25519", "key_id": kid or key_id(raw_public_key(key)), "signature": base64.b64encode(sig).decode()}
 
 
-def verify(pubkey: Path, manifest: Path, sigfile: Path) -> str:
-    """The key id of a valid signature; raises otherwise."""
-    s = json.loads(sigfile.read_text())
-    if s.get("alg") != "ed25519":
-        raise SignError(f"{sigfile}: algorithm {s.get('alg')}")
-    raw = raw_public_key(pubkey, public=True)
-    if s.get("key_id") != key_id(raw):
-        raise SignError(f"{sigfile}: key {s.get('key_id')}, not {key_id(raw)}")
+def sign(key: Path, manifest: Path) -> dict:
+    return sign_bytes(key, manifest.read_bytes())
+
+
+def verify_bytes(pubkeys: list[Path], data: bytes, s: dict, what: str) -> str:
+    """The key id of a valid signature `s` of `data` by one of `pubkeys`; raises otherwise."""
+    if not isinstance(s, dict) or s.get("alg") != "ed25519":
+        raise SignError(f"{what}: algorithm {s.get('alg') if isinstance(s, dict) else s!r}")
+    by_id = {_public_key_id(p): p for p in pubkeys}
+    pub = by_id.get(s.get("key_id"))
+    if pub is None:
+        raise SignError(f"{what}: key {s.get('key_id')}, not a trusted one ({', '.join(by_id) or 'none'})")
+    try:
+        raw = base64.b64decode(s["signature"], validate=True)
+    except (KeyError, ValueError) as e:
+        raise SignError(f"{what}: no base64 signature") from e
     with tempfile.TemporaryDirectory() as d:
-        sig = Path(d, "sig")
-        sig.write_bytes(base64.b64decode(s["signature"]))
+        sig, msg = Path(d, "sig"), Path(d, "msg")
+        sig.write_bytes(raw)
+        msg.write_bytes(data)
         try:
-            _run(["pkeyutl", "-verify", "-pubin", "-inkey", str(pubkey), "-rawin", "-in", str(manifest), "-sigfile", str(sig)])
+            _run(["pkeyutl", "-verify", "-pubin", "-inkey", str(pub), "-rawin", "-in", str(msg), "-sigfile", str(sig)])
         except SignError as e:
-            raise SignError(f"{sigfile}: the signature does not verify") from e
+            raise SignError(f"{what}: the signature does not verify") from e
     return s["key_id"]
+
+
+def verify(pubkey: Path | list[Path], manifest: Path, sigfile: Path) -> str:
+    """The key id of a valid manifest signature; raises otherwise."""
+    keys = pubkey if isinstance(pubkey, list) else [pubkey]
+    return verify_bytes(keys, manifest.read_bytes(), json.loads(sigfile.read_text()), str(sigfile))
+
+
+def statement_text(repository: str, tag: str, board: str, role: str, name: str, size: int, sha256: str) -> str:
+    fields = {"repository": repository, "tag": tag, "board": board, "role": role, "name": name}
+    for k, v in fields.items():
+        if not isinstance(v, str) or not VALUE.match(v):
+            raise SignError(f"statement: bad {k} {v!r}")
+    if not isinstance(size, int) or size < 0 or size > 0xFFFFFFFF or not re.fullmatch(r"[0-9a-f]{64}", str(sha256)):
+        raise SignError(f"statement: {name}: bad size or sha256")
+    return (f"{MAGIC}\nrepository {repository}\ntag {tag}\nboard {board}\nrole {role}\n"
+            f"name {name}\nsize {size}\nsha256 {sha256}\n")
+
+
+def manifest_files(manifest: dict) -> list[tuple[str, str, dict]]:
+    """(board, role, file entry) of every file the manifest lists."""
+    out = []
+
+    def is_file(x) -> bool:
+        return isinstance(x, dict) and {"name", "size", "sha256"} <= x.keys()
+
+    for key, items in manifest.items():
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            if key == "extra_files":
+                if is_file(item):
+                    out.append((NO_BOARD, "extra", item))
+                continue
+            if not isinstance(item, dict) or not isinstance(item.get("id"), str):
+                continue
+            for role, f in (item.get("files") or {}).items():
+                if is_file(f):
+                    out.append((item["id"], role, f))
+            if is_file(item.get("file")):
+                out.append((item["id"], "file", item["file"]))
+            fw = item.get("fw_update")
+            if isinstance(fw, dict) and is_file(fw.get("file")):
+                out.append((item["id"], "fw_update", fw["file"]))
+    return out
+
+
+def statements(manifest: dict) -> list[dict]:
+    """The unsigned statements of a manifest's files: {board, role, name, statement}."""
+    repo, tag = manifest.get("repository"), manifest.get("tag")
+    seen, out = set(), []
+    for board, role, f in manifest_files(manifest):
+        text = statement_text(repo, tag, board, role, f["name"], f["size"], f["sha256"])
+        if text not in seen:
+            seen.add(text)
+            out.append({"board": board, "role": role, "name": f["name"], "statement": text})
+    return out
+
+
+def sign_images(key: Path, manifest: Path) -> dict:
+    m = json.loads(manifest.read_text())
+    kid = key_id(raw_public_key(key))
+    images = [{**s, "signature": sign_bytes(key, s["statement"].encode(), kid)} for s in statements(m)]
+    return {"format": 1, "repository": m.get("repository"), "tag": m.get("tag"), "images": images}
+
+
+def verify_images(pubkeys: list[Path], manifest: Path, images: Path) -> tuple[int, set[str]]:
+    """Every statement signed by a trusted key, exactly the manifest's files: (count, key ids)."""
+    m = json.loads(manifest.read_text())
+    doc = json.loads(images.read_text())
+    if doc.get("format") != 1 or doc.get("tag") != m.get("tag") or doc.get("repository") != m.get("repository"):
+        raise SignError(f"{images}: not the statements of {m.get('repository')} {m.get('tag')}")
+    want = {s["statement"] for s in statements(m)}
+    got, ids = set(), set()
+    for i, entry in enumerate(doc.get("images") or []):
+        text = entry.get("statement")
+        if text not in want:
+            raise SignError(f"{images}: statement {i} ({entry.get('name')}) names no file of the manifest")
+        ids.add(verify_bytes(pubkeys, text.encode(), entry.get("signature"), f"{images}: {entry.get('name')}"))
+        got.add(text)
+    if got != want:
+        missing = sorted(t.split("\n")[5][5:] for t in want - got)
+        raise SignError(f"{images}: no statement of {', '.join(missing)}")
+    return len(got), ids
+
+
+def add_sums(sums: Path, *files: Path) -> None:
+    names = {f.name for f in files}
+    lines = [l for l in sums.read_text().splitlines() if l.split("  ", 1)[-1] not in names]
+    lines += [f"{hashlib.sha256(f.read_bytes()).hexdigest()}  {f.name}" for f in files]
+    sums.write_text("".join(f"{l}\n" for l in sorted(lines, key=lambda l: l.split("  ", 1)[-1])))
 
 
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("--manifest", type=Path)
     p.add_argument("--key", type=Path, help="PEM Ed25519 private key")
-    p.add_argument("--sums", type=Path, help="SHA256SUMS to append the signature's line to")
+    p.add_argument("--images", action="store_true", help=f"also sign every file's statement ({IMAGES})")
+    p.add_argument("--sums", type=Path, help="SHA256SUMS to add the new files' lines to")
     p.add_argument("--verify", action="store_true")
-    p.add_argument("--pubkey", type=Path, help="PEM Ed25519 public key (--verify)")
-    p.add_argument("--pubkey-hex", action="store_true", help="print the raw public key of --key as hex")
+    p.add_argument("--require-images", action="store_true", help=f"--verify: {IMAGES} must be there")
+    p.add_argument("--pubkey", type=Path, action="append", default=[],
+                   help="PEM Ed25519 public key (--verify, --key-id; repeatable: the current and the next key)")
+    p.add_argument("--pubkey-hex", action="store_true", help="print the raw public key of each --pubkey (or --key) as hex")
+    p.add_argument("--key-id", action="store_true", help="print the key id of each --pubkey (or --key)")
     a = p.parse_args()
     try:
         if a.pubkey_hex:
-            print(raw_public_key(a.key).hex())
+            for k in a.pubkey or [a.key]:
+                print(raw_public_key(k, public=bool(a.pubkey)).hex())
+            return 0
+        if a.key_id:
+            for k in a.pubkey or [a.key]:
+                print(f"{key_id(raw_public_key(k, public=bool(a.pubkey)))}  {k}")
             return 0
         if a.manifest is None:
             p.error("--manifest is required")
         sigfile = a.manifest.with_name(a.manifest.name + SIG_SUFFIX)
+        images = a.manifest.with_name(IMAGES)
         if a.verify:
+            if not a.pubkey:
+                p.error("--verify needs --pubkey")
             print(f"{sigfile}: verified, key {verify(a.pubkey, a.manifest, sigfile)}")
+            if images.exists() or a.require_images:
+                n, ids = verify_images(a.pubkey, a.manifest, images)
+                print(f"{images}: {n} statements verified, key {', '.join(sorted(ids))}")
             return 0
-        s = sign(a.key, a.manifest)
-        sigfile.write_text(json.dumps(s) + "\n")
+        if a.key is None:
+            p.error("--key is required to sign")
+        sigfile.write_text(json.dumps(sign(a.key, a.manifest)) + "\n")
+        written = [sigfile]
+        if a.images:
+            images.write_text(json.dumps(sign_images(a.key, a.manifest), indent=1) + "\n")
+            written.append(images)
         if a.sums:
-            digest = hashlib.sha256(sigfile.read_bytes()).hexdigest()
-            lines = [l for l in a.sums.read_text().splitlines() if not l.endswith(f"  {sigfile.name}")]
-            lines.append(f"{digest}  {sigfile.name}")
-            a.sums.write_text("".join(f"{l}\n" for l in sorted(lines, key=lambda l: l.split("  ", 1)[-1])))
-        print(f"{sigfile}: key {s['key_id']}")
+            add_sums(a.sums, *written)
+        print(", ".join(f.name for f in written) + f": key {key_id(raw_public_key(a.key))}")
         return 0
     except SignError as e:
         print(f"error: {e}", file=sys.stderr)

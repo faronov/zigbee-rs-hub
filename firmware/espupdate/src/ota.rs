@@ -28,6 +28,18 @@ pub fn app_in(p: *const sys::esp_partition_t) -> Option<(String, String)> {
     (unsafe { sys::esp_ota_get_partition_description(p, &mut d) } == sys::ESP_OK).then(|| (text(&d.project_name), text(&d.version)))
 }
 
+/// The trust marker of the app in `p` (`hub_update::release::TRUST_OFFSET`:
+/// the release keys an updater checks signatures with), as read; `None`
+/// when unreadable.
+pub fn trust_in(p: *const sys::esp_partition_t) -> Option<[u8; hub_update::release::TRUST_LEN]> {
+    if p.is_null() {
+        return None;
+    }
+    let mut b = [0u8; hub_update::release::TRUST_LEN];
+    let off = hub_update::release::TRUST_OFFSET as usize;
+    (unsafe { sys::esp_partition_read(p, off, b.as_mut_ptr().cast(), b.len()) } == sys::ESP_OK).then_some(b)
+}
+
 /// The slot an update writes.
 pub fn target() -> *const sys::esp_partition_t {
     unsafe { sys::esp_ota_get_next_update_partition(core::ptr::null()) }

@@ -21,6 +21,15 @@
 //!    ([`OtaSlot::finish`]: ESP-IDF's `esp_ota_end`: header, chip,
 //!    segments, appended SHA-256).
 //!
+//! **Where the image came from** (docs/release-signing.md): `firmware/begin`
+//! may carry the release statement of the board's app file (`release`,
+//! [`crate::provenance`]); it is checked against the release keys compiled
+//! into this image before anything is written, and the upload's SHA-256
+//! against it at the end. The answer of `firmware/end` and the status say
+//! `authenticity`: `verified` (a release's own file), `unchecked` (this
+//! image has no release key) or `unauthenticated` (no statement: a local
+//! upload, still allowed: the offline and recovery path).
+//!
 //! The slot an update writes may hold something worth keeping: SONOFF's
 //! application on the Dongle Max until the first update ([`Policy::stock`]:
 //! `"replace_stock": true` needed), the devices' OTA images on the S3
@@ -32,9 +41,9 @@
 //! | Request | Fields | Result |
 //! |---|---|---|
 //! | `firmware/status` | | running and target slot, what the target holds, upload state, trial |
-//! | `firmware/begin` | `size`, `sha256` (hex, optional), `replace_stock` | `chunk` size |
+//! | `firmware/begin` | `size`, `sha256` (hex, optional), `replace_stock`, `release` (optional: `statement`, `signature`) | `chunk` size, `authenticity` expected |
 //! | `firmware/chunk` | `offset`, `data` (base64, at most [`CHUNK_MAX`] bytes) | `written` |
-//! | `firmware/end` | | the image's version; selected for the next boot |
+//! | `firmware/end` | | the image's version, `authenticity`; selected for the next boot |
 //! | `firmware/abort` | | |
 
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -43,6 +52,7 @@ use base64::Engine;
 use hub_devices::hub::ApiError;
 use hub_update::image::{Check, Rules};
 pub use hub_update::slot::{OtaSlot, Target, Trial};
+use hub_update::statement::{Authenticity, Provenance};
 use log::{info, warn};
 use serde_json::{Value as J, json};
 
@@ -128,6 +138,8 @@ struct Upload {
     check: Check,
     /// The slot was taken and its writing begun.
     begun: bool,
+    /// Its release statement, checked at `firmware/begin`.
+    provenance: Provenance,
 }
 
 struct Inner {
@@ -136,6 +148,8 @@ struct Inner {
     upload: Option<Upload>,
     /// The version written and selected in this boot.
     ready: Option<String>,
+    /// Where that image came from.
+    ready_authenticity: Option<Authenticity>,
 }
 
 /// The update service: [`Firmware::hook`] serves `firmware/*`;
@@ -144,6 +158,8 @@ struct Inner {
 pub struct Firmware {
     inner: Arc<Mutex<Inner>>,
     lock: &'static Lock,
+    /// The release keys statements are checked with (`hub_update::release::RELEASE_KEYS`).
+    keys: Arc<Vec<[u8; 32]>>,
     #[cfg(feature = "ota-store")]
     arbiter: &'static crate::ota_store::AppSlot,
 }
@@ -157,8 +173,9 @@ impl Firmware {
     /// OTA image store's arbiter).
     pub fn new(slot: Box<dyn OtaSlot>, policy: Policy) -> Self {
         Firmware {
-            inner: Arc::new(Mutex::new(Inner { slot, policy, upload: None, ready: None })),
+            inner: Arc::new(Mutex::new(Inner { slot, policy, upload: None, ready: None, ready_authenticity: None })),
             lock: &LOCK,
+            keys: Arc::new(hub_update::release::release_keys()),
             #[cfg(feature = "ota-store")]
             arbiter: &crate::ota_store::APP_SLOT,
         }
@@ -202,6 +219,9 @@ impl Firmware {
             "written": up.map(|u| u.check.written()),
             "size": up.map(|u| u.size),
             "ready_version": i.ready,
+            "ready_authenticity": i.ready_authenticity.as_ref().map(Authenticity::as_str),
+            "ready_release": i.ready_authenticity.as_ref().and_then(Authenticity::tag),
+            "trust": crate::provenance::trust(),
             "chunk": CHUNK_MAX,
             "trial": i.slot.trial().as_str(),
             "board": i.policy.board,
@@ -268,12 +288,17 @@ impl Firmware {
                 ),
             ));
         }
+        let boards: Vec<&str> = i.policy.board.into_iter().collect();
+        let provenance = crate::provenance::from_request_with(req, &self.keys, &crate::provenance::hub_app(&boards), size as u32, expect)?;
         self.drop_upload(&mut i);
         self.lock.take(HUB_UPDATE).map_err(|h| err("busy", format!("{h} is running")))?;
-        info!("firmware: update of {size} B into {} begins", t.label);
-        let check = Check::new(i.policy.rules(), Some(size as u32), expect);
-        i.upload = Some(Upload { size: size as u32, check, begun: false });
-        Ok(json!({"target": t.label, "chunk": CHUNK_MAX}))
+        let expected = provenance.expected();
+        info!("firmware: update of {size} B into {} begins ({})", t.label, expected.text());
+        let check = Check::new(i.policy.rules(), Some(size as u32), expect.or(provenance.sha256()));
+        i.upload = Some(Upload { size: size as u32, check, begun: false, provenance });
+        let mut r = json!({"target": t.label, "chunk": CHUNK_MAX});
+        crate::provenance::add(&mut r, &expected);
+        Ok(r)
     }
 
     /// Before the first write: the image's start checked, the slot taken.
@@ -328,11 +353,18 @@ impl Firmware {
         let mut g = self.inner();
         let i = &mut *g;
         let up = i.upload.as_mut().ok_or_else(|| err("not_found", "no update in progress (firmware/begin)"))?;
-        if let Err(r) = up.check.finish() {
-            warn!("firmware: {}", r.message);
-            self.drop_upload(i);
-            return Err(err(r.code, format!("{} (update aborted)", r.message)));
-        }
+        let authenticity = match up.check.finish() {
+            Ok(sha) => up.provenance.finish(up.size, &sha).map_err(|e| err("verification_failed", e)),
+            Err(r) => Err(err(r.code, r.message)),
+        };
+        let authenticity = match authenticity {
+            Ok(a) => a,
+            Err(e) => {
+                warn!("firmware: {}", e.message);
+                self.drop_upload(i);
+                return Err(err(&e.code, format!("{} (update aborted)", e.message)));
+            }
+        };
         // `finish` ends the slot's writing whatever its verdict.
         up.begun = false;
         let checked = i.slot.finish();
@@ -349,9 +381,12 @@ impl Firmware {
         match selected {
             Ok(version) => {
                 let target = i.slot.target().map(|t| t.label).unwrap_or_default();
-                warn!("firmware: {version} written to {target} and selected for the next boot");
+                warn!("firmware: {version} written to {target} and selected for the next boot ({})", authenticity.text());
                 i.ready = Some(version.clone());
-                Ok(json!({"version": version, "target": target, "reboot": "hub/reboot starts it"}))
+                let mut r = json!({"version": version, "target": target, "reboot": "hub/reboot starts it"});
+                crate::provenance::add(&mut r, &authenticity);
+                i.ready_authenticity = Some(authenticity);
+                Ok(r)
             }
             Err(e) => {
                 warn!("firmware: {}", e.message);

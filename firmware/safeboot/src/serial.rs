@@ -44,7 +44,9 @@ fn upload(size: u32, sha: Option<[u8; 32]>) -> Result<String, String> {
         s.client(true);
         s.total = size;
         s.done = 0;
-        s.set(Phase::Writing, "receiving an upload on the USB console");
+        s.release = None;
+        s.signature = Some("unauthenticated");
+        s.set(Phase::Writing, "receiving an upload on the USB console (unauthenticated: not a signed release)");
     }
     write("READY\n");
     let mut w = Writer::new(Some(size), sha);
