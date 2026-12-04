@@ -929,6 +929,9 @@ struct TestPlatform {
     /// All internal RAM, IRAM only 32-bit accesses reach included, as the
     /// Dongle Max's `hub/system` `heap` reports it (with `heap` as `dram`).
     heap_all: std::sync::Mutex<Option<(usize, usize)>>,
+    /// Free bytes of the heap the application's data come from, PSRAM
+    /// included (`Platform::data_heap_free`; None: unknown).
+    data_heap: std::sync::Mutex<Option<usize>>,
     /// The previous boot's crash, the core dump in flash, this boot's ID.
     crash: std::sync::Mutex<Option<crate::crash::Report>>,
     dump: std::sync::Mutex<Option<(crate::crash::Coredump, Vec<u8>)>>,
@@ -942,6 +945,9 @@ struct TestPlatform {
 impl crate::Platform for TestPlatform {
     fn heap(&self) -> Option<(usize, usize)> {
         *self.heap.lock().unwrap()
+    }
+    fn data_heap_free(&self) -> Option<usize> {
+        *self.data_heap.lock().unwrap()
     }
     fn system(&self) -> J {
         let mut v = json!({"version": "test", "uptime_s": 12, "heap": {"free": 65000, "min_free": 57000}, "crash": {"crashed": false}});
@@ -2088,14 +2094,18 @@ fn jobs_run_on_the_worker_and_only_a_second_one_needs_heap() {
     ok(&call(&app, sid, &rx, 13, json!({"type": "network/jobs"})));
 }
 
-/// The Dongle Max (a classic ESP32 with PSRAM): plenty of internal RAM in
-/// all (`hub/system` `heap`, with IRAM that only 32-bit accesses reach)
-/// but no block of byte-accessible RAM (`heap.dram`, `Platform::heap`)
-/// for a job thread's stack. The job is refused `busy` and never starts;
-/// the API and the radio's running job go on. (The gateway gave the
-/// admission the internal RAM in all.)
+/// The admission's `busy` path with the figures of a Dongle Max: no block
+/// of byte-accessible RAM for a job thread's stack (`Platform::heap`)
+/// while `hub/system` shows plenty of internal RAM in all. The job is
+/// refused `busy` with the free bytes and the largest block in its
+/// message, and never starts; the API and the radio's running job go on.
+/// This checks the app's side only: the bug was the firmware's wiring
+/// (`Platform::heap` gave the internal RAM in all, IRAM only 32-bit
+/// accesses reach included), now `logs::dram_heap()` in `firmware/gateway`
+/// and `firmware/hub`, which no host test reaches: the Dongle Max HIL list
+/// checks it (`docs/dongle-max.md`).
 #[test]
-fn jobs_are_admitted_by_byte_accessible_ram_not_all_internal_ram() {
+fn a_job_without_a_stack_block_is_refused_busy_with_its_figures() {
     let r = rig(Store::volatile());
     let p = Arc::new(TestPlatform::default());
     *p.heap_all.lock().unwrap() = Some((150 * 1024, 90 * 1024));
@@ -2128,6 +2138,51 @@ fn jobs_are_admitted_by_byte_accessible_ram_not_all_internal_ram() {
     // A block for the stack: the job runs.
     *p.heap.lock().unwrap() = Some((40 * 1024, 20 * 1024));
     ok(&call(&app, sid, &rx, 6, json!({"type": "network/diagnostics"})));
+}
+
+/// An import's staging keeps 64 KiB free in the heap its data come from
+/// (`Platform::data_heap_free`, PSRAM included), not in byte-accessible
+/// internal RAM: with little of that but ample PSRAM (the Dongle Max) it is
+/// staged; with both low it is refused `busy` and dropped. A platform that
+/// does not tell its data heap is judged by `Platform::heap`.
+#[test]
+fn an_import_is_staged_by_the_heap_its_data_come_from() {
+    let r = rig(Store::volatile());
+    let p = Arc::new(TestPlatform::default());
+    let app = admin_app(&r, Some(p.clone()));
+    let (sid, rx) = session(&app);
+    // The network part of an import document (generated values) and no
+    // devices yet.
+    let doc = json!({
+        "format": "zigbee-rs-hub/import", "version": 1, "source": {"kind": "z2m", "name": "Zigbee2MQTT 2.1.3"},
+        "devices": [],
+        "network": {
+            "metadata": {"format": "zigpy/open-coordinator-backup", "version": 1, "source": "zigbee-herdsman@3.2.0",
+                "internal": {"date": "2026-11-20T10:00:00.000Z", "znpVersion": 2}},
+            "stack_specific": {"zstack": {"tclk_seed": "77777777777777777777777777777777"}},
+            "coordinator_ieee": "020100000000515a", "pan_id": "1b2c", "extended_pan_id": "a1a1a1a1a1a1a1a1",
+            "nwk_update_id": 0, "security_level": 5, "channel": 15, "channel_mask": [15],
+            "network_key": {"key": "8899aabbccddeeff0011223344556677", "sequence_number": 0, "frame_counter": 5000},
+            "devices": []
+        }
+    });
+    let stage = |id: u64| call(&app, sid, &rx, id, json!({"type": "network/import/preview", "document": doc, "more": true}));
+    let next = |id: u64| call(&app, sid, &rx, id, json!({"type": "network/import/preview", "devices": [], "more": true}));
+    *p.heap.lock().unwrap() = Some((40 * 1024, 20 * 1024));
+    *p.data_heap.lock().unwrap() = Some(1500 * 1024);
+    assert_eq!(ok(&stage(1))["staged_devices"], 0);
+    assert_eq!(ok(&next(2))["staged_devices"], 0, "still staged");
+    *p.data_heap.lock().unwrap() = Some(40 * 1024);
+    let low = next(3);
+    assert_eq!(err_code(&low), "busy");
+    assert!(low["error"]["message"].as_str().unwrap().contains("low memory (40 KB free)"), "{low}");
+    assert_eq!(err_code(&next(4)), "invalid_value", "the staging was dropped");
+    assert_eq!(err_code(&stage(5)), "busy");
+    // No data heap figure: byte-accessible internal RAM decides.
+    *p.data_heap.lock().unwrap() = None;
+    assert_eq!(err_code(&stage(6)), "busy");
+    *p.heap.lock().unwrap() = Some((80 * 1024, 40 * 1024));
+    ok(&stage(7));
 }
 
 #[test]
