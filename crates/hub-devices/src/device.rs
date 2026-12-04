@@ -1017,8 +1017,10 @@ pub struct Device {
     pub interview_partial: bool,
     /// Attribute knowledge.
     pub attrs: AttrCache,
-    /// Current resolution.
-    pub resolution: Resolution,
+    /// Current resolution (without its entities: [`Device::entities`]),
+    /// shared by the devices whose resolutions are equal (devices of a
+    /// model).
+    pub resolution: std::sync::Arc<Resolution>,
     /// Entities (live and orphaned).
     pub entities: Vec<Entity>,
     /// Last frame, ms.
@@ -1186,7 +1188,7 @@ impl Device {
             interview: InterviewStep::NodeDesc,
             interview_partial: false,
             attrs: AttrCache::default(),
-            resolution: Resolution::default(),
+            resolution: Resolution::none(),
             entities: Vec::new(),
             last_seen: Stamp::at(now),
             last_seen_published: Stamp::NONE,
@@ -1809,8 +1811,7 @@ impl Entity {
             .or_else(|| e.name.clone())
             .or_else(|| {
                 // Disambiguate keys on several endpoints by name, not key (4.2).
-                self.r
-                    .ep_name
+                e.ep_name
                     .as_ref()
                     .map(|n| format!("{} {n}", e.key.replace('_', " ")))
             });

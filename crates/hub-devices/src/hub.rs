@@ -1993,9 +1993,6 @@ impl<T: ZigbeeTransport> Hub<T> {
         fp_hash: String,
         now: Millis,
     ) {
-        let Some(d) = self.devices.get_mut(id) else {
-            return;
-        };
         // The device's entities own the resolved ones; the resolution kept
         // with the device holds none (nothing reads them there, and a copy
         // per entity was a quarter of a device's memory).
@@ -2003,6 +2000,21 @@ impl<T: ZigbeeTransport> Hub<T> {
         for r in &mut resolved {
             r.def = self.defs.intern(r.def.clone());
         }
+        // Kept with the device: no room beyond what it holds (a vector's
+        // first push makes room for four).
+        res.layers.shrink_to_fit();
+        res.configure.shrink_to_fit();
+        res.ignore.shrink_to_fit();
+        res.diagnostics.shrink_to_fit();
+        // One copy for the devices with an equal one (devices of a model).
+        let res = self
+            .devices
+            .values()
+            .find(|o| *o.resolution == res)
+            .map_or_else(|| std::sync::Arc::new(res), |o| o.resolution.clone());
+        let Some(d) = self.devices.get_mut(id) else {
+            return;
+        };
         let old_layers = d.resolution.layers.clone();
         let mut old: crate::vecmap::VecMap<String, Entity> =
             d.entities.drain(..).map(|e| (e.uid(&d.id), e)).collect();
@@ -2075,18 +2087,9 @@ impl<T: ZigbeeTransport> Hub<T> {
         d.entities = entities;
         d.fp_hash = Some(Sym::new(&fp_hash));
         let layers_changed = old_layers != res.layers;
-        // Kept with the device: no room beyond what it holds (a vector's
-        // first push makes room for four).
-        #[cfg(feature = "cold-data")]
-        {
-            res.layers.shrink_to_fit();
-            res.configure.shrink_to_fit();
-            res.ignore.shrink_to_fit();
-            res.diagnostics.shrink_to_fit();
-        }
         d.resolution = res;
         self.defs.purge();
-        d.dispatch = build_dispatch(d);
+        self.set_dispatch(id);
         for u in &added {
             self.emit(HubEvent::EntityAdded(u.clone()));
         }
@@ -4249,7 +4252,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             ));
         }
         d.entities.remove(i);
-        d.dispatch = build_dispatch(d);
+        self.set_dispatch(device_of_uid(uid));
         self.emit(HubEvent::EntityRemoved(uid.to_string()));
         Ok(())
     }
@@ -4497,14 +4500,21 @@ impl Hit {
 
 /// A device's dispatch table: the entity values (index, part) each key
 /// feeds, sorted by key (in entity order within one); none until the
-/// device's entities are first made.
+/// device's entities are first made. Devices with equal tables (devices of
+/// a model) share one.
 #[derive(Debug, Clone, Default)]
-pub struct Dispatch(Option<Box<[Hit]>>);
+pub struct Dispatch(Option<std::sync::Arc<[Hit]>>);
 
 impl Dispatch {
     /// Whether the table was made.
     pub fn built(&self) -> bool {
         self.0.is_some()
+    }
+
+    /// Whether `o` is the same table (not only an equal one).
+    #[cfg(test)]
+    pub(crate) fn shared_with(&self, o: &Self) -> bool {
+        matches!((&self.0, &o.0), (Some(a), Some(b)) if std::sync::Arc::ptr_eq(a, b))
     }
 
     /// The entity values `k` feeds.
@@ -4554,10 +4564,30 @@ pub(crate) fn build_dispatch(d: &Device) -> Dispatch {
             add(vd, Some(pi));
         }
     }
-    Dispatch(Some(t.into_boxed_slice()))
+    Dispatch(Some(t.into()))
 }
 
 impl<T: ZigbeeTransport> Hub<T> {
+    /// Makes device `id`'s dispatch table, or takes another device's equal
+    /// one.
+    fn set_dispatch(&mut self, id: &str) {
+        let Some(d) = self.devices.get(id) else {
+            return;
+        };
+        let mut t = build_dispatch(d);
+        if let Some(same) = self
+            .devices
+            .values()
+            .filter_map(|o| o.dispatch.0.as_ref())
+            .find(|o| Some(*o) == t.0.as_ref())
+        {
+            t.0 = Some(same.clone());
+        }
+        if let Some(d) = self.devices.get_mut(id) {
+            d.dispatch = t;
+        }
+    }
+
     /// Records what the catalog service found for device `id` in its
     /// shard `shard` of catalog `version` (9.3): the definitions it matches
     /// that this firmware cannot run. They replace what that shard found

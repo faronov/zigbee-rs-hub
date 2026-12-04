@@ -78,8 +78,8 @@ in a vector that grows with the devices heard and never past the bound:
 | Profile (`hub_core::resources`) | Devices (`passive_paths`) | RAM at most |
 |---|---|---|
 | With PSRAM (S3 8 MB / quad, Dongle Max, Linux) | 256 | 10 KiB (PSRAM) |
-| No PSRAM (SLZB-06, `docs/no-psram.md`) | 24 (its 16 devices and 8 it has not met) | 960 B internal |
-| Lite edition | the no-PSRAM value unless it sets its own | 960 B |
+| No PSRAM (SLZB-06, `docs/no-psram.md`) | 32 (its 24 devices and 8 it has not met) | 1.3 KiB internal |
+| Lite edition | 26 (its 18 devices and 8 more), ZNP 41 (33 and 8) | 1.0 KiB, ZNP 1.6 KiB |
 
 - Full: the least recently heard device makes room (`evicted` counts
   them).

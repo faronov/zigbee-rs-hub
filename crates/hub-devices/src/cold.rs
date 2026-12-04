@@ -56,6 +56,19 @@ impl<T: ColdData> DerefMut for Cold<T> {
     }
 }
 
+impl<T: ColdData> From<T> for Cold<T> {
+    /// `v`, allocated unless it is empty.
+    fn from(v: T) -> Self {
+        Self((!v.is_empty()).then(|| Box::new(v)))
+    }
+}
+
+impl<T: ColdData + PartialEq> PartialEq for Cold<T> {
+    fn eq(&self, o: &Self) -> bool {
+        **self == **o
+    }
+}
+
 impl<T: ColdData + fmt::Debug> fmt::Debug for Cold<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         (**self).fmt(f)

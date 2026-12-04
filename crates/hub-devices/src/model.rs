@@ -9,6 +9,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::cold::{Cold, ColdData};
 use crate::expr::{Expr, Value};
 use crate::zcl::ZclType;
 
@@ -500,15 +501,29 @@ pub struct Limits {
     pub mode: Option<String>,
 }
 
+impl ColdData for Transforms {
+    crate::cold_empty!(Transforms);
+    fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+impl ColdData for Limits {
+    crate::cold_empty!(Limits);
+    fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 /// A binding with its transforms: the entity's own value or one part.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ValueDef {
     /// Source.
     pub binding: Binding,
-    /// Transforms.
-    pub transforms: Transforms,
-    /// Limits.
-    pub limits: Limits,
+    /// Transforms (allocated when there are any).
+    pub transforms: Cold<Transforms>,
+    /// Limits (allocated when there are any).
+    pub limits: Cold<Limits>,
     /// Reporting.
     pub report: Option<ReportSpec>,
     /// Access letters (default per platform).
@@ -664,6 +679,9 @@ pub struct EntityDef {
     pub enabled: bool,
     /// Endpoint; resolved from the bindings when absent.
     pub ep: Option<u8>,
+    /// Endpoint display name (`endpoints:`) when the device has the key on
+    /// several endpoints (set by the resolution).
+    pub ep_name: Option<crate::intern::Sym>,
     /// The entity's own value (simple platforms).
     pub value: ValueDef,
     /// Parts (composite platforms), in definition order.
@@ -673,7 +691,7 @@ pub struct EntityDef {
     /// Event types.
     pub event_types: Vec<String>,
     /// Button action.
-    pub press: Option<Press>,
+    pub press: Option<Box<Press>>,
     /// Auto-reset of binary sensors (seconds expression).
     pub reset_after: Option<Expr>,
     /// Existence condition over the fingerprint.
@@ -699,6 +717,7 @@ impl EntityDef {
             translation_key: None,
             enabled: true,
             ep: None,
+            ep_name: None,
             value: ValueDef::default(),
             parts: Vec::new(),
             triggers: Vec::new(),
@@ -863,7 +882,7 @@ pub struct GenericKnobs {
 }
 
 /// Configure op (6.8).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum ConfigureOp {
     /// Bind clusters to the hub.
     Bind {

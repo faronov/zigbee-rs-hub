@@ -2765,7 +2765,9 @@ code feels familiar:
   their records, [`docs/no-psram.md`](no-psram.md#cold-device-data)); the
   maintenance features `active_scan` and `green_power` (14.6), `hub/system`
   `wifi.setup_ap`, `network/info` `ncp.backend` and, on the lite edition
-  without its updater, `hub/system` `firmware` {`method`: `usb`}.
+  without its updater, `hub/system` `firmware` {`method`: `usb`}; and the
+  event `join_closed` (topic `network`: without PSRAM, joining closed
+  below `join_min_free`).
 - Subscriptions first deliver a **snapshot** (all devices/entities/states with
   the current `seq`), then deltas with increasing `seq`, so a client never
   misses a change between "list" and "subscribe".
@@ -2801,7 +2803,7 @@ code feels familiar:
 |---|---|---|
 | `hub/info` | — | `name`, `api_version`, `features`, `seq`, `devices`, `entities`, `edition` (`standard`, or `devtools`: the developer edition, 14.6 `hub/developer/set`); once the NCP session is up also `coordinator_ieee` (16 hex), `ncp_board`, `ncp_product` (the HA config entry's unique ID), `ncp_fw` (API 1.8: the NCP's firmware as its backend names it, as `network/info` `ncp.fw`; Z-Stack: `SYS_VERSION`'s product, build, MT version and transport, e.g. `Z-Stack 3.x.0 20250321 (MT 2.7.1, transport 2)`) and `maintenance` (14.6). API 1.4: when these change (the first session, an NCP restart with other capabilities, a restore with another coordinator IEEE) the changed ones come as `hub_updated` (topic `network`). API 1.8, on a remote radio (`docs/remote-radio.md`): `radio` {`url` (`tcp://host:port`), `backend` (`zrhp`, `ezsp`, `znp`), `state` (`connecting`, `connected`, `disconnected`), `warning` (protocol errors on the stream: another client on the bridge?, else null)}, announced as `hub_updated` when it changes; absent on the board's own radio |
 | `network/info` | — | `state` (`up`, `formed_down`, `none`), `session`, `ownership` (`owned`, `no_network`, `lost`, `mismatch`, `observed`, `unknown`), `permit_join_s` (seconds left), `pan_id`, `ext_pan_id` (hex), `channel`, `nwk_update_id`, `tx_power` (applied), `tx_power_requested` (set with `network/set_tx_power`; absent: the NCP's default), `tx_power_min` and `tx_power_max` (API 1.5: the range the NCP reports, zigbee-rs NCP images after 0.1.3; absent otherwise), `ncp`: {`fw`, `protocol`, `chip`, `ieee`, `flash_kib`, `board`, `product`, `baud`, `flow_control`; API 1.11 `backend` (`zrhp`, `ezsp`, `znp`): whose version `protocol` is, ZRHP's, EZSP's or Z-Stack's MT}, `time` (the hub's clock in s, the time base of `last_seen` and state timestamps; clients use it for relative times while the hub's clock is not yet synchronised; Unix time once it is), `time_utc` (the same once synchronised, else null), `time_synced`, `registry` (whose the hub's network records are, below: {`state`: `owned`, `untagged` (nothing stored yet), `unverified` (an NCP-held network not compared yet), `foreign` with `backend` and `why`}), API 1.8 on a remote radio: `radio` (the link: `url`, `state`, `since_s`, `peer`, `connects`, `drops`, `failed_connects`, `rx_bytes`, `tx_bytes`, `tx_discarded` (written while not connected), `last_error`, `protocol_errors` (the backend's bad frames since the connection), `short_connections` (connections in a row the bridge ended within 30 s or without valid data: each is followed by the growing retry delay), `warning`; `ncp.baud` is the bridge's UART rate when set, else 0) (fields the host core does not know are absent; `unsupported` without a host core) |
-| `network/permit_join` | `duration_s` (0–254), `target` (device id or all), `include_gp` (bool, opens the GP window too, 13.7), `confirm_unsaved` (bool), API 1.10: `install_code_only` (bool: only devices with an install code waiting may join while it is open, `docs/install-codes.md`; maintenance feature `install_code_only`, else `unsupported`; `invalid_value` when no code waits) | —. Opening is refused with `store_unavailable` while the host store could not be opened (`hub/system` `store.state` `unavailable`: a device paired then is lost at the next restart) unless `confirm_unsaved`; without PSRAM, with `low_memory` below `join_min_free` ([`docs/no-psram.md`](no-psram.md)). Closing always goes |
+| `network/permit_join` | `duration_s` (0–254), `target` (device id or all), `include_gp` (bool, opens the GP window too, 13.7), `confirm_unsaved` (bool), API 1.10: `install_code_only` (bool: only devices with an install code waiting may join while it is open, `docs/install-codes.md`; maintenance feature `install_code_only`, else `unsupported`; `invalid_value` when no code waits) | —. Opening is refused with `store_unavailable` while the host store could not be opened (`hub/system` `store.state` `unavailable`: a device paired then is lost at the next restart) unless `confirm_unsaved`; without PSRAM, with `low_memory` below `join_min_free` ([`docs/no-psram.md`](no-psram.md)); API 1.11: a device added while it is open with less free closes it (event `join_closed`). Closing always goes |
 | `network/events` | — | API 1.4: the network log, oldest first: the last 32 `device_network` event bodies (below), this run |
 | `devices/list` | — | device records (4.1) |
 | `devices/get` | `id` | device record + endpoints + resolution summary |
@@ -2839,6 +2841,10 @@ has the warning `not_saved` until it is taken.
 `frame`): a device `devices/remove` removed was heard again while joining
 was closed (a rejoin with the network key it kept, not a new join) and
 was asked to leave again (see `devices/remove`).
+API 1.11: `join_closed` (`reason`: `low_memory`; `free`, `min`: bytes of
+internal heap): without PSRAM, a device was added while joining was open
+and left less than `join_min_free` free: the hub closed joining (a
+`permit_join` event follows).
 
 Event `device_network` (topic `network`, API 1.4; also kept in
 `network/events`): what the coordinator reports of a device's membership,

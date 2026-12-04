@@ -156,3 +156,42 @@ fn devices_are_found_by_id_and_short_address() {
     assert_eq!(by_nwk(&hub, 0x3001), None);
     assert!(hub.device(&crate::hub::zigbee_id(TH)).is_some());
 }
+
+/// Devices of a model keep one resolution and one dispatch table; another
+/// model has its own, and a device re-resolved alike keeps sharing.
+#[test]
+fn devices_of_a_model_share_their_resolution_and_dispatch() {
+    const PLUG2: u64 = 0x5A52_5300_0002_0003;
+    let mut hub = Hub::new(
+        MockTransport::default(),
+        HubConfig::default(),
+        Box::new(MemoryCatalog::default()),
+    );
+    let mut sim = Sim::default();
+    sim.devices = devices();
+    let mut twin = devices().remove(0);
+    twin.ieee = PLUG2;
+    twin.nwk = 0x2003;
+    sim.devices.push(twin);
+    for (i, ieee) in [PLUG, TH, PLUG2].into_iter().enumerate() {
+        sim.join(&mut hub, ieee, T0 + i as u64 * 100);
+    }
+    for k in 0..5 {
+        let now = T0 + 1000 + k * 1000;
+        hub.tick(now);
+        sim.run(&mut hub, now);
+    }
+    let dev =
+        |hub: &Hub<MockTransport>, ieee| hub.device(&crate::hub::zigbee_id(ieee)).unwrap().clone();
+    let (a, b, th) = (dev(&hub, PLUG), dev(&hub, PLUG2), dev(&hub, TH));
+    assert!(!a.entities.is_empty() && a.entities.len() == b.entities.len());
+    assert!(std::sync::Arc::ptr_eq(&a.resolution, &b.resolution));
+    assert!(a.dispatch.shared_with(&b.dispatch));
+    assert!(!std::sync::Arc::ptr_eq(&a.resolution, &th.resolution));
+    assert!(!a.dispatch.shared_with(&th.dispatch));
+    // Resolved again (a definitions change): still one copy.
+    hub.reresolve(None, T0 + 10_000);
+    let (a, b) = (dev(&hub, PLUG), dev(&hub, PLUG2));
+    assert!(std::sync::Arc::ptr_eq(&a.resolution, &b.resolution));
+    assert!(a.dispatch.shared_with(&b.dispatch));
+}

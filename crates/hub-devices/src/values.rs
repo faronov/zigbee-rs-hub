@@ -287,13 +287,14 @@ mod tests {
                 mfr: None,
                 write: ZclWrite::Attribute,
             }),
-            transforms: t,
+            transforms: t.into(),
             limits: Limits {
                 min: Some(-50.0),
                 max: Some(50.0),
                 step: Some(0.1),
                 mode: None,
-            },
+            }
+            .into(),
             ..Default::default()
         }
     }

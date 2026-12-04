@@ -1407,6 +1407,38 @@ fn joining_needs_free_internal_heap_without_psram() {
     app.shutdown();
 }
 
+/// A device that joins while joining is open and leaves the internal heap
+/// below the guard closes joining, with the event saying why.
+#[test]
+fn a_join_below_the_free_heap_guard_closes_joining() {
+    let r = rig(Store::volatile());
+    let p = Arc::new(TestPlatform::default());
+    *p.heap.lock().unwrap() = Some((90 * 1024, 32 * 1024));
+    let mut c = cfg();
+    c.platform = Some(p.clone() as Arc<dyn crate::Platform>);
+    c.join_min_free = hub_core::resources::Resources::no_psram().join_min_free;
+    let app = App::start(r.ncp.clone(), c);
+    assert!(app.wait(T, |s| s.endpoint_registered));
+    let (sid, rx) = session(&app);
+    form(&app, sid, &rx, 15);
+    ok(&call(&app, sid, &rx, 2, json!({"type": "subscribe", "topics": ["network"]})));
+    ok(&call(&app, sid, &rx, 3, json!({"type": "network/permit_join", "duration_s": 60})));
+    assert!(app.wait(T, |s| s.permit_join_s > 0));
+    *p.heap.lock().unwrap() = Some((40 * 1024, 16 * 1024));
+    join(&r.sim);
+    let ev = loop {
+        let f: J = serde_json::from_str(&rx.recv_timeout(T).unwrap()).unwrap();
+        if f["type"] == "event" && f["event"]["topic"] == "join_closed" {
+            break f;
+        }
+    };
+    assert_eq!(ev["event"]["reason"], "low_memory", "{ev}");
+    assert_eq!(ev["event"]["free"], 40 * 1024);
+    assert!(app.wait(T, |s| s.permit_join_s == 0));
+    assert!(app.wait(T, |s| s.devices == 1), "the device that joined stays");
+    app.shutdown();
+}
+
 /// A host store that could not be opened (the hub runs on a RAM store):
 /// `hub/system` says so, and joining opens only when confirmed (a device
 /// paired then is lost at the next restart), from a session or an

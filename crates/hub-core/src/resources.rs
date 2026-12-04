@@ -210,6 +210,10 @@ impl Resources {
         mqtt_queue_bytes: 0,
         mqtt_devices_bytes: 0,
         max_devices: Some(LITE_MAX_DEVICES),
+        // Its devices and some it has not met (a refused one, another
+        // network's).
+        passive_paths: LITE_MAX_DEVICES + 8,
+        health_devices: LITE_MAX_DEVICES + 8,
         cold_cache: Some(LITE_COLD_CACHE),
         // Every device's 8 frames up to about 10 devices, fewer each
         // beyond (4 at 20).
@@ -223,7 +227,7 @@ impl Resources {
         zrhp_lifecycle_stack: Some(8 * 1024),
         zrhp_pump_stack: Some(7 * 1024),
         // A 24 KiB margin at peak, a client connecting (20 KB) and one more
-        // device (3–4 KB), measured on the proxy.
+        // device (~2.6 KB), measured on the proxy.
         join_min_free: Some(48 * 1024),
         // The lite sdkconfig's station (24.6 KB connected, measured: no
         // WPA3 or Enterprise), a client connecting (20 KB), the 24 KiB
@@ -236,8 +240,13 @@ impl Resources {
     /// more devices. Without the ZRHP host core (its four threads and its
     /// state) the proxy had ~40 KB more internal heap free at every point
     /// (docs/lite-edition.md, "Device caps"); the joining guard is the
-    /// same.
-    pub const LITE_ZNP: Resources = Resources { max_devices: Some(LITE_ZNP_MAX_DEVICES), ..Self::LITE };
+    /// same. Its passive map and link history follow its device limit.
+    pub const LITE_ZNP: Resources = Resources {
+        max_devices: Some(LITE_ZNP_MAX_DEVICES),
+        passive_paths: LITE_ZNP_MAX_DEVICES + 8,
+        health_devices: LITE_ZNP_MAX_DEVICES + 8,
+        ..Self::LITE
+    };
 
     /// The limits for `psram_bytes` of PSRAM (0: [`Self::NO_PSRAM`]).
     pub const fn for_psram(psram_bytes: usize) -> Self {
@@ -276,8 +285,12 @@ impl Resources {
     }
 }
 
-/// Devices of the no-PSRAM profile (see [`Resources::max_devices`]).
-pub const NO_PSRAM_MAX_DEVICES: usize = 16;
+/// Devices of the no-PSRAM profile (see [`Resources::max_devices`]): the
+/// RAM its first 16 devices took (~4.05 KB each with their link history, 8
+/// diagnostics frames included) at ~2.57 KB per catalog device with its
+/// link history, the frames a fixed 3 KiB (docs/no-psram.md). The joining
+/// guard (`join_min_free`) still stops where the heap ends.
+pub const NO_PSRAM_MAX_DEVICES: usize = 24;
 
 /// Devices whose interview knowledge stays in RAM without PSRAM (see
 /// [`Resources::cold_cache`]; ~0.7 KB each on the ESP32).
@@ -288,16 +301,18 @@ pub const LITE_COLD_CACHE: usize = 2;
 
 /// Devices of the lite edition on Ethernet (see [`Resources::max_devices`];
 /// on Wi-Fi the joining guard stops earlier, at about 8): what the
-/// measured heap holds at ~3.0–3.9 KB per device, the devices'
-/// interview knowledge read from their records (docs/lite-edition.md,
-/// "Device caps").
-pub const LITE_MAX_DEVICES: usize = 13;
+/// measured heap holds of catalog devices at ~2.57 KB each with their
+/// link history (generic devices: ~2.14 KB, 22), the devices' interview
+/// knowledge read from their records (docs/lite-edition.md, "Device
+/// caps").
+pub const LITE_MAX_DEVICES: usize = 18;
 
 /// Devices of the lite edition's ZNP image on Ethernet (see
 /// [`Resources::max_devices`]; on Wi-Fi the joining guard stops at about
-/// 17): the ZRHP image's budget plus the ~40 KB the ZNP backend leaves
-/// free, at ~3.0–3.9 KB per device (docs/lite-edition.md, "Device caps").
-pub const LITE_ZNP_MAX_DEVICES: usize = 22;
+/// 22): the ZRHP image's budget plus the ~40 KB the ZNP backend leaves
+/// free, at ~2.57 KB per catalog device (generic: 40; docs/lite-edition.md,
+/// "Device caps").
+pub const LITE_ZNP_MAX_DEVICES: usize = 33;
 
 #[cfg(test)]
 mod tests {
@@ -371,9 +386,16 @@ mod tests {
         // The SLZB-06's full Wi-Fi stays Ethernet-only; the lite station is
         // the measured fallback.
         assert_eq!((base.wifi_fallback_min_free, lite.wifi_fallback_min_free), (None, Some(68 * 1024)));
-        // The ZNP image: only the device limit differs.
+        // The ZNP image: only the device limit and the tables that follow
+        // it differ.
         let znp = Resources::LITE_ZNP;
-        assert_eq!(Resources { max_devices: lite.max_devices, ..znp }, lite);
+        let same = Resources {
+            max_devices: lite.max_devices,
+            passive_paths: lite.passive_paths,
+            health_devices: lite.health_devices,
+            ..znp
+        };
+        assert_eq!(same, lite);
         assert!(znp.max_devices > lite.max_devices);
     }
 
@@ -390,10 +412,13 @@ mod tests {
 
     #[test]
     fn link_history_is_a_day_with_psram_and_a_quarter_without() {
-        let (p, n, l) = (Resources::for_psram(1), Resources::NO_PSRAM, Resources::LITE);
+        let (p, n) = (Resources::for_psram(1), Resources::NO_PSRAM);
         assert_eq!((p.health_devices, p.health_hours), (256, 24));
         assert_eq!((n.health_devices, n.health_hours), (NO_PSRAM_MAX_DEVICES + 8, 6));
-        assert_eq!((l.health_devices, l.health_hours), (n.health_devices, n.health_hours));
-        assert!(l.health_devices >= LITE_ZNP_MAX_DEVICES && n.health_devices >= n.max_devices.unwrap());
+        // Every profile with a device limit: its devices and 8 more.
+        for r in [n, Resources::LITE, Resources::LITE_ZNP] {
+            let max = r.max_devices.unwrap();
+            assert_eq!((r.health_devices, r.health_hours, r.passive_paths), (max + 8, 6, max + 8));
+        }
     }
 }

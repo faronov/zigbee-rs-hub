@@ -412,7 +412,7 @@ pub fn best_match(
 }
 
 /// One resolved entity.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedEntity {
     /// The definition with `ep` filled in; shared by every device whose
     /// entity has an equal one (the engine interns them).
@@ -421,8 +421,6 @@ pub struct ResolvedEntity {
     pub ep: u8,
     /// Layer that produced it.
     pub source: LayerSource,
-    /// Endpoint display name (`endpoints:`).
-    pub ep_name: Option<Sym>,
 }
 
 /// A referenced layer (resolution record, 3.4).
@@ -454,7 +452,7 @@ fn is_zero(p: &i32) -> bool {
 }
 
 /// The merged result for one device.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Resolution {
     /// Layers used, bottom to top.
     pub layers: Vec<LayerRef>,
@@ -491,6 +489,12 @@ pub struct Resolution {
 }
 
 impl Resolution {
+    /// The empty resolution of a device not resolved yet (one shared copy).
+    pub fn none() -> Arc<Self> {
+        static NONE: std::sync::OnceLock<Arc<Resolution>> = std::sync::OnceLock::new();
+        NONE.get_or_init(|| Arc::new(Self::default())).clone()
+    }
+
     /// Entity by `(ep, key)`.
     pub fn entity(&self, ep: u8, key: &str) -> Option<&ResolvedEntity> {
         self.entities
@@ -530,7 +534,7 @@ fn bound_cluster(e: &EntityDef) -> Option<(u16, bool)> {
     if let Some(c) = e.values().find_map(|(_, v)| of(&v.binding)) {
         return Some(c);
     }
-    if let Some(p) = &e.press {
+    if let Some(p) = e.press.as_deref() {
         return match p {
             Press::Cmd { cluster, .. } => Some((*cluster, false)),
             Press::Write { cluster, .. } => Some((*cluster, true)),
@@ -560,7 +564,7 @@ pub fn default_endpoint(e: &EntityDef, fp: &Fingerprint) -> u8 {
     if fp.gp.is_some() || is_gp_entity(e) {
         return crate::gp::GP_ENDPOINT;
     }
-    if let Some(ep) = e.press.as_ref().and_then(|p| match p {
+    if let Some(ep) = e.press.as_deref().and_then(|p| match p {
         Press::Cmd { ep, .. } => *ep,
         _ => None,
     }) {
@@ -771,7 +775,6 @@ pub fn resolve(input: &ResolveInput<'_>) -> Resolution {
                 def: Arc::new(e),
                 ep,
                 source: LayerSource::Generic,
-                ep_name: None,
             },
         );
     }
@@ -816,7 +819,6 @@ pub fn resolve(input: &ResolveInput<'_>) -> Resolution {
                     def: Arc::new(def),
                     ep,
                     source: d.source,
-                    ep_name: None,
                 },
             );
         }
@@ -878,11 +880,13 @@ pub fn resolve(input: &ResolveInput<'_>) -> Resolution {
             && entities
                 .iter()
                 .any(|o| o.ep != ep && o.ep != 0 && o.def.key == key);
-        entities[i].ep_name = shared.then(|| {
-            ep_names
-                .get(&ep)
-                .map_or_else(|| Sym::new(&ep.to_string()), |n| Sym::new(n))
-        });
+        if shared {
+            Arc::make_mut(&mut entities[i].def).ep_name = Some(
+                ep_names
+                    .get(&ep)
+                    .map_or_else(|| Sym::new(&ep.to_string()), |n| Sym::new(n)),
+            );
+        }
     }
     res.entities = entities;
     res.device = device;
