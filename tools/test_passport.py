@@ -29,8 +29,8 @@ def board(id, firmware="tbr-hub", features=(), files=("app",), **extra):
             "features": list(features), "files": {f: {} for f in files}, **extra}
 
 
-def manifest(*boards, signature=None):
-    m = {"product": "zigbee-rs-hub", "tag": "hub-v9.9.9", "version": "9.9.9", "commit": "c" * 40,
+def manifest(*boards, signature=None, version="9.9.9"):
+    m = {"product": "zigbee-rs-hub", "tag": f"hub-v{version}", "version": version, "commit": "c" * 40,
          "boards": list(boards)}
     if signature:
         m["signature"] = signature
@@ -64,7 +64,7 @@ class Passport(unittest.TestCase):
             board("thread-br-s3-hub-4mb", files=("app", "safeboot"), safeboot_version="zrh-safeboot-0.2.0"),
             board("sonoff-dongle-max", "zrh-donglem", ["ezsp", "zrhp"], web_install=False),
             board("hmg01-plus-znp", "zrh-lite-znp", ["lite", "znp"]),
-            signature="unsigned"))
+            signature="unsigned", version="0.5.0"))
         s3, dongle, lite = p["images"]
         self.assertEqual(p["release_signature"], "unsigned")
         self.assertEqual((s3["updater"]["kind"], s3["updater"]["release_key"]), ("safeboot", False))
@@ -81,10 +81,35 @@ class Passport(unittest.TestCase):
         self.assertEqual(self.make(manifest(board("thread-br-s3-hub-4mb")))["release_signature"], "signed")
 
     def test_evidence_level_and_its_release_are_rendered(self):
-        p = self.make(manifest(board("sonoff-dongle-max", "zrh-donglem", ["ezsp", "zrhp"], web_install=False)))
+        p = self.make(manifest(board("hmg01-plus-znp", "zrh-lite-znp", ["lite", "znp"])))
         text = passport.render(p)
-        self.assertIn("field-reported (0.4.0)", text)
+        self.assertIn("field-reported (0.5.0)", text)
         self.assertIn("hub-v9.9.9", text)
+
+    def test_a_known_failure_follows_the_release(self):
+        dongle = board("sonoff-dongle-max", "zrh-donglem", ["ezsp", "zrhp"], web_install=False)
+        # The release it affects says so.
+        p = self.make(manifest(dongle, version="0.5.0"))
+        ezsp = next(b for b in p["images"][0]["backends"] if b["backend"] == "ezsp")
+        self.assertTrue(ezsp["known_issue"]["this_release"])
+        self.assertIn("broken in this release", passport.render(p))
+        # A later release without a recorded answer fails until the evidence says affected or fixed.
+        with self.assertRaisesRegex(passport.PassportError, "record whether 9.9.9 has it"):
+            self.make(manifest(dongle))
+        for entry in self.evidence["boards"]:
+            if "sonoff-dongle-max" in entry["boards"]:
+                entry["backends"]["ezsp"]["known_issue"]["fixed_in"] = "9.9.9"
+        p = self.make(manifest(dongle))
+        ezsp = next(b for b in p["images"][0]["backends"] if b["backend"] == "ezsp")
+        self.assertFalse(ezsp["known_issue"]["this_release"])
+        self.assertIn("broken in 0.5.0, fixed in 9.9.9", passport.render(p))
+
+    def test_unreleased_boards_are_in_the_docs_only(self):
+        text = passport.docs_text()
+        self.assertIn("`slzb-06` (no release)", text)
+        self.assertIn("broken in 0.5.0 (by analysis)", text)
+        with self.assertRaisesRegex(passport.PassportError, "no entry"):
+            self.make(manifest(board("slzb-06-other", "zrh-slzb06", ["zrhp", "ezsp"])))
 
     def test_evidence_levels_need_a_release_and_a_source(self):
         bad = json.loads(passport.EVIDENCE.read_text())

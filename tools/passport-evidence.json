@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "about": "Hand-maintained evidence for the compatibility and recovery passport (tools/passport.py, docs/compatibility.md). Every release board needs an entry; raise a level only with a record of what ran (the doc in `source`), and name the release it ran (`as_of`): evidence of an older release is shown as such, never carried forward silently.",
+  "about": "Hand-maintained evidence for the compatibility and recovery passport (tools/passport.py, docs/compatibility.md). Every release board needs an entry; raise a level only with a record of what ran (the doc in `source`), and name the release it ran (`as_of`): evidence of an older release is shown as such, never carried forward silently. A known failure (`known_issue`) names the releases it affects and its fix; when a release ships, record whether it is affected (`affects`) or fixed (`fixed_in`), or the release's passport fails. Boards without a release asset carry their facts (`unreleased`) and appear in the docs only.",
   "levels": {
     "built": "built in CI with its size gates; nothing has run it",
     "simulated": "the hub's code for this backend runs in CI against a simulated radio (see the backend)",
@@ -15,8 +15,8 @@
       "simulated": "the zigbee-rs NCP's own code, previous release and current candidate (version-skew suite, tools/zrhp-skew)",
       "capabilities": [
         {"name": "child_poll_events", "bit": 25, "use": "used when the NCP offers it (sleepy children's polls)"},
-        {"name": "route_record_events", "bit": 26, "use": "optional, not consumed by this hub yet: never opted in"},
-        {"name": "install_keys", "bit": 27, "use": "absent on every released NCP: install-code-only joining is refused"}
+        {"name": "route_record_events", "bit": 26, "use": "used when the NCP offers it: the hub opts in and keeps the paths (hub after 0.5.0); NCP master, first in ncp-v0.1.8 (not released yet); older NCPs send none"},
+        {"name": "install_keys", "bit": 27, "use": "used when the NCP offers it: install codes and install-code-only joining (hub after 0.5.0); NCP master, first in ncp-v0.1.8 (not released yet); older NCPs: both refused, joining stays closed"}
       ]
     },
     "ezsp": {
@@ -43,9 +43,9 @@
       "backends": {
         "zrhp": {
           "radio": "the board's ESP32-H2 with the zigbee-rs NCP (the hub updates it: ncp/update/*)",
-          "level": "field-reported",
-          "as_of": "0.4.0",
-          "evidence": "the lab N4R8 board runs the hub with Zigbee on its H2 (checks before the 0.4.0 tag, on the 4 MB development layout); the safeboot 4 MB layout has no report yet",
+          "level": "hil-qualified",
+          "as_of": "0.5.0",
+          "evidence": "the lab board (N4R8) on the 4 MB safeboot layout, ZRHP with its H2 NCP: the 0.5.0 hardware checks passed; also field-reported on 0.5.0 by a tester on another S3 + H2 board",
           "source": "docs/coordinator-profiles.md"
         }
       }
@@ -76,21 +76,62 @@
       "boards": ["sonoff-dongle-max", "sonoff-dongle-max-devtools"],
       "backends": {
         "ezsp": {
-          "radio": "SONOFF's stock EmberZNet NCP on the MG24",
+          "radio": "SONOFF's stock EmberZNet NCP (EZSP 13, 7.4.5) on the MG24",
           "level": "field-reported",
           "as_of": "0.4.0",
-          "evidence": "one lab unit: network formed, a sleepy device joined, interviewed and reporting; backup export, same-network restore and a Zigbee2MQTT-format import ran; the rest of the hardware checklist is pending",
-          "source": "docs/dongle-max.md"
+          "evidence": "0.4.0 on one lab unit: network formed, a sleepy device joined, interviewed and reporting; backup export, same-network restore and a Zigbee2MQTT-format import ran",
+          "source": "docs/dongle-max.md",
+          "known_issue": {
+            "affects": ["0.5.0"],
+            "basis": "field-reported",
+            "summary": "boot loop at every start: stack overflow in task main (the EZSP coordinator's start on the 8 KiB main task)",
+            "fixed_in": null,
+            "fix": "hub PR #193 (https://github.com/faronov/zigbee-rs-hub/pull/193): the hub starts on a thread of its own",
+            "recovery": "write the fixed app over USB into the slot that boots, without an erase (docs/dongle-max.md#050-on-sonoffs-emberznet-ncp-boot-loop-stack-overflow-in-task-main, from #193); or stay on 0.4.x, or on the zigbee-rs NCP"
+          }
         },
         "zrhp": {
           "radio": "the zigbee-rs NCP for the Dongle-M (efr32mg24-ncp-sonoff-dongle-m.gbl), flashed from the hub through the Gecko bootloader",
-          "level": "field-reported",
-          "as_of": "0.4.2",
-          "evidence": "one lab unit: the switch to the zigbee-rs NCP with the network kept, and back",
-          "source": "docs/coordinator-profiles.md"
+          "level": "hil-qualified",
+          "as_of": "0.5.0",
+          "evidence": "the lab unit with the zigbee-rs NCP on its MG24: the 0.5.0 hardware checks passed",
+          "source": "docs/dongle-max.md"
         }
       },
-      "recovery": "Back up the whole flash before any USB write: an interrupted write can leave SONOFF's firmware in charge, which reformats the hub's data (docs/dongle-max.md)."
+      "recovery": "Never erase: over USB the app and the otadata sector only, SONOFF's bootloader, table, nvs and files stay; back to SONOFF's firmware with `stock confirm` or the backup's otadata sector. Back up the whole flash before any USB write: an interrupted write can leave SONOFF's firmware in charge, which reformats the hub's data (docs/dongle-max.md)."
+    },
+    {
+      "boards": ["slzb-06"],
+      "unreleased": {
+        "title": "SMLIGHT SLZB-06 family (classic ESP32 without PSRAM, 16 MB, Ethernet): zrh-slzb06, untested board profile",
+        "firmware": "zrh-slzb06",
+        "layout": "gateway16",
+        "flash_size": "16MB",
+        "features": ["zrhp", "ezsp"],
+        "updater": "app"
+      },
+      "backends": {
+        "ezsp": {
+          "radio": "SMLIGHT's EmberZNet NCP on the MG21 or MG24",
+          "level": "built",
+          "evidence": "no release asset; the board profile has not run",
+          "source": "docs/no-psram.md",
+          "known_issue": {
+            "affects": ["0.5.0"],
+            "basis": "analysis",
+            "summary": "the same start as the Dongle Max on EZSP (the 0.5.0 code, main until #193): the coordinator's start on the 8 KiB main task overflows its stack",
+            "fixed_in": null,
+            "fix": "hub PR #193 (https://github.com/faronov/zigbee-rs-hub/pull/193): every gateway image starts the hub on a thread of its own",
+            "recovery": "no release asset to recover from: build from a tree with the fix"
+          }
+        },
+        "zrhp": {
+          "radio": "the zigbee-rs NCP on the MG21 or MG24",
+          "level": "built",
+          "evidence": "no release asset; the board profile has not run",
+          "source": "docs/no-psram.md"
+        }
+      }
     },
     {
       "boards": ["hmg01-plus"],
@@ -98,7 +139,7 @@
         "zrhp": {
           "radio": "the zigbee-rs NCP 0.1.7 or later on the CC2652P7 (flashed first)",
           "level": "simulated",
-          "evidence": "the zigbee-rs CC2652P7 NCP has not run on hardware; no unit has run zrh-lite",
+          "evidence": "zrh-lite has not run on hardware, nor the zigbee-rs CC2652P7 NCP",
           "source": "docs/hmg01-plus.md"
         }
       }
@@ -110,7 +151,7 @@
           "radio": "Koenkk's Z-Stack 3.x.0 coordinator on the CC2652P7 (as XZG leaves it)",
           "level": "field-reported",
           "as_of": "0.5.0",
-          "evidence": "a first unit: USB install, boot, the ZNP session, the network adopted, the web UI over Ethernet; Wi-Fi, the setup access point and the updater have not run",
+          "evidence": "a tester's unit: boot, the ZNP session, Ethernet, a device paired; Wi-Fi, the setup access point and the updater have not run",
           "source": "docs/hmg01-plus.md"
         }
       }
@@ -120,8 +161,8 @@
       "backends": {
         "znp": {
           "radio": "a Z-Stack 3.x.0 coordinator with the bootloader on DIO_8 (Tasmota's build) on the CC2652P1F",
-          "level": "simulated",
-          "evidence": "no unit has run the hub; pins from Tasmota's template",
+          "level": "built",
+          "evidence": "new after 0.5.0, untested: no unit has run it; pins from Tasmota's template",
           "source": "docs/zbbridge-pro.md"
         }
       },

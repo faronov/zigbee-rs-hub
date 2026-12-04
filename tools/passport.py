@@ -15,7 +15,12 @@ the release's gate results (tools/release-gates.py) are attached as they are.
     tools/passport.py --docs docs/compatibility.md [--check]        # the docs table, from this tree
 
 Every board needs an evidence entry, every backend it lists must be one the
-image is built for, and a source document named as evidence must exist.
+image is built for, and a source document named as evidence must exist. A
+combination can carry a known failure (`known_issue`: the releases it
+affects, field-reported or found by analysis, the fix and the way out); a
+release that is neither listed as affected nor after the recorded fix fails
+the passport, so the evidence is brought up to date first. Boards without a
+release asset (`unreleased`, with their facts) appear in the docs only.
 """
 
 from __future__ import annotations
@@ -32,6 +37,8 @@ RELEASE_KEY = ROOT / "keys/release-manifest-ed25519.pub.pem"
 SCHEMA = 1
 LEVELS = ("built", "simulated", "field-reported", "hil-qualified")
 BACKENDS = ("zrhp", "ezsp", "znp")
+ISSUE_BASES = ("field-reported", "hil", "analysis")
+UPDATERS = ("safeboot", "app", "none")
 SHORT = {"zrhp": "ZRHP", "ezsp": "EZSP", "znp": "ZNP"}
 PATHS = {"online": "Online", "local upload": "Local upload", "USB": "USB", "note": "Note"}
 BADGE = {"built": "⚪ built", "simulated": "🔵 simulated", "field-reported": "🟡 field-reported",
@@ -47,6 +54,24 @@ def release_images():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def source_exists(source: str) -> bool:
+    """A repository path, optionally with a `#section`."""
+    return (ROOT / source.split("#", 1)[0]).exists()
+
+
+def check_issue(where: str, issue: dict) -> None:
+    affects = issue.get("affects")
+    if not isinstance(affects, list) or not affects or not all(isinstance(v, str) for v in affects):
+        raise PassportError(f"{where}: known_issue.affects must list the releases it affects")
+    if issue.get("basis") not in ISSUE_BASES:
+        raise PassportError(f"{where}: known_issue.basis must be one of {', '.join(ISSUE_BASES)}")
+    for key in ("summary", "fix", "recovery"):
+        if not isinstance(issue.get(key), str) or not issue[key]:
+            raise PassportError(f"{where}: known_issue lacks {key}")
+    if issue.get("fixed_in") is not None and not isinstance(issue["fixed_in"], str):
+        raise PassportError(f"{where}: known_issue.fixed_in is a release or null (not released yet)")
 
 
 def load_evidence(path: Path = EVIDENCE) -> dict:
@@ -79,8 +104,19 @@ def load_evidence(path: Path = EVIDENCE) -> dict:
             for key in ("radio", "evidence", "source"):
                 if not isinstance(combo.get(key), str) or not combo[key]:
                     raise PassportError(f"{path}: {entry['boards']}/{name} lacks {key}")
-            if not (ROOT / combo["source"]).exists():
+            if not source_exists(combo["source"]):
                 raise PassportError(f"{path}: {entry['boards']}/{name}: source {combo['source']} does not exist")
+            if "known_issue" in combo:
+                check_issue(f"{path}: {entry['boards']}/{name}", combo["known_issue"])
+        facts = entry.get("unreleased")
+        if facts is not None:
+            if len(entry["boards"]) != 1:
+                raise PassportError(f"{path}: an unreleased entry describes one board")
+            for key in ("title", "firmware", "layout", "flash_size", "features", "updater"):
+                if key not in facts:
+                    raise PassportError(f"{path}: unreleased {entry['boards'][0]} lacks {key}")
+            if facts["updater"] not in UPDATERS:
+                raise PassportError(f"{path}: unreleased {entry['boards'][0]}: updater {facts['updater']!r}")
     return data
 
 
@@ -191,9 +227,7 @@ def recovery(board: dict, entry: dict) -> list[dict]:
              "how": "not on the device: the web UI or Home Assistant downloads the release and uploads it"},
             {"path": "local upload", "available": True,
              "how": "an app file through Settings › Firmware (firmware/*) into the other app slot"},
-            {"path": "USB", "available": True,
-             "how": "esptool: the app and the otadata sector, never an erase (the stock firmware and its data "
-                    "stay); back to the stock firmware with `stock confirm` or the backup's otadata sector"},
+            {"path": "USB", "available": True, "how": "esptool: the app into its slot, as the board's notes say"},
         ]
     else:
         paths = [
@@ -206,7 +240,22 @@ def recovery(board: dict, entry: dict) -> list[dict]:
     return paths
 
 
-def backends(board: dict, entry: dict, evidence: dict) -> list[dict]:
+def issue(known: dict, version: str | None) -> dict:
+    """A combination's known failure, with whether the passport's release has it (`None` for the docs)."""
+    out = dict(known)
+    if version is not None:
+        if version in known["affects"]:
+            out["this_release"] = True
+        elif known.get("fixed_in") is not None:
+            out["this_release"] = False
+        else:
+            raise PassportError(
+                f"a known issue ({known['summary']}) affects {', '.join(known['affects'])} and has no fixed_in: "
+                f"record whether {version} has it (add it to affects, or set fixed_in) in tools/passport-evidence.json")
+    return out
+
+
+def backends(board: dict, entry: dict, evidence: dict, version: str | None = None) -> list[dict]:
     built_for = {f for f in board["features"] if f in BACKENDS}
     listed = set(entry["backends"])
     if built_for and built_for != listed:
@@ -224,6 +273,7 @@ def backends(board: dict, entry: dict, evidence: dict) -> list[dict]:
             "simulated_by": about["simulated"],
             "evidence": {"level": combo["level"], "as_of": combo.get("as_of"), "detail": combo["evidence"],
                          "source": combo["source"]},
+            "known_issue": issue(combo["known_issue"], version) if "known_issue" in combo else None,
         })
     return out
 
@@ -233,6 +283,7 @@ def passport(boards: list[dict], evidence: dict, *, meta: dict, key: bool, gates
     for board in boards:
         entry = evidence_for(evidence, board["id"])
         images.append({
+            **({"unreleased": True} if board.get("unreleased") else {}),
             "board": board["id"],
             "title": board["title"],
             "firmware": board["firmware"],
@@ -242,7 +293,7 @@ def passport(boards: list[dict], evidence: dict, *, meta: dict, key: bool, gates
             "psram": board.get("psram"),
             "web_install": board["web_install"],
             "updater": updater(board, evidence, key),
-            "backends": backends(board, entry, evidence),
+            "backends": backends(board, entry, evidence, meta.get("version")),
             "recovery": recovery(board, entry),
         })
     return {"schema": SCHEMA, **meta, "levels": evidence["levels"], "release_gates": gates, "images": images}
@@ -260,9 +311,21 @@ def release_meta(manifest: dict) -> dict:
 # ── Markdown ────────────────────────────────────────────────────────────
 
 
+def issue_text(known: dict) -> str:
+    if known.get("this_release"):
+        return "🔴 **broken in this release**"
+    when = ", ".join(known["affects"])
+    basis = " (by analysis)" if known["basis"] == "analysis" else ""
+    fixed = f", fixed in {known['fixed_in']}" if known.get("fixed_in") else ""
+    return f"🔴 broken in {when}{basis}{fixed}"
+
+
 def level_cell(b: dict) -> str:
     ev = b["evidence"]
-    return BADGE[ev["level"]] + (f" ({ev['as_of']})" if ev.get("as_of") else "")
+    cell = BADGE[ev["level"]] + (f" ({ev['as_of']})" if ev.get("as_of") else "")
+    if b.get("known_issue"):
+        cell = issue_text(b["known_issue"]) + "; " + cell
+    return cell
 
 
 def image_details(image: dict) -> list[str]:
@@ -275,6 +338,14 @@ def image_details(image: dict) -> list[str]:
         out.append(f"- {b['name']} on {b['radio']}: {b['protocol']}. Evidence: {ev['level']}"
                    + (f" ({ev['as_of']})" if ev.get("as_of") else "") + f", {ev['detail']} ({ev['source']}). "
                    f"Simulated by {b['simulated_by']}." + (f" NCP capabilities: {caps}." if caps else ""))
+        known = b.get("known_issue")
+        if known:
+            basis = {"analysis": "found by analysis, not run", "field-reported": "field-reported",
+                     "hil": "seen on lab hardware"}[known["basis"]]
+            fixed = f"fixed in {known['fixed_in']}" if known.get("fixed_in") else "the fix is not released yet"
+            out.append(f"- **Known failure** with {b['name']} in {', '.join(known['affects'])} ({basis}): "
+                       f"{known['summary'].rstrip('.')}. Fix: {known['fix'].rstrip('.')} ({fixed}). "
+                       f"Way out: {known['recovery'].rstrip('.')}.")
     for r in image["recovery"]:
         out.append(f"- {PATHS[r['path']]}: " + ("" if r["available"] else "no, ") + r["how"].rstrip(".") + ".")
     return out
@@ -293,10 +364,11 @@ def render(p: dict, *, title: bool = True) -> str:
                + ("release key" if u["release_key"] else "**keyless** (unchecked)"),
                "app": "the hub app (uploads, no signature check)", "none": "none (USB only)"}[u["kind"]]
         rec = " · ".join(r["path"] for r in image["recovery"] if r["available"] and r["path"] != "note")
+        name = f"`{image['board']}`" + (" (no release)" if image.get("unreleased") else "")
         for i, b in enumerate(image["backends"]):
             first = i == 0
             out.append("| " + " | ".join([
-                f"`{image['board']}`" if first else "″",
+                name if first else "″",
                 image["layout"] if first else "",
                 upd if first else "",
                 f"{SHORT[b['backend']]}: {b['radio']}",
@@ -335,7 +407,10 @@ Read a row as: on this image, with this radio firmware, the hub has been
 *built*, *simulated*, *field-reported* or *HIL-qualified* (the legend
 below), as of the release in brackets. A level is never carried to a
 newer release silently, and nothing here says a board passed a hardware
-checklist unless its level is HIL-qualified. The ZRHP backend's
+checklist unless its level is HIL-qualified. A combination with a known
+failure is marked 🔴 with the releases it affects, its fix and the way
+out; boards built in CI without a release asset are listed as such. The
+ZRHP backend's
 simulation is the zigbee-rs NCP's own code
 ([tools/zrhp-skew](../tools/zrhp-skew/README.md)); EZSP and ZNP run
 against the hub's own simulators.
@@ -343,9 +418,19 @@ against the hub's own simulators.
 """
 
 
+def unreleased_boards(evidence: dict) -> list[dict]:
+    """Boards built in CI without a release asset (the docs list them, a release never does)."""
+    return [{"id": e["boards"][0], "unreleased": True, "psram": None, "web_install": False, "usb_erase": False,
+             **e["unreleased"]} for e in evidence["boards"] if e.get("unreleased")]
+
+
 def docs_text() -> str:
     evidence = load_evidence()
-    p = passport(boards_from_source(), evidence, meta={}, key=RELEASE_KEY.exists(), gates=None)
+    released = boards_from_source()
+    clash = {b["id"] for b in released} & {b["id"] for b in unreleased_boards(evidence)}
+    if clash:
+        raise PassportError(f"tools/passport-evidence.json: {', '.join(sorted(clash))} is released now: drop `unreleased`")
+    p = passport(released + unreleased_boards(evidence), evidence, meta={}, key=RELEASE_KEY.exists(), gates=None)
     known = {b["board"] for b in p["images"]}
     stale = sorted({b for e in evidence["boards"] for b in e["boards"]} - known)
     if stale:
