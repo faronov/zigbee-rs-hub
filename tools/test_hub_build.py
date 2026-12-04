@@ -75,6 +75,11 @@ elf.write_text(" ".join(sys.argv[1:]))
         return args[args.index("--features") + 1] if "--features" in args else ""
 
     @staticmethod
+    def coredump(call):
+        """The core dump writer the build's sdkconfig gives (the marker's `coredump=`)."""
+        return "none" if (call["sdkconfig"] or "").endswith("firmware/hub/sdkconfig.4mb") else "flash"
+
+    @staticmethod
     def hub(calls):
         """The tbr-hub builds (the last call of a full build is the updater's)."""
         return [c for c in calls if Path(c["target"]).name != "target-safeboot"]
@@ -84,8 +89,10 @@ elf.write_text(" ".join(sys.argv[1:]))
         self.assertEqual([self.features(c) for c in calls], ["zrhp,app,mqtt-lite,log-warn,ota", "zrhp,app,mqtt-lite,log-warn,ota"])
         self.assertTrue(all("--no-default-features" in c["args"] for c in calls), "no remote radio on 4 MB")
         self.assertEqual([Path(c["target"]).name for c in calls], ["target", "target-opi"])
-        self.assertIsNone(calls[0]["sdkconfig"])
-        self.assertTrue(calls[1]["sdkconfig"].endswith("firmware/hub/sdkconfig.octal"))
+        # The 4 MB table has no `coredump` partition: sdkconfig.4mb last (no writer).
+        self.assertEqual(calls[0]["sdkconfig"], "firmware/bridge/sdkconfig.defaults;firmware/hub/sdkconfig.defaults;firmware/hub/sdkconfig.4mb")
+        self.assertEqual(calls[1]["sdkconfig"], "firmware/bridge/sdkconfig.defaults;firmware/hub/sdkconfig.defaults;"
+                         "firmware/hub/sdkconfig.octal;firmware/hub/sdkconfig.4mb")
         self.assertTrue(all(c["args"][-2:] == ["--locked", "--offline"] for c in calls))
         self.assertFalse((self.root / "target-8mb").exists())
 
@@ -95,6 +102,10 @@ elf.write_text(" ".join(sys.argv[1:]))
             [self.features(c) for c in calls],
             ["mqtt,advanced,ota-store,json-migration,catalog-fetch", "zrhp,app,mqtt-lite,log-warn,ota", "mqtt,advanced,ota-store,json-migration,catalog-fetch", "zrhp,app,mqtt-lite,log-warn,ota", ""],
         )
+        # The 8 MB images with the hub's sdkconfig (the core dump writer), the 4 MB ones with sdkconfig.4mb.
+        self.assertEqual([self.coredump(c) for c in calls[:-1]], ["flash", "none", "flash", "none"])
+        self.assertIsNone(calls[0]["sdkconfig"])
+        self.assertTrue(calls[2]["sdkconfig"].endswith("firmware/hub/sdkconfig.octal"))
         # The updater last, once, with its own sdkconfig and target dir.
         self.assertEqual(Path(calls[-1]["target"]).name, "target-safeboot")
         self.assertIsNone(calls[-1]["sdkconfig"])
@@ -113,11 +124,13 @@ elf.write_text(" ".join(sys.argv[1:]))
         stashes = ["target-8mb"] + (["target-8mb-devtools"] if len(calls) == 3 else []) + ["target"]
         self.assertEqual(len(calls), len(stashes))
         built = {d: marked_features(self.features(c)) for d, c in zip(stashes, calls)}
+        writer = {d: self.coredump(c) for d, c in zip(stashes, calls)}
         boards = release_images.s3_boards()
         self.assertEqual({b["target"].removesuffix("-opi") for b in boards}, set(stashes))
         for spec in boards:
             with self.subTest(board=spec["id"]):
-                release_images.check_build(spec, built[spec["target"].removesuffix("-opi")], spec["psram"])
+                d = spec["target"].removesuffix("-opi")
+                release_images.check_build(spec, built[d], spec["psram"], writer[d])
         # Zigbee device OTA in every S3 image (its store, the catalog's own
         # download and the 0.4.x JSON reader in the 8 MB images only).
         self.assertEqual(built["target-8mb"], ["advanced", "catalog-fetch", "json-migration", "mqtt", "ota", "ota-store"])
@@ -136,7 +149,7 @@ elf.write_text(" ".join(sys.argv[1:]))
         self.assertEqual((self.root / "target/xtensa-esp32s3-espidf/release/tbr-hub").read_text().split()[-2:],
                          ["zrhp,app,mqtt-lite,log-warn,ota", "--locked"])
         spec = next(b for b in release_images.BOARDS if b["id"] == "thread-br-s3-hub-8mb-devtools")
-        release_images.check_build(spec, marked_features("mqtt,dev,ota-store,json-migration,catalog-fetch", manifest), "quad")
+        release_images.check_build(spec, marked_features("mqtt,dev,ota-store,json-migration,catalog-fetch", manifest), "quad", "flash")
         self.log.unlink()
         calls = self.run_build("--layout", "devtools", "--psram", "octal")
         self.assertEqual([(self.features(c), Path(c["target"]).name) for c in calls], [("mqtt,dev,ota-store,json-migration,catalog-fetch", "target-opi")])
@@ -165,7 +178,7 @@ elf.write_text(" ".join(sys.argv[1:]))
         self.assertEqual(len(calls), 1)
         self.assertEqual(self.features(calls[0]), "zrhp,app,mqtt-lite,log-warn,ota")
         self.assertEqual(calls[0]["args"][-2:], ["--features", "advanced"])
-        self.assertTrue(calls[0]["sdkconfig"].endswith("sdkconfig.octal"))
+        self.assertTrue(calls[0]["sdkconfig"].endswith("sdkconfig.octal;firmware/hub/sdkconfig.4mb"))
 
     def test_selection_after_cargo_args_is_still_a_selection(self):
         calls = self.run_build("--locked", "--layout", "4mb", "--psram", "quad")

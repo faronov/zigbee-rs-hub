@@ -339,8 +339,16 @@ jobs:
   firmware:
     name: tbr-bridge + tbr-hub firmware (ESP32-S3, esp-idf-svc)
     runs-on: ubuntu-latest
+    env:
+      # ESP-IDF's C sources through ccache (installed below): each target dir
+      # builds ESP-IDF again for the 4 MB images (firmware/hub/sdkconfig.4mb),
+      # and the octal and updater builds compile mostly the same sources.
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
     steps:
       - uses: actions/checkout@v4
+      - name: ccache
+        run: sudo apt-get install -y --no-install-recommends ccache || { sudo apt-get update && sudo apt-get install -y --no-install-recommends ccache; }
       # espup's toolchain as esp-rs/xtensa-toolchain installs it, from the cache
       # (one entry for every job), retried downloads on a miss.
       - uses: ./.github/actions/xtensa-toolchain
@@ -378,11 +386,6 @@ jobs:
       - name: Build tbr-hub with esp-mqtt (option mqtt, the 8 MB images' client, without their other features; in no 4 MB image)
         working-directory: firmware/hub
         run: ../../tools/ci-retry-download.sh cargo build --release --no-default-features --features zrhp,app,mqtt
-      - name: Build tbr-hub with the remote radio on the 4 MB features (in no image; kept in target-4mb-rr/, measured against the 4 MB image below)
-        run: |
-          (cd firmware/hub && ../../tools/ci-retry-download.sh cargo build --release --features mqtt-lite,log-warn,ota)
-          mkdir -p target-4mb-rr/xtensa-esp32s3-espidf/release
-          cp target/xtensa-esp32s3-espidf/release/tbr-hub target-4mb-rr/xtensa-esp32s3-espidf/release/
       - name: Build tbr-hub with the EZSP backend for a remote radio (option ezsp, in no image, about 190 KB more than the slots have left)
         working-directory: firmware/hub
         run: ../../tools/ci-retry-download.sh cargo build --release --features ezsp
@@ -395,6 +398,18 @@ jobs:
           grep -q '"target-feature=-s32c1i"' firmware/hub/.cargo/config.toml
       - name: Build tbr-hub (8 MB images with MQTT, the advanced console, Zigbee OTA with its image store and the 0.4.x JSON reader; the 8 MB developer edition, devtools, feature dev; 4 MB images with mqtt-lite, Zigbee OTA for streamed images, Rust logs up to Warn (log-warn), no remote radio, no JSON reader; quad and octal PSRAM) and the updater (zrh-safeboot)
         run: tools/ci-retry-download.sh tools/build-hub-firmware.sh
+      - name: Build tbr-hub with the remote radio on the 4 MB features (in no image; kept in target-4mb-rr/, measured against the 4 MB image below)
+        run: |
+          # target/ holds the 4 MB quad build: the same sdkconfig (firmware/hub/sdkconfig.4mb)
+          # needs no ESP-IDF rebuild. The 4 MB ELF goes back for the steps below.
+          elf=target/xtensa-esp32s3-espidf/release/tbr-hub
+          cp "$elf" target/tbr-hub-4mb.elf
+          (cd firmware/hub && ESP_IDF_SDKCONFIG_DEFAULTS="firmware/bridge/sdkconfig.defaults;firmware/hub/sdkconfig.defaults;firmware/hub/sdkconfig.4mb" \
+            ../../tools/ci-retry-download.sh cargo build --release --features mqtt-lite,log-warn,ota)
+          mkdir -p target-4mb-rr/xtensa-esp32s3-espidf/release
+          cp "$elf" target-4mb-rr/xtensa-esp32s3-espidf/release/
+          cp target/tbr-hub-4mb.elf "$elf"
+          ccache --show-stats
       - name: No S32C1I compare-and-set in the images' Rust code (every tbr-hub ELF a release packages, release-images.py --list-elfs)
         run: |
           od="$(find .embuild/espressif/tools -name xtensa-esp32s3-elf-objdump -type f | head -1)"

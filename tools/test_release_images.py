@@ -17,21 +17,28 @@ spec.loader.exec_module(release_images)
 
 
 class BuildMarkerTests(unittest.TestCase):
-    def test_marker_gives_features_and_psram_mode(self):
-        image = b"\xe9junk tbr-hub-build:features=advanced,mqtt;psram=octal;\0more"
-        self.assertEqual(release_images.build_marker(image), (["advanced", "mqtt"], "octal"))
-        image = b"tbr-hub-build:features=;psram=quad;"
-        self.assertEqual(release_images.build_marker(image), ([], "quad"))
-        image = b"tbr-hub-build:features=advanced,mqtt,ota,ota-store;psram=quad;"
-        self.assertEqual(release_images.build_marker(image), (["advanced", "mqtt", "ota", "ota-store"], "quad"))
+    def test_marker_gives_features_psram_mode_and_core_dump_writer(self):
+        image = b"\xe9junk tbr-hub-build:features=advanced,mqtt;psram=octal;coredump=flash;\0more"
+        self.assertEqual(release_images.build_marker(image), (["advanced", "mqtt"], "octal", "flash"))
+        image = b"tbr-hub-build:features=;psram=quad;coredump=none;"
+        self.assertEqual(release_images.build_marker(image), ([], "quad", "none"))
+        image = b"tbr-hub-build:features=advanced,mqtt,ota,ota-store;psram=quad;coredump=flash;"
+        self.assertEqual(release_images.build_marker(image), (["advanced", "mqtt", "ota", "ota-store"], "quad", "flash"))
 
     def test_missing_or_conflicting_markers_are_refused(self):
         for image in [
             b"no marker",
-            b"tbr-hub-build:features=mqtt;psram=quad; tbr-hub-build:features=mqtt;psram=octal;",
+            # A marker without the core dump writer (before it was marked).
+            b"tbr-hub-build:features=mqtt;psram=quad;",
+            b"tbr-hub-build:features=mqtt;psram=quad;coredump=none; tbr-hub-build:features=mqtt;psram=octal;coredump=none;",
         ]:
             with self.subTest(image=image), self.assertRaises(release_images.ReleaseError):
                 release_images.build_marker(image)
+
+
+def cd(spec):
+    """The core dump writer an image for this board is marked with."""
+    return "flash" if release_images.coredump_partition(spec) else "none"
 
 
 class BuildCheckTests(unittest.TestCase):
@@ -42,7 +49,7 @@ class BuildCheckTests(unittest.TestCase):
     def test_board_entries_pass_their_own_check(self):
         for spec in release_images.BOARDS:
             with self.subTest(board=spec["id"]):
-                release_images.check_build(spec, list(spec["features"]), spec["psram"])
+                release_images.check_build(spec, list(spec["features"]), spec["psram"], cd(spec))
 
     def test_zigbee_ota_in_every_image_its_store_in_eight_mb_only(self):
         for board_id in ["thread-br-s3-hub-4mb", "thread-br-s3-hub-4mb-opi"]:
@@ -54,13 +61,13 @@ class BuildCheckTests(unittest.TestCase):
             for features in [["log-warn", "mqtt", "mqtt-lite", "ota", "ota-store"], ["log-warn", "mqtt", "mqtt-lite", "ota-store"]]:
                 with self.subTest(board=board_id, features=features), \
                         self.assertRaisesRegex(release_images.ReleaseError, "with the OTA image store"):
-                    release_images.check_build(spec, features, spec["psram"])
+                    release_images.check_build(spec, features, spec["psram"], cd(spec))
             with self.subTest(board=board_id), \
                     self.assertRaisesRegex(release_images.ReleaseError, "without Zigbee device OTA"):
-                release_images.check_build(spec, ["log-warn", "mqtt", "mqtt-lite"], spec["psram"])
+                release_images.check_build(spec, ["log-warn", "mqtt", "mqtt-lite"], spec["psram"], cd(spec))
             # The 0.5.0 4 MB image (the JSON reader, no OTA) is not this one.
             with self.subTest(board=board_id), self.assertRaises(release_images.ReleaseError):
-                release_images.check_build(spec, ["json-migration", "log-warn", "mqtt", "mqtt-lite"], spec["psram"])
+                release_images.check_build(spec, ["json-migration", "log-warn", "mqtt", "mqtt-lite"], spec["psram"], cd(spec))
         for board_id in ["thread-br-s3-hub-8mb", "thread-br-s3-hub-8mb-opi"]:
             spec = self.board(board_id)
             self.assertIn("ota", spec["features"])
@@ -68,11 +75,11 @@ class BuildCheckTests(unittest.TestCase):
             self.assertIn("json-migration", spec["features"])
             with self.subTest(board=board_id), \
                     self.assertRaisesRegex(release_images.ReleaseError, "without Zigbee device OTA"):
-                release_images.check_build(spec, ["advanced", "mqtt"], spec["psram"])
+                release_images.check_build(spec, ["advanced", "mqtt"], spec["psram"], cd(spec))
             # Streamed images only (no store) is not the 8 MB image either.
             with self.subTest(board=board_id), \
                     self.assertRaisesRegex(release_images.ReleaseError, "without the OTA image store"):
-                release_images.check_build(spec, ["advanced", "mqtt", "ota"], spec["psram"])
+                release_images.check_build(spec, ["advanced", "mqtt", "ota"], spec["psram"], cd(spec))
 
     def test_developer_edition_is_its_own_group_and_marker(self):
         dev = [b for b in release_images.BOARDS if b.get("edition") == "devtools"]
@@ -85,9 +92,9 @@ class BuildCheckTests(unittest.TestCase):
             self.assertEqual((spec["layout"], spec["csv"]), (std["layout"], std["csv"]))
             with self.subTest(board=spec["id"]), self.assertRaises(release_images.ReleaseError):
                 # A standard 8 MB image left in the devtools target directory.
-                release_images.check_build(spec, list(std["features"]), spec["psram"])
+                release_images.check_build(spec, list(std["features"]), spec["psram"], cd(spec))
         with self.assertRaises(release_images.ReleaseError):
-            release_images.check_build(std, list(dev[0]["features"]), std["psram"])
+            release_images.check_build(std, list(dev[0]["features"]), std["psram"], cd(std))
         self.assertNotIn("size_group", std)
 
     def test_developer_edition_only_with_the_feature(self):
@@ -111,12 +118,23 @@ class BuildCheckTests(unittest.TestCase):
             self.assertEqual(len(release_images.hub_elfs(True, True)), 5)
             self.assertEqual(release_images.hub_elfs(False, True), [("esp32", release_images.ROOT / "target/xtensa-esp32-espidf/release/zrh-donglem")])
 
+    def test_core_dump_writer_only_with_its_partition(self):
+        # The 8 MB table has a `coredump` partition, the 4 MB one none: its
+        # images are built with firmware/hub/sdkconfig.4mb (no writer).
+        for spec in release_images.BOARDS:
+            want = "flash" if spec["layout"] == "safeboot-8mb" else "none"
+            with self.subTest(board=spec["id"]):
+                self.assertEqual(cd(spec), want)
+                other = "none" if want == "flash" else "flash"
+                with self.assertRaisesRegex(release_images.ReleaseError, "core dump writer"):
+                    release_images.check_build(spec, list(spec["features"]), spec["psram"], other)
+
     def test_other_features_and_psram_mode_must_match(self):
         spec = self.board("thread-br-s3-hub-4mb")
         for features, psram in [(["mqtt", "mqtt-lite", "advanced", "ota"], "quad"), ([], "quad"), (["mqtt", "ota"], "quad"),
                                 (["log-warn", "mqtt", "mqtt-lite", "ota"], "octal")]:
             with self.subTest(features=features, psram=psram), self.assertRaises(release_images.ReleaseError):
-                release_images.check_build(spec, features, psram)
+                release_images.check_build(spec, features, psram, cd(spec))
 
 
 def esp_image(chip_id=0, mode=2, size_freq=0x40, min_rev=300, hash_appended=1, version=b"zrh-donglem-0.3.0"):

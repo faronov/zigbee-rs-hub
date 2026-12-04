@@ -116,7 +116,7 @@ on:
             - firmware/linux/Dockerfile
             - tools/build-linux.sh
             - firmware/*/.cargo/config.toml
-            - firmware/*/sdkconfig.defaults
+            - firmware/*/sdkconfig.*
             - firmware/*/partitions*.csv
             - firmware/safeboot/**
             - tools/check-s32c1i.sh
@@ -280,9 +280,15 @@ jobs:
                       ~/.cargo/git/db
                   key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
                   restore-keys: cargo-${{ runner.os }}-
+            # ESP-IDF's C sources through ccache, as in ci.yml: each target dir builds ESP-IDF again for
+            # the 4 MB images (firmware/hub/sdkconfig.4mb). The same objects, sooner.
+            - name: ccache
+              run: sudo apt-get install -y --no-install-recommends ccache || { sudo apt-get update && sudo apt-get install -y --no-install-recommends ccache; }
             - name: Build tbr-bridge, tbr-hub and the updater (zrh-safeboot)
               env:
                   SOURCE_DATE_EPOCH: ${{ steps.meta.outputs.epoch }}
+                  CMAKE_C_COMPILER_LAUNCHER: ccache
+                  CMAKE_CXX_COMPILER_LAUNCHER: ccache
               run: |
                   set -euo pipefail
                   # tools/ci-retry-download.sh: a build that failed on a download (not on the code) runs again.
@@ -291,7 +297,8 @@ jobs:
                   # 8 MB enables advanced, the OTA image store and the 0.4.x JSON reader (json-migration);
                   # the 8 MB developer edition (devtools) once tbr-hub has the
                   # feature dev. Quad and octal PSRAM (N4R8/N8R8/N16R8): ESP-IDF fixes the mode at build
-                  # time. The updater last (target-safeboot/, one image for every S3 board).
+                  # time; the 4 MB images without the core dump writer (firmware/hub/sdkconfig.4mb: their
+                  # table has no coredump partition). The updater last (target-safeboot/, one image for every S3 board).
                   tools/ci-retry-download.sh tools/build-hub-firmware.sh --locked
             - name: Build zrh-donglem (SONOFF Dongle Max, classic ESP32)
               if: steps.meta.outputs.donglem == 'true'

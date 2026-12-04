@@ -63,6 +63,24 @@ install instructions and the list of merged pull requests. A pre-release
     (reserved).
   - [docs/zbbridge-pro.md](docs/zbbridge-pro.md).
 
+- **WPA3 without SAE-PK and OWE; no core dump writer in the 4 MB S3
+  images.** The station's WPA3 is SAE (with H2E) on every image that has
+  WPA3 (the S3 hub, the Dongle Max, the SLZB-06): a network with SAE-PK
+  passwords still joins with SAE but its access point's key is no longer
+  checked, and an OWE-only (Enhanced Open) network is not joined (an OWE
+  transition network through its open SSID). WPA2 and WPA2/WPA3 networks
+  join as before. The 4 MB S3 images, whose table has no `coredump`
+  partition, are built without the core dump writer
+  (`firmware/hub/sdkconfig.4mb`): crash reports keep the reason, the
+  backtrace and the log before the crash, `hub/crash` says
+  `coredump_kept: false` as before. Their build marker now says
+  `coredump=none` (`flash` on 8 MB), checked by the release workflow
+  against the board's table. App images (CI, against the previous
+  build): S3 4 MB −38 368 B (quad; 76 672 B left in its 2 944 KiB slot:
+  SAE-PK and OWE took RSA, ECDSA and key parsing along), S3 8 MB and
+  devtools −6.5 KB, Dongle Max −6.6 KB, SLZB-06 −6.5 KB; the lite images
+  and the updaters unchanged.
+
 - **Smaller images: ESP-IDF features nothing uses are left out** (an audit
   of every image's sdkconfig; no feature lost). Every hub image and both
   updaters: no directories, termios or `/dev/null` in the VFS (no file

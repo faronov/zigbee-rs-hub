@@ -70,9 +70,10 @@ crash's, or its report was cleared). Clearing the report that owns it, or
 all reports, erases the dump. The classic ESP32 gateways (Dongle Max,
 SLZB-06) and the 4 MB S3 (the safeboot layout, docs/safeboot.md: the
 partition gave its room to the updater) have no `coredump` partition in
-their tables: their reports have the panic handler's backtrace and the log
-before the crash, `hub/crash` says `coredump_kept: false` and
-`hub/crash/coredump` answers `not_found`.
+their tables, and their images no core dump writer (the 4 MB S3 images
+are built with `firmware/hub/sdkconfig.4mb`): their reports have the panic
+handler's backtrace and the log before the crash, `hub/crash` says
+`coredump_kept: false` and `hub/crash/coredump` answers `not_found`.
 
 ## On Linux
 
