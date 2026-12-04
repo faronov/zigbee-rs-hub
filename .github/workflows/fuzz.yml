@@ -1,6 +1,11 @@
 # cargo-fuzz (libFuzzer, nightly) targets of the parsers (fuzz/README.md).
 # Not a required check: a crash fails its job and uploads the input; the
 # toolchain or tool install failing (flaky infrastructure) warns and skips.
+# A skipped run is not a clean one: every job records each target as clean,
+# crash or did not run (fuzz/status.py), and the status job merges them into
+# the `fuzz-status` artifact, its summary and a "Fuzz result" check of its
+# own (success clean, failure crashed, neutral did not run or partial). The
+# release workflow reports the last nightly's status (tools/release-gates.py).
 #
 # - Pull requests that touch a parser: every target for 30 s, one job.
 # - Nightly (cron) and on demand: every target for 10 min, a job each,
@@ -79,10 +84,12 @@ jobs:
           shared-key: fuzz-${{ env.TOOLCHAIN }}
           save-if: ${{ github.event_name != 'pull_request' }}
       - name: Build the targets
+        id: build
         if: steps.setup.outcome == 'success'
         working-directory: fuzz
         run: cargo +"$TOOLCHAIN" fuzz build --target "$TRIPLE"
       - name: Run every target for 30 s
+        id: run
         if: steps.setup.outcome == 'success'
         working-directory: fuzz
         run: |
@@ -94,6 +101,9 @@ jobs:
             dict=""; [ -f "dict/$t.dict" ] && dict="-dict=dict/$t.dict"
             if ! cargo +"$TOOLCHAIN" fuzz run --target "$TRIPLE" "$t" "corpus/$t" $seeds -- -max_total_time=30 $FUZZ_FLAGS $dict; then
               failed="$failed $t"
+              echo "$t crash" >>"$RUNNER_TEMP/fuzz-results.txt"
+            else
+              echo "$t clean" >>"$RUNNER_TEMP/fuzz-results.txt"
             fi
             echo "::endgroup::"
           done
@@ -109,7 +119,18 @@ jobs:
           if-no-files-found: ignore
       - name: Infrastructure
         if: steps.setup.outcome != 'success'
-        run: echo "::warning::the nightly toolchain or cargo-fuzz could not be installed; fuzzing skipped"
+        run: echo "::warning::the nightly toolchain or cargo-fuzz could not be installed; fuzzing did not run (not a clean result)"
+      - name: Status (clean, crash or did not run per target)
+        if: always()
+        run: >-
+          python3 fuzz/status.py record --job smoke --setup "${{ steps.setup.outcome }}"
+          --build "${{ steps.build.outcome }}" --run "${{ steps.run.outcome }}"
+          --results "$RUNNER_TEMP/fuzz-results.txt" --seconds 30 --out fuzz-status/smoke.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fuzz-status-smoke
+          path: fuzz-status/smoke.json
 
   nightly:
     name: Fuzz ${{ matrix.target }}
@@ -166,10 +187,12 @@ jobs:
           key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
           restore-keys: fuzz-corpus-${{ matrix.target }}-
       - name: Build
+        id: build
         if: steps.setup.outcome == 'success'
         working-directory: fuzz
         run: cargo +"$TOOLCHAIN" fuzz build --target "$TRIPLE" ${{ matrix.target }}
       - name: Run
+        id: run
         if: steps.setup.outcome == 'success'
         working-directory: fuzz
         run: |
@@ -190,4 +213,59 @@ jobs:
           if-no-files-found: ignore
       - name: Infrastructure
         if: steps.setup.outcome != 'success'
-        run: echo "::warning::the nightly toolchain or cargo-fuzz could not be installed; fuzzing skipped"
+        run: echo "::warning::the nightly toolchain or cargo-fuzz could not be installed; ${{ matrix.target }} did not run (not a clean result)"
+      - name: Status (clean, crash or did not run)
+        if: always()
+        run: >-
+          python3 fuzz/status.py record --job nightly --target ${{ matrix.target }}
+          --setup "${{ steps.setup.outcome }}" --build "${{ steps.build.outcome }}" --run "${{ steps.run.outcome }}"
+          --seconds "$SECONDS_PER_TARGET" --out fuzz-status/${{ matrix.target }}.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fuzz-status-${{ matrix.target }}
+          path: fuzz-status/${{ matrix.target }}.json
+
+  status:
+    name: Fuzz status (clean, crashed or did not run)
+    needs: [smoke, nightly]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: fuzz-status-*
+          path: fuzz-status
+          merge-multiple: true
+      - name: Merge
+        id: merge
+        run: |
+          shopt -s nullglob
+          files=(fuzz-status/*.json)
+          overall=$(python3 fuzz/status.py merge "${files[@]}" --out fuzz-status.json --markdown fuzz-status.md)
+          cat fuzz-status.md >>"$GITHUB_STEP_SUMMARY"
+          echo "overall=$overall" >>"$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-status
+          path: fuzz-status.json
+      # Its own check, so "did not run" never shows as a green fuzz job.
+      - name: Fuzz result check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OVERALL: ${{ steps.merge.outputs.overall }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          case "$OVERALL" in
+            clean) conclusion=success ;;
+            crashed) conclusion=failure ;;
+            *) conclusion=neutral; echo "::warning::fuzzing: $OVERALL, not a clean result (fuzz-status.json)" ;;
+          esac
+          gh api "repos/$GITHUB_REPOSITORY/check-runs" -f name="Fuzz result" -f head_sha="$SHA" \
+            -f status=completed -f conclusion="$conclusion" -f "output[title]=Fuzz: $OVERALL" \
+            -F "output[summary]=@fuzz-status.md" >/dev/null \
+            || echo "::warning::could not create the Fuzz result check (fuzz-status.json has the result)"
