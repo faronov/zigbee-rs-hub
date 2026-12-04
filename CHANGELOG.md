@@ -150,6 +150,15 @@ install instructions and the list of merged pull requests. A pre-release
   Dongle Max): right after a USB install the web flasher offers *Connect to
   Wi-Fi*. The HMG-01 Plus's web flasher entries install (the full image at
   0x0 with an erase, after the backup the page asks for).
+- **MQTT `bridge/devices` with a real ceiling.** Over its limit (16 KB
+  without PSRAM, 256 KB with) the list is built without the exposes
+  rather than built with them and emptied, at most the limit or 1 KiB a
+  device; larger still, it is not published and the retained list stays
+  (it was published at any size, or as `[]` when memory ran out). The
+  list's size is counted first and the payload written into one buffer
+  of exactly that size, without a copy of each device's JSON. Host
+  measurement, 40 devices: the publication's peak 67 → 26 KB for the
+  23 KB list without exposes, 165 → 65 KB for the 57 KB list with them.
 - **Web UI shows only what the hub has.** The MQTT card only with the MQTT
   bridge (not in the lite edition), the Green Power tab only on the
   zigbee-rs NCP (EZSP and ZNP refuse `gp/*`), the beacon scan only where the

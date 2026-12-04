@@ -898,31 +898,101 @@ fn action_events() {
     assert!(states.last().unwrap().get("action").is_none(), "{states:?}");
 }
 
+/// `bridge/devices` without the exposes: what the bridge publishes over
+/// its limit.
+fn without_exposes(list: &J) -> String {
+    let mut v = list.clone();
+    for d in v.as_array_mut().unwrap() {
+        if let Some(def) = d["definition"].as_object_mut() {
+            def.insert("exposes".into(), json!([]));
+        }
+    }
+    v.to_string()
+}
+
+/// `bridge/devices` with exposes after each device of `devices` joined.
+fn full_lists(devices: Vec<SimDevice>) -> Vec<J> {
+    let roomy = Limits {
+        devices_bytes: 1 << 20,
+        ..Limits::default()
+    };
+    let mut r = Rig::with(cfg(false), Box::new(MemoryCatalog::default()), roomy);
+    devices
+        .into_iter()
+        .map(|d| {
+            r.join(d);
+            r.json("zigbee2mqtt/bridge/devices")
+        })
+        .collect()
+}
+
 #[test]
 fn queue_and_devices_are_bounded() {
+    let full = full_lists(vec![sensor(), light()]).pop().unwrap();
+    let reduced = without_exposes(&full);
     let limits = Limits {
         queue_bytes: 1024,
-        devices_bytes: 600,
+        devices_bytes: reduced.len(),
     };
     let mut r = Rig::with(cfg(false), Box::new(MemoryCatalog::default()), limits);
     r.join(sensor());
     r.join(light());
     // bridge/devices over its limit: published without exposes.
-    let devs = r.json("zigbee2mqtt/bridge/devices");
-    assert!(
-        devs.as_array()
-            .unwrap()
-            .iter()
-            .skip(1)
-            .all(|d| d["definition"]["exposes"] == json!([])),
-        "{devs}"
-    );
+    let m = r.last("zigbee2mqtt/bridge/devices").unwrap();
+    assert_eq!(std::str::from_utf8(&m.payload).unwrap(), reduced);
+    assert!(full.to_string().len() > reduced.len());
     // Log messages flood a queue nobody drains: bounded, counted.
     for _ in 0..200 {
         r.b.on_message("zigbee2mqtt/nobody/set", b"{}");
     }
     assert!(r.b.queued_bytes() <= 2 * 1024, "{}", r.b.queued_bytes());
     assert!(r.b.stats.dropped > 0);
+}
+
+/// A plug whose Basic cluster names take what a ZCL string can (254
+/// characters each).
+fn long_named(ieee: u64, nwk: u16) -> SimDevice {
+    SimDevice::new(ieee, nwk, LogicalType::Router, true, 0x1234)
+        .endpoint(1, 0x0104, 0x010A, &[0x0000, 0x0006], &[])
+        .basic(&"V".repeat(254), &format!("{ieee:x}{}", "M".repeat(240)), 1)
+}
+
+/// Over its limit even without the exposes, `bridge/devices` is not
+/// published: the retained list stays as it was (never a cut list or an
+/// empty one).
+#[test]
+fn bridge_devices_beyond_its_limit_keeps_the_last_list() {
+    let (a, b) = (0x00158d00010000a1, 0x00158d00010000a2);
+    let lists = full_lists(vec![sensor(), long_named(a, 0x10a1), long_named(b, 0x10a2)]);
+    let one = without_exposes(&lists[0]);
+    // Coordinator, sensor and the two plugs: over 1 KiB an entry.
+    assert!(without_exposes(&lists[2]).len() > 4 * 1024);
+    let limits = Limits {
+        devices_bytes: one.len(),
+        ..Limits::default()
+    };
+    let mut r = Rig::with(cfg(false), Box::new(MemoryCatalog::default()), limits);
+    r.join(sensor());
+    let m = r.last("zigbee2mqtt/bridge/devices").unwrap();
+    assert_eq!(std::str::from_utf8(&m.payload).unwrap(), one);
+    r.take();
+    let dropped = r.b.stats.dropped;
+    r.join(long_named(a, 0x10a1));
+    // With one of them it fits in 1 KiB an entry.
+    let two = without_exposes(&lists[1]);
+    assert!(two.len() > one.len());
+    let m = r.last("zigbee2mqtt/bridge/devices").unwrap();
+    assert_eq!(std::str::from_utf8(&m.payload).unwrap(), two);
+    r.take();
+    r.join(long_named(b, 0x10a2));
+    assert!(
+        r.last("zigbee2mqtt/bridge/devices").is_none(),
+        "{:?}",
+        r.topics()
+    );
+    assert!(r.b.stats.dropped > dropped);
+    // The device's own topics are published.
+    assert!(r.topics().iter().any(|t| t.contains("/availability")));
 }
 
 #[test]

@@ -3,6 +3,7 @@
 //! Prints the numbers; asserts generous bounds.
 
 use std::alloc::{GlobalAlloc, Layout, System};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicIsize, AtomicUsize, Ordering};
 
 use hub_devices::api::ApiServer;
@@ -12,7 +13,7 @@ use hub_devices::sim_device::{Sim, SimDevice};
 use hub_devices::transport::MockTransport;
 use hub_devices::zcl::{TypedValue, ZclType, ZclValue};
 use hub_devices::zdo::LogicalType;
-use hub_mqtt::{Bridge, Limits, MqttConfig};
+use hub_mqtt::{Bridge, Limits, MqttConfig, Msg};
 
 struct Counting;
 
@@ -76,16 +77,30 @@ fn devices(n: u64) -> Vec<SimDevice> {
         .collect()
 }
 
-#[test]
-fn model_heap_per_device() {
-    const N: u64 = 40;
+/// The tests of this binary one at a time (one heap counter).
+static SERIAL: Mutex<()> = Mutex::new(());
+
+fn live() -> isize {
+    LIVE.load(Ordering::SeqCst)
+}
+
+/// From here on, `PEAK` is the most live since.
+fn reset_peak() -> isize {
+    let base = live();
+    PEAK.store(base.max(0) as usize, Ordering::SeqCst);
+    base
+}
+
+/// A bridge fed the API snapshot of `n` joined devices (not yet
+/// connected); the model's heap and the parse peak.
+fn bridge(n: u64, limits: Limits) -> (Bridge, isize, isize, usize) {
     let mut hub = Hub::new(
         MockTransport::default(),
         HubConfig::default(),
         Box::new(MemoryCatalog::default()),
     );
     let mut sim = Sim::default();
-    for d in devices(N) {
+    for d in devices(n) {
         let ieee = d.ieee;
         sim.devices.push(d);
         sim.join(&mut hub, ieee, 1_000_000);
@@ -102,7 +117,7 @@ fn model_heap_per_device() {
             discovery: true,
             ..MqttConfig::default()
         },
-        Limits::default(),
+        limits,
     );
     for f in &frames {
         b.on_api(f);
@@ -118,41 +133,96 @@ fn model_heap_per_device() {
         }
     }
     assert!(!snapshot.is_empty());
-    let before = LIVE.load(Ordering::SeqCst);
-    PEAK.store(before.max(0) as usize, Ordering::SeqCst);
+    let before = reset_peak();
     b.on_api(&snapshot);
-    let model = LIVE.load(Ordering::SeqCst) - before;
+    let model = live() - before;
     let parse_peak = PEAK.load(Ordering::SeqCst) as isize - before;
-    assert_eq!(b.devices() as u64, N);
-    // Publishing everything once (connect): the transient peak.
+    assert_eq!(b.devices() as u64, n);
+    (b, model, parse_peak, snapshot.len())
+}
+
+/// One publication step after another until there is none; each step's
+/// peak (beyond what was live before it) with its message.
+fn publish_all(b: &mut Bridge) -> Vec<(isize, Msg)> {
     b.on_connected();
     b.tick(10_000);
-    let base = LIVE.load(Ordering::SeqCst);
-    PEAK.store(base.max(0) as usize, Ordering::SeqCst);
-    let (mut n, mut bytes, mut largest) = (0, 0, 0);
-    let mut publish_peak = 0;
-    let mut worst = String::new();
+    let mut out = Vec::new();
     loop {
-        let base = LIVE.load(Ordering::SeqCst);
-        PEAK.store(base.max(0) as usize, Ordering::SeqCst);
+        let base = reset_peak();
         let Some(m) = b.next_msg() else { break };
-        let p = PEAK.load(Ordering::SeqCst) as isize - base;
-        if p > publish_peak {
-            publish_peak = p;
-            worst = m.topic.clone();
-        }
-        n += 1;
-        bytes += m.payload.len();
-        largest = largest.max(m.payload.len());
+        out.push((PEAK.load(Ordering::SeqCst) as isize - base, m));
     }
-    let _ = base;
-    println!("worst step: {worst}");
+    out
+}
+
+#[test]
+fn model_heap_per_device() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    const N: u64 = 40;
+    let (mut b, model, parse_peak, snapshot) = bridge(N, Limits::default());
+    // Publishing everything once (connect): the transient peak.
+    let msgs = publish_all(&mut b);
+    let (worst_peak, worst) = msgs.iter().max_by_key(|(p, _)| *p).unwrap();
+    let bytes: usize = msgs.iter().map(|(_, m)| m.payload.len()).sum();
+    let largest = msgs.iter().map(|(_, m)| m.payload.len()).max().unwrap();
+    println!("worst step: {}", worst.topic);
     println!(
-        "{N} devices ({} entities): model {model} B ({} B/device), snapshot {} B, parse peak {parse_peak} B; \
-         first publication: {n} messages, {bytes} B, largest {largest} B, peak {publish_peak} B",
+        "{N} devices ({} entities): model {model} B ({} B/device), snapshot {snapshot} B, parse peak {parse_peak} B; \
+         first publication: {} messages, {bytes} B, largest {largest} B, peak {worst_peak} B",
         b.model().entities.len(),
         model / N as isize,
-        snapshot.len()
+        msgs.len(),
     );
     assert!(model / (N as isize) < 8 * 1024, "{model}");
+}
+
+/// `bridge/devices` and the peak of the step publishing it.
+fn devices_msg(msgs: &[(isize, Msg)]) -> Option<(isize, &Msg)> {
+    msgs.iter()
+        .find(|(_, m)| m.topic == "zigbee2mqtt/bridge/devices")
+        .map(|(p, m)| (*p, m))
+}
+
+#[test]
+fn reduced_bridge_devices_peak() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    const N: u64 = 40;
+    let roomy = Limits {
+        devices_bytes: 1 << 20,
+        ..Limits::default()
+    };
+    let (mut b, ..) = bridge(N, roomy);
+    let msgs = publish_all(&mut b);
+    let (full_peak, full) = devices_msg(&msgs).expect("bridge/devices");
+    let full_len = full.payload.len();
+    // Half of it: published without exposes.
+    let cap = full_len / 2;
+    let (mut b, ..) = bridge(
+        N,
+        Limits {
+            devices_bytes: cap,
+            ..Limits::default()
+        },
+    );
+    let msgs = publish_all(&mut b);
+    let (reduced_peak, reduced) = devices_msg(&msgs).expect("bridge/devices");
+    let v: serde_json::Value = serde_json::from_slice(&reduced.payload).unwrap();
+    let list = v.as_array().unwrap();
+    assert_eq!(list.len() as u64, N);
+    assert!(
+        list.iter()
+            .all(|d| d["definition"]["exposes"] == serde_json::json!([]))
+    );
+    let reduced_len = reduced.payload.len();
+    println!(
+        "bridge/devices of {N} devices: with exposes {full_len} B, peak {full_peak} B; \
+         over {cap} B: without exposes {reduced_len} B, peak {reduced_peak} B"
+    );
+    assert!(reduced_len <= cap);
+    // The payload, in one buffer of its size, and one device's JSON at a
+    // time: neither the list with exposes nor a device's exposes built.
+    assert!(
+        reduced_peak <= reduced_len as isize + 8 * 1024,
+        "{reduced_peak} B for {reduced_len} B"
+    );
 }
