@@ -37,13 +37,18 @@ PSRAM that finds none still does not start the application.
 | ZRHP driver thread stack | 32 KiB | 12 KiB | high water 4.4 KB measured |
 | Log ring (`hub/logs`) | 3 KiB | 2 KiB | |
 | HTTP server | at the first address | at boot | its stack is taken while the heap is in one piece |
-| Wi-Fi station (board with Ethernet) | fallback after 10 s without an Ethernet address, kept up | off: Ethernet only (`net eth off` from the next boot: Wi-Fi only) | the full station (WPA3, Enterprise, roaming: 45–54 KiB) and Ethernet do not fit together; the lite edition's smaller station falls back with 68 KiB free, one interface at a time ([lite-edition.md](lite-edition.md#network-ethernet-or-wi-fi)) |
+| Wi-Fi station (board with Ethernet) | fallback after 10 s without an Ethernet address, kept up | off: Ethernet only (`net eth off` from the next boot: Wi-Fi only) | the full station (WPA3: 45–54 KiB, measured when it also had Wi-Fi Enterprise) and Ethernet do not fit together; the lite edition's smaller station falls back with 68 KiB free, one interface at a time ([lite-edition.md](lite-edition.md#network-ethernet-or-wi-fi)) |
 | RAM-only store (no data region) | 128 KiB | 32 KiB | no 128 KiB block without PSRAM: the boot aborted |
 
 ESP-IDF settings of the profile (`sdkconfig.no-psram`): no PSRAM; Wi-Fi
 (the fallback uplink) with 4 static RX buffers, at most 16 dynamic RX and
 TX buffers, no A-MPDU on transmit, a 4-frame RX block-ack window, 16
 management buffers, no soft-AP; TCP send buffer and window of 3 segments.
+The gateway settings under it (`firmware/gateway/sdkconfig.defaults`)
+leave out what no image uses: Wi-Fi Enterprise and with it the TLS client
+and server it linked, mbedTLS features beyond the Dongle Max's TLS
+client, directories, termios and `/dev/null` in the VFS, per-tag log
+levels.
 The image keeps S32C1I for Rust's atomics (atomic on internal RAM;
 `firmware/espapp/src/alloc.rs`) and counts the Rust heap.
 

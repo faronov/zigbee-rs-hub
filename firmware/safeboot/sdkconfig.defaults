@@ -93,3 +93,20 @@ CONFIG_MBEDTLS_ECP_DP_BP256R1_ENABLED=n
 CONFIG_MBEDTLS_ECP_DP_BP384R1_ENABLED=n
 CONFIG_MBEDTLS_ECP_DP_BP512R1_ENABLED=n
 CONFIG_MBEDTLS_ECP_DP_CURVE25519_ENABLED=n
+# No client certificate (no Digital Signature peripheral), the server's
+# certificate freed after the handshake (checked during it), GCM for AES
+# only (GitHub's suites are AES-GCM).
+CONFIG_ESP_TLS_USE_DS_PERIPHERAL=n
+CONFIG_MBEDTLS_SSL_KEEP_PEER_CERTIFICATE=n
+CONFIG_MBEDTLS_GCM_SUPPORT_NON_AES_CIPHER=n
+
+# No file system and no termios user (the console uses its driver): no
+# directories, termios or /dev/null in the VFS; log levels fixed at build
+# time; no events posted from interrupts or esp_netif traffic events.
+CONFIG_VFS_SUPPORT_DIR=n
+CONFIG_VFS_SUPPORT_TERMIOS=n
+CONFIG_VFS_INITIALIZE_DEV_NULL=n
+CONFIG_LOG_DYNAMIC_LEVEL_CONTROL=n
+CONFIG_LOG_TAG_LEVEL_IMPL_NONE=y
+CONFIG_ESP_EVENT_POST_FROM_ISR=n
+CONFIG_ESP_NETIF_REPORT_DATA_TRAFFIC=n

@@ -146,7 +146,7 @@ updater's size for every run.
 | `zrh-slzb06` (the closest 16 MB image, main d8eacea) | 3 344 000 | −394 880 | −525 952 |
 | **`zrh-lite`** (ZRHP; #168 on main 2e8a19e) | **2 709 104** | **240 016** | **108 944** |
 | **`zrh-lite-znp`** (ZNP; #168 on main 2e8a19e) | **2 670 064** | **279 056** | **147 984** |
-| `zrh-safeboot` (the updater for the classic ESP32) | 874 736 | 42 768 | |
+| `zrh-safeboot` (the updater for the classic ESP32) | 860 800 | 56 704 | |
 
 CI builds with the network health and its extras
 ([network-health.md](network-health.md): about 32 KB per image; main 2e8a19e: 2 677 264 and 2 638 272 B) and the
@@ -200,13 +200,15 @@ sdkconfig of the lite edition (`firmware/lite/sdkconfig.defaults`, after
 the gateway's and the no-PSRAM profile's): 4 MB DIO flash; no TLS
 (`CONFIG_MBEDTLS_TLS_DISABLED`), no certificate bundle, no Wi-Fi
 Enterprise, WPA3, GCMP, roaming, MBO or 802.11k/v (WPA2-Personal stays);
-4 + 4 Ethernet DMA buffers; 10 lwIP sockets; esp_timer's stack 2.5 KiB.
+4 + 4 Ethernet DMA buffers; 10 lwIP sockets; esp_timer's stack 2.5 KiB;
+from the gateway's settings no directories, termios or `/dev/null` in the
+VFS and no per-tag log levels (nothing uses them).
 
 ## Network: Ethernet or Wi-Fi
 
 In the lite edition one thread runs both, never at once (the SLZB-06's
-no-PSRAM image keeps Ethernet only: its station, with WPA3, Enterprise
-and roaming, takes 45–54 KiB; `Resources::wifi_fallback_min_free` is set
+no-PSRAM image keeps Ethernet only: its station, with WPA3, takes
+45–54 KiB, measured when it also had Wi-Fi Enterprise; `Resources::wifi_fallback_min_free` is set
 for the lite image only):
 
 - Ethernet is preferred. The Ethernet driver starts at boot and stays

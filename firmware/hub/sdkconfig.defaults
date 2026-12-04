@@ -128,6 +128,31 @@ CONFIG_MBEDTLS_ECP_DP_BP256R1_ENABLED=n
 CONFIG_MBEDTLS_ECP_DP_BP384R1_ENABLED=n
 CONFIG_MBEDTLS_ECP_DP_BP512R1_ENABLED=n
 CONFIG_MBEDTLS_ECP_DP_CURVE25519_ENABLED=n
+# Nor a client certificate (no Digital Signature peripheral), the server's
+# certificate after the handshake (checked during it) or GCM with a cipher
+# other than AES (its software fallback; the hosts' suites are AES-GCM).
+CONFIG_ESP_TLS_USE_DS_PERIPHERAL=n
+CONFIG_MBEDTLS_SSL_KEEP_PEER_CERTIFICATE=n
+CONFIG_MBEDTLS_GCM_SUPPORT_NON_AES_CIPHER=n
+
+# Size, no feature lost (sdkconfig audit): ESP-IDF code nothing here uses.
+# WPA3 (SAE) for the soft-AP: the setup access point is open; the station
+# keeps WPA3 (SAE, SAE-PK, H2E) and OWE.
+CONFIG_ESP_WIFI_SOFTAP_SAE_SUPPORT=n
+# No file system is mounted and no UART is set up through termios (the H2
+# link and the consoles use the UART driver; stdout still goes through
+# the VFS): no directories, termios or /dev/null in the VFS.
+CONFIG_VFS_SUPPORT_DIR=n
+CONFIG_VFS_SUPPORT_TERMIOS=n
+CONFIG_VFS_INITIALIZE_DEV_NULL=n
+# Log levels are the build's: nothing calls esp_log_level_set, so no
+# per-tag level lookups.
+CONFIG_LOG_DYNAMIC_LEVEL_CONTROL=n
+CONFIG_LOG_TAG_LEVEL_IMPL_NONE=y
+# Nothing posts events from an interrupt or asks esp_netif for traffic
+# events.
+CONFIG_ESP_EVENT_POST_FROM_ISR=n
+CONFIG_ESP_NETIF_REPORT_DATA_TRAFFIC=n
 
 # App rollback (8 MB layout, `firmware/*`): an image selected by the hub's
 # own update boots on trial and confirms itself once healthy (src/update.rs);
