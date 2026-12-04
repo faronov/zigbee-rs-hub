@@ -124,9 +124,24 @@ fn a_bulk_upload_is_taken_from_its_top_level() {
         r#"{"id":3,"type":"catalog/upload_chunk","data":"QU\u004aD"}"#,
         r#"{"id":3,"type":"catalog/upload_chunk","data":3}"#,
         r#"{"type":"catalog/upload_chunk","data":"QUJD"}"#,
+        // A nested `data` next to an empty top-level one: the parsed path
+        // (which sees "") takes it, not the nested payload.
+        r#"{"id":1,"type":"catalog/upload_chunk","m":{"data":"QUJD"},"data":""}"#,
+        r#"{"id":1,"type":"catalog/upload_chunk","m":{"data":"QUJD"},"d\u0061ta":""}"#,
+        r#"{"id":1,"type":"catalog/upload_chunk","m":{"data":"QUJD"}}"#,
+        r#"{"id":1,"type":"catalog/upload_chunk","data":"QUJD","data":""}"#,
+        r#"{"id":1,"type":"catalog\/upload_chunk","data":"QUJD"}"#,
     ] {
         assert_eq!(Head::bulk(other, ty, "data"), None, "{other}");
     }
+    // An empty top-level payload alone is what it says.
+    let (head, data) = Head::bulk(
+        r#"{"id":5,"type":"catalog/upload_chunk","data":""}"#,
+        ty,
+        "data",
+    )
+    .unwrap();
+    assert_eq!((head.id, data), (5, ""));
 }
 
 /// A frame's head: `id` and `type` from its top level, whatever the

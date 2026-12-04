@@ -98,31 +98,36 @@ impl Head {
 
     /// A bulk upload of type `ty` whose base64 field `key` stays in the
     /// frame: its head, parsed without the payload, and the payload.
-    /// `None` for another request (by its top-level `type`, and the `key`
-    /// taken out being the top level's), or a payload with escapes (the
-    /// parsed path takes those).
+    /// `None` (the parsed path) for another request, by its top-level
+    /// `type`, and for any frame where the payload is not certainly the
+    /// top level's `key`: a frame with an escape anywhere (a key such as
+    /// `"d\u0061ta"` decodes to `key`), with `key` more than once (nested,
+    /// or a duplicate), or without it at the top level.
     pub fn bulk<'a>(text: &'a str, ty: &str, key: &str) -> Option<(Head, &'a str)> {
-        if !text.contains(ty) {
+        if !text.contains(ty) || text.contains('\\') {
             return None;
         }
+        // Without escapes every `"key":` is that key (a quote inside a
+        // string would be escaped).
         let pat = format!("\"{key}\"");
-        let (a, b) = text.match_indices(&pat).find_map(|(at, _)| {
-            let rest = text[at + pat.len()..]
-                .trim_start()
-                .strip_prefix(':')?
-                .trim_start()
-                .strip_prefix('"')?;
-            let start = text.len() - rest.len();
-            Some((start, start + rest.find('"')?))
-        })?;
-        let data = &text[a..b];
-        if data.contains('\\') {
+        let mut keys = text
+            .match_indices(&pat)
+            .map(|(at, _)| at + pat.len())
+            .filter(|&end| text[end..].trim_start().starts_with(':'));
+        let (end, None) = (keys.next()?, keys.next()) else {
             return None;
-        }
+        };
+        let rest = text[end..].trim_start()[1..]
+            .trim_start()
+            .strip_prefix('"')?;
+        let a = text.len() - rest.len();
+        let b = a + rest.find('"')?;
+        let data = &text[a..b];
         let mut meta = String::with_capacity(text.len() - data.len());
         meta.push_str(&text[..a]);
         meta.push_str(&text[b..]);
         let v: J = serde_json::from_slice(meta.as_bytes()).ok()?;
+        // The one `key` is the top level's (a nested one leaves it absent).
         if v[key] != "" || v["type"] != ty {
             return None;
         }
