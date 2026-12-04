@@ -392,6 +392,19 @@ install instructions and the list of merged pull requests. A pre-release
   `low_memory`; API 1.11). The guard was checked only when joining
   opened. Devices restored at boot or imported are bounded by the device
   limit.
+- **Compatibility and recovery passport**: each release attaches
+  `compat-passport.json` and puts its table in the release notes, per
+  image: its updater and what it trusts (the updaters released so far
+  have no release key and install releases unchecked; one installed is
+  never updated in the field), the radio firmware and NCP capabilities
+  each backend needs, the evidence level of every board and backend
+  (built, simulated, field-reported, HIL-qualified, with the release it
+  was seen on), and the ways back (online, a local upload, USB). The web
+  flasher shows it before an install; `docs/compatibility.md` has the
+  same for this tree. With it, the release gates: whether the commit's
+  ZRHP version-skew check passed (the hub's host against the previous and
+  the current zigbee-rs NCP, `tools/zrhp-skew`) and whether the last
+  nightly fuzz run was clean, crashed or did not run.
 
 ## 0.5.0 (2026-12-03)
 

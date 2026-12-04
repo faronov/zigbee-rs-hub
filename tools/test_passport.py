@@ -1,0 +1,210 @@
+import datetime
+import importlib.util
+import io
+import json
+from pathlib import Path
+import tempfile
+import unittest
+import zipfile
+
+TOOLS = Path(__file__).resolve().parent
+
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+passport = load("passport", TOOLS / "passport.py")
+gates = load("release_gates", TOOLS / "release-gates.py")
+skew_report = load("skew_report", TOOLS / "zrhp-skew/report.py")
+build_ncps = load("build_ncps", TOOLS / "zrhp-skew/build-ncps.py")
+fuzz_status = load("fuzz_status", TOOLS.parent / "fuzz/status.py")
+
+
+def board(id, firmware="tbr-hub", features=(), files=("app",), **extra):
+    return {"id": id, "title": id, "firmware": firmware, "layout": "safeboot-4mb", "flash_size": "4MB",
+            "features": list(features), "files": {f: {} for f in files}, **extra}
+
+
+def manifest(*boards, signature=None):
+    m = {"product": "zigbee-rs-hub", "tag": "hub-v9.9.9", "version": "9.9.9", "commit": "c" * 40,
+         "boards": list(boards)}
+    if signature:
+        m["signature"] = signature
+    return m
+
+
+class Passport(unittest.TestCase):
+    def setUp(self):
+        self.evidence = passport.load_evidence()
+
+    def make(self, m, key=False):
+        return passport.passport(passport.boards_from_manifest(m), self.evidence,
+                                 meta=passport.release_meta(m), key=key, gates=None)
+
+    def test_the_tree_and_its_docs_page_agree(self):
+        text = passport.docs_text()
+        self.assertEqual((TOOLS.parent / "docs/compatibility.md").read_text(), text,
+                         "run tools/passport.py --docs docs/compatibility.md")
+
+    def test_a_board_without_evidence_fails(self):
+        with self.assertRaisesRegex(passport.PassportError, "no entry"):
+            self.make(manifest(board("thread-br-s3-hub-16mb")))
+
+    def test_backends_must_be_the_ones_the_image_is_built_for(self):
+        # The lite ZRHP image's evidence lists ZRHP only.
+        with self.assertRaisesRegex(passport.PassportError, "built for"):
+            self.make(manifest(board("hmg01-plus", "zrh-lite", ["lite", "znp"])))
+
+    def test_updater_trust_follows_the_layout_and_the_key(self):
+        p = self.make(manifest(
+            board("thread-br-s3-hub-4mb", files=("app", "safeboot"), safeboot_version="zrh-safeboot-0.2.0"),
+            board("sonoff-dongle-max", "zrh-donglem", ["ezsp", "zrhp"], web_install=False),
+            board("hmg01-plus-znp", "zrh-lite-znp", ["lite", "znp"]),
+            signature="unsigned"))
+        s3, dongle, lite = p["images"]
+        self.assertEqual(p["release_signature"], "unsigned")
+        self.assertEqual((s3["updater"]["kind"], s3["updater"]["release_key"]), ("safeboot", False))
+        self.assertIn("unchecked", s3["updater"]["trust"])
+        self.assertFalse(s3["updater"]["field_updated"])
+        self.assertEqual(dongle["updater"]["kind"], "app")
+        self.assertEqual([b["backend"] for b in dongle["backends"]], ["zrhp", "ezsp"])
+        self.assertFalse(next(r for r in dongle["recovery"] if r["path"] == "online")["available"])
+        # 0.5.0's interim lite table: no updater, USB only.
+        self.assertEqual(lite["updater"]["kind"], "none")
+        self.assertEqual([r["path"] for r in lite["recovery"] if r["available"]], ["USB"])
+        keyed = self.make(manifest(board("thread-br-s3-hub-4mb", files=("safeboot",))), key=True)
+        self.assertIn("verifies", keyed["images"][0]["updater"]["trust"])
+        self.assertEqual(self.make(manifest(board("thread-br-s3-hub-4mb")))["release_signature"], "signed")
+
+    def test_evidence_level_and_its_release_are_rendered(self):
+        p = self.make(manifest(board("sonoff-dongle-max", "zrh-donglem", ["ezsp", "zrhp"], web_install=False)))
+        text = passport.render(p)
+        self.assertIn("field-reported (0.4.0)", text)
+        self.assertIn("hub-v9.9.9", text)
+
+    def test_evidence_levels_need_a_release_and_a_source(self):
+        bad = json.loads(passport.EVIDENCE.read_text())
+        bad["boards"][0]["backends"]["zrhp"].pop("as_of")
+        bad["boards"][0]["backends"]["zrhp"]["level"] = "hil-qualified"
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d, "e.json")
+            path.write_text(json.dumps(bad))
+            with self.assertRaisesRegex(passport.PassportError, "needs as_of"):
+                passport.load_evidence(path)
+            bad["boards"][0]["backends"]["zrhp"]["as_of"] = "0.5.0"
+            bad["boards"][0]["backends"]["zrhp"]["source"] = "docs/nowhere.md"
+            path.write_text(json.dumps(bad))
+            with self.assertRaisesRegex(passport.PassportError, "does not exist"):
+                passport.load_evidence(path)
+
+
+def fake_api(responses):
+    def api(path, raw=False):
+        for prefix, value in responses.items():
+            if path.startswith(prefix):
+                if isinstance(value, Exception):
+                    raise value
+                return value
+        raise gates.GateError(f"unexpected {path}")
+    return api
+
+
+def zipped(status):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("fuzz-status.json", json.dumps(status))
+    return buf.getvalue()
+
+
+NOW = datetime.datetime(2026, 12, 4, tzinfo=datetime.timezone.utc)
+RUN = {"id": 7, "event": "schedule", "created_at": "2026-12-03T02:17:00Z", "html_url": "u", "head_sha": "s"}
+
+
+class ReleaseGates(unittest.TestCase):
+    def fuzz(self, status=None, runs=(RUN,), artifacts=None):
+        responses = {"repos/r/actions/workflows/": {"workflow_runs": list(runs)}}
+        if artifacts is None:
+            artifacts = [{"name": "fuzz-status", "id": 9}] if status is not None else []
+        responses["repos/r/actions/runs/7/artifacts"] = {"artifacts": artifacts}
+        if status is not None:
+            responses["repos/r/actions/artifacts/9/zip"] = zipped(status)
+        return gates.fuzz_gate("r", NOW, api=fake_api(responses))
+
+    def test_a_skipped_fuzz_run_is_not_clean(self):
+        g = self.fuzz({"overall": "did not run", "counts": {"did not run": 17}})
+        self.assertEqual((g["state"], g["ok"]), ("did not run", False))
+
+    def test_a_run_without_its_status_is_unknown(self):
+        g = self.fuzz(artifacts=[])
+        self.assertEqual((g["state"], g["ok"]), ("unknown", False))
+
+    def test_clean_crashed_and_stale(self):
+        self.assertTrue(self.fuzz({"overall": "clean", "counts": {"clean": 17}})["ok"])
+        self.assertEqual(self.fuzz({"overall": "crashed", "counts": {"crash": 1}})["state"], "crashed")
+        old = {**RUN, "created_at": "2026-11-01T02:17:00Z"}
+        g = self.fuzz({"overall": "clean", "counts": {"clean": 17}}, runs=(old,))
+        self.assertEqual((g["state"], g["ok"]), ("clean, stale", False))
+        # Pull-request runs are not nightlies.
+        g = self.fuzz(runs=({**RUN, "event": "pull_request"},))
+        self.assertEqual(g["state"], "did not run")
+
+    def test_skew_check_states(self):
+        def skew(runs):
+            return gates.skew_gate("r", "c" * 40, api=fake_api({"repos/r/commits/": {"check_runs": runs}}))
+        self.assertEqual(skew([])["state"], "did not run")
+        done = {"status": "completed", "conclusion": "success", "started_at": "1"}
+        self.assertEqual((skew([done])["state"], skew([done])["ok"]), ("passed", True))
+        self.assertEqual(skew([{**done, "conclusion": "failure"}])["state"], "failed")
+        self.assertEqual(skew([{**done, "status": "in_progress"}])["state"], "not finished")
+
+
+class SkewTools(unittest.TestCase):
+    def test_a_scenario_that_did_not_run_is_not_a_pass(self):
+        report = {"scenarios": ["a", "b"], "ncps": [{"label": "master", "rev": "f" * 40, "scenarios": [
+            {"scenario": "a", "result": "pass"}, {"scenario": "b", "result": "not run"}]}]}
+        self.assertEqual(skew_report.summary(report)[0]["verdict"], "incomplete")
+        self.assertIn("⚠️ not run", skew_report.render(report))
+        self.assertIn("did not run", skew_report.render({"ncps": []}))
+
+    def test_pins_are_full_shas_and_tags_must_not_move(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d, "pins.json")
+            path.write_text(json.dumps({"schema": 1, "repository": "x", "pins": [
+                {"label": "a", "ref": "ncp-v1", "rev": "abc", "role": "previous release"}]}))
+            with self.assertRaisesRegex(build_ncps.BuildError, "full commit SHA"):
+                build_ncps.load_pins(path)
+        pin = {"label": "a", "ref": "ncp-v1", "rev": "1" * 40, "repository": "x"}
+        moved = f"{'2' * 40}\trefs/tags/ncp-v1^{{}}\n"
+        run = build_ncps.run
+        try:
+            build_ncps.run = lambda *a, **k: moved
+            with self.assertRaisesRegex(build_ncps.BuildError, "pinned"):
+                build_ncps.check_ref(pin)
+            build_ncps.run = lambda *a, **k: f"{'2' * 40}\trefs/heads/ncp-v1\n"
+            self.assertIn("now", build_ncps.check_ref(pin))
+        finally:
+            build_ncps.run = run
+
+
+class FuzzStatus(unittest.TestCase):
+    def test_overall(self):
+        self.assertEqual(fuzz_status.overall([]), "did not run")
+        self.assertEqual(fuzz_status.overall(["clean", "did not run"]), "partial")
+        self.assertEqual(fuzz_status.overall(["clean", "crash", "did not run"]), "crashed")
+        self.assertEqual(fuzz_status.overall(["clean"]), "clean")
+
+    def test_a_job_whose_setup_failed_ran_nothing(self):
+        class A:
+            job, target, setup, build, run, results, seconds = "nightly", "ws_api", "failure", "skipped", "skipped", None, 600
+        status = fuzz_status.record(A)
+        self.assertEqual(status["targets"]["ws_api"]["state"], "did not run")
+        A.setup, A.build, A.run = "success", "success", "success"
+        self.assertEqual(fuzz_status.record(A)["targets"]["ws_api"]["state"], "clean")
+
+
+if __name__ == "__main__":
+    unittest.main()

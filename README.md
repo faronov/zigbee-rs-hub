@@ -162,7 +162,9 @@ merge); a tagged run with the Dongle Max checks that revision's
 ### Image variants and memory (after release 0.2.0)
 
 Hardware/backend requirements and the feature/readiness matrix:
-[Firmware profiles and coordinator backends](docs/coordinator-profiles.md).
+[Firmware profiles and coordinator backends](docs/coordinator-profiles.md);
+what has run on which image, its updater's trust and the ways back:
+[Compatibility and recovery](docs/compatibility.md).
 Moving from Zigbee2MQTT or ZHA without pairing the devices again:
 [Migrating from Zigbee2MQTT or ZHA](docs/migration.md). Devices that join
 with an install code (or its QR code): [Install codes](docs/install-codes.md)
@@ -220,7 +222,7 @@ Classic ESP32 gateways without PSRAM (SMLIGHT SLZB-06, untested) get images
 built without PSRAM support, whose application runs from internal RAM in
 the experimental no-PSRAM profile (`docs/no-psram.md`: limits,
 measurements, what is missing). Gateways with only 4 MB of flash and no
-PSRAM (HamGeek HMG-01 Plus, untested) get the **lite edition**
+PSRAM (HamGeek HMG-01 Plus, experimental: a first unit ran `zrh-lite-znp`) get the **lite edition**
 (`zrh-lite` on the zigbee-rs NCP, `zrh-lite-znp` on TI's Z-Stack;
 `docs/lite-edition.md`): one backend, no MQTT or TLS, Ethernet or Wi-Fi
 one at a time, its own limits, updates through the S3's updater built
@@ -1541,7 +1543,7 @@ browser (the GitHub Pages mirror); the hub itself downloads nothing.
   Over USB: the web flasher, or `tools/safeboot-upload.py` on the
   updater's USB console. The first install of 0.5.0 is an erase install
   (new partition table).
-- **The lite edition (HMG-01 Plus, untested on hardware)** updates the
+- **The lite edition (HMG-01 Plus; its updater has not run on hardware yet)** updates the
   same way through the same updater built for its classic ESP32
   (`docs/lite-edition.md`, "Updates"): Ethernet or Wi-Fi in the updater,
   the trial confirmed once an interface has an address and the app

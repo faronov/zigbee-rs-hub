@@ -1,0 +1,131 @@
+{
+  "schema": 1,
+  "about": "Hand-maintained evidence for the compatibility and recovery passport (tools/passport.py, docs/compatibility.md). Every release board needs an entry; raise a level only with a record of what ran (the doc in `source`), and name the release it ran (`as_of`): evidence of an older release is shown as such, never carried forward silently.",
+  "levels": {
+    "built": "built in CI with its size gates; nothing has run it",
+    "simulated": "the hub's code for this backend runs in CI against a simulated radio (see the backend)",
+    "field-reported": "a unit ran this combination (a lab or user report, no complete checklist)",
+    "hil-qualified": "the release's hardware checklist passed on this combination"
+  },
+  "updater_key_since": null,
+  "backends": {
+    "zrhp": {
+      "name": "ZRHP (zigbee-rs NCP)",
+      "protocol": "ZRHP 1.x: the major must match, minors only add",
+      "simulated": "the zigbee-rs NCP's own code, previous release and current candidate (version-skew suite, tools/zrhp-skew)",
+      "capabilities": [
+        {"name": "child_poll_events", "bit": 25, "use": "used when the NCP offers it (sleepy children's polls)"},
+        {"name": "route_record_events", "bit": 26, "use": "optional, not consumed by this hub yet: never opted in"},
+        {"name": "install_keys", "bit": 27, "use": "absent on every released NCP: install-code-only joining is refused"}
+      ]
+    },
+    "ezsp": {
+      "name": "EZSP (EmberZNet NCP)",
+      "protocol": "EZSP 13 to 18 over ASH",
+      "simulated": "the hub's EZSP simulator (hub-ezsp), not EmberZNet",
+      "capabilities": [
+        {"name": "green_power", "use": "none with SONOFF's NCP"},
+        {"name": "groups", "use": "at most 8 on the hub's endpoint with SONOFF's NCP"}
+      ]
+    },
+    "znp": {
+      "name": "ZNP (TI Z-Stack 3.x.0)",
+      "protocol": "Z-Stack 3.x.0 MT; a build that reports no revision is refused",
+      "simulated": "the hub's Z-Stack simulator (hub-znp), not TI's Z-Stack",
+      "capabilities": [
+        {"name": "build_revision", "use": "required: 20240710 or 20250321 recommended, older 3.x.0 builds run with a warning"}
+      ]
+    }
+  },
+  "boards": [
+    {
+      "boards": ["thread-br-s3-hub-4mb-opi"],
+      "backends": {
+        "zrhp": {
+          "radio": "the board's ESP32-H2 with the zigbee-rs NCP (the hub updates it: ncp/update/*)",
+          "level": "field-reported",
+          "as_of": "0.4.0",
+          "evidence": "the lab N4R8 board runs the hub with Zigbee on its H2 (checks before the 0.4.0 tag, on the 4 MB development layout); the safeboot 4 MB layout has no report yet",
+          "source": "docs/coordinator-profiles.md"
+        }
+      }
+    },
+    {
+      "boards": ["thread-br-s3-hub-4mb"],
+      "backends": {
+        "zrhp": {
+          "radio": "the board's ESP32-H2 with the zigbee-rs NCP (the hub updates it: ncp/update/*)",
+          "level": "simulated",
+          "evidence": "0.3.0's quad image booted on a bare S3 devkit (4 MB, 2 MB quad PSRAM) without a radio; Zigbee on a quad board not reported",
+          "source": "docs/coordinator-profiles.md"
+        }
+      }
+    },
+    {
+      "boards": ["thread-br-s3-hub-8mb", "thread-br-s3-hub-8mb-opi", "thread-br-s3-hub-8mb-devtools", "thread-br-s3-hub-8mb-devtools-opi"],
+      "backends": {
+        "zrhp": {
+          "radio": "the board's ESP32-H2 with the zigbee-rs NCP (the hub updates it: ncp/update/*)",
+          "level": "simulated",
+          "evidence": "not yet run on an 8 MB board",
+          "source": "tools/release-images.py"
+        }
+      }
+    },
+    {
+      "boards": ["sonoff-dongle-max", "sonoff-dongle-max-devtools"],
+      "backends": {
+        "ezsp": {
+          "radio": "SONOFF's stock EmberZNet NCP on the MG24",
+          "level": "field-reported",
+          "as_of": "0.4.0",
+          "evidence": "one lab unit: network formed, a sleepy device joined, interviewed and reporting; backup export, same-network restore and a Zigbee2MQTT-format import ran; the rest of the hardware checklist is pending",
+          "source": "docs/dongle-max.md"
+        },
+        "zrhp": {
+          "radio": "the zigbee-rs NCP for the Dongle-M (efr32mg24-ncp-sonoff-dongle-m.gbl), flashed from the hub through the Gecko bootloader",
+          "level": "field-reported",
+          "as_of": "0.4.2",
+          "evidence": "one lab unit: the switch to the zigbee-rs NCP with the network kept, and back",
+          "source": "docs/coordinator-profiles.md"
+        }
+      },
+      "recovery": "Back up the whole flash before any USB write: an interrupted write can leave SONOFF's firmware in charge, which reformats the hub's data (docs/dongle-max.md)."
+    },
+    {
+      "boards": ["hmg01-plus"],
+      "backends": {
+        "zrhp": {
+          "radio": "the zigbee-rs NCP 0.1.7 or later on the CC2652P7 (flashed first)",
+          "level": "simulated",
+          "evidence": "the zigbee-rs CC2652P7 NCP has not run on hardware; no unit has run zrh-lite",
+          "source": "docs/hmg01-plus.md"
+        }
+      }
+    },
+    {
+      "boards": ["hmg01-plus-znp"],
+      "backends": {
+        "znp": {
+          "radio": "Koenkk's Z-Stack 3.x.0 coordinator on the CC2652P7 (as XZG leaves it)",
+          "level": "field-reported",
+          "as_of": "0.5.0",
+          "evidence": "a first unit: USB install, boot, the ZNP session, the network adopted, the web UI over Ethernet; Wi-Fi, the setup access point and the updater have not run",
+          "source": "docs/hmg01-plus.md"
+        }
+      }
+    },
+    {
+      "boards": ["zbbridge-pro"],
+      "backends": {
+        "znp": {
+          "radio": "a Z-Stack 3.x.0 coordinator with the bootloader on DIO_8 (Tasmota's build) on the CC2652P1F",
+          "level": "simulated",
+          "evidence": "no unit has run the hub; pins from Tasmota's template",
+          "source": "docs/zbbridge-pro.md"
+        }
+      },
+      "recovery": "No USB bridge on the board: USB recovery needs a serial adapter on header J3."
+    }
+  ]
+}
