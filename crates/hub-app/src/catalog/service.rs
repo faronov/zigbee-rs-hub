@@ -202,6 +202,13 @@ fn err(code: &str, m: impl Into<String>) -> ApiError {
     ApiError::new(code, m)
 }
 
+/// A failed write into `hubdata`: `busy` where a reader holds the region
+/// (`data::Leases`), else `no_space`.
+fn write_err(e: std::io::Error) -> ApiError {
+    let code = if e.kind() == std::io::ErrorKind::ResourceBusy { "busy" } else { "no_space" };
+    err(code, e.to_string())
+}
+
 fn unhex32(s: &str) -> Option<[u8; 32]> {
     let v: Option<Vec<u8>> = (0..32).map(|i| u8::from_str_radix(s.get(2 * i..2 * i + 2)?, 16).ok()).collect();
     v?.try_into().ok()
@@ -581,9 +588,7 @@ impl CatalogService {
         let written = up.written();
         if let Err(e) = r {
             self.abort();
-            // A region still read (`data::Leases`): not a matter of room.
-            let code = if e.kind() == std::io::ErrorKind::ResourceBusy { "busy" } else { "no_space" };
-            return Err(err(code, e.to_string()));
+            return Err(write_err(e));
         }
         Ok(obj!({"written": written}))
     }
@@ -658,7 +663,7 @@ impl CatalogService {
                 let f = &mut **self.flash.lock().unwrap();
                 Upload::Web(
                     WebInstall::begin(&self.web, f, map.web.offset, map.web.size, Some(t.size as u32), Some(t.sha256))
-                        .map_err(|e| err("no_space", e.to_string()))?,
+                        .map_err(write_err)?,
                 )
             }
             t => return Err(err("invalid_value", format!("unknown target {t}"))),

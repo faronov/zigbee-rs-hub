@@ -14,7 +14,8 @@ install instructions and the list of merged pull requests. A pre-release
   or erased until the last reader is done (a lookup across a bank update
   finishes on the bank it started with). On the Linux hub and `hubctl`,
   writes to `catalog.bin` no longer touch memory a reader holds. An
-  upload into a region still being read answers `busy`.
+  upload into an area still being read answers `busy` (nothing is
+  written).
 - **Smaller 4 MB images: no full-catalog code where there are no bank
   slots.** The 4 MB S3, lite and Zigbee Bridge Pro images keep their
   catalog on demand (their 256 KiB `hubdata` has no bank slots and no

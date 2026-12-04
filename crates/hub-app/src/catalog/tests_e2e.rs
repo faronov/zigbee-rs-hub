@@ -1128,3 +1128,33 @@ fn a_bank_read_across_a_generation_change_keeps_its_bytes() {
     assert_eq!((newest.bank().header.generation, store.record.active), (7, Some(0)));
     assert!(newest.get(&id).is_some() && new.get(&id).is_some());
 }
+
+/// An upload into an area a reader still holds answers `busy` and writes
+/// nothing; once the reader is gone the same upload goes through. (The
+/// store never reads the scratch area across uploads: the test holds it.)
+#[test]
+fn an_upload_into_a_held_area_is_busy() {
+    let file = frozen_release();
+    let size = hub_core::layout::HUBDATA_4MB;
+    let map = hub_core::layout::HubdataMap::for_size(size).unwrap();
+    let store = Store::open(Box::new(MemFlash::new(32, 4096)) as Box<dyn hub_ncp::store::Flash>).unwrap();
+    let r = rig(store);
+    let flash: SharedFlash = Arc::new(Mutex::new(Box::new(MemData::new(size)) as Box<dyn DataFlash>));
+    let app = start(&r, &flash);
+    let (sid, rx) = session(&app);
+    let manifest = file("manifest.cose");
+    let held = flash.lock().unwrap().view(map.scratch.offset, 64);
+    let before = held.to_vec();
+    let chunk = json!({"type": "catalog/upload_chunk", "target": "manifest", "offset": 0, "size": manifest.len(),
+        "data": base64::engine::general_purpose::STANDARD.encode(&manifest)});
+    let busy = call(&app, sid, &rx, 1, chunk);
+    assert_eq!(busy["error"]["code"], "busy", "{busy}");
+    assert_eq!(*held, before[..]);
+    drop(held);
+    let mut id = 1;
+    let m = upload(&app, sid, &rx, &mut id, "manifest", &manifest, 0, json!({}));
+    assert_eq!(m["result"]["catalog_serial"], 3, "{m}");
+    crate::tests::stop(&app);
+    r.ncp.shutdown();
+    r.sim.stop();
+}

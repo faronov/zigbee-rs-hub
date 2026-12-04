@@ -92,11 +92,8 @@ impl Leases {
     pub fn check(&self, offset: u32, len: u32) -> io::Result<()> {
         let end = offset.saturating_add(len);
         let t = self.held.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(r) = t.regions.iter().find(|r| offset < r.2 && r.1 < end) {
-            return Err(io::Error::new(
-                io::ErrorKind::ResourceBusy,
-                format!("hubdata 0x{:X}..0x{:X} is being read", r.1, r.2),
-            ));
+        if t.regions.iter().any(|r| offset < r.2 && r.1 < end) {
+            return Err(io::Error::new(io::ErrorKind::ResourceBusy, "the hubdata region is being read"));
         }
         Ok(())
     }
