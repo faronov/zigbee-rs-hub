@@ -63,9 +63,15 @@ install instructions and the list of merged pull requests. A pre-release
   and removes it once the device has announced itself. Older NCP images
   answer `unsupported` as before (`hub/info` lists no `install_codes`)
   and never get the install-codes-only flag, which they would ignore.
-  Tested on the simulated NCP; not yet on hardware (it needs the
-  zigbee-rs NCP release with the command). The images on the zigbee-rs
-  NCP alone grow by about 20 KB (measured on a host build).
+  Tested on the simulated NCP and in the lab (the Linux hub with an
+  nRF52840 NCP image that has the command, not yet in an NCP release,
+  and a zigbee-rs router built with the public example install code): an
+  install-codes-only window refused the router without a code; with its
+  code it joined, through a router and directly, under the install-code
+  key; the code was used up on its announcement; after an NCP restart
+  the hub gave the waiting code and the window's remainder again. Not yet
+  tried with a commercial device's printed code. The images on the
+  zigbee-rs NCP alone grow by about 20 KB (measured on a host build).
 - **SONOFF Zigbee Bridge Pro (untested board profile)**: `zrh-zbbp`, the
   lite edition's ZNP image built with PSRAM support, for the ZBBridge-P.
   The board has an ESP32-D0WD-V3, 2 MB of PSRAM on GPIO18/GPIO5, 4 MB of
