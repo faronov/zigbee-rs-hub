@@ -1435,34 +1435,39 @@ impl Bridge {
         let full = self.limits.devices_bytes;
         let reduced = full.max((self.m.devices.len() + 1) * REDUCED_ENTRY_BYTES);
         for (detail, cap) in [(z2m::Detail::Full, full), (z2m::Detail::Reduced, reduced)] {
-            let mut count = Count { n: 0, cap };
-            if self.write_devices(detail, &mut count).is_err() {
-                warn!("mqtt: bridge/devices ({detail:?}) over {cap} B");
-                continue;
+            let mut count = Capped {
+                n: 0,
+                cap,
+                out: None,
+            };
+            if self.write_devices(detail, &mut count).is_ok() {
+                let mut out = String::new();
+                if out.try_reserve_exact(count.n).is_ok() {
+                    let mut w = Capped {
+                        n: 0,
+                        cap: count.n,
+                        out: Some(out),
+                    };
+                    if self.write_devices(detail, &mut w).is_ok() {
+                        return Some(Msg {
+                            topic: self.t("bridge/devices"),
+                            payload: w.out.unwrap_or_default().into_bytes(),
+                            qos: 0,
+                            retain: true,
+                        });
+                    }
+                }
             }
-            let mut out = Fixed(String::new());
-            if out.0.try_reserve_exact(count.n).is_err() {
-                warn!(
-                    "mqtt: no memory for bridge/devices ({detail:?}, {} B)",
-                    count.n
-                );
-                continue;
-            }
-            if self.write_devices(detail, &mut out).is_ok() {
-                return Some(Msg {
-                    topic: self.t("bridge/devices"),
-                    payload: out.0.into_bytes(),
-                    qos: 0,
-                    retain: true,
-                });
+            if detail == z2m::Detail::Full {
+                warn!("mqtt: bridge/devices over {full} B: without exposes");
             }
         }
-        warn!("mqtt: bridge/devices not published");
+        warn!("mqtt: bridge/devices over {reduced} B or no memory: not published");
         None
     }
 
     fn write_devices(&self, detail: z2m::Detail, w: &mut dyn fmt::Write) -> fmt::Result {
-        w.write_char('[')?;
+        w.write_str("[")?;
         let mut first = true;
         if let Some(c) = &self.coordinator {
             write!(w, "{}", z2m::coordinator_device(c))?;
@@ -1473,41 +1478,33 @@ impl Bridge {
                 continue;
             };
             if !first {
-                w.write_char(',')?;
+                w.write_str(",")?;
             }
             first = false;
             let l = Layout::of(&self.m, d);
             write!(w, "{}", z2m::bridge_device(&l, friendly, detail))?;
         }
-        w.write_char(']')
+        w.write_str("]")
     }
 }
 
-/// Counts what is written, failing past `cap`.
-struct Count {
+/// Counts what is written (`out` `None`) or writes it into `out`, whose
+/// capacity is reserved for it; fails past `cap` rather than growing.
+struct Capped {
     n: usize,
     cap: usize,
+    out: Option<String>,
 }
 
-impl fmt::Write for Count {
+impl fmt::Write for Capped {
     fn write_str(&mut self, s: &str) -> fmt::Result {
         self.n += s.len();
         if self.n > self.cap {
             return Err(fmt::Error);
         }
-        Ok(())
-    }
-}
-
-/// Writes into the capacity reserved, failing rather than growing.
-struct Fixed(String);
-
-impl fmt::Write for Fixed {
-    fn write_str(&mut self, s: &str) -> fmt::Result {
-        if self.0.capacity() - self.0.len() < s.len() {
-            return Err(fmt::Error);
+        if let Some(o) = &mut self.out {
+            o.push_str(s);
         }
-        self.0.push_str(s);
         Ok(())
     }
 }
