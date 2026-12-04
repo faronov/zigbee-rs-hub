@@ -127,6 +127,12 @@ CONFIG_LOG_TAG_LEVEL_IMPL_NONE=y
 CONFIG_ESP_EVENT_POST_FROM_ISR=n
 CONFIG_ESP_NETIF_REPORT_DATA_TRAFFIC=n
 
+# The station's WPA3 is SAE (with H2E) only, as firmware/hub: no SAE-PK
+# (an SAE-PK network still joins with SAE) and no OWE (Enhanced Open). The
+# lite edition has no WPA3 at all (firmware/lite/sdkconfig.defaults).
+CONFIG_ESP_WIFI_ENABLE_SAE_PK=n
+CONFIG_ESP_WIFI_ENABLE_WPA3_OWE_STA=n
+
 # Internal RAM is the classic ESP32's limit (docs/dongle-max.md, RAM
 # budget), as in firmware/hub: no IPv6 (no address is ever configured), C
 # printf from ROM without 64-bit/float conversions, assert() without its

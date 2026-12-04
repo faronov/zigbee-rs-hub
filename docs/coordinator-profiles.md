@@ -146,7 +146,7 @@ explicit error and are not advertised by the API/UI.
 | Hub application A/B slots | No: existing single-slot layout | Yes | Yes: `ota_0`/`ota_1` of SONOFF's table (6 MiB each); the first self-update replaces SONOFF's application |
 | Zigbee device OTA server (`ota`) | Included after 0.5.0: streamed images only (`ota`, about 77 KB; the web UI's Updates tab or Home Assistant holds the file), no image store. Up to 0.5.0 not included | Included: streamed images and the image store in the inactive app slot (`ota-store`) | Yes: 1 MiB store in the claimed `files` region, larger images streamed; separate OTA qualification |
 | Reader of 0.4.x's JSON device records (`json-migration`) | Up to 0.5.0 only (about 60 KB; its room went to the OTA server): the erase install from 0.4.x brings no such record; **to keep a 0.4.x board's devices with `tools/flow/s3_relayout.py`, start 0.5.0's app first**; a JSON record left is kept unread and listed in `hub/system` | Included | Included |
-| Wi-Fi | Open and WPA2/WPA3-Personal | same | same, as the fallback of Ethernet; no Bluetooth |
+| Wi-Fi | Open and WPA2/WPA3-Personal (WPA3: SAE with H2E; no SAE-PK check of the access point, no OWE / Enhanced Open) | same | same, as the fallback of Ethernet; no Bluetooth |
 
 The `advanced` flag does not control normal Tuya datapoint decoding or
 entity commands. Host application OTA, Zigbee device OTA and NCP firmware

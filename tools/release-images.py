@@ -406,20 +406,35 @@ def app_build_time(image: bytes) -> str:
     return " ".join(image[desc + o:desc + o + 16].split(b"\0", 1)[0].decode() for o in (80, 96)).strip()
 
 
-BUILD_MARKER = re.compile(rb"tbr-hub-build:features=([a-z0-9,-]*);psram=(quad|octal);")
+BUILD_MARKER = re.compile(rb"tbr-hub-build:features=([a-z0-9,-]*);psram=(quad|octal);coredump=(flash|none);")
+# Any tbr-hub marker (also an older one without `coredump=`): never in another firmware's image.
+ANY_BUILD_MARKER = re.compile(rb"tbr-hub-build:features=")
 
 
-def build_marker(image: bytes) -> tuple[list[str], str]:
-    """Features and PSRAM mode tbr-hub marks in its image (src/resources.rs)."""
+def build_marker(image: bytes) -> tuple[list[str], str, str]:
+    """Features, PSRAM mode and core dump writer (`flash`, `none`) tbr-hub
+    marks in its image (src/resources.rs)."""
     found = set(BUILD_MARKER.findall(image))
     if len(found) != 1:
         raise ReleaseError(f"expected one tbr-hub build marker in the app image, found {len(found)}")
-    features, psram = found.pop()
-    return [f for f in features.decode().split(",") if f], psram.decode()
+    features, psram, coredump = found.pop()
+    return [f for f in features.decode().split(",") if f], psram.decode(), coredump.decode()
 
 
-def check_build(spec: dict, features: list[str], psram: str) -> None:
-    """The features and PSRAM mode marked in an image against its board entry."""
+def coredump_partition(spec: dict) -> bool:
+    """Whether the board's table has a `coredump` partition (data, subtype coredump)."""
+    for line in (ROOT / spec["csv"]).read_text().splitlines():
+        f = [x.strip() for x in line.split("#", 1)[0].split(",")]
+        if len(f) > 2 and f[1] == "data" and f[2] == "coredump":
+            return True
+    return False
+
+
+def check_build(spec: dict, features: list[str], psram: str, coredump: str) -> None:
+    """The features, PSRAM mode and core dump writer marked in an image
+    against its board entry: the writer (`coredump=flash`) exactly when the
+    board's table has its partition (the 4 MB images are built with
+    firmware/hub/sdkconfig.4mb, without it)."""
     if "ota" not in features and "ota-store" not in features:
         raise ReleaseError(f"{spec['id']}: image built without Zigbee device OTA (features {features}); "
                            "every S3 image has it")
@@ -431,6 +446,10 @@ def check_build(spec: dict, features: list[str], psram: str) -> None:
         raise ReleaseError(f"{spec['id']}: image built with features {features} for {psram} PSRAM, "
                            f"the board entry says {spec['features']} for {spec['psram']} "
                            "(rebuild with tools/build-hub-firmware.sh)")
+    want = "flash" if coredump_partition(spec) else "none"
+    if coredump != want:
+        raise ReleaseError(f"{spec['id']}: image built with core dump writer {coredump!r}, its table "
+                           f"({spec['csv']}) wants {want!r} (rebuild with tools/build-hub-firmware.sh)")
 
 
 def idf_bootloader() -> Path:
@@ -478,7 +497,7 @@ def build_safeboot(out: Path, flash_size: str, slot: int) -> tuple[Path, str, Pa
         raise ReleaseError(f"zrh-safeboot reports {app_version(data)!r}, Cargo.toml {version}")
     if app_build_time(data):
         raise ReleaseError("zrh-safeboot carries a build time: CONFIG_APP_COMPILE_TIME_DATE must stay off")
-    if BUILD_MARKER.search(data):
+    if ANY_BUILD_MARKER.search(data):
         raise ReleaseError("the updater image carries a tbr-hub build marker")
     return image, version, elf
 
@@ -594,7 +613,7 @@ def check_dongle_app(image: bytes, version: str) -> None:
     reported = app_version(image)
     if reported != f"zrh-donglem-{version}":
         raise ReleaseError(f"zrh-donglem reports {reported!r}, the release is {version}")
-    if BUILD_MARKER.search(image):
+    if ANY_BUILD_MARKER.search(image):
         raise ReleaseError("the Dongle Max image carries a tbr-hub build marker")
     header = image_header(image)
     want = {"chip": "esp32", "flash_mode": "dio", "flash_size": DONGLE["flash_size"],
@@ -735,7 +754,7 @@ def check_lite_app(image: bytes, firmware: str, version: str, min_rev_full: int 
     reported = app_version(image)
     if reported != f"{firmware}-{version}":
         raise ReleaseError(f"{firmware} reports {reported!r}, the release is {version}")
-    if BUILD_MARKER.search(image):
+    if ANY_BUILD_MARKER.search(image):
         raise ReleaseError(f"the {firmware} image carries a tbr-hub build marker")
     header = image_header(image)
     want = {**LITE_HEADER, "min_rev_full": min_rev_full, "hash_appended": True}

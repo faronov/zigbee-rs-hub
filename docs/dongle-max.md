@@ -826,7 +826,7 @@ Target `xtensa-esp32-espidf`, ESP-IDF v5.5.1, Xtensa Rust 1.90 (`esp`).
 | Panic | recorders in RTC memory (`zrh_espapp::cpanic`: ESP-IDF panic through `--wrap=esp_panic_handler`, the Rust panic message, failed allocations); no core dump | the stock table has no `coredump` partition |
 | App rollback | off | as SONOFF's build (above) |
 | Web/MQTT | WebSocket support in esp_http_server; esp-mqtt plain TCP only; 3 SNTP servers; 4 KiB tcpip stack; 13 lwIP sockets (the HTTP server's 7 + 3, MQTT, SNTP, DNS) | as `firmware/hub` |
-| Wi-Fi | 6 static RX buffers (internal, DMA), dynamic buffers in PSRAM, modem sleep off | internal RAM; the station runs only without Ethernet |
+| Wi-Fi | 6 static RX buffers (internal, DMA), dynamic buffers in PSRAM, modem sleep off; WPA2 and WPA3 (SAE with H2E; no SAE-PK, no OWE) | internal RAM; the station runs only without Ethernet; SAE-PK and OWE as `firmware/hub` |
 | Internal RAM | no IPv6, ROM printf (nano), silent asserts | as `firmware/hub` |
 | Left out | Wi-Fi Enterprise, the TLS server, WPA3 on the soft-AP (the setup access point is open), directories, termios and `/dev/null` in the VFS, per-tag log levels, events posted from interrupts, esp_netif traffic events, GCM's non-AES fallback, the server's certificate after the handshake | as `firmware/hub`: nothing in the image uses them; the station keeps WPA2/WPA3 |
 | NVS | SONOFF's partition, shared: own namespace `zrh`; no erase on init errors; Wi-Fi config in RAM; PHY data not stored | SONOFF's settings stay as they are |

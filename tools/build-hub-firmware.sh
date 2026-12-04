@@ -17,10 +17,14 @@
 # `--layout safeboot-zbbp` the Zigbee Bridge Pro's (feature board-zbbp),
 # kept as target-safeboot-zbbp/xtensa-esp32-espidf/release/zrh-safeboot
 # (build it before safeboot-lite: both leave their ELF in target-safeboot).
-# One cargo target dir per PSRAM mode (ESP-IDF is built once); the 8 MB
+# One cargo target dir per PSRAM mode; the 8 MB
 # ELFs are kept as target-8mb[-devtools][-opi]/xtensa-esp32s3-espidf/release/tbr-hub,
 # where make-app-image.sh (TARGET_DIR) and release-images.py read them; the
-# latter checks the features and PSRAM mode marked in every image.
+# latter checks the features, PSRAM mode and core dump writer marked in
+# every image. The 4 MB images add firmware/hub/sdkconfig.4mb (their table
+# has no `coredump` partition: no core dump writer), so ESP-IDF is built
+# twice per target dir: for the 8 MB images, then again (in place, the
+# Rust crates that do not use it kept) for the 4 MB ones.
 #   tools/build-hub-firmware.sh [--layout all|4mb|8mb|devtools|safeboot|safeboot-lite|safeboot-zbbp] [--psram all|quad|octal] [cargo args]
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -63,8 +67,10 @@ stash() {  # target dir to copy the ELF into
 for psram in quad octal; do
   if [ "$psram_mode" != all ] && [ "$psram_mode" != "$psram" ]; then continue; fi
   if [ "$layout" = safeboot-lite ] || [ "$layout" = safeboot-zbbp ]; then break; fi
+  sdk="firmware/bridge/sdkconfig.defaults;firmware/hub/sdkconfig.defaults"
   if [ "$psram" = octal ]; then
-    export ESP_IDF_SDKCONFIG_DEFAULTS="firmware/bridge/sdkconfig.defaults;firmware/hub/sdkconfig.defaults;firmware/hub/sdkconfig.octal"
+    sdk="$sdk;firmware/hub/sdkconfig.octal"
+    export ESP_IDF_SDKCONFIG_DEFAULTS="$sdk"
     target="$root/target-opi" stash="$root/target-8mb-opi" devstash="$root/target-8mb-devtools-opi"
   else
     unset ESP_IDF_SDKCONFIG_DEFAULTS
@@ -78,9 +84,11 @@ for psram in quad octal; do
     CARGO_TARGET_DIR="$target" cargo build --release --features mqtt,dev,ota-store,json-migration,catalog-fetch ${cargo_args[@]+"${cargo_args[@]}"}
     stash "$devstash"
   fi
-  # Last, so that target[-opi] holds the 4 MB ELF.
+  # Last, so that target[-opi] holds the 4 MB ELF (and the ESP-IDF build of
+  # its sdkconfig).
   if [ "$layout" = all ] || [ "$layout" = 4mb ]; then
-    CARGO_TARGET_DIR="$target" cargo build --release --no-default-features --features zrhp,app,mqtt-lite,log-warn,ota ${cargo_args[@]+"${cargo_args[@]}"}
+    ESP_IDF_SDKCONFIG_DEFAULTS="$sdk;firmware/hub/sdkconfig.4mb" CARGO_TARGET_DIR="$target" \
+      cargo build --release --no-default-features --features zrhp,app,mqtt-lite,log-warn,ota ${cargo_args[@]+"${cargo_args[@]}"}
   fi
 done
 # The updater: its own sdkconfig (firmware/safeboot/sdkconfig.defaults) and target dir.

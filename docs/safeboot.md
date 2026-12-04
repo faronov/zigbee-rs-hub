@@ -36,10 +36,13 @@ is a fatal configuration error.
 
 What the 4 MB layout leaves out, to fit the updater:
 
-- **No core dump partition.** A crash keeps its RTC record (reason,
-  backtrace, the log before the crash: docs/crash-reports.md);
-  `hub/crash/coredump` answers `not_found` and the web UI says the board
-  has no core dump.
+- **No core dump partition**, and no core dump writer in the 4 MB images
+  (`firmware/hub/sdkconfig.4mb`, about 15 KB of flash and 4 KB of
+  internal RAM; their build marker says `coredump=none`, which
+  `tools/release-images.py` checks against the table). A crash keeps its
+  RTC record (reason, backtrace, the log before the crash:
+  docs/crash-reports.md); `hub/crash/coredump` answers `not_found` and the
+  web UI says the board has no core dump.
 - **No TLS in the hub.** The image is built with `mqtt-lite` (MQTT
   without TLS): the web UI and Home Assistant look for releases (the
   Pages mirror's `releases.json`, GitHub's API), the updater does the

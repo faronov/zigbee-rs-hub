@@ -3,12 +3,24 @@
 
 pub use zrh_espapp::resources::{app_allowed, get};
 
-/// Cargo features and PSRAM interface of the image, also as a marker in the
-/// binary that tools/release-images.py checks against the board entry.
-#[cfg(esp_idf_spiram_mode_oct)]
-pub const BUILD: &str = concat!("tbr-hub-build:features=", env!("TBR_HUB_FEATURES"), ";psram=octal;");
-#[cfg(not(esp_idf_spiram_mode_oct))]
-pub const BUILD: &str = concat!("tbr-hub-build:features=", env!("TBR_HUB_FEATURES"), ";psram=quad;");
+/// Cargo features, PSRAM interface and core dump writer of the image, also
+/// as a marker in the binary that tools/release-images.py checks against the
+/// board entry (`coredump=flash` only for a table with a `coredump`
+/// partition: the 8 MB images; the 4 MB ones are built with
+/// firmware/hub/sdkconfig.4mb). The updater looks for `;psram=…;` only.
+macro_rules! build {
+    ($psram:literal, $coredump:literal) => {
+        concat!("tbr-hub-build:features=", env!("TBR_HUB_FEATURES"), ";psram=", $psram, ";coredump=", $coredump, ";")
+    };
+}
+#[cfg(all(esp_idf_spiram_mode_oct, esp_idf_esp_coredump_enable_to_flash))]
+pub const BUILD: &str = build!("octal", "flash");
+#[cfg(all(esp_idf_spiram_mode_oct, not(esp_idf_esp_coredump_enable_to_flash)))]
+pub const BUILD: &str = build!("octal", "none");
+#[cfg(all(not(esp_idf_spiram_mode_oct), esp_idf_esp_coredump_enable_to_flash))]
+pub const BUILD: &str = build!("quad", "flash");
+#[cfg(all(not(esp_idf_spiram_mode_oct), not(esp_idf_esp_coredump_enable_to_flash)))]
+pub const BUILD: &str = build!("quad", "none");
 
 fn build_field(key: &str) -> &'static str {
     BUILD

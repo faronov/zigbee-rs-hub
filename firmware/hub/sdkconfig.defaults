@@ -8,8 +8,10 @@ CONFIG_APP_COMPILE_TIME_DATE=y
 # WebSocket JSON API (esp_http_server).
 CONFIG_HTTPD_WS_SUPPORT=y
 
-# Core dumps to the `coredump` partition (dev and production tables):
-# hub-mode logs go to UART0, which the lab host cannot see.
+# Core dumps to the `coredump` partition of the 8 MB table: hub-mode logs
+# go to UART0, which a host on the USB port cannot see. The 4 MB table has
+# no such partition: its images are built with sdkconfig.4mb on top, which
+# leaves the writer out (tools/build-hub-firmware.sh).
 CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH=y
 CONFIG_ESP_COREDUMP_DATA_FORMAT_ELF=y
 # The crashed task first, then a few more: the whole task set does not fit
@@ -139,6 +141,14 @@ CONFIG_MBEDTLS_GCM_SUPPORT_NON_AES_CIPHER=n
 # WPA3 (SAE) for the soft-AP: the setup access point is open; the station
 # keeps WPA3 (SAE, SAE-PK, H2E) and OWE.
 CONFIG_ESP_WIFI_SOFTAP_SAE_SUPPORT=n
+
+# The station's WPA3 is SAE (with H2E) only (a decision, not dead code):
+# no SAE-PK, whose check of the access point's key a network with SAE-PK
+# passwords loses (it still joins with SAE), and no OWE (Enhanced Open):
+# an OWE-only network is not joined (a transition one through its open
+# SSID). WPA2 and WPA2/WPA3 networks as before.
+CONFIG_ESP_WIFI_ENABLE_SAE_PK=n
+CONFIG_ESP_WIFI_ENABLE_WPA3_OWE_STA=n
 # No file system is mounted and no UART is set up through termios (the H2
 # link and the consoles use the UART driver; stdout still goes through
 # the VFS): no directories, termios or /dev/null in the VFS.

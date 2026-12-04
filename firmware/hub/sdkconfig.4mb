@@ -1,0 +1,8 @@
+# The 4 MB images (the safeboot table, firmware/hub/partitions-4mb.csv),
+# applied after firmware/hub/sdkconfig.defaults (and sdkconfig.octal) by
+# tools/build-hub-firmware.sh. The table has no `coredump` partition, so
+# no core dump writer either (about 15 KB of flash, 4 KB of internal RAM).
+# Crash reports keep the panic handler's record, backtrace and the log
+# before the crash (docs/crash-reports.md); the image's build marker says
+# `coredump=none`, which tools/release-images.py checks against the table.
+CONFIG_ESP_COREDUMP_ENABLE_TO_NONE=y
