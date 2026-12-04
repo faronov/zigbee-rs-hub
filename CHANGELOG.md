@@ -8,6 +8,19 @@ install instructions and the list of merged pull requests. A pre-release
 
 ## Unreleased
 
+- **Smaller 4 MB images: no full-catalog code where there are no bank
+  slots.** The 4 MB S3, lite and Zigbee Bridge Pro images keep their
+  catalog on demand (their 256 KiB `hubdata` has no bank slots and no
+  web tools area) and no longer carry the code for banks (upload,
+  download, check, activation, the switch to on demand) or for
+  installing and serving the web tools. The signed manifest, the
+  shards, the fetched and user definitions work as before. The images
+  with bank slots (8 MB S3, Dongle Max, SLZB-06, Linux) keep the full
+  catalog. The Dongle Max's web UI no longer carries the TI radio
+  update module (its radio is an MG24). API 1.11: on a hub without
+  bank slots, `catalog/mode/set` `full` and an upload of a bank or
+  web tools answer `unsupported` (before: `invalid_value` or
+  `no_space`).
 - **Fix (urgent): the Dongle Max boot-looped on SONOFF's EmberZNet NCP**
   (0.5.0, "A stack overflow in task main has been detected" right after
   `catalog: files … mapped`). Every gateway image started the hub on the
@@ -97,8 +110,8 @@ install instructions and the list of merged pull requests. A pre-release
     `backdoor`; `ncp/update/begin` with `head`, `ccfg` and `sha256` or
     `crc32`; then `chunk` and `end`. The console's `ncp update` shows the
     last update. The web UI's code for it is a module loaded on use
-    (gateway images only). The web UI's total budget goes from 68 to
-    72 KiB.
+    (the images with this update only: not the Dongle Max's or the
+    SLZB-06's). The web UI's total budget goes from 68 to 72 KiB.
   - The hub does not ship TI firmware: get the file from its source
     (Koenkk's Z-Stack builds; Tasmota's for the Bridge Pro).
     [docs/lite-edition.md](docs/lite-edition.md#radio-firmware).

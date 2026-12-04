@@ -55,7 +55,7 @@ pub const PAGE_BUDGET: usize = 44 * 1024;
 /// page's diagnostics (each raised by 1 KiB for the headroom above; the
 /// diagnostics again from 3 KiB for the crash reports' text, some 1 KiB),
 /// the Zigbee radio card, the install codes (Network), the Health tab, the
-/// TI radio's streamed update (the gateway's).
+/// TI radio's streamed update (feature `ti-update`).
 pub const MODULE_BUDGETS: [(&str, usize); 10] = [
     ("defs", 4 * 1024),
     ("catalog", 5 * 1024),
@@ -222,9 +222,11 @@ mod tests {
         gateway: cfg!(feature = "gateway"),
         dev: cfg!(feature = "dev"),
         health_extras: cfg!(feature = "health-extras"),
+        ti_update: cfg!(feature = "ti-update"),
     };
 
-    const PLAIN: Features = Features { advanced: false, ota: false, ota_store: false, gateway: false, dev: false, health_extras: false };
+    const PLAIN: Features =
+        Features { advanced: false, ota: false, ota_store: false, gateway: false, dev: false, health_extras: false, ti_update: false };
 
     fn gunzip(gz: &[u8]) -> String {
         assert_eq!(&gz[..4], &[0x1f, 0x8b, 8, 0], "gzip, deflate, no optional fields");
@@ -1614,6 +1616,21 @@ const DIFF="shard 44: SHA-256 differs from the installed manifest",BANK=["get ba
             }
             for item in everywhere {
                 assert!(page.contains(item), "{item}: {f:?}");
+            }
+        }
+    }
+
+    /// The TI radio's streamed update (its module and the radio card's
+    /// loader of it) only in the pages of firmware that has it: not in the
+    /// Dongle Max's (an MG24) or the SLZB-06's gateway page.
+    #[test]
+    fn ti_update_only_with_its_feature() {
+        for f in Features::all() {
+            let has = bundle::modules(f).iter().any(|(name, _)| *name == "tiup");
+            assert_eq!(has, f.ti_update, "{f:?}");
+            let page = select(&src("index.html"), &f.sections()).unwrap();
+            for item in [r#"ui("tiup")"#, r#"data-mod="tiup""#] {
+                assert_eq!(page.contains(item), f.ti_update, "{item}: {f:?}");
             }
         }
     }

@@ -18,7 +18,8 @@ _spec.loader.exec_module(release_images)
 def marked_features(selected: str, manifest: Path = ROOT / "firmware/hub/Cargo.toml") -> list[str]:
     """The features firmware/hub/build.rs marks in an image built with
     `--features selected`: those and the tbr-hub features they imply,
-    without `default`, `app`, `zrhp` and `remote-radio` (not marked)."""
+    without `default`, `app`, `zrhp`, `remote-radio` and `catalog-full` (not
+    marked)."""
     table = tomllib.loads(manifest.read_text())["features"]
     out, todo = set(), selected.split(",")
     while todo:
@@ -27,7 +28,7 @@ def marked_features(selected: str, manifest: Path = ROOT / "firmware/hub/Cargo.t
         if f in table and f not in out:
             out.add(f)
             todo.extend(table[f])
-    return sorted(out - {"default", "app", "zrhp", "remote-radio"})
+    return sorted(out - {"default", "app", "zrhp", "remote-radio", "catalog-full"})
 
 
 class HubBuildTests(unittest.TestCase):

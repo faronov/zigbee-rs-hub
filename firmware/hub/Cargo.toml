@@ -43,7 +43,7 @@ tbr-bridge = { path = "../bridge" }
 zrh-espapp = { path = "../espapp" }
 
 [features]
-default = ["zrhp", "app", "remote-radio", "health-extras"]
+default = ["zrhp", "app", "remote-radio", "health-extras", "catalog-full"]
 # The coordinator backend; exactly one (`compile_error!` otherwise). The
 # Thread BR board's H2 NCP speaks ZRHP: the only one this firmware has.
 # Implied like `app`: build.rs does not mark it in the image.
@@ -103,11 +103,16 @@ ota = ["app", "hub-app/ota", "hub-web/ota"]
 # The devices' OTA image store: the last MiB of `hubdata` on the 8 MB
 # safeboot layout (the 4 MB layout has no room for it).
 ota-store = ["ota", "hub-app/ota-store", "hub-web/ota-store"]
+# The full catalog (hub-app `catalog-full`): the bank slots and the web
+# tools of the 8 MB `hubdata` (implied like `app`: build.rs does not mark
+# it). The 4 MB images (`--no-default-features`) leave it out: their
+# `hubdata` has neither, the catalog is on demand only.
+catalog-full = ["app", "zrh-espapp/catalog-full"]
 # The hub's own catalog download (hub-app `catalog-fetch`): esp_http_client
 # with the pinned roots of `hub_update::roots` (TLS client only). In the
 # 8 MB images (tools/build-hub-firmware.sh); the 4 MB images have no TLS:
 # the web UI and Home Assistant fetch the catalog's files for them.
-catalog-fetch = ["app", "zrh-espapp/catalog-fetch"]
+catalog-fetch = ["catalog-full", "zrh-espapp/catalog-fetch"]
 # Rust log lines up to Warn only: Info compiled out as well as debug and
 # trace (log's `release_max_level_warn`), about 21 KB less image, for the
 # 4 MB safeboot image. `hub/logs` and the crash report's kept log still

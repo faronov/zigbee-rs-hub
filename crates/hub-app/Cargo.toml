@@ -34,7 +34,7 @@ sha2 = "0.10"
 base64 = "0.22"
 
 [features]
-default = ["ota-store", "zrhp", "remote-radio", "json-migration", "catalog-fetch", "health-extras"]
+default = ["ota-store", "zrhp", "remote-radio", "json-migration", "catalog-full", "catalog-fetch", "health-extras"]
 # The ZRHP backend (`hub-ncp`): `Backend::zrhp`, `App::start`, `App::start_with`.
 zrhp = ["dep:hub-ncp", "hub-link?/zrhp"]
 # The EZSP backend (`hub-ezsp`, EmberZNet NCPs): `Backend::ezsp`.
@@ -62,11 +62,22 @@ ota-store = ["ota", "hub-ota/store"]
 # 60 KB of a classic ESP32 image (SLZB-06): in the gateway, Linux and 8 MB
 # S3 builds, not in the lite edition nor (after 0.5.0) the 4 MB S3 images.
 json-migration = []
+# The full catalog where `hubdata` has room for it (the 8 MB S3, the
+# gateways' `files` window: Dongle Max, SLZB-06; the Linux hub, hubctl):
+# a bank in either of the two bank slots (uploaded, or downloaded with
+# `catalog-fetch`), checked and activated, its definitions kept as fetched
+# ones on the switch to on demand (`catalog/mode/set`), and the web tools
+# (the web UI's definition compiler) in their area, served at `/zdefc/`.
+# Without it (the 4 MB S3, the lite edition: their 256 KiB `hubdata` has
+# neither) the catalog is on demand only, also on a larger `hubdata`: the
+# signed manifest, the shards checked against it, the fetched definitions
+# and the user's own; uploads of a bank or web tools answer `unsupported`.
+catalog-full = ["hub-devices/bank"]
 # The hub's own catalog download (`catalog::sync`) through the platform's
 # HTTPS client (`CatalogSetup::fetch`): the images with TLS (the 8 MB S3,
 # the Dongle Max, the Linux hub). Without it clients fetch and upload, as
 # on the 4 MB S3 and the lite edition.
-catalog-fetch = []
+catalog-fetch = ["catalog-full"]
 # The network health's extras (`docs/network-health.md`): the NCP's
 # counters and the coordinator's tables sampled hourly with the score's
 # reasons from them, the energy scans kept and the periodic light scan

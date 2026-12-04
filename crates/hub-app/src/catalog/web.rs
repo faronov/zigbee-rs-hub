@@ -8,18 +8,28 @@
 //! with `target: "web"`). Everything after the 40-byte header is written
 //! first and the header last; serving stops (write lock) while the area is
 //! rewritten.
+//!
+//! Without the feature `catalog-full` (no web tools area) nothing is
+//! installed or served: [`WebTools::serve`] finds no file.
 
+#[cfg(feature = "catalog-full")]
 use std::io;
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
+#[cfg(feature = "catalog-full")]
+use std::sync::RwLock;
 
+#[cfg(feature = "catalog-full")]
 use sha2::{Digest, Sha256};
+#[cfg(feature = "catalog-full")]
 use zdef::webtools::{Bundle, HEADER_LEN};
 
+#[cfg(feature = "catalog-full")]
 use super::data::{AreaWriter, DataFlash, SECTOR};
 
 /// Name of the bundle asset in a catalog release.
 pub const ASSET: &str = "zdefc-web.zwb";
 
+#[cfg(feature = "catalog-full")]
 /// The installed bundle.
 #[derive(Clone)]
 pub struct Installed {
@@ -30,6 +40,7 @@ pub struct Installed {
     pub etag: String,
 }
 
+#[cfg(feature = "catalog-full")]
 impl Installed {
     /// File size.
     pub fn size(&self) -> usize {
@@ -55,19 +66,28 @@ pub struct WebFile<'a> {
 /// The web tools, shared with the HTTP servers.
 #[derive(Default)]
 pub struct WebTools {
+    #[cfg(feature = "catalog-full")]
     inner: RwLock<Option<Installed>>,
 }
 
 /// Shared handle.
 pub type SharedWeb = Arc<WebTools>;
 
+#[cfg(feature = "catalog-full")]
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
 impl WebTools {
+    /// No web tools in this image: `f` gets `None`.
+    #[cfg(not(feature = "catalog-full"))]
+    pub fn serve<R>(&self, _name: &str, f: impl FnOnce(Option<WebFile<'_>>) -> R) -> R {
+        f(None)
+    }
+
     /// Serves `name` while the area cannot change: `f` gets the file, or
     /// `None` when nothing (or no such file) is installed.
+    #[cfg(feature = "catalog-full")]
     #[inline(never)]
     pub fn serve<R>(&self, name: &str, f: impl FnOnce(Option<WebFile<'_>>) -> R) -> R {
         let g = self.inner.read().unwrap();
@@ -79,15 +99,18 @@ impl WebTools {
     }
 
     /// The installed bundle.
+    #[cfg(feature = "catalog-full")]
     pub fn installed(&self) -> Option<Installed> {
         self.inner.read().unwrap().clone()
     }
 
+    #[cfg(feature = "catalog-full")]
     fn set(&self, i: Option<Installed>) {
         *self.inner.write().unwrap() = i;
     }
 
     /// Checks the bundle in the area (`offset`, mapped) and serves it.
+    #[cfg(feature = "catalog-full")]
     #[inline(never)]
     pub fn load(&self, f: &dyn DataFlash, offset: u32, size: u32) -> Result<(), String> {
         let area = f.map(offset, size);
@@ -103,6 +126,7 @@ impl WebTools {
     }
 }
 
+#[cfg(feature = "catalog-full")]
 /// A bundle being written into the web area.
 pub struct WebInstall {
     offset: u32,
@@ -117,6 +141,7 @@ pub struct WebInstall {
     pub expect_sha: Option<[u8; 32]>,
 }
 
+#[cfg(feature = "catalog-full")]
 impl WebInstall {
     /// Starts an install: stops serving and erases the header sector.
     #[inline(never)]
@@ -195,6 +220,7 @@ impl WebInstall {
     }
 }
 
+#[cfg(feature = "catalog-full")]
 /// Installs a whole bundle (hubctl `--web-tools`, tests).
 pub fn install_bytes(
     web: &WebTools,
@@ -210,7 +236,7 @@ pub fn install_bytes(
     i.finish(web, f)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "catalog-full"))]
 mod tests {
     use super::super::data::MemData;
     use super::*;

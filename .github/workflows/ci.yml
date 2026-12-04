@@ -46,7 +46,7 @@ jobs:
           if grep -E '^(zigbee-zrhp|hub-ncp|hub-ezsp|hub-znp) ' <<<"$deps"; then exit 1; fi
       - name: hub-app without the remote radio (feature remote-radio off, as in the SLZB-06 image) builds, passes its tests and links no hub-link
         run: |
-          cargo test -p hub-app --no-default-features --features zrhp,ezsp,ota-store
+          cargo test -p hub-app --no-default-features --features zrhp,ezsp,ota-store,catalog-full
           deps=$(cargo tree -p hub-app --no-default-features --features zrhp,ezsp,znp,ota-store -e normal --prefix none)
           if grep -E '^hub-link ' <<<"$deps"; then exit 1; fi
       - name: hub-ezsp core without the backend (std only)
@@ -71,8 +71,13 @@ jobs:
         run: cargo test -p hub-mqtt
       # The OTA server with streamed images only (feature `ota` without `ota-store`): the 4 MB
       # images' hub-app (ZRHP, streamed OTA, no JSON migration reader, no health extras).
-      - name: hub-ota and hub-app without the OTA image store (the 4 MB images)
-        run: cargo test -p hub-ota --no-default-features && cargo test -p hub-app --no-default-features --features ota,zrhp
+      # Their catalog: on demand only, no bank or web tools code (feature
+      # catalog-full off): the no-slot goldens as with it, a larger hubdata's
+      # bank left alone; none of hub-devices' bank reader linked.
+      - name: hub-ota and hub-app without the OTA image store and the full catalog (the 4 MB images)
+        run: |
+          cargo test -p hub-ota --no-default-features && cargo test -p hub-app --no-default-features --features ota,zrhp
+          if cargo tree -p hub-app --no-default-features --features ota,zrhp -e features -i hub-devices | grep -q 'hub-devices feature "bank"'; then exit 1; fi
       # Backend selection (docs/coordinator-boundary.md §6): ZRHP with the
       # remote radio and without OTA, an app without any backend, and no ZRHP
       # code in what does not select it.
@@ -106,6 +111,8 @@ jobs:
           components: clippy, rustfmt
       - run: cargo fmt -p hub-coord -p hub-devices -p hub-vecmap -- --check
       - run: cargo clippy -p hub-coord -p hub-devices --all-targets -- -D warnings
+      # Without the bank reader (feature bank, off in the images without bank slots).
+      - run: cargo clippy -p hub-devices --no-default-features --all-targets -- -D warnings
       # The images without PSRAM: device knowledge read from the records.
       - run: cargo clippy -p hub-devices --all-targets --features cold-data -- -D warnings
       - run: cargo clippy -p hub-vecmap --all-targets --all-features -- -D warnings
@@ -145,8 +152,9 @@ jobs:
       - run: cargo test -p hub-web --features advanced
       # The gateway's page (zrh-donglem): advanced, OTA store, gateway cards, the health extras.
       - run: cargo test -p hub-web --features advanced,ota-store,gateway,health-extras
-      # The lite edition's page (zrh-lite): streamed OTA, gateway cards, the health extras, no advanced console.
-      - run: cargo test -p hub-web --features ota,gateway,health-extras
+      # The lite edition's page (zrh-lite): streamed OTA, gateway cards, the TI radio's update, the health extras,
+      # no advanced console.
+      - run: cargo test -p hub-web --features ota,gateway,health-extras,ti-update
       # The developer edition's pages (devtools: the ZCL console module always served), S3 and Dongle-M.
       - run: cargo test -p hub-web --features dev,ota-store
       - run: cargo test -p hub-web --features dev,ota-store,gateway
@@ -161,8 +169,8 @@ jobs:
       - run: cargo test -p hub-app --features ezsp
       # An EZSP image's app: no ZRHP code.
       - run: cargo test -p hub-app --no-default-features --features ezsp
-      # The Dongle-M image's app: EZSP, the advanced console, the OTA store, the health extras.
-      - run: cargo test -p hub-app --no-default-features --features ezsp,advanced,ota-store,health-extras
+      # The Dongle-M image's app: EZSP, the advanced console, the OTA store, the health extras, the full catalog.
+      - run: cargo test -p hub-app --no-default-features --features ezsp,advanced,ota-store,health-extras,catalog-full
       - name: hub-app with EZSP only links no hub-ncp or zigbee-zrhp
         run: |
           deps=$(cargo tree -p hub-app --no-default-features --features ezsp -e normal --prefix none)
@@ -510,6 +518,20 @@ jobs:
             target/xtensa-esp32s3-espidf/release/tbr-bridge
             target/xtensa-esp32s3-espidf/release/tbr-hub
             target-safeboot/xtensa-esp32s3-espidf/release/zrh-safeboot
+      # Last (it builds the 4 MB ELFs again): the full catalog's code (hub-app catalog-full: bank slots, web
+      # tools) is left out of the 4 MB images, whose hubdata has neither; the same images with it, side by side.
+      - name: What the full catalog (catalog-full, in no 4 MB image) would add to the 4 MB images, quad and octal
+        run: |
+          quad=$(tools/catalog-full-size.sh tbr-hub-4mb-quad)
+          octal=$(tools/catalog-full-size.sh tbr-hub-4mb-octal)
+          {
+            echo "### The full catalog's code in the 4 MB S3 images (left out: no bank slots, no web tools)"
+            echo
+            echo "| Image | App image (shipped) | With catalog-full | Difference | .flash.text + .flash.rodata |"
+            echo "|---|---:|---:|---:|---:|"
+            echo "$quad"
+            echo "$octal"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
   donglem:
     name: zrh-donglem firmware (SONOFF Dongle Max, classic ESP32, hub on EZSP)
@@ -839,6 +861,20 @@ jobs:
             target/zrh-lite-znp-size.txt
             target/zrh-lite.elf
             target/zrh-lite-znp.elf
+      # Last (it builds the ELFs again): the full catalog's code (hub-app catalog-full: bank slots, web tools)
+      # is left out of the lite images, whose hubdata has neither; the same images with it, side by side.
+      - name: What the full catalog (catalog-full, in no lite image) would add to zrh-lite and zrh-lite-znp
+        run: |
+          zrhp=$(tools/catalog-full-size.sh zrh-lite)
+          znp=$(tools/catalog-full-size.sh zrh-lite-znp)
+          {
+            echo "### The full catalog's code in the lite images (left out: no bank slots, no web tools)"
+            echo
+            echo "| Image | App image (shipped) | With catalog-full | Difference | .flash.text + .flash.rodata |"
+            echo "|---|---:|---:|---:|---:|"
+            echo "$zrhp"
+            echo "$znp"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
   zbbp:
     name: zrh-zbbp and its updater (lite edition with PSRAM support, 4 MB classic ESP32 + 2 MB PSRAM; SONOFF Zigbee Bridge Pro, untested board profile)
@@ -929,3 +965,15 @@ jobs:
             target/release-dryrun-zbbp/
             target/zrh-zbbp-size.txt
             target/zrh-zbbp.elf
+      # Last (it builds the ELF again): the full catalog's code (hub-app catalog-full) left out, as in the lite
+      # images; the same image with it, side by side.
+      - name: What the full catalog (catalog-full, in no zrh-zbbp image) would add to zrh-zbbp
+        run: |
+          row=$(tools/catalog-full-size.sh zrh-zbbp)
+          {
+            echo "### The full catalog's code in zrh-zbbp (left out: no bank slots, no web tools)"
+            echo
+            echo "| Image | App image (shipped) | With catalog-full | Difference | .flash.text + .flash.rodata |"
+            echo "|---|---:|---:|---:|---:|"
+            echo "$row"
+          } | tee -a "$GITHUB_STEP_SUMMARY"

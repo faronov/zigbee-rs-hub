@@ -7,8 +7,9 @@ boundary refactoring can show that it changes none of it. Helpers:
 and `catalog_areas_golden` in `crates/hub-app/src/catalog/tests_e2e.rs`.
 
 ```sh
-cargo test -p hub-app --lib -- tests_baseline catalog_areas   # compare
-UPDATE_GOLDENS=1 cargo test -p hub-app --lib -- tests_baseline catalog_areas   # rewrite
+cargo test -p hub-app --lib -- tests_baseline catalog_areas catalog_noslot   # compare
+cargo test -p hub-app --no-default-features --features ota,zrhp --lib -- catalog_noslot   # compare, as the 4 MB images
+UPDATE_GOLDENS=1 cargo test -p hub-app --lib -- tests_baseline catalog_areas catalog_noslot   # rewrite
 ```
 
 A difference fails with the changed lines of every golden at once. A
@@ -22,6 +23,7 @@ rewritten golden belongs in the same PR as the change that explains it.
 | `untagged_store_end.hex` | Input, never rewritten: `store_end.hex` as builds before the ownership tag (`hub/owner`, design §2.7) wrote it. `tests_owner` checks that the first start of a tagging build adds only the tag, and runs the hub on it tagged as another backend's. |
 | `journal_format.hex` | Raw journal bytes of a fixed sequence through `Store`: every record type (`commit`), unchanged and changed `commit_if_changed`, `kv_put` (an identical put, a value of three parts, an empty value), `kv_delete` (also of a missing key), three compactions, the wrap of the ring (6 × 4 KiB). The on-flash format and the store's skip and split rules, byte for byte. |
 | `catalog_areas.hex` | The `hubdata` catalog areas (active-bank record, manifest, bank slots, local definitions, scratch, web tools) after installing the frozen release in `catalog/` and fetching one definition from its shards. `catalog/` is built from `definitions/examples` only when it is absent. |
+| `catalog_noslot.json`, `catalog_areas_noslot.hex` | A `hubdata` without bank slots and web tools (the 4 MB map), `catalog_noslot_golden` in `crates/hub-app/src/catalog/tests_e2e.rs`: every answer a client gets (status, mode, the bank, web tools and `full` refused as `unsupported`, the frozen release's manifest and the shards of one device, a restart; `last_update` normalized) and the catalog areas after it. Compared with and without hub-app's feature `catalog-full` (the 4 MB S3 and lite images leave it out): the same files. |
 | `restore_stream.hex` | The record stream the NCP received in `BKP_RESTORE_PUT`. |
 | `api/*.json` | `network/info`, `hub/info`, `hub/system`, `network/diagnostics`, `network/topology`, `network/backup` (OCB), `network/reset` and `network/restore` results, keys sorted. |
 

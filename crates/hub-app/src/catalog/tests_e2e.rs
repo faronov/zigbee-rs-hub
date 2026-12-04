@@ -1,8 +1,11 @@
 //! The catalog service end to end on the simulated NCP: a signed release in
 //! a directory (manifest, bank, shards), `hubdata` in RAM; update, on-demand
-//! fetch, restart, chunked upload with anti-rollback, a corrupted bank.
+//! fetch, restart, chunked upload with anti-rollback, a corrupted bank; a
+//! `hubdata` without bank slots, the same with and without the feature
+//! `catalog-full`.
 
 use std::collections::BTreeMap;
+#[cfg(feature = "catalog-full")]
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -42,6 +45,7 @@ pub(super) fn items() -> Vec<Item> {
     out
 }
 
+#[cfg(feature = "catalog-full")]
 /// A signed release: the bank leaves out the Philips motion sensor (only
 /// in the shards, for the on-demand fetch).
 fn release(dir: &Path, generation: u32) -> Vec<u8> {
@@ -170,6 +174,7 @@ pub(super) fn sml001_snapshot() -> DeviceSnapshot {
     }
 }
 
+#[cfg(feature = "catalog-full")]
 fn tmp(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("hub-catalog-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
@@ -218,6 +223,7 @@ pub(super) fn layers(app: &App, sid: u64, rx: &Rx, id: u64) -> J {
     call(app, sid, rx, id, json!({"type": "devices/get", "device": SML}))["result"]["resolution"]["layers"].clone()
 }
 
+#[cfg(feature = "catalog-full")]
 #[test]
 fn uploads_install_fetch_restart_resume_and_corruption() {
     let dir = tmp("rel");
@@ -810,6 +816,7 @@ fn a_definition_needing_an_unknown_feature_is_refused() {
     r.sim.stop();
 }
 
+#[cfg(feature = "catalog-full")]
 /// The first `n` bytes of an upload, no commit (a dropped connection).
 fn upload_part(app: &App, sid: u64, rx: &Rx, id: &mut u64, target: &str, bytes: &[u8], n: usize) {
     *id += 1;
@@ -834,19 +841,10 @@ pub(super) fn hex(b: &[u8]) -> String {
 /// `tests/golden/baseline/catalog/` (built from `definitions/examples` when
 /// that directory is absent), so that the golden pins the catalog store,
 /// not the compiler or the examples.
+#[cfg(feature = "catalog-full")]
 #[test]
 fn catalog_areas_golden() {
-    let dir = crate::baseline::path("catalog");
-    let generated = (!dir.join("manifest.cose").exists()).then(|| release_files(3));
-    let file = |n: &str| {
-        if let Some(files) = &generated {
-            std::fs::create_dir_all(&dir).unwrap();
-            std::fs::write(dir.join(n), &files[n]).unwrap();
-        }
-        std::fs::read(dir.join(n)).unwrap_or_else(|e| {
-            panic!("{n}: {e} (remove {} to rebuild the release)", dir.display())
-        })
-    };
+    let file = frozen_release();
     let store =
         Store::open(Box::new(MemFlash::new(32, 4096)) as Box<dyn hub_ncp::store::Flash>).unwrap();
     let r = rig(store);
@@ -922,4 +920,157 @@ fn catalog_areas_golden() {
         text += &crate::baseline::hexdump(flash.lock().unwrap().map(a.offset, a.size));
     }
     crate::baseline::assert_all(vec![crate::baseline::check("catalog_areas.hex", &text)]);
+}
+
+/// The frozen release of the baselines (`tests/golden/baseline/catalog/`,
+/// built from `definitions/examples` when that directory is absent): its
+/// files by name.
+fn frozen_release() -> impl Fn(&str) -> Vec<u8> {
+    let dir = crate::baseline::path("catalog");
+    let generated = (!dir.join("manifest.cose").exists()).then(|| release_files(3));
+    move |n: &str| {
+        if let Some(files) = &generated {
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join(n), &files[n]).unwrap();
+        }
+        std::fs::read(dir.join(n)).unwrap_or_else(|e| panic!("{n}: {e} (remove {} to rebuild the release)", dir.display()))
+    }
+}
+
+/// What a client sees of a hub whose `hubdata` has no bank slots and no web
+/// tools area (the 4 MB map), and what that leaves in `hubdata`: the
+/// manifest and the shards a device needs installed, the bank, the web
+/// tools and the full mode refused as `unsupported`, a restart. The same
+/// goldens with and without the feature `catalog-full` (which the images
+/// with this map leave out): the specialization changes nothing a client
+/// or the flash can tell.
+#[test]
+fn catalog_noslot_golden() {
+    let file = frozen_release();
+    let size = hub_core::layout::HUBDATA_4MB;
+    let map = hub_core::layout::HubdataMap::for_size(size).unwrap();
+    assert_eq!((map.bank_a.size, map.bank_b.size, map.web.size), (0, 0, 0));
+    let store = Store::open(Box::new(MemFlash::new(32, 4096)) as Box<dyn hub_ncp::store::Flash>).unwrap();
+    let r = rig(store);
+    r.ncp.with_store(|s| s.kv_put(&format!("dev/{SML}"), &crate::registry::encode(&sml001_snapshot()))).unwrap();
+    let flash: SharedFlash = Arc::new(Mutex::new(Box::new(MemData::new(size)) as Box<dyn DataFlash>));
+    let app = start(&r, &flash);
+    let (sid, rx) = session(&app);
+    let mut id = 0;
+    let mut steps = serde_json::Map::new();
+    let mut step = |name: &str, resp: J| {
+        let body = if resp["success"] == true { json!({"result": resp["result"]}) } else { json!({"error": resp["error"]}) };
+        steps.insert(format!("{:02} {name}", steps.len()), body);
+    };
+    let req = |app: &App, id: &mut u64, body: J| {
+        *id += 1;
+        call(app, sid, &rx, *id, body)
+    };
+    step("status, nothing installed", req(&app, &mut id, json!({"type": "catalog/status"})));
+    step("mode/get", req(&app, &mut id, json!({"type": "catalog/mode/get"})));
+    step("mode/set full", req(&app, &mut id, json!({"type": "catalog/mode/set", "mode": "full"})));
+    let bank = file("bank-4m.zdb");
+    for (target, bytes) in [("bank", &bank), ("web", &file("zdefc-web.zwb"))] {
+        let first = base64::engine::general_purpose::STANDARD.encode(&bytes[..bytes.len().min(UPLOAD_CHUNK_MAX)]);
+        let body = json!({"type": "catalog/upload_chunk", "target": target, "offset": 0, "size": bytes.len(),
+            "sha256": hex(&sha256(bytes)), "data": first});
+        step(&format!("upload {target}"), req(&app, &mut id, body));
+    }
+    step("manifest", upload(&app, sid, &rx, &mut id, "manifest", &file("manifest.cose"), 0, json!({})));
+    // An upload in progress goes on past a refused target.
+    let body = json!({"type": "catalog/upload_chunk", "target": "shard", "offset": 0,
+        "data": base64::engine::general_purpose::STANDARD.encode(b"x")});
+    assert_eq!(req(&app, &mut id, body)["success"], true);
+    let body = json!({"type": "catalog/upload_chunk", "target": "bank", "offset": 0,
+        "data": base64::engine::general_purpose::STANDARD.encode(&bank[..64])});
+    step("upload bank during a shard upload", req(&app, &mut id, body));
+    step("status, shard upload kept", req(&app, &mut id, json!({"type": "catalog/status"})));
+    step("abort", req(&app, &mut id, json!({"type": "catalog/abort"})));
+    step("status, manifest installed", req(&app, &mut id, json!({"type": "catalog/status"})));
+    let f = req(&app, &mut id, json!({"type": "definitions/fetch", "device": SML}));
+    let shards = f["result"]["shards"].as_array().cloned().unwrap_or_default();
+    assert!(!shards.is_empty(), "{f}");
+    step("definitions/fetch", f);
+    for n in shards {
+        let n = n.as_u64().unwrap();
+        let c = upload(&app, sid, &rx, &mut id, "shard", &file(&format!("shard-{n:02x}.cbor")), 0, json!({"shard": n}));
+        step(&format!("shard {n:02x}"), c);
+    }
+    step("mode/set on_demand", req(&app, &mut id, json!({"type": "catalog/mode/set", "mode": "on_demand"})));
+    step("status, definition fetched", req(&app, &mut id, json!({"type": "catalog/status"})));
+    step("layers", json!({"success": true, "result": layers(&app, sid, &rx, 900)}));
+    crate::tests::stop(&app);
+    let app = start(&r, &flash);
+    let (sid, rx) = session(&app);
+    let req = |app: &App, id: &mut u64, body: J| {
+        *id += 1;
+        call(app, sid, &rx, *id, body)
+    };
+    step("status after a restart", req(&app, &mut id, json!({"type": "catalog/status"})));
+    step("layers after a restart", json!({"success": true, "result": layers(&app, sid, &rx, 901)}));
+    crate::tests::stop(&app);
+    r.ncp.shutdown();
+    r.sim.stop();
+
+    let volatile = ["/*/result/last_update", "/*/result/last_update_age_s"];
+    let api = crate::baseline::json(&J::Object(steps), &volatile);
+    let mut text = String::from(
+        "# hubdata catalog areas (the 4 MB map) after catalog_noslot_golden (erased runs collapsed).\n",
+    );
+    for (name, a) in [
+        ("catalog_state", map.catalog_state),
+        ("manifest", map.manifest),
+        ("local", map.local),
+        ("scratch", map.scratch),
+    ] {
+        text += &format!("@ {name} offset 0x{:06x} size 0x{:06x}\n", a.offset, a.size);
+        text += &crate::baseline::hexdump(flash.lock().unwrap().map(a.offset, a.size));
+    }
+    crate::baseline::assert_all(vec![
+        crate::baseline::check("catalog_noslot.json", &api),
+        crate::baseline::check("catalog_areas_noslot.hex", &text),
+    ]);
+}
+
+/// An image without the feature `catalog-full` on a `hubdata` with bank
+/// slots (a 4 MB S3 image on a table before 0.5.0, 1 MiB): on demand only.
+/// The bank a full image installed there (the areas of
+/// `catalog_areas_golden`) is not used, and nothing of it, of the web tools
+/// or of the record is written; the fetched definition and the manifest
+/// still serve.
+#[cfg(not(feature = "catalog-full"))]
+#[test]
+fn an_image_without_banks_leaves_a_stored_bank_alone() {
+    let size = 1 << 20;
+    let mut f = MemData::new(size);
+    let golden = std::fs::read_to_string(crate::baseline::path("catalog_areas.hex")).unwrap();
+    for section in golden.split("\n@ ").skip(1) {
+        let (head, dump) = section.split_once('\n').unwrap();
+        let offset = head.split(' ').nth(2).and_then(|o| u32::from_str_radix(o.trim_start_matches("0x"), 16).ok()).unwrap();
+        f.write(offset, &crate::baseline::unhexdump(dump)).unwrap();
+    }
+    let before = f.map(0, size).to_vec();
+    let map = hub_core::layout::HubdataMap::for_size(size).unwrap();
+    assert_ne!(f.map(map.bank_a.offset, 64), [0xFF; 64], "a bank in slot A");
+    let store = Store::open(Box::new(MemFlash::new(32, 4096)) as Box<dyn hub_ncp::store::Flash>).unwrap();
+    let r = rig(store);
+    r.ncp.with_store(|s| s.kv_put(&format!("dev/{SML}"), &crate::registry::encode(&sml001_snapshot()))).unwrap();
+    let flash: SharedFlash = Arc::new(Mutex::new(Box::new(f) as Box<dyn DataFlash>));
+    let app = start(&r, &flash);
+    let (sid, rx) = session(&app);
+    let st = call(&app, sid, &rx, 1, json!({"type": "catalog/status"}))["result"].clone();
+    assert_eq!((st["installed"].clone(), st["active_slot"].clone(), st["slot_size"].clone()), (J::Null, J::Null, json!(0)), "{st}");
+    assert_eq!((st["mode"]["mode"].clone(), st["mode"]["available"].clone()), (json!("on_demand"), json!(["on_demand"])), "{st}");
+    assert_eq!((st["local"]["definitions"].clone(), st["wants"].clone()), (json!(1), json!({"bank": null, "web": null})), "{st}");
+    assert_eq!(st["manifest"]["catalog_serial"], 3, "{st}");
+    let top = layers(&app, sid, &rx, 2).as_array().unwrap().last().unwrap().clone();
+    assert_eq!((top["id"].as_str(), top["source"].as_str()), (Some("philips/sml001"), Some("fetched")), "{top}");
+    let full = call(&app, sid, &rx, 3, json!({"type": "catalog/mode/set", "mode": "full"}));
+    assert_eq!(full["error"]["code"], "unsupported", "{full}");
+    assert_eq!(call(&app, sid, &rx, 4, json!({"type": "catalog/mode/set", "mode": "on_demand"}))["success"], true);
+    assert!(!app.web().serve("zdefc_wasm.js", |f| f.is_some()), "web tools served");
+    crate::tests::stop(&app);
+    r.ncp.shutdown();
+    r.sim.stop();
+    assert!(flash.lock().unwrap().map(0, size) == &before[..], "hubdata written");
 }

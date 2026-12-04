@@ -49,7 +49,7 @@ log = "0.4"
 # The 16 MB gateways' image (Dongle-M, SLZB-06): EZSP and the MG24 tools,
 # data on a `files` region, A/B self-update, MQTT, the advanced console,
 # Zigbee OTA with its image store, the migration of JSON device records.
-default = ["zrhp", "ezsp", "files", "self-update", "mqtt", "advanced", "ota-store", "json-migration", "health-extras"]
+default = ["zrhp", "ezsp", "files", "self-update", "mqtt", "advanced", "ota-store", "json-migration", "health-extras", "catalog-full"]
 # Device records in the JSON of a release before 0.5.0 read and stored
 # compact (hub-app `json-migration`). Not in the lite images (no release
 # before 0.5.0 wrote their data).
@@ -78,11 +78,16 @@ self-update = []
 # `firmware/*` hands the request to it, an image on trial confirms itself
 # once healthy (zrh-espapp `safeboot`, shared with the S3).
 safeboot = []
+# The full catalog (hub-app `catalog-full`): bank slots and web tools in the
+# `files` window's `hubdata` (Dongle-M, SLZB-06: `full` offered there, the
+# default with PSRAM). Not in the lite edition's images: their 256 KiB
+# `hubdata` has neither, the catalog is on demand only.
+catalog-full = ["zrh-espapp/catalog-full"]
 # The hub's own catalog download (TLS: esp_http_client with the pinned roots
 # of `hub_update::roots`): the Dongle-M image (firmware/donglem), not the
 # SLZB-06's (no PSRAM: the web UI and Home Assistant fetch for it) nor the
 # lite edition's (no TLS).
-catalog-fetch = ["zrh-espapp/catalog-fetch"]
+catalog-fetch = ["catalog-full", "zrh-espapp/catalog-fetch"]
 # The MQTT bridge (esp-mqtt).
 mqtt = ["dep:hub-mqtt", "zrh-espapp/mqtt"]
 # The MQTT bridge on its own MQTT 3.1.1 client instead of esp-mqtt (as
@@ -95,8 +100,9 @@ ota = ["hub-app/ota", "hub-web/ota"]
 # ... and its image store (in the files region).
 ota-store = ["ota", "hub-app/ota-store", "hub-web/ota-store"]
 # A TI radio's ROM serial bootloader (CC2652 BSL lines, `ncp bsl` on the
-# console).
-ti-bsl = []
+# console), and the radio's firmware streamed onto it (`ncp/update/*`, the
+# web UI's module for it).
+ti-bsl = ["hub-web/ti-update"]
 # The lite edition (`docs/lite-edition.md`, `firmware/lite`,
 # `firmware/lite-znp`): 4 MB, no PSRAM; one backend (with `zrhp` or
 # `znp`), data on `hubdata`, no MQTT, updates through the updater

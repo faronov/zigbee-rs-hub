@@ -27,7 +27,7 @@ hub-ncp = { path = "crates/hub-ncp" }
 hub-ezsp = { path = "crates/hub-ezsp" }
 hub-znp = { path = "crates/hub-znp" }
 hub-link = { path = "crates/hub-link" }
-hub-devices = { path = "crates/hub-devices" }
+hub-devices = { path = "crates/hub-devices", default-features = false }
 hub-ota = { path = "crates/hub-ota", default-features = false }
 hub-app = { path = "crates/hub-app", default-features = false }
 hub-web = { path = "crates/hub-web" }

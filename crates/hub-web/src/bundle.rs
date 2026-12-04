@@ -32,7 +32,8 @@ pub const SOURCES: [&str; 10] = ["defs", "catalog", "zcl", "ota", "mig", "diag",
 /// migration wizard and the Zigbee radio card (Settings), the device
 /// page's diagnostics, the install codes (Network) and the Health tab
 /// always; the TI radio's streamed update (`tiup`, script only: the
-/// radio card's) in the gateway's.
+/// radio card's) where the firmware has it (`ti_update`: not on the
+/// Dongle Max, whose radio is an MG24).
 pub fn modules(f: Features) -> Vec<(&'static str, bool)> {
     let mut m = std::vec![("defs", false), ("catalog", false), ("mig", false), ("diag", false), ("radio", false), ("icode", false), ("health", false)];
     if f.advanced || f.dev {
@@ -41,7 +42,7 @@ pub fn modules(f: Features) -> Vec<(&'static str, bool)> {
     if f.ota || f.ota_store {
         m.push(("ota", false));
     }
-    if f.gateway {
+    if f.ti_update {
         m.push(("tiup", false));
     }
     m
