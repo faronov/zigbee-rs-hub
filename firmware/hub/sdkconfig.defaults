@@ -139,7 +139,7 @@ CONFIG_MBEDTLS_GCM_SUPPORT_NON_AES_CIPHER=n
 
 # Size, no feature lost (sdkconfig audit): ESP-IDF code nothing here uses.
 # WPA3 (SAE) for the soft-AP: the setup access point is open; the station
-# keeps WPA3 (SAE, SAE-PK, H2E) and OWE.
+# keeps WPA3 SAE with H2E (SAE-PK and OWE: below).
 CONFIG_ESP_WIFI_SOFTAP_SAE_SUPPORT=n
 
 # The station's WPA3 is SAE (with H2E) only (a decision, not dead code):
