@@ -28,7 +28,8 @@
 //!   fallback); the link paces itself by the line's rate when the transport
 //!   has one ([`PortTx::line_rate`], spec 5.6);
 //! - host capabilities the NCP must advertise first
-//!   ([`host_caps_for`]: `CHILD_POLL_EVENTS`) are set by a second
+//!   ([`host_caps_for`]: `CHILD_POLL_EVENTS`, `ROUTE_RECORD_EVENTS`) are
+//!   set by a second
 //!   `SYS_NEGOTIATE` in the same session once its answer shows them.
 
 use std::collections::VecDeque;
@@ -142,7 +143,8 @@ impl Default for DriverConfig {
             host_name: "zigbee-rs-hub".into(),
             host_caps: host_caps::FC_CHECKPOINTS
                 | host_caps::RETRY_CACHE
-                | host_caps::CHILD_POLL_EVENTS,
+                | host_caps::CHILD_POLL_EVENTS
+                | HOST_ROUTE_RECORD_EVENTS,
             lines: vec![Line::BR_DEFAULT, Line::BR_FALLBACK],
             hunt_after: Duration::from_secs(4),
             ready_timeout: Duration::from_secs(2),
@@ -315,13 +317,37 @@ pub struct Negotiated {
     pub tx_power_range: Option<(i8, i8)>,
 }
 
+/// `host_caps` bit5 `ROUTE_RECORD_EVENTS` (zigbee-rs spec 8.8): the host
+/// consumes `EVT_ROUTE_RECORD`, which a zigbee-rs NCP with capability bit
+/// 26 ([`NCP_ROUTE_RECORD_EVENTS`]) then sends for the Route Records it
+/// accepts as a concentrator (`coord::convert` turns them into
+/// `CoordEvent::RouteRecord` for the passive map). The pinned
+/// `zigbee-zrhp` predates both bits: switch to `host_caps::` /
+/// `caps::ROUTE_RECORD_EVENTS` with its next revision.
+pub const HOST_ROUTE_RECORD_EVENTS: u64 = 1 << 5;
+/// Capability bit 26 `ROUTE_RECORD_EVENTS` (zigbee-rs spec 7.2). It says
+/// that the image *can* report Route Records: they flow only while its
+/// concentrator runs ([`CONFIG_CONCENTRATOR`] mode ≠ 0).
+pub const NCP_ROUTE_RECORD_EVENTS: u64 = 1 << 26;
+/// Config `0x000D` `concentrator` (zigbee-rs spec 7.1): `u8 mode (0 off,
+/// 1 low-RAM, 2 high-RAM), u16 min_s, u16 max_s, u8 radius`. Read with
+/// every session of an NCP that can report Route Records
+/// ([`NcpSession::concentrator_mode`]); the hub never changes it (no
+/// `NWK_CONCENTRATOR`), so the image's default holds: on for the
+/// full-capacity images, off on the `compact` tier.
+pub const CONFIG_CONCENTRATOR: u16 = 0x000D;
+
 /// `(host_caps bit, ncp_caps bit)`: host capabilities sent only to an NCP
 /// that advertises the matching capability.
-const OPT_IN: [(u64, u64); 1] = [(host_caps::CHILD_POLL_EVENTS, caps::CHILD_POLL_EVENTS)];
+const OPT_IN: [(u64, u64); 2] = [
+    (host_caps::CHILD_POLL_EVENTS, caps::CHILD_POLL_EVENTS),
+    (HOST_ROUTE_RECORD_EVENTS, NCP_ROUTE_RECORD_EVENTS),
+];
 
 /// The `host_caps` to negotiate with an NCP of `ncp_caps`: `wanted`
 /// without the opt-in bits it does not advertise (`EVT_CHILD_POLL` only
-/// from an NCP with capability bit 25, spec 7.2).
+/// from an NCP with capability bit 25, `EVT_ROUTE_RECORD` only from one
+/// with bit 26; spec 7.2).
 pub fn host_caps_for(wanted: u64, ncp_caps: u64) -> u64 {
     OPT_IN.iter().fold(
         wanted,
@@ -383,6 +409,21 @@ pub struct NcpSession {
     pub line: Line,
     /// Same NCP cookie as the previous session (`PEER_RESYNC`).
     pub resync: bool,
+    /// Mode of the NCP's many-to-one concentrator ([`CONFIG_CONCENTRATOR`]:
+    /// 0 off, 1 low-RAM, 2 high-RAM), read when the session negotiated
+    /// Route Record events; `None` otherwise or when the NCP did not answer.
+    pub concentrator_mode: Option<u8>,
+}
+
+impl NcpSession {
+    /// Route Records reach the hub in this session: the NCP can report
+    /// them, the hub opted in, and the NCP's concentrator runs.
+    pub fn route_records(&self) -> bool {
+        let n = &self.negotiated;
+        n.has(NCP_ROUTE_RECORD_EVENTS)
+            && n.host_caps & HOST_ROUTE_RECORD_EVENTS != 0
+            && self.concentrator_mode.is_some_and(|mode| mode != 0)
+    }
 }
 
 /// Public session state.
@@ -792,6 +833,7 @@ enum Gate {
 enum Internal {
     Negotiate,
     GetInfo,
+    GetConcentrator,
 }
 
 #[derive(Debug)]
@@ -921,6 +963,8 @@ struct Driver<T: PortTx> {
     resync: bool,
     ready: Option<EvtNcpReady>,
     negotiated: Option<Negotiated>,
+    /// `SYS_GET_INFO` of the session being set up, until the session is up.
+    pending_info: Option<NcpInfo>,
     established_at: Instant,
     line_idx: usize,
     line_since: Instant,
@@ -962,6 +1006,7 @@ impl<T: PortTx> Driver<T> {
             resync: false,
             ready: None,
             negotiated: None,
+            pending_info: None,
             established_at: now,
             line_idx: 0,
             line_since: now,
@@ -1490,27 +1535,70 @@ impl<T: PortTx> Driver<T> {
                     warn!("zrhp: SYS_GET_INFO: {:?}", m.status());
                     None
                 };
-                let (Some(link), Some(negotiated)) = (self.session, self.negotiated.clone()) else {
-                    return;
-                };
-                let session = Arc::new(NcpSession {
-                    link,
-                    ready: self.ready.clone(),
-                    negotiated,
-                    info,
-                    line: self.line(),
-                    resync: self.resync,
+                // An NCP that can report Route Records sends them only
+                // while its concentrator runs: read whether it does.
+                let wants_mode = self.negotiated.as_ref().is_some_and(|n| {
+                    n.has(NCP_ROUTE_RECORD_EVENTS) && n.host_caps & HOST_ROUTE_RECORD_EVENTS != 0
                 });
-                *self.shared.session.lock().unwrap() = Some(session.clone());
-                self.set_phase(if self.cfg.auto_ready {
-                    Phase::Ready
+                if wants_mode {
+                    self.pending_info = info;
+                    let ids = [CONFIG_CONCENTRATOR];
+                    let body = zigbee_zrhp::msg::system::SysGetConfig { ids: zigbee_zrhp::codec::List::new(&ids) };
+                    match encode_body(&body) {
+                        Ok(payload) => {
+                            self.internal(Internal::GetConcentrator, ids::SYS_GET_CONFIG, payload);
+                        }
+                        Err(_) => {
+                            let info = self.pending_info.take();
+                            self.establish(info, None);
+                        }
+                    }
                 } else {
-                    Phase::Resuming
-                });
-                self.release_held();
-                self.emit(DriverEvent::SessionUp(session));
+                    self.establish(info, None);
+                }
+            }
+            Internal::GetConcentrator => {
+                let mode = if m.status().is_success() {
+                    m.body::<zigbee_zrhp::msg::system::SysGetConfigRsp>().ok().and_then(|r| {
+                        r.items
+                            .iter()
+                            .find(|item| item.id == CONFIG_CONCENTRATOR && item.status.is_success())
+                            .and_then(|item| item.value.0.first().copied())
+                    })
+                } else {
+                    None
+                };
+                if mode.is_none() {
+                    warn!("zrhp: concentrator mode unknown: {:?}", m.status());
+                }
+                let info = self.pending_info.take();
+                self.establish(info, mode);
             }
         }
+    }
+
+    /// The session is up: publish it.
+    fn establish(&mut self, info: Option<NcpInfo>, concentrator_mode: Option<u8>) {
+        let (Some(link), Some(negotiated)) = (self.session, self.negotiated.clone()) else {
+            return;
+        };
+        let session = Arc::new(NcpSession {
+            link,
+            ready: self.ready.clone(),
+            negotiated,
+            info,
+            line: self.line(),
+            resync: self.resync,
+            concentrator_mode,
+        });
+        *self.shared.session.lock().unwrap() = Some(session.clone());
+        self.set_phase(if self.cfg.auto_ready {
+            Phase::Ready
+        } else {
+            Phase::Resuming
+        });
+        self.release_held();
+        self.emit(DriverEvent::SessionUp(session));
     }
 
     fn alloc_tid(&mut self) -> u16 {

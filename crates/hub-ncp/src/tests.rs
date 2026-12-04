@@ -680,7 +680,8 @@ fn echo_on(c: &crate::Client, data: &[u8]) -> Result<Vec<u8>, Error> {
 #[test]
 fn child_poll_events_are_asked_only_of_an_ncp_that_has_them() {
     use zigbee_zrhp::msg::system::host_caps::CHILD_POLL_EVENTS;
-    let base = HubConfig::default().driver.host_caps & !CHILD_POLL_EVENTS;
+    // The sim NCP advertises no `ROUTE_RECORD_EVENTS` here.
+    let base = HubConfig::default().driver.host_caps & !(CHILD_POLL_EVENTS | crate::driver::HOST_ROUTE_RECORD_EVENTS);
     for child_polls in [false, true] {
         let (host, ncp) = pipe::pair();
         let sim = SimNcp::start(ncp);
@@ -704,6 +705,49 @@ fn child_poll_events_are_asked_only_of_an_ncp_that_has_them() {
         hub.shutdown();
         sim.stop();
     }
+}
+
+/// `host_caps` bit5 (`ROUTE_RECORD_EVENTS`) is in the hub's default and
+/// goes only to an NCP with capability bit 26, independently of bit 4.
+#[test]
+fn route_record_events_are_asked_only_of_an_ncp_that_has_them() {
+    use crate::driver::{HOST_ROUTE_RECORD_EVENTS, NCP_ROUTE_RECORD_EVENTS, host_caps_for};
+    use zigbee_zrhp::msg::system::{caps, host_caps};
+    let wanted = HubConfig::default().driver.host_caps;
+    assert_ne!(wanted & HOST_ROUTE_RECORD_EVENTS, 0, "the hub wants them");
+    let base = wanted & !(HOST_ROUTE_RECORD_EVENTS | host_caps::CHILD_POLL_EVENTS);
+    assert_eq!(host_caps_for(wanted, 0), base);
+    assert_eq!(host_caps_for(wanted, NCP_ROUTE_RECORD_EVENTS), base | HOST_ROUTE_RECORD_EVENTS);
+    assert_eq!(
+        host_caps_for(wanted, NCP_ROUTE_RECORD_EVENTS | caps::CHILD_POLL_EVENTS),
+        wanted
+    );
+    assert_eq!(host_caps_for(wanted, caps::CHILD_POLL_EVENTS), base | host_caps::CHILD_POLL_EVENTS);
+    // The spec's bits (zigbee-rs 7.2, 8.8).
+    assert_eq!((HOST_ROUTE_RECORD_EVENTS, NCP_ROUTE_RECORD_EVENTS), (0x20, 0x0400_0000));
+}
+
+/// The coordinator capability `route_records` (whole paths in the passive
+/// map, `network/paths` notes) needs the NCP's bit 26 and the session's
+/// opt-in both.
+#[test]
+fn the_route_records_capability_needs_the_ncp_bit_and_the_opt_in() {
+    use crate::driver::{HOST_ROUTE_RECORD_EVENTS, NCP_ROUTE_RECORD_EVENTS, Negotiated};
+    let session = |ncp_caps, host_caps| Negotiated {
+        major: 1,
+        minor: 0,
+        ncp_caps,
+        capacities: Vec::new(),
+        fw: String::new(),
+        build_id: [0; 8],
+        chip: 0,
+        host_caps,
+        tx_power_range: None,
+    };
+    let records = |ncp, host| crate::coord::capabilities(&session(ncp, host)).route_records;
+    assert!(records(NCP_ROUTE_RECORD_EVENTS, HOST_ROUTE_RECORD_EVENTS));
+    assert!(!records(NCP_ROUTE_RECORD_EVENTS, 0), "not opted in");
+    assert!(!records(0, HOST_ROUTE_RECORD_EVENTS), "an NCP without bit 26");
 }
 
 /// An NCP that never answers after the hub's start (an H2 left in its ROM

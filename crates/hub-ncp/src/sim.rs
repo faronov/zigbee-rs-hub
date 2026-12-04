@@ -208,10 +208,12 @@ pub struct SimState {
     /// Route Record order)`. Their unicasts reach the NCP from the last
     /// relay (`last_hop_nwk`).
     pub paths: Vec<(u16, Vec<u16>)>,
-    /// [`SimNcp::route`] also sends `EVT_ROUTE_RECORD`, as an NCP that
-    /// reports the Route Records it receives would (no zigbee-rs NCP does
-    /// yet).
+    /// [`SimNcp::route`] also sends `EVT_ROUTE_RECORD`, as a zigbee-rs
+    /// NCP with capability bit 26 does for a host that opted in.
     pub route_records: bool,
+    /// Config `0x000D` `concentrator` mode (`SYS_GET_CONFIG`): 2 high-RAM,
+    /// the full-capacity images' default; 0 off, as on the `compact` tier.
+    pub concentrator_mode: u8,
 }
 
 impl SimState {
@@ -371,6 +373,7 @@ impl SimNcp {
             authorize: true,
             paths: Vec::new(),
             route_records: false,
+            concentrator_mode: 2,
         }));
         let inject = Arc::new(Mutex::new(Vec::new()));
         let sim = Self {
@@ -431,12 +434,13 @@ impl SimNcp {
     /// `src` reaches the NCP through `relays` (Route Record order: the
     /// first nearest `src`; empty: a neighbour) from now on; with
     /// [`SimState::route_records`] its Route Record comes as
-    /// `EVT_ROUTE_RECORD`.
+    /// `EVT_ROUTE_RECORD`, while the concentrator runs
+    /// ([`SimState::concentrator_mode`] ≠ 0), as on a zigbee-rs NCP.
     pub fn route(&self, src: u16, src_ieee: u64, relays: &[u16]) {
         let report = self.with(|s| {
             s.paths.retain(|(d, _)| *d != src);
             s.paths.push((src, relays.to_vec()));
-            s.route_records
+            s.route_records && s.concentrator_mode != 0
         });
         if report {
             let e = zigbee_zrhp::msg::network::EvtRouteRecord {
@@ -672,7 +676,8 @@ impl SimNcp {
                         | caps::BACKUP_RESTORE
                         | if s.unsupported.contains(&ids::NWK_ENERGY_SCAN) { 0 } else { caps::ENERGY_SCAN }
                         | if s.unsupported.contains(&ids::NWK_SET_TX_POWER) { 0 } else { caps::TX_POWER }
-                        | if s.child_polls { caps::CHILD_POLL_EVENTS } else { 0 },
+                        | if s.child_polls { caps::CHILD_POLL_EVENTS } else { 0 }
+                        | if s.route_records { crate::driver::NCP_ROUTE_RECORD_EVENTS } else { 0 },
                     capacities: List::new(&capacities),
                     fw: Bytes8(b"sim-ncp 0.1.0"),
                     build_id: [0x51; 8],
@@ -1061,6 +1066,24 @@ impl SimNcp {
                     })
                     .collect();
                 ok(encode!(SysSetConfigRsp { results: List::new(&results) }))
+            }
+            ids::SYS_GET_CONFIG => {
+                use zigbee_zrhp::codec::Bytes8;
+                use zigbee_zrhp::msg::system::{ConfigReadItem, SysGetConfig, SysGetConfigRsp};
+                let r: SysGetConfig = m.decode().unwrap();
+                // Mode, 10 s / 60 s, default radius.
+                let concentrator = [s.concentrator_mode, 10, 0, 60, 0, 0];
+                let items: Vec<ConfigReadItem> = r
+                    .ids
+                    .iter()
+                    .map(|id| match id {
+                        crate::driver::CONFIG_CONCENTRATOR => {
+                            ConfigReadItem { id, status: Status::Success, value: Bytes8(&concentrator) }
+                        }
+                        _ => ConfigReadItem { id, status: Status::UnsupportedCommand, value: Bytes8(&[]) },
+                    })
+                    .collect();
+                ok(encode!(SysGetConfigRsp { items: List::new(&items) }))
             }
             // Pages of two, to exercise the cursors.
             ids::TBL_READ => {

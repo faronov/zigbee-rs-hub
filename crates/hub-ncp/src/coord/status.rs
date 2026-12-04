@@ -33,12 +33,21 @@ impl Facts {
             Some((k, info, caps)) if Arc::ptr_eq(k, s) => (info.clone(), caps.clone()),
             _ => {
                 let info = Arc::new(ncp_info(s));
-                let caps = Arc::new(capabilities(&s.negotiated));
+                let caps = Arc::new(session_capabilities(s));
                 *g = Some((s.clone(), info.clone(), caps.clone()));
                 (info, caps)
             }
         }
     }
+}
+
+/// [`Capabilities`] of a session: [`capabilities`], with `route_records`
+/// only while the NCP's concentrator runs ([`NcpSession::route_records`]):
+/// capability bit 26 only says that the image can report them.
+pub fn session_capabilities(s: &NcpSession) -> Capabilities {
+    let mut caps = capabilities(&s.negotiated);
+    caps.route_records = s.route_records();
+    caps
 }
 
 /// [`NcpInfo`] of a session.
@@ -101,6 +110,10 @@ pub fn capabilities(n: &Negotiated) -> Capabilities {
         diagnostics: true,
         // ZRHP has no install-code command yet (`docs/install-codes.md`).
         install_codes: InstallCodeSupport::default(),
+        // The NCP can report them and the hub opted in; whether they flow
+        // also needs its concentrator ([`session_capabilities`]).
+        route_records: n.has(driver::NCP_ROUTE_RECORD_EVENTS)
+            && n.host_caps & driver::HOST_ROUTE_RECORD_EVENTS != 0,
     }
 }
 

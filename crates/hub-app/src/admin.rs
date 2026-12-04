@@ -1730,9 +1730,11 @@ impl Admin {
         let snap = self.paths.lock().unwrap().snapshot();
         let known = (ctx.known)();
         let coord_ieee = ctx.status.ncp.as_ref().and_then(|n| n.ieee);
+        let route_records = ctx.status.caps.as_ref().is_some_and(|c| c.route_records);
         let mut notes: Vec<&str> = Vec::new();
         notes.extend(match self.backend {
             Some(BackendKind::Ezsp) => Some("EmberZNet names no last hop: paths come from Route Records only"),
+            Some(BackendKind::Zrhp) if route_records => Some("paths from the zigbee-rs NCP's Route Records and the last hop of every frame"),
             Some(BackendKind::Zrhp) => Some("the zigbee-rs NCP sends no Route Records yet: a device behind routers shows its last hop only"),
             Some(BackendKind::Znp) => Some("paths from Route Records and the last hop of every frame (Z-Stack reports no RSSI)"),
             None => None,
@@ -1745,10 +1747,11 @@ impl Admin {
 
     /// What `network/health` notes of this backend and the samples.
     #[cfg_attr(not(feature = "health-extras"), allow(unused_variables))]
-    fn health_notes(&self, health: &Health) -> Vec<&'static str> {
+    fn health_notes(&self, health: &Health, route_records: bool) -> Vec<&'static str> {
         let mut notes: Vec<&'static str> = Vec::new();
         notes.extend(match self.backend {
             Some(BackendKind::Ezsp) => Some("EmberZNet names no last hop: a device's LQI and RSSI are its last relay's once its Route Record says it is relayed"),
+            Some(BackendKind::Zrhp) if route_records => None,
             Some(BackendKind::Zrhp) => Some("the zigbee-rs NCP sends no Route Records yet: route changes are changes of a device's last hop"),
             Some(BackendKind::Znp) => Some("Z-Stack reports no RSSI and few NCP counters: the hub's own delivery counters stand in"),
             None => None,
@@ -1768,7 +1771,7 @@ impl Admin {
         let snap = self.paths.lock().unwrap().snapshot();
         let channel = ctx.status.network.as_ref().map(|n| n.channel);
         let h = self.health.lock().unwrap();
-        let notes = self.health_notes(&h);
+        let notes = self.health_notes(&h, ctx.status.caps.as_ref().is_some_and(|c| c.route_records));
         let view = View { members: &members, paths: Some(&snap), channel, now_s: ctx.now_s, notes: &notes };
         h.reply(id, &view, offset, limit, self.paths_reply_bytes)
     }
@@ -1826,7 +1829,7 @@ impl Admin {
         let (net, health, paths, aps) = (ctx.net.clone(), self.health.clone(), self.paths.clone(), ctx.aps);
         let members = (ctx.members)();
         let channel = ctx.status.network.as_ref().map(|n| n.channel);
-        let notes = self.health_notes(&health.lock().unwrap());
+        let notes = self.health_notes(&health.lock().unwrap(), ctx.status.caps.as_ref().is_some_and(|c| c.route_records));
         let (now_s, max) = (ctx.now_s, self.paths_reply_bytes);
         self.spawn("health", ctx.out.clone(), sid, id, move |_| {
             take_sample(&*net, &health, aps);

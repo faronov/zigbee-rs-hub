@@ -282,6 +282,7 @@ pub fn capabilities(config: &BTreeMap<u8, u16>, max_payload: Option<u8>) -> Capa
             keys: true,
             only_policy: true,
         },
+        route_records: true,
     }
 }
 
