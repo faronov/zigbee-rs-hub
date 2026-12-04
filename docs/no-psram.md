@@ -23,7 +23,7 @@ PSRAM that finds none still does not start the application.
 | Devices (`max_devices`) | no limit | 16 | each device is internal RAM (~3–4 KB, measured below) |
 | Devices' interview knowledge in RAM (`cold_cache`) | every device's | 4 devices' (the lite edition: 2) | the others' is read from their stored record when needed ([Cold device data](#cold-device-data)) |
 | Joining (`join_min_free`) | always | only with 56 KiB of internal RAM free | a 40 KiB margin plus one more device |
-| Diagnostics frames per device | 50 | 8 | 12 B each plus the payload |
+| Diagnostics frames (`diag_frames`, `diag_frames_bytes`) | 50 per device | 8 per device, 3 KiB for all (the lite edition: 2 KiB) | 12 B each plus the payload; over the budget the device holding the most loses its oldest |
 | Network map kept for every client | ≤ 96 KiB | none | the requester gets its map; `network/topology` with `refresh: false` answers `null` |
 | Passive network map (`passive_paths`) | 256 devices | 24 devices | 40 B each, RAM only ([network-map.md](network-map.md)) |
 | Network health (`health_devices`, `health_hours`) | 256 devices, 24 h | 24 devices, 6 h | 440 / 152 B each, RAM only ([network-health.md](network-health.md)) |

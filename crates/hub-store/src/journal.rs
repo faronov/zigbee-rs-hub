@@ -779,8 +779,8 @@ impl<F: Flash> Journal<F> {
                 Change::KvPut { key, parts, data, .. } => {
                     let here = at + kv_skip(key.len());
                     let current = match s.kv.get(key.as_str()).map(|e| &e.data) {
-                        Some(KvData::Flash(places)) => places.iter().any(|p| p.0 == here),
                         Some(KvData::Inline(v)) => *parts == 1 && **v == **data,
+                        Some(d) => d.places().is_some_and(|places| places.iter().any(|p| p.0 == here)),
                         None => false,
                     };
                     if current && !keys.contains(key) {
@@ -813,7 +813,7 @@ impl<F: Flash> Journal<F> {
                 }
                 Err(e) => {
                     warn!("host store: {key}: {e}; dropped");
-                    self.state.kv.remove(&key);
+                    self.state.kv.remove(key.as_str());
                 }
             }
         }
@@ -837,6 +837,7 @@ impl<F: Flash> Journal<F> {
         };
         let at = match &e.data {
             KvData::Inline(v) => return Ok(Some(v.to_vec())),
+            KvData::Flash1(at) => &at[..],
             KvData::Flash(at) => at,
         };
         let mut v = vec![0u8; e.len as usize];
@@ -1023,8 +1024,7 @@ mod tests {
     fn a_damaged_value_is_refused() {
         let mut j = Journal::open(MemFlash::new(8, 4096)).unwrap();
         j.commit_many(&HostState::kv_changes("dev/x", &big(7, 1000))).unwrap();
-        let crate::state::KvData::Flash(at) = &j.state().kv["dev/x"].data else { panic!("in RAM") };
-        let at = at[0].0;
+        let at = j.state().kv["dev/x"].data.places().expect("in RAM")[0].0;
         // Bits of the value cleared after it was committed (as a NOR write can).
         j.flash.get_mut().write(at + 10, &[0x00]).unwrap();
         assert!(j.kv_read("dev/x").is_err());
@@ -1032,7 +1032,7 @@ mod tests {
 
     /// The state as the store's users see it: the records and every value.
     fn logical(j: &Journal<MemFlash>) -> (Vec<Change>, Vec<(String, Vec<u8>)>) {
-        let kv = j.state().kv.keys().map(|k| (k.clone(), j.kv_read(k).unwrap().unwrap())).collect();
+        let kv = j.state().kv.keys().map(|k| (k.to_string(), j.kv_read(k).unwrap().unwrap())).collect();
         (j.state().snapshot_without_kv(), kv)
     }
 
@@ -1051,8 +1051,7 @@ mod tests {
     }
 
     fn damage(j: &mut Journal<MemFlash>, key: &str, part: usize) {
-        let KvData::Flash(at) = &j.state().kv[key].data else { panic!("{key} in RAM") };
-        let at = at[part].0 + 3;
+        let at = j.state().kv[key].data.places().unwrap_or_else(|| panic!("{key} in RAM"))[part].0 + 3;
         // Bits of a committed value cleared (as a NOR write can).
         j.flash.get_mut().write(at, &[0x00]).unwrap();
         assert!(j.kv_read(key).is_err(), "{key} damaged");

@@ -202,6 +202,7 @@ impl Net {
             kept_map_bytes: r.kept_map_bytes,
             max_devices: r.max_devices,
             diag_frames: r.diag_frames,
+            diag_frames_bytes: r.diag_frames_bytes,
             #[cfg(feature = "cold-data")]
             cold_cache: r.cold_cache,
             ..AppConfig::default()
@@ -288,10 +289,10 @@ fn devices_and_a_snapshot_fit_the_no_psram_budget() {
         snap.len()
     );
     // Host bounds (64-bit; a 32-bit hub needs about two thirds:
-    // docs/no-psram.md has both). About 6.9 KB per device measured with 4
-    // devices' interview knowledge in RAM (`cold-data`; 7.9 KB with all of
-    // it, the network health's link history included; 22 KB before the
-    // engine and store memory work): the bound keeps the savings.
+    // docs/no-psram.md has both). About 6.5–6.7 KB per device measured
+    // with 4 devices' interview knowledge in RAM (`cold-data`; 7.4 KB with
+    // all of it, the network health's link history included; 22 KB before
+    // the engine and store memory work): the bound keeps the savings.
     let bound = if cfg!(feature = "cold-data") { 7 * 1024 } else { 8 * 1024 };
     assert!(per_device < bound, "{per_device} B per device");
     assert!(snapshot_peak < 4 * snap.len() as isize, "snapshot peak {snapshot_peak} B");

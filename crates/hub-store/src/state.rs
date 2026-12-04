@@ -121,7 +121,9 @@ pub struct HostState {
     pub endpoints: VecMap<u8, EndpointRecord>,
     /// Application key/value records (device registry, user definitions):
     /// where each value is (short ones in RAM, the others in the journal).
-    pub kv: VecMap<String, KvEntry>,
+    /// The keys take their length exactly (a hub keeps two or three per
+    /// device).
+    pub kv: VecMap<Box<str>, KvEntry>,
     /// A multi-part value being received.
     pub kv_pending: Option<Box<KvPending>>,
 }
@@ -138,8 +140,23 @@ pub const KV_INLINE: usize = 16;
 pub enum KvData {
     /// In RAM.
     Inline(Box<[u8]>),
+    /// In the journal: `(offset, length)` of its one part's data (most
+    /// values: nothing allocated for where it is).
+    Flash1([(u32, u16); 1]),
     /// In the journal: `(offset, length)` of each part's data.
     Flash(Box<[(u32, u16)]>),
+}
+
+impl KvData {
+    /// Where a value in the journal is: `(offset, length)` of each part's
+    /// data (`None`: in RAM).
+    pub fn places(&self) -> Option<&[(u32, u16)]> {
+        match self {
+            Self::Inline(_) => None,
+            Self::Flash1(at) => Some(at),
+            Self::Flash(at) => Some(at),
+        }
+    }
 }
 
 /// A key/value record: its value's length, hash ([`kv_hash`]) and place.
@@ -159,7 +176,7 @@ impl KvEntry {
     pub fn holds(&self, value: &[u8]) -> bool {
         match &self.data {
             KvData::Inline(v) => **v == *value,
-            KvData::Flash(_) => self.len as usize == value.len() && self.hash == kv_hash(value),
+            KvData::Flash1(_) | KvData::Flash(_) => self.len as usize == value.len() && self.hash == kv_hash(value),
         }
     }
 }
@@ -517,12 +534,13 @@ impl HostState {
                     #[cfg(test)]
                     None => KvData::Inline(p.acc.into_boxed_slice()),
                     Some(_) if p.parts == 1 && data.len() <= KV_INLINE => KvData::Inline(data.as_slice().into()),
+                    _ if p.at.len() == 1 => KvData::Flash1([p.at[0]]),
                     _ => KvData::Flash(p.at.into_boxed_slice()),
                 };
-                self.kv.insert(p.key, KvEntry { len: p.len, hash: p.hash, data });
+                self.kv.insert(p.key.into_boxed_str(), KvEntry { len: p.len, hash: p.hash, data });
             }
             Change::KvDel(key) => {
-                self.kv.remove(key);
+                self.kv.remove(key.as_str());
                 if self.kv_pending.as_ref().is_some_and(|p| p.key == *key) {
                     self.kv_pending = None;
                 }
@@ -544,7 +562,7 @@ impl HostState {
             Change::Endpoint(e) => self.endpoints.get(&e.ep) != Some(e),
             Change::EndpointDel(ep) => self.endpoints.contains_key(ep),
             Change::KvPut { .. } => true,
-            Change::KvDel(key) => self.kv.contains_key(key),
+            Change::KvDel(key) => self.kv.contains_key(key.as_str()),
         }
     }
 

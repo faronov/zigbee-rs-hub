@@ -590,18 +590,35 @@ pub const DIAG_FRAMES: usize = 50;
 /// Per-device diagnostics (14.2 `devices/diagnostics`).
 #[derive(Debug, Clone, Default)]
 pub struct Diagnostics {
-    /// The last frames ([`DIAG_FRAMES`] by default).
+    /// The last frames ([`DIAG_FRAMES`] by default; fewer under the hub's
+    /// frame budget, [`HubConfig::diag_frames_bytes`]).
+    ///
+    /// [`HubConfig::diag_frames_bytes`]: crate::hub::HubConfig::diag_frames_bytes
     pub frames: FrameLog,
+    /// Configure results by op key.
+    pub configure: VecMap<Sym, Sym>,
+    /// Dropped / counted events.
+    pub counters: VecMap<Sym, u32>,
+    /// What most devices never have (allocated once one is seen).
+    pub more: Cold<DiagMore>,
+}
+
+/// The diagnostics most devices never have ([`Diagnostics::more`]).
+#[derive(Debug, Clone, Default)]
+pub struct DiagMore {
     /// Attributes seen without an entity.
     pub unknown_attrs: VecMap<(u8, u16, u16), String>,
     /// Tuya DPs seen without an entity: dp → (type, hex, ms).
     pub tuya_dps: VecMap<u8, (u8, String, Millis)>,
     /// GP data without an entity (manufacturer reports, 0xB0–0xBF).
     pub gp_data: BTreeMap<u8, String>,
-    /// Configure results by op key.
-    pub configure: VecMap<Sym, Sym>,
-    /// Dropped / counted events.
-    pub counters: VecMap<Sym, u64>,
+}
+
+impl ColdData for DiagMore {
+    crate::cold_empty!(DiagMore);
+    fn is_empty(&self) -> bool {
+        self.unknown_attrs.is_empty() && self.tuya_dps.is_empty() && self.gp_data.is_empty()
+    }
 }
 
 /// A catalog definition a device matches that this hub cannot run: it
@@ -653,7 +670,7 @@ impl Diagnostics {
     /// Increments a counter.
     pub fn count(&mut self, k: &str) {
         match self.counters.get_mut(k) {
-            Some(n) => *n += 1,
+            Some(n) => *n = n.saturating_add(1),
             None => {
                 self.counters.insert(Sym::new(k), 1);
             }
@@ -711,6 +728,26 @@ impl FrameLog {
     /// Frames kept.
     pub fn len(&self) -> usize {
         self.n
+    }
+
+    /// Bytes the kept frames take.
+    pub fn bytes(&self) -> usize {
+        self.buf.len()
+    }
+
+    /// The time of the oldest frame.
+    pub fn oldest(&self) -> Option<Millis> {
+        self.iter().next().map(|f| f.0)
+    }
+
+    /// Drops the oldest frame (and the room beyond the frames left).
+    pub fn pop_oldest(&mut self) {
+        if let Some(h) = self.buf.get(..2) {
+            let first = FRAME_HEAD + usize::from(u16::from_le_bytes([h[0], h[1]]));
+            self.buf.drain(..first.min(self.buf.len()));
+            self.n -= 1;
+            self.buf.shrink_to_fit();
+        }
     }
 
     /// None kept.

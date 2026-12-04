@@ -107,7 +107,7 @@ fn image(input: &Input) -> Vec<u8> {
 }
 
 fn read_all(j: &Journal<MemFlash>) {
-    let keys: Vec<String> = j.state().kv.keys().cloned().collect();
+    let keys: Vec<String> = j.state().kv.keys().map(|k| k.to_string()).collect();
     for k in keys {
         let _ = j.kv_read(&k);
     }

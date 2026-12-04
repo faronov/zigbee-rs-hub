@@ -601,10 +601,7 @@ mod tests {
         e.on_device_joined(0x00124B0000000002, 0x1002, 1);
         reg.flush(&kv, &mut e, 2, true);
         let (good, bad) = ("dev/zb:00124b0000000001", "dev/zb:00124b0000000002");
-        let at = match &kv.lock().unwrap().state().kv[bad].data {
-            hub_store::KvData::Flash(at) => at[0].0,
-            _ => panic!("{bad} in RAM"),
-        };
+        let at = kv.lock().unwrap().state().kv[bad].data.places().unwrap_or_else(|| panic!("{bad} in RAM"))[0].0;
         hub_store::Flash::write(&mut flash.clone(), at + 3, &[0]).unwrap();
         assert!(kv.lock().unwrap().kv_read(bad).is_err());
 

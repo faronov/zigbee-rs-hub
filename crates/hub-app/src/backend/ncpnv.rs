@@ -417,7 +417,7 @@ impl Records for NcpNvRecords {
     fn clear(&self, now: Report<'_>) -> io::Result<usize> {
         let keys: Vec<String> = {
             let store = self.store();
-            store.state().kv.keys().filter(|k| scope(k) == Scope::Network).cloned().collect()
+            store.state().kv.keys().filter(|k| scope(k) == Scope::Network).map(|k| k.to_string()).collect()
         };
         {
             let mut store = self.store();
@@ -695,7 +695,7 @@ mod tests {
         assert!(!r.verified() && r.registry().as_str() == "foreign", "another backend's records");
         assert_eq!(r.clear(now(&observed(id(4, Some(1))))).unwrap(), 3);
         assert_eq!((r.registry(), r.verified()), (RegistryState::Owned, true));
-        let left: Vec<String> = r.store().state().kv.keys().cloned().collect();
+        let left: Vec<String> = r.store().state().kv.keys().map(|k| k.to_string()).collect();
         assert_eq!(left, ["cfg/tz", OWNER_KEY, "udef/a"]);
     }
 

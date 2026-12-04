@@ -14,12 +14,14 @@ use std::sync::{Arc, Mutex};
 
 use crate::model::EntityDef;
 
-/// An interned text: every `Sym` of one text shares its copy.
+/// An interned text: every `Sym` of one text shares its copy. One
+/// pointer (the text's length is in the shared copy): devices hold many
+/// (configure op keys and results, part and counter names).
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Sym(Arc<str>);
+pub struct Sym(Arc<Box<str>>);
 
 /// The texts in use, sorted, and the size after the last purge.
-static SYMS: Mutex<(Vec<Arc<str>>, usize)> = Mutex::new((Vec::new(), 0));
+static SYMS: Mutex<(Vec<Arc<Box<str>>>, usize)> = Mutex::new((Vec::new(), 0));
 
 impl Sym {
     /// The shared copy of `s`.
@@ -28,10 +30,10 @@ impl Sym {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let (v, kept) = &mut *t;
-        match v.binary_search_by(|x| (**x).cmp(s)) {
+        match v.binary_search_by(|x| (***x).cmp(s)) {
             Ok(i) => Self(v[i].clone()),
             Err(i) => {
-                let a: Arc<str> = Arc::from(s);
+                let a: Arc<Box<str>> = Arc::new(Box::from(s));
                 v.insert(i, a.clone());
                 // Texts no longer used go once the table doubled.
                 if v.len() >= 2 * (*kept).max(32) {
@@ -88,13 +90,13 @@ impl From<&String> for Sym {
 
 impl PartialEq<str> for Sym {
     fn eq(&self, o: &str) -> bool {
-        &*self.0 == o
+        self.as_str() == o
     }
 }
 
 impl PartialEq<&str> for Sym {
     fn eq(&self, o: &&str) -> bool {
-        &*self.0 == *o
+        self.as_str() == *o
     }
 }
 

@@ -268,7 +268,7 @@ install stores the credentials; the station then starts as above.
 | ZNP worker thread (`zrh-lite-znp`) | — | 20 KiB (the backend's default) | high water 3.5 KB without a session; with one not measured on an ESP32 yet, so not cut |
 | Maintenance jobs | a long-lived 12 KiB thread | a 12 KiB thread per job, only while it runs (refused when its stack is not free) | a backup job took 29 KB at its peak |
 | `ncp-uart-ev`, esp_timer | 3 / 3.5 KiB | 2 / 2.5 KiB | high water 0.9 / 0.8 KB |
-| Diagnostics frames | 8 | 8 | |
+| Diagnostics frames | 8 per device, 3 KiB for all | 8 per device, 2 KiB for all | over the budget the device holding the most loses its oldest |
 | Built-in example catalog, kept network map, OTA streams | none, none, 1 | none, none, 1 | |
 | NCP UART rings | 4 + 2 KiB | 2 + 1 KiB | 115 200 Bd |
 | RAM-only store (no data region) | 32 KiB (was 128) | 32 KiB | no-PSRAM heaps have no 128 KiB block: the boot aborted |

@@ -156,6 +156,7 @@ pub fn start(board: &BoardProfile) -> Option<App> {
         health_hours: r.health_hours,
         max_devices: r.max_devices,
         diag_frames: r.diag_frames,
+        diag_frames_bytes: r.diag_frames_bytes,
         #[cfg(feature = "cold-data")]
         cold_cache: r.cold_cache,
         join_min_free: r.join_min_free,
