@@ -132,6 +132,10 @@ jobs:
       - run: cargo test -p hub-app --no-default-features --features zrhp,cold-data
       - run: HUB_COLD_STRESS=1 cargo test -p hub-app --no-default-features --features zrhp,cold-data --lib
       - run: cargo test -p hub-web --no-default-features
+      # Every variant's page and modules compressed again within their
+      # budgets: the same for every feature selection, so once (the runs
+      # below check their own embedded build).
+      - run: cargo test -p hub-web -- --ignored every_variant_fits_its_budgets
       # The 4 MB S3 image's page: streamed OTA (Updates tab), no health extras.
       - run: cargo test -p hub-web --features ota
       - name: hub-app without `ota` links no hub-ota

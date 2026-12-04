@@ -283,12 +283,30 @@ mod tests {
         }
     }
 
+    /// This build's page and modules within their budgets, as `build.rs`
+    /// compressed them (nothing compressed again: every feature selection
+    /// checks its own; [`every_variant_fits_its_budgets`] all of them).
+    #[test]
+    fn the_built_page_and_modules_fit_their_budgets() {
+        assert!(INDEX_HTML_GZ.len() <= PAGE_BUDGET, "page {} B compressed", INDEX_HTML_GZ.len());
+        let mut total = INDEX_HTML_GZ.len();
+        for m in MODULES {
+            let budget = MODULE_BUDGETS.iter().find(|(n, _)| *n == m.name).expect("a module budget").1;
+            assert!(m.gz.len() <= budget, "module {} {} B compressed, budget {budget}", m.name, m.gz.len());
+            total += m.gz.len();
+        }
+        let limit = if BUILT.dev { DEV_TOTAL_BUDGET } else { TOTAL_BUDGET };
+        assert!(total <= limit, "{total} B compressed in all, budget {limit}");
+    }
+
     /// The page (the core) within [`PAGE_BUDGET`], each module within its
     /// budget and all of them within the total budget, in every variant
     /// (compressed as `build.rs` does, each variant on its own thread:
     /// Zopfli takes about a second a variant); `--nocapture` prints the
-    /// sizes.
+    /// sizes. The same for every feature selection: CI runs it once
+    /// (`cargo test -p hub-web -- --ignored`), not in each selection's run.
     #[test]
+    #[ignore = "all 36 variants compressed again: once per CI run, `cargo test -p hub-web -- --ignored`"]
     fn every_variant_fits_its_budgets() {
         let sizes: Vec<(Features, usize, Vec<(&str, usize)>)> = std::thread::scope(|s| {
             let jobs: Vec<_> = Features::all()
