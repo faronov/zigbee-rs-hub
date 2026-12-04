@@ -409,6 +409,7 @@ jobs:
           mkdir -p target-4mb-rr/xtensa-esp32s3-espidf/release
           cp "$elf" target-4mb-rr/xtensa-esp32s3-espidf/release/
           cp target/tbr-hub-4mb.elf "$elf"
+          ccache --show-stats
       - name: No S32C1I compare-and-set in the images' Rust code (every tbr-hub ELF a release packages, release-images.py --list-elfs)
         run: |
           od="$(find .embuild/espressif/tools -name xtensa-esp32s3-elf-objdump -type f | head -1)"

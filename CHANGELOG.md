@@ -75,7 +75,11 @@ install instructions and the list of merged pull requests. A pre-release
   backtrace and the log before the crash, `hub/crash` says
   `coredump_kept: false` as before. Their build marker now says
   `coredump=none` (`flash` on 8 MB), checked by the release workflow
-  against the board's table. App images (CI): __SIZES__.
+  against the board's table. App images (CI, against the previous
+  build): S3 4 MB −38 368 B (quad; 76 672 B left in its 2 944 KiB slot:
+  SAE-PK and OWE took RSA, ECDSA and key parsing along), S3 8 MB and
+  devtools −6.5 KB, Dongle Max −6.6 KB, SLZB-06 −6.5 KB; the lite images
+  and the updaters unchanged.
 
 - **Smaller images: ESP-IDF features nothing uses are left out** (an audit
   of every image's sdkconfig; no feature lost). Every hub image and both

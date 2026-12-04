@@ -37,7 +37,7 @@ is a fatal configuration error.
 What the 4 MB layout leaves out, to fit the updater:
 
 - **No core dump partition**, and no core dump writer in the 4 MB images
-  (`firmware/hub/sdkconfig.4mb`, about 15 KB of flash and 4 KB of
+  (`firmware/hub/sdkconfig.4mb`, about 15 KB of flash and 3 KB of
   internal RAM; their build marker says `coredump=none`, which
   `tools/release-images.py` checks against the table). A crash keeps its
   RTC record (reason, backtrace, the log before the crash:
@@ -100,7 +100,7 @@ and the registry.
 | safeboot (S3, one image for 4 MB and 8 MB, quad and octal) | 811 632 B | 851 968 B | 39 KB |
 | safeboot (lite: classic ESP32, Ethernet + Wi-Fi) | 860 800 B | 917 504 B | 55 KB |
 | hub, 4 MB octal (`zrhp,app,mqtt-lite,log-warn,json-migration`) | 2 909 008 B | 3 014 656 B | 103 KB |
-| hub, 4 MB quad / octal after 0.5.0 (`zrhp,app,mqtt-lite,log-warn,ota`, with the setup access point; CI) | 2 976 352 B / 2 977 424 B | 3 014 656 B | 38 304 B / 37 232 B |
+| hub, 4 MB quad / octal after 0.5.0 (`zrhp,app,mqtt-lite,log-warn,ota`, with the setup access point; CI) | 2 937 984 B / 2 939 040 B | 3 014 656 B | 76 672 B / 75 616 B |
 | hub, 8 MB octal (all features) | about 3.2 MB | 4 194 304 B | about 1 MB |
 
 The release workflow refuses an image larger than its slot.
