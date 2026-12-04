@@ -1,0 +1,25 @@
+# zigbee-rs-hub lite edition for the SONOFF Zigbee Bridge Pro (docs/zbbridge-pro.md):
+# zrh-lite-znp's settings without the no-PSRAM profile, applied after
+# firmware/gateway/sdkconfig.defaults (PSRAM support: CONFIG_SPIRAM with
+# SPIRAM_IGNORE_NOTFOUND, malloc and Wi-Fi/lwIP buffers in PSRAM) and
+# firmware/lite/sdkconfig.defaults (4 MB, DIO 40 MHz, app rollback, no TLS,
+# the setup access point).
+#
+# The board's ESP32-D0WD-V3 is revision 3: no PSRAM cache workaround
+# (-mfix-esp32-psram-cache-issue would rebuild every C file larger and
+# slower), as on the Dongle Max. The image refuses an older chip.
+CONFIG_ESP32_REV_MIN_3=y
+# The ESP-PSRAM16H at the flash's 40 MHz, on this board's pins: chip select
+# GPIO18 and clock GPIO5, not ESP-IDF's GPIO16/17 (Tasmota's env
+# tasmota32-zbbrdgpro sets the same; hub_core::profile::ZBBRIDGE_PRO
+# reserves them).
+CONFIG_SPIRAM_SPEED_40M=y
+CONFIG_D0WD_PSRAM_CS_IO=18
+CONFIG_D0WD_PSRAM_CLK_IO=5
+
+# The PSRAM profile's seven HTTP sockets (hub_core::resources::Resources::PSRAM)
+# with the listener, esp_http_server's control socket, SNTP and DNS: the
+# gateway's 16 sockets, not the lite's 10.
+CONFIG_LWIP_MAX_SOCKETS=16
+
+CONFIG_APP_PROJECT_VER="zrh-zbbp-0.5.0"

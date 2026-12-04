@@ -22,11 +22,17 @@ pub use zrh_espapp::safeboot::{
     FirmwareHook, add_failed_run, at_boot, confirm_when_healthy, hand_over, safeboot_present as present, status, to_safeboot,
 };
 
-/// The release manifest's board id of this image on the HMG-01 Plus:
-/// `hmg01-plus` (`zrh-lite`), `hmg01-plus-znp` (`zrh-lite-znp`). None on
-/// another board (the memory proxy): nothing is recorded as good there.
+/// The release manifest's board id of this image: on the HMG-01 Plus
+/// `hmg01-plus` (`zrh-lite`), `hmg01-plus-znp` (`zrh-lite-znp`); on the
+/// Zigbee Bridge Pro `zbbridge-pro` (`zrh-zbbp`). None on another board
+/// (the memory proxy): nothing is recorded as good there.
 fn board() -> Option<&'static str> {
-    (crate::BOARD.get()?.id == hub_core::profile::HMG01_PLUS.id).then_some(if cfg!(feature = "znp") { "hmg01-plus-znp" } else { "hmg01-plus" })
+    use hub_core::profile::{HMG01_PLUS, ZBBRIDGE_PRO};
+    match crate::BOARD.get()?.id {
+        id if id == HMG01_PLUS.id => Some(if cfg!(feature = "znp") { "hmg01-plus-znp" } else { "hmg01-plus" }),
+        id if id == ZBBRIDGE_PRO.id => Some(ZBBRIDGE_PRO.id),
+        _ => None,
+    }
 }
 
 /// The board's facts for the handoff; after the settings are open and the

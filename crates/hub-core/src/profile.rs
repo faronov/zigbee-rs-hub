@@ -10,6 +10,7 @@
 //! | [`DONGLE_M`] | ESP32-D0WDR2-V3 | EFR32MG24 | IP101 RMII Ethernet, Wi-Fi | UART0 (CP2102N) | 16 MB / 2 MB |
 //! | [`SLZB_06`] (untested) | classic ESP32 | EFR32MG21/MG24 (EZSP), CC2652P/P7 (ZNP, later) | LAN8720 RMII Ethernet, Wi-Fi | UART0 (USB bridge) | 16 MB / none |
 //! | [`HMG01_PLUS`] (untested) | ESP32-WROOM-32 (D0WD-V3) | CC2652P7 (RF-BM-2652P4I, zigbee-rs ZRHP NCP) | LAN8720 RMII Ethernet, Wi-Fi | UART0 (CH340C) | 4 MB / none (lite edition) |
+//! | [`ZBBRIDGE_PRO`] (untested) | ESP32-D0WD-V3 | CC2652P1F (SM-031, Z-Stack ZNP) | Wi-Fi | UART0 (header J3, no USB bridge) | 4 MB / 2 MB on GPIO18/GPIO5 (lite edition's `zrh-zbbp`) |
 //!
 //! Sources: [`board`](crate::board) for the Thread BR board (`firmware/hub`
 //! still uses those constants directly). SONOFF Dongle Max (Dongle-M): the
@@ -35,7 +36,21 @@
 //! zigbee-rs `products/cc26x2-ncp` (variant `rf-bm-2652p4i`: UART DIO12/13
 //! at 115 200, BSL DIO15 active low) and the friend's unit (PCB "HMG01
 //! PLUS CC2652P7 V1.5", ESP32-D0WD-V3 rev v3.1, no PSRAM); the pins are
-//! not checked on a unit.
+//! not checked on a unit. SONOFF Zigbee Bridge Pro (ZBBridge-P, board
+//! V1.1): Tasmota's template "Sonoff Zigbee Pro" (`Sonoff_ZBPro.autoconf`
+//! in Tasmota's `tools/fw_SonoffZigbeeBridgePro_cc2652`, decoded on
+//! templates.blakadder.com/sonoff_ZBBridge-P.html: Zigbee Tx GPIO19, Rx
+//! GPIO23, Rst 1 GPIO15, Rst 2 GPIO22, LedLink_i GPIO2, Led_i 1 GPIO21,
+//! Buzzer GPIO4, "I2C" SDA GPIO25 / SCL GPIO26, Button 1 GPIO27) and
+//! Tasmota's `cc2652_flasher.be` ("Rx=23 Tx=19 Rst-1=15 Rst-2=22"; the
+//! radio's ROM bootloader entered by a reset with DIO_8 low, the CCFG
+//! value `sonoff_zb_pro_flasher.be` checks); the ESP-PSRAM16H on GPIO18
+//! (CS) and GPIO5 (CLK), not ESP-IDF's GPIO16/17 (Tasmota's
+//! `platformio_tasmota_env32.ini`, env `tasmota32-zbbrdgpro`:
+//! `CONFIG_D0WD_PSRAM_CLK_IO=5`, `CONFIG_D0WD_PSRAM_CS_IO=18`); the
+//! LEDs' colours, the RTC (a DS1302-type 3-wire chip on GPIO14/25/26, not
+//! I2C) and the stock radio firmware from Tasmota discussion #14419; the
+//! chips from the tester's photos. Not run on a unit.
 
 use core::fmt;
 
@@ -60,7 +75,9 @@ impl HostChip {
     /// Pins the firmware must never touch: SPI flash and quad PSRAM. On the
     /// ESP32 that is GPIO6–11 plus GPIO16, the chip select of the
     /// D0WDR2-V3's in-package PSRAM (its clock shares GPIO6); a board
-    /// without PSRAM may use GPIO16 ([`BoardProfile::is_reserved`]).
+    /// without PSRAM may use GPIO16, one whose PSRAM chip has other pins
+    /// loses those instead ([`BoardProfile::is_reserved`],
+    /// [`Memory::psram_pins`]).
     pub const fn reserved_pins(self) -> &'static [u8] {
         match self {
             HostChip::Esp32 => &[6, 7, 8, 9, 10, 11, 16],
@@ -383,6 +400,13 @@ pub struct Memory {
     pub flash: u32,
     /// PSRAM size (0: none).
     pub psram: u32,
+    /// The PSRAM's chip select and clock on a classic ESP32-D0WD with an
+    /// external PSRAM chip, as its image's ESP-IDF build names them
+    /// (`CONFIG_D0WD_PSRAM_CS_IO`, `CONFIG_D0WD_PSRAM_CLK_IO`; ESP-IDF's
+    /// defaults GPIO16 and GPIO17, the Zigbee Bridge Pro's GPIO18 and
+    /// GPIO5). `None`: the D0WDR2-V3's in-package PSRAM (chip select
+    /// GPIO16, the clock on the flash's GPIO6), or no PSRAM.
+    pub psram_pins: Option<[u8; 2]>,
     /// Partition table of the board's product image.
     pub layout: FlashLayout,
 }
@@ -417,6 +441,9 @@ pub struct BoardProfile {
     /// A switch that connects the NCP's UART to the host or to the board's
     /// USB bridge: asserted from the first instructions (the host's).
     pub uart_mux: Option<Output>,
+    /// A buzzer: driven to its inactive level from the first instructions
+    /// and never sounded.
+    pub buzzer: Option<Output>,
     /// Not run on a unit yet: pins from vendor sources only.
     pub untested: bool,
 }
@@ -459,9 +486,10 @@ pub const THREAD_BR: BoardProfile = {
         led: Led::None,
         button: None,
         console: Console::TinyUsbCdc,
-        memory: Memory { flash: 8 * MIB, psram: 2 * MIB, layout: FlashLayout::Safeboot8 },
+        memory: Memory { flash: 8 * MIB, psram: 2 * MIB, psram_pins: None, layout: FlashLayout::Safeboot8 },
         pta: true,
         uart_mux: None,
+        buzzer: None,
         untested: false,
     }
 };
@@ -511,9 +539,10 @@ pub const DONGLE_M: BoardProfile = BoardProfile {
     led: Led::Rgb { rgb: [Output::high(4), Output::high(14), Output::high(2)] },
     button: Some(Input { gpio: 34, active_low: true, pull_up: false }),
     console: Console::Uart0,
-    memory: Memory { flash: 16 * MIB, psram: 2 * MIB, layout: FlashLayout::DongleStock16 },
+    memory: Memory { flash: 16 * MIB, psram: 2 * MIB, psram_pins: None, layout: FlashLayout::DongleStock16 },
     pta: false,
     uart_mux: None,
+    buzzer: None,
     untested: false,
 };
 
@@ -555,9 +584,10 @@ pub const SLZB_06: BoardProfile = BoardProfile {
     led: Led::None,
     button: Some(Input { gpio: 35, active_low: true, pull_up: false }),
     console: Console::Uart0,
-    memory: Memory { flash: 16 * MIB, psram: 0, layout: FlashLayout::Gateway16 },
+    memory: Memory { flash: 16 * MIB, psram: 0, psram_pins: None, layout: FlashLayout::Gateway16 },
     pta: false,
     uart_mux: Some(Output::low(4)),
+    buzzer: None,
     untested: true,
 };
 
@@ -602,16 +632,66 @@ pub const HMG01_PLUS: BoardProfile = BoardProfile {
     led: Led::Single { led: Output::high(14) },
     button: Some(Input { gpio: 35, active_low: true, pull_up: false }),
     console: Console::Uart0,
-    memory: Memory { flash: 4 * MIB, psram: 0, layout: FlashLayout::Lite4 },
+    memory: Memory { flash: 4 * MIB, psram: 0, psram_pins: None, layout: FlashLayout::Lite4 },
     pta: false,
     // Low: the radio's UART to the ESP32 and the CH340C to UART0 (XZG
     // drives it low at boot; high gives the CH340C the radio).
     uart_mux: Some(Output::low(33)),
+    buzzer: None,
+    untested: true,
+};
+
+/// SONOFF Zigbee Bridge Pro (ZBBridge-P, board V1.1): ESP32-D0WD-V3 with
+/// an ESP-PSRAM16H (2 MB, chip select GPIO18, clock GPIO5) and 4 MB flash,
+/// the SM-031 module's CC2652P1F running a Z-Stack ZNP coordinator; Wi-Fi
+/// only, USB for power only (UART0 on header J3). The lite edition's PSRAM image `zrh-zbbp` on the
+/// lite safeboot table (`docs/zbbridge-pro.md`). **Untested**: the pins
+/// of Tasmota's template and flasher (module docs), no unit has run the
+/// hub.
+pub const ZBBRIDGE_PRO: BoardProfile = BoardProfile {
+    id: "zbbridge-pro",
+    name: "SONOFF Zigbee Bridge Pro (untested)",
+    host: HostChip::Esp32,
+    ncp: NcpChip::Cc2652,
+    uart: NcpUart {
+        port: 1,
+        // Tasmota's "Zigbee Tx" and "Zigbee Rx"; ZNP at 115 200 8N1, no
+        // flow control (Tasmota: "Communication is always 115200 bps 8N1").
+        tx: 19,
+        rx: 23,
+        rts: None,
+        cts: None,
+        line: LineSpec { baud: 115_200, flow: false },
+        fallback: None,
+    },
+    control: NcpControl {
+        // "Zigbee Rst 1": the radio's nRESET. GPIO15 (MTDO strap) has its
+        // internal pull-up at an ESP32 reset: the radio stays out of reset.
+        reset: Some(Output::low(15)),
+        reset_ms: 100,
+        // "Zigbee Rst 2": the CCFG's bootloader backdoor DIO_8, active low
+        // (in Tasmota's coordinator builds; SONOFF's own radio firmware
+        // may have none).
+        loader: NcpLoader::TiRom { boot: Output::low(22), hold_ms: 200 },
+    },
+    ethernet: Ethernet::None,
+    // "LedLink_i": the blue Wi-Fi LED, on when low; "Led_i 1" on GPIO21
+    // (the green Zigbee LED) is not driven.
+    led: Led::Single { led: Output::low(2) },
+    // "Button 1": pressed low, the internal pull-up as Tasmota's.
+    button: Some(Input { gpio: 27, active_low: true, pull_up: true }),
+    console: Console::Uart0,
+    // The ESP-PSRAM16H's chip select and clock (firmware/zbbp/sdkconfig.defaults).
+    memory: Memory { flash: 4 * MIB, psram: 2 * MIB, psram_pins: Some([18, 5]), layout: FlashLayout::Lite4 },
+    pta: false,
+    uart_mux: None,
+    // "Buzzer" (passive: sounds only when driven with a tone): held low.
+    buzzer: Some(Output::high(4)),
     untested: true,
 };
 
 /// All profiles.
-pub const ALL: [&BoardProfile; 4] = [&THREAD_BR, &DONGLE_M, &SLZB_06, &HMG01_PLUS];
+pub const ALL: [&BoardProfile; 5] = [&THREAD_BR, &DONGLE_M, &SLZB_06, &HMG01_PLUS, &ZBBRIDGE_PRO];
 
 /// Look a profile up by [`BoardProfile::id`].
 pub fn by_id(id: &str) -> Option<&'static BoardProfile> {
@@ -757,13 +837,21 @@ impl BoardProfile {
         if let Some(m) = self.uart_mux {
             f(m.gpio, true);
         }
+        if let Some(b) = self.buzzer {
+            f(b.gpio, true);
+        }
     }
 
     /// Whether `gpio` is flash or PSRAM ([`HostChip::reserved_pins`]); on
-    /// a classic ESP32 without PSRAM GPIO16 is free.
+    /// a classic ESP32 without PSRAM GPIO16 is free, with a PSRAM chip of
+    /// its own pins ([`Memory::psram_pins`]) those are reserved instead.
     pub fn is_reserved(&self, gpio: u8) -> bool {
-        let psram_cs = self.host == HostChip::Esp32 && gpio == 16;
-        self.host.reserved_pins().contains(&gpio) && !(psram_cs && self.memory.psram == 0)
+        let psram = self.memory.psram > 0;
+        match (self.host, self.memory.psram_pins) {
+            (HostChip::Esp32, Some(pins)) if psram => pins.contains(&gpio) || (gpio != 16 && self.host.reserved_pins().contains(&gpio)),
+            (HostChip::Esp32, _) if gpio == 16 => psram,
+            _ => self.host.reserved_pins().contains(&gpio),
+        }
     }
 
     /// Check the wiring against the host chip: conflicts, flash/PSRAM pins,
@@ -916,6 +1004,44 @@ mod tests {
         assert_eq!(p.check(), Err(Issue::NoPullUp(35)));
         p.button = Some(Input { gpio: 13, ..b });
         assert_eq!(p.check(), Ok(()));
+    }
+
+    /// The Zigbee Bridge Pro's pins are those of Tasmota's template (the
+    /// profile's source): its 36 positions are the ESP32's GPIO0–5, 9, 10,
+    /// 12–27, 6–8, 11 and 32–39; a component is its Tasmota index × 32
+    /// plus the instance (Tasmota `tasmota_template.h`).
+    #[test]
+    fn the_zigbee_bridge_pro_has_tasmotas_pins() {
+        const TEMPLATE: [u16; 36] =
+            [0, 0, 576, 0, 480, 0, 0, 0, 0, 1, 1, 5792, 0, 0, 0, 3552, 0, 320, 5793, 3584, 0, 640, 608, 32, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0];
+        const GPIO: [u8; 36] =
+            [0, 1, 2, 3, 4, 5, 9, 10, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 6, 7, 8, 11, 32, 33, 34, 35, 36, 37, 38, 39];
+        let at = |code: u16| GPIO[TEMPLATE.iter().position(|&c| c == code).expect("in the template")];
+        let p = ZBBRIDGE_PRO;
+        // Zigbee Tx / Rx (Tasmota 111, 112), Rst 1 / Rst 2 (181, two instances).
+        assert_eq!((p.uart.tx, p.uart.rx), (at(111 * 32), at(112 * 32)));
+        assert_eq!((p.control.reset.unwrap(), p.control.boot()), (Output::low(at(181 * 32)), Output::low(at(181 * 32 + 1))));
+        // LedLink_i (18): low is on. Button 1 (1). Buzzer (15): high sounds.
+        assert_eq!(p.led, Led::Single { led: Output::low(at(18 * 32)) });
+        assert_eq!(p.button.map(|b| (b.gpio, b.active_low)), Some((at(32), true)));
+        assert_eq!(p.buzzer, Some(Output::high(at(15 * 32))));
+        // Led_i 1 (10) and "I2C" SDA / SCL (20, 19: a 3-wire RTC) stay
+        // undriven.
+        let mut used = 0u64;
+        p.pins(|g, _| used |= 1 << g);
+        for free in [at(10 * 32), at(20 * 32), at(19 * 32)] {
+            assert_eq!(used & 1 << free, 0, "GPIO{free}");
+        }
+        // Its PSRAM's chip select GPIO18 and clock GPIO5 (Tasmota builds
+        // with them), never taken by an override, and not ESP-IDF's
+        // GPIO16/17; the Dongle Max's in-package PSRAM holds GPIO16, the
+        // HMG-01 Plus (no PSRAM) uses it.
+        assert!(p.is_reserved(18) && p.is_reserved(5) && !p.is_reserved(16) && !p.is_reserved(17));
+        assert!(p.is_reserved(6) && p.is_reserved(11));
+        assert!(DONGLE_M.is_reserved(16) && !HMG01_PLUS.is_reserved(16));
+        let mut o = p;
+        assert_eq!(o.apply("tx=18"), Err(OverrideError::Wiring(Issue::Reserved(18))));
+        assert_eq!(o, p);
     }
 
     #[test]

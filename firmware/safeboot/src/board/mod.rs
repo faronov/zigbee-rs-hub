@@ -9,6 +9,11 @@
 //!   the HamGeek HMG-01 Plus, 4 MB, no PSRAM): LAN8720 Ethernet with the
 //!   pins of `hub_core::profile::HMG01_PLUS` and Wi-Fi, the console on
 //!   UART0. Released with the lite images; not yet run on a board.
+//! - `zbbp` (feature `board-zbbp`): the SONOFF Zigbee Bridge Pro
+//!   (`zrh-zbbp`; 4 MB, 2 MB PSRAM): Wi-Fi only, the console on UART0, no
+//!   pin driven but the buzzer's (silent). An image of its own: the
+//!   HMG-01 Plus's Ethernet pins are this board's radio UART, BSL line,
+//!   LED, RTC bus and button, and its RMII clock pin the PSRAM's clock.
 
 #[cfg(esp32s3)]
 mod s3;
@@ -17,7 +22,12 @@ mod s3_usb;
 #[cfg(esp32s3)]
 pub use s3::*;
 
-#[cfg(esp32)]
+#[cfg(all(esp32, not(feature = "board-zbbp")))]
 mod lite;
-#[cfg(esp32)]
+#[cfg(all(esp32, not(feature = "board-zbbp")))]
 pub use lite::*;
+
+#[cfg(all(esp32, feature = "board-zbbp"))]
+mod zbbp;
+#[cfg(all(esp32, feature = "board-zbbp"))]
+pub use zbbp::*;

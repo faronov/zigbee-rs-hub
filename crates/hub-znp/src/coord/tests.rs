@@ -253,6 +253,52 @@ fn older_stacks_are_incompatible() {
     r.finish();
 }
 
+/// A Z-Stack that reports no build revision (none, or 0: SONOFF's own radio
+/// firmware on the Zigbee Bridge Pro answers MT 2.7.11 with revision 0) is
+/// no coordinator build anyone publishes: refused, not run with the old
+/// builds' warning, whatever `accept_old_builds`.
+#[test]
+fn a_firmware_without_a_build_revision_is_incompatible() {
+    for revision in [None, Some(0)] {
+        let mut cfg = SimConfig::default();
+        cfg.version.maint = 11;
+        cfg.version.code_revision = revision;
+        let mut r = Rig::new(cfg);
+        r.until("incompatible", incompatible);
+        assert_eq!(
+            r.coord().status().session,
+            SessionState::Incompatible,
+            "{revision:?}"
+        );
+        r.finish();
+    }
+}
+
+/// Which message a stack without a build revision gets: the CC253x stacks
+/// their product's (no 3.x.0 build exists for them), others the missing
+/// revision's.
+#[test]
+fn only_stacks_other_than_cc253x_are_refused_for_no_revision() {
+    use super::worker::unrevised;
+    use crate::command::Version;
+    let v = |product, major, minor, maint, code_revision| Version {
+        transport: 2,
+        product,
+        major,
+        minor,
+        maint,
+        code_revision,
+    };
+    // SONOFF's Bridge Pro radio firmware and TI's unmodified sample.
+    assert!(unrevised(&v(product::ZSTACK_3X0, 2, 7, 11, Some(0))));
+    assert!(unrevised(&v(product::ZSTACK_12, 2, 7, 11, None)));
+    // CC2530/CC2531: Home 1.2 on MT 2.6, 3.0.x.
+    assert!(!unrevised(&v(product::ZSTACK_12, 2, 6, 3, None)));
+    assert!(!unrevised(&v(product::ZSTACK_30X, 2, 7, 2, None)));
+    // A Koenkk build.
+    assert!(!unrevised(&v(product::ZSTACK_3X0, 2, 7, 1, Some(20240710))));
+}
+
 #[test]
 fn a_stick_that_does_not_answer_is_reset_by_its_line() {
     let mut r = Rig::new(SimConfig::default());

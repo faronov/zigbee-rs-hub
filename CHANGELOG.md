@@ -8,6 +8,29 @@ install instructions and the list of merged pull requests. A pre-release
 
 ## Unreleased
 
+- **SONOFF Zigbee Bridge Pro (untested board profile)**: `zrh-zbbp`, the
+  lite edition's ZNP image built with PSRAM support, for the ZBBridge-P.
+  The board has an ESP32-D0WD-V3, 2 MB of PSRAM on GPIO18/GPIO5, 4 MB of
+  flash, Wi-Fi only, and a CC2652P1F radio on GPIO19/23 (reset GPIO15,
+  bootloader GPIO22 → DIO_8). The pins are those of Tasmota's template and
+  radio flasher.
+  - It uses the PSRAM profile (no device cap) and the lite safeboot table,
+    with its own bootloader (chip revision 3) and its own Wi-Fi-only
+    updater (`zrh-safeboot-<version>-zbbp.bin`).
+  - The release lists it with manual steps: there is no USB bridge on the
+    board, so it is installed with an adapter on header J3.
+  - The radio needs a Z-Stack 3.x.0 coordinator such as Tasmota's
+    `SonoffZBPro_coord_20240710.hex`, flashed through Tasmota.
+  - The ZNP backend refuses a Z-Stack that reports no build revision (none,
+    or 0), naming the fix. Before, it ran with the old builds' warning.
+    SONOFF's own radio firmware on the Bridge Pro reports MT 2.7.11 with
+    revision 0.
+  - One image for both lite boards would not work: the PSRAM's pins are
+    fixed in the build and are the HMG-01 Plus's Ethernet pins. Board
+    profiles now name a buzzer (held silent) and a PSRAM chip's own pins
+    (reserved).
+  - [docs/zbbridge-pro.md](docs/zbbridge-pro.md).
+
 - **The Zigbee OTA server writes its JSON as text** (images with OTA: the
   8 MB S3, the Dongle Max, the SLZB-06, the lite edition): the `ota/*`
   results (`ota/status`, `ota/settings/set`, `ota/stream/offer`, the image

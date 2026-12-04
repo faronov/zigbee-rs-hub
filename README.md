@@ -224,7 +224,10 @@ PSRAM (HamGeek HMG-01 Plus, untested) get the **lite edition**
 (`zrh-lite` on the zigbee-rs NCP, `zrh-lite-znp` on TI's Z-Stack;
 `docs/lite-edition.md`): one backend, no MQTT or TLS, Ethernet or Wi-Fi
 one at a time, its own limits, updates through the S3's updater built
-for the classic ESP32 (safeboot layout).
+for the classic ESP32 (safeboot layout). The SONOFF Zigbee Bridge Pro
+(4 MB flash, 2 MB PSRAM, Wi-Fi only; untested) gets the lite edition's
+ZNP image built with PSRAM support, `zrh-zbbp`, with the PSRAM profile's
+limits (`docs/zbbridge-pro.md`).
 
 The 4 MB app still has a 2,944 KiB slot and no hub A/B update; this change
 adds neither SoftAP nor Zigbee OTA. Release **0.2.0** predates these
@@ -246,6 +249,7 @@ The application runs on a coordinator backend chosen at build time
 | `zrh-donglem` (Dongle Max) | `ezsp` (hub-app `ezsp`, `advanced`, `ota-store`), `remote-radio` (default; `--no-default-features`: a build without it); `zrh-slzb06` the same without `remote-radio` (`--features remote-radio` adds it) | the hub app on SONOFF's stock EmberZNet NCP (`docs/dongle-max.md`); no ZRHP code |
 | `zrh-lite` (lite edition, HMG-01 Plus) | `zrhp` only (gateway features `lite`, `zrhp`: hub-app `zrhp`, `ota`) | the hub app on the zigbee-rs ZRHP NCP of the CC2652P7 (`docs/lite-edition.md`); no EZSP, ZNP, MQTT, TLS or remote-radio code (CI checks the symbols) |
 | `zrh-lite-znp` (lite edition, HMG-01 Plus) | `znp` only (gateway features `lite`, `znp`: hub-app `znp`, `ota`) | the hub app on Koenkk's Z-Stack 3.x.0 coordinator on the CC2652P7; no ZRHP (hub-ncp, zigbee-zrhp), EZSP, MQTT, TLS or remote-radio code (CI checks the symbols) |
+| `zrh-zbbp` (lite edition with PSRAM support, Zigbee Bridge Pro) | `znp` only (gateway feature `lite-znp`, as `zrh-lite-znp`) | the same app built with PSRAM support on the board's pins (the PSRAM profile, Rust atomics without S32C1I) for Tasmota's Z-Stack 3.x.0 build on the CC2652P1F (`docs/zbbridge-pro.md`); the same symbol checks |
 
 ```sh
 cargo test -p hub-app                                                       # ZRHP, OTA store, remote radio (defaults)

@@ -20,7 +20,11 @@ image padded to 4 MB, and what they share: the bootloader, the partition
 table, the otadata that selects the hub's slot and the updater
 (`zrh-safeboot` for the classic ESP32, the factory slot); the web flasher
 installs the full image with an erase only (`usb_erase`: after the backup
-it asks for) and then offers Improv Serial's Wi-Fi setup (`improv`). With --elf-archive, the ELFs the app images
+it asks for) and then offers Improv Serial's Wi-Fi setup (`improv`). With --zbbp, the SONOFF Zigbee
+Bridge Pro (docs/zbbridge-pro.md; untested on hardware): `zrh-zbbp`, the lite edition's ZNP image with
+PSRAM support, on the same table with its own bootloader (a PSRAM build for chip revision 3) and
+updater (Wi-Fi only), listed by the web flasher with its manual steps (`web_install: false`: no USB
+bridge on the board, an adapter on its header). With --elf-archive, the ELFs the app images
 were made from (`zigbee-rs-hub-<version>-elf.tar.zst`: a crash report's
 ELF SHA-256 names its file in ELF-SHA256SUMS, to decode its backtrace and
 core dump). Then `release-manifest.json` and `SHA256SUMS` for the GitHub
@@ -36,6 +40,8 @@ Web Tools (whose erase option would wipe the dongle's stock firmware).
     tools/release-images.py ... --elf-archive     # also the ELFs (needs zstd)
     tools/release-images.py ... --lite            # also the lite edition (built into target-lite/, its updater into target-safeboot/)
     tools/release-images.py ... --boards lite     # the lite edition only (CI's dry run)
+    tools/release-images.py ... --zbbp            # also the Zigbee Bridge Pro (built into target-zbbp/, its updater into target-safeboot-zbbp/)
+    tools/release-images.py ... --boards zbbp     # the Zigbee Bridge Pro only (CI's dry run)
     tools/release-images.py ... --unsigned        # a release without a signature (hub-release.yml ALLOW_UNSIGNED)
 """
 
@@ -233,6 +239,25 @@ LITE = [
      "(untested on hardware)",
      "radio": "Koenkk's Z-Stack 3.x.0 coordinator on the CC2652P7, as XZG leaves it"},
 ]
+
+
+# The SONOFF Zigbee Bridge Pro (docs/zbbridge-pro.md): `zrh-zbbp`, the lite edition's ZNP image built
+# with PSRAM support (its ESP32-D0WD-V3 has 2 MB on GPIO18/GPIO5), an untested board profile, on the lite
+# safeboot table with a bootloader of its own (the PSRAM build: chip revision 3) and its own updater
+# (Wi-Fi only: tools/build-hub-firmware.sh --layout safeboot-zbbp). hub-release.yml builds it into
+# target-zbbp/ (another sdkconfig than target-lite/'s).
+ZBBP_TARGET = "target-zbbp"
+ZBBP_SAFEBOOT_TARGET = "target-safeboot-zbbp"
+# CONFIG_ESP32_REV_MIN_3 (no PSRAM cache workaround): chip v3.0 up to ESP-IDF's maximum.
+ZBBP_MIN_REV_FULL = 300
+ZBBP = {"id": "zbbridge-pro", "firmware": "zrh-zbbp", "crate": "firmware/zbbp", "features": ["lite", "znp"],
+        "title": "SONOFF Zigbee Bridge Pro (ZBBridge-P, 4 MB ESP32 + 2 MB PSRAM, CC2652P1F): zigbee-rs hub "
+        "lite edition on Z-Stack 3.x.0 (untested on hardware)",
+        "radio": "a Z-Stack 3.x.0 ZNP coordinator on the CC2652P1F: Koenkk's 20240710 build with the "
+        "bootloader pin moved to DIO_8 (Tasmota's SonoffZBPro_coord_20240710.hex, flashed through "
+        "Tasmota, docs/zbbridge-pro.md); SONOFF's own radio firmware is refused (it reports no build "
+        "revision)"}
+ZBBP_HARDWARE_STATUS = "untested: no unit has run the hub; pins from Tasmota's template and flasher"
 
 
 # esp_app_desc_t.version in an app image: after the 24-byte image header and the first segment's
@@ -704,16 +729,16 @@ def lite_bootloader(target: str = LITE_TARGET) -> Path:
     return found[0]
 
 
-def check_lite_app(image: bytes, firmware: str, version: str) -> None:
+def check_lite_app(image: bytes, firmware: str, version: str, min_rev_full: int = 0) -> None:
     """A lite app image (or `zrh-safeboot`, the lite updater): its version, no tbr-hub marker, the
-    HMG-01 Plus's flash settings."""
+    HMG-01 Plus's flash settings (`min_rev_full`: `zrh-zbbp`'s chip revision 3)."""
     reported = app_version(image)
     if reported != f"{firmware}-{version}":
         raise ReleaseError(f"{firmware} reports {reported!r}, the release is {version}")
     if BUILD_MARKER.search(image):
         raise ReleaseError(f"the {firmware} image carries a tbr-hub build marker")
     header = image_header(image)
-    want = {**LITE_HEADER, "min_rev_full": 0, "hash_appended": True}
+    want = {**LITE_HEADER, "min_rev_full": min_rev_full, "hash_appended": True}
     if header != want:
         raise ReleaseError(f"{firmware} image header {header}, expected {want}")
 
@@ -866,6 +891,164 @@ def build_lite(version: str, out: Path, target: str = LITE_TARGET) -> tuple[list
     return entries, [(f"zrh-safeboot-{sb_version}-lite.elf", sb_elf)]
 
 
+def check_zbbp_sdkconfig(text: str) -> None:
+    """The Zigbee Bridge Pro's ESP-IDF build: PSRAM support (found or not) on its pins, chip revision 3,
+    no TLS, 4 MB flash, a bootloader with app rollback."""
+    lines = set(text.splitlines())
+    for want in ("CONFIG_SPIRAM=y", "CONFIG_SPIRAM_IGNORE_NOTFOUND=y", "CONFIG_D0WD_PSRAM_CS_IO=18",
+                 "CONFIG_D0WD_PSRAM_CLK_IO=5", f"CONFIG_ESP32_REV_MIN_FULL={ZBBP_MIN_REV_FULL}",
+                 "CONFIG_MBEDTLS_TLS_DISABLED=y", 'CONFIG_ESPTOOLPY_FLASHSIZE="4MB"',
+                 "CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y"):
+        if want not in lines:
+            raise ReleaseError(f"the zrh-zbbp build's sdkconfig lacks {want}")
+
+
+def zbbp_bootloader(target: str = ZBBP_TARGET) -> Path:
+    """The bootloader of the Zigbee Bridge Pro's ESP-IDF build."""
+    for out in glob.glob(str(ROOT / target / "xtensa-esp32-espidf/release/build/esp-idf-sys-*/out")):
+        sdkconfig = Path(out, "sdkconfig")
+        boot = Path(out, "build/bootloader/bootloader.bin")
+        if boot.is_file() and sdkconfig.is_file() and 'CONFIG_APP_PROJECT_VER="zrh-zbbp-' in sdkconfig.read_text():
+            check_zbbp_sdkconfig(sdkconfig.read_text())
+            return boot
+    raise ReleaseError(f"no zrh-zbbp ESP-IDF bootloader in {target}/ (build firmware/zbbp first, see hub-release.yml)")
+
+
+def zbbp_install_steps(full: str, parts: list[tuple[int, str]]) -> list[str]:
+    """Shown by the web flasher instead of an install button (docs/zbbridge-pro.md has the whole
+    procedure)."""
+    return [
+        "Untested on hardware: no Zigbee Bridge Pro has run the hub yet. Follow docs/zbbridge-pro.md (the "
+        "radio's firmware first, the wiring, the first boot). esptool 5; esptool 4.x spells the commands "
+        "with underscores (read_flash, erase_flash, write_flash).",
+        "The board has no USB-serial chip (its micro-USB is power only): open it and wire a 3.3 V USB-UART "
+        "adapter to header J3 (GND to GND, the adapter's TX to RXD0, RX to TXD0, 3V3 to 3V3), and hold GPIO0 "
+        "to GND while it powers up (the ROM loader); repeat that for every esptool command below.",
+        "First: back up the whole flash twice and compare the copies (esptool --chip esp32 -p PORT -b 460800 "
+        "read-flash 0 0x400000 zbbp-esp32-a.bin, then -b.bin; cmp, or fc /b on Windows); the backup holds "
+        "SONOFF's firmware and settings (or Tasmota's) and is the way back.",
+        "The radio: a Z-Stack 3.x.0 coordinator on the CC2652P1F (SONOFF's own radio firmware is refused); "
+        "docs/zbbridge-pro.md says how (through Tasmota, before this install).",
+        f"Install: esptool --chip esp32 -p PORT erase-flash, then esptool --chip esp32 -p PORT -b 460800 "
+        f"write-flash 0x0 {full} (the whole 4 MB: bootloader, partition table, otadata, the updater and the "
+        "hub; or the parts: write-flash " + " ".join(f"0x{off:X} {name}" for off, name in parts) + ").",
+        "First boot: console on the same adapter at 115200 8N1 (token prints the API token); Wi-Fi with "
+        "wifi set <ssid> <password>, or the setup access point zrh-zbbridge-pro-XXXX the hub opens after "
+        "30 s without a network; the web UI at http://<address>/. Updates then come from the web UI or "
+        "Home Assistant, without the adapter.",
+    ]
+
+
+def zbbp_entry(version: str, full: dict, parts: dict[str, dict], app: dict, safeboot_version: str) -> dict:
+    """`parts`: the bootloader, partition_table, otadata and safeboot files."""
+    spec = ZBBP
+    offsets = sorted((f["offset"], f["name"]) for f in [*parts.values(), app])
+    return {
+        "id": spec["id"],
+        "title": spec["title"],
+        "product": "zigbee-rs-hub",
+        "firmware": spec["firmware"],
+        "edition": "lite",
+        "chip": "esp32",
+        "chip_family": "ESP32",
+        "flash_size": LITE_HEADER["flash_size"],
+        "layout": "safeboot-lite-4mb",
+        "psram": "quad",
+        "features": spec["features"],
+        "experimental": True,
+        "hardware_status": ZBBP_HARDWARE_STATUS,
+        # Listed with its manual steps: no USB-serial chip on the board (an adapter on J3, GPIO0 held
+        # low by hand), so no install button; no `usb_erase` (it would make it the flasher's erase-only
+        # install).
+        "web_install": False,
+        "note": "Lite edition (docs/lite-edition.md, docs/zbbridge-pro.md) for the SONOFF Zigbee Bridge Pro "
+        "(ZBBridge-P): classic ESP32-D0WD-V3 with 2 MB PSRAM (the hub's PSRAM profile: no device cap), 4 MB "
+        "flash, Wi-Fi only, CC2652P1F radio. Untested on hardware. Safeboot layout: the updater (896 KiB, "
+        "Wi-Fi only), one 2 880 KiB app slot, 256 KiB hubdata; updates through the updater. No MQTT. "
+        f"Radio: {spec['radio']}.",
+        "connect": "A 3.3 V USB-UART adapter on header J3 inside the case (GND, GPIO0, RXD0, TXD0, 3V3); "
+        "GPIO0 held to GND at power-up starts the ROM loader. The micro-USB socket is power only.",
+        "install_steps": zbbp_install_steps(full["name"], offsets),
+        "radio": spec["radio"],
+        "app_version": f"{spec['firmware']}-{version}",
+        "safeboot_version": f"zrh-safeboot-{safeboot_version}",
+        "files": {
+            "full": {**full, "use": "after erase-flash, at 0x0: the whole 4 MB (bootloader, partition table, "
+                     "otadata, the updater, the app)"},
+            "bootloader": {**parts["bootloader"], "use": "the PSRAM build's (chip revision 3, app rollback)"},
+            "partition_table": {**parts["partition_table"], "use": "the lite safeboot table"},
+            "otadata": {**parts["otadata"], "partition": "otadata",
+                        "use": "a USB install: selects the hub's slot (ota_0), no trial"},
+            "safeboot": {**parts["safeboot"], "partition": SAFEBOOT_PARTITION,
+                         "use": "the updater for this board (factory slot; Wi-Fi only)"},
+            "app": {**app, "partition": LITE_APP_PARTITION,
+                    "use": "ota_0; also the file the updater installs (an upload, or the online install)"},
+        },
+        "flash": ["full"],
+        "preserved": [],
+        "fw_update": None,
+    }
+
+
+def build_zbbp(version: str, out: Path, target: str = ZBBP_TARGET) -> tuple[dict, tuple[str, Path]]:
+    """The Zigbee Bridge Pro's entry (`zrh-zbbp`, built into `target`, target-zbbp/ by default; its
+    updater in target-safeboot-zbbp/) and the updater's ELF for the archive."""
+    spec = ZBBP
+    if cargo_version(f"{spec['crate']}/Cargo.toml") != version:
+        raise ReleaseError(f"{spec['crate']}/Cargo.toml is at {cargo_version(spec['crate'] + '/Cargo.toml')}, "
+                           f"the release is {version} (the hub images of one release share its version)")
+    parts = partitions(ROOT / LITE_CSV)
+    app_off, slot = parts[LITE_APP_PARTITION]
+    otadata_off, otadata_size = parts["otadata"]
+    sb_off, sb_slot = parts[SAFEBOOT_PARTITION]
+    fw = spec["firmware"]
+    stem = f"{fw}-{version}"
+    boot = out / f"{stem}-bootloader.bin"
+    boot.write_bytes(zbbp_bootloader(target).read_bytes())
+    want = {**LITE_HEADER, "min_rev_full": ZBBP_MIN_REV_FULL}
+    if {k: v for k, v in image_header(boot.read_bytes()).items() if k in want} != want:
+        raise ReleaseError(f"the zrh-zbbp bootloader's header {image_header(boot.read_bytes())}, expected {want}")
+    table = out / f"{stem}-partitions.bin"
+    run("tools/make-partition-table.sh", LITE_CSV, str(table), LITE_HEADER["flash_size"])
+    otadata = out / f"{stem}-otadata.bin"
+    otadata.write_bytes(otadata_ota0(otadata_size))
+    sb_version = cargo_version("firmware/safeboot/Cargo.toml")
+    safeboot = out / f"zrh-safeboot-{sb_version}-zbbp.bin"
+    sb_elf = ROOT / ZBBP_SAFEBOOT_TARGET / LITE_SAFEBOOT_ELF
+    if not sb_elf.is_file():
+        raise ReleaseError(f"{sb_elf.relative_to(ROOT)} missing (tools/build-hub-firmware.sh --layout safeboot-zbbp)")
+    run("tools/make-app-image.sh", "release", str(safeboot), "zrh-safeboot",
+        env={"CHIP": "esp32", "FLASH_SIZE": LITE_HEADER["flash_size"], "FLASH_FREQ": LITE_HEADER["flash_freq"],
+             "MAX_APP_BYTES": str(sb_slot), "TARGET_DIR": str(ROOT / ZBBP_SAFEBOOT_TARGET)})
+    check_lite_app(safeboot.read_bytes(), "zrh-safeboot", sb_version)
+    if app_build_time(safeboot.read_bytes()):
+        raise ReleaseError("zrh-safeboot (zbbp) carries a build time: CONFIG_APP_COMPILE_TIME_DATE must stay off")
+    app = out / f"{stem}-app.bin"
+    full = out / f"{stem}-full.bin"
+    run("tools/make-app-image.sh", "release", str(app), fw,
+        env={"CHIP": "esp32", "FLASH_SIZE": LITE_HEADER["flash_size"], "FLASH_FREQ": LITE_HEADER["flash_freq"],
+             "MIN_REV_FULL": str(ZBBP_MIN_REV_FULL), "MAX_APP_BYTES": str(slot), "TARGET_DIR": str(ROOT / target)})
+    check_lite_app(app.read_bytes(), fw, version, ZBBP_MIN_REV_FULL)
+    pieces = [(0x1000, boot), (0x8000, table), (otadata_off, otadata), (sb_off, safeboot), (app_off, app)]
+    run("esptool", "--chip", "esp32", "merge-bin", "-o", str(full), "--flash-mode", "keep", "--flash-freq", "keep",
+        "--flash-size", "keep", "--pad-to-size", LITE_HEADER["flash_size"],
+        *[x for off, piece in pieces for x in (hex(off), str(piece))])
+    data = full.read_bytes()
+    if len(data) != 4 * 1024 * 1024:
+        raise ReleaseError(f"{full.name}: {len(data)} B, not the 4 MB flash")
+    for off, piece in pieces:
+        if data[off:off + piece.stat().st_size] != piece.read_bytes():
+            raise ReleaseError(f"{fw}: {piece.name} differs inside {full.name}")
+    files = {"bootloader": file_entry(boot, 0x1000), "partition_table": file_entry(table, 0x8000),
+             "otadata": file_entry(otadata, otadata_off), "safeboot": file_entry(safeboot, sb_off)}
+    entry = zbbp_entry(version, file_entry(full, 0), files, file_entry(app, app_off), sb_version)
+    elf = ROOT / target / "xtensa-esp32-espidf/release" / fw
+    entry["elf_sha256"] = check_elf(spec["id"], app.read_bytes(), elf)
+    entry["safeboot_elf_sha256"] = check_elf(spec["id"] + " updater", safeboot.read_bytes(), sb_elf)
+    entry[ELF_KEY] = (f"{fw}-{version}.elf", elf)
+    return entry, (f"zrh-safeboot-{sb_version}-zbbp.elf", sb_elf)
+
+
 def zigbee_rs_rev() -> str:
     lock = (ROOT / "Cargo.lock").read_text()
     m = re.search(r'name = "zigbee-zrhp"\nversion = "[^"]+"\nsource = "git\+[^#]+#([0-9a-f]{40})"', lock)
@@ -884,10 +1067,11 @@ def zrhp_protocol(rev: str) -> str | None:
     return None
 
 
-def hub_elfs(tbr: bool, donglem: bool) -> list[tuple[str, Path]]:
-    """(chip, ELF) of every hub image the selected boards release: the tbr-hub and zrh-donglem
-    builds, whose Rust heap is in PSRAM, so their Rust code must not use S32C1I
-    (tools/check-s32c1i.sh). tbr-bridge keeps no Rust data in PSRAM and is not listed."""
+def hub_elfs(tbr: bool, donglem: bool, zbbp_target: str | None = None) -> list[tuple[str, Path]]:
+    """(chip, ELF) of every hub image the selected boards release: the tbr-hub, zrh-donglem and
+    zrh-zbbp builds (`zbbp_target`: its target dir, when released), whose Rust heap is in PSRAM, so
+    their Rust code must not use S32C1I (tools/check-s32c1i.sh). tbr-bridge keeps no Rust data in
+    PSRAM and is not listed, nor the lite images (no PSRAM support: S32C1I is atomic there)."""
     out = []
     if tbr:
         for target in dict.fromkeys(spec["target"] for spec in s3_boards()):
@@ -896,6 +1080,8 @@ def hub_elfs(tbr: bool, donglem: bool) -> list[tuple[str, Path]]:
         out.append(("esp32", ROOT / "target/xtensa-esp32-espidf/release/zrh-donglem"))
         if has_feature("firmware/donglem/Cargo.toml", "dev"):
             out.append(("esp32", ROOT / "target-devtools/xtensa-esp32-espidf/release/zrh-donglem"))
+    if zbbp_target is not None:
+        out.append(("esp32", ROOT / zbbp_target / "xtensa-esp32-espidf/release/zrh-zbbp"))
     return out
 
 
@@ -910,9 +1096,9 @@ def main() -> None:
     parser.add_argument("--date")
     parser.add_argument("--repository", default=os.environ.get("GITHUB_REPOSITORY", "faronov/zigbee-rs-hub"))
     parser.add_argument("--toolchain", default="{}")
-    parser.add_argument("--boards", choices=["all", "tbr", "donglem", "lite"], default="all",
+    parser.add_argument("--boards", choices=["all", "tbr", "donglem", "lite", "zbbp"], default="all",
                         help="tbr: the S3 images and tbr-bridge; donglem: the SONOFF Dongle Max; lite: the lite "
-                        "edition only (default: all)")
+                        "edition only; zbbp: the Zigbee Bridge Pro only (default: all)")
     parser.add_argument("--elf-archive", action="store_true",
                         help="also zigbee-rs-hub-<version>-elf.tar.zst with the hub ELFs (zstd; mtime SOURCE_DATE_EPOCH)")
     parser.add_argument("--lite", action="store_true",
@@ -920,14 +1106,20 @@ def main() -> None:
                         "updater, tools/build-hub-firmware.sh --layout safeboot-lite)")
     parser.add_argument("--lite-target", default=LITE_TARGET,
                         help=f"the cargo target dir of the lite builds (default {LITE_TARGET}/; ci.yml: target/)")
+    parser.add_argument("--zbbp", action="store_true",
+                        help="also the Zigbee Bridge Pro (zrh-zbbp, built into target-zbbp/; its updater, "
+                        "tools/build-hub-firmware.sh --layout safeboot-zbbp)")
+    parser.add_argument("--zbbp-target", default=ZBBP_TARGET,
+                        help=f"the cargo target dir of the zrh-zbbp build (default {ZBBP_TARGET}/; ci.yml: target/)")
     parser.add_argument("--unsigned", action="store_true",
                         help='mark the manifest "signature": "unsigned" (the release gets no release-manifest.json.sig)')
     args = parser.parse_args()
     tbr = args.boards in ("all", "tbr")
     donglem = args.boards in ("all", "donglem")
     lite = args.lite or args.boards == "lite"
+    zbbp = args.zbbp or args.boards == "zbbp"
     if args.list_elfs:
-        for chip, elf in hub_elfs(tbr, donglem):
+        for chip, elf in hub_elfs(tbr, donglem, args.zbbp_target if zbbp else None):
             print(chip, elf.relative_to(ROOT))
         return
     missing = [f"--{k}" for k in ("version", "tag", "commit", "out") if getattr(args, k) is None]
@@ -963,6 +1155,11 @@ def main() -> None:
         if lite:
             lite_boards, lite_elfs = build_lite(args.version, out, args.lite_target)
             boards += lite_boards
+            components["zrh-safeboot (updater)"] = cargo_version("firmware/safeboot/Cargo.toml")
+        if zbbp:
+            zbbp_board, zbbp_updater = build_zbbp(args.version, out, args.zbbp_target)
+            boards.append(zbbp_board)
+            lite_elfs.append(zbbp_updater)
             components["zrh-safeboot (updater)"] = cargo_version("firmware/safeboot/Cargo.toml")
         elfs = [b.pop(ELF_KEY) for b in boards if ELF_KEY in b] + lite_elfs
         if tbr:

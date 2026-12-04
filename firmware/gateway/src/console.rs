@@ -200,6 +200,9 @@ fn board_text(b: &BoardProfile) -> String {
     if let Some(m) = b.uart_mux {
         s += &format!("NCP UART switch: GPIO{} driven {}\r\n", m.gpio, if m.level(true) { "high" } else { "low" });
     }
+    if let Some(z) = b.buzzer {
+        s += &format!("buzzer: GPIO{} held {} (silent)\r\n", z.gpio, if z.level(false) { "high" } else { "low" });
+    }
     if b.untested {
         s += "untested board profile: pins from vendor sources, not run on a unit\r\n";
     }

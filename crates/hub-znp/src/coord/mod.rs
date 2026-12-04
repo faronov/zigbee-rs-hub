@@ -19,8 +19,9 @@
 //!
 //! Each session starts with finding the NCP (`SYS_PING`, else a hardware
 //! reset where the transport has a reset line, else the bootloader skip
-//! byte), `SYS_VERSION` (Z-Stack 3.x.0 only: Z-Stack Home 1.2 and 3.0.x
-//! are reported [`SessionEvent::Incompatible`]), the struct alignment
+//! byte), `SYS_VERSION` (Z-Stack 3.x.0 only: Z-Stack Home 1.2 and 3.0.x,
+//! and a firmware without a build revision, a vendor's own, are reported
+//! [`SessionEvent::Incompatible`]), the struct alignment
 //! (`UTIL_ASSOC_FIND_DEVICE`: 32-bit ARM builds only), the stack settings
 //! in NV (concentrator, ZDO callbacks, broadcast delivery time, child
 //! aging: written only when they differ), then a soft reset

@@ -15,6 +15,22 @@ flash and no PSRAM**, and a radio on the ESP32's UART. First board: the
 HamGeek HMG-01 Plus v1.5 (ESP32-WROOM-32, LAN8720 Ethernet, CH340C USB,
 RF-BM-2652P4I = CC2652P7; the ZigStar UZG-01 design).
 
+**With PSRAM: `zrh-zbbp`.** The SONOFF Zigbee Bridge Pro (4 MB flash,
+2 MB PSRAM, Wi-Fi only, CC2652P1F; untested,
+[zbbridge-pro.md](zbbridge-pro.md)) runs `zrh-lite-znp`'s features built
+with PSRAM support:
+
+- the same layout, with its own bootloader and a Wi-Fi-only updater;
+- the PSRAM profile's limits instead of [Memory](#memory)'s: no device
+  cap, every device's interview knowledge in RAM, the Wi-Fi station kept
+  up.
+
+It is not one image for both boards. The PSRAM's pins (this board's
+GPIO18/GPIO5) are fixed when the image is built and are the HMG-01 Plus's
+Ethernet pins. The no-PSRAM sizing below is also built in.
+[zbbridge-pro.md](zbbridge-pro.md#why-an-image-of-its-own) has the
+measured cost: no flash, about 5 KB of IRAM and 0.4 KB of static DRAM.
+
 ## Two images: ZRHP or ZNP
 
 The two lite images differ only in the coordinator backend, i.e. in what
@@ -414,6 +430,10 @@ pull-up): a short press (under 3 s) always opens joining for 180 s; held
 3–10 s it confirms the setup access point's page's change (only then, and
 never instead of permit join); held while the gateway starts, it ignores
 stored board overrides for that boot.
+
+The Zigbee Bridge Pro shows the same patterns on its blue LED (GPIO2, on
+when low; the green one on GPIO21 stays off), its button S1 (GPIO27) does
+the same, and its buzzer (GPIO4) is held silent.
 
 ## Radio firmware
 

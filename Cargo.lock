@@ -3575,3 +3575,13 @@ dependencies = [
  "hub-core",
  "zrh-gateway",
 ]
+
+[[package]]
+name = "zrh-zbbp"
+version = "0.5.0"
+dependencies = [
+ "embuild",
+ "esp-idf-svc",
+ "hub-core",
+ "zrh-gateway",
+]

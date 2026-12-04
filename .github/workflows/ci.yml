@@ -767,3 +767,91 @@ jobs:
             target/zrh-lite-znp-size.txt
             target/zrh-lite.elf
             target/zrh-lite-znp.elf
+
+  zbbp:
+    name: zrh-zbbp and its updater (lite edition with PSRAM support, 4 MB classic ESP32 + 2 MB PSRAM; SONOFF Zigbee Bridge Pro, untested board profile)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/xtensa-toolchain
+        with:
+          default: true
+          version: "1.90.0.0"
+      - name: Restore ESP-IDF and its tools
+        uses: ./.github/actions/esp-idf-cache
+        with:
+          mode: restore
+      - name: Restore crate sources (saved by the tbr-bridge + tbr-hub job)
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
+      # zrh-lite-znp's features with PSRAM support: its Rust heap goes to PSRAM, so its Rust atomics
+      # must not use S32C1I (as zrh-donglem's).
+      - name: Rust atomics without S32C1I (firmware/zbbp/.cargo/config.toml removes the feature)
+        run: grep -q '"target-feature=-s32c1i"' firmware/zbbp/.cargo/config.toml
+      - name: Build zrh-zbbp
+        working-directory: firmware/zbbp
+        run: ../../tools/ci-retry-download.sh cargo build --release
+      # firmware/safeboot for xtensa-esp32-espidf with the feature board-zbbp: Wi-Fi only, kept in
+      # target-safeboot-zbbp/ (release-images.py reads it there).
+      - name: Build its updater (zrh-safeboot for the Zigbee Bridge Pro, the lite safeboot table's factory slot)
+        run: tools/ci-retry-download.sh tools/build-hub-firmware.sh --layout safeboot-zbbp
+      - name: No S32C1I compare-and-set in Rust code
+        run: tools/check-s32c1i.sh "$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)" target/xtensa-esp32-espidf/release/zrh-zbbp
+      # PSRAM support on the board's pins (GPIO18/GPIO5), chip revision 3, no TLS, 4 MB, a bootloader
+      # with app rollback; no EZSP, MQTT, remote radio or ZRHP host; the app image (DIO 40 MHz, chip
+      # v3.0+) within the 2 880 KiB app slot and the updater within its 896 KiB factory slot.
+      - name: Check and size zrh-zbbp and its updater
+        run: |
+          pip install --quiet "esptool>=5,<6"
+          cfg="$(ls -t target/xtensa-esp32-espidf/release/build/esp-idf-sys-*/out/sdkconfig | head -1)"
+          python3 -c 'import importlib.util,sys; s=importlib.util.spec_from_file_location("r","tools/release-images.py"); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); m.check_zbbp_sdkconfig(open(sys.argv[1]).read())' "$cfg"
+          nm="$(find .embuild/espressif/tools -name xtensa-esp32-elf-nm -type f | head -1)"
+          tools="$(dirname "$nm")"
+          elf=target/xtensa-esp32-espidf/release/zrh-zbbp
+          syms=$("$nm" -C "$elf")
+          for s in mbedtls_ssl_handshake esp_mqtt_client_init 'hub_ezsp::' 'hub_mqtt::' 'hub_link::' 'hub_ncp::' 'zigbee_zrhp::'; do
+            if grep -q "$s" <<<"$syms"; then echo "$s linked into zrh-zbbp"; exit 1; fi
+          done
+          grep -q 'hub_znp::' <<<"$syms"
+          CHIP=esp32 FLASH_SIZE=4MB FLASH_FREQ=40m MIN_REV_FULL=300 MAX_APP_BYTES=2949120 tools/make-app-image.sh release target/zrh-zbbp-app.bin zrh-zbbp
+          esptool --chip esp32 image-info target/zrh-zbbp-app.bin | grep -q "App version: zrh-zbbp-[0-9]"
+          TARGET_DIR=target-safeboot-zbbp CHIP=esp32 FLASH_SIZE=4MB FLASH_FREQ=40m MAX_APP_BYTES=917504 tools/make-app-image.sh release target/zrh-safeboot-zbbp.bin zrh-safeboot
+          PATH="$tools:$PATH" NM=xtensa-esp32-elf-nm CPPFILT=xtensa-esp32-elf-c++filt \
+            python3 tools/size-report.py --top 60 "$elf" > target/zrh-zbbp-size.txt
+          "$tools/xtensa-esp32-elf-size" -A "$elf" > target/zrh-zbbp-sections.txt
+          cp "$elf" target/zrh-zbbp.elf
+          sec() { awk -v s="$1" '$1==s {print $2}' target/zrh-zbbp-sections.txt; }
+          app=$(stat -c %s target/zrh-zbbp-app.bin) sb=$(stat -c %s target/zrh-safeboot-zbbp.bin)
+          {
+            echo "### zrh-zbbp (SONOFF Zigbee Bridge Pro)"
+            echo
+            echo "| Bytes | zrh-zbbp |"
+            echo "|---|---:|"
+            echo "| App image | $app |"
+            echo "| Left in the 2 880 KiB slot | $((2949120 - app)) |"
+            echo "| Static internal DRAM (.dram0.data + .bss) | $(( $(sec .dram0.data) + $(sec .dram0.bss) )) |"
+            echo "| IRAM (.iram0.text) | $(sec .iram0.text) |"
+            echo "| Its updater (zrh-safeboot, Wi-Fi only) | $sb ($((917504 - sb)) left in 896 KiB) |"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "== zrh-zbbp: size by owner (top 60)"; cat target/zrh-zbbp-size.txt
+      # hub-release.yml's assembly: the full flash image (its own bootloader, the lite table, otadata,
+      # its updater, the app; padded to 4 MB), the parts, its manifest entry.
+      - name: Release images of the Zigbee Bridge Pro (dry run)
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' firmware/hub/Cargo.toml | head -1)
+          python3 tools/release-images.py --version "$version" --tag "hub-v$version" --commit "$GITHUB_SHA" --boards zbbp --zbbp-target target --out target/release-dryrun-zbbp
+          ls -l target/release-dryrun-zbbp
+          jq -e '.boards[0] | .id == "zbbridge-pro" and .web_install == false and (has("usb_erase") | not)' target/release-dryrun-zbbp/release-manifest.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zbbp-firmware
+          path: |
+            target/release-dryrun-zbbp/
+            target/zrh-zbbp-size.txt
+            target/zrh-zbbp.elf

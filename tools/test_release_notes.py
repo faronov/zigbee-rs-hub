@@ -123,6 +123,36 @@ class NotesTests(unittest.TestCase):
         self.assertNotIn("zrh-lite", text[:text.index("## HamGeek HMG-01 Plus")], "not in the web flasher's table")
         self.assertNotIn("HMG-01", release_notes.notes(MANIFEST, CHANGELOG, require=True))
 
+    def test_the_zigbee_bridge_pro_gets_its_own_part_never_the_hmg01_parts(self):
+        hmg = {"id": "hmg01-plus-znp", "firmware": "zrh-lite-znp", "edition": "lite", "radio": "z-stack", "files": {
+            "full": entry("zrh-lite-znp-0.5.0-full.bin", 0), "app": entry("zrh-lite-znp-0.5.0-app.bin", 0xF0000),
+            "bootloader": entry("zrh-lite-0.5.0-bootloader.bin", 0x1000),
+            "safeboot": entry("zrh-safeboot-0.1.0-lite.bin", 0x10000)}}
+        zbbp = {"id": "zbbridge-pro", "firmware": "zrh-zbbp", "edition": "lite", "web_install": False, "radio": "z-stack",
+                "files": {"full": entry("zrh-zbbp-0.5.0-full.bin", 0), "app": entry("zrh-zbbp-0.5.0-app.bin", 0xF0000),
+                          "bootloader": entry("zrh-zbbp-0.5.0-bootloader.bin", 0x1000),
+                          "partition_table": entry("zrh-zbbp-0.5.0-partitions.bin", 0x8000),
+                          "otadata": entry("zrh-zbbp-0.5.0-otadata.bin", 0xE000),
+                          "safeboot": entry("zrh-safeboot-0.1.0-zbbp.bin", 0x10000)}}
+        for boards in ([hmg, zbbp], [zbbp]):
+            text = release_notes.notes({**MANIFEST, "boards": MANIFEST["boards"] + boards}, CHANGELOG, require=True)
+            part = text[text.index("## SONOFF Zigbee Bridge Pro"):]
+            part = part[:part.find("\n`tbr-bridge")]
+            self.assertIn("untested on hardware", part.splitlines()[0])
+            self.assertIn("docs/zbbridge-pro.md", part)
+            for name in ("zrh-zbbp-0.5.0-full.bin", "zrh-zbbp-0.5.0-bootloader.bin` (0x1000)",
+                         "zrh-safeboot-0.1.0-zbbp.bin` (0x10000)", "zrh-zbbp-0.5.0-app.bin` (0xF0000)", "J3"):
+                self.assertIn(name, part)
+            # The HMG-01 Plus's bootloader and updater (its Ethernet on this board's radio pins, zrh-lite- images
+            # only) never go with zrh-zbbp.
+            self.assertNotIn("zrh-lite", part)
+            self.assertNotIn("-lite.bin", part)
+            if hmg in boards:
+                hmg_part = text[text.index("## HamGeek HMG-01 Plus"):text.index("## SONOFF Zigbee Bridge Pro")]
+                self.assertNotIn("zbbp", hmg_part)
+            else:
+                self.assertNotIn("## HamGeek HMG-01 Plus", text)
+
     def test_unsigned_release_says_so_before_its_changelog(self):
         text = release_notes.notes({**MANIFEST, "signature": "unsigned"}, CHANGELOG, require=True)
         self.assertIn("**Unsigned release:**", text)

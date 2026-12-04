@@ -361,3 +361,15 @@ reaches the CH340C) and the network: the LAN8720 on the internal EMAC with
 the pins of `hub_core::profile::HMG01_PLUS` (PHY address 0, MDC 23, MDIO
 18, power GPIO5, the 50 MHz clock out on GPIO17: the first unit's LAN8720A
 has no oscillator of its own) and the Wi-Fi station at the same time.
+
+**The SONOFF Zigbee Bridge Pro** (`zrh-zbbp`: the lite edition's ZNP
+image with PSRAM support, untested on hardware, docs/zbbridge-pro.md)
+uses the same table with an updater of its own: the feature `board-zbbp`
+(`src/board/zbbp.rs`, `tools/build-hub-firmware.sh --layout
+safeboot-zbbp`, released as `zrh-safeboot-<version>-zbbp.bin`). It has no
+wired network, only the Wi-Fi station (or the updater's own access point
+without credentials). It takes `zrh-zbbp-` images only, has the board id
+`zbbridge-pro`, and drives no pin but the buzzer's (held silent). The
+HMG-01 Plus's Ethernet pins are this board's radio UART, bootloader line,
+LED, RTC and button, and GPIO5 is its PSRAM's clock. Its bootloader is
+its own image's (a PSRAM build for chip revision 3, app rollback on).
