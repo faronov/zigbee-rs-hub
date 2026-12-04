@@ -469,6 +469,25 @@ install instructions and the list of merged pull requests. A pre-release
   ZRHP version-skew check passed (the hub's host against the previous and
   the current zigbee-rs NCP, `tools/zrhp-skew`) and whether the last
   nightly fuzz run was clean, crashed or did not run.
+- **The host store no longer drops a good value after a failed read.**
+  A read error while a compaction copied a value dropped the value and
+  gave its sector back: its only copy was lost. The compaction now stops
+  and keeps the sector, and it is tried again as records are written.
+  Meanwhile the journal keeps its reserve for that compaction: values
+  that would take it are refused with the flash's error, not `storage
+  full`. Only a value whose bytes do not match its hash on two reads, or
+  whose parts do not add up, is dropped as damaged. `hub/system` `store`
+  now has `quarantined`, `compactions_deferred` and, as counters since the
+  start, `programmed_bytes`, `copied_bytes` and `erased_sectors`, the
+  store's wear (API 1.11, additive).
+- **An edit of the reporting defaults is not lost when its write fails.**
+  The registry marked the defaults stored before the write. A write that
+  failed was never tried again, and the edit was gone after the next
+  restart. The write is now tried again until the store takes it: after
+  2 s, then twice as long each time up to 5 min, and at once before a
+  reboot. `hub/system` `app.registry_pending` counts the registry
+  records whose write or delete waits for another try (API 1.11). Last
+  values whose write failed are written with the next save, not dropped.
 
 ## 0.5.0 (2026-12-03)
 

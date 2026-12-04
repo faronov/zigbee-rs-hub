@@ -376,6 +376,9 @@ pub struct AppStatus {
     pub last_values: (usize, u64, u64, u64),
     /// Registry write failures.
     pub registry_errors: u64,
+    /// Registry records whose last write or delete failed, to be tried
+    /// again (`Registry::pending`).
+    pub registry_pending: usize,
     /// Stored registry records kept because they could not be read or
     /// decoded: how many, the first [`UNREADABLE_LISTED`] (key, why).
     pub registry_unreadable: (usize, Vec<(String, String)>),
@@ -1834,6 +1837,7 @@ impl Runner {
                 "imported": a.imported,
                 "registry_writes": a.registry_writes,
                 "registry_errors": a.registry_errors,
+                "registry_pending": a.registry_pending,
                 "registry_unreadable": a.registry_unreadable.0,
                 "registry_unreadable_keys": a.registry_unreadable.1.iter().map(|(k, why)| [k, why]).collect::<Vec<_>>(),
                 // Kept last values: [states restored, records written, bytes, errors].
@@ -2512,6 +2516,7 @@ impl Runner {
         st.restored = self.registry.restored;
         st.registry_writes = self.registry.writes;
         st.registry_errors = self.registry.errors;
+        st.registry_pending = self.registry.pending();
         #[cfg(feature = "cold-data")]
         {
             st.knowledge = self.engine.cfg.cold_cache.map(|_| self.engine.cold_stats());

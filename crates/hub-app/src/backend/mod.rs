@@ -191,7 +191,8 @@ impl Backend {
 /// The host store's facts in `hub/system` (`store`): the journal and how
 /// full its records make it (`state`: `ok`, `almost_full` from 80 %, `full`
 /// at 100 % or while it refuses records; `unavailable` with the `error`
-/// when it could not be opened).
+/// when it could not be opened); API 1.11: the values quarantined, the
+/// compactions deferred and the wear since the start (RAM counters).
 pub fn store_facts(volatile: bool, j: &hub_store::JournalStats) -> serde_json::Value {
     let mut v = serde_json::json!({
         "volatile": volatile,
@@ -204,6 +205,11 @@ pub fn store_facts(volatile: bool, j: &hub_store::JournalStats) -> serde_json::V
         "fill_pct": j.fill_pct(),
         "refused": j.refused,
         "state": store_state(j, None),
+        "quarantined": j.quarantined,
+        "compactions_deferred": j.compactions_deferred,
+        "programmed_bytes": j.programmed_bytes,
+        "copied_bytes": j.copied_bytes,
+        "erased_sectors": j.erased_sectors,
     });
     if let Some(e) = j.unavailable {
         v["error"] = e.into();

@@ -11,7 +11,8 @@
 //! every frame changes them) once per [`SLOW_MS`]; everything on a clean
 //! reboot or stop. The store skips identical values and its journal spreads
 //! the writes over the `hubdata` sectors. A write is one journal record, so
-//! a crash leaves the previous one.
+//! a crash leaves the previous one. A write or delete that fails is tried
+//! again with the next save (telemetry, best effort: never sooner).
 
 use hub_devices::device::Millis;
 use hub_devices::hub::{Hub as Engine, HubEvent, device_of_uid};
@@ -147,7 +148,10 @@ impl LastValues {
         if ids.is_empty() && self.removed.is_empty() {
             return;
         }
-        let (mut w, mut b, mut e) = (0, 0, 0);
+        let (mut w, mut b) = (0, 0);
+        // Writes and deletes that failed: tried again with the next save
+        // (no sooner: telemetry, best effort, not worth more wear).
+        let (mut retry, mut undeleted) = (VecSet::new(), VecSet::new());
         // Under one lock, one device at a time: no copy of every text at once.
         let open = kv::with(kv, |s| {
             if s.gate() != Gate::Open {
@@ -164,13 +168,15 @@ impl LastValues {
                         w += 1;
                         b += (k.len() + t.len()) as u64;
                     }
-                    Err(_) => e += 1,
+                    Err(_) => {
+                        retry.insert(id.clone());
+                    }
                 }
             }
             // A missing key's delete changes nothing.
             for id in &self.removed {
                 if s.delete(&format!("{KEY}{id}")).is_err() {
-                    e += 1;
+                    undeleted.insert(id.clone());
                 }
             }
             true
@@ -180,12 +186,16 @@ impl LastValues {
             self.dirty = ids;
             return;
         }
-        self.removed.clear();
+        let e = (retry.len() + undeleted.len()) as u64;
+        self.removed = undeleted;
+        for id in retry {
+            self.dirty.insert(id);
+        }
         self.writes += w;
         self.bytes += b;
         if e > 0 {
             self.errors += e;
-            warn!("last values: {e} store writes failed");
+            warn!("last values: {e} store writes failed; tried again with the next save");
         }
     }
 }
@@ -215,6 +225,35 @@ mod tests {
         lv.note(&[removed], &e);
         lv.flush(&kv, &e, 2, true);
         assert!(kv::with(&kv, |s| s.get("st/zb:1").is_none()), "removed for good");
+    }
+
+    /// A write that fails is tried again with the next save, not dropped
+    /// (the values stayed old in the store until the device's next change),
+    /// and no sooner; a delete too.
+    #[test]
+    fn a_failed_write_is_tried_again_with_the_next_save() {
+        let flash = crate::registry::tests::Shared::new();
+        let kv = Mutex::new(Store::open(Box::new(flash.clone())).unwrap());
+        let mut e = Engine::new(MockTransport::default(), HubConfig::default(), Box::new(MemoryCatalog::default()));
+        e.on_device_joined(0x00124B0000000001, 0x1001, 1);
+        // Its values in JSON (stored compact by the next save), another
+        // device's to delete.
+        let key = "st/zb:00124b0000000001";
+        let json = br#"{"e":{},"lqi":201,"rssi":-40,"seen":1795829871268}"#;
+        kv::with(&kv, |s| s.put(key, json).and_then(|()| s.put("st/zb:00124b0000000002", b"{}"))).unwrap();
+        let mut lv = LastValues::default();
+        lv.load(&kv, &mut e, 0);
+        lv.note(&[HubEvent::DeviceRemoved("zb:00124b0000000002".into())], &e);
+        flash.fail_writes(true);
+        lv.flush(&kv, &e, 10, true);
+        assert_eq!(lv.errors, 2);
+        flash.fail_writes(false);
+        lv.flush(&kv, &e, 10 + SAVE_MS - 1, false);
+        assert_eq!(kv::with(&kv, |s| s.get(key)).as_deref(), Some(&json[..]), "not before the next save");
+        lv.flush(&kv, &e, 10 + SAVE_MS, false);
+        assert_eq!(kv::with(&kv, |s| s.get(key)).unwrap()[0], last::MAGIC);
+        assert!(kv::with(&kv, |s| s.get("st/zb:00124b0000000002")).is_none());
+        assert_eq!((lv.writes, lv.errors), (1, 2));
     }
 
     /// Last values in the JSON of a release before 0.5.0 are restored and
