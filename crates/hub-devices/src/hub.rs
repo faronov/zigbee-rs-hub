@@ -7,7 +7,7 @@
 //! the WebSocket layer ([`crate::api`]) turns into messages.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use serde_json::{Map, Value as J, json};
 
@@ -553,7 +553,11 @@ pub struct Hub<T: ZigbeeTransport> {
     pub(crate) next_ticket: u64,
     pub(crate) events: Vec<HubEvent>,
     schema_decoder: Option<Box<dyn SchemaDecoder>>,
-    pub(crate) schema_cache: BTreeMap<Vec<u8>, Arc<Definition>>,
+    /// Decoded self-descriptions by schema hash, shared by the devices
+    /// announcing it ([`Self::live_schema`]): the devices own them, an
+    /// entry outlives its last device only until the next purge
+    /// ([`Self::purge_schemas`]).
+    pub(crate) schema_cache: BTreeMap<Vec<u8>, Weak<Definition>>,
     pub(crate) gp: crate::gp::GpHubState,
     /// The GP frame being processed (for event `bindings` attributes).
     pub(crate) gp_last_frame: Option<(GpdId, u8, Vec<u8>)>,
@@ -2947,10 +2951,11 @@ impl<T: ZigbeeTransport> Hub<T> {
             }
             return;
         }
-        if let Some(frag) = self.schema_cache.get(&hash).cloned() {
-            let d = self.devices.get_mut(id).unwrap();
+        if let Some(frag) = self.schema_cache.get(&hash).and_then(Weak::upgrade) {
             d.cold.schema.hash = Some(hash);
             d.cold.schema.fragment = Some(frag);
+            d.cold.schema.drop_blob();
+            self.purge_schemas();
             self.resolve_device(id, now);
             if !was_configuring {
                 self.start_configure(id, now);
@@ -2966,8 +2971,11 @@ impl<T: ZigbeeTransport> Hub<T> {
             chunk_size: chunk,
             ..Default::default()
         };
-        if length.unwrap_or(0) == 0 || chunk.unwrap_or(0) == 0 {
-            d.cold.schema.error = Some("empty schema".into());
+        let begun = d.cold.schema.begin();
+        self.purge_schemas();
+        if let Err(e) = begun {
+            let d = self.devices.get_mut(id).unwrap();
+            d.cold.schema.error = Some(e);
             if !was_configuring {
                 self.start_configure(id, now);
             }
@@ -2980,18 +2988,23 @@ impl<T: ZigbeeTransport> Hub<T> {
         let Some(d) = self.devices.get_mut(id) else {
             return;
         };
+        // An answer of a read the device's interview no longer waits for.
+        if d.interview != InterviewStep::SchemaChunk(i) {
+            return;
+        }
         let data = recs
             .iter()
             .find(|r| r.attr == 0x0100 + i)
             .and_then(|r| r.value.as_ref())
             .and_then(|v| match &v.value {
-                ZclValue::Octets(b) => Some(b.clone()),
+                ZclValue::Octets(b) => Some(b.as_slice()),
                 _ => None,
             });
         let Some(data) = data else {
             d.cold.schema.retries += 1;
             if d.cold.schema.retries > 3 {
                 d.cold.schema.error = Some(format!("chunk {i} failed"));
+                d.cold.schema.drop_blob();
                 self.start_configure(id, now);
             } else {
                 self.interview_step(id, InterviewStep::SchemaChunk(i), now);
@@ -2999,55 +3012,31 @@ impl<T: ZigbeeTransport> Hub<T> {
             return;
         };
         d.cold.schema.retries = 0;
-        d.cold.schema.chunks.insert(i, data);
-        let total: usize = d.cold.schema.chunks.values().map(Vec::len).sum();
-        let len = usize::from(d.cold.schema.length.unwrap_or(0));
-        if total < len && i < 255 {
-            self.interview_step(id, InterviewStep::SchemaChunk(i + 1), now);
-            return;
-        }
-        let blob: Vec<u8> = d.cold.schema.chunks.values().flatten().copied().collect();
-        let deflated = d.cold.schema.format.is_some_and(|f| (f >> 4) & 0x03 == 1);
-        let result = (|| -> Result<Definition, String> {
-            if blob.len() != len {
-                return Err(format!("schema length {} != {len}", blob.len()));
+        let result = match d.cold.schema.push_chunk(i, data) {
+            Ok(false) => {
+                self.interview_step(id, InterviewStep::SchemaChunk(i + 1), now);
+                return;
             }
-            let cbor = if deflated {
-                miniz_oxide::inflate::decompress_to_vec_with_limit(&blob, 12 * 1024)
-                    .map_err(|e| format!("inflate: {e:?}"))?
-            } else {
-                blob.clone()
-            };
-            use sha2::Digest;
-            let h = sha2::Sha256::digest(&cbor);
-            if Some(&h[..8]) != d.cold.schema.hash.as_deref() {
-                return Err("schema hash mismatch".into());
+            Ok(true) => {
+                let blob = std::mem::take(&mut d.cold.schema.blob);
+                let deflated = d.cold.schema.format.is_some_and(|f| (f >> 4) & 0x03 == 1);
+                let hash = d.cold.schema.hash.as_deref().unwrap_or_default();
+                decode_schema(blob, deflated, hash, self.schema_decoder.as_deref())
             }
-            let dec = self
-                .schema_decoder
-                .as_ref()
-                .ok_or("no zdef schema decoder installed")?;
-            let mut frag = dec.decode(&cbor)?;
-            frag.source = LayerSource::SelfDescription;
-            frag.content_hash = Some(crate::expr::hex(&h));
-            Ok(frag)
-        })();
+            Err(e) => Err(e),
+        };
         let d = self.devices.get_mut(id).unwrap();
+        d.cold.schema.drop_blob();
         match result {
             Ok(frag) => {
                 let frag = Arc::new(frag);
+                d.cold.schema.fragment = Some(frag.clone());
                 if let Some(h) = d.cold.schema.hash.clone() {
-                    self.schema_cache.insert(h, frag.clone());
+                    self.cache_schema(h, &frag);
                 }
-                let d = self.devices.get_mut(id).unwrap();
-                d.cold.schema.fragment = Some(frag);
-                d.cold.schema.chunks.clear();
                 self.resolve_device(id, now);
             }
-            Err(e) => {
-                d.cold.schema.error = Some(e);
-                d.cold.schema.chunks.clear();
-            }
+            Err(e) => d.cold.schema.error = Some(e),
         }
         let configuring = matches!(self.devices[id].interview, InterviewStep::Done);
         if configuring {
@@ -3055,6 +3044,23 @@ impl<T: ZigbeeTransport> Hub<T> {
         } else {
             self.start_configure(id, now);
         }
+    }
+
+    /// The decoded fragment with this schema hash a device holds.
+    pub(crate) fn live_schema(&self, hash: &[u8]) -> Option<Arc<Definition>> {
+        self.schema_cache.get(hash).and_then(Weak::upgrade)
+    }
+
+    /// Lets devices announcing `hash` share `frag` while one holds it.
+    pub(crate) fn cache_schema(&mut self, hash: Vec<u8>, frag: &Arc<Definition>) {
+        self.purge_schemas();
+        self.schema_cache.insert(hash, Arc::downgrade(frag));
+    }
+
+    /// Forgets the fragments no device holds any more (replaced by a new
+    /// schema, their devices removed).
+    pub(crate) fn purge_schemas(&mut self) {
+        self.schema_cache.retain(|_, w| w.strong_count() > 0);
     }
 
     // ------------------------------------------------------------------
@@ -3666,6 +3672,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                     InterviewStep::SchemaHeader | InterviewStep::SchemaChunk(_) => {
                         if let Some(d) = self.devices.get_mut(id) {
                             d.cold.schema.error = Some("schema read timed out".into());
+                            d.cold.schema.drop_blob();
                         }
                         InterviewStep::Configure
                     }
@@ -4158,6 +4165,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         self.interview_quirks.retain(|x| x != id);
         self.notes.remove(id);
         self.defs.purge();
+        self.purge_schemas();
         self.emit(HubEvent::DeviceRemoved(id.to_string()));
     }
 
@@ -4333,6 +4341,38 @@ fn gp_step(d: &Device, step: InterviewStep) -> bool {
 /// The schema endpoint of a device (0xFC6B server).
 fn schema_endpoint(d: &Device) -> Option<u8> {
     d.ident().ep_with(Ep::SCHEMA)
+}
+
+/// Most bytes an inflated self-description may take (12.3 step 5).
+const SCHEMA_MAX_CBOR: usize = 12 * 1024;
+
+/// A self-description blob read from a device, inflated (`deflated`),
+/// checked against the first bytes of its SHA-256 (`hash`) and decoded.
+/// The blob is consumed: the compressed one is freed once inflated, the
+/// plain one is the CBOR decoded.
+pub(crate) fn decode_schema(
+    blob: Vec<u8>,
+    deflated: bool,
+    hash: &[u8],
+    dec: Option<&dyn SchemaDecoder>,
+) -> Result<Definition, String> {
+    let cbor = if deflated {
+        let cbor = miniz_oxide::inflate::decompress_to_vec_with_limit(&blob, SCHEMA_MAX_CBOR);
+        drop(blob);
+        cbor.map_err(|e| format!("inflate: {e:?}"))?
+    } else {
+        blob
+    };
+    use sha2::Digest;
+    let h = sha2::Sha256::digest(&cbor);
+    if h[..8] != *hash {
+        return Err("schema hash mismatch".into());
+    }
+    let dec = dec.ok_or("no zdef schema decoder installed")?;
+    let mut frag = dec.decode(&cbor)?;
+    frag.source = LayerSource::SelfDescription;
+    frag.content_hash = Some(crate::expr::hex(&h));
+    Ok(frag)
 }
 
 /// Whether the fingerprint field Basic attribute `attr` fills is known

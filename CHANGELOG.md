@@ -450,6 +450,16 @@ install instructions and the list of merged pull requests. A pre-release
   devices would fit 22 and 40), the no-PSRAM profile (SLZB-06) 24 (16). The lite
   edition's passive map and link history follow each image's limit (26,
   41). API answers, events and records are unchanged.
+- **zigbee-rs self-descriptions hold less RAM.** A device's schema
+  (cluster 0xFC6B) is read into one buffer of the size its header
+  declares, checked first (at most 12 KiB in 256 chunks); a chunk is kept
+  only if it is the next one and as long as the header says. The buffer
+  is decoded in place (it was copied twice: up to 3× the schema before
+  decoding) and freed, also when the read fails or times out (the device
+  stays on the generic and catalog layers). A decoded schema is kept only
+  while a device announces it: replaced by a firmware update or with its
+  devices removed it is freed (old versions were kept until a restart);
+  devices announcing the same schema, also restored at boot, share one.
 - Without PSRAM a device added while joining is open with less internal
   RAM free than `join_min_free` closes joining, as opening it would have
   been refused, with the event `join_closed` (topic `network`, `reason`
