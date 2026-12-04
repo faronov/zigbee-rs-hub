@@ -20,9 +20,10 @@ install instructions and the list of merged pull requests. A pre-release
     low), an invalid image flag, or protected sectors. It also checks the
     vector table and that the image is as large as the radio's flash.
   - The network is backed up and kept first. The CCFG's sector is erased
-    first and written last, the chip's CRC32 is compared with the image's,
-    and the kept network goes back onto the new firmware after the
-    restart.
+    first (the ROM then writes TI's default CCFG, which starts the
+    bootloader at every reset) and written last. The chip's CRC32 is
+    compared with the image's, and the kept network goes back onto the
+    new firmware after the restart.
   - The file streams from the browser onto the radio in 4 KiB pieces: a
     classic ESP32 without PSRAM holds a piece and the last sector, never
     the image. A stream cut short (a NACK, a CRC that differs, the page

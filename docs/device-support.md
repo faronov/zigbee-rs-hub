@@ -3827,7 +3827,10 @@ uploaded.
 
 A stream that fails after the erase (a NACK, a CRC that differs, no
 chunk for 60 s, `abort`, a power cut) leaves the radio in its ROM
-bootloader, which an erased CCFG starts at every reset: `begin` again
+bootloader. Once the CCFG's sector is erased, the ROM writes TI's
+default CCFG (the bootloader enabled, no valid image) and starts the
+bootloader at every reset. The only exposure is a power cut inside that
+sector's erase command. `begin` again
 with the same or another image (the kept network stays the one to
 restore; `update.phase` `interrupted` after a restart mid-flash). The NCP
 health watchdog leaves the radio alone while the job runs and during the

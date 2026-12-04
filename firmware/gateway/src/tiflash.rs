@@ -18,7 +18,9 @@
 //!    `ti_update`), borrows the UART from the backend (parked), resets the
 //!    radio into its ROM bootloader, syncs, identifies the chip (its flash
 //!    must be the image's size) and erases every sector, the CCFG's first:
-//!    from then on the radio starts its bootloader at every reset.
+//!    the ROM puts TI's default CCFG back (the bootloader enabled, the
+//!    image invalid), so from then on the radio starts its bootloader at
+//!    every reset.
 //! 2. `job.phase` `receiving`: `ncp/update/chunk` writes each chunk at
 //!    once, in order (runs of erased bytes skipped); the last sector waits
 //!    in RAM.
@@ -33,7 +35,8 @@
 //! client gone for 60 s, `ncp/update/abort`, a power cut) leaves the radio
 //! in its ROM bootloader with the UART parked: upload the image again (the
 //! kept network stays the one to restore). A boot that finds `flashing`
-//! calls it `interrupted`.
+//! calls it `interrupted`. The only exposure is a power cut inside the top
+//! sector's erase command itself, before the ROM has put the defaults back.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};

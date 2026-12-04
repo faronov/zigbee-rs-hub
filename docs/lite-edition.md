@@ -475,7 +475,7 @@ hardware). Choose the file and **Upload**:
   onto the radio. A radio that does not answer, such as a vendor's
   firmware the hub refuses, cannot be backed up. The page then asks
   before it writes anyway (`force`).
-- **Order**: every sector is erased, the CCFG's first. The image is
+- **Order**: every sector is erased, the CCFG's first (see below). The image is
   written as it uploads, in 4 KiB pieces (runs of 0xFF skipped). Nothing
   is staged: the ESP32 holds a piece and the last sector, never the
   image. The chip's CRC32 of everything but the last sector is compared
@@ -486,10 +486,17 @@ hardware). Choose the file and **Upload**:
   Keep the page open.
 - **When it fails** after the erase (a NACK, a CRC that differs, the page
   closed for 60 s, a power cut), the radio stays in its ROM bootloader.
-  An erased CCFG starts the bootloader at every reset, so the radio is
-  never left without a way in. Upload the image (or another one) again.
-  After a restart mid-flash, `ncp update` and the card say
-  `interrupted`.
+  Erasing the CCFG's sector makes the ROM write TI's default CCFG: the
+  bootloader enabled, the image flag invalid (SWCU185G §10.2.3.4,
+  SWRA466 Table 2-5). The ROM then starts the bootloader at every reset,
+  pin held or not, so the radio has a way in. Upload the image (or
+  another one) again. After a restart mid-flash, `ncp update` and the
+  card say `interrupted`.
+- **The one exposure** is a power cut inside the erase command of that
+  top sector, before the ROM has written the defaults back. That can
+  leave a CCFG with the bootloader disabled and no valid image, and the
+  radio then needs a JTAG probe. The command takes milliseconds, and it
+  is the first erase of the job.
 
 The hub's releases carry no TI firmware (TI's binary license, and no
 license on Tasmota's files): take the file from its source. The image

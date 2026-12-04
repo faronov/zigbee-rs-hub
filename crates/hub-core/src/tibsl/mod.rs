@@ -13,8 +13,11 @@
 //! - Every packet is answered with `0x00 0xCC` (ACK) or `0x00 0x33`
 //!   (NACK), leading zero bytes allowed; a command that returns data
 //!   sends a packet of its own after the ACK, which the host ACKs.
-//! - Words read with `MEMORY_READ` come little-endian, so does `CRC32`'s
-//!   answer; a command without an answer is checked with `GET_STATUS`.
+//! - Answers: `GET_CHIP_ID`'s and `CRC32`'s 4 bytes come MSB first
+//!   (SWCU185G §10.2.3.8: "returned as 4 bytes (MSB first) in a 6-byte
+//!   packet"); `MEMORY_READ` returns the memory's bytes as they are, so its
+//!   32-bit words are little-endian; `GET_STATUS` is one byte. A command
+//!   without an answer is checked with `GET_STATUS`.
 //!
 //! **Writing the flash** ([`prepare`], [`erase`], [`Writer`]): the image covers the
 //! whole flash, its last 88 bytes the CCFG (customer configuration: the
@@ -23,13 +26,18 @@
 //! keep the bootloader and the board's backdoor ([`Plan::check`]: a
 //! wrong pin or level would leave the radio unreachable from the host),
 //! the vector table must point into RAM and the image. Then the sector
-//! holding the CCFG is erased **first**: from then on the chip has no
-//! valid image and its ROM starts the bootloader at every reset, so a
-//! flash cut short (a power cut, a lost client) is always flashed again
-//! over the same UART. The other sectors follow, the image goes in in
-//! order (runs of erased bytes skipped), its CRC32 is compared with the
-//! chip's, and only then is the last sector written, CCFG last, and
-//! checked.
+//! holding the CCFG is erased **first**. The ROM bootloader reprograms an
+//! erased CCFG with TI's defaults (SWCU185G §10.2.3.4; SWRA466 Table 2-5):
+//! the bootloader enabled (`BOOTLOADER_ENABLE` 0xC5) and the image flag
+//! invalid. From then on the ROM starts the bootloader at every reset,
+//! with or without the backdoor pin, so a flash cut short (a power cut, a
+//! lost client) is flashed again over the same UART. The only exposure is
+//! the top sector's erase command itself: a power cut inside it can leave
+//! a CCFG that is neither the image's nor TI's defaults. The other sectors
+//! follow, the image goes in in order (runs of erased bytes skipped), its
+//! CRC32 is compared with the chip's, and only then is the last sector
+//! written, CCFG last, over TI's defaults (flash only clears bits), and
+//! its CRC32 checked: a CCFG that did not land as the image's is caught.
 /// Automatic baud-rate detection.
 pub const SYNC: [u8; 2] = [0x55, 0x55];
 /// Acknowledge.
@@ -588,14 +596,15 @@ impl<'p, P: Port + ?Sized> Bsl<'p, P> {
         Ok(())
     }
 
-    /// The chip's CRC32 of `size` bytes from `addr`.
+    /// The chip's CRC32 of `size` bytes from `addr` (zlib's; the answer
+    /// MSB first, SWCU185G §10.2.3.8).
     pub fn crc32(&mut self, addr: u32, size: u32) -> Result<u32, Error> {
         let mut out = [0; MAX_PACKET];
         let n = self.call(&Packet::crc32(addr, size), &mut out, CRC_MS)?;
         if n != 4 {
             return Err(Error::BadReply(cmd::CRC32));
         }
-        Ok(u32::from_le_bytes([out[0], out[1], out[2], out[3]]))
+        Ok(u32::from_be_bytes([out[0], out[1], out[2], out[3]]))
     }
 
     /// The bootloader resets the chip (into its image, when valid).
@@ -782,9 +791,10 @@ pub fn prepare<P: Port + ?Sized>(bsl: &mut Bsl<'_, P>, plan: &Plan) -> Result<Ch
     Ok(chip)
 }
 
-/// Every sector of `size` bytes erased, the CCFG's first: from then on the
-/// chip has no valid image and starts its ROM bootloader at every reset,
-/// until [`Writer::finish`] (`progress(done, total)` per sector).
+/// Every sector of `size` bytes erased, the CCFG's first. The ROM puts
+/// TI's default CCFG back (the bootloader enabled, the image invalid), so
+/// from then on the chip starts its ROM bootloader at every reset, until
+/// [`Writer::finish`] (`progress(done, total)` per sector).
 pub fn erase<P: Port + ?Sized>(bsl: &mut Bsl<'_, P>, size: u32, progress: &mut dyn FnMut(u32, u32)) -> Result<(), Error> {
     let sectors = size / SECTOR;
     bsl.sector_erase(size - SECTOR)?;
