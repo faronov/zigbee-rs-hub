@@ -16,43 +16,41 @@ ff931767df347a7bccd14b69602d4eb7841ef8503f771248b717f4554f63c6a2
 The private key is kept offline by the maintainer and never committed. A
 second key slot in the firmware is reserved for rotation.
 
-# Release manifest signing key
+# Release keys
 
-`release-manifest-ed25519.pub.pem` (not created yet) is the public half of
-the Ed25519 key that signs the `release-manifest.json` of the hub's
-releases (`hub-v*`, `.github/workflows/hub-release.yml`) and of zigbee-rs's
-NCP releases (`ncp-v*`, its `ncp-release.yml`): `release-manifest.json.sig`,
-made by `tools/sign-manifest.py` (here) and `esp_release.py sign-manifest`
-(zigbee-rs). `crates/hub-update/build.rs` reads this file (and
-`release-manifest-ed25519-2.pub.pem`, a rotation key) into
-`hub_update::release::RELEASE_KEYS`, which the S3's updater (safeboot,
-docs/safeboot.md) verifies signatures with. Without the file it reports
-releases as `unchecked`; with it a bad signature, an unknown key or a
-release without a signature is refused.
+`release-manifest-ed25519.pub.pem` (slot 0, the current key) and
+`release-manifest-ed25519-2.pub.pem` (slot 1, the next key, kept offline
+for a rotation) are the public halves of the Ed25519 release key that signs
+the `release-manifest.json` and the image statements (`image-signatures.json`)
+of the hub's releases (`hub-v*`) and of zigbee-rs's NCP releases (`ncp-v*`).
+Neither exists yet: the maintainer creates them
+([docs/release-signing.md](../docs/release-signing.md), checklist). The
+private keys are never committed and never leave the maintainer's machine
+except as the environment secret `RELEASE_MANIFEST_SIGNING_KEY` of the
+protected environment `release-signing`.
 
-Once, by the maintainer (the private key stays offline, never committed):
+`crates/hub-update/build.rs` compiles both files into every image
+(`hub_update::release::RELEASE_KEYS`): the updater checks online installs
+with them, the hub application the statements of uploads
+(`firmware/begin`, `ncp/update/begin`), and every updater image carries
+them in its trust marker (`release-images.py` checks it). A file missing
+leaves its slot empty; without both, images report `unchecked`.
+
+`hub-release.yml` refuses a production tag (`hub-vX.Y.Z`, `-rc.N`) without
+`release-manifest-ed25519.pub.pem`; only a `-dev.N` development build is
+published unsigned. The `sign` job verifies its signature with these files
+(the secret and the committed key must be one pair), and `publish` again.
+
+Get a key's id (signatures name it) and its raw hex (Home Assistant's
+anchor):
 
 ```sh
-openssl genpkey -algorithm ed25519 -out release-manifest-ed25519.pem
-gh secret set RELEASE_MANIFEST_SIGNING_KEY -R faronov/zigbee-rs-hub < release-manifest-ed25519.pem
-gh secret set RELEASE_MANIFEST_SIGNING_KEY -R faronov/zigbee-rs < release-manifest-ed25519.pem
-openssl pkey -in release-manifest-ed25519.pem -pubout -out keys/release-manifest-ed25519.pub.pem
-git add keys/release-manifest-ed25519.pub.pem   # commit it: the next build checks signatures
+python3 tools/sign-manifest.py --key-id --pubkey keys/release-manifest-ed25519.pub.pem
+python3 tools/sign-manifest.py --pubkey-hex --pubkey keys/release-manifest-ed25519.pub.pem
 ```
 
-The release workflow verifies its signature with this file and fails on
-a mismatch (the secret and the committed key must be one pair).
-
-**Unsigned releases for now.** Neither the key nor the secret exists yet:
-`hub-release.yml` has `ALLOW_UNSIGNED: "1"`, so a tagged release without
-them is published with warnings, its `release-manifest.json` carries
-`"signature": "unsigned"` and its notes say so (hub 0.5.0 is such a
-release). Its updater is built without a key and installs every release
-`unchecked`; the updater is never updated in the field, so **a unit whose
-updater was built without a key stays `unchecked` until the updater itself
-is reflashed over USB** (the web flasher's install or esptool's
-`zrh-safeboot-…` write, keeping `nvs` and `hubdata`) from a release built
-with the key. Once the key exists, set `ALLOW_UNSIGNED: "0"` (strict): a
-tagged release then fails without the committed public key or without the
-secret. Dry runs and CI only warn either way. Release both repositories
-once with the secret before shipping a hub with the key.
+**Updaters released before the key** (`zrh-safeboot` 0.1.0, hub 0.5.x)
+have no key and install releases `unchecked`; an updater is never updated
+in the field, so they keep doing so until reflashed over USB from a signed
+release (the web flasher's Update keeps `nvs` and `hubdata`).
+`firmware/status` `trust.updater` says `keyless` for them.

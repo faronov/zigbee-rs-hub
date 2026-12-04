@@ -37,7 +37,12 @@ were made from (`zigbee-rs-hub-<version>-elf.tar.zst`: a crash report's
 ELF SHA-256 names its file in ELF-SHA256SUMS, to decode its backtrace and
 core dump). Then `release-manifest.json` and `SHA256SUMS` for the GitHub
 release (with --unsigned the manifest says `"signature": "unsigned"`: no
-`release-manifest.json.sig` will follow). The manifest format is the web flasher's input,
+`release-manifest.json.sig` will follow). The manifest names the release's
+`channel` (`stable`; `prerelease` for `-rc.N` and the like; `dev` for a
+`-dev.N` development build, never signed) and `trust.release_keys`: the ids
+of the release keys in `keys/` that every image of it checks signatures
+with (docs/release-signing.md); every updater image must carry them in its
+trust marker (`hub_update::release::TRUST_MARKER`, checked here). The manifest format is the web flasher's input,
 shared with zigbee-rs (book: Getting Started / Web Flasher); a board with
 `"web_install": false` is listed by the flasher, never installed with ESP
 Web Tools (whose erase option would wipe the dongle's stock firmware).
@@ -54,12 +59,14 @@ Web Tools (whose erase option would wipe the dongle's stock firmware).
     tools/release-images.py ... --boards gw90     # the AVATTO GW90-TI only (CI's dry run)
     tools/release-images.py ... --pr2             # also the ZBBridge-PR2 (built into target-pr2/, its updater into target-safeboot-pr2/)
     tools/release-images.py ... --boards pr2      # the ZBBridge-PR2 only (CI's dry run)
-    tools/release-images.py ... --unsigned        # a release without a signature (hub-release.yml ALLOW_UNSIGNED)
+    tools/release-images.py ... --unsigned        # a release without a signature (a -dev.N development build, dry runs)
+    tools/release-images.py --add-linux linux --version 0.6.0 --out dist  # the Linux binaries into the set (hub-release.yml assemble)
 """
 
 from __future__ import annotations
 
 import argparse
+import base64
 import datetime
 import glob
 import hashlib
@@ -386,6 +393,92 @@ class ReleaseError(Exception):
     pass
 
 
+# The release keys (docs/release-signing.md): slot 0 the current key, slot 1 the next one
+# (crates/hub-update/build.rs reads the same files).
+KEY_FILES = ("keys/release-manifest-ed25519.pub.pem", "keys/release-manifest-ed25519-2.pub.pem")
+SPKI_ED25519 = bytes.fromhex("302a300506032b6570032100")
+# hub_update::release: the trust marker in the updater's custom app description.
+TRUST_OFFSET = 24 + 8 + 256
+TRUST_MAGIC = b"ZRH-TRUST/1\n"
+TRUST_LEN = 12 + 4 + 64
+
+
+def release_keys(root: Path = ROOT) -> list[bytes | None]:
+    """The raw public keys of `keys/` per slot (`None`: no file)."""
+    out = []
+    for name in KEY_FILES:
+        path = root / name
+        if not path.exists():
+            out.append(None)
+            continue
+        body = "".join(l for l in path.read_text().splitlines() if not l.startswith("-----"))
+        der = base64.b64decode(body)
+        if len(der) != 44 or not der.startswith(SPKI_ED25519):
+            raise ReleaseError(f"{name}: not an Ed25519 public key (openssl pkey -pubout)")
+        out.append(der[12:])
+    return out
+
+
+def key_id(raw: bytes) -> str:
+    return hashlib.sha256(raw).digest()[:8].hex()
+
+
+def trust_marker(image: bytes) -> list[bytes | None] | None:
+    """The release keys an app image's trust marker names (slot 0, slot 1); `None`: no marker."""
+    m = image[TRUST_OFFSET:TRUST_OFFSET + TRUST_LEN]
+    if len(m) < TRUST_LEN or m[:12] != TRUST_MAGIC:
+        return None
+    return [m[16 + 32 * i:48 + 32 * i] if m[12] & (1 << i) else None for i in range(2)]
+
+
+def check_trust(name: str, image: bytes, keys: list[bytes | None]) -> None:
+    """An updater image carries the trust marker of `keys` (those of keys/): it checks signatures with them."""
+    found = trust_marker(image)
+    if found is None:
+        raise ReleaseError(f"{name}: no trust marker at 0x{TRUST_OFFSET:X} (the updater's .rodata_custom_desc)")
+    if found != keys:
+        ids = lambda ks: [key_id(k) if k else None for k in ks]
+        raise ReleaseError(f"{name}: its trust marker names keys {ids(found)}, keys/ has {ids(keys)}")
+
+
+# The Linux binaries (hub-release.yml jobs linux and linux-mips): the tier-2 ones are required.
+LINUX_ARCHES = {"x86_64": True, "aarch64": True, "armv7": True, "mips": False, "mipsel": False}
+
+
+def add_linux(out: Path, linux: Path, version: str) -> list[str]:
+    """The Linux binaries of `linux/` (`zigbee-rs-hub-<arch>`) into the release set `out/`: copied as
+    `zigbee-rs-hub-<version>-linux-<arch>`, listed in the manifest's `extra_files` (so its signature and
+    the image statements cover them) and in SHA256SUMS. The architectures added."""
+    manifest = out / "release-manifest.json"
+    m = json.loads(manifest.read_text())
+    if m.get("version") != version:
+        raise ReleaseError(f"{manifest} is for {m.get('version')}, not {version}")
+    added = []
+    for arch, required in LINUX_ARCHES.items():
+        src = linux / f"zigbee-rs-hub-{arch}"
+        if not src.is_file():
+            if required:
+                raise ReleaseError(f"no {arch} binary ({src})")
+            continue
+        dst = out / f"zigbee-rs-hub-{version}-linux-{arch}"
+        dst.write_bytes(src.read_bytes())
+        dst.chmod(0o755)
+        m.setdefault("extra_files", []).append({"role": f"Linux {arch} static binary", **file_entry(dst, None)})
+        added.append(arch)
+    manifest.write_text(json.dumps(m, indent=2) + "\n")
+    names = sorted(p.name for p in out.iterdir() if p.is_file() and p.name != "SHA256SUMS")
+    (out / "SHA256SUMS").write_text("".join(f"{sha256(out / n)}  {n}\n" for n in names))
+    return added
+
+
+def channel(version: str) -> str:
+    """`stable`, `prerelease` (`-rc.1`, `-beta.2`) or `dev` (`-dev.1`: a development build, never signed)."""
+    pre = version.partition("-")[2]
+    if not pre:
+        return "stable"
+    return "dev" if pre.split(".")[0].startswith("dev") else "prerelease"
+
+
 def run(*cmd: str, env: dict | None = None) -> None:
     print("+", " ".join(cmd), flush=True)
     subprocess.run(cmd, check=True, cwd=ROOT, env={**os.environ, **(env or {})})
@@ -559,6 +652,7 @@ def build_safeboot(out: Path, flash_size: str, slot: int) -> tuple[Path, str, Pa
         raise ReleaseError("zrh-safeboot carries a build time: CONFIG_APP_COMPILE_TIME_DATE must stay off")
     if ANY_BUILD_MARKER.search(data):
         raise ReleaseError("the updater image carries a tbr-hub build marker")
+    check_trust(image.name, data, release_keys())
     return image, version, elf
 
 
@@ -914,6 +1008,7 @@ def build_lite_safeboot(out: Path, slot: int) -> tuple[Path, str, Path]:
              "MAX_APP_BYTES": str(slot), "TARGET_DIR": str(ROOT / SAFEBOOT_TARGET)})
     data = image.read_bytes()
     check_lite_app(data, "zrh-safeboot", version)
+    check_trust(image.name, data, release_keys())
     if app_build_time(data):
         raise ReleaseError("zrh-safeboot (lite) carries a build time: CONFIG_APP_COMPILE_TIME_DATE must stay off")
     return image, version, elf
@@ -1102,6 +1197,7 @@ def build_zbbp(version: str, out: Path, target: str = ZBBP_TARGET) -> tuple[dict
         env={"CHIP": "esp32", "FLASH_SIZE": LITE_HEADER["flash_size"], "FLASH_FREQ": LITE_HEADER["flash_freq"],
              "MAX_APP_BYTES": str(sb_slot), "TARGET_DIR": str(ROOT / ZBBP_SAFEBOOT_TARGET)})
     check_lite_app(safeboot.read_bytes(), "zrh-safeboot", sb_version)
+    check_trust(safeboot.name, safeboot.read_bytes(), release_keys())
     if app_build_time(safeboot.read_bytes()):
         raise ReleaseError("zrh-safeboot (zbbp) carries a build time: CONFIG_APP_COMPILE_TIME_DATE must stay off")
     app = out / f"{stem}-app.bin"
@@ -1522,6 +1618,8 @@ def main() -> None:
                         help=f"the cargo target dir of the zrh-pr2 build (default {PR2_TARGET}/)")
     parser.add_argument("--pr2-safeboot-target", default=PR2_SAFEBOOT_TARGET,
                         help=f"the cargo target dir of its updater (default {PR2_SAFEBOOT_TARGET}/)")
+    parser.add_argument("--add-linux", metavar="DIR",
+                        help="only add the Linux binaries of DIR to the release set in --out (manifest, SHA256SUMS)")
     parser.add_argument("--unsigned", action="store_true",
                         help='mark the manifest "signature": "unsigned" (the release gets no release-manifest.json.sig)')
     args = parser.parse_args()
@@ -1534,6 +1632,14 @@ def main() -> None:
     if args.list_elfs:
         for chip, elf in hub_elfs(tbr, donglem, args.zbbp_target if zbbp else None, args.pr2_target if pr2 else None):
             print(chip, elf.relative_to(ROOT))
+        return
+    if args.add_linux:
+        if args.version is None or args.out is None:
+            parser.error("--add-linux needs --version and --out")
+        try:
+            print("Linux binaries added: " + ", ".join(add_linux(Path(args.out), Path(args.add_linux), args.version)))
+        except (ReleaseError, OSError, ValueError) as error:
+            sys.exit(f"release-images: {error}")
         return
     missing = [f"--{k}" for k in ("version", "tag", "commit", "out") if getattr(args, k) is None]
     if missing:
@@ -1603,6 +1709,7 @@ def main() -> None:
             "tag": args.tag,
             "version": args.version,
             "prerelease": "-" in args.version,
+            "channel": channel(args.version),
             "commit": args.commit,
             "build_id": args.commit[:16],
             "date": args.date or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -1611,6 +1718,7 @@ def main() -> None:
             "toolchain": json.loads(args.toolchain),
             "extra_files": extra_files,
             "boards": boards,
+            "trust": {"release_keys": [key_id(k) for k in release_keys() if k]},
         }
         if args.unsigned:
             manifest["signature"] = "unsigned"

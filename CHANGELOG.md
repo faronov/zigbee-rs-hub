@@ -10,6 +10,34 @@ install instructions and the list of merged pull requests. A pre-release
 
 ### New
 
+- **Signed releases, checked against keys the hub already has**
+  ([docs/release-signing.md](docs/release-signing.md)). A production tag
+  (`hub-vX.Y.Z`, `-rc.N`) now fails without the release key; the signing
+  runs in the protected environment `release-signing` with a required
+  reviewer, and the result is verified with the committed public keys
+  before anything is published. Only a `-dev.N` tag publishes an unsigned
+  build, titled and marked as a development build; nothing offers it as an
+  update. The manifest's signature covers the Linux binaries too.
+  - **Uploads say where they came from.** `firmware/begin` (Dongle Max,
+    SLZB-06) and `ncp/update/begin` (the H2, the MG24, the lite edition's TI
+    radio) take the file's signed release statement (`release`, from the
+    release's new `image-signatures.json`). The hub checks it against the
+    release keys compiled in before it writes anything. Answers and stored
+    images say `authenticity`: `verified`, `unchecked` (no key in this
+    image) or `unauthenticated` (a local upload: still accepted). The web
+    UI passes the statements from the web flasher's `releases.json` and
+    shows the verdict.
+  - **The updater names its keys.** `zrh-safeboot` 0.2.0 carries a trust
+    marker the hub reads; `firmware/status` `trust` says whether the
+    updater checks signatures (`keyed`) or not (`keyless`: the 0.1.0
+    updaters of 0.5.x, which only a USB reflash replaces; the web flasher's
+    Update keeps settings and the network). The web UI and the updater's
+    page say so; uploads are labelled `unauthenticated`.
+  - API 1.12, additive: `release` in `firmware/begin` and
+    `ncp/update/begin`; `authenticity`, `release`, `key_id` in their
+    answers and in `ncp/update/status` `image`; `firmware/status` `trust`,
+    `ready_authenticity`; the updater's `/status` `keys`.
+
 - **The setup access point is a captive portal** (every image with one:
   the lite edition, the AVATTO GW90-TI, the Zigbee Bridge Pro, the Dongle
   Max, the Thread BR board): a phone that joins `zrh-<board>-XXXX` shows

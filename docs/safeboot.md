@@ -187,14 +187,24 @@ NVS, so a reset starts it again.
   (`crates/hub-update/certs/`, shared with the hubs' own catalog download; loaded into esp-tls's global CA store; no
   ESP-IDF bundle in the image), and the release
   manifest's Ed25519 signature against `keys/release-manifest-ed25519.pub.pem`
-  (compiled in; keys/README.md). An updater with a key refuses an unsigned
-  release, a bad signature and an unknown key; without a key releases are
-  `unchecked` and the page says so. Releases are unsigned for now (0.5.0:
-  `ALLOW_UNSIGNED` in hub-release.yml, the manifest's `"signature":
-  "unsigned"`), so the released updaters have no key; an updater is never
-  updated in the field, so a unit stays `unchecked` until its updater is
-  reflashed over USB from a release with the key. With `ALLOW_UNSIGNED`
-  off, a tagged release fails without the committed key.
+  (compiled in, slot 0, and `-2.pub.pem`, the next key, slot 1;
+  [release-signing.md](release-signing.md)). An updater with a key refuses
+  an unsigned release, a bad signature and an unknown key; without a key
+  releases are `unchecked` and the page says so. Production releases are
+  signed (a production tag fails without the key); only `-dev.N`
+  development builds are unsigned. **An updater is never updated in the
+  field**: the 0.1.0 updaters (hub 0.5.x) have no key and stay
+  `unchecked` until reflashed over USB from a signed release (the web
+  flasher's Update, which keeps `nvs` and `hubdata`). The updater names
+  its keys in a **trust marker** (ESP-IDF's custom app description, right
+  after `esp_app_desc_t`, `hub_update::release::TRUST_OFFSET`; `GET
+  /status` `keys`); the hub reads it from `factory` and reports
+  `firmware/status` `trust` (`updater`: `keyed`, `keyless`,
+  `other_keys`), which the web UI and Home Assistant show.
+- **Uploads are local**: `POST /upload` and the USB console take any image
+  for this board (the API token or physical access authorizes them);
+  `/status` says `signature: unauthenticated` for them. That is the
+  offline and recovery path, kept on every updater.
 - **Size:** the manifest is read up to 256 KiB (about 31 KB today), the
   signature 4 KiB.
 
@@ -219,7 +229,7 @@ NVS, so a reset starts it again.
 | Request | Token | What |
 |---|---|---|
 | `GET /` | no | the updater's page (state, progress, upload, install, boot) |
-| `GET /status` | no | JSON: `mode` = `safeboot`, `safeboot` (version), `board`, `app` {`version`, `state`: `valid`, `trial`, `not_confirmed`, `empty`}, `request`, `good`, `plan`, `state` (`idle`, `waiting`, `checking`, `retrying`: an attempt failed and the next starts in a minute, an upload or a boot may take over; `writing`, `rebooting`, `failed`), `message`, `done`/`total` (bytes), `release`, `signature`, `network`, `online` (false: no TLS root loaded, online install unavailable, the page says so and `POST /install` answers 503; uploads work), `failed_runs` (`sb/fails`), `idle_exit_s` (null when it will not boot the hub; longer after failed runs), `uptime_s` |
+| `GET /status` | no | JSON: `mode` = `safeboot`, `safeboot` (version), `keys` (the ids of its release keys; empty: keyless), `board`, `app` {`version`, `state`: `valid`, `trial`, `not_confirmed`, `empty`}, `request`, `good`, `plan`, `state` (`idle`, `waiting`, `checking`, `retrying`: an attempt failed and the next starts in a minute, an upload or a boot may take over; `writing`, `rebooting`, `failed`), `message`, `done`/`total` (bytes), `release`, `signature`, `network`, `online` (false: no TLS root loaded, online install unavailable, the page says so and `POST /install` answers 503; uploads work), `failed_runs` (`sb/fails`), `idle_exit_s` (null when it will not boot the hub; longer after failed runs), `uptime_s` |
 | `POST /upload` | yes | an image (above) |
 | `POST /install[?tag=hub-v…]` | yes | the release from GitHub (default: the request's tag, else the newest) |
 | `POST /boot` | yes | boot the hub (its slot must hold a valid image) |
