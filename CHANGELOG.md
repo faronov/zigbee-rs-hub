@@ -80,8 +80,9 @@ install instructions and the list of merged pull requests. A pre-release
   the previous build): S3 4 MB −13 824 B (quad; 34 032 B left in its
   2 944 KiB slot), 8 MB and devtools −19.2 KB, the updater −11 200 B (S3;
   40 336 B left) and −13 968 B (classic ESP32), Dongle Max −15.8 KB,
-  SLZB-06 −33.2 KB, lite −10.5 KB, lite-znp −10.4 KB; 270–490 B less
-  static internal RAM in each. tbr-bridge is unchanged.
+  SLZB-06 −33.2 KB, lite −10.5 KB, lite-znp −10.4 KB. Static internal
+  RAM in each: DRAM 270–490 B and IRAM 296–1 100 B less. tbr-bridge is
+  unchanged.
 
 - **The Zigbee OTA server writes its JSON as text** (images with OTA: the
   8 MB S3, the Dongle Max, the SLZB-06, the lite edition): the `ota/*`

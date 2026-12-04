@@ -146,7 +146,7 @@ updater's size for every run.
 | `zrh-slzb06` (the closest 16 MB image, main d8eacea) | 3 344 000 | −394 880 | −525 952 |
 | **`zrh-lite`** (ZRHP; #168 on main 2e8a19e) | **2 709 104** | **240 016** | **108 944** |
 | **`zrh-lite-znp`** (ZNP; #168 on main 2e8a19e) | **2 670 064** | **279 056** | **147 984** |
-| `zrh-safeboot` (the updater for the classic ESP32) | 874 736 | 42 768 | |
+| `zrh-safeboot` (the updater for the classic ESP32) | 860 800 | 56 704 | |
 
 CI builds with the network health and its extras
 ([network-health.md](network-health.md): about 32 KB per image; main 2e8a19e: 2 677 264 and 2 638 272 B) and the
