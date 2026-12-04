@@ -98,6 +98,8 @@ pub mod slots;
 pub mod uart;
 #[cfg(feature = "self-update")]
 pub mod update;
+#[cfg(feature = "ti-bsl")]
+pub mod tiflash;
 #[cfg(feature = "zrhp")]
 pub mod zrhp;
 #[cfg(feature = "znp")]

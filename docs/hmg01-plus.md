@@ -158,6 +158,13 @@ radio (or `zrh-lite-znp` with the zigbee-rs NCP) starts, finds no NCP it
 speaks and says so (`hub`, `ncp`); flash the other image or the other
 radio firmware.
 
+**Later, from the hub itself:** once the hub runs, Settings › Zigbee
+radio firmware writes a radio firmware file (Koenkk's `.hex`, or a
+whole-flash `.bin`) through the radio's ROM bootloader (GPIO32 → DIO_15).
+No XZG or USB mode is needed. It refuses an image whose bootloader pin
+is not DIO_15 low, and keeps and restores the network.
+[lite-edition.md](lite-edition.md#flashing-the-radio-from-the-hub).
+
 ## 3. The ESP32: the hub's lite edition
 
 **From the browser:** the web flasher's HMG-01 Plus entries

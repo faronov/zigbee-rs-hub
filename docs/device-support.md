@@ -3808,6 +3808,34 @@ Differences of the Thread BR board's H2:
 | NCP health watchdog (14.6) | held while the updater has the UART and during the restore | held from `ncp/update/start` until the hub restarts on the new firmware, while the link stays parked (the H2 in its ROM loader) and during the kept network's restore |
 | `ncp/backend/set` | `auto`, `ezsp`, `zrhp` | `unsupported` (ZRHP only) |
 
+**The lite edition's TI radio** (HMG-01 Plus, Zigbee Bridge Pro: a
+CC26x2/CC13x2 through its ROM serial bootloader; API 1.11, additive):
+`ncp/update/status` says `mode: "stream"`, the board's bootloader entry
+(`backdoor` {`dio`, `level`}) and `chip` (`CC26xx/CC13xx`, with its flash
+size once `ncp bsl` or an update has read it). Nothing is staged (a
+classic ESP32 without PSRAM): the image goes onto the radio while it is
+uploaded.
+
+| Request | Fields | What happens |
+|---|---|---|
+| `ncp/update/begin` | `confirm: true`, `size` (the radio's whole flash: a multiple of 8 KiB, at most 1 MiB), `sha256` (hex) or `crc32` (number; zlib's, of the whole image), `head` (its first 8 bytes, hex: stack pointer and reset vector), `ccfg` (its last 88 bytes, hex); optional `force` (flash without a backup when none can be made), `restore` (default true) | the plan checked before anything (`unsupported` otherwise): a vector table in RAM and flash, the CCFG's bootloader and its backdoor enabled, the backdoor on the board's pin and level (refusing an image that would lock the hub out of the bootloader), `IMAGE_VALID_CONF` 0, no write or erase protection. Then a job: the network backed up and kept (as for the MG24), the UART borrowed from the backend, the radio reset into its bootloader (sync, chip ID; its flash must be `size`), every sector erased, the CCFG's first; `job.phase` becomes `receiving` |
+| `ncp/update/chunk` | `offset` (in order from 0), `data` (base64, at most `chunk`, 4 096 B) | written at once (runs of 0xFF skipped); the last 8 KiB sector waits in RAM. A NACK or a failed write aborts the job |
+| `ncp/update/end` | | every byte in and the digest good: the chip's CRC32 of the body compared, the last sector (the CCFG) written and its CRC32 compared, the radio reset into its new firmware, the hub restarted; the kept network restored onto the new firmware once its session is up (`restore`, `restore_message`) |
+| `ncp/update/abort` | | the stream given up (the radio waits in its bootloader) |
+| `ncp/update/start` | | `unsupported` (stream mode) |
+| `ncp/update/restore`, `ncp/update/reset` | `confirm: true` | as on the Dongle Max |
+
+A stream that fails after the erase (a NACK, a CRC that differs, no
+chunk for 60 s, `abort`, a power cut) leaves the radio in its ROM
+bootloader. Once the CCFG's sector is erased, the ROM writes TI's
+default CCFG (the bootloader enabled, no valid image) and starts the
+bootloader at every reset. The only exposure is a power cut inside that
+sector's erase command. `begin` again
+with the same or another image (the kept network stays the one to
+restore; `update.phase` `interrupted` after a restart mid-flash). The NCP
+health watchdog leaves the radio alone while the job runs and during the
+restore. `ncp update` on the console prints the last update.
+
 A Home Assistant client that knows the Dongle Max's flow drives the H2 the
 same way once it picks the H2's file (`boards[id=thread-br-h2-ncp]
 .files.app` of a zigbee-rs `ncp-v*` release instead of the Dongle-M's

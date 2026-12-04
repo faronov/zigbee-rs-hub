@@ -8,6 +8,37 @@ install instructions and the list of merged pull requests. A pre-release
 
 ## Unreleased
 
+- **The lite edition's hub flashes its TI radio itself** (HMG-01 Plus,
+  Zigbee Bridge Pro; untested on hardware): Settings › Zigbee radio
+  firmware takes an Intel HEX file or a whole-flash `.bin` and writes it
+  through the radio's TI ROM serial bootloader (the cc2538-bsl protocol,
+  `hub_core::tibsl`). No USB or Tasmota step is needed to change the
+  radio's firmware any more.
+  - Before anything is written, the hub refuses an image whose CCFG would
+    lock it out: the bootloader or its backdoor disabled, or another pin
+    or level than the board's (HMG-01 Plus DIO_15 low, Bridge Pro DIO_8
+    low), an invalid image flag, or protected sectors. It also checks the
+    vector table and that the image is as large as the radio's flash.
+  - The network is backed up and kept first. The CCFG's sector is erased
+    first (the ROM then writes TI's default CCFG, which starts the
+    bootloader at every reset) and written last. The chip's CRC32 is
+    compared with the image's, and the kept network goes back onto the
+    new firmware after the restart.
+  - The file streams from the browser onto the radio in 4 KiB pieces: a
+    classic ESP32 without PSRAM holds a piece and the last sector, never
+    the image. A stream cut short (a NACK, a CRC that differs, the page
+    closed, a power cut) leaves the radio in its ROM bootloader. Upload
+    the image again.
+  - API 1.11, additive: `ncp/update/status` `mode: "stream"` and
+    `backdoor`; `ncp/update/begin` with `head`, `ccfg` and `sha256` or
+    `crc32`; then `chunk` and `end`. The console's `ncp update` shows the
+    last update. The web UI's code for it is a module loaded on use
+    (gateway images only). The web UI's total budget goes from 68 to
+    72 KiB.
+  - The hub does not ship TI firmware: get the file from its source
+    (Koenkk's Z-Stack builds; Tasmota's for the Bridge Pro).
+    [docs/lite-edition.md](docs/lite-edition.md#radio-firmware).
+
 - **SONOFF Zigbee Bridge Pro (untested board profile)**: `zrh-zbbp`, the
   lite edition's ZNP image built with PSRAM support, for the ZBBridge-P.
   The board has an ESP32-D0WD-V3, 2 MB of PSRAM on GPIO18/GPIO5, 4 MB of
@@ -20,7 +51,8 @@ install instructions and the list of merged pull requests. A pre-release
   - The release lists it with manual steps: there is no USB bridge on the
     board, so it is installed with an adapter on header J3.
   - The radio needs a Z-Stack 3.x.0 coordinator such as Tasmota's
-    `SonoffZBPro_coord_20240710.hex`, flashed through Tasmota.
+    `SonoffZBPro_coord_20240710.hex`, flashed from the hub's web UI (the entry
+    above) or through Tasmota.
   - The ZNP backend refuses a Z-Stack that reports no build revision (none,
     or 0), naming the fix. Before, it ran with the old builds' warning.
     SONOFF's own radio firmware on the Bridge Pro reports MT 2.7.11 with

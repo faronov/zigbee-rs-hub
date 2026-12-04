@@ -111,6 +111,8 @@ const HELP_NCP: &str = "\
 const HELP_BSL: &str = "\
   ncp bsl              reset the radio into its TI ROM bootloader, read its chip\r
                        ID, flash size and IEEE address, reset it back (read only)\r
+  ncp update           the radio's last firmware update (Settings › Zigbee\r
+                       radio firmware; ncp/update/*)\r
 ";
 #[cfg(not(feature = "ti-bsl"))]
 const HELP_BSL: &str = "";
@@ -326,6 +328,8 @@ fn command(words: &[&str]) -> String {
         }
         #[cfg(feature = "ti-bsl")]
         ["ncp", "bsl"] => crate::bsl::probe(),
+        #[cfg(all(feature = "ti-bsl", not(feature = "ezsp")))]
+        ["ncp", "update"] => crate::tiflash::status_text(),
         #[cfg(not(esp_idf_spiram))]
         ["wifi", v @ ("on" | "off")] => stored(net::set_wifi_enabled(*v == "on"), &format!("Wi-Fi {v}")),
         #[cfg(not(esp_idf_spiram))]

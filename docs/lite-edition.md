@@ -85,7 +85,7 @@ layout, safeboot) is the same in both.
 | Device records of releases before 0.5.0 (JSON) | **not read**: compact records only (the gateway feature `json-migration` is off: the snapshots' serde readers, ~63 KB) | read and stored compact (`json-migration`, in the default features) |
 | TLS (online update checks, downloads) | **no**: the web UI and Home Assistant check for releases, the updater downloads them | the hub's own |
 | Firmware updates (`firmware/*`) | through its **updater** in `factory` ([Updates](#updates)): an upload or the signed release, on trial | A/B slots |
-| NCP firmware update | not yet (`ncp bsl` identifies the radio's ROM bootloader, read only) | MG24 through its Gecko bootloader |
+| NCP firmware update | the TI radio through its ROM bootloader, streamed from the web UI (an Intel HEX or whole-flash `.bin`, its CCFG checked against the board's bootloader pin first; [Radio firmware](#radio-firmware)) | MG24 through its Gecko bootloader |
 | Network | Ethernet **or** Wi-Fi, one at a time | Ethernet, Wi-Fi fallback, both kept |
 | Remote radio, EZSP, developer console | no | features |
 
@@ -449,8 +449,59 @@ In the hub: `ncp bsl` on the console resets the radio with its backdoor
 (GPIO32 → DIO15) held, syncs with the TI ROM bootloader over the NCP UART,
 reads the chip ID, flash size, wafer ID and IEEE address, and resets the
 radio back into its firmware (`hub/system` `ncp_bsl` keeps the result).
-Read only. Flashing the NCP from the hub (streamed from a client in
-pieces, the CCFG sector last, `hub_core::tibsl`) is the next step.
+Read only.
+
+### Flashing the radio from the hub
+
+Settings › **Zigbee radio firmware** writes a new radio firmware through
+the same ROM bootloader (`ncp/update/*` in stream mode,
+`firmware/gateway/src/tiflash.rs`, `hub_core::tibsl`; untested on
+hardware). Choose the file and **Upload**:
+
+- **The file**: an Intel HEX file (`.hex`, as Koenkk's Z-Stack builds come)
+  or a whole-flash `.bin`. It must cover the radio's whole flash up to its
+  CCFG, the last 88 bytes: 704 KiB on the HMG-01 Plus's CC2652P7, 352 KiB
+  on the Bridge Pro's CC2652P1F. The page fills the gaps between a HEX
+  file's records with 0xFF and checks its checksums and end record.
+- **Refused before anything happens**: a CCFG that disables the ROM
+  bootloader or its backdoor, or names another pin or level than the
+  board's (DIO_15 low on the HMG-01 Plus, DIO_8 low on the Bridge Pro). The
+  hub could not enter the bootloader again after such an image. Also
+  refused: an invalid image flag, protected sectors, a vector table that
+  is not one, and an image larger or smaller than the radio's flash (read
+  from the chip after the bootloader entry, before the erase).
+- **The network**: backed up and kept first, as for the Dongle Max's MG24.
+  After the restart on the new firmware (whose NV is empty), it goes back
+  onto the radio. A radio that does not answer, such as a vendor's
+  firmware the hub refuses, cannot be backed up. The page then asks
+  before it writes anyway (`force`).
+- **Order**: every sector is erased, the CCFG's first (see below). The image is
+  written as it uploads, in 4 KiB pieces (runs of 0xFF skipped). Nothing
+  is staged: the ESP32 holds a piece and the last sector, never the
+  image. The chip's CRC32 of everything but the last sector is compared
+  with the image's. The last sector (the CCFG) is written last and its
+  CRC32 compared. Then the radio is reset into the new firmware and the
+  hub restarts.
+- **Time**: about a minute for 352 KiB and two for 704 KiB at 115 200 Bd.
+  Keep the page open.
+- **When it fails** after the erase (a NACK, a CRC that differs, the page
+  closed for 60 s, a power cut), the radio stays in its ROM bootloader.
+  Erasing the CCFG's sector makes the ROM write TI's default CCFG: the
+  bootloader enabled, the image flag invalid (SWCU185G §10.2.3.4,
+  SWRA466 Table 2-5). The ROM then starts the bootloader at every reset,
+  pin held or not, so the radio has a way in. Upload the image (or
+  another one) again. After a restart mid-flash, `ncp update` and the
+  card say `interrupted`.
+- **The one exposure** is a power cut inside the erase command of that
+  top sector, before the ROM has written the defaults back. That can
+  leave a CCFG with the bootloader disabled and no valid image, and the
+  radio then needs a JTAG probe. The command takes milliseconds, and it
+  is the first erase of the job.
+
+The hub's releases carry no TI firmware (TI's binary license, and no
+license on Tasmota's files): take the file from its source. The image
+must match the hub image: Z-Stack for `zrh-lite-znp` and `zrh-zbbp`, the
+zigbee-rs NCP for `zrh-lite`.
 
 ## Updates
 
