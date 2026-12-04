@@ -23,15 +23,17 @@
 //!    panic ([`esp`]);
 //! 3. the NCP UART at the profile's rate ([`uart`]) and an MG24 reset into
 //!    its application;
-//! 4. the hub ([`hub`]): on a remote radio over TCP ([`radio`]: the MG24
-//!    held in reset), or the backend chosen ([`ncp`]: the setting, or the
-//!    MG24 asked: EZSP, ZRHP, or its Gecko bootloader after an update that
-//!    did not finish), the application on it over the NCP UART, its data
-//!    on SONOFF's `files` partition, claimed at the first boot ([`files`];
-//!    RAM only if that is refused), the API token from an entropy source
-//!    ([`entropy`]), the `storage/*`, `firmware/*` ([`update`]: self-update
-//!    into the other app slot) and `ncp/*` requests ([`ncp`]: the MG24's
-//!    firmware replaced through its Gecko bootloader), MQTT;
+//! 4. the hub ([`hub`], started on a thread of its own and joined: the
+//!    main task's 8 KiB stack stays the console's): on a remote radio over
+//!    TCP ([`radio`]: the MG24 held in reset), or the backend chosen
+//!    ([`ncp`]: the setting, or the MG24 asked: EZSP, ZRHP, or its Gecko
+//!    bootloader after an update that did not finish), the application on
+//!    it over the NCP UART, its data on SONOFF's `files` partition, claimed
+//!    at the first boot ([`files`]; RAM only if that is refused), the API
+//!    token from an entropy source ([`entropy`]), the `storage/*`,
+//!    `firmware/*` ([`update`]: self-update into the other app slot) and
+//!    `ncp/*` requests ([`ncp`]: the MG24's firmware replaced through its
+//!    Gecko bootloader), MQTT;
 //! 5. network: Ethernet, Wi-Fi station as the fallback, the setup access
 //!    point when neither comes up ([`net`]); the HTTP server (web UI,
 //!    WebSocket API, the setup page) once an interface has an address or
@@ -240,7 +242,8 @@ pub fn run(profile: &'static BoardProfile) -> ! {
         error!("{}", no_psram());
     } else {
         info!("before the hub: {}", esp::memory_report());
-        hub::start(&board);
+        // On a thread of its own: the main task's stack is too small for it.
+        hub::start_joined(&board);
     }
     info!("{}", esp::memory_report());
 
@@ -288,7 +291,22 @@ pub fn run(profile: &'static BoardProfile) -> ! {
     if cfg!(not(feature = "ezsp")) && !bringup() {
         hub::reset_if_silent(std::time::Duration::from_secs(10));
     }
+    main_stack_report();
     console::run()
+}
+
+/// The main task's least free stack after the start-up (the console keeps
+/// running on it): a warning when little is left. The hub starts on a
+/// thread of its own (`hub::start_joined`); `tools/stack-check.py` checks
+/// the main task's deepest static path in CI.
+fn main_stack_report() {
+    let size = esp_idf_svc::sys::CONFIG_ESP_MAIN_TASK_STACK_SIZE as usize;
+    let left = zrh_espapp::logs::stack_high_water();
+    if left < 1536 {
+        warn!("main task: {left} B of its {size} B stack never used after the start-up: little left for the console");
+    } else {
+        info!("main task: {} B of its {size} B stack used by the start-up", size.saturating_sub(left));
+    }
 }
 
 /// Only a bootloader with app rollback puts an image on trial
