@@ -240,13 +240,26 @@ def recovery(board: dict, entry: dict) -> list[dict]:
     return paths
 
 
+def version_key(version: str) -> tuple:
+    """`X.Y.Z[-pre]` in release order (a pre-release before its release)."""
+    base, _, pre = version.partition("-")
+    nums = tuple(int(n) if n.isdigit() else 0 for n in base.split("."))
+    return nums + ((0, pre) if pre else (1, ""),)
+
+
 def issue(known: dict, version: str | None) -> dict:
-    """A combination's known failure, with whether the passport's release has it (`None` for the docs)."""
+    """A combination's known failure, with whether the passport's release has it (`None` for the docs):
+    listed in `affects`, yes; older than every affected release, or at or after `fixed_in`, no; anything
+    else is not known, and the evidence must say which."""
     out = dict(known)
     if version is not None:
+        v = version_key(version)
+        fixed = known.get("fixed_in")
         if version in known["affects"]:
             out["this_release"] = True
-        elif known.get("fixed_in") is not None:
+        elif v < min(version_key(a) for a in known["affects"]):
+            out["this_release"] = False
+        elif fixed is not None and v >= version_key(fixed):
             out["this_release"] = False
         else:
             raise PassportError(

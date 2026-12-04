@@ -103,6 +103,18 @@ class Passport(unittest.TestCase):
         ezsp = next(b for b in p["images"][0]["backends"] if b["backend"] == "ezsp")
         self.assertFalse(ezsp["known_issue"]["this_release"])
         self.assertIn("broken in 0.5.0, fixed in 9.9.9", passport.render(p))
+        # Between the affected release and the fix: not known, it fails.
+        with self.assertRaisesRegex(passport.PassportError, "record whether 0.5.1 has it"):
+            self.make(manifest(dongle, version="0.5.1"))
+        # Before the affected release, or a release candidate of the fix's release: before the fix.
+        for version, broken in (("0.4.4", False), ("9.9.9-rc.1", None), ("10.0.0", False)):
+            if broken is None:
+                with self.assertRaises(passport.PassportError):
+                    self.make(manifest(dongle, version=version))
+                continue
+            p = self.make(manifest(dongle, version=version))
+            ezsp = next(b for b in p["images"][0]["backends"] if b["backend"] == "ezsp")
+            self.assertIs(ezsp["known_issue"]["this_release"], broken, version)
 
     def test_unreleased_boards_are_in_the_docs_only(self):
         text = passport.docs_text()
