@@ -773,6 +773,41 @@ pub(crate) mod tests {
         assert!(e.device(&id).unwrap().cold.warnings.is_empty());
     }
 
+    /// A store whose compactions are stuck at a read error refuses a
+    /// device's record as a full store does: the device is reported unsaved
+    /// (it was only logged), and the store's state is `error` with why.
+    #[test]
+    fn a_record_refused_while_the_store_is_stuck_is_reported() {
+        let flash = Shared::new();
+        let kv = Mutex::new(Store::open(Box::new(flash.clone())).unwrap());
+        // A value of three parts in the oldest sectors; its first part's
+        // bytes cannot be read from now on, and the store fills.
+        kv::with(&kv, |s| s.put("udef/big", &vec![7; 9000])).unwrap();
+        let at = kv.lock().unwrap().state().kv["udef/big"].data.places().unwrap()[0];
+        flash.0.lock().unwrap().read_faults = Some((at.0..at.0 + u32::from(at.1), usize::MAX));
+        let mut i = 0;
+        let e = loop {
+            if let Err(e) = kv::with(&kv, |s| s.put(&format!("cfg/fill{}", i % 16), &vec![i as u8; 1500])) {
+                break e;
+            }
+            i += 1;
+            assert!(i < 2000, "never refused");
+        };
+        assert_eq!(e.kind(), std::io::ErrorKind::StorageFull, "{e}");
+        let st = kv.lock().unwrap().stats();
+        assert_eq!(st.compaction_error, Some("a value could not be read"), "{st:?}");
+        assert_eq!(crate::backend::store_state(&st, Some("ok")), "error");
+        let facts = crate::backend::store_facts(false, &st);
+        assert_eq!(facts["error"], "compaction stuck at a flash error: a value could not be read", "{facts}");
+        // A device joins: its record is refused and reported.
+        let (mut e, mut reg) = (engine(), Registry::default());
+        reg.load(&kv, &mut e, 0);
+        e.on_device_joined(0x00124B0000000001, 0x1001, 1);
+        reg.flush(&kv, &mut e, 2, true);
+        assert_eq!(reg.take_unsaved(), [("zb:00124b0000000001".to_string(), true)]);
+        assert!(reg.pending() >= 1);
+    }
+
     /// The JSON records of builds before 0.5.0: the analysis set of
     /// hub-devices (lab hubs, goldens, engine-made records), by key.
     fn json_records() -> Vec<(String, Vec<u8>)> {

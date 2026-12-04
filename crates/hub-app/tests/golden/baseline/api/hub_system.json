@@ -55,6 +55,7 @@
   },
   "store": {
     "capacity_bytes": "<volatile>",
+    "compaction_error": null,
     "compactions_deferred": 0,
     "copied_bytes": "<volatile>",
     "erased_sectors": "<volatile>",

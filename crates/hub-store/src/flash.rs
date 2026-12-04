@@ -33,7 +33,8 @@ pub struct MemFlash {
     pub budget: Option<usize>,
     /// Simulated read errors: a read overlapping the range fails (an I/O
     /// error, nothing read) while the count is above 0, and counts it
-    /// down (a transient fault; `usize::MAX`: a lasting one).
+    /// down (a transient fault; `usize::MAX`: one that lasts until an
+    /// erase of its sector clears it).
     pub read_faults: Option<(Range<u32>, usize)>,
 }
 
@@ -97,6 +98,9 @@ impl Flash for MemFlash {
         let s = (sector * self.sector_size) as usize;
         let e = s + self.sector_size as usize;
         self.data.get_mut(s..e).ok_or(io::ErrorKind::InvalidInput)?.fill(0xFF);
+        if self.read_faults.as_ref().is_some_and(|(at, _)| (at.start as usize) < e && s < at.end as usize) {
+            self.read_faults = None;
+        }
         Ok(())
     }
 }

@@ -1670,10 +1670,10 @@ impl Runner {
         }
     }
 
-    /// The host store filling up, or not opened: an event (topic `network`,
-    /// `store`) when its state changes (`ok`, `almost_full` from 80 %,
-    /// `full`, `unavailable` with the `error`), a log line when it is not
-    /// `ok`.
+    /// The host store filling up, not opened or its compactions stuck: an
+    /// event (topic `network`, `store`) when its state changes (`ok`,
+    /// `almost_full` from 80 %, `full`, `unavailable` and `error` with the
+    /// `error`), a log line when it is not `ok`.
     fn store_tick(&mut self) {
         let j = self.records.stats();
         let state = crate::backend::store_state(&j, self.store_state);
@@ -1684,6 +1684,9 @@ impl Runner {
         let mut ev = serde_json::json!({"topic": "store", "state": state, "fill_pct": j.fill_pct()});
         if let Some(e) = j.unavailable {
             warn!("host store unavailable ({e}): RAM only, what is paired now is lost at the next restart");
+            ev["error"] = e.into();
+        } else if let Some(e) = crate::backend::store_error(&j) {
+            warn!("host store {e}: records that would take the room kept for compacting are refused");
             ev["error"] = e.into();
         } else if state != "ok" {
             warn!("host store {state}: {} of {} bytes ({} %)", j.used_bytes, j.capacity_bytes, j.fill_pct());

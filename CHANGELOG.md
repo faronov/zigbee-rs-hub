@@ -471,15 +471,27 @@ install instructions and the list of merged pull requests. A pre-release
   nightly fuzz run was clean, crashed or did not run.
 - **The host store no longer drops a good value after a failed read.**
   A read error while a compaction copied a value dropped the value and
-  gave its sector back: its only copy was lost. The compaction now stops
-  and keeps the sector, and it is tried again as records are written.
-  Meanwhile the journal keeps its reserve for that compaction: values
-  that would take it are refused with the flash's error, not `storage
-  full`. Only a value whose bytes do not match its hash on two reads, or
-  whose parts do not add up, is dropped as damaged. `hub/system` `store`
-  now has `quarantined`, `compactions_deferred` and, as counters since the
-  start, `programmed_bytes`, `copied_bytes` and `erased_sectors`, the
-  store's wear (API 1.11, additive).
+  gave its sector back: its only copy was lost.
+  - The compaction now reads and checks every value before it writes
+    anything. A read error stops it with nothing written and the sector
+    kept. It is tried again as records are written; refused writes try
+    it again only now and then.
+  - Meanwhile the journal keeps its reserve for that compaction: values
+    that would take it are refused as `storage full`. A device refused
+    then gets `not_saved`.
+  - The store's state is `error`, with a `store` event and the error
+    (API 1.11).
+  - Frame counters, the network and deletes are always written. If a
+    value is still unreadable when the room left would no longer take
+    the oldest sector's copies, it is dropped and the compactions go on.
+  - A value whose bytes do not match its hash on two reads, or whose
+    parts do not add up, is dropped as damaged.
+  - A record other than a value that cannot be read is written again
+    from RAM.
+  - `hub/system` `store` now has `quarantined`, `compactions_deferred`,
+    `compaction_error` and, as counters since the start,
+    `programmed_bytes`, `copied_bytes` and `erased_sectors`, the store's
+    wear (API 1.11, additive).
 - **An edit of the reporting defaults is not lost when its write fails.**
   The registry marked the defaults stored before the write. A write that
   failed was never tried again, and the edit was gone after the next
