@@ -30,9 +30,9 @@ use std::time::{Duration, Instant};
 
 use hub_coord::{
     ApsDst, ApsRequest, BackendConfig, CoordEvent, Coordinator, EndpointConfig, EventQueue,
-    Request, RequestId, SessionEvent, Terminal, TxOptions,
+    NetworkAdmin, Request, RequestId, SessionEvent, Terminal, TxOptions,
 };
-use hub_ncp::coord::ZrhpCoordinator;
+use hub_ncp::coord::{ZrhpAdmin, ZrhpCoordinator};
 use hub_ncp::store::{Flash, MemFlash, Store};
 use hub_ncp::transport::{Line, PortRx, PortTx};
 use hub_ncp::zrhp::msg::ids;
@@ -651,13 +651,12 @@ fn route_records(host: &mut Host, net: &mut Net, facts: &mut BTreeMap<String, Va
     ))
 }
 
-/// Install-code-only joining with no install-code support on the NCP is
-/// refused, and joining stays closed.
-fn install_codes_absent(host: &mut Host) -> Outcome {
+/// Install codes follow capability bit 27. Without it an install code and
+/// install-code-only joining are refused and joining stays closed; with it
+/// the code is taken and joining opens to install codes only.
+fn install_codes(host: &mut Host) -> Outcome {
     let session = host.hub.client().session().ok_or("no session")?;
-    if session.negotiated.ncp_caps & NCP_INSTALL_KEYS != 0 {
-        return Ok("the NCP has install keys (bit 27): nothing absent to check".into());
-    }
+    let keys = session.negotiated.ncp_caps & NCP_INSTALL_KEYS != 0;
     let close = host.submit(Request::PermitJoin {
         duration_s: 0,
         target: None,
@@ -669,31 +668,58 @@ fn install_codes_absent(host: &mut Host) -> Outcome {
             == 0),
         "joining did not close"
     );
+    // A made-up device and its install-code key.
+    let added = ZrhpAdmin::new(host.hub.clone()).install_code_add(
+        0x00A1_B2C3_D4E5_F607,
+        [0x5A; 16],
+        Duration::from_secs(600),
+    );
     let request = Request::PermitJoin {
         duration_s: 30,
         target: None,
         install_codes_only: true,
     };
-    // Refused at once, or by its terminal.
-    let refused = match host.coord.submit(request, None) {
-        Err(e) => format!("refused at submit: {e:?}"),
-        Ok(id) => {
-            let t = host.terminals(&[id], T)?;
-            ensure!(
-                matches!(t[0], Terminal::Refused(_)),
-                "install-code-only joining on an NCP without install keys: {:?}",
-                t[0]
-            );
-            format!("refused: {:?}", t[0])
-        }
+    let outcome = match host.coord.submit(request, None) {
+        Err(e) => Err(format!("refused at submit: {e:?}")),
+        Ok(id) => match host.terminals(&[id], T)?.remove(0) {
+            Terminal::Done(_) => Ok(()),
+            t => Err(format!("{t:?}")),
+        },
     };
     thread::sleep(Duration::from_millis(500));
+    let open_s = host.hub.status().permit_join_s;
+    if keys {
+        ensure!(
+            added.is_ok(),
+            "install code on an NCP with install keys: {added:?}"
+        );
+        ensure!(outcome.is_ok(), "install-code-only joining: {outcome:?}");
+        ensure!(open_s > 0, "install-code-only joining did not open");
+        let close = host.submit(Request::PermitJoin {
+            duration_s: 0,
+            target: None,
+            install_codes_only: false,
+        })?;
+        host.terminals(&[close], T)?;
+        return Ok(format!(
+            "bit 27: the code taken, install-code-only joining open ({open_s} s)"
+        ));
+    }
     ensure!(
-        host.hub.status().permit_join_s == 0,
-        "joining opened ({} s) although install-code-only joining was refused",
-        host.hub.status().permit_join_s
+        added.is_err(),
+        "an install code taken by an NCP without install keys"
     );
-    Ok(format!("{refused}; joining stays closed"))
+    let refused = outcome
+        .err()
+        .ok_or("install-code-only joining accepted by an NCP without install keys")?;
+    ensure!(
+        open_s == 0,
+        "joining opened ({open_s} s) although install-code-only joining was refused"
+    );
+    Ok(format!(
+        "no bit 27: the code refused ({:?}), install-code-only joining {refused}; joining stays closed",
+        added.err()
+    ))
 }
 
 /// A mix of APS requests: each ends exactly once, and an acknowledged
@@ -862,7 +888,7 @@ fn session_reset(proc: &Proc, host: &mut Host, net: &Net) -> Outcome {
 const SCENARIOS: [&str; 6] = [
     "negotiation",
     "route_records",
-    "install_codes_absent",
+    "install_codes",
     "one_terminal_per_request",
     "resumed_connection",
     "session_reset_mid_operation",
@@ -917,7 +943,7 @@ fn scenarios(run: &mut Run<'_>, proc: &Proc, facts: &mut BTreeMap<String, Value>
     {
         return host.stop();
     }
-    run.record("install_codes_absent", install_codes_absent(&mut host));
+    run.record("install_codes", install_codes(&mut host));
     run.record("one_terminal_per_request", one_terminal(&mut host, &net));
     match resumed_connection(proc, &flash, host, &net) {
         Ok((mut host, detail)) => {

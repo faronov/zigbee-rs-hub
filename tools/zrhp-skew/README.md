@@ -31,7 +31,7 @@ the engine sees (`hub_coord` events and terminals) and what crossed the link.
 |---|---|
 | `negotiation` | protocol major 1; the NCP negotiates the capabilities its pin `expect`s; the host opts in to child-poll and Route Record events only when the NCP offers them |
 | `route_records` | a network forms, the router joins and is authorized; Route Records reach the host as `EVT_ROUTE_RECORD` only when both sides opted in (capability bit 26, `host_caps` bit 5), never otherwise; with bit 26 the concentrator counted them (the check is not vacuous) |
-| `install_codes_absent` | install-code-only joining on an NCP without install keys (bit 27) is refused and joining stays closed |
+| `install_codes` | without install keys (bit 27) an install code and install-code-only joining are refused and joining stays closed; with them the code is taken and joining opens to install codes only |
 | `one_terminal_per_request` | unicasts with and without APS ACK, a broadcast, a groupcast, an unknown destination: exactly one terminal each; an acknowledged unicast the router never ACKs is never `Delivered` |
 | `resumed_connection` | the host restarts on the stored network while the NCP keeps running: owned again, same PAN/extended PAN, no forming, requests flow |
 | `session_reset_mid_operation` | requests in flight across a host link resynchronisation, then across an NCP power cycle (the process killed and started factory-new): exactly one terminal each; afterwards the hub reports the network `Lost` (or owns the same one) and never forms another on its own |

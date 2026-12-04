@@ -18,11 +18,11 @@
       "label": "master",
       "role": "current candidate",
       "ref": "master",
-      "rev": "f6cd621b85b6776cd6360aec7bdd913445b436b9",
+      "rev": "6a5eb6bc1d6cff7254a1d5386a1b7566d01cd01f",
       "expect": {
         "child_poll_events": true,
         "route_record_events": true,
-        "install_keys": false
+        "install_keys": true
       }
     }
   ]
