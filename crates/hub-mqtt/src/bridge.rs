@@ -1442,7 +1442,8 @@ impl Bridge {
             };
             if self.write_devices(detail, &mut count).is_ok() {
                 let mut out = String::new();
-                if out.try_reserve_exact(count.n).is_ok() {
+                // Empty: exactly `count.n`.
+                if out.try_reserve(count.n).is_ok() {
                     let mut w = Capped {
                         n: 0,
                         cap: count.n,
@@ -1466,6 +1467,8 @@ impl Bridge {
         None
     }
 
+    // One copy for both passes.
+    #[inline(never)]
     fn write_devices(&self, detail: z2m::Detail, w: &mut dyn fmt::Write) -> fmt::Result {
         w.write_str("[")?;
         let mut first = true;
