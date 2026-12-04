@@ -153,11 +153,18 @@ class NotesTests(unittest.TestCase):
             else:
                 self.assertNotIn("## HamGeek HMG-01 Plus", text)
 
-    def test_unsigned_release_says_so_before_its_changelog(self):
-        text = release_notes.notes({**MANIFEST, "signature": "unsigned"}, CHANGELOG, require=True)
-        self.assertIn("**Unsigned release:**", text)
-        self.assertLess(text.index("Unsigned release"), text.index("Crash fix."))
-        self.assertNotIn("Unsigned release", release_notes.notes(MANIFEST, CHANGELOG, require=True))
+    def test_a_development_build_says_it_is_unsigned_before_its_changelog(self):
+        text = release_notes.notes({**MANIFEST, "signature": "unsigned", "channel": "dev"}, CHANGELOG, require=True)
+        self.assertIn("**Development build, unsigned:**", text)
+        self.assertLess(text.index("Development build, unsigned"), text.index("Crash fix."))
+        self.assertNotIn("unsigned", release_notes.notes(MANIFEST, CHANGELOG, require=True))
+
+    def test_a_signed_release_names_its_keys(self):
+        text = release_notes.notes({**MANIFEST, "trust": {"release_keys": ["0123456789abcdef"]}}, CHANGELOG, require=True)
+        self.assertIn("**Signed:**", text)
+        self.assertIn("`0123456789abcdef`", text)
+        self.assertNotIn("**Signed:**", release_notes.notes({**MANIFEST, "signature": "unsigned",
+                                                              "trust": {"release_keys": ["0123456789abcdef"]}}, CHANGELOG, require=True))
 
 
 if __name__ == "__main__":

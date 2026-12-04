@@ -13,6 +13,7 @@
 //! | [`slot`] | the platform's app slots: write, validate, select; the running image's trial |
 //! | [`otadata`] | ESP-IDF's otadata entries as the bootloader reads them: the active entry, a slot's trial state |
 //! | [`handoff`] | the app ↔ updater handoff on the safeboot layout: the request in NVS, the last good release, what the updater does at its start |
+//! | [`statement`] | signed image statements: one release file's repository, tag, board, role, name, size and SHA-256, signed with the release key, for updaters that take uploads (`firmware/begin`, `ncp/update/begin`); an upload's authenticity (`verified`, `unchecked`, `unauthenticated`) |
 //! | [`roots`] | the TLS roots of GitHub's hosts and the catalog mirror (GitHub Pages), pinned for the hubs' and the updater's downloads |
 
 pub mod fetch;
@@ -23,6 +24,7 @@ pub mod otadata;
 pub mod release;
 pub mod roots;
 pub mod slot;
+pub mod statement;
 
 /// Lowercase hex.
 pub fn hex(b: &[u8]) -> String {

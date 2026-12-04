@@ -15,6 +15,14 @@
 //!
 //! It reads the hub's NVS (Wi-Fi, the API token, the request) and never
 //! writes it, nor `hubdata`, the bootloader or the partition table.
+//!
+//! **Trust** (docs/release-signing.md): the release keys compiled in
+//! (`hub_update::release::RELEASE_KEYS`, from `keys/`) check online
+//! installs; an updater with none installs them `unchecked`. [`TRUST`]
+//! names those keys at a fixed place of this image (its custom app
+//! description), where the hub reads them (`firmware/status` `trust`), so
+//! a client can tell a keyless updater, which only a USB reflash replaces.
+//! An upload is a local one: `/status` says `unauthenticated` for it.
 
 mod net;
 mod nvs;
@@ -34,8 +42,26 @@ use log::{info, warn};
 
 use crate::state::{Phase, ST};
 
-/// This updater's version (`zrh-safeboot-0.1.0`).
+/// This updater's version (`zrh-safeboot-0.2.0`).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// The release keys this updater checks online installs with, in ESP-IDF's
+/// custom app description: right after `esp_app_desc_t`, at
+/// `hub_update::release::TRUST_OFFSET` of the image, where the hub reads
+/// it from the `factory` partition (an updater from before it has none:
+/// keyless). Referenced by [`trusted_keys`], so the linker keeps it.
+#[unsafe(link_section = ".rodata_custom_desc")]
+#[used]
+pub static TRUST: [u8; hub_update::release::TRUST_LEN] = hub_update::release::TRUST_MARKER;
+
+/// The ids of the keys in [`TRUST`] (empty: keyless).
+pub fn trusted_keys() -> Vec<String> {
+    // A volatile read: the marker stays in the image, read where the hub reads it.
+    let m = unsafe { core::ptr::read_volatile(&raw const TRUST) };
+    hub_update::release::parse_trust_marker(&m)
+        .map(|k| k.iter().flatten().map(|k| hub_update::hex(&hub_update::release::key_id(k))).collect())
+        .unwrap_or_default()
+}
 
 /// Logs to the console (USB-Serial-JTAG), whatever ESP-IDF's own level.
 struct Console;

@@ -859,13 +859,13 @@ let gfw={},gnc={},gfB=n=>({size:n});const gnChip=()=>gnc.chip||"MG24";
 const gfTrial={pending:"on trial for a minute (a reset before it confirms itself goes back)",no_rollback:"none (old bootloader: flash over USB once)"};
 // Without firmware/* (hub/system firmware.method "usb"): why, and the check for a newer release still runs.
 const gfNote=(f,s)=>s.mode=="linux"?"Update the hub's package or container.":f.layout=="lite-interim"?"This board still has the 0.5.0 layout, without the updater, so the hub cannot update itself yet. One USB install of the next release with the web flasher moves it to the updater layout (back up first: that install erases the hub's settings); from then on updates come from here or Home Assistant, without USB. The "+f.reserved_kib+" KiB before the app are kept free for that updater.":"This firmware is updated over USB, with the web flasher.";
-function loadFw(){$("#gfn").textContent="";$("#gfc").classList.toggle("hide",!has("firmware"));if(!has("firmware"))return call("hub/system").then(s=>{const f=gfw=s.firmware||{};kv($("#gfw"),[["Running",f.version||s.version]]);$("#gfn").textContent=gfNote(f,s);$("#gfc").classList.toggle("hide",!f.board)}).catch(()=>{});call("firmware/status").then(f=>{gfw=f;kv($("#gfw"),f.method=="safeboot"?[["Running",f.version],["Updater",f.safeboot],["Last good",f.last_good],["Last update",f.last_update],["Rollback",gfTrial[f.trial]]]:[["Running",f.version+" ("+f.running+")"],["Update writes",f.target+(f.target_holds?", now "+f.target_holds:"")],["Rollback",gfTrial[f.trial]],["Busy",f.busy],["Written",f.ready_version&&f.ready_version+": reboot to start it"]]);
+function loadFw(){$("#gfn").textContent="";$("#gfc").classList.toggle("hide",!has("firmware"));if(!has("firmware"))return call("hub/system").then(s=>{const f=gfw=s.firmware||{};kv($("#gfw"),[["Running",f.version||s.version]]);$("#gfn").textContent=gfNote(f,s);$("#gfc").classList.toggle("hide",!f.board)}).catch(()=>{});call("firmware/status").then(f=>{gfw=f;const t=f.trust||{};kv($("#gfw"),f.method=="safeboot"?[["Running",f.version],["Updater",f.safeboot+(t.updater=="keyed"?", release keys "+t.updater_keys.join(", "):": no release key, installs releases unchecked; reflash it over USB (web flasher update)")],["Last good",f.last_good],["Last update",f.last_update],["Rollback",gfTrial[f.trial]]]:[["Running",f.version+" ("+f.running+")"],["Update writes",f.target+(f.target_holds?", now "+f.target_holds:"")],["Rollback",gfTrial[f.trial]],["Busy",f.busy],["Written",f.ready_version&&f.ready_version+" ("+f.ready_authenticity+"): reboot to start it"]]);
 // gateway:start
  $("#gfl").classList.toggle("hide",!f.replaces_stock);
 // gateway:end
  }).catch(()=>{})}
 function loadNcp(){if(has("ncp_update"))call("ncp/update/status").then(n=>{gnc=n;const b=n.backend||{},u=n.update||{},i=n.image,j=n.job||{};$("#gnt").textContent="Zigbee radio firmware ("+gnChip()+")";
- kv($("#gnc"),[["Backend",b.running&&b.running+" ("+b.why+")"],["NCP",b.found],["Stored image",i&&(i.kind=="zrhp"?"zigbee-rs "+i.fw:i.kind+(i.app_version?" "+i.app_version:""))+", "+i.size+" B"+(i.known?" ("+i.known+")":"")],["Flashing",j.running&&j.phase+", "+Math.round(j.sent*100/(j.total||1))+" %"],["Last update",u.message],["Network",u.restore&&u.restore!="none"&&u.restore+(u.restore_message?": "+u.restore_message:"")]]);
+ kv($("#gnc"),[["Backend",b.running&&b.running+" ("+b.why+")"],["NCP",b.found],["Stored image",i&&(i.kind=="zrhp"?"zigbee-rs "+i.fw:i.kind+(i.app_version?" "+i.app_version:""))+", "+i.size+" B"+(i.known?" ("+i.known+")":"")+", "+(i.authenticity||"unauthenticated")],["Flashing",j.running&&j.phase+", "+Math.round(j.sent*100/(j.total||1))+" %"],["Last update",u.message],["Network",u.restore&&u.restore!="none"&&u.restore+(u.restore_message?": "+u.restore_message:"")]]);
  $("#gnr").classList.toggle("hide",!n.restore_offered);$("#gnb").classList.toggle("hide",n.mode=="stream");if(j.running)setTimeout(loadNcp,2000)}).catch(()=>{})}
 // A release's whole-flash (merged) image: its partition table at 0x8000 (magic AA 50) and an ESP image (E9) at 0
 // (the S3, the H2) or 0x1000 (the classic ESP32), not an app (its description's magic ABCD5432 at 0x20). Taken apart:
@@ -878,7 +878,7 @@ function unmerge(u){if(u.length<0x9000||u[0x8000]!=0xAA||u[0x8001]!=0x50||u[0]!=
  const h=a==0x10000&&od==0x9000;a=a??f;
  if(a==null||u[a]!=0xE9)throw Error("a whole-flash image without an app: choose the release's …-app.bin file");
  const app=u.subarray(a,a+len(a));return{app,bootloader:u[0]==0xE9?u.subarray(0,len(0)):null,table:u.subarray(0x8000,0x8C00),h2:h&&z>=app.length}}
-async function gnUp(u,sha256,part){const p=$("#gnp");await call("ncp/update/begin",{size:u.length,sha256,part});
+async function gnUp(u,sha256,part,release){const p=$("#gnp");await call("ncp/update/begin",{size:u.length,sha256,part,release});
  for(let at=0;at<u.length;at+=4096){await call("ncp/update/chunk",{offset:at,data:b64(u.subarray(at,at+4096))});p.textContent=Math.round(Math.min(at+4096,u.length)*100/u.length)+" %"}
  const r=await call("ncp/update/end");p.textContent="";loadNcp();return r}
 // A merged image goes up as its parts, its layout checked first: the app (it starts a new set), then the bootloader
@@ -898,7 +898,7 @@ if(f)busy(e.target,f.arrayBuffer().then(async b=>{const u=new Uint8Array(b),m=un
 $("#gnb").onclick=e=>{const i=gnc.image;if(!i)return toast("Upload an image first");const z=i.kind=="zrhp";
  if(confirm("Flash "+(z?"zigbee-rs "+i.fw:"this "+i.kind+" image (not a zigbee-rs NCP)")+" onto the "+gnChip()+"? The network is backed up first; the hub restarts on the new firmware."))busy(e.target,act("ncp/update/start",{confirm:true,foreign:!z}).then(()=>{toast("Flashing…");loadNcp()})).catch(()=>{})};
 $("#gnr").onclick=e=>{if(confirm("Put the network kept before the update onto the NCP?"))busy(e.target,act("ncp/update/restore",{confirm:true}).then(()=>setTimeout(loadNcp,3000))).catch(()=>{})};
-async function gfUp(u,sha256){const p=$("#gfp");await call("firmware/begin",Object.assign(gfB(u.length),{sha256}));
+async function gfUp(u,sha256,release){const p=$("#gfp");await call("firmware/begin",Object.assign(gfB(u.length),{sha256,release}));
  for(let at=0;at<u.length;at+=4096){await call("firmware/chunk",{offset:at,data:b64(u.subarray(at,at+4096))});p.textContent=Math.round(Math.min(at+4096,u.length)*100/u.length)+" %"}
  const r=await call("firmware/end");p.textContent="";toast(r.version+" written, rebooting");return act("hub/reboot")}
 $("#gfb").onclick=e=>{const f=$("#gff").files[0];if(!f)return;
@@ -922,16 +922,16 @@ async function sbRun(req,file){const say=t=>$("#gfp").textContent=t;await act("f
 const REL="https://faronov.github.io/zigbee-rs/flasher/",verOf=v=>(/\d+\.\d+\.\d+[^\s)]*/.exec(v||"")||[""])[0],
  newer=(a,b)=>{const n=v=>v.split("-")[0].split(".").map(Number),x=n(a),y=n(b);for(let i=0;i<3;i++)if(x[i]!=y[i])return x[i]>y[i];return!a.includes("-")&&b.includes("-")};
 let rel={};
-function relFind(d,prod,board){const p=d.products.find(p=>p.product==prod);for(const r of p?p.releases:[]){const b=!r.prerelease&&r.boards.find(b=>b.id==board),f=b&&b.files.find(f=>f.role=="app");if(f)return{tag:r.tag,v:r.version,f,url:REL+"releases/"+r.tag+"/"+f.name}}}
+function relFind(d,prod,board){const p=d.products.find(p=>p.product==prod);for(const r of p?p.releases:[]){const b=!r.prerelease&&r.boards.find(b=>b.id==board),f=b&&b.files.find(f=>f.role=="app");if(f)return{tag:r.tag,v:r.version,f,url:REL+"releases/"+r.tag+"/"+f.name,release:f.statement&&{statement:f.statement,signature:f.statement_signature}}}}
 const relBytes=o=>fetch(o.url).then(r=>r.arrayBuffer()).then(b=>{if(b.byteLength!=o.f.size)throw Error(o.f.name+": "+b.byteLength+" B, the release says "+o.f.size);return new Uint8Array(b)});
 $("#gfc").onclick=e=>busy(e.target,fetch(REL+"releases.json",{cache:"no-store"}).then(r=>r.json()).then(d=>{const h=rel.hub=relFind(d,"zigbee-rs-hub",gfw.board),hv=verOf(gfw.version),hn=h&&newer(h.v,hv);
  $("#gfo").textContent=h?(hn?h.tag+" is out (running "+hv+")"+(gfw.method=="usb"?": install it with the web flasher":""):"up to date ("+h.tag+")"):"no release for "+gfw.board;$("#gfi").classList.toggle("hide",!hn||gfw.method=="usb");
  const n=rel.ncp=/H2/.test(gnChip())&&relFind(d,"zrhp-ncp","thread-br-h2-ncp"),nv=verOf(gnc.backend&&gnc.backend.found),nn=n&&nv&&newer(n.v,nv);
  $("#gno").textContent=n?(nn?n.tag+" is out (running "+nv+")":"up to date ("+n.tag+")"):"";$("#gni").classList.toggle("hide",!nn)})).catch(x=>toast("Releases: "+x.message));
 $("#gfi").onclick=e=>{const h=rel.hub;if(h&&confirm("Install "+h.tag+"? "+(gfw.method=="safeboot"?"The hub reboots into its updater, which downloads the signed release and checks it.":"The hub downloads it through this browser and reboots into it.")))
- busy(e.target,gfw.method=="safeboot"?sbRun({for:"online",tag:h.tag}):relBytes(h).then(u=>gfUp(u,h.f.sha256))).catch(gfErr)};
+ busy(e.target,gfw.method=="safeboot"?sbRun({for:"online",tag:h.tag}):relBytes(h).then(u=>gfUp(u,h.f.sha256,h.release))).catch(gfErr)};
 $("#gni").onclick=e=>{const n=rel.ncp;if(n&&confirm("Download "+n.tag+" and flash it onto the H2? The network is backed up first; the hub restarts on the new firmware."))
- busy(e.target,relBytes(n).then(u=>gnUp(u,n.f.sha256)).then(()=>act("ncp/update/start",{confirm:true})).then(()=>{toast("Flashing…");loadNcp()})).catch(x=>{$("#gnp").textContent="";toast(x.message)})};
+ busy(e.target,relBytes(n).then(u=>gnUp(u,n.f.sha256,void 0,n.release)).then(()=>act("ncp/update/start",{confirm:true})).then(()=>{toast("Flashing…");loadNcp()})).catch(x=>{$("#gnp").textContent="";toast(x.message)})};
 const fwOn=onTab.settings;onTab.settings=()=>{fwOn();if(authed){loadFw();loadNcp()}};
 // gateway:start
 // Gateway (Dongle-M): the files partition claim; SONOFF's application in the other slot.
