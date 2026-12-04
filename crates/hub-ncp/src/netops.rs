@@ -421,6 +421,8 @@ impl Hub {
                 report.notes.extend(put.notes.iter().map(|n| (n.index, n.note)));
             }
             let opts = CallOpts::timeout(Duration::from_secs(60));
+            // The NCP drops its install keys with the network it replaces.
+            self.install_codes_clear();
             let rsp = c.call(&BkpRestoreCommit { txn: b.txn }, opts)?;
             let commit: BkpRestoreCommitRsp = rsp.body()?;
             Ok::<_, Error>(commit)
@@ -492,6 +494,8 @@ impl Hub {
         let _hold = self.watchdog_hold("network reset");
         let opts = CallOpts::timeout(Duration::from_secs(30));
         let flags = f::KEEP_IEEE | f::KEEP_ENDPOINTS | if announce { f::ANNOUNCE_LEAVE } else { 0 };
+        // The NCP drops its install keys with the network.
+        self.install_codes_clear();
         self.inner.client.call(&NwkLeaveReset { flags }, opts)?;
         self.commit(Change::NetworkClear);
         let devices: Vec<[u8; 8]> = self.inner.store.lock().unwrap().state().devices.keys().copied().collect();
@@ -521,6 +525,7 @@ impl Hub {
             (caps::IEEE_REWRITABLE, "ieee_rewritable"),
             (caps::PTA_COEX, "pta_coex"),
             (caps::NCP_FW_UPDATE, "ncp_fw_update"),
+            (crate::install_key::INSTALL_KEYS, "install_codes"),
         ]
         .into_iter()
         .filter(|(bit, _)| c & bit != 0)

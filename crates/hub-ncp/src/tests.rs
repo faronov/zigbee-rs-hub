@@ -1080,3 +1080,277 @@ fn another_ncps_events_leave_the_store_alone() {
     hub.shutdown();
     sim.stop();
 }
+
+// ── Install codes (`docs/install-codes.md`) ─────────────────────────
+
+/// Made-up devices and key.
+const IC_DEV: u64 = 0x5A52_5300_0000_00C1;
+const OTHER_DEV: u64 = 0x5A52_5300_0000_00C2;
+const IC_KEY: [u8; 16] = [0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0xA6, 0xA7, 0xA8, 0xA9, 0xAA, 0xAB, 0xAC, 0xAD, 0xAE, 0xAF];
+const ZA09: [u8; 16] = *b"ZigBeeAlliance09";
+
+/// `(ieee, ttl_s)` of every `SEC_SET_INSTALL_KEY` the NCP took.
+fn install_key_requests(sim: &SimNcp) -> Vec<(u64, u32)> {
+    use crate::install_key::{SEC_SET_INSTALL_KEY, SecSetInstallKey};
+    use zigbee_zrhp::codec::{Reader, Wire};
+    sim.state()
+        .log
+        .iter()
+        .filter(|(id, _)| *id == SEC_SET_INSTALL_KEY)
+        .map(|(_, p)| {
+            let r = SecSetInstallKey::read(&mut Reader::new(p)).unwrap();
+            (r.ieee.to_u64(), r.ttl_s)
+        })
+        .collect()
+}
+
+/// `(duration_s, target, flags)` of every `NWK_PERMIT_JOIN` (the trace).
+fn permit_requests(sim: &SimNcp) -> Vec<(u8, u16, u8)> {
+    sim.with(|s| {
+        s.trace
+            .iter()
+            .flatten()
+            .filter(|(id, _)| *id == ids::NWK_PERMIT_JOIN)
+            .map(|(_, p)| (p[0], u16::from_le_bytes([p[1], p[2]]), p[3]))
+            .collect()
+    })
+}
+
+/// A Device_annce of `ieee` as `nwk` reaches the NCP.
+fn announce(sim: &SimNcp, ieee: u64, nwk: u16) {
+    let mut zdp = vec![0x01];
+    zdp.extend(nwk.to_le_bytes());
+    zdp.extend(ieee.to_le_bytes());
+    zdp.push(0x8E);
+    sim.inject_event(ids::EVT_APS_DATA_INDICATION, crate::sim::indication(nwk, ieee, 0, 0, 0x0000, 0x0013, &zdp));
+}
+
+/// A formed network on a simulated NCP set up by `prepare` first.
+fn formed_on(prepare: impl FnOnce(&SimNcp)) -> (Hub, SimNcp) {
+    let (host, ncp) = pipe::pair();
+    let sim = SimNcp::start(ncp);
+    prepare(&sim);
+    let (rx, tx) = host.split();
+    let mut cfg = HubConfig::default();
+    cfg.driver.lines = vec![Line::BR_DEFAULT];
+    let hub = Hub::start(cfg, rx, tx, None, Store::volatile(), rng());
+    assert!(hub.wait_ready(T));
+    hub.form(FormRequest { channel_mask: 1 << 15, ..FormRequest::default() }).unwrap();
+    sim.with(|s| s.trace = Some(Vec::new()));
+    (hub, sim)
+}
+
+/// The derived key reaches the NCP's trust center (`SEC_SET_INSTALL_KEY`);
+/// joining opens to install codes only (flags bit 1): the device with the
+/// code reads the network key under its key only, another one is refused;
+/// the admission marks the code; an NCP restart drops the NCP's table and
+/// the resume replays the code (its remaining time) and the window (still
+/// to install codes only); the device's Device_annce uses the code up and
+/// removes the NCP's entry (`ttl_s` 0); a network reset drops them all.
+#[test]
+fn install_codes_reach_the_trust_center_and_come_back_after_an_ncp_restart() {
+    let (hub, sim) = formed_on(|_| {});
+    let caps = crate::coord::capabilities(&hub.client().session().unwrap().negotiated);
+    assert!(caps.install_codes.keys && caps.install_codes.only_policy);
+    assert_eq!(hub.install_code_capacity(), 8);
+    assert!(hub.maintenance_caps().contains(&"install_codes"));
+
+    hub.install_code_add(IC_DEV, IC_KEY, Duration::from_secs(600)).unwrap();
+    assert_eq!(sim.install_keys(), [(IC_DEV, IC_KEY)]);
+    assert_eq!(install_key_requests(&sim), [(IC_DEV, 600)]);
+    let listed = hub.install_codes();
+    assert_eq!((listed.len(), listed[0].ieee, listed[0].admitted), (1, IC_DEV, false));
+    assert!((599..=600).contains(&listed[0].expires_in_s), "{listed:?}");
+
+    hub.permit_join_with(60, None, true).unwrap();
+    assert_eq!(permit_requests(&sim), [(60, 0xFFFC, 0x03)]);
+    assert_eq!(sim.tc_admits(IC_DEV, IC_KEY), Some(true));
+    assert_eq!(sim.tc_admits(IC_DEV, ZA09), Some(false), "the well-known key does not read it");
+    assert_eq!(sim.tc_admits(OTHER_DEV, ZA09), None, "install codes only");
+    assert!(!sim.associate(OTHER_DEV, 0x5A02));
+    assert!(sim.associate(IC_DEV, 0x5A01));
+    until("admitted", || hub.install_codes().first().is_some_and(|c| c.admitted));
+
+    // The NCP restarts: its table is gone, the resume fills it again.
+    let resumes = hub.status().resumes;
+    reboot(&hub, &sim);
+    assert!(hub.wait_status(T, |s| s.resumes > resumes));
+    assert_eq!(sim.install_keys(), [(IC_DEV, IC_KEY)], "replayed");
+    let (ieee, ttl) = *install_key_requests(&sim).last().unwrap();
+    assert!(ieee == IC_DEV && (590..=600).contains(&ttl), "the remaining time: {ttl}");
+    let (secs, target, flags) = *permit_requests(&sim).last().unwrap();
+    assert!((55..=60).contains(&secs) && target == 0xFFFC && flags == 0x03, "{:?}", permit_requests(&sim));
+    assert_eq!(sim.tc_admits(OTHER_DEV, ZA09), None, "still to install codes only");
+    assert!(hub.install_codes()[0].admitted, "the hub's mark stays");
+
+    // The device announces itself: the code is used up, on both sides.
+    announce(&sim, IC_DEV, 0x5A01);
+    until("used up", || hub.install_codes().is_empty());
+    until("the NCP's entry removed", || sim.install_keys().is_empty());
+    assert_eq!(install_key_requests(&sim).last(), Some(&(IC_DEV, 0)));
+    assert_eq!(hub.install_code_remove(IC_DEV), Ok(false), "nothing left to remove");
+
+    // Open to everyone again: flags bit 1 off.
+    hub.permit_join_with(60, None, false).unwrap();
+    assert_eq!(permit_requests(&sim).last(), Some(&(60, 0xFFFC, 0x01)));
+    assert_eq!(sim.tc_admits(OTHER_DEV, ZA09), Some(true));
+
+    // A network reset drops every code, on the NCP and in the hub.
+    hub.install_code_add(OTHER_DEV, [7; 16], Duration::from_secs(600)).unwrap();
+    hub.leave_reset(false).unwrap();
+    assert!(hub.install_codes().is_empty());
+    assert!(sim.install_keys().is_empty());
+    hub.shutdown();
+    sim.stop();
+}
+
+/// The table holds 8 codes (the hub refuses the ninth without asking the
+/// NCP; a code of a device already there is replaced); a removal goes to
+/// the NCP (`ttl_s` 0); a code expires on both sides at its time; the
+/// NCP's `NO_SPACE` for codes of an earlier hub run is reported as such.
+#[test]
+fn install_code_table_removal_and_expiry() {
+    use crate::coord::ZrhpAdmin;
+    use hub_coord::{CoordError, Kind, NetworkAdmin};
+
+    let (hub, sim) = formed_on(|_| {});
+    for n in 1..=8u64 {
+        hub.install_code_add(n, [n as u8; 16], Duration::from_secs(600)).unwrap();
+    }
+    assert_eq!(hub.install_code_add(9, [9; 16], Duration::from_secs(600)), Err(Error::Status(Status::NoSpace)));
+    assert_eq!(install_key_requests(&sim).len(), 8, "the ninth is not sent");
+    let admin = ZrhpAdmin::new(hub.clone());
+    let e = admin.install_code_add(9, [9; 16], Duration::from_secs(600)).unwrap_err();
+    assert!(matches!(e.meaning(), CoordError::Backend { kind: Kind::TableFull, .. }), "{e:?}");
+    assert!(e.to_string().contains("8 install codes wait"), "{e}");
+    // Replaced: the same place.
+    hub.install_code_add(1, [0x11; 16], Duration::from_secs(900)).unwrap();
+    assert_eq!(sim.install_keys()[0], (1, [0x11; 16]));
+    assert_eq!(hub.install_code_remove(2), Ok(true));
+    assert_eq!(install_key_requests(&sim).last(), Some(&(2, 0)));
+    assert_eq!(sim.install_keys().len(), 7);
+    assert_eq!(hub.install_code_remove(2), Ok(false));
+    assert_eq!(admin.install_codes().unwrap().len(), 7);
+
+    // Codes the NCP still holds from an earlier hub run fill its table.
+    for n in 3..=8u64 {
+        assert_eq!(hub.install_code_remove(n), Ok(true));
+    }
+    sim.with(|s| {
+        for n in 20..27u64 {
+            s.install_keys.push(crate::sim::SimInstallKey {
+                ieee: n,
+                key: [n as u8; 16],
+                until: std::time::Instant::now() + Duration::from_secs(600),
+                admitted: false,
+            })
+        }
+    });
+    let e = admin.install_code_add(9, [9; 16], Duration::from_secs(600)).unwrap_err();
+    assert!(matches!(e.meaning(), CoordError::Backend { kind: Kind::TableFull, .. }), "{e:?}");
+    assert!(e.to_string().contains("earlier hub run"), "{e}");
+    assert_eq!(hub.install_codes().len(), 1, "the refused code is not kept");
+    sim.with(|s| s.install_keys.retain(|k| k.ieee < 20));
+
+    // A short code expires in the hub and in the NCP by its own ttl_s.
+    hub.install_code_add(9, [9; 16], Duration::from_secs(1)).unwrap();
+    assert_eq!(hub.install_codes().len(), 2);
+    until("expired in the hub", || hub.install_codes().len() == 1);
+    until("expired in the NCP", || sim.install_keys().len() == 1);
+    assert_eq!(install_key_requests(&sim).last(), Some(&(9, 1)), "no removal sent: the NCP's own expiry");
+    hub.shutdown();
+    sim.stop();
+}
+
+/// A removal the NCP did not confirm keeps the hub's copy, so a retry
+/// reaches the NCP; one of a code the hub holds no copy of (an earlier
+/// hub run, the NCP not restarted since) still goes to the NCP.
+#[test]
+fn install_code_removal_always_reaches_the_ncp() {
+    let (hub, sim) = formed_on(|_| {});
+    hub.install_code_add(IC_DEV, IC_KEY, Duration::from_secs(600)).unwrap();
+    assert_eq!(sim.install_keys(), [(IC_DEV, IC_KEY)]);
+
+    // The NCP refuses the removal: both still hold the code.
+    sim.with(|s| s.install_key_refusals = 1);
+    assert_eq!(hub.install_code_remove(IC_DEV), Err(Error::Status(Status::InvalidState)));
+    assert_eq!(install_key_requests(&sim).last(), Some(&(IC_DEV, 0)));
+    assert_eq!(hub.install_codes().len(), 1, "the hub's copy stays");
+    assert_eq!(sim.install_keys(), [(IC_DEV, IC_KEY)]);
+    // The retry reaches the NCP.
+    let sent = install_key_requests(&sim).len();
+    assert_eq!(hub.install_code_remove(IC_DEV), Ok(true));
+    assert_eq!(install_key_requests(&sim).len(), sent + 1);
+    assert_eq!(install_key_requests(&sim).last(), Some(&(IC_DEV, 0)));
+    assert!(hub.install_codes().is_empty());
+    assert!(sim.install_keys().is_empty());
+
+    // An NCP entry the hub has no copy of.
+    sim.with(|s| {
+        s.install_keys.push(crate::sim::SimInstallKey {
+            ieee: OTHER_DEV,
+            key: [7; 16],
+            until: std::time::Instant::now() + Duration::from_secs(600),
+            admitted: false,
+        })
+    });
+    assert_eq!(hub.install_code_remove(OTHER_DEV), Ok(false), "the hub held none");
+    assert_eq!(install_key_requests(&sim).last(), Some(&(OTHER_DEV, 0)));
+    assert!(sim.install_keys().is_empty(), "the NCP's entry removed");
+    // Again: an absent entry is no error.
+    assert_eq!(hub.install_code_remove(OTHER_DEV), Ok(false));
+    assert_eq!(install_key_requests(&sim).last(), Some(&(OTHER_DEV, 0)));
+
+    // A refused removal of a code the hub never held is reported.
+    sim.with(|s| s.install_key_refusals = 1);
+    assert_eq!(hub.install_code_remove(OTHER_DEV), Err(Error::Status(Status::InvalidState)));
+    hub.shutdown();
+    sim.stop();
+}
+
+/// An NCP without `INSTALL_KEYS` (capability bit 27) gets no install keys
+/// and never `NWK_PERMIT_JOIN` flags bit 1, which it would ignore (joining
+/// open to everyone); one that restarts as such an image drops the codes
+/// that waited and does not reopen a window that was open to install
+/// codes only.
+#[test]
+fn an_ncp_without_install_keys_gets_neither_keys_nor_the_policy() {
+    use crate::coord::ZrhpAdmin;
+    use hub_coord::{CoordError, NetworkAdmin};
+
+    let (hub, sim) = formed_on(|s| s.with(|s| s.install_codes = false));
+    let caps = crate::coord::capabilities(&hub.client().session().unwrap().negotiated);
+    assert!(!caps.install_codes.keys && !caps.install_codes.only_policy);
+    assert_eq!(hub.install_code_capacity(), 0);
+    assert!(!hub.maintenance_caps().contains(&"install_codes"));
+    assert_eq!(hub.install_code_add(IC_DEV, IC_KEY, Duration::from_secs(600)), Err(Error::Status(Status::UnsupportedCommand)));
+    assert_eq!(hub.permit_join_with(60, None, true), Err(Error::Status(Status::UnsupportedCommand)));
+    let admin = ZrhpAdmin::new(hub.clone());
+    assert_eq!(admin.install_codes(), Err(CoordError::Unsupported));
+    assert!(matches!(admin.install_code_add(IC_DEV, IC_KEY, Duration::from_secs(600)).unwrap_err().meaning(), CoordError::Unsupported));
+    assert!(sim.state().requests.iter().all(|(id, _)| *id != crate::install_key::SEC_SET_INSTALL_KEY));
+    assert!(permit_requests(&sim).is_empty(), "nothing sent");
+    hub.permit_join_with(60, None, false).unwrap();
+    assert_eq!(permit_requests(&sim), [(60, 0xFFFC, 0x01)]);
+    hub.shutdown();
+    sim.stop();
+
+    // A code waits and joining is open to install codes only; the NCP
+    // restarts as an image without them.
+    let (hub, sim) = formed_on(|_| {});
+    hub.install_code_add(IC_DEV, IC_KEY, Duration::from_secs(600)).unwrap();
+    hub.permit_join_with(60, None, true).unwrap();
+    assert!(hub.wait_status(T, |s| s.permit_join_s == 60), "the NCP's window reported");
+    sim.with(|s| s.install_codes = false);
+    let resumes = hub.status().resumes;
+    reboot(&hub, &sim);
+    assert!(hub.wait_status(T, |s| s.resumes > resumes));
+    assert!(hub.install_codes().is_empty(), "dropped");
+    assert_eq!(install_key_requests(&sim), [(IC_DEV, 600)], "not replayed");
+    assert_eq!(hub.install_code_remove(IC_DEV), Ok(false), "nothing to remove");
+    assert_eq!(install_key_requests(&sim), [(IC_DEV, 600)], "an NCP without install keys is not asked");
+    assert_eq!(permit_requests(&sim), [(60, 0xFFFC, 0x03)], "the window not reopened");
+    assert_eq!(hub.permit_join_remaining(), 0);
+    hub.shutdown();
+    sim.stop();
+}

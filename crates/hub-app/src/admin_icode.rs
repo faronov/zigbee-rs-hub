@@ -9,7 +9,7 @@
 use std::time::Duration;
 
 use hub_coord::install_code::{self, IcError, Secret};
-use hub_coord::{Capabilities, CoordError, Kind, NetState, NetworkAdmin};
+use hub_coord::{BackendKind, Capabilities, CoordError, Kind, NetState, NetworkAdmin};
 use hub_devices::api::SessionId;
 use hub_devices::hub::ApiError;
 use serde_json::{Value as J, json};
@@ -96,6 +96,10 @@ fn icode_error(e: CoordError) -> ApiError {
 fn unsupported(caps: Option<&Capabilities>) -> Option<ApiError> {
     match caps {
         Some(c) if c.install_codes.keys => None,
+        Some(c) if c.backend == BackendKind::Zrhp => Some(ApiError::new(
+            "unsupported",
+            "this zigbee-rs NCP takes no install codes: they need an NCP image with capability bit 27, INSTALL_KEYS (docs/install-codes.md)",
+        )),
         Some(c) => Some(ApiError::new(
             "unsupported",
             format!("the {} coordinator takes no install codes (docs/install-codes.md)", c.backend),

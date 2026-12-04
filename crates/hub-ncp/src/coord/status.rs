@@ -12,6 +12,7 @@ use zigbee_zrhp::msg::system::{capacity, caps};
 
 use crate::Hub;
 use crate::driver::{self, NcpSession, Negotiated};
+use crate::install_key::INSTALL_KEYS;
 use crate::lifecycle::{HubStatus, NetworkInfo, Ownership};
 
 /// Largest unfragmented APS payload when the NCP reports none.
@@ -108,8 +109,12 @@ pub fn capabilities(n: &Negotiated) -> Capabilities {
         },
         fw_update: n.has(caps::NCP_FW_UPDATE).then_some(FwUpdateMethod::ZrhpAb),
         diagnostics: true,
-        // ZRHP has no install-code command yet (`docs/install-codes.md`).
-        install_codes: InstallCodeSupport::default(),
+        // `SEC_SET_INSTALL_KEY` and `NWK_PERMIT_JOIN` flags bit 1 come
+        // together (`docs/install-codes.md`).
+        install_codes: InstallCodeSupport {
+            keys: n.has(INSTALL_KEYS),
+            only_policy: n.has(INSTALL_KEYS),
+        },
         // The NCP can report them and the hub opted in; whether they flow
         // also needs its concentrator ([`session_capabilities`]).
         route_records: n.has(driver::NCP_ROUTE_RECORD_EVENTS)

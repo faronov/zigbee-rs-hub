@@ -49,6 +49,32 @@ install instructions and the list of merged pull requests. A pre-release
   sends no Route Records: only while its concentrator runs (config
   `0x000D`, read with every session; off on the compact images, where the
   hub leaves it off). Older NCPs are unchanged.
+- **Install codes on the zigbee-rs NCP (ZRHP)** (API 1.11,
+  [`docs/install-codes.md`](docs/install-codes.md#zrhp-zigbee-rs-ncp)):
+  with a zigbee-rs NCP image that has capability bit 27
+  (`INSTALL_KEYS`), the hubs on the zigbee-rs NCP (the Thread BR board,
+  the lite edition, the Dongle Max on its zigbee-rs firmware) take
+  install codes as on EmberZNet and Z-Stack radios: Network ›
+  *Install code…*, `network/install_code/*`, Zigbee2MQTT's
+  `bridge/request/install_code/add`, and joining open to install codes
+  only. The hub gives the NCP's trust center the code's derived key
+  (`SEC_SET_INSTALL_KEY`), keeps the code and gives it again (with its
+  remaining time) after every NCP restart, as the NCP keeps it in RAM,
+  and removes it once the device has announced itself. A removal always
+  reaches the NCP, also for a code the hub no longer holds (one of an
+  earlier hub run), and the hub forgets its copy only once the NCP
+  confirmed, so a failed removal can be repeated. Older NCP images
+  answer `unsupported` as before (`hub/info` lists no `install_codes`)
+  and never get the install-codes-only flag, which they would ignore.
+  Tested on the simulated NCP and in the lab (the Linux hub with an
+  nRF52840 NCP image that has the command, not yet in an NCP release,
+  and a zigbee-rs router built with the public example install code): an
+  install-codes-only window refused the router without a code; with its
+  code it joined, through a router and directly, under the install-code
+  key; the code was used up on its announcement; after an NCP restart
+  the hub gave the waiting code and the window's remainder again. Not yet
+  tried with a commercial device's printed code. The images on the
+  zigbee-rs NCP alone grow by about 20 KB (measured on a host build).
 - **SONOFF Zigbee Bridge Pro (untested board profile)**: `zrh-zbbp`, the
   lite edition's ZNP image built with PSRAM support, for the ZBBridge-P.
   The board has an ESP32-D0WD-V3, 2 MB of PSRAM on GPIO18/GPIO5, 4 MB of

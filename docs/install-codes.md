@@ -11,7 +11,8 @@ trust center sends the network key encrypted with the well-known key
 
 - Web UI: Network › **Install code…** next to *Permit join*.
 - API: `network/install_code/add`, `/remove`, `/list` and
-  `network/permit_join` `install_code_only` (API 1.10,
+  `network/permit_join` `install_code_only` (API 1.10; on the zigbee-rs
+  NCP API 1.11,
   [device-support 14.6](device-support.md#146-network-and-hub-maintenance-api-12)).
 - MQTT: Zigbee2MQTT's `bridge/request/install_code/add`
   ([14.10](device-support.md#1410-mqtt-bridge-zigbee2mqtt-compatible-api-13)).
@@ -73,14 +74,20 @@ with the well-known key. With `install_code_only` the trust center admits
 only devices that have a code waiting, for that window (refused when none
 waits); the policy ends with the window.
 
+Every backend takes them: EmberZNet (EZSP), Z-Stack (ZNP) and the
+zigbee-rs NCP (ZRHP) from the image with capability bit 27
+(`INSTALL_KEYS`, [below](#zrhp-zigbee-rs-ncp)). `hub/info` `maintenance`
+lists `install_codes` and `install_code_only` where the NCP has them;
+elsewhere the requests answer `unsupported`.
+
 | | EZSP (EmberZNet 7.x/8.x, EZSP 13–18) | ZNP (Z-Stack 3.x.0) | ZRHP (zigbee-rs NCP) |
 |---|---|---|---|
-| Key to the trust center | `importTransientKey(eui64, key)` (frame 0x0111; the SDK's transient key table) while joining is open: imported when a window opens, before the well-known key's wildcard entry (so that the device's own entry is found), and at once when a code is added during a window; the NCP drops transient keys 300 s after their import (`TRANSIENT_KEY_TIMEOUT_S`) and when joining closes (`clearTransientLinkKeys`) | `APP_CNF_BDB_ADD_INSTALLCODE` (0x2F 0x04) with format 2, the derived key, at once (Z-Stack keeps it in its TCLK table, NV): format 1, the code with its CRC, takes 16-byte codes only | not supported: `hub/info` has no `install_codes`, the requests answer `unsupported` |
-| Install codes only | trust center policy `ALLOW_JOINS \| ALLOW_UNSECURED_REJOINS \| JOINS_USE_INSTALL_CODE_KEY` (0x13) and no wildcard key | `APP_CNF_BDB_SET_JOINUSESINSTALLCODEKEY` (0x2F 0x06) on, off when the window closes or ends (also cleared by an NCP reset) | `unsupported` |
-| Removal, expiry | the transient key table rebuilt without it while joining is open | `ZDO_REMOVE_LINK_KEY` (clears the TCLK entry and its install code entry) | — |
-| The device admitted (`trustCenterJoinHandler`, `ZDO_TC_DEV_IND`) | the code stays `admitted`, its transient key in every window | the code stays `admitted`; its entry is never erased from then on (it may be the device's link key), also when the code is removed or expires | — |
-| Its Device_annce | the code is used up; its transient key goes when joining closes | the code is used up; the entry is the device's link key now and stays | — |
-| `hub/info` `maintenance` | `install_codes`, `install_code_only` | `install_codes`, `install_code_only` | — |
+| Key to the trust center | `importTransientKey(eui64, key)` (frame 0x0111; the SDK's transient key table) while joining is open: imported when a window opens, before the well-known key's wildcard entry (so that the device's own entry is found), and at once when a code is added during a window; the NCP drops transient keys 300 s after their import (`TRANSIENT_KEY_TIMEOUT_S`) and when joining closes (`clearTransientLinkKeys`) | `APP_CNF_BDB_ADD_INSTALLCODE` (0x2F 0x04) with format 2, the derived key, at once (Z-Stack keeps it in its TCLK table, NV): format 1, the code with its CRC, takes 16-byte codes only | `SEC_SET_INSTALL_KEY` (0x040B) {IEEE, the derived key, `ttl_s` the code's time} at once; the NCP keeps it in RAM (its install-key table), so the hub replays every waiting code with its remaining time after each NCP restart |
+| Install codes only | trust center policy `ALLOW_JOINS \| ALLOW_UNSECURED_REJOINS \| JOINS_USE_INSTALL_CODE_KEY` (0x13) and no wildcard key | `APP_CNF_BDB_SET_JOINUSESINSTALLCODEKEY` (0x2F 0x06) on, off when the window closes or ends (also cleared by an NCP reset) | `NWK_PERMIT_JOIN` flags bit 1 for the window (others refused: `EVT_DEVICE_JOINED` decision 1); it ends with the window or a `NWK_PERMIT_JOIN` without it; replayed with the window's remainder after an NCP restart |
+| Removal, expiry | the transient key table rebuilt without it while joining is open | `ZDO_REMOVE_LINK_KEY` (clears the TCLK entry and its install code entry) | removal: `SEC_SET_INSTALL_KEY` with `ttl_s` 0; expiry: the NCP drops it by its own `ttl_s` (nothing sent). Neither touches a device that joined |
+| The device admitted (`trustCenterJoinHandler`, `ZDO_TC_DEV_IND`, `EVT_DEVICE_JOINED` decision 0) | the code stays `admitted`, its transient key in every window | the code stays `admitted`; its entry is never erased from then on (it may be the device's link key), also when the code is removed or expires | the code stays `admitted`; the NCP keeps the entry until the device verified its unique link key, or the code expires or is removed |
+| Its Device_annce | the code is used up; its transient key goes when joining closes | the code is used up; the entry is the device's link key now and stays | the code is used up; `ttl_s` 0 (the NCP needs it no more) |
+| `hub/info` `maintenance` | `install_codes`, `install_code_only` | `install_codes`, `install_code_only` | `install_codes`, `install_code_only` with capability bit 27 (API 1.11) |
 
 Notes:
 
@@ -93,38 +100,83 @@ Notes:
   device first, or pair it again.
 - A code that expires on ZNP while the hub is off stays in Z-Stack: the
   device can still join with it later.
-- Images without an EZSP or ZNP backend (the Thread BR board's, on the
-  zigbee-rs NCP) link none of it: the requests answer `unsupported`. The
-  web UI's module (1.5 KiB compressed) is in every image, hidden without
+- ZRHP: a hub restart forgets the codes, as on every backend; a zigbee-rs
+  NCP that did not restart with it keeps its copies until they expire.
+- ZRHP: install codes need a zigbee-rs NCP image with capability bit 27
+  (`INSTALL_KEYS`). An older image has neither `install_codes` nor
+  `install_code_only` in `hub/info`, and the requests answer
+  `unsupported`: the hub never sends it `NWK_PERMIT_JOIN` flags bit 1,
+  which it would ignore (joining would open to every device). When the
+  NCP restarts as such an image, the hub drops the codes waiting and does
+  not reopen a window that was open to install codes only.
+- Every image with a coordinator backend links the API and the code
+  reader (CRC, AES-MMO, the text forms): since API 1.11 also the images on
+  the zigbee-rs NCP alone (the Thread BR board's, the lite edition's):
+  about 20 KB of code there (a host build of the app on ZRHP alone at the
+  firmware's `opt-level = "z"` with LTO: 13.6 KB the API module and the
+  code reader, 6.8 KB the ZRHP backend's part). The web UI's
+  module (1.5 KiB compressed) is in every image, hidden without
   `install_codes`.
 
-## ZRHP: follow-up for zigbee-rs
+## ZRHP (zigbee-rs NCP)
 
-The zigbee-rs NCP (ZRHP) has no command for a device's install-code key,
-and its trust center (`zigbee-bdb`, `trust_center.rs` in zigbee-rs) was not
-available to this change for review, so ZRHP reports no `install_codes`
-capability. The design for the follow-up:
+The zigbee-rs NCP's install keys, as the zigbee-rs ZRHP specification
+defines them. The protocol crate the hub pins (`zigbee-zrhp`) predates
+them: `hub_ncp::install_key` defines them, to be replaced by the crate's
+own after its next revision bump.
 
-1. **ZRHP**: a security command `SEC_SET_INSTALL_KEY` {`ieee` (8, wire
-   order), `key` (16, the derived key: the host checks and hashes the code,
-   so the NCP needs no AES-MMO), `ttl_s` (u16, 0 removes the entry)} with
-   status `SUCCESS`, `NO_SPACE` (table full), `INVALID_PARAMETER`, and a
-   capability bit `INSTALL_CODES` (plus `INSTALL_CODES_ONLY` for the policy
-   flag: `NWK_PERMIT_JOIN` flags bit 1, "admit devices with an install key
-   only").
-2. **Trust center**: a small admission table (4–8 entries: IEEE, key,
-   expiry) consulted when a device joins: an entry for the joiner's IEEE
-   makes the trust center encrypt the network key's Transport-Key with that
-   key instead of `ZigBeeAlliance09`; with the policy flag, a joiner
-   without an entry is refused. The entry is dropped once the device
-   verified its link key (or at its expiry), and the derived key becomes
-   the device's provisional TC link key until the Zigbee 3.0 key exchange
-   replaces it. RAM only: nothing in flash, so a reset drops the codes (the
-   host adds them again in its next session).
-3. **Hub**: `hub-ncp`'s `NetworkAdmin::install_code_add/remove` map to the
-   command (the host keeps `PendingCodes` and replays them after an NCP
-   restart, as it replays groups), and the capability bits to
-   `Capabilities::install_codes`.
+- Capability bit 27 `INSTALL_KEYS` (`ncp_caps` of `SYS_NEGOTIATE`) and
+  capacity 22 `INSTALL_KEY_TABLE`, the entries the NCP holds (8).
+- `SEC_SET_INSTALL_KEY` (0x040B, SECURITY group, endpoint ZIGBEE):
+  `ieee` (8, wire order, as every ZRHP IEEE field), `key` (16, the derived
+  link key: the hub checks and hashes the code, the NCP needs no AES-MMO),
+  `ttl_s` (u32, little-endian). `ttl_s` 1–86 400 adds or replaces the
+  device's entry (a new key and expiry, not admitted); 0 removes it
+  (`SUCCESS` also when there is none). The response is the status:
+  `INVALID_PARAMETER` (an IEEE of all zeros or ones, `ttl_s` over
+  86 400, a zero key), `NO_SPACE` (the table is full), `INVALID_STATE`
+  (the network is not up), `UNSUPPORTED_COMMAND` (no capability).
+- The trust center admits a device associating with an entry for its IEEE
+  (directly or through any router) with the network key's Transport-Key
+  under the entry's key. The entry stays until the device verified a
+  unique trust center link key, it expires or it is removed; a removal or
+  expiry never affects a device that joined already, but the key the entry
+  left behind admits no later association while joining is open to install
+  codes only (the code is added again for that). A device that never
+  answers its Transport-Key (a wrong code, for example) is dropped after
+  the join timeout (15 s) instead of being sent the key again.
+- `NWK_PERMIT_JOIN` flags bit 1: for that window only devices with an
+  entry are admitted, the others are refused (`EVT_DEVICE_JOINED`
+  decision 1); the policy ends when the window closes or a
+  `NWK_PERMIT_JOIN` without the bit is accepted. NCP images without the
+  capability ignore the bit.
+- RAM only: an NCP reset, `NWK_LEAVE_RESET`, a formation or a restore drop
+  every entry.
+
+What the hub does (`hub_ncp`: `Hub::install_code_*`, the resume, the
+`zrhp-pump`):
+
+| When | The hub |
+|---|---|
+| `network/install_code/add` | refuses a code beyond the NCP's table (8, or capacity 22 if smaller) with `no_space`, without a request; else `SEC_SET_INSTALL_KEY` with the code's `ttl_s`, then keeps the code (device, key, expiry counted from before the request, so the hub's copy never outlives the NCP's). The NCP's own `NO_SPACE` is `no_space` too (it may still hold codes of an earlier hub run) |
+| `network/install_code/remove` | `SEC_SET_INSTALL_KEY` with `ttl_s` 0 first, also when the hub holds no copy (a code of an earlier hub run, the NCP not restarted since; an absent entry is `SUCCESS`); the hub's copy goes once the NCP confirmed (`removed`: whether the hub held one). On an error the copy stays and the request can be repeated |
+| A code expires | it goes from the hub's table (looked at once a second and at every request); the NCP drops its copy by its own `ttl_s`: nothing is sent |
+| `EVT_DEVICE_JOINED` decision 0, not a secured rejoin | the code is `admitted` |
+| The device's Device_annce (`EVT_APS_DATA_INDICATION`, ZDO 0x0013) | the code is used up: it goes, and `SEC_SET_INSTALL_KEY` with `ttl_s` 0 (its answer not awaited) |
+| The resume after every NCP restart (a new NCP cookie; the network owned and up) | each waiting code again with its remaining time (before the joining window), then the open window's remainder, with flags bit 1 if it was open to install codes only. A resync with the same NCP instance replays nothing: its table is intact. An NCP that now lacks the capability: the codes are dropped and a window open to install codes only is not reopened (warnings) |
+| `network/reset`, `network/form`, `network/restore` | every code goes (the NCP drops its table) |
+| `network/permit_join` `install_code_only` | `unsupported` without capability bit 27 and `invalid_value` without a code waiting, at once (nothing sent); else flags 0x03 (trust center significance, install codes only) for the window, on the whole network or one router; any accepted request without it ends the policy (flags 0x01) |
+| `hub/info` `maintenance` | `install_codes` and `install_code_only` with capability bit 27 |
+
+Codes and keys appear in no log line (the hub logs the device and the
+time), no answer and no `Debug` output of the request.
+
+Firmware: a zigbee-rs NCP image with capability bit 27 (not yet in an
+NCP release). Validation: simulator-tested (the `hub-ncp` simulated NCP
+models the capability, the statuses, the trust center's choice of key,
+the install-codes-only refusal and the table's loss at a restart) and
+lab-tested with an nRF52840 NCP image that has the command (see
+"Hardware" below).
 
 ## Testing
 
@@ -134,18 +186,38 @@ capability. The design for the follow-up:
   implementation of its own (FIPS-197 C.1 vector; the S-box computed at
   build time): a few hundred bytes in the firmware instead of the `aes`
   crate's tens of kilobytes, as speed does not matter here.
-- `hub-ezsp`, `hub-znp`: the simulated NCPs model the trust center's choice
-  of key (`tc_admits`): the device with a code reads the network key only
-  with its code's key, another device with the well-known key, and with
-  install codes only it is refused; expiry, removal and the join's use of
-  the code; the MT frame layouts.
-- `hub-app`: the API on every backend (`tests_backends.rs`).
+- `hub-ezsp`, `hub-znp`, `hub-ncp`: the simulated NCPs model the trust
+  center's choice of key (`tc_admits`): the device with a code reads the
+  network key only with its code's key, another device with the
+  well-known key, and with install codes only it is refused; expiry,
+  removal and the join's use of the code; the MT frame layouts; ZRHP: the
+  `SEC_SET_INSTALL_KEY` bytes, its statuses, the table's limit, the replay
+  of the codes and of a window open to install codes only after an NCP
+  restart, the removal at the Device_annce, the NCP's own expiry, a
+  removal the NCP refused (the hub's copy kept, the retry sent) and one of
+  a code the hub holds no copy of (sent all the same), and an NCP without
+  capability bit 27 (also one that restarts as such an image).
+- `hub-app`: the API on every backend (`tests_backends.rs`); on ZRHP also
+  a refused device in the network log, the replay after an NCP restart,
+  the code used up at the Device_annce, and `unsupported` from an NCP
+  without capability bit 27.
 
 Hardware: on a CC2652P stick with Z-Stack 3.x.0 20250321 (the Linux
 daemon on macOS, `--backend znp`) `APP_CNF_BDB_ADD_INSTALLCODE` format 2,
 `APP_CNF_BDB_SET_JOINUSESINSTALLCODEKEY` on and off and the removal
 (`ZDO_REMOVE_LINK_KEY`) answer SUCCESS through the API (add, list, joining
 open to install codes only, close, remove; the refusals of a bad CRC and of
-an install-codes-only window without a code). No device with an install
-code has joined yet (none at hand), and EZSP is tested on the simulator
-only; the simulators follow the vendors' documented behaviour.
+an install-codes-only window without a code); no device with an install
+code has joined it yet (none at hand).
+
+ZRHP: the Linux hub with an nRF52840 NCP image that has capability bit 27
+and a zigbee-rs router built with the public example install code
+(AN1089). An install-codes-only window refused the router without a code;
+with its code it joined, through a router and directly, and a sniffer
+showed its network key's Transport-Key under the install-code key on both
+hops; the code was used up at its announcement; after an NCP restart the
+hub gave the waiting code and the window's remainder again. Not yet tried
+with a commercial device's printed code.
+
+EZSP is tested on its simulator only. The simulators follow the vendors'
+documented behaviour and the zigbee-rs ZRHP specification.

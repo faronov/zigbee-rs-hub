@@ -4,6 +4,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use hub_coord::install_code::{self, MAX_PENDING, PendingCode};
 use hub_coord::{
     BackendKind, BackupSink, Beacon, ChannelChange, Child, Code, CoordError, CoordStatus,
     DiagCounter, Diagnostics, EnergyChannel, FormParams, FrameCounters, NcpLog, NcpStatus,
@@ -19,6 +20,7 @@ use super::backup::{RecordEncoder, export_items};
 use super::error::{coord_error, legacy_zb_status, zb_status_text};
 use super::status::{self, Facts};
 use crate::driver::Error;
+use crate::install_key::INSTALL_KEYS;
 use crate::lifecycle::{FormRequest, Hub};
 
 /// Network administration of a ZRHP NCP. NCP firmware updates
@@ -430,6 +432,48 @@ impl NetworkAdmin for ZrhpAdmin {
             notes: r.notes,
         })
     }
+
+    /// `SEC_SET_INSTALL_KEY` (an NCP with capability bit 27,
+    /// `docs/install-codes.md`): the hub keeps the code too, replays it
+    /// after an NCP restart and drops it at its device's Device_annce.
+    fn install_code_add(&self, ieee: u64, key: [u8; 16], ttl: Duration) -> Result<(), CoordError> {
+        self.hub
+            .install_code_add(ieee, key, ttl)
+            .map_err(|e| match e {
+                Error::Status(Status::NoSpace) => table_full(&self.hub),
+                e => coord_error(e),
+            })
+    }
+
+    fn install_code_remove(&self, ieee: u64) -> Result<bool, CoordError> {
+        self.hub.install_code_remove(ieee).map_err(coord_error)
+    }
+
+    fn install_codes(&self) -> Result<Vec<PendingCode>, CoordError> {
+        if !self.hub.ncp_has(INSTALL_KEYS) {
+            return Err(CoordError::Unsupported);
+        }
+        Ok(self.hub.install_codes())
+    }
+}
+
+/// The NCP's install-key table, or the hub's copy of it, is full.
+fn table_full(hub: &Hub) -> CoordError {
+    let (waiting, limit) = (hub.install_codes().len(), hub.install_code_capacity());
+    if waiting < limit {
+        // Codes of an earlier hub session the NCP still holds.
+        return CoordError::described(
+            coord_error(Error::Status(Status::NoSpace)),
+            "the NCP's install code table is full (it may hold codes of an earlier hub run until they expire)",
+        );
+    }
+    if limit >= MAX_PENDING {
+        return install_code::table_full(BackendKind::Zrhp);
+    }
+    CoordError::described(
+        coord_error(Error::Status(Status::NoSpace)),
+        format!("the NCP holds {limit} install codes at most: remove one first"),
+    )
 }
 
 #[cfg(test)]

@@ -41,6 +41,8 @@
     "restore",
     "ncp_log",
     "green_power",
+    "install_codes",
+    "install_code_only",
     "logs"
   ],
   "name": "zigbee-rs-hub",

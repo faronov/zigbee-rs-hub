@@ -73,8 +73,8 @@ pub enum Request {
         target: Option<String>,
         #[serde(default)]
         include_gp: bool,
-        /// Only devices with an install code may join (API 1.10,
-        /// `docs/install-codes.md`).
+        /// Only devices with an install code may join (API 1.10; on ZRHP
+        /// since 1.11, `docs/install-codes.md`).
         #[serde(default)]
         install_code_only: bool,
     },
