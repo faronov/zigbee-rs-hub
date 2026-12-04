@@ -226,6 +226,9 @@ pub struct SimState {
     pub codes_only: bool,
     /// The window the last `NWK_PERMIT_JOIN` opened.
     pub permit_until: Option<Instant>,
+    /// The next this many `SEC_SET_INSTALL_KEY`s are answered
+    /// `INVALID_STATE` without effect (the network not up at that moment).
+    pub install_key_refusals: u32,
 }
 
 /// One entry of the simulated trust center's install-key table.
@@ -468,6 +471,7 @@ impl SimNcp {
             install_codes: true,
             install_keys: Vec::new(),
             codes_only: false,
+            install_key_refusals: 0,
             permit_until: None,
         }));
         let inject = Arc::new(Mutex::new(Vec::new()));
@@ -1418,7 +1422,12 @@ impl SimNcp {
             }
             crate::install_key::SEC_SET_INSTALL_KEY if s.install_codes => {
                 s.log.push((m.header.msg_id, m.payload.to_vec()));
-                let st = s.set_install_key(m.payload);
+                let st = if s.install_key_refusals > 0 {
+                    s.install_key_refusals -= 1;
+                    Status::InvalidState
+                } else {
+                    s.set_install_key(m.payload)
+                };
                 status(st)
             }
             _ => status(Status::UnsupportedCommand),

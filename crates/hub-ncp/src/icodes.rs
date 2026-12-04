@@ -127,17 +127,31 @@ impl Hub {
         Ok(())
     }
 
-    /// Removes `ieee`'s code from the hub and the NCP; `false` when none
-    /// waited. A device that joined with it keeps its link key (the NCP's
-    /// removal never touches a joined device).
+    /// Removes `ieee`'s code from the NCP and then the hub; `false` when the
+    /// hub held none. A device that joined with it keeps its link key (the
+    /// NCP's removal never touches a joined device).
+    ///
+    /// An NCP with `INSTALL_KEYS` is always told (`ttl_s` 0; removing an
+    /// absent entry is `SUCCESS`), whether or not the hub holds a copy: an
+    /// entry of an earlier hub run (the NCP not restarted since) or of a
+    /// removal whose answer was lost goes as well. The hub's copy goes only
+    /// once the NCP confirmed; on an error it stays, so the replay after an
+    /// NCP restart and a retried removal still know the code.
     pub fn install_code_remove(&self, ieee: u64) -> Result<bool, Error> {
-        let Some(e) = self.inner.icodes.lock().unwrap().codes.remove(ieee) else {
-            return Ok(false);
-        };
-        // The entry's key along: the NCP looks at the IEEE and `ttl_s` 0.
-        self.set_install_key(ieee, e.key, 0, CallOpts::default())?;
-        info!("hub: install code of {ieee:016X} removed");
-        Ok(true)
+        if self.inner.client.session().is_some() && !self.ncp_has(INSTALL_KEYS) {
+            // No entries on this NCP: the replay dropped the hub's copies.
+            return Ok(self.inner.icodes.lock().unwrap().codes.remove(ieee).is_some());
+        }
+        // The NCP removes by the IEEE (`ttl_s` 0 ignores the key). No
+        // session: the call fails and the copy stays.
+        self.set_install_key(ieee, [0; 16], 0, CallOpts::default())?;
+        let removed = self.inner.icodes.lock().unwrap().codes.remove(ieee).is_some();
+        if removed {
+            info!("hub: install code of {ieee:016X} removed");
+        } else {
+            info!("hub: install code of {ieee:016X} removed from the NCP (the hub held none)");
+        }
+        Ok(removed)
     }
 
     /// The codes waiting for their devices (no keys).

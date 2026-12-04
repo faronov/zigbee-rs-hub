@@ -1262,6 +1262,52 @@ fn install_code_table_removal_and_expiry() {
     sim.stop();
 }
 
+/// A removal the NCP did not confirm keeps the hub's copy, so a retry
+/// reaches the NCP; one of a code the hub holds no copy of (an earlier
+/// hub run, the NCP not restarted since) still goes to the NCP.
+#[test]
+fn install_code_removal_always_reaches_the_ncp() {
+    let (hub, sim) = formed_on(|_| {});
+    hub.install_code_add(IC_DEV, IC_KEY, Duration::from_secs(600)).unwrap();
+    assert_eq!(sim.install_keys(), [(IC_DEV, IC_KEY)]);
+
+    // The NCP refuses the removal: both still hold the code.
+    sim.with(|s| s.install_key_refusals = 1);
+    assert_eq!(hub.install_code_remove(IC_DEV), Err(Error::Status(Status::InvalidState)));
+    assert_eq!(install_key_requests(&sim).last(), Some(&(IC_DEV, 0)));
+    assert_eq!(hub.install_codes().len(), 1, "the hub's copy stays");
+    assert_eq!(sim.install_keys(), [(IC_DEV, IC_KEY)]);
+    // The retry reaches the NCP.
+    let sent = install_key_requests(&sim).len();
+    assert_eq!(hub.install_code_remove(IC_DEV), Ok(true));
+    assert_eq!(install_key_requests(&sim).len(), sent + 1);
+    assert_eq!(install_key_requests(&sim).last(), Some(&(IC_DEV, 0)));
+    assert!(hub.install_codes().is_empty());
+    assert!(sim.install_keys().is_empty());
+
+    // An NCP entry the hub has no copy of.
+    sim.with(|s| {
+        s.install_keys.push(crate::sim::SimInstallKey {
+            ieee: OTHER_DEV,
+            key: [7; 16],
+            until: std::time::Instant::now() + Duration::from_secs(600),
+            admitted: false,
+        })
+    });
+    assert_eq!(hub.install_code_remove(OTHER_DEV), Ok(false), "the hub held none");
+    assert_eq!(install_key_requests(&sim).last(), Some(&(OTHER_DEV, 0)));
+    assert!(sim.install_keys().is_empty(), "the NCP's entry removed");
+    // Again: an absent entry is no error.
+    assert_eq!(hub.install_code_remove(OTHER_DEV), Ok(false));
+    assert_eq!(install_key_requests(&sim).last(), Some(&(OTHER_DEV, 0)));
+
+    // A refused removal of a code the hub never held is reported.
+    sim.with(|s| s.install_key_refusals = 1);
+    assert_eq!(hub.install_code_remove(OTHER_DEV), Err(Error::Status(Status::InvalidState)));
+    hub.shutdown();
+    sim.stop();
+}
+
 /// An NCP without `INSTALL_KEYS` (capability bit 27) gets no install keys
 /// and never `NWK_PERMIT_JOIN` flags bit 1, which it would ignore (joining
 /// open to everyone); one that restarts as such an image drops the codes
@@ -1301,6 +1347,8 @@ fn an_ncp_without_install_keys_gets_neither_keys_nor_the_policy() {
     assert!(hub.wait_status(T, |s| s.resumes > resumes));
     assert!(hub.install_codes().is_empty(), "dropped");
     assert_eq!(install_key_requests(&sim), [(IC_DEV, 600)], "not replayed");
+    assert_eq!(hub.install_code_remove(IC_DEV), Ok(false), "nothing to remove");
+    assert_eq!(install_key_requests(&sim), [(IC_DEV, 600)], "an NCP without install keys is not asked");
     assert_eq!(permit_requests(&sim), [(60, 0xFFFC, 0x03)], "the window not reopened");
     assert_eq!(hub.permit_join_remaining(), 0);
     hub.shutdown();

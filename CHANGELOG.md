@@ -60,7 +60,10 @@ install instructions and the list of merged pull requests. A pre-release
   only. The hub gives the NCP's trust center the code's derived key
   (`SEC_SET_INSTALL_KEY`), keeps the code and gives it again (with its
   remaining time) after every NCP restart, as the NCP keeps it in RAM,
-  and removes it once the device has announced itself. Older NCP images
+  and removes it once the device has announced itself. A removal always
+  reaches the NCP, also for a code the hub no longer holds (one of an
+  earlier hub run), and the hub forgets its copy only once the NCP
+  confirmed, so a failed removal can be repeated. Older NCP images
   answer `unsupported` as before (`hub/info` lists no `install_codes`)
   and never get the install-codes-only flag, which they would ignore.
   Tested on the simulated NCP and in the lab (the Linux hub with an

@@ -140,7 +140,11 @@ own after its next revision bump.
   (directly or through any router) with the network key's Transport-Key
   under the entry's key. The entry stays until the device verified a
   unique trust center link key, it expires or it is removed; a removal or
-  expiry never affects a device that joined already.
+  expiry never affects a device that joined already, but the key the entry
+  left behind admits no later association while joining is open to install
+  codes only (the code is added again for that). A device that never
+  answers its Transport-Key (a wrong code, for example) is dropped after
+  the join timeout (15 s) instead of being sent the key again.
 - `NWK_PERMIT_JOIN` flags bit 1: for that window only devices with an
   entry are admitted, the others are refused (`EVT_DEVICE_JOINED`
   decision 1); the policy ends when the window closes or a
@@ -155,7 +159,7 @@ What the hub does (`hub_ncp`: `Hub::install_code_*`, the resume, the
 | When | The hub |
 |---|---|
 | `network/install_code/add` | refuses a code beyond the NCP's table (8, or capacity 22 if smaller) with `no_space`, without a request; else `SEC_SET_INSTALL_KEY` with the code's `ttl_s`, then keeps the code (device, key, expiry counted from before the request, so the hub's copy never outlives the NCP's). The NCP's own `NO_SPACE` is `no_space` too (it may still hold codes of an earlier hub run) |
-| `network/install_code/remove` | the code goes, and `SEC_SET_INSTALL_KEY` with `ttl_s` 0 |
+| `network/install_code/remove` | `SEC_SET_INSTALL_KEY` with `ttl_s` 0 first, also when the hub holds no copy (a code of an earlier hub run, the NCP not restarted since; an absent entry is `SUCCESS`); the hub's copy goes once the NCP confirmed (`removed`: whether the hub held one). On an error the copy stays and the request can be repeated |
 | A code expires | it goes from the hub's table (looked at once a second and at every request); the NCP drops its copy by its own `ttl_s`: nothing is sent |
 | `EVT_DEVICE_JOINED` decision 0, not a secured rejoin | the code is `admitted` |
 | The device's Device_annce (`EVT_APS_DATA_INDICATION`, ZDO 0x0013) | the code is used up: it goes, and `SEC_SET_INSTALL_KEY` with `ttl_s` 0 (its answer not awaited) |
@@ -167,11 +171,12 @@ What the hub does (`hub_ncp`: `Hub::install_code_*`, the resume, the
 Codes and keys appear in no log line (the hub logs the device and the
 time), no answer and no `Debug` output of the request.
 
-Firmware: a zigbee-rs NCP image with capability bit 27. Validation:
-simulator-tested (the `hub-ncp` simulated NCP models the capability, the
-statuses, the trust center's choice of key, the install-codes-only refusal
-and the table's loss at a restart); not yet run against a zigbee-rs NCP
-with the command (hardware pending).
+Firmware: a zigbee-rs NCP image with capability bit 27 (not yet in an
+NCP release). Validation: simulator-tested (the `hub-ncp` simulated NCP
+models the capability, the statuses, the trust center's choice of key,
+the install-codes-only refusal and the table's loss at a restart) and
+lab-tested with an nRF52840 NCP image that has the command (see
+"Hardware" below).
 
 ## Testing
 
@@ -188,8 +193,10 @@ with the command (hardware pending).
   removal and the join's use of the code; the MT frame layouts; ZRHP: the
   `SEC_SET_INSTALL_KEY` bytes, its statuses, the table's limit, the replay
   of the codes and of a window open to install codes only after an NCP
-  restart, the removal at the Device_annce, the NCP's own expiry, and an
-  NCP without capability bit 27 (also one that restarts as such an image).
+  restart, the removal at the Device_annce, the NCP's own expiry, a
+  removal the NCP refused (the hub's copy kept, the retry sent) and one of
+  a code the hub holds no copy of (sent all the same), and an NCP without
+  capability bit 27 (also one that restarts as such an image).
 - `hub-app`: the API on every backend (`tests_backends.rs`); on ZRHP also
   a refused device in the network log, the replay after an NCP restart,
   the code used up at the Device_annce, and `unsupported` from an NCP
@@ -200,8 +207,17 @@ daemon on macOS, `--backend znp`) `APP_CNF_BDB_ADD_INSTALLCODE` format 2,
 `APP_CNF_BDB_SET_JOINUSESINSTALLCODEKEY` on and off and the removal
 (`ZDO_REMOVE_LINK_KEY`) answer SUCCESS through the API (add, list, joining
 open to install codes only, close, remove; the refusals of a bad CRC and of
-an install-codes-only window without a code). No device with an install
-code has joined yet (none at hand), and EZSP and ZRHP are tested on their
-simulators only (no zigbee-rs NCP image with capability bit 27 has run
-against the hub yet); the simulators follow the vendors' documented
-behaviour and the zigbee-rs ZRHP specification.
+an install-codes-only window without a code); no device with an install
+code has joined it yet (none at hand).
+
+ZRHP: the Linux hub with an nRF52840 NCP image that has capability bit 27
+and a zigbee-rs router built with the public example install code
+(AN1089). An install-codes-only window refused the router without a code;
+with its code it joined, through a router and directly, and a sniffer
+showed its network key's Transport-Key under the install-code key on both
+hops; the code was used up at its announcement; after an NCP restart the
+hub gave the waiting code and the window's remainder again. Not yet tried
+with a commercial device's printed code.
+
+EZSP is tested on its simulator only. The simulators follow the vendors'
+documented behaviour and the zigbee-rs ZRHP specification.
