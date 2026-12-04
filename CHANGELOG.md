@@ -66,8 +66,8 @@ install instructions and the list of merged pull requests. A pre-release
 - **Smaller images: ESP-IDF features nothing uses are left out** (an audit
   of every image's sdkconfig; no feature lost). Every hub image and both
   updaters: no directories, termios or `/dev/null` in the VFS (no file
-  system is mounted; the consoles, Improv and the radio links use the UART
-  driver), log levels fixed at build time (nothing changes them per tag),
+  system is mounted; the consoles, Improv and the radio links use their
+  drivers), log levels fixed at build time (nothing changes them per tag),
   no events posted from interrupts, no esp_netif traffic events, mbedTLS
   without GCM's software fallback for non-AES ciphers and without keeping
   the server's certificate after the handshake, the S3 TLS client without
@@ -77,7 +77,11 @@ install instructions and the list of merged pull requests. A pre-release
   Wi-Fi Enterprise (802.1X; the hub joins with a passphrase), which had
   linked a TLS server, and takes the Dongle Max's trimmed mbedTLS
   settings, now shared by the gateway images. App images (CI, against
-  the previous build): __SIZES__. tbr-bridge is unchanged.
+  the previous build): S3 4 MB −13 824 B (quad; 34 032 B left in its
+  2 944 KiB slot), 8 MB and devtools −19.2 KB, the updater −11 200 B (S3;
+  40 336 B left) and −13 968 B (classic ESP32), Dongle Max −15.8 KB,
+  SLZB-06 −33.2 KB, lite −10.5 KB, lite-znp −10.4 KB; 270–490 B less
+  static internal RAM in each. tbr-bridge is unchanged.
 
 - **The Zigbee OTA server writes its JSON as text** (images with OTA: the
   8 MB S3, the Dongle Max, the SLZB-06, the lite edition): the `ota/*`
