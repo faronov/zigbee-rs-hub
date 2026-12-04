@@ -100,9 +100,9 @@ def toolchain() -> str:
     return run("rustc", "-V", capture=True)
 
 
-def inputs_digest(rev: str, rustc: str) -> str:
+def inputs_digest(label: str, rev: str, rustc: str) -> str:
     h = hashlib.sha256()
-    for part in (rev, rustc, (HERE / "ncp/Cargo.toml.in").read_text(), (HERE / "ncp/src/main.rs").read_text()):
+    for part in (label, rev, rustc, (HERE / "ncp/Cargo.toml.in").read_text(), (HERE / "ncp/src/main.rs").read_text()):
         h.update(part.encode())
         h.update(b"\0")
     return h.hexdigest()
@@ -126,14 +126,14 @@ def binary(label: str, rev: str, cache: Path) -> Path:
 
 def up_to_date(label: str, rev: str, cache: Path, rustc: str) -> bool:
     out = binary(label, rev, cache)
-    stamp = out.with_suffix(".inputs")
-    return out.is_file() and stamp.is_file() and stamp.read_text().strip() == inputs_digest(rev, rustc)
+    stamp = out.with_name(out.name + ".inputs")
+    return out.is_file() and stamp.is_file() and stamp.read_text().strip() == inputs_digest(label, rev, rustc)
 
 
 def build(label: str, rev: str, stack: Path, cache: Path, rustc: str) -> Path:
     out = binary(label, rev, cache)
-    stamp = out.with_suffix(".inputs")
-    digest = inputs_digest(rev, rustc)
+    stamp = out.with_name(out.name + ".inputs")
+    digest = inputs_digest(label, rev, rustc)
     harness = cache / "harness" / f"{label}-{rev[:12]}"
     if harness.exists():
         shutil.rmtree(harness)

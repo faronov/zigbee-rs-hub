@@ -190,6 +190,21 @@ class SkewTools(unittest.TestCase):
             build_ncps.run = run
 
 
+class SkewStamps(unittest.TestCase):
+    def test_stamps_of_dotted_labels_do_not_collide(self):
+        with tempfile.TemporaryDirectory() as d:
+            cache = Path(d)
+            rev = "6" * 40
+            for label in ("ncp-v0.1.7", "ncp-v0.1.8"):
+                out = build_ncps.binary(label, rev, cache)
+                out.parent.mkdir(parents=True, exist_ok=True)
+                out.write_bytes(b"")
+                out.with_name(out.name + ".inputs").write_text(build_ncps.inputs_digest(label, rev, "rustc") + "\n")
+            self.assertTrue(build_ncps.up_to_date("ncp-v0.1.7", rev, cache, "rustc"))
+            self.assertTrue(build_ncps.up_to_date("ncp-v0.1.8", rev, cache, "rustc"))
+            self.assertFalse(build_ncps.up_to_date("ncp-v0.1.8", rev, cache, "other rustc"))
+
+
 class FuzzStatus(unittest.TestCase):
     def test_overall(self):
         self.assertEqual(fuzz_status.overall([]), "did not run")
