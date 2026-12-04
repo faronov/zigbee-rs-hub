@@ -3111,6 +3111,20 @@ in the network log as `ncp_reset` (`network/events`, event
 | `hub/radio` | — | API 1.8 (`docs/remote-radio.md`; images with the feature `remote-radio`: the Thread BR and Dongle Max images, not the SLZB-06's, where it and `hub/radio/set` answer `unsupported` and `maintenance` has no `radio`): `running` {`radio` (`local` or `tcp://host:port`), `backend`, on a remote radio also the link as in `network/info`}, `configured` (the setting for the next boot: {`radio`, `backend` (`auto`, `ezsp`, `zrhp`), `baud` (the bridge's UART rate or null), `detected` (for `auto`: what answered when it was set)}; null where the hub has only its own radio), `restart_required`, `backends` (what this image runs on a remote radio: `zrhp`; also `ezsp` in the Dongle Max image; `znp` in builds with the ZNP backend, in no image yet), `default_port` (6638) |
 | `hub/radio/set` | `radio` (`local`, `tcp://host[:port]`: a host name, an IPv4 address or an IPv6 address in brackets; port 6638 when omitted; nothing else), `backend` (`auto` (default), `ezsp`, `zrhp`, `znp` where built in), `baud` (optional: the bridge's UART rate, 1200–4 000 000; ZRHP paces its link by it) | maintenance feature `radio` (`unsupported` otherwise). `configured`, `found`, `applies`: stored for the next boot (`hub/reboot`); nothing changes before. `auto` asks the radio now, on a connection of its own (ZRHP, then EZSP, then Z-Stack where built in; nothing is written to the radio) and stores what answered: a remote radio always boots with a definite backend; on the radio running now it takes the running backend without asking (a second client on a bridge mixes both streams). `failed` when nothing answers (the radio, its bridge, another client on it), `unsupported` for a backend this image lacks. The hub's records are not touched: a radio with another network meets the ownership checks of a radio swap (14.2 `registry`) |
 
+`hub/system` `heap` and admission: what starts a thread or holds internal
+buffers is admitted by the byte-accessible internal RAM, its free bytes
+and largest block (`heap.dram` where `hub/system` lists it, else `heap`):
+a maintenance job's thread (`busy`, "low memory … of byte-accessible
+internal RAM"), the Zigbee OTA streams (paused), joining without PSRAM
+(`low_memory`), the gateway's Wi-Fi start. On the classic ESP32 with
+PSRAM (the Dongle Max) `heap.free` also counts IRAM that only 32-bit
+accesses reach: a figure for diagnostics only (before API 1.11 that
+board admitted jobs and streams by it). A staged import
+(`network/import/*`) is admitted by the heap its data come from, PSRAM
+included. API 1.11, with PSRAM: `heap.psram_fallback` {`count`, `bytes`}:
+the Rust allocations PSRAM could not take since boot, and the bytes
+internal RAM took for them instead.
+
 Events (topic `network`, API 1.2): `network_updated` {`reason`:
 `channel_changed` (with `channel`, `nwk_update_id`), `tx_power`, `restored`,
 `imported`, `formed`, `registry_adopted`, `registry_cleared`} — clients read

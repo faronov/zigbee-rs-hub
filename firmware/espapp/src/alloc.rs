@@ -39,9 +39,7 @@ compile_error!(
 
 use core::alloc::{GlobalAlloc, Layout};
 use core::ffi::c_void;
-use core::sync::atomic::{AtomicBool, Ordering};
-#[cfg(not(esp_idf_spiram))]
-use core::sync::atomic::AtomicUsize;
+use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use esp_idf_svc::sys;
 
@@ -52,6 +50,14 @@ static PSRAM: AtomicBool = AtomicBool::new(false);
 const MIN_ALIGN: usize = 4;
 
 pub struct PreferPsram;
+
+/// Rust allocations PSRAM could not take (PSRAM images): how many, and the
+/// bytes of those internal RAM took instead. Counted, never logged (a log
+/// line allocates).
+#[cfg(esp_idf_spiram)]
+static FALLBACKS: AtomicUsize = AtomicUsize::new(0);
+#[cfg(esp_idf_spiram)]
+static FALLBACK_BYTES: AtomicUsize = AtomicUsize::new(0);
 
 /// Bytes the Rust heap holds, its peak and the blocks (no-PSRAM images).
 #[cfg(not(esp_idf_spiram))]
@@ -68,6 +74,17 @@ pub fn rust_heap() -> Option<(usize, usize, usize)> {
     #[cfg(not(esp_idf_spiram))]
     return Some((LIVE.load(Ordering::Relaxed), PEAK.load(Ordering::Relaxed), BLOCKS.load(Ordering::Relaxed)));
     #[cfg(esp_idf_spiram)]
+    None
+}
+
+/// Rust allocations PSRAM could not take since boot, and the bytes
+/// internal RAM took instead (`hub/system` `heap.psram_fallback`). `None`
+/// without PSRAM.
+pub fn psram_fallbacks() -> Option<(usize, usize)> {
+    #[cfg(esp_idf_spiram)]
+    if PSRAM.load(Ordering::Acquire) {
+        return Some((FALLBACKS.load(Ordering::Relaxed), FALLBACK_BYTES.load(Ordering::Relaxed)));
+    }
     None
 }
 
@@ -155,6 +172,12 @@ unsafe impl GlobalAlloc for PreferPsram {
                 if !p.is_null() {
                     return p;
                 }
+                FALLBACKS.fetch_add(1, Ordering::Relaxed);
+                let p = caps_alloc(layout, sys::MALLOC_CAP_DEFAULT);
+                if !p.is_null() {
+                    FALLBACK_BYTES.fetch_add(layout.size(), Ordering::Relaxed);
+                }
+                return p;
             }
             caps_alloc(layout, sys::MALLOC_CAP_DEFAULT)
         }

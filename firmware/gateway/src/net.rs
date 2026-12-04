@@ -385,7 +385,7 @@ impl Network {
         if self.wait_until.is_some_and(|t| Instant::now() < t) {
             return false;
         }
-        let (free, _) = zrh_espapp::logs::internal_heap();
+        let (free, _) = zrh_espapp::logs::dram_heap();
         match self.wifi_min_free() {
             Ok(Some(min)) if free < min => {
                 self.wifi_state(format!(

@@ -923,8 +923,12 @@ struct TestPlatform {
     wifi: std::sync::Mutex<Option<(String, String)>>,
     reboots: AtomicU32,
     ring: Option<crate::LogRing>,
-    /// Free heap the platform reports (None: unknown).
+    /// Free heap the platform reports (None: unknown): byte-accessible
+    /// internal RAM (`Platform::heap`).
     heap: std::sync::Mutex<Option<(usize, usize)>>,
+    /// All internal RAM, IRAM only 32-bit accesses reach included, as the
+    /// Dongle Max's `hub/system` `heap` reports it (with `heap` as `dram`).
+    heap_all: std::sync::Mutex<Option<(usize, usize)>>,
     /// The previous boot's crash, the core dump in flash, this boot's ID.
     crash: std::sync::Mutex<Option<crate::crash::Report>>,
     dump: std::sync::Mutex<Option<(crate::crash::Coredump, Vec<u8>)>>,
@@ -940,7 +944,11 @@ impl crate::Platform for TestPlatform {
         *self.heap.lock().unwrap()
     }
     fn system(&self) -> J {
-        json!({"version": "test", "uptime_s": 12, "heap": {"free": 65000, "min_free": 57000}, "crash": {"crashed": false}})
+        let mut v = json!({"version": "test", "uptime_s": 12, "heap": {"free": 65000, "min_free": 57000}, "crash": {"crashed": false}});
+        if let (Some((free, largest)), Some((dram, dram_largest))) = (*self.heap_all.lock().unwrap(), *self.heap.lock().unwrap()) {
+            v["heap"] = json!({"free": free, "largest_block": largest, "dram": {"free": dram, "largest_block": dram_largest}});
+        }
+        v
     }
     fn wifi_channel(&self) -> Option<u8> {
         Some(6)
@@ -2072,12 +2080,54 @@ fn jobs_run_on_the_worker_and_only_a_second_one_needs_heap() {
     ok(&s);
     let d = call(&app, sid, &rx, 11, json!({"type": "network/diagnostics"}));
     assert_eq!(err_code(&d), "busy");
-    assert!(d["error"]["message"].as_str().unwrap().contains("low memory (30 KB free)"), "{d}");
+    assert!(d["error"]["message"].as_str().unwrap().contains("low memory (30 KB free, largest block 8 KB"), "{d}");
     *p.heap.lock().unwrap() = Some((60 * 1024, 31 * 1024));
     ok(&call(&app, sid, &rx, 12, json!({"type": "network/diagnostics"})));
     // Requests that need no job thread are not affected.
     *p.heap.lock().unwrap() = Some((4 * 1024, 4 * 1024));
     ok(&call(&app, sid, &rx, 13, json!({"type": "network/jobs"})));
+}
+
+/// The Dongle Max (a classic ESP32 with PSRAM): plenty of internal RAM in
+/// all (`hub/system` `heap`, with IRAM that only 32-bit accesses reach)
+/// but no block of byte-accessible RAM (`heap.dram`, `Platform::heap`)
+/// for a job thread's stack. The job is refused `busy` and never starts;
+/// the API and the radio's running job go on. (The gateway gave the
+/// admission the internal RAM in all.)
+#[test]
+fn jobs_are_admitted_by_byte_accessible_ram_not_all_internal_ram() {
+    let r = rig(Store::volatile());
+    let p = Arc::new(TestPlatform::default());
+    *p.heap_all.lock().unwrap() = Some((150 * 1024, 90 * 1024));
+    *p.heap.lock().unwrap() = Some((40 * 1024, 8 * 1024));
+    let app = admin_app(&r, Some(p.clone()));
+    let (sid, rx) = session(&app);
+    form(&app, sid, &rx, 15);
+    let sys = call(&app, sid, &rx, 1, json!({"type": "hub/system"}));
+    assert_eq!((&ok(&sys)["heap"]["free"], &ok(&sys)["heap"]["dram"]["largest_block"]), (&json!(150 * 1024), &json!(8 * 1024)));
+    // A scan keeps the worker: the next job needs a stack of its own.
+    r.sim.with(|s| s.scan_time = Duration::from_millis(1500));
+    let scan = call(&app, sid, &rx, 2, json!({"type": "network/energy_scan"}));
+    let scan = ok(&scan)["job"].as_u64().unwrap();
+    let d = call(&app, sid, &rx, 3, json!({"type": "network/diagnostics"}));
+    assert_eq!(err_code(&d), "busy");
+    assert!(d["error"]["message"].as_str().unwrap().contains("(40 KB free, largest block 8 KB, of byte-accessible internal RAM)"), "{d}");
+    let jobs = call(&app, sid, &rx, 4, json!({"type": "network/jobs"}));
+    let running = ok(&jobs)["running"].as_array().unwrap().clone();
+    assert_eq!((running.len(), running[0]["job"].as_u64()), (1, Some(scan)), "not started: {jobs}");
+    ok(&call(&app, sid, &rx, 5, json!({"type": "network/info"})));
+    // The scan ends with its result.
+    loop {
+        let f: J = serde_json::from_str(&rx.recv_timeout(T).unwrap()).unwrap();
+        if f["type"] == "job_result" && f["job"] == scan && f["partial"] == false {
+            assert!(f.get("error").is_none(), "{f}");
+            break;
+        }
+    }
+    assert!(app.wait(T, |s| s.jobs == 0), "{:?}", app.status());
+    // A block for the stack: the job runs.
+    *p.heap.lock().unwrap() = Some((40 * 1024, 20 * 1024));
+    ok(&call(&app, sid, &rx, 6, json!({"type": "network/diagnostics"})));
 }
 
 #[test]

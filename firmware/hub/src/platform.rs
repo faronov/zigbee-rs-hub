@@ -66,7 +66,7 @@ impl hub_app::Platform for S3 {
         v
     }
     fn heap(&self) -> Option<(usize, usize)> {
-        Some(logs::internal_heap())
+        Some(logs::dram_heap())
     }
     fn data_heap_free(&self) -> Option<usize> {
         Some(logs::data_heap_free())

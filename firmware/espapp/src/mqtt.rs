@@ -137,7 +137,7 @@ impl Transport for Esp {
 }
 
 fn internal_free() -> usize {
-    unsafe { sys::heap_caps_get_free_size(crate::logs::INTERNAL_CAPS) }
+    unsafe { sys::heap_caps_get_free_size(crate::logs::DRAM_CAPS) }
 }
 
 fn stack_free() -> usize {

@@ -48,8 +48,10 @@ const APPLY_WAIT: Duration = Duration::from_secs(2);
 /// How long the apply waits, after the restore, for the device registry
 /// to become writable (the backend's report of the restored network).
 const REGISTRY_WAIT: Duration = Duration::from_secs(30);
-/// Heap left free while staging (`Platform::heap`): below it the staging
-/// is refused (`busy`), as a job's launch is.
+/// Heap left free while staging (the heap the staged data come from,
+/// `Platform::data_heap_free`: PSRAM included where it holds them, else
+/// `Platform::heap`): below it the staging is refused (`busy`), as a job's
+/// launch is.
 const STAGE_HEAP_RESERVE: usize = 64 * 1024;
 
 /// The operator's options (the first request's).
@@ -393,7 +395,7 @@ impl Admin {
             ));
         };
         stage.at = Instant::now();
-        if let Some((free, _)) = self.platform.as_ref().and_then(|p| p.heap())
+        if let Some(free) = self.platform.as_ref().and_then(|p| p.data_heap_free().or_else(|| p.heap().map(|h| h.0)))
             && free < STAGE_HEAP_RESERVE
         {
             self.import_stage = None;
