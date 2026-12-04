@@ -556,8 +556,8 @@ pub struct Hub<T: ZigbeeTransport> {
     /// Decoded self-descriptions by schema hash, shared by the devices
     /// announcing it ([`Self::live_schema`]): the devices own them, an
     /// entry outlives its last device only until the next purge
-    /// ([`Self::purge_schemas`]).
-    pub(crate) schema_cache: BTreeMap<Vec<u8>, Weak<Definition>>,
+    /// ([`Self::purge_schemas`]). A few entries: searched in order.
+    pub(crate) schema_cache: Vec<(Vec<u8>, Weak<Definition>)>,
     pub(crate) gp: crate::gp::GpHubState,
     /// The GP frame being processed (for event `bindings` attributes).
     pub(crate) gp_last_frame: Option<(GpdId, u8, Vec<u8>)>,
@@ -760,7 +760,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             next_ticket: 1,
             events: Vec::new(),
             schema_decoder: None,
-            schema_cache: BTreeMap::new(),
+            schema_cache: Vec::new(),
             gp: Default::default(),
             gp_last_frame: None,
             features: HUB_FEATURES.to_vec(),
@@ -2951,7 +2951,8 @@ impl<T: ZigbeeTransport> Hub<T> {
             }
             return;
         }
-        if let Some(frag) = self.schema_cache.get(&hash).and_then(Weak::upgrade) {
+        let cached = self.schema_cache.iter().find(|(h, _)| *h == hash);
+        if let Some(frag) = cached.and_then(|(_, w)| w.upgrade()) {
             d.cold.schema.hash = Some(hash);
             d.cold.schema.fragment = Some(frag);
             d.cold.schema.drop_blob();
@@ -3048,19 +3049,27 @@ impl<T: ZigbeeTransport> Hub<T> {
 
     /// The decoded fragment with this schema hash a device holds.
     pub(crate) fn live_schema(&self, hash: &[u8]) -> Option<Arc<Definition>> {
-        self.schema_cache.get(hash).and_then(Weak::upgrade)
+        self.schema_cache
+            .iter()
+            .find(|(h, _)| h == hash)
+            .and_then(|(_, w)| w.upgrade())
     }
 
     /// Lets devices announcing `hash` share `frag` while one holds it.
     pub(crate) fn cache_schema(&mut self, hash: Vec<u8>, frag: &Arc<Definition>) {
         self.purge_schemas();
-        self.schema_cache.insert(hash, Arc::downgrade(frag));
+        let w = Arc::downgrade(frag);
+        match self.schema_cache.iter_mut().find(|(h, _)| *h == hash) {
+            Some(e) => e.1 = w,
+            None => self.schema_cache.push((hash, w)),
+        }
     }
 
     /// Forgets the fragments no device holds any more (replaced by a new
     /// schema, their devices removed).
+    #[inline(never)]
     pub(crate) fn purge_schemas(&mut self) {
-        self.schema_cache.retain(|_, w| w.strong_count() > 0);
+        self.schema_cache.retain(|(_, w)| w.strong_count() > 0);
     }
 
     // ------------------------------------------------------------------

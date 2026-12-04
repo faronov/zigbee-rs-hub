@@ -422,7 +422,7 @@ fn a_chunk_of_the_wrong_length_ends_the_read() {
     let d = hub.device(&id(A1)).unwrap();
     assert_eq!(
         d.cold.schema.error.as_deref(),
-        Some("chunk 1 has 49 bytes, expected 48")
+        Some("chunk 1 of 49 bytes, expected chunk 1 of 48")
     );
     assert_eq!(d.cold.schema.blob.capacity(), 0);
     assert!(d.cold.schema.fragment.is_none());

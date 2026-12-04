@@ -717,7 +717,7 @@ fn self_describing_zigbee_rs_device() {
             .any(|(_, c, r)| *c == 0xFC6C && r.attr == 0x0100 && (r.min, r.max) == (3600, 43200))
     );
     // Cached by hash.
-    assert!(hub.schema_cache.contains_key(&hash));
+    assert!(hub.live_schema(&hash).is_some());
     // Registry persistence: a new hub restores the device from its
     // snapshot (fragment included) without talking to it.
     {

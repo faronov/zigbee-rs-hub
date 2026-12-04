@@ -1184,18 +1184,16 @@ impl SchemaState {
     pub fn push_chunk(&mut self, i: u16, data: &[u8]) -> Result<bool, String> {
         let len = usize::from(self.length.unwrap_or(0));
         let chunk = usize::from(self.chunk_size.unwrap_or(0));
-        let have = self.blob.len();
-        if chunk == 0 || have >= len || self.blob.capacity() < len {
-            return Err(format!("chunk {i} not expected"));
-        }
         let next = self.next_chunk();
-        if i != next {
-            return Err(format!("chunk {i} out of order (expected {next})"));
-        }
-        let want = chunk.min(len - have);
-        if data.len() != want {
+        // 0: none expected (not begun, or complete).
+        let want = if self.blob.capacity() < len {
+            0
+        } else {
+            chunk.min(len - self.blob.len())
+        };
+        if i != next || want == 0 || data.len() != want {
             return Err(format!(
-                "chunk {i} has {} bytes, expected {want}",
+                "chunk {i} of {} bytes, expected chunk {next} of {want}",
                 data.len()
             ));
         }
