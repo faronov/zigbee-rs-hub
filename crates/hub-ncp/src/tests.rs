@@ -727,6 +727,29 @@ fn route_record_events_are_asked_only_of_an_ncp_that_has_them() {
     assert_eq!((HOST_ROUTE_RECORD_EVENTS, NCP_ROUTE_RECORD_EVENTS), (0x20, 0x0400_0000));
 }
 
+/// The coordinator capability `route_records` (whole paths in the passive
+/// map, `network/paths` notes) needs the NCP's bit 26 and the session's
+/// opt-in both.
+#[test]
+fn the_route_records_capability_needs_the_ncp_bit_and_the_opt_in() {
+    use crate::driver::{HOST_ROUTE_RECORD_EVENTS, NCP_ROUTE_RECORD_EVENTS, Negotiated};
+    let session = |ncp_caps, host_caps| Negotiated {
+        major: 1,
+        minor: 0,
+        ncp_caps,
+        capacities: Vec::new(),
+        fw: String::new(),
+        build_id: [0; 8],
+        chip: 0,
+        host_caps,
+        tx_power_range: None,
+    };
+    let records = |ncp, host| crate::coord::capabilities(&session(ncp, host)).route_records;
+    assert!(records(NCP_ROUTE_RECORD_EVENTS, HOST_ROUTE_RECORD_EVENTS));
+    assert!(!records(NCP_ROUTE_RECORD_EVENTS, 0), "not opted in");
+    assert!(!records(0, HOST_ROUTE_RECORD_EVENTS), "an NCP without bit 26");
+}
+
 /// An NCP that never answers after the hub's start (an H2 left in its ROM
 /// loader) is reset once through its EN line, and then comes up; one that
 /// answers, or a stopped hub, is not reset.

@@ -178,6 +178,7 @@ pub fn capabilities(max_in_flight: u16, max_asdu: u16) -> Capabilities {
             keys: true,
             only_policy: true,
         },
+        route_records: true,
     }
 }
 

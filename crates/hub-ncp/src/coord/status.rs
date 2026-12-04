@@ -101,6 +101,8 @@ pub fn capabilities(n: &Negotiated) -> Capabilities {
         diagnostics: true,
         // ZRHP has no install-code command yet (`docs/install-codes.md`).
         install_codes: InstallCodeSupport::default(),
+        route_records: n.has(driver::NCP_ROUTE_RECORD_EVENTS)
+            && n.host_caps & driver::HOST_ROUTE_RECORD_EVENTS != 0,
     }
 }
 

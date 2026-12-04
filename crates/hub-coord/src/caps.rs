@@ -127,4 +127,9 @@ pub struct Capabilities {
     pub diagnostics: bool,
     /// Install-code joining.
     pub install_codes: InstallCodeSupport,
+    /// The NCP reports the Route Records it receives, so the passive map
+    /// has the whole path of a device behind routers: EmberZNet and
+    /// Z-Stack always, the zigbee-rs NCP with `EVT_ROUTE_RECORD`
+    /// negotiated (capability bit 26, `host_caps` bit5).
+    pub route_records: bool,
 }
