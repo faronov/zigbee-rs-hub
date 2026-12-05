@@ -540,7 +540,7 @@ eq(tiCrc(new TextEncoder().encode("123456789")),0xCBF43926);
             r#"
 const has=(t,w)=>{if(!t.includes(w))throw new Error(JSON.stringify(w)+" not in: "+t)};
 let t=gfNote({method:"usb",layout:"lite-interim",reserved_kib:896,board:"hmg01-plus-znp"},{});
-for(const w of["0.5.0 layout","One USB install of the next release","back up first","without USB","896 KiB","updater"])has(t,w);
+for(const w of["0.5.0 layout","One USB install of 0.6.0 or later","back up first","without USB","896 KiB","updater"])has(t,w);
 has(gfNote({},{mode:"linux"}),"package or container");
 has(gfNote({method:"usb"},{}),"web flasher");
 "#

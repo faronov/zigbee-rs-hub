@@ -186,8 +186,8 @@ install). **Unsigned release** (see Known limitations).
   GitHub.
 - **Settings › Firmware** is there on every hub: upload a firmware file and
   check for an update where the image updates itself; on the lite
-  edition's 0.5.0 interim table it explains that one USB install of the
-  next release moves the board to the updater layout (after which updates
+  edition's 0.5.0 interim table it explains that one USB install of
+  0.6.0 or later moves the board to the updater layout (after which updates
   come from the web UI or Home Assistant) and that the 896 KiB before the
   app are kept for that updater (`hub/system` `firmware` {`method`:
   `usb`}).
@@ -694,8 +694,8 @@ images reported 0.5.0; the CI images), both radios on zigbee-rs NCP 0.1.7:
 - **The Dongle Max's largest free block of byte-accessible RAM** after the
   hub's start is about 38 KiB (about 76 KiB after 0.5.0's start): the
   start thread's 12 KiB stack, freed once the start is done, leaves a gap
-  among allocations that stay. A maintenance job's thread needs a 16 KiB
-  block, so jobs still start; `hub/system` `heap.dram` shows the figures.
+  among allocations that stay. A maintenance job's thread needs a 12 KiB
+  block (and 28 KiB free), so jobs still start; `hub/system` `heap.dram` shows the figures.
 - **Untested boards and paths:** the SONOFF Zigbee Bridge Pro
   (`zrh-zbbp`: no unit has run it; listed with manual steps). `zrh-lite`
   on the HMG-01 Plus and the zigbee-rs CC2652P7 NCP have not run on
