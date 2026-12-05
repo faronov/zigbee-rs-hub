@@ -86,8 +86,8 @@
             "basis": "field-reported",
             "summary": "boot loop at every start: stack overflow in task main (the EZSP coordinator's start on the 8 KiB main task)",
             "fixed_in": null,
-            "fix": "hub PR #193 (https://github.com/faronov/zigbee-rs-hub/pull/193): the hub starts on a thread of its own",
-            "recovery": "write the fixed app over USB into the slot that boots, without an erase (docs/dongle-max.md#050-on-sonoffs-emberznet-ncp-boot-loop-stack-overflow-in-task-main, from #193); or stay on 0.4.x, or on the zigbee-rs NCP"
+            "fix": "hub PR #193 (https://github.com/faronov/zigbee-rs-hub/pull/193, merged after 0.5.0): the hub starts on a thread of its own",
+            "recovery": "write the fixed app over USB into the slot that boots, without an erase (docs/dongle-max.md#050-on-sonoffs-emberznet-ncp-boot-loop-stack-overflow-in-task-main); or stay on 0.4.x, or on the zigbee-rs NCP"
           }
         },
         "zrhp": {
@@ -119,9 +119,9 @@
           "known_issue": {
             "affects": ["0.5.0"],
             "basis": "analysis",
-            "summary": "the same start as the Dongle Max on EZSP (the 0.5.0 code, main until #193): the coordinator's start on the 8 KiB main task overflows its stack",
+            "summary": "the same start as the Dongle Max on EZSP (the 0.5.0 code): the coordinator's start on the 8 KiB main task overflows its stack",
             "fixed_in": null,
-            "fix": "hub PR #193 (https://github.com/faronov/zigbee-rs-hub/pull/193): every gateway image starts the hub on a thread of its own",
+            "fix": "hub PR #193 (https://github.com/faronov/zigbee-rs-hub/pull/193, merged after 0.5.0): every gateway image starts the hub on a thread of its own",
             "recovery": "no release asset to recover from: build from a tree with the fix"
           }
         },
