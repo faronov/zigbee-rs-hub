@@ -63,6 +63,8 @@ const VOLATILE: &[&str] = &[
     "/host_link",
     "/app/registry_writes",
     "/app/last_values/2",
+    // The largest request that waited: a client's pipelining.
+    "/app/inbound/high_water",
     "/store/journal_live_sectors",
     "/store/journal_generation",
     "/store/used_bytes",

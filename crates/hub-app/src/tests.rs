@@ -2688,3 +2688,72 @@ fn energy_scans_are_kept_and_the_light_scan_is_set() {
     r.ncp.shutdown();
     r.sim.stop();
 }
+
+/// Holds the app thread for a while (`test/stall`).
+struct Stall(Duration);
+
+impl crate::RequestHook for Stall {
+    fn prefix(&self) -> &'static str {
+        "test/"
+    }
+
+    fn request(&mut self, _: &str, _: &J) -> Result<J, hub_devices::hub::ApiError> {
+        std::thread::sleep(self.0);
+        Ok(json!(true))
+    }
+}
+
+/// While the app thread is busy, a client's requests wait within its own
+/// budget and the hub's (`AppConfig::inbound`): beyond them `App::text`
+/// refuses at once. Connections, disconnections and the radio's events
+/// still reach the app; once it is free every accepted request is
+/// answered, in order, the room comes back and `hub/system` counts the
+/// refusals.
+#[test]
+fn requests_wait_within_their_budget_and_control_goes_on() {
+    let r = rig(Store::volatile());
+    let limits = crate::InboundLimits { session_bytes: 4096, total_bytes: 6144 };
+    let app = App::start(r.ncp.clone(), AppConfig { inbound: limits, ..cfg() });
+    assert!(app.wait(T, |s| s.endpoint_registered));
+    app.add_hook(Box::new(Stall(Duration::from_millis(1500))));
+    let (a, rx_a) = session(&app);
+    let (b, _rx_b) = session(&app);
+    ok(&call(&app, a, &rx_a, 1, json!({"type": "subscribe", "topics": ["devices"]})));
+    assert!(app.text(a, json!({"id": 2, "type": "test/stall"}).to_string()));
+    std::thread::sleep(Duration::from_millis(200));
+
+    let req = |id: u64| json!({"id": id, "type": "hub/info", "pad": "x".repeat(200)}).to_string();
+    let t = std::time::Instant::now();
+    let sent_a: Vec<u64> = (10..).take_while(|id| app.text(a, req(*id))).collect();
+    assert!(app.inbound().queued <= limits.session_bytes, "{:?}", app.inbound());
+    let sent_b: Vec<u64> = (100..).take_while(|id| app.text(b, req(*id))).collect();
+    assert!(t.elapsed() < Duration::from_millis(500), "refused without waiting");
+    let st = app.inbound();
+    assert!(sent_a.len() >= 8 && !sent_b.is_empty(), "{sent_a:?} {sent_b:?}");
+    assert!(st.queued <= limits.total_bytes && st.refused == 2, "{st:?}");
+    // Control inputs are never refused.
+    let (tx_c, rx_c) = mpsc::channel();
+    let _c = app.connect(Box::new(tx_c)).unwrap();
+    app.disconnect(b);
+    join(&r.sim);
+
+    let mut answered = Vec::new();
+    let mut added = false;
+    while answered.len() < sent_a.len() + 1 || !added {
+        let f: J = serde_json::from_str(&rx_a.recv_timeout(T).unwrap()).unwrap();
+        if f["type"] == "result" {
+            assert_eq!(f["success"], true, "{f}");
+            answered.push(f["id"].as_u64().unwrap());
+        }
+        added |= f["type"] == "event" && f["event"]["topic"] == "device_added";
+    }
+    assert_eq!(answered, [2].into_iter().chain(sent_a).collect::<Vec<_>>());
+    let hello: J = serde_json::from_str(&rx_c.recv_timeout(T).unwrap()).unwrap();
+    assert_eq!(hello["type"], "auth_required");
+    let sys = call(&app, a, &rx_a, 3, json!({"type": "hub/system"}));
+    let inbound = &ok(&sys)["app"]["inbound"];
+    assert_eq!(inbound["refused"], 2, "{inbound}");
+    assert!(inbound["high_water"].as_u64().unwrap() as usize > limits.session_bytes, "{inbound}");
+    assert!(app.inbound().queued <= limits.session_bytes, "the room came back: {:?}", app.inbound());
+    app.shutdown();
+}

@@ -12,6 +12,8 @@ publish = false
 # The backends' probes (`probe`).
 hub-app = { workspace = true, features = ["zrhp", "ezsp", "znp"] }
 hub-web = { workspace = true }
+# The WebSocket budgets (`Resources::HOST`).
+hub-core = { workspace = true }
 # The port traits of the backends' hosts.
 hub-ncp = { workspace = true }
 hub-ezsp = { workspace = true }
@@ -35,9 +37,12 @@ ureq = { version = "3", optional = true }
 hub-update = { workspace = true, optional = true }
 
 [dev-dependencies]
-# The server's tests: an app on the simulated ZRHP NCP.
+# The server's tests: an app on the simulated ZRHP NCP, with simulated
+# devices answering it.
 hub-app = { workspace = true, features = ["zrhp"] }
 hub-ncp = { workspace = true, features = ["sim"] }
+hub-devices = { workspace = true, features = ["sim"] }
+zigbee-zrhp = { workspace = true, features = ["std"] }
 
 [features]
 default = []

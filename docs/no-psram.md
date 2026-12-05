@@ -29,6 +29,7 @@ PSRAM that finds none still does not start the application.
 | Network health (`health_devices`, `health_hours`) | 256 devices, 24 h | 32 devices (as the map), 6 h | 440 / 152 B each, RAM only ([network-health.md](network-health.md)) |
 | HTTP sockets | 7, LRU purge | 3, no purge | one browser, one integration, one short request |
 | WebSocket queue per client / all | 128 / 384 KiB | 16 / 32 KiB | |
+| Requests waiting per client / all (`ws_in_client_bytes`) | 64 / 160 KiB | 20 / 36 KiB | room is reserved before a frame is read: a client whose frame does not fit is closed (1013), [device-support.md](device-support.md) 14.1 "Flow control" |
 | Snapshot pieces | 8 KiB | 4 KiB | |
 | Built-in example catalog | yes (~90 KB) | no | definitions come from the catalog store (shards fetched by clients) |
 | MQTT bridge | always | starts with 48 KiB free | `mqtt/status` names the refusal |

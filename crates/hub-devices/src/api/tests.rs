@@ -108,6 +108,50 @@ fn subscribed() -> (Hub<MockTransport>, ApiServer, Vec<Frame>) {
     (hub, api, frames)
 }
 
+/// A session holds at most `MAX_SUBSCRIPTIONS`: another one is refused
+/// without a snapshot; subscribing again under a held ID replaces that
+/// one, and an unsubscription makes room.
+#[test]
+fn a_session_holds_a_bounded_number_of_subscriptions() {
+    let (mut hub, mut api, _) = subscribed();
+    let s = 1;
+    let sub = |api: &mut ApiServer, hub: &mut Hub<MockTransport>, id: u64| {
+        let req = json!({"id": id, "type": "subscribe", "topics": ["devices"]}).to_string();
+        parse(&api.handle_text(hub, s, &req, T0))
+    };
+    for id in 6..5 + MAX_SUBSCRIPTIONS as u64 {
+        let out = sub(&mut api, &mut hub, id);
+        assert_eq!(
+            (out.len(), &out[0]["success"]),
+            (2, &json!(true)),
+            "{out:?}"
+        );
+    }
+    let out = sub(&mut api, &mut hub, 100);
+    assert_eq!(out.len(), 1, "no snapshot: {out:?}");
+    assert_eq!(out[0]["error"]["code"], "no_space", "{out:?}");
+    let out = sub(&mut api, &mut hub, 5);
+    assert_eq!(
+        (out.len(), &out[0]["success"]),
+        (2, &json!(true)),
+        "a held ID: {out:?}"
+    );
+    let r = call(
+        &mut api,
+        &mut hub,
+        s,
+        7,
+        json!({"type": "unsubscribe", "subscription": 6}),
+    );
+    assert_eq!(r["success"], true, "{r}");
+    let out = sub(&mut api, &mut hub, 100);
+    assert_eq!(
+        (out.len(), &out[0]["success"]),
+        (2, &json!(true)),
+        "{out:?}"
+    );
+}
+
 #[test]
 fn snapshot_pieces_concatenate_to_the_whole_message() {
     let (mut hub, _api, mut frames) = subscribed();

@@ -10,6 +10,11 @@
     },
     "devices": 1,
     "imported": 0,
+    "inbound": {
+      "high_water": "<volatile>",
+      "queued": 92,
+      "refused": 0
+    },
     "last_values": [
       5,
       2,

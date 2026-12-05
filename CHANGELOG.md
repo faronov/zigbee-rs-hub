@@ -49,6 +49,20 @@ install instructions and the list of merged pull requests. A pre-release
   and the largest block. API 1.11, additive: `heap.psram_fallback`
   {`count`, `bytes`}, the Rust allocations PSRAM could not take, counted
   without a log line.
+- **Clients' requests and the Linux daemon's queues are bounded in
+  bytes.** A client that sends requests faster than the hub handles them
+  no longer grows the hub's memory: room for a request is reserved before
+  it is read (per client and for all clients, by the board's memory
+  profile; docs/device-support.md 14.1 "Flow control"). The ESP hubs close
+  such a client (1013 `too many requests waiting`) before its frame takes
+  any memory, and a binary or fragmented message (1003) instead of reading
+  it; the Linux daemon reads the next request once there is room. On
+  Linux a client that stops reading is closed (1013 `too far behind`)
+  once 16 MiB wait for it, and snapshots go in fragments as on the ESP
+  hubs. Connections, disconnections and the radio's events never wait
+  behind requests. A connection holds at most 8 subscriptions
+  (`no_space`). API 1.11, additive: `hub/system` `app.inbound`.
+
 - **The lite edition's hub flashes its TI radio itself** (HMG-01 Plus,
   Zigbee Bridge Pro; untested on hardware): Settings › Zigbee radio
   firmware takes an Intel HEX file or a whole-flash `.bin` and writes it

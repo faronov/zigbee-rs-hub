@@ -48,6 +48,11 @@ impl Frame {
 /// A connection.
 pub type SessionId = u64;
 
+/// Subscriptions one session holds at most (API 1.11): each has its own
+/// snapshot and copy of every event. Another one answers `no_space`; a
+/// `subscribe` with the ID of one it holds replaces that one.
+pub const MAX_SUBSCRIPTIONS: usize = 8;
+
 #[derive(Debug, Default)]
 struct Session {
     authed: bool,
@@ -388,6 +393,17 @@ impl ApiServer {
             ));
         }
         if let Some(sess) = self.sessions.get_mut(&s) {
+            if sess.subs.len() >= MAX_SUBSCRIPTIONS && !sess.subs.contains_key(&id) {
+                return Err(ServerMessage::err(
+                    id,
+                    ApiError::new(
+                        "no_space",
+                        format!(
+                            "at most {MAX_SUBSCRIPTIONS} subscriptions a connection: unsubscribe one, or subscribe with its id"
+                        ),
+                    ),
+                ));
+            }
             sess.subs.insert(id, topics.iter().cloned().collect());
         }
         Ok((

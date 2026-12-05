@@ -346,7 +346,13 @@ directory. Back up the network from the web UI or Home Assistant
   session that has not authenticated within 10 s is closed (1008), and a
   message or frame over 64 KiB closes its session (1009) before it is read
   (clients send requests of a few kilobytes; the ESP hubs take 16 KiB
-  frames).
+  frames). Requests wait for the application within 256 KiB per client
+  and 4 MiB in all: the next one is read once there is room. Frames to a
+  client are bounded too (16 MiB, 64 MiB for all clients; a snapshot goes
+  in 64 KiB fragments as the client takes them): a client that falls
+  further behind is closed (1013 `too far behind`) and subscribes again
+  (`Resources::HOST`, [device-support.md](device-support.md) 14.1 "Flow
+  control").
 - **`hub/info` `maintenance`:** `logs`, `reboot`, `crash`, `token_rotate`
   (unless the token is configured), the backend's features and `mqtt`. Not on Linux:
   `firmware` (the package, image or add-on updates the hub: `firmware/*`

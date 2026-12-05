@@ -18,6 +18,7 @@ mod props;
 mod remotes;
 mod remove;
 mod reporting;
+mod sizes;
 mod templates;
 mod tuya_plug;
 mod tuya_trv;

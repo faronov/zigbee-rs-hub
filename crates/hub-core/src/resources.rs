@@ -29,6 +29,16 @@ pub struct Resources {
     pub ws_client_bytes: usize,
     /// Bytes queued to all WebSocket clients together.
     pub ws_total_bytes: usize,
+    /// Bytes of request frames one WebSocket client may have waiting for
+    /// the application thread (read, not handled yet; each costs
+    /// [`WS_IN_OVERHEAD`] more). Room is reserved before a frame is read:
+    /// a client whose next frame would go over this or
+    /// [`ws_in_total_bytes`](Self::ws_in_total_bytes) is closed (1013) on
+    /// the ESP hubs, and read later on Linux. Holds the largest frame
+    /// taken ([`WS_MAX_FRAME`], [`HOST_MAX_MESSAGE`]).
+    pub ws_in_client_bytes: usize,
+    /// The same for all WebSocket clients together.
+    pub ws_in_total_bytes: usize,
     /// Size of the pieces a subscription snapshot is sent in.
     pub snapshot_chunk_bytes: usize,
     /// The decoded built-in definition examples (~90 KB); a flash-backed
@@ -121,6 +131,10 @@ impl Resources {
         ws_client_bytes: 128 * 1024,
         ws_total_bytes: 384 * 1024,
         snapshot_chunk_bytes: 8 * 1024,
+        // A client's pipelined requests (four OTA streams' 4 KiB blocks
+        // as base64) and a few clients' frames at once.
+        ws_in_client_bytes: 64 * 1024,
+        ws_in_total_bytes: 160 * 1024,
         builtin_catalog: true,
         mqtt_queue_bytes: 64 * 1024,
         mqtt_devices_bytes: 256 * 1024,
@@ -157,6 +171,10 @@ impl Resources {
         ws_client_bytes: 16 * 1024,
         ws_total_bytes: 32 * 1024,
         snapshot_chunk_bytes: 4 * 1024,
+        // One largest frame and small requests per client, two largest
+        // frames in all (uploads go in 4 KiB chunks, one at a time).
+        ws_in_client_bytes: 20 * 1024,
+        ws_in_total_bytes: 36 * 1024,
         builtin_catalog: false,
         mqtt_queue_bytes: 12 * 1024,
         mqtt_devices_bytes: 16 * 1024,
@@ -207,6 +225,9 @@ impl Resources {
         ws_client_bytes: 12 * 1024,
         ws_total_bytes: 24 * 1024,
         snapshot_chunk_bytes: 3 * 1024,
+        // One largest frame in all, with small requests next to it.
+        ws_in_client_bytes: 20 * 1024,
+        ws_in_total_bytes: 24 * 1024,
         mqtt_queue_bytes: 0,
         mqtt_devices_bytes: 0,
         max_devices: Some(LITE_MAX_DEVICES),
@@ -248,6 +269,22 @@ impl Resources {
         ..Self::LITE
     };
 
+    /// The Linux daemon and `hubctl serve` (`hub_host::server`,
+    /// `hub_app::AppConfig::default`): the PSRAM profile with the
+    /// WebSocket budgets of a general-purpose OS. Requests up to
+    /// [`HOST_MAX_MESSAGE`]; snapshots go in 64 KiB pieces; a single reply
+    /// of a large install (200 catalog devices: `entities/list` 1.3 MB)
+    /// fits next to frames already queued. The other fields are the
+    /// PSRAM profile's (the HTTP server has its own `ServerOptions`).
+    pub const HOST: Resources = Resources {
+        ws_client_bytes: 16 * 1024 * 1024,
+        ws_total_bytes: 64 * 1024 * 1024,
+        snapshot_chunk_bytes: 64 * 1024,
+        ws_in_client_bytes: 256 * 1024,
+        ws_in_total_bytes: 4 * 1024 * 1024,
+        ..Self::PSRAM
+    };
+
     /// The limits for `psram_bytes` of PSRAM (0: [`Self::NO_PSRAM`]).
     pub const fn for_psram(psram_bytes: usize) -> Self {
         let base = if psram_bytes == 0 { Self::NO_PSRAM } else { Self::PSRAM };
@@ -284,6 +321,19 @@ impl Resources {
         if self.internal_fallback() { "no-psram" } else { "psram" }
     }
 }
+
+/// The largest WebSocket frame the ESP hubs read: a longer one closes the
+/// client (1009) unread.
+pub const WS_MAX_FRAME: usize = 16 * 1024;
+
+/// The largest WebSocket message the Linux daemon reads (its
+/// `ServerOptions::max_message`).
+pub const HOST_MAX_MESSAGE: usize = 64 * 1024;
+
+/// Bytes a request frame waiting for the application costs besides its
+/// text (the input, its channel slot), in
+/// [`Resources::ws_in_client_bytes`].
+pub const WS_IN_OVERHEAD: usize = 64;
 
 /// Devices of the no-PSRAM profile (see [`Resources::max_devices`]): the
 /// RAM its first 16 devices took (~4.05 KB each with their link history, 8
@@ -400,8 +450,36 @@ mod tests {
     }
 
     #[test]
+    fn every_client_may_send_its_largest_frame() {
+        let esp = [Resources::NO_PSRAM, Resources::PSRAM, Resources::LITE, Resources::LITE_ZNP].map(|r| (r, WS_MAX_FRAME));
+        for (r, frame) in esp.into_iter().chain([(Resources::HOST, HOST_MAX_MESSAGE)]) {
+            assert!(r.ws_in_client_bytes >= frame + WS_IN_OVERHEAD, "{r:?}");
+            assert!(r.ws_in_total_bytes >= r.ws_in_client_bytes, "{r:?}");
+        }
+        // Without PSRAM two clients' largest frames, with it more.
+        assert!(Resources::NO_PSRAM.ws_in_total_bytes >= 2 * (WS_MAX_FRAME + WS_IN_OVERHEAD));
+        assert!(Resources::PSRAM.ws_in_total_bytes > Resources::NO_PSRAM.ws_in_total_bytes);
+        assert!(Resources::LITE.ws_in_total_bytes <= Resources::NO_PSRAM.ws_in_total_bytes);
+    }
+
+    #[test]
+    fn the_host_profile_differs_in_its_websocket_budgets_only() {
+        let h = Resources::HOST;
+        let same = Resources {
+            ws_client_bytes: h.ws_client_bytes,
+            ws_total_bytes: h.ws_total_bytes,
+            snapshot_chunk_bytes: h.snapshot_chunk_bytes,
+            ws_in_client_bytes: h.ws_in_client_bytes,
+            ws_in_total_bytes: h.ws_in_total_bytes,
+            ..Resources::PSRAM
+        };
+        assert_eq!(same, h);
+        assert!(h.ws_client_bytes > Resources::PSRAM.ws_client_bytes);
+    }
+
+    #[test]
     fn snapshot_pieces_leave_room_in_the_client_budget() {
-        for r in [Resources::for_psram(0), Resources::for_psram(1), Resources::LITE] {
+        for r in [Resources::for_psram(0), Resources::for_psram(1), Resources::LITE, Resources::HOST] {
             assert!(2 * r.snapshot_chunk_bytes <= r.ws_client_bytes / 2);
             assert!(r.ws_client_bytes <= r.ws_total_bytes);
             assert!(r.kept_map_bytes < r.ws_client_bytes);

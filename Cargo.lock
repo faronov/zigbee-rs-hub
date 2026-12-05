@@ -1250,6 +1250,7 @@ name = "hub-host"
 version = "0.1.0"
 dependencies = [
  "hub-app",
+ "hub-core",
  "hub-devices",
  "hub-ezsp",
  "hub-link",

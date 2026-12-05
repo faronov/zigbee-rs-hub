@@ -63,7 +63,9 @@ impl Local {
         self.next += 1;
         body["id"] = id.into();
         body["type"] = ty.into();
-        self.app.text(self.sid, body.to_string());
+        if !self.app.text(self.sid, body.to_string()) {
+            return Err(format!("{ty}: busy: the hub has no room for another request now"));
+        }
         let until = Instant::now() + timeout;
         loop {
             let text = self.recv(until).ok_or_else(|| format!("{ty}: no answer within {} s", timeout.as_secs()))?;

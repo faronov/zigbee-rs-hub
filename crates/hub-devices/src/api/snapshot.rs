@@ -144,6 +144,16 @@ impl SnapshotStream {
         }
     }
 
+    /// Bytes it holds while it waits to be sent (the device list): a sink
+    /// that queues snapshots counts them in its budget.
+    pub fn held_bytes(&self) -> usize {
+        size_of::<Self>()
+            + self.head.as_ref().map_or(0, String::capacity)
+            + self.ids.capacity() * size_of::<String>()
+            + self.ids.iter().map(String::capacity).sum::<usize>()
+            + self.steps.capacity() * size_of::<Step>()
+    }
+
     /// The next piece, about `size` bytes (a device's records are never
     /// split), and whether it is the last; `None` once the last was taken.
     pub fn next_piece<T: ZigbeeTransport>(
