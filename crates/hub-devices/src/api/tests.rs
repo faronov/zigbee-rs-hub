@@ -108,6 +108,68 @@ fn subscribed() -> (Hub<MockTransport>, ApiServer, Vec<Frame>) {
     (hub, api, frames)
 }
 
+/// A bulk upload's payload stays in the frame; only a request whose
+/// top-level `type` is the bulk one, with the payload at its top level and
+/// without escapes, is taken that way.
+#[test]
+fn a_bulk_upload_is_taken_from_its_top_level() {
+    let ty = "catalog/upload_chunk";
+    let t = r#"{"id":3,"type":"catalog/upload_chunk","target":"data","offset":0, "data" : "QUJD","size":3}"#;
+    let (head, data) = Head::bulk(t, ty, "data").unwrap();
+    assert_eq!((head.id, head.ty.as_str(), data), (3, ty, "QUJD"));
+    assert_eq!(head.v["offset"], 0);
+    for other in [
+        r#"{"id":3,"type":"hub/info","note":"catalog/upload_chunk","data":"QUJD"}"#,
+        r#"{"id":3,"type":"catalog/upload_chunk","meta":{"data":"QUJD"},"data":"QUJE"}"#,
+        r#"{"id":3,"type":"catalog/upload_chunk","data":"QU\u004aD"}"#,
+        r#"{"id":3,"type":"catalog/upload_chunk","data":3}"#,
+        r#"{"type":"catalog/upload_chunk","data":"QUJD"}"#,
+        // A nested `data` next to an empty top-level one: the parsed path
+        // (which sees "") takes it, not the nested payload.
+        r#"{"id":1,"type":"catalog/upload_chunk","m":{"data":"QUJD"},"data":""}"#,
+        r#"{"id":1,"type":"catalog/upload_chunk","m":{"data":"QUJD"},"d\u0061ta":""}"#,
+        r#"{"id":1,"type":"catalog/upload_chunk","m":{"data":"QUJD"}}"#,
+        r#"{"id":1,"type":"catalog/upload_chunk","data":"QUJD","data":""}"#,
+        r#"{"id":1,"type":"catalog\/upload_chunk","data":"QUJD"}"#,
+    ] {
+        assert_eq!(Head::bulk(other, ty, "data"), None, "{other}");
+    }
+    // An empty top-level payload alone is what it says.
+    let (head, data) = Head::bulk(
+        r#"{"id":5,"type":"catalog/upload_chunk","data":""}"#,
+        ty,
+        "data",
+    )
+    .unwrap();
+    assert_eq!((head.id, data), (5, ""));
+}
+
+/// A frame's head: `id` and `type` from its top level, whatever the
+/// encoding; a frame that is not a request answers `invalid_format` with
+/// its `id` when it has one.
+#[test]
+fn a_request_head_is_read_from_the_top_level() {
+    for t in [
+        r#"{"id":2,"type":"groups/list"}"#,
+        r#"{ "type" : "groups\/list", "id" : 2, "x" : {"type": "hub/info"} }"#,
+        r#"{"note":"hub/info","id":2,"type":"\u0067roups/list"}"#,
+    ] {
+        let h = Head::parse(t).unwrap();
+        assert_eq!((h.id, h.ty.as_str()), (2, "groups/list"), "{t}");
+    }
+    let err = |t: &str| {
+        let ServerMessage::Result { id, error, .. } = Head::parse(t).unwrap_err() else {
+            panic!("{t}")
+        };
+        (id, error.unwrap().code)
+    };
+    assert_eq!(err(r#"{"id":4}"#), (4, "invalid_format".into()));
+    assert_eq!(err(r#"{"id":4,"type":7}"#), (4, "invalid_format".into()));
+    assert_eq!(err(r#"{"type":"hub/info"}"#), (0, "invalid_format".into()));
+    assert_eq!(err("[1]"), (0, "invalid_format".into()));
+    assert_eq!(err("{"), (0, "invalid_format".into()));
+}
+
 /// A session holds at most `MAX_SUBSCRIPTIONS`: another one is refused
 /// without a snapshot; subscribing again under a held ID replaces that
 /// one, and an unsubscription makes room.

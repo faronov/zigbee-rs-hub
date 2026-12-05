@@ -1,0 +1,74 @@
+# The answer of each request, as text (the `id` included).
+> {"id":1,"type":"groups/list"}
+< {"id":null,"result":[{"deleting":false,"device":"grp:1001","entity":null,"hub_error":null,"hub_member":true,"id":4097,"members":[],"name":"Desk","scenes":[]}],"success":true,"type":"result"}
+> { "type" : "groups/list" ,	"id" : 1 }
+< {"id":null,"result":[{"deleting":false,"device":"grp:1001","entity":null,"hub_error":null,"hub_member":true,"id":4097,"members":[],"name":"Desk","scenes":[]}],"success":true,"type":"result"}
+> {"id":1,"type":"groups\/list"}
+< {"id":null,"result":[{"deleting":false,"device":"grp:1001","entity":null,"hub_error":null,"hub_member":true,"id":4097,"members":[],"name":"Desk","scenes":[]}],"success":true,"type":"result"}
+> {"id":1,"type":"\u0067roups/list"}
+< {"id":null,"result":[{"deleting":false,"device":"grp:1001","entity":null,"hub_error":null,"hub_member":true,"id":4097,"members":[],"name":"Desk","scenes":[]}],"success":true,"type":"result"}
+> {"id":1,"type":"groups/list","extra":{"type":"network/jobs","n":[1,2]}}
+< {"id":null,"result":[{"deleting":false,"device":"grp:1001","entity":null,"hub_error":null,"hub_member":true,"id":4097,"members":[],"name":"Desk","scenes":[]}],"success":true,"type":"result"}
+> {"id":1,"note":"network/jobs","type":"groups/list"}
+< {"id":null,"result":[{"deleting":false,"device":"grp:1001","entity":null,"hub_error":null,"hub_member":true,"id":4097,"members":[],"name":"Desk","scenes":[]}],"success":true,"type":"result"}
+
+> {"id":1,"type":"network/jobs"}
+< {"id":null,"result":{"results":[],"running":[]},"success":true,"type":"result"}
+> {"type":"network\/jobs","id":1}
+< {"id":null,"result":{"results":[],"running":[]},"success":true,"type":"result"}
+> {"id":1,"type":"network/jobs","note":"\"groups/list\"","x":"groups/"}
+< {"id":null,"result":{"results":[],"running":[]},"success":true,"type":"result"}
+
+> {"id":1,"type":"devices/list"}
+< {"id":null,"result":[],"success":true,"type":"result"}
+> {"id":1,"type":"devices\/list","x":"\"ota/block_data\"","data":"AAAA","session":1,"offset":0}
+< {"id":null,"result":[],"success":true,"type":"result"}
+> {"id":1,"type":"devices/list","note":"catalog/upload_chunk","data":"AAAA","target":"web","offset":0}
+< {"id":null,"result":[],"success":true,"type":"result"}
+> {"id":1,"type":"devices/list","note":"mqtt/config/get"}
+< {"id":null,"result":[],"success":true,"type":"result"}
+> {"id":1,"type":"devices/list","note":"automations/list"}
+< {"id":null,"result":[],"success":true,"type":"result"}
+> {"id":1,"type":"devices/list","note":"network/permit_join","duration_s":10}
+< {"id":null,"result":[],"success":true,"type":"result"}
+> {"id":1,"type":"devices/list","note":"hub/reboot"}
+< {"id":null,"result":[],"success":true,"type":"result"}
+
+> {"id":1,"type":"automations/list"}
+< {"id":null,"result":{"rules":[],"time_synced":true},"success":true,"type":"result"}
+> {"id":1,"type":"automations\/list","note":"groups/list"}
+< {"id":null,"result":{"rules":[],"time_synced":true},"success":true,"type":"result"}
+
+> {"id":1,"type":"mqtt/status"}
+< {"error":{"code":"unsupported","message":"the MQTT bridge is not enabled in this firmware build"},"id":null,"success":false,"type":"result"}
+> {"id":1,"type":"mqtt\/status","note":"devices/list"}
+< {"error":{"code":"unsupported","message":"the MQTT bridge is not enabled in this firmware build"},"id":null,"success":false,"type":"result"}
+
+> {"id":1,"type":"groups/view","group":4097}
+< {"error":{"code":"invalid_value","message":"missing device"},"id":null,"success":false,"type":"result"}
+> {"group":4097,"type":"groups\/view","id":1,"note":"hub/system"}
+< {"error":{"code":"invalid_value","message":"missing device"},"id":null,"success":false,"type":"result"}
+
+> {"id":1,"type":"bindings/list"}
+< {"id":null,"result":[],"success":true,"type":"result"}
+> {"id":1,"type":"bindings\/list","note":"scenes/recall","group":4097,"scene":1}
+< {"id":null,"result":[],"success":true,"type":"result"}
+
+> {"id":11,"type":"groups/nope"}
+< {"error":{"code":"invalid_format","message":"unknown request groups/nope"},"id":11,"success":false,"type":"result"}
+> {"id":12,"type":"nope/x","note":"groups/list"}
+< {"error":{"code":"invalid_format","message":"unknown variant `nope/x`"},"id":12,"success":false,"type":"result"}
+> {"id":13,"note":"groups/list"}
+< {"error":{"code":"invalid_format","message":"missing field `type`"},"id":13,"success":false,"type":"result"}
+> {"id":14,"type":7}
+< {"error":{"code":"invalid_format","message":"type: 7 is not a string"},"id":14,"success":false,"type":"result"}
+> {"type":"groups/list"}
+< {"error":{"code":"invalid_format","message":"missing field `id`"},"id":0,"success":false,"type":"result"}
+> [1,2]
+< {"error":{"code":"invalid_format","message":"a request is a JSON object"},"id":0,"success":false,"type":"result"}
+> not json
+< {"error":{"code":"invalid_format","message":"expected ident at line 1 column 2"},"id":0,"success":false,"type":"result"}
+> {"id":15,"type":"groups/list","x":"network/reset","confirm":"RESET"}
+< {"id":15,"result":[{"deleting":false,"device":"grp:1001","entity":null,"hub_error":null,"hub_member":true,"id":4097,"members":[],"name":"Desk","scenes":[]}],"success":true,"type":"result"}
+> {"id":16,"type":"firmware/status","note":"groups/list"}
+< {"error":{"code":"unsupported","message":"this hub cannot update its own firmware: that needs two app slots (the Thread BR board's 8 MB layout, the SONOFF Dongle Max); install new firmware over USB (the web flasher)"},"id":16,"success":false,"type":"result"}

@@ -2685,6 +2685,17 @@ code feels familiar:
 ```
 
 - `id` is chosen by the client, unique per connection.
+- A request goes where its top-level `type` says, read once with its
+  `id` (`hub_devices::api::Head`): any JSON encoding of it is the same
+  request (spacing, key order, escapes such as `"groups\/list"`, fields
+  the hub does not know), and a method name inside a value routes
+  nothing. Bulk uploads (`catalog/upload_chunk`, `ota/block_data`,
+  `ota/upload/chunk`) keep their base64 `data` in the frame when it has
+  no escapes, their other fields read the same way. A frame that is not
+  a request (not JSON, not an object, no `id`, no string `type`) answers
+  `invalid_format` with its `id` when it has one, else 0. Before API 1.11
+  some families were picked out by text: an escaped `type` could miss
+  them.
 - `api_version` is `major.minor`; minor versions only add fields and message
   types. Clients ignore unknown fields. 1.1 added `network/info`, the
   `network` topic and the device record's `nwk`; 1.2 added the maintenance

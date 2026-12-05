@@ -71,16 +71,6 @@ pub const TYPES: &[&str] = &[
     "ota/abort",
 ];
 
-/// The request's `type` if it is one of [`TYPES`].
-pub fn head(text: &str) -> Option<(u64, String, J)> {
-    if !text.contains("\"ota/") {
-        return None;
-    }
-    let v: J = serde_json::from_slice(text.as_bytes()).ok()?;
-    let ty = v.get("type")?.as_str().filter(|t| TYPES.contains(t))?.to_string();
-    Some((v.get("id")?.as_u64()?, ty, v))
-}
-
 pub(crate) fn err(code: &str, m: impl Into<String>) -> ApiError {
     ApiError::new(code, m)
 }
@@ -238,7 +228,6 @@ impl Ota {
     /// stream's ring (no `Value` copy, no buffer per chunk). `None`: not
     /// such a request, or one for the generic path (escapes).
     pub fn block_data_text(&mut self, sid: u64, text: &str) -> Option<String> {
-        use hub_ota::json::{string_span, uint_field};
         #[cfg(feature = "ota-store")]
         if let Some((id, r)) = crate::ota_store::upload_chunk_text(self, text) {
             return Some(match r {
@@ -246,16 +235,9 @@ impl Ota {
                 Err(e) => hub_devices::api::ServerMessage::err(id, e).to_text(),
             });
         }
-        if !text.contains("\"ota/block_data\"") {
-            return None;
-        }
-        let (a, b) = string_span(text, "data")?;
-        let data = &text[a..b];
-        if data.contains('\\') {
-            return None;
-        }
-        let id = uint_field(text, "id")?;
-        let num = |k: &str| uint_field(text, k).and_then(|v| u32::try_from(v).ok());
+        let (head, data) = hub_devices::api::Head::bulk(text, "ota/block_data", "data")?;
+        let id = head.id;
+        let num = |k: &str| head.v[k].as_u64().and_then(|v| u32::try_from(v).ok());
         let r = match (num("session"), num("offset")) {
             (Some(session), Some(offset)) => self
                 .streams
