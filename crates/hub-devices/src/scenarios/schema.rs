@@ -6,12 +6,14 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
 use crate::device::{InterviewStep, SchemaState};
 use crate::hub::SchemaDecoder;
 use crate::model::Definition;
 use crate::testutil::sim::{Sim, SimDevice};
+use crate::transport::ApsDst;
 use crate::zcl::{TypedValue, ZclType, ZclValue};
 use crate::zdef_adapter::ZdefSchemaDecoder;
 use crate::zdo::LogicalType;
@@ -338,6 +340,42 @@ fn devices_share_a_schema_while_one_holds_it() {
     hub.forget_device(&id(A2));
     assert!(cached.upgrade().is_none());
     assert!(hub.schema_cache.is_empty(), "no entry left for it");
+}
+
+/// Two devices of one schema reading it at the same time (both missed the
+/// cache at the header): the second to finish takes the first's fragment,
+/// it does not decode its own.
+#[test]
+fn devices_reading_one_schema_at_once_share_it() {
+    struct Counted(Arc<AtomicUsize>);
+    impl SchemaDecoder for Counted {
+        fn decode(&self, cbor: &[u8]) -> Result<Definition, String> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            ZdefSchemaDecoder.decode(cbor)
+        }
+    }
+    let cbor = version(0);
+    let decodes = Arc::new(AtomicUsize::new(0));
+    let mut hub = hub_with(&[]);
+    hub.set_schema_decoder(Box::new(Counted(decodes.clone())));
+    let mut sim = Sim::default();
+    sim.devices.push(thermometer(A1, 0x7101, &cbor, true));
+    sim.devices.push(thermometer(A2, 0x7102, &cbor, true));
+    hub.on_device_joined(A1, 0x7101, T0);
+    hub.on_device_joined(A2, 0x7102, T0);
+    sim.run(&mut hub, T0);
+    for nwk in [0x7101, 0x7102] {
+        assert!(
+            sim.aps().iter().any(|r| r.dst == ApsDst::Nwk(nwk)
+                && r.cluster == 0xFC6B
+                && r.payload.get(6) == Some(&0x01)),
+            "{nwk:04x} read the chunks"
+        );
+    }
+    assert!(Arc::ptr_eq(&fragment(&hub, A1), &fragment(&hub, A2)));
+    assert_eq!(decodes.load(Ordering::Relaxed), 1);
+    assert_eq!(hub.schema_cache.len(), 1);
+    assert!(self_described(&hub, A1) && self_described(&hub, A2));
 }
 
 /// Joined, removed, the next device of the model joined: the hub holds

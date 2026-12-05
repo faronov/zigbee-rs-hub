@@ -532,8 +532,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                         frag.source = LayerSource::SelfDescription;
                         frag.content_hash =
                             Some(crate::expr::hex(&sha2::Sha256::digest(&schema.cbor)));
-                        let frag = Arc::new(frag);
-                        self.cache_schema(schema.hash.clone(), &frag);
+                        let frag = self.cache_schema(schema.hash.clone(), Arc::new(frag));
                         d.cold.schema.hash = Some(schema.hash);
                         d.cold.schema.fragment = Some(frag);
                     }

@@ -3022,7 +3022,14 @@ impl<T: ZigbeeTransport> Hub<T> {
                 let blob = std::mem::take(&mut d.cold.schema.blob);
                 let deflated = d.cold.schema.format.is_some_and(|f| (f >> 4) & 0x03 == 1);
                 let hash = d.cold.schema.hash.as_deref().unwrap_or_default();
-                decode_schema(blob, deflated, hash, self.schema_decoder.as_deref())
+                // Another device read the same schema meanwhile: its
+                // fragment, not a second decode.
+                let live = self.schema_cache.iter().find(|(h, _)| h == hash);
+                match live.and_then(|(_, w)| w.upgrade()) {
+                    Some(frag) => Ok(frag),
+                    None => decode_schema(blob, deflated, hash, self.schema_decoder.as_deref())
+                        .map(Arc::new),
+                }
             }
             Err(e) => Err(e),
         };
@@ -3030,11 +3037,11 @@ impl<T: ZigbeeTransport> Hub<T> {
         d.cold.schema.drop_blob();
         match result {
             Ok(frag) => {
-                let frag = Arc::new(frag);
-                d.cold.schema.fragment = Some(frag.clone());
-                if let Some(h) = d.cold.schema.hash.clone() {
-                    self.cache_schema(h, &frag);
-                }
+                let frag = match d.cold.schema.hash.clone() {
+                    Some(h) => self.cache_schema(h, frag),
+                    None => frag,
+                };
+                self.devices.get_mut(id).unwrap().cold.schema.fragment = Some(frag);
                 self.resolve_device(id, now);
             }
             Err(e) => d.cold.schema.error = Some(e),
@@ -3055,14 +3062,16 @@ impl<T: ZigbeeTransport> Hub<T> {
             .and_then(|(_, w)| w.upgrade())
     }
 
-    /// Lets devices announcing `hash` share `frag` while one holds it.
-    pub(crate) fn cache_schema(&mut self, hash: Vec<u8>, frag: &Arc<Definition>) {
+    /// Lets devices announcing `hash` share `frag` while one holds it. The
+    /// fragment the devices hold for `hash` already, if any, stays the
+    /// shared one: returned (the device's to keep), `frag` dropped.
+    pub(crate) fn cache_schema(&mut self, hash: Vec<u8>, frag: Arc<Definition>) -> Arc<Definition> {
         self.purge_schemas();
-        let w = Arc::downgrade(frag);
-        match self.schema_cache.iter_mut().find(|(h, _)| *h == hash) {
-            Some(e) => e.1 = w,
-            None => self.schema_cache.push((hash, w)),
+        if let Some(live) = self.live_schema(&hash) {
+            return live;
         }
+        self.schema_cache.push((hash, Arc::downgrade(&frag)));
+        frag
     }
 
     /// Forgets the fragments no device holds any more (replaced by a new
