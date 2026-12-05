@@ -8,7 +8,15 @@
 //! target's pull-up. A board's UART switch (SLZB-06: GPIO4) is driven to
 //! connect the NCP to the host, a buzzer (the Zigbee Bridge Pro's GPIO4)
 //! to its silent level.
+//!
+//! On an ESP32-D0WDR2-V3 without its PSRAM in use, GPIO16 is also the
+//! in-package PSRAM's chip select, on the flash's clock and data lines
+//! (`hub_core::profile::BoardProfile::psram_cs_line`: the AVATTO GW90-TI's
+//! radio reset). [`set_level`] drives that line low only with the flash bus
+//! idle ([`quiet_low`]), so the PSRAM is never selected in the middle of a
+//! flash transfer; its rising edge needs nothing.
 
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::thread::sleep;
 use std::time::Duration;
@@ -17,6 +25,62 @@ use esp_idf_svc::sys::{self, EspError, esp};
 use hub_core::profile::{BoardProfile, NcpControl, NcpLoader, Output};
 
 static LINES: OnceLock<Mutex<NcpControl>> = OnceLock::new();
+
+/// The GPIO that is also the unused in-package PSRAM's chip select
+/// ([`NO_LINE`]: none on this board and chip).
+static PSRAM_CS: AtomicU8 = AtomicU8::new(NO_LINE);
+const NO_LINE: u8 = u8::MAX;
+
+/// Drives `gpio` to `level`; low on the in-package PSRAM's chip select only
+/// with the flash bus idle ([`quiet_low`]). Also the Ethernet PHY's lines
+/// (`eth`).
+pub fn set_level(gpio: u8, level: bool) {
+    if !level && gpio == PSRAM_CS.load(Ordering::Relaxed) {
+        quiet_low(gpio);
+    } else {
+        unsafe { sys::gpio_set_level(gpio.into(), level.into()) };
+    }
+}
+
+/// A flash operation hook of ESP-IDF's `esp_flash` (`esp_flash_os_functions_t`).
+type FlashHook = unsafe extern "C" fn(*mut core::ffi::c_void) -> sys::esp_err_t;
+
+/// Drives `gpio` (an output of GPIO0–31) low between two flash transfers:
+/// inside the default flash chip's `start`/`end` hooks, the guard every
+/// `esp_flash` operation takes (on this build: the flash operation lock,
+/// both CPUs' caches off, the other CPU stalled, this one's interrupts off),
+/// so neither core's cache nor another task's flash operation is on the bus
+/// at the falling edge. Without the hooks, an ordinary write.
+fn quiet_low(gpio: u8) {
+    unsafe {
+        let chip = sys::esp_flash_default_chip;
+        let os = if chip.is_null() { None } else { (*chip).os_func.as_ref() };
+        match os.map(|f| (f.start, f.end)) {
+            Some((Some(start), Some(end))) if gpio < 32 => {
+                // Opaque, so the address stays an argument and is not made
+                // a constant of the function (a literal: CI checks where).
+                let reg = core::hint::black_box(sys::GPIO_OUT_W1TC_REG as *mut u32);
+                write_with_flash_idle(start, end, (*chip).os_func_data, reg, 1 << gpio)
+            }
+            _ => {
+                sys::gpio_set_level(gpio.into(), 0);
+            }
+        }
+    }
+}
+
+/// Runs from IRAM (the caches are off between `start` and `end`) and takes
+/// everything it needs as arguments: no call but the two hooks, no constant
+/// read from flash (CI checks its code: `tools/check-iram-fn.py`).
+#[unsafe(link_section = ".iram1.zrh_write_with_flash_idle")]
+#[inline(never)]
+unsafe extern "C" fn write_with_flash_idle(start: FlashHook, end: FlashHook, arg: *mut core::ffi::c_void, reg: *mut u32, value: u32) {
+    unsafe {
+        start(arg);
+        reg.write_volatile(value);
+        end(arg);
+    }
+}
 
 fn configure(o: &Output) -> Result<(), EspError> {
     unsafe {
@@ -38,7 +102,7 @@ fn configure(o: &Output) -> Result<(), EspError> {
 }
 
 fn drive(o: &Output, asserted: bool) {
-    unsafe { sys::gpio_set_level(o.gpio.into(), o.level(asserted).into()) };
+    set_level(o.gpio, o.level(asserted));
 }
 
 fn ms(n: u32) {
@@ -49,6 +113,8 @@ fn ms(n: u32) {
 /// switch towards the host and its buzzer silent. Call first in `main`;
 /// again if overrides changed them.
 pub fn init(board: &BoardProfile) -> Result<(), EspError> {
+    let cs = board.psram_cs_line(unsafe { sys::esp_efuse_get_pkg_ver() });
+    PSRAM_CS.store(cs.unwrap_or(NO_LINE), Ordering::Relaxed);
     let c = board.control;
     configure(&c.boot())?;
     if let Some(r) = &c.reset {
@@ -136,6 +202,12 @@ pub fn enter_bootloader() -> Result<(), &'static str> {
         }
     })
     .unwrap_or(Err("NCP lines not configured"))
+}
+
+/// The in-package PSRAM's chip select among the board's lines, driven low
+/// with the flash bus idle (the boot report).
+pub fn psram_cs() -> Option<u8> {
+    Some(PSRAM_CS.load(Ordering::Relaxed)).filter(|&g| g != NO_LINE)
 }
 
 /// Current levels of the reset and boot lines (`(reset, boot)`, `true` =

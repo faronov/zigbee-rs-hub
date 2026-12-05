@@ -33,7 +33,7 @@ espefuse and inspected on its PCB, under its stock firmware:
 
 | | |
 |---|---|
-| Firmware | XZG 20240928 with its **UZG-01** board preset: Ethernet and Wi-Fi both work there. The preset's pins are the ones `HMG01_PLUS` copies (LAN8720 at address 0, MDC 23, MDIO 18, PHY power GPIO5, the clock out on GPIO17) |
+| Firmware | XZG 20240928 with its **UZG-01** board preset: Ethernet and Wi-Fi both work there. The preset's pins are the ones `HMG01_PLUS` copies (LAN8720 at address 0, MDC 23, MDIO 18, XZG's PHY "power" GPIO5, the LAN8720's nRST, the clock out on GPIO17) |
 | Radio | Koenkk's Z-Stack 3.x.0 coordinator **20240710** (the CC2652P7 build): `zrh-lite-znp` runs on it without touching the radio |
 | ESP32 | ESP32-D0WD-V3, revision v3.1, no PSRAM |
 | Flash | Puya, 4 MB; DIO at 40 MHz (the lite images' setting) works |
@@ -64,7 +64,7 @@ them, Wi-Fi under the hub, the setup access point, the updater
 
 | Function | ESP32 | Source |
 |---|---|---|
-| Ethernet | LAN8720, MDIO address 0, MDC GPIO23, MDIO GPIO18, 50 MHz clock **out** on GPIO17, PHY power GPIO5 (high = on) | XZG `hw.cpp` Ethernet config 2 ("UZG-01 / HamGeek POE Plus"); the first unit: Ethernet works with XZG's UZG-01 preset, its LAN8720A has no oscillator |
+| Ethernet | LAN8720, MDIO address 0, MDC GPIO23, MDIO GPIO18, 50 MHz clock **out** on GPIO17, the PHY's nRST on GPIO5 (XZG's "power" pin): pulsed right before the EMAC starts and, since the GW90-TI's board support, again by ESP-IDF's PHY driver once the clock on GPIO17 runs (before, only the first pulse: the PHY left reset without its clock) | XZG `hw.cpp` Ethernet config 2 ("UZG-01 / HamGeek POE Plus"); the first unit: Ethernet works with XZG's UZG-01 preset, its LAN8720A has no oscillator; the GW90-TI (the same design) names GPIO5 the LAN8720's reset |
 | Ethernet data (fixed) | TXD0 19, TX_EN 21, TXD1 22, RXD0 25, RXD1 26, CRS_DV 27 | ESP32 EMAC |
 | Radio UART | ESP32 TX GPIO4 → radio DIO12, radio DIO13 → ESP32 RX GPIO36, 115 200 Bd, no flow control | XZG Zigbee config 0; zigbee-rs `rf-bm-2652p4i` |
 | Radio reset | GPIO16, active low | XZG |

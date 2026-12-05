@@ -379,8 +379,9 @@ board id (`hmg01-plus`; the request's or the last good release's when it
 has one), the UART switch (GPIO33 driven as the hub drives it, so its log
 reaches the CH340C) and the network: the LAN8720 on the internal EMAC with
 the pins of `hub_core::profile::HMG01_PLUS` (PHY address 0, MDC 23, MDIO
-18, power GPIO5, the 50 MHz clock out on GPIO17: the first unit's LAN8720A
-has no oscillator of its own) and the Wi-Fi station at the same time.
+18, the PHY's reset GPIO5, pulsed before the EMAC starts and again by
+ESP-IDF once the clock runs, the 50 MHz clock out on GPIO17: the first
+unit's LAN8720A has no oscillator of its own) and the Wi-Fi station at the same time.
 
 **The SONOFF Zigbee Bridge Pro** (`zrh-zbbp`: the lite edition's ZNP
 image with PSRAM support, untested on hardware, docs/zbbridge-pro.md)

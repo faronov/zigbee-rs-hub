@@ -355,6 +355,12 @@ pub enum Ethernet {
         clock: RmiiClock,
         /// PHY (and oscillator) power, asserted before the EMAC starts.
         power: Option<Output>,
+        /// The PHY's reset input (nRST, active low) where the board drives
+        /// it: pulsed before the EMAC starts, then again by ESP-IDF's PHY
+        /// driver (`reset_gpio_num`) once the EMAC drives the RMII clock, so
+        /// a PHY clocked from the ESP32 leaves reset with its clock running.
+        /// Never a power line: a pulse there would stop the PHY's oscillator.
+        reset: Option<Output>,
         /// PHY MDIO address.
         phy_addr: u8,
     },
@@ -365,6 +371,15 @@ pub enum Ethernet {
         pins: [u8; 6],
     },
 }
+
+/// ESP-IDF's eFuse package id of the ESP32-D0WDR2-V3
+/// (`EFUSE_RD_CHIP_VER_PKG_ESP32D0WDR2V3`, `esp_efuse_get_pkg_ver`).
+pub const PKG_ESP32_D0WDR2_V3: u32 = 7;
+
+/// The chip select of the ESP32-D0WDR2-V3's in-package PSRAM (ESP-IDF
+/// v5.5.1 `esp_psram_impl_quad.c`, `D0WDR2_V3_PSRAM_CS_IO`); its clock is
+/// the flash's (GPIO6) and its data lines are the flash's.
+pub const D0WDR2_V3_PSRAM_CS: u8 = 16;
 
 /// Fixed RMII data pins of the classic ESP32 EMAC: TXD0 19, TX_EN 21,
 /// TXD1 22, RXD0 25, RXD1 26, CRS_DV 27.
@@ -568,6 +583,7 @@ pub const DONGLE_M: BoardProfile = BoardProfile {
         mdio: 18,
         clock: RmiiClock::InGpio0,
         power: Some(Output::high(5)),
+        reset: None,
         phy_addr: 1,
     },
     led: Led::Rgb { rgb: [Output::high(4), Output::high(14), Output::high(2)] },
@@ -612,6 +628,7 @@ pub const SLZB_06: BoardProfile = BoardProfile {
         mdio: 18,
         clock: RmiiClock::InGpio0,
         power: Some(Output::high(16)),
+        reset: None,
         phy_addr: 1,
     },
     // Two discrete LEDs on GPIO12 (the MTDI strap) and GPIO14: not driven.
@@ -658,7 +675,11 @@ pub const HMG01_PLUS: BoardProfile = BoardProfile {
         mdc: 23,
         mdio: 18,
         clock: RmiiClock::OutGpio17,
-        power: Some(Output::high(5)),
+        // XZG's "power" pin is the LAN8720's nRST (the GW90-TI's vendor
+        // firmware calls the same line the PHY's reset): reset again once
+        // the ESP32's clock runs.
+        power: None,
+        reset: Some(Output::low(5)),
         phy_addr: 0,
     },
     // XZG's power LED; its mode LED on GPIO12 (the MTDI strap) is not
@@ -765,9 +786,11 @@ pub const AVATTO_GW90: BoardProfile = BoardProfile {
         mdio: 18,
         // The ESP32's APLL out on GPIO17 (`ETH_CLOCK_GPIO17_OUT`).
         clock: RmiiClock::OutGpio17,
-        // The LAN8720's reset: low, then high right before the EMAC starts
-        // (`eth::install`, as the vendor's `initLan()`), at every boot.
-        power: Some(Output::high(5)),
+        // The LAN8720's nRST ("8720 reset pin"): pulsed right before the
+        // EMAC starts at every boot (as the vendor's `initLan()`), then by
+        // ESP-IDF once the clock on GPIO17 runs.
+        power: None,
+        reset: Some(Output::low(5)),
         phy_addr: 0,
     },
     // `LED_PWR`, the blue LED, on when high. `LED_USB` (red) on GPIO12, the
@@ -898,12 +921,12 @@ impl BoardProfile {
         f(self.control.boot().gpio, true);
         match self.ethernet {
             Ethernet::None => {}
-            Ethernet::Rmii { mdc, mdio, clock, power, .. } => {
+            Ethernet::Rmii { mdc, mdio, clock, power, reset, .. } => {
                 f(mdc, true);
                 f(mdio, true);
                 let (clk, driven) = clock.pin();
                 f(clk, driven);
-                if let Some(p) = power {
+                for p in [power, reset].into_iter().flatten() {
                     f(p.gpio, true);
                 }
                 for p in RMII_DATA_PINS {
@@ -935,6 +958,22 @@ impl BoardProfile {
         if let Some(b) = self.buzzer {
             f(b.gpio, true);
         }
+    }
+
+    /// The line the firmware drives that is also the chip select of the
+    /// host's unused in-package PSRAM, on a chip of eFuse package `pkg`:
+    /// GPIO16 of an ESP32-D0WDR2-V3 whose image does not use its PSRAM (the
+    /// GW90-TI's radio reset). The PSRAM sits on the flash's clock and data
+    /// lines: selected in the middle of a flash transfer, it may decode the
+    /// rest as one of its read commands and drive a data line until it is
+    /// deselected, so the firmware drives this line low only with the
+    /// flash bus idle (`firmware/gateway` `lines`). Selected between
+    /// transfers it takes the next command, a flash DIO read (0xBB) or a
+    /// write (`docs/avatto-gw90.md`), and drives nothing.
+    pub fn psram_cs_line(&self, pkg: u32) -> Option<u8> {
+        let mut driven = false;
+        self.pins(|g, out| driven |= out && g == D0WDR2_V3_PSRAM_CS);
+        (self.host == HostChip::Esp32 && pkg == PKG_ESP32_D0WDR2_V3 && self.memory.psram == 0 && driven).then_some(D0WDR2_V3_PSRAM_CS)
     }
 
     /// Whether `gpio` is flash or PSRAM ([`HostChip::reserved_pins`]); on
@@ -1175,7 +1214,10 @@ mod tests {
         // GPIO16 powers its PHY: free without in-package PSRAM, the
         // D0WDR2-V3's PSRAM chip select on the Dongle-M.
         assert!(!p.is_reserved(16) && DONGLE_M.is_reserved(16));
-        assert_eq!(p.ethernet, Ethernet::Rmii { phy: Phy::Lan8720, mdc: 23, mdio: 18, clock: RmiiClock::InGpio0, power: Some(Output::high(16)), phy_addr: 1 });
+        assert_eq!(
+            p.ethernet,
+            Ethernet::Rmii { phy: Phy::Lan8720, mdc: 23, mdio: 18, clock: RmiiClock::InGpio0, power: Some(Output::high(16)), reset: None, phy_addr: 1 }
+        );
         assert_eq!((p.uart.tx, p.uart.rx, p.uart.line.baud), (17, 5, 115_200));
         assert_eq!(p.uart_mux, Some(Output::low(4)));
         // The LEDs sit on the MTDI strap: the profile drives none.
@@ -1199,14 +1241,14 @@ mod tests {
         // PSRAM) resets the radio, GPIO0 is left alone.
         assert_eq!(
             p.ethernet,
-            Ethernet::Rmii { phy: Phy::Lan8720, mdc: 23, mdio: 18, clock: RmiiClock::OutGpio17, power: Some(Output::high(5)), phy_addr: 0 }
+            Ethernet::Rmii { phy: Phy::Lan8720, mdc: 23, mdio: 18, clock: RmiiClock::OutGpio17, power: None, reset: Some(Output::low(5)), phy_addr: 0 }
         );
         assert!(!p.is_reserved(16) && !p.is_reserved(17));
         let mut straps = [None; 8];
         for (i, s) in p.straps().enumerate() {
             straps[i] = Some(s);
         }
-        assert_eq!(straps[..2], [Some(Strap::Benign(5)), None], "only the PHY power line is a strap");
+        assert_eq!(straps[..2], [Some(Strap::Benign(5)), None], "only the PHY reset line is a strap");
         assert_eq!(p.led, Led::Single { led: Output::high(14) });
         assert_eq!(p.uart_mux, Some(Output::low(33)));
         // GPIO17 is the clock, GPIO36 input only.
@@ -1257,7 +1299,8 @@ mod tests {
                 mdc: def("ETH_MDC_PIN_1"),
                 mdio: def("ETH_MDIO_PIN_1"),
                 clock: RmiiClock::OutGpio17,
-                power: Some(Output::high(def("ETH_POWER_PIN_ALTERNATIVE_1"))),
+                power: None,
+                reset: Some(Output::low(def("ETH_POWER_PIN_ALTERNATIVE_1"))),
                 phy_addr: def("ETH_ADDR_1"),
             }
         );
@@ -1280,6 +1323,33 @@ mod tests {
             HMG01_PLUS.uart_mux
         ));
         assert_eq!(by_id("avatto-gw90"), Some(&AVATTO_GW90));
+        // GPIO5 is the LAN8720's nRST (ESP-IDF pulses it again with the clock
+        // running); the Dongle Max's GPIO5 and the SLZB-06's GPIO16 power
+        // their PHY's oscillator and are never reset lines.
+        for b in [DONGLE_M, SLZB_06] {
+            assert!(matches!(b.ethernet, Ethernet::Rmii { power: Some(_), reset: None, .. }), "{}", b.id);
+        }
+    }
+
+    /// The radio's reset on GPIO16 is the chip select of a D0WDR2-V3's
+    /// in-package PSRAM (the GW90-TI; an HMG-01 Plus built on that chip;
+    /// the SLZB-06's oscillator power on such a chip); not on another
+    /// package, nor where the PSRAM is in use (the Dongle Max: GPIO16
+    /// reserved) or nothing drives GPIO16.
+    #[test]
+    fn a_line_on_the_unused_in_package_psrams_chip_select_is_known() {
+        let other = PKG_ESP32_D0WDR2_V3 - 6;
+        assert_eq!(AVATTO_GW90.psram_cs_line(PKG_ESP32_D0WDR2_V3), Some(16));
+        assert_eq!(AVATTO_GW90.psram_cs_line(other), None);
+        assert_eq!(HMG01_PLUS.psram_cs_line(PKG_ESP32_D0WDR2_V3), Some(16));
+        assert_eq!(HMG01_PLUS.psram_cs_line(other), None);
+        assert_eq!(SLZB_06.psram_cs_line(PKG_ESP32_D0WDR2_V3), Some(16));
+        for p in [&DONGLE_M, &ZBBRIDGE_PRO, &THREAD_BR] {
+            assert_eq!(p.psram_cs_line(PKG_ESP32_D0WDR2_V3), None, "{}", p.id);
+        }
+        let mut moved = AVATTO_GW90;
+        moved.apply("reset=13").unwrap();
+        assert_eq!(moved.psram_cs_line(PKG_ESP32_D0WDR2_V3), None);
     }
 
     #[test]

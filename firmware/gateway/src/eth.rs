@@ -4,10 +4,18 @@
 //! power on GPIO5; data pins fixed: TXD0 19, TX_EN 21, TXD1 22, RXD0 25,
 //! RXD1 26, CRS_DV 27; SLZB-06: LAN8720 at address 1, its oscillator
 //! powered by GPIO16; HMG-01 Plus and AVATTO GW90-TI: LAN8720 at address
-//! 0, its reset on GPIO5, its 50 MHz clock from the ESP32's APLL out on
-//! GPIO17). The power line is driven low, then high, right before the EMAC
-//! starts at every boot: the GW90-TI's vendor firmware does the same for a
-//! LAN8720 that fails after a software restart otherwise.
+//! 0, its nRST on GPIO5, its 50 MHz clock from the ESP32's APLL out on
+//! GPIO17).
+//!
+//! A power line is switched off and on right before the EMAC starts. A
+//! reset line is pulsed there too (the GW90-TI's vendor firmware does so
+//! for a LAN8720 that fails after a software restart otherwise), and is
+//! ESP-IDF's PHY reset pin: `esp_eth_driver_install` pulses it again (100 µs)
+//! once the EMAC drives the RMII clock (esp-idf-svc creates the MAC, which
+//! starts the clock on GPIO17, before it installs the driver), so a PHY
+//! clocked from the ESP32 never leaves reset without its clock. Power
+//! lines (the Dongle Max's GPIO5, the SLZB-06's GPIO16: the PHY's
+//! oscillator) never go to ESP-IDF.
 //!
 //! GPIO0 is also the ESP32's download-mode strap. The PHY power line is
 //! driven high only here, after boot, as in SONOFF's ESPHome configuration.
@@ -102,6 +110,7 @@ pub struct EthParts {
     mdio: u8,
     phy_addr: u8,
     power: Option<Output>,
+    reset: Option<Output>,
     phy: Phy,
 }
 
@@ -109,35 +118,41 @@ impl EthParts {
     /// The board's RMII Ethernet, if any.
     pub fn from_profile(eth: &Ethernet, mac: MAC<'static>, pins: RmiiPins, gpio0: Gpio0<'static>, gpio17: Gpio17<'static>) -> Option<Self> {
         match *eth {
-            Ethernet::Rmii { phy, mdc, mdio, clock, power, phy_addr } => {
+            Ethernet::Rmii { phy, mdc, mdio, clock, power, reset, phy_addr } => {
                 let clk = match clock {
                     RmiiClock::InGpio0 => ClockPin::In0(gpio0),
                     RmiiClock::OutGpio17 => ClockPin::Out17(gpio17),
                 };
-                Some(Self { mac, pins, clk, mdc, mdio, phy_addr, power, phy })
+                Some(Self { mac, pins, clk, mdc, mdio, phy_addr, power, reset, phy })
             }
             _ => None,
         }
     }
 }
 
-fn power_on(o: &Output) {
+/// `o` at `first` (asserted or not) for 10 ms, then the other way: a power
+/// line off then on, a reset line asserted then released. Then 20 ms for
+/// the oscillator to start and the PHY to leave reset (IP101: 10 ms).
+fn toggle(o: &Output, first: bool) {
     unsafe {
         let g = i32::from(o.gpio);
         sys::gpio_reset_pin(g);
         sys::gpio_set_direction(g, sys::gpio_mode_t_GPIO_MODE_OUTPUT);
-        sys::gpio_set_level(g, o.level(false).into());
-        std::thread::sleep(Duration::from_millis(10));
-        sys::gpio_set_level(g, o.level(true).into());
     }
-    // Oscillator start-up and the PHY's reset release (IP101: 10 ms).
+    crate::lines::set_level(o.gpio, o.level(first));
+    std::thread::sleep(Duration::from_millis(10));
+    crate::lines::set_level(o.gpio, o.level(!first));
     std::thread::sleep(Duration::from_millis(20));
 }
 
-/// Power the PHY and start the EMAC.
+/// Power the PHY, reset it and start the EMAC (and ESP-IDF resets the PHY
+/// again once the clock runs: module docs).
 pub fn install(parts: EthParts, sys_loop: EspSystemEventLoop) -> Result<Driver, EspError> {
     if let Some(p) = &parts.power {
-        power_on(p);
+        toggle(p, false);
+    }
+    if let Some(r) = &parts.reset {
+        toggle(r, true);
     }
     (|| -> Result<Driver, EspError> {
         let (txd0, tx_en, txd1, rxd0, rxd1, crs_dv) = parts.pins;
@@ -155,7 +170,7 @@ pub fn install(parts: EthParts, sys_loop: EspSystemEventLoop) -> Result<Driver, 
                 ClockPin::In0(p) => RmiiClockConfig::Input(p),
                 ClockPin::Out17(p) => RmiiClockConfig::OutputInvertedGpio17(p),
             },
-            None::<AnyOutputPin>,
+            parts.reset.map(|r| unsafe { AnyOutputPin::steal(r.gpio) }),
             match parts.phy {
                 Phy::Ip101 => RmiiEthChipset::IP101,
                 Phy::Lan8720 => RmiiEthChipset::LAN87XX,

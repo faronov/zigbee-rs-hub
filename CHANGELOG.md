@@ -21,7 +21,22 @@ install instructions and the list of merged pull requests. A pre-release
   catalog's bank slots, the web tools and a 6 272 KiB Zigbee OTA image
   store. Installed by the web flasher with an erase, after a backup of the
   whole flash (the way back to the stock firmware); listed as untested
-  until a unit has run it.
+  until a unit has run it. On its ESP32-D0WDR2-V3 the radio's reset
+  (GPIO16) is also the unused in-package PSRAM's chip select: the hub
+  drives it low only between two flash transfers (inside ESP-IDF's flash
+  guard), so the PSRAM is never selected in the middle of one.
+
+### Changed
+
+- **HamGeek HMG-01 Plus (and the GW90-TI): the LAN8720 is reset again
+  once its clock runs.** GPIO5 is the PHY's nRST on this design (XZG calls
+  it "power"). The hub and its updater still pulse it right before the
+  EMAC starts, and now also hand it to ESP-IDF as the PHY's reset pin, which
+  pulses it (100 µs) after the ESP32 has started the 50 MHz clock on GPIO17:
+  before, the PHY left reset without its clock, which can leave it in an
+  undefined state (reported on the GW90-TI after a software restart). The
+  Dongle Max and the SLZB-06 are unchanged: their line powers the PHY's
+  oscillator and is never pulsed by ESP-IDF.
 
 ## 0.6.0 (2026-12-05)
 

@@ -9,10 +9,11 @@
 //!
 //! Its wired network is the LAN8720 on the internal EMAC (RMII; data pins
 //! fixed: TXD0 19, TX_EN 21, TXD1 22, RXD0 25, RXD1 26, CRS_DV 27) with the
-//! profile's MDC, MDIO, PHY address, PHY power (the LAN8720's reset, low
-//! then high right before the EMAC starts) and 50 MHz reference clock (the
-//! ESP32's APLL out on GPIO17; the LAN8720A has no oscillator of its own),
-//! as the hub's `firmware/gateway` `eth.rs` sets it up. The UART switch
+//! profile's MDC, MDIO, PHY address, PHY reset (GPIO5, the LAN8720's nRST:
+//! pulsed right before the EMAC starts, and again by ESP-IDF once the
+//! EMAC drives the clock) and 50 MHz reference clock (the ESP32's APLL out
+//! on GPIO17; the LAN8720A has no oscillator of its own), as the hub's
+//! `firmware/gateway` `eth.rs` sets it up. The UART switch
 //! (GPIO33) is driven as the hub drives it, so the updater's log reaches
 //! the USB bridge.
 
@@ -94,14 +95,19 @@ pub fn split(p: Peripherals) -> (Modem<'static>, Wired) {
 }
 
 fn eth(w: Wired, sys_loop: EspSystemEventLoop) -> Result<BlockingEth<EspEth<'static, esp_idf_svc::eth::RmiiEth>>, sys::EspError> {
-    let Ethernet::Rmii { phy, mdc, mdio, clock, power, phy_addr } = PROFILE.ethernet else {
+    let Ethernet::Rmii { phy, mdc, mdio, clock, power, reset, phy_addr } = PROFILE.ethernet else {
         return Err(sys::EspError::from_infallible::<{ sys::ESP_ERR_NOT_SUPPORTED }>());
     };
-    if let Some(p) = &power {
-        drive(p, false);
-        std::thread::sleep(Duration::from_millis(10));
-        drive(p, true);
-        std::thread::sleep(Duration::from_millis(20));
+    // A power line off then on, a reset line asserted then released; the
+    // reset line is also ESP-IDF's PHY reset, pulsed again with the clock
+    // running (firmware/gateway eth.rs).
+    for (o, first) in [(power, false), (reset, true)] {
+        if let Some(o) = &o {
+            drive(o, first);
+            std::thread::sleep(Duration::from_millis(10));
+            drive(o, !first);
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
     let (txd0, tx_en, txd1, rxd0, rxd1, crs_dv) = w.pins;
     let driver = EthDriver::new_rmii(
@@ -118,7 +124,7 @@ fn eth(w: Wired, sys_loop: EspSystemEventLoop) -> Result<BlockingEth<EspEth<'sta
             RmiiClock::InGpio0 => RmiiClockConfig::Input(w.gpio0),
             RmiiClock::OutGpio17 => RmiiClockConfig::OutputInvertedGpio17(w.gpio17),
         },
-        None::<AnyOutputPin>,
+        reset.map(|r| unsafe { AnyOutputPin::steal(r.gpio) }),
         match phy {
             Phy::Ip101 => RmiiEthChipset::IP101,
             Phy::Lan8720 => RmiiEthChipset::LAN87XX,

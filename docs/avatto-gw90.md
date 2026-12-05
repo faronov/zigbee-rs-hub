@@ -39,9 +39,36 @@ too. `zrh-gw90` is a no-PSRAM build (`firmware/gateway/sdkconfig.no-psram`:
 limits ([no-psram.md](no-psram.md)); GPIO17 is the Ethernet clock it
 drives. Rust atomics keep S32C1I (all RAM is internal).
 
-A radio reset (GPIO16 low) also selects the unused PSRAM chip, which shares
-the flash's clock and data lines. The stock firmware resets the radio the
-same way, at the same flash mode (DIO, 40 MHz), which the image keeps.
+### The radio reset is the PSRAM's chip select
+
+A radio reset (GPIO16 low) also selects the unused PSRAM, which sits on
+the flash's clock (GPIO6) and data lines (GPIO7–10). Selected in the
+middle of a flash transfer, it could take the rest of that transfer for
+one of its own read commands (0x03, 0x0B, 0xEB, 0x9F …) and drive a data
+line until GPIO16 rises: the ESP32 would read corrupted code or data and
+crash. The stock firmware takes that chance at every radio reset.
+
+The hub does not: on an ESP32-D0WDR2-V3 (read from its eFuses) whose
+reset line is GPIO16 (`BoardProfile::psram_cs_line`), every falling edge
+of that line is written between two flash transfers, inside the guard
+ESP-IDF takes for its own flash operations (the default flash chip's
+`start`/`end` hooks: the flash operation lock, both CPUs' caches off, the
+other CPU stalled; a few microseconds, from IRAM:
+`firmware/gateway/src/lines.rs` `write_with_flash_idle`, its code checked
+in CI by `tools/check-iram-fn.py`). The rising edge needs nothing. The
+boot report says so (`GPIO16: also the in-package PSRAM's chip select …`).
+
+What is left: while GPIO16 is low (a 100 ms reset pulse, longer while the
+radio's bootloader is entered) the PSRAM takes the first command clocked
+after the edge and then the rest of that selection as its data. That
+command is a flash DIO read (0xBB, the cache and `esp_flash` reads in the
+image's DIO mode) or an `esp_flash` write, erase or status command (0x06,
+0x02, 0x20, 0xD8, 0x05). None is one of the PSRAM's read commands; 0x02 is
+its write, which takes data and drives nothing. So the PSRAM stays quiet,
+provided it ignores commands it does not know until it is deselected (as
+the APS1604-class PSRAM in this package is specified to; not measured on a
+unit). The image never switches the flash to QIO (its 0xEB read is the
+PSRAM's quad read too) and reads no flash ID at run time (0x9F).
 
 ## Board profile
 
@@ -54,7 +81,7 @@ eFuses, the stock table); ESP-IDF v5.5.1 for the PSRAM's pins.
 | Function | ESP32 | Source |
 |---|---|---|
 | Ethernet | LAN8720, MDIO address 0, MDC GPIO23, MDIO GPIO18, 50 MHz clock **out** on GPIO17 (`ETH_CLOCK_GPIO17_OUT`) | `config.h` `ETH_*_1` |
-| Ethernet PHY reset | GPIO5: driven low, then high right before the EMAC starts, at every boot (a software restart included: the stock firmware's fix for a PHY that fails after `ESP.restart()`) | `config.h` `ETH_POWER_PIN_ALTERNATIVE_1` ("8720 reset pin"), `main.cpp` `initLan()` |
+| Ethernet PHY reset | GPIO5, the LAN8720's nRST: pulsed (10 ms low) right before the EMAC starts, at every boot (a software restart included: the stock firmware's fix for a PHY that fails after `ESP.restart()`), and **again by ESP-IDF's PHY driver** (its reset pin, 100 µs) once the EMAC drives the 50 MHz clock on GPIO17, so the PHY never leaves reset without its clock (yoziru's fork found that clockless gap harmful) | `config.h` `ETH_POWER_PIN_ALTERNATIVE_1` ("8720 reset pin"), `main.cpp` `initLan()`; `firmware/gateway/src/eth.rs` |
 | Ethernet data (fixed) | TXD0 19, TX_EN 21, TXD1 22, RXD0 25, RXD1 26, CRS_DV 27 | ESP32 EMAC |
 | Radio UART | ESP32 TX GPIO4 → radio RX, radio TX → ESP32 RX GPIO36 (input only), 115 200 Bd 8N1, no flow control | `CC2652P_TXD`, `CC2652P_RXD`, `Serial2.begin(115200, SERIAL_8N1, …)` |
 | Radio reset | GPIO16, active low (idle high) | `CC2652P_RST`, `setup()` |
@@ -106,13 +133,15 @@ v5.5.1):
 
 | | Bytes | Slot | Left |
 |---|---:|---:|---:|
-| `zrh-gw90` app image | 2 847 824 | 6 291 456 | 3 443 632 |
-| its updater (`zrh-safeboot`, feature `board-gw90`) | 860 800 | 2 031 616 | 1 170 816 |
+| `zrh-gw90` app image | 2 849 824 | 6 291 456 | 3 441 632 |
+| its updater (`zrh-safeboot`, feature `board-gw90`) | 861 024 | 2 031 616 | 1 170 592 |
 
-Against `zrh-lite-znp` built from the same tree (2 787 408 B): +60 416 B
-of app image (the full catalog's bank code, the OTA image store), and the
-same static RAM: `.dram0.data` 17 192 B, `.dram0.bss` 16 512 B, IRAM code
-94 939 B in both. Stacks (`tools/check-gateway-stacks.sh`): the main task's
+Static RAM: `.dram0.data` 17 208 B, `.dram0.bss` 16 512 B, IRAM code
+94 959 B (the flash-idle write of the radio reset, 20 B, is shared by
+every gateway image). Against `zrh-lite-znp` built from the same tree
+(measured on this change's first revision): +60 416 B of app image (the
+full catalog's bank code, the OTA image store) and the same static RAM.
+Stacks (`tools/check-gateway-stacks.sh`): the main task's
 deepest path 5 680 B of its 7 168 B budget, the hub's start thread
 5 360 B of 11 264 B.
 
@@ -300,12 +329,17 @@ and network names removed:
 
 1. The console from reset to the first `ethernet: up` (or `wifi`), then
    `info`, `board`, `net` and `hub`: does Ethernet get an address (the
-   LAN8720 on the ESP32's clock out of GPIO17, its reset on GPIO5)? Does
+   LAN8720 on the ESP32's clock out of GPIO17, its reset on GPIO5, pulsed
+   again by ESP-IDF with the clock running)? Does
    it come back after `restart` and after `safeboot` (the updater starts
    after a software restart too: the stock firmware's PHY problem)?
-2. The radio: does the ZNP session come up on GPIO4/GPIO36 at 115 200 Bd,
+2. The radio: does the boot report have the line `GPIO16: also the
+   in-package PSRAM's chip select …` (the chip's package read right)? Does
+   the ZNP session come up on GPIO4/GPIO36 at 115 200 Bd,
    which Z-Stack revision does `hub` show, does `ncp bsl` identify the
-   CC2652P (then the radio is back in its application on its own)?
+   CC2652P (then the radio is back in its application on its own)? And
+   `ncp reset` twenty times in a row, with the web UI open: no crash, the
+   session back each time (each one drives GPIO16 low).
 3. Button and LED: does a short press (GPIO35) open joining (`hub` shows
    `permit join 180 s`)? Is the LED that shows the state the blue one
    (GPIO14), and does the red one stay off?
