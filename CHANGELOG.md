@@ -473,17 +473,24 @@ install instructions and the list of merged pull requests. A pre-release
   A read error while a compaction copied a value dropped the value and
   gave its sector back: its only copy was lost.
   - The compaction now reads and checks every value before it writes
-    anything. A read error stops it with nothing written and the sector
-    kept. It is tried again as records are written; refused writes try
-    it again only now and then.
+    anything. A read error is read again three times; one that lasts
+    stops the compaction with nothing written and the sector kept. It is
+    tried again as records are written; refused writes try it again
+    only now and then.
   - Meanwhile the journal keeps its reserve for that compaction: values
     that would take it are refused as `storage full`. A device refused
     then gets `not_saved`.
   - The store's state is `error`, with a `store` event and the error
     (API 1.11).
-  - Frame counters, the network and deletes are always written. If a
-    value is still unreadable when the room left would no longer take
-    the oldest sector's copies, it is dropped and the compactions go on.
+  - Frame counters, the network and deletes are still written. Each one
+    that goes into the room kept for compacting tries the compaction
+    again first. If a value is still unreadable and the room left, less
+    that record, would no longer take the oldest sector's copies, the
+    value is dropped and the compactions go on.
+  - One case still stops the compactions: a sector whose record
+    *headers* cannot be read. The next open fails on it too, as before.
+    On the Linux daemon this is most likely an SD card or eMMC with bad
+    blocks.
   - A value whose bytes do not match its hash on two reads, or whose
     parts do not add up, is dropped as damaged.
   - A record other than a value that cannot be read is written again
