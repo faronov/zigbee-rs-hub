@@ -1116,3 +1116,13 @@ verified").
     `hub: started on its own thread, … B of its 12288 B stack used` and
     `main task: … B of its 8192 B stack used by the start-up`, the same on
     ZRHP (0.5.0 boot-looped on EZSP; its HIL ran on ZRHP only).
+16. The admission figure (no host test reaches the firmware's wiring):
+    with the hub up, `info`'s memory line has a `byte-accessible … KiB
+    (largest block … KiB)` part (`logs::dram_heap()`, what the gateway's
+    `Platform::heap` returns) that matches `hub/system` `heap.dram`
+    (`free`, `largest_block`, read right after) and is well below
+    `heap.free`; a maintenance job refused for memory (`busy`) gives the
+    `heap.dram` figures, not `heap.free`'s. After a catalog download, a
+    Zigbee OTA transfer, a web UI and Home Assistant connected and MQTT
+    on: `heap.dram` `min_free` and `largest_block`, and
+    `heap.psram_fallback` (expected 0).
