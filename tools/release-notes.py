@@ -28,7 +28,7 @@ HEADING = re.compile(r"^## \[?v?([0-9][0-9A-Za-z.+-]*)\]?(?:\s.*)?$")
 # the notes name the version to use with this hub release. Raise it when a
 # hub release needs a newer integration.
 HA_INTEGRATION_REPO = "faronov/ha-zigbee-rs-hub"
-HA_INTEGRATION_VERSION = "0.10.0"
+HA_INTEGRATION_VERSION = "0.11.0"
 # The Linux hub's Home Assistant add-on (its image is this release's).
 HA_ADDONS_REPO = "faronov/ha-addons"
 REPO = "https://github.com/faronov/zigbee-rs-hub"

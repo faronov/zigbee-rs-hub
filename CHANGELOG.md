@@ -6,106 +6,230 @@ section at the top of its GitHub release notes, above the generated
 install instructions and the list of merged pull requests. A pre-release
 `X.Y.Z-rc.N` uses its own section if there is one, else `X.Y.Z`'s.
 
-## Unreleased
+## 0.6.0 (2026-12-05)
 
-- **Catalog reads hold what they read.** The active bank, the installed
-  manifest, the fetched definitions and the web tools are read in place
-  from `hubdata` through views that keep their region from being written
-  or erased until the last reader is done (a lookup across a bank update
-  finishes on the bank it started with). On the Linux hub and `hubctl`,
-  writes to `catalog.bin` no longer touch memory a reader holds. An
-  upload into an area still being read answers `busy` (nothing is
-  written).
-- **Smaller 4 MB images: no full-catalog code where there are no bank
-  slots.** The 4 MB S3, lite and Zigbee Bridge Pro images keep their
-  catalog on demand (their 256 KiB `hubdata` has no bank slots and no
-  web tools area) and no longer carry the code for banks (upload,
-  download, check, activation, the switch to on demand) or for
-  installing and serving the web tools. The signed manifest, the
-  shards, the fetched and user definitions work as before. The images
-  with bank slots (8 MB S3, Dongle Max, SLZB-06, Linux) keep the full
-  catalog. The Dongle Max's web UI no longer carries the TI radio
-  update module (its radio is an MG24). API 1.11: on a hub without
-  bank slots, `catalog/mode/set` `full` and an upload of a bank or
-  web tools answer `unsupported` (before: `invalid_value` or
-  `no_space`).
-  - **Upgrade note, 4 MB S3 still on the 0.4.x partition table** (1 MiB
-    `hubdata` with 2 × 256 KiB bank slots, a 0.5.x 4 MB app written over
-    it): such a hub may run its devices from an installed bank. The new
-    4 MB image ignores the bank (it stays in flash, unused), so those
-    devices resolve generic until their definitions are fetched again.
-    Before updating, run `catalog/mode/set` `on_demand` on the current
-    firmware (Catalog › Mode › on demand): it copies the definitions the
-    devices use from the bank into the local area, and they keep working
-    after the update. Otherwise expect generic devices until the shards
-    are fetched: Home Assistant fetches them on its own (`missing`); in
-    the web UI use Catalog › Fetch missing definitions from a browser with
-    Internet access (these images have no TLS). Boards on the 0.5.0
-    safeboot table have no bank slots and are not affected.
-- **Fix (urgent): the Dongle Max boot-looped on SONOFF's EmberZNet NCP**
-  (0.5.0, "A stack overflow in task main has been detected" right after
-  `catalog: files … mapped`). Every gateway image started the hub on the
-  ESP-IDF main task, whose stack is 8 KiB. On the EZSP backend the start
-  of the coordinator (its worker built and boxed, the ASH/EZSP host) came
-  on top of the start-up's own frames: about 9 KB, every boot on a stock
-  MG24, with or without a claimed `files` region. The lab unit ran the
-  zigbee-rs NCP (ZRHP), whose start fits, so 0.5.0's HIL never took that
-  path; 0.4.0 had about 3 KB less on it.
-  - The hub now starts on a thread of its own with a 12 KiB stack (internal
-    RAM, freed once the start is done; core 0 and the main task's priority,
-    as before), on every gateway image (Dongle Max, SLZB-06, lite edition,
-    Zigbee Bridge Pro) and backend. The main task keeps its 8 KiB for the
-    console. The boot log says how much of each stack the start-up used
-    (`hub: started on its own thread, … B of its 12288 B stack used`,
-    `main task: … B of its 8192 B stack used by the start-up`), with a
-    warning when little is left.
-  - CI checks each gateway image's worst static stack depth from the ELF
-    (`tools/stack-check.py`, `tools/check-gateway-stacks.sh`): the main
-    task, and the start thread with the backends' coordinator start.
-  - A Dongle Max in this boot loop: write the fixed image over USB
-    ([docs/dongle-max.md](docs/dongle-max.md#050-on-sonoffs-emberznet-ncp-boot-loop-stack-overflow-in-task-main)).
-- **ZRHP: a frame sent without an APS ACK ends `Sent`, as on EZSP and ZNP.**
-  The ZRHP backend reported every successful confirm as delivered, also
-  for unicasts without an APS ACK, broadcasts and groupcasts, which the
-  NCP confirms after the transmission only. Now only a confirm with the
-  APS ACK received (flags bit0) is `Delivered`; the others are `Sent`.
-  `hub/system`'s `aps.delivered` counts acknowledged unicasts on every
-  backend; nothing else changes for devices or Home Assistant.
-- **Dongle Max: jobs are admitted by the RAM a thread stack can use.**
-  The classic ESP32's internal RAM in all includes IRAM that only 32-bit
-  accesses reach. No thread stack, FreeRTOS object or C buffer can use
-  it. The gateway gave that figure to the checks that start a
-  maintenance job's thread and pause Zigbee OTA streams: a job could
-  start with too little byte-accessible RAM left. They now use the
-  byte-accessible part (`hub/system` `heap.dram`); `heap.free` stays as
-  it was, for diagnostics. A staged import is admitted by the heap its
-  data come from (PSRAM included). The `busy` answer gives the free bytes
-  and the largest block. API 1.11, additive: `heap.psram_fallback`
-  {`count`, `bytes`}, the Rust allocations PSRAM could not take, counted
-  without a log line.
-- **Requests are routed by their parsed `type`, read once.** The hub
-  picked some request families out of the frame's text (groups, scenes
-  and bindings, network and hub maintenance, automations, OTA, the
-  optional services): an escaped `type` (`"groups\/list"`) missed them,
-  and a frame was parsed again by each. Now every request of an
-  authenticated session is parsed once and goes where its top-level
-  `type` says; a method name inside a value routes nothing, and errors
-  keep the request's `id`. Bulk uploads keep their base64 in the frame.
-  docs/device-support.md 14.1.
-- **Clients' requests and the Linux daemon's queues are bounded in
-  bytes.** A client that sends requests faster than the hub handles them
-  no longer grows the hub's memory: room for a request is reserved before
-  it is read (per client and for all clients, by the board's memory
-  profile; docs/device-support.md 14.1 "Flow control"). The ESP hubs close
-  such a client (1013 `too many requests waiting`) before its frame takes
-  any memory, and a binary or fragmented message (1003) instead of reading
-  it; the Linux daemon reads the next request once there is room. On
-  Linux a client that stops reading is closed (1013 `too far behind`)
-  once 16 MiB wait for it, and snapshots go in fragments as on the ESP
-  hubs. Connections, disconnections and the radio's events never wait
-  behind requests. A connection holds at most 8 subscriptions
-  (`no_space`). API 1.11, additive: `hub/system` `app.inbound`.
+The fix for 0.5.0's boot loop of the Dongle Max on SONOFF's EmberZNet NCP,
+a host store that keeps its values through flash read errors, less RAM per
+device in every image (the lite edition takes 18 / 33 devices instead of
+12 / 20), Zigbee device OTA on the 4 MB Thread BR board, network health,
+the definitions catalog on demand or downloaded by the hub itself, install
+codes and actual routes on the zigbee-rs NCP (with NCP 0.1.8), a setup
+access point, and for the lite edition its updater, Improv Serial and its
+TI radio flashed from the hub. A board profile for the SONOFF Zigbee Bridge
+Pro, untested. API 1.11. An update keeps all data (see Upgrading from 0.5.0
+for a Dongle Max in 0.5.0's boot loop and for the lite edition's first USB
+install). **Unsigned release** (see Known limitations).
 
+### Highlights
+
+- **The Dongle Max starts on SONOFF's EmberZNet NCP again** (#193): 0.5.0
+  restarted at every boot there (a stack overflow in task main). Every
+  gateway image now starts the hub on a thread of its own, and CI checks
+  each one's stack depth. A Dongle Max caught in the loop needs this
+  release's app written over USB once (Upgrading from 0.5.0). The SLZB-06
+  build (no release asset) had the same defect by analysis.
+- **The host store keeps its values through flash read errors** (#185): a
+  compaction checks every value before it writes anything and keeps the
+  sector when a read fails, where 0.5.0 could drop a value's only copy;
+  the store then reports `error`. An edit of the reporting defaults whose
+  write failed is written again until the store takes it.
+- **Less RAM per device** (#169, #174–#176, #182): a catalog device takes
+  about 1.5 KB less in the engine (4.5 → 3.0 KB with PSRAM; 4.5 → 2.3 KB on
+  the lite edition, which also reads a device's interview knowledge from
+  its record when it is needed). The lite edition takes 18 devices on
+  `zrh-lite` and 33 on `zrh-lite-znp` (12 and 20 in 0.5.0), the no-PSRAM
+  profile 24 (16).
+- **Zigbee device OTA on the 4 MB Thread BR board** (#173): the web UI or
+  Home Assistant streams the image while the device downloads it.
+- **Network health** (#168): a Health tab with a score and its reasons,
+  each device's link over the last hours, weak links, the NCP's counters
+  and energy scans.
+- **The definitions catalog on demand, or downloaded by the hub** (#166):
+  only the definitions of the hub's devices, or the whole catalog; the
+  hubs with TLS download and update it themselves.
+- **Install codes and actual routes on the zigbee-rs NCP** (#170, #167),
+  with an NCP that offers them (zigbee-rs NCP 0.1.8).
+- **Setup without a network** (#171): a hub without a network address
+  opens a setup access point to choose a Wi-Fi network or Ethernet only,
+  confirmed on the hub itself; Improv Serial on the Dongle Max's and the
+  lite edition's console port.
+- **The lite edition** (HamGeek HMG-01 Plus) updates through its updater
+  (#165), has the fixes of its first field report (#171), and flashes its
+  TI radio from the web UI (#179, untested on hardware). A board profile
+  for the **SONOFF Zigbee Bridge Pro** (#177, untested).
+- **Compatibility and recovery passport** (#181): each release lists per
+  image its updater's trust, the radio firmware it needs, the evidence for
+  every board and backend, and the ways back.
+
+### New
+
+- **Network health** ([docs/network-health.md](docs/network-health.md),
+  API 1.11): a **Health** tab with a score from 100 down and its reasons;
+  every device's link over the last hours (24 with PSRAM, 6 without:
+  hourly LQI/RSSI minimum, average and maximum, as sparklines), last seen,
+  rejoins and their likely cause, its route and route changes a day (from
+  the passive map), the hub's requests to it that were not delivered, and
+  a **weak link** flag with its reasons, in a table sorted by any column;
+  the NCP's counters (TX failures, retries, lost ACKs: the zigbee-rs NCP's
+  new `0x0230`, replays) sampled hourly, the coordinator's neighbour,
+  child and route tables against their capacities, and the energy scans
+  per channel, with an optional light scan (off by default, never during
+  a device's OTA transfer or a firmware update). RAM only, nothing over
+  the air. `network/health`, `devices/health`, `network/health/set` and
+  the event `health` for clients. The 4 MB S3 image leaves out the
+  counters, tables, energy scans, light scan and a device's hours (about
+  14 KB): its tab has the devices' links and the score from them.
+- **Catalog modes: the full catalog or only what the hub's devices need**
+  (API 1.11, [docs/device-support.md](docs/device-support.md) 9.6).
+  Catalog › Mode: `full` (the whole definitions catalog as a bank, the
+  default on the 8 MB S3, the Dongle Max and the Linux hub) or `on demand`
+  (only the definitions of the devices present, a few KiB: the default
+  without PSRAM, and the only mode on the 4 MB S3 and the lite edition).
+  Switching to on demand keeps the definitions the devices use and frees
+  the bank; back to full downloads it again. The fetched definitions are a
+  cache that drops the oldest unused ones first and never one a device
+  uses.
+- **The hub downloads the catalog itself** where the image has TLS (the
+  8 MB S3, the Dongle Max, the Linux hub except MIPS): a daily check of
+  the mirror, the bank in full mode (continued where it stopped, also
+  after a power cut; the old bank serves until the new one is checked),
+  the definitions a new device needs, and, on demand, the newer releases
+  of the definitions the devices use. Only GitHub's and GitHub Pages'
+  certificate roots are trusted; every file is checked against the signed
+  manifest as an upload is. Without Internet the hub keeps everything it
+  has. Catalog › Update now, Space, Downloads; `catalog/update`.
+- Hubs without TLS (the 4 MB S3, the lite edition, the SLZB-06) ask for
+  what they miss (`catalog/missing`, the event `definition_needed`); the
+  Home Assistant integration fetches it in the background (its option,
+  on by default) and the web UI as before.
+- **Install codes on the zigbee-rs NCP (ZRHP)** (API 1.11,
+  [`docs/install-codes.md`](docs/install-codes.md#zrhp-zigbee-rs-ncp)):
+  with a zigbee-rs NCP image that has capability bit 27
+  (`INSTALL_KEYS`; zigbee-rs NCP 0.1.8), the hubs on the zigbee-rs NCP
+  (the Thread BR board, the lite edition, the Dongle Max on its zigbee-rs
+  firmware) take install codes as on EmberZNet and Z-Stack radios: Network ›
+  *Install code…*, `network/install_code/*`, Zigbee2MQTT's
+  `bridge/request/install_code/add`, and joining open to install codes
+  only. The hub gives the NCP's trust center the code's derived key
+  (`SEC_SET_INSTALL_KEY`), keeps the code and gives it again (with its
+  remaining time) after every NCP restart, as the NCP keeps it in RAM,
+  and removes it once the device has announced itself. A removal always
+  reaches the NCP, also for a code the hub no longer holds (one of an
+  earlier hub run), and the hub forgets its copy only once the NCP
+  confirmed, so a failed removal can be repeated. Older NCP images
+  answer `unsupported` as before (`hub/info` lists no `install_codes`)
+  and never get the install-codes-only flag, which they would ignore.
+  Tested on the simulated NCP and in the lab (the Linux hub with an
+  nRF52840 NCP image that has the command, not yet in an NCP release,
+  and a zigbee-rs router built with the public example install code): an
+  install-codes-only window refused the router without a code; with its
+  code it joined, through a router and directly, under the install-code
+  key; the code was used up on its announcement; after an NCP restart
+  the hub gave the waiting code and the window's remainder again. Not yet
+  tried with a commercial device's printed code. The images on the
+  zigbee-rs NCP alone grow by about 20 KB (measured on a host build).
+- **Actual routes from the zigbee-rs NCP.** The hub opts in to
+  `EVT_ROUTE_RECORD` (`host_caps` bit5) when the NCP advertises it
+  (capability bit 26, zigbee-rs NCP 0.1.8): the passive network map then
+  shows every hop of a device behind routers, as on EmberZNet and
+  Z-Stack, instead of its last hop only
+  ([docs/network-map.md](docs/network-map.md#zrhp-the-route-record-event)).
+  `network/paths` and `network/health` then no longer note that the NCP
+  sends no Route Records: only while its concentrator runs (config
+  `0x000D`, read with every session; off on the compact images, where the
+  hub leaves it off). Older NCPs are unchanged.
+- **Setup without a network.** A hub with no network address 30 s after
+  boot (2 min with Wi-Fi credentials stored) opens an open setup access
+  point `zrh-<board>-XXXX` with a page at `http://192.168.71.1/`: pick a
+  Wi-Fi network, or **Ethernet only**. The access point is open (the
+  Wi-Fi password crosses it unencrypted: set up nearby and briefly), so
+  the change goes with the page's request and waits up to 2 minutes for
+  a confirmation on the hub, which applies exactly it: the button held
+  3–10 s (the S3's BOOT button; a short press stays permit join; only a
+  change waiting when the hold began counts) or `setup confirm` on the
+  USB console. Any other request meanwhile
+  (another device or change, or the page's session from another device:
+  address and DHCP lease's MAC) voids it for the rest of the 2 minutes,
+  visibly on the page. The
+  API token never crosses the access point (USB console `token`). Scans
+  at most every 30 s, never while the station connects. The web UI and the
+  API refuse requests through the access point. It closes a
+  minute after the network is up. The lite edition opens it only while
+  Ethernet is down, on its Wi-Fi fallback's driver and heap check (soft-AP
+  support is back in its sdkconfig: about 44 KB of flash); the SLZB-06's
+  Ethernet-only image has none. Console `setup`, `setup confirm`,
+  `setup on|off`.
+- **Improv Serial** on the gateways' console port (the lite edition, the
+  Dongle Max): right after a USB install the web flasher offers *Connect to
+  Wi-Fi*. The HMG-01 Plus's web flasher entries install (the full image at
+  0x0 with an erase, after the backup the page asks for).
+- **The 4 MB Thread BR images get Zigbee device OTA** (the web UI's
+  Updates tab, Home Assistant's update entities), for streamed images as
+  on the lite edition: the browser tab or Home Assistant holds the file
+  and serves it while the device downloads; no image store (that is the
+  8 MB layout's second slot). To make room (the server takes about 77 KB)
+  they no longer read the JSON device records of 0.4.x (`json-migration`,
+  about 60 KB); the 8 MB images, the Dongle Max, the SLZB-06 and Linux
+  keep the reader. The 4 MB images grow by 16.9 KB; with the setup access
+  point above the quad image is 2 994 448 B (CI; the octal one about
+  1.2 KB more): about 20 / 19 KB of their 2 944 KiB slot left.
+- **Whole-flash (merged) images** in the web UI's uploads: Settings ›
+  Zigbee radio firmware takes a release's `…-merged.bin` apart (the H2's
+  app, bootloader and partition table, each as long as its image header
+  says; another layout than the H2 NCP's is refused before any upload)
+  and Settings › Firmware uploads only its app (a file whose image at 0
+  carries an app description is an app, whatever lies at 0x8000). The
+  H2's staged set is all or nothing: a refused part, or
+  `ncp/update/abort`, drops the whole set. The hub's refusal of
+  one (an app larger than its slot, an image without an application
+  description) says to choose the release's `…-app.bin` or Install from
+  GitHub.
+- **Settings › Firmware** is there on every hub: upload a firmware file and
+  check for an update where the image updates itself; on the lite
+  edition's 0.5.0 interim table it explains that one USB install of
+  0.6.0 or later moves the board to the updater layout (after which updates
+  come from the web UI or Home Assistant) and that the 896 KiB before the
+  app are kept for that updater (`hub/system` `firmware` {`method`:
+  `usb`}).
+- **Compatibility and recovery passport**: each release attaches
+  `compat-passport.json` and puts its table in the release notes, per
+  image: its updater and what it trusts (the updaters released so far
+  have no release key and install releases unchecked; one installed is
+  never updated in the field), the radio firmware and NCP capabilities
+  each backend needs, the evidence level of every board and backend
+  (built, simulated, field-reported, HIL-qualified, with the release it
+  was seen on), and the ways back (online, a local upload, USB). The web
+  flasher shows it before an install; `docs/compatibility.md` has the
+  same for this tree. With it, the release gates: whether the commit's
+  ZRHP version-skew check passed (the hub's host against the previous and
+  the current zigbee-rs NCP, `tools/zrhp-skew`) and whether the last
+  nightly fuzz run was clean, crashed or did not run.
+
+### Experimental
+
+- **The lite edition updates through its updater** (HamGeek HMG-01 Plus,
+  `zrh-lite`, `zrh-lite-znp`; still untested on hardware). The lite images
+  install with the safeboot table (`firmware/lite/partitions-safeboot.csv`):
+  the S3's updater built for the classic ESP32 in `factory` (LAN8720
+  Ethernet with the board profile's pins and the Wi-Fi station), the hub in
+  `ota_0`. The web UI's Settings › Hub firmware and Home Assistant's update
+  entity install an uploaded app file or the release, as on the S3: the
+  hub stores the request and reboots into the updater, the new image runs
+  on trial and confirms itself after a minute with Ethernet or Wi-Fi up
+  and its app answering, else (within 10 minutes, or after a reset) the
+  updater puts the last good release back. Six quick resets or
+  a fourth crash in a row boot the updater; console `safeboot`. The S3's
+  side of the handoff is now shared (`zrh_espapp::safeboot`), unchanged.
+- Lite release assets: per image the full flash image (now the whole 4 MB:
+  bootloader with app rollback, table, otadata, the updater, the hub) and
+  the app; shared `zrh-lite-<version>-bootloader.bin`, `-partitions.bin`,
+  `-otadata.bin` and the updater `zrh-safeboot-<version>-lite.bin`. Install
+  over USB as before (backup, erase, the full image); a unit installed with
+  0.5.0's interim table moves without losing its settings and data by
+  writing, over USB without an erase, the bootloader, table, otadata,
+  updater **and the new app** (0.5.0's app left in `ota_0` has no
+  `firmware/*` and could not be updated through the updater;
+  [docs/hmg01-plus.md](docs/hmg01-plus.md)).
 - **The lite edition's hub flashes its TI radio itself** (HMG-01 Plus,
   Zigbee Bridge Pro; untested on hardware): Settings › Zigbee radio
   firmware takes an Intel HEX file or a whole-flash `.bin` and writes it
@@ -136,43 +260,6 @@ install instructions and the list of merged pull requests. A pre-release
   - The hub does not ship TI firmware: get the file from its source
     (Koenkk's Z-Stack builds; Tasmota's for the Bridge Pro).
     [docs/lite-edition.md](docs/lite-edition.md#radio-firmware).
-
-- **Actual routes from the zigbee-rs NCP.** The hub opts in to
-  `EVT_ROUTE_RECORD` (`host_caps` bit5) when the NCP advertises it
-  (capability bit 26, a zigbee-rs NCP release after 0.1.7): the passive
-  network map then shows every hop of a device behind routers, as on
-  EmberZNet and Z-Stack, instead of its last hop only
-  ([docs/network-map.md](docs/network-map.md#zrhp-the-route-record-event)).
-  `network/paths` and `network/health` then no longer note that the NCP
-  sends no Route Records: only while its concentrator runs (config
-  `0x000D`, read with every session; off on the compact images, where the
-  hub leaves it off). Older NCPs are unchanged.
-- **Install codes on the zigbee-rs NCP (ZRHP)** (API 1.11,
-  [`docs/install-codes.md`](docs/install-codes.md#zrhp-zigbee-rs-ncp)):
-  with a zigbee-rs NCP image that has capability bit 27
-  (`INSTALL_KEYS`), the hubs on the zigbee-rs NCP (the Thread BR board,
-  the lite edition, the Dongle Max on its zigbee-rs firmware) take
-  install codes as on EmberZNet and Z-Stack radios: Network ›
-  *Install code…*, `network/install_code/*`, Zigbee2MQTT's
-  `bridge/request/install_code/add`, and joining open to install codes
-  only. The hub gives the NCP's trust center the code's derived key
-  (`SEC_SET_INSTALL_KEY`), keeps the code and gives it again (with its
-  remaining time) after every NCP restart, as the NCP keeps it in RAM,
-  and removes it once the device has announced itself. A removal always
-  reaches the NCP, also for a code the hub no longer holds (one of an
-  earlier hub run), and the hub forgets its copy only once the NCP
-  confirmed, so a failed removal can be repeated. Older NCP images
-  answer `unsupported` as before (`hub/info` lists no `install_codes`)
-  and never get the install-codes-only flag, which they would ignore.
-  Tested on the simulated NCP and in the lab (the Linux hub with an
-  nRF52840 NCP image that has the command, not yet in an NCP release,
-  and a zigbee-rs router built with the public example install code): an
-  install-codes-only window refused the router without a code; with its
-  code it joined, through a router and directly, under the install-code
-  key; the code was used up on its announcement; after an NCP restart
-  the hub gave the waiting code and the window's remainder again. Not yet
-  tried with a commercial device's printed code. The images on the
-  zigbee-rs NCP alone grow by about 20 KB (measured on a host build).
 - **SONOFF Zigbee Bridge Pro (untested board profile)**: `zrh-zbbp`, the
   lite edition's ZNP image built with PSRAM support, for the ZBBridge-P.
   The board has an ESP32-D0WD-V3, 2 MB of PSRAM on GPIO18/GPIO5, 4 MB of
@@ -196,221 +283,15 @@ install instructions and the list of merged pull requests. A pre-release
     profiles now name a buzzer (held silent) and a PSRAM chip's own pins
     (reserved).
   - [docs/zbbridge-pro.md](docs/zbbridge-pro.md).
-
-- **WPA3 without SAE-PK and OWE; no core dump writer in the 4 MB S3
-  images.** The station's WPA3 is SAE (with H2E) on every image that has
-  WPA3 (the S3 hub, the Dongle Max, the SLZB-06): a network with SAE-PK
-  passwords still joins with SAE but its access point's key is no longer
-  checked, and an OWE-only (Enhanced Open) network is not joined (an OWE
-  transition network through its open SSID). WPA2 and WPA2/WPA3 networks
-  join as before. The 4 MB S3 images, whose table has no `coredump`
-  partition, are built without the core dump writer
-  (`firmware/hub/sdkconfig.4mb`): crash reports keep the reason, the
-  backtrace and the log before the crash, `hub/crash` says
-  `coredump_kept: false` as before. Their build marker now says
-  `coredump=none` (`flash` on 8 MB), checked by the release workflow
-  against the board's table. App images (CI, against the previous
-  build): S3 4 MB −38 368 B (quad; 76 672 B left in its 2 944 KiB slot:
-  SAE-PK and OWE took RSA, ECDSA and key parsing along), S3 8 MB and
-  devtools −6.5 KB, Dongle Max −6.6 KB, SLZB-06 −6.5 KB; the lite images
-  and the updaters unchanged.
-
-- **Smaller images: ESP-IDF features nothing uses are left out** (an audit
-  of every image's sdkconfig; no feature lost). Every hub image and both
-  updaters: no directories, termios or `/dev/null` in the VFS (no file
-  system is mounted; the consoles, Improv and the radio links use their
-  drivers), log levels fixed at build time (nothing changes them per tag),
-  no events posted from interrupts, no esp_netif traffic events, mbedTLS
-  without GCM's software fallback for non-AES ciphers and without keeping
-  the server's certificate after the handshake, the S3 TLS client without
-  the Digital Signature peripheral (no client certificate). Images with
-  the setup access point: no WPA3 for the soft-AP (the access point is
-  open; the station keeps WPA2 and WPA3). The SLZB-06's image also drops
-  Wi-Fi Enterprise (802.1X; the hub joins with a passphrase), which had
-  linked a TLS server, and takes the Dongle Max's trimmed mbedTLS
-  settings, now shared by the gateway images. App images (CI, against
-  the previous build): S3 4 MB −13 792 B (quad; 38 304 B left in its
-  2 944 KiB slot), 8 MB and devtools −19.2 KB, the updater −11 200 B (S3;
-  40 336 B left) and −13 968 B (classic ESP32), Dongle Max −15.8 KB,
-  SLZB-06 −33.2 KB, lite and lite-znp −10.4 KB. Static internal
-  RAM in each: DRAM 270–490 B and IRAM 296–1 100 B less. tbr-bridge is
-  unchanged.
-
-- **The Zigbee OTA server writes its JSON as text** (images with OTA: the
-  8 MB S3, the Dongle Max, the SLZB-06, the lite edition): the `ota/*`
-  results (`ota/status`, `ota/settings/set`, `ota/stream/offer`, the image
-  store's requests), the `ota` snapshot, the `ota_images` event and the
-  stored settings and device states are no longer built as
-  `serde_json::Value` trees. The same fields, values, nulls and key order
-  (sorted, as the `Value`s had them); a result too large for the free
-  heap answers `no_space` instead of stopping the hub. Two differences a
-  client may see, neither in a value: successful `ota/*` results other
-  than `ota/block_data`'s start `{"id":…,"type":"result",…}` as the lists'
-  already did (`ota/block_data`'s, answered from the frame's text, and
-  every error answer still start `{"type":"result","id":…}`), and `ota/upload/commit` returns the image
-  with the keys in the order of its `ota/images/list` entry.
-- **Setup without a network.** A hub with no network address 30 s after
-  boot (2 min with Wi-Fi credentials stored) opens an open setup access
-  point `zrh-<board>-XXXX` with a page at `http://192.168.71.1/`: pick a
-  Wi-Fi network, or **Ethernet only**. The access point is open (the
-  Wi-Fi password crosses it unencrypted: set up nearby and briefly), so
-  the change goes with the page's request and waits up to 2 minutes for
-  a confirmation on the hub, which applies exactly it: the button held
-  3–10 s (the S3's BOOT button; a short press stays permit join; only a
-  change waiting when the hold began counts) or `setup confirm` on the
-  USB console. Any other request meanwhile
-  (another device or change, or the page's session from another device:
-  address and DHCP lease's MAC) voids it for the rest of the 2 minutes,
-  visibly on the page. The
-  API token never crosses the access point (USB console `token`). Scans
-  at most every 30 s, never while the station connects. The web UI and the
-  API refuse requests through the access point. It closes a
-  minute after the network is up. The lite edition opens it only while
-  Ethernet is down, on its Wi-Fi fallback's driver and heap check (soft-AP
-  support is back in its sdkconfig: about 44 KB of flash); the SLZB-06's
-  Ethernet-only image has none. Console `setup`, `setup confirm`,
-  `setup on|off`.
-- **Improv Serial** on the gateways' console port (the lite edition, the
-  Dongle Max): right after a USB install the web flasher offers *Connect to
-  Wi-Fi*. The HMG-01 Plus's web flasher entries install (the full image at
-  0x0 with an erase, after the backup the page asks for).
-- **MQTT `bridge/devices` with a real ceiling.** Over its limit (16 KB
-  without PSRAM, 256 KB with) the list is built without the exposes
-  rather than built with them and emptied, at most the limit or 1 KiB a
-  device; larger still, it is not published and the retained list stays
-  (it was published at any size, or as `[]` when memory ran out). The
-  list's size is counted first and the payload written into one buffer
-  of exactly that size, without a copy of each device's JSON. Host
-  measurement, 40 devices: the publication's peak 67 → 26 KB for the
-  23 KB list without exposes, 165 → 65 KB for the 57 KB list with them.
-- **Web UI shows only what the hub has.** The MQTT card only with the MQTT
-  bridge (not in the lite edition), the Green Power tab only on the
-  zigbee-rs NCP (EZSP and ZNP refuse `gp/*`), the beacon scan only where the
-  NCP has one (not Z-Stack's ZNP), the firmware upload only with
-  `firmware/*`; new maintenance features `active_scan` and `green_power`
-  (API 1.11), and a `hub_updated` with a new list gates the page again.
-  **Converters** is gone: one **Catalog** tab, with the user-definition
-  editor in it as **Device definitions**. Fewer other products' names in
-  the page's text (kept where the feature is about them: the migration,
-  the MQTT bridge's topics, the pictures' site).
-- **Whole-flash (merged) images** in the web UI's uploads: Settings ›
-  Zigbee radio firmware takes a release's `…-merged.bin` apart (the H2's
-  app, bootloader and partition table, each as long as its image header
-  says; another layout than the H2 NCP's is refused before any upload)
-  and Settings › Firmware uploads only its app (a file whose image at 0
-  carries an app description is an app, whatever lies at 0x8000). The
-  H2's staged set is all or nothing: a refused part, or
-  `ncp/update/abort`, drops the whole set. The hub's refusal of
-  one (an app larger than its slot, an image without an application
-  description) says to choose the release's `…-app.bin` or Install from
-  GitHub.
-- The Network card names the NCP's protocol by its backend (`network/info`
-  `ncp.backend`, API 1.11): `ZRHP 2.7`, `EZSP 13`, none for Z-Stack (its MT
-  version is in its firmware text), no longer "ZRHP" on every radio.
-- **Settings › Firmware** is there on every hub: upload a firmware file and
-  check for an update where the image updates itself; on the lite
-  edition's 0.5.0 interim table it explains that one USB install of the
-  next release moves the board to the updater layout (after which updates
-  come from the web UI or Home Assistant) and that the 896 KiB before the
-  app are kept for that updater (`hub/system` `firmware` {`method`:
-  `usb`}).
-- Lite edition boot log (from the first HMG-01 Plus run, `zrh-lite-znp`
-  0.5.0): no pull-up asked for on input-only pads (the radio's RX on
-  GPIO36), no Ethernet stop before its first start (the netif attached
-  without esp-idf-svc's stop), and no OTA calls on a table without
-  `otadata` (`not found otadata`).
-- **The 4 MB Thread BR images get Zigbee device OTA** (the web UI's
-  Updates tab, Home Assistant's update entities), for streamed images as
-  on the lite edition: the browser tab or Home Assistant holds the file
-  and serves it while the device downloads; no image store (that is the
-  8 MB layout's second slot). To make room (the server takes about 77 KB)
-  they no longer read the JSON device records of 0.4.x (`json-migration`,
-  about 60 KB); the 8 MB images, the Dongle Max, the SLZB-06 and Linux
-  keep the reader. The 4 MB images grow by 16.9 KB; with the setup access
-  point above the quad image is 2 994 448 B (CI; the octal one about
-  1.2 KB more): about 20 / 19 KB of their 2 944 KiB slot left.
-- **Upgrading a 4 MB board from 0.4.x** is the erase install as for 0.5.0
-  (back the network up, install, restore): no 0.4.x record survives it.
-  **To keep a 0.4.x board's devices with `tools/flow/s3_relayout.py`,
-  start 0.5.0's app first**: it stores 0.4.x's device records compact at
-  its first registry sweep, 30 s after the start with the network up.
-  Later 4 MB images keep a record still in JSON as it is, never
-  overwritten, and list it in `hub/system` (`app.registry_unreadable_keys`,
-  saying why) until the device is paired again. Only device records need
-  this: last values, kept backups and every other record of 0.4.x are read
-  by every image.
-
-- **The lite edition updates through its updater** (HamGeek HMG-01 Plus,
-  `zrh-lite`, `zrh-lite-znp`; still untested on hardware). The lite images
-  install with the safeboot table (`firmware/lite/partitions-safeboot.csv`):
-  the S3's updater built for the classic ESP32 in `factory` (LAN8720
-  Ethernet with the board profile's pins and the Wi-Fi station), the hub in
-  `ota_0`. The web UI's Settings › Hub firmware and Home Assistant's update
-  entity install an uploaded app file or the signed release, as on the
-  S3: the hub stores the request and reboots into the updater, the new
-  image runs on trial and confirms itself after a minute with Ethernet or
-  Wi-Fi up and its app answering, else (within 10 minutes, or after a
-  reset) the updater puts the last good release back. Six quick resets or
-  a fourth crash in a row boot the updater; console `safeboot`. The S3's
-  side of the handoff is now shared (`zrh_espapp::safeboot`), unchanged.
-- Lite release assets: per image the full flash image (now the whole 4 MB:
-  bootloader with app rollback, table, otadata, the updater, the hub) and
-  the app; shared `zrh-lite-<version>-bootloader.bin`, `-partitions.bin`,
-  `-otadata.bin` and the updater `zrh-safeboot-<version>-lite.bin`. Install
-  over USB as before (backup, erase, the full image); a unit installed with
-  0.5.0's interim table moves without losing its settings and data by
-  writing, over USB without an erase, the bootloader, table, otadata,
-  updater **and the new app** (0.5.0's app left in `ota_0` has no
-  `firmware/*` and could not be updated through the updater;
-  [docs/hmg01-plus.md](docs/hmg01-plus.md)).
 - [docs/hmg01-plus.md](docs/hmg01-plus.md): what a first unit showed under
   its stock firmware (XZG with the UZG-01 preset, Ethernet working; Koenkk's
   Z-Stack 20240710 on the radio, so `zrh-lite-znp` needs no radio flash;
   XZG's partition table; no oscillator on the LAN8720A; esptool's
   auto-reset works; VDD_SDIO from the GPIO12 strap) and the questions for
   the first run of the hub.
-- **Catalog modes: the full catalog or only what the hub's devices need**
-  (API 1.11, [docs/device-support.md](docs/device-support.md) 9.6).
-  Catalog › Mode: `full` (the whole definitions catalog as a bank, the
-  default on the 8 MB S3, the Dongle Max and the Linux hub) or `on demand`
-  (only the definitions of the devices present, a few KiB: the default
-  without PSRAM, and the only mode on the 4 MB S3 and the lite edition).
-  Switching to on demand keeps the definitions the devices use and frees
-  the bank; back to full downloads it again. The fetched definitions are a
-  cache that drops the oldest unused ones first and never one a device
-  uses.
-- **The hub downloads the catalog itself** where the image has TLS (the
-  8 MB S3, the Dongle Max, the Linux hub except MIPS): a daily check of
-  the mirror, the bank in full mode (continued where it stopped, also
-  after a power cut; the old bank serves until the new one is checked),
-  the definitions a new device needs, and, on demand, the newer releases
-  of the definitions the devices use. Only GitHub's and GitHub Pages'
-  certificate roots are trusted; every file is checked against the signed
-  manifest as an upload is. Without Internet the hub keeps everything it
-  has. Catalog › Update now, Space, Downloads; `catalog/update`.
-- Hubs without TLS (the 4 MB S3, the lite edition, the SLZB-06) ask for
-  what they miss (`catalog/missing`, the event `definition_needed`); the
-  Home Assistant integration fetches it in the background (its option,
-  on by default) and the web UI as before.
-- **Network health** ([docs/network-health.md](docs/network-health.md),
-  API 1.11): a **Health** tab with a score from 100 down and its reasons;
-  every device's link over the last hours (24 with PSRAM, 6 without:
-  hourly LQI/RSSI minimum, average and maximum, as sparklines), last seen,
-  rejoins and their likely cause, its route and route changes a day (from
-  the passive map), the hub's requests to it that were not delivered, and
-  a **weak link** flag with its reasons, in a table sorted by any column;
-  the NCP's counters (TX failures, retries, lost ACKs: the zigbee-rs NCP's
-  new `0x0230`, replays) sampled hourly, the coordinator's neighbour,
-  child and route tables against their capacities, and the energy scans
-  per channel, with an optional light scan (off by default, never during
-  a device's OTA transfer or a firmware update). RAM only, nothing over
-  the air. `network/health`, `devices/health`, `network/health/set` and
-  the event `health` for clients. The 4 MB S3 image leaves out the
-  counters, tables, energy scans, light scan and a device's hours (about
-  14 KB): its tab has the devices' links and the score from them.
-- `hub/system` `store.state` stays `almost_full` until the fill is below
-  75 %, as the `store` events say: a client that connects sees the state
-  the others were told.
+
+### Changes
+
 - **Less RAM per device without PSRAM: a device's interview knowledge is
   read from its stored record when needed** (lite edition, SLZB-06;
   [docs/no-psram.md](docs/no-psram.md#cold-device-data)). The
@@ -466,19 +347,142 @@ install instructions and the list of merged pull requests. A pre-release
   `low_memory`; API 1.11). The guard was checked only when joining
   opened. Devices restored at boot or imported are bounded by the device
   limit.
-- **Compatibility and recovery passport**: each release attaches
-  `compat-passport.json` and puts its table in the release notes, per
-  image: its updater and what it trusts (the updaters released so far
-  have no release key and install releases unchecked; one installed is
-  never updated in the field), the radio firmware and NCP capabilities
-  each backend needs, the evidence level of every board and backend
-  (built, simulated, field-reported, HIL-qualified, with the release it
-  was seen on), and the ways back (online, a local upload, USB). The web
-  flasher shows it before an install; `docs/compatibility.md` has the
-  same for this tree. With it, the release gates: whether the commit's
-  ZRHP version-skew check passed (the hub's host against the previous and
-  the current zigbee-rs NCP, `tools/zrhp-skew`) and whether the last
-  nightly fuzz run was clean, crashed or did not run.
+- **Clients' requests and the Linux daemon's queues are bounded in
+  bytes.** A client that sends requests faster than the hub handles them
+  no longer grows the hub's memory: room for a request is reserved before
+  it is read (per client and for all clients, by the board's memory
+  profile; docs/device-support.md 14.1 "Flow control"). The ESP hubs close
+  such a client (1013 `too many requests waiting`) before its frame takes
+  any memory, and a binary or fragmented message (1003) instead of reading
+  it; the Linux daemon reads the next request once there is room. On
+  Linux a client that stops reading is closed (1013 `too far behind`)
+  once 16 MiB wait for it, and snapshots go in fragments as on the ESP
+  hubs. Connections, disconnections and the radio's events never wait
+  behind requests. A connection holds at most 8 subscriptions
+  (`no_space`). API 1.11, additive: `hub/system` `app.inbound`.
+- **Requests are routed by their parsed `type`, read once.** The hub
+  picked some request families out of the frame's text (groups, scenes
+  and bindings, network and hub maintenance, automations, OTA, the
+  optional services): an escaped `type` (`"groups\/list"`) missed them,
+  and a frame was parsed again by each. Now every request of an
+  authenticated session is parsed once and goes where its top-level
+  `type` says; a method name inside a value routes nothing, and errors
+  keep the request's `id`. Bulk uploads keep their base64 in the frame.
+  docs/device-support.md 14.1.
+- **Catalog reads hold what they read.** The active bank, the installed
+  manifest, the fetched definitions and the web tools are read in place
+  from `hubdata` through views that keep their region from being written
+  or erased until the last reader is done (a lookup across a bank update
+  finishes on the bank it started with). On the Linux hub and `hubctl`,
+  writes to `catalog.bin` no longer touch memory a reader holds. An
+  upload into an area still being read answers `busy` (nothing is
+  written).
+- **Smaller 4 MB images: no full-catalog code where there are no bank
+  slots.** The 4 MB S3, lite and Zigbee Bridge Pro images keep their
+  catalog on demand (their 256 KiB `hubdata` has no bank slots and no
+  web tools area) and no longer carry the code for banks (upload,
+  download, check, activation, the switch to on demand) or for
+  installing and serving the web tools. The signed manifest, the
+  shards, the fetched and user definitions work as before. The images
+  with bank slots (8 MB S3, Dongle Max, SLZB-06, Linux) keep the full
+  catalog. The Dongle Max's web UI no longer carries the TI radio
+  update module (its radio is an MG24). API 1.11: on a hub without
+  bank slots, `catalog/mode/set` `full` and an upload of a bank or
+  web tools answer `unsupported` (before: `invalid_value` or
+  `no_space`).
+- **WPA3 without SAE-PK and OWE; no core dump writer in the 4 MB S3
+  images.** The station's WPA3 is SAE (with H2E) on every image that has
+  WPA3 (the S3 hub, the Dongle Max, the SLZB-06): a network with SAE-PK
+  passwords still joins with SAE but its access point's key is no longer
+  checked, and an OWE-only (Enhanced Open) network is not joined (an OWE
+  transition network through its open SSID). WPA2 and WPA2/WPA3 networks
+  join as before. The 4 MB S3 images, whose table has no `coredump`
+  partition, are built without the core dump writer
+  (`firmware/hub/sdkconfig.4mb`): crash reports keep the reason, the
+  backtrace and the log before the crash, `hub/crash` says
+  `coredump_kept: false` as before. Their build marker now says
+  `coredump=none` (`flash` on 8 MB), checked by the release workflow
+  against the board's table. App images (CI, against the previous
+  build): S3 4 MB −38 368 B (quad; 76 672 B left in its 2 944 KiB slot:
+  SAE-PK and OWE took RSA, ECDSA and key parsing along), S3 8 MB and
+  devtools −6.5 KB, Dongle Max −6.6 KB, SLZB-06 −6.5 KB; the lite images
+  and the updaters unchanged.
+- **Smaller images: ESP-IDF features nothing uses are left out** (an audit
+  of every image's sdkconfig; no feature lost). Every hub image and both
+  updaters: no directories, termios or `/dev/null` in the VFS (no file
+  system is mounted; the consoles, Improv and the radio links use their
+  drivers), log levels fixed at build time (nothing changes them per tag),
+  no events posted from interrupts, no esp_netif traffic events, mbedTLS
+  without GCM's software fallback for non-AES ciphers and without keeping
+  the server's certificate after the handshake, the S3 TLS client without
+  the Digital Signature peripheral (no client certificate). Images with
+  the setup access point: no WPA3 for the soft-AP (the access point is
+  open; the station keeps WPA2 and WPA3). The SLZB-06's image also drops
+  Wi-Fi Enterprise (802.1X; the hub joins with a passphrase), which had
+  linked a TLS server, and takes the Dongle Max's trimmed mbedTLS
+  settings, now shared by the gateway images. App images (CI, against
+  the previous build): S3 4 MB −13 792 B (quad; 38 304 B left in its
+  2 944 KiB slot), 8 MB and devtools −19.2 KB, the updater −11 200 B (S3;
+  40 336 B left) and −13 968 B (classic ESP32), Dongle Max −15.8 KB,
+  SLZB-06 −33.2 KB, lite and lite-znp −10.4 KB. Static internal
+  RAM in each: DRAM 270–490 B and IRAM 296–1 100 B less. tbr-bridge is
+  unchanged.
+- **The Zigbee OTA server writes its JSON as text** (images with OTA: the
+  8 MB S3, the Dongle Max, the SLZB-06, the lite edition): the `ota/*`
+  results (`ota/status`, `ota/settings/set`, `ota/stream/offer`, the image
+  store's requests), the `ota` snapshot, the `ota_images` event and the
+  stored settings and device states are no longer built as
+  `serde_json::Value` trees. The same fields, values, nulls and key order
+  (sorted, as the `Value`s had them); a result too large for the free
+  heap answers `no_space` instead of stopping the hub. Two differences a
+  client may see, neither in a value: successful `ota/*` results other
+  than `ota/block_data`'s start `{"id":…,"type":"result",…}` as the lists'
+  already did (`ota/block_data`'s, answered from the frame's text, and
+  every error answer still start `{"type":"result","id":…}`), and `ota/upload/commit` returns the image
+  with the keys in the order of its `ota/images/list` entry.
+- **Web UI shows only what the hub has.** The MQTT card only with the MQTT
+  bridge (not in the lite edition), the Green Power tab only on the
+  zigbee-rs NCP (EZSP and ZNP refuse `gp/*`), the beacon scan only where the
+  NCP has one (not Z-Stack's ZNP), the firmware upload only with
+  `firmware/*`; new maintenance features `active_scan` and `green_power`
+  (API 1.11), and a `hub_updated` with a new list gates the page again.
+  **Converters** is gone: one **Catalog** tab, with the user-definition
+  editor in it as **Device definitions**. Fewer other products' names in
+  the page's text (kept where the feature is about them: the migration,
+  the MQTT bridge's topics, the pictures' site).
+- The Network card names the NCP's protocol by its backend (`network/info`
+  `ncp.backend`, API 1.11): `ZRHP 2.7`, `EZSP 13`, none for Z-Stack (its MT
+  version is in its firmware text), no longer "ZRHP" on every radio.
+- Less memory in two places: the host store checks that a sector's end
+  is erased in 256 B pieces (it read the rest of the sector at once, up
+  to ~4 KiB, for each open sector at boot and each compaction), and the
+  Linux hub grows a new or short catalog file from the buffer that holds
+  it instead of a second one of up to 1 MiB.
+
+### Fixes
+
+- **The Dongle Max no longer boot-loops on SONOFF's EmberZNet NCP**
+  (0.5.0, "A stack overflow in task main has been detected" right after
+  `catalog: files … mapped`). Every gateway image started the hub on the
+  ESP-IDF main task, whose stack is 8 KiB. On the EZSP backend the start
+  of the coordinator (its worker built and boxed, the ASH/EZSP host) came
+  on top of the start-up's own frames: about 9 KB, every boot on a stock
+  MG24, with or without a claimed `files` region. The lab unit ran the
+  zigbee-rs NCP (ZRHP), whose start fits, so 0.5.0's HIL never took that
+  path; 0.4.0 had about 3 KB less on it.
+  - The hub now starts on a thread of its own with a 12 KiB stack (internal
+    RAM, freed once the start is done; core 0 and the main task's priority,
+    as before), on every gateway image (Dongle Max, SLZB-06, lite edition,
+    Zigbee Bridge Pro) and backend. The main task keeps its 8 KiB for the
+    console. The boot log says how much of each stack the start-up used
+    (`hub: started on its own thread, … B of its 12288 B stack used`,
+    `main task: … B of its 8192 B stack used by the start-up`), with a
+    warning when little is left.
+  - CI checks each gateway image's worst static stack depth from the ELF
+    (`tools/stack-check.py`, `tools/check-gateway-stacks.sh`): the main
+    task, and the start thread with the backends' coordinator start.
+  - A Dongle Max in this boot loop: write the fixed image over USB
+    ([docs/dongle-max.md](docs/dongle-max.md#050-on-sonoffs-emberznet-ncp-boot-loop-stack-overflow-in-task-main)).
 - **The host store no longer drops a good value after a failed read.**
   A read error while a compaction copied a value dropped the value and
   gave its sector back: its only copy was lost.
@@ -519,6 +523,198 @@ install instructions and the list of merged pull requests. A pre-release
   reboot. `hub/system` `app.registry_pending` counts the registry
   records whose write or delete waits for another try (API 1.11). Last
   values whose write failed are written with the next save, not dropped.
+- **Dongle Max: jobs are admitted by the RAM a thread stack can use.**
+  The classic ESP32's internal RAM in all includes IRAM that only 32-bit
+  accesses reach. No thread stack, FreeRTOS object or C buffer can use
+  it. The gateway gave that figure to the checks that start a
+  maintenance job's thread and pause Zigbee OTA streams: a job could
+  start with too little byte-accessible RAM left. They now use the
+  byte-accessible part (`hub/system` `heap.dram`); `heap.free` stays as
+  it was, for diagnostics. A staged import is admitted by the heap its
+  data come from (PSRAM included). The `busy` answer gives the free bytes
+  and the largest block. API 1.11, additive: `heap.psram_fallback`
+  {`count`, `bytes`}, the Rust allocations PSRAM could not take, counted
+  without a log line.
+- **ZRHP: a frame sent without an APS ACK ends `Sent`, as on EZSP and ZNP.**
+  The ZRHP backend reported every successful confirm as delivered, also
+  for unicasts without an APS ACK, broadcasts and groupcasts, which the
+  NCP confirms after the transmission only. Now only a confirm with the
+  APS ACK received (flags bit0) is `Delivered`; the others are `Sent`.
+  `hub/system`'s `aps.delivered` counts acknowledged unicasts on every
+  backend; nothing else changes for devices or Home Assistant.
+- **MQTT `bridge/devices` with a real ceiling.** Over its limit (16 KB
+  without PSRAM, 256 KB with) the list is built without the exposes
+  rather than built with them and emptied, at most the limit or 1 KiB a
+  device; larger still, it is not published and the retained list stays
+  (it was published at any size, or as `[]` when memory ran out). The
+  list's size is counted first and the payload written into one buffer
+  of exactly that size, without a copy of each device's JSON. Host
+  measurement, 40 devices: the publication's peak 67 → 26 KB for the
+  23 KB list without exposes, 165 → 65 KB for the 57 KB list with them.
+- `hub/system` `store.state` stays `almost_full` until the fill is below
+  75 %, as the `store` events say: a client that connects sees the state
+  the others were told.
+- Lite edition boot log (from the first HMG-01 Plus run, `zrh-lite-znp`
+  0.5.0): no pull-up asked for on input-only pads (the radio's RX on
+  GPIO36), no Ethernet stop before its first start (the netif attached
+  without esp-idf-svc's stop), and no OTA calls on a table without
+  `otadata` (`not found otadata`).
+
+### Upgrading from 0.5.0
+
+- **Data:** an update keeps the network, the devices and the settings. The
+  Thread BR board and the lite edition on its safeboot table update
+  through their updater (Settings › Hub firmware, Home Assistant's update
+  entity), the Dongle Max through its self-update (Settings › Firmware,
+  Home Assistant), the Linux hub through its package, image or add-on.
+- **A Dongle Max in 0.5.0's boot loop** (SONOFF's EmberZNet NCP; `A stack
+  overflow in task main has been detected` at every boot) cannot be
+  updated from its web UI or Home Assistant: after a backup of the whole
+  flash, write this release's `zrh-donglem-0.6.0-app.bin` over USB into
+  the slot that boots, without an erase
+  ([docs/dongle-max.md](docs/dongle-max.md#050-on-sonoffs-emberznet-ncp-boot-loop-stack-overflow-in-task-main)).
+  It then boots with its claim, its data and its API token. A Dongle Max on
+  the zigbee-rs NCP was not affected and updates as usual.
+- **A lite edition unit installed with 0.5.0** (its interim table, without
+  the updater): one USB install without an erase moves it to the safeboot
+  table and keeps its settings and data (the lite release assets under
+  Experimental, [docs/hmg01-plus.md](docs/hmg01-plus.md)); later updates
+  go through the updater.
+- **A 4 MB S3 still on the 0.4.x partition table** (1 MiB
+  `hubdata` with 2 × 256 KiB bank slots, a 0.5.x 4 MB app written over
+  it): such a hub may run its devices from an installed bank. The new
+  4 MB image ignores the bank (it stays in flash, unused), so those
+  devices resolve generic until their definitions are fetched again.
+  Before updating, run `catalog/mode/set` `on_demand` on the current
+  firmware (Catalog › Mode › on demand): it copies the definitions the
+  devices use from the bank into the local area, and they keep working
+  after the update. Otherwise expect generic devices until the shards
+  are fetched: Home Assistant fetches them on its own (`missing`); in
+  the web UI use Catalog › Fetch missing definitions from a browser with
+  Internet access (these images have no TLS). Boards on the 0.5.0
+  safeboot table have no bank slots and are not affected.
+- **Upgrading a 4 MB board from 0.4.x** is the erase install as for 0.5.0
+  (back the network up, install, restore): no 0.4.x record survives it.
+  **To keep a 0.4.x board's devices with `tools/flow/s3_relayout.py`,
+  start 0.5.0's app first**: it stores 0.4.x's device records compact at
+  its first registry sweep, 30 s after the start with the network up.
+  Later 4 MB images keep a record still in JSON as it is, never
+  overwritten, and list it in `hub/system` (`app.registry_unreadable_keys`,
+  saying why) until the device is paired again. Only device records need
+  this: last values, kept backups and every other record of 0.4.x are read
+  by every image.
+- **The updater** (`zrh-safeboot`) is 0.1.1: it adds the lite edition
+  and ZBBridge-P boards, takes its TLS roots from the hub's shared list,
+  and leaves out unused ESP-IDF features. An updater is never updated in
+  the field: a board keeps the updater it was installed with (0.1.0 on a
+  Thread BR board from 0.5.0), which installs 0.6.0 as before; a USB
+  install writes 0.1.1.
+- **zigbee-rs NCP 0.1.8** (released separately, after this hub release)
+  is recommended on the zigbee-rs NCP: the hub takes its Route Records for
+  the actual routes (capability bit 26, while its concentrator runs) and
+  gives it install codes (bit 27) when it offers them. 0.1.7 keeps working
+  without them: the map shows a device's last hop, and install codes
+  answer `unsupported`. The compact CC2652P7 images leave the concentrator
+  off and send no Route Records. Update the NCP as before (Settings ›
+  Zigbee radio firmware).
+- **Home Assistant:** integration 0.11.0
+  ([faronov/ha-zigbee-rs-hub](https://github.com/faronov/ha-zigbee-rs-hub);
+  released after this hub release) is recommended: the network health
+  score and weak-link sensors, the catalog left to the hubs that download
+  it themselves (and fetched in the background for the others, stale
+  definitions too), and a repair issue when the store's compactions are
+  stuck. 0.10.0 keeps working without them.
+- **API clients:** API 1.11 adds fields and requests. What a client may
+  see change: on a hub without bank slots `catalog/mode/set` `full` and a
+  bank or web tools upload answer `unsupported` (before: `invalid_value`
+  or `no_space`); the ESP hubs close a client with too many requests
+  waiting (1013) or a binary or fragmented message (1003), the Linux hub
+  one that stopped reading (1013), and a connection holds at most 8
+  subscriptions (`no_space`); on ZRHP a frame confirmed without an APS ACK
+  ends `Sent`, not `Delivered`; successful `ota/*` results other than
+  `ota/block_data`'s put `id` before `type`; a request is routed by its
+  parsed `type`, so an escaped `type` works.
+
+### Tested on hardware
+
+HIL on main 64f54698 (this release's code before the version bump, so the
+images reported 0.5.0; the CI images), both radios on zigbee-rs NCP 0.1.7:
+
+- **Thread BR board** (lab S3, 4 MB octal image, safeboot layout) **with
+  the H2:**
+  - updated from an earlier development build through its updater (an
+    upload: 62.5 s; the hub back 8 s later, its trial confirmed after a
+    minute);
+  - the network and its devices kept (the same network parameters and
+    key); a sleepy remote kept reporting, and frames to it were delivered
+    after the update;
+  - the host store `ok` (9 % used; nothing quarantined, no compaction
+    deferred or failed, no registry write waiting);
+  - heap minimum free about 113 KB, no PSRAM fallback;
+  - a 63-minute soak: no restart, no crash record; two frames to the
+    sleepy remote at the boot stayed unconfirmed (ACK timeout), as on
+    0.4.4;
+  - the web UI and the WebSocket API answered.
+- **SONOFF Dongle Max** with the zigbee-rs NCP on its MG24:
+  - updated from the 0.5.0 release by its self-update (`firmware/*`: 93 s,
+    one restart);
+  - the boot log says `hub: started on its own thread, 6396 B of its
+    12288 B stack used` and `main task: 3020 B of its 8192 B stack used by
+    the start-up`; no stack overflow, no panic;
+  - the network and its device kept, the frame counter only went up; a
+    sleepy sensor answered a Basic read 3.2 s after the update and again
+    after the soak;
+  - the host store `ok` (2 % used; nothing quarantined, no compaction
+    deferred or failed, no registry write waiting);
+  - byte-accessible internal RAM (`heap.dram`) after the soak: 75.6 KB
+    free, minimum 50.7 KB, largest block 38 KiB; no PSRAM fallback;
+  - a 77-minute soak: no restart, no new crash record, no reset by the
+    NCP health watchdog, no NCP restart;
+  - the web UI and the WebSocket API answered.
+- **Not run:** the Dongle Max on SONOFF's EmberZNet NCP, the path #193
+  fixes (the lab unit runs the zigbee-rs NCP): that fix rests on CI's
+  stack check of every gateway image and on the field report of the 0.5.0
+  boot loop. Home Assistant (not checked in this run), MQTT (off on both
+  hubs), the Dongle Max's Ethernet, the 8 MB images, the lite edition and
+  the Zigbee Bridge Pro (no unit in the lab).
+
+### Known limitations
+
+- **Unsigned release**, as 0.5.0: no `release-manifest.json.sig` (the
+  manifest says `"signature": "unsigned"`), and the updaters have no key,
+  so the boards with an updater (the Thread BR board, the lite edition,
+  the Zigbee Bridge Pro) install releases `unchecked` (size, SHA-256,
+  chip, firmware and the board's build are still checked). The updater is
+  never updated in the field: a unit stays `unchecked` until its updater
+  is reflashed over USB from a release with the key
+  ([keys/README.md](keys/README.md)). Release signing follows in a later
+  release.
+- The fix for the Dongle Max on SONOFF's EmberZNet NCP has not run in the
+  lab (see Tested on hardware).
+- **The Dongle Max's largest free block of byte-accessible RAM** after the
+  hub's start is about 38 KiB (about 76 KiB after 0.5.0's start): the
+  start thread's 12 KiB stack, freed once the start is done, leaves a gap
+  among allocations that stay. A maintenance job's thread needs a 12 KiB
+  block (and 28 KiB free), so jobs still start; `hub/system` `heap.dram` shows the figures.
+- **Untested boards and paths:** the SONOFF Zigbee Bridge Pro
+  (`zrh-zbbp`: no unit has run it; listed with manual steps). `zrh-lite`
+  on the HMG-01 Plus and the zigbee-rs CC2652P7 NCP have not run on
+  hardware; `zrh-lite-znp` was field-reported on 0.5.0 (boot, the ZNP
+  session, Ethernet, a paired device), but Wi-Fi, the setup access point
+  and the updater have not run on a lite board, nor the TI radio flash
+  from the hub. Install the lite images over USB as
+  [docs/hmg01-plus.md](docs/hmg01-plus.md) describes, after a backup of
+  the whole flash. The SLZB-06 is an untested board profile built in CI
+  only: no release asset.
+- The 8 MB images have not run on an 8 MB board, and the 4 MB quad image
+  has not run with a radio.
+- **On the zigbee-rs NCP, install codes and Route Records need NCP 0.1.8**
+  (capability bits 27 and 26), not released with this hub release; 0.1.7
+  answers `unsupported` to install codes and sends no Route Records.
+  Install codes on ZRHP have not yet been tried with a commercial
+  device's printed code.
+- The Linux hub does not update itself or its radio's firmware (the
+  package, the image or the add-on update it).
 
 ## 0.5.0 (2026-12-03)
 

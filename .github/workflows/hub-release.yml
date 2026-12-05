@@ -74,7 +74,7 @@ name: Hub release
 # offer ESP Web Tools' install, whose erase wipes the dongle's stock
 # firmware, show the HMG-01 Plus's USB lines without their erase, or offer
 # its install without the erase (the lite boards have `web_install: true`
-# since the release after 0.5.0). Tag only once the live revision includes
+# since 0.6.0). Tag only once the live revision includes
 # faronov/zigbee-rs#15, #56 and #60.
 #
 # Dry run (no tag, nothing published): pull requests that touch the release

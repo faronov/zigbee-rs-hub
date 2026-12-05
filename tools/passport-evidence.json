@@ -15,8 +15,8 @@
       "simulated": "the zigbee-rs NCP's own code, previous release and current candidate (version-skew suite, tools/zrhp-skew)",
       "capabilities": [
         {"name": "child_poll_events", "bit": 25, "use": "used when the NCP offers it (sleepy children's polls)"},
-        {"name": "route_record_events", "bit": 26, "use": "used when the NCP offers it: the hub opts in and keeps the paths (hub after 0.5.0); NCP master, first in ncp-v0.1.8 (not released yet); older NCPs send none"},
-        {"name": "install_keys", "bit": 27, "use": "used when the NCP offers it: install codes and install-code-only joining (hub after 0.5.0); NCP master, first in ncp-v0.1.8 (not released yet); older NCPs: both refused, joining stays closed"}
+        {"name": "route_record_events", "bit": 26, "use": "used when the NCP offers it: the hub opts in and keeps the paths (hub 0.6.0 and later); NCP master, first in ncp-v0.1.8 (not released yet); older NCPs send none"},
+        {"name": "install_keys", "bit": 27, "use": "used when the NCP offers it: install codes and install-code-only joining (hub 0.6.0 and later); NCP master, first in ncp-v0.1.8 (not released yet); older NCPs: both refused, joining stays closed"}
       ]
     },
     "ezsp": {
@@ -85,9 +85,9 @@
             "affects": ["0.5.0"],
             "basis": "field-reported",
             "summary": "boot loop at every start: stack overflow in task main (the EZSP coordinator's start on the 8 KiB main task)",
-            "fixed_in": null,
+            "fixed_in": "0.6.0",
             "fix": "hub PR #193 (https://github.com/faronov/zigbee-rs-hub/pull/193, merged after 0.5.0): the hub starts on a thread of its own",
-            "recovery": "write the fixed app over USB into the slot that boots, without an erase (docs/dongle-max.md#050-on-sonoffs-emberznet-ncp-boot-loop-stack-overflow-in-task-main); or stay on 0.4.x, or on the zigbee-rs NCP"
+            "recovery": "write the app of 0.6.0 or later over USB into the slot that boots, without an erase (docs/dongle-max.md#050-on-sonoffs-emberznet-ncp-boot-loop-stack-overflow-in-task-main); or stay on 0.4.x, or on the zigbee-rs NCP"
           }
         },
         "zrhp": {
@@ -120,9 +120,9 @@
             "affects": ["0.5.0"],
             "basis": "analysis",
             "summary": "the same start as the Dongle Max on EZSP (the 0.5.0 code): the coordinator's start on the 8 KiB main task overflows its stack",
-            "fixed_in": null,
+            "fixed_in": "0.6.0",
             "fix": "hub PR #193 (https://github.com/faronov/zigbee-rs-hub/pull/193, merged after 0.5.0): every gateway image starts the hub on a thread of its own",
-            "recovery": "no release asset to recover from: build from a tree with the fix"
+            "recovery": "no release asset to recover from: build 0.6.0 or later"
           }
         },
         "zrhp": {
@@ -162,7 +162,7 @@
         "znp": {
           "radio": "a Z-Stack 3.x.0 coordinator with the bootloader on DIO_8 (Tasmota's build) on the CC2652P1F",
           "level": "built",
-          "evidence": "new after 0.5.0, untested: no unit has run it; pins from Tasmota's template",
+          "evidence": "new in 0.6.0, untested: no unit has run it; pins from Tasmota's template",
           "source": "docs/zbbridge-pro.md"
         }
       },

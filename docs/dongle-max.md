@@ -304,12 +304,13 @@ or web serial) or the esprom backup; the console says so.
 and `***ERROR*** A stack overflow in task main has been detected.` It
 started the hub on the ESP-IDF main task (8 KiB of stack), and the EZSP
 coordinator's start does not fit on top of the start-up's frames (about
-9 KB). The zigbee-rs NCP (ZRHP) was not affected. From the next release
-the hub starts on a thread of its own (12 KiB, freed after the start); the
-boot log shows what the start used of it and of the main task's stack.
-Until the release, the CI artifact `donglem-firmware` of the fix (or of
-`main` after it) has the images: `zrh-donglem-app.bin`, and the developer
-edition in `release-dryrun/`.
+9 KB). The zigbee-rs NCP (ZRHP) was not affected. From 0.6.0 the hub
+starts on a thread of its own (12 KiB, freed after the start); the boot
+log shows what the start used of it and of the main task's stack. The
+fixed image is the app of the 0.6.0 release or a later one,
+`zrh-donglem-<version>-app.bin` (the developer edition's
+`zrh-donglem-<version>-devtools-app.bin`); below it is called
+`zrh-donglem-app.bin`.
 
 The boot loop changes nothing on the MG24 and nothing in the hub's data
 beyond the first boot's claim (SONOFF's files are in the region's copy).
