@@ -2635,7 +2635,7 @@ dependencies = [
 
 [[package]]
 name = "tbr-hub"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "base64 0.22.1",
  "embedded-svc",
@@ -3418,7 +3418,7 @@ dependencies = [
 
 [[package]]
 name = "zigbee-rs-hub"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "hub-app",
  "hub-coord",
@@ -3472,7 +3472,7 @@ dependencies = [
 
 [[package]]
 name = "zrh-donglem"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "embuild",
  "esp-idf-svc",
@@ -3537,7 +3537,7 @@ dependencies = [
 
 [[package]]
 name = "zrh-lite"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "embuild",
  "esp-idf-svc",
@@ -3547,7 +3547,7 @@ dependencies = [
 
 [[package]]
 name = "zrh-lite-znp"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "embuild",
  "esp-idf-svc",
@@ -3570,7 +3570,7 @@ dependencies = [
 
 [[package]]
 name = "zrh-slzb06"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "embuild",
  "esp-idf-svc",
@@ -3580,7 +3580,7 @@ dependencies = [
 
 [[package]]
 name = "zrh-zbbp"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "embuild",
  "esp-idf-svc",

@@ -88,6 +88,10 @@ class Passport(unittest.TestCase):
 
     def test_a_known_failure_follows_the_release(self):
         dongle = board("sonoff-dongle-max", "zrh-donglem", ["ezsp", "zrhp"], web_install=False)
+        # As the evidence was before the fix's release was recorded.
+        for entry in self.evidence["boards"]:
+            if "sonoff-dongle-max" in entry["boards"]:
+                entry["backends"]["ezsp"]["known_issue"]["fixed_in"] = None
         # The release it affects says so.
         p = self.make(manifest(dongle, version="0.5.0"))
         ezsp = next(b for b in p["images"][0]["backends"] if b["backend"] == "ezsp")
