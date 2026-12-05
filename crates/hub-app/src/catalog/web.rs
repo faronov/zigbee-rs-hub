@@ -24,7 +24,7 @@ use sha2::{Digest, Sha256};
 use zdef::webtools::{Bundle, HEADER_LEN};
 
 #[cfg(feature = "catalog-full")]
-use super::data::{AreaWriter, DataFlash, SECTOR};
+use super::data::{AreaWriter, DataFlash, Held, SECTOR};
 
 /// Name of the bundle asset in a catalog release.
 pub const ASSET: &str = "zdefc-web.zwb";
@@ -33,7 +33,7 @@ pub const ASSET: &str = "zdefc-web.zwb";
 /// The installed bundle.
 #[derive(Clone)]
 pub struct Installed {
-    bytes: &'static [u8],
+    bytes: Held,
     /// SHA-256 of the whole file (compared with the manifest).
     pub sha256: [u8; 32],
     /// Strong ETag (quoted).
@@ -49,7 +49,7 @@ impl Installed {
 
     /// File names.
     pub fn files(&self) -> Vec<String> {
-        Bundle::parse(self.bytes).map(|b| b.iter().flatten().map(|e| e.name.to_string()).collect()).unwrap_or_default()
+        Bundle::parse(&self.bytes).map(|b| b.iter().flatten().map(|e| e.name.to_string()).collect()).unwrap_or_default()
     }
 }
 
@@ -92,7 +92,7 @@ impl WebTools {
     pub fn serve<R>(&self, name: &str, f: impl FnOnce(Option<WebFile<'_>>) -> R) -> R {
         let g = self.inner.read().unwrap();
         let file = g.as_ref().and_then(|i| {
-            let e = Bundle::parse(i.bytes).ok()?.find(name)?;
+            let e = Bundle::parse(&i.bytes).ok()?.find(name)?;
             Some(WebFile { content_type: e.content_type, data: e.data, etag: &i.etag })
         });
         f(file)
@@ -113,13 +113,14 @@ impl WebTools {
     #[cfg(feature = "catalog-full")]
     #[inline(never)]
     pub fn load(&self, f: &dyn DataFlash, offset: u32, size: u32) -> Result<(), String> {
-        let area = f.map(offset, size);
-        let b = Bundle::parse(area).map_err(|e| format!("web tools: {e:?}"))?;
-        let bytes = &area[..b.len()];
+        let len = Bundle::parse(&f.view(offset, size)).map_err(|e| format!("web tools: {e:?}"))?.len();
+        // Held from here on: the bundle's bytes only.
+        let bytes = f.view(offset, len as u32);
+        let b = Bundle::parse(&bytes).map_err(|e| format!("web tools: {e:?}"))?;
         if <[u8; 32]>::from(Sha256::digest(&bytes[HEADER_LEN..])) != b.digest() {
             return Err("web tools: SHA-256 of the bundle differs".into());
         }
-        let sha256: [u8; 32] = Sha256::digest(bytes).into();
+        let sha256: [u8; 32] = Sha256::digest(&*bytes).into();
         let etag = format!("\"{}\"", &hex(&sha256)[..16]);
         self.set(Some(Installed { bytes, sha256, etag }));
         Ok(())
@@ -264,6 +265,12 @@ mod tests {
         let again = WebTools::default();
         again.load(&f, off, size).unwrap();
         assert_eq!(again.installed().unwrap().sha256, web.installed().unwrap().sha256);
+        // While another holder serves it, the area is not rewritten.
+        assert_eq!(
+            WebInstall::begin(&web, &mut f, off, size, None, None).err().map(|e| e.kind()),
+            Some(io::ErrorKind::ResourceBusy)
+        );
+        drop(again);
 
         // Power lost in the middle of a new install: the header is erased,
         // nothing is served after the restart.

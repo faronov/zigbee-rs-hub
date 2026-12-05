@@ -202,6 +202,13 @@ fn err(code: &str, m: impl Into<String>) -> ApiError {
     ApiError::new(code, m)
 }
 
+/// A failed write into `hubdata`: `busy` where a reader holds the region
+/// (`data::Leases`), else `no_space`.
+fn write_err(e: std::io::Error) -> ApiError {
+    let code = if e.kind() == std::io::ErrorKind::ResourceBusy { "busy" } else { "no_space" };
+    err(code, e.to_string())
+}
+
 fn unhex32(s: &str) -> Option<[u8; 32]> {
     let v: Option<Vec<u8>> = (0..32).map(|i| u8::from_str_radix(s.get(2 * i..2 * i + 2)?, 16).ok()).collect();
     v?.try_into().ok()
@@ -581,7 +588,7 @@ impl CatalogService {
         let written = up.written();
         if let Err(e) = r {
             self.abort();
-            return Err(err("no_space", e.to_string()));
+            return Err(write_err(e));
         }
         Ok(obj!({"written": written}))
     }
@@ -656,7 +663,7 @@ impl CatalogService {
                 let f = &mut **self.flash.lock().unwrap();
                 Upload::Web(
                     WebInstall::begin(&self.web, f, map.web.offset, map.web.size, Some(t.size as u32), Some(t.sha256))
-                        .map_err(|e| err("no_space", e.to_string()))?,
+                        .map_err(write_err)?,
                 )
             }
             t => return Err(err("invalid_value", format!("unknown target {t}"))),
@@ -691,8 +698,8 @@ impl CatalogService {
                 if want != Some(hash.finalize().into()) {
                     return Err(vf(format!("shard {n:02x}: SHA-256 differs from the installed manifest")));
                 }
-                let bytes = self.flash.lock().unwrap().map(self.store.map.scratch.offset, writer.len());
-                self.install_shard(hub, n as u8, bytes, req["device"].as_str(), now)
+                let bytes = self.flash.lock().unwrap().view(self.store.map.scratch.offset, writer.len());
+                self.install_shard(hub, n as u8, &bytes, req["device"].as_str(), now)
             }
             #[cfg(feature = "catalog-full")]
             Upload::Bank(ins) => {
@@ -843,14 +850,15 @@ impl CatalogService {
         // carries the definition's keys in that shard only (TS011F_plug_1
         // stored from b0 for `_TZ3000_gjnozsaz` lacked the model key in d9
         // that every other TS011F is found by).
-        // With the newest record of each: a record of another content is a
+        // With the newest record of each (its SHA-256: the records move
+        // when the area is compacted): a record of another content is a
         // newer release of the definition (a catalog update on demand).
-        let mut have: BTreeMap<String, (Vec<u64>, &[u8])> = BTreeMap::new();
-        for f in &self.store.local.catalog().defs {
-            if let Some(id) = zdef::codec::peek_summary(f.cbor, &Default::default()).ok().and_then(|s| s.id) {
+        let mut have: BTreeMap<String, (Vec<u64>, [u8; 32])> = BTreeMap::new();
+        for f in self.store.local.defs() {
+            if let Some(id) = zdef::codec::peek_summary(&f.cbor, &Default::default()).ok().and_then(|s| s.id) {
                 let e = have.entry(id).or_default();
                 e.0.extend(&f.keys);
-                e.1 = f.cbor;
+                e.1 = Sha256::digest(&*f.cbor).into();
             }
         }
         let (mut stored, mut skipped) = (Vec::new(), Vec::new());
@@ -874,7 +882,8 @@ impl CatalogService {
                 }
             };
             let known = have.get(&d.id);
-            let changed = known.is_some_and(|(_, c)| *c != cbor);
+            let digest: [u8; 32] = Sha256::digest(cbor).into();
+            let changed = known.is_some_and(|(_, c)| *c != digest);
             let hits: Vec<(&String, &hub_devices::fingerprint::Fingerprint, u32)> = targets
                 .iter()
                 .filter_map(|(id, fp, bar, runs)| {
@@ -912,7 +921,7 @@ impl CatalogService {
                 continue;
             }
             let keep = |x: &hub_devices::bankcat::Fetched| {
-                zdef::codec::peek_summary(x.cbor, &Default::default())
+                zdef::codec::peek_summary(&x.cbor, &Default::default())
                     .ok()
                     .and_then(|s| s.id)
                     .is_some_and(|id| used.contains(&id) || id == d.id)
@@ -933,8 +942,14 @@ impl CatalogService {
                     for (h, _, _) in hits {
                         affected.insert(h.clone(), ());
                     }
-                    have.insert(d.id.clone(), (keys, cbor));
+                    have.insert(d.id.clone(), (keys, digest));
                     stored.push(d.id);
+                    // The engine reads the records the area has now: its
+                    // views of a half a compaction left do not keep the
+                    // next one from erasing that half.
+                    if let Some(c) = hub.catalog_mut().as_any_mut().and_then(|a| a.downcast_mut::<StoreCatalog>()) {
+                        c.fetched = self.store.local.catalog();
+                    }
                 }
                 Err(e) => {
                     failed.extend(hits.iter().map(|h| h.0.clone()));
@@ -1161,7 +1176,7 @@ impl CatalogService {
         }
         used.extend(keep.iter().map(|k| k.0.clone()));
         let pin = |x: &hub_devices::bankcat::Fetched| {
-            zdef::codec::peek_summary(x.cbor, &Default::default()).ok().and_then(|s| s.id).is_some_and(|id| used.contains(&id))
+            zdef::codec::peek_summary(&x.cbor, &Default::default()).ok().and_then(|s| s.id).is_some_and(|id| used.contains(&id))
         };
         let sizes: Vec<u32> = keep.iter().map(|(_, k, c)| record_len(k.len(), c.len())).collect();
         if !self.store.local.fits(&pin, &sizes) {
@@ -1179,6 +1194,8 @@ impl CatalogService {
             let f = &mut **self.flash.lock().unwrap();
             for (id, keys, cbor) in &keep {
                 self.store.local.append(f, keys, cbor, &pin).map_err(|e| err("no_space", format!("{id}: {e}")))?;
+                // As in `install_shard`: no views of a half left behind.
+                cat.fetched = self.store.local.catalog();
             }
             self.store.deactivate(f).map_err(|e| err("busy", e))?
         };

@@ -40,7 +40,7 @@ use zdef::bank::{Bank, Inflate, MinizInflate};
 use zdef::sign::{Manifest, TrustedKey};
 use hub_store::crc::crc32c;
 
-use super::data::{AreaWriter, DataFlash, SECTOR};
+use super::data::{AreaWriter, DataFlash, Held, SECTOR};
 use super::local::LocalDefs;
 
 const MAGIC: &[u8; 4] = b"ZCS1";
@@ -179,7 +179,7 @@ impl Install {
         {
             return false;
         }
-        for piece in f.map(self.area.offset, at).chunks(SECTOR as usize) {
+        for piece in f.view(self.area.offset, at).chunks(SECTOR as usize) {
             self.hash.update(piece);
         }
         self.writer = AreaWriter::resumed(self.area.offset, self.area.size, at);
@@ -213,7 +213,7 @@ impl Install {
         // its thousands of definitions here took more than 30 s and more
         // heap than a hub without PSRAM has (BR board); every lookup
         // decodes and verifies the definitions it loads anyway.
-        let checked = verify_bank(f.map(self.area.offset, size), &keys)?;
+        let checked = verify_bank(&f.view(self.area.offset, size), &keys)?;
         Ok(Installed { slot: self.slot, size, sha256: sha, checked })
     }
 }
@@ -256,7 +256,7 @@ pub struct CatalogStore {
     /// read in place from `manifest_payload` ([`CatalogStore::manifest_shard`]).
     pub manifest: Option<Manifest>,
     /// Payload of the installed manifest in the mapped partition.
-    manifest_payload: &'static [u8],
+    manifest_payload: Held,
     /// Problems found at boot.
     pub warnings: Vec<String>,
     /// Inflater factory.
@@ -301,7 +301,7 @@ impl CatalogStore {
         #[cfg(not(feature = "catalog-full"))]
         let map = on_demand_map(map);
         let st = map.catalog_state;
-        let recs: Vec<Option<Record>> = (0..2).map(|i| Record::decode(f.map(st.offset + i * SECTOR, 68))).collect();
+        let recs: Vec<Option<Record>> = (0..2).map(|i| Record::decode(&f.view(st.offset + i * SECTOR, 68))).collect();
         let record = recs.iter().flatten().max_by_key(|r| r.seq).copied().unwrap_or_default();
         let local = LocalDefs::open(f, map.local.offset, map.local.size)?;
         let mut s = CatalogStore {
@@ -311,7 +311,7 @@ impl CatalogStore {
             #[cfg(feature = "catalog-full")]
             active: None,
             manifest: None,
-            manifest_payload: &[],
+            manifest_payload: Held::empty(),
             warnings: Vec::new(),
             #[cfg(feature = "catalog-full")]
             inflater: miniz,
@@ -320,10 +320,12 @@ impl CatalogStore {
             keys,
         };
         if record.manifest_len > 0 && record.manifest_len <= map.manifest.size {
-            match Manifest::verify_summary(f.map(map.manifest.offset, record.manifest_len), &s.keys) {
+            let file = f.view(map.manifest.offset, record.manifest_len);
+            match Manifest::verify_summary(&file, &s.keys) {
                 Ok((m, p)) => {
+                    let at = file.offset_of(p).unwrap_or_default();
+                    s.manifest_payload = file.slice(at..at + p.len());
                     s.manifest = Some(m);
-                    s.manifest_payload = p;
                 }
                 Err(e) => s.warnings.push(format!("installed manifest: {e:?}")),
             }
@@ -348,10 +350,10 @@ impl CatalogStore {
             self.warnings.push(format!("bank slot {slot}: size {} out of range", self.record.size));
             return None;
         }
-        let bytes = f.map(area.offset, self.record.size);
+        let bytes = f.view(area.offset, self.record.size);
         // At boot: layout, body hash and signature only; every definition
         // was decoded and validated when the bank was installed.
-        match verify_bank(bytes, &self.keys) {
+        match verify_bank(&bytes, &self.keys) {
             Ok(c) => self.active = Some(c),
             Err(e) => {
                 self.warnings.push(format!("bank slot {slot}: {e} (not used)"));
@@ -362,7 +364,7 @@ impl CatalogStore {
     }
 
     #[cfg(feature = "catalog-full")]
-    fn catalog(&mut self, slot: u8, bytes: &'static [u8]) -> Option<BankCatalog> {
+    fn catalog(&mut self, slot: u8, bytes: Held) -> Option<BankCatalog> {
         match BankCatalog::open(bytes, self.inflater) {
             Ok(c) => Some(c),
             Err(e) => {
@@ -444,7 +446,7 @@ impl CatalogStore {
         };
         self.write_record(f, r).map_err(|e| format!("record: {e}"))?;
         self.active = Some(ins.checked);
-        let bytes = f.map(self.map.bank(ins.slot).offset, ins.size);
+        let bytes = f.view(self.map.bank(ins.slot).offset, ins.size);
         self.catalog(ins.slot, bytes).ok_or_else(|| self.warnings.last().cloned().unwrap_or_default())
     }
 
@@ -455,8 +457,8 @@ impl CatalogStore {
         if len > self.map.manifest.size || len > self.map.scratch.size {
             return Err(format!("manifest of {len} bytes is too large"));
         }
-        let staged = f.map(self.map.scratch.offset, len);
-        self.install_manifest_bytes(f, staged)
+        let staged = f.view(self.map.scratch.offset, len);
+        self.install_manifest_bytes(f, &staged)
     }
 
     /// Installs a verified manifest from `staged` (the scratch area, or RAM
@@ -479,9 +481,13 @@ impl CatalogStore {
             ));
         }
         // The installed one again (a periodic check): no flash wear.
-        if self.manifest.is_some() && self.record.manifest_len == len && f.map(self.map.manifest.offset, len) == staged {
+        if self.manifest.is_some() && self.record.manifest_len == len && *f.view(self.map.manifest.offset, len) == *staged {
             return Ok(m);
         }
+        // The area is rewritten: the installed manifest's bytes go first
+        // (its view would hold them), and with them the manifest.
+        self.manifest_payload = Held::empty();
+        self.manifest = None;
         let mut w = AreaWriter::new(self.map.manifest.offset, self.map.manifest.size);
         let mut buf = [0u8; 512];
         for piece in staged.chunks(buf.len()) {
@@ -492,7 +498,7 @@ impl CatalogStore {
         let r = Record { manifest_len: len, min_manifest: self.record.min_manifest.max(m.version()), ..self.record };
         self.write_record(f, r).map_err(|e| format!("record: {e}"))?;
         self.manifest = Some(m.clone());
-        self.manifest_payload = f.map(self.map.manifest.offset + poff, plen);
+        self.manifest_payload = f.view(self.map.manifest.offset + poff, plen);
         Ok(m)
     }
 
@@ -527,7 +533,7 @@ impl CatalogStore {
     /// Hash of shard `n` in the installed manifest (`None`: no manifest, an
     /// empty shard).
     pub fn manifest_shard(&self, n: u8) -> Option<[u8; 32]> {
-        zdef::sign::manifest_shard(self.manifest_payload, n as usize).ok().flatten()
+        zdef::sign::manifest_shard(&self.manifest_payload, n as usize).ok().flatten()
     }
 
     /// `catalog/status` facts of the store.

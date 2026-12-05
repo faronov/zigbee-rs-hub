@@ -7,9 +7,10 @@
 
 use std::ffi::CStr;
 use std::io;
+use std::sync::Arc;
 
 use esp_idf_svc::sys;
-use hub_app::catalog::data::DataFlash;
+use hub_app::catalog::data::{DataFlash, Held, Leases};
 use log::{info, warn};
 
 fn check(err: sys::esp_err_t) -> io::Result<()> {
@@ -18,13 +19,15 @@ fn check(err: sys::esp_err_t) -> io::Result<()> {
 
 /// A window of a data partition: reads in place through one read-only
 /// data mapping (made at start, kept for the process), writes and erases
-/// through `esp_partition` (which flushes the cache of the range).
+/// through `esp_partition` (which flushes the cache of the range), never
+/// over a region a view holds ([`Leases`]).
 pub struct HubData {
     part: *const sys::esp_partition_t,
     /// Window start in the partition.
     offset: u32,
     base: *const u8,
     size: u32,
+    leases: Arc<Leases>,
     /// Writes and erases pass it (the Dongle-M closes it before the
     /// return to stock).
     gate: Option<hub_store::WriteGate>,
@@ -78,7 +81,7 @@ impl HubData {
             return None;
         }
         info!("catalog: {name} at 0x{offset:X} mapped at {ptr:?} ({} KiB)", size / 1024);
-        Some(Self { part, offset, base: ptr.cast(), size, gate: None })
+        Some(Self { part, offset, base: ptr.cast(), size, leases: Leases::new(), gate: None })
     }
 }
 
@@ -103,6 +106,13 @@ impl HubData {
         }
         Ok((self.offset + offset) as usize)
     }
+
+    /// [`Self::at`] for a write or an erase: no view holds the range.
+    fn changed(&self, offset: u32, len: usize) -> io::Result<usize> {
+        let at = self.at(offset, len)?;
+        self.leases.check(offset, len as u32)?;
+        Ok(at)
+    }
 }
 
 impl DataFlash for HubData {
@@ -114,21 +124,20 @@ impl DataFlash for HubData {
         check(unsafe { sys::esp_partition_read(self.part, at, buf.as_mut_ptr().cast(), buf.len()) })
     }
     fn write(&mut self, offset: u32, data: &[u8]) -> io::Result<()> {
-        let at = self.at(offset, data.len())?;
+        let at = self.changed(offset, data.len())?;
         let part = self.part;
         self.gated(|| check(unsafe { sys::esp_partition_write(part, at, data.as_ptr().cast(), data.len()) }))
     }
     fn erase(&mut self, offset: u32, len: u32) -> io::Result<()> {
-        let at = self.at(offset, len as usize)?;
+        let at = self.changed(offset, len as usize)?;
         let part = self.part;
         self.gated(|| check(unsafe { sys::esp_partition_erase_range(part, at, len as usize) }))
     }
-    fn map(&self, offset: u32, len: u32) -> &'static [u8] {
-        let end = offset.saturating_add(len).min(self.size);
-        let offset = offset.min(end);
-        // SAFETY: inside the mapping, which lives for the process; see the
-        // trait's contract for writes.
-        unsafe { core::slice::from_raw_parts(self.base.add(offset as usize), (end - offset) as usize) }
+    fn view(&self, offset: u32, len: u32) -> Held {
+        // SAFETY: the mapping lives for the process (never unmapped), and
+        // its bytes change only through `write` and `erase`, which check
+        // the leases.
+        unsafe { self.leases.view(self.base, self.size, offset, len, None) }
     }
 }
 

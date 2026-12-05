@@ -22,13 +22,19 @@
 //! resolves to it) and as many of the others as fit, newest first; what
 //! does not fit next to the pinned ones is refused (`no_space`), never
 //! written over data.
+//!
+//! The records are read in place through one view of the live half's used
+//! part ([`DataFlash::view`]): appending writes after it, a compaction the
+//! other half. A compaction that would erase a half still read (records of
+//! two compactions ago someone kept) fails instead (`ResourceBusy`).
 
 use std::io;
+use std::ops::Range;
 
 use hub_devices::bankcat::{Fetched, FetchedCatalog};
 use hub_store::crc::crc32c;
 
-use super::data::{DataFlash, SECTOR};
+use super::data::{DataFlash, Held, SECTOR};
 
 const MAGIC: &[u8; 4] = b"ZLD1";
 const HEADER: u32 = 16;
@@ -78,41 +84,56 @@ fn record(keys: &[u64], cbor: &[u8]) -> io::Result<Vec<u8>> {
     Ok(r)
 }
 
-/// Records of a half: `(keys, cbor, end offset)`; `clean` is false when a
-/// torn record ended the log.
+/// Records of a half: the keys and where the CBOR is of each, the end of
+/// the log; `clean` is false when a torn record ended it.
 struct Scan {
-    defs: Vec<Fetched>,
+    recs: Vec<(Vec<u64>, Range<usize>)>,
     end: u32,
     clean: bool,
 }
 
+impl Scan {
+    /// The records over `used` (a view of the half up to [`Self::end`]).
+    fn defs(self, used: &Held) -> Vec<Fetched> {
+        self.recs.into_iter().map(|(keys, cbor)| Fetched { keys, cbor: used.slice(cbor) }).collect()
+    }
+}
+
+/// Reads the live half at `base` of `half` bytes: its records, as views of
+/// its used part only (the rest stays free for appends).
+fn read_half(f: &dyn DataFlash, base: u32, half: u32) -> (Vec<Fetched>, u32, bool) {
+    let s = scan(&f.view(base, half));
+    let (end, clean) = (s.end, s.clean);
+    (s.defs(&f.view(base, end)), end, clean)
+}
+
 #[inline(never)]
-fn scan(half: &'static [u8]) -> Scan {
+fn scan(half: &[u8]) -> Scan {
     let mut at = HEADER as usize;
-    let mut defs = Vec::new();
+    let mut recs = Vec::new();
     loop {
         if at + 8 > half.len() {
-            return Scan { defs, end: at as u32, clean: true };
+            return Scan { recs, end: at as u32, clean: true };
         }
         let len = u16::from_le_bytes([half[at], half[at + 1]]) as usize;
         if len == 0xFFFF {
             // Erased: the end, if everything up to the next 8 bytes is too.
             let clean = half[at..at + 8].iter().all(|b| *b == 0xFF);
-            return Scan { defs, end: at as u32, clean };
+            return Scan { recs, end: at as u32, clean };
         }
         let n = half[at + 2] as usize;
         if len < 8 + n * 8 || at + len > half.len() || n == 0 {
-            return Scan { defs, end: at as u32, clean: false };
+            return Scan { recs, end: at as u32, clean: false };
         }
         let r = &half[at..at + len];
         let mut c = r[..4].to_vec();
         c.extend_from_slice(&r[8..]);
         if crc32c(&c).to_le_bytes() != r[4..8] {
-            return Scan { defs, end: at as u32, clean: false };
+            return Scan { recs, end: at as u32, clean: false };
         }
         if r[3] == KIND_DEF {
             let keys = (0..n).map(|i| u64::from_le_bytes(r[8 + i * 8..16 + i * 8].try_into().unwrap())).collect();
-            defs.push(Fetched { keys, cbor: &r[8 + n * 8..] });
+            recs.push((keys, at + 8 + n * 8..at + len));
         }
         at += align4(len as u32) as usize;
     }
@@ -138,7 +159,7 @@ impl LocalDefs {
         if half < 2 * SECTOR {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "local area too small"));
         }
-        let gens: Vec<Option<u32>> = (0..2).map(|i| parse_header(f.map(offset + i * half, HEADER))).collect();
+        let gens: Vec<Option<u32>> = (0..2).map(|i| parse_header(&f.view(offset + i * half, HEADER))).collect();
         let live = match (gens[0], gens[1]) {
             (Some(a), Some(b)) => u8::from(b > a),
             (Some(_), None) => 0,
@@ -150,11 +171,13 @@ impl LocalDefs {
             }
         };
         let generation = gens[live as usize].unwrap_or(1);
-        let s = scan(f.map(offset + live as u32 * half, half));
-        Ok(Self { offset, half, live, generation, end: s.end, clean: s.clean, defs: s.defs })
+        let (defs, end, clean) = read_half(f, offset + live as u32 * half, half);
+        Ok(Self { offset, half, live, generation, end, clean, defs })
     }
 
-    /// The live records as a catalog (borrowing the mapped area).
+    /// The live records as a catalog (views of the area: whoever keeps it
+    /// keeps the half it reads from being erased; replace it after a
+    /// change).
     pub fn catalog(&self) -> FetchedCatalog {
         FetchedCatalog { defs: self.defs.clone() }
     }
@@ -220,7 +243,7 @@ impl LocalDefs {
         f.erase(base, self.half)?;
         let mut at = HEADER;
         for (d, _) in self.defs.iter().zip(kept).filter(|(_, k)| *k) {
-            let r = record(&d.keys, d.cbor)?;
+            let r = record(&d.keys, &d.cbor)?;
             f.write(base + at, &r)?;
             at += r.len() as u32;
         }
@@ -228,10 +251,7 @@ impl LocalDefs {
         f.write(base, &header(generation))?;
         self.live = to;
         self.generation = generation;
-        let s = scan(f.map(base, self.half));
-        self.end = s.end;
-        self.clean = s.clean;
-        self.defs = s.defs;
+        (self.defs, self.end, self.clean) = read_half(f, base, self.half);
         Ok(())
     }
 
@@ -255,10 +275,7 @@ impl LocalDefs {
         }
         let at = self.base(self.live) + self.end;
         f.write(at, &r)?;
-        let s = scan(f.map(self.base(self.live), self.half));
-        self.end = s.end;
-        self.clean = s.clean;
-        self.defs = s.defs;
+        (self.defs, self.end, self.clean) = read_half(f, self.base(self.live), self.half);
         Ok(())
     }
 }
@@ -285,17 +302,20 @@ mod tests {
         let l2 = LocalDefs::open(&mut f, OFF, SIZE).unwrap();
         assert_eq!(l2.defs().len(), 2);
         assert_eq!(l2.defs()[0].keys, [1, 2]);
-        assert_eq!(l2.defs()[1].cbor, &[0x42; 1000][..]);
+        assert_eq!(&*l2.defs()[1].cbor, &[0x42; 1000][..]);
+        // One opener of the area at a time (each holds what it read).
+        drop((l, l2));
 
         // A torn append (power cut after the length field): the log ends
         // before it, and the next append compacts into the other half.
-        let end = l.usage().0;
+        let end = LocalDefs::open(&mut f, OFF, SIZE).unwrap().usage().0;
         f.write(OFF + end, &[0x20, 0x00, 0x01, 0x01, 0x00]).unwrap();
         let mut l = LocalDefs::open(&mut f, OFF, SIZE).unwrap();
         assert_eq!(l.defs().len(), 2);
         assert!(!l.clean);
         l.append(&mut f, &[4], b"abc", &keep_all).unwrap();
         assert_eq!(l.live, 1);
+        drop(l);
         let l = LocalDefs::open(&mut f, OFF, SIZE).unwrap();
         assert_eq!((l.live, l.defs().len()), (1, 3));
 
@@ -306,8 +326,34 @@ mod tests {
         assert!(l.defs().iter().all(|d| d.keys != [3]), "dropped when compacting");
         let err = l.append(&mut f, &[6], &vec![1u8; 9000], &keep_all).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::OutOfMemory);
+        drop(l);
         let l = LocalDefs::open(&mut f, OFF, SIZE).unwrap();
         assert!(l.defs().iter().any(|d| d.keys == [5]));
+    }
+
+    /// A record someone keeps (a catalog handed out before the area
+    /// changed) holds its half: the compaction that would erase it fails
+    /// and changes nothing; the reader has its bytes to the end.
+    #[test]
+    fn a_record_kept_across_compactions_holds_its_half() {
+        let mut f = MemData::new(OFF + SIZE);
+        let mut l = LocalDefs::open(&mut f, OFF, SIZE).unwrap();
+        l.append(&mut f, &[1], b"first", &keep_all).unwrap();
+        let kept = l.catalog();
+        // Into the other half: the reader's half stays.
+        l.compact(&mut f, &keep_all, 0).unwrap();
+        assert_eq!(l.live, 1);
+        // Back into the reader's half: refused while it reads.
+        let err = l.compact(&mut f, &keep_all, 0).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::ResourceBusy);
+        assert_eq!((l.live, &*l.defs()[0].cbor), (1, &b"first"[..]));
+        assert_eq!(&*kept.defs[0].cbor, b"first");
+        drop(kept);
+        l.compact(&mut f, &keep_all, 0).unwrap();
+        assert_eq!(l.live, 0);
+        drop(l);
+        let l = LocalDefs::open(&mut f, OFF, SIZE).unwrap();
+        assert_eq!((l.live, l.defs().len(), &*l.defs()[0].cbor), (0, 1, &b"first"[..]));
     }
 
     /// The cache drops the oldest records no device runs first and never a
@@ -342,7 +388,7 @@ mod tests {
         f.write(other + HEADER, &record(&[8], b"half-done").unwrap()).unwrap();
         let l = LocalDefs::open(&mut f, OFF, SIZE).unwrap();
         assert_eq!(l.live, 0);
-        assert_eq!(l.defs()[0].cbor, b"old");
+        assert_eq!(&*l.defs()[0].cbor, b"old");
     }
 
     /// A definition stored again under more keys supersedes its earlier

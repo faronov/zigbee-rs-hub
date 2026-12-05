@@ -1721,6 +1721,16 @@ definitions enter the table, the largest saving first.
   runs with "no catalog" (generic, user and fetched definitions still work)
   until the next update. A bank whose generation is below the last accepted
   one is refused (anti-rollback; `force` overrides for uploads).
+- **Readers hold what they read** (`hub_app::catalog::data`): every
+  in-place read of `hubdata` (the active bank, the installed manifest's
+  shard hashes, the fetched definitions, the web tools) is a view that
+  holds its region (`hub_devices::held::Held`, a lease in the partition's
+  table): until the last holder drops it, a write or an erase overlapping
+  it fails (`ResourceBusy`: "the hubdata region is being read"; an upload
+  answers `busy`) instead of changing bytes a reader has. A lookup that runs across a bank change finishes on
+  the generation it started on; the old slot takes the next bank only once
+  its catalog is gone. The same on the ESP hubs (the mapping) and on the
+  host (`MemData`, whose writes touch only the bytes they change).
 
 ### 9.2 Local definitions
 
@@ -1733,7 +1743,8 @@ Implemented (2026-11-21):
   16-byte header (`"ZLD1"`, generation, CRC-32C) and 4-byte aligned records
   (u16 length, u8 key count, u8 kind, CRC-32C, the index-key hashes, the
   standalone CBOR). They are read in place from the mapping (no RAM until a
-  fingerprint asks for them). A torn record (power lost while appending)
+  fingerprint asks for them), through one view of the live half's used part
+  (appends write after it, compactions the other half). A torn record (power lost while appending)
   ends the log and the next append compacts into the other half; the new
   header is written last, so a power cut during compaction keeps the old
   half;
@@ -2994,7 +3005,7 @@ size, content_hash, requires}`, `decompile(cbor, format)`,
 | `definitions/scaffold` | `device` | the material for a starter definition (JSON): identity, a match clause, every attribute and Tuya DP seen with its type and last value, the generic entities; the UI renders it as YAML |
 | `definitions/fetch` | `device` | `{device, shards, refused?}`: the shards (numbers) a client fetches from the mirror and uploads (target `shard`) for this device (9.3); `refused`: matching definitions already fetched that this firmware cannot run (`id (vendor model) requires features`) |
 | `catalog/status` | — | `installed` (generation, date, serial, definitions, signing kid, size), `active_slot`, `manifest` (version, date, serial, zhc), `wants` {`bank`, `web`: {name, size, sha256} or null}, `missing` [{`device`, `shards`, `refused?`}], `upload` {`target`, `written`}, `web_tools`, `local` (fetched definitions, bytes used/size), `slot_size`, `config`, `warnings`, `engine`; API 1.11: `mode` (as `catalog/mode/get`), `space` {`bank` (bytes of the active bank), `bank_slots`, `cache`, `cache_size` (the local area's live half), `definitions`, `shards` (cached), `used`}, `stale`, `last_update` (Unix s of the last change of the installed catalog, or null while unknown), `last_update_age_s` (its age by the hub's clock, or null), `sync` {`self_fetch`; on a hub that downloads: `state` (`idle`, `checking`, `downloading`, `fetching`, `working`), `file`, `written`, `size`, `queued`, `last_check` (Unix s, or null), `last_check_age_s`, `last_error`, `failures`, `next_check_s`} |
-| `catalog/upload_chunk` | `target` (`manifest`, `bank`, `web`, `shard`), `offset`, `data` (base64 of ≤ 4 KiB: without PSRAM the hub holds the frame, the parsed request and the decoded bytes at once); at offset 0 optionally `size`, `sha256` | `{written}`; offset 0 starts a new upload (and drops an unfinished one of the same target; another target's upload that advanced in the last 30 s makes it fail with `busy`). API 1.11: `unsupported` for `bank` without bank slots and `web` without a web tools area (9.6; checked first: an upload of another target goes on) |
+| `catalog/upload_chunk` | `target` (`manifest`, `bank`, `web`, `shard`), `offset`, `data` (base64 of ≤ 4 KiB: without PSRAM the hub holds the frame, the parsed request and the decoded bytes at once); at offset 0 optionally `size`, `sha256` | `{written}`; offset 0 starts a new upload (and drops an unfinished one of the same target; another target's upload that advanced in the last 30 s makes it fail with `busy`). API 1.11: `unsupported` for `bank` without bank slots and `web` without a web tools area (9.6; checked first: an upload of another target goes on); `busy` when the area is still being read (9.1, a view holds it; nothing written), `no_space` when the bytes do not fit it |
 | `catalog/commit` | `target`; `shard` (0–255) for shards, `device` (optional) ; `force` (bank anti-rollback) | manifest: `{version, catalog_date, catalog_serial, wants}`; bank: `{sha256, generation, definitions, devices: [{device, from, to, added, removed, orphaned}]}`; web: `{size, files}`; shard: `{definitions, skipped, refused: {device: [...]}, devices}`. `verification_failed` for a wrong signature, hash, version or decode |
 | `catalog/abort` | — | drops an upload; API 1.11: also stops the hub's own download |
 | `catalog/config` | `base_url` (the mirror), `auto_update`, `auto_fetch` (each optional) | the settings clients follow, and the hub's own download (stored in the journal, `cfg/catalog`, with the chosen `mode`) |

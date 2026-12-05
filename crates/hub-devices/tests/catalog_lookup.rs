@@ -229,7 +229,7 @@ fn published_catalog_gjnozsaz_ts011f() {
             for r in zdef::bank::decode_shard(s).unwrap() {
                 mem.defs.push(Fetched {
                     keys: r.key_hashes,
-                    cbor: Box::leak(r.definition.into_boxed_slice()),
+                    cbor: r.definition.into(),
                 });
             }
         }

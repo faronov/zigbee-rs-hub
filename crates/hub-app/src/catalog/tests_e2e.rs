@@ -286,10 +286,10 @@ fn uploads_install_fetch_restart_resume_and_corruption() {
     assert_eq!(st["result"]["wants"], json!({"bank": null, "web": null}), "{st}");
     // The same manifest again (a client's periodic check): nothing in
     // hubdata changes (the staging area gets the same bytes).
-    let before = flash.lock().unwrap().map(0, 1 << 20).to_vec();
+    let before = flash.lock().unwrap().view(0, 1 << 20).to_vec();
     let again = upload(&app, sid, &rx, &mut id, "manifest", &file("manifest.cose"), 0, json!({}));
     assert_eq!(again["success"], true, "{again}");
-    assert!(flash.lock().unwrap().map(0, 1 << 20) == &before[..], "manifest or record rewritten");
+    assert!(*flash.lock().unwrap().view(0, 1 << 20) == before[..], "manifest or record rewritten");
     // 4. The motion sensor is not in the bank: the hub names its shards,
     // the client uploads them.
     assert!(layers(&app, sid, &rx, 902).as_array().unwrap().iter().all(|x| x["source"] == "generic"));
@@ -917,7 +917,7 @@ fn catalog_areas_golden() {
         ("web", map.web),
     ] {
         text += &format!("@ {name} offset 0x{:06x} size 0x{:06x}\n", a.offset, a.size);
-        text += &crate::baseline::hexdump(flash.lock().unwrap().map(a.offset, a.size));
+        text += &crate::baseline::hexdump(&flash.lock().unwrap().view(a.offset, a.size));
     }
     crate::baseline::assert_all(vec![crate::baseline::check("catalog_areas.hex", &text)]);
 }
@@ -1024,7 +1024,7 @@ fn catalog_noslot_golden() {
         ("scratch", map.scratch),
     ] {
         text += &format!("@ {name} offset 0x{:06x} size 0x{:06x}\n", a.offset, a.size);
-        text += &crate::baseline::hexdump(flash.lock().unwrap().map(a.offset, a.size));
+        text += &crate::baseline::hexdump(&flash.lock().unwrap().view(a.offset, a.size));
     }
     crate::baseline::assert_all(vec![
         crate::baseline::check("catalog_noslot.json", &api),
@@ -1049,9 +1049,9 @@ fn an_image_without_banks_leaves_a_stored_bank_alone() {
         let offset = head.split(' ').nth(2).and_then(|o| u32::from_str_radix(o.trim_start_matches("0x"), 16).ok()).unwrap();
         f.write(offset, &crate::baseline::unhexdump(dump)).unwrap();
     }
-    let before = f.map(0, size).to_vec();
+    let before = f.view(0, size).to_vec();
     let map = hub_core::layout::HubdataMap::for_size(size).unwrap();
-    assert_ne!(f.map(map.bank_a.offset, 64), [0xFF; 64], "a bank in slot A");
+    assert_ne!(*f.view(map.bank_a.offset, 64), [0xFF; 64], "a bank in slot A");
     let store = Store::open(Box::new(MemFlash::new(32, 4096)) as Box<dyn hub_ncp::store::Flash>).unwrap();
     let r = rig(store);
     r.ncp.with_store(|s| s.kv_put(&format!("dev/{SML}"), &crate::registry::encode(&sml001_snapshot()))).unwrap();
@@ -1072,5 +1072,89 @@ fn an_image_without_banks_leaves_a_stored_bank_alone() {
     crate::tests::stop(&app);
     r.ncp.shutdown();
     r.sim.stop();
-    assert!(flash.lock().unwrap().map(0, size) == &before[..], "hubdata written");
+    assert!(*flash.lock().unwrap().view(0, size) == before[..], "hubdata written");
+}
+
+/// A bank read across a change of generation (the next bank installed into
+/// the other slot and activated) stays the bytes its reader started on;
+/// its slot is written again only once nothing reads it.
+#[cfg(feature = "catalog-full")]
+#[test]
+fn a_bank_read_across_a_generation_change_keeps_its_bytes() {
+    use hub_devices::resolve::Catalog as _;
+
+    use super::store::CatalogStore;
+
+    let size = 1 << 20;
+    let map = hub_core::layout::HubdataMap::for_size(size).unwrap();
+    let mut f = MemData::new(size);
+    let keys = vec![zdef::sign::TrustedKey::new(key().public())];
+    let (mut store, none) = CatalogStore::open(&mut f, map, keys).unwrap();
+    assert!(none.is_none());
+    let bank = |g: u32| release_files(g).remove("bank-4m.zdb").unwrap();
+    let write = |store: &mut CatalogStore, f: &mut MemData, bytes: &[u8]| -> Result<super::store::Install, String> {
+        let mut ins = store.begin_install(Some(bytes.len() as u32), None)?;
+        for c in bytes.chunks(4096) {
+            if let Err(e) = ins.write(f, c) {
+                store.end_install();
+                return Err(format!("{:?}: {e}", e.kind()));
+            }
+        }
+        Ok(ins)
+    };
+    let install = |store: &mut CatalogStore, f: &mut MemData, bytes: &[u8]| {
+        let ins = write(store, f, bytes)?;
+        let checked = ins.finish(f)?;
+        store.activate(f, checked, false)
+    };
+    let old = install(&mut store, &mut f, &bank(3)).unwrap();
+    assert_eq!((old.bank().header.generation, store.record.active), (3, Some(0)));
+    let slot_a = old.bytes().to_vec();
+    let id = old.list(0, 1, None).1[0].id.clone();
+    // Generation 5 into slot B; the reader of generation 3 goes on.
+    let new = install(&mut store, &mut f, &bank(5)).unwrap();
+    assert_eq!((new.bank().header.generation, store.record.active), (5, Some(1)));
+    assert_eq!(old.bytes().to_vec(), slot_a);
+    assert!(old.get(&id).is_some(), "{id} from generation 3");
+    // Generation 7 would go into slot A: refused while it is read, nothing
+    // written.
+    let e = write(&mut store, &mut f, &bank(7)).err().unwrap();
+    assert!(e.starts_with("ResourceBusy"), "{e}");
+    assert!(*f.view(map.bank_a.offset, slot_a.len() as u32) == slot_a[..]);
+    assert_eq!(old.bank().header.generation, 3);
+    // Once nobody reads it, the slot takes the next generation.
+    drop(old);
+    let newest = install(&mut store, &mut f, &bank(7)).unwrap();
+    assert_eq!((newest.bank().header.generation, store.record.active), (7, Some(0)));
+    assert!(newest.get(&id).is_some() && new.get(&id).is_some());
+}
+
+/// An upload into an area a reader still holds answers `busy` and writes
+/// nothing; once the reader is gone the same upload goes through. (The
+/// store never reads the scratch area across uploads: the test holds it.)
+#[test]
+fn an_upload_into_a_held_area_is_busy() {
+    let file = frozen_release();
+    let size = hub_core::layout::HUBDATA_4MB;
+    let map = hub_core::layout::HubdataMap::for_size(size).unwrap();
+    let store = Store::open(Box::new(MemFlash::new(32, 4096)) as Box<dyn hub_ncp::store::Flash>).unwrap();
+    let r = rig(store);
+    let flash: SharedFlash = Arc::new(Mutex::new(Box::new(MemData::new(size)) as Box<dyn DataFlash>));
+    let app = start(&r, &flash);
+    let (sid, rx) = session(&app);
+    let manifest = file("manifest.cose");
+    let held = flash.lock().unwrap().view(map.scratch.offset, 64);
+    let before = held.to_vec();
+    let chunk = json!({"type": "catalog/upload_chunk", "target": "manifest", "offset": 0, "size": manifest.len(),
+        "data": base64::engine::general_purpose::STANDARD.encode(&manifest)});
+    let busy = call(&app, sid, &rx, 1, chunk);
+    assert_eq!(busy["error"]["code"], "busy", "{busy}");
+    assert_eq!(*held, before[..]);
+    drop(held);
+    let mut id = 1;
+    let m = upload(&app, sid, &rx, &mut id, "manifest", &manifest, 0, json!({}));
+    assert_eq!(m["result"]["catalog_serial"], 3, "{m}");
+    crate::tests::stop(&app);
+    r.ncp.shutdown();
+    r.sim.stop();
 }

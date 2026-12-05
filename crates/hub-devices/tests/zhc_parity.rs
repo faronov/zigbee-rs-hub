@@ -25,6 +25,7 @@ use std::sync::Arc;
 
 use hub_devices::bankcat::{Fetched, FetchedCatalog, fingerprint_keys};
 use hub_devices::fingerprint::{EndpointFp, Fingerprint};
+use hub_devices::held::Held;
 use hub_devices::model::{Definition, LayerSource};
 use hub_devices::resolve::{
     Catalog, HUB_FEATURES, MemoryCatalog, ResolveInput, missing_features, resolve,
@@ -96,8 +97,8 @@ fn catalog(dir: &str) -> (FetchedCatalog, BTreeMap<String, Vec<String>>) {
             continue;
         };
         for r in zdef::bank::decode_shard(&bytes).expect(&path) {
-            let cbor: &'static [u8] = Box::leak(r.definition.into_boxed_slice());
-            if let Some(d) = load_every(cbor) {
+            let cbor = Held::from(r.definition);
+            if let Some(d) = load_every(&cbor) {
                 let lacks = missing_features(&d, HUB_FEATURES);
                 match models.get_mut(&d.model) {
                     Some(m) if lacks.len() < m.len() => *m = lacks,
@@ -132,7 +133,7 @@ impl Every {
         Self(
             cat.defs
                 .iter()
-                .filter_map(|f| Some((f.keys.clone(), Arc::new(load_every(f.cbor)?))))
+                .filter_map(|f| Some((f.keys.clone(), Arc::new(load_every(&f.cbor)?))))
                 .collect(),
         )
     }

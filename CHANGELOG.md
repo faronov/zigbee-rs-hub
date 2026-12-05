@@ -8,6 +8,14 @@ install instructions and the list of merged pull requests. A pre-release
 
 ## Unreleased
 
+- **Catalog reads hold what they read.** The active bank, the installed
+  manifest, the fetched definitions and the web tools are read in place
+  from `hubdata` through views that keep their region from being written
+  or erased until the last reader is done (a lookup across a bank update
+  finishes on the bank it started with). On the Linux hub and `hubctl`,
+  writes to `catalog.bin` no longer touch memory a reader holds. An
+  upload into an area still being read answers `busy` (nothing is
+  written).
 - **Smaller 4 MB images: no full-catalog code where there are no bank
   slots.** The 4 MB S3, lite and Zigbee Bridge Pro images keep their
   catalog on demand (their 256 KiB `hubdata` has no bank slots and no
