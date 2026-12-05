@@ -1937,6 +1937,7 @@ holds the catalog in one of two modes (`catalog/mode/get`,
 | SONOFF Dongle Max (16 MB, PSRAM) | 1 920 KiB window: 2 × 576 KiB banks | `full` | yes | yes (TLS) |
 | Linux hub | `catalog.bin`, 1 MiB: 2 × 256 KiB banks | `full` | yes | yes (HTTPS; not the MIPS builds) |
 | SLZB-06 (16 MB, no PSRAM) | 1 920 KiB window | `on_demand` | yes | no |
+| AVATTO GW90-TI (16 MB, no PSRAM) | 8 MiB: the 1 920 KiB map (2 × 576 KiB banks), the OTA image store after it | `on_demand` | yes | no |
 | S3, 4 MB | 256 KiB: no banks | `on_demand` | no | no |
 | Lite edition (4 MB, no PSRAM) | 256 KiB: no banks | `on_demand` | no | no |
 
@@ -1946,7 +1947,7 @@ and the manifest's bank fits them. A hub that already holds a bank when it
 starts without a chosen mode keeps `full`.
 
 The images whose `hubdata` has no bank slots (the 4 MB S3, the lite
-edition's, the Zigbee Bridge Pro's) are built without the full catalog's
+edition's 4 MB images, the Zigbee Bridge Pro's) are built without the full catalog's
 code (hub-app feature `catalog-full`, hub-devices `bank`): no bank upload,
 download, check, activation or export, no web tools install or `/zdefc/`
 route. They keep the signed manifest, the shards checked against it, the
@@ -2019,7 +2020,7 @@ answers and the `hubdata` bytes are the same (`catalog_noslot_golden`,
   counts from the boot); `sync.last_check_age_s` and `last_update_age_s`
   are the ages by the hub's own clock (this boot, else from the Unix
   time): clients use those.
-- **Hubs without TLS** (the 4 MB S3, the lite edition, the SLZB-06):
+- **Hubs without TLS** (the 4 MB S3, the lite edition, the GW90-TI, the SLZB-06):
   the hub asks — the event `definition_needed` and `catalog/missing` —
   and the web UI and the Home Assistant integration fetch and upload (9.3,
   9.4), the integration automatically in the background (its option,
@@ -3821,7 +3822,8 @@ file versions as numbers. Image IDs: stored images 1–65535, streams
 `unsupported`. Every image has the server (tbr-hub feature `ota`): the
 8 MB S3 images and the gateways with the store (`ota-store`), the 4 MB S3
 images (after 0.5.0; up to 0.5.0 they had no server) and the lite edition
-for streamed images only. A build without it has no `ota` in `hub/info`,
+for streamed images only (its 16 MB image for the AVATTO GW90-TI has the
+store, 6 272 KiB of its `hubdata`). A build without it has no `ota` in `hub/info`,
 answers every `ota/*` request with `unsupported`, its web page has no
 Updates tab, the hub endpoint does not list 0x0019 (a stored endpoint
 that differs is registered again at start), and OTA cluster commands
@@ -3927,7 +3929,7 @@ Differences of the Thread BR board's H2:
 | NCP health watchdog (14.6) | held while the updater has the UART and during the restore | held from `ncp/update/start` until the hub restarts on the new firmware, while the link stays parked (the H2 in its ROM loader) and during the kept network's restore |
 | `ncp/backend/set` | `auto`, `ezsp`, `zrhp` | `unsupported` (ZRHP only) |
 
-**The lite edition's TI radio** (HMG-01 Plus, Zigbee Bridge Pro: a
+**The lite edition's TI radio** (HMG-01 Plus, Zigbee Bridge Pro, AVATTO GW90-TI: a
 CC26x2/CC13x2 through its ROM serial bootloader; API 1.11, additive):
 `ncp/update/status` says `mode: "stream"`, the board's bootloader entry
 (`backdoor` {`dio`, `level`}) and `chip` (`CC26xx/CC13xx`, with its flash

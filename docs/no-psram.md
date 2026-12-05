@@ -10,7 +10,9 @@ the 40 KB margin**; see [Measurements](#measurements) and
 Gateways such as the SMLIGHT SLZB-06 family have a classic ESP32 with
 16 MB of flash and no PSRAM. Those with 4 MB of flash get the lite
 edition ([lite-edition.md](lite-edition.md)), which builds on this
-profile with smaller limits of its own. Images for them are built without PSRAM
+profile with smaller limits of its own; so does the AVATTO GW90-TI
+(16 MB, its in-package PSRAM unusable: [avatto-gw90.md](avatto-gw90.md)),
+whose image is the lite edition's ZNP image on a 16 MB table. Images for them are built without PSRAM
 support (`CONFIG_SPIRAM` off, `firmware/gateway/sdkconfig.no-psram`), and
 the application runs from the ESP32's internal RAM with the
 `hub_core::resources::Resources::NO_PSRAM` limits. An image built for

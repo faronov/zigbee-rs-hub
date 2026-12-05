@@ -1,14 +1,21 @@
-//! The lite edition's classic ESP32: the HamGeek HMG-01 Plus (`zrh-lite`,
-//! `zrh-lite-znp`; 4 MB flash, no PSRAM; docs/lite-edition.md), its pins
-//! from the hub's own board profile (`hub_core::profile::HMG01_PLUS`).
+//! The classic ESP32 boards with the UZG-01 design's pins: the lite
+//! edition's HamGeek HMG-01 Plus (`zrh-lite`, `zrh-lite-znp`; 4 MB flash,
+//! no PSRAM; docs/lite-edition.md) and, with the feature `board-gw90`, the
+//! AVATTO GW90-TI (`zrh-gw90`; 16 MB flash, its PSRAM unused;
+//! docs/avatto-gw90.md), their pins from the hub's own board profiles
+//! (`hub_core::profile::HMG01_PLUS`, `AVATTO_GW90`: the same wiring). An
+//! updater each: they take their own images only (name and flash size)
+//! and report their own board id.
 //!
 //! Its wired network is the LAN8720 on the internal EMAC (RMII; data pins
 //! fixed: TXD0 19, TX_EN 21, TXD1 22, RXD0 25, RXD1 26, CRS_DV 27) with the
-//! profile's MDC, MDIO, PHY address, PHY power and 50 MHz reference clock
-//! (the HMG-01 Plus: the ESP32's APLL out on GPIO17; its LAN8720A has no
-//! oscillator of its own), as the lite hub's `firmware/gateway` `eth.rs`
-//! sets it up. The UART switch (GPIO33) is driven as the hub drives it, so
-//! the updater's log reaches the CH340C.
+//! profile's MDC, MDIO, PHY address, PHY reset (GPIO5, the LAN8720's nRST:
+//! pulsed right before the EMAC starts, and again by ESP-IDF once the
+//! EMAC drives the clock) and 50 MHz reference clock (the ESP32's APLL out
+//! on GPIO17; the LAN8720A has no oscillator of its own), as the hub's
+//! `firmware/gateway` `eth.rs` sets it up. The UART switch
+//! (GPIO33) is driven as the hub drives it, so the updater's log reaches
+//! the USB bridge.
 
 use std::time::Duration;
 
@@ -20,18 +27,21 @@ use esp_idf_svc::hal::modem::Modem;
 use esp_idf_svc::hal::peripherals::Peripherals;
 use esp_idf_svc::sys;
 use hub_core::espimage::chip;
-use hub_core::profile::{BoardProfile, Ethernet, HMG01_PLUS, Output, Phy, RmiiClock};
+use hub_core::profile::{BoardProfile, Ethernet, Output, Phy, RmiiClock};
 use hub_update::image::Rules;
 use log::{info, warn};
 
 /// The board.
-const PROFILE: &BoardProfile = &HMG01_PLUS;
+#[cfg(not(feature = "board-gw90"))]
+const PROFILE: &BoardProfile = &hub_core::profile::HMG01_PLUS;
+#[cfg(feature = "board-gw90")]
+const PROFILE: &BoardProfile = &hub_core::profile::AVATTO_GW90;
 
 /// The lite hub's settings in NVS (Wi-Fi, the API token).
 pub const SETTINGS_NS: &str = "zrh";
 
-/// The release manifest's board id (`zrh-lite`; `hmg01-plus-znp` comes
-/// from the hub's request or last good release).
+/// The release manifest's board id (`zrh-lite`, `zrh-gw90`;
+/// `hmg01-plus-znp` comes from the hub's request or last good release).
 pub const BOARD: &str = PROFILE.id;
 
 fn drive(o: &Output, asserted: bool) {
@@ -59,9 +69,14 @@ pub fn board(known: Option<&str>) -> String {
 
 /// What a hub image for this board is: a classic ESP32 `zrh-lite` or
 /// `zrh-lite-znp` image for 4 MB flash (no PSRAM build marker: the lite
-/// edition has one build per backend).
+/// edition has one build per backend); on the GW90-TI a `zrh-gw90` image
+/// for 16 MB (header code 4).
 pub fn rules() -> Rules {
-    Rules { image: "zrh-lite-", chip: chip::ESP32, flash_size: Some(2), needle: None }
+    #[cfg(not(feature = "board-gw90"))]
+    let (image, flash_size) = ("zrh-lite-", 2);
+    #[cfg(feature = "board-gw90")]
+    let (image, flash_size) = ("zrh-gw90-", 4);
+    Rules { image, chip: chip::ESP32, flash_size: Some(flash_size), needle: None }
 }
 
 /// What the Ethernet takes.
@@ -80,14 +95,19 @@ pub fn split(p: Peripherals) -> (Modem<'static>, Wired) {
 }
 
 fn eth(w: Wired, sys_loop: EspSystemEventLoop) -> Result<BlockingEth<EspEth<'static, esp_idf_svc::eth::RmiiEth>>, sys::EspError> {
-    let Ethernet::Rmii { phy, mdc, mdio, clock, power, phy_addr } = PROFILE.ethernet else {
+    let Ethernet::Rmii { phy, mdc, mdio, clock, power, reset, phy_addr } = PROFILE.ethernet else {
         return Err(sys::EspError::from_infallible::<{ sys::ESP_ERR_NOT_SUPPORTED }>());
     };
-    if let Some(p) = &power {
-        drive(p, false);
-        std::thread::sleep(Duration::from_millis(10));
-        drive(p, true);
-        std::thread::sleep(Duration::from_millis(20));
+    // A power line off then on, a reset line asserted then released; the
+    // reset line is also ESP-IDF's PHY reset, pulsed again with the clock
+    // running (firmware/gateway eth.rs).
+    for (o, first) in [(power, false), (reset, true)] {
+        if let Some(o) = &o {
+            drive(o, first);
+            std::thread::sleep(Duration::from_millis(10));
+            drive(o, !first);
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
     let (txd0, tx_en, txd1, rxd0, rxd1, crs_dv) = w.pins;
     let driver = EthDriver::new_rmii(
@@ -104,7 +124,7 @@ fn eth(w: Wired, sys_loop: EspSystemEventLoop) -> Result<BlockingEth<EspEth<'sta
             RmiiClock::InGpio0 => RmiiClockConfig::Input(w.gpio0),
             RmiiClock::OutGpio17 => RmiiClockConfig::OutputInvertedGpio17(w.gpio17),
         },
-        None::<AnyOutputPin>,
+        reset.map(|r| unsafe { AnyOutputPin::steal(r.gpio) }),
         match phy {
             Phy::Ip101 => RmiiEthChipset::IP101,
             Phy::Lan8720 => RmiiEthChipset::LAN87XX,

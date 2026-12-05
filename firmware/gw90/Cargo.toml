@@ -1,0 +1,32 @@
+[package]
+name = "zrh-gw90"
+version = "0.6.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "zigbee-rs-hub for the AVATTO GW90-TI (ESP32-D0WDR2-V3 with its PSRAM unusable, 16 MB flash, LAN8720 Ethernet with PoE, CC2652P with a Z-Stack ZNP coordinator; untested board profile): zrh-lite-znp's features on the 16 MB safeboot table, with the full catalog's bank slots and the Zigbee OTA image store in its 8 MiB hubdata"
+publish = false
+
+[[bin]]
+name = "zrh-gw90"
+harness = false
+test = false
+
+[dependencies]
+# Exact, like firmware/espapp (its `record_error` depends on 0.53.0's layout).
+esp-idf-svc = "=0.53.0"
+hub-core = { workspace = true }
+# The lite edition's ZNP image (one backend, no MQTT or TLS, Ethernet or
+# Wi-Fi one at a time, updates through the updater, `Resources::LITE_ZNP`)
+# with what the 16 MB hubdata has room for: converter banks and web tools
+# (`catalog-full`) and the Zigbee OTA image store (`ota-store`).
+zrh-gateway = { path = "../gateway", default-features = false, features = ["lite-znp", "catalog-full", "ota-store"] }
+
+[build-dependencies]
+embuild = "0.33"
+
+[package.metadata.esp-idf-sys]
+# zrh-lite-znp's settings (the gateway's, the no-PSRAM profile's, the lite
+# edition's), then this board's: 16 MB flash and the image's name.
+esp_idf_sdkconfig_defaults = ["firmware/gateway/sdkconfig.defaults", "firmware/gateway/sdkconfig.no-psram", "firmware/lite/sdkconfig.defaults", "firmware/gw90/sdkconfig.defaults"]

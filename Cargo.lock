@@ -3536,6 +3536,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "zrh-gw90"
+version = "0.6.0"
+dependencies = [
+ "embuild",
+ "esp-idf-svc",
+ "hub-core",
+ "zrh-gateway",
+]
+
+[[package]]
 name = "zrh-lite"
 version = "0.6.0"
 dependencies = [

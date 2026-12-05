@@ -215,6 +215,9 @@ pub fn boot_report(board: &BoardProfile) -> Vec<String> {
     #[cfg(feature = "hubdata")]
     out.push(crate::hubdata::describe());
     out.extend(strapping_report(board).into_iter().map(|s| format!("strap: {s}")));
+    if let Some(g) = crate::lines::psram_cs() {
+        out.push(format!("GPIO{g}: also the in-package PSRAM's chip select (PSRAM unused): driven low only with the flash bus idle"));
+    }
     out
 }
 

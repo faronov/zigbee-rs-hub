@@ -8,7 +8,10 @@
 //! `firmware/lite`, `docs/lite-edition.md`) and, untested, the SONOFF
 //! Zigbee Bridge Pro (classic ESP32 with 2 MB PSRAM, Wi-Fi only, CC2652P1F
 //! on Z-Stack: `lite-znp` built with PSRAM support, `firmware/zbbp`,
-//! `docs/zbbridge-pro.md`). The Thread BR board
+//! `docs/zbbridge-pro.md`) and, untested, the AVATTO GW90-TI (the HMG-01
+//! Plus's wiring on 16 MB, no usable PSRAM: `lite-znp` with `catalog-full`
+//! and `ota-store` on its 16 MB safeboot table, `firmware/gw90`,
+//! `docs/avatto-gw90.md`). The Thread BR board
 //! keeps its own firmware (`firmware/hub`); what both need from ESP-IDF
 //! for the hub application is shared (`firmware/espapp`).
 //!
@@ -64,7 +67,8 @@
 //! no-PSRAM profile (`docs/no-psram.md`), its HTTP server started at boot.
 //!
 //! The 16 MB gateways keep their stock partition table; the lite edition
-//! runs on its own (`firmware/lite/partitions-safeboot.csv`). No Bluetooth
+//! runs on its own (`firmware/lite/partitions-safeboot.csv`; the GW90-TI's
+//! `firmware/gw90/partitions.csv`). No Bluetooth
 //! (off in sdkconfig, its RAM stays with the heap) and no network access to
 //! the MG24 UART (a remote radio is a client connection to another device's
 //! bridge).

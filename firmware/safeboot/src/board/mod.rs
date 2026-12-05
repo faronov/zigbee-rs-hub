@@ -8,7 +8,9 @@
 //! - `lite`: the lite edition's classic ESP32 (`zrh-lite`, `zrh-lite-znp`;
 //!   the HamGeek HMG-01 Plus, 4 MB, no PSRAM): LAN8720 Ethernet with the
 //!   pins of `hub_core::profile::HMG01_PLUS` and Wi-Fi, the console on
-//!   UART0. Released with the lite images; not yet run on a board.
+//!   UART0. Released with the lite images; not yet run on a board. With
+//!   the feature `board-gw90` the same for the AVATTO GW90-TI (`zrh-gw90`
+//!   images, 16 MB; `hub_core::profile::AVATTO_GW90`, the same wiring).
 //! - `zbbp` (feature `board-zbbp`): the SONOFF Zigbee Bridge Pro
 //!   (`zrh-zbbp`; 4 MB, 2 MB PSRAM): Wi-Fi only, the console on UART0, no
 //!   pin driven but the buzzer's (silent). An image of its own: the
@@ -31,3 +33,6 @@ pub use lite::*;
 mod zbbp;
 #[cfg(all(esp32, feature = "board-zbbp"))]
 pub use zbbp::*;
+
+#[cfg(all(feature = "board-zbbp", feature = "board-gw90"))]
+compile_error!("one board per updater build: board-zbbp or board-gw90");

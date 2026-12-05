@@ -24,4 +24,7 @@ __pycache__/
 # The Zigbee Bridge Pro's build and its updater (hub-release.yml, tools/release-images.py --zbbp)
 /target-zbbp
 /target-safeboot-zbbp
+# The AVATTO GW90-TI's build and its updater (hub-release.yml, tools/release-images.py --gw90)
+/target-gw90
+/target-safeboot-gw90
 /target-4mb-rr

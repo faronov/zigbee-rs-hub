@@ -377,6 +377,64 @@ class ZbbpImageTests(unittest.TestCase):
             self.assertEqual(release_images.hub_elfs(False, False), [])
 
 
+class Gw90ImageTests(unittest.TestCase):
+    GOOD = ('CONFIG_MBEDTLS_TLS_DISABLED=y\nCONFIG_ESPTOOLPY_FLASHSIZE="16MB"\nCONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y\n'
+            "CONFIG_ESP_WIFI_SOFTAP_SUPPORT=y\n# CONFIG_SPIRAM is not set\n")
+
+    def test_sdkconfig_without_psram_16_mb_with_rollback_and_the_setup_access_point(self):
+        release_images.check_gw90_sdkconfig(self.GOOD)
+        for bad in (self.GOOD + "CONFIG_SPIRAM=y\n", self.GOOD.replace("16MB", "4MB"),
+                    self.GOOD.replace("TLS_DISABLED=y", "TLS_DISABLED=n"),
+                    self.GOOD.replace("ROLLBACK_ENABLE=y", "ROLLBACK_ENABLE=n"),
+                    self.GOOD.replace("SOFTAP_SUPPORT=y", "SOFTAP_SUPPORT=n")):
+            with self.subTest(bad=bad), self.assertRaises(release_images.ReleaseError):
+                release_images.check_gw90_sdkconfig(bad)
+
+    def test_the_app_and_its_updater_are_for_16_mb(self):
+        flash = release_images.GW90_HEADER
+        release_images.check_lite_app(esp_image(size_freq=0x40, min_rev=0, version=b"zrh-gw90-0.5.0"), "zrh-gw90", "0.5.0",
+                                      flash=flash)
+        release_images.check_lite_app(esp_image(size_freq=0x40, min_rev=0, version=b"zrh-safeboot-0.1.0"), "zrh-safeboot",
+                                      "0.1.0", flash=flash)
+        for bad in (esp_image(size_freq=0x20, min_rev=0, version=b"zrh-gw90-0.5.0"),         # 4 MB
+                    esp_image(size_freq=0x40, min_rev=0, version=b"zrh-lite-znp-0.5.0"),     # the HMG-01 Plus's
+                    esp_image(size_freq=0x40, min_rev=300, version=b"zrh-gw90-0.5.0")):
+            with self.subTest(header=bad[:24].hex()), self.assertRaises(release_images.ReleaseError):
+                release_images.check_lite_app(bad, "zrh-gw90", "0.5.0", flash=flash)
+
+    def test_entry_installs_the_16_mb_image_with_an_erase(self):
+        parts = release_images.partitions(release_images.ROOT / release_images.GW90_CSV)
+        app_off, slot = parts[release_images.GW90_APP_PARTITION]
+        self.assertEqual((app_off, slot), (0x200000, 6 << 20))
+        self.assertEqual(parts[release_images.SAFEBOOT_PARTITION], (0x10000, 0x1F0000))
+        self.assertEqual((parts["otadata"], parts["hubdata"]), ((0xE000, 0x2000), (0x800000, 8 << 20)))
+        f = lambda name, off, size=4096: {"name": name, "size": size, "sha256": "0" * 64, "offset": off}
+        files = {"bootloader": f("zrh-gw90-0.5.0-bootloader.bin", 0x1000, 26_000),
+                 "partition_table": f("zrh-gw90-0.5.0-partitions.bin", 0x8000, 3072),
+                 "otadata": f("zrh-gw90-0.5.0-otadata.bin", 0xE000, 0x2000),
+                 "safeboot": f("zrh-safeboot-0.1.0-gw90.bin", 0x10000, 880_000)}
+        e = release_images.gw90_entry("0.5.0", f("zrh-gw90-0.5.0-full.bin", 0, 16 << 20), files,
+                                      f("zrh-gw90-0.5.0-app.bin", app_off, 2_750_000), "0.1.0")
+        self.assertEqual((e["id"], e["firmware"], e["app_version"]), ("avatto-gw90", "zrh-gw90", "zrh-gw90-0.5.0"))
+        self.assertEqual((e["layout"], e["psram"], e["flash_size"], e["chip_family"]), ("safeboot-16mb", None, "16MB", "ESP32"))
+        self.assertEqual(e["features"], ["lite", "znp", "ota-store", "catalog-full"])
+        self.assertIn("untested", e["hardware_status"])
+        # The web flasher's erase-only install (usb_erase with the full image alone at 0x0), then Improv.
+        self.assertIs(e["web_install"], True)
+        self.assertIs(e["usb_erase"], True)
+        self.assertEqual((e["flash"], e["files"]["full"]["offset"]), (["full"], 0))
+        self.assertEqual(e["improv"], {"firmware": "zrh-gw90", "wait_time": 20})
+        self.assertEqual(e["files"]["safeboot"]["name"], "zrh-safeboot-0.1.0-gw90.bin")
+        roles = ("bootloader", "partition_table", "otadata", "safeboot", "app")
+        spans = sorted((e["files"][r]["offset"], e["files"][r]["offset"] + e["files"][r]["size"]) for r in roles)
+        self.assertTrue(all(a[1] <= b[0] for a, b in zip(spans, spans[1:])), spans)
+        steps = " ".join(e["install_steps"])
+        for want in ("read-flash 0 ALL gw90-esp32-a.bin", "-b.bin", "cmp", "erase-flash", "write-flash 0x0 zrh-gw90-0.5.0-full.bin",
+                     "0x10000 zrh-safeboot-0.1.0-gw90.bin 0x200000 zrh-gw90-0.5.0-app.bin", "docs/avatto-gw90.md",
+                     "zrh-avatto-gw90-XXXX"):
+            self.assertIn(want, steps)
+
+
 class ElfTests(unittest.TestCase):
     def test_the_app_image_names_the_elf_it_was_made_from(self):
         with tempfile.TemporaryDirectory() as tmp:

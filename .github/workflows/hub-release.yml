@@ -28,7 +28,12 @@ name: Hub release
 # listed with manual steps, docs/zbbridge-pro.md): zrh-zbbp's full flash
 # image, app, bootloader, partition table and otadata (zrh-zbbp-<version>-*,
 # built into target-zbbp/) and its updater (zrh-safeboot-<version>-zbbp.bin,
-# Wi-Fi only); the ELFs of the hub
+# Wi-Fi only); for the AVATTO GW90-TI (the lite edition's ZNP image on the
+# 16 MB safeboot table, untested on hardware, installed by the web flasher
+# with an erase, docs/avatto-gw90.md): zrh-gw90's full flash image (padded
+# to 16 MB), app, bootloader, partition table and otadata
+# (zrh-gw90-<version>-*, built into target-gw90/) and its updater
+# (zrh-safeboot-<version>-gw90.bin); the ELFs of the hub
 # images (zigbee-rs-hub-<version>-elf.tar.zst with ELF-SHA256SUMS: a crash
 # report's ELF SHA-256 names the file that decodes its backtrace and core
 # dump; a tagged run builds with ZRH_RELEASE=1, so the images' crash
@@ -335,6 +340,16 @@ jobs:
                   (cd firmware/lite && ../../tools/ci-retry-download.sh cargo build --release --locked)
                   (cd firmware/lite-znp && ../../tools/ci-retry-download.sh cargo build --release --locked)
                   tools/ci-retry-download.sh tools/build-hub-firmware.sh --layout safeboot-lite --locked
+            # The AVATTO GW90-TI (untested on hardware): the lite edition's ZNP image on the 16 MB safeboot table, in
+            # target-gw90/ (another sdkconfig), and its updater (feature board-gw90), built in target-safeboot/ and
+            # stashed in target-safeboot-gw90/; the next step builds the lite updater again last.
+            - name: Build zrh-gw90 and its updater (AVATTO GW90-TI, 16 MB classic ESP32 without PSRAM)
+              env:
+                  SOURCE_DATE_EPOCH: ${{ steps.meta.outputs.epoch }}
+              run: |
+                  set -euo pipefail
+                  (cd firmware/gw90 && CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target-gw90" ../../tools/ci-retry-download.sh cargo build --release --locked)
+                  tools/ci-retry-download.sh tools/build-hub-firmware.sh --layout safeboot-gw90 --locked
             # The SONOFF Zigbee Bridge Pro (untested on hardware): the lite edition's ZNP image with PSRAM
             # support, in target-zbbp/ (another sdkconfig), and its updater (Wi-Fi only, feature
             # board-zbbp), built in target-safeboot/ and stashed in target-safeboot-zbbp/; the lite
@@ -391,7 +406,7 @@ jobs:
                   [ "${{ steps.meta.outputs.signed }}" = true ] || unsigned=(--unsigned)
                   python3 tools/release-images.py --version "${{ steps.meta.outputs.version }}" --tag "${{ steps.meta.outputs.tag }}" \
                     --commit "$GITHUB_SHA" --date "${{ steps.meta.outputs.date }}" --toolchain "$toolchain" \
-                    --boards "${{ steps.meta.outputs.boards }}" --lite --zbbp --elf-archive "${unsigned[@]}" --out dist
+                    --boards "${{ steps.meta.outputs.boards }}" --lite --zbbp --gw90 --elf-archive "${unsigned[@]}" --out dist
                   ls -l dist
             # What ran for this commit (the ZRHP version-skew check, the last
             # nightly fuzz status: clean, crashed or did not run), and the

@@ -1,0 +1,16 @@
+# zigbee-rs-hub for the AVATTO GW90-TI (docs/avatto-gw90.md): the classic
+# ESP32 gateways' 16 MB safeboot table (hub_core::layout::safeboot16). The
+# lite edition's front (nvs, otadata, the updater in `factory`, started when
+# otadata selects nothing; tools/build-hub-firmware.sh --layout
+# safeboot-gw90), then one 6 MiB app slot (the stock firmware's app0 size)
+# and hubdata of 8 MiB: the gateways' 1 920 KiB map (journal and its
+# 192 KiB extension, catalog, converter banks, web tools) and the Zigbee OTA
+# image store in the rest (6 272 KiB). The release's full image adds the
+# otadata that selects `ota_0` (tools/release-images.py). No phy_init, no
+# coredump partition (the crash record is in RTC memory and NVS).
+# Name,   Type, SubType,  Offset,   Size
+nvs,      data, nvs,      0x9000,   0x5000
+otadata,  data, ota,      0xE000,   0x2000
+safeboot, app,  factory,  0x10000,  0x1F0000
+app,      app,  ota_0,    0x200000, 0x600000
+hubdata,  data, 0x40,     0x800000, 0x800000

@@ -31,6 +31,17 @@ Ethernet pins. The no-PSRAM sizing below is also built in.
 [zbbridge-pro.md](zbbridge-pro.md#why-an-image-of-its-own) has the
 measured cost: no flash, about 5 KB of IRAM and 0.4 KB of static DRAM.
 
+**With 16 MB: `zrh-gw90`.** The AVATTO GW90-TI (the HMG-01 Plus's
+wiring on an ESP32-D0WDR2-V3 whose PSRAM is unusable, 16 MB flash, PoE;
+untested, [avatto-gw90.md](avatto-gw90.md)) runs `zrh-lite-znp`'s
+features with this page's limits, on a 16 MB safeboot table of its own
+(`hub_core::layout::safeboot16`: the updater, a 6 MiB app slot, 8 MiB of
+`hubdata`) with its own bootloader and updater, and with what that
+`hubdata` has room for: the full catalog's bank slots and web tools
+(gateway feature `catalog-full`) and the Zigbee OTA image store
+(`ota-store`). Its app image is 60 KB larger than `zrh-lite-znp`'s, its
+static RAM the same.
+
 ## Two images: ZRHP or ZNP
 
 The two lite images differ only in the coordinator backend, i.e. in what
@@ -436,7 +447,9 @@ stored board overrides for that boot.
 
 The Zigbee Bridge Pro shows the same patterns on its blue LED (GPIO2, on
 when low; the green one on GPIO21 stays off), its button S1 (GPIO27) does
-the same, and its buzzer (GPIO4) is held silent.
+the same, and its buzzer (GPIO4) is held silent. The AVATTO GW90-TI has
+the HMG-01 Plus's: the blue LED on GPIO14, the button on GPIO35, its red
+LED on GPIO12 (the MTDI strap) never driven.
 
 ## Radio firmware
 

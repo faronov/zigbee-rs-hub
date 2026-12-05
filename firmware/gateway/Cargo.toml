@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
-description = "zigbee-rs-hub gateway firmware library for boards described by a hub-core board profile (SONOFF Dongle-M, SMLIGHT SLZB-06, and the lite edition's HamGeek HMG-01 Plus): the hub application on the EZSP or ZRHP backend over the NCP UART, the MG24 firmware replaced through its Gecko bootloader, data on SONOFF's files partition after a claim (or a hubdata partition), Ethernet/Wi-Fi, web UI and WebSocket API, MQTT, Zigbee device OTA, self-update, LED, button, console"
+description = "zigbee-rs-hub gateway firmware library for boards described by a hub-core board profile (SONOFF Dongle-M, SMLIGHT SLZB-06, and the lite edition's HamGeek HMG-01 Plus and AVATTO GW90-TI): the hub application on the EZSP or ZRHP backend over the NCP UART, the MG24 firmware replaced through its Gecko bootloader, data on SONOFF's files partition after a claim (or a hubdata partition), Ethernet/Wi-Fi, web UI and WebSocket API, MQTT, Zigbee device OTA, self-update, LED, button, console"
 publish = false
 
 [lib]
@@ -80,8 +80,9 @@ self-update = []
 safeboot = []
 # The full catalog (hub-app `catalog-full`): bank slots and web tools in the
 # `files` window's `hubdata` (Dongle-M, SLZB-06: `full` offered there, the
-# default with PSRAM). Not in the lite edition's images: their 256 KiB
-# `hubdata` has neither, the catalog is on demand only.
+# default with PSRAM) or in the 16 MB table's 8 MiB `hubdata` (the AVATTO
+# GW90-TI's `zrh-gw90`). Not in the lite edition's 4 MB images: their
+# 256 KiB `hubdata` has neither, the catalog is on demand only.
 catalog-full = ["zrh-espapp/catalog-full"]
 # The hub's own catalog download (TLS: esp_http_client with the pinned roots
 # of `hub_update::roots`): the Dongle-M image (firmware/donglem), not the
@@ -97,14 +98,16 @@ mqtt-lite = ["mqtt", "zrh-espapp/mqtt-lite"]
 advanced = ["hub-app/advanced", "hub-web/advanced"]
 # The Zigbee OTA Upgrade server with images streamed from a client.
 ota = ["hub-app/ota", "hub-web/ota"]
-# ... and its image store (in the files region).
+# ... and its image store (in the files region; with `hubdata`, in the 16 MB
+# table's `hubdata`: `zrh-gw90`).
 ota-store = ["ota", "hub-app/ota-store", "hub-web/ota-store"]
 # A TI radio's ROM serial bootloader (CC2652 BSL lines, `ncp bsl` on the
 # console), and the radio's firmware streamed onto it (`ncp/update/*`, the
 # web UI's module for it).
 ti-bsl = ["hub-web/ti-update"]
 # The lite edition (`docs/lite-edition.md`, `firmware/lite`,
-# `firmware/lite-znp`): 4 MB, no PSRAM; one backend (with `zrhp` or
+# `firmware/lite-znp`; `firmware/zbbp` with PSRAM, `firmware/gw90` on
+# 16 MB): 4 MB, no PSRAM; one backend (with `zrhp` or
 # `znp`), data on `hubdata`, no MQTT, updates through the updater
 # (`safeboot`), Ethernet or Wi-Fi one at a time, its own limits; the
 # Zigbee OTA server streams images from a client.
