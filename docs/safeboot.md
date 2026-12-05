@@ -316,7 +316,8 @@ never set them.
 ## The classic ESP32 (lite edition)
 
 The lite edition (HamGeek HMG-01 Plus, `zrh-lite` and `zrh-lite-znp`, 4 MB
-classic ESP32 without PSRAM; untested on hardware) installs with the same
+classic ESP32 without PSRAM; the updater has not run on the board yet,
+[compatibility.md](compatibility.md)) installs with the same
 updater built for `xtensa-esp32-espidf` (`tools/build-hub-firmware.sh
 --layout safeboot-lite`; released as `zrh-safeboot-<version>-lite.bin`,
 inside the lite images' full flash image) and this table,

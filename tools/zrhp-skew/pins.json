@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "repository": "https://github.com/faronov/zigbee-rs",
+  "about": "zigbee-rs NCP revisions the ZRHP version-skew suite runs the hub's host against (tools/zrhp-skew/README.md). `expect`: the capabilities the NCP of that revision must negotiate (true), must not (false); the suite fails when a revision's behaviour moves away from its pin.",
+  "pins": [
+    {
+      "label": "ncp-v0.1.7",
+      "role": "previous release",
+      "ref": "ncp-v0.1.7",
+      "rev": "6e29784ace60f38c789b5649d17cfdb6df0764ba",
+      "expect": {
+        "child_poll_events": true,
+        "route_record_events": false,
+        "install_keys": false
+      }
+    },
+    {
+      "label": "master",
+      "role": "current candidate",
+      "ref": "master",
+      "rev": "6a5eb6bc1d6cff7254a1d5386a1b7566d01cd01f",
+      "expect": {
+        "child_poll_events": true,
+        "route_record_events": true,
+        "install_keys": true
+      }
+    }
+  ]
+}

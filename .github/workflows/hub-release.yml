@@ -106,6 +106,9 @@ on:
             - CHANGELOG.md
             - tools/release-images.py
             - tools/release-notes.py
+            - tools/release-gates.py
+            - tools/passport.py
+            - tools/passport-evidence.json
             - tools/test_release_*.py
             - tools/build-hub-firmware.sh
             - tools/make-app-image.sh
@@ -155,6 +158,12 @@ jobs:
     build:
         name: Build${{ github.event_name != 'push' && ' (dry run)' || '' }}
         runs-on: ubuntu-latest
+        # checks and actions: the release gates read the commit's CI checks
+        # and the last nightly fuzz run's status (tools/release-gates.py).
+        permissions:
+            contents: read
+            checks: read
+            actions: read
         outputs:
             version: ${{ steps.meta.outputs.version }}
             dry_run: ${{ steps.meta.outputs.dry_run }}
@@ -384,6 +393,24 @@ jobs:
                     --commit "$GITHUB_SHA" --date "${{ steps.meta.outputs.date }}" --toolchain "$toolchain" \
                     --boards "${{ steps.meta.outputs.boards }}" --lite --zbbp --elf-archive "${unsigned[@]}" --out dist
                   ls -l dist
+            # What ran for this commit (the ZRHP version-skew check, the last
+            # nightly fuzz status: clean, crashed or did not run), and the
+            # passport of these images: their updater's trust, backends and
+            # NCP requirements, evidence level and the ways back
+            # (docs/compatibility.md). Reported, not enforced: a gate that is
+            # not ok warns, and the release notes and the passport say so.
+            - name: Release gates and compatibility passport
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+              run: |
+                  set -euo pipefail
+                  python3 tools/release-gates.py --repo "$GITHUB_REPOSITORY" --commit "$COMMIT" \
+                    --out target/release-gates.json --markdown target/release-gates.md
+                  python3 tools/passport.py --manifest dist/release-manifest.json --gates target/release-gates.json \
+                    --out dist/compat-passport.json --markdown target/passport.md
+                  (cd dist && sha256sum compat-passport.json >>SHA256SUMS)
+                  cat target/passport.md >>"$GITHUB_STEP_SUMMARY"
             # A tagged release with the secret (without it the meta step failed it or, ALLOW_UNSIGNED=1,
             # marked it unsigned).
             - name: Sign the release manifest
@@ -413,6 +440,8 @@ jobs:
                   args=(--manifest dist/release-manifest.json)
                   [ "$DRY_RUN" = true ] || args+=(--require-changelog)
                   python3 tools/release-notes.py "${args[@]}" >notes.md
+                  # The compatibility passport and the release gates (previous step).
+                  { echo; cat target/passport.md; } >>notes.md
                   cat notes.md
                   prev=$(git tag --list 'hub-v*' --sort=-v:refname | grep -vx "$TAG" | head -1 || true)
                   echo "prev=$prev" >>"$GITHUB_OUTPUT"

@@ -81,3 +81,14 @@ build cache: the nightly runs on main save it, pull requests restore it
 and save none. A crash fails the job and uploads `artifacts/`; a
 toolchain or tool install that fails only warns. The workflow is not a
 required check.
+
+A run that was skipped is not a clean one. Every job records each target
+as `clean`, `crash` or `did not run` (with why: the toolchain or
+cargo-fuzz install, the build, a cancelled run; `status.py record`), and
+the *Fuzz status* job merges them (`status.py merge`) into the
+`fuzz-status` artifact, its summary and a check of its own, *Fuzz
+result*: success when every target ran clean, failure on a crash,
+neutral when a target did not run. A hub release reports the last
+nightly's status, its age, or that none is known
+(`tools/release-gates.py`, in the release notes and the compatibility
+passport).

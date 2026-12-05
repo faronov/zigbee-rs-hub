@@ -93,6 +93,8 @@ jobs:
         run: python3 -m unittest discover -s tools/flow -p 'test_*.py'
       - name: Firmware build selection, release image checks, size accounting, download retries, toolchain checksums, release manifest signing
         run: python3 -m unittest tools/test_hub_build.py tools/test_release_images.py tools/test_release_notes.py tools/test_size_report.py tools/test_make_otadata.py tools/test_ci_retry_download.py tools/test_xtensa_install.py tools/test_sign_manifest.py tools/test_stack_check.py
+      - name: Compatibility passport (docs/compatibility.md up to date), release gates, version-skew and fuzz status tools
+        run: python3 -m unittest tools/test_passport.py
 
   hub-devices:
     name: hub-devices (engine host tests, clippy, fmt)
@@ -187,6 +189,44 @@ jobs:
           deps=$(cargo tree -p hub-app --no-default-features --features znp -e normal --prefix none)
           grep -q '^hub-znp ' <<<"$deps"
           if grep -E '^(hub-ncp|zigbee-zrhp|hub-ezsp) ' <<<"$deps"; then exit 1; fi
+
+  # tools/zrhp-skew/README.md: this commit's ZRHP host against the zigbee-rs
+  # NCP of every pin (the previous release, the current candidate), each a
+  # process of the NCP's own code. A scenario that did not run fails the job.
+  zrhp-skew:
+    name: ZRHP version skew (host vs pinned zigbee-rs NCPs)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - id: rustc
+        run: echo "version=$(rustc -V | tr -c 'A-Za-z0-9.\n' '-')" >>"$GITHUB_OUTPUT"
+      # The NCP binaries per pin (rebuilt only when a pin, the harness or
+      # the toolchain changes: their `.inputs` stamps) and their build tree.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            target/zrhp-skew/bin
+            target/zrhp-skew/target
+          key: zrhp-skew-${{ steps.rustc.outputs.version }}-${{ hashFiles('tools/zrhp-skew/pins.json', 'tools/zrhp-skew/ncp/**') }}
+          restore-keys: zrhp-skew-${{ steps.rustc.outputs.version }}-
+      - name: The pinned NCPs
+        run: python3 tools/zrhp-skew/build-ncps.py
+      - name: The host against every NCP
+        run: ZRHP_SKEW_NCPS=target/zrhp-skew/ncps.json cargo test -p hub-ncp --test zrhp_skew -- --ignored --nocapture
+      - name: Report
+        if: always()
+        run: python3 tools/zrhp-skew/report.py target/zrhp-skew/report.json | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: zrhp-skew
+          path: |
+            target/zrhp-skew/report.json
+            target/zrhp-skew/ncps.json
+            target/zrhp-skew/*.log
+          if-no-files-found: warn
 
   linux:
     name: zigbee-rs-hub for Linux (static x86_64 binary, smoke test, container image)
