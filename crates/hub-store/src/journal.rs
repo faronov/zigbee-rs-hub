@@ -757,7 +757,11 @@ impl<F: Flash> Journal<F> {
             }
         }
         // Room first: the reserve stays free once the value is written.
-        let _ = self.maintain(new.div_ceil(usable), new);
+        // Only a value that must be written may go into the room kept for
+        // a stuck compaction, so only its bytes count against that room (a
+        // value is never dropped to make room for one that may be refused).
+        let incoming = if always { new } else { 0 };
+        let _ = self.maintain(new.div_ceil(usable), incoming);
         // While compactions fail at an error, their reserve is kept (but for
         // what must be written): the first that succeeds again has room to
         // copy into.
@@ -772,7 +776,7 @@ impl<F: Flash> Journal<F> {
                 self.waited = 0;
                 self.wait_every = (self.wait_every * 2).min(RETRY_EVERY_MAX);
                 self.compact_from = 0;
-                let _ = self.maintain(new.div_ceil(usable), new);
+                let _ = self.maintain(new.div_ceil(usable), incoming);
             }
         }
         if short(self) {
@@ -889,8 +893,10 @@ impl<F: Flash> Journal<F> {
     /// extended, half of it stays free: an earlier release, which compacts
     /// into a free half, then takes the journal over as it always did.
     /// A compaction that fails (logged, counted) is the error; the next
-    /// waits for the head's next sector. `incoming`: bytes about to be
-    /// written once it returns (see [`Journal::reclaim`]).
+    /// waits for the head's next sector. `incoming`: bytes that must be
+    /// written once it returns, also into the room kept for a stuck
+    /// compaction (see [`Journal::reclaim`]); 0 for a value that may be
+    /// refused.
     fn maintain(&mut self, extra: u32, incoming: u32) -> io::Result<()> {
         if self.head_seq < self.compact_from {
             return Ok(());
@@ -942,15 +948,16 @@ impl<F: Flash> Journal<F> {
     /// copy the sector's other records first, again at every try, until no
     /// room was left to compact at all). A value damaged for good is
     /// quarantined. A value that cannot be read stops it, with the sector
-    /// kept, unless the room left, less what is about to be written
+    /// kept, unless the room left, less what must be written next
     /// (`incoming`, counted twice for the room a record may leave at the
-    /// end of a sector), would no longer take this sector's copies: then
-    /// the value is dropped (quarantined, logged as an error) so that the
-    /// frame counters and the network can always be written. Before that,
-    /// a value (or the sector) whose read fails is read again
-    /// ([`READ_RETRIES`] times). A record other than a value that cannot be
-    /// read is written again from RAM, which holds all of them. `false`:
-    /// nothing to free (the head is the only live sector).
+    /// end of a sector; never a value that may be refused), would no
+    /// longer take this sector's copies: then the value is dropped
+    /// (quarantined, logged as an error) so that the frame counters and
+    /// the network can always be written. Before that, a value (or the
+    /// sector) whose read fails is read again ([`READ_RETRIES`] times). A
+    /// record other than a value that cannot be read is written again from
+    /// RAM, which holds all of them. `false`: nothing to free (the head is
+    /// the only live sector).
     fn reclaim(&mut self, incoming: u32) -> io::Result<bool> {
         if self.head_seq <= self.live_from {
             return Ok(false);
@@ -1703,6 +1710,54 @@ mod tests {
         }
         std::eprintln!("{faults} faults injected, {waited} runs waited a compaction out");
         assert!(faults >= 70 && waited > 10, "{faults} faults, {waited} waited");
+    }
+
+    /// A value that may be refused (`always` off) is never what a value
+    /// is dropped for. Here a 9000 B put needs a compaction of the oldest
+    /// sector (short values, then the first part of a 9000 B value whose
+    /// read fails) with the head near the end of its sector: the room left
+    /// takes that sector's copies, but not those and the put twice over.
+    /// The compaction stops and the put is refused; nothing is dropped.
+    /// The put's bytes used to count against that room as a frame
+    /// counter's do, and the value was dropped to admit it.
+    #[test]
+    fn a_put_that_may_be_refused_drops_no_value() {
+        let mut j = Journal::open(MemFlash::new(16, 4096)).unwrap();
+        for i in 0..10u8 {
+            j.put(&format!("s/{i}"), &big(i, 190), false).unwrap();
+        }
+        j.put("dev/v", &big(9, 9000), false).unwrap();
+        let sector = oldest(&j);
+        assert_eq!(places(&j, "dev/v")[0].0 / 4096, sector as u32);
+        let mut round = 0u8;
+        while j.live() < 8 {
+            j.put("fill", &big(round, 3000), false).unwrap();
+            round += 1;
+        }
+        let mut i = 0;
+        while j.head.is_some_and(|(_, off)| j.size - off > 600) {
+            j.commit(Change::Device(dev(i))).unwrap();
+            i += 1;
+        }
+        assert_eq!((j.live(), j.free_sectors(), j.stats().generation), (8, 8, 0));
+        fault(&mut j, "dev/v", 0, 10);
+        let e = j.put("x", &big(1, 9000), false).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::StorageFull, "{e}");
+        let st = j.stats();
+        assert_eq!((st.quarantined, st.compaction_error), (0, Some(STUCK_VALUE)), "{st:?}");
+        assert!(j.seqs[sector].is_some(), "the sector is kept");
+        // The fault gone, the next writes compact and take the put.
+        j.flash.get_mut().read_faults = None;
+        for r in 0..40 {
+            j.commit(fc(r)).unwrap();
+            if j.put("x", &big(1, 9000), false).is_ok() {
+                break;
+            }
+        }
+        let j = Journal::open(j.into_flash()).unwrap();
+        assert_eq!(j.kv_read("dev/v").unwrap(), Some(big(9, 9000)));
+        assert_eq!(j.kv_read("x").unwrap(), Some(big(1, 9000)));
+        assert_eq!(j.stats().quarantined, 0);
     }
 
     /// A value that never reads again: the frame counters (and the other

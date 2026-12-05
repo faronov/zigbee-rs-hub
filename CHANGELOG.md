@@ -486,7 +486,9 @@ install instructions and the list of merged pull requests. A pre-release
     that goes into the room kept for compacting tries the compaction
     again first. If a value is still unreadable and the room left, less
     that record, would no longer take the oldest sector's copies, the
-    value is dropped and the compactions go on.
+    value is dropped and the compactions go on. A value that may be
+    refused never counts there: it is refused, and no value is dropped
+    to admit it.
   - One case still stops the compactions: a sector whose record
     *headers* cannot be read. The next open fails on it too, as before.
     On the Linux daemon this is most likely an SD card or eMMC with bad
