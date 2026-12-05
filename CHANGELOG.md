@@ -603,6 +603,12 @@ install). **Unsigned release** (see Known limitations).
   saying why) until the device is paired again. Only device records need
   this: last values, kept backups and every other record of 0.4.x are read
   by every image.
+- **The updater** (`zrh-safeboot`) is 0.1.1: it adds the lite edition
+  and ZBBridge-P boards, takes its TLS roots from the hub's shared list,
+  and leaves out unused ESP-IDF features. An updater is never updated in
+  the field: a board keeps the updater it was installed with (0.1.0 on a
+  Thread BR board from 0.5.0), which installs 0.6.0 as before; a USB
+  install writes 0.1.1.
 - **zigbee-rs NCP 0.1.8** (released separately, after this hub release)
   is recommended on the zigbee-rs NCP: the hub takes its Route Records for
   the actual routes (capability bit 26, while its concentrator runs) and

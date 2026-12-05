@@ -7,7 +7,7 @@
 CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
 CONFIG_ESPTOOLPY_FLASHMODE_DIO=y
 CONFIG_APP_PROJECT_VER_FROM_CONFIG=y
-CONFIG_APP_PROJECT_VER="zrh-safeboot-0.1.0"
+CONFIG_APP_PROJECT_VER="zrh-safeboot-0.1.1"
 # The same source gives the same image (release builds compare).
 CONFIG_APP_COMPILE_TIME_DATE=n
 
