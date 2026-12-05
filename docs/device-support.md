@@ -2240,6 +2240,19 @@ Failure handling: a missing or failed chunk is retried 3 times; a schema
 that fails verification is discarded and the device stays on generic +
 catalog layers, with the reason in diagnostics.
 
+Memory (hub): the header is checked before anything is read: SchemaLength
+and ChunkSize nonzero, at most 12 KiB in at most 256 chunks. The blob is read
+into one buffer reserved for SchemaLength when the header is accepted (no
+memory for it: the schema is refused, the device stays on generic + catalog
+layers). A chunk is appended only if it is the next one and exactly as long
+as the header makes it (ChunkSize bytes, the last one the rest); anything
+else ends the read the same way, as does a chunk read that times out. The
+complete buffer is inflated, or for a plain blob is itself the CBOR decoded:
+no copy. Decoded fragments are owned by the devices that announced them; the
+hub keeps only a reference by hash, so devices announcing the same schema
+share one fragment, a restored device reuses a live one, and a fragment
+replaced by a new schema or whose devices were removed is freed.
+
 ### 12.4 How zigbee-rs devices declare it (Rust sketch)
 
 One source of truth: the settings struct generates both the ZCL cluster

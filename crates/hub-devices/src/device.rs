@@ -979,6 +979,9 @@ impl ColdData for Waiting {
     }
 }
 
+/// The largest blob a device may declare: 256 chunks of 48 bytes (12.2).
+pub const SCHEMA_MAX_BLOB: usize = 256 * 48;
+
 /// Self-description progress (12.3).
 #[derive(Debug, Clone, Default)]
 pub struct SchemaState {
@@ -990,11 +993,14 @@ pub struct SchemaState {
     pub length: Option<u16>,
     /// Chunk size.
     pub chunk_size: Option<u8>,
-    /// Collected chunks.
-    pub chunks: VecMap<u16, Vec<u8>>,
+    /// The blob read so far, its chunks appended in order
+    /// ([`Self::push_chunk`]) into the one buffer reserved for `length`
+    /// when the header was accepted; empty (no capacity) otherwise.
+    pub blob: Vec<u8>,
     /// Retries per chunk.
     pub retries: u8,
-    /// Decoded fragment.
+    /// Decoded fragment: the devices holding it own it, the hub's schema
+    /// cache only refers to it.
     pub fragment: Option<std::sync::Arc<crate::model::Definition>>,
     /// Reason it was rejected.
     pub error: Option<String>,
@@ -1142,13 +1148,71 @@ pub struct DeviceCold {
 }
 
 impl SchemaState {
+    /// Checks the header's `length` and `chunk_size` (nonzero, at most
+    /// [`SCHEMA_MAX_BLOB`] bytes in at most 256 chunks) and reserves the
+    /// buffer the blob is read into; no memory for it is an error, not an
+    /// abort.
+    pub fn begin(&mut self) -> Result<(), String> {
+        let len = usize::from(self.length.unwrap_or(0));
+        let chunk = usize::from(self.chunk_size.unwrap_or(0));
+        if len == 0 || chunk == 0 {
+            return Err("empty schema".into());
+        }
+        if len > SCHEMA_MAX_BLOB || len.div_ceil(chunk) > 256 {
+            return Err(format!(
+                "schema of {len} bytes in {chunk}-byte chunks: more than 256 chunks or {SCHEMA_MAX_BLOB} bytes"
+            ));
+        }
+        self.blob = Vec::new();
+        self.blob
+            .try_reserve_exact(len)
+            .map_err(|_| format!("no memory for a {len}-byte schema"))
+    }
+
+    /// Index of the chunk read next.
+    pub fn next_chunk(&self) -> u16 {
+        match self.chunk_size {
+            Some(c) if c > 0 => (self.blob.len() / usize::from(c)) as u16,
+            _ => 0,
+        }
+    }
+
+    /// Appends chunk `i` if it is the next one and exactly as long as the
+    /// header makes it (`ChunkSize` bytes, the last one what remains of
+    /// `SchemaLength`), before keeping any of it. `true`: the blob is
+    /// complete.
+    pub fn push_chunk(&mut self, i: u16, data: &[u8]) -> Result<bool, String> {
+        let len = usize::from(self.length.unwrap_or(0));
+        let chunk = usize::from(self.chunk_size.unwrap_or(0));
+        let next = self.next_chunk();
+        // 0: none expected (not begun, or complete).
+        let want = if self.blob.capacity() < len {
+            0
+        } else {
+            chunk.min(len - self.blob.len())
+        };
+        if i != next || want == 0 || data.len() != want {
+            return Err(format!(
+                "chunk {i} of {} bytes, expected chunk {next} of {want}",
+                data.len()
+            ));
+        }
+        self.blob.extend_from_slice(data);
+        Ok(self.blob.len() == len)
+    }
+
+    /// Drops the blob read so far and its buffer.
+    pub fn drop_blob(&mut self) {
+        self.blob = Vec::new();
+    }
+
     /// Nothing known (no self-description seen).
     pub fn is_empty(&self) -> bool {
         self.format.is_none()
             && self.hash.is_none()
             && self.length.is_none()
             && self.chunk_size.is_none()
-            && self.chunks.is_empty()
+            && self.blob.capacity() == 0
             && self.retries == 0
             && self.fragment.is_none()
             && self.error.is_none()

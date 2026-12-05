@@ -519,18 +519,25 @@ impl<T: ZigbeeTransport> Hub<T> {
                 recent: Default::default(),
             })
         });
-        if let (Some(schema), Some(dec)) = (s.schema, decoder) {
-            match dec.decode(&schema.cbor) {
-                Ok(mut frag) => {
-                    use sha2::Digest;
-                    frag.source = LayerSource::SelfDescription;
-                    frag.content_hash = Some(crate::expr::hex(&sha2::Sha256::digest(&schema.cbor)));
-                    let frag = Arc::new(frag);
-                    self.schema_cache.insert(schema.hash.clone(), frag.clone());
-                    d.cold.schema.hash = Some(schema.hash);
-                    d.cold.schema.fragment = Some(frag);
+        // Another device's live fragment of the schema is shared, not
+        // decoded again.
+        if let Some(schema) = s.schema {
+            if let Some(frag) = self.live_schema(&schema.hash) {
+                d.cold.schema.hash = Some(schema.hash);
+                d.cold.schema.fragment = Some(frag);
+            } else if let Some(dec) = decoder {
+                match dec.decode(&schema.cbor) {
+                    Ok(mut frag) => {
+                        use sha2::Digest;
+                        frag.source = LayerSource::SelfDescription;
+                        frag.content_hash =
+                            Some(crate::expr::hex(&sha2::Sha256::digest(&schema.cbor)));
+                        let frag = self.cache_schema(schema.hash.clone(), Arc::new(frag));
+                        d.cold.schema.hash = Some(schema.hash);
+                        d.cold.schema.fragment = Some(frag);
+                    }
+                    Err(e) => d.cold.schema.error = Some(format!("restore: {e}")),
                 }
-                Err(e) => d.cold.schema.error = Some(format!("restore: {e}")),
             }
         }
         let id = s.id.clone();
@@ -538,6 +545,9 @@ impl<T: ZigbeeTransport> Hub<T> {
         let interviewed = s.interviewed;
         let is_zigbee = matches!(d.kind, DeviceKind::Zigbee { .. });
         self.devices.insert(id.clone(), d);
+        if replaced {
+            self.purge_schemas();
+        }
         if let Some((nwk, ieee)) = nwk {
             self.index_nwk(nwk, ieee);
         }

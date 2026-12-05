@@ -1412,6 +1412,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             }
             self.notes.remove(id);
             self.defs.purge();
+            self.purge_schemas();
             self.events.push(HubEvent::DeviceRemoved(id.to_string()));
         }
     }
