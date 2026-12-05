@@ -21,6 +21,19 @@ install instructions and the list of merged pull requests. A pre-release
   bank slots, `catalog/mode/set` `full` and an upload of a bank or
   web tools answer `unsupported` (before: `invalid_value` or
   `no_space`).
+  - **Upgrade note, 4 MB S3 still on the 0.4.x partition table** (1 MiB
+    `hubdata` with 2 × 256 KiB bank slots, a 0.5.x 4 MB app written over
+    it): such a hub may run its devices from an installed bank. The new
+    4 MB image ignores the bank (it stays in flash, unused), so those
+    devices resolve generic until their definitions are fetched again.
+    Before updating, run `catalog/mode/set` `on_demand` on the current
+    firmware (Catalog › Mode › on demand): it copies the definitions the
+    devices use from the bank into the local area, and they keep working
+    after the update. Otherwise expect generic devices until the shards
+    are fetched: Home Assistant fetches them on its own (`missing`); in
+    the web UI use Catalog › Fetch missing definitions from a browser with
+    Internet access (these images have no TLS). Boards on the 0.5.0
+    safeboot table have no bank slots and are not affected.
 - **Fix (urgent): the Dongle Max boot-looped on SONOFF's EmberZNet NCP**
   (0.5.0, "A stack overflow in task main has been detected" right after
   `catalog: files … mapped`). Every gateway image started the hub on the
