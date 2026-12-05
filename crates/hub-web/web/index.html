@@ -197,9 +197,9 @@ progress{width:12em}
 <div class="row acts"><button id="gfc">Check for update</button><span id="gfo" class="mut"></span><button class="p hide" id="gfi">Install</button></div></section>
 <section class="card f-ncp_update"><h2 id="gnt">Zigbee radio firmware</h2><dl class="kv" id="gnc"></dl>
 <p class="mut">The file goes onto the radio through its bootloader. The network is backed up and kept first; the hub restarts on the new firmware and puts the network back.</p>
-<!-- gateway:start -->
+<!-- tiup:start -->
 <i data-mod="tiup"></i>
-<!-- gateway:end -->
+<!-- tiup:end -->
 <div class="row acts"><input id="gnf" type="file" accept=".gbl,.bin,.hex"><button id="gnu">Upload</button><button class="d" id="gnb">Flash…</button><button id="gnr" class="hide">Restore network</button><span id="gnp" class="mut"></span></div>
 <div class="row acts"><span id="gno" class="mut"></span><button class="hide" id="gni">Install from GitHub</button></div></section>
 <section class="card"><h2>Hub</h2><dl class="kv" id="ssys"></dl>
@@ -883,14 +883,14 @@ async function gnUp(u,sha256,part){const p=$("#gnp");await call("ncp/update/begi
  const r=await call("ncp/update/end");p.textContent="";loadNcp();return r}
 // A merged image goes up as its parts, its layout checked first: the app (it starts a new set), then the bootloader
 // and the table. A part that fails drops the set (ncp/update/abort): nothing of it is flashed.
-// gateway:start
+// tiup:start
 // The TI radio's image streams onto it (ui/tiup).
 const gnTi=(e,f)=>busy(e.target,ui("tiup").then(()=>tiUp(f))).then(r=>r&&toast(r.note)).catch(x=>{$("#gnp").textContent="";toast(x.message)});
-// gateway:end
+// tiup:end
 $("#gnu").onclick=e=>{const f=$("#gnf").files[0];
-// gateway:start
+// tiup:start
 if(f&&gnc.mode=="stream")return gnTi(e,f);
-// gateway:end
+// tiup:end
 if(f)busy(e.target,f.arrayBuffer().then(async b=>{const u=new Uint8Array(b),m=unmerge(u);if(!m)return gnUp(u);
  if(!m.h2)throw Error("a whole-flash image of another layout (the H2 NCP keeps otadata at 0x9000 and its app in an ota_0 at 0x10000): nothing uploaded");
  try{const r=await gnUp(m.app);if(m.bootloader)await gnUp(m.bootloader,void 0,"bootloader");await gnUp(m.table,void 0,"partition_table");r.note="whole-flash image: its app, bootloader and partition table uploaded";return r}

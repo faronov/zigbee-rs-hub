@@ -400,7 +400,7 @@ fn switching_modes_keeps_the_devices_and_frees_the_bank() {
     let g = call(&app, sid, &rx, 1, json!({"type": "catalog/mode/get"}))["result"].clone();
     assert_eq!((g["mode"].clone(), g["available"].clone()), (json!("on_demand"), json!(["on_demand"])), "{g}");
     let no = call(&app, sid, &rx, 2, json!({"type": "catalog/mode/set", "mode": "full"}));
-    assert_eq!(no["error"]["code"], "invalid_value", "{no}");
+    assert_eq!(no["error"]["code"], "unsupported", "{no}");
     stop(&app);
     r.ncp.shutdown();
     r.sim.stop();

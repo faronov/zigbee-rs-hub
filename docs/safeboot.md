@@ -300,6 +300,22 @@ hub's namespace (Wi-Fi, token, mode, MQTT, radio) and a `hubdata.bin` with
 the journal, the catalog state/manifest and the fetched definitions at
 their new offsets; write them with the 0.5.0 parts (used on the lab board).
 
+**A 4 MB board left on the 0.4.x table** (a 0.5.x 4 MB app written over
+it, `hubdata` still 1 MiB with 2 × 256 KiB bank slots) may run its
+devices from an installed bank. The 4 MB images after 0.5.0 have no bank
+code (hub-app feature `catalog-full` off, device-support 9.6): they ignore
+that bank, which stays in flash unused, and its devices resolve generic
+until their definitions are fetched again. Before updating such a board,
+switch its catalog to on demand on the firmware it runs
+(`catalog/mode/set` `on_demand`, Catalog › Mode): the definitions the
+devices use are copied from the bank into the local area (refused with
+`no_space`, nothing changed, if they do not fit) and keep working after
+the update. Otherwise the devices stay generic until their shards are
+fetched: Home Assistant does it on its own (`catalog/missing`); the web UI
+does it on Catalog › Fetch missing definitions, from a browser with
+Internet access (no TLS in these images). The relayout above has no bank
+to lose: the safeboot table has no bank slots.
+
 ## Building
 
 ```sh

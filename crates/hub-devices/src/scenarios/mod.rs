@@ -2,6 +2,7 @@
 //! (interview → resolution → entities → configure → states → commands).
 
 mod app_frames;
+#[cfg(feature = "bank")]
 mod bank;
 #[cfg(feature = "cold-data")]
 mod cold;

@@ -57,10 +57,14 @@ default = []
 # API, the log ring and SNTP, the catalog store on a flash region, the
 # hub's side of the safeboot layout's updater.
 app = ["dep:hub-app", "dep:hub-web", "dep:embedded-svc", "dep:serde_json", "dep:zrh-espupdate", "dep:hub-update", "dep:hub-devices", "dep:hub-coord"]
+# The full catalog (hub-app `catalog-full`: bank slots and web tools in
+# `hubdata`) and the web tools' routes (`/zdefc/…`): the images whose
+# `hubdata` has them (the 8 MB S3, the gateways' `files` window).
+catalog-full = ["app", "hub-app/catalog-full"]
 # The hub's own catalog download (`catalog::fetcher`: esp_http_client with
 # the pinned roots of `hub_update::roots`): the images with TLS (the 8 MB
 # S3, the Dongle Max).
-catalog-fetch = ["app", "hub-app/catalog-fetch"]
+catalog-fetch = ["catalog-full", "hub-app/catalog-fetch"]
 # The MQTT bridge's transport (esp-mqtt, plain TCP).
 mqtt = ["app", "dep:hub-mqtt"]
 # The bridge's own MQTT 3.1.1 client on lwIP sockets instead of esp-mqtt.

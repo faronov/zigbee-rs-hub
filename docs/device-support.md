@@ -1934,6 +1934,20 @@ decoding come out of the heap); `full` is offered wherever bank slots exist
 and the manifest's bank fits them. A hub that already holds a bank when it
 starts without a chosen mode keeps `full`.
 
+The images whose `hubdata` has no bank slots (the 4 MB S3, the lite
+edition's, the Zigbee Bridge Pro's) are built without the full catalog's
+code (hub-app feature `catalog-full`, hub-devices `bank`): no bank upload,
+download, check, activation or export, no web tools install or `/zdefc/`
+route. They keep the signed manifest, the shards checked against it, the
+local cache, the user's definitions and the clients' own compilation
+(`zdefc`, Home Assistant). On a larger `hubdata` (a 4 MB S3 image on a
+table before 0.5.0) such an image is on demand only as well and leaves a
+stored bank, its record and the web tools as they are. On every hub
+without bank slots (API 1.11) `catalog/mode/set` `full` and an upload of
+`bank` or `web` answer `unsupported`; with and without the code the
+answers and the `hubdata` bytes are the same (`catalog_noslot_golden`,
+`crates/hub-app/tests/golden/baseline/`).
+
 - **Switching** to `on_demand` copies the definitions the devices run from
   the bank into the local area first (standalone CBOR under the index keys
   that lead to them, `BankCatalog::export`), then forgets the bank (the
@@ -2980,12 +2994,12 @@ size, content_hash, requires}`, `decompile(cbor, format)`,
 | `definitions/scaffold` | `device` | the material for a starter definition (JSON): identity, a match clause, every attribute and Tuya DP seen with its type and last value, the generic entities; the UI renders it as YAML |
 | `definitions/fetch` | `device` | `{device, shards, refused?}`: the shards (numbers) a client fetches from the mirror and uploads (target `shard`) for this device (9.3); `refused`: matching definitions already fetched that this firmware cannot run (`id (vendor model) requires features`) |
 | `catalog/status` | — | `installed` (generation, date, serial, definitions, signing kid, size), `active_slot`, `manifest` (version, date, serial, zhc), `wants` {`bank`, `web`: {name, size, sha256} or null}, `missing` [{`device`, `shards`, `refused?`}], `upload` {`target`, `written`}, `web_tools`, `local` (fetched definitions, bytes used/size), `slot_size`, `config`, `warnings`, `engine`; API 1.11: `mode` (as `catalog/mode/get`), `space` {`bank` (bytes of the active bank), `bank_slots`, `cache`, `cache_size` (the local area's live half), `definitions`, `shards` (cached), `used`}, `stale`, `last_update` (Unix s of the last change of the installed catalog, or null while unknown), `last_update_age_s` (its age by the hub's clock, or null), `sync` {`self_fetch`; on a hub that downloads: `state` (`idle`, `checking`, `downloading`, `fetching`, `working`), `file`, `written`, `size`, `queued`, `last_check` (Unix s, or null), `last_check_age_s`, `last_error`, `failures`, `next_check_s`} |
-| `catalog/upload_chunk` | `target` (`manifest`, `bank`, `web`, `shard`), `offset`, `data` (base64 of ≤ 4 KiB: without PSRAM the hub holds the frame, the parsed request and the decoded bytes at once); at offset 0 optionally `size`, `sha256` | `{written}`; offset 0 starts a new upload (and drops an unfinished one of the same target; another target's upload that advanced in the last 30 s makes it fail with `busy`) |
+| `catalog/upload_chunk` | `target` (`manifest`, `bank`, `web`, `shard`), `offset`, `data` (base64 of ≤ 4 KiB: without PSRAM the hub holds the frame, the parsed request and the decoded bytes at once); at offset 0 optionally `size`, `sha256` | `{written}`; offset 0 starts a new upload (and drops an unfinished one of the same target; another target's upload that advanced in the last 30 s makes it fail with `busy`). API 1.11: `unsupported` for `bank` without bank slots and `web` without a web tools area (9.6; checked first: an upload of another target goes on) |
 | `catalog/commit` | `target`; `shard` (0–255) for shards, `device` (optional) ; `force` (bank anti-rollback) | manifest: `{version, catalog_date, catalog_serial, wants}`; bank: `{sha256, generation, definitions, devices: [{device, from, to, added, removed, orphaned}]}`; web: `{size, files}`; shard: `{definitions, skipped, refused: {device: [...]}, devices}`. `verification_failed` for a wrong signature, hash, version or decode |
 | `catalog/abort` | — | drops an upload; API 1.11: also stops the hub's own download |
 | `catalog/config` | `base_url` (the mirror), `auto_update`, `auto_fetch` (each optional) | the settings clients follow, and the hub's own download (stored in the journal, `cfg/catalog`, with the chosen `mode`) |
 | `catalog/mode/get` | — | API 1.11 (9.6): `{mode, default, explicit, available, self_fetch, slot_size}`: `full` or `on_demand`; `available` lists `full` only where the bank slots exist and the manifest's bank fits them; `self_fetch`: the hub downloads the catalog itself |
-| `catalog/mode/set` | `mode` | API 1.11: as `catalog/mode/get`, with `freed` (bytes of the dropped bank), `kept` (definitions copied from it) and, for `full`, `wants`. `invalid_value` (unknown mode, `full` without room), `no_space` (the devices' definitions do not fit the local area: stays `full`), `busy` (a bank is being installed). Event `catalog_mode` |
+| `catalog/mode/set` | `mode` | API 1.11: as `catalog/mode/get`, with `freed` (bytes of the dropped bank), `kept` (definitions copied from it) and, for `full`, `wants`. `invalid_value` (unknown mode, the manifest's bank larger than the slots), `unsupported` (`full` on a hub without bank slots), `no_space` (the devices' definitions do not fit the local area: stays `full`), `busy` (a bank is being installed). Event `catalog_mode` |
 | `catalog/missing` | — | API 1.11: `{missing, stale, shards, self_fetch}`: `missing` as in `catalog/status`, `stale` (shards a newer manifest changed that fetched definitions came from), `shards` (all to fetch, ascending) |
 | `catalog/update` | — | API 1.11: the hub's own check now (manifest, bank in `full` mode, missing and stale shards): `{started, sync}`; `unsupported` on a hub without TLS (clients fetch and upload) |
 

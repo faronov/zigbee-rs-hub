@@ -145,7 +145,7 @@ explicit error and are not advertised by the API/UI.
 | Manual ZCL/Tuya console and live frame tap | Off; `advanced` opt-in | On | On |
 | Normal ZCL/Tuya/GP device support | Kept | Kept | Shared engine; radio capabilities still apply |
 | Local automations, groups/scenes/bindings | Kept | Kept | Kept (shared engine) |
-| Signed catalog and user definitions | Compact catalog/storage areas | Larger areas | The 8 MB areas, in SONOFF's `files` region once claimed |
+| Signed catalog and user definitions | Compact catalog/storage areas: on demand only, no bank code after 0.5.x (`catalog-full` off). A board left on the 0.4.x table with an installed bank: `catalog/mode/set` `on_demand` before updating, or its devices are generic until their shards are fetched (`docs/safeboot.md`, migration) | Larger areas | The 8 MB areas, in SONOFF's `files` region once claimed |
 | Hub application A/B slots | No: existing single-slot layout | Yes | Yes: `ota_0`/`ota_1` of SONOFF's table (6 MiB each); the first self-update replaces SONOFF's application |
 | Zigbee device OTA server (`ota`) | Included after 0.5.0: streamed images only (`ota`, about 77 KB; the web UI's Updates tab or Home Assistant holds the file), no image store. Up to 0.5.0 not included | Included: streamed images and the image store in the inactive app slot (`ota-store`) | Yes: 1 MiB store in the claimed `files` region, larger images streamed; separate OTA qualification |
 | Reader of 0.4.x's JSON device records (`json-migration`) | Up to 0.5.0 only (about 60 KB; its room went to the OTA server): the erase install from 0.4.x brings no such record; **to keep a 0.4.x board's devices with `tools/flow/s3_relayout.py`, start 0.5.0's app first**; a JSON record left is kept unread and listed in `hub/system` | Included | Included |
@@ -378,6 +378,11 @@ A passed image-size check is not a hardware or Zigbee conformance claim.
 - *What happens to an existing network at startup or update?* It is kept;
   an unknown network is reported, never cleared automatically, and an
   update first exports a backup.
+- *What happens to an installed catalog bank when a 4 MB board updates?*
+  Only a board left on the 0.4.x table has one; the 4 MB images after
+  0.5.x ignore it. Switch to on demand (`catalog/mode/set` `on_demand`)
+  before the update to keep the devices' definitions, or fetch their
+  shards after it (`docs/safeboot.md`, migration).
 - *What blocks the external TI/SL images?* The board wiring, pinned
   firmware versions and the backends themselves.
 - *What blocks Dongle-M with ZRHP?* The zigbee-rs MG24 radio, independently

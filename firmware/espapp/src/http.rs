@@ -1,6 +1,6 @@
 //! The hub's HTTP server (esp_http_server): the web UI (a pre-compressed
 //! page and the tab modules it loads on demand, `crates/hub-web`), the web
-//! tools from the catalog store (`/zdefc/…`), the WebSocket JSON API on
+//! tools from the catalog store (`/zdefc/…`, feature `catalog-full`), the WebSocket JSON API on
 //! `/api` ([`crate::ws`]) and the setup access point's page
 //! ([`crate::setup`]). One server for every interface (it listens on all
 //! addresses).
@@ -81,6 +81,7 @@ pub fn api_server(app: App) -> Result<EspHttpServer<'static>, EspError> {
         })?;
     }
     // Web tools from hubdata (the definition compiler of the web UI).
+    #[cfg(feature = "catalog-full")]
     for (uri, name) in [("/zdefc/zdefc_wasm.js", "zdefc_wasm.js"), ("/zdefc/zdefc_wasm_bg.wasm", "zdefc_wasm_bg.wasm")] {
         let web = app.web().clone();
         server.fn_handler(uri, Method::Get, move |mut req| {

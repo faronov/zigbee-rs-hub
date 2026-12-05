@@ -917,13 +917,22 @@ fn open_catalog(kv: &dyn KvStore, setup: CatalogSetup, web: SharedWeb) -> Option
     for w in &store.warnings {
         warn!("catalog: {w}");
     }
+    #[cfg(feature = "catalog-full")]
     if let Some(c) = &store.active {
         info!("catalog: bank generation {} ({} definitions, key {})", c.generation, c.definitions, c.kid);
     }
     let cfg = load_config(kv::get(kv, CONFIG_KEY));
     let state = load_state(kv::get(kv, crate::catalog::state::KEY));
     let profile = crate::catalog::mode::Profile { slot_size: map.bank_a.size, full_default: setup.full_default, self_fetch: false };
+    #[cfg(feature = "catalog-full")]
     let cat = StoreCatalog { bank, fetched: store.local.catalog(), ..Default::default() };
+    #[cfg(not(feature = "catalog-full"))]
+    let cat = {
+        if let Some(b) = bank {
+            match b {}
+        }
+        StoreCatalog { fetched: store.local.catalog(), ..Default::default() }
+    };
     #[cfg(test)]
     let unsynced = setup.unsynced;
     #[allow(unused_mut)]
@@ -960,7 +969,11 @@ impl Runner {
             match setup.map(|s| open_catalog(&*records, s, web)) {
                 Some(Some((mut c, svc))) => {
                     // The examples stand in until a bank is installed.
-                    if c.bank.is_none() {
+                    #[cfg(feature = "catalog-full")]
+                    let examples = c.bank.is_none();
+                    #[cfg(not(feature = "catalog-full"))]
+                    let examples = true;
+                    if examples {
                         c.builtin = builtin;
                     }
                     (Box::new(c), Some(svc))

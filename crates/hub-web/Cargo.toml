@@ -20,6 +20,10 @@ ota-store = ["ota"]
 # The gateway firmware's cards (SONOFF Dongle-M): the storage claim of the
 # files partition, the hub's own firmware update, Ethernet.
 gateway = []
+# The TI radio's streamed update through its ROM bootloader (the radio
+# card's module `tiup`): the gateway images with `ti-bsl` (the lite
+# edition's), not the Dongle Max (an MG24) nor the SLZB-06.
+ti-update = ["gateway"]
 # The developer edition ("devtools": the tbr-hub-<ver>-8mb-devtools and
 # Dongle-M devtools images): the developer tools always on, without the
 # developer mode switch.

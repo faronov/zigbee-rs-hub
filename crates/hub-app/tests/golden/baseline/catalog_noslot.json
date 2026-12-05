@@ -1,0 +1,499 @@
+{
+  "00 status, nothing installed": {
+    "result": {
+      "active_slot": null,
+      "busy": false,
+      "config": {
+        "auto_fetch": true,
+        "auto_update": true,
+        "base_url": "https://faronov.github.io/zigbee-rs-definitions/latest",
+        "mode": null
+      },
+      "engine": {
+        "bank": null,
+        "builtin": 0,
+        "fetched": {
+          "bytes": 0,
+          "definitions": 0
+        }
+      },
+      "installed": null,
+      "last_update": "<volatile>",
+      "last_update_age_s": "<volatile>",
+      "local": {
+        "definitions": 0,
+        "size": 32768,
+        "used": 16
+      },
+      "manifest": null,
+      "missing": [],
+      "mode": {
+        "available": [
+          "on_demand"
+        ],
+        "default": "on_demand",
+        "explicit": false,
+        "mode": "on_demand",
+        "self_fetch": false,
+        "slot_size": 0
+      },
+      "slot_size": 0,
+      "space": {
+        "bank": 0,
+        "bank_slots": 0,
+        "cache": 16,
+        "cache_size": 32768,
+        "definitions": 0,
+        "shards": 0,
+        "used": 16
+      },
+      "stale": [],
+      "sync": {
+        "self_fetch": false
+      },
+      "upload": null,
+      "wants": null,
+      "warnings": [],
+      "web_tools": {
+        "installed": false
+      }
+    }
+  },
+  "01 mode/get": {
+    "result": {
+      "available": [
+        "on_demand"
+      ],
+      "default": "on_demand",
+      "explicit": false,
+      "mode": "on_demand",
+      "self_fetch": false,
+      "slot_size": 0
+    }
+  },
+  "02 mode/set full": {
+    "error": {
+      "code": "unsupported",
+      "message": "this hub has no room for the full catalog (no bank slots): on demand only"
+    }
+  },
+  "03 upload bank": {
+    "error": {
+      "code": "unsupported",
+      "message": "this hub has no bank slots: the catalog is on demand only (upload the shards of the devices)"
+    }
+  },
+  "04 upload web": {
+    "error": {
+      "code": "unsupported",
+      "message": "this hub has no web tools area: compile definitions with zdefc (or another client) and upload the CBOR"
+    }
+  },
+  "05 manifest": {
+    "result": {
+      "catalog_date": 20261121,
+      "catalog_serial": 3,
+      "stale": [],
+      "version": 1327832825859,
+      "wants": {
+        "bank": null,
+        "web": null
+      }
+    }
+  },
+  "06 upload bank during a shard upload": {
+    "error": {
+      "code": "unsupported",
+      "message": "this hub has no bank slots: the catalog is on demand only (upload the shards of the devices)"
+    }
+  },
+  "07 status, shard upload kept": {
+    "result": {
+      "active_slot": null,
+      "busy": false,
+      "config": {
+        "auto_fetch": true,
+        "auto_update": true,
+        "base_url": "https://faronov.github.io/zigbee-rs-definitions/latest",
+        "mode": null
+      },
+      "engine": {
+        "bank": null,
+        "builtin": 0,
+        "fetched": {
+          "bytes": 0,
+          "definitions": 0
+        }
+      },
+      "installed": null,
+      "last_update": "<volatile>",
+      "last_update_age_s": "<volatile>",
+      "local": {
+        "definitions": 0,
+        "size": 32768,
+        "used": 16
+      },
+      "manifest": {
+        "catalog_date": 20261121,
+        "catalog_serial": 3,
+        "source": null,
+        "version": 1327832825859
+      },
+      "missing": [
+        {
+          "device": "zb:0017880103334444",
+          "shards": [
+            16,
+            157
+          ]
+        }
+      ],
+      "mode": {
+        "available": [
+          "on_demand"
+        ],
+        "default": "on_demand",
+        "explicit": false,
+        "mode": "on_demand",
+        "self_fetch": false,
+        "slot_size": 0
+      },
+      "slot_size": 0,
+      "space": {
+        "bank": 0,
+        "bank_slots": 0,
+        "cache": 16,
+        "cache_size": 32768,
+        "definitions": 0,
+        "shards": 0,
+        "used": 16
+      },
+      "stale": [],
+      "sync": {
+        "self_fetch": false
+      },
+      "upload": {
+        "target": "shard",
+        "written": 1
+      },
+      "wants": {
+        "bank": null,
+        "web": null
+      },
+      "warnings": [],
+      "web_tools": {
+        "installed": false
+      }
+    }
+  },
+  "08 abort": {
+    "result": null
+  },
+  "09 status, manifest installed": {
+    "result": {
+      "active_slot": null,
+      "busy": false,
+      "config": {
+        "auto_fetch": true,
+        "auto_update": true,
+        "base_url": "https://faronov.github.io/zigbee-rs-definitions/latest",
+        "mode": null
+      },
+      "engine": {
+        "bank": null,
+        "builtin": 0,
+        "fetched": {
+          "bytes": 0,
+          "definitions": 0
+        }
+      },
+      "installed": null,
+      "last_update": "<volatile>",
+      "last_update_age_s": "<volatile>",
+      "local": {
+        "definitions": 0,
+        "size": 32768,
+        "used": 16
+      },
+      "manifest": {
+        "catalog_date": 20261121,
+        "catalog_serial": 3,
+        "source": null,
+        "version": 1327832825859
+      },
+      "missing": [
+        {
+          "device": "zb:0017880103334444",
+          "shards": [
+            16,
+            157
+          ]
+        }
+      ],
+      "mode": {
+        "available": [
+          "on_demand"
+        ],
+        "default": "on_demand",
+        "explicit": false,
+        "mode": "on_demand",
+        "self_fetch": false,
+        "slot_size": 0
+      },
+      "slot_size": 0,
+      "space": {
+        "bank": 0,
+        "bank_slots": 0,
+        "cache": 16,
+        "cache_size": 32768,
+        "definitions": 0,
+        "shards": 0,
+        "used": 16
+      },
+      "stale": [],
+      "sync": {
+        "self_fetch": false
+      },
+      "upload": null,
+      "wants": {
+        "bank": null,
+        "web": null
+      },
+      "warnings": [],
+      "web_tools": {
+        "installed": false
+      }
+    }
+  },
+  "10 definitions/fetch": {
+    "result": {
+      "device": "zb:0017880103334444",
+      "shards": [
+        16,
+        157
+      ]
+    }
+  },
+  "11 shard 10": {
+    "result": {
+      "definitions": [
+        "philips/sml001"
+      ],
+      "devices": [
+        {
+          "added": [
+            "zb:0017880103334444:2:motion_sensitivity",
+            "zb:0017880103334444:2:led_indication"
+          ],
+          "device": "zb:0017880103334444",
+          "from": [],
+          "orphaned": [],
+          "removed": [
+            "zb:0017880103334444:1:action"
+          ],
+          "to": [
+            "philips/sml001"
+          ]
+        }
+      ],
+      "refused": {},
+      "skipped": []
+    }
+  },
+  "12 shard 9d": {
+    "result": {
+      "definitions": [],
+      "devices": [],
+      "refused": {},
+      "skipped": []
+    }
+  },
+  "13 mode/set on_demand": {
+    "result": {
+      "available": [
+        "on_demand"
+      ],
+      "default": "on_demand",
+      "explicit": true,
+      "freed": 0,
+      "kept": [],
+      "mode": "on_demand",
+      "self_fetch": false,
+      "slot_size": 0
+    }
+  },
+  "14 status, definition fetched": {
+    "result": {
+      "active_slot": null,
+      "busy": false,
+      "config": {
+        "auto_fetch": true,
+        "auto_update": true,
+        "base_url": "https://faronov.github.io/zigbee-rs-definitions/latest",
+        "mode": "on_demand"
+      },
+      "engine": {
+        "bank": null,
+        "builtin": 0,
+        "fetched": {
+          "bytes": 258,
+          "definitions": 1
+        }
+      },
+      "installed": null,
+      "last_update": "<volatile>",
+      "last_update_age_s": "<volatile>",
+      "local": {
+        "definitions": 1,
+        "size": 32768,
+        "used": 284
+      },
+      "manifest": {
+        "catalog_date": 20261121,
+        "catalog_serial": 3,
+        "source": null,
+        "version": 1327832825859
+      },
+      "missing": [],
+      "mode": {
+        "available": [
+          "on_demand"
+        ],
+        "default": "on_demand",
+        "explicit": true,
+        "mode": "on_demand",
+        "self_fetch": false,
+        "slot_size": 0
+      },
+      "slot_size": 0,
+      "space": {
+        "bank": 0,
+        "bank_slots": 0,
+        "cache": 284,
+        "cache_size": 32768,
+        "definitions": 1,
+        "shards": 1,
+        "used": 284
+      },
+      "stale": [],
+      "sync": {
+        "self_fetch": false
+      },
+      "upload": null,
+      "wants": {
+        "bank": null,
+        "web": null
+      },
+      "warnings": [],
+      "web_tools": {
+        "installed": false
+      }
+    }
+  },
+  "15 layers": {
+    "result": [
+      {
+        "content_hash": null,
+        "id": "generic",
+        "revision": 1,
+        "score": null,
+        "source": "generic"
+      },
+      {
+        "clause": 0,
+        "content_hash": "eca515f757423317a9798774341e67df095ecf4838f5dc0ff6c9b64046924b2b",
+        "id": "philips/sml001",
+        "revision": 1,
+        "score": 300,
+        "source": "fetched"
+      }
+    ]
+  },
+  "16 status after a restart": {
+    "result": {
+      "active_slot": null,
+      "busy": false,
+      "config": {
+        "auto_fetch": true,
+        "auto_update": true,
+        "base_url": "https://faronov.github.io/zigbee-rs-definitions/latest",
+        "mode": "on_demand"
+      },
+      "engine": {
+        "bank": null,
+        "builtin": 0,
+        "fetched": {
+          "bytes": 258,
+          "definitions": 1
+        }
+      },
+      "installed": null,
+      "last_update": "<volatile>",
+      "last_update_age_s": "<volatile>",
+      "local": {
+        "definitions": 1,
+        "size": 32768,
+        "used": 284
+      },
+      "manifest": {
+        "catalog_date": 20261121,
+        "catalog_serial": 3,
+        "source": null,
+        "version": 1327832825859
+      },
+      "missing": [],
+      "mode": {
+        "available": [
+          "on_demand"
+        ],
+        "default": "on_demand",
+        "explicit": true,
+        "mode": "on_demand",
+        "self_fetch": false,
+        "slot_size": 0
+      },
+      "slot_size": 0,
+      "space": {
+        "bank": 0,
+        "bank_slots": 0,
+        "cache": 284,
+        "cache_size": 32768,
+        "definitions": 1,
+        "shards": 1,
+        "used": 284
+      },
+      "stale": [],
+      "sync": {
+        "self_fetch": false
+      },
+      "upload": null,
+      "wants": {
+        "bank": null,
+        "web": null
+      },
+      "warnings": [],
+      "web_tools": {
+        "installed": false
+      }
+    }
+  },
+  "17 layers after a restart": {
+    "result": [
+      {
+        "content_hash": null,
+        "id": "generic",
+        "revision": 1,
+        "score": null,
+        "source": "generic"
+      },
+      {
+        "clause": 0,
+        "content_hash": "eca515f757423317a9798774341e67df095ecf4838f5dc0ff6c9b64046924b2b",
+        "id": "philips/sml001",
+        "revision": 1,
+        "score": 300,
+        "source": "fetched"
+      }
+    ]
+  }
+}

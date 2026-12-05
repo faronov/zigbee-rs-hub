@@ -26,6 +26,14 @@ zdef = { path = "../zdef", features = ["std"] }
 zigbee-gp = { workspace = true }
 
 [features]
+# On in this crate's own builds; the workspace's dependents select it
+# (hub-app `catalog-full`).
+default = ["bank"]
+# The catalog over a bank read in place (`bankcat::BankCatalog`,
+# `StoreCatalog::bank`): the images whose `hubdata` has bank slots. Without
+# it (the 4 MB S3 and the lite edition: on demand only) the store catalog
+# has the fetched and built-in definitions only.
+bank = []
 # Manual ZCL/Tuya commands and live frame tracing, not normal device support.
 advanced = []
 # The device simulator of the host tests (`testutil::sim`), for

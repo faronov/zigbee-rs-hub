@@ -55,7 +55,9 @@ impl Profile {
     /// Whether `full` is offered: bank slots, and the bank of `manifest`
     /// (when one is installed) fits them.
     pub fn full_available(&self, manifest: Option<&Manifest>) -> bool {
-        self.slot_size > 0 && manifest.is_none_or(|m| bank_asset(m, self.slot_size).is_some())
+        cfg!(feature = "catalog-full")
+            && self.slot_size > 0
+            && manifest.is_none_or(|m| bank_asset(m, self.slot_size).is_some())
     }
 
     /// The mode a hub starts in.
@@ -84,9 +86,10 @@ mod tests {
         // 8 MB / 16 MB with PSRAM, the Linux hub: full.
         assert_eq!(p(576 * 1024, true).default_mode(), Mode::Full);
         assert_eq!(p(256 * 1024, true).default_mode(), Mode::Full);
-        // Without PSRAM: on demand, full offered.
+        // Without PSRAM: on demand, full offered (by an image with the
+        // bank code).
         assert_eq!(p(576 * 1024, false).default_mode(), Mode::OnDemand);
-        assert!(p(576 * 1024, false).full_available(None));
+        assert_eq!(p(576 * 1024, false).full_available(None), cfg!(feature = "catalog-full"));
         // The 4 MB S3 and the lite edition: no slots, on demand only.
         let small = p(0, true);
         assert_eq!(small.default_mode(), Mode::OnDemand);

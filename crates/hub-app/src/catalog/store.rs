@@ -19,13 +19,23 @@
 //! fails is not used ("no catalog": generic, user and fetched definitions
 //! still work). Definitions are decoded and verified when a lookup loads
 //! them.
+//!
+//! Without the feature `catalog-full` (the images whose `hubdata` has no
+//! bank slots) none of the bank code is built: the store opens any map
+//! as one without bank slots and web tools ([`on_demand_map`]); a record's
+//! bank is left as it is, unused.
 
 use std::io;
 
-use hub_core::layout::{Area, HubdataMap};
+#[cfg(feature = "catalog-full")]
+use hub_core::layout::Area;
+use hub_core::layout::HubdataMap;
+#[cfg(feature = "catalog-full")]
 use hub_devices::bankcat::BankCatalog;
 use serde_json::Value as J;
+#[cfg(feature = "catalog-full")]
 use sha2::{Digest, Sha256};
+#[cfg(feature = "catalog-full")]
 use zdef::bank::{Bank, Inflate, MinizInflate};
 use zdef::sign::{Manifest, TrustedKey};
 use hub_store::crc::crc32c;
@@ -93,6 +103,7 @@ impl Record {
     }
 }
 
+#[cfg(feature = "catalog-full")]
 /// Result of checking an installed bank.
 #[derive(Debug, Clone)]
 pub struct Checked {
@@ -106,10 +117,12 @@ pub struct Checked {
     pub kid: String,
 }
 
+#[cfg(feature = "catalog-full")]
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
+#[cfg(feature = "catalog-full")]
 /// Layout, body hash and COSE signature of a bank file in place.
 #[inline(never)]
 pub fn verify_bank(bytes: &[u8], keys: &[TrustedKey]) -> Result<Checked, String> {
@@ -123,6 +136,7 @@ pub fn verify_bank(bytes: &[u8], keys: &[TrustedKey]) -> Result<Checked, String>
     })
 }
 
+#[cfg(feature = "catalog-full")]
 /// A bank being written into the inactive slot.
 pub struct Install {
     /// Target slot.
@@ -137,6 +151,7 @@ pub struct Install {
     keys: Vec<TrustedKey>,
 }
 
+#[cfg(feature = "catalog-full")]
 impl Install {
     /// Bytes written.
     pub fn written(&self) -> u32 {
@@ -203,6 +218,7 @@ impl Install {
     }
 }
 
+#[cfg(feature = "catalog-full")]
 /// A checked bank in the inactive slot, ready to activate.
 #[derive(Debug, Clone)]
 pub struct Installed {
@@ -216,9 +232,11 @@ pub struct Installed {
     pub checked: Checked,
 }
 
+#[cfg(feature = "catalog-full")]
 /// Factory of the inflater a catalog uses (ROM `tinfl` on the S3).
 pub type InflaterFactory = fn() -> Box<dyn Inflate + Send>;
 
+#[cfg(feature = "catalog-full")]
 fn miniz() -> Box<dyn Inflate + Send> {
     Box::new(MinizInflate::new())
 }
@@ -232,6 +250,7 @@ pub struct CatalogStore {
     /// Local definitions.
     pub local: LocalDefs,
     /// Facts of the active bank (from its check).
+    #[cfg(feature = "catalog-full")]
     pub active: Option<Checked>,
     /// The installed manifest without its shard hashes (8 KiB); those are
     /// read in place from `manifest_payload` ([`CatalogStore::manifest_shard`]).
@@ -241,12 +260,33 @@ pub struct CatalogStore {
     /// Problems found at boot.
     pub warnings: Vec<String>,
     /// Inflater factory.
+    #[cfg(feature = "catalog-full")]
     pub inflater: InflaterFactory,
     /// A slot is being written (download or upload).
+    #[cfg(feature = "catalog-full")]
     pub busy: bool,
     /// Trusted signing keys: the built-in slots and the user's own keys
     /// (private catalogs).
     pub keys: Vec<TrustedKey>,
+}
+
+/// The active bank's catalog ([`CatalogStore::open`]); none without the
+/// feature `catalog-full`.
+#[cfg(feature = "catalog-full")]
+pub type ActiveBank = BankCatalog;
+/// The active bank's catalog ([`CatalogStore::open`]): none without the
+/// feature `catalog-full`.
+#[cfg(not(feature = "catalog-full"))]
+pub enum ActiveBank {}
+
+/// `map` as a map without bank slots and web tools (their sizes 0, every
+/// offset kept): the areas of an image without the feature `catalog-full`,
+/// whatever `hubdata` it runs on (a 4 MB S3 image on a table before 0.5.0).
+pub fn on_demand_map(mut map: HubdataMap) -> HubdataMap {
+    for a in [&mut map.bank_a, &mut map.bank_b, &mut map.web] {
+        a.size = 0;
+    }
+    map
 }
 
 impl CatalogStore {
@@ -257,7 +297,9 @@ impl CatalogStore {
         f: &mut dyn DataFlash,
         map: HubdataMap,
         keys: Vec<TrustedKey>,
-    ) -> io::Result<(CatalogStore, Option<BankCatalog>)> {
+    ) -> io::Result<(CatalogStore, Option<ActiveBank>)> {
+        #[cfg(not(feature = "catalog-full"))]
+        let map = on_demand_map(map);
         let st = map.catalog_state;
         let recs: Vec<Option<Record>> = (0..2).map(|i| Record::decode(f.map(st.offset + i * SECTOR, 68))).collect();
         let record = recs.iter().flatten().max_by_key(|r| r.seq).copied().unwrap_or_default();
@@ -266,11 +308,14 @@ impl CatalogStore {
             map,
             record,
             local,
+            #[cfg(feature = "catalog-full")]
             active: None,
             manifest: None,
             manifest_payload: &[],
             warnings: Vec::new(),
+            #[cfg(feature = "catalog-full")]
             inflater: miniz,
+            #[cfg(feature = "catalog-full")]
             busy: false,
             keys,
         };
@@ -283,10 +328,14 @@ impl CatalogStore {
                 Err(e) => s.warnings.push(format!("installed manifest: {e:?}")),
             }
         }
+        #[cfg(feature = "catalog-full")]
         let cat = s.open_active(f);
+        #[cfg(not(feature = "catalog-full"))]
+        let cat = None;
         Ok((s, cat))
     }
 
+    #[cfg(feature = "catalog-full")]
     #[inline(never)]
     fn open_active(&mut self, f: &dyn DataFlash) -> Option<BankCatalog> {
         let slot = self.record.active?;
@@ -312,6 +361,7 @@ impl CatalogStore {
         self.catalog(slot, bytes)
     }
 
+    #[cfg(feature = "catalog-full")]
     fn catalog(&mut self, slot: u8, bytes: &'static [u8]) -> Option<BankCatalog> {
         match BankCatalog::open(bytes, self.inflater) {
             Ok(c) => Some(c),
@@ -322,6 +372,7 @@ impl CatalogStore {
         }
     }
 
+    #[cfg(feature = "catalog-full")]
     /// The slot an install writes to.
     pub fn inactive_slot(&self) -> u8 {
         match self.record.active {
@@ -330,6 +381,7 @@ impl CatalogStore {
         }
     }
 
+    #[cfg(feature = "catalog-full")]
     /// Starts writing a bank into the inactive slot.
     #[inline(never)]
     pub fn begin_install(&mut self, expect_size: Option<u32>, expect_sha: Option<[u8; 32]>) -> Result<Install, String> {
@@ -353,6 +405,7 @@ impl CatalogStore {
         })
     }
 
+    #[cfg(feature = "catalog-full")]
     /// Ends an install without activating (failure, abort).
     pub fn end_install(&mut self) {
         self.busy = false;
@@ -367,6 +420,7 @@ impl CatalogStore {
         Ok(())
     }
 
+    #[cfg(feature = "catalog-full")]
     /// Makes a checked bank the active one (anti-rollback: its generation
     /// must not be lower than the last accepted one unless `force`).
     #[inline(never)]
@@ -442,6 +496,7 @@ impl CatalogStore {
         Ok(m)
     }
 
+    #[cfg(feature = "catalog-full")]
     /// No active bank any more (the catalog on demand): the record forgets
     /// it, the slots are free for a later install; anti-rollback stays.
     /// The bytes it took.
@@ -462,7 +517,11 @@ impl CatalogStore {
 
     /// Bytes the active bank takes (0: none).
     pub fn bank_bytes(&self) -> u32 {
-        if self.active.is_some() { self.record.size } else { 0 }
+        #[cfg(feature = "catalog-full")]
+        if self.active.is_some() {
+            return self.record.size;
+        }
+        0
     }
 
     /// Hash of shard `n` in the installed manifest (`None`: no manifest, an
@@ -475,16 +534,24 @@ impl CatalogStore {
     #[inline(never)]
     pub fn status(&self) -> J {
         let (used, half) = self.local.usage();
-        obj!({
-            "active_slot": self.record.active.map(|s| if s == 0 { "a" } else { "b" }),
-            "installed": self.active.as_ref().map(|c| obj!({
+        #[cfg(feature = "catalog-full")]
+        let (active_slot, installed, busy) = (
+            self.record.active.map(|s| if s == 0 { "a" } else { "b" }),
+            self.active.as_ref().map(|c| obj!({
                 "generation": c.generation, "catalog_date": c.version.0, "catalog_serial": c.version.1,
                 "definitions": c.definitions, "kid": c.kid.clone(), "size": self.record.size,
             })),
+            self.busy,
+        );
+        #[cfg(not(feature = "catalog-full"))]
+        let (active_slot, installed, busy) = (J::Null, J::Null, false);
+        obj!({
+            "active_slot": active_slot,
+            "installed": installed,
             "manifest": self.manifest.as_ref().map(manifest_json),
             "slot_size": self.map.bank_a.size,
             "local": obj!({"definitions": self.local.defs().len(), "used": used, "size": half}),
-            "busy": self.busy,
+            "busy": busy,
             "warnings": self.warnings.clone(),
         })
     }
@@ -513,6 +580,7 @@ pub fn bank_asset(m: &Manifest, slot_size: u32) -> Option<&zdef::sign::ManifestA
         .or_else(|| m.banks.iter().filter(fits).max_by_key(|b| (b.definitions, b.size)))
 }
 
+#[cfg(feature = "catalog-full")]
 /// Parses a bank's header only (for status of an unverified file).
 pub fn peek_header(bytes: &[u8]) -> Option<zdef::bank::Header> {
     Bank::parse(bytes).ok().map(|b| b.header)

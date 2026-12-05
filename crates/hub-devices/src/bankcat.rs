@@ -1,26 +1,32 @@
-//! Catalog over a signed bank read in place (spec 9.1): the hub
-//! memory-maps the active bank from `hubdata` and looks definitions up by
-//! the index keys of a fingerprint; only the block buffer, the inflater and
-//! the candidates' decoded definitions take heap (format 2 banks keep their
-//! string table in flash as well).
+//! Catalog over a signed bank read in place (spec 9.1; feature `bank`): the
+//! hub memory-maps the active bank from `hubdata` and looks definitions up
+//! by the index keys of a fingerprint; only the block buffer, the inflater
+//! and the candidates' decoded definitions take heap (format 2 banks keep
+//! their string table in flash as well).
 //!
 //! Fetched definitions (9.2, 9.3) are a [`FetchedCatalog`]: standalone CBOR
 //! with their index keys, decoded when a fingerprint asks for them.
 //! [`StoreCatalog`] combines both; resolution sees one catalog (9.5: "catalog
 //! bank = fetched cache").
 
+#[cfg(feature = "bank")]
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use serde_json::Value as J;
+#[cfg(feature = "bank")]
 use zdef::bank::{BLOCK_MAX, Bank, BankError, IndexEntry, Inflate, Strings};
 use zdef::codec::{DecodeOptions, peek_summary};
 use zdef::matching::{Identity, lookup_hashes};
 
 use crate::fingerprint::Fingerprint;
 use crate::model::{Definition, LayerSource};
-use crate::resolve::{Catalog, DefSummary};
-use crate::zdef_adapter::{adapt, zdef_fingerprint, zdef_gp_fingerprint};
+use crate::resolve::Catalog;
+#[cfg(feature = "bank")]
+use crate::resolve::DefSummary;
+#[cfg(feature = "bank")]
+use crate::zdef_adapter::adapt;
+use crate::zdef_adapter::{zdef_fingerprint, zdef_gp_fingerprint};
 
 /// A JSON object from `{"key": expression, …}` through `Value::from`:
 /// much less code than `serde_json::json!`, which serializes every value
@@ -42,6 +48,7 @@ pub fn fingerprint_keys(fp: &Fingerprint) -> Vec<u64> {
     }
 }
 
+#[cfg(feature = "bank")]
 /// Where a catalog definition comes from (API: which bank, which slot).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BankLocation {
@@ -51,9 +58,11 @@ pub struct BankLocation {
     pub slot: u8,
 }
 
+#[cfg(feature = "bank")]
 /// Makes an inflater (ROM `tinfl` on the S3, `miniz_oxide` elsewhere).
 pub type InflaterFactory = fn() -> Box<dyn Inflate + Send>;
 
+#[cfg(feature = "bank")]
 /// The working set of one lookup: inflater state and block buffer, ~15 KB
 /// that exist only while a lookup runs (no PSRAM on the dev board).
 struct Work {
@@ -61,6 +70,7 @@ struct Work {
     buf: Box<[u8; BLOCK_MAX]>,
 }
 
+#[cfg(feature = "bank")]
 /// A catalog over a bank in memory-mapped flash (or any `'static` bytes).
 pub struct BankCatalog {
     bank: Bank<'static>,
@@ -68,10 +78,12 @@ pub struct BankCatalog {
     inflater: InflaterFactory,
 }
 
+#[cfg(feature = "bank")]
 fn bank_err(e: BankError) -> String {
     format!("{e:?}")
 }
 
+#[cfg(feature = "bank")]
 impl BankCatalog {
     /// Opens a bank (layout checks; the signature is the store's job, done
     /// once when the bank is installed and at boot).
@@ -242,6 +254,7 @@ impl BankCatalog {
     }
 }
 
+#[cfg(feature = "bank")]
 impl Catalog for BankCatalog {
     fn candidates(&self, fp: &Fingerprint) -> Vec<Arc<Definition>> {
         self.locations(fp)
@@ -406,6 +419,7 @@ impl Catalog for FetchedCatalog {
 #[derive(Default)]
 pub struct StoreCatalog {
     /// Active bank.
+    #[cfg(feature = "bank")]
     pub bank: Option<BankCatalog>,
     /// Fetched definitions.
     pub fetched: FetchedCatalog,
@@ -416,6 +430,7 @@ pub struct StoreCatalog {
 impl Catalog for StoreCatalog {
     fn candidates(&self, fp: &Fingerprint) -> Vec<Arc<Definition>> {
         let mut v = self.builtin.candidates(fp);
+        #[cfg(feature = "bank")]
         if let Some(b) = &self.bank {
             v.extend(b.candidates(fp));
         }
@@ -424,10 +439,10 @@ impl Catalog for StoreCatalog {
     }
 
     fn get(&self, id: &str) -> Option<Arc<Definition>> {
-        self.fetched
-            .get(id)
-            .or_else(|| self.bank.as_ref().and_then(|b| b.get(id)))
-            .or_else(|| self.builtin.get(id))
+        let found = self.fetched.get(id);
+        #[cfg(feature = "bank")]
+        let found = found.or_else(|| self.bank.as_ref().and_then(|b| b.get(id)));
+        found.or_else(|| self.builtin.get(id))
     }
 
     fn all(&self) -> Vec<Arc<Definition>> {
@@ -436,6 +451,7 @@ impl Catalog for StoreCatalog {
         v
     }
 
+    #[cfg(feature = "bank")]
     fn list(&self, offset: usize, limit: usize, query: Option<&str>) -> (usize, Vec<DefSummary>) {
         let (mut total, mut out) = crate::resolve::list_defs(&self.all(), offset, limit, query);
         if let Some(b) = &self.bank {
@@ -453,8 +469,12 @@ impl Catalog for StoreCatalog {
     }
 
     fn status(&self) -> J {
+        #[cfg(feature = "bank")]
+        let bank = self.bank.as_ref().map(|b| b.status());
+        #[cfg(not(feature = "bank"))]
+        let bank = J::Null;
         obj!({
-            "bank": self.bank.as_ref().map(|b| b.status()),
+            "bank": bank,
             "fetched": obj!({"definitions": self.fetched.defs.len(), "bytes": self.fetched.bytes()}),
             "builtin": self.builtin.defs.len(),
         })

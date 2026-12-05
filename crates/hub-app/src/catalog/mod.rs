@@ -53,6 +53,7 @@ pub struct FetchSetup {
     pub stack: usize,
 }
 
+#[cfg(feature = "catalog-full")]
 use zdef::bank::{Bank, BankError};
 use zdef::sign::{Manifest, ManifestError, TrustedKey, key_id};
 
@@ -82,6 +83,7 @@ pub fn verify_manifest(cose: &[u8]) -> Result<Manifest, ManifestError> {
 
 /// Parses a bank and checks its body hash and header signature against the
 /// built-in keys.
+#[cfg(feature = "catalog-full")]
 pub fn verify_bank(bytes: &[u8]) -> Result<Bank<'_>, BankError> {
     let bank = Bank::parse(bytes)?;
     bank.verify(&trusted_keys())?;

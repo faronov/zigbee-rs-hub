@@ -25,6 +25,11 @@
 //! decides whether a bank is wanted at all: on demand the hub keeps only
 //! the definitions its devices use (and what else fits its cache), and a
 //! newer catalog refreshes the shards those came from (`stale`).
+//!
+//! A hub without bank slots or web tools area (the 4 MB `hubdata`; any
+//! `hubdata` in an image without the feature `catalog-full`, which builds
+//! none of their code) is on demand only: `wants` lists neither, an upload
+//! of either target and `catalog/mode/set` `full` answer `unsupported`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -38,14 +43,20 @@ use hub_devices::transport::ZigbeeTransport;
 use log::{info, warn};
 use serde_json::Value as J;
 use sha2::{Digest, Sha256};
+#[cfg(feature = "catalog-full")]
 use zdef::sign::ManifestAsset;
 
 use super::data::{AreaWriter, SharedFlash};
+#[cfg(feature = "catalog-full")]
 use super::local::record_len;
 use super::mode::{Mode, Profile};
 use super::state::{self, CatalogState};
-use super::store::{CatalogStore, Install, Installed, bank_asset};
-use super::web::{self, SharedWeb, WebInstall};
+use super::store::CatalogStore;
+#[cfg(feature = "catalog-full")]
+use super::store::{Install, Installed, bank_asset};
+use super::web::SharedWeb;
+#[cfg(feature = "catalog-full")]
+use super::web::{self, WebInstall};
 
 /// Default mirror of the catalog releases for clients (GitHub Pages).
 pub const DEFAULT_BASE: &str = "https://faronov.github.io/zigbee-rs-definitions/latest";
@@ -109,8 +120,10 @@ enum Upload {
     /// Manifest or shard into the scratch area.
     Scratch { target: &'static str, writer: AreaWriter, hash: Sha256, size: Option<u32> },
     /// Bank into the inactive slot.
+    #[cfg(feature = "catalog-full")]
     Bank(Install),
     /// Web tools into their area.
+    #[cfg(feature = "catalog-full")]
     Web(WebInstall),
 }
 
@@ -118,7 +131,9 @@ impl Upload {
     fn target(&self) -> &'static str {
         match self {
             Upload::Scratch { target, .. } => target,
+            #[cfg(feature = "catalog-full")]
             Upload::Bank(_) => "bank",
+            #[cfg(feature = "catalog-full")]
             Upload::Web(_) => "web",
         }
     }
@@ -126,10 +141,25 @@ impl Upload {
     fn written(&self) -> u32 {
         match self {
             Upload::Scratch { writer, .. } => writer.len(),
+            #[cfg(feature = "catalog-full")]
             Upload::Bank(i) => i.written(),
+            #[cfg(feature = "catalog-full")]
             Upload::Web(w) => w.written(),
         }
     }
+}
+
+/// The answer to an upload of `target` (`bank`, `web`) on a hub without
+/// its area: the same with and without the feature `catalog-full`.
+fn no_area(target: &str) -> ApiError {
+    err(
+        "unsupported",
+        if target == "bank" {
+            "this hub has no bank slots: the catalog is on demand only (upload the shards of the devices)"
+        } else {
+            "this hub has no web tools area: compile definitions with zdefc (or another client) and upload the CBOR"
+        },
+    )
 }
 
 /// The service, owned by the app thread.
@@ -139,6 +169,7 @@ pub struct CatalogService {
     pub store: CatalogStore,
     /// Settings.
     pub cfg: CatalogConfig,
+    #[cfg(feature = "catalog-full")]
     pub(crate) web: SharedWeb,
     upload: Option<Upload>,
     /// When the upload last advanced.
@@ -176,10 +207,12 @@ fn unhex32(s: &str) -> Option<[u8; 32]> {
     v?.try_into().ok()
 }
 
+#[cfg(feature = "catalog-full")]
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
+#[cfg(feature = "catalog-full")]
 fn asset_json(a: &ManifestAsset) -> J {
     obj!({"name": a.name.clone(), "size": a.size, "sha256": hex(&a.sha256)})
 }
@@ -282,12 +315,13 @@ impl CatalogService {
     pub fn new(
         flash: SharedFlash,
         store: CatalogStore,
-        mut cfg: CatalogConfig,
+        #[cfg_attr(not(feature = "catalog-full"), allow(unused_mut))] mut cfg: CatalogConfig,
         web: SharedWeb,
         mut profile: Profile,
         state: CatalogState,
         fetch: Option<super::FetchSetup>,
     ) -> Self {
+        #[cfg(feature = "catalog-full")]
         {
             let f = flash.lock().unwrap();
             if let Err(e) = web.load(&**f, store.map.web.offset, store.map.web.size) {
@@ -297,7 +331,9 @@ impl CatalogService {
         profile.slot_size = store.map.bank_a.size;
         // A hub that holds a bank keeps it, whatever its default (a board
         // without PSRAM that clients gave the full catalog before modes).
+        #[allow(unused_mut)]
         let mut config_dirty = false;
+        #[cfg(feature = "catalog-full")]
         if cfg.mode.is_none() && store.active.is_some() && profile.default_mode() == Mode::OnDemand {
             cfg.mode = Some(Mode::Full);
             config_dirty = true;
@@ -316,10 +352,13 @@ impl CatalogService {
         {
             profile.self_fetch = false;
         }
+        #[cfg(not(feature = "catalog-full"))]
+        let _ = web;
         Self {
             flash,
             store,
             cfg,
+            #[cfg(feature = "catalog-full")]
             web,
             upload: None,
             upload_at: 0,
@@ -361,6 +400,7 @@ impl CatalogService {
 
     /// The bank this hub wants from the installed manifest (`full` mode, a
     /// newer generation than the active one).
+    #[cfg(feature = "catalog-full")]
     pub(crate) fn wanted_bank(&self) -> Option<zdef::sign::ManifestAsset> {
         let m = self.store.manifest.as_ref()?;
         bank_asset(m, self.store.map.bank_a.size)
@@ -371,6 +411,7 @@ impl CatalogService {
 
     /// The web tools the installed manifest lists, when they fit and differ
     /// from the installed ones.
+    #[cfg(feature = "catalog-full")]
     pub(crate) fn wanted_web(&self) -> Option<zdef::sign::ManifestAsset> {
         self.store
             .manifest
@@ -383,6 +424,7 @@ impl CatalogService {
     }
 
     /// The installed web tools (`web_tools_updated`).
+    #[cfg(feature = "catalog-full")]
     pub(crate) fn web_installed(&self) -> J {
         let i = self.web.installed();
         obj!({"size": i.as_ref().map(|i| i.size()), "files": i.map(|i| i.files())})
@@ -394,7 +436,11 @@ impl CatalogService {
         if self.store.manifest.is_none() {
             return J::Null;
         }
-        obj!({"bank": self.wanted_bank().as_ref().map(asset_json), "web": self.wanted_web().as_ref().map(asset_json)})
+        #[cfg(feature = "catalog-full")]
+        let (bank, web) = (self.wanted_bank().as_ref().map(asset_json), self.wanted_web().as_ref().map(asset_json));
+        #[cfg(not(feature = "catalog-full"))]
+        let (bank, web) = (J::Null, J::Null);
+        obj!({"bank": bank, "web": web})
     }
 
     /// `[{device, shards, refused?, recheck?}]` for devices that resolve
@@ -453,10 +499,14 @@ impl CatalogService {
         s["wants"] = self.wants();
         s["missing"] = self.missing(hub);
         s["upload"] = self.upload.as_ref().map_or(J::Null, |u| obj!({"target": u.target(), "written": u.written()}));
-        s["web_tools"] = self.web.installed().map_or(
+        #[cfg(feature = "catalog-full")]
+        let web = self.web.installed().map_or(
             obj!({"installed": false}),
             |i| obj!({"installed": true, "size": i.size(), "sha256": hex(&i.sha256), "files": i.files()}),
         );
+        #[cfg(not(feature = "catalog-full"))]
+        let web = obj!({"installed": false});
+        s["web_tools"] = web;
         s["engine"] = hub.catalog().status();
         s["mode"] = self.mode_json();
         s["space"] = self.space_json();
@@ -487,6 +537,10 @@ impl CatalogService {
         }
         let data = &buf[..n];
         if offset == 0 {
+            // Before anything else: an upload of another target goes on.
+            if (target == "bank" && self.profile.slot_size == 0) || (target == "web" && self.store.map.web.size == 0) {
+                return Err(no_area(target));
+            }
             // Another target's upload that is still advancing belongs to
             // another client (or another task of the same page): refuse
             // rather than drop it; an idle one is taken over.
@@ -518,7 +572,9 @@ impl CatalogService {
                         writer.write(f, data)
                     }
                 }
+                #[cfg(feature = "catalog-full")]
                 Upload::Bank(i) => i.write(f, data),
+                #[cfg(feature = "catalog-full")]
                 Upload::Web(w) => w.write(f, data),
             }
         };
@@ -532,13 +588,20 @@ impl CatalogService {
 
     #[inline(never)]
     fn abort(&mut self) {
+        #[cfg(feature = "catalog-full")]
         if let Some(Upload::Bank(_)) = self.upload.take() {
             self.store.end_install();
+        }
+        #[cfg(not(feature = "catalog-full"))]
+        {
+            self.upload = None;
         }
     }
 
     #[inline(never)]
     fn begin(&mut self, target: &str, size: Option<u32>, sha: Option<[u8; 32]>) -> Result<(), ApiError> {
+        #[cfg(not(feature = "catalog-full"))]
+        let _ = sha;
         self.abort();
         let map = self.store.map;
         self.upload = Some(match target {
@@ -555,6 +618,7 @@ impl CatalogService {
                     size,
                 }
             }
+            #[cfg(feature = "catalog-full")]
             "bank" => {
                 if self.mode() != Mode::Full {
                     return Err(err(
@@ -582,6 +646,7 @@ impl CatalogService {
                 };
                 Upload::Bank(self.store.begin_install(size, sha).map_err(|e| err("busy", e))?)
             }
+            #[cfg(feature = "catalog-full")]
             "web" => {
                 // Code for the browser: only the bundle the signed manifest lists.
                 let listed = self.store.manifest.as_ref().and_then(|m| m.tools.iter().find(|t| t.name == web::ASSET));
@@ -606,7 +671,6 @@ impl CatalogService {
             return Err(err("invalid_value", format!("no {target} upload in progress")));
         }
         let up = self.upload.take().unwrap();
-        let force = req["force"].as_bool().unwrap_or(false);
         let vf = |e: String| err("verification_failed", e);
         match up {
             Upload::Scratch { target: "manifest", writer, size, .. } => {
@@ -630,6 +694,7 @@ impl CatalogService {
                 let bytes = self.flash.lock().unwrap().map(self.store.map.scratch.offset, writer.len());
                 self.install_shard(hub, n as u8, bytes, req["device"].as_str(), now)
             }
+            #[cfg(feature = "catalog-full")]
             Upload::Bank(ins) => {
                 let installed = {
                     let f = &**self.flash.lock().unwrap();
@@ -639,8 +704,9 @@ impl CatalogService {
                     self.store.end_install();
                     vf(e)
                 })?;
-                self.activate_bank(hub, ins, force, now).map_err(vf)
+                self.activate_bank(hub, ins, req["force"].as_bool().unwrap_or(false), now).map_err(vf)
             }
+            #[cfg(feature = "catalog-full")]
             Upload::Web(w) => {
                 {
                     let f = &mut **self.flash.lock().unwrap();
@@ -689,6 +755,7 @@ impl CatalogService {
 
     /// Activates a checked bank (an upload, the hub's own download) and
     /// re-resolves every device.
+    #[cfg(feature = "catalog-full")]
     #[inline(never)]
     pub(crate) fn activate_bank<T: ZigbeeTransport>(
         &mut self,
@@ -1005,14 +1072,16 @@ impl CatalogService {
         let (mut freed, mut kept) = (0, Vec::new());
         match want {
             Mode::Full => {
+                if self.profile.slot_size == 0 {
+                    return Err(err(
+                        "unsupported",
+                        "this hub has no room for the full catalog (no bank slots): on demand only",
+                    ));
+                }
                 if !self.profile.full_available(self.store.manifest.as_ref()) {
                     return Err(err(
                         "invalid_value",
-                        if self.profile.slot_size == 0 {
-                            "this hub has no room for the full catalog (no bank slots): on demand only"
-                        } else {
-                            "the catalog's bank does not fit this hub's bank slots: on demand only"
-                        },
+                        "the catalog's bank does not fit this hub's bank slots: on demand only",
                     ));
                 }
             }
@@ -1040,11 +1109,18 @@ impl CatalogService {
         Ok(r)
     }
 
+    /// No bank to drop without bank slots.
+    #[cfg(not(feature = "catalog-full"))]
+    fn drop_bank<T: ZigbeeTransport>(&mut self, _: &mut Hub<T>, _: Millis) -> Result<(u32, Vec<String>), ApiError> {
+        Ok((0, Vec::new()))
+    }
+
     /// On demand from full: the definitions the devices run from the bank
     /// become fetched ones (they keep working, also without Internet), then
     /// the bank goes. Refused, with nothing changed, when they do not fit
     /// next to the pinned fetched ones. The bytes freed and the definitions
     /// kept.
+    #[cfg(feature = "catalog-full")]
     #[inline(never)]
     fn drop_bank<T: ZigbeeTransport>(&mut self, hub: &mut Hub<T>, now: Millis) -> Result<(u32, Vec<String>), ApiError> {
         if self.store.busy || matches!(self.upload, Some(Upload::Bank(_))) {
