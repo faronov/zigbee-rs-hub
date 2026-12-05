@@ -10,6 +10,7 @@
 //! broker never grows the heap.
 
 use std::collections::VecDeque;
+use std::fmt;
 
 use crate::obj::Obj;
 use log::{info, warn};
@@ -100,10 +101,15 @@ enum Pending {
 pub struct Limits {
     /// Bytes of queued messages.
     pub queue_bytes: usize,
-    /// Largest `bridge/devices` with exposes (beyond it the exposes are
-    /// left out).
+    /// Largest `bridge/devices` with exposes. Beyond it the exposes are
+    /// left out and the list takes at most this or 1 KiB an entry,
+    /// whichever is more; beyond that it is not published.
     pub devices_bytes: usize,
 }
+
+/// What an entry of `bridge/devices` without exposes may take on average
+/// (~0.5–0.7 KB with ordinary names).
+const REDUCED_ENTRY_BYTES: usize = 1024;
 
 impl Default for Limits {
     fn default() -> Self {
@@ -642,7 +648,7 @@ impl Bridge {
                         if o.interview == "in_progress" && d.interview != "in_progress" && self.born
                         {
                             let l = Layout::of(&self.m, &d);
-                            let def = z2m::definition(&l);
+                            let def = z2m::definition(&l, z2m::Detail::Full);
                             self.bridge_event(
                                 "device_interview",
                                 Obj::new()
@@ -1194,7 +1200,10 @@ impl Bridge {
         }
         if self.devices_due.is_some_and(|t| self.now_ms >= t) {
             self.devices_due = None;
-            return Some(self.bridge_devices());
+            match self.bridge_devices() {
+                Some(m) => return Some(m),
+                None => self.stats.dropped += 1,
+            }
         }
         while !self.dirty.is_empty() {
             let id = self.dirty.remove(0);
@@ -1415,62 +1424,91 @@ impl Bridge {
             .j()
     }
 
-    /// `bridge/devices`: the coordinator, then every device; beyond
-    /// [`Limits::devices_bytes`] without the exposes.
-    fn bridge_devices(&self) -> Msg {
-        let topic = self.t("bridge/devices");
-        let render = |with_exposes: bool| -> Option<String> {
-            // About 1.2 KB per device with exposes: one allocation, not a
-            // doubling series (each step holds the old and the new copy).
-            let per = if with_exposes { 1280 } else { 512 };
-            let mut s = String::new();
-            s.try_reserve((self.m.devices.len() * per + 512).min(self.limits.devices_bytes + 2048))
-                .ok()?;
-            s.push('[');
-            let mut first = true;
-            let mut push = |s: &mut String, v: &J| -> Option<()> {
-                let t = v.to_string();
-                s.try_reserve(t.len() + 1).ok()?;
-                if !first {
-                    s.push(',');
-                }
-                first = false;
-                s.push_str(&t);
-                Some(())
+    /// `bridge/devices`: the coordinator, then every device; with the
+    /// exposes up to [`Limits::devices_bytes`], else without them (not
+    /// built) up to that or [`REDUCED_ENTRY_BYTES`] an entry, else not
+    /// published (the retained one stays: never a cut list or an empty
+    /// one). Its size is counted first, so the payload is one buffer of
+    /// exactly that size, reserved fallibly, written in place (no copy of
+    /// each device's JSON).
+    fn bridge_devices(&self) -> Option<Msg> {
+        let full = self.limits.devices_bytes;
+        let reduced = full.max((self.m.devices.len() + 1) * REDUCED_ENTRY_BYTES);
+        for (detail, cap) in [(z2m::Detail::Full, full), (z2m::Detail::Reduced, reduced)] {
+            let mut count = Capped {
+                n: 0,
+                cap,
+                out: None,
             };
-            if let Some(c) = &self.coordinator {
-                push(&mut s, &z2m::coordinator_device(c))?;
-            }
-            for (id, d) in &self.m.devices {
-                let Some(friendly) = self.names.get(id) else {
-                    continue;
-                };
-                let l = Layout::of(&self.m, d);
-                let mut v = z2m::bridge_device(&l, friendly);
-                if !with_exposes && let Some(def) = v["definition"].as_object_mut() {
-                    def.insert("exposes".into(), J::Array(Vec::new()));
+            if self.write_devices(detail, &mut count).is_ok() {
+                let mut out = String::new();
+                // Empty: exactly `count.n`.
+                if out.try_reserve(count.n).is_ok() {
+                    let mut w = Capped {
+                        n: 0,
+                        cap: count.n,
+                        out: Some(out),
+                    };
+                    if self.write_devices(detail, &mut w).is_ok() {
+                        return Some(Msg {
+                            topic: self.t("bridge/devices"),
+                            payload: w.out.unwrap_or_default().into_bytes(),
+                            qos: 0,
+                            retain: true,
+                        });
+                    }
                 }
-                push(&mut s, &v)?;
-                if with_exposes && s.len() > self.limits.devices_bytes {
-                    return None;
-                }
             }
-            s.push(']');
-            Some(s)
-        };
-        let text = render(true).or_else(|| {
-            warn!(
-                "mqtt: bridge/devices over {} B: published without exposes",
-                self.limits.devices_bytes
-            );
-            render(false)
-        });
-        Msg {
-            topic,
-            payload: text.unwrap_or_else(|| "[]".into()).into_bytes(),
-            qos: 0,
-            retain: true,
+            if detail == z2m::Detail::Full {
+                warn!("mqtt: bridge/devices over {full} B: without exposes");
+            }
         }
+        warn!("mqtt: bridge/devices over {reduced} B or no memory: not published");
+        None
+    }
+
+    // One copy for both passes.
+    #[inline(never)]
+    fn write_devices(&self, detail: z2m::Detail, w: &mut dyn fmt::Write) -> fmt::Result {
+        w.write_str("[")?;
+        let mut first = true;
+        if let Some(c) = &self.coordinator {
+            write!(w, "{}", z2m::coordinator_device(c))?;
+            first = false;
+        }
+        for (id, d) in &self.m.devices {
+            let Some(friendly) = self.names.get(id) else {
+                continue;
+            };
+            if !first {
+                w.write_str(",")?;
+            }
+            first = false;
+            let l = Layout::of(&self.m, d);
+            write!(w, "{}", z2m::bridge_device(&l, friendly, detail))?;
+        }
+        w.write_str("]")
+    }
+}
+
+/// Counts what is written (`out` `None`) or writes it into `out`, whose
+/// capacity is reserved for it; fails past `cap` rather than growing.
+struct Capped {
+    n: usize,
+    cap: usize,
+    out: Option<String>,
+}
+
+impl fmt::Write for Capped {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        self.n += s.len();
+        if self.n > self.cap {
+            return Err(fmt::Error);
+        }
+        if let Some(o) = &mut self.out {
+            o.push_str(s);
+        }
+        Ok(())
     }
 }
 

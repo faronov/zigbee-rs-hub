@@ -973,8 +973,17 @@ pub fn device_type(d: &Device) -> &'static str {
     }
 }
 
+/// How much of a device `bridge/devices` describes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Detail {
+    /// Everything, `exposes` included.
+    Full,
+    /// `exposes` empty (not built): a list over its limit with them.
+    Reduced,
+}
+
 /// The `definition` of a device (`null` while it has no entities yet).
-pub fn definition(l: &Layout) -> J {
+pub fn definition(l: &Layout, detail: Detail) -> J {
     let d = l.dev;
     if d.interview == "in_progress" && l.feats.is_empty() {
         return J::Null;
@@ -998,7 +1007,13 @@ pub fn definition(l: &Layout) -> J {
         .with("model", model)
         .with("vendor", vendor)
         .with("description", description)
-        .with("exposes", exposes(l))
+        .with(
+            "exposes",
+            match detail {
+                Detail::Full => J::Array(exposes(l)),
+                Detail::Reduced => J::Array(Vec::new()),
+            },
+        )
         .with("options", J::Array(Vec::new()))
         .with("supports_ota", false)
         .with("source", source)
@@ -1006,7 +1021,7 @@ pub fn definition(l: &Layout) -> J {
 }
 
 /// One `bridge/devices` entry.
-pub fn bridge_device(l: &Layout, friendly: &str) -> J {
+pub fn bridge_device(l: &Layout, friendly: &str, detail: Detail) -> J {
     let d = l.dev;
     let done = d.interview != "in_progress";
     Obj::new()
@@ -1017,7 +1032,7 @@ pub fn bridge_device(l: &Layout, friendly: &str) -> J {
         .with("friendly_name", friendly)
         .with("disabled", d.disabled)
         .with("description", J::Null)
-        .with("definition", definition(l))
+        .with("definition", definition(l, detail))
         .with(
             "power_source",
             match d.power.as_str() {
