@@ -165,6 +165,37 @@ class StackCheckTests(unittest.TestCase):
         self.assertEqual(rc, 2)
         self.assertIn("not in the ELF", text)
 
+    def test_data_past_a_functions_symbol_size_is_no_code(self):
+        # objdump decodes the data after a function (a table of constants,
+        # no symbol of its own) as instructions under that function; one
+        # of them a call landing exactly on another function.
+        dis = """
+400d0000 <hub_ncp::driver::Client::call>:
+400d0000:	004136        	entry	a1, 112
+400d0003:	000005        	call8	400d0100 <hub_ncp::driver::Client::call_raw>
+400d0006:	f01d      	retw.n
+400d0010:	555555        	call4	400d0200 <zrh_gateway::hub::start_thread>
+
+400d0100 <hub_ncp::driver::Client::call_raw>:
+400d0100:	004136        	entry	a1, 64
+
+400d0200 <zrh_gateway::hub::start_thread>:
+400d0200:	19e136        	entry	a1, 0xcf0
+""".splitlines()
+        syms = [
+            "400d0000 l     F .flash.text\t00000008 _ZN7hub_ncp6driver6Client4call17h0000000000000000E",
+            "400d0100 l     F .flash.text\t00000003 _ZN7hub_ncp6driver6Client8call_raw17h0000000000000000E",
+            "400d0200 l     F .flash.text\t00000000 asm_without_size",
+            "3ffb0000 g     O .dram0.data\t00000010 SOME_DATA",
+        ]
+        sizes = sc.symbol_sizes(syms)
+        self.assertEqual(sizes, {0x400D0000: 8, 0x400D0100: 3})
+        call = 0x400D0000
+        self.assertEqual({sc.Graph.parse(dis, sizes).name[t] for t in sc.Graph.parse(dis, sizes).callees[call]},
+                         {"hub_ncp::driver::Client::call_raw"})
+        # Without the sizes (or with a size of 0: unknown) every line counts.
+        self.assertIn(0x400D0200, sc.Graph.parse(dis).callees[call])
+
     def test_task_spec(self):
         self.assertEqual(sc.parse_task("main=8192:main_task"), ("main", 8192, None, "main_task"))
         self.assertEqual(sc.parse_task("hub-start=0x3000/512:a::b"), ("hub-start", 0x3000, 512, "a::b"))

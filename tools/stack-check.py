@@ -31,6 +31,12 @@ Recursion counts one level.
 objdump prints some functions undecoded, as data, following the ELF's
 `.xt.prop` table (0.5.0's `Backend::ezsp` among them): the ELF is copied
 without `.xt.prop` and `.xt.lit` first (`objcopy`, found next to objdump).
+Without it objdump also decodes the data in the text section as
+instructions, under the symbol before it; a function's instructions end
+where its symbol's size (the ELF symbol table) does. (A table of `f64`
+constants after a `hub_ncp::driver::Client::call` decoded to a `call4`
+landing exactly on `zrh_gateway::hub::start_thread`: an edge from the
+console's path into the hub's start.)
 
     tools/stack-check.py <xtensa objdump> <elf> \\
         --task main=8192:main_task \\
@@ -51,6 +57,9 @@ import sys
 import tempfile
 
 FN = re.compile(r"^([0-9a-f]{8}) <(.+)>:$")
+# A function in `objdump -t`: address, size (flags and section between).
+SYM = re.compile(r"^([0-9a-f]{8}) .{6}F \S+\t([0-9a-f]{8}) ")
+ADDR = re.compile(r"^\s*([0-9a-f]+):")
 ENTRY = re.compile(r"\tentry\ta1, (0x[0-9a-f]+|\d+)$")
 CALL = re.compile(r"\tcall(?:0|4|8|12)\t([0-9a-f]{8}) <(.+)>$")
 L32R = re.compile(r"\tl32r\ta\d+, [0-9a-f]{8} <.*> \(([0-9a-f]{8}) <(.+)>\)$")
@@ -136,9 +145,13 @@ class Graph:
         self.by_name = {}
 
     @classmethod
-    def parse(cls, lines):
+    def parse(cls, lines, sizes=None):
+        """`sizes`: function start address -> its symbol's size; the lines
+        past it (data decoded as code) are not the function's."""
         g = cls()
+        sizes = sizes or {}
         funcs = []
+        end = None
         for line in lines:
             line = line.rstrip("\n")
             m = FN.match(line)
@@ -148,9 +161,14 @@ class Graph:
                 g.frame[cur] = 0
                 g.by_name.setdefault(m.group(2), []).append(cur)
                 funcs.append((cur, []))
+                end = cur + sizes[cur] if sizes.get(cur) else None
                 continue
             if not funcs:
                 continue
+            if end is not None:
+                m = ADDR.match(line)
+                if m and int(m.group(1), 16) >= end:
+                    continue
             m = INSN.match(line)
             if m:
                 funcs[-1][1].append((line, m.group(1), [x.strip() for x in (m.group(2) or "").split(",")]))
@@ -235,12 +253,26 @@ class Graph:
 
 
 def disassemble(objdump, elf):
+    """The disassembly's lines and the functions' sizes ([`symbol_sizes`])."""
     objcopy = objdump[: -len("objdump")] + "objcopy" if objdump.endswith("objdump") else "objcopy"
     with tempfile.TemporaryDirectory() as d:
         plain = os.path.join(d, "code.elf")
         subprocess.run([objcopy, "-R", ".xt.prop", "-R", ".xt.lit", elf, plain], check=True)
         out = subprocess.run([objdump, "-d", "-C", plain], check=True, capture_output=True, text=True).stdout
-    return out.splitlines()
+        syms = subprocess.run([objdump, "-t", plain], check=True, capture_output=True, text=True).stdout
+    return out.splitlines(), symbol_sizes(syms.splitlines())
+
+
+def symbol_sizes(lines):
+    """Function start address -> size from `objdump -t` (the largest of
+    the symbols at an address; 0, unknown, is left out)."""
+    sizes = {}
+    for line in lines:
+        m = SYM.match(line)
+        if m and int(m.group(2), 16):
+            a = int(m.group(1), 16)
+            sizes[a] = max(sizes.get(a, 0), int(m.group(2), 16))
+    return sizes
 
 
 def apply_dyn(g, dyn, dyn_if):
@@ -324,7 +356,8 @@ def main(argv=None):
     p.add_argument("--show", type=int, default=30, help="path entries shown")
     p.add_argument("--frames", type=int, default=0, help="also list the N largest frames")
     a = p.parse_args(argv)
-    g = Graph.parse(disassemble(a.objdump, a.elf))
+    lines, sizes = disassemble(a.objdump, a.elf)
+    g = Graph.parse(lines, sizes)
     rc = apply_dyn(g, a.dyn, a.dyn_if)
     if rc:
         return rc
