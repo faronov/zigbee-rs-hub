@@ -35,6 +35,7 @@ against the hub's own simulators.
 | `hmg01-plus` | safeboot-lite-4mb | `zrh-safeboot`: **keyless** (unchecked) | ZRHP: the zigbee-rs NCP 0.1.7 or later on the CC2652P7 (flashed first) | 🔵 simulated | online · local upload · USB |
 | `hmg01-plus-znp` | safeboot-lite-4mb | `zrh-safeboot`: **keyless** (unchecked) | ZNP: Koenkk's Z-Stack 3.x.0 coordinator on the CC2652P7 (as XZG leaves it) | 🟡 field-reported (0.5.0) | online · local upload · USB |
 | `zbbridge-pro` | safeboot-lite-4mb | `zrh-safeboot`: **keyless** (unchecked) | ZNP: a Z-Stack 3.x.0 coordinator with the bootloader on DIO_8 (Tasmota's build) on the CC2652P1F | ⚪ built | online · local upload · USB |
+| `avatto-gw90` | safeboot-16mb | `zrh-safeboot`: **keyless** (unchecked) | ZNP: the Z-Stack 3.x.0 coordinator the gateway ships on its CC2652P (a 20240710 build; bootloader on DIO_15) | ⚪ built | online · local upload · USB |
 | `slzb-06` (no release) | gateway16 | the hub app (uploads, no signature check) | ZRHP: the zigbee-rs NCP on the MG21 or MG24 | ⚪ built | local upload · USB |
 | ″ |  |  | EZSP: SMLIGHT's EmberZNet NCP on the MG21 or MG24 | 🔴 broken in 0.5.0 (by analysis), fixed in 0.6.0; ⚪ built |  |
 
@@ -106,6 +107,15 @@ against the hub's own simulators.
 - Local upload: an app file uploaded to the updater with the API token (web UI, Home Assistant, POST /upload); six quick resets or four crashes in a row start the updater.
 - USB: esptool: the app alone at its slot without an erase keeps settings and devices, the full image with an erase reinstalls everything.
 - Note: No USB bridge on the board: USB recovery needs a serial adapter on header J3.
+
+**`avatto-gw90`**
+
+- Updater: keyless: installs releases unchecked (SHA-256 only). The updater is written only by a USB install and never updated in the field: a unit keeps the updater of the release it was installed from. No released updater has the release key yet: every unit installed so far takes releases unchecked until its updater is reflashed over USB.
+- ZNP (TI Z-Stack 3.x.0) on the Z-Stack 3.x.0 coordinator the gateway ships on its CC2652P (a 20240710 build; bootloader on DIO_15): Z-Stack 3.x.0 MT; a build that reports no revision is refused. Evidence: built, new, untested: no unit has run it; pins from the vendor's open firmware (the HMG-01 Plus's wiring) (docs/avatto-gw90.md). Simulated by the hub's Z-Stack simulator (hub-znp), not TI's Z-Stack. NCP capabilities: build_revision: required: 20240710 or 20250321 recommended, older 3.x.0 builds run with a warning.
+- Online: the updater downloads the release from GitHub (Settings › Firmware, Home Assistant's update entity).
+- Local upload: an app file uploaded to the updater with the API token (web UI, Home Assistant, POST /upload); six quick resets or four crashes in a row start the updater.
+- USB: the web flasher (the full image, with an erase) or esptool; esptool writes the app alone at its slot without an erase, keeping settings and devices.
+- Note: The way back to the stock firmware is the full-flash backup made before the install (esptool write-flash 0x0, docs/avatto-gw90.md); the stock firmware is open source, nothing on the ESP32 side is factory data.
 
 **`slzb-06`**
 

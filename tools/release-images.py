@@ -24,7 +24,11 @@ it asks for) and then offers Improv Serial's Wi-Fi setup (`improv`). With --zbbp
 Bridge Pro (docs/zbbridge-pro.md; untested on hardware): `zrh-zbbp`, the lite edition's ZNP image with
 PSRAM support, on the same table with its own bootloader (a PSRAM build for chip revision 3) and
 updater (Wi-Fi only), listed by the web flasher with its manual steps (`web_install: false`: no USB
-bridge on the board, an adapter on its header). With --elf-archive, the ELFs the app images
+bridge on the board, an adapter on its header). With --gw90, the AVATTO GW90-TI (docs/avatto-gw90.md;
+untested on hardware): `zrh-gw90`, the lite edition's ZNP image with the full catalog's bank slots and the
+Zigbee OTA image store, on the classic ESP32 gateways' 16 MB safeboot table with its own bootloader (16 MB)
+and updater; a full flash image padded to 16 MB and its parts, installed by the web flasher like the HMG-01
+Plus's (`usb_erase`, after the backup; then Improv). With --elf-archive, the ELFs the app images
 were made from (`zigbee-rs-hub-<version>-elf.tar.zst`: a crash report's
 ELF SHA-256 names its file in ELF-SHA256SUMS, to decode its backtrace and
 core dump). Then `release-manifest.json` and `SHA256SUMS` for the GitHub
@@ -42,6 +46,8 @@ Web Tools (whose erase option would wipe the dongle's stock firmware).
     tools/release-images.py ... --boards lite     # the lite edition only (CI's dry run)
     tools/release-images.py ... --zbbp            # also the Zigbee Bridge Pro (built into target-zbbp/, its updater into target-safeboot-zbbp/)
     tools/release-images.py ... --boards zbbp     # the Zigbee Bridge Pro only (CI's dry run)
+    tools/release-images.py ... --gw90            # also the AVATTO GW90-TI (built into target-gw90/, its updater into target-safeboot-gw90/)
+    tools/release-images.py ... --boards gw90     # the AVATTO GW90-TI only (CI's dry run)
     tools/release-images.py ... --unsigned        # a release without a signature (hub-release.yml ALLOW_UNSIGNED)
 """
 
@@ -258,6 +264,28 @@ ZBBP = {"id": "zbbridge-pro", "firmware": "zrh-zbbp", "crate": "firmware/zbbp", 
         "hub's web UI or through Tasmota, docs/zbbridge-pro.md); SONOFF's own radio firmware is refused (it "
         "reports no build revision)"}
 ZBBP_HARDWARE_STATUS = "untested: no unit has run the hub; pins from Tasmota's template and flasher"
+
+
+# The AVATTO GW90-TI (docs/avatto-gw90.md): `zrh-gw90`, the lite edition's ZNP image with the full catalog's
+# bank slots and the Zigbee OTA image store, an untested board profile, on the classic ESP32 gateways' 16 MB
+# safeboot table (firmware/gw90/partitions.csv: the updater in `factory`, the hub in `ota_0` at 0x200000,
+# hubdata of 8 MiB) with a bootloader of its own (16 MB in its header) and its own updater (the HMG-01
+# Plus's, built with this board's profile: `zrh-gw90-` images for 16 MB; tools/build-hub-firmware.sh
+# --layout safeboot-gw90). Installed by the web flasher like the HMG-01 Plus's images (the full image at 0x0
+# with an erase, after the backup its page asks for; then Improv Serial): its USB bridge resets the ESP32 into
+# the ROM loader. hub-release.yml builds it into target-gw90/ (another sdkconfig than target-lite/'s).
+GW90_TARGET = "target-gw90"
+GW90_SAFEBOOT_TARGET = "target-safeboot-gw90"
+GW90_CSV = "firmware/gw90/partitions.csv"
+GW90_APP_PARTITION = "app"
+GW90_HEADER = {"chip": "esp32", "flash_mode": "dio", "flash_size": "16MB", "flash_freq": "40m"}
+GW90 = {"id": "avatto-gw90", "firmware": "zrh-gw90", "crate": "firmware/gw90",
+        "features": ["lite", "znp", "ota-store", "catalog-full"],
+        "title": "AVATTO GW90-TI (16 MB ESP32, CC2652P, PoE Ethernet): zigbee-rs hub on Z-Stack 3.x.0 "
+        "(untested on hardware)",
+        "radio": "the Z-Stack 3.x.0 ZNP coordinator the gateway ships on its CC2652P (a 20240710 build), kept as "
+        "it is; the hub's radio update writes builds whose bootloader pin is DIO_15, active low"}
+GW90_HARDWARE_STATUS = "untested: no unit has run the hub; pins from the vendor's open firmware"
 
 
 # esp_app_desc_t.version in an app image: after the 24-byte image header and the first segment's
@@ -748,16 +776,18 @@ def lite_bootloader(target: str = LITE_TARGET) -> Path:
     return found[0]
 
 
-def check_lite_app(image: bytes, firmware: str, version: str, min_rev_full: int = 0) -> None:
+def check_lite_app(image: bytes, firmware: str, version: str, min_rev_full: int = 0,
+                   flash: dict = LITE_HEADER) -> None:
     """A lite app image (or `zrh-safeboot`, the lite updater): its version, no tbr-hub marker, the
-    HMG-01 Plus's flash settings (`min_rev_full`: `zrh-zbbp`'s chip revision 3)."""
+    HMG-01 Plus's flash settings (`min_rev_full`: `zrh-zbbp`'s chip revision 3; `flash`: the GW90-TI's
+    16 MB)."""
     reported = app_version(image)
     if reported != f"{firmware}-{version}":
         raise ReleaseError(f"{firmware} reports {reported!r}, the release is {version}")
     if ANY_BUILD_MARKER.search(image):
         raise ReleaseError(f"the {firmware} image carries a tbr-hub build marker")
     header = image_header(image)
-    want = {**LITE_HEADER, "min_rev_full": min_rev_full, "hash_appended": True}
+    want = {**flash, "min_rev_full": min_rev_full, "hash_appended": True}
     if header != want:
         raise ReleaseError(f"{firmware} image header {header}, expected {want}")
 
@@ -1068,6 +1098,164 @@ def build_zbbp(version: str, out: Path, target: str = ZBBP_TARGET) -> tuple[dict
     return entry, (f"zrh-safeboot-{sb_version}-zbbp.elf", sb_elf)
 
 
+def check_gw90_sdkconfig(text: str) -> None:
+    """The GW90-TI's ESP-IDF build: no PSRAM (its in-package PSRAM's chip select is the radio's reset), no
+    TLS, 16 MB flash, a bootloader with app rollback, the setup access point's soft-AP."""
+    lines = set(text.splitlines())
+    if "CONFIG_SPIRAM=y" in lines:
+        raise ReleaseError("PSRAM support in the zrh-gw90 build (GPIO16, the PSRAM's chip select, is the radio's reset)")
+    for want in ("CONFIG_MBEDTLS_TLS_DISABLED=y", 'CONFIG_ESPTOOLPY_FLASHSIZE="16MB"',
+                 "CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y", "CONFIG_ESP_WIFI_SOFTAP_SUPPORT=y"):
+        if want not in lines:
+            raise ReleaseError(f"the zrh-gw90 build's sdkconfig lacks {want}")
+
+
+def gw90_bootloader(target: str = GW90_TARGET) -> Path:
+    """The bootloader of the GW90-TI's ESP-IDF build."""
+    for out in glob.glob(str(ROOT / target / "xtensa-esp32-espidf/release/build/esp-idf-sys-*/out")):
+        sdkconfig = Path(out, "sdkconfig")
+        boot = Path(out, "build/bootloader/bootloader.bin")
+        if boot.is_file() and sdkconfig.is_file() and 'CONFIG_APP_PROJECT_VER="zrh-gw90-' in sdkconfig.read_text():
+            check_gw90_sdkconfig(sdkconfig.read_text())
+            return boot
+    raise ReleaseError(f"no zrh-gw90 ESP-IDF bootloader in {target}/ (build firmware/gw90 first, see hub-release.yml)")
+
+
+def gw90_install_steps(full: str, parts: list[tuple[int, str]], app: str) -> list[str]:
+    """Shown by the web flasher with its erase-only install (docs/avatto-gw90.md has the whole procedure)."""
+    return [
+        "Untested on hardware: no AVATTO GW90-TI has run the hub yet. Follow docs/avatto-gw90.md (the backup, "
+        "the first boot, the way back to the stock firmware). esptool 5; esptool 4.x spells the commands with "
+        "underscores (read_flash, erase_flash, write_flash).",
+        "First, over USB (the gateway's USB port; esptool resets the ESP32 into its ROM loader through DTR/RTS): "
+        "back up the whole 16 MB flash twice and compare the copies (esptool --chip esp32 -p PORT -b 460800 "
+        "read-flash 0 ALL gw90-esp32-a.bin, then -b.bin; cmp, or fc /b on Windows); the backup holds the stock "
+        "firmware and its settings (Wi-Fi password, MQTT credentials: keep it private) and is the way back.",
+        f"Install: esptool --chip esp32 -p PORT erase-flash, then esptool --chip esp32 -p PORT -b 460800 "
+        f"write-flash 0x0 {full} (the whole 16 MB: bootloader, partition table, otadata, the updater and the "
+        "hub; or the parts: write-flash " + " ".join(f"0x{off:X} {name}" for off, name in parts) + ").",
+        "Updates keep the settings and the data: Settings › Firmware in the hub's web UI, or Home Assistant's "
+        "update entity (the hub reboots into its updater, which installs the release from GitHub or the "
+        f"uploaded app file, {app}).",
+        "First boot: console on the same port at 115200 8N1 (token prints the API token); the web UI is at "
+        "http://<address>/ once Ethernet (DHCP) or Wi-Fi (wifi set <ssid> <password>, Improv, or the setup access "
+        "point zrh-avatto-gw90-XXXX the hub opens after 30 s without a network) is up.",
+    ]
+
+
+def gw90_entry(version: str, full: dict, parts: dict[str, dict], app: dict, safeboot_version: str) -> dict:
+    """`parts`: the bootloader, partition_table, otadata and safeboot files."""
+    spec = GW90
+    offsets = sorted((f["offset"], f["name"]) for f in [*parts.values(), app])
+    return {
+        "id": spec["id"],
+        "title": spec["title"],
+        "product": "zigbee-rs-hub",
+        "firmware": spec["firmware"],
+        "edition": "lite",
+        "chip": "esp32",
+        "chip_family": "ESP32",
+        "flash_size": GW90_HEADER["flash_size"],
+        "layout": "safeboot-16mb",
+        "psram": None,
+        "features": spec["features"],
+        "experimental": True,
+        "hardware_status": GW90_HARDWARE_STATUS,
+        # As the HMG-01 Plus's: the full image with an erase only (the stock table, nvs and LittleFS must not
+        # stay), after the backup its page asks for; then Improv Serial's Wi-Fi setup.
+        "web_install": True,
+        "usb_erase": True,
+        "improv": {"firmware": spec["firmware"], "wait_time": 20},
+        "note": "The lite edition's ZNP image (docs/lite-edition.md, docs/avatto-gw90.md) for the AVATTO GW90-TI: "
+        "classic ESP32-D0WDR2-V3 (its in-package PSRAM unused: the no-PSRAM profile), 16 MB flash, LAN8720 "
+        "Ethernet with PoE or Wi-Fi, CC2652P radio. Untested on hardware. 16 MB safeboot layout: the updater "
+        "(1 984 KiB), one 6 MiB app slot, 8 MiB hubdata (the full catalog's bank slots and the web tools, the "
+        "Zigbee OTA image store); updates through the updater (it downloads the release; no TLS in the hub). "
+        f"No MQTT. Radio: {spec['radio']}.",
+        "connect": "The GW90-TI's USB port (the USB-serial bridge on UART0 of the ESP32); esptool's DTR/RTS reset "
+        "starts its ROM loader. PoE or USB power.",
+        "install_steps": gw90_install_steps(full["name"], offsets, app["name"]),
+        "radio": spec["radio"],
+        "app_version": f"{spec['firmware']}-{version}",
+        "safeboot_version": f"zrh-safeboot-{safeboot_version}",
+        "files": {
+            "full": {**full, "use": "after erase-flash, at 0x0: the whole 16 MB (bootloader, partition table, "
+                     "otadata, the updater, the app)"},
+            "bootloader": {**parts["bootloader"], "use": "the 16 MB build's (app rollback)"},
+            "partition_table": {**parts["partition_table"], "use": "the 16 MB safeboot table"},
+            "otadata": {**parts["otadata"], "partition": "otadata",
+                        "use": "a USB install: selects the hub's slot (ota_0), no trial"},
+            "safeboot": {**parts["safeboot"], "partition": SAFEBOOT_PARTITION,
+                         "use": "the updater for this board (factory slot)"},
+            "app": {**app, "partition": GW90_APP_PARTITION,
+                    "use": "ota_0; also the file the updater installs (an upload, or the online install)"},
+        },
+        "flash": ["full"],
+        "preserved": [],
+        "fw_update": None,
+    }
+
+
+def build_gw90(version: str, out: Path, target: str = GW90_TARGET) -> tuple[dict, tuple[str, Path]]:
+    """The GW90-TI's entry (`zrh-gw90`, built into `target`, target-gw90/ by default; its updater in
+    target-safeboot-gw90/) and the updater's ELF for the archive."""
+    spec = GW90
+    if cargo_version(f"{spec['crate']}/Cargo.toml") != version:
+        raise ReleaseError(f"{spec['crate']}/Cargo.toml is at {cargo_version(spec['crate'] + '/Cargo.toml')}, "
+                           f"the release is {version} (the hub images of one release share its version)")
+    size = GW90_HEADER["flash_size"]
+    parts = partitions(ROOT / GW90_CSV)
+    app_off, slot = parts[GW90_APP_PARTITION]
+    otadata_off, otadata_size = parts["otadata"]
+    sb_off, sb_slot = parts[SAFEBOOT_PARTITION]
+    fw = spec["firmware"]
+    stem = f"{fw}-{version}"
+    boot = out / f"{stem}-bootloader.bin"
+    boot.write_bytes(gw90_bootloader(target).read_bytes())
+    if {k: v for k, v in image_header(boot.read_bytes()).items() if k in GW90_HEADER} != GW90_HEADER:
+        raise ReleaseError(f"the zrh-gw90 bootloader's header {image_header(boot.read_bytes())}, expected {GW90_HEADER}")
+    table = out / f"{stem}-partitions.bin"
+    run("tools/make-partition-table.sh", GW90_CSV, str(table), size)
+    otadata = out / f"{stem}-otadata.bin"
+    otadata.write_bytes(otadata_ota0(otadata_size))
+    sb_version = cargo_version("firmware/safeboot/Cargo.toml")
+    safeboot = out / f"zrh-safeboot-{sb_version}-gw90.bin"
+    sb_elf = ROOT / GW90_SAFEBOOT_TARGET / LITE_SAFEBOOT_ELF
+    if not sb_elf.is_file():
+        raise ReleaseError(f"{sb_elf.relative_to(ROOT)} missing (tools/build-hub-firmware.sh --layout safeboot-gw90)")
+    image_env = {"CHIP": "esp32", "FLASH_SIZE": size, "FLASH_FREQ": GW90_HEADER["flash_freq"]}
+    run("tools/make-app-image.sh", "release", str(safeboot), "zrh-safeboot",
+        env={**image_env, "MAX_APP_BYTES": str(sb_slot), "TARGET_DIR": str(ROOT / GW90_SAFEBOOT_TARGET)})
+    check_lite_app(safeboot.read_bytes(), "zrh-safeboot", sb_version, flash=GW90_HEADER)
+    if app_build_time(safeboot.read_bytes()):
+        raise ReleaseError("zrh-safeboot (gw90) carries a build time: CONFIG_APP_COMPILE_TIME_DATE must stay off")
+    app = out / f"{stem}-app.bin"
+    full = out / f"{stem}-full.bin"
+    run("tools/make-app-image.sh", "release", str(app), fw,
+        env={**image_env, "MAX_APP_BYTES": str(slot), "TARGET_DIR": str(ROOT / target)})
+    check_lite_app(app.read_bytes(), fw, version, flash=GW90_HEADER)
+    # Padded to the flash size, as the lite images: the whole flash written, nothing of the stock firmware
+    # (its table, nvs, LittleFS in the new hubdata) left behind even without the erase.
+    pieces = [(0x1000, boot), (0x8000, table), (otadata_off, otadata), (sb_off, safeboot), (app_off, app)]
+    run("esptool", "--chip", "esp32", "merge-bin", "-o", str(full), "--flash-mode", "keep", "--flash-freq", "keep",
+        "--flash-size", "keep", "--pad-to-size", size,
+        *[x for off, piece in pieces for x in (hex(off), str(piece))])
+    data = full.read_bytes()
+    if len(data) != 16 * 1024 * 1024:
+        raise ReleaseError(f"{full.name}: {len(data)} B, not the 16 MB flash")
+    for off, piece in pieces:
+        if data[off:off + piece.stat().st_size] != piece.read_bytes():
+            raise ReleaseError(f"{fw}: {piece.name} differs inside {full.name}")
+    files = {"bootloader": file_entry(boot, 0x1000), "partition_table": file_entry(table, 0x8000),
+             "otadata": file_entry(otadata, otadata_off), "safeboot": file_entry(safeboot, sb_off)}
+    entry = gw90_entry(version, file_entry(full, 0), files, file_entry(app, app_off), sb_version)
+    elf = ROOT / target / "xtensa-esp32-espidf/release" / fw
+    entry["elf_sha256"] = check_elf(spec["id"], app.read_bytes(), elf)
+    entry["safeboot_elf_sha256"] = check_elf(spec["id"] + " updater", safeboot.read_bytes(), sb_elf)
+    entry[ELF_KEY] = (f"{fw}-{version}.elf", elf)
+    return entry, (f"zrh-safeboot-{sb_version}-gw90.elf", sb_elf)
+
+
 def zigbee_rs_rev() -> str:
     lock = (ROOT / "Cargo.lock").read_text()
     m = re.search(r'name = "zigbee-zrhp"\nversion = "[^"]+"\nsource = "git\+[^#]+#([0-9a-f]{40})"', lock)
@@ -1115,9 +1303,9 @@ def main() -> None:
     parser.add_argument("--date")
     parser.add_argument("--repository", default=os.environ.get("GITHUB_REPOSITORY", "faronov/zigbee-rs-hub"))
     parser.add_argument("--toolchain", default="{}")
-    parser.add_argument("--boards", choices=["all", "tbr", "donglem", "lite", "zbbp"], default="all",
+    parser.add_argument("--boards", choices=["all", "tbr", "donglem", "lite", "zbbp", "gw90"], default="all",
                         help="tbr: the S3 images and tbr-bridge; donglem: the SONOFF Dongle Max; lite: the lite "
-                        "edition only; zbbp: the Zigbee Bridge Pro only (default: all)")
+                        "edition only; zbbp: the Zigbee Bridge Pro only; gw90: the AVATTO GW90-TI only (default: all)")
     parser.add_argument("--elf-archive", action="store_true",
                         help="also zigbee-rs-hub-<version>-elf.tar.zst with the hub ELFs (zstd; mtime SOURCE_DATE_EPOCH)")
     parser.add_argument("--lite", action="store_true",
@@ -1130,6 +1318,11 @@ def main() -> None:
                         "tools/build-hub-firmware.sh --layout safeboot-zbbp)")
     parser.add_argument("--zbbp-target", default=ZBBP_TARGET,
                         help=f"the cargo target dir of the zrh-zbbp build (default {ZBBP_TARGET}/; ci.yml: target/)")
+    parser.add_argument("--gw90", action="store_true",
+                        help="also the AVATTO GW90-TI (zrh-gw90, built into target-gw90/; its updater, "
+                        "tools/build-hub-firmware.sh --layout safeboot-gw90)")
+    parser.add_argument("--gw90-target", default=GW90_TARGET,
+                        help=f"the cargo target dir of the zrh-gw90 build (default {GW90_TARGET}/; ci.yml: target/)")
     parser.add_argument("--unsigned", action="store_true",
                         help='mark the manifest "signature": "unsigned" (the release gets no release-manifest.json.sig)')
     args = parser.parse_args()
@@ -1137,6 +1330,7 @@ def main() -> None:
     donglem = args.boards in ("all", "donglem")
     lite = args.lite or args.boards == "lite"
     zbbp = args.zbbp or args.boards == "zbbp"
+    gw90 = args.gw90 or args.boards == "gw90"
     if args.list_elfs:
         for chip, elf in hub_elfs(tbr, donglem, args.zbbp_target if zbbp else None):
             print(chip, elf.relative_to(ROOT))
@@ -1179,6 +1373,11 @@ def main() -> None:
             zbbp_board, zbbp_updater = build_zbbp(args.version, out, args.zbbp_target)
             boards.append(zbbp_board)
             lite_elfs.append(zbbp_updater)
+            components["zrh-safeboot (updater)"] = cargo_version("firmware/safeboot/Cargo.toml")
+        if gw90:
+            gw90_board, gw90_updater = build_gw90(args.version, out, args.gw90_target)
+            boards.append(gw90_board)
+            lite_elfs.append(gw90_updater)
             components["zrh-safeboot (updater)"] = cargo_version("firmware/safeboot/Cargo.toml")
         elfs = [b.pop(ELF_KEY) for b in boards if ELF_KEY in b] + lite_elfs
         if tbr:

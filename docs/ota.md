@@ -52,7 +52,12 @@ the devices in one of two ways:
 | **Stream** (a connected client serves the image on demand) | yes | yes (the only way) |
 | **Store** (uploaded, kept on the hub) | yes: the inactive app slot (3 MiB) | no |
 
-The 4 MB images released up to 0.5.0 have no Zigbee OTA.
+The 4 MB images released up to 0.5.0 have no Zigbee OTA. The AVATTO
+GW90-TI's image (`zrh-gw90`: the lite edition's ZNP image with
+`ota-store`, [avatto-gw90.md](avatto-gw90.md)) streams and stores: its
+store is in its 16 MB table's `hubdata`, the 6 272 KiB after the
+catalog's areas (`hub_core::layout::HubdataMap` `ota_store`), kept
+through hub updates.
 
 ## Streaming
 

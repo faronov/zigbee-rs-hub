@@ -10,11 +10,13 @@
 //! | [`Layout::Safeboot4`] | 4 MB (N4R8, N4R2: the Thread BR board) | 832 KiB at 0x10000 | 2 944 KiB at 0xE0000 | 256 KiB at 0x3C0000 |
 //! | [`Layout::Safeboot8`] | 8 MB (N8R8, N16R8) | 1 MiB at 0x20000 | 4 MiB at 0x120000 | 2 944 KiB at 0x520000 |
 //! | [`Layout::Lite`] | 4 MB (classic ESP32: the lite edition, [`lite`]) | 896 KiB at 0x10000 (none on 0.5.0's interim table) | 2 880 KiB at 0xF0000 | 256 KiB at 0x3C0000 |
+//! | [`Layout::Safeboot16`] | 16 MB (classic ESP32: the AVATTO GW90-TI, [`safeboot16`]) | 1 984 KiB at 0x10000 | 6 MiB at 0x200000 | 8 MiB at 0x800000 |
 //!
 //! The tables are `firmware/hub/partitions-4mb.csv` and
-//! `partitions-8mb.csv`, and the lite edition's
+//! `partitions-8mb.csv`, the lite edition's
 //! `firmware/lite/partitions-safeboot.csv` (its install table) and 0.5.0's
-//! interim `partitions.csv`. A table that does not belong to the detected
+//! interim `partitions.csv`, and `firmware/gw90/partitions.csv`. A table
+//! that does not belong to the detected
 //! flash size is a fatal configuration error; any other table (the stock
 //! Thread BR table during bring-up, a table of 0.4.x) runs with the host
 //! store in RAM.
@@ -78,6 +80,8 @@ pub enum Layout {
     Safeboot8,
     /// The lite edition's 4 MB layout (either table of [`lite`]).
     Lite,
+    /// The classic ESP32 gateways' 16 MB safeboot layout ([`safeboot16`]).
+    Safeboot16,
     /// Neither (stock table, older layouts).
     Other,
 }
@@ -127,8 +131,9 @@ pub struct HubdataMap {
     /// records need more than [`Self::journal`] (192 KiB at 0x1B0000 on the
     /// 8 MB layout and the gateways' `files` window; none on 4 MB).
     pub journal_more: Area,
-    /// Zigbee device OTA images (docs/ota.md): the 8 MB map's last MiB,
-    /// after [`Self::journal_more`].
+    /// Zigbee device OTA images (docs/ota.md): from 0x1E0000, after
+    /// [`Self::journal_more`], to the partition's end (the 8 MB map's last
+    /// MiB; 6 272 KiB of the 16 MB table's 8 MiB).
     pub ota_store: Area,
 }
 
@@ -139,13 +144,16 @@ impl HubdataMap {
     ///
     /// | Size | Journal | Banks | Local | Web | OTA store |
     /// |---|---|---|---|---|---|
-    /// | ≥ 2 944 KiB (8 MB) | 128 KiB (+192 spare at 0x1B0000) | 2 × 576 KiB | 128 KiB | 256 KiB | 1 MiB at 0x1E0000 |
+    /// | ≥ 2 944 KiB (8 MB; the 16 MB table's 8 MiB) | 128 KiB (+192 spare at 0x1B0000) | 2 × 576 KiB | 128 KiB | 256 KiB | the rest from 0x1E0000 (1 MiB on 8 MB) |
     /// | ≥ 1 920 KiB (the gateways' `files` window) | 128 KiB (+192 spare) | 2 × 576 KiB | 128 KiB | 256 KiB | – |
     /// | ≥ 1 MiB (the Linux hub, `hubctl`; the 4 MB S3 before 0.5.0) | 128 KiB | 2 × 256 KiB | 64 KiB | 256 KiB | – |
     /// | ≥ 256 KiB (the 4 MB S3) | 128 KiB | – (on demand only) | 64 KiB | – | – |
     ///
     /// with catalog state 8, manifest 24 and scratch 32 KiB in each; `None`
-    /// below 256 KiB.
+    /// below 256 KiB. The first [`GATEWAY_HUBDATA`] bytes of the two larger
+    /// maps are the same, so the catalog may map that window alone (the
+    /// classic ESP32's 4 MB of data mappings hold no more next to the app's
+    /// constants).
     pub fn for_size(size: u32) -> Option<HubdataMap> {
         let (bank, local, web) = if size >= GATEWAY_HUBDATA {
             (576 * KIB, 128 * KIB, 256 * KIB)
@@ -169,7 +177,11 @@ impl HubdataMap {
         let local = area(local);
         let scratch = area(32 * KIB);
         let web = area(web);
-        let ota_store = if size >= HUBDATA_8MB { Area { offset: 0x1E_0000, size: 0x10_0000 } } else { Area { offset: size, size: 0 } };
+        let ota_store = if size >= HUBDATA_8MB {
+            Area { offset: GATEWAY_HUBDATA, size: (size - GATEWAY_HUBDATA) & !(4 * KIB - 1) }
+        } else {
+            Area { offset: size, size: 0 }
+        };
         let end = web.end();
         let room = if ota_store.size > 0 { ota_store.offset } else { size };
         let journal_more = Area { offset: end, size: room.saturating_sub(end) & !(4 * KIB - 1) };
@@ -299,6 +311,40 @@ pub mod lite {
     pub const HUBDATA_OFFSET: u32 = 0x3C_0000;
 }
 
+/// The classic ESP32 gateways' 16 MB safeboot table
+/// (`firmware/gw90/partitions.csv`: the AVATTO GW90-TI, no PSRAM;
+/// `docs/avatto-gw90.md`). The lite edition's front (`nvs` 20 KiB at
+/// 0x9000, `otadata` at 0xE000, the updater in `factory` at 0x10000), then
+/// room the 4 MB tables lack: an updater slot twice the lite one's, an app
+/// slot as large as the stock firmware's, and a `hubdata` of 8 MiB with
+/// the gateways' 1 920 KiB map (journal with its 192 KiB extension,
+/// converter banks, web tools) and the Zigbee OTA image store in the rest
+/// ([`super::HubdataMap::for_size`]).
+///
+/// | Partition | Offset | Size |
+/// |---|---|---|
+/// | `nvs` | 0x9000 | 20 KiB |
+/// | `otadata` | 0xE000 | 8 KiB |
+/// | updater (`factory`) | 0x10000 | 1 984 KiB |
+/// | app (`ota_0`) | 0x200000 | 6 MiB |
+/// | `hubdata` | 0x800000 | 8 MiB |
+pub mod safeboot16 {
+    /// The updater's slot (`factory`).
+    pub const SAFEBOOT_OFFSET: u32 = 0x1_0000;
+    /// Its size.
+    pub const SAFEBOOT_SIZE: u32 = 0x1F_0000;
+    /// The app slot (`ota_0`).
+    pub const APP_OFFSET: u32 = 0x20_0000;
+    /// Its size.
+    pub const APP_SIZE: u32 = 0x60_0000;
+    /// `hubdata`.
+    pub const HUBDATA_OFFSET: u32 = 0x80_0000;
+    /// Its size.
+    pub const HUBDATA_SIZE: u32 = 0x80_0000;
+    /// The flash it is for.
+    pub const FLASH: u32 = 16 * 1024 * 1024;
+}
+
 /// Result of the boot check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verdict {
@@ -332,12 +378,23 @@ pub enum Mismatch {
 /// Classify a table: `factory` (the updater) and `ota_0` (the hub), no
 /// `ota_1`, and a `hubdata` of the layout's size; or one of the lite
 /// edition's tables (its app at [`lite::APP_OFFSET`], in `factory` before
-/// the updater, in `ota_0` with it).
+/// the updater, in `ota_0` with it). The 16 MB table is told from the 8 MB
+/// one (which it would also pass) by its slots' places.
 pub fn layout(parts: &[Part<'_>]) -> Layout {
     let app = |st: u8| parts.iter().find(|p| p.app && p.subtype == st);
     let data = |label: &str| parts.iter().find(|p| !p.app && p.label == label).map_or(0, |p| p.size);
     let otadata = parts.iter().any(|p| !p.app && p.subtype == 0x00 && p.label == "otadata");
     match (app(subtype::FACTORY), app(subtype::OTA_0), app(subtype::OTA_1)) {
+        (Some(f), Some(a), None)
+            if otadata
+                && f.offset == safeboot16::SAFEBOOT_OFFSET
+                && f.size >= safeboot16::SAFEBOOT_SIZE
+                && a.offset == safeboot16::APP_OFFSET
+                && a.size >= safeboot16::APP_SIZE
+                && data("hubdata") >= safeboot16::HUBDATA_SIZE =>
+        {
+            Layout::Safeboot16
+        }
         (Some(f), Some(a), None) if otadata && f.size >= SAFEBOOT_8MB && a.size >= APP_8MB && data("hubdata") >= HUBDATA_8MB => {
             Layout::Safeboot8
         }
@@ -366,6 +423,7 @@ pub fn check(flash_size: u32, parts: &[Part<'_>]) -> Verdict {
         return Verdict::Fatal(Mismatch::BeyondFlash);
     }
     match (layout(parts), flash_size >= 8 * 1024 * 1024) {
+        (Layout::Safeboot16, _) if flash_size >= safeboot16::FLASH => Verdict::Ok(Layout::Safeboot16),
         (Layout::Safeboot8, true) => Verdict::Ok(Layout::Safeboot8),
         (Layout::Safeboot4, false) => Verdict::Ok(Layout::Safeboot4),
         (Layout::Lite, false) => Verdict::Ok(Layout::Lite),
@@ -434,12 +492,56 @@ mod tests {
     ];
     const MB4: u32 = 4 << 20;
     const MB8: u32 = 8 << 20;
+    const MB16: u32 = 16 << 20;
+    // firmware/gw90/partitions.csv.
+    const GW16: [Part<'static>; 5] = [
+        data("nvs", 0x9000, 0x5000),
+        ota("otadata", 0xE000, 0x2000),
+        app("safeboot", subtype::FACTORY, safeboot16::SAFEBOOT_OFFSET, safeboot16::SAFEBOOT_SIZE),
+        app("app", subtype::OTA_0, safeboot16::APP_OFFSET, safeboot16::APP_SIZE),
+        data("hubdata", safeboot16::HUBDATA_OFFSET, safeboot16::HUBDATA_SIZE),
+    ];
+
+    #[test]
+    fn the_16mb_table_is_its_own_layout_on_16mb_only() {
+        assert_eq!(check(MB16, &GW16), Verdict::Ok(Layout::Safeboot16));
+        assert_eq!(check(MB8, &GW16), Verdict::Fatal(Mismatch::BeyondFlash));
+        // It would pass for the 8 MB layout but for its slots' places.
+        let mut moved = GW16;
+        moved[3].offset = 0x21_0000;
+        assert_eq!(layout(&moved), Layout::Safeboot8);
+        assert_eq!(check(MB16, &SB8), Verdict::Ok(Layout::Safeboot8));
+        // The stock GW90 table (A/B app slots, LittleFS): not a hub layout.
+        let stock = [
+            data("nvs", 0x9000, 0x5000),
+            ota("otadata", 0xE000, 0x2000),
+            app("app0", subtype::OTA_0, 0x1_0000, 0x60_0000),
+            app("app1", subtype::OTA_1, 0x61_0000, 0x60_0000),
+            data("spiffs", 0xC1_0000, 0x3F_0000),
+        ];
+        assert_eq!(check(MB16, &stock), Verdict::Foreign);
+        // The lite table's front, slots in order, hubdata ends the flash.
+        let mut end = 0x9000;
+        for p in GW16 {
+            assert!(p.offset >= end, "{} overlaps", p.label);
+            assert_eq!(p.offset % if p.app { 0x1_0000 } else { 0x1000 }, 0, "{}", p.label);
+            end = p.offset + p.size;
+        }
+        assert_eq!(end, MB16);
+        assert_eq!(safeboot16::SAFEBOOT_OFFSET + safeboot16::SAFEBOOT_SIZE, safeboot16::APP_OFFSET);
+        assert_eq!(safeboot16::APP_OFFSET + safeboot16::APP_SIZE, safeboot16::HUBDATA_OFFSET);
+        assert_eq!((GW16[0], GW16[1]), (LITE_SAFEBOOT[0], LITE_SAFEBOOT[1]));
+    }
 
     #[test]
     fn hubdata_maps_are_contiguous_sector_aligned_and_fit() {
-        for (size, bank, local) in
-            [(HUBDATA_4MB, 0, 64 * KIB), (1024 * KIB, 256 * KIB, 64 * KIB), (GATEWAY_HUBDATA, 576 * KIB, 128 * KIB), (HUBDATA_8MB, 576 * KIB, 128 * KIB)]
-        {
+        for (size, bank, local) in [
+            (HUBDATA_4MB, 0, 64 * KIB),
+            (1024 * KIB, 256 * KIB, 64 * KIB),
+            (GATEWAY_HUBDATA, 576 * KIB, 128 * KIB),
+            (HUBDATA_8MB, 576 * KIB, 128 * KIB),
+            (safeboot16::HUBDATA_SIZE, 576 * KIB, 128 * KIB),
+        ] {
             let m = HubdataMap::for_size(size).unwrap();
             assert_eq!(m.journal, Area { offset: 0, size: 128 * KIB }, "journal stays at the start");
             assert_eq!((m.bank_a.size, m.bank_b.size, m.local.size), (bank, bank, local));
@@ -467,6 +569,12 @@ mod tests {
         assert_eq!((m8.web, m8.journal_more), (gw.web, gw.journal_more));
         assert_eq!(m8.ota_store, Area { offset: 0x1E_0000, size: 0x10_0000 });
         assert_eq!(m8.ota_store.end(), HUBDATA_8MB);
+        // The 16 MB table's 8 MiB: the same areas up to 0x1E0000, the OTA
+        // image store in the rest.
+        let m16 = HubdataMap::for_size(safeboot16::HUBDATA_SIZE).unwrap();
+        assert_eq!((m16.bank_a, m16.bank_b, m16.local, m16.web, m16.journal_more), (gw.bank_a, gw.bank_b, gw.local, gw.web, gw.journal_more));
+        assert_eq!(m16.ota_store, Area { offset: GATEWAY_HUBDATA, size: safeboot16::HUBDATA_SIZE - GATEWAY_HUBDATA });
+        assert_eq!(m16.ota_store.size, 6272 * KIB);
         assert_eq!(HubdataMap::for_size(HUBDATA_4MB - 1), None);
     }
 
@@ -531,6 +639,7 @@ mod tests {
             (include_str!("../../../firmware/hub/partitions-8mb.csv"), MB8, Layout::Safeboot8),
             (include_str!("../../../firmware/lite/partitions.csv"), MB4, Layout::Lite),
             (include_str!("../../../firmware/lite/partitions-safeboot.csv"), MB4, Layout::Lite),
+            (include_str!("../../../firmware/gw90/partitions.csv"), MB16, Layout::Safeboot16),
         ] {
             let rows = parse(csv);
             let parts: std::vec::Vec<Part<'_>> =

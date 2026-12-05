@@ -15,8 +15,10 @@
 # `--layout safeboot-lite` (not in `all`) builds the updater for the lite
 # edition's classic ESP32 there too (xtensa-esp32-espidf: the HMG-01 Plus's);
 # `--layout safeboot-zbbp` the Zigbee Bridge Pro's (feature board-zbbp),
-# kept as target-safeboot-zbbp/xtensa-esp32-espidf/release/zrh-safeboot
-# (build it before safeboot-lite: both leave their ELF in target-safeboot).
+# kept as target-safeboot-zbbp/xtensa-esp32-espidf/release/zrh-safeboot,
+# `--layout safeboot-gw90` the AVATTO GW90-TI's (feature board-gw90), kept
+# as target-safeboot-gw90/xtensa-esp32-espidf/release/zrh-safeboot (build
+# both before safeboot-lite: all three leave their ELF in target-safeboot).
 # One cargo target dir per PSRAM mode; the 8 MB
 # ELFs are kept as target-8mb[-devtools][-opi]/xtensa-esp32s3-espidf/release/tbr-hub,
 # where make-app-image.sh (TARGET_DIR) and release-images.py read them; the
@@ -25,7 +27,7 @@
 # has no `coredump` partition: no core dump writer), so ESP-IDF is built
 # twice per target dir: for the 8 MB images, then again (in place, the
 # Rust crates that do not use it kept) for the 4 MB ones.
-#   tools/build-hub-firmware.sh [--layout all|4mb|8mb|devtools|safeboot|safeboot-lite|safeboot-zbbp] [--psram all|quad|octal] [cargo args]
+#   tools/build-hub-firmware.sh [--layout all|4mb|8mb|devtools|safeboot|safeboot-lite|safeboot-zbbp|safeboot-gw90] [--psram all|quad|octal] [cargo args]
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 layout=all
@@ -42,14 +44,14 @@ while [ "$#" -gt 0 ]; do
       shift 2
       ;;
     --help)
-      echo "usage: $0 [--layout all|4mb|8mb|devtools|safeboot|safeboot-lite|safeboot-zbbp] [--psram all|quad|octal] [cargo args]"
+      echo "usage: $0 [--layout all|4mb|8mb|devtools|safeboot|safeboot-lite|safeboot-zbbp|safeboot-gw90] [--psram all|quad|octal] [cargo args]"
       exit 0
       ;;
     --) shift; cargo_args+=("$@"); break ;;
     *) cargo_args+=("$1"); shift ;;
   esac
 done
-case "$layout" in all|4mb|8mb|devtools|safeboot|safeboot-lite|safeboot-zbbp) ;; *) echo "error: unknown layout: $layout" >&2; exit 2 ;; esac
+case "$layout" in all|4mb|8mb|devtools|safeboot|safeboot-lite|safeboot-zbbp|safeboot-gw90) ;; *) echo "error: unknown layout: $layout" >&2; exit 2 ;; esac
 case "$psram_mode" in all|quad|octal) ;; *) echo "error: unknown PSRAM mode: $psram_mode" >&2; exit 2 ;; esac
 cd "$root/firmware/hub"
 elf=xtensa-esp32s3-espidf/release/tbr-hub
@@ -66,7 +68,7 @@ stash() {  # target dir to copy the ELF into
 }
 for psram in quad octal; do
   if [ "$psram_mode" != all ] && [ "$psram_mode" != "$psram" ]; then continue; fi
-  if [ "$layout" = safeboot-lite ] || [ "$layout" = safeboot-zbbp ]; then break; fi
+  case "$layout" in safeboot-lite|safeboot-zbbp|safeboot-gw90) break ;; esac
   sdk="firmware/bridge/sdkconfig.defaults;firmware/hub/sdkconfig.defaults"
   if [ "$psram" = octal ]; then
     sdk="$sdk;firmware/hub/sdkconfig.octal"
@@ -105,4 +107,10 @@ if [ "$layout" = safeboot-zbbp ]; then
   env -u ESP_IDF_SDKCONFIG_DEFAULTS MCU=esp32 CARGO_TARGET_DIR="$root/target-safeboot" cargo build --release --target xtensa-esp32-espidf --features board-zbbp ${cargo_args[@]+"${cargo_args[@]}"}
   target="$root/target-safeboot" elf=xtensa-esp32-espidf/release/zrh-safeboot
   stash "$root/target-safeboot-zbbp"
+fi
+if [ "$layout" = safeboot-gw90 ]; then
+  cd "$root/firmware/safeboot"
+  env -u ESP_IDF_SDKCONFIG_DEFAULTS MCU=esp32 CARGO_TARGET_DIR="$root/target-safeboot" cargo build --release --target xtensa-esp32-espidf --features board-gw90 ${cargo_args[@]+"${cargo_args[@]}"}
+  target="$root/target-safeboot" elf=xtensa-esp32-espidf/release/zrh-safeboot
+  stash "$root/target-safeboot-gw90"
 fi

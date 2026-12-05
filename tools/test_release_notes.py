@@ -153,6 +153,31 @@ class NotesTests(unittest.TestCase):
             else:
                 self.assertNotIn("## HamGeek HMG-01 Plus", text)
 
+    def test_the_gw90_gets_its_own_part_with_its_16_mb_files(self):
+        hmg = {"id": "hmg01-plus-znp", "firmware": "zrh-lite-znp", "edition": "lite", "radio": "z-stack", "files": {
+            "full": entry("zrh-lite-znp-0.5.0-full.bin", 0), "app": entry("zrh-lite-znp-0.5.0-app.bin", 0xF0000),
+            "bootloader": entry("zrh-lite-0.5.0-bootloader.bin", 0x1000),
+            "safeboot": entry("zrh-safeboot-0.1.0-lite.bin", 0x10000)}}
+        gw90 = {"id": "avatto-gw90", "firmware": "zrh-gw90", "edition": "lite", "web_install": True, "usb_erase": True,
+                "radio": "z-stack", "files": {
+                    "full": entry("zrh-gw90-0.5.0-full.bin", 0), "app": entry("zrh-gw90-0.5.0-app.bin", 0x200000),
+                    "bootloader": entry("zrh-gw90-0.5.0-bootloader.bin", 0x1000),
+                    "partition_table": entry("zrh-gw90-0.5.0-partitions.bin", 0x8000),
+                    "otadata": entry("zrh-gw90-0.5.0-otadata.bin", 0xE000),
+                    "safeboot": entry("zrh-safeboot-0.1.0-gw90.bin", 0x10000)}}
+        text = release_notes.notes({**MANIFEST, "boards": MANIFEST["boards"] + [hmg, gw90]}, CHANGELOG, require=True)
+        part = text[text.index("## AVATTO GW90-TI"):]
+        part = part[:part.find("\n`tbr-bridge")]
+        self.assertIn("untested on hardware", part.splitlines()[0])
+        for name in ("docs/avatto-gw90.md", "zrh-gw90-0.5.0-bootloader.bin` (0x1000)", "zrh-safeboot-0.1.0-gw90.bin` (0x10000)",
+                     "zrh-gw90-0.5.0-app.bin` (0x200000)", "read-flash 0 ALL gw90-esp32-a.bin", "erase-flash",
+                     "write-flash 0x0 zrh-gw90-0.5.0-full.bin"):
+            self.assertIn(name, part)
+        # Not in the S3 table, not with the HMG-01 Plus's shared parts, none of those in its part.
+        self.assertNotIn("zrh-gw90", text[:text.index("## HamGeek HMG-01 Plus")])
+        self.assertNotIn("zrh-gw90", text[text.index("## HamGeek HMG-01 Plus"):text.index("## AVATTO GW90-TI")])
+        self.assertNotIn("-lite.bin", part)
+
     def test_unsigned_release_says_so_before_its_changelog(self):
         text = release_notes.notes({**MANIFEST, "signature": "unsigned"}, CHANGELOG, require=True)
         self.assertIn("**Unsigned release:**", text)

@@ -11,6 +11,7 @@
 //! | [`SLZB_06`] (untested) | classic ESP32 | EFR32MG21/MG24 (EZSP), CC2652P/P7 (ZNP, later) | LAN8720 RMII Ethernet, Wi-Fi | UART0 (USB bridge) | 16 MB / none |
 //! | [`HMG01_PLUS`] (untested) | ESP32-WROOM-32 (D0WD-V3) | CC2652P7 (RF-BM-2652P4I, zigbee-rs ZRHP NCP) | LAN8720 RMII Ethernet, Wi-Fi | UART0 (CH340C) | 4 MB / none (lite edition) |
 //! | [`ZBBRIDGE_PRO`] (untested) | ESP32-D0WD-V3 | CC2652P1F (SM-031, Z-Stack ZNP) | Wi-Fi | UART0 (header J3, no USB bridge) | 4 MB / 2 MB on GPIO18/GPIO5 (lite edition's `zrh-zbbp`) |
+//! | [`AVATTO_GW90`] (untested) | ESP32-D0WDR2-V3 | CC2652P (Z-Stack ZNP) | LAN8720 RMII Ethernet (PoE), Wi-Fi | UART0 (USB bridge) | 16 MB / none usable (its in-package 2 MB PSRAM's chip select is the radio's reset line; `zrh-gw90`) |
 //!
 //! Sources: [`board`](crate::board) for the Thread BR board (`firmware/hub`
 //! still uses those constants directly). SONOFF Dongle Max (Dongle-M): the
@@ -50,7 +51,22 @@
 //! `CONFIG_D0WD_PSRAM_CLK_IO=5`, `CONFIG_D0WD_PSRAM_CS_IO=18`); the
 //! LEDs' colours, the RTC (a DS1302-type 3-wire chip on GPIO14/25/26, not
 //! I2C) and the stock radio firmware from Tasmota discussion #14419; the
-//! chips from the tester's photos. Not run on a unit.
+//! chips from the tester's photos. Not run on a unit. AVATTO GW90-TI (the
+//! UZG-01 design's pins on 16 MB flash): the vendor's open firmware,
+//! AVATTO-smart/avatto-gw90-firmware `src/config.h` (LAN8720 at address 0,
+//! MDC 23, MDIO 18, `ETH_CLOCK_GPIO17_OUT`, the PHY's reset GPIO5; radio
+//! RX 36, TX 4, reset 16, BSL 32 with `NEED_BSL_PIN` 15 and level 0;
+//! button 35; `MODE_SWITCH` 33; `LED_USB` (red) 12, `LED_PWR` (blue) 14)
+//! and `src/main.cpp` (`setup()`: reset and BSL lines idle high, the
+//! switch driven low for the radio's UART on the ESP32, the button read
+//! pressed low without a pull-up, the blue LED on when high; `initLan()`:
+//! GPIO5 low then high right before `ETH.begin()`), and yoziru's fork's
+//! `ARCHITECTURE.md` (ESP32-D0WDR2-V3 read from its eFuses, PSRAM left
+//! off for the radio's reset line, the stock 16 MB table); the in-package
+//! PSRAM's chip select GPIO16 from ESP-IDF v5.5.1 `esp_psram_impl_quad.c`
+//! (`D0WDR2_V3_PSRAM_CS_IO`); the owner's esptool report (D0WDR2-V3 rev
+//! v3.1, 16 MB) and the stock image's headers (DIO, 40 MHz, 16 MB). Not
+//! run on a unit.
 
 use core::fmt;
 
@@ -403,6 +419,12 @@ pub enum FlashLayout {
     /// (`firmware/safeboot`) at 0x10000, which 0.5.0's interim
     /// `partitions.csv` left free (its app slot at the same place).
     Lite4,
+    /// The classic ESP32 gateways' 16 MB safeboot table
+    /// (`hub_core::layout::safeboot16`, `firmware/gw90/partitions.csv`):
+    /// the updater (`firmware/safeboot`) 1 984 KiB at 0x10000, one 6 MiB
+    /// app slot at 0x200000 and `hubdata` of 8 MiB at 0x800000 (the
+    /// gateways' 1 920 KiB map, then the Zigbee OTA image store).
+    Safeboot16,
 }
 
 /// Memory of the host module.
@@ -702,8 +724,69 @@ pub const ZBBRIDGE_PRO: BoardProfile = BoardProfile {
     untested: true,
 };
 
+/// AVATTO GW90-TI: ESP32-D0WDR2-V3 (16 MB flash), LAN8720 Ethernet with
+/// PoE, a CC2652P running a Z-Stack ZNP coordinator, a USB bridge on
+/// UART0 (DTR/RTS reset). The UZG-01 design's pins, as the HMG-01 Plus's,
+/// on 16 MB: `zrh-gw90`, the lite edition's ZNP image on the 16 MB
+/// safeboot table (`docs/avatto-gw90.md`). Its in-package 2 MB PSRAM is
+/// not usable: ESP-IDF selects it with GPIO16 (its clock is the flash's
+/// GPIO6), and GPIO16 is the radio's reset here, so the image is a
+/// no-PSRAM build and the profile has `psram: 0` (GPIO16 free). **Untested**:
+/// the pins of the vendor's open firmware (module docs), no unit has run
+/// the hub.
+pub const AVATTO_GW90: BoardProfile = BoardProfile {
+    id: "avatto-gw90",
+    name: "AVATTO GW90-TI (untested)",
+    host: HostChip::Esp32,
+    ncp: NcpChip::Cc2652,
+    uart: NcpUart {
+        port: 1,
+        // `CC2652P_TXD` 4 (ESP32 TX → radio RX), `CC2652P_RXD` 36 (input
+        // only, pulled on the board); `Serial2.begin(115200, SERIAL_8N1)`,
+        // no flow control.
+        tx: 4,
+        rx: 36,
+        rts: None,
+        cts: None,
+        line: LineSpec { baud: 115_200, flow: false },
+        fallback: None,
+    },
+    control: NcpControl {
+        // `CC2652P_RST`: idle high, the radio's nRESET (low = in reset).
+        reset: Some(Output::low(16)),
+        reset_ms: 100,
+        // `CC2652P_FLASH` to the CCFG's backdoor: `NEED_BSL_PIN` 15,
+        // `NEED_BSL_LEVEL` 0 (Koenkk's coordinator builds).
+        loader: NcpLoader::TiRom { boot: Output::low(32), dio: 15, hold_ms: 200 },
+    },
+    ethernet: Ethernet::Rmii {
+        phy: Phy::Lan8720,
+        mdc: 23,
+        mdio: 18,
+        // The ESP32's APLL out on GPIO17 (`ETH_CLOCK_GPIO17_OUT`).
+        clock: RmiiClock::OutGpio17,
+        // The LAN8720's reset: low, then high right before the EMAC starts
+        // (`eth::install`, as the vendor's `initLan()`), at every boot.
+        power: Some(Output::high(5)),
+        phy_addr: 0,
+    },
+    // `LED_PWR`, the blue LED, on when high. `LED_USB` (red) on GPIO12, the
+    // MTDI strap, is not driven.
+    led: Led::Single { led: Output::high(14) },
+    // `BTN`: pressed low, the board's pull-up (GPIO35 has none).
+    button: Some(Input { gpio: 35, active_low: true, pull_up: false }),
+    console: Console::Uart0,
+    memory: Memory { flash: 16 * MIB, psram: 0, psram_pins: None, layout: FlashLayout::Safeboot16 },
+    pta: false,
+    // `MODE_SWITCH`: low = the radio's UART to the ESP32 (high: to the USB
+    // bridge, the stock firmware's USB mode).
+    uart_mux: Some(Output::low(33)),
+    buzzer: None,
+    untested: true,
+};
+
 /// All profiles.
-pub const ALL: [&BoardProfile; 5] = [&THREAD_BR, &DONGLE_M, &SLZB_06, &HMG01_PLUS, &ZBBRIDGE_PRO];
+pub const ALL: [&BoardProfile; 6] = [&THREAD_BR, &DONGLE_M, &SLZB_06, &HMG01_PLUS, &ZBBRIDGE_PRO, &AVATTO_GW90];
 
 /// Look a profile up by [`BoardProfile::id`].
 pub fn by_id(id: &str) -> Option<&'static BoardProfile> {
@@ -1131,6 +1214,72 @@ mod tests {
         assert_eq!(d.apply("tx=17"), Err(OverrideError::Wiring(Issue::Conflict(17))));
         assert_eq!(d.apply("tx=36 rx=4"), Err(OverrideError::Wiring(Issue::NotOutput(36))));
         assert_eq!(d, HMG01_PLUS);
+    }
+
+    /// The GW90-TI's pins are the `#define`s of the vendor's `config.h`
+    /// (the profile's source; `setup()` in `main.cpp` gives the levels).
+    /// No PSRAM in its profile: the D0WDR2-V3's in-package PSRAM is
+    /// selected with GPIO16, this board's radio reset.
+    #[test]
+    fn the_gw90_has_the_vendors_pins() {
+        const CONFIG_H: &str = "\
+            #define ETH_POWER_PIN_ALTERNATIVE_1   5\n\
+            #define ETH_ADDR_1                    0\n\
+            #define ETH_MDC_PIN_1                 23\n\
+            #define ETH_MDIO_PIN_1                18\n\
+            #define CC2652P_RST                   16\n\
+            #define CC2652P_FLASH                 32\n\
+            #define CC2652P_RXD                   36\n\
+            #define CC2652P_TXD                   4\n\
+            #define BTN                           35\n\
+            #define MODE_SWITCH                   33\n\
+            #define NEED_BSL_PIN 15\n\
+            #define NEED_BSL_LEVEL 0\n";
+        let def = |name: &str| -> u8 {
+            CONFIG_H
+                .lines()
+                .find_map(|l| l.trim().strip_prefix("#define ")?.strip_prefix(name)?.trim().parse().ok())
+                .expect(name)
+        };
+        let p = AVATTO_GW90;
+        assert!(p.untested && p.check().is_ok());
+        assert_eq!((p.uart.tx, p.uart.rx, p.uart.line), (def("CC2652P_TXD"), def("CC2652P_RXD"), LineSpec { baud: 115_200, flow: false }));
+        assert_eq!(p.control.reset, Some(Output::low(def("CC2652P_RST"))));
+        assert_eq!(
+            p.control.loader,
+            NcpLoader::TiRom { boot: Output::low(def("CC2652P_FLASH")), dio: def("NEED_BSL_PIN"), hold_ms: 200 }
+        );
+        assert_eq!(def("NEED_BSL_LEVEL"), u8::from(p.control.ti_backdoor().unwrap().active_high));
+        assert_eq!(
+            p.ethernet,
+            Ethernet::Rmii {
+                phy: Phy::Lan8720,
+                mdc: def("ETH_MDC_PIN_1"),
+                mdio: def("ETH_MDIO_PIN_1"),
+                clock: RmiiClock::OutGpio17,
+                power: Some(Output::high(def("ETH_POWER_PIN_ALTERNATIVE_1"))),
+                phy_addr: def("ETH_ADDR_1"),
+            }
+        );
+        assert_eq!(p.button, Some(Input { gpio: def("BTN"), active_low: true, pull_up: false }));
+        assert_eq!(p.uart_mux, Some(Output::low(def("MODE_SWITCH"))));
+        // `LED_PWR` (blue, GPIO14) only: `LED_USB` sits on the MTDI strap.
+        assert_eq!(p.led, Led::Single { led: Output::high(14) });
+        assert!(p.straps().all(|s| !matches!(s, Strap::FlashVoltage(_))));
+        // 16 MB, the 16 MB safeboot table, no usable PSRAM: GPIO16 is free
+        // for the radio's reset (the Dongle Max's in-package PSRAM holds it).
+        assert_eq!((p.memory.flash, p.memory.psram, p.memory.layout), (16 * MIB, 0, FlashLayout::Safeboot16));
+        assert!(!p.is_reserved(16) && !p.is_reserved(17) && DONGLE_M.is_reserved(16));
+        // The UZG-01 design: the HMG-01 Plus's wiring on another module.
+        assert_eq!((p.uart, p.control, p.ethernet, p.led, p.button, p.uart_mux), (
+            HMG01_PLUS.uart,
+            HMG01_PLUS.control,
+            HMG01_PLUS.ethernet,
+            HMG01_PLUS.led,
+            HMG01_PLUS.button,
+            HMG01_PLUS.uart_mux
+        ));
+        assert_eq!(by_id("avatto-gw90"), Some(&AVATTO_GW90));
     }
 
     #[test]

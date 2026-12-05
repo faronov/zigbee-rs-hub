@@ -4,8 +4,9 @@
 The notes are the release's section of CHANGELOG.md (`## X.Y.Z`; a
 pre-release X.Y.Z-rc.N uses its own section if there is one, else X.Y.Z's),
 then the install part generated from release-manifest.json: the asset table,
-the esptool commands, when the release has them, the SONOFF Dongle Max
-and the HMG-01 Plus (lite edition) parts, and the Home Assistant
+the esptool commands, when the release has them, the SONOFF Dongle Max,
+the HMG-01 Plus (lite edition), Zigbee Bridge Pro and AVATTO GW90-TI
+parts, and the Home Assistant
 integration to use with it. GitHub's
 generated list of merged pull requests follows them
 (`gh release create --generate-notes`).
@@ -63,9 +64,10 @@ def changelog_section(text: str, version: str) -> str | None:
     return None
 
 
-# Board ids of the release manifest (tools/release-images.py LITE, ZBBP).
+# Board ids of the release manifest (tools/release-images.py LITE, ZBBP, GW90).
 HMG01_IDS = ("hmg01-plus", "hmg01-plus-znp")
 ZBBP_ID = "zbbridge-pro"
+GW90_ID = "avatto-gw90"
 
 
 def install_notes(m: dict) -> list[str]:
@@ -191,6 +193,25 @@ def install_notes(m: dict) -> list[str]:
                    + ", ".join(f"`{f['name']}` (0x{f['offset']:X})" for f in parts) + ".")
         out.append("```\n"
                    "esptool --chip esp32 -p <PORT> -b 460800 read-flash 0 0x400000 zbbp-esp32-a.bin   # twice, compare; keep it private\n"
+                   "esptool --chip esp32 -p <PORT> erase-flash\n"
+                   f"esptool --chip esp32 -p <PORT> -b 460800 write-flash 0x0 {files['full']['name']}\n"
+                   "```")
+    for b in (b for b in m["boards"] if b["id"] == GW90_ID):
+        doc = f"https://github.com/{m['repository']}/blob/{m['tag']}/docs/avatto-gw90.md"
+        files = b["files"]
+        parts = [files[r] for r in ("bootloader", "partition_table", "otadata", "safeboot", "app") if r in files]
+        out.append("\n## AVATTO GW90-TI: the lite edition's ZNP image on 16 MB (untested on hardware)\n")
+        out.append(f"`{b['firmware']}` for the GW90-TI (ESP32-D0WDR2-V3 with its PSRAM unused, 16 MB flash, LAN8720 "
+                   "Ethernet with PoE or Wi-Fi, CC2652P). **Untested on hardware**: no unit has run it yet. The web "
+                   "flasher installs the full image with an erase, after a backup of the whole flash (the stock "
+                   f"firmware's settings, the way back), as [docs/avatto-gw90.md]({doc}) describes. Its bootloader "
+                   "(16 MB) and updater (`zrh-gw90-` images only) are its own, never the HMG-01 Plus's. Its 16 MB "
+                   "table has room for the full catalog's bank slots and the Zigbee OTA image store. "
+                   f"Radio: {b['radio']}.\n")
+        out.append(f"Full flash image (0x0, after erase-flash): `{files['full']['name']}`; or the parts: "
+                   + ", ".join(f"`{f['name']}` (0x{f['offset']:X})" for f in parts) + ".")
+        out.append("```\n"
+                   "esptool --chip esp32 -p <PORT> -b 460800 read-flash 0 ALL gw90-esp32-a.bin   # twice, compare; keep it private\n"
                    "esptool --chip esp32 -p <PORT> erase-flash\n"
                    f"esptool --chip esp32 -p <PORT> -b 460800 write-flash 0x0 {files['full']['name']}\n"
                    "```")

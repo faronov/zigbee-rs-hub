@@ -393,3 +393,18 @@ without credentials). It takes `zrh-zbbp-` images only, has the board id
 HMG-01 Plus's Ethernet pins are this board's radio UART, bootloader line,
 LED, RTC and button, and GPIO5 is its PSRAM's clock. Its bootloader is
 its own image's (a PSRAM build for chip revision 3, app rollback on).
+
+**The AVATTO GW90-TI** (`zrh-gw90`: the lite edition's ZNP image on
+16 MB, untested on hardware, docs/avatto-gw90.md) has the HMG-01 Plus's
+wiring on 16 MB of flash and a table of its own,
+`firmware/gw90/partitions.csv` (`hub_core::layout::safeboot16`): the same
+front (`nvs` 20 KiB at 0x9000, `otadata` at 0xE000, the updater in
+`factory` at 0x10000, 1 984 KiB), one 6 MiB app slot at 0x200000 and
+`hubdata` of 8 MiB at 0x800000 (the gateways' 1 920 KiB map with the
+converter banks and the web tools, then the Zigbee OTA image store). Its
+updater is `src/board/lite.rs` with the feature `board-gw90`
+(`tools/build-hub-firmware.sh --layout safeboot-gw90`, released as
+`zrh-safeboot-<version>-gw90.bin`): LAN8720 and Wi-Fi with the pins of
+`hub_core::profile::AVATTO_GW90`, `zrh-gw90-` images for 16 MB only, the
+board id `avatto-gw90`. Its bootloader is its own image's (16 MB, app
+rollback on); the updater gets the flash size from it.

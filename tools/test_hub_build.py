@@ -51,7 +51,8 @@ with open(os.environ["CALL_LOG"], "a") as out:
                           "sdkconfig": os.environ.get("ESP_IDF_SDKCONFIG_DEFAULTS"),
                           "mcu": os.environ.get("MCU")}) + "\\n")
 name = "zrh-safeboot" if pathlib.Path.cwd().name == "safeboot" else "tbr-hub"
-elf = pathlib.Path(os.environ["CARGO_TARGET_DIR"]) / "xtensa-esp32s3-espidf/release" / name
+triple = sys.argv[sys.argv.index("--target") + 1] if "--target" in sys.argv else "xtensa-esp32s3-espidf"
+elf = pathlib.Path(os.environ["CARGO_TARGET_DIR"]) / triple / "release" / name
 elf.parent.mkdir(parents=True, exist_ok=True)
 elf.write_text(" ".join(sys.argv[1:]))
 """)
@@ -166,6 +167,15 @@ elf.write_text(" ".join(sys.argv[1:]))
         c = calls[0]
         self.assertEqual((Path(c["target"]).name, c["args"], c["mcu"], c["sdkconfig"]),
                          ("target-safeboot", ["build", "--release", "--target", "xtensa-esp32-espidf"], "esp32", None))
+
+    def test_safeboot_gw90_layout_builds_its_updater_and_keeps_its_elf(self):
+        calls = self.run_build("--layout", "safeboot-gw90", "--locked")
+        self.assertEqual(len(calls), 1)
+        c = calls[0]
+        self.assertEqual((Path(c["target"]).name, c["mcu"], c["sdkconfig"], self.features(c)),
+                         ("target-safeboot", "esp32", None, "board-gw90"))
+        kept = self.root / "target-safeboot-gw90/xtensa-esp32-espidf/release/zrh-safeboot"
+        self.assertIn("board-gw90", kept.read_text())
 
     def test_devtools_layout_needs_the_feature(self):
         result = subprocess.run(["bash", str(self.script), "--layout", "devtools"], env=self.env,

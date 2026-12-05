@@ -167,6 +167,18 @@
         }
       },
       "recovery": "No USB bridge on the board: USB recovery needs a serial adapter on header J3."
+    },
+    {
+      "boards": ["avatto-gw90"],
+      "backends": {
+        "znp": {
+          "radio": "the Z-Stack 3.x.0 coordinator the gateway ships on its CC2652P (a 20240710 build; bootloader on DIO_15)",
+          "level": "built",
+          "evidence": "new, untested: no unit has run it; pins from the vendor's open firmware (the HMG-01 Plus's wiring)",
+          "source": "docs/avatto-gw90.md"
+        }
+      },
+      "recovery": "The way back to the stock firmware is the full-flash backup made before the install (esptool write-flash 0x0, docs/avatto-gw90.md); the stock firmware is open source, nothing on the ESP32 side is factory data."
     }
   ]
 }

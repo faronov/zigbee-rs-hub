@@ -229,7 +229,11 @@ one at a time, its own limits, updates through the S3's updater built
 for the classic ESP32 (safeboot layout). The SONOFF Zigbee Bridge Pro
 (4 MB flash, 2 MB PSRAM, Wi-Fi only; untested) gets the lite edition's
 ZNP image built with PSRAM support, `zrh-zbbp`, with the PSRAM profile's
-limits (`docs/zbbridge-pro.md`).
+limits (`docs/zbbridge-pro.md`). The AVATTO GW90-TI (16 MB flash, PoE
+Ethernet, CC2652P, its in-package PSRAM unusable; untested) gets the lite
+edition's ZNP image on a 16 MB safeboot table, `zrh-gw90`, with the full
+catalog's bank slots and the Zigbee OTA image store in its 8 MiB
+`hubdata` (`docs/avatto-gw90.md`).
 
 The 4 MB app still has a 2,944 KiB slot and no hub A/B update; this change
 adds neither SoftAP nor Zigbee OTA. Release **0.2.0** predates these
@@ -252,6 +256,7 @@ The application runs on a coordinator backend chosen at build time
 | `zrh-lite` (lite edition, HMG-01 Plus) | `zrhp` only (gateway features `lite`, `zrhp`: hub-app `zrhp`, `ota`) | the hub app on the zigbee-rs ZRHP NCP of the CC2652P7 (`docs/lite-edition.md`); no EZSP, ZNP, MQTT, TLS or remote-radio code (CI checks the symbols) |
 | `zrh-lite-znp` (lite edition, HMG-01 Plus) | `znp` only (gateway features `lite`, `znp`: hub-app `znp`, `ota`) | the hub app on Koenkk's Z-Stack 3.x.0 coordinator on the CC2652P7; no ZRHP (hub-ncp, zigbee-zrhp), EZSP, MQTT, TLS or remote-radio code (CI checks the symbols) |
 | `zrh-zbbp` (lite edition with PSRAM support, Zigbee Bridge Pro) | `znp` only (gateway feature `lite-znp`, as `zrh-lite-znp`) | the same app built with PSRAM support on the board's pins (the PSRAM profile, Rust atomics without S32C1I) for Tasmota's Z-Stack 3.x.0 build on the CC2652P1F (`docs/zbbridge-pro.md`); the same symbol checks |
+| `zrh-gw90` (lite edition on 16 MB, AVATTO GW90-TI) | `znp` only (gateway features `lite-znp`, `catalog-full`, `ota-store`) | `zrh-lite-znp`'s app with the full catalog's bank code and the Zigbee OTA image store, for the Z-Stack 3.x.0 coordinator on the CC2652P (`docs/avatto-gw90.md`); the same symbol checks |
 
 ```sh
 cargo test -p hub-app                                                       # ZRHP, OTA store, remote radio (defaults)
@@ -1543,8 +1548,8 @@ browser (the GitHub Pages mirror); the hub itself downloads nothing.
   Over USB: the web flasher, or `tools/safeboot-upload.py` on the
   updater's USB console. The first install of 0.5.0 is an erase install
   (new partition table).
-- **The lite edition (HMG-01 Plus; its updater has not run on hardware yet)** updates the
-  same way through the same updater built for its classic ESP32
+- **The lite edition (HMG-01 Plus, Zigbee Bridge Pro, AVATTO GW90-TI; its updater has not run on hardware yet)** updates the
+  same way through the same updater built for its classic ESP32 (one build per board)
   (`docs/lite-edition.md`, "Updates"): Ethernet or Wi-Fi in the updater,
   the trial confirmed once an interface has an address and the app
   answers.

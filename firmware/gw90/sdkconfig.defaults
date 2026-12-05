@@ -1,0 +1,18 @@
+# zigbee-rs-hub for the AVATTO GW90-TI (docs/avatto-gw90.md): zrh-lite-znp's
+# settings, applied after firmware/gateway/sdkconfig.defaults,
+# firmware/gateway/sdkconfig.no-psram (CONFIG_SPIRAM off: ESP-IDF never
+# probes the D0WDR2-V3's in-package PSRAM, whose chip select GPIO16 is this
+# board's radio reset) and firmware/lite/sdkconfig.defaults (DIO 40 MHz,
+# app rollback, no TLS, the setup access point, LAN8720 on the EMAC); only
+# the flash size and the image's name differ.
+#
+# The image boots from its own bootloader (built with it, in the release's
+# full image): 16 MB in its header, flash DIO at 40 MHz as the stock
+# firmware's, no minimum chip revision.
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+
+# The partition table is firmware/gw90/partitions.csv (tools/make-partition-table.sh):
+# the updater (firmware/safeboot, feature board-gw90) in `factory`, the hub
+# in `ota_0` at 0x200000, hubdata of 8 MiB at 0x800000.
+
+CONFIG_APP_PROJECT_VER="zrh-gw90-0.6.0"

@@ -4,8 +4,9 @@
 //! board's facts, the crash loop's way to the updater, and the trial's
 //! health check.
 //!
-//! On the safeboot table (`firmware/lite/partitions-safeboot.csv`: the
-//! updater in `factory`, the hub in `ota_0`) the hub serves `firmware/*`
+//! On the safeboot table (`firmware/lite/partitions-safeboot.csv`, the
+//! AVATTO GW90-TI's `firmware/gw90/partitions.csv`: the updater in
+//! `factory`, the hub in `ota_0`) the hub serves `firmware/*`
 //! ([`FirmwareHook`]: `firmware/safeboot` stores the request in NVS `sb` and
 //! boots the updater), reports the last request's outcome at boot
 //! ([`at_boot`]), and an image on trial confirms itself once it has run a
@@ -24,13 +25,15 @@ pub use zrh_espapp::safeboot::{
 
 /// The release manifest's board id of this image: on the HMG-01 Plus
 /// `hmg01-plus` (`zrh-lite`), `hmg01-plus-znp` (`zrh-lite-znp`); on the
-/// Zigbee Bridge Pro `zbbridge-pro` (`zrh-zbbp`). None on another board
-/// (the memory proxy): nothing is recorded as good there.
+/// Zigbee Bridge Pro `zbbridge-pro` (`zrh-zbbp`); on the AVATTO GW90-TI
+/// `avatto-gw90` (`zrh-gw90`). None on another board (the memory proxy):
+/// nothing is recorded as good there.
 fn board() -> Option<&'static str> {
-    use hub_core::profile::{HMG01_PLUS, ZBBRIDGE_PRO};
+    use hub_core::profile::{AVATTO_GW90, HMG01_PLUS, ZBBRIDGE_PRO};
     match crate::BOARD.get()?.id {
         id if id == HMG01_PLUS.id => Some(if cfg!(feature = "znp") { "hmg01-plus-znp" } else { "hmg01-plus" }),
         id if id == ZBBRIDGE_PRO.id => Some(ZBBRIDGE_PRO.id),
+        id if id == AVATTO_GW90.id => Some(AVATTO_GW90.id),
         _ => None,
     }
 }

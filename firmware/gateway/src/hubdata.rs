@@ -1,19 +1,25 @@
-//! The lite edition's data partition, `hubdata` (256 KiB at 0x3C0000 in
-//! both of its tables, `hub_core::layout::lite`): the host store journal
-//! (its first 128 KiB) and the catalog's areas
-//! (`hub_core::layout::HubdataMap::for_size`: catalog state, manifest,
-//! fetched definitions, scratch; no converter banks, no web tools). No
-//! Zigbee OTA image store: images are streamed from a client.
+//! The data partition of the images on a safeboot table of the classic
+//! ESP32, `hubdata`: the lite edition's 256 KiB at 0x3C0000 in both of its
+//! tables (`hub_core::layout::lite`), or the 16 MB table's 8 MiB at
+//! 0x800000 (`hub_core::layout::safeboot16`, the AVATTO GW90-TI). The host
+//! store journal (its first 128 KiB, and on 8 MiB the 192 KiB it extends
+//! into) and the catalog's areas (`hub_core::layout::HubdataMap::for_size`:
+//! catalog state, manifest, fetched definitions, scratch; on 8 MiB the
+//! converter banks and the web tools too); on 8 MiB the Zigbee OTA image
+//! store in the rest (feature `ota-store`), else images are streamed from
+//! a client.
 //!
-//! The hub uses it only under the lite table ([`Verdict::Ok`] of
-//! [`Layout::Lite`]); any other table (a 16 MB gateway's, a proxy board's)
-//! keeps the hub's data in RAM, and the log, `hub` on the console and
-//! `hub/system` `storage` say why.
+//! The hub uses it only under its board's table ([`Verdict::Ok`] of
+//! [`Layout::Lite`], or of [`Layout::Safeboot16`] for a board whose
+//! profile names that table); any other table (a 16 MB gateway's, a proxy
+//! board's) keeps the hub's data in RAM, and the log, `hub` on the console
+//! and `hub/system` `storage` say why.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use hub_core::layout::{HubdataMap, LITE_HUBDATA, Layout, Verdict};
+use hub_core::layout::{GATEWAY_HUBDATA, HubdataMap, LITE_HUBDATA, Layout, Verdict, safeboot16};
+use hub_core::profile::FlashLayout;
 use hub_store::{Flash, Joined};
 use log::{info, warn};
 use serde_json::{Value as J, json};
@@ -46,16 +52,26 @@ fn size() -> Option<u32> {
     if cfg!(feature = "proxy-dongle-m") { (total > OFFSET + LITE_HUBDATA).then_some(LITE_HUBDATA) } else { Some(total) }
 }
 
+/// The table this board's image runs on, its `hubdata`'s least size and
+/// the table's file.
+fn table() -> (Layout, u32, &'static str) {
+    match crate::BOARD.get().map(|b| b.memory.layout) {
+        Some(FlashLayout::Safeboot16) => (Layout::Safeboot16, safeboot16::HUBDATA_SIZE, "firmware/gw90/partitions.csv"),
+        _ => (Layout::Lite, LITE_HUBDATA, "firmware/lite/partitions-safeboot.csv"),
+    }
+}
+
 /// At boot, before the hub starts: whether the hub may keep its data on
-/// the partition (the lite table, a `hubdata` of at least 256 KiB).
+/// the partition (its board's table, a `hubdata` of that table's size).
 pub fn boot() -> bool {
     let (_, _, verdict) = crate::esp::partitions();
+    let (want, least, csv) = table();
     #[cfg(feature = "proxy-dongle-m")]
-    let verdict = if size().is_some() { Verdict::Ok(Layout::Lite) } else { verdict };
+    let verdict = if size().is_some() { Verdict::Ok(want) } else { verdict };
     let why = match (verdict, size()) {
-        (Verdict::Ok(Layout::Lite), Some(n)) if n >= LITE_HUBDATA => None,
-        (Verdict::Ok(Layout::Lite), n) => Some(format!("no hubdata partition of {} KiB ({n:?})", LITE_HUBDATA / 1024)),
-        (v, _) => Some(format!("the partition table is not the lite edition's ({v:?}): flash firmware/lite/partitions-safeboot.csv")),
+        (Verdict::Ok(l), Some(n)) if l == want && n >= least => None,
+        (Verdict::Ok(l), n) if l == want => Some(format!("no hubdata partition of {} KiB ({n:?})", least / 1024)),
+        (v, _) => Some(format!("the partition table is not this board's ({v:?}): flash {csv}")),
     };
     match &why {
         None => info!("hubdata: {} KiB, the hub's data", size().unwrap_or(0) / 1024),
@@ -85,10 +101,22 @@ pub fn journal() -> Option<(Box<dyn Flash>, u32)> {
     Some((flash, map.journal.size / hub_store::SECTOR))
 }
 
-/// The catalog store (the whole partition, mapped; its areas after the
-/// journal).
+/// The catalog store: the partition mapped up to the end of the catalog's
+/// areas (the whole 256 KiB of the lite map; of 8 MiB the gateways'
+/// 1 920 KiB window, the same areas: the classic ESP32's 4 MB of data
+/// mappings hold no more next to the app's constants, and the OTA image
+/// store is read through `esp_partition`).
 pub fn catalog() -> Option<zrh_espapp::catalog::HubData> {
-    zrh_espapp::catalog::HubData::window(LABEL, OFFSET, size())
+    let window = size().map(|n| if n > GATEWAY_HUBDATA { GATEWAY_HUBDATA } else { n });
+    zrh_espapp::catalog::HubData::window(LABEL, OFFSET, window)
+}
+
+/// The Zigbee device OTA image store (the map's `ota_store`: none in the
+/// lite map).
+#[cfg(feature = "ota-store")]
+pub fn ota_store() -> Option<Region> {
+    let area = HubdataMap::for_size(size()?)?.ota_store;
+    (area.size > 0).then(|| Region::find(LABEL, OFFSET + area.offset, area.size)).flatten()
 }
 
 /// `hub/system` `storage`.

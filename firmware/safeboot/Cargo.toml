@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
-description = "The hub's updater (safeboot): the factory image of the safeboot layout (the Thread BR board's ESP32-S3; the lite edition's classic ESP32, the HMG-01 Plus), which installs the hub into its one app slot over the network (an upload, or a signed release from GitHub) or the S3's USB console"
+description = "The hub's updater (safeboot): the factory image of the safeboot layout (the Thread BR board's ESP32-S3; the lite edition's classic ESP32, the HMG-01 Plus; the AVATTO GW90-TI), which installs the hub into its one app slot over the network (an upload, or a signed release from GitHub) or the S3's USB console"
 publish = false
 
 [[bin]]
@@ -34,6 +34,10 @@ https = []
 # Wi-Fi only, src/board/zbbp.rs) instead of the HMG-01 Plus (`zrh-lite`,
 # `zrh-lite-znp`: LAN8720 Ethernet, src/board/lite.rs).
 board-zbbp = []
+# The classic ESP32 build for the AVATTO GW90-TI (`zrh-gw90`, 16 MB: the
+# HMG-01 Plus's wiring, src/board/lite.rs with that board's profile, image
+# name and flash size).
+board-gw90 = []
 
 [build-dependencies]
 embuild = "0.33"

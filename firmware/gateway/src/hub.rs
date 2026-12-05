@@ -16,7 +16,8 @@
 //! The lite edition (features `lite`: no `ezsp`, `files`, `self-update`
 //! or `mqtt`) starts the ZRHP backend without asking the NCP (`ncp
 //! backend znp` with the feature `znp`), keeps its data on the `hubdata`
-//! partition ([`hubdata`](crate::hubdata)) and hands `firmware/*` to its
+//! partition ([`hubdata`](crate::hubdata); on the AVATTO GW90-TI's 16 MB
+//! table with the Zigbee OTA image store) and hands `firmware/*` to its
 //! updater on the safeboot table ([`safeboot`](crate::safeboot),
 //! `docs/safeboot.md`).
 
@@ -178,7 +179,8 @@ fn start(board: &BoardProfile) -> Option<App> {
     let api_token = token();
     let store = open_store();
     let r = zrh_espapp::resources::get();
-    // Mutated with the `files` region's OTA image store only.
+    // Mutated with an OTA image store (the `files` region's, the 16 MB
+    // table's `hubdata`) only.
     #[allow(unused_mut)]
     let mut cfg = AppConfig {
         hub_name: format!("zigbee-rs-hub {} ({})", crate::esp::app_version(), board.name),
@@ -219,6 +221,12 @@ fn start(board: &BoardProfile) -> Option<App> {
     }
     #[cfg(feature = "hubdata")]
     if hubdata::in_use() {
+        // The 16 MB table's `hubdata` has the store; the lite map has none.
+        #[cfg(feature = "ota-store")]
+        match hubdata::ota_store() {
+            Some(f) => cfg.ota_flash = OtaFlash::new(Box::new(f)),
+            None => warn!("OTA image store: no ota_store area in hubdata; streamed images only"),
+        }
         catalog = hubdata::catalog().map(|f| catalog_setup(Box::new(f)));
     }
     let host_name = format!("zigbee-rs-hub {}", crate::esp::app_version());

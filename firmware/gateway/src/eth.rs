@@ -3,8 +3,11 @@
 //! 50 MHz reference clock from the board's oscillator into GPIO0, PHY
 //! power on GPIO5; data pins fixed: TXD0 19, TX_EN 21, TXD1 22, RXD0 25,
 //! RXD1 26, CRS_DV 27; SLZB-06: LAN8720 at address 1, its oscillator
-//! powered by GPIO16; HMG-01 Plus: LAN8720 at address 0, powered by GPIO5,
-//! its 50 MHz clock from the ESP32's APLL out on GPIO17).
+//! powered by GPIO16; HMG-01 Plus and AVATTO GW90-TI: LAN8720 at address
+//! 0, its reset on GPIO5, its 50 MHz clock from the ESP32's APLL out on
+//! GPIO17). The power line is driven low, then high, right before the EMAC
+//! starts at every boot: the GW90-TI's vendor firmware does the same for a
+//! LAN8720 that fails after a software restart otherwise.
 //!
 //! GPIO0 is also the ESP32's download-mode strap. The PHY power line is
 //! driven high only here, after boot, as in SONOFF's ESPHome configuration.

@@ -6,6 +6,23 @@ section at the top of its GitHub release notes, above the generated
 install instructions and the list of merged pull requests. A pre-release
 `X.Y.Z-rc.N` uses its own section if there is one, else `X.Y.Z`'s.
 
+## Unreleased
+
+### New
+
+- **AVATTO GW90-TI** (untested on hardware, `docs/avatto-gw90.md`): a board
+  profile and an image of its own, `zrh-gw90`. The gateway (PoE, LAN8720
+  Ethernet, a CC2652P on Z-Stack 3.x.0, 16 MB flash) has the HMG-01 Plus's
+  wiring on an ESP32-D0WDR2-V3 whose in-package PSRAM cannot be used (its
+  chip select is the radio's reset line), so `zrh-gw90` is the lite
+  edition's ZNP image (no PSRAM, Ethernet or Wi-Fi with the setup access
+  point and Improv, its updater, the radio flashed from the hub) on a 16 MB
+  safeboot table: a 6 MiB app slot and 8 MiB of `hubdata` with the full
+  catalog's bank slots, the web tools and a 6 272 KiB Zigbee OTA image
+  store. Installed by the web flasher with an erase, after a backup of the
+  whole flash (the way back to the stock firmware); listed as untested
+  until a unit has run it.
+
 ## 0.6.0 (2026-12-05)
 
 The fix for 0.5.0's boot loop of the Dongle Max on SONOFF's EmberZNet NCP,
