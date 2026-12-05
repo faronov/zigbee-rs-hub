@@ -462,7 +462,12 @@ mod tests {
     }
 
     fn confirm(status: u8, zb_status: u8) -> Option<Message> {
-        let payload = vec![7, 0, status, zb_status, 1, 0x34, 0x12, 1, 10, 0];
+        confirm_flags(status, zb_status, 1)
+    }
+
+    /// `flags` bit0: the APS ACK came (only an acknowledged unicast's).
+    fn confirm_flags(status: u8, zb_status: u8, flags: u8) -> Option<Message> {
+        let payload = vec![7, 0, status, zb_status, 1, 0x34, 0x12, flags, 10, 0];
         Some(Message { kind: Kind::Event, msg_id: ids::EVT_APS_DATA_CONFIRM, tid: 1, payload })
     }
 
@@ -483,6 +488,9 @@ mod tests {
         let failed = c(0, 0, 1, 0, 0, 0);
         let rows: Vec<(Result<Answer, Error>, &str, ApsCounters)> = vec![
             (ok(confirm(0, 0)), "Delivered", c(1, 0, 0, 1, 0, 0)),
+            // Confirmed after the transmission only (broadcast, groupcast,
+            // a unicast without APS ACK), as EZSP and ZNP report theirs.
+            (ok(confirm_flags(0, 0, 0)), "Sent", c(1, 0, 0, 0, 0, 0)),
             (ok(confirm(1, 0xD0)), "NotDelivered", c(1, 0, 0, 0, 1, 0)),
             (ok(None), "Sent", c(1, 0, 0, 0, 0, 0)),
             (refused(Status::Busy), "Refused(Busy)", c(0, 1, 0, 0, 0, 0)),

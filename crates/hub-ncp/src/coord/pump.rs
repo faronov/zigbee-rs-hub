@@ -405,18 +405,35 @@ impl RadioControl for ZrhpRadio {
     }
 }
 
-/// The outcome of an `APS_DATA_REQUEST` (design §4): confirm status 0 →
-/// `Delivered`; another confirm status → `NotDelivered` with the
-/// `zb_status` (`legacy`: the numbering of NCP images up to 0.1.1); a
-/// success without a confirm → `Sent`; an NCP status → `Refused`; no
-/// confirm in time → `Unknown(Timeout)`; anything else → `Unknown`.
+/// `EVT_APS_DATA_CONFIRM.flags` bit0: the NCP received the APS ACK (ZRHP
+/// 7.3: the confirm of a unicast with `tx_options` bit0 waits for it).
+const CONFIRM_ACK_RECEIVED: u8 = 0x01;
+/// Offset of `flags` in `EVT_APS_DATA_CONFIRM` (`req_tid`, `status`,
+/// `zb_status`, `aps_counter`, `dst_nwk`, `flags`, `elapsed_ms`).
+const CONFIRM_FLAGS: usize = 7;
+
+/// The outcome of an `APS_DATA_REQUEST` (design §4), as the EZSP and ZNP
+/// backends map theirs: confirm status 0 → `Delivered` when the NCP
+/// received the APS ACK (flags bit0), else `Sent` (a broadcast, a
+/// groupcast, a unicast without APS ACK: the MAC/NWK transmission only);
+/// another confirm status → `NotDelivered` with the `zb_status` (`legacy`:
+/// the numbering of NCP images up to 0.1.1); a success without a confirm →
+/// `Sent`; an NCP status → `Refused`; no confirm in time →
+/// `Unknown(Timeout)`; anything else → `Unknown`.
 pub fn aps_terminal(r: Result<Outcome, Error>, legacy: bool) -> Terminal {
     match r {
         Ok(o) => match (
             o.reply.status(),
             o.confirm.as_ref().and_then(|c| c.payload.get(2..4)),
         ) {
-            (Status::Success, Some(&[0, _])) => Terminal::Delivered,
+            (Status::Success, Some(&[0, _])) => {
+                let flags = o.confirm.as_ref().and_then(|c| c.payload.get(CONFIRM_FLAGS));
+                if flags.is_some_and(|f| f & CONFIRM_ACK_RECEIVED != 0) {
+                    Terminal::Delivered
+                } else {
+                    Terminal::Sent
+                }
+            }
             (Status::Success, Some(&[_, zb])) => zrhp_not_delivered(zb, legacy),
             (Status::Success, _) => Terminal::Sent,
             (s, _) => Terminal::Refused(engine_error(Error::Status(s))),

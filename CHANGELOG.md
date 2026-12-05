@@ -30,6 +30,13 @@ install instructions and the list of merged pull requests. A pre-release
     task, and the start thread with the backends' coordinator start.
   - A Dongle Max in this boot loop: write the fixed image over USB
     ([docs/dongle-max.md](docs/dongle-max.md#050-on-sonoffs-emberznet-ncp-boot-loop-stack-overflow-in-task-main)).
+- **ZRHP: a frame sent without an APS ACK ends `Sent`, as on EZSP and ZNP.**
+  The ZRHP backend reported every successful confirm as delivered, also
+  for unicasts without an APS ACK, broadcasts and groupcasts, which the
+  NCP confirms after the transmission only. Now only a confirm with the
+  APS ACK received (flags bit0) is `Delivered`; the others are `Sent`.
+  `hub/system`'s `aps.delivered` counts acknowledged unicasts on every
+  backend; nothing else changes for devices or Home Assistant.
 - **Dongle Max: jobs are admitted by the RAM a thread stack can use.**
   The classic ESP32's internal RAM in all includes IRAM that only 32-bit
   accesses reach. No thread stack, FreeRTOS object or C buffer can use

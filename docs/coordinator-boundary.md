@@ -483,7 +483,8 @@ admin job threads ─► NetworkAdmin (blocking allowed)
 
   | Today's branch | Terminal | Counters |
   |---|---|---|
-  | confirm status 0 | `Delivered` | accepted, delivered |
+  | confirm status 0, flags bit0 (the APS ACK came) | `Delivered` | accepted, delivered |
+  | confirm status 0 without it (broadcast, groupcast, unicast without APS ACK: the transmission only) | `Sent` | accepted |
   | confirm status ≠ 0 | `NotDelivered` (with `zb_status`) | accepted, not_delivered |
   | Success, no confirm body | `Sent` | accepted |
   | NCP Busy reply | `Refused(Busy)` | busy |
