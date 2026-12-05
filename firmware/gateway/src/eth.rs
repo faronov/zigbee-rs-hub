@@ -10,12 +10,16 @@
 //! A power line is switched off and on right before the EMAC starts. A
 //! reset line is pulsed there too (the GW90-TI's vendor firmware does so
 //! for a LAN8720 that fails after a software restart otherwise), and is
-//! ESP-IDF's PHY reset pin: `esp_eth_driver_install` pulses it again (100 µs)
-//! once the EMAC drives the RMII clock (esp-idf-svc creates the MAC, which
-//! starts the clock on GPIO17, before it installs the driver), so a PHY
-//! clocked from the ESP32 never leaves reset without its clock. Power
-//! lines (the Dongle Max's GPIO5, the SLZB-06's GPIO16: the PHY's
-//! oscillator) never go to ESP-IDF.
+//! ESP-IDF's PHY reset pin: `esp_eth_driver_install` pulses it again
+//! (150 µs, the LAN87xx driver's) once the EMAC drives the RMII clock
+//! (esp-idf-svc creates the MAC, which starts the clock on GPIO17, before
+//! it installs the driver), so a PHY clocked from the ESP32 never leaves
+//! reset without its clock. Power lines (the Dongle Max's GPIO5, the
+//! SLZB-06's GPIO16: the PHY's oscillator) never go to ESP-IDF; our own
+//! writes go through `lines::set_level` (a power line on an unused
+//! in-package PSRAM's chip select falls only with the flash bus idle), and
+//! a reset line there is refused by the profile check (ESP-IDF's pulse is
+//! a plain write).
 //!
 //! GPIO0 is also the ESP32's download-mode strap. The PHY power line is
 //! driven high only here, after boot, as in SONOFF's ESPHome configuration.
@@ -132,11 +136,15 @@ impl EthParts {
 
 /// `o` at `first` (asserted or not) for 10 ms, then the other way: a power
 /// line off then on, a reset line asserted then released. Then 20 ms for
-/// the oscillator to start and the PHY to leave reset (IP101: 10 ms).
+/// the oscillator to start and the PHY to leave reset (IP101: 10 ms). The
+/// output starts at the idle level (`!first`, latched before the pin
+/// drives), so its only edges are the two written through
+/// `lines::set_level`.
 fn toggle(o: &Output, first: bool) {
     unsafe {
         let g = i32::from(o.gpio);
         sys::gpio_reset_pin(g);
+        sys::gpio_set_level(g, o.level(!first).into());
         sys::gpio_set_direction(g, sys::gpio_mode_t_GPIO_MODE_OUTPUT);
     }
     crate::lines::set_level(o.gpio, o.level(first));

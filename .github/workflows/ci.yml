@@ -1037,7 +1037,7 @@ jobs:
         run: tools/check-gateway-stacks.sh "$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)" target/xtensa-esp32-espidf/release/zrh-gw90
       # The radio reset's falling edge on GPIO16 (the D0WDR2-V3's in-package PSRAM's chip select) is written
       # inside ESP-IDF's flash guard, caches off: that code must be in IRAM, call nothing directly and load no
-      # constant from flash.
+      # constant (l32r).
       - name: The radio reset's flash-idle write runs from IRAM (firmware/gateway lines.rs)
         run: tools/check-iram-fn.py "$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)" target/xtensa-esp32-espidf/release/zrh-gw90 'zrh_gateway::lines::write_with_flash_idle'
       # No PSRAM, no TLS, 16 MB, a bootloader with app rollback, the setup access point; no EZSP, MQTT, remote

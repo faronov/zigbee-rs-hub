@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Check that a function an image runs with the flash caches off is safe
 there: its code is in IRAM, it calls nothing directly (only through the
-pointers it is given), and any constant it loads (`l32r`) is in IRAM too.
+pointers it is given) and loads no constant (`l32r`: the literal, and what
+it may point to, could be in flash; the function takes everything it needs
+as arguments).
 `firmware/gateway` `lines::write_with_flash_idle` drives the GW90-TI's
 radio reset between two flash transfers, inside ESP-IDF's flash guard.
 
@@ -17,7 +19,7 @@ import sys
 # The classic ESP32's instruction RAM (IRAM0, its cached region excluded).
 IRAM = (0x4007_0000, 0x400A_0000)
 DIRECT_CALL = re.compile(r"\s(call0|call4|call8|call12|j\.l)\s")
-L32R = re.compile(r"\sl32r\s+\w+,\s*([0-9a-f]+)")
+L32R = re.compile(r"\sl32r\s")
 
 
 def check(listing: str, symbol: str) -> list[str]:
@@ -41,9 +43,8 @@ def check(listing: str, symbol: str) -> list[str]:
     for line in body:
         if DIRECT_CALL.search(line):
             problems.append(f"direct call (its target may be in flash): {line.strip()}")
-        m = L32R.search(line)
-        if m and not IRAM[0] <= int(m.group(1), 16) < IRAM[1]:
-            problems.append(f"constant outside IRAM: {line.strip()}")
+        if L32R.search(line):
+            problems.append(f"a constant loaded (l32r): {line.strip()}")
     return problems
 
 
@@ -57,7 +58,7 @@ def main() -> None:
         print(p)
     if problems:
         sys.exit(1)
-    print(f"{symbol}: in IRAM, no direct call, no constant outside IRAM")
+    print(f"{symbol}: in IRAM, no direct call, no constant loaded")
 
 
 if __name__ == "__main__":

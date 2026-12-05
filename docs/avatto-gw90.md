@@ -81,7 +81,7 @@ eFuses, the stock table); ESP-IDF v5.5.1 for the PSRAM's pins.
 | Function | ESP32 | Source |
 |---|---|---|
 | Ethernet | LAN8720, MDIO address 0, MDC GPIO23, MDIO GPIO18, 50 MHz clock **out** on GPIO17 (`ETH_CLOCK_GPIO17_OUT`) | `config.h` `ETH_*_1` |
-| Ethernet PHY reset | GPIO5, the LAN8720's nRST: pulsed (10 ms low) right before the EMAC starts, at every boot (a software restart included: the stock firmware's fix for a PHY that fails after `ESP.restart()`), and **again by ESP-IDF's PHY driver** (its reset pin, 100 µs) once the EMAC drives the 50 MHz clock on GPIO17, so the PHY never leaves reset without its clock (yoziru's fork found that clockless gap harmful) | `config.h` `ETH_POWER_PIN_ALTERNATIVE_1` ("8720 reset pin"), `main.cpp` `initLan()`; `firmware/gateway/src/eth.rs` |
+| Ethernet PHY reset | GPIO5, the LAN8720's nRST: pulsed (10 ms low) right before the EMAC starts, at every boot (a software restart included: the stock firmware's fix for a PHY that fails after `ESP.restart()`), and **again by ESP-IDF's PHY driver** (its reset pin, 150 µs) once the EMAC drives the 50 MHz clock on GPIO17, so the PHY never leaves reset without its clock (yoziru's fork found that clockless gap harmful) | `config.h` `ETH_POWER_PIN_ALTERNATIVE_1` ("8720 reset pin"), `main.cpp` `initLan()`; `firmware/gateway/src/eth.rs` |
 | Ethernet data (fixed) | TXD0 19, TX_EN 21, TXD1 22, RXD0 25, RXD1 26, CRS_DV 27 | ESP32 EMAC |
 | Radio UART | ESP32 TX GPIO4 → radio RX, radio TX → ESP32 RX GPIO36 (input only), 115 200 Bd 8N1, no flow control | `CC2652P_TXD`, `CC2652P_RXD`, `Serial2.begin(115200, SERIAL_8N1, …)` |
 | Radio reset | GPIO16, active low (idle high) | `CC2652P_RST`, `setup()` |
@@ -133,7 +133,7 @@ v5.5.1):
 
 | | Bytes | Slot | Left |
 |---|---:|---:|---:|
-| `zrh-gw90` app image | 2 849 824 | 6 291 456 | 3 441 632 |
+| `zrh-gw90` app image | 2 850 032 | 6 291 456 | 3 441 424 |
 | its updater (`zrh-safeboot`, feature `board-gw90`) | 861 024 | 2 031 616 | 1 170 592 |
 
 Static RAM: `.dram0.data` 17 208 B, `.dram0.bss` 16 512 B, IRAM code

@@ -32,7 +32,7 @@ install instructions and the list of merged pull requests. A pre-release
   once its clock runs.** GPIO5 is the PHY's nRST on this design (XZG calls
   it "power"). The hub and its updater still pulse it right before the
   EMAC starts, and now also hand it to ESP-IDF as the PHY's reset pin, which
-  pulses it (100 µs) after the ESP32 has started the 50 MHz clock on GPIO17:
+  pulses it (150 µs) after the ESP32 has started the 50 MHz clock on GPIO17:
   before, the PHY left reset without its clock, which can leave it in an
   undefined state (reported on the GW90-TI after a software restart). The
   Dongle Max and the SLZB-06 are unchanged: their line powers the PHY's

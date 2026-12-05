@@ -58,7 +58,7 @@ fn quiet_low(gpio: u8) {
         match os.map(|f| (f.start, f.end)) {
             Some((Some(start), Some(end))) if gpio < 32 => {
                 // Opaque, so the address stays an argument and is not made
-                // a constant of the function (a literal: CI checks where).
+                // a constant of the function (a literal, which CI refuses).
                 let reg = core::hint::black_box(sys::GPIO_OUT_W1TC_REG as *mut u32);
                 write_with_flash_idle(start, end, (*chip).os_func_data, reg, 1 << gpio)
             }
@@ -71,7 +71,7 @@ fn quiet_low(gpio: u8) {
 
 /// Runs from IRAM (the caches are off between `start` and `end`) and takes
 /// everything it needs as arguments: no call but the two hooks, no constant
-/// read from flash (CI checks its code: `tools/check-iram-fn.py`).
+/// loaded (CI checks its code: `tools/check-iram-fn.py`).
 #[unsafe(link_section = ".iram1.zrh_write_with_flash_idle")]
 #[inline(never)]
 unsafe extern "C" fn write_with_flash_idle(start: FlashHook, end: FlashHook, arg: *mut core::ffi::c_void, reg: *mut u32, value: u32) {

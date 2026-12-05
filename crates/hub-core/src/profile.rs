@@ -837,6 +837,11 @@ pub enum Issue {
     /// An internal pull-up asked for on a GPIO without one (ESP32
     /// GPIO34–39).
     NoPullUp(u8),
+    /// The Ethernet PHY's reset on the ESP32-D0WDR2-V3's in-package PSRAM
+    /// chip select ([`D0WDR2_V3_PSRAM_CS`]): ESP-IDF's PHY driver pulses it
+    /// with a plain write, not with the flash bus idle
+    /// ([`BoardProfile::psram_cs_line`]).
+    PhyResetOnPsramCs(u8),
 }
 
 impl fmt::Display for Issue {
@@ -850,6 +855,9 @@ impl fmt::Display for Issue {
             Issue::ConsoleUart => write!(f, "the NCP UART is the console UART"),
             Issue::LoaderLines => write!(f, "the serial loader needs a reset line"),
             Issue::NoPullUp(g) => write!(f, "GPIO{g} has no internal pull-up"),
+            Issue::PhyResetOnPsramCs(g) => {
+                write!(f, "GPIO{g} may be an in-package PSRAM's chip select: not the PHY's reset (ESP-IDF pulses it at any time)")
+            }
         }
     }
 }
@@ -967,9 +975,12 @@ impl BoardProfile {
     /// lines: selected in the middle of a flash transfer, it may decode the
     /// rest as one of its read commands and drive a data line until it is
     /// deselected, so the firmware drives this line low only with the
-    /// flash bus idle (`firmware/gateway` `lines`). Selected between
-    /// transfers it takes the next command, a flash DIO read (0xBB) or a
-    /// write (`docs/avatto-gw90.md`), and drives nothing.
+    /// flash bus idle (`firmware/gateway` `lines::set_level`: the NCP's
+    /// reset and loader lines, the UART switch, a PHY's power line, each
+    /// latched at its idle level before it drives). [`Self::check`]
+    /// refuses a PHY reset there, which ESP-IDF pulses itself. Selected
+    /// between transfers it takes the next command, a flash DIO read
+    /// (0xBB) or a write (`docs/avatto-gw90.md`), and drives nothing.
     pub fn psram_cs_line(&self, pkg: u32) -> Option<u8> {
         let mut driven = false;
         self.pins(|g, out| driven |= out && g == D0WDR2_V3_PSRAM_CS);
@@ -1038,6 +1049,12 @@ impl BoardProfile {
             && !self.host.has_pulls(b.gpio)
         {
             return Err(Issue::NoPullUp(b.gpio));
+        }
+        if let Ethernet::Rmii { reset: Some(r), .. } = self.ethernet
+            && self.host == HostChip::Esp32
+            && r.gpio == D0WDR2_V3_PSRAM_CS
+        {
+            return Err(Issue::PhyResetOnPsramCs(r.gpio));
         }
         Ok(())
     }
@@ -1331,11 +1348,13 @@ mod tests {
         }
     }
 
-    /// The radio's reset on GPIO16 is the chip select of a D0WDR2-V3's
-    /// in-package PSRAM (the GW90-TI; an HMG-01 Plus built on that chip;
-    /// the SLZB-06's oscillator power on such a chip); not on another
-    /// package, nor where the PSRAM is in use (the Dongle Max: GPIO16
-    /// reserved) or nothing drives GPIO16.
+    /// GPIO16 is the chip select of a D0WDR2-V3's unused in-package PSRAM
+    /// where a line the firmware writes through `lines::set_level` sits on
+    /// it: the radio's reset (the GW90-TI; an HMG-01 Plus built on that
+    /// chip) or a PHY's power line (the SLZB-06's oscillator, on such a
+    /// chip). Not on another package, nor where the PSRAM is in use (the
+    /// Dongle Max: GPIO16 reserved) or nothing drives GPIO16. A PHY reset
+    /// there, which ESP-IDF writes itself, is refused by the check.
     #[test]
     fn a_line_on_the_unused_in_package_psrams_chip_select_is_known() {
         let other = PKG_ESP32_D0WDR2_V3 - 6;
@@ -1350,6 +1369,11 @@ mod tests {
         let mut moved = AVATTO_GW90;
         moved.apply("reset=13").unwrap();
         assert_eq!(moved.psram_cs_line(PKG_ESP32_D0WDR2_V3), None);
+        // The PHY's reset moved onto GPIO16: refused (a power line there passes: the SLZB-06's).
+        let Ethernet::Rmii { phy, mdc, mdio, clock, phy_addr, .. } = moved.ethernet else { unreachable!() };
+        moved.ethernet = Ethernet::Rmii { phy, mdc, mdio, clock, power: None, reset: Some(Output::low(16)), phy_addr };
+        assert_eq!(moved.check(), Err(Issue::PhyResetOnPsramCs(16)));
+        assert_eq!(SLZB_06.check(), Ok(()));
     }
 
     #[test]
