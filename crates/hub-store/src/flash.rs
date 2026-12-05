@@ -2,6 +2,7 @@
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::ops::Range;
 use std::path::Path;
 use std::sync::{Arc, RwLock};
 
@@ -20,7 +21,8 @@ pub trait Flash: Send {
     fn erase(&mut self, sector: u32) -> io::Result<()>;
 }
 
-/// RAM flash with NOR semantics and optional power-cut injection.
+/// RAM flash with NOR semantics and optional power-cut and read-error
+/// injection.
 #[derive(Debug, Clone)]
 pub struct MemFlash {
     data: Vec<u8>,
@@ -29,12 +31,17 @@ pub struct MemFlash {
     /// limit). When it reaches 0, further writes and erases fail and the
     /// interrupted write keeps only its first bytes.
     pub budget: Option<usize>,
+    /// Simulated read errors: a read overlapping the range fails (an I/O
+    /// error, nothing read) while the count is above 0, and counts it
+    /// down (a transient fault; `usize::MAX`: one that lasts until an
+    /// erase of its sector clears it).
+    pub read_faults: Option<(Range<u32>, usize)>,
 }
 
 impl MemFlash {
     /// Erased region of `sectors` × `sector_size`.
     pub fn new(sectors: u32, sector_size: u32) -> Self {
-        Self { data: vec![0xFF; (sectors * sector_size) as usize], sector_size, budget: None }
+        Self { data: vec![0xFF; (sectors * sector_size) as usize], sector_size, budget: None, read_faults: None }
     }
 
     /// Raw contents.
@@ -55,6 +62,14 @@ impl Flash for MemFlash {
         self.data.len() as u32 / self.sector_size
     }
     fn read(&mut self, offset: u32, buf: &mut [u8]) -> io::Result<()> {
+        if let Some((at, left)) = self.read_faults.as_mut()
+            && *left > 0
+            && offset < at.end
+            && at.start < offset.saturating_add(buf.len() as u32)
+        {
+            *left -= 1;
+            return Err(io::Error::other("read error (simulated)"));
+        }
         let o = offset as usize;
         let src = self.data.get(o..o + buf.len()).ok_or(io::ErrorKind::InvalidInput)?;
         buf.copy_from_slice(src);
@@ -83,6 +98,9 @@ impl Flash for MemFlash {
         let s = (sector * self.sector_size) as usize;
         let e = s + self.sector_size as usize;
         self.data.get_mut(s..e).ok_or(io::ErrorKind::InvalidInput)?.fill(0xFF);
+        if self.read_faults.as_ref().is_some_and(|(at, _)| (at.start as usize) < e && s < at.end as usize) {
+            self.read_faults = None;
+        }
         Ok(())
     }
 }

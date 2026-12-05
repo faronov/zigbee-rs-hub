@@ -2490,7 +2490,7 @@ mod tests {
             extended: false,
             refused: 0,
             refusing: false,
-            unavailable: None,
+            ..Default::default()
         };
         let state = |used, was| {
             let mut v = crate::backend::store_facts(false, &j(used));

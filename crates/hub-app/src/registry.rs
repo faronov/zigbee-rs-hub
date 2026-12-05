@@ -20,7 +20,12 @@
 //! `bnd/<device id>` (JSON), written when the engine reports a change.
 //! The edited reporting defaults (device-support 5.2): `cfg/report`
 //! (JSON), read before the devices, written when they change and removed
-//! when nothing is edited.
+//! when nothing is edited; a write or delete that fails is tried again
+//! (from [`FLUSH_MS`] on, doubling up to [`RETRY_MAX_MS`]; a forced flush
+//! at once) until the store takes it, whether or not they change again.
+//! Records whose last write or delete failed are counted
+//! ([`Registry::pending`], `hub/system` `app.registry_pending`); the
+//! others are written again by the sweep.
 //!
 //! Devices, groups and bindings are network-scoped (design §2.7): while
 //! they belong to another backend or network the store hides them, and
@@ -51,6 +56,8 @@ pub const USRC: &str = "usrc/";
 pub const SWEEP_MS: Millis = 30_000;
 /// Coalescing delay of event-driven writes.
 pub const FLUSH_MS: Millis = 2_000;
+/// Longest wait before the reporting defaults' write is tried again.
+pub const RETRY_MAX_MS: Millis = 5 * 60_000;
 
 /// The device records the engine reads the knowledge of the devices it
 /// does not keep in RAM from (`hub_devices::know`; `Resources::cold_cache`).
@@ -107,6 +114,11 @@ pub struct Registry {
     zg_dirty: bool,
     /// Generation of the reporting defaults in the store.
     report_gen: u64,
+    /// Their write failed: when it is tried again, and the wait before.
+    report_retry: Option<(Millis, Millis)>,
+    /// Keys whose last write or delete failed (the sweep starts the list
+    /// again: it writes and deletes everything).
+    failed: VecSet<String>,
     last_sweep: Millis,
     /// Devices restored at start.
     pub restored: usize,
@@ -307,21 +319,32 @@ impl Registry {
         let sweep = force || now.saturating_sub(self.last_sweep) >= SWEEP_MS;
         let due = force || self.dirty_since.is_some_and(|t| now.saturating_sub(t) >= FLUSH_MS);
         let defaults = engine.reporting_defaults();
-        if defaults.generation != self.report_gen {
-            self.report_gen = defaults.generation;
+        if defaults.generation != self.report_gen && (force || self.report_retry.is_none_or(|(at, _)| now >= at)) {
             let r = kv::with(kv, |s| {
                 if defaults.is_empty() { s.delete(DEFAULTS_KEY) } else { s.put(DEFAULTS_KEY, &defaults.to_bytes()) }
             });
             match r {
-                Ok(()) => self.writes += 1,
+                // Their generation is the store's only once it took them.
+                Ok(()) => {
+                    self.report_gen = defaults.generation;
+                    self.report_retry = None;
+                    self.failed.remove(DEFAULTS_KEY);
+                    self.writes += 1;
+                }
                 Err(e) => {
                     self.errors += 1;
-                    warn!("registry: {DEFAULTS_KEY}: {e}");
+                    let wait = self.report_retry.map_or(FLUSH_MS, |(_, w)| (w * 2).min(RETRY_MAX_MS));
+                    self.report_retry = Some((now + wait, wait));
+                    self.failed.insert(DEFAULTS_KEY.to_string());
+                    warn!("registry: {DEFAULTS_KEY}: {e}; tried again in {} s", wait / 1000);
                 }
             }
         }
         if !sweep && !due {
             return false;
+        }
+        if sweep {
+            self.failed.retain(|k| k == DEFAULTS_KEY);
         }
         let ids: Vec<String> = if sweep {
             engine.devices().map(|d| d.id.clone()).collect()
@@ -402,11 +425,20 @@ impl Registry {
             for k in dels.iter().filter(|k| !skip(k)) {
                 if let Err(e) = s.delete(k) {
                     self.errors += 1;
+                    self.failed.insert(k.clone());
                     warn!("registry: delete {k}: {e}");
+                } else {
+                    self.failed.remove(k);
                 }
             }
         });
         stored
+    }
+
+    /// Records whose last write or delete failed: tried again (the
+    /// reporting defaults with a growing wait, the others by the sweep).
+    pub fn pending(&self) -> usize {
+        self.failed.len()
     }
 }
 
@@ -455,6 +487,7 @@ impl Registry {
         self.unloaded.remove(&key);
         self.bad.remove(&key);
         self.released.remove(&key);
+        self.failed.remove(&key);
         Ok(())
     }
 
@@ -478,6 +511,7 @@ impl Registry {
             return false;
         }
         if !unreadable && s.holds(k, v) {
+            self.failed.remove(k);
             return true;
         }
         // The store would take the same value for the one it holds.
@@ -488,6 +522,7 @@ impl Registry {
         match s.put(k, v) {
             Ok(()) => {
                 self.writes += 1;
+                self.failed.remove(k);
                 self.unloaded.remove(k);
                 self.bad.remove(k);
                 self.released.remove(k);
@@ -500,6 +535,7 @@ impl Registry {
             }
             Err(e) => {
                 self.errors += 1;
+                self.failed.insert(k.to_string());
                 match device {
                     Some(id) if e.kind() == std::io::ErrorKind::StorageFull => {
                         if self.unsaved.insert(id.to_string()) {
@@ -522,7 +558,7 @@ impl Registry {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::Mutex;
 
     use hub_devices::hub::HubConfig;
@@ -565,9 +601,73 @@ mod tests {
         assert_eq!(stored(&kv), None);
     }
 
+    /// A write of the reporting defaults that fails is tried again, with
+    /// no other edit, after [`FLUSH_MS`] and then twice as long each time;
+    /// they count as stored only once the store took them, so they survive
+    /// a restart. The same for the delete back to the built-in table. (The
+    /// generation moved on before the write: one that failed was never
+    /// tried again and the edit was lost at the next restart.)
+    #[test]
+    fn reporting_defaults_whose_write_failed_are_written_later() {
+        let flash = Shared::new();
+        let open = || Mutex::new(Store::open(Box::new(flash.clone())).unwrap());
+        let kv = open();
+        let (mut e, mut reg) = (engine(), Registry::default());
+        reg.load(&kv, &mut e, 0);
+        e.set_reporting_defaults(&json!({"temperature": [60, 3600, 20]}), 1).unwrap();
+        flash.fail_writes(true);
+        reg.flush(&kv, &mut e, 10, false);
+        assert_eq!((reg.errors, reg.pending()), (1, 1));
+        flash.fail_writes(false);
+        reg.flush(&kv, &mut e, 10 + FLUSH_MS - 1, false);
+        assert_eq!((stored(&kv), reg.pending()), (None, 1), "not before the wait");
+        reg.flush(&kv, &mut e, 10 + FLUSH_MS, false);
+        assert_eq!((reg.errors, reg.pending()), (1, 0));
+        let want = e.reporting_defaults().record();
+        drop(kv);
+        let kv = open();
+        let (mut e, mut reg) = (engine(), Registry::default());
+        reg.load(&kv, &mut e, 0);
+        assert_eq!(e.reporting_defaults().record(), want, "after a restart");
+
+        e.set_reporting_defaults(&json!({"temperature": "default"}), 1).unwrap();
+        flash.fail_writes(true);
+        reg.flush(&kv, &mut e, 100, false);
+        reg.flush(&kv, &mut e, 100 + FLUSH_MS, false);
+        assert_eq!((reg.errors, reg.pending()), (2, 1));
+        flash.fail_writes(false);
+        reg.flush(&kv, &mut e, 100 + 3 * FLUSH_MS - 1, false);
+        assert!(stored(&kv).is_some(), "the second wait is twice as long");
+        reg.flush(&kv, &mut e, 100 + 3 * FLUSH_MS, false);
+        assert_eq!((stored(&kv), reg.pending()), (None, 0));
+        drop(kv);
+        let kv = open();
+        let (mut e, mut reg) = (engine(), Registry::default());
+        reg.load(&kv, &mut e, 0);
+        assert!(e.reporting_defaults().is_empty(), "after a restart");
+        // A forced flush (before a reboot) does not wait.
+        e.set_reporting_defaults(&json!({"humidity": [30, 600, 100]}), 1).unwrap();
+        flash.fail_writes(true);
+        reg.flush(&kv, &mut e, 10, false);
+        flash.fail_writes(false);
+        reg.flush(&kv, &mut e, 11, true);
+        assert_eq!((stored(&kv).is_some(), reg.pending()), (true, 0));
+    }
+
     /// The store's region, shared with the test (which damages it).
     #[derive(Clone)]
-    struct Shared(std::sync::Arc<Mutex<hub_store::MemFlash>>);
+    pub(crate) struct Shared(pub(crate) std::sync::Arc<Mutex<hub_store::MemFlash>>);
+
+    impl Shared {
+        pub(crate) fn new() -> Self {
+            Shared(std::sync::Arc::new(Mutex::new(hub_store::MemFlash::new(32, 4096))))
+        }
+
+        /// Writes fail (`true`) or pass again.
+        pub(crate) fn fail_writes(&self, fail: bool) {
+            self.0.lock().unwrap().budget = fail.then_some(0);
+        }
+    }
 
     impl hub_store::Flash for Shared {
         fn sector_size(&self) -> u32 {
@@ -671,6 +771,41 @@ mod tests {
         assert!(!kv.lock().unwrap().stats().refusing);
         assert!(e.set_warning(&id, not_saved, false));
         assert!(e.device(&id).unwrap().cold.warnings.is_empty());
+    }
+
+    /// A store whose compactions are stuck at a read error refuses a
+    /// device's record as a full store does: the device is reported unsaved
+    /// (it was only logged), and the store's state is `error` with why.
+    #[test]
+    fn a_record_refused_while_the_store_is_stuck_is_reported() {
+        let flash = Shared::new();
+        let kv = Mutex::new(Store::open(Box::new(flash.clone())).unwrap());
+        // A value of three parts in the oldest sectors; its first part's
+        // bytes cannot be read from now on, and the store fills.
+        kv::with(&kv, |s| s.put("udef/big", &vec![7; 9000])).unwrap();
+        let at = kv.lock().unwrap().state().kv["udef/big"].data.places().unwrap()[0];
+        flash.0.lock().unwrap().read_faults = Some((at.0..at.0 + u32::from(at.1), usize::MAX));
+        let mut i = 0;
+        let e = loop {
+            if let Err(e) = kv::with(&kv, |s| s.put(&format!("cfg/fill{}", i % 16), &vec![i as u8; 1500])) {
+                break e;
+            }
+            i += 1;
+            assert!(i < 2000, "never refused");
+        };
+        assert_eq!(e.kind(), std::io::ErrorKind::StorageFull, "{e}");
+        let st = kv.lock().unwrap().stats();
+        assert_eq!(st.compaction_error, Some("a value could not be read"), "{st:?}");
+        assert_eq!(crate::backend::store_state(&st, Some("ok")), "error");
+        let facts = crate::backend::store_facts(false, &st);
+        assert_eq!(facts["error"], "compaction stuck at a flash error: a value could not be read", "{facts}");
+        // A device joins: its record is refused and reported.
+        let (mut e, mut reg) = (engine(), Registry::default());
+        reg.load(&kv, &mut e, 0);
+        e.on_device_joined(0x00124B0000000001, 0x1001, 1);
+        reg.flush(&kv, &mut e, 2, true);
+        assert_eq!(reg.take_unsaved(), [("zb:00124b0000000001".to_string(), true)]);
+        assert!(reg.pending() >= 1);
     }
 
     /// The JSON records of builds before 0.5.0: the analysis set of

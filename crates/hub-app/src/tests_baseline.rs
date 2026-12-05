@@ -70,6 +70,9 @@ const VOLATILE: &[&str] = &[
     "/store/used_bytes",
     "/store/capacity_bytes",
     "/store/fill_pct",
+    "/store/programmed_bytes",
+    "/store/copied_bytes",
+    "/store/erased_sectors",
     "/links/*/age_s",
 ];
 

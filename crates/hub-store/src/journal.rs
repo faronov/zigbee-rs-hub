@@ -22,13 +22,48 @@
 //! count}`, written by earlier releases) if there is one, else from the
 //! oldest valid sector. The journal is compacted one sector at a time, the
 //! oldest live one: the records of it still in force are appended again
-//! at the head (a value read back and checked against its hash; one that
-//! cannot be read is dropped, logged), then its header is cleared. A power
-//! cut in between leaves both copies (the same state). So the records may
-//! fill most of the ring instead of half of it (a snapshot needed a free
-//! half), and earlier releases read the ring as it is. Sectors older than
-//! a snapshot are cleared before its first sector is compacted (recovery
-//! then replays from the oldest valid sector).
+//! at the head (a value read back and checked against its hash), then its
+//! header is cleared. A power cut in between leaves both copies (the same
+//! state). So the records may fill most of the ring instead of half of it
+//! (a snapshot needed a free half), and earlier releases read the ring as
+//! it is. Sectors older than a snapshot are cleared before its first
+//! sector is compacted (recovery then replays from the oldest valid
+//! sector).
+//!
+//! A compaction reads and checks every value it copies before it writes
+//! anything, so one that stops programs nothing. A value (or the sector)
+//! whose read fails is read again, three times (a few ms apart on the
+//! ESP); a read error that outlasts that stops it: the sector stays as it
+//! is (a failed read is no proof that the value's only copy is gone), and
+//! the next compaction waits for the head's next sector, or for a put that
+//! needs the room (only every 1st, 2nd, 4th … 32nd refused one tries
+//! again). Meanwhile (`compaction_error` and `compactions_deferred` in
+//! [`JournalStats`]) values are not written into the sectors kept free for
+//! the compaction: they are refused as a full store is (`StorageFull`, the
+//! error named). The frame counters and the other records the hub must
+//! write are always taken: each that goes into those sectors tries the
+//! compaction again first, and when the room left, less that record,
+//! would no longer take the oldest sector's copies, a value that still
+//! cannot be read is dropped (quarantined, logged as an error) and the
+//! compactions go on. A record other than a value that cannot be read is
+//! written again from RAM, which holds all of them. (A sector whose record
+//! headers cannot be read still stops the compactions; the next open fails
+//! on it too.)
+//!
+//! A value whose bytes do not match its hash, read twice, or whose parts do
+//! not add up to its length is damaged for good: it is quarantined, that is
+//! dropped from the state, logged with its key and counted (`quarantined`),
+//! so that one bad record cannot stop every compaction and fill the
+//! journal. A quarantined key then reads as absent (its records go with
+//! the sector; parts left in later sectors without their first are ignored
+//! at the next open), as a record damaged before an open does.
+//!
+//! Wear: [`JournalStats`] counts, since the open and in RAM only (nothing
+//! is written for them), the bytes programmed (records with their commit
+//! bytes, sector headers and their clearing), those of them that copied
+//! records in force during compactions, and the sectors erased.
+//! `programmed_bytes - copied_bytes` is what the callers' records took;
+//! `programmed_bytes` over it, the write amplification of the workload.
 //!
 //! A value is written in parts that fill the head sector's room and then
 //! whole sectors (any part size reads in earlier releases), so a 2.1 KB
@@ -108,8 +143,8 @@ impl Flash for Box<dyn Flash> {
     }
 }
 
-/// Journal occupancy.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Journal occupancy, wear and damage.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct JournalStats {
     /// Sectors in the ring.
     pub sectors: u32,
@@ -128,7 +163,8 @@ pub struct JournalStats {
     /// The ring uses sectors beyond its base (earlier releases read only
     /// the base).
     pub extended: bool,
-    /// Values refused since open (`StorageFull`).
+    /// Values refused since open (`StorageFull`; also while the
+    /// compactions are stuck, [`compaction_error`](Self::compaction_error)).
     pub refused: u32,
     /// A value as large as the largest one refused would still be: the store
     /// is full for it, whatever `fill_pct` says (the room is kept for
@@ -137,6 +173,26 @@ pub struct JournalStats {
     /// The store could not be opened (why): its records stay in RAM this
     /// boot ([`crate::Store::unavailable`]).
     pub unavailable: Option<&'static str>,
+    /// Values dropped while their sector was compacted, since open: found
+    /// damaged for good (hash mismatch on two reads, or parts that do not
+    /// add up to the length), or still unreadable when the room left would
+    /// no longer take the sector's copies.
+    pub quarantined: u32,
+    /// Compactions stopped by an error (a read, a write, no room) since
+    /// open: their sector kept, the next one later.
+    pub compactions_deferred: u32,
+    /// The compactions are stuck at an error (what could not be read or
+    /// written; the log has the error): none succeeded since. Values that
+    /// would take the room kept for them are refused meanwhile.
+    pub compaction_error: Option<&'static str>,
+    /// Bytes programmed since open (records, commit bytes, sector headers
+    /// and their clearing).
+    pub programmed_bytes: u64,
+    /// Of [`programmed_bytes`](Self::programmed_bytes), those that copied
+    /// records in force during compactions.
+    pub copied_bytes: u64,
+    /// Sectors erased since open.
+    pub erased_sectors: u32,
 }
 
 impl JournalStats {
@@ -170,6 +226,21 @@ pub struct Journal<F: Flash> {
     refused: u32,
     /// Bytes of the largest value refused (0: none).
     refused_max: u32,
+    /// The last compaction stopped at an error (not for want of room):
+    /// where (`STUCK_*`) and the error; none succeeded since.
+    stalled: Option<(&'static str, String)>,
+    /// Where the compaction under way is (`STUCK_*`).
+    stage: &'static str,
+    /// Refusals for want of room since a put last tried a compaction again,
+    /// and how many it waits for.
+    waited: u32,
+    wait_every: u32,
+    /// [`JournalStats`] counters.
+    quarantined: u32,
+    deferred: u32,
+    programmed: u64,
+    copied: u64,
+    erased: u32,
 }
 
 fn pad4(n: u32) -> u32 {
@@ -215,6 +286,40 @@ fn full() -> io::Error {
 /// The records of a sector: `(offset, type, payload)`.
 type Records = Vec<(u32, u8, Vec<u8>)>;
 
+/// Records of a sector whose bytes could not be read: `(offset, type,
+/// bytes, error)`.
+type Unread = Vec<(u32, u8, u32, io::Error)>;
+
+/// What a failed compaction stopped at ([`JournalStats::compaction_error`]).
+const STUCK_SECTOR: &str = "a sector could not be read";
+const STUCK_VALUE: &str = "a value could not be read";
+const STUCK_WRITE: &str = "a record could not be written";
+
+/// Refusals for want of room between two compactions tried again by a put
+/// while one waits after an error (1, 2, 4 … up to this many).
+const RETRY_EVERY_MAX: u32 = 32;
+
+/// Times a compaction reads a value (or its sector) again after a read
+/// error before it stops (a few ms apart on the ESP).
+const READ_RETRIES: u32 = 3;
+
+/// Before a value or its sector is read again (an ESP flash read error
+/// is mostly a moment of contention).
+fn read_pause() {
+    if cfg!(target_os = "espidf") {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+/// Why a value could not be read: the flash's error (it may read the next
+/// time), or the value is damaged (why).
+enum Unreadable {
+    Io(io::Error),
+    Damaged(&'static str),
+}
+
+const PARTS: &str = "the value's parts do not add up to its length";
+
 impl<F: Flash> Journal<F> {
     /// Open (and recover) the journal in `flash`, all of it the ring.
     pub fn open(flash: F) -> io::Result<Self> {
@@ -259,6 +364,15 @@ impl<F: Flash> Journal<F> {
             compact_from: 0,
             refused: 0,
             refused_max: 0,
+            stalled: None,
+            stage: STUCK_WRITE,
+            waited: 0,
+            wait_every: 1,
+            quarantined: 0,
+            deferred: 0,
+            programmed: 0,
+            copied: 0,
+            erased: 0,
         };
         let (begins, open) = j.recover()?;
         if !begins.is_empty() {
@@ -269,7 +383,8 @@ impl<F: Flash> Journal<F> {
 
     /// The committed records of `sector`, and where it is open (its erased
     /// end; `None`: full or torn). Torn and damaged records are counted.
-    fn read_sector(&self, sector: u32, torn: &mut u32) -> io::Result<(Records, Option<u32>)> {
+    fn read_sector(&self, sector: u32, torn: &mut u32, unread: Option<&mut Unread>) -> io::Result<(Records, Option<u32>)> {
+        let mut unread = unread;
         let mut flash = self.flash.borrow_mut();
         let base = sector * self.size;
         let mut off = SECTOR_HEADER;
@@ -304,7 +419,14 @@ impl<F: Flash> Journal<F> {
                 break;
             }
             let mut body = vec![0u8; len as usize + 4];
-            flash.read(base + off + 4, &mut body)?;
+            if let Err(e) = flash.read(base + off + 4, &mut body) {
+                // A compaction goes on past a record it cannot read (its
+                // length is known): it decides what that record was.
+                let Some(u) = unread.as_mut() else { return Err(e) };
+                u.push((base + off, h[2], total, e));
+                off += total;
+                continue;
+            }
             let crc = u32::from_le_bytes(body[len as usize..].try_into().unwrap());
             body.truncate(len as usize);
             // Committed, then damaged: skipped, the records after it are good.
@@ -333,7 +455,7 @@ impl<F: Flash> Journal<F> {
         let mut begins = Vec::new();
         let mut torn = 0;
         for (seq, sector) in order.iter().copied() {
-            let (records, open_at) = self.read_sector(sector, &mut torn)?;
+            let (records, open_at) = self.read_sector(sector, &mut torn, None)?;
             for (at, t, payload) in records {
                 let mut r = &payload[..];
                 let u32_at = |r: &mut &[u8]| -> Option<u32> {
@@ -397,9 +519,15 @@ impl<F: Flash> Journal<F> {
     /// Clears the header of `sector` (recovery ignores it; erased when
     /// reused).
     fn clear(&mut self, sector: usize) -> io::Result<()> {
-        self.flash.get_mut().write(sector as u32 * self.size, &[0; 4])?;
+        self.program(sector as u32 * self.size, &[0; 4])?;
         self.seqs[sector] = None;
         Ok(())
+    }
+
+    /// Programs `data` at `at` (counted, as attempted).
+    fn program(&mut self, at: u32, data: &[u8]) -> io::Result<()> {
+        self.programmed += data.len() as u64;
+        self.flash.get_mut().write(at, data)
     }
 
     /// Snapshots that never completed (beginning at `begins`, oldest
@@ -423,7 +551,7 @@ impl<F: Flash> Journal<F> {
         // fails the open, the hub runs without its store: what it wrote
         // would be taken for that snapshot's records and given back.
         for &at in begins {
-            self.flash.get_mut().write(at + 4, &[0; 8])?;
+            self.program(at + 4, &[0; 8])?;
         }
         let Some(from) = open else { return Ok(()) };
         // Its sectors but the last given back.
@@ -451,9 +579,9 @@ impl<F: Flash> Journal<F> {
     }
 
     fn open_sector(&mut self, sector: u32, seq: u32) -> io::Result<()> {
-        let flash = self.flash.get_mut();
-        flash.erase(sector)?;
-        flash.write(sector * self.size, &header_bytes(seq))?;
+        self.erased += 1;
+        self.flash.get_mut().erase(sector)?;
+        self.program(sector * self.size, &header_bytes(seq))?;
         self.seqs[sector as usize] = Some(seq);
         self.head_seq = seq;
         self.head = Some((sector, SECTOR_HEADER));
@@ -504,13 +632,16 @@ impl<F: Flash> Journal<F> {
         // Whatever happens below, the space is used: never write it twice.
         self.head = if off + total + RECORD_OVERHEAD <= self.size { Some((sector, off + total)) } else { None };
         let flash = self.flash.get_mut();
+        let programmed = &mut self.programmed;
         let result = (|| {
+            *programmed += bytes.len() as u64;
             flash.write(at, &bytes)?;
             let mut back = vec![0u8; bytes.len()];
             flash.read(at, &mut back)?;
             if back != bytes {
                 return Err(io::Error::other("journal read-back mismatch"));
             }
+            *programmed += 1;
             flash.write(at + 3, &[COMMITTED])?;
             let mut c = [0u8; 1];
             flash.read(at + 3, &mut c)?;
@@ -537,15 +668,30 @@ impl<F: Flash> Journal<F> {
         // No sector free and no room at the head (the reserve used up): a
         // sector compacted first, so a delete or a frame counter is not
         // refused for want of the room it would free.
-        if self.free_sectors() == 0 {
-            let need: u32 = changes.iter().map(|c| pad4(RECORD_OVERHEAD + c.encode().1.len() as u32)).sum();
-            if self.head.is_none_or(|(_, off)| off + need > self.size) {
-                self.compact_from = 0;
-                self.maintain(1);
-            }
+        let mut compacted = Ok(());
+        let need: u32 = changes.iter().map(|c| pad4(RECORD_OVERHEAD + c.encode().1.len() as u32)).sum();
+        let usable = self.size - SECTOR_HEADER;
+        let head_room = self.head.map_or(0, |(_, off)| self.size - off);
+        if self.free_sectors() == 0 && need > head_room {
+            self.compact_from = 0;
+            compacted = self.maintain(1, need);
+        } else if self.stalled.is_some() && need + self.reserve(self.biggest()) * usable > self.free_sectors() * usable + head_room {
+            // Into the room kept for a compaction stuck at an error (only
+            // what must be written goes there): it is tried again first,
+            // this write counted, so that it never lacks the room to copy
+            // its sector.
+            self.compact_from = 0;
+            compacted = self.maintain(need.div_ceil(usable), need);
         }
-        self.append(changes)?;
-        self.maintain(0);
+        if let Err(e) = self.append(changes) {
+            // No room because the compaction failed: its error says why.
+            return Err(match compacted {
+                Err(c) if e.kind() == io::ErrorKind::StorageFull => c,
+                _ => e,
+            });
+        }
+        // Committed: a compaction that fails now is logged and tried later.
+        let _ = self.maintain(0, 0);
         Ok(())
     }
 
@@ -611,8 +757,39 @@ impl<F: Flash> Journal<F> {
             }
         }
         // Room first: the reserve stays free once the value is written.
-        self.maintain(new.div_ceil(usable));
-        if new > self.free_sectors() * usable + self.head.map_or(0, |(_, off)| self.size - off) {
+        // Only a value that must be written may go into the room kept for
+        // a stuck compaction, so only its bytes count against that room (a
+        // value is never dropped to make room for one that may be refused).
+        let incoming = if always { new } else { 0 };
+        let _ = self.maintain(new.div_ceil(usable), incoming);
+        // While compactions fail at an error, their reserve is kept (but for
+        // what must be written): the first that succeeds again has room to
+        // copy into.
+        let kept = |j: &Self| if j.stalled.is_some() && !always { j.reserve(j.biggest().max(new)) * usable } else { 0 };
+        let short = |j: &Self| new + kept(j) > j.free_sectors() * usable + j.head.map_or(0, |(_, off)| j.size - off);
+        if short(self) && self.head_seq < self.compact_from {
+            // Waiting after a compaction that failed, and the room is
+            // needed now: tried again, but not at every refusal (1, 2, 4 …
+            // apart; a failed one writes nothing).
+            self.waited += 1;
+            if self.waited >= self.wait_every {
+                self.waited = 0;
+                self.wait_every = (self.wait_every * 2).min(RETRY_EVERY_MAX);
+                self.compact_from = 0;
+                let _ = self.maintain(new.div_ceil(usable), incoming);
+            }
+        }
+        if short(self) {
+            if let Some((stage, why)) = &self.stalled {
+                // No room while the compactions are stuck: refused as a
+                // full store is, the error said.
+                let e = io::Error::new(
+                    io::ErrorKind::StorageFull,
+                    format!("storage full: the host store's compaction is stuck ({stage}: {why}); tried again as records are written"),
+                );
+                self.refused += 1;
+                return Err(e);
+            }
             return Err(self.refuse(new));
         }
         let changes = self.plan(key, value);
@@ -715,9 +892,14 @@ impl<F: Flash> Journal<F> {
     /// live sectors. While the records fit well in half of a ring not
     /// extended, half of it stays free: an earlier release, which compacts
     /// into a free half, then takes the journal over as it always did.
-    fn maintain(&mut self, extra: u32) {
+    /// A compaction that fails (logged, counted) is the error; the next
+    /// waits for the head's next sector. `incoming`: bytes that must be
+    /// written once it returns, also into the room kept for a stuck
+    /// compaction (see [`Journal::reclaim`]); 0 for a value that may be
+    /// refused.
+    fn maintain(&mut self, extra: u32, incoming: u32) -> io::Result<()> {
         if self.head_seq < self.compact_from {
-            return;
+            return Ok(());
         }
         let half = self.n / 2;
         let usable = self.size - SECTOR_HEADER;
@@ -728,35 +910,59 @@ impl<F: Flash> Journal<F> {
         let want = want + extra;
         for _ in 0..self.n {
             if self.free_sectors() >= want {
-                return;
+                return Ok(());
             }
-            match self.reclaim() {
-                Ok(true) => {}
-                Ok(false) => return,
+            match self.reclaim(incoming) {
+                Ok(more) => {
+                    self.stalled = None;
+                    (self.waited, self.wait_every) = (0, 1);
+                    if !more {
+                        return Ok(());
+                    }
+                }
                 Err(e) => {
                     warn!("host store: compaction: {e}");
+                    self.deferred += 1;
                     self.compact_from = self.head_seq.saturating_add(1);
-                    return;
+                    if e.kind() != io::ErrorKind::StorageFull {
+                        self.stalled = Some((self.stage, e.to_string()));
+                    }
+                    return Err(e);
                 }
             }
         }
+        Ok(())
     }
 
     /// Compacts every live sector but the head's once (tests, tools).
     pub fn compact(&mut self) -> io::Result<()> {
         let head = self.head_seq;
-        while self.live_from < head && self.reclaim()? {}
+        while self.live_from < head && self.reclaim(0)? {}
         Ok(())
     }
 
     /// Frees the oldest live sector: the records of it still in force are
-    /// appended again at the head (values read back and checked; one that
-    /// cannot be read is dropped), then its header is cleared. `false`:
-    /// nothing to free (the head is the only live sector).
-    fn reclaim(&mut self) -> io::Result<bool> {
+    /// appended again at the head, then its header is cleared. Its values
+    /// are read back and checked first, before anything is written: a
+    /// compaction that stops at a read error programs nothing (it used to
+    /// copy the sector's other records first, again at every try, until no
+    /// room was left to compact at all). A value damaged for good is
+    /// quarantined. A value that cannot be read stops it, with the sector
+    /// kept, unless the room left, less what must be written next
+    /// (`incoming`, counted twice for the room a record may leave at the
+    /// end of a sector; never a value that may be refused), would no
+    /// longer take this sector's copies: then the value is dropped
+    /// (quarantined, logged as an error) so that the frame counters and
+    /// the network can always be written. Before that, a value (or the
+    /// sector) whose read fails is read again ([`READ_RETRIES`] times). A
+    /// record other than a value that cannot be read is written again from
+    /// RAM, which holds all of them. `false`: nothing to free (the head is
+    /// the only live sector).
+    fn reclaim(&mut self, incoming: u32) -> io::Result<bool> {
         if self.head_seq <= self.live_from {
             return Ok(false);
         }
+        self.stage = STUCK_WRITE;
         // Once the oldest live sector is gone, recovery replays from the
         // oldest valid one: older sectors (a snapshot's predecessors) go
         // first.
@@ -772,8 +978,19 @@ impl<F: Flash> Journal<F> {
             self.live_from = next.unwrap_or(self.head_seq).min(self.head_seq);
             return Ok(true);
         };
-        let mut torn = 0;
-        let (records, _) = self.read_sector(sector as u32, &mut torn)?;
+        self.stage = STUCK_SECTOR;
+        let (mut torn, mut unread) = (0, Unread::new());
+        let mut tries = 0;
+        let (records, _) = loop {
+            match self.read_sector(sector as u32, &mut torn, Some(&mut unread)) {
+                Err(_) if tries < READ_RETRIES => {
+                    (tries, torn) = (tries + 1, 0);
+                    unread.clear();
+                    read_pause();
+                }
+                r => break r?,
+            }
+        };
         let (mut keep, mut keys): (Vec<Change>, Vec<String>) = (Vec::new(), Vec::new());
         for (at, t, payload) in records {
             let Some(c) = Change::decode(t, &payload) else { continue };
@@ -804,28 +1021,76 @@ impl<F: Flash> Journal<F> {
                 keep.push(c);
             }
         }
-        let need: u32 = keep.iter().map(|c| pad4(RECORD_OVERHEAD + c.encode().1.len() as u32)).sum::<u32>()
-            + keys.iter().map(|k| self.value_bytes(k.len(), self.state.kv[k.as_str()].len)).sum::<u32>();
-        let room = self.head.map_or(0, |(_, off)| self.size - off);
-        if need > (self.free_sectors() * (self.size - SECTOR_HEADER)).saturating_sub(self.size - SECTOR_HEADER) + room {
-            return Err(io::Error::new(io::ErrorKind::StorageFull, "no room to compact"));
-        }
-        for c in &keep {
-            let (t, payload) = c.encode();
-            self.write_record(t, &payload)?;
-        }
-        for key in keys {
-            match self.kv_read(&key) {
-                Ok(v) => {
-                    let changes = self.plan(&key, &v.unwrap_or_default());
-                    self.append(&changes)?;
+        // Records it could not read: a value's part (the value whose data
+        // are there: read below, and fails), or another record (what RAM
+        // holds of its kind, all of it).
+        for (at, t, total, e) in unread {
+            if t == rec::KV_PUT {
+                let within = |o: &u32| (at..at + total).contains(o);
+                let key = self.state.kv.iter().find(|(_, v)| v.data.places().is_some_and(|p| p.iter().any(|(o, _)| within(o))));
+                // No value's data there: a short value's record (RAM holds
+                // them: all of them written again) or an old one.
+                let found: Vec<String> = match key {
+                    Some((k, _)) => vec![k.to_string()],
+                    None => self.state.kv.iter().filter(|(_, v)| v.data.places().is_none()).map(|(k, _)| k.to_string()).collect(),
+                };
+                for k in found {
+                    if !keys.contains(&k) {
+                        keys.push(k);
+                    }
                 }
-                Err(e) => {
-                    warn!("host store: {key}: {e}; dropped");
-                    self.state.kv.remove(key.as_str());
+            } else {
+                warn!("host store: a record of sector {sector} could not be read ({e}): written again from RAM");
+                for c in self.state.snapshot_without_kv() {
+                    if c.encode().0 == t && !keep.contains(&c) {
+                        keep.push(c);
+                    }
                 }
             }
         }
+        let bytes = |c: &Change| pad4(RECORD_OVERHEAD + c.encode().1.len() as u32);
+        let kept: u32 = keep.iter().map(bytes).sum();
+        let need = kept + keys.iter().map(|k| self.value_bytes(k.len(), self.state.kv[k.as_str()].len)).sum::<u32>();
+        let usable = self.size - SECTOR_HEADER;
+        let room = (self.free_sectors() * usable).saturating_sub(usable) + self.head.map_or(0, |(_, off)| self.size - off);
+        if need > room {
+            return Err(io::Error::new(io::ErrorKind::StorageFull, "no room to compact"));
+        }
+        // Every value read and checked before anything is written.
+        self.stage = STUCK_VALUE;
+        let (mut values, mut damaged, mut unreadable) = (Vec::new(), Vec::new(), Vec::new());
+        for key in keys {
+            match self.kv_load_again(&key) {
+                Ok(v) => values.push((key, v.unwrap_or_default())),
+                Err(Unreadable::Damaged(why)) => damaged.push((key, why)),
+                Err(Unreadable::Io(e)) => unreadable.push((key, e)),
+            }
+        }
+        if let Some((key, _)) = unreadable.first() {
+            // The next write into the room kept for compacting tries again
+            // first: room for this sector's copies even once what is about
+            // to be written is (the sector waits, nothing is lost).
+            if room >= need + 2 * incoming {
+                let (key, e) = unreadable.swap_remove(0);
+                warn!("host store: {key}: {e}; the compaction stops, the sector is kept");
+                return Err(e);
+            }
+            log::error!(
+                "host store: {key} and {} other value(s) cannot be read while the journal runs out of room: \
+                 quarantined (dropped) so that the frame counters and the network can still be written",
+                unreadable.len() - 1
+            );
+        }
+        for (key, why) in damaged.iter().map(|(k, w)| (k, w.to_string())).chain(unreadable.iter().map(|(k, e)| (k, e.to_string()))) {
+            warn!("host store: {key}: {why}; quarantined: dropped from the store");
+            self.state.kv.remove(key.as_str());
+            self.quarantined += 1;
+        }
+        self.stage = STUCK_WRITE;
+        let before = self.programmed;
+        let copied = self.copy(&keep, values);
+        self.copied += self.programmed - before;
+        copied?;
         self.clear(sector)?;
         // Another sector with the same sequence (a damaged or foreign
         // header) is still live: it goes next, before the sequence moves
@@ -837,10 +1102,49 @@ impl<F: Flash> Journal<F> {
         Ok(true)
     }
 
+    /// Appends the records in force of a sector being compacted, then its
+    /// values, read already.
+    fn copy(&mut self, keep: &[Change], values: Vec<(String, Vec<u8>)>) -> io::Result<()> {
+        for c in keep {
+            let (t, payload) = c.encode();
+            self.write_record(t, &payload)?;
+        }
+        for (key, v) in values {
+            let changes = self.plan(&key, &v);
+            self.append(&changes)?;
+        }
+        Ok(())
+    }
+
     /// The value of `key`: from RAM if short, else read from the journal
-    /// (and checked against its hash).
+    /// (and checked against its hash). A value damaged is `InvalidData`.
     #[inline(never)]
     pub fn kv_read(&self, key: &str) -> io::Result<Option<Vec<u8>>> {
+        self.kv_load(key).map_err(|e| match e {
+            Unreadable::Io(e) => e,
+            Unreadable::Damaged(why) => io::Error::new(io::ErrorKind::InvalidData, why),
+        })
+    }
+
+    /// [`Journal::kv_load`] for a compaction: a read error is read again
+    /// ([`READ_RETRIES`] times), a mismatch once (a read that returned other
+    /// bytes without an error is not damage: damage reads the same twice).
+    fn kv_load_again(&self, key: &str) -> Result<Option<Vec<u8>>, Unreadable> {
+        let (mut errors, mut mismatch) = (0, false);
+        loop {
+            match self.kv_load(key) {
+                Err(Unreadable::Io(e)) if errors >= READ_RETRIES => return Err(Unreadable::Io(e)),
+                Err(Unreadable::Io(_)) => errors += 1,
+                Err(Unreadable::Damaged(why)) if mismatch => return Err(Unreadable::Damaged(why)),
+                Err(Unreadable::Damaged(_)) => mismatch = true,
+                r => return r,
+            }
+            read_pause();
+        }
+    }
+
+    /// [`Journal::kv_read`], telling a read error from damage.
+    fn kv_load(&self, key: &str) -> Result<Option<Vec<u8>>, Unreadable> {
         let Some(e) = self.state.kv.get(key) else {
             return Ok(None);
         };
@@ -854,12 +1158,15 @@ impl<F: Flash> Journal<F> {
         let mut o = 0;
         for &(off, len) in at.iter() {
             let len = usize::from(len);
-            let part = v.get_mut(o..o + len).ok_or(io::ErrorKind::InvalidData)?;
-            flash.read(off, part)?;
+            let part = v.get_mut(o..o + len).ok_or(Unreadable::Damaged(PARTS))?;
+            flash.read(off, part).map_err(Unreadable::Io)?;
             o += len;
         }
-        if o != v.len() || kv_hash(&v) != e.hash {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "the value does not match its hash"));
+        if o != v.len() {
+            return Err(Unreadable::Damaged(PARTS));
+        }
+        if kv_hash(&v) != e.hash {
+            return Err(Unreadable::Damaged("the value does not match its hash"));
         }
         Ok(Some(v))
     }
@@ -883,6 +1190,12 @@ impl<F: Flash> Journal<F> {
             refused: self.refused,
             refusing: self.refused_max > 0 && self.refuses(self.refused_max),
             unavailable: None,
+            quarantined: self.quarantined,
+            compactions_deferred: self.deferred,
+            compaction_error: self.stalled.as_ref().map(|(stage, _)| *stage),
+            programmed_bytes: self.programmed,
+            copied_bytes: self.copied,
+            erased_sectors: self.erased,
         }
     }
 
@@ -1092,6 +1405,8 @@ mod tests {
         let st = j.stats();
         assert!(st.generation > generation + 5, "{st:?}");
         assert!(st.live_sectors <= st.sectors - 2, "{st:?}");
+        // Each quarantined once, counted; no compaction stopped.
+        assert_eq!((st.quarantined, st.compactions_deferred), (2, 0), "{st:?}");
         let check = |j: &Journal<MemFlash>| {
             assert_eq!(j.state().fc[0].unwrap().limit, 399);
             assert_eq!(j.kv_read("dev/3").unwrap(), None);
@@ -1106,6 +1421,516 @@ mod tests {
         check(&j);
         assert_eq!(logical(&j), want);
         assert!(j.state().kv_pending.is_none());
+    }
+
+    /// The sector the oldest records are in, and where `key`'s parts are.
+    fn places(j: &Journal<MemFlash>, key: &str) -> Vec<(u32, u16)> {
+        j.state().kv[key].data.places().unwrap_or_else(|| panic!("{key} in RAM")).to_vec()
+    }
+
+    fn oldest(j: &Journal<MemFlash>) -> usize {
+        j.seqs.iter().position(|s| *s == Some(j.live_from)).expect("a live sector")
+    }
+
+    /// A value of three parts, the first in the oldest sector after 60
+    /// device records, and others.
+    fn three_parts() -> (Journal<MemFlash>, Vec<(String, Vec<u8>)>) {
+        let mut j = Journal::open(MemFlash::new(16, 4096)).unwrap();
+        for i in 0..60 {
+            j.commit(Change::Device(dev(i))).unwrap();
+        }
+        let values: Vec<(String, Vec<u8>)> =
+            vec![("dev/a".into(), big(1, 1000)), ("dev/big".into(), big(2, 9000)), ("dev/c".into(), big(3, 700))];
+        for (k, v) in &values {
+            j.put(k, v, false).unwrap();
+        }
+        j.commit(fc(5)).unwrap();
+        assert_eq!(places(&j, "dev/big").len(), 3);
+        assert_eq!(places(&j, "dev/big")[0].0 / 4096, oldest(&j) as u32);
+        (j, values)
+    }
+
+    /// Faults the reads of `key`'s part `part`, `n` times.
+    fn fault(j: &mut Journal<MemFlash>, key: &str, part: usize, n: usize) {
+        let (at, len) = places(j, key)[part];
+        j.flash.get_mut().read_faults = Some((at..at + u32::from(len), n));
+    }
+
+    /// A read error while a value is copied (here, its last part, two
+    /// sectors on) is read again; one that lasts beyond the retries stops
+    /// the compaction before anything is written: the sector stays live,
+    /// nothing is programmed, dropped or quarantined, and the next
+    /// compaction, the error gone, copies the value. It used to be dropped
+    /// (logged) and its sector given back: the only copy of a good value
+    /// lost to one failed read.
+    #[test]
+    fn a_read_error_while_a_value_is_copied_keeps_its_sector() {
+        let (mut j, values) = three_parts();
+        // As many failed reads as retries: read again, copied.
+        let mut again = Journal::open(j.flash.get_mut().clone()).unwrap();
+        fault(&mut again, "dev/big", 2, READ_RETRIES as usize);
+        assert!(again.reclaim(0).unwrap());
+        assert_eq!((again.stats().compactions_deferred, again.kv_read("dev/big").unwrap()), (0, Some(big(2, 9000))));
+        let want = logical(&j);
+        let sector = oldest(&j);
+        fault(&mut j, "dev/big", 2, READ_RETRIES as usize + 1);
+        let (programmed, head) = (j.stats().programmed_bytes, j.head);
+        let e = j.reclaim(0).unwrap_err();
+        assert_eq!(e.to_string(), "read error (simulated)");
+        assert!(j.seqs[sector].is_some(), "the sector is kept");
+        assert_eq!(oldest(&j), sector);
+        assert_eq!((j.stats().programmed_bytes, j.head), (programmed, head), "nothing written");
+        assert_eq!((j.stats().quarantined, j.stats().generation), (0, 0));
+        // What a reader sees did not change, now or after a restart.
+        assert_eq!(logical(&j), want);
+        let mut j = Journal::open(j.into_flash()).unwrap();
+        assert_eq!(logical(&j), want);
+        // The fault was transient: the next compaction copies the value.
+        assert!(j.reclaim(0).unwrap());
+        assert!(j.seqs[sector].is_none(), "given back");
+        assert!(places(&j, "dev/big")[0].0 / 4096 != sector as u32);
+        let j = Journal::open(j.into_flash()).unwrap();
+        assert_eq!(logical(&j), want);
+        for (k, v) in &values {
+            assert_eq!(j.kv_read(k).unwrap().as_ref(), Some(v), "{k}");
+        }
+    }
+
+    /// While a value cannot be read (here its first part, in the sector to
+    /// compact: that record is skipped, the value read, and it fails), the
+    /// compactions that would copy it stop: counted, reported
+    /// (`compaction_error`), tried again as the head moves on, without a
+    /// byte written. Values that would take the room kept for them are
+    /// refused as a full store is, with the error said; the value is kept.
+    /// Once it reads again, the compactions go on.
+    #[test]
+    fn compactions_wait_for_a_value_that_cannot_be_read() {
+        let (mut j, values) = three_parts();
+        fault(&mut j, "dev/big", 0, usize::MAX);
+        let mut last = Vec::new();
+        let mut refused = None;
+        for round in 0..400u32 {
+            j.commit(fc(100 + round)).unwrap();
+            let v = big(round as u8, 1500);
+            match j.put("dev/x", &v, false) {
+                Ok(()) => last = v,
+                Err(e) => {
+                    refused = Some(e);
+                    break;
+                }
+            }
+        }
+        let st = j.stats();
+        assert!(st.compactions_deferred > 0, "{st:?}");
+        assert_eq!(st.compaction_error, Some(STUCK_VALUE), "{st:?}");
+        let e = refused.expect("the journal fills up");
+        assert_eq!(e.kind(), io::ErrorKind::StorageFull);
+        assert!(e.to_string().contains("compaction is stuck (a value could not be read: read error (simulated))"), "{e}");
+        assert_eq!((st.quarantined, st.refused, st.copied_bytes), (0, 1, 0), "{st:?}");
+        assert!(j.free_sectors() >= j.reserve(j.biggest()), "{st:?}");
+        assert!(j.state().kv.contains_key("dev/big"));
+        // The flash reads again: the next writes compact (the puts try
+        // again after a few refusals), and every value is the last one
+        // written, now and after a restart.
+        j.flash.get_mut().read_faults = None;
+        let mut taken = 0;
+        for round in 0..100u32 {
+            j.commit(fc(1000 + round)).unwrap();
+            let v = big(round as u8 ^ 0x55, 1500);
+            if j.put("dev/x", &v, false).is_ok() {
+                (last, taken) = (v, taken + 1);
+            }
+            assert!(round < RETRY_EVERY_MAX + 2 || taken > 0, "round {round}: {:?}", j.stats());
+        }
+        assert!(taken > 60, "{taken}");
+        assert!(j.stats().generation > 0);
+        assert_eq!(j.stats().compaction_error, None);
+        let mut want = values.clone();
+        want.push(("dev/x".into(), last));
+        let copy = j.flash.borrow().clone();
+        for j in [&j, &Journal::open(copy).unwrap()] {
+            assert_eq!(j.state().fc[0].unwrap().limit, 1099);
+            assert_eq!(j.state().devices.len(), 60);
+            for (k, v) in &want {
+                assert_eq!(j.kv_read(k).unwrap().as_ref(), Some(v), "{k}");
+            }
+        }
+    }
+
+    /// Refused puts try the waiting compaction again only now and then (1,
+    /// 2, 4 … 32 refusals apart), and a try that fails writes nothing.
+    #[test]
+    fn refused_puts_try_the_compaction_again_rarely_and_write_nothing() {
+        let (mut j, _) = three_parts();
+        fault(&mut j, "dev/big", 0, usize::MAX);
+        let mut round = 0;
+        while j.put("dev/x", &big(round as u8, 1500), false).is_ok() {
+            j.commit(fc(100 + round)).unwrap();
+            round += 1;
+            assert!(round < 400);
+        }
+        let before = j.stats();
+        for i in 0..100u8 {
+            let e = j.put("dev/x", &big(i, 1500), false).unwrap_err();
+            assert_eq!(e.kind(), io::ErrorKind::StorageFull);
+        }
+        let after = j.stats();
+        let tries = after.compactions_deferred - before.compactions_deferred;
+        assert!((5..=8).contains(&tries), "{tries} tries");
+        assert_eq!((after.programmed_bytes, after.refused - before.refused), (before.programmed_bytes, 100));
+    }
+
+    /// The device records and a value of two parts in the oldest sector,
+    /// its second in the next.
+    fn devices_and_a_value(devices: u8, len: usize) -> Journal<MemFlash> {
+        let mut j = Journal::open(MemFlash::new(16, 4096)).unwrap();
+        for i in 0..devices {
+            j.commit(Change::Device(dev(i))).unwrap();
+        }
+        j.put("dev/v", &big(9, len), false).unwrap();
+        let p = places(&j, "dev/v");
+        assert_eq!((p.len(), p[0].0 / 4096, p[1].0 / 4096), (2, oldest(&j) as u32, oldest(&j) as u32 + 1));
+        j
+    }
+
+    /// A value that cannot be read for a while, in a sector with many other
+    /// records (the device records), and the hub writing on: values,
+    /// refused while the compactions wait, and frame counters, always
+    /// taken. The waiting compactions write nothing (they used to copy the
+    /// device records again at every try, until no room was left to compact
+    /// at all and the frame counters were refused for good). Once the value
+    /// reads again everything goes on and nothing is lost but, if the room
+    /// ran out first, that value (quarantined); the same after a restart.
+    #[test]
+    fn a_transient_read_error_under_load_leaves_room_to_compact() {
+        for (devices, len, failures) in [(100u8, 3000, 8), (30, 4000, 17), (100, 3000, 400)] {
+            let mut j = devices_and_a_value(devices, len);
+            fault(&mut j, "dev/v", 1, failures);
+            let mut refused = 0;
+            let mut last = vec![Vec::new(); 5];
+            for round in 0..1500u32 {
+                j.commit(fc(round)).unwrap_or_else(|e| panic!("{devices}/{len}/{failures}, round {round}: {e}"));
+                let k = round as usize % 5;
+                let v = big(round as u8, 1500);
+                match j.put(&format!("x/{k}"), &v, false) {
+                    Ok(()) => last[k] = v,
+                    Err(e) => {
+                        assert_eq!(e.kind(), io::ErrorKind::StorageFull, "{e}");
+                        refused += 1;
+                    }
+                }
+            }
+            let st = j.stats();
+            let ctx = format!("{devices}/{len}/{failures}: {st:?}, {refused} refused");
+            assert!(st.compactions_deferred > 0, "{ctx}");
+            assert_eq!(st.compaction_error, None, "{ctx}");
+            assert!(st.generation > 50, "{ctx}");
+            let quarantined = st.quarantined;
+            assert!(quarantined <= 1, "{ctx}");
+            j.flash.get_mut().read_faults = None;
+            let check = |j: &Journal<MemFlash>| {
+                assert_eq!(j.state().fc[0].unwrap().limit, 1499, "{ctx}");
+                assert_eq!(j.state().devices.len(), usize::from(devices), "{ctx}");
+                let v = j.kv_read("dev/v").unwrap();
+                assert_eq!(v, (quarantined == 0).then(|| big(9, len)), "{ctx}");
+                for (k, want) in last.iter().enumerate().filter(|(_, v)| !v.is_empty()) {
+                    assert_eq!(j.kv_read(&format!("x/{k}")).unwrap().as_ref(), Some(want), "{ctx}");
+                }
+            };
+            check(&j);
+            let want = logical(&j);
+            let j = Journal::open(j.into_flash()).unwrap();
+            check(&j);
+            assert_eq!(logical(&j), want, "{ctx}");
+        }
+    }
+
+    /// Steady state: long-lived 2100 B values at about 70 % of the room,
+    /// other values churning, frame counters, and a read fault on a part of
+    /// the value the next compaction copies. Faults of 2 or 3 reads (the
+    /// retries read past them) and of 6 (waited out: the room kept for
+    /// compacting is ample) drop no value. At a threshold of two free
+    /// sectors without retries, a third of such runs dropped one at the
+    /// first failed try (the settings in `cfg/` lost after a restart).
+    #[test]
+    fn transient_read_faults_in_steady_state_drop_no_value() {
+        let mut seed = 0x2545_f491_u32;
+        let mut rand = |n: u32| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed % n
+        };
+        let (mut faults, mut waited) = (0, 0);
+        for sectors in [16u32, 32] {
+            for trial in 0..40u32 {
+                let failures = [2, 3, 6][trial as usize % 3];
+                let mut j = Journal::open(MemFlash::new(sectors, 4096)).unwrap();
+                let mut long = Vec::new();
+                while j.stats().fill_pct() < 60 {
+                    let (k, v) = (format!("cfg/{}", long.len()), big(long.len() as u8, 2100));
+                    j.put(&k, &v, false).unwrap();
+                    long.push((k, v));
+                }
+                let (inject, mut injected) = (50 + rand(300), false);
+                for round in 0..600u32 {
+                    j.commit(fc(round)).unwrap();
+                    let n = 200 + rand(1300) as usize;
+                    let _ = j.put(&format!("x/{}", round % 4), &big(round as u8, n), false);
+                    if round >= inject && !injected {
+                        // A part of a long-lived value in the oldest sector,
+                        // or the part after it.
+                        let lo = oldest(&j) as u32 * 4096;
+                        let in_oldest = |p: &[(u32, u16)]| p.iter().any(|(o, _)| (lo..lo + 4096).contains(o));
+                        let hit = long.iter().map(|(k, _)| places(&j, k)).find(|p| in_oldest(p));
+                        if let Some(p) = hit {
+                            let (at, len) = p[if rand(2) == 0 { 0 } else { p.len() - 1 }];
+                            j.flash.get_mut().read_faults = Some((at..at + u32::from(len), failures));
+                            (faults, injected) = (faults + 1, true);
+                        }
+                    }
+                }
+                let st = j.stats();
+                let ctx = format!("{sectors} sectors, trial {trial}, {failures} failed reads: {st:?}");
+                // The fault was read (it counted down or its sector was
+                // erased after the copy).
+                let left = j.flash.get_mut().read_faults.as_ref().map(|f| f.1);
+                assert!(!injected || left.is_none_or(|n| n < failures), "{ctx}");
+                assert_eq!((st.quarantined, st.compaction_error), (0, None), "{ctx}");
+                waited += u32::from(st.compactions_deferred > 0);
+                assert!(st.fill_pct() >= 60 && st.fill_pct() <= 90, "{ctx}");
+                j.flash.get_mut().read_faults = None;
+                let want = logical(&j);
+                let j = Journal::open(j.into_flash()).unwrap();
+                assert_eq!(logical(&j), want, "{ctx}");
+                for (k, v) in &long {
+                    assert_eq!(j.kv_read(k).unwrap().as_ref(), Some(v), "{ctx}: {k}");
+                }
+            }
+        }
+        std::eprintln!("{faults} faults injected, {waited} runs waited a compaction out");
+        assert!(faults >= 70 && waited > 10, "{faults} faults, {waited} waited");
+    }
+
+    /// A value that may be refused (`always` off) is never what a value
+    /// is dropped for. Here a 9000 B put needs a compaction of the oldest
+    /// sector (short values, then the first part of a 9000 B value whose
+    /// read fails) with the head near the end of its sector: the room left
+    /// takes that sector's copies, but not those and the put twice over.
+    /// The compaction stops and the put is refused; nothing is dropped.
+    /// The put's bytes used to count against that room as a frame
+    /// counter's do, and the value was dropped to admit it.
+    #[test]
+    fn a_put_that_may_be_refused_drops_no_value() {
+        let mut j = Journal::open(MemFlash::new(16, 4096)).unwrap();
+        for i in 0..10u8 {
+            j.put(&format!("s/{i}"), &big(i, 190), false).unwrap();
+        }
+        j.put("dev/v", &big(9, 9000), false).unwrap();
+        let sector = oldest(&j);
+        assert_eq!(places(&j, "dev/v")[0].0 / 4096, sector as u32);
+        let mut round = 0u8;
+        while j.live() < 8 {
+            j.put("fill", &big(round, 3000), false).unwrap();
+            round += 1;
+        }
+        let mut i = 0;
+        while j.head.is_some_and(|(_, off)| j.size - off > 600) {
+            j.commit(Change::Device(dev(i))).unwrap();
+            i += 1;
+        }
+        assert_eq!((j.live(), j.free_sectors(), j.stats().generation), (8, 8, 0));
+        fault(&mut j, "dev/v", 0, 10);
+        let e = j.put("x", &big(1, 9000), false).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::StorageFull, "{e}");
+        let st = j.stats();
+        assert_eq!((st.quarantined, st.compaction_error), (0, Some(STUCK_VALUE)), "{st:?}");
+        assert!(j.seqs[sector].is_some(), "the sector is kept");
+        // The fault gone, the next writes compact and take the put.
+        j.flash.get_mut().read_faults = None;
+        for r in 0..40 {
+            j.commit(fc(r)).unwrap();
+            if j.put("x", &big(1, 9000), false).is_ok() {
+                break;
+            }
+        }
+        let j = Journal::open(j.into_flash()).unwrap();
+        assert_eq!(j.kv_read("dev/v").unwrap(), Some(big(9, 9000)));
+        assert_eq!(j.kv_read("x").unwrap(), Some(big(1, 9000)));
+        assert_eq!(j.stats().quarantined, 0);
+    }
+
+    /// A value that never reads again: the frame counters (and the other
+    /// records the hub must write) are always taken. Before the room left
+    /// could no longer take the oldest sector's copies, the value is
+    /// quarantined (counted, logged as an error) and the compactions go
+    /// on. Whether its unreadable part is in the sector to compact or in a
+    /// later one; a restart reads the rest, the fault still there.
+    #[test]
+    fn frame_counters_are_written_through_a_lasting_read_error() {
+        for part in [0, 1] {
+            let mut j = devices_and_a_value(30, 4000);
+            fault(&mut j, "dev/v", part, usize::MAX);
+            for round in 0..6000u32 {
+                j.commit(fc(round)).unwrap_or_else(|e| panic!("part {part}, round {round}: {e}"));
+            }
+            let st = j.stats();
+            assert_eq!((st.quarantined, st.compaction_error), (1, None), "part {part}: {st:?}");
+            assert!(st.generation > 10, "part {part}: {st:?}");
+            assert_eq!(j.kv_read("dev/v").unwrap(), None);
+            // Values are taken again.
+            j.put("dev/w", &big(4, 2000), false).unwrap();
+            let want = logical(&j);
+            let j = Journal::open(j.into_flash()).unwrap();
+            assert_eq!(logical(&j), want, "part {part}");
+            assert_eq!((j.state().devices.len(), j.state().fc[0].unwrap().limit), (30, 5999));
+        }
+    }
+
+    /// A record other than a value that cannot be read (a device record)
+    /// does not stop the compaction: RAM holds every such record, and
+    /// they are written again from it.
+    #[test]
+    fn a_record_that_cannot_be_read_is_written_again_from_ram() {
+        let mut j = devices_and_a_value(30, 4000);
+        let at = 16 + 5 * 24;
+        j.flash.get_mut().read_faults = Some((at + 4..at + 24, usize::MAX));
+        let sector = oldest(&j);
+        assert!(j.reclaim(0).unwrap());
+        assert!(j.seqs[sector].is_none());
+        assert_eq!((j.stats().quarantined, j.stats().compaction_error), (0, None));
+        let want = logical(&j);
+        let j = Journal::open(j.into_flash()).unwrap();
+        assert_eq!(logical(&j), want);
+        assert_eq!(j.state().devices.len(), 30);
+        assert_eq!(j.kv_read("dev/v").unwrap(), Some(big(9, 4000)));
+        // A short value's record (the value kept in RAM): the short values
+        // are written again from RAM.
+        let mut j = Journal::open(MemFlash::new(16, 4096)).unwrap();
+        for i in 0..3 {
+            j.commit(Change::Device(dev(i))).unwrap();
+        }
+        j.put("cfg/x", b"short", false).unwrap();
+        j.put("dev/v", &big(9, 6000), false).unwrap();
+        // Its record after the header and three device records.
+        j.flash.get_mut().read_faults = Some((16 + 3 * 24 + 4..16 + 4 * 24, usize::MAX));
+        assert!(j.reclaim(0).unwrap());
+        let j = Journal::open(j.into_flash()).unwrap();
+        assert_eq!(j.kv_read("cfg/x").unwrap().as_deref(), Some(&b"short"[..]));
+        assert_eq!((j.state().devices.len(), j.kv_read("dev/v").unwrap()), (3, Some(big(9, 6000))));
+    }
+
+    /// A read that returns other bytes once (no error) is read again: the
+    /// value is copied, not quarantined; damage that reads the same twice
+    /// is quarantined.
+    #[test]
+    fn a_mismatch_read_once_is_not_damage() {
+        struct Glitch(MemFlash, Range<u32>, usize);
+        impl Flash for Glitch {
+            fn sector_size(&self) -> u32 {
+                self.0.sector_size()
+            }
+            fn sectors(&self) -> u32 {
+                self.0.sectors()
+            }
+            fn read(&mut self, offset: u32, buf: &mut [u8]) -> io::Result<()> {
+                self.0.read(offset, buf)?;
+                if self.2 > 0 && self.1.contains(&offset) {
+                    self.2 -= 1;
+                    buf[0] ^= 0x10;
+                }
+                Ok(())
+            }
+            fn write(&mut self, offset: u32, data: &[u8]) -> io::Result<()> {
+                self.0.write(offset, data)
+            }
+            fn erase(&mut self, sector: u32) -> io::Result<()> {
+                self.0.erase(sector)
+            }
+        }
+        use std::ops::Range;
+        let (j, values) = three_parts();
+        let (at, _) = places(&j, "dev/big")[1];
+        let sector = oldest(&j);
+        let mut j = Journal::open(Glitch(j.into_flash(), at..at + 1, 1)).unwrap();
+        assert!(j.reclaim(0).unwrap());
+        assert_eq!(j.stats().quarantined, 0);
+        assert!(j.seqs[sector].is_none());
+        let j = Journal::open(j.into_flash().0).unwrap();
+        for (k, v) in &values {
+            assert_eq!(j.kv_read(k).unwrap().as_ref(), Some(v), "{k}");
+        }
+        // Damaged for good (its middle part): quarantined, counted, and
+        // absent after a restart too.
+        let (mut j, _) = three_parts();
+        damage(&mut j, "dev/big", 1);
+        let sector = oldest(&j);
+        assert!(j.reclaim(0).unwrap());
+        assert_eq!(j.stats().quarantined, 1);
+        assert!(j.seqs[sector].is_none());
+        let j = Journal::open(j.into_flash()).unwrap();
+        assert_eq!(j.kv_read("dev/big").unwrap(), None);
+        assert!(j.state().kv_pending.is_none());
+        assert_eq!(j.kv_read("dev/a").unwrap(), Some(big(1, 1000)));
+        assert_eq!(j.kv_read("dev/c").unwrap(), Some(big(3, 700)));
+    }
+
+    /// The wear counters: every byte the journal programs and every
+    /// erase, as the flash sees them; the bytes compactions copied are
+    /// part of them; nothing is written for the counters.
+    #[test]
+    fn wear_is_counted_as_the_flash_sees_it() {
+        #[derive(Default)]
+        struct Counting(Option<MemFlash>, u64, u32);
+        impl Flash for Counting {
+            fn sector_size(&self) -> u32 {
+                self.0.as_ref().unwrap().sector_size()
+            }
+            fn sectors(&self) -> u32 {
+                self.0.as_ref().unwrap().sectors()
+            }
+            fn read(&mut self, offset: u32, buf: &mut [u8]) -> io::Result<()> {
+                self.0.as_mut().unwrap().read(offset, buf)
+            }
+            fn write(&mut self, offset: u32, data: &[u8]) -> io::Result<()> {
+                self.1 += data.len() as u64;
+                self.0.as_mut().unwrap().write(offset, data)
+            }
+            fn erase(&mut self, sector: u32) -> io::Result<()> {
+                self.2 += 1;
+                self.0.as_mut().unwrap().erase(sector)
+            }
+        }
+        let mut j = Journal::open(Counting(Some(MemFlash::new(16, 4096)), 0, 0)).unwrap();
+        let st = j.stats();
+        // The first sector opened: its erase and header.
+        assert_eq!((st.programmed_bytes, st.copied_bytes, st.erased_sectors), (16, 0, 1));
+        j.commit(fc(1)).unwrap();
+        // A frame-counter record (8 + 10 B, padded to 20) and its commit byte.
+        assert_eq!(j.stats().programmed_bytes, 16 + 20 + 1);
+        // A mixed workload: values kept (copied by the compactions) and
+        // values rewritten, checkpoints.
+        let mut logical = 0u64;
+        for k in 0..6 {
+            j.put(&format!("udef/{k}"), &big(k, 900), false).unwrap();
+            logical += 900;
+        }
+        for round in 0..300u32 {
+            j.commit(fc(round)).unwrap();
+            let v = big(round as u8, 200 + (round as usize * 37) % 3000);
+            j.put(&format!("dev/{}", round % 7), &v, false).unwrap();
+            logical += v.len() as u64;
+        }
+        let st = j.stats();
+        let f = j.into_flash();
+        assert_eq!((st.programmed_bytes, st.erased_sectors), (f.1, f.2), "{st:?}");
+        assert!(st.copied_bytes > 0 && st.copied_bytes < st.programmed_bytes, "{st:?}");
+        let wa = st.programmed_bytes as f64 / logical as f64;
+        std::eprintln!("{st:?}: {logical} B of values, write amplification {wa:.2}");
+        assert!(wa < 3.0, "{wa}");
+        // A restart starts them again.
+        let j = Journal::open(f.0.unwrap()).unwrap();
+        assert_eq!((j.stats().programmed_bytes, j.stats().copied_bytes, j.stats().erased_sectors), (0, 0, 0));
     }
 
     /// A committed record damaged later is skipped at the next open; the
@@ -1352,7 +2177,7 @@ mod tests {
         let mut j = Journal::open(j.into_flash()).unwrap();
         assert_eq!(logical(&j), want);
         for _ in 0..12 {
-            if !j.reclaim().unwrap() {
+            if !j.reclaim(0).unwrap() {
                 break;
             }
             let f = j.into_flash();
@@ -1529,7 +2354,7 @@ mod tests {
             let mut f = flash.clone();
             f.budget = Some(budget);
             let mut j = Journal::open(f).unwrap();
-            let done = j.reclaim().is_ok();
+            let done = j.reclaim(0).is_ok();
             let mut f = j.into_flash();
             f.budget = None;
             let mut j = Journal::open(f).unwrap();

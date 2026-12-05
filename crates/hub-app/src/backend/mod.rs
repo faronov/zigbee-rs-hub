@@ -191,7 +191,10 @@ impl Backend {
 /// The host store's facts in `hub/system` (`store`): the journal and how
 /// full its records make it (`state`: `ok`, `almost_full` from 80 %, `full`
 /// at 100 % or while it refuses records; `unavailable` with the `error`
-/// when it could not be opened).
+/// when it could not be opened); API 1.11: `error` (state and `error`)
+/// while its compactions are stuck at a flash error, the values
+/// quarantined, the compactions deferred and the wear since the start (RAM
+/// counters).
 pub fn store_facts(volatile: bool, j: &hub_store::JournalStats) -> serde_json::Value {
     let mut v = serde_json::json!({
         "volatile": volatile,
@@ -204,21 +207,39 @@ pub fn store_facts(volatile: bool, j: &hub_store::JournalStats) -> serde_json::V
         "fill_pct": j.fill_pct(),
         "refused": j.refused,
         "state": store_state(j, None),
+        "quarantined": j.quarantined,
+        "compactions_deferred": j.compactions_deferred,
+        "compaction_error": j.compaction_error,
+        "programmed_bytes": j.programmed_bytes,
+        "copied_bytes": j.copied_bytes,
+        "erased_sectors": j.erased_sectors,
     });
-    if let Some(e) = j.unavailable {
+    if let Some(e) = store_error(j) {
         v["error"] = e.into();
     }
     v
+}
+
+/// Why the store is `unavailable` or in `error`.
+pub fn store_error(j: &hub_store::JournalStats) -> Option<String> {
+    j.unavailable
+        .map(str::to_string)
+        .or_else(|| j.compaction_error.map(|e| format!("compaction stuck at a flash error: {e}")))
 }
 
 /// `ok`, `almost_full` (from 80 %) or `full` (100 %, or a record as large
 /// as the largest one refused would still be: the fill stays below 100 %, the
 /// room kept for compacting and for what must be written); `was`: the
 /// state before (back to `ok` below 75 %, not flapping). `unavailable`:
-/// the store could not be opened (its records in RAM this boot).
+/// the store could not be opened (its records in RAM this boot). `error`
+/// (API 1.11): its compactions are stuck at a flash error, records that
+/// would take the room kept for them are refused (`storage full`).
 pub fn store_state(j: &hub_store::JournalStats, was: Option<&'static str>) -> &'static str {
     if j.unavailable.is_some() {
         return "unavailable";
+    }
+    if j.compaction_error.is_some() {
+        return "error";
     }
     if j.refusing {
         return "full";

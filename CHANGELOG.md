@@ -479,6 +479,46 @@ install instructions and the list of merged pull requests. A pre-release
   ZRHP version-skew check passed (the hub's host against the previous and
   the current zigbee-rs NCP, `tools/zrhp-skew`) and whether the last
   nightly fuzz run was clean, crashed or did not run.
+- **The host store no longer drops a good value after a failed read.**
+  A read error while a compaction copied a value dropped the value and
+  gave its sector back: its only copy was lost.
+  - The compaction now reads and checks every value before it writes
+    anything. A read error is read again three times; one that lasts
+    stops the compaction with nothing written and the sector kept. It is
+    tried again as records are written; refused writes try it again
+    only now and then.
+  - Meanwhile the journal keeps its reserve for that compaction: values
+    that would take it are refused as `storage full`. A device refused
+    then gets `not_saved`.
+  - The store's state is `error`, with a `store` event and the error
+    (API 1.11).
+  - Frame counters, the network and deletes are still written. Each one
+    that goes into the room kept for compacting tries the compaction
+    again first. If a value is still unreadable and the room left, less
+    that record, would no longer take the oldest sector's copies, the
+    value is dropped and the compactions go on. A value that may be
+    refused never counts there: it is refused, and no value is dropped
+    to admit it.
+  - One case still stops the compactions: a sector whose record
+    *headers* cannot be read. The next open fails on it too, as before.
+    On the Linux daemon this is most likely an SD card or eMMC with bad
+    blocks.
+  - A value whose bytes do not match its hash on two reads, or whose
+    parts do not add up, is dropped as damaged.
+  - A record other than a value that cannot be read is written again
+    from RAM.
+  - `hub/system` `store` now has `quarantined`, `compactions_deferred`,
+    `compaction_error` and, as counters since the start,
+    `programmed_bytes`, `copied_bytes` and `erased_sectors`, the store's
+    wear (API 1.11, additive).
+- **An edit of the reporting defaults is not lost when its write fails.**
+  The registry marked the defaults stored before the write. A write that
+  failed was never tried again, and the edit was gone after the next
+  restart. The write is now tried again until the store takes it: after
+  2 s, then twice as long each time up to 5 min, and at once before a
+  reboot. `hub/system` `app.registry_pending` counts the registry
+  records whose write or delete waits for another try (API 1.11). Last
+  values whose write failed are written with the next save, not dropped.
 
 ## 0.5.0 (2026-12-03)
 

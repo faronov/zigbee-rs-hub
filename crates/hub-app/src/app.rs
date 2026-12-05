@@ -376,6 +376,9 @@ pub struct AppStatus {
     pub last_values: (usize, u64, u64, u64),
     /// Registry write failures.
     pub registry_errors: u64,
+    /// Registry records whose last write or delete failed, to be tried
+    /// again (`Registry::pending`).
+    pub registry_pending: usize,
     /// Stored registry records kept because they could not be read or
     /// decoded: how many, the first [`UNREADABLE_LISTED`] (key, why).
     pub registry_unreadable: (usize, Vec<(String, String)>),
@@ -1667,10 +1670,10 @@ impl Runner {
         }
     }
 
-    /// The host store filling up, or not opened: an event (topic `network`,
-    /// `store`) when its state changes (`ok`, `almost_full` from 80 %,
-    /// `full`, `unavailable` with the `error`), a log line when it is not
-    /// `ok`.
+    /// The host store filling up, not opened or its compactions stuck: an
+    /// event (topic `network`, `store`) when its state changes (`ok`,
+    /// `almost_full` from 80 %, `full`, `unavailable` and `error` with the
+    /// `error`), a log line when it is not `ok`.
     fn store_tick(&mut self) {
         let j = self.records.stats();
         let state = crate::backend::store_state(&j, self.store_state);
@@ -1681,6 +1684,9 @@ impl Runner {
         let mut ev = serde_json::json!({"topic": "store", "state": state, "fill_pct": j.fill_pct()});
         if let Some(e) = j.unavailable {
             warn!("host store unavailable ({e}): RAM only, what is paired now is lost at the next restart");
+            ev["error"] = e.into();
+        } else if let Some(e) = crate::backend::store_error(&j) {
+            warn!("host store {e}: records that would take the room kept for compacting are refused");
             ev["error"] = e.into();
         } else if state != "ok" {
             warn!("host store {state}: {} of {} bytes ({} %)", j.used_bytes, j.capacity_bytes, j.fill_pct());
@@ -1834,6 +1840,7 @@ impl Runner {
                 "imported": a.imported,
                 "registry_writes": a.registry_writes,
                 "registry_errors": a.registry_errors,
+                "registry_pending": a.registry_pending,
                 "registry_unreadable": a.registry_unreadable.0,
                 "registry_unreadable_keys": a.registry_unreadable.1.iter().map(|(k, why)| [k, why]).collect::<Vec<_>>(),
                 // Kept last values: [states restored, records written, bytes, errors].
@@ -2512,6 +2519,7 @@ impl Runner {
         st.restored = self.registry.restored;
         st.registry_writes = self.registry.writes;
         st.registry_errors = self.registry.errors;
+        st.registry_pending = self.registry.pending();
         #[cfg(feature = "cold-data")]
         {
             st.knowledge = self.engine.cfg.cold_cache.map(|_| self.engine.cold_stats());
