@@ -76,9 +76,11 @@ install instructions and the list of merged pull requests. A pre-release
   ESP-IDF's bring-up, and logs a quad write and read back before and after
   (`zbbp_psram:`). If the memory test still fails, the boot right after it
   leaves the PSRAM off (the console and the no-PSRAM page) instead of
-  failing again at every restart until a power-cycle. The updater holds the
-  PSRAM's chip select high and its clock low from its first instructions
-  (the chip select floated while it ran). Until a unit runs the fix:
+  failing again at every restart until a power-cycle. The updater 0.1.2
+  (`zrh-safeboot`) holds the ZBBridge-Pro's PSRAM lines in a safe state:
+  the chip select high and the clock low from its first instructions (0.1.1
+  left the chip select floating while it ran; the other boards' updaters
+  are unchanged but for the version). Until a unit runs the fix:
   `docs/zbbridge-pro.md`, Known issues (the hub's slot selected over J3,
   then a power-cycle).
 

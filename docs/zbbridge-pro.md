@@ -483,13 +483,13 @@ again.
   (a valid image restarting after the abort) leaves the PSRAM off instead
   of stopping at the test again: the console and the "PSRAM not detected"
   page for that boot; a power-cycle brings the PSRAM back.
-- The updater holds the PSRAM's chip select high and its clock low from
-  its first instructions; the levels stay through its software reset until
-  the hub's bring-up takes the pins.
+- The updater (0.1.2 and later) holds the PSRAM's chip select high and
+  its clock low from its first instructions; the levels stay through its
+  software reset until the hub's bring-up takes the pins.
 
 The fix reaches the hub as an app update. The updater's part needs the
-release's updater written over J3 (`zrh-safeboot-<version>-zbbp.bin` at
-0x10000).
+updater written over J3 (`zrh-safeboot-0.1.2-zbbp.bin` or later at
+0x10000; an app update leaves the updater as it is).
 
 ## Back to the original firmware
 

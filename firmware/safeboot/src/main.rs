@@ -34,7 +34,7 @@ use log::{info, warn};
 
 use crate::state::{Phase, ST};
 
-/// This updater's version (`zrh-safeboot-0.1.1`).
+/// This updater's version (`zrh-safeboot-0.1.2`).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Logs to the console (USB-Serial-JTAG), whatever ESP-IDF's own level.
