@@ -229,6 +229,28 @@ start and never sounded.
 The order matters: once SONOFF's firmware runs on the S3, nothing exposes
 the H2's ROM loader any more.
 
+## Bring-up commands: the button and the second LED
+
+The case has a pinhole button and two LEDs; the stock firmware's registers
+showed one LED (GPIO5) and two button-like inputs (GPIO0, GPIO1). The
+`zrh-pr2` console (the second serial port, hub and bridge mode) has
+commands to settle the rest at the unit:
+
+- `pins`: every listed pad's level (`GPIO_IN`/`GPIO_IN1`) with its IO_MUX
+  input enable, pulls and function, and whether it is an output. Read
+  only. A `*` marks a level that changed since the previous `pins`: run
+  it, hold the button, run it again.
+- `pins watch [s]`: samples the levels every 5 ms for `s` seconds (10 by
+  default, up to 60) and lists the pads that changed: press the button
+  meanwhile. A button that restarts the S3 is on its EN (reset) line.
+- `pins ie`: turns on the input buffer, nothing else, of the unused pads
+  that have it off (GPIO4, 15, 16, 21 here), so `pins` can read them.
+- `led test [gpio]`: blinks GPIO5, GPIO6 and GPIO14 (the outputs SONOFF's
+  firmware drove that may be lights) one at a time for 5 s each, naming
+  each on the console first, then puts each back. Only these three: never
+  the H2's lines, the I2C pair, straps, USB, flash or PSRAM. GPIO14 is the
+  stock firmware's 2.7 kHz LEDC channel: a buzzer clicks, an LED blinks.
+
 ## Known limitations and open questions
 
 - The LED's colour and active level: not identified.

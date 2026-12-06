@@ -25,6 +25,8 @@
 compile_error!("tbr-hub: select exactly one coordinator backend: feature `zrhp` (the Thread BR board's H2 NCP speaks ZRHP)");
 
 mod board;
+#[cfg(feature = "board-pr2")]
+mod bringup;
 mod esp;
 mod mode;
 mod resources;
@@ -73,7 +75,28 @@ static APP: OnceLock<hub_app::App> = OnceLock::new();
 static MQTT: OnceLock<hub_mqtt::MqttService> = OnceLock::new();
 static BOOT: OnceLock<mode::Boot> = OnceLock::new();
 
-const HELP: &str = "\
+/// The PR2's bring-up commands (`bringup`), after the common ones.
+#[cfg(feature = "board-pr2")]
+macro_rules! board_help {
+    () => {
+        "\
+  pins                 GPIO levels, input/pull/function/output state of every\r
+                       pad (read only; * a level changed since the last pins)\r
+  pins watch [s]       list the pads whose level changes within s seconds\r
+  pins ie              input buffer on for unused pads (drives nothing)\r
+  led test [gpio]      blink the LED candidates (GPIO5, 6, 14) one at a time\r
+"
+    };
+}
+#[cfg(not(feature = "board-pr2"))]
+macro_rules! board_help {
+    () => {
+        ""
+    };
+}
+
+const HELP: &str = concat!(
+    "\
 hub firmware:\r
   mode                 boot mode now and persisted\r
   mode bridge|hub      persist the mode and reboot\r
@@ -104,7 +127,9 @@ hub firmware:\r
   link confirm         give the API token to the client waiting for it\r
                        (hub/link/start; as BOOT held 3-10 s)\r
   catalog              trusted definitions-catalog keys (app build)\r
-";
+",
+    board_help!()
+);
 
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02X}")).collect()
@@ -247,6 +272,12 @@ fn extension(words: &[&str]) -> Option<String> {
     let hub_mode = boot.mode == Mode::Hub;
     let hub = HUB.get();
     Some(match words {
+        #[cfg(feature = "board-pr2")]
+        ["pins", rest @ ..] => bringup::command(rest),
+        #[cfg(feature = "board-pr2")]
+        ["led", "test", rest @ ..] => bringup::led_test(rest, |t| {
+            tbr_bridge::usb::write(tbr_bridge::usb::CONSOLE, t.as_bytes(), 50);
+        }),
         ["info"] => {
             let mut s = console::info();
             s += &format!(

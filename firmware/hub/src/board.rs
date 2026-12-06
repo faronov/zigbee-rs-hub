@@ -94,6 +94,10 @@ pub fn init() {
     }
 }
 
+/// `led test` drives the LED pins: the LED thread leaves them alone.
+#[cfg(feature = "board-pr2")]
+pub static LED_TEST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// The app will not start this boot (the partition table refused, the
 /// wrong image, no remote radio): the LED says so at once.
 static NOT_STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -129,7 +133,9 @@ pub fn start_led() {
                 }
                 let stuck = NOT_STARTED.load(std::sync::atomic::Ordering::Relaxed) || session_since.elapsed() >= ERROR_AFTER;
                 let on = pattern(t, state.0, state.1, stuck);
-                unsafe { esp_idf_svc::sys::gpio_set_level(led.gpio.into(), led.level(on).into()) };
+                if !LED_TEST.load(std::sync::atomic::Ordering::SeqCst) {
+                    unsafe { esp_idf_svc::sys::gpio_set_level(led.gpio.into(), led.level(on).into()) };
+                }
                 t = t.wrapping_add(1);
                 std::thread::sleep(Duration::from_millis(125));
             }
