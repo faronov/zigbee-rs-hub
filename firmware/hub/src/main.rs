@@ -1,4 +1,6 @@
-//! zigbee-rs-hub phase 1 on the ESP32-S3 of the Thread BR board.
+//! zigbee-rs-hub phase 1 on the ESP32-S3 of the Thread BR board, and of
+//! the SONOFF ZBBridge-PR2 with the feature `board-pr2` (`zrh-pr2`: its
+//! pins, the 16 MB safeboot table, hub mode by default; [`board`]).
 //!
 //! Two boot modes (see [`mode`]):
 //!
@@ -22,6 +24,7 @@
 #[cfg(not(feature = "zrhp"))]
 compile_error!("tbr-hub: select exactly one coordinator backend: feature `zrhp` (the Thread BR board's H2 NCP speaks ZRHP)");
 
+mod board;
 mod esp;
 mod mode;
 mod resources;
@@ -247,7 +250,8 @@ fn extension(words: &[&str]) -> Option<String> {
         ["info"] => {
             let mut s = console::info();
             s += &format!(
-                "tbr-hub {}: mode {:?}{} (persisted {:?})\r\n",
+                "{} {}: mode {:?}{} (persisted {:?})\r\n",
+                board::FIRMWARE,
                 env!("CARGO_PKG_VERSION"),
                 boot.mode,
                 if boot.once { " once" } else { "" },
@@ -472,6 +476,9 @@ fn start_hub() {
     };
     let mut cfg = HubConfig::default();
     cfg.driver.host_name = format!("zigbee-rs-hub {}", env!("CARGO_PKG_VERSION"));
+    // The board's lines (the Thread BR board: 921 600 with RTS/CTS, then
+    // 460 800 without; the PR2 has no RTS/CTS).
+    cfg.driver.lines = board::lines();
     stage(3);
     #[cfg(feature = "remote-radio")]
     if let Some(r) = radio::boot_config() {
@@ -580,7 +587,12 @@ fn start_app(backend: hub_app::Backend, verdict: Verdict) {
     // The catalog store in hubdata (banks read in place from the mapping):
     // the full catalog by default with PSRAM; the 8 MB images download it
     // themselves (TLS).
-    let catalog = match zrh_espapp::catalog::HubData::open() {
+    // The whole partition mapped; of a larger one (the 16 MB table's 8 MiB)
+    // the catalog's areas only (the gateways' 1 920 KiB window): the OTA
+    // image store after them is read through `esp_partition`.
+    let hubdata_size = zrh_espapp::flash::partition(c"hubdata").map_or(0, |p| unsafe { (*p).size });
+    let window = (hubdata_size > hub_core::layout::HUBDATA_8MB).then_some(hub_core::layout::GATEWAY_HUBDATA);
+    let catalog = match zrh_espapp::catalog::HubData::window(c"hubdata", 0, window) {
         Ok(f) => Some(hub_app::CatalogSetup {
             full_default: resources::get().psram_bytes > 0,
             #[cfg(feature = "catalog-fetch")]
@@ -594,10 +606,11 @@ fn start_app(backend: hub_app::Backend, verdict: Verdict) {
             None
         }
     };
-    // The devices' OTA images: the 8 MB layout's area of hubdata.
+    // The devices' OTA images: the area of hubdata of the 8 MB layout
+    // (1 MiB) and the 16 MB one (6 272 KiB).
     #[cfg(feature = "ota-store")]
-    if verdict == Verdict::Ok(hub_core::layout::Layout::Safeboot8) {
-        let area = hub_core::layout::HubdataMap::for_size(hub_core::layout::HUBDATA_8MB).map(|m| m.ota_store);
+    if matches!(verdict, Verdict::Ok(hub_core::layout::Layout::Safeboot8 | hub_core::layout::Layout::Safeboot16)) {
+        let area = hub_core::layout::HubdataMap::for_size(hubdata_size).map(|m| m.ota_store);
         match area.and_then(|a| zrh_espapp::flash::Region::find(c"hubdata", a.offset, a.size)) {
             Some(r) => app_cfg.ota_flash = hub_app::OtaFlash::new(Box::new(r)),
             None => warn!("OTA image store: no area in hubdata; streamed images only"),
@@ -611,7 +624,7 @@ fn start_app(backend: hub_app::Backend, verdict: Verdict) {
     let _ = APP.set(app.clone());
     // The setup access point's page (`net`).
     zrh_espapp::setup::init(zrh_espapp::setup::Host {
-        board: hub_core::profile::THREAD_BR.name,
+        board: board::BOARD.name,
         press: "the S3's BOOT button",
         led: None,
         set_wifi: net::configure,
@@ -629,6 +642,7 @@ fn start_app(backend: hub_app::Backend, verdict: Verdict) {
     let _ = MQTT.set(mqtt::start(&app, resources::get()));
     stage(6);
     usbapi::start(app.clone());
+    board::start_led();
     stage(7);
     // PTA coexistence while the Wi-Fi is up (the backend's radio control;
     // none on a remote radio).
@@ -808,7 +822,8 @@ fn main() {
     hub_coord::thread::set_namer(cpu::task_name);
     log::log!(
         cpanic::boot_log_level(),
-        "tbr-hub {} starting (commit {}), reset: {}",
+        "{} {} starting (commit {}), reset: {}",
+        board::FIRMWARE,
         env!("CARGO_PKG_VERSION"),
         cpanic::COMMIT,
         cpanic::reset_kind()
@@ -850,11 +865,12 @@ fn main() {
     let _ = BOOT.set(boot);
     info!("boot mode {boot:?}");
     console::set_extension(extension, HELP);
+    board::init();
     h2::init().expect("H2 EN/BOOT GPIO");
 
     match boot.mode {
         Mode::Bridge => {
-            uart::init(hub_core::board::ROM_BAUD).expect("H2 UART");
+            uart::init(tbr_bridge::pins::ROM_BAUD).expect("H2 UART");
             usb::init().expect("TinyUSB");
             tbr_bridge::start_bridge_threads();
             tbr_bridge::start_console();
@@ -877,7 +893,7 @@ fn main() {
             // room for the internal-RAM fallback.
             // Its event thread is a FreeRTOS task named as such.
             if !remote {
-                cpu::named(c"h2-uart-ev", || uart::init_with_rings(hub_ncp::transport::Line::BR_DEFAULT.baud, 4096, 2048)).expect("H2 UART");
+                cpu::named(c"h2-uart-ev", || uart::init_with_rings(board::BOARD.uart.line.baud, 4096, 2048)).expect("H2 UART");
             }
             usb::init().expect("TinyUSB");
             stage(2);

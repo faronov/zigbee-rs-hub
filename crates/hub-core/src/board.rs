@@ -62,3 +62,64 @@ pub const RESET_PULSE_MS: u32 = 20;
 /// BOOT stays low this long after EN is released, so the strap is still low
 /// when EN crosses its threshold (τ ≈ 10 ms; esptool uses 50 ms).
 pub const BOOT_HOLD_MS: u32 = 100;
+
+/// SONOFF Zigbee Bridge Pro Gen2 (ZBBridge-PR2), S3 side: an ESP32-S3 (16 MB
+/// GigaDevice flash, 8 MB octal PSRAM) with an ESP32-H2, the H2 an 802.15.4
+/// RCP in SONOFF's firmware (ESP-IDF v5.4.1, the Zigbee stack on the S3,
+/// spinel over UART). Wi-Fi only; the USB-C port is the S3's native USB.
+///
+/// Sources: the GPIO matrix and IO_MUX registers of the running stock
+/// firmware read through the S3's USB-Serial-JTAG (hwlab `espusbjtag`
+/// memory reads at 0x60004000 and 0x60009000, its LEDC registers at
+/// 0x60019000, its I2C1 registers at 0x60027000), against the ESP32-S3
+/// datasheet's IO MUX table; no schematic. The H2's side of the lines
+/// (its UART0 on GPIO24/23, EN, the GPIO9 strap) is the ROM loader's,
+/// which the hub reaches through them.
+///
+/// | S3 pin | Stock firmware | Here |
+/// |---|---|---|
+/// | GPIO17 | IO_MUX function 2 (U1TXD), input off | UART1 TX → H2 |
+/// | GPIO18 | IO_MUX function 2 (U1RXD), input on, idles high | UART1 RX ← H2 |
+/// | GPIO7, GPIO8 | GPIO outputs, open drain, pull-up, released (high) | H2 EN, H2 BOOT (ESP-IDF's RCP update pins 7 and 8) |
+/// | GPIO5 | LEDC low-speed channel 0, timer 0 at 1 kHz, 10 bits; duty 0 with short flashes to 100 % | the LED |
+/// | GPIO14 | LEDC low-speed channel 2, timer 1 at 2.7 kHz, 13 bits, duty 0 (`gw_buzzer_alarm.c`, `LEDC_CHANNEL_BUZZER`) | the buzzer: held low, never sounded |
+/// | GPIO6 | GPIO output (push-pull), low, pull-up on | held low as SONOFF's firmware does (function unknown) |
+/// | GPIO2, GPIO3 | I2C1 SCL, SDA (open drain): a device read 7 bytes at a time (register, repeated start, 7 bytes: an RTC's time?) | not driven |
+/// | GPIO0, GPIO1 | inputs with pull-up, high | GPIO0 the BOOT strap (the setup confirmation); GPIO1 not used (the button? unconfirmed) |
+/// | GPIO47, GPIO48 | inputs without pull, low | not used |
+///
+/// No UART1 RTS/CTS is routed (no flow control between the chips), no
+/// Ethernet. The UART is the Thread BR board's swapped: there S3 GPIO18
+/// transmits to the H2.
+pub mod pr2 {
+    pub use super::{BOOT_HOLD_MS, RESET_PULSE_MS, ROM_BAUD};
+
+    /// S3 GPIO17 (U1TXD) → H2 U0RXD.
+    pub const UART_TX_TO_H2: i32 = 17;
+    /// S3 GPIO18 (U1RXD) ← H2 U0TXD.
+    pub const UART_RX_FROM_H2: i32 = 18;
+    /// S3 GPIO7 → H2 EN (active low reset, open drain).
+    pub const H2_EN: i32 = 7;
+    /// S3 GPIO8 → H2 GPIO9 (boot strap, low at reset = ROM download; open drain).
+    pub const H2_BOOT: i32 = 8;
+    /// The LED (LEDC PWM at 1 kHz in SONOFF's firmware; its active level is
+    /// not known: lit while high is assumed).
+    pub const LED: i32 = 5;
+    /// The buzzer (LEDC at 2.7 kHz in SONOFF's firmware): held low.
+    pub const BUZZER: i32 = 14;
+    /// Driven low by SONOFF's firmware; what it does is not known.
+    pub const HELD_LOW: i32 = 6;
+    /// I2C1 SCL and SDA of SONOFF's firmware (an unidentified device).
+    pub const I2C_SCL: i32 = 2;
+    /// See [`I2C_SCL`].
+    pub const I2C_SDA: i32 = 3;
+    /// The ZRHP NCP's rate here, without flow control: the zigbee-rs H2 NCP
+    /// built without the Thread BR board's RTS/CTS lines starts at 460 800
+    /// (its 2 MB flash also needs the NCP's 2 MB layout,
+    /// `docs/sonoff-zbbridge-pr2.md`).
+    pub const DEFAULT_BAUD: u32 = 460_800;
+    /// Tried next: an H2 image that starts at 921 600 (the Thread BR
+    /// board's, whose CTS input is pulled down: with nothing driving it the
+    /// H2 sends freely).
+    pub const FAST_BAUD: u32 = 921_600;
+}

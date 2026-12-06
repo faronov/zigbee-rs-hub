@@ -5,6 +5,8 @@
 //!
 //! - [`s3`]: the Thread BR board's ESP32-S3 (`tbr-hub`, 4 MB and 8 MB, quad
 //!   or octal PSRAM): Wi-Fi, USB-Serial-JTAG (the console and the upload).
+//!   With the feature `board-pr2` the SONOFF ZBBridge-PR2's (`zrh-pr2`
+//!   images, 16 MB, octal PSRAM; the same USB and Wi-Fi).
 //! - `lite`: the lite edition's classic ESP32 (`zrh-lite`, `zrh-lite-znp`;
 //!   the HamGeek HMG-01 Plus, 4 MB, no PSRAM): LAN8720 Ethernet with the
 //!   pins of `hub_core::profile::HMG01_PLUS` and Wi-Fi, the console on
@@ -37,3 +39,7 @@ pub use zbbp::*;
 
 #[cfg(all(feature = "board-zbbp", feature = "board-gw90"))]
 compile_error!("one board per updater build: board-zbbp or board-gw90");
+#[cfg(all(feature = "board-pr2", any(feature = "board-zbbp", feature = "board-gw90")))]
+compile_error!("board-pr2 is an ESP32-S3 board: no board-zbbp or board-gw90 with it");
+#[cfg(all(feature = "board-pr2", esp32))]
+compile_error!("board-pr2 is an ESP32-S3 board: build it for xtensa-esp32s3-espidf");

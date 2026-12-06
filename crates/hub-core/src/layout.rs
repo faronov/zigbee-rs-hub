@@ -10,12 +10,13 @@
 //! | [`Layout::Safeboot4`] | 4 MB (N4R8, N4R2: the Thread BR board) | 832 KiB at 0x10000 | 2 944 KiB at 0xE0000 | 256 KiB at 0x3C0000 |
 //! | [`Layout::Safeboot8`] | 8 MB (N8R8, N16R8) | 1 MiB at 0x20000 | 4 MiB at 0x120000 | 2 944 KiB at 0x520000 |
 //! | [`Layout::Lite`] | 4 MB (classic ESP32: the lite edition, [`lite`]) | 896 KiB at 0x10000 (none on 0.5.0's interim table) | 2 880 KiB at 0xF0000 | 256 KiB at 0x3C0000 |
-//! | [`Layout::Safeboot16`] | 16 MB (classic ESP32: the AVATTO GW90-TI, [`safeboot16`]) | 1 984 KiB at 0x10000 | 6 MiB at 0x200000 | 8 MiB at 0x800000 |
+//! | [`Layout::Safeboot16`] | 16 MB (classic ESP32: the AVATTO GW90-TI; ESP32-S3: the SONOFF ZBBridge-PR2; [`safeboot16`]) | 1 984 KiB at 0x10000 | 6 MiB at 0x200000 | 8 MiB at 0x800000 |
 //!
 //! The tables are `firmware/hub/partitions-4mb.csv` and
 //! `partitions-8mb.csv`, the lite edition's
 //! `firmware/lite/partitions-safeboot.csv` (its install table) and 0.5.0's
-//! interim `partitions.csv`, and `firmware/gw90/partitions.csv`. A table
+//! interim `partitions.csv`, and `firmware/gw90/partitions.csv` (the same
+//! as the ZBBridge-PR2's `firmware/hub/partitions-16mb.csv`). A table
 //! that does not belong to the detected
 //! flash size is a fatal configuration error; any other table (the stock
 //! Thread BR table during bring-up, a table of 0.4.x) runs with the host
@@ -311,9 +312,11 @@ pub mod lite {
     pub const HUBDATA_OFFSET: u32 = 0x3C_0000;
 }
 
-/// The classic ESP32 gateways' 16 MB safeboot table
+/// The 16 MB safeboot table of the classic ESP32 gateways
 /// (`firmware/gw90/partitions.csv`: the AVATTO GW90-TI, no PSRAM;
-/// `docs/avatto-gw90.md`). The lite edition's front (`nvs` 20 KiB at
+/// `docs/avatto-gw90.md`) and of the ZBBridge-PR2's ESP32-S3
+/// (`firmware/hub/partitions-16mb.csv`, the same table;
+/// `docs/sonoff-zbbridge-pr2.md`). The lite edition's front (`nvs` 20 KiB at
 /// 0x9000, `otadata` at 0xE000, the updater in `factory` at 0x10000), then
 /// room the 4 MB tables lack: an updater slot twice the lite one's, an app
 /// slot as large as the stock firmware's, and a `hubdata` of 8 MiB with
@@ -634,12 +637,18 @@ mod tests {
                 })
                 .collect()
         }
+        // The ZBBridge-PR2's S3 has the GW90-TI's table: one 16 MB safeboot layout.
+        assert_eq!(
+            parse(include_str!("../../../firmware/hub/partitions-16mb.csv")),
+            parse(include_str!("../../../firmware/gw90/partitions.csv"))
+        );
         for (csv, flash, want) in [
             (include_str!("../../../firmware/hub/partitions-4mb.csv"), MB4, Layout::Safeboot4),
             (include_str!("../../../firmware/hub/partitions-8mb.csv"), MB8, Layout::Safeboot8),
             (include_str!("../../../firmware/lite/partitions.csv"), MB4, Layout::Lite),
             (include_str!("../../../firmware/lite/partitions-safeboot.csv"), MB4, Layout::Lite),
             (include_str!("../../../firmware/gw90/partitions.csv"), MB16, Layout::Safeboot16),
+            (include_str!("../../../firmware/hub/partitions-16mb.csv"), MB16, Layout::Safeboot16),
         ] {
             let rows = parse(csv);
             let parts: std::vec::Vec<Part<'_>> =

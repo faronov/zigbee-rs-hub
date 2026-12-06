@@ -46,6 +46,9 @@ pub fn board_id(layout: hub_core::layout::Layout) -> Option<&'static str> {
     use hub_core::layout::Layout;
     let dev = cfg!(feature = "dev");
     let octal = psram_mode() == "octal";
+    if cfg!(feature = "board-pr2") {
+        return (layout == Layout::Safeboot16 && !dev && octal).then_some("sonoff-zbbridge-pr2");
+    }
     Some(match (layout, dev, octal) {
         (Layout::Safeboot8, false, false) => "thread-br-s3-hub-8mb",
         (Layout::Safeboot8, false, true) => "thread-br-s3-hub-8mb-opi",

@@ -100,6 +100,12 @@ pub fn info() -> serde_json::Value {
     v
 }
 
+/// The station has an address (the ZBBridge-PR2's LED).
+#[cfg(feature = "board-pr2")]
+pub fn up() -> bool {
+    !LINK.lock().unwrap().1.is_empty()
+}
+
 /// The open setup access point, for the console.
 pub fn setup_ap() -> Option<(String, String)> {
     SETUP_AP.lock().unwrap().clone()
@@ -192,7 +198,7 @@ fn run(app: Option<App>, modem: Modem<'static>, on_up: Box<dyn Fn(bool) + Send>)
         on_up,
         server_up: false,
         ap_open: false,
-        ap_ssid: zrh_espapp::setup::ssid("thread-br"),
+        ap_ssid: zrh_espapp::setup::ssid(crate::board::BOARD.id),
         down_since: None,
     };
     loop {

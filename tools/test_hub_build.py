@@ -177,6 +177,34 @@ elf.write_text(" ".join(sys.argv[1:]))
         kept = self.root / "target-safeboot-gw90/xtensa-esp32-espidf/release/zrh-safeboot"
         self.assertIn("board-gw90", kept.read_text())
 
+    def test_pr2_layout_builds_zrh_pr2_alone_with_its_sdkconfig(self):
+        calls = self.run_build("--layout", "pr2", "--locked")
+        self.assertEqual(len(calls), 1)
+        c = calls[0]
+        self.assertEqual(Path(c["target"]).name, "target-pr2")
+        self.assertEqual(c["sdkconfig"], "firmware/bridge/sdkconfig.defaults;firmware/hub/sdkconfig.defaults;"
+                         "firmware/hub/sdkconfig.octal;firmware/hub/sdkconfig.pr2")
+        self.assertNotIn("--no-default-features", c["args"])
+        # The marked features are the release entry's (release-images.py checks them in the image).
+        shutil.copyfile(ROOT / "firmware/hub/Cargo.toml", self.root / "firmware/hub/Cargo.toml")
+        built = marked_features(self.features(c), self.root / "firmware/hub/Cargo.toml")
+        self.assertEqual(built, sorted(release_images.PR2["features"]))
+        release_images.check_build(release_images.PR2, built, "octal", "none")
+        self.assertFalse((self.root / "target-8mb").exists())
+        self.log.unlink()
+        result = subprocess.run(["bash", str(self.script), "--layout", "pr2", "--psram", "quad"], env=self.env,
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("octal PSRAM", result.stderr)
+
+    def test_safeboot_pr2_layout_builds_its_updater_in_its_own_target_dir(self):
+        calls = self.run_build("--layout", "safeboot-pr2", "--locked")
+        self.assertEqual(len(calls), 1)
+        c = calls[0]
+        self.assertEqual((Path(c["target"]).name, c["mcu"], c["sdkconfig"], self.features(c)),
+                         ("target-safeboot-pr2", None, None, "board-pr2"))
+        self.assertFalse((self.root / "target-safeboot").exists(), "the Thread BR board's updater stays apart")
+
     def test_devtools_layout_needs_the_feature(self):
         result = subprocess.run(["bash", str(self.script), "--layout", "devtools"], env=self.env,
                                 capture_output=True, text=True)

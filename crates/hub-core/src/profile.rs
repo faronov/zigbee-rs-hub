@@ -12,6 +12,7 @@
 //! | [`HMG01_PLUS`] (untested) | ESP32-WROOM-32 (D0WD-V3) | CC2652P7 (RF-BM-2652P4I, zigbee-rs ZRHP NCP) | LAN8720 RMII Ethernet, Wi-Fi | UART0 (CH340C) | 4 MB / none (lite edition) |
 //! | [`ZBBRIDGE_PRO`] (untested) | ESP32-D0WD-V3 | CC2652P1F (SM-031, Z-Stack ZNP) | Wi-Fi | UART0 (header J3, no USB bridge) | 4 MB / 2 MB on GPIO18/GPIO5 (lite edition's `zrh-zbbp`) |
 //! | [`AVATTO_GW90`] (untested) | ESP32-D0WDR2-V3 | CC2652P (Z-Stack ZNP) | LAN8720 RMII Ethernet (PoE), Wi-Fi | UART0 (USB bridge) | 16 MB / none usable (its in-package 2 MB PSRAM's chip select is the radio's reset line; `zrh-gw90`) |
+//! | [`ZBBRIDGE_PR2`] | ESP32-S3 | ESP32-H2 | Wi-Fi | TinyUSB CDC (the USB-C port) | 16 MB / 8 MB octal (`zrh-pr2`) |
 //!
 //! Sources: [`board`](crate::board) for the Thread BR board (`firmware/hub`
 //! still uses those constants directly). SONOFF Dongle Max (Dongle-M): the
@@ -66,7 +67,9 @@
 //! PSRAM's chip select GPIO16 from ESP-IDF v5.5.1 `esp_psram_impl_quad.c`
 //! (`D0WDR2_V3_PSRAM_CS_IO`); the owner's esptool report (D0WDR2-V3 rev
 //! v3.1, 16 MB) and the stock image's headers (DIO, 40 MHz, 16 MB). Not
-//! run on a unit.
+//! run on a unit. SONOFF Zigbee Bridge Pro Gen2 (ZBBridge-PR2): the
+//! registers of a unit running the stock firmware (`board::pr2`, read
+//! through its USB-Serial-JTAG), its flash and eFuses read the same way.
 
 use core::fmt;
 
@@ -434,8 +437,9 @@ pub enum FlashLayout {
     /// (`firmware/safeboot`) at 0x10000, which 0.5.0's interim
     /// `partitions.csv` left free (its app slot at the same place).
     Lite4,
-    /// The classic ESP32 gateways' 16 MB safeboot table
-    /// (`hub_core::layout::safeboot16`, `firmware/gw90/partitions.csv`):
+    /// The 16 MB safeboot table (`hub_core::layout::safeboot16`): the
+    /// classic ESP32 gateways' (`firmware/gw90/partitions.csv`) and the
+    /// ZBBridge-PR2's S3 (`firmware/hub/partitions-16mb.csv`), the same:
     /// the updater (`firmware/safeboot`) 1 984 KiB at 0x10000, one 6 MiB
     /// app slot at 0x200000 and `hubdata` of 8 MiB at 0x800000 (the
     /// gateways' 1 920 KiB map, then the Zigbee OTA image store).
@@ -808,8 +812,53 @@ pub const AVATTO_GW90: BoardProfile = BoardProfile {
     untested: true,
 };
 
+/// SONOFF Zigbee Bridge Pro Gen2 (ZBBridge-PR2): ESP32-S3 (16 MB flash,
+/// 8 MB octal PSRAM) and ESP32-H2, Wi-Fi only, the USB-C port on the S3's
+/// native USB: the Thread BR board's design with its UART swapped, no
+/// RTS/CTS, an LED and a buzzer (`board::pr2`; `zrh-pr2`, the hub image
+/// built for it, `docs/sonoff-zbbridge-pr2.md`). The H2 runs the zigbee-rs
+/// ZRHP NCP of the Thread BR board (its UART0, EN and boot strap are the
+/// same) instead of SONOFF's RCP.
+pub const ZBBRIDGE_PR2: BoardProfile = {
+    use crate::board::pr2 as b;
+    BoardProfile {
+        id: "sonoff-zbbridge-pr2",
+        name: "SONOFF Zigbee Bridge Pro Gen2 (ZBBridge-PR2)",
+        host: HostChip::Esp32S3,
+        ncp: NcpChip::Esp32H2,
+        uart: NcpUart {
+            port: 1,
+            tx: b::UART_TX_TO_H2 as u8,
+            rx: b::UART_RX_FROM_H2 as u8,
+            rts: None,
+            cts: None,
+            line: LineSpec { baud: b::DEFAULT_BAUD, flow: false },
+            // An H2 image that starts at the Thread BR board's rate.
+            fallback: Some(LineSpec { baud: b::FAST_BAUD, flow: false }),
+        },
+        control: NcpControl {
+            // Open drain with pull-ups, as SONOFF's firmware drives them.
+            reset: Some(Output::low_od(b::H2_EN as u8)),
+            reset_ms: b::RESET_PULSE_MS,
+            loader: NcpLoader::EspRom { boot: Output::low_od(b::H2_BOOT as u8), hold_ms: b::BOOT_HOLD_MS },
+        },
+        ethernet: Ethernet::None,
+        led: Led::Single { led: Output::high(b::LED as u8) },
+        // Not known (GPIO1, an input with its pull-up in SONOFF's firmware,
+        // is a candidate); GPIO0 (BOOT) confirms the setup page's changes.
+        button: None,
+        console: Console::TinyUsbCdc,
+        memory: Memory { flash: 16 * MIB, psram: 8 * MIB, psram_pins: None, layout: FlashLayout::Safeboot16 },
+        pta: false,
+        uart_mux: None,
+        // Passive (SONOFF drives it with 2.7 kHz PWM): held low.
+        buzzer: Some(Output::high(b::BUZZER as u8)),
+        untested: false,
+    }
+};
+
 /// All profiles.
-pub const ALL: [&BoardProfile; 6] = [&THREAD_BR, &DONGLE_M, &SLZB_06, &HMG01_PLUS, &ZBBRIDGE_PRO, &AVATTO_GW90];
+pub const ALL: [&BoardProfile; 7] = [&THREAD_BR, &DONGLE_M, &SLZB_06, &HMG01_PLUS, &ZBBRIDGE_PRO, &AVATTO_GW90, &ZBBRIDGE_PR2];
 
 /// Look a profile up by [`BoardProfile::id`].
 pub fn by_id(id: &str) -> Option<&'static BoardProfile> {
@@ -989,12 +1038,15 @@ impl BoardProfile {
 
     /// Whether `gpio` is flash or PSRAM ([`HostChip::reserved_pins`]); on
     /// a classic ESP32 without PSRAM GPIO16 is free, with a PSRAM chip of
-    /// its own pins ([`Memory::psram_pins`]) those are reserved instead.
+    /// its own pins ([`Memory::psram_pins`]) those are reserved instead;
+    /// an S3 with 8 MB of PSRAM or more (octal) loses GPIO33–37 too.
     pub fn is_reserved(&self, gpio: u8) -> bool {
         let psram = self.memory.psram > 0;
         match (self.host, self.memory.psram_pins) {
             (HostChip::Esp32, Some(pins)) if psram => pins.contains(&gpio) || (gpio != 16 && self.host.reserved_pins().contains(&gpio)),
             (HostChip::Esp32, _) if gpio == 16 => psram,
+            // The S3's octal PSRAM (8 MB and more embedded) also takes GPIO33–37.
+            (HostChip::Esp32S3, _) if self.memory.psram >= 8 * MIB && (33..=37).contains(&gpio) => true,
             _ => self.host.reserved_pins().contains(&gpio),
         }
     }
@@ -1358,6 +1410,36 @@ mod tests {
         for b in [DONGLE_M, SLZB_06] {
             assert!(matches!(b.ethernet, Ethernet::Rmii { power: Some(_), reset: None, .. }), "{}", b.id);
         }
+    }
+
+    /// The ZBBridge-PR2 is the Thread BR board's design with the UART
+    /// swapped (S3 GPIO17 transmits), no RTS/CTS and nothing on the
+    /// reserved links: the lines its stock firmware set up (`board::pr2`).
+    #[test]
+    fn the_zbbridge_pr2_has_its_stock_firmwares_lines() {
+        let p = ZBBRIDGE_PR2;
+        assert!(!p.untested && p.check().is_ok());
+        assert_eq!((p.host, p.ncp, p.console, p.ethernet), (HostChip::Esp32S3, NcpChip::Esp32H2, Console::TinyUsbCdc, Ethernet::None));
+        assert_eq!((p.uart.tx, p.uart.rx), (THREAD_BR.uart.rx, THREAD_BR.uart.tx), "the Thread BR board's UART, swapped");
+        assert!(!p.uart.flow_wired() && p.uart.lines().all(|l| !l.flow));
+        assert_eq!(p.uart.lines().map(|l| l.baud).collect::<std::vec::Vec<_>>(), [460_800, 921_600]);
+        // EN and BOOT as on the Thread BR board (ESP-IDF's RCP update pins).
+        assert_eq!(p.control, THREAD_BR.control);
+        assert_eq!(p.led, Led::Single { led: Output::high(5) });
+        assert_eq!(p.buzzer, Some(Output::high(14)));
+        assert_eq!((p.memory.flash, p.memory.psram, p.memory.layout), (16 * MIB, 8 * MIB, FlashLayout::Safeboot16));
+        // Octal PSRAM: GPIO33–37 are its; the Thread BR profile (2 MB) keeps them.
+        assert!((26..=37).all(|g| p.is_reserved(g)) && !THREAD_BR.is_reserved(33));
+        // The reserved links' GPIO4 is free; the LED's GPIO5 and the
+        // buzzer's GPIO14 are taken, the I2C bus and GPIO6 left alone.
+        let mut used = 0u64;
+        p.pins(|g, _| used |= 1 << g);
+        assert_eq!(used, [5, 7, 8, 14, 17, 18].iter().fold(0, |m, g| m | 1 << g));
+        let mut o = p;
+        assert_eq!(o.apply("flow=1"), Err(OverrideError::Wiring(Issue::FlowWithoutPins)));
+        assert_eq!(o.apply("rx=35"), Err(OverrideError::Wiring(Issue::Reserved(35))));
+        assert_eq!(o, p);
+        assert_eq!(by_id("sonoff-zbbridge-pr2"), Some(&ZBBRIDGE_PR2));
     }
 
     /// GPIO16 is the chip select of a D0WDR2-V3's unused in-package PSRAM

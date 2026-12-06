@@ -267,7 +267,11 @@ limits (`docs/zbbridge-pro.md`). The AVATTO GW90-TI (16 MB flash, PoE
 Ethernet, CC2652P, its in-package PSRAM unusable; untested) gets the lite
 edition's ZNP image on a 16 MB safeboot table, `zrh-gw90`, with the full
 catalog's bank slots and the Zigbee OTA image store in its 8 MiB
-`hubdata` (`docs/avatto-gw90.md`).
+`hubdata` (`docs/avatto-gw90.md`). The SONOFF Zigbee Bridge Pro Gen2
+(ZBBridge-PR2: ESP32-S3 with 16 MB flash and 8 MB octal PSRAM, an ESP32-H2,
+Wi-Fi only; experimental) gets `tbr-hub` built for its pins, `zrh-pr2`, on
+the same 16 MB table, with the zigbee-rs NCP on its H2
+(`docs/sonoff-zbbridge-pr2.md`).
 
 The 4 MB app still has a 2,944 KiB slot and no hub A/B update; this change
 adds neither SoftAP nor Zigbee OTA. Release **0.2.0** predates these
@@ -290,6 +294,7 @@ The application runs on a coordinator backend chosen at build time
 | `zrh-lite` (lite edition, HMG-01 Plus) | `zrhp` only (gateway features `lite`, `zrhp`: hub-app `zrhp`, `ota`) | the hub app on the zigbee-rs ZRHP NCP of the CC2652P7 (`docs/lite-edition.md`); no EZSP, ZNP, MQTT, TLS or remote-radio code (CI checks the symbols) |
 | `zrh-lite-znp` (lite edition, HMG-01 Plus) | `znp` only (gateway features `lite`, `znp`: hub-app `znp`, `ota`) | the hub app on Koenkk's Z-Stack 3.x.0 coordinator on the CC2652P7; no ZRHP (hub-ncp, zigbee-zrhp), EZSP, MQTT, TLS or remote-radio code (CI checks the symbols) |
 | `zrh-zbbp` (lite edition with PSRAM support, Zigbee Bridge Pro) | `znp` only (gateway feature `lite-znp`, as `zrh-lite-znp`) | the same app built with PSRAM support on the board's pins (the PSRAM profile, Rust atomics without S32C1I) for Tasmota's Z-Stack 3.x.0 build on the CC2652P1F (`docs/zbbridge-pro.md`); the same symbol checks |
+| `zrh-pr2` (SONOFF ZBBridge-PR2) | `tbr-hub`'s (`zrhp`, `remote-radio`) with `board-pr2` and the 8 MB images' features (`mqtt`, `advanced`, `ota-store`, `catalog-fetch`) | the Thread BR board's hub on the PR2's ESP32-S3: its UART pins (swapped, no RTS/CTS), LED and buzzer; the 16 MB safeboot table; app version `zrh-pr2-<version>` (`firmware/hub/sdkconfig.pr2`) |
 | `zrh-gw90` (lite edition on 16 MB, AVATTO GW90-TI) | `znp` only (gateway features `lite-znp`, `catalog-full`, `ota-store`) | `zrh-lite-znp`'s app with the full catalog's bank code and the Zigbee OTA image store, for the Z-Stack 3.x.0 coordinator on the CC2652P (`docs/avatto-gw90.md`); the same symbol checks |
 
 ```sh

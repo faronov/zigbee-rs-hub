@@ -409,3 +409,17 @@ updater is `src/board/lite.rs` with the feature `board-gw90`
 `hub_core::profile::AVATTO_GW90`, `zrh-gw90-` images for 16 MB only, the
 board id `avatto-gw90`. Its bootloader is its own image's (16 MB, app
 rollback on); the updater gets the flash size from it.
+
+**The SONOFF ZBBridge-PR2** (`zrh-pr2`: `tbr-hub` for its ESP32-S3,
+experimental, docs/sonoff-zbbridge-pr2.md) uses the same 16 MB table on
+the S3 (`firmware/hub/partitions-16mb.csv`, the same rows as the GW90-TI's;
+`Layout::Safeboot16` is told by its slots' places on either chip). Its
+updater is the S3's (`src/board/s3.rs`) with the feature `board-pr2`
+(`tools/build-hub-firmware.sh --layout safeboot-pr2`, its own target dir
+`target-safeboot-pr2/`, released as `zrh-safeboot-<version>-pr2.bin`):
+`zrh-pr2-` images for 16 MB built for octal PSRAM only, the board id
+`sonoff-zbbridge-pr2`; the Thread BR board's updater installs `tbr-hub-`
+images only, so neither takes the other's (their UART pins differ). The
+hub maps the catalog's 1 920 KiB of its 8 MiB `hubdata`; the OTA image store
+after it is read through `esp_partition`. No `coredump` partition: the image
+has no core dump writer (`firmware/hub/sdkconfig.pr2`).

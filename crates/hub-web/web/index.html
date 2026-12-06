@@ -940,7 +940,7 @@ function relFind(d,prod,board){const p=d.products.find(p=>p.product==prod);for(c
 const relBytes=o=>fetch(o.url).then(r=>r.arrayBuffer()).then(b=>{if(b.byteLength!=o.f.size)throw Error(o.f.name+": "+b.byteLength+" B, the release says "+o.f.size);return new Uint8Array(b)});
 $("#gfc").onclick=e=>busy(e.target,fetch(REL+"releases.json",{cache:"no-store"}).then(r=>r.json()).then(d=>{const h=rel.hub=relFind(d,"zigbee-rs-hub",gfw.board),hv=verOf(gfw.version),hn=h&&newer(h.v,hv);
  $("#gfo").textContent=h?(hn?h.tag+" is out (running "+hv+")"+(gfw.method=="usb"?": install it with the web flasher":""):"up to date ("+h.tag+")"):"no release for "+gfw.board;$("#gfi").classList.toggle("hide",!hn||gfw.method=="usb");
- const n=rel.ncp=/H2/.test(gnChip())&&relFind(d,"zrhp-ncp","thread-br-h2-ncp"),nv=verOf(gnc.backend&&gnc.backend.found),nn=n&&nv&&newer(n.v,nv);
+ const n=rel.ncp=/H2/.test(gnChip())&&relFind(d,"zrhp-ncp",gnc.release_board||"thread-br-h2-ncp"),nv=verOf(gnc.backend&&gnc.backend.found),nn=n&&nv&&newer(n.v,nv);
  $("#gno").textContent=n?(nn?n.tag+" is out (running "+nv+")":"up to date ("+n.tag+")"):"";$("#gni").classList.toggle("hide",!nn)})).catch(x=>toast("Releases: "+x.message));
 $("#gfi").onclick=e=>{const h=rel.hub;if(h&&confirm("Install "+h.tag+"? "+(gfw.method=="safeboot"?"The hub reboots into its updater, which downloads the signed release and checks it.":"The hub downloads it through this browser and reboots into it.")))
  busy(e.target,gfw.method=="safeboot"?sbRun({for:"online",tag:h.tag}):relBytes(h).then(u=>gfUp(u,h.f.sha256))).catch(gfErr)};

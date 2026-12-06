@@ -33,7 +33,7 @@ impl hub_app::Platform for S3 {
         let r = crate::resources::get();
         #[allow(unused_mut)]
         let mut v = json!({
-            "version": format!("tbr-hub {}", env!("CARGO_PKG_VERSION")),
+            "version": format!("{} {}", crate::board::FIRMWARE, env!("CARGO_PKG_VERSION")),
             "uptime_s": logs::uptime_s(),
             "heap": logs::heap_json(),
             "mode": boot.map(|b| if b.once { "hub (once)" } else { "hub" }),

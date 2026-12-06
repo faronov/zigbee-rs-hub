@@ -178,6 +178,23 @@ class NotesTests(unittest.TestCase):
         self.assertNotIn("zrh-gw90", text[text.index("## HamGeek HMG-01 Plus"):text.index("## AVATTO GW90-TI")])
         self.assertNotIn("-lite.bin", part)
 
+    def test_the_pr2_gets_its_own_part_with_both_backups(self):
+        pr2 = {"id": "sonoff-zbbridge-pr2", "firmware": "zrh-pr2", "web_install": True, "usb_erase": True,
+               "radio": "the zigbee-rs NCP for its 2 MB H2", "files": {
+                   "full": entry("zrh-pr2-0.6.0-full.bin", 0), "app": entry("zrh-pr2-0.6.0-app.bin", 0x200000),
+                   "bootloader": entry("zrh-pr2-0.6.0-bootloader.bin", 0),
+                   "partition_table": entry("zrh-pr2-0.6.0-partitions.bin", 0x8000),
+                   "otadata": entry("zrh-pr2-0.6.0-otadata.bin", 0xE000),
+                   "safeboot": entry("zrh-safeboot-0.1.1-pr2.bin", 0x10000)}}
+        text = release_notes.notes({**MANIFEST, "boards": MANIFEST["boards"] + [pr2]}, CHANGELOG, require=True)
+        part = text[text.index("## SONOFF ZBBridge-PR2"):]
+        part = part[:part.find("\n`tbr-bridge")]
+        for name in ("docs/sonoff-zbbridge-pr2.md", "zrh-pr2-0.6.0-bootloader.bin` (0x0)", "zrh-safeboot-0.1.1-pr2.bin` (0x10000)",
+                     "zrh-pr2-0.6.0-app.bin` (0x200000)", "--chip esp32s3", "read-flash 0 ALL pr2-s3-a.bin", "erase-flash",
+                     "write-flash 0x0 zrh-pr2-0.6.0-full.bin", "back up the H2 too"):
+            self.assertIn(name, part)
+        self.assertNotIn("zrh-pr2", text[:text.index("## SONOFF ZBBridge-PR2")])
+
     def test_unsigned_release_says_so_before_its_changelog(self):
         text = release_notes.notes({**MANIFEST, "signature": "unsigned"}, CHANGELOG, require=True)
         self.assertIn("**Unsigned release:**", text)

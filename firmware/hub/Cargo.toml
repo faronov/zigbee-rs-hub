@@ -113,6 +113,14 @@ catalog-full = ["app", "zrh-espapp/catalog-full"]
 # 8 MB images (tools/build-hub-firmware.sh); the 4 MB images have no TLS:
 # the web UI and Home Assistant fetch the catalog's files for them.
 catalog-fetch = ["catalog-full", "zrh-espapp/catalog-fetch"]
+# The SONOFF Zigbee Bridge Pro Gen2 (ZBBridge-PR2) instead of the Thread BR
+# board: the `zrh-pr2` images (docs/sonoff-zbbridge-pr2.md; app version
+# `zrh-pr2-<version>` from firmware/hub/sdkconfig.pr2, the 16 MB safeboot
+# table firmware/hub/partitions-16mb.csv, octal PSRAM). Its pins
+# (`hub_core::profile::ZBBRIDGE_PR2`: the UART swapped, no RTS/CTS), its
+# LED, buzzer and GPIO6 (src/board.rs), hub mode without a stored mode.
+# tools/build-hub-firmware.sh --layout pr2.
+board-pr2 = ["tbr-bridge/board-pr2"]
 # Rust log lines up to Warn only: Info compiled out as well as debug and
 # trace (log's `release_max_level_warn`), about 21 KB less image, for the
 # 4 MB safeboot image. `hub/logs` and the crash report's kept log still

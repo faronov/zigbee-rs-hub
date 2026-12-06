@@ -1937,6 +1937,7 @@ holds the catalog in one of two modes (`catalog/mode/get`,
 | SONOFF Dongle Max (16 MB, PSRAM) | 1 920 KiB window: 2 × 576 KiB banks | `full` | yes | yes (TLS) |
 | Linux hub | `catalog.bin`, 1 MiB: 2 × 256 KiB banks | `full` | yes | yes (HTTPS; not the MIPS builds) |
 | SLZB-06 (16 MB, no PSRAM) | 1 920 KiB window | `on_demand` | yes | no |
+| SONOFF ZBBridge-PR2 (S3, 16 MB, PSRAM) | 8 MiB: the 1 920 KiB map (2 × 576 KiB banks, mapped alone), the OTA image store after it | `full` | yes | yes (TLS) |
 | AVATTO GW90-TI (16 MB, no PSRAM) | 8 MiB: the 1 920 KiB map (2 × 576 KiB banks), the OTA image store after it | `on_demand` | yes | no |
 | S3, 4 MB | 256 KiB: no banks | `on_demand` | no | no |
 | Lite edition (4 MB, no PSRAM) | 256 KiB: no banks | `on_demand` | no | no |
@@ -3929,7 +3930,7 @@ Differences of the Thread BR board's H2:
 
 | | Dongle Max (MG24) | Thread BR board (H2) |
 |---|---|---|
-| File | the release's GBL (`gecko_images`, e.g. `efr32mg24-ncp-sonoff-dongle-m.gbl`) | the release board `thread-br-h2-ncp`'s `files.app` (`zrhp-ncp-h2-br-<ver>-app.bin`, an ESP app image); optionally `bootloader`, `partition_table`, `otadata` as further parts |
+| File | the release's GBL (`gecko_images`, e.g. `efr32mg24-ncp-sonoff-dongle-m.gbl`) | the release board `thread-br-h2-ncp`'s `files.app` (`zrhp-ncp-h2-br-<ver>-app.bin`, an ESP app image; on the ZBBridge-PR2 the board `sonoff-zbbridge-pr2-h2-ncp`, its 2 MB H2's build: `ncp/update/status` `release_board` names it); optionally `bootloader`, `partition_table`, `otadata` as further parts |
 | `ncp/update/begin` | `size`, `sha256` | also `part` (`app` default, `bootloader`, `partition_table`, `otadata`; the app first: it starts a new set; a refused part, or `ncp/update/abort`, drops the whole set, so the flash never writes part of one) and optionally `offset` (must be the layout's: 0x0, 0x8000, 0x9000, 0x10000) |
 | Kept until the flash | the claimed `files` region (survives a reboot) | RAM (PSRAM): a reboot drops it |
 | Checks while it arrives | GBL tags (no bootloader or SE upgrade, the application base, the end tag's CRC) | an ESP32-H2 image (header chip id 16); a zigbee-rs NCP (`esp32-ncp`, `zigbee-rs-ncp`) must be the Thread BR board's build (`esp-thread-br-zigbee-gw`: the H2 DevKit's build talks over USB) else it is refused; any other app is `kind: other` (needs `foreign`); at most the H2's `ota_0` (1 920 KiB with 4 MB flash, 896 KiB with 2 MB); a partition table must keep `otadata` at 0x9000 and `ota_0` at 0x10000 |

@@ -54,6 +54,24 @@ install instructions and the list of merged pull requests. A pre-release
   that its request is the one waiting (`link_waiting`). `auth_required`
   announces it (`link`); the Linux hub answers `unsupported`.
 
+- **SONOFF Zigbee Bridge Pro Gen2 (ZBBridge-PR2)** (experimental,
+  `docs/sonoff-zbbridge-pr2.md`): the hub on its ESP32-S3 (16 MB flash,
+  8 MB octal PSRAM), released as `zrh-pr2`. The PR2 is the Thread BR
+  board's design with the S3 ↔ H2 UART swapped and no RTS/CTS, an LED and a
+  buzzer; its pins were read from the stock firmware's registers on a lab
+  unit. `zrh-pr2` is `tbr-hub` with the 8 MB images' features (MQTT, the
+  advanced console, the catalog's own download, the Zigbee OTA image store)
+  on the GW90-TI's 16 MB safeboot table (a 6 MiB app slot, 8 MiB of
+  `hubdata`), its own updater (`zrh-pr2-` images only; the Thread BR
+  board's updater refuses them, and the PR2's refuses `tbr-hub`), hub mode
+  without a stored mode, the LED showing the hub's state and the buzzer
+  held silent. The hub replaces SONOFF's radio firmware on the H2 with the
+  zigbee-rs NCP through the H2's ROM loader; the PR2's H2 (v1.2, 2 MB) needs
+  the NCP's 2 MB build with zigbee-rs #68, which the web UI asks the NCP
+  releases for (`ncp/update/status` `release_board`, never the Thread BR
+  board's 4 MB image). Installed by the web flasher with an erase, after
+  a backup of the whole flash; back up the H2 too before its first update
+  (SONOFF's firmware cannot restore its radio firmware itself).
 - **AVATTO GW90-TI** (untested on hardware, `docs/avatto-gw90.md`): a board
   profile and an image of its own, `zrh-gw90`. The gateway (PoE, LAN8720
   Ethernet, a CC2652P on Z-Stack 3.x.0, 16 MB flash) has the HMG-01 Plus's
