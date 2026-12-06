@@ -17,21 +17,41 @@
 //! - the web UI and the WebSocket API refuse requests through the access
 //!   point ([`via_ap`]): the page would send a browser's stored API token
 //!   over an open network. `/` sends them to `/setup`, `/api` closes the
-//!   socket before `auth_required`.
+//!   socket before `auth_required`;
+//! - the **captive portal**: the access point's DHCP names the access
+//!   point as the DNS server ([`wifi`] builds its netif so, [`opened`]
+//!   checks), every DNS name is the access point (`crate::names`), and any
+//!   other request through it (the phones'
+//!   connectivity checks, `hub_core::setup::probe`) gets a `302` to the
+//!   page (the server's 404 handler, [`register`]): the phone shows its
+//!   "sign in to network" notification, which opens the page.
 //!
-//! The confirmation: [`press`] from the board's button held 3–10 s
+//! The confirmation: [`hold`] from the board's button held 3–10 s
 //! (`hub_core::setup::gesture`: a short press stays permit join) or the
-//! console's `setup confirm` takes exactly the waiting change; the network
-//! thread applies it ([`apply_confirmed`]: the button's thread has a small
-//! stack, the settings' writes want more).
+//! console's `setup confirm` ([`press`]) takes exactly the waiting change;
+//! the network thread applies it ([`apply_confirmed`]: the button's thread
+//! has a small stack, the settings' writes want more). The same hold
+//! answers the link button's request (`hub/link/start` on the LAN,
+//! `hub_app::LinkButton`, [`set_link`]); with both waiting it answers
+//! neither.
+//!
+//! After a Wi-Fi change the page shows where the hub is then: the
+//! station's address, `http://<host>.local/` (`crate::names`), and when
+//! the access point closes (`hub_core::setup::ApPolicy::closes_in`, two
+//! minutes after the station's address).
 
 use std::ffi::{CStr, CString};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use embedded_svc::wifi::{AccessPointConfiguration, AuthMethod};
+use esp_idf_svc::eventloop::EspSystemEventLoop;
+use esp_idf_svc::hal::modem::WifiModemPeripheral;
 use esp_idf_svc::handle::RawHandle;
 use esp_idf_svc::http::server::EspHttpServer;
+use esp_idf_svc::netif::{EspNetif, NetifStack};
+use esp_idf_svc::nvs::EspDefaultNvsPartition;
 use esp_idf_svc::sys::{self, EspError};
+use esp_idf_svc::wifi::{EspWifi, WifiDriver};
 use hub_core::setup::{Peer, Proof, ProofState, ScanLimit, parse_session};
 use log::{info, warn};
 use serde_json::{Value as J, json};
@@ -43,6 +63,8 @@ pub struct Host {
     /// How to confirm (`the hub's button`, `the S3's BOOT button`), held
     /// 3–10 s.
     pub press: &'static str,
+    /// What the LED does meanwhile, for the page (none: no LED).
+    pub led: Option<&'static str>,
     /// Store Wi-Fi credentials and use them now.
     pub set_wifi: fn(&str, &str) -> Result<(), String>,
     /// Ethernet only: no Wi-Fi, the access point closed for good (boards
@@ -97,10 +119,17 @@ struct Shared {
     networks: Vec<(String, i8, bool)>,
     scan: bool,
     scans: ScanLimit,
+    /// The access point closes in (ms, from when it was told), once an
+    /// interface has an address.
+    closes: Option<(u64, u64)>,
+    /// The connectivity checks named in the log (`hub_core::setup::Probe`).
+    probes_seen: u8,
 }
 
 static SHARED: Mutex<Option<Shared>> = Mutex::new(None);
 static HOST: OnceLock<Host> = OnceLock::new();
+/// The app's link button, which the same hold answers.
+static LINK: OnceLock<Arc<hub_app::LinkButton>> = OnceLock::new();
 
 fn with<R>(f: impl FnOnce(&mut Shared) -> R) -> R {
     f(SHARED.lock().unwrap().get_or_insert_with(Shared::default))
@@ -129,9 +158,96 @@ pub fn ssid(board_id: &str) -> String {
     hub_core::setup::ap_ssid(board_id, mac, &mut buf).to_string()
 }
 
+/// The Wi-Fi driver of a firmware with the setup access point: the station's
+/// netif as ESP-IDF's default, the access point's with its DHCP server
+/// naming the access point's own address as the DNS server. `EspWifi::new`
+/// builds the latter from embedded-svc's `RouterConfiguration::default()`,
+/// which offers 8.8.8.8 (and 8.8.4.4): phones would never ask the captive
+/// DNS (`crate::names`), and show "no internet" instead of the sign-in
+/// notification. [`opened`] checks what the DHCP server offers.
+pub fn wifi<M: WifiModemPeripheral + 'static>(
+    modem: M,
+    sysloop: EspSystemEventLoop,
+    nvs: Option<EspDefaultNvsPartition>,
+) -> Result<EspWifi<'static>, EspError> {
+    let driver = WifiDriver::new(modem, sysloop, nvs)?;
+    EspWifi::wrap_all(
+        driver,
+        EspNetif::new(NetifStack::Sta)?,
+        #[cfg(esp_idf_esp_wifi_softap_support)]
+        EspNetif::new_with_conf(&ap_netif())?,
+    )
+}
+
+/// The access point's netif: embedded-svc's default subnet (192.168.71.1/24,
+/// DHCP), its own address as the only DNS server it offers.
+#[cfg(esp_idf_esp_wifi_softap_support)]
+fn ap_netif() -> esp_idf_svc::netif::NetifConfiguration {
+    use esp_idf_svc::ipv4::{Configuration, RouterConfiguration};
+    let router = RouterConfiguration::default();
+    esp_idf_svc::netif::NetifConfiguration {
+        ip_configuration: Some(Configuration::Router(RouterConfiguration { dns: Some(router.subnet.gateway), secondary_dns: None, ..router })),
+        ..esp_idf_svc::netif::NetifConfiguration::wifi_default_router()
+    }
+}
+
+/// What the access point's DHCP server offers as the DNS server
+/// (`hub_core::dns::dhcp_dns`); when it is not the access point itself, an
+/// error and the DNS option set to it (the DHCP server restarted).
+#[cfg(esp_idf_esp_wifi_softap_support)]
+fn check_dhcp_dns(ap_ip: [u8; 4]) {
+    let netif = unsafe { sys::esp_netif_get_handle_from_ifkey(c"WIFI_AP_DEF".as_ptr()) };
+    if netif.is_null() {
+        return;
+    }
+    let mut offer: u8 = 0;
+    let mut dns: sys::esp_netif_dns_info_t = unsafe { core::mem::zeroed() };
+    let read = unsafe {
+        sys::esp_netif_dhcps_option(
+            netif,
+            sys::esp_netif_dhcp_option_mode_t_ESP_NETIF_OP_GET,
+            sys::esp_netif_dhcp_option_id_t_ESP_NETIF_DOMAIN_NAME_SERVER,
+            (&raw mut offer).cast(),
+            1,
+        ) == sys::ESP_OK
+            && sys::esp_netif_get_dns_info(netif, sys::esp_netif_dns_type_t_ESP_NETIF_DNS_MAIN, &mut dns) == sys::ESP_OK
+    };
+    // `offer`: 1 or 0 as ESP-IDF's GET writes it (`hub_core::dns::dhcp_dns`).
+    let server = unsafe { dns.ip.u_addr.ip4.addr }.to_ne_bytes();
+    let offered = hub_core::dns::dhcp_dns(offer, server, cfg!(esp_idf_lwip_dhcps_add_dns), ap_ip);
+    if read && offered == Some(ap_ip) {
+        return;
+    }
+    log::error!("setup: the access point's DHCP offers {offered:?} as DNS, not itself: set to {}", std::net::Ipv4Addr::from(ap_ip));
+    unsafe {
+        // SET takes any value but 0 as the offer on.
+        let mut on: u8 = 1;
+        dns.ip.u_addr.ip4.addr = u32::from_ne_bytes(ap_ip);
+        dns.ip.type_ = sys::ESP_IPADDR_TYPE_V4 as u8;
+        sys::esp_netif_dhcps_stop(netif);
+        sys::esp_netif_set_dns_info(netif, sys::esp_netif_dns_type_t_ESP_NETIF_DNS_MAIN, &mut dns);
+        sys::esp_netif_dhcps_option(
+            netif,
+            sys::esp_netif_dhcp_option_mode_t_ESP_NETIF_OP_SET,
+            sys::esp_netif_dhcp_option_id_t_ESP_NETIF_DOMAIN_NAME_SERVER,
+            (&raw mut on).cast(),
+            1,
+        );
+        sys::esp_netif_dhcps_start(netif);
+    }
+}
+
+#[cfg(not(esp_idf_esp_wifi_softap_support))]
+fn check_dhcp_dns(_: [u8; 4]) {}
+
 /// The access point's configuration: open (module docs), two clients.
 pub fn ap_configuration(ssid: &str) -> AccessPointConfiguration {
     AccessPointConfiguration { ssid: ssid.try_into().unwrap_or_default(), auth_method: AuthMethod::None, max_connections: 2, ..Default::default() }
+}
+
+/// The app's link button: the hold answers its request too ([`hold`]).
+pub fn set_link(link: Arc<hub_app::LinkButton>) {
+    let _ = LINK.set(link);
 }
 
 /// The network thread opened the access point at `ap_ip`.
@@ -141,16 +257,25 @@ pub fn opened(ssid: &str, ap_ip: [u8; 4]) {
         s.ap_ip = ap_ip;
         s.scan = s.scans.allow(now_ms()).is_ok();
     });
+    check_dhcp_dns(ap_ip);
+    crate::names::captive_open(ap_ip);
     let ip = std::net::Ipv4Addr::from(ap_ip);
     warn!(
-        "setup: access point {ssid:?} open (no password): join it and open http://{ip}/ (a change needs the button held 3-10 s, or `setup confirm` here)"
+        "setup: access point {ssid:?} open (no password): join it, the phone offers to sign in to it, or open http://{ip}/ (a change needs the button held 3-10 s, or `setup confirm` here)"
     );
 }
 
 /// The network thread closed it.
 pub fn closed() {
+    crate::names::captive_close();
     with(|s| *s = Shared::default());
     info!("setup: access point closed");
+}
+
+/// The network thread, each turn: when the open access point closes (ms
+/// from now, once an interface has an address; `ApPolicy::closes_in`).
+pub fn closes_in(ms: Option<u64>) {
+    with(|s| s.closes = ms.map(|ms| (now_ms(), ms)));
 }
 
 /// Whether the access point is open.
@@ -192,15 +317,80 @@ pub fn press(held_ms: u64) -> Option<String> {
     what
 }
 
+/// What a hold of the button confirmed ([`hold`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Hold {
+    /// The setup page's change (what it is).
+    Setup(String),
+    /// The link button's request: its client gets the API token.
+    Link,
+    /// The request waiting was asked for during the hold, or both a change
+    /// and a link waited: none applied.
+    Voided,
+    /// Nothing waited.
+    Nothing,
+}
+
+/// Whether a hold would confirm something (the LED blinks fast while the
+/// button is held long enough).
+pub fn hold_waiting() -> bool {
+    waiting() || LINK.get().is_some_and(|l| l.waiting())
+}
+
+/// The board's button held 3–10 s, released `held_ms` after the hold began:
+/// the setup page's change ([`press`]) or the link button's request
+/// (`hub_app::LinkButton::press`), whichever waits. With both in play
+/// (waiting, or voided by a second request), neither: one hold answers
+/// one request, and the owner may stand at either (a stranger's on the
+/// open access point or on the LAN must not ride on the owner's hold);
+/// both are voided for their window.
+pub fn hold(held_ms: u64) -> Hold {
+    use hub_core::link::Press;
+    let link = LINK.get().filter(|l| l.active());
+    let setup = with(|s| s.open && s.proof.waiting(now_ms()));
+    match (setup, link) {
+        (true, Some(l)) => {
+            with(|s| s.proof.void(now_ms()));
+            l.void();
+            warn!("button: held while both the setup page's change and a request for the API token waited: neither applied (2 minutes)");
+            Hold::Voided
+        }
+        (false, Some(l)) => match l.press(held_ms) {
+            Press::Granted => {
+                warn!("button: held for {held_ms} ms: the waiting request gets the API token");
+                Hold::Link
+            }
+            Press::Voided => {
+                warn!("button: the request for the API token came during the hold: voided, not answered with it");
+                Hold::Voided
+            }
+            Press::Nothing => Hold::Nothing,
+        },
+        _ => match press(held_ms) {
+            Some(what) => Hold::Setup(what),
+            None if waiting() => Hold::Voided,
+            None => Hold::Nothing,
+        },
+    }
+}
+
+/// The console's `link confirm`: the link button's waiting request gets
+/// the token.
+pub fn link_confirm() -> bool {
+    LINK.get().is_some_and(|l| l.press(0) == hub_core::link::Press::Granted)
+}
+
 /// The change waiting for the confirmation (the console's `setup`).
 pub fn pending() -> Option<String> {
     with(|s| s.proof.pending(now_ms()).map(Change::describe))
 }
 
-/// The network thread, each turn: applies a confirmed change.
-pub fn apply_confirmed() {
-    let Some(c) = with(|s| s.confirmed.take()) else { return };
-    let Some(h) = HOST.get() else { return };
+/// The network thread, each turn: applies a confirmed change; whether it
+/// was Wi-Fi credentials (the access point then stays two minutes after
+/// the station's address: `ApPolicy::page_change`).
+pub fn apply_confirmed() -> bool {
+    let Some(c) = with(|s| s.confirmed.take()) else { return false };
+    let Some(h) = HOST.get() else { return false };
     let r = match &c {
         Change::Wifi { ssid, pass } => (h.set_wifi)(ssid, pass),
         Change::EthernetOnly => h.ethernet_only.map_or_else(|| Err("this hub has no Ethernet".into()), |f| f()),
@@ -209,7 +399,9 @@ pub fn apply_confirmed() {
         Ok(()) => info!("setup: {} applied", c.describe()),
         Err(e) => warn!("setup: {}: {e}", c.describe()),
     }
+    let wifi = r.is_ok() && matches!(c, Change::Wifi { .. });
     with(|s| s.failed = r.err());
+    wifi
 }
 
 /// The network thread: a scan was asked for (taken).
@@ -245,7 +437,7 @@ pub fn scanned(found: Vec<(String, i8, bool)>) {
 
 /// The local (`peer` false) or remote IPv4 address of the request's
 /// connection (also an IPv4-mapped IPv6 one).
-fn sock_ip(req: *mut sys::httpd_req_t, peer: bool) -> Option<[u8; 4]> {
+pub(crate) fn sock_ip(req: *mut sys::httpd_req_t, peer: bool) -> Option<[u8; 4]> {
     let fd = unsafe { sys::httpd_req_to_sockfd(req) };
     let mut ss: sys::sockaddr_storage = unsafe { core::mem::zeroed() };
     let mut len = core::mem::size_of::<sys::sockaddr_storage>() as sys::socklen_t;
@@ -367,10 +559,13 @@ fn peer(req: *mut sys::httpd_req_t, session: Option<&str>) -> Option<Peer> {
 /// `/setup/state`: never the token.
 fn state(p: Option<Peer>) -> J {
     let Some(h) = HOST.get() else { return json!({}) };
-    let (proof, failed, networks) = with(|sh| {
-        let proof = p.map_or(ProofState::None, |p| sh.proof.state(now_ms(), p));
+    let now = now_ms();
+    let (proof, left, failed, networks, closes) = with(|sh| {
+        let proof = p.map_or(ProofState::None, |p| sh.proof.state(now, p));
+        let left = p.and_then(|p| sh.proof.left_ms(now, p));
         let failed = sh.failed.clone().filter(|_| proof == ProofState::Done);
-        (proof, failed, sh.networks.iter().map(|(n, r, o)| json!([n, r, o])).collect::<Vec<_>>())
+        let closes = sh.closes.map(|(at, ms)| (at + ms).saturating_sub(now));
+        (proof, left, failed, sh.networks.iter().map(|(n, r, o)| json!([n, r, o])).collect::<Vec<_>>(), closes)
     });
     let mut v = (h.net)();
     let d = unsafe { &*sys::esp_app_get_description() };
@@ -380,10 +575,49 @@ fn state(p: Option<Peer>) -> J {
     v["ethernet"] = h.ethernet_only.is_some().into();
     v["networks"] = networks.into();
     v["proof"] = proof.as_str().into();
+    if let Some(ms) = left {
+        v["left_s"] = ms.div_ceil(1000).into();
+    }
+    if let Some(led) = h.led {
+        v["led"] = led.into();
+    }
+    if let Some(host) = crate::names::host() {
+        v["host"] = format!("{host}.local").into();
+    }
+    if let Some(ms) = closes {
+        v["closes_s"] = ms.div_ceil(1000).into();
+    }
     if let Some(e) = failed {
         v["error"] = e.into();
     }
     v
+}
+
+/// Any other request (the 404 handler): through the open access point,
+/// a `302` to the page (the phones' connectivity checks: the sign-in
+/// notification; each system named in the log once while it is open);
+/// elsewhere the server's `404`.
+unsafe extern "C" fn not_found(req: *mut sys::httpd_req_t, err: sys::httpd_err_code_t) -> sys::esp_err_t {
+    if !via_ap(req) {
+        unsafe { sys::httpd_resp_send_err(req, err, core::ptr::null()) };
+        return sys::ESP_FAIL;
+    }
+    let uri = uri(req);
+    let mut buf = [0u8; 64];
+    let got = unsafe { sys::httpd_req_get_hdr_value_str(req, c"Host".as_ptr(), buf.as_mut_ptr().cast(), buf.len()) } == sys::ESP_OK;
+    let host = if got { CStr::from_bytes_until_nul(&buf).ok().and_then(|c| c.to_str().ok()).unwrap_or("") } else { "" };
+    if let Some(p) = hub_core::setup::probe(host, &uri) {
+        let bit = 1u8 << (p as u8);
+        let first = with(|s| {
+            let seen = s.probes_seen & bit != 0;
+            s.probes_seen |= bit;
+            !seen
+        });
+        if first {
+            info!("setup: {}'s connectivity check ({host}{uri}): sent to the setup page (sign-in notification)", p.name());
+        }
+    }
+    redirect(req, &redirect_target())
 }
 
 unsafe extern "C" fn get(req: *mut sys::httpd_req_t) -> sys::esp_err_t {
@@ -463,5 +697,7 @@ pub fn register(server: &EspHttpServer<'static>) -> Result<(), EspError> {
         let u = sys::httpd_uri_t { uri: uri.as_ptr(), method: *method as _, handler: Some(*handler), ..Default::default() };
         sys::esp!(unsafe { sys::httpd_register_uri_handler(server.handle(), &u) })?;
     }
-    Ok(())
+    // The captive portal: what is not found, through the access point, is
+    // the page.
+    sys::esp!(unsafe { sys::httpd_register_err_handler(server.handle(), sys::httpd_err_code_t_HTTPD_404_NOT_FOUND, Some(not_found)) })
 }

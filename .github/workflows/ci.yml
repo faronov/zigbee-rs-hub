@@ -21,6 +21,8 @@ jobs:
       - run: cargo test -p hub-core -p hub-update -p hub-vecmap -p hub-store -p hub-coord -p hub-ncp -p hub-ota -p hub-app -p hub-web -p hub-mqtt -p hubctl -p hub-ezsp -p hub-znp
       - name: hub-store links no ZRHP code
         run: "! cargo tree -p hub-store -e normal | grep -q zigbee-zrhp"
+      - name: The setup access point's DHCP names the access point as its DNS (the hub firmwares build Wi-Fi with zrh_espapp::setup::wifi; EspWifi::new's router netif offers 8.8.8.8 and the captive DNS is never asked)
+        run: "! grep -rn 'EspWifi::new(' firmware/gateway firmware/hub firmware/espapp --include=*.rs"
       - name: hub-coord stays backend-neutral (no hub-store, hub-ncp or zigbee-zrhp)
         run: |
           deps=$(cargo tree -p hub-coord -e normal --prefix none)

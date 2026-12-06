@@ -362,10 +362,13 @@ token    the API token for the web UI and Home Assistant
 
 Wi-Fi: run `wifi set <ssid> <password>`, or after 30 s without a network
 the hub opens the setup access point `zrh-zbbridge-pro-XXXX`. Join it from
-a phone, open `http://192.168.71.1/`, pick the network, and hold the
-button (S1) for 3–10 s when the page asks; a short press opens joining
-instead. Then open `http://<address>/`, enter the token, and add the hub
-to Home Assistant.
+a phone (it offers to sign in to the network and opens the page; else
+open `http://192.168.71.1/`), pick the network, and hold the button (S1)
+for 3–10 s when the page asks, until the blue LED blinks fast, then
+release it; a short press opens joining instead. The page then shows the
+hub's address and `http://zrh-zbbridge-pro-xxxx.local/`. Open it, enter
+the token (`token` on the console, or **Get the token with the hub's
+button** there: S1 held 3–10 s), and add the hub to Home Assistant.
 
 **What to check first**, in this order:
 

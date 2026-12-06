@@ -13,15 +13,20 @@
 #   backends' coordinator closures that `App::start_backend` calls through
 #   a `Box<dyn FnOnce>` (from `zrh_gateway::hub::start_app`), one per
 #   backend the image links: EZSP's and ZNP's start their worker and a
-#   watchdog, ZRHP's subscribes to the host core.
+#   watchdog, ZRHP's subscribes to the host core;
+# - the network thread (`net::NET_STACK`, firmware/gateway/src/net.rs):
+#   Ethernet, the Wi-Fi station and the setup access point, and between
+#   its turns the captive DNS and the hub's mDNS name (`zrh_espapp::names`,
+#   no task of their own).
 #
 #   tools/check-gateway-stacks.sh <xtensa objdump> <elf>
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 main=$(sed -n 's/^CONFIG_ESP_MAIN_TASK_STACK_SIZE=\([0-9]*\)$/\1/p' "$here/../firmware/gateway/sdkconfig.defaults")
 start=$(sed -n 's/^pub const START_STACK: usize = \([0-9]*\) \* 1024;$/\1/p' "$here/../firmware/gateway/src/hub.rs")
-if [ -z "$main" ] || [ -z "$start" ]; then
-  echo "main task stack ($main) or START_STACK ($start) not found"
+net=$(sed -n 's/^pub const NET_STACK: usize = \([0-9]*\) \* 1024;$/\1/p' "$here/../firmware/gateway/src/net.rs")
+if [ -z "$main" ] || [ -z "$start" ] || [ -z "$net" ]; then
+  echo "main task stack ($main), START_STACK ($start) or NET_STACK ($net) not found"
   exit 2
 fi
 # One coordinator closure per backend the image links (its coordinator's
@@ -31,6 +36,7 @@ app='zrh_gateway::hub::start_app'
 python3 "$here/stack-check.py" "$1" "$2" \
   --task "main=$main:main_task" \
   --task "hub-start=$((start * 1024)):zrh_gateway::hub::start_thread" \
+  --task "net=$((net * 1024)):zrh_gateway::net::net_thread" \
   --dyn-if 'EzspCoordinator as hub_coord::coord::Coordinator' \
     "$app=hub_ezsp::&hub_coord::watchdog::Watchdog::start&hub_coord::thread::spawn_boxed" \
   --dyn-if 'ZnpCoordinator as hub_coord::coord::Coordinator' \

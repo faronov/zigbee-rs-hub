@@ -41,6 +41,7 @@ pub mod crash;
 pub mod espncp;
 pub mod jobs;
 pub mod jw;
+pub mod link;
 pub mod laststate;
 pub mod migrate;
 pub mod ocb;
@@ -63,6 +64,7 @@ pub mod transport;
 pub use app::{App, AppConfig, AppStatus, CatalogSetup, Pieces, RequestHook, SessionSink, builtin_catalog};
 pub use backend::{Backend, NcpNvRecords, Records};
 pub use inbound::{InboundLimits, InboundStats, Reservation};
+pub use link::LinkButton;
 #[cfg(feature = "ota-store")]
 pub use ota_store::OtaFlash;
 pub use platform::{KeptLog, LogRing, Platform};

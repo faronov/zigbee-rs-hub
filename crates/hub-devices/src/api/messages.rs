@@ -9,7 +9,7 @@ use crate::gp::bindings::{BindAction, BindTrigger, CreateBinding, ExecutorChoice
 use crate::hub::ApiError;
 
 /// API version (`major.minor`; minors only add fields and types).
-pub const API_VERSION: &str = "1.11";
+pub const API_VERSION: &str = "1.12";
 
 /// Topics of `subscribe`.
 pub const TOPICS: &[&str] = &[
@@ -550,7 +550,15 @@ mod double_option {
 #[allow(missing_docs)]
 pub enum ServerMessage {
     #[serde(rename = "auth_required")]
-    AuthRequired { hub: String, api_version: String },
+    AuthRequired {
+        hub: String,
+        api_version: String,
+        /// API 1.12: the hub's link button (`hub/link/start` before
+        /// `auth`: `press`, how; `window_s`, how long a request waits);
+        /// absent on a hub without one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        link: Option<J>,
+    },
     #[serde(rename = "auth_ok")]
     AuthOk {
         hub: String,

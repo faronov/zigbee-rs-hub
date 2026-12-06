@@ -98,6 +98,8 @@ hub firmware:\r
                        address after boot: Wi-Fi from a phone; app build)\r
   setup confirm        confirm the setup page's change (as BOOT held 3-10 s)\r
   token                the API token (generated at the first hub boot)\r
+  link confirm         give the API token to the client waiting for it\r
+                       (hub/link/start; as BOOT held 3-10 s)\r
   catalog              trusted definitions-catalog keys (app build)\r
 ";
 
@@ -407,6 +409,14 @@ fn extension(words: &[&str]) -> Option<String> {
             None => "setup access point closed (it opens when the Wi-Fi has no address within 30 s of boot, 2 min with credentials)\r\n".into(),
         },
         #[cfg(feature = "app")]
+        ["link", "confirm"] => {
+            if zrh_espapp::setup::link_confirm() {
+                "the waiting client gets the API token\r\n".into()
+            } else {
+                "nothing to confirm (no client waits for the API token, or two asked at once)\r\n".into()
+            }
+        }
+        #[cfg(feature = "app")]
         ["setup", "confirm"] => match zrh_espapp::setup::press(0) {
             Some(what) => format!("confirmed: {what}, applied now\r\n"),
             None => "nothing to confirm (no setup page's change waits, or two requests voided each other)\r\n".into(),
@@ -544,6 +554,8 @@ fn start_app(backend: hub_app::Backend, verdict: Verdict) {
     // The example definitions take ~90 KB decoded; a flash-backed catalog
     // and generic device support remain available without them.
     let builtin_catalog = resources::get().builtin_catalog;
+    let link = std::sync::Arc::new(hub_app::LinkButton::new("hold the S3's BOOT button for 3–10 s, then release it"));
+    zrh_espapp::setup::set_link(link.clone());
     #[allow(unused_mut)]
     let mut app_cfg = hub_app::AppConfig {
         hub_name: format!("zigbee-rs-hub {}", env!("CARGO_PKG_VERSION")),
@@ -560,6 +572,9 @@ fn start_app(backend: hub_app::Backend, verdict: Verdict) {
         inbound: hub_app::InboundLimits::of(resources::get()),
         platform: Some(std::sync::Arc::new(platform::S3)),
         admin_stack: ADMIN_STACK,
+        // `hub/link/start`: the BOOT button held 3-10 s (`net`), or `link
+        // confirm` on the console.
+        link: Some(link.clone()),
         ..Default::default()
     };
     // The catalog store in hubdata (banks read in place from the mapping):
@@ -598,6 +613,7 @@ fn start_app(backend: hub_app::Backend, verdict: Verdict) {
     zrh_espapp::setup::init(zrh_espapp::setup::Host {
         board: hub_core::profile::THREAD_BR.name,
         press: "the S3's BOOT button",
+        led: None,
         set_wifi: net::configure,
         ethernet_only: None,
         net: || serde_json::json!({"wifi": net::info()}),

@@ -84,8 +84,13 @@ A hub that has had no network address since boot for 30 s (no Ethernet
 address, no Wi-Fi credentials; 2 min when credentials are stored and the
 station keeps failing) opens an **open setup access point**
 `zrh-<board>-XXXX` (`zrh-hmg01-plus-XXXX`, `zrh-thread-br-XXXX`; XXXX from
-its MAC). Join it from a phone and open `http://192.168.71.1/` (the
-console's `setup` and the log print the address): the setup page lists
+its MAC). Join it from a phone: the phone offers to **sign in to the
+network** and opens the setup page itself (a captive portal: while the
+access point runs every DNS name is its address, and the phones'
+connectivity checks, Android's `generate_204`, Apple's
+`hotspot-detect.html`, Windows' `connecttest.txt`, Firefox's, get the
+page), or open `http://192.168.71.1/` by hand (the console's `setup` and
+the log print the address). The setup page lists
 the networks in range (a scan at most every 30 s, never while the station
 connects) and takes Wi-Fi credentials, and offers **Ethernet only** on
 boards with Ethernet (no station, no access point again; console
@@ -98,7 +103,10 @@ changes nothing: the change (Wi-Fi credentials, Ethernet only) goes with
 the page's request and waits up to 2 minutes for a **confirmation on the
 hub**, the **button held for 3–10 s** (the S3's BOOT button; a short
 press stays permit join, whatever the page does) or `setup confirm` on
-the USB console (`setup` shows the change waiting). The confirmation
+the USB console (`setup` shows the change waiting). The page says so
+where it matters: which button, what the LED does (it blinks fast once
+the button has been held long enough: release it then; it lights for a
+second when the hub takes the change), and the time left. The confirmation
 applies exactly that change: no request follows it, so nothing is left
 for someone else on the access point to race, and a hold counts only for
 a change that was waiting when it began (one asked for during the hold
@@ -108,13 +116,39 @@ replayed from another device: address and DHCP lease's MAC) voids the
 waiting change for the rest of the 2 minutes, and the page says so; a
 page also warns when another device's change is waiting. The **API token
 never crosses the access point**: the USB
-console's `token`, or the web UI on the LAN. The web UI and the WebSocket
+console's `token`, or the web UI on the LAN with the hub's button (below).
+The web UI and the WebSocket
 API refuse requests that come through the access point (a browser would
-send its stored token over it). The access point closes a minute after an interface got an
-address. Without PSRAM (the lite edition) it opens only while Ethernet has
+send its stored token over it). Once the hub has an address the page
+shows it, `http://<address>/` with a copy button, and the hub's
+**`.local` name** `http://zrh-<board>-xxxx.local/` (multicast DNS, on
+every image with Wi-Fi or Ethernet; routers list the same name from
+DHCP), and keeps showing them after the access point is gone; the console
+prints them too. The access point closes two minutes after the address
+of the page's Wi-Fi change (a minute after any other interface got an
+address). Without PSRAM (the lite edition) it opens only while Ethernet has
 no address, on the Wi-Fi fallback's driver and its heap check; the
 SLZB-06's Ethernet-only image has none. Code: `hub_core::setup` (when, the
 press), `zrh_espapp::setup` (the page's requests), the firmwares' `net`.
+
+**The API token without the console (link button).** The web UI's token
+prompt on the LAN offers **Get the token with the hub's button**: the
+page asks the hub (`hub/link/start`, before `auth`, API 1.12), and the
+hub answers it with the token once someone at the hub holds the button
+for 3–10 s within a minute (the S3's BOOT button; `link confirm` on the
+USB console does the same). Physical presence instead of the console, as
+a Hue bridge's link button: one request waits at a time and one hold
+answers it; a second client asking meanwhile voids both for a minute
+(a stranger on the LAN can only cancel, never take the token the owner
+holds the button for), a request made during the hold is voided, and with
+a setup page's change waiting too the hold answers neither. Never on the
+setup access point: its clients cannot reach the API. And only the hub's
+own network asks: only a client on the hub's own subnet, whatever it
+sends; and, as a WebSocket is not subject to CORS, a browser there only
+from the hub's own page (`Origin` the hub's address or
+`zrh-<board>-xxxx.local`), not from another site's page or a name rebound
+to the hub's address. A client on another subnet or VLAN (Home Assistant
+or a browser) reads the token on the console or in the web UI.
 
 **Improv Serial.** The gateway images (the lite edition, the Dongle Max)
 answer Improv Serial on their console port: right after a USB install the

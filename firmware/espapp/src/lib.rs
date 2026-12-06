@@ -18,7 +18,8 @@
 //! | `logs` | (feature `app`) the logger with the log ring for `hub/logs` and the lines a reset keeps, SNTP and the local time offset |
 //! | `local` | (feature `app`) a trusted in-process API session for the firmware's own jobs |
 //! | `ota` | (feature `app`) the app slots for the hub's own update (`hub_app::selfupdate`), trial and confirmation: `zrh_espupdate::ota` |
-//! | `setup` | (feature `app`) the setup access point's page and requests, the web UI and API refused through it (`hub_core::setup`) |
+//! | `setup` | (feature `app`) the setup access point's page and requests, the web UI and API refused through it, its captive portal, the hold that confirms a change or the link button's request (`hub_core::setup`) |
+//! | `names` | (feature `app`) the setup access point's captive DNS and the hub's `<host>.local` by mDNS, served by the network thread (`hub_core::dns`) |
 //! | `safeboot` | (feature `app`) the hub's side of the safeboot layout's updater (the S3, the lite edition): the request in NVS, the trial's confirmation, `firmware/*` |
 //! | `mqtt` | (feature `mqtt`) the MQTT bridge on esp-mqtt (or `mqtt-lite`: its own client) |
 
@@ -36,6 +37,8 @@ pub mod http;
 pub mod local;
 #[cfg(feature = "app")]
 pub mod logs;
+#[cfg(feature = "app")]
+pub mod names;
 #[cfg(feature = "mqtt")]
 pub mod mqtt;
 #[cfg(feature = "app")]
