@@ -249,7 +249,11 @@ impl StoreState {
 }
 
 /// `ota/upload/chunk` taken from the request text: decoded into a stack
-/// buffer, no `Value` copy (`None`: the generic path).
+/// buffer, no `Value` copy (`None`: the generic path). Out of line: the
+/// buffer's 4 KiB are on the app thread's stack only while a chunk is
+/// written, not under every request (inlined into the app's request
+/// handling, they were).
+#[inline(never)]
 pub fn upload_chunk_text(ota: &mut Ota, text: &str) -> Option<(u64, Result<String, ApiError>)> {
     use hub_ota::json::{base64_decode_into, base64_len};
     let (head, data) = hub_devices::api::Head::bulk(text, "ota/upload/chunk", "data")?;

@@ -546,6 +546,9 @@ pub struct Hub<T: ZigbeeTransport> {
     /// The answer ticket of the request being handled, when its result
     /// follows later.
     pub(crate) deferred: Option<u64>,
+    /// `Some` while the end of a request is handled, with the ends that
+    /// came meanwhile ([`Self::end_request`]).
+    pub(crate) ending: Option<std::collections::VecDeque<control::Ended>>,
     /// Emit [`HubEvent::Frame`] for every frame (set while the API has
     /// `frames` subscribers).
     #[cfg(feature = "advanced")]
@@ -755,6 +758,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             answers: 0,
             drains: 0,
             deferred: None,
+            ending: None,
             #[cfg(feature = "advanced")]
             frame_tap: false,
             next_ticket: 1,
@@ -3657,7 +3661,27 @@ impl<T: ZigbeeTransport> Hub<T> {
         self.cold_tick(now);
     }
 
+    /// A request for `purpose` refused or failed: its follow-up, at once
+    /// or after the end being handled ([`Self::end_request`]).
     fn fail_purpose(&mut self, id: &str, purpose: &Purpose, err: ApiError, now: Millis) {
+        self.end_request(control::Ended::Failed {
+            device: id.to_string(),
+            purpose: purpose.clone(),
+            err,
+            now,
+        });
+    }
+
+    /// Out of line, as [`Self::control_ended`]: [`Self::end_request`]'s
+    /// frame stays small on the paths through one of them.
+    #[inline(never)]
+    pub(crate) fn purpose_failed(
+        &mut self,
+        id: &str,
+        purpose: &Purpose,
+        err: ApiError,
+        now: Millis,
+    ) {
         match purpose {
             Purpose::Interview(step) => {
                 let optional = matches!(*step, InterviewStep::Basic(i) if i >= BASIC_IDENTITY);

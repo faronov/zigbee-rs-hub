@@ -46,6 +46,26 @@ install instructions and the list of merged pull requests. A pre-release
 
 ### Fixed
 
+- **Memory corruption on the ESP32 images without PSRAM: the application
+  thread ran past the end of its stack** (seen on the GW90-TI: a
+  `LoadProhibited` in the ZNP coordinator while the web UI installed
+  catalog shards, then, the next boot, `assert failed` in the UART
+  receive interrupt). The thread built the app on its own stack and kept
+  those 11.4 KB there for good, and a device whose requests the radio
+  refused at once (no session, a full queue, the network not yet the
+  records') took a level of stack per refused configure op or interview
+  step: the deepest paths came to 35 KB of the lite edition's 28 KiB, and
+  what went past the end overwrote the heap below the stack (the
+  coordinator, the ZNP worker's task, which the UART interrupt then woke).
+  The app's construction and its OTA chunk buffer are off that stack now
+  and refused requests end one after the other: the deepest path is
+  22 KB, checked in CI for every gateway image with its profile's stack
+  (`tools/check-gateway-stacks.sh`: the app thread, the ZNP and EZSP
+  workers too). A write to the last 32 bytes of any task's stack now
+  panics at once, naming the task, and the app warns in the log when less
+  than 2 KiB of its stack was ever left. `zrh-lite-znp`, `zrh-lite` and
+  `zrh-slzb06` had the same depth (`zrh-zbbp` and `zrh-donglem` run it in
+  40 KiB with PSRAM).
 - **Only the app installed, without the board's table** (seen on the
   GW90-TI: `-app.bin` uploaded through the stock firmware's update page,
   so the hub ran from the stock table's `app1`): the hub ran with its data

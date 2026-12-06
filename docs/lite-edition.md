@@ -293,7 +293,7 @@ install stores the credentials; the station then starts as above.
 | Snapshot pieces | 4 KiB | 3 KiB | |
 | HTTP server stack | 8 KiB | 5 KiB | high water 2.3 KB |
 | HTTP sockets | 3, no purge | 3, no purge | |
-| Application thread | 32 KiB | 28 KiB | high water 23.7 KB (ZRHP, 1 device), 20.0 KB (ZNP) |
+| Application thread | 32 KiB | 28 KiB | high water 23.7 KB (ZRHP, 1 device), 20.0 KB (ZNP), measured before the app's construction (~11 KB) left its stack; deepest path checked in CI (`tools/check-gateway-stacks.sh`: 22.3 KB on `zrh-gw90`, 4 KiB kept for calls through trait objects) |
 | ZRHP driver / lifecycle / pump threads (`zrh-lite`) | 12 / 12 / 8 KiB | 8 / 8 / 7 KiB | high water 4.7 / 3.5 / 3.7 KB |
 | ZNP worker thread (`zrh-lite-znp`) | — | 20 KiB (the backend's default) | high water 3.5 KB without a session; with one not measured on an ESP32 yet, so not cut |
 | Maintenance jobs | a long-lived 12 KiB thread | a 12 KiB thread per job, only while it runs (refused when its stack is not free) | a backup job took 29 KB at its peak |

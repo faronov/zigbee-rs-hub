@@ -104,6 +104,9 @@ pub struct MockTransport {
     pub next_gp_tsn: u8,
     /// Refuse every APS and GP request with this error.
     pub fail: Option<CoordError>,
+    /// The stack address in each refused submit: how deep the refusals'
+    /// handling went.
+    pub refused_at: Vec<usize>,
     /// What `network_info` returns.
     pub network: Option<serde_json::Value>,
     /// Complete nothing automatically.
@@ -138,6 +141,9 @@ impl MockTransport {
 impl ZigbeeTransport for MockTransport {
     fn submit(&mut self, req: Request) -> Result<RequestId, CoordError> {
         if let (Some(e), Request::Aps(_) | Request::Gp(_)) = (&self.fail, &req) {
+            let here = 0u8;
+            self.refused_at
+                .push(std::hint::black_box(&here) as *const u8 as usize);
             return Err(e.clone());
         }
         let id = RequestId(self.next_id);

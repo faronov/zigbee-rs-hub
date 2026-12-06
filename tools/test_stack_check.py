@@ -196,6 +196,30 @@ class StackCheckTests(unittest.TestCase):
         # Without the sizes (or with a size of 0: unknown) every line counts.
         self.assertIn(0x400D0200, sc.Graph.parse(dis).callees[call])
 
+    def test_an_edge_adds_the_calls_through_a_trait_object_and_must_match(self):
+        g = sc.Graph.parse(DIS.splitlines())
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(sc.apply_edges(g, ["app::hub::start=EzspHost<T,C>::new"]), 0)
+            self.assertEqual(sc.apply_edges(g, ["app::hub::start=RenamedImpl::request"]), 2)
+            self.assertEqual(sc.apply_edges(g, ["app::no_such_caller=EzspHost<T,C>::new"]), 2)
+        self.assertIn(g.find("hub_ezsp::host::EzspHost<T,C>::new")[0], g.callees[g.find("app::hub::start")[0]])
+        self.assertIn("no function matches", out.getvalue())
+        self.assertIn("caller not in the ELF", out.getvalue())
+
+    def test_task_if_is_checked_when_its_backend_is_in_the_image_and_skipped_otherwise(self):
+        g = sc.Graph.parse(DIS.splitlines())
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            tasks = sc.conditional_tasks(g, [("hub_ezsp::host", sc.parse_task("ezsp-worker=1024:app::console")),
+                                             ("hub_znp::", sc.parse_task("znp-worker=1024:app::znp_worker"))])
+        self.assertEqual(tasks, [("ezsp-worker", 1024, None, "app::console")])
+        self.assertIn("znp-worker: not in this image", out.getvalue())
+        # Its backend linked, its root gone (inlined, renamed): fail.
+        rc, text = run(g, sc.conditional_tasks(g, [("hub_ezsp::host", sc.parse_task("ezsp-worker=1024:app::worker"))]))
+        self.assertEqual(rc, 2)
+        self.assertIn("not in the ELF", text)
+
     def test_task_spec(self):
         self.assertEqual(sc.parse_task("main=8192:main_task"), ("main", 8192, None, "main_task"))
         self.assertEqual(sc.parse_task("hub-start=0x3000/512:a::b"), ("hub-start", 0x3000, 512, "a::b"))

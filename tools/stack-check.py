@@ -26,6 +26,11 @@ required only when a function's name contains WHEN (a backend the image
 links), skipped otherwise; at least one WHEN must hold. The gateway's hub
 start needs them: `App::start_backend` starts the backend's coordinator
 through a `Box<dyn FnOnce>` closure, one per backend in the image.
+`--edge CALLER=PATTERN` adds the other calls through a trait object:
+edges from CALLER to every function whose name contains PATTERN (the
+trait's implementations; each must match). `--task-if WHEN
+NAME=SIZE:ROOT` checks a task only when a function's name contains WHEN
+(a backend's worker thread in an image with that backend).
 Recursion counts one level.
 
 objdump prints some functions undecoded, as data, following the ELF's
@@ -307,6 +312,23 @@ def apply_dyn(g, dyn, dyn_if):
     return 0
 
 
+def apply_edges(g, edges):
+    """Adds the `--edge` calls (through a trait object): 0, or 2 when a
+    caller is missing or a pattern matches no function (renamed code: the
+    check would pass without the path)."""
+    for e in edges:
+        caller, _, pattern = e.partition("=")
+        callers = g.find(caller)
+        callees = [a for a, n in g.name.items() if pattern in n]
+        if not callers or not callees:
+            print(f"--edge {e}: " + ("caller not in the ELF (inlined? mark it #[inline(never)])" if not callers else "no function matches"))
+            return 2
+        for c in callers:
+            g.callees[c].update(callees)
+        print(f"edge: {caller} -> {len(callees)} function(s) with {pattern}")
+    return 0
+
+
 def parse_task(spec):
     try:
         name, rest = spec.split("=", 1)
@@ -317,6 +339,18 @@ def parse_task(spec):
         return name, int(size, 0), (int(reserve, 0) if reserve is not None else None), root
     except ValueError:
         raise argparse.ArgumentTypeError(f"--task NAME=SIZE[/RESERVE]:ROOT, not {spec!r}")
+
+
+def conditional_tasks(g, task_if):
+    """The `--task-if` tasks whose condition holds in this image (a
+    function's name contains it); the others are named and skipped."""
+    tasks = []
+    for when, task in task_if:
+        if any(when in n for n in g.name.values()):
+            tasks.append(task)
+        else:
+            print(f"{task[0]}: not in this image (no function with {when!r})")
+    return tasks
 
 
 def check(g, tasks, reserve, exclude, show):
@@ -346,6 +380,10 @@ def main(argv=None):
     p.add_argument("objdump")
     p.add_argument("elf")
     p.add_argument("--task", action="append", type=parse_task, default=[], metavar="NAME=SIZE[/RESERVE]:ROOT")
+    p.add_argument("--task-if", action="append", default=[], nargs=2, metavar=("WHEN", "NAME=SIZE[/RESERVE]:ROOT"),
+                   help="as --task, checked when a function's name contains WHEN (a backend in the image)")
+    p.add_argument("--edge", action="append", default=[], metavar="CALLER=PATTERN",
+                   help="calls through a trait object: CALLER to every function whose name contains PATTERN (each must match)")
     p.add_argument("--dyn", action="append", default=[], metavar="CALLER=PATTERN",
                    help="calls through a vtable: CALLER to the closures loading PATTERN (each must match)")
     p.add_argument("--dyn-if", action="append", default=[], nargs=2, metavar=("WHEN", "CALLER=PATTERN"),
@@ -358,14 +396,15 @@ def main(argv=None):
     a = p.parse_args(argv)
     lines, sizes = disassemble(a.objdump, a.elf)
     g = Graph.parse(lines, sizes)
-    rc = apply_dyn(g, a.dyn, a.dyn_if)
+    rc = apply_dyn(g, a.dyn, a.dyn_if) or apply_edges(g, a.edge)
     if rc:
         return rc
     if a.frames:
         print(f"largest frames:")
         for f, n in sorted(((g.frame[x], g.name[x]) for x in g.name), reverse=True)[: a.frames]:
             print(f"  {f:6d}  {n[:150]}")
-    return check(g, a.task, a.reserve, DEFAULT_EXCLUDE + tuple(a.exclude), a.show)
+    tasks = a.task + conditional_tasks(g, [(when, parse_task(t)) for when, t in a.task_if])
+    return check(g, tasks, a.reserve, DEFAULT_EXCLUDE + tuple(a.exclude), a.show)
 
 
 if __name__ == "__main__":
