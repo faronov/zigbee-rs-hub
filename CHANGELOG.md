@@ -66,6 +66,23 @@ install instructions and the list of merged pull requests. A pre-release
   (`app.catalog_unavailable`; both added within API 1.11), the console's
   `hub` a `catalog:` line, and the Catalog tab shows the reason with its
   controls (and Find definition) off instead of a TypeError.
+- **SONOFF Zigbee Bridge Pro: the PSRAM after a software reset.** On a
+  unit, 0.6.0 passed ESP-IDF's PSRAM memory test after every power-on but
+  failed it (`65536/65536 writes failed`, then `abort()`) when its updater
+  started it with a software reset, which does not power the chip off, so
+  the updater took the image back as failed. ESP-IDF's PSRAM driver for the
+  classic ESP32 never resets the chip. `zrh-zbbp` now resets it at every
+  boot (0xF5 in quad mode, then 0x66 and 0x99) between two runs of
+  ESP-IDF's bring-up, and logs a quad write and read back before and after
+  (`zbbp_psram:`). If the memory test still fails, the boot right after it
+  leaves the PSRAM off (the console and the no-PSRAM page) instead of
+  failing again at every restart until a power-cycle. The updater 0.1.2
+  (`zrh-safeboot`) holds the ZBBridge-Pro's PSRAM lines in a safe state:
+  the chip select high and the clock low from its first instructions (0.1.1
+  left the chip select floating while it ran; the other boards' updaters
+  are unchanged but for the version). Until a unit runs the fix:
+  `docs/zbbridge-pro.md`, Known issues (the hub's slot selected over J3,
+  then a power-cycle).
 
 ## 0.6.0 (2026-12-05)
 
