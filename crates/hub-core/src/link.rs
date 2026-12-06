@@ -8,6 +8,15 @@
 //! takes requests only from the LAN: never through the open setup access
 //! point, whose clients cannot reach the API at all.
 //!
+//! **Who may ask** ([`may_link`]): a WebSocket is not subject to CORS, so
+//! any page a browser on the LAN loads (or one that rebinds its name to the
+//! hub's address) could open the API and ask. The firmware takes the
+//! request from a browser only when its `Origin` is the hub itself (its
+//! address on that connection, `<host>`, `<host>.local`): the hub's own
+//! page; and from a client without `Origin` (Home Assistant, scripts) only
+//! from a subnet of one of the hub's interfaces: such a client on another
+//! subnet (Home Assistant on another VLAN) reads the token on the console.
+//!
 //! One link waits at a time, and one hold answers it ([`Link::press`]):
 //! one token per press. As with the setup page ([`crate::setup::Proof`]),
 //! only a link that waited when the hold **began** counts (one asked for
@@ -193,11 +202,82 @@ impl<S: Copy + PartialEq> Link<S> {
     }
 }
 
+/// Whether a WebSocket session may ask for the token (module docs):
+/// `origin`, its handshake's `Origin` header; `local_ip`, the hub's
+/// address the connection came to; `host`, the hub's host label;
+/// `peer_on_lan`, whether the client's address is on a subnet of one of
+/// the hub's interfaces. A browser's `Origin` must be `http://` and name
+/// the hub (port 80 or none); `null` and anything else are refused.
+pub fn may_link(origin: Option<&str>, local_ip: [u8; 4], host: Option<&str>, peer_on_lan: bool) -> bool {
+    let Some(origin) = origin else { return peer_on_lan };
+    let Some(rest) = origin.get(..7).filter(|s| s.eq_ignore_ascii_case("http://")).map(|_| &origin[7..]) else { return false };
+    let (name, port) = rest.split_once(':').unwrap_or((rest, "80"));
+    if port != "80" || name.is_empty() || name.contains(['/', '@', '?', '#']) {
+        return false;
+    }
+    let name = name.strip_suffix('.').unwrap_or(name);
+    let mut ip = [0u8; 4];
+    let mut parts = name.split('.');
+    let literal = ip.iter_mut().all(|b| parts.next().and_then(|p| p.parse().ok()).map(|v| *b = v).is_some()) && parts.next().is_none();
+    if literal {
+        return ip == local_ip;
+    }
+    let Some(host) = host.filter(|h| !h.is_empty()) else { return false };
+    let label = match name.len().checked_sub(6).filter(|&i| name.is_char_boundary(i) && name[i..].eq_ignore_ascii_case(".local")) {
+        Some(i) => &name[..i],
+        None => name,
+    };
+    label.eq_ignore_ascii_case(host)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const S: u64 = 1000;
+
+    /// The hub's own page (by address or name) may ask; another page in a
+    /// browser on the LAN may not (no CORS for WebSockets), nor a name that
+    /// rebinds to the hub; a client without `Origin` only from the hub's
+    /// subnets.
+    #[test]
+    fn only_the_hubs_own_page_or_a_client_on_its_subnet_may_ask() {
+        const IP: [u8; 4] = [192, 168, 1, 50];
+        const HOST: Option<&str> = Some("zrh-avatto-gw90-ab0c");
+        for origin in [
+            "http://192.168.1.50",
+            "http://192.168.1.50:80",
+            "HTTP://192.168.1.50",
+            "http://zrh-avatto-gw90-ab0c.local",
+            "http://ZRH-Avatto-GW90-AB0C.local.",
+            "http://zrh-avatto-gw90-ab0c",
+            "http://zrh-avatto-gw90-ab0c.LOCAL:80",
+        ] {
+            assert!(may_link(Some(origin), IP, HOST, false), "{origin}");
+        }
+        for origin in [
+            "http://192.168.1.51",
+            "http://192.168.1.50:8080",
+            "https://192.168.1.50",
+            "http://evil.example",
+            "http://zrh-avatto-gw90-ab0c.evil.example",
+            "http://zrh-avatto-gw90-ab0c.local.evil.example",
+            "http://zrh-avatto-gw90-ffff.local",
+            "http://192.168.1.50.nip.io",
+            "http://1.2.3.4.5",
+            "http://user@192.168.1.50",
+            "null",
+            "",
+            "http://",
+            "file://",
+        ] {
+            assert!(!may_link(Some(origin), IP, HOST, true), "{origin}");
+        }
+        assert!(!may_link(Some("http://zrh-avatto-gw90-ab0c.local"), IP, None, true), "no host name yet");
+        // Home Assistant, a script: no Origin, on a subnet of the hub's.
+        assert!(may_link(None, IP, HOST, true));
+        assert!(!may_link(None, IP, HOST, false), "routed from another subnet");
+    }
 
     #[test]
     fn a_hold_gives_the_waiting_client_the_token_once() {

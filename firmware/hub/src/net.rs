@@ -223,7 +223,7 @@ impl Wifi {
     fn driver(&mut self, conf: &Configuration) -> Result<&mut EspWifi<'static>, EspError> {
         if self.wifi.is_none() {
             let Some(modem) = self.modem.take() else { return Err(EspError::from_infallible::<{ sys::ESP_FAIL }>()) };
-            let mut wifi = EspWifi::new(modem, self.sys_loop.clone(), mode::partition())?;
+            let mut wifi = zrh_espapp::setup::wifi(modem, self.sys_loop.clone(), mode::partition())?;
             // The DHCP client sends the hub's name (`zrh-thread-br-xxxx`).
             zrh_espapp::names::set_hostname(wifi.sta_netif().handle());
             wifi.set_configuration(conf)?;

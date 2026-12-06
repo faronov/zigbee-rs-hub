@@ -301,7 +301,8 @@ its turns: no task, no ESP-IDF mDNS component.
 has **Get the token with the hub's button** (`hub/link/start`, API 1.12):
 hold the button 3–10 s within a minute (the LED blinks fast once held
 long enough) and the page gets the token; `link confirm` on the console
-does the same. Never through the setup access point
+does the same. Never through the setup access point, and only for the
+hub's own page or a client without `Origin` on the hub's subnet
 ([README](../README.md#setup-without-a-network)).
 
 **Improv Serial.** The console answers Improv Serial (115 200 Bd, the

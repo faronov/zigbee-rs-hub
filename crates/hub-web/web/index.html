@@ -321,7 +321,9 @@ function showLogin(){$("#login").classList.remove("hide");$("#app").classList.ad
 $("#lkb").onclick=()=>{const b=$("#lkb"),t=$("#lkm"),w=new WebSocket(new URL("api",location.href).href.replace(/^http/,"ws"));let left=link.window_s||60,h;b.disabled=true;
  const end=m=>{clearInterval(h);b.disabled=false;t.textContent=m;w.onclose=null;w.close()};
  w.onmessage=e=>{let m;try{m=JSON.parse(e.data)}catch{return}
-  if(m.type=="auth_required"){w.send(JSON.stringify({id:1,type:"hub/link/start"}));const say=()=>t.textContent="Now "+link.press+". Waiting "+left+" s…";say();h=setInterval(()=>{if(left>0)left--;say()},1000)}
+  if(m.type=="auth_required"){w.send(JSON.stringify({id:1,type:"hub/link/start"}));t.textContent="Asking the hub…"}
+  // Said once the hub waits for this page's request (not another client's).
+  else if(m.type=="link_waiting"&&m.id==1){left=m.left_s||left;const say=()=>t.textContent="The hub waits for this page: "+link.press+" ("+left+" s left).";say();h=setInterval(()=>{if(left>0)left--;say()},1000)}
   else if(m.type=="result"&&m.id==1){if(!m.success)return end((m.error&&m.error.message)||"refused");localStorage.setItem("zrhToken",m.result.token);end("");$("#login").classList.add("hide");connect()}};
  w.onclose=()=>end("The connection closed: try again.")};
 $("#lf").onsubmit=e=>{e.preventDefault();localStorage.setItem("zrhToken",$("#tok").value.trim());$("#login").classList.add("hide");connect()};

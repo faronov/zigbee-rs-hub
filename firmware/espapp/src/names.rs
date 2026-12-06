@@ -5,8 +5,10 @@
 //! - while the setup access point is open ([`captive_open`] …
 //!   [`captive_close`], from `crate::setup`), its **captive DNS**: a UDP
 //!   socket on the access point's own address, port 53, answering only its
-//!   subnet (the access point's DHCP server names its address as the DNS
-//!   server): every A question is the access point, so the phones'
+//!   subnet (the DNS server the access point's DHCP offers: its netif is
+//!   built so, `crate::setup::wifi`, and checked when it opens; ESP-IDF's
+//!   default through `EspWifi::new` offered 8.8.8.8): every A question is
+//!   the access point, so the phones'
 //!   connectivity checks reach the setup page (`crate::setup`, the HTTP
 //!   server's 404 handler) and the phone shows its sign-in notification;
 //! - while a LAN interface (Ethernet, the Wi-Fi station) has an address
@@ -14,8 +16,14 @@
 //!   ([`host`]: `zrh-<board id>-xxxx`, the setup access point's SSID in
 //!   lower case) and the web UI as `<host>._http._tcp.local`, port 5353,
 //!   the group joined on each LAN interface (never the access point's),
-//!   announced twice when the set of addresses changes. The DHCP clients
-//!   send the same name (`set_hostname`), so routers list it.
+//!   announced twice when the set of addresses changes; a record is
+//!   multicast at most once a second per interface (RFC 6762 6). The DHCP
+//!   clients send the same name (`set_hostname`), so routers list it.
+//!
+//! A flood cannot hold the network thread: each turn answers at most
+//! [`PER_TURN`] datagrams per socket (the rest wait in lwIP's mailbox,
+//! which drops what does not fit), and the thread goes on with the access
+//! point, the station and the button.
 //!
 //! RAM: two lwIP UDP sockets at most (about 200 bytes of heap each), and
 //! 912 bytes of buffers on the network thread's stack while it answers
@@ -27,7 +35,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use esp_idf_svc::sys;
-use hub_core::dns::{MDNS_GROUP, MDNS_PORT, Mdns, captive_reply, on_link};
+use hub_core::dns::{MDNS_GROUP, MDNS_PORT, Mdns, Recent, captive_reply, on_link};
 use log::{info, warn};
 
 /// A LAN interface: its address and prefix length.
@@ -35,10 +43,14 @@ pub type Iface = ([u8; 4], u8);
 
 struct Lan {
     sock: UdpSocket,
-    ifaces: Vec<Iface>,
+    /// The interfaces and what each multicast last.
+    ifaces: Vec<(Iface, Recent)>,
     /// The second announcement is due then.
     again: Option<Instant>,
 }
+
+/// Datagrams each socket answers per turn (every 50 ms).
+pub const PER_TURN: usize = 4;
 
 #[derive(Default)]
 struct State {
@@ -117,8 +129,9 @@ pub fn lan(ifaces: &[Iface]) {
         }
         match open_mdns(ifaces) {
             Ok(sock) => {
-                let l = Lan { sock, ifaces: ifaces.to_vec(), again: Some(Instant::now() + Duration::from_secs(1)) };
-                announce(&l, host, &mut [0u8; OUT]);
+                let with_recent = ifaces.iter().map(|i| (*i, Recent::default())).collect();
+                let mut l = Lan { sock, ifaces: with_recent, again: Some(Instant::now() + Duration::from_secs(1)) };
+                announce(&mut l, host, &mut [0u8; OUT]);
                 let list: Vec<String> = ifaces.iter().map(|(ip, _)| Ipv4Addr::from(*ip).to_string()).collect();
                 info!("mdns: {host}.local ({}), web UI as _http._tcp", list.join(", "));
                 st.lan = Some(l);
@@ -160,10 +173,21 @@ const OUT: usize = 400;
 /// longer mDNS query (known answers) is answered from what fits, or not.
 const IN: usize = 512;
 
-fn announce(l: &Lan, host: &str, buf: &mut [u8]) {
+fn now_ms() -> u64 {
+    (unsafe { sys::esp_timer_get_time() } / 1000) as u64
+}
+
+/// Whether `peer` is on a subnet of one of the hub's LAN interfaces (the
+/// link button's clients without `Origin`: `hub_core::link::may_link`).
+pub fn on_lan(peer: [u8; 4]) -> bool {
+    with(|st| on_link(&st.ifaces, peer).is_some())
+}
+
+fn announce(l: &mut Lan, host: &str, buf: &mut [u8]) {
     let names = Mdns { host, port: 80 };
-    for (ip, _) in &l.ifaces {
-        if let Some(n) = names.announce(*ip, buf) {
+    let now = now_ms();
+    for ((ip, _), recent) in l.ifaces.iter_mut() {
+        if let Some(n) = names.announce(*ip, buf, recent, now) {
             via(&l.sock, *ip);
             let _ = l.sock.send_to(&buf[..n], SocketAddrV4::new(MDNS_GROUP.into(), MDNS_PORT));
         }
@@ -179,7 +203,8 @@ pub fn serve() {
     let Some(st) = st.as_mut() else { return };
     let mut buf = [0u8; IN];
     if let Some((sock, ap)) = &st.captive {
-        while let Ok((n, from)) = sock.recv_from(&mut buf) {
+        for _ in 0..PER_TURN {
+            let Ok((n, from)) = sock.recv_from(&mut buf) else { break };
             let std::net::SocketAddr::V4(from) = from else { continue };
             // Its own subnet only (lwIP takes a datagram for the access
             // point's address on any interface).
@@ -198,10 +223,13 @@ pub fn serve() {
         announce(l, host, &mut out);
     }
     let names = Mdns { host, port: 80 };
-    while let Ok((n, from)) = l.sock.recv_from(&mut buf) {
+    for _ in 0..PER_TURN {
+        let Ok((n, from)) = l.sock.recv_from(&mut buf) else { break };
         let std::net::SocketAddr::V4(from) = from else { continue };
-        let Some(ip) = on_link(&l.ifaces, from.ip().octets()) else { continue };
-        let Some(len) = names.reply(&buf[..n], from.port(), ip, &mut out) else { continue };
+        let peer = from.ip().octets();
+        let Some(((ip, _), recent)) = l.ifaces.iter_mut().find(|(i, _)| on_link(&[*i], peer).is_some()) else { continue };
+        let ip = *ip;
+        let Some(len) = names.reply(&buf[..n], from.port(), ip, &mut out, recent, now_ms()) else { continue };
         if from.port() == MDNS_PORT {
             via(&l.sock, ip);
             let _ = l.sock.send_to(&out[..len], SocketAddrV4::new(MDNS_GROUP.into(), MDNS_PORT));

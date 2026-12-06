@@ -753,7 +753,7 @@ fn driver(sys_loop: &EspSystemEventLoop, conf: &Configuration, connect: bool) ->
         // One driver at a time: the previous one was dropped (de-initialised)
         // before this one.
         let modem = unsafe { Modem::steal() };
-        let mut wifi = EspWifi::new(modem, sys_loop.clone(), None)?;
+        let mut wifi = zrh_espapp::setup::wifi(modem, sys_loop.clone(), None)?;
         // The DHCP client sends the hub's name (`zrh-<board>-xxxx`).
         zrh_espapp::names::set_hostname(wifi.sta_netif().handle());
         wifi.set_configuration(conf)?;

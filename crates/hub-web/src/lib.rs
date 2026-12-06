@@ -1464,8 +1464,9 @@ tok="t";connect();msg("auth_required");eq(W[2].sent,[{type:"auth",token:"t"}],"a
     /// The login's link button (API 1.12, run in Node when it is
     /// installed): shown only when `auth_required` announces one; the
     /// button opens a session of its own that asks `hub/link/start` before
-    /// `auth`, says how to press and counts down, and on the token stores
-    /// it and connects; a refusal says why and the button works again.
+    /// `auth`, says how to press and counts down only once the hub says it
+    /// waits for this page (`link_waiting`), and on the token stores it and
+    /// connects; a refusal says why and the button works again.
     #[test]
     fn the_login_gets_the_token_with_the_hubs_button() {
         let page = include_str!("../web/index.html");
@@ -1492,14 +1493,15 @@ ws={send(){}};onMsg({type:"auth_required",link:{press:"hold the hub's button for
 eq(link.window_s,60,"auth_required's link kept");
 $("#lkb").onclick();const w=W[0];eq([w.url,$("#lkb").disabled],["ws://hub.lan/api",true],"a session of its own");
 w.onmessage({data:JSON.stringify({type:"auth_required"})});
-eq(w.sent,[{id:1,type:"hub/link/start"}],"asked before auth");
-eq($("#lkm").textContent,"Now hold the hub's button for 3–10 s. Waiting 60 s…","how and how long");
-I.forEach(f=>f());I.forEach(f=>f());eq($("#lkm").textContent,"Now hold the hub's button for 3–10 s. Waiting 58 s…","counted down");
+eq([w.sent,$("#lkm").textContent],[[{id:1,type:"hub/link/start"}],"Asking the hub…"],"asked before auth, no hold yet");
+w.onmessage({data:JSON.stringify({type:"link_waiting",id:1,left_s:59})});
+eq($("#lkm").textContent,"The hub waits for this page: hold the hub's button for 3–10 s (59 s left).","its own request waits: how and how long");
+I.forEach(f=>f());I.forEach(f=>f());eq($("#lkm").textContent,"The hub waits for this page: hold the hub's button for 3–10 s (57 s left).","counted down");
 w.onmessage({data:JSON.stringify({id:1,type:"result",success:true,result:{token:"t0k"}})});
 eq([stored.zrhToken,connected,w.closed,$("#lkb").disabled,$("#lkm").textContent],["t0k",1,true,false,""],"the token stored, connected");
 $("#lkb").onclick();const v=W[1];v.onmessage({data:JSON.stringify({type:"auth_required"})});
-v.onmessage({data:JSON.stringify({id:1,type:"result",success:false,error:{code:"timeout",message:"nobody held the hub's button in time: ask again"}})});
-eq([$("#lkm").textContent,$("#lkb").disabled,connected],["nobody held the hub's button in time: ask again",false,1],"a refusal says why");
+v.onmessage({data:JSON.stringify({id:1,type:"result",success:false,error:{code:"conflict",message:"another client asked for the token at the same time, so none gets it: try again in 60 s"}})});
+eq([$("#lkm").textContent,$("#lkb").disabled,connected,I.length],["another client asked for the token at the same time, so none gets it: try again in 60 s",false,1,0],"a refusal says why, no countdown");
 $("#lkb").onclick();W[2].onclose();eq($("#lkm").textContent,"The connection closed: try again.","a lost session");
 "##
         );

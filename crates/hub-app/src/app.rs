@@ -99,6 +99,14 @@ pub trait SessionSink: Send {
     /// The app dropped the session (its client fell behind): close the
     /// connection too, so the client notices and connects again.
     fn close(&mut self) {}
+
+    /// Whether this connection may ask for the API token with the hub's
+    /// link button (`hub/link/start`): the ESP hubs' WebSocket says so from
+    /// its handshake (`hub_core::link::may_link`: the hub's own page, or a
+    /// client without `Origin` on the hub's subnet).
+    fn may_link(&self) -> bool {
+        true
+    }
 }
 
 /// How a sink takes a message in pieces ([`SessionSink::pieces`]).
@@ -2091,6 +2099,13 @@ impl Runner {
             );
             return self.send_owned(sid, result(id, Err(e)));
         };
+        if !self.sinks.get(&sid).is_some_and(|s| s.may_link()) {
+            let e = hub_devices::hub::ApiError::new(
+                "forbidden",
+                "ask from the hub's own page (its address or its .local name), or from a client on the hub's network; else read the token on its console (`token`)",
+            );
+            return self.send_owned(sid, result(id, Err(e)));
+        }
         let (ended, started) = link.start(sid);
         if let Some(e) = ended {
             self.link_answer(e);
@@ -2111,6 +2126,9 @@ impl Runner {
                     left_ms / 1000
                 );
                 self.link_request = Some((sid, id));
+                // The asking page knows the hub waits for its request (not
+                // another client's) before it says to hold the button.
+                self.send_owned(sid, serde_json::json!({"type": "link_waiting", "id": id, "left_s": left_ms / 1000}).to_string());
             }
             Start::Busy => {
                 let e = hub_devices::hub::ApiError::new("busy", "this connection waits for the hub's button already");

@@ -18,8 +18,10 @@
 //!   point ([`via_ap`]): the page would send a browser's stored API token
 //!   over an open network. `/` sends them to `/setup`, `/api` closes the
 //!   socket before `auth_required`;
-//! - the **captive portal**: every DNS name is the access point
-//!   (`crate::names`), and any other request through it (the phones'
+//! - the **captive portal**: the access point's DHCP names the access
+//!   point as the DNS server ([`wifi`] builds its netif so, [`opened`]
+//!   checks), every DNS name is the access point (`crate::names`), and any
+//!   other request through it (the phones'
 //!   connectivity checks, `hub_core::setup::probe`) gets a `302` to the
 //!   page (the server's 404 handler, [`register`]): the phone shows its
 //!   "sign in to network" notification, which opens the page.
@@ -42,9 +44,14 @@ use std::ffi::{CStr, CString};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use embedded_svc::wifi::{AccessPointConfiguration, AuthMethod};
+use esp_idf_svc::eventloop::EspSystemEventLoop;
+use esp_idf_svc::hal::modem::WifiModemPeripheral;
 use esp_idf_svc::handle::RawHandle;
 use esp_idf_svc::http::server::EspHttpServer;
+use esp_idf_svc::netif::{EspNetif, NetifStack};
+use esp_idf_svc::nvs::EspDefaultNvsPartition;
 use esp_idf_svc::sys::{self, EspError};
+use esp_idf_svc::wifi::{EspWifi, WifiDriver};
 use hub_core::setup::{Peer, Proof, ProofState, ScanLimit, parse_session};
 use log::{info, warn};
 use serde_json::{Value as J, json};
@@ -151,6 +158,87 @@ pub fn ssid(board_id: &str) -> String {
     hub_core::setup::ap_ssid(board_id, mac, &mut buf).to_string()
 }
 
+/// The Wi-Fi driver of a firmware with the setup access point: the station's
+/// netif as ESP-IDF's default, the access point's with its DHCP server
+/// naming the access point's own address as the DNS server. `EspWifi::new`
+/// builds the latter from embedded-svc's `RouterConfiguration::default()`,
+/// which offers 8.8.8.8 (and 8.8.4.4): phones would never ask the captive
+/// DNS (`crate::names`), and show "no internet" instead of the sign-in
+/// notification. [`opened`] checks what the DHCP server offers.
+pub fn wifi<M: WifiModemPeripheral + 'static>(
+    modem: M,
+    sysloop: EspSystemEventLoop,
+    nvs: Option<EspDefaultNvsPartition>,
+) -> Result<EspWifi<'static>, EspError> {
+    let driver = WifiDriver::new(modem, sysloop, nvs)?;
+    EspWifi::wrap_all(
+        driver,
+        EspNetif::new(NetifStack::Sta)?,
+        #[cfg(esp_idf_esp_wifi_softap_support)]
+        EspNetif::new_with_conf(&ap_netif())?,
+    )
+}
+
+/// The access point's netif: embedded-svc's default subnet (192.168.71.1/24,
+/// DHCP), its own address as the only DNS server it offers.
+#[cfg(esp_idf_esp_wifi_softap_support)]
+fn ap_netif() -> esp_idf_svc::netif::NetifConfiguration {
+    use esp_idf_svc::ipv4::{Configuration, RouterConfiguration};
+    let router = RouterConfiguration::default();
+    esp_idf_svc::netif::NetifConfiguration {
+        ip_configuration: Some(Configuration::Router(RouterConfiguration { dns: Some(router.subnet.gateway), secondary_dns: None, ..router })),
+        ..esp_idf_svc::netif::NetifConfiguration::wifi_default_router()
+    }
+}
+
+/// What the access point's DHCP server offers as the DNS server
+/// (`hub_core::dns::dhcp_dns`); when it is not the access point itself, an
+/// error and the DNS option set to it (the DHCP server restarted).
+#[cfg(esp_idf_esp_wifi_softap_support)]
+fn check_dhcp_dns(ap_ip: [u8; 4]) {
+    let netif = unsafe { sys::esp_netif_get_handle_from_ifkey(c"WIFI_AP_DEF".as_ptr()) };
+    if netif.is_null() {
+        return;
+    }
+    let mut offer: u8 = 0;
+    let mut dns: sys::esp_netif_dns_info_t = unsafe { core::mem::zeroed() };
+    let read = unsafe {
+        sys::esp_netif_dhcps_option(
+            netif,
+            sys::esp_netif_dhcp_option_mode_t_ESP_NETIF_OP_GET,
+            sys::esp_netif_dhcp_option_id_t_ESP_NETIF_DOMAIN_NAME_SERVER,
+            (&raw mut offer).cast(),
+            1,
+        ) == sys::ESP_OK
+            && sys::esp_netif_get_dns_info(netif, sys::esp_netif_dns_type_t_ESP_NETIF_DNS_MAIN, &mut dns) == sys::ESP_OK
+    };
+    // OFFER_DNS (dhcpserver.h: OFFER_START 0, OFFER_ROUTER 1, OFFER_DNS 2).
+    let server = unsafe { dns.ip.u_addr.ip4.addr }.to_ne_bytes();
+    let offered = hub_core::dns::dhcp_dns(offer & 0x02 != 0, server, cfg!(esp_idf_lwip_dhcps_add_dns), ap_ip);
+    if read && offered == Some(ap_ip) {
+        return;
+    }
+    log::error!("setup: the access point's DHCP offers {offered:?} as DNS, not itself: set to {}", std::net::Ipv4Addr::from(ap_ip));
+    unsafe {
+        let mut on: u8 = 0x02;
+        dns.ip.u_addr.ip4.addr = u32::from_ne_bytes(ap_ip);
+        dns.ip.type_ = sys::ESP_IPADDR_TYPE_V4 as u8;
+        sys::esp_netif_dhcps_stop(netif);
+        sys::esp_netif_set_dns_info(netif, sys::esp_netif_dns_type_t_ESP_NETIF_DNS_MAIN, &mut dns);
+        sys::esp_netif_dhcps_option(
+            netif,
+            sys::esp_netif_dhcp_option_mode_t_ESP_NETIF_OP_SET,
+            sys::esp_netif_dhcp_option_id_t_ESP_NETIF_DOMAIN_NAME_SERVER,
+            (&raw mut on).cast(),
+            1,
+        );
+        sys::esp_netif_dhcps_start(netif);
+    }
+}
+
+#[cfg(not(esp_idf_esp_wifi_softap_support))]
+fn check_dhcp_dns(_: [u8; 4]) {}
+
 /// The access point's configuration: open (module docs), two clients.
 pub fn ap_configuration(ssid: &str) -> AccessPointConfiguration {
     AccessPointConfiguration { ssid: ssid.try_into().unwrap_or_default(), auth_method: AuthMethod::None, max_connections: 2, ..Default::default() }
@@ -168,6 +256,7 @@ pub fn opened(ssid: &str, ap_ip: [u8; 4]) {
         s.ap_ip = ap_ip;
         s.scan = s.scans.allow(now_ms()).is_ok();
     });
+    check_dhcp_dns(ap_ip);
     crate::names::captive_open(ap_ip);
     let ip = std::net::Ipv4Addr::from(ap_ip);
     warn!(
@@ -347,7 +436,7 @@ pub fn scanned(found: Vec<(String, i8, bool)>) {
 
 /// The local (`peer` false) or remote IPv4 address of the request's
 /// connection (also an IPv4-mapped IPv6 one).
-fn sock_ip(req: *mut sys::httpd_req_t, peer: bool) -> Option<[u8; 4]> {
+pub(crate) fn sock_ip(req: *mut sys::httpd_req_t, peer: bool) -> Option<[u8; 4]> {
     let fd = unsafe { sys::httpd_req_to_sockfd(req) };
     let mut ss: sys::sockaddr_storage = unsafe { core::mem::zeroed() };
     let mut len = core::mem::size_of::<sys::sockaddr_storage>() as sys::socklen_t;

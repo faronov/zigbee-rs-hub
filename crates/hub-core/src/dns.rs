@@ -313,17 +313,7 @@ impl Mdns<'_> {
 
     /// Answers and additional records in `w` (the header's counts after
     /// `w`'s first 12 bytes).
-    fn records(&self, w: &mut W, answers: u8, ip: [u8; 4], legacy: bool) {
-        // The service's location and address come with its PTR, the
-        // address with the SRV (RFC 6763 12), unless answered already.
-        let mut extra = 0;
-        if answers & (Rec::Ptr as u8) != 0 {
-            extra |= Rec::Srv as u8 | Rec::Txt as u8 | Rec::A as u8;
-        }
-        if answers & (Rec::Srv as u8) != 0 {
-            extra |= Rec::A as u8;
-        }
-        let extra = if legacy { 0 } else { extra & !answers };
+    fn records(&self, w: &mut W, answers: u8, extra: u8, ip: [u8; 4], legacy: bool) {
         let (mut an, mut ar) = (0u16, 0u16);
         for r in ALL.iter().filter(|r| answers & (**r as u8) != 0) {
             self.record(w, *r, ip, legacy);
@@ -343,10 +333,13 @@ impl Mdns<'_> {
     /// address is `ip`, written in `out`: its length, or None (a response,
     /// another opcode, nothing of the hub's asked, or `out` too short).
     /// From port 5353 a multicast answer (id 0, no questions, the
-    /// cache-flush bit on the hub's unique records); from another port a
-    /// legacy unicast query's (RFC 6762 6.7), for its sender: the query's
-    /// id and questions, TTLs of 10 s, no cache-flush bit.
-    pub fn reply(&self, query: &[u8], port: u16, ip: [u8; 4], out: &mut [u8]) -> Option<usize> {
+    /// cache-flush bit on the hub's unique records) without the records
+    /// that interface's `recent` says were multicast within the last second
+    /// (RFC 6762 6: none at all when every one asked was), and `recent`
+    /// notes what it multicasts at `now_ms`; from another port a legacy
+    /// unicast query's (RFC 6762 6.7), for its sender: the query's id and
+    /// questions, TTLs of 10 s, no cache-flush bit.
+    pub fn reply(&self, query: &[u8], port: u16, ip: [u8; 4], out: &mut [u8], recent: &mut Recent, now_ms: u64) -> Option<usize> {
         let flags = be16(query, 2)?;
         if flags & QR != 0 || (flags >> 11) & 0xF != 0 {
             return None;
@@ -363,10 +356,16 @@ impl Mdns<'_> {
             answers |= self.asked(query, at, ty);
             at = end + 4;
         }
+        let legacy = port != MDNS_PORT;
+        let (answers, extra) = if legacy {
+            (answers, 0)
+        } else {
+            let fresh = recent.fresh(now_ms);
+            (answers & !fresh, extras(answers) & !answers & !fresh)
+        };
         if answers == 0 {
             return None;
         }
-        let legacy = port != MDNS_PORT;
         let mut w = W { out, n: 0, ok: true };
         let id = if legacy { [query[0], query[1]] } else { [0, 0] };
         w.put(&id);
@@ -377,20 +376,79 @@ impl Mdns<'_> {
             // At offset 12 as in the query: its pointers stay valid.
             w.put(&query[12..at]);
         }
-        self.records(&mut w, answers, ip, legacy);
+        self.records(&mut w, answers, extra, ip, legacy);
+        if w.ok && !legacy {
+            recent.sent(answers | extra, now_ms);
+        }
         w.ok.then_some(w.n)
     }
 
     /// An unsolicited announcement of all the hub's records for the
     /// interface `ip` (RFC 6762 8.3; sent twice, a second apart, when it
-    /// gets an address), in `out`: its length.
-    pub fn announce(&self, ip: [u8; 4], out: &mut [u8]) -> Option<usize> {
+    /// gets an address), in `out`: its length; `recent` notes them.
+    pub fn announce(&self, ip: [u8; 4], out: &mut [u8], recent: &mut Recent, now_ms: u64) -> Option<usize> {
         let mut w = W { out, n: 0, ok: true };
         w.put(&[0, 0]);
         w.put(&(QR | AA).to_be_bytes());
         w.put(&[0; 8]);
-        self.records(&mut w, ALL.iter().fold(0, |s, r| s | *r as u8), ip, false);
+        let all = ALL.iter().fold(0, |s, r| s | *r as u8);
+        self.records(&mut w, all, 0, ip, false);
+        if w.ok {
+            recent.sent(all, now_ms);
+        }
         w.ok.then_some(w.n)
+    }
+}
+
+/// The additional records of `answers`: the service's location and address
+/// with its PTR, the address with the SRV (RFC 6763 12).
+fn extras(answers: u8) -> u8 {
+    let mut extra = 0;
+    if answers & (Rec::Ptr as u8) != 0 {
+        extra |= Rec::Srv as u8 | Rec::Txt as u8 | Rec::A as u8;
+    }
+    if answers & (Rec::Srv as u8) != 0 {
+        extra |= Rec::A as u8;
+    }
+    extra
+}
+
+/// When each of the hub's records was last multicast on one interface: at
+/// most once a second (RFC 6762 6), whatever floods the interface with
+/// queries.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Recent {
+    at: [Option<u64>; 5],
+}
+
+impl Recent {
+    /// The records multicast within the last second.
+    fn fresh(&self, now_ms: u64) -> u8 {
+        ALL.iter().zip(self.at).filter(|(_, t)| t.is_some_and(|t| now_ms < t + 1000)).fold(0, |s, (r, _)| s | *r as u8)
+    }
+
+    fn sent(&mut self, set: u8, now_ms: u64) {
+        for (r, t) in ALL.iter().zip(self.at.iter_mut()) {
+            if set & *r as u8 != 0 {
+                *t = Some(now_ms);
+            }
+        }
+    }
+}
+
+/// The DNS server the access point's DHCP server offers, from its state as
+/// ESP-IDF's `dhcpserver.c` reads it: the configured server when the DNS
+/// offer is on (`OFFER_DNS`), else its own address when ESP-IDF adds it
+/// (`CONFIG_LWIP_DHCPS_ADD_DNS`), else none. The captive portal needs the
+/// access point's own address (the firmware checks it when the access
+/// point opens, `zrh_espapp::setup`): a netif built with embedded-svc's
+/// default router configuration offers 8.8.8.8, and phones never ask the
+/// captive DNS.
+pub fn dhcp_dns(offer: bool, server: [u8; 4], add_own: bool, ap: [u8; 4]) -> Option<[u8; 4]> {
+    match (offer, add_own) {
+        (true, _) => Some(server),
+        (false, true) => Some(ap),
+        (false, false) => None,
     }
 }
 
@@ -547,9 +605,10 @@ mod tests {
         q
     }
 
+    /// The answer to `q` from `port`, nothing multicast before.
     fn reply(q: &[u8], port: u16) -> Option<Vec<u8>> {
         let mut out = [0u8; 512];
-        HUB.reply(q, port, LAN, &mut out).map(|n| out[..n].to_vec())
+        HUB.reply(q, port, LAN, &mut out, &mut Recent::default(), 0).map(|n| out[..n].to_vec())
     }
 
     #[test]
@@ -624,7 +683,48 @@ mod tests {
         assert_eq!(reply(&[0; 5], MDNS_PORT), None);
         // No room: nothing.
         let mut out = [0u8; 40];
-        assert_eq!(HUB.reply(&mdns_query(&[("_http._tcp.local", TYPE_PTR)]), MDNS_PORT, LAN, &mut out), None);
+        assert_eq!(HUB.reply(&mdns_query(&[("_http._tcp.local", TYPE_PTR)]), MDNS_PORT, LAN, &mut out, &mut Recent::default(), 0), None);
+    }
+
+    /// A record is multicast at most once a second on an interface,
+    /// however often it is asked for (RFC 6762 6); legacy unicast answers
+    /// go to their sender each time.
+    #[test]
+    fn a_record_is_multicast_at_most_once_a_second() {
+        let mut out = [0u8; 512];
+        let mut recent = Recent::default();
+        let a = mdns_query(&[("zrh-avatto-gw90-ab0c.local", TYPE_A)]);
+        let ptr = mdns_query(&[("_http._tcp.local", TYPE_PTR)]);
+        let mut ask = |q: &[u8], port, now| HUB.reply(q, port, LAN, &mut out, &mut recent, now).map(|n| records(&out[..n]).iter().map(|r| r.1).collect::<Vec<_>>());
+        assert_eq!(ask(&a, MDNS_PORT, 0), Some(std::vec![TYPE_A]));
+        assert_eq!(ask(&a, MDNS_PORT, 999), None, "asked again within the second");
+        assert_eq!(ask(&a, 49152, 999), Some(std::vec![TYPE_A]), "legacy unicast");
+        // The PTR goes; the address multicast 0.5 s ago is left out of its
+        // additional records.
+        assert_eq!(ask(&ptr, MDNS_PORT, 500), Some(std::vec![TYPE_PTR, TYPE_SRV, TYPE_TXT]));
+        assert_eq!(ask(&a, MDNS_PORT, 1000), Some(std::vec![TYPE_A]));
+        assert_eq!(ask(&ptr, MDNS_PORT, 1499), None);
+        // The announcement counts too.
+        let mut recent = Recent::default();
+        assert!(HUB.announce(LAN, &mut out, &mut recent, 5000).is_some());
+        assert_eq!(HUB.reply(&a, MDNS_PORT, LAN, &mut out, &mut recent, 5500), None);
+    }
+
+    /// The access point's DHCP server must name the access point as the
+    /// DNS server, or phones never ask the captive DNS: what ESP-IDF
+    /// offers for each state, and the one embedded-svc's default router
+    /// configuration left (8.8.8.8).
+    #[test]
+    fn the_access_points_dhcp_names_itself_as_dns() {
+        const AP: [u8; 4] = [192, 168, 71, 1];
+        // esp-idf-svc with embedded-svc's `RouterConfiguration::default()`:
+        // the offer on, 8.8.8.8 set.
+        assert_ne!(dhcp_dns(true, [8, 8, 8, 8], true, AP), Some(AP));
+        // The firmware's netif (`zrh_espapp::setup::wifi`): its own address.
+        assert_eq!(dhcp_dns(true, AP, true, AP), Some(AP));
+        // No server configured: ESP-IDF adds its own address, or none.
+        assert_eq!(dhcp_dns(false, [0; 4], true, AP), Some(AP));
+        assert_eq!(dhcp_dns(false, [0; 4], false, AP), None);
     }
 
     #[test]
@@ -640,7 +740,7 @@ mod tests {
     #[test]
     fn the_announcement_has_every_record() {
         let mut out = [0u8; 512];
-        let n = HUB.announce(LAN, &mut out).unwrap();
+        let n = HUB.announce(LAN, &mut out, &mut Recent::default(), 0).unwrap();
         let types: Vec<u16> = records(&out[..n]).iter().map(|r| r.1).collect();
         assert_eq!(types, [TYPE_A, TYPE_PTR, TYPE_SRV, TYPE_TXT, TYPE_PTR]);
         assert!(n <= 400, "{n} B: a 512-byte buffer takes it with a 63-byte host label");

@@ -2788,6 +2788,7 @@ fn the_link_button_gives_the_token_to_the_client_that_waits() {
     let (a, rxa, hello) = open(&app);
     assert_eq!(hello["link"], json!({"press": "hold the hub's button for 3–10 s", "window_s": 2}));
     ask(a, 1);
+    assert_eq!(next(&rxa), json!({"type": "link_waiting", "id": 1, "left_s": 2}), "the page knows its request waits");
     until(&|| button.waiting());
     assert!(rxa.recv_timeout(Duration::from_millis(1200)).is_err(), "no answer before the press");
     assert_eq!(button.press(0), Press::Granted);
@@ -2802,6 +2803,7 @@ fn the_link_button_gives_the_token_to_the_client_that_waits() {
     let (b, rxb, _) = open(&app);
     let (c, rxc, _) = open(&app);
     ask(b, 2);
+    assert_eq!(next(&rxb)["type"], "link_waiting");
     until(&|| button.waiting());
     ask(c, 3);
     for (rx, id) in [(&rxb, 2), (&rxc, 3)] {
@@ -2812,6 +2814,7 @@ fn the_link_button_gives_the_token_to_the_client_that_waits() {
     // The same client twice: the first request stays.
     std::thread::sleep(Duration::from_millis(2100));
     ask(b, 4);
+    assert_eq!(next(&rxb)["type"], "link_waiting");
     until(&|| button.waiting());
     ask(b, 5);
     let f = next(&rxb);
@@ -2819,6 +2822,25 @@ fn the_link_button_gives_the_token_to_the_client_that_waits() {
     // Its window passes: `timeout`.
     let f = next(&rxb);
     assert_eq!((f["id"].clone(), f["error"]["code"].clone()), (json!(4), json!("timeout")), "{f}");
+
+    // A connection the transport does not let ask (a browser page that is
+    // not the hub's: `hub_core::link::may_link`): `forbidden`.
+    struct Foreign(mpsc::Sender<String>);
+    impl crate::SessionSink for Foreign {
+        fn send(&mut self, text: &str) -> bool {
+            self.0.send(text.to_string()).is_ok()
+        }
+        fn may_link(&self) -> bool {
+            false
+        }
+    }
+    let (tx, rxf) = mpsc::channel();
+    let f = app.connect(Box::new(Foreign(tx))).unwrap();
+    next(&rxf);
+    ask(f, 9);
+    let fr = next(&rxf);
+    assert_eq!((fr["id"].clone(), fr["error"]["code"].clone()), (json!(9), json!("forbidden")), "{fr}");
+    assert!(!button.waiting());
 
     // A client that went away is never granted.
     let (d, _rxd, _) = open(&app);

@@ -412,6 +412,7 @@ dependencies = [
  "arbitrary",
  "hub-app",
  "hub-coord",
+ "hub-core",
  "hub-devices",
  "hub-ezsp",
  "hub-host",
@@ -434,6 +435,7 @@ name = "hub-host"
 version = "0.1.0"
 dependencies = [
  "hub-app",
+ "hub-core",
  "hub-devices",
  "hub-ezsp",
  "hub-link",

@@ -20,7 +20,12 @@ install instructions and the list of merged pull requests. A pre-release
   phones' connectivity checks (Android's `generate_204`, Apple's
   `hotspot-detect.html`, Windows' `connecttest.txt`, Firefox's, Network
   Manager's) get a `302` to the page; the log names each system once.
-  Never on the LAN. No DHCP option 114: its API must be HTTPS.
+  The access point's DHCP names the access point itself as the DNS server
+  (esp-idf-svc's default router netif offered 8.8.8.8, so phones never
+  asked it; checked and repaired when the access point opens). A flood
+  of queries is answered a few datagrams per turn, mDNS records multicast
+  at most once a second. Never on the LAN. No DHCP option 114: its API
+  must be HTTPS.
 - **The setup page shows where the hub is afterwards**: once the Wi-Fi it
   was given is up, `http://<address>/` with a copy button and
   `http://zrh-<board>-xxxx.local/`, kept on the page after the setup
@@ -40,8 +45,13 @@ install instructions and the list of merged pull requests. A pre-release
   and the page gets the token. One request at a time, one token per hold;
   a second client asking meanwhile voids both for a minute, a request made
   during the hold or next to a setup page's change waiting is voided;
-  never through the open setup access point. `auth_required` announces it
-  (`link`); the Linux hub answers `unsupported`.
+  never through the open setup access point. Only the hub's own page may
+  ask (its WebSocket `Origin` is the hub's address or `.local` name: no
+  other site's page in a LAN browser, no DNS rebinding), or a client
+  without `Origin` (Home Assistant) on the hub's subnet (`forbidden`
+  otherwise); the page says to hold the button only once the hub answers
+  that its request is the one waiting (`link_waiting`). `auth_required`
+  announces it (`link`); the Linux hub answers `unsupported`.
 
 - **AVATTO GW90-TI** (untested on hardware, `docs/avatto-gw90.md`): a board
   profile and an image of its own, `zrh-gw90`. The gateway (PoE, LAN8720
