@@ -179,7 +179,7 @@ struct Wifi {
 }
 
 fn run(app: Option<App>, modem: Modem<'static>, on_up: Box<dyn Fn(bool) + Send>) -> Result<(), EspError> {
-    zrh_espapp::names::init("thread-br");
+    zrh_espapp::names::init(crate::board::BOARD.id);
     unsafe {
         sys::gpio_reset_pin(BUTTON);
         sys::gpio_set_direction(BUTTON, sys::gpio_mode_t_GPIO_MODE_INPUT);

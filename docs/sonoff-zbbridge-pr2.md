@@ -178,12 +178,17 @@ erase only). The lab unit was written the same way through hwlab's
 board). The USB-C port now shows the hub's two serial ports (the first: the
 JSON API and, in bridge mode, the H2; the second: the console). Without
 Wi-Fi settings the hub opens the setup access point
-`zrh-sonoff-zbbridge-pr2-XXXX` after 30 s (Wi-Fi from a phone). Each
-change made there needs a confirmation: `setup confirm` on the console, or
-GPIO0 (the S3's BOOT) held low 3–10 s; whether the PR2's case button is on
-GPIO0 is not verified (below), so plan on the console. Or set the Wi-Fi on
-the console directly: `wifi set <ssid> <password>`, `token` for the API
-token. Then the
+`zrh-sonoff-zbbridge-pr2-XXXX` after 30 s: join it from a phone (it offers
+to sign in to the network and opens the page; else open
+`http://192.168.71.1/`) and pick the network. Each change made there needs
+a confirmation: `setup confirm` on the console, or GPIO0 (the S3's BOOT)
+held low 3–10 s; whether the PR2's case button is on GPIO0 is not verified
+(below), so plan on the console. The page then shows the hub's address and
+`http://zrh-sonoff-zbbridge-pr2-xxxx.local/`. Or set the Wi-Fi on the
+console directly: `wifi set <ssid> <password>`. The API token: `token` on
+the console, or **Get the token with the hub's button** on the web UI's
+token prompt, confirmed with `link confirm` on the console (or GPIO0 held
+3–10 s, with the same caveat). Then the
 H2's firmware (above), then form a network.
 
 ## Updates
@@ -232,9 +237,11 @@ the H2's ROM loader any more.
   (its IO_MUX: GPIO function, input, weak pull-up; no interrupt), so the
   case's button is most likely on one of them; nobody pressed it while the
   registers were read, so which one is open. The hub reads GPIO0 for the
-  setup page's confirmation (held 3–10 s); without a button reachable on
-  GPIO0, `setup confirm` on the USB console (the second serial port) is the
-  way, and the setup page says so.
+  setup page's confirmation and the link button's (the API token for the
+  web UI, `hub/link/start`), held 3–10 s; without a button reachable on
+  GPIO0, `setup confirm` and `link confirm` on the USB console (the second
+  serial port) are the way, and the setup page and the token prompt say
+  so.
 - GPIO6: held low as SONOFF's firmware does; what it switches is not
   known.
 - The I2C device on GPIO2/GPIO3 (7-byte reads: an RTC for the time?) is not
