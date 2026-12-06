@@ -3,7 +3,8 @@
 **Status: experimental.** One lab unit runs the hub (`zrh-pr2`) with the
 zigbee-rs ZRHP NCP on its H2: the hub's start, Wi-Fi, the H2 updater over
 SONOFF's radio firmware, a network formed, its backup and restore, the
-hub's own update through its updater, a soak. The pins come from the
+hub's own update through its updater, a 44-minute soak (no restart, no
+crash record, the NCP never restarted, free heap flat). The pins come from the
 stock firmware's registers on that unit (below), not from a schematic. Not
 yet checked: the LED's colour and active level, the button, a device
 joined to the PR2's network. Keep the backups this page makes: they are
