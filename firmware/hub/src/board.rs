@@ -6,14 +6,16 @@
 //!
 //! | Pattern | Meaning |
 //! |---|---|
-//! | blinking fast (4 Hz) | the H2 does not answer (no ZRHP session for [`ERROR_AFTER`]), or the app did not start |
+//! | blinking fast (4 Hz) | the H2 does not answer (no ZRHP session for [`ERROR_AFTER`]), or the app did not start (the partition table refused, the wrong image for the chip, or no app [`ERROR_AFTER`] after the boot) |
 //! | blinking (1 Hz) | joining open |
 //! | a short flash every 2 s | no network (the Wi-Fi without an address) |
-//! | on, a short gap every 2 s | network up, no Zigbee network |
+//! | on, a short gap every 2 s | network up, no Zigbee network (or the app still starting) |
 //! | on | network and Zigbee network up |
 //!
-//! Off in bridge mode. Its active level is not known (SONOFF's firmware
-//! drives it with PWM): lit while high is assumed (`board::pr2::LED`).
+//! It runs from the start of hub mode, before the hub, so a hub that does
+//! not start shows it too. Off in bridge mode. Its active level is not known
+//! (SONOFF's firmware drives it with PWM): lit while high is assumed
+//! (`board::pr2::LED`).
 
 use hub_core::profile::{self, BoardProfile};
 
@@ -33,6 +35,28 @@ pub const FIRMWARE: &str = if cfg!(feature = "board-pr2") { "zrh-pr2" } else { "
 /// RTS/CTS), or the ZBBridge-PR2's (its H2 has 2 MB of flash and no RTS/CTS
 /// lines).
 pub const NCP_RELEASE_BOARD: &str = if cfg!(feature = "board-pr2") { "sonoff-zbbridge-pr2-h2-ncp" } else { "thread-br-h2-ncp" };
+
+/// The H2's firmware, as `ncp/update/status` names it.
+#[cfg(feature = "app")]
+pub const H2_NCP: &str = if cfg!(feature = "board-pr2") { "the ZBBridge-PR2's H2 NCP" } else { "the Thread BR board's H2 NCP" };
+
+/// What the setup page asks to hold 3-10 s (`net`'s GPIO0). On the PR2
+/// SONOFF's firmware reads GPIO0 and GPIO1 as buttons (inputs with pull-ups);
+/// which one the case's button is was not checked, so the page also names
+/// the console's `setup confirm`.
+#[cfg(feature = "app")]
+pub const SETUP_PRESS: &str =
+    if cfg!(feature = "board-pr2") { "the button on GPIO0 (the S3's BOOT; not verified on the PR2)" } else { "the S3's BOOT button" };
+
+/// How the link button (`hub/link/start`) is pressed, as the client shows
+/// it: GPIO0 held 3-10 s (`net`), or the console's `link confirm`, which is
+/// the PR2's sure way (see [`SETUP_PRESS`]).
+#[cfg(feature = "app")]
+pub const LINK_PRESS: &str = if cfg!(feature = "board-pr2") {
+    "type `link confirm` on the hub's USB console (or hold the button on GPIO0 for 3–10 s, if the PR2's button is on it: not verified)"
+} else {
+    "hold the S3's BOOT button for 3–10 s, then release it"
+};
 
 /// The host lines of the H2 link to try, in order (the profile's).
 pub fn lines() -> Vec<hub_ncp::transport::Line> {
@@ -70,7 +94,16 @@ pub fn init() {
     }
 }
 
-/// The LED's thread (hub mode).
+/// The app will not start this boot (the partition table refused, the
+/// wrong image, no remote radio): the LED says so at once.
+static NOT_STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// This boot's hub runs without its app (see [`NOT_STARTED`]).
+pub fn app_not_started() {
+    NOT_STARTED.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The LED's thread, from the start of hub mode.
 #[cfg(feature = "app")]
 pub fn start_led() {
     #[cfg(feature = "board-pr2")]
@@ -88,12 +121,13 @@ pub fn start_led() {
                         let s = a.status();
                         (s.session_up, s.network_up, s.permit_join_s)
                     });
-                    if status.is_none_or(|(session, _, _)| session) {
+                    // Since the boot without an app, else since the last session.
+                    if status.is_some_and(|(session, _, _)| session) {
                         session_since = Instant::now();
                     }
                     state = (crate::net::up(), status);
                 }
-                let stuck = state.1.is_none() || session_since.elapsed() >= ERROR_AFTER;
+                let stuck = NOT_STARTED.load(std::sync::atomic::Ordering::Relaxed) || session_since.elapsed() >= ERROR_AFTER;
                 let on = pattern(t, state.0, state.1, stuck);
                 unsafe { esp_idf_svc::sys::gpio_set_level(led.gpio.into(), led.level(on).into()) };
                 t = t.wrapping_add(1);
@@ -107,8 +141,8 @@ pub fn start_led() {
 }
 
 /// The LED at tick `t` (125 ms): `net` the Wi-Fi has an address, `hub`
-/// the app's (session, Zigbee network, permit join seconds), `stuck` no
-/// session for [`ERROR_AFTER`] or no app.
+/// the app's (session, Zigbee network, permit join seconds; `None` while it
+/// starts), `stuck` no session for [`ERROR_AFTER`] or no app.
 #[cfg(all(feature = "app", feature = "board-pr2"))]
 fn pattern(t: u32, net: bool, hub: Option<(bool, bool, u32)>, stuck: bool) -> bool {
     let blink = |period: u32| t % period < period / 2;
@@ -120,7 +154,7 @@ fn pattern(t: u32, net: bool, hub: Option<(bool, bool, u32)>, stuck: bool) -> bo
     }
     match (net, hub) {
         (false, _) => t % 16 == 0,
-        (true, Some((_, false, _))) => t % 16 != 0,
+        (true, None | Some((_, false, _))) => t % 16 != 0,
         (true, _) => true,
     }
 }

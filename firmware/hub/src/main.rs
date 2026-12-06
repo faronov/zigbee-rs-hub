@@ -450,6 +450,7 @@ fn start_hub() {
         Verdict::Fatal(m) => {
             error!("hub not started: the partition table does not belong to this flash ({m:?}); flash the matching table");
             *LAYOUT_ERROR.lock().unwrap() = Some(format!("{m:?}"));
+            board::app_not_started();
             return;
         }
         Verdict::Foreign => {
@@ -482,7 +483,10 @@ fn start_hub() {
     stage(3);
     #[cfg(feature = "remote-radio")]
     if let Some(r) = radio::boot_config() {
-        let Some(backend) = radio::start(r, store, cfg.driver.host_name) else { return };
+        let Some(backend) = radio::start(r, store, cfg.driver.host_name) else {
+            board::app_not_started();
+            return;
+        };
         stage(4);
         if resources::app_allowed() {
             start_app(backend, verdict);
@@ -516,6 +520,7 @@ fn remote() -> bool {
 /// `hub`: the H2's host core (PTA coexistence); `None` on a remote radio.
 #[cfg(feature = "app")]
 fn start_wrong_image(hub: Option<Hub>) {
+    board::app_not_started();
     match esp_idf_svc::hal::peripherals::Peripherals::take() {
         Ok(p) => net::start(None, p.modem, move |up| {
             platform::wifi_changed(up);
@@ -561,7 +566,7 @@ fn start_app(backend: hub_app::Backend, verdict: Verdict) {
     // The example definitions take ~90 KB decoded; a flash-backed catalog
     // and generic device support remain available without them.
     let builtin_catalog = resources::get().builtin_catalog;
-    let link = std::sync::Arc::new(hub_app::LinkButton::new("hold the S3's BOOT button for 3–10 s, then release it"));
+    let link = std::sync::Arc::new(hub_app::LinkButton::new(board::LINK_PRESS));
     zrh_espapp::setup::set_link(link.clone());
     #[allow(unused_mut)]
     let mut app_cfg = hub_app::AppConfig {
@@ -625,7 +630,7 @@ fn start_app(backend: hub_app::Backend, verdict: Verdict) {
     // The setup access point's page (`net`).
     zrh_espapp::setup::init(zrh_espapp::setup::Host {
         board: board::BOARD.name,
-        press: "the S3's BOOT button",
+        press: board::SETUP_PRESS,
         led: None,
         set_wifi: net::configure,
         ethernet_only: None,
@@ -642,7 +647,6 @@ fn start_app(backend: hub_app::Backend, verdict: Verdict) {
     let _ = MQTT.set(mqtt::start(&app, resources::get()));
     stage(6);
     usbapi::start(app.clone());
-    board::start_led();
     stage(7);
     // PTA coexistence while the Wi-Fi is up (the backend's radio control;
     // none on a remote radio).
@@ -899,6 +903,8 @@ fn main() {
             stage(2);
             watch_stacks();
             tbr_bridge::start_console();
+            #[cfg(feature = "app")]
+            board::start_led();
             start_hub();
         }
     }

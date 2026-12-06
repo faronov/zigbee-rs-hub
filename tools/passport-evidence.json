@@ -186,8 +186,8 @@
         "zrhp": {
           "radio": "the board's ESP32-H2 (v1.2, 2 MB) with the zigbee-rs NCP built for it (release board sonoff-zbbridge-pr2-h2-ncp: 2 MB layout, no RTS/CTS, the H2 v1.2 RNG fix of zigbee-rs #68), written by the hub over SONOFF's RCP firmware (ncp/update/*)",
           "level": "field-reported",
-          "as_of": "0.6.0",
-          "evidence": "a 0.6.0 build with this board (before its release) on one lab unit: the hub on SONOFF's 16 MB S3, its H2 updated from SONOFF's RCP to the zigbee-rs NCP 0.1.8 for a 2 MB H2 (with zigbee-rs #68, the H2 v1.2 RNG fix), a network formed, backup and restore, the hub's update through its updater, a soak; no device joined yet",
+          "as_of": "0.7.0",
+          "evidence": "a build of 0.7.0's development (zrh-pr2 is in no 0.6.0 release) on one lab unit: the hub on SONOFF's 16 MB S3, its H2 updated from SONOFF's RCP to the zigbee-rs NCP 0.1.8 for a 2 MB H2 (with zigbee-rs #68, the H2 v1.2 RNG fix), a network formed, backup and restore, the hub's update through its updater, a soak; no device joined yet",
           "source": "docs/sonoff-zbbridge-pr2.md"
         }
       },

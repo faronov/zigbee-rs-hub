@@ -71,7 +71,11 @@ install instructions and the list of merged pull requests. A pre-release
   releases for (`ncp/update/status` `release_board`, never the Thread BR
   board's 4 MB image). Installed by the web flasher with an erase, after
   a backup of the whole flash; back up the H2 too before its first update
-  (SONOFF's firmware cannot restore its radio firmware itself).
+  (SONOFF's firmware cannot restore its radio firmware itself). The setup
+  access point's changes are confirmed with `setup confirm` on the USB
+  console: whether the case's button is on GPIO0, the line the hub reads,
+  is not verified. The web UI downloads the H2's NCP from the web
+  flasher's site (`site` of its file entry: zigbee-rs's `host_install`).
 - **AVATTO GW90-TI** (untested on hardware, `docs/avatto-gw90.md`): a board
   profile and an image of its own, `zrh-gw90`. The gateway (PoE, LAN8720
   Ethernet, a CC2652P on Z-Stack 3.x.0, 16 MB flash) has the HMG-01 Plus's

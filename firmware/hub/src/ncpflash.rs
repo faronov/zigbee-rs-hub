@@ -624,7 +624,7 @@ pub fn status_json() -> J {
         // "Install from GitHub"): the Thread BR board's 4 MB build would not
         // start its stack on the ZBBridge-PR2's 2 MB H2.
         "release_board": crate::board::NCP_RELEASE_BOARD,
-        "backend": {"running": "zrhp", "why": "the Thread BR board's H2 NCP", "found": ncp, "uart_parked": esp::parked()},
+        "backend": {"running": "zrhp", "why": crate::board::H2_NCP, "found": ncp, "uart_parked": esp::parked()},
         "image": image,
         "store": {"size": espncp::app_slot(flash), "available": true, "memory": "RAM (lost at a reboot)", "h2_flash": flash},
         "upload": upload,

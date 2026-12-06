@@ -1318,8 +1318,9 @@ def pr2_install_steps(full: str, parts: list[tuple[int, str]]) -> list[str]:
         "private). The install erases the flash and writes the full image " + full + " at 0x0; the parts: "
         + ", ".join(f"{name} at 0x{off:X}" for off, name in parts) + ".",
         "The PR2 then boots the hub (hub mode). Without Wi-Fi settings it opens the setup access point "
-        "zrh-sonoff-zbbridge-pr2-XXXX after 30 s (Wi-Fi from a phone), or use the console (the second serial "
-        "port): wifi set <ssid> <password>. Then flash the H2's zigbee-rs NCP from the web UI (Settings › Zigbee "
+        "zrh-sonoff-zbbridge-pr2-XXXX after 30 s (Wi-Fi from a phone; confirm each change there with setup confirm "
+        "on the console, the second serial port: whether the PR2's button is on GPIO0, the line the hub reads, is "
+        "not verified), or use the console: wifi set <ssid> <password>. Then flash the H2's zigbee-rs NCP from the web UI (Settings › Zigbee "
         "radio firmware): SONOFF's RCP firmware on the H2 does not speak ZRHP.",
     ]
 

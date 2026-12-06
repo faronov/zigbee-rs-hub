@@ -936,7 +936,7 @@ async function sbRun(req,file){const say=t=>$("#gfp").textContent=t;await act("f
 const REL="https://faronov.github.io/zigbee-rs/flasher/",verOf=v=>(/\d+\.\d+\.\d+[^\s)]*/.exec(v||"")||[""])[0],
  newer=(a,b)=>{const n=v=>v.split("-")[0].split(".").map(Number),x=n(a),y=n(b);for(let i=0;i<3;i++)if(x[i]!=y[i])return x[i]>y[i];return!a.includes("-")&&b.includes("-")};
 let rel={};
-function relFind(d,prod,board){const p=d.products.find(p=>p.product==prod);for(const r of p?p.releases:[]){const b=!r.prerelease&&r.boards.find(b=>b.id==board),f=b&&b.files.find(f=>f.role=="app");if(f)return{tag:r.tag,v:r.version,f,url:REL+"releases/"+r.tag+"/"+f.name}}}
+function relFind(d,prod,board){const p=d.products.find(p=>p.product==prod);for(const r of p?p.releases:[]){const b=!r.prerelease&&r.boards.find(b=>b.id==board),f=b&&b.files.find(f=>f.role=="app");if(f)return{tag:r.tag,v:r.version,f,url:REL+(f.site||"releases/"+r.tag+"/"+f.name)}}}
 const relBytes=o=>fetch(o.url).then(r=>r.arrayBuffer()).then(b=>{if(b.byteLength!=o.f.size)throw Error(o.f.name+": "+b.byteLength+" B, the release says "+o.f.size);return new Uint8Array(b)});
 $("#gfc").onclick=e=>busy(e.target,fetch(REL+"releases.json",{cache:"no-store"}).then(r=>r.json()).then(d=>{const h=rel.hub=relFind(d,"zigbee-rs-hub",gfw.board),hv=verOf(gfw.version),hn=h&&newer(h.v,hv);
  $("#gfo").textContent=h?(hn?h.tag+" is out (running "+hv+")"+(gfw.method=="usb"?": install it with the web flasher":""):"up to date ("+h.tag+")"):"no release for "+gfw.board;$("#gfi").classList.toggle("hide",!hn||gfw.method=="usb");

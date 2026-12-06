@@ -3969,10 +3969,15 @@ health watchdog leaves the radio alone while the job runs and during the
 restore. `ncp update` on the console prints the last update.
 
 A Home Assistant client that knows the Dongle Max's flow drives the H2 the
-same way once it picks the H2's file (`boards[id=thread-br-h2-ncp]
+same way once it picks the H2's file (`boards[id=<release_board>]
 .files.app` of a zigbee-rs `ncp-v*` release instead of the Dongle-M's
 `gecko_images` entry); the hub's own image is the release board named by
-`firmware/status` `board`.
+`firmware/status` `board`. The web UI downloads it from the web flasher's
+site (GitHub's release assets have no CORS headers): the file entry's
+`site` in the site's `releases.json`, which zigbee-rs's site tool fills for
+boards whose release manifest says `host_install: "zigbee-rs-hub"` (the
+Thread BR board's H2 and the PR2's; without `site`, an older site, the
+same path `releases/<tag>/<name>` of a web-installed board's copy).
 
 ## 15. Boundary to a Home Assistant integration
 

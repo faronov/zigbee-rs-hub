@@ -65,8 +65,8 @@ briefly halted; `esprom`: the ROM loader over the same USB port).
 | GPIO14 | LEDC low-speed channel 2, 2.7 kHz, 13 bits, duty 0; `gw_buzzer_alarm.c`, `LEDC_CHANNEL_BUZZER` | the buzzer: held low, never sounded |
 | GPIO6 | GPIO output, push-pull, low (pull-up on) | held low as SONOFF's firmware holds it (its function is not known) |
 | GPIO2, GPIO3 | I2C1 SCL, SDA (open drain); the last transaction: a register written, a repeated start, 7 bytes read (an RTC's time?) | not driven |
-| GPIO0 | input with pull-up (the BOOT strap) | the setup page's confirmation (held 3–10 s), as on the Thread BR board |
-| GPIO1 | input with pull-up, high | not used (the button? not confirmed) |
+| GPIO0 | GPIO input with pull-up, high (the BOOT strap; set up by SONOFF's firmware, not left at reset) | the setup page's confirmation (held 3–10 s), as on the Thread BR board; the case's button? not confirmed |
+| GPIO1 | GPIO input with pull-up, high | not used (the case's button? not confirmed) |
 | GPIO47, GPIO48 | inputs without pull, low | not used |
 
 No UART RTS/CTS signal is routed in the matrix: the chips have no flow
@@ -178,9 +178,12 @@ erase only). The lab unit was written the same way through hwlab's
 board). The USB-C port now shows the hub's two serial ports (the first: the
 JSON API and, in bridge mode, the H2; the second: the console). Without
 Wi-Fi settings the hub opens the setup access point
-`zrh-sonoff-zbbridge-pr2-XXXX` after 30 s (Wi-Fi from a phone, confirmed
-with `setup confirm` on the console or BOOT held 3–10 s); or on the
-console: `wifi set <ssid> <password>`, `token` for the API token. Then the
+`zrh-sonoff-zbbridge-pr2-XXXX` after 30 s (Wi-Fi from a phone). Each
+change made there needs a confirmation: `setup confirm` on the console, or
+GPIO0 (the S3's BOOT) held low 3–10 s; whether the PR2's case button is on
+GPIO0 is not verified (below), so plan on the console. Or set the Wi-Fi on
+the console directly: `wifi set <ssid> <password>`, `token` for the API
+token. Then the
 H2's firmware (above), then form a network.
 
 ## Updates
@@ -198,10 +201,12 @@ later, its trial confirmed after 60 s; a `tbr-hub` upload refused with
 ## LED and buzzer
 
 The LED on GPIO5 shows the hub's state with the gateways' single-LED
-patterns: blinking fast (4 Hz) when the H2 does not answer for 30 s; 1 Hz
-while joining is open; a short flash every 2 s without a network address;
-on with a short gap every 2 s without a Zigbee network; on when both are
-up. Off in bridge mode. Its active level is assumed high (lit while
+patterns, from the start of hub mode: blinking fast (4 Hz) when the H2
+does not answer for 30 s, or when the hub did not start (a partition table
+it refuses, the wrong image, no app 30 s after the boot); 1 Hz while
+joining is open; a short flash every 2 s without a network address; on
+with a short gap every 2 s without a Zigbee network (also while the app
+starts); on when both are up. Off in bridge mode. Its active level is assumed high (lit while
 high): the pin's levels were checked (steady high with the network up, a
 1 Hz square wave while joining was open), not the light. The buzzer
 (GPIO14, passive, 2.7 kHz in SONOFF's firmware) is held low from the
@@ -221,10 +226,15 @@ the H2's ROM loader any more.
 
 ## Known limitations and open questions
 
-- The LED's colour and active level, and the button: not identified (GPIO1,
-  an input with its pull-up in SONOFF's firmware, is the candidate; the
-  hub reads GPIO0, the BOOT strap, for the setup page's confirmation, and
-  the console's `setup confirm` does the same).
+- The LED's colour and active level: not identified.
+- The button: not identified. SONOFF's firmware sets both GPIO0 (the S3's
+  BOOT strap) and GPIO1 up as GPIO inputs with pull-ups, both high at rest
+  (its IO_MUX: GPIO function, input, weak pull-up; no interrupt), so the
+  case's button is most likely on one of them; nobody pressed it while the
+  registers were read, so which one is open. The hub reads GPIO0 for the
+  setup page's confirmation (held 3–10 s); without a button reachable on
+  GPIO0, `setup confirm` on the USB console (the second serial port) is the
+  way, and the setup page says so.
 - GPIO6: held low as SONOFF's firmware does; what it switches is not
   known.
 - The I2C device on GPIO2/GPIO3 (7-byte reads: an RTC for the time?) is not
