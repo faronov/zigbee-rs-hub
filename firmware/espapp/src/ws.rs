@@ -147,10 +147,11 @@ unsafe extern "C" fn handle(req: *mut httpd_req_t) -> esp_err_t {
 }
 
 /// Whether the handshake's client may ask for the API token with the hub's
-/// link button (`hub/link/start`; `hub_core::link::may_link`): a WebSocket
-/// is not subject to CORS, so a browser's `Origin` must be the hub itself
-/// (its address on this connection, `<host>`, `<host>.local`), and a client
-/// without one (Home Assistant) must be on one of the hub's subnets.
+/// link button (`hub/link/start`; `hub_core::link::may_link`): every one
+/// must be on one of the hub's subnets (a routed client could send any
+/// `Origin`), and as a WebSocket is not subject to CORS, a browser's
+/// `Origin` must be the hub itself (its address on this connection,
+/// `<host>`, `<host>.local`).
 fn may_link(req: *mut httpd_req_t) -> bool {
     let len = unsafe { esp_idf_svc::sys::httpd_req_get_hdr_value_len(req, c"Origin".as_ptr()) };
     let mut buf = [0u8; 128];

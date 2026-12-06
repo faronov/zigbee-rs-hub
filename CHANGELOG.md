@@ -45,11 +45,12 @@ install instructions and the list of merged pull requests. A pre-release
   and the page gets the token. One request at a time, one token per hold;
   a second client asking meanwhile voids both for a minute, a request made
   during the hold or next to a setup page's change waiting is voided;
-  never through the open setup access point. Only the hub's own page may
-  ask (its WebSocket `Origin` is the hub's address or `.local` name: no
-  other site's page in a LAN browser, no DNS rebinding), or a client
-  without `Origin` (Home Assistant) on the hub's subnet (`forbidden`
-  otherwise); the page says to hold the button only once the hub answers
+  never through the open setup access point. Only a client on the hub's
+  own subnet may ask, and a browser there only from the hub's own page
+  (its WebSocket `Origin` is the hub's address or `.local` name: no other
+  site's page, no DNS rebinding); `forbidden` otherwise, so a client on
+  another subnet or VLAN (Home Assistant or a browser) reads the token on
+  the console; the page says to hold the button only once the hub answers
   that its request is the one waiting (`link_waiting`). `auth_required`
   announces it (`link`); the Linux hub answers `unsupported`.
 

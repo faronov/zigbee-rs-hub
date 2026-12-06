@@ -436,16 +436,20 @@ impl Recent {
     }
 }
 
-/// The DNS server the access point's DHCP server offers, from its state as
-/// ESP-IDF's `dhcpserver.c` reads it: the configured server when the DNS
-/// offer is on (`OFFER_DNS`), else its own address when ESP-IDF adds it
-/// (`CONFIG_LWIP_DHCPS_ADD_DNS`), else none. The captive portal needs the
-/// access point's own address (the firmware checks it when the access
-/// point opens, `zrh_espapp::setup`): a netif built with embedded-svc's
-/// default router configuration offers 8.8.8.8, and phones never ask the
-/// captive DNS.
-pub fn dhcp_dns(offer: bool, server: [u8; 4], add_own: bool, ap: [u8; 4]) -> Option<[u8; 4]> {
-    match (offer, add_own) {
+/// The DNS server the access point's DHCP server offers, from what the
+/// firmware reads back: `dns_option`, the byte `esp_netif_dhcps_option(GET,
+/// ESP_NETIF_DOMAIN_NAME_SERVER)` writes (ESP-IDF v5.5.1 decodes the
+/// server's `OFFER_DNS` flag (0x02) into 1 when it is on, 0 when off: any
+/// value but 0 is on), `server` its DNS server (`esp_netif_get_dns_info`),
+/// `add_own` whether ESP-IDF adds its own address without one
+/// (`CONFIG_LWIP_DHCPS_ADD_DNS`), as `dhcpserver.c` offers them: the server
+/// when the offer is on, else its own address when added, else none. The
+/// captive portal needs the access point's own address (the firmware
+/// checks it when the access point opens, `zrh_espapp::setup`): a netif
+/// built with embedded-svc's default router configuration offers 8.8.8.8,
+/// and phones never ask the captive DNS.
+pub fn dhcp_dns(dns_option: u8, server: [u8; 4], add_own: bool, ap: [u8; 4]) -> Option<[u8; 4]> {
+    match (dns_option != 0, add_own) {
         (true, _) => Some(server),
         (false, true) => Some(ap),
         (false, false) => None,
@@ -718,13 +722,17 @@ mod tests {
     fn the_access_points_dhcp_names_itself_as_dns() {
         const AP: [u8; 4] = [192, 168, 71, 1];
         // esp-idf-svc with embedded-svc's `RouterConfiguration::default()`:
-        // the offer on, 8.8.8.8 set.
-        assert_ne!(dhcp_dns(true, [8, 8, 8, 8], true, AP), Some(AP));
+        // the offer on (ESP-IDF's GET writes 1, not OFFER_DNS's 0x02),
+        // 8.8.8.8 set: the check sees it.
+        assert_eq!(dhcp_dns(1, [8, 8, 8, 8], true, AP), Some([8, 8, 8, 8]));
+        assert_ne!(dhcp_dns(1, [8, 8, 8, 8], true, AP), Some(AP));
         // The firmware's netif (`zrh_espapp::setup::wifi`): its own address.
-        assert_eq!(dhcp_dns(true, AP, true, AP), Some(AP));
-        // No server configured: ESP-IDF adds its own address, or none.
-        assert_eq!(dhcp_dns(false, [0; 4], true, AP), Some(AP));
-        assert_eq!(dhcp_dns(false, [0; 4], false, AP), None);
+        assert_eq!(dhcp_dns(1, AP, true, AP), Some(AP));
+        // Any value but 0 is on (an IDF that wrote the flag itself).
+        assert_eq!(dhcp_dns(0x02, [8, 8, 8, 8], true, AP), Some([8, 8, 8, 8]));
+        // Off: ESP-IDF adds its own address, or none.
+        assert_eq!(dhcp_dns(0, [8, 8, 8, 8], true, AP), Some(AP));
+        assert_eq!(dhcp_dns(0, [0; 4], false, AP), None);
     }
 
     #[test]

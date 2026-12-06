@@ -102,8 +102,8 @@ pub trait SessionSink: Send {
 
     /// Whether this connection may ask for the API token with the hub's
     /// link button (`hub/link/start`): the ESP hubs' WebSocket says so from
-    /// its handshake (`hub_core::link::may_link`: the hub's own page, or a
-    /// client without `Origin` on the hub's subnet).
+    /// its handshake (`hub_core::link::may_link`: a client on the hub's
+    /// subnet, a browser there only from the hub's own page).
     fn may_link(&self) -> bool {
         true
     }
@@ -2102,7 +2102,7 @@ impl Runner {
         if !self.sinks.get(&sid).is_some_and(|s| s.may_link()) {
             let e = hub_devices::hub::ApiError::new(
                 "forbidden",
-                "ask from the hub's own page (its address or its .local name), or from a client on the hub's network; else read the token on its console (`token`)",
+                "only a device on the hub's own network (its subnet) may ask, a browser from the hub's own page (its address or its .local name): from another subnet or VLAN read the token on the hub's console (`token`) or in its web UI",
             );
             return self.send_owned(sid, result(id, Err(e)));
         }

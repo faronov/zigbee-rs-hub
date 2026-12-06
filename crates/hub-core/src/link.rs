@@ -8,14 +8,16 @@
 //! takes requests only from the LAN: never through the open setup access
 //! point, whose clients cannot reach the API at all.
 //!
-//! **Who may ask** ([`may_link`]): a WebSocket is not subject to CORS, so
-//! any page a browser on the LAN loads (or one that rebinds its name to the
-//! hub's address) could open the API and ask. The firmware takes the
-//! request from a browser only when its `Origin` is the hub itself (its
-//! address on that connection, `<host>`, `<host>.local`): the hub's own
-//! page; and from a client without `Origin` (Home Assistant, scripts) only
-//! from a subnet of one of the hub's interfaces: such a client on another
-//! subnet (Home Assistant on another VLAN) reads the token on the console.
+//! **Who may ask** ([`may_link`]): only a client on a subnet of one of the
+//! hub's interfaces, whatever it sends (a routed client could send any
+//! `Origin`); and, as a WebSocket is not subject to CORS (any page a
+//! browser on the LAN loads, or one that rebinds its name to the hub's
+//! address, could open the API and ask), a browser only when its `Origin`
+//! is the hub itself (its address on that connection, `<host>`,
+//! `<host>.local`): the hub's own page. A client without `Origin` (Home
+//! Assistant, scripts) on the hub's subnet may ask. The cost: a client on
+//! another subnet (Home Assistant or a browser on another VLAN) reads the
+//! token on the console or in the web UI.
 //!
 //! One link waits at a time, and one hold answers it ([`Link::press`]):
 //! one token per press. As with the setup page ([`crate::setup::Proof`]),
@@ -206,10 +208,14 @@ impl<S: Copy + PartialEq> Link<S> {
 /// `origin`, its handshake's `Origin` header; `local_ip`, the hub's
 /// address the connection came to; `host`, the hub's host label;
 /// `peer_on_lan`, whether the client's address is on a subnet of one of
-/// the hub's interfaces. A browser's `Origin` must be `http://` and name
-/// the hub (port 80 or none); `null` and anything else are refused.
+/// the hub's interfaces, required in every case. An `Origin`, when there is
+/// one, must be `http://` and name the hub (port 80 or none); `null` and
+/// anything else are refused.
 pub fn may_link(origin: Option<&str>, local_ip: [u8; 4], host: Option<&str>, peer_on_lan: bool) -> bool {
-    let Some(origin) = origin else { return peer_on_lan };
+    if !peer_on_lan {
+        return false;
+    }
+    let Some(origin) = origin else { return true };
     let Some(rest) = origin.get(..7).filter(|s| s.eq_ignore_ascii_case("http://")).map(|_| &origin[7..]) else { return false };
     let (name, port) = rest.split_once(':').unwrap_or((rest, "80"));
     if port != "80" || name.is_empty() || name.contains(['/', '@', '?', '#']) {
@@ -236,10 +242,10 @@ mod tests {
 
     const S: u64 = 1000;
 
-    /// The hub's own page (by address or name) may ask; another page in a
-    /// browser on the LAN may not (no CORS for WebSockets), nor a name that
-    /// rebinds to the hub; a client without `Origin` only from the hub's
-    /// subnets.
+    /// Only from the hub's subnets, whatever the `Origin` (a routed client
+    /// can send the hub's); there the hub's own page (by address or name)
+    /// may ask, another page in a browser may not (no CORS for WebSockets),
+    /// nor a name that rebinds to the hub; a client without `Origin` may.
     #[test]
     fn only_the_hubs_own_page_or_a_client_on_its_subnet_may_ask() {
         const IP: [u8; 4] = [192, 168, 1, 50];
@@ -253,7 +259,8 @@ mod tests {
             "http://zrh-avatto-gw90-ab0c",
             "http://zrh-avatto-gw90-ab0c.LOCAL:80",
         ] {
-            assert!(may_link(Some(origin), IP, HOST, false), "{origin}");
+            assert!(may_link(Some(origin), IP, HOST, true), "{origin}");
+            assert!(!may_link(Some(origin), IP, HOST, false), "{origin} from another subnet");
         }
         for origin in [
             "http://192.168.1.51",

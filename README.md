@@ -143,11 +143,12 @@ answers it; a second client asking meanwhile voids both for a minute
 holds the button for), a request made during the hold is voided, and with
 a setup page's change waiting too the hold answers neither. Never on the
 setup access point: its clients cannot reach the API. And only the hub's
-own page asks: a WebSocket is not subject to CORS, so the hub takes the
-request from a browser only when its `Origin` is the hub (its address,
+own network asks: only a client on the hub's own subnet, whatever it
+sends; and, as a WebSocket is not subject to CORS, a browser there only
+from the hub's own page (`Origin` the hub's address or
 `zrh-<board>-xxxx.local`), not from another site's page or a name rebound
-to the hub's address; a client without `Origin` (Home Assistant) only from
-the hub's own subnet (one on another VLAN reads the token on the console).
+to the hub's address. A client on another subnet or VLAN (Home Assistant
+or a browser) reads the token on the console or in the web UI.
 
 **Improv Serial.** The gateway images (the lite edition, the Dongle Max)
 answer Improv Serial on their console port: right after a USB install the

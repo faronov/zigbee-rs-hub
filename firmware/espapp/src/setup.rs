@@ -212,15 +212,16 @@ fn check_dhcp_dns(ap_ip: [u8; 4]) {
         ) == sys::ESP_OK
             && sys::esp_netif_get_dns_info(netif, sys::esp_netif_dns_type_t_ESP_NETIF_DNS_MAIN, &mut dns) == sys::ESP_OK
     };
-    // OFFER_DNS (dhcpserver.h: OFFER_START 0, OFFER_ROUTER 1, OFFER_DNS 2).
+    // `offer`: 1 or 0 as ESP-IDF's GET writes it (`hub_core::dns::dhcp_dns`).
     let server = unsafe { dns.ip.u_addr.ip4.addr }.to_ne_bytes();
-    let offered = hub_core::dns::dhcp_dns(offer & 0x02 != 0, server, cfg!(esp_idf_lwip_dhcps_add_dns), ap_ip);
+    let offered = hub_core::dns::dhcp_dns(offer, server, cfg!(esp_idf_lwip_dhcps_add_dns), ap_ip);
     if read && offered == Some(ap_ip) {
         return;
     }
     log::error!("setup: the access point's DHCP offers {offered:?} as DNS, not itself: set to {}", std::net::Ipv4Addr::from(ap_ip));
     unsafe {
-        let mut on: u8 = 0x02;
+        // SET takes any value but 0 as the offer on.
+        let mut on: u8 = 1;
         dns.ip.u_addr.ip4.addr = u32::from_ne_bytes(ap_ip);
         dns.ip.type_ = sys::ESP_IPADDR_TYPE_V4 as u8;
         sys::esp_netif_dhcps_stop(netif);
