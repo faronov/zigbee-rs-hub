@@ -157,7 +157,8 @@ Wiring:
 
 - adapter GND to J3 GND;
 - adapter TX to RXD0, adapter RX to TXD0;
-- adapter 3V3 to 3V3, with the micro-USB unplugged;
+- for esptool only: adapter 3V3 to 3V3, with the micro-USB unplugged
+  (the ROM loader draws little);
 - GPIO0 to GND **while the board powers up**: that starts the ESP32's ROM
   loader. Release it afterwards.
 
@@ -326,8 +327,16 @@ over J3 installs everything again.
 
 ## 4. First boot
 
-Remove the GPIO0 wire, keep the adapter's RX/TX/GND, power up, and open
-its port at 115 200 Bd. Expect:
+Remove the GPIO0 wire **and the adapter's 3V3**, keep its RX/TX/GND, power
+the board from its **micro-USB** (a 5 V supply of 1 A or more), and open
+the adapter's port at 115 200 Bd. A USB-UART adapter's 3.3 V output cannot
+carry the ESP32's Wi-Fi: its radio calibration and transmit peaks take a
+few hundred mA, and the board resets the moment Wi-Fi starts
+(`phy_init: phy_version …` as the last line, then `rst:0x1
+(POWERON_RESET)`; the updater, which starts Wi-Fi too, resets the same
+way). After six such resets in a row the updater starts instead of the
+hub; on micro-USB power it boots the hub again after 10 minutes without a
+client, or at once with **Boot** on its page. Expect:
 
 ```text
 zrh-gateway … on SONOFF Zigbee Bridge Pro (untested), reset: power-on

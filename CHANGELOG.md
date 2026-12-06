@@ -28,6 +28,12 @@ install instructions and the list of merged pull requests. A pre-release
 
 ### Changed
 
+- **SONOFF Zigbee Bridge Pro docs:** power the board from its micro-USB
+  for its first boot and after; a USB-UART adapter's 3.3 V output only
+  carries esptool, and the board resets (`POWERON_RESET` right after
+  `phy_init`) as soon as Wi-Fi starts on it. Field report: the hub ran on a
+  unit with Tasmota's Z-Stack 20220219 coordinator, network and devices
+  kept.
 - **HamGeek HMG-01 Plus (and the GW90-TI): the LAN8720 is reset again
   once its clock runs.** GPIO5 is the PHY's nRST on this design (XZG calls
   it "power"). The hub and its updater still pulse it right before the
