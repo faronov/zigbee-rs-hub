@@ -74,8 +74,11 @@ install instructions and the list of merged pull requests. A pre-release
   (SONOFF's firmware cannot restore its radio firmware itself). The setup
   access point's changes and the link button's token are confirmed with
   `setup confirm` and `link confirm` on the USB console: whether the
-  case's button is on GPIO0, the line the hub reads, is not verified. The web UI downloads the H2's NCP from the web
-  flasher's site (`site` of its file entry: zigbee-rs's `host_install`).
+  case's button is on GPIO0, the line the hub reads, is not verified.
+  Bring-up console commands find the button and the second LED at the
+  unit: `pins` (read only; `pins watch`, `pins ie`) and `led test` (GPIO5,
+  6 and 14 only). The web UI downloads the H2's NCP from the web flasher's
+  site (`site` of its file entry: zigbee-rs's `host_install`).
 - **AVATTO GW90-TI** (untested on hardware, `docs/avatto-gw90.md`): a board
   profile and an image of its own, `zrh-gw90`. The gateway (PoE, LAN8720
   Ethernet, a CC2652P on Z-Stack 3.x.0, 16 MB flash) has the HMG-01 Plus's
