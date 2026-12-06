@@ -82,6 +82,10 @@ mod tests_groups;
 mod tests_owner;
 #[cfg(all(test, feature = "zrhp"))]
 mod tests_route;
+// The catalog store as the ZNP gateways start it (the GW90-TI's window of
+// its 8 MiB `hubdata`), and a hub without one.
+#[cfg(all(test, feature = "znp"))]
+mod tests_catalog_setup;
 // One suite on every backend (ZRHP, EZSP and, with `znp`, ZNP; simulated
 // NCPs).
 #[cfg(all(test, feature = "zrhp", feature = "ezsp"))]

@@ -254,6 +254,10 @@ flash 16384 KiB, table Ok(Safeboot16), running app @0x200000, boot app @0x200000
 hubdata (8192 KiB): …
 AVATTO GW90-TI (untested): untested board profile (pins from vendor sources, not run on a unit)
 NCP UART1: tx 4 rx 36 at 115200 Bd, no flow control
+hubdata: 8192 KiB, the hub's data
+host store: hubdata journal …
+catalog: hubdata at 0x0 mapped at 0x3f… (1920 KiB)
+catalog: store open (1920 KiB of hubdata, bank slots 576 KiB, 0 fetched definitions)
 hub: application started on the ZNP backend (115200 Bd)
 ethernet: up 192.168.x.y
 ```
@@ -278,6 +282,32 @@ Open `http://<address>/`, enter the token; the network Z-Stack already has
 comes up on its own. Settings › Migration imports a Z2M/ZHA backup (names
 and settings of the devices); add the hub to Home Assistant (the
 zigbee-rs-hub integration, same address and token).
+
+### The Catalog tab says "none"
+
+The catalog lives in the first 1 920 KiB of `hubdata`, mapped when the hub
+starts. Without it the Catalog tab shows `Catalog: none: <reason>` (its
+controls off), `hub` on the console a line `catalog: !!! none: <reason>`,
+`hub/system` `app.catalog_unavailable`, and the boot log `catalog: none:
+<reason>` (or `catalog: unavailable: <reason>` once the app started).
+The reasons:
+
+- `hubdata not used: the partition table is not this board's (Foreign)
+  …`: the hub runs on another table, the stock one: the app alone was
+  written (`-app.bin` through the stock firmware's own update page, or
+  at an app offset of the stock table). That table has no `hubdata`, so
+  the hub's data stay in RAM as well (`hub`: `store: !!! RAM only`, lost
+  at every restart) and the updater is missing. The boot report says
+  `table Foreign`. Install the full image (section 3), after a backup.
+- `hubdata mmap (…): ESP_ERR_…; largest free data mapping … KiB`: the
+  window did not fit the classic ESP32's 4 MB of flash data mappings next
+  to the app's constants; `window … beyond hubdata`: a `hubdata` smaller
+  than this table's. Please report it with the boot log.
+- `store: esp_partition: …`: the flash refused an erase or a write in
+  the catalog's areas. Please report it with the boot log.
+
+The rest of the hub works without the catalog: the definitions built
+into the firmware and your own still apply.
 
 ## Updates
 
@@ -350,3 +380,7 @@ and network names removed:
    `firmware/status` `trial: confirmed` a minute later?
 6. `mem` and `stacks` after an hour with Home Assistant connected, and
    how many devices the network has.
+7. The catalog: the boot log's `catalog:` lines, the `catalog:` line of
+   `hub`, and the Catalog tab after **Update now** (the bank and the web
+   tools installed, or the reason it has none: see
+   [The Catalog tab says "none"](#the-catalog-tab-says-none)).

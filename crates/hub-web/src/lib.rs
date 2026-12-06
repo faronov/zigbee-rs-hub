@@ -1436,7 +1436,7 @@ eq(icS("th","al"),'<svg class="ic al" viewBox="0 0 24 24" aria-hidden="true"><pa
     #[test]
     fn shards_follow_a_newer_catalog_manifest_once() {
         let src = include_str!("../web/ui/catalog.html");
-        let (a, b) = (src.find("async function ctPut(").unwrap(), src.find("const ctFetch=").unwrap());
+        let (a, b) = (src.find("const ctNone=").unwrap(), src.find("const ctFetch=").unwrap());
         let b64 = include_str!("../web/index.html").lines().find(|l| l.starts_with("const b64=")).expect("b64 line");
         let signed = include_bytes!("../../hub-app/tests/golden/baseline/catalog/manifest.cose");
         let mock = r#"
@@ -1545,6 +1545,51 @@ const DIFF="shard 44: SHA-256 differs from the installed manifest",BANK=["get ba
 "#;
         let js = format!("{b64}\n{}\nconst SIGNED=Uint8Array.from({signed:?});\n{mock}", &src[a..b]);
         assert!(node(&js, ""), "catalog update checks failed");
+    }
+
+    /// The Catalog tab of a hub without its catalog store (`catalog/status`
+    /// `unavailable`; an older firmware's answer without `config`): the
+    /// reason shown, the controls off, no TypeError in the tab, Update now
+    /// or a new device's event.
+    #[test]
+    fn catalog_tab_without_a_store_says_why() {
+        let src = include_str!("../web/ui/catalog.html");
+        let (a, b) = (src.find("<script>").unwrap() + "<script>".len(), src.rfind("</script>").unwrap());
+        let mock = r##"
+const eq=(a,b)=>{a=JSON.stringify(a);b=JSON.stringify(b);if(a!==b)throw new Error(a+" != "+b)};
+const els={},$=q=>els[q]||(els[q]={textContent:"",value:"",checked:false,disabled:false,offsetParent:1,options:[{},{}],classList:{add(){},remove(){}}});
+let rows=[],S,calls=[];
+const kvAdd=(kv,k,v)=>{if(v!=null&&v!=="")rows.push(k+": "+v)},V=(i,x)=>{if(x!==undefined)$("#"+i).value=x;return $("#"+i).value};
+const call=async(t,p)=>{calls.push(t);if(t=="catalog/status")return S;throw Error("unsupported")},act=call;
+const ui=async()=>{},onTab={},toast=()=>{},el=()=>({}),ago=()=>"",skew=0,devs={},dL=()=>[],dfTab=()=>{};
+const CTL=["#ctmo","#ctu","#ctf","#ctfi","#ctb","#cta","#ctx","#cts"],off=()=>CTL.map(c=>$(c).disabled);
+globalThis.fetch=async()=>{throw Error("no fetch expected")};
+"##;
+        let checks = r##"
+const why="hubdata not used: the partition table is not this board's (Foreign)";
+const NONE={definitions:3,user_definitions:0,features:["tuya"],unavailable:why};
+(async()=>{
+ S=NONE;await onTab.catalog();
+ eq(rows,["Catalog: none: "+why,"Definitions: 3"]);eq(off(),CTL.map(()=>true));
+ eq($("#ctm").textContent,"no catalog on this hub: "+why);
+ // Update now (and a new device's event): the reason, nothing fetched.
+ rows=[];$("#ctm").textContent="";await $("#ctu").onclick();await ctQ;
+ eq($("#ctm").textContent,"no catalog on this hub: "+why);
+ $("#ctm").textContent="";ctEv({topic:"definition_needed",device:"d"});await ctQ.catch(()=>{});
+ eq($("#ctm").textContent,"no catalog on this hub: "+why);
+ // An older firmware's answer (the API's own, no config): the same, without a reason.
+ rows=[];S={definitions:3,user_definitions:0,features:[]};await ctLoad();
+ eq(rows,["Catalog: none: the hub's catalog store is not running","Definitions: 3"]);eq($("#ctm").textContent,"no catalog on this hub");
+ // A hub with its store: the catalog, the controls on again.
+ rows=[];S={config:{base_url:"https://m",auto_update:false,auto_fetch:true},mode:{mode:"on_demand",available:["full","on_demand"],default:"on_demand"},
+  web_tools:{installed:false},local:{definitions:2},space:{},warnings:[]};
+ await ctLoad();
+ eq(rows,["Bank: none","Compiler: not installed","Space: 2 definitions","Downloads: by this page and Home Assistant"]);
+ eq(off(),CTL.map(()=>false));eq([$("#ctb").value,$("#cta").checked,$("#ctx").checked],["https://m",false,true]);
+})().catch(e=>{console.error(e);process.exit(1)});
+"##;
+        let js = format!("{mock}\n{}\n{checks}", &src[a..b]);
+        assert!(node(&js, ""), "catalog tab without a store");
     }
 
 

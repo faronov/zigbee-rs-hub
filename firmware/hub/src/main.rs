@@ -556,14 +556,20 @@ fn start_app(backend: hub_app::Backend, verdict: Verdict) {
     // The catalog store in hubdata (banks read in place from the mapping):
     // the full catalog by default with PSRAM; the 8 MB images download it
     // themselves (TLS).
-    let catalog = zrh_espapp::catalog::HubData::open().map(|f| hub_app::CatalogSetup {
-        full_default: resources::get().psram_bytes > 0,
-        #[cfg(feature = "catalog-fetch")]
-        fetch: zrh_espapp::catalog::fetcher(concat!("zigbee-rs-hub/", env!("CARGO_PKG_VERSION"))),
-        ..hub_app::CatalogSetup::new(std::sync::Arc::new(std::sync::Mutex::new(
-            Box::new(f) as Box<dyn hub_app::catalog::data::DataFlash>
-        )))
-    });
+    let catalog = match zrh_espapp::catalog::HubData::open() {
+        Ok(f) => Some(hub_app::CatalogSetup {
+            full_default: resources::get().psram_bytes > 0,
+            #[cfg(feature = "catalog-fetch")]
+            fetch: zrh_espapp::catalog::fetcher(concat!("zigbee-rs-hub/", env!("CARGO_PKG_VERSION"))),
+            ..hub_app::CatalogSetup::new(std::sync::Arc::new(std::sync::Mutex::new(
+                Box::new(f) as Box<dyn hub_app::catalog::data::DataFlash>
+            )))
+        }),
+        Err(why) => {
+            app_cfg.catalog_unavailable = Some(why);
+            None
+        }
+    };
     // The devices' OTA images: the 8 MB layout's area of hubdata.
     #[cfg(feature = "ota-store")]
     if verdict == Verdict::Ok(hub_core::layout::Layout::Safeboot8) {

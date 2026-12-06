@@ -38,6 +38,18 @@ install instructions and the list of merged pull requests. A pre-release
   Dongle Max and the SLZB-06 are unchanged: their line powers the PHY's
   oscillator and is never pulsed by ESP-IDF.
 
+### Fixed
+
+- **A hub without its catalog store says why** instead of a broken Catalog
+  tab (`Cannot read properties of undefined (reading 'base_url')` on
+  Update now, seen on the GW90-TI's first run): `catalog/status` then has
+  `unavailable` with the reason (the data region not in use, as on a table
+  that is not the board's; the flash mapping failed, with the ESP-IDF error
+  and the largest free mapping; the store did not open), the other
+  `catalog/` requests are refused with it, `hub/system` has it
+  (`app.catalog_unavailable`), the console's `hub` a `catalog:` line, and
+  the tab shows the reason with its controls off.
+
 ## 0.6.0 (2026-12-05)
 
 The fix for 0.5.0's boot loop of the Dongle Max on SONOFF's EmberZNet NCP,

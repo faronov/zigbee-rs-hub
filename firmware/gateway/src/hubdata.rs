@@ -71,7 +71,7 @@ pub fn boot() -> bool {
     let why = match (verdict, size()) {
         (Verdict::Ok(l), Some(n)) if l == want && n >= least => None,
         (Verdict::Ok(l), n) if l == want => Some(format!("no hubdata partition of {} KiB ({n:?})", least / 1024)),
-        (v, _) => Some(format!("the partition table is not this board's ({v:?}): flash {csv}")),
+        (v, _) => Some(format!("the partition table is not this board's ({v:?}): install the release's full image ({csv})")),
     };
     match &why {
         None => info!("hubdata: {} KiB, the hub's data", size().unwrap_or(0) / 1024),
@@ -105,8 +105,12 @@ pub fn journal() -> Option<(Box<dyn Flash>, u32)> {
 /// areas (the whole 256 KiB of the lite map; of 8 MiB the gateways'
 /// 1 920 KiB window, the same areas: the classic ESP32's 4 MB of data
 /// mappings hold no more next to the app's constants, and the OTA image
-/// store is read through `esp_partition`).
-pub fn catalog() -> Option<zrh_espapp::catalog::HubData> {
+/// store is read through `esp_partition`); else why not (the partition
+/// not the hub's in this boot, the mapping failed).
+pub fn catalog() -> Result<zrh_espapp::catalog::HubData, String> {
+    if let Some(why) = ram_only_reason() {
+        return Err(format!("hubdata not used: {why}"));
+    }
     let window = size().map(|n| if n > GATEWAY_HUBDATA { GATEWAY_HUBDATA } else { n });
     zrh_espapp::catalog::HubData::window(LABEL, OFFSET, window)
 }

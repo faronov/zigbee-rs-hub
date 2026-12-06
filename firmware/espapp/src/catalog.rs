@@ -37,16 +37,35 @@ pub struct HubData {
 // never released.
 unsafe impl Send for HubData {}
 
+// `esp_mmu_map.h` (not in esp-idf-sys's bindings).
+unsafe extern "C" {
+    fn esp_mmu_map_get_max_consecutive_free_block_size(caps: u32, target: u32, out_len: *mut usize) -> sys::esp_err_t;
+}
+
+/// The largest free run of data mappings (`MMU_MEM_CAP_READ |
+/// MMU_MEM_CAP_8BIT` of `MMU_TARGET_FLASH0`, what `esp_partition_mmap`
+/// takes), for the log of a failed mapping.
+fn free_data_mapping() -> Option<usize> {
+    let mut len = 0usize;
+    let err = unsafe { esp_mmu_map_get_max_consecutive_free_block_size(1 << 1 | 1 << 4, 1 << 0, &mut len) };
+    (err == sys::ESP_OK).then_some(len)
+}
+
+fn err_name(err: sys::esp_err_t) -> String {
+    let name = unsafe { CStr::from_ptr(sys::esp_err_to_name(err)) };
+    format!("{} (0x{err:X})", name.to_string_lossy())
+}
+
 impl HubData {
-    /// Maps the whole `hubdata` partition (the S3); `None` without the
-    /// partition or the mapping.
-    pub fn open() -> Option<Self> {
+    /// Maps the whole `hubdata` partition (the S3); else why not.
+    pub fn open() -> Result<Self, String> {
         Self::window(c"hubdata", 0, None)
     }
 
     /// Maps `size` bytes (the rest of the partition when `None`) at
-    /// `offset` of the data partition `label`.
-    pub fn window(label: &CStr, offset: u32, size: Option<u32>) -> Option<Self> {
+    /// `offset` of the data partition `label`; else why not (also logged).
+    pub fn window(label: &CStr, offset: u32, size: Option<u32>) -> Result<Self, String> {
+        let name = label.to_str().unwrap_or("?");
         let part = unsafe {
             sys::esp_partition_find_first(
                 sys::esp_partition_type_t_ESP_PARTITION_TYPE_DATA,
@@ -55,14 +74,14 @@ impl HubData {
             )
         };
         if part.is_null() {
-            return None;
+            return Err(format!("no data partition {name}"));
         }
-        let name = label.to_str().unwrap_or("?");
         let total = unsafe { (*part).size };
         let size = size.unwrap_or(total.saturating_sub(offset));
         if offset.checked_add(size).is_none_or(|end| end > total) {
-            warn!("catalog: window 0x{offset:X}+0x{size:X} beyond {name} ({total} B)");
-            return None;
+            let why = format!("window 0x{offset:X}+0x{size:X} beyond {name} ({total} B)");
+            warn!("catalog: {why}");
+            return Err(why);
         }
         let mut ptr: *const core::ffi::c_void = core::ptr::null();
         let mut handle: sys::esp_partition_mmap_handle_t = 0;
@@ -77,11 +96,18 @@ impl HubData {
             )
         };
         if err != sys::ESP_OK {
-            warn!("catalog: {name} mmap ({size} B at 0x{offset:X}): {err}");
-            return None;
+            let free = free_data_mapping().map_or("?".into(), |n| format!("{} KiB", n / 1024));
+            let why = format!(
+                "{name} mmap ({} KiB at 0x{offset:X}, flash 0x{:X}): {}; largest free data mapping {free}",
+                size / 1024,
+                unsafe { (*part).address } + offset,
+                err_name(err)
+            );
+            warn!("catalog: {why}");
+            return Err(why);
         }
         info!("catalog: {name} at 0x{offset:X} mapped at {ptr:?} ({} KiB)", size / 1024);
-        Some(Self { part, offset, base: ptr.cast(), size, leases: Leases::new(), gate: None })
+        Ok(Self { part, offset, base: ptr.cast(), size, leases: Leases::new(), gate: None })
     }
 }
 

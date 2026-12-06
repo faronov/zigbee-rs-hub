@@ -1297,6 +1297,28 @@ impl<T: ZigbeeTransport> ApiExtension<T> for CatalogService {
     }
 }
 
+/// The catalog requests of a hub without a catalog store: `catalog/status`
+/// has what the engine resolves with (as the API's own answer) and why
+/// there is no store (`unavailable`), so a client shows that instead of a
+/// catalog; the other `catalog/` requests are refused with it.
+pub struct Unavailable(pub String);
+
+impl<T: ZigbeeTransport> ApiExtension<T> for Unavailable {
+    fn request(&mut self, hub: &mut Hub<T>, kind: &str, _req: &J, _now: Millis) -> Option<Result<J, ApiError>> {
+        use hub_devices::resolve::Catalog as _;
+        match kind {
+            "catalog/status" => Some(Ok(serde_json::json!({
+                "definitions": hub.catalog().all().len(),
+                "user_definitions": hub.user_definitions().all().len(),
+                "features": hub.features,
+                "unavailable": self.0,
+            }))),
+            k if k.starts_with("catalog/") => Some(Err(err("unsupported", format!("no catalog store: {}", self.0)))),
+            _ => None,
+        }
+    }
+}
+
 /// Logs a failed settings load.
 pub fn load_config(bytes: Option<Vec<u8>>) -> CatalogConfig {
     let mut cfg = CatalogConfig::default();

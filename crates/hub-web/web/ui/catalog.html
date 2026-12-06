@@ -18,19 +18,23 @@
 let ct={config:{},mode:{}};const KB=n=>Math.round(n/1024)+" KiB",ctSelf=()=>ct.mode&&ct.mode.self_fetch;
 // Ages (s) as the hub counts them: right also before its clock is set.
 const ctAgo=a=>a==null?null:ago(Date.now()/1000+skew-a);
-const ctLoad=()=>call("catalog/status").then(s=>{ct=s;const kv=$("#ctl"),i=s.installed,m=s.manifest,w=s.wants||{},o=s.mode||{},p=s.space||{},y=s.sync||{};kv.textContent="";
+// Without its catalog store the hub says why (`unavailable`): the page shows
+// that, its controls off.
+const ctLoad=()=>call("catalog/status").then(s=>{const no=ctNone(s);ct=Object.assign({config:{},mode:{}},s);const kv=$("#ctl"),i=s.installed,m=s.manifest,w=s.wants||{},o=s.mode||{},p=s.space||{},y=s.sync||{};kv.textContent="";
+ for(const c of["ctmo","ctu","ctf","ctfi","ctb","cta","ctx","cts"])$("#"+c).disabled=!!no;
+ if(no){kvAdd(kv,"Catalog","none: "+(s.unavailable||"the hub's catalog store is not running"));kvAdd(kv,"Definitions",s.definitions);ctMsg(no.message);return}
  kvAdd(kv,"Bank",i?i.catalog_date+"."+i.catalog_serial+" · "+i.definitions+" definitions · slot "+s.active_slot+" · key "+i.kid:"none");
  kvAdd(kv,"Manifest",m&&m.catalog_date+"."+m.catalog_serial+(m.source?" · source "+m.source:""));
  kvAdd(kv,"To install",[w.bank&&w.bank.name,w.web&&w.web.name].filter(Boolean).join(", "));
- kvAdd(kv,"Compiler",s.web_tools.installed?KB(s.web_tools.size):"not installed");
- kvAdd(kv,"Space",p.bank!=null?"bank "+KB(p.bank)+" of "+KB(p.bank_slots/2)+" · fetched "+p.definitions+" definitions from "+p.shards+" shards, "+KB(p.cache)+" of "+KB(p.cache_size):s.local.definitions+" definitions");
+ kvAdd(kv,"Compiler",(s.web_tools||{}).installed?KB(s.web_tools.size):"not installed");
+ kvAdd(kv,"Space",p.bank!=null?"bank "+KB(p.bank)+" of "+KB(p.bank_slots/2)+" · fetched "+p.definitions+" definitions from "+p.shards+" shards, "+KB(p.cache)+" of "+KB(p.cache_size):(s.local||{}).definitions+" definitions");
  kvAdd(kv,"Updated",ctAgo(s.last_update_age_s));
  kvAdd(kv,"Downloads",o.self_fetch?"by the hub: "+(y.state=="idle"?"checked "+(ctAgo(y.last_check_age_s)||"never")+(y.last_error?" · "+y.last_error:""):y.state+" "+(y.file||"")+(y.size?" "+Math.round(100*y.written/y.size)+" %":"")):"by this page and Home Assistant");
  kvAdd(kv,"Without definition",(s.missing||[]).filter(x=>!x.recheck).map(x=>devs[x.device]&&devs[x.device].name||x.device).join(", "));
- kvAdd(kv,"To refresh",(s.stale||[]).length&&s.stale.length+" shards of a newer release");
+ kvAdd(kv,"To refresh",(s.stale||[]).length?s.stale.length+" shards of a newer release":null);
  for(const x of s.warnings||[])kvAdd(kv,"Warning",x);
  const sel=$("#ctmo");sel.value=o.mode;sel.options[0].disabled=!(o.available||[]).includes("full");$("#ctmh").textContent=o.default?"default "+o.default.replace("_"," "):"";
- V("ctb",s.config.base_url);$("#cta").checked=s.config.auto_update;$("#ctx").checked=s.config.auto_fetch}).catch(()=>{});
+ V("ctb",ct.config.base_url||"");$("#cta").checked=!!ct.config.auto_update;$("#ctx").checked=!!ct.config.auto_fetch}).catch(()=>{});
 $("#ctmo").onchange=e=>act("catalog/mode/set",{mode:e.target.value}).then(r=>{ctMsg("mode "+r.mode.replace("_"," ")+(r.freed?", "+KB(r.freed)+" freed, "+r.kept.length+" definitions kept":""));if(!ctSelf()&&r.wants&&r.wants.bank)ctSerial(()=>ctWants(r)).catch(x=>ctMsg(x.message)).then(ctLoad);else ctLoad()},ctLoad);
 // With daily updates on, opening the tab installs the mirror's newer
 // release (and, with fetching on, the definitions it has for new devices);
@@ -39,7 +43,11 @@ $("#ctmo").onchange=e=>act("catalog/mode/set",{mode:e.target.value}).then(r=>{ct
 onTab.catalog=()=>{ui("defs",1).then(dfTab).catch(()=>{});return ctLoad().then(()=>{if(ct.config.auto_update&&!ctSelf())ctSerial(async()=>{const m=await ctNewer(1);if(m){if(ct.config.auto_fetch)await ctGo(()=>ctMiss(),0);ctMsg(ctTxt(m))}}).catch(e=>ctMsg(e.message)).then(ctLoad)})};
 $("#cts").onclick=()=>act("catalog/config",{base_url:V("ctb"),auto_update:$("#cta").checked,auto_fetch:$("#ctx").checked}).then(ctLoad).catch(()=>{});
 const ctMsg=m=>$("#ctm").textContent=m,ctSay=m=>{ctMsg(m);toast(m)},ctTxt=m=>"catalog updated to "+m.catalog_date+"."+m.catalog_serial;
-async function ctGet(n){if(!ct.config.base_url)ct=await call("catalog/status");const r=await fetch(ct.config.base_url+"/"+n,{cache:"no-cache"});if(!r.ok)throw new Error(n+": HTTP "+r.status);return new Uint8Array(await r.arrayBuffer())}
+async function ctGet(n){if(!ct.config.base_url)ct=await ctStatus();const r=await fetch(ct.config.base_url+"/"+n,{cache:"no-cache"});if(!r.ok)throw new Error(n+": HTTP "+r.status);return new Uint8Array(await r.arrayBuffer())}
+// The hub's catalog status for an action: one without a catalog store
+// (`unavailable`; an older firmware's answer has no `config`) stops it
+// with the reason.
+const ctNone=s=>s.unavailable||!s.config?Error("no catalog on this hub"+(s.unavailable?": "+s.unavailable:"")):null,ctStatus=()=>call("catalog/status").then(s=>{const e=ctNone(s);if(e)throw e;return s});
 // Chunked upload (resumable: `from` = the hub's `upload.written`), then commit.
 // Once more from the start when the hub lost the upload to resume, or, 30 s
 // later, when another target's upload (another client) made it busy.
@@ -53,7 +61,7 @@ let ctQ=Promise.resolve();const ctSerial=f=>ctQ=ctQ.catch(()=>{}).then(f);
 async function ctShards(sh){for(const n of sh||[]){const h=n.toString(16).padStart(2,"0");ctMsg("shard "+h+"…");const r=await ctPut("shard",await ctGet("shard-"+h+".cbor"),{shard:n});ctMsg("shard "+h+": "+(r.definitions.join(", ")||"nothing new"))}}
 // Shards with a definition for device id (no id: for every device without
 // one, and those a newer release changed).
-const ctMiss=async id=>{ct=await call("catalog/status");return[...new Set((ct.missing||[]).filter(x=>!id||x.device==id).flatMap(x=>x.shards).concat(id?[]:ct.stale||[]))]};
+const ctMiss=async id=>{ct=await ctStatus();return[...new Set((ct.missing||[]).filter(x=>!id||x.device==id).flatMap(x=>x.shards).concat(id?[]:ct.stale||[]))]};
 // Installs what s (a status or a manifest commit) wants: bank, web tools;
 // an interrupted upload of one (s.upload) first, where it stopped. The
 // number installed. Files that failed in this page (by SHA-256: a bank is
@@ -73,7 +81,7 @@ const ctVer=u=>{for(let i=1;i<u.length-10;i++)if((u[i-1]&224)==160&&u[i]==0&&u[i
 // of it (an interrupted install continues). The manifest installed or
 // completed, else 0; an older or the same manifest is not sent. auto: an
 // automatic run (ctWants).
-async function ctNewer(auto){const s=ct=await call("catalog/status"),o=(s.manifest||{}).version||0,u=await ctGet("manifest.cose"),v=ctVer(u);let m;
+async function ctNewer(auto){const s=ct=await ctStatus(),o=(s.manifest||{}).version||0,u=await ctGet("manifest.cose"),v=ctVer(u);let m;
  if(v<o)return 0;
  if(v!=o){ctMsg("manifest…");m=await ctPut("manifest",u).catch(e=>{if(v)throw e});if(!m||m.version<o)return 0;if(m.version>o){await ctWants(m,auto);return m}}
  return await ctWants(m?await call("catalog/status"):s,auto)&&s.manifest}
@@ -103,5 +111,5 @@ $("#ctq").onchange=()=>call("definitions/list",{query:V("ctq"),limit:30}).then(r
  if(r.total>r.items.length)ul.append(el("li",{class:"mut"},(r.total-r.items.length)+" more"))}).catch(()=>{});
 // A new device without a definition: its shards when fetching is on (and
 // the mirror's newer release first with daily updates on).
-function ctEv(e){if(e.topic=="definition_needed")ctSerial(async()=>{ct=await call("catalog/status");if(ct.config.auto_fetch&&!ctSelf())await ctGo(()=>ctMiss(e.device),ct.config.auto_update,1)}).catch(x=>ctMsg(x.message));if($("#ctl").offsetParent)ctLoad()}
+function ctEv(e){if(e.topic=="definition_needed")ctSerial(async()=>{ct=await ctStatus();if(ct.config.auto_fetch&&!ctSelf())await ctGo(()=>ctMiss(e.device),ct.config.auto_update,1)}).catch(x=>ctMsg(x.message));if($("#ctl").offsetParent)ctLoad()}
 </script>
