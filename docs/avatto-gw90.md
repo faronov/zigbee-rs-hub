@@ -241,6 +241,10 @@ its settings and its LittleFS; the hub starts with blank `nvs` and
 full image is padded to 16 MB, so even a write without the erase leaves
 nothing of the stock firmware behind.
 
+**Not through the stock firmware's update page:** it takes the
+`-app.bin` but keeps the stock table, and the hub then runs without its
+data ([only the app installed](#only-the-app-installed-the-stock-firmwares-update-page)).
+
 ## 4. First boot
 
 Open the console at 115 200 Bd (`screen PORT 115200`, `picocom -b 115200
@@ -283,31 +287,33 @@ comes up on its own. Settings › Migration imports a Z2M/ZHA backup (names
 and settings of the devices); add the hub to Home Assistant (the
 zigbee-rs-hub integration, same address and token).
 
-### The Catalog tab says "none"
+### Only the app installed (the stock firmware's update page)
 
-The catalog lives in the first 1 920 KiB of `hubdata`, mapped when the hub
-starts. Without it the Catalog tab shows `Catalog: none: <reason>` (its
-controls off), `hub` on the console a line `catalog: !!! none: <reason>`,
-`hub/system` `app.catalog_unavailable`, and the boot log `catalog: none:
-<reason>` (or `catalog: unavailable: <reason>` once the app started).
-The reasons:
+Uploading `zrh-gw90-<version>-app.bin` through the stock firmware's own
+firmware update (or writing it alone over USB) starts the hub from the
+stock table's `app1`: Zigbee, Ethernet and Wi-Fi work, but that table has
+no `hubdata` and no updater. The boot log says
 
-- `hubdata not used: the partition table is not this board's (Foreign)
-  …`: the hub runs on another table, the stock one: the app alone was
-  written (`-app.bin` through the stock firmware's own update page, or
-  at an app offset of the stock table). That table has no `hubdata`, so
-  the hub's data stay in RAM as well (`hub`: `store: !!! RAM only`, lost
-  at every restart) and the updater is missing. The boot report says
-  `table Foreign`. Install the full image (section 3), after a backup.
-- `hubdata mmap (…): ESP_ERR_…; largest free data mapping … KiB`: the
-  window did not fit the classic ESP32's 4 MB of flash data mappings next
-  to the app's constants; `window … beyond hubdata`: a `hubdata` smaller
-  than this table's. Please report it with the boot log.
-- `store: esp_partition: …`: the flash refused an erase or a write in
-  the catalog's areas. Please report it with the boot log.
+```text
+flash 16384 KiB, table Foreign, running app1 @0x610000, …
+hubdata: none (the hub's data stay in RAM)
+hubdata: the partition table is not this board's (Foreign; only the app installed?): do the erase install of the release's full image (firmware/gw90/partitions.csv); the hub's data stay in RAM
+catalog: none: hubdata not used: …
+```
 
-The rest of the hub works without the catalog: the definitions built
-into the firmware and your own still apply.
+and the hub runs without its data region: **the devices, their names and
+settings and the automations are lost at every restart**, the catalog is
+off (the Catalog tab says `Catalog: none: hubdata not used: …`), and the
+web UI shows a red banner saying so (`hub/system` `storage.warning`;
+`hub` on the console: `store: !!! RAM only`, `catalog: !!! none`).
+Fix: back up (step 1; your Z2M/ZHA backup or the hub's
+Settings › Backup for the devices' names), then do the erase install of
+the full image (step 3). The radio's network stays on the CC2652P.
+
+Other reasons the Catalog tab can give on the right table (`hubdata mmap
+(…)`, `window … beyond hubdata`, `store: esp_partition: …`) mean the
+flash mapping or the flash itself failed: please report them with the
+boot log.
 
 ## Updates
 
@@ -383,4 +389,4 @@ and network names removed:
 7. The catalog: the boot log's `catalog:` lines, the `catalog:` line of
    `hub`, and the Catalog tab after **Update now** (the bank and the web
    tools installed, or the reason it has none: see
-   [The Catalog tab says "none"](#the-catalog-tab-says-none)).
+   [only the app installed](#only-the-app-installed-the-stock-firmwares-update-page)).

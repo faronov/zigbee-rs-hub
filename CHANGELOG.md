@@ -40,15 +40,23 @@ install instructions and the list of merged pull requests. A pre-release
 
 ### Fixed
 
-- **A hub without its catalog store says why** instead of a broken Catalog
-  tab (`Cannot read properties of undefined (reading 'base_url')` on
-  Update now, seen on the GW90-TI's first run): `catalog/status` then has
-  `unavailable` with the reason (the data region not in use, as on a table
-  that is not the board's; the flash mapping failed, with the ESP-IDF error
-  and the largest free mapping; the store did not open), the other
-  `catalog/` requests are refused with it, `hub/system` has it
-  (`app.catalog_unavailable`), the console's `hub` a `catalog:` line, and
-  the tab shows the reason with its controls off.
+- **Only the app installed, without the board's table** (seen on the
+  GW90-TI: `-app.bin` uploaded through the stock firmware's update page,
+  so the hub ran from the stock table's `app1`): the hub ran with its data
+  in RAM and no catalog, and the only sign was a broken Catalog tab
+  (`Cannot read properties of undefined (reading 'base_url')` on Update
+  now). The lite edition's images (and `zrh-zbbp`, `zrh-gw90`) now show a
+  red banner in the web UI, "The hub's data … are in RAM only and lost at
+  every restart: the partition table is not this board's … do the erase
+  install" (`hub/system` `storage.warning`), and the Settings › System
+  store row says why.
+- **A hub without its catalog store says why**: `catalog/status` then has
+  `unavailable` with the reason (the data region not in use; the flash
+  mapping failed, with the ESP-IDF error and the largest free mapping; the
+  store did not open), the other `catalog/` requests are refused with it,
+  `hub/system` has it (`app.catalog_unavailable`), the console's `hub` a
+  `catalog:` line, and the Catalog tab shows the reason with its controls
+  off instead of a TypeError.
 
 ## 0.6.0 (2026-12-05)
 

@@ -1547,6 +1547,25 @@ const DIFF="shard 44: SHA-256 differs from the installed manifest",BANK=["get ba
         assert!(node(&js, ""), "catalog update checks failed");
     }
 
+    /// The banner of a hub whose data region is not in use (`hub/system`
+    /// `storage.warning`, as with only the app installed on another table).
+    #[test]
+    fn ram_only_banner_follows_the_storage_warning() {
+        let page = include_str!("../web/index.html");
+        let f = page.lines().find(|l| l.starts_with("function rmBan(")).expect("rmBan");
+        assert!(page.contains("rmBan(s.storage)") && page.contains("id=\"rmban\""));
+        let js = format!(
+            r#"const eq=(a,b)=>{{if(a!==b)throw new Error(a+" != "+b)}};
+const b={{textContent:"",h:true,classList:{{toggle(c,on){{b.h=on}}}}}},$=()=>b;
+{f}
+const w="The hub's data (devices, their names and settings, automations) are in RAM only and lost at every restart: the partition table is not this board's (Foreign)";
+rmBan({{partition:"hubdata",in_use:false,ram_only:"x",warning:w}});eq(b.h,false);eq(b.textContent,w);
+rmBan({{partition:"hubdata",in_use:true,ram_only:null,warning:null}});eq(b.h,true);
+rmBan(undefined);eq(b.h,true);"#
+        );
+        assert!(node(&js, ""), "RAM-only banner");
+    }
+
     /// The Catalog tab of a hub without its catalog store (`catalog/status`
     /// `unavailable`; an older firmware's answer without `config`): the
     /// reason shown, the controls off, no TypeError in the tab, Update now

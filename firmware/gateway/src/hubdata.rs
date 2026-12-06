@@ -71,7 +71,7 @@ pub fn boot() -> bool {
     let why = match (verdict, size()) {
         (Verdict::Ok(l), Some(n)) if l == want && n >= least => None,
         (Verdict::Ok(l), n) if l == want => Some(format!("no hubdata partition of {} KiB ({n:?})", least / 1024)),
-        (v, _) => Some(format!("the partition table is not this board's ({v:?}): install the release's full image ({csv})")),
+        (v, _) => Some(format!("the partition table is not this board's ({v:?}; only the app installed?): do the erase install of the release's full image ({csv})")),
     };
     match &why {
         None => info!("hubdata: {} KiB, the hub's data", size().unwrap_or(0) / 1024),
@@ -123,13 +123,16 @@ pub fn ota_store() -> Option<Region> {
     (area.size > 0).then(|| Region::find(LABEL, OFFSET + area.offset, area.size)).flatten()
 }
 
-/// `hub/system` `storage`.
+/// `hub/system` `storage`; `warning` (the web UI's banner) while the
+/// hub's data are in RAM.
 pub fn status_json() -> J {
+    let why = ram_only_reason();
     json!({
         "partition": "hubdata",
         "size": size(),
         "in_use": in_use(),
-        "ram_only": ram_only_reason(),
+        "warning": why.as_ref().map(|w| format!("The hub's data (devices, their names and settings, automations) are in RAM only and lost at every restart: {w}")),
+        "ram_only": why,
     })
 }
 
