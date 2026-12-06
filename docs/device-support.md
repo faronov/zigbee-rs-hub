@@ -2710,6 +2710,8 @@ JSON text frames, modelled on Home Assistant's WebSocket API so that HA-side
 code feels familiar:
 
 ```jsonc
+{"type": "auth_required", "hub": "…", "api_version": "1.12",    // from the hub first;
+ "link": {"press": "hold the hub's button for 3–10 s …", "window_s": 60}}  // `link` (1.12): it has a link button
 {"type": "auth", "token": "…"}                                  // first frame
 {"type": "auth_ok", "hub": "zrs-hub-7cdfa1", "api_version": "1.0",
  "zdef_versions": [1], "features": ["expr-v1", "tuya", "gp", "struct.zcl_tagged"]}
@@ -2833,7 +2835,10 @@ code feels familiar:
   `unavailable` (a hub without its catalog store says why; its other
   `catalog/` requests and `definitions/fetch` are `unsupported` with the
   reason), `hub/system` `app.catalog_unavailable` and `storage.warning`
-  (the hub's data in RAM only).
+  (the hub's data in RAM only). 1.12 added the link button: `hub/link/start`,
+  the one request a client may send before `auth` (14.6: the API token
+  once someone at the hub holds its button), and `link` in
+  `auth_required`.
 - Subscriptions first deliver a **snapshot** (all devices/entities/states with
   the current `seq`), then deltas with increasing `seq`, so a client never
   misses a change between "list" and "subscribe".
@@ -3216,6 +3221,7 @@ in the network log as `ncp_reset` (`network/events`, event
 | `hub/developer/set` | `enabled` (bool) | `developer_mode`: kept in the host store (`cfg/dev`) and in `hub/info` (`developer_mode`), announced as `hub_updated` {`developer_mode`} (topic `network`), in images with the ZCL console (14.7) only; the others answer `unsupported` and have no field. While it is on the web UI shows its developer tools (the ZCL console tab) and the HTTP server serves their modules (`/ui/<build>/zcl.js`, else 403); the developer edition (devtools, `edition` in `hub/info`) has them always. It only controls the UI: the console's API (`zcl/*`, `tuya/send`, topic `frames`) follows the image's feature, not this switch — the API token already grants full control, and Home Assistant services may use it |
 | `hub/wifi/set` | `ssid` (1–32 bytes), `password` (empty or 8–63) | `stored`, `reconnecting`: kept in NVS, the station reconnects with them (the connection to the hub drops) |
 | `hub/token/rotate` | — | `token`: the new API token (persisted); sessions already authenticated stay, new ones need it |
+| `hub/link/start` | — (sent **before** `auth`, on a connection the hub accepted from the LAN; the ESP hubs close any connection through their open setup access point before `auth_required`) | API 1.12, the link button: answered once someone at the hub holds its button for 3–10 s (the S3's BOOT button; `link confirm` on the USB console) within `window_s` (60): `token`, the API token (the client then sends `auth` with it). One request waits at a time and one hold answers it. Errors: `unsupported` (no button: the Linux hub; `auth_required` has no `link` then), `timeout` (nobody held the button in time), `busy` (this connection waits already), `conflict` (another connection asked while one waited, or one was voided: none counts for a window; a request made during the hold, or with a setup page's change waiting at the same hold, is voided too). `auth_required` announces the button: `link` {`press` (how, as the client shows it), `window_s`}. Each request and grant is logged. After `auth` the request is not the link's (an unknown request) |
 | `hub/reboot` | — | `rebooting` |
 | `hub/mode/set` | `mode` (`hub`, `bridge`) | `mode`, `rebooting`: persisted boot mode, then a reboot |
 | `hub/radio` | — | API 1.8 (`docs/remote-radio.md`; images with the feature `remote-radio`: the Thread BR and Dongle Max images, not the SLZB-06's, where it and `hub/radio/set` answer `unsupported` and `maintenance` has no `radio`): `running` {`radio` (`local` or `tcp://host:port`), `backend`, on a remote radio also the link as in `network/info`}, `configured` (the setting for the next boot: {`radio`, `backend` (`auto`, `ezsp`, `zrhp`), `baud` (the bridge's UART rate or null), `detected` (for `auto`: what answered when it was set)}; null where the hub has only its own radio), `restart_required`, `backends` (what this image runs on a remote radio: `zrhp`; also `ezsp` in the Dongle Max image; `znp` in builds with the ZNP backend, in no image yet), `default_port` (6638) |

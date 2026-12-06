@@ -30,6 +30,8 @@ zigbee-rs-hub gateway console:\r
                        devices, store\r
   permit [s]           open joining for s seconds (default 180, 0 closes)\r
   token                the API token (WebSocket API, web UI, Home Assistant)\r
+  link confirm         give the API token to the client waiting for it\r
+                       (hub/link/start; as the button held 3-10 s)\r
 ";
 #[cfg(feature = "files")]
 const HELP_FILES: &str = "\
@@ -237,6 +239,9 @@ fn info_text() -> String {
 fn net_text() -> String {
     let n = net::STATE.lock().unwrap().clone();
     let mut s = format!("ethernet: {}\r\nwifi: {}\r\n", n.eth, n.wifi);
+    for ip in [&n.eth_ip, &n.wifi_ip].into_iter().filter(|ip| !ip.is_empty()) {
+        s += &format!("web UI: http://{ip}/{}\r\n", zrh_espapp::names::url().map(|u| format!(" or {u}")).unwrap_or_default());
+    }
     if let Some((ssid, ip)) = n.setup_ap {
         s += &format!("setup access point: {ssid} (open), page http://{ip}/\r\n");
     }
@@ -305,6 +310,13 @@ fn command(words: &[&str]) -> String {
         ["wifi", "set", ssid, rest @ ..] => stored(net::configure(ssid, &rest.join(" ")), "stored; used now"),
         ["wifi", "clear"] => stored(net::clear(), "Wi-Fi credentials removed"),
         ["setup"] => setup_text(),
+        ["link", "confirm"] => {
+            if zrh_espapp::setup::link_confirm() {
+                "the waiting client gets the API token\r\n".into()
+            } else {
+                "nothing to confirm (no client waits for the API token, or two asked at once)\r\n".into()
+            }
+        }
         ["setup", "confirm"] => match zrh_espapp::setup::press(0) {
             Some(what) => format!("confirmed: {what}, applied now\r\n"),
             None => "nothing to confirm (no setup page's change waits, or two requests voided each other)\r\n".into(),

@@ -7,9 +7,14 @@ h1{font-size:1.3em}section{background:#fff;border-radius:8px;padding:.8em 1em;ma
 input,select,button{font:inherit;padding:.45em;margin:.2em 0;box-sizing:border-box;width:100%}
 button{background:#1565c0;color:#fff;border:0;border-radius:6px}button.s{background:#666}
 .m{color:#666;font-size:.9em}.w{background:#fff3cd;padding:.5em;border-radius:6px}code{word-break:break-all}
+#hold{border:2px solid #1565c0}#ok{border:2px solid #2e7d32}#cd{font-size:1.6em;font-weight:600;margin:.2em 0}
 </style></head><body>
 <h1 id="t">Hub setup</h1>
 <p class="m" id="n"></p>
+<section id="ok" hidden><b>The hub is online</b><p id="okt"></p><input id="u" readonly><button id="cp">Copy the address</button><p class="m" id="okm"></p></section>
+<section id="hold" hidden><b>Now confirm it at the hub</b><p id="ht"></p><p id="cd"></p>
+<p class="m">This setup network is open, so a change counts only once someone at the hub confirms it. A short press does not (it lets Zigbee devices join).</p></section>
+<p id="msg" class="w" hidden></p>
 <p class="w">This setup network is open (no password): what crosses it, the Wi-Fi password you type here included, can be read by anyone nearby, as on any open setup network. Set the hub up close to it and briefly: the network closes once the hub is online.</p>
 <section><b>Wi-Fi</b>
 <select id="l"><option value="">network…</option></select><input id="i" placeholder="network name" maxlength="32">
@@ -18,27 +23,40 @@ button{background:#1565c0;color:#fff;border:0;border-radius:6px}button.s{backgro
 <button id="sc" class="s">Scan again</button></section>
 <section id="es" hidden><b>Ethernet only</b><p class="m">No Wi-Fi: the hub waits for its network cable and this setup network stays closed (console <code>setup on</code> opens it again).</p>
 <button id="eo" class="s">Keep Ethernet only</button></section>
-<p class="m">Each change waits for a confirmation on the hub: hold its button for 3–10 s when this page asks (a short press opens joining instead), or type <code>setup confirm</code> on its USB console; the hold applies exactly the change this page sent. The API token never crosses this network: read it on the hub's USB console (<code>token</code>, also the web flasher's console) or ask whoever set the hub up.</p>
-<p id="msg" class="w" hidden></p>
+<p class="m">Each change waits for a confirmation at the hub: hold its button for 3–10 s when this page asks, or type <code>setup confirm</code> on its USB console; the hold applies exactly the change this page sent. The API token never crosses this network: the web UI on your network gets it with the hub's button, or read it on the hub's USB console (<code>token</code>).</p>
 <script>
 "use strict";
 const $=s=>document.querySelector(s),S=[...crypto.getRandomValues(new Uint8Array(8))].map(b=>b.toString(16).padStart(2,"0")).join("");
-let st={},want=null,wantAt=0,warned=0;
+let st={},want=null,wantAt=0,warned=0,left=0,net=null,lost=0,closes=0,sent=0;
 const say=t=>{$("#msg").hidden=!t;$("#msg").textContent=t||""};
+const mmss=s=>Math.floor(s/60)+":"+String(s%60).padStart(2,"0");
 const post=(u,b)=>fetch(u,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(Object.assign({s:S},b||{}))}).then(r=>r.json().then(j=>{if(!r.ok)throw Error(j.error||r.status);return j}));
+// The hold box (a change waits: what to do, the time left) and the hub's new address, kept once the setup network is gone.
+function render(){$("#hold").hidden=!want;$("#ok").hidden=!net;
+ if(want){$("#ht").textContent="Press and hold "+(st.press||"the hub's button")+" for 3 seconds (up to 10), then release it"+(st.led?": "+st.led:"")+". Or type setup confirm on its USB console.";$("#cd").textContent=mmss(left)+" left"}
+ if(net){const c=Math.max(0,Math.ceil((closes-Date.now())/1e3));$("#okt").textContent="It is on "+net.ssid+" at";$("#u").value="http://"+net.ip+"/";
+  $("#okm").textContent=(net.host?"or http://"+net.host+"/ where your device finds .local names. ":"")+"Join "+net.ssid+" again and open it"+(lost?": this setup network has closed.":closes?": this setup network closes in "+mmss(c)+".":".")}}
 function show(){const e=st.eth||{},w=st.wifi||{};$("#t").textContent=(st.board||"Hub")+" setup";
  $("#n").textContent=[st.version,"Ethernet: "+(e.state||"-")+(e.ip?" "+e.ip:""),"Wi-Fi: "+(w.state||"-")+(w.ip?" "+w.ip:"")].filter(Boolean).join(" · ");
  $("#es").hidden=!st.ethernet;const l=$("#l"),v=l.value;l.length=1;for(const[n,r,o]of(st.networks||[]).sort((a,b)=>b[1]-a[1]))l.add(new Option(n+" ("+r+" dBm"+(o?", open":"")+")",n));l.value=v;
- if(w.ip&&w.state&&w.state.startsWith("up"))say("The hub is on "+(w.ssid||"Wi-Fi")+" at http://"+w.ip+" (this setup network closes in a minute): join your own network and open that address.")}
-function poll(){fetch("/setup/state?s="+S,{cache:"no-store"}).then(r=>r.json()).then(j=>{st=j;show();const p=j.proof;
- if(want&&p=="done"){say(j.error?"The hub could not apply it: "+j.error:want);want=null}else if(want&&p=="conflict"){want=null;say("Another request reached the hub while yours waited, so none counts: wait two minutes, then try again.")}
+ if(w.ip&&w.state&&w.state.startsWith("up")){net={ssid:w.ssid||"Wi-Fi",ip:w.ip,host:st.host};sent=0}
+ if(st.closes_s!=null)closes=Date.now()+st.closes_s*1e3;
+ if(sent&&!net&&Date.now()-sent>45e3){sent=0;say("The hub is not on "+(w.ssid||"that network")+" yet ("+(w.state||"-")+"): check the name and the password, and send them again.")}
+ render()}
+function poll(){fetch("/setup/state?s="+S,{cache:"no-store"}).then(r=>r.json()).then(j=>{st=j;lost=0;const p=j.proof;if(p=="waiting"&&j.left_s!=null)left=j.left_s;show();
+ if(want&&p=="done"){say(j.error?"The hub could not apply it: "+j.error:want);if(!j.error&&want.startsWith("Saved"))sent=Date.now();want=null}else if(want&&p=="conflict"){want=null;say("Another request reached the hub while yours waited, so none counts: wait two minutes, then try again.")}
  else if(want&&p!="waiting"&&Date.now()-wantAt>5e3){want=null;say("No confirmation within two minutes: try again.")}
- else if(!want&&p=="other"&&!warned){warned=1;say("Another device on this setup network asked the hub for a change: do not hold its button for it.")}}).catch(()=>{}).finally(()=>setTimeout(poll,2000))}
+ else if(!want&&p=="other"&&!warned){warned=1;say("Another device on this setup network asked the hub for a change: do not hold its button for it.")}
+ render()}).catch(()=>{if(net)lost=1;render()}).finally(()=>setTimeout(poll,2000))}
 // The change goes with the request for the hub's confirmation (its button held 3-10 s, or `setup confirm` on its USB console), which applies exactly it.
-function ask(change,done){post("/setup/confirm",change).then(j=>{if(j.proof=="conflict")return say("Another device on this setup network asked at the same time, so none counts: try again in two minutes.");want=done;wantAt=Date.now();say("Now hold "+(st.press||"the hub's button")+" for 3–10 s, then release (or type setup confirm on its USB console).")}).catch(e=>say(e.message))}
+function ask(change,done){post("/setup/confirm",change).then(j=>{if(j.proof=="conflict")return say("Another device on this setup network asked at the same time, so none counts: try again in two minutes.");want=done;wantAt=Date.now();left=120;say("");render()}).catch(e=>say(e.message))}
 $("#l").onchange=()=>{if($("#l").value)$("#i").value=$("#l").value};
 $("#sc").onclick=()=>post("/setup/scan").then(j=>say(j.retry_s?"The next scan in "+j.retry_s+" s.":"Scanning…")).catch(e=>say(e.message));
-$("#sv").onclick=()=>{const ssid=$("#i").value.trim();if(!ssid)return say("Choose or type a network name.");ask({wifi:{ssid,pass:$("#p").value}},"Saved: the hub connects to "+ssid+"…")};
+$("#sv").onclick=()=>{const ssid=$("#i").value.trim();if(!ssid)return say("Choose or type a network name.");const ap=(st.wifi||{}).setup_ap;
+ ask({wifi:{ssid,pass:$("#p").value}},"Saved: the hub connects to "+ssid+". Its address shows here once it is on it (in a minute)"+(st.host?"; it also answers as http://"+st.host+"/":"")+". If your phone leaves this setup network meanwhile, join "+(ap?ap.ssid:"it")+" again to see it.")};
 $("#eo").onclick=()=>ask({ethernet:true},"Ethernet only: this setup network closes now.");
+// Copied from the field: the clipboard API needs HTTPS.
+$("#cp").onclick=()=>{const u=$("#u");u.select();try{document.execCommand("copy");say("Copied: "+u.value)}catch{say("Select the address and copy it.")}};
+setInterval(()=>{if(left>0)left--;render()},1000);
 poll();
 </script></body></html>

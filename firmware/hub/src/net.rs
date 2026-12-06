@@ -12,10 +12,16 @@
 //! `zrh-thread-br-XXXX` with the setup page (Wi-Fi credentials, sent with
 //! the request for a confirmation that applies exactly them: the S3's BOOT
 //! button held 3–10 s, or `setup confirm` on the console; never the API
-//! token), next to the station; it closes a minute after the station got
-//! an address. The network thread applies a confirmed change
-//! (`zrh_espapp::setup::apply_confirmed`).
+//! token) and its captive portal, next to the station; it closes a minute
+//! after the station got an address, two after the page's change (the
+//! page shows the new address meanwhile). The network thread applies a
+//! confirmed change (`zrh_espapp::setup::apply_confirmed`).
 //! Not in the wrong-image mode (no app, no page).
+//!
+//! The BOOT button held 3–10 s also answers the link button's request
+//! (`hub/link/start` from the LAN: the client gets the API token;
+//! `zrh_espapp::setup::hold`). Between its turns the thread answers DNS
+//! (`zrh_espapp::names`: the captive DNS, `zrh-thread-br-xxxx.local`).
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -23,6 +29,7 @@ use std::time::{Duration, Instant};
 use embedded_svc::wifi::{AuthMethod, ClientConfiguration, Configuration};
 use esp_idf_svc::eventloop::EspSystemEventLoop;
 use esp_idf_svc::hal::modem::Modem;
+use esp_idf_svc::handle::RawHandle;
 use esp_idf_svc::http::server::EspHttpServer;
 use esp_idf_svc::sys::{self, EspError, esp};
 use esp_idf_svc::wifi::EspWifi;
@@ -52,7 +59,7 @@ const CONNECT_RETRY_AP: Duration = Duration::from_secs(30);
 const SCAN_AFTER_CONNECT: Duration = Duration::from_secs(12);
 
 /// The S3's BOOT button (GPIO0, pulled up, low while pressed): the setup
-/// page's press.
+/// page's and the link button's hold.
 const BUTTON: sys::gpio_num_t = 0;
 
 /// Store new credentials and use them now: reconnect, or start the
@@ -166,6 +173,12 @@ struct Wifi {
 }
 
 fn run(app: Option<App>, modem: Modem<'static>, on_up: Box<dyn Fn(bool) + Send>) -> Result<(), EspError> {
+    zrh_espapp::names::init("thread-br");
+    unsafe {
+        sys::gpio_reset_pin(BUTTON);
+        sys::gpio_set_direction(BUTTON, sys::gpio_mode_t_GPIO_MODE_INPUT);
+        sys::gpio_set_pull_mode(BUTTON, sys::gpio_pull_mode_t_GPIO_PULLUP_ONLY);
+    }
     let creds = mode::get_str("wifi_ssid").map(|s| (s, mode::get_str("wifi_pass").unwrap_or_default()));
     let mut w = Wifi {
         ap: ApPolicy::new(app.is_none() || !zrh_espapp::setup::available()),
@@ -184,25 +197,23 @@ fn run(app: Option<App>, modem: Modem<'static>, on_up: Box<dyn Fn(bool) + Send>)
     };
     loop {
         w.tick()?;
-        // The BOOT button every 50 ms while the access point is open: held
-        // 3-10 s it confirms the setup page's change (`gesture`; a short
-        // press does nothing here, as before).
+        // The BOOT button every 50 ms: held 3-10 s it confirms the setup
+        // page's change or a request for the API token (`gesture`; a short
+        // press does nothing here, as before). DNS meanwhile.
         for _ in 0..10 {
-            if w.ap_open {
-                let down = unsafe { sys::gpio_get_level(BUTTON) } == 0;
-                match (down, w.down_since) {
-                    (true, None) => w.down_since = Some(Instant::now()),
-                    (false, Some(since)) => {
-                        w.down_since = None;
-                        let ms = since.elapsed().as_millis() as u64;
-                        if gesture(ms) == Gesture::SetupConfirm && zrh_espapp::setup::press(ms).is_none() {
-                            info!("setup: BOOT held for {ms} ms: no setup page's change waits for a confirmation");
-                        }
+            let down = unsafe { sys::gpio_get_level(BUTTON) } == 0;
+            match (down, w.down_since) {
+                (true, None) => w.down_since = Some(Instant::now()),
+                (false, Some(since)) => {
+                    w.down_since = None;
+                    let ms = since.elapsed().as_millis() as u64;
+                    if gesture(ms) == Gesture::SetupConfirm && zrh_espapp::setup::hold(ms) == zrh_espapp::setup::Hold::Nothing {
+                        info!("BOOT held for {ms} ms: nothing waits for a confirmation (setup page, API token)");
                     }
-                    _ => {}
                 }
+                _ => {}
             }
-            std::thread::sleep(Duration::from_millis(50));
+            zrh_espapp::names::wait(Duration::from_millis(50));
         }
     }
 }
@@ -213,6 +224,8 @@ impl Wifi {
         if self.wifi.is_none() {
             let Some(modem) = self.modem.take() else { return Err(EspError::from_infallible::<{ sys::ESP_FAIL }>()) };
             let mut wifi = EspWifi::new(modem, self.sys_loop.clone(), mode::partition())?;
+            // The DHCP client sends the hub's name (`zrh-thread-br-xxxx`).
+            zrh_espapp::names::set_hostname(wifi.sta_netif().handle());
             wifi.set_configuration(conf)?;
             wifi.start()?;
             // The hub is mains powered: modem sleep (the default) holds frames
@@ -257,7 +270,9 @@ impl Wifi {
     }
 
     fn tick(&mut self) -> Result<(), EspError> {
-        zrh_espapp::setup::apply_confirmed();
+        if zrh_espapp::setup::apply_confirmed() {
+            self.ap.page_change();
+        }
         if let Some(creds) = SWITCH.lock().unwrap().take() {
             self.creds = creds;
             self.tried = None;
@@ -280,6 +295,10 @@ impl Wifi {
             ApAction::Close => self.close_ap(),
             ApAction::Keep => {}
         }
+        zrh_espapp::setup::closes_in(self.ap.closes_in(now_ms()));
+        // The hub's `.local` name while the station has an address.
+        let lan = self.wifi.as_ref().filter(|_| self.up).and_then(|w| w.sta_netif().get_ip_info().ok());
+        zrh_espapp::names::lan(&lan.map(|i| (i.ip.octets(), i.subnet.mask.0)).into_iter().collect::<Vec<_>>());
         self.scan();
         let Some((ssid, _)) = self.creds.clone() else { return Ok(()) };
         if self.wifi.is_none() {
@@ -293,6 +312,12 @@ impl Wifi {
             self.up = true;
             *LINK.lock().unwrap() = (ssid.clone(), ip.clone());
             set_state(format!("up, ws://{ip}/api"));
+            let name = zrh_espapp::names::url().map(|u| format!(" or {u}")).unwrap_or_default();
+            if self.ap_open {
+                warn!("setup: the hub is on Wi-Fi {ssid:?} at http://{ip}/{name}: join that network and open it (the setup access point closes soon)");
+            } else {
+                info!("wifi: the hub is at http://{ip}/{name}");
+            }
             (self.on_up)(true);
             self.start_server();
             return Ok(());
@@ -324,11 +349,6 @@ impl Wifi {
             Ok(i) => {
                 zrh_espapp::setup::opened(&self.ap_ssid, i.ip.octets());
                 *SETUP_AP.lock().unwrap() = Some((self.ap_ssid.clone(), i.ip.to_string()));
-                unsafe {
-                    sys::gpio_reset_pin(BUTTON);
-                    sys::gpio_set_direction(BUTTON, sys::gpio_mode_t_GPIO_MODE_INPUT);
-                    sys::gpio_set_pull_mode(BUTTON, sys::gpio_pull_mode_t_GPIO_PULLUP_ONLY);
-                }
                 self.start_server();
             }
             Err(e) => {

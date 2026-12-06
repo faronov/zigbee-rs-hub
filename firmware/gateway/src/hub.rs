@@ -205,6 +205,7 @@ fn start(board: &BoardProfile) -> Option<App> {
         #[cfg(feature = "ota")]
         ota_streams: r.ota_streams,
         platform: Some(Arc::new(platform::Gateway)),
+        link: link_button(board),
         ..Default::default()
     };
     #[allow(unused_mut, unused_assignments)]
@@ -311,11 +312,27 @@ fn start_app(backend: Backend, cfg: AppConfig, catalog: Option<hub_app::CatalogS
 }
 
 /// The setup access point's page (`net`, `zrh_espapp::setup`): its facts.
+/// The link button (`hub/link/start`): the board's button held 3–10 s
+/// (`led`), or the console's `link confirm`; shared with the setup page's
+/// hold (`zrh_espapp::setup::hold`).
+fn link_button(board: &BoardProfile) -> Option<Arc<hub_app::LinkButton>> {
+    let press = if board.button.is_some() {
+        "hold the hub's button for 3–10 s (its LED blinks fast once held long enough), then release it"
+    } else {
+        "type `link confirm` on the hub's USB console"
+    };
+    let b = Arc::new(hub_app::LinkButton::new(press));
+    zrh_espapp::setup::set_link(b.clone());
+    Some(b)
+}
+
 fn setup_page(board: &BoardProfile) {
     let ethernet_only: fn() -> Result<(), String> = || crate::net::set_ethernet_only(true);
     zrh_espapp::setup::init(zrh_espapp::setup::Host {
         board: board.name,
         press: if board.button.is_some() { "the hub's button" } else { "nothing (no button on this board)" },
+        led: (board.button.is_some() && board.led != hub_core::profile::Led::None)
+            .then_some("its LED blinks fast once you have held it long enough: release it then; the LED lights for a second when the hub takes the change"),
         set_wifi: crate::net::configure,
         ethernet_only: (board.ethernet != hub_core::profile::Ethernet::None).then_some(ethernet_only),
         net: || serde_json::json!({"eth": crate::net::eth_info(), "wifi": crate::net::wifi_info()}),

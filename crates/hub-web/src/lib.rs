@@ -23,8 +23,10 @@ pub const INDEX_HTML_GZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/index
 /// through the `/setup/*` requests only (never the API, never the token).
 pub const SETUP_HTML_GZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/setup.html.gz"));
 
-/// Budget of [`SETUP_HTML_GZ`] (it counts in every image).
-pub const SETUP_BUDGET: usize = 2560;
+/// Budget of [`SETUP_HTML_GZ`] (it counts in every image's flash; served
+/// from flash as it is, no RAM): the hold's countdown and the hub's new
+/// address after a Wi-Fi change took it from 2.3 to 3.1 KiB.
+pub const SETUP_BUDGET: usize = 3584;
 
 // Headroom policy: every budget stays a margin above the largest variant
 // (gateway + advanced + OTA), so an ordinary UI change fits without a
@@ -559,7 +561,8 @@ has(gfNote({method:"usb"},{}),"web flasher");
         std::eprintln!("setup page: {} B compressed", SETUP_HTML_GZ.len());
         let js = script(page);
         assert!(!js.contains("/api") && !js.contains("localStorage") && !js.contains("WebSocket"));
-        let urls: Vec<&str> = js.split('"').filter(|t| t.starts_with('/')).collect();
+        // The paths among its strings (not the `/` that ends an address).
+        let urls: Vec<&str> = js.split('"').filter(|t| t.starts_with('/') && t.len() > 1 && !t.contains(' ')).collect();
         assert!(!urls.is_empty() && urls.iter().all(|u| u.starts_with("/setup/")), "{urls:?}");
         for u in ["/setup/confirm", "/setup/scan", "/setup/state?s="] {
             assert!(urls.contains(&u), "{u}");
@@ -573,10 +576,98 @@ has(gfNote({method:"usb"},{}),"web flasher");
         // and the page says so, and that the network is open.
         assert!(!urls.iter().any(|u| u.contains("token")) && !js.contains(".token"));
         assert!(page.contains("This setup network is open (no password)") && page.contains("The API token never crosses this network"));
-        assert!(page.contains("hold its button for 3–10 s"));
+        assert!(page.contains("hold its button for 3–10 s") && js.contains("for 3 seconds (up to 10), then release it"));
         // Every POST carries the page's session.
         assert!(js.contains("JSON.stringify(Object.assign({s:S},b||{}))"));
         assert!(node("new Function(require('fs').readFileSync(0,'utf8'))", &js), "the setup page's script does not parse");
+    }
+
+    /// The setup page's states, run in Node against a stand-in DOM (when
+    /// Node is installed): a change waiting for the hold says what to do
+    /// with the board's button and LED and counts the window down; once the
+    /// station has an address the page shows it (and the `.local` name, and
+    /// when the setup network closes), and keeps it when the setup network
+    /// is gone; a Wi-Fi change that does not come up says so.
+    #[test]
+    fn setup_page_guides_the_hold_and_shows_the_new_address() {
+        let js = script(include_str!("../web/setup.html"));
+        let harness = r##"
+let now=0,T=[],I=[],R=[],posts=[],state={};
+const E={},el=s=>E[s]||(E[s]={hidden:true,textContent:"",value:"",length:1,add(){},select(){this.selected=1}});
+const document={querySelector:el,execCommand:c=>{if(c=="copy")E.copied=el("#u").value}};
+const crypto={getRandomValues:a=>a};
+Date.now=()=>now;
+const setTimeout=(f,d)=>T.push({t:now+d,f}),setInterval=f=>I.push(f);
+const run=ms=>{const e=now+ms;for(;;){const x=T.filter(x=>x.f&&x.t<=e).sort((a,b)=>a.t-b.t)[0];if(!x)break;now=x.t;const f=x.f;x.f=null;f()}now=e};
+const tick=n=>{for(let i=0;i<n;i++){now+=1000;I.forEach(f=>f())}};
+let online=true;
+const fetch=(u,o)=>{R.push(u);if(!online)return Promise.reject(Error("gone"));if(o&&o.method=="POST")posts.push([u,JSON.parse(o.body)]);
+ const j=u=="/setup/confirm"?{proof:"waiting"}:state;return Promise.resolve({ok:true,json:()=>Promise.resolve(j)})};
+const settle=()=>new Promise(r=>setImmediate(r));
+const next=async()=>{await settle();run(2000);await settle();await settle()};
+"##;
+        let checks = r##"
+const eq=(a,b,m)=>{a=JSON.stringify(a);b=JSON.stringify(b);if(a!==b)throw new Error(m+": "+a+" != "+b)};
+(async()=>{
+state={board:"AVATTO GW90-TI",press:"the hub's button",led:"its LED blinks fast once you have held it long enough",host:"zrh-avatto-gw90-ab0c.local",wifi:{state:"not configured",setup_ap:{ssid:"zrh-avatto-gw90-AB0C",ip:"192.168.71.1"}},proof:"none"};
+await next();eq([el("#hold").hidden,el("#t").textContent],[true,"AVATTO GW90-TI setup"],"nothing waits");
+el("#i").value="home";el("#p").value="secret12";el("#sv").onclick();await settle();await settle();
+eq(posts[0],["/setup/confirm",{s:"0000000000000000",wifi:{ssid:"home",pass:"secret12"}}],"the change goes with the request");
+eq(el("#hold").hidden,false,"the hold box");
+if(!/hold the hub's button for 3 seconds \(up to 10\), then release it: its LED blinks fast/.test(el("#ht").textContent))throw Error(el("#ht").textContent);
+eq(el("#cd").textContent,"2:00 left","the window");
+state=Object.assign({},state,{proof:"waiting",left_s:100});await next();eq(el("#cd").textContent,"1:40 left","the hub's time left");
+tick(3);eq(el("#cd").textContent,"1:37 left","counted down");
+// Confirmed: the page waits for the address.
+state=Object.assign({},state,{proof:"done",left_s:undefined,wifi:{state:"connecting to \"home\"",ssid:"home",setup_ap:state.wifi.setup_ap}});await next();
+eq(el("#hold").hidden,true,"the hold box goes");
+if(!/Saved: the hub connects to home.*http:\/\/zrh-avatto-gw90-ab0c.local\/.*join zrh-avatto-gw90-AB0C again/.test(el("#msg").textContent))throw Error(el("#msg").textContent);
+// Up: the address, the name, when the setup network closes.
+state=Object.assign({},state,{proof:"none",closes_s:118,wifi:{state:"up 192.168.1.50",ssid:"home",ip:"192.168.1.50"}});await next();
+eq([el("#ok").hidden,el("#u").value],[false,"http://192.168.1.50/"],"the address");
+if(!/zrh-avatto-gw90-ab0c\.local.*Join home again.*closes in 1:58/.test(el("#okm").textContent))throw Error(el("#okm").textContent);
+el("#cp").onclick();eq(E.copied,"http://192.168.1.50/","copied from the field");
+// The setup network closes: the address stays.
+online=false;await next();
+eq([el("#ok").hidden,el("#u").value],[false,"http://192.168.1.50/"],"kept");
+if(!/has closed/.test(el("#okm").textContent))throw Error(el("#okm").textContent);
+// A change that does not come up: said after 45 s.
+online=true;now=0;T=[];I=[];posts=[];
+})().catch(e=>{console.error(e.message);process.exit(1)});
+"##;
+        assert!(node(&format!("{harness}
+{js}
+{checks}"), ""), "setup page states");
+    }
+
+    /// A Wi-Fi change that does not come up: the page says so after 45 s.
+    #[test]
+    fn setup_page_says_when_the_wifi_does_not_come_up() {
+        let js = script(include_str!("../web/setup.html"));
+        let harness = r##"
+let now=0,T=[],I=[],state={};
+const E={},el=s=>E[s]||(E[s]={hidden:true,textContent:"",value:"",length:1,add(){},select(){}});
+const document={querySelector:el};
+const crypto={getRandomValues:a=>a};
+Date.now=()=>now;
+const setTimeout=(f,d)=>T.push({t:now+d,f}),setInterval=f=>I.push(f);
+const run=ms=>{const e=now+ms;for(;;){const x=T.filter(x=>x.f&&x.t<=e).sort((a,b)=>a.t-b.t)[0];if(!x)break;now=x.t;const f=x.f;x.f=null;f()}now=e};
+const fetch=(u,o)=>Promise.resolve({ok:true,json:()=>Promise.resolve(u=="/setup/confirm"?{proof:"waiting"}:state)});
+const settle=()=>new Promise(r=>setImmediate(r));
+const next=async()=>{await settle();run(2000);await settle();await settle()};
+"##;
+        let checks = r##"
+(async()=>{
+state={press:"the hub's button",wifi:{state:"not configured"},proof:"none"};await next();
+el("#i").value="home";el("#sv").onclick();await settle();await settle();
+state={press:"the hub's button",wifi:{state:"connecting to \"home\"",ssid:"home"},proof:"done"};await next();
+for(let i=0;i<25;i++)await next();
+if(!/not on home yet \(connecting to "home"\): check the name and the password/.test(el("#msg").textContent))throw Error(el("#msg").textContent);
+})().catch(e=>{console.error(e.message);process.exit(1)});
+"##;
+        assert!(node(&format!("{harness}
+{js}
+{checks}"), ""), "a Wi-Fi change that does not come up");
     }
 
     /// The page's and the modules' scripts, minified and not, parse (when
@@ -1349,7 +1440,7 @@ setTimeout(()=>eq(json().enabled,true,"toggled while disconnected"));
         let js = format!(
             "{}\n{}\nfunction onMsg(m,tok){{\n{required}\n if(m.type==\"auth_ok\")authed=true}}\n{}",
             r##"
-let now=0,T=[],W=[],ws,authed=false,retry=1000,drop=0,st,tok=null,login=0;
+let now=0,T=[],W=[],ws,authed=false,retry=1000,drop=0,st,tok=null,login=0,link=null;
 const setTimeout=(f,d)=>T.push({t:now+d,f}),clearTimeout=()=>{};
 const run=ms=>{const e=now+ms;for(;;){const x=T.filter(x=>x.f&&x.t<=e).sort((a,b)=>a.t-b.t)[0];if(!x)break;now=x.t;const f=x.f;x.f=null;f()}now=e};
 const full={classList:{add(){},remove(){},contains:()=>true}},$=()=>full,localStorage={getItem:()=>tok},location={href:"https://ha.local/api/hassio_ingress/abc/#/devices"};
@@ -1368,6 +1459,51 @@ tok="t";connect();msg("auth_required");eq(W[2].sent,[{type:"auth",token:"t"}],"a
 "##
         );
         assert!(node(&js, ""), "token-less sessions");
+    }
+
+    /// The login's link button (API 1.12, run in Node when it is
+    /// installed): shown only when `auth_required` announces one; the
+    /// button opens a session of its own that asks `hub/link/start` before
+    /// `auth`, says how to press and counts down, and on the token stores
+    /// it and connects; a refusal says why and the button works again.
+    #[test]
+    fn the_login_gets_the_token_with_the_hubs_button() {
+        let page = include_str!("../web/index.html");
+        let a = page.find("$(\"#lkb\").onclick=").expect("#lkb");
+        let b = a + page[a..].find("w.onclose=()=>end(").expect("its onclose");
+        let b = b + page[b..].find('\n').unwrap();
+        let m = page.find("function onMsg(m,tok){").expect("onMsg");
+        let required = page[m..].lines().nth(1).unwrap();
+        assert!(page.contains("<button id=\"lkb\">Get the token with the hub's button</button>"));
+        assert!(page.contains("$(\"#lk\").classList.toggle(\"hide\",!link)"), "shown only with a link button");
+        let js = format!(
+            "{}\n{}\nfunction onMsg(m,tok){{\n{required}\n}}\n{}",
+            r##"
+let W=[],I=[],ws,authed=false,link=null,connected=0,stored={};
+const E={},$=s=>E[s]||(E[s]={textContent:"",disabled:false,classList:{add(){},remove(){},toggle(){}}});
+const location={href:"http://hub.lan/"},localStorage={setItem:(k,v)=>stored[k]=v},connect=()=>connected++,showLogin=()=>{};
+const setInterval=f=>I.push(f),clearInterval=()=>I.length=0,setTimeout=()=>{};
+function WebSocket(u){this.url=u;this.sent=[];this.send=t=>this.sent.push(JSON.parse(t));this.close=()=>this.closed=true;W.push(this)}
+"##,
+            &page[a..b],
+            r##"
+const eq=(a,b,m)=>{a=JSON.stringify(a);b=JSON.stringify(b);if(a!==b)throw new Error(m+": "+a+" != "+b)};
+ws={send(){}};onMsg({type:"auth_required",link:{press:"hold the hub's button for 3–10 s",window_s:60}},null);
+eq(link.window_s,60,"auth_required's link kept");
+$("#lkb").onclick();const w=W[0];eq([w.url,$("#lkb").disabled],["ws://hub.lan/api",true],"a session of its own");
+w.onmessage({data:JSON.stringify({type:"auth_required"})});
+eq(w.sent,[{id:1,type:"hub/link/start"}],"asked before auth");
+eq($("#lkm").textContent,"Now hold the hub's button for 3–10 s. Waiting 60 s…","how and how long");
+I.forEach(f=>f());I.forEach(f=>f());eq($("#lkm").textContent,"Now hold the hub's button for 3–10 s. Waiting 58 s…","counted down");
+w.onmessage({data:JSON.stringify({id:1,type:"result",success:true,result:{token:"t0k"}})});
+eq([stored.zrhToken,connected,w.closed,$("#lkb").disabled,$("#lkm").textContent],["t0k",1,true,false,""],"the token stored, connected");
+$("#lkb").onclick();const v=W[1];v.onmessage({data:JSON.stringify({type:"auth_required"})});
+v.onmessage({data:JSON.stringify({id:1,type:"result",success:false,error:{code:"timeout",message:"nobody held the hub's button in time: ask again"}})});
+eq([$("#lkm").textContent,$("#lkb").disabled,connected],["nobody held the hub's button in time: ask again",false,1],"a refusal says why");
+$("#lkb").onclick();W[2].onclose();eq($("#lkm").textContent,"The connection closed: try again.","a lost session");
+"##
+        );
+        assert!(node(&js, ""), "the login's link button");
     }
 
     /// Entity icons (`icPick`, run in Node when it is installed): by device

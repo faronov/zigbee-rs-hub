@@ -10,6 +10,39 @@ install instructions and the list of merged pull requests. A pre-release
 
 ### New
 
+- **The setup access point is a captive portal** (every image with one:
+  the lite edition, the AVATTO GW90-TI, the Zigbee Bridge Pro, the Dongle
+  Max, the Thread BR board): a phone that joins `zrh-<board>-XXXX` shows
+  "sign in to network" and opens the setup page itself, instead of
+  "connected, no internet". While it runs every DNS name is the access
+  point's address (a responder on its address only, answered by the
+  network thread between its turns: no task, one UDP socket), and the
+  phones' connectivity checks (Android's `generate_204`, Apple's
+  `hotspot-detect.html`, Windows' `connecttest.txt`, Firefox's, Network
+  Manager's) get a `302` to the page; the log names each system once.
+  Never on the LAN. No DHCP option 114: its API must be HTTPS.
+- **The setup page shows where the hub is afterwards**: once the Wi-Fi it
+  was given is up, `http://<address>/` with a copy button and
+  `http://zrh-<board>-xxxx.local/`, kept on the page after the setup
+  network has gone; the access point stays two minutes after that address
+  (a minute otherwise), the console prints it (`setup: the hub is on
+  Wi-Fi "…" at http://…/`), `net` lists the web UI's addresses. A Wi-Fi
+  change that does not come up within 45 s says so (check the password).
+- **The hub's name on the LAN**: multicast DNS `zrh-<board>-xxxx.local`
+  (the setup network's SSID in lower case) with the web UI as an
+  `_http._tcp` service, and the same host name in DHCP (routers list it).
+  Answered by the network thread, no ESP-IDF mDNS component.
+- **The API token without the USB console: the hub's link button** (API
+  1.12). The web UI's token prompt on the LAN has *Get the token with the
+  hub's button*: the page asks (`hub/link/start`, before `auth`), someone
+  at the hub holds the button 3–10 s within a minute (until the LED blinks
+  fast; the Thread BR board's BOOT button; `link confirm` on the console),
+  and the page gets the token. One request at a time, one token per hold;
+  a second client asking meanwhile voids both for a minute, a request made
+  during the hold or next to a setup page's change waiting is voided;
+  never through the open setup access point. `auth_required` announces it
+  (`link`); the Linux hub answers `unsupported`.
+
 - **AVATTO GW90-TI** (untested on hardware, `docs/avatto-gw90.md`): a board
   profile and an image of its own, `zrh-gw90`. The gateway (PoE, LAN8720
   Ethernet, a CC2652P on Z-Stack 3.x.0, 16 MB flash) has the HMG-01 Plus's
@@ -28,6 +61,16 @@ install instructions and the list of merged pull requests. A pre-release
 
 ### Changed
 
+- **The setup page's confirmation step says what to do**: while the
+  change waits, a box says which button to hold, for how long, what the
+  LED does meanwhile (it blinks fast once held long enough: release it
+  then; it lights for a second when the hub takes the change), why (the
+  setup network is open), and counts the two minutes down.
+- **Board docs: what the LED says** (the AVATTO GW90-TI's blue `LED_PWR`
+  is the hub's state, not a power light: a short flash every 2 s is "no
+  network", a fast blink "the radio does not answer").
+- CI checks the gateway's network thread's stack (with the DNS answered
+  on it) as it does the main task's and the hub's start.
 - **SONOFF Zigbee Bridge Pro docs:** power the board from its micro-USB
   for its first boot and after; a USB-UART adapter's 3.3 V output only
   carries esptool, and the board resets (`POWERON_RESET` right after

@@ -85,6 +85,7 @@ progress{width:12em}
 <h2>API token</h2>
 <p class="mut">The hub's console prints it with <code>token</code>; a link ending in <code>#token=…</code> also works.</p>
 <form id="lf"><input id="tok" type="password" autocomplete="current-password" placeholder="token" required><button class="p">Connect</button></form>
+<div id="lk" class="hide"><p class="mut">No token at hand? The hub gives it to this page once you confirm at the hub.</p><button id="lkb">Get the token with the hub's button</button><p id="lkm"></p></div>
 </div>
 <nav id="tabs"></nav><div id="mnx"></div>
 <main id="app" class="hide">
@@ -234,7 +235,7 @@ progress{width:12em}
 const $=s=>document.querySelector(s);
 const el=(t,a={},...c)=>{const e=document.createElement(t);for(const k in a){if(a[k]==null)continue;if(k[0]=="o"&&k[1]=="n")e.addEventListener(k.slice(2),a[k]);else if(k=="class")e.className=a[k];else e.setAttribute(k,a[k])}for(const x of c)if(x!=null)e.append(x);return e};
 const hex=(n,w)=>"0x"+n.toString(16).toUpperCase().padStart(w,"0");
-let ws,rid=0,pend={},devs={},ents={},states={},net={},hub={},pjEnd=0,retry=1000,authed=false,skew=0,drop=0;
+let ws,rid=0,pend={},devs={},ents={},states={},net={},hub={},pjEnd=0,retry=1000,authed=false,skew=0,drop=0,link=null;
 // Tabs: every `<div class="tab" data-tab="id" data-title="Title">` in
 // <main> is a tab (in document order), shown when the hub/info flag
 // `data-need` (if any) is set and the `maintenance` feature `data-feat` (if
@@ -315,10 +316,17 @@ function connect(){
  ws.onclose=()=>{const a=authed,n=Date.now();for(const k in pend)pend[k].no(new Error("connection closed"));pend={};authed=false;if(a&&n-drop<6e4)f.remove("hide");drop=a?n:0;const s=!f.contains("hide");status(s?"closed by the hub":"disconnected, retrying…","");connect.h=setTimeout(connect,s?6e4:retry);if(!s)retry=Math.min(retry*2,15000)};
 }
 $("#rc").onclick=()=>{if(ws.readyState>1){clearTimeout(connect.h);connect()}};
-function showLogin(){$("#login").classList.remove("hide");$("#app").classList.add("hide");document.body.classList.remove("in");mn(0);status("no token","")}
+function showLogin(){$("#login").classList.remove("hide");$("#app").classList.add("hide");document.body.classList.remove("in");mn(0);status("no token","");$("#lk").classList.toggle("hide",!link)}
+// The hub's link button (API 1.12, auth_required's `link`): hub/link/start before auth waits for a hold of the hub's button and answers with the token.
+$("#lkb").onclick=()=>{const b=$("#lkb"),t=$("#lkm"),w=new WebSocket(new URL("api",location.href).href.replace(/^http/,"ws"));let left=link.window_s||60,h;b.disabled=true;
+ const end=m=>{clearInterval(h);b.disabled=false;t.textContent=m;w.onclose=null;w.close()};
+ w.onmessage=e=>{let m;try{m=JSON.parse(e.data)}catch{return}
+  if(m.type=="auth_required"){w.send(JSON.stringify({id:1,type:"hub/link/start"}));const say=()=>t.textContent="Now "+link.press+". Waiting "+left+" s…";say();h=setInterval(()=>{if(left>0)left--;say()},1000)}
+  else if(m.type=="result"&&m.id==1){if(!m.success)return end((m.error&&m.error.message)||"refused");localStorage.setItem("zrhToken",m.result.token);end("");$("#login").classList.add("hide");connect()}};
+ w.onclose=()=>end("The connection closed: try again.")};
 $("#lf").onsubmit=e=>{e.preventDefault();localStorage.setItem("zrhToken",$("#tok").value.trim());$("#login").classList.add("hide");connect()};
 function onMsg(m,tok){
- if(m.type=="auth_required"){if(tok)ws.send(JSON.stringify({type:"auth",token:tok}));else{const w=ws;setTimeout(()=>{if(ws==w&&!authed){w.onclose=null;w.close();showLogin()}},500)}return}
+ if(m.type=="auth_required"){link=m.link||null;if(tok)ws.send(JSON.stringify({type:"auth",token:tok}));else{const w=ws;setTimeout(()=>{if(ws==w&&!authed){w.onclose=null;w.close();showLogin()}},500)}return}
  if(m.type=="auth_invalid"){localStorage.removeItem("zrhToken");ws.onclose=null;ws.close();toast("Wrong token");showLogin();return}
  if(m.type=="auth_ok"){authed=true;retry=1000;status("connected","on");$("#hub").textContent=m.hub||"zigbee-rs-hub";$("#app").classList.remove("hide");document.body.classList.add("in");tabs();
   call("hub/system").then(s=>{stBan(s.store);rmBan(s.storage)}).catch(()=>{});

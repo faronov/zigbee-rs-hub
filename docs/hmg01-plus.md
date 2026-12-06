@@ -282,14 +282,19 @@ Without an Ethernet cable: `wifi set <ssid> <password>`; the station
 starts after 10 s without an Ethernet address. With a cable the station
 stays off (lite: one network interface at a time). Without either, 30 s
 after boot the hub opens the setup access point `zrh-hmg01-plus-XXXX`:
-join it from a phone, open `http://192.168.71.1/`, pick the network,
-hold the hub's button for 3–10 s when the page asks (a short press opens
-joining), and the hub joins it (or choose **Ethernet only**). The access
-point is open: the Wi-Fi password crosses it unencrypted, so do it close
-to the hub and briefly. The API token is never shown there: read it on
-the console (`token`).
+join it from a phone (it offers to sign in to the network and opens the
+page; else open `http://192.168.71.1/`), pick the network, hold the hub's
+button for 3–10 s when the page asks, until the LED blinks fast, then
+release it (a short press opens joining), and the hub joins it (or choose
+**Ethernet only**). The page then shows the hub's address on your network
+and `http://zrh-hmg01-plus-xxxx.local/`, and the setup network closes two
+minutes later; the console prints the address too. The access point is
+open: the Wi-Fi password crosses it unencrypted, so do it close to the
+hub and briefly. The API token is never shown there.
 
-Open `http://<address>/`, enter the token, form a network
+Open `http://<address>/` and enter the token: the console's `token`, or
+**Get the token with the hub's button** on that page (hold the button
+3–10 s within a minute). Then form a network
 (Settings › Zigbee network) or import the old one (Settings › Migration),
 and add the hub to Home Assistant (the zigbee-rs-hub integration, same
 address and token). With `zrh-lite-znp` the network Z-Stack already has

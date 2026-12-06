@@ -2757,3 +2757,87 @@ fn requests_wait_within_their_budget_and_control_goes_on() {
     assert!(app.inbound().queued <= limits.session_bytes, "the room came back: {:?}", app.inbound());
     app.shutdown();
 }
+
+/// `hub/link/start` before `auth` (API 1.12, `hub_core::link`): the hub's
+/// link button gives the API token to the one client that waits for it,
+/// once per press; two clients void each other, a request ends after its
+/// window, one whose client went away is never granted; without a button
+/// the request is `unsupported`.
+#[test]
+fn the_link_button_gives_the_token_to_the_client_that_waits() {
+    use hub_core::link::Press;
+    let r = rig(Store::volatile());
+    let button = Arc::new(crate::LinkButton::with_window("hold the hub's button for 3–10 s", 2_000));
+    let app = App::start(r.ncp.clone(), AppConfig { link: Some(button.clone()), ..cfg() });
+    let open = |app: &App| {
+        let (tx, rx) = mpsc::channel();
+        let sid = app.connect(Box::new(tx)).unwrap();
+        let hello: J = serde_json::from_str(&rx.recv_timeout(T).unwrap()).unwrap();
+        (sid, rx, hello)
+    };
+    let next = |rx: &Receiver<String>| -> J { serde_json::from_str(&rx.recv_timeout(T).unwrap()).unwrap() };
+    let ask = |sid: u64, id: u64| app.text(sid, json!({"id": id, "type": "hub/link/start"}).to_string());
+    let until = |f: &dyn Fn() -> bool| {
+        let t = std::time::Instant::now();
+        while !f() {
+            assert!(t.elapsed() < T, "timed out");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+
+    let (a, rxa, hello) = open(&app);
+    assert_eq!(hello["link"], json!({"press": "hold the hub's button for 3–10 s", "window_s": 2}));
+    ask(a, 1);
+    until(&|| button.waiting());
+    assert!(rxa.recv_timeout(Duration::from_millis(1200)).is_err(), "no answer before the press");
+    assert_eq!(button.press(0), Press::Granted);
+    let got = next(&rxa);
+    assert_eq!((got["id"].clone(), got["success"].clone(), got["result"]["token"].clone()), (json!(1), json!(true), json!("secret")), "{got}");
+    app.text(a, json!({"type": "auth", "token": got["result"]["token"]}).to_string());
+    assert_eq!(next(&rxa)["type"], "auth_ok");
+    // One press, one token.
+    assert_eq!(button.press(0), Press::Nothing);
+
+    // Two clients: neither gets it.
+    let (b, rxb, _) = open(&app);
+    let (c, rxc, _) = open(&app);
+    ask(b, 2);
+    until(&|| button.waiting());
+    ask(c, 3);
+    for (rx, id) in [(&rxb, 2), (&rxc, 3)] {
+        let f = next(rx);
+        assert_eq!((f["id"].clone(), f["error"]["code"].clone()), (json!(id), json!("conflict")), "{f}");
+    }
+    assert_eq!(button.press(0), Press::Nothing);
+    // The same client twice: the first request stays.
+    std::thread::sleep(Duration::from_millis(2100));
+    ask(b, 4);
+    until(&|| button.waiting());
+    ask(b, 5);
+    let f = next(&rxb);
+    assert_eq!((f["id"].clone(), f["error"]["code"].clone()), (json!(5), json!("busy")), "{f}");
+    // Its window passes: `timeout`.
+    let f = next(&rxb);
+    assert_eq!((f["id"].clone(), f["error"]["code"].clone()), (json!(4), json!("timeout")), "{f}");
+
+    // A client that went away is never granted.
+    let (d, _rxd, _) = open(&app);
+    ask(d, 6);
+    until(&|| button.waiting());
+    app.disconnect(d);
+    until(&|| !button.waiting());
+    assert_eq!(button.press(0), Press::Nothing);
+    // A request after `auth` is not the link's (an authenticated client has the token).
+    let f = call(&app, a, &rxa, 7, json!({"type": "hub/link/start"}));
+    assert_eq!(f["success"], false, "{f}");
+    stop(&app);
+
+    // No button: `unsupported`, and `auth_required` has no `link`.
+    let app = App::start(r.ncp.clone(), cfg());
+    let (e, rxe, hello) = open(&app);
+    assert!(hello.get("link").is_none(), "{hello}");
+    app.text(e, json!({"id": 1, "type": "hub/link/start"}).to_string());
+    let f = next(&rxe);
+    assert_eq!((f["id"].clone(), f["error"]["code"].clone()), (json!(1), json!("unsupported")), "{f}");
+    stop(&app);
+}

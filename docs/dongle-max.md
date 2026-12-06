@@ -190,7 +190,12 @@ The first boot claims SONOFF's `files` partition for the hub's data
 (SONOFF's files are copied into it first; next section) and generates the
 API token. The console (CP2102N, 115 200 8N1) prints the token (`token`);
 the web UI is at `http://<address>/` once Ethernet or Wi-Fi has an address
-(`net`, `wifi set <ssid> <password>` or the UI). If the claim was refused,
+(`net` prints it, with `http://zrh-dongle-m-xxxx.local/`; `wifi set <ssid>
+<password>`, the UI, or the setup access point `zrh-dongle-m-XXXX`, a
+captive portal the phone opens itself: [README](../README.md#setup-without-a-network)).
+Without the console, the web UI's token prompt gets the token with the
+dongle's button (**Get the token with the hub's button**, then the button
+held 3–10 s within a minute, until the LED blinks white fast). If the claim was refused,
 the log, `files` and a banner in the web UI say why: the hub then keeps its
 data in RAM only.
 
