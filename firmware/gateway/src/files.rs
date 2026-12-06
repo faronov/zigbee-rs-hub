@@ -240,8 +240,12 @@ pub fn journal() -> Option<(Box<dyn Flash>, u32)> {
     Some((flash, hub_store::JOURNAL_BYTES / hub_store::SECTOR))
 }
 
-/// The catalog store (the whole `hubdata` area, mapped), behind the gate.
-pub fn catalog() -> Option<zrh_espapp::catalog::HubData> {
+/// The catalog store (the whole `hubdata` area, mapped), behind the gate;
+/// else why not.
+pub fn catalog() -> Result<zrh_espapp::catalog::HubData, String> {
+    if !in_use() {
+        return Err(format!("the files region is not the hub's: {}", ram_only_reason().unwrap_or_default()));
+    }
     zrh_espapp::catalog::HubData::window(LABEL, layout::HUBDATA.offset, Some(layout::HUBDATA.size)).map(|c| c.with_gate(GATE.clone()))
 }
 

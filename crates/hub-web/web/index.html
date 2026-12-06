@@ -93,6 +93,7 @@ progress{width:12em}
 <p id="gsban" class="card hide" style="color:var(--bad)"></p>
 <!-- gateway:end -->
 <p id="stban" class="card hide" style="color:var(--bad)"></p>
+<p id="rmban" class="card hide" style="color:var(--bad)"></p>
 <div data-tab="devices" data-title="Devices" class="tab">
 <div id="dash" class="tab">
 <section class="card"><h2>Network</h2>
@@ -290,6 +291,9 @@ addEventListener("hashchange",()=>tabs(1));
 function toast(m){const t=$("#toast");t.textContent=m;t.style.display="block";clearTimeout(t.h);t.h=setTimeout(()=>t.style.display="none",4000)}
 function status(s,c){$("#conn").textContent=s;$("#dot").className="dot "+c}
 function call(type,p={},q){return new Promise((ok,no)=>{if(!ws||ws.readyState!=1)return no(new Error("not connected"));const id=++rid;pend[id]={ok,no,q};ws.send(JSON.stringify(Object.assign({id,type},p)))})}
+// The platform's data region not in use (`hub/system` `storage.warning`:
+// the board's table missing, as after only the app was installed).
+function rmBan(g){const w=g&&g.warning,b=$("#rmban");b.classList.toggle("hide",!w);if(w)b.textContent=w}
 function stBan(s){const u=s&&s.state=="unavailable",b=$("#stban");b.classList.toggle("hide",!u);if(u)b.textContent="Host store unavailable ("+s.error+"): the hub runs in RAM only, devices paired now are lost at the next restart"}
 function act(type,p){return call(type,p).catch(e=>{toast(type+": "+e.message);throw e})}
 {const m=/[#&]token=([^&]+)/.exec(location.hash);if(m){localStorage.setItem("zrhToken",decodeURIComponent(m[1]));const v=location.hash.slice(1).split("&").filter(x=>!x.startsWith("token=")).join("&");history.replaceState(null,"",location.pathname+(v?"#"+v:""))}}
@@ -317,7 +321,7 @@ function onMsg(m,tok){
  if(m.type=="auth_required"){if(tok)ws.send(JSON.stringify({type:"auth",token:tok}));else{const w=ws;setTimeout(()=>{if(ws==w&&!authed){w.onclose=null;w.close();showLogin()}},500)}return}
  if(m.type=="auth_invalid"){localStorage.removeItem("zrhToken");ws.onclose=null;ws.close();toast("Wrong token");showLogin();return}
  if(m.type=="auth_ok"){authed=true;retry=1000;status("connected","on");$("#hub").textContent=m.hub||"zigbee-rs-hub";$("#app").classList.remove("hide");document.body.classList.add("in");tabs();
-  call("hub/system").then(s=>stBan(s.store)).catch(()=>{});
+  call("hub/system").then(s=>{stBan(s.store);rmBan(s.storage)}).catch(()=>{});
   call("hub/info").then(h=>{hub=h||{};if(hub.name)$("#hub").textContent=hub.name;renderNet();gate();tabs();
 // gateway:start
   gwBan();
@@ -842,7 +846,7 @@ function loadSys(){call("hub/system").then(s=>{const h=s.heap||{},w=s.wifi||{},a
   ["Board",s.board],["Ethernet",s.ethernet&&[s.ethernet.state,s.ethernet.ip].filter(Boolean).join(" · ")],
 // gateway:end
   ["Wi-Fi",[w.ssid,w.state,w.ip,w.rssi!=null&&w.rssi+" dBm",w.channel&&"channel "+w.channel].filter(Boolean).join(" · ")],["Reset reason",(s.crash&&s.crash.reset)||s.reset_reason],["Crashes",s.crash&&s.crash.records&&s.crash.records+" kept, "+s.crash.unacked+" new: Diagnostics › Crashes"],["NCP",n.fw&&n.fw+" · "+n.resumes+" resumes, "+n.restarts+" restarts"],["NCP error",n.last_error],
-  ["Store",s.store&&(s.store.error?"unavailable, RAM only: "+s.store.error:s.store.volatile?"RAM only":"hubdata, generation "+s.store.journal_generation)],["App",a.devices+" devices, "+a.sessions+" sessions, APS "+(a.aps?(a.aps.delivered!=null?a.aps.delivered+" delivered / "+a.aps.not_delivered+" not delivered / "+(a.aps.busy+a.aps.failed)+" refused":a.aps.accepted+" ok / "+a.aps.failed+" failed"):"")]]);
+  ["Store",s.store&&(s.store.error?"unavailable, RAM only: "+s.store.error:s.store.volatile?"RAM only"+(s.storage&&s.storage.ram_only?": "+s.storage.ram_only:""):"hubdata, generation "+s.store.journal_generation)],["App",a.devices+" devices, "+a.sessions+" sessions, APS "+(a.aps?(a.aps.delivered!=null?a.aps.delivered+" delivered / "+a.aps.not_delivered+" not delivered / "+(a.aps.busy+a.aps.failed)+" refused":a.aps.accepted+" ok / "+a.aps.failed+" failed"):"")]]);
  if(w.ssid&&!$("#wss").value)$("#wss").value=w.ssid}).catch(()=>{})}
 // MQTT bridge settings: checkboxes and fields map 1:1 to mqtt/config.
 const mqF={mqh:"host",mqp:"port",mqu:"username",mqc:"client_id",mqb:"base_topic",mqk:"keepalive_s",mqx:"discovery_prefix",mqq:"qos"},mqB={mqe:"enabled",mqd:"discovery",mqr:"retain_state",mqa:"retain_availability"};

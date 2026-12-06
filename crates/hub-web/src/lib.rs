@@ -1436,7 +1436,7 @@ eq(icS("th","al"),'<svg class="ic al" viewBox="0 0 24 24" aria-hidden="true"><pa
     #[test]
     fn shards_follow_a_newer_catalog_manifest_once() {
         let src = include_str!("../web/ui/catalog.html");
-        let (a, b) = (src.find("async function ctPut(").unwrap(), src.find("const ctFetch=").unwrap());
+        let (a, b) = (src.find("const ctNone=").unwrap(), src.find("const ctFetch=").unwrap());
         let b64 = include_str!("../web/index.html").lines().find(|l| l.starts_with("const b64=")).expect("b64 line");
         let signed = include_bytes!("../../hub-app/tests/golden/baseline/catalog/manifest.cose");
         let mock = r#"
@@ -1545,6 +1545,74 @@ const DIFF="shard 44: SHA-256 differs from the installed manifest",BANK=["get ba
 "#;
         let js = format!("{b64}\n{}\nconst SIGNED=Uint8Array.from({signed:?});\n{mock}", &src[a..b]);
         assert!(node(&js, ""), "catalog update checks failed");
+    }
+
+    /// The banner of a hub whose data region is not in use (`hub/system`
+    /// `storage.warning`, as with only the app installed on another table).
+    #[test]
+    fn ram_only_banner_follows_the_storage_warning() {
+        let page = include_str!("../web/index.html");
+        let f = page.lines().find(|l| l.starts_with("function rmBan(")).expect("rmBan");
+        assert!(page.contains("rmBan(s.storage)") && page.contains("id=\"rmban\""));
+        let js = format!(
+            r#"const eq=(a,b)=>{{if(a!==b)throw new Error(a+" != "+b)}};
+const b={{textContent:"",h:true,classList:{{toggle(c,on){{b.h=on}}}}}},$=()=>b;
+{f}
+const w="The hub's data (devices, their names and settings, automations) are in RAM only and lost at every restart: the partition table is not this board's (Foreign)";
+rmBan({{partition:"hubdata",in_use:false,ram_only:"x",warning:w}});eq(b.h,false);eq(b.textContent,w);
+rmBan({{partition:"hubdata",in_use:true,ram_only:null,warning:null}});eq(b.h,true);
+rmBan(undefined);eq(b.h,true);"#
+        );
+        assert!(node(&js, ""), "RAM-only banner");
+    }
+
+    /// The Catalog tab of a hub without its catalog store (`catalog/status`
+    /// `unavailable`; an older firmware's answer without `config`): the
+    /// reason shown, the controls off, no TypeError in the tab, Update now
+    /// or a new device's event.
+    #[test]
+    fn catalog_tab_without_a_store_says_why() {
+        let src = include_str!("../web/ui/catalog.html");
+        let (a, b) = (src.find("<script>").unwrap() + "<script>".len(), src.rfind("</script>").unwrap());
+        let mock = r##"
+const eq=(a,b)=>{a=JSON.stringify(a);b=JSON.stringify(b);if(a!==b)throw new Error(a+" != "+b)};
+// Every message the page writes to #ctm (a later ctLoad rewrites it).
+let msgs=[];const els={"#ctm":{get textContent(){return msgs[msgs.length-1]||""},set textContent(m){msgs.push(m)}}};
+let cvf=0;const $=q=>q=="#cvf"&&!cvf?null:els[q]||(els[q]={textContent:"",value:"",checked:false,disabled:false,offsetParent:1,options:[{},{}],classList:{add(){},remove(){}}});
+let rows=[],S;
+const kvAdd=(kv,k,v)=>{if(v!=null&&v!=="")rows.push(k+": "+v)},V=(i,x)=>{if(x!==undefined)$("#"+i).value=x;return $("#"+i).value};
+const call=async(t,p)=>{if(t=="catalog/status")return S;throw Error("unsupported")},act=call;
+// The defs card (its Find definition, #cvf) arrives after the status.
+const later=ms=>new Promise(r=>setTimeout(r,ms)),ui=()=>later(10),dfTab=()=>{cvf=1};
+const onTab={},toast=()=>{},el=()=>({}),ago=()=>"",skew=0,devs={},dL=()=>[];
+const CTL=["#ctmo","#ctu","#ctf","#ctfi","#ctb","#cta","#ctx","#cts","#cvf"],off=()=>CTL.map(c=>$(c).disabled);
+const clean=()=>{const t=msgs.filter(m=>/Cannot read|of undefined|is not a function|is not defined/.test(m));if(t.length)throw Error("TypeError shown: "+t)};
+globalThis.fetch=async()=>{throw Error("no fetch expected")};
+"##;
+        let checks = r##"
+const why="hubdata not used: the partition table is not this board's (Foreign)",NO="no catalog on this hub: "+why;
+const NONE={definitions:3,user_definitions:0,features:["tuya"],unavailable:why};
+(async()=>{
+ S=NONE;await onTab.catalog();await later(30);
+ eq(rows,["Catalog: none: "+why,"Definitions: 3"]);eq(off(),CTL.map(()=>true));
+ eq(msgs,[NO]);
+ // Update now (and a new device's event): the reason first, nothing fetched.
+ msgs=[];await $("#ctu").onclick();await ctQ;eq(msgs[0],NO);clean();
+ msgs=[];ctEv({topic:"definition_needed",device:"d"});await ctQ.catch(()=>{});await later(0);eq(msgs[0],NO);clean();
+ // An older firmware's answer (the API's own, no config): the same, without a reason.
+ rows=[];msgs=[];S={definitions:3,user_definitions:0,features:[]};await ctLoad();
+ eq(rows,["Catalog: none: the hub's catalog store is not running","Definitions: 3"]);eq(msgs,["no catalog on this hub"]);eq(off(),CTL.map(()=>true));
+ msgs=[];await $("#ctu").onclick();await ctQ;eq(msgs[0],"no catalog on this hub");clean();
+ // A hub with its store: the catalog, the controls on again.
+ rows=[];S={config:{base_url:"https://m",auto_update:false,auto_fetch:true},mode:{mode:"on_demand",available:["full","on_demand"],default:"on_demand"},
+  web_tools:{installed:false},local:{definitions:2},space:{},warnings:[]};
+ await ctLoad();
+ eq(rows,["Bank: none","Compiler: not installed","Space: 2 definitions","Downloads: by this page and Home Assistant"]);
+ eq(off(),CTL.map(()=>false));eq([$("#ctb").value,$("#cta").checked,$("#ctx").checked],["https://m",false,true]);
+})().catch(e=>{console.error(e);process.exit(1)});
+"##;
+        let js = format!("{mock}\n{}\n{checks}", &src[a..b]);
+        assert!(node(&js, ""), "catalog tab without a store");
     }
 
 

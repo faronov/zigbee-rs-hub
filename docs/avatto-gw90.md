@@ -241,6 +241,10 @@ its settings and its LittleFS; the hub starts with blank `nvs` and
 full image is padded to 16 MB, so even a write without the erase leaves
 nothing of the stock firmware behind.
 
+**Not through the stock firmware's update page:** it takes the
+`-app.bin` but keeps the stock table, and the hub then runs without its
+data ([only the app installed](#only-the-app-installed-the-stock-firmwares-update-page)).
+
 ## 4. First boot
 
 Open the console at 115 200 Bd (`screen PORT 115200`, `picocom -b 115200
@@ -254,6 +258,10 @@ flash 16384 KiB, table Ok(Safeboot16), running app @0x200000, boot app @0x200000
 hubdata (8192 KiB): …
 AVATTO GW90-TI (untested): untested board profile (pins from vendor sources, not run on a unit)
 NCP UART1: tx 4 rx 36 at 115200 Bd, no flow control
+hubdata: 8192 KiB, the hub's data
+host store: hubdata journal …
+catalog: hubdata at 0x0 mapped at 0x3f… (1920 KiB)
+catalog: store open (1920 KiB of hubdata, bank slots 576 KiB, 0 fetched definitions)
 hub: application started on the ZNP backend (115200 Bd)
 ethernet: up 192.168.x.y
 ```
@@ -278,6 +286,34 @@ Open `http://<address>/`, enter the token; the network Z-Stack already has
 comes up on its own. Settings › Migration imports a Z2M/ZHA backup (names
 and settings of the devices); add the hub to Home Assistant (the
 zigbee-rs-hub integration, same address and token).
+
+### Only the app installed (the stock firmware's update page)
+
+Uploading `zrh-gw90-<version>-app.bin` through the stock firmware's own
+firmware update (or writing it alone over USB) starts the hub from the
+stock table's `app1`: Zigbee, Ethernet and Wi-Fi work, but that table has
+no `hubdata` and no updater. The boot log says
+
+```text
+flash 16384 KiB, table Foreign, running app1 @0x610000, …
+hubdata: none (the hub's data stay in RAM)
+hubdata: the partition table is not this board's (Foreign; only the app installed?): do the erase install of the release's full image (firmware/gw90/partitions.csv); the hub's data stay in RAM
+catalog: none: hubdata not used: …
+```
+
+and the hub runs without its data region: **the devices, their names and
+settings and the automations are lost at every restart**, the catalog is
+off (the Catalog tab says `Catalog: none: hubdata not used: …`), and the
+web UI shows a red banner saying so (`hub/system` `storage.warning`;
+`hub` on the console: `store: !!! RAM only`, `catalog: !!! none`).
+Fix: back up (step 1; your Z2M/ZHA backup or the hub's
+Settings › Backup for the devices' names), then do the erase install of
+the full image (step 3). The radio's network stays on the CC2652P.
+
+Other reasons the Catalog tab can give on the right table (`hubdata mmap
+(…)`, `window … beyond hubdata`, `store: esp_partition: …`) mean the
+flash mapping or the flash itself failed: please report them with the
+boot log.
 
 ## Updates
 
@@ -350,3 +386,7 @@ and network names removed:
    `firmware/status` `trial: confirmed` a minute later?
 6. `mem` and `stacks` after an hour with Home Assistant connected, and
    how many devices the network has.
+7. The catalog: the boot log's `catalog:` lines, the `catalog:` line of
+   `hub`, and the Catalog tab after **Update now** (the bank and the web
+   tools installed, or the reason it has none: see
+   [only the app installed](#only-the-app-installed-the-stock-firmwares-update-page)).

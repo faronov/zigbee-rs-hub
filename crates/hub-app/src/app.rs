@@ -228,6 +228,12 @@ pub struct AppConfig {
     /// streamed images only).
     #[cfg(feature = "ota-store")]
     pub ota_flash: crate::ota_store::OtaFlash,
+    /// Why the firmware starts the app without a [`CatalogSetup`] (its data
+    /// region not in use, the mapping failed): logged, and told by
+    /// `catalog/status` (`unavailable`) and `hub/system`
+    /// (`app.catalog_unavailable`). `None` with a setup, or on a host that
+    /// has no catalog store at all.
+    pub catalog_unavailable: Option<String>,
     /// OTA images streamed at once (`Resources::ota_streams` on the hub).
     #[cfg(feature = "ota")]
     pub ota_streams: usize,
@@ -284,6 +290,7 @@ impl Default for AppConfig {
             job_worker: true,
             #[cfg(feature = "ota-store")]
             ota_flash: Default::default(),
+            catalog_unavailable: None,
             #[cfg(feature = "ota")]
             ota_streams: hub_ota::stream::MAX_STREAMS,
             // As with PSRAM.
@@ -407,6 +414,10 @@ pub struct AppStatus {
     /// Maintenance jobs running on their threads (`network/jobs`); they
     /// write the hub's records too.
     pub jobs: usize,
+    /// Why the catalog store expected by the firmware is not there (its
+    /// [`AppConfig::catalog_unavailable`], or the store's open failed);
+    /// `None` while it runs, or on a host without one.
+    pub catalog_unavailable: Option<String>,
 }
 
 /// The definitions catalog in `hubdata` (device-support 9). Clients upload
@@ -710,6 +721,8 @@ struct Runner {
     groups_for: Option<u32>,
     /// The catalog store and its downloads.
     catalog: Option<CatalogService>,
+    /// Without one, the `catalog/` requests' answers with the reason.
+    no_catalog: crate::catalog::service::Unavailable,
     /// Local automations.
     automations: Automations,
     /// Last request ID of the automations' internal session.
@@ -896,13 +909,12 @@ fn settle(engine: &mut Engine<CoordTransport>, now: Millis) {
     }
 }
 
-/// Opens the catalog store in `hubdata` and its service.
+/// Opens the catalog store in `hubdata` and its service; else why not.
 #[inline(never)]
-fn open_catalog(kv: &dyn KvStore, setup: CatalogSetup, web: SharedWeb) -> Option<(StoreCatalog, CatalogService)> {
+fn open_catalog(kv: &dyn KvStore, setup: CatalogSetup, web: SharedWeb) -> Result<(StoreCatalog, CatalogService), String> {
     let size = setup.flash.lock().unwrap().size();
     let Some(map) = hub_core::layout::HubdataMap::for_size(size) else {
-        warn!("catalog: hubdata of {size} B has no catalog areas");
-        return None;
+        return Err(format!("hubdata of {size} B has no catalog areas"));
     };
     let opened = {
         let mut f = setup.flash.lock().unwrap();
@@ -910,13 +922,7 @@ fn open_catalog(kv: &dyn KvStore, setup: CatalogSetup, web: SharedWeb) -> Option
         keys.extend(setup.extra_keys.iter().map(|k| zdef::sign::TrustedKey::new(*k)));
         CatalogStore::open(&mut **f, map, keys)
     };
-    let (store, bank) = match opened {
-        Ok(x) => x,
-        Err(e) => {
-            warn!("catalog: store: {e}");
-            return None;
-        }
-    };
+    let (store, bank) = opened.map_err(|e| format!("store: {e}"))?;
     for w in &store.warnings {
         warn!("catalog: {w}");
     }
@@ -924,6 +930,12 @@ fn open_catalog(kv: &dyn KvStore, setup: CatalogSetup, web: SharedWeb) -> Option
     if let Some(c) = &store.active {
         info!("catalog: bank generation {} ({} definitions, key {})", c.generation, c.definitions, c.kid);
     }
+    info!(
+        "catalog: store open ({} KiB of hubdata, bank slots {} KiB, {} fetched definitions)",
+        size / 1024,
+        store.map.bank_a.size / 1024,
+        store.local.defs().len()
+    );
     let cfg = load_config(kv::get(kv, CONFIG_KEY));
     let state = load_state(kv::get(kv, crate::catalog::state::KEY));
     let profile = crate::catalog::mode::Profile { slot_size: map.bank_a.size, full_default: setup.full_default, self_fetch: false };
@@ -944,7 +956,7 @@ fn open_catalog(kv: &dyn KvStore, setup: CatalogSetup, web: SharedWeb) -> Option
     {
         svc.unsynced = unsynced;
     }
-    Some((cat, svc))
+    Ok((cat, svc))
 }
 
 /// Opened, closed (or expired), or re-opened since the last look; the
@@ -968,9 +980,21 @@ impl Runner {
         developer: Arc<AtomicBool>,
     ) -> Self {
         let builtin = if cfg.builtin_catalog { builtin_catalog() } else { MemoryCatalog::default() };
+        let opened = match setup {
+            Some(s) => Some(open_catalog(&*records, s, web)),
+            None => cfg.catalog_unavailable.clone().map(Err),
+        };
+        let unavailable = match &opened {
+            Some(Err(why)) => {
+                warn!("catalog: unavailable: {why} (catalog/status and hub/system say so)");
+                Some(why.clone())
+            }
+            _ => None,
+        };
+        status.lock().unwrap().catalog_unavailable = unavailable.clone();
         let (catalog, service): (Box<dyn Catalog>, Option<CatalogService>) =
-            match setup.map(|s| open_catalog(&*records, s, web)) {
-                Some(Some((mut c, svc))) => {
+            match opened {
+                Some(Ok((mut c, svc))) => {
                     // The examples stand in until a bank is installed.
                     #[cfg(feature = "catalog-full")]
                     let examples = c.bank.is_none();
@@ -1071,6 +1095,9 @@ impl Runner {
             store_state: None,
             groups_for: None,
             catalog: service,
+            no_catalog: crate::catalog::service::Unavailable(
+                unavailable.unwrap_or_else(|| "this hub has no catalog store".into()),
+            ),
             automations: Automations::default(),
             automation_requests: 0,
             run_answers: Vec::new(),
@@ -1649,8 +1676,11 @@ impl Runner {
             return self.send_owned(sid, frame);
         }
         let changed = matches!(ty, "definitions/upload" | "definitions/delete");
-        let ext = self.catalog.as_mut().map(|c| c as &mut dyn ApiExtension<CoordTransport>);
-        for frame in self.api.handle_head(&mut self.engine, sid, head, now, ext) {
+        let ext: &mut dyn ApiExtension<CoordTransport> = match self.catalog.as_mut() {
+            Some(c) => c,
+            None => &mut self.no_catalog,
+        };
+        for frame in self.api.handle_head(&mut self.engine, sid, head, now, Some(ext)) {
             self.deliver(sid, frame, now);
         }
         if changed {
@@ -1850,6 +1880,10 @@ impl Runner {
                 // API 1.11: the clients' request bytes waiting for the app.
                 "inbound": {"queued": inbound.queued, "high_water": inbound.high_water, "refused": inbound.refused},
             });
+            // A catalog store the firmware expected and the app does not have.
+            if let Some(why) = &a.catalog_unavailable {
+                v["catalog_unavailable"] = why.as_str().into();
+            }
             // API 1.11, without PSRAM: devices whose interview knowledge is
             // in RAM, the cache, the records read back.
             #[cfg(feature = "cold-data")]

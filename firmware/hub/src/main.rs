@@ -59,6 +59,9 @@ use crate::mode::Mode;
 
 static HUB: OnceLock<Hub> = OnceLock::new();
 static LAYOUT_ERROR: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+/// Why the host store is in RAM only this boot (`hub/system`
+/// `storage.ram_only`, the web UI's banner).
+static RAM_ONLY: OnceLock<String> = OnceLock::new();
 /// The flash layout this boot found (hub mode).
 static LAYOUT: OnceLock<hub_core::layout::Layout> = OnceLock::new();
 #[cfg(feature = "app")]
@@ -435,7 +438,12 @@ fn start_hub() {
             *LAYOUT_ERROR.lock().unwrap() = Some(format!("{m:?}"));
             return;
         }
-        Verdict::Foreign => Store::volatile(),
+        Verdict::Foreign => {
+            let _ = RAM_ONLY.set(
+                "the partition table is not a hub layout (the stock table? only the app installed?): flash the release's full image with an erase".into(),
+            );
+            Store::volatile()
+        }
         Verdict::Ok(_) => match esp::journal().map(|(f, base)| Store::open_with_base(f, base)) {
             Some(Ok(s)) => {
                 info!("host store: hubdata journal {:?}", s.stats());
@@ -447,6 +455,7 @@ fn start_hub() {
             }
             None => {
                 warn!("host store: no usable hubdata partition; RAM only");
+                let _ = RAM_ONLY.set("no usable hubdata partition".into());
                 Store::volatile()
             }
         },
@@ -556,14 +565,20 @@ fn start_app(backend: hub_app::Backend, verdict: Verdict) {
     // The catalog store in hubdata (banks read in place from the mapping):
     // the full catalog by default with PSRAM; the 8 MB images download it
     // themselves (TLS).
-    let catalog = zrh_espapp::catalog::HubData::open().map(|f| hub_app::CatalogSetup {
-        full_default: resources::get().psram_bytes > 0,
-        #[cfg(feature = "catalog-fetch")]
-        fetch: zrh_espapp::catalog::fetcher(concat!("zigbee-rs-hub/", env!("CARGO_PKG_VERSION"))),
-        ..hub_app::CatalogSetup::new(std::sync::Arc::new(std::sync::Mutex::new(
-            Box::new(f) as Box<dyn hub_app::catalog::data::DataFlash>
-        )))
-    });
+    let catalog = match zrh_espapp::catalog::HubData::open() {
+        Ok(f) => Some(hub_app::CatalogSetup {
+            full_default: resources::get().psram_bytes > 0,
+            #[cfg(feature = "catalog-fetch")]
+            fetch: zrh_espapp::catalog::fetcher(concat!("zigbee-rs-hub/", env!("CARGO_PKG_VERSION"))),
+            ..hub_app::CatalogSetup::new(std::sync::Arc::new(std::sync::Mutex::new(
+                Box::new(f) as Box<dyn hub_app::catalog::data::DataFlash>
+            )))
+        }),
+        Err(why) => {
+            app_cfg.catalog_unavailable = Some(why);
+            None
+        }
+    };
     // The devices' OTA images: the 8 MB layout's area of hubdata.
     #[cfg(feature = "ota-store")]
     if verdict == Verdict::Ok(hub_core::layout::Layout::Safeboot8) {

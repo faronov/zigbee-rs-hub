@@ -24,9 +24,7 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-#[cfg(any(feature = "files", feature = "hubdata"))]
 use hub_app::CatalogSetup;
-#[cfg(any(feature = "files", feature = "hubdata"))]
 use hub_app::catalog::data::DataFlash;
 #[cfg(feature = "ota-store")]
 use hub_app::OtaFlash;
@@ -209,26 +207,40 @@ fn start(board: &BoardProfile) -> Option<App> {
         platform: Some(Arc::new(platform::Gateway)),
         ..Default::default()
     };
-    #[allow(unused_mut)]
-    let mut catalog = None;
+    #[allow(unused_mut, unused_assignments)]
+    let mut catalog: Result<zrh_espapp::catalog::HubData, String> = Err("no data region for it in this image".into());
     #[cfg(feature = "files")]
-    if files::in_use() {
-        match files::ota_store() {
-            Some(f) => cfg.ota_flash = OtaFlash::new(Box::new(f)),
-            None => warn!("OTA image store: no ota_store area; streamed images only"),
+    {
+        if files::in_use() {
+            match files::ota_store() {
+                Some(f) => cfg.ota_flash = OtaFlash::new(Box::new(f)),
+                None => warn!("OTA image store: no ota_store area; streamed images only"),
+            }
         }
-        catalog = files::catalog().map(|f| catalog_setup(Box::new(f)));
+        catalog = files::catalog();
     }
     #[cfg(feature = "hubdata")]
-    if hubdata::in_use() {
+    {
         // The 16 MB table's `hubdata` has the store; the lite map has none.
         #[cfg(feature = "ota-store")]
-        match hubdata::ota_store() {
-            Some(f) => cfg.ota_flash = OtaFlash::new(Box::new(f)),
-            None => warn!("OTA image store: no ota_store area in hubdata; streamed images only"),
+        if hubdata::in_use() {
+            match hubdata::ota_store() {
+                Some(f) => cfg.ota_flash = OtaFlash::new(Box::new(f)),
+                None => warn!("OTA image store: no ota_store area in hubdata; streamed images only"),
+            }
         }
-        catalog = hubdata::catalog().map(|f| catalog_setup(Box::new(f)));
+        catalog = hubdata::catalog();
     }
+    // Without it the app answers `catalog/status` with the reason
+    // (`unavailable`) and `hub/system` has it (`app.catalog_unavailable`).
+    let catalog = match catalog {
+        Ok(f) => Some(catalog_setup(Box::new(f))),
+        Err(why) => {
+            warn!("catalog: none: {why}");
+            cfg.catalog_unavailable = Some(why);
+            None
+        }
+    };
     let host_name = format!("zigbee-rs-hub {}", crate::esp::app_version());
     let (backend, running) = match (local, remote) {
         #[cfg(not(feature = "remote-radio"))]
@@ -313,7 +325,6 @@ fn setup_page(board: &BoardProfile) {
 /// The catalog on the board's data region: the full catalog by default with
 /// PSRAM (the Dongle Max), on demand without (the SLZB-06, the lite
 /// edition); the hub downloads it itself with `catalog-fetch` (TLS).
-#[cfg(any(feature = "files", feature = "hubdata"))]
 fn catalog_setup(flash: Box<dyn DataFlash>) -> CatalogSetup {
     CatalogSetup {
         full_default: zrh_espapp::resources::get().psram_bytes > 0,
@@ -632,7 +643,8 @@ pub fn status_text() -> String {
     let text = format!(
         "hub: {} session {}, Zigbee network {}, permit join {} s\r\n\
          app: {} devices ({} restored, {} imported), {} API sessions, registry writes {} errors {}, APS ok {} busy {} failed {} delivered {} not delivered {} unconfirmed {}\r\n\
-         store: {}\r\n",
+         store: {}\r\n\
+         catalog: {}\r\n",
         radio::backend().or_else(backend_kind).map_or("-", BackendKind::as_str),
         if a.session_up { "up" } else { "down" },
         if a.network_up { "up" } else { "not up" },
@@ -650,6 +662,7 @@ pub fn status_text() -> String {
         a.aps.not_delivered,
         a.aps.unconfirmed,
         store_text(),
+        a.catalog_unavailable.as_ref().map_or("store open".to_string(), |why| format!("!!! none: {why}")),
     );
     #[cfg(feature = "ezsp")]
     let ncp = ncp::status_text();

@@ -212,6 +212,9 @@ jobs:
       # A ZNP image's app: no ZRHP or EZSP code.
       - run: cargo test -p hub-app --no-default-features --features znp
       - run: cargo test -p hub-app --no-default-features --features znp,advanced,ota-store
+      # zrh-gw90's app (AVATTO GW90-TI): ZNP, the OTA image store and the full
+      # catalog without PSRAM (tests_catalog_setup: its 1 920 KiB catalog window).
+      - run: cargo test -p hub-app --no-default-features --features znp,ota-store,catalog-full,cold-data,health-extras
       - name: hub-app with ZNP only links no hub-ncp, zigbee-zrhp or hub-ezsp
         run: |
           deps=$(cargo tree -p hub-app --no-default-features --features znp -e normal --prefix none)
