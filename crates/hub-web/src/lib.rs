@@ -1576,29 +1576,33 @@ rmBan(undefined);eq(b.h,true);"#
         let (a, b) = (src.find("<script>").unwrap() + "<script>".len(), src.rfind("</script>").unwrap());
         let mock = r##"
 const eq=(a,b)=>{a=JSON.stringify(a);b=JSON.stringify(b);if(a!==b)throw new Error(a+" != "+b)};
-const els={},$=q=>els[q]||(els[q]={textContent:"",value:"",checked:false,disabled:false,offsetParent:1,options:[{},{}],classList:{add(){},remove(){}}});
-let rows=[],S,calls=[];
+// Every message the page writes to #ctm (a later ctLoad rewrites it).
+let msgs=[];const els={"#ctm":{get textContent(){return msgs[msgs.length-1]||""},set textContent(m){msgs.push(m)}}};
+let cvf=0;const $=q=>q=="#cvf"&&!cvf?null:els[q]||(els[q]={textContent:"",value:"",checked:false,disabled:false,offsetParent:1,options:[{},{}],classList:{add(){},remove(){}}});
+let rows=[],S;
 const kvAdd=(kv,k,v)=>{if(v!=null&&v!=="")rows.push(k+": "+v)},V=(i,x)=>{if(x!==undefined)$("#"+i).value=x;return $("#"+i).value};
-const call=async(t,p)=>{calls.push(t);if(t=="catalog/status")return S;throw Error("unsupported")},act=call;
-const ui=async()=>{},onTab={},toast=()=>{},el=()=>({}),ago=()=>"",skew=0,devs={},dL=()=>[],dfTab=()=>{};
-const CTL=["#ctmo","#ctu","#ctf","#ctfi","#ctb","#cta","#ctx","#cts"],off=()=>CTL.map(c=>$(c).disabled);
+const call=async(t,p)=>{if(t=="catalog/status")return S;throw Error("unsupported")},act=call;
+// The defs card (its Find definition, #cvf) arrives after the status.
+const later=ms=>new Promise(r=>setTimeout(r,ms)),ui=()=>later(10),dfTab=()=>{cvf=1};
+const onTab={},toast=()=>{},el=()=>({}),ago=()=>"",skew=0,devs={},dL=()=>[];
+const CTL=["#ctmo","#ctu","#ctf","#ctfi","#ctb","#cta","#ctx","#cts","#cvf"],off=()=>CTL.map(c=>$(c).disabled);
+const clean=()=>{const t=msgs.filter(m=>/Cannot read|of undefined|is not a function|is not defined/.test(m));if(t.length)throw Error("TypeError shown: "+t)};
 globalThis.fetch=async()=>{throw Error("no fetch expected")};
 "##;
         let checks = r##"
-const why="hubdata not used: the partition table is not this board's (Foreign)";
+const why="hubdata not used: the partition table is not this board's (Foreign)",NO="no catalog on this hub: "+why;
 const NONE={definitions:3,user_definitions:0,features:["tuya"],unavailable:why};
 (async()=>{
- S=NONE;await onTab.catalog();
+ S=NONE;await onTab.catalog();await later(30);
  eq(rows,["Catalog: none: "+why,"Definitions: 3"]);eq(off(),CTL.map(()=>true));
- eq($("#ctm").textContent,"no catalog on this hub: "+why);
- // Update now (and a new device's event): the reason, nothing fetched.
- rows=[];$("#ctm").textContent="";await $("#ctu").onclick();await ctQ;
- eq($("#ctm").textContent,"no catalog on this hub: "+why);
- $("#ctm").textContent="";ctEv({topic:"definition_needed",device:"d"});await ctQ.catch(()=>{});
- eq($("#ctm").textContent,"no catalog on this hub: "+why);
+ eq(msgs,[NO]);
+ // Update now (and a new device's event): the reason first, nothing fetched.
+ msgs=[];await $("#ctu").onclick();await ctQ;eq(msgs[0],NO);clean();
+ msgs=[];ctEv({topic:"definition_needed",device:"d"});await ctQ.catch(()=>{});await later(0);eq(msgs[0],NO);clean();
  // An older firmware's answer (the API's own, no config): the same, without a reason.
- rows=[];S={definitions:3,user_definitions:0,features:[]};await ctLoad();
- eq(rows,["Catalog: none: the hub's catalog store is not running","Definitions: 3"]);eq($("#ctm").textContent,"no catalog on this hub");
+ rows=[];msgs=[];S={definitions:3,user_definitions:0,features:[]};await ctLoad();
+ eq(rows,["Catalog: none: the hub's catalog store is not running","Definitions: 3"]);eq(msgs,["no catalog on this hub"]);eq(off(),CTL.map(()=>true));
+ msgs=[];await $("#ctu").onclick();await ctQ;eq(msgs[0],"no catalog on this hub");clean();
  // A hub with its store: the catalog, the controls on again.
  rows=[];S={config:{base_url:"https://m",auto_update:false,auto_fetch:true},mode:{mode:"on_demand",available:["full","on_demand"],default:"on_demand"},
   web_tools:{installed:false},local:{definitions:2},space:{},warnings:[]};

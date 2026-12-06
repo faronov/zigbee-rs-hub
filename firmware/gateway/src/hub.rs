@@ -24,9 +24,7 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-#[cfg(any(feature = "files", feature = "hubdata"))]
 use hub_app::CatalogSetup;
-#[cfg(any(feature = "files", feature = "hubdata"))]
 use hub_app::catalog::data::DataFlash;
 #[cfg(feature = "ota-store")]
 use hub_app::OtaFlash;
@@ -327,7 +325,6 @@ fn setup_page(board: &BoardProfile) {
 /// The catalog on the board's data region: the full catalog by default with
 /// PSRAM (the Dongle Max), on demand without (the SLZB-06, the lite
 /// edition); the hub downloads it itself with `catalog-fetch` (TLS).
-#[cfg(any(feature = "files", feature = "hubdata"))]
 fn catalog_setup(flash: Box<dyn DataFlash>) -> CatalogSetup {
     CatalogSetup {
         full_default: zrh_espapp::resources::get().psram_bytes > 0,

@@ -63,6 +63,15 @@ impl hub_app::Platform for S3 {
         if crate::update::safeboot_present() {
             v["firmware"] = crate::update::status();
         }
+        // The hub's data in RAM only (another table, no usable hubdata).
+        if let Some(why) = crate::RAM_ONLY.get() {
+            v["storage"] = json!({
+                "partition": "hubdata",
+                "in_use": false,
+                "ram_only": why,
+                "warning": hub_app::platform::ram_only_warning(why),
+            });
+        }
         v
     }
     fn heap(&self) -> Option<(usize, usize)> {

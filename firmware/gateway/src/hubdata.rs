@@ -131,7 +131,7 @@ pub fn status_json() -> J {
         "partition": "hubdata",
         "size": size(),
         "in_use": in_use(),
-        "warning": why.as_ref().map(|w| format!("The hub's data (devices, their names and settings, automations) are in RAM only and lost at every restart: {w}")),
+        "warning": why.as_deref().map(hub_app::platform::ram_only_warning),
         "ram_only": why,
     })
 }

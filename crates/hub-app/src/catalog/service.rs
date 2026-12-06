@@ -1300,7 +1300,8 @@ impl<T: ZigbeeTransport> ApiExtension<T> for CatalogService {
 /// The catalog requests of a hub without a catalog store: `catalog/status`
 /// has what the engine resolves with (as the API's own answer) and why
 /// there is no store (`unavailable`), so a client shows that instead of a
-/// catalog; the other `catalog/` requests are refused with it.
+/// catalog; the other `catalog/` requests and `definitions/fetch` are
+/// refused with it.
 pub struct Unavailable(pub String);
 
 impl<T: ZigbeeTransport> ApiExtension<T> for Unavailable {
@@ -1313,7 +1314,9 @@ impl<T: ZigbeeTransport> ApiExtension<T> for Unavailable {
                 "features": hub.features,
                 "unavailable": self.0,
             }))),
-            k if k.starts_with("catalog/") => Some(Err(err("unsupported", format!("no catalog store: {}", self.0)))),
+            k if k.starts_with("catalog/") || k == "definitions/fetch" => {
+                Some(Err(err("unsupported", format!("no catalog store: {}", self.0))))
+            }
             _ => None,
         }
     }

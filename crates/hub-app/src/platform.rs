@@ -10,6 +10,14 @@ use std::sync::Mutex;
 
 use serde_json::Value as J;
 
+/// `hub/system` `storage.warning` (added within API 1.11; the web UI's
+/// banner) of a platform whose hub data are in RAM only, `why` it is
+/// (its data region not in use: another partition table, as with only the
+/// app installed).
+pub fn ram_only_warning(why: &str) -> String {
+    format!("The hub's data (devices, their names and settings, automations) are in RAM only and lost at every restart: {why}")
+}
+
 /// The platform (see the module docs). Every method has a default that
 /// reports the feature as unsupported.
 pub trait Platform: Send + Sync {

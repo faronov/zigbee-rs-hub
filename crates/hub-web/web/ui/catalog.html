@@ -19,9 +19,10 @@ let ct={config:{},mode:{}};const KB=n=>Math.round(n/1024)+" KiB",ctSelf=()=>ct.m
 // Ages (s) as the hub counts them: right also before its clock is set.
 const ctAgo=a=>a==null?null:ago(Date.now()/1000+skew-a);
 // Without its catalog store the hub says why (`unavailable`): the page shows
-// that, its controls off.
-const ctLoad=()=>call("catalog/status").then(s=>{const no=ctNone(s);ct=Object.assign({config:{},mode:{}},s);const kv=$("#ctl"),i=s.installed,m=s.manifest,w=s.wants||{},o=s.mode||{},p=s.space||{},y=s.sync||{};kv.textContent="";
- for(const c of["ctmo","ctu","ctf","ctfi","ctb","cta","ctx","cts"])$("#"+c).disabled=!!no;
+// that, its controls off (the defs card's Find definition too, once loaded).
+let ctNo=null;const ctOff=()=>{for(const c of["ctmo","ctu","ctf","ctfi","ctb","cta","ctx","cts","cvf"]){const e=$("#"+c);if(e)e.disabled=!!ctNo}};
+const ctLoad=()=>call("catalog/status").then(s=>{const no=ctNo=ctNone(s);ct=Object.assign({config:{},mode:{}},s);const kv=$("#ctl"),i=s.installed,m=s.manifest,w=s.wants||{},o=s.mode||{},p=s.space||{},y=s.sync||{};kv.textContent="";
+ ctOff();
  if(no){kvAdd(kv,"Catalog","none: "+(s.unavailable||"the hub's catalog store is not running"));kvAdd(kv,"Definitions",s.definitions);ctMsg(no.message);return}
  kvAdd(kv,"Bank",i?i.catalog_date+"."+i.catalog_serial+" · "+i.definitions+" definitions · slot "+s.active_slot+" · key "+i.kid:"none");
  kvAdd(kv,"Manifest",m&&m.catalog_date+"."+m.catalog_serial+(m.source?" · source "+m.source:""));
@@ -40,7 +41,7 @@ $("#ctmo").onchange=e=>act("catalog/mode/set",{mode:e.target.value}).then(r=>{ct
 // release (and, with fetching on, the definitions it has for new devices);
 // a hub that downloads itself does that on its own. Device definitions (the
 // defs module) below.
-onTab.catalog=()=>{ui("defs",1).then(dfTab).catch(()=>{});return ctLoad().then(()=>{if(ct.config.auto_update&&!ctSelf())ctSerial(async()=>{const m=await ctNewer(1);if(m){if(ct.config.auto_fetch)await ctGo(()=>ctMiss(),0);ctMsg(ctTxt(m))}}).catch(e=>ctMsg(e.message)).then(ctLoad)})};
+onTab.catalog=()=>{ui("defs",1).then(dfTab).then(ctOff).catch(()=>{});return ctLoad().then(()=>{if(ct.config.auto_update&&!ctSelf())ctSerial(async()=>{const m=await ctNewer(1);if(m){if(ct.config.auto_fetch)await ctGo(()=>ctMiss(),0);ctMsg(ctTxt(m))}}).catch(e=>ctMsg(e.message)).then(ctLoad)})};
 $("#cts").onclick=()=>act("catalog/config",{base_url:V("ctb"),auto_update:$("#cta").checked,auto_fetch:$("#ctx").checked}).then(ctLoad).catch(()=>{});
 const ctMsg=m=>$("#ctm").textContent=m,ctSay=m=>{ctMsg(m);toast(m)},ctTxt=m=>"catalog updated to "+m.catalog_date+"."+m.catalog_serial;
 async function ctGet(n){if(!ct.config.base_url)ct=await ctStatus();const r=await fetch(ct.config.base_url+"/"+n,{cache:"no-cache"});if(!r.ok)throw new Error(n+": HTTP "+r.status);return new Uint8Array(await r.arrayBuffer())}

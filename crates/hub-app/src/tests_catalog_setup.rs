@@ -4,8 +4,8 @@
 //! PSRAM, so on demand by default) maps the gateways' 1 920 KiB window of
 //! its 8 MiB `hubdata` and hands it to the app through [`CatalogSetup`].
 //! And a hub without its store: `catalog/status` says why (`unavailable`),
-//! as `hub/system` does, and the other `catalog/` requests are refused
-//! with the reason.
+//! as `hub/system` does, and the other `catalog/` requests and
+//! `definitions/fetch` are refused with the reason.
 
 use std::io;
 use std::sync::mpsc::{self, Receiver};
@@ -107,8 +107,8 @@ fn without_its_store_the_hub_says_why() {
     assert_eq!(st["result"]["definitions"], 0, "{st}");
     assert!(st["result"]["features"].is_array(), "{st}");
     assert_eq!(st["result"].get("config"), None, "{st}");
-    for (id, ty) in [(2, "catalog/config"), (3, "catalog/update"), (4, "catalog/mode/set")] {
-        let r = call(&app, sid, &rx, id, json!({"type": ty, "mode": "full"}));
+    for (id, ty) in [(2, "catalog/config"), (3, "catalog/update"), (4, "catalog/mode/set"), (6, "definitions/fetch")] {
+        let r = call(&app, sid, &rx, id, json!({"type": ty, "mode": "full", "device": "zb:0000000000000001"}));
         assert_eq!(r["error"]["code"], "unsupported", "{r}");
         assert!(r["error"]["message"].as_str().unwrap().contains(why), "{r}");
     }

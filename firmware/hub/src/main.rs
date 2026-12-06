@@ -59,6 +59,9 @@ use crate::mode::Mode;
 
 static HUB: OnceLock<Hub> = OnceLock::new();
 static LAYOUT_ERROR: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+/// Why the host store is in RAM only this boot (`hub/system`
+/// `storage.ram_only`, the web UI's banner).
+static RAM_ONLY: OnceLock<String> = OnceLock::new();
 /// The flash layout this boot found (hub mode).
 static LAYOUT: OnceLock<hub_core::layout::Layout> = OnceLock::new();
 #[cfg(feature = "app")]
@@ -435,7 +438,12 @@ fn start_hub() {
             *LAYOUT_ERROR.lock().unwrap() = Some(format!("{m:?}"));
             return;
         }
-        Verdict::Foreign => Store::volatile(),
+        Verdict::Foreign => {
+            let _ = RAM_ONLY.set(
+                "the partition table is not a hub layout (the stock table? only the app installed?): flash the release's full image with an erase".into(),
+            );
+            Store::volatile()
+        }
         Verdict::Ok(_) => match esp::journal().map(|(f, base)| Store::open_with_base(f, base)) {
             Some(Ok(s)) => {
                 info!("host store: hubdata journal {:?}", s.stats());
@@ -447,6 +455,7 @@ fn start_hub() {
             }
             None => {
                 warn!("host store: no usable hubdata partition; RAM only");
+                let _ = RAM_ONLY.set("no usable hubdata partition".into());
                 Store::volatile()
             }
         },
