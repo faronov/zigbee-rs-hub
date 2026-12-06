@@ -1195,6 +1195,18 @@ mod tests {
         assert_eq!(o, p);
     }
 
+    /// The updater holds the first of `psram_pins` high (deselected) and
+    /// the second low: they must be the image's chip select and clock.
+    #[test]
+    fn the_zigbee_bridge_pro_psram_pins_are_its_images_chip_select_and_clock() {
+        let sdkconfig = include_str!("../../../firmware/zbbp/sdkconfig.defaults");
+        let pin = |key: &str| -> u8 {
+            let line = sdkconfig.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix('=')).expect(key);
+            line.trim().parse().expect(key)
+        };
+        assert_eq!(ZBBRIDGE_PRO.memory.psram_pins, Some([pin("CONFIG_D0WD_PSRAM_CS_IO"), pin("CONFIG_D0WD_PSRAM_CLK_IO")]));
+    }
+
     #[test]
     fn dongle_m_reports_its_straps_and_has_no_flow_control() {
         let mut straps = [None; 8];
