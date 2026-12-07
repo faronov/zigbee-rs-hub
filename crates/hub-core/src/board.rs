@@ -90,9 +90,15 @@ pub const BOOT_HOLD_MS: u32 = 100;
 /// | GPIO0, GPIO1 | inputs with pull-up, high | GPIO0 the BOOT strap and the pinhole button (KEY), low while pressed (`pins watch` at the unit); GPIO1 not used |
 /// | GPIO47, GPIO48 | inputs without pull, low | not used |
 ///
-/// No UART1 RTS/CTS is routed (no flow control between the chips), no
-/// Ethernet. The UART is the Thread BR board's swapped: there S3 GPIO18
-/// transmits to the H2.
+/// The other S3 ↔ H2 lines (a throwaway H2 image toggling each H2 GPIO at
+/// its own rate while the S3's `pins watch` counted the changes): the
+/// Thread BR board's 4-wire PTA lines ([`crate::board::pta`]: S3 GPIO12 ↔ H2
+/// GPIO0, GPIO13 ↔ GPIO1, GPIO10 ↔ GPIO2, GPIO11 ↔ GPIO3), not used, and
+/// two more, S3 GPIO15 ↔ H2 GPIO12 and S3 GPIO16 ↔ H2 GPIO11, idle in
+/// SONOFF's firmware: what RTS/CTS could use. The Thread BR board's RTS/CTS
+/// links (H2 GPIO4/5, its R19/R20) are not wired, so the UART runs without
+/// flow control; no Ethernet. The UART is the Thread BR board's swapped:
+/// there S3 GPIO18 transmits to the H2.
 pub mod pr2 {
     pub use super::{BOOT_HOLD_MS, RESET_PULSE_MS, ROM_BAUD};
 

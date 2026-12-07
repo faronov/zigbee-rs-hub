@@ -84,7 +84,10 @@ install instructions and the list of merged pull requests. A pre-release
   entry: zigbee-rs's `host_install`). Its buzzer sounds on request: `beep
   [ms] [hz]` on the console and **`hub/identify`** (API, added within
   1.12: "find my hub", `unsupported` on hubs without a buzzer; the hook
-  for a Home Assistant identify entity).
+  for a Home Assistant identify entity). The S3 ↔ H2 lines, found with a
+  throwaway H2 image: the Thread BR board's four PTA lines and two spare
+  ones (S3 GPIO15/16 ↔ H2 GPIO12/11) that could carry RTS/CTS; no
+  RTS/CTS on the Thread BR board's lines.
 - **AVATTO GW90-TI** (untested on hardware, `docs/avatto-gw90.md`): a board
   profile and an image of its own, `zrh-gw90`. The gateway (PoE, LAN8720
   Ethernet, a CC2652P on Z-Stack 3.x.0, 16 MB flash) has the HMG-01 Plus's

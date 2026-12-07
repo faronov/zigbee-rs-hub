@@ -859,6 +859,8 @@ pub const ZBBRIDGE_PR2: BoardProfile = {
         button: Some(Input { gpio: 0, active_low: true, pull_up: true }),
         console: Console::TinyUsbCdc,
         memory: Memory { flash: 16 * MIB, psram: 8 * MIB, psram_pins: None, layout: FlashLayout::Safeboot16 },
+        // The Thread BR board's 4-wire PTA lines are wired the same
+        // (`board::pr2`'s docs); not enabled or tried here yet.
         pta: false,
         uart_mux: None,
         // B1, passive (SONOFF drives it with 2.7 kHz PWM): held low.

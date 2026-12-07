@@ -65,6 +65,25 @@ briefly halted; `esprom`: the ROM loader over the same USB port).
   S3's USB, the USB-C port's), KEY (the pinhole button's net), BUZZER,
   ZB_TXD/ZB_RXD (the H2's UART0), ZB_RST, ZB_BOOT, ZB_3.3V and
   **ZB_USBD+/ZB_USBD−: the H2's own USB-Serial-JTAG**.
+- **The other S3 ↔ H2 lines**: a throwaway H2 image (esp-hal, not
+  released) toggled every H2 GPIO that is safe to drive, all at once, each
+  at its own rate (half period (index + 1) × 20 ms), while the S3's
+  `pins watch 30` counted the changes on its pads. Not driven: GPIO8,
+  GPIO9 and GPIO25 (straps), GPIO23/24 (the UART), GPIO26/27 (USB); the
+  in-package flash is not bonded out. The H2 was backed up first and
+  restored afterwards (only the three sectors the probe used differed).
+
+  | S3 | H2 | Changes in 30 s | On the Thread BR board |
+  |---|---|---|---|
+  | GPIO12 | GPIO0 | 1499 | PTA (R23) |
+  | GPIO13 | GPIO1 | 749 | PTA (R24) |
+  | GPIO10 | GPIO2 | 500 | PTA (R21) |
+  | GPIO11 | GPIO3 | 374 | PTA (R22, the fourth wire) |
+  | GPIO16 | GPIO11 | 187 | — |
+  | GPIO15 | GPIO12 | 167 | (there S3 GPIO6, R18) |
+
+  H2 GPIO4, 5, 10, 13, 14 and 22 reach none of the S3's readable pads:
+  the Thread BR board's RTS/CTS links (H2 GPIO4/5, R19/R20) are not wired.
 - **H2**: identified through the hub's own bridge mode (below): ESP32-H2
   v1.2 (ROM `esp32h2-eco5-20240613`), 2 MB Fudan flash (JEDEC a14015);
   SONOFF's `esp_ot_rcp` in `factory` at 0x10000 behind a table of `nvs`,
@@ -311,7 +330,15 @@ traffic):
   the S3's ROM loader (above); there is no factory reset from it.
 - The BL8563 real-time clock is not used (the time comes from SNTP).
 - No flow control between the chips: the link runs at 460 800 and relies
-  on ZRHP's credits and retransmissions.
+  on ZRHP's credits and retransmissions. Two spare lines could carry
+  RTS/CTS (S3 GPIO15 ↔ H2 GPIO12, S3 GPIO16 ↔ H2 GPIO11; above). It would
+  take an NCP build that puts its RTS and CTS there (as the Thread BR
+  build's `rtscts-reserved-lines` does on GPIO4/5) and a hub that drives
+  UART1's RTS and CTS on GPIO15/GPIO16 with the profile's first line at
+  921 600 with flow control (`board::pr2`, the profile's `uart`); then the
+  stall test at full rate. Not done.
+- PTA (Wi-Fi/802.15.4 coexistence): the Thread BR board's four PTA lines
+  are wired the same (above); not enabled or tried on the PR2.
 - No device joined to the PR2's network yet (the lab had none free; a
   sniffer recorded the network's beacon and its periodic broadcasts).
 - The hub cannot tell a 4 MB NCP image from a 2 MB one by its bytes: the
