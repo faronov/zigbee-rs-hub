@@ -1,6 +1,8 @@
 //! Boot mode: the phase-0 bridge (default) or the hub.
 //!
-//! - NVS `hub/mode`: 0 bridge, 1 hub (absent = bridge).
+//! - NVS `hub/mode`: 0 bridge, 1 hub (absent = [`DEFAULT`]: the bridge on
+//!   the Thread BR board, the hub on the ZBBridge-PR2, a gateway whose
+//!   owner has no use for the H2 bridge).
 //! - RTC no-init word (survives `esp_restart`, random after power-on):
 //!   `HUB1` boots the hub once, `ROM1` boots the bridge once with the H2 in
 //!   its ROM serial loader (manual NCP recovery). Both are cleared on use,
@@ -70,11 +72,15 @@ pub fn set_str(key: &str, value: Option<&str>) -> Result<(), String> {
     }
 }
 
+/// The mode without one stored.
+pub const DEFAULT: Mode = if cfg!(feature = "board-pr2") { Mode::Hub } else { Mode::Bridge };
+
 fn persisted() -> Option<Mode> {
     let g = NVS.lock().unwrap();
     match g.as_ref()?.get_u8("mode") {
         Ok(Some(1)) => Some(Mode::Hub),
-        Ok(_) => Some(Mode::Bridge),
+        Ok(Some(_)) => Some(Mode::Bridge),
+        Ok(None) => Some(DEFAULT),
         Err(e) => {
             warn!("nvs hub/mode: {e}");
             None
@@ -98,7 +104,7 @@ pub fn boot() -> Boot {
     match shot {
         HUB_ONCE => Boot { mode: Mode::Hub, h2_rom: false, once: true },
         ROM_ONCE => Boot { mode: Mode::Bridge, h2_rom: true, once: true },
-        _ => Boot { mode: persisted().unwrap_or(Mode::Bridge), h2_rom: false, once: false },
+        _ => Boot { mode: persisted().unwrap_or(DEFAULT), h2_rom: false, once: false },
     }
 }
 

@@ -5,8 +5,8 @@ The notes are the release's section of CHANGELOG.md (`## X.Y.Z`; a
 pre-release X.Y.Z-rc.N uses its own section if there is one, else X.Y.Z's),
 then the install part generated from release-manifest.json: the asset table,
 the esptool commands, when the release has them, the SONOFF Dongle Max,
-the HMG-01 Plus (lite edition), Zigbee Bridge Pro and AVATTO GW90-TI
-parts, and the Home Assistant
+the HMG-01 Plus (lite edition), Zigbee Bridge Pro, AVATTO GW90-TI and
+SONOFF ZBBridge-PR2 parts, and the Home Assistant
 integration to use with it. GitHub's
 generated list of merged pull requests follows them
 (`gh release create --generate-notes`).
@@ -64,10 +64,11 @@ def changelog_section(text: str, version: str) -> str | None:
     return None
 
 
-# Board ids of the release manifest (tools/release-images.py LITE, ZBBP, GW90).
+# Board ids of the release manifest (tools/release-images.py LITE, ZBBP, GW90, PR2).
 HMG01_IDS = ("hmg01-plus", "hmg01-plus-znp")
 ZBBP_ID = "zbbridge-pro"
 GW90_ID = "avatto-gw90"
+PR2_ID = "sonoff-zbbridge-pr2"
 
 
 def install_notes(m: dict) -> list[str]:
@@ -214,6 +215,25 @@ def install_notes(m: dict) -> list[str]:
                    "esptool --chip esp32 -p <PORT> -b 460800 read-flash 0 ALL gw90-esp32-a.bin   # twice, compare; keep it private\n"
                    "esptool --chip esp32 -p <PORT> erase-flash\n"
                    f"esptool --chip esp32 -p <PORT> -b 460800 write-flash 0x0 {files['full']['name']}\n"
+                   "```")
+    for b in (b for b in m["boards"] if b["id"] == PR2_ID):
+        doc = f"https://github.com/{m['repository']}/blob/{m['tag']}/docs/sonoff-zbbridge-pr2.md"
+        files = b["files"]
+        parts = [files[r] for r in ("bootloader", "partition_table", "otadata", "safeboot", "app") if r in files]
+        out.append("\n## SONOFF ZBBridge-PR2: the hub on its ESP32-S3 (experimental)\n")
+        out.append(f"`{b['firmware']}` for the Zigbee Bridge Pro Gen2 (ESP32-S3 with 16 MB flash and 8 MB octal "
+                   "PSRAM, Wi-Fi, an ESP32-H2). The web flasher installs the full image with an erase over the "
+                   "PR2's USB-C port, after a backup of the whole flash: it holds SONOFF's firmware and the "
+                   "device's own eWeLink and Matter credentials, the only way back; back up the H2 too before "
+                   f"its first NCP update ([docs/sonoff-zbbridge-pr2.md]({doc})). Its bootloader (16 MB) and "
+                   "updater (`zrh-pr2-` images only) are its own, never the Thread BR board's. The hub then writes "
+                   f"the H2's zigbee-rs NCP from its web UI. Radio: {b['radio']}.\n")
+        out.append(f"Full flash image (0x0, after erase-flash): `{files['full']['name']}`; or the parts: "
+                   + ", ".join(f"`{f['name']}` (0x{f['offset']:X})" for f in parts) + ".")
+        out.append("```\n"
+                   "esptool --chip esp32s3 -p <PORT> -b 921600 read-flash 0 ALL pr2-s3-a.bin   # twice, compare; keep it private\n"
+                   "esptool --chip esp32s3 -p <PORT> erase-flash\n"
+                   f"esptool --chip esp32s3 -p <PORT> -b 921600 write-flash 0x0 {files['full']['name']}\n"
                    "```")
     for f in m.get("extra_files", []):
         out.append(f"\n`{f['name']}`: {f['role']}.")

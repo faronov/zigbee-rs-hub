@@ -82,6 +82,7 @@ pub const TYPES: &[&str] = &[
     "hub/wifi/set",
     "hub/token/rotate",
     "hub/reboot",
+    "hub/identify",
     "hub/mode/set",
     "hub/time",
     "hub/time/set",
@@ -912,6 +913,7 @@ impl Admin {
             "hub/wifi/set" => self.wifi(v),
             "hub/token/rotate" => self.rotate_token(ctx.api),
             "hub/reboot" => self.platform().and_then(|p| p.reboot().map_err(|e| ApiError::new("failed", e))).map(|_| json!({"rebooting": true})),
+            "hub/identify" => self.identify(v),
             "hub/mode/set" => self.mode(v),
             #[cfg(feature = "remote-radio")]
             "hub/radio" => Ok(self.radio_info()),
@@ -973,6 +975,20 @@ impl Admin {
             _ => return self.ncp_job(ctx, sid, head, v),
         };
         vec![frame(id, r)]
+    }
+
+    /// `hub/identify` {`duration_s`: 1–30, default 5}: "find my hub"
+    /// ([`Platform::identify`]); `unsupported` on a hub without a buzzer.
+    fn identify(&self, v: &J) -> Result<J, ApiError> {
+        let s = match v.get("duration_s") {
+            None | Some(J::Null) => 5,
+            Some(d) => d.as_u64().filter(|d| (1..=30).contains(d)).ok_or_else(|| ApiError::new("invalid_value", "duration_s: 1-30"))?,
+        };
+        match self.platform()?.identify(s as u32 * 1000) {
+            None => Err(ApiError::new("unsupported", "this hub has nothing to identify itself with (no buzzer)")),
+            Some(Err(e)) => Err(ApiError::new("failed", e)),
+            Some(Ok(())) => Ok(json!({"identifying": true, "duration_s": s})),
+        }
     }
 
     fn platform(&self) -> Result<&Arc<dyn Platform>, ApiError> {

@@ -1,0 +1,17 @@
+# zigbee-rs-hub for the SONOFF Zigbee Bridge Pro Gen2 (ZBBridge-PR2,
+# docs/sonoff-zbbridge-pr2.md): the 16 MB safeboot table
+# (hub_core::layout::safeboot16), the AVATTO GW90-TI's
+# (firmware/gw90/partitions.csv) on the S3. The updater
+# (firmware/safeboot, feature board-pr2) in `factory`, started when otadata
+# selects nothing, one 6 MiB app slot (`zrh-pr2`) and hubdata of 8 MiB: the
+# gateways' 1 920 KiB map (journal and its 192 KiB extension, catalog,
+# converter banks, web tools) and the Zigbee OTA image store in the rest
+# (6 272 KiB). The release's full image adds the otadata that selects
+# `ota_0` (tools/release-images.py). No phy_init, no coredump partition (the
+# crash record is in RTC memory and NVS: firmware/hub/sdkconfig.pr2).
+# Name,   Type, SubType,  Offset,   Size
+nvs,      data, nvs,      0x9000,   0x5000
+otadata,  data, ota,      0xE000,   0x2000
+safeboot, app,  factory,  0x10000,  0x1F0000
+app,      app,  ota_0,    0x200000, 0x600000
+hubdata,  data, 0x40,     0x800000, 0x800000

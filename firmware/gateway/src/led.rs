@@ -225,6 +225,8 @@ pub fn start(board: &BoardProfile) {
     let leds: Option<Vec<Output>> = match board.led {
         Led::Rgb { rgb } => Some(rgb.to_vec()),
         Led::Single { led } => Some(vec![led]),
+        // No gateway has two; the network LED would show the single LED's patterns.
+        Led::Pair { network, .. } => Some(vec![network]),
         Led::None => None,
     };
     let rgb = leds.filter(|l| match configure(l) {

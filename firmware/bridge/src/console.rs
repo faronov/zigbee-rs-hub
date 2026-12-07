@@ -133,6 +133,7 @@ fn execute(cmd: &str) {
             }
             _ => reply("error: baud 300..5000000\r\n"),
         },
+        ["flow", "on"] if !uart::FLOW_WIRED => reply("error: no RTS/CTS lines on this board\r\n"),
         ["flow", v @ ("on" | "off")] => {
             uart::set_flow(*v == "on");
             reply(&format!("ok: RTS/CTS {}\r\n", v));
@@ -164,18 +165,36 @@ fn execute(cmd: &str) {
     }
 }
 
+/// The UART's wiring, for `info`.
+#[cfg(not(feature = "board-pr2"))]
+macro_rules! wiring {
+    () => {
+        "S3 TX GPIO18 -> H2 GPIO23, RX GPIO17 <- H2 GPIO24"
+    };
+}
+#[cfg(feature = "board-pr2")]
+macro_rules! wiring {
+    () => {
+        "ZBBridge-PR2: S3 TX GPIO17 -> H2, RX GPIO18 <- H2, no RTS/CTS"
+    };
+}
+
 pub fn info() -> String {
     let (en, boot) = h2::levels();
     let (rts, cts) = uart::flow_levels();
     let s = stats::snapshot();
     format!(
-        "tbr-bridge {} (zigbee-rs-hub phase 0)\r\n\
-         uart: {} {} (S3 TX GPIO18 -> H2 GPIO23, RX GPIO17 <- H2 GPIO24)\r\n\
+        concat!(
+            "tbr-bridge {} (zigbee-rs-hub phase 0)\r\n\
+         uart: {} {} (",
+            wiring!(),
+            ")\r\n\
          flow: RTS/CTS {} (RTS GPIO{}={}, CTS GPIO{}={})\r\n\
          h2: EN={} BOOT={} auto-reset={}\r\n\
          uart->usb: {} B, dropped {} B, stalls {}, DTR flushes {}; usb->uart: {} B\r\n\
          uart rx: fifo overflows {}, buffer full {}, frame errors {}, parity errors {}\r\n\
-         line-state events: {}, line-coding events: {}\r\n",
+         line-state events: {}, line-coding events: {}\r\n"
+        ),
         env!("CARGO_PKG_VERSION"),
         uart::BAUD.load(Ordering::Relaxed),
         uart::framing(),

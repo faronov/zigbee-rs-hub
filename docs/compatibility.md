@@ -36,6 +36,7 @@ against the hub's own simulators.
 | `hmg01-plus-znp` | safeboot-lite-4mb | `zrh-safeboot`: **keyless** (unchecked) | ZNP: Koenkk's Z-Stack 3.x.0 coordinator on the CC2652P7 (as XZG leaves it) | 🟡 field-reported (0.5.0) | online · local upload · USB |
 | `zbbridge-pro` | safeboot-lite-4mb | `zrh-safeboot`: **keyless** (unchecked) | ZNP: a Z-Stack 3.x.0 coordinator with the bootloader on DIO_8 (Tasmota's build) on the CC2652P1F | ⚪ built | online · local upload · USB |
 | `avatto-gw90` | safeboot-16mb | `zrh-safeboot`: **keyless** (unchecked) | ZNP: the Z-Stack 3.x.0 coordinator the gateway ships on its CC2652P (a 20240710 build; bootloader on DIO_15) | ⚪ built | online · local upload · USB |
+| `sonoff-zbbridge-pr2` | safeboot-16mb | `zrh-safeboot`: **keyless** (unchecked) | ZRHP: the board's ESP32-H2 (v1.2, 2 MB) with the zigbee-rs NCP built for it (release board sonoff-zbbridge-pr2-h2-ncp: 2 MB layout, no RTS/CTS, the H2 v1.2 RNG fix of zigbee-rs #68), written by the hub over SONOFF's RCP firmware (ncp/update/*) | 🟡 field-reported (0.7.0) | online · local upload · USB |
 | `slzb-06` (no release) | gateway16 | the hub app (uploads, no signature check) | ZRHP: the zigbee-rs NCP on the MG21 or MG24 | ⚪ built | local upload · USB |
 | ″ |  |  | EZSP: SMLIGHT's EmberZNet NCP on the MG21 or MG24 | 🔴 broken in 0.5.0 (by analysis), fixed in 0.6.0; ⚪ built |  |
 
@@ -116,6 +117,15 @@ against the hub's own simulators.
 - Local upload: an app file uploaded to the updater with the API token (web UI, Home Assistant, POST /upload); six quick resets or four crashes in a row start the updater.
 - USB: the web flasher (the full image, with an erase) or esptool; esptool writes the app alone at its slot without an erase, keeping settings and devices.
 - Note: The way back to the stock firmware is the full-flash backup made before the install (esptool write-flash 0x0, docs/avatto-gw90.md); the stock firmware is open source, nothing on the ESP32 side is factory data.
+
+**`sonoff-zbbridge-pr2`**
+
+- Updater: keyless: installs releases unchecked (SHA-256 only). The updater is written only by a USB install and never updated in the field: a unit keeps the updater of the release it was installed from. No released updater has the release key yet: every unit installed so far takes releases unchecked until its updater is reflashed over USB.
+- ZRHP (zigbee-rs NCP) on the board's ESP32-H2 (v1.2, 2 MB) with the zigbee-rs NCP built for it (release board sonoff-zbbridge-pr2-h2-ncp: 2 MB layout, no RTS/CTS, the H2 v1.2 RNG fix of zigbee-rs #68), written by the hub over SONOFF's RCP firmware (ncp/update/*): ZRHP 1.x: the major must match, minors only add. Evidence: field-reported (0.7.0), a build of 0.7.0's development (zrh-pr2 is in no 0.6.0 release) on one lab unit: the hub on SONOFF's 16 MB S3, its H2 updated from SONOFF's RCP to the zigbee-rs NCP 0.1.8 for a 2 MB H2 (with zigbee-rs #68, the H2 v1.2 RNG fix), a network formed, backup and restore, the hub's update through its updater, a soak; no device joined yet (docs/sonoff-zbbridge-pr2.md). Simulated by the zigbee-rs NCP's own code, previous release and current candidate (version-skew suite, tools/zrhp-skew). NCP capabilities: child_poll_events (bit 25): used when the NCP offers it (sleepy children's polls); route_record_events (bit 26): used when the NCP offers it: the hub opts in and keeps the paths (hub 0.6.0 and later); NCP master, first in ncp-v0.1.8 (not released yet); older NCPs send none; install_keys (bit 27): used when the NCP offers it: install codes and install-code-only joining (hub 0.6.0 and later); NCP master, first in ncp-v0.1.8 (not released yet); older NCPs: both refused, joining stays closed.
+- Online: the updater downloads the release from GitHub (Settings › Firmware, Home Assistant's update entity).
+- Local upload: an app file uploaded to the updater with the API token (web UI, Home Assistant, POST /upload); six quick resets or four crashes in a row start the updater.
+- USB: the web flasher (the full image, with an erase) or esptool; esptool writes the app alone at its slot without an erase, keeping settings and devices.
+- Note: The way back is two backups made before the install (docs/sonoff-zbbridge-pr2.md): the H2's, written back through the hub's bridge mode while the hub still runs (SONOFF's firmware cannot restore its RCP itself), then the S3's full flash (esptool write-flash 0x0 over the USB-C port): it holds the device's own eWeLink and Matter credentials and factory data, which nothing else restores.
 
 **`slzb-06`**
 

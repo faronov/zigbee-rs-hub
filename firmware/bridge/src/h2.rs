@@ -10,8 +10,9 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use esp_idf_svc::sys::{self, EspError, esp};
-use hub_core::board;
 use hub_core::lines::TargetLines;
+
+use crate::pins as board;
 
 /// Map the bridge port's DTR/RTS to EN/BOOT (esptool auto-reset).
 pub static AUTO_LINES: AtomicBool = AtomicBool::new(true);

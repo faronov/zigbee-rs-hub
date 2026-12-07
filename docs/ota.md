@@ -57,7 +57,9 @@ GW90-TI's image (`zrh-gw90`: the lite edition's ZNP image with
 `ota-store`, [avatto-gw90.md](avatto-gw90.md)) streams and stores: its
 store is in its 16 MB table's `hubdata`, the 6 272 KiB after the
 catalog's areas (`hub_core::layout::HubdataMap` `ota_store`), kept
-through hub updates.
+through hub updates. The SONOFF ZBBridge-PR2's image (`zrh-pr2`,
+[sonoff-zbbridge-pr2.md](sonoff-zbbridge-pr2.md)) has the same 16 MB table
+on its S3 and the same 6 272 KiB store.
 
 ## Streaming
 

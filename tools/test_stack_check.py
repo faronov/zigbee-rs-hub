@@ -211,6 +211,27 @@ class StackCheckTests(unittest.TestCase):
         # Without the sizes (or with a size of 0: unknown) every line counts.
         self.assertIn(0x400D0200, sc.Graph.parse(dis).callees[call])
 
+    def test_an_l32r_into_the_stack_pointer_is_no_call(self):
+        # Bytes after a `retw` that objdump decodes out of step: an `l32r a1`
+        # whose PC-relative literal happens to hold a sort's address (CI's
+        # gateway build: lwip_recvfrom -> driftsort_main, 4 KiB).
+        dis = """
+400d0000 <lwip_recvfrom>:
+400d0000:	004136        	entry	a1, 64
+400d0003:	000090        	retw
+400d0006:	220000        	orb	b0, b0, b0
+400d0009:	401211        	l32r	a1, 400c0000 <_stext> (400d0100 <core::slice::sort::stable::driftsort_main>)
+400d000c:	f3ada1        	l32r	a8, 400c0004 <_stext+0x4> (400d0200 <netconn_recv>)
+
+400d0100 <core::slice::sort::stable::driftsort_main>:
+400d0100:	818136        	entry	a1, 0x1030
+
+400d0200 <netconn_recv>:
+400d0200:	004136        	entry	a1, 32
+""".splitlines()
+        g = sc.Graph.parse(dis)
+        self.assertEqual({g.name[t] for t in g.callees[0x400D0000]}, {"netconn_recv"})
+
     def test_an_edge_adds_the_calls_through_a_trait_object_and_must_match(self):
         g = sc.Graph.parse(DIS.splitlines())
         out = io.StringIO()

@@ -14,7 +14,13 @@ on: as a call's argument or stored into memory outside the frame (a
 thread's or a task's entry, an HTTP handler, an event callback). The
 address is followed through register moves and frame slots in address
 order; when it is neither called nor passed on there (control flow is not
-followed), it counts as called. Not followed: `pthread_task_func` (a thread's entry: it runs on the new
+followed), it counts as called. An `l32r` into a1, the stack pointer of the
+windowed ABI, is never one: no code loads a function's address there, only
+bytes objdump decodes out of step do (data or padding after a `retw` in
+ESP-IDF's C code, 148 of them in a gateway image). Their PC-relative
+"literal" moves with the layout: in one build such a load in
+`lwip_recvfrom` named `core::slice::sort::stable::driftsort_main`, a
+4 KiB frame, and put it on the network thread's path. Not followed: `pthread_task_func` (a thread's entry: it runs on the new
 thread's stack), the panic, abort and out-of-memory paths (the boot ends
 there) and calls through a vtable, which the disassembly does not show.
 `--dyn CALLER=PATTERN` adds such calls back: edges from CALLER to every
@@ -230,7 +236,8 @@ class Graph:
                     calls.add(int(m.group(1), 16))
                 continue
             m = L32R.search(line)
-            if m and "+" not in m.group(2):
+            # Never into a1 (the stack pointer): misdecoded bytes (module docs).
+            if m and "+" not in m.group(2) and args and args[0] != "a1":
                 t = int(m.group(1), 16)
                 if CODE_LO <= t < CODE_HI:
                     u = pointer_use(insns, i, args[0])

@@ -1116,3 +1116,110 @@ jobs:
             target/release-dryrun-gw90/
             target/zrh-gw90-size.txt
             target/zrh-gw90.elf
+
+  pr2:
+    name: zrh-pr2 and its updater (tbr-hub for the SONOFF ZBBridge-PR2's ESP32-S3, 16 MB, octal PSRAM, on the 16 MB safeboot table)
+    runs-on: ubuntu-latest
+    env:
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+    steps:
+      - uses: actions/checkout@v4
+      - name: ccache
+        run: sudo apt-get install -y --no-install-recommends ccache || { sudo apt-get update && sudo apt-get install -y --no-install-recommends ccache; }
+      - uses: ./.github/actions/xtensa-toolchain
+        with:
+          default: true
+          version: "1.90.0.0"
+      - name: Restore ESP-IDF and its tools
+        uses: ./.github/actions/esp-idf-cache
+        with:
+          mode: restore
+      - name: Restore crate sources (saved by the tbr-bridge + tbr-hub job)
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
+      # tbr-hub with the feature board-pr2 and the 8 MB images' features (octal PSRAM, firmware/hub/sdkconfig.pr2:
+      # its app version, 16 MB, no core dump writer) into target-pr2/; its updater (firmware/safeboot with
+      # board-pr2: zrh-pr2- images for 16 MB with octal PSRAM) into target-safeboot-pr2/.
+      - name: Build zrh-pr2
+        run: tools/ci-retry-download.sh tools/build-hub-firmware.sh --layout pr2
+      - name: Build its updater (zrh-safeboot for the ZBBridge-PR2, the 16 MB table's factory slot)
+        run: tools/ci-retry-download.sh tools/build-hub-firmware.sh --layout safeboot-pr2
+      # The Rust heap is in PSRAM: Rust atomics call ESP-IDF's __atomic_* functions (firmware/hub/.cargo/config.toml).
+      - name: No S32C1I compare-and-set in zrh-pr2's Rust code
+        run: |
+          grep -q '"target-feature=-s32c1i"' firmware/hub/.cargo/config.toml
+          od="$(find .embuild/espressif/tools -name xtensa-esp32s3-elf-objdump -type f | head -1)"
+          elfs=$(python3 tools/release-images.py --list-elfs --boards pr2)
+          echo "$elfs"
+          test "$(wc -l <<<"$elfs")" -eq 1
+          while read -r _ elf; do tools/check-s32c1i.sh "$od" "$elf"; done <<<"$elfs"
+      # The ESP-IDF main task starts the hub (the host store, the ZRHP host core, the app's start).
+      - name: Stacks (the main task, which starts the hub)
+        run: |
+          main=$(sed -n 's/^CONFIG_ESP_MAIN_TASK_STACK_SIZE=\([0-9]*\)$/\1/p' firmware/bridge/sdkconfig.defaults)
+          test -n "$main"
+          python3 tools/stack-check.py "$(find .embuild/espressif/tools -name xtensa-esp32s3-elf-objdump -type f | head -1)" \
+            target-pr2/xtensa-esp32s3-espidf/release/tbr-hub --task "main=$main:main_task"
+      # Octal PSRAM, 16 MB, no core dump writer, app rollback, its app version; the full catalog's bank code, the
+      # OTA image store, the catalog's TLS download and MQTT linked; the app image (DIO 80 MHz, 16 MB) within the
+      # 6 MiB app slot and the updater within its 1 984 KiB factory slot (size gates); the partition table.
+      - name: Check and size zrh-pr2 and its updater
+        run: |
+          pip install --quiet "esptool>=5,<6"
+          cfg="$(ls -t target-pr2/xtensa-esp32s3-espidf/release/build/esp-idf-sys-*/out/sdkconfig | head -1)"
+          grep -qx 'CONFIG_APP_PROJECT_VER="zrh-pr2-'"$(sed -n 's/^version = "\(.*\)"$/\1/p' firmware/hub/Cargo.toml | head -1)"'"' "$cfg"
+          python3 -c 'import importlib.util,sys; s=importlib.util.spec_from_file_location("r","tools/release-images.py"); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); m.check_pr2_sdkconfig(open(sys.argv[1]).read())' "$cfg"
+          nm="$(find .embuild/espressif/tools -name xtensa-esp32s3-elf-nm -type f | head -1)"
+          tools="$(dirname "$nm")"
+          elf=target-pr2/xtensa-esp32s3-espidf/release/tbr-hub
+          syms=$("$nm" -C "$elf")
+          for s in 'CatalogStore::activate' 'hub_ota::store::ImageStore' mbedtls_ssl_handshake 'hub_mqtt::' 'hub_ncp::' esp_psram_init; do
+            grep -q "$s" <<<"$syms" || { echo "zrh-pr2 has no $s"; exit 1; }
+          done
+          for s in esp_core_dump_write 'hub_ezsp::'; do
+            if grep -q "$s" <<<"$syms"; then echo "$s linked into zrh-pr2"; exit 1; fi
+          done
+          tools/make-partition-table.sh firmware/hub/partitions-16mb.csv target/partitions-16mb.bin 16MB
+          TARGET_DIR=target-pr2 FLASH_SIZE=16MB MAX_APP_BYTES=6291456 tools/make-app-image.sh release target/zrh-pr2-app.bin tbr-hub
+          esptool --chip esp32s3 image-info target/zrh-pr2-app.bin | grep -q "App version: zrh-pr2-[0-9]"
+          TARGET_DIR=target-safeboot-pr2 FLASH_SIZE=16MB MAX_APP_BYTES=2031616 tools/make-app-image.sh release target/zrh-safeboot-pr2.bin zrh-safeboot
+          PATH="$tools:$PATH" NM=xtensa-esp32s3-elf-nm CPPFILT=xtensa-esp32s3-elf-c++filt \
+            python3 tools/size-report.py --top 60 "$elf" > target/zrh-pr2-size.txt
+          "$tools/xtensa-esp32s3-elf-size" -A "$elf" > target/zrh-pr2-sections.txt
+          cp "$elf" target/zrh-pr2.elf
+          sec() { awk -v s="$1" '$1==s {print $2}' target/zrh-pr2-sections.txt; }
+          app=$(stat -c %s target/zrh-pr2-app.bin) sb=$(stat -c %s target/zrh-safeboot-pr2.bin)
+          {
+            echo "### zrh-pr2 (SONOFF ZBBridge-PR2)"
+            echo
+            echo "| Bytes | zrh-pr2 |"
+            echo "|---|---:|"
+            echo "| App image | $app |"
+            echo "| Left in the 6 MiB slot | $((6291456 - app)) |"
+            echo "| Static internal DRAM (.dram0.data + .dram0.bss) | $(( $(sec .dram0.data) + $(sec .dram0.bss) )) |"
+            echo "| IRAM (.iram0.text) | $(sec .iram0.text) |"
+            echo "| Its updater (zrh-safeboot, board-pr2) | $sb ($((2031616 - sb)) left in 1 984 KiB) |"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "== zrh-pr2: size by owner (top 60)"; cat target/zrh-pr2-size.txt
+      # hub-release.yml's assembly: the full flash image (its own bootloader, the 16 MB table, otadata, its
+      # updater, the app; padded to 16 MB), the parts, its manifest entry (the web flasher's erase-only install).
+      - name: Release images of the ZBBridge-PR2 (dry run)
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' firmware/hub/Cargo.toml | head -1)
+          python3 tools/release-images.py --version "$version" --tag "hub-v$version" --commit "$GITHUB_SHA" --boards pr2 --out target/release-dryrun-pr2
+          ls -l target/release-dryrun-pr2
+          jq -e --arg v "$version" '.boards[0] | .id == "sonoff-zbbridge-pr2" and .chip == "esp32s3" and .psram == "octal" and .web_install == true and .usb_erase == true and .flash == ["full"] and .files.full.size == 16777216 and .layout == "safeboot-16mb" and .app_version == "zrh-pr2-" + $v' target/release-dryrun-pr2/release-manifest.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pr2-firmware
+          path: |
+            target/release-dryrun-pr2/
+            target/zrh-pr2-size.txt
+            target/zrh-pr2.elf
