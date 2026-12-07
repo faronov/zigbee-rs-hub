@@ -205,9 +205,12 @@ def updater(board: dict, evidence: dict, key: bool) -> dict:
                 "keyless: installs releases unchecked (SHA-256 only)",
                 "field_updated": False, "installed": installed}
     if kind == "app":
-        return {"kind": "app", "version": None, "release_key": False,
-                "trust": "the hub writes an uploaded image into its other slot; the web UI or Home Assistant checks "
-                "it against the release's SHA-256; no signature is checked on the device",
+        trust = ("the hub writes an uploaded image into its other slot after checking the file's signed release "
+                 "statement against the release keys compiled into the running image (`verified`); an upload "
+                 "without a statement is written `unauthenticated`" if key else
+                 "the hub writes an uploaded image into its other slot; the web UI or Home Assistant checks "
+                 "it against the release's SHA-256; no signature is checked on the device")
+        return {"kind": "app", "version": None, "release_key": key, "trust": trust,
                 "field_updated": True, "installed": "Updated with every app update."}
     return {"kind": "none", "version": None, "release_key": False,
             "trust": "no update path on the device: USB only", "field_updated": False,
@@ -383,7 +386,9 @@ def render(p: dict, *, title: bool = True) -> str:
         u = image["updater"]
         upd = {"safeboot": f"`{u.get('version') or 'zrh-safeboot'}`: "
                + ("release key" if u["release_key"] else "**keyless** (unchecked)"),
-               "app": "the hub app (uploads, no signature check)", "none": "none (USB only)"}[u["kind"]]
+               "app": "the hub app (uploads; " + ("checks release statements)" if u["release_key"]
+                                                  else "no signature check)"),
+               "none": "none (USB only)"}[u["kind"]]
         rec = " · ".join(r["path"] for r in image["recovery"] if r["available"] and r["path"] != "note")
         name = f"`{image['board']}`" + (" (no release)" if image.get("unreleased") else "")
         for i, b in enumerate(image["backends"]):

@@ -22,11 +22,20 @@ second key slot in the firmware is reserved for rotation.
 `release-manifest-ed25519-2.pub.pem` (slot 1, the next key, kept offline
 for a rotation) are the public halves of the Ed25519 release key that signs
 the `release-manifest.json` and the image statements (`image-signatures.json`)
-of the hub's releases (`hub-v*`) and of zigbee-rs's NCP releases (`ncp-v*`).
-Neither exists yet: the maintainer creates them
-([docs/release-signing.md](../docs/release-signing.md), checklist). The
-private keys are never committed and never leave the maintainer's machine
-except as the environment secret `RELEASE_MANIFEST_SIGNING_KEY` of the
+of the hub's releases (`hub-v*`) and of zigbee-rs's NCP releases (`ncp-v*`)
+([docs/release-signing.md](../docs/release-signing.md)). Created by the
+maintainer on 2026-12-05:
+
+| Slot | File | Key id | Raw public key (hex) |
+|---|---|---|---|
+| 0, current (signs) | `release-manifest-ed25519.pub.pem` | `9f5af66f6b888699` | `cc7005fc5da1e02f873335f7fd11d68ad93e722a6d080442622d817a5e063de0` |
+| 1, next (offline, for a rotation) | `release-manifest-ed25519-2.pub.pem` | `67bc87d9f9844409` | `9b28e5b2be4c0a5837cf309d9c895a5c6912a9d0cc3e106edc37b9d69d7ab4dd` |
+
+The same two files are in faronov/zigbee-rs `keys/` (the web flasher's
+anchors) and the same hex strings in faronov/ha-zigbee-rs-hub
+`custom_components/zigbee_rs_hub/release_keys.py`. The private keys are
+never committed and never leave the maintainer's machine except as the
+environment secret `RELEASE_MANIFEST_SIGNING_KEY` (the current key) of the
 protected environment `release-signing`.
 
 `crates/hub-update/build.rs` compiles both files into every image
@@ -49,8 +58,10 @@ python3 tools/sign-manifest.py --key-id --pubkey keys/release-manifest-ed25519.p
 python3 tools/sign-manifest.py --pubkey-hex --pubkey keys/release-manifest-ed25519.pub.pem
 ```
 
-**Updaters released before the key** (`zrh-safeboot` 0.1.0, hub 0.5.x)
-have no key and install releases `unchecked`; an updater is never updated
-in the field, so they keep doing so until reflashed over USB from a signed
-release (the web flasher's Update keeps `nvs` and `hubdata`).
-`firmware/status` `trust.updater` says `keyless` for them.
+**Updaters built before the keys** (`zrh-safeboot` 0.1.0 of hub 0.5.0,
+0.1.1 of hub 0.6.0, 0.1.2 of builds from main after it) have no key and
+install releases `unchecked`; an updater is never updated in the field, so
+they keep doing so until reflashed over USB from a signed release
+(docs/release-signing.md lists the command per board; the web flasher's
+Update keeps `nvs` and `hubdata`). `firmware/status` `trust.updater` says
+`keyless` for them.
