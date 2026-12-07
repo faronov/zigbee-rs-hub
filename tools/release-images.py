@@ -1355,6 +1355,7 @@ def build_gw90(version: str, out: Path, target: str = GW90_TARGET) -> tuple[dict
     run("tools/make-app-image.sh", "release", str(safeboot), "zrh-safeboot",
         env={**image_env, "MAX_APP_BYTES": str(sb_slot), "TARGET_DIR": str(ROOT / GW90_SAFEBOOT_TARGET)})
     check_lite_app(safeboot.read_bytes(), "zrh-safeboot", sb_version, flash=GW90_HEADER)
+    check_trust(safeboot.name, safeboot.read_bytes(), release_keys())
     if app_build_time(safeboot.read_bytes()):
         raise ReleaseError("zrh-safeboot (gw90) carries a build time: CONFIG_APP_COMPILE_TIME_DATE must stay off")
     app = out / f"{stem}-app.bin"
@@ -1505,6 +1506,7 @@ def build_pr2(version: str, out: Path, target: str = PR2_TARGET,
     sb_data = safeboot.read_bytes()
     if app_version(sb_data) != f"zrh-safeboot-{sb_version}":
         raise ReleaseError(f"zrh-safeboot (pr2) reports {app_version(sb_data)!r}, Cargo.toml {sb_version}")
+    check_trust(safeboot.name, sb_data, release_keys())
     if app_build_time(sb_data):
         raise ReleaseError("zrh-safeboot (pr2) carries a build time: CONFIG_APP_COMPILE_TIME_DATE must stay off")
     if ANY_BUILD_MARKER.search(sb_data):
