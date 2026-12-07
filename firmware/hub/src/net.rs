@@ -20,8 +20,11 @@
 //!
 //! The BOOT button held 3–10 s also answers the link button's request
 //! (`hub/link/start` from the LAN: the client gets the API token;
-//! `zrh_espapp::setup::hold`). Between its turns the thread answers DNS
-//! (`zrh_espapp::names`: the captive DNS, `zrh-thread-br-xxxx.local`).
+//! `zrh_espapp::setup::hold`). On a board whose profile has it as its
+//! button (the ZBBridge-PR2's pinhole button) a short press opens joining
+//! for [`BUTTON_PERMIT_S`] s, as the gateways' button does. Between its
+//! turns the thread answers DNS (`zrh_espapp::names`: the captive DNS,
+//! `zrh-<board>-xxxx.local`).
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -59,8 +62,21 @@ const CONNECT_RETRY_AP: Duration = Duration::from_secs(30);
 const SCAN_AFTER_CONNECT: Duration = Duration::from_secs(12);
 
 /// The S3's BOOT button (GPIO0, pulled up, low while pressed): the setup
-/// page's and the link button's hold.
+/// page's and the link button's hold; the ZBBridge-PR2's pinhole button.
 const BUTTON: sys::gpio_num_t = 0;
+
+/// Joining a short press opens (seconds), as the gateways' button.
+const BUTTON_PERMIT_S: u32 = 180;
+
+/// Since when the button is held (the PR2's LED shows a hold long enough).
+#[cfg(feature = "board-pr2")]
+static HELD_SINCE: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// How long the button has been held, if it is (the PR2's LEDs).
+#[cfg(feature = "board-pr2")]
+pub fn held_ms() -> Option<u64> {
+    HELD_SINCE.lock().unwrap().map(|s| s.elapsed().as_millis() as u64)
+}
 
 /// Store new credentials and use them now: reconnect, or start the
 /// station if the hub booted without any.
@@ -204,23 +220,56 @@ fn run(app: Option<App>, modem: Modem<'static>, on_up: Box<dyn Fn(bool) + Send>)
     loop {
         w.tick()?;
         // The BOOT button every 50 ms: held 3-10 s it confirms the setup
-        // page's change or a request for the API token (`gesture`; a short
-        // press does nothing here, as before). DNS meanwhile.
+        // page's change or a request for the API token (`gesture`); a short
+        // press opens joining on a board with it as its button (the PR2),
+        // else does nothing, as before. DNS meanwhile.
         for _ in 0..10 {
             let down = unsafe { sys::gpio_get_level(BUTTON) } == 0;
             match (down, w.down_since) {
-                (true, None) => w.down_since = Some(Instant::now()),
+                (true, None) => {
+                    w.down_since = Some(Instant::now());
+                    #[cfg(feature = "board-pr2")]
+                    {
+                        *HELD_SINCE.lock().unwrap() = w.down_since;
+                    }
+                }
                 (false, Some(since)) => {
                     w.down_since = None;
+                    #[cfg(feature = "board-pr2")]
+                    {
+                        *HELD_SINCE.lock().unwrap() = None;
+                    }
                     let ms = since.elapsed().as_millis() as u64;
-                    if gesture(ms) == Gesture::SetupConfirm && zrh_espapp::setup::hold(ms) == zrh_espapp::setup::Hold::Nothing {
-                        info!("BOOT held for {ms} ms: nothing waits for a confirmation (setup page, API token)");
+                    match gesture(ms) {
+                        Gesture::SetupConfirm if zrh_espapp::setup::hold(ms) == zrh_espapp::setup::Hold::Nothing => {
+                            info!("BOOT held for {ms} ms: nothing waits for a confirmation (setup page, API token)");
+                        }
+                        Gesture::PermitJoin if crate::board::BOARD.button.is_some() => press_permit_join(w.app.clone(), ms),
+                        _ => {}
                     }
                 }
                 _ => {}
             }
             zrh_espapp::names::wait(Duration::from_millis(50));
         }
+    }
+}
+
+/// A short press of the board's button: joining open for
+/// [`BUTTON_PERMIT_S`] s (`network/permit_join`, as the web UI's), on a
+/// thread of its own so the network loop does not wait for the NCP.
+fn press_permit_join(app: Option<App>, ms: u64) {
+    let Some(app) = app else { return };
+    let spawned = hub_coord::thread::spawn("btn-join", 6144, move || {
+        let r = zrh_espapp::local::Local::open(&app)
+            .and_then(|mut l| l.call("network/permit_join", serde_json::json!({"duration_s": BUTTON_PERMIT_S}), Duration::from_secs(10)));
+        match r {
+            Ok(_) => info!("button: pressed for {ms} ms: joining open for {BUTTON_PERMIT_S} s"),
+            Err(e) => warn!("button: pressed for {ms} ms: permit join: {e}"),
+        }
+    });
+    if let Err(e) = spawned {
+        warn!("button: permit join thread: {e}");
     }
 }
 

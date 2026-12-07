@@ -7,7 +7,7 @@ hub's own update through its updater, a 44-minute soak (no restart, no
 crash record, the NCP never restarted, free heap flat). The pins come from
 the stock firmware's registers on that unit (below), the LEDs from a test
 at the unit, the rest from the FCC filing's internal photos; no schematic.
-Not yet checked: the button, a device joined to the PR2's network. Keep
+Not yet checked: a device joined to the PR2's network. Keep
 the backups this page makes: they are the only way back.
 
 The ZBBridge-PR2 ("Zigbee Bridge Pro Gen2") is a Wi-Fi gateway: an
@@ -30,6 +30,7 @@ RCP on the H2.
 | Boot mode without a stored one | bridge | **hub** |
 | LEDs, buzzer | none | blue "Wi-Fi" LED GPIO5 and green "Zigbee" LED GPIO6 (the hub's state); buzzer GPIO14 held silent |
 | Clock | none | BL8563 RTC on I2C (GPIO2/3, address 0x51) with a 2 F supercapacitor: not used yet |
+| Button | BOOT (GPIO0) | the pinhole button, on GPIO0 (BOOT): a short press opens joining, held 3–10 s it confirms the setup page's change or the API token's request |
 | Table | 8 MB safeboot: updater 1 MiB, app 4 MiB, `hubdata` 2 944 KiB with a 1 MiB OTA store | **16 MB safeboot** (the GW90-TI's): updater 1 984 KiB, app **6 MiB**, `hubdata` **8 MiB** with a **6 272 KiB** OTA store |
 | Core dumps | `coredump` partition | none (the crash record and its log stay) |
 | Features | MQTT, the advanced console, the catalog's own download, the OTA image store | the same (no 0.4.x JSON reader: no PR2 ran 0.4.x) |
@@ -53,7 +54,8 @@ briefly halted; `esprom`: the ROM loader over the same USB port).
 - **At the unit**: the hub's bring-up commands (below) with someone looking:
   `led test` named the LEDs (GPIO5 the blue "Wi-Fi" LED2 top right, GPIO6
   the green "Zigbee" LED1 top left, with the USB-C port at the bottom;
-  both lit while high).
+  both lit while high); `pins watch` found the pinhole button: GPIO0 went
+  low at each press, nothing else changed.
 - **The FCC filing's internal photos**: U9 a BL8563 real-time clock (a
   PCF8563 clone, I2C address 0x51) with a 32.768 kHz crystal (X3) and a
   2 F supercapacitor (BAT1) as its backup: the I2C device on GPIO2/3; B1
@@ -79,8 +81,8 @@ briefly halted; `esprom`: the ROM loader over the same USB port).
 | GPIO14 | LEDC low-speed channel 2, 2.7 kHz, 13 bits, duty 0; `gw_buzzer_alarm.c`, `LEDC_CHANNEL_BUZZER` | the buzzer: held low, never sounded |
 | GPIO6 | GPIO output, push-pull, low (pull-up on) | the green "Zigbee" LED (LED1), active high: the Zigbee network (below) |
 | GPIO2, GPIO3 | I2C1 SCL, SDA (open drain); the last transaction: a register written, a repeated start, 7 bytes read (the time) | the BL8563 RTC (U9, address 0x51): not driven |
-| GPIO0 | GPIO input with pull-up, high (the BOOT strap; set up by SONOFF's firmware, not left at reset) | the setup page's confirmation (held 3–10 s), as on the Thread BR board; the case's button? not confirmed |
-| GPIO1 | GPIO input with pull-up, high | not used (the case's button? not confirmed) |
+| GPIO0 | GPIO input with pull-up, high (the BOOT strap; set up by SONOFF's firmware, not left at reset) | the pinhole button (KEY), low while pressed: joining (short press), the setup page's and the link button's confirmation (held 3–10 s) (the Thread BR board's BOOT button takes the hold only) |
+| GPIO1 | GPIO input with pull-up, high | not used |
 | GPIO47, GPIO48 | inputs without pull, low | not used |
 
 No UART RTS/CTS signal is routed in the matrix: the chips have no flow
@@ -195,15 +197,20 @@ Wi-Fi settings the hub opens the setup access point
 `zrh-sonoff-zbbridge-pr2-XXXX` after 30 s: join it from a phone (it offers
 to sign in to the network and opens the page; else open
 `http://192.168.71.1/`) and pick the network. Each change made there needs
-a confirmation: `setup confirm` on the console, or GPIO0 (the S3's BOOT)
-held low 3–10 s; whether the PR2's case button is on GPIO0 is not verified
-(below), so plan on the console. The page then shows the hub's address and
-`http://zrh-sonoff-zbbridge-pr2-xxxx.local/`. Or set the Wi-Fi on the
-console directly: `wifi set <ssid> <password>`. The API token: `token` on
-the console, or **Get the token with the hub's button** on the web UI's
-token prompt, confirmed with `link confirm` on the console (or GPIO0 held
-3–10 s, with the same caveat). Then the
-H2's firmware (above), then form a network.
+a confirmation: hold the pinhole button 3–10 s, until the blue LED blinks
+fast, then release it (or `setup confirm` on the console). The page then
+shows the hub's address and `http://zrh-sonoff-zbbridge-pr2-xxxx.local/`.
+Or set the Wi-Fi on the console directly: `wifi set <ssid> <password>`.
+The API token: `token` on the console, or **Get the token with the hub's
+button** on the web UI's token prompt and the pinhole button held 3–10 s
+(or `link confirm` on the console). Then the H2's firmware (above), then
+form a network; a short press of the pinhole button opens joining for
+3 minutes, as the web UI's *Permit join*.
+
+**The pinhole button is the S3's BOOT strap (GPIO0).** Do not hold it
+while the PR2 powers up or resets: the S3 then starts its ROM loader
+(download mode) instead of the hub, and stays there until the next reset
+without it (unplug and plug in again).
 
 ## Updates
 
@@ -224,6 +231,7 @@ mode), each lit while high:
 
 | Blue "Wi-Fi" LED (GPIO5, LED2) | Meaning |
 |---|---|
+| blinking fast while the pinhole button is held | held 3 s with a setup page's change or a request for the API token waiting: release it now |
 | on | the Wi-Fi has an address |
 | a short flash every 2 s | no network yet (connecting, or the setup access point open) |
 | blinking fast (4 Hz) | the hub did not start (a partition table it refuses, the wrong image, no app 30 s after the boot) |
@@ -268,12 +276,14 @@ the S3's restore without the H2's), and a path to flash the zigbee-rs NCP
 without the hub. It needs the case open and the pads soldered or probed;
 not tried on the lab unit.
 
-## Bring-up commands: the button
+## Bring-up commands
 
-The case has a pinhole button (the KEY test pad's net); the stock
-firmware's registers showed two button-like inputs (GPIO0, GPIO1). The
-`zrh-pr2` console (the second serial port, hub and bridge mode) has
-commands to find it at the unit (they found the LEDs the same way):
+The stock firmware's registers left two questions, the second LED and the
+pinhole button (the KEY test pad's net). The `zrh-pr2` console (the second
+serial port, hub and bridge mode) has the commands that settled them at
+the unit (`led test`: GPIO6 the green LED; `pins watch 20` with the button
+pressed five times: GPIO0, nine changes, nothing else but the UARTs'
+traffic):
 
 - `pins`: every listed pad's level (`GPIO_IN`/`GPIO_IN1`) with its IO_MUX
   input enable, pulls and function, and whether it is an output. Read
@@ -291,16 +301,8 @@ commands to find it at the unit (they found the LEDs the same way):
 
 ## Known limitations and open questions
 
-- The button: not identified yet. SONOFF's firmware sets both GPIO0 (the S3's
-  BOOT strap) and GPIO1 up as GPIO inputs with pull-ups, both high at rest
-  (its IO_MUX: GPIO function, input, weak pull-up; no interrupt), so the
-  case's button is most likely on one of them; nobody pressed it while the
-  registers were read, so which one is open. The hub reads GPIO0 for the
-  setup page's confirmation and the link button's (the API token for the
-  web UI, `hub/link/start`), held 3–10 s; without a button reachable on
-  GPIO0, `setup confirm` and `link confirm` on the USB console (the second
-  serial port) are the way, and the setup page and the token prompt say
-  so.
+- The pinhole button is the BOOT strap: held at power-up or reset it starts
+  the S3's ROM loader (above); there is no factory reset from it.
 - The BL8563 real-time clock is not used (the time comes from SNTP).
 - No flow control between the chips: the link runs at 460 800 and relies
   on ZRHP's credits and retransmissions.

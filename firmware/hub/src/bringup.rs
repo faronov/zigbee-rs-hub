@@ -1,6 +1,7 @@
 //! The ZBBridge-PR2's bring-up console commands (`pins`, `led test`), in
 //! hub and bridge mode, to find what the stock firmware's registers did not
-//! tell: the pinhole button (found so far: the green LED on GPIO6).
+//! tell (they found the green LED on GPIO6 and the pinhole button on
+//! GPIO0).
 //!
 //! - `pins` reads the GPIO input registers (`GPIO_IN`, `GPIO_IN1`) and each
 //!   pad's IO_MUX word: read only, nothing driven or reconfigured. A `*`
@@ -88,8 +89,8 @@ fn out_levels() -> u64 {
 /// What each pad is on the PR2, as far as known.
 fn note(gpio: u8) -> &'static str {
     match gpio {
-        0 => "BOOT strap; input with pull-up in SONOFF's firmware (button?)",
-        1 => "input with pull-up in SONOFF's firmware (button?)",
+        0 => "pinhole button (KEY), BOOT strap",
+        1 => "input with pull-up in SONOFF's firmware",
         2 => "I2C1 SCL (BL8563 RTC)",
         3 => "I2C1 SDA (BL8563 RTC); strap",
         5 => "blue Wi-Fi LED",

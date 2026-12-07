@@ -87,7 +87,7 @@ pub const BOOT_HOLD_MS: u32 = 100;
 /// | GPIO6 | GPIO output (push-pull), low, pull-up on | the green "Zigbee" LED (LED1), active high: the Zigbee network |
 /// | GPIO14 | LEDC low-speed channel 2, timer 1 at 2.7 kHz, 13 bits, duty 0 (`gw_buzzer_alarm.c`, `LEDC_CHANNEL_BUZZER`) | the buzzer (B1): held low, never sounded |
 /// | GPIO2, GPIO3 | I2C1 SCL, SDA (open drain): 7-byte reads after a register write (the time) | the BL8563 RTC (U9, I2C 0x51): not used |
-/// | GPIO0, GPIO1 | inputs with pull-up, high | GPIO0 the BOOT strap (the setup confirmation); GPIO1 not used (the button? unconfirmed) |
+/// | GPIO0, GPIO1 | inputs with pull-up, high | GPIO0 the BOOT strap and the pinhole button (KEY), low while pressed (`pins watch` at the unit); GPIO1 not used |
 /// | GPIO47, GPIO48 | inputs without pull, low | not used |
 ///
 /// No UART1 RTS/CTS is routed (no flow control between the chips), no

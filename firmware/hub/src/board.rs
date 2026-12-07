@@ -6,6 +6,7 @@
 //!
 //! | Blue "Wi-Fi" LED (GPIO5) | Meaning |
 //! |---|---|
+//! | blinking fast while the pinhole button is held | held long enough (3 s) with a setup page's change or a request for the API token waiting: release it now |
 //! | on | the Wi-Fi has an address |
 //! | a short flash every 2 s | no network yet (connecting, or the setup access point) |
 //! | blinking fast (4 Hz) | the hub did not start (the partition table refused, the wrong image for the chip, or no app [`ERROR_AFTER`] after the boot) |
@@ -45,20 +46,25 @@ pub const NCP_RELEASE_BOARD: &str = if cfg!(feature = "board-pr2") { "sonoff-zbb
 #[cfg(feature = "app")]
 pub const H2_NCP: &str = if cfg!(feature = "board-pr2") { "the ZBBridge-PR2's H2 NCP" } else { "the Thread BR board's H2 NCP" };
 
-/// What the setup page asks to hold 3-10 s (`net`'s GPIO0). On the PR2
-/// SONOFF's firmware reads GPIO0 and GPIO1 as buttons (inputs with pull-ups);
-/// which one the case's button is was not checked, so the page also names
-/// the console's `setup confirm`.
+/// What the setup page asks to hold 3-10 s (`net`'s GPIO0: the PR2's
+/// pinhole button, found with `pins watch` at the unit).
 #[cfg(feature = "app")]
-pub const SETUP_PRESS: &str =
-    if cfg!(feature = "board-pr2") { "the button on GPIO0 (the S3's BOOT; not verified on the PR2)" } else { "the S3's BOOT button" };
+pub const SETUP_PRESS: &str = if cfg!(feature = "board-pr2") { "the pinhole button" } else { "the S3's BOOT button" };
+
+/// What the setup page says the LED does meanwhile (the PR2's blue LED,
+/// `start_led`; the Thread BR board drives none).
+#[cfg(feature = "app")]
+pub const SETUP_LED: Option<&str> = if cfg!(feature = "board-pr2") {
+    Some("the blue LED blinks fast once you have held it long enough: release it then")
+} else {
+    None
+};
 
 /// How the link button (`hub/link/start`) is pressed, as the client shows
-/// it: GPIO0 held 3-10 s (`net`), or the console's `link confirm`, which is
-/// the PR2's sure way (see [`SETUP_PRESS`]).
+/// it: GPIO0 held 3-10 s (`net`; or the console's `link confirm`).
 #[cfg(feature = "app")]
 pub const LINK_PRESS: &str = if cfg!(feature = "board-pr2") {
-    "type `link confirm` on the hub's USB console (or hold the button on GPIO0 for 3–10 s, if the PR2's button is on it: not verified)"
+    "hold the pinhole button for 3–10 s (the blue LED blinks fast once held long enough), then release it"
 } else {
     "hold the S3's BOOT button for 3–10 s, then release it"
 };
@@ -124,7 +130,17 @@ pub fn start_led() {
             let started = Instant::now();
             let mut session_since = Instant::now();
             let mut state = (false, None::<(bool, bool, u32)>);
+            // While held in the confirmation's window: whether a setup page's
+            // change or a request for the API token waits (once per hold).
+            let mut confirm_hint: Option<bool> = None;
             loop {
+                let held = crate::net::held_ms().map(hub_core::setup::gesture);
+                if held != Some(hub_core::setup::Gesture::SetupConfirm) {
+                    confirm_hint = None;
+                } else if confirm_hint.is_none() {
+                    confirm_hint = Some(zrh_espapp::setup::hold_waiting());
+                }
+                let release_now = confirm_hint == Some(true);
                 // The state twice a second, the LEDs every 125 ms.
                 if t.is_multiple_of(4) {
                     let status = crate::APP.get().map(|a| {
@@ -139,7 +155,7 @@ pub fn start_led() {
                 let not_started = NOT_STARTED.load(Ordering::Relaxed) || state.1.is_none() && started.elapsed() >= ERROR_AFTER;
                 let radio_stuck = session_since.elapsed() >= ERROR_AFTER;
                 if !LED_TEST.load(Ordering::SeqCst) {
-                    let n = network_pattern(t, state.0, not_started);
+                    let n = if release_now { blink(t, 2) } else { network_pattern(t, state.0, not_started) };
                     let z = zigbee_pattern(t, state.1, radio_stuck);
                     unsafe {
                         esp_idf_svc::sys::gpio_set_level(network.gpio.into(), network.level(n).into());

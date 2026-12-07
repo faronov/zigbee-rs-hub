@@ -853,9 +853,10 @@ pub const ZBBRIDGE_PR2: BoardProfile = {
         ethernet: Ethernet::None,
         // The blue "Wi-Fi" and the green "Zigbee" LED, both lit while high.
         led: Led::Pair { network: Output::high(b::WIFI_LED as u8), zigbee: Output::high(b::ZIGBEE_LED as u8) },
-        // Not known (GPIO1, an input with its pull-up in SONOFF's firmware,
-        // is a candidate); GPIO0 (BOOT) confirms the setup page's changes.
-        button: None,
+        // The pinhole button (the KEY test pad): GPIO0, the BOOT strap, low
+        // while pressed (`pins watch` at the unit). Held while the S3 resets
+        // it starts the ROM loader.
+        button: Some(Input { gpio: 0, active_low: true, pull_up: true }),
         console: Console::TinyUsbCdc,
         memory: Memory { flash: 16 * MIB, psram: 8 * MIB, psram_pins: None, layout: FlashLayout::Safeboot16 },
         pta: false,
@@ -1443,11 +1444,14 @@ mod tests {
         assert_eq!((p.memory.flash, p.memory.psram, p.memory.layout), (16 * MIB, 8 * MIB, FlashLayout::Safeboot16));
         // Octal PSRAM: GPIO33–37 are its; the Thread BR profile (2 MB) keeps them.
         assert!((26..=37).all(|g| p.is_reserved(g)) && !THREAD_BR.is_reserved(33));
-        // The reserved links' GPIO4 is free; the LEDs' GPIO5 and GPIO6 and
-        // the buzzer's GPIO14 are taken, the RTC's I2C bus left alone.
+        // The pinhole button on GPIO0 (BOOT), active low.
+        assert_eq!(p.button, Some(Input { gpio: 0, active_low: true, pull_up: true }));
+        // The reserved links' GPIO4 is free; the button's GPIO0, the LEDs'
+        // GPIO5 and GPIO6 and the buzzer's GPIO14 are taken, the RTC's I2C
+        // bus left alone.
         let mut used = 0u64;
         p.pins(|g, _| used |= 1 << g);
-        assert_eq!(used, [5, 6, 7, 8, 14, 17, 18].iter().fold(0, |m, g| m | 1 << g));
+        assert_eq!(used, [0, 5, 6, 7, 8, 14, 17, 18].iter().fold(0, |m, g| m | 1 << g));
         let mut o = p;
         assert_eq!(o.apply("flow=1"), Err(OverrideError::Wiring(Issue::FlowWithoutPins)));
         assert_eq!(o.apply("rx=35"), Err(OverrideError::Wiring(Issue::Reserved(35))));

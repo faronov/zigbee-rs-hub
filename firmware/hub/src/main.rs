@@ -660,7 +660,7 @@ fn start_app(backend: hub_app::Backend, verdict: Verdict) {
     zrh_espapp::setup::init(zrh_espapp::setup::Host {
         board: board::BOARD.name,
         press: board::SETUP_PRESS,
-        led: None,
+        led: board::SETUP_LED,
         set_wifi: net::configure,
         ethernet_only: None,
         net: || serde_json::json!({"wifi": net::info()}),
