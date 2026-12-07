@@ -84,7 +84,7 @@ macro_rules! board_help {
                        pad (read only; * a level changed since the last pins)\r
   pins watch [s]       list the pads whose level changes within s seconds\r
   pins ie              input buffer on for unused pads (drives nothing)\r
-  led test [gpio]      blink the LED candidates (GPIO5, 6, 14) one at a time\r
+  led test [gpio]      blink the LEDs (GPIO5 blue, GPIO6 green) one at a time\r
 "
     };
 }
@@ -273,11 +273,9 @@ fn extension(words: &[&str]) -> Option<String> {
     let hub = HUB.get();
     Some(match words {
         #[cfg(feature = "board-pr2")]
-        ["pins", rest @ ..] => bringup::command(rest),
+        ["pins", rest @ ..] => bringup::command(rest, console_reply),
         #[cfg(feature = "board-pr2")]
-        ["led", "test", rest @ ..] => bringup::led_test(rest, |t| {
-            tbr_bridge::usb::write(tbr_bridge::usb::CONSOLE, t.as_bytes(), 50);
-        }),
+        ["led", "test", rest @ ..] => bringup::led_test(rest, console_reply),
         ["info"] => {
             let mut s = console::info();
             s += &format!(

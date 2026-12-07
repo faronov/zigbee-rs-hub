@@ -403,6 +403,14 @@ pub enum Led {
         /// The LED.
         led: Output,
     },
+    /// Two single-colour LEDs: one for the network and the hub, one for the
+    /// Zigbee network (the ZBBridge-PR2's "Wi-Fi" and "Zigbee" LEDs).
+    Pair {
+        /// The network's and the hub's LED.
+        network: Output,
+        /// The Zigbee network's LED.
+        zigbee: Output,
+    },
 }
 
 /// Firmware console.
@@ -843,7 +851,8 @@ pub const ZBBRIDGE_PR2: BoardProfile = {
             loader: NcpLoader::EspRom { boot: Output::low_od(b::H2_BOOT as u8), hold_ms: b::BOOT_HOLD_MS },
         },
         ethernet: Ethernet::None,
-        led: Led::Single { led: Output::high(b::LED as u8) },
+        // The blue "Wi-Fi" and the green "Zigbee" LED, both lit while high.
+        led: Led::Pair { network: Output::high(b::WIFI_LED as u8), zigbee: Output::high(b::ZIGBEE_LED as u8) },
         // Not known (GPIO1, an input with its pull-up in SONOFF's firmware,
         // is a candidate); GPIO0 (BOOT) confirms the setup page's changes.
         button: None,
@@ -851,7 +860,7 @@ pub const ZBBRIDGE_PR2: BoardProfile = {
         memory: Memory { flash: 16 * MIB, psram: 8 * MIB, psram_pins: None, layout: FlashLayout::Safeboot16 },
         pta: false,
         uart_mux: None,
-        // Passive (SONOFF drives it with 2.7 kHz PWM): held low.
+        // B1, passive (SONOFF drives it with 2.7 kHz PWM): held low.
         buzzer: Some(Output::high(b::BUZZER as u8)),
         untested: false,
     }
@@ -1005,6 +1014,10 @@ impl BoardProfile {
                 }
             }
             Led::Single { led } => f(led.gpio, true),
+            Led::Pair { network, zigbee } => {
+                f(network.gpio, true);
+                f(zigbee.gpio, true);
+            }
         }
         if let Some(b) = self.button {
             f(b.gpio, false);
@@ -1425,16 +1438,16 @@ mod tests {
         assert_eq!(p.uart.lines().map(|l| l.baud).collect::<std::vec::Vec<_>>(), [460_800, 921_600]);
         // EN and BOOT as on the Thread BR board (ESP-IDF's RCP update pins).
         assert_eq!(p.control, THREAD_BR.control);
-        assert_eq!(p.led, Led::Single { led: Output::high(5) });
+        assert_eq!(p.led, Led::Pair { network: Output::high(5), zigbee: Output::high(6) });
         assert_eq!(p.buzzer, Some(Output::high(14)));
         assert_eq!((p.memory.flash, p.memory.psram, p.memory.layout), (16 * MIB, 8 * MIB, FlashLayout::Safeboot16));
         // Octal PSRAM: GPIO33–37 are its; the Thread BR profile (2 MB) keeps them.
         assert!((26..=37).all(|g| p.is_reserved(g)) && !THREAD_BR.is_reserved(33));
-        // The reserved links' GPIO4 is free; the LED's GPIO5 and the
-        // buzzer's GPIO14 are taken, the I2C bus and GPIO6 left alone.
+        // The reserved links' GPIO4 is free; the LEDs' GPIO5 and GPIO6 and
+        // the buzzer's GPIO14 are taken, the RTC's I2C bus left alone.
         let mut used = 0u64;
         p.pins(|g, _| used |= 1 << g);
-        assert_eq!(used, [5, 7, 8, 14, 17, 18].iter().fold(0, |m, g| m | 1 << g));
+        assert_eq!(used, [5, 6, 7, 8, 14, 17, 18].iter().fold(0, |m, g| m | 1 << g));
         let mut o = p;
         assert_eq!(o.apply("flow=1"), Err(OverrideError::Wiring(Issue::FlowWithoutPins)));
         assert_eq!(o.apply("rx=35"), Err(OverrideError::Wiring(Issue::Reserved(35))));

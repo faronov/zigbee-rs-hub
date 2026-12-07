@@ -4,11 +4,11 @@
 zigbee-rs ZRHP NCP on its H2: the hub's start, Wi-Fi, the H2 updater over
 SONOFF's radio firmware, a network formed, its backup and restore, the
 hub's own update through its updater, a 44-minute soak (no restart, no
-crash record, the NCP never restarted, free heap flat). The pins come from the
-stock firmware's registers on that unit (below), not from a schematic. Not
-yet checked: the LED's colour and active level, the button, a device
-joined to the PR2's network. Keep the backups this page makes: they are
-the only way back.
+crash record, the NCP never restarted, free heap flat). The pins come from
+the stock firmware's registers on that unit (below), the LEDs from a test
+at the unit, the rest from the FCC filing's internal photos; no schematic.
+Not yet checked: the button, a device joined to the PR2's network. Keep
+the backups this page makes: they are the only way back.
 
 The ZBBridge-PR2 ("Zigbee Bridge Pro Gen2") is a Wi-Fi gateway: an
 **ESP32-S3** (16 MB flash, 8 MB octal PSRAM) runs SONOFF's firmware, the
@@ -28,7 +28,8 @@ RCP on the H2.
 | ZRHP line | 921 600 with RTS/CTS (460 800 without) | 460 800 without flow control (921 600 tried next) |
 | Network | Wi-Fi (W5500 daughter board not driven) | Wi-Fi only |
 | Boot mode without a stored one | bridge | **hub** |
-| LED, buzzer | none | LED GPIO5 (the hub's state); buzzer GPIO14 held silent |
+| LEDs, buzzer | none | blue "Wi-Fi" LED GPIO5 and green "Zigbee" LED GPIO6 (the hub's state); buzzer GPIO14 held silent |
+| Clock | none | BL8563 RTC on I2C (GPIO2/3, address 0x51) with a 2 F supercapacitor: not used yet |
 | Table | 8 MB safeboot: updater 1 MiB, app 4 MiB, `hubdata` 2 944 KiB with a 1 MiB OTA store | **16 MB safeboot** (the GW90-TI's): updater 1 984 KiB, app **6 MiB**, `hubdata` **8 MiB** with a **6 272 KiB** OTA store |
 | Core dumps | `coredump` partition | none (the crash record and its log stay) |
 | Features | MQTT, the advanced console, the catalog's own download, the OTA image store | the same (no 0.4.x JSON reader: no PR2 ran 0.4.x) |
@@ -49,6 +50,19 @@ briefly halted; `esprom`: the ROM loader over the same USB port).
   ESP32-S3 datasheet's IO MUX table; the LED controller (0x60019000) and
   the I2C1 controller (0x60027000) for what drives GPIO5, GPIO14 and
   GPIO2/3; strings of the stock firmware image for their names.
+- **At the unit**: the hub's bring-up commands (below) with someone looking:
+  `led test` named the LEDs (GPIO5 the blue "Wi-Fi" LED2 top right, GPIO6
+  the green "Zigbee" LED1 top left, with the USB-C port at the bottom;
+  both lit while high).
+- **The FCC filing's internal photos**: U9 a BL8563 real-time clock (a
+  PCF8563 clone, I2C address 0x51) with a 32.768 kHz crystal (X3) and a
+  2 F supercapacitor (BAT1) as its backup: the I2C device on GPIO2/3; B1
+  the buzzer (GPIO14); U7 the ESP32-H2 with its own antenna (ANT2). Test
+  pads on the bottom: GND, +5V, +3.3V, VBUS, FLASH_VCC, CHIP_PU (the S3's
+  reset), ESP_TXD/ESP_RXD (the S3's UART0, GPIO43/44), USBD+/USBD− (the
+  S3's USB, the USB-C port's), KEY (the pinhole button's net), BUZZER,
+  ZB_TXD/ZB_RXD (the H2's UART0), ZB_RST, ZB_BOOT, ZB_3.3V and
+  **ZB_USBD+/ZB_USBD−: the H2's own USB-Serial-JTAG**.
 - **H2**: identified through the hub's own bridge mode (below): ESP32-H2
   v1.2 (ROM `esp32h2-eco5-20240613`), 2 MB Fudan flash (JEDEC a14015);
   SONOFF's `esp_ot_rcp` in `factory` at 0x10000 behind a table of `nvs`,
@@ -61,10 +75,10 @@ briefly halted; `esprom`: the ROM loader over the same USB port).
 | GPIO18 | IO_MUX function 2 (U1RXD), input on, idles high | UART1 RX ← H2 U0TXD (GPIO24) |
 | GPIO7 | GPIO output, open drain, pull-up, released | H2 EN (reset), open drain |
 | GPIO8 | GPIO output, open drain, pull-up, released | H2 GPIO9 (boot strap), open drain |
-| GPIO5 | LEDC low-speed channel 0, 1 kHz, 10 bits: duty 0 with short flashes to 100 % | the LED: the hub's state (below) |
+| GPIO5 | LEDC low-speed channel 0, 1 kHz, 10 bits: duty 0 with short flashes to 100 % | the blue "Wi-Fi" LED (LED2), active high: the network and the hub (below) |
 | GPIO14 | LEDC low-speed channel 2, 2.7 kHz, 13 bits, duty 0; `gw_buzzer_alarm.c`, `LEDC_CHANNEL_BUZZER` | the buzzer: held low, never sounded |
-| GPIO6 | GPIO output, push-pull, low (pull-up on) | held low as SONOFF's firmware holds it (its function is not known) |
-| GPIO2, GPIO3 | I2C1 SCL, SDA (open drain); the last transaction: a register written, a repeated start, 7 bytes read (an RTC's time?) | not driven |
+| GPIO6 | GPIO output, push-pull, low (pull-up on) | the green "Zigbee" LED (LED1), active high: the Zigbee network (below) |
+| GPIO2, GPIO3 | I2C1 SCL, SDA (open drain); the last transaction: a register written, a repeated start, 7 bytes read (the time) | the BL8563 RTC (U9, address 0x51): not driven |
 | GPIO0 | GPIO input with pull-up, high (the BOOT strap; set up by SONOFF's firmware, not left at reset) | the setup page's confirmation (held 3–10 s), as on the Thread BR board; the case's button? not confirmed |
 | GPIO1 | GPIO input with pull-up, high | not used (the case's button? not confirmed) |
 | GPIO47, GPIO48 | inputs without pull, low | not used |
@@ -203,19 +217,34 @@ up 8 s after the hand-over, a 3.2 MB upload in 45 s, the hub back 8 s
 later, its trial confirmed after 60 s; a `tbr-hub` upload refused with
 "is not a zrh-pr2 image".
 
-## LED and buzzer
+## LEDs, buzzer and clock
 
-The LED on GPIO5 shows the hub's state with the gateways' single-LED
-patterns, from the start of hub mode: blinking fast (4 Hz) when the H2
-does not answer for 30 s, or when the hub did not start (a partition table
-it refuses, the wrong image, no app 30 s after the boot); 1 Hz while
-joining is open; a short flash every 2 s without a network address; on
-with a short gap every 2 s without a Zigbee network (also while the app
-starts); on when both are up. Off in bridge mode. Its active level is assumed high (lit while
-high): the pin's levels were checked (steady high with the network up, a
-1 Hz square wave while joining was open), not the light. The buzzer
-(GPIO14, passive, 2.7 kHz in SONOFF's firmware) is held low from the
-start and never sounded.
+Both LEDs show the hub's state from the start of hub mode (off in bridge
+mode), each lit while high:
+
+| Blue "Wi-Fi" LED (GPIO5, LED2) | Meaning |
+|---|---|
+| on | the Wi-Fi has an address |
+| a short flash every 2 s | no network yet (connecting, or the setup access point open) |
+| blinking fast (4 Hz) | the hub did not start (a partition table it refuses, the wrong image, no app 30 s after the boot) |
+
+| Green "Zigbee" LED (GPIO6, LED1) | Meaning |
+|---|---|
+| on | the Zigbee network is up |
+| blinking (1 Hz) | joining open |
+| a short flash every 2 s | the radio answers, no Zigbee network |
+| blinking fast (4 Hz) | the H2 does not answer (no ZRHP session for 30 s) |
+| off | the hub is starting, or did not start (the blue LED says which) |
+
+On the lab unit with the network up both pins read high (`pins`: GPIO5
+and GPIO6 outputs at 1). The buzzer (B1, GPIO14, passive, 2.7 kHz in
+SONOFF's firmware) is held low from the start and never sounded.
+
+The BL8563 real-time clock (U9, I2C GPIO2/3, address 0x51, its supercap
+keeps it running for a while without power) is not used: the hub takes the
+time from SNTP. Before a clock from it, the hub would have to set it
+itself (SONOFF's firmware's time base, UTC or local, is not known) and
+check its "voltage low" flag.
 
 ## Back to SONOFF's firmware
 
@@ -227,14 +256,24 @@ start and never sounded.
    `esptool --chip esp32s3 -p <PORT> -b 921600 write-flash 0x0 pr2-s3-a.bin`.
 
 The order matters: once SONOFF's firmware runs on the S3, nothing exposes
-the H2's ROM loader any more.
+the H2's ROM loader any more, except its pads (below).
 
-## Bring-up commands: the button and the second LED
+**The H2 without the S3.** The H2's own USB-Serial-JTAG is on two bottom
+test pads, ZB_USBD+ and ZB_USBD− (with GND and ZB_3.3V or the board's
+power): wired to a USB cable, esptool reaches the H2 directly (`--chip
+esp32h2`, its ROM loader through ZB_BOOT low across a ZB_RST pulse, or its
+USB-Serial-JTAG's own reset), whatever the S3 runs. That is the way back
+for an H2 the hub's bridge mode cannot reach (or SONOFF's firmware after
+the S3's restore without the H2's), and a path to flash the zigbee-rs NCP
+without the hub. It needs the case open and the pads soldered or probed;
+not tried on the lab unit.
 
-The case has a pinhole button and two LEDs; the stock firmware's registers
-showed one LED (GPIO5) and two button-like inputs (GPIO0, GPIO1). The
+## Bring-up commands: the button
+
+The case has a pinhole button (the KEY test pad's net); the stock
+firmware's registers showed two button-like inputs (GPIO0, GPIO1). The
 `zrh-pr2` console (the second serial port, hub and bridge mode) has
-commands to settle the rest at the unit:
+commands to find it at the unit (they found the LEDs the same way):
 
 - `pins`: every listed pad's level (`GPIO_IN`/`GPIO_IN1`) with its IO_MUX
   input enable, pulls and function, and whether it is an output. Read
@@ -242,19 +281,17 @@ commands to settle the rest at the unit:
   it, hold the button, run it again.
 - `pins watch [s]`: samples the levels every 5 ms for `s` seconds (10 by
   default, up to 60) and lists the pads that changed: press the button
-  meanwhile. A button that restarts the S3 is on its EN (reset) line.
+  meanwhile (the UART lines to the H2 and UART0 change with their traffic).
+  A button that restarts the S3 is on its EN (reset) line.
 - `pins ie`: turns on the input buffer, nothing else, of the unused pads
   that have it off (GPIO4, 15, 16, 21 here), so `pins` can read them.
-- `led test [gpio]`: blinks GPIO5, GPIO6 and GPIO14 (the outputs SONOFF's
-  firmware drove that may be lights) one at a time for 5 s each, naming
-  each on the console first, then puts each back. Only these three: never
-  the H2's lines, the I2C pair, straps, USB, flash or PSRAM. GPIO14 is the
-  stock firmware's 2.7 kHz LEDC channel: a buzzer clicks, an LED blinks.
+- `led test [gpio]`: blinks the two LEDs (GPIO5, GPIO6) one at a time for
+  5 s each, naming each on the console first, then puts each back. Only
+  these two pins.
 
 ## Known limitations and open questions
 
-- The LED's colour and active level: not identified.
-- The button: not identified. SONOFF's firmware sets both GPIO0 (the S3's
+- The button: not identified yet. SONOFF's firmware sets both GPIO0 (the S3's
   BOOT strap) and GPIO1 up as GPIO inputs with pull-ups, both high at rest
   (its IO_MUX: GPIO function, input, weak pull-up; no interrupt), so the
   case's button is most likely on one of them; nobody pressed it while the
@@ -264,10 +301,7 @@ commands to settle the rest at the unit:
   GPIO0, `setup confirm` and `link confirm` on the USB console (the second
   serial port) are the way, and the setup page and the token prompt say
   so.
-- GPIO6: held low as SONOFF's firmware does; what it switches is not
-  known.
-- The I2C device on GPIO2/GPIO3 (7-byte reads: an RTC for the time?) is not
-  identified and not used.
+- The BL8563 real-time clock is not used (the time comes from SNTP).
 - No flow control between the chips: the link runs at 460 800 and relies
   on ZRHP's credits and retransmissions.
 - No device joined to the PR2's network yet (the lab had none free; a

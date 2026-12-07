@@ -74,17 +74,19 @@ pub const BOOT_HOLD_MS: u32 = 100;
 /// 0x60019000, its I2C1 registers at 0x60027000), against the ESP32-S3
 /// datasheet's IO MUX table; no schematic. The H2's side of the lines
 /// (its UART0 on GPIO24/23, EN, the GPIO9 strap) is the ROM loader's,
-/// which the hub reaches through them.
+/// which the hub reaches through them. The LEDs' colours and levels: the
+/// hub's `led test` with someone at the unit; the RTC, the buzzer and the
+/// test pads: the FCC filing's internal photos.
 ///
 /// | S3 pin | Stock firmware | Here |
 /// |---|---|---|
 /// | GPIO17 | IO_MUX function 2 (U1TXD), input off | UART1 TX → H2 |
 /// | GPIO18 | IO_MUX function 2 (U1RXD), input on, idles high | UART1 RX ← H2 |
 /// | GPIO7, GPIO8 | GPIO outputs, open drain, pull-up, released (high) | H2 EN, H2 BOOT (ESP-IDF's RCP update pins 7 and 8) |
-/// | GPIO5 | LEDC low-speed channel 0, timer 0 at 1 kHz, 10 bits; duty 0 with short flashes to 100 % | the LED |
-/// | GPIO14 | LEDC low-speed channel 2, timer 1 at 2.7 kHz, 13 bits, duty 0 (`gw_buzzer_alarm.c`, `LEDC_CHANNEL_BUZZER`) | the buzzer: held low, never sounded |
-/// | GPIO6 | GPIO output (push-pull), low, pull-up on | held low as SONOFF's firmware does (function unknown) |
-/// | GPIO2, GPIO3 | I2C1 SCL, SDA (open drain): a device read 7 bytes at a time (register, repeated start, 7 bytes: an RTC's time?) | not driven |
+/// | GPIO5 | LEDC low-speed channel 0, timer 0 at 1 kHz, 10 bits; duty 0 with short flashes to 100 % | the blue "Wi-Fi" LED (LED2), active high: the network and the hub |
+/// | GPIO6 | GPIO output (push-pull), low, pull-up on | the green "Zigbee" LED (LED1), active high: the Zigbee network |
+/// | GPIO14 | LEDC low-speed channel 2, timer 1 at 2.7 kHz, 13 bits, duty 0 (`gw_buzzer_alarm.c`, `LEDC_CHANNEL_BUZZER`) | the buzzer (B1): held low, never sounded |
+/// | GPIO2, GPIO3 | I2C1 SCL, SDA (open drain): 7-byte reads after a register write (the time) | the BL8563 RTC (U9, I2C 0x51): not used |
 /// | GPIO0, GPIO1 | inputs with pull-up, high | GPIO0 the BOOT strap (the setup confirmation); GPIO1 not used (the button? unconfirmed) |
 /// | GPIO47, GPIO48 | inputs without pull, low | not used |
 ///
@@ -102,14 +104,17 @@ pub mod pr2 {
     pub const H2_EN: i32 = 7;
     /// S3 GPIO8 → H2 GPIO9 (boot strap, low at reset = ROM download; open drain).
     pub const H2_BOOT: i32 = 8;
-    /// The LED (LEDC PWM at 1 kHz in SONOFF's firmware; its active level is
-    /// not known: lit while high is assumed).
-    pub const LED: i32 = 5;
-    /// The buzzer (LEDC at 2.7 kHz in SONOFF's firmware): held low.
+    /// The blue "Wi-Fi" LED (LED2, top right with the USB-C port at the
+    /// bottom), lit while high (LEDC PWM at 1 kHz in SONOFF's firmware).
+    pub const WIFI_LED: i32 = 5;
+    /// The green "Zigbee" LED (LED1, top left), lit while high (a plain
+    /// output, low, in SONOFF's firmware).
+    pub const ZIGBEE_LED: i32 = 6;
+    /// The buzzer (B1; LEDC at 2.7 kHz in SONOFF's firmware): held low.
     pub const BUZZER: i32 = 14;
-    /// Driven low by SONOFF's firmware; what it does is not known.
-    pub const HELD_LOW: i32 = 6;
-    /// I2C1 SCL and SDA of SONOFF's firmware (an unidentified device).
+    /// I2C1 SCL and SDA of SONOFF's firmware: the BL8563 real-time clock
+    /// (U9, a PCF8563 clone at address 0x51, 32.768 kHz crystal, a 2 F
+    /// supercapacitor as its backup).
     pub const I2C_SCL: i32 = 2;
     /// See [`I2C_SCL`].
     pub const I2C_SDA: i32 = 3;

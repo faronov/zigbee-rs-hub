@@ -1,6 +1,6 @@
 //! The ZBBridge-PR2's bring-up console commands (`pins`, `led test`), in
 //! hub and bridge mode, to find what the stock firmware's registers did not
-//! tell: the pinhole button and the second LED.
+//! tell: the pinhole button (found so far: the green LED on GPIO6).
 //!
 //! - `pins` reads the GPIO input registers (`GPIO_IN`, `GPIO_IN1`) and each
 //!   pad's IO_MUX word: read only, nothing driven or reconfigured. A `*`
@@ -8,15 +8,16 @@
 //!   `pins` again while the button is held, names the button's pin.
 //! - `pins watch [s]` samples the levels every 5 ms for `s` seconds (10 by
 //!   default) and lists each pin that changed: press the button meanwhile.
+//!   It says at once that it runs, and keeps the console's breadcrumb fresh
+//!   (`tbr_bridge::diag`: the supervisor restarts the S3 when the console
+//!   loop stalls for 15 s).
 //! - `pins ie` turns on the input buffer (IO_MUX `FUN_IE`, nothing else) of
 //!   the unused pads that have it off, so `pins` can read them; it drives
 //!   nothing either.
-//! - `led test [gpio]` blinks the outputs SONOFF's firmware drove that may
-//!   be lights, one at a time for [`BLINK`], naming each on the console
-//!   first: GPIO5 (the LED found), GPIO6 (held low), GPIO14 (its LEDC
-//!   channel at 2.7 kHz: the buzzer, or a second LED). Never the H2's lines,
-//!   the I2C pair, strapping, USB, flash or PSRAM pads (`CANDIDATES` holds
-//!   the only pins it touches); each ends at its earlier level.
+//! - `led test [gpio]` blinks the two LEDs, GPIO5 (blue) and GPIO6
+//!   (green), one at a time for [`BLINK`], naming each on the console first;
+//!   `CANDIDATES` holds the only pins it touches, each ends at its earlier
+//!   level.
 
 use std::fmt::Write as _;
 use std::sync::Mutex;
@@ -24,6 +25,7 @@ use std::time::{Duration, Instant};
 
 use esp_idf_svc::sys;
 use hub_core::board::pr2;
+use tbr_bridge::diag::{self, Site};
 
 /// ESP32-S3 register addresses (TRM, GPIO matrix and IO MUX chapters); the
 /// `…1` words hold GPIO32 and up (masked to GPIO48).
@@ -43,10 +45,9 @@ const LISTED: [u8; 33] = [
 ];
 
 /// The pins `led test` may drive, with what is known of each.
-const CANDIDATES: [(u8, &str); 3] = [
-    (pr2::LED as u8, "the LED found (SONOFF's LEDC channel 0, 1 kHz)"),
-    (pr2::HELD_LOW as u8, "held low by SONOFF's firmware, a push-pull output"),
-    (pr2::BUZZER as u8, "SONOFF's LEDC channel 2 at 2.7 kHz: a buzzer clicks, an LED blinks"),
+const CANDIDATES: [(u8, &str); 2] = [
+    (pr2::WIFI_LED as u8, "the blue Wi-Fi LED, LED2"),
+    (pr2::ZIGBEE_LED as u8, "the green Zigbee LED, LED1"),
 ];
 
 /// How long `led test` blinks each pin.
@@ -89,13 +90,13 @@ fn note(gpio: u8) -> &'static str {
     match gpio {
         0 => "BOOT strap; input with pull-up in SONOFF's firmware (button?)",
         1 => "input with pull-up in SONOFF's firmware (button?)",
-        2 => "I2C1 SCL (unknown device)",
-        3 => "I2C1 SDA (unknown device); strap",
-        5 => "LED",
-        6 => "held low (LED? unknown)",
+        2 => "I2C1 SCL (BL8563 RTC)",
+        3 => "I2C1 SDA (BL8563 RTC); strap",
+        5 => "blue Wi-Fi LED",
+        6 => "green Zigbee LED",
         7 => "H2 EN",
         8 => "H2 BOOT",
-        14 => "buzzer? (LEDC 2.7 kHz in SONOFF's firmware)",
+        14 => "buzzer",
         17 => "UART1 TX to the H2",
         18 => "UART1 RX from the H2",
         19 | 20 => "USB",
@@ -111,13 +112,13 @@ fn reserved(gpio: u8) -> bool {
     matches!(gpio, 2 | 3 | 7 | 8 | 17 | 18 | 19 | 20 | 43 | 44 | 45 | 46)
 }
 
-/// `pins …` (module docs).
-pub fn command(args: &[&str]) -> String {
+/// `pins …` (module docs); `say` writes to the console at once.
+pub fn command(args: &[&str], say: fn(&str)) -> String {
     match args {
         [] => table(),
-        ["watch"] => watch(10),
+        ["watch"] => watch(10, say),
         ["watch", s] => match s.parse::<u32>() {
-            Ok(s @ 1..=60) => watch(s),
+            Ok(s @ 1..=60) => watch(s, say),
             _ => "pins watch [1-60]: seconds to sample\r\n".into(),
         },
         ["ie"] => enable_inputs(),
@@ -153,8 +154,9 @@ fn table() -> String {
     s
 }
 
-fn watch(seconds: u32) -> String {
+fn watch(seconds: u32, say: fn(&str)) -> String {
     let readable: Vec<u8> = LISTED.iter().copied().filter(|&g| input_enabled(g)).collect();
+    say(&format!("pins watch: sampling {} pads for {seconds} s now (press the button); the result follows\r\n", readable.len()));
     let start = levels();
     let mut last = start;
     // On the heap: the console thread's stack is small.
@@ -162,6 +164,8 @@ fn watch(seconds: u32) -> String {
     let mut first_ms = vec![None::<u128>; 49];
     let t0 = Instant::now();
     while t0.elapsed() < Duration::from_secs(seconds.into()) {
+        // The console loop is busy here, not stalled.
+        diag::mark(Site::Console, 2);
         let now = levels();
         if now != last {
             for &g in &readable {
@@ -234,6 +238,7 @@ pub fn led_test(args: &[&str], say: fn(&str)) -> String {
         let t0 = Instant::now();
         let mut on = true;
         while t0.elapsed() < BLINK {
+            diag::mark(Site::Console, 2);
             unsafe { sys::gpio_set_level((*g).into(), on.into()) };
             on = !on;
             std::thread::sleep(Duration::from_millis(250));

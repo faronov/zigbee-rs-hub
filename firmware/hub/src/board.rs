@@ -1,21 +1,26 @@
 //! The board this image is for (`hub_core::profile`): the Thread BR board,
 //! or the SONOFF ZBBridge-PR2 with the feature `board-pr2` (`zrh-pr2`). The
 //! H2's lines are the bridge's (`tbr_bridge::pins`); here the rest of the
-//! PR2's: its buzzer and GPIO6 held low from the start, and its LED, which
-//! shows the hub's state in hub mode (one LED, the gateways' patterns):
+//! PR2's: its buzzer held silent from the start, and its two LEDs, which
+//! show the hub's state in hub mode:
 //!
-//! | Pattern | Meaning |
+//! | Blue "Wi-Fi" LED (GPIO5) | Meaning |
 //! |---|---|
-//! | blinking fast (4 Hz) | the H2 does not answer (no ZRHP session for [`ERROR_AFTER`]), or the app did not start (the partition table refused, the wrong image for the chip, or no app [`ERROR_AFTER`] after the boot) |
-//! | blinking (1 Hz) | joining open |
-//! | a short flash every 2 s | no network (the Wi-Fi without an address) |
-//! | on, a short gap every 2 s | network up, no Zigbee network (or the app still starting) |
-//! | on | network and Zigbee network up |
+//! | on | the Wi-Fi has an address |
+//! | a short flash every 2 s | no network yet (connecting, or the setup access point) |
+//! | blinking fast (4 Hz) | the hub did not start (the partition table refused, the wrong image for the chip, or no app [`ERROR_AFTER`] after the boot) |
 //!
-//! It runs from the start of hub mode, before the hub, so a hub that does
-//! not start shows it too. Off in bridge mode. Its active level is not known
-//! (SONOFF's firmware drives it with PWM): lit while high is assumed
-//! (`board::pr2::LED`).
+//! | Green "Zigbee" LED (GPIO6) | Meaning |
+//! |---|---|
+//! | on | the Zigbee network is up |
+//! | blinking (1 Hz) | joining open |
+//! | a short flash every 2 s | the radio answers, no Zigbee network |
+//! | blinking fast (4 Hz) | the H2 does not answer (no ZRHP session for [`ERROR_AFTER`]) |
+//! | off | the hub is starting (or did not start: the blue LED says so) |
+//!
+//! They run from the start of hub mode, before the hub, so a hub that does
+//! not start shows it too. Off in bridge mode. Both lit while high (`led
+//! test` at the unit).
 
 use hub_core::profile::{self, BoardProfile};
 
@@ -79,17 +84,16 @@ fn output(gpio: i32, level: bool) {
 }
 
 /// The lines driven from the start (both modes): the PR2's buzzer silent,
-/// GPIO6 low as SONOFF's firmware holds it, the LED off.
+/// its LEDs off.
 pub fn init() {
     #[cfg(feature = "board-pr2")]
     {
-        use hub_core::board::pr2;
         if let Some(b) = BOARD.buzzer {
             output(b.gpio.into(), b.level(false));
         }
-        output(pr2::HELD_LOW, false);
-        if let profile::Led::Single { led } = BOARD.led {
-            output(led.gpio.into(), led.level(false));
+        if let profile::Led::Pair { network, zigbee } = BOARD.led {
+            output(network.gpio.into(), network.level(false));
+            output(zigbee.gpio.into(), zigbee.level(false));
         }
     }
 }
@@ -107,34 +111,40 @@ pub fn app_not_started() {
     NOT_STARTED.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// The LED's thread, from the start of hub mode.
+/// The LEDs' thread, from the start of hub mode.
 #[cfg(feature = "app")]
 pub fn start_led() {
     #[cfg(feature = "board-pr2")]
     {
+        use std::sync::atomic::Ordering;
         use std::time::{Duration, Instant};
-        let profile::Led::Single { led } = BOARD.led else { return };
+        let profile::Led::Pair { network, zigbee } = BOARD.led else { return };
         let spawned = hub_coord::thread::spawn("led", 3072, move || {
             let mut t = 0u32;
+            let started = Instant::now();
             let mut session_since = Instant::now();
             let mut state = (false, None::<(bool, bool, u32)>);
             loop {
-                // The state twice a second, the LED every 125 ms.
+                // The state twice a second, the LEDs every 125 ms.
                 if t.is_multiple_of(4) {
                     let status = crate::APP.get().map(|a| {
                         let s = a.status();
                         (s.session_up, s.network_up, s.permit_join_s)
                     });
-                    // Since the boot without an app, else since the last session.
-                    if status.is_some_and(|(session, _, _)| session) {
+                    if status.is_none_or(|(session, _, _)| session) {
                         session_since = Instant::now();
                     }
                     state = (crate::net::up(), status);
                 }
-                let stuck = NOT_STARTED.load(std::sync::atomic::Ordering::Relaxed) || session_since.elapsed() >= ERROR_AFTER;
-                let on = pattern(t, state.0, state.1, stuck);
-                if !LED_TEST.load(std::sync::atomic::Ordering::SeqCst) {
-                    unsafe { esp_idf_svc::sys::gpio_set_level(led.gpio.into(), led.level(on).into()) };
+                let not_started = NOT_STARTED.load(Ordering::Relaxed) || state.1.is_none() && started.elapsed() >= ERROR_AFTER;
+                let radio_stuck = session_since.elapsed() >= ERROR_AFTER;
+                if !LED_TEST.load(Ordering::SeqCst) {
+                    let n = network_pattern(t, state.0, not_started);
+                    let z = zigbee_pattern(t, state.1, radio_stuck);
+                    unsafe {
+                        esp_idf_svc::sys::gpio_set_level(network.gpio.into(), network.level(n).into());
+                        esp_idf_svc::sys::gpio_set_level(zigbee.gpio.into(), zigbee.level(z).into());
+                    }
                 }
                 t = t.wrapping_add(1);
                 std::thread::sleep(Duration::from_millis(125));
@@ -146,21 +156,32 @@ pub fn start_led() {
     }
 }
 
-/// The LED at tick `t` (125 ms): `net` the Wi-Fi has an address, `hub`
-/// the app's (session, Zigbee network, permit join seconds; `None` while it
-/// starts), `stuck` no session for [`ERROR_AFTER`] or no app.
+/// `period` ticks of 125 ms, on for the first half.
 #[cfg(all(feature = "app", feature = "board-pr2"))]
-fn pattern(t: u32, net: bool, hub: Option<(bool, bool, u32)>, stuck: bool) -> bool {
-    let blink = |period: u32| t % period < period / 2;
-    if stuck {
-        return blink(2);
+fn blink(t: u32, period: u32) -> bool {
+    t % period < period / 2
+}
+
+/// The blue LED at tick `t` (125 ms): `net` the Wi-Fi has an address,
+/// `not_started` the hub's app did not start.
+#[cfg(all(feature = "app", feature = "board-pr2"))]
+fn network_pattern(t: u32, net: bool, not_started: bool) -> bool {
+    if not_started {
+        blink(t, 2)
+    } else {
+        net || t % 16 == 0
     }
-    if hub.is_some_and(|(_, _, permit)| permit > 0) {
-        return blink(8);
-    }
-    match (net, hub) {
-        (false, _) => t % 16 == 0,
-        (true, None | Some((_, false, _))) => t % 16 != 0,
-        (true, _) => true,
+}
+
+/// The green LED at tick `t`: `hub` the app's (session, Zigbee network,
+/// permit join seconds; `None` while it starts), `radio_stuck` no ZRHP
+/// session for [`ERROR_AFTER`].
+#[cfg(all(feature = "app", feature = "board-pr2"))]
+fn zigbee_pattern(t: u32, hub: Option<(bool, bool, u32)>, radio_stuck: bool) -> bool {
+    match hub {
+        None => false,
+        Some(_) if radio_stuck => blink(t, 2),
+        Some((_, _, permit)) if permit > 0 => blink(t, 8),
+        Some((_, network, _)) => network || t % 16 == 0,
     }
 }
