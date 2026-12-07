@@ -584,8 +584,9 @@ jobs:
                   provenance: false
 
     # The release set: the build's images, manifest and notes with the Linux
-    # binaries (linux; linux-mips when it built), so that the manifest's
-    # signature and the image statements cover them too. No secret here. A
+    # binaries (linux; linux-mips when it built) and the compatibility
+    # passport, so that the manifest's signature and the image statements
+    # cover them too. No secret here. A
     # dry run rehearses the signing on a copy with a throwaway key made in
     # this job (never the release key, never published).
     assemble:
@@ -603,7 +604,8 @@ jobs:
                   pattern: linux-*
                   merge-multiple: true
                   path: linux
-            - name: Linux binaries into the manifest and SHA256SUMS
+            # The compatibility passport (build job, made from the manifest) joins them: the signature covers it.
+            - name: Linux binaries and the compatibility passport into the manifest and SHA256SUMS
               env:
                   VERSION: ${{ needs.build.outputs.version }}
               run: |

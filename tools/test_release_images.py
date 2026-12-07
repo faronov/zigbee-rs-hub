@@ -589,12 +589,16 @@ class AddLinuxTests(unittest.TestCase):
         linux.mkdir()
         (out / "release-manifest.json").write_text(json.dumps({"version": "0.6.0", "extra_files": [], "boards": []}))
         (out / "a.bin").write_bytes(b"a")
+        (out / "compat-passport.json").write_text("{}")
         for arch in ("x86_64", "aarch64", "armv7", "mipsel"):
             (linux / f"zigbee-rs-hub-{arch}").write_bytes(arch.encode())
         self.assertEqual(release_images.add_linux(out, linux, "0.6.0"), ["x86_64", "aarch64", "armv7", "mipsel"])
         m = json.loads((out / "release-manifest.json").read_text())
         names = [f["name"] for f in m["extra_files"]]
         self.assertIn("zigbee-rs-hub-0.6.0-linux-mipsel", names)
+        # The passport, made after the manifest, is listed too: the signature covers it.
+        passport = next(f for f in m["extra_files"] if f["name"] == "compat-passport.json")
+        self.assertEqual(passport["sha256"], hashlib.sha256(b"{}").hexdigest())
         sums = dict(reversed(l.split("  ")) for l in (out / "SHA256SUMS").read_text().splitlines())
         self.assertEqual(sums["zigbee-rs-hub-0.6.0-linux-armv7"], hashlib.sha256(b"armv7").hexdigest())
         self.assertEqual(sums["release-manifest.json"], hashlib.sha256((out / "release-manifest.json").read_bytes()).hexdigest())

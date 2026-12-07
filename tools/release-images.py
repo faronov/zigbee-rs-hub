@@ -445,14 +445,22 @@ def check_trust(name: str, image: bytes, keys: list[bytes | None]) -> None:
 LINUX_ARCHES = {"x86_64": True, "aarch64": True, "armv7": True, "mips": False, "mipsel": False}
 
 
+# Made from the manifest after it (tools/passport.py), so listed with the Linux binaries.
+PASSPORT = "compat-passport.json"
+
+
 def add_linux(out: Path, linux: Path, version: str) -> list[str]:
     """The Linux binaries of `linux/` (`zigbee-rs-hub-<arch>`) into the release set `out/`: copied as
     `zigbee-rs-hub-<version>-linux-<arch>`, listed in the manifest's `extra_files` (so its signature and
-    the image statements cover them) and in SHA256SUMS. The architectures added."""
+    the image statements cover them) and in SHA256SUMS; so is the compatibility passport when `out/` has
+    it. The architectures added."""
     manifest = out / "release-manifest.json"
     m = json.loads(manifest.read_text())
     if m.get("version") != version:
         raise ReleaseError(f"{manifest} is for {m.get('version')}, not {version}")
+    passport = out / PASSPORT
+    if passport.is_file() and not any(f.get("name") == PASSPORT for f in m.get("extra_files", [])):
+        m.setdefault("extra_files", []).append({"role": "compatibility passport", **file_entry(passport, None)})
     added = []
     for arch, required in LINUX_ARCHES.items():
         src = linux / f"zigbee-rs-hub-{arch}"
