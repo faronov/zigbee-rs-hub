@@ -469,19 +469,19 @@ pub fn generic_entities(fp: &Fingerprint, input: &GenericInput<'_>) -> Vec<Entit
             let mut e = EntityDef::new("siren", Platform::Siren);
             e.value.binding = Binding::IasWarning;
             e.capabilities.insert(
-                "available_tones".into(),
-                serde_json::json!([
+                "available_tones",
+                [
                     "burglar",
                     "fire",
                     "emergency",
                     "police_panic",
                     "fire_panic",
-                    "emergency_panic"
-                ]),
+                    "emergency_panic",
+                ],
             );
             e.capabilities.insert(
-                "supported_features".into(),
-                serde_json::json!(["turn_on", "turn_off", "tones", "duration"]),
+                "supported_features",
+                ["turn_on", "turn_off", "tones", "duration"],
             );
             push(e);
         }
@@ -590,8 +590,7 @@ pub fn generic_entities(fp: &Fingerprint, input: &GenericInput<'_>) -> Vec<Entit
                 e.parts.push(("tilt".into(), tilt));
                 feats.extend(["set_tilt_position"]);
             }
-            e.capabilities
-                .insert("supported_features".into(), serde_json::json!(feats));
+            e.capabilities.insert("supported_features", feats);
             push(e);
         }
         if has(cl::DOOR_LOCK) {
@@ -894,12 +893,12 @@ fn light(ep: u8, epd: &crate::fingerprint::EndpointFp, a: &dyn AttrView) -> Enti
                 };
             let (min_m, max_m) = (mired(0x400B, 153.0), mired(0x400C, 500.0));
             e.capabilities.insert(
-                "min_color_temp_kelvin".into(),
-                ((1_000_000.0 / max_m).round() as i64).into(),
+                "min_color_temp_kelvin",
+                (1_000_000.0 / max_m).round() as i64,
             );
             e.capabilities.insert(
-                "max_color_temp_kelvin".into(),
-                ((1_000_000.0 / min_m).round() as i64).into(),
+                "max_color_temp_kelvin",
+                (1_000_000.0 / min_m).round() as i64,
             );
         }
         if caps & 0x08 != 0 {
@@ -951,12 +950,8 @@ fn light(ep: u8, epd: &crate::fingerprint::EndpointFp, a: &dyn AttrView) -> Enti
             "onoff"
         });
     }
-    e.capabilities
-        .insert("supported_color_modes".into(), serde_json::json!(modes));
-    e.capabilities.insert(
-        "supported_features".into(),
-        serde_json::json!(["transition"]),
-    );
+    e.capabilities.insert("supported_color_modes", modes);
+    e.capabilities.insert("supported_features", ["transition"]);
     e
 }
 
@@ -1031,8 +1026,7 @@ fn thermostat(ep: u8, a: &dyn AttrView) -> EntityDef {
         Some(0x04 | 0x05) => vec!["off", "heat", "cool", "auto"],
         _ => vec!["off", "heat"],
     };
-    e.capabilities
-        .insert("hvac_modes".into(), serde_json::json!(modes));
+    e.capabilities.insert("hvac_modes", modes);
     e
 }
 
@@ -1065,9 +1059,8 @@ fn fan(ep: u8, a: &dyn AttrView) -> EntityDef {
         Some(4) => (1, vec!["auto"]),
         _ => (3, vec![]),
     };
-    e.capabilities.insert("speed_count".into(), speeds.into());
-    e.capabilities
-        .insert("preset_modes".into(), serde_json::json!(presets));
+    e.capabilities.insert("speed_count", speeds);
+    e.capabilities.insert("preset_modes", presets);
     e
 }
 
@@ -1462,8 +1455,8 @@ mod tests {
             ]
         );
         assert_eq!(
-            l.capabilities["supported_color_modes"],
-            serde_json::json!(["color_temp", "xy"])
+            l.capabilities.get("supported_color_modes").map(crate::model::Cap::to_json),
+            Some(serde_json::json!(["color_temp", "xy"]))
         );
         assert!(keys(&v).contains(&"identify"));
         let v = generic_entities(&fp(&[0x0006], &[], 0x0051), &inp);

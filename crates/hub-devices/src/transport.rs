@@ -47,6 +47,16 @@ pub trait ZigbeeTransport {
     /// submitted later reaches the NCP before it completes.
     fn submit(&mut self, req: Request) -> Result<RequestId, CoordError>;
 
+    /// What follows a request [`Self::submit`] refused (a failed configure
+    /// op, interview step or control request: the next one, a resolution,
+    /// a configure) waits for [`crate::hub::Hub::end_refused`], which the
+    /// caller runs after its input, instead of following at once under the
+    /// call that sent it. The app's transport: on the ESP32 its thread's
+    /// stack then holds the request's frames or what follows, not both.
+    /// A constant, so that the engine built for a transport has one of the
+    /// two paths only.
+    const DEFER_REFUSALS: bool = false;
+
     /// An outcome the transport decided itself in [`Self::submit`], which
     /// the engine applies right after the request that produced it (the
     /// mock's automatic completion). Backends hand their outcomes to

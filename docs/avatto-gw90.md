@@ -143,13 +143,14 @@ every gateway image). Against `zrh-lite-znp` built from the same tree
 full catalog's bank code, the OTA image store) and the same static RAM.
 Stacks (`tools/check-gateway-stacks.sh`, with the recursions' stated
 depths of `tools/stack-recursion.txt`): the main task's deepest path
-6 080 B of its 7 168 B budget, the hub's start thread 5 264 B of
-11 264 B, the application thread 34 416 B of 36 864 B (its 40 KiB less 4
-KiB for the calls through trait objects the check does not see), the ZNP
-worker 6 000 B of 8 192 B (12 KiB). The first test build's application
-thread (28 KiB) ran past the end of its stack on a unit: after a catalog
-commit, resolving the device again decoded its new definition 33 KB deep
-(CHANGELOG, Unreleased, Fixed).
+6 992 B of its 7 168 B budget, the hub's start thread 5 536 B of
+11 264 B, the network thread 4 048 B of 5 120 B, the application thread
+24 944 B of 28 672 B (its 32 KiB less 4 KiB for the calls through trait
+objects the check does not see), the ZNP worker 6 000 B of 8 192 B (12
+KiB). The first test build's application thread (28 KiB) ran past the end
+of its stack on a unit: after a catalog commit, resolving the device
+again decoded its new definition 33 KB deep (CHANGELOG, Unreleased,
+Fixed).
 
 Memory was not measured on a GW90-TI. The ESP32 is the HMG-01 Plus's
 (no PSRAM), and so are the limits (`Resources::LITE_ZNP`, measured on the

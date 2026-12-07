@@ -82,9 +82,11 @@ Disassembly of section .flash.text:
 
 
 def run(g, tasks, reserve=1024, allow=()):
+    """`allow`: (function, depth[, in[, alone]]) lines."""
     out = io.StringIO()
+    lines = [(f, d, None, (w + (None,))[0], (w + (None, False))[1]) for f, d, *w in allow for w in [tuple(w)]]
     with contextlib.redirect_stdout(out):
-        rc = sc.check(g, tasks, reserve, sc.DEFAULT_EXCLUDE, 30, [(p, d, None, c) for p, d, c in allow])
+        rc = sc.check(g, tasks, reserve, sc.DEFAULT_EXCLUDE, 30, lines)
     return rc, out.getvalue()
 
 
@@ -171,7 +173,7 @@ class StackCheckTests(unittest.TestCase):
 
     def test_within_budget_passes_and_a_missing_root_fails(self):
         g = sc.Graph.parse(DIS.splitlines())
-        rc, text = run(g, [("console", 1024, 0, "app::console")], allow=[("app::console", 1, None)])
+        rc, text = run(g, [("console", 1024, 0, "app::console")], allow=[("app::console", 1)])
         self.assertEqual(rc, 0, text)
         self.assertIn("console: worst path 256 B, budget 1024 B", text)
         rc, text = run(g, [("start", 12288, None, "app::start_thread")])
@@ -244,39 +246,97 @@ class StackCheckTests(unittest.TestCase):
             total, path = g.worst(g.find("r")[0], ())
             self.assertEqual((total, [g.name[a] for a in path]), (131, ["r", "a", "b", "x"]))
 
-    def test_a_recursion_needs_a_stated_depth_and_its_cycle_counts_once_a_level(self):
+    def test_a_recursion_needs_a_stated_depth_and_its_cycles_count_by_it(self):
         # a -> b -> a (a 30 B cycle), b -> x.
         g = graph({"r": 1, "a": 10, "b": 20, "x": 100}, [("r", "a"), ("a", "b"), ("b", "a"), ("b", "x")])
         rc, text = run(g, [("t", 4096, 0, "r")])
         self.assertEqual(rc, 1)
         self.assertIn("UNBOUNDED RECURSION", text)
         self.assertIn("recursion with no stated depth (cycle up to 30 B): a / b", text)
-        rc, text = run(g, [("t", 4096, 0, "r")], allow=[("b", 4, None)])
+        # b active 4 times at once: 4 cycles through it besides a simple
+        # path (entered at a, the walk may leave from a again).
+        rc, text = run(g, [("t", 4096, 0, "r")], allow=[("b", 4)])
         self.assertEqual(rc, 0, text)
-        self.assertIn(f"t: worst path {1 + 10 + 20 + 100 + 3 * 30} B", text)
+        self.assertIn(f"t: worst path {1 + 10 + 20 + 100 + 4 * 30} B", text)
+        # A line names a function exactly: a part of its name names none.
+        rc, text = run(g, [("t", 4096, 0, "r")], allow=[("b ", 4), ("", 4)])
+        self.assertIn("UNBOUNDED RECURSION", text)
         # A line for one task only; another task's recursion stays unbounded.
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            rc = sc.check(g, [("u", 4096, 0, "r")], 1024, sc.DEFAULT_EXCLUDE, 30, [("b", 4, {"t"}, None)])
+            rc = sc.check(g, [("u", 4096, 0, "r")], 1024, sc.DEFAULT_EXCLUDE, 30, [("b", 4, {"t"}, None, False)])
         self.assertEqual(rc, 1, out.getvalue())
 
-    def test_a_line_may_count_the_levels_of_one_cycle_besides(self):
-        # v -> m -> s -> v (nesting, 70 B), s -> s (a tree's own levels, 40 B).
-        g = graph({"r": 1, "v": 10, "m": 20, "s": 40}, [("r", "v"), ("v", "m"), ("m", "s"), ("s", "v"), ("s", "s")])
-        rc, text = run(g, [("t", 4096, 0, "r")], allow=[("v", 3, None), ("v", 5, "s")])
+    def test_a_function_calling_itself_counts_its_depth_less_one(self):
+        g = graph({"r": 1, "s": 40}, [("r", "s"), ("s", "s")])
+        rc, text = run(g, [("t", 4096, 0, "r")], allow=[("s", 5)])
         self.assertEqual(rc, 0, text)
-        self.assertIn(f"t: worst path {1 + 70 + 2 * 70 + 4 * 40} B", text)
+        self.assertIn(f"t: worst path {1 + 5 * 40} B", text)
+
+    def test_every_cycle_must_pass_through_a_named_function(self):
+        # a -> b -> a, and a new cycle a -> c -> a that b's line does not
+        # account for: it must not inherit b's depth.
+        g = graph({"r": 1, "a": 10, "b": 20, "c": 500}, [("r", "a"), ("a", "b"), ("b", "a"), ("a", "c"), ("c", "a")])
+        rc, text = run(g, [("t", 4096, 0, "r")], allow=[("b", 2)])
+        self.assertEqual(rc, 1)
+        self.assertIn("a cycle through none of the functions its lines name: a -> c", text)
+        rc, text = run(g, [("t", 4096, 0, "r")], allow=[("a", 2)])
+        self.assertEqual(rc, 0, text)
+        self.assertIn(f"t: worst path {1 + 10 + 500 + 2 * 510} B", text)
+
+    def test_lines_count_their_cycles_in_order(self):
+        # v -> m -> s -> v (nesting, 70 B), s -> s (a tree's own levels,
+        # 40 B): v's line takes the cycles through v, s's those left, its
+        # calls to itself: depth less one.
+        g = graph({"r": 1, "v": 10, "m": 20, "s": 40}, [("r", "v"), ("v", "m"), ("m", "s"), ("s", "v"), ("s", "s")])
+        rc, text = run(g, [("t", 4096, 0, "r")], allow=[("v", 3), ("s", 5, "v")])
+        self.assertEqual(rc, 0, text)
+        self.assertIn(f"t: worst path {1 + 70 + 3 * 70 + 4 * 40} B", text)
+        # Without v's line the cycle through v and s counts for s.
+        rc, text = run(g, [("t", 4096, 0, "r")], allow=[("s", 5)])
+        self.assertIn(f"t: worst path {1 + 70 + 5 * 70} B", text)
+
+    def test_in_and_alone_narrow_a_line_for_a_generic_functions_name(self):
+        # Two recursions with a function of the same name ("g::f", generic):
+        # f alone (calls itself) and f inside a -> f -> a.
+        g = graph({"r": 1, "g::f": 8, "a": 30, "g::f ": 8}, [])
+        f1, f2 = g.find("g::f")[0], g.find("g::f ")[0]
+        g.name[f2] = "g::f"
+        g.by_name["g::f"].append(f2)
+        for c, t in [(g.find("r")[0], f1), (f1, f1), (g.find("r")[0], g.find("a")[0]), (g.find("a")[0], f2), (f2, g.find("a")[0])]:
+            g.callees[c].add(t)
+        rc, text = run(g, [("t", 4096, 0, "r")], allow=[("g::f", 3, None, True)])
+        self.assertIn("UNBOUNDED RECURSION", text)
+        self.assertIn("a / g::f", text)
+        rc, text = run(g, [("t", 4096, 0, "r")], allow=[("g::f", 3, None, True), ("g::f", 2, "a")])
+        self.assertEqual(rc, 0, text)
+        self.assertIn(f"t: worst path {1 + 38 + 2 * 38} B", text)
 
     def test_recursion_file(self):
         import tempfile
 
         with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as f:
-            f.write("# why\n\n2 a::b\n20 <x as y>::clone @hub-app\n39 <x as y>::clone cycle=clone_subtree @hub-app,main\n")
+            f.write("# why\n\n2 a::b\n20 <x as y>::clone @hub-app\n39 <m as c>::clone::clone_subtree in=<x as y>::clone @hub-app,main\n"
+                    "4 <m as c>::clone::clone_subtree alone\n")
         self.assertEqual(
             sc.load_recursions(f.name),
-            [("a::b", 2, None, None), ("<x as y>::clone", 20, {"hub-app"}, None), ("<x as y>::clone", 39, {"hub-app", "main"}, "clone_subtree")],
+            [("a::b", 2, None, None, False), ("<x as y>::clone", 20, {"hub-app"}, None, False),
+             ("<m as c>::clone::clone_subtree", 39, {"hub-app", "main"}, "<x as y>::clone", False),
+             ("<m as c>::clone::clone_subtree", 4, None, None, True)],
         )
         Path(f.name).unlink()
+
+    def test_edge_file_and_a_c_functions_clone_as_caller(self):
+        import tempfile
+
+        g = graph({"httpd_send_all$isra$0": 32, "httpd_default_send": 48}, [])
+        with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as f:
+            f.write("# why\n\nhttpd_send_all=httpd_default_send\n")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(sc.apply_edges(g, sc.load_edges(f.name)), 0)
+        Path(f.name).unlink()
+        self.assertEqual(g.callees[g.find("httpd_send_all$isra$0")[0]], set(g.find("httpd_default_send")))
 
     def test_task_spec(self):
         self.assertEqual(sc.parse_task("main=8192:main_task"), ("main", 8192, None, "main_task"))

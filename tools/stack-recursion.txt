@@ -1,17 +1,27 @@
 # Recursions the stack check allows (tools/stack-check.py --recursions,
-# tools/check-gateway-stacks.sh), each with the most levels it can take at
-# once and why. A recursion reachable from a checked task's root that no
-# line names fails the check. A line names a recursion when one of its
-# functions contains PATTERN; `@TASK,…` limits the line to those tasks. The
-# bound adds the recursion's heaviest cycle once for each level beyond the
-# first (the first is in the deepest simple path).
+# tools/check-gateway-stacks.sh, tools/check-hub-stacks.sh), each with the
+# most times its function is active at once and why.
 #
-# DEPTH PATTERN [@TASK,…]
+#   DEPTH FUNCTION [alone] [in=FUNCTION] [@TASK,…]
+#
+# FUNCTION is a function's exact (demangled) name. A line names a
+# recursion (a strongly connected component of the call graph) that has
+# FUNCTION; `alone`: that is FUNCTION calling itself only (a generic
+# function's name, which other recursions may have); `in=`: that also has
+# the other function (a line with `in=` stands for the function's lines
+# without); `@`: on those tasks only. Every cycle of a recursion must pass
+# through a function its lines name, or the check fails: a new cycle (a
+# data-dependent recursion) does not inherit a depth stated for another.
+# The bound adds, line by line, DEPTH times the heaviest cycle through the
+# function that avoids the functions of the lines before; for calls to
+# itself DEPTH − 1, as the first is on the simple path.
 
 # The engine (hub-devices). Every cycle of its requests and their ends
 # (a refused send's follow-up sends the next op, interview step, group or
 # GP request) passes through `Hub::end_request`, whose nested call only
-# queues the end: a function of the cycle is active twice at most.
+# queues the end: active twice at most. On the ESP32 the app's transport
+# defers the ends of refused requests (`ZigbeeTransport::DEFER_REFUSALS`):
+# no cycle there.
 2 hub_devices::hub::control::<impl hub_devices::hub::Hub<T>>::end_request
 
 # Definitions (zdef): a composite's parts have no parts of their own (the
@@ -44,33 +54,40 @@
 # (hub_devices::api::MAX_JSON_DEPTH: refused unparsed beyond, the MQTT
 # bridge's commands too), the API's frames wrap them in 3 more (the
 # automations' requests parse those frames), and the leaf: 20.
-20 serde_json::value::de::<impl serde_core::de::Deserialize for serde_json::value::Value> @hub-app
+20 serde_json::value::de::<impl serde_core::de::Deserialize for serde_json::value::Value>::deserialize @hub-app
 20 <&mut serde_json::de::Deserializer<R> as serde_core::de::Deserializer>::deserialize_any @hub-app
-20 serde_json::value::ser::<impl serde_core::ser::Serialize for serde_json::value::Value> @hub-app
-20 serde_json::value::to_value @hub-app
+20 serde_json::value::ser::<impl serde_core::ser::Serialize for serde_json::value::Value>::serialize @hub-app
+20 serde_core::ser::impls::<impl serde_core::ser::Serialize for &T>::serialize in=serde_json::value::to_value @hub-app
 20 core::ptr::drop_in_place<serde_json::value::Value> @hub-app
 20 <serde_json::value::Value as core::cmp::PartialEq>::eq @hub-app
-20 serde_core::private::content::Content @hub-app
 20 serde_core::de::Deserializer::__deserialize_content_v1 @hub-app
+20 core::ptr::drop_in_place<serde_core::private::content::Content> @hub-app
 20 hub_devices::record::wire::W::json @hub-app
-# A clone also goes down each object's B-tree (`clone_subtree`: a level
-# from 12 keys, two from 144, three from 1 728): besides the 20 of nesting,
-# 38 levels more at most in a 16 KiB frame (its 2 730 keys at most: 20
-# objects of 12 keys, 18 of them grown to 144), each a frame of
-# `clone_subtree` alone.
+# A clone also goes down each object's B-tree (`clone_subtree` calling
+# itself: a level from 12 keys, two from 144, three from 1 728): besides
+# the 20 of nesting, 38 such calls at most in a 16 KiB frame (its 2 730
+# keys at most: 20 objects of 12 keys, 18 of them grown to 144).
 20 <serde_json::value::Value as core::clone::Clone>::clone @hub-app
-39 <serde_json::value::Value as core::clone::Clone>::clone cycle=clone_subtree @hub-app
+39 <alloc::collections::btree::map::BTreeMap<K,V,A> as core::clone::Clone>::clone::clone_subtree in=<serde_json::value::Value as core::clone::Clone>::clone @hub-app
 # Other maps: fewer than 20 736 entries (4 levels).
-4 <alloc::collections::btree::map::BTreeMap<K,V,A> as core::clone::Clone>::clone::clone_subtree
+4 <alloc::collections::btree::map::BTreeMap<K,V,A> as core::clone::Clone>::clone::clone_subtree alone
+
+# The HTTP server's task parses the setup page's requests only, refused
+# unparsed beyond 2 levels (zrh_espapp::setup::BODY_DEPTH), and the leaf.
+3 serde_json::value::de::<impl serde_core::de::Deserialize for serde_json::value::Value>::deserialize @httpd
+3 <&mut serde_json::de::Deserializer<R> as serde_core::de::Deserializer>::deserialize_any @httpd
+3 serde_json::value::ser::<impl serde_core::ser::Serialize for serde_json::value::Value>::serialize @httpd
+3 serde_core::ser::impls::<impl serde_core::ser::Serialize for &T>::serialize in=serde_json::value::to_value @httpd
+3 core::ptr::drop_in_place<serde_json::value::Value> @httpd
 
 # The other threads parse and build only the hub's own JSON (the radio
 # update's state, 2 deep; the coordinator's reports): 4 levels at most.
-4 serde_json::value::de::<impl serde_core::de::Deserialize for serde_json::value::Value> @main,hub-start,znp-worker,ezsp-worker
-4 <&mut serde_json::de::Deserializer<R> as serde_core::de::Deserializer>::deserialize_any @main,hub-start,znp-worker,ezsp-worker
-4 serde_json::value::ser::<impl serde_core::ser::Serialize for serde_json::value::Value> @main,hub-start,znp-worker,ezsp-worker
-4 serde_json::value::to_value @main,hub-start,znp-worker,ezsp-worker
-4 core::ptr::drop_in_place<serde_json::value::Value> @main,hub-start,znp-worker,ezsp-worker
-4 <serde_json::value::Value as core::clone::Clone>::clone @main,hub-start,znp-worker,ezsp-worker
+4 serde_json::value::de::<impl serde_core::de::Deserialize for serde_json::value::Value>::deserialize @main,hub-start,net,znp-worker,ezsp-worker
+4 <&mut serde_json::de::Deserializer<R> as serde_core::de::Deserializer>::deserialize_any @main,hub-start,net,znp-worker,ezsp-worker
+4 serde_json::value::ser::<impl serde_core::ser::Serialize for serde_json::value::Value>::serialize @main,hub-start,net,znp-worker,ezsp-worker
+4 serde_core::ser::impls::<impl serde_core::ser::Serialize for &T>::serialize in=serde_json::value::to_value @main,hub-start,net,znp-worker,ezsp-worker
+4 core::ptr::drop_in_place<serde_json::value::Value> @main,hub-start,net,znp-worker,ezsp-worker
+4 <serde_json::value::Value as core::clone::Clone>::clone @main,hub-start,net,znp-worker,ezsp-worker
 
 # Automation rules: conditions nest automations::rule::MAX_DEPTH (3) deep,
 # and the leaf.
@@ -87,12 +104,12 @@
 # - `Timespec::sub_timespec` calls itself once, arguments swapped;
 2 std::sys::pal::unix::time::Timespec::sub_timespec
 # - a thread's spawn hooks, a list the firmware sets none of;
-2 alloc::sync::Arc<T,A>::drop_slow
+2 core::ptr::drop_in_place<core::option::Option<alloc::sync::Arc<std::thread::spawnhook::SpawnHook>>>
 # - `SplitInternal::next_back` calls itself once, for a trailing empty
 #   piece it then allows;
-2 core::str::iter::SplitInternal<P>::next_back
+2 core::str::iter::SplitInternal<P>::next_back alone
 # - `<&T as Display>::fmt` through a reference to a reference;
-3 <&T as core::fmt::Display>::fmt
+3 <&T as core::fmt::Display>::fmt alone
 # - lwIP: `lwip_send` of a UDP socket goes to `lwip_sendto`, which sends;
 #   a netconn's drain frees the connections it held, which hold none;
 2 lwip_send

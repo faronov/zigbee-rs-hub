@@ -26,20 +26,32 @@ required only when a function's name contains WHEN (a backend the image
 links), skipped otherwise; at least one WHEN must hold. The gateway's hub
 start needs them: `App::start_backend` starts the backend's coordinator
 through a `Box<dyn FnOnce>` closure, one per backend in the image.
-`--edge CALLER=PATTERN` adds the other calls through a trait object:
-edges from CALLER to every function whose name contains PATTERN (the
-trait's implementations; each must match). `--task-if WHEN
+`--edge CALLER=PATTERN` (`--edges FILE`: one a line,
+tools/stack-edges.txt) adds the other calls through a trait object or a
+function pointer: edges from CALLER (or its GCC clones, `NAME$isra$0`) to
+every function whose name contains PATTERN (the trait's implementations,
+the handlers a C library calls; each must match). `--task-if WHEN
 NAME=SIZE:ROOT` checks a task only when a function's name contains WHEN
 (a backend's worker thread in an image with that backend).
 
 A recursion (a strongly connected component of the graph) needs a stated
-depth: `--recursions FILE` (`DEPTH PATTERN [cycle=PATTERN] [@TASK,…]` per
-line, tools/stack-recursion.txt) or `--recursion DEPTH:PATTERN`; one
-reachable from a task's root that no line names fails the task. The bound
-takes every simple path through a recursion (the deepest, whatever order
-the calls are tried in) and adds its heaviest cycle once for each level
-beyond the first; a `cycle=` line adds the levels of the cycle through the
-functions it names only (a B-tree's own levels inside the nesting).
+depth: `--recursions FILE` (`DEPTH FUNCTION [alone] [in=FUNCTION]
+[@TASK,…]` per line, tools/stack-recursion.txt) or `--recursion
+DEPTH:FUNCTION`. A line names a recursion when FUNCTION is exactly the name
+of one of its functions (`alone`: the only one; `in=`: and the other that
+of another; `@`: on those tasks only), and states that FUNCTION is active
+at most DEPTH times at once on the stack. Every cycle of the recursion must
+pass through a function its lines name: the check verifies it (the
+recursion without those functions has no cycle left), so a new cycle,
+which no line accounts for, fails the task, as does a recursion no line
+names. The bound takes every simple path through a recursion (the deepest,
+whatever order the calls are tried in) and adds, for each named function
+in the order of the lines, its depth times the heaviest cycle through it
+that avoids the functions named before it (a cycle counts for the first
+named function on it). When those cycles are the function's calls to
+itself, the first is on the simple path: DEPTH less one, and DEPTH − 1 is
+how many such calls nest at once (a line after another: besides those on
+the cycles of the lines before it).
 
 objdump prints some functions undecoded, as data, following the ELF's
 `.xt.prop` table (0.5.0's `Backend::ezsp` among them): the ELF is copied
@@ -49,7 +61,13 @@ instructions, under the symbol before it; a function's instructions end
 where its symbol's size (the ELF symbol table) does. (A table of `f64`
 constants after a `hub_ncp::driver::Client::call` decoded to a `call4`
 landing exactly on `zrh_gateway::hub::start_thread`: an edge from the
-console's path into the hub's start.)
+console's path into the hub's start.) Copied or not, the ELF's C code
+(ESP-IDF's) has alignment fill after some returns, which objdump decodes
+as instructions: the code after it decodes out of step until the two meet
+again, and a call there is not seen (in zrh-gw90 a branch lands inside a
+decoded instruction in 1 182 of 7 856 functions, 32 of them Rust). The
+reserves cover what that hides on the tasks' paths; tools/stack-edges.txt
+adds the calls it hid on the HTTP server's path to its handlers.
 
     tools/stack-check.py <xtensa objdump> <elf> \\
         --task main=8192:main_task \\
@@ -290,12 +308,9 @@ class Graph:
     def recursive(self, comp, succ):
         return len(comp) > 1 or comp[0] in succ[comp[0]]
 
-    def heaviest_cycle(self, comp, succ, within=None):
-        """The largest sum of frames around a simple cycle of `comp` (of its
-        functions in `within` only, when given; the sum of all their frames
-        when there are too many to try)."""
-        comp = [a for a in comp if within is None or a in within]
-        members = set(comp)
+    def heaviest_cycle(self, comp, succ):
+        """The largest sum of frames around a simple cycle of `comp` (the
+        sum of all its frames when there are too many to try)."""
         best, steps = 0, 0
         for i, s in enumerate(comp):
             allowed = set(comp[i:])
@@ -308,7 +323,7 @@ class Graph:
                 for t in succ[u]:
                     if t == s:
                         best = max(best, acc)
-                    elif t in allowed and t in members and t not in seen:
+                    elif t in allowed and t not in seen:
                         work.append((t, acc + self.frame[t], seen | {t}))
         return best
 
@@ -318,16 +333,90 @@ class Graph:
         total, path, _ = self.bound(root, exclude, None)
         return total, path
 
+    def stated(self, comp, succ, allow):
+        """(depth, extra bytes, why not) of recursion `comp` from `allow`,
+        (function, depth, in, alone) lines in order ([`load_recursions`]):
+        the largest depth stated for it (None: unbounded, `why` says so) and
+        what its stated functions' levels add to a simple path through it."""
+        names = {}
+        for a in comp:
+            names.setdefault(self.name[a], []).append(a)
+        held = [(f, d, w) for f, d, w, alone in allow if f in names and (w is None or w in names) and (not alone or len(comp) == 1)]
+        # A line with `in=` that holds stands for the function's others.
+        held = [(f, d, w) for f, d, w in held if w is not None or not any(g == f and v is not None for g, _, v in held)]
+        if not held:
+            return None, 0, None
+        cut, extra, before = set(), 0, set()
+        for f, _, _ in held:
+            cut.update(names[f])
+        left = self.cycle_avoiding(comp, succ, cut)
+        if left:
+            return None, 0, "a cycle through none of the functions its lines name: " + " -> ".join(self.name[a][:80] for a in left)
+        for f, d, _ in held:
+            if f in before:
+                continue
+            levels = max(dd for ff, dd, _ in held if ff == f)
+            for a in names[f]:
+                # Calls to itself (all the cycles left through it): the
+                # first of them is on the simple path.
+                own = all(t not in comp or t in before or t == a for t in succ[a])
+                extra += (levels - 1 if own else levels) * self.cycle_through(a, comp, succ, before)
+            before.add(f)
+            before.update(names[f])
+        return max(d for _, d, _ in held), extra, None
+
+    def cycle_through(self, v, comp, succ, avoid):
+        """The largest sum of frames around a simple cycle of `comp` through
+        `v` and none of `avoid` (the sum of their frames when there are too
+        many to try)."""
+        members = set(comp) - set(avoid)
+        best, steps = 0, 0
+        work = [(v, self.frame[v], {v})]
+        while work:
+            u, acc, seen = work.pop()
+            steps += 1
+            if steps > SEARCH_CAP:
+                return sum(self.frame[a] for a in members)
+            for t in succ[u]:
+                if t == v:
+                    best = max(best, acc)
+                elif t in members and t not in seen:
+                    work.append((t, acc + self.frame[t], seen | {t}))
+        return best
+
+    def cycle_avoiding(self, comp, succ, cut):
+        """A cycle of `comp` through none of `cut` (its functions in order),
+        or None."""
+        members = set(comp) - set(cut)
+        state = {}
+        for s in sorted(members):
+            if s in state:
+                continue
+            path, work = [s], [iter(sorted(t for t in succ[s] if t in members))]
+            state[s] = 1
+            while work:
+                for t in work[-1]:
+                    if state.get(t) == 1:
+                        return path[path.index(t):]
+                    if t not in state:
+                        state[t] = 1
+                        path.append(t)
+                        work.append(iter(sorted(x for x in succ[t] if x in members)))
+                        break
+                else:
+                    state[path.pop()] = 2
+                    work.pop()
+        return None
+
     def bound(self, root, exclude, allow):
         """(bytes, path, recursions) of the deepest path from `root`,
         independent of the order the calls are tried in. A recursion (a
         strongly connected component) counts every simple path through it,
-        plus its heaviest cycle once for each level beyond the first that
-        its stated depth allows: `allow`, (pattern, depth) pairs, the
-        largest depth of those whose pattern a function of it contains.
-        `recursions`: (functions, depth or None when no pattern matched,
-        heaviest cycle) of every recursion reachable; `allow` None: depth 1
-        for all."""
+        plus the levels its lines state ([`Self::stated`]; `allow`:
+        (function, depth, in, alone) lines in order). `recursions`:
+        (functions, depth or None when unbounded, heaviest cycle, why
+        unbounded, bytes its levels add) of every recursion reachable;
+        `allow` None: depth 1 for all."""
         skip = self.skipped(exclude)
         comps, succ = self.components(root, skip)
         best, recursions = {}, []
@@ -344,15 +433,8 @@ class Graph:
                 best[v] = (self.frame[v] + w, (v,) + tail)
                 continue
             cycle = self.heaviest_cycle(comp, succ)
-            lines = [(p, d, c) for p, d, *c in allow or () if any(p in self.name[a] for a in comp)]
-            depth = max((d for _, d, c in lines if not c or c[0] is None), default=1 if lines else None)
-            recursions.append((comp, depth if allow is not None else 1, cycle))
-            extra = ((depth or 1) - 1) * cycle
-            # Lines that name their own cycle (`cycle=`): its levels besides.
-            for _, d, c in lines:
-                if c and c[0] is not None:
-                    within = {a for a in comp if c[0] in self.name[a]}
-                    extra += (d - 1) * self.heaviest_cycle(comp, succ, within)
+            depth, extra, why = (1, 0, None) if allow is None else self.stated(comp, succ, allow)
+            recursions.append((comp, depth, cycle, why, extra))
             exits = {u: leave(u) for u in comp}
             for v in comp:
                 found, steps = (0, ()), 0
@@ -436,13 +518,27 @@ def apply_dyn(g, dyn, dyn_if):
     return 0
 
 
+def load_edges(path):
+    """The `CALLER=PATTERN` lines of an edge file (`#` starts a comment
+    line; blank lines are skipped)."""
+    with open(path) as f:
+        lines = [line.strip() for line in f]
+    out = [line for line in lines if line and not line.startswith("#")]
+    for line in out:
+        if "=" not in line:
+            raise SystemExit(f"{path}: CALLER=PATTERN, not {line!r}")
+    return out
+
+
 def apply_edges(g, edges):
-    """Adds the `--edge` calls (through a trait object): 0, or 2 when a
-    caller is missing or a pattern matches no function (renamed code: the
-    check would pass without the path)."""
+    """Adds the `--edge` calls (through a trait object or a function
+    pointer): 0, or 2 when a caller is missing or a pattern matches no
+    function (renamed code: the check would pass without the path). The
+    caller is a function's exact name, or a C function's GCC clones of it
+    (`httpd_send_all$isra$0`)."""
     for e in edges:
         caller, _, pattern = e.partition("=")
-        callers = g.find(caller)
+        callers = g.find(caller) or [a for a, n in g.name.items() if n.startswith(caller + "$")]
         callees = [a for a, n in g.name.items() if pattern in n]
         if not callers or not callees:
             print(f"--edge {e}: " + ("caller not in the ELF (inlined? mark it #[inline(never)])" if not callers else "no function matches"))
@@ -478,11 +574,12 @@ def conditional_tasks(g, task_if):
 
 
 def load_recursions(path):
-    """(pattern, depth, tasks, cycle) of each line of a recursion file:
-    `DEPTH PATTERN [cycle=PATTERN] [@TASK,TASK]` (`#` starts a comment
-    line; blank lines are skipped). `cycle=`: the levels of the cycle
-    through the functions whose names contain that pattern only, counted
-    besides the recursion's own depth; `@`: for the named tasks only."""
+    """(function, depth, tasks, in, alone) of each line of a recursion file:
+    `DEPTH FUNCTION [alone] [in=FUNCTION] [@TASK,TASK]`, exact function
+    names (`#` starts a comment line; blank lines are skipped). `alone`: for
+    the function calling itself only (a generic one, whose name other
+    recursions may have); `in=`: for a recursion that also has that
+    function only; `@`: for the named tasks only."""
     out = []
     with open(path) as f:
         for n, line in enumerate(f, 1):
@@ -491,22 +588,27 @@ def load_recursions(path):
                 continue
             depth, _, rest = line.partition(" ")
             rest = rest.strip()
-            tasks = cycle = None
+            tasks = within = None
             if " @" in rest:
                 rest, _, names = rest.rpartition(" @")
                 tasks = {t.strip() for t in names.split(",") if t.strip()}
-            if " cycle=" in rest:
-                rest, _, cycle = rest.rpartition(" cycle=")
-            if not depth.isdigit() or int(depth) < 1 or not rest.strip():
-                raise SystemExit(f"{path}:{n}: DEPTH PATTERN [cycle=PATTERN] [@TASK,…], not {line!r}")
-            out.append((rest.strip(), int(depth), tasks, cycle))
+            if " in=" in rest:
+                rest, _, within = rest.rpartition(" in=")
+                within = within.strip()
+            alone = rest.endswith(" alone")
+            if alone:
+                rest = rest[: -len(" alone")]
+            if not depth.isdigit() or int(depth) < 1 or not rest.strip() or within == "":
+                raise SystemExit(f"{path}:{n}: DEPTH FUNCTION [alone] [in=FUNCTION] [@TASK,…], not {line!r}")
+            out.append((rest.strip(), int(depth), tasks, within, alone))
     return out
 
 
-def check(g, tasks, reserve, exclude, show, allow=()):
+def check(g, tasks, reserve, exclude, show, allow=(), report=False):
     """Each task's bound against its budget. Every recursion reachable
-    from a task's root needs a stated depth (`allow`: (pattern, depth));
-    one without fails the task."""
+    from a task's root needs a stated depth (`allow`: (function, depth,
+    tasks, in) lines, [`load_recursions`]); one without fails the task.
+    `report`: every recursion reachable, with all its functions."""
     ok, missing = True, False
     for name, size, own_reserve, root in tasks:
         addrs = g.find(root)
@@ -515,19 +617,24 @@ def check(g, tasks, reserve, exclude, show, allow=()):
             missing = True
             continue
         budget = size - (reserve if own_reserve is None else own_reserve)
-        mine = [(p, d, c[1] if len(c) > 1 else None) for p, d, *c in allow if not c or c[0] is None or name in c[0]]
+        mine = [(f, d, w, alone) for f, d, t, w, alone in allow if t is None or name in t]
         results = [g.bound(a, exclude, mine) for a in addrs]
         total, path, _ = max(results, key=lambda r: r[0])
-        recursions = {tuple(c): (d, w) for r in results for c, d, w in r[2]}
-        unbounded = [(c, w) for c, (d, w) in recursions.items() if d is None]
+        recursions = {tuple(c): (d, w, why, x) for r in results for c, d, w, why, x in r[2]}
+        unbounded = [(c, w, why) for c, (d, w, why, _) in recursions.items() if d is None]
         verdict = "ok" if total <= budget and not unbounded else "TOO DEEP" if total > budget else "UNBOUNDED RECURSION"
         print(f"{name}: worst path {total} B, budget {budget} B ({size} B stack less {size - budget} B reserve): {verdict}")
-        for c, w in unbounded:
-            print(f"  recursion with no stated depth (cycle up to {w} B): " + " / ".join(g.name[a][:90] for a in c[:6]) + (f" / … {len(c) - 6} more" if len(c) > 6 else ""))
+        for c, w, why in unbounded:
+            print(f"  recursion with {why or 'no stated depth'} (cycle up to {w} B): " + " / ".join(g.name[a][:90] for a in c[:6]) + (f" / … {len(c) - 6} more" if len(c) > 6 else ""))
         on_path = set(path)
-        for c, (d, w) in sorted(recursions.items(), key=lambda x: -(x[1][0] or 1) * x[1][1]):
-            if d is not None and d > 1 and on_path & set(c):
-                print(f"  recursion {d} deep, {w} B a level: {g.name[c[0]][:120]}" + (f" (+{len(c) - 1})" if len(c) > 1 else ""))
+        for c, (d, w, _, x) in sorted(recursions.items(), key=lambda x: -x[1][3]):
+            if d is not None and x and on_path & set(c):
+                print(f"  recursion up to {d} deep adds {x} B: {g.name[c[0]][:120]}" + (f" (+{len(c) - 1})" if len(c) > 1 else ""))
+        if report:
+            for c, (d, w, _, _) in recursions.items():
+                print(f"  recursion: depth {d}, cycle up to {w} B, {len(c)} function(s):")
+                for n in sorted({g.name[a] for a in c}):
+                    print(f"    {n}")
         acc = 0
         for a in path[:show]:
             acc += g.frame[a]
@@ -546,15 +653,18 @@ def main(argv=None):
     p.add_argument("--task-if", action="append", default=[], nargs=2, metavar=("WHEN", "NAME=SIZE[/RESERVE]:ROOT"),
                    help="as --task, checked when a function's name contains WHEN (a backend in the image)")
     p.add_argument("--edge", action="append", default=[], metavar="CALLER=PATTERN",
-                   help="calls through a trait object: CALLER to every function whose name contains PATTERN (each must match)")
+                   help="calls through a trait object or a function pointer: CALLER to every function whose name "
+                        "contains PATTERN (each must match)")
+    p.add_argument("--edges", metavar="FILE", help="more --edge, `CALLER=PATTERN` per line")
     p.add_argument("--dyn", action="append", default=[], metavar="CALLER=PATTERN",
                    help="calls through a vtable: CALLER to the closures loading PATTERN (each must match)")
     p.add_argument("--dyn-if", action="append", default=[], nargs=2, metavar=("WHEN", "CALLER=PATTERN"),
                    help="as --dyn, required when a function's name contains WHEN (a backend in the image), "
                         "skipped otherwise; at least one WHEN must hold")
-    p.add_argument("--recursion", action="append", default=[], metavar="DEPTH:PATTERN",
-                   help="a recursion's stated depth: the one whose function names contain PATTERN")
-    p.add_argument("--recursions", metavar="FILE", help="stated recursion depths, `DEPTH PATTERN [@TASK,…]` per line")
+    p.add_argument("--recursion", action="append", default=[], metavar="DEPTH:FUNCTION",
+                   help="a recursion's stated depth: FUNCTION (its exact name) is active at most DEPTH times at once")
+    p.add_argument("--recursions", metavar="FILE", help="stated recursion depths, `DEPTH FUNCTION [alone] [in=FUNCTION] [@TASK,…]` per line")
+    p.add_argument("--report-recursions", action="store_true", help="list every recursion reachable from each task, all its functions")
     p.add_argument("--reserve", type=int, default=1024, help="bytes of each stack not for frames (default 1024)")
     p.add_argument("--exclude", action="append", default=[], help="also not followed (a function's name, or a path prefix ending in ::)")
     p.add_argument("--show", type=int, default=30, help="path entries shown")
@@ -562,7 +672,7 @@ def main(argv=None):
     a = p.parse_args(argv)
     lines, sizes = disassemble(a.objdump, a.elf)
     g = Graph.parse(lines, sizes)
-    rc = apply_dyn(g, a.dyn, a.dyn_if) or apply_edges(g, a.edge)
+    rc = apply_dyn(g, a.dyn, a.dyn_if) or apply_edges(g, a.edge + (load_edges(a.edges) if a.edges else []))
     if rc:
         return rc
     if a.frames:
@@ -572,9 +682,9 @@ def main(argv=None):
     tasks = a.task + conditional_tasks(g, [(when, parse_task(t)) for when, t in a.task_if])
     allow = load_recursions(a.recursions) if a.recursions else []
     for r in a.recursion:
-        depth, _, pattern = r.partition(":")
-        allow.append((pattern, int(depth), None, None))
-    return check(g, tasks, a.reserve, DEFAULT_EXCLUDE + tuple(a.exclude), a.show, allow)
+        depth, _, function = r.partition(":")
+        allow.append((function, int(depth), None, None, False))
+    return check(g, tasks, a.reserve, DEFAULT_EXCLUDE + tuple(a.exclude), a.show, allow, a.report_recursions)
 
 
 if __name__ == "__main__":

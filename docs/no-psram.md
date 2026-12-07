@@ -36,7 +36,7 @@ PSRAM that finds none still does not start the application.
 | Built-in example catalog | yes (~90 KB) | no | definitions come from the catalog store (shards fetched by clients) |
 | MQTT bridge | always | starts with 48 KiB free | `mqtt/status` names the refusal |
 | Zigbee OTA streams | 4 | 1 | |
-| Application thread stack | 40 KiB | 40 KiB (32 in 0.6.0) | high water 22.8 KB measured at idle; the deepest path, with the recursions' stated depths, 35 KB (`tools/check-gateway-stacks.sh`, 4 KiB kept for calls through trait objects) |
+| Application thread stack | 40 KiB | 32 KiB | high water 22.8 KB measured at idle; the deepest path, with the recursions' stated depths, 25 KB (`tools/check-gateway-stacks.sh`, 4 KiB kept for calls through trait objects) |
 | ZRHP driver thread stack | 32 KiB | 12 KiB | high water 4.4 KB measured |
 | Log ring (`hub/logs`) | 3 KiB | 2 KiB | |
 | HTTP server | at the first address | at boot | its stack is taken while the heap is in one piece |

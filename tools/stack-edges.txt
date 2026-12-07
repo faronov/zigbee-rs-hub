@@ -1,0 +1,51 @@
+# Calls the disassembly does not show, added to the stack check's call
+# graph (tools/stack-check.py --edges; tools/check-gateway-stacks.sh,
+# tools/check-hub-stacks.sh): `CALLER=PATTERN`, from the function CALLER
+# (its exact name, or a GCC clone of it) to every function whose name
+# contains PATTERN. Each must match, or the check fails: renamed code
+# would drop the path.
+
+# Through trait objects. The API's requests to the catalog service
+# (`ApiExtension`: a `catalog/upload` commits a shard through it).
+hub_devices::api::ApiServer::handle_head=as hub_devices::api::ApiExtension<T>>::request
+hub_devices::api::ApiServer::handle_text_frames=as hub_devices::api::ApiExtension<T>>::request
+# The catalog's lookups in a resolution (`Catalog`: they decode the
+# definitions found, as the devices are resolved again after a commit:
+# 0.6.0's crash path).
+hub_devices::resolve::resolve=as hub_devices::resolve::Catalog>::candidates
+hub_devices::resolve::resolve=as hub_devices::resolve::Catalog>::get
+
+# The HTTP server's task (esp_http_server's `httpd_thread`): the handlers
+# it calls through the pointers they were registered with. And a direct
+# call objdump does not show: `httpd_sess_process`'s code after its early
+# return decodes out of step (the alignment fill after `retw.n`, see
+# tools/stack-check.py), its call of `httpd_req_new` with it.
+httpd_sess_process=httpd_req_new
+# A request's URI handler: the setup page's, the WebSocket API's, esp-idf-svc's
+# trampoline to the closures of `zrh_espapp::http::api_server` (the web
+# UI); the URI match.
+httpd_uri=zrh_espapp::setup::get
+httpd_uri=zrh_espapp::setup::post
+httpd_uri=zrh_espapp::ws::handle
+httpd_uri=esp_idf_svc::http::server::EspHttpServer::handle_req
+esp_idf_svc::http::server::EspHttpServer::handle_req=esp_idf_svc::http::server::EspHttpServer::to_native_handler
+httpd_find_uri_handler=httpd_uri_match_wildcard
+# A WebSocket session's frames, and the 404 handler (the captive portal).
+httpd_req_new=zrh_espapp::ws::handle
+httpd_req_handle_err=zrh_espapp::setup::not_found
+# Work queued to the task (`httpd_queue_work`): the API's outbox, a
+# session's close.
+httpd_thread=zrh_espapp::ws::pump
+httpd_thread=httpd_sess_close
+# Sessions: each one with data processed (`httpd_process_session`, the
+# server loop's callback to `httpd_sess_enum`: the request, its URI
+# handler; from the loop, as the other enumerations do not call it),
+# closed (esp-idf-svc's close callback), enumerated; their socket's send
+# and receive.
+httpd_thread=httpd_process_session
+httpd_sess_delete=esp_idf_svc::http::server::EspHttpServer::close_fn
+httpd_sess_enum=enum_function
+httpd_send=httpd_default_send
+httpd_send_all=httpd_default_send
+httpd_ws_send_frame_async=httpd_default_send
+httpd_recv_with_opt=httpd_default_recv

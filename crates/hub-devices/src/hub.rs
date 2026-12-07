@@ -549,6 +549,9 @@ pub struct Hub<T: ZigbeeTransport> {
     /// `Some` while the end of a request is handled, with the ends that
     /// came meanwhile ([`Self::end_request`]).
     pub(crate) ending: Option<std::collections::VecDeque<control::Ended>>,
+    /// The ends of requests the transport refused, for
+    /// [`Self::end_refused`] ([`ZigbeeTransport::DEFER_REFUSALS`]).
+    pub(crate) refused: std::collections::VecDeque<control::Ended>,
     /// Emit [`HubEvent::Frame`] for every frame (set while the API has
     /// `frames` subscribers).
     #[cfg(feature = "advanced")]
@@ -759,6 +762,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             drains: 0,
             deferred: None,
             ending: None,
+            refused: std::collections::VecDeque::new(),
             #[cfg(feature = "advanced")]
             frame_tap: false,
             next_ticket: 1,
@@ -1176,12 +1180,12 @@ impl<T: ZigbeeTransport> Hub<T> {
         let rid = match self.transport.submit(Request::Aps(req.clone())) {
             Ok(rid) => rid,
             Err(e) => {
-                self.fail_purpose(
-                    dev_id,
-                    &purpose,
-                    ApiError::new("busy", "transport refused the request"),
+                self.refused(control::Ended::Failed {
+                    device: dev_id.to_string(),
+                    purpose,
+                    err: ApiError::new("busy", "transport refused the request"),
                     now,
-                );
+                });
                 return Err(e);
             }
         };

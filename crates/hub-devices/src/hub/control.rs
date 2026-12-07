@@ -197,7 +197,31 @@ impl<T: ZigbeeTransport> Hub<T> {
                     self.on_outcome(id, o, now);
                 }
             }
-            Err(e) => self.finish(Control { then, answer }, Err(e), now),
+            Err(e) => self.refused(Ended::Control {
+                control: Control { then, answer },
+                result: Err(e),
+                now,
+            }),
+        }
+    }
+
+    /// The end of a request the transport refused: handled at once, or
+    /// kept for [`Self::end_refused`] by a transport that defers them
+    /// ([`ZigbeeTransport::DEFER_REFUSALS`]).
+    pub(crate) fn refused(&mut self, e: Ended) {
+        if T::DEFER_REFUSALS {
+            self.refused.push_back(e);
+        } else {
+            self.end_request(e);
+        }
+    }
+
+    /// Handles the ends of the requests the transport refused since the
+    /// last call, and of those refused meanwhile
+    /// ([`ZigbeeTransport::DEFER_REFUSALS`]: the app, after each input).
+    pub fn end_refused(&mut self) {
+        while let Some(e) = self.refused.pop_front() {
+            self.end_request(e);
         }
     }
 

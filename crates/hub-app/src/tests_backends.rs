@@ -1743,6 +1743,36 @@ fn device_traffic_waits_for_the_first_sessions_decision() {
     app.shutdown();
 }
 
+/// The app's transport refuses device traffic at once while the NCP's
+/// network is not the records' (`CoordTransport::submit`), and the engine
+/// ends those requests after the input (`ZigbeeTransport::DEFER_REFUSALS`):
+/// a client's request and an automation's request actions still get the
+/// refusal as their result.
+#[test]
+fn requests_refused_at_once_answer_after_the_input() {
+    let rig = Rig::ezsp(ezsp_sim(true, 0xDD), Store::volatile());
+    let (sid, rx) = session(&rig.app);
+    wait("owned", || info(&rig.app, sid, &rx)["ownership"] == "owned");
+    rig.ezsp.as_ref().unwrap().ncp(|n| {
+        n.config_mut().network_formed = false;
+        n.spontaneous_reset(hub_ezsp::ResetCode::WATCHDOG);
+    });
+    wait("no network", || info(&rig.app, sid, &rx)["ownership"] == "no_network");
+    let permit_join = json!({"type": "network/permit_join", "duration_s": 30});
+    let r = call(&rig.app, sid, &rx, 1, permit_join.clone());
+    assert_eq!(r["error"]["code"], "busy", "{r}");
+    assert!(r["error"]["message"].as_str().unwrap().contains("not verified"), "{r}");
+    let action = json!({"type": "request", "request": permit_join});
+    let rule = json!({"id": "pj", "actions": [action, action]});
+    ok(&call(&rig.app, sid, &rx, 2, json!({"type": "automations/create", "rule": rule})));
+    let c = call(&rig.app, sid, &rx, 3, json!({"type": "automations/run", "automation": "pj"}));
+    for a in ok(&c)["trace"]["actions"].as_array().unwrap() {
+        assert_eq!((&a["result"], &a["error"]["code"]), (&json!("error"), &json!("busy")), "{c}");
+    }
+    assert_eq!(c["result"]["trace"]["actions"].as_array().map(Vec::len), Some(2), "{c}");
+    rig.finish();
+}
+
 /// EZSP: a request queued behind a control request on the NCP does not go
 /// out after an NCP reset into another network (whose ownership is decided
 /// first; here it is foreign): the backend shares the records' traffic

@@ -539,7 +539,9 @@ struct AppThread {
 /// the API server: 9 KB of frame on the ESP32) is off the stack before
 /// the records are restored and the runner runs, instead of under every
 /// request it handles (inlined here, they made a frame of 11.4 KB in
-/// 0.6.0, 40 % of the lite edition's 28 KiB app stack).
+/// 0.6.0, 40 % of the lite edition's 28 KiB app stack). The runner itself
+/// (3.4 KB on the ESP32) is on the heap, not in this frame under all of
+/// them.
 #[inline(never)]
 fn app_thread(parts: AppThread, rx: Receiver<Input>, stop: Arc<AtomicBool>) {
     let AppThread { records, coord, net, events, cfg, status, jobs, catalog, web, developer, inbound, kind, .. } = parts;
@@ -553,8 +555,7 @@ fn app_thread(parts: AppThread, rx: Receiver<Input>, stop: Arc<AtomicBool>) {
         #[cfg(feature = "remote-radio")]
         r.set_remote(kind, remote);
         r.run(rx);
-        // The coordinator (its pump) stops with the engine, dropped here
-        // in place (`drop(r)` would copy it first).
+        // The coordinator (its pump) stops with the engine.
     }
     stop.store(true, Ordering::SeqCst);
 }
@@ -984,10 +985,15 @@ impl World for AppWorld<'_> {
     }
 }
 
-/// Hands the outcomes of control requests the app has to the engine.
+/// Hands the outcomes of control requests the app has to the engine, and
+/// ends the requests the transport refused (`CoordTransport` defers them,
+/// `ZigbeeTransport::DEFER_REFUSALS`): after the input that sent them, on
+/// this much of the app thread's stack, not under that input's calls.
 fn settle(engine: &mut Engine<CoordTransport>, now: Millis) {
+    engine.end_refused();
     while let Some((id, o)) = engine.transport.take_control() {
         engine.on_outcome(id, o, now);
+        engine.end_refused();
     }
 }
 
@@ -1062,7 +1068,7 @@ impl Runner {
         setup: Option<CatalogSetup>,
         web: SharedWeb,
         developer: Arc<AtomicBool>,
-    ) -> Self {
+    ) -> Box<Self> {
         let builtin = if cfg.builtin_catalog { builtin_catalog() } else { MemoryCatalog::default() };
         let opened = match setup {
             Some(s) => Some(open_catalog(&*records, s, web)),
@@ -1144,7 +1150,7 @@ impl Runner {
         admin.load_health(&*records);
         // Replaced by the one the App handle shares.
         let inbound = Inbound::new(cfg.inbound);
-        Self {
+        Box::new(Self {
             records,
             #[cfg(feature = "remote-radio")]
             remote: None,
@@ -1192,7 +1198,7 @@ impl Runner {
             inbound,
             link_request: None,
             stack_low: false,
-        }
+        })
     }
 
     /// What the records hold (devices, clock, the network records), and
@@ -2739,6 +2745,7 @@ impl Runner {
         // in the next round (a few rounds here, the rest at the next input
         // or tick).
         for _ in 0..4 {
+            self.engine.end_refused();
             let events = self.engine.drain_events();
             if events.is_empty() {
                 break;
@@ -2752,6 +2759,9 @@ impl Runner {
                 self.send_owned(sid, frame);
             }
         }
+        // The refusals of the last round's commands: their events go out
+        // after the next input, as those of the commands do.
+        self.engine.end_refused();
         self.pump_automations();
         self.note_removed(now);
         let _stored = self.registry.flush(&*self.records, &mut self.engine, now, false);
