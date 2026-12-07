@@ -40,7 +40,8 @@ UNSIGNED = ("**Development build, unsigned:** `release-manifest.json` has no sig
             "Install it over USB or as a local upload (labelled `unauthenticated`); check downloads against `SHA256SUMS` "
             "([docs/release-signing.md](https://github.com/faronov/zigbee-rs-hub/blob/main/docs/release-signing.md)).")
 # A signed release (hub-release.yml signs every release but a development build).
-SIGNED = ("**Signed:** `release-manifest.json.sig` (Ed25519, release key {keys}) signs the manifest, which names every "
+SIGNED = ("**Signed:** `release-manifest.json.sig` (Ed25519, by a release key its images trust: {keys}; the "
+          "signature names its key id) signs the manifest, which names every "
           "file's SHA-256; `image-signatures.json` signs each file for the hub's own updaters. Verify with "
           "`tools/sign-manifest.py --verify --pubkey keys/release-manifest-ed25519.pub.pem --manifest release-manifest.json` "
           "([docs/release-signing.md](https://github.com/faronov/zigbee-rs-hub/blob/main/docs/release-signing.md)).")
@@ -264,7 +265,9 @@ def notes(m: dict, changelog: str | None, require: bool) -> str:
     if m.get("signature") == "unsigned":
         out.append(UNSIGNED + "\n")
     elif (m.get("trust") or {}).get("release_keys"):
-        out.append(SIGNED.format(keys=", ".join(f"`{k}`" for k in m["trust"]["release_keys"])) + "\n")
+        keys = m["trust"]["release_keys"]
+        roles = ["current", "next"] if len(keys) == 2 else [""] * len(keys)
+        out.append(SIGNED.format(keys=", ".join(f"`{k}`" + (f" ({r})" if r else "") for k, r in zip(keys, roles))) + "\n")
     body = changelog_section(changelog, m["version"]) if changelog is not None else None
     if body is None and require:
         raise NotesError(f"CHANGELOG.md has no section for {m['version']}")

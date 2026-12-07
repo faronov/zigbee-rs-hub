@@ -358,15 +358,15 @@ Assistant's `ncp_update` action with a URL or a path is such an upload.
 2. **The first signed releases, in this order:**
    1. merge faronov/zigbee-rs's release-signing PR; tag the next
       `ncp-v…`; approve its `sign` job (environment `release-signing`);
-      check the release has `release-manifest.json.sig`,
-      `image-signatures.json` and signed `FW_*` files, and its notes say
-      **Signed** with `9f5af66f6b888699`;
-   2. merge this repository's; tag `hub-v0.7.0`; approve `sign`; check the
-      notes say **Signed** with `9f5af66f6b888699` and the passport says
-      "release key" for every updater (`release-images.py` refuses an
-      updater whose trust marker is not `keys/`); then set
-      `updater_key_since` in `tools/passport-evidence.json` to that
-      version;
+      check the release has `release-manifest.json.sig` (its `key_id`
+      `9f5af66f6b888699`), `image-signatures.json` and signed `FW_*`
+      files, and its notes say **Signed**;
+   2. merge this repository's; tag `hub-v0.7.0`; approve `sign`; check
+      `release-manifest.json.sig` names `9f5af66f6b888699`, the notes say
+      **Signed** and the passport says "release key" for every updater
+      (`release-images.py` refuses an updater whose trust marker is not
+      `keys/`); then set `updater_key_since` in
+      `tools/passport-evidence.json` to that version;
    3. release the Home Assistant integration with `RELEASE_KEYS` only
       after both: with keys it offers no unsigned release.
 3. **Reflash the keyless updaters in the field** once over USB from the

@@ -205,6 +205,9 @@ class NotesTests(unittest.TestCase):
         text = release_notes.notes({**MANIFEST, "trust": {"release_keys": ["0123456789abcdef"]}}, CHANGELOG, require=True)
         self.assertIn("**Signed:**", text)
         self.assertIn("`0123456789abcdef`", text)
+        two = release_notes.notes({**MANIFEST, "trust": {"release_keys": ["0123456789abcdef", "fedcba9876543210"]}},
+                                  CHANGELOG, require=True)
+        self.assertIn("`0123456789abcdef` (current), `fedcba9876543210` (next)", two)
         self.assertNotIn("**Signed:**", release_notes.notes({**MANIFEST, "signature": "unsigned",
                                                               "trust": {"release_keys": ["0123456789abcdef"]}}, CHANGELOG, require=True))
 
