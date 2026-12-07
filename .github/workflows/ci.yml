@@ -495,6 +495,13 @@ jobs:
           while read -r _ elf; do
             echo "$elf:"; tools/check-s32c1i.sh "$od" "$elf"
           done <<<"$elfs"
+      # The same application thread as the gateways' (hub_app::app::app_thread), 40 KiB here (firmware/hub).
+      - name: Stacks of the images' tbr-hub ELFs (the main task with the hub's start, the app thread)
+        run: |
+          od="$(find .embuild/espressif/tools -name xtensa-esp32s3-elf-objdump -type f | head -1)"
+          while read -r _ elf; do
+            echo "::group::$elf"; tools/check-hub-stacks.sh "$od" "$elf"; echo "::endgroup::"
+          done < <(python3 tools/release-images.py --list-elfs --boards tbr)
       - name: S32C1I check, positive control (Rust atomics built with S32C1I for xtensa-esp32s3 must fail it, each found)
         run: |
           cargo +esp rustc -q --release -Zbuild-std=core --target xtensa-esp32s3-none-elf --manifest-path tools/s32c1i-control/Cargo.toml --target-dir target/s32c1i-control -- --emit=obj -Zfunction-sections=no

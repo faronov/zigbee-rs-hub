@@ -957,7 +957,15 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 took: f.took,
             })
             .collect();
-        fitted.sort_by_key(|f| f.id);
+        // An insertion sort (a few config values): core's sort recurses,
+        // a frame per level, on the worker's stack.
+        for i in 1..fitted.len() {
+            let mut j = i;
+            while j > 0 && fitted[j].id < fitted[j - 1].id {
+                fitted.swap(j, j - 1);
+                j -= 1;
+            }
+        }
         let r = LinkReport {
             sessions: self.stats.sessions,
             failed_starts: self.failed_starts,

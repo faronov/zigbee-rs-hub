@@ -330,6 +330,10 @@ impl V<'_> {
                 self.err(at("parts"), "parts on a non-composite platform");
             }
         }
+        // The decoder refuses them too (`codec::D::entity`).
+        if p.part.is_some() && !m.parts.is_empty() {
+            self.err(at("parts"), "parts of a part");
+        }
         if fragment && (e.tuya.is_some() || m.struct_.is_some() || e.gp.is_some()) {
             self.err(p, "self-description fragments allow only zcl bindings");
         }

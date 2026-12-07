@@ -722,7 +722,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             let purpose = Purpose::Configure(key.clone());
             match op.kind {
                 OpKind::Invalid { reason } => {
-                    self.configure_done(id, &key, false, format!("INVALID: {reason}"), now);
+                    self.configure_result(id, &key, false, format!("INVALID: {reason}"), now);
                     continue;
                 }
                 OpKind::Bind { ep, cluster, group } => {
@@ -777,13 +777,13 @@ impl<T: ZigbeeTransport> Hub<T> {
                     f.header.disable_default_response = no_rsp;
                     if no_rsp {
                         self.send_zcl(id, ep, cluster, f, Purpose::None, now);
-                        self.configure_done(id, &key, true, "SENT".into(), now);
+                        self.configure_result(id, &key, true, "SENT".into(), now);
                         continue;
                     }
                     self.send_zcl(id, ep, cluster, f, purpose, now);
                 }
                 OpKind::Group { .. } if self.group_table_full => {
-                    self.configure_done(id, &key, false, "TABLE_FULL".into(), now);
+                    self.configure_result(id, &key, false, "TABLE_FULL".into(), now);
                     continue;
                 }
                 OpKind::Group { ep, group } => {
@@ -804,7 +804,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         }
     }
 
-    /// Records an op result.
+    /// Records an op result and sends the next op.
     pub(crate) fn configure_done(
         &mut self,
         id: &str,
@@ -813,13 +813,20 @@ impl<T: ZigbeeTransport> Hub<T> {
         status: String,
         now: Millis,
     ) {
+        self.configure_result(id, key, ok, status, now);
+        self.pump_configure(id, now);
+    }
+
+    /// Records an op result ([`Self::configure_done`] without the next op:
+    /// [`Self::pump_configure`]'s loop sends that, instead of a call of its
+    /// own per op that ends at once).
+    fn configure_result(&mut self, id: &str, key: &str, ok: bool, status: String, now: Millis) {
         let Some(d) = self.devices.get_mut(id) else {
             return;
         };
         d.configure.in_flight = false;
         if let Some(i) = d.configure.stale.iter().position(|k| k == key) {
             d.configure.stale.remove(i);
-            self.pump_configure(id, now);
             return;
         }
         if d.k().configure_done.get(key) != Some(&ok) {
@@ -851,7 +858,6 @@ impl<T: ZigbeeTransport> Hub<T> {
         if let Some(e) = self.remote_bind(id, key).filter(|_| ok) {
             self.zg_bound(id, e);
         }
-        self.pump_configure(id, now);
     }
 
     /// The binding a configure bind (`bind:<ep>:<cluster>[:<group>]`)

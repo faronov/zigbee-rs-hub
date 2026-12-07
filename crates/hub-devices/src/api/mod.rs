@@ -48,6 +48,55 @@ impl Frame {
 /// A connection.
 pub type SessionId = u64;
 
+/// The deepest a client's JSON nests (objects and arrays): deeper is
+/// refused before it is parsed. The parser takes a frame of the app
+/// thread's stack per level (~0.4 KB on the ESP32), in a request of any
+/// authenticated client (and an MQTT command); the requests and the
+/// hub's own data nest 7 deep at most. `tools/stack-recursion.txt`
+/// counts the stack for this depth.
+pub const MAX_JSON_DEPTH: usize = 16;
+
+/// Whether the objects and arrays of `text` nest at most `max` deep: its
+/// bytes outside strings, escapes honoured. Not a validation: what is not
+/// JSON is left to the parser.
+pub fn json_nests_within(text: &[u8], max: usize) -> bool {
+    let (mut depth, mut string, mut escaped) = (0usize, false, false);
+    for &b in text {
+        if string {
+            match b {
+                _ if escaped => escaped = false,
+                b'\\' => escaped = true,
+                b'"' => string = false,
+                _ => {}
+            }
+            continue;
+        }
+        match b {
+            b'"' => string = true,
+            b'[' | b'{' => {
+                depth += 1;
+                if depth > max {
+                    return false;
+                }
+            }
+            b']' | b'}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    true
+}
+
+/// A client's JSON parsed, refused when it nests deeper than
+/// [`MAX_JSON_DEPTH`] ([`json_nests_within`]).
+pub fn parse_client_json(text: &[u8]) -> Result<J, String> {
+    if !json_nests_within(text, MAX_JSON_DEPTH) {
+        return Err(format!(
+            "objects and arrays nest more than {MAX_JSON_DEPTH} deep"
+        ));
+    }
+    serde_json::from_slice(text).map_err(|e| e.to_string())
+}
+
 /// A request frame's top level, read once: its `id`, its `type` and the
 /// object itself (handlers read their parameters from it). Requests are
 /// routed by `ty`, never by the frame's text: a method name inside a value
@@ -70,7 +119,7 @@ impl Head {
     /// otherwise).
     pub fn parse(text: &str) -> Result<Head, ServerMessage> {
         let bad = |id, m: String| ServerMessage::err(id, ApiError::new("invalid_format", m));
-        let v: J = serde_json::from_slice(text.as_bytes()).map_err(|e| bad(0, e.to_string()))?;
+        let v: J = parse_client_json(text.as_bytes()).map_err(|e| bad(0, e))?;
         Self::of(v).map_err(|(id, m)| bad(id, m))
     }
 
@@ -126,7 +175,7 @@ impl Head {
         let mut meta = String::with_capacity(text.len() - data.len());
         meta.push_str(&text[..a]);
         meta.push_str(&text[b..]);
-        let v: J = serde_json::from_slice(meta.as_bytes()).ok()?;
+        let v: J = parse_client_json(meta.as_bytes()).ok()?;
         // The one `key` is the top level's (a nested one leaves it absent).
         if v[key] != "" || v["type"] != ty {
             return None;

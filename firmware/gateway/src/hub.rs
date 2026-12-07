@@ -113,6 +113,12 @@ pub fn token() -> String {
 /// left for the interrupt frame and the canary); the rest is headroom.
 pub const START_STACK: usize = 12 * 1024;
 
+/// Stack of the ZNP backend's worker thread (the backend's default is 20
+/// KiB): its deepest path takes 6 KB (`tools/check-gateway-stacks.sh`, with
+/// 4 KiB kept for the calls through trait objects: the UART, the reset
+/// line); the rest went to the application thread's.
+pub const ZNP_WORKER_STACK: usize = 12 * 1024;
+
 /// Starts the application on a thread of its own and waits for it: not on
 /// the ESP-IDF main task, whose 8 KiB (`CONFIG_ESP_MAIN_TASK_STACK_SIZE`)
 /// stay for good (the console runs on it). On it, 0.5.0's start overflowed
@@ -426,6 +432,7 @@ fn start_local(board: &BoardProfile, kind: BackendKind, claim: uart::Claim, stor
                 baud: board.uart.line.baud,
                 flow_control: board.uart.line.flow,
                 line: Some(Arc::new(crate::znp::BoardLine)),
+                worker_stack: ZNP_WORKER_STACK,
                 ..Default::default()
             };
             Backend::znp(port, hub_znp::SystemClock::default(), opts, store)
@@ -522,6 +529,7 @@ fn start_remote(r: &RadioConfig, store: Store, host_name: String) -> Option<Back
                 baud: r.baud.unwrap_or(0),
                 link: Some(report),
                 remote: Some(Arc::new(link.clone())),
+                worker_stack: ZNP_WORKER_STACK,
                 ..Default::default()
             };
             let port: hub_znp::host::DynTransport = Box::new(link.port());

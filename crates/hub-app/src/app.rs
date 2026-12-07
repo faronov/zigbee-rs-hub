@@ -1311,7 +1311,10 @@ impl Runner {
         self.after_input();
     }
 
-    /// One event of the coordinator.
+    /// One event of the coordinator. Out of line, as [`Self::tick`]: their
+    /// locals stay out of the frames under every input and event
+    /// ([`Self::after`], the event queue's drain).
+    #[inline(never)]
     fn coord_event(&mut self, ev: CoordEvent) {
         let now = self.now();
         match ev {
@@ -2166,6 +2169,7 @@ impl Runner {
         self.admin.session_closed(sid);
     }
 
+    #[inline(never)]
     fn tick(&mut self) {
         let now = self.now();
         // While an import is applied, the records its restore opens load

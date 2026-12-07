@@ -195,8 +195,12 @@ impl Resources {
         diag_frames_bytes: Some(3 * 1024),
         // Devices being interviewed or configured, a rejoining one.
         cold_cache: Some(NO_PSRAM_COLD_CACHE),
-        // Measured high water: 22.5 KB at idle (40 KiB with PSRAM).
-        app_stack: 32 * 1024,
+        // As with PSRAM: the deepest path tools/check-gateway-stacks.sh
+        // finds, with the recursions' stated depths
+        // (tools/stack-recursion.txt), takes some 35 KB besides the 4 KiB
+        // kept for calls through trait objects (high water at idle: 22.5
+        // KB measured).
+        app_stack: 40 * 1024,
         admin_stack: 12 * 1024,
         job_worker: true,
         // Measured high water: ~4 KB of the default 32 KiB.
@@ -241,9 +245,9 @@ impl Resources {
         diag_frames_bytes: Some(2 * 1024),
         job_worker: false,
         // High water measured on the lite proxy (docs/lite-edition.md):
-        // application 20.5 KB, ZRHP driver 4.7 KB, lifecycle 3.3 KB, pump
-        // 3.6 KB.
-        app_stack: 28 * 1024,
+        // ZRHP driver 4.7 KB, lifecycle 3.3 KB, pump 3.6 KB. The
+        // application thread's stack is the no-PSRAM profile's: 28 KiB
+        // overflowed into the heap (0.6.0 on the AVATTO GW90-TI).
         zrhp_driver_stack: Some(8 * 1024),
         zrhp_lifecycle_stack: Some(8 * 1024),
         zrhp_pump_stack: Some(7 * 1024),
@@ -392,7 +396,8 @@ mod tests {
         // Frames: a fixed budget without PSRAM, per device with it.
         assert!(fallback.diag_frames_bytes.is_some() && normal.diag_frames_bytes.is_none());
         assert!(fallback.diag_frames < normal.diag_frames);
-        assert!(fallback.app_stack < normal.app_stack);
+        // The application's paths are the same with PSRAM or without.
+        assert_eq!(fallback.app_stack, normal.app_stack);
         assert!(fallback.zrhp_driver_stack.is_some() && normal.zrhp_driver_stack.is_none());
         assert!(fallback.join_min_free.is_some() && normal.join_min_free.is_none());
     }
@@ -424,7 +429,7 @@ mod tests {
         let (lite, base) = (Resources::LITE, Resources::NO_PSRAM);
         assert!(lite.internal_fallback() && lite.heap_guard && !lite.builtin_catalog);
         assert_eq!((lite.http_sockets, lite.http_lru_purge, lite.ota_streams, lite.kept_map_bytes), (3, false, 1, 0));
-        assert!(lite.http_stack < base.http_stack && lite.app_stack < base.app_stack);
+        assert!(lite.http_stack < base.http_stack && lite.app_stack == base.app_stack);
         assert!(lite.ws_client_bytes < base.ws_client_bytes && lite.ws_total_bytes < base.ws_total_bytes);
         assert!(lite.zrhp_driver_stack < base.zrhp_driver_stack);
         assert!(lite.zrhp_lifecycle_stack.is_some() && lite.zrhp_pump_stack.is_some());

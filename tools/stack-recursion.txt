@@ -1,0 +1,103 @@
+# Recursions the stack check allows (tools/stack-check.py --recursions,
+# tools/check-gateway-stacks.sh), each with the most levels it can take at
+# once and why. A recursion reachable from a checked task's root that no
+# line names fails the check. A line names a recursion when one of its
+# functions contains PATTERN; `@TASK,…` limits the line to those tasks. The
+# bound adds the recursion's heaviest cycle once for each level beyond the
+# first (the first is in the deepest simple path).
+#
+# DEPTH PATTERN [@TASK,…]
+
+# The engine (hub-devices). Every cycle of its requests and their ends
+# (a refused send's follow-up sends the next op, interview step, group or
+# GP request) passes through `Hub::end_request`, whose nested call only
+# queues the end: a function of the cycle is active twice at most.
+2 hub_devices::hub::control::<impl hub_devices::hub::Hub<T>>::end_request
+
+# Definitions (zdef): a composite's parts have no parts of their own (the
+# decoder and the validator refuse them): an entity and its part.
+2 zdef::codec::D::entity
+2 zdef::codec::E::entity
+2 zdef::validate::V::entity
+2 zdef::validate::walk_features
+2 zdef::model::Entity::for_each_expr
+2 core::ptr::drop_in_place<zdef::model::Entity>
+
+# Template parameters from CBOR (templates::params_from_cbor): 8 levels,
+# deeper is dropped; and the leaf.
+9 hub_devices::templates::params_from_cbor::item
+
+# Device records (record::wire::DEPTH): values nest 8 deep, and the leaf.
+9 hub_devices::record::wire::R::value_in
+9 hub_devices::record::wire::R::json_in
+
+# ZCL values: from frames 5 levels (zcl::types::MAX_DEPTH 4, the level
+# refused), from records 9; values from JSON are one level.
+6 hub_devices::zcl::types::decode_depth
+9 hub_devices::zcl::types::encode_value
+9 <hub_devices::zcl::types::ZclValue as core::clone::Clone>::clone
+9 core::ptr::drop_in_place<hub_devices::zcl::types::ZclValue>
+9 <hub_devices::zcl::types::ZclValue as core::cmp::PartialEq>::eq
+9 hub_devices::record::wire::W::value
+
+# JSON values on the app thread: a client's nest 16 deep at most
+# (hub_devices::api::MAX_JSON_DEPTH: refused unparsed beyond, the MQTT
+# bridge's commands too), the API's frames wrap them in 3 more (the
+# automations' requests parse those frames), and the leaf: 20.
+20 serde_json::value::de::<impl serde_core::de::Deserialize for serde_json::value::Value> @hub-app
+20 <&mut serde_json::de::Deserializer<R> as serde_core::de::Deserializer>::deserialize_any @hub-app
+20 serde_json::value::ser::<impl serde_core::ser::Serialize for serde_json::value::Value> @hub-app
+20 serde_json::value::to_value @hub-app
+20 core::ptr::drop_in_place<serde_json::value::Value> @hub-app
+20 <serde_json::value::Value as core::cmp::PartialEq>::eq @hub-app
+20 serde_core::private::content::Content @hub-app
+20 serde_core::de::Deserializer::__deserialize_content_v1 @hub-app
+20 hub_devices::record::wire::W::json @hub-app
+# A clone also goes down each object's B-tree (`clone_subtree`: a level
+# from 12 keys, two from 144, three from 1 728): besides the 20 of nesting,
+# 38 levels more at most in a 16 KiB frame (its 2 730 keys at most: 20
+# objects of 12 keys, 18 of them grown to 144), each a frame of
+# `clone_subtree` alone.
+20 <serde_json::value::Value as core::clone::Clone>::clone @hub-app
+39 <serde_json::value::Value as core::clone::Clone>::clone cycle=clone_subtree @hub-app
+# Other maps: fewer than 20 736 entries (4 levels).
+4 <alloc::collections::btree::map::BTreeMap<K,V,A> as core::clone::Clone>::clone::clone_subtree
+
+# The other threads parse and build only the hub's own JSON (the radio
+# update's state, 2 deep; the coordinator's reports): 4 levels at most.
+4 serde_json::value::de::<impl serde_core::de::Deserialize for serde_json::value::Value> @main,hub-start,znp-worker,ezsp-worker
+4 <&mut serde_json::de::Deserializer<R> as serde_core::de::Deserializer>::deserialize_any @main,hub-start,znp-worker,ezsp-worker
+4 serde_json::value::ser::<impl serde_core::ser::Serialize for serde_json::value::Value> @main,hub-start,znp-worker,ezsp-worker
+4 serde_json::value::to_value @main,hub-start,znp-worker,ezsp-worker
+4 core::ptr::drop_in_place<serde_json::value::Value> @main,hub-start,znp-worker,ezsp-worker
+4 <serde_json::value::Value as core::clone::Clone>::clone @main,hub-start,znp-worker,ezsp-worker
+
+# Automation rules: conditions nest automations::rule::MAX_DEPTH (3) deep,
+# and the leaf.
+4 hub_app::automations::rule::cond
+4 hub_app::automations::Automations::eval
+4 core::ptr::drop_in_place<alloc::vec::Vec<hub_app::automations::rule::Cond>>
+
+# A described coordinator error holds an error that is not one
+# (`CoordError::described`, the only way to one, unwraps it).
+2 core::ptr::drop_in_place<hub_coord::error::CoordError>
+2 <hub_coord::error::CoordError as core::clone::Clone>::clone
+
+# The standard library and ESP-IDF:
+# - `Timespec::sub_timespec` calls itself once, arguments swapped;
+2 std::sys::pal::unix::time::Timespec::sub_timespec
+# - a thread's spawn hooks, a list the firmware sets none of;
+2 alloc::sync::Arc<T,A>::drop_slow
+# - `SplitInternal::next_back` calls itself once, for a trailing empty
+#   piece it then allows;
+2 core::str::iter::SplitInternal<P>::next_back
+# - `<&T as Display>::fmt` through a reference to a reference;
+3 <&T as core::fmt::Display>::fmt
+# - lwIP: `lwip_send` of a UDP socket goes to `lwip_sendto`, which sends;
+#   a netconn's drain frees the connections it held, which hold none;
+2 lwip_send
+2 netconn_drain
+# - mbedTLS: an overlong product split in two, each of them not overlong;
+2 mbedtls_mpi_mul_mpi
+# - the C++ runtime's terminate handler, which aborts.
+2 std::terminate()

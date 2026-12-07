@@ -293,9 +293,9 @@ install stores the credentials; the station then starts as above.
 | Snapshot pieces | 4 KiB | 3 KiB | |
 | HTTP server stack | 8 KiB | 5 KiB | high water 2.3 KB |
 | HTTP sockets | 3, no purge | 3, no purge | |
-| Application thread | 32 KiB | 28 KiB | high water 23.7 KB (ZRHP, 1 device), 20.0 KB (ZNP), measured before the app's construction (~11 KB) left its stack; deepest path checked in CI (`tools/check-gateway-stacks.sh`: 22.3 KB on `zrh-gw90`, 4 KiB kept for calls through trait objects) |
+| Application thread | 40 KiB | 40 KiB (28 in 0.6.0) | high water 23.7 KB (ZRHP, 1 device), 20.0 KB (ZNP), measured before the app's construction (~11 KB) left its stack; 28 KiB overflowed into the heap on a GW90-TI (a definition decoded as a device was resolved again after a catalog commit, 33 KB deep). The deepest path, with the recursions' stated depths (`tools/stack-recursion.txt`), 34.4 KB on `zrh-gw90`, checked in CI with 4 KiB kept for calls through trait objects (`tools/check-gateway-stacks.sh`) |
 | ZRHP driver / lifecycle / pump threads (`zrh-lite`) | 12 / 12 / 8 KiB | 8 / 8 / 7 KiB | high water 4.7 / 3.5 / 3.7 KB |
-| ZNP worker thread (`zrh-lite-znp`) | — | 20 KiB (the backend's default) | high water 3.5 KB without a session; with one not measured on an ESP32 yet, so not cut |
+| ZNP worker thread (`zrh-lite-znp`) | — | 12 KiB (20, the backend's default, in 0.6.0) | high water 3.5 KB without a session; deepest path 6.0 KB, checked in CI with 4 KiB kept for the UART and the reset line. Its 8 KiB went to the application thread's 12 KiB more: `zrh-lite-znp` (and `zrh-gw90`) has 4 KiB less free heap, `zrh-lite` 12 KiB less (its joining guard stops some 4 devices earlier) |
 | Maintenance jobs | a long-lived 12 KiB thread | a 12 KiB thread per job, only while it runs (refused when its stack is not free) | a backup job took 29 KB at its peak |
 | `ncp-uart-ev`, esp_timer | 3 / 3.5 KiB | 2 / 2.5 KiB | high water 0.9 / 0.8 KB |
 | Diagnostics frames | 8 per device, 3 KiB for all | 8 per device, 2 KiB for all | over the budget the device holding the most loses its oldest |

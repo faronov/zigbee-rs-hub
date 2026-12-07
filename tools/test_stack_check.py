@@ -81,11 +81,24 @@ Disassembly of section .flash.text:
 """
 
 
-def run(g, tasks, reserve=1024):
+def run(g, tasks, reserve=1024, allow=()):
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        rc = sc.check(g, tasks, reserve, sc.DEFAULT_EXCLUDE, 30)
+        rc = sc.check(g, tasks, reserve, sc.DEFAULT_EXCLUDE, 30, [(p, d, None, c) for p, d, c in allow])
     return rc, out.getvalue()
+
+
+def graph(frames, edges):
+    """A graph of named functions (`frames`: name -> frame) at addresses in
+    the order given, with `edges` (caller, callee)."""
+    g = sc.Graph()
+    for i, (n, f) in enumerate(frames.items()):
+        a = 0x400D0000 + 0x100 * i
+        g.name[a], g.frame[a], g.callees[a], g.loads[a] = n, f, set(), set()
+        g.by_name.setdefault(n, []).append(a)
+    for c, t in edges:
+        g.callees[g.find(c)[0]].add(g.find(t)[0])
+    return g
 
 
 class StackCheckTests(unittest.TestCase):
@@ -158,7 +171,7 @@ class StackCheckTests(unittest.TestCase):
 
     def test_within_budget_passes_and_a_missing_root_fails(self):
         g = sc.Graph.parse(DIS.splitlines())
-        rc, text = run(g, [("console", 1024, 0, "app::console")])
+        rc, text = run(g, [("console", 1024, 0, "app::console")], allow=[("app::console", 1, None)])
         self.assertEqual(rc, 0, text)
         self.assertIn("console: worst path 256 B, budget 1024 B", text)
         rc, text = run(g, [("start", 12288, None, "app::start_thread")])
@@ -219,6 +232,51 @@ class StackCheckTests(unittest.TestCase):
         rc, text = run(g, sc.conditional_tasks(g, [("hub_ezsp::host", sc.parse_task("ezsp-worker=1024:app::worker"))]))
         self.assertEqual(rc, 2)
         self.assertIn("not in the ELF", text)
+
+    def test_a_recursion_counts_every_simple_path_whatever_the_order_calls_are_tried_in(self):
+        # r calls a and b, which call each other; b also calls x. Cached
+        # while b was on the path, a once came out as 10 B instead of
+        # a -> b -> x, depending on which of them was tried first.
+        frames = {"r": 1, "a": 10, "b": 20, "x": 100}
+        edges = [("r", "a"), ("r", "b"), ("a", "b"), ("b", "a"), ("b", "x")]
+        for order in (edges, [edges[1], edges[0]] + edges[2:]):
+            g = graph(frames, order)
+            total, path = g.worst(g.find("r")[0], ())
+            self.assertEqual((total, [g.name[a] for a in path]), (131, ["r", "a", "b", "x"]))
+
+    def test_a_recursion_needs_a_stated_depth_and_its_cycle_counts_once_a_level(self):
+        # a -> b -> a (a 30 B cycle), b -> x.
+        g = graph({"r": 1, "a": 10, "b": 20, "x": 100}, [("r", "a"), ("a", "b"), ("b", "a"), ("b", "x")])
+        rc, text = run(g, [("t", 4096, 0, "r")])
+        self.assertEqual(rc, 1)
+        self.assertIn("UNBOUNDED RECURSION", text)
+        self.assertIn("recursion with no stated depth (cycle up to 30 B): a / b", text)
+        rc, text = run(g, [("t", 4096, 0, "r")], allow=[("b", 4, None)])
+        self.assertEqual(rc, 0, text)
+        self.assertIn(f"t: worst path {1 + 10 + 20 + 100 + 3 * 30} B", text)
+        # A line for one task only; another task's recursion stays unbounded.
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = sc.check(g, [("u", 4096, 0, "r")], 1024, sc.DEFAULT_EXCLUDE, 30, [("b", 4, {"t"}, None)])
+        self.assertEqual(rc, 1, out.getvalue())
+
+    def test_a_line_may_count_the_levels_of_one_cycle_besides(self):
+        # v -> m -> s -> v (nesting, 70 B), s -> s (a tree's own levels, 40 B).
+        g = graph({"r": 1, "v": 10, "m": 20, "s": 40}, [("r", "v"), ("v", "m"), ("m", "s"), ("s", "v"), ("s", "s")])
+        rc, text = run(g, [("t", 4096, 0, "r")], allow=[("v", 3, None), ("v", 5, "s")])
+        self.assertEqual(rc, 0, text)
+        self.assertIn(f"t: worst path {1 + 70 + 2 * 70 + 4 * 40} B", text)
+
+    def test_recursion_file(self):
+        import tempfile
+
+        with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as f:
+            f.write("# why\n\n2 a::b\n20 <x as y>::clone @hub-app\n39 <x as y>::clone cycle=clone_subtree @hub-app,main\n")
+        self.assertEqual(
+            sc.load_recursions(f.name),
+            [("a::b", 2, None, None), ("<x as y>::clone", 20, {"hub-app"}, None), ("<x as y>::clone", 39, {"hub-app", "main"}, "clone_subtree")],
+        )
+        Path(f.name).unlink()
 
     def test_task_spec(self):
         self.assertEqual(sc.parse_task("main=8192:main_task"), ("main", 8192, None, "main_task"))

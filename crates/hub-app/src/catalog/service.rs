@@ -930,7 +930,10 @@ impl CatalogService {
             // record of a definition is the one read).
             let mut keys: Vec<u64> = known.map(|(k, _)| k.clone()).unwrap_or_default();
             keys.extend(&rk);
-            keys.sort_unstable();
+            // An insertion sort (a few hundred keys at most): core's
+            // quicksort recurses, a frame per level, deep in the app
+            // thread's stack (`tools/stack-recursion.txt`).
+            zdef::small_sort::sort_by_key(&mut keys, |k| *k);
             keys.dedup();
             keys.truncate(255);
             let r = {
@@ -1166,7 +1169,7 @@ impl CatalogService {
                 match keep.iter_mut().find(|k| &k.0 == id) {
                     Some(k) => {
                         k.1.extend(keys);
-                        k.1.sort_unstable();
+                        zdef::small_sort::sort_by_key(&mut k.1, |k| *k);
                         k.1.dedup();
                         k.1.truncate(255);
                     }

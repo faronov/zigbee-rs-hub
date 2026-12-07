@@ -255,7 +255,9 @@ impl BankCatalog {
                 }
             }
         }
-        keys.sort_unstable();
+        // An insertion sort (a definition's keys: a few dozen): core's
+        // quicksort recurses on the app thread's stack.
+        zdef::small_sort::sort_by_key(&mut keys, |k| *k);
         Some((keys, cbor?))
     }
 

@@ -1644,103 +1644,109 @@ impl<T: ZigbeeTransport> Hub<T> {
         0x0005, 0x0004, 0x0007, 0x0000, 0x0001, 0x0002, 0x0003, 0x0006, 0x4000,
     ];
 
-    fn interview_step(&mut self, id: &str, step: InterviewStep, now: Millis) {
-        self.progress(id, step);
-        let Some(d) = self.devices.get(id) else {
-            return;
-        };
-        let nwk = d.nwk().unwrap_or(0);
-        match step {
-            InterviewStep::NodeDesc => {
-                let tsn = self.next_zdo_tsn();
-                self.send_zdo(
-                    id,
-                    zdo::cluster::NODE_DESC_REQ,
-                    zdo::nwk_req(tsn, nwk),
-                    Purpose::Interview(step),
-                    now,
-                );
-            }
-            InterviewStep::ActiveEp => {
-                let tsn = self.next_zdo_tsn();
-                self.send_zdo(
-                    id,
-                    zdo::cluster::ACTIVE_EP_REQ,
-                    zdo::nwk_req(tsn, nwk),
-                    Purpose::Interview(step),
-                    now,
-                );
-            }
-            InterviewStep::SimpleDesc(i) => match interview_eps(d).get(i) {
-                Some(&ep) => {
+    /// Sends the interview's `step`. A step with nothing to ask goes on
+    /// to the next one here, in a loop (not a call of its own: no frame
+    /// per step skipped on the app thread's stack).
+    fn interview_step(&mut self, id: &str, mut step: InterviewStep, now: Millis) {
+        loop {
+            self.progress(id, step);
+            let Some(d) = self.devices.get(id) else {
+                return;
+            };
+            let nwk = d.nwk().unwrap_or(0);
+            match step {
+                InterviewStep::NodeDesc => {
                     let tsn = self.next_zdo_tsn();
                     self.send_zdo(
                         id,
-                        zdo::cluster::SIMPLE_DESC_REQ,
-                        zdo::simple_desc_req(tsn, nwk, ep),
+                        zdo::cluster::NODE_DESC_REQ,
+                        zdo::nwk_req(tsn, nwk),
                         Purpose::Interview(step),
                         now,
                     );
                 }
-                None => self.interview_step(id, InterviewStep::Basic(0), now),
-            },
-            InterviewStep::Basic(i) => {
-                let ep = d.ident().ep_with(Ep::BASIC);
-                match (ep, Self::BASIC_ATTRS.get(i)) {
-                    (Some(ep), Some(attr)) => self.read_attrs(
+                InterviewStep::ActiveEp => {
+                    let tsn = self.next_zdo_tsn();
+                    self.send_zdo(
                         id,
-                        ep,
-                        cl::BASIC,
-                        None,
-                        &[*attr],
+                        zdo::cluster::ACTIVE_EP_REQ,
+                        zdo::nwk_req(tsn, nwk),
                         Purpose::Interview(step),
                         now,
-                    ),
-                    _ => {
-                        self.resolve_device(id, now);
-                        self.after_basic(id, now);
+                    );
+                }
+                InterviewStep::SimpleDesc(i) => match interview_eps(d).get(i) {
+                    Some(&ep) => {
+                        let tsn = self.next_zdo_tsn();
+                        self.send_zdo(
+                            id,
+                            zdo::cluster::SIMPLE_DESC_REQ,
+                            zdo::simple_desc_req(tsn, nwk, ep),
+                            Purpose::Interview(step),
+                            now,
+                        );
+                    }
+                    None => {
+                        step = InterviewStep::Basic(0);
+                        continue;
+                    }
+                },
+                InterviewStep::Basic(i) => {
+                    let ep = d.ident().ep_with(Ep::BASIC);
+                    match (ep, Self::BASIC_ATTRS.get(i)) {
+                        (Some(ep), Some(attr)) => self.read_attrs(
+                            id,
+                            ep,
+                            cl::BASIC,
+                            None,
+                            &[*attr],
+                            Purpose::Interview(step),
+                            now,
+                        ),
+                        _ => {
+                            self.resolve_device(id, now);
+                            // `after_basic`, the schema's step in this loop.
+                            let has_schema = self
+                                .devices
+                                .get(id)
+                                .is_some_and(|d| schema_endpoint(d).is_some());
+                            if has_schema {
+                                step = InterviewStep::SchemaHeader;
+                                continue;
+                            }
+                            self.start_configure(id, now);
+                        }
                     }
                 }
-            }
-            InterviewStep::SchemaHeader => match schema_endpoint(d) {
-                Some(ep) => self.read_attrs(
-                    id,
-                    ep,
-                    cl::ZRS_SCHEMA,
-                    Some(0x6D6B),
-                    &[0x0000, 0x0001, 0x0002, 0x0003],
-                    Purpose::Interview(step),
-                    now,
-                ),
-                None => self.start_configure(id, now),
-            },
-            InterviewStep::SchemaChunk(i) => {
-                if let Some(ep) = schema_endpoint(d) {
-                    self.read_attrs(
+                InterviewStep::SchemaHeader => match schema_endpoint(d) {
+                    Some(ep) => self.read_attrs(
                         id,
                         ep,
                         cl::ZRS_SCHEMA,
                         Some(0x6D6B),
-                        &[0x0100 + i],
+                        &[0x0000, 0x0001, 0x0002, 0x0003],
                         Purpose::Interview(step),
                         now,
-                    );
+                    ),
+                    None => self.start_configure(id, now),
+                },
+                InterviewStep::SchemaChunk(i) => {
+                    if let Some(ep) = schema_endpoint(d) {
+                        self.read_attrs(
+                            id,
+                            ep,
+                            cl::ZRS_SCHEMA,
+                            Some(0x6D6B),
+                            &[0x0100 + i],
+                            Purpose::Interview(step),
+                            now,
+                        );
+                    }
                 }
+                InterviewStep::Configure => self.start_configure(id, now),
+                InterviewStep::Done => {}
             }
-            InterviewStep::Configure => self.start_configure(id, now),
-            InterviewStep::Done => {}
-        }
-    }
-
-    fn after_basic(&mut self, id: &str, now: Millis) {
-        let has_schema = self
-            .devices
-            .get(id)
-            .is_some_and(|d| schema_endpoint(d).is_some());
-        if has_schema {
-            self.interview_step(id, InterviewStep::SchemaHeader, now);
-        } else {
-            self.start_configure(id, now);
+            return;
         }
     }
 

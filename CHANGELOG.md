@@ -50,22 +50,33 @@ install instructions and the list of merged pull requests. A pre-release
   thread ran past the end of its stack** (seen on the GW90-TI: a
   `LoadProhibited` in the ZNP coordinator while the web UI installed
   catalog shards, then, the next boot, `assert failed` in the UART
-  receive interrupt). The thread built the app on its own stack and kept
-  those 11.4 KB there for good, and a device whose requests the radio
-  refused at once (no session, a full queue, the network not yet the
-  records') took a level of stack per refused configure op or interview
-  step: the deepest paths came to 35 KB of the lite edition's 28 KiB, and
-  what went past the end overwrote the heap below the stack (the
-  coordinator, the ZNP worker's task, which the UART interrupt then woke).
-  The app's construction and its OTA chunk buffer are off that stack now
-  and refused requests end one after the other: the deepest path is
-  22 KB, checked in CI for every gateway image with its profile's stack
-  (`tools/check-gateway-stacks.sh`: the app thread, the ZNP and EZSP
-  workers too). A write to the last 32 bytes of any task's stack now
-  panics at once, naming the task, and the app warns in the log when less
-  than 2 KiB of its stack was ever left. `zrh-lite-znp`, `zrh-lite` and
-  `zrh-slzb06` had the same depth (`zrh-zbbp` and `zrh-donglem` run it in
-  40 KiB with PSRAM).
+  receive interrupt). After a catalog commit the device was resolved
+  again and its new definition decoded 33 KB deep in the lite edition's
+  28 KiB, and what went past the end overwrote the heap below the stack
+  (the coordinator, the ZNP worker's task, which the UART interrupt then
+  woke). The thread had built the app on its own stack and kept those
+  11.4 KB there for good, and a device whose requests the radio refused
+  at once (no session, a full queue, the network not yet the records')
+  took a level of stack per refused configure op or interview step.
+  Now: the app is built out of line and its request handling is off the
+  frames under every input; refused requests end one after the other;
+  a request whose JSON nests more than 16 deep is refused before it is
+  parsed (`invalid_format`; a parser level each); a definition's part
+  with parts of its own is refused (the decoder recursed per level); the
+  CBOR skip and the sorts on that thread no longer recurse; and the
+  no-PSRAM images' application thread has 40 KiB, as with PSRAM (28 KiB
+  in the lite edition, 32 KiB on the SLZB-06): CI's stack check, which
+  now counts every recursion by its stated depth
+  (`tools/stack-recursion.txt`) and the catalog's decoding inside a
+  resolution, puts its deepest path at 34.4 KB on `zrh-gw90`, with 4 KiB
+  kept for the calls through trait objects. The ZNP worker gives up 8 of
+  its 20 KiB (its deepest path is 6 KB): `zrh-lite-znp` and `zrh-gw90`
+  have 4 KiB less free heap, `zrh-lite` 12 KiB less (`zrh-slzb06` 8
+  KiB). A write to the last 32 bytes of any task's stack now panics at
+  once, naming the task (the gateways' images and the Thread BR board's),
+  and the app warns in the log when less than 2 KiB of its stack was
+  ever left. The OTA image store's 4 KiB upload buffer (on the stack)
+  is now there only while a chunk is written, not under every request.
 - **Only the app installed, without the board's table** (seen on the
   GW90-TI: `-app.bin` uploaded through the stock firmware's update page,
   so the hub ran from the stock table's `app1`): the hub ran with its data
