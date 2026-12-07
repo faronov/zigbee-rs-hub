@@ -67,7 +67,7 @@ pub fn stored_json(text: &str) -> serde_json::Value {
     if !hub_devices::api::json_nests_within(text.as_bytes(), STORED_JSON_DEPTH) {
         return serde_json::Value::Null;
     }
-    serde_json::from_str(text).unwrap_or(serde_json::Value::Null)
+    serde_json::from_slice(text.as_bytes()).unwrap_or(serde_json::Value::Null)
 }
 
 /// The hardware RNG (`esp_fill_random`).
