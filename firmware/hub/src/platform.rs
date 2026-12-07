@@ -63,6 +63,11 @@ impl hub_app::Platform for S3 {
         if crate::update::safeboot_present() {
             v["firmware"] = crate::update::status();
         }
+        // `hub/identify` makes the PR2's buzzer beep.
+        #[cfg(feature = "board-pr2")]
+        {
+            v["identify"] = "buzzer".into();
+        }
         // The hub's data in RAM only (another table, no usable hubdata).
         if let Some(why) = crate::RAM_ONLY.get() {
             v["storage"] = json!({
@@ -91,6 +96,10 @@ impl hub_app::Platform for S3 {
     }
     fn save_token(&self, token: &str) -> Result<(), String> {
         mode::set_str("api_token", Some(token))
+    }
+    #[cfg(feature = "board-pr2")]
+    fn identify(&self, ms: u32) -> Option<Result<(), String>> {
+        Some(crate::buzzer::identify(ms))
     }
     fn reboot(&self) -> Result<(), String> {
         reboot_soon("hub/reboot");

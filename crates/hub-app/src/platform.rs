@@ -49,6 +49,14 @@ pub trait Platform: Send + Sync {
         Err("reboot is not supported here".into())
     }
 
+    /// "Find my hub" for `ms` milliseconds (`hub/identify`: the SONOFF
+    /// ZBBridge-PR2's buzzer beeps), returning at once. `None`: the hub has
+    /// nothing to do it with (`unsupported`); its `hub/system` then has no
+    /// `identify`.
+    fn identify(&self, _ms: u32) -> Option<Result<(), String>> {
+        None
+    }
+
     /// Persist the boot mode (`hub`, `bridge`) and reboot into it.
     fn set_mode(&self, _mode: &str) -> Result<(), String> {
         Err("boot modes are not supported here".into())

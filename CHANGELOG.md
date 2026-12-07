@@ -67,7 +67,7 @@ install instructions and the list of merged pull requests. A pre-release
   board's updater refuses them, and the PR2's refuses `tbr-hub`), hub mode
   without a stored mode, the LEDs showing the network's and the Zigbee
   network's state (`Led::Pair`) and the buzzer
-  held silent. The hub replaces SONOFF's radio firmware on the H2 with the
+  silent unless asked. The hub replaces SONOFF's radio firmware on the H2 with the
   zigbee-rs NCP through the H2's ROM loader; the PR2's H2 (v1.2, 2 MB) needs
   the NCP's 2 MB build with zigbee-rs #68, which the web UI asks the NCP
   releases for (`ncp/update/status` `release_board`, never the Thread BR
@@ -81,7 +81,10 @@ install instructions and the list of merged pull requests. A pre-release
   commands found it and the green LED at the unit: `pins` (read only;
   `pins watch`, `pins ie`) and `led test` (the two LEDs only). The web UI
   downloads the H2's NCP from the web flasher's site (`site` of its file
-  entry: zigbee-rs's `host_install`).
+  entry: zigbee-rs's `host_install`). Its buzzer sounds on request: `beep
+  [ms] [hz]` on the console and **`hub/identify`** (API, added within
+  1.12: "find my hub", `unsupported` on hubs without a buzzer; the hook
+  for a Home Assistant identify entity).
 - **AVATTO GW90-TI** (untested on hardware, `docs/avatto-gw90.md`): a board
   profile and an image of its own, `zrh-gw90`. The gateway (PoE, LAN8720
   Ethernet, a CC2652P on Z-Stack 3.x.0, 16 MB flash) has the HMG-01 Plus's

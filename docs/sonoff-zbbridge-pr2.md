@@ -28,7 +28,7 @@ RCP on the H2.
 | ZRHP line | 921 600 with RTS/CTS (460 800 without) | 460 800 without flow control (921 600 tried next) |
 | Network | Wi-Fi (W5500 daughter board not driven) | Wi-Fi only |
 | Boot mode without a stored one | bridge | **hub** |
-| LEDs, buzzer | none | blue "Wi-Fi" LED GPIO5 and green "Zigbee" LED GPIO6 (the hub's state); buzzer GPIO14 held silent |
+| LEDs, buzzer | none | blue "Wi-Fi" LED GPIO5 and green "Zigbee" LED GPIO6 (the hub's state); buzzer GPIO14: `beep`, `hub/identify` |
 | Clock | none | BL8563 RTC on I2C (GPIO2/3, address 0x51) with a 2 F supercapacitor: not used yet |
 | Button | BOOT (GPIO0) | the pinhole button, on GPIO0 (BOOT): a short press opens joining, held 3–10 s it confirms the setup page's change or the API token's request |
 | Table | 8 MB safeboot: updater 1 MiB, app 4 MiB, `hubdata` 2 944 KiB with a 1 MiB OTA store | **16 MB safeboot** (the GW90-TI's): updater 1 984 KiB, app **6 MiB**, `hubdata` **8 MiB** with a **6 272 KiB** OTA store |
@@ -246,7 +246,13 @@ mode), each lit while high:
 
 On the lab unit with the network up both pins read high (`pins`: GPIO5
 and GPIO6 outputs at 1). The buzzer (B1, GPIO14, passive, 2.7 kHz in
-SONOFF's firmware) is held low from the start and never sounded.
+SONOFF's firmware) is held low from the start and sounds only when asked:
+`beep [ms] [hz]` on the console (hub and bridge mode; 200 ms at 2700 Hz by
+default, at most 3 s, 200–8000 Hz; LEDC timer 1, channel 2, then the pin
+an output low again) and the API's `hub/identify` {`duration_s`: 1–30}
+("find my hub": short beeps; `hub/system` has `identify: "buzzer"`), the
+hook for a Home Assistant identify button or siren entity later. Other
+boards answer `hub/identify` with `unsupported`.
 
 The BL8563 real-time clock (U9, I2C GPIO2/3, address 0x51, its supercap
 keeps it running for a while without power) is not used: the hub takes the

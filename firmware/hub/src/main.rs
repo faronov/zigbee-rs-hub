@@ -27,6 +27,8 @@ compile_error!("tbr-hub: select exactly one coordinator backend: feature `zrhp` 
 mod board;
 #[cfg(feature = "board-pr2")]
 mod bringup;
+#[cfg(feature = "board-pr2")]
+mod buzzer;
 mod esp;
 mod mode;
 mod resources;
@@ -85,6 +87,8 @@ macro_rules! board_help {
   pins watch [s]       list the pads whose level changes within s seconds\r
   pins ie              input buffer on for unused pads (drives nothing)\r
   led test [gpio]      blink the LEDs (GPIO5 blue, GPIO6 green) one at a time\r
+  beep [ms] [hz]       sound the buzzer (GPIO14): default 200 ms at 2700 Hz,\r
+                       at most 3000 ms, 200-8000 Hz (hub/identify: beeps)\r
 "
     };
 }
@@ -276,6 +280,8 @@ fn extension(words: &[&str]) -> Option<String> {
         ["pins", rest @ ..] => bringup::command(rest, console_reply),
         #[cfg(feature = "board-pr2")]
         ["led", "test", rest @ ..] => bringup::led_test(rest, console_reply),
+        #[cfg(feature = "board-pr2")]
+        ["beep", rest @ ..] => buzzer::command(rest),
         ["info"] => {
             let mut s = console::info();
             s += &format!(

@@ -78,8 +78,9 @@ pub fn lines() -> Vec<hub_ncp::transport::Line> {
 #[cfg(feature = "board-pr2")]
 pub const ERROR_AFTER: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// `gpio` a plain output at `level` (the PR2's buzzer and LEDs).
 #[cfg(feature = "board-pr2")]
-fn output(gpio: i32, level: bool) {
+pub(crate) fn output(gpio: i32, level: bool) {
     use esp_idf_svc::sys;
     unsafe {
         sys::gpio_reset_pin(gpio);
