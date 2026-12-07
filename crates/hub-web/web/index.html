@@ -226,6 +226,10 @@ progress{width:12em}
 <div class="row"><label>Base topic <input id="mqb" size="12"></label><label>Keepalive <input id="mqk" type="number" class="num"> s</label><label>QoS <select id="mqq"><option>0</option><option>1</option></select></label></div>
 <div class="row"><label><input type="checkbox" id="mqd"> HA discovery, prefix</label><input id="mqx" size="12"><label><input type="checkbox" id="mqr"> Retain states</label><label><input type="checkbox" id="mqa"> Retain availability</label></div>
 <div class="row acts"><button class="p" id="mqsv">Save MQTT</button></div></section>
+<section class="card f-matter" id="mtcard"><h2>Matter</h2>
+<p class="mut">The hub's devices in Matter controllers (Home Assistant, Apple Home, Google Home) as a bridge. Add it on its network with the pairing code or the QR code. Development: test certificates (the controller warns).</p>
+<dl class="kv" id="mts"></dl><div id="mtq" style="max-width:180px"></div>
+<div class="row acts"><button id="mto">Open pairing (15 min)</button><button id="mtr">Reset Matter…</button></div></section>
 <section class="card"><h2>Diagnostics</h2><div class="row acts"><button id="dgb">Refresh</button><button id="dgr">Reset counters</button><button id="lgb" class="f-logs">Logs</button><button id="crb" class="f-crash">Crashes</button></div><div id="dg"></div><div id="cr"></div><pre id="lg" class="hide"></pre></section>
 </div>
 </main>
@@ -723,7 +727,7 @@ setInterval(()=>{if(authed)for(const id in devs){const c=document.getElementById
 // ── Views: map and settings (API 1.2, device-support 14.6) ──
 const has=f=>(hub.maintenance||[]).includes(f);
 onTab.map=()=>{if(!authed)return;if(!mapData)call("network/topology",{refresh:false}).then(drawMap).catch(()=>{});if(rtOn())rtGet()};
-onTab.settings=()=>{if(authed){renderSNet();loadTime();loadMqtt();loadRep();for(const k of["energy_scan","active_scan"])if(has(k)&&!(k=="energy_scan"?Object.keys(esAgg).length:asNets))call("network/job/result",{kind:k}).then(jobRes).catch(()=>{})}};
+onTab.settings=()=>{if(authed){renderSNet();loadTime();loadMqtt();loadMatter();loadRep();for(const k of["energy_scan","active_scan"])if(has(k)&&!(k=="energy_scan"?Object.keys(esAgg).length:asNets))call("network/job/result",{kind:k}).then(jobRes).catch(()=>{})}};
 function gate(){$("#esno").classList.toggle("hide",!hub.maintenance||has("energy_scan"));for(const e of document.querySelectorAll("[class*=f-]")){const f=[...e.classList].find(c=>c.startsWith("f-"));if(f)e.classList.toggle("hide",!has(f.slice(2)))}}
 const kv=(box,rows)=>{box.textContent="";for(const[k,v]of rows)if(v!=null&&v!==""&&v!==false)box.append(el("dt",{},k),el("dd",{},String(v)))};
 const dur=s=>s<3600?Math.round(s/60)+" min":s<86400?(s/3600).toFixed(1)+" h":(s/86400).toFixed(1)+" d";
@@ -864,6 +868,10 @@ function loadMqtt(){if(has("mqtt"))Promise.all([call("mqtt/config/get"),call("mq
  kv($("#mqs"),[["State",s.state+(s.retry_in_s!=null?" (retry in "+s.retry_in_s+" s)":"")],["Last error",s.last_error],["Devices",s.devices],["Messages",s.published+" out, "+s.received+" in, "+s.dropped+" dropped, "+s.errors+" errors"]]);$("#mqah").classList.toggle("hide",!!c.username||!/authori|user name/.test(s.last_error))}).catch(()=>{})}
 $("#mqsv").onclick=e=>{const p={};for(const k in mqF){const f=mqF[k],v=$("#"+k).value.trim(),n=["port","keepalive_s","qos"].includes(f);if(!(n&&v===""))p[f]=n?+v:v}for(const k in mqB)p[mqB[k]]=$("#"+k).checked;if($("#mqw").value)p.password=$("#mqw").value;
  busy(e.target,act("mqtt/config/set",p).then(()=>{toast("MQTT settings saved");setTimeout(loadMqtt,1500)})).catch(()=>{})};
+// Matter bridge (matter-bridge images): its state, pairing code and QR code.
+function loadMatter(){if(has("matter"))Promise.all([call("matter/status"),call("matter/pairing")]).then(([s,p])=>{kv($("#mts"),[["State",s.state],["Controllers",s.fabrics],["Devices",s.devices+" on "+s.endpoints+" endpoints"],["Pairing code",p.manual_code],["QR",p.qr_code]]);$("#mtq").innerHTML=p.qr_svg||""}).catch(()=>{})}
+$("#mto").onclick=e=>busy(e.target,act("matter/commissioning/open").then(r=>toast("Pairing open for "+r.window_s/60+" min: "+r.manual_code))).catch(()=>{});
+$("#mtr").onclick=()=>{if(confirm("Reset Matter? Every controller loses the hub's devices; Zigbee stays as it is."))act("matter/reset",{confirm:true}).then(()=>{toast("Matter reset");setTimeout(loadMatter,3000)}).catch(()=>{})};
 $("#pics").checked=picOn();$("#pics").onchange=e=>{localStorage.setItem("zrhPics",e.target.checked?"1":"0");for(const id in devs)devSet(devs[id]);renderAll();if(mapData)drawMap(mapData)};
 $("#wb").onclick=()=>{const ssid=$("#wss").value.trim();if(!ssid)return;if(!confirm("Save Wi-Fi \""+ssid+"\" and reconnect? This page loses the hub until it is on that network."))return;act("hub/wifi/set",{ssid,password:$("#wpw").value}).then(()=>toast("Wi-Fi saved, reconnecting")).catch(()=>{})};
 $("#tkb").onclick=()=>{if(!confirm("Create a new API token? Other clients (Home Assistant) need it then; this page switches to it."))return;act("hub/token/rotate").then(r=>{localStorage.setItem("zrhToken",r.token);prompt("New API token (copy it for other clients):",r.token)}).catch(()=>{})};

@@ -50,6 +50,18 @@ install instructions and the list of merged pull requests. A pre-release
     answers and in `ncp/update/status` `image`; `firmware/status` `trust`,
     `ready_authenticity`; the updater's `/status` `keys`.
 
+- **Matter bridge (development, not in the release images)**: the
+  ZBBridge-PR2's image with the feature `matter-bridge`
+  (`tools/build-hub-firmware.sh --layout pr2-matter`) shows the hub's
+  Zigbee devices to Matter controllers (Home Assistant, Apple Home, Google
+  Home) as bridged devices over its Wi-Fi: lights (on/off, level, colour
+  temperature, xy), plugs, temperature, humidity, illuminance, pressure,
+  occupancy, contact and leak sensors, batteries; devices come and go at
+  run time with stable endpoints. Commissioned on the network with the
+  pairing code or QR code (Settings › Matter, console `matter`, API
+  `matter/*`); the Matter side resets alone (`matter/reset`). rs-matter
+  with test attestation (VID 0xFFF1): controllers call it uncertified.
+  About 713 KiB of the app slot. docs/matter-bridge.md.
 - **The setup access point is a captive portal** (every image with one:
   the lite edition, the AVATTO GW90-TI, the Zigbee Bridge Pro, the Dongle
   Max, the Thread BR board): a phone that joins `zrh-<board>-XXXX` shows

@@ -3999,6 +3999,27 @@ boards whose release manifest says `host_install: "zigbee-rs-hub"` (the
 Thread BR board's H2 and the PR2's; without `site`, an older site, the
 same path `releases/<tag>/<name>` of a web-installed board's copy).
 
+### 14.13 Matter bridge (development)
+
+The hub's devices as bridged endpoints of a Matter Aggregator over its
+Wi-Fi ([matter-bridge.md](matter-bridge.md)). Firmware feature
+`matter-bridge`, in the ZBBridge-PR2's development image only
+(`tools/build-hub-firmware.sh --layout pr2-matter`); a build without it
+answers `matter/*` with `unsupported`. Test attestation (VID 0xFFF1, PID
+0x8001): controllers warn about an uncertified device.
+
+Requests (authenticated sessions; `hub/info` `maintenance` lists `matter`;
+the `network` topic carries `matter_status` {`state`, `fabrics`} when
+either changes):
+
+| Type | Parameters | Result |
+|---|---|---|
+| `matter/status` | — | `enabled`, `state` (`disabled`, `starting`, `commissionable`, `commissioned`, `failed`), `fabrics` (controllers), `devices`, `endpoints` (bridged), `commands`, `command_errors`, `reports`, `api_resyncs`, `last_error`, `stack_min_free` (the Matter thread's), `vendor_id`, `product_id`, `test_attestation`, `manual_code`, `qr_code` (`MT:…`), `discriminator` |
+| `matter/pairing` | — | `manual_code` (`1234-567-8901`), `qr_code`, `qr_svg` (the QR code as an SVG image), `discriminator`, `passcode` |
+| `matter/commissioning/open` | — | opens the basic commissioning window with the setup code for 15 min (another controller; the first one again after `matter/reset`): `window_s`, `manual_code`. `unavailable` when the bridge is off |
+| `matter/reset` | `confirm: true` | the Matter side's factory reset: fabrics, ACLs and the endpoint map are erased, the commissioning window opens again; Zigbee, devices and the hub's settings stay. Without `confirm`: `invalid_value` |
+| `matter/config/set` | `enabled` (bool) | stored (NVS `matter/enabled`); `restart_required` when it differs from the running state |
+
 ## 15. Boundary to a Home Assistant integration
 
 A later HA custom integration (far future, not part of this work) should be a

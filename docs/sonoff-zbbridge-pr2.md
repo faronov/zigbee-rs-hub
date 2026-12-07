@@ -417,6 +417,15 @@ traffic):
   5 s each, naming each on the console first, then puts each back. Only
   these two pins.
 
+## Matter bridge (development)
+
+SONOFF's own firmware for this board is a Matter bridge (esp-matter); the
+hub's development image `--layout pr2-matter` (feature `matter-bridge`)
+is one too: the hub's Zigbee devices as bridged devices of a Matter
+Aggregator over the PR2's Wi-Fi, on rs-matter, commissioned on the
+network with the pairing code (Settings › Matter, console `matter`).
+Test attestation, not released: [matter-bridge.md](matter-bridge.md).
+
 ## Known limitations and open questions
 
 - The pinhole button is the BOOT strap: held at power-up or reset it starts

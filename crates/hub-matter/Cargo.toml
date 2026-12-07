@@ -1,0 +1,33 @@
+[package]
+name = "hub-matter"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "zigbee-rs-hub Matter bridge: the hub's devices as bridged endpoints of a Matter Aggregator (rs-matter)"
+publish = false
+
+[dependencies]
+hub-app = { workspace = true }
+hub-coord = { workspace = true }
+hub-devices = { workspace = true }
+# The compact model of devices, entities and states from the API records.
+hub-mqtt = { workspace = true }
+hub-vecmap = { workspace = true }
+serde_json = "1"
+log = "0.4"
+# rs-matter 0.4.1 and its stack 0.3.1: the last releases for the
+# toolchain (1.90) and esp-idf-svc (0.53) of the firmware; 0.5 needs Rust
+# 1.92 and, through rs-matter-espidf, esp-idf-svc 0.54.
+rs-matter = { version = "=0.4.1", default-features = false, features = ["std", "log", "rustcrypto"] }
+rs-matter-stack = { version = "=0.3.1", default-features = false, features = ["log"] }
+embassy-futures = "0.1"
+rand_core = "0.10"
+embassy-time = "0.5"
+
+[dev-dependencies]
+hub-app = { workspace = true, features = ["zrhp"] }
+hub-devices = { workspace = true, features = ["sim"] }
+embassy-time = { version = "0.5", features = ["std"] }
+critical-section = { version = "1", features = ["std"] }

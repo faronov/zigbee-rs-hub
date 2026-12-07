@@ -1,0 +1,39 @@
+# The Matter bridge's end-to-end tests on rs-matter's own test harness
+# (tools/matter-e2e/run.sh). A workspace of its own: the harness comes
+# from rs-matter's repository at the tag crates/hub-matter uses.
+[package]
+name = "matter-e2e"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "MIT OR Apache-2.0"
+
+[workspace]
+
+[lib]
+path = "lib.rs"
+
+[features]
+default = ["std"]
+# The harness's own cfg.
+std = []
+
+[dev-dependencies]
+hub-matter = { path = "../../crates/hub-matter" }
+hub-devices = { path = "../../crates/hub-devices", default-features = false, features = ["sim"] }
+rs-matter = { version = "=0.4.1", default-features = false, features = ["std", "log", "rustcrypto", "os"] }
+serde_json = "1"
+log = "0.4"
+env_logger = "0.11"
+embassy-futures = "0.1"
+embassy-sync = "0.8"
+embassy-time = { version = "0.5", features = ["std"] }
+embassy-time-queue-utils = { version = "0.3", features = ["generic-queue-64"] }
+critical-section = { version = "1", features = ["std"] }
+num-derive = "0.5"
+num-traits = "0.2"
+strum = { version = "0.28", features = ["derive"] }
+bitflags = "2"
+rand_core = "0.10"
+similar = "3"
+heapless = "0.9"
