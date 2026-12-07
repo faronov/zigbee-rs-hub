@@ -249,7 +249,7 @@ fn policy() -> Policy {
 }
 
 fn load(key: &str) -> J {
-    settings::get_long(key, NVS_MAX).and_then(|s| serde_json::from_slice(s.as_bytes()).ok()).unwrap_or(J::Null)
+    settings::get_long(key, NVS_MAX).map_or(J::Null, |s| zrh_espapp::stored_json(&s))
 }
 
 fn store(key: &str, v: &J) {

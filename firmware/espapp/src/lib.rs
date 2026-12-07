@@ -53,6 +53,23 @@ pub mod ws;
 
 use std::sync::Arc;
 
+/// How deep the JSON the firmware stores itself nests at most (an update's
+/// state, a stored image's description): [`stored_json`] reads deeper as
+/// none. The stack check counts the threads reading it for this
+/// (`tools/stack-recursion.txt`).
+#[cfg(feature = "app")]
+pub const STORED_JSON_DEPTH: usize = 2;
+
+/// JSON the firmware stored itself, read back: `null` when it is not JSON
+/// or nests deeper than [`STORED_JSON_DEPTH`] (not parsed then).
+#[cfg(feature = "app")]
+pub fn stored_json(text: &str) -> serde_json::Value {
+    if !hub_devices::api::json_nests_within(text.as_bytes(), STORED_JSON_DEPTH) {
+        return serde_json::Value::Null;
+    }
+    serde_json::from_str(text).unwrap_or(serde_json::Value::Null)
+}
+
 /// The hardware RNG (`esp_fill_random`).
 pub fn rng() -> Arc<dyn Fn(&mut [u8]) + Send + Sync> {
     Arc::new(|buf: &mut [u8]| fill_random(buf))

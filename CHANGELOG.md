@@ -146,25 +146,38 @@ install instructions and the list of merged pull requests. A pre-release
   11.4 KB there for good, and a device whose requests the radio refused
   at once (no session, a full queue, the network not yet the records')
   took a level of stack per refused configure op or interview step.
-  Now: the app is built out of line and its request handling is off the
-  frames under every input; refused requests end one after the other;
-  a request whose JSON nests more than 16 deep is refused before it is
-  parsed (`invalid_format`; a parser level each); a definition's part
-  with parts of its own is refused (the decoder recursed per level); the
-  CBOR skip and the sorts on that thread no longer recurse; and the
-  no-PSRAM images' application thread has 40 KiB, as with PSRAM (28 KiB
-  in the lite edition, 32 KiB on the SLZB-06): CI's stack check, which
-  now counts every recursion by its stated depth
-  (`tools/stack-recursion.txt`) and the catalog's decoding inside a
-  resolution, puts its deepest path at 34.4 KB on `zrh-gw90`, with 4 KiB
-  kept for the calls through trait objects. The ZNP worker gives up 8 of
-  its 20 KiB (its deepest path is 6 KB): `zrh-lite-znp` and `zrh-gw90`
-  have 4 KiB less free heap, `zrh-lite` 12 KiB less (`zrh-slzb06` 8
-  KiB). A write to the last 32 bytes of any task's stack now panics at
-  once, naming the task (the gateways' images and the Thread BR board's),
-  and the app warns in the log when less than 2 KiB of its stack was
-  ever left. The OTA image store's 4 KiB upload buffer (on the stack)
-  is now there only while a chunk is written, not under every request.
+  Now: the app is built out of line, the runner lives on the heap and its
+  request handling is off the frames under every input; what follows a
+  request the radio refused at once (the next op, a resolution and its
+  catalog decoding, a configure) runs after the input, not on top of the
+  call that sent it, one refusal after the other; entity capabilities are
+  typed, so resolving a device copies no JSON; a request whose JSON nests
+  more than 16 deep is refused before it is parsed (`invalid_format`; a
+  parser level each); a definition's part with parts of its own is
+  refused (the decoder recursed per level); the CBOR skip and the sorts
+  on that thread no longer recurse. The no-PSRAM images' application
+  thread has 32 KiB (28 KiB in the lite edition's 0.6.0): CI's stack
+  check, which now counts every recursion by its stated depth and
+  verifies that the depth stated covers every cycle of it
+  (`tools/stack-recursion.txt`), and follows the catalog's decoding inside
+  a resolution, puts its deepest path at 24.9 KB on `zrh-gw90`, with
+  4 KiB kept for the calls through trait objects. The ZNP worker gives up
+  8 of its 20 KiB (its deepest path is 6 KB). `zrh-lite` has 4 KiB less
+  free heap than 0.6.0: its device limit is 17 (18); `zrh-lite-znp` and
+  `zrh-gw90` have 4 KiB more (the limit stays 33). A write to the last 32
+  bytes of any task's stack now panics at once, naming the task (the
+  gateways' images, the Thread BR board's and `zrh-pr2`), and the app
+  warns in the log when less than 2 KiB of its stack was ever left. The
+  OTA image store's 4 KiB upload buffer (on the stack) is now there only
+  while a chunk is written, not under every request.
+- **The setup access point's POSTs parsed any host's JSON on the HTTP
+  server's stack** (API 1.12's `/setup/confirm` and `/setup/scan`, on
+  every ESP image's server without a token): a body nesting a few dozen
+  levels deep, from any host on the LAN, overflowed the HTTP task's 5 KiB
+  (lite) or 8 KiB. Now nothing of the body is read unless the request came
+  through the open access point, and a body nesting deeper than the
+  page's (2) is refused unparsed. CI's stack check covers the HTTP
+  server's task (its handlers, the WebSocket API, the setup page).
 - **Only the app installed, without the board's table** (seen on the
   GW90-TI: `-app.bin` uploaded through the stock firmware's update page,
   so the hub ran from the stock table's `app1`): the hub ran with its data

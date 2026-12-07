@@ -498,7 +498,7 @@ jobs:
             echo "$elf:"; tools/check-s32c1i.sh "$od" "$elf"
           done <<<"$elfs"
       # The same application thread as the gateways' (hub_app::app::app_thread), 40 KiB here (firmware/hub).
-      - name: Stacks of the images' tbr-hub ELFs (the main task with the hub's start, the app thread)
+      - name: Stacks of the images' tbr-hub ELFs (the main task with the hub's start, the app thread, the HTTP server)
         run: |
           od="$(find .embuild/espressif/tools -name xtensa-esp32s3-elf-objdump -type f | head -1)"
           while read -r _ elf; do
@@ -612,14 +612,14 @@ jobs:
       - name: No S32C1I compare-and-set in the developer edition's Rust code
         run: tools/check-s32c1i.sh "$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)" target/xtensa-esp32-espidf/release/zrh-donglem
       # 0.5.0 overflowed the main task's 8 KiB starting the hub on EZSP.
-      - name: Stacks of the developer edition (the main task, the hub's start thread with the backends' coordinator start, the app thread, the backends' workers)
+      - name: Stacks of the developer edition (the main task, the hub's start thread with the backends' coordinator start, the app thread, the backends' workers, the network thread, the HTTP server)
         run: tools/check-gateway-stacks.sh "$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)" target/xtensa-esp32-espidf/release/zrh-donglem psram
       - name: Build zrh-donglem
         working-directory: firmware/donglem
         run: ../../tools/ci-retry-download.sh cargo build --release
       - name: No S32C1I compare-and-set in Rust code (attributed through the line table and the symbol name)
         run: tools/check-s32c1i.sh "$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)" target/xtensa-esp32-espidf/release/zrh-donglem
-      - name: Stacks (the main task, the hub's start thread with the backends' coordinator start, the app thread, the backends' workers)
+      - name: Stacks (the main task, the hub's start thread with the backends' coordinator start, the app thread, the backends' workers, the network thread, the HTTP server)
         run: tools/check-gateway-stacks.sh "$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)" target/xtensa-esp32-espidf/release/zrh-donglem psram
       - name: S32C1I check, positive control (Rust atomics built with S32C1I for xtensa-esp32 must fail it, each found)
         run: |
@@ -717,7 +717,7 @@ jobs:
           cfg="$(ls -t target/xtensa-esp32-espidf/release/build/esp-idf-sys-*/out/sdkconfig | head -1)"
           if grep -qx 'CONFIG_SPIRAM=y' "$cfg"; then echo "PSRAM support in the no-PSRAM image"; exit 1; fi
           if grep -q 'target-feature=-s32c1i' firmware/slzb06/.cargo/config.toml; then echo "-s32c1i needs PSRAM's __atomic_* functions"; exit 1; fi
-      - name: Stacks (the main task, the hub's start thread with the backends' coordinator start, the app thread, the backends' workers)
+      - name: Stacks (the main task, the hub's start thread with the backends' coordinator start, the app thread, the backends' workers, the network thread, the HTTP server)
         run: tools/check-gateway-stacks.sh "$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)" target/xtensa-esp32-espidf/release/zrh-slzb06 no-psram
       - name: App image (DIO 40 MHz; must fit the 6 MiB A/B slots), partition table, bootloader, full flash image
         run: |
@@ -788,7 +788,7 @@ jobs:
       - name: Build zrh-lite-znp (ZNP)
         working-directory: firmware/lite-znp
         run: ../../tools/ci-retry-download.sh cargo build --release
-      - name: Stacks of zrh-lite and zrh-lite-znp (the main task, the hub's start thread with the backend's coordinator start, the app thread, the backend's worker)
+      - name: Stacks of zrh-lite and zrh-lite-znp (the main task, the hub's start thread with the backend's coordinator start, the app thread, the backend's worker, the network thread, the HTTP server)
         run: |
           od="$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)"
           for v in zrh-lite zrh-lite-znp; do
@@ -944,7 +944,7 @@ jobs:
         run: tools/ci-retry-download.sh tools/build-hub-firmware.sh --layout safeboot-zbbp
       - name: No S32C1I compare-and-set in Rust code
         run: tools/check-s32c1i.sh "$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)" target/xtensa-esp32-espidf/release/zrh-zbbp
-      - name: Stacks (the main task, the hub's start thread with the backend's coordinator start, the app thread, the backend's worker)
+      - name: Stacks (the main task, the hub's start thread with the backend's coordinator start, the app thread, the backend's worker, the network thread, the HTTP server)
         run: tools/check-gateway-stacks.sh "$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)" target/xtensa-esp32-espidf/release/zrh-zbbp psram
       # PSRAM support on the board's pins (GPIO18/GPIO5), chip revision 3, no TLS, 4 MB, a bootloader
       # with app rollback; no EZSP, MQTT, remote radio or ZRHP host; the app image (DIO 40 MHz, chip
@@ -1049,7 +1049,7 @@ jobs:
       # zrh-gw90- images for 16 MB only, kept in target-safeboot-gw90/ (release-images.py reads it there).
       - name: Build its updater (zrh-safeboot for the GW90-TI, the 16 MB table's factory slot)
         run: tools/ci-retry-download.sh tools/build-hub-firmware.sh --layout safeboot-gw90
-      - name: Stacks (the main task, the hub's start thread with the backend's coordinator start, the app thread, the backend's worker)
+      - name: Stacks (the main task, the hub's start thread with the backend's coordinator start, the app thread, the backend's worker, the network thread, the HTTP server)
         run: tools/check-gateway-stacks.sh "$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)" target/xtensa-esp32-espidf/release/zrh-gw90 lite
       # The radio reset's falling edge on GPIO16 (the D0WDR2-V3's in-package PSRAM's chip select) is written
       # inside ESP-IDF's flash guard, caches off: that code must be in IRAM, call nothing directly and load no
@@ -1160,13 +1160,10 @@ jobs:
           echo "$elfs"
           test "$(wc -l <<<"$elfs")" -eq 1
           while read -r _ elf; do tools/check-s32c1i.sh "$od" "$elf"; done <<<"$elfs"
-      # The ESP-IDF main task starts the hub (the host store, the ZRHP host core, the app's start).
-      - name: Stacks (the main task, which starts the hub)
-        run: |
-          main=$(sed -n 's/^CONFIG_ESP_MAIN_TASK_STACK_SIZE=\([0-9]*\)$/\1/p' firmware/bridge/sdkconfig.defaults)
-          test -n "$main"
-          python3 tools/stack-check.py "$(find .embuild/espressif/tools -name xtensa-esp32s3-elf-objdump -type f | head -1)" \
-            target-pr2/xtensa-esp32s3-espidf/release/tbr-hub --task "main=$main:main_task"
+      # The ESP-IDF main task starts the hub (the host store, the ZRHP host core, the app's start); the app
+      # thread and the HTTP server's task as tbr-hub's (tools/check-hub-stacks.sh).
+      - name: Stacks (the main task, which starts the hub; the app thread; the HTTP server)
+        run: tools/check-hub-stacks.sh "$(find .embuild/espressif/tools -name xtensa-esp32s3-elf-objdump -type f | head -1)" target-pr2/xtensa-esp32s3-espidf/release/tbr-hub
       # Octal PSRAM, 16 MB, no core dump writer, app rollback, its app version; the full catalog's bank code, the
       # OTA image store, the catalog's TLS download and MQTT linked; the app image (DIO 80 MHz, 16 MB) within the
       # 6 MiB app slot and the updater within its 1 984 KiB factory slot (size gates); the partition table.

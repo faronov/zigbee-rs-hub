@@ -83,7 +83,7 @@ fn unhex<const N: usize>(v: &J, what: &str) -> Result<[u8; N], ApiError> {
 }
 
 fn state() -> J {
-    settings::get_long(STATE_KEY, NVS_MAX).and_then(|s| serde_json::from_slice(s.as_bytes()).ok()).unwrap_or(J::Null)
+    settings::get_long(STATE_KEY, NVS_MAX).map_or(J::Null, |s| zrh_espapp::stored_json(&s))
 }
 
 fn save_state(v: &J) {

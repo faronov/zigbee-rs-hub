@@ -322,7 +322,7 @@ install stores the credentials; the station then starts as above.
 | WebSocket queue per client / all | 16 / 32 KiB | 12 / 24 KiB | one browser tab and Home Assistant |
 | Requests waiting per client / all | 20 / 36 KiB | 20 / 24 KiB | one 16 KiB frame and small requests |
 | Snapshot pieces | 4 KiB | 3 KiB | |
-| HTTP server stack | 8 KiB | 5 KiB | high water 2.3 KB |
+| HTTP server stack | 8 KiB | 5 KiB | high water 2.3 KB; the deepest path 3.5 KB (a setup page's POST, its JSON refused unparsed beyond 2 levels), checked in CI |
 | HTTP sockets | 3, no purge | 3, no purge | |
 | Application thread | 32 KiB | 32 KiB (28 in 0.6.0) | high water 23.7 KB (ZRHP, 1 device), 20.0 KB (ZNP), measured before the app's construction (~11 KB) left its stack; 28 KiB overflowed into the heap on a GW90-TI (a definition decoded as a device was resolved again after a catalog commit, 33 KB deep). The deepest path, with the recursions' stated depths (`tools/stack-recursion.txt`), 24.9 KB on `zrh-gw90`, checked in CI with 4 KiB kept for calls through trait objects (`tools/check-gateway-stacks.sh`) |
 | ZRHP driver / lifecycle / pump threads (`zrh-lite`) | 12 / 12 / 8 KiB | 8 / 8 / 7 KiB | high water 4.7 / 3.5 / 3.7 KB |

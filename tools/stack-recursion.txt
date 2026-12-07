@@ -80,14 +80,19 @@
 3 serde_core::ser::impls::<impl serde_core::ser::Serialize for &T>::serialize in=serde_json::value::to_value @httpd
 3 core::ptr::drop_in_place<serde_json::value::Value> @httpd
 
-# The other threads parse and build only the hub's own JSON (the radio
-# update's state, 2 deep; the coordinator's reports): 4 levels at most.
-4 serde_json::value::de::<impl serde_core::de::Deserialize for serde_json::value::Value>::deserialize @main,hub-start,net,znp-worker,ezsp-worker
-4 <&mut serde_json::de::Deserializer<R> as serde_core::de::Deserializer>::deserialize_any @main,hub-start,net,znp-worker,ezsp-worker
+# The other threads parse only the JSON the firmware stored itself (a
+# radio update's state, a stored image's description), read as none when
+# it nests deeper than 2 (zrh_espapp::stored_json), and the leaf: 3. What
+# they build (the console's status, the coordinator's reports) nests 3
+# deep, and the leaf: 4; its objects have fewer than 144 keys (a B-tree
+# level of their own at most).
+3 serde_json::value::de::<impl serde_core::de::Deserialize for serde_json::value::Value>::deserialize @main,hub-start,net,znp-worker,ezsp-worker
+3 <&mut serde_json::de::Deserializer<R> as serde_core::de::Deserializer>::deserialize_any @main,hub-start,net,znp-worker,ezsp-worker
 4 serde_json::value::ser::<impl serde_core::ser::Serialize for serde_json::value::Value>::serialize @main,hub-start,net,znp-worker,ezsp-worker
 4 serde_core::ser::impls::<impl serde_core::ser::Serialize for &T>::serialize in=serde_json::value::to_value @main,hub-start,net,znp-worker,ezsp-worker
 4 core::ptr::drop_in_place<serde_json::value::Value> @main,hub-start,net,znp-worker,ezsp-worker
 4 <serde_json::value::Value as core::clone::Clone>::clone @main,hub-start,net,znp-worker,ezsp-worker
+2 <alloc::collections::btree::map::BTreeMap<K,V,A> as core::clone::Clone>::clone::clone_subtree in=<serde_json::value::Value as core::clone::Clone>::clone @main,hub-start,net,znp-worker,ezsp-worker
 
 # Automation rules: conditions nest automations::rule::MAX_DEPTH (3) deep,
 # and the leaf.

@@ -162,6 +162,15 @@ pub fn restart_bringup() -> ! {
 
 /// The firmware's `main`.
 pub fn run(profile: &'static BoardProfile) -> ! {
+    start(profile);
+    console::run()
+}
+
+/// Everything before the console, out of line: its frame is not on the
+/// main task's stack under the console's commands
+/// (tools/check-gateway-stacks.sh).
+#[inline(never)]
+fn start(profile: &'static BoardProfile) {
     esp_idf_svc::sys::link_patches();
     // First: NCP lines released (GPIO12 low on the Dongle-M).
     let early = lines::init(profile);
@@ -296,7 +305,6 @@ pub fn run(profile: &'static BoardProfile) -> ! {
         hub::reset_if_silent(std::time::Duration::from_secs(10));
     }
     main_stack_report();
-    console::run()
 }
 
 /// The main task's least free stack after the start-up (the console keeps

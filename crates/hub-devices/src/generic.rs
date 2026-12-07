@@ -1455,7 +1455,9 @@ mod tests {
             ]
         );
         assert_eq!(
-            l.capabilities.get("supported_color_modes").map(crate::model::Cap::to_json),
+            l.capabilities
+                .get("supported_color_modes")
+                .map(crate::model::Cap::to_json),
             Some(serde_json::json!(["color_temp", "xy"]))
         );
         assert!(keys(&v).contains(&"identify"));

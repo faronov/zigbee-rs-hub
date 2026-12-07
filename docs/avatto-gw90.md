@@ -143,11 +143,12 @@ every gateway image). Against `zrh-lite-znp` built from the same tree
 full catalog's bank code, the OTA image store) and the same static RAM.
 Stacks (`tools/check-gateway-stacks.sh`, with the recursions' stated
 depths of `tools/stack-recursion.txt`): the main task's deepest path
-6 992 B of its 7 168 B budget, the hub's start thread 5 536 B of
+5 328 B of its 7 168 B budget, the hub's start thread 5 280 B of
 11 264 B, the network thread 4 048 B of 5 120 B, the application thread
 24 944 B of 28 672 B (its 32 KiB less 4 KiB for the calls through trait
-objects the check does not see), the ZNP worker 6 000 B of 8 192 B (12
-KiB). The first test build's application thread (28 KiB) ran past the end
+objects the check does not see), the HTTP server 3 520 B of 4 096 B (5
+KiB: a setup page's POST, its JSON 2 deep at most), the ZNP worker
+6 000 B of 8 192 B (12 KiB). The first test build's application thread (28 KiB) ran past the end
 of its stack on a unit: after a catalog commit, resolving the device
 again decoded its new definition 33 KB deep (CHANGELOG, Unreleased,
 Fixed).
