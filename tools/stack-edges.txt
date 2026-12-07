@@ -16,11 +16,7 @@ hub_devices::resolve::resolve=as hub_devices::resolve::Catalog>::candidates
 hub_devices::resolve::resolve=as hub_devices::resolve::Catalog>::get
 
 # The HTTP server's task (esp_http_server's `httpd_thread`): the handlers
-# it calls through the pointers they were registered with. And a direct
-# call objdump does not show: `httpd_sess_process`'s code after its early
-# return decodes out of step (the alignment fill after `retw.n`, see
-# tools/stack-check.py), its call of `httpd_req_new` with it.
-httpd_sess_process=httpd_req_new
+# it calls through the pointers they were registered with.
 # A request's URI handler: the setup page's, the WebSocket API's, esp-idf-svc's
 # trampoline to the closures of `zrh_espapp::http::api_server` (the web
 # UI); the URI match.

@@ -67,13 +67,16 @@ instructions, under the symbol before it; a function's instructions end
 where its symbol's size (the ELF symbol table) does. (A table of `f64`
 constants after a `hub_ncp::driver::Client::call` decoded to a `call4`
 landing exactly on `zrh_gateway::hub::start_thread`: an edge from the
-console's path into the hub's start.) Copied or not, the ELF's C code
-(ESP-IDF's) has alignment fill after some returns, which objdump decodes
-as instructions: the code after it decodes out of step until the two meet
-again, and a call there is not seen (in zrh-gw90 a branch lands inside a
-decoded instruction in 1 182 of 7 856 functions, 32 of them Rust). The
-reserves cover what that hides on the tasks' paths; tools/stack-edges.txt
-adds the calls it hid on the HTTP server's path to its handlers.
+console's path into the hub's start.) Copied or not, the ELF has
+alignment fill after some returns and jumps (no `.xt.prop` survives the
+link to say it is no code), which objdump decodes as instructions: the
+code after it decoded out of step until the two met again, its calls
+unseen and garbage calls seen (in zrh-gw90 a branch landed inside a
+decoded instruction in 1 182 of 7 856 functions, 32 of them Rust;
+`httpd_sess_process`'s call of `httpd_req_new` was one). Each such
+function is decoded again from those branch targets ([`resync`]); what
+is left is the Wi-Fi and PHY libraries' (78 functions in zrh-gw90), whose
+gaps are not fill after a stop.
 
     tools/stack-check.py <xtensa objdump> <elf> \\
         --task main=8192:main_task \\
@@ -470,15 +473,111 @@ class Graph:
 SEARCH_CAP = 200_000
 
 
-def disassemble(objdump, elf):
-    """The disassembly's lines and the functions' sizes ([`symbol_sizes`])."""
+def disassemble(objdump, elf, stats=None):
+    """The disassembly's lines and the functions' sizes ([`symbol_sizes`]),
+    each function decoded in step again after its alignment fill
+    ([`resync`]; `stats`: a dict that gets its counts)."""
     objcopy = objdump[: -len("objdump")] + "objcopy" if objdump.endswith("objdump") else "objcopy"
     with tempfile.TemporaryDirectory() as d:
         plain = os.path.join(d, "code.elf")
         subprocess.run([objcopy, "-R", ".xt.prop", "-R", ".xt.lit", elf, plain], check=True)
         out = subprocess.run([objdump, "-d", "-C", plain], check=True, capture_output=True, text=True).stdout
         syms = subprocess.run([objdump, "-t", plain], check=True, capture_output=True, text=True).stdout
-    return out.splitlines(), symbol_sizes(syms.splitlines())
+        sizes = symbol_sizes(syms.splitlines())
+
+        def decode(start, stop):
+            r = subprocess.run([objdump, "-d", "-C", f"--start-address=0x{start:x}", f"--stop-address=0x{stop:x}", plain],
+                               check=True, capture_output=True, text=True)
+            return r.stdout.splitlines()
+
+        lines = resync(out.splitlines(), sizes, decode, stats)
+    return lines, sizes
+
+
+# An instruction's address, bytes and mnemonic; a branch's target in the
+# function itself (`<name+0x…>`).
+RAW = re.compile(r"^\s*([0-9a-f]+):\t([0-9a-f]+)\s*\t(\S+)")
+INNER = re.compile(r"([0-9a-f]{8}) <(.+)\+0x[0-9a-f]+>$")
+# What only a branch reaches after it: the alignment fill before a branch
+# target follows one of these.
+STOP = {"ret", "ret.n", "retw", "retw.n", "j", "jx", "rfe", "rfde", "rfi", "rfwo", "rfwu", "ill", "ill.n"}
+
+
+def resync(lines, sizes, decode, stats=None, jobs=8):
+    """`lines` with each function decoded in step again where objdump went
+    out of step: the alignment fill after a return or jump (at most 3
+    bytes before a branch target; no `.xt.prop` survives the link to say
+    it is no code) decodes as instructions that swallow the target's
+    first bytes, and what follows decodes as garbage until the two meet
+    again: calls there unseen, garbage `call`s and `l32r`s seen. For each
+    branch target that is no decoded instruction's start and follows such a
+    stop within 3 bytes, `decode(start, stop)` (objdump from the target)
+    replaces the fill and the garbage up to where the decodings meet; again
+    until every such target is an instruction's start. A target further
+    from a stop (inside garbage itself, or data) is left as it is."""
+    funcs, cur = [], None
+    for line in lines:
+        m = FN.match(line)
+        if m:
+            cur = [line, int(m.group(1), 16), m.group(2), []]
+            funcs.append(cur)
+        elif cur is not None and RAW.match(line):
+            cur[3].append(line)
+    for i, f in enumerate(funcs):
+        nxt = funcs[i + 1][1] if i + 1 < len(funcs) else f[1] + 0x100000
+        f.append(f[1] + sizes[f[1]] if sizes.get(f[1]) else nxt)
+
+    def parse(body, name):
+        out = {}
+        for line in body:
+            m = RAW.match(line)
+            if m:
+                t = INNER.search(line)
+                out[int(m.group(1), 16)] = (len(m.group(2)) // 2, m.group(3), line,
+                                            int(t.group(1), 16) if t and t.group(2) == name else None)
+        return out
+
+    def fix(f):
+        _, start, name, body, end = f
+        insns = parse(body, name)
+        tried, fixed = set(), 0
+        while True:
+            targets = sorted({x[3] for x in insns.values() if x[3] is not None and start < x[3] < end} - set(insns) - tried)
+            todo = None
+            for t in targets:
+                stop = max((a + x[0] for a, x in insns.items() if x[1] in STOP and a + x[0] <= t), default=None)
+                if stop is not None and t - stop < 4:
+                    todo = (t, stop)
+                    break
+            if todo is None:
+                return [insns[a][2] for a in sorted(insns)], fixed
+            t, stop = todo
+            tried.add(t)
+            new = parse(decode(t, end), name)
+            meet = next((a for a in sorted(new) if a != t and a in insns), end)
+            for a in [a for a in insns if stop <= a < meet]:
+                del insns[a]
+            insns.update((a, x) for a, x in new.items() if a < meet)
+            fixed += 1
+
+    def bad(f):
+        _, start, name, body, end = f
+        insns = parse(body, name)
+        return any(x[3] is not None and start < x[3] < end and x[3] not in insns for x in insns.values())
+
+    todo = [f for f in funcs if bad(f)]
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        done = dict(zip((id(f) for f in todo), pool.map(fix, todo)))
+    out = []
+    for f in funcs:
+        body, n = done.get(id(f), (f[3], 0))
+        if stats is not None and n:
+            stats["functions"] = stats.get("functions", 0) + 1
+            stats["targets"] = stats.get("targets", 0) + n
+        out.append(f[0])
+        out.extend(body)
+    return out
 
 
 def symbol_sizes(lines):
@@ -677,7 +776,9 @@ def main(argv=None):
     p.add_argument("--show", type=int, default=30, help="path entries shown")
     p.add_argument("--frames", type=int, default=0, help="also list the N largest frames")
     a = p.parse_args(argv)
-    lines, sizes = disassemble(a.objdump, a.elf)
+    stats = {}
+    lines, sizes = disassemble(a.objdump, a.elf, stats)
+    print(f"resync: {stats.get('targets', 0)} branch target(s) in {stats.get('functions', 0)} function(s) decoded again after alignment fill")
     g = Graph.parse(lines, sizes)
     rc = apply_dyn(g, a.dyn, a.dyn_if) or apply_edges(g, a.edge + (load_edges(a.edges) if a.edges else []))
     if rc:

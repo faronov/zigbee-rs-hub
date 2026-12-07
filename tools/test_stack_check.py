@@ -232,6 +232,48 @@ class StackCheckTests(unittest.TestCase):
         g = sc.Graph.parse(dis)
         self.assertEqual({g.name[t] for t in g.callees[0x400D0000]}, {"netconn_recv"})
 
+    def test_code_after_alignment_fill_is_decoded_again_from_its_branch_target(self):
+        # As httpd_sess_process in a gateway image: the fill after `retw.n`
+        # (1 byte) decodes with the branch target's first bytes, the rest
+        # out of step until 400d0010: a garbage `l32r`, no call of
+        # httpd_req_new.
+        f = """
+400d0000 <httpd_sess_process>:
+400d0000:\t004136        \tentry\ta1, 32
+400d0003:\t488c      \tbeqz.n\ta8, 400d0008 <httpd_sess_process+0x8>
+400d0005:\tf01d      \tretw.n
+400d0007:\t300000        \txor\ta0, a0, a0
+400d000a:\tf3ada1        \tl32r\ta8, 400c0000 <_stext> (400d0100 <garbage>)
+400d000d:\t0008e0        \tcallx8\ta8
+400d0010:\tff98e5        \tcall8\t400d0200 <httpd_req_delete>
+""".splitlines()
+        again = """
+400d0008 <httpd_sess_process+0x8>:
+400d0008:\t0000e5        \tcall8\t400d0300 <httpd_req_new>
+400d000b:\t0a2d00        \tmov\ta2, a10
+400d000e:\t0a2d      \tmov.n\ta2, a10
+400d0010:\tff98e5        \tcall8\t400d0200 <httpd_req_delete>
+""".splitlines()
+        asked = []
+
+        def decode(start, stop):
+            asked.append((start, stop))
+            return again
+
+        stats = {}
+        fixed = sc.resync(f, {0x400D0000: 0x13}, decode, stats)
+        self.assertEqual((asked, stats), ([(0x400D0008, 0x400D0013)], {"functions": 1, "targets": 1}))
+        self.assertEqual([line.split(":")[0].strip() for line in fixed[1:]],
+                         ["400d0000", "400d0003", "400d0005", "400d0008", "400d000b", "400d000e", "400d0010"])
+        text = "\n".join(fixed)
+        self.assertIn("<httpd_req_new>", text)
+        self.assertNotIn("<garbage>", text)
+        # A target not right after a stop (inside garbage, or data) is left.
+        asked.clear()
+        far = [line for line in f if "retw.n" not in line]
+        self.assertEqual(sc.resync(far, {0x400D0000: 0x13}, decode), [line for line in far if line.strip()])
+        self.assertEqual(asked, [])
+
     def test_an_edge_adds_the_calls_through_a_trait_object_and_must_match(self):
         g = sc.Graph.parse(DIS.splitlines())
         out = io.StringIO()
