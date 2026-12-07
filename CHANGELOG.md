@@ -10,6 +10,50 @@ install instructions and the list of merged pull requests. A pre-release
 
 ### New
 
+- **The setup access point is a captive portal** (every image with one:
+  the lite edition, the AVATTO GW90-TI, the Zigbee Bridge Pro, the Dongle
+  Max, the Thread BR board): a phone that joins `zrh-<board>-XXXX` shows
+  "sign in to network" and opens the setup page itself, instead of
+  "connected, no internet". While it runs every DNS name is the access
+  point's address (a responder on its address only, answered by the
+  network thread between its turns: no task, one UDP socket), and the
+  phones' connectivity checks (Android's `generate_204`, Apple's
+  `hotspot-detect.html`, Windows' `connecttest.txt`, Firefox's, Network
+  Manager's) get a `302` to the page; the log names each system once.
+  The access point's DHCP names the access point itself as the DNS server
+  (esp-idf-svc's default router netif offered 8.8.8.8, so phones never
+  asked it; checked and repaired when the access point opens). A flood
+  of queries is answered a few datagrams per turn, mDNS records multicast
+  at most once a second. Never on the LAN. No DHCP option 114: its API
+  must be HTTPS.
+- **The setup page shows where the hub is afterwards**: once the Wi-Fi it
+  was given is up, `http://<address>/` with a copy button and
+  `http://zrh-<board>-xxxx.local/`, kept on the page after the setup
+  network has gone; the access point stays two minutes after that address
+  (a minute otherwise), the console prints it (`setup: the hub is on
+  Wi-Fi "…" at http://…/`), `net` lists the web UI's addresses. A Wi-Fi
+  change that does not come up within 45 s says so (check the password).
+- **The hub's name on the LAN**: multicast DNS `zrh-<board>-xxxx.local`
+  (the setup network's SSID in lower case) with the web UI as an
+  `_http._tcp` service, and the same host name in DHCP (routers list it).
+  Answered by the network thread, no ESP-IDF mDNS component.
+- **The API token without the USB console: the hub's link button** (API
+  1.12). The web UI's token prompt on the LAN has *Get the token with the
+  hub's button*: the page asks (`hub/link/start`, before `auth`), someone
+  at the hub holds the button 3–10 s within a minute (until the LED blinks
+  fast; the Thread BR board's BOOT button; `link confirm` on the console),
+  and the page gets the token. One request at a time, one token per hold;
+  a second client asking meanwhile voids both for a minute, a request made
+  during the hold or next to a setup page's change waiting is voided;
+  never through the open setup access point. Only a client on the hub's
+  own subnet may ask, and a browser there only from the hub's own page
+  (its WebSocket `Origin` is the hub's address or `.local` name: no other
+  site's page, no DNS rebinding); `forbidden` otherwise, so a client on
+  another subnet or VLAN (Home Assistant or a browser) reads the token on
+  the console; the page says to hold the button only once the hub answers
+  that its request is the one waiting (`link_waiting`). `auth_required`
+  announces it (`link`); the Linux hub answers `unsupported`.
+
 - **AVATTO GW90-TI** (untested on hardware, `docs/avatto-gw90.md`): a board
   profile and an image of its own, `zrh-gw90`. The gateway (PoE, LAN8720
   Ethernet, a CC2652P on Z-Stack 3.x.0, 16 MB flash) has the HMG-01 Plus's
@@ -28,6 +72,16 @@ install instructions and the list of merged pull requests. A pre-release
 
 ### Changed
 
+- **The setup page's confirmation step says what to do**: while the
+  change waits, a box says which button to hold, for how long, what the
+  LED does meanwhile (it blinks fast once held long enough: release it
+  then; it lights for a second when the hub takes the change), why (the
+  setup network is open), and counts the two minutes down.
+- **Board docs: what the LED says** (the AVATTO GW90-TI's blue `LED_PWR`
+  is the hub's state, not a power light: a short flash every 2 s is "no
+  network", a fast blink "the radio does not answer").
+- CI checks the gateway's network thread's stack (with the DNS answered
+  on it) as it does the main task's and the hub's start.
 - **SONOFF Zigbee Bridge Pro docs:** power the board from its micro-USB
   for its first boot and after; a USB-UART adapter's 3.3 V output only
   carries esptool, and the board resets (`POWERON_RESET` right after
@@ -97,6 +151,23 @@ install instructions and the list of merged pull requests. A pre-release
   (`app.catalog_unavailable`; both added within API 1.11), the console's
   `hub` a `catalog:` line, and the Catalog tab shows the reason with its
   controls (and Find definition) off instead of a TypeError.
+- **SONOFF Zigbee Bridge Pro: the PSRAM after a software reset.** On a
+  unit, 0.6.0 passed ESP-IDF's PSRAM memory test after every power-on but
+  failed it (`65536/65536 writes failed`, then `abort()`) when its updater
+  started it with a software reset, which does not power the chip off, so
+  the updater took the image back as failed. ESP-IDF's PSRAM driver for the
+  classic ESP32 never resets the chip. `zrh-zbbp` now resets it at every
+  boot (0xF5 in quad mode, then 0x66 and 0x99) between two runs of
+  ESP-IDF's bring-up, and logs a quad write and read back before and after
+  (`zbbp_psram:`). If the memory test still fails, the boot right after it
+  leaves the PSRAM off (the console and the no-PSRAM page) instead of
+  failing again at every restart until a power-cycle. The updater 0.1.2
+  (`zrh-safeboot`) holds the ZBBridge-Pro's PSRAM lines in a safe state:
+  the chip select high and the clock low from its first instructions (0.1.1
+  left the chip select floating while it ran; the other boards' updaters
+  are unchanged but for the version). Until a unit runs the fix:
+  `docs/zbbridge-pro.md`, Known issues (the hub's slot selected over J3,
+  then a power-cycle).
 
 ## 0.6.0 (2026-12-05)
 

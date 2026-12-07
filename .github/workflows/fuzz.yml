@@ -156,6 +156,7 @@ jobs:
           - zdef_bank
           - ws_api
           - mdns
+          - hub_dns
           - device_record
           - install_code
     env:

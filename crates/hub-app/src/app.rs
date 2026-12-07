@@ -43,6 +43,7 @@ use crate::catalog::service::{CONFIG_KEY, CatalogService, load_config, load_stat
 use crate::catalog::store::CatalogStore;
 use crate::catalog::web::SharedWeb;
 use crate::inbound::{Inbound, InboundLimits, InboundStats, Reservation};
+use crate::link::LinkButton;
 use crate::platform::Platform;
 use crate::registry::Registry;
 use crate::removed::Removed;
@@ -98,6 +99,14 @@ pub trait SessionSink: Send {
     /// The app dropped the session (its client fell behind): close the
     /// connection too, so the client notices and connects again.
     fn close(&mut self) {}
+
+    /// Whether this connection may ask for the API token with the hub's
+    /// link button (`hub/link/start`): the ESP hubs' WebSocket says so from
+    /// its handshake (`hub_core::link::may_link`: a client on the hub's
+    /// subnet, a browser there only from the hub's own page).
+    fn may_link(&self) -> bool {
+        true
+    }
 }
 
 /// How a sink takes a message in pieces ([`SessionSink::pieces`]).
@@ -182,6 +191,9 @@ fn result(id: u64, r: Result<serde_json::Value, hub_devices::hub::ApiError>) -> 
 
 /// Period of [`SessionSink::keepalive`].
 pub const KEEPALIVE_S: u64 = 30;
+
+/// The request for the API token by the hub's link button (before `auth`).
+pub const LINK_START: &str = "hub/link/start";
 
 /// Unreadable registry records `hub/system` lists (`registry_unreadable_keys`).
 pub const UNREADABLE_LISTED: usize = 16;
@@ -273,6 +285,10 @@ pub struct AppConfig {
     /// (`Resources::ws_in_client_bytes`, `ws_in_total_bytes`;
     /// [`App::reserve`]).
     pub inbound: InboundLimits,
+    /// The hub's link button (`hub/link/start` before `auth`, API 1.12):
+    /// the firmware presses it ([`LinkButton::press`]); `None`: the
+    /// request answers `unsupported`.
+    pub link: Option<Arc<LinkButton>>,
 }
 
 impl Default for AppConfig {
@@ -308,6 +324,7 @@ impl Default for AppConfig {
             join_min_free: None,
             // The Linux daemon's (an ESP image sets its profile's).
             inbound: InboundLimits::of(&hub_core::resources::Resources::HOST),
+            link: None,
         }
     }
 }
@@ -794,6 +811,9 @@ struct Runner {
     ota: crate::ota::Ota,
     /// The clients' requests waiting (`hub/system` `app.inbound`).
     inbound: Arc<Inbound>,
+    /// The `hub/link/start` request waiting for the hub's button: session,
+    /// request ID.
+    link_request: Option<(SessionId, u64)>,
     /// Less than [`STACK_LOW`] of the app thread's stack was ever left
     /// (warned once).
     stack_low: bool,
@@ -1170,6 +1190,7 @@ impl Runner {
             #[cfg(feature = "ota")]
             ota,
             inbound,
+            link_request: None,
             stack_low: false,
         }
     }
@@ -1179,6 +1200,9 @@ impl Runner {
     /// stack without its frame (see [`app_thread`]).
     #[inline(never)]
     fn restore(&mut self) {
+        if let Some(l) = &self.cfg.link {
+            self.api.set_link(Some(l.info()));
+        }
         let now = self.now();
         let mut registry = std::mem::take(&mut self.registry);
         registry.load(&*self.records, &mut self.engine, now);
@@ -1637,6 +1661,8 @@ impl Runner {
                 let sid = room.session();
                 if self.api.is_authed(sid) {
                     self.request(sid, text, now);
+                } else if let Some(head) = Head::parse(&text).ok().filter(|h| h.ty == LINK_START) {
+                    self.link_start(sid, head.id);
                 } else {
                     // Authentication first: nothing is routed before it.
                     for frame in self.api.handle_text_frames(&mut self.engine, sid, &text, now, None) {
@@ -2160,7 +2186,100 @@ impl Runner {
         }
     }
 
+    /// `hub/link/start` from session `sid` (not authenticated): it waits
+    /// for the hub's button, answered by [`Self::link_tick`].
+    fn link_start(&mut self, sid: SessionId, id: u64) {
+        use hub_core::link::Start;
+        let Some(link) = self.cfg.link.clone() else {
+            let e = hub_devices::hub::ApiError::new(
+                "unsupported",
+                "this hub has no link button: read the API token where the hub keeps it (the console's `token`, the data directory's `token`)",
+            );
+            return self.send_owned(sid, result(id, Err(e)));
+        };
+        if !self.sinks.get(&sid).is_some_and(|s| s.may_link()) {
+            let e = hub_devices::hub::ApiError::new(
+                "forbidden",
+                "only a device on the hub's own network (its subnet) may ask, a browser from the hub's own page (its address or its .local name): from another subnet or VLAN read the token on the hub's console (`token`) or in its web UI",
+            );
+            return self.send_owned(sid, result(id, Err(e)));
+        }
+        let (ended, started) = link.start(sid);
+        if let Some(e) = ended {
+            self.link_answer(e);
+        }
+        let conflict = |retry_ms: u64| {
+            hub_devices::hub::ApiError::new(
+                "conflict",
+                format!(
+                    "another client asked for the token at the same time, so none gets it: try again in {} s",
+                    retry_ms.div_ceil(1000)
+                ),
+            )
+        };
+        match started {
+            Start::Waiting { left_ms } => {
+                warn!(
+                    "api: session {sid} asks for the API token: hold the hub's button 3-10 s within {} s to give it (or `link confirm` on the console)",
+                    left_ms / 1000
+                );
+                self.link_request = Some((sid, id));
+                // The asking page knows the hub waits for its request (not
+                // another client's) before it says to hold the button.
+                self.send_owned(sid, serde_json::json!({"type": "link_waiting", "id": id, "left_s": left_ms / 1000}).to_string());
+            }
+            Start::Busy => {
+                let e = hub_devices::hub::ApiError::new("busy", "this connection waits for the hub's button already");
+                self.send_owned(sid, result(id, Err(e)));
+            }
+            Start::Conflict { voided, retry_ms } => {
+                // Logged when it voids a waiting request (not for each
+                // request refused meanwhile).
+                if let Some(v) = voided {
+                    warn!("api: session {sid} asks for the API token while session {v}'s request waited: neither counts for {} s", retry_ms / 1000);
+                    if let Some((s, rid)) = self.link_request.take_if(|(s, _)| *s == v) {
+                        self.send_owned(s, result(rid, Err(conflict(retry_ms))));
+                    }
+                }
+                self.send_owned(sid, result(id, Err(conflict(retry_ms))));
+            }
+        }
+    }
+
+    /// Answers the `hub/link/start` that ended: the token once the hub's
+    /// button granted it.
+    fn link_answer(&mut self, (sid, outcome): (SessionId, hub_core::link::Outcome)) {
+        use hub_core::link::Outcome;
+        let Some((s, id)) = self.link_request.take_if(|(s, _)| *s == sid) else { return };
+        let r = match outcome {
+            Outcome::Granted => {
+                warn!("api: the API token given to session {s} (the hub's button)");
+                Ok(serde_json::json!({"token": self.api.token()}))
+            }
+            Outcome::TimedOut => Err(hub_devices::hub::ApiError::new("timeout", "nobody held the hub's button in time: ask again")),
+            Outcome::Voided => {
+                warn!("api: session {s}'s request for the token came during the hold: voided");
+                Err(hub_devices::hub::ApiError::new(
+                    "conflict",
+                    "the request came while the hub's button was already held, so it does not count: try again in a minute",
+                ))
+            }
+        };
+        self.send_owned(s, result(id, r));
+    }
+
+    /// Each second: the `hub/link/start` that ended.
+    fn link_tick(&mut self) {
+        if let Some(e) = self.cfg.link.as_ref().and_then(|l| l.ended()) {
+            self.link_answer(e);
+        }
+    }
+
     fn drop_session(&mut self, sid: SessionId) {
+        if let Some(l) = &self.cfg.link {
+            l.cancel(sid);
+        }
+        self.link_request.take_if(|(s, _)| *s == sid);
         if let Some(mut sink) = self.sinks.remove(&sid) {
             sink.close();
         }
@@ -2186,6 +2305,7 @@ impl Runner {
         for sid in dead {
             self.drop_session(sid);
         }
+        self.link_tick();
         let st = self.engine.transport.status();
         let ready = st.session == CoordSession::Ready;
         // Device traffic waits until the NCP's network is the records'

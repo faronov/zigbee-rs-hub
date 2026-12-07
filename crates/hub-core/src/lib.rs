@@ -17,7 +17,12 @@
 //! - [`improv`]: Improv Serial packets on the console (Wi-Fi credentials
 //!   right after a USB install from the web flasher).
 //! - [`setup`]: the setup access point of a hub without a network: when it
-//!   opens and closes, the button press that guards its page.
+//!   opens and closes, the button press that guards its page, the phones'
+//!   connectivity checks it answers with its page (captive portal).
+//! - [`dns`]: the setup access point's captive DNS and the hub's own name
+//!   on the LAN by multicast DNS (`<host>.local`, `_http._tcp`), as bytes.
+//! - [`link`]: the link button: a LAN client without the API token gets it
+//!   when someone at the hub holds its button (`hub/link/start`).
 //! - [`gecko`]: the Silicon Labs Gecko bootloader's UART XMODEM path to an
 //!   EFR32 NCP (the Dongle-M's MG24): GBL validation, XMODEM-CRC, the menu.
 //! - [`espimage`]: ESP-IDF image headers and app descriptions, partition
@@ -38,6 +43,7 @@ extern crate std;
 pub use zigbee_zrhp as zrhp;
 
 pub mod board;
+pub mod dns;
 pub mod entropy;
 pub mod espimage;
 pub mod esprom;
@@ -45,6 +51,7 @@ pub mod gecko;
 pub mod improv;
 pub mod layout;
 pub mod lines;
+pub mod link;
 pub mod profile;
 pub mod resources;
 pub mod setup;

@@ -132,7 +132,7 @@ unsafe extern "C" fn handle(req: *mut httpd_req_t) -> esp_err_t {
         if crate::setup::via_ap(req) {
             return ESP_FAIL;
         }
-        endpoint.open(hd, fd);
+        endpoint.open(hd, fd, may_link(req));
         return ESP_OK;
     }
     match endpoint.frame(req, fd) {
@@ -146,9 +146,32 @@ unsafe extern "C" fn handle(req: *mut httpd_req_t) -> esp_err_t {
     }
 }
 
+/// Whether the handshake's client may ask for the API token with the hub's
+/// link button (`hub/link/start`; `hub_core::link::may_link`): every one
+/// must be on one of the hub's subnets (a routed client could send any
+/// `Origin`), and as a WebSocket is not subject to CORS, a browser's
+/// `Origin` must be the hub itself (its address on this connection,
+/// `<host>`, `<host>.local`).
+fn may_link(req: *mut httpd_req_t) -> bool {
+    let len = unsafe { esp_idf_svc::sys::httpd_req_get_hdr_value_len(req, c"Origin".as_ptr()) };
+    let mut buf = [0u8; 128];
+    let origin = match len {
+        0 => None,
+        n if n < buf.len() => {
+            let ok = unsafe { esp_idf_svc::sys::httpd_req_get_hdr_value_str(req, c"Origin".as_ptr(), buf.as_mut_ptr().cast(), buf.len()) } == ESP_OK;
+            // Unreadable: no host of the hub's.
+            Some(if ok { core::str::from_utf8(&buf[..n]).unwrap_or("") } else { "" })
+        }
+        _ => Some(""),
+    };
+    let (Some(local), Some(peer)) = (crate::setup::sock_ip(req, false), crate::setup::sock_ip(req, true)) else { return false };
+    hub_core::link::may_link(origin, local, crate::names::host(), crate::names::on_lan(peer))
+}
+
 impl Endpoint {
-    /// A completed handshake on `fd`.
-    fn open(&self, hd: httpd_handle_t, fd: i32) {
+    /// A completed handshake on `fd`; `link`: it may ask for the API token
+    /// with the hub's button ([`may_link`]).
+    fn open(&self, hd: httpd_handle_t, fd: i32, link: bool) {
         // esp_http_server writes a frame's header and payload separately:
         // with Nagle the payload waited for the client's delayed ACK.
         let on: i32 = 1;
@@ -189,6 +212,7 @@ impl Endpoint {
             fd,
             generation,
             state: Arc::default(),
+            link,
         };
         if let Some(sid) = self.app.connect(Box::new(sink)) {
             sessions.insert(fd, sid);
@@ -308,6 +332,8 @@ struct WsSink {
     fd: i32,
     generation: u32,
     state: Arc<SinkState>,
+    /// It may ask for the API token with the hub's button.
+    link: bool,
 }
 
 #[derive(Default)]
@@ -482,5 +508,8 @@ impl SessionSink for WsSink {
     fn send_piece(&mut self, text: String, first: bool, last: bool) -> bool {
         let kind = if first { httpd_ws_type_t_HTTPD_WS_TYPE_TEXT } else { httpd_ws_type_t_HTTPD_WS_TYPE_CONTINUE };
         self.queue(kind, true, last, text.into_bytes())
+    }
+    fn may_link(&self) -> bool {
+        self.link
     }
 }

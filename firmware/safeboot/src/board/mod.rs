@@ -13,9 +13,10 @@
 //!   images, 16 MB; `hub_core::profile::AVATTO_GW90`, the same wiring).
 //! - `zbbp` (feature `board-zbbp`): the SONOFF Zigbee Bridge Pro
 //!   (`zrh-zbbp`; 4 MB, 2 MB PSRAM): Wi-Fi only, the console on UART0, no
-//!   pin driven but the buzzer's (silent). An image of its own: the
-//!   HMG-01 Plus's Ethernet pins are this board's radio UART, BSL line,
-//!   LED, RTC bus and button, and its RMII clock pin the PSRAM's clock.
+//!   pin driven but the PSRAM's (deselected) and the buzzer's (silent). An
+//!   image of its own: the HMG-01 Plus's Ethernet pins are this board's
+//!   radio UART, BSL line, LED, RTC bus and button, and its RMII clock pin
+//!   the PSRAM's clock.
 
 #[cfg(esp32s3)]
 mod s3;

@@ -21,6 +21,8 @@ jobs:
       - run: cargo test -p hub-core -p hub-update -p hub-vecmap -p hub-store -p hub-coord -p hub-ncp -p hub-ota -p hub-app -p hub-web -p hub-mqtt -p hubctl -p hub-ezsp -p hub-znp
       - name: hub-store links no ZRHP code
         run: "! cargo tree -p hub-store -e normal | grep -q zigbee-zrhp"
+      - name: The setup access point's DHCP names the access point as its DNS (the hub firmwares build Wi-Fi with zrh_espapp::setup::wifi; EspWifi::new's router netif offers 8.8.8.8 and the captive DNS is never asked)
+        run: "! grep -rn 'EspWifi::new(' firmware/gateway firmware/hub firmware/espapp --include=*.rs"
       - name: hub-coord stays backend-neutral (no hub-store, hub-ncp or zigbee-zrhp)
         run: |
           deps=$(cargo tree -p hub-coord -e normal --prefix none)
@@ -960,6 +962,10 @@ jobs:
             if grep -q "$s" <<<"$syms"; then echo "$s linked into zrh-zbbp"; exit 1; fi
           done
           grep -q 'hub_znp::' <<<"$syms"
+          # The PSRAM's bring-up with the chip's reset (firmware/zbbp/components/zbbp_psram, wrapped in build.rs).
+          for s in __wrap_esp_psram_impl_enable __wrap_esp_psram_extram_test; do
+            grep -q " T $s\$" <<<"$syms" || { echo "$s not linked into zrh-zbbp"; exit 1; }
+          done
           CHIP=esp32 FLASH_SIZE=4MB FLASH_FREQ=40m MIN_REV_FULL=300 MAX_APP_BYTES=2949120 tools/make-app-image.sh release target/zrh-zbbp-app.bin zrh-zbbp
           esptool --chip esp32 image-info target/zrh-zbbp-app.bin | grep -q "App version: zrh-zbbp-[0-9]"
           TARGET_DIR=target-safeboot-zbbp CHIP=esp32 FLASH_SIZE=4MB FLASH_FREQ=40m MAX_APP_BYTES=917504 tools/make-app-image.sh release target/zrh-safeboot-zbbp.bin zrh-safeboot

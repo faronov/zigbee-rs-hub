@@ -188,9 +188,18 @@ pub fn install(parts: EthParts, sys_loop: EspSystemEventLoop) -> Result<Driver, 
         )?;
         let conf = NetifConfiguration { route_priority: ROUTE_PRIORITY, ..NetifConfiguration::eth_default_client() };
         let mut eth = Driver::attach(driver, EspNetif::new_with_conf(&conf)?)?;
+        // The DHCP client sends the hub's name (`zrh-<board>-xxxx`).
+        zrh_espapp::names::set_hostname(eth.netif.handle());
         eth.driver.start()?;
         Ok(eth)
     })()
+}
+
+/// The interface's address and prefix length while it has one (the
+/// hub's `.local` name answers there: `zrh_espapp::names`).
+pub fn iface(eth: &Driver) -> Option<zrh_espapp::names::Iface> {
+    let i = eth.netif().get_ip_info().ok().filter(|_| eth.is_up())?;
+    Some((i.ip.octets(), i.subnet.mask.0))
 }
 
 /// The link state: text (`up 192.0.2.10`, `link up, waiting for DHCP`,

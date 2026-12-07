@@ -10,10 +10,20 @@
 //! has not been up during the boot: a hub that had a network keeps its
 //! radio quiet when the link drops (a restart without a network brings the
 //! access point back). It closes [`LINGER_MS`] after an interface got an
-//! address (the page shows the new address meanwhile), or at once when the
-//! owner chose Ethernet only. Without PSRAM it never opens next to a
-//! running Ethernet interface: the firmware asks only while Ethernet has no
-//! address and closes it with the Wi-Fi driver when Ethernet comes back.
+//! address, [`LINGER_CHANGED_MS`] when the page's Wi-Fi change brought it
+//! (the page shows the new address meanwhile: [`ApPolicy::closes_in`]), or
+//! at once when the owner chose Ethernet only. Without PSRAM it never opens
+//! next to a running Ethernet interface: the firmware asks only while
+//! Ethernet has no address and closes it with the Wi-Fi driver when
+//! Ethernet comes back.
+//!
+//! **Captive portal.** While it runs, every DNS name is the access point's
+//! address (`crate::dns::captive_reply`) and every HTTP request through it
+//! that is not the page's goes to the page ([`probe`] names the phones'
+//! connectivity checks): the phone shows its "sign in to network"
+//! notification and opens the page itself. No DHCP option 114 (RFC 8910):
+//! its Captive Portal API must be HTTPS (RFC 8908), which the images
+//! without TLS cannot serve, and phones ignore an `http://` one.
 //!
 //! **Proof.** The access point is open (no password): anyone in range may
 //! join it and read what crosses it, the page's requests and the Wi-Fi
@@ -41,6 +51,9 @@ pub const OPEN_AFTER_MS: u64 = 30_000;
 pub const OPEN_AFTER_CONFIGURED_MS: u64 = 120_000;
 /// The access point stays this long after an interface got an address.
 pub const LINGER_MS: u64 = 60_000;
+/// ... this long when the page's Wi-Fi change brought it: the page shows
+/// the hub's new address meanwhile.
+pub const LINGER_CHANGED_MS: u64 = 120_000;
 /// A page's change waits this long for the confirmation (and two
 /// requests void every change for this long).
 pub const PRESS_WINDOW_MS: u64 = 120_000;
@@ -85,6 +98,8 @@ pub struct ApPolicy {
     was_up: bool,
     /// Some interface has had an address since.
     up_since: Option<u64>,
+    /// The page's change was applied while it was open.
+    changed: bool,
 }
 
 impl ApPolicy {
@@ -108,6 +123,24 @@ impl ApPolicy {
     /// could not open it (no memory): the next tick may open it again.
     pub fn mark_closed(&mut self) {
         self.open = false;
+        self.changed = false;
+    }
+
+    /// The page's change (Wi-Fi credentials) was applied: once the hub has
+    /// an address the access point stays [`LINGER_CHANGED_MS`].
+    pub fn page_change(&mut self) {
+        self.changed = self.open;
+    }
+
+    fn linger(&self) -> u64 {
+        if self.changed { LINGER_CHANGED_MS } else { LINGER_MS }
+    }
+
+    /// Ms until the open access point closes (an interface has an
+    /// address), else None.
+    pub fn closes_in(&self, now_ms: u64) -> Option<u64> {
+        let since = self.up_since.filter(|_| self.open && !self.off)?;
+        Some((since + self.linger()).saturating_sub(now_ms))
     }
 
     /// One step, `now_ms` since boot: what to do now.
@@ -115,8 +148,8 @@ impl ApPolicy {
         if net.up() {
             self.was_up = true;
             let since = *self.up_since.get_or_insert(now_ms);
-            if self.open && (self.off || now_ms.saturating_sub(since) >= LINGER_MS) {
-                self.open = false;
+            if self.open && (self.off || now_ms.saturating_sub(since) >= self.linger()) {
+                self.mark_closed();
                 return ApAction::Close;
             }
             return ApAction::Keep;
@@ -124,7 +157,7 @@ impl ApPolicy {
         self.up_since = None;
         if self.off {
             if self.open {
-                self.open = false;
+                self.mark_closed();
                 return ApAction::Close;
             }
             return ApAction::Keep;
@@ -266,6 +299,13 @@ impl<C: PartialEq> Proof<C> {
         self.pending.as_ref().map(|(_, c, _)| c)
     }
 
+    /// Ms left for `peer`'s waiting change.
+    pub fn left_ms(&mut self, now_ms: u64, peer: Peer) -> Option<u64> {
+        self.expire(now_ms);
+        let (p, _, asked) = self.pending.as_ref()?;
+        (*p == peer).then(|| (asked + PRESS_WINDOW_MS).saturating_sub(now_ms))
+    }
+
     /// Whether a page waits for a confirmation (or two void each other).
     pub fn waiting(&mut self, now_ms: u64) -> bool {
         self.expire(now_ms);
@@ -282,6 +322,15 @@ impl<C: PartialEq> Proof<C> {
             None if self.done.is_some_and(|(p, _)| p == peer) => ProofState::Done,
             None => ProofState::None,
         }
+    }
+
+    /// The hold came while another request waited for it too (the link
+    /// button's, `crate::link`): neither counts; the waiting change is
+    /// voided and none counts for a window.
+    pub fn void(&mut self, now_ms: u64) {
+        self.expire(now_ms);
+        self.pending = None;
+        self.void_until = Some(now_ms + PRESS_WINDOW_MS);
     }
 
     /// Forget everything (the access point closed).
@@ -361,6 +410,67 @@ impl ScanLimit {
 /// crosses the open access point.
 pub const POST_ROUTES: [&str; 2] = ["/setup/confirm", "/setup/scan"];
 
+/// Whose connectivity check a request through the access point is: the
+/// operating systems' probes, by path (and host where the path is
+/// generic). The firmware sends every request through the access point
+/// that is not the page's to the page (a `302`): a probe that expects
+/// `204` or a known body then makes the phone show its sign-in
+/// notification, which opens the page. Named in the log once per system
+/// while the access point is open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Probe {
+    /// Android, ChromeOS: `/generate_204`, `/gen_204`
+    /// (`connectivitycheck.gstatic.com`, `clients3.google.com`, …).
+    Android,
+    /// iOS, macOS: `/hotspot-detect.html` (`captive.apple.com`),
+    /// `/library/test/success.html`.
+    Apple,
+    /// Windows: `/connecttest.txt` (`www.msftconnecttest.com`),
+    /// `/ncsi.txt` (`www.msftncsi.com`), and the page it opens then,
+    /// `/redirect`.
+    Windows,
+    /// Firefox: `/canonical.html`, `/success.txt`
+    /// (`detectportal.firefox.com`).
+    Firefox,
+    /// NetworkManager: `/check_network_status.txt` (`nmcheck.gnome.org`),
+    /// `connectivity-check.ubuntu.com`.
+    Linux,
+}
+
+impl Probe {
+    /// Its name for the log.
+    pub fn name(self) -> &'static str {
+        match self {
+            Probe::Android => "Android",
+            Probe::Apple => "Apple",
+            Probe::Windows => "Windows",
+            Probe::Firefox => "Firefox",
+            Probe::Linux => "Linux (NetworkManager)",
+        }
+    }
+}
+
+/// The probe a request for `path` (its query string ignored) with the
+/// `Host` header `host` (a port ignored) is, if it is one ([`Probe`]).
+pub fn probe(host: &str, path: &str) -> Option<Probe> {
+    let host = host.split(':').next().unwrap_or("");
+    let path = path.split('?').next().unwrap_or("");
+    let on = |suffix: &str| {
+        host.len() >= suffix.len() && host.as_bytes()[host.len() - suffix.len()..].eq_ignore_ascii_case(suffix.as_bytes())
+    };
+    match path {
+        "/generate_204" | "/gen_204" => Some(Probe::Android),
+        "/hotspot-detect.html" | "/library/test/success.html" => Some(Probe::Apple),
+        "/connecttest.txt" | "/ncsi.txt" => Some(Probe::Windows),
+        "/redirect" if on("msftconnecttest.com") => Some(Probe::Windows),
+        "/canonical.html" | "/success.txt" => Some(Probe::Firefox),
+        "/check_network_status.txt" => Some(Probe::Linux),
+        "/" if on("captive.apple.com") => Some(Probe::Apple),
+        "/" if on("connectivity-check.ubuntu.com") => Some(Probe::Linux),
+        _ => None,
+    }
+}
+
 /// The access point's name: `zrh-<board id>-XXXX`, the last two bytes of
 /// its MAC in hex (at most 32 bytes, an SSID's limit).
 pub fn ap_ssid<'a>(board_id: &str, mac: [u8; 6], out: &'a mut [u8; 32]) -> &'a str {
@@ -406,6 +516,24 @@ mod tests {
         assert!(!p.is_open());
         // The Wi-Fi drops later: no access point this boot.
         assert_eq!(run(&mut p, 300, 1000, |_| net(false, false, true)), []);
+    }
+
+    /// The page's Wi-Fi change: the access point stays two minutes after
+    /// the station's address, and says when it closes.
+    #[test]
+    fn a_page_change_keeps_it_two_minutes() {
+        let mut p = ApPolicy::new(false);
+        assert_eq!(run(&mut p, 0, 40, |_| net(false, false, false)), [(30, ApAction::Open)]);
+        assert_eq!(p.closes_in(40 * S), None, "no address yet");
+        p.page_change();
+        assert_eq!(run(&mut p, 40, 50, |t| net(false, t >= 45, true)), []);
+        assert_eq!(p.closes_in(50 * S), Some(115 * S));
+        assert_eq!(run(&mut p, 50, 300, |_| net(false, true, true)), [(165, ApAction::Close)]);
+        assert_eq!(p.closes_in(170 * S), None);
+        // A change asked while closed counts for nothing.
+        let mut p = ApPolicy::new(false);
+        p.page_change();
+        assert_eq!(run(&mut p, 0, 400, |t| net(false, t >= 130, true)), [(120, ApAction::Open), (190, ApAction::Close)]);
     }
 
     #[test]
@@ -457,6 +585,7 @@ mod tests {
         assert_eq!(p.state(0, A), ProofState::None);
         assert_eq!(p.press(0, 0), None, "a confirmation with no page waiting applies nothing");
         assert_eq!(p.request(1000, A, HOME), ProofState::Waiting);
+        assert_eq!((p.left_ms(31_000, A), p.left_ms(31_000, B)), (Some(PRESS_WINDOW_MS - 30_000), None));
         assert!(p.waiting(2000));
         assert_eq!(p.pending(2000), Some(&HOME));
         // The page polls; asking the same again changes nothing.
@@ -531,6 +660,12 @@ mod tests {
         assert_eq!(p.press(3000, 0), None);
         p.reset();
         assert!(!p.waiting(0));
+        // A hold that another request (the link button's) waited for too.
+        p.request(0, A, HOME);
+        p.void(1000);
+        assert_eq!(p.state(1000, A), ProofState::Conflict);
+        assert_eq!(p.press(2000, 0), None);
+        assert_eq!(p.request(1000 + PRESS_WINDOW_MS, A, HOME), ProofState::Waiting);
     }
 
     /// A short press is permit join whatever the setup page does: only a
@@ -555,6 +690,32 @@ mod tests {
         assert_eq!(l.allow(2000), Err(SCAN_EVERY_MS - 1000));
         assert_eq!(l.allow(1000 + SCAN_EVERY_MS - 1), Err(1));
         assert_eq!(l.allow(1000 + SCAN_EVERY_MS), Ok(()));
+    }
+
+    /// The systems' connectivity checks, by path and host; anything else
+    /// is not one (and is sent to the page all the same).
+    #[test]
+    fn connectivity_checks_are_named() {
+        for (host, path, p) in [
+            ("connectivitycheck.gstatic.com", "/generate_204", Probe::Android),
+            ("clients3.google.com", "/generate_204?x=1", Probe::Android),
+            ("www.google.com", "/gen_204", Probe::Android),
+            ("captive.apple.com", "/hotspot-detect.html", Probe::Apple),
+            ("Captive.Apple.com", "/", Probe::Apple),
+            ("www.apple.com", "/library/test/success.html", Probe::Apple),
+            ("www.msftconnecttest.com", "/connecttest.txt", Probe::Windows),
+            ("www.msftncsi.com:80", "/ncsi.txt", Probe::Windows),
+            ("www.msftconnecttest.com", "/redirect", Probe::Windows),
+            ("detectportal.firefox.com", "/canonical.html", Probe::Firefox),
+            ("detectportal.firefox.com", "/success.txt", Probe::Firefox),
+            ("nmcheck.gnome.org", "/check_network_status.txt", Probe::Linux),
+            ("connectivity-check.ubuntu.com", "/", Probe::Linux),
+        ] {
+            assert_eq!(probe(host, path), Some(p), "{host}{path}");
+        }
+        for (host, path) in [("192.168.71.1", "/"), ("example.com", "/redirect"), ("apple.com.evil", "/"), ("192.168.71.1", "/favicon.ico")] {
+            assert_eq!(probe(host, path), None, "{host}{path}");
+        }
     }
 
     /// No request of the page returns the API token.

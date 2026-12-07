@@ -14,6 +14,10 @@
 #   a `Box<dyn FnOnce>` (from `zrh_gateway::hub::start_app`), one per
 #   backend the image links: EZSP's and ZNP's start their worker and a
 #   watchdog, ZRHP's subscribes to the host core;
+# - the network thread (`net::NET_STACK`, firmware/gateway/src/net.rs):
+#   Ethernet, the Wi-Fi station and the setup access point, and between
+#   its turns the captive DNS and the hub's mDNS name (`zrh_espapp::names`,
+#   no task of their own);
 # - the application thread (`hub_app::app::app_thread`), with the
 #   `app_stack` of the resource profile the image runs its app with
 #   (crates/hub-core/src/resources.rs): `psram` (zrh-donglem, zrh-zbbp:
@@ -46,6 +50,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 profile=${3:-}
 main=$(sed -n 's/^CONFIG_ESP_MAIN_TASK_STACK_SIZE=\([0-9]*\)$/\1/p' "$here/../firmware/gateway/sdkconfig.defaults")
 start=$(sed -n 's/^pub const START_STACK: usize = \([0-9]*\) \* 1024;$/\1/p' "$here/../firmware/gateway/src/hub.rs")
+net=$(sed -n 's/^pub const NET_STACK: usize = \([0-9]*\) \* 1024;$/\1/p' "$here/../firmware/gateway/src/net.rs")
 znp=$(sed -n 's/^pub const ZNP_WORKER_STACK: usize = \([0-9]*\) \* 1024;$/\1/p' "$here/../firmware/gateway/src/hub.rs")
 ezsp=$(sed -n 's/^ *worker_stack: \([0-9]*\) \* 1024,$/\1/p' "$here/../crates/hub-ezsp/src/coord/mod.rs")
 # The profile's `app_stack` (a profile without one has its base's: `..Self::X`).
@@ -71,8 +76,8 @@ def app_stack(name):
 print(app_stack(const) or "" if const else "")
 PY
 )
-if [ -z "$main" ] || [ -z "$start" ] || [ -z "$znp" ] || [ -z "$ezsp" ] || [ -z "$app" ]; then
-  echo "main task stack ($main), START_STACK ($start), the ZNP ($znp) or EZSP ($ezsp) worker's or the app stack of profile '$profile' ($app) not found"
+if [ -z "$main" ] || [ -z "$start" ] || [ -z "$net" ] || [ -z "$znp" ] || [ -z "$ezsp" ] || [ -z "$app" ]; then
+  echo "main task stack ($main), START_STACK ($start), NET_STACK ($net), the ZNP ($znp) or EZSP ($ezsp) worker's or the app stack of profile '$profile' ($app) not found"
   echo "usage: $0 <xtensa objdump> <elf> <psram|no-psram|lite>"
   exit 2
 fi
@@ -86,6 +91,7 @@ znp_in='ZnpCoordinator as hub_coord::coord::Coordinator'
 python3 "$here/stack-check.py" "$1" "$2" "${@:4}" \
   --task "main=$main:main_task" \
   --task "hub-start=$((start * 1024)):zrh_gateway::hub::start_thread" \
+  --task "net=$((net * 1024)):zrh_gateway::net::net_thread" \
   --task "hub-app=$app/4096:hub_app::app::app_thread" \
   --task-if "$znp_in" "znp-worker=$((znp * 1024))/4096:hub_znp::coord::worker::Worker<T,C>::run" \
   --task-if "$ezsp_in" "ezsp-worker=$((ezsp * 1024))/4096:hub_ezsp::coord::worker::Worker<T,C>::run" \

@@ -283,15 +283,36 @@ the station starts after 10 s without an Ethernet address and only with
 68 KiB of internal heap free, and stops once Ethernet has had an address
 for 5 s: one interface at a time ([lite-edition.md](lite-edition.md#network-ethernet-or-wi-fi)).
 Without either, 30 s after boot the hub opens the setup access point
-`zrh-avatto-gw90-XXXX`: join it, open `http://192.168.71.1/`, pick the
-network, hold the button 3–10 s when the page asks (a short press opens
-joining), or choose **Ethernet only**. The access point is open: do it
-close to the gateway and briefly. The API token is never shown there.
+`zrh-avatto-gw90-XXXX`: join it (the phone offers to sign in to the
+network and opens the page; else open `http://192.168.71.1/`), pick the
+network, hold the button 3–10 s when the page asks, until the blue LED
+blinks fast, then release it (a short press opens joining), or choose
+**Ethernet only**. The page then shows the hub's address on your network
+and `http://zrh-avatto-gw90-xxxx.local/` (the console prints them too),
+and the setup network closes two minutes later. The access point is
+open: do it close to the gateway and briefly. The API token is never
+shown there.
 
-Open `http://<address>/`, enter the token; the network Z-Stack already has
+Open `http://<address>/` and enter the token: `token` on the console, or
+**Get the token with the hub's button** on that page (the button held
+3–10 s within a minute). The network Z-Stack already has
 comes up on its own. Settings › Migration imports a Z2M/ZHA backup (names
 and settings of the devices); add the hub to Home Assistant (the
 zigbee-rs-hub integration, same address and token).
+
+**What the LED says.** The blue LED (`LED_PWR` in the stock firmware)
+is the hub's state, not a power light
+([lite-edition.md](lite-edition.md#led-and-button)): on with a network
+and a Zigbee network; on with a short gap every 2 s without a Zigbee
+network yet; **a short flash every 2 s: no network** (no Ethernet
+address, the Wi-Fi station not connected: it tries again every 10 s;
+after the hub had a network in this boot no setup access point opens
+until a restart); blinking at 1 Hz: joining open; **blinking fast (4 Hz)
+without a press: the radio does not answer** (no ZNP session for 30 s)
+or the hub did not start. A restart shows in the console's first line
+(`reset: power-on`, `panic`, `task_watchdog`, `brownout`, …) and a crash
+in the web UI's crash report. If it drops off the network: the console's
+`net` and `hub`, and the log since the last good minute, tell which.
 
 ### Only the app installed (the stock firmware's update page)
 

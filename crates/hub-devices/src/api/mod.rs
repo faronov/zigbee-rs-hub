@@ -207,6 +207,8 @@ pub struct ApiServer {
     seq: u64,
     /// Fields the application adds to `hub/info` (coordinator IEEE, NCP).
     info: serde_json::Map<String, J>,
+    /// `auth_required`'s `link` (the hub's link button), if it has one.
+    link: Option<J>,
 }
 
 fn b64(s: &str) -> Result<Vec<u8>, ApiError> {
@@ -292,7 +294,15 @@ impl ApiServer {
             next_session: 1,
             seq: 0,
             info: serde_json::Map::new(),
+            link: None,
         }
+    }
+
+    /// The hub's link button as `auth_required` announces it (API 1.12:
+    /// `press`, `window_s`; `hub/link/start`, which the application
+    /// answers), or none.
+    pub fn set_link(&mut self, link: Option<J>) {
+        self.link = link;
     }
 
     /// A new connection; returns its ID and the `auth_required` frame.
@@ -310,6 +320,7 @@ impl ApiServer {
         ServerMessage::AuthRequired {
             hub: self.hub_name.clone(),
             api_version: API_VERSION.into(),
+            link: self.link.clone(),
         }
         .to_text()
     }

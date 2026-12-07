@@ -16,11 +16,18 @@
 //! - **The setup access point** (`hub_core::setup`, `zrh_espapp::setup`):
 //!   when no interface has had an address since boot for 30 s (2 min with
 //!   Wi-Fi credentials stored), an open access point `zrh-<board>-XXXX`
-//!   with the setup page (Wi-Fi, Ethernet only, the API token after a press
-//!   of the button); next to the station when it has credentials (the
-//!   station keeps trying, more rarely). It closes a minute after an
-//!   interface got an address, or for good with Ethernet only (setting
-//!   `setup_ap` = `off`, console `setup off`; `setup on` undoes it).
+//!   with the setup page (Wi-Fi or Ethernet only, each after a hold of the
+//!   button; never the API token) and a captive portal (every name its
+//!   address: the phone offers to sign in); next to the station when it
+//!   has credentials (the station keeps trying, more rarely). It closes a
+//!   minute after an interface got an address (two after the page's Wi-Fi
+//!   change: the page shows the new address meanwhile), or for good with
+//!   Ethernet only (setting `setup_ap` = `off`, console `setup off`;
+//!   `setup on` undoes it).
+//! - Between its turns the thread answers DNS (`zrh_espapp::names`): the
+//!   access point's captive DNS, and the hub's `zrh-<board>-xxxx.local`
+//!   by mDNS on the interfaces with an address (also the DHCP clients'
+//!   host name).
 //!
 //! **Without PSRAM** (the no-PSRAM profile, the lite edition) Ethernet and
 //! Wi-Fi run one at a time: the Wi-Fi driver would not fit next to the hub
@@ -47,6 +54,7 @@ use std::time::{Duration, Instant};
 use embedded_svc::wifi::{AuthMethod, ClientConfiguration, Configuration};
 use esp_idf_svc::eventloop::EspSystemEventLoop;
 use esp_idf_svc::hal::modem::Modem;
+use esp_idf_svc::handle::RawHandle;
 use esp_idf_svc::sys::{EspError, esp};
 use esp_idf_svc::wifi::EspWifi;
 use hub_core::setup::{ApAction, ApPolicy, Net};
@@ -55,6 +63,8 @@ use serde_json::{Value as J, json};
 
 use crate::settings;
 
+/// The network thread's stack (`tools/check-gateway-stacks.sh` reads it).
+pub const NET_STACK: usize = 6 * 1024;
 /// Ethernet without an address this long starts the Wi-Fi station.
 pub const FALLBACK_AFTER: Duration = Duration::from_secs(10);
 /// Without PSRAM: Ethernet with an address this long stops the Wi-Fi.
@@ -244,51 +254,70 @@ fn run(parts: NetParts, sys_loop: EspSystemEventLoop) {
         on
     });
     let modem = parts.modem;
+    zrh_espapp::names::init(crate::board().id);
     WIFI_OFF.store(settings::get("wifi").as_deref() == Some("off"), Ordering::Relaxed);
     SETUP_OFF.store(settings::get("setup_ap").as_deref() == Some("off"), Ordering::Relaxed);
-    let spawned = hub_coord::thread::spawn("net", 6144, move || {
-        #[cfg(esp32)]
-        let eth = eth.and_then(|p| match crate::eth::install(p, sys_loop.clone()) {
-            Ok(d) => {
-                info!("ethernet started; {}", crate::esp::memory_report());
-                Some(d)
-            }
-            Err(e) => {
-                warn!("ethernet: {e}");
-                update(|s| s.eth = format!("error: {e}"));
-                None
-            }
-        });
-        #[cfg(not(esp32))]
-        let eth: Option<()> = None;
-        // The modem is the Wi-Fi driver's whenever it runs (one at a time).
-        std::mem::forget(modem);
-        let creds = settings::get("wifi_ssid").map(|s| (s, settings::get("wifi_pass").unwrap_or_default()));
-        let mut n = Network {
-            has_eth: eth.is_some(),
-            creds,
-            // Images without soft-AP support (the SLZB-06's no-PSRAM
-            // profile: Ethernet only) never open it.
-            no_ap: !zrh_espapp::setup::available() || cfg!(not(esp_idf_esp_wifi_softap_support)),
-            ap: ApPolicy::new(SETUP_OFF.load(Ordering::Relaxed)),
-            ap_ssid: zrh_espapp::setup::ssid(crate::board().id),
-            ..Network::default()
-        };
-        if n.has_eth {
-            update(|s| s.wifi = "standby (waiting for Ethernet)".into());
-        }
-        loop {
-            #[cfg(esp32)]
-            if let Some(d) = &eth {
-                n.ethernet(crate::eth::state(d));
-            }
-            n.tick(&sys_loop);
-            std::thread::sleep(Duration::from_millis(500));
-        }
-    });
+    #[cfg(not(esp32))]
+    let eth: Option<()> = None;
+    let spawned = hub_coord::thread::spawn("net", NET_STACK, move || net_thread(eth, modem, sys_loop));
     if let Err(e) = spawned {
         warn!("network thread: {e}");
         update(|s| s.wifi = format!("thread: {e}"));
+    }
+}
+
+#[cfg(esp32)]
+type EthIn = Option<crate::eth::EthParts>;
+#[cfg(not(esp32))]
+type EthIn = Option<()>;
+
+/// The network thread's body, named (not inlined into its closure):
+/// `tools/check-gateway-stacks.sh` checks its deepest path, the DNS
+/// answered between its turns included, against [`NET_STACK`].
+#[inline(never)]
+fn net_thread(eth: EthIn, modem: Modem<'static>, sys_loop: EspSystemEventLoop) -> ! {
+    #[cfg(esp32)]
+    let eth = eth.and_then(|p| match crate::eth::install(p, sys_loop.clone()) {
+        Ok(d) => {
+            info!("ethernet started; {}", crate::esp::memory_report());
+            Some(d)
+        }
+        Err(e) => {
+            warn!("ethernet: {e}");
+            update(|s| s.eth = format!("error: {e}"));
+            None
+        }
+    });
+    // The modem is the Wi-Fi driver's whenever it runs (one at a time).
+    std::mem::forget(modem);
+    let creds = settings::get("wifi_ssid").map(|s| (s, settings::get("wifi_pass").unwrap_or_default()));
+    let mut n = Network {
+        has_eth: eth.is_some(),
+        creds,
+        // Images without soft-AP support (the SLZB-06's no-PSRAM
+        // profile: Ethernet only) never open it.
+        no_ap: !zrh_espapp::setup::available() || cfg!(not(esp_idf_esp_wifi_softap_support)),
+        ap: ApPolicy::new(SETUP_OFF.load(Ordering::Relaxed)),
+        ap_ssid: zrh_espapp::setup::ssid(crate::board().id),
+        ..Network::default()
+    };
+    if n.has_eth {
+        update(|s| s.wifi = "standby (waiting for Ethernet)".into());
+    }
+    loop {
+        #[cfg(esp32)]
+        if let Some(d) = &eth {
+            n.ethernet(crate::eth::state(d));
+        }
+        n.tick(&sys_loop);
+        // The hub's `.local` name where it has an address.
+        #[cfg(esp32)]
+        let mut lan: Vec<zrh_espapp::names::Iface> = eth.as_ref().and_then(crate::eth::iface).into_iter().collect();
+        #[cfg(not(esp32))]
+        let mut lan: Vec<zrh_espapp::names::Iface> = Vec::new();
+        lan.extend(n.radio.as_ref().filter(|r| r.up).and_then(|r| r.wifi.sta_netif().get_ip_info().ok()).map(|i| (i.ip.octets(), i.subnet.mask.0)));
+        zrh_espapp::names::lan(&lan);
+        zrh_espapp::names::wait(Duration::from_millis(500));
     }
 }
 
@@ -347,6 +376,9 @@ impl Network {
             let rank = |t: &str| if t.starts_with("up") { 2 } else if t.starts_with("link up") { 1 } else { 0 };
             let level = if !self.eth_text.is_empty() && rank(&text) < rank(&self.eth_text) { log::Level::Warn } else { log::Level::Info };
             log::log!(level, "ethernet: {text}");
+            if up && !self.eth_text.starts_with("up") {
+                online("Ethernet", &ip);
+            }
             self.eth_text = text.clone();
             update(|s| {
                 s.eth = text;
@@ -402,7 +434,9 @@ impl Network {
     }
 
     fn tick(&mut self, sys_loop: &EspSystemEventLoop) {
-        zrh_espapp::setup::apply_confirmed();
+        if zrh_espapp::setup::apply_confirmed() {
+            self.ap.page_change();
+        }
         if let Some(creds) = SWITCH.lock().unwrap().take() {
             // From the settings: the next start now.
             self.wait_until = None;
@@ -454,6 +488,7 @@ impl Network {
             ApAction::Close => self.close_ap(),
             ApAction::Keep => {}
         }
+        zrh_espapp::setup::closes_in(self.ap.closes_in(now_ms()));
         self.scan();
         if self.radio.as_ref().is_none_or(|r| r.ssid.is_none()) {
             self.start_station(sys_loop, off);
@@ -470,6 +505,9 @@ impl Network {
                 s.wifi_ip = ip.clone();
             });
             self.wifi_state(if up { format!("up {ip}") } else { "disconnected".into() });
+            if up {
+                online(&format!("Wi-Fi {ssid:?}"), &ip);
+            }
             return;
         }
         let retry = if r.ap { CONNECT_RETRY_AP } else { CONNECT_RETRY };
@@ -666,6 +704,18 @@ impl Network {
     }
 }
 
+/// The console's line when an interface got its address: where the web UI
+/// is (a warning while the setup access point is open: the owner sets the
+/// hub up and needs it).
+fn online(via: &str, ip: &str) {
+    let name = zrh_espapp::names::url().map(|u| format!(" or {u}")).unwrap_or_default();
+    if zrh_espapp::setup::is_open() {
+        warn!("setup: the hub is on {via} at http://{ip}/{name}: join that network and open it (the setup access point closes soon)");
+    } else {
+        info!("network: the hub is at http://{ip}/{name} ({via})");
+    }
+}
+
 /// The access point's address.
 #[cfg(esp_idf_esp_wifi_softap_support)]
 fn ap_ip(w: &EspWifi<'static>) -> Option<std::net::Ipv4Addr> {
@@ -703,7 +753,9 @@ fn driver(sys_loop: &EspSystemEventLoop, conf: &Configuration, connect: bool) ->
         // One driver at a time: the previous one was dropped (de-initialised)
         // before this one.
         let modem = unsafe { Modem::steal() };
-        let mut wifi = EspWifi::new(modem, sys_loop.clone(), None)?;
+        let mut wifi = zrh_espapp::setup::wifi(modem, sys_loop.clone(), None)?;
+        // The DHCP client sends the hub's name (`zrh-<board>-xxxx`).
+        zrh_espapp::names::set_hostname(wifi.sta_netif().handle());
         wifi.set_configuration(conf)?;
         wifi.start()?;
         // Mains powered: modem sleep (the default) holds frames to the hub

@@ -259,21 +259,52 @@ for the lite image only):
 
 **Setup access point.** With no address on any interface for 30 s after
 boot (2 min with Wi-Fi credentials stored) the hub opens an open access
-point `zrh-hmg01-plus-XXXX` with a setup page at `http://192.168.71.1/`
+point `zrh-hmg01-plus-XXXX` (`zrh-avatto-gw90-XXXX`,
+`zrh-zbbridge-pro-XXXX`) with a setup page at `http://192.168.71.1/`
 (Wi-Fi network and password, **Ethernet only**; the change waits with
 the page's request for a confirmation on the hub, which applies exactly
 it: the button held 3–10 s, or `setup confirm` on the console; never the
 API token: the access point is open, and what crosses
-it, the Wi-Fi password included, can be read nearby). It runs on the
+it, the Wi-Fi password included, can be read nearby). It is a **captive
+portal**: the phone shows "sign in to network" and opens the page itself
+(every DNS name is the access point's address while it runs, answered by
+the network thread between its turns, no task of its own; the phones'
+connectivity checks get a `302` to the page; no DHCP option 114, whose
+API must be HTTPS). While a change waits the page says which button to
+hold, what the LED does and how long is left. After a Wi-Fi change it
+shows where the hub is then: `http://<address>/` (copy button) and
+`http://zrh-<board>-xxxx.local/`, also after the access point is gone;
+the access point stays two minutes after the station's address for it
+(Android may switch back to mobile data or the home network meanwhile:
+join the setup network again to read it), and the console prints the
+address (`setup: the hub is on Wi-Fi "…" at http://…/`). It runs on the
 Wi-Fi fallback's driver (`CONFIG_ESP_WIFI_SOFTAP_SUPPORT`, off in the
 no-PSRAM profile, is on in the lite images), so it obeys the same rules:
 only while Ethernet has no address, only with the 68 KiB free, gone with
 the driver once Ethernet has had an address for 5 s; with credentials the
 station joins it on the same driver and keeps trying every 30 s. It
-closes a minute after an interface got an address, and never opens again
-in that boot once one had. `setup off` (Ethernet only) keeps it closed;
+closes a minute after an interface got an address (two after the page's
+Wi-Fi change), and never opens again in that boot once one had: a hub
+whose Wi-Fi drops later keeps trying the station, without an access
+point, until a restart. `setup off` (Ethernet only) keeps it closed;
 `setup` on the console says where it stands. Details:
 [README](../README.md#setup-without-a-network).
+
+**The hub's name.** On the LAN the hub answers multicast DNS as
+`zrh-<board>-xxxx.local` (the setup access point's SSID in lower case)
+with its web UI as the `_http._tcp` service, and its DHCP clients send
+the same host name (routers list it). One UDP socket, the group joined on
+the interface with an address, answered by the network thread between
+its turns: no task, no ESP-IDF mDNS component.
+
+**API token without the console.** The web UI's token prompt on the LAN
+has **Get the token with the hub's button** (`hub/link/start`, API 1.12):
+hold the button 3–10 s within a minute (the LED blinks fast once held
+long enough) and the page gets the token; `link confirm` on the console
+does the same. Never through the setup access point, and only for a
+client on the hub's own subnet, a browser there only from the hub's own
+page ([README](../README.md#setup-without-a-network)): from another
+subnet or VLAN read the token on the console.
 
 **Improv Serial.** The console answers Improv Serial (115 200 Bd, the
 CH340C's port): the web flasher's *Connect to Wi-Fi* right after a USB
@@ -437,13 +468,23 @@ MTDI strap, is left alone):
 | blinking (1 Hz) | joining open |
 | blinking fast (4 Hz) | the NCP does not answer, or the hub did not start |
 | on while pressed | the button |
-| blinking fast while held | held 3–10 s while the setup page waits: release to confirm (then on for a second) |
+| blinking fast while held | held 3–10 s while the setup page or a request for the API token waits: release to confirm (then on for a second) |
 
 The button (GPIO35, pulled up on the board: the pad has no internal
 pull-up): a short press (under 3 s) always opens joining for 180 s; held
-3–10 s it confirms the setup access point's page's change (only then, and
-never instead of permit join); held while the gateway starts, it ignores
-stored board overrides for that boot.
+3–10 s it confirms the setup access point's page's change, or gives the
+API token to the LAN client that asked for it with the link button (only
+then, never instead of permit join; with both waiting, neither); held
+while the gateway starts, it ignores stored board overrides for that
+boot.
+
+The LED says what the hub sees, not whether it has power: a short flash
+every 2 s after it had a network means the network is gone (Ethernet
+unplugged, the Wi-Fi station disconnected: it tries again every 10 s);
+blinking fast (4 Hz) without a press means the radio stopped answering
+(30 s without a session) or the hub did not start. A restart shows in
+the console's first line (`reset: …`) and, after a crash, in the web UI's
+crash report (`hub/crash`).
 
 The Zigbee Bridge Pro shows the same patterns on its blue LED (GPIO2, on
 when low; the green one on GPIO21 stays off), its button S1 (GPIO27) does

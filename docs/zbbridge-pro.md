@@ -102,7 +102,7 @@ Tasmota index × 32 plus the instance. The host test
 | LED, not driven | GPIO21, green (Zigbee), on when low | template: Led_i 1 (320) |
 | Button S1 | GPIO27, pressed = low, internal pull-up on | template: Button 1 (32) |
 | Buzzer | GPIO4, passive: held low from the first instructions, never sounded | template: Buzzer (480); "will need PWM" (#14419) |
-| PSRAM | chip select GPIO18, clock GPIO5 (`firmware/zbbp/sdkconfig.defaults`); reserved, like flash GPIO6–11 | Tasmota `platformio_tasmota_env32.ini`, env `tasmota32-zbbrdgpro`; #14419: "PSRAM CS: GPIO18 - PSRAM CLK: GPIO5 … GPIO 16/17 seem not connected" |
+| PSRAM | chip select GPIO18, clock GPIO5 (`firmware/zbbp/sdkconfig.defaults`); reserved, like flash GPIO6–11. The updater holds the chip select high and the clock low ([Known issues](#known-issues)) | Tasmota `platformio_tasmota_env32.ini`, env `tasmota32-zbbrdgpro`; #14419: "PSRAM CS: GPIO18 - PSRAM CLK: GPIO5 … GPIO 16/17 seem not connected" |
 | RTC, not driven | a DS1302-type 3-wire RTC with a coin cell: CE GPIO14, SCLK GPIO25, I/O GPIO26 (Tasmota names GPIO25/26 "I2C SDA/SCL"; it is not I2C) | template (I2C SDA 640, SCL 608, User on GPIO13/14/33); #14419 (PCB reading) |
 | Console | UART0 (GPIO1/GPIO3) on header J3, 115 200 Bd | |
 
@@ -336,7 +336,8 @@ few hundred mA, and the board resets the moment Wi-Fi starts
 (POWERON_RESET)`; the updater, which starts Wi-Fi too, resets the same
 way). After six such resets in a row the updater starts instead of the
 hub; on micro-USB power it boots the hub again after 10 minutes without a
-client, or at once with **Boot** on its page. Expect:
+client, or at once with **Boot** on its page. With 0.6.0 that start fails
+its PSRAM test: see [Known issues](#known-issues) for the way back. Expect:
 
 ```text
 zrh-gateway … on SONOFF Zigbee Bridge Pro (untested), reset: power-on
@@ -361,10 +362,13 @@ token    the API token for the web UI and Home Assistant
 
 Wi-Fi: run `wifi set <ssid> <password>`, or after 30 s without a network
 the hub opens the setup access point `zrh-zbbridge-pro-XXXX`. Join it from
-a phone, open `http://192.168.71.1/`, pick the network, and hold the
-button (S1) for 3–10 s when the page asks; a short press opens joining
-instead. Then open `http://<address>/`, enter the token, and add the hub
-to Home Assistant.
+a phone (it offers to sign in to the network and opens the page; else
+open `http://192.168.71.1/`), pick the network, and hold the button (S1)
+for 3–10 s when the page asks, until the blue LED blinks fast, then
+release it; a short press opens joining instead. The page then shows the
+hub's address and `http://zrh-zbbridge-pro-xxxx.local/`. Open it, enter
+the token (`token` on the console, or **Get the token with the hub's
+button** there: S1 held 3–10 s), and add the hub to Home Assistant.
 
 **What to check first**, in this order:
 
@@ -393,6 +397,102 @@ to Home Assistant.
    - The buzzer stays silent.
 6. **Updater.** Run `safeboot` on the console: the updater comes up on
    Wi-Fi with its page at `http://<address>/`, then reboots into the hub.
+   With 0.6.0 that reboot fails its PSRAM test
+   ([Known issues](#known-issues)); with the fix, the boot log shows
+   `zbbp_psram:` and `SPI SRAM memory test OK`.
+
+## Known issues
+
+### 0.6.0: the PSRAM fails after a software reset
+
+Seen on a unit with `zrh-zbbp` 0.6.0 and its updater 0.1.1. After every
+power-on the hub passed ESP-IDF's PSRAM memory test
+(`esp_psram: SPI SRAM memory test OK`). Started by the updater with a
+software reset (after 10 minutes without a client, its Wi-Fi up all the
+time), the same image found the chip, then failed the test:
+
+```text
+rst:0xc (SW_CPU_RESET),boot:0x13 (SPI_FAST_FLASH_BOOT)
+…
+I (1134) esp_psram: Found 2MB PSRAM device
+E (1591) esp_psram: SPI SRAM memory test fail. 65536/65536 writes failed, first @ 3F800000
+E (1592) cpu_start: External RAM failed memory test!
+abort() was called at PC 0x402844ff on core 0
+```
+
+The bootloader then takes the image's trial as failed and starts the
+updater again: `hub firmware Some("zrh-zbbp-0.6.0") (Aborted), plan
+Upload: 0.6.0 did not confirm itself`.
+
+What is known:
+
+- A software reset does not power the PSRAM off, and ESP-IDF v5.5.1's
+  PSRAM driver for the classic ESP32 never resets the chip. It sends
+  "exit quad mode", reads the ID in SPI mode, enters quad mode and sets the
+  cache up (`components/esp_psram/esp32/esp_psram_impl_quad.c`,
+  `esp_psram_impl_enable`). Its ESP32-S2/S3 drivers also reset the chip
+  (0x66, 0x99) before they enter quad mode.
+  The chip answered its ID in SPI mode and still failed every quad
+  access. A chip merely left in quad mode is not the cause: the driver
+  leaves quad mode before it reads the ID.
+- 0.6.0's updater never touched the PSRAM's pins: its chip select (GPIO18,
+  no pull at a reset) floated while the updater ran.
+- Every way out of the updater ends in a software reset: **Boot**,
+  **Install from GitHub**, an upload, and its own start of the hub after
+  10 minutes. So do the hub's `restart` and `safeboot`. No log shows the
+  hub restarting itself yet; treat `restart` as affected too. Only a
+  power-cycle is known to clear the chip.
+
+**Recovery**, until the board runs the fix: select the hub's slot over J3,
+then power-cycle the board. The app at 0xF0000, `nvs` and `hubdata` stay
+as they are.
+
+1. Download `zrh-zbbp-0.6.0-otadata.bin` from the 0.6.0 release. It is
+   the `otadata` of a USB install (8 KiB): its first sector selects
+   `ota_0`, the hub's slot (sequence 1, valid, so no trial), the second is
+   blank. It replaces the aborted entry, which the bootloader skips (with
+   no other entry it starts the updater).
+2. Wire J3 as for the install: micro-USB unplugged, the adapter's 3V3
+   connected, GPIO0 to GND while the board powers up.
+3. Write it:
+
+   ```sh
+   esptool --chip esp32 -p PORT write-flash 0xE000 zrh-zbbp-0.6.0-otadata.bin
+   ```
+
+4. Disconnect the adapter's 3V3 and the GPIO0 wire (keep RX, TX and GND
+   for the log), then plug in the micro-USB. The bootloader loads the app
+   at 0xF0000 without `Defaulting to factory image`, and the log shows
+   `esp_psram: SPI SRAM memory test OK`.
+
+Until the fix runs, restart the board only by unplugging it: no
+`restart`, no `safeboot`, none of the updater's buttons. Let the hub run
+at least 10 s before you unplug it again: six quicker restarts in a row
+start the updater. If the hub
+restarts over and over at `External RAM failed memory test!` (a valid
+image boots again after an abort), unplug the micro-USB and plug it back.
+If the updater comes up with "did not confirm itself", do the recovery
+again.
+
+**The fix** (after 0.6.0):
+
+- The hub resets the PSRAM chip at every boot, between two runs of
+  ESP-IDF's bring-up: "exit quad mode" (0xF5 in quad mode), then reset
+  enable and reset (0x66, 0x99) in SPI mode, as ESP-IDF's ESP32-S3 driver
+  does (`firmware/zbbp/components/zbbp_psram`). A quad write and read back
+  of four 32-byte blocks before and after the reset goes to the log
+  (`zbbp_psram:`); ESP-IDF's memory test still decides.
+- If the memory test fails anyway, the image's next boot within seconds
+  (a valid image restarting after the abort) leaves the PSRAM off instead
+  of stopping at the test again: the console and the "PSRAM not detected"
+  page for that boot; a power-cycle brings the PSRAM back.
+- The updater (0.1.2 and later) holds the PSRAM's chip select high and
+  its clock low from its first instructions; the levels stay through its
+  software reset until the hub's bring-up takes the pins.
+
+The fix reaches the hub as an app update. The updater's part needs the
+updater written over J3 (`zrh-safeboot-0.1.2-zbbp.bin` or later at
+0x10000; an app update leaves the updater as it is).
 
 ## Back to the original firmware
 

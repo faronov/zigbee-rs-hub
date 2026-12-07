@@ -472,6 +472,27 @@ fn mdns() {
     write(&d, "response", &m);
 }
 
+/// The hub's own DNS: the first byte picks the room and the port (even:
+/// mDNS's 5353), then a captive A query and mDNS queries for the host and
+/// the service.
+fn hub_dns() {
+    let d = out("hub_dns");
+    let q = |id: [u8; 2], names: &[(&str, u16)]| {
+        let mut m = vec![id[0], id[1], 0x01, 0x00, 0x00, names.len() as u8, 0, 0, 0, 0, 0, 0];
+        for (name, ty) in names {
+            for l in name.split('.') {
+                m.push(l.len() as u8);
+                m.extend(l.as_bytes());
+            }
+            m.extend([0, 0, *ty as u8, 0, 1]);
+        }
+        m
+    };
+    write(&d, "captive_a", &with(32, &q([0x12, 0x34], &[("connectivitycheck.gstatic.com", 1)])));
+    write(&d, "mdns_host", &with(200, &q([0, 0], &[("zrh-avatto-gw90-ab0c.local", 1)])));
+    write(&d, "mdns_service", &with(201, &q([0xAB, 0xCD], &[("_http._tcp.local", 12), ("zrh-avatto-gw90-ab0c._http._tcp.local", 33)])));
+}
+
 fn records() {
     let d = out("device_record");
     let mut e = hub_fuzz::engine::Engine::new();
@@ -559,5 +580,6 @@ fn main() {
     backup();
     zdef();
     mdns();
+    hub_dns();
     records();
 }
