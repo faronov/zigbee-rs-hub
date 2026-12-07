@@ -1247,8 +1247,6 @@ checksum = "f65a5464cf919ed71d9d399a633c7b61567621fa7cdd27dfa896f4e4cfaab5a8"
 dependencies = [
  "embassy-futures",
  "embassy-sync",
- "embassy-time-driver",
- "embassy-time-queue-utils",
  "embedded-hal-async",
  "embedded-io-async",
  "embedded-svc",
@@ -3775,7 +3773,9 @@ dependencies = [
  "edge-nal",
  "edge-nal-std",
  "embassy-time",
+ "embassy-time-driver",
  "embassy-time-queue-utils",
+ "embedded-io-async",
  "embedded-svc",
  "embuild",
  "esp-idf-svc",

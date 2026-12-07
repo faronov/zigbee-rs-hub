@@ -61,7 +61,7 @@ install instructions and the list of merged pull requests. A pre-release
   pairing code or QR code (Settings › Matter, console `matter`, API
   `matter/*`); the Matter side resets alone (`matter/reset`). rs-matter
   with test attestation (VID 0xFFF1): controllers call it uncertified.
-  About 713 KiB of the app slot. docs/matter-bridge.md.
+  About 721 KiB of the app slot. docs/matter-bridge.md.
 - **The setup access point is a captive portal** (every image with one:
   the lite edition, the AVATTO GW90-TI, the Zigbee Bridge Pro, the Dongle
   Max, the Thread BR board): a phone that joins `zrh-<board>-XXXX` shows

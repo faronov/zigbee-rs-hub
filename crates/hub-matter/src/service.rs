@@ -13,7 +13,7 @@ use log::{info, warn};
 use rs_matter::crypto::Crypto;
 use rs_matter::dm::clusters::gen_diag::NetifDiag;
 use rs_matter::dm::networks::NetChangeNotif;
-use rs_matter::error::Error;
+use rs_matter::error::{Error, ErrorCode};
 use rs_matter::persist::KvBlobStore;
 use rs_matter_stack::mdns::Mdns;
 use rs_matter_stack::nal::NetStack;
@@ -349,6 +349,9 @@ where
                                 Ok(()) => {
                                     info!("matter: commissioning window open for {WINDOW_S} s")
                                 }
+                                Err(e) if e.code() == ErrorCode::Busy => {
+                                    info!("matter: the commissioning window is open already")
+                                }
                                 Err(e) => warn!("matter: commissioning window: {e:?}"),
                             }
                         }
@@ -361,6 +364,9 @@ where
         };
         if reset {
             warn!("matter: resetting the Matter side (fabrics, endpoints)");
+            // The stack opens the window again when it starts uncommissioned:
+            // an open one would fail it with Busy.
+            stack.matter().close_comm_window(&())?;
             stack
                 .reset(&crypto, dm.data_model(crypto.weak_rand()?), &mut store)
                 .await?;

@@ -13,10 +13,12 @@
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket as StdUdpSocket};
 use std::os::fd::FromRawFd;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::task::{Context, Poll, Wake, Waker};
 
 use async_io_mini::Async;
-use edge_nal::UdpBind;
+use edge_nal::{MulticastV4, MulticastV6, Readable, UdpBind, UdpReceive, UdpSend, UdpSplit, UdpSplitMulticast};
+use embedded_io_async::ErrorType;
 use esp_idf_svc::nvs::{EspNvs, NvsDefault};
 use esp_idf_svc::sys;
 use hub_matter::dm::Stack;
@@ -186,14 +188,209 @@ struct NetReuse(edge_nal_std::Stack);
 impl UdpBind for NetReuse {
     type Error = std::io::Error;
     type Socket<'a>
-        = edge_nal_std::UdpSocket
+        = Udp
     where
         Self: 'a;
 
     async fn bind(&self, local: SocketAddr) -> Result<Self::Socket<'_>, Self::Error> {
         let s = reuse_socket(local)?;
         s.set_broadcast(true)?;
-        Ok(edge_nal_std::UdpSocket::new(Async::new(s)?))
+        Ok(Udp {
+            s: edge_nal_std::UdpSocket::new(Async::new(s)?),
+            rx: Arc::new(RxReady::default()),
+        })
+    }
+}
+
+/// A UDP socket on async-io-mini that asks its reactor only when the socket
+/// would block. Every reactor call is a round trip to its thread (an
+/// eventfd write, a select() turn, a condition variable: 1.2 ms on the S3),
+/// and rs-matter polls all of its sockets whenever any of its futures
+/// wakes, tens of times a second. Instead the reactor holds a waker of ours
+/// until the socket is readable, and polls in between only update the
+/// task's waker.
+struct Udp {
+    s: edge_nal_std::UdpSocket,
+    rx: Arc<RxReady>,
+}
+
+/// The read side's registration with the reactor.
+#[derive(Default)]
+struct RxReady {
+    /// The reactor has our waker.
+    armed: AtomicBool,
+    /// It has used it: ask again.
+    fired: AtomicBool,
+    task: Mutex<Option<Waker>>,
+}
+
+impl Wake for RxReady {
+    fn wake(self: Arc<Self>) {
+        self.wake_by_ref();
+    }
+
+    fn wake_by_ref(self: &Arc<Self>) {
+        self.fired.store(true, Ordering::SeqCst);
+        if let Some(w) = self.task.lock().unwrap().take() {
+            w.wake();
+        }
+    }
+}
+
+impl Udp {
+    fn poll_readable(&self, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        let rx = &self.rx;
+        *rx.task.lock().unwrap() = Some(cx.waker().clone());
+        if rx.armed.load(Ordering::SeqCst) && !rx.fired.load(Ordering::SeqCst) {
+            return Poll::Pending;
+        }
+        rx.armed.store(false, Ordering::SeqCst);
+        rx.fired.store(false, Ordering::SeqCst);
+        let ours = Waker::from(rx.clone());
+        match self.s.poll_readable(&mut Context::from_waker(&ours)) {
+            Poll::Pending => {
+                rx.armed.store(true, Ordering::SeqCst);
+                Poll::Pending
+            }
+            ready => ready,
+        }
+    }
+
+    async fn recv_from(&self, buf: &mut [u8]) -> std::io::Result<(usize, SocketAddr)> {
+        core::future::poll_fn(|cx| loop {
+            match self.s.get_ref().recv_from(buf) {
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                r => return Poll::Ready(r),
+            }
+            match self.poll_readable(cx) {
+                Poll::Pending => return Poll::Pending,
+                Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
+                Poll::Ready(Ok(())) => {}
+            }
+        })
+        .await
+    }
+
+    async fn send_to(&self, remote: SocketAddr, data: &[u8]) -> std::io::Result<()> {
+        loop {
+            match self.s.get_ref().send_to(data, remote) {
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => self.s.writable().await?,
+                r => return r.map(|_| ()),
+            }
+        }
+    }
+}
+
+impl ErrorType for Udp {
+    type Error = std::io::Error;
+}
+
+impl ErrorType for &Udp {
+    type Error = std::io::Error;
+}
+
+impl UdpReceive for &Udp {
+    async fn receive(&mut self, buf: &mut [u8]) -> Result<(usize, SocketAddr), Self::Error> {
+        self.recv_from(buf).await
+    }
+}
+
+impl UdpReceive for Udp {
+    async fn receive(&mut self, buf: &mut [u8]) -> Result<(usize, SocketAddr), Self::Error> {
+        self.recv_from(buf).await
+    }
+}
+
+impl UdpSend for &Udp {
+    async fn send(&mut self, remote: SocketAddr, data: &[u8]) -> Result<(), Self::Error> {
+        self.send_to(remote, data).await
+    }
+}
+
+impl UdpSend for Udp {
+    async fn send(&mut self, remote: SocketAddr, data: &[u8]) -> Result<(), Self::Error> {
+        self.send_to(remote, data).await
+    }
+}
+
+impl Readable for &Udp {
+    async fn readable(&mut self) -> Result<(), Self::Error> {
+        core::future::poll_fn(|cx| self.poll_readable(cx)).await
+    }
+}
+
+impl Readable for Udp {
+    async fn readable(&mut self) -> Result<(), Self::Error> {
+        core::future::poll_fn(|cx| self.poll_readable(cx)).await
+    }
+}
+
+impl MulticastV4 for &Udp {
+    async fn join_v4(&mut self, addr: Ipv4Addr, interface: Ipv4Addr) -> Result<(), Self::Error> {
+        self.s.join_multicast_v4(&addr, &interface)
+    }
+    async fn leave_v4(&mut self, addr: Ipv4Addr, interface: Ipv4Addr) -> Result<(), Self::Error> {
+        self.s.leave_multicast_v4(&addr, &interface)
+    }
+}
+
+impl MulticastV4 for Udp {
+    async fn join_v4(&mut self, addr: Ipv4Addr, interface: Ipv4Addr) -> Result<(), Self::Error> {
+        self.s.join_multicast_v4(&addr, &interface)
+    }
+    async fn leave_v4(&mut self, addr: Ipv4Addr, interface: Ipv4Addr) -> Result<(), Self::Error> {
+        self.s.leave_multicast_v4(&addr, &interface)
+    }
+}
+
+impl MulticastV6 for &Udp {
+    async fn join_v6(&mut self, addr: Ipv6Addr, interface: u32) -> Result<(), Self::Error> {
+        self.s.get_ref().join_multicast_v6(&addr, interface)
+    }
+    async fn leave_v6(&mut self, addr: Ipv6Addr, interface: u32) -> Result<(), Self::Error> {
+        self.s.get_ref().leave_multicast_v6(&addr, interface)
+    }
+}
+
+impl MulticastV6 for Udp {
+    async fn join_v6(&mut self, addr: Ipv6Addr, interface: u32) -> Result<(), Self::Error> {
+        self.s.get_ref().join_multicast_v6(&addr, interface)
+    }
+    async fn leave_v6(&mut self, addr: Ipv6Addr, interface: u32) -> Result<(), Self::Error> {
+        self.s.get_ref().leave_multicast_v6(&addr, interface)
+    }
+}
+
+impl UdpSplit for Udp {
+    type Receive<'a>
+        = &'a Udp
+    where
+        Self: 'a;
+    type Send<'a>
+        = &'a Udp
+    where
+        Self: 'a;
+
+    fn split(&mut self) -> (Self::Receive<'_>, Self::Send<'_>) {
+        (&*self, &*self)
+    }
+}
+
+impl UdpSplitMulticast for Udp {
+    type MulticastV4<'a>
+        = &'a Udp
+    where
+        Self: 'a;
+    type MulticastV6<'a>
+        = &'a Udp
+    where
+        Self: 'a;
+
+    #[allow(clippy::type_complexity)]
+    fn split_multicast(
+        &mut self,
+    ) -> (Self::Receive<'_>, Self::Send<'_>, Self::MulticastV4<'_>, Self::MulticastV6<'_>) {
+        (&*self, &*self, &*self, &*self)
     }
 }
 
@@ -376,4 +573,69 @@ fn sw_ver(v: &str) -> u32 {
     let mut it = v.split('.').map(|p| p.parse::<u32>().unwrap_or(0));
     let (a, b, c) = (it.next().unwrap_or(0), it.next().unwrap_or(0), it.next().unwrap_or(0));
     (a << 16) | (b << 8) | c
+}
+
+/// Matter's embassy-time driver (only the Matter thread uses embassy-time):
+/// esp_timer, every deadline rounded up to a grid of [`GRID_US`]. rs-matter
+/// 0.4 wakes all of its futures with 50 ms and 100 ms timers even when idle
+/// (0.5 waits for packets instead), and one turn over all of them takes
+/// about 2 ms of the S3 (its code from flash, its state in PSRAM): on the
+/// grid, the timers that fall due together wake the thread once.
+mod time {
+    use core::task::Waker;
+    use core::time::Duration;
+    use std::sync::Mutex;
+
+    use embassy_time_queue_utils::Queue;
+    use esp_idf_svc::sys;
+    use esp_idf_svc::timer::{EspTaskTimerService, EspTimer};
+
+    /// The grid, µs: Matter's own timers are 200 ms and longer (MRP's
+    /// acknowledgements and retransmissions, subscriptions, mDNS).
+    const GRID_US: u64 = 100_000;
+
+    struct Inner {
+        queue: Queue,
+        timer: Option<EspTimer<'static>>,
+    }
+
+    struct Driver(Mutex<Inner>);
+
+    fn now() -> u64 {
+        unsafe { sys::esp_timer_get_time() as u64 }
+    }
+
+    impl Inner {
+        /// Wakes what is due and sets the timer for the next deadline.
+        fn arm(&mut self) {
+            let now = now();
+            let next = self.queue.next_expiration(now);
+            if next != u64::MAX {
+                if let Some(t) = &self.timer {
+                    let _ = t.after(Duration::from_micros(next.saturating_sub(now).max(1)));
+                }
+            }
+        }
+    }
+
+    impl embassy_time_driver::Driver for Driver {
+        fn now(&self) -> u64 {
+            now()
+        }
+
+        fn schedule_wake(&self, at: u64, waker: &Waker) {
+            let at = if at < u64::MAX - GRID_US { at.div_ceil(GRID_US) * GRID_US } else { at };
+            let mut inner = self.0.lock().unwrap();
+            if inner.timer.is_none() {
+                inner.timer = EspTaskTimerService::new()
+                    .and_then(|s| s.timer(|| DRIVER.0.lock().unwrap().arm()))
+                    .ok();
+            }
+            if inner.queue.schedule_wake(at, waker) {
+                inner.arm();
+            }
+        }
+    }
+
+    embassy_time_driver::time_driver_impl!(static DRIVER: Driver = Driver(Mutex::new(Inner { queue: Queue::new(), timer: None })));
 }

@@ -44,8 +44,10 @@ hub-matter = { path = "../../crates/hub-matter", optional = true }
 rs-matter-stack = { version = "=0.3.1", default-features = false, features = ["async-io-mini"], optional = true }
 edge-nal = { version = "0.7", optional = true }
 edge-nal-std = { version = "0.7", default-features = false, features = ["async-io-mini"], optional = true }
+embedded-io-async = { version = "0.7", optional = true }
 async-io-mini = { version = "0.4.1", default-features = false, features = ["stack-size-3072"], optional = true }
 embassy-time = { version = "0.5", optional = true }
+embassy-time-driver = { version = "0.2", features = ["tick-hz-1_000_000"], optional = true }
 embassy-time-queue-utils = { version = "0.3", features = ["generic-queue-64"], optional = true }
 rand = { version = "0.10", optional = true }
 tbr-bridge = { path = "../bridge" }
@@ -146,11 +148,12 @@ matter-bridge = [
     "dep:rs-matter-stack",
     "dep:edge-nal",
     "dep:edge-nal-std",
+    "dep:embedded-io-async",
     "dep:async-io-mini",
     "dep:embassy-time",
+    "dep:embassy-time-driver",
     "dep:embassy-time-queue-utils",
     "dep:rand",
-    "esp-idf-svc/embassy-time-driver",
     "esp-idf-svc/critical-section",
 ]
 # Rust log lines up to Warn only: Info compiled out as well as debug and

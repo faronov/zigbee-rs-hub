@@ -174,12 +174,12 @@ Built from the same commit, `--layout pr2` vs `--layout pr2-matter`
 
 | | zrh-pr2 | with matter-bridge | Δ |
 |---|---|---|---|
-| App image | 3 268 720 B | 3 999 168 B | +730 448 B (+713 KiB) |
-| of the 6 MiB app slot | 52.0 % | 63.6 % | 2.29 MB left |
-| `.flash.text` | 2 707 916 | 3 343 652 | +635 736 |
-| `.flash.rodata` | 480 056 | 571 640 | +91 584 |
-| `.iram0.text` | 57 743 | 58 175 | +432 |
-| `.dram0.data` + `.dram0.bss` | 55 300 | 60 068 | +4 768 |
+| App image | 3 268 720 B | 4 006 688 B | +737 968 B (+721 KiB) |
+| of the 6 MiB app slot | 52.0 % | 63.7 % | 2.28 MB left |
+| `.flash.text` | 2 707 916 | 3 349 636 | +641 720 |
+| `.flash.rodata` | 480 056 | 573 800 | +93 744 |
+| `.iram0.text` | 57 743 | 58 587 | +844 |
+| `.dram0.data` + `.dram0.bss` | 55 300 | 60 124 | +4 824 |
 
 Run time (heap): the stack (`MatterStack`: transport buffers, sessions,
 fabrics, subscriptions, its 20 KiB bump arena) and the node's future are
@@ -187,10 +187,10 @@ allocated on the heap, which is PSRAM on this board
 (`zrh_espapp::alloc`); the bridge's model is a few hundred bytes per
 device. Internal RAM at run time: the Matter thread's stack (20 KiB, see
 below), the async-io-mini reactor thread (3 KiB), lwIP's PCBs and
-buffers for two more UDP sockets. Measured on the board in the HIL plan.
+buffers for two more UDP sockets.
 
 Stacks (`tools/stack-check.py`, the CI's gate): the Matter thread's worst
-path is 16 512 B (AddNOC: certificate chain check, RustCrypto ECDSA verify
+path is 16 496 B (AddNOC: certificate chain check, RustCrypto ECDSA verify
 4.5 KB frame), so its stack is 20 KiB; the main task stays at 6 480 B of
 8 KiB. No compare-and-set instruction in Rust code (`tools/check-s32c1i.sh`).
 
@@ -206,9 +206,54 @@ Crypto is RustCrypto (pure Rust: P-256 on the CPU, no hardware ECC);
 mbedTLS from ESP-IDF (hardware AES/SHA/MPI) is a follow-up through
 rs-matter's `Crypto` trait.
 
+### On the board
+
+The lab PR2 (hub mode, Zigbee network up, NCP 0.1.8, no Zigbee device
+joined), the image installed with the PR2's updater (network, devices
+and token kept), against `zrh-pr2` from the same base:
+
+| | zrh-pr2 | with matter-bridge, idle (commissionable) |
+|---|---|---|
+| Internal RAM free | 120 251 B (min 104 395) | 84 400–88 900 B (min 67 600–79 800) |
+| PSRAM used | 67.8 KB | 134 KB (+66 KB) |
+| CPU (`hub cpu 5000`, % of one core) | IDLE0 94 %, IDLE1 98 % | Matter thread 6–7 %, reactor 3–4 % |
+| NCP echo (`hub echo 100`) | mean 19.4 ms, worst 29.6 ms | mean 19.8–19.9 ms, worst 28.8–32.1 ms |
+| H2 UART RX FIFO overflows | 0 | 0–2 at boot, none added while running |
+
+During PASE and attestation (Home Assistant's commissioning attempt, 3 s
+window): the Matter thread at 54 % of a core (SPAKE2+, ECDSA in software),
+its stack 5.8 KB from full (14.7 KB used of 20 KiB), NCP echo worst
+40.5 ms (mean 20.4 ms), internal RAM unchanged.
+
+Idle CPU, found on the board: rs-matter 0.4 polls its whole future tree
+on every wake, with 50 ms and 100 ms timers even when nothing happens
+(0.5 waits for packets instead; it needs Rust 1.92), and one poll costs
+about 2 ms here (code from flash, state in PSRAM). On async-io-mini each
+poll also asked the reactor about every socket, a round trip to its
+thread of 1.2 ms. The first build thus took 26–35 % of a core idle (Matter
+thread 12–16 %, reactor 14–19 %). The firmware now (`firmware/hub/src/
+matter.rs`) asks the reactor only when a socket would block (`Udp`), and
+rounds the Matter thread's timer deadlines up to a 100 ms grid (its own
+embassy-time driver; Matter's timers are 200 ms and longer): 45–50
+polls/s → about 20, 10–11 % of one core idle. The rest follows the LAN's
+mDNS traffic (rs-matter's responder reads every query on 5353).
+
+Reboot: same setup code and discriminator, `_matterc._udp` advertised
+again. `matter/reset` (twice in a row, with the window open): fabrics
+removed, the window open again, `commissionable`.
+
+
 ## Limitations, open questions
 
-- Test attestation only; DCL test VID/PID (0xFFF1/0x8001).
+- Test attestation only; DCL test VID/PID (0xFFF1/0x8001). Home
+  Assistant's Matter Server refuses test certificates unless its
+  "test-net DCL" option is on: the lab attempt went through discovery,
+  PASE, the certificate chain and the attestation request, then the
+  server stopped ("This device uses a test/development certificate").
+  Operational commissioning (CSR, AddNOC, CASE), subscriptions and
+  commands from a controller are still to be run on the board.
+- rs-matter 0.4: its idle timers (above); 0.5 fixes them but needs Rust
+  1.92 (the Xtensa toolchain here is 1.90) and esp-idf-svc 0.54.
 - Multi-device-type endpoints (temperature + humidity on one endpoint):
   Home Assistant shows them; whether Apple and Google show both is to be
   checked on hardware, else one child endpoint per sensor kind.
