@@ -38,9 +38,9 @@ digest itself is not signed).
 
 | Key | Type | Signs | Secret (environment `release-signing`) | Public key / anchor |
 |---|---|---|---|---|
-| **Release key**, current | Ed25519 | `release-manifest.json.sig` and `image-signatures.json` of `hub-v*` and `ncp-v*` releases | `RELEASE_MANIFEST_SIGNING_KEY` in both repositories | `keys/release-manifest-ed25519.pub.pem` (slot 0) |
-| **Release key**, next | Ed25519 | nothing until a rotation; kept offline | none | `keys/release-manifest-ed25519-2.pub.pem` (slot 1) |
-| NCP firmware key | ECDSA P-256 (MCUboot `imgtool`) | the NCP's `FW_*` update file (the NCP checks it before it installs an update over ZRHP) | `NCP_FW_SIGNING_KEY` (faronov/zigbee-rs) | `bootloaders/keys/own-ec-p256.xy.hex` in the NCP firmware (zigbee-rs) |
+| **Release key**, current, id `9f5af66f6b888699` | Ed25519 | `release-manifest.json.sig` and `image-signatures.json` of `hub-v*` and `ncp-v*` releases | `RELEASE_MANIFEST_SIGNING_KEY` in both repositories | `keys/release-manifest-ed25519.pub.pem` (slot 0) |
+| **Release key**, next, id `67bc87d9f9844409` | Ed25519 | nothing until a rotation; kept offline | none | `keys/release-manifest-ed25519-2.pub.pem` (slot 1) |
+| NCP firmware key | ECDSA P-256 (MCUboot `imgtool`) | the NCP's `FW_*` update file (the NCP checks it before it installs an update over ZRHP) | `NCP_FW_SIGNING_KEY` (faronov/zigbee-rs) | `bootloaders/keys/own-ec-p256.xy.hex` in the NCP firmware (zigbee-rs; rotated 2026-12-05, faronov/zigbee-rs#66: loaders and images built before it trust only the lost first key) |
 | Catalog key | Ed25519 (COSE) | the device-definition catalog (faronov/zigbee-rs-definitions) | `ZDEF_SIGNING_KEY` | `keys/zdef-catalog-ed25519.pub.pem` |
 
 Why Ed25519: small keys and signatures (32 and 64 bytes), deterministic
@@ -68,8 +68,9 @@ A production release (below) carries, besides its files:
    "signature": "<base64>"}` over the exact bytes of
    `release-manifest.json`. The manifest names every file's name, size and
    SHA-256: the images, the updater, the bootloader and partition tables,
-   the ELF archive, the Linux binaries (`extra_files`, added before
-   signing). One signature covers all of them. Consumers that can hold the
+   the ELF archive, the Linux binaries and the hub's compatibility
+   passport (`extra_files`, added before signing). One signature covers
+   all of them. Consumers that can hold the
    whole manifest check this (the updater's online install, Home
    Assistant, the web flasher).
 2. **`image-signatures.json`**: one signed **statement** per file the
@@ -230,20 +231,37 @@ writes NVS; it is a possible follow-up, not implemented.
 
 ## Hubs installed before signing (keyless updaters)
 
-Every updater released before the first signed release (`zrh-safeboot`
-0.1.0: the Thread BR board's S3 from hub 0.5.0, the lite edition's
-updaters) was built without a key: it installs every release
-**`unchecked`** and **is never replaced by an online update** (the updater
-only writes `ota_0`). An application update alone cannot give it an
-anchor. What needs a key:
+Every updater built before the release keys were committed was built
+without a key: it installs every release **`unchecked`** and **is never
+replaced by an online update** (the updater only writes the app slot). An
+application update alone cannot give it an anchor. The keyless updaters:
 
-| Board | How to put a keyed updater on it (keeps `nvs` and `hubdata`: settings, network, devices) |
-|---|---|
-| Thread BR board, S3, 4 MB | the web flasher's **Update** (not Erase) of the first signed release, or `esptool --chip esp32s3 --port <PORT> write-flash 0x10000 zrh-safeboot-<v>-4mb.bin` |
-| Thread BR board, S3, 8 MB | the web flasher's **Update**, or `esptool --chip esp32s3 --port <PORT> write-flash 0x20000 zrh-safeboot-<v>-8mb.bin` |
-| HMG-01 Plus (lite) | `esptool --chip esp32 --port <PORT> write-flash 0x10000 zrh-safeboot-<v>-lite.bin` (the web flasher's lite install erases everything) |
-| Zigbee Bridge Pro | `esptool … write-flash 0x10000 zrh-safeboot-<v>-zbbp.bin` through the header's adapter |
-| Dongle Max, SLZB-06 (A/B slots, no updater) | nothing: the hub application checks statements itself after an ordinary update |
+| `zrh-safeboot` | From | Boards (release assets) |
+|---|---|---|
+| 0.1.0 | hub 0.5.0 | Thread BR board S3, 4 MB and 8 MB (`zrh-safeboot-0.1.0-4mb.bin`, `-8mb.bin`) |
+| 0.1.1 | hub 0.6.0 | Thread BR board S3, 4 MB and 8 MB; HMG-01 Plus (`-lite.bin`); Zigbee Bridge Pro (`-zbbp.bin`) |
+| 0.1.2 | builds from main after 0.6.0 (CI artifacts, local builds; no release) | any of the above, the AVATTO GW90-TI (`-gw90`) and the SONOFF ZBBridge-PR2 (`-pr2`) |
+
+The first signed release (`zrh-safeboot` 0.2.0, with the keys of
+`9f5af66f6b888699` and `67bc87d9f9844409`) is the first keyed updater. A
+GW90-TI or ZBBridge-PR2 first installed from that release (their first
+release) is keyed already. Every unit installed before needs **one USB
+reflash of the updater** from the signed release; it keeps `nvs` and
+`hubdata` (settings, network, devices), and the app slot is untouched:
+
+| Board | Updater file | How (USB) |
+|---|---|---|
+| Thread BR board, S3, 4 MB | `zrh-safeboot-<v>-4mb.bin` at `0x10000` | the web flasher's **Update** (not Erase) of the signed release (writes bootloader, table, otadata, updater and app), or `esptool --chip esp32s3 -p <PORT> write-flash 0x10000 zrh-safeboot-<v>-4mb.bin` |
+| Thread BR board, S3, 8 MB | `zrh-safeboot-<v>-8mb.bin` at `0x20000` | the web flasher's **Update**, or `esptool --chip esp32s3 -p <PORT> write-flash 0x20000 zrh-safeboot-<v>-8mb.bin` |
+| HMG-01 Plus (lite) | `zrh-safeboot-<v>-lite.bin` at `0x10000` | `esptool --chip esp32 -p <PORT> write-flash 0x10000 zrh-safeboot-<v>-lite.bin` (the web flasher's lite install erases everything) |
+| Zigbee Bridge Pro | `zrh-safeboot-<v>-zbbp.bin` at `0x10000` | `esptool --chip esp32 -p <PORT> write-flash 0x10000 zrh-safeboot-<v>-zbbp.bin` through the header's adapter ([zbbridge-pro.md](zbbridge-pro.md)) |
+| AVATTO GW90-TI (a 0.1.2 build only) | `zrh-safeboot-<v>-gw90.bin` at `0x10000` | `esptool --chip esp32 -p <PORT> write-flash 0x10000 zrh-safeboot-<v>-gw90.bin` (the web flasher's install erases everything) |
+| SONOFF ZBBridge-PR2 (a 0.1.2 build only) | `zrh-safeboot-<v>-pr2.bin` at `0x10000` | `esptool --chip esp32s3 -p <PORT> write-flash 0x10000 zrh-safeboot-<v>-pr2.bin` (the web flasher's install erases everything) |
+| Dongle Max, SLZB-06 (A/B slots, no updater) | — | nothing: the hub application checks statements itself after an ordinary update |
+
+Until it is reflashed a keyless updater keeps working: online installs are
+`unchecked` (SHA-256 against a manifest nobody vouched for), uploads
+`unauthenticated`.
 
 **How the user is told.** The updater carries a trust marker (the release
 keys it trusts) at a fixed place of its image
@@ -257,11 +275,31 @@ committed keys. The hub reads the marker from `factory` and reports
 ```
 
 `updater`: `keyed` (checks with a key of this release), `keyless` (no key:
-no marker at all, as in 0.1.0, or one without keys), `other_keys` (keys,
+no marker at all, as in 0.1.x, or one without keys), `other_keys` (keys,
 none of this image's: a rotation it predates). The hub's web UI shows it
 next to the updater's version; Home Assistant raises a repair issue with
 the commands above; the updater's own page says so too. Uploads (local or
 through Home Assistant) keep working on every updater, keyed or not.
+
+## Releases from before signing
+
+Every release up to hub 0.6.0 and NCP 0.1.8 is unsigned (no
+`release-manifest.json.sig`, no `image-signatures.json`). Once a consumer
+has the keys:
+
+- a **keyed updater** (0.2.0 and later) refuses them online, including
+  its own "last good" reinstall: a hub whose last good release is 0.6.0
+  and whose next release never confirms itself waits in the updater for an
+  upload (the 0.6.0 app file, `unauthenticated`) or USB, until a signed
+  release has confirmed itself once;
+- the **hub application** takes their files as uploads without a
+  statement: `authenticity: unauthenticated`;
+- **Home Assistant** with `RELEASE_KEYS` does not offer them (`unsigned`):
+  release the integration with keys only after signed `hub-v…` and
+  `ncp-v…` releases exist, or it offers no update at all;
+- the **web flasher** lists them marked `unsigned` and still installs them
+  over USB (only its own SHA-256 list vouches for them); it recommends the
+  newest signed stable release once there is one.
 
 ## Offline and local recovery
 
@@ -278,9 +316,75 @@ Assistant's `ncp_update` action with a URL or a path is such an upload.
 
 ## Checklist for the maintainer
 
-Run once, on a trusted machine, outside the repositories and outside any
-synced folder. Nothing here is ever committed except the `*.pub.pem`
-files and the hex anchors. The agents and CI never see the private keys.
+### Done (2026-12-05 to 2026-12-07)
+
+- [x] **Release keys generated** (Ed25519, current and next) on the
+  maintainer's machine, outside the repositories:
+  current `9f5af66f6b888699`, next `67bc87d9f9844409`.
+- [x] **Protected environments** `release-signing` in faronov/zigbee-rs-hub
+  and faronov/zigbee-rs: required reviewer faronov, deployment policy tags
+  `hub-v*` / `ncp-v*` only (the `sign` jobs use exactly this environment
+  and refuse to run if it has no required reviewer).
+- [x] **Environment secrets** (none at repository level):
+  `RELEASE_MANIFEST_SIGNING_KEY` (the current key) in both repositories,
+  `NCP_FW_SIGNING_KEY` (the rotated ECDSA P-256 key, faronov/zigbee-rs#66)
+  in faronov/zigbee-rs.
+- [x] **Public keys committed** (public halves only):
+  `keys/release-manifest-ed25519.pub.pem` and `-2.pub.pem` here (every
+  image and updater: S3 4 MB and 8 MB, lite, Zigbee Bridge Pro, GW90-TI,
+  ZBBridge-PR2) and in faronov/zigbee-rs `keys/` (the web flasher,
+  `ncp-release.yml`'s verification); the two hex strings in
+  faronov/ha-zigbee-rs-hub `release_keys.py` (current first).
+
+### Still to do (the maintainer)
+
+1. **Encrypted offline backups of the private keys**, in two places kept
+   apart (a password manager's secure note or attachment, and a USB
+   stick), and a test restore; then remove the unencrypted files:
+
+   ```sh
+   cd ~/zigbee-rs-release-keys
+   openssl pkey -in release-current.pem -aes256 -out release-current.enc.pem
+   openssl pkey -in release-next.pem    -aes256 -out release-next.enc.pem
+   openssl pkey -in ncp-fw-p256.pem     -aes256 -out ncp-fw-p256.enc.pem
+   for f in release-current release-next ncp-fw-p256; do openssl pkey -in $f.enc.pem -noout && echo "$f ok"; done
+   rm -P release-current.pem release-next.pem ncp-fw-p256.pem   # macOS; shred -u on Linux
+   ```
+
+   OpenSSL 3 (macOS's `/usr/bin/openssl` is LibreSSL, without Ed25519).
+   Without a backup a lost current key means signing with the next one
+   and rotating; both lost means every keyed updater needs a local upload
+   or USB again (above).
+2. **The first signed releases, in this order:**
+   1. merge faronov/zigbee-rs's release-signing PR; tag the next
+      `ncp-v…`; approve its `sign` job (environment `release-signing`);
+      check the release has `release-manifest.json.sig`,
+      `image-signatures.json` and signed `FW_*` files, and its notes say
+      **Signed** with `9f5af66f6b888699`;
+   2. merge this repository's; tag `hub-v0.7.0`; approve `sign`; check the
+      notes say **Signed** with `9f5af66f6b888699` and the passport says
+      "release key" for every updater (`release-images.py` refuses an
+      updater whose trust marker is not `keys/`); then set
+      `updater_key_since` in `tools/passport-evidence.json` to that
+      version;
+   3. release the Home Assistant integration with `RELEASE_KEYS` only
+      after both: with keys it offers no unsigned release.
+3. **Reflash the keyless updaters in the field** once over USB from the
+   signed release (the tables above): Thread BR board S3 4 MB / 8 MB
+   (updaters 0.1.0 and 0.1.1), HMG-01 Plus and Zigbee Bridge Pro (0.1.1),
+   and any GW90-TI, ZBBridge-PR2 or other unit running a 0.1.2 build from
+   main. `firmware/status` `trust.updater` then says `keyed` and Home
+   Assistant's repair issue goes. The Dongle Max and SLZB-06 need nothing.
+
+A production tag (`hub-vX.Y.Z`, `-rc.N`) without the committed key, or a
+`sign` job without the environment secret, fails; a `-dev.N` tag still
+publishes an unsigned development build.
+
+### How the keys were made (for the next rotation)
+
+Run on a trusted machine, outside the repositories and outside any synced
+folder. Nothing here is ever committed except the `*.pub.pem` files and the
+hex anchors. The agents and CI never see the private keys.
 
 **1. Generate the release keys** (current and next; OpenSSL 3):
 
@@ -300,17 +404,7 @@ python3 $HUB/tools/sign-manifest.py --pubkey-hex \
 
 Write the two key ids down (release notes and support compare them).
 
-**2. Back up the private keys**, encrypted, in two places offline (e.g. a
-password manager's secure note or attachment, and a USB stick kept apart):
-
-```sh
-openssl pkey -in release-current.pem -aes256 -out release-current.enc.pem
-openssl pkey -in release-next.pem    -aes256 -out release-next.enc.pem
-# test a restore: openssl pkey -in release-current.enc.pem -noout && echo ok
-```
-
-Keep `NCP_FW_SIGNING_KEY`'s P-256 key (the private half of
-`bootloaders/keys/own-ec-p256.xy.hex`) backed up the same way.
+**2. Back up the private keys** (above, "Still to do").
 
 **3. Create the protected environments** (required reviewer: you; release
 tags only):
@@ -339,30 +433,7 @@ gh secret list --env release-signing -R faronov/zigbee-rs
 gh secret list -R faronov/zigbee-rs-hub; gh secret list -R faronov/zigbee-rs   # no repository-level copies
 ```
 
-Then remove the unencrypted `release-current.pem` and `release-next.pem`
-(the encrypted backups stay): `rm -P release-current.pem release-next.pem`
-(macOS; `shred -u` on Linux).
-
-**5. Commit the public keys** (each in its own pull request):
-
-| Repository | Files |
-|---|---|
-| faronov/zigbee-rs-hub | `keys/release-manifest-ed25519.pub.pem`, `keys/release-manifest-ed25519-2.pub.pem` (every image built afterwards checks signatures) |
-| faronov/zigbee-rs | `keys/release-manifest-ed25519.pub.pem`, `keys/release-manifest-ed25519-2.pub.pem` (the web flasher's anchors; `ncp-release.yml` verifies with them) |
-| faronov/ha-zigbee-rs-hub | the two hex strings of step 1 in `custom_components/zigbee_rs_hub/release_keys.py` `RELEASE_KEYS` (current first) |
-
-**6. Order of the first signed releases**
-
-1. merge the keys into faronov/zigbee-rs; tag the next `ncp-v…` (signed,
-   `FW_*` signed); approve the `sign` job;
-2. merge the keys into this repository; tag the next `hub-v…`; approve;
-   check its notes say **Signed** with your key id, and its updaters'
-   trust marker (`release-images.py` refuses otherwise);
-3. reflash the updater of each existing S3 / lite hub over USB (above);
-   `firmware/status` `trust.updater` becomes `keyed`;
-4. release the Home Assistant integration with `RELEASE_KEYS`: from then on
-   it installs only verified releases.
-
-Until step 4, Home Assistant reports releases as `unchecked`. Tagging a
-production release before steps 3–5 fails (by design); a `-dev.N` tag
-still publishes an unsigned development build.
+**5. Commit the public keys**: the `*.pub.pem` files into `keys/` here
+and in faronov/zigbee-rs, the hex strings (`--pubkey-hex`, current first)
+into faronov/ha-zigbee-rs-hub `custom_components/zigbee_rs_hub/release_keys.py`
+`RELEASE_KEYS`. A rotation changes all three at once (above, "Rotation").

@@ -3882,7 +3882,7 @@ its NCP's share a lock (`busy`: "an NCP firmware update is running").
 | Thread BR board (`tbr-hub`) | through its updater, the safeboot layout's `factory` image ([safeboot.md](safeboot.md)) | the H2 through its ROM serial loader |
 | SONOFF Dongle Max (`zrh-donglem`; the SLZB-06's `zrh-slzb06` alike, images of its own family) | the other app slot of SONOFF's table, no rollback ([dongle-max.md](dongle-max.md#self-update)) | the MG24 through its Gecko bootloader ([dongle-max.md](dongle-max.md#api-ncp-maintenance-feature-ncp_update)) |
 
-**Release statements and `authenticity`** (API 1.11, additive;
+**Release statements and `authenticity`** (API 1.12, additive;
 [release-signing.md](release-signing.md)): `firmware/begin` and
 `ncp/update/begin` take an optional `release` {`statement`, `signature`}:
 the file's signed statement from the release's `image-signatures.json`

@@ -17,7 +17,10 @@ install instructions and the list of merged pull requests. A pre-release
   reviewer, and the result is verified with the committed public keys
   before anything is published. Only a `-dev.N` tag publishes an unsigned
   build, titled and marked as a development build; nothing offers it as an
-  update. The manifest's signature covers the Linux binaries too.
+  update. The manifest's signature covers the Linux binaries and the
+  compatibility passport too. The release key is `9f5af66f6b888699`
+  (`keys/release-manifest-ed25519.pub.pem`); every image and updater also
+  trusts the next key, `67bc87d9f9844409`, kept offline for a rotation.
   - **Uploads say where they came from.** `firmware/begin` (Dongle Max,
     SLZB-06) and `ncp/update/begin` (the H2, the MG24, the lite edition's TI
     radio) take the file's signed release statement (`release`, from the
@@ -29,10 +32,12 @@ install instructions and the list of merged pull requests. A pre-release
     shows the verdict.
   - **The updater names its keys.** `zrh-safeboot` 0.2.0 carries a trust
     marker the hub reads; `firmware/status` `trust` says whether the
-    updater checks signatures (`keyed`) or not (`keyless`: the 0.1.0
-    updaters of 0.5.x, which only a USB reflash replaces; the web flasher's
-    Update keeps settings and the network). The web UI and the updater's
-    page say so; uploads are labelled `unauthenticated`.
+    updater checks signatures (`keyed`) or not (`keyless`: the 0.1.x
+    updaters of 0.5.0 and 0.6.0, which only a USB reflash replaces; the
+    web flasher's Update or esptool at the updater's offset keeps settings
+    and the network, [docs/release-signing.md](docs/release-signing.md#hubs-installed-before-signing-keyless-updaters)).
+    The web UI and the updater's page say so; uploads are labelled
+    `unauthenticated`.
   - API 1.12, additive: `release` in `firmware/begin` and
     `ncp/update/begin`; `authenticity`, `release`, `key_id` in their
     answers and in `ncp/update/status` `image`; `firmware/status` `trust`,

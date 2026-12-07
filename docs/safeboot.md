@@ -193,9 +193,11 @@ NVS, so a reset starts it again.
   releases are `unchecked` and the page says so. Production releases are
   signed (a production tag fails without the key); only `-dev.N`
   development builds are unsigned. **An updater is never updated in the
-  field**: the 0.1.0 updaters (hub 0.5.x) have no key and stay
-  `unchecked` until reflashed over USB from a signed release (the web
-  flasher's Update, which keeps `nvs` and `hubdata`). The updater names
+  field**: the 0.1.x updaters (0.1.0 of hub 0.5.0, 0.1.1 of hub 0.6.0,
+  0.1.2 of builds from main after it) have no key and stay `unchecked`
+  until reflashed over USB from a signed release (the S3's web flasher
+  Update, or esptool at the `factory` offset, which keep `nvs` and
+  `hubdata`; [release-signing.md](release-signing.md#hubs-installed-before-signing-keyless-updaters)). The updater names
   its keys in a **trust marker** (ESP-IDF's custom app description, right
   after `esp_app_desc_t`, `hub_update::release::TRUST_OFFSET`; `GET
   /status` `keys`); the hub reads it from `factory` and reports
