@@ -54,6 +54,40 @@ install instructions and the list of merged pull requests. A pre-release
   that its request is the one waiting (`link_waiting`). `auth_required`
   announces it (`link`); the Linux hub answers `unsupported`.
 
+- **SONOFF Zigbee Bridge Pro Gen2 (ZBBridge-PR2)** (experimental,
+  `docs/sonoff-zbbridge-pr2.md`): the hub on its ESP32-S3 (16 MB flash,
+  8 MB octal PSRAM), released as `zrh-pr2`. The PR2 is the Thread BR
+  board's design with the S3 ↔ H2 UART swapped and no RTS/CTS, two LEDs
+  (blue "Wi-Fi", green "Zigbee"), a buzzer and an RTC; its pins were read
+  from the stock firmware's registers on a lab unit, the LEDs named at the
+  unit. `zrh-pr2` is `tbr-hub` with the 8 MB images' features (MQTT, the
+  advanced console, the catalog's own download, the Zigbee OTA image store)
+  on the GW90-TI's 16 MB safeboot table (a 6 MiB app slot, 8 MiB of
+  `hubdata`), its own updater (`zrh-pr2-` images only; the Thread BR
+  board's updater refuses them, and the PR2's refuses `tbr-hub`), hub mode
+  without a stored mode, the LEDs showing the network's and the Zigbee
+  network's state (`Led::Pair`) and the buzzer
+  silent unless asked. The hub replaces SONOFF's radio firmware on the H2 with the
+  zigbee-rs NCP through the H2's ROM loader; the PR2's H2 (v1.2, 2 MB) needs
+  the NCP's 2 MB build with zigbee-rs #68, which the web UI asks the NCP
+  releases for (`ncp/update/status` `release_board`, never the Thread BR
+  board's 4 MB image). Installed by the web flasher with an erase, after
+  a backup of the whole flash; back up the H2 too before its first update
+  (SONOFF's firmware cannot restore its radio firmware itself). The
+  pinhole button is GPIO0 (the BOOT strap): a short press opens joining
+  for 3 minutes, held 3–10 s (until the blue LED blinks fast) it confirms
+  the setup access point's change or the link button's request for the
+  API token; not held at power-up (the ROM loader). Bring-up console
+  commands found it and the green LED at the unit: `pins` (read only;
+  `pins watch`, `pins ie`) and `led test` (the two LEDs only). The web UI
+  downloads the H2's NCP from the web flasher's site (`site` of its file
+  entry: zigbee-rs's `host_install`). Its buzzer sounds on request: `beep
+  [ms] [hz]` on the console and **`hub/identify`** (API, added within
+  1.12: "find my hub", `unsupported` on hubs without a buzzer; the hook
+  for a Home Assistant identify entity). The S3 ↔ H2 lines, found with a
+  throwaway H2 image: the Thread BR board's four PTA lines and two spare
+  ones (S3 GPIO15/16 ↔ H2 GPIO12/11) that could carry RTS/CTS; no
+  RTS/CTS on the Thread BR board's lines.
 - **AVATTO GW90-TI** (untested on hardware, `docs/avatto-gw90.md`): a board
   profile and an image of its own, `zrh-gw90`. The gateway (PoE, LAN8720
   Ethernet, a CC2652P on Z-Stack 3.x.0, 16 MB flash) has the HMG-01 Plus's

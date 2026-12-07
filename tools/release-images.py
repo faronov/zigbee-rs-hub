@@ -28,7 +28,11 @@ bridge on the board, an adapter on its header). With --gw90, the AVATTO GW90-TI 
 untested on hardware): `zrh-gw90`, the lite edition's ZNP image with the full catalog's bank slots and the
 Zigbee OTA image store, on the classic ESP32 gateways' 16 MB safeboot table with its own bootloader (16 MB)
 and updater; a full flash image padded to 16 MB and its parts, installed by the web flasher like the HMG-01
-Plus's (`usb_erase`, after the backup; then Improv). With --elf-archive, the ELFs the app images
+Plus's (`usb_erase`, after the backup; then Improv). With --pr2, the SONOFF Zigbee Bridge Pro Gen2
+(docs/sonoff-zbbridge-pr2.md): `zrh-pr2`, tbr-hub built for its ESP32-S3 (feature board-pr2: its pins, octal
+PSRAM) on the 16 MB safeboot table with its own bootloader and updater (`zrh-pr2-` images only); a full flash
+image padded to 16 MB and its parts, installed by the web flasher over the S3's USB-Serial-JTAG with an erase,
+after the backup. With --elf-archive, the ELFs the app images
 were made from (`zigbee-rs-hub-<version>-elf.tar.zst`: a crash report's
 ELF SHA-256 names its file in ELF-SHA256SUMS, to decode its backtrace and
 core dump). Then `release-manifest.json` and `SHA256SUMS` for the GitHub
@@ -48,6 +52,8 @@ Web Tools (whose erase option would wipe the dongle's stock firmware).
     tools/release-images.py ... --boards zbbp     # the Zigbee Bridge Pro only (CI's dry run)
     tools/release-images.py ... --gw90            # also the AVATTO GW90-TI (built into target-gw90/, its updater into target-safeboot-gw90/)
     tools/release-images.py ... --boards gw90     # the AVATTO GW90-TI only (CI's dry run)
+    tools/release-images.py ... --pr2             # also the ZBBridge-PR2 (built into target-pr2/, its updater into target-safeboot-pr2/)
+    tools/release-images.py ... --boards pr2      # the ZBBridge-PR2 only (CI's dry run)
     tools/release-images.py ... --unsigned        # a release without a signature (hub-release.yml ALLOW_UNSIGNED)
 """
 
@@ -181,8 +187,8 @@ def s3_boards() -> list[dict]:
 
 
 # Zigbee device OTA (tbr-hub feature `ota`) is in every S3 image; its image
-# store (`ota-store`, implies `ota`) in the 8 MB images only.
-OTA_STORE_LAYOUTS = {"safeboot-8mb"}
+# store (`ota-store`, implies `ota`) in the 8 MB images and the ZBBridge-PR2's (16 MB) only.
+OTA_STORE_LAYOUTS = {"safeboot-8mb", "safeboot-16mb"}
 PRESERVED = {
     "nvs": "Wi-Fi credentials, boot mode, API token",
     "hubdata": "device registry, settings, ZRHP host store (network backup)",
@@ -286,6 +292,32 @@ GW90 = {"id": "avatto-gw90", "firmware": "zrh-gw90", "crate": "firmware/gw90",
         "radio": "the Z-Stack 3.x.0 ZNP coordinator the gateway ships on its CC2652P (a 20240710 build), kept as "
         "it is; the hub's radio update writes builds whose bootloader pin is DIO_15, active low"}
 GW90_HARDWARE_STATUS = "untested: no unit has run the hub; pins from the vendor's open firmware"
+
+
+# The SONOFF Zigbee Bridge Pro Gen2 (ZBBridge-PR2, docs/sonoff-zbbridge-pr2.md): `zrh-pr2`, tbr-hub with the
+# feature board-pr2 (the PR2's pins: the Thread BR board's UART swapped, no RTS/CTS; its LED and buzzer; hub
+# mode by default) and the 8 MB images' features, for its octal PSRAM, with firmware/hub/sdkconfig.pr2 (app
+# version `zrh-pr2-<version>`, 16 MB, no core dump writer), on the 16 MB safeboot table
+# (firmware/hub/partitions-16mb.csv, the GW90-TI's) with a bootloader of its own (16 MB in its header) and its
+# own updater (firmware/safeboot with board-pr2: `zrh-pr2-` images for 16 MB with octal PSRAM). Built by
+# tools/build-hub-firmware.sh --layout pr2 into target-pr2/ and --layout safeboot-pr2 into target-safeboot-pr2/.
+# Installed by the web flasher like the GW90-TI's images (the full image at 0x0 with an erase, after the backup
+# its page asks for): the USB-C port is the S3's USB-Serial-JTAG, whose DTR/RTS reset starts the ROM loader.
+PR2_TARGET = "target-pr2"
+PR2_SAFEBOOT_TARGET = "target-safeboot-pr2"
+PR2_CSV = "firmware/hub/partitions-16mb.csv"
+PR2_APP_PARTITION = "app"
+PR2_HEADER = {"chip": "esp32s3", "flash_mode": "dio", "flash_size": "16MB", "flash_freq": "80m"}
+PR2 = {"id": "sonoff-zbbridge-pr2", "firmware": "zrh-pr2", "layout": "safeboot-16mb", "csv": PR2_CSV,
+       "psram": "octal", "features": ["advanced", "board-pr2", "catalog-fetch", "mqtt", "ota", "ota-store"],
+       "title": "SONOFF Zigbee Bridge Pro Gen2 (ZBBridge-PR2: ESP32-S3 with 16 MB flash and 8 MB octal PSRAM, "
+       "ESP32-H2): zigbee-rs hub (experimental)",
+       "radio": "the zigbee-rs ZRHP NCP built for its H2 (release board `sonoff-zbbridge-pr2-h2-ncp`: the Thread BR "
+       "board's UART0, EN and boot strap, the 2 MB layout, no flow control, the ESP32-H2 v1.2 RNG fix), which the "
+       "hub writes through the H2's ROM loader (Settings › Zigbee radio firmware); SONOFF's RCP firmware does not "
+       "speak ZRHP, the Thread BR board's 4 MB image does not run on this 2 MB H2"}
+PR2_HARDWARE_STATUS = ("experimental: one unit runs the hub (pins read from the stock firmware's registers); the "
+                       "LED's active level and the button are not confirmed")
 
 
 # esp_app_desc_t.version in an app image: after the 24-byte image header and the first segment's
@@ -469,7 +501,7 @@ def check_build(spec: dict, features: list[str], psram: str, coredump: str) -> N
     store = "ota-store" in features
     if store != (spec["layout"] in OTA_STORE_LAYOUTS):
         raise ReleaseError(f"{spec['id']}: image built {'with' if store else 'without'} the OTA image store "
-                           f"(features {features}); it belongs to the 8 MB images only")
+                           f"(features {features}); it belongs to the 8 MB and 16 MB images only")
     if sorted(features) != sorted(spec["features"]) or psram != spec["psram"]:
         raise ReleaseError(f"{spec['id']}: image built with features {features} for {psram} PSRAM, "
                            f"the board entry says {spec['features']} for {spec['psram']} "
@@ -1256,6 +1288,161 @@ def build_gw90(version: str, out: Path, target: str = GW90_TARGET) -> tuple[dict
     return entry, (f"zrh-safeboot-{sb_version}-gw90.elf", sb_elf)
 
 
+def check_pr2_sdkconfig(text: str) -> None:
+    """The ZBBridge-PR2's ESP-IDF build: octal PSRAM, 16 MB, no core dump writer (its table has no partition
+    for one), a bootloader with app rollback (the updater's trial)."""
+    lines = set(text.splitlines())
+    for want in ("CONFIG_SPIRAM_MODE_OCT=y", 'CONFIG_ESPTOOLPY_FLASHSIZE="16MB"', "CONFIG_ESP_COREDUMP_ENABLE_TO_NONE=y",
+                 "CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y"):
+        if want not in lines:
+            raise ReleaseError(f"the zrh-pr2 build's sdkconfig lacks {want}")
+
+
+def pr2_bootloader(target: str = PR2_TARGET) -> Path:
+    """The bootloader of the ZBBridge-PR2's ESP-IDF build."""
+    for out in glob.glob(str(ROOT / target / "xtensa-esp32s3-espidf/release/build/esp-idf-sys-*/out")):
+        sdkconfig = Path(out, "sdkconfig")
+        boot = Path(out, "build/bootloader/bootloader.bin")
+        if boot.is_file() and sdkconfig.is_file() and 'CONFIG_APP_PROJECT_VER="zrh-pr2-' in sdkconfig.read_text():
+            check_pr2_sdkconfig(sdkconfig.read_text())
+            return boot
+    raise ReleaseError(f"no zrh-pr2 ESP-IDF bootloader in {target}/ (tools/build-hub-firmware.sh --layout pr2)")
+
+
+def pr2_install_steps(full: str, parts: list[tuple[int, str]]) -> list[str]:
+    """Shown by the web flasher with its erase-only install (docs/sonoff-zbbridge-pr2.md has the whole procedure)."""
+    return [
+        "Experimental: follow docs/sonoff-zbbridge-pr2.md. First a backup of the whole 16 MB flash: it holds "
+        "SONOFF's firmware, its eWeLink and Matter credentials and the device's factory data, the only way back "
+        "(esptool --chip esp32s3 -p <PORT> -b 921600 read-flash 0 ALL pr2-a.bin, then -b.bin; compare; keep them "
+        "private). The install erases the flash and writes the full image " + full + " at 0x0; the parts: "
+        + ", ".join(f"{name} at 0x{off:X}" for off, name in parts) + ".",
+        "The PR2 then boots the hub (hub mode). Without Wi-Fi settings it opens the setup access point "
+        "zrh-sonoff-zbbridge-pr2-XXXX after 30 s (Wi-Fi from a phone; confirm each change there by holding the "
+        "pinhole button 3-10 s until the blue LED blinks fast, or setup confirm on the console, the second serial "
+        "port), or use the console: wifi set <ssid> <password>, token. The pinhole button is the S3's BOOT strap: "
+        "do not hold it while the PR2 powers up. Then flash the H2's zigbee-rs NCP from the web UI (Settings › Zigbee "
+        "radio firmware): SONOFF's RCP firmware on the H2 does not speak ZRHP.",
+    ]
+
+
+def pr2_entry(version: str, full: dict, parts: dict[str, dict], app: dict, safeboot_version: str) -> dict:
+    """`parts`: the bootloader, partition_table, otadata and safeboot files."""
+    spec = PR2
+    offsets = sorted((f["offset"], f["name"]) for f in [*parts.values(), app])
+    return {
+        "id": spec["id"],
+        "title": spec["title"],
+        "product": "zigbee-rs-hub",
+        "firmware": spec["firmware"],
+        "chip": "esp32s3",
+        "chip_family": "ESP32-S3",
+        "flash_size": PR2_HEADER["flash_size"],
+        "layout": spec["layout"],
+        "psram": spec["psram"],
+        "features": spec["features"],
+        "experimental": True,
+        "hardware_status": PR2_HARDWARE_STATUS,
+        # As the GW90-TI's: the full image with an erase only (the stock table, nvs, certificates and LittleFS
+        # must not stay), after the backup its page asks for. No Improv: the hub opens its setup access point.
+        "web_install": True,
+        "usb_erase": True,
+        "note": "tbr-hub for the SONOFF ZBBridge-PR2 (docs/sonoff-zbbridge-pr2.md): ESP32-S3 with 16 MB flash and "
+        "8 MB octal PSRAM, Wi-Fi only, an ESP32-H2 radio. 16 MB safeboot layout: the updater (1 984 KiB), one "
+        "6 MiB app slot, 8 MiB hubdata (the full catalog, downloaded by the hub; the Zigbee OTA image store); "
+        "the 8 MB images' features (MQTT, the advanced console). "
+        f"Radio: {spec['radio']}.",
+        "connect": "The PR2's USB-C port: the ESP32-S3's USB-Serial-JTAG under SONOFF's firmware (esptool's "
+        "DTR/RTS reset starts its ROM loader); under the hub, the hub's two serial ports (the H2 bridge and "
+        "the console) instead.",
+        "install_steps": pr2_install_steps(full["name"], offsets),
+        "radio": spec["radio"],
+        "app_version": f"{spec['firmware']}-{version}",
+        "safeboot_version": f"zrh-safeboot-{safeboot_version}",
+        "files": {
+            "full": {**full, "use": "after erase-flash, at 0x0: the whole 16 MB (bootloader, partition table, "
+                     "otadata, the updater, the app)"},
+            "bootloader": {**parts["bootloader"], "use": "the 16 MB build's (app rollback)"},
+            "partition_table": {**parts["partition_table"], "use": "the 16 MB safeboot table"},
+            "otadata": {**parts["otadata"], "partition": "otadata",
+                        "use": "a USB install: selects the hub's slot (ota_0), no trial"},
+            "safeboot": {**parts["safeboot"], "partition": SAFEBOOT_PARTITION,
+                         "use": "the updater for this board (factory slot)"},
+            "app": {**app, "partition": PR2_APP_PARTITION,
+                    "use": "ota_0; also the file the updater installs (an upload, or the online install)"},
+        },
+        "flash": ["full"],
+        "preserved": [],
+        "fw_update": None,
+    }
+
+
+def build_pr2(version: str, out: Path, target: str = PR2_TARGET,
+              safeboot_target: str = PR2_SAFEBOOT_TARGET) -> tuple[dict, tuple[str, Path]]:
+    """The ZBBridge-PR2's entry (`zrh-pr2`: tbr-hub built into `target`, target-pr2/ by default; its updater in
+    `safeboot_target`) and the updater's ELF for the archive."""
+    spec = PR2
+    size = PR2_HEADER["flash_size"]
+    parts = partitions(ROOT / PR2_CSV)
+    app_off, slot = parts[PR2_APP_PARTITION]
+    otadata_off, otadata_size = parts["otadata"]
+    sb_off, sb_slot = parts[SAFEBOOT_PARTITION]
+    fw = spec["firmware"]
+    stem = f"{fw}-{version}"
+    # The bootloader configures the flash from its own header: the board's size.
+    boot = out / f"{stem}-bootloader.bin"
+    run("esptool", "--chip", "esp32s3", "merge-bin", "--flash-size", size, "-o", str(boot), "0x0",
+        str(pr2_bootloader(target)))
+    if {k: v for k, v in image_header(boot.read_bytes()).items() if k in PR2_HEADER} != PR2_HEADER:
+        raise ReleaseError(f"the zrh-pr2 bootloader's header {image_header(boot.read_bytes())}, expected {PR2_HEADER}")
+    table = out / f"{stem}-partitions.bin"
+    run("tools/make-partition-table.sh", PR2_CSV, str(table), size)
+    otadata = out / f"{stem}-otadata.bin"
+    otadata.write_bytes(otadata_ota0(otadata_size))
+    sb_version = cargo_version("firmware/safeboot/Cargo.toml")
+    safeboot = out / f"zrh-safeboot-{sb_version}-pr2.bin"
+    sb_elf = ROOT / safeboot_target / "xtensa-esp32s3-espidf/release/zrh-safeboot"
+    if not sb_elf.is_file():
+        raise ReleaseError(f"{sb_elf.relative_to(ROOT)} missing (tools/build-hub-firmware.sh --layout safeboot-pr2)")
+    run("tools/make-app-image.sh", "release", str(safeboot), "zrh-safeboot",
+        env={"FLASH_SIZE": size, "MAX_APP_BYTES": str(sb_slot), "TARGET_DIR": str(ROOT / safeboot_target)})
+    sb_data = safeboot.read_bytes()
+    if app_version(sb_data) != f"zrh-safeboot-{sb_version}":
+        raise ReleaseError(f"zrh-safeboot (pr2) reports {app_version(sb_data)!r}, Cargo.toml {sb_version}")
+    if app_build_time(sb_data):
+        raise ReleaseError("zrh-safeboot (pr2) carries a build time: CONFIG_APP_COMPILE_TIME_DATE must stay off")
+    if ANY_BUILD_MARKER.search(sb_data):
+        raise ReleaseError("the updater image (pr2) carries a tbr-hub build marker")
+    app = out / f"{stem}-app.bin"
+    full = out / f"{stem}-full.bin"
+    elf = ROOT / target / "xtensa-esp32s3-espidf/release/tbr-hub"
+    run("tools/make-app-image.sh", "release", str(app), "tbr-hub",
+        env={"FLASH_SIZE": size, "MAX_APP_BYTES": str(slot), "TARGET_DIR": str(ROOT / target)})
+    reported = app_version(app.read_bytes())
+    if reported != f"{fw}-{version}":
+        raise ReleaseError(f"{fw} reports {reported!r}, the release is {version} (firmware/hub/sdkconfig.pr2)")
+    check_build(spec, *build_marker(app.read_bytes()))
+    pieces = [(0x0, boot), (0x8000, table), (otadata_off, otadata), (sb_off, safeboot), (app_off, app)]
+    # Padded to the flash size: the whole flash written, nothing of SONOFF's firmware (its table, nvs, the
+    # certificates, LittleFS in the new hubdata) left behind even without the erase.
+    run("esptool", "--chip", "esp32s3", "merge-bin", "-o", str(full), "--flash-mode", "keep", "--flash-freq", "keep",
+        "--flash-size", "keep", "--pad-to-size", size,
+        *[x for off, piece in pieces for x in (hex(off), str(piece))])
+    data = full.read_bytes()
+    if len(data) != 16 * 1024 * 1024:
+        raise ReleaseError(f"{full.name}: {len(data)} B, not the 16 MB flash")
+    for off, piece in pieces:
+        if data[off:off + piece.stat().st_size] != piece.read_bytes():
+            raise ReleaseError(f"{fw}: {piece.name} differs inside {full.name}")
+    files = {"bootloader": file_entry(boot, 0), "partition_table": file_entry(table, 0x8000),
+             "otadata": file_entry(otadata, otadata_off), "safeboot": file_entry(safeboot, sb_off)}
+    entry = pr2_entry(version, file_entry(full, 0), files, file_entry(app, app_off), sb_version)
+    entry["elf_sha256"] = check_elf(spec["id"], app.read_bytes(), elf)
+    entry["safeboot_elf_sha256"] = check_elf(spec["id"] + " updater", sb_data, sb_elf)
+    entry[ELF_KEY] = (f"{fw}-{version}.elf", elf)
+    return entry, (f"zrh-safeboot-{sb_version}-pr2.elf", sb_elf)
+
+
 def zigbee_rs_rev() -> str:
     lock = (ROOT / "Cargo.lock").read_text()
     m = re.search(r'name = "zigbee-zrhp"\nversion = "[^"]+"\nsource = "git\+[^#]+#([0-9a-f]{40})"', lock)
@@ -1274,9 +1461,11 @@ def zrhp_protocol(rev: str) -> str | None:
     return None
 
 
-def hub_elfs(tbr: bool, donglem: bool, zbbp_target: str | None = None) -> list[tuple[str, Path]]:
-    """(chip, ELF) of every hub image the selected boards release: the tbr-hub, zrh-donglem and
-    zrh-zbbp builds (`zbbp_target`: its target dir, when released), whose Rust heap is in PSRAM, so
+def hub_elfs(tbr: bool, donglem: bool, zbbp_target: str | None = None,
+             pr2_target: str | None = None) -> list[tuple[str, Path]]:
+    """(chip, ELF) of every hub image the selected boards release: the tbr-hub, zrh-donglem,
+    zrh-zbbp and zrh-pr2 builds (`zbbp_target`, `pr2_target`: their target dirs, when released), whose Rust
+    heap is in PSRAM, so
     their Rust code must not use S32C1I (tools/check-s32c1i.sh). tbr-bridge keeps no Rust data in
     PSRAM and is not listed, nor the lite images (no PSRAM support: S32C1I is atomic there)."""
     out = []
@@ -1289,6 +1478,8 @@ def hub_elfs(tbr: bool, donglem: bool, zbbp_target: str | None = None) -> list[t
             out.append(("esp32", ROOT / "target-devtools/xtensa-esp32-espidf/release/zrh-donglem"))
     if zbbp_target is not None:
         out.append(("esp32", ROOT / zbbp_target / "xtensa-esp32-espidf/release/zrh-zbbp"))
+    if pr2_target is not None:
+        out.append(("esp32s3", ROOT / pr2_target / "xtensa-esp32s3-espidf/release/tbr-hub"))
     return out
 
 
@@ -1303,9 +1494,10 @@ def main() -> None:
     parser.add_argument("--date")
     parser.add_argument("--repository", default=os.environ.get("GITHUB_REPOSITORY", "faronov/zigbee-rs-hub"))
     parser.add_argument("--toolchain", default="{}")
-    parser.add_argument("--boards", choices=["all", "tbr", "donglem", "lite", "zbbp", "gw90"], default="all",
+    parser.add_argument("--boards", choices=["all", "tbr", "donglem", "lite", "zbbp", "gw90", "pr2"], default="all",
                         help="tbr: the S3 images and tbr-bridge; donglem: the SONOFF Dongle Max; lite: the lite "
-                        "edition only; zbbp: the Zigbee Bridge Pro only; gw90: the AVATTO GW90-TI only (default: all)")
+                        "edition only; zbbp: the Zigbee Bridge Pro only; gw90: the AVATTO GW90-TI only; pr2: the "
+                        "SONOFF ZBBridge-PR2 only (default: all)")
     parser.add_argument("--elf-archive", action="store_true",
                         help="also zigbee-rs-hub-<version>-elf.tar.zst with the hub ELFs (zstd; mtime SOURCE_DATE_EPOCH)")
     parser.add_argument("--lite", action="store_true",
@@ -1323,6 +1515,13 @@ def main() -> None:
                         "tools/build-hub-firmware.sh --layout safeboot-gw90)")
     parser.add_argument("--gw90-target", default=GW90_TARGET,
                         help=f"the cargo target dir of the zrh-gw90 build (default {GW90_TARGET}/; ci.yml: target/)")
+    parser.add_argument("--pr2", action="store_true",
+                        help="also the SONOFF ZBBridge-PR2 (zrh-pr2, tools/build-hub-firmware.sh --layout pr2 into "
+                        "target-pr2/; its updater, --layout safeboot-pr2 into target-safeboot-pr2/)")
+    parser.add_argument("--pr2-target", default=PR2_TARGET,
+                        help=f"the cargo target dir of the zrh-pr2 build (default {PR2_TARGET}/)")
+    parser.add_argument("--pr2-safeboot-target", default=PR2_SAFEBOOT_TARGET,
+                        help=f"the cargo target dir of its updater (default {PR2_SAFEBOOT_TARGET}/)")
     parser.add_argument("--unsigned", action="store_true",
                         help='mark the manifest "signature": "unsigned" (the release gets no release-manifest.json.sig)')
     args = parser.parse_args()
@@ -1331,8 +1530,9 @@ def main() -> None:
     lite = args.lite or args.boards == "lite"
     zbbp = args.zbbp or args.boards == "zbbp"
     gw90 = args.gw90 or args.boards == "gw90"
+    pr2 = args.pr2 or args.boards == "pr2"
     if args.list_elfs:
-        for chip, elf in hub_elfs(tbr, donglem, args.zbbp_target if zbbp else None):
+        for chip, elf in hub_elfs(tbr, donglem, args.zbbp_target if zbbp else None, args.pr2_target if pr2 else None):
             print(chip, elf.relative_to(ROOT))
         return
     missing = [f"--{k}" for k in ("version", "tag", "commit", "out") if getattr(args, k) is None]
@@ -1378,6 +1578,11 @@ def main() -> None:
             gw90_board, gw90_updater = build_gw90(args.version, out, args.gw90_target)
             boards.append(gw90_board)
             lite_elfs.append(gw90_updater)
+            components["zrh-safeboot (updater)"] = cargo_version("firmware/safeboot/Cargo.toml")
+        if pr2:
+            pr2_board, pr2_updater = build_pr2(args.version, out, args.pr2_target, args.pr2_safeboot_target)
+            boards.append(pr2_board)
+            lite_elfs.append(pr2_updater)
             components["zrh-safeboot (updater)"] = cargo_version("firmware/safeboot/Cargo.toml")
         elfs = [b.pop(ELF_KEY) for b in boards if ELF_KEY in b] + lite_elfs
         if tbr:

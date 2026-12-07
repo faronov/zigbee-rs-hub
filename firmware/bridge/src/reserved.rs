@@ -5,19 +5,26 @@
 //! or USB pin on the S3, and on the H2 side (GPIO5/4/12) they are inputs in
 //! the ROM loader and not strapping pins (ESP32-H2 datasheet v1.3: strapping
 //! pins are GPIO8, GPIO9 and GPIO25). Taking a pin over turns flow control off.
+//!
+//! The ZBBridge-PR2 (feature `board-pr2`) has no such links: its GPIO5 is
+//! the LED, GPIO6 a line SONOFF's firmware holds low; none is offered.
 
 use esp_idf_svc::sys;
+#[cfg(not(feature = "board-pr2"))]
 use hub_core::board::reserved;
 
 use crate::uart;
 
+#[cfg(not(feature = "board-pr2"))]
 pub const PINS: [i32; 3] = [reserved::R18_S3, reserved::R19_S3, reserved::R20_S3];
+#[cfg(feature = "board-pr2")]
+pub const PINS: [i32; 0] = [];
 
 /// `high`, `low`: push-pull output. `in`, `pu`, `pd`: input, floating or with
 /// the internal pull-up / pull-down.
 pub fn set(pin: i32, mode: &str) -> Result<(), &'static str> {
     if !PINS.contains(&pin) {
-        return Err("only S3 GPIO4, 5, 6 (R20, R19, R18)");
+        return Err(if PINS.is_empty() { "no reserved lines on this board" } else { "only S3 GPIO4, 5, 6 (R20, R19, R18)" });
     }
     if uart::flow() {
         uart::set_flow(false);

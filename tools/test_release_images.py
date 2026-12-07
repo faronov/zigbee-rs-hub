@@ -435,6 +435,57 @@ class Gw90ImageTests(unittest.TestCase):
             self.assertIn(want, steps)
 
 
+class Pr2ImageTests(unittest.TestCase):
+    GOOD = ('CONFIG_SPIRAM_MODE_OCT=y\nCONFIG_ESPTOOLPY_FLASHSIZE="16MB"\nCONFIG_ESP_COREDUMP_ENABLE_TO_NONE=y\n'
+            "CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y\n")
+
+    def test_sdkconfig_octal_16_mb_no_core_dump_writer_with_rollback(self):
+        release_images.check_pr2_sdkconfig(self.GOOD)
+        for bad in (self.GOOD.replace("MODE_OCT=y", "MODE_QUAD=y"), self.GOOD.replace("16MB", "8MB"),
+                    self.GOOD.replace("TO_NONE=y", "TO_FLASH=y"), self.GOOD.replace("ROLLBACK_ENABLE=y", "ROLLBACK_ENABLE=n")):
+            with self.subTest(bad=bad), self.assertRaises(release_images.ReleaseError):
+                release_images.check_pr2_sdkconfig(bad)
+
+    def test_its_build_check_wants_the_board_feature_octal_psram_and_no_core_dump(self):
+        spec = release_images.PR2
+        release_images.check_build(spec, list(spec["features"]), "octal", "none")
+        self.assertIn("ota-store", spec["features"])
+        self.assertNotIn("json-migration", spec["features"])
+        for features, psram, coredump in [([f for f in spec["features"] if f != "board-pr2"], "octal", "none"),
+                                          (list(spec["features"]), "quad", "none"),
+                                          (list(spec["features"]), "octal", "flash"),
+                                          ([f for f in spec["features"] if f != "ota-store"], "octal", "none")]:
+            with self.subTest(features=features, psram=psram, coredump=coredump), self.assertRaises(release_images.ReleaseError):
+                release_images.check_build(spec, features, psram, coredump)
+
+    def test_entry_installs_the_16_mb_image_with_an_erase_on_the_gw90_table(self):
+        parts = release_images.partitions(release_images.ROOT / release_images.PR2_CSV)
+        self.assertEqual(parts, release_images.partitions(release_images.ROOT / release_images.GW90_CSV))
+        app_off, _ = parts[release_images.PR2_APP_PARTITION]
+        f = lambda name, off, size=4096: {"name": name, "size": size, "sha256": "0" * 64, "offset": off}
+        files = {"bootloader": f("zrh-pr2-0.6.0-bootloader.bin", 0, 20_000),
+                 "partition_table": f("zrh-pr2-0.6.0-partitions.bin", 0x8000, 3072),
+                 "otadata": f("zrh-pr2-0.6.0-otadata.bin", 0xE000, 0x2000),
+                 "safeboot": f("zrh-safeboot-0.1.1-pr2.bin", 0x10000, 811_000)}
+        e = release_images.pr2_entry("0.6.0", f("zrh-pr2-0.6.0-full.bin", 0, 16 << 20), files,
+                                     f("zrh-pr2-0.6.0-app.bin", app_off, 3_231_000), "0.1.1")
+        self.assertEqual((e["id"], e["firmware"], e["app_version"]), ("sonoff-zbbridge-pr2", "zrh-pr2", "zrh-pr2-0.6.0"))
+        self.assertEqual((e["chip"], e["layout"], e["psram"], e["flash_size"]), ("esp32s3", "safeboot-16mb", "octal", "16MB"))
+        self.assertIs(e["web_install"], True)
+        self.assertIs(e["usb_erase"], True)
+        self.assertNotIn("improv", e)
+        self.assertNotIn("match", e)
+        self.assertEqual((e["flash"], e["files"]["full"]["offset"], e["files"]["bootloader"]["offset"]), (["full"], 0, 0))
+        steps = " ".join(e["install_steps"])
+        for want in ("read-flash 0 ALL pr2-a.bin", "zrh-pr2-0.6.0-full.bin", "0x10000", "0x200000", "docs/sonoff-zbbridge-pr2.md",
+                     "zrh-sonoff-zbbridge-pr2-XXXX", "wifi set"):
+            self.assertIn(want, steps)
+
+    def test_its_elf_is_scanned_for_s32c1i(self):
+        listed = release_images.hub_elfs(False, False, pr2_target=release_images.PR2_TARGET)
+        self.assertEqual(listed, [("esp32s3", release_images.ROOT / "target-pr2/xtensa-esp32s3-espidf/release/tbr-hub")])
+
+
 class ElfTests(unittest.TestCase):
     def test_the_app_image_names_the_elf_it_was_made_from(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -12,6 +12,12 @@
 
 pub mod console;
 pub mod diag;
+/// The board's S3 pins: the Thread BR board's (`hub_core::board`), the
+/// SONOFF ZBBridge-PR2's with the feature `board-pr2` (`hub_core::board::pr2`).
+#[cfg(not(feature = "board-pr2"))]
+pub use hub_core::board as pins;
+#[cfg(feature = "board-pr2")]
+pub use hub_core::board::pr2 as pins;
 pub mod h2;
 pub mod recovery;
 pub mod reserved;
@@ -142,7 +148,7 @@ pub fn run() -> ! {
     safe_mode_if_crashed();
 
     h2::init().expect("H2 EN/BOOT GPIO");
-    uart::init(hub_core::board::ROM_BAUD).expect("H2 UART");
+    uart::init(pins::ROM_BAUD).expect("H2 UART");
 
     usb::init().expect("TinyUSB");
 

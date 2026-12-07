@@ -9,12 +9,15 @@
 //! CTS on GPIO5 (R19 ← H2 GPIO4, the H2's RTS). The CTS input has a
 //! pull-down, so an H2 image without flow control (pin undriven) never
 //! blocks the S3 transmitter.
+//!
+//! The SONOFF ZBBridge-PR2 (feature `board-pr2`): TX GPIO17, RX GPIO18, no
+//! RTS/CTS lines ([`FLOW_WIRED`]; its GPIO5 is the LED).
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use esp_idf_svc::sys::{self, EspError, esp};
-use hub_core::board;
 
+use crate::pins as board;
 use crate::stats;
 
 pub const PORT: sys::uart_port_t = 1;
@@ -24,14 +27,25 @@ const RX_FULL_THRESHOLD: u8 = 64;
 /// RX timeout in symbol times (1 symbol = 10 bits at 8N1).
 const RX_TIMEOUT_SYMBOLS: u8 = 2;
 
+/// RTS/CTS lines between the chips: the Thread BR board's reserved links;
+/// none on the ZBBridge-PR2.
+pub const FLOW_WIRED: bool = cfg!(not(feature = "board-pr2"));
 /// S3 UART1 RTS output (S3 GPIO4 → R20 → H2 GPIO5 = H2 U0CTS).
+#[cfg(not(feature = "board-pr2"))]
 pub const RTS_PIN: i32 = board::reserved::R20_S3;
 /// S3 UART1 CTS input (S3 GPIO5 ← R19 ← H2 GPIO4 = H2 U0RTS).
+#[cfg(not(feature = "board-pr2"))]
 pub const CTS_PIN: i32 = board::reserved::R19_S3;
+/// No RTS line (`-1`: none).
+#[cfg(feature = "board-pr2")]
+pub const RTS_PIN: i32 = -1;
+/// No CTS line (`-1`: none).
+#[cfg(feature = "board-pr2")]
+pub const CTS_PIN: i32 = -1;
 /// RTS is deasserted when the 128-byte RX FIFO holds this many bytes.
 const RX_FLOW_THRESHOLD: u8 = 100;
 /// Flow control at boot; R19/R20 are fitted on the hwlab board (see README).
-pub const DEFAULT_FLOW: bool = true;
+pub const DEFAULT_FLOW: bool = FLOW_WIRED;
 
 static FLOW: AtomicBool = AtomicBool::new(false);
 
@@ -100,8 +114,13 @@ fn count_events(queue: sys::QueueHandle_t) {
 /// Enable or disable RTS/CTS on the reserved lines.
 ///
 /// Off: RTS is a plain GPIO held low ("ready"), so an H2 image that does use
-/// flow control keeps transmitting; CTS is ignored.
+/// flow control keeps transmitting; CTS is ignored. Without the lines
+/// ([`FLOW_WIRED`]) it stays off and no pin is touched.
 pub fn set_flow(on: bool) {
+    if !FLOW_WIRED {
+        FLOW.store(false, Ordering::Relaxed);
+        return;
+    }
     unsafe {
         if on {
             sys::uart_set_pin(PORT, board::UART_TX_TO_H2, board::UART_RX_FROM_H2, RTS_PIN, CTS_PIN);
@@ -124,8 +143,12 @@ pub fn flow() -> bool {
     FLOW.load(Ordering::Relaxed)
 }
 
-/// Pad levels of the flow-control pins: (RTS out, CTS in).
+/// Pad levels of the flow-control pins: (RTS out, CTS in); both low
+/// without the lines.
 pub fn flow_levels() -> (bool, bool) {
+    if !FLOW_WIRED {
+        return (false, false);
+    }
     unsafe { (sys::gpio_get_level(RTS_PIN) != 0, sys::gpio_get_level(CTS_PIN) != 0) }
 }
 

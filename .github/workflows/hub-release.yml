@@ -33,7 +33,12 @@ name: Hub release
 # with an erase, docs/avatto-gw90.md): zrh-gw90's full flash image (padded
 # to 16 MB), app, bootloader, partition table and otadata
 # (zrh-gw90-<version>-*, built into target-gw90/) and its updater
-# (zrh-safeboot-<version>-gw90.bin); the ELFs of the hub
+# (zrh-safeboot-<version>-gw90.bin); for the SONOFF ZBBridge-PR2 (tbr-hub
+# built for its ESP32-S3, feature board-pr2, on the 16 MB safeboot table,
+# installed by the web flasher with an erase, docs/sonoff-zbbridge-pr2.md):
+# zrh-pr2's full flash image (padded to 16 MB), app, bootloader, partition
+# table and otadata (zrh-pr2-<version>-*, built into target-pr2/) and its
+# updater (zrh-safeboot-<version>-pr2.bin, target-safeboot-pr2/); the ELFs of the hub
 # images (zigbee-rs-hub-<version>-elf.tar.zst with ELF-SHA256SUMS: a crash
 # report's ELF SHA-256 names the file that decodes its backtrace and core
 # dump; a tagged run builds with ZRH_RELEASE=1, so the images' crash
@@ -214,6 +219,9 @@ jobs:
                       || { echo "::error::firmware/$1/sdkconfig.defaults CONFIG_APP_PROJECT_VER is not $3-$version"; exit 1; }
                   }
                   check_app hub tbr-hub tbr-hub
+                  # zrh-pr2 is tbr-hub with its own app version (firmware/hub/sdkconfig.pr2).
+                  grep -qx "CONFIG_APP_PROJECT_VER=\"zrh-pr2-$version\"" firmware/hub/sdkconfig.pr2 \
+                    || { echo "::error::firmware/hub/sdkconfig.pr2 CONFIG_APP_PROJECT_VER is not zrh-pr2-$version"; exit 1; }
                   # The updater (zrh-safeboot) is never updated in the field: one built without the release
                   # key installs unchecked releases until it is reflashed over USB (keys/README.md).
                   # ALLOW_UNSIGNED=1 publishes such a release with warnings; 0 fails it.
@@ -363,6 +371,18 @@ jobs:
                   (cd firmware/zbbp && CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target-zbbp" ../../tools/ci-retry-download.sh cargo build --release --locked)
                   tools/ci-retry-download.sh tools/build-hub-firmware.sh --layout safeboot-zbbp --locked
                   tools/ci-retry-download.sh tools/build-hub-firmware.sh --layout safeboot-lite --locked
+            # The SONOFF ZBBridge-PR2: tbr-hub with the feature board-pr2 (octal PSRAM, firmware/hub/sdkconfig.pr2:
+            # app version zrh-pr2-<version>, 16 MB, no core dump writer) in target-pr2/, and its updater (feature
+            # board-pr2) in target-safeboot-pr2/: neither touches the Thread BR board's target dirs.
+            - name: Build zrh-pr2 and its updater (SONOFF ZBBridge-PR2, ESP32-S3 16 MB + 8 MB octal PSRAM)
+              env:
+                  SOURCE_DATE_EPOCH: ${{ steps.meta.outputs.epoch }}
+                  CMAKE_C_COMPILER_LAUNCHER: ccache
+                  CMAKE_CXX_COMPILER_LAUNCHER: ccache
+              run: |
+                  set -euo pipefail
+                  tools/ci-retry-download.sh tools/build-hub-firmware.sh --layout pr2 --locked
+                  tools/ci-retry-download.sh tools/build-hub-firmware.sh --layout safeboot-pr2 --locked
             - name: No S32C1I compare-and-set in the released hub images' Rust code
               env:
                   BOARDS: ${{ steps.meta.outputs.boards }}
@@ -373,7 +393,7 @@ jobs:
                   # crashes). Fails closed: a missing ELF or objdump fails the run. Then, per chip, the
                   # positive control of ci.yml: Rust atomics built with S32C1I must fail the check, each
                   # of the control's six found.
-                  python3 tools/release-images.py --list-elfs --boards "$BOARDS" --zbbp >target/hub-elfs.txt
+                  python3 tools/release-images.py --list-elfs --boards "$BOARDS" --zbbp --pr2 >target/hub-elfs.txt
                   cat target/hub-elfs.txt
                   [ -s target/hub-elfs.txt ]
                   find_od() { find .embuild/espressif/tools -name "xtensa-$1-elf-objdump" -type f | head -1; }
@@ -406,7 +426,7 @@ jobs:
                   [ "${{ steps.meta.outputs.signed }}" = true ] || unsigned=(--unsigned)
                   python3 tools/release-images.py --version "${{ steps.meta.outputs.version }}" --tag "${{ steps.meta.outputs.tag }}" \
                     --commit "$GITHUB_SHA" --date "${{ steps.meta.outputs.date }}" --toolchain "$toolchain" \
-                    --boards "${{ steps.meta.outputs.boards }}" --lite --zbbp --gw90 --elf-archive "${unsigned[@]}" --out dist
+                    --boards "${{ steps.meta.outputs.boards }}" --lite --zbbp --gw90 --pr2 --elf-archive "${unsigned[@]}" --out dist
                   ls -l dist
             # What ran for this commit (the ZRHP version-skew check, the last
             # nightly fuzz status: clean, crashed or did not run), and the

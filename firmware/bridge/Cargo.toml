@@ -25,6 +25,13 @@ esp-idf-svc = "=0.53.0"
 hub-core = { workspace = true }
 log = "0.4"
 
+[features]
+# The SONOFF Zigbee Bridge Pro Gen2's S3 pins (`hub_core::board::pr2`: the
+# UART swapped, no RTS/CTS lines, no reserved links) instead of the Thread
+# BR board's. Only through tbr-hub's `board-pr2` (zrh-pr2); the tbr-bridge
+# image is the Thread BR board's.
+board-pr2 = []
+
 [build-dependencies]
 embuild = "0.33"
 

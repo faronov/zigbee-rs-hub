@@ -1,4 +1,6 @@
-//! The Thread BR board's ESP32-S3.
+//! The Thread BR board's ESP32-S3; with the feature `board-pr2` the SONOFF
+//! ZBBridge-PR2's (`zrh-pr2-` images for 16 MB with octal PSRAM, board id
+//! `sonoff-zbbridge-pr2`). The updater drives none of either board's pins.
 
 use esp_idf_svc::eventloop::EspSystemEventLoop;
 use esp_idf_svc::hal::modem::Modem;
@@ -48,13 +50,25 @@ pub fn board(known: Option<&str>) -> String {
     if let Some(b) = known.filter(|b| !b.is_empty()) {
         return b.into();
     }
+    if cfg!(feature = "board-pr2") {
+        return PR2.into();
+    }
     let opi = if psram() == Some("octal") { "-opi" } else { "" };
     format!("thread-br-s3-hub-{}mb{opi}", flash_mb())
 }
 
+/// The ZBBridge-PR2's release manifest board id.
+const PR2: &str = "sonoff-zbbridge-pr2";
+
 /// What a hub image for this board is: an ESP32-S3 `tbr-hub` image for this
-/// flash size with this board's PSRAM build marker.
+/// flash size with this board's PSRAM build marker; on the ZBBridge-PR2 a
+/// `zrh-pr2` image for 16 MB built for octal PSRAM (a `tbr-hub` image has
+/// the Thread BR board's UART pins, the PR2's swapped).
 pub fn rules() -> Rules {
+    if cfg!(feature = "board-pr2") {
+        let needle: (&'static [u8], &'static str) = (b";psram=octal;", "built for quad PSRAM; the ZBBridge-PR2 has octal PSRAM");
+        return Rules { image: "zrh-pr2-", chip: chip::ESP32S3, flash_size: Some(4), needle: Some(needle) };
+    }
     let flash = match flash_mb() {
         8 => 3,
         16 => 4,

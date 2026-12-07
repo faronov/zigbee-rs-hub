@@ -940,6 +940,8 @@ struct TestPlatform {
     stored: AtomicU32,
     /// No core dumps kept (the 4 MB S3 layout).
     no_coredump: bool,
+    /// `hub/identify` durations (ms); `None`: no buzzer (the default).
+    identified: Option<std::sync::Mutex<Vec<u32>>>,
 }
 
 impl crate::Platform for TestPlatform {
@@ -970,6 +972,12 @@ impl crate::Platform for TestPlatform {
     fn reboot(&self) -> Result<(), String> {
         self.reboots.fetch_add(1, Ordering::SeqCst);
         Ok(())
+    }
+    fn identify(&self, ms: u32) -> Option<Result<(), String>> {
+        self.identified.as_ref().map(|v| {
+            v.lock().unwrap().push(ms);
+            Ok(())
+        })
     }
     fn random(&self, buf: &mut [u8]) {
         for (i, b) in buf.iter_mut().enumerate() {
@@ -1744,6 +1752,27 @@ fn hub_settings_through_the_platform() {
     assert_eq!(p.reboots.load(Ordering::SeqCst), 1);
     let m = call(&app, sid, &rx, 7, json!({"type": "hub/mode/set", "mode": "bridge"}));
     assert_eq!(err_code(&m), "failed", "the test platform has no boot modes");
+    app.shutdown();
+}
+
+/// `hub/identify`: `unsupported` on a hub without a buzzer; with one, the
+/// duration (default 5 s, 1–30 s) goes to the platform.
+#[test]
+fn hub_identify_needs_a_buzzer() {
+    let r = rig(Store::volatile());
+    let app = admin_app(&r, Some(Arc::new(TestPlatform::default())));
+    let (sid, rx) = session(&app);
+    assert_eq!(err_code(&call(&app, sid, &rx, 1, json!({"type": "hub/identify"}))), "unsupported");
+    app.shutdown();
+    let p = Arc::new(TestPlatform { identified: Some(std::sync::Mutex::new(Vec::new())), ..TestPlatform::default() });
+    let app = admin_app(&r, Some(p.clone()));
+    let (sid, rx) = session(&app);
+    assert_eq!(ok(&call(&app, sid, &rx, 1, json!({"type": "hub/identify"})))["duration_s"], 5);
+    assert_eq!(ok(&call(&app, sid, &rx, 2, json!({"type": "hub/identify", "duration_s": 30})))["identifying"], true);
+    for bad in [json!(0), json!(31), json!("5")] {
+        assert_eq!(err_code(&call(&app, sid, &rx, 3, json!({"type": "hub/identify", "duration_s": bad}))), "invalid_value");
+    }
+    assert_eq!(*p.identified.as_ref().unwrap().lock().unwrap(), [5000, 30_000]);
     app.shutdown();
 }
 

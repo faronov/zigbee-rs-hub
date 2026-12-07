@@ -1937,6 +1937,7 @@ holds the catalog in one of two modes (`catalog/mode/get`,
 | SONOFF Dongle Max (16 MB, PSRAM) | 1 920 KiB window: 2 × 576 KiB banks | `full` | yes | yes (TLS) |
 | Linux hub | `catalog.bin`, 1 MiB: 2 × 256 KiB banks | `full` | yes | yes (HTTPS; not the MIPS builds) |
 | SLZB-06 (16 MB, no PSRAM) | 1 920 KiB window | `on_demand` | yes | no |
+| SONOFF ZBBridge-PR2 (S3, 16 MB, PSRAM) | 8 MiB: the 1 920 KiB map (2 × 576 KiB banks, mapped alone), the OTA image store after it | `full` | yes | yes (TLS) |
 | AVATTO GW90-TI (16 MB, no PSRAM) | 8 MiB: the 1 920 KiB map (2 × 576 KiB banks), the OTA image store after it | `on_demand` | yes | no |
 | S3, 4 MB | 256 KiB: no banks | `on_demand` | no | no |
 | Lite edition (4 MB, no PSRAM) | 256 KiB: no banks | `on_demand` | no | no |
@@ -3223,6 +3224,7 @@ in the network log as `ncp_reset` (`network/events`, event
 | `hub/token/rotate` | — | `token`: the new API token (persisted); sessions already authenticated stay, new ones need it |
 | `hub/link/start` | — (sent **before** `auth`, on a connection the hub accepted from the LAN; the ESP hubs close any connection through their open setup access point before `auth_required`) | API 1.12, the link button: first `{"type": "link_waiting", "id", "left_s"}` when this request is the one waiting (a page says to hold the button only then), then, once someone at the hub holds its button for 3–10 s (the S3's BOOT button; `link confirm` on the USB console) within `window_s` (60), the result `token`, the API token (the client then sends `auth` with it). One request waits at a time and one hold answers it. **Who may ask** (`hub_core::link::may_link`): the ESP hubs take the request only from a client on a subnet of one of the hub's interfaces, whatever its headers (a routed client could send any `Origin`), and, as WebSockets are not subject to CORS, from a browser there only when its handshake's `Origin` is the hub itself (`http://` + the address the connection came to, `<host>` or `<host>.local`, port 80: the hub's own page; not a page of another site, nor a name rebound to the hub's address); a client without `Origin` (Home Assistant, scripts) on the hub's subnet may ask. The cost: a client routed from another subnet, Home Assistant **or a browser** on another VLAN, gets `forbidden` and reads the token on the console or in the web UI. Errors: `forbidden` (not such a client), `unsupported` (no button: the Linux hub; `auth_required` has no `link` then), `timeout` (nobody held the button in time), `busy` (this connection waits already), `conflict` (another connection asked while one waited, or one was voided: none counts for a window; a request made during the hold, or with a setup page's change waiting at the same hold, is voided too). `auth_required` announces the button: `link` {`press` (how, as the client shows it), `window_s`}. Each request and grant is logged. After `auth` the request is not the link's (an unknown request) |
 | `hub/reboot` | — | `rebooting` |
+| `hub/identify` (added within 1.12) | `duration_s` (1–30, default 5) | "find my hub": `identifying`, `duration_s`; the hub beeps (the SONOFF ZBBridge-PR2's buzzer: short beeps until the time is up) and answers at once. `unsupported` on a hub with nothing to do it with (every other board); a hub that can has `identify` in `hub/system` (`buzzer`). The hook for a Home Assistant *identify* button (or siren) entity |
 | `hub/mode/set` | `mode` (`hub`, `bridge`) | `mode`, `rebooting`: persisted boot mode, then a reboot |
 | `hub/radio` | — | API 1.8 (`docs/remote-radio.md`; images with the feature `remote-radio`: the Thread BR and Dongle Max images, not the SLZB-06's, where it and `hub/radio/set` answer `unsupported` and `maintenance` has no `radio`): `running` {`radio` (`local` or `tcp://host:port`), `backend`, on a remote radio also the link as in `network/info`}, `configured` (the setting for the next boot: {`radio`, `backend` (`auto`, `ezsp`, `zrhp`), `baud` (the bridge's UART rate or null), `detected` (for `auto`: what answered when it was set)}; null where the hub has only its own radio), `restart_required`, `backends` (what this image runs on a remote radio: `zrhp`; also `ezsp` in the Dongle Max image; `znp` in builds with the ZNP backend, in no image yet), `default_port` (6638) |
 | `hub/radio/set` | `radio` (`local`, `tcp://host[:port]`: a host name, an IPv4 address or an IPv6 address in brackets; port 6638 when omitted; nothing else), `backend` (`auto` (default), `ezsp`, `zrhp`, `znp` where built in), `baud` (optional: the bridge's UART rate, 1200–4 000 000; ZRHP paces its link by it) | maintenance feature `radio` (`unsupported` otherwise). `configured`, `found`, `applies`: stored for the next boot (`hub/reboot`); nothing changes before. `auto` asks the radio now, on a connection of its own (ZRHP, then EZSP, then Z-Stack where built in; nothing is written to the radio) and stores what answered: a remote radio always boots with a definite backend; on the radio running now it takes the running backend without asking (a second client on a bridge mixes both streams). `failed` when nothing answers (the radio, its bridge, another client on it), `unsupported` for a backend this image lacks. The hub's records are not touched: a radio with another network meets the ownership checks of a radio swap (14.2 `registry`) |
@@ -3929,7 +3931,7 @@ Differences of the Thread BR board's H2:
 
 | | Dongle Max (MG24) | Thread BR board (H2) |
 |---|---|---|
-| File | the release's GBL (`gecko_images`, e.g. `efr32mg24-ncp-sonoff-dongle-m.gbl`) | the release board `thread-br-h2-ncp`'s `files.app` (`zrhp-ncp-h2-br-<ver>-app.bin`, an ESP app image); optionally `bootloader`, `partition_table`, `otadata` as further parts |
+| File | the release's GBL (`gecko_images`, e.g. `efr32mg24-ncp-sonoff-dongle-m.gbl`) | the release board `thread-br-h2-ncp`'s `files.app` (`zrhp-ncp-h2-br-<ver>-app.bin`, an ESP app image; on the ZBBridge-PR2 the board `sonoff-zbbridge-pr2-h2-ncp`, its 2 MB H2's build: `ncp/update/status` `release_board` names it); optionally `bootloader`, `partition_table`, `otadata` as further parts |
 | `ncp/update/begin` | `size`, `sha256` | also `part` (`app` default, `bootloader`, `partition_table`, `otadata`; the app first: it starts a new set; a refused part, or `ncp/update/abort`, drops the whole set, so the flash never writes part of one) and optionally `offset` (must be the layout's: 0x0, 0x8000, 0x9000, 0x10000) |
 | Kept until the flash | the claimed `files` region (survives a reboot) | RAM (PSRAM): a reboot drops it |
 | Checks while it arrives | GBL tags (no bootloader or SE upgrade, the application base, the end tag's CRC) | an ESP32-H2 image (header chip id 16); a zigbee-rs NCP (`esp32-ncp`, `zigbee-rs-ncp`) must be the Thread BR board's build (`esp-thread-br-zigbee-gw`: the H2 DevKit's build talks over USB) else it is refused; any other app is `kind: other` (needs `foreign`); at most the H2's `ota_0` (1 920 KiB with 4 MB flash, 896 KiB with 2 MB); a partition table must keep `otadata` at 0x9000 and `ota_0` at 0x10000 |
@@ -3968,10 +3970,15 @@ health watchdog leaves the radio alone while the job runs and during the
 restore. `ncp update` on the console prints the last update.
 
 A Home Assistant client that knows the Dongle Max's flow drives the H2 the
-same way once it picks the H2's file (`boards[id=thread-br-h2-ncp]
+same way once it picks the H2's file (`boards[id=<release_board>]
 .files.app` of a zigbee-rs `ncp-v*` release instead of the Dongle-M's
 `gecko_images` entry); the hub's own image is the release board named by
-`firmware/status` `board`.
+`firmware/status` `board`. The web UI downloads it from the web flasher's
+site (GitHub's release assets have no CORS headers): the file entry's
+`site` in the site's `releases.json`, which zigbee-rs's site tool fills for
+boards whose release manifest says `host_install: "zigbee-rs-hub"` (the
+Thread BR board's H2 and the PR2's; without `site`, an older site, the
+same path `releases/<tag>/<name>` of a web-installed board's copy).
 
 ## 15. Boundary to a Home Assistant integration
 
