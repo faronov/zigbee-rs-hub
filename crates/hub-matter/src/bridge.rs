@@ -172,6 +172,9 @@ pub struct Ep {
     pub vals: Vals,
     /// On the first endpoint.
     pub info: Option<Info>,
+    /// A Generic Switch endpoint's event type (its TagList and FixedLabel
+    /// name it).
+    pub label: Option<String>,
 }
 
 impl Ep {
@@ -191,6 +194,9 @@ impl Ep {
         v.push(cluster::DESCRIPTOR);
         if self.parent.is_none() {
             v.push(cluster::BRIDGED_DEVICE_BASIC_INFORMATION);
+        }
+        if self.label.is_some() {
+            v.push(cluster::FIXED_LABEL);
         }
         map::sort_small(&mut v, |c| *c);
         v
@@ -654,6 +660,18 @@ impl Bridge {
         }
     }
 
+    /// The event type of the button on endpoint group `g`, if it has one.
+    fn button_label(&self, g: &Group) -> Option<String> {
+        g.funcs.iter().find_map(|f| match f.kind {
+            Kind::Button(i) => self
+                .m
+                .entities
+                .get(&f.uid)
+                .and_then(|e| e.cap_list("event_types").into_iter().nth(usize::from(i))),
+            _ => None,
+        })
+    }
+
     /// Lays a device's endpoints out again; `true` when they changed.
     fn relayout_now(&mut self, id: &str) -> bool {
         let groups = match self.m.devices.get(id) {
@@ -668,12 +686,17 @@ impl Bridge {
         if !groups.is_empty() {
             self.map.truncate(id, groups.len());
         }
+        let labels: Vec<Option<String>> = groups.iter().map(|g| self.button_label(g)).collect();
         let old = self.by_dev.get(id).cloned().unwrap_or_default();
         if old == ids
             && ids
                 .iter()
-                .zip(&groups)
-                .all(|(e, g)| self.eps.get(e).is_some_and(|x| x.group == *g))
+                .zip(groups.iter().zip(&labels))
+                .all(|(e, (g, l))| {
+                    self.eps
+                        .get(e)
+                        .is_some_and(|x| x.group == *g && x.label == *l)
+                })
         {
             return false;
         }
@@ -682,7 +705,7 @@ impl Bridge {
             return !old.is_empty();
         }
         let first = ids[0];
-        for (i, (ep, g)) in ids.iter().zip(groups).enumerate() {
+        for (i, ((ep, g), label)) in ids.iter().zip(groups).zip(labels).enumerate() {
             for f in &g.funcs {
                 self.by_uid.insert(f.uid.clone(), *ep);
             }
@@ -698,6 +721,7 @@ impl Bridge {
                         Vec::new()
                     },
                     group: g,
+                    label,
                     vals: Vals::default(),
                     info: None,
                 },

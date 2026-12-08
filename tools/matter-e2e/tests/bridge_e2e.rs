@@ -695,6 +695,79 @@ fn zoo_commands_and_writes() {
     );
 }
 
+/// A SemanticTagStruct {mfgCode: null, namespaceID: Switches, tag, label}.
+#[derive(Debug)]
+struct Tag(u8, &'static str);
+
+impl rs_matter::tlv::ToTLV for Tag {
+    fn to_tlv<W: rs_matter::tlv::TLVWrite>(
+        &self,
+        tag: &rs_matter::tlv::TLVTag,
+        mut tw: W,
+    ) -> Result<(), rs_matter::error::Error> {
+        use rs_matter::tlv::TLVTag::Context;
+        tw.start_struct(tag)?;
+        tw.null(&Context(0))?;
+        tw.u8(&Context(1), 0x43)?;
+        tw.u8(&Context(2), self.0)?;
+        tw.utf8(&Context(3), self.1)?;
+        tw.end_container()
+    }
+
+    fn tlv_iter(
+        &self,
+        _tag: rs_matter::tlv::TLVTag,
+    ) -> impl Iterator<Item = Result<rs_matter::tlv::TLV<'_>, rs_matter::error::Error>> {
+        core::iter::empty()
+    }
+}
+
+/// A LabelStruct {label: "ha_entitylabel", value}.
+#[derive(Debug)]
+struct Label(&'static str);
+
+impl rs_matter::tlv::ToTLV for Label {
+    fn to_tlv<W: rs_matter::tlv::TLVWrite>(
+        &self,
+        tag: &rs_matter::tlv::TLVTag,
+        mut tw: W,
+    ) -> Result<(), rs_matter::error::Error> {
+        use rs_matter::tlv::TLVTag::Context;
+        tw.start_struct(tag)?;
+        tw.utf8(&Context(0), "ha_entitylabel")?;
+        tw.utf8(&Context(1), self.0)?;
+        tw.end_container()
+    }
+
+    fn tlv_iter(
+        &self,
+        _tag: rs_matter::tlv::TLVTag,
+    ) -> impl Iterator<Item = Result<rs_matter::tlv::TLV<'_>, rs_matter::error::Error>> {
+        core::iter::empty()
+    }
+}
+
+#[test]
+fn zoo_buttons_are_named() {
+    common::init_env_logger();
+    let (dm, _e, _link) = zoo();
+    let tags = |ep| GenericPath::new(Some(ep), Some(0x001D), Some(0x0004));
+    let labels = |ep| GenericPath::new(Some(ep), Some(0x0040), Some(0x0000));
+    let input = [tags(9), labels(9), tags(10), labels(10)].map(|g| AttrPath::from_gp(&g));
+    let (on, off): (&[Tag], &[Tag]) = (&[Tag(0x00, "On")], &[Tag(0x01, "Off")]);
+    let (on_l, off_l): (&[Label], &[Label]) = (&[Label("On")], &[Label("Off")]);
+    // The hub lists the remote's event types as off, on, toggle.
+    let expected = [
+        attr_data_path!(tags(9), Some(&off)),
+        attr_data_path!(labels(9), Some(&off_l)),
+        attr_data_path!(tags(10), Some(&on)),
+        attr_data_path!(labels(10), Some(&on_l)),
+    ];
+    let runner = new_default_runner();
+    runner.add_default_acl();
+    runner.handle_read_reqs(dm.data_model(rand()), &input, &expected);
+}
+
 #[test]
 fn zoo_layout() {
     let (dm, _e, _link) = zoo();

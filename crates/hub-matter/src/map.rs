@@ -26,6 +26,7 @@ pub mod cluster {
     pub const HUMIDITY: u32 = 0x0405;
     pub const OCCUPANCY: u32 = 0x0406;
     pub const SWITCH: u32 = 0x003B;
+    pub const FIXED_LABEL: u32 = 0x0040;
     pub const AIR_QUALITY: u32 = 0x005B;
     pub const SMOKE_CO_ALARM: u32 = 0x005C;
     pub const VALVE: u32 = 0x0081;
@@ -421,6 +422,45 @@ impl Kind {
 
 /// Event types of an `event` entity bridged (one Generic Switch each).
 pub const MAX_BUTTONS: usize = 8;
+
+/// The semantic tag namespace Switches (Matter 1.3 Standard Namespaces).
+pub const NS_SWITCHES: u8 = 0x43;
+
+/// A button's tag in [`NS_SWITCHES`] from the hub's event type: On, Off,
+/// Toggle, Up, Down, Next, Previous, Enter, else Custom (its label then
+/// tells it apart).
+pub fn button_tag(event_type: &str) -> u8 {
+    let t = event_type.to_ascii_lowercase();
+    match t.as_str() {
+        "on" => 0x00,
+        "off" => 0x01,
+        "toggle" => 0x02,
+        "enter" | "ok" | "select" => 0x07,
+        _ if t == "up" || t.ends_with("_up") => 0x03,
+        _ if t == "down" || t.ends_with("_down") => 0x04,
+        _ if t.contains("next") => 0x05,
+        _ if t.contains("prev") => 0x06,
+        _ => 0x08,
+    }
+}
+
+/// A button's name from the hub's event type, at most 16 characters (a
+/// FixedLabel value): `brightness_step_up` → "Step up".
+pub fn button_label(event_type: &str) -> String {
+    let t = event_type.strip_prefix("brightness_").unwrap_or(event_type);
+    let mut out: String = t
+        .chars()
+        .map(|c| if c == '_' { ' ' } else { c })
+        .take(16)
+        .collect();
+    if let Some(first) = out.chars().next() {
+        let up: String = first.to_uppercase().collect();
+        if up.chars().count() == 1 {
+            out.replace_range(..first.len_utf8(), &up);
+        }
+    }
+    out.trim_end().to_string()
+}
 
 /// One function: its kind and the entity behind it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -887,6 +927,42 @@ mod tests {
                 .unwrap()
                 .sig()
                 .contains('E')
+        );
+    }
+
+    #[test]
+    fn buttons_are_tagged_and_named_from_their_event_types() {
+        let t: Vec<(u8, String)> = [
+            "on",
+            "off",
+            "toggle",
+            "brightness_step_up",
+            "brightness_move_down",
+            "brightness_stop",
+            "scene_next",
+            "single_left",
+            "brightness_move_to_level",
+        ]
+        .iter()
+        .map(|e| (button_tag(e), button_label(e)))
+        .collect();
+        assert_eq!(
+            t,
+            [
+                (0x00, "On".into()),
+                (0x01, "Off".into()),
+                (0x02, "Toggle".into()),
+                (0x03, "Step up".into()),
+                (0x04, "Move down".into()),
+                (0x08, "Stop".into()),
+                (0x05, "Scene next".into()),
+                (0x08, "Single left".into()),
+                (0x08, "Move to level".into()),
+            ]
+        );
+        assert_eq!(
+            button_label("a_very_long_event_type_name"),
+            "A very long even"
         );
     }
 

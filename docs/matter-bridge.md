@@ -34,7 +34,7 @@ Three ways were weighed:
 |---|---|---|---|
 | Fits the firmware | same language, same esp-idf-svc 0.53 / ESP-IDF 5.5.1 / Xtensa Rust 1.90 (rs-matter 0.4.1: MSRV 1.87) | a second build system inside esp-idf-sys's CMake: connectedhomeip's GN/ninja and its Python (pigweed) environment, a multi-GB checkout; esp-matter 1.5/1.6 want ESP-IDF 5.5.5 (we pin 5.5.1), 1.6.1+ ESP-IDF 6.0 | not on the board at all (needs a host) |
 | Bridge support | Aggregator, Bridged Node, BDBI generated from the IDL; the node's metadata is a trait (`Metadata::access`): endpoints can come and go at run time | mature: `endpoint::create`/`enable` dynamic endpoints, `examples/bridge_apps/zigbee_bridge` | mature |
-| Size | measured below: **+776 KiB** app (every device kind), **+5 KB** static internal RAM, the stack's state on the PSRAM heap | esp-matter's light example alone: 1.48 MB flash, 195 KB static D/IRAM (ESP32-C3, their docs); SONOFF's stock PR2 image runs it | — |
+| Size | measured below: **+783 KiB** app (every device kind), **+5 KB** static internal RAM, the stack's state on the PSRAM heap | esp-matter's light example alone: 1.48 MB flash, 195 KB static D/IRAM (ESP32-C3, their docs); SONOFF's stock PR2 image runs it | — |
 | Certification | none yet (rs-matter's README: tested with Google, Apple, Alexa, Home Assistant, SmartThings, IKEA Dirigera; "work towards certification") | the reference SDK; products certify on it | none |
 | Licence | Apache-2.0 (ours: MIT OR Apache-2.0: compatible) | Apache-2.0 | Apache-2.0 |
 | API integration | Rust traits on the hub's in-process API session, as the MQTT bridge | C++ ⇄ Rust FFI, CHIP's own task and stack lock | the hub's WebSocket API over the LAN |
@@ -108,7 +108,7 @@ diagnostics stay in the hub), except the battery.
 | `sensor` `power`, `voltage`, `current`; `energy` (`total_increasing`) | Electrical Sensor 0x0510 | Electrical Power Measurement (AC), Electrical Energy Measurement (Imported, Cumulative), Power Topology (Node); on the endpoint of the control of their own Zigbee endpoint (a plug's meter with the plug) |
 | `sensor` CO2, CO, NO2, O3, PM1, PM2.5, PM10, TVOC, formaldehyde, radon | Air Quality Sensor 0x002C | the gas's Concentration Measurement (Numeric Measurement, the hub's unit), Air Quality (from PM2.5, else CO2) |
 | `binary_sensor` `smoke`, `carbon_monoxide` | Smoke CO Alarm 0x0076 | Smoke CO Alarm (Smoke Alarm, CO Alarm: one endpoint for both) |
-| `event` `button`/`doorbell` (a remote's commands) | Generic Switch 0x000F, one per event type (8 at most) | Switch (Momentary, MomentarySwitchRelease): each hub event an InitialPress and a ShortRelease |
+| `event` `button`/`doorbell` (a remote's commands) | Generic Switch 0x000F, one per event type (8 at most) | Switch (Momentary, MomentarySwitchRelease): each hub event an InitialPress and a ShortRelease; each button named by its event type: a Descriptor TagList (Switches namespace: On, Off, Toggle, Up, Down, Next, Previous, else Custom, with the name as label) and a FixedLabel `ha_entitylabel` (Home Assistant's name suffix for the test vendor) |
 
 Commands: On, Off, Toggle (and OffWithEffect, OnWithRecallGlobalScene,
 OnWithTimedOff as On/Off), MoveToLevel[WithOnOff] (`turn_on` with
@@ -189,10 +189,10 @@ the bridge with every device kind of the table above:
 
 | | zrh-pr2 | with matter-bridge | Δ |
 |---|---|---|---|
-| App image | 3 275 472 B | 4 070 112 B | +794 640 B (+776 KiB) |
-| of the 6 MiB app slot | 52.1 % | 64.7 % | 2.22 MB left |
-| `.flash.text` | 2 709 784 | 3 391 280 | +681 496 |
-| `.flash.rodata` | 484 392 | 595 480 | +111 088 |
+| App image | 3 275 472 B | 4 077 552 B | +802 080 B (+783 KiB) |
+| of the 6 MiB app slot | 52.1 % | 64.8 % | 2.21 MB left |
+| `.flash.text` | 2 709 784 | 3 398 076 | +688 292 |
+| `.flash.rodata` | 484 392 | 596 136 | +111 744 |
 | `.iram0.text` | 58 215 | 58 647 | +432 |
 | `.dram0.data` + `.dram0.bss` | 55 428 | 60 156 | +4 728 |
 
@@ -214,7 +214,7 @@ CI's gate): every recursion on the Matter thread has a stated depth
 unparsed past `MAX_FRAME_DEPTH`; rs-matter's event eviction; const-oid's
 parse of the CSR's OID literal; the bridge's short lists use an
 insertion sort, not core's recursive sorts). Its worst path, recursions
-included, is 20 064 B of the 24 KiB stack's 23 552 B budget (AddNOC:
+included, is 20 160 B of the 24 KiB stack's 23 552 B budget (AddNOC:
 certificate chain check, RustCrypto ECDSA verify 4.5 KB frame);
 commissioning from Home Assistant used 17.3 KB on the board. The main
 task 8 256 B of 12 KiB, the app thread 26 576 B of 40 KiB. No compare-and-set instruction in Rust code (`tools/check-s32c1i.sh`).
@@ -360,9 +360,10 @@ ThermostatRunningState (zigbee-rs #69).
   Thermostat has the feature; the hub's single setpoint has no deadband).
 - Door locks without PIN codes, users, schedules or lock events (Matter's
   DoorLockAlarm/LockOperation); fans without Auto or MultiSpeed; Generic
-  Switch endpoints are unnamed ("Button 15" in Home Assistant: no
-  FixedLabel/TagList yet), at most 8 per device (a remote's ninth event
-  type, `brightness_move_to_level` here, is dropped).
+  Switch endpoints at most 8 per device (a remote's ninth event type,
+  `brightness_move_to_level` here, is dropped). Buttons are named by
+  their event types (TagList, FixedLabel); the names in Home Assistant
+  are not checked on the hardware yet.
 - Formaldehyde has a cluster but no Home Assistant entity (HA's Matter
   integration does not show it).
 - A window covering is never "opening"/"closing" in Matter: ZCL has no

@@ -732,6 +732,19 @@ fn smoke_air_quality_and_a_remote() {
     let uid = r.b.ep(first.id).unwrap().group.funcs[0].uid.clone();
     let types = r.b.m.entities.get(&uid).unwrap().cap_list("event_types");
     let on = types.iter().position(|t| t == "on").unwrap();
+    // Each button is named by its event type (TagList and FixedLabel).
+    let labels: Vec<String> = buttons
+        .iter()
+        .map(|b| r.b.ep(*b).unwrap().label.clone().unwrap())
+        .collect();
+    assert_eq!(labels, types[..buttons.len()]);
+    assert!(
+        r.b.ep(buttons[on])
+            .unwrap()
+            .clusters()
+            .contains(&cluster::FIXED_LABEL)
+    );
+    assert!(!a.clusters().contains(&cluster::FIXED_LABEL) && a.label.is_none());
     r.b.take_changes();
     // The remote sends On (cluster-specific, client to server).
     let ind = r

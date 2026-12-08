@@ -59,12 +59,13 @@ install instructions and the list of merged pull requests. A pre-release
   occupancy, contact and leak sensors, batteries, window coverings (lift,
   tilt), thermostats, door locks, fans, valves, power and energy meters
   (Electrical Sensor), air quality (CO2, PM, TVOC, …), smoke and CO
-  alarms, and remotes' buttons (Generic Switch); devices come and go at
+  alarms, and remotes' buttons (Generic Switch, each named by its event
+  type: a TagList and a FixedLabel); devices come and go at
   run time with stable endpoints. Commissioned on the network with the
   pairing code or QR code (Settings › Matter, console `matter`, API
   `matter/*`); the Matter side resets alone (`matter/reset`). rs-matter
   with test attestation (VID 0xFFF1): controllers call it uncertified.
-  About 776 KiB of the app slot. docs/matter-bridge.md.
+  About 783 KiB of the app slot. docs/matter-bridge.md.
 - **The setup access point is a captive portal** (every image with one:
   the lite edition, the AVATTO GW90-TI, the Zigbee Bridge Pro, the Dongle
   Max, the Thread BR board): a phone that joins `zrh-<board>-XXXX` shows

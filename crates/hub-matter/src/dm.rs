@@ -26,7 +26,7 @@ use rs_matter::dm::clusters::decl::{
     carbon_dioxide_concentration_measurement as co2m,
     carbon_monoxide_concentration_measurement as com, color_control as cc, descriptor as desc,
     door_lock as dl, electrical_energy_measurement as eem, electrical_power_measurement as epm,
-    fan_control as fc, formaldehyde_concentration_measurement as hchom, globals,
+    fan_control as fc, fixed_label as fl, formaldehyde_concentration_measurement as hchom, globals,
     illuminance_measurement as ill, level_control as lc,
     nitrogen_dioxide_concentration_measurement as no2m, occupancy_sensing as occ, on_off as oo,
     ozone_concentration_measurement as o3m, pm_1_concentration_measurement as pm1m,
@@ -54,7 +54,7 @@ use rs_matter_stack::eth::Eth;
 
 use crate::bridge::{Bridge, Change, Cmd, CmdError, Ep, Vals};
 use crate::convert::clip;
-use crate::map::{Gas, cluster as cl};
+use crate::map::{Gas, NS_SWITCHES, button_label, button_tag, cluster as cl};
 
 /// The Aggregator's endpoint.
 pub const AGGREGATOR_EP: EndptId = 1;
@@ -192,6 +192,7 @@ struct Datavers {
     gas: [Dataver; 10],
     alarm: Dataver,
     switch: Dataver,
+    label: Dataver,
 }
 
 impl Datavers {
@@ -222,6 +223,7 @@ impl Datavers {
             gas: core::array::from_fn(|i| d(22 + i as u32)),
             alarm: d(32),
             switch: d(33),
+            label: d(34),
         }
     }
 
@@ -250,6 +252,7 @@ impl Datavers {
             cl::AIR_QUALITY => &self.aq,
             cl::SMOKE_CO_ALARM => &self.alarm,
             cl::SWITCH => &self.switch,
+            cl::FIXED_LABEL => &self.label,
             c => &self.gas[Gas::of_cluster(c)?.index()],
         })
     }
@@ -468,6 +471,10 @@ impl<H: HubSide> Dm<H> {
                 .chain(
                     |e, c| e > AGGREGATOR_EP && c == cl::SWITCH,
                     Async(sw::HandlerAdaptor(h)),
+                )
+                .chain(
+                    |e, c| e > AGGREGATOR_EP && c == cl::FIXED_LABEL,
+                    Async(fl::HandlerAdaptor(h)),
                 )
                 // Never matched: its `run` is the pump.
                 .chain(|_, _| false, Async(Pump(self))),
@@ -728,10 +735,14 @@ impl Intern {
     }
 
     fn clusters(&mut self, e: &Ep) -> &'static [Cluster<'static>] {
+        // A button's Descriptor has a TagList (variant 1).
         let ids: Vec<(u32, u8)> = e
             .clusters()
             .into_iter()
-            .map(|c| (c, e.group.variant(c)))
+            .map(|c| match c {
+                cl::DESCRIPTOR => (c, u8::from(e.label.is_some())),
+                _ => (c, e.group.variant(c)),
+            })
             .collect();
         if let Some((_, s)) = self.cls.iter().find(|(k, _)| *k == ids) {
             return s;
@@ -750,6 +761,22 @@ impl Intern {
 const DESC_CLUSTER: Cluster<'static> = desc::FULL_CLUSTER
     .with_attrs(with!(required))
     .with_cmds(with!());
+
+/// A Generic Switch endpoint's Descriptor: its siblings of the same device
+/// type need distinct TagLists (Matter Core 9.5).
+const DESC_TAG_CLUSTER: Cluster<'static> = desc::FULL_CLUSTER
+    .with_features(desc::Feature::TAG_LIST.bits())
+    .with_attrs(with!(required; desc::AttributeId::TagList))
+    .with_cmds(with!());
+
+/// A button's name: Home Assistant appends `ha_entitylabel`'s value to
+/// the entity's name for the test vendor and product (0xFFF1/0x8001).
+const LABEL_CLUSTER: Cluster<'static> = fl::FULL_CLUSTER
+    .with_attrs(with!(required))
+    .with_cmds(with!());
+
+/// The FixedLabel entry naming a button.
+const LABEL_KEY: &str = "ha_entitylabel";
 
 const BDBI_CLUSTER: Cluster<'static> = bdbi::FULL_CLUSTER
     .with_features(0)
@@ -919,7 +946,9 @@ const POWER_CLUSTER: Cluster<'static> = ps::FULL_CLUSTER
 fn cluster_def(id: u32, v: u8) -> Option<Cluster<'static>> {
     let color = v;
     Some(match id {
+        cl::DESCRIPTOR if v == 1 => DESC_TAG_CLUSTER,
         cl::DESCRIPTOR => DESC_CLUSTER,
+        cl::FIXED_LABEL => LABEL_CLUSTER,
         cl::BRIDGED_DEVICE_BASIC_INFORMATION => BDBI_CLUSTER,
         cl::ON_OFF => ON_OFF_CLUSTER,
         cl::LEVEL_CONTROL => LEVEL_CLUSTER,
@@ -1513,7 +1542,7 @@ fn u32_list<P: TLVBuilderParent>(
 }
 
 impl<H: HubSide> desc::ClusterHandler for Handlers<'_, H> {
-    const CLUSTER: Cluster<'static> = DESC_CLUSTER;
+    const CLUSTER: Cluster<'static> = DESC_TAG_CLUSTER;
     dataver!(desc);
 
     fn device_type_list<P: TLVBuilderParent>(
@@ -1571,6 +1600,71 @@ impl<H: HubSide> desc::ClusterHandler for Handlers<'_, H> {
         builder: ArrayAttributeRead<ToTLVArrayBuilder<P, EndptId>, ToTLVBuilder<P, EndptId>>,
     ) -> Result<P, Error> {
         u16_list(&self.parts(ep_of(&ctx)), builder)
+    }
+
+    /// A button's one tag: its function in the Switches namespace and its
+    /// name (distinct among the device's buttons).
+    fn tag_list<P: TLVBuilderParent>(
+        &self,
+        ctx: impl ReadContext,
+        builder: ArrayAttributeRead<
+            globals::SemanticTagStructArrayBuilder<P>,
+            globals::SemanticTagStructBuilder<P>,
+        >,
+    ) -> Result<P, Error> {
+        let event = self
+            .ep(ep_of(&ctx), |e| e.label.clone())?
+            .ok_or(ErrorCode::AttributeNotFound)?;
+        match builder {
+            ArrayAttributeRead::ReadAll(b) => button_tag_entry(b.push()?, &event)?.end(),
+            ArrayAttributeRead::ReadOne(0, b) => button_tag_entry(b, &event),
+            ArrayAttributeRead::ReadOne(..) => Err(ErrorCode::ConstraintError.into()),
+            ArrayAttributeRead::ReadNone(b) => b.end(),
+        }
+    }
+}
+
+fn button_tag_entry<P: TLVBuilderParent>(
+    b: globals::SemanticTagStructBuilder<P>,
+    event: &str,
+) -> Result<P, Error> {
+    b.mfg_code(Nullable::none())?
+        .namespace_id(NS_SWITCHES)?
+        .tag(button_tag(event))?
+        .label(Some(Nullable::some(button_label(event).as_str())))?
+        .end()
+}
+
+fn button_label_entry<P: TLVBuilderParent>(
+    b: globals::LabelStructBuilder<P>,
+    event: &str,
+) -> Result<P, Error> {
+    b.label(LABEL_KEY)?
+        .value(button_label(event).as_str())?
+        .end()
+}
+
+impl<H: HubSide> fl::ClusterHandler for Handlers<'_, H> {
+    const CLUSTER: Cluster<'static> = LABEL_CLUSTER;
+    dataver!(label);
+
+    fn label_list<P: TLVBuilderParent>(
+        &self,
+        ctx: impl ReadContext,
+        builder: ArrayAttributeRead<
+            globals::LabelStructArrayBuilder<P>,
+            globals::LabelStructBuilder<P>,
+        >,
+    ) -> Result<P, Error> {
+        let event = self
+            .ep(ep_of(&ctx), |e| e.label.clone())?
+            .ok_or(ErrorCode::AttributeNotFound)?;
+        match builder {
+            ArrayAttributeRead::ReadAll(b) => button_label_entry(b.push()?, &event)?.end(),
+            ArrayAttributeRead::ReadOne(0, b) => button_label_entry(b, &event),
+            ArrayAttributeRead::ReadOne(..) => Err(ErrorCode::ConstraintError.into()),
+            ArrayAttributeRead::ReadNone(b) => b.end(),
+        }
     }
 }
 
