@@ -19,8 +19,9 @@
 //! control socket, whose mailbox holds 6 (`CONFIG_LWIP_UDP_RECVMBOX_SIZE`),
 //! so a call per frame lost frames, or failed and dropped sessions, as soon
 //! as a few clients had events queued at once. lwIP drops a datagram to a
-//! full mailbox without an error, so a drain queued too long ago is queued
-//! again.
+//! full mailbox without an error (ESP-IDF v5.5.5+ counts the mailbox's slots
+//! and fails the call instead), so a drain queued too long ago is queued
+//! again, and a failed call is tried again with the next frame.
 //!
 //! What is queued is bounded in bytes, per client and for all clients
 //! ([`Resources`](hub_core::resources::Resources)); a client behind its
