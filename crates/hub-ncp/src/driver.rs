@@ -25,8 +25,18 @@
 //!   with [`Error::LinkReset`] (delivery unknown);
 //! - while no session comes up, the driver cycles through
 //!   [`DriverConfig::lines`] (921 600 with RTS/CTS, then the 460 800
-//!   fallback); the link paces itself by the line's rate when the transport
-//!   has one ([`PortTx::line_rate`], spec 5.6);
+//!   fallback), with [`DriverConfig::boost`] tried second; a line that had
+//!   a session and went silent starts the cycle over at the first line
+//!   (the NCP restarted at its default); the link paces itself by the
+//!   line's rate when the transport has one ([`PortTx::line_rate`], spec
+//!   5.6);
+//! - with [`DriverConfig::boost`] set, a session coming up on another line
+//!   with RTS/CTS on the NCP's side is switched to it with `SYS_SET_UART`
+//!   (spec 7.1) before it is published: the host follows `apply_delay_ms`
+//!   after the answer and reopens the link at the new rate; without a
+//!   session there within [`BOOST_CONFIRM`] it goes back (the NCP reverts
+//!   by itself 3 s after its switch) and does not try that NCP instance
+//!   again;
 //! - host capabilities the NCP must advertise first
 //!   ([`host_caps_for`]: `CHILD_POLL_EVENTS`, `ROUTE_RECORD_EVENTS`) are
 //!   set by a second
@@ -47,13 +57,23 @@ use zigbee_zrhp::link::{
     Link, LinkConfig, LinkCounters, LinkEvent, LinkState, PeerChange, SessionInfo, TxFailure,
 };
 use zigbee_zrhp::msg::system::{
-    EvtNcpReady, SysGetInfoRsp, SysNegotiateReq, SysNegotiateRsp, caps, host_caps,
+    EvtNcpReady, SysGetInfoRsp, SysNegotiateReq, SysNegotiateRsp, SysSetUart, caps, host_caps,
 };
 use zigbee_zrhp::msg::{self, Batch, BatchWriter, Kind, MessageDef, TidAllocator, ids};
 use zigbee_zrhp::queue::TxSource;
 use zigbee_zrhp::types::{Endpoint, Status};
 
 use crate::transport::{Line, PortRx, PortTx};
+
+/// `SYS_SET_UART.apply_delay_ms` of a boost: the answer and its
+/// acknowledgement cross the line at the old rate first.
+pub const BOOST_APPLY_DELAY_MS: u16 = 50;
+/// No session this long after the host switched: back to the old line
+/// (spec 7.1: a host without `RESET_ACK` within 2 s reverts).
+pub const BOOST_CONFIRM: Duration = Duration::from_secs(2);
+/// Failed boosts after which the driver stops trying (until restarted or
+/// [`Client::set_boost`]).
+pub const BOOST_MAX_FAILURES: u32 = 3;
 
 /// Embedded-host link: 8 TX and 8 RX slots (spec 3.3/3.4, 11 832 B on the
 /// ESP32).
@@ -137,6 +157,10 @@ pub struct DriverConfig {
     pub host_caps: u64,
     /// Host line settings tried in order while no session comes up.
     pub lines: Vec<Line>,
+    /// Switched to with `SYS_SET_UART` once a session is up elsewhere and
+    /// the NCP reports RTS/CTS on (the ZBBridge-PR2's 2 Mbaud); also tried
+    /// second while hunting (an NCP still on it after the host restarted).
+    pub boost: Option<Line>,
     /// Time on one line without a session before trying the next.
     pub hunt_after: Duration,
     /// Wait this long for `EVT_NCP_READY` after `ESTABLISHED`, then
@@ -164,6 +188,7 @@ impl Default for DriverConfig {
                 | host_caps::CHILD_POLL_EVENTS
                 | HOST_ROUTE_RECORD_EVENTS,
             lines: vec![Line::BR_DEFAULT, Line::BR_FALLBACK],
+            boost: None,
             hunt_after: Duration::from_secs(4),
             ready_timeout: Duration::from_secs(2),
             resume_budget: Duration::from_secs(20),
@@ -510,6 +535,7 @@ enum Input {
     },
     ResumeDone,
     SetLine(Line),
+    SetBoost(Option<Line>),
     Reopen,
     Shutdown,
 }
@@ -647,6 +673,14 @@ impl Client {
     /// Switch the host side of the line.
     pub fn set_line(&self, line: Line) {
         let _ = self.input.send(Input::SetLine(line));
+    }
+
+    /// Change [`DriverConfig::boost`] (`None`: stay on the line the session
+    /// came up on) and set the line up again now: the next session moves
+    /// to it with `SYS_SET_UART` (a console's rate trial; earlier failures
+    /// forgotten).
+    pub fn set_boost(&self, line: Option<Line>) {
+        let _ = self.input.send(Input::SetBoost(line));
     }
 
     /// Start a fresh handshake (same cookie).
@@ -872,6 +906,16 @@ enum Internal {
     Negotiate,
     GetInfo,
     GetConcentrator,
+    SetUart,
+}
+
+/// A `SYS_SET_UART` line switch under way.
+#[derive(Debug, Clone, Copy)]
+enum Switch {
+    /// The NCP accepted; the host switches at `at`.
+    Pending { at: Instant, line: Line, from: Option<Line> },
+    /// The host switched; a session must come up by `until`.
+    Trying { until: Instant, from: Option<Line> },
 }
 
 #[derive(Debug)]
@@ -1004,8 +1048,18 @@ struct Driver<T: PortTx> {
     /// `SYS_GET_INFO` of the session being set up, until the session is up.
     pending_info: Option<NcpInfo>,
     established_at: Instant,
+    /// Position in [`Driver::candidates`] while hunting.
     line_idx: usize,
     line_since: Instant,
+    /// The host is on this line because of a `SYS_SET_UART` switch (or a
+    /// boost change), not a hunting position.
+    switched: Option<Line>,
+    /// A session came up on the current line since the last hunting step.
+    line_had_session: bool,
+    switch: Option<Switch>,
+    /// The NCP instance (cookie) a boost failed or was refused for.
+    boost_refused: Option<u32>,
+    boost_failures: u32,
     cookie: u32,
     /// `host_caps` of the last `SYS_NEGOTIATE` sent.
     sent_caps: u64,
@@ -1048,6 +1102,11 @@ impl<T: PortTx> Driver<T> {
             established_at: now,
             line_idx: 0,
             line_since: now,
+            switched: None,
+            line_had_session: false,
+            switch: None,
+            boost_refused: None,
+            boost_failures: 0,
             tick_at: now + TICK,
             cookie,
             sent_caps: 0,
@@ -1059,12 +1118,37 @@ impl<T: PortTx> Driver<T> {
         self.clock.elapsed().as_micros() as u64
     }
 
+    /// The lines hunted, in order: the first configured line, the boost,
+    /// then the other configured lines.
+    fn candidates(&self) -> Vec<Line> {
+        let mut out: Vec<Line> = self.cfg.lines.iter().take(1).copied().collect();
+        out.extend(self.cfg.boost.filter(|b| !self.cfg.lines.contains(b)));
+        out.extend(self.cfg.lines.iter().skip(1).copied());
+        out
+    }
+
+    /// The host's line now.
     fn line(&self) -> Line {
-        self.cfg
-            .lines
-            .get(self.line_idx)
-            .copied()
-            .unwrap_or(Line::BR_DEFAULT)
+        self.switched.unwrap_or_else(|| {
+            self.candidates()
+                .get(self.line_idx)
+                .copied()
+                .unwrap_or(Line::BR_DEFAULT)
+        })
+    }
+
+    /// Whether a session coming up with `info` moves to the boost line.
+    fn wants_boost(&self, info: Option<&NcpInfo>) -> Option<Line> {
+        let boost = self.cfg.boost?;
+        let info = info?;
+        let cookie = self.session.map(|s| s.peer_cookie);
+        let fits = info.transport == 2 && (!boost.flow || info.uart_flow == 1) && (!boost.flow || self.line().flow);
+        (fits
+            && info.uart_baud != boost.baud
+            && self.line() != boost
+            && self.boost_refused.is_none_or(|c| Some(c) != cookie)
+            && self.boost_failures < BOOST_MAX_FAILURES)
+            .then_some(boost)
     }
 
     fn emit(&self, ev: DriverEvent) {
@@ -1175,11 +1259,22 @@ impl<T: PortTx> Driver<T> {
             }
             Input::SetLine(line) => {
                 self.apply_line(line);
-                if let Some(i) = self.cfg.lines.iter().position(|l| *l == line) {
-                    self.line_idx = i;
-                } else {
+                self.switched = None;
+                if !self.cfg.lines.contains(&line) {
                     self.cfg.lines.insert(0, line);
-                    self.line_idx = 0;
+                }
+                self.line_idx = self.candidates().iter().position(|l| *l == line).unwrap_or(0);
+            }
+            Input::SetBoost(line) => {
+                // The host stays where it is until the next session moves it.
+                self.switched = Some(self.line());
+                self.cfg.boost = line;
+                self.boost_refused = None;
+                self.boost_failures = 0;
+                if self.phase != Phase::Down {
+                    self.session_lost();
+                    let now = self.now_us();
+                    self.link.open(now, ResetReason::HostOpen);
                 }
             }
             Input::Reopen => {
@@ -1333,6 +1428,10 @@ impl<T: PortTx> Driver<T> {
 
     fn on_established(&mut self, info: SessionInfo) {
         let same = self.cookie_before == Some(info.peer_cookie);
+        self.line_had_session = true;
+        if let Some(Switch::Trying { .. }) = self.switch.take() {
+            info!("zrhp: line switched to {:?}", self.line());
+        }
         info!(
             "zrhp: session up, epoch {} NCP cookie 0x{:08X}{} at {:?}",
             info.epoch,
@@ -1581,6 +1680,14 @@ impl<T: PortTx> Driver<T> {
                     warn!("zrhp: SYS_GET_INFO: {:?}", m.status());
                     None
                 };
+                if let Some(boost) = self.wants_boost(info.as_ref()) {
+                    let req = SysSetUart { baud: boost.baud, flow: u8::from(boost.flow), apply_delay_ms: BOOST_APPLY_DELAY_MS };
+                    if let Ok(payload) = encode_body(&req) {
+                        info!("zrhp: SYS_SET_UART {} Bd{} (from {:?})", boost.baud, if boost.flow { " RTS/CTS" } else { "" }, self.line());
+                        self.internal(Internal::SetUart, ids::SYS_SET_UART, payload);
+                        return;
+                    }
+                }
                 // An NCP that can report Route Records sends them only
                 // while its concentrator runs: read whether it does.
                 let wants_mode = self.negotiated.as_ref().is_some_and(|n| {
@@ -1601,6 +1708,20 @@ impl<T: PortTx> Driver<T> {
                     }
                 } else {
                     self.establish(info, None);
+                }
+            }
+            Internal::SetUart => {
+                let boost = self.cfg.boost;
+                match boost.filter(|_| m.status().is_success()) {
+                    Some(line) => {
+                        let at = Instant::now() + Duration::from_millis(BOOST_APPLY_DELAY_MS.into());
+                        self.switch = Some(Switch::Pending { at, line, from: self.switched });
+                    }
+                    None => {
+                        warn!("zrhp: SYS_SET_UART refused: {:?}; staying on {:?}", m.status(), self.line());
+                        self.boost_refused = self.session.map(|s| s.peer_cookie);
+                        self.internal(Internal::GetInfo, ids::SYS_GET_INFO, Vec::new());
+                    }
                 }
             }
             Internal::GetConcentrator => {
@@ -1765,8 +1886,13 @@ impl<T: PortTx> Driver<T> {
         for p in self.pending.values() {
             next = next.min(self.deadline(p));
         }
-        if self.phase == Phase::Down && self.cfg.lines.len() > 1 {
+        if self.phase == Phase::Down && (self.cfg.lines.len() > 1 || self.cfg.boost.is_some() || self.switched.is_some()) {
             next = next.min(self.line_since + self.cfg.hunt_after);
+        }
+        match self.switch {
+            Some(Switch::Pending { at, .. }) => next = next.min(at),
+            Some(Switch::Trying { until, .. }) => next = next.min(until),
+            None => {}
         }
         if self.phase == Phase::AwaitReady {
             next = next.min(self.established_at + self.cfg.ready_timeout);
@@ -1786,6 +1912,9 @@ impl<T: PortTx> Driver<T> {
             .filter(|(_, p)| now >= self.deadline(p))
             .map(|(t, p)| (*t, p.internal.is_some(), matches!(p.state, PState::Sent(_))))
             .collect();
+        if expired.iter().any(|(t, ..)| self.pending.get(t).is_some_and(|p| p.internal == Some(Internal::SetUart))) {
+            self.boost_refused = self.session.map(|s| s.peer_cookie);
+        }
         for (tid, internal, sent) in expired {
             if sent && !internal {
                 self.shared.timeouts.fetch_add(1, Ordering::Relaxed);
@@ -1804,11 +1933,49 @@ impl<T: PortTx> Driver<T> {
             warn!("zrhp: no EVT_NCP_READY; negotiating anyway");
             self.negotiate();
         }
+        match self.switch {
+            Some(Switch::Pending { at, line, from }) if now >= at => {
+                info!("zrhp: switching the host to {line:?}");
+                self.session_lost();
+                self.switched = Some(line);
+                self.apply_line(line);
+                self.switch = Some(Switch::Trying { until: now + BOOST_CONFIRM, from });
+                self.line_since = now;
+                self.line_had_session = false;
+                let at = self.now_us();
+                self.link.open(at, ResetReason::HostOpen);
+                return;
+            }
+            Some(Switch::Trying { until, from }) if now >= until => {
+                self.switch = None;
+                self.boost_failures += 1;
+                self.boost_refused = self.cookie_before;
+                let failed = self.line();
+                self.switched = from;
+                let line = self.line();
+                warn!("zrhp: no session at {failed:?}; back to {line:?}");
+                self.apply_line(line);
+                self.line_since = now;
+                let at = self.now_us();
+                self.link.open(at, ResetReason::HostOpen);
+                return;
+            }
+            Some(_) => return,
+            None => {}
+        }
         if self.phase == Phase::Down {
+            let candidates = self.candidates().len();
             if self.link.state() == LinkState::Established {
                 self.line_since = now;
-            } else if self.cfg.lines.len() > 1 && now >= self.line_since + self.cfg.hunt_after {
-                self.line_idx = (self.line_idx + 1) % self.cfg.lines.len();
+            } else if (candidates > 1 || self.switched.is_some()) && now >= self.line_since + self.cfg.hunt_after {
+                // A line that worked and went silent: the NCP restarted at
+                // its default, the first line; otherwise the next one.
+                self.line_idx = if self.switched.take().is_some() || self.line_had_session {
+                    0
+                } else {
+                    (self.line_idx + 1) % candidates
+                };
+                self.line_had_session = false;
                 self.line_since = now;
                 let line = self.line();
                 info!("zrhp: no session, trying {line:?}");

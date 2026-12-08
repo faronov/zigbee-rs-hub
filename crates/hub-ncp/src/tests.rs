@@ -1404,3 +1404,134 @@ fn an_ncp_without_install_keys_gets_neither_keys_nor_the_policy() {
     hub.shutdown();
     sim.stop();
 }
+
+/// The ZBBridge-PR2's lines: 921 600 with RTS/CTS, then 460 800 without;
+/// the boost 2 Mbaud with RTS/CTS. The host's ends go through the
+/// simulated UART, which carries bytes only while both sides agree.
+fn start_boosted(prepare: impl FnOnce(&mut crate::sim::SimState)) -> (Hub, SimNcp, Arc<crate::sim::SimLine>) {
+    let (host, ncp) = pipe::pair();
+    let sim = SimNcp::start(ncp);
+    sim.with(prepare);
+    let line = sim.state().line;
+    let (rx, tx) = host.split();
+    let mut cfg = HubConfig::default();
+    cfg.driver.lines = vec![Line::BR_DEFAULT, Line::BR_FALLBACK];
+    cfg.driver.boost = Some(BOOST);
+    cfg.driver.hunt_after = Duration::from_millis(600);
+    let hub = Hub::start(
+        cfg,
+        crate::sim::GatedRx(rx, line.clone()),
+        crate::sim::GatedTx(tx, line.clone()),
+        None,
+        Store::volatile(),
+        rng(),
+    );
+    (hub, sim, line)
+}
+
+const BOOST: Line = Line { baud: 2_000_000, flow: true };
+
+fn session_line(hub: &Hub) -> Option<Line> {
+    hub.client().session().map(|s| s.line)
+}
+
+#[test]
+fn a_session_moves_to_the_boost_line_with_sys_set_uart() {
+    let (hub, sim, line) = start_boosted(|_| {});
+    assert!(hub.wait_ready(T));
+    assert_eq!(session_line(&hub), Some(BOOST));
+    assert_eq!(line.ncp.load(Ordering::SeqCst), 2_000_000);
+    assert_eq!(sim.state().set_uart, [(2_000_000, 1)]);
+    // The NCP instance is the same (a resync), and the line carries calls.
+    assert_eq!(sim.state().boots, 1);
+    assert_eq!(echo(&hub, b"at 2 Mbaud").unwrap(), b"at 2 Mbaud");
+    hub.shutdown();
+    sim.stop();
+}
+
+#[test]
+fn a_boost_line_that_carries_nothing_reverts_both_sides_once() {
+    let (hub, sim, line) = start_boosted(|s| s.line.dead.lock().unwrap().push(2_000_000));
+    assert!(hub.wait_ready(T));
+    assert_eq!(session_line(&hub), Some(Line::BR_DEFAULT));
+    assert_eq!(line.ncp.load(Ordering::SeqCst), 921_600, "the NCP reverted by itself");
+    assert_eq!(echo(&hub, b"back at 921600").unwrap(), b"back at 921600");
+    // Not tried again with this NCP instance.
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(sim.state().set_uart, [(2_000_000, 1)]);
+    hub.shutdown();
+    sim.stop();
+}
+
+#[test]
+fn after_an_ncp_restart_the_host_finds_it_at_its_default_and_boosts_again() {
+    let (hub, sim, line) = start_boosted(|_| {});
+    assert!(hub.wait_ready(T));
+    assert_eq!(session_line(&hub), Some(BOOST));
+    let boots = sim.state().boots;
+    sim.reboot();
+    let t = std::time::Instant::now();
+    while sim.state().set_uart.len() < 2 && t.elapsed() < T {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(sim.state().boots > boots);
+    assert!(hub.client().wait_state(T, |s| s == crate::SessionState::Ready).is_some());
+    assert_eq!(sim.state().set_uart, [(2_000_000, 1), (2_000_000, 1)]);
+    assert_eq!(session_line(&hub), Some(BOOST));
+    assert_eq!(line.ncp.load(Ordering::SeqCst), 2_000_000);
+    hub.shutdown();
+    sim.stop();
+}
+
+#[test]
+fn a_host_restarted_under_a_boosted_ncp_finds_it_without_switching() {
+    // The S3 restarted while the H2 stayed at 2 Mbaud: the boost is the
+    // second line tried, before the 460 800 fallback.
+    let (hub, sim, _line) = start_boosted(|s| s.line.ncp.store(2_000_000, Ordering::SeqCst));
+    assert!(hub.wait_ready(T));
+    assert_eq!(session_line(&hub), Some(BOOST));
+    assert!(sim.state().set_uart.is_empty());
+    hub.shutdown();
+    sim.stop();
+}
+
+#[test]
+fn ncps_without_flow_control_or_the_rate_stay_on_their_line() {
+    // An image from before the flow-control lines: 460 800, no RTS/CTS.
+    let (hub, sim, _line) = start_boosted(|s| {
+        s.uart_flow = 0;
+        s.line.ncp.store(460_800, Ordering::SeqCst);
+    });
+    assert!(hub.wait_ready(T));
+    assert_eq!(session_line(&hub), Some(Line::BR_FALLBACK));
+    assert!(sim.state().set_uart.is_empty());
+    hub.shutdown();
+    sim.stop();
+    // An NCP that refuses the rate (INVALID_PARAMETER): asked once.
+    let (hub, sim, line) = start_boosted(|s| s.uart_rates = vec![460_800, 921_600]);
+    assert!(hub.wait_ready(T));
+    assert_eq!(session_line(&hub), Some(Line::BR_DEFAULT));
+    assert_eq!(line.ncp.load(Ordering::SeqCst), 921_600);
+    assert_eq!(sim.state().set_uart, [(2_000_000, 1)]);
+    hub.shutdown();
+    sim.stop();
+}
+
+#[test]
+fn set_boost_moves_a_running_session_to_another_rate() {
+    let (hub, sim, line) = start_boosted(|_| {});
+    assert!(hub.wait_ready(T));
+    assert_eq!(session_line(&hub), Some(BOOST));
+    let to = Line { baud: 1_500_000, flow: true };
+    hub.client().set_boost(Some(to));
+    let t = std::time::Instant::now();
+    while session_line(&hub) != Some(to) && t.elapsed() < T {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(session_line(&hub), Some(to));
+    assert_eq!(line.ncp.load(Ordering::SeqCst), 1_500_000);
+    assert!(hub.wait_ready(T));
+    assert_eq!(echo(&hub, b"at 1.5 Mbaud").unwrap(), b"at 1.5 Mbaud");
+    hub.shutdown();
+    sim.stop();
+}

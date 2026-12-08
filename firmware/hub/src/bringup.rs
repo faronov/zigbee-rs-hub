@@ -98,6 +98,8 @@ fn note(gpio: u8) -> &'static str {
         7 => "H2 EN",
         8 => "H2 BOOT",
         14 => "buzzer",
+        15 => "UART1 RTS to the H2 (its GPIO12, CTS)",
+        16 => "UART1 CTS from the H2 (its GPIO11, RTS)",
         17 => "UART1 TX to the H2",
         18 => "UART1 RX from the H2",
         19 | 20 => "USB",
@@ -110,7 +112,7 @@ fn note(gpio: u8) -> &'static str {
 
 /// Pads `pins ie` leaves alone: in use (the H2's lines, USB, I2C), straps.
 fn reserved(gpio: u8) -> bool {
-    matches!(gpio, 2 | 3 | 7 | 8 | 17 | 18 | 19 | 20 | 43 | 44 | 45 | 46)
+    matches!(gpio, 2 | 3 | 7 | 8 | 15 | 16 | 17 | 18 | 19 | 20 | 43 | 44 | 45 | 46)
 }
 
 /// `pins …` (module docs); `say` writes to the console at once.

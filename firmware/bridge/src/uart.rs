@@ -10,8 +10,10 @@
 //! pull-down, so an H2 image without flow control (pin undriven) never
 //! blocks the S3 transmitter.
 //!
-//! The SONOFF ZBBridge-PR2 (feature `board-pr2`): TX GPIO17, RX GPIO18, no
-//! RTS/CTS lines ([`FLOW_WIRED`]; its GPIO5 is the LED).
+//! The SONOFF ZBBridge-PR2 (feature `board-pr2`): TX GPIO17, RX GPIO18,
+//! RTS/CTS on its spare lines (ZRHP decision N11): S3 RTS on GPIO15 (→ H2
+//! GPIO12, the H2's CTS), S3 CTS on GPIO16 (← H2 GPIO11, the H2's RTS),
+//! pulled down as on the Thread BR board.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
@@ -27,24 +29,25 @@ const RX_FULL_THRESHOLD: u8 = 64;
 /// RX timeout in symbol times (1 symbol = 10 bits at 8N1).
 const RX_TIMEOUT_SYMBOLS: u8 = 2;
 
-/// RTS/CTS lines between the chips: the Thread BR board's reserved links;
-/// none on the ZBBridge-PR2.
-pub const FLOW_WIRED: bool = cfg!(not(feature = "board-pr2"));
+/// RTS/CTS lines between the chips: the Thread BR board's reserved links,
+/// the ZBBridge-PR2's spare lines.
+pub const FLOW_WIRED: bool = true;
 /// S3 UART1 RTS output (S3 GPIO4 → R20 → H2 GPIO5 = H2 U0CTS).
 #[cfg(not(feature = "board-pr2"))]
 pub const RTS_PIN: i32 = board::reserved::R20_S3;
 /// S3 UART1 CTS input (S3 GPIO5 ← R19 ← H2 GPIO4 = H2 U0RTS).
 #[cfg(not(feature = "board-pr2"))]
 pub const CTS_PIN: i32 = board::reserved::R19_S3;
-/// No RTS line (`-1`: none).
+/// S3 UART1 RTS output (S3 GPIO15 → H2 GPIO12 = H2 U0CTS).
 #[cfg(feature = "board-pr2")]
-pub const RTS_PIN: i32 = -1;
-/// No CTS line (`-1`: none).
+pub const RTS_PIN: i32 = board::RTS_TO_H2;
+/// S3 UART1 CTS input (S3 GPIO16 ← H2 GPIO11 = H2 U0RTS).
 #[cfg(feature = "board-pr2")]
-pub const CTS_PIN: i32 = -1;
+pub const CTS_PIN: i32 = board::CTS_FROM_H2;
 /// RTS is deasserted when the 128-byte RX FIFO holds this many bytes.
 const RX_FLOW_THRESHOLD: u8 = 100;
-/// Flow control at boot; R19/R20 are fitted on the hwlab board (see README).
+/// Flow control at boot; R19/R20 are fitted on the hwlab board (see README),
+/// the PR2's lines are its own.
 pub const DEFAULT_FLOW: bool = FLOW_WIRED;
 
 static FLOW: AtomicBool = AtomicBool::new(false);

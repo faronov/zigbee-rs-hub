@@ -88,6 +88,7 @@ pub const BOOT_HOLD_MS: u32 = 100;
 /// | GPIO14 | LEDC low-speed channel 2, timer 1 at 2.7 kHz, 13 bits, duty 0 (`gw_buzzer_alarm.c`, `LEDC_CHANNEL_BUZZER`) | the buzzer (B1): held low, never sounded |
 /// | GPIO2, GPIO3 | I2C1 SCL, SDA (open drain): 7-byte reads after a register write (the time) | the BL8563 RTC (U9, I2C 0x51): not used |
 /// | GPIO0, GPIO1 | inputs with pull-up, high | GPIO0 the BOOT strap and the pinhole button (KEY), low while pressed (`pins watch` at the unit); GPIO1 not used |
+/// | GPIO15, GPIO16 | idle (no function routed) | UART1 RTS → H2 GPIO12 (its CTS), CTS ← H2 GPIO11 (its RTS), pulled down |
 /// | GPIO47, GPIO48 | inputs without pull, low | not used |
 ///
 /// The other S3 ↔ H2 lines (a throwaway H2 image toggling each H2 GPIO at
@@ -95,10 +96,11 @@ pub const BOOT_HOLD_MS: u32 = 100;
 /// Thread BR board's 4-wire PTA lines ([`crate::board::pta`]: S3 GPIO12 ↔ H2
 /// GPIO0, GPIO13 ↔ GPIO1, GPIO10 ↔ GPIO2, GPIO11 ↔ GPIO3), not used, and
 /// two more, S3 GPIO15 ↔ H2 GPIO12 and S3 GPIO16 ↔ H2 GPIO11, idle in
-/// SONOFF's firmware: what RTS/CTS could use. The Thread BR board's RTS/CTS
-/// links (H2 GPIO4/5, its R19/R20) are not wired, so the UART runs without
-/// flow control; no Ethernet. The UART is the Thread BR board's swapped:
-/// there S3 GPIO18 transmits to the H2.
+/// SONOFF's firmware: they carry RTS/CTS here ([`pr2::RTS_TO_H2`],
+/// [`pr2::CTS_FROM_H2`]; the zigbee-rs NCP built with `zbbridge-pr2`, ZRHP
+/// decision N11). The Thread BR board's RTS/CTS links (H2 GPIO4/5, its
+/// R19/R20) are not wired; no Ethernet. The UART is the Thread BR board's
+/// swapped: there S3 GPIO18 transmits to the H2.
 pub mod pr2 {
     pub use super::{BOOT_HOLD_MS, RESET_PULSE_MS, ROM_BAUD};
 
@@ -124,13 +126,20 @@ pub mod pr2 {
     pub const I2C_SCL: i32 = 2;
     /// See [`I2C_SCL`].
     pub const I2C_SDA: i32 = 3;
-    /// The ZRHP NCP's rate here, without flow control: the zigbee-rs H2 NCP
-    /// built without the Thread BR board's RTS/CTS lines starts at 460 800
-    /// (its 2 MB flash also needs the NCP's 2 MB layout,
-    /// `docs/sonoff-zbbridge-pr2.md`).
+    /// S3 GPIO15 (U1RTS through the GPIO matrix) → H2 GPIO12 (the NCP's
+    /// U0CTS, pulled down on the H2). XTAL_32K_P, unused (the RTC runs from
+    /// the internal oscillator); no strapping, flash, PSRAM or USB pin.
+    pub const RTS_TO_H2: i32 = 15;
+    /// S3 GPIO16 (U1CTS, pulled down) ← H2 GPIO11 (the NCP's U0RTS).
+    /// XTAL_32K_N, unused.
+    pub const CTS_FROM_H2: i32 = 16;
+    /// The zigbee-rs H2 NCP built for this board (`zbbridge-pr2`) starts
+    /// at 921 600 with RTS/CTS, as the Thread BR board's.
+    pub const FLOW_BAUD: u32 = 921_600;
+    /// The rate the hub then switches to with `SYS_SET_UART` (RTS/CTS on).
+    pub const BOOST_BAUD: u32 = 2_000_000;
+    /// The NCP images from before the flow-control lines (built without
+    /// them) start at 460 800 without flow control (their 2 MB flash also
+    /// needs the NCP's 2 MB layout, `docs/sonoff-zbbridge-pr2.md`).
     pub const DEFAULT_BAUD: u32 = 460_800;
-    /// Tried next: an H2 image that starts at 921 600 (the Thread BR
-    /// board's, whose CTS input is pulled down: with nothing driving it the
-    /// H2 sends freely).
-    pub const FAST_BAUD: u32 = 921_600;
 }

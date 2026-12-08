@@ -15,10 +15,12 @@
 //! - app: an ESP application image for the ESP32-H2 (image header chip id
 //!   16, from the first chunk on), no larger than the H2's `ota_0`. A
 //!   zigbee-rs ZRHP NCP (`kind: zrhp`: app project `esp32-ncp`, product
-//!   `zigbee-rs-ncp`) must be the Thread BR board's build (its board name
-//!   `esp-thread-br-zigbee-gw`; the H2 DevKit's build talks over USB, not
-//!   to the S3); any other application is `kind: other` and flashed only
-//!   with `foreign`;
+//!   `zigbee-rs-ncp`) must be built for this board ([`Target`]: its board
+//!   name, `esp-thread-br-zigbee-gw` for the Thread BR board,
+//!   `sonoff-zbbridge-pr2` for the ZBBridge-PR2, whose hub also takes the
+//!   older PR2 builds that carried the Thread BR board's name; the H2
+//!   DevKit's build talks over USB, not to the S3); any other application is
+//!   `kind: other` and flashed only with `foreign`;
 //! - bootloader: an ESP image for the ESP32-H2 without an app description,
 //!   at most 32 KiB (it ends where the partition table starts);
 //! - partition table: ESP-IDF entries with `otadata` at 0x9000 and `ota_0`
@@ -27,8 +29,9 @@
 //!
 //! An upload may come with its release statement (`release` in
 //! `ncp/update/begin`, [`crate::provenance`]): a zigbee-rs NCP release's
-//! file for `thread-br-h2-ncp` in this part's role, signed with a release
-//! key compiled in. It is checked before the first chunk and the file's
+//! file for the board's release board ([`Target::release_board`]:
+//! `thread-br-h2-ncp`, `sonoff-zbbridge-pr2-h2-ncp`) in this part's role,
+//! signed with a release key compiled in. It is checked before the first chunk and the file's
 //! SHA-256 at the end; each staged part keeps its authenticity
 //! (`verified`, `unchecked`, `unauthenticated` without a statement) and the
 //! set is as authentic as its weakest part.
@@ -67,9 +70,40 @@ pub const NCP_BOARD: &[u8] = b"esp-thread-br-zigbee-gw";
 /// The zigbee-rs NCP release's board id of the Thread BR board's H2.
 pub const RELEASE_BOARD: &str = "thread-br-h2-ncp";
 
-/// What a release statement of an H2 file must name.
+/// The H2 NCP image a board takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Target {
+    /// The zigbee-rs NCP release's board id (release statements, the web
+    /// UI's "Install from GitHub").
+    pub release_board: &'static str,
+    /// `SYS_GET_INFO.board` names compiled into the images it accepts, the
+    /// current build's first.
+    pub boards: &'static [&'static [u8]],
+    /// The board, as refusals name it.
+    pub name: &'static str,
+}
+
+/// The Thread BR board's H2 (4 MB, RTS/CTS on GPIO4/5).
+pub const THREAD_BR: Target = Target { release_board: RELEASE_BOARD, boards: &[NCP_BOARD], name: "the Thread BR board's H2" };
+
+/// The ZBBridge-PR2's H2 (2 MB, RTS/CTS on GPIO11/12; zigbee-rs feature
+/// `zbbridge-pr2`). The builds from before its flow-control lines carried
+/// the Thread BR board's name (they run at 460 800 without RTS/CTS, which
+/// the hub still finds); the Thread BR board's hub takes neither PR2 name.
+pub const ZBBRIDGE_PR2: Target = Target {
+    release_board: "sonoff-zbbridge-pr2-h2-ncp",
+    boards: &[b"sonoff-zbbridge-pr2", NCP_BOARD],
+    name: "the ZBBridge-PR2's H2",
+};
+
+/// What a release statement of the Thread BR board's H2 file must name.
 pub fn expect() -> Expect<'static> {
-    crate::provenance::ncp(&[RELEASE_BOARD], &["app", "bootloader", "partition_table", "otadata"])
+    expect_for(&THREAD_BR)
+}
+
+/// What a release statement of `target`'s H2 file must name.
+pub fn expect_for(target: &'static Target) -> Expect<'static> {
+    crate::provenance::ncp(core::slice::from_ref(&target.release_board), &["app", "bootloader", "partition_table", "otadata"])
 }
 
 /// Said when an app upload looks like a release's whole-flash image.
@@ -175,6 +209,8 @@ pub struct AppInfo {
     pub version: String,
     /// `esp_app_desc_t.project_name`.
     pub project: String,
+    /// Its `SYS_GET_INFO.board` (a zigbee-rs NCP for this board).
+    pub board: Option<&'static [u8]>,
 }
 
 /// Why an upload is refused (`code` for the API).
@@ -200,15 +236,23 @@ struct Upload {
     head: HeadBuf,
     app: Option<AppInfo>,
     product: Finder<'static>,
-    board: Finder<'static>,
+    /// One per [`Target::boards`] name.
+    boards: Vec<Finder<'static>>,
 }
 
-/// The staged set and the upload under way.
-#[derive(Default)]
+/// The staged set and the upload under way, for one board's H2.
 pub struct Staging {
     parts: [Option<Staged>; 4],
     app: Option<AppInfo>,
     upload: Option<Upload>,
+    target: &'static Target,
+}
+
+impl Default for Staging {
+    /// The Thread BR board's.
+    fn default() -> Self {
+        Self::new(&THREAD_BR)
+    }
 }
 
 fn hex(b: &[u8]) -> String {
@@ -233,6 +277,16 @@ fn h2_header(part: Part, head: &[u8]) -> Result<Header, StageError> {
 }
 
 impl Staging {
+    /// Nothing staged, for `target`'s H2.
+    pub fn new(target: &'static Target) -> Self {
+        Self { parts: Default::default(), app: None, upload: None, target }
+    }
+
+    /// The board this staging is for.
+    pub fn target(&self) -> &'static Target {
+        self.target
+    }
+
     /// A refusal drops the whole set (module docs).
     fn dropping<T>(&mut self, r: Result<T, StageError>) -> Result<T, StageError> {
         r.map_err(|e| {
@@ -310,7 +364,7 @@ impl Staging {
             head: HeadBuf::default(),
             app: None,
             product: Finder::new(NCP_PRODUCT),
-            board: Finder::new(NCP_BOARD),
+            boards: self.target.boards.iter().map(|b| Finder::new(b)).collect(),
         });
         Ok(())
     }
@@ -334,7 +388,9 @@ impl Staging {
             return Err(StageError { message: format!("{} (upload aborted)", e.message), ..e });
         }
         up.product.feed(bytes);
-        up.board.feed(bytes);
+        for b in &mut up.boards {
+            b.feed(bytes);
+        }
         up.sha.update(bytes);
         up.data.extend_from_slice(bytes);
         Ok(up.data.len() as u32)
@@ -361,7 +417,7 @@ impl Staging {
             (Part::App, Some(app)) => {
                 let project = app.project.as_str().to_string();
                 let kind = if project == NCP_PROJECT { Kind::Zrhp } else { Kind::Other };
-                up.app = Some(AppInfo { kind, version: app.version.as_str().to_string(), project });
+                up.app = Some(AppInfo { kind, version: app.version.as_str().to_string(), project, board: None });
                 Ok(())
             }
             (Part::App, None) => Err(refuse(
@@ -402,13 +458,16 @@ impl Staging {
                 if app.kind == Kind::Zrhp && !up.product.found() {
                     app.kind = Kind::Other;
                 }
-                if app.kind == Kind::Zrhp && !up.board.found() {
+                app.board = self.target.boards.iter().zip(&up.boards).find(|(_, f)| f.found()).map(|(b, _)| *b);
+                if app.kind == Kind::Zrhp && app.board.is_none() {
                     return Err(refuse(
                         "unsupported",
                         format!(
-                            "a zigbee-rs NCP {} for another board, not the Thread BR board's H2 (esp-thread-br-zigbee-gw): it would \
-                             not talk to the S3 over its UART (upload aborted)",
-                            app.version
+                            "a zigbee-rs NCP {} for another board, not {} ({}): it would not talk to the S3 over its UART \
+                             (upload aborted)",
+                            app.version,
+                            self.target.name,
+                            String::from_utf8_lossy(self.target.boards[0])
                         ),
                     ));
                 }
@@ -443,9 +502,9 @@ impl Staging {
         self.clear();
     }
 
-    /// Drops everything.
+    /// Drops everything (the board stays).
     pub fn clear(&mut self) {
-        *self = Staging::default();
+        *self = Staging::new(self.target);
     }
 
     /// The upload under way: part, received, size.
@@ -481,7 +540,7 @@ impl Staging {
             "app_version": app.version,
             "project": app.project,
             "chip": "ESP32-H2",
-            "board": (app.kind == Kind::Zrhp).then(|| String::from_utf8_lossy(NCP_BOARD).into_owned()),
+            "board": app.board.filter(|_| app.kind == Kind::Zrhp).map(|b| String::from_utf8_lossy(b).into_owned()),
             "size": s.data.len(),
             "sha256": hex(&s.sha256),
             "parts": parts,
@@ -631,6 +690,33 @@ mod tests {
         let e = signed_upload(&mut s, Part::App, &other, &statement(Part::App, RELEASE_BOARD, &app)).unwrap_err();
         assert_eq!(e.code, "verification_failed");
         assert!(s.get(Part::App).is_none());
+    }
+
+    /// The ZBBridge-PR2's hub takes its own build (RTS/CTS on GPIO11/12)
+    /// and the older PR2 builds named as the Thread BR board's; the Thread
+    /// BR board's hub refuses the PR2 build. Release statements name each
+    /// board's release board.
+    #[test]
+    fn each_board_takes_its_own_ncp_build() {
+        let pr2 = image(chip::ESP32H2, NCP_PROJECT, "0.2.0", &[b"0.2.0sonoff-zbbridge-pr2zigbee-rs-ncp"], 20_000);
+        let mut s = Staging::new(&ZBBRIDGE_PR2);
+        assert_eq!(upload(&mut s, Part::App, &pr2), Ok(Part::App));
+        assert_eq!(s.image_json()["board"], "sonoff-zbbridge-pr2");
+        let mut s = Staging::new(&ZBBRIDGE_PR2);
+        assert_eq!(upload(&mut s, Part::App, &br_ncp(20_000)), Ok(Part::App));
+        assert_eq!(s.image_json()["board"], "esp-thread-br-zigbee-gw");
+        s.clear();
+        assert_eq!(s.target(), &ZBBRIDGE_PR2, "the board stays");
+
+        let e = upload(&mut Staging::default(), Part::App, &pr2).unwrap_err();
+        assert_eq!(e.code, "unsupported");
+        assert!(e.message.contains("the Thread BR board's H2"), "{}", e.message);
+
+        let stmt = statement(Part::App, ZBBRIDGE_PR2.release_board, &pr2);
+        assert!(Provenance::check(&stmt.0, &stmt.1, &[stmt.2], &expect_for(&ZBBRIDGE_PR2), pr2.len() as u32, None).is_ok());
+        assert!(Provenance::check(&stmt.0, &stmt.1, &[stmt.2], &expect(), pr2.len() as u32, None).is_err());
+        let br = statement(Part::App, RELEASE_BOARD, &pr2);
+        assert!(Provenance::check(&br.0, &br.1, &[br.2], &expect_for(&ZBBRIDGE_PR2), pr2.len() as u32, None).is_err());
     }
 
     #[test]

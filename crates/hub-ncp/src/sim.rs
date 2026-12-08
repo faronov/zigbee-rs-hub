@@ -4,7 +4,7 @@
 //! APS confirms are scripted.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -26,7 +26,7 @@ use zigbee_zrhp::msg::network::{
     NwkEnergyScan, NwkForm, NwkGetInfoRsp, NwkInit, NwkInitRsp, NwkPermitJoin, NwkSetTxPower, NwkSetTxPowerRsp, ScanResult,
 };
 use zigbee_zrhp::msg::security::{EvtFcCheckpoint, SecGetFrameCountersRsp, SecGetNetworkKeyRsp};
-use zigbee_zrhp::msg::system::{Capacity, EvtNcpReady, SysGetInfoRsp, SysGetStatusRsp, SysNegotiateReq, SysNegotiateRsp, capacity, caps};
+use zigbee_zrhp::msg::system::{Capacity, EvtNcpReady, SysGetInfoRsp, SysGetStatusRsp, SysNegotiateReq, SysNegotiateRsp, SysSetUart, capacity, caps};
 use zigbee_zrhp::msg::tables::{TableKey, TblInvalidate, TblRead, TblReadEntry, TblReadRsp, TblSyncRsp};
 use zigbee_zrhp::msg::{Batch, Kind, RawMessage, ids};
 use zigbee_zrhp::queue::EndpointQueues;
@@ -230,6 +230,14 @@ pub struct SimState {
     pub codes_only: bool,
     /// The window the last `NWK_PERMIT_JOIN` opened.
     pub permit_until: Option<Instant>,
+    /// The UART between the host and this NCP ([`SimLine`]).
+    pub line: Arc<SimLine>,
+    /// `SYS_GET_INFO.uart_flow`.
+    pub uart_flow: u8,
+    /// Rates `SYS_SET_UART` accepts (with RTS/CTS).
+    pub uart_rates: Vec<u32>,
+    /// `SYS_SET_UART` requests: `(baud, flow)`.
+    pub set_uart: Vec<(u32, u8)>,
     /// The next this many `SEC_SET_INSTALL_KEY`s are answered
     /// `INVALID_STATE` without effect (the network not up at that moment).
     pub install_key_refusals: u32,
@@ -478,6 +486,10 @@ impl SimNcp {
             codes_only: false,
             install_key_refusals: 0,
             permit_until: None,
+            line: Arc::new(SimLine::new(SIM_UART_BAUD)),
+            uart_flow: 1,
+            uart_rates: vec![460_800, 921_600, 1_500_000, 2_000_000],
+            set_uart: Vec::new(),
         }));
         let inject = Arc::new(Mutex::new(Vec::new()));
         let sim = Self {
@@ -652,6 +664,7 @@ impl SimNcp {
         s.endpoints.clear();
         s.drop_install_keys();
         s.staging = None;
+        s.line.ncp.store(SIM_UART_BAUD, Ordering::SeqCst);
         s.nwk_limit += STRIDE;
         s.aps_limit += STRIDE;
     }
@@ -668,6 +681,9 @@ impl SimNcp {
         let mut seq = 0u16;
         let mut cache: VecDeque<(u16, u16, Vec<u8>)> = VecDeque::new();
         let mut after: Vec<(Instant, Action)> = Vec::new();
+        // A `SYS_SET_UART` switch: back to `prev` at `at` unless a frame
+        // arrives at the new rate (spec 7.1).
+        let mut revert: Option<(Instant, u32, u32)> = None;
         link.open(now(), ResetReason::PowerOn);
         while !self.stop.load(Ordering::SeqCst) {
             if self.reboot.swap(false, Ordering::SeqCst) {
@@ -678,7 +694,16 @@ impl SimNcp {
                 q.clear();
                 after.clear();
                 cache.clear();
+                revert = None;
                 link.reopen(now(), c, ResetReason::PeerRequested);
+            }
+            if let Some((at, prev, frames)) = revert {
+                if link.counters().rx_frames != frames {
+                    revert = None;
+                } else if Instant::now() >= at {
+                    self.with(|s| s.line.ncp.store(prev, Ordering::SeqCst));
+                    revert = None;
+                }
             }
             let due: Vec<Action> = {
                 let t = Instant::now();
@@ -691,6 +716,10 @@ impl SimNcp {
             for a in due.into_iter().chain(injected) {
                 match a {
                     Action::Reboot => self.reboot(),
+                    Action::SetUart(baud) => {
+                        let prev = self.with(|s| s.line.ncp.swap(baud, Ordering::SeqCst));
+                        revert = Some((Instant::now() + Duration::from_secs(3), prev, link.counters().rx_frames));
+                    }
                     Action::Event(id, mut payload) => {
                         if id == ids::EVT_APS_DATA_INDICATION {
                             self.with(|s| s.relay(&mut payload));
@@ -859,12 +888,22 @@ impl SimNcp {
                 chip_rev: 1,
                 flash_size: 4 << 20,
                 transport: 2,
-                uart_baud: 921_600,
-                uart_flow: 1,
+                uart_baud: s.line.ncp.load(Ordering::SeqCst),
+                uart_flow: s.uart_flow,
                 board: Bytes8(b"sim"),
                 product: Bytes8(b"sim-ncp"),
             })),
             ids::SYS_ECHO => ok(m.payload.to_vec()),
+            ids::SYS_SET_UART => {
+                let r: SysSetUart = m.decode().unwrap();
+                s.set_uart.push((r.baud, r.flow));
+                if s.uart_rates.contains(&r.baud) && (r.flow == 0 || s.uart_flow == 1) {
+                    actions.push((Duration::from_millis(r.apply_delay_ms.into()), Action::SetUart(r.baud)));
+                    vec![0]
+                } else {
+                    status(Status::InvalidParameter)
+                }
+            }
             ids::SYS_RESET => {
                 actions.push((Duration::from_millis(20), Action::Reboot));
                 status(Status::Success)
@@ -1456,6 +1495,59 @@ impl SimNcp {
 enum Action {
     Reboot,
     Event(u16, Vec<u8>),
+    SetUart(u32),
+}
+
+/// The NCP's rate after every boot.
+pub const SIM_UART_BAUD: u32 = 921_600;
+
+/// The UART between the host and the simulated NCP, for tests of line
+/// switches: with the host's ends wrapped in [`GatedRx`]/[`GatedTx`], bytes
+/// cross only while both sides are on the same rate and it works.
+#[derive(Debug)]
+pub struct SimLine {
+    /// The host's rate (0: not set yet).
+    pub host: AtomicU32,
+    /// The NCP's rate.
+    pub ncp: AtomicU32,
+    /// Rates that carry nothing (a line too fast for the board).
+    pub dead: Mutex<Vec<u32>>,
+}
+
+impl SimLine {
+    fn new(ncp: u32) -> Self {
+        Self { host: AtomicU32::new(0), ncp: AtomicU32::new(ncp), dead: Mutex::new(Vec::new()) }
+    }
+
+    fn passes(&self) -> bool {
+        let host = self.host.load(Ordering::SeqCst);
+        host == self.ncp.load(Ordering::SeqCst) && !self.dead.lock().unwrap().contains(&host)
+    }
+}
+
+/// The host's receive half through a [`SimLine`].
+pub struct GatedRx(pub pipe::Rx, pub Arc<SimLine>);
+/// The host's transmit half through a [`SimLine`].
+pub struct GatedTx(pub pipe::Tx, pub Arc<SimLine>);
+
+impl crate::transport::PortRx for GatedRx {
+    fn read(&mut self, buf: &mut [u8], timeout: Duration) -> std::io::Result<usize> {
+        let n = self.0.read(buf, timeout)?;
+        Ok(if self.1.passes() { n } else { 0 })
+    }
+}
+
+impl crate::transport::PortTx for GatedTx {
+    fn write_all(&mut self, data: &[u8]) -> std::io::Result<()> {
+        if self.1.passes() { self.0.send(data) } else { Ok(()) }
+    }
+    fn set_line(&mut self, line: crate::transport::Line) -> std::io::Result<()> {
+        self.1.host.store(line.baud, Ordering::SeqCst);
+        Ok(())
+    }
+    fn line_rate(&self, line: crate::transport::Line) -> u32 {
+        line.baud
+    }
 }
 
 /// The export stream of the simulated network (spec 9.5 order).

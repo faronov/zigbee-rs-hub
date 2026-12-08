@@ -30,6 +30,7 @@ mod bringup;
 #[cfg(feature = "board-pr2")]
 mod buzzer;
 mod esp;
+mod linetest;
 mod mode;
 mod resources;
 #[cfg(feature = "mqtt")]
@@ -107,6 +108,11 @@ hub firmware:\r
   mode hub once        boot the hub once (any later reset: persisted mode)\r
   hub [status]         session, NCP, network, update state (hub mode)\r
   hub echo [n]         SYS_ECHO round trips\r
+  hub flood [s] [size] [inflight]  echo flood in the background: throughput,\r
+                       latency, line errors on both sides (alone: last result)\r
+  hub stall reader|isr <ms> <every_ms> | off  stop the S3's H2 receive side\r
+                       (reader: the host core's reads; isr: UART RX interrupts)\r
+  hub line [baud|off]  the H2 line; a rate: SYS_SET_UART to it (RTS/CTS)\r
   hub form [channel]   form a network with hub-chosen parameters\r
   hub permit <s>       open joining\r
   hub fw slots         NCP A/B slots\r
@@ -360,6 +366,10 @@ fn extension(words: &[&str]) -> Option<String> {
             let ms = rest.first().and_then(|s| s.parse().ok()).unwrap_or(2000u64).clamp(100, 30_000);
             cpu::report(Duration::from_millis(ms))
         }
+        ["hub", cmd @ ("flood" | "stall" | "line"), rest @ ..] => {
+            let args: Vec<&str> = std::iter::once(*cmd).chain(rest.iter().copied()).collect();
+            linetest::command(hub, &args, console_reply)
+        }
         ["hub", "echo", rest @ ..] => {
             let n: u32 = rest.first().and_then(|s| s.parse().ok()).unwrap_or(10).clamp(1, 200);
             let t = std::time::Instant::now();
@@ -512,9 +522,10 @@ fn start_hub() {
     };
     let mut cfg = HubConfig::default();
     cfg.driver.host_name = format!("zigbee-rs-hub {}", env!("CARGO_PKG_VERSION"));
-    // The board's lines (the Thread BR board: 921 600 with RTS/CTS, then
-    // 460 800 without; the PR2 has no RTS/CTS).
+    // The board's lines (921 600 with RTS/CTS, then 460 800 without) and,
+    // on the PR2, the rate SYS_SET_UART moves the session to.
     cfg.driver.lines = board::lines();
+    cfg.driver.boost = board::boost();
     stage(3);
     #[cfg(feature = "remote-radio")]
     if let Some(r) = radio::boot_config() {
