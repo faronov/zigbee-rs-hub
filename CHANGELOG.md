@@ -159,6 +159,13 @@ install instructions and the list of merged pull requests. A pre-release
 
 ### Changed
 
+- **The ZRHP host core's four threads are checked in CI and take less
+  RAM on the images without PSRAM.** Their deepest call paths are now
+  gated like the application thread's (`tools/zrhp-stacks.sh`, from
+  `tools/check-gateway-stacks.sh` and `tools/check-hub-stacks.sh`), and
+  their stacks are sized to them: `zrh-lite` 24 KiB instead of 27
+  (reader 3, driver 7, lifecycle 7, pump 7), `zrh-slzb06` 24 KiB instead
+  of 35.
 - **`zrh-lite` holds 20 devices (was 17): the ZRHP host core takes
   7.7 KB less RAM.** A breakdown of the heap on both backends
   ([docs/lite-edition.md](docs/lite-edition.md#where-the-zrhp-host-cores-heap-goes))

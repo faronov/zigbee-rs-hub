@@ -11,7 +11,9 @@
 #   firmware/hub/src/main.rs), with 4 KiB kept for the calls through trait
 #   objects the check does not see;
 # - the HTTP server's task (`httpd`, the PSRAM profile's `http_stack`):
-#   the web UI, the WebSocket API, the setup access point's page.
+#   the web UI, the WebSocket API, the setup access point's page;
+# - the ZRHP host core's four threads with the core's default stacks
+#   (tools/zrhp-stacks.sh).
 #
 # The recursions' depths (tools/stack-recursion.txt) and the calls the
 # check adds (tools/stack-edges.txt) are the gateways', `hub-main`'s its own.
@@ -28,7 +30,9 @@ if [ -z "$main" ] || [ -z "$app" ] || [ -z "$http" ]; then
   echo "main task stack ($main), APP_STACK ($app) or the HTTP server's ($http) not found"
   exit 2
 fi
-python3 "$here/stack-check.py" "$1" "$2" "${@:3}" \
+. "$here/zrhp-stacks.sh"
+zrhp_stack_args "$1" "$2"
+python3 "$here/stack-check.py" "$1" "$2" "${@:3}" ${zrhp_args[@]+"${zrhp_args[@]}"} \
   --task "hub-main=$main:main_task" \
   --task "hub-app=$((app * 1024))/4096:hub_app::app::app_thread" \
   --task "httpd=$((http * 1024)):httpd_thread" \

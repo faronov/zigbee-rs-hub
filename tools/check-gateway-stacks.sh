@@ -31,7 +31,9 @@
 #   image links them;
 # - the HTTP server's task (`httpd`, the profile's `http_stack`): the web
 #   UI, the WebSocket API's frames, the setup access point's page and its
-#   POSTs, which any host on the LAN may send without a token.
+#   POSTs, which any host on the LAN may send without a token;
+# - the ZRHP host core's four threads, when the image links it, with the
+#   profile's `zrhp_*_stack` (else the core's defaults): tools/zrhp-stacks.sh.
 #
 # Every recursion reachable from a task needs its depth stated in
 # tools/stack-recursion.txt (else the check fails); the bound counts it.
@@ -78,9 +80,25 @@ def field(name, key):
 
 
 print(*((field(const, k) or "-" if const else "-") for k in ("app_stack", "http_stack")))
+
+
+# The ZRHP host core's thread stacks: the profile's `Some(N * 1024)`, its
+# base's, or (`None`) the core's default.
+def zrhp(name, key):
+    m = re.search(r"pub const %s: Resources = Resources \{(.*?)\n    \};" % name, src, re.S)
+    if not m:
+        return None
+    f = re.search(r"\n\s*%s: (?:Some\((\d+) \* 1024\)|None)," % key, m.group(1))
+    if f:
+        return int(f.group(1)) * 1024 if f.group(1) else None
+    base = re.search(r"\.\.Self::(\w+)", m.group(1))
+    return zrhp(base.group(1), key) if base else None
+
+
+print(*((zrhp(const, k) or "-" if const else "-") for k in ("zrhp_driver_stack", "zrhp_lifecycle_stack", "zrhp_pump_stack")))
 PY
 )
-read -r app http <<<"$stacks"
+{ read -r app http; read -r zdriver zlifecycle zpump; } <<<"$stacks"
 [ "$app" = - ] && app=
 [ "$http" = - ] && http=
 if [ -z "$main" ] || [ -z "$start" ] || [ -z "$net" ] || [ -z "$znp" ] || [ -z "$ezsp" ] || [ -z "$app" ] || [ -z "$http" ]; then
@@ -89,13 +107,15 @@ if [ -z "$main" ] || [ -z "$start" ] || [ -z "$net" ] || [ -z "$znp" ] || [ -z "
   exit 2
 fi
 echo "profile $profile: app stack $app B, HTTP server $http B"
+. "$here/zrhp-stacks.sh"
+zrhp_stack_args "$1" "$2" "$zdriver" "$zlifecycle" "$zpump"
 # One coordinator closure per backend the image links (its coordinator's
 # vtable is there), each required then: an EZSP image links ZRHP too, and
 # the ZRHP closure must not stand in for a renamed EZSP one.
 starter='zrh_gateway::hub::start_app'
 ezsp_in='EzspCoordinator as hub_coord::coord::Coordinator'
 znp_in='ZnpCoordinator as hub_coord::coord::Coordinator'
-python3 "$here/stack-check.py" "$1" "$2" "${@:4}" \
+python3 "$here/stack-check.py" "$1" "$2" "${@:4}" ${zrhp_args[@]+"${zrhp_args[@]}"} \
   --task "main=$main:main_task" \
   --task "hub-start=$((start * 1024)):zrh_gateway::hub::start_thread" \
   --task "net=$((net * 1024)):zrh_gateway::net::net_thread" \
