@@ -2,12 +2,18 @@
 //! half of the transport and every outstanding request.
 //!
 //! ```text
-//!  reader thread ── Rx bytes ──┐
-//!  Client::call ── Call ───────┤ mpsc ──> driver thread ──> Link ──> PortTx
+//!  port's bell ── ring ────────┐            ┌── PortRx::read (zero timeout)
+//!  Client::call ── Call ───────┤ inbox ──> driver thread ──> Link ──> PortTx
 //!  Client::respond, resume_done┘            │
 //!                                           └──> DriverEvent (sessions, NCP events,
 //!                                                NCP requests) to the lifecycle
 //! ```
+//!
+//! A port that rings a bell when bytes arrive ([`PortRx::set_bell`]: the
+//! gateways' UART from its event task, the in-memory pipe) is read by the
+//! driver thread itself; another one (a remote radio's TCP link, the S3's
+//! UART, a desktop serial port) gets a `zrhp-rx` reader thread that blocks
+//! in its reads and queues the bytes (`Input::Rx`).
 //!
 //! Session handling (spec 5.5, 5.11, 6.5, 12.1):
 //!
@@ -45,7 +51,7 @@
 use std::collections::VecDeque;
 use std::fmt;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
+use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -63,7 +69,7 @@ use zigbee_zrhp::msg::{self, Batch, BatchWriter, Kind, MessageDef, TidAllocator,
 use zigbee_zrhp::queue::TxSource;
 use zigbee_zrhp::types::{Endpoint, Status};
 
-use crate::transport::{Line, PortRx, PortTx};
+use crate::transport::{Bell, Line, PortRx, PortTx};
 
 /// `SYS_SET_UART.apply_delay_ms` of a boost: the answer and its
 /// acknowledgement cross the line at the old rate first.
@@ -568,6 +574,86 @@ struct Call {
     accepted: Arc<AtomicBool>,
 }
 
+/// Inputs the driver keeps room for once drained.
+const INBOX_KEEP: usize = 8;
+
+/// The driver's inputs, in order, and the port's bell: a queue under a
+/// mutex rather than a channel, so the bell (rung from the port's event
+/// task) wakes the same wait ([`PortRx::set_bell`]). Closed, as a
+/// channel's receiver is dropped, when the driver stops.
+#[derive(Default)]
+struct Inbox {
+    q: Mutex<InboxState>,
+    ready: Condvar,
+}
+
+#[derive(Default)]
+struct InboxState {
+    inputs: VecDeque<Input>,
+    /// The port rang: bytes to read.
+    port: bool,
+    closed: bool,
+}
+
+/// What woke the driver.
+enum Next {
+    Input(Input),
+    Port,
+    Timeout,
+}
+
+impl Inbox {
+    /// `Err` once the driver has stopped.
+    fn send(&self, i: Input) -> Result<(), ()> {
+        let mut q = self.q.lock().unwrap();
+        if q.closed {
+            return Err(());
+        }
+        q.inputs.push_back(i);
+        self.ready.notify_one();
+        Ok(())
+    }
+
+    /// The port has bytes ([`bell`]; out of line: `tools/zrhp-stacks.sh`
+    /// adds it to the port's event task).
+    #[inline(never)]
+    fn ring(&self) {
+        let mut q = self.q.lock().unwrap();
+        if !q.port {
+            q.port = true;
+            self.ready.notify_one();
+        }
+    }
+
+    /// The next input or ring, waiting up to `wait` (none: without).
+    fn next(&self, wait: Option<Duration>) -> Next {
+        let mut q = self.q.lock().unwrap();
+        if let Some(wait) = wait {
+            q = self.ready.wait_timeout_while(q, wait, |q| !q.port && q.inputs.is_empty()).unwrap().0;
+        }
+        if std::mem::take(&mut q.port) {
+            return Next::Port;
+        }
+        let i = q.inputs.pop_front();
+        if q.inputs.is_empty() && q.inputs.capacity() > INBOX_KEEP {
+            q.inputs.shrink_to(INBOX_KEEP);
+        }
+        i.map_or(Next::Timeout, Next::Input)
+    }
+
+    /// The driver stopped: what is queued is dropped, later sends fail.
+    fn close(&self) {
+        let mut q = self.q.lock().unwrap();
+        q.closed = true;
+        q.inputs = VecDeque::new();
+    }
+}
+
+/// The bell a port rings for `inbox`.
+fn bell(inbox: Arc<Inbox>) -> Bell {
+    Arc::new(move || inbox.ring())
+}
+
 struct Shared {
     session: Mutex<Option<Arc<NcpSession>>>,
     counters: Mutex<LinkCounters>,
@@ -585,12 +671,15 @@ struct Shared {
     /// last pass.
     #[cfg(test)]
     pending_room: std::sync::atomic::AtomicUsize,
+    /// A `zrhp-rx` reader thread was started (the port has no bell).
+    #[cfg(test)]
+    reader: AtomicBool,
 }
 
 /// Handle to a running driver. Cheap to clone; every method is thread-safe.
 #[derive(Clone)]
 pub struct Client {
-    input: Sender<Input>,
+    input: Arc<Inbox>,
     shared: Arc<Shared>,
 }
 
@@ -630,6 +719,12 @@ impl Client {
     #[cfg(test)]
     pub(crate) fn pending_room(&self) -> usize {
         self.shared.pending_room.load(Ordering::SeqCst)
+    }
+
+    /// A `zrhp-rx` reader thread reads the port (it has no bell).
+    #[cfg(test)]
+    pub(crate) fn has_reader(&self) -> bool {
+        self.shared.reader.load(Ordering::SeqCst)
     }
 
     /// Start a request; returns at once. `payload` is the encoded body.
@@ -854,7 +949,7 @@ where
     R: PortRx + 'static,
     T: PortTx + 'static,
 {
-    let (input, inputs) = mpsc::channel();
+    let inbox = Arc::new(Inbox::default());
     let (events_tx, events) = mpsc::channel();
     let shared = Arc::new(Shared {
         session: Mutex::new(None),
@@ -868,22 +963,36 @@ where
         timeouts: AtomicU32::new(0),
         #[cfg(test)]
         pending_room: std::sync::atomic::AtomicUsize::new(0),
+        #[cfg(test)]
+        reader: AtomicBool::new(false),
     });
     let client = Client {
-        input: input.clone(),
+        input: inbox.clone(),
         shared: shared.clone(),
     };
 
-    let reader_shared = shared.clone();
-    hub_coord::thread::spawn("zrhp-rx", READER_STACK, move || reader_thread(rx, input, reader_shared))?;
+    // A port that rings when bytes arrive is read by the driver itself;
+    // another one gets a reader thread.
+    let mut rx = rx;
+    let port = if rx.set_bell(Some(bell(inbox.clone()))) {
+        Some(rx)
+    } else {
+        #[cfg(test)]
+        shared.reader.store(true, Ordering::SeqCst);
+        let (reader_inbox, reader_shared) = (inbox.clone(), shared.clone());
+        hub_coord::thread::spawn("zrhp-rx", READER_STACK, move || reader_thread(rx, reader_inbox, reader_shared))?;
+        None
+    };
 
     // Another link profile than the core's own is built by value.
     let stack = if cfg.link == HOST_LINK { cfg.stack_size } else { cfg.stack_size.max(BUILT_LINK_STACK) };
     let stop = shared.clone();
-    let spawned = hub_coord::thread::spawn("zrhp-link", stack, move || link_thread(cfg, tx, cookie, events_tx, shared, inputs));
+    let spawned = hub_coord::thread::spawn("zrhp-link", stack, move || link_thread(cfg, tx, port, cookie, events_tx, shared, inbox));
     if let Err(e) = spawned {
-        // The reader ends at its next read.
+        // The reader ends at its next read (with a bell, the port went
+        // with the closure, ringing an inbox nobody reads).
         stop.stop.store(true, Ordering::SeqCst);
+        stop.reader_done.store(true, Ordering::SeqCst);
         return Err(e);
     }
     Ok((client, events))
@@ -894,10 +1003,11 @@ where
 /// for good).
 const PENDING_KEEP: usize = 4;
 
-/// The `zrhp-rx` thread's body: the port's bytes to the driver (out of
-/// line: `tools/stack-check.py` takes it as the thread's root).
+/// The `zrhp-rx` thread's body, for a port without a bell
+/// ([`PortRx::set_bell`]): the port's bytes to the driver (out of line:
+/// `tools/stack-check.py` takes it as the thread's root).
 #[inline(never)]
-fn reader_thread<R: PortRx>(mut rx: R, input: Sender<Input>, shared: Arc<Shared>) {
+fn reader_thread<R: PortRx>(mut rx: R, input: Arc<Inbox>, shared: Arc<Shared>) {
     let _ = rx.clear_input();
     let mut buf = vec![0u8; 1024];
     while !shared.stop.load(Ordering::SeqCst) {
@@ -920,18 +1030,25 @@ fn reader_thread<R: PortRx>(mut rx: R, input: Sender<Input>, shared: Arc<Shared>
 }
 
 /// The `zrhp-link` thread's body (out of line: `tools/stack-check.py` takes
-/// it as the thread's root; the driver it builds is in its frame).
+/// it as the thread's root; the driver it builds is in its frame). `port`:
+/// the receive half when it rings a bell, read here.
 #[inline(never)]
-fn link_thread<T: PortTx>(
+fn link_thread<T: PortTx, R: PortRx>(
     cfg: DriverConfig,
     tx: T,
+    port: Option<R>,
     cookie: u32,
     events: Sender<DriverEvent>,
     shared: Arc<Shared>,
-    inputs: Receiver<Input>,
+    inbox: Arc<Inbox>,
 ) {
-    Driver::new(cfg, tx, cookie, events, shared).run(inputs);
+    Driver::new(cfg, tx, cookie, events, shared).run(&inbox, port);
 }
+
+/// Bytes the driver reads from a port with a bell at once, and the reads
+/// a ring gets before the other inputs have their turn.
+const PORT_CHUNK: usize = 256;
+const PORT_READS: usize = 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Gate {
@@ -1216,7 +1333,10 @@ impl<T: PortTx> Driver<T> {
         self.shared.cv.notify_all();
     }
 
-    fn run(mut self, inputs: Receiver<Input>) {
+    fn run<R: PortRx>(mut self, inbox: &Inbox, mut port: Option<R>) {
+        if let Some(p) = port.as_mut() {
+            let _ = p.clear_input();
+        }
         self.apply_line(self.line());
         let now = self.now_us();
         self.link.reopen(now, self.cookie, ResetReason::HostOpen);
@@ -1226,21 +1346,38 @@ impl<T: PortTx> Driver<T> {
             self.transmit();
             transmit_us += t.elapsed().as_micros() as u64;
             let wait = self.next_wait();
-            let mut next = match inputs.recv_timeout(wait) {
-                Ok(i) => Some(i),
-                Err(RecvTimeoutError::Timeout) => None,
-                Err(RecvTimeoutError::Disconnected) => break,
-            };
+            let mut next = inbox.next(Some(wait));
             let woke = Instant::now();
+            // A ring may be missed (an event queue that overflowed): the
+            // port is read at every pass too.
+            if let Some(p) = port.as_mut()
+                && !matches!(next, Next::Port)
+                && self.read_port(p)
+            {
+                inbox.ring();
+            }
             let mut handled = 0;
-            while let Some(input) = next.take() {
-                if !self.handle(input) {
-                    break 'outer;
+            loop {
+                match next {
+                    Next::Timeout => break,
+                    Next::Port => {
+                        if let Some(p) = port.as_mut()
+                            && self.read_port(p)
+                        {
+                            inbox.ring();
+                        }
+                    }
+                    Next::Input(input) => {
+                        if !self.handle(input) {
+                            break 'outer;
+                        }
+                    }
                 }
                 handled += 1;
-                if handled < 64 {
-                    next = inputs.try_recv().ok();
+                if handled >= 64 {
+                    break;
                 }
+                next = inbox.next(None);
             }
             let handled_at = Instant::now();
             self.timers();
@@ -1262,11 +1399,16 @@ impl<T: PortTx> Driver<T> {
             l.transmit_us += std::mem::take(&mut transmit_us);
             l.pass_max_us = l.pass_max_us.max(handle + timers);
         }
+        inbox.close();
         let ids: Vec<u16> = self.pending.keys().copied().collect();
         for tid in ids {
             self.fail(tid, Error::Closed);
         }
         self.shared.stop.store(true, Ordering::SeqCst);
+        if let Some(mut p) = port {
+            p.set_bell(None);
+            self.shared.reader_done.store(true, Ordering::SeqCst);
+        }
         *self.shared.session.lock().unwrap() = None;
         *self.shared.state.lock().unwrap() = SessionState::Stopped;
         self.shared.cv.notify_all();
@@ -1344,6 +1486,23 @@ impl<T: PortTx> Driver<T> {
             }
         }
         self.drain_link();
+    }
+
+    /// Reads what the port has (a port with a bell) into the link, at
+    /// most [`PORT_READS`] chunks; `true` when there may be more.
+    fn read_port<R: PortRx>(&mut self, port: &mut R) -> bool {
+        let mut buf = [0u8; PORT_CHUNK];
+        for _ in 0..PORT_READS {
+            match port.read(&mut buf, Duration::ZERO) {
+                Ok(0) => return false,
+                Ok(n) => self.feed(&buf[..n]),
+                Err(e) => {
+                    warn!("zrhp: read error: {e}");
+                    return false;
+                }
+            }
+        }
+        true
     }
 
     fn feed(&mut self, bytes: &[u8]) {
@@ -2035,9 +2194,8 @@ impl<T: PortTx> Driver<T> {
 mod tests {
     use super::Input;
 
-    /// The input channel's blocks hold 31 inputs each, sized by the largest
-    /// variant: a call stays boxed (inline: 136 B an input, 4 224 B a block
-    /// on the host).
+    /// The inbox's slots are sized by the largest input: a call stays boxed
+    /// (inline: 136 B an input on the host).
     #[test]
     fn inputs_stay_small() {
         let size = std::mem::size_of::<Input>();

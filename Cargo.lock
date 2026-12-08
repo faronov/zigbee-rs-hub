@@ -1303,6 +1303,7 @@ dependencies = [
  "hub-coord",
  "hub-store",
  "hub-vecmap",
+ "libc",
  "log",
  "serde_json",
  "sha2",

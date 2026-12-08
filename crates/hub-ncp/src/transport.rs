@@ -2,7 +2,9 @@
 //!
 //! The core never touches a serial API directly. A platform supplies:
 //!
-//! - a receive half ([`PortRx`]), owned by the reader thread;
+//! - a receive half ([`PortRx`]), read by the link driver's thread when
+//!   the port rings it as bytes arrive ([`PortRx::set_bell`]), else by a
+//!   reader thread of its own;
 //! - a transmit half ([`PortTx`]), owned by the link driver, which also
 //!   switches the line rate and RTS/CTS;
 //! - optionally [`NcpControl`] for the NCP's EN/BOOT lines (the S3 owns
@@ -15,8 +17,14 @@
 //! simulated NCP).
 
 use std::io;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
+
+/// What a receive half calls when bytes arrive ([`PortRx::set_bell`]): it
+/// wakes the link driver, which then reads them. Called from any thread
+/// (an interrupt's event task), it never blocks for long.
+pub type Bell = Arc<dyn Fn() + Send + Sync>;
 
 /// UART line settings the host applies on its side.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,6 +51,16 @@ pub trait PortRx: Send {
     /// Discard bytes buffered by the OS or driver (spec 5.5 step 1).
     fn clear_input(&mut self) -> io::Result<()> {
         Ok(())
+    }
+
+    /// Ring `bell` whenever bytes arrive from now on (`None`: no more);
+    /// `true` when the port can. The link driver then reads the port on its
+    /// own thread, with a zero timeout after each ring, instead of keeping
+    /// a reader thread blocked in [`read`](Self::read). A port that cannot
+    /// (the default) gets the reader thread.
+    fn set_bell(&mut self, bell: Option<Bell>) -> bool {
+        let _ = bell;
+        false
     }
 }
 
@@ -80,6 +98,9 @@ impl<P: PortRx + ?Sized> PortRx for Box<P> {
     }
     fn clear_input(&mut self) -> io::Result<()> {
         (**self).clear_input()
+    }
+    fn set_bell(&mut self, bell: Option<Bell>) -> bool {
+        (**self).set_bell(bell)
     }
 }
 
@@ -171,16 +192,23 @@ pub mod pipe {
     struct Chan {
         inner: Mutex<Inner>,
         cv: Condvar,
+        bell: Mutex<Option<Bell>>,
     }
 
     impl Chan {
         fn push(&self, data: &[u8]) -> io::Result<()> {
-            let mut g = self.inner.lock().unwrap();
-            if g.closed {
-                return Err(io::ErrorKind::BrokenPipe.into());
+            {
+                let mut g = self.inner.lock().unwrap();
+                if g.closed {
+                    return Err(io::ErrorKind::BrokenPipe.into());
+                }
+                g.data.extend(data);
+                self.cv.notify_all();
             }
-            g.data.extend(data);
-            self.cv.notify_all();
+            let bell = self.bell.lock().unwrap().clone();
+            if let Some(b) = bell {
+                b();
+            }
             Ok(())
         }
 
@@ -218,8 +246,10 @@ pub mod pipe {
         tx: Arc<Chan>,
     }
 
-    /// Receive half of an [`End`].
-    pub struct Rx(Arc<Chan>);
+    /// Receive half of an [`End`]. It rings a bell ([`PortRx::set_bell`]);
+    /// [`Rx::without_bell`] is one that does not (a port with a reader
+    /// thread).
+    pub struct Rx(Arc<Chan>, bool);
     /// Transmit half of an [`End`].
     pub struct Tx(Arc<Chan>);
 
@@ -233,7 +263,7 @@ pub mod pipe {
     impl End {
         /// Split into halves.
         pub fn split(self) -> (Rx, Tx) {
-            (Rx(self.rx), Tx(self.tx))
+            (Rx(self.rx, true), Tx(self.tx))
         }
     }
 
@@ -242,11 +272,24 @@ pub mod pipe {
         pub fn close(&self) {
             self.0.close();
         }
+
+        /// The same half without a bell: the driver reads it on a reader
+        /// thread.
+        pub fn without_bell(self) -> Rx {
+            Rx(self.0, false)
+        }
     }
 
     impl PortRx for Rx {
         fn read(&mut self, buf: &mut [u8], timeout: Duration) -> io::Result<usize> {
             self.0.pop(buf, timeout)
+        }
+
+        fn set_bell(&mut self, bell: Option<Bell>) -> bool {
+            if self.1 {
+                *self.0.bell.lock().unwrap() = bell;
+            }
+            self.1
         }
     }
 

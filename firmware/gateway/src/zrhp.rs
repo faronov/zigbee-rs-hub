@@ -63,6 +63,13 @@ impl PortRx for Rx {
         }
         Ok(())
     }
+
+    /// The UART driver's event task rings it: the link driver reads the
+    /// port itself (no `zrhp-rx` thread).
+    fn set_bell(&mut self, bell: Option<hub_ncp::transport::Bell>) -> bool {
+        uart::set_bell(bell);
+        true
+    }
 }
 
 /// Transmit half.

@@ -29,5 +29,7 @@ sim = []
 minimal-link = []
 
 [dev-dependencies]
+# The driver's CPU time in the port benchmark (tests.rs, `getrusage`).
+libc = "0.2"
 # tests/zrhp_skew.rs: the NCP list of tools/zrhp-skew/build-ncps.py and its report.
 serde_json = "1"

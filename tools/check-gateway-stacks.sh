@@ -32,6 +32,9 @@
 # - the HTTP server's task (`httpd`, the profile's `http_stack`): the web
 #   UI, the WebSocket API's frames, the setup access point's page and its
 #   POSTs, which any host on the LAN may send without a token;
+# - the NCP UART's event task (`ncp-uart-ev`, `zrh_gateway::uart::init`:
+#   2 KiB in the lite images, 3 KiB in the others; checked at 2 KiB): it
+#   counts the driver's line errors and rings the ZRHP driver's bell;
 # - the ZRHP host core's four threads, when the image links it, with the
 #   profile's `zrhp_*_stack` (else the core's defaults): tools/zrhp-stacks.sh.
 #
@@ -121,6 +124,7 @@ python3 "$here/stack-check.py" "$1" "$2" "${@:4}" ${zrhp_args[@]+"${zrhp_args[@]
   --task "net=$((net * 1024)):zrh_gateway::net::net_thread" \
   --task "hub-app=$app/4096:hub_app::app::app_thread" \
   --task "httpd=$http:httpd_thread" \
+  --task "ncp-uart-ev=2048:zrh_gateway::uart::count_events" \
   --task-if "$znp_in" "znp-worker=$((znp * 1024))/4096:hub_znp::coord::worker::Worker<T,C>::run" \
   --task-if "$ezsp_in" "ezsp-worker=$((ezsp * 1024))/4096:hub_ezsp::coord::worker::Worker<T,C>::run" \
   --recursions "$here/stack-recursion.txt" \
