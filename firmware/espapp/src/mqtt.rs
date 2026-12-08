@@ -15,7 +15,7 @@ use std::time::Duration;
 
 #[cfg(not(feature = "mqtt-lite"))]
 use esp_idf_svc::mqtt::client::{
-    Details, EspMqttClient, EspMqttEvent, EventPayload, LwtConfiguration, MqttClientConfiguration, QoS,
+    Details, EspMqttClient, EspMqttError, EventPayload, LwtConfiguration, MqttClientConfiguration, QoS,
 };
 use esp_idf_svc::sys;
 #[cfg(not(feature = "mqtt-lite"))]
@@ -31,27 +31,16 @@ fn qos(q: u8) -> QoS {
     if q == 0 { QoS::AtMostOnce } else { QoS::AtLeastOnce }
 }
 
-// esp-idf-svc 0.53 turns every error event into ESP_FAIL; the cause
-// (CONNACK return code, socket error) is in the raw event it wraps. Only
-// valid for the exact version pinned in Cargo.toml; with esp-idf-svc 0.54
-// read `EventPayload::Error(&EspMqttError)` instead and delete this.
-#[cfg(not(feature = "mqtt-lite"))]
-const _: () = assert!(size_of::<EspMqttEvent<'static>>() == size_of::<&sys::esp_mqtt_event_t>());
-
 /// Records the cause of an esp-mqtt error event for the `disconnected`
 /// that follows it.
 #[cfg(not(feature = "mqtt-lite"))]
-fn record_error(e: &EspMqttEvent<'_>, diag: &mut ConnDiag) {
-    // SAFETY: EspMqttEvent is a newtype over `&esp_mqtt_event_t` (its size
-    // is checked above), valid for the callback.
-    let raw: &sys::esp_mqtt_event_t = unsafe { core::mem::transmute_copy(e) };
-    let Some(h) = (unsafe { raw.error_handle.as_ref() }) else { return };
-    match h.error_type {
-        sys::esp_mqtt_error_type_t_MQTT_ERROR_TYPE_CONNECTION_REFUSED => diag.refused(h.connect_return_code as u8),
+fn record_error(h: &EspMqttError, diag: &mut ConnDiag) {
+    match h.error_type() {
+        sys::esp_mqtt_error_type_t_MQTT_ERROR_TYPE_CONNECTION_REFUSED => diag.refused(h.connect_return_code() as u8),
         sys::esp_mqtt_error_type_t_MQTT_ERROR_TYPE_TCP_TRANSPORT => {
-            let errno = h.esp_transport_sock_errno;
+            let errno = h.esp_transport_sock_errno();
             let sock = std::io::Error::from_raw_os_error(errno);
-            match h.esp_tls_last_esp_err {
+            match h.raw().esp_tls_last_esp_err {
                 sys::ESP_ERR_ESP_TLS_TCP_CLOSED_FIN => diag.closed(),
                 sys::ESP_ERR_ESP_TLS_CANNOT_RESOLVE_HOSTNAME => diag.error("cannot resolve the host name"),
                 sys::ESP_ERR_ESP_TLS_CONNECTION_TIMEOUT => diag.error("connection timed out"),
@@ -104,7 +93,7 @@ impl Transport for Esp {
             }
             EventPayload::Disconnected => events(Event::Disconnected(diag.ended())),
             // The bridge logs the cause with the disconnection.
-            EventPayload::Error(_) => record_error(&e, &mut diag),
+            EventPayload::Error(err) => record_error(err, &mut diag),
             // Messages larger than the input buffer arrive in chunks: a
             // command is never that large; dropped.
             EventPayload::Received { topic: Some(t), data, details: Details::Complete, .. } => {

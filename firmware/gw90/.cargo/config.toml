@@ -6,7 +6,11 @@ linker = "ldproxy"
 # No `-s32c1i` (as firmware/lite-znp): without PSRAM every atomic is in
 # internal RAM, where the S32C1I compare-and-set is atomic between the
 # cores (firmware/espapp/src/alloc.rs).
-rustflags = ["--cfg", "espidf_time64"]
+# Legacy symbol mangling (`-Csymbol-mangling-version=legacy`, unstable:
+# `-Zunstable-options`): the Xtensa toolchain is a nightly build, whose
+# default is v0 mangling; the stack checks (tools/stack-check.py, stack-edges.txt)
+# and the size reports name functions as legacy demangling shows them.
+rustflags = ["--cfg", "espidf_time64", "-Zunstable-options", "-Csymbol-mangling-version=legacy"]
 
 [unstable]
 build-std = ["std", "panic_abort"]

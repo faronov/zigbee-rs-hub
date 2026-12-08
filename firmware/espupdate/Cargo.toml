@@ -16,7 +16,7 @@ doctest = false
 
 [dependencies]
 # All firmware crates pin the same version (firmware/espapp/Cargo.toml).
-esp-idf-svc = "=0.53.0"
+esp-idf-svc = "=0.54.2"
 hub-update = { workspace = true }
 
 [build-dependencies]

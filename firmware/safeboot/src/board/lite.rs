@@ -19,7 +19,7 @@
 
 use std::time::Duration;
 
-use esp_idf_svc::eth::{BlockingEth, EspEth, EthDriver, RmiiClockConfig, RmiiEthChipset};
+use esp_idf_svc::eth::{BlockingEth, EspEth, EthConfiguration, EthDriver, RmiiClockConfig, RmiiEthChipset};
 use esp_idf_svc::eventloop::EspSystemEventLoop;
 use esp_idf_svc::hal::gpio::{AnyIOPin, AnyOutputPin, Gpio0, Gpio17, Gpio19, Gpio21, Gpio22, Gpio25, Gpio26, Gpio27};
 use esp_idf_svc::hal::mac::MAC;
@@ -130,6 +130,7 @@ fn eth(w: Wired, sys_loop: EspSystemEventLoop) -> Result<BlockingEth<EspEth<'sta
             Phy::Lan8720 => RmiiEthChipset::LAN87XX,
         },
         Some(phy_addr.into()),
+        &EthConfiguration::new(),
         sys_loop.clone(),
     )?;
     let mut eth = BlockingEth::wrap(EspEth::wrap(driver)?, sys_loop)?;

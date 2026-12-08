@@ -414,7 +414,7 @@ class StackCheckTests(unittest.TestCase):
                   "core::result::unwrap_failed", "alloc::alloc::handle_alloc_error", "std::panicking::begin_panic_handler"):
             self.assertTrue(sc.STD_FAILURE.match(n), n)
         for n in ("hub_ezsp::coord::worker::Worker<T,C>::send_failed", "zrh_espapp::cpanic::init",
-                  "core::ptr::drop_in_place<hub_app::FailedThing>", "alloc::raw_vec::RawVecInner<A>::grow_amortized"):
+                  "core::ptr::drop_glue<hub_app::FailedThing>", "alloc::raw_vec::RawVecInner<A>::grow_amortized"):
             self.assertFalse(sc.STD_FAILURE.match(n), n)
 
 

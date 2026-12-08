@@ -1,11 +1,12 @@
 //! The `/api` WebSocket endpoint on raw esp_http_server calls.
 //!
-//! `EspHttpServer::ws_handler` (esp-idf-svc 0.53) registers its handlers
-//! without `handle_ws_control_frames`. esp_http_server then answers PING and
-//! CLOSE itself but neither passes a PONG to the handler nor reads its
-//! header remainder, so the next frame is parsed from the middle of the PONG
-//! and esp-idf-svc panics on the reserved opcode it finds there. Any client
-//! answering the hub's keepalive PING crashed the hub. Here control frames
+//! `EspHttpServer::ws_handler` (esp-idf-svc 0.53 and 0.54) registers its
+//! handlers without `handle_ws_control_frames`. esp_http_server then answers
+//! PING and CLOSE itself but neither passes a PONG to the handler nor reads
+//! its header remainder, so the next frame is parsed from the middle of the
+//! PONG: 0.53 panics on the reserved opcode it finds there (any client
+//! answering the hub's keepalive PING crashed the hub), 0.54 closes the
+//! session (1002). Here control frames
 //! come to our handler, which reads every frame completely and closes the
 //! socket on a protocol error.
 //!

@@ -32,7 +32,7 @@
 
 use std::time::Duration;
 
-use esp_idf_svc::eth::{EthDriver, RmiiClockConfig, RmiiEth, RmiiEthChipset};
+use esp_idf_svc::eth::{EthConfiguration, EthDriver, RmiiClockConfig, RmiiEth, RmiiEthChipset};
 use esp_idf_svc::eventloop::EspSystemEventLoop;
 use esp_idf_svc::hal::gpio::{AnyIOPin, AnyOutputPin, Gpio0, Gpio17, Gpio19, Gpio21, Gpio22, Gpio25, Gpio26, Gpio27};
 use esp_idf_svc::hal::mac::MAC;
@@ -184,6 +184,7 @@ pub fn install(parts: EthParts, sys_loop: EspSystemEventLoop) -> Result<Driver, 
                 Phy::Lan8720 => RmiiEthChipset::LAN87XX,
             },
             Some(parts.phy_addr.into()),
+            &EthConfiguration::new(),
             sys_loop,
         )?;
         let conf = NetifConfiguration { route_priority: ROUTE_PRIORITY, ..NetifConfiguration::eth_default_client() };

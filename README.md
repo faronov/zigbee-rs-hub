@@ -417,13 +417,11 @@ attractive (no C, async), but the WebSocket hub would have to assemble Wi-Fi
 younger crates, so esp-idf-svc is the practical base. The same choice is
 already recorded in the ZRHP spec (12.4).
 
-esp-idf-svc is pinned to exactly `=0.53.0` in every firmware crate: the MQTT
-transport (`record_error` in `firmware/espapp/src/mqtt.rs`) reads the raw
-esp-mqtt error event through 0.53.0's private `EspMqttEvent` layout, because
-0.53 reports every MQTT error event as `ESP_FAIL`. **TODO on upgrading to
-0.54+:** use its public `EventPayload::Error(&EspMqttError)`
-(`connect_return_code()`, `esp_transport_sock_errno()` …) and delete the
-`transmute_copy`, the `unsafe` and the size assert.
+esp-idf-svc is pinned to exactly `=0.54.2` in every firmware crate (the
+images' sizes, stacks and atomics are checked against that build). The MQTT
+transport (`record_error` in `firmware/espapp/src/mqtt.rs`) takes the cause
+of an esp-mqtt error event (CONNACK return code, ESP-TLS error, socket
+errno) from 0.54's `EventPayload::Error(&EspMqttError)`.
 
 ## Board facts (checked against Espressif sources)
 
@@ -659,12 +657,15 @@ Back up the stock H2 image first.
 
 ### Building
 
-Xtensa Rust from espup. Intel macOS: the last release with an
-`x86_64-apple-darwin` build is 1.90.0.0.
+Xtensa Rust 1.97.0.0 from espup (`rust-version` of the workspace). Intel
+macOS: esp-rs/rust-build has no `x86_64-apple-darwin` build after 1.90.0.0;
+build esp-rs/rust's branch `esp-1.97.0.0` with `--experimental-targets=Xtensa`
+(`x.py install`, tools cargo, clippy, rustfmt and src) and `rustup toolchain
+link esp <prefix>`.
 
 ```sh
 cargo install espup ldproxy --locked
-espup install --toolchain-version 1.90.0.0 --targets esp32s3 --std
+espup install --toolchain-version 1.97.0.0 --targets esp32s3 --std
 . ~/export-esp.sh
 cd firmware/bridge && cargo build --release      # downloads ESP-IDF v5.5.1 into .embuild
 cd ../.. && tools/make-app-image.sh              # -> target/tbr-bridge-app.bin

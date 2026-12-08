@@ -15,7 +15,7 @@ test = false
 
 [dependencies]
 # Exact, like firmware/espapp (its `record_error` depends on 0.53.0's layout).
-esp-idf-svc = "=0.53.0"
+esp-idf-svc = "=0.54.2"
 hub-core = { workspace = true }
 zrh-gateway = { path = "../gateway", default-features = false, features = ["lite-znp"] }
 
