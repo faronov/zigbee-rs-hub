@@ -641,6 +641,11 @@ pub fn eligible(d: &Device) -> bool {
     !d.disabled && d.interview != "in_progress"
 }
 
+/// An entity UID's device and endpoint (`zb:<ieee>:<ep>`).
+fn source(uid: &str) -> &str {
+    uid.rsplit_once(':').map_or(uid, |(s, _)| s)
+}
+
 /// The endpoints of a device: the first holds its Bridged Node, the rest
 /// are its children. Empty: nothing to bridge.
 pub fn layout<'a>(entities: impl Iterator<Item = &'a Entity>) -> Vec<Group> {
@@ -663,7 +668,7 @@ pub fn layout<'a>(entities: impl Iterator<Item = &'a Entity>) -> Vec<Group> {
             }
             continue;
         }
-        let free = groups.iter_mut().find(|g| {
+        let fits = |g: &Group| {
             // A cluster is taken by another function that has it, unless
             // functions of different kinds share it (power and voltage in
             // Electrical Power Measurement, smoke and CO in the alarm).
@@ -674,9 +679,20 @@ pub fn layout<'a>(entities: impl Iterator<Item = &'a Entity>) -> Vec<Group> {
             });
             let second_control = f.kind.control() && g.funcs.iter().any(|x| x.kind.control());
             !taken && !second_control
-        });
-        match free {
-            Some(g) => g.funcs.push(f),
+        };
+        // A measurement stays with the control of its own Zigbee endpoint
+        // (a plug's meter with the plug), else the first endpoint free.
+        let own = |g: &Group| {
+            g.funcs
+                .iter()
+                .any(|x| x.kind.control() && source(&x.uid) == source(&f.uid))
+        };
+        let at = groups
+            .iter()
+            .position(|g| !f.kind.control() && own(g) && fits(g))
+            .or_else(|| groups.iter().position(fits));
+        match at {
+            Some(i) => groups[i].funcs.push(f),
             None => groups.push(Group { funcs: vec![f] }),
         }
     }
@@ -843,6 +859,35 @@ mod tests {
         ];
         assert_eq!(layout(es.iter())[0].sig(), "C+B");
         assert!(layout(es[1..].iter()).is_empty());
+    }
+
+    #[test]
+    fn a_meter_stays_with_the_control_of_its_zigbee_endpoint() {
+        let num = |uid: &str, dc: &str, unit: &str| {
+            let mut e = ent(uid, "sensor", Some(dc), Some(unit), json!({}));
+            e.state_class = Some("measurement".into());
+            e
+        };
+        // A covering on endpoint 1 and a metering plug on endpoint 5.
+        let es = [
+            ent("zb:5:1:cover", "cover", None, None, json!({})),
+            ent("zb:5:5:switch", "switch", None, None, json!({})),
+            num("zb:5:5:power", "power", "W"),
+            num("zb:5:5:voltage", "voltage", "V"),
+            num("zb:5:1:temperature", "temperature", "°C"),
+        ];
+        let g = layout(es.iter());
+        assert_eq!(g.len(), 2);
+        let plug = g.iter().find(|x| x.sig().starts_with('P')).unwrap();
+        assert_eq!(plug.sig(), "P+Ep+Ev");
+        // Without a control of their own endpoint: the first free one.
+        assert!(
+            !g.iter()
+                .find(|x| x.sig().contains('T'))
+                .unwrap()
+                .sig()
+                .contains('E')
+        );
     }
 
     #[test]
