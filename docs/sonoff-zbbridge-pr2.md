@@ -4,7 +4,8 @@
 zigbee-rs ZRHP NCP on its H2: the hub's start, Wi-Fi, the H2 updater over
 SONOFF's radio firmware, a network formed, its backup and restore, the
 hub's own update through its updater, a 44-minute soak (no restart, no
-crash record, the NCP never restarted, free heap flat). The pins come from
+crash record, the NCP never restarted, free heap flat), RTS/CTS at
+2 Mbaud on the spare lines with stall tests and a 31-minute soak. The pins come from
 the stock firmware's registers on that unit (below), the LEDs from a test
 at the unit, the rest from the FCC filing's internal photos; no schematic.
 Not yet checked: a device joined to the PR2's network. Keep
@@ -148,6 +149,43 @@ other's transmitter.
   (115 200, then 460 800, flow control off) is unchanged.
 - **Hunting order:** 921 600 with RTS/CTS, 2 000 000 with RTS/CTS (an NCP
   left there by a hub that restarted), 460 800 without, 4 s each.
+
+**Measured on the lab unit** (2026-12-08; hub `hub echo`/`hub flood`,
+SYS_ECHO of 32 B for latency, 60 s floods unless noted; error counters
+from both sides: the host link, the S3's UART driver, the NCP's link):
+
+- **The lines.** In bridge mode, S3 GPIO15 driven high held the NCP's
+  RESET_ACK back until it went low again (the H2's CTS); with the S3's
+  pull-up on GPIO16 the pad read 1 while the H2 was held in reset and 0
+  once the NCP ran (its RTS driving the line).
+- **Latency** (idle echo, mean / worst): 19.1 / 25.6 ms at 460 800
+  without flow control (0.6.0 and NCP 0.1.8), 13.0 / 25.0 ms at 921 600,
+  12.9 / 24.3 ms at 1 500 000, 12.9 / 22.6 ms at 2 000 000 with RTS/CTS.
+  Above 921 600 the line no longer counts: the rest is the two sides'
+  processing.
+- **Floods** (64 B echoes, 8 in flight; 30 s): 131/s at 460 800 without
+  flow control with 14 S3 FIFO overflows and 21 bad frames; 193/s at
+  921 600, 215/s at 1 500 000, 225/s at 2 000 000, all three without a
+  line error. Large frames both ways (480-byte requests, ~400-byte
+  answers, 4 in flight): 33 KiB/s each way at 2 000 000, no line error;
+  at 460 800 without flow control 22 KiB/s with 22 FIFO overflows and 27
+  bad frames in 30 s.
+- **Stalls at 2 000 000 with RTS/CTS:** the S3's UART receive interrupts
+  off 50 ms every 250 ms: 10 983 echoes, no FIFO overflow, no bad frame
+  (the same at 460 800 without flow control: 191 FIFO overflows and 68
+  bad frames in 30 s); the hub's reader stopped 200 ms every second with
+  large frames: no error; the NCP's lab image (`uart-stall-lab`: its run
+  loop stopped 20 ms every 250 ms with interrupts masked, and its RTS held
+  "not ready" 300 ms every 2 s) with the S3's interrupt stalls at once:
+  no line error, and the echoes' worst case (316 ms) showed the S3
+  holding its transmitter while the H2's RTS was up.
+- **Soak:** 31 minutes of 64-byte echoes at 2 000 000 with the S3's
+  receive interrupts off 20 ms every 500 ms: 402 129 echoes, none lost,
+  no FIFO overflow, no bad frame on either side, no NCP restart.
+- **Fallback:** an NCP built without the lines (460 800, no flow control)
+  was found on the second line; updating it back brought the line to
+  2 000 000 again. A hub restart with the H2 left at 2 000 000 found it
+  there without resetting it.
 
 Console commands for the link (hub mode, the second serial port):
 `hub line` (the line now), `hub line <baud>` (move it with
@@ -384,9 +422,6 @@ traffic):
 - The pinhole button is the BOOT strap: held at power-up or reset it starts
   the S3's ROM loader (above); there is no factory reset from it.
 - The BL8563 real-time clock is not used (the time comes from SNTP).
-- RTS/CTS and 2 Mbaud on the spare lines ("The H2 link") are built and
-  host-tested; the measurements on the lab unit (the lines' check, the
-  rate sweep and the stall test) are pending.
 - PTA (Wi-Fi/802.15.4 coexistence): the Thread BR board's four PTA lines
   are wired the same (above); not enabled or tried on the PR2.
 - No device joined to the PR2's network yet (the lab had none free; a
