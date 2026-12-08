@@ -117,9 +117,131 @@ pub fn clip(s: &str, max: usize) -> &str {
     &s[..end]
 }
 
+/// HA's cover position (100 open) → Matter's (0.01 % closed).
+pub fn cover_100ths(position: f64) -> Option<u16> {
+    position
+        .is_finite()
+        .then(|| ((100.0 - position.clamp(0.0, 100.0)) * 100.0).round() as u16)
+}
+
+/// Matter's position (0.01 % closed) → HA's (100 open, whole percents).
+pub fn cover_position(p100ths: u16) -> u8 {
+    100 - ((u32::from(p100ths.min(10000)) + 50) / 100) as u8
+}
+
+/// HA's hvac mode → Matter's SystemMode.
+pub fn system_mode(m: &str) -> Option<u8> {
+    Some(match m {
+        "off" => 0,
+        "auto" | "heat_cool" => 1,
+        "cool" => 3,
+        "heat" => 4,
+        "fan_only" => 7,
+        "dry" => 8,
+        _ => return None,
+    })
+}
+
+/// Matter's SystemMode → the HA hvac mode among `modes`.
+pub fn hvac_mode(m: u8, modes: &[String]) -> Option<&'static str> {
+    let pick = |c: &[&'static str]| c.iter().copied().find(|x| modes.iter().any(|y| y == x));
+    match m {
+        0 => pick(&["off"]),
+        1 => pick(&["auto", "heat_cool"]),
+        3 | 6 => pick(&["cool"]),
+        4 | 5 => pick(&["heat"]),
+        7 => pick(&["fan_only"]),
+        8 => pick(&["dry"]),
+        _ => None,
+    }
+}
+
+/// HA's hvac action → Matter's ThermostatRunningState bits.
+pub fn running_state(a: &str) -> u16 {
+    match a {
+        "heating" | "preheating" => 0x0001,
+        "cooling" => 0x0002,
+        "fan" => 0x0004,
+        _ => 0,
+    }
+}
+
+/// HA's lock state → Matter's LockState (null: moving or unknown).
+pub fn lock_state(s: &str) -> Option<u8> {
+    match s {
+        "locked" => Some(1),
+        "unlocked" | "open" => Some(2),
+        "jammed" => Some(0),
+        _ => None,
+    }
+}
+
+/// HA's fan percentage → Matter's FanMode (low, medium, high).
+pub fn fan_mode_of(pct: u8) -> u8 {
+    match pct {
+        0 => 0,
+        1..=33 => 1,
+        34..=66 => 2,
+        _ => 3,
+    }
+}
+
+/// A value in a unit scaled to milli-units of its SI base (W → mW, kWh →
+/// mWh, V → mV, A → mA).
+pub fn milli(v: f64, unit: Option<&str>) -> Option<i64> {
+    let k = match unit.unwrap_or("") {
+        "mW" | "mV" | "mA" | "mWh" => 1.0,
+        "kW" | "kV" | "kWh" => 1e6,
+        "MW" | "MWh" => 1e9,
+        _ => 1e3,
+    };
+    let m = v * k;
+    (m.is_finite() && m.abs() < 9.0e15).then(|| m.round() as i64)
+}
+
+/// A concentration unit → Matter's MeasurementUnitEnum (`None`: unknown).
+pub fn conc_unit(unit: Option<&str>) -> Option<u8> {
+    Some(match unit? {
+        "ppm" => 0,
+        "ppb" => 1,
+        "ppt" => 2,
+        "mg/m³" => 3,
+        "µg/m³" | "μg/m³" => 4,
+        "ng/m³" => 5,
+        "p/m³" => 6,
+        "Bq/m³" => 7,
+        _ => return None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn covers_thermostats_fans_meters() {
+        assert_eq!(cover_100ths(100.0), Some(0));
+        assert_eq!(cover_100ths(25.0), Some(7500));
+        assert_eq!(cover_position(7500), 25);
+        assert_eq!(cover_position(0), 100);
+        let modes = ["off".to_string(), "heat".into(), "auto".into()];
+        assert_eq!(system_mode("heat_cool"), Some(1));
+        assert_eq!(hvac_mode(4, &modes), Some("heat"));
+        assert_eq!(hvac_mode(3, &modes), None);
+        assert_eq!(hvac_mode(1, &modes), Some("auto"));
+        assert_eq!(running_state("heating"), 1);
+        assert_eq!(lock_state("jammed"), Some(0));
+        assert_eq!(lock_state("locking"), None);
+        assert_eq!(
+            (fan_mode_of(33), fan_mode_of(34), fan_mode_of(100)),
+            (1, 2, 3)
+        );
+        assert_eq!(milli(1.5, Some("kWh")), Some(1_500_000));
+        assert_eq!(milli(230.4, Some("V")), Some(230_400));
+        assert_eq!(milli(f64::NAN, Some("W")), None);
+        assert_eq!(conc_unit(Some("µg/m³")), Some(4));
+        assert_eq!(conc_unit(Some("%")), None);
+    }
 
     #[test]
     fn levels_are_the_zcl_level() {

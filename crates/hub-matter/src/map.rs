@@ -25,6 +25,36 @@ pub mod cluster {
     pub const PRESSURE: u32 = 0x0403;
     pub const HUMIDITY: u32 = 0x0405;
     pub const OCCUPANCY: u32 = 0x0406;
+    pub const SWITCH: u32 = 0x003B;
+    pub const AIR_QUALITY: u32 = 0x005B;
+    pub const SMOKE_CO_ALARM: u32 = 0x005C;
+    pub const VALVE: u32 = 0x0081;
+    pub const ELECTRICAL_POWER: u32 = 0x0090;
+    pub const ELECTRICAL_ENERGY: u32 = 0x0091;
+    pub const POWER_TOPOLOGY: u32 = 0x009C;
+    pub const DOOR_LOCK: u32 = 0x0101;
+    pub const WINDOW_COVERING: u32 = 0x0102;
+    pub const THERMOSTAT: u32 = 0x0201;
+    pub const FAN_CONTROL: u32 = 0x0202;
+    pub const CO: u32 = 0x040C;
+    pub const CO2: u32 = 0x040D;
+    pub const NO2: u32 = 0x0413;
+    pub const OZONE: u32 = 0x0415;
+    pub const PM25: u32 = 0x042A;
+    pub const FORMALDEHYDE: u32 = 0x042B;
+    pub const PM1: u32 = 0x042C;
+    pub const PM10: u32 = 0x042D;
+    pub const TVOC: u32 = 0x042E;
+    pub const RADON: u32 = 0x042F;
+
+    /// Clusters several functions of an endpoint share: the electrical
+    /// measurements, the alarm, the air quality.
+    pub fn shared(c: u32) -> bool {
+        matches!(
+            c,
+            ELECTRICAL_POWER | POWER_TOPOLOGY | SMOKE_CO_ALARM | AIR_QUALITY
+        )
+    }
 }
 
 /// Matter device type IDs (Device Library) and the revisions served.
@@ -43,6 +73,117 @@ pub mod device_type {
     pub const TEMPERATURE_SENSOR: (u16, u16) = (0x0302, 2);
     pub const PRESSURE_SENSOR: (u16, u16) = (0x0305, 2);
     pub const HUMIDITY_SENSOR: (u16, u16) = (0x0307, 2);
+    pub const GENERIC_SWITCH: (u16, u16) = (0x000F, 3);
+    pub const DOOR_LOCK: (u16, u16) = (0x000A, 3);
+    pub const FAN: (u16, u16) = (0x002B, 3);
+    pub const AIR_QUALITY_SENSOR: (u16, u16) = (0x002C, 1);
+    pub const WATER_VALVE: (u16, u16) = (0x0042, 1);
+    pub const SMOKE_CO_ALARM: (u16, u16) = (0x0076, 1);
+    pub const WINDOW_COVERING: (u16, u16) = (0x0202, 4);
+    pub const THERMOSTAT: (u16, u16) = (0x0301, 4);
+    pub const ELECTRICAL_SENSOR: (u16, u16) = (0x0510, 1);
+}
+
+/// A gas or particle concentration (Concentration Measurement clusters:
+/// their IDs are ZCL's).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Gas {
+    Co2,
+    Co,
+    No2,
+    Ozone,
+    Pm1,
+    Pm25,
+    Pm10,
+    Tvoc,
+    Formaldehyde,
+    Radon,
+}
+
+impl Gas {
+    pub const ALL: [Gas; 10] = [
+        Gas::Co2,
+        Gas::Co,
+        Gas::No2,
+        Gas::Ozone,
+        Gas::Pm1,
+        Gas::Pm25,
+        Gas::Pm10,
+        Gas::Tvoc,
+        Gas::Formaldehyde,
+        Gas::Radon,
+    ];
+
+    pub fn cluster(self) -> u32 {
+        use cluster as c;
+        match self {
+            Self::Co2 => c::CO2,
+            Self::Co => c::CO,
+            Self::No2 => c::NO2,
+            Self::Ozone => c::OZONE,
+            Self::Pm1 => c::PM1,
+            Self::Pm25 => c::PM25,
+            Self::Pm10 => c::PM10,
+            Self::Tvoc => c::TVOC,
+            Self::Formaldehyde => c::FORMALDEHYDE,
+            Self::Radon => c::RADON,
+        }
+    }
+
+    /// Its index in [`Self::ALL`].
+    pub fn index(self) -> usize {
+        self as usize
+    }
+
+    pub fn of_cluster(c: u32) -> Option<Self> {
+        Self::ALL.into_iter().find(|g| g.cluster() == c)
+    }
+
+    /// The gas of an HA sensor: by device class, else by the generic
+    /// tier's key (formaldehyde, radon: HA has no class for them).
+    fn of(e: &Entity) -> Option<Self> {
+        Some(match (e.device_class.as_deref(), e.key.as_str()) {
+            (Some("carbon_dioxide"), _) => Self::Co2,
+            (Some("carbon_monoxide"), _) => Self::Co,
+            (Some("nitrogen_dioxide"), _) => Self::No2,
+            (Some("ozone"), _) => Self::Ozone,
+            (Some("pm1"), _) => Self::Pm1,
+            (Some("pm25"), _) => Self::Pm25,
+            (Some("pm10"), _) => Self::Pm10,
+            (Some("volatile_organic_compounds" | "volatile_organic_compounds_parts"), _) => {
+                Self::Tvoc
+            }
+            (_, "formaldehyde" | "hcho") => Self::Formaldehyde,
+            (_, "radon") => Self::Radon,
+            _ => return None,
+        })
+    }
+
+    fn sig(self) -> &'static str {
+        match self {
+            Self::Co2 => "co2",
+            Self::Co => "co",
+            Self::No2 => "no2",
+            Self::Ozone => "o3",
+            Self::Pm1 => "pm1",
+            Self::Pm25 => "pm25",
+            Self::Pm10 => "pm10",
+            Self::Tvoc => "voc",
+            Self::Formaldehyde => "hcho",
+            Self::Radon => "rn",
+        }
+    }
+}
+
+/// Electrical measurements (Electrical Power / Energy Measurement).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Elec {
+    /// Active power, W.
+    Power,
+    Voltage,
+    Current,
+    /// Energy imported, total.
+    Energy,
 }
 
 /// A light's abilities (from `supported_color_modes`, 4.3).
@@ -74,6 +215,31 @@ pub enum Kind {
     Leak,
     /// The device's battery (Power Source on its first endpoint).
     Battery,
+    /// A cover: lift and tilt positions it can go to.
+    Cover {
+        lift: bool,
+        tilt: bool,
+    },
+    /// A thermostat: the setpoints it has.
+    Thermostat {
+        heat: bool,
+        cool: bool,
+    },
+    Lock,
+    Fan,
+    /// A valve: whether it reports and takes a position.
+    Valve {
+        level: bool,
+    },
+    Electrical(Elec),
+    Concentration(Gas),
+    /// A smoke alarm (Smoke CO Alarm cluster).
+    Smoke,
+    /// A carbon monoxide alarm.
+    CoAlarm,
+    /// One event type of an `event` entity: a momentary button (Generic
+    /// Switch) on an endpoint of its own; its index in `event_types`.
+    Button(u8),
 }
 
 impl Kind {
@@ -94,6 +260,15 @@ impl Kind {
             Self::Contact => d::CONTACT_SENSOR,
             Self::Leak => d::WATER_LEAK_DETECTOR,
             Self::Battery => return None,
+            Self::Cover { .. } => d::WINDOW_COVERING,
+            Self::Thermostat { .. } => d::THERMOSTAT,
+            Self::Lock => d::DOOR_LOCK,
+            Self::Fan => d::FAN,
+            Self::Valve { .. } => d::WATER_VALVE,
+            Self::Electrical(_) => d::ELECTRICAL_SENSOR,
+            Self::Concentration(_) => d::AIR_QUALITY_SENSOR,
+            Self::Smoke | Self::CoAlarm => d::SMOKE_CO_ALARM,
+            Self::Button(_) => d::GENERIC_SWITCH,
         })
     }
 
@@ -113,17 +288,64 @@ impl Kind {
             Self::Occupancy => &[c::OCCUPANCY],
             Self::Contact | Self::Leak => &[c::BOOLEAN_STATE],
             Self::Battery => &[c::POWER_SOURCE],
+            Self::Cover { .. } => &[c::WINDOW_COVERING],
+            Self::Thermostat { .. } => &[c::THERMOSTAT],
+            Self::Lock => &[c::DOOR_LOCK],
+            Self::Fan => &[c::FAN_CONTROL],
+            Self::Valve { .. } => &[c::VALVE],
+            Self::Electrical(Elec::Energy) => &[c::ELECTRICAL_ENERGY, c::POWER_TOPOLOGY],
+            Self::Electrical(_) => &[c::ELECTRICAL_POWER, c::POWER_TOPOLOGY],
+            Self::Concentration(g) => match g {
+                Gas::Co2 => &[c::AIR_QUALITY, c::CO2],
+                Gas::Co => &[c::AIR_QUALITY, c::CO],
+                Gas::No2 => &[c::AIR_QUALITY, c::NO2],
+                Gas::Ozone => &[c::AIR_QUALITY, c::OZONE],
+                Gas::Pm1 => &[c::AIR_QUALITY, c::PM1],
+                Gas::Pm25 => &[c::AIR_QUALITY, c::PM25],
+                Gas::Pm10 => &[c::AIR_QUALITY, c::PM10],
+                Gas::Tvoc => &[c::AIR_QUALITY, c::TVOC],
+                Gas::Formaldehyde => &[c::AIR_QUALITY, c::FORMALDEHYDE],
+                Gas::Radon => &[c::AIR_QUALITY, c::RADON],
+            },
+            Self::Smoke | Self::CoAlarm => &[c::SMOKE_CO_ALARM],
+            Self::Button(_) => &[c::SWITCH],
         }
+    }
+
+    /// A control: one per endpoint (two device types of one family on one
+    /// endpoint confuse controllers: a light and a plug).
+    fn control(&self) -> bool {
+        matches!(
+            self,
+            Self::Light(_)
+                | Self::Plug
+                | Self::Cover { .. }
+                | Self::Thermostat { .. }
+                | Self::Lock
+                | Self::Fan
+                | Self::Valve { .. }
+        )
     }
 
     /// The order functions are laid out in: controls first.
     fn rank(&self) -> u8 {
         match self {
             Self::Light(_) => 0,
-            Self::Plug => 1,
-            Self::Contact | Self::Leak | Self::Occupancy => 2,
-            Self::Temperature | Self::Humidity | Self::Pressure | Self::Illuminance => 3,
-            Self::Battery => 4,
+            Self::Plug
+            | Self::Cover { .. }
+            | Self::Thermostat { .. }
+            | Self::Lock
+            | Self::Fan
+            | Self::Valve { .. } => 1,
+            Self::Contact | Self::Leak | Self::Occupancy | Self::Smoke | Self::CoAlarm => 2,
+            Self::Temperature
+            | Self::Humidity
+            | Self::Pressure
+            | Self::Illuminance
+            | Self::Electrical(_)
+            | Self::Concentration(_) => 3,
+            Self::Button(_) => 4,
+            Self::Battery => 5,
         }
     }
 
@@ -152,9 +374,53 @@ impl Kind {
             Self::Contact => out.push('C'),
             Self::Leak => out.push('W'),
             Self::Battery => out.push('B'),
+            Self::Cover { lift, tilt } => {
+                out.push('V');
+                if *lift {
+                    out.push('l');
+                }
+                if *tilt {
+                    out.push('t');
+                }
+            }
+            Self::Thermostat { heat, cool } => {
+                out.push('S');
+                if *heat {
+                    out.push('h');
+                }
+                if *cool {
+                    out.push('c');
+                }
+            }
+            Self::Lock => out.push('K'),
+            Self::Fan => out.push('F'),
+            Self::Valve { level } => {
+                out.push('Q');
+                if *level {
+                    out.push('l');
+                }
+            }
+            Self::Electrical(e) => out.push_str(match e {
+                Elec::Power => "Ep",
+                Elec::Voltage => "Ev",
+                Elec::Current => "Ei",
+                Elec::Energy => "Ee",
+            }),
+            Self::Concentration(g) => {
+                out.push('G');
+                out.push_str(g.sig());
+            }
+            Self::Smoke => out.push_str("Xs"),
+            Self::CoAlarm => out.push_str("Xc"),
+            Self::Button(i) => {
+                let _ = write!(out, "N{i}");
+            }
         }
     }
 }
+
+/// Event types of an `event` entity bridged (one Generic Switch each).
+pub const MAX_BUTTONS: usize = 8;
 
 /// One function: its kind and the entity behind it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -164,10 +430,30 @@ pub struct Func {
     pub uid: String,
 }
 
-/// The function of an entity, if it has one in Matter.
+/// The functions of an entity in Matter (none, one; a button's `event`
+/// entity one per event type: a remote's commands, not a lock's events).
+pub fn funcs_of(e: &Entity) -> Vec<Func> {
+    if e.platform == Platform::Event
+        && matches!(e.device_class.as_deref(), Some("button" | "doorbell"))
+        && e.category.is_none()
+        && !e.orphaned
+    {
+        return (0..e.cap_list("event_types").len().min(MAX_BUTTONS))
+            .map(|i| Func {
+                kind: Kind::Button(i as u8),
+                uid: e.uid.clone(),
+            })
+            .collect();
+    }
+    func_of(e).into_iter().collect()
+}
+
+/// The function of an entity, if it has one in Matter (an `event`
+/// entity's: [`funcs_of`]).
 pub fn func_of(e: &Entity) -> Option<Func> {
     let dc = e.device_class.as_deref();
     let category = e.category.as_deref();
+    let numeric = e.state_class.is_some() || e.unit.is_some();
     let kind = match (e.platform, dc) {
         // The battery level is a diagnostic in HA terms, the Power Source
         // cluster in Matter's.
@@ -185,6 +471,41 @@ pub fn func_of(e: &Entity) -> Option<Func> {
             Kind::Contact
         }
         (Platform::BinarySensor, Some("moisture")) => Kind::Leak,
+        (Platform::BinarySensor, Some("smoke")) => Kind::Smoke,
+        (Platform::BinarySensor, Some("carbon_monoxide")) => Kind::CoAlarm,
+        (Platform::Sensor, Some("power")) if numeric => Kind::Electrical(Elec::Power),
+        (Platform::Sensor, Some("voltage")) if numeric => Kind::Electrical(Elec::Voltage),
+        (Platform::Sensor, Some("current")) if numeric => Kind::Electrical(Elec::Current),
+        (Platform::Sensor, Some("energy"))
+            if e.state_class.as_deref() == Some("total_increasing") =>
+        {
+            Kind::Electrical(Elec::Energy)
+        }
+        (Platform::Sensor, _) if numeric && Gas::of(e).is_some() => {
+            Kind::Concentration(Gas::of(e)?)
+        }
+        (Platform::Cover, _) => {
+            let f = e.cap_list("supported_features");
+            Kind::Cover {
+                lift: f.iter().any(|x| x == "set_position"),
+                tilt: f.iter().any(|x| x == "set_tilt_position"),
+            }
+        }
+        (Platform::Climate, _) => {
+            let m = e.cap_list("hvac_modes");
+            let has = |x: &str| m.iter().any(|y| y == x);
+            let cool = has("cool") || has("heat_cool");
+            Kind::Thermostat {
+                // Matter's thermostat heats or cools: one of the two.
+                heat: has("heat") || has("heat_cool") || has("auto") || !cool,
+                cool,
+            }
+        }
+        (Platform::Lock, _) => Kind::Lock,
+        (Platform::Fan, _) => Kind::Fan,
+        (Platform::Valve, _) => Kind::Valve {
+            level: e.cap("reports_position").and_then(|v| v.as_bool()) == Some(true),
+        },
         _ => return None,
     };
     Some(Func {
@@ -226,12 +547,12 @@ pub struct Group {
 impl Group {
     /// The device types of the endpoint (without Bridged Node).
     pub fn device_types(&self) -> Vec<(u16, u16)> {
-        let mut v: Vec<(u16, u16)> = self
-            .funcs
-            .iter()
-            .filter_map(|f| f.kind.device_type())
-            .collect();
-        v.dedup();
+        let mut v: Vec<(u16, u16)> = Vec::new();
+        for d in self.funcs.iter().filter_map(|f| f.kind.device_type()) {
+            if !v.contains(&d) {
+                v.push(d);
+            }
+        }
         v
     }
 
@@ -265,6 +586,41 @@ impl Group {
             .iter()
             .find(|f| f.kind.clusters().contains(&cluster))
     }
+
+    /// The features a cluster has on this endpoint, as a small code (the
+    /// data model picks its cluster metadata by it): colour (bit 0
+    /// temperature, bit 1 xy), cover (bit 0 lift, bit 1 tilt), thermostat
+    /// (bit 0 heat, bit 1 cool), valve (bit 0 level), alarm (bit 0 smoke,
+    /// bit 1 CO); 0 for the others.
+    pub fn variant(&self, cluster: u32) -> u8 {
+        let mut v = 0u8;
+        for f in &self.funcs {
+            v |= match (cluster, f.kind) {
+                (cluster::COLOR_CONTROL, Kind::Light(c)) => {
+                    u8::from(c.ct.is_some()) | (u8::from(c.xy) << 1)
+                }
+                (cluster::WINDOW_COVERING, Kind::Cover { lift, tilt }) => {
+                    u8::from(lift) | (u8::from(tilt) << 1)
+                }
+                (cluster::THERMOSTAT, Kind::Thermostat { heat, cool }) => {
+                    u8::from(heat) | (u8::from(cool) << 1)
+                }
+                (cluster::VALVE, Kind::Valve { level }) => u8::from(level),
+                (cluster::SMOKE_CO_ALARM, Kind::Smoke) => 1,
+                (cluster::SMOKE_CO_ALARM, Kind::CoAlarm) => 2,
+                _ => 0,
+            };
+        }
+        v
+    }
+
+    /// The gases measured here.
+    pub fn gases(&self) -> impl Iterator<Item = Gas> + '_ {
+        self.funcs.iter().filter_map(|f| match f.kind {
+            Kind::Concentration(g) => Some(g),
+            _ => None,
+        })
+    }
 }
 
 /// Whether a device is bridged at all.
@@ -275,7 +631,7 @@ pub fn eligible(d: &Device) -> bool {
 /// The endpoints of a device: the first holds its Bridged Node, the rest
 /// are its children. Empty: nothing to bridge.
 pub fn layout<'a>(entities: impl Iterator<Item = &'a Entity>) -> Vec<Group> {
-    let mut funcs: Vec<Func> = entities.filter_map(func_of).collect();
+    let mut funcs: Vec<Func> = entities.flat_map(funcs_of).collect();
     // Stable: entities come in UID order (endpoint, key).
     funcs.sort_by_key(|f| f.kind.rank());
     let mut groups: Vec<Group> = Vec::new();
@@ -295,12 +651,15 @@ pub fn layout<'a>(entities: impl Iterator<Item = &'a Entity>) -> Vec<Group> {
             continue;
         }
         let free = groups.iter_mut().find(|g| {
-            let have = g.clusters();
-            // Two device types of one family on one endpoint confuse
-            // controllers (a light and a plug): one control per endpoint.
-            let control = |k: &Kind| matches!(k, Kind::Light(_) | Kind::Plug);
-            let taken = f.kind.clusters().iter().any(|c| have.contains(c));
-            let second_control = control(&f.kind) && g.funcs.iter().any(|x| control(&x.kind));
+            // A cluster is taken by another function that has it, unless
+            // functions of different kinds share it (power and voltage in
+            // Electrical Power Measurement, smoke and CO in the alarm).
+            let taken = f.kind.clusters().iter().any(|c| {
+                g.funcs.iter().any(|x| {
+                    x.kind.clusters().contains(c) && (!cluster::shared(*c) || x.kind == f.kind)
+                })
+            });
+            let second_control = f.kind.control() && g.funcs.iter().any(|x| x.kind.control());
             !taken && !second_control
         });
         match free {
@@ -471,5 +830,93 @@ mod tests {
         ];
         assert_eq!(layout(es.iter())[0].sig(), "C+B");
         assert!(layout(es[1..].iter()).is_empty());
+    }
+
+    #[test]
+    fn shared_clusters_merge_by_kind_buttons_split() {
+        let num = |uid: &str, dc: &str, unit: &str, sc: &str| {
+            let mut e = ent(uid, "sensor", Some(dc), Some(unit), json!({}));
+            e.state_class = Some(sc.into());
+            e
+        };
+        let es = [
+            ent("zb:5:1:switch", "switch", None, None, json!({})),
+            num("zb:5:1:power", "power", "W", "measurement"),
+            num("zb:5:1:voltage", "voltage", "V", "measurement"),
+            num("zb:5:1:energy", "energy", "kWh", "total_increasing"),
+            num("zb:5:2:power", "power", "W", "measurement"),
+        ];
+        let g = layout(es.iter());
+        assert_eq!(g.len(), 2);
+        assert_eq!(g[0].sig(), "P+Ep+Ev+Ee");
+        assert_eq!(
+            g[0].device_types(),
+            vec![
+                device_type::ON_OFF_PLUG_IN_UNIT,
+                device_type::ELECTRICAL_SENSOR
+            ]
+        );
+        assert_eq!(g[1].sig(), "Ep");
+        let alarm = [
+            ent(
+                "zb:6:1:smoke",
+                "binary_sensor",
+                Some("smoke"),
+                None,
+                json!({}),
+            ),
+            ent(
+                "zb:6:1:co",
+                "binary_sensor",
+                Some("carbon_monoxide"),
+                None,
+                json!({}),
+            ),
+        ];
+        let g = layout(alarm.iter());
+        assert_eq!(g.len(), 1);
+        assert_eq!(g[0].variant(cluster::SMOKE_CO_ALARM), 3);
+        let remote = ent(
+            "zb:7:1:action",
+            "event",
+            Some("button"),
+            None,
+            json!({"event_types": ["on", "off", "toggle"]}),
+        );
+        let g = layout([&remote].into_iter());
+        assert_eq!(g.len(), 3);
+        // A lock's events are no buttons.
+        let le = ent(
+            "zb:7:1:lock_event",
+            "event",
+            None,
+            None,
+            json!({"event_types": ["lock", "unlock"]}),
+        );
+        assert!(layout([&le].into_iter()).is_empty());
+        assert!(
+            g.iter()
+                .all(|x| x.device_types() == vec![device_type::GENERIC_SWITCH])
+        );
+        // A climate with heating and cooling, a cover that only opens and closes.
+        let th = ent(
+            "zb:8:1:thermostat",
+            "climate",
+            None,
+            None,
+            json!({"hvac_modes": ["off", "heat", "cool"]}),
+        );
+        assert_eq!(layout([&th].into_iter())[0].variant(cluster::THERMOSTAT), 3);
+        let cv = ent(
+            "zb:9:1:cover",
+            "cover",
+            None,
+            None,
+            json!({"supported_features": ["open", "close", "stop"]}),
+        );
+        assert_eq!(
+            layout([&cv].into_iter())[0].variant(cluster::WINDOW_COVERING),
+            0
+        );
     }
 }

@@ -105,6 +105,26 @@ fn pump(dm: &Dm<Fake>, e: &Rc<RefCell<Engine>>, link: &Arc<Link>, epoch: u32) {
 }
 
 fn rig() -> (Dm<Fake>, Rc<RefCell<Engine>>, Arc<Link>) {
+    rig_with(vec![sensor(), light()])
+}
+
+/// Rare device types (env `ZOO` for `every_attribute`): endpoints 2
+/// thermostat, 3 cover, 4 lock, 5 fan, 6 metering plug, 7 smoke alarm, 8
+/// air quality sensor, 9.. a remote's buttons.
+fn zoo() -> (Dm<Fake>, Rc<RefCell<Engine>>, Arc<Link>) {
+    rig_with(vec![
+        thermostat(),
+        cover(),
+        lock(),
+        fan(),
+        meter(),
+        smoke(),
+        air(),
+        remote(),
+    ])
+}
+
+fn rig_with(devices: Vec<SimDevice>) -> (Dm<Fake>, Rc<RefCell<Engine>>, Arc<Link>) {
     let mut hub = Hub::new(
         MockTransport::default(),
         HubConfig::default(),
@@ -131,7 +151,7 @@ fn rig() -> (Dm<Fake>, Rc<RefCell<Engine>>, Arc<Link>) {
         7,
     );
     pump(&dm, &e, &link, 1);
-    for d in [sensor(), light()] {
+    for d in devices {
         {
             let mut g = e.borrow_mut();
             let (ieee, nwk) = (d.ieee, d.nwk);
@@ -359,7 +379,11 @@ fn commands_reach_the_hub() {
 #[ignore]
 fn every_attribute() {
     common::init_env_logger();
-    let (dm, _e, _link) = rig();
+    let (dm, _e, _link) = if std::env::var("ZOO").is_ok() {
+        zoo()
+    } else {
+        rig()
+    };
     let ep: u16 = std::env::var("EP").unwrap().parse().unwrap();
     let cl: u32 = u32::from_str_radix(&std::env::var("CL").unwrap(), 16).unwrap();
     let input = [AttrPath::from_gp(&GenericPath::new(
@@ -371,4 +395,322 @@ fn every_attribute() {
     let runner = new_default_runner();
     runner.add_default_acl();
     runner.handle_read_reqs(dm.data_model(rand()), &input, &expected);
+}
+
+fn thermostat() -> SimDevice {
+    let i16v = |v: i64| TypedValue::int(ZclType::I16, v);
+    SimDevice::new(
+        0x00158d0001000010,
+        0x1010,
+        LogicalType::Router,
+        true,
+        0x1234,
+    )
+    .endpoint(1, 0x0104, 0x0301, &[0x0000, 0x0201], &[])
+    .basic("ACME", "trv1", 1)
+    .attr(1, 0x0201, 0x0000, i16v(2150))
+    .attr(1, 0x0201, 0x0012, i16v(2000))
+    .attr(1, 0x0201, 0x001B, TypedValue::uint(ZclType::ENUM8, 2))
+    .attr(1, 0x0201, 0x001C, TypedValue::uint(ZclType::ENUM8, 4))
+}
+
+fn cover() -> SimDevice {
+    SimDevice::new(
+        0x00158d0001000011,
+        0x1011,
+        LogicalType::Router,
+        true,
+        0x1234,
+    )
+    .endpoint(1, 0x0104, 0x0202, &[0x0000, 0x0102], &[])
+    .basic("ACME", "blind1", 1)
+    .attr(1, 0x0102, 0x0008, TypedValue::uint(ZclType::U8, 30))
+}
+
+fn lock() -> SimDevice {
+    SimDevice::new(
+        0x00158d0001000012,
+        0x1012,
+        LogicalType::EndDevice,
+        true,
+        0x1234,
+    )
+    .endpoint(1, 0x0104, 0x000A, &[0x0000, 0x0101], &[])
+    .basic("ACME", "lock1", 1)
+    .attr(1, 0x0101, 0x0000, TypedValue::uint(ZclType::ENUM8, 1))
+}
+
+fn fan() -> SimDevice {
+    SimDevice::new(
+        0x00158d0001000013,
+        0x1013,
+        LogicalType::Router,
+        true,
+        0x1234,
+    )
+    .endpoint(1, 0x0104, 0x0300, &[0x0000, 0x0202], &[])
+    .basic("ACME", "fan1", 1)
+    .attr(1, 0x0202, 0x0000, TypedValue::uint(ZclType::ENUM8, 2))
+}
+
+fn meter() -> SimDevice {
+    let u16v = |v: u64| TypedValue::uint(ZclType::U16, v);
+    SimDevice::new(
+        0x00158d0001000014,
+        0x1014,
+        LogicalType::Router,
+        true,
+        0x1234,
+    )
+    .endpoint(1, 0x0104, 0x0051, &[0x0000, 0x0006, 0x0702, 0x0B04], &[])
+    .basic("ACME", "plug1", 1)
+    .attr(
+        1,
+        0x0006,
+        0x0000,
+        TypedValue::new(ZclType::BOOL, ZclValue::Bool(Some(true))),
+    )
+    .attr(1, 0x0B04, 0x050B, TypedValue::int(ZclType::I16, 123))
+    .attr(1, 0x0B04, 0x0505, u16v(230))
+    .attr(1, 0x0702, 0x0000, TypedValue::uint(ZclType::U48, 12345))
+    .attr(1, 0x0702, 0x0300, TypedValue::uint(ZclType::ENUM8, 0))
+    .attr(1, 0x0702, 0x0301, TypedValue::uint(ZclType::U24, 1))
+    .attr(1, 0x0702, 0x0302, TypedValue::uint(ZclType::U24, 1000))
+}
+
+fn smoke() -> SimDevice {
+    SimDevice::new(
+        0x00158d0001000015,
+        0x1015,
+        LogicalType::EndDevice,
+        false,
+        0x1234,
+    )
+    .endpoint(1, 0x0104, 0x0402, &[0x0000, 0x0500], &[])
+    .basic("ACME", "smoke1", 1)
+    .attr(1, 0x0500, 0x0001, TypedValue::uint(ZclType::ENUM16, 0x0028))
+    .attr(1, 0x0500, 0x0002, TypedValue::uint(ZclType::MAP16, 0x0001))
+}
+
+fn air() -> SimDevice {
+    let f = |v: f64| TypedValue::new(ZclType::SINGLE, ZclValue::Float(v));
+    SimDevice::new(
+        0x00158d0001000016,
+        0x1016,
+        LogicalType::Router,
+        true,
+        0x1234,
+    )
+    .endpoint(1, 0x0104, 0x0302, &[0x0000, 0x040D, 0x042A], &[])
+    .basic("ACME", "air1", 1)
+    .attr(1, 0x040D, 0x0000, f(0.0006))
+    .attr(1, 0x042A, 0x0000, f(18.0))
+}
+
+fn remote() -> SimDevice {
+    SimDevice::new(
+        0x00158d0001000017,
+        0x1017,
+        LogicalType::EndDevice,
+        false,
+        0x1234,
+    )
+    .endpoint(1, 0x0104, 0x0820, &[0x0000], &[0x0006])
+    .basic("ACME", "remote1", 1)
+}
+
+#[test]
+fn zoo_reads() {
+    common::init_env_logger();
+    let (dm, _e, _link) = zoo();
+    let p = |ep, cl, at| GenericPath::new(Some(ep), Some(cl), Some(at));
+    let paths = [
+        p(2, 0x0201, 0x0000),
+        p(2, 0x0201, 0x001C),
+        p(2, 0x0201, 0x0012),
+        p(3, 0x0102, 0x000E),
+        p(4, 0x0101, 0x0000),
+        p(5, 0x0202, 0x0000),
+        p(5, 0x0202, 0x0002),
+        p(6, 0x0090, 0x0008),
+        p(6, 0x0090, 0x0004),
+        p(7, 0x005C, 0x0000),
+        p(7, 0x005C, 0x0001),
+        p(8, 0x042A, 0x0000),
+        p(8, 0x005B, 0x0000),
+        p(9, 0x003B, 0x0000),
+    ];
+    let input = paths.clone().map(|g| AttrPath::from_gp(&g));
+    let expected = [
+        attr_data_path!(paths[0], Some(&2150i16)),
+        attr_data_path!(paths[1], Some(&4u8)),
+        attr_data_path!(paths[2], Some(&2000i16)),
+        attr_data_path!(paths[3], Some(&3000u16)),
+        attr_data_path!(paths[4], Some(&1u8)),
+        attr_data_path!(paths[5], Some(&2u8)),
+        attr_data_path!(paths[6], Some(&66u8)),
+        attr_data_path!(paths[7], Some(&123_000i64)),
+        attr_data_path!(paths[8], Some(&230_000i64)),
+        attr_data_path!(paths[9], Some(&1u8)),
+        attr_data_path!(paths[10], Some(&2u8)),
+        attr_data_path!(paths[11], Some(&18.0f32)),
+        attr_data_path!(paths[12], Some(&2u8)),
+        attr_data_path!(paths[13], Some(&2u8)),
+    ];
+    let runner = new_default_runner();
+    runner.add_default_acl();
+    runner.handle_read_reqs(dm.data_model(rand()), &input, &expected);
+}
+
+/// GoToLiftPercentage {liftPercent100thsValue}.
+#[derive(Debug)]
+struct Lift(u16);
+
+impl rs_matter::tlv::ToTLV for Lift {
+    fn to_tlv<W: rs_matter::tlv::TLVWrite>(
+        &self,
+        tag: &rs_matter::tlv::TLVTag,
+        mut tw: W,
+    ) -> Result<(), rs_matter::error::Error> {
+        tw.start_struct(tag)?;
+        tw.u16(&rs_matter::tlv::TLVTag::Context(0), self.0)?;
+        tw.end_container()
+    }
+
+    fn tlv_iter(
+        &self,
+        _tag: rs_matter::tlv::TLVTag,
+    ) -> impl Iterator<Item = Result<rs_matter::tlv::TLV<'_>, rs_matter::error::Error>> {
+        core::iter::empty()
+    }
+}
+
+/// SetpointRaiseLower {mode, amount}.
+#[derive(Debug)]
+struct RaiseLower(u8, i8);
+
+impl rs_matter::tlv::ToTLV for RaiseLower {
+    fn to_tlv<W: rs_matter::tlv::TLVWrite>(
+        &self,
+        tag: &rs_matter::tlv::TLVTag,
+        mut tw: W,
+    ) -> Result<(), rs_matter::error::Error> {
+        use rs_matter::tlv::TLVTag::Context;
+        tw.start_struct(tag)?;
+        tw.u8(&Context(0), self.0)?;
+        tw.i8(&Context(1), self.1)?;
+        tw.end_container()
+    }
+
+    fn tlv_iter(
+        &self,
+        _tag: rs_matter::tlv::TLVTag,
+    ) -> impl Iterator<Item = Result<rs_matter::tlv::TLV<'_>, rs_matter::error::Error>> {
+        core::iter::empty()
+    }
+}
+
+/// The hub commands sent since the last call.
+fn hub_cmds(e: &Rc<RefCell<Engine>>) -> Vec<(String, serde_json::Value)> {
+    let sent: Vec<serde_json::Value> = e
+        .borrow_mut()
+        .sent
+        .drain(..)
+        .map(|s| serde_json::from_str(&s).unwrap())
+        .collect();
+    sent.iter()
+        .filter(|v| v["type"] == "entities/command")
+        .map(|v| {
+            (
+                v["command"].as_str().unwrap().to_string(),
+                v["params"].clone(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn zoo_commands_and_writes() {
+    use common::e2e::im::attributes::TestAttrData;
+    use common::e2e::im::commands::{TestCmdData, TestCmdResp};
+    use rs_matter::im::{AttrStatus, CmdPath, CmdStatus};
+    common::init_env_logger();
+    let (dm, e, _link) = zoo();
+    e.borrow_mut().sent.clear();
+    let lift = CmdPath::new(Some(3), Some(0x0102), Some(0x05));
+    let unlock = CmdPath::new(Some(4), Some(0x0101), Some(0x01));
+    let raise = CmdPath::new(Some(2), Some(0x0201), Some(0x00));
+    let input = [
+        TestCmdData::new(lift.clone(), &Lift(5000)).with_command_ref(0),
+        TestCmdData::new(unlock.clone(), &Empty).with_command_ref(1),
+        TestCmdData::new(raise.clone(), &RaiseLower(0, 5)).with_command_ref(2),
+    ];
+    let expected = [
+        TestCmdResp::Status(CmdStatus::new(lift, IMStatusCode::Success, None, Some(0))),
+        // Door Lock's commands are timed (Matter Core 8.7): an untimed
+        // UnlockDoor is refused by rs-matter's IM before the bridge sees it.
+        TestCmdResp::Status(CmdStatus::new(
+            unlock,
+            IMStatusCode::NeedsTimedInteraction,
+            None,
+            Some(1),
+        )),
+        TestCmdResp::Status(CmdStatus::new(raise, IMStatusCode::Success, None, Some(2))),
+    ];
+    let runner = new_default_runner();
+    runner.add_default_acl();
+    runner.handle_commands(dm.data_model(rand()), &input, &expected);
+    assert_eq!(
+        hub_cmds(&e),
+        vec![
+            ("set_cover_position".to_string(), json!({"position": 50})),
+            ("set_temperature".to_string(), json!({"temperature": 20.5})),
+        ]
+    );
+    let gp = |ep, cl, at| GenericPath::new(Some(ep), Some(cl), Some(at));
+    let (mode, fan_mode, pct) = (
+        gp(2, 0x0201, 0x001C),
+        gp(5, 0x0202, 0x0000),
+        gp(5, 0x0202, 0x0002),
+    );
+    let (off, high, half) = (0u8, 3u8, 50u8);
+    let writes = [
+        TestAttrData::new(None, AttrPath::from_gp(&mode), &off as _),
+        TestAttrData::new(None, AttrPath::from_gp(&fan_mode), &high as _),
+        TestAttrData::new(None, AttrPath::from_gp(&pct), &half as _),
+    ];
+    let statuses = [
+        AttrStatus::from_gp(&mode, IMStatusCode::Success, None),
+        AttrStatus::from_gp(&fan_mode, IMStatusCode::Success, None),
+        AttrStatus::from_gp(&pct, IMStatusCode::Success, None),
+    ];
+    runner.handle_write_reqs(dm.data_model(rand()), &writes, &statuses);
+    assert_eq!(
+        hub_cmds(&e),
+        vec![
+            ("set_hvac_mode".to_string(), json!({"hvac_mode": "off"})),
+            ("set_percentage".to_string(), json!({"percentage": 100})),
+            ("set_percentage".to_string(), json!({"percentage": 50})),
+        ]
+    );
+}
+
+#[test]
+fn zoo_layout() {
+    let (dm, _e, _link) = zoo();
+    let eps: Vec<(u16, Vec<u16>)> = dm
+        .node_endpoints()
+        .into_iter()
+        .map(|(ep, dts, _)| (ep, dts))
+        .collect();
+    let dt = |ep: u16| eps.iter().find(|(e, _)| *e == ep).map(|(_, d)| d.clone());
+    assert_eq!(dt(2), Some(vec![0x13, 0x301]));
+    assert_eq!(dt(3), Some(vec![0x13, 0x202]));
+    assert_eq!(dt(4), Some(vec![0x13, 0x0A]));
+    assert_eq!(dt(5), Some(vec![0x13, 0x2B]));
+    assert_eq!(dt(6), Some(vec![0x13, 0x10A, 0x510]));
+    assert_eq!(dt(7), Some(vec![0x13, 0x76]));
+    assert_eq!(dt(8), Some(vec![0x13, 0x2C]));
+    assert_eq!(dt(9), Some(vec![0x13, 0x0F]));
+    assert_eq!(dt(10), Some(vec![0x0F]));
 }

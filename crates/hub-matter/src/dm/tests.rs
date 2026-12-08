@@ -252,3 +252,102 @@ fn the_node_follows_the_hubs_devices() {
     assert_eq!(sent, vec![(0x0006, 0x00)]);
     assert_eq!(dm.with_ep(3, |e| e.vals.on).unwrap(), Some(false));
 }
+
+/// The bridge's attribute and cluster IDs are rs-matter's (the bridge
+/// itself has no Matter types).
+#[test]
+fn the_bridges_ids_are_matters() {
+    use crate::bridge::attr as a;
+    let pairs: [(u32, u32); 23] = [
+        (
+            a::CURRENT_LIFT_100THS,
+            wc::AttributeId::CurrentPositionLiftPercent100ths as u32,
+        ),
+        (
+            a::CURRENT_TILT_100THS,
+            wc::AttributeId::CurrentPositionTiltPercent100ths as u32,
+        ),
+        (
+            a::TARGET_LIFT_100THS,
+            wc::AttributeId::TargetPositionLiftPercent100ths as u32,
+        ),
+        (
+            a::TARGET_TILT_100THS,
+            wc::AttributeId::TargetPositionTiltPercent100ths as u32,
+        ),
+        (
+            a::OPERATIONAL_STATUS,
+            wc::AttributeId::OperationalStatus as u32,
+        ),
+        (
+            a::LOCAL_TEMPERATURE,
+            ts::AttributeId::LocalTemperature as u32,
+        ),
+        (
+            a::OCCUPIED_HEATING_SETPOINT,
+            ts::AttributeId::OccupiedHeatingSetpoint as u32,
+        ),
+        (
+            a::OCCUPIED_COOLING_SETPOINT,
+            ts::AttributeId::OccupiedCoolingSetpoint as u32,
+        ),
+        (a::SYSTEM_MODE, ts::AttributeId::SystemMode as u32),
+        (
+            a::RUNNING_STATE,
+            ts::AttributeId::ThermostatRunningState as u32,
+        ),
+        (a::LOCK_STATE, dl::AttributeId::LockState as u32),
+        (a::FAN_MODE, fc::AttributeId::FanMode as u32),
+        (a::PERCENT_SETTING, fc::AttributeId::PercentSetting as u32),
+        (a::PERCENT_CURRENT, fc::AttributeId::PercentCurrent as u32),
+        (
+            a::VALVE_CURRENT_STATE,
+            vcc::AttributeId::CurrentState as u32,
+        ),
+        (a::VALVE_TARGET_STATE, vcc::AttributeId::TargetState as u32),
+        (
+            a::VALVE_CURRENT_LEVEL,
+            vcc::AttributeId::CurrentLevel as u32,
+        ),
+        (a::VOLTAGE, epm::AttributeId::Voltage as u32),
+        (a::ACTIVE_CURRENT, epm::AttributeId::ActiveCurrent as u32),
+        (a::ACTIVE_POWER, epm::AttributeId::ActivePower as u32),
+        (
+            a::CUMULATIVE_ENERGY_IMPORTED,
+            eem::AttributeId::CumulativeEnergyImported as u32,
+        ),
+        (a::SMOKE_STATE, sca::AttributeId::SmokeState as u32),
+        (a::CO_STATE, sca::AttributeId::COState as u32),
+    ];
+    for (i, (ours, theirs)) in pairs.iter().enumerate() {
+        assert_eq!(ours, theirs, "pair {i}");
+    }
+    for (ours, c) in [
+        (cl::WINDOW_COVERING, WC_LIFT_TILT.id),
+        (cl::THERMOSTAT, THERMO_HEAT.id),
+        (cl::DOOR_LOCK, LOCK_CLUSTER.id),
+        (cl::FAN_CONTROL, FAN_CLUSTER.id),
+        (cl::VALVE, VALVE_CLUSTER.id),
+        (cl::ELECTRICAL_POWER, EPM_CLUSTER.id),
+        (cl::ELECTRICAL_ENERGY, EEM_CLUSTER.id),
+        (cl::POWER_TOPOLOGY, TOPO_CLUSTER.id),
+        (cl::AIR_QUALITY, AQ_CLUSTER.id),
+        (cl::SMOKE_CO_ALARM, SMOKE_CO_CLUSTER.id),
+        (cl::SWITCH, SWITCH_CLUSTER.id),
+    ] {
+        assert_eq!(ours, c);
+    }
+    for g in Gas::ALL {
+        assert_eq!(cluster_def(g.cluster(), 0).unwrap().id, g.cluster());
+    }
+}
+
+#[test]
+fn air_quality_from_pm25_or_co2() {
+    let mut v = Vals::default();
+    assert_eq!(air_quality(&v), aq::AirQualityEnum::Unknown);
+    v.gas[Gas::Co2.index()] = Some((1200f32.to_bits(), 0));
+    assert_eq!(air_quality(&v), aq::AirQualityEnum::Moderate);
+    v.gas[Gas::Pm25.index()] = Some((8f32.to_bits(), 4));
+    assert_eq!(air_quality(&v), aq::AirQualityEnum::Good);
+}

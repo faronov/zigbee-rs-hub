@@ -22,10 +22,20 @@ use embassy_time::{Duration, Timer};
 use log::{info, warn};
 
 use rs_matter::dm::clusters::decl::{
-    boolean_state as bst, bridged_device_basic_information as bdbi, color_control as cc,
-    descriptor as desc, illuminance_measurement as ill, level_control as lc,
-    occupancy_sensing as occ, on_off as oo, power_source as ps, pressure_measurement as prm,
-    relative_humidity_measurement as rhm, temperature_measurement as tm,
+    air_quality as aq, boolean_state as bst, bridged_device_basic_information as bdbi,
+    carbon_dioxide_concentration_measurement as co2m,
+    carbon_monoxide_concentration_measurement as com, color_control as cc, descriptor as desc,
+    door_lock as dl, electrical_energy_measurement as eem, electrical_power_measurement as epm,
+    fan_control as fc, formaldehyde_concentration_measurement as hchom, globals,
+    illuminance_measurement as ill, level_control as lc,
+    nitrogen_dioxide_concentration_measurement as no2m, occupancy_sensing as occ, on_off as oo,
+    ozone_concentration_measurement as o3m, pm_1_concentration_measurement as pm1m,
+    pm_10_concentration_measurement as pm10m, pm_25_concentration_measurement as pm25m,
+    power_source as ps, power_topology as pt, pressure_measurement as prm,
+    radon_concentration_measurement as rnm, relative_humidity_measurement as rhm,
+    smoke_co_alarm as sca, switch as sw, temperature_measurement as tm, thermostat as ts,
+    total_volatile_organic_compounds_concentration_measurement as tvocm,
+    valve_configuration_and_control as vcc, window_covering as wc,
 };
 use rs_matter::dm::endpoints::{self, ROOT_ENDPOINT_ID};
 use rs_matter::dm::{
@@ -42,9 +52,9 @@ use rs_matter::with;
 use rs_matter_stack::MatterStack;
 use rs_matter_stack::eth::Eth;
 
-use crate::bridge::{Bridge, Change, Cmd, CmdError, Ep};
+use crate::bridge::{Bridge, Change, Cmd, CmdError, Ep, Vals};
 use crate::convert::clip;
-use crate::map::cluster as cl;
+use crate::map::{Gas, cluster as cl};
 
 /// The Aggregator's endpoint.
 pub const AGGREGATOR_EP: EndptId = 1;
@@ -170,6 +180,18 @@ struct Datavers {
     occ: Dataver,
     bstate: Dataver,
     power: Dataver,
+    cover: Dataver,
+    thermo: Dataver,
+    lock: Dataver,
+    fan: Dataver,
+    valve: Dataver,
+    epm: Dataver,
+    eem: Dataver,
+    topo: Dataver,
+    aq: Dataver,
+    gas: [Dataver; 10],
+    alarm: Dataver,
+    switch: Dataver,
 }
 
 impl Datavers {
@@ -188,6 +210,18 @@ impl Datavers {
             occ: d(10),
             bstate: d(11),
             power: d(12),
+            cover: d(13),
+            thermo: d(14),
+            lock: d(15),
+            fan: d(16),
+            valve: d(17),
+            epm: d(18),
+            eem: d(19),
+            topo: d(20),
+            aq: d(21),
+            gas: core::array::from_fn(|i| d(22 + i as u32)),
+            alarm: d(32),
+            switch: d(33),
         }
     }
 
@@ -205,7 +239,18 @@ impl Datavers {
             cl::OCCUPANCY => &self.occ,
             cl::BOOLEAN_STATE => &self.bstate,
             cl::POWER_SOURCE => &self.power,
-            _ => return None,
+            cl::WINDOW_COVERING => &self.cover,
+            cl::THERMOSTAT => &self.thermo,
+            cl::DOOR_LOCK => &self.lock,
+            cl::FAN_CONTROL => &self.fan,
+            cl::VALVE => &self.valve,
+            cl::ELECTRICAL_POWER => &self.epm,
+            cl::ELECTRICAL_ENERGY => &self.eem,
+            cl::POWER_TOPOLOGY => &self.topo,
+            cl::AIR_QUALITY => &self.aq,
+            cl::SMOKE_CO_ALARM => &self.alarm,
+            cl::SWITCH => &self.switch,
+            c => &self.gas[Gas::of_cluster(c)?.index()],
         })
     }
 }
@@ -340,6 +385,90 @@ impl<H: HubSide> Dm<H> {
                     |e, c| e > AGGREGATOR_EP && c == cl::POWER_SOURCE,
                     Async(ps::HandlerAdaptor(h)),
                 )
+                .chain(
+                    |e, c| e > AGGREGATOR_EP && c == cl::WINDOW_COVERING,
+                    Async(wc::HandlerAdaptor(h)),
+                )
+                .chain(
+                    |e, c| e > AGGREGATOR_EP && c == cl::THERMOSTAT,
+                    Async(ts::HandlerAdaptor(h)),
+                )
+                .chain(
+                    |e, c| e > AGGREGATOR_EP && c == cl::DOOR_LOCK,
+                    Async(dl::HandlerAdaptor(h)),
+                )
+                .chain(
+                    |e, c| e > AGGREGATOR_EP && c == cl::FAN_CONTROL,
+                    Async(fc::HandlerAdaptor(h)),
+                )
+                .chain(
+                    |e, c| e > AGGREGATOR_EP && c == cl::VALVE,
+                    Async(vcc::HandlerAdaptor(h)),
+                )
+                .chain(
+                    |e, c| e > AGGREGATOR_EP && c == cl::ELECTRICAL_POWER,
+                    Async(epm::HandlerAdaptor(h)),
+                )
+                .chain(
+                    |e, c| e > AGGREGATOR_EP && c == cl::ELECTRICAL_ENERGY,
+                    Async(eem::HandlerAdaptor(h)),
+                )
+                .chain(
+                    |e, c| e > AGGREGATOR_EP && c == cl::POWER_TOPOLOGY,
+                    Async(pt::HandlerAdaptor(h)),
+                )
+                .chain(
+                    |e, c| e > AGGREGATOR_EP && c == cl::AIR_QUALITY,
+                    Async(aq::HandlerAdaptor(h)),
+                )
+                .chain(
+                    |e, c| e > AGGREGATOR_EP && c == cl::CO2,
+                    Async(co2m::HandlerAdaptor(h)),
+                )
+                .chain(
+                    |e, c| e > AGGREGATOR_EP && c == cl::CO,
+                    Async(com::HandlerAdaptor(h)),
+                )
+                .chain(
+                    |e, c| e > AGGREGATOR_EP && c == cl::NO2,
+                    Async(no2m::HandlerAdaptor(h)),
+                )
+                .chain(
+                    |e, c| e > AGGREGATOR_EP && c == cl::OZONE,
+                    Async(o3m::HandlerAdaptor(h)),
+                )
+                .chain(
+                    |e, c| e > AGGREGATOR_EP && c == cl::PM1,
+                    Async(pm1m::HandlerAdaptor(h)),
+                )
+                .chain(
+                    |e, c| e > AGGREGATOR_EP && c == cl::PM25,
+                    Async(pm25m::HandlerAdaptor(h)),
+                )
+                .chain(
+                    |e, c| e > AGGREGATOR_EP && c == cl::PM10,
+                    Async(pm10m::HandlerAdaptor(h)),
+                )
+                .chain(
+                    |e, c| e > AGGREGATOR_EP && c == cl::TVOC,
+                    Async(tvocm::HandlerAdaptor(h)),
+                )
+                .chain(
+                    |e, c| e > AGGREGATOR_EP && c == cl::FORMALDEHYDE,
+                    Async(hchom::HandlerAdaptor(h)),
+                )
+                .chain(
+                    |e, c| e > AGGREGATOR_EP && c == cl::RADON,
+                    Async(rnm::HandlerAdaptor(h)),
+                )
+                .chain(
+                    |e, c| e > AGGREGATOR_EP && c == cl::SMOKE_CO_ALARM,
+                    Async(sca::HandlerAdaptor(h)),
+                )
+                .chain(
+                    |e, c| e > AGGREGATOR_EP && c == cl::SWITCH,
+                    Async(sw::HandlerAdaptor(h)),
+                )
                 // Never matched: its `run` is the pump.
                 .chain(|_, _| false, Async(Pump(self))),
         )
@@ -360,6 +489,7 @@ impl<H: HubSide> Dm<H> {
         match r {
             Ok(()) => Ok(()),
             Err(CmdError::NotFound) => Err(ErrorCode::CommandNotFound.into()),
+            Err(CmdError::Invalid) => Err(ErrorCode::ConstraintError.into()),
             // A device that does not answer: Matter's FAILURE.
             Err(CmdError::Unreachable) => Err(ErrorCode::Failure.into()),
         }
@@ -448,6 +578,39 @@ impl<H: HubSide> Dm<H> {
                     }
                 }
                 Change::Structure => structure = true,
+                Change::Press { ep } => {
+                    // A momentary press: InitialPress, then ShortRelease.
+                    let r = ctx
+                        .emit_event(
+                            ep,
+                            cl::SWITCH,
+                            sw::EventId::InitialPress as _,
+                            EventPriority::Info,
+                            |tw| {
+                                sw::InitialPressBuilder::new(tw, &EVENT_DATA_TAG)?
+                                    .new_position(1)?
+                                    .end()
+                                    .map(|_| ())
+                            },
+                        )
+                        .and_then(|_| {
+                            ctx.emit_event(
+                                ep,
+                                cl::SWITCH,
+                                sw::EventId::ShortRelease as _,
+                                EventPriority::Info,
+                                |tw| {
+                                    sw::ShortReleaseBuilder::new(tw, &EVENT_DATA_TAG)?
+                                        .previous_position(1)?
+                                        .end()
+                                        .map(|_| ())
+                                },
+                            )
+                        });
+                    if let Err(e) = r {
+                        warn!("matter: a press on {ep}: {e:?}");
+                    }
+                }
             }
         }
         if structure {
@@ -545,8 +708,9 @@ struct Intern {
 
 /// Device types (type, revision) and their interned list.
 type DeviceTypes = (Vec<(u16, u16)>, &'static [DeviceType]);
-/// Cluster IDs, the colour features, and their interned list.
-type Clusters = (Vec<u32>, u8, &'static [Cluster<'static>]);
+/// Cluster IDs with their variants ([`crate::map::Group::variant`]), and
+/// their interned list.
+type Clusters = (Vec<(u32, u8)>, &'static [Cluster<'static>]);
 
 impl Intern {
     fn device_types(&mut self, v: &[(u16, u16)]) -> &'static [DeviceType] {
@@ -564,20 +728,21 @@ impl Intern {
     }
 
     fn clusters(&mut self, e: &Ep) -> &'static [Cluster<'static>] {
-        let ids = e.clusters();
-        let color = e
-            .light()
-            .map_or(0, |c| u8::from(c.ct.is_some()) | (u8::from(c.xy) << 1));
-        if let Some((_, _, s)) = self.cls.iter().find(|(k, c, _)| *k == ids && *c == color) {
+        let ids: Vec<(u32, u8)> = e
+            .clusters()
+            .into_iter()
+            .map(|c| (c, e.group.variant(c)))
+            .collect();
+        if let Some((_, s)) = self.cls.iter().find(|(k, _)| *k == ids) {
             return s;
         }
         let s: &'static [Cluster<'static>] = Box::leak(
             ids.iter()
-                .filter_map(|&id| cluster_def(id, color))
+                .filter_map(|&(id, v)| cluster_def(id, v))
                 .collect::<Vec<_>>()
                 .into_boxed_slice(),
         );
-        self.cls.push((ids, color, s));
+        self.cls.push((ids, s));
         s
     }
 }
@@ -750,9 +915,9 @@ const POWER_CLUSTER: Cluster<'static> = ps::FULL_CLUSTER
     ))
     .with_cmds(with!());
 
-/// The metadata of cluster `id` (`color`: bit 0 colour temperature, bit 1
-/// xy).
-fn cluster_def(id: u32, color: u8) -> Option<Cluster<'static>> {
+/// The metadata of cluster `id` in its variant ([`crate::map::Group::variant`]).
+fn cluster_def(id: u32, v: u8) -> Option<Cluster<'static>> {
+    let color = v;
     Some(match id {
         cl::DESCRIPTOR => DESC_CLUSTER,
         cl::BRIDGED_DEVICE_BASIC_INFORMATION => BDBI_CLUSTER,
@@ -770,9 +935,344 @@ fn cluster_def(id: u32, color: u8) -> Option<Cluster<'static>> {
         cl::OCCUPANCY => OCC_CLUSTER,
         cl::BOOLEAN_STATE => BSTATE_CLUSTER,
         cl::POWER_SOURCE => POWER_CLUSTER,
+        cl::WINDOW_COVERING => match v {
+            0 => WC_OPEN_CLOSE,
+            1 => WC_LIFT,
+            2 => WC_TILT,
+            _ => WC_LIFT_TILT,
+        },
+        cl::THERMOSTAT => match v {
+            2 => THERMO_COOL,
+            3 => THERMO_HEAT_COOL,
+            _ => THERMO_HEAT,
+        },
+        cl::DOOR_LOCK => LOCK_CLUSTER,
+        cl::FAN_CONTROL => FAN_CLUSTER,
+        cl::VALVE => match v {
+            0 => VALVE_CLUSTER,
+            _ => VALVE_LEVEL,
+        },
+        cl::ELECTRICAL_POWER => EPM_CLUSTER,
+        cl::ELECTRICAL_ENERGY => EEM_CLUSTER,
+        cl::POWER_TOPOLOGY => TOPO_CLUSTER,
+        cl::AIR_QUALITY => AQ_CLUSTER,
+        cl::CO2 => CO2_CLUSTER,
+        cl::CO => CO_CLUSTER,
+        cl::NO2 => NO2_CLUSTER,
+        cl::OZONE => O3_CLUSTER,
+        cl::PM1 => PM1_CLUSTER,
+        cl::PM25 => PM25_CLUSTER,
+        cl::PM10 => PM10_CLUSTER,
+        cl::TVOC => TVOC_CLUSTER,
+        cl::FORMALDEHYDE => HCHO_CLUSTER,
+        cl::RADON => RADON_CLUSTER,
+        cl::SMOKE_CO_ALARM => match v {
+            1 => SMOKE_CLUSTER,
+            2 => CO_ALARM_CLUSTER,
+            _ => SMOKE_CO_CLUSTER,
+        },
+        cl::SWITCH => SWITCH_CLUSTER,
         _ => return None,
     })
 }
+
+const WC_OPEN_CLOSE: Cluster<'static> = wc::FULL_CLUSTER
+    .with_revision(5)
+    .with_features(wc::Feature::LIFT.bits())
+    .with_attrs(with!(
+        required;
+        wc::AttributeId::Type
+            | wc::AttributeId::ConfigStatus
+            | wc::AttributeId::OperationalStatus
+            | wc::AttributeId::EndProductType
+            | wc::AttributeId::Mode
+    ))
+    .with_cmds(with!(
+        wc::CommandId::UpOrOpen | wc::CommandId::DownOrClose | wc::CommandId::StopMotion
+    ));
+
+const WC_LIFT: Cluster<'static> = wc::FULL_CLUSTER
+    .with_revision(5)
+    .with_features(wc::Feature::LIFT.bits() | wc::Feature::POSITION_AWARE_LIFT.bits())
+    .with_attrs(with!(
+        required;
+        wc::AttributeId::Type
+            | wc::AttributeId::ConfigStatus
+            | wc::AttributeId::OperationalStatus
+            | wc::AttributeId::EndProductType
+            | wc::AttributeId::Mode
+            | wc::AttributeId::TargetPositionLiftPercent100ths
+            | wc::AttributeId::CurrentPositionLiftPercent100ths
+    ))
+    .with_cmds(with!(
+        wc::CommandId::UpOrOpen
+            | wc::CommandId::DownOrClose
+            | wc::CommandId::StopMotion
+            | wc::CommandId::GoToLiftPercentage
+    ));
+
+const WC_TILT: Cluster<'static> = wc::FULL_CLUSTER
+    .with_revision(5)
+    .with_features(wc::Feature::TILT.bits() | wc::Feature::POSITION_AWARE_TILT.bits())
+    .with_attrs(with!(
+        required;
+        wc::AttributeId::Type
+            | wc::AttributeId::ConfigStatus
+            | wc::AttributeId::OperationalStatus
+            | wc::AttributeId::EndProductType
+            | wc::AttributeId::Mode
+            | wc::AttributeId::TargetPositionTiltPercent100ths
+            | wc::AttributeId::CurrentPositionTiltPercent100ths
+    ))
+    .with_cmds(with!(
+        wc::CommandId::UpOrOpen
+            | wc::CommandId::DownOrClose
+            | wc::CommandId::StopMotion
+            | wc::CommandId::GoToTiltPercentage
+    ));
+
+const WC_LIFT_TILT: Cluster<'static> = wc::FULL_CLUSTER
+    .with_revision(5)
+    .with_features(
+        wc::Feature::LIFT.bits()
+            | wc::Feature::POSITION_AWARE_LIFT.bits()
+            | wc::Feature::TILT.bits()
+            | wc::Feature::POSITION_AWARE_TILT.bits(),
+    )
+    .with_attrs(with!(
+        required;
+        wc::AttributeId::Type
+            | wc::AttributeId::ConfigStatus
+            | wc::AttributeId::OperationalStatus
+            | wc::AttributeId::EndProductType
+            | wc::AttributeId::Mode
+            | wc::AttributeId::TargetPositionLiftPercent100ths
+            | wc::AttributeId::CurrentPositionLiftPercent100ths
+            | wc::AttributeId::TargetPositionTiltPercent100ths
+            | wc::AttributeId::CurrentPositionTiltPercent100ths
+    ))
+    .with_cmds(with!(
+        wc::CommandId::UpOrOpen
+            | wc::CommandId::DownOrClose
+            | wc::CommandId::StopMotion
+            | wc::CommandId::GoToLiftPercentage
+            | wc::CommandId::GoToTiltPercentage
+    ));
+
+const THERMO_HEAT: Cluster<'static> = ts::FULL_CLUSTER
+    .with_features(ts::Feature::HEATING.bits())
+    .with_attrs(with!(
+        required;
+        ts::AttributeId::LocalTemperature
+            | ts::AttributeId::ControlSequenceOfOperation
+            | ts::AttributeId::SystemMode
+            | ts::AttributeId::ThermostatRunningState
+            | ts::AttributeId::OccupiedHeatingSetpoint
+            | ts::AttributeId::AbsMinHeatSetpointLimit
+            | ts::AttributeId::AbsMaxHeatSetpointLimit
+            | ts::AttributeId::MinHeatSetpointLimit
+            | ts::AttributeId::MaxHeatSetpointLimit
+    ))
+    .with_cmds(with!(ts::CommandId::SetpointRaiseLower));
+
+const THERMO_COOL: Cluster<'static> = ts::FULL_CLUSTER
+    .with_features(ts::Feature::COOLING.bits())
+    .with_attrs(with!(
+        required;
+        ts::AttributeId::LocalTemperature
+            | ts::AttributeId::ControlSequenceOfOperation
+            | ts::AttributeId::SystemMode
+            | ts::AttributeId::ThermostatRunningState
+            | ts::AttributeId::OccupiedCoolingSetpoint
+            | ts::AttributeId::AbsMinCoolSetpointLimit
+            | ts::AttributeId::AbsMaxCoolSetpointLimit
+            | ts::AttributeId::MinCoolSetpointLimit
+            | ts::AttributeId::MaxCoolSetpointLimit
+    ))
+    .with_cmds(with!(ts::CommandId::SetpointRaiseLower));
+
+const THERMO_HEAT_COOL: Cluster<'static> = ts::FULL_CLUSTER
+    .with_features(ts::Feature::HEATING.bits() | ts::Feature::COOLING.bits())
+    .with_attrs(with!(
+        required;
+        ts::AttributeId::LocalTemperature
+            | ts::AttributeId::ControlSequenceOfOperation
+            | ts::AttributeId::SystemMode
+            | ts::AttributeId::ThermostatRunningState
+            | ts::AttributeId::OccupiedHeatingSetpoint
+            | ts::AttributeId::AbsMinHeatSetpointLimit
+            | ts::AttributeId::AbsMaxHeatSetpointLimit
+            | ts::AttributeId::MinHeatSetpointLimit
+            | ts::AttributeId::MaxHeatSetpointLimit
+            | ts::AttributeId::OccupiedCoolingSetpoint
+            | ts::AttributeId::AbsMinCoolSetpointLimit
+            | ts::AttributeId::AbsMaxCoolSetpointLimit
+            | ts::AttributeId::MinCoolSetpointLimit
+            | ts::AttributeId::MaxCoolSetpointLimit
+    ))
+    .with_cmds(with!(ts::CommandId::SetpointRaiseLower));
+
+const LOCK_CLUSTER: Cluster<'static> = dl::FULL_CLUSTER
+    .with_features(0)
+    .with_attrs(with!(
+        required;
+        dl::AttributeId::LockState
+            | dl::AttributeId::LockType
+            | dl::AttributeId::ActuatorEnabled
+            | dl::AttributeId::OperatingMode
+            | dl::AttributeId::SupportedOperatingModes
+    ))
+    .with_cmds(with!(dl::CommandId::LockDoor | dl::CommandId::UnlockDoor));
+
+const FAN_CLUSTER: Cluster<'static> = fc::FULL_CLUSTER
+    .with_features(0)
+    .with_attrs(with!(
+        required;
+        fc::AttributeId::FanMode
+            | fc::AttributeId::FanModeSequence
+            | fc::AttributeId::PercentSetting
+            | fc::AttributeId::PercentCurrent
+    ))
+    .with_cmds(with!());
+
+const VALVE_CLUSTER: Cluster<'static> = vcc::FULL_CLUSTER
+    .with_features(0)
+    .with_attrs(with!(
+        required;
+        vcc::AttributeId::OpenDuration
+            | vcc::AttributeId::DefaultOpenDuration
+            | vcc::AttributeId::RemainingDuration
+            | vcc::AttributeId::CurrentState
+            | vcc::AttributeId::TargetState
+    ))
+    .with_cmds(with!(vcc::CommandId::Open | vcc::CommandId::Close));
+
+const VALVE_LEVEL: Cluster<'static> = vcc::FULL_CLUSTER
+    .with_features(vcc::Feature::LEVEL.bits())
+    .with_attrs(with!(
+        required;
+        vcc::AttributeId::OpenDuration
+            | vcc::AttributeId::DefaultOpenDuration
+            | vcc::AttributeId::RemainingDuration
+            | vcc::AttributeId::CurrentState
+            | vcc::AttributeId::TargetState
+            | vcc::AttributeId::CurrentLevel
+            | vcc::AttributeId::TargetLevel
+    ))
+    .with_cmds(with!(vcc::CommandId::Open | vcc::CommandId::Close));
+
+const EPM_CLUSTER: Cluster<'static> = epm::FULL_CLUSTER
+    .with_features(epm::Feature::ALTERNATING_CURRENT.bits())
+    .with_attrs(with!(
+        required;
+        epm::AttributeId::PowerMode
+            | epm::AttributeId::NumberOfMeasurementTypes
+            | epm::AttributeId::Accuracy
+            | epm::AttributeId::Voltage
+            | epm::AttributeId::ActiveCurrent
+            | epm::AttributeId::ActivePower
+    ))
+    .with_cmds(with!());
+
+const EEM_CLUSTER: Cluster<'static> = eem::FULL_CLUSTER
+    .with_features(eem::Feature::IMPORTED_ENERGY.bits() | eem::Feature::CUMULATIVE_ENERGY.bits())
+    .with_attrs(with!(
+        required;
+        eem::AttributeId::Accuracy | eem::AttributeId::CumulativeEnergyImported
+    ))
+    .with_cmds(with!());
+
+const TOPO_CLUSTER: Cluster<'static> = pt::FULL_CLUSTER
+    .with_features(pt::Feature::NODE_TOPOLOGY.bits())
+    .with_attrs(with!(required))
+    .with_cmds(with!());
+
+const AQ_CLUSTER: Cluster<'static> = aq::FULL_CLUSTER
+    .with_features(
+        aq::Feature::FAIR.bits()
+            | aq::Feature::MODERATE.bits()
+            | aq::Feature::VERY_POOR.bits()
+            | aq::Feature::EXTREMELY_POOR.bits(),
+    )
+    .with_attrs(with!(required))
+    .with_cmds(with!());
+
+macro_rules! conc_cluster {
+    ($m:ident) => {
+        $m::FULL_CLUSTER
+            .with_features($m::Feature::NUMERIC_MEASUREMENT.bits())
+            .with_attrs(with!(
+                required;
+                $m::AttributeId::MeasuredValue
+                    | $m::AttributeId::MinMeasuredValue
+                    | $m::AttributeId::MaxMeasuredValue
+                    | $m::AttributeId::MeasurementUnit
+                    | $m::AttributeId::MeasurementMedium
+            ))
+            .with_cmds(with!())
+    };
+}
+
+const CO2_CLUSTER: Cluster<'static> = conc_cluster!(co2m);
+const CO_CLUSTER: Cluster<'static> = conc_cluster!(com);
+const NO2_CLUSTER: Cluster<'static> = conc_cluster!(no2m);
+const O3_CLUSTER: Cluster<'static> = conc_cluster!(o3m);
+const PM1_CLUSTER: Cluster<'static> = conc_cluster!(pm1m);
+const PM25_CLUSTER: Cluster<'static> = conc_cluster!(pm25m);
+const PM10_CLUSTER: Cluster<'static> = conc_cluster!(pm10m);
+const TVOC_CLUSTER: Cluster<'static> = conc_cluster!(tvocm);
+const HCHO_CLUSTER: Cluster<'static> = conc_cluster!(hchom);
+const RADON_CLUSTER: Cluster<'static> = conc_cluster!(rnm);
+
+const SMOKE_CLUSTER: Cluster<'static> = sca::FULL_CLUSTER
+    .with_features(sca::Feature::SMOKE_ALARM.bits())
+    .with_attrs(with!(
+        required;
+        sca::AttributeId::ExpressedState
+            | sca::AttributeId::SmokeState
+            | sca::AttributeId::BatteryAlert
+            | sca::AttributeId::TestInProgress
+            | sca::AttributeId::HardwareFaultAlert
+            | sca::AttributeId::EndOfServiceAlert
+    ))
+    .with_cmds(with!());
+
+const CO_ALARM_CLUSTER: Cluster<'static> = sca::FULL_CLUSTER
+    .with_features(sca::Feature::CO_ALARM.bits())
+    .with_attrs(with!(
+        required;
+        sca::AttributeId::ExpressedState
+            | sca::AttributeId::COState
+            | sca::AttributeId::BatteryAlert
+            | sca::AttributeId::TestInProgress
+            | sca::AttributeId::HardwareFaultAlert
+            | sca::AttributeId::EndOfServiceAlert
+    ))
+    .with_cmds(with!());
+
+const SMOKE_CO_CLUSTER: Cluster<'static> = sca::FULL_CLUSTER
+    .with_features(sca::Feature::SMOKE_ALARM.bits() | sca::Feature::CO_ALARM.bits())
+    .with_attrs(with!(
+        required;
+        sca::AttributeId::ExpressedState
+            | sca::AttributeId::SmokeState
+            | sca::AttributeId::COState
+            | sca::AttributeId::BatteryAlert
+            | sca::AttributeId::TestInProgress
+            | sca::AttributeId::HardwareFaultAlert
+            | sca::AttributeId::EndOfServiceAlert
+    ))
+    .with_cmds(with!());
+
+const SWITCH_CLUSTER: Cluster<'static> = sw::FULL_CLUSTER
+    .with_features(
+        sw::Feature::MOMENTARY_SWITCH.bits() | sw::Feature::MOMENTARY_SWITCH_RELEASE.bits(),
+    )
+    .with_attrs(with!(
+        required;
+        sw::AttributeId::NumberOfPositions | sw::AttributeId::CurrentPosition
+    ))
+    .with_cmds(with!());
 
 /// [`Metadata`] of the dynamic node.
 pub struct Meta<'a, H>(&'a Dm<H>);
@@ -1818,6 +2318,993 @@ impl<H: HubSide> ps::ClusterHandler for Handlers<'_, H> {
         let mut ids = vec![ep];
         ids.extend(self.ep(ep, |e| e.children.clone())?);
         u16_list(&ids, builder)
+    }
+}
+
+impl<H: HubSide> Handlers<'_, H> {
+    fn vals<R>(&self, ep: EndptId, f: impl FnOnce(&Vals) -> R) -> Result<R, Error> {
+        self.0.with_ep(ep, |e| f(&e.vals))
+    }
+
+    fn variant(&self, ep: EndptId, cluster: u32) -> Result<u8, Error> {
+        self.0.with_ep(ep, |e| e.group.variant(cluster))
+    }
+
+    /// A command from a write: the endpoint the attribute is on.
+    fn write_cmd(&self, ctx: &impl WriteContext, cmd: Cmd) -> Result<(), Error> {
+        self.0.command(ctx.attr().endpoint_id, cmd)?;
+        ctx.notify_changed();
+        Ok(())
+    }
+}
+
+impl<H: HubSide> wc::ClusterHandler for Handlers<'_, H> {
+    const CLUSTER: Cluster<'static> = WC_LIFT_TILT;
+    dataver!(cover);
+
+    fn r#type(&self, ctx: impl ReadContext) -> Result<wc::Type, Error> {
+        Ok(match self.variant(ep_of(&ctx), cl::WINDOW_COVERING)? {
+            2 => wc::Type::TiltBlindTiltOnly,
+            3 => wc::Type::TiltBlindLiftAndTilt,
+            _ => wc::Type::RollerShade,
+        })
+    }
+
+    fn config_status(&self, ctx: impl ReadContext) -> Result<wc::ConfigStatus, Error> {
+        let v = self.variant(ep_of(&ctx), cl::WINDOW_COVERING)?;
+        let mut s = wc::ConfigStatus::OPERATIONAL | wc::ConfigStatus::ONLINE_RESERVED;
+        if v & 1 != 0 {
+            s |= wc::ConfigStatus::LIFT_POSITION_AWARE;
+        }
+        if v & 2 != 0 {
+            s |= wc::ConfigStatus::TILT_POSITION_AWARE;
+        }
+        Ok(s)
+    }
+
+    fn operational_status(&self, ctx: impl ReadContext) -> Result<wc::OperationalStatus, Error> {
+        self.vals(ep_of(&ctx), |v| {
+            wc::OperationalStatus::from_bits_retain(v.moving)
+        })
+    }
+
+    fn end_product_type(&self, ctx: impl ReadContext) -> Result<wc::EndProductType, Error> {
+        Ok(match self.variant(ep_of(&ctx), cl::WINDOW_COVERING)? {
+            2 | 3 => wc::EndProductType::InteriorBlind,
+            _ => wc::EndProductType::RollerShade,
+        })
+    }
+
+    fn mode(&self, _ctx: impl ReadContext) -> Result<wc::Mode, Error> {
+        Ok(wc::Mode::empty())
+    }
+
+    fn set_mode(&self, ctx: impl WriteContext, _value: wc::Mode) -> Result<(), Error> {
+        ignore_write(&ctx)
+    }
+
+    fn current_position_lift_percent_100_ths(
+        &self,
+        ctx: impl ReadContext,
+    ) -> Result<Nullable<u16>, Error> {
+        self.vals(ep_of(&ctx), |v| null(v.lift))
+    }
+
+    fn target_position_lift_percent_100_ths(
+        &self,
+        ctx: impl ReadContext,
+    ) -> Result<Nullable<u16>, Error> {
+        self.vals(ep_of(&ctx), |v| null(v.lift_target.or(v.lift)))
+    }
+
+    fn current_position_tilt_percent_100_ths(
+        &self,
+        ctx: impl ReadContext,
+    ) -> Result<Nullable<u16>, Error> {
+        self.vals(ep_of(&ctx), |v| null(v.tilt))
+    }
+
+    fn target_position_tilt_percent_100_ths(
+        &self,
+        ctx: impl ReadContext,
+    ) -> Result<Nullable<u16>, Error> {
+        self.vals(ep_of(&ctx), |v| null(v.tilt_target.or(v.tilt)))
+    }
+
+    fn handle_up_or_open(&self, ctx: impl InvokeContext) -> Result<(), Error> {
+        self.0.command(cmd_ep(&ctx), Cmd::CoverOpen)
+    }
+
+    fn handle_down_or_close(&self, ctx: impl InvokeContext) -> Result<(), Error> {
+        self.0.command(cmd_ep(&ctx), Cmd::CoverClose)
+    }
+
+    fn handle_stop_motion(&self, ctx: impl InvokeContext) -> Result<(), Error> {
+        self.0.command(cmd_ep(&ctx), Cmd::CoverStop)
+    }
+
+    fn handle_go_to_lift_value(
+        &self,
+        _ctx: impl InvokeContext,
+        _r: wc::GoToLiftValueRequest<'_>,
+    ) -> Result<(), Error> {
+        not_here()
+    }
+
+    fn handle_go_to_lift_percentage(
+        &self,
+        ctx: impl InvokeContext,
+        r: wc::GoToLiftPercentageRequest<'_>,
+    ) -> Result<(), Error> {
+        let p = r.lift_percent_100_ths_value()?;
+        if p > 10000 {
+            return Err(ErrorCode::ConstraintError.into());
+        }
+        self.0.command(cmd_ep(&ctx), Cmd::CoverLift(p))
+    }
+
+    fn handle_go_to_tilt_value(
+        &self,
+        _ctx: impl InvokeContext,
+        _r: wc::GoToTiltValueRequest<'_>,
+    ) -> Result<(), Error> {
+        not_here()
+    }
+
+    fn handle_go_to_tilt_percentage(
+        &self,
+        ctx: impl InvokeContext,
+        r: wc::GoToTiltPercentageRequest<'_>,
+    ) -> Result<(), Error> {
+        let p = r.tilt_percent_100_ths_value()?;
+        if p > 10000 {
+            return Err(ErrorCode::ConstraintError.into());
+        }
+        self.0.command(cmd_ep(&ctx), Cmd::CoverTilt(p))
+    }
+}
+
+/// Matter's SystemMode from its number.
+fn system_mode_enum(m: u8) -> ts::SystemModeEnum {
+    use ts::SystemModeEnum as M;
+    match m {
+        1 => M::Auto,
+        3 => M::Cool,
+        4 => M::Heat,
+        5 => M::EmergencyHeat,
+        6 => M::Precooling,
+        7 => M::FanOnly,
+        8 => M::Dry,
+        9 => M::Sleep,
+        _ => M::Off,
+    }
+}
+
+impl<H: HubSide> Handlers<'_, H> {
+    fn sp_limit(&self, ctx: &impl ReadContext, max: bool) -> Result<i16, Error> {
+        self.vals(ep_of(ctx), |v| {
+            if max {
+                v.sp_max.unwrap_or(3500)
+            } else {
+                v.sp_min.unwrap_or(500)
+            }
+        })
+    }
+}
+
+impl<H: HubSide> ts::ClusterHandler for Handlers<'_, H> {
+    const CLUSTER: Cluster<'static> = THERMO_HEAT_COOL;
+    dataver!(thermo);
+
+    fn local_temperature(&self, ctx: impl ReadContext) -> Result<Nullable<i16>, Error> {
+        self.vals(ep_of(&ctx), |v| null(v.local_temp))
+    }
+
+    fn control_sequence_of_operation(
+        &self,
+        ctx: impl ReadContext,
+    ) -> Result<ts::ControlSequenceOfOperationEnum, Error> {
+        use ts::ControlSequenceOfOperationEnum as S;
+        Ok(match self.variant(ep_of(&ctx), cl::THERMOSTAT)? {
+            2 => S::CoolingOnly,
+            3 => S::CoolingAndHeating,
+            _ => S::HeatingOnly,
+        })
+    }
+
+    fn system_mode(&self, ctx: impl ReadContext) -> Result<ts::SystemModeEnum, Error> {
+        self.vals(ep_of(&ctx), |v| {
+            system_mode_enum(v.system_mode.unwrap_or(0))
+        })
+    }
+
+    fn thermostat_running_state(
+        &self,
+        ctx: impl ReadContext,
+    ) -> Result<ts::RelayStateBitmap, Error> {
+        self.vals(ep_of(&ctx), |v| {
+            ts::RelayStateBitmap::from_bits_retain(v.running)
+        })
+    }
+
+    fn occupied_heating_setpoint(&self, ctx: impl ReadContext) -> Result<i16, Error> {
+        self.vals(ep_of(&ctx), |v| v.heat_sp.unwrap_or(2000))
+    }
+
+    fn occupied_cooling_setpoint(&self, ctx: impl ReadContext) -> Result<i16, Error> {
+        self.vals(ep_of(&ctx), |v| v.cool_sp.unwrap_or(2600))
+    }
+
+    fn abs_min_heat_setpoint_limit(&self, ctx: impl ReadContext) -> Result<i16, Error> {
+        self.sp_limit(&ctx, false)
+    }
+
+    fn abs_max_heat_setpoint_limit(&self, ctx: impl ReadContext) -> Result<i16, Error> {
+        self.sp_limit(&ctx, true)
+    }
+
+    fn min_heat_setpoint_limit(&self, ctx: impl ReadContext) -> Result<i16, Error> {
+        self.sp_limit(&ctx, false)
+    }
+
+    fn max_heat_setpoint_limit(&self, ctx: impl ReadContext) -> Result<i16, Error> {
+        self.sp_limit(&ctx, true)
+    }
+
+    fn abs_min_cool_setpoint_limit(&self, ctx: impl ReadContext) -> Result<i16, Error> {
+        self.sp_limit(&ctx, false)
+    }
+
+    fn abs_max_cool_setpoint_limit(&self, ctx: impl ReadContext) -> Result<i16, Error> {
+        self.sp_limit(&ctx, true)
+    }
+
+    fn min_cool_setpoint_limit(&self, ctx: impl ReadContext) -> Result<i16, Error> {
+        self.sp_limit(&ctx, false)
+    }
+
+    fn max_cool_setpoint_limit(&self, ctx: impl ReadContext) -> Result<i16, Error> {
+        self.sp_limit(&ctx, true)
+    }
+
+    fn set_control_sequence_of_operation(
+        &self,
+        ctx: impl WriteContext,
+        _value: ts::ControlSequenceOfOperationEnum,
+    ) -> Result<(), Error> {
+        ignore_write(&ctx)
+    }
+
+    fn set_system_mode(
+        &self,
+        ctx: impl WriteContext,
+        value: ts::SystemModeEnum,
+    ) -> Result<(), Error> {
+        self.write_cmd(&ctx, Cmd::SystemMode(value as u8))
+    }
+
+    fn set_occupied_heating_setpoint(
+        &self,
+        ctx: impl WriteContext,
+        value: i16,
+    ) -> Result<(), Error> {
+        self.write_cmd(&ctx, Cmd::Setpoint { cool: false, value })
+    }
+
+    fn set_occupied_cooling_setpoint(
+        &self,
+        ctx: impl WriteContext,
+        value: i16,
+    ) -> Result<(), Error> {
+        self.write_cmd(&ctx, Cmd::Setpoint { cool: true, value })
+    }
+
+    fn handle_setpoint_raise_lower(
+        &self,
+        ctx: impl InvokeContext,
+        r: ts::SetpointRaiseLowerRequest<'_>,
+    ) -> Result<(), Error> {
+        let ep = cmd_ep(&ctx);
+        let cool = matches!(r.mode()?, ts::SetpointRaiseLowerModeEnum::Cool);
+        let cur = self.vals(ep, |v| if cool { v.cool_sp } else { v.heat_sp })?;
+        let value = cur
+            .unwrap_or(2000)
+            .saturating_add(i16::from(r.amount()?) * 10);
+        self.0.command(ep, Cmd::Setpoint { cool, value })
+    }
+
+    fn handle_set_weekly_schedule(
+        &self,
+        _ctx: impl InvokeContext,
+        _r: ts::SetWeeklyScheduleRequest<'_>,
+    ) -> Result<(), Error> {
+        not_here()
+    }
+
+    fn handle_get_weekly_schedule<P: TLVBuilderParent>(
+        &self,
+        _ctx: impl InvokeContext,
+        _r: ts::GetWeeklyScheduleRequest<'_>,
+        _response: ts::GetWeeklyScheduleResponseBuilder<P>,
+    ) -> Result<P, Error> {
+        Err(ErrorCode::CommandNotFound.into())
+    }
+
+    fn handle_clear_weekly_schedule(&self, _ctx: impl InvokeContext) -> Result<(), Error> {
+        not_here()
+    }
+
+    fn handle_set_active_schedule_request(
+        &self,
+        _ctx: impl InvokeContext,
+        _r: ts::SetActiveScheduleRequestRequest<'_>,
+    ) -> Result<(), Error> {
+        not_here()
+    }
+
+    fn handle_set_active_preset_request(
+        &self,
+        _ctx: impl InvokeContext,
+        _r: ts::SetActivePresetRequestRequest<'_>,
+    ) -> Result<(), Error> {
+        not_here()
+    }
+
+    fn handle_add_thermostat_suggestion<P: TLVBuilderParent>(
+        &self,
+        _ctx: impl InvokeContext,
+        _r: ts::AddThermostatSuggestionRequest<'_>,
+        _response: ts::AddThermostatSuggestionResponseBuilder<P>,
+    ) -> Result<P, Error> {
+        Err(ErrorCode::CommandNotFound.into())
+    }
+
+    fn handle_remove_thermostat_suggestion(
+        &self,
+        _ctx: impl InvokeContext,
+        _r: ts::RemoveThermostatSuggestionRequest<'_>,
+    ) -> Result<(), Error> {
+        not_here()
+    }
+
+    fn handle_atomic_request<P: TLVBuilderParent>(
+        &self,
+        _ctx: impl InvokeContext,
+        _r: ts::AtomicRequestRequest<'_>,
+        _response: ts::AtomicResponseBuilder<P>,
+    ) -> Result<P, Error> {
+        Err(ErrorCode::CommandNotFound.into())
+    }
+}
+
+impl<H: HubSide> dl::ClusterHandler for Handlers<'_, H> {
+    const CLUSTER: Cluster<'static> = LOCK_CLUSTER;
+    dataver!(lock);
+
+    fn lock_state(&self, ctx: impl ReadContext) -> Result<Nullable<dl::DlLockState>, Error> {
+        self.vals(ep_of(&ctx), |v| {
+            null(v.lock.map(|l| match l {
+                1 => dl::DlLockState::Locked,
+                2 => dl::DlLockState::Unlocked,
+                3 => dl::DlLockState::Unlatched,
+                _ => dl::DlLockState::NotFullyLocked,
+            }))
+        })
+    }
+
+    fn lock_type(&self, _ctx: impl ReadContext) -> Result<dl::DlLockType, Error> {
+        Ok(dl::DlLockType::DeadBolt)
+    }
+
+    fn actuator_enabled(&self, _ctx: impl ReadContext) -> Result<bool, Error> {
+        Ok(true)
+    }
+
+    fn operating_mode(&self, _ctx: impl ReadContext) -> Result<dl::OperatingModeEnum, Error> {
+        Ok(dl::OperatingModeEnum::Normal)
+    }
+
+    fn supported_operating_modes(
+        &self,
+        _ctx: impl ReadContext,
+    ) -> Result<dl::DlSupportedOperatingModes, Error> {
+        // A bit set is a mode NOT supported: Normal and Vacation (mandatory).
+        Ok(dl::DlSupportedOperatingModes::from_bits_retain(0xFFFC))
+    }
+
+    fn set_operating_mode(
+        &self,
+        ctx: impl WriteContext,
+        _value: dl::OperatingModeEnum,
+    ) -> Result<(), Error> {
+        ignore_write(&ctx)
+    }
+
+    fn handle_lock_door(
+        &self,
+        ctx: impl InvokeContext,
+        _r: dl::LockDoorRequest<'_>,
+    ) -> Result<(), Error> {
+        self.0.command(cmd_ep(&ctx), Cmd::Lock(true))
+    }
+
+    fn handle_unlock_door(
+        &self,
+        ctx: impl InvokeContext,
+        _r: dl::UnlockDoorRequest<'_>,
+    ) -> Result<(), Error> {
+        self.0.command(cmd_ep(&ctx), Cmd::Lock(false))
+    }
+
+    fn handle_unlock_with_timeout(
+        &self,
+        _ctx: impl InvokeContext,
+        _r: dl::UnlockWithTimeoutRequest<'_>,
+    ) -> Result<(), Error> {
+        not_here()
+    }
+
+    fn handle_set_week_day_schedule(
+        &self,
+        _ctx: impl InvokeContext,
+        _r: dl::SetWeekDayScheduleRequest<'_>,
+    ) -> Result<(), Error> {
+        not_here()
+    }
+
+    fn handle_get_week_day_schedule<P: TLVBuilderParent>(
+        &self,
+        _ctx: impl InvokeContext,
+        _r: dl::GetWeekDayScheduleRequest<'_>,
+        _response: dl::GetWeekDayScheduleResponseBuilder<P>,
+    ) -> Result<P, Error> {
+        Err(ErrorCode::CommandNotFound.into())
+    }
+
+    fn handle_clear_week_day_schedule(
+        &self,
+        _ctx: impl InvokeContext,
+        _r: dl::ClearWeekDayScheduleRequest<'_>,
+    ) -> Result<(), Error> {
+        not_here()
+    }
+
+    fn handle_set_year_day_schedule(
+        &self,
+        _ctx: impl InvokeContext,
+        _r: dl::SetYearDayScheduleRequest<'_>,
+    ) -> Result<(), Error> {
+        not_here()
+    }
+
+    fn handle_get_year_day_schedule<P: TLVBuilderParent>(
+        &self,
+        _ctx: impl InvokeContext,
+        _r: dl::GetYearDayScheduleRequest<'_>,
+        _response: dl::GetYearDayScheduleResponseBuilder<P>,
+    ) -> Result<P, Error> {
+        Err(ErrorCode::CommandNotFound.into())
+    }
+
+    fn handle_clear_year_day_schedule(
+        &self,
+        _ctx: impl InvokeContext,
+        _r: dl::ClearYearDayScheduleRequest<'_>,
+    ) -> Result<(), Error> {
+        not_here()
+    }
+
+    fn handle_set_holiday_schedule(
+        &self,
+        _ctx: impl InvokeContext,
+        _r: dl::SetHolidayScheduleRequest<'_>,
+    ) -> Result<(), Error> {
+        not_here()
+    }
+
+    fn handle_get_holiday_schedule<P: TLVBuilderParent>(
+        &self,
+        _ctx: impl InvokeContext,
+        _r: dl::GetHolidayScheduleRequest<'_>,
+        _response: dl::GetHolidayScheduleResponseBuilder<P>,
+    ) -> Result<P, Error> {
+        Err(ErrorCode::CommandNotFound.into())
+    }
+
+    fn handle_clear_holiday_schedule(
+        &self,
+        _ctx: impl InvokeContext,
+        _r: dl::ClearHolidayScheduleRequest<'_>,
+    ) -> Result<(), Error> {
+        not_here()
+    }
+
+    fn handle_set_user(
+        &self,
+        _ctx: impl InvokeContext,
+        _r: dl::SetUserRequest<'_>,
+    ) -> Result<(), Error> {
+        not_here()
+    }
+
+    fn handle_get_user<P: TLVBuilderParent>(
+        &self,
+        _ctx: impl InvokeContext,
+        _r: dl::GetUserRequest<'_>,
+        _response: dl::GetUserResponseBuilder<P>,
+    ) -> Result<P, Error> {
+        Err(ErrorCode::CommandNotFound.into())
+    }
+
+    fn handle_clear_user(
+        &self,
+        _ctx: impl InvokeContext,
+        _r: dl::ClearUserRequest<'_>,
+    ) -> Result<(), Error> {
+        not_here()
+    }
+
+    fn handle_set_credential<P: TLVBuilderParent>(
+        &self,
+        _ctx: impl InvokeContext,
+        _r: dl::SetCredentialRequest<'_>,
+        _response: dl::SetCredentialResponseBuilder<P>,
+    ) -> Result<P, Error> {
+        Err(ErrorCode::CommandNotFound.into())
+    }
+
+    fn handle_get_credential_status<P: TLVBuilderParent>(
+        &self,
+        _ctx: impl InvokeContext,
+        _r: dl::GetCredentialStatusRequest<'_>,
+        _response: dl::GetCredentialStatusResponseBuilder<P>,
+    ) -> Result<P, Error> {
+        Err(ErrorCode::CommandNotFound.into())
+    }
+
+    fn handle_clear_credential(
+        &self,
+        _ctx: impl InvokeContext,
+        _r: dl::ClearCredentialRequest<'_>,
+    ) -> Result<(), Error> {
+        not_here()
+    }
+
+    fn handle_unbolt_door(
+        &self,
+        _ctx: impl InvokeContext,
+        _r: dl::UnboltDoorRequest<'_>,
+    ) -> Result<(), Error> {
+        not_here()
+    }
+
+    fn handle_set_aliro_reader_config(
+        &self,
+        _ctx: impl InvokeContext,
+        _r: dl::SetAliroReaderConfigRequest<'_>,
+    ) -> Result<(), Error> {
+        not_here()
+    }
+
+    fn handle_clear_aliro_reader_config(&self, _ctx: impl InvokeContext) -> Result<(), Error> {
+        not_here()
+    }
+}
+
+impl<H: HubSide> fc::ClusterHandler for Handlers<'_, H> {
+    const CLUSTER: Cluster<'static> = FAN_CLUSTER;
+    dataver!(fan);
+
+    fn fan_mode(&self, ctx: impl ReadContext) -> Result<fc::FanModeEnum, Error> {
+        use fc::FanModeEnum as M;
+        self.vals(ep_of(&ctx), |v| match v.fan_mode.unwrap_or(0) {
+            1 => M::Low,
+            2 => M::Medium,
+            3 => M::High,
+            4 => M::On,
+            5 => M::Auto,
+            6 => M::Smart,
+            _ => M::Off,
+        })
+    }
+
+    fn fan_mode_sequence(&self, _ctx: impl ReadContext) -> Result<fc::FanModeSequenceEnum, Error> {
+        Ok(fc::FanModeSequenceEnum::OffLowMedHigh)
+    }
+
+    fn percent_setting(&self, ctx: impl ReadContext) -> Result<Nullable<u8>, Error> {
+        self.vals(ep_of(&ctx), |v| null(v.fan_pct))
+    }
+
+    fn percent_current(&self, ctx: impl ReadContext) -> Result<u8, Error> {
+        self.vals(ep_of(&ctx), |v| v.fan_pct.unwrap_or(0))
+    }
+
+    fn set_fan_mode(&self, ctx: impl WriteContext, value: fc::FanModeEnum) -> Result<(), Error> {
+        self.write_cmd(&ctx, Cmd::FanMode(value as u8))
+    }
+
+    fn set_percent_setting(
+        &self,
+        ctx: impl WriteContext,
+        value: Nullable<u8>,
+    ) -> Result<(), Error> {
+        match value.into_option() {
+            Some(p) if p <= 100 => self.write_cmd(&ctx, Cmd::FanPercent(p)),
+            Some(_) => Err(ErrorCode::ConstraintError.into()),
+            None => ignore_write(&ctx),
+        }
+    }
+
+    fn handle_step(&self, _ctx: impl InvokeContext, _r: fc::StepRequest<'_>) -> Result<(), Error> {
+        not_here()
+    }
+}
+
+impl<H: HubSide> vcc::ClusterHandler for Handlers<'_, H> {
+    const CLUSTER: Cluster<'static> = VALVE_LEVEL;
+    dataver!(valve);
+
+    fn open_duration(&self, _ctx: impl ReadContext) -> Result<Nullable<u32>, Error> {
+        Ok(Nullable::none())
+    }
+
+    fn default_open_duration(&self, _ctx: impl ReadContext) -> Result<Nullable<u32>, Error> {
+        Ok(Nullable::none())
+    }
+
+    fn remaining_duration(&self, _ctx: impl ReadContext) -> Result<Nullable<u32>, Error> {
+        Ok(Nullable::none())
+    }
+
+    fn current_state(&self, ctx: impl ReadContext) -> Result<Nullable<vcc::ValveStateEnum>, Error> {
+        self.vals(ep_of(&ctx), |v| null(v.valve.map(valve_state)))
+    }
+
+    fn target_state(&self, ctx: impl ReadContext) -> Result<Nullable<vcc::ValveStateEnum>, Error> {
+        self.vals(ep_of(&ctx), |v| null(v.valve.map(valve_state)))
+    }
+
+    fn current_level(&self, ctx: impl ReadContext) -> Result<Nullable<u8>, Error> {
+        self.vals(ep_of(&ctx), |v| null(v.valve_level))
+    }
+
+    fn target_level(&self, ctx: impl ReadContext) -> Result<Nullable<u8>, Error> {
+        self.vals(ep_of(&ctx), |v| null(v.valve_level))
+    }
+
+    fn set_default_open_duration(
+        &self,
+        ctx: impl WriteContext,
+        _value: Nullable<u32>,
+    ) -> Result<(), Error> {
+        ignore_write(&ctx)
+    }
+
+    fn handle_open(&self, ctx: impl InvokeContext, r: vcc::OpenRequest<'_>) -> Result<(), Error> {
+        let level = r.target_level()?;
+        if level.is_some_and(|l| l > 100) {
+            return Err(ErrorCode::ConstraintError.into());
+        }
+        self.0
+            .command(cmd_ep(&ctx), Cmd::Valve { open: true, level })
+    }
+
+    fn handle_close(&self, ctx: impl InvokeContext) -> Result<(), Error> {
+        self.0.command(
+            cmd_ep(&ctx),
+            Cmd::Valve {
+                open: false,
+                level: None,
+            },
+        )
+    }
+}
+
+fn valve_state(v: u8) -> vcc::ValveStateEnum {
+    match v {
+        1 => vcc::ValveStateEnum::Open,
+        2 => vcc::ValveStateEnum::Transitioning,
+        _ => vcc::ValveStateEnum::Closed,
+    }
+}
+
+/// One accuracy entry: the measurement type, its range, ±5 %.
+fn accuracy<P: TLVBuilderParent>(
+    b: globals::MeasurementAccuracyStructBuilder<P>,
+    t: globals::MeasurementTypeEnum,
+    min: i64,
+    max: i64,
+) -> Result<P, Error> {
+    b.measurement_type(t)?
+        .measured(true)?
+        .min_measured_value(min)?
+        .max_measured_value(max)?
+        .accuracy_ranges()?
+        .push()?
+        .range_min(min)?
+        .range_max(max)?
+        .percent_max(Some(500))?
+        .percent_min(None)?
+        .percent_typical(None)?
+        .fixed_max(None)?
+        .fixed_min(None)?
+        .fixed_typical(None)?
+        .end()?
+        .end()?
+        .end()
+}
+
+/// The electrical measurements and their ranges (mW, mV, mA).
+const EPM_TYPES: [(globals::MeasurementTypeEnum, i64, i64); 3] = [
+    (
+        globals::MeasurementTypeEnum::ActivePower,
+        -1_000_000_000,
+        1_000_000_000,
+    ),
+    (globals::MeasurementTypeEnum::Voltage, 0, 1_000_000),
+    (
+        globals::MeasurementTypeEnum::ActiveCurrent,
+        -100_000,
+        100_000,
+    ),
+];
+
+impl<H: HubSide> epm::ClusterHandler for Handlers<'_, H> {
+    const CLUSTER: Cluster<'static> = EPM_CLUSTER;
+    dataver!(epm);
+
+    fn power_mode(&self, _ctx: impl ReadContext) -> Result<epm::PowerModeEnum, Error> {
+        Ok(epm::PowerModeEnum::AC)
+    }
+
+    fn number_of_measurement_types(&self, _ctx: impl ReadContext) -> Result<u8, Error> {
+        Ok(EPM_TYPES.len() as u8)
+    }
+
+    fn accuracy<P: TLVBuilderParent>(
+        &self,
+        _ctx: impl ReadContext,
+        builder: ArrayAttributeRead<
+            globals::MeasurementAccuracyStructArrayBuilder<P>,
+            globals::MeasurementAccuracyStructBuilder<P>,
+        >,
+    ) -> Result<P, Error> {
+        match builder {
+            ArrayAttributeRead::ReadAll(mut b) => {
+                for (t, min, max) in EPM_TYPES {
+                    b = accuracy(b.push()?, t, min, max)?;
+                }
+                b.end()
+            }
+            ArrayAttributeRead::ReadOne(i, b) => {
+                let (t, min, max) = *EPM_TYPES
+                    .get(i as usize)
+                    .ok_or(ErrorCode::ConstraintError)?;
+                accuracy(b, t, min, max)
+            }
+            ArrayAttributeRead::ReadNone(b) => b.end(),
+        }
+    }
+
+    fn voltage(&self, ctx: impl ReadContext) -> Result<Nullable<i64>, Error> {
+        self.vals(ep_of(&ctx), |v| null(v.voltage))
+    }
+
+    fn active_current(&self, ctx: impl ReadContext) -> Result<Nullable<i64>, Error> {
+        self.vals(ep_of(&ctx), |v| null(v.current))
+    }
+
+    fn active_power(&self, ctx: impl ReadContext) -> Result<Nullable<i64>, Error> {
+        self.vals(ep_of(&ctx), |v| null(v.power))
+    }
+}
+
+impl<H: HubSide> eem::ClusterHandler for Handlers<'_, H> {
+    const CLUSTER: Cluster<'static> = EEM_CLUSTER;
+    dataver!(eem);
+
+    fn accuracy<P: TLVBuilderParent>(
+        &self,
+        _ctx: impl ReadContext,
+        builder: globals::MeasurementAccuracyStructBuilder<P>,
+    ) -> Result<P, Error> {
+        accuracy(
+            builder,
+            globals::MeasurementTypeEnum::ElectricalEnergy,
+            0,
+            i64::MAX / 2,
+        )
+    }
+
+    fn cumulative_energy_imported<P: TLVBuilderParent>(
+        &self,
+        ctx: impl ReadContext,
+        builder: rs_matter::tlv::NullableBuilder<P, eem::EnergyMeasurementStructBuilder<P>>,
+    ) -> Result<P, Error> {
+        match self.vals(ep_of(&ctx), |v| v.energy)? {
+            Some(e) => builder
+                .non_null()?
+                .energy(e)?
+                .start_timestamp(None)?
+                .end_timestamp(None)?
+                .start_systime(None)?
+                .end_systime(None)?
+                .apparent_energy(None)?
+                .reactive_energy(None)?
+                .end(),
+            None => builder.null(),
+        }
+    }
+}
+
+impl<H: HubSide> pt::ClusterHandler for Handlers<'_, H> {
+    const CLUSTER: Cluster<'static> = TOPO_CLUSTER;
+    dataver!(topo);
+}
+
+/// Air quality from the concentrations measured (no index of its own):
+/// PM2.5 by the US EPA's breakpoints, else CO2 by common indoor bands.
+fn air_quality(v: &Vals) -> aq::AirQualityEnum {
+    use aq::AirQualityEnum as Q;
+    let band = |x: f32, lim: [f32; 5]| match lim.iter().position(|l| x <= *l) {
+        Some(0) => Q::Good,
+        Some(1) => Q::Fair,
+        Some(2) => Q::Moderate,
+        Some(3) => Q::Poor,
+        Some(_) => Q::VeryPoor,
+        None => Q::ExtremelyPoor,
+    };
+    if let Some((x, 4)) = v.gas(Gas::Pm25) {
+        band(x, [12.0, 35.4, 55.4, 150.4, 250.4])
+    } else if let Some((x, 0)) = v.gas(Gas::Co2) {
+        band(x, [800.0, 1000.0, 1500.0, 2000.0, 5000.0])
+    } else {
+        Q::Unknown
+    }
+}
+
+impl<H: HubSide> aq::ClusterHandler for Handlers<'_, H> {
+    const CLUSTER: Cluster<'static> = AQ_CLUSTER;
+    dataver!(aq);
+
+    fn air_quality(&self, ctx: impl ReadContext) -> Result<aq::AirQualityEnum, Error> {
+        self.vals(ep_of(&ctx), air_quality)
+    }
+}
+
+fn unit_enum(u: u8) -> globals::MeasurementUnitEnum {
+    use globals::MeasurementUnitEnum as U;
+    match u {
+        1 => U::PPB,
+        2 => U::PPT,
+        3 => U::MGM3,
+        4 => U::UGM3,
+        5 => U::NGM3,
+        6 => U::PM3,
+        7 => U::BQM3,
+        _ => U::PPM,
+    }
+}
+
+macro_rules! concentration {
+    ($m:ident, $c:expr, $gas:expr) => {
+        impl<H: HubSide> $m::ClusterHandler for Handlers<'_, H> {
+            const CLUSTER: Cluster<'static> = $c;
+
+            fn dataver(&self) -> u32 {
+                self.0.dv.gas[$gas.index()].get()
+            }
+
+            fn dataver_changed(&self) {
+                self.0.dv.gas[$gas.index()].changed();
+            }
+
+            fn measured_value(&self, ctx: impl ReadContext) -> Result<Nullable<f32>, Error> {
+                self.vals(ep_of(&ctx), |v| null(v.gas($gas).map(|(x, _)| x)))
+            }
+
+            fn min_measured_value(&self, _ctx: impl ReadContext) -> Result<Nullable<f32>, Error> {
+                Ok(Nullable::none())
+            }
+
+            fn max_measured_value(&self, _ctx: impl ReadContext) -> Result<Nullable<f32>, Error> {
+                Ok(Nullable::none())
+            }
+
+            fn measurement_unit(
+                &self,
+                ctx: impl ReadContext,
+            ) -> Result<globals::MeasurementUnitEnum, Error> {
+                self.vals(ep_of(&ctx), |v| {
+                    unit_enum(v.gas($gas).map_or(0, |(_, u)| u))
+                })
+            }
+
+            fn measurement_medium(
+                &self,
+                _ctx: impl ReadContext,
+            ) -> Result<globals::MeasurementMediumEnum, Error> {
+                Ok(globals::MeasurementMediumEnum::Air)
+            }
+        }
+    };
+}
+
+concentration!(co2m, CO2_CLUSTER, Gas::Co2);
+concentration!(com, CO_CLUSTER, Gas::Co);
+concentration!(no2m, NO2_CLUSTER, Gas::No2);
+concentration!(o3m, O3_CLUSTER, Gas::Ozone);
+concentration!(pm1m, PM1_CLUSTER, Gas::Pm1);
+concentration!(pm25m, PM25_CLUSTER, Gas::Pm25);
+concentration!(pm10m, PM10_CLUSTER, Gas::Pm10);
+concentration!(tvocm, TVOC_CLUSTER, Gas::Tvoc);
+concentration!(hchom, HCHO_CLUSTER, Gas::Formaldehyde);
+concentration!(rnm, RADON_CLUSTER, Gas::Radon);
+
+fn alarm(on: Option<bool>) -> sca::AlarmStateEnum {
+    if on == Some(true) {
+        sca::AlarmStateEnum::Critical
+    } else {
+        sca::AlarmStateEnum::Normal
+    }
+}
+
+impl<H: HubSide> sca::ClusterHandler for Handlers<'_, H> {
+    const CLUSTER: Cluster<'static> = SMOKE_CO_CLUSTER;
+    dataver!(alarm);
+
+    fn expressed_state(&self, ctx: impl ReadContext) -> Result<sca::ExpressedStateEnum, Error> {
+        self.vals(ep_of(&ctx), |v| {
+            if v.smoke == Some(true) {
+                sca::ExpressedStateEnum::SmokeAlarm
+            } else if v.co_alarm == Some(true) {
+                sca::ExpressedStateEnum::COAlarm
+            } else {
+                sca::ExpressedStateEnum::Normal
+            }
+        })
+    }
+
+    fn smoke_state(&self, ctx: impl ReadContext) -> Result<sca::AlarmStateEnum, Error> {
+        self.vals(ep_of(&ctx), |v| alarm(v.smoke))
+    }
+
+    fn co_state(&self, ctx: impl ReadContext) -> Result<sca::AlarmStateEnum, Error> {
+        self.vals(ep_of(&ctx), |v| alarm(v.co_alarm))
+    }
+
+    fn battery_alert(&self, _ctx: impl ReadContext) -> Result<sca::AlarmStateEnum, Error> {
+        Ok(sca::AlarmStateEnum::Normal)
+    }
+
+    fn test_in_progress(&self, _ctx: impl ReadContext) -> Result<bool, Error> {
+        Ok(false)
+    }
+
+    fn hardware_fault_alert(&self, _ctx: impl ReadContext) -> Result<bool, Error> {
+        Ok(false)
+    }
+
+    fn end_of_service_alert(&self, _ctx: impl ReadContext) -> Result<sca::EndOfServiceEnum, Error> {
+        Ok(sca::EndOfServiceEnum::Normal)
+    }
+
+    fn handle_self_test_request(&self, _ctx: impl InvokeContext) -> Result<(), Error> {
+        not_here()
+    }
+}
+
+impl<H: HubSide> sw::ClusterHandler for Handlers<'_, H> {
+    const CLUSTER: Cluster<'static> = SWITCH_CLUSTER;
+    dataver!(switch);
+
+    fn number_of_positions(&self, _ctx: impl ReadContext) -> Result<u8, Error> {
+        Ok(2)
+    }
+
+    fn current_position(&self, _ctx: impl ReadContext) -> Result<u8, Error> {
+        Ok(0)
     }
 }
 

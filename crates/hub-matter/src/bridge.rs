@@ -11,7 +11,7 @@ use serde_json::{Value as J, json};
 
 use crate::convert;
 use crate::epmap::EpMap;
-use crate::map::{self, Func, Group, Kind, cluster};
+use crate::map::{self, Elec, Func, Gas, Group, Kind, cluster};
 
 /// Attribute IDs the bridge reports changes of.
 pub mod attr {
@@ -33,6 +33,39 @@ pub mod attr {
     pub const SOFTWARE_VERSION_STRING: u32 = 0x000A;
     pub const REACHABLE: u32 = 0x0011;
     pub const PARTS_LIST: u32 = 0x0003;
+    // Window Covering.
+    pub const OPERATIONAL_STATUS: u32 = 0x000A;
+    pub const TARGET_LIFT_100THS: u32 = 0x000B;
+    pub const TARGET_TILT_100THS: u32 = 0x000C;
+    pub const CURRENT_LIFT_100THS: u32 = 0x000E;
+    pub const CURRENT_TILT_100THS: u32 = 0x000F;
+    // Thermostat.
+    pub const LOCAL_TEMPERATURE: u32 = 0x0000;
+    pub const OCCUPIED_COOLING_SETPOINT: u32 = 0x0011;
+    pub const OCCUPIED_HEATING_SETPOINT: u32 = 0x0012;
+    pub const SYSTEM_MODE: u32 = 0x001C;
+    pub const RUNNING_STATE: u32 = 0x0029;
+    // Door Lock.
+    pub const LOCK_STATE: u32 = 0x0000;
+    // Fan Control.
+    pub const FAN_MODE: u32 = 0x0000;
+    pub const PERCENT_SETTING: u32 = 0x0002;
+    pub const PERCENT_CURRENT: u32 = 0x0003;
+    // Valve Configuration and Control.
+    pub const VALVE_CURRENT_STATE: u32 = 0x0004;
+    pub const VALVE_TARGET_STATE: u32 = 0x0005;
+    pub const VALVE_CURRENT_LEVEL: u32 = 0x0006;
+    pub const VALVE_TARGET_LEVEL: u32 = 0x0007;
+    // Electrical Power / Energy Measurement.
+    pub const VOLTAGE: u32 = 0x0004;
+    pub const ACTIVE_CURRENT: u32 = 0x0005;
+    pub const ACTIVE_POWER: u32 = 0x0008;
+    pub const CUMULATIVE_ENERGY_IMPORTED: u32 = 0x0001;
+    // Air Quality, Smoke CO Alarm.
+    pub const AIR_QUALITY: u32 = 0x0000;
+    pub const EXPRESSED_STATE: u32 = 0x0000;
+    pub const SMOKE_STATE: u32 = 0x0001;
+    pub const CO_STATE: u32 = 0x0002;
 }
 
 /// Matter's ColorMode values.
@@ -65,6 +98,50 @@ pub struct Vals {
     pub state: Option<bool>,
     /// Half percents.
     pub battery: Option<u8>,
+    /// Window Covering: lift and tilt, 0.01 % closed (Matter's 0 is open).
+    pub lift: Option<u16>,
+    pub tilt: Option<u16>,
+    /// Where a command sent the cover.
+    pub lift_target: Option<u16>,
+    pub tilt_target: Option<u16>,
+    /// OperationalStatus: 0x05 opening, 0x0A closing (global and lift).
+    pub moving: u8,
+    /// Thermostat, 0.01 °C.
+    pub local_temp: Option<i16>,
+    pub heat_sp: Option<i16>,
+    pub cool_sp: Option<i16>,
+    /// The setpoints' range (0.01 °C).
+    pub sp_min: Option<i16>,
+    pub sp_max: Option<i16>,
+    /// SystemMode.
+    pub system_mode: Option<u8>,
+    /// ThermostatRunningState bits.
+    pub running: u16,
+    /// LockState.
+    pub lock: Option<u8>,
+    /// FanMode, and the percentage.
+    pub fan_mode: Option<u8>,
+    pub fan_pct: Option<u8>,
+    /// Valve: CurrentState (0 closed, 1 open, 2 transitioning), level %.
+    pub valve: Option<u8>,
+    pub valve_level: Option<u8>,
+    /// mW, mV, mA, mWh.
+    pub power: Option<i64>,
+    pub voltage: Option<i64>,
+    pub current: Option<i64>,
+    pub energy: Option<i64>,
+    /// Per gas ([`Gas::index`]): the value (`f32` bits) and its unit
+    /// (Matter's MeasurementUnitEnum).
+    pub gas: [Option<(u32, u8)>; 10],
+    pub smoke: Option<bool>,
+    pub co_alarm: Option<bool>,
+}
+
+impl Vals {
+    /// A gas concentration and its unit.
+    pub fn gas(&self, g: Gas) -> Option<(f32, u8)> {
+        self.gas[g.index()].map(|(b, u)| (f32::from_bits(b), u))
+    }
 }
 
 /// The device facts of a bridged node (Bridged Device Basic Information).
@@ -141,6 +218,8 @@ pub enum Change {
     Reachable { ep: u16, reachable: bool },
     /// Endpoints came or went: the node's metadata and PartsLists.
     Structure,
+    /// A button (Generic Switch) was pressed: its events.
+    Press { ep: u16 },
 }
 
 /// A Matter command for a device.
@@ -167,6 +246,52 @@ pub enum Cmd {
         y: u16,
         transition_ds: Option<u16>,
     },
+    /// Window Covering: UpOrOpen, DownOrClose, StopMotion.
+    CoverOpen,
+    CoverClose,
+    CoverStop,
+    /// GoToLift/TiltPercentage, 0.01 % closed.
+    CoverLift(u16),
+    CoverTilt(u16),
+    /// Thermostat: SystemMode written.
+    SystemMode(u8),
+    /// A setpoint written (0.01 °C): the hub's one target temperature.
+    Setpoint {
+        cool: bool,
+        value: i16,
+    },
+    /// LockDoor (`true`), UnlockDoor.
+    Lock(bool),
+    /// FanMode, PercentSetting written.
+    FanMode(u8),
+    FanPercent(u8),
+    /// Valve: Open (with a level), Close.
+    Valve {
+        open: bool,
+        level: Option<u8>,
+    },
+}
+
+impl Cmd {
+    /// The cluster whose function takes the command.
+    fn cluster(&self) -> u32 {
+        match self {
+            Self::OnOff(_)
+            | Self::Toggle
+            | Self::Level { .. }
+            | Self::ColorTemp { .. }
+            | Self::Xy { .. } => cluster::ON_OFF,
+            Self::CoverOpen
+            | Self::CoverClose
+            | Self::CoverStop
+            | Self::CoverLift(_)
+            | Self::CoverTilt(_) => cluster::WINDOW_COVERING,
+            Self::SystemMode(_) | Self::Setpoint { .. } => cluster::THERMOSTAT,
+            Self::Lock(_) => cluster::DOOR_LOCK,
+            Self::FanMode(_) | Self::FanPercent(_) => cluster::FAN_CONTROL,
+            Self::Valve { .. } => cluster::VALVE,
+        }
+    }
 }
 
 /// Why a command was refused.
@@ -176,6 +301,8 @@ pub enum CmdError {
     NotFound,
     /// The device is unreachable.
     Unreachable,
+    /// A value the function cannot take (a mode it lacks).
+    Invalid,
 }
 
 #[derive(Debug, Clone)]
@@ -305,7 +432,7 @@ impl Bridge {
         };
         match v["type"].as_str() {
             Some("auth_ok") => self.request(
-                json!({"type": "subscribe", "topics": ["devices", "entities"]}),
+                json!({"type": "subscribe", "topics": ["devices", "entities", "events"]}),
                 Pending::Subscribe,
             ),
             Some("auth_invalid") => warn!("matter: the hub API refused the bridge's session"),
@@ -442,6 +569,31 @@ impl Bridge {
                 {
                     let dev = e.device().to_string();
                     self.later(&dev);
+                }
+            }
+            "entity_event" => {
+                let (Some(uid), Some(t)) = (ev["uid"].as_str(), ev["event_type"].as_str()) else {
+                    return;
+                };
+                let Some(e) = self.m.entities.get(uid) else {
+                    return;
+                };
+                let Some(i) = e.cap_list("event_types").iter().position(|x| x == t) else {
+                    return;
+                };
+                let ep = self.by_dev.get(e.device()).and_then(|eps| {
+                    eps.iter().copied().find(|ep| {
+                        self.eps.get(ep).is_some_and(|x| {
+                            x.group
+                                .funcs
+                                .iter()
+                                .any(|f| f.uid == uid && f.kind == Kind::Button(i as u8))
+                        })
+                    })
+                });
+                if let Some(ep) = ep {
+                    self.stats.reports += 1;
+                    self.changes.push(Change::Press { ep });
                 }
             }
             "entity_state" => {
@@ -671,6 +823,98 @@ impl Bridge {
                 Kind::Contact => v.state = st.state.as_bool().map(|open| !open),
                 Kind::Leak => v.state = st.state.as_bool(),
                 Kind::Battery => v.battery = num.and_then(convert::battery),
+                Kind::Cover { .. } => {
+                    let a = |k: &str| st.attr(k).and_then(J::as_f64);
+                    v.lift = a("current_position").and_then(convert::cover_100ths);
+                    v.tilt = a("current_tilt_position").and_then(convert::cover_100ths);
+                    if v.lift.is_none() {
+                        // Open/closed only: all or nothing.
+                        v.lift = match st.state.as_str() {
+                            Some("open") => Some(0),
+                            Some("closed") => Some(10000),
+                            _ => None,
+                        };
+                    }
+                    v.moving = match st.state.as_str() {
+                        Some("opening") => 0x05,
+                        Some("closing") => 0x0A,
+                        _ => 0,
+                    };
+                }
+                Kind::Thermostat { .. } => {
+                    let t = |k: &str| {
+                        st.attr(k)
+                            .and_then(J::as_f64)
+                            .and_then(|t| convert::temperature(t, Some("°C")))
+                    };
+                    v.local_temp = t("current_temperature");
+                    let target = t("target_temperature").or_else(|| t("temperature"));
+                    v.heat_sp = target;
+                    v.cool_sp = target;
+                    let lim = |k: &str| {
+                        ent.cap_f64(k)
+                            .and_then(|t| convert::temperature(t, Some("°C")))
+                    };
+                    v.sp_min = lim("min_temp");
+                    v.sp_max = lim("max_temp");
+                    v.system_mode = st.state.as_str().and_then(convert::system_mode);
+                    v.running = st
+                        .attr("hvac_action")
+                        .and_then(J::as_str)
+                        .map_or(0, convert::running_state);
+                }
+                Kind::Lock => v.lock = st.state.as_str().and_then(convert::lock_state),
+                Kind::Fan => {
+                    let pct = st
+                        .attr("percentage")
+                        .and_then(J::as_f64)
+                        .map(|p| p.clamp(0.0, 100.0).round() as u8);
+                    let preset = st.attr("preset_mode").and_then(J::as_str);
+                    let on = convert::on_off(&st.state);
+                    v.fan_pct = match on {
+                        Some(false) => Some(0),
+                        _ => pct,
+                    };
+                    v.fan_mode = match (on, preset, pct) {
+                        (Some(false), _, _) => Some(0),
+                        (_, Some("auto" | "smart"), _) => Some(5),
+                        (_, _, Some(p)) => Some(convert::fan_mode_of(p)),
+                        (Some(true), _, None) => Some(4),
+                        _ => None,
+                    };
+                }
+                Kind::Valve { .. } => {
+                    v.valve = match st.state.as_str() {
+                        Some("open") => Some(1),
+                        Some("closed") => Some(0),
+                        Some("opening" | "closing") => Some(2),
+                        _ => None,
+                    };
+                    v.valve_level = st
+                        .attr("current_position")
+                        .and_then(J::as_f64)
+                        .map(|p| p.clamp(0.0, 100.0).round() as u8);
+                }
+                Kind::Electrical(m) => {
+                    let x = num.and_then(|n| convert::milli(n, unit));
+                    match m {
+                        Elec::Power => v.power = x,
+                        Elec::Voltage => v.voltage = x,
+                        Elec::Current => v.current = x,
+                        Elec::Energy => v.energy = x,
+                    }
+                }
+                Kind::Concentration(g) => {
+                    let u = convert::conc_unit(unit).unwrap_or(match g {
+                        Gas::Pm1 | Gas::Pm25 | Gas::Pm10 => 4,
+                        Gas::Radon => 7,
+                        _ => 0,
+                    });
+                    v.gas[g.index()] = num.map(|n| ((n as f32).to_bits(), u));
+                }
+                Kind::Smoke => v.smoke = st.state.as_bool(),
+                Kind::CoAlarm => v.co_alarm = st.state.as_bool(),
+                Kind::Button(_) => {}
             }
         }
         v
@@ -756,6 +1000,81 @@ impl Bridge {
             cluster::POWER_SOURCE,
             attr::BAT_CHARGE_LEVEL,
         );
+        let wc = cluster::WINDOW_COVERING;
+        ch(old.lift != new.lift, wc, attr::CURRENT_LIFT_100THS);
+        ch(old.tilt != new.tilt, wc, attr::CURRENT_TILT_100THS);
+        ch(
+            old.lift_target != new.lift_target,
+            wc,
+            attr::TARGET_LIFT_100THS,
+        );
+        ch(
+            old.tilt_target != new.tilt_target,
+            wc,
+            attr::TARGET_TILT_100THS,
+        );
+        ch(old.moving != new.moving, wc, attr::OPERATIONAL_STATUS);
+        let th = cluster::THERMOSTAT;
+        ch(
+            old.local_temp != new.local_temp,
+            th,
+            attr::LOCAL_TEMPERATURE,
+        );
+        ch(
+            old.heat_sp != new.heat_sp,
+            th,
+            attr::OCCUPIED_HEATING_SETPOINT,
+        );
+        ch(
+            old.cool_sp != new.cool_sp,
+            th,
+            attr::OCCUPIED_COOLING_SETPOINT,
+        );
+        ch(old.system_mode != new.system_mode, th, attr::SYSTEM_MODE);
+        ch(old.running != new.running, th, attr::RUNNING_STATE);
+        ch(old.lock != new.lock, cluster::DOOR_LOCK, attr::LOCK_STATE);
+        let fan = cluster::FAN_CONTROL;
+        ch(old.fan_mode != new.fan_mode, fan, attr::FAN_MODE);
+        ch(old.fan_pct != new.fan_pct, fan, attr::PERCENT_SETTING);
+        ch(old.fan_pct != new.fan_pct, fan, attr::PERCENT_CURRENT);
+        let va = cluster::VALVE;
+        ch(old.valve != new.valve, va, attr::VALVE_CURRENT_STATE);
+        ch(old.valve != new.valve, va, attr::VALVE_TARGET_STATE);
+        ch(
+            old.valve_level != new.valve_level,
+            va,
+            attr::VALVE_CURRENT_LEVEL,
+        );
+        ch(
+            old.valve_level != new.valve_level,
+            va,
+            attr::VALVE_TARGET_LEVEL,
+        );
+        let epm = cluster::ELECTRICAL_POWER;
+        ch(old.power != new.power, epm, attr::ACTIVE_POWER);
+        ch(old.voltage != new.voltage, epm, attr::VOLTAGE);
+        ch(old.current != new.current, epm, attr::ACTIVE_CURRENT);
+        ch(
+            old.energy != new.energy,
+            cluster::ELECTRICAL_ENERGY,
+            attr::CUMULATIVE_ENERGY_IMPORTED,
+        );
+        let mut aq = false;
+        for g in Gas::ALL {
+            if old.gas[g.index()] != new.gas[g.index()] {
+                aq = true;
+                ch(true, g.cluster(), attr::MEASURED_VALUE);
+            }
+        }
+        ch(aq, cluster::AIR_QUALITY, attr::AIR_QUALITY);
+        let sc = cluster::SMOKE_CO_ALARM;
+        ch(old.smoke != new.smoke, sc, attr::SMOKE_STATE);
+        ch(old.co_alarm != new.co_alarm, sc, attr::CO_STATE);
+        ch(
+            old.smoke != new.smoke || old.co_alarm != new.co_alarm,
+            sc,
+            attr::EXPRESSED_STATE,
+        );
     }
 
     /// A Matter command on endpoint `ep`: the hub API request, and the
@@ -773,8 +1092,9 @@ impl Bridge {
         if !reachable {
             return Err(CmdError::Unreachable);
         }
-        let f = e.func(cluster::ON_OFF).ok_or(CmdError::NotFound)?;
+        let f = e.func(cmd.cluster()).ok_or(CmdError::NotFound)?;
         let uid = f.uid.clone();
+        let fkind = f.kind;
         let is_light = matches!(f.kind, Kind::Light(_));
         let mut vals = e.vals.clone();
         let mut params = serde_json::Map::new();
@@ -862,6 +1182,107 @@ impl Bridge {
                 );
                 "turn_on"
             }
+            Cmd::CoverOpen => {
+                vals.lift_target = Some(0);
+                "open_cover"
+            }
+            Cmd::CoverClose => {
+                vals.lift_target = Some(10000);
+                "close_cover"
+            }
+            Cmd::CoverStop => {
+                vals.lift_target = vals.lift;
+                vals.tilt_target = vals.tilt;
+                "stop_cover"
+            }
+            Cmd::CoverLift(p) => {
+                if !matches!(fkind, Kind::Cover { lift: true, .. }) {
+                    return Err(CmdError::NotFound);
+                }
+                let p = p.min(10000);
+                vals.lift_target = Some(p);
+                params.insert("position".into(), convert::cover_position(p).into());
+                "set_cover_position"
+            }
+            Cmd::CoverTilt(p) => {
+                if !matches!(fkind, Kind::Cover { tilt: true, .. }) {
+                    return Err(CmdError::NotFound);
+                }
+                let p = p.min(10000);
+                vals.tilt_target = Some(p);
+                params.insert("tilt_position".into(), convert::cover_position(p).into());
+                "set_cover_tilt_position"
+            }
+            Cmd::SystemMode(m) => {
+                let modes = self
+                    .m
+                    .entities
+                    .get(&uid)
+                    .map(|e| e.cap_list("hvac_modes"))
+                    .unwrap_or_default();
+                let hm = convert::hvac_mode(m, &modes).ok_or(CmdError::Invalid)?;
+                vals.system_mode = convert::system_mode(hm);
+                params.insert("hvac_mode".into(), hm.into());
+                "set_hvac_mode"
+            }
+            Cmd::Setpoint { cool, value } => {
+                if cool {
+                    vals.cool_sp = Some(value);
+                } else {
+                    vals.heat_sp = Some(value);
+                }
+                params.insert("temperature".into(), (f64::from(value) / 100.0).into());
+                "set_temperature"
+            }
+            Cmd::Lock(lock) => {
+                if lock {
+                    "lock"
+                } else {
+                    "unlock"
+                }
+            }
+            Cmd::FanMode(m) => {
+                vals.fan_mode = Some(m);
+                match m {
+                    0 => {
+                        vals.fan_pct = Some(0);
+                        "turn_off"
+                    }
+                    1..=3 => {
+                        let p = [33u8, 66, 100][usize::from(m - 1)];
+                        vals.fan_pct = Some(p);
+                        params.insert("percentage".into(), p.into());
+                        "set_percentage"
+                    }
+                    4 => "turn_on",
+                    5 | 6 => {
+                        params.insert("preset_mode".into(), "auto".into());
+                        "set_preset_mode"
+                    }
+                    _ => return Err(CmdError::Invalid),
+                }
+            }
+            Cmd::FanPercent(p) => {
+                let p = p.min(100);
+                vals.fan_pct = Some(p);
+                vals.fan_mode = Some(convert::fan_mode_of(p));
+                if p == 0 {
+                    "turn_off"
+                } else {
+                    params.insert("percentage".into(), p.into());
+                    "set_percentage"
+                }
+            }
+            Cmd::Valve { open, level } => match (open, level, fkind) {
+                (true, Some(l), Kind::Valve { level: true }) => {
+                    let l = l.min(100);
+                    vals.valve_level = Some(l);
+                    params.insert("position".into(), l.into());
+                    "set_valve_position"
+                }
+                (true, _, _) => "open_valve",
+                (false, _, _) => "close_valve",
+            },
         };
         self.stats.commands += 1;
         self.request(
