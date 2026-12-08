@@ -165,7 +165,7 @@ pub fn start(token: Option<String>) -> Option<EspHttpServer<'static>> {
                 return error(req, 503, "unavailable", crate::install::NO_TRUST);
             }
             let board = ST.lock().unwrap().board.clone();
-            crate::install::start(crate::install::Job { tag, board, expect: None }, "asked by a client");
+            crate::install::start(crate::install::Job { tag, board, expect: None, from: None }, "asked by a client");
             reply(req, 202, "{\"started\":true}")
         })?;
         Ok(())

@@ -82,6 +82,15 @@ pub struct Spec<'a> {
     pub current: Option<&'a str>,
     /// This release (`hub-v0.5.1`) instead of the newest.
     pub tag: Option<&'a str>,
+    /// Anti-rollback of the newest-release path ([`Spec::tag`] `None`):
+    /// versions the newest release must not be older than (the updater:
+    /// the version that asked for it, the last good release, the installed
+    /// one). A newest release older than one of them is refused
+    /// ([`older_than`]), so a signed old release that GitHub marks as the
+    /// latest again is not installed over a newer one. A release asked for
+    /// by its tag is not held to them: a downgrade stays possible, but only
+    /// as an explicit choice.
+    pub floor: &'a [&'a str],
 }
 
 /// A release file.
@@ -179,6 +188,26 @@ pub fn newer(running: &str, offered: &str) -> bool {
         (Some(_), None) => true,
         (Some(x), Some(y)) => y > x,
         _ => false,
+    }
+}
+
+/// The first of `floors` that `offered` is older than (anti-rollback,
+/// [`Spec::floor`]); a floor that does not parse is skipped, an offered
+/// version that does not parse is older than any floor that does.
+pub fn older_than<'f>(offered: &str, floors: &[&'f str]) -> Option<&'f str> {
+    floors.iter().copied().find(|f| {
+        parse_version(f).is_some() && (parse_version(offered).is_none() || newer(offered, f))
+    })
+}
+
+/// [`Spec::floor`] on the newest-release path.
+fn hold_floor(spec: &Spec<'_>, tag: &str, version: &str) -> Result<(), String> {
+    match older_than(version, spec.floor) {
+        Some(floor) if spec.tag.is_none() => Err(format!(
+            "{tag}: rollback refused: the newest release, {version}, is older than {floor} (installed or last \
+             good); install an older release only by its tag"
+        )),
+        _ => Ok(()),
     }
 }
 
@@ -532,6 +561,7 @@ pub fn check(f: &dyn Fetch, spec: &Spec<'_>, keys: &[[u8; 32]]) -> Result<Offer,
     if !m.tag.is_empty() && m.tag != rel.tag {
         return Err(format!("{MANIFEST} of {} names {}", rel.tag, m.tag));
     }
+    hold_floor(spec, &rel.tag, &m.version)?;
     let file_url =
         asset(&m.app.name).ok_or_else(|| format!("{}: no asset {}", rel.tag, m.app.name))?;
     let notes_url = if rel.html_url.is_empty() {
@@ -578,7 +608,8 @@ pub fn releases_url(repo: &str) -> String {
 /// release's manifest (`<base>/latest/download/…`, the release GitHub
 /// marks as latest) or [`Spec::tag`]'s (`<base>/download/<tag>/…`), its
 /// signature, the board's file. `base` is [`releases_url`] (a test server
-/// in test builds). [`Spec::prefix`] is checked on the manifest's tag.
+/// in test builds). [`Spec::prefix`] is checked on the manifest's tag; the
+/// newest release must not be older than [`Spec::floor`].
 pub fn check_direct(
     f: &dyn Fetch,
     base: &str,
@@ -604,6 +635,7 @@ pub fn check_direct(
             spec.tag.map_or(String::new(), |t| format!(" {t}"))
         ));
     }
+    hold_floor(spec, &tag, &m.version)?;
     // The signature of the same release (not `latest` again: a release may come out in between).
     let sig = match f.get_all(&dl(&tag, SIGNATURE), "application/octet-stream", SIG_MAX) {
         Ok(s) => Some(s),
