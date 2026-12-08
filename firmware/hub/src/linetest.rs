@@ -6,9 +6,14 @@
 //! - `hub flood <s> [size] [inflight]`: `SYS_ECHO`s of `size` bytes (64 by
 //!   default, up to 480), `inflight` outstanding (8, up to 16), each
 //!   payload checked, for `s` seconds in the background; then the
-//!   throughput, the round-trip latency and the line's error counters on
-//!   both sides (host link, the S3's UART driver, the NCP's link from
-//!   `DIAG_GET_COUNTERS`). `hub flood` alone: the last result.
+//!   throughput (the link's bytes each way), the round-trip latency and the
+//!   line's error counters on both sides (host link, the S3's UART driver,
+//!   the NCP's link from `DIAG_GET_COUNTERS`). The NCP echoes at most 64
+//!   bytes: above that every other request is a `size`-byte echo the NCP
+//!   must refuse whole (`INVALID_PARAMETER`: a large frame to the NCP) and
+//!   the others `DIAG_GET_COUNTERS` of every group (a large frame back).
+//!   `busy` counts the NCP's `BUSY` answers (its queues full: back-pressure,
+//!   the request arrived intact). `hub flood` alone: the last result.
 //! - `hub stall reader|isr <ms> <every_ms>`: every `every_ms` the S3 stops
 //!   receiving for `ms`: `reader` the host core's reader takes nothing (the
 //!   driver's 4 KiB ring fills, then the 128-byte FIFO), `isr` the UART's
@@ -31,6 +36,8 @@ use hub_ncp::zrhp::msg::ids;
 use tbr_bridge::{stats, uart};
 
 static LAST: Mutex<Option<String>> = Mutex::new(None);
+/// The NCP's `SYS_ECHO` limit.
+const ECHO_MAX: usize = 64;
 static FLOODING: AtomicBool = AtomicBool::new(false);
 
 /// 0 off, 1 reader, 2 isr.
@@ -187,14 +194,15 @@ fn flood(hub: &Hub, span: Duration, size: usize, inflight: usize) -> String {
     let opts = CallOpts::timeout(Duration::from_secs(3));
     let start = Instant::now();
     let mut queue = VecDeque::new();
-    let (mut seq, mut ok, mut mismatched, mut failed) = (0u32, 0u64, 0u64, 0u64);
+    let (mut seq, mut ok, mut mismatched, mut failed, mut busy) = (0u32, 0u64, 0u64, 0u64, 0u64);
     let (mut lat_sum, mut lat_max) = (Duration::ZERO, Duration::ZERO);
     let mut first_error = None;
     loop {
         let running = start.elapsed() < span;
         while running && queue.len() < inflight {
-            let data = payload(seq, size);
-            match hub.client().start(ids::SYS_ECHO, data.clone(), opts) {
+            let big = size > ECHO_MAX;
+            let (id, data) = if big && seq % 2 == 1 { (ids::DIAG_GET_COUNTERS, vec![0xFF]) } else { (ids::SYS_ECHO, payload(seq, size)) };
+            match hub.client().start(id, data.clone(), opts) {
                 Ok(t) => queue.push_back((t, data, Instant::now())),
                 Err(e) => {
                     failed += 1;
@@ -211,14 +219,30 @@ fn flood(hub: &Hub, span: Duration, size: usize, inflight: usize) -> String {
             }
             break;
         };
+        let expected = |p: &[u8]| match (size > ECHO_MAX, data.len()) {
+            // A large echo: refused whole (INVALID_PARAMETER).
+            (true, n) if n > 1 => p == [0x03],
+            // All counters: a large answer.
+            (true, _) => p.first() == Some(&0) && p.len() > 200,
+            (false, _) => p.first() == Some(&0) && p[1..] == data[..],
+        };
         match ticket.wait() {
-            Ok(o) if o.reply.payload.first() == Some(&0) && o.reply.payload[1..] == data[..] => {
+            Ok(o) if expected(&o.reply.payload) => {
                 ok += 1;
                 let l = at.elapsed();
                 lat_sum += l;
                 lat_max = lat_max.max(l);
             }
-            Ok(_) => mismatched += 1,
+            // BUSY: the NCP's back-pressure (four DIAG_GET_COUNTERS queued
+            // at most, its response queue full); the request crossed intact.
+            Ok(o) if o.reply.payload == [0x02] => busy += 1,
+            Ok(o) => {
+                mismatched += 1;
+                let p = &o.reply.payload;
+                first_error.get_or_insert_with(|| {
+                    format!("{} B answer to a {}-byte {}: {:02X?}", p.len(), data.len(), if data.len() == 1 { "DIAG_GET_COUNTERS" } else { "SYS_ECHO" }, &p[..p.len().min(4)])
+                });
+            }
             Err(e) => {
                 failed += 1;
                 first_error.get_or_insert(e.to_string());
@@ -231,14 +255,15 @@ fn flood(hub: &Hub, span: Duration, size: usize, inflight: usize) -> String {
     let ncp1 = ncp_link(hub);
     let d = |a: u32, b: u32| b.wrapping_sub(a);
     let mut out = format!(
-        "flood {:.0} s, {size} B x{inflight} at {}: {ok} ok, {mismatched} mismatched, {failed} failed{}\r\n\
-         \x20 {:.1} KiB/s each way, {:.0} echoes/s; latency mean {:.2} ms, max {:.2} ms\r\n\
+        "flood {:.0} s, {size} B x{inflight} at {}: {ok} ok, {mismatched} mismatched, {failed} failed, {busy} busy{}\r\n\
+         \x20 link {:.1} KiB/s to the NCP, {:.1} KiB/s back, {:.0} answers/s; latency mean {:.2} ms, max {:.2} ms\r\n\
          \x20 host link: retransmissions +{}, bad frames +{}, duplicates +{}\r\n\
          \x20 S3 UART: FIFO overflows +{}, ring full +{}, frame errors +{}\r\n",
         secs,
         line.map_or("?".into(), |l| format!("{} {}", l.baud, if l.flow { "rts/cts" } else { "no flow" })),
         first_error.map_or(String::new(), |e| format!(" (first: {e})")),
-        ok as f64 * size as f64 / 1024.0 / secs,
+        f64::from(d(host0.tx_bytes, host1.tx_bytes)) / 1024.0 / secs,
+        f64::from(d(host0.rx_bytes, host1.rx_bytes)) / 1024.0 / secs,
         ok as f64 / secs,
         if ok > 0 { lat_sum.as_secs_f64() * 1000.0 / ok as f64 } else { 0.0 },
         lat_max.as_secs_f64() * 1000.0,
