@@ -21,6 +21,10 @@
 //! NCP). A remote radio over TCP (`radio`, `docs/remote-radio.md`) can
 //! replace the H2: ZRHP, and EZSP with the feature `ezsp`.
 
+// The Matter bridge's handler chain (one nested type per cluster) is deeper
+// than the default query depth allows in the stack's async layout.
+#![cfg_attr(feature = "matter-bridge", recursion_limit = "256")]
+
 #[cfg(not(feature = "zrhp"))]
 compile_error!("tbr-hub: select exactly one coordinator backend: feature `zrhp` (the Thread BR board's H2 NCP speaks ZRHP)");
 
