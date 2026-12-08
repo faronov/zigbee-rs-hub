@@ -255,15 +255,24 @@ jobs:
         run: python3 tools/zrhp-skew/build-ncps.py
       - name: The host against every NCP
         run: ZRHP_SKEW_NCPS=target/zrhp-skew/ncps.json cargo test -p hub-ncp --test zrhp_skew -- --ignored --nocapture
+      # zrh-lite's link (hub-ncp minimal-link: the minimal host's window of
+      # 4, spec 3.3) against the same NCPs.
+      - name: zrh-lite's host (minimal-link) against every NCP
+        if: always()
+        run: ZRHP_SKEW_NCPS=target/zrhp-skew/ncps.json ZRHP_SKEW_REPORT=target/zrhp-skew/report-minimal-link.json cargo test -p hub-ncp --features minimal-link --test zrhp_skew -- --ignored --nocapture
       - name: Report
         if: always()
-        run: python3 tools/zrhp-skew/report.py target/zrhp-skew/report.json | tee -a "$GITHUB_STEP_SUMMARY"
+        run: |
+          python3 tools/zrhp-skew/report.py target/zrhp-skew/report.json | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "#### zrh-lite's host (minimal-link)" | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 tools/zrhp-skew/report.py target/zrhp-skew/report-minimal-link.json | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: zrhp-skew
           path: |
             target/zrhp-skew/report.json
+            target/zrhp-skew/report-minimal-link.json
             target/zrhp-skew/ncps.json
             target/zrhp-skew/*.log
           if-no-files-found: warn

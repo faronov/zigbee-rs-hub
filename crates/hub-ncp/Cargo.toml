@@ -23,8 +23,8 @@ default = []
 sim = []
 # The minimal host's link (spec 3.3: 4 transmit and 4 receive slots, the
 # receive window 4) instead of the embedded host's 8 and 8: 5 296 B less
-# heap on the ESP32. The images without PSRAM on a UART (zrh-lite,
-# zrh-slzb06), where a window of 4 frames still covers the line many
+# heap on the ESP32. zrh-lite (the gateway's `lite` feature), on its
+# 115 200 Bd UART, where a window of 4 frames still covers the line many
 # times over.
 minimal-link = []
 

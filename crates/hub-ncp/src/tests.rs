@@ -617,20 +617,32 @@ fn a_burst_of_requests_gives_its_room_back() {
     sim.stop();
 }
 
-/// The images without PSRAM (`minimal-link`): the link has the minimal
-/// host's 4 slots each way (spec 3.3), and the NCP sends at most 4 frames
-/// unacknowledged.
+/// zrh-lite's link (`minimal-link`): the minimal host's receive window of
+/// 4 (spec 3.3), so the NCP sends at most 4 frames unacknowledged; a burst
+/// of large indications still arrives whole and in order.
 #[cfg(feature = "minimal-link")]
 #[test]
 fn the_minimal_link_runs_a_window_of_four() {
-    assert_eq!(crate::driver::HOST_LINK.rx_window, 4);
     let (hub, sim) = start(Store::volatile());
     assert!(hub.wait_ready(T));
-    assert_eq!(hub.client().session().unwrap().link.tx_window, 4);
-    let big = vec![0x5A; 600];
-    for _ in 0..8 {
-        assert_eq!(echo(&hub, &big).unwrap(), big);
+    assert_eq!(sim.state().link_tx_window, 4);
+    let got = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let g = got.clone();
+    hub.subscribe_into(Box::new(move |m| {
+        if m.msg_id == ids::EVT_APS_DATA_INDICATION {
+            g.lock().unwrap().push(m.payload.clone());
+        }
+        true
+    }));
+    let sent: Vec<Vec<u8>> = (0..64u8).map(|i| crate::sim::indication(0x1000, 0, 1, 1, 0x0104, 6, &[i; 500])).collect();
+    // Six at a time: the simulated NCP's queue holds 4 KiB per endpoint.
+    for (i, chunk) in sent.chunks(6).enumerate() {
+        for p in chunk {
+            sim.inject_event(ids::EVT_APS_DATA_INDICATION, p.clone());
+        }
+        until("the burst delivered", || got.lock().unwrap().len() == (i * 6 + chunk.len()));
     }
+    assert!(got.lock().unwrap().iter().zip(&sent).all(|(g, s)| g[g.len() - 500..] == s[s.len() - 500..]));
     hub.shutdown();
     sim.stop();
 }
