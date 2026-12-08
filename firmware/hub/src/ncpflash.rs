@@ -117,7 +117,18 @@ fn unhex32(s: &str) -> Option<[u8; 32]> {
 }
 
 fn state() -> J {
-    mode::get_long_str(STATE_KEY, 2048).map_or(J::Null, |s| select::stored_json(&s))
+    let Some(s) = mode::get_long_str(STATE_KEY, 2048) else { return J::Null };
+    let v = select::stored_json(&s);
+    if !v.is_null() {
+        return v;
+    }
+    // 0.6.0 stored the staged set's image whole (4 deep): read so once,
+    // stored flat again.
+    let v = select::stored_state_0_6(&s);
+    if !v.is_null() {
+        save_state(&v);
+    }
+    v
 }
 
 fn save_state(v: &J) {

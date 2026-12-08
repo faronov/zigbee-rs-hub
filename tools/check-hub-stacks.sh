@@ -3,9 +3,10 @@
 # images), checked on a built ELF with tools/stack-check.py as the
 # gateways' (tools/check-gateway-stacks.sh):
 #
-# - the ESP-IDF main task (CONFIG_ESP_MAIN_TASK_STACK_SIZE of
-#   firmware/hub/sdkconfig.defaults): it starts the hub, the ZRHP host
-#   core's subscription through a `Box<dyn FnOnce>` among it, and ends;
+# - the ESP-IDF main task (`hub-main` here, CONFIG_ESP_MAIN_TASK_STACK_SIZE
+#   of firmware/hub/sdkconfig.defaults): it starts the hub, the ZRHP host
+#   core's subscription through a `Box<dyn FnOnce>` among it, reads a radio
+#   update's state 0.6.0 stored (4 deep), and ends;
 # - the application thread (`hub_app::app::app_thread`, `APP_STACK` of
 #   firmware/hub/src/main.rs), with 4 KiB kept for the calls through trait
 #   objects the check does not see;
@@ -13,7 +14,7 @@
 #   the web UI, the WebSocket API, the setup access point's page.
 #
 # The recursions' depths (tools/stack-recursion.txt) and the calls the
-# check adds (tools/stack-edges.txt) are the gateways'.
+# check adds (tools/stack-edges.txt) are the gateways', `hub-main`'s its own.
 #
 #   tools/check-hub-stacks.sh <xtensa-esp32s3 objdump> <elf> [stack-check.py options]
 set -euo pipefail
@@ -28,7 +29,7 @@ if [ -z "$main" ] || [ -z "$app" ] || [ -z "$http" ]; then
   exit 2
 fi
 python3 "$here/stack-check.py" "$1" "$2" "${@:3}" \
-  --task "main=$main:main_task" \
+  --task "hub-main=$main:main_task" \
   --task "hub-app=$((app * 1024))/4096:hub_app::app::app_thread" \
   --task "httpd=$((http * 1024)):httpd_thread" \
   --recursions "$here/stack-recursion.txt" \

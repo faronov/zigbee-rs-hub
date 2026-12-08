@@ -928,10 +928,37 @@ pub fn stored_json(text: &str) -> J {
 /// kept for it ([`carried`]) and what follows for it
 /// ([`restore_at_start`]). The flasher adds its own words.
 pub fn flashing_state(image: &J, backup_epid: Option<String>, restore: &str) -> J {
-    let image = image.as_object().map_or(J::Null, |o| {
+    serde_json::json!({"phase": "flashing", "image": summary(image), "backup_epid": backup_epid, "restore": restore})
+}
+
+/// An object's numbers, words and flags (`null` for anything else).
+fn summary(v: &J) -> J {
+    v.as_object().map_or(J::Null, |o| {
         J::Object(o.iter().filter(|(_, v)| !v.is_object() && !v.is_array()).map(|(k, v)| (k.clone(), v.clone())).collect())
-    });
-    serde_json::json!({"phase": "flashing", "image": image, "backup_epid": backup_epid, "restore": restore})
+    })
+}
+
+/// How deep 0.6.0's S3 image stored its H2 update's state: the staged
+/// set's image whole (`image.parts.<part>`).
+pub const STORED_STATE_0_6_DEPTH: usize = 4;
+
+/// An H2 update's state as 0.6.0's S3 image stored it, which
+/// [`stored_json`] reads as none: with its image's summary only, as
+/// [`flashing_state`] keeps it (to be stored so again); `null` when it is
+/// no such state.
+pub fn stored_state_0_6(text: &str) -> J {
+    if !hub_devices::api::json_nests_within(text.as_bytes(), STORED_STATE_0_6_DEPTH) {
+        return J::Null;
+    }
+    let J::Object(mut o) = serde_json::from_slice(text.as_bytes()).unwrap_or(J::Null) else {
+        return J::Null;
+    };
+    let image = o.get("image").map(summary);
+    o.retain(|_, v| !v.is_object() && !v.is_array());
+    if let Some(i) = image {
+        o.insert("image".into(), i);
+    }
+    J::Object(o)
 }
 
 /// A network kept by an earlier update and not restored yet (the update
@@ -1731,6 +1758,24 @@ mod tests {
         assert_eq!(flashing_state(&json!({"size": 1, "parts": {"app": {}}}), None, "none")["image"], json!({"size": 1}));
         assert_eq!(stored_json(r#"{"a": {"b": {"c": 1}}}"#), J::Null);
         assert_eq!(stored_json("{"), J::Null);
+    }
+
+    /// 0.6.0's S3 image stored its H2 update's state with the staged set's
+    /// image whole (4 deep): read so, the kept network and its restore
+    /// stay, and it reads back once stored flat.
+    #[test]
+    fn a_state_0_6_0_stored_reads_with_its_kept_network() {
+        let old = json!({"phase": "flashed", "flasher": "esp-rom", "backup_epid": "dddddddddddddddd", "restore": "pending",
+            "attempts": 0, "in_loader": false, "message": "written",
+            "image": {"kind": "zrhp", "fw": "0.1.8", "chip": "ESP32-H2", "size": 774000, "sha256": "ab",
+                "parts": {"app": {"size": 774000, "sha256": "ab", "offset": 65536}, "bootloader": {"size": 3000, "sha256": "cd", "offset": 0}}}});
+        let text = old.to_string();
+        assert_eq!(stored_json(&text), J::Null);
+        let st = stored_state_0_6(&text);
+        assert_eq!((st["restore"].as_str(), carried(&st)), (Some("pending"), Some("dddddddddddddddd".into())));
+        assert_eq!((st["image"]["fw"].as_str(), st["image"].get("parts")), (Some("0.1.8"), None));
+        assert_eq!(stored_json(&st.to_string()), st);
+        assert_eq!(stored_state_0_6(r#"{"a": {"b": {"c": {"d": {"e": 1}}}}}"#), J::Null);
     }
 
 }
