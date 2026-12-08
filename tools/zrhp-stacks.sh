@@ -14,8 +14,10 @@
 # - `zrhp-link` (`hub_ncp::driver::link_thread`): the driver and its link;
 #   the port's write and line settings added as calls. A link of another
 #   profile than the core's own (`built_link`, `Link::new` by value: 8.7 KB
-#   on the ESP32) is built only for a remote radio (`hub-link`; its driver
-#   gets at least `BUILT_LINK_STACK`): left out of an image without one.
+#   on the ESP32 with `minimal-link`, 16.6 KB without) is built only for a
+#   remote radio (`hub-link`): left out of an image without one; an image
+#   with one is checked at the stack its driver gets, the larger of the
+#   profile's and `BUILT_LINK_STACK`.
 # - `hub-lifecycle` (`hub_ncp::lifecycle::Hub::run`): resumes, the NCP's
 #   events into the store; 1 KiB more kept besides the default reserve for
 #   what it calls through trait objects the check does not see (the
@@ -26,7 +28,7 @@
 #   channel send: 2.0 KB with its error path).
 zrhp_stack_args() {
   local objdump=$1 elf=$2 driver=${3:-} lifecycle=${4:-} pump=${5:-}
-  local ncp nm reader syms
+  local ncp nm reader built syms
   ncp="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/crates/hub-ncp/src"
   nm="${objdump%objdump}nm"
   zrhp_args=()
@@ -40,11 +42,16 @@ zrhp_stack_args() {
   [ "$pump" = - ] && pump=
   reader=$(sed -n 's/^pub const READER_STACK: usize = \([0-9]*\) \* 1024;$/\1/p' "$ncp/driver.rs")
   [ -n "$driver" ] || driver=$(( $(sed -n 's/^pub const DRIVER_STACK: usize = \([0-9]*\) \* 1024;$/\1/p' "$ncp/driver.rs") * 1024 ))
+  built=$(( $(sed -n 's/^pub const BUILT_LINK_STACK: usize = \([0-9]*\) \* 1024;$/\1/p' "$ncp/driver.rs") * 1024 ))
   [ -n "$lifecycle" ] || lifecycle=$(( $(sed -n 's/^pub const LIFECYCLE_STACK: usize = \([0-9]*\) \* 1024;$/\1/p' "$ncp/lifecycle.rs") * 1024 ))
   [ -n "$pump" ] || pump=$(( $(sed -n 's/^pub const PUMP_STACK: usize = \([0-9]*\) \* 1024;$/\1/p' "$ncp/coord/pump.rs") * 1024 ))
-  if [ -z "$reader" ] || [ "$driver" = 0 ] || [ "$lifecycle" = 0 ] || [ "$pump" = 0 ]; then
-    echo "ZRHP stacks not found: READER_STACK ($reader), driver ($driver), lifecycle ($lifecycle), pump ($pump)"
+  if [ -z "$reader" ] || [ "$driver" = 0 ] || [ "$built" = 0 ] || [ "$lifecycle" = 0 ] || [ "$pump" = 0 ]; then
+    echo "ZRHP stacks not found: READER_STACK ($reader), driver ($driver), BUILT_LINK_STACK ($built), lifecycle ($lifecycle), pump ($pump)"
     return 2
+  fi
+  # A remote radio's driver builds its link by value, on a larger stack.
+  if grep -q 'hub_link::' <<<"$syms" && [ "$driver" -lt "$built" ]; then
+    driver=$built
   fi
   echo "ZRHP host core: zrhp-rx $((reader * 1024)) B, zrhp-link $driver B, hub-lifecycle $lifecycle B, zrhp-pump $pump B"
   zrhp_args=(

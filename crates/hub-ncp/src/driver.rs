@@ -149,10 +149,14 @@ fn built_link(cfg: LinkConfig, cookie: u32) -> Box<HostLink> {
 pub const DRIVER_STACK: usize = 32 * 1024;
 
 /// The least stack of a driver thread whose link is of another profile
-/// than [`HOST_LINK`] (a remote radio's): [`built_link`] builds it by value,
-/// 8.7 KB on the ESP32 under the thread's 0.7 KB entry (the images'
-/// smaller `zrhp_driver_stack` is for [`HOST_LINK`], copied from a static).
-pub const BUILT_LINK_STACK: usize = 12 * 1024;
+/// than [`HOST_LINK`] (a remote radio's): [`built_link`] builds it by value.
+/// Its frame on the ESP32 is 16 608 B for the embedded host's `Link<8, 8>`
+/// (8 704 B with `minimal-link`), and the thread's deepest path through it
+/// 17 728 B (`tools/check-gateway-stacks.sh` on zrh-donglem), 1 KiB kept
+/// besides: the images' smaller `zrhp_driver_stack` is for [`HOST_LINK`],
+/// copied from a static. `tools/zrhp-stacks.sh` checks an image with a
+/// remote radio at the larger of the two.
+pub const BUILT_LINK_STACK: usize = 20 * 1024;
 
 /// Stack of the `zrhp-rx` reader thread: its deepest path 1.6 KB on the
 /// ESP32 (a channel send), the port's read 0.8 KB, 1 KiB for the interrupt

@@ -165,7 +165,8 @@ install instructions and the list of merged pull requests. A pre-release
   `tools/check-gateway-stacks.sh` and `tools/check-hub-stacks.sh`), and
   their stacks are sized to them: `zrh-lite` 24 KiB instead of 27
   (reader 3, driver 7, lifecycle 7, pump 7), `zrh-slzb06` 24 KiB instead
-  of 35.
+  of 36. A remote radio's ZRHP driver (it builds its link on the stack)
+  gets at least 20 KiB, checked in CI.
 - **`zrh-lite` holds 20 devices (was 17): the ZRHP host core takes
   7.7 KB less RAM.** A breakdown of the heap on both backends
   ([docs/lite-edition.md](docs/lite-edition.md#where-the-zrhp-host-cores-heap-goes))
