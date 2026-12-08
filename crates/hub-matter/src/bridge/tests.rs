@@ -789,3 +789,29 @@ fn a_valve_from_its_entity() {
     assert_eq!(out[0]["params"]["position"], 70);
     assert_eq!(out[1]["command"], "close_valve");
 }
+
+#[test]
+fn a_record_nesting_past_the_bound_is_not_parsed() {
+    let dev = json!({"id": "zb:1", "name": "Valve", "available": true, "interview": "complete", "disabled": false});
+    // A snapshot's records are parsed one by one: an entity whose
+    // attribute nests to the bound is bridged, one level more is not.
+    let snapshot = |n: usize| {
+        let deep = format!("{}{}", "[".repeat(n), "]".repeat(n));
+        format!(
+            r#"{{"type":"event","event":{{"topic":"snapshot","devices":[{dev}],"entities":[{{"uid":"zb:1:1:valve","device":"zb:1","key":"valve","platform":"valve","x":{deep}}}],"states":[]}}}}"#
+        )
+    };
+    let mut b = Bridge::new(EpMap::default());
+    b.on_api(&snapshot(MAX_FRAME_DEPTH - 1));
+    assert_eq!(b.endpoints().len(), 1);
+    let mut b = Bridge::new(EpMap::default());
+    b.on_api(&snapshot(MAX_FRAME_DEPTH));
+    assert!(b.endpoints().is_empty());
+}
+
+#[test]
+fn the_small_sort_is_stable() {
+    let mut v = vec![(3, 'a'), (1, 'b'), (3, 'c'), (2, 'd'), (1, 'e')];
+    map::sort_small(&mut v, |p| p.0);
+    assert_eq!(v, [(1, 'b'), (1, 'e'), (2, 'd'), (3, 'a'), (3, 'c')]);
+}

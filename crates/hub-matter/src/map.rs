@@ -563,7 +563,7 @@ impl Group {
             .iter()
             .flat_map(|f| f.kind.clusters().iter().copied())
             .collect();
-        v.sort_unstable();
+        sort_small(&mut v, |c| *c);
         v.dedup();
         v
     }
@@ -624,6 +624,19 @@ impl Group {
 }
 
 /// Whether a device is bridged at all.
+/// A stable insertion sort for the short lists here (a device's functions,
+/// an endpoint's clusters): core's sorts recurse, which the Matter
+/// thread's stack gate (tools/stack-check.py) would have to bound.
+pub(crate) fn sort_small<T, K: Ord>(v: &mut [T], key: impl Fn(&T) -> K) {
+    for i in 1..v.len() {
+        let mut j = i;
+        while j > 0 && key(&v[j - 1]) > key(&v[j]) {
+            v.swap(j - 1, j);
+            j -= 1;
+        }
+    }
+}
+
 pub fn eligible(d: &Device) -> bool {
     !d.disabled && d.interview != "in_progress"
 }
@@ -633,7 +646,7 @@ pub fn eligible(d: &Device) -> bool {
 pub fn layout<'a>(entities: impl Iterator<Item = &'a Entity>) -> Vec<Group> {
     let mut funcs: Vec<Func> = entities.flat_map(funcs_of).collect();
     // Stable: entities come in UID order (endpoint, key).
-    funcs.sort_by_key(|f| f.kind.rank());
+    sort_small(&mut funcs, |f| f.kind.rank());
     let mut groups: Vec<Group> = Vec::new();
     for f in funcs {
         // The battery powers the device: its first endpoint, once.

@@ -1234,17 +1234,17 @@ jobs:
           ls -l target/release-dryrun-pr2
           jq -e --arg v "$version" '.boards[0] | .id == "sonoff-zbbridge-pr2" and .chip == "esp32s3" and .psram == "octal" and .web_install == true and .usb_erase == true and .flash == ["full"] and .files.full.size == 16777216 and .layout == "safeboot-16mb" and .app_version == "zrh-pr2-" + $v' target/release-dryrun-pr2/release-manifest.json
       # The Matter bridge's development image (feature matter-bridge, firmware/hub/sdkconfig.matter: IPv6; test
-      # attestation, not released): it builds, fits the 6 MiB slot, and its Matter thread's deepest path fits the
-      # thread's stack (MATTER_STACK, firmware/hub/src/matter.rs; the main task's too).
+      # attestation, not released): it builds, fits the 6 MiB slot, and its Matter thread's deepest path, its
+      # recursions bounded (tools/stack-recursion.txt), fits the thread's stack (MATTER_STACK,
+      # firmware/hub/src/matter.rs); the main task, the app thread and the HTTP server's as zrh-pr2's.
       - name: zrh-pr2 with the Matter bridge (development)
         run: |
           tools/ci-retry-download.sh tools/build-hub-firmware.sh --layout pr2-matter
           od="$(find .embuild/espressif/tools -name xtensa-esp32s3-elf-objdump -type f | head -1)"
           elf=target-pr2-matter/xtensa-esp32s3-espidf/release/tbr-hub
-          main=$(sed -n 's/^CONFIG_ESP_MAIN_TASK_STACK_SIZE=\([0-9]*\)$/\1/p' firmware/bridge/sdkconfig.defaults)
           matter=$(sed -n 's/^pub const MATTER_STACK: usize = \([0-9]*\) \* 1024;$/\1/p' firmware/hub/src/matter.rs)
-          test -n "$main" && test -n "$matter"
-          python3 tools/stack-check.py "$od" "$elf" --task "main=$main:main_task" --task "matter=$((matter * 1024)):tbr_hub::matter::matter_thread"
+          test -n "$matter"
+          tools/check-hub-stacks.sh "$od" "$elf" --task "matter=$((matter * 1024)):tbr_hub::matter::matter_thread"
           tools/check-s32c1i.sh "$od" "$elf"
           TARGET_DIR=target-pr2-matter FLASH_SIZE=16MB MAX_APP_BYTES=6291456 tools/make-app-image.sh release target/zrh-pr2-matter-app.bin tbr-hub
           base=$(stat -c %s target/zrh-pr2-app.bin) app=$(stat -c %s target/zrh-pr2-matter-app.bin)

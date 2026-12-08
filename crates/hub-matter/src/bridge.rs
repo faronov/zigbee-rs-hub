@@ -4,6 +4,7 @@
 //! requests of Matter's commands out. The data model (`crate::dm`) reads
 //! it under a lock; the tests drive it with the real device engine.
 
+use hub_devices::api::{MAX_JSON_DEPTH, json_nests_within};
 use hub_mqtt::model::{Device, Entity, Model, State, array_items};
 use hub_vecmap::VecMap;
 use log::{info, warn};
@@ -191,7 +192,7 @@ impl Ep {
         if self.parent.is_none() {
             v.push(cluster::BRIDGED_DEVICE_BASIC_INFORMATION);
         }
-        v.sort_unstable();
+        map::sort_small(&mut v, |c| *c);
         v
     }
 
@@ -347,6 +348,20 @@ pub struct Bridge {
 /// come one by one): one new layout, not one per entity.
 const SETTLE_MS: u64 = 2000;
 
+/// The deepest API frame (or snapshot record) the bridge parses: a
+/// client's value at the hub's limit inside the frame's own levels, as the
+/// app thread's. The bound keeps the parser's recursion within the Matter
+/// thread's stack (`tools/stack-recursion.txt`).
+pub const MAX_FRAME_DEPTH: usize = MAX_JSON_DEPTH + 3;
+
+fn parse_frame(text: &str) -> Option<J> {
+    if !json_nests_within(text.as_bytes(), MAX_FRAME_DEPTH) {
+        warn!("matter: API JSON nesting deeper than {MAX_FRAME_DEPTH} ignored");
+        return None;
+    }
+    serde_json::from_slice(text.as_bytes()).ok()
+}
+
 impl Bridge {
     /// With the endpoint map as stored.
     pub fn new(map: EpMap) -> Self {
@@ -427,7 +442,7 @@ impl Bridge {
             self.on_snapshot(text);
             return;
         }
-        let Ok(v) = serde_json::from_slice::<J>(text.as_bytes()) else {
+        let Some(v) = parse_frame(text) else {
             return;
         };
         match v["type"].as_str() {
@@ -468,7 +483,7 @@ impl Bridge {
     }
 
     fn on_snapshot(&mut self, text: &str) {
-        let parse = |t: &str| serde_json::from_slice::<J>(t.as_bytes()).ok();
+        let parse = parse_frame;
         let mut m = Model::default();
         for t in array_items(text, "devices").unwrap_or_default() {
             if let Some(d) = parse(t).as_ref().and_then(Device::from_record) {
