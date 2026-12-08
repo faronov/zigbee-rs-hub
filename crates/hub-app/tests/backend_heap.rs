@@ -147,6 +147,18 @@ const OWNERS: &[&str] = &[
 
 /// The owner of an allocation, `None` for the simulators and this test.
 fn owner(bt: &str) -> Option<String> {
+    // Made under a simulator (its own codecs' calls included: the ZNP
+    // simulator encodes its NV items with `hub_znp::wire`): a frame of a
+    // simulator's function, not one generic over its types
+    // (`ZnpHost<hub_znp::sim::SimTransport, …>::poll` is the backend's).
+    let simulated = |f: &str| {
+        let path = f.trim_start_matches('<');
+        let path = path.split('<').next().unwrap_or(path);
+        path.contains("::sim::") || path.contains("testutil")
+    };
+    if frames(bt).any(simulated) {
+        return None;
+    }
     for f in frames(bt) {
         let f = strip_hash(f.trim_start_matches('<'));
         // The profiler's own frames.

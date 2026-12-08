@@ -383,9 +383,11 @@ Where the ZNP image's ~40 KB came from (the measurements above):
 `crates/hub-app/tests/backend_heap.rs` runs the app with the lite limits
 on each backend's simulator, a session up, then 12 simulated plugs,
 lights and sensors joined and interviewed, and attributes every live
-allocation to the code that made it (the simulators' own left out). On
-the host (64-bit), each backend in a process of its own; the ESP32's
-bytes from the same types' 32-bit layout:
+allocation to the code that made it (the simulators' own left out, the
+codecs they call included: the ZNP simulator's NV items had counted as
+the ZNP backend's, ~3 KB, in the first figures of this table). On the
+host (64-bit), each backend in a process of its own; the ESP32's bytes
+from the same types' 32-bit layout:
 
 | Component | ZRHP, 0.6.0 / main | ZRHP, this release (`zrh-lite`) | ZNP | ESP32, `zrh-lite`: before → now |
 |---|---:|---:|---:|---:|
@@ -393,11 +395,11 @@ bytes from the same types' 32-bit layout:
 | The driver's input channel (std's: a block of 31 inputs, sized by the largest) | 4 224 (a call inline, 128 B) | 1 248 (a call boxed: 32 B an input) | — | 2 984 → 624 |
 | The reader thread's buffer | 1 024 | 1 024 | — | 1 024 |
 | The driver's events channel (31 events) | 1 496 | 1 496 | — | ~870 |
-| The rest of the host core (its threads' handles, the lifecycle's, driver's and pump's state, channels, the request table's 4 slots) | 7 341 | 7 341 | — | |
-| **The backend's own heap at the start** (`hub_ncp` / `hub_znp`) | **25 933** | **17 661** | **653** | **−7 656** |
-| The app with its backend at the start, all of it | 48 626 | 40 354 | 21 365 | |
-| Per device: the backend's own (request lists a network's interviews grew) | 546 | 125 | 296 | |
-| Per device: all of it (12 devices) | 5 069 | 4 645 | 4 830 | |
+| The rest of the host core (its threads' handles, the lifecycle's, driver's and pump's state, channels, the request table's 4 slots) | 6 933 | 6 933 | — | |
+| **The backend's own heap at the start** (`hub_ncp` / `hub_znp`) | **25 525** | **17 253** | **395** | **−7 656** |
+| The app with its backend at the start, all of it | 48 218 | 39 946 | 21 107 | |
+| Per device: the backend's own (request lists a network's interviews grew) | 408 | 109 | 21 | |
+| Per device: all of it (12 devices) | 4 893 | 4 632 | 4 555 | |
 
 The rest (the app, the engine, the store, the API session) is the same
 on both backends. What the ZRHP host core does **not** keep: Trust Center
@@ -406,7 +408,11 @@ security frame counters beyond the checkpoint log: those stay on the NCP
 (host-backed tables, `HOST_TABLES`, are not used); the host store's
 ZRHP device registry is 32 B a device. The difference is the reliable
 link (ZNP's MT frames have no retransmission window: one 293 B frame
-assembler) and the four threads.
+assembler) and the four threads. The ZNP backend keeps no room a burst
+grew: its request queue goes back to 64 slots once empty, its event
+backlog is bounded at 16 (48 B each on the ESP32) and the indications
+held before a session is up are freed when it is (21 B a device left,
+its frame assembler's).
 
 What this release changed in the host core:
 
