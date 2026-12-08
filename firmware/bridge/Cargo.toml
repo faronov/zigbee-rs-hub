@@ -20,7 +20,7 @@ harness = false
 test = false
 
 [dependencies]
-# Exact, like firmware/espapp (its `record_error` depends on 0.53.0's layout).
+# Exact: all firmware crates pin the same version (firmware/espapp/Cargo.toml).
 esp-idf-svc = "=0.54.2"
 hub-core = { workspace = true }
 log = "0.4"

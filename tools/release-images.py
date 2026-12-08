@@ -1724,7 +1724,7 @@ def main() -> None:
             "build_id": args.commit[:16],
             "date": args.date or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "zrhp": {"protocol": protocol} if protocol else None,
-            "components": {**components, "zigbee-rs": rev[:12], "ESP-IDF": "v5.5.1"},
+            "components": {**components, "zigbee-rs": rev[:12], "ESP-IDF": "v5.5.6"},
             "toolchain": json.loads(args.toolchain),
             "extra_files": extra_files,
             "boards": boards,

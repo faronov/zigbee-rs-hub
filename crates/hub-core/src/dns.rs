@@ -438,7 +438,7 @@ impl Recent {
 
 /// The DNS server the access point's DHCP server offers, from what the
 /// firmware reads back: `dns_option`, the byte `esp_netif_dhcps_option(GET,
-/// ESP_NETIF_DOMAIN_NAME_SERVER)` writes (ESP-IDF v5.5.1 decodes the
+/// ESP_NETIF_DOMAIN_NAME_SERVER)` writes (ESP-IDF v5.5.6 decodes the
 /// server's `OFFER_DNS` flag (0x02) into 1 when it is on, 0 when off: any
 /// value but 0 is on), `server` its DNS server (`esp_netif_get_dns_info`),
 /// `add_own` whether ESP-IDF adds its own address without one

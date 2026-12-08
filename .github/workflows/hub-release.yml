@@ -106,7 +106,7 @@ name: Hub release
 # second job, the only one with write access).
 #
 # Pinned: Xtensa Rust 1.97.0.0 (espup and ldproxy pinned in
-# .github/actions/xtensa-toolchain), ESP-IDF v5.5.1 (embuild), esptool,
+# .github/actions/xtensa-toolchain), ESP-IDF v5.5.6 (embuild), esptool,
 # --locked; no Cargo build cache, SOURCE_DATE_EPOCH from the commit. The
 # toolchain, ESP-IDF with its tools and the crate sources come from the
 # caches ci.yml saves on main (restored only, never saved here); what is not
@@ -289,7 +289,7 @@ jobs:
                     echo "epoch=$(git log -1 --format=%ct)"
                     echo "date=$(TZ=UTC git log -1 --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd)"
                   } >>"$GITHUB_OUTPUT"
-            # Xtensa Rust, ESP-IDF (pinned v5.5.1) with its tools and crate
+            # Xtensa Rust, ESP-IDF (pinned v5.5.6) with its tools and crate
             # sources, as saved by ci.yml on main; restored only, never saved
             # from a tag. No target/ cache.
             - uses: ./.github/actions/xtensa-toolchain
@@ -429,7 +429,7 @@ jobs:
                   set -euo pipefail
                   pip install --quiet "esptool==${ESPTOOL_VERSION}"
                   command -v zstd >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q zstd; }
-                  toolchain=$(jq -cn --arg rust "esp $XTENSA_RUST" --arg esptool "$ESPTOOL_VERSION" '{"xtensa-rust": $rust, esptool: $esptool, "esp-idf": "v5.5.1"}')
+                  toolchain=$(jq -cn --arg rust "esp $XTENSA_RUST" --arg esptool "$ESPTOOL_VERSION" '{"xtensa-rust": $rust, esptool: $esptool, "esp-idf": "v5.5.6"}')
                   unsigned=()
                   [ "${{ steps.meta.outputs.signed }}" = true ] || unsigned=(--unsigned)
                   python3 tools/release-images.py --version "${{ steps.meta.outputs.version }}" --tag "${{ steps.meta.outputs.tag }}" \

@@ -42,8 +42,11 @@ pub fn set_level(gpio: u8, level: bool) {
     }
 }
 
-/// A flash operation hook of ESP-IDF's `esp_flash` (`esp_flash_os_functions_t`).
-type FlashHook = unsafe extern "C" fn(*mut core::ffi::c_void) -> sys::esp_err_t;
+/// The flash operation hooks of ESP-IDF's `esp_flash`
+/// (`esp_flash_os_functions_t`): `start` takes the operation's flags since
+/// ESP-IDF v5.5.2 (`ESP_FLASH_START_FLAG_*`).
+type StartHook = unsafe extern "C" fn(*mut core::ffi::c_void, u32) -> sys::esp_err_t;
+type EndHook = unsafe extern "C" fn(*mut core::ffi::c_void) -> sys::esp_err_t;
 
 /// Drives `gpio` (an output of GPIO0–31) low between two flash transfers:
 /// inside the default flash chip's `start`/`end` hooks, the guard every
@@ -74,9 +77,11 @@ fn quiet_low(gpio: u8) {
 /// loaded (CI checks its code: `tools/check-iram-fn.py`).
 #[unsafe(link_section = ".iram1.zrh_write_with_flash_idle")]
 #[inline(never)]
-unsafe extern "C" fn write_with_flash_idle(start: FlashHook, end: FlashHook, arg: *mut core::ffi::c_void, reg: *mut u32, value: u32) {
+unsafe extern "C" fn write_with_flash_idle(start: StartHook, end: EndHook, arg: *mut core::ffi::c_void, reg: *mut u32, value: u32) {
     unsafe {
-        start(arg);
+        // No flags: the classic ESP32's `spi1_start` disables both caches
+        // whatever they say.
+        start(arg, 0);
         reg.write_volatile(value);
         end(arg);
     }
