@@ -56,9 +56,13 @@ name: Hub release
 # without failing the release. The image needs only the tier-2 binaries
 # (linux); the release waits for linux-mips but needs only them too, and
 # attaches a MIPS binary only when it was built.
-# The image is pushed by a tagged run only (GITHUB_TOKEN, packages: write);
-# a new GHCR package is private until its visibility is set to public once
-# (the Home Assistant add-on pulls it anonymously).
+# The image is built and run on every platform in `docker` and pushed by a
+# tagged run only, in `docker-push` (GITHUB_TOKEN, packages: write): after
+# `sign` for a production release, from the release set's binaries checked
+# against the signed manifest, so a production tag that is not signed
+# pushes no image; a development build's after `assemble`. A new GHCR
+# package is private until its visibility is set to public once (the Home
+# Assistant add-on pulls it anonymously).
 #
 # Signing (docs/release-signing.md). Channels by the tag's pre-release
 # part: hub-vX.Y.Z (stable) and hub-vX.Y.Z-rc.N (any suffix but dev:
@@ -521,13 +525,12 @@ jobs:
                   path: linux/
                   if-no-files-found: error
 
+    # The container image, built and run on each platform; never pushed here
+    # (docker-push, after the signature).
     docker:
-        name: Container image${{ github.event_name != 'push' && ' (dry run, not pushed)' || '' }}
+        name: Container image (built and run${{ github.event_name != 'push' && ', dry run' || '' }})
         needs: [build, linux]
         runs-on: ubuntu-latest
-        permissions:
-            contents: read
-            packages: write
         steps:
             - uses: actions/checkout@v4
             # The image's three binaries (linux); no MIPS image.
@@ -545,25 +548,6 @@ jobs:
                   ls -lR image
             - uses: docker/setup-qemu-action@v3
             - uses: docker/setup-buildx-action@v3
-            - name: Tags
-              id: tags
-              env:
-                  VERSION: ${{ needs.build.outputs.version }}
-                  PRERELEASE: ${{ needs.build.outputs.prerelease }}
-              run: |
-                  image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/zigbee-rs-hub
-                  tags="$image:$VERSION"
-                  [ "$PRERELEASE" = true ] || tags="$tags,$image:latest"
-                  echo "tags=$tags" >>"$GITHUB_OUTPUT"
-                  echo "image=$image" >>"$GITHUB_OUTPUT"
-            - uses: docker/login-action@v3
-              if: needs.build.outputs.dry_run == 'false'
-              with:
-                  registry: ghcr.io
-                  username: ${{ github.actor }}
-                  password: ${{ secrets.GITHUB_TOKEN }}
-            # Each platform's image is built and run before anything is
-            # pushed; the push below builds from the same cache.
             - name: The image runs (amd64 and, under QEMU, arm64 and arm/v7)
               env:
                   VERSION: ${{ needs.build.outputs.version }}
@@ -579,8 +563,87 @@ jobs:
                   file: firmware/linux/Dockerfile
                   platforms: linux/amd64,linux/arm64,linux/arm/v7
                   build-args: VERSION=${{ needs.build.outputs.version }}
+                  push: false
+                  provenance: false
+
+    # The registry push: a tagged run only, after `sign` for a production
+    # release (a development build, never signed, after `assemble`), from the
+    # release set's own Linux binaries, verified first: a production tag
+    # whose signing failed or was refused pushes no image, so the Home
+    # Assistant add-on never gets one.
+    docker-push:
+        name: Container image push
+        needs: [build, assemble, sign, docker]
+        if: >-
+            ${{ !cancelled() && github.event_name == 'push' && needs.build.outputs.dry_run == 'false'
+            && needs.assemble.result == 'success' && needs.docker.result == 'success'
+            && (needs.sign.result == 'success' || (needs.sign.result == 'skipped' && needs.build.outputs.channel == 'dev')) }}
+        runs-on: ubuntu-latest
+        permissions:
+            contents: read
+            packages: write
+        steps:
+            - uses: actions/checkout@v4
+            - uses: actions/download-artifact@v4
+              with:
+                  name: hub-release-set
+            - uses: actions/download-artifact@v4
+              if: needs.build.outputs.channel != 'dev'
+              with:
+                  name: hub-release-signature
+                  path: dist
+            - name: The release set's binaries, verified
+              env:
+                  CHANNEL: ${{ needs.build.outputs.channel }}
+                  VERSION: ${{ needs.build.outputs.version }}
+              run: |
+                  set -euo pipefail
+                  m=dist/release-manifest.json
+                  test "$(jq -r .tag "$m")" = "$GITHUB_REF_NAME"
+                  if [ "$CHANNEL" = dev ]; then
+                    test "$(jq -r .signature "$m")" = unsigned
+                  else
+                    args=()
+                    for pub in keys/release-manifest-ed25519.pub.pem keys/release-manifest-ed25519-2.pub.pem; do
+                      [ -f "$pub" ] && args+=(--pubkey "$pub")
+                    done
+                    [ "${#args[@]}" -gt 0 ] || { echo "::error::no committed release key"; exit 1; }
+                    python3 tools/sign-manifest.py --verify "${args[@]}" --manifest "$m" --require-images
+                  fi
+                  (cd dist && sha256sum -c --quiet SHA256SUMS)
+                  for p in amd64:x86_64 arm64:aarch64 armv7:armv7; do
+                    f="zigbee-rs-hub-$VERSION-linux-${p#*:}"
+                    # The manifest (signed for a production release) names this file and its SHA-256.
+                    test "$(jq -r --arg f "$f" '.extra_files[] | select(.name == $f) | .sha256' "$m")" = "$(sha256sum "dist/$f" | cut -d' ' -f1)"
+                    install -D -m 755 "dist/$f" "image/bin/${p%%:*}/zigbee-rs-hub"
+                  done
+                  ls -lR image
+            - uses: docker/setup-qemu-action@v3
+            - uses: docker/setup-buildx-action@v3
+            - name: Tags
+              id: tags
+              env:
+                  VERSION: ${{ needs.build.outputs.version }}
+                  PRERELEASE: ${{ needs.build.outputs.prerelease }}
+              run: |
+                  image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/zigbee-rs-hub
+                  tags="$image:$VERSION"
+                  [ "$PRERELEASE" = true ] || tags="$tags,$image:latest"
+                  echo "tags=$tags" >>"$GITHUB_OUTPUT"
+                  echo "image=$image" >>"$GITHUB_OUTPUT"
+            - uses: docker/login-action@v3
+              with:
+                  registry: ghcr.io
+                  username: ${{ github.actor }}
+                  password: ${{ secrets.GITHUB_TOKEN }}
+            - uses: docker/build-push-action@v6
+              with:
+                  context: image
+                  file: firmware/linux/Dockerfile
+                  platforms: linux/amd64,linux/arm64,linux/arm/v7
+                  build-args: VERSION=${{ needs.build.outputs.version }}
                   tags: ${{ steps.tags.outputs.tags }}
-                  push: ${{ needs.build.outputs.dry_run == 'false' }}
+                  push: true
                   provenance: false
 
     # The release set: the build's images, manifest and notes with the Linux
@@ -715,13 +778,14 @@ jobs:
 
     publish:
         name: Publish
-        # After the container image (pushed only once it ran), the release
+        # After the container image (pushed only once it ran and, for a
+        # production release, once the release set was signed), the release
         # set (with the Linux binaries) and, for a production release, its
         # signature; a development build has none.
-        needs: [build, assemble, sign, docker]
+        needs: [build, assemble, sign, docker-push]
         if: >-
             ${{ !cancelled() && github.event_name == 'push' && needs.build.result == 'success'
-            && needs.assemble.result == 'success' && needs.docker.result == 'success'
+            && needs.assemble.result == 'success' && needs['docker-push'].result == 'success'
             && needs.build.outputs.dry_run == 'false'
             && (needs.sign.result == 'success' || (needs.sign.result == 'skipped' && needs.build.outputs.channel == 'dev')) }}
         runs-on: ubuntu-latest
