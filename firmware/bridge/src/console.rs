@@ -20,12 +20,14 @@ commands:\r
   h2 hold | h2 release hold the H2 in reset / let it run\r
   baud <rate>          set the H2 UART rate (also follows CDC0 line coding)\r
   lines on|off         map CDC0 DTR/RTS to H2 EN/BOOT (esptool auto-reset)\r
-  flow on|off          UART RTS/CTS on the reserved lines (S3 RTS GPIO4 -> H2\r
-                       GPIO5, S3 CTS GPIO5 <- H2 GPIO4)\r
+  flow on|off          UART RTS/CTS (Thread BR: S3 RTS GPIO4 -> H2 GPIO5, CTS\r
+                       GPIO5 <- H2 GPIO4; ZBBridge-PR2: RTS GPIO15 -> H2\r
+                       GPIO12, CTS GPIO16 <- H2 GPIO11)\r
   stats reset          clear the counters\r
   diag                 thread breadcrumbs now and the last supervisor restart\r
-  gpio                 levels of the reserved lines S3 GPIO4/5/6\r
-  gpio <4|5|6> high|low|in|pu|pd  drive or sense a reserved line (flow off)\r
+  gpio                 levels of the S3 <-> H2 test lines (Thread BR: the\r
+                       reserved GPIO4/5/6; ZBBridge-PR2: RTS/CTS GPIO15/16)\r
+  gpio <pin> high|low|in|pu|pd  drive or sense one of them (flow off)\r
   s3 usj | s3 download hand the USB PHY back to USB-Serial-JTAG (app keeps\r
                        running, bridge off; hwlab can flash, an RTS reset reboots)\r
   s3 reset             reboot the S3 (bridge restarts)\r
@@ -175,7 +177,7 @@ macro_rules! wiring {
 #[cfg(feature = "board-pr2")]
 macro_rules! wiring {
     () => {
-        "ZBBridge-PR2: S3 TX GPIO17 -> H2, RX GPIO18 <- H2, no RTS/CTS"
+        "ZBBridge-PR2: S3 TX GPIO17 -> H2 GPIO23, RX GPIO18 <- H2 GPIO24"
     };
 }
 

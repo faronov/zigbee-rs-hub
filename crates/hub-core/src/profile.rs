@@ -230,6 +230,10 @@ pub struct NcpUart {
     pub line: LineSpec,
     /// Tried after [`NcpUart::line`] when no session comes up.
     pub fallback: Option<LineSpec>,
+    /// Switched to with `SYS_SET_UART` once a session is up on a line the
+    /// NCP reports RTS/CTS on (ZRHP 7.1: both sides revert when the new
+    /// rate does not work; the NCP restarts at its own default).
+    pub boost: Option<LineSpec>,
 }
 
 impl NcpUart {
@@ -527,6 +531,7 @@ pub const THREAD_BR: BoardProfile = {
             cts: Some(b::reserved::R19_S3 as u8),
             line: LineSpec { baud: 921_600, flow: true },
             fallback: Some(LineSpec { baud: b::DEFAULT_BAUD, flow: false }),
+            boost: None,
         },
         control: NcpControl {
             // Open drain with pull-ups, so the H2's buttons never fight the S3.
@@ -572,6 +577,7 @@ pub const DONGLE_M: BoardProfile = BoardProfile {
         // runs at 115 200; other rates only with other MG24 firmware.
         line: LineSpec { baud: 115_200, flow: false },
         fallback: None,
+        boost: None,
     },
     control: NcpControl {
         // GPIO15 (MTDO strap) has its internal pull-up at an ESP32 reset:
@@ -626,6 +632,7 @@ pub const SLZB_06: BoardProfile = BoardProfile {
         cts: None,
         line: LineSpec { baud: 115_200, flow: false },
         fallback: None,
+        boost: None,
     },
     control: NcpControl {
         reset: Some(Output::low(33)),
@@ -674,6 +681,7 @@ pub const HMG01_PLUS: BoardProfile = BoardProfile {
         // The zigbee-rs CC2652P7 NCP's only rate (no flow control).
         line: LineSpec { baud: 115_200, flow: false },
         fallback: None,
+        boost: None,
     },
     control: NcpControl {
         // The CC2652's nRESET has its own pull-up: released while the
@@ -730,6 +738,7 @@ pub const ZBBRIDGE_PRO: BoardProfile = BoardProfile {
         cts: None,
         line: LineSpec { baud: 115_200, flow: false },
         fallback: None,
+        boost: None,
     },
     control: NcpControl {
         // "Zigbee Rst 1": the radio's nRESET. GPIO15 (MTDO strap) has its
@@ -783,6 +792,7 @@ pub const AVATTO_GW90: BoardProfile = BoardProfile {
         cts: None,
         line: LineSpec { baud: 115_200, flow: false },
         fallback: None,
+        boost: None,
     },
     control: NcpControl {
         // `CC2652P_RST`: idle high, the radio's nRESET (low = in reset).
@@ -822,11 +832,12 @@ pub const AVATTO_GW90: BoardProfile = BoardProfile {
 
 /// SONOFF Zigbee Bridge Pro Gen2 (ZBBridge-PR2): ESP32-S3 (16 MB flash,
 /// 8 MB octal PSRAM) and ESP32-H2, Wi-Fi only, the USB-C port on the S3's
-/// native USB: the Thread BR board's design with its UART swapped, no
-/// RTS/CTS, an LED and a buzzer (`board::pr2`; `zrh-pr2`, the hub image
-/// built for it, `docs/sonoff-zbbridge-pr2.md`). The H2 runs the zigbee-rs
-/// ZRHP NCP of the Thread BR board (its UART0, EN and boot strap are the
-/// same) instead of SONOFF's RCP.
+/// native USB: the Thread BR board's design with its UART swapped, RTS/CTS
+/// on two spare lines instead of the reserved links, two LEDs and a buzzer
+/// (`board::pr2`; `zrh-pr2`, the hub image built for it,
+/// `docs/sonoff-zbbridge-pr2.md`). The H2 runs the zigbee-rs ZRHP NCP built
+/// for it (`zbbridge-pr2`: the Thread BR board's UART0, EN and boot strap,
+/// RTS/CTS on GPIO11/12) instead of SONOFF's RCP.
 pub const ZBBRIDGE_PR2: BoardProfile = {
     use crate::board::pr2 as b;
     BoardProfile {
@@ -838,11 +849,16 @@ pub const ZBBRIDGE_PR2: BoardProfile = {
             port: 1,
             tx: b::UART_TX_TO_H2 as u8,
             rx: b::UART_RX_FROM_H2 as u8,
-            rts: None,
-            cts: None,
-            line: LineSpec { baud: b::DEFAULT_BAUD, flow: false },
-            // An H2 image that starts at the Thread BR board's rate.
-            fallback: Some(LineSpec { baud: b::FAST_BAUD, flow: false }),
+            // The spare lines (ZRHP decision N11).
+            rts: Some(b::RTS_TO_H2 as u8),
+            cts: Some(b::CTS_FROM_H2 as u8),
+            // The NCP image built for this board; with flow control the
+            // line also reaches an image that starts at 921 600 without it
+            // (the H2 drives no RTS: the S3's CTS pull-down reads "ready").
+            line: LineSpec { baud: b::FLOW_BAUD, flow: true },
+            // NCP images from before the flow-control lines.
+            fallback: Some(LineSpec { baud: b::DEFAULT_BAUD, flow: false }),
+            boost: Some(LineSpec { baud: b::BOOST_BAUD, flow: true }),
         },
         control: NcpControl {
             // Open drain with pull-ups, as SONOFF's firmware drives them.
@@ -1103,7 +1119,7 @@ impl BoardProfile {
         if let Some(i) = issue {
             return Err(i);
         }
-        if self.uart.lines().any(|l| l.flow) && !self.uart.flow_wired() {
+        if self.uart.lines().chain(self.uart.boost).any(|l| l.flow) && !self.uart.flow_wired() {
             return Err(Issue::FlowWithoutPins);
         }
         if self.console == Console::Uart0 && self.uart.port == 0 {
@@ -1147,7 +1163,8 @@ impl BoardProfile {
 
     /// Apply overrides of the NCP wiring, `key=value` separated by spaces
     /// or commas: `tx`, `rx`, `rts`, `cts`, `reset` (GPIO or `none`),
-    /// `reset_od` (0/1), `baud`, `flow` (0/1), `fallback` (baud or `none`).
+    /// `reset_od` (0/1), `baud`, `flow` (0/1), `fallback` (baud or `none`),
+    /// `boost` (baud with RTS/CTS, or `none`).
     /// The result must pass [`BoardProfile::check`]; on error the profile
     /// is unchanged.
     pub fn apply<'a>(&mut self, overrides: &'a str) -> Result<(), OverrideError<'a>> {
@@ -1182,6 +1199,12 @@ impl BoardProfile {
                     p.uart.fallback = match v {
                         "none" => None,
                         _ => Some(LineSpec { baud: parse_baud(v).ok_or(bad)?, flow: false }),
+                    }
+                }
+                "boost" => {
+                    p.uart.boost = match v {
+                        "none" => None,
+                        _ => Some(LineSpec { baud: parse_baud(v).ok_or(bad)?, flow: true }),
                     }
                 }
                 _ => return Err(OverrideError::Key(k)),
@@ -1429,16 +1452,25 @@ mod tests {
     }
 
     /// The ZBBridge-PR2 is the Thread BR board's design with the UART
-    /// swapped (S3 GPIO17 transmits), no RTS/CTS and nothing on the
-    /// reserved links: the lines its stock firmware set up (`board::pr2`).
+    /// swapped (S3 GPIO17 transmits), RTS/CTS on its spare lines and nothing
+    /// on the reserved links: the lines its stock firmware set up and the
+    /// spare lines a probe found (`board::pr2`).
     #[test]
     fn the_zbbridge_pr2_has_its_stock_firmwares_lines() {
         let p = ZBBRIDGE_PR2;
         assert!(!p.untested && p.check().is_ok());
         assert_eq!((p.host, p.ncp, p.console, p.ethernet), (HostChip::Esp32S3, NcpChip::Esp32H2, Console::TinyUsbCdc, Ethernet::None));
         assert_eq!((p.uart.tx, p.uart.rx), (THREAD_BR.uart.rx, THREAD_BR.uart.tx), "the Thread BR board's UART, swapped");
-        assert!(!p.uart.flow_wired() && p.uart.lines().all(|l| !l.flow));
-        assert_eq!(p.uart.lines().map(|l| l.baud).collect::<std::vec::Vec<_>>(), [460_800, 921_600]);
+        // RTS GPIO15 → H2 GPIO12 (its CTS), CTS GPIO16 ← H2 GPIO11 (its RTS).
+        assert_eq!((p.uart.rts, p.uart.cts), (Some(15), Some(16)));
+        assert!(p.uart.flow_wired());
+        // The flow-control NCP first, then an image from before the lines;
+        // then SYS_SET_UART to the higher rate, RTS/CTS kept.
+        let lines: std::vec::Vec<_> = p.uart.lines().map(|l| (l.baud, l.flow)).collect();
+        assert_eq!(lines, [(921_600, true), (460_800, false)]);
+        assert_eq!(p.uart.boost, Some(LineSpec { baud: 2_000_000, flow: true }));
+        // The Thread BR board does not switch.
+        assert_eq!(THREAD_BR.uart.boost, None);
         // EN and BOOT as on the Thread BR board (ESP-IDF's RCP update pins).
         assert_eq!(p.control, THREAD_BR.control);
         assert_eq!(p.led, Led::Pair { network: Output::high(5), zigbee: Output::high(6) });
@@ -1449,13 +1481,14 @@ mod tests {
         // The pinhole button on GPIO0 (BOOT), active low.
         assert_eq!(p.button, Some(Input { gpio: 0, active_low: true, pull_up: true }));
         // The reserved links' GPIO4 is free; the button's GPIO0, the LEDs'
-        // GPIO5 and GPIO6 and the buzzer's GPIO14 are taken, the RTC's I2C
-        // bus left alone.
+        // GPIO5 and GPIO6, the buzzer's GPIO14 and RTS/CTS on GPIO15/16 are
+        // taken, the RTC's I2C bus left alone.
         let mut used = 0u64;
         p.pins(|g, _| used |= 1 << g);
-        assert_eq!(used, [0, 5, 6, 7, 8, 14, 17, 18].iter().fold(0, |m, g| m | 1 << g));
+        assert_eq!(used, [0, 5, 6, 7, 8, 14, 15, 16, 17, 18].iter().fold(0, |m, g| m | 1 << g));
         let mut o = p;
-        assert_eq!(o.apply("flow=1"), Err(OverrideError::Wiring(Issue::FlowWithoutPins)));
+        assert_eq!(o.apply("rts=none boost=none"), Err(OverrideError::Wiring(Issue::FlowWithoutPins)));
+        assert_eq!(o.apply("rts=none cts=none flow=0 boost=2000000"), Err(OverrideError::Wiring(Issue::FlowWithoutPins)));
         assert_eq!(o.apply("rx=35"), Err(OverrideError::Wiring(Issue::Reserved(35))));
         assert_eq!(o, p);
         assert_eq!(by_id("sonoff-zbbridge-pr2"), Some(&ZBBRIDGE_PR2));

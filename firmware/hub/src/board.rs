@@ -38,9 +38,19 @@ pub const FIRMWARE: &str = if cfg!(feature = "board-pr2") { "zrh-pr2" } else { "
 
 /// The zigbee-rs NCP release's board id of this board's H2 image
 /// (`ncp/update/status` `release_board`): the Thread BR board's (4 MB,
-/// RTS/CTS), or the ZBBridge-PR2's (its H2 has 2 MB of flash and no RTS/CTS
-/// lines).
-pub const NCP_RELEASE_BOARD: &str = if cfg!(feature = "board-pr2") { "sonoff-zbbridge-pr2-h2-ncp" } else { "thread-br-h2-ncp" };
+/// RTS/CTS on GPIO4/5), or the ZBBridge-PR2's (2 MB, RTS/CTS on its spare
+/// lines GPIO11/12).
+#[cfg(feature = "app")]
+pub const NCP_RELEASE_BOARD: &str = NCP_TARGET.release_board;
+
+/// The H2 NCP images this board takes (`hub_app::espncp::Target`): its
+/// release board and the board names compiled into them.
+#[cfg(all(feature = "app", not(feature = "board-pr2")))]
+pub const NCP_TARGET: &hub_app::espncp::Target = &hub_app::espncp::THREAD_BR;
+/// The H2 NCP images this board takes (`hub_app::espncp::Target`): its
+/// release board and the board names compiled into them.
+#[cfg(all(feature = "app", feature = "board-pr2"))]
+pub const NCP_TARGET: &hub_app::espncp::Target = &hub_app::espncp::ZBBRIDGE_PR2;
 
 /// The H2's firmware, as `ncp/update/status` names it.
 #[cfg(feature = "app")]
@@ -72,6 +82,12 @@ pub const LINK_PRESS: &str = if cfg!(feature = "board-pr2") {
 /// The host lines of the H2 link to try, in order (the profile's).
 pub fn lines() -> Vec<hub_ncp::transport::Line> {
     BOARD.uart.lines().map(|l| hub_ncp::transport::Line { baud: l.baud, flow: l.flow }).collect()
+}
+
+/// The line `SYS_SET_UART` moves a session to (the profile's; the PR2's
+/// 2 Mbaud with RTS/CTS, none on the Thread BR board).
+pub fn boost() -> Option<hub_ncp::transport::Line> {
+    BOARD.uart.boost.map(|l| hub_ncp::transport::Line { baud: l.baud, flow: l.flow })
 }
 
 /// No ZRHP session this long: the LED shows an error.

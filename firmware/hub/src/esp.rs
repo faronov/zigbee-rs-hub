@@ -83,10 +83,18 @@ impl Parked {
     }
 }
 
+/// `hub stall reader`: the host core's reader takes nothing while set
+/// (the UART driver's ring fills, then the FIFO; RTS holds the H2).
+pub static READER_STALLED: AtomicBool = AtomicBool::new(false);
+
 impl PortRx for UartRx {
     fn read(&mut self, buf: &mut [u8], timeout: Duration) -> io::Result<usize> {
         if parked() {
             std::thread::sleep(timeout.min(Duration::from_millis(100)));
+            return Ok(0);
+        }
+        if READER_STALLED.load(Ordering::Relaxed) {
+            std::thread::sleep(timeout.min(Duration::from_millis(1)));
             return Ok(0);
         }
         Ok(uart::read(buf, timeout.as_millis().clamp(1, 1000) as u32))

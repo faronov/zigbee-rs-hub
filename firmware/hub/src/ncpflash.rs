@@ -86,7 +86,7 @@ static PARKED: Mutex<Option<esp::Parked>> = Mutex::new(None);
 
 fn staging<R>(f: impl FnOnce(&mut Staging) -> R) -> R {
     let mut g = STAGING.lock().unwrap();
-    f(g.get_or_insert_with(Box::default))
+    f(g.get_or_insert_with(|| Box::new(Staging::new(crate::board::NCP_TARGET))))
 }
 
 /// The flash under way (or the last one in this boot).
@@ -198,7 +198,7 @@ fn begin(req: &J) -> Result<J, ApiError> {
     let app_max = espncp::app_slot(flash);
     let size = u32::try_from(size).unwrap_or(u32::MAX);
     // A release statement (`release`): checked against the release keys before anything is staged.
-    let provenance = hub_app::provenance::from_request(req, &espncp::expect(), size, expect)?;
+    let provenance = hub_app::provenance::from_request(req, &espncp::expect_for(crate::board::NCP_TARGET), size, expect)?;
     let expected = provenance.expected();
     staging(|s| s.begin_with(part, size, expect, app_max, provenance)).map_err(|e| api(e.code, e.message))?;
     info!("ncp: H2 {} upload of {size} B begins ({})", part.as_str(), expected.text());

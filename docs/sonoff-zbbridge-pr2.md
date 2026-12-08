@@ -4,7 +4,8 @@
 zigbee-rs ZRHP NCP on its H2: the hub's start, Wi-Fi, the H2 updater over
 SONOFF's radio firmware, a network formed, its backup and restore, the
 hub's own update through its updater, a 44-minute soak (no restart, no
-crash record, the NCP never restarted, free heap flat). The pins come from
+crash record, the NCP never restarted, free heap flat), RTS/CTS at
+2 Mbaud on the spare lines with stall tests and a 31-minute soak. The pins come from
 the stock firmware's registers on that unit (below), the LEDs from a test
 at the unit, the rest from the FCC filing's internal photos; no schematic.
 Not yet checked: a device joined to the PR2's network. Keep
@@ -24,8 +25,8 @@ RCP on the H2.
 |---|---|---|
 | Host | ESP32-S3, 4 or 8 MB flash, quad or octal PSRAM | ESP32-S3, 16 MB flash (GigaDevice), 8 MB octal PSRAM |
 | Radio | ESP32-H2-MINI-1 (4 MB) | ESP32-H2 v1.2 (ECO5) with 2 MB of flash (Fudan) |
-| S3 ↔ H2 UART | S3 TX GPIO18, RX GPIO17; RTS/CTS on the reserved links | **swapped**: S3 TX GPIO17, RX GPIO18; **no RTS/CTS** |
-| ZRHP line | 921 600 with RTS/CTS (460 800 without) | 460 800 without flow control (921 600 tried next) |
+| S3 ↔ H2 UART | S3 TX GPIO18, RX GPIO17; RTS/CTS on the reserved links (S3 GPIO4/5 ↔ H2 GPIO5/4) | **swapped**: S3 TX GPIO17, RX GPIO18; RTS/CTS on two spare lines (S3 GPIO15/16 ↔ H2 GPIO12/11) |
+| ZRHP line | 921 600 with RTS/CTS (460 800 without) | 921 600 with RTS/CTS at the NCP's start, then **2 000 000** (`SYS_SET_UART`); 460 800 without flow control for NCP images from before the lines |
 | Network | Wi-Fi (W5500 daughter board not driven) | Wi-Fi only |
 | Boot mode without a stored one | bridge | **hub** |
 | LEDs, buzzer | none | blue "Wi-Fi" LED GPIO5 and green "Zigbee" LED GPIO6 (the hub's state); buzzer GPIO14: `beep`, `hub/identify` |
@@ -84,6 +85,7 @@ briefly halted; `esprom`: the ROM loader over the same USB port).
 
   H2 GPIO4, 5, 10, 13, 14 and 22 reach none of the S3's readable pads:
   the Thread BR board's RTS/CTS links (H2 GPIO4/5, R19/R20) are not wired.
+  The last two lines carry RTS/CTS now (below, "The H2 link").
 - **H2**: identified through the hub's own bridge mode (below): ESP32-H2
   v1.2 (ROM `esp32h2-eco5-20240613`), 2 MB Fudan flash (JEDEC a14015);
   SONOFF's `esp_ot_rcp` in `factory` at 0x10000 behind a table of `nvs`,
@@ -102,12 +104,97 @@ briefly halted; `esprom`: the ROM loader over the same USB port).
 | GPIO2, GPIO3 | I2C1 SCL, SDA (open drain); the last transaction: a register written, a repeated start, 7 bytes read (the time) | the BL8563 RTC (U9, address 0x51): not driven |
 | GPIO0 | GPIO input with pull-up, high (the BOOT strap; set up by SONOFF's firmware, not left at reset) | the pinhole button (KEY), low while pressed: joining (short press), the setup page's and the link button's confirmation (held 3–10 s) (the Thread BR board's BOOT button takes the hold only) |
 | GPIO1 | GPIO input with pull-up, high | not used |
+| GPIO15, GPIO16 | idle (nothing routed; spare lines to H2 GPIO12/GPIO11) | UART1 RTS → H2 GPIO12 (its CTS) and CTS ← H2 GPIO11 (its RTS), pulled down |
 | GPIO47, GPIO48 | inputs without pull, low | not used |
 
-No UART RTS/CTS signal is routed in the matrix: the chips have no flow
-control between them. No Ethernet. The profile is
+SONOFF's firmware routes no UART RTS/CTS signal in the matrix; the hub
+puts them on the two spare lines (below). No Ethernet. The profile is
 `hub_core::profile::ZBBRIDGE_PR2` (pins in `hub_core::board::pr2`); a host
 test checks it.
+
+## The H2 link
+
+| Signal | S3 | H2 | Notes |
+|---|---|---|---|
+| UART host → NCP | GPIO17 (U1TXD) | GPIO23 (U0RXD) | |
+| UART NCP → host | GPIO18 (U1RXD, pull-up) | GPIO24 (U0TXD) | also the H2's ROM boot log at 115 200 |
+| S3 RTS → H2 CTS | GPIO15 (U1RTS, GPIO matrix) | GPIO12 (U0CTS, matrix, pull-down) | XTAL_32K_P on the S3 (unused) |
+| H2 RTS → S3 CTS | GPIO16 (U1CTS, matrix, pull-down) | GPIO11 (U0RTS, matrix) | XTAL_32K_N on the S3 (unused) |
+| H2 reset | GPIO7 (open drain) | EN | |
+| H2 boot strap | GPIO8 (open drain) | GPIO9 | low across a reset: the ROM loader |
+
+The flow-control lines are no strapping, flash, PSRAM or USB pins on
+either chip (ESP32-H2 datasheet v1.3: its straps are GPIO8, GPIO9 and
+GPIO25; ESP32-S3: GPIO0, 3, 45, 46); H2 GPIO11/12 have no pull at reset
+and float in the ROM loader. Both CTS inputs are pulled down, so a side
+that does not drive its RTS (the H2's ROM loader, an NCP image without the
+lines, the hub's H2 updater, which turns flow control off) never stops the
+other's transmitter.
+
+- **The NCP** (zigbee-rs `examples/esp32-ncp`, features
+  `esp32h2,transport-uart,zbbridge-pr2,flash-2mb`; release board
+  `sonoff-zbbridge-pr2-h2-ncp`; ZRHP spec 11.6, decision N11) starts at
+  **921 600 with RTS/CTS** and reports the board `sonoff-zbbridge-pr2`.
+- **The hub** opens UART1 at 921 600 with RTS/CTS (threshold 100 of the
+  128-byte FIFO). Once the session is up and the NCP reports RTS/CTS on,
+  it moves the line to **2 000 000** with `SYS_SET_UART` (the profile's
+  `uart.boost`): both sides switch 50 ms after the answer, the hub
+  reopens the link at the new rate; with no session there within 2 s the
+  hub goes back and the NCP reverts by itself after 3 s, and that NCP
+  instance is not asked again. After an NCP restart (its default, 921 600
+  again) the hub finds it on the first line within 4 s and switches again.
+- **Older NCP images** (before the lines: 460 800 without flow control)
+  are found on the second line (4 s after the start), so the hub never
+  loses the radio over the update; the H2 updater's ROM-loader path
+  (115 200, then 460 800, flow control off) is unchanged.
+- **Hunting order:** 921 600 with RTS/CTS, 2 000 000 with RTS/CTS (an NCP
+  left there by a hub that restarted), 460 800 without, 4 s each.
+
+**Measured on the lab unit** (2026-12-08; hub `hub echo`/`hub flood`,
+SYS_ECHO of 32 B for latency, 60 s floods unless noted; error counters
+from both sides: the host link, the S3's UART driver, the NCP's link):
+
+- **The lines.** In bridge mode, S3 GPIO15 driven high held the NCP's
+  RESET_ACK back until it went low again (the H2's CTS); with the S3's
+  pull-up on GPIO16 the pad read 1 while the H2 was held in reset and 0
+  once the NCP ran (its RTS driving the line).
+- **Latency** (idle echo, mean / worst): 19.1 / 25.6 ms at 460 800
+  without flow control (0.6.0 and NCP 0.1.8), 13.0 / 25.0 ms at 921 600,
+  12.9 / 24.3 ms at 1 500 000, 12.9 / 22.6 ms at 2 000 000 with RTS/CTS.
+  Above 921 600 the line no longer counts: the rest is the two sides'
+  processing.
+- **Floods** (64 B echoes, 8 in flight; 30 s): 131/s at 460 800 without
+  flow control with 14 S3 FIFO overflows and 21 bad frames; 193/s at
+  921 600, 215/s at 1 500 000, 225/s at 2 000 000, all three without a
+  line error. Large frames both ways (480-byte requests, ~400-byte
+  answers, 4 in flight): 33 KiB/s each way at 2 000 000, no line error;
+  at 460 800 without flow control 22 KiB/s with 22 FIFO overflows and 27
+  bad frames in 30 s.
+- **Stalls at 2 000 000 with RTS/CTS:** the S3's UART receive interrupts
+  off 50 ms every 250 ms: 10 983 echoes, no FIFO overflow, no bad frame
+  (the same at 460 800 without flow control: 191 FIFO overflows and 68
+  bad frames in 30 s); the hub's reader stopped 200 ms every second with
+  large frames: no error; the NCP's lab image (`uart-stall-lab`: its run
+  loop stopped 20 ms every 250 ms with interrupts masked, and its RTS held
+  "not ready" 300 ms every 2 s) with the S3's interrupt stalls at once:
+  no line error, and the echoes' worst case (316 ms) showed the S3
+  holding its transmitter while the H2's RTS was up.
+- **Soak:** 31 minutes of 64-byte echoes at 2 000 000 with the S3's
+  receive interrupts off 20 ms every 500 ms: 402 129 echoes, none lost,
+  no FIFO overflow, no bad frame on either side, no NCP restart.
+- **Fallback:** an NCP built without the lines (460 800, no flow control)
+  was found on the second line; updating it back brought the line to
+  2 000 000 again. A hub restart with the H2 left at 2 000 000 found it
+  there without resetting it.
+
+Console commands for the link (hub mode, the second serial port):
+`hub line` (the line now), `hub line <baud>` (move it with
+`SYS_SET_UART`: 921600, 1500000 or 2000000), `hub flood <s> [size]
+[inflight]` (echo flood: throughput, latency and the line's errors on both
+sides), `hub stall reader|isr <ms> <every_ms>` (the S3 stops receiving
+periodically: its reader, or its UART's receive interrupts), and in
+bridge mode `flow on|off`, `gpio` and `gpio 15|16 high|low|in|pu|pd`
+(drive or sense the lines, flow control off).
 
 ## The H2's firmware
 
@@ -119,7 +206,9 @@ PR2's H2 needs:
 - **the 2 MB layout** (zigbee-rs feature `flash-2mb`: two 896 KiB slots,
   `zbnv` at 0x1D0000). The Thread BR board's release image (`h2-br`) is
   built for 4 MB and does not start its stack on a 2 MB part;
-- **no RTS/CTS** (it then starts at 460 800, the hub's first line here);
+- **RTS/CTS on the PR2's lines** (`zbbridge-pr2`: 921 600 at its start;
+  images built without it start at 460 800 without flow control, which
+  the hub still finds);
 - **the ESP32-H2 v1.2 RNG fix** (zigbee-rs #68): on ECO5 the RNG's data
   register moved, and without the fix every zigbee-rs image hangs at boot
   before its ZRHP session (it draws a non-zero link cookie in a loop).
@@ -129,7 +218,7 @@ The zigbee-rs release asset for it is the board `sonoff-zbbridge-pr2-h2-ncp`
 the PR2's hub asks the web UI for that board (`ncp/update/status`
 `release_board`), never for the Thread BR board's. Until such a release
 exists, build it from zigbee-rs (`examples/esp32-ncp`, features
-`esp32h2,transport-uart,thread-br-h2,flash-2mb`; `espflash save-image
+`esp32h2,transport-uart,zbbridge-pr2,flash-2mb`; `espflash save-image
 --chip esp32h2 --flash-size 2mb --partition-table
 products/esp32-zigbee-ncp/partitions/esp32h2-ncp-2mb.csv
 --target-app-partition ota_0`) and upload it.
@@ -322,7 +411,8 @@ traffic):
   meanwhile (the UART lines to the H2 and UART0 change with their traffic).
   A button that restarts the S3 is on its EN (reset) line.
 - `pins ie`: turns on the input buffer, nothing else, of the unused pads
-  that have it off (GPIO4, 15, 16, 21 here), so `pins` can read them.
+  that have it off (GPIO4 and 21 here; GPIO15/16 are RTS/CTS now), so
+  `pins` can read them.
 - `led test [gpio]`: blinks the two LEDs (GPIO5, GPIO6) one at a time for
   5 s each, naming each on the console first, then puts each back. Only
   these two pins.
@@ -332,20 +422,14 @@ traffic):
 - The pinhole button is the BOOT strap: held at power-up or reset it starts
   the S3's ROM loader (above); there is no factory reset from it.
 - The BL8563 real-time clock is not used (the time comes from SNTP).
-- No flow control between the chips: the link runs at 460 800 and relies
-  on ZRHP's credits and retransmissions. Two spare lines could carry
-  RTS/CTS (S3 GPIO15 ↔ H2 GPIO12, S3 GPIO16 ↔ H2 GPIO11; above). It would
-  take an NCP build that puts its RTS and CTS there (as the Thread BR
-  build's `rtscts-reserved-lines` does on GPIO4/5) and a hub that drives
-  UART1's RTS and CTS on GPIO15/GPIO16 with the profile's first line at
-  921 600 with flow control (`board::pr2`, the profile's `uart`); then the
-  stall test at full rate. Not done.
 - PTA (Wi-Fi/802.15.4 coexistence): the Thread BR board's four PTA lines
   are wired the same (above); not enabled or tried on the PR2.
 - No device joined to the PR2's network yet (the lab had none free; a
   sniffer recorded the network's beacon and its periodic broadcasts).
-- The hub cannot tell a 4 MB NCP image from a 2 MB one by its bytes: the
-  web UI offers the PR2's own release only, an upload of the Thread BR
-  board's `h2-br` app is accepted and then does not start its stack.
+- The PR2's hub takes the NCP images named `sonoff-zbbridge-pr2` (the
+  current build) and, for the older PR2 builds, `esp-thread-br-zigbee-gw`:
+  the Thread BR board's `h2-br` app carries that name too, so an upload of
+  it is accepted and then does not start its stack (4 MB layout). The
+  Thread BR board's hub refuses the PR2 build.
 - SONOFF's eWeLink and Matter bridge are gone with the install (the
   backup brings them back).

@@ -143,6 +143,19 @@ install instructions and the list of merged pull requests. A pre-release
   (GPIO16) is also the unused in-package PSRAM's chip select: the hub
   drives it low only between two flash transfers (inside ESP-IDF's flash
   guard), so the PSRAM is never selected in the middle of one.
+- **SONOFF ZBBridge-PR2: RTS/CTS and 2 Mbaud to the H2**
+  ([docs/sonoff-zbbridge-pr2.md](docs/sonoff-zbbridge-pr2.md#the-h2-link)).
+  The S3's UART1 drives RTS on GPIO15 and reads CTS on GPIO16, the two
+  spare lines to the H2's GPIO12/GPIO11, where the zigbee-rs NCP built for
+  the PR2 (`zbbridge-pr2`, its release board `sonoff-zbbridge-pr2-h2-ncp`)
+  puts its CTS and RTS. The hub finds that NCP at 921 600 with RTS/CTS and
+  moves the line to 2 000 000 with `SYS_SET_UART` (both sides go back on
+  their own if the new rate carries nothing); an H2 still on an older
+  image is found at 460 800 without flow control, as before, and the H2
+  updater's path is unchanged. The PR2's hub installs only images named for
+  the PR2 (`sonoff-zbbridge-pr2`, or the older PR2 builds'), and the Thread
+  BR board's hub refuses the PR2's. Console: `hub line`, `hub flood`,
+  `hub stall` to measure the link.
 
 ### Changed
 
