@@ -326,7 +326,7 @@ pub const CLASSES: &[ReportClass] = &[
     class(
         "voc",
         &[(cl::TVOC, 0, ZclType::SINGLE)],
-        cfg(30, 900, Some(0.000_000_1)),
+        cfg(30, 900, Some(0.000_000_01)),
     ),
     class(
         "formaldehyde",
