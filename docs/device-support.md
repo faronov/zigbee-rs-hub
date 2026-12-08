@@ -3887,15 +3887,29 @@ its NCP's share a lock (`busy`: "an NCP firmware update is running").
 | Thread BR board (`tbr-hub`) | through its updater, the safeboot layout's `factory` image ([safeboot.md](safeboot.md)) | the H2 through its ROM serial loader |
 | SONOFF Dongle Max (`zrh-donglem`; the SLZB-06's `zrh-slzb06` alike, images of its own family) | the other app slot of SONOFF's table, no rollback ([dongle-max.md](dongle-max.md#self-update)) | the MG24 through its Gecko bootloader ([dongle-max.md](dongle-max.md#api-ncp-maintenance-feature-ncp_update)) |
 
+**Release statements and `authenticity`** (API 1.12, additive;
+[release-signing.md](release-signing.md)): `firmware/begin` and
+`ncp/update/begin` take an optional `release` {`statement`, `signature`}:
+the file's signed statement from the release's `image-signatures.json`
+(the web flasher's `releases.json` has it per file as `statement`,
+`statement_signature`). The hub checks it against the release keys
+compiled into its image before anything is written (`verification_failed`:
+a bad or untrusted signature, another repository, board, role or size) and
+the upload's SHA-256 against it at the end. Answers and stored images say
+`authenticity`: `verified` (with `release`, `key_id`), `unchecked` (this
+image has no release key) or `unauthenticated` (no statement: a local
+upload, still accepted: the offline and recovery path). An H2 set is as
+authentic as its weakest part.
+
 **The hub's own firmware** (`firmware/*`, `hub_app::selfupdate`, shared by
 the gateway hubs):
 
 | Type | Parameters | Result |
 |---|---|---|
 | `firmware/status` | — | `running` (slot), `version` (`zrh-donglem-0.4.5`), `target` (the slot an update writes), `target_size`, `target_holds`, `replaces_stock` (Dongle Max), `state` (`idle`, `uploading`, `ready`), `written`, `size`, `ready_version`, `chunk` (4096), `trial` (`off`: no rollback in this firmware; `pending`: the running image waits for its confirmation; `confirmed`; `no_rollback`: selected by an update but the bootloader has no rollback; `failed`: otadata says its trial failed before), `board` (the release manifest's board id of this image, e.g. `sonoff-dongle-max`), `busy` (an NCP update running); also in `hub/system` `firmware` |
-| `firmware/begin` | `size`, `sha256` (hex, optional), `replace_stock` (Dongle Max) | `target`, `chunk`. `busy` while the running image is on trial, while an image written waits for its reboot, or while the NCP is flashed |
+| `firmware/begin` | `size`, `sha256` (hex, optional), `replace_stock` (Dongle Max), `release` (optional, above) | `target`, `chunk`, `authenticity` (expected). `busy` while the running image is on trial, while an image written waits for its reboot, or while the NCP is flashed |
 | `firmware/chunk` | `offset` (sequential), `data` (base64, ≤ 4096 B) | `written`. The first chunk (at least 176 B) is checked before anything is written: an ESP application image for this chip (header chip id) and this firmware family (`zrh-donglem…`, `zrh-slzb06…`): a Thread BR image or another family is refused (`unsupported`, the upload aborted, the slot untouched) |
-| `firmware/end` | — | `version`, `target`: the image is selected for the next boot (`hub/reboot` starts it). Checked first: the size, the upload's SHA-256, then the whole image in flash (`esp_ota_end`: header, chip, segments, appended SHA-256) |
+| `firmware/end` | — | `version`, `target`, `authenticity`: the image is selected for the next boot (`hub/reboot` starts it); `firmware/status` `ready_authenticity`, `ready_release`, `trust` {`release_keys`}. Checked first: the size, the upload's SHA-256, then the whole image in flash (`esp_ota_end`: header, chip, segments, appended SHA-256) |
 | `firmware/abort` | — | — |
 
 **The Thread BR board** (the safeboot layout, [safeboot.md](safeboot.md))
@@ -3904,7 +3918,7 @@ Its `firmware/*`:
 
 | Type | Parameters | Result |
 |---|---|---|
-| `firmware/status` | — | `method` (`safeboot`), `running` (`app`), `version` (`tbr-hub-0.5.0`), `trial` (as above), `board` (`thread-br-s3-hub-4mb-opi` …), `safeboot` (the updater's version), `last_good` (the last release that confirmed itself, which the updater reinstalls after one that never does), `last_update` (the outcome of the last request, as the hub found it at its next boot), `upload_url` (`/upload`), `status_url` (`/status`), `offline_s` (90: how long a client should expect the hub away); also in `hub/system` `firmware` |
+| `firmware/status` | — | `method` (`safeboot`), `running` (`app`), `version` (`tbr-hub-0.5.0`), `trial` (as above), `board` (`thread-br-s3-hub-4mb-opi` …), `safeboot` (the updater's version), `trust` {`release_keys` (this image's), `updater_keys` (the updater's, from its trust marker), `updater`: `keyed`, `keyless` (installs releases unchecked: reflash it over USB) or `other_keys` (none of this image's keys: a rotation it predates), `reflash`}, `last_good` (the last release that confirmed itself, which the updater reinstalls after one that never does), `last_update` (the outcome of the last request, as the hub found it at its next boot), `upload_url` (`/upload`), `status_url` (`/status`), `offline_s` (90: how long a client should expect the hub away); also in `hub/system` `firmware` |
 | `firmware/safeboot` | `for`: `upload` (default), `online` (with `tag`, a `hub-v…` release; none: the newest) or `idle` | `rebooting`, `safeboot` (what the updater will do), `offline_s`, `upload_url`, `status_url`. The request goes into NVS (`sb/req`), the updater is selected and the hub restarts a second later. `busy` while an NCP update runs; `unsupported` without the updater (the 0.4.x tables) |
 | `firmware/begin`, `chunk`, `end`, `abort` | — | `unsupported`, naming `firmware/safeboot` |
 

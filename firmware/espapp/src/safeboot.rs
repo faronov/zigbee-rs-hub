@@ -101,6 +101,17 @@ fn safeboot_version() -> Option<String> {
     ota::app_in(factory()).map(|(_, v)| v)
 }
 
+/// The release keys of this image and of the updater (its trust marker,
+/// docs/release-signing.md): whether the updater checks signatures.
+fn trust() -> J {
+    static T: OnceLock<J> = OnceLock::new();
+    T.get_or_init(|| {
+        let marker = ota::trust_in(factory()).and_then(|b| hub_update::release::parse_trust_marker(&b));
+        hub_app::provenance::updater_trust(marker, &hub_update::release::release_keys())
+    })
+    .clone()
+}
+
 fn sb() -> Option<EspNvs<NvsDefault>> {
     let p = (HOST.get()?.nvs)()?;
     EspNvs::new(p, nvs::SB, true).map_err(|e| warn!("NVS {}: {e}", nvs::SB)).ok()
@@ -422,6 +433,7 @@ pub fn status() -> J {
         "trial": ota::trial(true).as_str(),
         "board": board(),
         "safeboot": safeboot_version(),
+        "trust": trust(),
         "last_good": good.map(|g| g.version),
         "last_update": last,
         "upload_url": handoff::http::UPLOAD,

@@ -50,8 +50,9 @@ fn upload(mut req: Req<'_, '_>) -> Res {
         s.total = size;
         s.done = 0;
         s.release = None;
-        s.signature = None;
-        s.set(Phase::Writing, "receiving an upload");
+        // A local upload: the API token authorized it, no release statement vouches for it.
+        s.signature = Some("unauthenticated");
+        s.set(Phase::Writing, "receiving an upload (unauthenticated: not a signed release)");
     }
     info!("upload of {size} B");
     let mut w = Writer::new(Some(size), sha);
@@ -164,7 +165,7 @@ pub fn start(token: Option<String>) -> Option<EspHttpServer<'static>> {
                 return error(req, 503, "unavailable", crate::install::NO_TRUST);
             }
             let board = ST.lock().unwrap().board.clone();
-            crate::install::start(crate::install::Job { tag, board, expect: None }, "asked by a client");
+            crate::install::start(crate::install::Job { tag, board, expect: None, from: None }, "asked by a client");
             reply(req, 202, "{\"started\":true}")
         })?;
         Ok(())

@@ -53,6 +53,7 @@ pub mod paths;
 pub mod health;
 pub mod inbound;
 pub mod platform;
+pub mod provenance;
 #[cfg(feature = "remote-radio")]
 pub mod radio;
 pub mod registry;

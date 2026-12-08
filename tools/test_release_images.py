@@ -525,3 +525,83 @@ class ElfTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TrustTests(unittest.TestCase):
+    """The release keys of keys/ in the manifest and in every updater's trust marker
+    (hub_update::release::TRUST_MARKER), with throwaway keys made here."""
+
+    @staticmethod
+    def image(keys):
+        img = bytearray(b"\xe9" + bytes(0x200))
+        marker = bytearray(release_images.TRUST_MAGIC + bytes(4) + bytes(64))
+        for slot, k in enumerate(keys):
+            if k:
+                marker[12] |= 1 << slot
+                marker[16 + 32 * slot:48 + 32 * slot] = k
+        img[release_images.TRUST_OFFSET:release_images.TRUST_OFFSET + len(marker)] = marker
+        return bytes(img)
+
+    def keys_dir(self, *raw):
+        import base64
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        (root / "keys").mkdir()
+        for name, k in zip(release_images.KEY_FILES, raw):
+            if k:
+                der = release_images.SPKI_ED25519 + k
+                (root / name).write_text("-----BEGIN PUBLIC KEY-----\n" + base64.b64encode(der).decode() + "\n-----END PUBLIC KEY-----\n")
+        return root
+
+    def test_the_updater_carries_the_keys_of_keys_dir(self):
+        cur, nxt = bytes(range(32)), bytes(range(32, 64))
+        keys = release_images.release_keys(self.keys_dir(cur, nxt))
+        self.assertEqual(keys, [cur, nxt])
+        release_images.check_trust("u.bin", self.image([cur, nxt]), keys)
+        # Keyless (keys/ empty): a marker without keys is still required.
+        none = release_images.release_keys(self.keys_dir())
+        self.assertEqual(none, [None, None])
+        release_images.check_trust("u.bin", self.image([None, None]), none)
+        for img, want in [(self.image([cur, None]), keys), (self.image([None, None]), keys),
+                          (b"\xe9" + bytes(0x200), none), (self.image([cur, nxt]), none)]:
+            with self.subTest(want=want), self.assertRaises(release_images.ReleaseError):
+                release_images.check_trust("u.bin", img, want)
+
+    def test_a_key_file_of_another_type_is_refused(self):
+        root = self.keys_dir()
+        (root / release_images.KEY_FILES[0]).write_text("-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n")
+        with self.assertRaises(release_images.ReleaseError):
+            release_images.release_keys(root)
+
+    def test_channels(self):
+        self.assertEqual([release_images.channel(v) for v in ("0.6.0", "0.6.0-rc.1", "0.6.0-beta.2", "0.6.0-dev.3", "0.6.0-dev")],
+                         ["stable", "prerelease", "prerelease", "dev", "dev"])
+
+
+class AddLinuxTests(unittest.TestCase):
+    def test_the_binaries_join_the_manifest_and_the_sums(self):
+        import hashlib
+        import json
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        out, linux = root / "dist", root / "linux"
+        out.mkdir()
+        linux.mkdir()
+        (out / "release-manifest.json").write_text(json.dumps({"version": "0.6.0", "extra_files": [], "boards": []}))
+        (out / "a.bin").write_bytes(b"a")
+        (out / "compat-passport.json").write_text("{}")
+        for arch in ("x86_64", "aarch64", "armv7", "mipsel"):
+            (linux / f"zigbee-rs-hub-{arch}").write_bytes(arch.encode())
+        self.assertEqual(release_images.add_linux(out, linux, "0.6.0"), ["x86_64", "aarch64", "armv7", "mipsel"])
+        m = json.loads((out / "release-manifest.json").read_text())
+        names = [f["name"] for f in m["extra_files"]]
+        self.assertIn("zigbee-rs-hub-0.6.0-linux-mipsel", names)
+        # The passport, made after the manifest, is listed too: the signature covers it.
+        passport = next(f for f in m["extra_files"] if f["name"] == "compat-passport.json")
+        self.assertEqual(passport["sha256"], hashlib.sha256(b"{}").hexdigest())
+        sums = dict(reversed(l.split("  ")) for l in (out / "SHA256SUMS").read_text().splitlines())
+        self.assertEqual(sums["zigbee-rs-hub-0.6.0-linux-armv7"], hashlib.sha256(b"armv7").hexdigest())
+        self.assertEqual(sums["release-manifest.json"], hashlib.sha256((out / "release-manifest.json").read_bytes()).hexdigest())
+        (linux / "zigbee-rs-hub-armv7").unlink()
+        with self.assertRaises(release_images.ReleaseError):
+            release_images.add_linux(out, linux, "0.6.0")

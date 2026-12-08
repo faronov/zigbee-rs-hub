@@ -56,24 +56,35 @@ name: Hub release
 # without failing the release. The image needs only the tier-2 binaries
 # (linux); the release waits for linux-mips but needs only them too, and
 # attaches a MIPS binary only when it was built.
-# The image is pushed by a tagged run only (GITHUB_TOKEN, packages: write);
-# a new GHCR package is private until its visibility is set to public once
-# (the Home Assistant add-on pulls it anonymously).
+# The image is built and run on every platform in `docker` and pushed by a
+# tagged run only, in `docker-push` (GITHUB_TOKEN, packages: write): after
+# `sign` for a production release, from the release set's binaries checked
+# against the signed manifest, so a production tag that is not signed
+# pushes no image; a development build's after `assemble`. A new GHCR
+# package is private until its visibility is set to public once (the Home
+# Assistant add-on pulls it anonymously).
 #
-# release-manifest.json.sig (tools/sign-manifest.py: Ed25519 over the
-# manifest's bytes, which name every file's SHA-256) from the repository
-# secret RELEASE_MANIFEST_SIGNING_KEY (a PEM Ed25519 private key); the
-# updater (safeboot) verifies it with the public key compiled in
-# (keys/release-manifest-ed25519.pub.pem, read by
-# crates/hub-update/build.rs; the step checks that the two belong
-# together). Strict mode (ALLOW_UNSIGNED "0" below): a tagged release fails
-# without either: an updater is never updated in the field, so one without
-# the key would never check signatures. ALLOW_UNSIGNED "1" (until the key
-# exists): a tagged release without them only warns, and its manifest
-# (`"signature": "unsigned"`) and release notes say it is unsigned; its
-# updater reports releases `unchecked` until it is reflashed over USB. A
-# release is signed whenever the secret exists. Dry runs only warn and
-# never sign (keys/README.md).
+# Signing (docs/release-signing.md). Channels by the tag's pre-release
+# part: hub-vX.Y.Z (stable) and hub-vX.Y.Z-rc.N (any suffix but dev:
+# prerelease) are production releases; hub-vX.Y.Z-dev.N is a development
+# build. A production tag **fails closed**: keys/release-manifest-ed25519.pub.pem
+# (the current release key; -2.pub.pem the next one, both compiled into
+# every image by crates/hub-update/build.rs and checked in every updater's
+# trust marker by release-images.py) must be committed, and the job `sign`
+# must sign: it runs in the protected environment `release-signing`
+# (required reviewer), the only place the environment secret
+# RELEASE_MANIFEST_SIGNING_KEY (a PEM Ed25519 private key) exists, and
+# signs nothing but this tag's release set: release-manifest.json.sig
+# (Ed25519 over the manifest's bytes, which name every file's SHA-256,
+# the Linux binaries' too) and image-signatures.json (one signed statement
+# per file, for the hub's updaters that take uploads; tools/sign-manifest.py).
+# It verifies both with the committed keys, and `publish` verifies them
+# again before anything is published. A development build is never signed:
+# published as a GitHub pre-release titled "development build, unsigned",
+# its manifest marked `"signature": "unsigned"`, `"channel": "dev"`; no
+# consumer offers it as an update. Dry runs sign a copy of the release set
+# with a throwaway key made in the job (a rehearsal of the tools; never
+# published), not with the release key.
 #
 # Dongle Max assets: on by default; the repository variable
 # HUB_RELEASE_DONGLEM=false leaves them out of a tagged release (the
@@ -124,6 +135,8 @@ on:
             - tools/make-app-image.sh
             - tools/make-otadata.py
             - tools/sign-manifest.py
+            - tools/test_sign_manifest.py
+            - keys/**
             - tools/make-partition-table.sh
             - firmware/*/Cargo.toml
             - firmware/linux/Dockerfile
@@ -157,12 +170,6 @@ env:
     # Release builds (firmware/espapp/build.rs): their crash reports name the
     # release's ELF archive. Not for dry runs, whose ELFs are not published.
     ZRH_RELEASE: ${{ github.event_name == 'push' && '1' || '0' }}
-    # "1": a tagged release without the release signing key (the committed
-    # keys/release-manifest-ed25519.pub.pem, the secret
-    # RELEASE_MANIFEST_SIGNING_KEY) is published unsigned, with warnings and
-    # the unsigned marker in its manifest and notes. "0": strict, it fails.
-    # Set "0" once the key exists (keys/README.md).
-    ALLOW_UNSIGNED: "1"
 
 jobs:
     build:
@@ -178,6 +185,8 @@ jobs:
             version: ${{ steps.meta.outputs.version }}
             dry_run: ${{ steps.meta.outputs.dry_run }}
             prerelease: ${{ steps.meta.outputs.prerelease }}
+            channel: ${{ steps.meta.outputs.channel }}
+            signed: ${{ steps.meta.outputs.signed }}
             prev: ${{ steps.notes.outputs.prev }}
         steps:
             - uses: actions/checkout@v4
@@ -189,7 +198,6 @@ jobs:
                   GH_TOKEN: ${{ github.token }}
                   DONGLEM_VAR: ${{ vars.HUB_RELEASE_DONGLEM }}
                   DONGLEM_INPUT: ${{ inputs.donglem }}
-                  HAS_SIGNING_KEY: ${{ secrets.RELEASE_MANIFEST_SIGNING_KEY != '' }}
               run: |
                   set -euo pipefail
                   cargo_version() { sed -n 's/^version = "\(.*\)"$/\1/p' "$1" | head -1; }
@@ -222,22 +230,21 @@ jobs:
                   # zrh-pr2 is tbr-hub with its own app version (firmware/hub/sdkconfig.pr2).
                   grep -qx "CONFIG_APP_PROJECT_VER=\"zrh-pr2-$version\"" firmware/hub/sdkconfig.pr2 \
                     || { echo "::error::firmware/hub/sdkconfig.pr2 CONFIG_APP_PROJECT_VER is not zrh-pr2-$version"; exit 1; }
-                  # The updater (zrh-safeboot) is never updated in the field: one built without the release
-                  # key installs unchecked releases until it is reflashed over USB (keys/README.md).
-                  # ALLOW_UNSIGNED=1 publishes such a release with warnings; 0 fails it.
-                  unsigned() {
-                    if [ "$dry_run" = false ] && [ "$ALLOW_UNSIGNED" = 1 ]; then
-                      echo "::warning::$1; ALLOW_UNSIGNED=1: released unsigned (keys/README.md)"
-                    else
-                      fail "$1"
-                    fi
-                  }
-                  [ -f keys/release-manifest-ed25519.pub.pem ] \
-                    || unsigned "keys/release-manifest-ed25519.pub.pem is not committed: this release's updater never checks release signatures"
+                  # Channel (docs/release-signing.md): -dev.N is a development build, never signed; any
+                  # other tag is a production release and fails closed without the release key. The
+                  # updater (zrh-safeboot) is never updated in the field: one built without the key would
+                  # install releases unchecked until it is reflashed over USB.
+                  pre="${version#*-}"; [ "$pre" = "$version" ] && pre=""
+                  if [ -z "$pre" ]; then channel=stable
+                  elif [[ "${pre%%.*}" == dev* ]]; then channel=dev
+                  else channel=prerelease; fi
                   signed=false
-                  if [ "$dry_run" = false ]; then
-                    if [ "$HAS_SIGNING_KEY" = true ]; then signed=true
-                    else unsigned "RELEASE_MANIFEST_SIGNING_KEY is not set: release-manifest.json is unsigned"; fi
+                  if [ "$channel" = dev ]; then
+                    echo "::notice::$tag is a development build: published unsigned, as a pre-release marked so"
+                  elif [ -f keys/release-manifest-ed25519.pub.pem ]; then
+                    [ "$dry_run" = false ] && signed=true
+                  else
+                    fail "keys/release-manifest-ed25519.pub.pem is not committed: a $channel release must be signed and its updaters must check signatures (docs/release-signing.md); only a -dev.N tag is published unsigned"
                   fi
                   [ "$(cargo_version firmware/linux/Cargo.toml)" = "$version" ] \
                     || { echo "::error::$tag but firmware/linux/Cargo.toml has $(cargo_version firmware/linux/Cargo.toml)"; exit 1; }
@@ -274,6 +281,7 @@ jobs:
                     echo "version=$version"
                     echo "tag=$tag"
                     echo "dry_run=$dry_run"
+                    echo "channel=$channel"
                     echo "signed=$signed"
                     echo "donglem=$donglem"
                     echo "boards=$([ "$donglem" = true ] && echo all || echo tbr)"
@@ -446,25 +454,6 @@ jobs:
                     --out dist/compat-passport.json --markdown target/passport.md
                   (cd dist && sha256sum compat-passport.json >>SHA256SUMS)
                   cat target/passport.md >>"$GITHUB_STEP_SUMMARY"
-            # A tagged release with the secret (without it the meta step failed it or, ALLOW_UNSIGNED=1,
-            # marked it unsigned).
-            - name: Sign the release manifest
-              if: steps.meta.outputs.signed == 'true'
-              env:
-                  RELEASE_MANIFEST_SIGNING_KEY: ${{ secrets.RELEASE_MANIFEST_SIGNING_KEY }}
-              run: |
-                  set -euo pipefail
-                  pub=keys/release-manifest-ed25519.pub.pem
-                  key="$RUNNER_TEMP/manifest-key.pem"
-                  (umask 077 && printf '%s\n' "$RELEASE_MANIFEST_SIGNING_KEY" >"$key")
-                  trap 'rm -f "$key"' EXIT
-                  python3 tools/sign-manifest.py --key "$key" --manifest dist/release-manifest.json --sums dist/SHA256SUMS
-                  if [ -f "$pub" ]; then
-                    # The images of this release check signatures with this key: the secret must be its pair.
-                    python3 tools/sign-manifest.py --verify --pubkey "$pub" --manifest dist/release-manifest.json
-                  else
-                    echo "::warning::$pub is not committed: this release is signed, but its hub images do not check signatures (keys/README.md)"
-                  fi
             - name: Release notes
               id: notes
               env:
@@ -536,13 +525,12 @@ jobs:
                   path: linux/
                   if-no-files-found: error
 
+    # The container image, built and run on each platform; never pushed here
+    # (docker-push, after the signature).
     docker:
-        name: Container image${{ github.event_name != 'push' && ' (dry run, not pushed)' || '' }}
+        name: Container image (built and run${{ github.event_name != 'push' && ', dry run' || '' }})
         needs: [build, linux]
         runs-on: ubuntu-latest
-        permissions:
-            contents: read
-            packages: write
         steps:
             - uses: actions/checkout@v4
             # The image's three binaries (linux); no MIPS image.
@@ -560,25 +548,6 @@ jobs:
                   ls -lR image
             - uses: docker/setup-qemu-action@v3
             - uses: docker/setup-buildx-action@v3
-            - name: Tags
-              id: tags
-              env:
-                  VERSION: ${{ needs.build.outputs.version }}
-                  PRERELEASE: ${{ needs.build.outputs.prerelease }}
-              run: |
-                  image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/zigbee-rs-hub
-                  tags="$image:$VERSION"
-                  [ "$PRERELEASE" = true ] || tags="$tags,$image:latest"
-                  echo "tags=$tags" >>"$GITHUB_OUTPUT"
-                  echo "image=$image" >>"$GITHUB_OUTPUT"
-            - uses: docker/login-action@v3
-              if: needs.build.outputs.dry_run == 'false'
-              with:
-                  registry: ghcr.io
-                  username: ${{ github.actor }}
-                  password: ${{ secrets.GITHUB_TOKEN }}
-            # Each platform's image is built and run before anything is
-            # pushed; the push below builds from the same cache.
             - name: The image runs (amd64 and, under QEMU, arm64 and arm/v7)
               env:
                   VERSION: ${{ needs.build.outputs.version }}
@@ -594,24 +563,102 @@ jobs:
                   file: firmware/linux/Dockerfile
                   platforms: linux/amd64,linux/arm64,linux/arm/v7
                   build-args: VERSION=${{ needs.build.outputs.version }}
-                  tags: ${{ steps.tags.outputs.tags }}
-                  push: ${{ needs.build.outputs.dry_run == 'false' }}
+                  push: false
                   provenance: false
 
-    publish:
-        name: Publish
-        # After the container image (pushed only once it ran) and after
-        # linux-mips, whatever its result: its binaries go in when they were
-        # built.
-        needs: [build, linux, linux-mips, docker]
+    # The registry push: a tagged run only, after `sign` for a production
+    # release (a development build, never signed, after `assemble`), from the
+    # release set's own Linux binaries, verified first: a production tag
+    # whose signing failed or was refused pushes no image, so the Home
+    # Assistant add-on never gets one.
+    docker-push:
+        name: Container image push
+        needs: [build, assemble, sign, docker]
         if: >-
-            ${{ !cancelled() && github.event_name == 'push' && needs.build.result == 'success'
-            && needs.linux.result == 'success' && needs.docker.result == 'success'
-            && needs.build.outputs.dry_run == 'false' }}
+            ${{ !cancelled() && github.event_name == 'push' && needs.build.outputs.dry_run == 'false'
+            && needs.assemble.result == 'success' && needs.docker.result == 'success'
+            && (needs.sign.result == 'success' || (needs.sign.result == 'skipped' && needs.build.outputs.channel == 'dev')) }}
         runs-on: ubuntu-latest
         permissions:
-            contents: write
+            contents: read
+            packages: write
         steps:
+            - uses: actions/checkout@v4
+            - uses: actions/download-artifact@v4
+              with:
+                  name: hub-release-set
+            - uses: actions/download-artifact@v4
+              if: needs.build.outputs.channel != 'dev'
+              with:
+                  name: hub-release-signature
+                  path: dist
+            - name: The release set's binaries, verified
+              env:
+                  CHANNEL: ${{ needs.build.outputs.channel }}
+                  VERSION: ${{ needs.build.outputs.version }}
+              run: |
+                  set -euo pipefail
+                  m=dist/release-manifest.json
+                  test "$(jq -r .tag "$m")" = "$GITHUB_REF_NAME"
+                  if [ "$CHANNEL" = dev ]; then
+                    test "$(jq -r .signature "$m")" = unsigned
+                  else
+                    args=()
+                    for pub in keys/release-manifest-ed25519.pub.pem keys/release-manifest-ed25519-2.pub.pem; do
+                      [ -f "$pub" ] && args+=(--pubkey "$pub")
+                    done
+                    [ "${#args[@]}" -gt 0 ] || { echo "::error::no committed release key"; exit 1; }
+                    python3 tools/sign-manifest.py --verify "${args[@]}" --manifest "$m" --require-images
+                  fi
+                  (cd dist && sha256sum -c --quiet SHA256SUMS)
+                  for p in amd64:x86_64 arm64:aarch64 armv7:armv7; do
+                    f="zigbee-rs-hub-$VERSION-linux-${p#*:}"
+                    # The manifest (signed for a production release) names this file and its SHA-256.
+                    test "$(jq -r --arg f "$f" '.extra_files[] | select(.name == $f) | .sha256' "$m")" = "$(sha256sum "dist/$f" | cut -d' ' -f1)"
+                    install -D -m 755 "dist/$f" "image/bin/${p%%:*}/zigbee-rs-hub"
+                  done
+                  ls -lR image
+            - uses: docker/setup-qemu-action@v3
+            - uses: docker/setup-buildx-action@v3
+            - name: Tags
+              id: tags
+              env:
+                  VERSION: ${{ needs.build.outputs.version }}
+                  PRERELEASE: ${{ needs.build.outputs.prerelease }}
+              run: |
+                  image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/zigbee-rs-hub
+                  tags="$image:$VERSION"
+                  [ "$PRERELEASE" = true ] || tags="$tags,$image:latest"
+                  echo "tags=$tags" >>"$GITHUB_OUTPUT"
+                  echo "image=$image" >>"$GITHUB_OUTPUT"
+            - uses: docker/login-action@v3
+              with:
+                  registry: ghcr.io
+                  username: ${{ github.actor }}
+                  password: ${{ secrets.GITHUB_TOKEN }}
+            - uses: docker/build-push-action@v6
+              with:
+                  context: image
+                  file: firmware/linux/Dockerfile
+                  platforms: linux/amd64,linux/arm64,linux/arm/v7
+                  build-args: VERSION=${{ needs.build.outputs.version }}
+                  tags: ${{ steps.tags.outputs.tags }}
+                  push: true
+                  provenance: false
+
+    # The release set: the build's images, manifest and notes with the Linux
+    # binaries (linux; linux-mips when it built) and the compatibility
+    # passport, so that the manifest's signature and the image statements
+    # cover them too. No secret here. A
+    # dry run rehearses the signing on a copy with a throwaway key made in
+    # this job (never the release key, never published).
+    assemble:
+        name: Release set${{ github.event_name != 'push' && ' (dry run, signing rehearsal)' || '' }}
+        needs: [build, linux, linux-mips]
+        if: ${{ !cancelled() && needs.build.result == 'success' && needs.linux.result == 'success' }}
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v4
             - uses: actions/download-artifact@v4
               with:
                   name: hub-release
@@ -620,31 +667,172 @@ jobs:
                   pattern: linux-*
                   merge-multiple: true
                   path: linux
-            - name: Linux binaries into the release, with their checksums
+            # The compatibility passport (build job, made from the manifest) joins them: the signature covers it.
+            - name: Linux binaries and the compatibility passport into the manifest and SHA256SUMS
               env:
                   VERSION: ${{ needs.build.outputs.version }}
               run: |
                   set -euo pipefail
-                  for arch in x86_64 aarch64 armv7; do
-                    test -f "linux/zigbee-rs-hub-$arch" || { echo "::error::no $arch binary"; exit 1; }
-                  done
                   for arch in mips mipsel; do
                     test -f "linux/zigbee-rs-hub-$arch" || echo "::warning::no $arch binary (linux-mips failed): released without it"
                   done
-                  for f in linux/zigbee-rs-hub-*; do
-                    arch=${f#linux/zigbee-rs-hub-}
-                    install -m 755 "$f" "dist/zigbee-rs-hub-$VERSION-linux-$arch"
+                  python3 tools/release-images.py --add-linux linux --version "$VERSION" --out dist
+                  (cd dist && sha256sum -c SHA256SUMS)
+            - name: Signing rehearsal (dry run, throwaway key)
+              if: needs.build.outputs.dry_run == 'true'
+              run: |
+                  set -euo pipefail
+                  r="$RUNNER_TEMP/rehearsal"
+                  mkdir -p "$r"
+                  cp dist/release-manifest.json "$r/"
+                  openssl genpkey -algorithm ed25519 -out "$r/throwaway.pem"
+                  openssl pkey -in "$r/throwaway.pem" -pubout -out "$r/throwaway.pub.pem"
+                  python3 tools/sign-manifest.py --key "$r/throwaway.pem" --manifest "$r/release-manifest.json" --images
+                  python3 tools/sign-manifest.py --verify --pubkey "$r/throwaway.pub.pem" --manifest "$r/release-manifest.json" --require-images
+                  # The committed keys must not verify a throwaway signature.
+                  for pub in keys/release-manifest-ed25519.pub.pem keys/release-manifest-ed25519-2.pub.pem; do
+                    [ -f "$pub" ] || continue
+                    if python3 tools/sign-manifest.py --verify --pubkey "$pub" --manifest "$r/release-manifest.json" 2>/dev/null; then
+                      echo "::error::$pub verifies a throwaway key's signature"; exit 1
+                    fi
                   done
-                  (cd dist && sha256sum zigbee-rs-hub-*-linux-*) >>dist/SHA256SUMS
+                  rm -rf "$r"
+                  test ! -e dist/release-manifest.json.sig && test ! -e dist/image-signatures.json
+            - uses: actions/upload-artifact@v4
+              with:
+                  name: hub-release-set
+                  path: |
+                      dist/
+                      notes.md
+                  if-no-files-found: error
+
+    # The only job with the release key: the environment secret
+    # RELEASE_MANIFEST_SIGNING_KEY of the protected environment
+    # `release-signing` (a required reviewer approves each run; deployment
+    # branches and tags: hub-v* tags only). Signs this tag's release set,
+    # nothing else, and verifies the result with the committed keys.
+    sign:
+        name: Sign (environment release-signing)
+        needs: [build, assemble]
+        if: ${{ !cancelled() && needs.assemble.result == 'success' && needs.build.outputs.signed == 'true' }}
+        runs-on: ubuntu-latest
+        environment: release-signing
+        permissions:
+            contents: read
+            actions: read
+        steps:
+            # GitHub creates a missing environment on first use, unprotected: refuse to sign there.
+            - name: The environment release-signing has a required reviewer
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  set -euo pipefail
+                  rules=$(gh api "repos/$GITHUB_REPOSITORY/environments/release-signing" --jq '[.protection_rules[]?.type] | join(",")')
+                  echo "protection rules: ${rules:-none}"
+                  [[ ",$rules," == *,required_reviewers,* ]] \
+                    || { echo "::error::the environment release-signing has no required reviewer (docs/release-signing.md, checklist)"; exit 1; }
+            - uses: actions/checkout@v4
+            - uses: actions/download-artifact@v4
+              with:
+                  name: hub-release-set
+            - name: The release set is this tag's, not yet signed
+              run: |
+                  set -euo pipefail
+                  m=dist/release-manifest.json
+                  test "$(jq -r .tag "$m")" = "$GITHUB_REF_NAME"
+                  test "$(jq -r .commit "$m")" = "$GITHUB_SHA"
+                  test "$(jq -r '.signature // "none"' "$m")" = none
+                  test "$(jq -r .channel "$m")" != dev
+                  test ! -e dist/release-manifest.json.sig && test ! -e dist/image-signatures.json
+                  (cd dist && sha256sum -c SHA256SUMS)
+            - name: Sign the manifest and the image statements
+              env:
+                  RELEASE_MANIFEST_SIGNING_KEY: ${{ secrets.RELEASE_MANIFEST_SIGNING_KEY }}
+              run: |
+                  set -euo pipefail
+                  if [ -z "$RELEASE_MANIFEST_SIGNING_KEY" ]; then
+                    echo "::error::RELEASE_MANIFEST_SIGNING_KEY is not set in the environment release-signing: a production release fails closed (docs/release-signing.md)"
+                    exit 1
+                  fi
+                  key="$RUNNER_TEMP/release-key.pem"
+                  (umask 077 && printf '%s\n' "$RELEASE_MANIFEST_SIGNING_KEY" >"$key")
+                  trap 'rm -f "$key"' EXIT
+                  python3 tools/sign-manifest.py --key "$key" --manifest dist/release-manifest.json --images --sums dist/SHA256SUMS
+            - name: Verify with the committed keys (the images' anchors)
+              run: |
+                  set -euo pipefail
+                  args=()
+                  for pub in keys/release-manifest-ed25519.pub.pem keys/release-manifest-ed25519-2.pub.pem; do
+                    [ -f "$pub" ] && args+=(--pubkey "$pub")
+                  done
+                  python3 tools/sign-manifest.py --verify "${args[@]}" --manifest dist/release-manifest.json --require-images
+                  (cd dist && sha256sum -c SHA256SUMS)
+            - uses: actions/upload-artifact@v4
+              with:
+                  name: hub-release-signature
+                  path: |
+                      dist/release-manifest.json.sig
+                      dist/image-signatures.json
+                      dist/SHA256SUMS
+                  if-no-files-found: error
+
+    publish:
+        name: Publish
+        # After the container image (pushed only once it ran and, for a
+        # production release, once the release set was signed), the release
+        # set (with the Linux binaries) and, for a production release, its
+        # signature; a development build has none.
+        needs: [build, assemble, sign, docker-push]
+        if: >-
+            ${{ !cancelled() && github.event_name == 'push' && needs.build.result == 'success'
+            && needs.assemble.result == 'success' && needs['docker-push'].result == 'success'
+            && needs.build.outputs.dry_run == 'false'
+            && (needs.sign.result == 'success' || (needs.sign.result == 'skipped' && needs.build.outputs.channel == 'dev')) }}
+        runs-on: ubuntu-latest
+        permissions:
+            contents: write
+        steps:
+            - uses: actions/checkout@v4
+            - uses: actions/download-artifact@v4
+              with:
+                  name: hub-release-set
+            - uses: actions/download-artifact@v4
+              if: needs.build.outputs.channel != 'dev'
+              with:
+                  name: hub-release-signature
+                  path: dist
+            # Fail closed: a production release is published only with a signature the committed keys
+            # verify; a development build only unsigned and marked so.
+            - name: Verify the release before publishing
+              env:
+                  CHANNEL: ${{ needs.build.outputs.channel }}
+              run: |
+                  set -euo pipefail
+                  m=dist/release-manifest.json
+                  test "$(jq -r .tag "$m")" = "$GITHUB_REF_NAME"
+                  if [ "$CHANNEL" = dev ]; then
+                    test "$(jq -r .signature "$m")" = unsigned
+                    test ! -e dist/release-manifest.json.sig && test ! -e dist/image-signatures.json
+                  else
+                    args=()
+                    for pub in keys/release-manifest-ed25519.pub.pem keys/release-manifest-ed25519-2.pub.pem; do
+                      [ -f "$pub" ] && args+=(--pubkey "$pub")
+                    done
+                    [ "${#args[@]}" -gt 0 ] || { echo "::error::no committed release key"; exit 1; }
+                    python3 tools/sign-manifest.py --verify "${args[@]}" --manifest "$m" --require-images
+                  fi
                   (cd dist && sha256sum -c SHA256SUMS)
             - name: Publish
               env:
                   GH_TOKEN: ${{ github.token }}
                   PRERELEASE: ${{ needs.build.outputs.prerelease }}
+                  CHANNEL: ${{ needs.build.outputs.channel }}
                   PREV: ${{ needs.build.outputs.prev }}
               run: |
                   set -euo pipefail
-                  args=(-R "$GITHUB_REPOSITORY" --verify-tag --title "zigbee-rs hub ${{ needs.build.outputs.version }}" --notes-file notes.md --generate-notes)
+                  title="zigbee-rs hub ${{ needs.build.outputs.version }}"
+                  [ "$CHANNEL" = dev ] && title="$title (development build, unsigned)"
+                  args=(-R "$GITHUB_REPOSITORY" --verify-tag --title "$title" --notes-file notes.md --generate-notes)
                   [ -n "$PREV" ] && args+=(--notes-start-tag "$PREV")
                   [ "$PRERELEASE" = true ] && args+=(--prerelease)
                   gh release create "$GITHUB_REF_NAME" "${args[@]}" dist/*

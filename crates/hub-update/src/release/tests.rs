@@ -105,6 +105,7 @@ fn spec(current: Option<&str>) -> Spec<'_> {
         board: "thread-br-h2-ncp",
         current,
         tag: None,
+        floor: &[],
     }
 }
 
@@ -265,6 +266,25 @@ fn versions() {
     assert!(newer("0.1.4-rc.1", "0.1.4-rc.2"));
     assert!(!newer("0.1.5", "0.1.5"));
     assert!(!newer("unknown", "0.1.5"));
+    // Pre-releases of one version by SemVer precedence: numeric identifiers numerically.
+    assert!(newer("0.7.0-rc.9", "0.7.0-rc.10"));
+    assert!(!newer("0.7.0-rc.10", "0.7.0-rc.9"));
+    assert!(newer("0.7.0-dev.9", "0.7.0-dev.10"));
+    assert!(!newer("0.7.0-dev.10", "0.7.0-dev.9"));
+    // Alphanumeric identifiers in ASCII order (dev before rc), numeric before alphanumeric,
+    // more identifiers after a shorter equal prefix.
+    assert!(newer("0.7.0-dev.10", "0.7.0-rc.1"));
+    assert!(!newer("0.7.0-rc.1", "0.7.0-dev.10"));
+    assert!(newer("0.7.0-1", "0.7.0-alpha"));
+    assert!(newer("0.7.0-rc", "0.7.0-rc.1"));
+    assert!(newer("0.7.0-rc.09", "0.7.0-rc.10"));
+    assert!(!newer("0.7.0-rc.010", "0.7.0-rc.10"));
+    // The rollback floor follows it: rc.9 is older than an installed rc.10.
+    assert_eq!(
+        older_than("0.7.0-rc.9", &["0.7.0-rc.10"]),
+        Some("0.7.0-rc.10")
+    );
+    assert_eq!(older_than("0.7.0-rc.10", &["0.7.0-rc.9"]), None);
 }
 
 /// A manifest signed by tools/sign-manifest.py (OpenSSL, a throwaway key)
@@ -361,6 +381,61 @@ fn the_direct_check_uses_the_download_urls_only() {
         .unwrap_err()
         .contains("names \"ncp-v0.1.6\"")
     );
+}
+
+/// Anti-rollback: the newest release is never older than the installed or the last good one; a tag
+/// asked for (an explicit downgrade) is not held to them.
+#[test]
+fn the_newest_release_older_than_the_installed_one_is_refused() {
+    let kp = key();
+    let pk: [u8; 32] = *kp.pk;
+    let base = "https://github.com/faronov/zigbee-rs/releases";
+    // A validly signed old release that GitHub marks as the latest again.
+    let man = manifest("ncp-v0.1.6", "0.1.6");
+    let mut m = HashMap::new();
+    m.insert(format!("{base}/latest/download/{MANIFEST}"), man.clone());
+    m.insert(
+        format!("{base}/download/ncp-v0.1.6/{MANIFEST}"),
+        man.clone(),
+    );
+    m.insert(
+        format!("{base}/download/ncp-v0.1.6/{SIGNATURE}"),
+        sign(&kp, &man),
+    );
+    let f = Fake(m);
+    let with = |floor: &'static [&'static str]| Spec {
+        floor,
+        ..spec(None)
+    };
+    for floor in [
+        &["0.1.7"][..],
+        &["", "0.1.6", "ncp-v0.2.0-rc.1"],
+        &["zrh-safeboot-x", "tbr-hub-0.1.7"],
+    ] {
+        let e = check_direct_t(&f, &with(floor), &[pk]).unwrap_err();
+        assert!(
+            e.contains("rollback refused") && e.contains("older than"),
+            "{floor:?}: {e}"
+        );
+    }
+    // The same version (a reinstall), a newer one, floors that do not parse: installed.
+    for floor in [&["0.1.6"][..], &["0.1.5", "0.1.6-rc.2"], &["unknown"], &[]] {
+        let o = check_direct_t(&f, &with(floor), &[pk]).unwrap();
+        assert_eq!(
+            (o.tag.as_str(), o.signature),
+            ("ncp-v0.1.6", Signature::Verified(key_id(&pk)))
+        );
+    }
+    // By its tag: an explicit downgrade.
+    let t = Spec {
+        tag: Some("ncp-v0.1.6"),
+        floor: &["0.1.7"],
+        ..spec(None)
+    };
+    assert_eq!(check_direct_t(&f, &t, &[pk]).unwrap().version, "0.1.6");
+    assert_eq!(older_than("0.1.6", &["0.1.5", "0.1.7"]), Some("0.1.7"));
+    assert_eq!(older_than("garbage", &["x", "0.1.0"]), Some("0.1.0"));
+    assert_eq!(older_than("garbage", &["x"]), None);
 }
 
 #[test]

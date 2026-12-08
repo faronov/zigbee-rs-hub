@@ -25,6 +25,14 @@
 //!   at 0x10000 (large enough for the staged app);
 //! - otadata: 8 KiB.
 //!
+//! An upload may come with its release statement (`release` in
+//! `ncp/update/begin`, [`crate::provenance`]): a zigbee-rs NCP release's
+//! file for `thread-br-h2-ncp` in this part's role, signed with a release
+//! key compiled in. It is checked before the first chunk and the file's
+//! SHA-256 at the end; each staged part keeps its authenticity
+//! (`verified`, `unchecked`, `unauthenticated` without a statement) and the
+//! set is as authentic as its weakest part.
+//!
 //! The flash writes the bootloader and the partition table only when they
 //! were uploaded and the H2's flash holds something else (MD5), then the
 //! app, then otadata (the uploaded one, or blank: the H2 boots `ota_0`).
@@ -33,6 +41,7 @@
 //! writes part of a set (a bootloader without the table that went with it).
 
 use hub_core::espimage::{self, Finder, HeadBuf, Header, chip, partitions};
+use hub_update::statement::{Authenticity, Expect, Provenance};
 use serde_json::{Value as J, json};
 use sha2::{Digest, Sha256};
 
@@ -54,6 +63,14 @@ pub const NCP_PROJECT: &str = "esp32-ncp";
 pub const NCP_PRODUCT: &[u8] = b"zigbee-rs-ncp";
 /// The Thread BR board build's `SYS_GET_INFO.board`.
 pub const NCP_BOARD: &[u8] = b"esp-thread-br-zigbee-gw";
+
+/// The zigbee-rs NCP release's board id of the Thread BR board's H2.
+pub const RELEASE_BOARD: &str = "thread-br-h2-ncp";
+
+/// What a release statement of an H2 file must name.
+pub fn expect() -> Expect<'static> {
+    crate::provenance::ncp(&[RELEASE_BOARD], &["app", "bootloader", "partition_table", "otadata"])
+}
 
 /// Said when an app upload looks like a release's whole-flash image.
 pub const MERGED_HINT: &str = ": a whole-flash (merged) image? Choose the release's …-app.bin file (the web UI takes a merged \
@@ -145,6 +162,8 @@ pub struct Staged {
     pub data: Vec<u8>,
     /// Their SHA-256.
     pub sha256: [u8; 32],
+    /// Where it came from.
+    pub authenticity: Authenticity,
 }
 
 /// The staged app's description.
@@ -177,6 +196,7 @@ struct Upload {
     data: Vec<u8>,
     sha: Sha256,
     expect: Option<[u8; 32]>,
+    provenance: Provenance,
     head: HeadBuf,
     app: Option<AppInfo>,
     product: Finder<'static>,
@@ -223,13 +243,38 @@ impl Staging {
     }
 
     /// Starts the upload of `part` (`size` bytes, `expect`: its SHA-256);
-    /// `app_max`: the H2's `ota_0`. An app starts a new set.
+    /// `app_max`: the H2's `ota_0`. An app starts a new set. A local
+    /// upload: [`Staging::begin_with`] takes a release statement.
     pub fn begin(&mut self, part: Part, size: u32, expect: Option<[u8; 32]>, app_max: u32) -> Result<(), StageError> {
-        let r = self.try_begin(part, size, expect, app_max);
+        self.begin_with(part, size, expect, app_max, Provenance::LOCAL)
+    }
+
+    /// [`Staging::begin`] with the upload's checked release statement
+    /// ([`crate::provenance::from_request`] with [`expect`]): the file must
+    /// be the one it names.
+    pub fn begin_with(
+        &mut self,
+        part: Part,
+        size: u32,
+        expect: Option<[u8; 32]>,
+        app_max: u32,
+        provenance: Provenance,
+    ) -> Result<(), StageError> {
+        let r = self.try_begin(part, size, expect, app_max, provenance);
         self.dropping(r)
     }
 
-    fn try_begin(&mut self, part: Part, size: u32, expect: Option<[u8; 32]>, app_max: u32) -> Result<(), StageError> {
+    fn try_begin(
+        &mut self,
+        part: Part,
+        size: u32,
+        expect: Option<[u8; 32]>,
+        app_max: u32,
+        provenance: Provenance,
+    ) -> Result<(), StageError> {
+        if provenance.statement().is_some_and(|s| s.role != part.as_str()) {
+            return Err(refuse("verification_failed", format!("the release statement is for the {} file, not the {}", provenance.statement().map_or("", |s| s.role.as_str()), part.as_str())));
+        }
         let (min, max) = match part {
             Part::App => (espimage::HEAD_LEN as u32, app_max),
             Part::Bootloader => (24, TABLE_OFFSET),
@@ -261,6 +306,7 @@ impl Staging {
             data,
             sha: Sha256::new(),
             expect,
+            provenance,
             head: HeadBuf::default(),
             app: None,
             product: Finder::new(NCP_PRODUCT),
@@ -346,6 +392,10 @@ impl Staging {
         if up.expect.is_some_and(|e| e != sha256) {
             return Err(refuse("verification_failed", "SHA-256 of the upload differs (upload aborted)"));
         }
+        let authenticity = up
+            .provenance
+            .finish(up.size, &sha256)
+            .map_err(|e| refuse("verification_failed", format!("{e} (upload aborted)")))?;
         match part {
             Part::App => {
                 let mut app = up.app.ok_or_else(|| refuse("unsupported", "app: not an ESP image"))?;
@@ -383,7 +433,7 @@ impl Staging {
             }
             Part::Bootloader | Part::Otadata => {}
         }
-        self.parts[part.index()] = Some(Staged { part, data: up.data, sha256 });
+        self.parts[part.index()] = Some(Staged { part, data: up.data, sha256, authenticity });
         Ok(part)
     }
 
@@ -419,10 +469,13 @@ impl Staging {
         let mut parts = serde_json::Map::new();
         for p in Part::ALL {
             if let Some(s) = self.get(p) {
-                parts.insert(p.as_str().into(), json!({"size": s.data.len(), "sha256": hex(&s.sha256), "offset": p.offset()}));
+                let mut j = json!({"size": s.data.len(), "sha256": hex(&s.sha256), "offset": p.offset()});
+                crate::provenance::add(&mut j, &s.authenticity);
+                parts.insert(p.as_str().into(), j);
             }
         }
-        json!({
+        let set = crate::provenance::weakest(Part::ALL.iter().filter_map(|p| self.get(*p)).map(|s| &s.authenticity));
+        let mut out = json!({
             "kind": app.kind.as_str(),
             "fw": (app.kind == Kind::Zrhp).then_some(&app.version),
             "app_version": app.version,
@@ -432,7 +485,15 @@ impl Staging {
             "size": s.data.len(),
             "sha256": hex(&s.sha256),
             "parts": parts,
-        })
+        });
+        crate::provenance::add(&mut out, &set);
+        out
+    }
+
+    /// The staged set's authenticity (its weakest part's).
+    pub fn authenticity(&self) -> Option<Authenticity> {
+        self.get(Part::App)?;
+        Some(crate::provenance::weakest(Part::ALL.iter().filter_map(|p| self.get(*p)).map(|s| &s.authenticity)))
     }
 
     /// The regions the flash writes, in order: `(part, offset, bytes,
@@ -501,6 +562,75 @@ mod tests {
             e[12..32].fill(0);
         }
         t
+    }
+
+    /// A release statement of `data` as `part` of `board`, signed with a throwaway key of this test.
+    fn statement(part: Part, board: &str, data: &[u8]) -> (String, Vec<u8>, [u8; 32]) {
+        use base64::Engine;
+        let kp = ed25519_compact::KeyPair::from_seed(ed25519_compact::Seed::new([0x42; 32]));
+        let s = hub_update::statement::Statement {
+            repository: hub_update::release::NCP_REPO.into(),
+            tag: "ncp-v0.1.8".into(),
+            board: board.into(),
+            role: part.as_str().into(),
+            name: format!("zrhp-ncp-h2-br-0.1.8-{}.bin", part.as_str()),
+            size: data.len() as u32,
+            sha256: Sha256::digest(data).into(),
+        };
+        let sig = json!({
+            "alg": "ed25519",
+            "key_id": hex(&hub_update::release::key_id(&kp.pk)),
+            "signature": base64::engine::general_purpose::STANDARD.encode(*kp.sk.sign(s.text(), None)),
+        });
+        (s.text(), sig.to_string().into_bytes(), *kp.pk)
+    }
+
+    fn signed_upload(s: &mut Staging, part: Part, data: &[u8], stmt: &(String, Vec<u8>, [u8; 32])) -> Result<Part, StageError> {
+        let prov = Provenance::check(&stmt.0, &stmt.1, &[stmt.2], &expect(), data.len() as u32, None)
+            .map_err(|e| refuse("verification_failed", e))?;
+        s.begin_with(part, data.len() as u32, None, 0x1E_0000, prov)?;
+        for (n, c) in data.chunks(4096).enumerate() {
+            s.chunk((n * 4096) as u64, c)?;
+        }
+        s.end()
+    }
+
+    #[test]
+    fn a_release_statement_verifies_each_part_and_the_set() {
+        let mut s = Staging::default();
+        let app = br_ncp(20_000);
+        assert_eq!(signed_upload(&mut s, Part::App, &app, &statement(Part::App, RELEASE_BOARD, &app)), Ok(Part::App));
+        let j = s.image_json();
+        assert_eq!((j["authenticity"].as_str(), j["release"].as_str()), (Some("verified"), Some("ncp-v0.1.8")));
+        // A local otadata in the set: the set is only as good as it.
+        let ota = vec![0xFFu8; OTADATA_SIZE as usize];
+        assert_eq!(upload(&mut s, Part::Otadata, &ota), Ok(Part::Otadata));
+        let j = s.image_json();
+        assert_eq!(j["parts"]["app"]["authenticity"], "verified");
+        assert_eq!(j["parts"]["otadata"]["authenticity"], "unauthenticated");
+        assert_eq!(j["authenticity"], "unauthenticated");
+        assert_eq!(s.authenticity().unwrap().as_str(), "unauthenticated");
+    }
+
+    #[test]
+    fn a_statement_of_another_file_board_or_role_refuses_the_upload() {
+        let app = br_ncp(20_000);
+        // The H2 DevKit's build: refused before anything is staged.
+        assert!(signed_upload(&mut Staging::default(), Part::App, &app, &statement(Part::App, "esp32h2-devkit-ncp", &app)).is_err());
+        // The app's statement for the otadata upload.
+        let mut s = Staging::default();
+        upload(&mut s, Part::App, &app).unwrap();
+        let ota = vec![0xFFu8; OTADATA_SIZE as usize];
+        let wrong_role = statement(Part::App, RELEASE_BOARD, &ota);
+        let prov = Provenance::check(&wrong_role.0, &wrong_role.1, &[wrong_role.2], &expect(), ota.len() as u32, None).unwrap();
+        assert_eq!(s.begin_with(Part::Otadata, ota.len() as u32, None, 0x1E_0000, prov).unwrap_err().code, "verification_failed");
+        // Another image of the same size under a statement: refused at the end, nothing staged.
+        let mut s = Staging::default();
+        let mut other = app.clone();
+        other[19_999] ^= 1;
+        let e = signed_upload(&mut s, Part::App, &other, &statement(Part::App, RELEASE_BOARD, &app)).unwrap_err();
+        assert_eq!(e.code, "verification_failed");
+        assert!(s.get(Part::App).is_none());
     }
 
     #[test]

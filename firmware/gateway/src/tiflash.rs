@@ -12,7 +12,12 @@
 //!    last 88 bytes) are checked first (`Plan::check`): a CCFG that would
 //!    disable the ROM bootloader or its backdoor, or name another pin or
 //!    level than the board's (`profile::NcpLoader::TiRom`), is refused
-//!    before anything happens. The job (a thread) then backs up and keeps
+//!    before anything happens. With `release` (the image's release
+//!    statement, docs/release-signing.md: a zigbee-rs NCP release's
+//!    `ti_images` `.bin`) the statement is checked against the release
+//!    keys compiled in and its SHA-256 becomes the digest checked at the
+//!    end; the job's state says `authenticity` (`verified`; without a
+//!    statement `unauthenticated`, a local upload, still possible). The job (a thread) then backs up and keeps
 //!    any network the radio holds (`network/backup` with `keep`, refused
 //!    without one unless `force`), stores the state `flashing` (NVS
 //!    `ti_update`), borrows the UART from the backend (parked), resets the
@@ -43,6 +48,7 @@ use std::time::{Duration, Instant};
 
 use base64::Engine;
 use hub_app::backend::select::{self, AfterSwitch, BeforeFlash};
+use hub_app::provenance::{self, Authenticity};
 use hub_app::selfupdate::{LOCK, NCP_UPDATE};
 use hub_core::tibsl::{self, Bsl, CCFG_LEN, Plan, SECTOR, Writer};
 use hub_devices::hub::ApiError;
@@ -175,6 +181,9 @@ struct Opts {
     restore: bool,
 }
 
+/// The zigbee-rs NCP release's TI image ids this updater installs (`ti_images[].id`).
+const RELEASE_IMAGES: [&str; 1] = ["cc2652p7-rf-bm-2652p4i-ncp"];
+
 fn begin(req: &J) -> Result<J, ApiError> {
     let board = crate::board();
     let backdoor = board.control.ti_backdoor().ok_or_else(|| api("unsupported", "this board's radio has no TI ROM bootloader"))?;
@@ -186,7 +195,14 @@ fn begin(req: &J) -> Result<J, ApiError> {
         ));
     }
     let size = req["size"].as_u64().and_then(|n| u32::try_from(n).ok()).ok_or_else(|| api("invalid_format", "size missing"))?;
-    let expect = Check::of(req)?;
+    let announced = if req["sha256"].is_null() { None } else { Some(unhex::<32>(&req["sha256"], "sha256")?) };
+    let provenance = provenance::from_request(req, &provenance::ncp(&RELEASE_IMAGES, &["bin"]), size, announced)?;
+    // A statement's SHA-256 is the digest the end checks (the page itself sends a CRC-32).
+    let expect = match provenance.sha256() {
+        Some(h) => Check::Sha256(Sha256::new(), h),
+        None => Check::of(req)?,
+    };
+    let authenticity = provenance.expected();
     let plan = Plan { size, head: unhex::<8>(&req["head"], "head")?, ccfg: unhex::<CCFG_LEN>(&req["ccfg"], "ccfg")? };
     plan.check(backdoor).map_err(|e| api("unsupported", e.to_string()))?;
     let o = Opts { force: req["force"] == true, restore: req["restore"].as_bool().unwrap_or(true) };
@@ -198,8 +214,10 @@ fn begin(req: &J) -> Result<J, ApiError> {
         LOCK.take(NCP_UPDATE).map_err(|h| api("busy", format!("{h} is running")))?;
         *j = Job { running: true, phase: "starting", total: size, ..Job::default() };
     }
+    info!("radio: image of {size} B ({})", authenticity.text());
+    let answer_auth = provenance::json(&authenticity);
     let spawned = hub_coord::thread::spawn("radio-flash", 12 * 1024, move || {
-        let r = job(plan, expect, o);
+        let r = job(plan, expect, o, authenticity);
         *ACTIVE.lock().unwrap() = None;
         LOCK.give(NCP_UPDATE);
         let mut j = JOB.lock().unwrap();
@@ -222,7 +240,11 @@ fn begin(req: &J) -> Result<J, ApiError> {
         JOB.lock().unwrap().running = false;
         return Err(api("failed", format!("thread: {e}")));
     }
-    Ok(json!({"state": "preparing", "chunk": CHUNK}))
+    let mut r = json!({"state": "preparing", "chunk": CHUNK});
+    if let (J::Object(o), J::Object(a)) = (&mut r, answer_auth) {
+        o.extend(a);
+    }
+    Ok(r)
 }
 
 /// Ends the job with the radio in its bootloader (the UART stays parked:
@@ -237,7 +259,7 @@ fn stuck(st: &mut J, lease: uart::Lease, why: String) -> Result<String, String> 
     Err(st["message"].as_str().unwrap_or_default().to_string())
 }
 
-fn job(plan: Plan, expect: Check, o: Opts) -> Result<String, String> {
+fn job(plan: Plan, expect: Check, o: Opts, authenticity: Authenticity) -> Result<String, String> {
     // The network carried over: a backup kept hub-scoped of any network the
     // radio holds; one kept by an earlier update and not restored yet stays
     // the one to restore (a retry after a stream cut short).
@@ -276,7 +298,8 @@ fn job(plan: Plan, expect: Check, o: Opts) -> Result<String, String> {
         }
     };
     let restore = select::restore_at_start(o.restore, backup_epid.is_some(), false);
-    let image = json!({"size": plan.size, "digest": expect.text(), "bootloader": format!("DIO_{}", plan.bl_config().pin)});
+    let image = json!({"size": plan.size, "digest": expect.text(), "bootloader": format!("DIO_{}", plan.bl_config().pin),
+                       "authenticity": authenticity.as_str(), "release": authenticity.tag()});
     let mut st = select::flashing_state(&image, backup_epid, restore);
     save_state(&st);
 
