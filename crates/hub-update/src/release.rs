@@ -32,6 +32,7 @@
 //! file's SHA-256, which the installers check while writing.
 
 use std::borrow::Cow;
+use std::cmp::Ordering;
 
 use base64::Engine;
 
@@ -169,8 +170,38 @@ fn parse_version(v: &str) -> Option<(Vec<u64>, Option<&str>)> {
     Some((nums?, pre))
 }
 
+/// SemVer precedence of two pre-release suffixes (`rc.10` after `rc.9`):
+/// their dot-separated identifiers in order, numeric ones numerically and
+/// before alphanumeric ones, alphanumeric ones in ASCII order (`dev` before
+/// `rc`); with all of the shorter one equal, the shorter one first.
+fn pre_release_cmp(a: &str, b: &str) -> Ordering {
+    let numeric = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit());
+    let (mut x, mut y) = (a.split('.'), b.split('.'));
+    loop {
+        let o = match (x.next(), y.next()) {
+            (None, None) => return Ordering::Equal,
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(p), Some(q)) => match (numeric(p), numeric(q)) {
+                (true, true) => {
+                    // Any length: without leading zeros, the longer number is the larger.
+                    let (p, q) = (p.trim_start_matches('0'), q.trim_start_matches('0'));
+                    p.len().cmp(&q.len()).then_with(|| p.cmp(q))
+                }
+                (true, false) => Ordering::Less,
+                (false, true) => Ordering::Greater,
+                (false, false) => p.cmp(q),
+            },
+        };
+        if o != Ordering::Equal {
+            return o;
+        }
+    }
+}
+
 /// `offered` is newer than `running` (dotted numbers; a pre-release is older
-/// than its release; unparsable: not newer).
+/// than its release, pre-releases of one version by SemVer precedence:
+/// `rc.10` after `rc.9`; unparsable: not newer).
 pub fn newer(running: &str, offered: &str) -> bool {
     let (Some((a, ap)), Some((b, bp))) = (parse_version(running), parse_version(offered)) else {
         return false;
@@ -186,7 +217,7 @@ pub fn newer(running: &str, offered: &str) -> bool {
     }
     match (ap, bp) {
         (Some(_), None) => true,
-        (Some(x), Some(y)) => y > x,
+        (Some(x), Some(y)) => pre_release_cmp(y, x) == Ordering::Greater,
         _ => false,
     }
 }

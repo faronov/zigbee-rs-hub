@@ -266,6 +266,25 @@ fn versions() {
     assert!(newer("0.1.4-rc.1", "0.1.4-rc.2"));
     assert!(!newer("0.1.5", "0.1.5"));
     assert!(!newer("unknown", "0.1.5"));
+    // Pre-releases of one version by SemVer precedence: numeric identifiers numerically.
+    assert!(newer("0.7.0-rc.9", "0.7.0-rc.10"));
+    assert!(!newer("0.7.0-rc.10", "0.7.0-rc.9"));
+    assert!(newer("0.7.0-dev.9", "0.7.0-dev.10"));
+    assert!(!newer("0.7.0-dev.10", "0.7.0-dev.9"));
+    // Alphanumeric identifiers in ASCII order (dev before rc), numeric before alphanumeric,
+    // more identifiers after a shorter equal prefix.
+    assert!(newer("0.7.0-dev.10", "0.7.0-rc.1"));
+    assert!(!newer("0.7.0-rc.1", "0.7.0-dev.10"));
+    assert!(newer("0.7.0-1", "0.7.0-alpha"));
+    assert!(newer("0.7.0-rc", "0.7.0-rc.1"));
+    assert!(newer("0.7.0-rc.09", "0.7.0-rc.10"));
+    assert!(!newer("0.7.0-rc.010", "0.7.0-rc.10"));
+    // The rollback floor follows it: rc.9 is older than an installed rc.10.
+    assert_eq!(
+        older_than("0.7.0-rc.9", &["0.7.0-rc.10"]),
+        Some("0.7.0-rc.10")
+    );
+    assert_eq!(older_than("0.7.0-rc.10", &["0.7.0-rc.9"]), None);
 }
 
 /// A manifest signed by tools/sign-manifest.py (OpenSSL, a throwaway key)
