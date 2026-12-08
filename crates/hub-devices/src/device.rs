@@ -1834,8 +1834,8 @@ pub fn capabilities(e: &EntityDef) -> Map<String, J> {
         }
         _ => {}
     }
-    for (k, v) in &e.capabilities {
-        c.insert(k.clone(), v.clone());
+    for (k, v) in e.capabilities.iter() {
+        c.insert(k.into(), v.to_json());
     }
     c
 }

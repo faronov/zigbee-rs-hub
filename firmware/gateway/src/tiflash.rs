@@ -89,7 +89,7 @@ fn unhex<const N: usize>(v: &J, what: &str) -> Result<[u8; N], ApiError> {
 }
 
 fn state() -> J {
-    settings::get_long(STATE_KEY, NVS_MAX).and_then(|s| serde_json::from_slice(s.as_bytes()).ok()).unwrap_or(J::Null)
+    settings::get_long(STATE_KEY, NVS_MAX).map_or(J::Null, |s| select::stored_json(&s))
 }
 
 fn save_state(v: &J) {
@@ -298,13 +298,9 @@ fn job(plan: Plan, expect: Check, o: Opts, authenticity: Authenticity) -> Result
         }
     };
     let restore = select::restore_at_start(o.restore, backup_epid.is_some(), false);
-    let mut st = json!({
-        "phase": "flashing",
-        "image": {"size": plan.size, "digest": expect.text(), "bootloader": format!("DIO_{}", plan.bl_config().pin),
-                  "authenticity": authenticity.as_str(), "release": authenticity.tag()},
-        "backup_epid": backup_epid,
-        "restore": restore,
-    });
+    let image = json!({"size": plan.size, "digest": expect.text(), "bootloader": format!("DIO_{}", plan.bl_config().pin),
+                       "authenticity": authenticity.as_str(), "release": authenticity.tag()});
+    let mut st = select::flashing_state(&image, backup_epid, restore);
     save_state(&st);
 
     phase("entering the bootloader");

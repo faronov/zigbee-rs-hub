@@ -23,6 +23,11 @@ pub const INDEX_HTML_GZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/index
 /// through the `/setup/*` requests only (never the API, never the token).
 pub const SETUP_HTML_GZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/setup.html.gz"));
 
+/// How deep the setup page's POST bodies nest (`{"s": …, "wifi": {"ssid":
+/// …, "pass": …}}`): the firmware refuses a deeper body unparsed, on the
+/// HTTP server's small stack, from any host of the LAN.
+pub const SETUP_BODY_DEPTH: usize = 2;
+
 /// Budget of [`SETUP_HTML_GZ`] (it counts in every image's flash; served
 /// from flash as it is, no RAM): the hold's countdown and the hub's new
 /// address after a Wi-Fi change took it from 2.3 to 3.1 KiB.
@@ -613,6 +618,8 @@ state={board:"AVATTO GW90-TI",press:"the hub's button",led:"its LED blinks fast 
 await next();eq([el("#hold").hidden,el("#t").textContent],[true,"AVATTO GW90-TI setup"],"nothing waits");
 el("#i").value="home";el("#p").value="secret12";el("#sv").onclick();await settle();await settle();
 eq(posts[0],["/setup/confirm",{s:"0000000000000000",wifi:{ssid:"home",pass:"secret12"}}],"the change goes with the request");
+const depth=v=>v!==null&&typeof v=="object"?1+Math.max(0,...Object.values(v).map(depth)):0;
+eq(posts.map(p=>depth(p[1])),[__BODY_DEPTH__],"the body nests as deep as the hub reads it");
 eq(el("#hold").hidden,false,"the hold box");
 if(!/hold the hub's button for 3 seconds \(up to 10\), then release it: its LED blinks fast/.test(el("#ht").textContent))throw Error(el("#ht").textContent);
 eq(el("#cd").textContent,"2:00 left","the window");
@@ -635,6 +642,7 @@ if(!/has closed/.test(el("#okm").textContent))throw Error(el("#okm").textContent
 online=true;now=0;T=[];I=[];posts=[];
 })().catch(e=>{console.error(e.message);process.exit(1)});
 "##;
+        let checks = checks.replace("__BODY_DEPTH__", &SETUP_BODY_DEPTH.to_string());
         assert!(node(&format!("{harness}
 {js}
 {checks}"), ""), "setup page states");

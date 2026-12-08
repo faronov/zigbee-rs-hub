@@ -101,6 +101,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             return Ok(status("removed"));
         }
         self.begin_removal(id, now);
+        self.end_refused_leave(id);
         let sent = self
             .pending
             .values()
@@ -114,6 +115,21 @@ impl<T: ZigbeeTransport> Hub<T> {
             }
         }
         self.removal_answer(id)
+    }
+
+    /// The leave request of `id`'s removal the transport refused at once,
+    /// whose end it defers ([`ZigbeeTransport::DEFER_REFUSALS`]): ended
+    /// now, so that the request's answer is its failure, as with a
+    /// transport that does not defer. Nothing else follows such an end.
+    fn end_refused_leave(&mut self, id: &str) {
+        let refused = self.refused.iter().position(|e| {
+            matches!(e, control::Ended::Failed { device, purpose: Purpose::Remove, .. } if device == id)
+        });
+        if let Some(control::Ended::Failed { err, now, .. }) =
+            refused.and_then(|i| self.refused.remove(i))
+        {
+            self.removal_request_failed(id, &err, now);
+        }
     }
 
     /// The answer of a removal now: its outcome, else `removing`.

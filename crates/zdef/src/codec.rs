@@ -86,6 +86,7 @@ pub fn peek_summary(bytes: &[u8], opts: &DecodeOptions<'_>) -> Result<Summary, D
         strings: opts.strings,
         consts: &[],
         names: Vec::new(),
+        in_part: false,
     };
     let mut out = Summary::default();
     let mut k = d.keys()?;
@@ -131,11 +132,19 @@ struct Keys {
     prev: Option<u64>,
 }
 
+/// The decoder. Its larger readers (triggers, presses, bindings, the top
+/// level's sections) are out of line (`#[inline(never)]`): inlined, their
+/// locals sat in the frames of `entity` and `top` for every entity and
+/// definition (1.6 and 2.3 KB on the ESP32, under the hub's resolution).
 struct D<'a, 't, 'c> {
     r: Reader<'a>,
     strings: Option<&'t dyn StringTable>,
     consts: &'c [Const],
     names: Vec<String>,
+    /// Decoding a composite's part: a part has no parts of its own, and
+    /// [`D::entity`] (some 1.5 KB of frame on the ESP32) recurses one
+    /// level at most.
+    in_part: bool,
 }
 
 /// Sets a field read once (map keys are strictly ascending, so the slot is
@@ -170,6 +179,7 @@ pub fn decode_with(bytes: &[u8], opts: &DecodeOptions<'_>) -> Result<Definition,
             strings: opts.strings,
             consts: &[],
             names: Vec::new(),
+            in_part: false,
         };
         let mut found = Vec::new();
         let mut k = d.keys()?;
@@ -188,6 +198,7 @@ pub fn decode_with(bytes: &[u8], opts: &DecodeOptions<'_>) -> Result<Definition,
         strings: opts.strings,
         consts: &consts,
         names: Vec::new(),
+        in_part: false,
     };
     let def = d.top(&consts)?;
     d.r.finish()?;
@@ -500,6 +511,7 @@ impl D<'_, '_, '_> {
         Ok(m)
     }
 
+    #[inline(never)]
     fn clause(&mut self) -> DR<MatchClause> {
         let mut c = MatchClause::default();
         let mut k = self.keys()?;
@@ -582,6 +594,7 @@ impl D<'_, '_, '_> {
         Ok(g)
     }
 
+    #[inline(never)]
     fn white_label(&mut self) -> DR<WhiteLabel> {
         let mut w = WhiteLabel::default();
         let mut k = self.keys()?;
@@ -630,6 +643,7 @@ impl D<'_, '_, '_> {
         Ok(w)
     }
 
+    #[inline(never)]
     fn device(&mut self) -> DR<Device> {
         let mut v = Device::default();
         let mut k = self.keys()?;
@@ -680,6 +694,7 @@ impl D<'_, '_, '_> {
         Ok(v)
     }
 
+    #[inline(never)]
     fn generic(&mut self) -> DR<Generic> {
         let mut g = Generic::default();
         let mut k = self.keys()?;
@@ -709,6 +724,7 @@ impl D<'_, '_, '_> {
         Ok(g)
     }
 
+    #[inline(never)]
     fn tuya(&mut self) -> DR<Tuya> {
         let mut t = Tuya::default();
         let mut q = TuyaQuery::default();
@@ -818,6 +834,7 @@ impl D<'_, '_, '_> {
         })
     }
 
+    #[inline(never)]
     fn configure_op(&mut self) -> DR<ConfigureOp> {
         let at = self.at();
         if self.r.map()? != 1 {
@@ -878,6 +895,7 @@ impl D<'_, '_, '_> {
         })
     }
 
+    #[inline(never)]
     fn gp_device(&mut self) -> DR<GpDevice> {
         let mut g = GpDevice::default();
         let mut k = self.keys()?;
@@ -892,6 +910,7 @@ impl D<'_, '_, '_> {
         Ok(g)
     }
 
+    #[inline(never)]
     fn ignore_rule(&mut self) -> DR<IgnoreRule> {
         let a = self.attr_ref("ignore")?;
         let mut cmd = None;
@@ -933,6 +952,7 @@ impl D<'_, '_, '_> {
         Ok(out)
     }
 
+    #[inline(never)]
     fn codec(&mut self) -> DR<Codec> {
         let at = self.at();
         if !matches!(self.r.peek()?, Head::Map(_)) {
@@ -1001,6 +1021,7 @@ impl D<'_, '_, '_> {
         })
     }
 
+    #[inline(never)]
     fn gp_binding(&mut self) -> DR<GpBinding> {
         let at = self.at();
         if self.r.map()? != 1 {
@@ -1021,6 +1042,7 @@ impl D<'_, '_, '_> {
         })
     }
 
+    #[inline(never)]
     fn trigger(&mut self) -> DR<Trigger> {
         let at = self.at();
         let mut t = Trigger {
@@ -1053,6 +1075,7 @@ impl D<'_, '_, '_> {
         Ok(t)
     }
 
+    #[inline(never)]
     fn press(&mut self) -> DR<Press> {
         let at = self.at();
         let (mut cmd, mut payload, mut write, mut tuya, mut value) = (None, None, None, None, None);
@@ -1151,6 +1174,9 @@ impl D<'_, '_, '_> {
                 28 => set(&mut e.enabled, self.bool()?),
                 29 => set(&mut e.more_mut().reset_after, self.expr()?),
                 30 => {
+                    if self.in_part {
+                        return self.inv("parts of a part");
+                    }
                     let mut pk = self.keys()?;
                     while let Some(part) = self.key(&mut pk, "parts")? {
                         if !crate::keys::sub_name(part)
@@ -1158,8 +1184,10 @@ impl D<'_, '_, '_> {
                         {
                             return self.inv("part name");
                         }
-                        let p = self.entity()?;
-                        e.more_mut().parts.push((part as u16, p));
+                        self.in_part = true;
+                        let p = self.entity();
+                        self.in_part = false;
+                        e.more_mut().parts.push((part as u16, p?));
                     }
                 }
                 31 => {
@@ -1212,6 +1240,7 @@ impl D<'_, '_, '_> {
         Ok(e)
     }
 
+    #[inline(never)]
     fn template(&mut self) -> DR<Template> {
         let at = self.at();
         let (mut name, mut params) = (None, None);

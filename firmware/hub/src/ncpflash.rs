@@ -120,7 +120,18 @@ fn unhex32(s: &str) -> Option<[u8; 32]> {
 }
 
 fn state() -> J {
-    mode::get_long_str(STATE_KEY, 2048).and_then(|s| serde_json::from_slice(s.as_bytes()).ok()).unwrap_or(J::Null)
+    let Some(s) = mode::get_long_str(STATE_KEY, 2048) else { return J::Null };
+    let v = select::stored_json(&s);
+    if !v.is_null() {
+        return v;
+    }
+    // 0.6.0 stored the staged set's image whole (4 deep): read so once,
+    // stored flat again.
+    let v = select::stored_state_0_6(&s);
+    if !v.is_null() {
+        save_state(&v);
+    }
+    v
 }
 
 fn save_state(v: &J) {
@@ -394,14 +405,11 @@ fn job(set: &Staging, image: &J, kind: Kind, o: StartOpts) -> Result<String, Str
     }
     let flash_size = h2_flash_size();
     let restore = select::restore_at_start(o.restore, backup_epid.is_some(), false);
-    let mut st = json!({
-        "phase": "flashing",
-        "image": image,
-        "flasher": "esp-rom",
-        "backup_epid": backup_epid,
-        "restore": restore,
-        "attempts": 0,
-    });
+    // The image's summary: the staged set's parts would nest the state
+    // deeper than it is read back (`select::stored_json`).
+    let mut st = select::flashing_state(&image, backup_epid, restore);
+    st["flasher"] = "esp-rom".into();
+    st["attempts"] = 0.into();
     save_state(&st);
 
     phase("taking the H2's UART");

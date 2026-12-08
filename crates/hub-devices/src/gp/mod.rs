@@ -598,7 +598,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                     e.r.def
                         .capabilities
                         .get("contact_bit")
-                        .and_then(serde_json::Value::as_u64)
+                        .and_then(crate::model::Cap::as_u64)
                 {
                     if matches!(f.command_id, 0x69 | 0x6A) {
                         let now_bits = f.payload.first().copied().unwrap_or(0);

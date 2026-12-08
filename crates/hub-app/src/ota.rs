@@ -226,7 +226,9 @@ impl Ota {
     /// `ota/block_data` (and `ota/upload/chunk`) taken from the request
     /// text: the base64 stays in the WebSocket frame and decodes into the
     /// stream's ring (no `Value` copy, no buffer per chunk). `None`: not
-    /// such a request, or one for the generic path (escapes).
+    /// such a request, or one for the generic path (escapes). Out of line,
+    /// as [`crate::ota_store::upload_chunk_text`].
+    #[inline(never)]
     pub fn block_data_text(&mut self, sid: u64, text: &str) -> Option<String> {
         #[cfg(feature = "ota-store")]
         if let Some((id, r)) = crate::ota_store::upload_chunk_text(self, text) {

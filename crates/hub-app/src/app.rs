@@ -515,6 +515,51 @@ fn endpoint_config(e: &EndpointRecord) -> EndpointConfig {
     }
 }
 
+/// What the app thread builds its [`Runner`] from.
+struct AppThread {
+    records: Arc<dyn Records>,
+    coord: Box<dyn hub_coord::Coordinator>,
+    net: Arc<dyn NetworkAdmin>,
+    events: Arc<EventQueue>,
+    cfg: AppConfig,
+    status: Arc<Mutex<AppStatus>>,
+    jobs: Sender<Input>,
+    catalog: Option<CatalogSetup>,
+    web: SharedWeb,
+    developer: Arc<AtomicBool>,
+    inbound: Arc<Inbound>,
+    kind: hub_coord::BackendKind,
+    #[cfg(feature = "remote-radio")]
+    remote: Option<hub_link::TcpLink>,
+}
+
+/// The app thread's body (out of line: `tools/stack-check.py` takes it as
+/// the `hub-app` thread's root). [`Runner::new`] is out of line too: what
+/// it builds and moves into the runner (the engine, the catalog service,
+/// the API server: 9 KB of frame on the ESP32) is off the stack before
+/// the records are restored and the runner runs, instead of under every
+/// request it handles (inlined here, they made a frame of 11.4 KB in
+/// 0.6.0, 40 % of the lite edition's 28 KiB app stack). The runner itself
+/// (3.4 KB on the ESP32) is on the heap, not in this frame under all of
+/// them.
+#[inline(never)]
+fn app_thread(parts: AppThread, rx: Receiver<Input>, stop: Arc<AtomicBool>) {
+    let AppThread { records, coord, net, events, cfg, status, jobs, catalog, web, developer, inbound, kind, .. } = parts;
+    #[cfg(feature = "remote-radio")]
+    let remote = parts.remote;
+    {
+        let mut r = Runner::new(records, coord, net, events, cfg, status, jobs, catalog, web, developer);
+        r.restore();
+        r.inbound = inbound;
+        r.admin.backend = Some(kind);
+        #[cfg(feature = "remote-radio")]
+        r.set_remote(kind, remote);
+        r.run(rx);
+        // The coordinator (its pump) stops with the engine.
+    }
+    stop.store(true, Ordering::SeqCst);
+}
+
 fn wall_ms() -> Millis {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as Millis)
 }
@@ -563,12 +608,23 @@ impl App {
         let inbound = Inbound::new(cfg.inbound);
         let inbound2 = inbound.clone();
         hub_coord::thread::spawn("hub-app", cfg.stack_size, move || {
-            let mut r = Runner::new(records, coord, net, events, cfg, st, jobs, catalog, web2, dev2);
-            r.inbound = inbound2;
-            r.admin.backend = Some(kind);
-            #[cfg(feature = "remote-radio")]
-            r.set_remote(kind, remote);
-            r.run(rx, stop)
+            let parts = AppThread {
+                records,
+                coord,
+                net,
+                events,
+                cfg,
+                status: st,
+                jobs,
+                catalog,
+                web: web2,
+                developer: dev2,
+                inbound: inbound2,
+                kind,
+                #[cfg(feature = "remote-radio")]
+                remote,
+            };
+            app_thread(parts, rx, stop)
         })
         .expect("hub-app thread");
         App { tx, status, stopped, next_session: Arc::new(AtomicU32::new(1)), web, radio: backend.radio, developer, inbound }
@@ -759,7 +815,14 @@ struct Runner {
     /// The `hub/link/start` request waiting for the hub's button: session,
     /// request ID.
     link_request: Option<(SessionId, u64)>,
+    /// Less than [`STACK_LOW`] of the app thread's stack was ever left
+    /// (warned once).
+    stack_low: bool,
 }
+
+/// The app thread's stack never used below which the app warns once
+/// ([`Runner::stack_tick`]).
+const STACK_LOW: usize = 2048;
 
 /// The session automations send their `request` actions through.
 const AUTOMATIONS_SESSION: SessionId = 1 << 40;
@@ -922,10 +985,15 @@ impl World for AppWorld<'_> {
     }
 }
 
-/// Hands the outcomes of control requests the app has to the engine.
+/// Hands the outcomes of control requests the app has to the engine, and
+/// ends the requests the transport refused (`CoordTransport` defers them,
+/// `ZigbeeTransport::DEFER_REFUSALS`): after the input that sent them, on
+/// this much of the app thread's stack, not under that input's calls.
 fn settle(engine: &mut Engine<CoordTransport>, now: Millis) {
+    engine.end_refused();
     while let Some((id, o)) = engine.transport.take_control() {
         engine.on_outcome(id, o, now);
+        engine.end_refused();
     }
 }
 
@@ -986,7 +1054,9 @@ fn permit_changed(before: u32, now: u32) -> bool {
 }
 
 impl Runner {
+    /// Out of line: see [`app_thread`].
     #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
     fn new(
         records: Arc<dyn Records>,
         coord: Box<dyn hub_coord::Coordinator>,
@@ -998,7 +1068,7 @@ impl Runner {
         setup: Option<CatalogSetup>,
         web: SharedWeb,
         developer: Arc<AtomicBool>,
-    ) -> Self {
+    ) -> Box<Self> {
         let builtin = if cfg.builtin_catalog { builtin_catalog() } else { MemoryCatalog::default() };
         let opened = match setup {
             Some(s) => Some(open_catalog(&*records, s, web)),
@@ -1080,7 +1150,7 @@ impl Runner {
         admin.load_health(&*records);
         // Replaced by the one the App handle shares.
         let inbound = Inbound::new(cfg.inbound);
-        let mut r = Self {
+        Box::new(Self {
             records,
             #[cfg(feature = "remote-radio")]
             remote: None,
@@ -1127,33 +1197,40 @@ impl Runner {
             ota,
             inbound,
             link_request: None,
-        };
-        if let Some(l) = &r.cfg.link {
-            r.api.set_link(Some(l.info()));
+            stack_low: false,
+        })
+    }
+
+    /// What the records hold (devices, clock, the network records), and
+    /// the automations' session: after [`Self::new`], on the app thread's
+    /// stack without its frame (see [`app_thread`]).
+    #[inline(never)]
+    fn restore(&mut self) {
+        if let Some(l) = &self.cfg.link {
+            self.api.set_link(Some(l.info()));
         }
-        let now = r.now();
-        let mut registry = std::mem::take(&mut r.registry);
-        registry.load(&*r.records, &mut r.engine, now);
-        r.registry = registry;
+        let now = self.now();
+        let mut registry = std::mem::take(&mut self.registry);
+        registry.load(&*self.records, &mut self.engine, now);
+        self.registry = registry;
         // The clock first: kept times convert only once the time is known.
-        r.admin.clock_tick(&mut r.engine.cfg, now);
+        self.admin.clock_tick(&mut self.engine.cfg, now);
         #[cfg(feature = "ota")]
-        r.ota.load_settings(&*r.records);
+        self.ota.load_settings(&*self.records);
         // The other network records as when they become readable later:
         // each kind once, unless the gate hides it (it may close between
         // them).
-        r.load_network(now);
-        let _ = r.api.connect_as(AUTOMATIONS_SESSION);
-        let auth = serde_json::json!({"type": "auth", "token": r.cfg.api_token}).to_string();
-        let _ = r.api.handle_text(&mut r.engine, AUTOMATIONS_SESSION, &auth, now);
-        r.api.set_info(
+        self.load_network(now);
+        let _ = self.api.connect_as(AUTOMATIONS_SESSION);
+        let auth = serde_json::json!({"type": "auth", "token": self.cfg.api_token}).to_string();
+        let _ = self.api.handle_text(&mut self.engine, AUTOMATIONS_SESSION, &auth, now);
+        self.api.set_info(
             "automations",
             serde_json::json!({"format": automations::rule::FORMAT, "max_rules": automations::rule::MAX_RULES}),
         );
         // Restored devices produce added events; nobody is subscribed yet,
         // and their snapshots are what the store holds.
-        let _ = r.engine.drain_events();
-        r
+        let _ = self.engine.drain_events();
     }
 
     fn clock(&self) -> Clock {
@@ -1211,7 +1288,9 @@ impl Runner {
         self.wall0 + self.t0.elapsed().as_millis() as Millis
     }
 
-    fn run(mut self, rx: Receiver<Input>, stopped: Arc<AtomicBool>) {
+    /// Out of line: see [`app_thread`].
+    #[inline(never)]
+    fn run(&mut self, rx: Receiver<Input>) {
         let mut next_tick = Instant::now();
         loop {
             // An automation's delay may end before the next tick.
@@ -1251,9 +1330,6 @@ impl Runner {
         self.registry.flush(&*self.records, &mut self.engine, now, true);
         self.last.flush(&*self.records, &self.engine, now, true);
         self.removed.flush(&*self.records, now);
-        // The coordinator (its pump) stops with the engine.
-        drop(self);
-        stopped.store(true, Ordering::SeqCst);
     }
 
     /// The tick when it is due, then what follows every input.
@@ -1265,7 +1341,10 @@ impl Runner {
         self.after_input();
     }
 
-    /// One event of the coordinator.
+    /// One event of the coordinator. Out of line, as [`Self::tick`]: their
+    /// locals stay out of the frames under every input and event
+    /// ([`Self::after`], the event queue's drain).
+    #[inline(never)]
     fn coord_event(&mut self, ev: CoordEvent) {
         let now = self.now();
         match ev {
@@ -1552,6 +1631,9 @@ impl Runner {
         }
     }
 
+    /// Out of line: its locals are not in [`Self::run`]'s frame under the
+    /// coordinator's events, the tick and the automations.
+    #[inline(never)]
     fn handle(&mut self, input: Input) {
         let now = self.now();
         match input {
@@ -1624,6 +1706,7 @@ impl Runner {
     /// base64 in the frame ([`Head::bulk`]); any other request is parsed
     /// once, its frame dropped, and routed by its top-level `type`
     /// ([`Runner::route`]).
+    #[inline(never)]
     fn request(&mut self, sid: SessionId, text: String, now: Millis) {
         #[cfg(feature = "ota")]
         if let Some(frame) = self.ota.block_data_text(sid, &text) {
@@ -1648,6 +1731,7 @@ impl Runner {
     /// optional service this build lacks), the maintenance requests, the
     /// automations, the app's checks before the engine's own requests,
     /// then the engine with the catalog.
+    #[inline(never)]
     fn route(&mut self, sid: SessionId, head: Head, now: Millis) {
         let ty = head.ty.as_str();
         #[cfg(feature = "ota")]
@@ -1711,6 +1795,26 @@ impl Runner {
         }
         if changed {
             self.registry.definitions_changed(now);
+        }
+    }
+
+    /// Once a minute, the least of the app thread's stack ever left (the
+    /// platform's high-water mark): a warning the first time it is below
+    /// [`STACK_LOW`]. `tools/check-gateway-stacks.sh` sizes the deepest
+    /// paths in CI; the calls through trait objects it estimates.
+    fn stack_tick(&mut self) {
+        if self.stack_low || !self.t0.elapsed().as_secs().is_multiple_of(60) {
+            return;
+        }
+        let Some(left) = self.cfg.platform.as_ref().and_then(|p| p.stack_high_water()) else {
+            return;
+        };
+        if left < STACK_LOW {
+            self.stack_low = true;
+            warn!(
+                "app: {left} B of the app thread's {} B stack never used: a deeper path would run past its end",
+                self.cfg.stack_size
+            );
         }
     }
 
@@ -2190,6 +2294,7 @@ impl Runner {
         self.admin.session_closed(sid);
     }
 
+    #[inline(never)]
     fn tick(&mut self) {
         let now = self.now();
         // While an import is applied, the records its restore opens load
@@ -2219,6 +2324,7 @@ impl Runner {
             s.jobs = self.admin.jobs_running();
         }
         self.store_tick();
+        self.stack_tick();
         // The NCP health watchdog's resets go into the network log (its
         // count includes earlier runs').
         if let Some(w) = self.net.watchdog()
@@ -2639,6 +2745,7 @@ impl Runner {
         // in the next round (a few rounds here, the rest at the next input
         // or tick).
         for _ in 0..4 {
+            self.engine.end_refused();
             let events = self.engine.drain_events();
             if events.is_empty() {
                 break;
@@ -2652,6 +2759,9 @@ impl Runner {
                 self.send_owned(sid, frame);
             }
         }
+        // The refusals of the last round's commands: their events go out
+        // after the next input, as those of the commands do.
+        self.engine.end_refused();
         self.pump_automations();
         self.note_removed(now);
         let _stored = self.registry.flush(&*self.records, &mut self.engine, now, false);

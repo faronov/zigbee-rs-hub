@@ -653,3 +653,27 @@ fn fuzz_verifier_and_vm() {
         "the generator produces valid programs ({verified})"
     );
 }
+
+/// A part has no parts of its own: the decoder refuses them (its entity
+/// decoding recurses one level at most, some 1.5 KB of frame on the
+/// ESP32 each), and so does the validator.
+#[test]
+fn parts_of_a_part_are_refused() {
+    let mut d = def("tuya-ts0601-trv-me167");
+    let i = d
+        .entities
+        .iter()
+        .position(|e| !e.more().parts.is_empty())
+        .expect("a composite with parts");
+    let parts = d.entities[i].more().parts.clone();
+    assert!(zdef::decode(&d.encode().unwrap()).is_ok());
+    d.entities[i].more_mut().parts[0].1.more_mut().parts = parts;
+    let err = zdef::decode(&d.encode().unwrap()).unwrap_err();
+    assert!(format!("{err:?}").contains("parts of a part"), "{err:?}");
+    let errs = zdef::validate::validate(&d).unwrap_err();
+    assert!(
+        errs.iter()
+            .any(|e| e.to_string().contains("parts of a part")),
+        "{errs:?}"
+    );
+}

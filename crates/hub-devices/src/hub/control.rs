@@ -27,6 +27,23 @@ pub(crate) struct Control {
     answer: Option<AnswerTo>,
 }
 
+/// The end of a request, for what follows it ([`Hub::end_request`]).
+pub(crate) enum Ended {
+    /// A request refused or failed: what its purpose does next.
+    Failed {
+        device: String,
+        purpose: Purpose,
+        err: ApiError,
+        now: Millis,
+    },
+    /// A control request's outcome.
+    Control {
+        control: Control,
+        result: Result<(), CoordError>,
+        now: Millis,
+    },
+}
+
 /// An API answer that a control request decides.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct AnswerTo {
@@ -180,7 +197,31 @@ impl<T: ZigbeeTransport> Hub<T> {
                     self.on_outcome(id, o, now);
                 }
             }
-            Err(e) => self.finish(Control { then, answer }, Err(e), now),
+            Err(e) => self.refused(Ended::Control {
+                control: Control { then, answer },
+                result: Err(e),
+                now,
+            }),
+        }
+    }
+
+    /// The end of a request the transport refused: handled at once, or
+    /// kept for [`Self::end_refused`] by a transport that defers them
+    /// ([`ZigbeeTransport::DEFER_REFUSALS`]).
+    pub(crate) fn refused(&mut self, e: Ended) {
+        if T::DEFER_REFUSALS {
+            self.refused.push_back(e);
+        } else {
+            self.end_request(e);
+        }
+    }
+
+    /// Handles the ends of the requests the transport refused since the
+    /// last call, and of those refused meanwhile
+    /// ([`ZigbeeTransport::DEFER_REFUSALS`]: the app, after each input).
+    pub fn end_refused(&mut self) {
+        while let Some(e) = self.refused.pop_front() {
+            self.end_request(e);
         }
     }
 
@@ -218,7 +259,56 @@ impl<T: ZigbeeTransport> Hub<T> {
         self.deferred.take()
     }
 
+    /// A control request's outcome: what follows it, at once or after the
+    /// end being handled ([`Self::end_request`]).
     fn finish(&mut self, c: Control, r: Result<(), CoordError>, now: Millis) {
+        self.end_request(Ended::Control {
+            control: c,
+            result: r,
+            now,
+        });
+    }
+
+    /// Handles the end of a request at once or, while the end of another
+    /// is handled, after it, in order, before the outermost one returns.
+    ///
+    /// What follows an end sends the next request (a configure op, an
+    /// interview step, a group or GP request), which the transport may
+    /// refuse at once too (no session, its queue full, the network not
+    /// the records'): that end came back here nested, with the frames of
+    /// the follow-up and of the send on the stack again, one level per
+    /// refused request. A device's configure queue or its interview on a
+    /// transport that refused everything went that deep, past the ESP32
+    /// app thread's stack and into the heap below it. Queued here, a
+    /// chain of refusals takes one level.
+    pub(crate) fn end_request(&mut self, e: Ended) {
+        if let Some(waiting) = self.ending.as_mut() {
+            waiting.push_back(e);
+            return;
+        }
+        self.ending = Some(Default::default());
+        let mut next = Some(e);
+        while let Some(e) = next {
+            match e {
+                Ended::Failed {
+                    device,
+                    purpose,
+                    err,
+                    now,
+                } => self.purpose_failed(&device, &purpose, err, now),
+                Ended::Control {
+                    control,
+                    result,
+                    now,
+                } => self.control_ended(control, result, now),
+            }
+            next = self.ending.as_mut().and_then(|w| w.pop_front());
+        }
+        self.ending = None;
+    }
+
+    #[inline(never)]
+    fn control_ended(&mut self, c: Control, r: Result<(), CoordError>, now: Millis) {
         let Control { then, answer } = c;
         let start = self.events.len();
         let busy = |e: CoordError| ApiError::new("busy", e.to_string());

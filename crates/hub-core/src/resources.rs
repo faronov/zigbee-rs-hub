@@ -195,7 +195,11 @@ impl Resources {
         diag_frames_bytes: Some(3 * 1024),
         // Devices being interviewed or configured, a rejoining one.
         cold_cache: Some(NO_PSRAM_COLD_CACHE),
-        // Measured high water: 22.5 KB at idle (40 KiB with PSRAM).
+        // The deepest path tools/check-gateway-stacks.sh finds, with the
+        // recursions' stated depths (tools/stack-recursion.txt), takes
+        // some 25 KB besides the 4 KiB kept for calls through trait
+        // objects (high water at idle: 22.5 KB measured in 0.6.0, before
+        // the app's construction left the stack).
         app_stack: 32 * 1024,
         admin_stack: 12 * 1024,
         job_worker: true,
@@ -241,9 +245,9 @@ impl Resources {
         diag_frames_bytes: Some(2 * 1024),
         job_worker: false,
         // High water measured on the lite proxy (docs/lite-edition.md):
-        // application 20.5 KB, ZRHP driver 4.7 KB, lifecycle 3.3 KB, pump
-        // 3.6 KB.
-        app_stack: 28 * 1024,
+        // ZRHP driver 4.7 KB, lifecycle 3.3 KB, pump 3.6 KB. The
+        // application thread's stack is the no-PSRAM profile's: 0.6.0's
+        // 28 KiB overflowed into the heap (on the AVATTO GW90-TI).
         zrhp_driver_stack: Some(8 * 1024),
         zrhp_lifecycle_stack: Some(8 * 1024),
         zrhp_pump_stack: Some(7 * 1024),
@@ -350,17 +354,19 @@ pub const NO_PSRAM_COLD_CACHE: usize = 4;
 pub const LITE_COLD_CACHE: usize = 2;
 
 /// Devices of the lite edition on Ethernet (see [`Resources::max_devices`];
-/// on Wi-Fi the joining guard stops earlier, at about 8): what the
+/// on Wi-Fi the joining guard stops earlier, at about 6): what the
 /// measured heap holds of catalog devices at ~2.57 KB each with their
-/// link history (generic devices: ~2.14 KB, 22), the devices' interview
-/// knowledge read from their records (docs/lite-edition.md, "Device
-/// caps").
-pub const LITE_MAX_DEVICES: usize = 18;
+/// link history (generic devices: ~2.14 KB, 20), the devices' interview
+/// knowledge read from their records, less the application thread's 4 KiB
+/// more than when measured (docs/lite-edition.md, "Device caps").
+pub const LITE_MAX_DEVICES: usize = 17;
 
 /// Devices of the lite edition's ZNP image on Ethernet (see
 /// [`Resources::max_devices`]; on Wi-Fi the joining guard stops at about
-/// 22): the ZRHP image's budget plus the ~40 KB the ZNP backend leaves
-/// free, at ~2.57 KB per catalog device (generic: 40; docs/lite-edition.md,
+/// 24): the ZRHP image's budget plus the ~40 KB the ZNP backend leaves
+/// free, at ~2.57 KB per catalog device (generic: 40). The ZNP worker's
+/// 8 KiB less and the application thread's 4 KiB more than when measured
+/// leave room for 35; not raised until measured (docs/lite-edition.md,
 /// "Device caps").
 pub const LITE_ZNP_MAX_DEVICES: usize = 33;
 
@@ -424,7 +430,7 @@ mod tests {
         let (lite, base) = (Resources::LITE, Resources::NO_PSRAM);
         assert!(lite.internal_fallback() && lite.heap_guard && !lite.builtin_catalog);
         assert_eq!((lite.http_sockets, lite.http_lru_purge, lite.ota_streams, lite.kept_map_bytes), (3, false, 1, 0));
-        assert!(lite.http_stack < base.http_stack && lite.app_stack < base.app_stack);
+        assert!(lite.http_stack < base.http_stack && lite.app_stack == base.app_stack);
         assert!(lite.ws_client_bytes < base.ws_client_bytes && lite.ws_total_bytes < base.ws_total_bytes);
         assert!(lite.zrhp_driver_stack < base.zrhp_driver_stack);
         assert!(lite.zrhp_lifecycle_stack.is_some() && lite.zrhp_pump_stack.is_some());

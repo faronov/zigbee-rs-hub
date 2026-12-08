@@ -11,9 +11,11 @@
 //!   credentials or Ethernet only, with the request for its confirmation:
 //!   `hub_core::setup::Proof`, bound to the page and the station that
 //!   asked, `hub_core::setup::Peer`) and `/setup/scan` (at most every
-//!   30 s) answer only requests to the access point's own address. None
-//!   returns the API token: it never crosses the open access point (the
-//!   USB console's `token`, the web UI on the LAN);
+//!   30 s) answer only requests to the access point's own address (a
+//!   POST's body is not read otherwise, and refused unparsed when it nests
+//!   deeper than the page's, [`BODY_DEPTH`]). None returns the API token:
+//!   it never crosses the open access point (the USB console's `token`,
+//!   the web UI on the LAN);
 //! - the web UI and the WebSocket API refuse requests through the access
 //!   point ([`via_ap`]): the page would send a browser's stored API token
 //!   over an open network. `/` sends them to `/setup`, `/api` closes the
@@ -632,9 +634,18 @@ unsafe extern "C" fn get(req: *mut sys::httpd_req_t) -> sys::esp_err_t {
     send(req, c"200 OK", c"text/html; charset=utf-8", &[(c"Content-Encoding", "gzip")], hub_web::SETUP_HTML_GZ)
 }
 
-fn post_json(req: *mut sys::httpd_req_t) -> J {
-    let mut body = [0u8; 384];
-    let want = unsafe { (*req).content_len }.min(body.len());
+/// How deep the page's request bodies nest (`hub_web::SETUP_BODY_DEPTH`,
+/// tested against the page): deeper is refused unparsed. serde_json takes
+/// a few hundred bytes of stack per level, and this runs on the HTTP
+/// server's task (5 KiB on the lite edition), on requests without a token.
+const BODY_DEPTH: usize = hub_web::SETUP_BODY_DEPTH;
+
+/// The request's body (its first 384 B) as JSON (`null` when it is not);
+/// `None` when it nests deeper than [`BODY_DEPTH`]. Read into the heap:
+/// the lite edition's HTTP task has 5 KiB of stack.
+fn post_json(req: *mut sys::httpd_req_t) -> Option<J> {
+    let want = unsafe { (*req).content_len }.min(384);
+    let mut body = vec![0u8; want];
     let mut n = 0;
     while n < want {
         match unsafe { sys::httpd_req_recv(req, body[n..].as_mut_ptr().cast(), want - n) } {
@@ -642,15 +653,22 @@ fn post_json(req: *mut sys::httpd_req_t) -> J {
             _ => break,
         }
     }
-    serde_json::from_slice(&body[..n]).unwrap_or(J::Null)
+    if !hub_devices::api::json_nests_within(&body[..n], BODY_DEPTH) {
+        return None;
+    }
+    Some(serde_json::from_slice(&body[..n]).unwrap_or(J::Null))
 }
 
 unsafe extern "C" fn post(req: *mut sys::httpd_req_t) -> sys::esp_err_t {
     let uri = uri(req);
-    let v = post_json(req);
+    // Nothing of the body is read unless the request came through the open
+    // access point: the routes are on the hub's one server, every interface.
     if !to_ap(req) {
         return reply(req, c"403 Forbidden", &json!({"error": "setup is closed"}));
     }
+    let Some(v) = post_json(req) else {
+        return reply(req, c"400 Bad Request", &json!({"error": "the request's body nests too deep"}));
+    };
     let Some(h) = HOST.get() else { return reply(req, c"503 Service Unavailable", &json!({"error": "starting"})) };
     let now = now_ms();
     if uri == "/setup/scan" {

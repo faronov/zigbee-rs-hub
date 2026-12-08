@@ -47,6 +47,16 @@ pub trait ZigbeeTransport {
     /// submitted later reaches the NCP before it completes.
     fn submit(&mut self, req: Request) -> Result<RequestId, CoordError>;
 
+    /// What follows a request [`Self::submit`] refused (a failed configure
+    /// op, interview step or control request: the next one, a resolution,
+    /// a configure) waits for [`crate::hub::Hub::end_refused`], which the
+    /// caller runs after its input, instead of following at once under the
+    /// call that sent it. The app's transport: on the ESP32 its thread's
+    /// stack then holds the request's frames or what follows, not both.
+    /// A constant, so that the engine built for a transport has one of the
+    /// two paths only.
+    const DEFER_REFUSALS: bool = false;
+
     /// An outcome the transport decided itself in [`Self::submit`], which
     /// the engine applies right after the request that produced it (the
     /// mock's automatic completion). Backends hand their outcomes to
@@ -104,6 +114,9 @@ pub struct MockTransport {
     pub next_gp_tsn: u8,
     /// Refuse every APS and GP request with this error.
     pub fail: Option<CoordError>,
+    /// The stack address in each refused submit: how deep the refusals'
+    /// handling went.
+    pub refused_at: Vec<usize>,
     /// What `network_info` returns.
     pub network: Option<serde_json::Value>,
     /// Complete nothing automatically.
@@ -138,6 +151,9 @@ impl MockTransport {
 impl ZigbeeTransport for MockTransport {
     fn submit(&mut self, req: Request) -> Result<RequestId, CoordError> {
         if let (Some(e), Request::Aps(_) | Request::Gp(_)) = (&self.fail, &req) {
+            let here = 0u8;
+            self.refused_at
+                .push(std::hint::black_box(&here) as *const u8 as usize);
             return Err(e.clone());
         }
         let id = RequestId(self.next_id);

@@ -700,7 +700,87 @@ pub struct EntityDef {
     pub invert: bool,
     /// Static capabilities computed by the generic tier (supported color
     /// modes, hvac modes …), merged with the derived ones.
-    pub capabilities: serde_json::Map<String, serde_json::Value>,
+    pub capabilities: Caps,
+}
+
+/// A static capability of an entity: a number or a list of words, never
+/// nested. Typed rather than JSON: every resolution clones entity
+/// definitions, and a JSON value's clone and drop recurse (the app
+/// thread's stack counts JSON's recursion as deep as a client's request
+/// may nest, `tools/stack-recursion.txt`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Cap {
+    /// A number.
+    Int(i64),
+    /// A list of words.
+    Words(Vec<&'static str>),
+}
+
+impl Cap {
+    /// As in the entity's record.
+    pub fn to_json(&self) -> serde_json::Value {
+        match self {
+            Cap::Int(n) => (*n).into(),
+            Cap::Words(w) => serde_json::Value::Array(w.iter().map(|&s| s.into()).collect()),
+        }
+    }
+
+    /// The number, when it is a non-negative one.
+    pub fn as_u64(&self) -> Option<u64> {
+        match self {
+            Cap::Int(n) => u64::try_from(*n).ok(),
+            Cap::Words(_) => None,
+        }
+    }
+}
+
+impl From<i64> for Cap {
+    fn from(n: i64) -> Self {
+        Cap::Int(n)
+    }
+}
+
+impl From<u8> for Cap {
+    fn from(n: u8) -> Self {
+        Cap::Int(n.into())
+    }
+}
+
+impl From<Vec<&'static str>> for Cap {
+    fn from(w: Vec<&'static str>) -> Self {
+        Cap::Words(w)
+    }
+}
+
+impl<const N: usize> From<[&'static str; N]> for Cap {
+    fn from(w: [&'static str; N]) -> Self {
+        Cap::Words(w.to_vec())
+    }
+}
+
+/// [`EntityDef::capabilities`], by name in the order set.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Caps(Vec<(&'static str, Cap)>);
+
+impl Caps {
+    /// Sets `name` (replaces its value when set).
+    pub fn insert(&mut self, name: &'static str, value: impl Into<Cap>) {
+        let value = value.into();
+        match self.0.iter_mut().find(|(n, _)| *n == name) {
+            Some((_, v)) => *v = value,
+            None => self.0.push((name, value)),
+        }
+    }
+
+    /// The value of `name`.
+    pub fn get(&self, name: &str) -> Option<&Cap> {
+        self.0.iter().find(|(n, _)| *n == name).map(|(_, v)| v)
+    }
+
+    /// Name and value of each.
+    pub fn iter(&self) -> impl Iterator<Item = (&'static str, &Cap)> {
+        self.0.iter().map(|(n, v)| (*n, v))
+    }
 }
 
 impl EntityDef {
@@ -726,7 +806,7 @@ impl EntityDef {
             reset_after: None,
             present_if: None,
             invert: false,
-            capabilities: serde_json::Map::new(),
+            capabilities: Caps::default(),
         }
     }
 

@@ -255,7 +255,7 @@ fn policy() -> Policy {
 }
 
 fn load(key: &str) -> J {
-    settings::get_long(key, NVS_MAX).and_then(|s| serde_json::from_slice(s.as_bytes()).ok()).unwrap_or(J::Null)
+    settings::get_long(key, NVS_MAX).map_or(J::Null, |s| select::stored_json(&s))
 }
 
 fn store(key: &str, v: &J) {
@@ -746,14 +746,9 @@ fn job(image: &J, o: StartOpts) -> Result<String, String> {
     // zigbee-rs NCP's NV overlaps EmberZNet's NVM3. The kept network waits
     // for the next application image.
     let restore = select::restore_at_start(o.restore, backup_epid.is_some(), maintenance);
-    let mut st = json!({
-        "phase": "flashing",
-        "image": image,
-        "from": from.map(BackendKind::as_str),
-        "backup_epid": backup_epid,
-        "restore": restore,
-        "attempts": 0,
-    });
+    let mut st = select::flashing_state(&image, backup_epid, restore);
+    st["from"] = from.map(BackendKind::as_str).into();
+    st["attempts"] = 0.into();
     save_state(&st);
 
     let mut port = GeckoPort::default();

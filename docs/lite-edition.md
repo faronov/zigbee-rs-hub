@@ -56,7 +56,7 @@ the radio runs:
 | Existing Zigbee network | the new NCP starts empty: imported from a Z2M/ZHA backup (Settings › Migration) | stays on the radio (Z-Stack keeps it in its NV, `NcpNv`): the hub starts on it; a Z2M/ZHA import brings the devices' names and settings |
 | NCP diagnostics | `ncp log` (the NCP's log over ZRHP), `ncp bsl` | `ncp bsl`; the Z-Stack watchdog resets a silent radio on the reset line (GPIO16) |
 | App image | 2.71 MB | 2.67 MB, 39 KB smaller ([Size](#size)) |
-| Free RAM, devices (Ethernet / Wi-Fi) | the ZRHP host core's threads and state: 18 / ~8 devices | ~35 KB more free: 33 / ~22 devices ([Device caps](#device-caps)) |
+| Free RAM, devices (Ethernet / Wi-Fi) | the ZRHP host core's threads and state: 17 / ~6 devices | ~45 KB more free: 33 / ~24 devices ([Device caps](#device-caps)) |
 
 Pick **`zrh-lite`** when the radio runs (or may be flashed with) the
 zigbee-rs NCP: it is the hub's own stack, the one that gets new radio
@@ -230,7 +230,7 @@ for the lite image only):
   **68 KiB of internal heap free**: the station (24.6 KB connected,
   measured), a client connecting (20 KB) and the 24 KiB margin. Otherwise
   `wifi` says how much is free and how much it needs, and it tries again
-  every 30 s. With more than about 8 devices (`zrh-lite`; 18 with
+  every 30 s. With more than about 7 devices (`zrh-lite`; 25 with
   `zrh-lite-znp`) the fallback cannot start: such a hub needs its cable
   (or `net eth off` and Wi-Fi only).
 - Once Ethernet has had an address for 5 s, the station is stopped and its
@@ -316,17 +316,17 @@ install stores the credentials; the station then starts as above.
 
 | Limit | No-PSRAM profile (SLZB-06) | Lite | Why |
 |---|---|---|---|
-| Devices (`max_devices`) | 24 | **18** (`zrh-lite`), **33** (`zrh-lite-znp`) | [Device caps](#device-caps) |
+| Devices (`max_devices`) | 24 | **17** (`zrh-lite`), **33** (`zrh-lite-znp`) | [Device caps](#device-caps) |
 | Devices' interview knowledge in RAM (`cold_cache`) | 4 | **2** | the others' is read from the device's stored record when needed ([no-psram.md](no-psram.md#cold-device-data)) |
-| Joining (`join_min_free`) | 56 KiB free | **48 KiB** free | the 24 KiB margin, a client connecting (20 KB) and one more device (~2.6 KB); checked when joining opens and at every device added while it is open (it then closes, event `join_closed`); on Wi-Fi it stops joining at about 8 devices |
+| Joining (`join_min_free`) | 56 KiB free | **48 KiB** free | the 24 KiB margin, a client connecting (20 KB) and one more device (~2.6 KB); checked when joining opens and at every device added while it is open (it then closes, event `join_closed`); on Wi-Fi it stops joining at about 6 devices (`zrh-lite`) |
 | WebSocket queue per client / all | 16 / 32 KiB | 12 / 24 KiB | one browser tab and Home Assistant |
 | Requests waiting per client / all | 20 / 36 KiB | 20 / 24 KiB | one 16 KiB frame and small requests |
 | Snapshot pieces | 4 KiB | 3 KiB | |
-| HTTP server stack | 8 KiB | 5 KiB | high water 2.3 KB |
+| HTTP server stack | 8 KiB | 5 KiB | high water 2.3 KB; the deepest path 3.5 KB (a setup page's POST, its JSON refused unparsed beyond 2 levels), checked in CI |
 | HTTP sockets | 3, no purge | 3, no purge | |
-| Application thread | 32 KiB | 28 KiB | high water 23.7 KB (ZRHP, 1 device), 20.0 KB (ZNP) |
+| Application thread | 32 KiB | 32 KiB (28 in 0.6.0) | high water 23.7 KB (ZRHP, 1 device), 20.0 KB (ZNP), measured before the app's construction (~11 KB) left its stack; 28 KiB overflowed into the heap on a GW90-TI (a definition decoded as a device was resolved again after a catalog commit, 33 KB deep). The deepest path, with the recursions' stated depths (`tools/stack-recursion.txt`), 24.9 KB on `zrh-gw90`, checked in CI with 4 KiB kept for calls through trait objects (`tools/check-gateway-stacks.sh`) |
 | ZRHP driver / lifecycle / pump threads (`zrh-lite`) | 12 / 12 / 8 KiB | 8 / 8 / 7 KiB | high water 4.7 / 3.5 / 3.7 KB |
-| ZNP worker thread (`zrh-lite-znp`) | — | 20 KiB (the backend's default) | high water 3.5 KB without a session; with one not measured on an ESP32 yet, so not cut |
+| ZNP worker thread (`zrh-lite-znp`) | — | 12 KiB (20, the backend's default, in 0.6.0) | high water 3.5 KB without a session; deepest path 6.0 KB, checked in CI with 4 KiB kept for the UART and the reset line. With the application thread's 4 KiB more, `zrh-lite-znp` (and `zrh-gw90`) has 4 KiB more free heap than 0.6.0, `zrh-lite` 4 KiB less ([Device caps](#device-caps)) |
 | Maintenance jobs | a long-lived 12 KiB thread | a 12 KiB thread per job, only while it runs (refused when its stack is not free) | a backup job took 29 KB at its peak |
 | `ncp-uart-ev`, esp_timer | 3 / 3.5 KiB | 2 / 2.5 KiB | high water 0.9 / 0.8 KB |
 | Diagnostics frames | 8 per device, 3 KiB for all | 8 per device, 2 KiB for all | over the budget the device holding the most loses its oldest |
@@ -413,35 +413,42 @@ another network's; 1.5 KB): **~5.0 KB**. Kept free at peak: a client
 connecting (20 KB) and the 24 KiB margin (24.6 KB). A device's entity
 states keep their times inline however long their values stay the same.
 
+Measured in 0.6.0, with the application thread's 28 KiB and the ZNP
+worker's 20 KiB. This release's application thread has 32 KiB (0.6.0's
+28 KiB overflowed into the heap, [avatto-gw90.md](avatto-gw90.md)) and
+the ZNP worker 12 KiB: the room at peak is 4.1 KB less on `zrh-lite` and
+4.1 KB more on `zrh-lite-znp` (the columns "this release").
+
 `zrh-lite` (ZRHP, measured with its session and one device):
 
-| Mode | Idle, 1 device | Room at peak | Catalog devices (2.57 KB) | Generic devices (2.14 KB) | Before (3.0–3.9 KB, no link history) |
-|---|---:|---:|---:|---:|---:|
-| **Ethernet** (station de-initialised; 99.5 KB measured − ~1.5 KB for the link) | ~98 KB | ~53 KB | **18** | 22 | 13–17 |
-| **Wi-Fi** (Ethernet driver installed) | 75.4 KB | 31 KB | **10** | 12 | 7–9 |
-| Wi-Fi only (`net eth off`, main c5ea071) | 87.9 KB | 43 KB | 14 | 17 | 10–13 |
+| Mode | Idle, 1 device | Room at peak | Catalog devices (2.57 KB) | Generic devices (2.14 KB) | Before (3.0–3.9 KB, no link history) | This release: room, catalog / generic devices |
+|---|---:|---:|---:|---:|---:|---:|
+| **Ethernet** (station de-initialised; 99.5 KB measured − ~1.5 KB for the link) | ~98 KB | ~53 KB | 18 | 22 | 13–17 | ~49 KB, **17** / 20 |
+| **Wi-Fi** (Ethernet driver installed) | 75.4 KB | 31 KB | 10 | 12 | 7–9 | ~27 KB, **8** / 10 |
+| Wi-Fi only (`net eth off`, main c5ea071) | 87.9 KB | 43 KB | 14 | 17 | 10–13 | ~39 KB, 13 / 15 |
 
 `zrh-lite-znp` (ZNP, measured without a session or devices; the session
 estimated at ~4 KB):
 
-| Mode | Idle, no device | Room at peak | Catalog devices (2.57 KB) | Generic devices (2.14 KB) | Before (3.0–3.9 KB, no link history) |
-|---|---:|---:|---:|---:|---:|
-| **Ethernet** (141.5 KB measured − ~1.5 KB for the link − ~4 KB session) | ~136 KB | ~91 KB | **33** | 40 | 22–29 |
-| **Wi-Fi** (Ethernet driver installed) | ~113 KB | ~69 KB | **24** | 29 | 17–22 |
+| Mode | Idle, no device | Room at peak | Catalog devices (2.57 KB) | Generic devices (2.14 KB) | Before (3.0–3.9 KB, no link history) | This release: room, catalog / generic devices |
+|---|---:|---:|---:|---:|---:|---:|
+| **Ethernet** (141.5 KB measured − ~1.5 KB for the link − ~4 KB session) | ~136 KB | ~91 KB | 33 | 40 | 22–29 | ~95 KB, **35** / 42 |
+| **Wi-Fi** (Ethernet driver installed) | ~113 KB | ~69 KB | 24 | 29 | 17–22 | ~73 KB, **26** / 31 |
 
 (Room at peak − 5.0 KB fixed, divided by the per-device figure.) So
-`max_devices` is **18** for `zrh-lite` and **33** for `zrh-lite-znp`:
-what holds for catalog devices on Ethernet with their link history (13
-and 22 before, 12 and 20 in 0.5.0). Generic devices (plugs, lights,
-sensors) would fit 22 and 40; the cap is the catalog figure. The target
-of 20 and 35 devices is so met for generic devices only, an estimate
-until measured on the HMG-01 Plus. The joining guard (48 KiB free) stops
-at about 8 (ZRHP) and 22 (ZNP) on Wi-Fi, and before the cap when devices
-take more: it is checked when joining opens and at every device added
-while joining is open (it then closes, event `join_closed`). Devices
-restored at boot and imported ones are bounded by the cap only. The
-Wi-Fi fallback (68 KiB free) can start with up to about 9 devices on
-`zrh-lite` and 23 on `zrh-lite-znp`. What is left per device: the device
+`max_devices` is **17** for `zrh-lite` (18 in 0.6.0) and **33** for
+`zrh-lite-znp`: what holds for catalog devices on Ethernet with their
+link history (13 and 22 before, 12 and 20 in 0.5.0); `zrh-lite-znp`'s 35
+not raised until measured. Generic devices (plugs, lights, sensors) would
+fit 20 and 42; the cap is the catalog figure. The target of 20 and 35
+devices is so met for generic devices only, an estimate until measured on
+the HMG-01 Plus. The joining guard (48 KiB free) stops at about 6 (ZRHP)
+and 24 (ZNP) on Wi-Fi, and before the cap when devices take more: it is
+checked when joining opens and at every device added while joining is
+open (it then closes, event `join_closed`). Devices restored at boot and
+imported ones are bounded by the cap only. The Wi-Fi fallback (68 KiB
+free) can start with up to about 7 devices on `zrh-lite` and 25 on
+`zrh-lite-znp`. What is left per device: the device
 shell (~0.3 KB), the entities (48 B each: 0.3 KB for a plug or sensor,
 0.7 KB for a TRV with 15), the attribute keys and values (0.14–0.25 KB),
 the diagnostics (configure statuses and counters, 0.1–0.2 KB) and the

@@ -359,50 +359,90 @@ impl<'a> Reader<'a> {
         Ok(v)
     }
 
-    /// Skips one complete item and returns its encoded bytes.
+    /// Skips one complete item and returns its encoded bytes. In a loop
+    /// over the containers it is in, not a call per level: up to
+    /// [`MAX_DEPTH`] levels take a few hundred bytes of stack, not a frame
+    /// each (the hub decodes definitions deep in its app thread's stack).
     pub fn skip(&mut self) -> Result<&'a [u8], CborError> {
+        /// An open container: items left (a map's keys and values), and a
+        /// map's key order and the start of the key being read.
+        #[derive(Clone, Copy)]
+        struct Open<'k> {
+            left: u128,
+            map: bool,
+            key: usize,
+            order: KeyOrder<'k>,
+        }
+        const NONE: Open<'static> = Open {
+            left: 0,
+            map: false,
+            key: 0,
+            order: KeyOrder { prev: None },
+        };
         let start = self.pos;
-        self.skip_depth(0)?;
-        Ok(&self.buf[start..self.pos])
-    }
-
-    fn skip_depth(&mut self, depth: u8) -> Result<(), CborError> {
-        if depth > MAX_DEPTH {
-            return Err(self.err(CborErrorKind::Depth));
-        }
-        let at = self.pos;
-        match self.head()? {
-            Head::Bytes(n) => {
-                self.take(len(n, at)?)?;
+        let mut open: [Open<'a>; MAX_DEPTH as usize + 1] = [NONE; MAX_DEPTH as usize + 1];
+        let mut depth = 0usize;
+        loop {
+            if depth > MAX_DEPTH as usize {
+                return Err(self.err(CborErrorKind::Depth));
             }
-            Head::Text(n) => {
-                let s = self.take(len(n, at)?)?;
-                core::str::from_utf8(s).map_err(|_| CborError {
-                    offset: at,
-                    kind: CborErrorKind::Utf8,
-                })?;
+            let at = self.pos;
+            if let Some(o) = depth.checked_sub(1).map(|d| &mut open[d])
+                && o.map
+                && o.left % 2 == 0
+            {
+                o.key = at;
             }
-            Head::Array(n) => {
-                for _ in 0..n {
-                    self.skip_depth(depth + 1)?;
+            let container = match self.head()? {
+                Head::Bytes(n) => {
+                    self.take(len(n, at)?)?;
+                    None
                 }
-            }
-            Head::Map(n) => {
-                let mut order = KeyOrder::new();
-                for _ in 0..n {
-                    let k0 = self.pos;
-                    self.skip_depth(depth + 1)?;
-                    order.check(&self.buf[k0..self.pos], k0)?;
-                    self.skip_depth(depth + 1)?;
+                Head::Text(n) => {
+                    let s = self.take(len(n, at)?)?;
+                    core::str::from_utf8(s).map_err(|_| CborError {
+                        offset: at,
+                        kind: CborErrorKind::Utf8,
+                    })?;
+                    None
                 }
+                Head::Array(n) => Some((u128::from(n), false)),
+                Head::Map(n) => Some((u128::from(n) * 2, true)),
+                Head::Tag(_) => Some((1, false)),
+                h @ (Head::F16(_) | Head::F32(_) | Head::F64(_)) => {
+                    self.float_head(h, at)?;
+                    None
+                }
+                _ => None,
+            };
+            if let Some((left, map)) = container
+                && left > 0
+            {
+                open[depth] = Open {
+                    left,
+                    map,
+                    key: 0,
+                    order: KeyOrder::new(),
+                };
+                depth += 1;
+                continue;
             }
-            Head::Tag(_) => self.skip_depth(depth + 1)?,
-            h @ (Head::F16(_) | Head::F32(_) | Head::F64(_)) => {
-                self.float_head(h, at)?;
+            // An item ended: so may the containers it ends.
+            loop {
+                let Some(d) = depth.checked_sub(1) else {
+                    return Ok(&self.buf[start..self.pos]);
+                };
+                let o = &mut open[d];
+                o.left -= 1;
+                if o.map && o.left % 2 == 1 {
+                    o.order.check(&self.buf[o.key..self.pos], o.key)?;
+                }
+                if o.left > 0 {
+                    break;
+                }
+                depth = d;
             }
-            _ => {}
         }
-        Ok(())
     }
 
     /// Validates that `buf` is exactly one well-formed deterministic item.
@@ -421,6 +461,7 @@ fn len(n: u64, at: usize) -> Result<usize, CborError> {
 }
 
 /// Checks the deterministic order of map keys (bytewise ascending encoded keys).
+#[derive(Clone, Copy)]
 pub struct KeyOrder<'k> {
     prev: Option<&'k [u8]>,
 }
@@ -712,5 +753,109 @@ mod tests {
             CborErrorKind::KeyOrder
         );
         assert!(Reader::validate(&[0xa2, 0x00, 0x00, 0x01, 0x00]).is_ok());
+    }
+
+    /// The recursive skip [`Reader::skip`] replaced: the same bytes, the
+    /// same errors at the same offsets.
+    fn skip_recursive<'a>(r: &mut Reader<'a>, depth: u8) -> Result<(), CborError> {
+        if depth > MAX_DEPTH {
+            return Err(r.err(CborErrorKind::Depth));
+        }
+        let at = r.pos;
+        match r.head()? {
+            Head::Bytes(n) => {
+                r.take(len(n, at)?)?;
+            }
+            Head::Text(n) => {
+                let s = r.take(len(n, at)?)?;
+                core::str::from_utf8(s).map_err(|_| CborError {
+                    offset: at,
+                    kind: CborErrorKind::Utf8,
+                })?;
+            }
+            Head::Array(n) => {
+                for _ in 0..n {
+                    skip_recursive(r, depth + 1)?;
+                }
+            }
+            Head::Map(n) => {
+                let mut order = KeyOrder::new();
+                for _ in 0..n {
+                    let k0 = r.pos;
+                    skip_recursive(r, depth + 1)?;
+                    order.check(&r.buf[k0..r.pos], k0)?;
+                    skip_recursive(r, depth + 1)?;
+                }
+            }
+            Head::Tag(_) => skip_recursive(r, depth + 1)?,
+            h @ (Head::F16(_) | Head::F32(_) | Head::F64(_)) => {
+                r.float_head(h, at)?;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn both(b: &[u8]) {
+        let mut a = Reader::new(b);
+        let mut c = Reader::new(b);
+        let x = a.skip().map(<[u8]>::len).map_err(|e| (e.offset, e.kind));
+        let y = skip_recursive(&mut c, 0)
+            .map(|()| c.pos)
+            .map_err(|e| (e.offset, e.kind));
+        assert_eq!(x, y, "{b:02x?}");
+    }
+
+    #[test]
+    fn skip_matches_the_recursive_skip() {
+        let nest = |n: usize, open: u8| {
+            let mut v = alloc::vec![open; n];
+            v.push(0x00);
+            v
+        };
+        for n in [0, 1, 24, 25, 26, 40] {
+            both(&nest(n, 0x81));
+            both(&nest(n, 0xc1));
+        }
+        // Maps: keys in order, out of order, equal, nested containers as keys.
+        for b in [
+            &[0xa2, 0x00, 0x00, 0x01, 0x00][..],
+            &[0xa2, 0x01, 0x00, 0x00, 0x00],
+            &[0xa2, 0x00, 0x00, 0x00, 0x00],
+            &[0xa1, 0x81, 0xa2, 0x01, 0x00, 0x00, 0x00, 0x00],
+            &[0xa2, 0x81, 0x00, 0x00, 0x81, 0x01, 0x00],
+            &[0x82, 0xa0, 0x80],
+            &[0xa1, 0x00],
+            &[0x62, 0xff, 0xfe],
+            &[0xf9, 0x3c, 0x00],
+            &[0x9f],
+        ] {
+            both(b);
+        }
+        // Pseudo-random inputs biased to containers and small items.
+        let mut x = 0x2545_f491u32;
+        let mut next = || {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            x
+        };
+        const PICK: [u8; 16] = [
+            0x80, 0x81, 0x82, 0x83, 0xa0, 0xa1, 0xa2, 0xc1, 0x00, 0x01, 0x17, 0x20, 0x41, 0x61,
+            0xf9, 0xf6,
+        ];
+        for _ in 0..20_000 {
+            let n = (next() % 48) as usize;
+            let b: alloc::vec::Vec<u8> = (0..n)
+                .map(|_| {
+                    if next() % 4 == 0 {
+                        next() as u8
+                    } else {
+                        PICK[(next() % 16) as usize]
+                    }
+                })
+                .collect();
+            both(&b);
+        }
     }
 }

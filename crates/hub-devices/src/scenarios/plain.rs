@@ -1381,3 +1381,37 @@ fn devices_of_one_model_share_their_entity_definitions() {
     hub.forget_device("zb:00158d0001a2b3c5");
     assert_eq!(hub.entity_defs(), 0);
 }
+
+/// The refusals, and how much deeper than the second the deepest one
+/// went: `None` with fewer than three. The first is the send's own; each
+/// later one comes from what followed the one before (the next op).
+fn nested_refusals(at: &[usize]) -> Option<(usize, usize)> {
+    let deepest = *at.get(2..)?.iter().min()?;
+    Some((at.len(), at[1].saturating_sub(deepest)))
+}
+
+/// A transport that refuses every request: a device's configure ops end
+/// one refusal after the other, not each inside the handling of the one
+/// before (a level of frames per refused op: on the ESP32 app thread a
+/// device's configure queue went past the end of its stack).
+#[test]
+fn refused_configure_ops_end_one_after_the_other_not_nested() {
+    let id = "zb:0017880100aabbcc";
+    let mut hub = hub_with(&[]);
+    let mut sim = Sim::default();
+    sim.devices.push(light());
+    sim.join(&mut hub, LIGHT, T0);
+    hub.transport.fail = Some(crate::transport::CoordError::LinkDown);
+    hub.reconfigure(id, T0 + 1000).unwrap();
+    let (refused, deeper) = nested_refusals(&hub.transport.refused_at).expect("refusals");
+    let per_level = hub.transport.refused_at[0] - hub.transport.refused_at[1];
+    assert!(
+        deeper < per_level / 2,
+        "{refused} configure ops refused, the last {deeper} B below the second ({per_level} B per level)"
+    );
+    let d = hub.device(id).unwrap();
+    assert!(
+        !d.configure.in_flight && d.configure.queue.is_empty(),
+        "every op ended"
+    );
+}

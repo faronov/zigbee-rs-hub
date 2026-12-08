@@ -158,8 +158,11 @@ the same on the S3.
 
 Sizes of a local build (0.6.0 + this board): the app image 3 231 024 B
 (3.0 MiB left in its slot), static internal RAM 55 128 B (`.dram0.data`
-21 432 + `.dram0.bss` 33 696), IRAM 57 743 B; the main task's worst stack
-path 6 016 of its 7 168 B budget (CI: `pr2` job).
+21 432 + `.dram0.bss` 33 696), IRAM 57 743 B. Stacks
+(`tools/check-hub-stacks.sh`, CI: `pr2` job): the main task, which starts
+the hub and ends, has 12 KiB (the hub's start with its first records'
+journal compaction and log lines, the logger's ROM stdio allowed for);
+the app thread's and the HTTP server's paths as the 8 MB `tbr-hub`'s.
 
 ## Backups first
 

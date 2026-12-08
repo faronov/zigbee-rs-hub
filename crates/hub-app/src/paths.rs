@@ -535,11 +535,13 @@ impl Snapshot {
         w.end_arr().end_obj();
     }
 
-    /// Keeps the `n` most recently heard devices.
+    /// Keeps the `n` most recently heard devices. Insertion sorts (a few
+    /// hundred entries at most): core's quicksort recurses on the app
+    /// thread's stack.
     fn keep_freshest(&mut self, n: usize) {
-        self.entries.sort_unstable_by_key(|e| std::cmp::Reverse(e.seen));
+        zdef::small_sort::sort_by_key(&mut self.entries, |e| std::cmp::Reverse(e.seen));
         self.entries.truncate(n);
-        self.entries.sort_unstable_by_key(|e| e.nwk);
+        zdef::small_sort::sort_by_key(&mut self.entries, |e| e.nwk);
     }
 
     /// The `network/paths` result frame for request `id`, at most `limit`

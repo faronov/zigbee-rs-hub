@@ -906,7 +906,7 @@ impl Bridge {
         };
         let text = String::from_utf8_lossy(payload);
         let value = |s: &str| {
-            serde_json::from_slice::<J>(s.as_bytes()).unwrap_or_else(|_| J::String(s.to_string()))
+            hub_devices::api::parse_client_json(s.as_bytes()).unwrap_or_else(|_| J::String(s.to_string()))
         };
         let body: Map<String, J> = match prop {
             Some(p) => {
@@ -985,7 +985,7 @@ impl Bridge {
 
     fn on_request(&mut self, req: &str, payload: &[u8]) {
         let text = String::from_utf8_lossy(payload);
-        let v: J = serde_json::from_slice(text.trim().as_bytes())
+        let v: J = hub_devices::api::parse_client_json(text.trim().as_bytes())
             .unwrap_or_else(|_| J::String(text.trim().to_string()));
         let transaction = v.get("transaction").cloned();
         let fail = |b: &mut Self, msg: String| {

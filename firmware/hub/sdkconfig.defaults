@@ -8,6 +8,18 @@ CONFIG_APP_COMPILE_TIME_DATE=y
 # WebSocket JSON API (esp_http_server).
 CONFIG_HTTPD_WS_SUPPORT=y
 
+# The main task starts the hub (the records' first writes, the journal's
+# compaction among them, with their log lines) and then ends, its stack
+# freed: 12 KiB (the bridge's 8) for the deepest start-up path,
+# tools/check-hub-stacks.sh.
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=12288
+
+# A write to the last 32 bytes of the running task's stack panics at once,
+# naming the task (as the gateways', firmware/gateway/sdkconfig.defaults):
+# an overflow that lands there is caught before it corrupts the heap below.
+# tools/check-hub-stacks.sh checks the deepest paths in CI.
+CONFIG_FREERTOS_WATCHPOINT_END_OF_STACK=y
+
 # Core dumps to the `coredump` partition of the 8 MB table: hub-mode logs
 # go to UART0, which a host on the USB port cannot see. The 4 MB table has
 # no such partition: its images are built with sdkconfig.4mb on top, which

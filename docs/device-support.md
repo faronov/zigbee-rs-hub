@@ -2735,7 +2735,12 @@ code feels familiar:
   `ota/upload/chunk`) keep their base64 `data` in the frame when it has
   no escapes, their other fields read the same way. A frame that is not
   a request (not JSON, not an object, no `id`, no string `type`) answers
-  `invalid_format` with its `id` when it has one, else 0. Before API 1.11
+  `invalid_format` with its `id` when it has one, else 0; so does one
+  whose objects and arrays nest more than 16 deep
+  (`hub_devices::api::MAX_JSON_DEPTH`), with 0, before it is parsed (the
+  requests nest 7 deep at most; each level of the parser takes the app
+  thread's stack). The MQTT bridge reads a command nesting deeper as a
+  string. Before API 1.11
   some families were picked out by text: an escaped `type` could miss
   them.
 - `api_version` is `major.minor`; minor versions only add fields and message

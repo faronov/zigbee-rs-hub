@@ -170,6 +170,39 @@ fn a_request_head_is_read_from_the_top_level() {
     assert_eq!(err("{"), (0, "invalid_format".into()));
 }
 
+/// A request nesting deeper than `MAX_JSON_DEPTH` is refused before the
+/// parser recurses into it (a level of the app thread's stack each: 70
+/// of them, in a frame of 150 bytes, ran past the end of the lite
+/// edition's); brackets in strings, escaped quotes included, count for
+/// nothing.
+#[test]
+fn a_request_nesting_too_deep_is_refused_unparsed() {
+    let nested = |n: usize| {
+        format!(
+            r#"{{"id":1,"type":"x","a":{}1{}}}"#,
+            "[".repeat(n),
+            "]".repeat(n)
+        )
+    };
+    assert!(Head::parse(&nested(MAX_JSON_DEPTH - 1)).is_ok());
+    for n in [MAX_JSON_DEPTH, 70, 10_000] {
+        let ServerMessage::Result { id, error, .. } = Head::parse(&nested(n)).unwrap_err() else {
+            panic!("{n}")
+        };
+        let e = error.unwrap();
+        assert_eq!((id, e.code.as_str()), (0, "invalid_format"), "{n}");
+        assert!(e.message.contains("nest more than"), "{}", e.message);
+    }
+    let strings = format!(
+        r#"{{"id":1,"type":"x","s":"{}\"{}","t":"]]]"}}"#,
+        "[".repeat(40),
+        "{".repeat(40)
+    );
+    assert!(Head::parse(&strings).is_ok());
+    assert!(json_nests_within(br#"{"a":"\"}"#, 1));
+    assert!(!json_nests_within(br#"{"a":"\\",[[]]}"#, 2));
+}
+
 /// A session holds at most `MAX_SUBSCRIPTIONS`: another one is refused
 /// without a snapshot; subscribing again under a held ID replaces that
 /// one, and an unsubscription makes room.

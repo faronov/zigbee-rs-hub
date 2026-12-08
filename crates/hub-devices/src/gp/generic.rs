@@ -174,7 +174,7 @@ pub fn gp_generic_entities(fp: &Fingerprint, attrs: &AttrCache) -> Vec<EntityDef
             e.event_types = vec!["press".into(), "release".into()];
             e.ep = Some(GP_ENDPOINT);
             // The runtime compares with the previous contact bitmap.
-            e.capabilities.insert("contact_bit".into(), n.into());
+            e.capabilities.insert("contact_bit", n);
             out.push(e);
         }
     }

@@ -298,6 +298,13 @@ impl CoordTransport {
 }
 
 impl ZigbeeTransport for CoordTransport {
+    // The app ends them after each input (`app::settle`), not under the
+    // engine's call that sent them: a refused request's follow-ups (the
+    // next configure op, a resolution and its catalog lookup, a configure)
+    // are not on the app thread's stack on top of that call's, which may
+    // be an automation's API request under the tick.
+    const DEFER_REFUSALS: bool = true;
+
     fn in_flight(&self, id: RequestId) -> bool {
         self.aps.contains(&id)
     }
