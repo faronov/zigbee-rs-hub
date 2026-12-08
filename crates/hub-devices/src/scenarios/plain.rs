@@ -1415,3 +1415,35 @@ fn refused_configure_ops_end_one_after_the_other_not_nested() {
         "every op ended"
     );
 }
+
+#[test]
+fn ias_zone_entities_survive_a_restart_and_a_new_generic_tier() {
+    let ieee = 0x00158d00aaaa0002;
+    let mut hub = hub_with(&[]);
+    let mut sim = Sim::default();
+    sim.devices.push(
+        SimDevice::new(ieee, 0x1302, LogicalType::Router, true, 0x1234)
+            .endpoint(1, 0x0104, 0x0402, &[0x0000, 0x0500], &[])
+            .basic("ACME", "Smoke-1", 0x01)
+            .attr(1, 0x0500, 0x0000, TypedValue::uint(ZclType::ENUM8, 0))
+            .attr(1, 0x0500, 0x0001, TypedValue::uint(ZclType::ENUM16, 0x0028))
+            .attr(1, 0x0500, 0x0002, TypedValue::uint(ZclType::MAP16, 0)),
+    );
+    sim.join(&mut hub, ieee, T0);
+    let id = "zb:00158d00aaaa0002";
+    assert!(keys(&hub, id).contains(&"1:smoke".to_string()));
+    let snap = hub.snapshot_device(id).unwrap();
+    let mut again = hub_with(&[]);
+    again.restore_device(snap, None, T0 + 100).unwrap();
+    assert!(
+        keys(&again, id).contains(&"1:smoke".to_string()),
+        "restored"
+    );
+    // An image whose generic tier changed resolves its devices again.
+    again.reresolve(None, T0 + 200);
+    assert!(
+        keys(&again, id).contains(&"1:smoke".to_string()),
+        "{:?}",
+        keys(&again, id)
+    );
+}
