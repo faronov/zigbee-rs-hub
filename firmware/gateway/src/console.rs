@@ -161,7 +161,7 @@ static PORT: OnceLock<Console> = OnceLock::new();
 pub fn route(console: Console) {
     if console == Console::Uart0 {
         unsafe {
-            sys::uart_set_pin(0, 1, 3, -1, -1);
+            sys::_uart_set_pin6(0, 1, 3, -1, -1, -1, -1);
         }
     }
 }

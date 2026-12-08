@@ -83,7 +83,7 @@ pub fn init_with_rings(baud: u32, rx_ring: i32, tx_ring: i32) -> Result<(), EspE
             .spawn(move || count_events(q as sys::QueueHandle_t))
             .expect("uart event thread");
         esp!(sys::uart_param_config(PORT, &cfg))?;
-        esp!(sys::uart_set_pin(PORT, board::UART_TX_TO_H2, board::UART_RX_FROM_H2, -1, -1))?;
+        esp!(sys::_uart_set_pin6(PORT, board::UART_TX_TO_H2, board::UART_RX_FROM_H2, -1, -1, -1, -1))?;
         // The H2 TX floats while the H2 is held in reset.
         esp!(sys::gpio_set_pull_mode(board::UART_RX_FROM_H2, sys::gpio_pull_mode_t_GPIO_PULLUP_ONLY))?;
         esp!(sys::uart_set_rx_full_threshold(PORT, RX_FULL_THRESHOLD.into()))?;
@@ -123,7 +123,7 @@ pub fn set_flow(on: bool) {
     }
     unsafe {
         if on {
-            sys::uart_set_pin(PORT, board::UART_TX_TO_H2, board::UART_RX_FROM_H2, RTS_PIN, CTS_PIN);
+            sys::_uart_set_pin6(PORT, board::UART_TX_TO_H2, board::UART_RX_FROM_H2, RTS_PIN, CTS_PIN, -1, -1);
             sys::gpio_set_pull_mode(CTS_PIN, sys::gpio_pull_mode_t_GPIO_PULLDOWN_ONLY);
             sys::uart_set_hw_flow_ctrl(PORT, sys::uart_hw_flowcontrol_t_UART_HW_FLOWCTRL_CTS_RTS, RX_FLOW_THRESHOLD);
         } else {

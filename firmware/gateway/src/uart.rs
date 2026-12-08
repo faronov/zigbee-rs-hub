@@ -161,7 +161,7 @@ pub fn init(c: &NcpUart, baud: u32) -> Result<(), EspError> {
         let mut queue: sys::QueueHandle_t = core::ptr::null_mut();
         esp!(sys::uart_driver_install(port, RX_RING, TX_RING, 16, &mut queue, sys::ESP_INTR_FLAG_IRAM as i32))?;
         esp!(sys::uart_param_config(port, &cfg))?;
-        esp!(sys::uart_set_pin(port, c.tx.into(), c.rx.into(), -1, -1))?;
+        esp!(sys::_uart_set_pin6(port, c.tx.into(), c.rx.into(), -1, -1, -1, -1))?;
         // The NCP's TX floats while the NCP is in reset: pulled up, where the
         // pad has a pull-up (the ESP32's input-only GPIO34–39 have none:
         // the HMG-01 Plus's GPIO36 is pulled on the board).

@@ -39,5 +39,5 @@ embuild = "0.33"
 esp_idf_sdkconfig_defaults = ["firmware/bridge/sdkconfig.defaults"]
 
 [[package.metadata.esp-idf-sys.extra_components]]
-remote_component = { name = "espressif/esp_tinyusb", version = "1.7.6" }
+remote_component = { name = "espressif/esp_tinyusb", version = "1.7.6~2" }
 bindings_header = "src/bindings.h"

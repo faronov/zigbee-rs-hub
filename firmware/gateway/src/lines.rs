@@ -53,15 +53,10 @@ type FlashHook = unsafe extern "C" fn(*mut core::ffi::c_void) -> sys::esp_err_t;
 /// at the falling edge. Without the hooks, an ordinary write.
 fn quiet_low(gpio: u8) {
     unsafe {
-        let chip = sys::esp_flash_default_chip;
-        let os = if chip.is_null() { None } else { (*chip).os_func.as_ref() };
-        match os.map(|f| (f.start, f.end)) {
-            Some((Some(start), Some(end))) if gpio < 32 => {
-                // Opaque, so the address stays an argument and is not made
-                // a constant of the function (a literal, which CI refuses).
-                let reg = core::hint::black_box(sys::GPIO_OUT_W1TC_REG as *mut u32);
-                write_with_flash_idle(start, end, (*chip).os_func_data, reg, 1 << gpio)
-            }
+        // SPIKE (ESP-IDF 6): esp_flash_t is opaque in the public headers;
+        // the hooked path needs esp_flash_chips/esp_flash_types.h bindings.
+        let _ = (write_with_flash_idle as usize, gpio);
+        match () {
             _ => {
                 sys::gpio_set_level(gpio.into(), 0);
             }
