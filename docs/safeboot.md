@@ -190,7 +190,11 @@ NVS, so a reset starts it again.
   (compiled in, slot 0, and `-2.pub.pem`, the next key, slot 1;
   [release-signing.md](release-signing.md)). An updater with a key refuses
   an unsigned release, a bad signature and an unknown key; without a key
-  releases are `unchecked` and the page says so. Production releases are
+  releases are `unchecked` and the page says so. **No rollback through
+  "newest"** (0.2.0): without a tag it refuses a newest release older than
+  the version that asked, the last good one or the installed app; a tag
+  asked for may be older (an explicit downgrade;
+  [release-signing.md](release-signing.md#rollback-an-old-signed-release-served-as-the-newest)). Production releases are
   signed (a production tag fails without the key); only `-dev.N`
   development builds are unsigned. **An updater is never updated in the
   field**: the 0.1.x updaters (0.1.0 of hub 0.5.0, 0.1.1 of hub 0.6.0,

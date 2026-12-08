@@ -138,7 +138,16 @@ Both release workflows have the same shape:
    environment unprotected), signs (NCP: the `FW_*` files first, then the
    manifest), and **verifies the result with the committed public keys**:
    the secret and `keys/` must be one pair;
-4. **publish** (`contents: write`, no signing secret) verifies again with the
+4. **docker-push** (hub only; `packages: write`, no signing secret) pushes
+   the container image (`ghcr.io/faronov/zigbee-rs-hub:<version>`, and
+   `:latest` for a stable release) after `sign`: built from the release
+   set's own Linux binaries, each checked against the manifest after the
+   manifest's signature was verified with the committed keys. A production
+   tag whose signing failed or was refused pushes no image, so the Home
+   Assistant add-on never pulls one; the job `docker` before it only builds
+   and runs the image on each platform. A development build's image is
+   pushed after `assemble`, as before;
+5. **publish** (`contents: write`, no signing secret) verifies again with the
    committed keys and `SHA256SUMS` before `gh release create`; a production
    release without a verifying signature is never published, a development
    build only unsigned.
@@ -214,6 +223,37 @@ means removing it as an anchor:
 A persisted "seen the next key, refuse the old one" ratchet in the updater
 would close the gap without a reflash, but the updater deliberately never
 writes NVS; it is a possible follow-up, not implemented.
+
+## Rollback (an old signed release served as the newest)
+
+A signature says the release key made a release, not that it is the
+newest: someone who can change the repository's releases (but has no key)
+can mark an old, validly signed release as GitHub's *latest* again, or
+publish its manifest and signature anew. Every consumer that picks the
+newest release itself therefore refuses one older than what it has:
+
+- **the updater** (`zrh-safeboot` 0.2.0 on): on the newest-release path
+  (no tag: the hub's `firmware/safeboot {for: online}` without `tag`, the
+  updater page's install without `?tag=`) it refuses a release older than
+  the version that asked (the request's `from`), the last good release and
+  the installed app (a valid image), before anything is written
+  (`hub_update::release::Spec::floor`, `older_than`: `rollback refused`).
+  The same version installs (a repair). A release asked for **by its tag**
+  is not held to them: a downgrade stays possible, as an explicit choice of
+  someone with the API token (and the updater's "last good" reinstall names
+  its tag);
+- **the hub's web UI and Home Assistant** offer only a release newer than
+  the running one, and pass its tag;
+- **the web flasher** installs what the user picks, showing version and
+  date.
+
+Limits: signatures do not expire and there is no freshness proof, so a
+consumer without a floor (an explicit tag, a USB install, a local upload,
+an updater on a fresh unit with nothing installed) takes an old signed
+release; a floor is only what the unit has seen (a unit that never ran a
+newer release can still be given an older one). Old releases with a known
+hole stay installable by tag; a rotation (above) is the only way to make a
+whole generation of signatures untrusted.
 
 ## Recovery if a private key is lost
 

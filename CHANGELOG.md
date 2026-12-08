@@ -38,6 +38,13 @@ install instructions and the list of merged pull requests. A pre-release
     and the network, [docs/release-signing.md](docs/release-signing.md#hubs-installed-before-signing-keyless-updaters)).
     The web UI and the updater's page say so; uploads are labelled
     `unauthenticated`.
+  - **No rollback through "newest".** The updater refuses a newest
+    release older than the version that asked for it, the last good one or
+    the installed one (an old signed release marked as GitHub's latest
+    again); a release asked for by its tag may still be older.
+  - **The container image is pushed only after the signing**: a production
+    tag whose signature fails pushes no `ghcr.io` image, so the Home
+    Assistant add-on never gets one.
   - API 1.12, additive: `release` in `firmware/begin` and
     `ncp/update/begin`; `authenticity`, `release`, `key_id` in their
     answers and in `ncp/update/status` `image`; `firmware/status` `trust`,
