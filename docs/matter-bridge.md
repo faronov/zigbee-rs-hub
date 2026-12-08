@@ -185,14 +185,15 @@ Run time (heap): the stack (`MatterStack`: transport buffers, sessions,
 fabrics, subscriptions, its 20 KiB bump arena) and the node's future are
 allocated on the heap, which is PSRAM on this board
 (`zrh_espapp::alloc`); the bridge's model is a few hundred bytes per
-device. Internal RAM at run time: the Matter thread's stack (20 KiB, see
+device. Internal RAM at run time: the Matter thread's stack (24 KiB, see
 below), the async-io-mini reactor thread (3 KiB), lwIP's PCBs and
 buffers for two more UDP sockets.
 
 Stacks (`tools/stack-check.py`, the CI's gate): the Matter thread's worst
-path is 16 496 B (AddNOC: certificate chain check, RustCrypto ECDSA verify
-4.5 KB frame), so its stack is 20 KiB; the main task stays at 6 480 B of
-8 KiB. No compare-and-set instruction in Rust code (`tools/check-s32c1i.sh`).
+static path is 16 496 B (AddNOC: certificate chain check, RustCrypto ECDSA
+verify 4.5 KB frame); commissioning from Home Assistant used 17.3 KB on
+the board (calls through trait objects the checker cannot follow), so its
+stack is 24 KiB; the main task stays at 6 480 B of 8 KiB. No compare-and-set instruction in Rust code (`tools/check-s32c1i.sh`).
 
 Host tests: `cargo test -p hub-matter` (mapping, conversions, endpoint
 map, the bridge and the node against the real device engine), and
@@ -208,22 +209,24 @@ rs-matter's `Crypto` trait.
 
 ### On the board
 
-The lab PR2 (hub mode, Zigbee network up, NCP 0.1.8, no Zigbee device
-joined), the image installed with the PR2's updater (network, devices
-and token kept), against `zrh-pr2` from the same base:
+The lab PR2 (hub mode, Zigbee network up, NCP 0.1.8), the image installed
+with the PR2's updater (network, devices and token kept), against
+`zrh-pr2` from the same base; the Zigbee test device a zigbee-rs router
+on an xG24 Explorer Kit with a dimmable light and a synthetic
+temperature/humidity sensor on one endpoint:
 
-| | zrh-pr2 | with matter-bridge, idle (commissionable) |
-|---|---|---|
-| Internal RAM free | 120 251 B (min 104 395) | 84 400–88 900 B (min 67 600–79 800) |
-| PSRAM used | 67.8 KB | 134 KB (+66 KB) |
-| CPU (`hub cpu 5000`, % of one core) | IDLE0 94 %, IDLE1 98 % | Matter thread 6–7 %, reactor 3–4 % |
-| NCP echo (`hub echo 100`) | mean 19.4 ms, worst 29.6 ms | mean 19.8–19.9 ms, worst 28.8–32.1 ms |
-| H2 UART RX FIFO overflows | 0 | 0–2 at boot, none added while running |
+| | zrh-pr2 | matter-bridge, commissionable | commissioned (HA), 1 device |
+|---|---|---|---|
+| Internal RAM free | 120 251 B (min 104 395) | 84 400–88 900 B (min 67 600–79 800) | 83 900–88 100 B (min 60 900–68 700) |
+| PSRAM used | 67.8 KB | 134 KB | 155–160 KB |
+| CPU (`hub cpu 5000`, % of one core) | IDLE0 94 %, IDLE1 98 % | Matter thread 6–7 %, reactor 3–4 % | Matter thread 3–6 %, reactor 0–3 % |
+| NCP echo (`hub echo 100`) | mean 19.4 ms, worst 29.6 ms | mean 19.8–19.9 ms, worst 28.8–32.1 ms | mean 19.3–20.6 ms, worst 28.9–44.8 ms |
+| H2 UART RX FIFO overflows | 0 | 0–2 at boot | 4–7 per boot (at start-up and CASE), none while idle |
 
-During PASE and attestation (Home Assistant's commissioning attempt, 3 s
-window): the Matter thread at 54 % of a core (SPAKE2+, ECDSA in software),
-its stack 5.8 KB from full (14.7 KB used of 20 KiB), NCP echo worst
-40.5 ms (mean 20.4 ms), internal RAM unchanged.
+During PASE and attestation (3 s): the Matter thread at 54 % of a core
+(SPAKE2+, ECDSA in software), NCP echo worst 40.5 ms (mean 20.4 ms),
+internal RAM unchanged; the whole commissioning (CSR, AddNOC, CASE,
+subscription) 14 s, the thread's stack at 17.3 KB used.
 
 Idle CPU, found on the board: rs-matter 0.4 polls its whole future tree
 on every wake, with 50 ms and 100 ms timers even when nothing happens
@@ -242,18 +245,44 @@ Reboot: same setup code and discriminator, `_matterc._udp` advertised
 again. `matter/reset` (twice in a row, with the window open): fabrics
 removed, the window open again, `commissionable`.
 
+With Home Assistant (2026.12, Matter Server 9.3, its "test-net DCL"
+option on for the test attestation), commissioned on the network with the
+setup code:
+
+- the bridge, and the Zigbee device as a bridged device under it: light
+  (on/off, brightness), temperature and humidity;
+- On/Off and MoveToLevelWithOnOff from HA: the device's state back in HA
+  0.25–0.8 s after the call, 2.6–3.3 s with a 1–2 s transition (the device
+  steps the level);
+- sensor changes (every 30 s) in HA within a second of the hub's;
+- the device removed from the hub: its endpoint gone from HA at once;
+  joined again: a new endpoint (3; IDs are not reused) in HA 11 s after it
+  joined;
+- the hub rebooted, and a new image installed through the updater:
+  the fabric kept; HA noticed when its subscription timed out (1 min 45 s)
+  and resubscribed over a new session, 1–2 min after the hub was back.
+
+One defect of rs-matter 0.4 showed once, 5 min after the first
+commissioning, and not again in the following hour: a report the
+controller did not acknowledge made the hub expire its CASE session, then
+refuse the controller's messages on it (`SessionNotFound`) and open a
+second session itself; Home Assistant's controller kept the first one and
+never recovered (re-commissioned to go on). rs-matter 0.5 keeps such a
+session "defunct" and revives it on the controller's next message.
+
 
 ## Limitations, open questions
 
 - Test attestation only; DCL test VID/PID (0xFFF1/0x8001). Home
   Assistant's Matter Server refuses test certificates unless its
-  "test-net DCL" option is on: the lab attempt went through discovery,
-  PASE, the certificate chain and the attestation request, then the
-  server stopped ("This device uses a test/development certificate").
-  Operational commissioning (CSR, AddNOC, CASE), subscriptions and
-  commands from a controller are still to be run on the board.
-- rs-matter 0.4: its idle timers (above); 0.5 fixes them but needs Rust
-  1.92 (the Xtensa toolchain here is 1.90) and esp-idf-svc 0.54.
+  "test-net DCL" option is on ("This device uses a test/development
+  certificate").
+- rs-matter 0.4: its idle timers and the expired-session lock-out
+  (above); 0.5 fixes both but needs Rust 1.92 (the Xtensa toolchain here
+  is 1.90) and esp-idf-svc 0.54.
+- The H2 UART loses a few bytes (RX FIFO overflows) around Matter's
+  start-up and CASE (NVS writes are the suspect); ZRHP's retransmission
+  covers them.
 - Multi-device-type endpoints (temperature + humidity on one endpoint):
   Home Assistant shows them; whether Apple and Google show both is to be
   checked on hardware, else one child endpoint per sensor kind.

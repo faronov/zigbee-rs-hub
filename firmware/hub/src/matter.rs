@@ -40,9 +40,12 @@ use std::sync::Mutex;
 /// examples need about 17 000.
 const BUMP: usize = 20 * 1024;
 
-/// Stack of the Matter thread (internal RAM; `tools/stack-check.py`
-/// checks its deepest path, the futures themselves are on the heap).
-pub const MATTER_STACK: usize = 20 * 1024;
+/// Stack of the Matter thread (internal RAM; the futures themselves are on
+/// the heap). `tools/stack-check.py` finds 16.5 KB on its deepest static
+/// path; commissioning from Home Assistant reached 17.3 KB on the board
+/// (calls through trait objects the checker does not follow), hence the
+/// margin.
+pub const MATTER_STACK: usize = 24 * 1024;
 
 /// The bridge's settings: NVS `matter` (blobs: the endpoint map grows with
 /// the network beyond NVS's 4000-byte strings).
