@@ -931,11 +931,19 @@ pub fn flashing_state(image: &J, backup_epid: Option<String>, restore: &str) -> 
     serde_json::json!({"phase": "flashing", "image": summary(image), "backup_epid": backup_epid, "restore": restore})
 }
 
-/// An object's numbers, words and flags (`null` for anything else).
+/// An object's numbers, words and flags (`null` for anything else); by
+/// inserts, not collected (a map's `from_iter` sorts, and the sort recurses).
 fn summary(v: &J) -> J {
-    v.as_object().map_or(J::Null, |o| {
-        J::Object(o.iter().filter(|(_, v)| !v.is_object() && !v.is_array()).map(|(k, v)| (k.clone(), v.clone())).collect())
-    })
+    let Some(o) = v.as_object() else { return J::Null };
+    let mut m = serde_json::Map::new();
+    for (k, v) in o.iter().filter(|(_, v)| scalar(v)) {
+        m.insert(k.clone(), v.clone());
+    }
+    J::Object(m)
+}
+
+fn scalar(v: &J) -> bool {
+    !v.is_object() && !v.is_array()
 }
 
 /// How deep 0.6.0's S3 image stored its H2 update's state: the staged
@@ -953,10 +961,11 @@ pub fn stored_state_0_6(text: &str) -> J {
     let J::Object(mut o) = serde_json::from_slice(text.as_bytes()).unwrap_or(J::Null) else {
         return J::Null;
     };
-    let image = o.get("image").map(summary);
-    o.retain(|_, v| !v.is_object() && !v.is_array());
-    if let Some(i) = image {
-        o.insert("image".into(), i);
+    o.retain(|k, v| k == "image" || scalar(v));
+    match o.get_mut("image") {
+        Some(J::Object(i)) => i.retain(|_, v| scalar(v)),
+        Some(i) => *i = J::Null,
+        None => {}
     }
     J::Object(o)
 }
