@@ -56,12 +56,15 @@ install instructions and the list of merged pull requests. A pre-release
   Zigbee devices to Matter controllers (Home Assistant, Apple Home, Google
   Home) as bridged devices over its Wi-Fi: lights (on/off, level, colour
   temperature, xy), plugs, temperature, humidity, illuminance, pressure,
-  occupancy, contact and leak sensors, batteries; devices come and go at
+  occupancy, contact and leak sensors, batteries, window coverings (lift,
+  tilt), thermostats, door locks, fans, valves, power and energy meters
+  (Electrical Sensor), air quality (CO2, PM, TVOC, …), smoke and CO
+  alarms, and remotes' buttons (Generic Switch); devices come and go at
   run time with stable endpoints. Commissioned on the network with the
   pairing code or QR code (Settings › Matter, console `matter`, API
   `matter/*`); the Matter side resets alone (`matter/reset`). rs-matter
   with test attestation (VID 0xFFF1): controllers call it uncertified.
-  About 721 KiB of the app slot. docs/matter-bridge.md.
+  About 776 KiB of the app slot. docs/matter-bridge.md.
 - **The setup access point is a captive portal** (every image with one:
   the lite edition, the AVATTO GW90-TI, the Zigbee Bridge Pro, the Dongle
   Max, the Thread BR board): a phone that joins `zrh-<board>-XXXX` shows
@@ -239,6 +242,14 @@ install instructions and the list of merged pull requests. A pre-release
 
 ### Fixed
 
+- **IAS zones without a definition lost their entities at every restart**
+  (a smoke, CO, contact or motion sensor the generic tier handles): the
+  device record kept only whether ZoneType was supported, not its value,
+  and the generic tier names the zone's entities by it. Records now keep
+  it; a zone saved before gets its entities back when it is interviewed
+  again.
+- **TVOC and formaldehyde read 0 ppm** (generic tier): their readings are
+  fractions of a ppm, shown in whole ppm. They are in ppb now.
 - **Memory corruption on the ESP32 images without PSRAM: the application
   thread ran past the end of its stack** (seen on the GW90-TI: a
   `LoadProhibited` in the ZNP coordinator while the web UI installed

@@ -34,7 +34,7 @@ Three ways were weighed:
 |---|---|---|---|
 | Fits the firmware | same language, same esp-idf-svc 0.53 / ESP-IDF 5.5.1 / Xtensa Rust 1.90 (rs-matter 0.4.1: MSRV 1.87) | a second build system inside esp-idf-sys's CMake: connectedhomeip's GN/ninja and its Python (pigweed) environment, a multi-GB checkout; esp-matter 1.5/1.6 want ESP-IDF 5.5.5 (we pin 5.5.1), 1.6.1+ ESP-IDF 6.0 | not on the board at all (needs a host) |
 | Bridge support | Aggregator, Bridged Node, BDBI generated from the IDL; the node's metadata is a trait (`Metadata::access`): endpoints can come and go at run time | mature: `endpoint::create`/`enable` dynamic endpoints, `examples/bridge_apps/zigbee_bridge` | mature |
-| Size | measured below: **+730 KB** app, **+5 KB** static internal RAM, the stack's state on the PSRAM heap | esp-matter's light example alone: 1.48 MB flash, 195 KB static D/IRAM (ESP32-C3, their docs); SONOFF's stock PR2 image runs it | — |
+| Size | measured below: **+776 KiB** app (every device kind), **+5 KB** static internal RAM, the stack's state on the PSRAM heap | esp-matter's light example alone: 1.48 MB flash, 195 KB static D/IRAM (ESP32-C3, their docs); SONOFF's stock PR2 image runs it | — |
 | Certification | none yet (rs-matter's README: tested with Google, Apple, Alexa, Home Assistant, SmartThings, IKEA Dirigera; "work towards certification") | the reference SDK; products certify on it | none |
 | Licence | Apache-2.0 (ours: MIT OR Apache-2.0: compatible) | Apache-2.0 | Apache-2.0 |
 | API integration | Rust traits on the hub's in-process API session, as the MQTT bridge | C++ ⇄ Rust FFI, CHIP's own task and stack lock | the hub's WebSocket API over the LAN |
@@ -100,7 +100,15 @@ diagnostics stay in the hub), except the battery.
 | `binary_sensor` `door`, `window`, `opening`, `garage_door` | Contact Sensor 0x0015 | Boolean State (`true` = closed) |
 | `binary_sensor` `moisture` | Water Leak Detector 0x0043 | Boolean State (`true` = leak) |
 | `sensor` `battery` (%) | — (on the device's first endpoint) | Power Source (Battery: BatPercentRemaining, BatChargeLevel) |
-| not yet: `cover`, `climate`, `lock`, `fan`, power/energy sensors, `event` (buttons) | Window Covering, Thermostat, Door Lock, Fan, Electrical Sensor (Electrical Power/Energy Measurement), Generic Switch | |
+| `cover` | Window Covering 0x0202 | Window Covering: Lift (+ PositionAwareLift with `current_position`), Tilt (+ PositionAwareTilt) as the entity can; 0 % = open in 0.01 % (HA's 100 = open) |
+| `climate` | Thermostat 0x0301 | Thermostat: Heating, Cooling or both from `hvac_modes` (no Auto); LocalTemperature, the setpoints, SystemMode, ThermostatRunningState from `hvac_action` |
+| `lock` | Door Lock 0x000A | Door Lock (no PIN, users or schedules; Lock/Unlock are timed commands) |
+| `fan` | Fan 0x002B | Fan Control: Off/Low/Medium/High, PercentSetting (33/66/100) |
+| `valve` | Water Valve 0x0042 | Valve Configuration and Control (+ Level with a position) |
+| `sensor` `power`, `voltage`, `current`; `energy` (`total_increasing`) | Electrical Sensor 0x0510 | Electrical Power Measurement (AC), Electrical Energy Measurement (Imported, Cumulative), Power Topology (Node); on the endpoint of the control of their own Zigbee endpoint (a plug's meter with the plug) |
+| `sensor` CO2, CO, NO2, O3, PM1, PM2.5, PM10, TVOC, formaldehyde, radon | Air Quality Sensor 0x002C | the gas's Concentration Measurement (Numeric Measurement, the hub's unit), Air Quality (from PM2.5, else CO2) |
+| `binary_sensor` `smoke`, `carbon_monoxide` | Smoke CO Alarm 0x0076 | Smoke CO Alarm (Smoke Alarm, CO Alarm: one endpoint for both) |
+| `event` `button`/`doorbell` (a remote's commands) | Generic Switch 0x000F, one per event type (8 at most) | Switch (Momentary, MomentarySwitchRelease): each hub event an InitialPress and a ShortRelease |
 
 Commands: On, Off, Toggle (and OffWithEffect, OnWithRecallGlobalScene,
 OnWithTimedOff as On/Off), MoveToLevel[WithOnOff] (`turn_on` with
@@ -108,7 +116,13 @@ OnWithTimedOff as On/Off), MoveToLevel[WithOnOff] (`turn_on` with
 OnOff a light that is off ignores it, as Matter says), Step and Move as a
 MoveToLevel, MoveToColorTemperature / Step / Move (clamped to the
 physical range), MoveToColor (xy), StepColor. Stop does nothing (the
-device runs its own transition). The value a command sets is shown at
+device runs its own transition). Covers: UpOrOpen, DownOrClose,
+StopMotion, GoToLift/TiltPercentage (`open_cover`, `close_cover`,
+`stop_cover`, `set_cover_position`, `set_cover_tilt_position`);
+thermostats: SystemMode and setpoint writes, SetpointRaiseLower
+(`set_hvac_mode`, `set_temperature`); locks: LockDoor, UnlockDoor; fans:
+FanMode, PercentSetting writes (`turn_off`, `set_percentage`); valves:
+Open, Close (`open_valve`, `close_valve`, `set_valve_position`). The value a command sets is shown at
 once and put back if the hub refuses the command; the device's report
 corrects it. A device that is unavailable answers FAILURE.
 
@@ -169,17 +183,22 @@ commissioning cluster that reports the hub's network as connected.
 
 ## Resources (measured)
 
-Built from the same commit, `--layout pr2` vs `--layout pr2-matter`
-(`tools/make-app-image.sh`, `xtensa-esp32s3-elf-size -A`):
+`--layout pr2` from main (5100ad56) vs `--layout pr2-matter` from this
+branch on it (`tools/make-app-image.sh`, `xtensa-esp32s3-elf-size -A`);
+the bridge with every device kind of the table above:
 
 | | zrh-pr2 | with matter-bridge | Δ |
 |---|---|---|---|
-| App image | 3 268 720 B | 4 006 688 B | +737 968 B (+721 KiB) |
-| of the 6 MiB app slot | 52.0 % | 63.7 % | 2.28 MB left |
-| `.flash.text` | 2 707 916 | 3 349 636 | +641 720 |
-| `.flash.rodata` | 480 056 | 573 800 | +93 744 |
-| `.iram0.text` | 57 743 | 58 587 | +844 |
-| `.dram0.data` + `.dram0.bss` | 55 300 | 60 124 | +4 824 |
+| App image | 3 275 472 B | 4 070 112 B | +794 640 B (+776 KiB) |
+| of the 6 MiB app slot | 52.1 % | 64.7 % | 2.22 MB left |
+| `.flash.text` | 2 709 784 | 3 391 280 | +681 496 |
+| `.flash.rodata` | 484 392 | 595 480 | +111 088 |
+| `.iram0.text` | 58 215 | 58 647 | +432 |
+| `.dram0.data` + `.dram0.bss` | 55 428 | 60 156 | +4 728 |
+
+The first prototype (lights, plugs, the sensors, batteries) took 721 KiB;
+covers, thermostats, locks, fans, valves, the electrical, air quality,
+smoke/CO and switch clusters add about 70 KB.
 
 Run time (heap): the stack (`MatterStack`: transport buffers, sessions,
 fabrics, subscriptions, its 20 KiB bump arena) and the node's future are
@@ -189,11 +208,16 @@ device. Internal RAM at run time: the Matter thread's stack (24 KiB, see
 below), the async-io-mini reactor thread (3 KiB), lwIP's PCBs and
 buffers for two more UDP sockets.
 
-Stacks (`tools/stack-check.py`, the CI's gate): the Matter thread's worst
-static path is 16 496 B (AddNOC: certificate chain check, RustCrypto ECDSA
-verify 4.5 KB frame); commissioning from Home Assistant used 17.3 KB on
-the board (calls through trait objects the checker cannot follow), so its
-stack is 24 KiB; the main task stays at 6 480 B of 8 KiB. No compare-and-set instruction in Rust code (`tools/check-s32c1i.sh`).
+Stacks (`tools/check-hub-stacks.sh` with the Matter thread added, the
+CI's gate): every recursion on the Matter thread has a stated depth
+(`tools/stack-recursion.txt`: the hub API's JSON it parses, refused
+unparsed past `MAX_FRAME_DEPTH`; rs-matter's event eviction; const-oid's
+parse of the CSR's OID literal; the bridge's short lists use an
+insertion sort, not core's recursive sorts). Its worst path, recursions
+included, is 20 064 B of the 24 KiB stack's 23 552 B budget (AddNOC:
+certificate chain check, RustCrypto ECDSA verify 4.5 KB frame);
+commissioning from Home Assistant used 17.3 KB on the board. The main
+task 8 256 B of 12 KiB, the app thread 26 576 B of 40 KiB. No compare-and-set instruction in Rust code (`tools/check-s32c1i.sh`).
 
 Host tests: `cargo test -p hub-matter` (mapping, conversions, endpoint
 map, the bridge and the node against the real device engine), and
@@ -271,6 +295,46 @@ never recovered (re-commissioned to go on). rs-matter 0.5 keeps such a
 session "defunct" and revives it on the controller's next message.
 
 
+### The rarer kinds, with a device zoo
+
+zigbee-rs's device zoo (`examples/efr32mg24-device-zoo`, `apps/device-zoo`:
+simulated devices on one router's endpoints, standard ZCL clusters, a
+console to drive them) on the xG24 Explorer Kit, one set at a time, joined
+to the lab PR2 and seen through the bridge by Home Assistant
+(commissioned on the network in 13.8 s). The hub resolved every device
+with its generic tier (no definition):
+
+| Device (zoo endpoint) | Zigbee clusters | Hub entity | Matter device type | Home Assistant |
+|---|---|---|---|---|
+| Window covering (lift and tilt blind) | 0x0102 | `cover` (position, tilt) | Window Covering (Lift, Tilt, position aware) | `cover` blind: go to 50 %, close, open, stop mid-travel (held at 64 %), tilt 30 %: each position in HA as the motor moved (4–7 s for the travel) |
+| Thermostat (heat and cool) | 0x0201 | `climate` (`off`/`heat`/`cool`, target, `hvac_action`) | Thermostat (Heating, Cooling) | `climate`: setpoint and mode changes back in 0.3 s; local temperature followed; `heating`/`idle` once the zoo reports ThermostatRunningState (zigbee-rs #69) |
+| Door lock | 0x0101 | `lock` | Door Lock | lock/unlock 0.7–0.8 s (the first after commissioning 7 s); a lock or unlock on the device in HA within 2 s |
+| Fan | 0x0202 | `fan` (33/66/100 %) | Fan | `fan`: 33/66/100 % and off, 0.3 s; a mode set on the device in HA within 2 s |
+| Metering plug | 0x0006, 0x0B04 (V/10, A/1000, W/10), 0x0702 | `switch` outlet, power, voltage, current, energy | On/Off Plug-in Unit + Electrical Sensor | on/off 0.3 s; 101 W, 230.2 V, 0.438 A, 0.016 kWh as the hub |
+| Smoke alarm, CO alarm (two IAS zones) | 0x0500 (0x0028, 0x002B) | `binary_sensor` smoke, carbon_monoxide | Smoke CO Alarm (both on one endpoint) | `binary_sensor` smoke and CO: on and off within about 1 s of the zone's notification |
+| Air quality | 0x040D, 0x042A, 0x042D, 0x042E, 0x042B | sensors CO2, PM2.5, PM10, VOC, formaldehyde | Air Quality Sensor | CO2, PM2.5, PM10, VOC (ppb), an air quality level; formaldehyde has no HA entity |
+| Remote | On/Off, Level Control (client) | `event` `action` (9 event types) | 8 Generic Switch endpoints | each press (toggle, on, off, step up/down) an `event` on its button within about 1 s |
+
+Also seen:
+
+- with the zoo's five actuators commissioned, idle: the Matter thread at
+  5.4–6.3 % of a core, internal RAM 83 KB free (min 63 KB), PSRAM 186 KB
+  used, NCP echo mean 21 ms (worst 31 ms);
+- a device removed from the hub: its bridged node gone from HA at once;
+  `matter/reset {confirm: true}` while commissioned (a fabric HA had
+  dropped earlier): fabrics 1 → 0, the window open, the Zigbee side
+  untouched; removing the node from HA removed the hub's fabric (fabrics
+  0, `commissionable`);
+- a hub reboot and an update while commissioned: HA resubscribed 1–2 min
+  later.
+
+Found and fixed on the way: a meter went to the first bridged endpoint
+instead of its plug's (now with the control of its own Zigbee endpoint);
+the generic tier showed TVOC and formaldehyde as 0 ppm (now ppb); an IAS
+zone without a definition lost its entities at every hub restart (device
+records now keep its ZoneType); the zoo's thermostat lacked
+ThermostatRunningState (zigbee-rs #69).
+
 ## Limitations, open questions
 
 - Test attestation only; DCL test VID/PID (0xFFF1/0x8001). Home
@@ -287,7 +351,28 @@ session "defunct" and revives it on the controller's next message.
   Home Assistant shows them; whether Apple and Google show both is to be
   checked on hardware, else one child endpoint per sensor kind.
 - No Actions cluster (rooms), no Identify, no Groups/Scenes on bridged
-  endpoints, no Electrical Power/Energy yet.
+  endpoints.
+- The hub's climate has one target, the heating setpoint (the cooling
+  one for a cooling-only thermostat): in cool mode a Matter cooling
+  setpoint write sets the device's heating setpoint. A mode-aware target
+  (the cooling setpoint in cool mode) is a generic-tier change (HA
+  integration, MQTT, web UI) to make first. No Auto mode (rs-matter 0.4's
+  Thermostat has the feature; the hub's single setpoint has no deadband).
+- Door locks without PIN codes, users, schedules or lock events (Matter's
+  DoorLockAlarm/LockOperation); fans without Auto or MultiSpeed; Generic
+  Switch endpoints are unnamed ("Button 15" in Home Assistant: no
+  FixedLabel/TagList yet), at most 8 per device (a remote's ninth event
+  type, `brightness_move_to_level` here, is dropped).
+- Formaldehyde has a cluster but no Home Assistant entity (HA's Matter
+  integration does not show it).
+- A window covering is never "opening"/"closing" in Matter: ZCL has no
+  motion state; positions are reported as the device moves.
+- A layout that changes while the bridge is down (an update that changes
+  the mapping, a device whose entities changed shape across a restart)
+  gives the affected endpoints new IDs; Home Assistant's matter.js server
+  then kept the vanished endpoint as a stale copy (re-interview did not
+  drop it; commands to it answer UNSUPPORTED_ENDPOINT) until the device's
+  endpoints changed again while connected.
 - Commands answer SUCCESS once the hub took them; the device's ZCL status
   is not waited for.
 - The bridge bridges every device; a selection (per device "in Matter")
