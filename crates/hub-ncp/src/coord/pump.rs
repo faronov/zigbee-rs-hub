@@ -1732,6 +1732,134 @@ mod tests {
 
     /// An APS request the NCP refuses with `BUSY` (its queue full) goes
     /// again shortly instead of failing.
+    /// `EVT_DEVICE_JOINED` of `ieee` from the NCP.
+    fn joined(sim: &crate::sim::SimNcp, ieee: u64, nwk: u16) {
+        use zigbee_zrhp::msg::network::EvtDeviceJoined;
+        let ev = EvtDeviceJoined {
+            nwk,
+            ieee: Ieee::from_u64(ieee),
+            parent_nwk: 0,
+            join_type: 0,
+            capability: 0x80,
+            decision: 0,
+        };
+        sim.inject_event(
+            ids::EVT_DEVICE_JOINED,
+            crate::driver::encode_body(&ev).unwrap(),
+        );
+    }
+
+    fn has_joined(ev: &CoordEvent, want: u64) -> bool {
+        matches!(ev, CoordEvent::DeviceJoined { ieee, .. } if *ieee == want)
+    }
+
+    // The pump and the lifecycle are two threads (docs/coordinator-boundary.md,
+    // "Two threads"): the invariants below hold because of it and are what a
+    // merge of the two would have to keep.
+
+    /// A control request the pump is making when the session drops (here
+    /// a GP request on the wire, in doubt) waits for the resume, which the
+    /// lifecycle runs on its own thread meanwhile: it is sent again in the
+    /// resumed session (`RETRY`) and completes once the session is up. (On
+    /// one thread the call would wait for a resume its own thread has to
+    /// run, until the driver's resume budget fails it.)
+    #[test]
+    fn a_control_request_across_a_session_loss_completes_after_the_resume() {
+        let (hub, sim, mut coord, q) = rig();
+        let mut evs = Vec::new();
+        collect(&q, &mut evs, |e| e.iter().any(|e| up(e).is_some()));
+        sim.with(|s| s.stall = Some(ids::GP_SINK_CONFIG));
+        let gp = coord
+            .submit(gp_config(), Some(Duration::from_secs(8)))
+            .unwrap();
+        while sent(&sim, ids::GP_SINK_CONFIG) == 0 {
+            thread::sleep(Duration::from_millis(5));
+        }
+        // The session drops and stays down (its negotiation unanswered).
+        sim.with(|s| s.stall = Some(ids::SYS_NEGOTIATE));
+        hub.client().reopen();
+        // (The pump, in the call, announces the session's loss after it.)
+        let t = Instant::now();
+        while hub.client().state() == SessionState::Ready {
+            assert!(t.elapsed() < T);
+            thread::sleep(Duration::from_millis(5));
+        }
+        thread::sleep(Duration::from_millis(300));
+        let t = Instant::now();
+        sim.with(|s| s.stall = None);
+        let mut evs = Vec::new();
+        collect(&q, &mut evs, |e| e.iter().any(|e| done(e, gp)));
+        assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
+        let (_, t) = outcome(&evs, gp);
+        assert_eq!(t, &Terminal::Done(Reply::None), "{evs:?}");
+        assert!(
+            sim.state().requests.contains(&(ids::GP_SINK_CONFIG, true)),
+            "sent again with RETRY"
+        );
+        drop(coord);
+        hub.shutdown();
+        sim.stop();
+    }
+
+    /// The lifecycle commits the NCP's events to the store before the pump
+    /// sees them: the application learns of a joined device once its
+    /// record is stored.
+    #[test]
+    fn the_store_has_an_event_before_the_application() {
+        let (hub, sim, coord, q) = rig();
+        events_until(&q, |e| up(e).is_some());
+        let ieee = 0x00158d0001a2b3d1u64;
+        joined(&sim, ieee, 0x3456);
+        let t = Instant::now();
+        loop {
+            assert!(t.elapsed() < T);
+            let mut seen = false;
+            q.drain(usize::MAX, |e| seen |= has_joined(&e, ieee));
+            if seen {
+                assert!(hub.store_state().devices.contains_key(&ieee.to_le_bytes()));
+                break;
+            }
+            thread::sleep(Duration::from_millis(1));
+        }
+        drop(coord);
+        hub.shutdown();
+        sim.stop();
+    }
+
+    /// A control request blocks the pump (its later commands and the NCP's
+    /// events wait behind it: a barrier), not the lifecycle: the NCP's
+    /// events reach the store meanwhile, and the application gets them
+    /// after the request's outcome.
+    #[test]
+    fn a_blocked_pump_holds_the_application_not_the_store() {
+        let (hub, sim, mut coord, q) = rig();
+        events_until(&q, |e| up(e).is_some());
+        sim.with(|s| s.stall = Some(ids::GP_SINK_CONFIG));
+        let gp = coord
+            .submit(gp_config(), Some(Duration::from_millis(1500)))
+            .unwrap();
+        while sent(&sim, ids::GP_SINK_CONFIG) == 0 {
+            thread::sleep(Duration::from_millis(5));
+        }
+        let t = Instant::now();
+        let ieee = 0x00158d0001a2b3d2u64;
+        joined(&sim, ieee, 0x3457);
+        while !hub.store_state().devices.contains_key(&ieee.to_le_bytes()) {
+            assert!(t.elapsed() < Duration::from_millis(1000), "stored while the pump waits");
+            thread::sleep(Duration::from_millis(5));
+        }
+        let mut evs = Vec::new();
+        q.drain(usize::MAX, |e| evs.push(e));
+        assert!(!evs.iter().any(|e| done(e, gp) || has_joined(e, ieee)), "{evs:?}");
+        collect(&q, &mut evs, |e| e.iter().any(|e| has_joined(e, ieee)));
+        let (i, _) = outcome(&evs, gp);
+        let j = evs.iter().position(|e| has_joined(e, ieee)).unwrap();
+        assert!(i < j, "{evs:?}");
+        drop(coord);
+        hub.shutdown();
+        sim.stop();
+    }
+
     #[test]
     fn a_busy_ncp_gets_the_request_again() {
         let (hub, sim, mut coord, q) = rig();

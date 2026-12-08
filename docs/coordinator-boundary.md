@@ -470,6 +470,32 @@ admin job threads ─► NetworkAdmin (blocking allowed)
     correlated by `req_tid`. Reply-only tickets are drained before each later
     message; the driver completes replies before it reads later frames.
     Deadlines are checked on `recv_timeout(100 ms)`.
+- **Two threads, `zrhp-pump` and `hub-lifecycle`.** The pump is not the
+  lifecycle's thread, and must not become it while control requests are
+  blocking calls. Tests in `coord::pump` hold these invariants:
+  - `a_control_request_across_a_session_loss_completes_after_the_resume`:
+    a control call in flight when the session drops waits for the resume,
+    and the lifecycle runs the resume on its own thread meanwhile. The call
+    is sent again with `RETRY` and completes once the session is up. On
+    one thread the call would wait for a resume its own thread has to
+    run, and the driver would fail it after its resume budget (20 s).
+  - `a_blocked_pump_holds_the_application_not_the_store`: a blocked
+    control call holds the application's events (a barrier) but not the
+    store. The NCP's events (joins, frame-counter checkpoints) are
+    committed meanwhile and reach the application after the call's
+    outcome.
+  - `the_store_has_an_event_before_the_application`: an event the
+    application sees is already in the store.
+  - `aps_outcome_follows_the_indications_the_ncp_sent_before_its_confirm`
+    and `a_resync_holds_requests_and_their_outcomes_follow_up`: APS
+    outcomes keep their place among the events.
+
+  Merging the two threads would save a stack (7 KiB without PSRAM) and a
+  task. It needs the control requests (GP, group membership, removal,
+  permit join, the inventory, the endpoint registrations) turned into
+  tickets the loop polls instead of calls it waits in, with the same
+  barriers. It also needs the store's commit to stay ahead of the
+  application's events.
 - **Readiness checks unchanged.** Control requests return `LinkDown` at
   once unless `Ready` (`transport.rs:73-78`); APS is refused only when
   `Stopped` or `Incompatible` (140-142).
