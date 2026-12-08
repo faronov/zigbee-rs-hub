@@ -546,9 +546,19 @@ def resync(lines, sizes, decode, stats=None, jobs=8):
     def fill(insns, stop, t):
         """Whether the bytes from `stop` (where a stop ends) to the target
         `t` are alignment fill: zeros, at most 3, decoded as the start of
-        the instruction at `stop`."""
-        x = insns.get(stop)
-        return 0 < t - stop < 4 and x is not None and t - stop < x[0] and not any(x[4][: t - stop])
+        an instruction that runs past `t`, maybe after zero bytes objdump
+        printed on their own (`.byte 00`)."""
+        if not 0 < t - stop < 4:
+            return False
+        a = stop
+        while a < t:
+            x = insns.get(a)
+            if x is None or any(x[4][: t - a]):
+                return False
+            if a + x[0] > t:
+                return True
+            a += x[0]
+        return False
 
     def fix(f):
         _, start, name, body, end = f

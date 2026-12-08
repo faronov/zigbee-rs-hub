@@ -278,6 +278,37 @@ class StackCheckTests(unittest.TestCase):
         self.assertEqual(sc.resync(code, {0x400D0000: 0x13}, decode), [line for line in code if line.strip()])
         self.assertEqual(asked, [])
 
+    def test_fill_printed_as_a_byte_of_its_own_is_fill_too(self):
+        # As mbedtls_base64_encode in an S3 image (ESP-IDF v5.5.6): after `j`,
+        # objdump prints the first zero byte as `.byte 00` and decodes the
+        # next one with the branch target's first bytes; the garbage `l32r`
+        # loads a literal that is the address of httpd_thread.
+        f = """
+400d0000 <mbedtls_base64_encode>:
+400d0000:\t004136        \tentry\ta1, 32
+400d0003:\t488c      \tbeqz.n\ta8, 400d0008 <mbedtls_base64_encode+0x8>
+400d0005:\tfffcc6        \tj\t400d0003 <mbedtls_base64_encode+0x3>
+400d0008:\t00          \t.byte\t00
+400d0009:\t089200        \tlsx\tf9, a2, a0
+400d000c:\t085241        \tl32r\ta4, 400c0000 <_stext> (400d0100 <httpd_thread>)
+400d000f:\tfff325        \tcall8\t400d0200 <mbedtls_ct_base64_enc_char>
+""".splitlines()
+        again = """
+400d000a <mbedtls_base64_encode+0xa>:
+400d000a:\t0a2d00        \tmov\ta2, a10
+400d000d:\t2a0c      \tmovi.n\ta10, 2
+400d000f:\tfff325        \tcall8\t400d0200 <mbedtls_ct_base64_enc_char>
+""".splitlines()
+        f[3] = f[3].replace("400d0008 <mbedtls_base64_encode+0x8>", "400d000a <mbedtls_base64_encode+0xa>")
+        fixed = sc.resync(f, {0x400D0000: 0x12}, lambda start, stop: again)
+        text = "\n".join(fixed)
+        self.assertNotIn("<httpd_thread>", text)
+        self.assertEqual([line.split(":")[0].strip() for line in fixed[1:]],
+                         ["400d0000", "400d0003", "400d0005", "400d000a", "400d000d", "400d000f"])
+        # A nonzero byte printed on its own is no fill.
+        data = [line.replace("00          \t.byte\t00", "01          \t.byte\t01") for line in f]
+        self.assertEqual(sc.resync(data, {0x400D0000: 0x12}, lambda start, stop: again), [line for line in data if line.strip()])
+
     def test_an_edge_adds_the_calls_through_a_trait_object_and_must_match(self):
         g = sc.Graph.parse(DIS.splitlines())
         out = io.StringIO()
