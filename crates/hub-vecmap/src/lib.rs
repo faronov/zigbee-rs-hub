@@ -100,6 +100,16 @@ impl<K, V> VecMap<K, V> {
         self.e.shrink_to_fit();
     }
 
+    /// Releases the room beyond the entries and `min` more (`Vec::shrink_to`).
+    pub fn shrink_to(&mut self, min: usize) {
+        self.e.shrink_to(min);
+    }
+
+    /// Entries it holds without allocating.
+    pub fn capacity(&self) -> usize {
+        self.e.capacity()
+    }
+
     /// The entries in key order.
     pub fn iter(&self) -> Iter<'_, K, V> {
         Iter(self.e.iter())

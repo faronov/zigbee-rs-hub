@@ -597,6 +597,56 @@ fn until(what: &str, f: impl Fn() -> bool) {
     }
 }
 
+/// A burst of outstanding requests (here held by the NCP until they time
+/// out) does not keep its room in the driver's table once answered.
+#[test]
+fn a_burst_of_requests_gives_its_room_back() {
+    let (hub, sim) = start(Store::volatile());
+    assert!(hub.wait_ready(T));
+    sim.with(|s| s.stall = Some(ids::SYS_ECHO));
+    let opts = CallOpts::timeout(Duration::from_millis(500));
+    let tickets: Vec<_> = (0..16).map(|_| hub.client().start(ids::SYS_ECHO, b"x".to_vec(), opts).unwrap()).collect();
+    until("the burst outstanding at once", || hub.client().pending_room() >= 16);
+    for t in tickets {
+        assert!(matches!(t.wait(), Err(Error::Timeout)));
+    }
+    sim.with(|s| s.stall = None);
+    until("its room given back", || hub.client().pending_room() <= 4);
+    assert_eq!(echo(&hub, b"after").unwrap(), b"after");
+    hub.shutdown();
+    sim.stop();
+}
+
+/// zrh-lite's link (`minimal-link`): the minimal host's receive window of
+/// 4 (spec 3.3), so the NCP sends at most 4 frames unacknowledged; a burst
+/// of large indications still arrives whole and in order.
+#[cfg(feature = "minimal-link")]
+#[test]
+fn the_minimal_link_runs_a_window_of_four() {
+    let (hub, sim) = start(Store::volatile());
+    assert!(hub.wait_ready(T));
+    assert_eq!(sim.state().link_tx_window, 4);
+    let got = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let g = got.clone();
+    hub.subscribe_into(Box::new(move |m| {
+        if m.msg_id == ids::EVT_APS_DATA_INDICATION {
+            g.lock().unwrap().push(m.payload.clone());
+        }
+        true
+    }));
+    let sent: Vec<Vec<u8>> = (0..64u8).map(|i| crate::sim::indication(0x1000, 0, 1, 1, 0x0104, 6, &[i; 500])).collect();
+    // Six at a time: the simulated NCP's queue holds 4 KiB per endpoint.
+    for (i, chunk) in sent.chunks(6).enumerate() {
+        for p in chunk {
+            sim.inject_event(ids::EVT_APS_DATA_INDICATION, p.clone());
+        }
+        until("the burst delivered", || got.lock().unwrap().len() == (i * 6 + chunk.len()));
+    }
+    assert!(got.lock().unwrap().iter().zip(&sent).all(|(g, s)| g[g.len() - 500..] == s[s.len() - 500..]));
+    hub.shutdown();
+    sim.stop();
+}
+
 /// The NCP's log reaches the hub's: the hub grants the LOG endpoint
 /// credit, so the records the NCP kept from its reset arrive (with the
 /// embedded profile's zero credit they never did), then the ones after,

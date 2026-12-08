@@ -146,6 +146,17 @@ install instructions and the list of merged pull requests. A pre-release
 
 ### Changed
 
+- **`zrh-lite` holds 20 devices (was 17): the ZRHP host core takes
+  7.7 KB less RAM.** A breakdown of the heap on both backends
+  ([docs/lite-edition.md](docs/lite-edition.md#where-the-zrhp-host-cores-heap-goes))
+  showed the difference to ZNP is the reliable link's buffers and the
+  host core's threads, not mirrored network tables: the NCP keeps those.
+  `zrh-lite`'s link now has the 4 transmit and 4 receive slots of the
+  ZRHP spec's minimal host (5.3 KB; plenty at 115 200 Bd), and every ZRHP
+  image keeps a queued request boxed in the driver's input channel
+  (2.4 KB) and gives back the room a burst of requests (a network's
+  interviews, a backup) grew. On Wi-Fi joining now stops at about 9
+  devices instead of 6.
 - **The setup page's confirmation step says what to do**: while the
   change waits, a box says which button to hold, for how long, what the
   LED does meanwhile (it blinks fast once held long enough: release it

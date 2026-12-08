@@ -110,8 +110,9 @@ ti-bsl = ["hub-web/ti-update"]
 # 16 MB): 4 MB, no PSRAM; one backend (with `zrhp` or
 # `znp`), data on `hubdata`, no MQTT, updates through the updater
 # (`safeboot`), Ethernet or Wi-Fi one at a time, its own limits; the
-# Zigbee OTA server streams images from a client.
-lite = ["hubdata", "ti-bsl", "ota", "safeboot", "health-extras", "cold-data", "zrh-espapp/lite"]
+# Zigbee OTA server streams images from a client; with `zrhp` the minimal
+# host's ZRHP link (`minimal-link`).
+lite = ["hubdata", "ti-bsl", "ota", "safeboot", "health-extras", "cold-data", "minimal-link", "zrh-espapp/lite"]
 # The lite edition's ZNP image (`zrh-lite-znp`): ZNP alone, with its own
 # device limit (`Resources::LITE_ZNP`: no ZRHP host core in RAM).
 lite-znp = ["lite", "znp", "zrh-espapp/lite-znp"]
@@ -120,6 +121,10 @@ lite-znp = ["lite", "znp", "zrh-espapp/lite-znp"]
 # image store's area), so the proxy keeps its journal in flash as the
 # lite board does.
 proxy-dongle-m = []
+# The ZRHP host core's link with the minimal host's 4 transmit and 4
+# receive slots (spec 3.3) instead of 8 and 8: 5 296 B less heap (hub-ncp
+# `minimal-link`). In zrh-lite (`lite`; nothing without `zrhp`).
+minimal-link = ["hub-ncp?/minimal-link"]
 # The images without PSRAM (lite, SLZB-06): the devices' interview
 # knowledge read from their stored records when needed (hub-app
 # `cold-data`, `Resources::cold_cache`).

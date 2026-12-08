@@ -56,7 +56,7 @@ the radio runs:
 | Existing Zigbee network | the new NCP starts empty: imported from a Z2M/ZHA backup (Settings › Migration) | stays on the radio (Z-Stack keeps it in its NV, `NcpNv`): the hub starts on it; a Z2M/ZHA import brings the devices' names and settings |
 | NCP diagnostics | `ncp log` (the NCP's log over ZRHP), `ncp bsl` | `ncp bsl`; the Z-Stack watchdog resets a silent radio on the reset line (GPIO16) |
 | App image | 2.71 MB | 2.67 MB, 39 KB smaller ([Size](#size)) |
-| Free RAM, devices (Ethernet / Wi-Fi) | the ZRHP host core's threads and state: 17 / ~6 devices | ~45 KB more free: 33 / ~24 devices ([Device caps](#device-caps)) |
+| Free RAM, devices (Ethernet / Wi-Fi) | the ZRHP host core's threads and state: 20 / ~9 devices | ~37 KB more free: 33 / ~24 devices ([Device caps](#device-caps)) |
 
 Pick **`zrh-lite`** when the radio runs (or may be flashed with) the
 zigbee-rs NCP: it is the hub's own stack, the one that gets new radio
@@ -316,9 +316,9 @@ install stores the credentials; the station then starts as above.
 
 | Limit | No-PSRAM profile (SLZB-06) | Lite | Why |
 |---|---|---|---|
-| Devices (`max_devices`) | 24 | **17** (`zrh-lite`), **33** (`zrh-lite-znp`) | [Device caps](#device-caps) |
+| Devices (`max_devices`) | 24 | **20** (`zrh-lite`), **33** (`zrh-lite-znp`) | [Device caps](#device-caps) |
 | Devices' interview knowledge in RAM (`cold_cache`) | 4 | **2** | the others' is read from the device's stored record when needed ([no-psram.md](no-psram.md#cold-device-data)) |
-| Joining (`join_min_free`) | 56 KiB free | **48 KiB** free | the 24 KiB margin, a client connecting (20 KB) and one more device (~2.6 KB); checked when joining opens and at every device added while it is open (it then closes, event `join_closed`); on Wi-Fi it stops joining at about 6 devices (`zrh-lite`) |
+| Joining (`join_min_free`) | 56 KiB free | **48 KiB** free | the 24 KiB margin, a client connecting (20 KB) and one more device (~2.6 KB); checked when joining opens and at every device added while it is open (it then closes, event `join_closed`); on Wi-Fi it stops joining at about 9 devices (`zrh-lite`) |
 | WebSocket queue per client / all | 16 / 32 KiB | 12 / 24 KiB | one browser tab and Home Assistant |
 | Requests waiting per client / all | 20 / 36 KiB | 20 / 24 KiB | one 16 KiB frame and small requests |
 | Snapshot pieces | 4 KiB | 3 KiB | |
@@ -366,20 +366,64 @@ Earlier (main c5ea071, `zrh-lite`): Wi-Fi idle 74.0 KB, a backup job
 −29 KB at its peak, Wi-Fi only (`net eth off`) 87.9 KB (+13 KB: the
 Ethernet driver).
 
-Where the ZNP image's ~40 KB come from:
+Where the ZNP image's ~40 KB came from (the measurements above):
 
 - **Threads:** the ZRHP host core runs four (`zrhp-rx` 4 KiB, `zrhp-link`
   8 KiB, `zrhp-pump` 7 KiB, `hub-lifecycle` 8 KiB: 27 KiB of stacks), the
-  ZNP backend one (`znp-worker`, 20 KiB).
-- **Heap:** the ZRHP host core's state and buffers (driver, pump queues,
-  session, the NCP log): Rust heap 39 against 14 KiB at the start. On the
-  host (64-bit, `tests/no_psram_heap.rs`-style counting allocator, a
-  formed network, no devices): the ZRHP host core 27.5 KB, with the app
-  39.9 KB; the ZNP backend with the app and its session up 17.0 KB (the
-  session, its twin-ZDO and address caches: a few KB). The proxy's ZNP
-  figures lack that session (~3–5 KB on the ESP32, estimated) and the
-  ZRHP image's one device (~4 KB): the like-for-like difference is about
-  **33–35 KB**.
+  ZNP backend one (`znp-worker`, 20 KiB then, 12 KiB now).
+- **Heap:** the ZRHP host core's state and buffers: Rust heap 39 against
+  14 KiB at the start. The proxy's ZNP figures lack its session (~3–5 KB
+  on the ESP32, estimated) and the ZRHP image's one device (~4 KB): the
+  like-for-like difference was about **33–35 KB**.
+- **Static RAM:** none. Both images have the same `.dram0.data` (17 348 B)
+  and `.dram0.bss` (16 520 B); the host core's link template is in flash.
+
+#### Where the ZRHP host core's heap goes
+
+`crates/hub-app/tests/backend_heap.rs` runs the app with the lite limits
+on each backend's simulator, a session up, then 12 simulated plugs,
+lights and sensors joined and interviewed, and attributes every live
+allocation to the code that made it (the simulators' own left out). On
+the host (64-bit), each backend in a process of its own; the ESP32's
+bytes from the same types' 32-bit layout:
+
+| Component | ZRHP, 0.6.0 / main | ZRHP, this release (`zrh-lite`) | ZNP | ESP32, `zrh-lite`: before → now |
+|---|---:|---:|---:|---:|
+| The ZRHP link (`zigbee_zrhp::link::Link`: its transmit and receive slots, 652–672 B each) | 11 848 (8 + 8 slots) | 6 552 (4 + 4, feature `minimal-link`) | — | 11 832 → 6 536 |
+| The driver's input channel (std's: a block of 31 inputs, sized by the largest) | 4 224 (a call inline, 128 B) | 1 248 (a call boxed: 32 B an input) | — | 2 984 → 624 |
+| The reader thread's buffer | 1 024 | 1 024 | — | 1 024 |
+| The driver's events channel (31 events) | 1 496 | 1 496 | — | ~870 |
+| The rest of the host core (its threads' handles, the lifecycle's, driver's and pump's state, channels, the request table's 4 slots) | 7 341 | 7 341 | — | |
+| **The backend's own heap at the start** (`hub_ncp` / `hub_znp`) | **25 933** | **17 661** | **653** | **−7 656** |
+| The app with its backend at the start, all of it | 48 626 | 40 354 | 21 365 | |
+| Per device: the backend's own (request lists a network's interviews grew) | 546 | 125 | 296 | |
+| Per device: all of it (12 devices) | 5 069 | 4 645 | 4 830 | |
+
+The rest (the app, the engine, the store, the API session) is the same
+on both backends. What the ZRHP host core does **not** keep: Trust Center
+and key tables, neighbour, route and address tables, APS fragments,
+security frame counters beyond the checkpoint log: those stay on the NCP
+(host-backed tables, `HOST_TABLES`, are not used); the host store's
+ZRHP device registry is 32 B a device. The difference is the reliable
+link (ZNP's MT frames have no retransmission window: one 293 B frame
+assembler) and the four threads.
+
+What this release changed in the host core:
+
+- **The minimal host's link** (hub-ncp feature `minimal-link`, in
+  `zrh-lite`): 4 transmit and 4 receive slots and a receive window of 4,
+  the least the ZRHP spec allows any host (3.3) and the profile
+  zigbee-zrhp's tests run against an indication storm, instead of the
+  embedded host's 8 and 8: 5 296 B. At 115 200 Bd a 640 B frame takes
+  56 ms on the line, so 4 frames in flight still keep it busy; the other
+  images keep 8.
+- **A call is boxed in the driver's input channel**: the channel's
+  blocks hold 31 inputs each, sized by the largest variant; 2 360 B on
+  the ESP32 (every ZRHP image).
+- **Burst room given back**: the driver's request table (160 B a request
+  on the ESP32) and the pump's lists of APS requests in flight (160 B)
+  and held (72 B) keep room for 4 once empty instead of the most a burst
+  (a network's interviews, a backup) ever held (every ZRHP image).
 
 Thread stacks, least free after the loads (bytes free of the stack),
 `zrh-lite`: hub-app 4 956 of 28 672, hub-lifecycle 4 720 of 8 192, httpd
@@ -417,15 +461,18 @@ Measured in 0.6.0, with the application thread's 28 KiB and the ZNP
 worker's 20 KiB. This release's application thread has 32 KiB (0.6.0's
 28 KiB overflowed into the heap, [avatto-gw90.md](avatto-gw90.md)) and
 the ZNP worker 12 KiB: the room at peak is 4.1 KB less on `zrh-lite` and
-4.1 KB more on `zrh-lite-znp` (the columns "this release").
+4.1 KB more on `zrh-lite-znp`; `zrh-lite`'s host core takes 7.66 KB less
+([above](#where-the-zrhp-host-cores-heap-goes): measured on the host, the
+ESP32's bytes from the 32-bit layouts), so its room is 3.6 KB more than
+0.6.0's (the columns "this release").
 
 `zrh-lite` (ZRHP, measured with its session and one device):
 
 | Mode | Idle, 1 device | Room at peak | Catalog devices (2.57 KB) | Generic devices (2.14 KB) | Before (3.0–3.9 KB, no link history) | This release: room, catalog / generic devices |
 |---|---:|---:|---:|---:|---:|---:|
-| **Ethernet** (station de-initialised; 99.5 KB measured − ~1.5 KB for the link) | ~98 KB | ~53 KB | 18 | 22 | 13–17 | ~49 KB, **17** / 20 |
-| **Wi-Fi** (Ethernet driver installed) | 75.4 KB | 31 KB | 10 | 12 | 7–9 | ~27 KB, **8** / 10 |
-| Wi-Fi only (`net eth off`, main c5ea071) | 87.9 KB | 43 KB | 14 | 17 | 10–13 | ~39 KB, 13 / 15 |
+| **Ethernet** (station de-initialised; 99.5 KB measured − ~1.5 KB for the link) | ~98 KB | ~53 KB | 18 | 22 | 13–17 | ~56.6 KB, **20** / 24 |
+| **Wi-Fi** (Ethernet driver installed) | 75.4 KB | 31 KB | 10 | 12 | 7–9 | ~34.6 KB, **11** / 13 |
+| Wi-Fi only (`net eth off`, main c5ea071) | 87.9 KB | 43 KB | 14 | 17 | 10–13 | ~46.6 KB, 16 / 19 |
 
 `zrh-lite-znp` (ZNP, measured without a session or devices; the session
 estimated at ~4 KB):
@@ -436,18 +483,20 @@ estimated at ~4 KB):
 | **Wi-Fi** (Ethernet driver installed) | ~113 KB | ~69 KB | 24 | 29 | 17–22 | ~73 KB, **26** / 31 |
 
 (Room at peak − 5.0 KB fixed, divided by the per-device figure.) So
-`max_devices` is **17** for `zrh-lite` (18 in 0.6.0) and **33** for
+`max_devices` is **20** for `zrh-lite` (18 in 0.6.0, 17 before its host
+core's memory work) and **33** for
 `zrh-lite-znp`: what holds for catalog devices on Ethernet with their
 link history (13 and 22 before, 12 and 20 in 0.5.0); `zrh-lite-znp`'s 35
 not raised until measured. Generic devices (plugs, lights, sensors) would
-fit 20 and 42; the cap is the catalog figure. The target of 20 and 35
-devices is so met for generic devices only, an estimate until measured on
-the HMG-01 Plus. The joining guard (48 KiB free) stops at about 6 (ZRHP)
+fit 24 and 42; the cap is the catalog figure. The target of 20 and 35
+devices is so met for `zrh-lite`'s catalog devices and `zrh-lite-znp`'s
+generic ones, an estimate until measured on
+the HMG-01 Plus. The joining guard (48 KiB free) stops at about 9 (ZRHP)
 and 24 (ZNP) on Wi-Fi, and before the cap when devices take more: it is
 checked when joining opens and at every device added while joining is
 open (it then closes, event `join_closed`). Devices restored at boot and
 imported ones are bounded by the cap only. The Wi-Fi fallback (68 KiB
-free) can start with up to about 7 devices on `zrh-lite` and 25 on
+free) can start with up to about 10 devices on `zrh-lite` and 25 on
 `zrh-lite-znp`. What is left per device: the device
 shell (~0.3 KB), the entities (48 B each: 0.3 KB for a plug or sensor,
 0.7 KB for a TRV with 15), the attribute keys and values (0.14–0.25 KB),
@@ -460,7 +509,9 @@ measurement.
 Not measured: Ethernet with a link (the proxy has no cable; estimated
 from `wifi off`), the HMG-01 Plus itself (its LAN8720 with the clock out
 on GPIO17), a ZNP session on an ESP32 (the proxy's radio is an MG24), more
-than one device (per-device figures from the probe).
+than one device (per-device figures from the probe), this release's ZRHP
+host core on an ESP32 (its 7.66 KB from the host's measurement and the
+32-bit layouts).
 
 ## LED and button
 

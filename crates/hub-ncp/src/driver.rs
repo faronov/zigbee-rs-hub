@@ -55,8 +55,26 @@ use zigbee_zrhp::types::{Endpoint, Status};
 
 use crate::transport::{Line, PortRx, PortTx};
 
-/// Embedded-host link: 8 TX and 8 RX slots (spec 3.3/3.4, ≈ 11.9 KB).
+/// Embedded-host link: 8 TX and 8 RX slots (spec 3.3/3.4, 11 832 B on the
+/// ESP32).
+#[cfg(not(feature = "minimal-link"))]
 pub type HostLink = Link<8, 8>;
+/// The minimal host's link (feature `minimal-link`, the images without
+/// PSRAM): 4 TX and 4 RX slots, the least spec 3.3 allows any host
+/// (6 536 B on the ESP32, 5 296 B less than the embedded host's).
+#[cfg(feature = "minimal-link")]
+pub type HostLink = Link<4, 4>;
+
+/// The link parameters of [`HostLink`] ([`DriverConfig::link`] by
+/// default): the embedded host's (spec 3.3), with the receive window its
+/// slots hold (8, or 4 with `minimal-link`).
+pub const HOST_LINK: LinkConfig = {
+    let mut c = LinkConfig::embedded_host();
+    if cfg!(feature = "minimal-link") {
+        c.rx_window = 4;
+    }
+    c
+};
 
 /// LOG endpoint credit (frames) the hub grants the NCP once a session is
 /// up ([`DriverConfig::log_credits`]). The embedded profile grants none at
@@ -66,9 +84,9 @@ pub type HostLink = Link<8, 8>;
 /// (`auto_credit`).
 pub const LOG_CREDITS: u8 = 2;
 
-/// Compile-time image of a fresh embedded-profile link (cookie 1; the
-/// driver gives it its real cookie with `reopen`).
-static TEMPLATE: HostLink = HostLink::new(LinkConfig::embedded_host(), 1);
+/// Compile-time image of a fresh [`HOST_LINK`] link (cookie 1; the driver
+/// gives it its real cookie with `reopen`).
+static TEMPLATE: HostLink = HostLink::new(HOST_LINK, 1);
 
 /// A heap-allocated link. `Link::new` builds ~12 KB by value and needs
 /// 24–32 KiB of stack in unoptimised builds, so the default profile is
@@ -77,7 +95,7 @@ static TEMPLATE: HostLink = HostLink::new(LinkConfig::embedded_host(), 1);
 /// (16 240 B on the classic ESP32) was reserved by every caller, the
 /// driver thread's entry included, whichever branch ran.
 pub fn boxed_link(cfg: LinkConfig, cookie: u32) -> Box<HostLink> {
-    if cfg != LinkConfig::embedded_host() {
+    if cfg != HOST_LINK {
         return built_link(cfg, cookie);
     }
     let mut slot = Box::<HostLink>::new_uninit();
@@ -110,7 +128,7 @@ pub const DRIVER_STACK: usize = 32 * 1024;
 /// Driver settings.
 #[derive(Debug, Clone)]
 pub struct DriverConfig {
-    /// Link parameters (default: [`LinkConfig::embedded_host`]).
+    /// Link parameters (default: [`HOST_LINK`]).
     pub link: LinkConfig,
     /// Host name sent in `SYS_NEGOTIATE`.
     pub host_name: String,
@@ -139,7 +157,7 @@ pub struct DriverConfig {
 impl Default for DriverConfig {
     fn default() -> Self {
         Self {
-            link: LinkConfig::embedded_host(),
+            link: HOST_LINK,
             host_name: "zigbee-rs-hub".into(),
             host_caps: host_caps::FC_CHECKPOINTS
                 | host_caps::RETRY_CACHE
@@ -482,7 +500,9 @@ pub const TICK: Duration = Duration::from_secs(1);
 enum Input {
     Rx(Vec<u8>),
     RxError(String),
-    Call(Call),
+    /// Boxed: the channel's blocks hold 31 inputs each, sized by the
+    /// largest (a call is ~90 B on the ESP32, the others ~20 B).
+    Call(Box<Call>),
     Respond {
         msg_id: u16,
         tid: u16,
@@ -516,6 +536,10 @@ struct Shared {
     /// none in time: the NCP health watchdog's signals.
     responses: AtomicU32,
     timeouts: AtomicU32,
+    /// Requests the driver's table holds without allocating, after its
+    /// last pass.
+    #[cfg(test)]
+    pending_room: std::sync::atomic::AtomicUsize,
 }
 
 /// Handle to a running driver. Cheap to clone; every method is thread-safe.
@@ -556,20 +580,27 @@ impl Ticket {
 }
 
 impl Client {
+    /// Requests the driver's table holds without allocating, after its
+    /// last pass.
+    #[cfg(test)]
+    pub(crate) fn pending_room(&self) -> usize {
+        self.shared.pending_room.load(Ordering::SeqCst)
+    }
+
     /// Start a request; returns at once. `payload` is the encoded body.
     pub fn start(&self, msg_id: u16, payload: Vec<u8>, opts: CallOpts) -> Result<Ticket, Error> {
         let (reply, rx) = mpsc::sync_channel(1);
         let (tid_tx, tid_rx) = mpsc::sync_channel(1);
         let accepted = Arc::new(AtomicBool::new(false));
         self.input
-            .send(Input::Call(Call {
+            .send(Input::Call(Box::new(Call {
                 msg_id,
                 payload,
                 opts,
                 reply,
                 tid: tid_tx,
                 accepted: accepted.clone(),
-            }))
+            })))
             .map_err(|_| Error::Closed)?;
         let tid = tid_rx.recv().map_err(|_| Error::Closed)?;
         Ok(Ticket { tid, rx, accepted })
@@ -782,6 +813,8 @@ where
         reader_done: AtomicBool::new(false),
         responses: AtomicU32::new(0),
         timeouts: AtomicU32::new(0),
+        #[cfg(test)]
+        pending_room: std::sync::atomic::AtomicUsize::new(0),
     });
     let client = Client {
         input: input.clone(),
@@ -821,6 +854,11 @@ where
     }
     Ok((client, events))
 }
+
+/// Requests the driver's table keeps room for once none is outstanding
+/// (a request is ~180 B on the ESP32; a burst grew it to the most at once
+/// for good).
+const PENDING_KEEP: usize = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Gate {
@@ -1083,6 +1121,14 @@ impl<T: PortTx> Driver<T> {
             }
             let handled_at = Instant::now();
             self.timers();
+            // A burst's room goes back once its requests are answered.
+            if self.pending.is_empty() {
+                self.pending.shrink_to(PENDING_KEEP);
+            }
+            #[cfg(test)]
+            self.shared
+                .pending_room
+                .store(self.pending.capacity(), Ordering::SeqCst);
             *self.shared.counters.lock().unwrap() = *self.link.counters();
             let mut l = self.shared.latency.lock().unwrap();
             let timers = handled_at.elapsed().as_micros() as u64;
@@ -1108,7 +1154,7 @@ impl<T: PortTx> Driver<T> {
         match input {
             Input::Rx(bytes) => self.feed(&bytes),
             Input::RxError(e) => warn!("zrhp: read error: {e}"),
-            Input::Call(call) => self.submit(call),
+            Input::Call(call) => self.submit(*call),
             Input::Respond {
                 msg_id,
                 tid,
@@ -1773,5 +1819,19 @@ impl<T: PortTx> Driver<T> {
         } else {
             self.line_since = now;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Input;
+
+    /// The input channel's blocks hold 31 inputs each, sized by the largest
+    /// variant: a call stays boxed (inline: 136 B an input, 4 224 B a block
+    /// on the host).
+    #[test]
+    fn inputs_stay_small() {
+        let size = std::mem::size_of::<Input>();
+        assert!(size <= 32, "{size}");
     }
 }

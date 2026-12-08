@@ -184,6 +184,10 @@ pub struct SimState {
     pub scan_progress: bool,
     /// The last `SYS_SET_CONFIG` `log_level`.
     pub log_level: Option<u8>,
+    /// The NCP's send window in the last session: the frames it sends
+    /// unacknowledged at most (the host's `rx_window`, at most its 16
+    /// slots); 0 before the first.
+    pub link_tx_window: u8,
     /// Sequence of the next `EVT_LOG_RECORD`.
     pub log_seq: u16,
     /// Advertise `CHILD_POLL_EVENTS` (capability bit 25), as zigbee-rs NCP
@@ -458,6 +462,7 @@ impl SimNcp {
             scan_time: Duration::from_millis(20),
             scan_progress: true,
             log_level: None,
+            link_tx_window: 0,
             log_seq: 0,
             child_polls: false,
             tx_power_range: None,
@@ -711,7 +716,10 @@ impl SimNcp {
                 let mut frames = Vec::new();
                 while let Some(ev) = link.poll_event() {
                     match ev {
-                        LinkEvent::Established(_) => frames.push(None),
+                        LinkEvent::Established(info) => {
+                            self.with(|s| s.link_tx_window = info.tx_window);
+                            frames.push(None);
+                        }
                         LinkEvent::Data { payload, .. } => frames.push(Some(payload.to_vec())),
                         _ => {}
                     }
