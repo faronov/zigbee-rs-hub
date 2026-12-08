@@ -198,7 +198,16 @@ struct Shared {
     cancels: Mutex<Cancels>,
     facts: Facts,
     inbox: Inbox,
+    /// APS requests the pump's lists hold without allocating, after its
+    /// last step.
+    #[cfg(test)]
+    room: AtomicUsize,
 }
+
+/// APS requests the pump's lists (in flight, held) keep room for once
+/// empty: a burst (a network's interviews) grew them to the most at once
+/// for good, ~200 B a request in flight on the ESP32.
+const APS_KEEP: usize = 4;
 
 /// The ZRHP coordinator backend. Dropping it stops the pump.
 pub struct ZrhpCoordinator {
@@ -501,7 +510,19 @@ impl Pump {
     fn run(mut self) {
         // A session already up is announced at once.
         if self.session() {
-            while self.step() {}
+            while self.step() {
+                if self.inflight.is_empty() {
+                    self.inflight.shrink_to(APS_KEEP);
+                }
+                if self.held.is_empty() {
+                    self.held.shrink_to(APS_KEEP);
+                }
+                #[cfg(test)]
+                self.shared.room.store(
+                    self.inflight.capacity() + self.held.capacity(),
+                    Ordering::SeqCst,
+                );
+            }
         }
         debug!("zrhp: pump stopped");
     }
@@ -1529,6 +1550,39 @@ mod tests {
         }
         let delivered: Vec<_> = reqs.iter().map(|id| (*id, Terminal::Delivered)).collect();
         assert_eq!(outcomes(&evs), delivered);
+        drop(coord);
+        hub.shutdown();
+        sim.stop();
+    }
+
+    /// A burst of APS requests in flight at once (16 devices' confirms
+    /// late) leaves no room behind in the pump once delivered.
+    #[test]
+    fn a_burst_of_aps_requests_gives_its_room_back() {
+        let (hub, sim, mut coord, q) = rig();
+        events_until(&q, |e| up(e).is_some());
+        sim.with(|s| s.aps_confirm_delay = Duration::from_millis(500));
+        let reqs: Vec<_> = (0..16)
+            .map(|i| coord.submit(aps_to(0x1000 + i, 0), None).unwrap())
+            .collect();
+        let t = Instant::now();
+        while coord.shared.room.load(Ordering::SeqCst) < 16 {
+            assert!(t.elapsed() < T, "the burst in flight at once");
+            thread::sleep(Duration::from_millis(1));
+        }
+        let mut outs = Vec::new();
+        while outs.len() < reqs.len() {
+            let done = |e: &CoordEvent| matches!(e, CoordEvent::Done { .. });
+            outs.extend(outcomes(&events_until(&q, done)));
+        }
+        let delivered =
+            |(id, t): &(RequestId, Terminal)| reqs.contains(id) && *t == Terminal::Delivered;
+        assert!(outs.iter().all(delivered), "{outs:?}");
+        let t = Instant::now();
+        while coord.shared.room.load(Ordering::SeqCst) > 2 * APS_KEEP {
+            assert!(t.elapsed() < T, "its room given back");
+            thread::sleep(Duration::from_millis(5));
+        }
         drop(coord);
         hub.shutdown();
         sim.stop();

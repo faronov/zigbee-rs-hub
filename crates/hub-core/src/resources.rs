@@ -354,20 +354,23 @@ pub const NO_PSRAM_COLD_CACHE: usize = 4;
 pub const LITE_COLD_CACHE: usize = 2;
 
 /// Devices of the lite edition on Ethernet (see [`Resources::max_devices`];
-/// on Wi-Fi the joining guard stops earlier, at about 6): what the
+/// on Wi-Fi the joining guard stops earlier, at about 9): what the
 /// measured heap holds of catalog devices at ~2.57 KB each with their
-/// link history (generic devices: ~2.14 KB, 20), the devices' interview
+/// link history (generic devices: ~2.14 KB, 24), the devices' interview
 /// knowledge read from their records, less the application thread's 4 KiB
-/// more than when measured (docs/lite-edition.md, "Device caps").
-pub const LITE_MAX_DEVICES: usize = 17;
+/// more than when measured, plus the 7.66 KB the ZRHP host core no longer
+/// takes (the minimal host's link, a boxed call in the driver's channel:
+/// measured on the host, `tests/backend_heap.rs`; docs/lite-edition.md,
+/// "Device caps").
+pub const LITE_MAX_DEVICES: usize = 20;
 
 /// Devices of the lite edition's ZNP image on Ethernet (see
 /// [`Resources::max_devices`]; on Wi-Fi the joining guard stops at about
-/// 24): the ZRHP image's budget plus the ~40 KB the ZNP backend leaves
-/// free, at ~2.57 KB per catalog device (generic: 40). The ZNP worker's
-/// 8 KiB less and the application thread's 4 KiB more than when measured
-/// leave room for 35; not raised until measured (docs/lite-edition.md,
-/// "Device caps").
+/// 24): the ZRHP image's budget in 0.6.0 plus the ~40 KB the ZNP backend
+/// left free then, at ~2.57 KB per catalog device (generic: 40). The ZNP
+/// worker's 8 KiB less and the application thread's 4 KiB more than when
+/// measured leave room for 35; not raised until measured
+/// (docs/lite-edition.md, "Device caps").
 pub const LITE_ZNP_MAX_DEVICES: usize = 33;
 
 #[cfg(test)]

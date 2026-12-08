@@ -19,6 +19,9 @@ jobs:
         with:
           components: clippy, rustfmt
       - run: cargo test -p hub-core -p hub-update -p hub-vecmap -p hub-store -p hub-coord -p hub-ncp -p hub-ota -p hub-app -p hub-web -p hub-mqtt -p hubctl -p hub-ezsp -p hub-znp
+      # The host core with zrh-lite's link (feature minimal-link: the minimal
+      # host's window of 4, spec 3.3).
+      - run: cargo test -p hub-ncp --features minimal-link
       - name: hub-store links no ZRHP code
         run: "! cargo tree -p hub-store -e normal | grep -q zigbee-zrhp"
       - name: The setup access point's DHCP names the access point as its DNS (the hub firmwares build Wi-Fi with zrh_espapp::setup::wifi; EspWifi::new's router netif offers 8.8.8.8 and the captive DNS is never asked)
@@ -142,8 +145,9 @@ jobs:
       - run: cargo test -p hub-app --no-default-features --features zrhp
       # As the lite edition: with the knowledge read from the records (the
       # no-PSRAM heap bound, the registry's cold tests), and the app's
-      # suite (its baseline goldens included) with it out of RAM.
-      - run: cargo test -p hub-app --no-default-features --features zrhp,cold-data
+      # suite (its baseline goldens included) with it out of RAM, on
+      # zrh-lite's ZRHP link (hub-ncp minimal-link: a window of 4).
+      - run: cargo test -p hub-app --no-default-features --features zrhp,cold-data,hub-ncp/minimal-link
       - run: HUB_COLD_STRESS=1 cargo test -p hub-app --no-default-features --features zrhp,cold-data --lib
       - run: cargo test -p hub-web --no-default-features
       # Every variant's page and modules compressed again within their

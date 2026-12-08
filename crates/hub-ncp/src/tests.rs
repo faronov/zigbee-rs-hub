@@ -597,6 +597,44 @@ fn until(what: &str, f: impl Fn() -> bool) {
     }
 }
 
+/// A burst of outstanding requests (here held by the NCP until they time
+/// out) does not keep its room in the driver's table once answered.
+#[test]
+fn a_burst_of_requests_gives_its_room_back() {
+    let (hub, sim) = start(Store::volatile());
+    assert!(hub.wait_ready(T));
+    sim.with(|s| s.stall = Some(ids::SYS_ECHO));
+    let opts = CallOpts::timeout(Duration::from_millis(500));
+    let tickets: Vec<_> = (0..16).map(|_| hub.client().start(ids::SYS_ECHO, b"x".to_vec(), opts).unwrap()).collect();
+    until("the burst outstanding at once", || hub.client().pending_room() >= 16);
+    for t in tickets {
+        assert!(matches!(t.wait(), Err(Error::Timeout)));
+    }
+    sim.with(|s| s.stall = None);
+    until("its room given back", || hub.client().pending_room() <= 4);
+    assert_eq!(echo(&hub, b"after").unwrap(), b"after");
+    hub.shutdown();
+    sim.stop();
+}
+
+/// The images without PSRAM (`minimal-link`): the link has the minimal
+/// host's 4 slots each way (spec 3.3), and the NCP sends at most 4 frames
+/// unacknowledged.
+#[cfg(feature = "minimal-link")]
+#[test]
+fn the_minimal_link_runs_a_window_of_four() {
+    assert_eq!(crate::driver::HOST_LINK.rx_window, 4);
+    let (hub, sim) = start(Store::volatile());
+    assert!(hub.wait_ready(T));
+    assert_eq!(hub.client().session().unwrap().link.tx_window, 4);
+    let big = vec![0x5A; 600];
+    for _ in 0..8 {
+        assert_eq!(echo(&hub, &big).unwrap(), big);
+    }
+    hub.shutdown();
+    sim.stop();
+}
+
 /// The NCP's log reaches the hub's: the hub grants the LOG endpoint
 /// credit, so the records the NCP kept from its reset arrive (with the
 /// embedded profile's zero credit they never did), then the ones after,
