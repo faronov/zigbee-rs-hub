@@ -36,7 +36,9 @@ through a `Box<dyn FnOnce>` closure, one per backend in the image.
 tools/stack-edges.txt) adds the other calls through a trait object or a
 function pointer: edges from CALLER (or its GCC clones, `NAME$isra$0`) to
 every function whose name contains PATTERN (the trait's implementations,
-the handlers a C library calls; each must match). `--task-if WHEN
+the handlers a C library calls; each must match). `CALLER=+BYTES` allows
+BYTES for what CALLER calls without a disassembly (the ROM's newlib: its
+`vfprintf`, its stdio), as a callee of that frame. `--task-if WHEN
 NAME=SIZE:ROOT` checks a task only when a function's name contains WHEN
 (a backend's worker thread in an image with that backend).
 
@@ -511,10 +513,11 @@ def resync(lines, sizes, decode, stats=None, jobs=8):
     first bytes, and what follows decodes as garbage until the two meet
     again: calls there unseen, garbage `call`s and `l32r`s seen. For each
     branch target that is no decoded instruction's start and follows such a
-    stop within 3 bytes, `decode(start, stop)` (objdump from the target)
-    replaces the fill and the garbage up to where the decodings meet; again
-    until every such target is an instruction's start. A target further
-    from a stop (inside garbage itself, or data) is left as it is."""
+    stop by 1-3 zero bytes (the fill), `decode(start, stop)` (objdump from
+    the target) replaces the fill and the garbage up to where the decodings
+    meet; again until every such target is an instruction's start. Another
+    target (inside garbage itself, data, or after bytes that are no fill)
+    is left as it is: decoded again it would override a correct decoding."""
     funcs, cur = [], None
     for line in lines:
         m = FN.match(line)
@@ -528,14 +531,24 @@ def resync(lines, sizes, decode, stats=None, jobs=8):
         f.append(f[1] + sizes[f[1]] if sizes.get(f[1]) else nxt)
 
     def parse(body, name):
+        """Address -> (length, mnemonic, line, target in the function, its
+        bytes in memory order: objdump prints them the other way round)."""
         out = {}
         for line in body:
             m = RAW.match(line)
             if m:
                 t = INNER.search(line)
                 out[int(m.group(1), 16)] = (len(m.group(2)) // 2, m.group(3), line,
-                                            int(t.group(1), 16) if t and t.group(2) == name else None)
+                                            int(t.group(1), 16) if t and t.group(2) == name else None,
+                                            bytes.fromhex(m.group(2))[::-1])
         return out
+
+    def fill(insns, stop, t):
+        """Whether the bytes from `stop` (where a stop ends) to the target
+        `t` are alignment fill: zeros, at most 3, decoded as the start of
+        the instruction at `stop`."""
+        x = insns.get(stop)
+        return 0 < t - stop < 4 and x is not None and t - stop < x[0] and not any(x[4][: t - stop])
 
     def fix(f):
         _, start, name, body, end = f
@@ -546,7 +559,7 @@ def resync(lines, sizes, decode, stats=None, jobs=8):
             todo = None
             for t in targets:
                 stop = max((a + x[0] for a, x in insns.items() if x[1] in STOP and a + x[0] <= t), default=None)
-                if stop is not None and t - stop < 4:
+                if stop is not None and fill(insns, stop, t):
                     todo = (t, stop)
                     break
             if todo is None:
@@ -645,6 +658,18 @@ def apply_edges(g, edges):
     for e in edges:
         caller, _, pattern = e.partition("=")
         callers = g.find(caller) or [a for a, n in g.name.items() if n.startswith(caller + "$")]
+        if pattern.startswith("+") and pattern[1:].isdigit():
+            # An allowance: what CALLER calls that has no disassembly (ROM).
+            if not callers:
+                print(f"--edge {e}: caller not in the ELF (inlined? mark it #[inline(never)])")
+                return 2
+            a = max(g.name) + 4
+            g.name[a], g.frame[a], g.callees[a], g.loads[a] = f"[{pattern[1:]} B allowed for what {caller} calls unseen]", int(pattern[1:]), set(), set()
+            g.by_name.setdefault(g.name[a], []).append(a)
+            for c in callers:
+                g.callees[c].add(a)
+            print(f"edge: {caller} -> {pattern[1:]} B allowed")
+            continue
         callees = [a for a, n in g.name.items() if pattern in n]
         if not callers or not callees:
             print(f"--edge {e}: " + ("caller not in the ELF (inlined? mark it #[inline(never)])" if not callers else "no function matches"))

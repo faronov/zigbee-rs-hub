@@ -82,7 +82,7 @@
 
 # The other threads parse only the JSON the firmware stored itself (a
 # radio update's state, a stored image's description), read as none when
-# it nests deeper than 2 (zrh_espapp::stored_json), and the leaf: 3. What
+# it nests deeper than 2 (hub_app::backend::select::stored_json), and the leaf: 3. What
 # they build (the console's status, the coordinator's reports) nests 3
 # deep, and the leaf: 4; its objects have fewer than 144 keys (a B-tree
 # level of their own at most).

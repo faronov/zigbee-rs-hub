@@ -117,7 +117,7 @@ fn unhex32(s: &str) -> Option<[u8; 32]> {
 }
 
 fn state() -> J {
-    mode::get_long_str(STATE_KEY, 2048).map_or(J::Null, |s| zrh_espapp::stored_json(&s))
+    mode::get_long_str(STATE_KEY, 2048).map_or(J::Null, |s| select::stored_json(&s))
 }
 
 fn save_state(v: &J) {
@@ -385,14 +385,11 @@ fn job(set: &Staging, image: &J, kind: Kind, o: StartOpts) -> Result<String, Str
     }
     let flash_size = h2_flash_size();
     let restore = select::restore_at_start(o.restore, backup_epid.is_some(), false);
-    let mut st = json!({
-        "phase": "flashing",
-        "image": image,
-        "flasher": "esp-rom",
-        "backup_epid": backup_epid,
-        "restore": restore,
-        "attempts": 0,
-    });
+    // The image's summary: the staged set's parts would nest the state
+    // deeper than it is read back (`select::stored_json`).
+    let mut st = select::flashing_state(&image, backup_epid, restore);
+    st["flasher"] = "esp-rom".into();
+    st["attempts"] = 0.into();
     save_state(&st);
 
     phase("taking the H2's UART");

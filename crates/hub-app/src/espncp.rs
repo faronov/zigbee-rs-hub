@@ -518,6 +518,38 @@ mod tests {
         assert_eq!(order, vec![(Part::App, 0x10000, 20_000, false), (Part::Otadata, 0x9000, 0x2000, false)]);
     }
 
+    /// The S3's H2 update: its state, with the staged set's image, is
+    /// stored as it starts and read back after the restart (the network
+    /// kept and its restore), within what `select::stored_json` reads.
+    #[test]
+    fn the_h2_updates_state_reads_back_after_the_restart() {
+        use crate::backend::select;
+        let mut s = Staging::default();
+        upload(&mut s, Part::App, &br_ncp(20_000)).unwrap();
+        let mut boot = image(chip::ESP32H2, "", "", &[], 3000);
+        boot[32..36].fill(0);
+        upload(&mut s, Part::Bootloader, &boot).unwrap();
+        let image = s.image_json();
+        assert!(image["parts"]["app"].is_object());
+        // As firmware/hub/src/ncpflash.rs starts a flash, then marks it
+        // flashed with the network to restore.
+        let epid = "dddddddddddddddd".to_string();
+        let mut st = select::flashing_state(&image, Some(epid.clone()), select::restore_at_start(true, true, false));
+        st["flasher"] = "esp-rom".into();
+        st["attempts"] = 0.into();
+        assert_eq!(select::stored_json(&st.to_string()), st, "as the flash starts");
+        st["phase"] = "flashed".into();
+        st["restore"] = select::restore_after_flash(st["restore"].as_str().unwrap()).into();
+        let back = select::stored_json(&st.to_string());
+        assert_eq!(back, st);
+        assert_eq!((back["restore"].as_str(), select::carried(&back)), (Some("pending"), Some(epid)));
+        assert_eq!((back["image"]["kind"].as_str(), back["image"]["fw"].as_str()), (Some("zrhp"), Some("0.1.6")));
+        // With the whole image, as stored before: read as none.
+        let mut whole = st.clone();
+        whole["image"] = image;
+        assert_eq!(select::stored_json(&whole.to_string()), J::Null);
+    }
+
     #[test]
     fn bootloader_and_table_are_written_only_when_changed() {
         let mut s = Staging::default();

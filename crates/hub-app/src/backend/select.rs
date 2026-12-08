@@ -907,6 +907,33 @@ pub fn backed_up(required: bool, r: Result<J, String>) -> Result<Option<String>,
     }
 }
 
+/// How deep the JSON the firmware stores for itself nests at most (an
+/// update's state, a stored image's description, the ZRHP crash guard):
+/// [`stored_json`] reads deeper as none. The stack check counts the
+/// threads that read it for this (`tools/stack-recursion.txt`).
+pub const STORED_JSON_DEPTH: usize = 2;
+
+/// JSON the firmware stored itself, read back: `null` when it is not JSON
+/// or nests deeper than [`STORED_JSON_DEPTH`] (not parsed then).
+pub fn stored_json(text: &str) -> J {
+    if !hub_devices::api::json_nests_within(text.as_bytes(), STORED_JSON_DEPTH) {
+        return J::Null;
+    }
+    serde_json::from_slice(text.as_bytes()).unwrap_or(J::Null)
+}
+
+/// An update's state as its flash starts (`phase` `flashing`): the image's
+/// summary (its numbers, words and flags: a staged set's `parts` stay
+/// out, so that the state reads back, [`STORED_JSON_DEPTH`]), the network
+/// kept for it ([`carried`]) and what follows for it
+/// ([`restore_at_start`]). The flasher adds its own words.
+pub fn flashing_state(image: &J, backup_epid: Option<String>, restore: &str) -> J {
+    let image = image.as_object().map_or(J::Null, |o| {
+        J::Object(o.iter().filter(|(_, v)| !v.is_object() && !v.is_array()).map(|(k, v)| (k.clone(), v.clone())).collect())
+    });
+    serde_json::json!({"phase": "flashing", "image": image, "backup_epid": backup_epid, "restore": restore})
+}
+
 /// A network kept by an earlier update and not restored yet (the update
 /// record's `backup_epid` unless its `restore` is `done`): the one the next
 /// update restores when the NCP then holds no network to back up.
@@ -1679,4 +1706,31 @@ mod tests {
             assert_eq!((p.asked.as_slice(), p.resets.as_slice()), (&[][..], &[0][..]));
         }
     }
+    /// What the firmware stores for itself reads back whole: the gateways'
+    /// update states (the MG24's image summary, the CC2652's), an update
+    /// state as its restore ends, the ZRHP crash guard.
+    #[test]
+    fn stored_states_read_back_whole() {
+        let mg24 = json!({"size": 200_000, "sha256": "ab", "crc32": "0102", "kind": "zrhp", "fw": "0.1.8",
+            "build_id": "cd", "app_type": 1, "app_version": "1.2.3", "program": "0x0..0x1", "signed": false, "known": null});
+        let mut st = flashing_state(&mg24, Some("ee".into()), restore_at_start(true, true, false));
+        st["from"] = "ezsp".into();
+        st["attempts"] = 0.into();
+        assert_eq!(stored_json(&st.to_string()), st);
+        assert_eq!(stored_json(&mg24.to_string()), mg24, "the stored image (ncp_image)");
+        let cc = json!({"size": 360_448, "digest": "00", "bootloader": "DIO_15"});
+        let mut st = flashing_state(&cc, None, restore_at_start(false, false, false));
+        st["phase"] = "flashed".into();
+        st["restore"] = "done".into();
+        st["restore_message"] = "restored".into();
+        assert_eq!(stored_json(&st.to_string()), st);
+        let g = ZrhpGuard { armed: true, crashes: 2, firmware: "zrh-gw90 0.6.0".into(), retry: false };
+        assert_eq!(ZrhpGuard::from_json(&stored_json(&g.to_json().to_string())), g);
+        // An image's nested values stay out of the state; deeper JSON, or
+        // not JSON, reads as none.
+        assert_eq!(flashing_state(&json!({"size": 1, "parts": {"app": {}}}), None, "none")["image"], json!({"size": 1}));
+        assert_eq!(stored_json(r#"{"a": {"b": {"c": 1}}}"#), J::Null);
+        assert_eq!(stored_json("{"), J::Null);
+    }
+
 }

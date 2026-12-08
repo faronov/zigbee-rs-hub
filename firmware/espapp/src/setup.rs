@@ -634,11 +634,11 @@ unsafe extern "C" fn get(req: *mut sys::httpd_req_t) -> sys::esp_err_t {
     send(req, c"200 OK", c"text/html; charset=utf-8", &[(c"Content-Encoding", "gzip")], hub_web::SETUP_HTML_GZ)
 }
 
-/// How deep the page's request bodies nest (`{"s": …, "wifi": {"ssid": …,
-/// "pass": …}}`): deeper is refused unparsed. serde_json takes a few
-/// hundred bytes of stack per level, and this runs on the HTTP server's
-/// task (5 KiB on the lite edition), on requests without a token.
-const BODY_DEPTH: usize = 2;
+/// How deep the page's request bodies nest (`hub_web::SETUP_BODY_DEPTH`,
+/// tested against the page): deeper is refused unparsed. serde_json takes
+/// a few hundred bytes of stack per level, and this runs on the HTTP
+/// server's task (5 KiB on the lite edition), on requests without a token.
+const BODY_DEPTH: usize = hub_web::SETUP_BODY_DEPTH;
 
 /// The request's body (its first 384 B) as JSON (`null` when it is not);
 /// `None` when it nests deeper than [`BODY_DEPTH`]. Read into the heap:

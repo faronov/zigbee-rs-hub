@@ -1747,12 +1747,16 @@ fn device_traffic_waits_for_the_first_sessions_decision() {
 /// network is not the records' (`CoordTransport::submit`), and the engine
 /// ends those requests after the input (`ZigbeeTransport::DEFER_REFUSALS`):
 /// a client's request and an automation's request actions still get the
-/// refusal as their result.
+/// refusal as their result, and a removal whose leave request is refused
+/// answers `remove_failed`, not `removing`.
 #[test]
 fn requests_refused_at_once_answer_after_the_input() {
-    let rig = Rig::ezsp(ezsp_sim(true, 0xDD), Store::volatile());
+    let mut rig = Rig::ezsp(ezsp_sim(true, 0xDD), Store::volatile());
+    rig.devices(vec![plug()], Arc::new(Mutex::new(Vec::new())));
     let (sid, rx) = session(&rig.app);
     wait("owned", || info(&rig.app, sid, &rx)["ownership"] == "owned");
+    rig.link.join(PLUG, PLUG_NWK);
+    wait("the plug interviewed", || state(&rig.app, sid, &rx, SWITCH) == json!(false));
     rig.ezsp.as_ref().unwrap().ncp(|n| {
         n.config_mut().network_formed = false;
         n.spontaneous_reset(hub_ezsp::ResetCode::WATCHDOG);
@@ -1770,6 +1774,8 @@ fn requests_refused_at_once_answer_after_the_input() {
         assert_eq!((&a["result"], &a["error"]["code"]), (&json!("error"), &json!("busy")), "{c}");
     }
     assert_eq!(c["result"]["trace"]["actions"].as_array().map(Vec::len), Some(2), "{c}");
+    let r = call(&rig.app, sid, &rx, 4, json!({"type": "devices/remove", "device": format!("zb:{PLUG:016x}")}));
+    assert_eq!(r["error"]["code"], "remove_failed", "{r}");
     rig.finish();
 }
 

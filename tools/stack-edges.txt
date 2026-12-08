@@ -2,8 +2,19 @@
 # graph (tools/stack-check.py --edges; tools/check-gateway-stacks.sh,
 # tools/check-hub-stacks.sh): `CALLER=PATTERN`, from the function CALLER
 # (its exact name, or a GCC clone of it) to every function whose name
-# contains PATTERN. Each must match, or the check fails: renamed code
-# would drop the path.
+# contains PATTERN; `CALLER=+BYTES`, BYTES allowed for what CALLER calls
+# in the ROM (no disassembly). Each must match, or the check fails:
+# renamed code would drop the path.
+
+# The log: the `log` crate calls the logger through a trait object (the
+# hub's `Tee`: ESP-IDF's console and the hub's log ring), which writes
+# through newlib's stdio (`fwrite`, in the ROM) to the VFS and the console
+# driver; ESP-IDF's own log calls its print function (`vprintf`, in the
+# ROM) through a pointer. 1.5 KiB for each: newlib's `vfprintf` takes
+# about 1 KB, the VFS and the UART driver's write the rest.
+<log::__private_api::GlobalLogger as log::Log>::log=zrh_espapp::logs::Tee as log::Log>::log
+<zrh_espapp::logs::Tee as log::Log>::log=+1536
+esp_log_va=+1536
 
 # Through trait objects. The API's requests to the catalog service
 # (`ApiExtension`: a `catalog/upload` commits a shard through it).

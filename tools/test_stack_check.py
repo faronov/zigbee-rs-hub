@@ -268,10 +268,14 @@ class StackCheckTests(unittest.TestCase):
         text = "\n".join(fixed)
         self.assertIn("<httpd_req_new>", text)
         self.assertNotIn("<garbage>", text)
-        # A target not right after a stop (inside garbage, or data) is left.
+        # A target not right after a stop (inside garbage, or data), or after
+        # bytes that are no fill, is left: decoding again from it could
+        # override a correct decoding.
         asked.clear()
         far = [line for line in f if "retw.n" not in line]
         self.assertEqual(sc.resync(far, {0x400D0000: 0x13}, decode), [line for line in far if line.strip()])
+        code = [line.replace("300000        \txor", "300001        \txor") for line in f]
+        self.assertEqual(sc.resync(code, {0x400D0000: 0x13}, decode), [line for line in code if line.strip()])
         self.assertEqual(asked, [])
 
     def test_an_edge_adds_the_calls_through_a_trait_object_and_must_match(self):

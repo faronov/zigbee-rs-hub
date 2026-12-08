@@ -4,8 +4,8 @@
 # gateways' (tools/check-gateway-stacks.sh):
 #
 # - the ESP-IDF main task (CONFIG_ESP_MAIN_TASK_STACK_SIZE of
-#   firmware/bridge/sdkconfig.defaults): it starts the hub, the ZRHP host
-#   core's subscription through a `Box<dyn FnOnce>` among it;
+#   firmware/hub/sdkconfig.defaults): it starts the hub, the ZRHP host
+#   core's subscription through a `Box<dyn FnOnce>` among it, and ends;
 # - the application thread (`hub_app::app::app_thread`, `APP_STACK` of
 #   firmware/hub/src/main.rs), with 4 KiB kept for the calls through trait
 #   objects the check does not see;
@@ -18,7 +18,8 @@
 #   tools/check-hub-stacks.sh <xtensa-esp32s3 objdump> <elf> [stack-check.py options]
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-main=$(sed -n 's/^CONFIG_ESP_MAIN_TASK_STACK_SIZE=\([0-9]*\)$/\1/p' "$here/../firmware/bridge/sdkconfig.defaults")
+# The hub's own (firmware/hub/sdkconfig.defaults, applied after the bridge's), else the bridge's.
+main=$(sed -n 's/^CONFIG_ESP_MAIN_TASK_STACK_SIZE=\([0-9]*\)$/\1/p' "$here/../firmware/hub/sdkconfig.defaults" "$here/../firmware/bridge/sdkconfig.defaults" | head -1)
 app=$(sed -n 's/^const APP_STACK: usize = \([0-9]*\) \* 1024;$/\1/p' "$here/../firmware/hub/src/main.rs")
 # The PSRAM profile's: its first `http_stack` (crates/hub-core/src/resources.rs).
 http=$(sed -n 's/^ *http_stack: \([0-9]*\) \* 1024,$/\1/p' "$here/../crates/hub-core/src/resources.rs" | head -1)
