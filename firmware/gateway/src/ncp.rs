@@ -13,7 +13,12 @@
 //! validated while it arrives (`hub_core::gecko::gbl`: no bootloader or
 //! Secure Engine upgrade, nothing below the application base 0x08006000,
 //! no encryption or compression, the end tag's CRC) and described in NVS
-//! (`ncp_image`).
+//! (`ncp_image`). With `release` (the GBL's release statement,
+//! docs/release-signing.md: a zigbee-rs NCP release's `gecko_images` file
+//! for the Dongle-M or the NV clear) it is checked against the release keys
+//! compiled in before anything is written and its SHA-256 at the end; the
+//! description says `authenticity` (`verified`, or `unauthenticated` for a
+//! local upload without one, which stays possible).
 //!
 //! **Flash** (`ncp/update/start`, `"confirm": true`; `foreign` for any
 //! image but a ZRHP NCP application: SONOFF's EmberZNet, an NV clear for
@@ -87,6 +92,7 @@ use base64::Engine;
 use hub_app::backend::select::{
     self, AfterSwitch, BeforeFlash, Detection, Found, GuardCell, Probe, ProbeTimes, Prober, Setting, ZrhpGuard,
 };
+use hub_app::provenance::Provenance;
 use hub_app::selfupdate::{LOCK, NCP_UPDATE};
 use hub_coord::BackendKind;
 use hub_core::gecko::gbl::{GblInfo, GblParser, ImageKind, Policy};
@@ -442,7 +448,11 @@ struct Upload {
     sha: Sha256,
     expect: Option<[u8; 32]>,
     parser: GblParser,
+    provenance: Provenance,
 }
+
+/// The zigbee-rs NCP release's image ids this updater installs (`gecko_images[].id`).
+const RELEASE_IMAGES: [&str; 2] = ["sonoff-dongle-m-mg24-ncp", "efr32mg24-nv-clear"];
 
 static UPLOAD: Mutex<Option<Upload>> = Mutex::new(None);
 
@@ -492,11 +502,23 @@ fn begin(req: &J) -> Result<J, ApiError> {
         return Err(api("too_large", format!("size {size}: the MG24 image store holds {} bytes", layout::RADIO.size)));
     }
     let region = files::radio().ok_or_else(|| api("unsupported", "no radio area in the files region"))?;
+    let provenance = hub_app::provenance::from_request(req, &hub_app::provenance::ncp(&RELEASE_IMAGES, &["file"]), size as u32, expect)?;
+    let expected = provenance.expected();
     store(IMAGE_KEY, &J::Null);
-    *UPLOAD.lock().unwrap() =
-        Some(Upload { region, size: size as u32, written: 0, erased: 0, sha: Sha256::new(), expect, parser: GblParser::new(policy()) });
-    info!("ncp: MG24 image upload of {size} B begins");
-    Ok(json!({"chunk": CHUNK_MAX, "store": layout::RADIO.size}))
+    *UPLOAD.lock().unwrap() = Some(Upload {
+        region,
+        size: size as u32,
+        written: 0,
+        erased: 0,
+        sha: Sha256::new(),
+        expect,
+        parser: GblParser::new(policy()),
+        provenance,
+    });
+    info!("ncp: MG24 image upload of {size} B begins ({})", expected.text());
+    let mut r = json!({"chunk": CHUNK_MAX, "store": layout::RADIO.size});
+    hub_app::provenance::add(&mut r, &expected);
+    Ok(r)
 }
 
 fn chunk(req: &J) -> Result<J, ApiError> {
@@ -541,8 +563,10 @@ fn end() -> Result<J, ApiError> {
     if up.expect.is_some_and(|e| e != digest) {
         return Err(api("verification_failed", "SHA-256 of the upload differs (upload aborted)"));
     }
+    let authenticity = up.provenance.finish(up.size, &digest).map_err(|e| api("verification_failed", format!("{e} (upload aborted)")))?;
     let info = up.parser.finish().map_err(|e| api(e.code(), format!("not an image for the MG24: {e}")))?;
-    let image = image_json(&info, &digest);
+    let mut image = image_json(&info, &digest);
+    hub_app::provenance::add(&mut image, &authenticity);
     store(IMAGE_KEY, &image);
     warn!("ncp: MG24 image stored: {image}");
     let mut r = image;

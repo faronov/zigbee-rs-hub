@@ -61,7 +61,8 @@ pub struct State {
     pub total: u32,
     /// The release being installed (`hub-v0.5.1`), if online.
     pub release: Option<String>,
-    /// The release manifest's signature (`verified`, `unsigned`, `unchecked`).
+    /// The release manifest's signature (`verified`, `unsigned`, `unchecked`);
+    /// `unauthenticated` for an upload (nothing vouches for it).
     pub signature: Option<&'static str>,
     /// The app slot was written to (it holds no valid image until a write ends).
     pub slot_written: bool,
@@ -162,7 +163,7 @@ impl State {
         format!(
             "{{\"mode\":\"safeboot\",\"safeboot\":{},\"board\":{},\"app\":{{\"version\":{},\"state\":{}}},\"request\":{request},\
              \"good\":{},\"plan\":{},\"state\":{},\"message\":{},\"done\":{},\"total\":{},\"release\":{},\"signature\":{},\
-             \"network\":{},\"online\":{},\"failed_runs\":{},\"idle_exit_s\":{},\"uptime_s\":{}}}",
+             \"network\":{},\"online\":{},\"keys\":[{}],\"failed_runs\":{},\"idle_exit_s\":{},\"uptime_s\":{}}}",
             s(crate::VERSION),
             s(&self.board),
             opt(self.app.version.as_deref()),
@@ -177,6 +178,7 @@ impl State {
             opt(self.signature),
             s(&self.network),
             self.trust,
+            crate::trusted_keys().iter().map(|k| s(k)).collect::<Vec<_>>().join(","),
             self.fails,
             idle_exit.map_or("null".into(), |v| v.to_string()),
             uptime_s(),

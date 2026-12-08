@@ -76,8 +76,15 @@ class Passport(unittest.TestCase):
         # 0.5.0's interim lite table: no updater, USB only.
         self.assertEqual(lite["updater"]["kind"], "none")
         self.assertEqual([r["path"] for r in lite["recovery"] if r["available"]], ["USB"])
-        keyed = self.make(manifest(board("thread-br-s3-hub-4mb", files=("safeboot",))), key=True)
+        keyed = self.make(manifest(board("thread-br-s3-hub-4mb", files=("safeboot",)),
+                                   board("sonoff-dongle-max", "zrh-donglem", ["ezsp", "zrhp"], web_install=False)),
+                          key=True)
         self.assertIn("verifies", keyed["images"][0]["updater"]["trust"])
+        # The Dongle Max's hub checks release statements itself once the image has the keys.
+        self.assertFalse(dongle["updater"]["release_key"])
+        self.assertTrue(keyed["images"][1]["updater"]["release_key"])
+        self.assertIn("signed release statement", keyed["images"][1]["updater"]["trust"])
+        self.assertIn("checks release statements", passport.render(keyed))
         self.assertEqual(self.make(manifest(board("thread-br-s3-hub-4mb")))["release_signature"], "signed")
 
     def test_evidence_level_and_its_release_are_rendered(self):

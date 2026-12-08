@@ -32,6 +32,7 @@
 //! file's SHA-256, which the installers check while writing.
 
 use std::borrow::Cow;
+use std::cmp::Ordering;
 
 use base64::Engine;
 
@@ -82,6 +83,15 @@ pub struct Spec<'a> {
     pub current: Option<&'a str>,
     /// This release (`hub-v0.5.1`) instead of the newest.
     pub tag: Option<&'a str>,
+    /// Anti-rollback of the newest-release path ([`Spec::tag`] `None`):
+    /// versions the newest release must not be older than (the updater:
+    /// the version that asked for it, the last good release, the installed
+    /// one). A newest release older than one of them is refused
+    /// ([`older_than`]), so a signed old release that GitHub marks as the
+    /// latest again is not installed over a newer one. A release asked for
+    /// by its tag is not held to them: a downgrade stays possible, but only
+    /// as an explicit choice.
+    pub floor: &'a [&'a str],
 }
 
 /// A release file.
@@ -160,8 +170,38 @@ fn parse_version(v: &str) -> Option<(Vec<u64>, Option<&str>)> {
     Some((nums?, pre))
 }
 
+/// SemVer precedence of two pre-release suffixes (`rc.10` after `rc.9`):
+/// their dot-separated identifiers in order, numeric ones numerically and
+/// before alphanumeric ones, alphanumeric ones in ASCII order (`dev` before
+/// `rc`); with all of the shorter one equal, the shorter one first.
+fn pre_release_cmp(a: &str, b: &str) -> Ordering {
+    let numeric = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit());
+    let (mut x, mut y) = (a.split('.'), b.split('.'));
+    loop {
+        let o = match (x.next(), y.next()) {
+            (None, None) => return Ordering::Equal,
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(p), Some(q)) => match (numeric(p), numeric(q)) {
+                (true, true) => {
+                    // Any length: without leading zeros, the longer number is the larger.
+                    let (p, q) = (p.trim_start_matches('0'), q.trim_start_matches('0'));
+                    p.len().cmp(&q.len()).then_with(|| p.cmp(q))
+                }
+                (true, false) => Ordering::Less,
+                (false, true) => Ordering::Greater,
+                (false, false) => p.cmp(q),
+            },
+        };
+        if o != Ordering::Equal {
+            return o;
+        }
+    }
+}
+
 /// `offered` is newer than `running` (dotted numbers; a pre-release is older
-/// than its release; unparsable: not newer).
+/// than its release, pre-releases of one version by SemVer precedence:
+/// `rc.10` after `rc.9`; unparsable: not newer).
 pub fn newer(running: &str, offered: &str) -> bool {
     let (Some((a, ap)), Some((b, bp))) = (parse_version(running), parse_version(offered)) else {
         return false;
@@ -177,8 +217,28 @@ pub fn newer(running: &str, offered: &str) -> bool {
     }
     match (ap, bp) {
         (Some(_), None) => true,
-        (Some(x), Some(y)) => y > x,
+        (Some(x), Some(y)) => pre_release_cmp(y, x) == Ordering::Greater,
         _ => false,
+    }
+}
+
+/// The first of `floors` that `offered` is older than (anti-rollback,
+/// [`Spec::floor`]); a floor that does not parse is skipped, an offered
+/// version that does not parse is older than any floor that does.
+pub fn older_than<'f>(offered: &str, floors: &[&'f str]) -> Option<&'f str> {
+    floors.iter().copied().find(|f| {
+        parse_version(f).is_some() && (parse_version(offered).is_none() || newer(offered, f))
+    })
+}
+
+/// [`Spec::floor`] on the newest-release path.
+fn hold_floor(spec: &Spec<'_>, tag: &str, version: &str) -> Result<(), String> {
+    match older_than(version, spec.floor) {
+        Some(floor) if spec.tag.is_none() => Err(format!(
+            "{tag}: rollback refused: the newest release, {version}, is older than {floor} (installed or last \
+             good); install an older release only by its tag"
+        )),
+        _ => Ok(()),
     }
 }
 
@@ -196,6 +256,20 @@ pub fn verify_manifest(
     let Some(sig) = sig else {
         return Ok(Signature::Unsigned);
     };
+    verify_detached(manifest, sig, keys, SIGNATURE).map(Signature::Verified)
+}
+
+/// Checks a detached signature object (`{"alg": "ed25519", "key_id": "<16
+/// hex digits>", "signature": "<base64>"}`, as in `release-manifest.json.sig`)
+/// of `msg` against `keys` (not empty): the id of the key that verified it.
+/// With a `key_id` only that key is tried; without one, each. `what` names
+/// the signature in errors.
+pub fn verify_detached(
+    msg: &[u8],
+    sig: &[u8],
+    keys: &[[u8; 32]],
+    what: &str,
+) -> Result<[u8; 8], String> {
     let (mut alg, mut wanted, mut b64) = (None, None, None);
     Json::new(sig)
         .object(&mut |k, j| match k {
@@ -204,35 +278,100 @@ pub fn verify_manifest(
             "signature" => j.opt_string().map(|v| b64 = v.map(Cow::into_owned)),
             _ => j.skip(),
         })
-        .map_err(|e| format!("{SIGNATURE}: {e}"))?;
+        .map_err(|e| format!("{what}: {e}"))?;
     if alg.as_deref() != Some("ed25519") {
         return Err(format!(
-            "{SIGNATURE}: algorithm {:?} (ed25519 expected)",
+            "{what}: algorithm {:?} (ed25519 expected)",
             alg.unwrap_or_default()
         ));
     }
     let raw = b64
         .and_then(|s| base64::engine::general_purpose::STANDARD.decode(s).ok())
-        .ok_or_else(|| format!("{SIGNATURE}: no base64 signature"))?;
+        .ok_or_else(|| format!("{what}: no base64 signature"))?;
     let signature = ed25519_compact::Signature::from_slice(&raw)
-        .map_err(|_| format!("{SIGNATURE}: not a 64-byte signature"))?;
+        .map_err(|_| format!("{what}: not a 64-byte signature"))?;
+    let mut tried = None;
     for key in keys {
         let id = key_id(key);
         if wanted.as_deref().is_some_and(|w| w != hex(&id)) {
             continue;
         }
-        return match ed25519_compact::PublicKey::new(*key).verify(manifest, &signature) {
-            Ok(()) => Ok(Signature::Verified(id)),
-            Err(_) => Err(format!(
-                "{SIGNATURE}: the signature does not verify (key {})",
-                hex(&id)
-            )),
-        };
+        if ed25519_compact::PublicKey::new(*key)
+            .verify(msg, &signature)
+            .is_ok()
+        {
+            return Ok(id);
+        }
+        tried = Some(id);
     }
-    Err(format!(
-        "{SIGNATURE}: signed with key {}, which this firmware does not trust",
-        wanted.as_deref().unwrap_or("?")
-    ))
+    match (tried, wanted) {
+        (Some(id), Some(_)) => Err(format!(
+            "{what}: the signature does not verify (key {})",
+            hex(&id)
+        )),
+        (Some(_), None) => Err(format!(
+            "{what}: the signature does not verify with any trusted key"
+        )),
+        (None, w) => Err(format!(
+            "{what}: signed with key {}, which this firmware does not trust",
+            w.as_deref().unwrap_or("?")
+        )),
+    }
+}
+
+/// Where an app image carries its trust marker ([`TRUST_MARKER`]): ESP-IDF's
+/// custom app description (`.rodata_custom_desc`), right after the image
+/// header (24 bytes), the first segment's header (8) and `esp_app_desc_t`
+/// (256).
+pub const TRUST_OFFSET: u32 = 24 + 8 + 256;
+/// The marker's start.
+pub const TRUST_MAGIC: [u8; 12] = *b"ZRH-TRUST/1\n";
+/// The marker's size: the magic, a slot bitmap, 3 reserved bytes, two
+/// 32-byte keys.
+pub const TRUST_LEN: usize = 12 + 4 + 64;
+
+/// The trust marker of [`RELEASE_KEYS`]: the updater (`firmware/safeboot`)
+/// places it in its custom app description, so the hub can tell from the
+/// updater's partition which release keys it checks signatures with (an
+/// updater from before the marker has none there: keyless).
+pub const TRUST_MARKER: [u8; TRUST_LEN] = trust_marker(RELEASE_KEYS);
+
+/// The marker of `keys` ([`TRUST_MARKER`]).
+pub const fn trust_marker(keys: [Option<[u8; 32]>; 2]) -> [u8; TRUST_LEN] {
+    let mut m = [0u8; TRUST_LEN];
+    let mut i = 0;
+    while i < TRUST_MAGIC.len() {
+        m[i] = TRUST_MAGIC[i];
+        i += 1;
+    }
+    let mut slot = 0;
+    while slot < 2 {
+        if let Some(k) = keys[slot] {
+            m[12] |= 1 << slot;
+            let mut j = 0;
+            while j < 32 {
+                m[16 + 32 * slot + j] = k[j];
+                j += 1;
+            }
+        }
+        slot += 1;
+    }
+    m
+}
+
+/// The release keys a trust marker names (slot 0, slot 1); `None`: no marker.
+pub fn parse_trust_marker(b: &[u8]) -> Option<[Option<[u8; 32]>; 2]> {
+    if b.len() < TRUST_LEN || b[..12] != TRUST_MAGIC {
+        return None;
+    }
+    let key = |slot: usize| {
+        (b[12] & (1 << slot) != 0).then(|| {
+            let mut k = [0u8; 32];
+            k.copy_from_slice(&b[16 + 32 * slot..48 + 32 * slot]);
+            k
+        })
+    };
+    Some([key(0), key(1)])
 }
 
 /// A board's app file in a manifest.
@@ -453,6 +592,7 @@ pub fn check(f: &dyn Fetch, spec: &Spec<'_>, keys: &[[u8; 32]]) -> Result<Offer,
     if !m.tag.is_empty() && m.tag != rel.tag {
         return Err(format!("{MANIFEST} of {} names {}", rel.tag, m.tag));
     }
+    hold_floor(spec, &rel.tag, &m.version)?;
     let file_url =
         asset(&m.app.name).ok_or_else(|| format!("{}: no asset {}", rel.tag, m.app.name))?;
     let notes_url = if rel.html_url.is_empty() {
@@ -499,7 +639,8 @@ pub fn releases_url(repo: &str) -> String {
 /// release's manifest (`<base>/latest/download/…`, the release GitHub
 /// marks as latest) or [`Spec::tag`]'s (`<base>/download/<tag>/…`), its
 /// signature, the board's file. `base` is [`releases_url`] (a test server
-/// in test builds). [`Spec::prefix`] is checked on the manifest's tag.
+/// in test builds). [`Spec::prefix`] is checked on the manifest's tag; the
+/// newest release must not be older than [`Spec::floor`].
 pub fn check_direct(
     f: &dyn Fetch,
     base: &str,
@@ -525,6 +666,7 @@ pub fn check_direct(
             spec.tag.map_or(String::new(), |t| format!(" {t}"))
         ));
     }
+    hold_floor(spec, &tag, &m.version)?;
     // The signature of the same release (not `latest` again: a release may come out in between).
     let sig = match f.get_all(&dl(&tag, SIGNATURE), "application/octet-stream", SIG_MAX) {
         Ok(s) => Some(s),

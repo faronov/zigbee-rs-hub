@@ -8,7 +8,10 @@
 //! `bootloader`, `partition_table` or `otadata`; `chunk`, `end`): staged
 //! in RAM (PSRAM), checked while it arrives (`hub_app::espncp`: an
 //! ESP32-H2 image; a zigbee-rs ZRHP NCP built for this board, else
-//! `foreign`). A reboot drops it.
+//! `foreign`). A reboot drops it. With `release` (the file's release
+//! statement, docs/release-signing.md) each part is checked against the
+//! release keys compiled in and staged `verified`; without it `unauthenticated`
+//! (a local upload, still allowed).
 //!
 //! **Flash** (`ncp/update/start`, `"confirm": true`; `foreign`, `force`,
 //! `restore` as on the Dongle Max), on a thread:
@@ -182,9 +185,15 @@ fn begin(req: &J) -> Result<J, ApiError> {
     };
     let flash = h2_flash_size();
     let app_max = espncp::app_slot(flash);
-    staging(|s| s.begin(part, u32::try_from(size).unwrap_or(u32::MAX), expect, app_max)).map_err(|e| api(e.code, e.message))?;
-    info!("ncp: H2 {} upload of {size} B begins", part.as_str());
-    Ok(json!({"chunk": CHUNK_MAX, "store": app_max, "part": part.as_str()}))
+    let size = u32::try_from(size).unwrap_or(u32::MAX);
+    // A release statement (`release`): checked against the release keys before anything is staged.
+    let provenance = hub_app::provenance::from_request(req, &espncp::expect(), size, expect)?;
+    let expected = provenance.expected();
+    staging(|s| s.begin_with(part, size, expect, app_max, provenance)).map_err(|e| api(e.code, e.message))?;
+    info!("ncp: H2 {} upload of {size} B begins ({})", part.as_str(), expected.text());
+    let mut r = json!({"chunk": CHUNK_MAX, "store": app_max, "part": part.as_str()});
+    hub_app::provenance::add(&mut r, &expected);
+    Ok(r)
 }
 
 fn chunk(req: &J) -> Result<J, ApiError> {

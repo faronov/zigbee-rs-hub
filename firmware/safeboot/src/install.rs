@@ -1,14 +1,17 @@
 //! The online install: the hub's release from GitHub through its download
 //! URLs (`hub_update::release::check_direct`: the manifest, its signature,
 //! the board's file), streamed into the app slot in 4 KiB pieces with its
-//! size and SHA-256 checked (`hub_update::fetch::download`). Three attempts
+//! size and SHA-256 checked (`hub_update::fetch::download`). The newest
+//! release is never older than the version that asked, the last good one
+//! or the installed one (anti-rollback, [`floors`]); a tag asked for may
+//! be older (an explicit downgrade). Three attempts
 //! a minute apart (`retrying` between them: an upload may take over); the
 //! request stays in NVS, so a reset starts it again.
 
 use std::time::Duration;
 
 use hub_update::fetch::{self, Expect};
-use hub_update::handoff::{Good, Request};
+use hub_update::handoff::{self, AppState, Good, Request};
 use hub_update::release::{self, Spec};
 use log::{info, warn};
 use zrh_espupdate::https::Https;
@@ -48,24 +51,49 @@ pub struct Job {
     pub board: String,
     /// The app file the hub expected (size, SHA-256), if it knew them.
     pub expect: Option<(u32, Option<[u8; 32]>)>,
+    /// The version that asked (the request's `from`): with the last good
+    /// and the installed one, the newest release must not be older
+    /// ([`floors`]; a tag asked for is not held to them).
+    pub from: Option<String>,
 }
 
 impl Job {
     /// The hub's request.
     pub fn request(r: &Request) -> Job {
-        Job { tag: Some(r.tag.clone()).filter(|t| !t.is_empty()), board: r.board.clone(), expect: r.size.map(|n| (n, r.sha256)) }
+        Job {
+            tag: Some(r.tag.clone()).filter(|t| !t.is_empty()),
+            board: r.board.clone(),
+            expect: r.size.map(|n| (n, r.sha256)),
+            from: Some(r.from.clone()).filter(|v| !v.is_empty()),
+        }
     }
 
     /// The last good release.
     pub fn good(g: &Good) -> Job {
-        Job { tag: Some(g.tag()), board: g.board.clone(), expect: None }
+        Job { tag: Some(g.tag()), board: g.board.clone(), expect: None, from: None }
     }
+}
+
+/// Anti-rollback of the newest-release path (docs/release-signing.md): the
+/// version that asked, the last good release and the installed app (a
+/// valid image: confirmed, or written over USB); `release::check_direct`
+/// refuses a newest release older than any of them.
+fn floors(job: &Job) -> Vec<String> {
+    let s = ST.lock().unwrap();
+    let installed = (s.app.state == AppState::Valid).then(|| s.app.version.clone()).flatten();
+    [job.from.clone(), s.good.as_ref().map(|g| g.version.clone()), installed]
+        .into_iter()
+        .flatten()
+        .map(|v| handoff::plain(&v).to_string())
+        .collect()
 }
 
 fn once(job: &Job) -> Result<String, String> {
     let board = if job.board.is_empty() { ST.lock().unwrap().board.clone() } else { job.board.clone() };
     ST.lock().unwrap().set(Phase::Checking, "looking up the release on GitHub");
-    let spec = Spec { repo: release::HUB_REPO, prefix: "hub-v", board: &board, current: None, tag: job.tag.as_deref() };
+    let floors = floors(job);
+    let floor: Vec<&str> = floors.iter().map(String::as_str).collect();
+    let spec = Spec { repo: release::HUB_REPO, prefix: "hub-v", board: &board, current: None, tag: job.tag.as_deref(), floor: &floor };
     let offer = release::check_direct(&HTTPS, &releases(), &spec, &release::release_keys())?;
     // Offers may show an unsigned release; the updater installs none once it trusts a key.
     if offer.signature == release::Signature::Unsigned {
