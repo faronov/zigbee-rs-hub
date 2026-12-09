@@ -29,7 +29,9 @@ pub struct Chip {
     /// Rust target triple of the hub's images (host chips).
     #[serde(default)]
     pub rust_target: Option<String>,
-    /// GPIO capabilities (host chips: the hub checks every pin against them).
+    /// GPIO capabilities (host chips): the compiler checks the lines outside
+    /// the profile (PTA, undriven hardware) against them; hub-core's
+    /// `HostChip` checks the profile's own.
     #[serde(default)]
     pub gpio: Option<GpioSpec>,
     /// Where the facts come from (datasheet, TRM, ESP-IDF source).

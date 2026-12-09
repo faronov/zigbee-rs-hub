@@ -17,7 +17,7 @@
       "type": "string"
     },
     "gpio": {
-      "description": "GPIO capabilities (host chips: the hub checks every pin against them).",
+      "description": "GPIO capabilities (host chips): the compiler checks the lines outside the profile (PTA, undriven hardware) against them; hub-core's `HostChip` checks the profile's own.",
       "anyOf": [
         {
           "$ref": "#/definitions/GpioSpec"

@@ -19,7 +19,10 @@ fn defs() -> Defs {
 
 #[test]
 fn the_shipped_definitions_have_no_errors() {
-    let errors: Vec<_> = defs()
+    let d = defs();
+    // Something was read: an empty registry would validate too.
+    assert!(!d.chips.is_empty() && !d.boards.is_empty() && !d.layouts.is_empty());
+    let errors: Vec<_> = d
         .validate()
         .into_iter()
         .filter(|f| f.severity == Severity::Error)
@@ -182,6 +185,84 @@ fn layout_checks() {
     assert!(
         e.iter().any(|m| m.contains("not aligned")) && e.iter().any(|m| m.contains("overlaps")),
         "{e:?}"
+    );
+}
+
+#[test]
+fn layout_numbers_that_overflow_are_findings_not_panics() {
+    let mut d = defs();
+    let mut l = d.layouts["safeboot-16mb"].clone();
+    l.partitions[4].offset = 0xFFFF_0000;
+    l.partitions[4].size = 0x2_0000;
+    d.layouts.insert(l.id.clone(), l);
+    assert!(
+        d.validate()
+            .iter()
+            .any(|f| f.subject == "layout safeboot-16mb" && f.message.contains("past 16 MB"))
+    );
+    let mut b = d.boards["avatto-gw90"].clone();
+    b.host.flash.size_mb = 4096;
+    assert!(d.lower(&b).unwrap_err().contains("does not fit"));
+}
+
+#[test]
+fn a_missing_registry_is_an_error() {
+    let e = Defs::load(&root().join("no-such-dir")).unwrap_err();
+    assert!(e.contains("no-such-dir"), "{e}");
+}
+
+#[test]
+fn pta_and_present_pins_are_checked_against_the_chip() {
+    // The S3's USB pins (the PR2's console), a flash pin, a GPIO the S3 lacks.
+    for (pin, why) in [
+        ("19", "the USB console"),
+        ("28", "a flash pin"),
+        ("22", "no such GPIO"),
+    ] {
+        let d = with_board("sonoff/zbbridge-pr2.toml", |t| {
+            t.replace("tx_line = 11", &format!("tx_line = {pin}"))
+        });
+        let e = errors_of(&d, "sonoff-zbbridge-pr2");
+        assert!(
+            e.iter()
+                .any(|m| m.contains("PTA tx_line") && m.contains(why)),
+            "{pin}: {e:?}"
+        );
+    }
+    // One GPIO for two PTA lines.
+    let d = with_board("sonoff/zbbridge-pr2.toml", |t| {
+        t.replace("tx_line = 11", "tx_line = 12")
+    });
+    assert!(
+        errors_of(&d, "sonoff-zbbridge-pr2")
+            .iter()
+            .any(|m| m.contains("GPIO12 is both PTA"))
+    );
+    // Undriven hardware on an octal PSRAM pin of the PR2 (8 MB octal), and on a PTA line.
+    let d = with_board("sonoff/zbbridge-pr2.toml", |t| {
+        t.replace("pins = [2, 3]", "pins = [2, 35]")
+    });
+    assert!(
+        errors_of(&d, "sonoff-zbbridge-pr2")
+            .iter()
+            .any(|m| m.contains("GPIO35") && m.contains("octal PSRAM"))
+    );
+    let d = with_board("sonoff/zbbridge-pr2.toml", |t| {
+        t.replace("pins = [2, 3]", "pins = [2, 13]")
+    });
+    assert!(
+        errors_of(&d, "sonoff-zbbridge-pr2")
+            .iter()
+            .any(|m| m.contains("GPIO13") && m.contains("is also PTA grant"))
+    );
+    // On the GW90-TI (PSRAM unusable) GPIO16 is no PSRAM pin; on the Dongle-M (in use) it is.
+    let d = with_board("sonoff/dongle-max.toml", |t| {
+        t + "\n[[present]]\nkind = \"test-pad\"\npins = [16]\n"
+    });
+    assert!(
+        errors_of(&d, "dongle-m")
+            .iter()
+            .any(|m| m.contains("in-package PSRAM's chip select"))
     );
 }
 

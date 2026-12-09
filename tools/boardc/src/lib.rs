@@ -54,21 +54,21 @@ impl std::fmt::Display for Finding {
     }
 }
 
-fn files(dir: &Path) -> Vec<PathBuf> {
+/// The `.toml` files under `dir`, sorted. A directory that cannot be read
+/// is an error: a misplaced registry must not validate as an empty one.
+fn files(dir: &Path) -> Result<Vec<PathBuf>, String> {
     let mut out = Vec::new();
-    let Ok(rd) = std::fs::read_dir(dir) else {
-        return out;
-    };
-    for e in rd.flatten() {
-        let p = e.path();
+    let rd = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    for e in rd {
+        let p = e.map_err(|e| format!("{}: {e}", dir.display()))?.path();
         if p.is_dir() {
-            out.extend(files(&p));
+            out.extend(files(&p)?);
         } else if p.extension().is_some_and(|x| x == "toml") {
             out.push(p);
         }
     }
     out.sort();
-    out
+    Ok(out)
 }
 
 fn read<T: serde::de::DeserializeOwned>(p: &Path) -> Result<T, String> {
@@ -88,16 +88,16 @@ impl Defs {
     /// is an error: nothing is skipped.
     pub fn load(root: &Path) -> Result<Defs, String> {
         let mut d = Defs::default();
-        for p in files(&root.join("chips")) {
+        for p in files(&root.join("chips"))? {
             let c: Chip = read(&p)?;
             insert(&mut d.chips, c.id.clone(), c, &p)?;
         }
-        for p in files(&root.join("boards")) {
+        for p in files(&root.join("boards"))? {
             let b: Board = read(&p)?;
             d.board_files.insert(b.id.clone(), p.clone());
             insert(&mut d.boards, b.id.clone(), b, &p)?;
         }
-        for p in files(&root.join("layouts")) {
+        for p in files(&root.join("layouts"))? {
             let l: Layout = read(&p)?;
             insert(&mut d.layouts, l.id.clone(), l, &p)?;
         }
@@ -234,8 +234,8 @@ impl Defs {
         };
         let psram = b.host.psram.as_ref().filter(|p| p.usable);
         let memory = hp::Memory {
-            flash: b.host.flash.size_mb * MIB,
-            psram: psram.map_or(0, |p| p.size_mb * MIB),
+            flash: mib(b.host.flash.size_mb)?,
+            psram: psram.map_or(Ok(0), |p| mib(p.size_mb))?,
             psram_pins: psram.and_then(|p| p.pins).map(|p| [p.cs, p.clk]),
             layout: self.profile_layout(&b.host.layout)?,
         };
@@ -373,23 +373,51 @@ impl Defs {
         // What only the full description allows.
         let mut driven = BTreeSet::new();
         collect_pins(&p, &mut driven);
+        // PTA lines and undriven hardware: not in the profile, so `check`
+        // never sees them; checked here against the chip and the driven lines.
+        let mut extra: BTreeMap<u8, String> = BTreeMap::new();
         if let Some(pta) = &b.pta {
-            for g in [
-                pta.host.request,
-                pta.host.grant,
-                pta.host.priority,
-                pta.host.tx_line,
+            let h = &pta.host;
+            for (g, what) in [
+                (h.request, "request"),
+                (h.grant, "grant"),
+                (h.priority, "priority"),
+                (h.tx_line, "tx_line"),
             ] {
+                if let Some(other) = extra.insert(g, format!("PTA {what}")) {
+                    push(
+                        Severity::Error,
+                        format!("GPIO{g} is both PTA {what} and {other}"),
+                    );
+                }
                 if driven.contains(&g) {
                     push(
                         Severity::Error,
                         format!("PTA line GPIO{g} is also a driven line"),
                     );
                 }
+                if let Some(why) = unusable_pin(host, b, g) {
+                    push(Severity::Error, format!("PTA {what} on GPIO{g}: {why}"));
+                }
             }
         }
         for x in &b.present {
             for g in &x.pins {
+                if let Some(why) = unusable_pin(host, b, *g) {
+                    push(
+                        Severity::Error,
+                        format!("GPIO{g} of the {} (present, not driven): {why}", x.kind),
+                    );
+                }
+                if let Some(other) = extra.insert(*g, x.kind.clone()) {
+                    push(
+                        Severity::Error,
+                        format!(
+                            "GPIO{g} of the {} (present, not driven) is also {other}",
+                            x.kind
+                        ),
+                    );
+                }
                 if driven.contains(g) {
                     push(
                         Severity::Error,
@@ -523,6 +551,12 @@ impl Defs {
 
 const MIB: u32 = 1024 * 1024;
 
+/// `mb` MiB in bytes, as `Memory` holds them (u32).
+fn mib(mb: u32) -> Result<u32, String> {
+    mb.checked_mul(MIB)
+        .ok_or_else(|| format!("{mb} MB does not fit the profile's u32 byte count"))
+}
+
 fn leak(s: &str) -> &'static str {
     Box::leak(s.to_owned().into_boxed_str())
 }
@@ -573,6 +607,39 @@ pub fn collect_pins(p: &hp::BoardProfile, s: &mut BTreeSet<u8>) {
     s.extend(p.buzzer.map(|o| o.gpio));
 }
 
+/// Why `gpio` cannot carry a line on board `b` (host chip `chip`): missing,
+/// flash, PSRAM in use, or the console's pins. `None`: usable. Direction is
+/// not checked (PTA lines and undriven hardware have none the hub drives).
+fn unusable_pin(chip: &Chip, b: &Board, gpio: u8) -> Option<String> {
+    let g = chip.gpio.as_ref()?;
+    let set = |s: &str| ranges(s).unwrap_or_default();
+    let psram = b.host.psram.as_ref().filter(|p| p.usable);
+    if set(&g.flash).contains(&gpio) {
+        Some("a flash pin".into())
+    } else if !set(&g.output).contains(&gpio) && !set(&g.input_only).contains(&gpio) {
+        Some(format!("no such GPIO on the {}", chip.id))
+    } else if psram.is_some_and(|p| p.in_package) && g.in_package_psram_cs == Some(gpio) {
+        Some("the in-package PSRAM's chip select".into())
+    } else if psram.is_some_and(|p| p.mode == PsramMode::Octal)
+        && g.octal_psram
+            .as_deref()
+            .is_some_and(|o| set(o).contains(&gpio))
+    {
+        Some("an octal PSRAM pin".into())
+    } else if psram
+        .and_then(|p| p.pins)
+        .is_some_and(|p| p.cs == gpio || p.clk == gpio)
+    {
+        Some("the PSRAM chip's chip select or clock".into())
+    } else if b.host.console == Console::Uart0 && g.uart0.contains(&gpio) {
+        Some("the UART0 console".into())
+    } else if b.host.console == Console::TinyusbCdc && g.usb.is_some_and(|u| u.contains(&gpio)) {
+        Some("the USB console".into())
+    } else {
+        None
+    }
+}
+
 fn check_layout(l: &Layout, f: &mut Vec<Finding>) {
     let mut push = |message: String| {
         f.push(Finding {
@@ -581,7 +648,8 @@ fn check_layout(l: &Layout, f: &mut Vec<Finding>) {
             message,
         })
     };
-    let mut end = 0x9000u32; // the partition table at 0x8000 takes 4 KiB
+    // u64: offsets and sizes from a file may not add up within u32.
+    let mut end = 0x9000u64; // the partition table at 0x8000 takes 4 KiB
     for p in &l.partitions {
         let align = if p.kind == "app" { 0x1_0000 } else { 0x1000 };
         if p.offset % align != 0 || p.size % 0x1000 != 0 {
@@ -590,15 +658,15 @@ fn check_layout(l: &Layout, f: &mut Vec<Finding>) {
                 p.name, p.offset, p.size
             ));
         }
-        if p.offset < end {
+        if u64::from(p.offset) < end {
             push(format!(
                 "{}: at {:#x}, overlaps what ends at {end:#x}",
                 p.name, p.offset
             ));
         }
-        end = p.offset + p.size;
+        end = u64::from(p.offset) + u64::from(p.size);
     }
-    if end > l.flash_mb * MIB {
+    if end > u64::from(l.flash_mb) * u64::from(MIB) {
         push(format!("ends at {end:#x}, past {} MB", l.flash_mb));
     }
 }
