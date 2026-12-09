@@ -258,3 +258,42 @@ fn hub_cores_profile_constants_are_the_generated_ones() {
     }
     assert!(generated.contains("pub const ZBBRIDGE_PR2: BoardProfile"));
 }
+
+/// The generated file names each board file by its path in the repository,
+/// wherever the tree is checked out: a copy of the registry under
+/// directories that are themselves called `boards` gives the same bytes.
+#[test]
+fn generated_profiles_do_not_depend_on_the_checkout_path() {
+    fn copy(from: &std::path::Path, to: &std::path::Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for e in std::fs::read_dir(from).unwrap() {
+            let p = e.unwrap().path();
+            let q = to.join(p.file_name().unwrap());
+            if p.is_dir() {
+                copy(&p, &q)
+            } else {
+                std::fs::copy(&p, &q).unwrap();
+            }
+        }
+    }
+    let tmp = std::env::temp_dir().join(format!("boardc-path-{}", std::process::id()));
+    let root = tmp
+        .join("boards")
+        .join("work")
+        .join("boards")
+        .join("zigbee-rs-hub")
+        .join("boards");
+    let _ = std::fs::remove_dir_all(&tmp);
+    copy(&repo().join("boards"), &root);
+    let moved = Defs::load(&root).unwrap();
+    let generated = gen_profiles(&moved).unwrap();
+    let _ = std::fs::remove_dir_all(&tmp);
+    assert_eq!(generated, gen_profiles(&defs()).unwrap());
+    assert_eq!(generated, text(PROFILES_RS));
+    assert!(!generated.contains(&*tmp.to_string_lossy()));
+    assert!(
+        generated.contains(": `boards/boards/sonoff/zbbridge-pr2.toml` ("),
+        "doc paths are repository paths"
+    );
+    assert!(moved.registry_path(&repo().join("Cargo.toml")).is_err());
+}

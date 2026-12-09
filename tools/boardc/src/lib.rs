@@ -25,6 +25,8 @@ pub struct Defs {
     pub layouts: BTreeMap<String, Layout>,
     /// The file each board came from.
     pub board_files: BTreeMap<String, PathBuf>,
+    /// The registry's directory ([`Defs::load`]'s `root`).
+    pub root: PathBuf,
 }
 
 /// How bad a finding is.
@@ -88,7 +90,10 @@ impl Defs {
     /// Reads `root` (`boards/`). Any unreadable, malformed or duplicate file
     /// is an error: nothing is skipped.
     pub fn load(root: &Path) -> Result<Defs, String> {
-        let mut d = Defs::default();
+        let mut d = Defs {
+            root: root.to_path_buf(),
+            ..Defs::default()
+        };
         for p in files(&root.join("chips"))? {
             let c: Chip = read(&p)?;
             insert(&mut d.chips, c.id.clone(), c, &p)?;
@@ -103,6 +108,20 @@ impl Defs {
             insert(&mut d.layouts, l.id.clone(), l, &p)?;
         }
         Ok(d)
+    }
+
+    /// `path` (a file under [`Defs::root`]) as the repository names it:
+    /// `boards/` and the path below the registry, `/`-separated on every
+    /// OS. Independent of where the tree is checked out.
+    pub fn registry_path(&self, path: &Path) -> Result<String, String> {
+        let rel = path
+            .strip_prefix(&self.root)
+            .map_err(|_| format!("{} is not under {}", path.display(), self.root.display()))?;
+        let parts: Vec<String> = rel
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .collect();
+        Ok(format!("boards/{}", parts.join("/")))
     }
 
     /// The board as `hub_core::profile::BoardProfile` (strings leaked: a
@@ -866,10 +885,7 @@ pub fn gen_profiles(defs: &Defs) -> Result<String, String> {
     );
     for b in defs.boards.values() {
         let p = defs.lower(b).map_err(|e| format!("{}: {e}", b.id))?;
-        let file = defs.board_files[&b.id]
-            .iter()
-            .skip_while(|c| *c != "boards")
-            .collect::<PathBuf>();
+        let file = defs.registry_path(&defs.board_files[&b.id])?;
         let u = &p.uart;
         let c = &p.control;
         let loader = match c.loader {
@@ -947,7 +963,7 @@ pub fn gen_profiles(defs: &Defs) -> Result<String, String> {
              buzzer: {buzzer},\n    \
              untested: {untested},\n}};\n",
             name = p.name,
-            file = file.display(),
+            file = file,
             title = b.name,
             status = match b.status {
                 Status::HilQualified => "hil-qualified",
