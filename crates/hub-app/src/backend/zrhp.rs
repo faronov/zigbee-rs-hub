@@ -51,8 +51,8 @@ impl Records for Hub {
 }
 
 impl Backend {
-    /// The ZRHP backend on a running host core: the `zrhp-pump`
-    /// coordinator, [`ZrhpAdmin`], the host store's records and PTA
+    /// The ZRHP backend on a running host core: the pump's coordinator
+    /// (on the core's `hub-lifecycle` thread), [`ZrhpAdmin`], the host store's records and PTA
     /// coexistence.
     pub fn zrhp(hub: Hub) -> Backend {
         let h = hub.clone();

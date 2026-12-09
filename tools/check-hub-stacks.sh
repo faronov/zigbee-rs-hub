@@ -39,4 +39,4 @@ python3 "$here/stack-check.py" "$1" "$2" "${@:3}" ${zrhp_args[@]+"${zrhp_args[@]
   --recursions "$here/stack-recursion.txt" \
   --edges "$here/stack-edges.txt" \
   --dyn-if 'ZrhpCoordinator as hub_coord::coord::Coordinator' \
-    'tbr_hub::main=hub_ncp::lifecycle::Hub::subscribe_into&hub_coord::thread::spawn_boxed'
+    'tbr_hub::main=hub_ncp::lifecycle::Hub::subscribe_into&hub_ncp::lifecycle::Hub::host_pump'

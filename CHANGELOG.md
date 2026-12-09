@@ -159,6 +159,16 @@ install instructions and the list of merged pull requests. A pre-release
 
 ### Changed
 
+- **The ZRHP coordinator's pump runs on the host core's lifecycle thread:
+  `zrh-lite` holds 25 devices (was 23).** Its control requests are
+  tickets the loop polls, and it pushes the application's events without
+  waiting (what the application has no room for waits in order), so it
+  shares `hub-lifecycle` with the NCP's events: no `zrhp-pump` thread
+  (7 KiB of stack and its task block on the images without PSRAM). The
+  store still has every event before the application, and the merged
+  thread's deepest path is checked in CI. Measured on the SONOFF Dongle
+  Max's lite proxy: 7–9 KiB more free after the API load, 8–10 KiB at
+  idle; `zrh-lite`'s cap recomputed from the smaller figure.
 - **The ZRHP link keeps its frames in byte arenas: `zrh-lite` holds 23
   devices (was 20).** With zigbee-rs #76 (the pinned zigbee-rs crates move
   from ncp-v0.1.5 to it), frames the hub keeps for retransmission share

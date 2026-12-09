@@ -56,7 +56,7 @@ the radio runs:
 | Existing Zigbee network | the new NCP starts empty: imported from a Z2M/ZHA backup (Settings › Migration) | stays on the radio (Z-Stack keeps it in its NV, `NcpNv`): the hub starts on it; a Z2M/ZHA import brings the devices' names and settings |
 | NCP diagnostics | `ncp log` (the NCP's log over ZRHP), `ncp bsl` | `ncp bsl`; the Z-Stack watchdog resets a silent radio on the reset line (GPIO16) |
 | App image | 2.71 MB | 2.67 MB, 39 KB smaller ([Size](#size)) |
-| Free RAM, devices (Ethernet / Wi-Fi) | the ZRHP host core's threads and state: 23 / ~9 devices | ~37 KB more free: 33 / ~24 devices ([Device caps](#device-caps)) |
+| Free RAM, devices (Ethernet / Wi-Fi) | the ZRHP host core's threads and state: 25 / ~9 devices | ~30 KB more free: 33 / ~24 devices ([Device caps](#device-caps)) |
 
 Pick **`zrh-lite`** when the radio runs (or may be flashed with) the
 zigbee-rs NCP: it is the hub's own stack, the one that gets new radio
@@ -316,7 +316,7 @@ install stores the credentials; the station then starts as above.
 
 | Limit | No-PSRAM profile (SLZB-06) | Lite | Why |
 |---|---|---|---|
-| Devices (`max_devices`) | 24 | **23** (`zrh-lite`), **33** (`zrh-lite-znp`) | [Device caps](#device-caps) |
+| Devices (`max_devices`) | 24 | **25** (`zrh-lite`), **33** (`zrh-lite-znp`) | [Device caps](#device-caps) |
 | Devices' interview knowledge in RAM (`cold_cache`) | 4 | **2** | the others' is read from the device's stored record when needed ([no-psram.md](no-psram.md#cold-device-data)) |
 | Joining (`join_min_free`) | 56 KiB free | **48 KiB** free | the 24 KiB margin, a client connecting (20 KB) and one more device (~2.6 KB); checked when joining opens and at every device added while it is open (it then closes, event `join_closed`); on Wi-Fi it stops joining at about 9 devices (`zrh-lite`) |
 | WebSocket queue per client / all | 16 / 32 KiB | 12 / 24 KiB | one browser tab and Home Assistant |
@@ -325,7 +325,7 @@ install stores the credentials; the station then starts as above.
 | HTTP server stack | 8 KiB | 5 KiB | high water 2.3 KB; the deepest path 3.5 KB (a setup page's POST, its JSON refused unparsed beyond 2 levels), checked in CI |
 | HTTP sockets | 3, no purge | 3, no purge | |
 | Application thread | 32 KiB | 32 KiB (28 in 0.6.0) | high water 23.7 KB (ZRHP, 1 device), 20.0 KB (ZNP), measured before the app's construction (~11 KB) left its stack; 28 KiB overflowed into the heap on a GW90-TI (a definition decoded as a device was resolved again after a catalog commit, 33 KB deep). The deepest path, with the recursions' stated depths (`tools/stack-recursion.txt`), 24.9 KB on `zrh-gw90`, checked in CI with 4 KiB kept for calls through trait objects (`tools/check-gateway-stacks.sh`) |
-| ZRHP driver / lifecycle / pump threads (`zrh-lite`) | 7 / 7 / 7 KiB | 7 / 7 / 7 KiB (8 / 8 / 7 before, and a 4 KiB reader thread) | the deepest paths 5.4 / 4.1 / 3.8 KB, checked in CI with 1 / 2 / 3 KiB kept for the interrupt frame and the calls through trait objects (`tools/zrhp-stacks.sh`); high water 4.7 / 3.5 / 3.7 KB. No reader thread: the UART driver's event task (`ncp-uart-ev`) rings the driver, which reads the port itself (`PortRx::set_bell`) |
+| ZRHP driver / lifecycle threads (`zrh-lite`) | 7 / 7 KiB | 7 / 7 KiB (8 / 8 and a 7 KiB pump thread before, and a 4 KiB reader thread) | the deepest paths 5.3 / 3.8 KB, checked in CI with 1 / 3 KiB kept for the interrupt frame and the calls through trait objects (`tools/zrhp-stacks.sh`); high water 4.7 / 2.9 KB after the API load. The coordinator's pump runs on the lifecycle's thread (no `zrhp-pump`). No reader thread: the UART driver's event task (`ncp-uart-ev`) rings the driver, which reads the port itself (`PortRx::set_bell`) |
 | ZNP worker thread (`zrh-lite-znp`) | — | 12 KiB (20, the backend's default, in 0.6.0) | high water 3.5 KB without a session; deepest path 6.0 KB, checked in CI with 4 KiB kept for the UART and the reset line. With the application thread's 4 KiB more, `zrh-lite-znp` (and `zrh-gw90`) has 4 KiB more free heap than 0.6.0, `zrh-lite` 4 KiB less ([Device caps](#device-caps)) |
 | Maintenance jobs | a long-lived 12 KiB thread | a 12 KiB thread per job, only while it runs (refused when its stack is not free) | a backup job took 29 KB at its peak |
 | `ncp-uart-ev`, esp_timer | 3 / 3.5 KiB | 2 / 2.5 KiB | high water 0.9 / 0.8 KB |
@@ -370,8 +370,9 @@ Where the ZNP image's ~40 KB came from (the measurements above):
 
 - **Threads:** the ZRHP host core runs four (`zrhp-rx` 4 KiB, `zrhp-link`
   8 KiB, `zrhp-pump` 7 KiB, `hub-lifecycle` 8 KiB: 27 KiB of stacks; now
-  three of 7 KiB: 21 KiB, each checked against its deepest path; the
-  driver reads the UART itself, rung by the UART's event task), the
+  two of 7 KiB: 14 KiB, each checked against its deepest path; the
+  driver reads the UART itself, rung by the UART's event task, and the
+  coordinator's pump runs on the lifecycle's thread), the
   ZNP backend one (`znp-worker`, 20 KiB then, 12 KiB now).
 - **Heap:** the ZRHP host core's state and buffers: Rust heap 39 against
   14 KiB at the start. The proxy's ZNP figures lack its session (~3–5 KB
@@ -512,9 +513,18 @@ estimated at ~4 KB):
 measured on the SONOFF Dongle Max's lite proxy image ([above](#where-the-zrhp-host-cores-heap-goes)):
 the driver reading the UART itself, 5 KiB more free after a load (6 KiB
 at idle), and the link's payload arenas, 3.18 KB (3 176 B on the host,
-3 KiB on the ESP32): `zrh-lite`'s room ~64.8 KB on Ethernet, **23**
-catalog / 27 generic devices; ~42.8 KB on Wi-Fi, 14 / 17. So
-`max_devices` is **23** for `zrh-lite` (20 before, 18 in
+3 KiB on the ESP32): `zrh-lite`'s room ~64.8 KB on Ethernet, 23
+catalog / 27 generic devices; ~42.8 KB on Wi-Fi, 14 / 17. Then the
+coordinator's pump on the lifecycle's thread (no `zrhp-pump` thread: its
+7 KiB stack and task block), measured on the same proxy against the same
+image with the thread, two runs each, the device restored from the store:
+80 / 82 KiB free after the API load against 73 / 73 KiB, 98 / 100
+against 90 KiB at idle; the least free during the load 26 / 31 against
+30 / 35 KiB (the load's own peaks, which vary from run to run); the API's
+latencies the same. Counted at 7.0 KB (the smaller difference after the
+load; `info` rounds to KiB): `zrh-lite`'s room ~71.8 KB on Ethernet,
+**25** catalog / 31 generic devices; ~49.8 KB on Wi-Fi, 17 / 20. So
+`max_devices` is **25** for `zrh-lite` (23 before, 20 before that, 18 in
 0.6.0, 17 before its host core's memory work) and **33** for
 `zrh-lite-znp`: what holds for catalog devices on Ethernet with their
 link history (13 and 22 before, 12 and 20 in 0.5.0); `zrh-lite-znp`'s 35

@@ -5,7 +5,7 @@
 //!
 //! ```text
 //!  coordinator events ─┐ (EventQueue, Input::Coord)
-//!  API connections ────┼─> app thread: engine (hub-devices) ─> CoordTransport ─> Coordinator (zrhp-pump, ezsp-worker)
+//!  API connections ────┼─> app thread: engine (hub-devices) ─> CoordTransport ─> Coordinator (hub-lifecycle's pump, ezsp-worker)
 //!  1 s tick ───────────┘        │  ApiServer (sessions, subscriptions)
 //!                               └─ Registry ─> Records (host store in hubdata)
 //! ```

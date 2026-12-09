@@ -120,6 +120,12 @@
 2 core::ptr::drop_glue<hub_coord::error::CoordError>
 2 <hub_coord::error::CoordError as core::clone::Clone>::clone
 
+# The ZRHP hub's state holds the coordinator's pump on its way to the
+# lifecycle's thread (`hub_ncp::lifecycle::PumpSlot`), and the pump holds
+# the hub: dropping the pump may free the state, whose slot is then empty
+# (a hosted pump keeps its own hub's state alive): twice at most.
+2 core::ptr::drop_glue<alloc::sync::Arc<hub_ncp::lifecycle::Inner>>
+
 # The standard library and ESP-IDF:
 # - `Timespec::sub_timespec` calls itself once, arguments swapped;
 2 std::sys::pal::unix::time::Timespec::sub_timespec

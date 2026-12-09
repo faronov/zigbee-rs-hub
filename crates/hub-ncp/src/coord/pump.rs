@@ -2,9 +2,11 @@
 //! (`docs/coordinator-boundary.md` §3, §4).
 //!
 //! [`Coordinator::submit`] checks the session, encodes the request and
-//! queues it for the `zrhp-pump` thread; it never waits. The pump takes,
-//! from one queue and in order, the application's commands and the NCP's
-//! events (a [`Hub::subscribe_into`] subscriber):
+//! queues it for the pump; it never waits. The pump runs on the
+//! lifecycle's thread (`hub-lifecycle`), between the driver's events
+//! ([`Hub::host_pump`]), and never waits there either. It takes, from one
+//! queue and in order, the application's commands and the NCP's events (a
+//! [`Hub::subscribe_into`] subscriber):
 //!
 //! - **APS data** goes out with [`Client::start`](crate::Client::start)
 //!   and the same call options as before (the driver holds requests across
@@ -24,10 +26,17 @@
 //!   Outcomes a response alone decides (refusals, driver errors, timeouts)
 //!   are emitted before the next event.
 //! - **Control requests** (GP, group membership, removal, permit join, the
-//!   device inventory) are today's blocking [`Hub`] calls, made inline (an
-//!   APS request waiting for a slot does not hold them): later commands
-//!   and events wait in the queue until the call returns.
-//!   That makes them barriers, as when the application thread made them.
+//!   device inventory, the hub endpoints' registration) are tickets the
+//!   pump polls, each step sent with
+//!   [`Client::start_rung`](crate::Client::start_rung) (an APS request
+//!   waiting for a slot does not hold them): later commands and events
+//!   wait in the queue until the request's outcome. That makes them
+//!   barriers, as when the application thread made them.
+//! - **Events** go to the application with
+//!   [`EventQueue::try_push`]: when its queue is full they are parked, in
+//!   order, and the pump takes no new message until they are out (it must
+//!   not hold the lifecycle's thread, which commits the NCP's events and
+//!   answers its requests).
 //! - **Hub endpoints** ([`BackendConfig`]): added once per process unless
 //!   the store has them (the lifecycle replays them on every resume), then
 //!   [`SessionEvent::Up`] follows; a failure is retried a second later.
@@ -36,8 +45,8 @@
 //! while it is full.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use hub_coord::{
@@ -60,10 +69,6 @@ use crate::driver::{CallOpts, Confirm, Error, Message, Outcome, SessionState, Ti
 use crate::install_key::INSTALL_KEYS;
 use crate::store::EndpointRecord;
 
-/// Stack of the `zrhp-pump` thread. It makes the control calls the
-/// application thread made before (store commits, decoding, logging).
-pub const PUMP_STACK: usize = 8 * 1024;
-
 /// Requests queued for the pump at most (those waiting for an APS slot
 /// included); more are refused with [`CoordError::Busy`] (design §3.5).
 pub const COMMAND_CAP: usize = 2048;
@@ -74,8 +79,13 @@ pub const COMMAND_CAP: usize = 2048;
 /// next request to the device goes.
 pub const CONFIRM_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// The pump wakes at least this often to collect timed-out requests.
-const POLL: Duration = Duration::from_millis(100);
+/// The lifecycle's thread drives the pump at least this often (its
+/// requests' timeouts, a parked event's retry).
+pub(crate) const POLL: Duration = Duration::from_millis(100);
+
+/// Messages the pump takes in one [`Pump::drive`]: the lifecycle's thread
+/// takes the driver's next event in between.
+const DRIVE_BATCH: usize = 16;
 
 /// A completed request waits this long for its `EVT_APS_DATA_CONFIRM` to
 /// come through the lifecycle before its outcome is emitted anyway (once
@@ -129,6 +139,24 @@ enum PumpMsg {
     Stop,
 }
 
+/// What a [`Pump::drive`] left.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Drive {
+    /// Nothing to do now: drive again when woken or after [`POLL`].
+    Idle,
+    /// More messages are queued: drive again at once (after the driver's
+    /// next event).
+    More,
+    /// The pump stopped (its coordinator went).
+    Stopped,
+}
+
+enum Step {
+    Progress,
+    Idle,
+    Stop,
+}
+
 /// Requests cancelled before the pump took them.
 #[derive(Default)]
 struct Cancels {
@@ -153,36 +181,35 @@ const INBOX_KEEP: usize = 64;
 #[derive(Default)]
 struct Inbox {
     q: Mutex<Queue>,
-    ready: Condvar,
+    /// The lifecycle's driver, to wake its thread ([`Client::wake`]).
+    waker: std::sync::OnceLock<crate::driver::Client>,
+    /// A wake is on its way and the pump has not run since.
+    woken: AtomicBool,
 }
 
 #[derive(Default)]
 struct Queue {
     msgs: VecDeque<Box<PumpMsg>>,
     closed: bool,
-    /// A control request's ticket completed ([`Inbox::ring`]).
-    rung: bool,
 }
 
 impl Inbox {
     /// `false` once the pump has stopped.
     fn send(&self, m: PumpMsg) -> bool {
-        let mut q = self.q.lock().unwrap();
-        if q.closed {
-            return false;
+        {
+            let mut q = self.q.lock().unwrap();
+            if q.closed {
+                return false;
+            }
+            q.msgs.push_back(Box::new(m));
         }
-        q.msgs.push_back(Box::new(m));
-        self.ready.notify_one();
+        self.ring();
         true
     }
 
-    /// The next message, waiting up to `t` for one.
-    fn recv_timeout(&self, t: Duration) -> Option<PumpMsg> {
-        let q = self.q.lock().unwrap();
-        let (mut q, _) = self
-            .ready
-            .wait_timeout_while(q, t, |q| q.msgs.is_empty())
-            .unwrap();
+    /// The next message, if any.
+    fn try_recv(&self) -> Option<PumpMsg> {
+        let mut q = self.q.lock().unwrap();
         let m = q.msgs.pop_front();
         if q.msgs.is_empty() && q.msgs.capacity() > INBOX_KEEP {
             q.msgs.shrink_to(INBOX_KEEP);
@@ -190,22 +217,14 @@ impl Inbox {
         m.map(|m| *m)
     }
 
-    /// Wakes [`wait_rung`](Self::wait_rung): the driver completed a
-    /// control request's ticket (on its thread).
+    /// Wakes the lifecycle's thread to drive the pump (a message, or a
+    /// control request's ticket the driver completed), once until it ran.
     fn ring(&self) {
-        self.q.lock().unwrap().rung = true;
-        self.ready.notify_one();
-    }
-
-    /// Waits up to `t` for a ring (or the inbox closing), taking no
-    /// message: while a control request is out, later messages wait.
-    fn wait_rung(&self, t: Duration) {
-        let q = self.q.lock().unwrap();
-        let (mut q, _) = self
-            .ready
-            .wait_timeout_while(q, t, |q| !q.rung && !q.closed)
-            .unwrap();
-        q.rung = false;
+        if !self.woken.swap(true, Ordering::SeqCst)
+            && let Some(c) = self.waker.get()
+        {
+            c.wake();
+        }
     }
 
     /// The pump stopped: what is queued is dropped (the buffer too), later
@@ -214,7 +233,6 @@ impl Inbox {
         let mut q = self.q.lock().unwrap();
         q.closed = true;
         q.msgs = VecDeque::new();
-        self.ready.notify_all();
     }
 }
 
@@ -317,9 +335,10 @@ impl ZrhpCoordinator {
             control: None,
             stashed: None,
             endpoints_failed: Vec::new(),
+            parked: VecDeque::new(),
         };
-        let stack = hub.pump_stack();
-        hub_coord::thread::spawn("zrhp-pump", stack, move || pump.run()).expect("zrhp pump thread");
+        let _ = shared.inbox.waker.set(hub.client().clone());
+        hub.host_pump(Box::new(pump));
         Self {
             hub,
             events,
@@ -552,7 +571,7 @@ struct Inflight {
     again: Option<Cmd>,
 }
 
-struct Pump {
+pub(crate) struct Pump {
     hub: Hub,
     events: Arc<EventQueue>,
     shared: Arc<Shared>,
@@ -576,6 +595,8 @@ struct Pump {
     /// Hub endpoints that failed this round, registered again after
     /// [`ENDPOINT_RETRY`].
     endpoints_failed: Vec<EndpointRecord>,
+    /// Events the application's full queue did not take yet, in order.
+    parked: VecDeque<CoordEvent>,
 }
 
 /// Like a channel receiver going: queued messages are dropped and later
@@ -587,65 +608,88 @@ impl Drop for Pump {
 }
 
 impl Pump {
-    /// The `zrhp-pump` thread's body (out of line: `tools/stack-check.py`
-    /// takes it as the thread's root).
+    /// Runs the pump until it has nothing to do now (or after
+    /// [`DRIVE_BATCH`] messages: [`Drive::More`]). Called by the
+    /// lifecycle's thread between the driver's events, when woken and at
+    /// least every [`POLL`]; it never waits. Out of line: its frame is not
+    /// on the lifecycle's own paths.
     #[inline(never)]
-    fn run(mut self) {
-        // A session already up is announced at once.
-        if self.session() {
-            while self.step() {
-                if self.inflight.is_empty() {
-                    self.inflight.shrink_to(APS_KEEP);
+    pub(crate) fn drive(&mut self) -> Drive {
+        self.shared.inbox.woken.store(false, Ordering::SeqCst);
+        for _ in 0..DRIVE_BATCH {
+            let step = self.step();
+            if self.inflight.is_empty() {
+                self.inflight.shrink_to(APS_KEEP);
+            }
+            if self.held.is_empty() {
+                self.held.shrink_to(APS_KEEP);
+            }
+            #[cfg(test)]
+            self.shared.room.store(
+                self.inflight.capacity() + self.held.capacity(),
+                Ordering::SeqCst,
+            );
+            match step {
+                Step::Progress => {}
+                Step::Idle => return Drive::Idle,
+                Step::Stop => {
+                    debug!("zrhp: pump stopped");
+                    return Drive::Stopped;
                 }
-                if self.held.is_empty() {
-                    self.held.shrink_to(APS_KEEP);
-                }
-                #[cfg(test)]
-                self.shared.room.store(
-                    self.inflight.capacity() + self.held.capacity(),
-                    Ordering::SeqCst,
-                );
             }
         }
-        debug!("zrhp: pump stopped");
+        Drive::More
     }
 
-    /// One message (or a poll); `false` stops the pump.
-    fn step(&mut self) -> bool {
+    /// One message, a control request's outcome or the pump's timers.
+    fn step(&mut self) -> Step {
+        match self.flush_parked() {
+            None => return Step::Stop,
+            // Nothing passes an event the application has not taken.
+            Some(false) => return Step::Idle,
+            Some(true) => {}
+        }
         if self.control.is_some() {
-            // Nothing passes a control request: wait for its outcome, or
-            // stop at once when the coordinator went (its request's
-            // outcome has no one to go to).
-            self.shared.inbox.wait_rung(POLL);
-            return !self.events.is_closed() && self.poll_control();
+            // Nothing passes a control request: its outcome first, or a
+            // stop when the coordinator went (its outcome has no one to
+            // go to).
+            if self.events.is_closed() || !self.poll_control() {
+                return Step::Stop;
+            }
+            return if self.control.is_some() { Step::Idle } else { Step::Progress };
         }
         let msg = match self.stashed.take() {
             Some(m) => Some(m),
-            None => self.shared.inbox.recv_timeout(POLL),
+            None => self.shared.inbox.try_recv(),
         };
         // The session as it is now: `Up` goes before whatever the NCP sent
         // in the new session.
         if !self.session() {
-            return false;
+            return Step::Stop;
         }
         if self.control.is_some() {
             // The endpoints' registration started: the message waits.
             self.stashed = msg;
-            return true;
+            return Step::Progress;
         }
         // `ZrhpCoordinator` sends `Stop` when it goes: no sender is ever
         // gone without one.
         let Some(msg) = msg else {
-            return self.replies(true) && self.release();
+            return if self.replies(true) && self.release() { Step::Idle } else { Step::Stop };
         };
         // Nothing more reaches the NCP once the coordinator is gone.
         if self.events.is_closed() {
-            return false;
+            return Step::Stop;
         }
         // Outcomes the driver had before this message came.
         if !self.replies(false) {
-            return false;
+            return Step::Stop;
         }
+        if self.message(msg) { Step::Progress } else { Step::Stop }
+    }
+
+    /// One message taken from the queue; `false` stops the pump.
+    fn message(&mut self, msg: PumpMsg) -> bool {
         match msg {
             PumpMsg::Stop => false,
             PumpMsg::Ncp(m) => self.event(&m) && self.release(),
@@ -725,11 +769,42 @@ impl Pump {
         })
     }
 
-    fn emit(&self, ev: CoordEvent) -> bool {
-        self.events.push(ev)
+    /// Hands `ev` to the application, or parks it while its queue is full
+    /// (behind any parked already); `false` once the queue is closed.
+    fn emit(&mut self, ev: CoordEvent) -> bool {
+        if !self.parked.is_empty() {
+            self.parked.push_back(ev);
+            return true;
+        }
+        match self.events.try_push(ev) {
+            Ok(()) => true,
+            Err(_) if self.events.is_closed() => false,
+            Err(ev) => {
+                self.parked.push_back(ev);
+                true
+            }
+        }
     }
 
-    fn done(&self, id: RequestId, t: Terminal) -> bool {
+    /// The parked events, in order: `Some(true)` once all are out,
+    /// `Some(false)` while the queue is still full, `None` once closed.
+    fn flush_parked(&mut self) -> Option<bool> {
+        while let Some(ev) = self.parked.pop_front() {
+            if let Err(ev) = self.events.try_push(ev) {
+                if self.events.is_closed() {
+                    return None;
+                }
+                self.parked.push_front(ev);
+                return Some(false);
+            }
+        }
+        if self.parked.capacity() > APS_KEEP {
+            self.parked.shrink_to(APS_KEEP);
+        }
+        Some(true)
+    }
+
+    fn done(&mut self, id: RequestId, t: Terminal) -> bool {
         self.emit(CoordEvent::Done { id, t })
     }
 
@@ -991,7 +1066,7 @@ impl Pump {
         true
     }
 
-    fn finish(&self, id: RequestId, tid: u16, r: Result<Outcome, Error>) -> bool {
+    fn finish(&mut self, id: RequestId, tid: u16, r: Result<Outcome, Error>) -> bool {
         // zigbee-rs NCP images up to 0.1.1 number APS statuses off by one.
         let legacy = self
             .hub
@@ -1189,34 +1264,32 @@ mod tests {
     #[test]
     fn the_inbox_keeps_order_and_closes_like_a_dropped_receiver() {
         let inbox = Inbox::default();
-        let short = Duration::from_millis(1);
-        assert!(inbox.recv_timeout(short).is_none());
+        assert!(inbox.try_recv().is_none());
         assert!(inbox.send(PumpMsg::Stop));
         assert!(inbox.send(PumpMsg::Cmd(RequestId(1), Cmd::Inventory)));
-        assert!(matches!(inbox.recv_timeout(short), Some(PumpMsg::Stop)));
+        assert!(matches!(inbox.try_recv(), Some(PumpMsg::Stop)));
         // Closing drops what is queued; later sends fail.
         inbox.close();
-        assert!(inbox.recv_timeout(short).is_none());
+        assert!(inbox.try_recv().is_none());
         assert!(!inbox.send(PumpMsg::Stop));
     }
 
     #[test]
     fn a_drained_inbox_gives_back_the_buffer_of_a_burst() {
         let inbox = Inbox::default();
-        let short = Duration::from_millis(1);
         for i in 0..COMMAND_CAP as u32 {
             assert!(inbox.send(PumpMsg::Cmd(RequestId(i), Cmd::Inventory)));
         }
         assert!(inbox.q.lock().unwrap().msgs.capacity() >= COMMAND_CAP);
         for i in 0..COMMAND_CAP as u32 {
-            let m = inbox.recv_timeout(short);
+            let m = inbox.try_recv();
             assert!(matches!(m, Some(PumpMsg::Cmd(RequestId(id), _)) if id == i));
         }
-        assert!(inbox.recv_timeout(short).is_none());
+        assert!(inbox.try_recv().is_none());
         assert!(inbox.q.lock().unwrap().msgs.capacity() <= INBOX_KEEP);
         // Still usable.
         assert!(inbox.send(PumpMsg::Stop));
-        assert!(matches!(inbox.recv_timeout(short), Some(PumpMsg::Stop)));
+        assert!(matches!(inbox.try_recv(), Some(PumpMsg::Stop)));
     }
 
     /// A removal purges the device from the NCP's `DEVICE` table
@@ -2164,6 +2237,95 @@ mod tests {
             assert!(t.elapsed() < Duration::from_millis(500), "the pump still runs");
             thread::sleep(Duration::from_millis(5));
         }
+        hub.shutdown();
+        sim.stop();
+    }
+
+    /// The pump has no thread of its own: its events are handed to the
+    /// application on the lifecycle's thread.
+    #[test]
+    fn the_pump_runs_on_the_lifecycles_thread() {
+        let (hub, sim) = start(Store::volatile());
+        assert!(hub.wait_ready(T));
+        let threads = Arc::new(Mutex::new(Vec::<String>::new()));
+        let seen = threads.clone();
+        let q = Arc::new(EventQueue::new(
+            hub_coord::EVENT_SLOTS,
+            Box::new(move || {
+                let name = thread::current().name().unwrap_or("").to_string();
+                seen.lock().unwrap().push(name);
+            }),
+        ));
+        let coord = ZrhpCoordinator::start(hub.clone(), BackendConfig::default(), q.clone());
+        events_until(&q, |e| up(e).is_some());
+        let names = threads.lock().unwrap().clone();
+        assert!(!names.is_empty());
+        assert!(names.iter().all(|n| n == "hub-lifecycle"), "{names:?}");
+        drop(coord);
+        hub.shutdown();
+        sim.stop();
+    }
+
+    /// A pump hosted once the lifecycle's thread has stopped is dropped,
+    /// not kept in the hub it holds (a cycle: neither would be freed).
+    #[test]
+    fn a_pump_hosted_after_the_lifecycle_stopped_does_not_keep_the_hub() {
+        let (hub, sim) = start(Store::volatile());
+        assert!(hub.wait_ready(T));
+        hub.shutdown();
+        let t = Instant::now();
+        while !hub.lifecycle_stopped() {
+            assert!(t.elapsed() < T);
+            thread::sleep(Duration::from_millis(5));
+        }
+        let q = Arc::new(EventQueue::new(hub_coord::EVENT_SLOTS, Box::new(|| {})));
+        let coord = ZrhpCoordinator::start(hub.clone(), BackendConfig::default(), q);
+        let alive = hub.alive_probe();
+        drop(coord);
+        drop(hub);
+        assert!(!alive());
+        sim.stop();
+    }
+
+    /// An application behind (its event queue full) does not hold the
+    /// lifecycle's thread, which the pump shares: the NCP's events are
+    /// still committed to the store meanwhile; the pump parks what the
+    /// application has not taken and hands it over, in order, once it has
+    /// room (no event lost, none reordered).
+    #[test]
+    fn a_full_application_queue_does_not_hold_the_lifecycle() {
+        let (hub, sim) = start(Store::volatile());
+        assert!(hub.wait_ready(T));
+        hub.form(FormRequest::default()).unwrap();
+        let q = Arc::new(EventQueue::new(2, Box::new(|| {})));
+        let coord = ZrhpCoordinator::start(hub.clone(), BackendConfig::default(), q.clone());
+        let t = Instant::now();
+        while q.is_empty() {
+            assert!(t.elapsed() < T);
+            thread::sleep(Duration::from_millis(5));
+        }
+        // The session's `Up` and the first join fill the queue; the
+        // application takes nothing until the end.
+        let ieees: Vec<u64> = (0..8).map(|i| 0x00158d0001a2b400 + i).collect();
+        for (i, ieee) in ieees.iter().enumerate() {
+            joined(&sim, *ieee, 0x4000 + i as u16);
+        }
+        let t = Instant::now();
+        while !ieees.iter().all(|i| hub.store_state().devices.contains_key(&i.to_le_bytes())) {
+            assert!(t.elapsed() < Duration::from_secs(2), "stored while the application is behind");
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(q.len(), 2, "the application's queue stayed full");
+        // The NCP's requests are still answered on that thread meanwhile.
+        assert!(hub.client().call_raw(ids::SYS_ECHO, b"x", CallOpts::default()).is_ok());
+        let mut evs = Vec::new();
+        collect(&q, &mut evs, |e| e.iter().filter(|e| ieees.iter().any(|i| has_joined(e, *i))).count() == ieees.len());
+        let order: Vec<u64> = evs
+            .iter()
+            .filter_map(|e| ieees.iter().copied().find(|i| has_joined(e, *i)))
+            .collect();
+        assert_eq!(order, ieees);
+        drop(coord);
         hub.shutdown();
         sim.stop();
     }

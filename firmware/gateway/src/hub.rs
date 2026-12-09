@@ -485,9 +485,6 @@ fn start_local(board: &BoardProfile, kind: BackendKind, claim: uart::Claim, stor
             if let Some(stack) = r.zrhp_lifecycle_stack {
                 hc.lifecycle_stack = stack;
             }
-            if let Some(stack) = r.zrhp_pump_stack {
-                hc.pump_stack = stack;
-            }
             let rng: Rng = Arc::new(crate::entropy::fill);
             let hub = cpu::named(c"zrhp", || {
                 let (rx, tx): (DynRx, DynTx) = (Box::new(zrhp::Rx::new(zrhp::Gate::Backend)), Box::new(zrhp::Tx(zrhp::Gate::Backend)));
