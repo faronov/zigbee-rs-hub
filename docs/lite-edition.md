@@ -56,7 +56,7 @@ the radio runs:
 | Existing Zigbee network | the new NCP starts empty: imported from a Z2M/ZHA backup (Settings › Migration) | stays on the radio (Z-Stack keeps it in its NV, `NcpNv`): the hub starts on it; a Z2M/ZHA import brings the devices' names and settings |
 | NCP diagnostics | `ncp log` (the NCP's log over ZRHP), `ncp bsl` | `ncp bsl`; the Z-Stack watchdog resets a silent radio on the reset line (GPIO16) |
 | App image | 2.71 MB | 2.67 MB, 39 KB smaller ([Size](#size)) |
-| Free RAM, devices (Ethernet / Wi-Fi) | the ZRHP host core's threads and state: 25 / ~9 devices | ~30 KB more free: 33 / ~24 devices ([Device caps](#device-caps)) |
+| Free RAM, devices (Ethernet / Wi-Fi) | the ZRHP host core's threads and state: 25 / ~15 devices | ~30 KB more free: 33 / ~24 devices ([Device caps](#device-caps)) |
 
 Pick **`zrh-lite`** when the radio runs (or may be flashed with) the
 zigbee-rs NCP: it is the hub's own stack, the one that gets new radio
@@ -318,7 +318,7 @@ install stores the credentials; the station then starts as above.
 |---|---|---|---|
 | Devices (`max_devices`) | 24 | **25** (`zrh-lite`), **33** (`zrh-lite-znp`) | [Device caps](#device-caps) |
 | Devices' interview knowledge in RAM (`cold_cache`) | 4 | **2** | the others' is read from the device's stored record when needed ([no-psram.md](no-psram.md#cold-device-data)) |
-| Joining (`join_min_free`) | 56 KiB free | **48 KiB** free | the 24 KiB margin, a client connecting (20 KB) and one more device (~2.6 KB); checked when joining opens and at every device added while it is open (it then closes, event `join_closed`); on Wi-Fi it stops joining at about 9 devices (`zrh-lite`) |
+| Joining (`join_min_free`) | 56 KiB free | **48 KiB** free | the 24 KiB margin, a client connecting (20 KB) and one more device (~2.6 KB); checked when joining opens and at every device added while it is open (it then closes, event `join_closed`); on Wi-Fi it stops joining at about 15 devices (`zrh-lite`, estimated) |
 | WebSocket queue per client / all | 16 / 32 KiB | 12 / 24 KiB | one browser tab and Home Assistant |
 | Requests waiting per client / all | 20 / 36 KiB | 20 / 24 KiB | one 16 KiB frame and small requests |
 | Snapshot pieces | 4 KiB | 3 KiB | |
@@ -528,19 +528,25 @@ load; `info` rounds to KiB): `zrh-lite`'s room ~71.8 KB on Ethernet,
 0.6.0, 17 before its host core's memory work) and **33** for
 `zrh-lite-znp`: what holds for catalog devices on Ethernet with their
 link history (13 and 22 before, 12 and 20 in 0.5.0); `zrh-lite-znp`'s 35
-not raised until measured, nor `zrh-lite`'s 24 (its host core's threads
-take 3 KiB less stack since: room for one more catalog device, not
+not raised until measured, nor `zrh-lite`'s 26 (its host core's threads
+take 3 KiB less stack since #209: room for one more catalog device, not
 measured on the ESP32 under load). Generic devices (plugs, lights, sensors) would
-fit 24 and 42; the cap is the catalog figure. The target of 20 and 35
+fit 31 and 42; the cap is the catalog figure. The target of 20 and 35
 devices is so met for `zrh-lite`'s catalog devices and `zrh-lite-znp`'s
 generic ones, an estimate until measured on
-the HMG-01 Plus. The joining guard (48 KiB free) stops at about 9 (ZRHP)
-and 24 (ZNP) on Wi-Fi, and before the cap when devices take more: it is
+the HMG-01 Plus. The joining guard (48 KiB free) is a different measure
+from the cap: the heap free now, not the room at the peak (17 catalog /
+20 generic devices on Wi-Fi above). Measured in 0.6.0 it stopped at
+about 9 (ZRHP) and 24 (ZNP) devices on Wi-Fi; with the 15.3 KB the ZRHP
+host core gave back since (the link's arenas 3.18 KB, the reader thread
+5 KiB, the pump thread 7.0 KB, all measured), about 15 on `zrh-lite`
+(estimated from those figures, not measured on Wi-Fi), and before the cap when devices take more: it is
 checked when joining opens and at every device added while joining is
 open (it then closes, event `join_closed`). Devices restored at boot and
 imported ones are bounded by the cap only. The Wi-Fi fallback (68 KiB
 free) can start with up to about 10 devices on `zrh-lite` and 25 on
-`zrh-lite-znp`. What is left per device: the device
+`zrh-lite-znp` by 0.6.0's measurement; about 16 on `zrh-lite` with the
+same 15.3 KB (estimated). What is left per device: the device
 shell (~0.3 KB), the entities (48 B each: 0.3 KB for a plug or sensor,
 0.7 KB for a TRV with 15), the attribute keys and values (0.14–0.25 KB),
 the diagnostics (configure statuses and counters, 0.1–0.2 KB) and the

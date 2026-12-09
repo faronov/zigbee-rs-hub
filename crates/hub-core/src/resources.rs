@@ -364,7 +364,7 @@ pub const NO_PSRAM_COLD_CACHE: usize = 4;
 pub const LITE_COLD_CACHE: usize = 2;
 
 /// Devices of the lite edition on Ethernet (see [`Resources::max_devices`];
-/// on Wi-Fi the joining guard stops earlier, at about 9): what the
+/// on Wi-Fi the joining guard stops earlier, at about 15, estimated): what the
 /// measured heap holds of catalog devices at ~2.57 KB each with their
 /// link history (generic devices: ~2.14 KB, 24), the devices' interview
 /// knowledge read from their records, less the application thread's 4 KiB
