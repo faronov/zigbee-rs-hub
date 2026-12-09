@@ -21,6 +21,10 @@
 //! NCP). A remote radio over TCP (`radio`, `docs/remote-radio.md`) can
 //! replace the H2: ZRHP, and EZSP with the feature `ezsp`.
 
+// The Matter bridge's handler chain (one nested type per cluster) is deeper
+// than the default query depth allows in the stack's async layout.
+#![cfg_attr(feature = "matter-bridge", recursion_limit = "256")]
+
 #[cfg(not(feature = "zrhp"))]
 compile_error!("tbr-hub: select exactly one coordinator backend: feature `zrhp` (the Thread BR board's H2 NCP speaks ZRHP)");
 
@@ -33,6 +37,8 @@ mod esp;
 mod linetest;
 mod mode;
 mod resources;
+#[cfg(feature = "matter-bridge")]
+mod matter;
 #[cfg(feature = "mqtt")]
 mod mqtt;
 #[cfg(feature = "app")]
@@ -76,6 +82,8 @@ static LAYOUT: OnceLock<hub_core::layout::Layout> = OnceLock::new();
 static APP: OnceLock<hub_app::App> = OnceLock::new();
 #[cfg(feature = "mqtt")]
 static MQTT: OnceLock<hub_mqtt::MqttService> = OnceLock::new();
+#[cfg(feature = "matter-bridge")]
+static MATTER: OnceLock<Option<hub_matter::service::Service>> = OnceLock::new();
 static BOOT: OnceLock<mode::Boot> = OnceLock::new();
 
 /// The PR2's bring-up commands (`bringup`), after the common ones.
@@ -288,6 +296,15 @@ fn extension(words: &[&str]) -> Option<String> {
         ["led", "test", rest @ ..] => bringup::led_test(rest, console_reply),
         #[cfg(feature = "board-pr2")]
         ["beep", rest @ ..] => buzzer::command(rest),
+        #[cfg(feature = "matter-bridge")]
+        ["matter", rest @ ..] => match (MATTER.get().and_then(Option::as_ref), rest) {
+            (None, _) => "matter: starts with the hub (hub mode)\r\n".into(),
+            (Some(m), ["open"]) => {
+                m.open_window();
+                format!("matter: commissioning window asked for ({} s)\r\n", hub_matter::service::WINDOW_S)
+            }
+            (Some(m), _) => m.console_text(),
+        },
         ["info"] => {
             let mut s = console::info();
             s += &format!(
@@ -691,6 +708,8 @@ fn start_app(backend: hub_app::Backend, verdict: Verdict) {
     ncpflash::after_start();
     #[cfg(feature = "mqtt")]
     let _ = MQTT.set(mqtt::start(&app, resources::get()));
+    #[cfg(feature = "matter-bridge")]
+    let _ = MATTER.set(matter::start(&app));
     stage(6);
     usbapi::start(app.clone());
     stage(7);

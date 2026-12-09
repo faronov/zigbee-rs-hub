@@ -725,7 +725,7 @@ successful read or report (an UNSUPPORTED_ATTRIBUTE read removes them).
 | 0x0403 Pressure | | `pressure`: sensor pressure hPa; 0x0000 int16 (0.1 kPa = 1 hPa); if 0x0010 ScaledValue and 0x0014 Scale exist: ScaledValue × 10^Scale kPa → hPa | |
 | 0x0400 Illuminance | | `illuminance`: sensor illuminance lx; 0x0000 uint16, lx = 10^((x − 1) / 10000), 0 → 0, 0xFFFF invalid | |
 | 0x0406 Occupancy | | `occupancy`: binary_sensor occupancy; 0x0000 bit 0. `occupancy_timeout`: number config s, 0x0010 PIROccupiedToUnoccupiedDelay | |
-| 0x040D CO2 (and 0x040C–0x042B concentration clusters) | | `co2`: sensor carbon_dioxide ppm; 0x0000 single × 10^6 | the other concentration clusters map to their HA device class (pm25, pm10, volatile_organic_compounds, carbon_monoxide …) where HA has one, else a sensor with the unit only |
+| 0x040D CO2 (and 0x040C–0x042F concentration clusters) | | `co2`: sensor carbon_dioxide ppm; 0x0000 single × 10^6 | the other concentration clusters map to their HA device class (pm25, pm10, volatile_organic_compounds_parts, carbon_monoxide …) where HA has one, else a sensor with the unit only; gases in ppm (× 10^6), TVOC (`voc`) and formaldehyde in ppb (× 10^9: their readings are fractions of a ppm), particles in µg/m³ |
 | 0x042A PM2.5 | | `pm25`: sensor pm25 µg/m³; 0x0000 single | |
 | 0x0408 Soil moisture | | `soil_moisture`: sensor moisture %; 0x0000 / 100 | |
 | 0x0001 Power Configuration | battery powered (Node descriptor / Basic 0x0007) | `battery`: sensor battery %, 0x0021 / 2 (0.5 %), invalid 0xFF; `battery_voltage`: sensor voltage V, diagnostic, disabled, 0x0020 / 10 | definitions may derive % from voltage (`device.battery`) |
@@ -767,8 +767,8 @@ can change any of them (`report: [min, max, change]`), or set `report: off`.
 | Occupancy 0x0406/0x0000 | 0 | 900 | — |
 | Soil moisture 0x0408/0x0000 | 30 | 900 | 100 (1 %) |
 | CO2 0x040D/0x0000 (and the other gases measured as a fraction, 0x040C–0x0416) | 30 | 900 | 0.000025 (25 ppm) |
-| Formaldehyde 0x042B/0x0000 (fraction) | 30 | 900 | 0.00000001 (0.01 ppm) |
-| TVOC 0x042E/0x0000 (fraction) | 30 | 900 | 0.0000001 (0.1 ppm) |
+| Formaldehyde 0x042B/0x0000 (fraction) | 30 | 900 | 0.00000001 (10 ppb) |
+| TVOC 0x042E/0x0000 (fraction) | 30 | 900 | 0.00000001 (10 ppb) |
 | PM2.5 0x042A, PM1 0x042C, PM10 0x042D (µg/m³) | 30 | 900 | 1 (1 µg/m³) |
 | Battery % 0x0001/0x0021 | 3600 | 21600 | 2 (1 %) |
 | Battery voltage 0x0001/0x0020 | 3600 | 21600 | 1 |
@@ -3998,6 +3998,27 @@ site (GitHub's release assets have no CORS headers): the file entry's
 boards whose release manifest says `host_install: "zigbee-rs-hub"` (the
 Thread BR board's H2 and the PR2's; without `site`, an older site, the
 same path `releases/<tag>/<name>` of a web-installed board's copy).
+
+### 14.13 Matter bridge (development)
+
+The hub's devices as bridged endpoints of a Matter Aggregator over its
+Wi-Fi ([matter-bridge.md](matter-bridge.md)). Firmware feature
+`matter-bridge`, in the ZBBridge-PR2's development image only
+(`tools/build-hub-firmware.sh --layout pr2-matter`); a build without it
+answers `matter/*` with `unsupported`. Test attestation (VID 0xFFF1, PID
+0x8001): controllers warn about an uncertified device.
+
+Requests (authenticated sessions; `hub/info` `maintenance` lists `matter`;
+the `network` topic carries `matter_status` {`state`, `fabrics`} when
+either changes):
+
+| Type | Parameters | Result |
+|---|---|---|
+| `matter/status` | — | `enabled`, `state` (`disabled`, `starting`, `commissionable`, `commissioned`, `failed`), `fabrics` (controllers), `devices`, `endpoints` (bridged), `commands`, `command_errors`, `reports`, `api_resyncs`, `last_error`, `stack_min_free` (the Matter thread's), `vendor_id`, `product_id`, `test_attestation`, `manual_code`, `qr_code` (`MT:…`), `discriminator` |
+| `matter/pairing` | — | `manual_code` (`1234-567-8901`), `qr_code`, `qr_svg` (the QR code as an SVG image), `discriminator`, `passcode` |
+| `matter/commissioning/open` | — | opens the basic commissioning window with the setup code for 15 min (another controller; the first one again after `matter/reset`): `window_s`, `manual_code`. `unavailable` when the bridge is off |
+| `matter/reset` | `confirm: true` | the Matter side's factory reset: fabrics, ACLs and the endpoint map are erased, the commissioning window opens again; Zigbee, devices and the hub's settings stay. Without `confirm`: `invalid_value` |
+| `matter/config/set` | `enabled` (bool) | stored (NVS `matter/enabled`); `restart_required` when it differs from the running state |
 
 ## 15. Boundary to a Home Assistant integration
 

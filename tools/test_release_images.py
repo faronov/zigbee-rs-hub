@@ -498,6 +498,18 @@ class ElfTests(unittest.TestCase):
             with self.assertRaises(release_images.ReleaseError):
                 release_images.check_elf("b", bytes(image), elf)
 
+    def test_no_released_elf_has_the_matter_bridge(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            elf = Path(tmp, "tbr-hub")
+            for symbols in (b"_ZN7tbr_hub6matter13matter_thread17h0", b"_ZN10hub_matter2dm2Dm3new",
+                            b"_ZN19rs_matter_node_core11test_device"):
+                elf.write_bytes(b"\x7fELF " + symbols)
+                image = bytearray(0x100)
+                image[release_images.APP_ELF_SHA256:release_images.APP_ELF_SHA256 + 32] = bytes.fromhex(
+                    release_images.sha256(elf))
+                with self.assertRaisesRegex(release_images.ReleaseError, "Matter bridge"):
+                    release_images.check_elf("zrh-pr2", bytes(image), elf)
+
     @unittest.skipUnless(shutil.which("zstd"), "zstd not installed")
     def test_elf_archive_holds_every_elf_and_their_sums_reproducibly(self):
         with tempfile.TemporaryDirectory() as tmp:

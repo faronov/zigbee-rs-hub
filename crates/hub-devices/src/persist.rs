@@ -52,6 +52,8 @@ pub fn persistent_value(cluster: u16, attr: u16) -> bool {
         0x0001 => (0x0031..=0x0036).contains(&attr),
         0x0201 => matches!(attr, 0x0015 | 0x0016 | 0x001B),
         0x0202 => attr == 0x0001,
+        // ZoneType: the generic tier names an IAS zone's entities by it.
+        0x0500 => attr == 0x0001,
         0x0300 => (0x400A..=0x400C).contains(&attr),
         0x0702 => (0x0300..=0x0306).contains(&attr),
         0x0B04 => (0x0600..=0x0605).contains(&attr),

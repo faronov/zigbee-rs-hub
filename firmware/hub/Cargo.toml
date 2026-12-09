@@ -37,6 +37,17 @@ hub-update = { workspace = true, optional = true }
 base64 = { version = "0.22", optional = true }
 sha2 = { version = "0.10", optional = true }
 log = "0.4"
+# The Matter bridge (feature `matter-bridge`): rs-matter over the hub's
+# Wi-Fi, its sockets on async-io-mini, its timers on esp-idf-svc's
+# embassy-time driver (rs-matter-espidf asks for it; its queue is
+# embassy-time-queue-utils' generic one, there being no embassy executor),
+# its blobs in NVS through rs-matter-espidf.
+hub-matter = { path = "../../crates/hub-matter", optional = true }
+rs-matter-espidf = { version = "=0.2.0", default-features = false, features = ["async-io-mini"], optional = true }
+async-io-mini = { version = "0.4.1", default-features = false, features = ["stack-size-3072"], optional = true }
+embassy-time = { version = "0.5", optional = true }
+embassy-time-queue-utils = { version = "0.3", features = ["generic-queue-64"], optional = true }
+rand = { version = "0.10", optional = true }
 tbr-bridge = { path = "../bridge" }
 # ESP-IDF glue shared with firmware/gateway (heap, panic recorder, HTTP
 # server, WebSocket API, logs, MQTT transport, catalog flash).
@@ -121,6 +132,24 @@ catalog-fetch = ["catalog-full", "zrh-espapp/catalog-fetch"]
 # LED, buzzer and GPIO6 (src/board.rs), hub mode without a stored mode.
 # tools/build-hub-firmware.sh --layout pr2.
 board-pr2 = ["tbr-bridge/board-pr2"]
+# The Matter bridge (docs/matter-bridge.md, crates/hub-matter): the hub's
+# devices as bridged endpoints of a Matter Aggregator over its Wi-Fi,
+# commissioned on the network with the setup code (console, web UI). Test
+# attestation (VID 0xFFF1): development only. The PR2's images with PSRAM
+# only (the stack and its state are on the heap): `tools/build-hub-firmware.sh
+# --layout pr2-matter` (firmware/hub/sdkconfig.matter: IPv6, which Matter
+# needs).
+matter-bridge = [
+    "app",
+    "board-pr2",
+    "dep:hub-matter",
+    "dep:rs-matter-espidf",
+    "dep:async-io-mini",
+    "dep:embassy-time",
+    "dep:embassy-time-queue-utils",
+    "dep:rand",
+    "esp-idf-svc/critical-section",
+]
 # Rust log lines up to Warn only: Info compiled out as well as debug and
 # trace (log's `release_max_level_warn`), about 21 KB less image, for the
 # 4 MB safeboot image. `hub/logs` and the crash report's kept log still

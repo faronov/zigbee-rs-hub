@@ -527,12 +527,28 @@ ELF_SUMS = "ELF-SHA256SUMS"
 ELF_KEY = "_elf"
 
 
+# The Matter bridge (tbr-hub's feature matter-bridge: test attestation, a development image)
+# in an ELF: its thread (tbr_hub::matter::matter_thread) and its crates' symbols (hub_matter,
+# rs-matter's crates, whose test device holds the test DAC).
+MATTER_SYMBOLS = (b"matter_thread", b"hub_matter", b"rs_matter")
+
+
+def check_no_matter(board: str, elf: Path) -> None:
+    """A released image never has the Matter bridge (`--layout pr2-matter` is not released)."""
+    data = elf.read_bytes()
+    found = [s.decode() for s in MATTER_SYMBOLS if s in data]
+    if found:
+        raise ReleaseError(f"{board}: {elf} has the Matter bridge ({', '.join(found)}); "
+                           "its development image is not released")
+
+
 def check_elf(board: str, image: bytes, elf: Path) -> str:
     """The SHA-256 of `elf`, the ELF the app `image` was made from (the image carries it: a
-    crash record names its firmware by it)."""
+    crash record names its firmware by it); no released ELF has the Matter bridge."""
     want = sha256(elf)
     if image[APP_ELF_SHA256:APP_ELF_SHA256 + 32].hex() != want:
         raise ReleaseError(f"{board}: the app image was not made from {elf} (ELF SHA-256)")
+    check_no_matter(board, elf)
     return want
 
 

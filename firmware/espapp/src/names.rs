@@ -142,7 +142,7 @@ pub fn lan(ifaces: &[Iface]) {
 }
 
 fn open_mdns(ifaces: &[Iface]) -> std::io::Result<UdpSocket> {
-    let s = UdpSocket::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, MDNS_PORT))?;
+    let s = bind_shared(MDNS_PORT)?;
     s.set_nonblocking(true)?;
     s.set_multicast_ttl_v4(255)?;
     let _ = s.set_multicast_loop_v4(false);
@@ -150,6 +150,33 @@ fn open_mdns(ifaces: &[Iface]) -> std::io::Result<UdpSocket> {
         s.join_multicast_v4(&MDNS_GROUP.into(), &(*ip).into())?;
     }
     Ok(s)
+}
+
+/// A UDP socket on `0.0.0.0:port` with `SO_REUSEADDR`: another responder
+/// that sets it too (the Matter bridge's, firmware/hub `matter-bridge`)
+/// may share the port, and lwIP hands each multicast to both.
+fn bind_shared(port: u16) -> std::io::Result<UdpSocket> {
+    let a = sys::sockaddr_in {
+        sin_len: size_of::<sys::sockaddr_in>() as u8,
+        sin_family: sys::AF_INET as u8,
+        sin_port: port.to_be(),
+        sin_addr: sys::in_addr { s_addr: 0 },
+        sin_zero: [0; 8],
+    };
+    let one: i32 = 1;
+    unsafe {
+        let fd = sys::lwip_socket(sys::AF_INET as i32, sys::SOCK_DGRAM as i32, 0);
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        sys::lwip_setsockopt(fd, sys::SOL_SOCKET as i32, sys::SO_REUSEADDR as i32, (&raw const one).cast(), 4);
+        if sys::lwip_bind(fd, (&raw const a).cast(), size_of::<sys::sockaddr_in>() as u32) != 0 {
+            let e = std::io::Error::last_os_error();
+            sys::lwip_close(fd);
+            return Err(e);
+        }
+        Ok(<UdpSocket as std::os::fd::FromRawFd>::from_raw_fd(fd))
+    }
 }
 
 /// Multicast from the interface `ip`.

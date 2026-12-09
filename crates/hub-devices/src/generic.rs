@@ -207,15 +207,14 @@ pub fn measurement(cluster: u16, attr: u16) -> Option<EntityDef> {
             e.value.transforms.invalid = Some(-32768.0);
         }
         (c, 0x0000) if (0x040C..=0x042F).contains(&c) => {
-            let (key, dc, unit, ppm) = concentration(c)?;
+            let (key, dc, unit, scale) = concentration(c)?;
             e = sensor(key, dc, Some(unit));
             // Reportable change in raw units (5.2): particles 1 µg/m³;
-            // fractions (ppm = × 10⁶) 0.01 ppm formaldehyde, 0.1 ppm TVOC,
-            // 25 ppm for CO2 and the other gases.
+            // fractions 10 ppb formaldehyde and TVOC, 25 ppm for CO2 and
+            // the other gases.
             let change = match c {
-                cl::FORMALDEHYDE => 0.000_000_01,
-                cl::TVOC => 0.000_000_1,
-                _ if ppm => 0.000_025,
+                cl::FORMALDEHYDE | cl::TVOC => 0.000_000_01,
+                _ if scale > 1.0 => 0.000_025,
                 _ => 1.0,
             };
             e.value = zcl(
@@ -225,11 +224,12 @@ pub fn measurement(cluster: u16, attr: u16) -> Option<EntityDef> {
                 ZclWrite::ReadOnly,
                 rep(30, 900, Some(change)),
             );
-            if ppm {
-                e.value.transforms.mul = Some(1_000_000.0);
+            if scale > 1.0 {
+                e.value.transforms.mul = Some(scale);
             }
-            // A single-precision fraction scaled to ppm carries float noise.
-            e.value.transforms.precision = Some(if ppm { 0 } else { 1 });
+            // A single-precision fraction scaled to ppm or ppb carries
+            // float noise.
+            e.value.transforms.precision = Some(if scale > 1.0 { 0 } else { 1 });
         }
         _ => return None,
     }
@@ -237,27 +237,30 @@ pub fn measurement(cluster: u16, attr: u16) -> Option<EntityDef> {
     Some(e)
 }
 
-/// Concentration clusters 0x040C–0x042F: key, HA device class, unit,
-/// "fraction → ppm".
-fn concentration(c: u16) -> Option<(&'static str, Option<&'static str>, &'static str, bool)> {
+/// Concentration clusters 0x040C–0x042F: key, HA device class, unit, the
+/// fraction's scale to it (ZCL 4.13: gases as a fraction of one; ×10⁶ ppm,
+/// ×10⁹ ppb for the ones measured below 1 ppm; particles in µg/m³: 1).
+fn concentration(c: u16) -> Option<(&'static str, Option<&'static str>, &'static str, f64)> {
+    const PPM: f64 = 1_000_000.0;
+    const PPB: f64 = 1_000_000_000.0;
     Some(match c {
-        0x040C => ("carbon_monoxide", Some("carbon_monoxide"), "ppm", true),
-        0x040D => ("co2", Some("carbon_dioxide"), "ppm", true),
-        0x040E => ("ethylene", None, "ppm", true),
-        0x040F => ("ethylene_oxide", None, "ppm", true),
-        0x0410 => ("hydrogen", None, "ppm", true),
-        0x0411 => ("hydrogen_sulfide", None, "ppm", true),
-        0x0412 => ("nitric_oxide", None, "ppm", true),
-        0x0413 => ("nitrogen_dioxide", None, "ppm", true),
-        0x0414 => ("oxygen", None, "ppm", true),
-        0x0415 => ("ozone", None, "ppm", true),
-        0x0416 => ("sulfur_dioxide", None, "ppm", true),
-        0x042A => ("pm25", Some("pm25"), "µg/m³", false),
-        0x042B => ("formaldehyde", None, "ppm", true),
-        0x042C => ("pm1", Some("pm1"), "µg/m³", false),
-        0x042D => ("pm10", Some("pm10"), "µg/m³", false),
-        0x042E => ("voc", Some("volatile_organic_compounds_parts"), "ppm", true),
-        0x042F => ("radon", None, "Bq/m³", false),
+        0x040C => ("carbon_monoxide", Some("carbon_monoxide"), "ppm", PPM),
+        0x040D => ("co2", Some("carbon_dioxide"), "ppm", PPM),
+        0x040E => ("ethylene", None, "ppm", PPM),
+        0x040F => ("ethylene_oxide", None, "ppm", PPM),
+        0x0410 => ("hydrogen", None, "ppm", PPM),
+        0x0411 => ("hydrogen_sulfide", None, "ppm", PPM),
+        0x0412 => ("nitric_oxide", None, "ppm", PPM),
+        0x0413 => ("nitrogen_dioxide", None, "ppm", PPM),
+        0x0414 => ("oxygen", None, "ppm", PPM),
+        0x0415 => ("ozone", None, "ppm", PPM),
+        0x0416 => ("sulfur_dioxide", None, "ppm", PPM),
+        0x042A => ("pm25", Some("pm25"), "µg/m³", 1.0),
+        0x042B => ("formaldehyde", None, "ppb", PPB),
+        0x042C => ("pm1", Some("pm1"), "µg/m³", 1.0),
+        0x042D => ("pm10", Some("pm10"), "µg/m³", 1.0),
+        0x042E => ("voc", Some("volatile_organic_compounds_parts"), "ppb", PPB),
+        0x042F => ("radon", None, "Bq/m³", 1.0),
         _ => return None,
     })
 }
@@ -1463,6 +1466,32 @@ mod tests {
         assert!(keys(&v).contains(&"identify"));
         let v = generic_entities(&fp(&[0x0006], &[], 0x0051), &inp);
         assert_eq!(v[0].device_class.as_deref(), Some("outlet"));
+    }
+
+    #[test]
+    fn concentrations_in_their_units() {
+        let a = Attrs::default();
+        let inp = GenericInput {
+            attrs: &a,
+            power: PowerKind::Mains,
+        };
+        let v = generic_entities(&fp(&[0x040D, 0x042A, 0x042B, 0x042E], &[], 0x000C), &inp);
+        let unit = |k: &str| {
+            let e = v.iter().find(|e| e.key == k).unwrap();
+            (
+                e.unit.clone(),
+                e.value.transforms.mul,
+                e.value.transforms.precision,
+            )
+        };
+        assert_eq!(unit("co2"), (Some("ppm".into()), Some(1e6), Some(0)));
+        assert_eq!(unit("pm25"), (Some("µg/m³".into()), None, Some(1)));
+        // TVOC and formaldehyde are a fraction of a ppm: ppb, not 0 ppm.
+        assert_eq!(unit("voc"), (Some("ppb".into()), Some(1e9), Some(0)));
+        assert_eq!(
+            unit("formaldehyde"),
+            (Some("ppb".into()), Some(1e9), Some(0))
+        );
     }
 
     #[test]

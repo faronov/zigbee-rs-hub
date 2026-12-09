@@ -50,6 +50,23 @@ install instructions and the list of merged pull requests. A pre-release
     answers and in `ncp/update/status` `image`; `firmware/status` `trust`,
     `ready_authenticity`; the updater's `/status` `keys`.
 
+- **Matter bridge (development, not in the release images)**: the
+  ZBBridge-PR2's image with the feature `matter-bridge`
+  (`tools/build-hub-firmware.sh --layout pr2-matter`) shows the hub's
+  Zigbee devices to Matter controllers (Home Assistant, Apple Home, Google
+  Home) as bridged devices over its Wi-Fi: lights (on/off, level, colour
+  temperature, xy), plugs, temperature, humidity, illuminance, pressure,
+  occupancy, contact and leak sensors, batteries, window coverings (lift,
+  tilt), thermostats, door locks, fans, valves, power and energy meters
+  (Electrical Sensor), air quality (CO2, PM, TVOC, …), smoke and CO
+  alarms, and remotes' buttons (Generic Switch, each named by its event
+  type: a TagList and a FixedLabel); devices come and go at
+  run time with stable endpoints. Commissioned on the network with the
+  pairing code or QR code (Settings › Matter, console `matter`, API
+  `matter/*`); the Matter side resets alone (`matter/reset`). rs-matter
+  0.5.1 with test attestation (VID 0xFFF1): controllers call it
+  uncertified. About 736 KiB of the app slot; idle, under 1 % of a core.
+  docs/matter-bridge.md.
 - **The setup access point is a captive portal** (every image with one:
   the lite edition, the AVATTO GW90-TI, the Zigbee Bridge Pro, the Dongle
   Max, the Thread BR board): a phone that joins `zrh-<board>-XXXX` shows
@@ -227,6 +244,20 @@ install instructions and the list of merged pull requests. A pre-release
 
 ### Fixed
 
+- **IAS zones without a definition lost their entities at every restart**
+  (a smoke, CO, contact or motion sensor the generic tier handles): the
+  device record kept only whether ZoneType was supported, not its value,
+  and the generic tier names the zone's entities by it. Records now keep
+  it; a zone saved before gets its entities back when it is interviewed
+  again.
+- **TVOC and formaldehyde read 0 ppm** (generic tier): their readings are
+  fractions of a ppm, shown in whole ppm. They are in ppb now.
+- **Every door lock command failed after 30 s** ("no response from the
+  device") although the lock obeyed: the hub waited for a Default
+  Response, and a lock answers Lock Door, Unlock Door, Toggle and Unlock
+  with Timeout with their own responses instead. A cluster-specific
+  response with the TSN of the hub's command now ends it (a lock's with
+  its status).
 - **Memory corruption on the ESP32 images without PSRAM: the application
   thread ran past the end of its stack** (seen on the GW90-TI: a
   `LoadProhibited` in the ZNP coordinator while the web UI installed

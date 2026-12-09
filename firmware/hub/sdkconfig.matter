@@ -1,0 +1,20 @@
+# The Matter bridge (feature matter-bridge, docs/matter-bridge.md): applied
+# after firmware/hub/sdkconfig.pr2 by tools/build-hub-firmware.sh --layout
+# pr2-matter, into its own target dir (target-pr2-matter).
+#
+# Its own app version: a development image is told apart from zrh-pr2 by
+# its name (the version is the hub's: hub-release.yml checks it).
+CONFIG_APP_PROJECT_VER="zrh-pr2-matter-0.6.0"
+#
+# Matter runs on IPv6 (a link-local address at least: the bridge makes it
+# when the station is up, crates/hub-matter's firmware glue); SLAAC gives
+# it a routable one where the router advertises a prefix. The hub's other
+# services stay on IPv4.
+CONFIG_LWIP_IPV6=y
+CONFIG_LWIP_IPV6_AUTOCONFIG=y
+# The Matter node's UDP socket (5540, both families), its mDNS socket
+# (5353), next to the hub's 16.
+CONFIG_LWIP_MAX_SOCKETS=20
+# async-io-mini (the stack's sockets) waits in select() and wakes through
+# an eventfd.
+CONFIG_VFS_SUPPORT_SELECT=y

@@ -62,22 +62,25 @@
 # JSON values on the app thread: a client's nest 16 deep at most
 # (hub_devices::api::MAX_JSON_DEPTH: refused unparsed beyond, the MQTT
 # bridge's commands too), the API's frames wrap them in 3 more (the
-# automations' requests parse those frames), and the leaf: 20.
-20 serde_json::value::de::<impl serde_core::de::Deserialize for serde_json::value::Value>::deserialize @hub-app
-20 <&mut serde_json::de::Deserializer<R> as serde_core::de::Deserializer>::deserialize_any @hub-app
-20 serde_json::value::ser::<impl serde_core::ser::Serialize for serde_json::value::Value>::serialize @hub-app
-20 serde_core::ser::impls::<impl serde_core::ser::Serialize for &T>::serialize in=serde_json::value::to_value @hub-app
-20 core::ptr::drop_glue<serde_json::value::Value> @hub-app
-20 <serde_json::value::Value as core::cmp::PartialEq>::eq @hub-app
-20 serde_core::de::Deserializer::__deserialize_content_v1 @hub-app
-20 core::ptr::drop_glue<serde_core::private::content::Content> @hub-app
-20 hub_devices::record::wire::W::json @hub-app
+# automations' requests parse those frames), and the leaf: 20. The Matter
+# bridge's thread (feature matter-bridge) parses those frames and the
+# snapshot's records, refused unparsed beyond the same 19
+# (hub_matter::bridge::MAX_FRAME_DEPTH).
+20 serde_json::value::de::<impl serde_core::de::Deserialize for serde_json::value::Value>::deserialize @hub-app,matter
+20 <&mut serde_json::de::Deserializer<R> as serde_core::de::Deserializer>::deserialize_any @hub-app,matter
+20 serde_json::value::ser::<impl serde_core::ser::Serialize for serde_json::value::Value>::serialize @hub-app,matter
+20 serde_core::ser::impls::<impl serde_core::ser::Serialize for &T>::serialize in=serde_json::value::to_value @hub-app,matter
+20 core::ptr::drop_glue<serde_json::value::Value> @hub-app,matter
+20 <serde_json::value::Value as core::cmp::PartialEq>::eq @hub-app,matter
+20 serde_core::de::Deserializer::__deserialize_content_v1 @hub-app,matter
+20 core::ptr::drop_glue<serde_core::private::content::Content> @hub-app,matter
+20 hub_devices::record::wire::W::json @hub-app,matter
 # A clone also goes down each object's B-tree (`clone_subtree` calling
 # itself: a level from 12 keys, two from 144, three from 1 728): besides
 # the 20 of nesting, 38 such calls at most in a 16 KiB frame (its 2 730
 # keys at most: 20 objects of 12 keys, 18 of them grown to 144).
-20 <serde_json::value::Value as core::clone::Clone>::clone @hub-app
-39 <alloc::collections::btree::map::BTreeMap<K,V,A> as core::clone::Clone>::clone::clone_subtree in=<serde_json::value::Value as core::clone::Clone>::clone @hub-app
+20 <serde_json::value::Value as core::clone::Clone>::clone @hub-app,matter
+39 <alloc::collections::btree::map::BTreeMap<K,V,A> as core::clone::Clone>::clone::clone_subtree in=<serde_json::value::Value as core::clone::Clone>::clone @hub-app,matter
 # Other maps: fewer than 20 736 entries (4 levels).
 4 <alloc::collections::btree::map::BTreeMap<K,V,A> as core::clone::Clone>::clone::clone_subtree alone
 
@@ -136,5 +139,16 @@
 2 netconn_drain
 # - mbedTLS: an overlong product split in two, each of them not overlong;
 2 mbedtls_mpi_mul_mpi
-# - the C++ runtime's terminate handler, which aborts.
+# - the C++ runtime's terminate handler, which aborts;
 2 std::terminate()
+# - `Ipv6Addr`'s `Display` with a width or a precision formats itself once
+#   more without them, into a buffer, then pads that.
+2 <core::net::ip_addr::Ipv6Addr as core::fmt::Display>::fmt
+
+# rs-matter (the Matter bridge's thread):
+# - the event buffers, one per priority (debug, info, critical): evicting
+#   from one promotes into the next, which may evict, up to the last;
+3 rs_matter_im::events::EventWriter<_>::evict @matter
+# - a CSR's subject: const-oid parses the OID literal "2.5.4.10" a byte
+#   per call, and the end (the only OID text parsed at run time).
+9 const_oid::parser::Parser::parse_bytes @matter
