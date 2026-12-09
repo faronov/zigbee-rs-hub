@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Draft**: research and architecture only. No production code changes. |
+| Status | **Accepted** (2026-12-09; decisions in §0). This document: research and architecture only, no production code changes. |
 | Date | 2026-12-09 |
 | Scope | `faronov/zigbee-rs-hub` (primary), `faronov/zigbee-rs`, `faronov/zigbee-rs-definitions` |
 | Baselines | hub `99fde27db0c7d1afd0376ecba0a6d27f9c5ea563` (main, after #220); zigbee-rs `1700f4dc6ccc07bf893bab49594bd732c7a2f0b7` (master, after #78); zigbee-rs-definitions `c8650976211c4cd08234d9be0523f6568ad2c65a` |
@@ -15,6 +15,24 @@
 - **[PoC]**: implemented only in `research/boardc`, outside production.
 
 **Citations.** A bare `path:line` points to zigbee-rs-hub at the baseline above. A `zigbee-rs:` prefix points to zigbee-rs and a `zrs-defs:` prefix to zigbee-rs-definitions, each at its baseline.
+
+---
+
+## 0. Decisions (2026-12-09)
+
+The maintainer accepted the direction of this RFC and answered the open questions of §16 as follows. Where a decision changes a later section, that section is amended below.
+
+| Q | Decision | Consequence |
+|---|---|---|
+| Q1 | The registry lives at **top-level `boards/`** in zigbee-rs-hub. | §8.1 as written. |
+| Q2 | **Untested boards are gated as experimental in the web flasher.** This applies to GW90-TI, ZBBridge-P and HMG-01 Plus. | Today the flasher only shows a badge for `experimental` and `hardware_status` (`zigbee-rs:docs/flasher/index.html:644-649`); the hub manifest already sets `experimental: true` for these images (`tools/release-images.py:1009,1184,1340`). The new gate is an explicit "I understand this board is untested" confirmation before any install of an image whose board has `status = "untested"`. The gate is driven by a new manifest field `hardware_tested: false`, which comes from the registry. Delivery: one hub PR (the field) and one zigbee-rs PR (the gate), after PR 7 (§17). |
+| Q3 | **Split SLZB-06 per radio now.** | The family becomes three board files, one per radio, e.g. `slzb-06m` (EFR32MG21, EZSP), `slzb-06mg24` (EFR32MG24, EZSP) and `slzb-06p7` (CC2652P7, ZNP). `firmware/slzb06` (EZSP) keeps building for the MG21 board. The hardware id changes from `slzb-06`, which changes the host name and setup SSID of an SLZB-06 running the hub. That is acceptable because the image has no release asset and the board is untested; the PR notes it. Delivery: PR 4b (§17). |
+| Q4 | **Link rates stay in the board file** (`[link] line/fallback/boost`). | §5.3: no NCP-firmware policy layer. A board whose NCP firmware changes its defaults changes its board file. |
+| Q5 | **`pta: bool` becomes `{wired, enabled}`** before draft PRs #21 and #54 land. | `BoardProfile::pta` becomes a small struct: `wired` is the hardware fact and `enabled` is the policy. The Thread BR board is `{wired: true, enabled: false}`, and so is the PR2, because no firmware enables PTA yet. The PoC's `state = declared/untried` is replaced by these two fields. Delivery: PR 4a (§17), right after the profiles are generated. |
+| Q6 | **Merge the thin gateway crates later**, in phase 13. | PR 13 as written: `ZRH_IMAGE` selection first, then the merge. |
+| Q7 | **No lite-class unit is in the lab.** The maintainer can build a DIY lite proxy from a classic ESP32 or an ESP32-S3 dev board plus a Zigbee module. | Plan in §15.1. The proxy is a classic ESP32 wired pin for pin as the HMG-01 Plus, so the released lite images run on it unmodified. It gets its own board file (provenance, status), and the validator checks that its wiring equals `hmg01-plus`. Its evidence is proxy evidence for the class, never `hil-qualified` for the HMG-01 Plus or the GW90-TI. |
+| Q8 | **zigbee-rs exports UART wiring in `tools/ncp-release/boards.json`.** | A zigbee-rs PR adds `wiring` (NCP UART, TX/RX, RTS/CTS pins, reset/boot lines where the NCP knows them). A test generates the field from the BSP constants so it cannot drift. Hub PR 11 then cross-checks `link.ncp.*` against the pinned snapshot. |
+| Q9 | **Generated code is committed**, with a CI drift check (`cargo board check`). | §9.3 as written. |
 
 ---
 
@@ -633,13 +651,64 @@ Unsafe today, and therefore excluded:
 | S3 + H2 (ZRHP, USB console, octal PSRAM, 16 MB safeboot) | ZBBridge-PR2 (`field-tested`) | zrh-pr2, zrh-pr2-matter, tbr-hub logic |
 | S3 + H2, 4/8 MB, quad PSRAM | Thread BR board (lab) | tbr-hub variants, bridge |
 | ESP32 + MG24 EZSP, stock table | Dongle Max (`bring-up`) | zrh-donglem, the Gecko loader |
-| ESP32 classic lite (ZNP/ZRHP, RMII out-GPIO17, no PSRAM) | HMG-01 Plus or GW90-TI (**both untested**: [U] no unit in the lab, see Q7) | zrh-lite, zrh-lite-znp, zrh-gw90 |
+| ESP32 classic lite (ZNP/ZRHP, RMII out-GPIO17, no PSRAM) | **DIY lite proxy** (§15.1; decision Q7). No HMG-01 Plus or GW90-TI is in the lab. | zrh-lite, zrh-lite-znp (the released images, unmodified); zrh-gw90 except its 16 MB layout and GPIO16 path |
 
 Config-only changes with byte-identical outputs need **no** HIL. A changed effective sdkconfig or ELF needs the HIL of its class. Compatibility Passport levels (`built`, `simulated`, `field-reported`, `hil-qualified`; `tools/passport-evidence.json:4-9`) stay the release gate and are never set by the generator.
 
+### 15.1 DIY lite proxy for HIL (decision Q7)
+
+**Goal.** Cover the lite class on a unit the maintainer can build:
+- a classic ESP32 with 4 MB of flash and no PSRAM;
+- a CC2652P7 radio behind the TI ROM loader;
+- both lite backends (ZRHP `zrh-lite`, ZNP `zrh-lite-znp`);
+- the lite updater (`zrh-safeboot` for the classic ESP32);
+- optionally, RMII Ethernet with the clock driven by the ESP32.
+
+The proxy is **wiring-compatible with `hmg01-plus`**, so the *released* HMG-01 Plus images run on it unmodified. It gets its own board file, `boards/boards/diy/lite-proxy.toml`, with `status = "bring-up"` and its own sources. A validator rule checks that its pins equal `hmg01-plus`'s. Passport evidence from it is recorded as proxy evidence for the class. It never becomes `hil-qualified` for the HMG-01 Plus or the GW90-TI. There is a precedent: `proxy-dongle-m` in `firmware/lite/Cargo.toml` already measures the lite edition on another board.
+
+**Parts (recommended build A).**
+
+| Part | Choice | Why |
+|---|---|---|
+| Host | ESP32-DevKitC V4 with an **ESP32-WROOM-32E, 4 MB** (ESP32-D0WD-V3, no PSRAM) | The same chip, flash size and "no PSRAM" as the HMG-01 Plus (`profile.rs:663-669`). **Not** a WROVER: its PSRAM takes GPIO16/17, which the profile uses for the radio reset and the RMII clock. **Not** an ESP32-S3: no lite image family exists for it, and an S3 + TI radio would be a new family. |
+| Radio | **RF-star RF-BM-2652P4I** (CC2652P7) on a breakout | The HMG-01 Plus's own module. The same zigbee-rs NCP release image `cc2652p7-rf-bm-2652p4i-ncp` (`firmware/gateway/src/tiflash.rs:185`) and the same backdoor (DIO15, active low) apply. The P7 is required for ZRHP: the zigbee-rs NCP needs the 704 KiB parts (`crates/hub-core/src/tibsl/mod.rs:286-290`). A CC2652P (352 KiB) module such as an E72 would cover the ZNP backend only. |
+| Radio power | A separate 3.3 V LDO, ≥ 500 mA, 10 µF + 100 nF at the module, common ground | The +20 dBm PA; the DevKitC's regulator also feeds the ESP32's Wi-Fi peaks. [U] Peak module current is not measured; the 500 mA is a margin. |
+| Ethernet (stage 2, optional) | A LAN8720 breakout with its 50 MHz oscillator **removed or disabled**, REF_CLK fed from ESP32 GPIO17, PHY address 0 | The HMG-01 Plus / GW90-TI clock mode (`RmiiClock::OutGpio17`). Most "LAN8720 ETH" breakouts carry an oscillator for the GPIO0-input mode, so the board needs this modification. [U] |
+| Button, LED | A push button to GND with a 10 kΩ pull-up; an LED with 330 Ω to GND | GPIO35 is input only and has no internal pull. |
+
+**Wiring.** The HMG-01 Plus profile, pin for pin:
+
+| ESP32 GPIO | To | Function | Notes |
+|---|---|---|---|
+| 4 | RF-BM DIO12 (radio RX) | UART TX → radio, 115 200, no flow control | |
+| 36 (SENSOR_VP) | RF-BM DIO13 (radio TX) | UART RX ← radio | input only: a **10 kΩ pull-up to 3.3 V** on the board |
+| 16 | RF-BM nRESET | radio reset, active low | push-pull from the ESP32. [U] Whether the module has its own pull-up; if not, add 10 kΩ so the radio runs while the ESP32 resets. |
+| 32 | RF-BM DIO15 | TI ROM bootloader backdoor, active low | leave a 10 kΩ pull-up |
+| 33 | — | the profile's UART-mux output | leave unconnected (no USB bridge on the radio side) |
+| 35 | button → GND | user button, active low | 10 kΩ pull-up |
+| 14 | LED → 330 Ω → GND | status LED, active high | |
+| 23 / 18 / 17 / 5 | LAN8720 MDC / MDIO / REF_CLK / nRST | Ethernet (stage 2) | RMII data on the fixed pins 19, 21, 22, 25, 26, 27; PHYAD0 strapped low |
+| 1 / 3 | DevKitC USB bridge | console UART0 | as on the HMG-01 Plus (CH340C) |
+| 0, 12 | — | download strap, MTDI strap | leave free. GPIO12 must be low at reset. |
+
+**What it does not cover.**
+- The GW90-TI's GPIO16-as-PSRAM-chip-select path (`firmware/gateway/src/lines.rs:12-41`) needs an **ESP32-D0WDR2-V3** host. [U] Which dev module carries that package is not checked; without one, the path stays covered by unit tests only.
+- The 16 MB safeboot layout of `zrh-gw90` (the proxy has 4 MB).
+- Vendor-specific passives and RF of the real gateways.
+
+**Checklist.**
+1. Boot and pins at reset (`pins` console).
+2. ZRHP and ZNP sessions.
+3. Radio firmware write through the ROM loader, then restore.
+4. Form, join, rejoin and network restore.
+5. Ethernet ↔ Wi-Fi fallback.
+6. Updater install and rollback.
+7. Heap at the device cap (`Platform::heap`, #194).
+
+
 ## 16. Open questions and non-goals
 
-**Open questions for the maintainer:**
+**Open questions for the maintainer.** All nine are decided; see §0 Decisions.
 - **Q1.** Registry location: top-level `boards/` in the hub (recommended), or `crates/hub-core/boards/`?
 - **Q2.** Should `untested` boards keep shipping as release assets (as GW90-TI, ZBBridge-P and HMG-01 Plus do), or should the registry gate them behind an "experimental" flag in the flasher?
 - **Q3.** Should the SLZB-06 family be split per radio (`slzb-06m`, `slzb-06mg24`, `slzb-06p7`) now? It has no release asset, so ids are free.
@@ -669,12 +738,17 @@ Config-only changes with byte-identical outputs need **no** HIL. A changed effec
 | 2 | 1 | `tools/boardc`: schema, validator, `boards/` for the 7 boards, CI `cargo board validate` | host crate + data + one CI step | no |
 | 3 | 2 | Equivalence gate: definitions == `hub_core::profile` | test only | no |
 | 4 | 3 | hub-core: profiles generated (`include!`), `boardc check` in CI | replaces literals with identical generated ones | **no** expected; the PR must show ELF/size equality [U until measured] |
+| 4a | 3 | `pta` → `{wired, enabled}` in hub-core and the registry (decision Q5), before #21/#54 | hub-core type + data | no (no firmware reads `pta`) [U until ELF compared] |
+| 4b | 3 | SLZB-06 split per radio (decision Q3): three board files; `firmware/slzb06` on the MG21 one | data + hub-core consts + firmware/slzb06 | yes for zrh-slzb06 only (its board id, hence host name and SSID); no release asset |
 | 5 | 4 | Image layer: the GW90-TI end to end (`images/zrh-gw90.toml`, `boardc plan`, its generated release-id mapping), then all images; `build-hub-firmware.sh` cross-checked against plans | data + test | no |
 | 6 | 5 | `release-images.py` reads `images.json` (flagged, compares with its tables) | tooling | no (manifest equality) |
 | 7 | 6 | Tables removed from `release-images.py`, `passport.py`, `release-notes.py`; CI matrix and docs tables generated | tooling/CI | no |
+| 7a | 6 | Manifest field `hardware_tested` from the registry (decision Q2) | tooling | no firmware change; the manifest gains a field |
+| 7b (zigbee-rs) | 6 | Web flasher: confirmation gate for `hardware_tested: false` (decision Q2) | zigbee-rs `docs/flasher` | n/a |
 | 8 | 6 | Stack-gate inputs from `boardc` (no regex) | tooling | no |
 | 9 | 7 | sdkconfig board fragments generated (flash, PSRAM, pins, app version) | firmware config | **no** if the effective sdkconfig is identical, otherwise HIL |
 | 10 | 8 | Layouts generated (CSV + `layout.rs` consts), one layout enum | hub-core + CSVs | no (`.bin` equality) |
+| 10a (zigbee-rs) | 10 | `boards.json` exports UART wiring, generated from the BSP constants by a test (decision Q8) | zigbee-rs tooling | no |
 | 11 | 10 | NCP consistency check against the zigbee-rs `boards.json` snapshot | data + check | no |
 | 12 | 9 | Safeboot board table + firmware release-id mapping generated | firmware | possibly (HIL on 3 classes) |
 | 13 | 9 | `ZRH_IMAGE` board selection; `board-pr2`/`board-gw90`/`board-zbbp` become aliases; UI strings from board files | firmware | yes (HIL) |
