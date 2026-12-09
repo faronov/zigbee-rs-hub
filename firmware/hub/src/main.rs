@@ -538,6 +538,7 @@ fn start_hub() {
         },
     };
     let mut cfg = HubConfig::default();
+    resources::zrhp_stacks(&mut cfg);
     cfg.driver.host_name = format!("zigbee-rs-hub {}", env!("CARGO_PKG_VERSION"));
     // The board's lines (921 600 with RTS/CTS, then 460 800 without) and,
     // on the PR2, the rate SYS_SET_UART moves the session to.

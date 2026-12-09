@@ -12,7 +12,7 @@
 #   objects the check does not see;
 # - the HTTP server's task (`httpd`, the PSRAM profile's `http_stack`):
 #   the web UI, the WebSocket API, the setup access point's page;
-# - the ZRHP host core's four threads with the core's default stacks
+# - the ZRHP host core's four threads with the PSRAM profile's stacks
 #   (tools/zrhp-stacks.sh).
 #
 # The recursions' depths (tools/stack-recursion.txt) and the calls the
@@ -30,8 +30,21 @@ if [ -z "$main" ] || [ -z "$app" ] || [ -z "$http" ]; then
   echo "main task stack ($main), APP_STACK ($app) or the HTTP server's ($http) not found"
   exit 2
 fi
+# The ZRHP host core's stacks: the PSRAM profile's `Some(N * 1024)` (the
+# fallback without PSRAM has the same), else the core's defaults.
+zrhp_field() {
+  python3 - "$here/../crates/hub-core/src/resources.rs" "$1" <<'PY'
+import re
+import sys
+
+src = open(sys.argv[1]).read()
+m = re.search(r"pub const PSRAM: Resources = Resources \{(.*?)\n    \};", src, re.S)
+f = m and re.search(r"\n\s*%s: Some\((\d+) \* 1024\)," % sys.argv[2], m.group(1))
+print(int(f.group(1)) * 1024 if f else "-")
+PY
+}
 . "$here/zrhp-stacks.sh"
-zrhp_stack_args "$1" "$2"
+zrhp_stack_args "$1" "$2" "$(zrhp_field zrhp_driver_stack)" "$(zrhp_field zrhp_lifecycle_stack)" "$(zrhp_field zrhp_pump_stack)"
 python3 "$here/stack-check.py" "$1" "$2" "${@:3}" ${zrhp_args[@]+"${zrhp_args[@]}"} \
   --task "hub-main=$main:main_task" \
   --task "hub-app=$((app * 1024))/4096:hub_app::app::app_thread" \

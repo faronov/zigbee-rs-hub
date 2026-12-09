@@ -100,6 +100,7 @@ pub fn start(cfg: &RadioConfig, store: Store, host_name: String) -> Option<hub_a
         }
         _ => {
             let mut hc = HubConfig::default();
+            crate::resources::zrhp_stacks(&mut hc);
             hc.driver.host_name = host_name;
             hub_link::zrhp::driver(&mut hc.driver, cfg.baud);
             hc.remote = Some(std::sync::Arc::new(link.clone()));

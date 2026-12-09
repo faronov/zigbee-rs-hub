@@ -3,6 +3,21 @@
 
 pub use zrh_espapp::resources::{app_allowed, get};
 
+/// The ZRHP host core's thread stacks of this boot's profile.
+#[cfg(feature = "zrhp")]
+pub fn zrhp_stacks(hc: &mut hub_ncp::lifecycle::HubConfig) {
+    let r = get();
+    if let Some(stack) = r.zrhp_driver_stack {
+        hc.driver.stack_size = stack;
+    }
+    if let Some(stack) = r.zrhp_lifecycle_stack {
+        hc.lifecycle_stack = stack;
+    }
+    if let Some(stack) = r.zrhp_pump_stack {
+        hc.pump_stack = stack;
+    }
+}
+
 /// Cargo features, PSRAM interface and core dump writer of the image, also
 /// as a marker in the binary that tools/release-images.py checks against the
 /// board entry (`coredump=flash` only for a table with a `coredump`
