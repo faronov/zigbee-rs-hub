@@ -737,11 +737,29 @@ impl Hub {
             }
 
         // Quick path: same NCP instance, already resumed in this process.
+        // The cookie alone does not prove it: an NCP whose per-boot cookie
+        // is not random comes back from a reboot with the same one, its
+        // network formed-down and its endpoints gone. A network state other
+        // than the one the hub last saw means a restart: resume in full.
         let cookie = ready.as_ref().map(|r| r.ncp_cookie);
+        let mut restarted_same_cookie = false;
         if session.resync && cookie.is_some() && *self.inner.resumed_cookie.lock().unwrap() == cookie {
-            info!("hub: resync with the same NCP instance, nothing to replay");
-            return Ok(());
+            let reported = ready.as_ref().map_or(0, |r| r.network_state);
+            let known = self.inner.status.lock().unwrap().network_state;
+            if reported == known {
+                info!("hub: resync with the same NCP instance, nothing to replay");
+                return Ok(());
+            }
+            warn!(
+                "hub: resync with the same NCP cookie but network_state {reported} (was {known}): \
+                 the NCP restarted; resuming in full"
+            );
+            restarted_same_cookie = true;
         }
+        // Only a completed resume enables the quick path again: one that
+        // fails on the way (a replay step timing out) leaves this NCP
+        // instance to be resumed in full at its next session.
+        *self.inner.resumed_cookie.lock().unwrap() = None;
 
         // 2. Store identity, cookie, table epoch.
         let meta = self.inner.store.lock().unwrap().state().meta;
@@ -752,7 +770,7 @@ impl Hub {
             new_meta.ncp_ieee = ieee;
         }
         if let Some(r) = &ready {
-            if meta.last_ncp_cookie != 0 && meta.last_ncp_cookie != r.ncp_cookie {
+            if restarted_same_cookie || (meta.last_ncp_cookie != 0 && meta.last_ncp_cookie != r.ncp_cookie) {
                 self.update(|s| s.ncp_restarts += 1);
             }
             if meta.table_epoch != 0 && meta.table_epoch != r.table_epoch {

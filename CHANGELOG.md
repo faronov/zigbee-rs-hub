@@ -268,6 +268,14 @@ install instructions and the list of merged pull requests. A pre-release
   with Timeout with their own responses instead. A cluster-specific
   response with the TSN of the hub's command now ends it (a lock's with
   its status).
+- **A ZRHP NCP that reboots with the same session cookie gets its network
+  back.** An NCP whose per-boot cookie is not random (the zigbee-rs MG24 NCP
+  0.1.7, e.g. after `ncp reset`) looked like a resync of the same instance,
+  so the hub replayed nothing: it reported the network up while the NCP's
+  stayed formed-down, and `network/backup` failed until the hub restarted.
+  A resync whose `EVT_NCP_READY` network state differs from the one the hub
+  last saw now counts as an NCP restart and resumes in full (`NWK_INIT`,
+  endpoints, install codes, join window).
 - **Memory corruption on the ESP32 images without PSRAM: the application
   thread ran past the end of its stack** (seen on the GW90-TI: a
   `LoadProhibited` in the ZNP coordinator while the web UI installed

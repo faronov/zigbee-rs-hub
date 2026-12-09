@@ -83,6 +83,9 @@ pub struct SimState {
     pub cookie: u32,
     /// Boots so far.
     pub boots: u32,
+    /// Boots keep the cookie, like an NCP whose per-boot cookie is not
+    /// random (spec 5.3 wants a fresh one): the host sees a resync.
+    pub same_cookie_reboots: bool,
     /// 0 none, 1 formed-down, 2 up.
     pub network_state: u8,
     /// PAN ID.
@@ -424,6 +427,7 @@ impl SimNcp {
         let state = Arc::new(Mutex::new(SimState {
             cookie: 0x5100_0001,
             boots: 1,
+            same_cookie_reboots: false,
             network_state: 0,
             pan_id: 0,
             ext_pan_id: [0; 8],
@@ -648,7 +652,9 @@ impl SimNcp {
 
     fn boot(&self, s: &mut SimState) {
         s.boots += 1;
-        s.cookie = s.cookie.wrapping_mul(0x9E37_79B1).wrapping_add(s.boots) | 1;
+        if !s.same_cookie_reboots {
+            s.cookie = s.cookie.wrapping_mul(0x9E37_79B1).wrapping_add(s.boots) | 1;
+        }
         if s.network_state == 2 {
             s.network_state = 1;
         }

@@ -125,6 +125,90 @@ fn forms_then_resumes_seamlessly_after_an_ncp_reboot() {
     sim.stop();
 }
 
+/// An NCP that reboots with the same cookie looks like a resync of the
+/// same instance, but its network came back formed-down: the hub must
+/// start it again (`NWK_INIT`) and replay, not report it up.
+#[test]
+fn a_reboot_that_keeps_the_cookie_restarts_the_network() {
+    let (hub, sim) = start(Store::volatile());
+    assert!(hub.wait_ready(T));
+    hub.form(FormRequest { channel_mask: 1 << 17, ..FormRequest::default() }).unwrap();
+    hub.add_endpoint(EndpointRecord {
+        ep: 1,
+        profile: 0x0104,
+        device_id: 0x0005,
+        version: 0,
+        in_clusters: vec![0x0000],
+        out_clusters: vec![0x0006],
+    })
+    .unwrap();
+    assert!(hub.wait_status(T, |s| s.network_state == 2));
+    sim.with(|s| s.same_cookie_reboots = true);
+    let cookie = sim.state().cookie;
+    let (resumes, restarts) = (hub.status().resumes, hub.status().ncp_restarts);
+    let boots = sim.state().boots;
+    sim.reboot();
+    while sim.state().boots == boots {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(hub.wait_status(T, |s| s.resumes > resumes));
+    let st = sim.state();
+    assert_eq!(st.cookie, cookie, "the NCP kept its cookie");
+    assert_eq!(st.network_state, 2, "NWK_INIT restarted the network");
+    assert_eq!(st.endpoints, vec![1], "endpoint replayed");
+    let status = hub.status();
+    assert_eq!(status.network_state, 2);
+    assert_eq!(status.ownership, Ownership::Owned);
+    assert_eq!(status.ncp_restarts, restarts + 1);
+    // The network answers: a backup works without a hub restart.
+    assert!(!hub.backup_export(false).unwrap().is_empty());
+    hub.shutdown();
+    sim.stop();
+}
+
+/// A resume that fails half way (the endpoint's replay times out after the
+/// same-cookie reboot's `NWK_INIT`) does not count as done: the next
+/// session of that NCP, a plain resync with the network up, resumes in
+/// full and replays the endpoint.
+#[test]
+fn a_failed_resume_is_not_taken_for_done_at_the_next_resync() {
+    let (hub, sim) = start(Store::volatile());
+    assert!(hub.wait_ready(T));
+    hub.form(FormRequest { channel_mask: 1 << 17, ..FormRequest::default() }).unwrap();
+    hub.add_endpoint(EndpointRecord {
+        ep: 1,
+        profile: 0x0104,
+        device_id: 0x0005,
+        version: 0,
+        in_clusters: vec![0x0000],
+        out_clusters: vec![0x0006],
+    })
+    .unwrap();
+    assert!(hub.wait_status(T, |s| s.network_state == 2));
+    sim.with(|s| {
+        s.same_cookie_reboots = true;
+        s.stall = Some(ids::NWK_ADD_ENDPOINT);
+    });
+    let resumes = hub.status().resumes;
+    let boots = sim.state().boots;
+    sim.reboot();
+    while sim.state().boots == boots {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    // NWK_INIT ran, the endpoint's replay times out: the resume fails.
+    assert!(hub.wait_status(T, |s| s.last_error.as_deref().is_some_and(|e| e.starts_with("resume:"))));
+    assert_eq!(hub.status().resumes, resumes);
+    assert_eq!(sim.state().network_state, 2);
+    assert!(sim.state().endpoints.is_empty());
+    // The same NCP instance, network up: a plain resync of the link.
+    sim.with(|s| s.stall = None);
+    hub.client().reopen();
+    assert!(hub.wait_status(T, |s| s.resumes > resumes));
+    assert_eq!(sim.state().endpoints, vec![1], "endpoint replayed at the next session");
+    hub.shutdown();
+    sim.stop();
+}
+
 #[test]
 fn resync_resends_in_doubt_requests_with_retry() {
     let (hub, sim) = start(Store::volatile());
