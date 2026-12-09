@@ -193,8 +193,12 @@ struct Queue {
     closed: bool,
 }
 
+// `send` and `ring` are reached through trait objects (the lifecycle's
+// subscriber, a ticket's bell, the application queue's room bell): out of
+// line, `tools/zrhp-stacks.sh` adds them as those callers' calls.
 impl Inbox {
     /// `false` once the pump has stopped.
+    #[inline(never)]
     fn send(&self, m: PumpMsg) -> bool {
         {
             let mut q = self.q.lock().unwrap();
@@ -218,7 +222,9 @@ impl Inbox {
     }
 
     /// Wakes the lifecycle's thread to drive the pump (a message, or a
-    /// control request's ticket the driver completed), once until it ran.
+    /// control request's ticket the driver completed, room in the
+    /// application's queue), once until it ran.
+    #[inline(never)]
     fn ring(&self) {
         if !self.woken.swap(true, Ordering::SeqCst)
             && let Some(c) = self.waker.get()
@@ -338,6 +344,10 @@ impl ZrhpCoordinator {
             parked: VecDeque::new(),
         };
         let _ = shared.inbox.waker.set(hub.client().clone());
+        // Events parked while the application's queue was full go as soon
+        // as it takes one, not at the next poll.
+        let room = shared.clone();
+        events.set_room_bell(Box::new(move || room.inbox.ring()));
         hub.host_pump(Box::new(pump));
         Self {
             hub,
@@ -2043,9 +2053,8 @@ mod tests {
         matches!(ev, CoordEvent::DeviceJoined { ieee, .. } if *ieee == want)
     }
 
-    // The pump and the lifecycle are two threads (docs/coordinator-boundary.md,
-    // "Two threads"): the invariants below hold because of it and are what a
-    // merge of the two would have to keep.
+    // The ordering invariants (docs/coordinator-boundary.md §4, "One
+    // thread"): kept from when the pump had a thread of its own.
 
     /// A control request the pump is making when the session drops (here
     /// a GP request on the wire, in doubt) waits for the resume, which the
@@ -2284,6 +2293,107 @@ mod tests {
         drop(coord);
         drop(hub);
         assert!(!alive());
+        sim.stop();
+    }
+
+    /// A join and report storm through an application queue far smaller
+    /// than the events (the network of `zrh-lite`'s 25 devices joining,
+    /// each reporting 4 times), the application slower than the NCP: every
+    /// event arrives, in order, and what the pump parked while the queue
+    /// was full follows as soon as the application makes room (its room
+    /// bell), not at the pump's next poll (100 ms a stall: seconds here).
+    #[test]
+    fn a_storm_through_a_full_queue_arrives_in_order_without_polling_stalls() {
+        let (hub, sim) = start(Store::volatile());
+        assert!(hub.wait_ready(T));
+        hub.form(FormRequest::default()).unwrap();
+        let (bell_tx, bell_rx) = std::sync::mpsc::channel::<()>();
+        let q = Arc::new(EventQueue::new(
+            4,
+            Box::new(move || {
+                let _ = bell_tx.send(());
+            }),
+        ));
+        let coord = ZrhpCoordinator::start(hub.clone(), BackendConfig::default(), q.clone());
+        const DEVICES: u16 = 25;
+        const REPORTS: u16 = 4;
+        let consumer = {
+            let q = q.clone();
+            thread::spawn(move || {
+                let mut got = Vec::new();
+                let t = Instant::now();
+                let want = |got: &[CoordEvent]| {
+                    got.iter().filter(|e| matches!(e, CoordEvent::Indication(_))).count()
+                        == usize::from(DEVICES * REPORTS)
+                };
+                while !want(&got) {
+                    assert!(t.elapsed() < T, "{} events", got.len());
+                    let _ = bell_rx.recv_timeout(Duration::from_millis(500));
+                    // The application's own work per event.
+                    q.drain(usize::MAX, |e| {
+                        thread::sleep(Duration::from_millis(1));
+                        got.push(e);
+                    });
+                }
+                (got, t.elapsed())
+            })
+        };
+        let t = Instant::now();
+        for d in 0..DEVICES {
+            let nwk = 0x4000 + d;
+            joined(&sim, 0x00158d0001a2b400 + u64::from(d), nwk);
+            for r in 0..REPORTS {
+                let ind = EvtApsDataIndication {
+                    dst_mode: 2,
+                    dst: 0,
+                    dst_ep: 1,
+                    src_nwk: nwk,
+                    src_ieee: Ieee::from_u64(0),
+                    src_ep: 1,
+                    profile: 0x0104,
+                    cluster: 0x0402,
+                    flags: 0,
+                    lqi: 200,
+                    rssi: -50,
+                    last_hop_nwk: nwk,
+                    aps_counter: r as u8,
+                    key_source: 0,
+                    rx_time_ms: 0,
+                    asdu: Bytes16(&[0x18, r as u8, 0x0A, 0x00, 0x00, 0x29, 0x10, 0x09]),
+                };
+                sim.inject_event(
+                    ids::EVT_APS_DATA_INDICATION,
+                    crate::driver::encode_body(&ind).unwrap(),
+                );
+            }
+            // Within what the simulated NCP queues for the link.
+            thread::sleep(Duration::from_millis(4));
+        }
+        let (got, _) = consumer.join().unwrap();
+        let took = t.elapsed();
+        // Joins, then each device's reports, in the order the NCP sent them.
+        let mut seen = Vec::new();
+        for e in &got {
+            match e {
+                CoordEvent::DeviceJoined { nwk, .. } => seen.push((*nwk, None)),
+                CoordEvent::Indication(i) => seen.push((i.src_nwk, Some(i.payload[1]))),
+                _ => {}
+            }
+        }
+        let mut want = Vec::new();
+        for d in 0..DEVICES {
+            want.push((0x4000 + d, None));
+            for r in 0..REPORTS {
+                want.push((0x4000 + d, Some(r as u8)));
+            }
+        }
+        assert_eq!(seen, want);
+        assert!(q.high_water() == 4, "the queue was full");
+        // ~150 events at ~1 ms each and the NCP's pace (~0.3 s); waiting
+        // for the poll after each refill took over 1 s.
+        assert!(took < Duration::from_millis(800), "{took:?}");
+        drop(coord);
+        hub.shutdown();
         sim.stop();
     }
 

@@ -32,6 +32,13 @@
 #   the NCP's lines and the entropy source 0.7 KB each, measured on
 #   zrh-lite) and the pump's (the application's doorbell, a channel send:
 #   2.0 KB with its error path).
+# - the pump's inbox (`hub_ncp::coord::pump::Inbox`), reached through
+#   trait objects and added as calls: its `send` from the lifecycle's
+#   event subscribers (`Hub::on_driver_event`), its `ring` (a wake of the
+#   lifecycle: a channel send) from a control request's bell
+#   (`hub_ncp::driver::Reply::send`, on the driver's thread) and from the
+#   application queue's room bell (`hub_coord::queue::EventQueue::room_freed`,
+#   on the application's thread).
 zrhp_stack_args() {
   local objdump=$1 elf=$2 driver=${3:-} lifecycle=${4:-}
   local ncp nm reader built syms
@@ -66,6 +73,9 @@ zrhp_stack_args() {
     --edge "hub_ncp::driver::Driver<T>::transmit=as hub_ncp::transport::PortTx>::write_all"
     --edge "hub_ncp::driver::Driver<T>::apply_line=as hub_ncp::transport::PortTx>::"
     --edge "hub_ncp::driver::Driver<T>::read_port=as hub_ncp::transport::PortRx>::read"
+    --edge "hub_ncp::driver::Reply::send=hub_ncp::coord::pump::Inbox::ring"
+    --edge "hub_ncp::lifecycle::Hub::on_driver_event=hub_ncp::coord::pump::Inbox::send"
+    --edge "hub_coord::queue::EventQueue::room_freed=hub_ncp::coord::pump::Inbox::ring"
   )
   if grep -q ' zrh_gateway::uart::count_events$' <<<"$syms"; then
     zrhp_args+=(--edge "zrh_gateway::uart::count_events=hub_ncp::driver::Inbox::ring")
