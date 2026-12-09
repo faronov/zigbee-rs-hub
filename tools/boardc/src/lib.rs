@@ -772,6 +772,49 @@ pub fn ranges(s: &str) -> Result<BTreeSet<u8>, String> {
     Ok(out)
 }
 
+/// The rows of an ESP-IDF partition CSV (comments and blank lines left
+/// out; offsets and sizes in hex, decimal, `K` or `M`).
+pub fn parse_csv(text: &str) -> Result<Vec<Partition>, String> {
+    let num = |s: &str| -> Result<u32, String> {
+        let s = s.trim();
+        let bad = |e: &dyn std::fmt::Display| format!("{s:?}: {e}");
+        if let Some(h) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+            u32::from_str_radix(h, 16).map_err(|e| bad(&e))
+        } else if let Some(k) = s.strip_suffix('K') {
+            k.parse::<u32>()
+                .map_err(|e| bad(&e))?
+                .checked_mul(1024)
+                .ok_or_else(|| bad(&"too large"))
+        } else if let Some(m) = s.strip_suffix('M') {
+            m.parse::<u32>()
+                .map_err(|e| bad(&e))?
+                .checked_mul(MIB)
+                .ok_or_else(|| bad(&"too large"))
+        } else {
+            s.parse().map_err(|e| bad(&e))
+        }
+    };
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let line = line.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        let c: Vec<&str> = line.split(',').map(str::trim).collect();
+        if c.len() < 5 {
+            return Err(format!("short row {line:?}"));
+        }
+        out.push(Partition {
+            name: c[0].into(),
+            kind: c[1].into(),
+            subtype: c[2].into(),
+            offset: num(c[3])?,
+            size: num(c[4])?,
+        });
+    }
+    Ok(out)
+}
+
 /// The JSON Schemas of the definition files, by file name.
 pub fn schemas() -> Vec<(&'static str, String)> {
     let one = |s: schemars::schema::RootSchema| serde_json::to_string_pretty(&s).unwrap() + "\n";

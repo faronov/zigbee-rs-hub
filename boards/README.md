@@ -34,4 +34,9 @@ CI runs `cargo run -q --bin boardc -- validate`, `cargo run -q --bin boardc -- s
 
 ## Status
 
-These files are checked, but the firmware does not use them yet. `hub_core::profile` still holds the shipped constants. RFC 0001 §17 lists the next steps: first an equality test against those constants, then generated constants.
+The firmware does not read these files yet. `hub_core::profile` still holds the shipped constants. `tools/boardc/tests/equality.rs` checks that the registry and the shipped data agree:
+- every board lowers to exactly its `hub_core::profile` constant;
+- the chip files hold `HostChip`'s facts;
+- the layouts are the tree's partition CSVs and hub-core's layout constants.
+
+When you change a profile, a partition CSV or a board file, change its counterpart in the same PR. RFC 0001 §17 lists the next steps, starting with generating the constants from these files.
