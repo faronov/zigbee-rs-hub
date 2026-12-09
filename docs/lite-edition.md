@@ -56,7 +56,7 @@ the radio runs:
 | Existing Zigbee network | the new NCP starts empty: imported from a Z2M/ZHA backup (Settings › Migration) | stays on the radio (Z-Stack keeps it in its NV, `NcpNv`): the hub starts on it; a Z2M/ZHA import brings the devices' names and settings |
 | NCP diagnostics | `ncp log` (the NCP's log over ZRHP), `ncp bsl` | `ncp bsl`; the Z-Stack watchdog resets a silent radio on the reset line (GPIO16) |
 | App image | 2.71 MB | 2.67 MB, 39 KB smaller ([Size](#size)) |
-| Free RAM, devices (Ethernet / Wi-Fi) | the ZRHP host core's threads and state: 20 / ~9 devices | ~37 KB more free: 33 / ~24 devices ([Device caps](#device-caps)) |
+| Free RAM, devices (Ethernet / Wi-Fi) | the ZRHP host core's threads and state: 23 / ~9 devices | ~37 KB more free: 33 / ~24 devices ([Device caps](#device-caps)) |
 
 Pick **`zrh-lite`** when the radio runs (or may be flashed with) the
 zigbee-rs NCP: it is the hub's own stack, the one that gets new radio
@@ -316,7 +316,7 @@ install stores the credentials; the station then starts as above.
 
 | Limit | No-PSRAM profile (SLZB-06) | Lite | Why |
 |---|---|---|---|
-| Devices (`max_devices`) | 24 | **20** (`zrh-lite`), **33** (`zrh-lite-znp`) | [Device caps](#device-caps) |
+| Devices (`max_devices`) | 24 | **23** (`zrh-lite`), **33** (`zrh-lite-znp`) | [Device caps](#device-caps) |
 | Devices' interview knowledge in RAM (`cold_cache`) | 4 | **2** | the others' is read from the device's stored record when needed ([no-psram.md](no-psram.md#cold-device-data)) |
 | Joining (`join_min_free`) | 56 KiB free | **48 KiB** free | the 24 KiB margin, a client connecting (20 KB) and one more device (~2.6 KB); checked when joining opens and at every device added while it is open (it then closes, event `join_closed`); on Wi-Fi it stops joining at about 9 devices (`zrh-lite`) |
 | WebSocket queue per client / all | 16 / 32 KiB | 12 / 24 KiB | one browser tab and Home Assistant |
@@ -425,6 +425,24 @@ What this release changed in the host core:
   embedded host's 8 and 8: 5 296 B. At 115 200 Bd a 640 B frame takes
   56 ms on the line, so 4 frames in flight still keep it busy; the other
   images keep 8.
+- **The link's payloads in byte arenas** (zigbee-rs #76, every ZRHP
+  image): the frames kept for retransmission share 1 280 B (two full
+  frames; 2 560 B on the images with 8 slots) instead of a 640-byte
+  region per slot, frames from the NCP that arrive in order are lent
+  straight from the COBS buffer, and 640 B (1 280 B) hold the ones that
+  arrive ahead of a lost one. The link is 3 360 B on the ESP32 instead
+  of 6 536 B (5 472 B instead of 11 832 B with 8 slots): measured on the
+  host, `zrh-lite` 3 176 B less heap, the 8-slot images 6 360 B; on the
+  SONOFF Dongle Max's lite proxy image 3 KiB more free at idle (82 / 79
+  KiB, minimum 65 / 61 KiB) and the Rust heap 40 instead of 43 KiB. The
+  image is 3 KB smaller (the link's template in flash).
+- **The driver reads the UART itself** (the gateways): the UART driver's
+  event task rings the link driver when bytes arrive, so no `zrhp-rx`
+  thread (3 KiB of stack and its task block), no 1 KiB reader buffer and
+  no channel blocks of reads. Measured on the SONOFF Dongle Max's lite
+  proxy image against the same image with the reader thread: 85 / 79 KiB
+  free at idle (minimum 69 / 63), 44 / 39 KiB after the API load, Rust
+  heap 42 / 44 KiB; zrhp-link 408 B more stack used (it reads the port).
 - **A call is boxed in the driver's input channel**: the channel's
   blocks hold 31 inputs each, sized by the largest variant; 2 360 B on
   the ESP32 (every ZRHP image).
@@ -490,14 +508,19 @@ estimated at ~4 KB):
 | **Ethernet** (141.5 KB measured − ~1.5 KB for the link − ~4 KB session) | ~136 KB | ~91 KB | 33 | 40 | 22–29 | ~95 KB, **35** / 42 |
 | **Wi-Fi** (Ethernet driver installed) | ~113 KB | ~69 KB | 24 | 29 | 17–22 | ~73 KB, **26** / 31 |
 
-(Room at peak − 5.0 KB fixed, divided by the per-device figure.) So
-`max_devices` is **20** for `zrh-lite` (18 in 0.6.0, 17 before its host
-core's memory work) and **33** for
+(Room at peak − 5.0 KB fixed, divided by the per-device figure.) Since
+measured on the SONOFF Dongle Max's lite proxy image ([above](#where-the-zrhp-host-cores-heap-goes)):
+the driver reading the UART itself, 5 KiB more free after a load (6 KiB
+at idle), and the link's payload arenas, 3.18 KB (3 176 B on the host,
+3 KiB on the ESP32): `zrh-lite`'s room ~64.8 KB on Ethernet, **23**
+catalog / 27 generic devices; ~42.8 KB on Wi-Fi, 14 / 17. So
+`max_devices` is **23** for `zrh-lite` (20 before, 18 in
+0.6.0, 17 before its host core's memory work) and **33** for
 `zrh-lite-znp`: what holds for catalog devices on Ethernet with their
 link history (13 and 22 before, 12 and 20 in 0.5.0); `zrh-lite-znp`'s 35
-not raised until measured, nor `zrh-lite`'s 23 (its host core's threads
-take 6 KiB less stack since, its reader thread and buffer gone: room for
-about three more catalog devices, not measured on the ESP32). Generic devices (plugs, lights, sensors) would
+not raised until measured, nor `zrh-lite`'s 24 (its host core's threads
+take 3 KiB less stack since: room for one more catalog device, not
+measured on the ESP32 under load). Generic devices (plugs, lights, sensors) would
 fit 24 and 42; the cap is the catalog figure. The target of 20 and 35
 devices is so met for `zrh-lite`'s catalog devices and `zrh-lite-znp`'s
 generic ones, an estimate until measured on

@@ -366,10 +366,12 @@ pub const LITE_COLD_CACHE: usize = 2;
 /// link history (generic devices: ~2.14 KB, 24), the devices' interview
 /// knowledge read from their records, less the application thread's 4 KiB
 /// more than when measured, plus the 7.66 KB the ZRHP host core no longer
-/// takes (the minimal host's link, a boxed call in the driver's channel:
-/// measured on the host, `tests/backend_heap.rs`; docs/lite-edition.md,
+/// takes (the minimal host's link, a boxed call in the driver's channel)
+/// and, measured on the ESP32 since, the 5 KiB the gateway's UART read by
+/// the driver left free (no reader thread) and the 3.18 KB of the link's
+/// payload arenas (`tests/backend_heap.rs`; docs/lite-edition.md,
 /// "Device caps").
-pub const LITE_MAX_DEVICES: usize = 20;
+pub const LITE_MAX_DEVICES: usize = 23;
 
 /// Devices of the lite edition's ZNP image on Ethernet (see
 /// [`Resources::max_devices`]; on Wi-Fi the joining guard stops at about
