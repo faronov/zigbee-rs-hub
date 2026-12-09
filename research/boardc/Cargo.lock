@@ -34,6 +34,7 @@ checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
 [[package]]
 name = "hub-core"
 version = "0.1.0"
+source = "git+https://github.com/faronov/zigbee-rs-hub?rev=99fde27db0c7d1afd0376ecba0a6d27f9c5ea563#99fde27db0c7d1afd0376ecba0a6d27f9c5ea563"
 
 [[package]]
 name = "indexmap"

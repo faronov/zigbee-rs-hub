@@ -66,7 +66,7 @@ active = "high"
 [pta]
 host = { request = 12, grant = 13, priority = 10, tx_line = 11 }
 ncp = ["GPIO0", "GPIO1", "GPIO2", "GPIO3"]
-state = "untried"
+enabled = false
 
 [[present]]
 kind = "rtc"

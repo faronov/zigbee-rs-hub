@@ -284,10 +284,15 @@ impl Defs {
                 Console::TinyusbCdc => hp::Console::TinyUsbCdc,
             },
             memory,
-            pta: b
-                .pta
-                .as_ref()
-                .is_some_and(|p| p.state == PtaState::Declared),
+            pta: hp::Pta {
+                lines: b.pta.as_ref().map(|p| hp::PtaLines {
+                    request: p.host.request,
+                    priority: p.host.priority,
+                    grant: p.host.grant,
+                    tx_line: p.host.tx_line,
+                }),
+                enabled: b.pta.as_ref().is_some_and(|p| p.enabled),
+            },
             uart_mux: b.uart_mux.as_ref().map(out),
             buzzer: b.buzzer.as_ref().map(out),
             untested,
@@ -427,10 +432,17 @@ impl Defs {
             push(sev, what);
         }
         // What only the full description allows.
+        // The other lines, to check the PTA lines and undriven hardware
+        // against (hub-core's check also sees the PTA lines; undriven
+        // hardware it never sees).
         let mut driven = BTreeSet::new();
-        collect_pins(&p, &mut driven);
-        // PTA lines and undriven hardware: not in the profile, so `check`
-        // never sees them; checked here against the chip and the driven lines.
+        collect_pins(
+            &hp::BoardProfile {
+                pta: hp::Pta::NONE,
+                ..p
+            },
+            &mut driven,
+        );
         let mut extra: BTreeMap<u8, String> = BTreeMap::new();
         if let Some(pta) = &b.pta {
             let h = &pta.host;
@@ -650,6 +662,9 @@ pub fn collect_pins(p: &hp::BoardProfile, s: &mut BTreeSet<u8>) {
     s.extend(p.button.map(|b| b.gpio));
     s.extend(p.uart_mux.map(|o| o.gpio));
     s.extend(p.buzzer.map(|o| o.gpio));
+    if let Some(l) = p.pta.lines {
+        s.extend([l.request, l.priority, l.grant, l.tx_line]);
+    }
 }
 
 /// The board as fitted with module variant `v`: its flash, PSRAM and layout.
@@ -994,7 +1009,19 @@ pub fn gen_profiles(defs: &Defs) -> Result<String, String> {
             psram = rs_bytes(m.psram),
             pp = m.psram_pins,
             layout = m.layout,
-            pta = p.pta,
+            pta = match p.pta {
+                hp::Pta {
+                    lines: None,
+                    enabled: false,
+                } => "Pta::NONE".to_string(),
+                hp::Pta { lines, enabled } => format!(
+                    "Pta {{ lines: {}, enabled: {enabled} }}",
+                    rs_opt(&lines, |l| format!(
+                        "PtaLines {{ request: {}, priority: {}, grant: {}, tx_line: {} }}",
+                        l.request, l.priority, l.grant, l.tx_line
+                    ))
+                ),
+            },
             mux = rs_opt(&p.uart_mux, rs_out),
             buzzer = rs_opt(&p.buzzer, rs_out),
             untested = p.untested,

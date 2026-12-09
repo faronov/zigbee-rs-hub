@@ -420,6 +420,8 @@ pub enum Pull {
     None,
 }
 
+/// The 4-wire PTA link between host Wi-Fi and the NCP radio: present
+/// means wired (a hardware fact); `enabled` is the firmware's decision.
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Pta {
@@ -427,7 +429,8 @@ pub struct Pta {
     /// The NCP side (pin names).
     #[serde(default)]
     pub ncp: Option<[String; 4]>,
-    pub state: PtaState,
+    /// The firmware may drive the lines (no shipped board enables PTA yet).
+    pub enabled: bool,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
@@ -437,15 +440,6 @@ pub struct PtaPins {
     pub grant: u8,
     pub priority: u8,
     pub tx_line: u8,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
-#[serde(rename_all = "kebab-case")]
-pub enum PtaState {
-    /// Declared usable (`BoardProfile::pta`); no firmware enables PTA yet.
-    Declared,
-    /// Wired, never tried.
-    Untried,
 }
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]

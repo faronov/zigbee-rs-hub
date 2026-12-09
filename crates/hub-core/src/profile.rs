@@ -417,6 +417,43 @@ pub enum Led {
     },
 }
 
+/// The host's side of a 4-wire PTA (packet traffic arbitration) link to
+/// the NCP radio, the host leading (ZRHP spec 11.5): the NCP raises
+/// `request` and `priority`, the host answers on `grant` and signals its
+/// own transmissions on `tx_line`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PtaLines {
+    /// NCP → host: the radio wants the air.
+    pub request: u8,
+    /// NCP → host: its request is a priority one.
+    pub priority: u8,
+    /// Host → NCP: the air is the radio's.
+    pub grant: u8,
+    /// Host → NCP: the host's Wi-Fi transmits.
+    pub tx_line: u8,
+}
+
+/// PTA between the host's Wi-Fi and the NCP radio: wiring (a hardware fact)
+/// and use (a firmware decision) kept apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Pta {
+    /// The lines, when the board wires them (`None`: no PTA).
+    pub lines: Option<PtaLines>,
+    /// The firmware may drive them (never without `lines`; no shipped
+    /// board enables PTA yet).
+    pub enabled: bool,
+}
+
+impl Pta {
+    /// No PTA lines.
+    pub const NONE: Pta = Pta { lines: None, enabled: false };
+
+    /// Whether the board wires the four lines.
+    pub const fn wired(&self) -> bool {
+        self.lines.is_some()
+    }
+}
+
 /// Firmware console.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Console {
@@ -501,8 +538,9 @@ pub struct BoardProfile {
     pub console: Console,
     /// Flash and PSRAM.
     pub memory: Memory,
-    /// 4-wire PTA between host Wi-Fi and the NCP radio.
-    pub pta: bool,
+    /// 4-wire PTA between host Wi-Fi and the NCP radio: the lines, if the
+    /// board has them, and whether the firmware may use them.
+    pub pta: Pta,
     /// A switch that connects the NCP's UART to the host or to the board's
     /// USB bridge: asserted from the first instructions (the host's).
     pub uart_mux: Option<Output>,
@@ -548,6 +586,8 @@ pub enum Issue {
     ConsoleUart,
     /// The serial loader has no reset line.
     LoaderLines,
+    /// PTA enabled on a board without the PTA lines.
+    PtaWithoutLines,
     /// An internal pull-up asked for on a GPIO without one (ESP32
     /// GPIO34–39).
     NoPullUp(u8),
@@ -568,6 +608,7 @@ impl fmt::Display for Issue {
             Issue::FlowWithoutPins => write!(f, "flow control needs both RTS and CTS"),
             Issue::ConsoleUart => write!(f, "the NCP UART is the console UART"),
             Issue::LoaderLines => write!(f, "the serial loader needs a reset line"),
+            Issue::PtaWithoutLines => write!(f, "PTA enabled without the PTA lines"),
             Issue::NoPullUp(g) => write!(f, "GPIO{g} has no internal pull-up"),
             Issue::PhyResetOnPsramCs(g) => {
                 write!(f, "GPIO{g} may be an in-package PSRAM's chip select: not the PHY's reset (ESP-IDF pulses it at any time)")
@@ -684,6 +725,14 @@ impl BoardProfile {
         if let Some(b) = self.buzzer {
             f(b.gpio, true);
         }
+        // Wired PTA lines are taken whether or not the firmware uses them:
+        // they reach the NCP's GPIOs.
+        if let Some(l) = self.pta.lines {
+            f(l.request, false);
+            f(l.priority, false);
+            f(l.grant, true);
+            f(l.tx_line, true);
+        }
     }
 
     /// The line the firmware drives that is also the chip select of the
@@ -764,6 +813,9 @@ impl BoardProfile {
         }
         if self.control.reset.is_none() {
             return Err(Issue::LoaderLines);
+        }
+        if self.pta.enabled && !self.pta.wired() {
+            return Err(Issue::PtaWithoutLines);
         }
         if let Some(b) = self.button
             && b.pull_up
@@ -888,6 +940,36 @@ mod tests {
         );
         assert_eq!(p.led, Led::Pair { network: Output::high(b::pr2::WIFI_LED as u8), zigbee: Output::high(b::pr2::ZIGBEE_LED as u8) });
         assert_eq!(p.buzzer, Some(Output::high(b::pr2::BUZZER as u8)));
+        // Both boards wire the same four PTA lines (`board::pta`).
+        let lines = PtaLines {
+            request: b::pta::REQUEST as u8,
+            priority: b::pta::PRIORITY as u8,
+            grant: b::pta::GRANT as u8,
+            tx_line: b::pta::TX_LINE as u8,
+        };
+        for p in [THREAD_BR, ZBBRIDGE_PR2] {
+            assert_eq!(p.pta, Pta { lines: Some(lines), enabled: false }, "{}", p.id);
+        }
+    }
+
+    /// PTA: wiring and use kept apart. Wired lines belong to the NCP whether
+    /// or not the firmware uses them (an override cannot take them); no
+    /// board enables PTA yet; enabling it needs the lines.
+    #[test]
+    fn pta_lines_are_wiring_and_enabling_needs_them() {
+        for p in ALL {
+            assert!(!p.pta.enabled, "{}", p.id);
+            assert_eq!(p.pta.wired(), p.host == HostChip::Esp32S3, "{}", p.id);
+        }
+        let mut p = THREAD_BR;
+        assert_eq!(p.apply("tx=12"), Err(OverrideError::Wiring(Issue::Conflict(12))));
+        assert_eq!(p.apply("rts=13"), Err(OverrideError::Wiring(Issue::Conflict(13))));
+        let mut d = DONGLE_M;
+        d.pta.enabled = true;
+        assert_eq!(d.check(), Err(Issue::PtaWithoutLines));
+        let mut t = THREAD_BR;
+        t.pta.enabled = true;
+        assert_eq!(t.check(), Ok(()));
     }
 
     #[test]
@@ -1151,11 +1233,12 @@ mod tests {
         // The pinhole button on GPIO0 (BOOT), active low.
         assert_eq!(p.button, Some(Input { gpio: 0, active_low: true, pull_up: true }));
         // The reserved links' GPIO4 is free; the button's GPIO0, the LEDs'
-        // GPIO5 and GPIO6, the buzzer's GPIO14 and RTS/CTS on GPIO15/16 are
-        // taken, the RTC's I2C bus left alone.
+        // GPIO5 and GPIO6, the PTA lines on GPIO10-13 (wired to the H2, not
+        // used), the buzzer's GPIO14 and RTS/CTS on GPIO15/16 are taken, the
+        // RTC's I2C bus left alone.
         let mut used = 0u64;
         p.pins(|g, _| used |= 1 << g);
-        assert_eq!(used, [0, 5, 6, 7, 8, 14, 15, 16, 17, 18].iter().fold(0, |m, g| m | 1 << g));
+        assert_eq!(used, [0, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18].iter().fold(0, |m, g| m | 1 << g));
         let mut o = p;
         assert_eq!(o.apply("rts=none boost=none"), Err(OverrideError::Wiring(Issue::FlowWithoutPins)));
         assert_eq!(o.apply("rts=none cts=none flow=0 boost=2000000"), Err(OverrideError::Wiring(Issue::FlowWithoutPins)));

@@ -40,3 +40,7 @@ The firmware does not read these files yet. `hub_core::profile` still holds the 
 - the layouts are the tree's partition CSVs and hub-core's layout constants.
 
 When you change a profile, a partition CSV or a board file, change its counterpart in the same PR. RFC 0001 §17 lists the next steps, starting with generating the constants from these files.
+
+## Changing a type the generator writes
+
+`tools/boardc` links hub-core, and hub-core includes `crates/hub-core/src/generated/profiles.rs`. When a `BoardProfile` field's type changes, the stale generated file stops hub-core from compiling, and so `boardc` too. Edit the generated file just enough to compile (for example, give the new field a placeholder value), then run `cargo run -q --bin boardc -- gen`. It rewrites the file from the board files. CI's `gen --check` fails until the generated file matches the board files.
