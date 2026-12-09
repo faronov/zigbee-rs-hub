@@ -64,8 +64,9 @@ install instructions and the list of merged pull requests. A pre-release
   run time with stable endpoints. Commissioned on the network with the
   pairing code or QR code (Settings › Matter, console `matter`, API
   `matter/*`); the Matter side resets alone (`matter/reset`). rs-matter
-  with test attestation (VID 0xFFF1): controllers call it uncertified.
-  About 783 KiB of the app slot. docs/matter-bridge.md.
+  0.5.1 with test attestation (VID 0xFFF1): controllers call it
+  uncertified. About 736 KiB of the app slot; idle, under 1 % of a core.
+  docs/matter-bridge.md.
 - **The setup access point is a captive portal** (every image with one:
   the lite edition, the AVATTO GW90-TI, the Zigbee Bridge Pro, the Dongle
   Max, the Thread BR board): a phone that joins `zrh-<board>-XXXX` shows
@@ -251,6 +252,12 @@ install instructions and the list of merged pull requests. A pre-release
   again.
 - **TVOC and formaldehyde read 0 ppm** (generic tier): their readings are
   fractions of a ppm, shown in whole ppm. They are in ppb now.
+- **Every door lock command failed after 30 s** ("no response from the
+  device") although the lock obeyed: the hub waited for a Default
+  Response, and a lock answers Lock Door, Unlock Door, Toggle and Unlock
+  with Timeout with their own responses instead. A cluster-specific
+  response with the TSN of the hub's command now ends it (a lock's with
+  its status).
 - **Memory corruption on the ESP32 images without PSRAM: the application
   thread ran past the end of its stack** (seen on the GW90-TI: a
   `LoadProhibited` in the ZNP coordinator while the web UI installed
