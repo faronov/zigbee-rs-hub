@@ -585,6 +585,10 @@ pub struct Group {
 }
 
 impl Group {
+    fn has_button(&self) -> bool {
+        self.funcs.iter().any(|f| matches!(f.kind, Kind::Button(_)))
+    }
+
     /// The device types of the endpoint (without Bridged Node).
     pub fn device_types(&self) -> Vec<(u16, u16)> {
         let mut v: Vec<(u16, u16)> = Vec::new();
@@ -694,7 +698,8 @@ pub fn layout<'a>(entities: impl Iterator<Item = &'a Entity>) -> Vec<Group> {
     sort_small(&mut funcs, |f| f.kind.rank());
     let mut groups: Vec<Group> = Vec::new();
     for f in funcs {
-        // The battery powers the device: its first endpoint, once.
+        // The battery powers the device: its first endpoint, once; not a
+        // button's (its name would name the battery too).
         if f.kind == Kind::Battery {
             if groups
                 .iter()
@@ -703,9 +708,15 @@ pub fn layout<'a>(entities: impl Iterator<Item = &'a Entity>) -> Vec<Group> {
                 continue;
             }
             match groups.first_mut() {
-                Some(g) => g.funcs.push(f),
-                None => groups.push(Group { funcs: vec![f] }),
+                Some(g) if !g.has_button() => g.funcs.push(f),
+                _ => groups.insert(0, Group { funcs: vec![f] }),
             }
+            continue;
+        }
+        // A button has an endpoint of its own: Home Assistant names every
+        // entity of an endpoint by the button's label (FixedLabel).
+        if matches!(f.kind, Kind::Button(_)) {
+            groups.push(Group { funcs: vec![f] });
             continue;
         }
         let fits = |g: &Group| {
@@ -1019,6 +1030,24 @@ mod tests {
         );
         let g = layout([&remote].into_iter());
         assert_eq!(g.len(), 3);
+        // Each button on an endpoint of its own, after the device's other
+        // functions; the battery on the first endpoint that is no button.
+        let battery = ent(
+            "zb:7:1:battery",
+            "sensor",
+            Some("battery"),
+            Some("%"),
+            json!({}),
+        );
+        let sigs = |g: Vec<Group>| g.iter().map(|g| g.sig()).collect::<Vec<_>>();
+        assert_eq!(
+            sigs(layout([&remote, &battery].into_iter())),
+            ["B", "N0", "N1", "N2"]
+        );
+        assert_eq!(
+            sigs(layout([&remote, &battery, &alarm[0]].into_iter())),
+            ["Xs+B", "N0", "N1", "N2"]
+        );
         // A lock's events are no buttons.
         let le = ent(
             "zb:7:1:lock_event",
