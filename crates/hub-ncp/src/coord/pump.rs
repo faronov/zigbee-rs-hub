@@ -152,18 +152,26 @@ const INBOX_KEEP: usize = 64;
 /// it shrinks back to [`INBOX_KEEP`] slots once drained.
 #[derive(Default)]
 struct Inbox {
-    q: Mutex<(VecDeque<Box<PumpMsg>>, bool)>,
+    q: Mutex<Queue>,
     ready: Condvar,
+}
+
+#[derive(Default)]
+struct Queue {
+    msgs: VecDeque<Box<PumpMsg>>,
+    closed: bool,
+    /// A control request's ticket completed ([`Inbox::ring`]).
+    rung: bool,
 }
 
 impl Inbox {
     /// `false` once the pump has stopped.
     fn send(&self, m: PumpMsg) -> bool {
         let mut q = self.q.lock().unwrap();
-        if q.1 {
+        if q.closed {
             return false;
         }
-        q.0.push_back(Box::new(m));
+        q.msgs.push_back(Box::new(m));
         self.ready.notify_one();
         true
     }
@@ -173,21 +181,40 @@ impl Inbox {
         let q = self.q.lock().unwrap();
         let (mut q, _) = self
             .ready
-            .wait_timeout_while(q, t, |q| q.0.is_empty())
+            .wait_timeout_while(q, t, |q| q.msgs.is_empty())
             .unwrap();
-        let m = q.0.pop_front();
-        if q.0.is_empty() && q.0.capacity() > INBOX_KEEP {
-            q.0.shrink_to(INBOX_KEEP);
+        let m = q.msgs.pop_front();
+        if q.msgs.is_empty() && q.msgs.capacity() > INBOX_KEEP {
+            q.msgs.shrink_to(INBOX_KEEP);
         }
         m.map(|m| *m)
+    }
+
+    /// Wakes [`wait_rung`](Self::wait_rung): the driver completed a
+    /// control request's ticket (on its thread).
+    fn ring(&self) {
+        self.q.lock().unwrap().rung = true;
+        self.ready.notify_one();
+    }
+
+    /// Waits up to `t` for a ring (or the inbox closing), taking no
+    /// message: while a control request is out, later messages wait.
+    fn wait_rung(&self, t: Duration) {
+        let q = self.q.lock().unwrap();
+        let (mut q, _) = self
+            .ready
+            .wait_timeout_while(q, t, |q| !q.rung && !q.closed)
+            .unwrap();
+        q.rung = false;
     }
 
     /// The pump stopped: what is queued is dropped (the buffer too), later
     /// sends fail.
     fn close(&self) {
         let mut q = self.q.lock().unwrap();
-        q.1 = true;
-        q.0 = VecDeque::new();
+        q.closed = true;
+        q.msgs = VecDeque::new();
+        self.ready.notify_all();
     }
 }
 
@@ -220,12 +247,43 @@ pub struct ZrhpCoordinator {
 /// The NCP's device inventory (`DeviceInventory`), out of line: its frame
 /// stays off the paths of the pump's other commands.
 #[inline(never)]
-fn inventory_outcome(hub: &Hub) -> Terminal {
-    match hub.ncp_devices() {
-        Ok(inv) => Terminal::Done(Reply::Inventory(Box::new(inventory(inv)))),
+fn inventory_outcome(hub: &Hub, r: Result<crate::inventory::Inventory, Error>) -> Terminal {
+    match r {
+        Ok(inv) => Terminal::Done(Reply::Inventory(Box::new(inventory(hub.inventory_finish(inv))))),
         Err(e @ Error::Status(_)) => Terminal::Refused(coord_error(e)),
         Err(e) => Terminal::Unknown(coord_error(e)),
     }
+}
+
+/// A response's status as [`Client::call_raw`](crate::driver::Client::call_raw)
+/// takes it: other than `SUCCESS`, an error.
+fn success(r: Result<Outcome, Error>) -> Result<Outcome, Error> {
+    match r {
+        Ok(o) if o.reply.status() != Status::Success => Err(Error::Status(o.reply.status())),
+        r => r,
+    }
+}
+
+/// A control request (or the hub endpoints' registration, `id` `None`) the
+/// NCP has not answered yet: the pump takes no later message until it ends
+/// (its later commands and the NCP's events wait, a barrier, as when it
+/// blocked in the call), and polls its ticket, woken by the driver once
+/// the outcome is there.
+struct Control {
+    id: Option<RequestId>,
+    op: Op,
+    ticket: Ticket,
+}
+
+enum Op {
+    Gp { remote: bool },
+    Group,
+    PermitJoin { secs: u8, target: Option<u16>, only: bool },
+    /// `NWK_REMOVE_DEVICE`, then (`invalidate`) `TBL_INVALIDATE`.
+    Remove { ieee: [u8; 8], invalidate: Option<Vec<u8>> },
+    Inventory(Box<crate::inventory::Reader>),
+    /// One hub endpoint; the others to register after it.
+    Endpoint { ep: EndpointRecord, rest: Vec<EndpointRecord> },
 }
 
 fn endpoint_record(e: EndpointConfig) -> EndpointRecord {
@@ -256,6 +314,9 @@ impl ZrhpCoordinator {
             held: Vec::new(),
             aps_slots: None,
             busy_until: None,
+            control: None,
+            stashed: None,
+            endpoints_failed: Vec::new(),
         };
         let stack = hub.pump_stack();
         hub_coord::thread::spawn("zrhp-pump", stack, move || pump.run()).expect("zrhp pump thread");
@@ -507,6 +568,14 @@ struct Pump {
     aps_slots: Option<usize>,
     /// After a `BUSY`: no APS request goes out before this.
     busy_until: Option<Instant>,
+    /// The control request on the wire, if any.
+    control: Option<Control>,
+    /// A message taken just before a control operation started (the
+    /// endpoints' registration at a new session): handled after it.
+    stashed: Option<PumpMsg>,
+    /// Hub endpoints that failed this round, registered again after
+    /// [`ENDPOINT_RETRY`].
+    endpoints_failed: Vec<EndpointRecord>,
 }
 
 /// Like a channel receiver going: queued messages are dropped and later
@@ -543,11 +612,26 @@ impl Pump {
 
     /// One message (or a poll); `false` stops the pump.
     fn step(&mut self) -> bool {
-        let msg = self.shared.inbox.recv_timeout(POLL);
+        if self.control.is_some() {
+            // Nothing passes a control request: wait for its outcome, or
+            // stop at once when the coordinator went (its request's
+            // outcome has no one to go to).
+            self.shared.inbox.wait_rung(POLL);
+            return !self.events.is_closed() && self.poll_control();
+        }
+        let msg = match self.stashed.take() {
+            Some(m) => Some(m),
+            None => self.shared.inbox.recv_timeout(POLL),
+        };
         // The session as it is now: `Up` goes before whatever the NCP sent
         // in the new session.
         if !self.session() {
             return false;
+        }
+        if self.control.is_some() {
+            // The endpoints' registration started: the message waits.
+            self.stashed = msg;
+            return true;
         }
         // `ZrhpCoordinator` sends `Stop` when it goes: no sender is ever
         // gone without one.
@@ -692,7 +776,9 @@ impl Pump {
         })))
     }
 
-    /// The hub endpoints the store lacks are added (once per process).
+    /// The hub endpoints the store lacks are added (once per process):
+    /// `true` once all are, else their registration runs (a control
+    /// operation) or waits for its retry.
     fn register(&mut self) -> bool {
         if self.endpoints.is_empty() {
             return true;
@@ -700,29 +786,134 @@ impl Pump {
         if self.endpoint_retry.is_some_and(|t| Instant::now() < t) {
             return false;
         }
+        let rest = std::mem::take(&mut self.endpoints);
+        self.next_endpoint(rest);
+        self.endpoints.is_empty() && self.control.is_none()
+    }
+
+    /// Registers the first of `rest` the store lacks (those it has are
+    /// done), as a control operation; with none left, the failed ones wait
+    /// for their retry.
+    #[inline(never)]
+    fn next_endpoint(&mut self, mut rest: Vec<EndpointRecord>) {
         let known = self.hub.store_state().endpoints;
-        for ep in std::mem::take(&mut self.endpoints) {
+        while !rest.is_empty() {
+            let ep = rest.remove(0);
             let stored = known.get(&ep.ep);
-            let r = if stored == Some(&ep) {
-                Ok(())
-            } else {
-                // Another image's descriptor (e.g. with OTA Upgrade): the
-                // NCP replaces an endpoint with the same number.
-                if stored.is_some() {
-                    info!("zrhp: hub endpoint {} differs from the stored one: registered again", ep.ep);
+            if stored == Some(&ep) {
+                info!("zrhp: hub endpoint {} registered", ep.ep);
+                continue;
+            }
+            // Another image's descriptor (e.g. with OTA Upgrade): the NCP
+            // replaces an endpoint with the same number.
+            if stored.is_some() {
+                info!("zrhp: hub endpoint {} differs from the stored one: registered again", ep.ep);
+            }
+            let started = crate::lifecycle::endpoint_request(&ep).and_then(|payload| {
+                self.start(ids::NWK_ADD_ENDPOINT, payload, crate::lifecycle::endpoint_opts())
+            });
+            match started {
+                Ok(ticket) => {
+                    self.control = Some(Control { id: None, op: Op::Endpoint { ep, rest }, ticket });
+                    return;
                 }
-                self.hub.add_endpoint(ep.clone())
-            };
-            match r {
-                Ok(()) => info!("zrhp: hub endpoint {} registered", ep.ep),
                 Err(e) => {
                     warn!("zrhp: NWK_ADD_ENDPOINT {}: {e}", ep.ep);
-                    self.endpoints.push(ep);
+                    self.endpoints_failed.push(ep);
                 }
             }
         }
+        self.endpoints = std::mem::take(&mut self.endpoints_failed);
         self.endpoint_retry = (!self.endpoints.is_empty()).then(|| Instant::now() + ENDPOINT_RETRY);
-        self.endpoints.is_empty()
+    }
+
+    /// Sends a control request, its ticket ringing the pump's inbox.
+    fn start(&self, msg_id: u16, payload: Vec<u8>, opts: CallOpts) -> Result<Ticket, Error> {
+        let shared = self.shared.clone();
+        let bell: crate::transport::Bell = Arc::new(move || shared.inbox.ring());
+        self.hub.client().start_rung(msg_id, payload, opts, bell)
+    }
+
+    /// The pending control request, if its outcome is there: its next step
+    /// goes out, or its outcome is emitted. `false` stops the pump.
+    #[inline(never)]
+    fn poll_control(&mut self) -> bool {
+        let Some(c) = self.control.as_ref() else { return true };
+        let Some(r) = c.ticket.try_wait() else { return true };
+        let Control { id, op, .. } = self.control.take().unwrap();
+        let t = match op {
+            Op::Gp { remote } => match success(r) {
+                Ok(out) => {
+                    // The ZCL TSN the NCP used, which its EVT_GP_REMOTE_* carries.
+                    let p = Progress::Accepted {
+                        zcl_tsn: out.reply.payload.get(1).copied(),
+                    };
+                    if remote && let Some(id) = id && !self.emit(CoordEvent::Progress { id, p }) {
+                        return false;
+                    }
+                    Terminal::Done(Reply::None)
+                }
+                Err(e) => control_outcome(Err(e)),
+            },
+            Op::Group => control_outcome(success(r).map(|_| ())),
+            Op::PermitJoin { secs, target, only } => {
+                let r = success(r).map(|_| ());
+                if r.is_ok() {
+                    self.hub.permit_join_applied(secs, target, only);
+                }
+                control_outcome(r)
+            }
+            Op::Remove { ieee, invalidate } => {
+                let msg_id = if invalidate.is_some() { ids::NWK_REMOVE_DEVICE } else { ids::TBL_INVALIDATE };
+                match crate::lifecycle::purge_tolerated(msg_id, &ieee, success(r).map(|_| ())) {
+                    Ok(()) => match invalidate {
+                        Some(payload) => match self.start(ids::TBL_INVALIDATE, payload, CallOpts::default()) {
+                            Ok(ticket) => {
+                                self.control = Some(Control { id, op: Op::Remove { ieee, invalidate: None }, ticket });
+                                return true;
+                            }
+                            Err(e) => control_outcome(Err(e)),
+                        },
+                        None => control_outcome(Ok(())),
+                    },
+                    Err(e) => control_outcome(Err(e)),
+                }
+            }
+            Op::Inventory(mut reader) => {
+                let r = reader.answer(success(r).map(|o| o.reply)).map(|()| reader.request());
+                match r {
+                    Ok(Some((msg_id, payload))) => {
+                        match self.start(msg_id, payload, crate::inventory::inventory_opts()) {
+                            Ok(ticket) => {
+                                self.control = Some(Control { id, op: Op::Inventory(reader), ticket });
+                                return true;
+                            }
+                            Err(e) => inventory_outcome(&self.hub, Err(e)),
+                        }
+                    }
+                    Ok(None) => inventory_outcome(&self.hub, Ok(reader.finish())),
+                    Err(e) => inventory_outcome(&self.hub, Err(e)),
+                }
+            }
+            Op::Endpoint { ep, rest } => {
+                match success(r) {
+                    Ok(_) => {
+                        info!("zrhp: hub endpoint {} registered", ep.ep);
+                        self.hub.endpoint_added(ep);
+                    }
+                    Err(e) => {
+                        warn!("zrhp: NWK_ADD_ENDPOINT {}: {e}", ep.ep);
+                        self.endpoints_failed.push(ep);
+                    }
+                }
+                self.next_endpoint(rest);
+                return true;
+            }
+        };
+        match id {
+            Some(id) => self.done(id, t),
+            None => true,
+        }
     }
 
     /// Emits the outcomes of APS requests a response (or the driver)
@@ -879,50 +1070,45 @@ impl Pump {
                 payload,
                 remote,
                 opts,
-            } => match self.gp(id, msg_id, &payload, remote, opts) {
-                Some(t) => t,
-                None => return false,
-            },
+            } => self.start(msg_id, payload, opts).map(|t| (Op::Gp { remote }, t)),
             Cmd::Group {
                 op,
                 group,
                 endpoint,
-            } => control_outcome(hub.group_membership(op, group, endpoint)),
-            Cmd::Remove { nwk, ieee } => control_outcome(hub.purge_device(nwk, ieee)),
-            Cmd::PermitJoin { secs, target, only } => {
-                control_outcome(hub.permit_join_with(secs, target, only))
+            } => crate::driver::encode_body(&zigbee_zrhp::msg::network::NwkGroupMembership { op, group, ep: endpoint })
+                .and_then(|p| self.start(ids::NWK_GROUP_MEMBERSHIP, p, CallOpts::default()))
+                .map(|t| (Op::Group, t)),
+            Cmd::Remove { nwk, ieee } => hub.purge_requests(nwk, ieee).and_then(|[(id, remove), (_, invalidate)]| {
+                self.start(id, remove, CallOpts::default())
+                    .map(|t| (Op::Remove { ieee, invalidate: Some(invalidate) }, t))
+            }),
+            Cmd::PermitJoin { secs, target, only } => hub
+                .permit_join_request(secs, target, only)
+                .and_then(|(p, only)| {
+                    self.start(ids::NWK_PERMIT_JOIN, p, CallOpts::default())
+                        .map(|t| (Op::PermitJoin { secs, target, only }, t))
+                }),
+            Cmd::Inventory => {
+                let reader = Box::<crate::inventory::Reader>::default();
+                let started = match reader.request() {
+                    Some((msg_id, p)) => self.start(msg_id, p, crate::inventory::inventory_opts()),
+                    None => return self.done(id, inventory_outcome(hub, Ok(reader.finish()))),
+                };
+                match started {
+                    Ok(t) => Ok((Op::Inventory(reader), t)),
+                    Err(e) => return self.done(id, inventory_outcome(hub, Err(e))),
+                }
             }
-            Cmd::Inventory => inventory_outcome(hub),
         };
-        self.done(id, t)
+        match t {
+            Ok((op, ticket)) => {
+                self.control = Some(Control { id: Some(id), op, ticket });
+                true
+            }
+            Err(e) => self.done(id, control_outcome(Err(e))),
+        }
     }
 
-    /// A GP request (out of line, as [`inventory_outcome`]: their frames
-    /// stay off the paths of the other commands); `None` once the event
-    /// queue is closed.
-    #[inline(never)]
-    fn gp(
-        &mut self,
-        id: RequestId,
-        msg_id: u16,
-        payload: &[u8],
-        remote: bool,
-        opts: CallOpts,
-    ) -> Option<Terminal> {
-        Some(match self.hub.client().call_raw(msg_id, payload, opts) {
-            Ok(out) => {
-                // The ZCL TSN the NCP used, which its EVT_GP_REMOTE_* carries.
-                let p = Progress::Accepted {
-                    zcl_tsn: out.reply.payload.get(1).copied(),
-                };
-                if remote && !self.emit(CoordEvent::Progress { id, p }) {
-                    return None;
-                }
-                Terminal::Done(Reply::None)
-            }
-            Err(e) => control_outcome(Err(e)),
-        })
-    }
 }
 
 #[cfg(test)]
@@ -1021,13 +1207,13 @@ mod tests {
         for i in 0..COMMAND_CAP as u32 {
             assert!(inbox.send(PumpMsg::Cmd(RequestId(i), Cmd::Inventory)));
         }
-        assert!(inbox.q.lock().unwrap().0.capacity() >= COMMAND_CAP);
+        assert!(inbox.q.lock().unwrap().msgs.capacity() >= COMMAND_CAP);
         for i in 0..COMMAND_CAP as u32 {
             let m = inbox.recv_timeout(short);
             assert!(matches!(m, Some(PumpMsg::Cmd(RequestId(id), _)) if id == i));
         }
         assert!(inbox.recv_timeout(short).is_none());
-        assert!(inbox.q.lock().unwrap().0.capacity() <= INBOX_KEEP);
+        assert!(inbox.q.lock().unwrap().msgs.capacity() <= INBOX_KEEP);
         // Still usable.
         assert!(inbox.send(PumpMsg::Stop));
         assert!(matches!(inbox.recv_timeout(short), Some(PumpMsg::Stop)));
@@ -1924,6 +2110,60 @@ mod tests {
         assert_eq!(coord.submit(aps(), None), Err(CoordError::Busy));
         assert_eq!(coord.queued(), (COMMAND_CAP, COMMAND_CAP));
         drop(coord);
+        hub.shutdown();
+        sim.stop();
+    }
+
+    /// The pump never waits in a control request: its steps go out as the
+    /// driver completes each ticket (it rings the pump), not at the pump's
+    /// poll. An inventory of 40 table devices takes 22 requests (pages of
+    /// two in the simulator, children, neighbors), 2.2 s at one a poll.
+    #[test]
+    fn a_control_requests_steps_go_out_as_their_answers_come() {
+        let (hub, sim, mut coord, q) = rig();
+        events_until(&q, |e| up(e).is_some());
+        sim.with(|s| {
+            s.table_devices = (0..40u64)
+                .map(|i| ((0x00158d0000000100 + i).to_le_bytes(), 0x1000 + i as u16, None))
+                .collect();
+        });
+        let t = Instant::now();
+        let id = coord.submit(Request::DeviceInventory, None).unwrap();
+        let evs = events_until(&q, |e| done(e, id));
+        let took = t.elapsed();
+        match evs.into_iter().find(|e| done(e, id)) {
+            Some(CoordEvent::Done {
+                t: Terminal::Done(Reply::Inventory(inv)),
+                ..
+            }) => assert_eq!(inv.devices.len(), 40),
+            e => panic!("{e:?}"),
+        }
+        assert!(sent(&sim, ids::TBL_READ) >= 20);
+        assert!(took < Duration::from_millis(1000), "{took:?}");
+        drop(coord);
+        hub.shutdown();
+        sim.stop();
+    }
+
+    /// A control request out does not hold the pump past its
+    /// coordinator: dropped, the pump stops at once (it no longer sits in
+    /// the call until its timeout).
+    #[test]
+    fn a_dropped_coordinator_stops_the_pump_during_a_control_request() {
+        let (hub, sim, mut coord, q) = rig();
+        events_until(&q, |e| up(e).is_some());
+        sim.with(|s| s.stall = Some(ids::GP_SINK_CONFIG));
+        coord.submit(gp_config(), Some(Duration::from_secs(8))).unwrap();
+        while sent(&sim, ids::GP_SINK_CONFIG) == 0 {
+            thread::sleep(Duration::from_millis(5));
+        }
+        let shared = coord.shared.clone();
+        let t = Instant::now();
+        drop(coord);
+        while !shared.inbox.q.lock().unwrap().closed {
+            assert!(t.elapsed() < Duration::from_millis(500), "the pump still runs");
+            thread::sleep(Duration::from_millis(5));
+        }
         hub.shutdown();
         sim.stop();
     }
