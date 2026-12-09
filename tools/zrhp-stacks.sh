@@ -19,10 +19,10 @@
 # - `zrhp-link` (`hub_ncp::driver::link_thread`): the driver and its link;
 #   the port's write and line settings added as calls, and the port's read
 #   (a port with a bell is read here). A link of another
-#   profile than the core's own (`built_link`, `Link::new` by value: 8.7 KB
-#   on the ESP32 with `minimal-link`, 16.6 KB without) is built only for a
-#   remote radio (`hub-link`): left out of an image without one; an image
-#   with one is checked at the stack its driver gets, the larger of the
+#   profile than the core's own (`built_link`: 1.3 KB of frame on the
+#   ESP32, the link built in its allocation) is built only for a remote
+#   radio (`hub-link`): left out of an image without one; an image with
+#   one is checked at the stack its driver gets, the larger of the
 #   profile's and `BUILT_LINK_STACK`.
 # - `hub-lifecycle` (`hub_ncp::lifecycle::Hub::run`): resumes, the NCP's
 #   events into the store; 1 KiB more kept besides the default reserve for

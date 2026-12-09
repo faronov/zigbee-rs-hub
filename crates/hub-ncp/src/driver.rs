@@ -60,7 +60,7 @@ use log::{debug, info, trace, warn};
 use zigbee_zrhp::codec::{Bytes8, Reader, Wire};
 use zigbee_zrhp::frame::{ResetReason, TX_BUFFER_LEN};
 use zigbee_zrhp::link::{
-    Link, LinkConfig, LinkCounters, LinkEvent, LinkState, PeerChange, SessionInfo, TxFailure,
+    Arena, Link, LinkConfig, LinkCounters, LinkEvent, LinkState, PeerChange, SessionInfo, TxFailure,
 };
 use zigbee_zrhp::msg::system::{
     EvtNcpReady, SysGetInfoRsp, SysNegotiateReq, SysNegotiateRsp, SysSetUart, caps, host_caps,
@@ -81,15 +81,20 @@ pub const BOOST_CONFIRM: Duration = Duration::from_secs(2);
 /// [`Client::set_boost`]).
 pub const BOOST_MAX_FAILURES: u32 = 3;
 
-/// Embedded-host link: 8 TX and 8 RX slots (spec 3.3/3.4, 11 832 B on the
-/// ESP32).
+/// Embedded-host link: 8 TX and 8 RX slots (spec 3.3/3.4). The payloads
+/// share byte arenas instead of a 640-byte region per slot: 2 560 B for
+/// the hub's requests kept until acknowledged (four full frames; most are
+/// a few dozen bytes), 1 280 B for frames from the NCP that arrive ahead
+/// of a lost one (frames in order are lent straight from the COBS buffer).
+/// 5 472 B on 32-bit instead of 11 872 B with a region per slot.
 #[cfg(not(feature = "minimal-link"))]
-pub type HostLink = Link<8, 8>;
+pub type HostLink = Link<8, 8, Arena<2560>, Arena<1280>>;
 /// The minimal host's link (feature `minimal-link`, the images without
-/// PSRAM): 4 TX and 4 RX slots, the least spec 3.3 allows any host
-/// (6 536 B on the ESP32, 5 296 B less than the embedded host's).
+/// PSRAM): 4 TX and 4 RX slots, the least spec 3.3 allows any host, with
+/// 1 280 B (two full frames) and 640 B arenas: 3 360 B on 32-bit
+/// (6 560 B with a region per slot).
 #[cfg(feature = "minimal-link")]
-pub type HostLink = Link<4, 4>;
+pub type HostLink = Link<4, 4, Arena<1280>, Arena<640>>;
 
 /// The link parameters of [`HostLink`] ([`DriverConfig::link`] by
 /// default): the embedded host's (spec 3.3), with the receive window its
@@ -114,12 +119,11 @@ pub const LOG_CREDITS: u8 = 2;
 /// gives it its real cookie with `reopen`).
 static TEMPLATE: HostLink = HostLink::new(HOST_LINK, 1);
 
-/// A heap-allocated link. `Link::new` builds ~12 KB by value and needs
-/// 24–32 KiB of stack in unoptimised builds, so the default profile is
-/// copied from a static straight into the allocation instead. Any other
-/// profile is built out of line ([`built_link`]): inlined here, its frame
-/// (16 240 B on the classic ESP32) was reserved by every caller, the
-/// driver thread's entry included, whichever branch ran.
+/// A heap-allocated link. `Link::new` builds the link by value (5.5 KB,
+/// 3.4 KB with `minimal-link`; it needs far more stack in unoptimised
+/// builds), so the default profile is copied from a static straight into
+/// the allocation instead. Any other profile is built out of line
+/// ([`built_link`]) so that no caller reserves its frame.
 pub fn boxed_link(cfg: LinkConfig, cookie: u32) -> Box<HostLink> {
     if cfg != HOST_LINK {
         return built_link(cfg, cookie);
@@ -135,10 +139,12 @@ pub fn boxed_link(cfg: LinkConfig, cookie: u32) -> Box<HostLink> {
 }
 
 /// A link of another profile than the embedded host's (desktop tools, a
-/// remote radio's longer timeouts: `hub-link`): `Link::new` by value, with
-/// its frame (8.7 KB on the ESP32 with `minimal-link`), kept out of the
-/// callers. The images without a remote radio never build one
-/// (`tools/check-gateway-stacks.sh` leaves it out of their `zrhp-link`).
+/// remote radio's longer timeouts: `hub-link`): `Link::new`, kept out of
+/// the callers. Optimised, the link is built in its allocation: a frame of
+/// 1 344 B on the ESP32 (1 088 B with `minimal-link`; 16 608 B when the
+/// link held a 640-byte region per slot). The images without a remote
+/// radio never build one (`tools/check-gateway-stacks.sh` leaves it out
+/// of their `zrhp-link`).
 #[cold]
 #[inline(never)]
 fn built_link(cfg: LinkConfig, cookie: u32) -> Box<HostLink> {
@@ -155,14 +161,15 @@ fn built_link(cfg: LinkConfig, cookie: u32) -> Box<HostLink> {
 pub const DRIVER_STACK: usize = 32 * 1024;
 
 /// The least stack of a driver thread whose link is of another profile
-/// than [`HOST_LINK`] (a remote radio's): [`built_link`] builds it by value.
-/// Its frame on the ESP32 is 16 608 B for the embedded host's `Link<8, 8>`
-/// (8 704 B with `minimal-link`), and the thread's deepest path through it
-/// 17 728 B (`tools/check-gateway-stacks.sh` on zrh-donglem), 1 KiB kept
-/// besides: the images' smaller `zrhp_driver_stack` is for [`HOST_LINK`],
-/// copied from a static. `tools/zrhp-stacks.sh` checks an image with a
-/// remote radio at the larger of the two.
-pub const BUILT_LINK_STACK: usize = 20 * 1024;
+/// than [`HOST_LINK`] (a remote radio's, [`built_link`]). With the link's
+/// payload arenas its frame is 1 344 B on the ESP32 and the thread's
+/// deepest path does not pass through it (5 072 B, through a request's
+/// failure: `tools/check-gateway-stacks.sh` on zrh-slzb06 with
+/// `remote-radio`), so it is the no-PSRAM images' driver stack, 1 KiB kept
+/// besides (20 KiB before the arenas: a 16.6 KB frame).
+/// `tools/zrhp-stacks.sh` checks an image with a remote radio at the
+/// larger of this and its `zrhp_driver_stack`.
+pub const BUILT_LINK_STACK: usize = 7 * 1024;
 
 /// Stack of the `zrhp-rx` reader thread: its deepest path 1.6 KB on the
 /// ESP32 (a channel send), the port's read 0.8 KB, 1 KiB for the interrupt

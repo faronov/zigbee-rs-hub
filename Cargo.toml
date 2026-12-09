@@ -33,11 +33,11 @@ hub-app = { path = "crates/hub-app", default-features = false }
 hub-web = { path = "crates/hub-web" }
 hub-mqtt = { path = "crates/hub-mqtt" }
 hub-host = { path = "crates/hub-host" }
-# zigbee-rs crates, all at one master revision (25de86d3, 2026-11-29, tag ncp-v0.1.5):
+# zigbee-rs crates, all at one master revision (c8bda31f, 2026-12-09: #76, link payload arenas):
 # ZRHP v1 protocol crate and the Green Power commissioning decoder and
 # default translation used by the device engine.
-zigbee-zrhp = { git = "https://github.com/faronov/zigbee-rs", rev = "25de86d34ec3e6bdbd73e42ac5467296269766b7", default-features = false }
-zigbee-gp = { git = "https://github.com/faronov/zigbee-rs", rev = "25de86d34ec3e6bdbd73e42ac5467296269766b7", features = ["sink"] }
+zigbee-zrhp = { git = "https://github.com/faronov/zigbee-rs", rev = "c8bda31fa8fb2bf8d7ff69c5be5a1cb1bd067302", default-features = false }
+zigbee-gp = { git = "https://github.com/faronov/zigbee-rs", rev = "c8bda31fa8fb2bf8d7ff69c5be5a1cb1bd067302", features = ["sink"] }
 
 [profile.release]
 opt-level = "z"

@@ -186,6 +186,19 @@ install instructions and the list of merged pull requests. A pre-release
 
 ### Changed
 
+- **The ZRHP link keeps its frames in byte arenas: `zrh-lite` holds 23
+  devices (was 20).** With zigbee-rs #76 (the pinned zigbee-rs crates move
+  from ncp-v0.1.5 to it), frames the hub keeps for retransmission share
+  1 280 B (2 560 B on the images with 8 slots) instead of a 640-byte
+  region each, frames from the NCP that arrive in order are delivered
+  straight from the receive buffer (no copy), and 640 B (1 280 B) hold
+  the ones that arrive ahead of a lost one. The link takes 3 360 B instead
+  of 6 536 B on `zrh-lite` and 5 472 B instead of 11 832 B on the other
+  ZRHP images; measured 3 KiB more free heap on the lite proxy, every
+  ZRHP image's app 3 KB smaller. With the 5 KiB the driver reading the
+  UART itself left free (measured on the same proxy), `zrh-lite`'s cap is
+  recomputed from measured numbers only: 23 catalog devices on Ethernet. A remote radio's driver no longer needs
+  20 KiB of stack: 7 KiB, checked in CI. The wire protocol is unchanged.
 - **The gateways' ZRHP driver reads the UART itself.** The UART driver's
   event task now rings the ZRHP link driver when bytes arrive, and the
   driver reads them on its own thread: no `zrhp-rx` reader thread (3 KiB
