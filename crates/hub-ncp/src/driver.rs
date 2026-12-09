@@ -582,6 +582,9 @@ struct Reply {
 }
 
 impl Reply {
+    // Out of line: the stack check adds the bell (a trait object) as its
+    // call (`tools/zrhp-stacks.sh`).
+    #[inline(never)]
     fn send(self, r: Result<Outcome, Error>) {
         let _ = self.tx.send(r);
         if let Some(ring) = self.bell {

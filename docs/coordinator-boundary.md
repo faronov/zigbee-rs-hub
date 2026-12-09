@@ -486,7 +486,8 @@ admin job threads ─► NetworkAdmin (blocking allowed)
   their steps ring its inbox (`DriverEvent::Wake`, coalesced), and the
   application's event queue is pushed without waiting (`try_push`): what
   it has no room for is parked in the pump, in order, and handed over
-  once it has. A lifecycle call that waits (the watchdog's probe, a
+  as soon as the application takes an event (the queue's room bell,
+  `EventQueue::set_room_bell`, rings the pump's inbox). A lifecycle call that waits (the watchdog's probe, a
   resume) delays the pump's next step, which waited for the same NCP
   before. Tests in `coord::pump` hold these invariants:
   - `a_control_request_across_a_session_loss_completes_after_the_resume`:
@@ -507,6 +508,10 @@ admin job threads ─► NetworkAdmin (blocking allowed)
     `a_full_application_queue_does_not_hold_the_lifecycle`: the pump's
     work is on the lifecycle's thread, and an application behind does not
     hold the NCP's events' commits; nothing is lost or reordered.
+  - `a_storm_through_a_full_queue_arrives_in_order_without_polling_stalls`:
+    25 devices joining and reporting 4 times each through a 4-slot queue
+    and a slower application: every event in order, without waiting for
+    the pump's poll after each refill.
   - `a_dropped_coordinator_stops_the_pump_during_a_control_request` and
     `a_pump_hosted_after_the_lifecycle_stopped_does_not_keep_the_hub`.
 
