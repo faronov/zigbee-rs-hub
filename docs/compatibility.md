@@ -135,7 +135,7 @@ against the hub's own simulators.
 - Online: the updater downloads the release from GitHub (Settings › Firmware, Home Assistant's update entity).
 - Local upload: an app file uploaded to the updater with the API token (web UI, Home Assistant, POST /upload); six quick resets or four crashes in a row start the updater.
 - USB: the web flasher (the full image, with an erase) or esptool; esptool writes the app alone at its slot without an erase, keeping settings and devices.
-- Note: zrh-pr2's ways back (docs/sonoff-zbbridge-pr2.md). Back to zrh-pr2: its app file uploaded through Settings › Firmware keeps Wi-Fi, the network and the devices (remove the hub from the Matter controllers first); the update channel follows the running image (the board id), so neither image is ever offered the other.
+- Note: zrh-pr2's ways back (docs/sonoff-zbbridge-pr2.md). Back to zrh-pr2: its app file uploaded through Settings › Firmware keeps Wi-Fi, the network and the devices (remove the hub from the Matter controllers first); the update channel follows the running image (the board id), so neither image is ever offered the other. After a switch either way, wait until Settings › Firmware shows the new image as last good (its version and board id, once it confirmed itself) before uploading anything else: until then the updater's recovery puts the previous channel's last good release back.
 
 **`slzb-06`**
 

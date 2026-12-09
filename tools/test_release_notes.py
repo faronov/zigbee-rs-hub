@@ -205,7 +205,9 @@ class NotesTests(unittest.TestCase):
         part = part[:part.find("\n`tbr-bridge")]
         self.assertIn("(experimental, opt-in)", part.splitlines()[0])
         for want in ("docs/matter-bridge.md", "test certificates", "test-net DCL", "Google Home Developer Console",
-                     "Its own update channel", "zrh-pr2-matter-0.6.0-app.bin", "zrh-pr2-matter-0.6.0-full.bin"):
+                     "Its own update channel", "zrh-pr2-matter-0.6.0-app.bin", "zrh-pr2-matter-0.6.0-full.bin",
+                     "Settings › Apps › Matter Server › Configuration", "*Last good*",
+                     "previous channel's last good release"):
             self.assertIn(want, part)
         self.assertNotIn("zrh-pr2-matter", text[:text.index("## SONOFF ZBBridge-PR2 with the Matter bridge")])
 

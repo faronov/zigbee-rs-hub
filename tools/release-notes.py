@@ -251,11 +251,15 @@ def install_notes(m: dict) -> list[str]:
                    "Zigbee devices as bridged devices in Matter controllers over Wi-Fi, commissioned on the network "
                    "with the setup code (Settings › Matter). **Matter test certificates** (development attestation, "
                    "vendor 0xFFF1): not certified, for trying out only. Home Assistant: turn on the Matter Server "
-                   "add-on's *Enable test-net DCL* option first; Apple Home warns about an uncertified accessory; "
+                   "app's test-net DCL option first (Settings › Apps › Matter Server › Configuration: "
+                   "`enable_test_net_dcl`); Apple Home warns about an uncertified accessory; "
                    "Google Home needs the test vendor and product in a Google Home Developer Console project.\n")
         out.append("Its own update channel: a hub running it is offered `zrh-pr2-matter` releases only, a zrh-pr2 "
-                   "hub never is. Switch either way by uploading the other image's app file (Settings › Hub "
-                   f"firmware; Wi-Fi, the network and the devices stay): `{files['app']['name']}`. A new install: "
+                   "hub never is. Switch either way by uploading the other image's app file (Settings › "
+                   f"Firmware; Wi-Fi, the network and the devices stay): `{files['app']['name']}`, then wait until "
+                   "Settings › Firmware shows it as *Last good* (version and board id, about a minute after it "
+                   "started healthy) before uploading anything else: until then the updater's recovery puts the "
+                   "previous channel's last good release back. A new install: "
                    f"the full image `{files['full']['name']}` as zrh-pr2's above (the same bootloader, table, "
                    "otadata and updater).")
     for f in m.get("extra_files", []):

@@ -530,7 +530,9 @@ class Pr2MatterImageTests(unittest.TestCase):
             self.assertEqual(e[key], plain[key], key)
         text = " ".join(e["install_steps"]) + e["note"] + e["hardware_status"]
         for want in ("test-net DCL", "Add Anyway", "Google Home Developer Console", "0xFFF1", "own update channel",
-                     "upload the other image's app file", "not certified", "zrh-pr2-matter-0.6.0-full.bin"):
+                     "upload the other image's app file", "not certified", "zrh-pr2-matter-0.6.0-full.bin",
+                     "Settings › Apps › Matter Server › Configuration", "enable_test_net_dcl", "\"Last good\"",
+                     "previous channel's last good release"):
             self.assertIn(want, text)
 
 

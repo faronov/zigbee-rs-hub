@@ -1495,13 +1495,17 @@ def pr2_matter_steps() -> list[str]:
         "Matter (experimental, test certificates: not certified, for trying out only; docs/matter-bridge.md): the "
         "hub's Zigbee devices as bridged devices in Matter controllers over Wi-Fi. Settings › Matter shows the setup "
         "code and its QR code; controllers commission the hub on the network. Home Assistant: first turn on the "
-        "Matter Server add-on's \"Enable test-net DCL\" option (or the Matter integration refuses the test "
-        "certificate). Apple Home warns about an uncertified accessory (\"Add Anyway\"); Google Home needs the test "
+        "Matter Server app's test-net DCL option (Settings › Apps › Matter Server › Configuration: "
+        "enable_test_net_dcl; an add-on before Home Assistant 2026.2), or the Matter integration refuses the test "
+        "certificate. Apple Home warns about an uncertified accessory (\"Add Anyway\"); Google Home needs the test "
         "vendor 0xFFF1 and product 0x8001 in a Google Home Developer Console project.",
         "Its own update channel: the hub's update check and Home Assistant's update entity offer zrh-pr2-matter "
         "releases only, never zrh-pr2 (nor zrh-pr2-matter to a zrh-pr2 hub). To switch either way, upload the other "
         "image's app file (Settings › Firmware): Wi-Fi, the network and the devices stay; remove the hub from "
-        "the Matter controllers (or Settings › Matter › Reset Matter) before leaving zrh-pr2-matter.",
+        "the Matter controllers (or Settings › Matter › Reset Matter) before leaving zrh-pr2-matter. Then wait "
+        "until Settings › Firmware shows the new image as \"Last good\" (its version and board id, about a "
+        "minute after it started healthy) before uploading anything else: until then the updater's recovery "
+        "puts the previous channel's last good release back.",
     ]
 
 

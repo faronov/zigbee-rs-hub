@@ -204,7 +204,7 @@
           "source": "docs/matter-bridge.md"
         }
       },
-      "recovery": "zrh-pr2's ways back (docs/sonoff-zbbridge-pr2.md). Back to zrh-pr2: its app file uploaded through Settings › Firmware keeps Wi-Fi, the network and the devices (remove the hub from the Matter controllers first); the update channel follows the running image (the board id), so neither image is ever offered the other."
+      "recovery": "zrh-pr2's ways back (docs/sonoff-zbbridge-pr2.md). Back to zrh-pr2: its app file uploaded through Settings › Firmware keeps Wi-Fi, the network and the devices (remove the hub from the Matter controllers first); the update channel follows the running image (the board id), so neither image is ever offered the other. After a switch either way, wait until Settings › Firmware shows the new image as last good (its version and board id, once it confirmed itself) before uploading anything else: until then the updater's recovery puts the previous channel's last good release back."
     }
   ]
 }

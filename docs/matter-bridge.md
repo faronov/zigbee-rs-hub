@@ -52,8 +52,17 @@ only the app differs) and their manifest entry
   the same way. The bridge's NVS data (`matter/*`, `matter_stack`) stays
   unused; a later zrh-pr2-matter finds its setup code again.
 
-**Its own update channel.** The hub's update check (Settings › Hub
-firmware, `firmware/status`) and Home Assistant's update entity look up
+**Either way, wait until the new image is the last good release**
+before uploading anything else: Settings › Firmware shows it under "Last
+good" (its version and board id, e.g. `0.6.0
+(sonoff-zbbridge-pr2-matter)`; `firmware/status` `last_good`,
+`last_good_board`) once it has confirmed itself, about a minute after it
+started healthy (the "Rollback" row's trial gone). Until then the
+updater's recovery (a failed trial, quick resets, crashes) puts the
+previous channel's last good release back.
+
+**Its own update channel.** The hub's update check (Settings ›
+Firmware, `firmware/status`) and Home Assistant's update entity look up
 the running image's board id (`firmware/status` `board`) in the release
 manifest, and the updater installs the release of the board id it was
 asked for or last ran (`sb/good`). zrh-pr2-matter reports
@@ -72,14 +81,14 @@ code or QR code: Settings › Matter, console `matter`); the hub opens its
 commissioning window at start while no controller has it, and for 15 min
 after "Open pairing". Because of the test attestation:
 
-- **Home Assistant** (Matter integration with the Matter Server add-on):
-  first turn on the add-on's test-net DCL option: Settings › Add-ons ›
-  Matter Server › Configuration › "Enable test-net DCL usage"
-  (`enable_test_net_dcl: true`), Save, then restart the add-on (not Home
+- **Home Assistant** (Matter integration with the Matter Server app,
+  called an add-on before Home Assistant 2026.2): first turn on its
+  test-net DCL option: Settings › Apps › Matter Server › Configuration,
+  option `enable_test_net_dcl` on, Save, then restart the app (not Home
   Assistant). Without it commissioning fails with "This device uses a
   test/development certificate". Then Settings › Devices & services › Add
   integration › Matter › "No, it's new" and the setup code (or the
-  companion app's QR scan). A Matter Server run outside the add-on needs
+  companion app's QR scan). A Matter Server run outside the app needs
   its own test-net DCL setting. This is the controller the bridge was
   tested with ([On the board](#on-the-board)).
 - **Apple Home:** the QR code or setup code in the Home app; iOS warns

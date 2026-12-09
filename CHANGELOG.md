@@ -65,15 +65,18 @@ install instructions and the list of merged pull requests. A pre-release
   pairing code or QR code (Settings › Matter, console `matter`, API
   `matter/*`); the Matter side resets alone (`matter/reset`). rs-matter
   0.5.1 with test attestation (VID 0xFFF1): not certified, controllers
-  call it uncertified (Home Assistant: turn on the Matter Server add-on's
-  test-net DCL option). About 736 KiB of the app slot; idle, under 1 % of
+  call it uncertified (Home Assistant: turn on the Matter Server app's
+  test-net DCL option, `enable_test_net_dcl`). About 736 KiB of the app slot; idle, under 1 % of
   a core. Released next to `zrh-pr2` as `zrh-pr2-matter-<version>`
   (app and full image, the web flasher's "experimental (Matter, test
   certificates; HA needs test-net DCL)" entry) with its own board id
   `sonoff-zbbridge-pr2-matter`: its own update channel, so neither image
   is ever offered the other; switching either way is an upload of the
-  other image's app file (Settings › Firmware). The release refuses the
-  Matter bridge in any other image. docs/matter-bridge.md.
+  other image's app file (Settings › Firmware), then waiting until the
+  new image shows as "Last good" there (now with its board id,
+  `firmware/status` `last_good_board`) before uploading anything else.
+  The release refuses the Matter bridge in any other image.
+  docs/matter-bridge.md.
 - **The setup access point is a captive portal** (every image with one:
   the lite edition, the AVATTO GW90-TI, the Zigbee Bridge Pro, the Dongle
   Max, the Thread BR board): a phone that joins `zrh-<board>-XXXX` shows
