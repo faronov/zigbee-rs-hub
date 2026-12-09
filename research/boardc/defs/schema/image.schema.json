@@ -1,0 +1,126 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Image",
+  "description": "A release image (`defs/images`): board × edition × layout × resource profile, with its identities.",
+  "type": "object",
+  "required": [
+    "board",
+    "cargo_features",
+    "crate",
+    "edition",
+    "features",
+    "firmware",
+    "id",
+    "layout",
+    "resources",
+    "schema",
+    "sdkconfig",
+    "status",
+    "target_dir"
+  ],
+  "properties": {
+    "board": {
+      "type": "string"
+    },
+    "cargo_features": {
+      "description": "Features passed to cargo (`--features`).",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "crate": {
+      "description": "The crate the image is built from.",
+      "type": "string"
+    },
+    "edition": {
+      "type": "string"
+    },
+    "features": {
+      "description": "The features the image has, as its release manifest lists them (cargo's plus those its crate's defaults and dependencies enable).",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "firmware": {
+      "description": "The app family (`CONFIG_APP_PROJECT_VER` = `<firmware>-<version>`).",
+      "type": "string"
+    },
+    "id": {
+      "description": "The release manifest's board id: the update channel's key. Never renamed.",
+      "type": "string"
+    },
+    "layout": {
+      "type": "string"
+    },
+    "no_default_features": {
+      "default": false,
+      "type": "boolean"
+    },
+    "resources": {
+      "type": "string"
+    },
+    "schema": {
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0.0
+    },
+    "sdkconfig": {
+      "description": "ESP-IDF sdkconfig fragments, in order (later wins).",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "status": {
+      "type": "string"
+    },
+    "target_dir": {
+      "type": "string"
+    },
+    "updater": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/Updater"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "variant": {
+      "default": null,
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "additionalProperties": false,
+  "definitions": {
+    "Updater": {
+      "type": "object",
+      "required": [
+        "crate",
+        "target_dir"
+      ],
+      "properties": {
+        "crate": {
+          "type": "string"
+        },
+        "features": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "target_dir": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

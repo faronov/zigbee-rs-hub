@@ -1,0 +1,66 @@
+#:schema ../../schema/board.schema.json
+# AVATTO GW90-TI: ESP32-D0WDR2-V3 (16 MB), LAN8720 with PoE, CC2652P with
+# Z-Stack. Its in-package 2 MB PSRAM is present but NOT usable: ESP-IDF
+# selects it with GPIO16, which is the radio's reset here.
+# hub_core::profile::AVATTO_GW90.
+schema = 1
+id = "avatto-gw90"
+name = "AVATTO GW90-TI"
+vendor = "avatto"
+model = "GW90-TI"
+status = "untested"
+sources = [
+  "AVATTO-smart/avatto-gw90-firmware src/config.h (LAN8720 at 0, MDC 23, MDIO 18, ETH_CLOCK_GPIO17_OUT, PHY reset GPIO5; radio RX 36, TX 4, reset 16, BSL 32 with NEED_BSL_PIN 15 level 0; button 35; MODE_SWITCH 33; LED_USB 12, LED_PWR 14)",
+  "AVATTO-smart/avatto-gw90-firmware src/main.cpp setup() and initLan() (idle levels, PHY reset before ETH.begin())",
+  "yoziru's fork ARCHITECTURE.md (D0WDR2-V3 from its eFuses, PSRAM left off for the radio's reset line)",
+  "ESP-IDF v5.5.1 esp_psram_impl_quad.c (D0WDR2_V3_PSRAM_CS_IO = 16); the owner's esptool report and stock image headers (DIO, 40 MHz, 16 MB)",
+]
+
+[host]
+chip = "esp32"
+package = "ESP32-D0WDR2-V3"
+console = "uart0"
+flash = { size_mb = 16, mode = "dio", freq_mhz = 40 }
+psram = { size_mb = 2, mode = "quad", in_package = true, usable = false, note = "chip select GPIO16 is the CC2652's reset line: images are built without PSRAM and drive GPIO16 low only with the flash bus idle" }
+layout = "safeboot-16mb"
+
+[ncp]
+chip = "cc2652"
+part = "CC2652P"
+reset = { gpio = 16, active = "low", pulse_ms = 100 }
+loader = { kind = "ti-rom", boot = { gpio = 32, active = "low" }, dio = 15, hold_ms = 200 }
+
+[link]
+host_uart = 1
+host = { tx = 4, rx = 36 }
+line = { baud = 115200, flow = false }
+
+[ethernet]
+kind = "rmii"
+phy = "lan8720"
+mdc = 23
+mdio = 18
+clock = "out-gpio17"
+reset = { gpio = 5, active = "low" }
+phy_addr = 0
+
+[[leds]]
+role = "status"
+gpio = 14
+active = "high"
+colour = "blue"
+
+[button]
+gpio = 35
+active = "low"
+pull = "board"
+
+[uart_mux]
+gpio = 33
+active = "low"
+
+[[present]]
+kind = "led"
+part = "LED_USB (red)"
+pins = [12]
+note = "on the MTDI strap: not driven"

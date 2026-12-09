@@ -1,0 +1,16 @@
+#:schema ../schema/image.schema.json
+# zrh-lite: the lite edition on the zigbee-rs ZRHP NCP (HMG-01 Plus).
+schema = 1
+id = "hmg01-plus"
+firmware = "zrh-lite"
+board = "hmg01-plus"
+edition = "lite"
+resources = "lite"
+layout = "safeboot-lite-4mb"
+crate = "firmware/lite"
+cargo_features = []
+features = ["lite", "zrhp"]
+sdkconfig = ["firmware/gateway/sdkconfig.defaults", "firmware/gateway/sdkconfig.no-psram", "firmware/lite/sdkconfig.defaults"]
+target_dir = "target-lite"
+updater = { crate = "firmware/safeboot", target_dir = "target-safeboot" }
+status = "untested"

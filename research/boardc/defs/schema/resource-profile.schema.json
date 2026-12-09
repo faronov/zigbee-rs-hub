@@ -1,0 +1,43 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ResourceProfile",
+  "description": "A resource profile (`defs/profiles/resources`): a name for one of `hub_core::resources::Resources`' measured constants. The values stay in Rust (measurement-backed); the file only selects one.",
+  "type": "object",
+  "required": [
+    "id",
+    "no_psram_build",
+    "note",
+    "rust",
+    "schema"
+  ],
+  "properties": {
+    "id": {
+      "type": "string"
+    },
+    "no_psram_build": {
+      "description": "The image must be built without PSRAM support.",
+      "type": "boolean"
+    },
+    "note": {
+      "type": "string"
+    },
+    "rust": {
+      "description": "`Resources::<rust>`.",
+      "type": "string"
+    },
+    "schema": {
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0.0
+    },
+    "stack_gate": {
+      "description": "`tools/check-gateway-stacks.sh`' profile argument, where it has one.",
+      "default": null,
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "additionalProperties": false
+}

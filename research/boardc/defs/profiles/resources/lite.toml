@@ -1,0 +1,9 @@
+#:schema ../../schema/resource-profile.schema.json
+# A name for hub_core::resources::Resources::LITE (crates/hub-core/src/resources.rs):
+# the values stay there, measured (docs/no-psram.md, docs/lite-edition.md).
+schema = 1
+id = "lite"
+rust = "LITE"
+stack_gate = "lite"
+no_psram_build = true
+note = "The lite edition with the ZRHP backend (zrh-lite): 25 devices on Ethernet, measured."

@@ -1,0 +1,9 @@
+#:schema ../../schema/resource-profile.schema.json
+# A name for hub_core::resources::Resources::LITE_ZNP (crates/hub-core/src/resources.rs):
+# the values stay there, measured (docs/no-psram.md, docs/lite-edition.md).
+schema = 1
+id = "lite-znp"
+rust = "LITE_ZNP"
+stack_gate = "lite"
+no_psram_build = true
+note = "The lite edition's ZNP images (zrh-lite-znp, zrh-gw90): 33 devices, measured; zrh-zbbp selects it only when its PSRAM is missing."

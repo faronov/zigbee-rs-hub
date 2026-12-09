@@ -1,0 +1,86 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Edition",
+  "description": "An edition (`defs/profiles/editions`): firmware features independent of the board.",
+  "type": "object",
+  "required": [
+    "id",
+    "requires",
+    "schema",
+    "title"
+  ],
+  "properties": {
+    "features": {
+      "description": "Cargo features every image of the edition has.",
+      "default": [],
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "id": {
+      "type": "string"
+    },
+    "requires": {
+      "$ref": "#/definitions/Requires"
+    },
+    "schema": {
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0.0
+    },
+    "sdkconfig": {
+      "description": "sdkconfig fragments it adds last.",
+      "default": [],
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "title": {
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "definitions": {
+    "Need": {
+      "type": "string",
+      "enum": [
+        "required",
+        "forbidden",
+        "any"
+      ]
+    },
+    "Requires": {
+      "type": "object",
+      "required": [
+        "psram"
+      ],
+      "properties": {
+        "host_chips": {
+          "description": "Host chips it runs on (empty: any).",
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "min_flash_mb": {
+          "default": 0,
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        },
+        "psram": {
+          "description": "`required`, `forbidden` or `any` usable PSRAM.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Need"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

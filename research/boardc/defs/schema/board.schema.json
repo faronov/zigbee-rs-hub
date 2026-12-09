@@ -1,0 +1,1116 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Board",
+  "description": "One physical board (`defs/boards/<vendor>/<board>.toml`): what is on it and how it is wired. No firmware policy (editions, memory budgets, release channels): those are images (`defs/images`).",
+  "type": "object",
+  "required": [
+    "host",
+    "id",
+    "link",
+    "model",
+    "name",
+    "ncp",
+    "schema",
+    "sources",
+    "status",
+    "vendor"
+  ],
+  "properties": {
+    "button": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/Button"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "buzzer": {
+      "description": "A buzzer, held at its inactive level.",
+      "anyOf": [
+        {
+          "$ref": "#/definitions/Out"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "ethernet": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/Ethernet"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "host": {
+      "$ref": "#/definitions/Host"
+    },
+    "id": {
+      "description": "Hardware id: stable, lower case. The hub's host name and setup access point (`zrh-<id>-xxxx`) derive from it: never renamed.",
+      "type": "string"
+    },
+    "leds": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/Led"
+      }
+    },
+    "link": {
+      "description": "The host ↔ NCP UART.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/Link"
+        }
+      ]
+    },
+    "model": {
+      "type": "string"
+    },
+    "name": {
+      "description": "Display name (` (untested)` is added for untested boards).",
+      "type": "string"
+    },
+    "ncp": {
+      "$ref": "#/definitions/Ncp"
+    },
+    "present": {
+      "description": "Hardware on the board that no firmware drives (yet): its pins are checked against the driven ones, never configured.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/Present"
+      }
+    },
+    "pta": {
+      "description": "Packet traffic arbitration lines between host Wi-Fi and the NCP.",
+      "anyOf": [
+        {
+          "$ref": "#/definitions/Pta"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "revisions": {
+      "description": "PCB revisions this file describes (`[\"V1.1\"]`; empty: unknown).",
+      "default": [],
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "schema": {
+      "description": "Schema version of this file (1).",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0.0
+    },
+    "sources": {
+      "description": "Where every pin comes from.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "status": {
+      "description": "How far the wiring is proven.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/Status"
+        }
+      ]
+    },
+    "uart_mux": {
+      "description": "A switch connecting the NCP UART to the host (asserted) or to the board's USB bridge.",
+      "anyOf": [
+        {
+          "$ref": "#/definitions/Out"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "variants": {
+      "description": "Module variants of the board (flash / PSRAM); `host` is the default.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/Variant"
+      }
+    },
+    "vendor": {
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "definitions": {
+    "Button": {
+      "type": "object",
+      "required": [
+        "active",
+        "gpio",
+        "pull"
+      ],
+      "properties": {
+        "active": {
+          "$ref": "#/definitions/Level"
+        },
+        "gpio": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0.0
+        },
+        "pull": {
+          "$ref": "#/definitions/Pull"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Console": {
+      "type": "string",
+      "enum": [
+        "uart0",
+        "tinyusb-cdc"
+      ]
+    },
+    "Drive": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "push-pull"
+          ]
+        },
+        {
+          "description": "Drives only the active (low) level, floats otherwise.",
+          "type": "string",
+          "enum": [
+            "open-drain"
+          ]
+        }
+      ]
+    },
+    "Ethernet": {
+      "oneOf": [
+        {
+          "description": "The classic ESP32's EMAC with an RMII PHY.",
+          "type": "object",
+          "required": [
+            "clock",
+            "kind",
+            "mdc",
+            "mdio",
+            "phy",
+            "phy_addr"
+          ],
+          "properties": {
+            "clock": {
+              "$ref": "#/definitions/RmiiClock"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "rmii"
+              ]
+            },
+            "mdc": {
+              "type": "integer",
+              "format": "uint8",
+              "minimum": 0.0
+            },
+            "mdio": {
+              "type": "integer",
+              "format": "uint8",
+              "minimum": 0.0
+            },
+            "phy": {
+              "$ref": "#/definitions/Phy"
+            },
+            "phy_addr": {
+              "type": "integer",
+              "format": "uint8",
+              "minimum": 0.0
+            },
+            "power": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/Out"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "reset": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/Out"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "description": "A W5500 on SPI (pins checked; no firmware drives it yet).",
+          "type": "object",
+          "required": [
+            "cs",
+            "int",
+            "kind",
+            "miso",
+            "mosi",
+            "reset",
+            "sclk"
+          ],
+          "properties": {
+            "cs": {
+              "type": "integer",
+              "format": "uint8",
+              "minimum": 0.0
+            },
+            "int": {
+              "type": "integer",
+              "format": "uint8",
+              "minimum": 0.0
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "w5500-spi"
+              ]
+            },
+            "miso": {
+              "type": "integer",
+              "format": "uint8",
+              "minimum": 0.0
+            },
+            "mosi": {
+              "type": "integer",
+              "format": "uint8",
+              "minimum": 0.0
+            },
+            "reset": {
+              "type": "integer",
+              "format": "uint8",
+              "minimum": 0.0
+            },
+            "sclk": {
+              "type": "integer",
+              "format": "uint8",
+              "minimum": 0.0
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Flash": {
+      "type": "object",
+      "required": [
+        "freq_mhz",
+        "mode",
+        "size_mb"
+      ],
+      "properties": {
+        "freq_mhz": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        },
+        "mode": {
+          "$ref": "#/definitions/FlashMode"
+        },
+        "size_mb": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        }
+      },
+      "additionalProperties": false
+    },
+    "FlashMode": {
+      "type": "string",
+      "enum": [
+        "qio",
+        "qout",
+        "dio",
+        "dout"
+      ]
+    },
+    "Host": {
+      "type": "object",
+      "required": [
+        "chip",
+        "console",
+        "flash",
+        "layout"
+      ],
+      "properties": {
+        "chip": {
+          "description": "A chip of `defs/chips` with the `host` role.",
+          "type": "string"
+        },
+        "console": {
+          "$ref": "#/definitions/Console"
+        },
+        "flash": {
+          "$ref": "#/definitions/Flash"
+        },
+        "layout": {
+          "description": "The partition layout (`defs/layouts`) of the board's images.",
+          "type": "string"
+        },
+        "package": {
+          "description": "Package or module (`ESP32-D0WDR2-V3`).",
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "psram": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Psram"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Led": {
+      "type": "object",
+      "required": [
+        "active",
+        "gpio",
+        "role"
+      ],
+      "properties": {
+        "active": {
+          "$ref": "#/definitions/Level"
+        },
+        "colour": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "gpio": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0.0
+        },
+        "role": {
+          "$ref": "#/definitions/LedRole"
+        }
+      },
+      "additionalProperties": false
+    },
+    "LedRole": {
+      "type": "string",
+      "enum": [
+        "status",
+        "network",
+        "zigbee",
+        "red",
+        "green",
+        "blue"
+      ]
+    },
+    "Level": {
+      "type": "string",
+      "enum": [
+        "high",
+        "low"
+      ]
+    },
+    "Line": {
+      "type": "object",
+      "required": [
+        "baud",
+        "flow"
+      ],
+      "properties": {
+        "baud": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        },
+        "flow": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Link": {
+      "type": "object",
+      "required": [
+        "host",
+        "host_uart",
+        "line"
+      ],
+      "properties": {
+        "boost": {
+          "description": "Rate `SYS_SET_UART` moves a session to.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Line"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fallback": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Line"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "host": {
+          "description": "Host side: TX → NCP RX, RX ← NCP TX, RTS → NCP CTS, CTS ← NCP RTS.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/UartPins"
+            }
+          ]
+        },
+        "host_uart": {
+          "description": "Host UART peripheral.",
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0.0
+        },
+        "line": {
+          "description": "First line setting (depends on the NCP firmware; see the RFC, §5.3).",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Line"
+            }
+          ]
+        },
+        "ncp": {
+          "description": "The NCP side of the same lines (pin names of the NCP chip).",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/NcpUartPins"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Loader": {
+      "description": "How the host puts the NCP into its serial loader.",
+      "oneOf": [
+        {
+          "description": "ESP ROM loader: `boot` held across the reset release.",
+          "type": "object",
+          "required": [
+            "boot",
+            "hold_ms",
+            "kind"
+          ],
+          "properties": {
+            "boot": {
+              "$ref": "#/definitions/Out"
+            },
+            "hold_ms": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0.0
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "esp-rom"
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "description": "Silicon Labs Gecko bootloader (UART XMODEM).",
+          "type": "object",
+          "required": [
+            "baud",
+            "boot",
+            "kind",
+            "release_ms",
+            "setup_ms"
+          ],
+          "properties": {
+            "baud": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0.0
+            },
+            "boot": {
+              "$ref": "#/definitions/Out"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "gecko-uart"
+              ]
+            },
+            "release_ms": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0.0
+            },
+            "setup_ms": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0.0
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "description": "TI CC13xx/CC26xx ROM bootloader backdoor on `dio`.",
+          "type": "object",
+          "required": [
+            "boot",
+            "dio",
+            "hold_ms",
+            "kind"
+          ],
+          "properties": {
+            "boot": {
+              "$ref": "#/definitions/Out"
+            },
+            "dio": {
+              "type": "integer",
+              "format": "uint8",
+              "minimum": 0.0
+            },
+            "hold_ms": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0.0
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "ti-rom"
+              ]
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Ncp": {
+      "type": "object",
+      "required": [
+        "chip",
+        "loader",
+        "reset"
+      ],
+      "properties": {
+        "chip": {
+          "description": "A chip of `defs/chips` with the `ncp` role.",
+          "type": "string"
+        },
+        "firmware_targets": {
+          "description": "zigbee-rs NCP release board ids that fit this radio as wired.",
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "flash_mb": {
+          "default": null,
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0.0
+        },
+        "loader": {
+          "$ref": "#/definitions/Loader"
+        },
+        "part": {
+          "description": "Module or exact part (`RF-BM-2652P4I`, `EFR32MG24A420F1536IM48`).",
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reset": {
+          "$ref": "#/definitions/Reset"
+        }
+      },
+      "additionalProperties": false
+    },
+    "NcpUartPins": {
+      "type": "object",
+      "required": [
+        "rx",
+        "tx",
+        "uart"
+      ],
+      "properties": {
+        "cts": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rts": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rx": {
+          "type": "string"
+        },
+        "tx": {
+          "type": "string"
+        },
+        "uart": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0.0
+        }
+      },
+      "additionalProperties": false
+    },
+    "Out": {
+      "description": "A host output.",
+      "type": "object",
+      "required": [
+        "active",
+        "gpio"
+      ],
+      "properties": {
+        "active": {
+          "$ref": "#/definitions/Level"
+        },
+        "drive": {
+          "$ref": "#/definitions/Drive"
+        },
+        "gpio": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0.0
+        }
+      },
+      "additionalProperties": false
+    },
+    "Phy": {
+      "type": "string",
+      "enum": [
+        "ip101",
+        "lan8720"
+      ]
+    },
+    "Present": {
+      "type": "object",
+      "required": [
+        "kind",
+        "pins"
+      ],
+      "properties": {
+        "address": {
+          "default": null,
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "minimum": 0.0
+        },
+        "bus": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "description": "`rtc`, `led`, `button`, `test-pad`, ...",
+          "type": "string"
+        },
+        "note": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "part": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pins": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint8",
+            "minimum": 0.0
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "Psram": {
+      "description": "PSRAM physically present. `usable = false` records PSRAM the firmware must not enable (its chip select is wired to something else).",
+      "type": "object",
+      "required": [
+        "mode",
+        "size_mb",
+        "usable"
+      ],
+      "properties": {
+        "in_package": {
+          "description": "In the chip's package (its chip select is the chip's `in_package_psram_cs`).",
+          "default": false,
+          "type": "boolean"
+        },
+        "mode": {
+          "$ref": "#/definitions/PsramMode"
+        },
+        "note": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pins": {
+          "description": "A separate PSRAM chip's chip select and clock, where not ESP-IDF's defaults (`CONFIG_D0WD_PSRAM_CS_IO`, `CONFIG_D0WD_PSRAM_CLK_IO`).",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/PsramPins"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "size_mb": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        },
+        "usable": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "PsramMode": {
+      "type": "string",
+      "enum": [
+        "quad",
+        "octal"
+      ]
+    },
+    "PsramPins": {
+      "type": "object",
+      "required": [
+        "clk",
+        "cs"
+      ],
+      "properties": {
+        "clk": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0.0
+        },
+        "cs": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0.0
+        }
+      },
+      "additionalProperties": false
+    },
+    "Pta": {
+      "type": "object",
+      "required": [
+        "host",
+        "state"
+      ],
+      "properties": {
+        "host": {
+          "$ref": "#/definitions/PtaPins"
+        },
+        "ncp": {
+          "description": "The NCP side (pin names).",
+          "default": null,
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 4,
+          "minItems": 4
+        },
+        "state": {
+          "$ref": "#/definitions/PtaState"
+        }
+      },
+      "additionalProperties": false
+    },
+    "PtaPins": {
+      "type": "object",
+      "required": [
+        "grant",
+        "priority",
+        "request",
+        "tx_line"
+      ],
+      "properties": {
+        "grant": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0.0
+        },
+        "priority": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0.0
+        },
+        "request": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0.0
+        },
+        "tx_line": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0.0
+        }
+      },
+      "additionalProperties": false
+    },
+    "PtaState": {
+      "oneOf": [
+        {
+          "description": "Declared usable (`BoardProfile::pta`); no firmware enables PTA yet.",
+          "type": "string",
+          "enum": [
+            "declared"
+          ]
+        },
+        {
+          "description": "Wired, never tried.",
+          "type": "string",
+          "enum": [
+            "untried"
+          ]
+        }
+      ]
+    },
+    "Pull": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "none"
+          ]
+        },
+        {
+          "description": "The chip's internal pull-up.",
+          "type": "string",
+          "enum": [
+            "internal-up"
+          ]
+        },
+        {
+          "description": "A resistor on the board.",
+          "type": "string",
+          "enum": [
+            "board"
+          ]
+        }
+      ]
+    },
+    "Reset": {
+      "description": "The NCP reset line (asserted = in reset).",
+      "type": "object",
+      "required": [
+        "active",
+        "gpio",
+        "pulse_ms"
+      ],
+      "properties": {
+        "active": {
+          "$ref": "#/definitions/Level"
+        },
+        "drive": {
+          "$ref": "#/definitions/Drive"
+        },
+        "gpio": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0.0
+        },
+        "pulse_ms": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        }
+      },
+      "additionalProperties": false
+    },
+    "RmiiClock": {
+      "oneOf": [
+        {
+          "description": "From the board's oscillator into GPIO0.",
+          "type": "string",
+          "enum": [
+            "in-gpio0"
+          ]
+        },
+        {
+          "description": "From the ESP32's APLL out on GPIO17.",
+          "type": "string",
+          "enum": [
+            "out-gpio17"
+          ]
+        }
+      ]
+    },
+    "Status": {
+      "oneOf": [
+        {
+          "description": "The release's hardware checklist passed on a unit.",
+          "type": "string",
+          "enum": [
+            "hil-qualified"
+          ]
+        },
+        {
+          "description": "A unit runs the hub (pins confirmed on it), no full checklist.",
+          "type": "string",
+          "enum": [
+            "field-tested"
+          ]
+        },
+        {
+          "description": "Bring-up on a unit; parts confirmed, the rest pending.",
+          "type": "string",
+          "enum": [
+            "bring-up"
+          ]
+        },
+        {
+          "description": "Pins from vendor sources only; no unit has run the hub.",
+          "type": "string",
+          "enum": [
+            "untested"
+          ]
+        }
+      ]
+    },
+    "UartPins": {
+      "type": "object",
+      "required": [
+        "rx",
+        "tx"
+      ],
+      "properties": {
+        "cts": {
+          "default": null,
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "minimum": 0.0
+        },
+        "rts": {
+          "default": null,
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "minimum": 0.0
+        },
+        "rx": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0.0
+        },
+        "tx": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0.0
+        }
+      },
+      "additionalProperties": false
+    },
+    "Variant": {
+      "type": "object",
+      "required": [
+        "flash_mb",
+        "id",
+        "layout",
+        "title"
+      ],
+      "properties": {
+        "flash_mb": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        },
+        "id": {
+          "type": "string"
+        },
+        "layout": {
+          "type": "string"
+        },
+        "psram": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Psram"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

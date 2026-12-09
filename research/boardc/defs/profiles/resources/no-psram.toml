@@ -1,0 +1,9 @@
+#:schema ../../schema/resource-profile.schema.json
+# A name for hub_core::resources::Resources::NO_PSRAM (crates/hub-core/src/resources.rs):
+# the values stay there, measured (docs/no-psram.md, docs/lite-edition.md).
+schema = 1
+id = "no-psram"
+rust = "NO_PSRAM"
+stack_gate = "no-psram"
+no_psram_build = true
+note = "Classic ESP32 without PSRAM, full edition (zrh-slzb06): everything in ~290 KiB of internal heap."

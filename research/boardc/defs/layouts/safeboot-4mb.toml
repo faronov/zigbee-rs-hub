@@ -1,0 +1,42 @@
+#:schema ../schema/layout.schema.json
+schema = 1
+id = "safeboot-4mb"
+title = "S3 safeboot layout, 4 MB: updater 832 KiB, app 2 944 KiB, hubdata 256 KiB"
+flash_mb = 4
+profile_layout = "Safeboot4"
+csv = ["firmware/hub/partitions-4mb.csv"]
+
+[[partitions]]
+name = "nvs"
+type = "data"
+subtype = "nvs"
+offset = 0x9000
+size = 0x5000
+
+[[partitions]]
+name = "otadata"
+type = "data"
+subtype = "ota"
+offset = 0xE000
+size = 0x2000
+
+[[partitions]]
+name = "safeboot"
+type = "app"
+subtype = "factory"
+offset = 0x10000
+size = 0xD0000
+
+[[partitions]]
+name = "app"
+type = "app"
+subtype = "ota_0"
+offset = 0xE0000
+size = 0x2E0000
+
+[[partitions]]
+name = "hubdata"
+type = "data"
+subtype = "0x40"
+offset = 0x3C0000
+size = 0x40000

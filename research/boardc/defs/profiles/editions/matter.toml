@@ -1,0 +1,13 @@
+#:schema ../../schema/edition.schema.json
+# The full edition with the experimental Matter bridge (crates/hub-matter;
+# zrh-pr2-matter): its own release board id, so its own update channel.
+schema = 1
+id = "matter"
+title = "Full edition with the Matter bridge (experimental)"
+features = ["mqtt", "advanced", "ota-store", "catalog-fetch", "matter-bridge"]
+sdkconfig = ["firmware/hub/sdkconfig.matter"]
+
+[requires]
+host_chips = ["esp32s3"]
+psram = "required"
+min_flash_mb = 16
