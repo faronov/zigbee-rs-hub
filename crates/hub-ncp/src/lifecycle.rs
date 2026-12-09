@@ -613,7 +613,10 @@ impl Hub {
         drop((late, pump));
     }
 
-    /// One driver event; `false` once the driver stopped.
+    /// One driver event; `false` once the driver stopped. Out of line:
+    /// tools/zrhp-stacks.sh anchors the subscribers' call (the pump's
+    /// inbox) on it.
+    #[inline(never)]
     fn on_driver_event(&self, ev: DriverEvent) -> bool {
         match ev {
             DriverEvent::SessionUp(session) => {
