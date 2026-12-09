@@ -79,8 +79,54 @@ NVM3. The hub starts on it if it does, but it does not read Tasmota's
 device list (in the EEPROM): devices then show up as they talk, or pair
 them again.
 
-The hub can flash the radio from its own web UI too, once installed
-(Settings › Zigbee radio firmware; a separate change, see its notes).
+The hub can flash the radio from its own web UI too, once installed:
+[the radio's firmware from the hub](#the-radios-firmware-from-the-hub).
+That is also the way when Tasmota is already gone.
+
+## The radio's firmware from the hub
+
+**Untested on hardware**: the two passes and the transfer run against
+`hub_core::gecko`'s simulated Gecko bootloader only.
+
+In the web UI open Settings › **Zigbee radio firmware** (EFR32MG21),
+choose the `.ota` (or `.gbl`) file and click **Upload**. The hub has no
+room to store the file, so it goes up twice:
+
+1. **Checked, nothing written.** The hub reads the whole file through its
+   GBL validator. It must be a sealed image: the header says encrypted
+   and signed, then one encryption init, encrypted data whose lengths add
+   up to the init's, one signature, the end tag with the file's CRC-32.
+   That is exactly the layout of CoolKit's files and of Tasmota's
+   `ncp-uart-sw_6.7.8`. Anything else is refused before the radio is
+   touched: a plain GBL, a zigbee-rs NCP, a bootloader upgrade, a
+   truncated file or a file with extra records. The hub keeps the CRC-32 of
+   every 4 KiB block. The page then asks whether to write it.
+2. **Written while it uploads again.** The hub first backs up the network
+   the radio holds and keeps it, as a TI radio's update does. A radio
+   that does not answer the hub, for example one still on EmberZNet 6.x,
+   gives no backup: the page then asks to go on without one. The hub then
+   resets the radio into its Gecko bootloader (GPIO12 low across a GPIO13
+   pulse) and takes its menu. If that fails, the radio is reset into its
+   old firmware and nothing was written. Then the page uploads the file
+   again, and each 4 KiB block goes to the bootloader over XMODEM only once
+   it is complete and equal to the checked one. A different file stops
+   before its first different block reaches the radio. The bootloader
+   decrypts the image and checks CoolKit's signature itself. Then the
+   hub starts the new firmware and restarts on it.
+
+EmberZNet keeps its network in the radio's NVM3 across such an update, so
+the hub normally finds it running. The kept backup goes onto the radio
+only if the new firmware has no network (Settings › Zigbee radio firmware
+shows the restore). Keep the page open and the power on: about 30 s for
+the check, about a minute for the write.
+
+**If it fails during the write** (the page closed, a block that differs,
+an image the bootloader refuses, a power cut), the radio waits in its
+bootloader without an application, and the hub says so. Upload the file
+again: the next attempt enters the bootloader the same way and cancels a
+transfer still waiting. The bootloader itself is never written. The
+console's `ncp update` prints the last update, and in a bring-up boot
+`ncp bootloader` prints the bootloader's menu.
 
 ## Board profile
 
@@ -228,7 +274,9 @@ is private, so never share it. It is the way back for the ESP32.
 ## 2. The radio
 
 EmberZNet 7.4.5 through Tasmota, as in
-[the radio first](#the-radio-first-emberznet-74-or-newer).
+[the radio first](#the-radio-first-emberznet-74-or-newer). Or install the
+hub first and flash it from the hub's web UI:
+[the radio's firmware from the hub](#the-radios-firmware-from-the-hub).
 
 ## 3. Install
 
@@ -355,7 +403,8 @@ page, or keep 7.4.5 for ZHA or Zigbee2MQTT over Tasmota's TCP bridge.
   ESPHome configuration, not from a unit running the hub.
 - **The radio's firmware comes from CoolKit only** (signed and
   encrypted). EmberZNet 6.x (EZSP 8) is refused, and no zigbee-rs NCP can
-  run on this module without an SWD probe.
+  run on this module without an SWD probe. Flashing it from the hub is
+  untested on hardware.
 - **No PSRAM**: the lite limits (33 devices; joining stops below 48 KiB
   free). Ethernet or Wi-Fi one at a time, no MQTT bridge, no TLS in the
   hub.

@@ -33,6 +33,10 @@
 # - the HTTP server's task (`httpd`, the profile's `http_stack`): the web
 #   UI, the WebSocket API's frames, the setup access point's page and its
 #   POSTs, which any host on the LAN may send without a token;
+# - the EFR32 radio's streamed flasher (`radio-flash`,
+#   `geckoflash::JOB_STACK`, zrh-gw03), when the image links it: the
+#   network backup's API call, the Gecko bootloader's menu and the
+#   XMODEM transfer;
 # - the NCP UART's event task (`ncp-uart-ev`, `zrh_gateway::uart::init`:
 #   2 KiB in the lite images, 3 KiB in the others; checked at 2 KiB): it
 #   counts the driver's line errors and rings the ZRHP driver's bell;
@@ -62,6 +66,7 @@ start=$(sed -n 's/^pub const START_STACK: usize = \([0-9]*\) \* 1024;$/\1/p' "$h
 net=$(sed -n 's/^pub const NET_STACK: usize = \([0-9]*\) \* 1024;$/\1/p' "$here/../firmware/gateway/src/net.rs")
 znp=$(sed -n 's/^pub const ZNP_WORKER_STACK: usize = \([0-9]*\) \* 1024;$/\1/p' "$here/../firmware/gateway/src/hub.rs")
 ezsp=$(sed -n 's/^ *worker_stack: \([0-9]*\) \* 1024,$/\1/p' "$here/../crates/hub-ezsp/src/coord/mod.rs")
+gecko=$(sed -n 's/^pub const JOB_STACK: usize = \([0-9]*\) \* 1024;$/\1/p' "$here/../firmware/gateway/src/geckoflash.rs")
 if [ "$profile" = lite ]; then
   ezsp=$(sed -n 's/^pub const LITE_EZSP_WORKER_STACK: usize = \([0-9]*\) \* 1024;$/\1/p' "$here/../firmware/gateway/src/hub.rs")
 fi
@@ -131,6 +136,7 @@ python3 "$here/stack-check.py" "$1" "$2" "${@:4}" ${zrhp_args[@]+"${zrhp_args[@]
   --task "ncp-uart-ev=2048:zrh_gateway::uart::count_events" \
   --task-if "$znp_in" "znp-worker=$((znp * 1024))/4096:hub_znp::coord::worker::Worker<T,C>::run" \
   --task-if "$ezsp_in" "ezsp-worker=$((ezsp * 1024))/4096:hub_ezsp::coord::worker::Worker<T,C>::run" \
+  --task-if "zrh_gateway::geckoflash::job_thread" "radio-flash=$((gecko * 1024))/4096:zrh_gateway::geckoflash::job_thread" \
   --recursions "$here/stack-recursion.txt" \
   --edges "$here/stack-edges.txt" \
   --dyn-if "$ezsp_in" \

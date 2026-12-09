@@ -20,6 +20,16 @@ install instructions and the list of merged pull requests. A pre-release
   The release lists it with manual steps (no USB bridge: an adapter on the
   debug pads) and as untested. The radio needs CoolKit's signed EmberZNet
   7.4.5 first, flashed through Tasmota; EmberZNet 6.x (EZSP 8) is refused.
+- **The ZB-GW03's radio flashed from the hub (untested on hardware).** In
+  Settings › Zigbee radio firmware, choose CoolKit's signed `.ota` file
+  (EmberZNet 7.4.5). The file goes up twice: the hub checks it whole
+  first (a sealed GBL only: encrypted, signed, nothing else in it) without
+  touching the radio. Then it writes it through the radio's Gecko
+  bootloader while the file uploads again, each 4 KiB block only once it
+  matches the checked file. The hub backs up the network first. A failed
+  write leaves the radio in its bootloader, ready for the next upload.
+  This also works when the radio still runs EmberZNet 6.x, which the hub
+  cannot talk to (there is then no backup to make).
 - **Board pages lead with the button for the API token.** Click
   *Get the token with the hub's button*, then hold the hub's button
   3–10 s. The serial console's `token` is the fallback.

@@ -1363,7 +1363,9 @@ jobs:
                    'hub_znp::' 'zrh_gateway::ncp::' 'zrh_gateway::files::' 'zrh_gateway::bsl::' 'zrh_gateway::tiflash::'; do
             if grep -q "$s" <<<"$syms"; then echo "$s linked into zrh-gw03"; exit 1; fi
           done
-          for s in 'hub_ezsp::' 'EzspCoordinator as hub_coord::coord::Coordinator'; do
+          # The EFR32's streamed flasher (geckoflash: the sealed-GBL check and the Gecko bootloader's transfer).
+          for s in 'hub_ezsp::' 'EzspCoordinator as hub_coord::coord::Coordinator' 'zrh_gateway::geckoflash::job_thread' \
+                   'hub_core::gecko::stream::Ledger'; do
             grep -q "$s" <<<"$syms" || { echo "zrh-gw03 has no $s"; exit 1; }
           done
           tools/make-partition-table.sh firmware/lite/partitions-safeboot.csv target/partitions-gw03.bin 4MB

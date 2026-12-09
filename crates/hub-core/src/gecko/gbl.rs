@@ -19,7 +19,7 @@
 //! | `0xFD0505FD`, `0xFD0707FD` | program, LZ4 / LZMA compressed | refused (size unknown before decompression; the stock bootloader may lack the decompressor) |
 //! | `0xF50909F5` | bootloader upgrade | refused: the hub never replaces the bootloader |
 //! | `0x5EA617EB` | Secure Engine upgrade | refused |
-//! | `0xFB0505FB`, `0xFA0606FA`, `0xF90707F9` | encryption header, init, data | refused |
+//! | `0xFB0505FB`, `0xFA0606FA`, `0xF90707F9` | encryption header, init, data | refused ([`Policy::sealed`]: init and data required) |
 //! | `0xF30B0BF3`, `0xF70A0AF7` | ECDSA certificate, signature | accepted, noted ([`GblInfo::signed`]): a bootloader without the signing key refuses the image |
 //! | `0xFC0404FC` | end: `u32 crc32` | last; only `0xFF` padding may follow |
 //!
@@ -34,6 +34,21 @@
 //! writes data only, e.g. zigbee-rs `efr32mg24-nv-clear.gbl` (`0xFF` over
 //! the NV journals) or Nerivec's NVM3 clears; the application already on
 //! the chip stays and boots after it.
+//!
+//! **Sealed images** ([`Policy::sealed`]): a bootloader that takes only
+//! images its vendor signed and encrypted (CoolKit's SM-011 module, an
+//! EFR32MG21 with Gecko Bootloader 1.9.1, on the eWeLink ZB-GW03) gets
+//! nothing else. The hub cannot look inside such an image; it checks its
+//! structure, exactly as CoolKit's published images
+//! (xsp1989/zigbeeFirmware `ZigbeeBridge_SM-011-signed`) and Tasmota's
+//! `ncp-uart-sw_6.7.8_115200.ota` have it: the header with the type
+//! encrypted and signed (`0x0101`), one encryption init (16 bytes: the
+//! encrypted length and the nonce), one or more encrypted data records
+//! whose lengths add up to the init's, one ECDSA P-256 signature
+//! (64 bytes), the end tag with its CRC-32. Any other tag (a plain
+//! program record, a bootloader upgrade, metadata, a certificate) or
+//! order refuses it. The bootloader decrypts the image and verifies its
+//! signature itself.
 
 use core::fmt;
 
@@ -104,6 +119,10 @@ pub struct Policy {
     pub zrhp_app_end: u32,
     /// Largest file accepted (the store it is uploaded into).
     pub max_file: u32,
+    /// Only a vendor-signed, encrypted image of the sealed layout (module
+    /// docs); no plain image. The address fields are not used then (the
+    /// program records are encrypted).
+    pub sealed: bool,
 }
 
 impl Policy {
@@ -117,6 +136,20 @@ impl Policy {
             flash_end: 0x0818_0000,
             zrhp_app_end: 0x0815_8000,
             max_file,
+            sealed: false,
+        }
+    }
+
+    /// An EFR32 whose Gecko bootloader takes vendor-sealed images only
+    /// (the ZB-GW03's SM-011, EFR32MG21A020F768IM32 with 768 KiB of flash):
+    /// files up to `max_file`.
+    pub const fn sealed(max_file: u32) -> Policy {
+        Policy {
+            app_start: 0,
+            flash_end: 0,
+            zrhp_app_end: 0,
+            max_file,
+            sealed: true,
         }
     }
 }
@@ -227,6 +260,10 @@ pub struct GblInfo {
     pub prog_end: u32,
     /// Signature or certificate tags, or the signed type bit.
     pub signed: bool,
+    /// Encrypted (a sealed image): its program records are not seen.
+    pub encrypted: bool,
+    /// Bytes of encrypted data records (a sealed image).
+    pub enc_bytes: u32,
     /// A version dependency tag.
     pub version_dependency: bool,
     /// Metadata records.
@@ -270,6 +307,12 @@ pub enum GblError {
     SeUpgrade,
     /// A tag this parser does not know.
     UnknownTag(u32),
+    /// A plain image where only a vendor-sealed one is taken
+    /// ([`Policy::sealed`]).
+    NotSealed,
+    /// A sealed image's tag out of the sealed layout (its tag, or 0 for a
+    /// count that does not add up).
+    SealedLayout(u32),
     /// A tag with an impossible length.
     BadLength {
         /// The tag.
@@ -329,6 +372,7 @@ impl GblError {
             | GblError::UnknownTag(_)
             | GblError::BadLength { .. } => "not_gbl",
             GblError::Encrypted => "encrypted",
+            GblError::NotSealed | GblError::SealedLayout(_) => "not_sealed",
             GblError::Compressed => "compressed",
             GblError::BootloaderUpgrade | GblError::SeUpgrade => "bootloader_upgrade",
             GblError::DuplicateApplication | GblError::NotZigbee(_) | GblError::NoProgram => {
@@ -367,6 +411,18 @@ impl fmt::Display for GblError {
                 write!(f, "the GBL upgrades the Secure Engine firmware: refused")
             }
             GblError::UnknownTag(t) => write!(f, "unknown GBL tag 0x{t:08X}"),
+            GblError::NotSealed => write!(
+                f,
+                "a plain GBL: this radio's bootloader takes only images its vendor signed and encrypted"
+            ),
+            GblError::SealedLayout(0) => write!(
+                f,
+                "a sealed GBL whose encrypted records do not add up to its encryption init's length"
+            ),
+            GblError::SealedLayout(t) => write!(
+                f,
+                "tag 0x{t:08X} out of a sealed GBL's layout (header, encryption init, encrypted data, signature, end)"
+            ),
             GblError::BadLength { tag, len } => {
                 write!(f, "GBL tag 0x{tag:08X} with an impossible length {len}")
             }
@@ -488,6 +544,10 @@ pub struct GblParser {
     tags: u32,
     padding: u32,
     info: GblInfo,
+    /// A sealed image: the encryption init's length of the data to come,
+    /// and the last tag seen.
+    enc_expect: Option<u32>,
+    last_tag: u32,
     error: Option<GblError>,
 }
 
@@ -517,10 +577,14 @@ impl GblParser {
                 prog_start: u32::MAX,
                 prog_end: 0,
                 signed: false,
+                encrypted: false,
+                enc_bytes: 0,
                 version_dependency: false,
                 metadata: 0,
                 zrhp: None,
             },
+            enc_expect: None,
+            last_tag: 0,
             error: None,
         }
     }
@@ -604,6 +668,9 @@ impl GblParser {
         if self.tags == 1 && tag != TAG_HEADER {
             return Err(GblError::NotGbl);
         }
+        if self.policy.sealed && tag != TAG_HEADER {
+            return self.sealed_tag_start(tag, len);
+        }
         let ok_len = match tag {
             TAG_HEADER => {
                 if self.tags != 1 {
@@ -648,6 +715,46 @@ impl GblParser {
         Ok(())
     }
 
+    /// A sealed image's tag after the header: header, encryption init,
+    /// encrypted data (one or more), signature, end; nothing else.
+    fn sealed_tag_start(&mut self, tag: u32, len: u32) -> Result<(), GblError> {
+        let prev = self.last_tag;
+        self.last_tag = tag;
+        let ok = match tag {
+            TAG_ENC_INIT => prev == TAG_HEADER && len == 16,
+            TAG_ENC_GBL_DATA => (prev == TAG_ENC_INIT || prev == TAG_ENC_GBL_DATA) && len > 0,
+            TAG_SIGNATURE_ECDSA_P256 => prev == TAG_ENC_GBL_DATA && len == 64,
+            TAG_END => prev == TAG_SIGNATURE_ECDSA_P256 && len == 4,
+            _ => false,
+        };
+        if !ok || len > self.policy.max_file {
+            return Err(GblError::SealedLayout(tag));
+        }
+        match tag {
+            TAG_ENC_GBL_DATA => {
+                self.info.enc_bytes = self.info.enc_bytes.saturating_add(len);
+                if self.enc_expect.is_some_and(|n| self.info.enc_bytes > n) {
+                    return Err(GblError::SealedLayout(0));
+                }
+            }
+            TAG_SIGNATURE_ECDSA_P256 => {
+                if self.enc_expect != Some(self.info.enc_bytes) {
+                    return Err(GblError::SealedLayout(0));
+                }
+                self.info.signed = true;
+            }
+            TAG_END => self.crc_at_end = Some(self.crc.value()),
+            _ => {}
+        }
+        self.body_len = 0;
+        self.stage = Stage::Body {
+            tag,
+            len,
+            left: len,
+        };
+        Ok(())
+    }
+
     fn tag_end(&mut self, tag: u32, len: u32) -> Result<(), GblError> {
         let b = &self.body[..self.body_len];
         let word = |i: usize| u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
@@ -658,12 +765,19 @@ impl GblParser {
                 if version & 0xFF00_0000 != VERSION_MAJOR {
                     return Err(GblError::Version(version));
                 }
-                if ty & TYPE_ENCRYPTED != 0 {
+                if self.policy.sealed {
+                    if ty != TYPE_ENCRYPTED | TYPE_SIGNED {
+                        return Err(GblError::NotSealed);
+                    }
+                    self.info.encrypted = true;
+                    self.last_tag = TAG_HEADER;
+                } else if ty & TYPE_ENCRYPTED != 0 {
                     return Err(GblError::Encrypted);
                 }
                 self.info.gbl_type = ty;
                 self.info.signed |= ty & TYPE_SIGNED != 0;
             }
+            TAG_ENC_INIT => self.enc_expect = Some(word(0)),
             TAG_APPLICATION => {
                 let mut product_id = [0u8; 16];
                 product_id.copy_from_slice(&b[12..28]);
@@ -737,6 +851,11 @@ impl GblParser {
             });
         }
         let mut info = self.info;
+        if self.policy.sealed {
+            // The end tag came after the signature (`sealed_tag_start`).
+            info.size = self.offset;
+            return Ok(info);
+        }
         if info.prog_tags == 0 {
             return Err(GblError::NoProgram);
         }
@@ -754,7 +873,7 @@ fn needed(tag: u32, len: u32) -> usize {
     match tag {
         TAG_HEADER => 8,
         TAG_APPLICATION => APP_DATA_LEN,
-        TAG_PROG | TAG_ERASEPROG | TAG_END => 4,
+        TAG_PROG | TAG_ERASEPROG | TAG_END | TAG_ENC_INIT => 4,
         TAG_METADATA => len.min(64) as usize,
         _ => 0,
     }

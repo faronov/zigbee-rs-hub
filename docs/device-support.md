@@ -3988,6 +3988,30 @@ restore; `update.phase` `interrupted` after a restart mid-flash). The NCP
 health watchdog leaves the radio alone while the job runs and during the
 restore. `ncp update` on the console prints the last update.
 
+**The ZB-GW03's EFR32MG21** (`zrh-gw03`, gateway feature `gecko-stream`;
+untested on hardware, docs/zb-gw03.md; additive): `ncp/update/status`
+says `mode: "stream"`, `kind: "gecko"`, `chip` (`EFR32MG21`), `sealed`
+(its Gecko bootloader takes only its vendor's signed and encrypted
+images) and `checked` (the file the first pass checked: `size`, `crc32`).
+Nothing is staged: the file goes up **twice** (`hub_core::gecko::stream`).
+
+| Request | Fields | What happens |
+|---|---|---|
+| `ncp/update/begin` | `verify: true`, `size` (at most 768 KiB), `crc32` (number; zlib's, of the whole file) | the first pass: nothing reaches the radio |
+| `ncp/update/chunk` | `offset` (in order from 0), `data` (base64, at most `chunk`, 4 096 B) | first pass: through the GBL validator (`sealed`: header encrypted and signed, encryption init, encrypted data adding up to it, signature, end with its CRC-32; any other tag or order refused, `not_sealed`), each 4 KiB block's CRC-32 kept. Second pass: each block sent to the bootloader once complete and equal to the checked one (else `verification_failed`, the transfer cancelled) |
+| `ncp/update/end` | | first pass: the file's verdict (`checked`, `size`, `crc32`, `sealed`, `signed`, `encrypted_bytes`); second pass: the whole file's length and CRC-32 |
+| `ncp/update/begin` | `confirm: true`, the checked file's `size` and `crc32`; optional `force`, `restore` (as for the TI radio) | the second pass: a job backs up and keeps the network, borrows the UART, resets the radio into its Gecko bootloader (`ncp bootloader`'s entry), takes its menu (a failure here resets the radio into its old firmware: nothing written), `1`; `job.phase` becomes `receiving`. After the last block the bootloader's verdict (its own signature check), `2` (run), the hub restarted; the kept network restored only onto a firmware without one |
+| `ncp/update/abort` | | either pass given up; during the second the radio waits in its bootloader |
+| `ncp/update/start` | | `unsupported` (stream mode) |
+| `ncp/update/restore`, `ncp/update/reset` | `confirm: true` | as on the Dongle Max |
+
+A second pass that fails once the transfer began (a block that differs, no
+chunk for 60 s, `abort`, an image the bootloader refuses, a power cut)
+leaves the radio in its Gecko bootloader without an application: `begin`
+again (both passes). The web UI's radio card does both passes from the
+chosen file. Uploads are `unauthenticated` (no release statement: the
+bootloader checks the vendor's signature).
+
 A Home Assistant client that knows the Dongle Max's flow drives the H2 the
 same way once it picks the H2's file (`boards[id=<release_board>]
 .files.app` of a zigbee-rs `ncp-v*` release instead of the Dongle-M's

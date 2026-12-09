@@ -58,11 +58,13 @@
 //! `ezsp-backend` ([`ezsp`], [`gecko`]), `ezsp` (also [`ncp`]),
 //! `files` ([`files`], [`slots`]), `self-update` ([`update`]), `mqtt`,
 //! `hubdata` ([`hubdata`]), `safeboot` ([`safeboot`]: updates through the
-//! updater of the lite edition's safeboot table) and `ti-bsl` ([`bsl`]);
+//! updater of the lite edition's safeboot table), `ti-bsl` ([`bsl`],
+//! [`tiflash`]) and `gecko-stream` ([`geckoflash`]);
 //! the 16 MB gateways' images have the default set, the lite edition
 //! `lite` with `zrhp` and `ti-bsl` (`zrh-lite`), `lite-znp` (`lite` with
 //! `znp`, `ti-bsl` and its device limit: `zrh-lite-znp`) or `lite-ezsp`
-//! (`lite` with `ezsp-backend` and its device limit: `zrh-gw03`).
+//! (`lite` with `ezsp-backend`, `gecko-stream` and its device limit:
+//! `zrh-gw03`).
 //!
 //! `restart bringup` boots once without the hub: the bring-up console
 //! with the MG24 probes ([`ezsp`], [`gecko`]). An image built for PSRAM
@@ -90,6 +92,8 @@ pub mod ezsp;
 pub mod files;
 #[cfg(feature = "ezsp-backend")]
 pub mod gecko;
+#[cfg(feature = "gecko-stream")]
+pub mod geckoflash;
 pub mod hub;
 #[cfg(feature = "hubdata")]
 pub mod hubdata;
@@ -100,6 +104,8 @@ pub mod ncp;
 pub mod net;
 pub mod platform;
 pub mod radio;
+#[cfg(any(feature = "ti-bsl", feature = "gecko-stream"))]
+pub mod radio_update;
 #[cfg(feature = "safeboot")]
 pub mod safeboot;
 pub mod settings;
@@ -133,6 +139,10 @@ compile_error!("the gateway firmware needs a coordinator backend: feature zrhp (
 // the EZSP backend and another one: `ezsp-backend` is the image's only.
 #[cfg(all(feature = "ezsp-backend", not(feature = "ezsp"), any(feature = "zrhp", feature = "znp")))]
 compile_error!("feature ezsp-backend without ezsp is the EZSP-only image (lite-ezsp): without zrhp or znp");
+// One radio flasher per image: the MG24's (`ezsp`, its `files` store), the
+// TI ROM bootloader's (`ti-bsl`) or the streamed Gecko one.
+#[cfg(all(feature = "gecko-stream", any(feature = "ezsp", feature = "ti-bsl")))]
+compile_error!("feature gecko-stream is the EZSP-only image's radio flasher: without ezsp or ti-bsl");
 // `Resources::LITE_ZNP` leaves no room for the ZRHP host core.
 #[cfg(all(feature = "lite-znp", feature = "zrhp"))]
 compile_error!("feature lite-znp is the ZNP-only lite image: without zrhp");

@@ -109,6 +109,10 @@ impl hub_app::Platform for Gateway {
         {
             v["ncp_update"] = crate::tiflash::status_json();
         }
+        #[cfg(feature = "gecko-stream")]
+        {
+            v["ncp_update"] = crate::geckoflash::status_json();
+        }
         v["network_mode"] = net::mode().into();
         if let Some(m) = r.max_devices {
             v["limits"]["max_devices"] = m.into();

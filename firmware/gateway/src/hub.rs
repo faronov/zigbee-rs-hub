@@ -292,6 +292,10 @@ fn start(board: &BoardProfile) -> Option<App> {
     // The TI radio flashed through its ROM bootloader (the lite edition).
     #[cfg(all(feature = "ti-bsl", not(feature = "ezsp")))]
     app.add_hook(Box::new(crate::tiflash::TiHook));
+    // The EFR32 radio flashed through its Gecko bootloader, streamed (the
+    // EZSP-only lite image).
+    #[cfg(feature = "gecko-stream")]
+    app.add_hook(Box::new(crate::geckoflash::GeckoHook));
     #[cfg(feature = "mqtt")]
     let _ = MQTT.set(zrh_espapp::mqtt::start(&app, r, Arc::new(MqttSettings)));
     if let Some(sid) = app.connect_trusted(Box::new(LocalSink)) {
@@ -313,6 +317,10 @@ fn start(board: &BoardProfile) -> Option<App> {
     #[cfg(all(feature = "ti-bsl", not(feature = "ezsp")))]
     if radio::link().is_none() {
         crate::tiflash::after_start();
+    }
+    #[cfg(feature = "gecko-stream")]
+    if radio::link().is_none() {
+        crate::geckoflash::after_start();
     }
     Some(app)
 }
@@ -431,7 +439,9 @@ pub fn ncp_hold() -> Option<&'static str> {
     return ncp::watchdog_hold();
     #[cfg(all(feature = "ti-bsl", not(feature = "ezsp")))]
     return crate::bsl::hold().or_else(crate::tiflash::hold);
-    #[cfg(not(any(feature = "ezsp", feature = "ti-bsl")))]
+    #[cfg(feature = "gecko-stream")]
+    return crate::geckoflash::hold();
+    #[cfg(not(any(feature = "ezsp", feature = "ti-bsl", feature = "gecko-stream")))]
     None
 }
 
@@ -736,7 +746,7 @@ fn store_text() -> String {
 }
 
 /// The backend the hub runs on its local NCP (`ncp/update/status`).
-#[cfg(feature = "ti-bsl")]
+#[cfg(any(feature = "ti-bsl", feature = "gecko-stream"))]
 pub fn running_backend() -> Option<&'static str> {
     backend_kind().map(BackendKind::as_str)
 }
