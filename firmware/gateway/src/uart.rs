@@ -12,7 +12,7 @@
 //! backend's reaches the bootloader's menu.
 
 use std::io;
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use esp_idf_svc::sys::{self, EspError, esp};
@@ -27,16 +27,12 @@ const RX_TIMEOUT_SYMBOLS: u8 = 2;
 
 static PORT: AtomicU32 = AtomicU32::new(u32::MAX);
 
-/// Rung by the event task when bytes arrive ([`set_bell`]).
-type Bell = Arc<dyn Fn() + Send + Sync>;
-static BELL: Mutex<Option<Bell>> = Mutex::new(None);
-
-/// Ring `bell` from the event task whenever bytes arrive (`None`: no
-/// more): the ZRHP driver reads the port then, without a reader thread of
-/// its own (`hub_ncp::transport::PortRx::set_bell`).
-pub fn set_bell(bell: Option<Bell>) {
-    *BELL.lock().unwrap() = bell;
-}
+/// Rung by the event task when bytes arrive: the ZRHP driver reads the
+/// port then, without a reader thread of its own
+/// (`hub_ncp::transport::PortRx::set_bell`). A driver clears only its own
+/// bell (a probe's driver stopping late leaves the backend's in place).
+#[cfg(feature = "zrhp")]
+pub static BELL: hub_ncp::transport::BellSlot = hub_ncp::transport::BellSlot::new();
 /// Current rate.
 pub static BAUD: AtomicU32 = AtomicU32::new(0);
 /// RX FIFO overflows and ring-full events.
@@ -209,9 +205,8 @@ fn count_events(queue: sys::QueueHandle_t) {
         ) {
             // Rung under the lock, not cloned: the bell (and the driver's
             // queue it holds) is never dropped on this small stack.
-            if let Some(ring) = BELL.lock().unwrap().as_ref() {
-                ring();
-            }
+            #[cfg(feature = "zrhp")]
+            BELL.ring();
         }
         match ev.type_ {
             sys::uart_event_type_t_UART_FIFO_OVF | sys::uart_event_type_t_UART_BUFFER_FULL => {

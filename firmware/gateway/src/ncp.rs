@@ -320,7 +320,7 @@ impl Prober for UartProber {
             Probe::Zrhp => {
                 // Boxed, as the backend's: the driver's code once.
                 let (rx, tx): (hub_ncp::transport::DynRx, hub_ncp::transport::DynTx) =
-                    (Box::new(zrhp::Rx(zrhp::Gate::Probe)), Box::new(zrhp::Tx(zrhp::Gate::Probe)));
+                    (Box::new(zrhp::Rx::new(zrhp::Gate::Probe)), Box::new(zrhp::Tx(zrhp::Gate::Probe)));
                 select::probe_zrhp(rx, tx, zrhp::LINES.to_vec(), cookie(), ProbeTimes::default())
             }
             Probe::Bootloader => {

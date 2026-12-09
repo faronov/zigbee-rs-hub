@@ -17,7 +17,7 @@
 //! simulated NCP).
 
 use std::io;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -25,6 +25,49 @@ use std::time::Duration;
 /// wakes the link driver, which then reads them. Called from any thread
 /// (an interrupt's event task), it never blocks for long.
 pub type Bell = Arc<dyn Fn() + Send + Sync>;
+
+/// The bell of a port that successive drivers share (a gateway's UART,
+/// rung from its event task): each driver clears only the bell it
+/// installed, so a driver outliving its stop cannot silence the next one's.
+pub struct BellSlot(Mutex<Option<Bell>>);
+
+impl BellSlot {
+    /// No bell.
+    pub const fn new() -> Self {
+        Self(Mutex::new(None))
+    }
+
+    /// Ring `bell` from now on, replacing any other.
+    pub fn install(&self, bell: Bell) {
+        *self.0.lock().unwrap() = Some(bell);
+    }
+
+    /// Stop ringing `bell` if it is still the installed one; `false` when
+    /// another driver's bell replaced it (left in place).
+    pub fn clear(&self, bell: &Bell) -> bool {
+        let mut slot = self.0.lock().unwrap();
+        if slot.as_ref().is_some_and(|b| Arc::ptr_eq(b, bell)) {
+            *slot = None;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Ring the installed bell, under the lock: the ringer never drops it
+    /// (nor the driver queue it holds).
+    pub fn ring(&self) {
+        if let Some(ring) = self.0.lock().unwrap().as_ref() {
+            ring();
+        }
+    }
+}
+
+impl Default for BellSlot {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 /// UART line settings the host applies on its side.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -307,5 +350,37 @@ pub mod pipe {
         fn set_line(&mut self, _line: Line) -> io::Result<()> {
             Ok(())
         }
+    }
+}
+
+#[cfg(test)]
+mod bell_tests {
+    use super::*;
+    use std::sync::atomic::AtomicU32;
+
+    fn counter() -> (Bell, Arc<AtomicU32>) {
+        let n = Arc::new(AtomicU32::new(0));
+        let c = n.clone();
+        (Arc::new(move || {
+            c.fetch_add(1, Ordering::Relaxed);
+        }), n)
+    }
+
+    #[test]
+    fn a_stale_driver_does_not_clear_the_next_drivers_bell() {
+        let slot = BellSlot::new();
+        let (old, old_rings) = counter();
+        let (new, new_rings) = counter();
+        slot.install(old.clone());
+        slot.ring();
+        // A probe driver's stop runs late, after the backend installed its bell.
+        slot.install(new.clone());
+        assert!(!slot.clear(&old), "not the old driver's bell any more");
+        slot.ring();
+        assert_eq!((old_rings.load(Ordering::Relaxed), new_rings.load(Ordering::Relaxed)), (1, 1));
+        assert!(slot.clear(&new));
+        slot.ring();
+        assert_eq!(new_rings.load(Ordering::Relaxed), 1);
+        assert!(!slot.clear(&new));
     }
 }

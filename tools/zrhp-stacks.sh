@@ -73,6 +73,10 @@ zrhp_stack_args() {
   if grep -q ' zrh_gateway::uart::count_events$' <<<"$syms"; then
     zrhp_args+=(--edge "zrh_gateway::uart::count_events=hub_ncp::driver::Inbox::ring")
   fi
+  # The same bell when the slot's ring is not inlined into the task.
+  if grep -q ' hub_ncp::transport::BellSlot::ring$' <<<"$syms"; then
+    zrhp_args+=(--edge "hub_ncp::transport::BellSlot::ring=hub_ncp::driver::Inbox::ring")
+  fi
   if ! grep -q 'hub_link::' <<<"$syms"; then
     zrhp_args+=(--exclude hub_ncp::driver::built_link)
   fi
