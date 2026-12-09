@@ -325,13 +325,11 @@ TinyUSB, драйвер UART с `CONFIG_UART_ISR_IN_IRAM`), а esp-idf-svc да�
 HTTP/WS-сервер. Поэтому практичная основа — esp-idf-svc. Тот же выбор записан
 в спецификации ZRHP (12.4).
 
-esp-idf-svc закреплён точно на `=0.53.0` во всех крейтах прошивки:
-MQTT-транспорт (`record_error` в `firmware/espapp/src/mqtt.rs`) читает сырое
-событие ошибки esp-mqtt через приватную раскладку `EspMqttEvent` версии 0.53.0,
-потому что 0.53 сообщает о любой ошибке MQTT как `ESP_FAIL`. **TODO при
-переходе на 0.54+:** использовать публичный `EventPayload::Error(&EspMqttError)`
-(`connect_return_code()`, `esp_transport_sock_errno()` …) и удалить
-`transmute_copy`, `unsafe` и проверку размера.
+esp-idf-svc закреплён точно на `=0.54.2` во всех крейтах прошивки (размеры
+образов, стеки и атомики проверяются на этой сборке). MQTT-транспорт
+(`record_error` в `firmware/espapp/src/mqtt.rs`) берёт причину события
+ошибки esp-mqtt (код возврата CONNACK, ошибку ESP-TLS, errno сокета) из
+`EventPayload::Error(&EspMqttError)` версии 0.54.
 
 ## Факты о плате (сверены с источниками Espressif)
 
@@ -571,12 +569,15 @@ CDC 0 → `h2 reset` для обычной загрузки. Затем откр
 
 ### Сборка
 
-Xtensa Rust из espup. На macOS Intel последний релиз со сборкой
-`x86_64-apple-darwin` — 1.90.0.0.
+Xtensa Rust 1.97.0.0 из espup (`rust-version` воркспейса). macOS Intel:
+у esp-rs/rust-build нет сборок `x86_64-apple-darwin` после 1.90.0.0;
+соберите ветку `esp-1.97.0.0` репозитория esp-rs/rust с
+`--experimental-targets=Xtensa` (`x.py install`, инструменты cargo, clippy,
+rustfmt и src) и подключите её `rustup toolchain link esp <prefix>`.
 
 ```sh
 cargo install espup ldproxy --locked
-espup install --toolchain-version 1.90.0.0 --targets esp32s3 --std
+espup install --toolchain-version 1.97.0.0 --targets esp32s3 --std
 . ~/export-esp.sh
 cd firmware/bridge && cargo build --release      # downloads ESP-IDF v5.5.1 into .embuild
 cd ../.. && tools/make-app-image.sh              # -> target/tbr-bridge-app.bin

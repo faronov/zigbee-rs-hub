@@ -41,7 +41,7 @@ open(args[args.index("-o") + 1], "w").write("not the release zip")
             "HOST": "x86_64-unknown-linux-gnu",
             "ESPUP_VERSION": "0.19.0",
             "LDPROXY_VERSION": "0.3.2",
-            "TOOLCHAIN_VERSION": "1.90.0.0",
+            "TOOLCHAIN_VERSION": "1.97.0.0",
             "TARGETS": "esp32,esp32s3",
         }
 

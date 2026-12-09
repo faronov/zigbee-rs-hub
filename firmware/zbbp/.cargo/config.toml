@@ -8,7 +8,11 @@ linker = "ldproxy"
 # compare-and-set is not atomic between the cores there: Rust atomics call
 # ESP-IDF's `__atomic_*` functions instead, which take a lock for PSRAM
 # addresses. alloc.rs refuses to compile without this flag.
-rustflags = ["--cfg", "espidf_time64", "-C", "target-feature=-s32c1i"]
+# Legacy symbol mangling (`-Csymbol-mangling-version=legacy`, unstable:
+# `-Zunstable-options`): the Xtensa toolchain is a nightly build, whose
+# default is v0 mangling; the stack checks (tools/stack-check.py, stack-edges.txt)
+# and the size reports name functions as legacy demangling shows them.
+rustflags = ["--cfg", "espidf_time64", "-C", "target-feature=-s32c1i", "-Zunstable-options", "-Csymbol-mangling-version=legacy"]
 
 [unstable]
 build-std = ["std", "panic_abort"]

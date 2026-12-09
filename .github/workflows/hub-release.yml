@@ -105,7 +105,7 @@ name: Hub release
 # artifact `hub-release` (a tagged run publishes that artifact in its
 # second job, the only one with write access).
 #
-# Pinned: Xtensa Rust 1.90.0.0 (espup and ldproxy pinned in
+# Pinned: Xtensa Rust 1.97.0.0 (espup and ldproxy pinned in
 # .github/actions/xtensa-toolchain), ESP-IDF v5.5.1 (embuild), esptool,
 # --locked; no Cargo build cache, SOURCE_DATE_EPOCH from the commit. The
 # toolchain, ESP-IDF with its tools and the crate sources come from the
@@ -165,7 +165,7 @@ concurrency:
 
 env:
     CARGO_TERM_COLOR: always
-    XTENSA_RUST: "1.90.0.0"
+    XTENSA_RUST: "1.97.0.0"
     ESPTOOL_VERSION: "5.1.0"
     # Release builds (firmware/espapp/build.rs): their crash reports name the
     # release's ELF archive. Not for dry runs, whose ELFs are not published.

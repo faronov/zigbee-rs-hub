@@ -31,7 +31,7 @@
 2 zdef::validate::V::entity
 2 zdef::validate::walk_features
 2 zdef::model::Entity::for_each_expr
-2 core::ptr::drop_in_place<zdef::model::Entity>
+2 core::ptr::drop_glue<zdef::model::Entity>
 
 # Template parameters from CBOR (templates::params_from_cbor): 8 levels,
 # deeper is dropped; and the leaf.
@@ -46,7 +46,7 @@
 6 hub_devices::zcl::types::decode_depth
 9 hub_devices::zcl::types::encode_value
 9 <hub_devices::zcl::types::ZclValue as core::clone::Clone>::clone
-9 core::ptr::drop_in_place<hub_devices::zcl::types::ZclValue>
+9 core::ptr::drop_glue<hub_devices::zcl::types::ZclValue>
 9 <hub_devices::zcl::types::ZclValue as core::cmp::PartialEq>::eq
 9 hub_devices::record::wire::W::value
 
@@ -58,10 +58,10 @@
 20 <&mut serde_json::de::Deserializer<R> as serde_core::de::Deserializer>::deserialize_any @hub-app
 20 serde_json::value::ser::<impl serde_core::ser::Serialize for serde_json::value::Value>::serialize @hub-app
 20 serde_core::ser::impls::<impl serde_core::ser::Serialize for &T>::serialize in=serde_json::value::to_value @hub-app
-20 core::ptr::drop_in_place<serde_json::value::Value> @hub-app
+20 core::ptr::drop_glue<serde_json::value::Value> @hub-app
 20 <serde_json::value::Value as core::cmp::PartialEq>::eq @hub-app
 20 serde_core::de::Deserializer::__deserialize_content_v1 @hub-app
-20 core::ptr::drop_in_place<serde_core::private::content::Content> @hub-app
+20 core::ptr::drop_glue<serde_core::private::content::Content> @hub-app
 20 hub_devices::record::wire::W::json @hub-app
 # A clone also goes down each object's B-tree (`clone_subtree` calling
 # itself: a level from 12 keys, two from 144, three from 1 728): besides
@@ -78,7 +78,7 @@
 3 <&mut serde_json::de::Deserializer<R> as serde_core::de::Deserializer>::deserialize_any @httpd
 3 serde_json::value::ser::<impl serde_core::ser::Serialize for serde_json::value::Value>::serialize @httpd
 3 serde_core::ser::impls::<impl serde_core::ser::Serialize for &T>::serialize in=serde_json::value::to_value @httpd
-3 core::ptr::drop_in_place<serde_json::value::Value> @httpd
+3 core::ptr::drop_glue<serde_json::value::Value> @httpd
 
 # The other threads parse only the JSON the firmware stored itself (a
 # radio update's state, a stored image's description), read as none when
@@ -90,7 +90,7 @@
 3 <&mut serde_json::de::Deserializer<R> as serde_core::de::Deserializer>::deserialize_any @main,hub-start,net,znp-worker,ezsp-worker
 4 serde_json::value::ser::<impl serde_core::ser::Serialize for serde_json::value::Value>::serialize @main,hub-start,net,znp-worker,ezsp-worker,hub-main
 4 serde_core::ser::impls::<impl serde_core::ser::Serialize for &T>::serialize in=serde_json::value::to_value @main,hub-start,net,znp-worker,ezsp-worker,hub-main
-4 core::ptr::drop_in_place<serde_json::value::Value> @main,hub-start,net,znp-worker,ezsp-worker
+4 core::ptr::drop_glue<serde_json::value::Value> @main,hub-start,net,znp-worker,ezsp-worker
 4 <serde_json::value::Value as core::clone::Clone>::clone @main,hub-start,net,znp-worker,ezsp-worker,hub-main
 2 <alloc::collections::btree::map::BTreeMap<K,V,A> as core::clone::Clone>::clone::clone_subtree in=<serde_json::value::Value as core::clone::Clone>::clone @main,hub-start,net,znp-worker,ezsp-worker,hub-main
 # The Thread BR board's main task also reads a radio update's state as
@@ -98,24 +98,24 @@
 # most), and the leaf: 5.
 5 serde_json::value::de::<impl serde_core::de::Deserialize for serde_json::value::Value>::deserialize @hub-main
 5 <&mut serde_json::de::Deserializer<R> as serde_core::de::Deserializer>::deserialize_any @hub-main
-5 core::ptr::drop_in_place<serde_json::value::Value> @hub-main
+5 core::ptr::drop_glue<serde_json::value::Value> @hub-main
 
 # Automation rules: conditions nest automations::rule::MAX_DEPTH (3) deep,
 # and the leaf.
 4 hub_app::automations::rule::cond
 4 hub_app::automations::Automations::eval
-4 core::ptr::drop_in_place<alloc::vec::Vec<hub_app::automations::rule::Cond>>
+4 core::ptr::drop_glue<alloc::vec::Vec<hub_app::automations::rule::Cond>>
 
 # A described coordinator error holds an error that is not one
 # (`CoordError::described`, the only way to one, unwraps it).
-2 core::ptr::drop_in_place<hub_coord::error::CoordError>
+2 core::ptr::drop_glue<hub_coord::error::CoordError>
 2 <hub_coord::error::CoordError as core::clone::Clone>::clone
 
 # The standard library and ESP-IDF:
 # - `Timespec::sub_timespec` calls itself once, arguments swapped;
 2 std::sys::pal::unix::time::Timespec::sub_timespec
 # - a thread's spawn hooks, a list the firmware sets none of;
-2 core::ptr::drop_in_place<core::option::Option<alloc::sync::Arc<std::thread::spawnhook::SpawnHook>>>
+2 core::ptr::drop_glue<core::option::Option<alloc::sync::Arc<std::thread::spawnhook::SpawnHook>>>
 # - `SplitInternal::next_back` calls itself once, for a trailing empty
 #   piece it then allows;
 2 core::str::iter::SplitInternal<P>::next_back alone

@@ -394,8 +394,8 @@ jobs:
       # (one entry for every job), retried downloads on a miss.
       - uses: ./.github/actions/xtensa-toolchain
         with:
-          version: "1.90.0.0"
-      - name: Build for xtensa-esp32s3 (hub target, Rust 1.90)
+          version: "1.97.0.0"
+      - name: Build for xtensa-esp32s3 (hub target, Rust 1.97)
         working-directory: crates/zdef
         run: cargo +esp build --release --target xtensa-esp32s3-none-elf -Zbuild-std=core,alloc
       - name: Code size per entry point
@@ -447,8 +447,8 @@ jobs:
       - uses: ./.github/actions/xtensa-toolchain
         with:
           default: true
-          # Same Xtensa Rust as the local builds (last release with an x86_64 macOS host build).
-          version: "1.90.0.0"
+          # Xtensa Rust 1.97.0.0 (rust-version of the workspace; rs-matter 0.5 needs 1.92+).
+          version: "1.97.0.0"
       # ESP-IDF, its tools and Python environment (.embuild/espressif), one
       # entry for every firmware job; saved after the first build.
       - name: Restore ESP-IDF and its tools
@@ -592,7 +592,7 @@ jobs:
       - uses: ./.github/actions/xtensa-toolchain
         with:
           default: true
-          version: "1.90.0.0"
+          version: "1.97.0.0"
       # ESP-IDF, its tools and Python environment (.embuild/espressif), one
       # entry for every firmware job; saved after the first build.
       - name: Restore ESP-IDF and its tools
@@ -705,7 +705,7 @@ jobs:
       - uses: ./.github/actions/xtensa-toolchain
         with:
           default: true
-          version: "1.90.0.0"
+          version: "1.97.0.0"
       # ESP-IDF, its tools and Python environment (.embuild/espressif), one
       # entry for every firmware job; saved after the first build.
       - name: Restore ESP-IDF and its tools
@@ -778,7 +778,7 @@ jobs:
       - uses: ./.github/actions/xtensa-toolchain
         with:
           default: true
-          version: "1.90.0.0"
+          version: "1.97.0.0"
       # ESP-IDF, its tools and Python environment (.embuild/espressif), one
       # entry for every firmware job; saved after the first build.
       - name: Restore ESP-IDF and its tools
@@ -933,7 +933,7 @@ jobs:
       - uses: ./.github/actions/xtensa-toolchain
         with:
           default: true
-          version: "1.90.0.0"
+          version: "1.97.0.0"
       - name: Restore ESP-IDF and its tools
         uses: ./.github/actions/esp-idf-cache
         with:
@@ -1039,7 +1039,7 @@ jobs:
       - uses: ./.github/actions/xtensa-toolchain
         with:
           default: true
-          version: "1.90.0.0"
+          version: "1.97.0.0"
       - name: Restore ESP-IDF and its tools
         uses: ./.github/actions/esp-idf-cache
         with:
@@ -1146,7 +1146,7 @@ jobs:
       - uses: ./.github/actions/xtensa-toolchain
         with:
           default: true
-          version: "1.90.0.0"
+          version: "1.97.0.0"
       - name: Restore ESP-IDF and its tools
         uses: ./.github/actions/esp-idf-cache
         with:
