@@ -1,0 +1,76 @@
+#:schema ../../schema/board.schema.json
+# SONOFF Zigbee Bridge Pro Gen2 (ZBBridge-PR2). Lowered, this file is
+# hub_core::profile::ZBBRIDGE_PR2 field for field (crates/hub-core/src/
+# profile.rs, board.rs `pr2`).
+schema = 1
+id = "sonoff-zbbridge-pr2"
+name = "SONOFF Zigbee Bridge Pro Gen2 (ZBBridge-PR2)"
+vendor = "sonoff"
+model = "ZBBridge-PR2"
+status = "field-tested"
+sources = [
+  "GPIO matrix and IO_MUX registers of a unit running the stock firmware, read through the S3's USB-Serial-JTAG (hub_core::board::pr2)",
+  "LED colours and levels: the hub's `led test` at the unit; RTC, buzzer, test pads: the FCC filing's internal photos",
+  "S3 <-> H2 spare lines: a throwaway H2 image toggling each H2 GPIO while the S3's `pins watch` counted (ZRHP decision N11)",
+]
+
+[host]
+chip = "esp32s3"
+package = "ESP32-S3 (16 MB GigaDevice flash, 8 MB octal PSRAM)"
+console = "tinyusb-cdc"
+flash = { size_mb = 16, mode = "dio", freq_mhz = 80 }
+psram = { size_mb = 8, mode = "octal", usable = true }
+layout = "safeboot-16mb"
+
+[ncp]
+chip = "esp32h2"
+part = "ESP32-H2 v1.2"
+flash_mb = 2
+firmware_targets = ["sonoff-zbbridge-pr2-h2-ncp"]
+reset = { gpio = 7, active = "low", drive = "open-drain", pulse_ms = 20 }
+loader = { kind = "esp-rom", boot = { gpio = 8, active = "low", drive = "open-drain" }, hold_ms = 100 }
+
+[link]
+host_uart = 1
+host = { tx = 17, rx = 18, rts = 15, cts = 16 }
+ncp = { uart = 0, tx = "GPIO24", rx = "GPIO23", rts = "GPIO11", cts = "GPIO12" }
+# The zigbee-rs NCP built for this board starts at 921 600 with RTS/CTS;
+# NCP images from before the flow-control lines at 460 800 without; the
+# hub then moves a session to 2 Mbaud with SYS_SET_UART.
+line = { baud = 921600, flow = true }
+fallback = { baud = 460800, flow = false }
+boost = { baud = 2000000, flow = true }
+
+[[leds]]
+role = "network"
+gpio = 5
+active = "high"
+colour = "blue"
+
+[[leds]]
+role = "zigbee"
+gpio = 6
+active = "high"
+colour = "green"
+
+[button]
+gpio = 0
+active = "low"
+pull = "internal-up"
+
+[buzzer]
+gpio = 14
+active = "high"
+
+[pta]
+host = { request = 12, grant = 13, priority = 10, tx_line = 11 }
+ncp = ["GPIO0", "GPIO1", "GPIO2", "GPIO3"]
+state = "untried"
+
+[[present]]
+kind = "rtc"
+part = "BL8563"
+bus = "i2c"
+address = 0x51
+pins = [2, 3]
+note = "I2C1 SCL GPIO2, SDA GPIO3 in SONOFF's firmware; 2 F supercapacitor backup; no hub driver"

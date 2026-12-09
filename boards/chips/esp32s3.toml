@@ -1,0 +1,20 @@
+#:schema ../schema/chip.schema.json
+# ESP32-S3 (Xtensa LX7); the same values as
+# hub_core::profile::HostChip::Esp32S3.
+schema = 1
+id = "esp32s3"
+name = "ESP32-S3"
+vendor = "espressif"
+roles = ["host"]
+arch = "xtensa-lx7"
+idf_target = "esp32s3"
+rust_target = "xtensa-esp32s3-espidf"
+sources = ["ESP32-S3 datasheet (IO MUX, strapping pins, octal PSRAM on GPIO33-37)"]
+
+[gpio]
+output = "0-21,33-48"
+strapping = [0, 3, 45, 46]
+flash = "26-32"
+octal_psram = "33-37"
+uart0 = [43, 44]
+usb = [19, 20]

@@ -1,0 +1,49 @@
+#:schema ../schema/layout.schema.json
+schema = 1
+id = "sonoff-dongle-m-stock"
+title = "SONOFF's stock 16 MB table of the Dongle-M (never written by the hub)"
+flash_mb = 16
+profile_layout = "DongleStock16"
+csv = ["firmware/donglem/partitions.csv"]
+
+[[partitions]]
+name = "nvs"
+type = "data"
+subtype = "nvs"
+offset = 0x1C000
+size = 0x40000
+
+[[partitions]]
+name = "otadata"
+type = "data"
+subtype = "ota"
+offset = 0x5C000
+size = 0x2000
+
+[[partitions]]
+name = "phy_init"
+type = "data"
+subtype = "phy"
+offset = 0x5E000
+size = 0x1000
+
+[[partitions]]
+name = "ota_0"
+type = "app"
+subtype = "ota_0"
+offset = 0x60000
+size = 0x600000
+
+[[partitions]]
+name = "ota_1"
+type = "app"
+subtype = "ota_1"
+offset = 0x660000
+size = 0x600000
+
+[[partitions]]
+name = "files"
+type = "data"
+subtype = "0x83"
+offset = 0xC60000
+size = 0x3A0000

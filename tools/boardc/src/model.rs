@@ -1,0 +1,513 @@
+//! The definition files of the board registry (`boards/`, RFC 0001), as the
+//! board compiler reads them. Every struct refuses unknown keys: a misspelt
+//! key is an error, not a silently ignored line. `cargo run -q --bin boardc -- schema` writes
+//! the JSON Schema of these types (`boards/schema/*.schema.json`, for
+//! editors); the tests check that the committed schema is the generated one.
+
+use schemars::JsonSchema;
+use serde::Deserialize;
+
+// ---------------------------------------------------------------- chips
+
+/// What a chip can do as a board's host or radio (`boards/chips/*.toml`):
+/// facts of the silicon and package, never of a board.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Chip {
+    /// Schema version of this file (1).
+    pub schema: u32,
+    /// Chip id (`esp32`, `esp32s3`, `esp32h2`, `efr32mg24`, `cc2652`).
+    pub id: String,
+    pub name: String,
+    pub vendor: String,
+    /// `host`, `ncp` or both.
+    pub roles: Vec<ChipRole>,
+    pub arch: String,
+    /// ESP-IDF target (host chips).
+    #[serde(default)]
+    pub idf_target: Option<String>,
+    /// Rust target triple of the hub's images (host chips).
+    #[serde(default)]
+    pub rust_target: Option<String>,
+    /// GPIO capabilities (host chips): the compiler checks the lines outside
+    /// the profile (PTA, undriven hardware) against them; hub-core's
+    /// `HostChip` checks the profile's own.
+    #[serde(default)]
+    pub gpio: Option<GpioSpec>,
+    /// Where the facts come from (datasheet, TRM, ESP-IDF source).
+    pub sources: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum ChipRole {
+    Host,
+    Ncp,
+}
+
+/// GPIO facts of a host chip. Pin sets are range lists (`"0-21,33-48"`).
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GpioSpec {
+    /// Pins that can drive an output (and are inputs).
+    pub output: String,
+    /// Pins that are inputs only (no output driver, no internal pulls).
+    #[serde(default)]
+    pub input_only: String,
+    /// Strapping pins sampled at reset.
+    pub strapping: Vec<u8>,
+    /// SPI flash pins: never usable.
+    pub flash: String,
+    /// The chip select of an in-package PSRAM some packages have (ESP32
+    /// D0WDR2-V3: GPIO16); reserved while that PSRAM is in use.
+    #[serde(default)]
+    pub in_package_psram_cs: Option<u8>,
+    /// Pins an octal PSRAM takes (ESP32-S3 with 8 MB or more embedded).
+    #[serde(default)]
+    pub octal_psram: Option<String>,
+    /// UART0 TX and RX (the ROM loader's port, a UART0 console).
+    pub uart0: [u8; 2],
+    /// USB D-/D+ (a USB console takes them).
+    #[serde(default)]
+    pub usb: Option<[u8; 2]>,
+    /// The EMAC's fixed RMII data pins.
+    #[serde(default)]
+    pub rmii_data: Option<Vec<u8>>,
+}
+
+// ---------------------------------------------------------------- boards
+
+/// One physical board (`boards/boards/<vendor>/<board>.toml`): what is on
+/// it and how it is wired. No firmware policy (editions, memory budgets,
+/// release channels): those belong to images (RFC 0001, §5.2).
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Board {
+    /// Schema version of this file (1).
+    pub schema: u32,
+    /// Hardware id: stable, lower case. The hub's host name and setup
+    /// access point (`zrh-<id>-xxxx`) derive from it: never renamed.
+    pub id: String,
+    /// Display name (` (untested)` is added for untested boards).
+    pub name: String,
+    pub vendor: String,
+    pub model: String,
+    /// PCB revisions this file describes (`["V1.1"]`; empty: unknown).
+    #[serde(default)]
+    pub revisions: Vec<String>,
+    /// How far the wiring is proven.
+    pub status: Status,
+    /// Where every pin comes from.
+    pub sources: Vec<String>,
+    pub host: Host,
+    pub ncp: Ncp,
+    /// The host ↔ NCP UART.
+    pub link: Link,
+    #[serde(default)]
+    pub ethernet: Option<Ethernet>,
+    #[serde(default)]
+    pub leds: Vec<Led>,
+    #[serde(default)]
+    pub button: Option<Button>,
+    /// A switch connecting the NCP UART to the host (asserted) or to the
+    /// board's USB bridge.
+    #[serde(default)]
+    pub uart_mux: Option<Out>,
+    /// A buzzer, held at its inactive level.
+    #[serde(default)]
+    pub buzzer: Option<Out>,
+    /// Packet traffic arbitration lines between host Wi-Fi and the NCP.
+    #[serde(default)]
+    pub pta: Option<Pta>,
+    /// Hardware on the board that no firmware drives (yet): its pins are
+    /// checked against the driven ones, never configured.
+    #[serde(default)]
+    pub present: Vec<Present>,
+    /// Module variants of the board (flash / PSRAM); `host` is the default.
+    #[serde(default)]
+    pub variants: Vec<Variant>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum Status {
+    /// The release's hardware checklist passed on a unit.
+    HilQualified,
+    /// A unit runs the hub (pins confirmed on it), no full checklist.
+    FieldTested,
+    /// Bring-up on a unit; parts confirmed, the rest pending.
+    BringUp,
+    /// Pins from vendor sources only; no unit has run the hub.
+    Untested,
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Host {
+    /// A chip of `boards/chips` with the `host` role.
+    pub chip: String,
+    /// Package or module (`ESP32-D0WDR2-V3`).
+    #[serde(default)]
+    pub package: Option<String>,
+    pub console: Console,
+    pub flash: Flash,
+    #[serde(default)]
+    pub psram: Option<Psram>,
+    /// The partition layout (`boards/layouts`) of the board's images.
+    pub layout: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum Console {
+    Uart0,
+    TinyusbCdc,
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Flash {
+    pub size_mb: u32,
+    pub mode: FlashMode,
+    pub freq_mhz: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum FlashMode {
+    Qio,
+    Qout,
+    Dio,
+    Dout,
+}
+
+/// PSRAM physically present. `usable = false` records PSRAM the firmware
+/// must not enable (its chip select is wired to something else).
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Psram {
+    pub size_mb: u32,
+    pub mode: PsramMode,
+    /// In the chip's package (its chip select is the chip's
+    /// `in_package_psram_cs`).
+    #[serde(default)]
+    pub in_package: bool,
+    /// A separate PSRAM chip's chip select and clock, where not ESP-IDF's
+    /// defaults (`CONFIG_D0WD_PSRAM_CS_IO`, `CONFIG_D0WD_PSRAM_CLK_IO`).
+    #[serde(default)]
+    pub pins: Option<PsramPins>,
+    pub usable: bool,
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum PsramMode {
+    Quad,
+    Octal,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PsramPins {
+    pub cs: u8,
+    pub clk: u8,
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Ncp {
+    /// A chip of `boards/chips` with the `ncp` role.
+    pub chip: String,
+    /// Module or exact part (`RF-BM-2652P4I`, `EFR32MG24A420F1536IM48`).
+    #[serde(default)]
+    pub part: Option<String>,
+    #[serde(default)]
+    pub flash_mb: Option<u32>,
+    /// zigbee-rs NCP release board ids that fit this radio as wired.
+    #[serde(default)]
+    pub firmware_targets: Vec<String>,
+    pub reset: Reset,
+    pub loader: Loader,
+}
+
+/// The NCP reset line (asserted = in reset).
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Reset {
+    pub gpio: u8,
+    pub active: Level,
+    #[serde(default)]
+    pub drive: Drive,
+    pub pulse_ms: u32,
+}
+
+/// How the host puts the NCP into its serial loader.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum Loader {
+    /// ESP ROM loader: `boot` held across the reset release.
+    EspRom { boot: Out, hold_ms: u32 },
+    /// Silicon Labs Gecko bootloader (UART XMODEM).
+    GeckoUart {
+        boot: Out,
+        baud: u32,
+        setup_ms: u32,
+        release_ms: u32,
+    },
+    /// TI CC13xx/CC26xx ROM bootloader backdoor on `dio`.
+    TiRom { boot: Out, dio: u8, hold_ms: u32 },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum Level {
+    High,
+    Low,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum Drive {
+    #[default]
+    PushPull,
+    /// Drives only the active (low) level, floats otherwise.
+    OpenDrain,
+}
+
+/// A host output.
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Out {
+    pub gpio: u8,
+    pub active: Level,
+    #[serde(default)]
+    pub drive: Drive,
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Link {
+    /// Host UART peripheral.
+    pub host_uart: u8,
+    /// Host side: TX → NCP RX, RX ← NCP TX, RTS → NCP CTS, CTS ← NCP RTS.
+    pub host: UartPins,
+    /// The NCP side of the same lines (pin names of the NCP chip).
+    #[serde(default)]
+    pub ncp: Option<NcpUartPins>,
+    /// First line setting (depends on the NCP firmware; see the RFC, §5.3).
+    pub line: Line,
+    #[serde(default)]
+    pub fallback: Option<Line>,
+    /// Rate `SYS_SET_UART` moves a session to.
+    #[serde(default)]
+    pub boost: Option<Line>,
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UartPins {
+    pub tx: u8,
+    pub rx: u8,
+    #[serde(default)]
+    pub rts: Option<u8>,
+    #[serde(default)]
+    pub cts: Option<u8>,
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NcpUartPins {
+    pub uart: u8,
+    pub tx: String,
+    pub rx: String,
+    #[serde(default)]
+    pub rts: Option<String>,
+    #[serde(default)]
+    pub cts: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Line {
+    pub baud: u32,
+    pub flow: bool,
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum Ethernet {
+    /// The classic ESP32's EMAC with an RMII PHY.
+    Rmii {
+        phy: Phy,
+        mdc: u8,
+        mdio: u8,
+        clock: RmiiClock,
+        #[serde(default)]
+        power: Option<Out>,
+        #[serde(default)]
+        reset: Option<Out>,
+        phy_addr: u8,
+    },
+    /// A W5500 on SPI (pins checked; no firmware drives it yet).
+    W5500Spi {
+        sclk: u8,
+        mosi: u8,
+        miso: u8,
+        cs: u8,
+        int: u8,
+        reset: u8,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum Phy {
+    Ip101,
+    Lan8720,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum RmiiClock {
+    /// From the board's oscillator into GPIO0.
+    InGpio0,
+    /// From the ESP32's APLL out on GPIO17.
+    OutGpio17,
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Led {
+    pub role: LedRole,
+    pub gpio: u8,
+    pub active: Level,
+    #[serde(default)]
+    pub colour: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum LedRole {
+    Status,
+    Network,
+    Zigbee,
+    Red,
+    Green,
+    Blue,
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Button {
+    pub gpio: u8,
+    pub active: Level,
+    pub pull: Pull,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum Pull {
+    /// The chip's internal pull-up.
+    InternalUp,
+    /// A resistor on the board.
+    Board,
+    None,
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Pta {
+    pub host: PtaPins,
+    /// The NCP side (pin names).
+    #[serde(default)]
+    pub ncp: Option<[String; 4]>,
+    pub state: PtaState,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PtaPins {
+    pub request: u8,
+    pub grant: u8,
+    pub priority: u8,
+    pub tx_line: u8,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum PtaState {
+    /// Declared usable (`BoardProfile::pta`); no firmware enables PTA yet.
+    Declared,
+    /// Wired, never tried.
+    Untried,
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Present {
+    /// `rtc`, `led`, `button`, `test-pad`, ...
+    pub kind: String,
+    #[serde(default)]
+    pub part: Option<String>,
+    #[serde(default)]
+    pub bus: Option<String>,
+    #[serde(default)]
+    pub address: Option<u8>,
+    pub pins: Vec<u8>,
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Variant {
+    pub id: String,
+    pub title: String,
+    pub flash_mb: u32,
+    #[serde(default)]
+    pub psram: Option<Psram>,
+    pub layout: String,
+}
+
+// ---------------------------------------------------------------- layouts
+
+/// A partition table (`boards/layouts/*.toml`).
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Layout {
+    pub schema: u32,
+    /// The release manifest's `layout` (`safeboot-16mb`).
+    pub id: String,
+    pub title: String,
+    pub flash_mb: u32,
+    /// `hub_core::profile::FlashLayout` variant this is.
+    pub profile_layout: ProfileLayout,
+    /// The CSV files in the tree that must hold exactly this table.
+    #[serde(default)]
+    pub csv: Vec<String>,
+    pub partitions: Vec<Partition>,
+}
+
+/// `hub_core::profile::FlashLayout`'s variants, by name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+pub enum ProfileLayout {
+    Safeboot4,
+    Safeboot8,
+    DongleStock16,
+    Gateway16,
+    Lite4,
+    Safeboot16,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Partition {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub subtype: String,
+    pub offset: u32,
+    pub size: u32,
+}

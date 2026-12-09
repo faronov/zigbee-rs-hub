@@ -1,0 +1,49 @@
+#:schema ../schema/layout.schema.json
+schema = 1
+id = "safeboot-8mb"
+title = "S3 safeboot layout, 8 MB (also N16R8 modules): updater 1 MiB, app 4 MiB, hubdata 2 944 KiB"
+flash_mb = 8
+profile_layout = "Safeboot8"
+csv = ["firmware/hub/partitions-8mb.csv"]
+
+[[partitions]]
+name = "nvs"
+type = "data"
+subtype = "nvs"
+offset = 0x9000
+size = 0x6000
+
+[[partitions]]
+name = "otadata"
+type = "data"
+subtype = "ota"
+offset = 0xF000
+size = 0x2000
+
+[[partitions]]
+name = "coredump"
+type = "data"
+subtype = "coredump"
+offset = 0x11000
+size = 0xF000
+
+[[partitions]]
+name = "safeboot"
+type = "app"
+subtype = "factory"
+offset = 0x20000
+size = 0x100000
+
+[[partitions]]
+name = "app"
+type = "app"
+subtype = "ota_0"
+offset = 0x120000
+size = 0x400000
+
+[[partitions]]
+name = "hubdata"
+type = "data"
+subtype = "0x40"
+offset = 0x520000
+size = 0x2E0000

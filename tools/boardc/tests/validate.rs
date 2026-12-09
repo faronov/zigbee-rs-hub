@@ -1,0 +1,600 @@
+//! The registry is valid, and the validator refuses what it must (RFC 0001,
+//! §13.1). Equality with the shipped `hub_core::profile` constants is the
+//! next step (RFC 0001, PR 3).
+
+use std::path::PathBuf;
+
+use hub_boardc::model::*;
+use hub_boardc::*;
+
+fn here() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+fn root() -> PathBuf {
+    here().join("../../boards")
+}
+fn defs() -> Defs {
+    Defs::load(&root()).expect("boards/ loads")
+}
+
+#[test]
+fn the_shipped_definitions_have_no_errors() {
+    let d = defs();
+    // Something was read: an empty registry would validate too.
+    assert!(!d.chips.is_empty() && !d.boards.is_empty() && !d.layouts.is_empty());
+    let errors: Vec<_> = d
+        .validate()
+        .into_iter()
+        .filter(|f| f.severity == Severity::Error)
+        .collect();
+    assert!(errors.is_empty(), "{errors:#?}");
+}
+
+fn board(path: &str) -> String {
+    std::fs::read_to_string(root().join("boards").join(path)).unwrap()
+}
+
+fn errors_of(d: &Defs, id: &str) -> Vec<String> {
+    d.validate()
+        .into_iter()
+        .filter(|f| f.severity == Severity::Error && f.subject == id)
+        .map(|f| f.message)
+        .collect()
+}
+
+fn with_board(path: &str, edit: impl Fn(String) -> String) -> Defs {
+    let mut d = defs();
+    let b: Board = toml::from_str(&edit(board(path))).expect("parses");
+    d.boards.insert(b.id.clone(), b);
+    d
+}
+
+#[test]
+fn validation_catches_wiring_errors() {
+    // A pin used twice (the PR2's RX on its RTS line).
+    let d = with_board("sonoff/zbbridge-pr2.toml", |t| {
+        t.replace("rx = 18, rts = 15", "rx = 15, rts = 15")
+    });
+    assert!(
+        errors_of(&d, "sonoff-zbbridge-pr2")
+            .iter()
+            .any(|e| e.contains("GPIO15 is used twice"))
+    );
+    // An output on an input-only pin (the HMG-01 Plus's TX on GPIO36).
+    let d = with_board("hamgeek/hmg01-plus.toml", |t| {
+        t.replace("host = { tx = 4, rx = 36 }", "host = { tx = 36, rx = 4 }")
+    });
+    assert!(
+        errors_of(&d, "hmg01-plus")
+            .iter()
+            .any(|e| e.contains("GPIO36 cannot drive an output"))
+    );
+    // The GW90-TI's PSRAM declared usable: GPIO16 (its radio reset) becomes the PSRAM's chip select.
+    let d = with_board("avatto/gw90-ti.toml", |t| {
+        t.replace(
+            "in_package = true, usable = false",
+            "in_package = true, usable = true",
+        )
+    });
+    assert!(
+        errors_of(&d, "avatto-gw90")
+            .iter()
+            .any(|e| e.contains("GPIO16 belongs to flash/PSRAM"))
+    );
+    // Flow control on one side of the link only.
+    let d = with_board("sonoff/zbbridge-pr2.toml", |t| {
+        t.replace(", rts = \"GPIO11\", cts = \"GPIO12\"", "")
+    });
+    assert!(
+        errors_of(&d, "sonoff-zbbridge-pr2")
+            .iter()
+            .any(|e| e.contains("one side of the link"))
+    );
+    // A PTA line on a driven pin.
+    let d = with_board("sonoff/zbbridge-pr2.toml", |t| {
+        t.replace("tx_line = 11", "tx_line = 14")
+    });
+    assert!(
+        errors_of(&d, "sonoff-zbbridge-pr2")
+            .iter()
+            .any(|e| e.contains("PTA line GPIO14"))
+    );
+    // Octal PSRAM on a classic ESP32.
+    let d = with_board("avatto/gw90-ti.toml", |t| {
+        t.replace(
+            "mode = \"quad\", in_package",
+            "mode = \"octal\", in_package",
+        )
+    });
+    assert!(
+        errors_of(&d, "avatto-gw90")
+            .iter()
+            .any(|e| e.contains("octal PSRAM"))
+    );
+    // A layout bigger than the flash.
+    let d = with_board("hamgeek/hmg01-plus.toml", |t| {
+        t.replace(
+            "layout = \"safeboot-lite-4mb\"",
+            "layout = \"safeboot-16mb\"",
+        )
+    });
+    assert!(
+        errors_of(&d, "hmg01-plus")
+            .iter()
+            .any(|e| e.contains("needs 16 MB"))
+    );
+    // An octal PSRAM variant on a classic ESP32.
+    let d = with_board("avatto/gw90-ti.toml", |t| {
+        t + "\n[[variants]]\nid = \"x\"\ntitle = \"x\"\nflash_mb = 16\nlayout = \"safeboot-16mb\"\npsram = { size_mb = 8, mode = \"octal\", usable = true }\n"
+    });
+    assert!(
+        errors_of(&d, "avatto-gw90")
+            .iter()
+            .any(|e| e.contains("variant x: octal PSRAM"))
+    );
+    // An LED set no hub driver handles.
+    let d = with_board("avatto/gw90-ti.toml", |t| {
+        t.replace("role = \"status\"", "role = \"zigbee\"")
+    });
+    assert!(
+        errors_of(&d, "avatto-gw90")
+            .iter()
+            .any(|e| e.contains("no hub LED driver"))
+    );
+}
+
+#[test]
+fn malformed_files_are_refused() {
+    // Unknown key (a typo is an error, not a silently ignored line).
+    let t = board("sonoff/zbbridge-pr2.toml").replace("[buzzer]", "[buzzer]\nvolume = 3");
+    assert!(
+        toml::from_str::<Board>(&t)
+            .unwrap_err()
+            .to_string()
+            .contains("unknown field `volume`")
+    );
+    // Missing required field.
+    let t = board("sonoff/zbbridge-pr2.toml").replace(", pulse_ms = 20", "");
+    assert!(
+        toml::from_str::<Board>(&t)
+            .unwrap_err()
+            .to_string()
+            .contains("missing field `pulse_ms`")
+    );
+    assert!(toml::from_str::<Board>(&t).is_err());
+    // Wrong enum value.
+    let t = board("sonoff/zbbridge-pr2.toml").replace(
+        "active = \"high\"\ncolour = \"blue\"",
+        "active = \"on\"\ncolour = \"blue\"",
+    );
+    assert!(toml::from_str::<Board>(&t).is_err());
+}
+
+#[test]
+fn layout_checks() {
+    let mut d = defs();
+    let mut l = d.layouts["safeboot-16mb"].clone();
+    l.partitions[3].offset = 0x1F_8000; // app slot overlapping the updater, not 64 KiB aligned
+    d.layouts.insert(l.id.clone(), l);
+    let e: Vec<_> = d
+        .validate()
+        .into_iter()
+        .filter(|f| f.subject == "layout safeboot-16mb")
+        .map(|f| f.message)
+        .collect();
+    assert!(
+        e.iter().any(|m| m.contains("not aligned")) && e.iter().any(|m| m.contains("overlaps")),
+        "{e:?}"
+    );
+}
+
+#[test]
+fn layout_numbers_that_overflow_are_findings_not_panics() {
+    let mut d = defs();
+    let mut l = d.layouts["safeboot-16mb"].clone();
+    l.partitions[4].offset = 0xFFFF_0000;
+    l.partitions[4].size = 0x2_0000;
+    d.layouts.insert(l.id.clone(), l);
+    assert!(
+        d.validate()
+            .iter()
+            .any(|f| f.subject == "layout safeboot-16mb" && f.message.contains("past 16 MB"))
+    );
+    let mut b = d.boards["avatto-gw90"].clone();
+    b.host.flash.size_mb = 4096;
+    assert!(d.lower(&b).unwrap_err().contains("does not fit"));
+}
+
+#[test]
+fn a_missing_registry_is_an_error() {
+    let e = Defs::load(&root().join("no-such-dir")).unwrap_err();
+    assert!(e.contains("no-such-dir"), "{e}");
+}
+
+#[test]
+fn pta_and_present_pins_are_checked_against_the_chip() {
+    // The S3's USB pins (the PR2's console), a flash pin, a GPIO the S3 lacks.
+    for (pin, why) in [
+        ("19", "the USB console"),
+        ("28", "a flash pin"),
+        ("22", "no such GPIO"),
+    ] {
+        let d = with_board("sonoff/zbbridge-pr2.toml", |t| {
+            t.replace("tx_line = 11", &format!("tx_line = {pin}"))
+        });
+        let e = errors_of(&d, "sonoff-zbbridge-pr2");
+        assert!(
+            e.iter()
+                .any(|m| m.contains("PTA tx_line") && m.contains(why)),
+            "{pin}: {e:?}"
+        );
+    }
+    // One GPIO for two PTA lines.
+    let d = with_board("sonoff/zbbridge-pr2.toml", |t| {
+        t.replace("tx_line = 11", "tx_line = 12")
+    });
+    assert!(
+        errors_of(&d, "sonoff-zbbridge-pr2")
+            .iter()
+            .any(|m| m.contains("GPIO12 is both PTA"))
+    );
+    // Undriven hardware on an octal PSRAM pin of the PR2 (8 MB octal), and on a PTA line.
+    let d = with_board("sonoff/zbbridge-pr2.toml", |t| {
+        t.replace("pins = [2, 3]", "pins = [2, 35]")
+    });
+    assert!(
+        errors_of(&d, "sonoff-zbbridge-pr2")
+            .iter()
+            .any(|m| m.contains("GPIO35") && m.contains("octal PSRAM"))
+    );
+    let d = with_board("sonoff/zbbridge-pr2.toml", |t| {
+        t.replace("pins = [2, 3]", "pins = [2, 13]")
+    });
+    assert!(
+        errors_of(&d, "sonoff-zbbridge-pr2")
+            .iter()
+            .any(|m| m.contains("GPIO13") && m.contains("is also PTA grant"))
+    );
+    // On the GW90-TI (PSRAM unusable) GPIO16 is no PSRAM pin; on the Dongle-M (in use) it is.
+    let d = with_board("sonoff/dongle-max.toml", |t| {
+        t + "\n[[present]]\nkind = \"test-pad\"\npins = [16]\n"
+    });
+    assert!(
+        errors_of(&d, "dongle-m")
+            .iter()
+            .any(|m| m.contains("in-package PSRAM's chip select"))
+    );
+}
+
+#[test]
+fn committed_schemas_are_generated() {
+    for (name, text) in schemas() {
+        let p = root().join("schema").join(name);
+        assert_eq!(
+            std::fs::read_to_string(&p).unwrap(),
+            text,
+            "{name} is stale: cargo run -q --bin boardc -- schema"
+        );
+    }
+}
+
+fn findings_of(d: &Defs, subject: &str, severity: Severity) -> Vec<String> {
+    d.validate()
+        .into_iter()
+        .filter(|f| f.severity == severity && f.subject == subject)
+        .map(|f| f.message)
+        .collect()
+}
+
+fn has(list: &[String], what: &str) -> bool {
+    list.iter().any(|m| m.contains(what))
+}
+
+#[test]
+fn each_variant_is_checked_with_its_own_psram() {
+    // GPIO35 is free with the Thread BR profile's 2 MB quad PSRAM and an
+    // octal PSRAM pin on the N4R8, N8R8 and N16R8 modules.
+    let d = with_board("espressif/thread-br.toml", |t| {
+        t + "\n[[present]]\nkind = \"test-pad\"\npins = [35]\n"
+    });
+    let e = errors_of(&d, "thread-br");
+    for v in ["n4r8", "n8r8", "n16r8"] {
+        assert!(
+            has(
+                &e,
+                &format!(
+                    "variant {v}: GPIO35 of the test-pad (present, not driven): an octal PSRAM pin"
+                )
+            ),
+            "{v}: {e:?}"
+        );
+    }
+    assert!(
+        !e.iter()
+            .any(|m| m.contains("n4r2") || m.contains("n8r2") || m.starts_with("GPIO35")),
+        "{e:?}"
+    );
+    // A driven line there (the W5500's INT): hub-core's check refuses it on the octal variants only.
+    let d = with_board("espressif/thread-br.toml", |t| {
+        t.replace("int = 39", "int = 35")
+    });
+    let e = errors_of(&d, "thread-br");
+    assert!(
+        has(
+            &e,
+            "variant n8r8: BoardProfile::check: GPIO35 belongs to flash/PSRAM"
+        ),
+        "{e:?}"
+    );
+    assert!(
+        !has(&e, "variant n8r2") && !e.iter().any(|m| m.starts_with("BoardProfile::check")),
+        "{e:?}"
+    );
+    // A PTA line too.
+    let d = with_board("espressif/thread-br.toml", |t| {
+        t.replace("tx_line = 11", "tx_line = 33")
+    });
+    assert!(has(
+        &errors_of(&d, "thread-br"),
+        "variant n4r8: PTA tx_line on GPIO33: an octal PSRAM pin"
+    ));
+}
+
+#[test]
+fn board_header_and_chip_roles() {
+    let d = with_board("sonoff/zbbridge-pr2.toml", |t| {
+        t.replace("schema = 1", "schema = 2")
+    });
+    assert!(has(
+        &errors_of(&d, "sonoff-zbbridge-pr2"),
+        "schema 2 (this compiler reads 1)"
+    ));
+    let d = with_board("avatto/gw90-ti.toml", |t| {
+        let start = t.find("sources = [").unwrap();
+        let end = start + t[start..].find("]\n").unwrap() + 2;
+        format!("{}sources = []\n{}", &t[..start], &t[end..])
+    });
+    assert!(has(&errors_of(&d, "avatto-gw90"), "no sources"));
+    let d = with_board("sonoff/zbbridge-pr2.toml", |t| {
+        t.replace("chip = \"esp32s3\"", "chip = \"esp32h2\"")
+    });
+    assert!(has(
+        &errors_of(&d, "sonoff-zbbridge-pr2"),
+        "host chip \"esp32h2\" is not a host chip"
+    ));
+    let d = with_board("sonoff/zbbridge-pr2.toml", |t| {
+        t.replace("chip = \"esp32h2\"", "chip = \"esp32\"")
+    });
+    assert!(has(
+        &errors_of(&d, "sonoff-zbbridge-pr2"),
+        "NCP chip \"esp32\" is not an NCP chip"
+    ));
+}
+
+#[test]
+fn lowering_failures_are_errors() {
+    // An unknown layout.
+    let d = with_board("avatto/gw90-ti.toml", |t| {
+        t.replace("layout = \"safeboot-16mb\"", "layout = \"nope\"")
+    });
+    assert!(has(
+        &errors_of(&d, "avatto-gw90"),
+        "unknown layout \"nope\""
+    ));
+    // Chips the registry knows and hub-core's profile does not.
+    let mut d = defs();
+    let mut h = d.chips["esp32s3"].clone();
+    h.id = "esp32c6".into();
+    let mut n = d.chips["esp32h2"].clone();
+    n.id = "efr32mg26".into();
+    d.chips.insert(h.id.clone(), h);
+    d.chips.insert(n.id.clone(), n);
+    let mut b = d.boards["sonoff-zbbridge-pr2"].clone();
+    b.ncp.chip = "efr32mg26".into();
+    assert!(
+        d.lower(&b)
+            .unwrap_err()
+            .contains("has no hub_core::profile::NcpChip")
+    );
+    b.host.chip = "esp32c6".into();
+    d.boards.insert(b.id.clone(), b);
+    assert!(has(
+        &errors_of(&d, "sonoff-zbbridge-pr2"),
+        "has no hub_core::profile::HostChip"
+    ));
+}
+
+#[test]
+fn psram_descriptions_against_the_chip() {
+    let d = with_board("avatto/gw90-ti.toml", |t| {
+        t.replace(
+            "in_package = true, usable = false",
+            "in_package = true, pins = { cs = 18, clk = 5 }, usable = false",
+        )
+    });
+    assert!(has(
+        &errors_of(&d, "avatto-gw90"),
+        "in-package PSRAM has no pins of its own"
+    ));
+    let d = with_board("sonoff/zbbridge-pr2.toml", |t| {
+        t.replace(
+            "mode = \"octal\", usable = true",
+            "mode = \"octal\", in_package = true, usable = true",
+        )
+    });
+    assert!(has(
+        &errors_of(&d, "sonoff-zbbridge-pr2"),
+        "in-package PSRAM on a chip without one"
+    ));
+    // Unusable PSRAM: a warning while its chip select is driven (the GW90-TI's radio reset) ...
+    let d = defs();
+    assert!(has(
+        &findings_of(&d, "avatto-gw90", Severity::Warning),
+        "unusable in-package PSRAM: GPIO16 (its chip select) is a driven line"
+    ));
+    // ... information once nothing drives it.
+    let d = with_board("avatto/gw90-ti.toml", |t| {
+        t.replace("reset = { gpio = 16,", "reset = { gpio = 13,")
+    });
+    assert!(!has(
+        &findings_of(&d, "avatto-gw90", Severity::Warning),
+        "unusable in-package PSRAM"
+    ));
+    assert!(has(
+        &findings_of(&d, "avatto-gw90", Severity::Info),
+        "PSRAM present but not usable"
+    ));
+}
+
+#[test]
+fn variant_layouts() {
+    let tbr = |edit: &dyn Fn(String) -> String| {
+        errors_of(&with_board("espressif/thread-br.toml", edit), "thread-br")
+    };
+    assert!(has(
+        &tbr(&|t| t.replacen("layout = \"safeboot-4mb\"", "layout = \"nope\"", 1)),
+        "variant n4r2: unknown layout \"nope\""
+    ));
+    assert!(has(
+        &tbr(&|t| t.replace("id = \"n4r8\"", "id = \"n4r2\"")),
+        "variant n4r2 twice"
+    ));
+    assert!(has(
+        &tbr(&|t| t.replacen("flash_mb = 8\n", "flash_mb = 4\n", 1)),
+        "variant n8r2: layout safeboot-8mb does not fit"
+    ));
+}
+
+#[test]
+fn undriven_hardware_on_a_driven_line() {
+    let d = with_board("sonoff/zbbridge-pr2.toml", |t| {
+        t.replace("pins = [2, 3]", "pins = [2, 17]")
+    });
+    assert!(has(
+        &errors_of(&d, "sonoff-zbbridge-pr2"),
+        "GPIO17 of the rtc (present, not driven) is also a driven line"
+    ));
+}
+
+#[test]
+fn the_mtdi_strap_is_a_warning() {
+    assert!(has(
+        &findings_of(&defs(), "dongle-m", Severity::Warning),
+        "GPIO12 drives the flash-voltage strap (MTDI)"
+    ));
+}
+
+#[test]
+fn chip_and_layout_files_are_checked() {
+    let mut d = defs();
+    let mut c = d.chips["esp32"].clone();
+    c.schema = 2;
+    c.gpio.as_mut().unwrap().output = "0-5,x".into();
+    c.gpio.as_mut().unwrap().flash = "11-6".into();
+    d.chips.insert(c.id.clone(), c);
+    let e = findings_of(&d, "chip esp32", Severity::Error);
+    assert!(
+        has(&e, "schema 2")
+            && has(&e, "gpio.output: bad range \"x\"")
+            && has(&e, "gpio.flash: bad range \"11-6\""),
+        "{e:?}"
+    );
+    // A board's undriven pins on that chip: an error, not a silent empty set.
+    assert!(has(&errors_of(&d, "avatto-gw90"), "GPIO sets do not parse"));
+    let mut h = d.chips["esp32s3"].clone();
+    h.gpio = None;
+    d.chips.insert(h.id.clone(), h);
+    assert!(has(
+        &findings_of(&d, "chip esp32s3", Severity::Error),
+        "a host chip needs gpio"
+    ));
+    let mut l = d.layouts["safeboot-4mb"].clone();
+    l.schema = 3;
+    d.layouts.insert(l.id.clone(), l);
+    assert!(has(
+        &findings_of(&d, "layout safeboot-4mb", Severity::Error),
+        "schema 3"
+    ));
+    // FlashLayout names are an enum: a wrong one does not parse.
+    let t = std::fs::read_to_string(root().join("layouts/safeboot-4mb.toml")).unwrap();
+    let e = toml::from_str::<Layout>(&t.replace("\"Safeboot4\"", "\"Safeboot5\""))
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("unknown variant `Safeboot5`"), "{e}");
+}
+
+/// A copy of the registry in a temporary directory, with `edit` applied.
+fn scratch(name: &str, edit: impl Fn(&std::path::Path)) -> PathBuf {
+    fn copy(from: &std::path::Path, to: &std::path::Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for e in std::fs::read_dir(from).unwrap() {
+            let p = e.unwrap().path();
+            let q = to.join(p.file_name().unwrap());
+            if p.is_dir() {
+                copy(&p, &q)
+            } else {
+                std::fs::copy(&p, &q).map(|_| ()).unwrap()
+            }
+        }
+    }
+    let dir = std::env::temp_dir().join(format!("boardc-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    copy(&root(), &dir);
+    edit(&dir);
+    dir
+}
+
+#[test]
+fn duplicate_ids_and_malformed_files_fail_the_load() {
+    let dir = scratch("dup", |d| {
+        std::fs::copy(
+            d.join("boards/sonoff/zbbridge-pr2.toml"),
+            d.join("boards/sonoff/zz-copy.toml"),
+        )
+        .unwrap();
+    });
+    let e = Defs::load(&dir).unwrap_err();
+    assert!(
+        e.contains("duplicate id \"sonoff-zbbridge-pr2\"") && e.contains("zz-copy.toml"),
+        "{e}"
+    );
+    let dir2 = scratch("bad", |d| {
+        std::fs::write(d.join("chips/broken.toml"), "schema = = 1\n").unwrap()
+    });
+    let e = Defs::load(&dir2).unwrap_err();
+    assert!(e.contains("broken.toml"), "{e}");
+    let _ = (std::fs::remove_dir_all(dir), std::fs::remove_dir_all(dir2));
+}
+
+#[test]
+fn the_command_line_exit_codes() {
+    let run = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_boardc"))
+            .args(args)
+            .output()
+            .unwrap()
+            .status
+            .code()
+    };
+    // The shipped registry: no errors, some warnings.
+    assert_eq!(run(&["validate"]), Some(0));
+    assert_eq!(run(&["validate", "--strict"]), Some(1));
+    assert_eq!(run(&["schema", "--check"]), Some(0));
+    assert_eq!(run(&["inspect", "thread-br"]), Some(0));
+    assert_eq!(run(&["inspect", "no-such-board"]), Some(1));
+    assert_eq!(run(&["--defs", "/no/such/dir", "validate"]), Some(1));
+    assert_eq!(run(&["frobnicate"]), Some(1));
+    // A registry with an error fails `validate`; a stale schema fails `schema --check`.
+    let dir = scratch("cli", |d| {
+        let p = d.join("boards/sonoff/zbbridge-pr2.toml");
+        let t = std::fs::read_to_string(&p)
+            .unwrap()
+            .replace("rx = 18, rts = 15", "rx = 15, rts = 15");
+        std::fs::write(&p, t).unwrap();
+        std::fs::write(d.join("schema/board.schema.json"), "{}\n").unwrap();
+    });
+    let d = dir.to_str().unwrap();
+    assert_eq!(run(&["--defs", d, "validate"]), Some(1));
+    assert_eq!(run(&["--defs", d, "schema", "--check"]), Some(1));
+    let _ = std::fs::remove_dir_all(dir);
+}

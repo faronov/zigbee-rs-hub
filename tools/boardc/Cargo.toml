@@ -1,0 +1,21 @@
+[package]
+name = "hub-boardc"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Board compiler of the board registry (boards/, RFC 0001): reads the chip, board and layout definitions, validates them with hub-core's own wiring check and lowers each board to its hub_core::profile::BoardProfile (host only; `cargo run --bin boardc`)"
+publish = false
+
+[[bin]]
+name = "boardc"
+path = "src/main.rs"
+
+[dependencies]
+hub-core = { workspace = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+# The registry's JSON Schemas (boards/schema), generated from the types in src/model.rs.
+schemars = "0.8"

@@ -1,0 +1,9 @@
+#:schema ../schema/chip.schema.json
+# TI CC2652P / P1F / P7 (the exact part is the board's `ncp.part`).
+schema = 1
+id = "cc2652"
+name = "TI CC2652P family"
+vendor = "ti"
+roles = ["ncp"]
+arch = "thumbv7em"
+sources = ["CC2652P / CC2652P7 datasheets"]
