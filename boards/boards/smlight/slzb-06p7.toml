@@ -1,0 +1,58 @@
+#:schema ../../schema/board.schema.json
+# SMLIGHT SLZB-06p7: the SLZB-06 family's ESP32 with a CC2652P7 (Z-Stack
+# ZNP; 704 KiB, so also the zigbee-rs ZRHP NCP). No image is built for it.
+schema = 1
+id = "slzb-06p7"
+name = "SMLIGHT SLZB-06p7"
+vendor = "smlight"
+model = "SLZB-06p7"
+status = "untested"
+sources = [
+  "smlight-dev/slzb-06-firmware src/config.h (907468cb, the vendor's open ESP32 firmware of the CC2652P model): LAN8720 at 1, PHY power GPIO16, MDC 23, MDIO 18, ETH_CLOCK_GPIO0_IN; CC2652P_RST 33, CC2652P_FLSH 32, CC2652P_RXD 5, CC2652P_TXD 17; BTN 35; MODE_SWITCH 4 driven low for the radio's UART; LED_BLUE 12, LED_YELLOW 14",
+  "smlight-dev/slzb-06-firmware src/etc.cpp zigbeeEnableBSL(): FLSH low, RST pulsed low 250 ms, FLSH released 2 s later",
+  "xyzroe/XZG src/const/hw.cpp, board 'SLZB-06' (the same pins for the family's radios)",
+]
+
+[host]
+chip = "esp32"
+console = "uart0"
+flash = { size_mb = 16, mode = "dio", freq_mhz = 40 }
+layout = "gateway-16mb"
+
+[ncp]
+chip = "cc2652"
+part = "CC2652P7"
+reset = { gpio = 33, active = "low", pulse_ms = 100 }
+# The CCFG backdoor DIO is unverified for SLZB-06 radios: DIO_15 active low
+# as Koenkk's CC2652P/P7 "other" coordinator builds use it. The hub's TI
+# loader compares it with the radio image's CCFG before it writes (tibsl
+# Plan::check), so a wrong value refuses an update, never bricks.
+loader = { kind = "ti-rom", boot = { gpio = 32, active = "low" }, dio = 15, hold_ms = 200 }
+
+[link]
+host_uart = 1
+host = { tx = 17, rx = 5 }
+line = { baud = 115200, flow = false }
+
+[ethernet]
+kind = "rmii"
+phy = "lan8720"
+mdc = 23
+mdio = 18
+clock = "in-gpio0"
+power = { gpio = 16, active = "high" }
+phy_addr = 1
+
+[button]
+gpio = 35
+active = "low"
+pull = "board"
+
+[uart_mux]
+gpio = 4
+active = "low"
+
+[[present]]
+kind = "led"
+pins = [12, 14]
+note = "two discrete LEDs; GPIO12 is the MTDI strap: not driven"
