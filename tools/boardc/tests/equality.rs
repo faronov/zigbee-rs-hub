@@ -238,3 +238,23 @@ fn csv_parsing() {
     assert!(parse_csv("nvs, data, nvs, 0xZZ, 1K\n").is_err());
     assert!(parse_csv("nvs, data, nvs, 0x9000, 9999999M\n").is_err());
 }
+
+#[test]
+fn hub_cores_profile_constants_are_the_generated_ones() {
+    let generated = gen_profiles(&defs()).unwrap();
+    assert_eq!(
+        text(PROFILES_RS),
+        generated,
+        "{PROFILES_RS} is stale: cargo run -q --bin boardc -- gen"
+    );
+    assert_eq!(generated, gen_profiles(&defs()).unwrap(), "two runs differ");
+    // Every board's constant, under the name hub-core and the firmware use.
+    for b in defs().boards.values() {
+        assert!(
+            generated.contains(&format!("pub const {}: BoardProfile", const_name(b))),
+            "{}",
+            b.id
+        );
+    }
+    assert!(generated.contains("pub const ZBBRIDGE_PR2: BoardProfile"));
+}

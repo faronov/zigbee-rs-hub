@@ -515,375 +515,12 @@ pub struct BoardProfile {
 
 const MIB: u32 = 1024 * 1024;
 
-/// Espressif Thread Border Router / Zigbee Gateway board (S3 + H2).
-pub const THREAD_BR: BoardProfile = {
-    use crate::board as b;
-    BoardProfile {
-        id: "thread-br",
-        name: "Espressif Thread BR / Zigbee Gateway",
-        host: HostChip::Esp32S3,
-        ncp: NcpChip::Esp32H2,
-        uart: NcpUart {
-            port: 1,
-            tx: b::UART_TX_TO_H2 as u8,
-            rx: b::UART_RX_FROM_H2 as u8,
-            rts: Some(b::reserved::R20_S3 as u8),
-            cts: Some(b::reserved::R19_S3 as u8),
-            line: LineSpec { baud: 921_600, flow: true },
-            fallback: Some(LineSpec { baud: b::DEFAULT_BAUD, flow: false }),
-            boost: None,
-        },
-        control: NcpControl {
-            // Open drain with pull-ups, so the H2's buttons never fight the S3.
-            reset: Some(Output::low_od(b::H2_EN as u8)),
-            reset_ms: b::RESET_PULSE_MS,
-            loader: NcpLoader::EspRom { boot: Output::low_od(b::H2_BOOT as u8), hold_ms: b::BOOT_HOLD_MS },
-        },
-        ethernet: Ethernet::W5500 {
-            pins: [
-                b::w5500::SCLK as u8,
-                b::w5500::MOSI as u8,
-                b::w5500::MISO as u8,
-                b::w5500::CS as u8,
-                b::w5500::INT as u8,
-                b::w5500::RESET as u8,
-            ],
-        },
-        led: Led::None,
-        button: None,
-        console: Console::TinyUsbCdc,
-        memory: Memory { flash: 8 * MIB, psram: 2 * MIB, psram_pins: None, layout: FlashLayout::Safeboot8 },
-        pta: true,
-        uart_mux: None,
-        buzzer: None,
-        untested: false,
-    }
-};
-
-/// SONOFF Dongle Max (Dongle-M): ESP32-D0WDR2-V3 + EFR32MG24.
-pub const DONGLE_M: BoardProfile = BoardProfile {
-    id: "dongle-m",
-    name: "SONOFF Dongle Max (Dongle-M)",
-    host: HostChip::Esp32,
-    ncp: NcpChip::Efr32Mg24,
-    uart: NcpUart {
-        port: 1,
-        tx: 17,
-        rx: 13,
-        // No RTS/CTS between the chips.
-        rts: None,
-        cts: None,
-        // The stock MG24 firmware (EmberZNet NCP, "1.0.0", work mode 0)
-        // runs at 115 200; other rates only with other MG24 firmware.
-        line: LineSpec { baud: 115_200, flow: false },
-        fallback: None,
-        boost: None,
-    },
-    control: NcpControl {
-        // GPIO15 (MTDO strap) has its internal pull-up at an ESP32 reset:
-        // the MG24 stays out of reset while the ESP32 boots.
-        reset: Some(Output::low(15)),
-        reset_ms: 100,
-        loader: NcpLoader::GeckoUart {
-            // GPIO12 is the ESP32's MTDI strap (VDD_SDIO voltage, not
-            // overridden by eFuse on this unit): low at every ESP32 reset;
-            // the firmware drives it low first and high only around a
-            // bootloader entry.
-            boot: Output::high(12),
-            baud: 115_200,
-            setup_ms: 100,
-            release_ms: 500,
-        },
-    },
-    ethernet: Ethernet::Rmii {
-        phy: Phy::Ip101,
-        mdc: 23,
-        mdio: 18,
-        clock: RmiiClock::InGpio0,
-        power: Some(Output::high(5)),
-        reset: None,
-        phy_addr: 1,
-    },
-    led: Led::Rgb { rgb: [Output::high(4), Output::high(14), Output::high(2)] },
-    button: Some(Input { gpio: 34, active_low: true, pull_up: false }),
-    console: Console::Uart0,
-    memory: Memory { flash: 16 * MIB, psram: 2 * MIB, psram_pins: None, layout: FlashLayout::DongleStock16 },
-    pta: false,
-    uart_mux: None,
-    buzzer: None,
-    untested: false,
-};
-
-/// SMLIGHT SLZB-06 family on its classic ESP32 without PSRAM (SLZB-06M:
-/// EFR32MG21, SLZB-06Mg24: EFR32MG24 with EmberZNet; SLZB-06/-06p7: TI
-/// CC2652P/P7, ZNP once the hub has the backend). **Untested**: the pins
-/// are XZG's (module docs), no unit has run the hub.
-pub const SLZB_06: BoardProfile = BoardProfile {
-    id: "slzb-06",
-    name: "SMLIGHT SLZB-06 (untested)",
-    host: HostChip::Esp32,
-    ncp: NcpChip::Efr32Mg21,
-    uart: NcpUart {
-        port: 1,
-        tx: 17,
-        rx: 5,
-        // No RTS/CTS; the radio firmware may use XON/XOFF (ASH handles it).
-        rts: None,
-        cts: None,
-        line: LineSpec { baud: 115_200, flow: false },
-        fallback: None,
-        boost: None,
-    },
-    control: NcpControl {
-        reset: Some(Output::low(33)),
-        reset_ms: 100,
-        // The radio's bootloader entry (Gecko bootloader GPIO activation,
-        // or the TI ROM bootloader backdoor), held low across a reset.
-        loader: NcpLoader::GeckoUart { boot: Output::low(32), baud: 115_200, setup_ms: 100, release_ms: 500 },
-    },
-    ethernet: Ethernet::Rmii {
-        phy: Phy::Lan8720,
-        mdc: 23,
-        mdio: 18,
-        clock: RmiiClock::InGpio0,
-        power: Some(Output::high(16)),
-        reset: None,
-        phy_addr: 1,
-    },
-    // Two discrete LEDs on GPIO12 (the MTDI strap) and GPIO14: not driven.
-    led: Led::None,
-    button: Some(Input { gpio: 35, active_low: true, pull_up: false }),
-    console: Console::Uart0,
-    memory: Memory { flash: 16 * MIB, psram: 0, psram_pins: None, layout: FlashLayout::Gateway16 },
-    pta: false,
-    uart_mux: Some(Output::low(4)),
-    buzzer: None,
-    untested: true,
-};
-
-/// HamGeek HMG-01 Plus (the ZigStar UZG-01 design; cod.m CZC-1.0 and
-/// WGNETZG share XZG's pins) with the RF-BM-2652P4I module (CC2652P7)
-/// running the zigbee-rs ZRHP NCP: the **lite edition**'s board (classic
-/// ESP32-WROOM-32, 4 MB flash, no PSRAM; `docs/lite-edition.md`).
-/// **Untested**: XZG's pins, no unit has run the hub.
-pub const HMG01_PLUS: BoardProfile = BoardProfile {
-    id: "hmg01-plus",
-    name: "HamGeek HMG-01 Plus (untested)",
-    host: HostChip::Esp32,
-    ncp: NcpChip::Cc2652,
-    uart: NcpUart {
-        port: 1,
-        // Host TX → radio DIO12 (RX), radio DIO13 (TX) → GPIO36 (input only).
-        tx: 4,
-        rx: 36,
-        rts: None,
-        cts: None,
-        // The zigbee-rs CC2652P7 NCP's only rate (no flow control).
-        line: LineSpec { baud: 115_200, flow: false },
-        fallback: None,
-        boost: None,
-    },
-    control: NcpControl {
-        // The CC2652's nRESET has its own pull-up: released while the
-        // ESP32 resets (GPIO16 floats).
-        reset: Some(Output::low(16)),
-        reset_ms: 100,
-        loader: NcpLoader::TiRom { boot: Output::low(32), dio: 15, hold_ms: 200 },
-    },
-    ethernet: Ethernet::Rmii {
-        phy: Phy::Lan8720,
-        mdc: 23,
-        mdio: 18,
-        clock: RmiiClock::OutGpio17,
-        // XZG's "power" pin is the LAN8720's nRST (the GW90-TI's vendor
-        // firmware calls the same line the PHY's reset): reset again once
-        // the ESP32's clock runs.
-        power: None,
-        reset: Some(Output::low(5)),
-        phy_addr: 0,
-    },
-    // XZG's power LED; its mode LED on GPIO12 (the MTDI strap) is not
-    // driven, as on the SLZB-06.
-    led: Led::Single { led: Output::high(14) },
-    button: Some(Input { gpio: 35, active_low: true, pull_up: false }),
-    console: Console::Uart0,
-    memory: Memory { flash: 4 * MIB, psram: 0, psram_pins: None, layout: FlashLayout::Lite4 },
-    pta: false,
-    // Low: the radio's UART to the ESP32 and the CH340C to UART0 (XZG
-    // drives it low at boot; high gives the CH340C the radio).
-    uart_mux: Some(Output::low(33)),
-    buzzer: None,
-    untested: true,
-};
-
-/// SONOFF Zigbee Bridge Pro (ZBBridge-P, board V1.1): ESP32-D0WD-V3 with
-/// an ESP-PSRAM16H (2 MB, chip select GPIO18, clock GPIO5) and 4 MB flash,
-/// the SM-031 module's CC2652P1F running a Z-Stack ZNP coordinator; Wi-Fi
-/// only, USB for power only (UART0 on header J3). The lite edition's PSRAM image `zrh-zbbp` on the
-/// lite safeboot table (`docs/zbbridge-pro.md`). **Untested**: the pins
-/// of Tasmota's template and flasher (module docs), no unit has run the
-/// hub.
-pub const ZBBRIDGE_PRO: BoardProfile = BoardProfile {
-    id: "zbbridge-pro",
-    name: "SONOFF Zigbee Bridge Pro (untested)",
-    host: HostChip::Esp32,
-    ncp: NcpChip::Cc2652,
-    uart: NcpUart {
-        port: 1,
-        // Tasmota's "Zigbee Tx" and "Zigbee Rx"; ZNP at 115 200 8N1, no
-        // flow control (Tasmota: "Communication is always 115200 bps 8N1").
-        tx: 19,
-        rx: 23,
-        rts: None,
-        cts: None,
-        line: LineSpec { baud: 115_200, flow: false },
-        fallback: None,
-        boost: None,
-    },
-    control: NcpControl {
-        // "Zigbee Rst 1": the radio's nRESET. GPIO15 (MTDO strap) has its
-        // internal pull-up at an ESP32 reset: the radio stays out of reset.
-        reset: Some(Output::low(15)),
-        reset_ms: 100,
-        // "Zigbee Rst 2": the CCFG's bootloader backdoor DIO_8, active low
-        // (in Tasmota's coordinator builds; SONOFF's own radio firmware
-        // may have none).
-        loader: NcpLoader::TiRom { boot: Output::low(22), dio: 8, hold_ms: 200 },
-    },
-    ethernet: Ethernet::None,
-    // "LedLink_i": the blue Wi-Fi LED, on when low; "Led_i 1" on GPIO21
-    // (the green Zigbee LED) is not driven.
-    led: Led::Single { led: Output::low(2) },
-    // "Button 1": pressed low, the internal pull-up as Tasmota's.
-    button: Some(Input { gpio: 27, active_low: true, pull_up: true }),
-    console: Console::Uart0,
-    // The ESP-PSRAM16H's chip select and clock (firmware/zbbp/sdkconfig.defaults).
-    memory: Memory { flash: 4 * MIB, psram: 2 * MIB, psram_pins: Some([18, 5]), layout: FlashLayout::Lite4 },
-    pta: false,
-    uart_mux: None,
-    // "Buzzer" (passive: sounds only when driven with a tone): held low.
-    buzzer: Some(Output::high(4)),
-    untested: true,
-};
-
-/// AVATTO GW90-TI: ESP32-D0WDR2-V3 (16 MB flash), LAN8720 Ethernet with
-/// PoE, a CC2652P running a Z-Stack ZNP coordinator, a USB bridge on
-/// UART0 (DTR/RTS reset). The UZG-01 design's pins, as the HMG-01 Plus's,
-/// on 16 MB: `zrh-gw90`, the lite edition's ZNP image on the 16 MB
-/// safeboot table (`docs/avatto-gw90.md`). Its in-package 2 MB PSRAM is
-/// not usable: ESP-IDF selects it with GPIO16 (its clock is the flash's
-/// GPIO6), and GPIO16 is the radio's reset here, so the image is a
-/// no-PSRAM build and the profile has `psram: 0` (GPIO16 free). **Untested**:
-/// the pins of the vendor's open firmware (module docs), no unit has run
-/// the hub.
-pub const AVATTO_GW90: BoardProfile = BoardProfile {
-    id: "avatto-gw90",
-    name: "AVATTO GW90-TI (untested)",
-    host: HostChip::Esp32,
-    ncp: NcpChip::Cc2652,
-    uart: NcpUart {
-        port: 1,
-        // `CC2652P_TXD` 4 (ESP32 TX → radio RX), `CC2652P_RXD` 36 (input
-        // only, pulled on the board); `Serial2.begin(115200, SERIAL_8N1)`,
-        // no flow control.
-        tx: 4,
-        rx: 36,
-        rts: None,
-        cts: None,
-        line: LineSpec { baud: 115_200, flow: false },
-        fallback: None,
-        boost: None,
-    },
-    control: NcpControl {
-        // `CC2652P_RST`: idle high, the radio's nRESET (low = in reset).
-        reset: Some(Output::low(16)),
-        reset_ms: 100,
-        // `CC2652P_FLASH` to the CCFG's backdoor: `NEED_BSL_PIN` 15,
-        // `NEED_BSL_LEVEL` 0 (Koenkk's coordinator builds).
-        loader: NcpLoader::TiRom { boot: Output::low(32), dio: 15, hold_ms: 200 },
-    },
-    ethernet: Ethernet::Rmii {
-        phy: Phy::Lan8720,
-        mdc: 23,
-        mdio: 18,
-        // The ESP32's APLL out on GPIO17 (`ETH_CLOCK_GPIO17_OUT`).
-        clock: RmiiClock::OutGpio17,
-        // The LAN8720's nRST ("8720 reset pin"): pulsed right before the
-        // EMAC starts at every boot (as the vendor's `initLan()`), then by
-        // ESP-IDF once the clock on GPIO17 runs.
-        power: None,
-        reset: Some(Output::low(5)),
-        phy_addr: 0,
-    },
-    // `LED_PWR`, the blue LED, on when high. `LED_USB` (red) on GPIO12, the
-    // MTDI strap, is not driven.
-    led: Led::Single { led: Output::high(14) },
-    // `BTN`: pressed low, the board's pull-up (GPIO35 has none).
-    button: Some(Input { gpio: 35, active_low: true, pull_up: false }),
-    console: Console::Uart0,
-    memory: Memory { flash: 16 * MIB, psram: 0, psram_pins: None, layout: FlashLayout::Safeboot16 },
-    pta: false,
-    // `MODE_SWITCH`: low = the radio's UART to the ESP32 (high: to the USB
-    // bridge, the stock firmware's USB mode).
-    uart_mux: Some(Output::low(33)),
-    buzzer: None,
-    untested: true,
-};
-
-/// SONOFF Zigbee Bridge Pro Gen2 (ZBBridge-PR2): ESP32-S3 (16 MB flash,
-/// 8 MB octal PSRAM) and ESP32-H2, Wi-Fi only, the USB-C port on the S3's
-/// native USB: the Thread BR board's design with its UART swapped, RTS/CTS
-/// on two spare lines instead of the reserved links, two LEDs and a buzzer
-/// (`board::pr2`; `zrh-pr2`, the hub image built for it,
-/// `docs/sonoff-zbbridge-pr2.md`). The H2 runs the zigbee-rs ZRHP NCP built
-/// for it (`zbbridge-pr2`: the Thread BR board's UART0, EN and boot strap,
-/// RTS/CTS on GPIO11/12) instead of SONOFF's RCP.
-pub const ZBBRIDGE_PR2: BoardProfile = {
-    use crate::board::pr2 as b;
-    BoardProfile {
-        id: "sonoff-zbbridge-pr2",
-        name: "SONOFF Zigbee Bridge Pro Gen2 (ZBBridge-PR2)",
-        host: HostChip::Esp32S3,
-        ncp: NcpChip::Esp32H2,
-        uart: NcpUart {
-            port: 1,
-            tx: b::UART_TX_TO_H2 as u8,
-            rx: b::UART_RX_FROM_H2 as u8,
-            // The spare lines (ZRHP decision N11).
-            rts: Some(b::RTS_TO_H2 as u8),
-            cts: Some(b::CTS_FROM_H2 as u8),
-            // The NCP image built for this board; with flow control the
-            // line also reaches an image that starts at 921 600 without it
-            // (the H2 drives no RTS: the S3's CTS pull-down reads "ready").
-            line: LineSpec { baud: b::FLOW_BAUD, flow: true },
-            // NCP images from before the flow-control lines.
-            fallback: Some(LineSpec { baud: b::DEFAULT_BAUD, flow: false }),
-            boost: Some(LineSpec { baud: b::BOOST_BAUD, flow: true }),
-        },
-        control: NcpControl {
-            // Open drain with pull-ups, as SONOFF's firmware drives them.
-            reset: Some(Output::low_od(b::H2_EN as u8)),
-            reset_ms: b::RESET_PULSE_MS,
-            loader: NcpLoader::EspRom { boot: Output::low_od(b::H2_BOOT as u8), hold_ms: b::BOOT_HOLD_MS },
-        },
-        ethernet: Ethernet::None,
-        // The blue "Wi-Fi" and the green "Zigbee" LED, both lit while high.
-        led: Led::Pair { network: Output::high(b::WIFI_LED as u8), zigbee: Output::high(b::ZIGBEE_LED as u8) },
-        // The pinhole button (the KEY test pad): GPIO0, the BOOT strap, low
-        // while pressed (`pins watch` at the unit). Held while the S3 resets
-        // it starts the ROM loader.
-        button: Some(Input { gpio: 0, active_low: true, pull_up: true }),
-        console: Console::TinyUsbCdc,
-        memory: Memory { flash: 16 * MIB, psram: 8 * MIB, psram_pins: None, layout: FlashLayout::Safeboot16 },
-        // The Thread BR board's 4-wire PTA lines are wired the same
-        // (`board::pr2`'s docs); not enabled or tried here yet.
-        pta: false,
-        uart_mux: None,
-        // B1, passive (SONOFF drives it with 2.7 kHz PWM): held low.
-        buzzer: Some(Output::high(b::BUZZER as u8)),
-        untested: false,
-    }
-};
+// The board constants (THREAD_BR, DONGLE_M, SLZB_06, HMG01_PLUS,
+// ZBBRIDGE_PRO, AVATTO_GW90, ZBBRIDGE_PR2), generated from the board
+// registry: boards/boards/*.toml, `cargo run --bin boardc -- gen` (RFC 0001;
+// CI fails when the file is stale). Each board file carries the sources and
+// the reasons behind its pins.
+include!("generated/profiles.rs");
 
 /// All profiles.
 pub const ALL: [&BoardProfile; 7] = [&THREAD_BR, &DONGLE_M, &SLZB_06, &HMG01_PLUS, &ZBBRIDGE_PRO, &AVATTO_GW90, &ZBBRIDGE_PR2];
@@ -1219,6 +856,39 @@ impl BoardProfile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The S3 boards' profiles (generated from boards/) and the raw pins
+    /// of `crate::board` the bridge firmware still drives directly: the same
+    /// lines.
+    #[test]
+    fn s3_profiles_agree_with_the_raw_board_pins() {
+        use crate::board as b;
+        let p = THREAD_BR;
+        assert_eq!((p.uart.tx, p.uart.rx), (b::UART_TX_TO_H2 as u8, b::UART_RX_FROM_H2 as u8));
+        assert_eq!((p.uart.rts, p.uart.cts), (Some(b::reserved::R20_S3 as u8), Some(b::reserved::R19_S3 as u8)));
+        assert_eq!((p.control.reset, p.control.reset_ms), (Some(Output::low_od(b::H2_EN as u8)), b::RESET_PULSE_MS));
+        assert_eq!(p.control.loader, NcpLoader::EspRom { boot: Output::low_od(b::H2_BOOT as u8), hold_ms: b::BOOT_HOLD_MS });
+        assert_eq!(p.uart.fallback, Some(LineSpec { baud: b::DEFAULT_BAUD, flow: false }));
+        assert_eq!(
+            p.ethernet,
+            Ethernet::W5500 { pins: [b::w5500::SCLK, b::w5500::MOSI, b::w5500::MISO, b::w5500::CS, b::w5500::INT, b::w5500::RESET].map(|g| g as u8) }
+        );
+        let p = ZBBRIDGE_PR2;
+        assert_eq!((p.uart.tx, p.uart.rx), (b::pr2::UART_TX_TO_H2 as u8, b::pr2::UART_RX_FROM_H2 as u8));
+        assert_eq!((p.uart.rts, p.uart.cts), (Some(b::pr2::RTS_TO_H2 as u8), Some(b::pr2::CTS_FROM_H2 as u8)));
+        assert_eq!((p.control.reset, p.control.reset_ms), (Some(Output::low_od(b::pr2::H2_EN as u8)), b::pr2::RESET_PULSE_MS));
+        assert_eq!(p.control.loader, NcpLoader::EspRom { boot: Output::low_od(b::pr2::H2_BOOT as u8), hold_ms: b::pr2::BOOT_HOLD_MS });
+        assert_eq!(
+            (p.uart.line, p.uart.fallback, p.uart.boost),
+            (
+                LineSpec { baud: b::pr2::FLOW_BAUD, flow: true },
+                Some(LineSpec { baud: b::pr2::DEFAULT_BAUD, flow: false }),
+                Some(LineSpec { baud: b::pr2::BOOST_BAUD, flow: true })
+            )
+        );
+        assert_eq!(p.led, Led::Pair { network: Output::high(b::pr2::WIFI_LED as u8), zigbee: Output::high(b::pr2::ZIGBEE_LED as u8) });
+        assert_eq!(p.buzzer, Some(Output::high(b::pr2::BUZZER as u8)));
+    }
 
     #[test]
     fn shipped_profiles_pass_the_wiring_check() {

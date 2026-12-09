@@ -4,6 +4,8 @@
 //!   boardc validate [--strict]   every finding; exit 1 on an error (on a warning with --strict)
 //!   boardc inspect <board>       the lowered BoardProfile, its pins and its check
 //!   boardc schema [--check]      write boards/schema/*.schema.json (--check: fail if stale)
+//!   boardc gen [--check]         write the generated sources (hub-core's profile constants;
+//!                                --check: fail if one is stale)
 //!
 //! (`cargo run -q --bin boardc -- <command>` from the repository root.)
 //!
@@ -14,9 +16,9 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use hub_boardc::{Defs, Severity, collect_pins, schemas};
+use hub_boardc::{Defs, PROFILES_RS, Severity, collect_pins, gen_profiles, schemas};
 
-const USAGE: &str = "usage: cargo run -q --bin boardc -- [--defs <dir>] list | validate [--strict] | inspect <board> | schema [--check]";
+const USAGE: &str = "usage: cargo run -q --bin boardc -- [--defs <dir>] list | validate [--strict] | inspect <board> | schema [--check] | gen [--check]";
 
 fn main() -> ExitCode {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
@@ -107,6 +109,32 @@ fn main() -> ExitCode {
             }
             if stale {
                 return ExitCode::FAILURE;
+            }
+        }
+        ("gen", check @ ("" | "--check")) => {
+            let text = match gen_profiles(&defs) {
+                Ok(t) => t,
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let path = root.join("..").join(PROFILES_RS);
+            if check == "--check" {
+                if std::fs::read_to_string(&path).ok().as_deref() != Some(text.as_str()) {
+                    eprintln!(
+                        "error: {PROFILES_RS} is stale: run `cargo run -q --bin boardc -- gen`"
+                    );
+                    return ExitCode::FAILURE;
+                }
+            } else {
+                if let Err(e) = std::fs::create_dir_all(path.parent().unwrap())
+                    .and_then(|()| std::fs::write(&path, text))
+                {
+                    eprintln!("error: {}: {e}", path.display());
+                    return ExitCode::FAILURE;
+                }
+                println!("wrote {PROFILES_RS}");
             }
         }
         _ => {

@@ -90,6 +90,10 @@ pub struct Board {
     pub id: String,
     /// Display name (` (untested)` is added for untested boards).
     pub name: String,
+    /// The name of the board's `hub_core::profile` constant (default: the
+    /// id in upper case, `-` as `_`).
+    #[serde(default)]
+    pub rust_const: Option<String>,
     pub vendor: String,
     pub model: String,
     /// PCB revisions this file describes (`["V1.1"]`; empty: unknown).

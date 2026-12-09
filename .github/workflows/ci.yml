@@ -24,7 +24,7 @@ jobs:
       - run: cargo test -p hub-ncp --features minimal-link
       # The board registry (boards/, tools/boardc, RFC 0001): the compiler's
       # tests, the registry valid (errors fail, warnings are listed), its
-      # JSON Schemas the generated ones.
+      # JSON Schemas and hub-core's profile constants the generated ones.
       - name: Board registry (boards/) and its compiler (tools/boardc)
         run: |
           cargo test -p hub-boardc
@@ -32,6 +32,7 @@ jobs:
           cargo clippy -p hub-boardc --all-targets -- -D warnings
           cargo run -q --bin boardc -- validate
           cargo run -q --bin boardc -- schema --check
+          cargo run -q --bin boardc -- gen --check
       - name: hub-store links no ZRHP code
         run: "! cargo tree -p hub-store -e normal | grep -q zigbee-zrhp"
       - name: The setup access point's DHCP names the access point as its DNS (the hub firmwares build Wi-Fi with zrh_espapp::setup::wifi; EspWifi::new's router netif offers 8.8.8.8 and the captive DNS is never asked)

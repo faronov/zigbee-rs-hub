@@ -5,6 +5,7 @@
 schema = 1
 id = "sonoff-zbbridge-pr2"
 name = "SONOFF Zigbee Bridge Pro Gen2 (ZBBridge-PR2)"
+rust_const = "ZBBRIDGE_PR2"
 vendor = "sonoff"
 model = "ZBBridge-PR2"
 status = "field-tested"
