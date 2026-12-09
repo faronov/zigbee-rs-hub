@@ -753,7 +753,19 @@ fn zoo_buttons_are_named() {
     let (dm, _e, _link) = zoo();
     let tags = |ep| GenericPath::new(Some(ep), Some(0x001D), Some(0x0004));
     let labels = |ep| GenericPath::new(Some(ep), Some(0x0040), Some(0x0000));
-    let input = [tags(9), labels(9), tags(10), labels(10)].map(|g| AttrPath::from_gp(&g));
+    // Home Assistant reads the labels by the bridged device's vendor and
+    // product: the bridge's test ones.
+    let vid = GenericPath::new(Some(9), Some(0x0039), Some(0x0002));
+    let pid = GenericPath::new(Some(9), Some(0x0039), Some(0x0004));
+    let input = [
+        tags(9),
+        labels(9),
+        tags(10),
+        labels(10),
+        vid.clone(),
+        pid.clone(),
+    ]
+    .map(|g| AttrPath::from_gp(&g));
     let (on, off): (&[Tag], &[Tag]) = (&[Tag(0x00, "On")], &[Tag(0x01, "Off")]);
     let (on_l, off_l): (&[Label], &[Label]) = (&[Label("On")], &[Label("Off")]);
     // The hub lists the remote's event types as off, on, toggle.
@@ -762,6 +774,8 @@ fn zoo_buttons_are_named() {
         attr_data_path!(labels(9), Some(&off_l)),
         attr_data_path!(tags(10), Some(&on)),
         attr_data_path!(labels(10), Some(&on_l)),
+        attr_data_path!(vid, Some(&0xFFF1u16)),
+        attr_data_path!(pid, Some(&0x8001u16)),
     ];
     let runner = new_default_runner();
     runner.add_default_acl();

@@ -773,7 +773,9 @@ const DESC_TAG_CLUSTER: Cluster<'static> = desc::FULL_CLUSTER
     .with_cmds(with!());
 
 /// A button's name: Home Assistant appends `ha_entitylabel`'s value to
-/// the entity's name for the test vendor and product (0xFFF1/0x8001).
+/// the entity's name when the device's vendor and product are the test
+/// ones (0xFFF1/0x8001): for a bridged device, those of its Bridged Device
+/// Basic Information (see [`BDBI_CLUSTER`]).
 const LABEL_CLUSTER: Cluster<'static> = fl::FULL_CLUSTER
     .with_attrs(with!(required))
     .with_cmds(with!());
@@ -781,12 +783,17 @@ const LABEL_CLUSTER: Cluster<'static> = fl::FULL_CLUSTER
 /// The FixedLabel entry naming a button.
 const LABEL_KEY: &str = "ha_entitylabel";
 
+/// VendorID and ProductID are the bridge's own (test) ones: a Zigbee
+/// device has no Matter vendor, and Home Assistant reads a bridged
+/// device's labels by them (its buttons' names, [`LABEL_CLUSTER`]).
 const BDBI_CLUSTER: Cluster<'static> = bdbi::FULL_CLUSTER
     .with_features(0)
     .with_attrs(with!(
         required;
         bdbi::AttributeId::VendorName
+            | bdbi::AttributeId::VendorID
             | bdbi::AttributeId::ProductName
+            | bdbi::AttributeId::ProductID
             | bdbi::AttributeId::NodeLabel
             | bdbi::AttributeId::SoftwareVersionString
             | bdbi::AttributeId::SerialNumber
@@ -1689,6 +1696,14 @@ impl<H: HubSide> bdbi::ClusterHandler for Handlers<'_, H> {
         b: Utf8StrBuilder<P>,
     ) -> Result<P, Error> {
         Ok(b.set(&self.info(&ctx, 32, |i| &i.product)?)?)
+    }
+
+    fn vendor_id(&self, _ctx: impl ReadContext) -> Result<u16, Error> {
+        Ok(crate::service::VID)
+    }
+
+    fn product_id(&self, _ctx: impl ReadContext) -> Result<u16, Error> {
+        Ok(crate::service::PID)
     }
 
     fn node_label<P: TLVBuilderParent>(
