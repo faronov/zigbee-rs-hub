@@ -547,6 +547,9 @@ pub enum DriverEvent {
     /// About once a second ([`TICK`]), session or not: the lifecycle's
     /// periodic work (the NCP health watchdog).
     Tick,
+    /// Not from the driver: [`Client::wake`] (work for the coordinator's
+    /// pump, which runs on the events' reader, the lifecycle's thread).
+    Wake,
     /// The driver stopped.
     Stopped,
 }
@@ -703,6 +706,8 @@ struct Shared {
 pub struct Client {
     input: Arc<Inbox>,
     shared: Arc<Shared>,
+    /// The events channel, to wake its reader ([`Client::wake`]).
+    events: mpsc::Sender<DriverEvent>,
 }
 
 /// An outstanding request started with [`Client::start`].
@@ -810,6 +815,11 @@ impl Client {
             tid,
             payload,
         });
+    }
+
+    /// Wakes the reader of the driver's events ([`DriverEvent::Wake`]).
+    pub fn wake(&self) {
+        let _ = self.events.send(DriverEvent::Wake);
     }
 
     /// The lifecycle finished resuming: open the request gate.
@@ -1002,6 +1012,7 @@ where
     let client = Client {
         input: inbox.clone(),
         shared: shared.clone(),
+        events: events_tx.clone(),
     };
 
     // A port that rings when bytes arrive is read by the driver itself;

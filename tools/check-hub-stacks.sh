@@ -44,7 +44,7 @@ print(int(f.group(1)) * 1024 if f else "-")
 PY
 }
 . "$here/zrhp-stacks.sh"
-zrhp_stack_args "$1" "$2" "$(zrhp_field zrhp_driver_stack)" "$(zrhp_field zrhp_lifecycle_stack)" "$(zrhp_field zrhp_pump_stack)"
+zrhp_stack_args "$1" "$2" "$(zrhp_field zrhp_driver_stack)" "$(zrhp_field zrhp_lifecycle_stack)"
 python3 "$here/stack-check.py" "$1" "$2" "${@:3}" ${zrhp_args[@]+"${zrhp_args[@]}"} \
   --task "hub-main=$main:main_task" \
   --task "hub-app=$((app * 1024))/4096:hub_app::app::app_thread" \
@@ -52,4 +52,4 @@ python3 "$here/stack-check.py" "$1" "$2" "${@:3}" ${zrhp_args[@]+"${zrhp_args[@]
   --recursions "$here/stack-recursion.txt" \
   --edges "$here/stack-edges.txt" \
   --dyn-if 'ZrhpCoordinator as hub_coord::coord::Coordinator' \
-    'tbr_hub::main=hub_ncp::lifecycle::Hub::subscribe_into&hub_coord::thread::spawn_boxed'
+    'tbr_hub::main=hub_ncp::lifecycle::Hub::subscribe_into&hub_ncp::lifecycle::Hub::host_pump'

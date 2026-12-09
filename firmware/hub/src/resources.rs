@@ -13,9 +13,6 @@ pub fn zrhp_stacks(hc: &mut hub_ncp::lifecycle::HubConfig) {
     if let Some(stack) = r.zrhp_lifecycle_stack {
         hc.lifecycle_stack = stack;
     }
-    if let Some(stack) = r.zrhp_pump_stack {
-        hc.pump_stack = stack;
-    }
 }
 
 /// Cargo features, PSRAM interface and core dump writer of the image, also
