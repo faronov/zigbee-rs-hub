@@ -126,13 +126,21 @@ impl Rig {
     }
 
     fn with(cfg: MqttConfig, catalog: Box<dyn Catalog>, limits: Limits) -> Self {
+        Self::with_coordinator(cfg, catalog, limits, Some("00124b0000000001"))
+    }
+
+    /// `coordinator`: the hub's `coordinator_ieee` at the start (`None`:
+    /// its radio's session is not up yet).
+    fn with_coordinator(cfg: MqttConfig, catalog: Box<dyn Catalog>, limits: Limits, coordinator: Option<&str>) -> Self {
         let mut hub = Hub::new(MockTransport::default(), HubConfig::default(), catalog);
         hub.transport.network = Some(
             json!({"state": "up", "pan_id": 6754, "ext_pan_id": "dddddddddddddddd", "channel": 15, "permit_join_s": 0,
             "ncp": {"fw": "0.1.2", "chip": "esp32h2", "board": "tbr", "product": "zigbee-rs NCP", "protocol": "1.0"}}),
         );
         let mut api = ApiServer::new("zigbee-rs-hub 0.1.8", "t");
-        api.set_info("coordinator_ieee", "00124b0000000001".into());
+        if let Some(c) = coordinator {
+            api.set_info("coordinator_ieee", c.into());
+        }
         let (sid, hello) = api.connect();
         let mut b = Bridge::new(cfg, limits);
         b.on_api(&hello);
@@ -993,6 +1001,29 @@ fn bridge_devices_beyond_its_limit_keeps_the_last_list() {
     assert!(r.b.stats.dropped > dropped);
     // The device's own topics are published.
     assert!(r.topics().iter().any(|t| t.contains("/availability")));
+}
+
+/// The coordinator's IEEE address known only after the bridge's
+/// `hub/info` and the network's events (the radio's session up later):
+/// its `hub_updated` event brings the coordinator into `bridge/devices`.
+#[test]
+fn a_coordinator_known_later_is_published() {
+    let mut r = Rig::with_coordinator(cfg(false), Box::new(MemoryCatalog::default()), Limits::default(), None);
+    // Its first poll (a minute apart) asks for it too: not yet.
+    r.pump();
+    assert!(r.sent.iter().filter(|q| q.contains("hub/info")).count() >= 2);
+    assert_eq!(r.json("zigbee2mqtt/bridge/devices"), json!([]));
+    r.take();
+    r.api.set_info("coordinator_ieee", "00124b0000000001".into());
+    r.b.on_api(
+        &json!({"type": "event", "id": 2, "seq": 99, "event": {"topic": "hub_updated", "coordinator_ieee": "00124b0000000001"}})
+            .to_string(),
+    );
+    r.pump();
+    assert_eq!(
+        r.json("zigbee2mqtt/bridge/devices"),
+        json!([crate::z2m::coordinator_device("00124b0000000001")])
+    );
 }
 
 #[test]

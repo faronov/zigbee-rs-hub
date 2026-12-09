@@ -267,6 +267,11 @@ install instructions and the list of merged pull requests. A pre-release
 
 ### Fixed
 
+- **MQTT bridge: the coordinator could be missing from `bridge/devices`**
+  for a minute after the hub started, when the radio's session came up
+  after the bridge had asked for the hub's information and the network's
+  last event had passed. The bridge now also asks again on the hub's
+  `hub_updated` event that brings the coordinator's address.
 - **IAS zones without a definition lost their entities at every restart**
   (a smoke, CO, contact or motion sensor the generic tier handles): the
   device record kept only whether ZoneType was supported, not its value,
