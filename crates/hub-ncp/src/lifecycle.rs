@@ -756,6 +756,10 @@ impl Hub {
             );
             restarted_same_cookie = true;
         }
+        // Only a completed resume enables the quick path again: one that
+        // fails on the way (a replay step timing out) leaves this NCP
+        // instance to be resumed in full at its next session.
+        *self.inner.resumed_cookie.lock().unwrap() = None;
 
         // 2. Store identity, cookie, table epoch.
         let meta = self.inner.store.lock().unwrap().state().meta;
