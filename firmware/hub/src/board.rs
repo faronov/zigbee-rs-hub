@@ -34,7 +34,13 @@ pub const BOARD: &BoardProfile = &profile::ZBBRIDGE_PR2;
 
 /// The firmware's name in versions and logs (`CONFIG_APP_PROJECT_VER` is
 /// `<name>-<version>`).
-pub const FIRMWARE: &str = if cfg!(feature = "board-pr2") { "zrh-pr2" } else { "tbr-hub" };
+pub const FIRMWARE: &str = if cfg!(feature = "matter-bridge") {
+    "zrh-pr2-matter"
+} else if cfg!(feature = "board-pr2") {
+    "zrh-pr2"
+} else {
+    "tbr-hub"
+};
 
 /// The zigbee-rs NCP release's board id of this board's H2 image
 /// (`ncp/update/status` `release_board`): the Thread BR board's (4 MB,

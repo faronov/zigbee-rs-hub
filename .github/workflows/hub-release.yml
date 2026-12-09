@@ -230,6 +230,9 @@ jobs:
                   # zrh-pr2 is tbr-hub with its own app version (firmware/hub/sdkconfig.pr2).
                   grep -qx "CONFIG_APP_PROJECT_VER=\"zrh-pr2-$version\"" firmware/hub/sdkconfig.pr2 \
                     || { echo "::error::firmware/hub/sdkconfig.pr2 CONFIG_APP_PROJECT_VER is not zrh-pr2-$version"; exit 1; }
+                  # Its Matter bridge's (development, not released: firmware/hub/sdkconfig.matter).
+                  grep -qx "CONFIG_APP_PROJECT_VER=\"zrh-pr2-matter-$version\"" firmware/hub/sdkconfig.matter \
+                    || { echo "::error::firmware/hub/sdkconfig.matter CONFIG_APP_PROJECT_VER is not zrh-pr2-matter-$version"; exit 1; }
                   # Channel (docs/release-signing.md): -dev.N is a development build, never signed; any
                   # other tag is a production release and fails closed without the release key. The
                   # updater (zrh-safeboot) is never updated in the field: one built without the key would

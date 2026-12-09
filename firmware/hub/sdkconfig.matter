@@ -2,6 +2,10 @@
 # after firmware/hub/sdkconfig.pr2 by tools/build-hub-firmware.sh --layout
 # pr2-matter, into its own target dir (target-pr2-matter).
 #
+# Its own app version: a development image is told apart from zrh-pr2 by
+# its name (the version is the hub's: hub-release.yml checks it).
+CONFIG_APP_PROJECT_VER="zrh-pr2-matter-0.6.0"
+#
 # Matter runs on IPv6 (a link-local address at least: the bridge makes it
 # when the station is up, crates/hub-matter's firmware glue); SLAAC gives
 # it a routable one where the router advertises a prefix. The hub's other
