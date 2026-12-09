@@ -25,4 +25,3 @@ pub mod pairing;
 pub mod service;
 
 pub use rs_matter;
-pub use rs_matter_stack;

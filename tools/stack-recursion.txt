@@ -148,7 +148,7 @@
 # rs-matter (the Matter bridge's thread):
 # - the event buffers, one per priority (debug, info, critical): evicting
 #   from one promotes into the next, which may evict, up to the last;
-3 rs_matter::im::events::EventWriter<_>::evict @matter
+3 rs_matter_im::events::EventWriter<_>::evict @matter
 # - a CSR's subject: const-oid parses the OID literal "2.5.4.10" a byte
 #   per call, and the end (the only OID text parsed at run time).
 9 const_oid::parser::Parser::parse_bytes @matter

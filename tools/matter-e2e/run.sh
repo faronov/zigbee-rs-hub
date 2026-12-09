@@ -10,8 +10,9 @@
 #   tools/matter-e2e/run.sh [cargo test args]
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-tag=v0.4.1
-if [ ! -d "$here/rs-matter/.git" ]; then
+tag=v0.5.1
+if [ "$(git -C "$here/rs-matter" describe --tags 2>/dev/null)" != "$tag" ]; then
+  rm -rf "$here/rs-matter" "$here/Cargo.lock"
   git clone -q --depth 1 --branch "$tag" https://github.com/project-chip/rs-matter.git "$here/rs-matter"
 fi
 # The workspace's versions (rs-matter's dependencies as the firmware has them).

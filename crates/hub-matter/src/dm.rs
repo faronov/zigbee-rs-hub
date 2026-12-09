@@ -21,6 +21,8 @@ use embassy_futures::select::select;
 use embassy_time::{Duration, Timer};
 use log::{info, warn};
 
+use rs_matter::Matter;
+use rs_matter::dm::EVENT_DATA_TAG;
 use rs_matter::dm::clusters::decl::{
     air_quality as aq, boolean_state as bst, bridged_device_basic_information as bdbi,
     carbon_dioxide_concentration_measurement as co2m,
@@ -38,19 +40,18 @@ use rs_matter::dm::clusters::decl::{
     valve_configuration_and_control as vcc, window_covering as wc,
 };
 use rs_matter::dm::endpoints::{self, ROOT_ENDPOINT_ID};
+use rs_matter::dm::networks::eth::EthNetwork;
 use rs_matter::dm::{
     ArrayAttributeRead, Async, Cluster, Dataver, DeviceType, EmptyHandler, Endpoint,
     HandlerContext, InvokeContext, Metadata, Node, ReadContext, WriteContext,
 };
 use rs_matter::error::{Error, ErrorCode};
-use rs_matter::im::events::EVENT_DATA_TAG;
 use rs_matter::im::{ClusterId, EndptId, EventPriority};
+use rs_matter::stack::MatterStack;
 use rs_matter::tlv::{Nullable, TLVBuilderParent, ToTLVArrayBuilder, ToTLVBuilder, Utf8StrBuilder};
 use rs_matter::utils::sync::Notification;
 use rs_matter::utils::sync::blocking::raw::StdRawMutex;
 use rs_matter::with;
-use rs_matter_stack::MatterStack;
-use rs_matter_stack::eth::Eth;
 
 use crate::bridge::{Bridge, Change, Cmd, CmdError, Ep, Vals};
 use crate::convert::clip;
@@ -277,9 +278,9 @@ pub struct Dm<H> {
 
 /// The stack type: the bridge runs over a network Matter does not manage
 /// (the hub's Wi-Fi), as an Ethernet node does.
-pub type Stack<'a, const B: usize> = MatterStack<'a, B, Eth<()>>;
+pub type Stack<'a, const B: usize> = MatterStack<'a, B, EthNetwork<'static>>;
 
-const ROOT: Endpoint<'static> = Stack::<0>::root_endpoint();
+const ROOT: Endpoint<'static> = Stack::<0>::eth_root_endpoint();
 
 const AGGREGATOR_DT: &[DeviceType] = &[DeviceType {
     dtype: crate::map::device_type::AGGREGATOR.0,
@@ -327,9 +328,11 @@ impl<H: HubSide> Dm<H> {
         b.map_mut().saved();
     }
 
-    /// The data model: metadata and handlers, for the stack's `run*`.
+    /// The data model of `matter`'s node: metadata and handlers, for the
+    /// stack's `run*`.
     pub fn data_model<'a>(
         &'a self,
+        matter: &'a Matter<'a>,
         rand: impl rand_core::Rng + 'a,
     ) -> impl rs_matter::dm::DataModel + 'a {
         let h = Handlers(self);
@@ -338,7 +341,7 @@ impl<H: HubSide> Dm<H> {
             EmptyHandler
                 .chain(
                     |e, _| e == ROOT_ENDPOINT_ID,
-                    Async(endpoints::root_handler(&(), rand)),
+                    Async(endpoints::root_handler(matter, &(), rand)),
                 )
                 .chain(
                     |e, c| e >= AGGREGATOR_EP && c == cl::DESCRIPTOR,
@@ -477,7 +480,7 @@ impl<H: HubSide> Dm<H> {
                     Async(fl::HandlerAdaptor(h)),
                 )
                 // Never matched: its `run` is the pump.
-                .chain(|_, _| false, Async(Pump(self))),
+                .chain(|_, _| false, Async(Pump(self, matter))),
         )
     }
 
@@ -550,10 +553,10 @@ impl<H: HubSide> Dm<H> {
     }
 
     /// One turn of the pump: frames in, changes out.
-    fn turn(&self, ctx: &impl HandlerContext) {
+    fn turn(&self, ctx: &impl HandlerContext, matter: &Matter<'_>) {
         let changes = self.ingest();
         self.publish(changes, ctx);
-        self.update_status(ctx);
+        self.update_status(matter);
     }
 
     /// Reports `changes` to subscribers (and the events they make).
@@ -676,8 +679,8 @@ impl<H: HubSide> Dm<H> {
             .collect()
     }
 
-    fn update_status(&self, ctx: &impl HandlerContext) {
-        let fabrics = ctx.matter().with_state(|s| s.fabrics.iter().count());
+    fn update_status(&self, matter: &Matter<'_>) {
+        let fabrics = matter.with_state(|s| s.fabrics.iter().count());
         let b = self.bridge.borrow();
         let mut st = self.link.status.lock().unwrap();
         st.state = if fabrics > 0 {
@@ -695,9 +698,9 @@ impl<H: HubSide> Dm<H> {
         st.stack_min_free = self.hub.borrow().stack_free();
     }
 
-    async fn pump(&self, ctx: impl HandlerContext) -> Result<(), Error> {
+    async fn pump(&self, ctx: impl HandlerContext, matter: &Matter<'_>) -> Result<(), Error> {
         loop {
-            self.turn(&ctx);
+            self.turn(&ctx, matter);
             let wait = pin!(self.link.wake.wait());
             let tick = pin!(Timer::after(Duration::from_secs(1)));
             select(wait, tick).await;
@@ -1317,7 +1320,7 @@ impl<H> Metadata for Meta<'_, H> {
 }
 
 /// The background task of the data model.
-pub struct Pump<'a, H>(&'a Dm<H>);
+pub struct Pump<'a, H>(&'a Dm<H>, &'a Matter<'a>);
 
 impl<H: HubSide> rs_matter::dm::Handler for Pump<'_, H> {
     fn read(
@@ -1334,7 +1337,7 @@ impl<H: HubSide> rs_matter::dm::Handler for Pump<'_, H> {
         &self,
         ctx: impl HandlerContext,
     ) -> impl core::future::Future<Output = Result<(), Error>> {
-        self.0.pump(ctx)
+        self.0.pump(ctx, self.1)
     }
 }
 
@@ -1514,12 +1517,12 @@ fn u16_list<P: TLVBuilderParent>(
             for id in ids {
                 b = b.push(id)?;
             }
-            b.end()
+            Ok(b.end()?)
         }
         ArrayAttributeRead::ReadOne(i, b) => {
-            b.set(ids.get(i as usize).ok_or(ErrorCode::ConstraintError)?)
+            Ok(b.set(ids.get(i as usize).ok_or(ErrorCode::ConstraintError)?)?)
         }
-        ArrayAttributeRead::ReadNone(b) => b.end(),
+        ArrayAttributeRead::ReadNone(b) => Ok(b.end()?),
     }
 }
 
@@ -1532,12 +1535,12 @@ fn u32_list<P: TLVBuilderParent>(
             for id in ids {
                 b = b.push(id)?;
             }
-            b.end()
+            Ok(b.end()?)
         }
         ArrayAttributeRead::ReadOne(i, b) => {
-            b.set(ids.get(i as usize).ok_or(ErrorCode::ConstraintError)?)
+            Ok(b.set(ids.get(i as usize).ok_or(ErrorCode::ConstraintError)?)?)
         }
-        ArrayAttributeRead::ReadNone(b) => b.end(),
+        ArrayAttributeRead::ReadNone(b) => Ok(b.end()?),
     }
 }
 
@@ -1677,7 +1680,7 @@ impl<H: HubSide> bdbi::ClusterHandler for Handlers<'_, H> {
         ctx: impl ReadContext,
         b: Utf8StrBuilder<P>,
     ) -> Result<P, Error> {
-        b.set(&self.info(&ctx, 32, |i| &i.vendor)?)
+        Ok(b.set(&self.info(&ctx, 32, |i| &i.vendor)?)?)
     }
 
     fn product_name<P: TLVBuilderParent>(
@@ -1685,7 +1688,7 @@ impl<H: HubSide> bdbi::ClusterHandler for Handlers<'_, H> {
         ctx: impl ReadContext,
         b: Utf8StrBuilder<P>,
     ) -> Result<P, Error> {
-        b.set(&self.info(&ctx, 32, |i| &i.product)?)
+        Ok(b.set(&self.info(&ctx, 32, |i| &i.product)?)?)
     }
 
     fn node_label<P: TLVBuilderParent>(
@@ -1693,7 +1696,7 @@ impl<H: HubSide> bdbi::ClusterHandler for Handlers<'_, H> {
         ctx: impl ReadContext,
         b: Utf8StrBuilder<P>,
     ) -> Result<P, Error> {
-        b.set(&self.info(&ctx, 32, |i| &i.name)?)
+        Ok(b.set(&self.info(&ctx, 32, |i| &i.name)?)?)
     }
 
     fn software_version_string<P: TLVBuilderParent>(
@@ -1701,7 +1704,7 @@ impl<H: HubSide> bdbi::ClusterHandler for Handlers<'_, H> {
         ctx: impl ReadContext,
         b: Utf8StrBuilder<P>,
     ) -> Result<P, Error> {
-        b.set(&self.info(&ctx, 64, |i| &i.sw)?)
+        Ok(b.set(&self.info(&ctx, 64, |i| &i.sw)?)?)
     }
 
     fn serial_number<P: TLVBuilderParent>(
@@ -1709,7 +1712,7 @@ impl<H: HubSide> bdbi::ClusterHandler for Handlers<'_, H> {
         ctx: impl ReadContext,
         b: Utf8StrBuilder<P>,
     ) -> Result<P, Error> {
-        b.set(&self.info(&ctx, 32, |i| &i.serial)?)
+        Ok(b.set(&self.info(&ctx, 32, |i| &i.serial)?)?)
     }
 
     fn unique_id<P: TLVBuilderParent>(
@@ -1717,7 +1720,7 @@ impl<H: HubSide> bdbi::ClusterHandler for Handlers<'_, H> {
         ctx: impl ReadContext,
         b: Utf8StrBuilder<P>,
     ) -> Result<P, Error> {
-        b.set(&self.info(&ctx, 32, |i| &i.unique_id)?)
+        Ok(b.set(&self.info(&ctx, 32, |i| &i.unique_id)?)?)
     }
 
     fn reachable(&self, ctx: impl ReadContext) -> Result<bool, Error> {
@@ -2364,7 +2367,7 @@ impl<H: HubSide> ps::ClusterHandler for Handlers<'_, H> {
         _ctx: impl ReadContext,
         b: Utf8StrBuilder<P>,
     ) -> Result<P, Error> {
-        b.set("Battery")
+        Ok(b.set("Battery")?)
     }
 
     fn bat_percent_remaining(&self, ctx: impl ReadContext) -> Result<Nullable<u8>, Error> {
@@ -2396,7 +2399,7 @@ impl<H: HubSide> ps::ClusterHandler for Handlers<'_, H> {
         _ctx: impl ReadContext,
         b: Utf8StrBuilder<P>,
     ) -> Result<P, Error> {
-        b.set("")
+        Ok(b.set("")?)
     }
 
     fn bat_quantity(&self, _ctx: impl ReadContext) -> Result<u8, Error> {
@@ -3227,7 +3230,7 @@ impl<H: HubSide> eem::ClusterHandler for Handlers<'_, H> {
                 .apparent_energy(None)?
                 .reactive_energy(None)?
                 .end(),
-            None => builder.null(),
+            None => Ok(builder.null()?),
         }
     }
 }

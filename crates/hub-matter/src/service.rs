@@ -15,8 +15,9 @@ use rs_matter::dm::clusters::gen_diag::NetifDiag;
 use rs_matter::dm::networks::NetChangeNotif;
 use rs_matter::error::{Error, ErrorCode};
 use rs_matter::persist::KvBlobStore;
-use rs_matter_stack::mdns::Mdns;
-use rs_matter_stack::nal::NetStack;
+use rs_matter::stack::eth::PreexistingEthernet;
+use rs_matter::stack::mdns::Mdns;
+use rs_matter::stack::net::NetStack;
 use serde_json::{Value as J, json};
 
 use crate::dm::{Dm, HubSide, Link, Stack};
@@ -310,7 +311,7 @@ pub async fn run<const B: usize, U, N, M, C, S, H>(
     hub: H,
     net: U,
     netif: N,
-    mut mdns: M,
+    mdns: M,
     crypto: C,
     mut store: S,
 ) -> Result<(), Error>
@@ -327,13 +328,15 @@ where
         rand_core::Rng::next_u32(&mut r)
     };
     let dm = Dm::new(link.clone(), hub, seed);
+    // The hub's network: up before the stack and after it (no Ethernet
+    // diagnostics: it is Wi-Fi to the controllers, see the netif).
+    let mut eth = PreexistingEthernet::new(net, netif, (), mdns);
     loop {
         stack.startup(&crypto, &mut store).await?;
         let reset = {
             let kv = stack.kv(&mut store);
-            let model = dm.data_model(crypto.weak_rand()?);
-            let mut node =
-                core::pin::pin!(stack.run_preex(&net, &netif, &mut mdns, &crypto, &model, &kv, ()));
+            let model = dm.data_model(stack.matter(), crypto.weak_rand()?);
+            let mut node = core::pin::pin!(stack.run_eth(&mut eth, &crypto, &model, &kv, ()));
             loop {
                 match select(&mut node, link.kicked()).await {
                     Either::First(r) => {
@@ -368,7 +371,11 @@ where
             // an open one would fail it with Busy.
             stack.matter().close_comm_window(&())?;
             stack
-                .reset(&crypto, dm.data_model(crypto.weak_rand()?), &mut store)
+                .reset(
+                    &crypto,
+                    dm.data_model(stack.matter(), crypto.weak_rand()?),
+                    &mut store,
+                )
                 .await?;
             dm.reset();
         }

@@ -246,7 +246,7 @@ fn reads_through_the_interaction_model() {
     ];
     let runner = new_default_runner();
     runner.add_default_acl();
-    runner.handle_read_reqs(dm.data_model(rand()), &input, &expected);
+    runner.handle_read_reqs(dm.data_model(&runner.matter, rand()), &input, &expected);
 }
 
 #[test]
@@ -265,7 +265,7 @@ fn parts_lists() {
     ];
     let runner = new_default_runner();
     runner.add_default_acl();
-    runner.handle_read_reqs(dm.data_model(rand()), &input, &expected);
+    runner.handle_read_reqs(dm.data_model(&runner.matter, rand()), &input, &expected);
 }
 
 /// An empty command struct (On, Off, Toggle).
@@ -277,7 +277,7 @@ impl rs_matter::tlv::ToTLV for Empty {
         &self,
         tag: &rs_matter::tlv::TLVTag,
         mut tw: W,
-    ) -> Result<(), rs_matter::error::Error> {
+    ) -> Result<(), rs_matter::tlv::TlvError> {
         tw.start_struct(tag)?;
         tw.end_container()
     }
@@ -285,7 +285,7 @@ impl rs_matter::tlv::ToTLV for Empty {
     fn tlv_iter(
         &self,
         _tag: rs_matter::tlv::TLVTag,
-    ) -> impl Iterator<Item = Result<rs_matter::tlv::TLV<'_>, rs_matter::error::Error>> {
+    ) -> impl Iterator<Item = Result<rs_matter::tlv::TLV<'_>, rs_matter::tlv::TlvError>> {
         core::iter::empty()
     }
 }
@@ -299,7 +299,7 @@ impl rs_matter::tlv::ToTLV for ToLevel {
         &self,
         tag: &rs_matter::tlv::TLVTag,
         mut tw: W,
-    ) -> Result<(), rs_matter::error::Error> {
+    ) -> Result<(), rs_matter::tlv::TlvError> {
         use rs_matter::tlv::TLVTag::Context;
         tw.start_struct(tag)?;
         tw.u8(&Context(0), self.0)?;
@@ -312,7 +312,7 @@ impl rs_matter::tlv::ToTLV for ToLevel {
     fn tlv_iter(
         &self,
         _tag: rs_matter::tlv::TLVTag,
-    ) -> impl Iterator<Item = Result<rs_matter::tlv::TLV<'_>, rs_matter::error::Error>> {
+    ) -> impl Iterator<Item = Result<rs_matter::tlv::TLV<'_>, rs_matter::tlv::TlvError>> {
         core::iter::empty()
     }
 }
@@ -344,7 +344,7 @@ fn commands_reach_the_hub() {
     ];
     let runner = new_default_runner();
     runner.add_default_acl();
-    runner.handle_commands(dm.data_model(rand()), &input, &expected);
+    runner.handle_commands(dm.data_model(&runner.matter, rand()), &input, &expected);
     let sent: Vec<serde_json::Value> = e
         .borrow()
         .sent
@@ -394,7 +394,7 @@ fn every_attribute() {
     let expected: [TestAttrResp; 0] = [];
     let runner = new_default_runner();
     runner.add_default_acl();
-    runner.handle_read_reqs(dm.data_model(rand()), &input, &expected);
+    runner.handle_read_reqs(dm.data_model(&runner.matter, rand()), &input, &expected);
 }
 
 fn thermostat() -> SimDevice {
@@ -559,7 +559,7 @@ fn zoo_reads() {
     ];
     let runner = new_default_runner();
     runner.add_default_acl();
-    runner.handle_read_reqs(dm.data_model(rand()), &input, &expected);
+    runner.handle_read_reqs(dm.data_model(&runner.matter, rand()), &input, &expected);
 }
 
 /// GoToLiftPercentage {liftPercent100thsValue}.
@@ -571,7 +571,7 @@ impl rs_matter::tlv::ToTLV for Lift {
         &self,
         tag: &rs_matter::tlv::TLVTag,
         mut tw: W,
-    ) -> Result<(), rs_matter::error::Error> {
+    ) -> Result<(), rs_matter::tlv::TlvError> {
         tw.start_struct(tag)?;
         tw.u16(&rs_matter::tlv::TLVTag::Context(0), self.0)?;
         tw.end_container()
@@ -580,7 +580,7 @@ impl rs_matter::tlv::ToTLV for Lift {
     fn tlv_iter(
         &self,
         _tag: rs_matter::tlv::TLVTag,
-    ) -> impl Iterator<Item = Result<rs_matter::tlv::TLV<'_>, rs_matter::error::Error>> {
+    ) -> impl Iterator<Item = Result<rs_matter::tlv::TLV<'_>, rs_matter::tlv::TlvError>> {
         core::iter::empty()
     }
 }
@@ -594,7 +594,7 @@ impl rs_matter::tlv::ToTLV for RaiseLower {
         &self,
         tag: &rs_matter::tlv::TLVTag,
         mut tw: W,
-    ) -> Result<(), rs_matter::error::Error> {
+    ) -> Result<(), rs_matter::tlv::TlvError> {
         use rs_matter::tlv::TLVTag::Context;
         tw.start_struct(tag)?;
         tw.u8(&Context(0), self.0)?;
@@ -605,7 +605,7 @@ impl rs_matter::tlv::ToTLV for RaiseLower {
     fn tlv_iter(
         &self,
         _tag: rs_matter::tlv::TLVTag,
-    ) -> impl Iterator<Item = Result<rs_matter::tlv::TLV<'_>, rs_matter::error::Error>> {
+    ) -> impl Iterator<Item = Result<rs_matter::tlv::TLV<'_>, rs_matter::tlv::TlvError>> {
         core::iter::empty()
     }
 }
@@ -659,7 +659,7 @@ fn zoo_commands_and_writes() {
     ];
     let runner = new_default_runner();
     runner.add_default_acl();
-    runner.handle_commands(dm.data_model(rand()), &input, &expected);
+    runner.handle_commands(dm.data_model(&runner.matter, rand()), &input, &expected);
     assert_eq!(
         hub_cmds(&e),
         vec![
@@ -684,7 +684,7 @@ fn zoo_commands_and_writes() {
         AttrStatus::from_gp(&fan_mode, IMStatusCode::Success, None),
         AttrStatus::from_gp(&pct, IMStatusCode::Success, None),
     ];
-    runner.handle_write_reqs(dm.data_model(rand()), &writes, &statuses);
+    runner.handle_write_reqs(dm.data_model(&runner.matter, rand()), &writes, &statuses);
     assert_eq!(
         hub_cmds(&e),
         vec![
@@ -704,7 +704,7 @@ impl rs_matter::tlv::ToTLV for Tag {
         &self,
         tag: &rs_matter::tlv::TLVTag,
         mut tw: W,
-    ) -> Result<(), rs_matter::error::Error> {
+    ) -> Result<(), rs_matter::tlv::TlvError> {
         use rs_matter::tlv::TLVTag::Context;
         tw.start_struct(tag)?;
         tw.null(&Context(0))?;
@@ -717,7 +717,7 @@ impl rs_matter::tlv::ToTLV for Tag {
     fn tlv_iter(
         &self,
         _tag: rs_matter::tlv::TLVTag,
-    ) -> impl Iterator<Item = Result<rs_matter::tlv::TLV<'_>, rs_matter::error::Error>> {
+    ) -> impl Iterator<Item = Result<rs_matter::tlv::TLV<'_>, rs_matter::tlv::TlvError>> {
         core::iter::empty()
     }
 }
@@ -731,7 +731,7 @@ impl rs_matter::tlv::ToTLV for Label {
         &self,
         tag: &rs_matter::tlv::TLVTag,
         mut tw: W,
-    ) -> Result<(), rs_matter::error::Error> {
+    ) -> Result<(), rs_matter::tlv::TlvError> {
         use rs_matter::tlv::TLVTag::Context;
         tw.start_struct(tag)?;
         tw.utf8(&Context(0), "ha_entitylabel")?;
@@ -742,7 +742,7 @@ impl rs_matter::tlv::ToTLV for Label {
     fn tlv_iter(
         &self,
         _tag: rs_matter::tlv::TLVTag,
-    ) -> impl Iterator<Item = Result<rs_matter::tlv::TLV<'_>, rs_matter::error::Error>> {
+    ) -> impl Iterator<Item = Result<rs_matter::tlv::TLV<'_>, rs_matter::tlv::TlvError>> {
         core::iter::empty()
     }
 }
@@ -765,7 +765,7 @@ fn zoo_buttons_are_named() {
     ];
     let runner = new_default_runner();
     runner.add_default_acl();
-    runner.handle_read_reqs(dm.data_model(rand()), &input, &expected);
+    runner.handle_read_reqs(dm.data_model(&runner.matter, rand()), &input, &expected);
 }
 
 #[test]

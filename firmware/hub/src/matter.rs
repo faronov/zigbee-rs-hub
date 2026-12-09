@@ -3,38 +3,37 @@
 //! thread over the hub's Wi-Fi station (an "Ethernet" node to Matter: the
 //! network is the hub's, commissioning is on the network), its state in
 //! NVS (`matter` the bridge's settings: setup code, endpoint map, on/off;
-//! `matter_kv` the stack's: fabrics, ACLs, …), the mDNS responder of
-//! rs-matter beside the hub's own on port 5353 (both sockets
-//! `SO_REUSEADDR`, lwIP hands every multicast to both).
+//! `matter_stack` the stack's: fabrics, ACLs, …, rs-matter-espidf's
+//! store), the mDNS responder of rs-matter beside the hub's own on port
+//! 5353 (both sockets `SO_REUSEADDR`, lwIP hands every multicast to both).
 //!
 //! The stack, its bump arena and the bridge's state are on the heap (PSRAM
 //! on this board); the thread's stack is internal RAM.
 
-use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket as StdUdpSocket};
-use std::os::fd::FromRawFd;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6, UdpSocket as StdUdpSocket};
+use std::os::fd::{AsRawFd, FromRawFd};
 use std::sync::Arc;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::task::{Context, Poll, Wake, Waker};
 
 use async_io_mini::Async;
-use edge_nal::{MulticastV4, MulticastV6, Readable, UdpBind, UdpReceive, UdpSend, UdpSplit, UdpSplitMulticast};
-use embedded_io_async::ErrorType;
 use esp_idf_svc::nvs::{EspNvs, NvsDefault};
 use esp_idf_svc::sys;
 use hub_matter::dm::Stack;
+use hub_matter::rs_matter::DevCommData;
 use hub_matter::rs_matter::dm::clusters::basic_info::BasicInfoConfig;
 use hub_matter::rs_matter::dm::clusters::gen_diag::{InterfaceTypeEnum, NetifDiag, NetifInfo};
 use hub_matter::rs_matter::dm::devices::test::{DAC_PRIVKEY, TEST_DEV_ATT};
 use hub_matter::rs_matter::dm::networks::NetChangeNotif;
-use hub_matter::rs_matter::error::{Error, ErrorCode};
-use hub_matter::rs_matter::persist::KvBlobStore;
+use hub_matter::rs_matter::error::Error;
+use hub_matter::rs_matter::stack::net::{NetSocket, NetStack};
 use hub_matter::rs_matter::transport::network::mdns::builtin::BuiltinMdns;
+use hub_matter::rs_matter::transport::network::{Address, NetworkMulticast, NetworkReceive, NetworkSend};
 use hub_matter::rs_matter::utils::init::InitMaybeUninit;
-use hub_matter::rs_matter::utils::sync::DynBase;
-use hub_matter::rs_matter_stack::nal::NetStack;
 use hub_matter::service::{self, Service, Store};
 use log::{error, info, warn};
-use std::sync::Mutex;
+use rs_matter_espidf::persist::EspKvBlobStore;
 
 /// The stack's bump arena (its futures), bytes: rs-matter-stack's Ethernet
 /// examples need about 17 000.
@@ -78,39 +77,10 @@ impl Store for NvsStore {
     }
 }
 
-/// The stack's blobs: NVS `matter_kv`, key `k<hex>`.
-struct NvsKv(EspNvs<NvsDefault>);
-
-fn kv_key(key: u16, buf: &mut [u8; 6]) -> &str {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    buf[0] = b'k';
-    for i in 0..4 {
-        buf[1 + i] = HEX[((key >> (12 - 4 * i)) & 0xF) as usize];
-    }
-    core::str::from_utf8(&buf[..5]).unwrap_or("k")
-}
-
-fn persist_err(e: sys::EspError) -> Error {
-    warn!("matter: NVS: {e}");
-    ErrorCode::StdIoError.into()
-}
-
-impl KvBlobStore for NvsKv {
-    fn load<'a>(&mut self, key: u16, buf: &'a mut [u8]) -> Result<Option<&'a [u8]>, Error> {
-        let mut k = [0u8; 6];
-        self.0.get_blob(kv_key(key, &mut k), buf).map_err(persist_err)
-    }
-
-    fn store(&mut self, key: u16, data: &[u8], _buf: &mut [u8]) -> Result<(), Error> {
-        let mut k = [0u8; 6];
-        self.0.set_blob(kv_key(key, &mut k), data).map_err(persist_err)
-    }
-
-    fn remove(&mut self, key: u16, _buf: &mut [u8]) -> Result<(), Error> {
-        let mut k = [0u8; 6];
-        self.0.remove(kv_key(key, &mut k)).map(|_| ()).map_err(persist_err)
-    }
-}
+/// The stack's blobs (rs-matter-espidf's store, keys `<hex>`); the
+/// rs-matter 0.4 bridge's were in `matter_kv` (another format: erased).
+const KV_NS: &str = "matter_stack";
+const KV_NS_04: &str = "matter_kv";
 
 /// The Wi-Fi station as Matter's network interface, read through
 /// ESP-IDF's netif (the hub's `net` thread owns the driver). Its IPv6
@@ -121,8 +91,6 @@ struct StaNetif;
 /// When the station's link-local address was last asked for (s since
 /// boot, plus 10).
 static LINK_LOCAL: AtomicU32 = AtomicU32::new(0);
-
-impl DynBase for StaNetif {}
 
 fn sta() -> *mut sys::esp_netif_t {
     unsafe { sys::esp_netif_get_handle_from_ifkey(c"WIFI_STA_DEF".as_ptr()) }
@@ -185,22 +153,24 @@ impl NetChangeNotif for StaNetif {
 }
 
 /// UDP sockets with `SO_REUSEADDR` (the hub's mDNS responder has 5353
-/// too), over the std stack and async-io-mini.
-struct NetReuse(edge_nal_std::Stack);
+/// too), on async-io-mini.
+struct NetReuse;
 
-impl UdpBind for NetReuse {
-    type Error = std::io::Error;
+impl NetStack for NetReuse {
     type Socket<'a>
         = Udp
     where
         Self: 'a;
 
-    async fn bind(&self, local: SocketAddr) -> Result<Self::Socket<'_>, Self::Error> {
-        let s = reuse_socket(local)?;
+    async fn bind(&self, addr: SocketAddr, ipv4_interface: Ipv4Addr, ipv6_interface: u32) -> Result<Udp, Error> {
+        let s = reuse_socket(addr)?;
         s.set_broadcast(true)?;
         Ok(Udp {
-            s: edge_nal_std::UdpSocket::new(Async::new(s)?),
+            s: Async::new(s)?,
             rx: Arc::new(RxReady::default()),
+            v6: addr.is_ipv6(),
+            v4_if: ipv4_interface,
+            v6_if: ipv6_interface,
         })
     }
 }
@@ -208,13 +178,19 @@ impl UdpBind for NetReuse {
 /// A UDP socket on async-io-mini that asks its reactor only when the socket
 /// would block. Every reactor call is a round trip to its thread (an
 /// eventfd write, a select() turn, a condition variable: 1.2 ms on the S3),
-/// and rs-matter polls all of its sockets whenever any of its futures
-/// wakes, tens of times a second. Instead the reactor holds a waker of ours
-/// until the socket is readable, and polls in between only update the
-/// task's waker.
+/// and rs-matter polls its sockets whenever any of its futures wakes.
+/// Instead the reactor holds a waker of ours until the socket is readable,
+/// and polls in between only update the task's waker.
+///
+/// rs-matter binds `[::]` (lwIP's dual stack): IPv4 peers come as
+/// IPv4-mapped addresses, which it is given unmapped, and IPv4
+/// destinations go out mapped.
 struct Udp {
-    s: edge_nal_std::UdpSocket,
+    s: Async<StdUdpSocket>,
     rx: Arc<RxReady>,
+    v6: bool,
+    v4_if: Ipv4Addr,
+    v6_if: u32,
 }
 
 /// The read side's registration with the reactor.
@@ -260,7 +236,7 @@ impl Udp {
     }
 
     async fn recv_from(&self, buf: &mut [u8]) -> std::io::Result<(usize, SocketAddr)> {
-        core::future::poll_fn(|cx| loop {
+        let (n, from) = core::future::poll_fn(|cx| loop {
             match self.s.get_ref().recv_from(buf) {
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
                 r => return Poll::Ready(r),
@@ -271,10 +247,22 @@ impl Udp {
                 Poll::Ready(Ok(())) => {}
             }
         })
-        .await
+        .await?;
+        let from = match from {
+            SocketAddr::V6(a) => match a.ip().to_ipv4_mapped() {
+                Some(v4) => SocketAddr::new(IpAddr::V4(v4), a.port()),
+                None => from,
+            },
+            v4 => v4,
+        };
+        Ok((n, from))
     }
 
     async fn send_to(&self, remote: SocketAddr, data: &[u8]) -> std::io::Result<()> {
+        let remote = match remote {
+            SocketAddr::V4(a) if self.v6 => SocketAddr::V6(SocketAddrV6::new(a.ip().to_ipv6_mapped(), a.port(), 0, 0)),
+            r => r,
+        };
         loop {
             match self.s.get_ref().send_to(data, remote) {
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => self.s.writable().await?,
@@ -282,118 +270,84 @@ impl Udp {
             }
         }
     }
-}
 
-impl ErrorType for Udp {
-    type Error = std::io::Error;
-}
-
-impl ErrorType for &Udp {
-    type Error = std::io::Error;
-}
-
-impl UdpReceive for &Udp {
-    async fn receive(&mut self, buf: &mut [u8]) -> Result<(usize, SocketAddr), Self::Error> {
-        self.recv_from(buf).await
-    }
-}
-
-impl UdpReceive for Udp {
-    async fn receive(&mut self, buf: &mut [u8]) -> Result<(usize, SocketAddr), Self::Error> {
-        self.recv_from(buf).await
-    }
-}
-
-impl UdpSend for &Udp {
-    async fn send(&mut self, remote: SocketAddr, data: &[u8]) -> Result<(), Self::Error> {
-        self.send_to(remote, data).await
+    /// IPv4 group membership: `UdpSocket::join_multicast_v4` passes the
+    /// libc crate's option numbers, not lwIP's.
+    fn ipv4_membership(&self, option: u32, group: Ipv4Addr) -> std::io::Result<()> {
+        let mreq = sys::ip_mreq {
+            imr_multiaddr: sys::in_addr { s_addr: u32::from_ne_bytes(group.octets()) },
+            imr_interface: sys::in_addr { s_addr: u32::from_ne_bytes(self.v4_if.octets()) },
+        };
+        let r = unsafe {
+            sys::lwip_setsockopt(
+                self.s.as_raw_fd(),
+                sys::IPPROTO_IP as _,
+                option as _,
+                (&mreq as *const sys::ip_mreq).cast(),
+                core::mem::size_of::<sys::ip_mreq>() as _,
+            )
+        };
+        if r == -1 { Err(std::io::Error::last_os_error()) } else { Ok(()) }
     }
 }
 
-impl UdpSend for Udp {
-    async fn send(&mut self, remote: SocketAddr, data: &[u8]) -> Result<(), Self::Error> {
-        self.send_to(remote, data).await
-    }
-}
+/// A half of a split [`Udp`].
+struct UdpRef<'a>(&'a Udp);
 
-impl Readable for &Udp {
-    async fn readable(&mut self) -> Result<(), Self::Error> {
-        core::future::poll_fn(|cx| self.poll_readable(cx)).await
-    }
-}
-
-impl Readable for Udp {
-    async fn readable(&mut self) -> Result<(), Self::Error> {
-        core::future::poll_fn(|cx| self.poll_readable(cx)).await
-    }
-}
-
-impl MulticastV4 for &Udp {
-    async fn join_v4(&mut self, addr: Ipv4Addr, interface: Ipv4Addr) -> Result<(), Self::Error> {
-        self.s.join_multicast_v4(&addr, &interface)
-    }
-    async fn leave_v4(&mut self, addr: Ipv4Addr, interface: Ipv4Addr) -> Result<(), Self::Error> {
-        self.s.leave_multicast_v4(&addr, &interface)
-    }
-}
-
-impl MulticastV4 for Udp {
-    async fn join_v4(&mut self, addr: Ipv4Addr, interface: Ipv4Addr) -> Result<(), Self::Error> {
-        self.s.join_multicast_v4(&addr, &interface)
-    }
-    async fn leave_v4(&mut self, addr: Ipv4Addr, interface: Ipv4Addr) -> Result<(), Self::Error> {
-        self.s.leave_multicast_v4(&addr, &interface)
-    }
-}
-
-impl MulticastV6 for &Udp {
-    async fn join_v6(&mut self, addr: Ipv6Addr, interface: u32) -> Result<(), Self::Error> {
-        self.s.get_ref().join_multicast_v6(&addr, interface)
-    }
-    async fn leave_v6(&mut self, addr: Ipv6Addr, interface: u32) -> Result<(), Self::Error> {
-        self.s.get_ref().leave_multicast_v6(&addr, interface)
-    }
-}
-
-impl MulticastV6 for Udp {
-    async fn join_v6(&mut self, addr: Ipv6Addr, interface: u32) -> Result<(), Self::Error> {
-        self.s.get_ref().join_multicast_v6(&addr, interface)
-    }
-    async fn leave_v6(&mut self, addr: Ipv6Addr, interface: u32) -> Result<(), Self::Error> {
-        self.s.get_ref().leave_multicast_v6(&addr, interface)
-    }
-}
-
-impl UdpSplit for Udp {
-    type Receive<'a>
-        = &'a Udp
-    where
-        Self: 'a;
+impl NetSocket for Udp {
     type Send<'a>
-        = &'a Udp
+        = UdpRef<'a>
+    where
+        Self: 'a;
+    type Receive<'a>
+        = UdpRef<'a>
+    where
+        Self: 'a;
+    type Multicast<'a>
+        = UdpRef<'a>
     where
         Self: 'a;
 
-    fn split(&mut self) -> (Self::Receive<'_>, Self::Send<'_>) {
-        (&*self, &*self)
+    fn split(&mut self) -> (UdpRef<'_>, UdpRef<'_>, UdpRef<'_>) {
+        (UdpRef(self), UdpRef(self), UdpRef(self))
     }
 }
 
-impl UdpSplitMulticast for Udp {
-    type MulticastV4<'a>
-        = &'a Udp
-    where
-        Self: 'a;
-    type MulticastV6<'a>
-        = &'a Udp
-    where
-        Self: 'a;
+impl NetworkSend for UdpRef<'_> {
+    async fn send_to(&mut self, data: &[u8], addr: Address) -> Result<(), Error> {
+        let Address::Udp(remote) = addr else {
+            return Err(hub_matter::rs_matter::error::ErrorCode::NoNetworkInterface.into());
+        };
+        Ok(self.0.send_to(remote, data).await?)
+    }
+}
 
-    #[allow(clippy::type_complexity)]
-    fn split_multicast(
-        &mut self,
-    ) -> (Self::Receive<'_>, Self::Send<'_>, Self::MulticastV4<'_>, Self::MulticastV6<'_>) {
-        (&*self, &*self, &*self, &*self)
+impl NetworkReceive for UdpRef<'_> {
+    async fn wait_available(&mut self) -> Result<(), Error> {
+        Ok(core::future::poll_fn(|cx| self.0.poll_readable(cx)).await?)
+    }
+
+    async fn recv_from(&mut self, buffer: &mut [u8]) -> Result<(usize, Address), Error> {
+        let (n, from) = self.0.recv_from(buffer).await?;
+        Ok((n, Address::Udp(from)))
+    }
+}
+
+impl NetworkMulticast for UdpRef<'_> {
+    async fn join(&mut self, group: IpAddr) -> Result<(), Error> {
+        match group {
+            IpAddr::V6(g) => self.0.s.get_ref().join_multicast_v6(&g, self.0.v6_if)?,
+            IpAddr::V4(g) => self.0.ipv4_membership(sys::IP_ADD_MEMBERSHIP, g)?,
+        }
+        Ok(())
+    }
+
+    async fn leave(&mut self, group: IpAddr) -> Result<(), Error> {
+        match group {
+            IpAddr::V6(g) => self.0.s.get_ref().leave_multicast_v6(&g, self.0.v6_if)?,
+            IpAddr::V4(g) => self.0.ipv4_membership(sys::IP_DROP_MEMBERSHIP, g)?,
+        }
+        Ok(())
     }
 }
 
@@ -438,45 +392,6 @@ pub fn reuse_socket(local: SocketAddr) -> std::io::Result<StdUdpSocket> {
     }
 }
 
-impl NetStack for NetReuse {
-    type UdpBind<'a>
-        = &'a NetReuse
-    where
-        Self: 'a;
-    type UdpConnect<'a>
-        = &'a edge_nal_std::Stack
-    where
-        Self: 'a;
-    type TcpBind<'a>
-        = &'a edge_nal_std::Stack
-    where
-        Self: 'a;
-    type TcpConnect<'a>
-        = &'a edge_nal_std::Stack
-    where
-        Self: 'a;
-    type Dns<'a>
-        = &'a edge_nal_std::Stack
-    where
-        Self: 'a;
-
-    fn udp_bind(&self) -> Option<Self::UdpBind<'_>> {
-        Some(self)
-    }
-    fn udp_connect(&self) -> Option<Self::UdpConnect<'_>> {
-        Some(&self.0)
-    }
-    fn tcp_bind(&self) -> Option<Self::TcpBind<'_>> {
-        None
-    }
-    fn tcp_connect(&self) -> Option<Self::TcpConnect<'_>> {
-        None
-    }
-    fn dns(&self) -> Option<Self::Dns<'_>> {
-        None
-    }
-}
-
 fn stack_free() -> usize {
     unsafe { sys::uxTaskGetStackHighWaterMark(core::ptr::null_mut()) as usize }
 }
@@ -495,10 +410,17 @@ pub fn start(app: &hub_app::App) -> Option<Service> {
         info!("matter: the bridge is off (matter/config/set)");
         return Some(svc);
     }
-    let Some(kv) = NvsStore::open("matter_kv") else {
-        svc.link.status.lock().unwrap().state = "failed";
-        return Some(svc);
+    let kv = match crate::mode::partition().map(|p| EspKvBlobStore::new(p, KV_NS)) {
+        Some(Ok(kv)) => kv,
+        r => {
+            if let Some(Err(e)) = r {
+                warn!("matter: NVS {KV_NS}: {e}");
+            }
+            svc.link.status.lock().unwrap().state = "failed";
+            return Some(svc);
+        }
     };
+    erase_04_blobs();
     // async-io-mini wakes its select() through an eventfd.
     let cfg = sys::esp_vfs_eventfd_config_t { max_fds: 2 };
     let e = unsafe { sys::esp_vfs_eventfd_register(&cfg) };
@@ -539,11 +461,11 @@ fn matter_thread(
     comm: hub_matter::rs_matter::BasicCommData,
     link: Arc<hub_matter::dm::Link>,
     hub: service::AppSide,
-    kv: EspNvs<NvsDefault>,
+    kv: EspKvBlobStore<NvsDefault>,
 ) {
     // In place on the heap (PSRAM): the stack is tens of KiB.
-    let stack: &'static mut Stack<'static, BUMP> =
-        Box::leak(Box::<Stack<'static, BUMP>>::new_uninit()).init_with(Stack::init(det, comm, &TEST_DEV_ATT));
+    let stack: &'static mut Stack<'static, BUMP> = Box::leak(Box::<Stack<'static, BUMP>>::new_uninit())
+        .init_with(Stack::init(det, DevCommData::Passcode(comm), &TEST_DEV_ATT));
     info!("matter: stack {} B on the heap", core::mem::size_of::<Stack<'static, BUMP>>());
     let crypto = hub_matter::rs_matter::crypto::default_crypto(rand::rng(), DAC_PRIVKEY);
     // On the heap too: the future holds the node's state machines.
@@ -551,11 +473,11 @@ fn matter_thread(
         stack,
         link.clone(),
         hub,
-        NetReuse(edge_nal_std::Stack::new()),
+        NetReuse,
         StaNetif,
         BuiltinMdns::new(),
         &crypto,
-        NvsKv(kv),
+        kv,
     ));
     let r = esp_idf_svc::hal::task::block_on(fut);
     error!("matter: the stack stopped: {r:?}");
@@ -578,67 +500,21 @@ fn sw_ver(v: &str) -> u32 {
     (a << 16) | (b << 8) | c
 }
 
-/// Matter's embassy-time driver (only the Matter thread uses embassy-time):
-/// esp_timer, every deadline rounded up to a grid of [`GRID_US`]. rs-matter
-/// 0.4 wakes all of its futures with 50 ms and 100 ms timers even when idle
-/// (0.5 waits for packets instead), and one turn over all of them takes
-/// about 2 ms of the S3 (its code from flash, its state in PSRAM): on the
-/// grid, the timers that fall due together wake the thread once.
-mod time {
-    use core::task::Waker;
-    use core::time::Duration;
-    use std::sync::Mutex;
-
-    use embassy_time_queue_utils::Queue;
-    use esp_idf_svc::sys;
-    use esp_idf_svc::timer::{EspTaskTimerService, EspTimer};
-
-    /// The grid, µs: Matter's own timers are 200 ms and longer (MRP's
-    /// acknowledgements and retransmissions, subscriptions, mDNS).
-    const GRID_US: u64 = 100_000;
-
-    struct Inner {
-        queue: Queue,
-        timer: Option<EspTimer<'static>>,
+/// The rs-matter 0.4 bridge's blobs (NVS `matter_kv`): another format,
+/// erased once; the bridge starts uncommissioned.
+fn erase_04_blobs() {
+    let Some(p) = crate::mode::partition() else {
+        return;
+    };
+    // Read-only first: opening it writable would make the namespace.
+    let empty = EspNvs::<NvsDefault>::new(p.clone(), KV_NS_04, false)
+        .and_then(|n| Ok(n.keys(None)?.next_key().is_none()))
+        .unwrap_or(true);
+    if empty {
+        return;
     }
-
-    struct Driver(Mutex<Inner>);
-
-    fn now() -> u64 {
-        unsafe { sys::esp_timer_get_time() as u64 }
+    match EspNvs::<NvsDefault>::new(p, KV_NS_04, true).and_then(|n| n.erase_all()) {
+        Ok(()) => info!("matter: the rs-matter 0.4 state erased (commission the bridge again)"),
+        Err(e) => warn!("matter: NVS {KV_NS_04}: {e}"),
     }
-
-    impl Inner {
-        /// Wakes what is due and sets the timer for the next deadline.
-        fn arm(&mut self) {
-            let now = now();
-            let next = self.queue.next_expiration(now);
-            if next != u64::MAX {
-                if let Some(t) = &self.timer {
-                    let _ = t.after(Duration::from_micros(next.saturating_sub(now).max(1)));
-                }
-            }
-        }
-    }
-
-    impl embassy_time_driver::Driver for Driver {
-        fn now(&self) -> u64 {
-            now()
-        }
-
-        fn schedule_wake(&self, at: u64, waker: &Waker) {
-            let at = if at < u64::MAX - GRID_US { at.div_ceil(GRID_US) * GRID_US } else { at };
-            let mut inner = self.0.lock().unwrap();
-            if inner.timer.is_none() {
-                inner.timer = EspTaskTimerService::new()
-                    .and_then(|s| s.timer(|| DRIVER.0.lock().unwrap().arm()))
-                    .ok();
-            }
-            if inner.queue.schedule_wake(at, waker) {
-                inner.arm();
-            }
-        }
-    }
-
-    embassy_time_driver::time_driver_impl!(static DRIVER: Driver = Driver(Mutex::new(Inner { queue: Queue::new(), timer: None })));
 }

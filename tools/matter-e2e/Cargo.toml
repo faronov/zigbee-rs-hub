@@ -21,7 +21,7 @@ std = []
 [dev-dependencies]
 hub-matter = { path = "../../crates/hub-matter" }
 hub-devices = { path = "../../crates/hub-devices", default-features = false, features = ["sim"] }
-rs-matter = { version = "=0.4.1", default-features = false, features = ["std", "log", "rustcrypto", "os"] }
+rs-matter = { version = "=0.5.1", default-features = false, features = ["std", "log", "rustcrypto", "os"] }
 serde_json = "1"
 log = "0.4"
 env_logger = "0.11"

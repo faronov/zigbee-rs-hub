@@ -17,11 +17,8 @@ hub-mqtt = { workspace = true }
 hub-vecmap = { workspace = true }
 serde_json = "1"
 log = "0.4"
-# rs-matter 0.4.1 and its stack 0.3.1: the last releases for the
-# toolchain (1.90) and esp-idf-svc (0.53) of the firmware; 0.5 needs Rust
-# 1.92 and, through rs-matter-espidf, esp-idf-svc 0.54.
-rs-matter = { version = "=0.4.1", default-features = false, features = ["std", "log", "rustcrypto"] }
-rs-matter-stack = { version = "=0.3.1", default-features = false, features = ["log"] }
+# rs-matter 0.5.1: the stack (rs-matter-stack 0.5.1) is `rs_matter::stack`.
+rs-matter = { version = "=0.5.1", default-features = false, features = ["std", "log", "rustcrypto"] }
 embassy-futures = "0.1"
 rand_core = "0.10"
 embassy-time = "0.5"
