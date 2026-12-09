@@ -240,6 +240,11 @@ install instructions and the list of merged pull requests. A pre-release
 
 ### Fixed
 
+- **MQTT bridge: the coordinator could be missing from `bridge/devices`**
+  for a minute after the hub started, when the radio's session came up
+  after the bridge had asked for the hub's information and the network's
+  last event had passed. The bridge now also asks again on the hub's
+  `hub_updated` event that brings the coordinator's address.
 - **Memory corruption on the ESP32 images without PSRAM: the application
   thread ran past the end of its stack** (seen on the GW90-TI: a
   `LoadProhibited` in the ZNP coordinator while the web UI installed

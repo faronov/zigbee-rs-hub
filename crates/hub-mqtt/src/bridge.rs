@@ -747,6 +747,14 @@ impl Bridge {
                     self.request(Obj::new().with("type", "hub/info").j(), Pending::HubInfo);
                 }
             }
+            // The coordinator's IEEE address is known once the radio's
+            // session is up, which may be after the bridge's `hub/info`
+            // and the network's last event.
+            "hub_updated" => {
+                if ev.get("coordinator_ieee").is_some() {
+                    self.request(Obj::new().with("type", "hub/info").j(), Pending::HubInfo);
+                }
+            }
             _ => {}
         }
     }
