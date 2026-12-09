@@ -531,6 +531,9 @@ impl Hub {
         self.inner.started.elapsed().as_secs() as u32
     }
 
+    /// The `hub-lifecycle` thread's body (out of line: `tools/stack-check.py`
+    /// takes it as the thread's root).
+    #[inline(never)]
     fn run(self, events: Receiver<DriverEvent>) {
         for ev in events {
             if !self.on_driver_event(ev) {

@@ -37,7 +37,7 @@ PSRAM that finds none still does not start the application.
 | MQTT bridge | always | starts with 48 KiB free | `mqtt/status` names the refusal |
 | Zigbee OTA streams | 4 | 1 | |
 | Application thread stack | 40 KiB | 32 KiB | high water 22.8 KB measured at idle; the deepest path, with the recursions' stated depths, 25 KB (`tools/check-gateway-stacks.sh`, 4 KiB kept for calls through trait objects) |
-| ZRHP driver thread stack | 32 KiB | 12 KiB | high water 4.4 KB measured |
+| ZRHP host core's threads: driver / lifecycle / pump / reader | 32 / 12 / 8 / 3 KiB | 7 / 7 / 7 / 3 KiB | their deepest paths 5.4 / 4.2 / 3.9 / 1.6 KB with 1 / 2 / 3 / 1 KiB kept for the interrupt frame and the calls through trait objects (`tools/check-gateway-stacks.sh`, `tools/zrhp-stacks.sh`); driver high water 4.4 KB measured. A remote radio's driver gets at least 20 KiB (`BUILT_LINK_STACK`: its link built by value, 16.6 KB of frame; checked in CI on zrh-slzb06 with `remote-radio`) |
 | Log ring (`hub/logs`) | 3 KiB | 2 KiB | |
 | HTTP server | at the first address | at boot | its stack is taken while the heap is in one piece |
 | Wi-Fi station (board with Ethernet) | fallback after 10 s without an Ethernet address, kept up | off: Ethernet only (`net eth off` from the next boot: Wi-Fi only) | the full station (WPA3: 45–54 KiB, measured when it also had Wi-Fi Enterprise) and Ethernet do not fit together; the lite edition's smaller station falls back with 68 KiB free, one interface at a time ([lite-edition.md](lite-edition.md#network-ethernet-or-wi-fi)) |
@@ -67,10 +67,10 @@ The NCP health watchdog (device-support 14.6) runs as with PSRAM, with
 the same thresholds and its backoff kept in the store. Its state is
 under 1 KB (on a 32-bit build 264 B for the decision, 80 B for the EZSP
 worker's last report), on threads this profile does not shrink: the ZRHP
-core's `hub-lifecycle` thread (12 KiB in every image; it also resumes
-the session and writes the store) and the EZSP worker (16 KiB). The ZRHP
-driver thread (12 KiB here) only counts answers and timeouts and ticks
-it once a second. On the SLZB-06 it resets the radio through GPIO33.
+core's `hub-lifecycle` thread (7 KiB here, 12 KiB with PSRAM; it also
+resumes the session and writes the store; its deepest path is checked in
+CI) and the EZSP worker (16 KiB). The ZRHP driver thread (7 KiB here)
+only counts answers and timeouts and ticks it once a second. On the SLZB-06 it resets the radio through GPIO33.
 
 The heap figures of a no-PSRAM image (`hub/system` `heap`, `info`, the
 guards) count byte-accessible internal RAM only: the classic ESP32's

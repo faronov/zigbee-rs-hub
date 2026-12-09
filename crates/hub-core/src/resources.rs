@@ -203,10 +203,14 @@ impl Resources {
         app_stack: 32 * 1024,
         admin_stack: 12 * 1024,
         job_worker: true,
-        // Measured high water: ~4 KB of the default 32 KiB.
-        zrhp_driver_stack: Some(12 * 1024),
-        zrhp_lifecycle_stack: None,
-        zrhp_pump_stack: None,
+        // The deepest paths tools/check-gateway-stacks.sh finds on
+        // zrh-slzb06 (tools/zrhp-stacks.sh), with the reserves it keeps:
+        // ZRHP driver 5.4 + 1 KiB (high water measured: 4.4 KB),
+        // lifecycle 4.2 + 2 KiB, pump 3.9 + 3 KiB (the core's defaults:
+        // 32, 12 and 8 KiB).
+        zrhp_driver_stack: Some(7 * 1024),
+        zrhp_lifecycle_stack: Some(7 * 1024),
+        zrhp_pump_stack: Some(7 * 1024),
         mqtt_min_free: 48 * 1024,
         // A 40 KiB margin plus a device (~14 KB on the ESP32, measured).
         join_min_free: Some(56 * 1024),
@@ -244,12 +248,15 @@ impl Resources {
         // beyond (4 at 20).
         diag_frames_bytes: Some(2 * 1024),
         job_worker: false,
-        // High water measured on the lite proxy (docs/lite-edition.md):
-        // ZRHP driver 4.7 KB, lifecycle 3.3 KB, pump 3.6 KB. The
-        // application thread's stack is the no-PSRAM profile's: 0.6.0's
-        // 28 KiB overflowed into the heap (on the AVATTO GW90-TI).
-        zrhp_driver_stack: Some(8 * 1024),
-        zrhp_lifecycle_stack: Some(8 * 1024),
+        // The deepest paths tools/check-gateway-stacks.sh finds on
+        // zrh-lite (tools/zrhp-stacks.sh), with the reserves it keeps:
+        // ZRHP driver 5.3 + 1 KiB, lifecycle 4.1 + 2 KiB, pump 3.8 +
+        // 3 KiB (high water measured on the lite proxy: 4.7, 3.3 and
+        // 3.6 KB, docs/lite-edition.md). The application thread's stack
+        // is the no-PSRAM profile's: 0.6.0's 28 KiB overflowed into the
+        // heap (on the AVATTO GW90-TI).
+        zrhp_driver_stack: Some(7 * 1024),
+        zrhp_lifecycle_stack: Some(7 * 1024),
         zrhp_pump_stack: Some(7 * 1024),
         // A 24 KiB margin at peak, a client connecting (20 KB) and one more
         // device (~2.6 KB), measured on the proxy.
@@ -435,9 +442,9 @@ mod tests {
         assert_eq!((lite.http_sockets, lite.http_lru_purge, lite.ota_streams, lite.kept_map_bytes), (3, false, 1, 0));
         assert!(lite.http_stack < base.http_stack && lite.app_stack == base.app_stack);
         assert!(lite.ws_client_bytes < base.ws_client_bytes && lite.ws_total_bytes < base.ws_total_bytes);
-        assert!(lite.zrhp_driver_stack < base.zrhp_driver_stack);
+        assert!(lite.zrhp_driver_stack <= base.zrhp_driver_stack);
         assert!(lite.zrhp_lifecycle_stack.is_some() && lite.zrhp_pump_stack.is_some());
-        assert_eq!((base.zrhp_lifecycle_stack, base.zrhp_pump_stack), (None, None), "the no-PSRAM profile keeps the core's");
+        assert!(lite.zrhp_lifecycle_stack <= base.zrhp_lifecycle_stack && lite.zrhp_pump_stack <= base.zrhp_pump_stack);
         assert!(!lite.job_worker && base.job_worker && Resources::PSRAM.job_worker);
         assert_eq!(lite.max_devices, Some(LITE_MAX_DEVICES));
         assert!(lite.cold_cache < base.cold_cache && lite.cold_cache.is_some());

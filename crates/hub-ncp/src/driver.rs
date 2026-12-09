@@ -128,8 +128,11 @@ pub fn boxed_link(cfg: LinkConfig, cookie: u32) -> Box<HostLink> {
     }
 }
 
-/// A link of another profile than the embedded host's (desktop tools):
-/// `Link::new` by value, with its ~12 KB frame, kept out of the callers.
+/// A link of another profile than the embedded host's (desktop tools, a
+/// remote radio's longer timeouts: `hub-link`): `Link::new` by value, with
+/// its frame (8.7 KB on the ESP32 with `minimal-link`), kept out of the
+/// callers. The images without a remote radio never build one
+/// (`tools/check-gateway-stacks.sh` leaves it out of their `zrhp-link`).
 #[cold]
 #[inline(never)]
 fn built_link(cfg: LinkConfig, cookie: u32) -> Box<HostLink> {
@@ -144,6 +147,22 @@ fn built_link(cfg: LinkConfig, cookie: u32) -> Box<HostLink> {
 /// entry alone took 16 240 B. Callers keep this size (the NCP probe
 /// overflowed a 16 KiB stack).
 pub const DRIVER_STACK: usize = 32 * 1024;
+
+/// The least stack of a driver thread whose link is of another profile
+/// than [`HOST_LINK`] (a remote radio's): [`built_link`] builds it by value.
+/// Its frame on the ESP32 is 16 608 B for the embedded host's `Link<8, 8>`
+/// (8 704 B with `minimal-link`), and the thread's deepest path through it
+/// 17 728 B (`tools/check-gateway-stacks.sh` on zrh-donglem), 1 KiB kept
+/// besides: the images' smaller `zrhp_driver_stack` is for [`HOST_LINK`],
+/// copied from a static. `tools/zrhp-stacks.sh` checks an image with a
+/// remote radio at the larger of the two.
+pub const BUILT_LINK_STACK: usize = 20 * 1024;
+
+/// Stack of the `zrhp-rx` reader thread: its deepest path 1.6 KB on the
+/// ESP32 (a channel send), the port's read 0.8 KB, 1 KiB for the interrupt
+/// frame and the canary (`tools/zrhp-stacks.sh`; high water measured on
+/// the lite proxy: 1.8 KB of 4 KiB).
+pub const READER_STACK: usize = 3 * 1024;
 
 /// Driver settings.
 #[derive(Debug, Clone)]
@@ -830,7 +849,7 @@ where
 /// [`start`], or the error of a thread that could not be started (no
 /// memory for its stack): a probe made while the hub runs gives up
 /// instead of ending the hub.
-pub fn try_start<R, T>(cfg: DriverConfig, mut rx: R, tx: T, cookie: u32) -> std::io::Result<(Client, Receiver<DriverEvent>)>
+pub fn try_start<R, T>(cfg: DriverConfig, rx: R, tx: T, cookie: u32) -> std::io::Result<(Client, Receiver<DriverEvent>)>
 where
     R: PortRx + 'static,
     T: PortTx + 'static,
@@ -856,31 +875,12 @@ where
     };
 
     let reader_shared = shared.clone();
-    hub_coord::thread::spawn("zrhp-rx", 4096, move || {
-            let _ = rx.clear_input();
-            let mut buf = vec![0u8; 1024];
-            while !reader_shared.stop.load(Ordering::SeqCst) {
-                match rx.read(&mut buf, Duration::from_millis(100)) {
-                    Ok(0) => {}
-                    Ok(n) => {
-                        if input.send(Input::Rx(buf[..n].to_vec())).is_err() {
-                            break;
-                        }
-                    }
-                    Err(e) => {
-                        if input.send(Input::RxError(e.to_string())).is_err() {
-                            break;
-                        }
-                        thread::sleep(Duration::from_millis(200));
-                    }
-                }
-            }
-            reader_shared.reader_done.store(true, Ordering::SeqCst);
-    })?;
+    hub_coord::thread::spawn("zrhp-rx", READER_STACK, move || reader_thread(rx, input, reader_shared))?;
 
-    let stack = cfg.stack_size;
+    // Another link profile than the core's own is built by value.
+    let stack = if cfg.link == HOST_LINK { cfg.stack_size } else { cfg.stack_size.max(BUILT_LINK_STACK) };
     let stop = shared.clone();
-    let spawned = hub_coord::thread::spawn("zrhp-link", stack, move || Driver::new(cfg, tx, cookie, events_tx, shared).run(inputs));
+    let spawned = hub_coord::thread::spawn("zrhp-link", stack, move || link_thread(cfg, tx, cookie, events_tx, shared, inputs));
     if let Err(e) = spawned {
         // The reader ends at its next read.
         stop.stop.store(true, Ordering::SeqCst);
@@ -893,6 +893,45 @@ where
 /// (a request is ~180 B on the ESP32; a burst grew it to the most at once
 /// for good).
 const PENDING_KEEP: usize = 4;
+
+/// The `zrhp-rx` thread's body: the port's bytes to the driver (out of
+/// line: `tools/stack-check.py` takes it as the thread's root).
+#[inline(never)]
+fn reader_thread<R: PortRx>(mut rx: R, input: Sender<Input>, shared: Arc<Shared>) {
+    let _ = rx.clear_input();
+    let mut buf = vec![0u8; 1024];
+    while !shared.stop.load(Ordering::SeqCst) {
+        match rx.read(&mut buf, Duration::from_millis(100)) {
+            Ok(0) => {}
+            Ok(n) => {
+                if input.send(Input::Rx(buf[..n].to_vec())).is_err() {
+                    break;
+                }
+            }
+            Err(e) => {
+                if input.send(Input::RxError(e.to_string())).is_err() {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(200));
+            }
+        }
+    }
+    shared.reader_done.store(true, Ordering::SeqCst);
+}
+
+/// The `zrhp-link` thread's body (out of line: `tools/stack-check.py` takes
+/// it as the thread's root; the driver it builds is in its frame).
+#[inline(never)]
+fn link_thread<T: PortTx>(
+    cfg: DriverConfig,
+    tx: T,
+    cookie: u32,
+    events: Sender<DriverEvent>,
+    shared: Arc<Shared>,
+    inputs: Receiver<Input>,
+) {
+    Driver::new(cfg, tx, cookie, events, shared).run(inputs);
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Gate {
@@ -1287,6 +1326,9 @@ impl<T: PortTx> Driver<T> {
         true
     }
 
+    /// Out of line: `tools/check-gateway-stacks.sh` adds the port's write
+    /// (a trait object) under it.
+    #[inline(never)]
     fn transmit(&mut self) {
         let now = self.now_us();
         while let Some(n) = self.link.poll_transmit(now, &mut self.out, &mut self.buf) {

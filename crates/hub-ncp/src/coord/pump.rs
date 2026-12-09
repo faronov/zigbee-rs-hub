@@ -217,6 +217,17 @@ pub struct ZrhpCoordinator {
     next_id: u32,
 }
 
+/// The NCP's device inventory (`DeviceInventory`), out of line: its frame
+/// stays off the paths of the pump's other commands.
+#[inline(never)]
+fn inventory_outcome(hub: &Hub) -> Terminal {
+    match hub.ncp_devices() {
+        Ok(inv) => Terminal::Done(Reply::Inventory(Box::new(inventory(inv)))),
+        Err(e @ Error::Status(_)) => Terminal::Refused(coord_error(e)),
+        Err(e) => Terminal::Unknown(coord_error(e)),
+    }
+}
+
 fn endpoint_record(e: EndpointConfig) -> EndpointRecord {
     EndpointRecord {
         ep: e.ep,
@@ -507,6 +518,9 @@ impl Drop for Pump {
 }
 
 impl Pump {
+    /// The `zrhp-pump` thread's body (out of line: `tools/stack-check.py`
+    /// takes it as the thread's root).
+    #[inline(never)]
     fn run(mut self) {
         // A session already up is announced at once.
         if self.session() {
@@ -800,6 +814,9 @@ impl Pump {
         self.done(id, t)
     }
 
+    /// Out of line: the decoding of an NCP event (`convert::coord_event`)
+    /// stays off the frame of the pump's loop, under its requests' paths.
+    #[inline(never)]
     fn event(&mut self, m: &Message) -> bool {
         if m.msg_id == ids::EVT_APS_DATA_CONFIRM {
             let i = self
@@ -862,18 +879,9 @@ impl Pump {
                 payload,
                 remote,
                 opts,
-            } => match hub.client().call_raw(msg_id, &payload, opts) {
-                Ok(out) => {
-                    // The ZCL TSN the NCP used, which its EVT_GP_REMOTE_* carries.
-                    let p = Progress::Accepted {
-                        zcl_tsn: out.reply.payload.get(1).copied(),
-                    };
-                    if remote && !self.emit(CoordEvent::Progress { id, p }) {
-                        return false;
-                    }
-                    Terminal::Done(Reply::None)
-                }
-                Err(e) => control_outcome(Err(e)),
+            } => match self.gp(id, msg_id, &payload, remote, opts) {
+                Some(t) => t,
+                None => return false,
             },
             Cmd::Group {
                 op,
@@ -884,13 +892,36 @@ impl Pump {
             Cmd::PermitJoin { secs, target, only } => {
                 control_outcome(hub.permit_join_with(secs, target, only))
             }
-            Cmd::Inventory => match hub.ncp_devices() {
-                Ok(inv) => Terminal::Done(Reply::Inventory(Box::new(inventory(inv)))),
-                Err(e @ Error::Status(_)) => Terminal::Refused(coord_error(e)),
-                Err(e) => Terminal::Unknown(coord_error(e)),
-            },
+            Cmd::Inventory => inventory_outcome(hub),
         };
         self.done(id, t)
+    }
+
+    /// A GP request (out of line, as [`inventory_outcome`]: their frames
+    /// stay off the paths of the other commands); `None` once the event
+    /// queue is closed.
+    #[inline(never)]
+    fn gp(
+        &mut self,
+        id: RequestId,
+        msg_id: u16,
+        payload: &[u8],
+        remote: bool,
+        opts: CallOpts,
+    ) -> Option<Terminal> {
+        Some(match self.hub.client().call_raw(msg_id, payload, opts) {
+            Ok(out) => {
+                // The ZCL TSN the NCP used, which its EVT_GP_REMOTE_* carries.
+                let p = Progress::Accepted {
+                    zcl_tsn: out.reply.payload.get(1).copied(),
+                };
+                if remote && !self.emit(CoordEvent::Progress { id, p }) {
+                    return None;
+                }
+                Terminal::Done(Reply::None)
+            }
+            Err(e) => control_outcome(Err(e)),
+        })
     }
 }
 
