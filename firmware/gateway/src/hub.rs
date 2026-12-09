@@ -524,8 +524,15 @@ fn start_remote(r: &RadioConfig, store: Store, host_name: String) -> Option<Back
             let mut hc = HubConfig::default();
             hc.driver.host_name = host_name;
             hub_link::zrhp::driver(&mut hc.driver, r.baud);
-            if let Some(stack) = zrh_espapp::resources::get().zrhp_driver_stack {
+            let res = zrh_espapp::resources::get();
+            if let Some(stack) = res.zrhp_driver_stack {
                 hc.driver.stack_size = stack;
+            }
+            if let Some(stack) = res.zrhp_lifecycle_stack {
+                hc.lifecycle_stack = stack;
+            }
+            if let Some(stack) = res.zrhp_pump_stack {
+                hc.pump_stack = stack;
             }
             hc.remote = Some(Arc::new(link.clone()));
             let rng: Rng = Arc::new(crate::entropy::fill);

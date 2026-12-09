@@ -100,10 +100,12 @@ pub struct Resources {
     /// stack cannot be had.
     pub job_worker: bool,
     /// Stack of the ZRHP host core's driver thread (`None`: the core's
-    /// default, 32 KiB; gateway firmware).
+    /// default, 32 KiB, for hosts that do not count; the ESP32 images, PSRAM
+    /// or not, give their threads stacks of internal RAM, ESP-IDF's pthread
+    /// default, sized to `tools/zrhp-stacks.sh`'s gate).
     pub zrhp_driver_stack: Option<usize>,
     /// Stacks of the ZRHP host core's lifecycle and pump threads (`None`:
-    /// the core's defaults, 12 and 8 KiB; gateway firmware).
+    /// the core's defaults, 12 and 8 KiB; see `zrhp_driver_stack`).
     pub zrhp_lifecycle_stack: Option<usize>,
     pub zrhp_pump_stack: Option<usize>,
     /// Internal heap the MQTT bridge needs free to start (with
@@ -151,9 +153,13 @@ impl Resources {
         app_stack: 40 * 1024,
         admin_stack: 12 * 1024,
         job_worker: true,
-        zrhp_driver_stack: None,
-        zrhp_lifecycle_stack: None,
-        zrhp_pump_stack: None,
+        // Internal RAM (pthread stacks) as without PSRAM: the deepest paths
+        // 5.1 / 3.8 / 3.6 KB (zrh-donglem, zrh-pr2, the Thread BR hub),
+        // with tools/zrhp-stacks.sh's reserves (1 / 2 / 3 KiB). Were 32 / 12
+        // / 8 KiB, the core's defaults.
+        zrhp_driver_stack: Some(7 * 1024),
+        zrhp_lifecycle_stack: Some(7 * 1024),
+        zrhp_pump_stack: Some(7 * 1024),
         mqtt_min_free: 64 * 1024,
         join_min_free: None,
         wifi_fallback_min_free: None,
@@ -411,7 +417,11 @@ mod tests {
         assert!(fallback.diag_frames_bytes.is_some() && normal.diag_frames_bytes.is_none());
         assert!(fallback.diag_frames < normal.diag_frames);
         assert!(fallback.app_stack < normal.app_stack);
-        assert!(fallback.zrhp_driver_stack.is_some() && normal.zrhp_driver_stack.is_none());
+        // Thread stacks are internal RAM either way.
+        assert_eq!(
+            (fallback.zrhp_driver_stack, fallback.zrhp_lifecycle_stack, fallback.zrhp_pump_stack),
+            (normal.zrhp_driver_stack, normal.zrhp_lifecycle_stack, normal.zrhp_pump_stack)
+        );
         assert!(fallback.join_min_free.is_some() && normal.join_min_free.is_none());
     }
 

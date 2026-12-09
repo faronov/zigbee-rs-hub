@@ -186,6 +186,16 @@ install instructions and the list of merged pull requests. A pre-release
 
 ### Changed
 
+- **The PSRAM images keep 31 KiB more internal RAM free.** The ZRHP host
+  core's threads take their stacks from internal RAM on every ESP32 image
+  (ESP-IDF's pthread default), PSRAM or not, and the PSRAM images still
+  gave them the desktop defaults: 32 KiB for the driver, 12 for the
+  lifecycle, 8 for the pump. They now get the stacks the gate checks
+  without PSRAM, 7 KiB each (deepest paths 5.2 / 3.8 / 3.6 KB on
+  zrh-donglem, the S3 hub and zrh-pr2), also with a remote radio and on
+  the Thread BR board's hub. Measured on a Dongle Max (zrh-donglem):
+  135 KiB internal free at idle instead of 104 (minimum 108 instead of
+  86), the same after an API load.
 - **The ZRHP link keeps its frames in byte arenas: `zrh-lite` holds 23
   devices (was 20).** With zigbee-rs #76 (the pinned zigbee-rs crates move
   from ncp-v0.1.5 to it), frames the hub keeps for retransmission share
