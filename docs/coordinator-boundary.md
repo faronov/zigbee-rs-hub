@@ -450,8 +450,9 @@ admin job threads ─► NetworkAdmin (blocking allowed)
 
 ## 4. ZRHP mapping (`hub_ncp::coord`)
 
-- **`zrhp-pump` thread** (about 6 KB stack). It replaces the 4 KB forwarder
-  (`app.rs:313-325`) and is fed through one unbounded queue (a `VecDeque`
+- **The pump, on the `hub-lifecycle` thread** (`Hub::host_pump`: no
+  thread of its own). It replaces the 4 KB forwarder (`app.rs:313-325`)
+  and is fed through one unbounded queue (a `VecDeque`
   of boxed messages under a mutex, shrunk back to 64 slots once drained: no
   channel type of its own in the firmware, and no RAM kept after a burst):
   commands from the app, plus subscription messages from a new callback
@@ -475,34 +476,47 @@ admin job threads ─► NetworkAdmin (blocking allowed)
     position of their `EVT_APS_DATA_CONFIRM` in the subscription stream,
     correlated by `req_tid`. Reply-only tickets are drained before each later
     message; the driver completes replies before it reads later frames.
-    Deadlines are checked on `recv_timeout(100 ms)`.
-- **Two threads, `zrhp-pump` and `hub-lifecycle`.** The pump is not the
-  lifecycle's thread yet. It could not become it while control requests
-  were blocking calls; with them tickets it can (next step). Tests in
-  `coord::pump` hold these invariants:
+    Deadlines are checked at least every 100 ms (`POLL`: the lifecycle's
+    wait for the driver's next event while it hosts the pump).
+- **One thread, `hub-lifecycle`.** The lifecycle's loop takes the
+  driver's next event (resumes, the NCP's events into the store, requests
+  from the NCP), then drives the pump (`Pump::drive`: up to 16 messages,
+  then the driver's next event again) until it has nothing to do now. The
+  pump never waits there: control requests are tickets, the outcomes of
+  their steps ring its inbox (`DriverEvent::Wake`, coalesced), and the
+  application's event queue is pushed without waiting (`try_push`): what
+  it has no room for is parked in the pump, in order, and handed over
+  as soon as the application takes an event (the queue's room bell,
+  `EventQueue::set_room_bell`, rings the pump's inbox). A lifecycle call that waits (the watchdog's probe, a
+  resume) delays the pump's next step, which waited for the same NCP
+  before. Tests in `coord::pump` hold these invariants:
   - `a_control_request_across_a_session_loss_completes_after_the_resume`:
-    a control call in flight when the session drops waits for the resume,
-    and the lifecycle runs the resume on its own thread meanwhile. The call
-    is sent again with `RETRY` and completes once the session is up. On
-    one thread the call would wait for a resume its own thread has to
-    run, and the driver would fail it after its resume budget (20 s).
-  - `a_blocked_pump_holds_the_application_not_the_store`: a blocked
-    control call holds the application's events (a barrier) but not the
+    a control request out when the session drops is held by the driver
+    (not by the thread), the lifecycle runs the resume, the request is sent
+    again with `RETRY` and completes once the session is up (bounded: no
+    call waits for a resume its own thread has to run).
+  - `a_blocked_pump_holds_the_application_not_the_store`: a control
+    request out holds the application's events (a barrier) but not the
     store. The NCP's events (joins, frame-counter checkpoints) are
-    committed meanwhile and reach the application after the call's
-    outcome.
+    committed meanwhile and reach the application after its outcome.
   - `the_store_has_an_event_before_the_application`: an event the
     application sees is already in the store.
   - `aps_outcome_follows_the_indications_the_ncp_sent_before_its_confirm`
     and `a_resync_holds_requests_and_their_outcomes_follow_up`: APS
     outcomes keep their place among the events.
+  - `the_pump_runs_on_the_lifecycles_thread` and
+    `a_full_application_queue_does_not_hold_the_lifecycle`: the pump's
+    work is on the lifecycle's thread, and an application behind does not
+    hold the NCP's events' commits; nothing is lost or reordered.
+  - `a_storm_through_a_full_queue_arrives_in_order_without_polling_stalls`:
+    25 devices joining and reporting 4 times each through a 4-slot queue
+    and a slower application: every event in order, without waiting for
+    the pump's poll after each refill.
+  - `a_dropped_coordinator_stops_the_pump_during_a_control_request` and
+    `a_pump_hosted_after_the_lifecycle_stopped_does_not_keep_the_hub`.
 
-  Merging the two threads saves a stack (7 KiB) and a task. Its first
-  half is done: the control requests are tickets the loop polls (above),
-  with the same barriers, and a pump whose coordinator is dropped stops at
-  once even with one out (`a_dropped_coordinator_stops_the_pump_during_a_control_request`).
-  Left: running the pump's step on the lifecycle's thread, with the
-  store's commit still ahead of the application's events.
+  The merge saved a stack (7 KiB on `zrh-lite`) and a task; the merged
+  thread's deepest path is checked in CI (`tools/zrhp-stacks.sh`).
 - **Readiness checks unchanged.** Control requests return `LinkDown` at
   once unless `Ready` (`transport.rs:73-78`); APS is refused only when
   `Stopped` or `Incompatible` (140-142).
@@ -560,7 +574,8 @@ admin job threads ─► NetworkAdmin (blocking allowed)
 - `hub_ncp::coord::ZrhpCoordinator` with the `zrhp-pump` thread
   (`PUMP_STACK` = 8 KiB: it makes the control calls, store commits and
   logging the 96 KiB app thread made). It replaces the 4 KiB forwarder, so
-  the thread count is unchanged. The bounded queue is
+  the thread count is unchanged. (Since merged into `hub-lifecycle`:
+  above.) The bounded queue is
   `hub_coord::EventQueue` (64 slots, 48 B each on the S3).
 - The doorbell `Input::Coord` drains up to 64 events. Each event is handled
   as one input (settle, tick when due, `after_input`), as each NCP message

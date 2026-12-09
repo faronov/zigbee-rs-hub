@@ -2,7 +2,7 @@
 //! interfaces of `hub-coord` (`docs/coordinator-boundary.md` §4).
 //!
 //! - [`ZrhpCoordinator`]: [`Coordinator`](hub_coord::Coordinator) with the
-//!   non-blocking `zrhp-pump` thread ([`pump`]), the hub endpoints as
+//!   non-blocking pump ([`pump`], on the lifecycle's thread), the hub endpoints as
 //!   backend configuration, and the [`CoordStatus`](hub_coord::CoordStatus)
 //!   snapshot;
 //! - [`ZrhpRadio`]: [`RadioControl`](hub_coord::RadioControl) (Wi-Fi

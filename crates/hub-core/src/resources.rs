@@ -104,10 +104,10 @@ pub struct Resources {
     /// or not, give their threads stacks of internal RAM, ESP-IDF's pthread
     /// default, sized to `tools/zrhp-stacks.sh`'s gate).
     pub zrhp_driver_stack: Option<usize>,
-    /// Stacks of the ZRHP host core's lifecycle and pump threads (`None`:
-    /// the core's defaults, 12 and 8 KiB; see `zrhp_driver_stack`).
+    /// Stack of the ZRHP host core's lifecycle thread, which also runs the
+    /// coordinator's pump (`None`: the core's default, 12 KiB; see
+    /// `zrhp_driver_stack`).
     pub zrhp_lifecycle_stack: Option<usize>,
-    pub zrhp_pump_stack: Option<usize>,
     /// Internal heap the MQTT bridge needs free to start (with
     /// [`heap_guard`](Self::heap_guard)).
     pub mqtt_min_free: usize,
@@ -154,12 +154,11 @@ impl Resources {
         admin_stack: 12 * 1024,
         job_worker: true,
         // Internal RAM (pthread stacks) as without PSRAM: the deepest paths
-        // 5.1 / 3.8 / 3.6 KB (zrh-donglem, zrh-pr2, the Thread BR hub),
-        // with tools/zrhp-stacks.sh's reserves (1 / 2 / 3 KiB). Were 32 / 12
-        // / 8 KiB, the core's defaults.
+        // 5.1 / 3.8 KB (zrh-donglem, zrh-pr2, the Thread BR hub; the
+        // lifecycle with the pump), with tools/zrhp-stacks.sh's reserves
+        // (1 / 3 KiB). Were 32 / 12 KiB, the core's defaults.
         zrhp_driver_stack: Some(7 * 1024),
         zrhp_lifecycle_stack: Some(7 * 1024),
-        zrhp_pump_stack: Some(7 * 1024),
         mqtt_min_free: 64 * 1024,
         join_min_free: None,
         wifi_fallback_min_free: None,
@@ -216,7 +215,6 @@ impl Resources {
         // 32, 12 and 8 KiB).
         zrhp_driver_stack: Some(7 * 1024),
         zrhp_lifecycle_stack: Some(7 * 1024),
-        zrhp_pump_stack: Some(7 * 1024),
         mqtt_min_free: 48 * 1024,
         // A 40 KiB margin plus a device (~14 KB on the ESP32, measured).
         join_min_free: Some(56 * 1024),
@@ -263,7 +261,6 @@ impl Resources {
         // heap (on the AVATTO GW90-TI).
         zrhp_driver_stack: Some(7 * 1024),
         zrhp_lifecycle_stack: Some(7 * 1024),
-        zrhp_pump_stack: Some(7 * 1024),
         // A 24 KiB margin at peak, a client connecting (20 KB) and one more
         // device (~2.6 KB), measured on the proxy.
         join_min_free: Some(48 * 1024),
@@ -374,10 +371,11 @@ pub const LITE_COLD_CACHE: usize = 2;
 /// more than when measured, plus the 7.66 KB the ZRHP host core no longer
 /// takes (the minimal host's link, a boxed call in the driver's channel)
 /// and, measured on the ESP32 since, the 5 KiB the gateway's UART read by
-/// the driver left free (no reader thread) and the 3.18 KB of the link's
-/// payload arenas (`tests/backend_heap.rs`; docs/lite-edition.md,
-/// "Device caps").
-pub const LITE_MAX_DEVICES: usize = 23;
+/// the driver left free (no reader thread), the 3.18 KB of the link's
+/// payload arenas (`tests/backend_heap.rs`) and the 7.0 KB the pump on
+/// the lifecycle's thread left free (no `zrhp-pump` thread;
+/// docs/lite-edition.md, "Device caps").
+pub const LITE_MAX_DEVICES: usize = 25;
 
 /// Devices of the lite edition's ZNP image on Ethernet (see
 /// [`Resources::max_devices`]; on Wi-Fi the joining guard stops at about
@@ -419,8 +417,8 @@ mod tests {
         assert!(fallback.app_stack < normal.app_stack);
         // Thread stacks are internal RAM either way.
         assert_eq!(
-            (fallback.zrhp_driver_stack, fallback.zrhp_lifecycle_stack, fallback.zrhp_pump_stack),
-            (normal.zrhp_driver_stack, normal.zrhp_lifecycle_stack, normal.zrhp_pump_stack)
+            (fallback.zrhp_driver_stack, fallback.zrhp_lifecycle_stack),
+            (normal.zrhp_driver_stack, normal.zrhp_lifecycle_stack)
         );
         assert!(fallback.join_min_free.is_some() && normal.join_min_free.is_none());
     }
@@ -455,8 +453,8 @@ mod tests {
         assert!(lite.http_stack < base.http_stack && lite.app_stack == base.app_stack);
         assert!(lite.ws_client_bytes < base.ws_client_bytes && lite.ws_total_bytes < base.ws_total_bytes);
         assert!(lite.zrhp_driver_stack <= base.zrhp_driver_stack);
-        assert!(lite.zrhp_lifecycle_stack.is_some() && lite.zrhp_pump_stack.is_some());
-        assert!(lite.zrhp_lifecycle_stack <= base.zrhp_lifecycle_stack && lite.zrhp_pump_stack <= base.zrhp_pump_stack);
+        assert!(lite.zrhp_lifecycle_stack.is_some());
+        assert!(lite.zrhp_lifecycle_stack <= base.zrhp_lifecycle_stack);
         assert!(!lite.job_worker && base.job_worker && Resources::PSRAM.job_worker);
         assert_eq!(lite.max_devices, Some(LITE_MAX_DEVICES));
         assert!(lite.cold_cache < base.cold_cache && lite.cold_cache.is_some());

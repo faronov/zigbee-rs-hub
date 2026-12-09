@@ -186,6 +186,17 @@ install instructions and the list of merged pull requests. A pre-release
 
 ### Changed
 
+- **The ZRHP coordinator's pump runs on the host core's lifecycle thread:
+  `zrh-lite` holds 25 devices (was 23).** Its control requests are
+  tickets the loop polls, and it pushes the application's events without
+  waiting (what the application has no room for waits in order), so it
+  shares `hub-lifecycle` with the NCP's events: no `zrhp-pump` thread
+  (7 KiB of internal RAM for its stack and its task block, on every
+  ESP32 image). The
+  store still has every event before the application, and the merged
+  thread's deepest path is checked in CI. Measured on the SONOFF Dongle
+  Max's lite proxy: 7–9 KiB more free after the API load, 8–10 KiB at
+  idle; `zrh-lite`'s cap recomputed from the smaller figure.
 - **The PSRAM images keep 31 KiB more internal RAM free.** The ZRHP host
   core's threads take their stacks from internal RAM on every ESP32 image
   (ESP-IDF's pthread default), PSRAM or not, and the PSRAM images still

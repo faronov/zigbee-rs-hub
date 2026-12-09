@@ -1,11 +1,12 @@
 //! The bounded event queue between a backend worker and the application
 //! thread (design §3): preallocated slots, a worker that waits while the
 //! queue is full, and a doorbell that wakes the application at most once
-//! until it drains the queue.
+//! until it drains the queue; a worker that does not wait ([`EventQueue::try_push`])
+//! can have a bell of its own rung when the application makes room.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Condvar, Mutex};
+use std::sync::{Condvar, Mutex, OnceLock};
 
 use crate::CoordEvent;
 
@@ -24,6 +25,10 @@ pub struct EventQueue {
     rung: AtomicBool,
     doorbell: Doorbell,
     capacity: usize,
+    /// A [`Self::try_push`] found the queue full since the last drain.
+    refused: AtomicBool,
+    /// Rung once the application takes an event after such a refusal.
+    room: OnceLock<Doorbell>,
 }
 
 struct State {
@@ -45,7 +50,18 @@ impl EventQueue {
             rung: AtomicBool::new(false),
             doorbell,
             capacity: capacity.max(1),
+            refused: AtomicBool::new(false),
+            room: OnceLock::new(),
         }
+    }
+
+    /// Worker side: `bell` is rung (on the application's thread; must not
+    /// block) when the application takes an event after a
+    /// [`Self::try_push`] found the queue full, so a worker that keeps
+    /// what it could not push hands it over without polling. Once per
+    /// queue: `false` when one is set already.
+    pub fn set_room_bell(&self, bell: Doorbell) -> bool {
+        self.room.set(bell).is_ok()
     }
 
     /// Worker side: appends `ev`, waiting while the queue is full, and
@@ -73,7 +89,11 @@ impl EventQueue {
     /// not-ready flow control then holds the NCP's callbacks).
     pub fn try_push(&self, ev: CoordEvent) -> Result<(), CoordEvent> {
         let mut s = self.state.lock().unwrap();
-        if s.closed || s.events.len() >= self.capacity {
+        if s.closed {
+            return Err(ev);
+        }
+        if s.events.len() >= self.capacity {
+            self.refused.store(true, Ordering::SeqCst);
             return Err(ev);
         }
         s.events.push_back(ev);
@@ -105,6 +125,9 @@ impl EventQueue {
                 ev
             };
             let Some(ev) = ev else { return n };
+            if self.refused.swap(false, Ordering::SeqCst) {
+                self.room_freed();
+            }
             f(ev);
             n += 1;
         }
@@ -112,6 +135,15 @@ impl EventQueue {
             self.ring();
         }
         n
+    }
+
+    /// Out of line: the stack check adds the worker's bell as its call
+    /// (`tools/zrhp-stacks.sh`).
+    #[inline(never)]
+    fn room_freed(&self) {
+        if let Some(bell) = self.room.get() {
+            bell();
+        }
     }
 
     /// No consumer any more: queued events are dropped, a waiting worker
@@ -228,5 +260,27 @@ mod tests {
         assert!(!worker.join().unwrap());
         assert!(q.is_empty() && q.is_closed());
         assert!(!q.push(ev(2)));
+    }
+
+    #[test]
+    fn a_refused_try_push_rings_the_room_bell_once_room_is_made() {
+        let (q, _) = queue(1);
+        let rooms = Arc::new(AtomicUsize::new(0));
+        let r = rooms.clone();
+        assert!(q.set_room_bell(Box::new(move || {
+            r.fetch_add(1, Ordering::SeqCst);
+        })));
+        assert!(!q.set_room_bell(Box::new(|| {})));
+        assert!(q.try_push(ev(1)).is_ok());
+        // Room taken without a refusal: no bell.
+        assert_eq!(q.drain(8, |_| {}), 1);
+        assert_eq!(rooms.load(Ordering::SeqCst), 0);
+        assert!(q.try_push(ev(2)).is_ok());
+        assert!(q.try_push(ev(3)).is_err());
+        assert!(q.try_push(ev(4)).is_err());
+        assert_eq!(q.drain(8, |_| {}), 1);
+        assert_eq!(rooms.load(Ordering::SeqCst), 1);
+        assert_eq!(q.drain(8, |_| {}), 0);
+        assert_eq!(rooms.load(Ordering::SeqCst), 1);
     }
 }

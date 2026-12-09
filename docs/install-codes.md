@@ -154,7 +154,7 @@ own after its next revision bump.
   every entry.
 
 What the hub does (`hub_ncp`: `Hub::install_code_*`, the resume, the
-`zrhp-pump`):
+coordinator's pump):
 
 | When | The hub |
 |---|---|

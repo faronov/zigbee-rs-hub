@@ -118,11 +118,8 @@ pub struct HubConfig {
     /// `None`: the NCP is the board's.
     pub remote: Option<Arc<dyn hub_coord::watchdog::RemoteLink>>,
     /// Stack of the `hub-lifecycle` thread (resume, NCP events into the
-    /// store).
+    /// store, and the coordinator's pump: [`Hub::host_pump`]).
     pub lifecycle_stack: usize,
-    /// Stack of the coordinator's `zrhp-pump` thread
-    /// ([`PUMP_STACK`](crate::coord::pump::PUMP_STACK) by default).
-    pub pump_stack: usize,
 }
 
 /// Stack of the `hub-lifecycle` thread by default.
@@ -136,7 +133,6 @@ impl Default for HubConfig {
             watchdog: Some(WatchdogConfig::default()),
             remote: None,
             lifecycle_stack: LIFECYCLE_STACK,
-            pump_stack: crate::coord::pump::PUMP_STACK,
         }
     }
 }
@@ -310,6 +306,14 @@ pub type Rng = Arc<dyn Fn(&mut [u8]) + Send + Sync>;
 /// taken it; `false` unsubscribes it. Must not block.
 pub type Subscriber = Box<dyn FnMut(&Message) -> bool + Send>;
 
+/// The coordinator's pump on its way to the lifecycle's thread
+/// ([`Hub::host_pump`]); `closed` once that thread has stopped.
+#[derive(Default)]
+struct PumpSlot {
+    pump: Option<Box<crate::coord::pump::Pump>>,
+    closed: bool,
+}
+
 struct Inner {
     client: Client,
     store: Mutex<Store>,
@@ -339,8 +343,9 @@ struct Inner {
     holds: Holds,
     /// A remote radio's link ([`HubConfig::remote`]).
     remote: Option<Arc<dyn hub_coord::watchdog::RemoteLink>>,
-    /// [`HubConfig::pump_stack`].
-    pump_stack: usize,
+    /// The coordinator's pump, until the lifecycle's thread takes it
+    /// ([`Hub::host_pump`]).
+    pump: Mutex<PumpSlot>,
     /// Install codes waiting for their devices (`icodes`).
     icodes: Mutex<icodes::InstallCodes>,
 }
@@ -414,7 +419,7 @@ impl Hub {
             watchdog: watchdog.map(|wd| Mutex::new(WatchdogState { wd, seen: (0, 0) })),
             holds: Holds::default(),
             remote: cfg.remote,
-            pump_stack: cfg.pump_stack,
+            pump: Mutex::new(PumpSlot::default()),
             icodes: Mutex::default(),
         });
         let hub = Hub { inner };
@@ -423,9 +428,40 @@ impl Hub {
         hub
     }
 
-    /// Stack of the coordinator's pump thread ([`HubConfig::pump_stack`]).
-    pub fn pump_stack(&self) -> usize {
-        self.inner.pump_stack
+    /// Runs the coordinator's `pump` on the lifecycle's thread, between the
+    /// driver's events (no thread of its own: `docs/coordinator-boundary.md`
+    /// §4). The pump never waits there; the lifecycle's commits of the
+    /// NCP's events stay ahead of the application's.
+    // Out of line: tools/check-*-stacks.sh find the coordinator's start
+    // closure by its call.
+    #[inline(never)]
+    pub(crate) fn host_pump(&self, pump: Box<crate::coord::pump::Pump>) {
+        let late = {
+            let mut slot = self.inner.pump.lock().unwrap();
+            if slot.closed {
+                Some(pump)
+            } else {
+                slot.pump = Some(pump);
+                None
+            }
+        };
+        // Its thread has stopped: dropped (it holds the hub), not kept.
+        drop(late);
+        self.inner.client.wake();
+    }
+
+    /// The lifecycle's thread has stopped (tests).
+    #[cfg(test)]
+    pub(crate) fn lifecycle_stopped(&self) -> bool {
+        self.inner.pump.lock().unwrap().closed
+    }
+
+    /// Whether this hub's state is still alive once its handles are gone
+    /// (tests: nothing keeps it).
+    #[cfg(test)]
+    pub(crate) fn alive_probe(&self) -> impl Fn() -> bool + use<> {
+        let w = Arc::downgrade(&self.inner);
+        move || w.upgrade().is_some()
     }
 
     /// The request client.
@@ -535,11 +571,46 @@ impl Hub {
     /// takes it as the thread's root).
     #[inline(never)]
     fn run(self, events: Receiver<DriverEvent>) {
-        for ev in events {
-            if !self.on_driver_event(ev) {
-                break;
+        use crate::coord::pump::{Drive, POLL};
+        let mut pump: Option<Box<crate::coord::pump::Pump>> = None;
+        // The pump has more queued: take the driver's next event, if any,
+        // without waiting.
+        let mut more = false;
+        loop {
+            let wait = match (&pump, more) {
+                (_, true) => Duration::ZERO,
+                (Some(_), false) => POLL,
+                // The driver's ticks come every second.
+                (None, false) => Duration::from_secs(3600),
+            };
+            match events.recv_timeout(wait) {
+                Ok(ev) => {
+                    if !self.on_driver_event(ev) {
+                        break;
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+            if pump.is_none() {
+                pump = self.inner.pump.lock().unwrap().pump.take();
+            }
+            more = false;
+            if let Some(p) = pump.as_mut() {
+                match p.drive() {
+                    Drive::Idle => {}
+                    Drive::More => more = true,
+                    Drive::Stopped => pump = None,
+                }
             }
         }
+        // A pump hosted from now on is dropped, not kept: it holds the hub.
+        let late = {
+            let mut slot = self.inner.pump.lock().unwrap();
+            slot.closed = true;
+            slot.pump.take()
+        };
+        drop((late, pump));
     }
 
     /// One driver event; `false` once the driver stopped.
@@ -579,6 +650,8 @@ impl Hub {
                 self.watchdog_tick();
                 self.install_codes_tick();
             }
+            // The pump's work ([`Hub::host_pump`]), done after each event.
+            DriverEvent::Wake => {}
             DriverEvent::Stopped => return false,
         }
         true

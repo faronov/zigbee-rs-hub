@@ -98,10 +98,10 @@ def zrhp(name, key):
     return zrhp(base.group(1), key) if base else None
 
 
-print(*((zrhp(const, k) or "-" if const else "-") for k in ("zrhp_driver_stack", "zrhp_lifecycle_stack", "zrhp_pump_stack")))
+print(*((zrhp(const, k) or "-" if const else "-") for k in ("zrhp_driver_stack", "zrhp_lifecycle_stack")))
 PY
 )
-{ read -r app http; read -r zdriver zlifecycle zpump; } <<<"$stacks"
+{ read -r app http; read -r zdriver zlifecycle; } <<<"$stacks"
 [ "$app" = - ] && app=
 [ "$http" = - ] && http=
 if [ -z "$main" ] || [ -z "$start" ] || [ -z "$net" ] || [ -z "$znp" ] || [ -z "$ezsp" ] || [ -z "$app" ] || [ -z "$http" ]; then
@@ -111,7 +111,7 @@ if [ -z "$main" ] || [ -z "$start" ] || [ -z "$net" ] || [ -z "$znp" ] || [ -z "
 fi
 echo "profile $profile: app stack $app B, HTTP server $http B"
 . "$here/zrhp-stacks.sh"
-zrhp_stack_args "$1" "$2" "$zdriver" "$zlifecycle" "$zpump"
+zrhp_stack_args "$1" "$2" "$zdriver" "$zlifecycle"
 # One coordinator closure per backend the image links (its coordinator's
 # vtable is there), each required then: an EZSP image links ZRHP too, and
 # the ZRHP closure must not stand in for a renamed EZSP one.
@@ -134,4 +134,4 @@ python3 "$here/stack-check.py" "$1" "$2" "${@:4}" ${zrhp_args[@]+"${zrhp_args[@]
   --dyn-if "$znp_in" \
     "$starter=hub_znp::&hub_coord::watchdog::Watchdog::start&hub_coord::thread::spawn_boxed" \
   --dyn-if 'ZrhpCoordinator as hub_coord::coord::Coordinator' \
-    "$starter=hub_ncp::lifecycle::Hub::subscribe_into&hub_coord::thread::spawn_boxed"
+    "$starter=hub_ncp::lifecycle::Hub::subscribe_into&hub_ncp::lifecycle::Hub::host_pump"
