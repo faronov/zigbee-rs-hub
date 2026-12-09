@@ -19,8 +19,9 @@
 //! control socket, whose mailbox holds 6 (`CONFIG_LWIP_UDP_RECVMBOX_SIZE`),
 //! so a call per frame lost frames, or failed and dropped sessions, as soon
 //! as a few clients had events queued at once. lwIP drops a datagram to a
-//! full mailbox without an error, so a drain queued too long ago is queued
-//! again.
+//! full mailbox without an error (ESP-IDF v5.5.5+ counts the mailbox's slots
+//! and fails the call instead), so a drain queued too long ago is queued
+//! again, and a failed call is tried again with the next frame.
 //!
 //! What is queued is bounded in bytes, per client and for all clients
 //! ([`Resources`](hub_core::resources::Resources)); a client behind its
@@ -98,6 +99,14 @@ struct Endpoint {
     sessions: Mutex<VecMap<i32, u64>>,
 }
 
+// ESP-IDF v5.5.5+ no longer calls the URI handler for the WebSocket
+// handshake; `CONFIG_HTTPD_WS_POST_HANDSHAKE_CB_SUPPORT` (the firmwares'
+// sdkconfig.defaults) gives it back as `ws_post_handshake_cb`, called at
+// the same point (the 101 sent, the socket a WebSocket) and with the same
+// result (an error closes the socket). Without it no session would open.
+#[cfg(not(esp_idf_httpd_ws_post_handshake_cb_support))]
+compile_error!("/api needs CONFIG_HTTPD_WS_POST_HANDSHAKE_CB_SUPPORT=y (the handshake opens the session)");
+
 /// Registers `/api` on `server`.
 pub fn register(server: &EspHttpServer<'static>, app: App) -> Result<(), EspError> {
     let endpoint: &'static Endpoint = Box::leak(Box::new(Endpoint {
@@ -111,6 +120,8 @@ pub fn register(server: &EspHttpServer<'static>, app: App) -> Result<(), EspErro
         user_ctx: endpoint as *const Endpoint as *mut c_void,
         is_websocket: true,
         handle_ws_control_frames: true,
+        // The handshake, once per connection (a GET): `handle`'s first branch.
+        ws_post_handshake_cb: Some(handle),
         ..Default::default()
     };
     esp!(unsafe { httpd_register_uri_handler(server.handle(), &uri) })

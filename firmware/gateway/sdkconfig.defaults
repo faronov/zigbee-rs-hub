@@ -68,6 +68,9 @@ CONFIG_ESP_PHY_CALIBRATION_AND_DATA_STORAGE=n
 
 # Web UI and WebSocket JSON API (esp_http_server), as firmware/hub.
 CONFIG_HTTPD_WS_SUPPORT=y
+# The handshake reaches the /api handler through the post-handshake
+# callback (ESP-IDF v5.5.5+ no longer calls the URI handler for it).
+CONFIG_HTTPD_WS_POST_HANDSHAKE_CB_SUPPORT=y
 # MQTT bridge (esp-mqtt): plain TCP only, as firmware/hub.
 CONFIG_MQTT_TRANSPORT_SSL=n
 CONFIG_MQTT_TRANSPORT_WEBSOCKET=n

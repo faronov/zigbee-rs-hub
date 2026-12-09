@@ -90,7 +90,7 @@ impl HubData {
                 part,
                 offset as usize,
                 size as usize,
-                sys::esp_partition_mmap_memory_t_ESP_PARTITION_MMAP_DATA,
+                sys::esp_partition_mmap_flag_t_ESP_PARTITION_MMAP_DATA,
                 &mut ptr,
                 &mut handle,
             )

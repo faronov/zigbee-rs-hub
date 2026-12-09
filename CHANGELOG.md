@@ -203,8 +203,15 @@ install instructions and the list of merged pull requests. A pre-release
   undefined state (reported on the GW90-TI after a software restart). The
   Dongle Max and the SLZB-06 are unchanged: their line powers the PHY's
   oscillator and is never pulsed by ESP-IDF.
+- **ESP-IDF v5.5.6** (from v5.5.1: Wi-Fi, mbedTLS 3.6.6, lwIP, HTTP
+  server and other fixes; images 10–17 KB larger). The WebSocket API's
+  handshake now reaches the hub through ESP-IDF's post-handshake callback
+  (v5.5.5 stopped calling the handler for it), with the same result.
+  `hub/system` `heap.min_free` on boards with PSRAM reads up to 32 KB lower
+  for the same memory: ESP-IDF no longer counts its reserved internal DMA
+  pool in the minimum (`heap.free` is unchanged).
 - **Built with Xtensa Rust 1.97.0.0 and esp-idf-svc 0.54.2** (from
-  1.90.0.0 and 0.53.0; ESP-IDF stays v5.5.1). Every ESP image is
+  1.90.0.0 and 0.53.0; measured on ESP-IDF v5.5.1). Every ESP image is
   90–133 KB smaller (the 4 MB Thread BR images now leave 140 KB of their
   slot free, 43 KB before), the updaters 10 KB, and every checked stack
   path is shorter. No change in behaviour.

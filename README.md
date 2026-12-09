@@ -667,7 +667,7 @@ link esp <prefix>`.
 cargo install espup ldproxy --locked
 espup install --toolchain-version 1.97.0.0 --targets esp32s3 --std
 . ~/export-esp.sh
-cd firmware/bridge && cargo build --release      # downloads ESP-IDF v5.5.1 into .embuild
+cd firmware/bridge && cargo build --release      # downloads ESP-IDF v5.5.6 into .embuild
 cd ../.. && tools/make-app-image.sh              # -> target/tbr-bridge-app.bin
 cargo test                                       # host tests: hub-core, hub-ncp, hubctl (stable Rust)
 ```

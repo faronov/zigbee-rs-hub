@@ -7,6 +7,9 @@ CONFIG_APP_COMPILE_TIME_DATE=y
 
 # WebSocket JSON API (esp_http_server).
 CONFIG_HTTPD_WS_SUPPORT=y
+# The handshake reaches the /api handler through the post-handshake
+# callback (ESP-IDF v5.5.5+ no longer calls the URI handler for it).
+CONFIG_HTTPD_WS_POST_HANDSHAKE_CB_SUPPORT=y
 
 # The main task starts the hub (the records' first writes, the journal's
 # compaction among them, with their log lines) and then ends, its stack
