@@ -490,7 +490,7 @@ fn start_local(board: &BoardProfile, kind: BackendKind, claim: uart::Claim, stor
             }
             let rng: Rng = Arc::new(crate::entropy::fill);
             let hub = cpu::named(c"zrhp", || {
-                let (rx, tx): (DynRx, DynTx) = (Box::new(zrhp::Rx(zrhp::Gate::Backend)), Box::new(zrhp::Tx(zrhp::Gate::Backend)));
+                let (rx, tx): (DynRx, DynTx) = (Box::new(zrhp::Rx::new(zrhp::Gate::Backend)), Box::new(zrhp::Tx(zrhp::Gate::Backend)));
                 Hub::start(hc, rx, tx, Some(Box::new(zrhp::NcpLines)), store, rng)
             });
             let _ = ZRHP.set(hub.clone());

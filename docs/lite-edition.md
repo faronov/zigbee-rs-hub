@@ -325,7 +325,7 @@ install stores the credentials; the station then starts as above.
 | HTTP server stack | 8 KiB | 5 KiB | high water 2.3 KB; the deepest path 3.5 KB (a setup page's POST, its JSON refused unparsed beyond 2 levels), checked in CI |
 | HTTP sockets | 3, no purge | 3, no purge | |
 | Application thread | 32 KiB | 32 KiB (28 in 0.6.0) | high water 23.7 KB (ZRHP, 1 device), 20.0 KB (ZNP), measured before the app's construction (~11 KB) left its stack; 28 KiB overflowed into the heap on a GW90-TI (a definition decoded as a device was resolved again after a catalog commit, 33 KB deep). The deepest path, with the recursions' stated depths (`tools/stack-recursion.txt`), 24.9 KB on `zrh-gw90`, checked in CI with 4 KiB kept for calls through trait objects (`tools/check-gateway-stacks.sh`) |
-| ZRHP driver / lifecycle / pump / reader threads (`zrh-lite`) | 7 / 7 / 7 / 3 KiB | 7 / 7 / 7 / 3 KiB (8 / 8 / 7 / 4 before) | the deepest paths 5.3 / 4.1 / 3.8 / 1.6 KB, checked in CI with 1 / 2 / 3 / 1 KiB kept for the interrupt frame and the calls through trait objects (`tools/zrhp-stacks.sh`); high water 4.7 / 3.5 / 3.7 / 1.8 KB |
+| ZRHP driver / lifecycle / pump threads (`zrh-lite`) | 7 / 7 / 7 KiB | 7 / 7 / 7 KiB (8 / 8 / 7 before, and a 4 KiB reader thread) | the deepest paths 5.4 / 4.1 / 3.8 KB, checked in CI with 1 / 2 / 3 KiB kept for the interrupt frame and the calls through trait objects (`tools/zrhp-stacks.sh`); high water 4.7 / 3.5 / 3.7 KB. No reader thread: the UART driver's event task (`ncp-uart-ev`) rings the driver, which reads the port itself (`PortRx::set_bell`) |
 | ZNP worker thread (`zrh-lite-znp`) | — | 12 KiB (20, the backend's default, in 0.6.0) | high water 3.5 KB without a session; deepest path 6.0 KB, checked in CI with 4 KiB kept for the UART and the reset line. With the application thread's 4 KiB more, `zrh-lite-znp` (and `zrh-gw90`) has 4 KiB more free heap than 0.6.0, `zrh-lite` 4 KiB less ([Device caps](#device-caps)) |
 | Maintenance jobs | a long-lived 12 KiB thread | a 12 KiB thread per job, only while it runs (refused when its stack is not free) | a backup job took 29 KB at its peak |
 | `ncp-uart-ev`, esp_timer | 3 / 3.5 KiB | 2 / 2.5 KiB | high water 0.9 / 0.8 KB |
@@ -370,7 +370,8 @@ Where the ZNP image's ~40 KB came from (the measurements above):
 
 - **Threads:** the ZRHP host core runs four (`zrhp-rx` 4 KiB, `zrhp-link`
   8 KiB, `zrhp-pump` 7 KiB, `hub-lifecycle` 8 KiB: 27 KiB of stacks; now
-  3, 7, 7 and 7 KiB: 24 KiB, each checked against its deepest path), the
+  three of 7 KiB: 21 KiB, each checked against its deepest path; the
+  driver reads the UART itself, rung by the UART's event task), the
   ZNP backend one (`znp-worker`, 20 KiB then, 12 KiB now).
 - **Heap:** the ZRHP host core's state and buffers: Rust heap 39 against
   14 KiB at the start. The proxy's ZNP figures lack its session (~3–5 KB
@@ -494,9 +495,9 @@ estimated at ~4 KB):
 core's memory work) and **33** for
 `zrh-lite-znp`: what holds for catalog devices on Ethernet with their
 link history (13 and 22 before, 12 and 20 in 0.5.0); `zrh-lite-znp`'s 35
-not raised until measured, nor `zrh-lite`'s 21 (its host core's threads
-take 3 KiB less stack since: room for one more catalog device, not
-measured on the ESP32). Generic devices (plugs, lights, sensors) would
+not raised until measured, nor `zrh-lite`'s 23 (its host core's threads
+take 6 KiB less stack since, its reader thread and buffer gone: room for
+about three more catalog devices, not measured on the ESP32). Generic devices (plugs, lights, sensors) would
 fit 24 and 42; the cap is the catalog figure. The target of 20 and 35
 devices is so met for `zrh-lite`'s catalog devices and `zrh-lite-znp`'s
 generic ones, an estimate until measured on

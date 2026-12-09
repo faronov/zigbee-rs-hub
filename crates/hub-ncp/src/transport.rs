@@ -2,7 +2,9 @@
 //!
 //! The core never touches a serial API directly. A platform supplies:
 //!
-//! - a receive half ([`PortRx`]), owned by the reader thread;
+//! - a receive half ([`PortRx`]), read by the link driver's thread when
+//!   the port rings it as bytes arrive ([`PortRx::set_bell`]), else by a
+//!   reader thread of its own;
 //! - a transmit half ([`PortTx`]), owned by the link driver, which also
 //!   switches the line rate and RTS/CTS;
 //! - optionally [`NcpControl`] for the NCP's EN/BOOT lines (the S3 owns
@@ -15,8 +17,57 @@
 //! simulated NCP).
 
 use std::io;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
+
+/// What a receive half calls when bytes arrive ([`PortRx::set_bell`]): it
+/// wakes the link driver, which then reads them. Called from any thread
+/// (an interrupt's event task), it never blocks for long.
+pub type Bell = Arc<dyn Fn() + Send + Sync>;
+
+/// The bell of a port that successive drivers share (a gateway's UART,
+/// rung from its event task): each driver clears only the bell it
+/// installed, so a driver outliving its stop cannot silence the next one's.
+pub struct BellSlot(Mutex<Option<Bell>>);
+
+impl BellSlot {
+    /// No bell.
+    pub const fn new() -> Self {
+        Self(Mutex::new(None))
+    }
+
+    /// Ring `bell` from now on, replacing any other.
+    pub fn install(&self, bell: Bell) {
+        *self.0.lock().unwrap() = Some(bell);
+    }
+
+    /// Stop ringing `bell` if it is still the installed one; `false` when
+    /// another driver's bell replaced it (left in place).
+    pub fn clear(&self, bell: &Bell) -> bool {
+        let mut slot = self.0.lock().unwrap();
+        if slot.as_ref().is_some_and(|b| Arc::ptr_eq(b, bell)) {
+            *slot = None;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Ring the installed bell, under the lock: the ringer never drops it
+    /// (nor the driver queue it holds).
+    pub fn ring(&self) {
+        if let Some(ring) = self.0.lock().unwrap().as_ref() {
+            ring();
+        }
+    }
+}
+
+impl Default for BellSlot {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 /// UART line settings the host applies on its side.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,6 +94,16 @@ pub trait PortRx: Send {
     /// Discard bytes buffered by the OS or driver (spec 5.5 step 1).
     fn clear_input(&mut self) -> io::Result<()> {
         Ok(())
+    }
+
+    /// Ring `bell` whenever bytes arrive from now on (`None`: no more);
+    /// `true` when the port can. The link driver then reads the port on its
+    /// own thread, with a zero timeout after each ring, instead of keeping
+    /// a reader thread blocked in [`read`](Self::read). A port that cannot
+    /// (the default) gets the reader thread.
+    fn set_bell(&mut self, bell: Option<Bell>) -> bool {
+        let _ = bell;
+        false
     }
 }
 
@@ -80,6 +141,9 @@ impl<P: PortRx + ?Sized> PortRx for Box<P> {
     }
     fn clear_input(&mut self) -> io::Result<()> {
         (**self).clear_input()
+    }
+    fn set_bell(&mut self, bell: Option<Bell>) -> bool {
+        (**self).set_bell(bell)
     }
 }
 
@@ -171,16 +235,23 @@ pub mod pipe {
     struct Chan {
         inner: Mutex<Inner>,
         cv: Condvar,
+        bell: Mutex<Option<Bell>>,
     }
 
     impl Chan {
         fn push(&self, data: &[u8]) -> io::Result<()> {
-            let mut g = self.inner.lock().unwrap();
-            if g.closed {
-                return Err(io::ErrorKind::BrokenPipe.into());
+            {
+                let mut g = self.inner.lock().unwrap();
+                if g.closed {
+                    return Err(io::ErrorKind::BrokenPipe.into());
+                }
+                g.data.extend(data);
+                self.cv.notify_all();
             }
-            g.data.extend(data);
-            self.cv.notify_all();
+            let bell = self.bell.lock().unwrap().clone();
+            if let Some(b) = bell {
+                b();
+            }
             Ok(())
         }
 
@@ -218,8 +289,10 @@ pub mod pipe {
         tx: Arc<Chan>,
     }
 
-    /// Receive half of an [`End`].
-    pub struct Rx(Arc<Chan>);
+    /// Receive half of an [`End`]. It rings a bell ([`PortRx::set_bell`]);
+    /// [`Rx::without_bell`] is one that does not (a port with a reader
+    /// thread).
+    pub struct Rx(Arc<Chan>, bool);
     /// Transmit half of an [`End`].
     pub struct Tx(Arc<Chan>);
 
@@ -233,7 +306,7 @@ pub mod pipe {
     impl End {
         /// Split into halves.
         pub fn split(self) -> (Rx, Tx) {
-            (Rx(self.rx), Tx(self.tx))
+            (Rx(self.rx, true), Tx(self.tx))
         }
     }
 
@@ -242,11 +315,24 @@ pub mod pipe {
         pub fn close(&self) {
             self.0.close();
         }
+
+        /// The same half without a bell: the driver reads it on a reader
+        /// thread.
+        pub fn without_bell(self) -> Rx {
+            Rx(self.0, false)
+        }
     }
 
     impl PortRx for Rx {
         fn read(&mut self, buf: &mut [u8], timeout: Duration) -> io::Result<usize> {
             self.0.pop(buf, timeout)
+        }
+
+        fn set_bell(&mut self, bell: Option<Bell>) -> bool {
+            if self.1 {
+                *self.0.bell.lock().unwrap() = bell;
+            }
+            self.1
         }
     }
 
@@ -264,5 +350,37 @@ pub mod pipe {
         fn set_line(&mut self, _line: Line) -> io::Result<()> {
             Ok(())
         }
+    }
+}
+
+#[cfg(test)]
+mod bell_tests {
+    use super::*;
+    use std::sync::atomic::AtomicU32;
+
+    fn counter() -> (Bell, Arc<AtomicU32>) {
+        let n = Arc::new(AtomicU32::new(0));
+        let c = n.clone();
+        (Arc::new(move || {
+            c.fetch_add(1, Ordering::Relaxed);
+        }), n)
+    }
+
+    #[test]
+    fn a_stale_driver_does_not_clear_the_next_drivers_bell() {
+        let slot = BellSlot::new();
+        let (old, old_rings) = counter();
+        let (new, new_rings) = counter();
+        slot.install(old.clone());
+        slot.ring();
+        // A probe driver's stop runs late, after the backend installed its bell.
+        slot.install(new.clone());
+        assert!(!slot.clear(&old), "not the old driver's bell any more");
+        slot.ring();
+        assert_eq!((old_rings.load(Ordering::Relaxed), new_rings.load(Ordering::Relaxed)), (1, 1));
+        assert!(slot.clear(&new));
+        slot.ring();
+        assert_eq!(new_rings.load(Ordering::Relaxed), 1);
+        assert!(!slot.clear(&new));
     }
 }

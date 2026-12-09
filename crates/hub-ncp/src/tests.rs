@@ -42,6 +42,16 @@ fn start_with(store: Store, mut cfg: HubConfig) -> (Hub, SimNcp) {
     (Hub::start(cfg, rx, tx, None, store, rng()), sim)
 }
 
+/// As [`start`], the port without a bell: read by a `zrhp-rx` thread.
+fn start_without_bell(store: Store) -> (Hub, SimNcp) {
+    let (host, ncp) = pipe::pair();
+    let sim = SimNcp::start(ncp);
+    let (rx, tx) = host.split();
+    let mut cfg = HubConfig::default();
+    cfg.driver.lines = vec![Line::BR_DEFAULT];
+    (Hub::start(cfg, rx.without_bell(), tx, None, store, rng()), sim)
+}
+
 /// Reboot the NCP and wait until the host has noticed (requests issued
 /// afterwards are held for the resume instead of racing the reboot).
 fn reboot(hub: &Hub, sim: &SimNcp) {
@@ -594,6 +604,87 @@ fn until(what: &str, f: impl Fn() -> bool) {
     while !f() {
         assert!(t.elapsed() < T, "{what}");
         std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// A port that rings its bell is read by the driver's own thread; one
+/// that cannot gets the reader thread. Both carry a session through an NCP
+/// reboot, and a shutdown waits until nothing reads the port any more.
+#[test]
+fn the_port_is_read_by_the_driver_or_a_reader_thread() {
+    for bell in [true, false] {
+        let (hub, sim) = if bell { start(Store::volatile()) } else { start_without_bell(Store::volatile()) };
+        assert!(hub.wait_ready(T));
+        assert_eq!(hub.client().has_reader(), !bell);
+        let big = vec![0xA5; 600];
+        for _ in 0..20 {
+            assert_eq!(echo(&hub, &big).unwrap(), big, "bell {bell}");
+        }
+        reboot(&hub, &sim);
+        assert!(hub.wait_ready(T));
+        assert_eq!(echo(&hub, b"after").unwrap(), b"after", "bell {bell}");
+        assert!(hub.client().shutdown_and_wait(T), "bell {bell}");
+        hub.shutdown();
+        sim.stop();
+    }
+}
+
+/// The process's CPU time (user + system).
+fn cpu_time() -> Duration {
+    let mut u: libc::rusage = unsafe { std::mem::zeroed() };
+    unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut u) };
+    let t = |tv: libc::timeval| Duration::from_secs(tv.tv_sec as u64) + Duration::from_micros(tv.tv_usec as u64);
+    t(u.ru_utime) + t(u.ru_stime)
+}
+
+/// The port read by the driver (a bell) or by a reader thread: echo
+/// round trips and CPU time, idle and under load (with the simulated NCP
+/// in the same process). `cargo test -p hub-ncp --release --lib
+/// port_reading_latency_and_cpu -- --ignored --nocapture`.
+#[test]
+#[ignore = "a benchmark: run it alone, with --nocapture"]
+fn port_reading_latency_and_cpu() {
+    for bell in [true, false] {
+        let (hub, sim) = if bell { start(Store::volatile()) } else { start_without_bell(Store::volatile()) };
+        assert!(hub.wait_ready(T));
+        for _ in 0..200 {
+            echo(&hub, b"warm").unwrap();
+        }
+        let (cpu, at) = (cpu_time(), std::time::Instant::now());
+        hub.client().take_latency();
+        std::thread::sleep(Duration::from_secs(5));
+        let idle_cpu = cpu_time() - cpu;
+        let idle_passes = hub.client().take_latency().passes;
+        let idle = at.elapsed();
+        let mut rtts = Vec::new();
+        let (cpu, at) = (cpu_time(), std::time::Instant::now());
+        for i in 0..5000u32 {
+            let t = std::time::Instant::now();
+            echo(&hub, &i.to_le_bytes().repeat(16)).unwrap();
+            rtts.push(t.elapsed());
+        }
+        let (busy_cpu, busy) = (cpu_time() - cpu, at.elapsed());
+        rtts.sort();
+        let mean = rtts.iter().sum::<Duration>() / rtts.len() as u32;
+        let pct = |p: usize| rtts[rtts.len() * p / 100];
+        eprintln!(
+            "{}: echo of 64 B x{}: mean {:?}, p50 {:?}, p99 {:?}, max {:?}; CPU {:.1} % busy ({:?} in {:?}), {:.2} % idle ({:?} in {:?}, {} driver passes/s)",
+            if bell { "bell (driver reads)" } else { "reader thread" },
+            rtts.len(),
+            mean,
+            pct(50),
+            pct(99),
+            rtts.last().unwrap(),
+            100.0 * busy_cpu.as_secs_f64() / busy.as_secs_f64(),
+            busy_cpu,
+            busy,
+            100.0 * idle_cpu.as_secs_f64() / idle.as_secs_f64(),
+            idle_cpu,
+            idle,
+            idle_passes as f64 / idle.as_secs_f64(),
+        );
+        hub.shutdown();
+        sim.stop();
     }
 }
 

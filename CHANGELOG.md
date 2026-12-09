@@ -159,6 +159,15 @@ install instructions and the list of merged pull requests. A pre-release
 
 ### Changed
 
+- **The gateways' ZRHP driver reads the UART itself.** The UART driver's
+  event task now rings the ZRHP link driver when bytes arrive, and the
+  driver reads them on its own thread: no `zrhp-rx` reader thread (3 KiB
+  of stack), no reader buffer (1 KiB), no copy of each read into a queue
+  message, and a queue that shrinks back after a burst instead of a
+  channel's 31-input blocks. Echo round trips and the driver's CPU time
+  are the same or lower (host benchmark in `crates/hub-ncp/src/tests.rs`).
+  A remote radio's TCP link and the Thread BR board's UART keep the
+  reader thread.
 - **The ZRHP host core's four threads are checked in CI and take less
   RAM on the images without PSRAM.** Their deepest call paths are now
   gated like the application thread's (`tools/zrhp-stacks.sh`, from

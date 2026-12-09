@@ -10,9 +10,15 @@
 # `READER_STACK` are read from crates/hub-ncp.
 #
 # - `zrhp-rx` (`hub_ncp::driver::reader_thread`): the port's bytes to the
-#   driver; the port's read (a trait object) added as a call.
+#   driver, for a port without a bell (`PortRx::set_bell`: a remote
+#   radio's, the S3's UART); the port's read (a trait object) added as a
+#   call. The gateways' UART rings one: the driver reads it.
+# - the gateways' UART event task (`zrh_gateway::uart::count_events`,
+#   checked by tools/check-gateway-stacks.sh): the bell it rings (the
+#   driver's `hub_ncp::driver::Inbox::ring`) added as a call.
 # - `zrhp-link` (`hub_ncp::driver::link_thread`): the driver and its link;
-#   the port's write and line settings added as calls. A link of another
+#   the port's write and line settings added as calls, and the port's read
+#   (a port with a bell is read here). A link of another
 #   profile than the core's own (`built_link`, `Link::new` by value: 8.7 KB
 #   on the ESP32 with `minimal-link`, 16.6 KB without) is built only for a
 #   remote radio (`hub-link`): left out of an image without one; an image
@@ -62,7 +68,15 @@ zrhp_stack_args() {
     --edge "hub_ncp::driver::reader_thread=as hub_ncp::transport::PortRx>::"
     --edge "hub_ncp::driver::Driver<T>::transmit=as hub_ncp::transport::PortTx>::write_all"
     --edge "hub_ncp::driver::Driver<T>::apply_line=as hub_ncp::transport::PortTx>::"
+    --edge "hub_ncp::driver::Driver<T>::read_port=as hub_ncp::transport::PortRx>::read"
   )
+  if grep -q ' zrh_gateway::uart::count_events$' <<<"$syms"; then
+    zrhp_args+=(--edge "zrh_gateway::uart::count_events=hub_ncp::driver::Inbox::ring")
+  fi
+  # The same bell when the slot's ring is not inlined into the task.
+  if grep -q ' hub_ncp::transport::BellSlot::ring$' <<<"$syms"; then
+    zrhp_args+=(--edge "hub_ncp::transport::BellSlot::ring=hub_ncp::driver::Inbox::ring")
+  fi
   if ! grep -q 'hub_link::' <<<"$syms"; then
     zrhp_args+=(--exclude hub_ncp::driver::built_link)
   fi

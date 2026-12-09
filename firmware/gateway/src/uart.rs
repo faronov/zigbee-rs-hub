@@ -26,6 +26,13 @@ const RX_FULL_THRESHOLD: u16 = 64;
 const RX_TIMEOUT_SYMBOLS: u8 = 2;
 
 static PORT: AtomicU32 = AtomicU32::new(u32::MAX);
+
+/// Rung by the event task when bytes arrive: the ZRHP driver reads the
+/// port then, without a reader thread of its own
+/// (`hub_ncp::transport::PortRx::set_bell`). A driver clears only its own
+/// bell (a probe's driver stopping late leaves the backend's in place).
+#[cfg(feature = "zrhp")]
+pub static BELL: hub_ncp::transport::BellSlot = hub_ncp::transport::BellSlot::new();
 /// Current rate.
 pub static BAUD: AtomicU32 = AtomicU32::new(0);
 /// RX FIFO overflows and ring-full events.
@@ -181,12 +188,25 @@ pub fn init(c: &NcpUart, baud: u32) -> Result<(), EspError> {
     Ok(())
 }
 
+/// The `ncp-uart-ev` task's body (out of line: `tools/stack-check.py`
+/// takes it as the task's root): the driver's events counted, the bell
+/// rung for the bytes that came.
+#[inline(never)]
 fn count_events(queue: sys::QueueHandle_t) {
     let mut ev: sys::uart_event_t = unsafe { core::mem::zeroed() };
     loop {
         let got = unsafe { sys::xQueueReceive(queue, (&mut ev as *mut sys::uart_event_t).cast(), u32::MAX) };
         if got == 0 {
             continue;
+        }
+        if matches!(
+            ev.type_,
+            sys::uart_event_type_t_UART_DATA | sys::uart_event_type_t_UART_FIFO_OVF | sys::uart_event_type_t_UART_BUFFER_FULL
+        ) {
+            // Rung under the lock, not cloned: the bell (and the driver's
+            // queue it holds) is never dropped on this small stack.
+            #[cfg(feature = "zrhp")]
+            BELL.ring();
         }
         match ev.type_ {
             sys::uart_event_type_t_UART_FIFO_OVF | sys::uart_event_type_t_UART_BUFFER_FULL => {

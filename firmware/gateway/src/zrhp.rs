@@ -45,8 +45,15 @@ impl Gate {
     }
 }
 
-/// Receive half.
-pub struct Rx(pub Gate);
+/// Receive half; holds the bell it installed until its driver clears it.
+pub struct Rx(pub Gate, Option<hub_ncp::transport::Bell>);
+
+impl Rx {
+    /// The receive half through `gate`.
+    pub fn new(gate: Gate) -> Self {
+        Self(gate, None)
+    }
+}
 
 impl PortRx for Rx {
     fn read(&mut self, buf: &mut [u8], timeout: Duration) -> io::Result<usize> {
@@ -62,6 +69,25 @@ impl PortRx for Rx {
             uart::flush_input();
         }
         Ok(())
+    }
+
+    /// The UART driver's event task rings it: the link driver reads the
+    /// port itself (no `zrhp-rx` thread).
+    fn set_bell(&mut self, bell: Option<hub_ncp::transport::Bell>) -> bool {
+        match bell {
+            Some(b) => {
+                uart::BELL.install(b.clone());
+                self.1 = Some(b);
+            }
+            // Only this driver's bell: a probe's driver stopping after the
+            // backend's started must not silence it.
+            None => {
+                if let Some(own) = self.1.take() {
+                    uart::BELL.clear(&own);
+                }
+            }
+        }
+        true
     }
 }
 
