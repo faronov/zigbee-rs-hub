@@ -668,21 +668,25 @@ fn zoo_commands_and_writes() {
         ]
     );
     let gp = |ep, cl, at| GenericPath::new(Some(ep), Some(cl), Some(at));
-    let (mode, fan_mode, pct) = (
+    let (mode, fan_mode, pct, heat) = (
         gp(2, 0x0201, 0x001C),
         gp(5, 0x0202, 0x0000),
         gp(5, 0x0202, 0x0002),
+        gp(2, 0x0201, 0x0012),
     );
-    let (off, high, half) = (0u8, 3u8, 50u8);
+    let (off, high, half, too_hot) = (0u8, 3u8, 50u8, 4000i16);
     let writes = [
         TestAttrData::new(None, AttrPath::from_gp(&mode), &off as _),
         TestAttrData::new(None, AttrPath::from_gp(&fan_mode), &high as _),
         TestAttrData::new(None, AttrPath::from_gp(&pct), &half as _),
+        TestAttrData::new(None, AttrPath::from_gp(&heat), &too_hot as _),
     ];
+    // 40 °C: past the thermostat's MaxHeatSetpointLimit.
     let statuses = [
         AttrStatus::from_gp(&mode, IMStatusCode::Success, None),
         AttrStatus::from_gp(&fan_mode, IMStatusCode::Success, None),
         AttrStatus::from_gp(&pct, IMStatusCode::Success, None),
+        AttrStatus::from_gp(&heat, IMStatusCode::ConstraintError, None),
     ];
     runner.handle_write_reqs(dm.data_model(&runner.matter, rand()), &writes, &statuses);
     assert_eq!(

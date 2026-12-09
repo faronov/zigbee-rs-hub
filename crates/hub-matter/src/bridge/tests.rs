@@ -578,6 +578,15 @@ fn a_thermostat_reads_and_takes_modes_and_setpoints() {
         r.sent_cmds(),
         vec![(0x0201, 0x02, vec![0x12, 0x00, 0x29, 0xCA, 0x08])]
     );
+    // Past the limits it advertises (5–30 °C): refused, nothing sent.
+    for value in [3001, 499] {
+        assert_eq!(
+            r.b.command(e.id, Cmd::Setpoint { cool: false, value }),
+            Err(CmdError::Invalid)
+        );
+    }
+    r.pump();
+    assert!(r.sent_cmds().is_empty());
     // Cool on a heating-only thermostat: not a mode it has.
     assert_eq!(
         r.b.command(e.id, Cmd::SystemMode(3)),

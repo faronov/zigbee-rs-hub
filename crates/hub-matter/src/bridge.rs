@@ -139,6 +139,13 @@ pub struct Vals {
 }
 
 impl Vals {
+    /// The setpoint limits the thermostat advertises (its
+    /// Min/MaxHeat/CoolSetpointLimit), 0.01 °C: the hub's, else Matter's
+    /// defaults 5–35 °C.
+    pub fn setpoint_limits(&self) -> (i16, i16) {
+        (self.sp_min.unwrap_or(500), self.sp_max.unwrap_or(3500))
+    }
+
     /// A gas concentration and its unit.
     pub fn gas(&self, g: Gas) -> Option<(f32, u8)> {
         self.gas[g.index()].map(|(b, u)| (f32::from_bits(b), u))
@@ -1265,6 +1272,12 @@ impl Bridge {
                 "set_hvac_mode"
             }
             Cmd::Setpoint { cool, value } => {
+                // Within the limits the endpoint advertises (Matter's
+                // defaults without the hub's).
+                let (lo, hi) = vals.setpoint_limits();
+                if !(lo..=hi).contains(&value) {
+                    return Err(CmdError::Invalid);
+                }
                 if cool {
                     vals.cool_sp = Some(value);
                 } else {

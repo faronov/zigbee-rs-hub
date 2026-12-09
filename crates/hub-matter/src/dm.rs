@@ -2595,11 +2595,8 @@ fn system_mode_enum(m: u8) -> ts::SystemModeEnum {
 impl<H: HubSide> Handlers<'_, H> {
     fn sp_limit(&self, ctx: &impl ReadContext, max: bool) -> Result<i16, Error> {
         self.vals(ep_of(ctx), |v| {
-            if max {
-                v.sp_max.unwrap_or(3500)
-            } else {
-                v.sp_min.unwrap_or(500)
-            }
+            let (lo, hi) = v.setpoint_limits();
+            if max { hi } else { lo }
         })
     }
 }
@@ -2718,10 +2715,17 @@ impl<H: HubSide> ts::ClusterHandler for Handlers<'_, H> {
     ) -> Result<(), Error> {
         let ep = cmd_ep(&ctx);
         let cool = matches!(r.mode()?, ts::SetpointRaiseLowerModeEnum::Cool);
-        let cur = self.vals(ep, |v| if cool { v.cool_sp } else { v.heat_sp })?;
+        let (cur, (lo, hi)) = self.vals(ep, |v| {
+            (
+                if cool { v.cool_sp } else { v.heat_sp },
+                v.setpoint_limits(),
+            )
+        })?;
+        // A step past a limit stops at it.
         let value = cur
             .unwrap_or(2000)
-            .saturating_add(i16::from(r.amount()?) * 10);
+            .saturating_add(i16::from(r.amount()?) * 10)
+            .clamp(lo, hi);
         self.0.command(ep, Cmd::Setpoint { cool, value })
     }
 
