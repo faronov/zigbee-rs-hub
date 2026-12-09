@@ -2818,9 +2818,13 @@ impl<T: ZigbeeTransport> Hub<T> {
         }
     }
 
-    /// A cluster-specific response to one of the hub's commands (a lock's
-    /// Lock Door Response, which comes instead of a Default Response) ends
-    /// it as a Default Response would. Tuya's answers have their own flow.
+    /// A cluster-specific response to one of the hub's commands ends it as
+    /// a Default Response would. Only the responses the hub knows count:
+    /// a door lock answers Lock Door, Unlock Door, Toggle and Unlock with
+    /// Timeout (0x00–0x03) with the response of the same ID, a status, and
+    /// no Default Response. Any other frame of the device with a TSN that
+    /// happens to match (a lock's Operation Event Notification) is not an
+    /// answer.
     fn cluster_response(
         &mut self,
         id: &str,
@@ -2830,21 +2834,20 @@ impl<T: ZigbeeTransport> Hub<T> {
         p: &[u8],
         now: Millis,
     ) {
-        let answers = cluster != cl::TUYA
+        let known = matches!((cluster, cmd), (cl::DOOR_LOCK, 0x00..=0x03));
+        let answers = known
             && self.pending.get(&(false, tsn)).is_some_and(|q| {
                 q.device == id
                     && q.req.cluster == cluster
                     && matches!(q.purpose, Purpose::Command(_))
+                    && ZclFrame::parse(&q.req.payload).is_ok_and(|f| {
+                        f.header.frame_type == FrameType::Cluster && f.header.cmd == cmd
+                    })
             });
         if !answers {
             return;
         }
-        // The door lock's responses to Lock, Unlock, Toggle and Unlock with
-        // Timeout are a status.
-        let st = match (cluster, cmd) {
-            (cl::DOOR_LOCK, 0x00..=0x03) => p.first().map_or(Status::SUCCESS, |s| Status(*s)),
-            _ => Status::SUCCESS,
-        };
+        let st = p.first().map_or(Status::SUCCESS, |s| Status(*s));
         self.complete_tsn(id, tsn, st, now);
     }
 

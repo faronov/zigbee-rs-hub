@@ -1213,6 +1213,41 @@ fn generic_cover_lock_thermostat_and_polling() {
         result_of(&hub.drain_events(), ack.ticket),
         Some(Ok("ok".into()))
     );
+    // Only that response: an Operation Event Notification whose TSN
+    // happens to be the command's does not end it; the response, a
+    // FAILURE here, does.
+    sim.dev(ieee).responsive = false;
+    let ack = hub
+        .entity_command(&lock, "lock", &json!({}), T0 + 2500)
+        .unwrap();
+    sim.run(&mut hub, T0 + 2500);
+    let tsn = sim.aps().last().unwrap().payload[1];
+    let note = sim.dev(ieee).zcl(
+        2,
+        0x0101,
+        crate::zcl::FrameType::Cluster,
+        None,
+        tsn,
+        0x20,
+        vec![0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
+    );
+    hub.on_aps_indication(note, T0 + 2600);
+    assert_eq!(result_of(&hub.drain_events(), ack.ticket), None);
+    let rsp = sim.dev(ieee).zcl(
+        2,
+        0x0101,
+        crate::zcl::FrameType::Cluster,
+        None,
+        tsn,
+        0x00,
+        vec![0x01],
+    );
+    hub.on_aps_indication(rsp, T0 + 2700);
+    assert!(matches!(
+        result_of(&hub.drain_events(), ack.ticket),
+        Some(Err(_))
+    ));
+    sim.dev(ieee).responsive = true;
     assert!(keys(&hub, id).contains(&"2:lock_event".to_string()));
     // Thermostat: hvac modes from ControlSequenceOfOperation, limits.
     let th = format!("{id}:3:thermostat");
