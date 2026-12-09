@@ -30,7 +30,7 @@ The maintainer accepted the direction of this RFC and answered the open question
 | Q4 | **Link rates stay in the board file** (`[link] line/fallback/boost`). | §5.3: no NCP-firmware policy layer. A board whose NCP firmware changes its defaults changes its board file. |
 | Q5 | **`pta: bool` becomes `{wired, enabled}`** before draft PRs #21 and #54 land. | `BoardProfile::pta` becomes a small struct: `wired` is the hardware fact and `enabled` is the policy. The Thread BR board is `{wired: true, enabled: false}`, and so is the PR2, because no firmware enables PTA yet. The PoC's `state = declared/untried` is replaced by these two fields. Delivery: PR 4a (§17), right after the profiles are generated. |
 | Q6 | **Merge the thin gateway crates later**, in phase 13. | PR 13 as written: `ZRH_IMAGE` selection first, then the merge. |
-| Q7 | **No lite-class unit is in the lab.** The maintainer can build a DIY lite proxy from a classic ESP32 or an ESP32-S3 dev board plus a Zigbee module. | Plan in §15.1. The proxy is a classic ESP32 wired pin for pin as the HMG-01 Plus, so the released lite images run on it unmodified. It gets its own board file (provenance, status), and the validator checks that its wiring equals `hmg01-plus`. Its evidence is proxy evidence for the class, never `hil-qualified` for the HMG-01 Plus or the GW90-TI. |
+| Q7 | **No lite-class unit is in the lab.** The maintainer has an ESP32-DevKitC and a Waveshare ESP32-H2-Zero. | Plan in §15.1: the released `zrh-lite` on the DevKitC with the HMG-01 Plus's host pins, and the zigbee-rs ESP32-H2 NCP on the H2-Zero over UART at 460 800. Runtime board overrides adapt the rate and the reset drive. The proxy gets its own board file; its evidence is proxy evidence for the lite class (ZRHP), never `hil-qualified` for the HMG-01 Plus or the GW90-TI. ZNP, the TI loader and Ethernet stay uncovered. |
 | Q8 | **zigbee-rs exports UART wiring in `tools/ncp-release/boards.json`.** | A zigbee-rs PR adds `wiring` (NCP UART, TX/RX, RTS/CTS pins, reset/boot lines where the NCP knows them). A test generates the field from the BSP constants so it cannot drift. Hub PR 11 then cross-checks `link.ncp.*` against the pinned snapshot. |
 | Q9 | **Generated code is committed**, with a CI drift check (`cargo board check`). | §9.3 as written. |
 
@@ -651,60 +651,74 @@ Unsafe today, and therefore excluded:
 | S3 + H2 (ZRHP, USB console, octal PSRAM, 16 MB safeboot) | ZBBridge-PR2 (`field-tested`) | zrh-pr2, zrh-pr2-matter, tbr-hub logic |
 | S3 + H2, 4/8 MB, quad PSRAM | Thread BR board (lab) | tbr-hub variants, bridge |
 | ESP32 + MG24 EZSP, stock table | Dongle Max (`bring-up`) | zrh-donglem, the Gecko loader |
-| ESP32 classic lite (ZNP/ZRHP, RMII out-GPIO17, no PSRAM) | **DIY lite proxy** (§15.1; decision Q7). No HMG-01 Plus or GW90-TI is in the lab. | zrh-lite, zrh-lite-znp (the released images, unmodified); zrh-gw90 except its 16 MB layout and GPIO16 path |
+| ESP32 classic lite (ZRHP, no PSRAM) | **DIY lite proxy**: ESP32-DevKitC + ESP32-H2-Zero (§15.1; decision Q7). No HMG-01 Plus or GW90-TI is in the lab. | zrh-lite (the released image, with runtime overrides); not the ZNP images, the TI loader or Ethernet |
 
 Config-only changes with byte-identical outputs need **no** HIL. A changed effective sdkconfig or ELF needs the HIL of its class. Compatibility Passport levels (`built`, `simulated`, `field-reported`, `hil-qualified`; `tools/passport-evidence.json:4-9`) stay the release gate and are never set by the generator.
 
-### 15.1 DIY lite proxy for HIL (decision Q7)
+### 15.1 DIY lite proxy for HIL (decision Q7, revised 2026-12-09)
 
-**Goal.** Cover the lite class on a unit the maintainer can build:
-- a classic ESP32 with 4 MB of flash and no PSRAM;
-- a CC2652P7 radio behind the TI ROM loader;
-- both lite backends (ZRHP `zrh-lite`, ZNP `zrh-lite-znp`);
-- the lite updater (`zrh-safeboot` for the classic ESP32);
-- optionally, RMII Ethernet with the clock driven by the ESP32.
+**Hardware at hand.** An **ESP32-DevKitC** (classic ESP32) and a **Waveshare ESP32-H2-Zero**. No CC2652P7 module. The proxy therefore pairs the lite edition's host with **an ESP32-H2 running the zigbee-rs ZRHP NCP over UART**, instead of the HMG-01 Plus's CC2652P7.
 
-The proxy is **wiring-compatible with `hmg01-plus`**, so the *released* HMG-01 Plus images run on it unmodified. It gets its own board file, `boards/boards/diy/lite-proxy.toml`, with `status = "bring-up"` and its own sources. A validator rule checks that its pins equal `hmg01-plus`'s. Passport evidence from it is recorded as proxy evidence for the class. It never becomes `hil-qualified` for the HMG-01 Plus or the GW90-TI. There is a precedent: `proxy-dongle-m` in `firmware/lite/Cargo.toml` already measures the lite edition on another board.
-
-**Parts (recommended build A).**
-
-| Part | Choice | Why |
-|---|---|---|
-| Host | ESP32-DevKitC V4 with an **ESP32-WROOM-32E, 4 MB** (ESP32-D0WD-V3, no PSRAM) | The same chip, flash size and "no PSRAM" as the HMG-01 Plus (`profile.rs:663-669`). **Not** a WROVER: its PSRAM takes GPIO16/17, which the profile uses for the radio reset and the RMII clock. **Not** an ESP32-S3: no lite image family exists for it, and an S3 + TI radio would be a new family. |
-| Radio | **RF-star RF-BM-2652P4I** (CC2652P7) on a breakout | The HMG-01 Plus's own module. The same zigbee-rs NCP release image `cc2652p7-rf-bm-2652p4i-ncp` (`firmware/gateway/src/tiflash.rs:185`) and the same backdoor (DIO15, active low) apply. The P7 is required for ZRHP: the zigbee-rs NCP needs the 704 KiB parts (`crates/hub-core/src/tibsl/mod.rs:286-290`). A CC2652P (352 KiB) module such as an E72 would cover the ZNP backend only. |
-| Radio power | A separate 3.3 V LDO, ≥ 500 mA, 10 µF + 100 nF at the module, common ground | The +20 dBm PA; the DevKitC's regulator also feeds the ESP32's Wi-Fi peaks. [U] Peak module current is not measured; the 500 mA is a margin. |
-| Ethernet (stage 2, optional) | A LAN8720 breakout with its 50 MHz oscillator **removed or disabled**, REF_CLK fed from ESP32 GPIO17, PHY address 0 | The HMG-01 Plus / GW90-TI clock mode (`RmiiClock::OutGpio17`). Most "LAN8720 ETH" breakouts carry an oscillator for the GPIO0-input mode, so the board needs this modification. [U] |
-| Button, LED | A push button to GND with a 10 kΩ pull-up; an LED with 330 Ω to GND | GPIO35 is input only and has no internal pull. |
-
-**Wiring.** The HMG-01 Plus profile, pin for pin:
-
-| ESP32 GPIO | To | Function | Notes |
-|---|---|---|---|
-| 4 | RF-BM DIO12 (radio RX) | UART TX → radio, 115 200, no flow control | |
-| 36 (SENSOR_VP) | RF-BM DIO13 (radio TX) | UART RX ← radio | input only: a **10 kΩ pull-up to 3.3 V** on the board |
-| 16 | RF-BM nRESET | radio reset, active low | push-pull from the ESP32. [U] Whether the module has its own pull-up; if not, add 10 kΩ so the radio runs while the ESP32 resets. |
-| 32 | RF-BM DIO15 | TI ROM bootloader backdoor, active low | leave a 10 kΩ pull-up |
-| 33 | — | the profile's UART-mux output | leave unconnected (no USB bridge on the radio side) |
-| 35 | button → GND | user button, active low | 10 kΩ pull-up |
-| 14 | LED → 330 Ω → GND | status LED, active high | |
-| 23 / 18 / 17 / 5 | LAN8720 MDC / MDIO / REF_CLK / nRST | Ethernet (stage 2) | RMII data on the fixed pins 19, 21, 22, 25, 26, 27; PHYAD0 strapped low |
-| 1 / 3 | DevKitC USB bridge | console UART0 | as on the HMG-01 Plus (CH340C) |
-| 0, 12 | — | download strap, MTDI strap | leave free. GPIO12 must be low at reset. |
+**What it covers.**
+- `zrh-lite`, the released image, unmodified: a classic ESP32 with 4 MB of flash and no PSRAM, the ZRHP backend over a UART, the lite resource profile with its device cap, heap and joining guard, Wi-Fi, the setup access point, the web UI and the API.
+- The lite updater (`zrh-safeboot` for the classic ESP32): install and rollback.
+- The NCP reset line, driven by the hub.
+- The runtime board overrides (`board set …`, `BoardProfile::apply`) as the mechanism that adapts a released image to a proxy's wiring.
 
 **What it does not cover.**
-- The GW90-TI's GPIO16-as-PSRAM-chip-select path (`firmware/gateway/src/lines.rs:12-41`) needs an **ESP32-D0WDR2-V3** host. [U] Which dev module carries that package is not checked; without one, the path stays covered by unit tests only.
-- The 16 MB safeboot layout of `zrh-gw90` (the proxy has 4 MB).
-- Vendor-specific passives and RF of the real gateways.
+- The ZNP backend (`zrh-lite-znp`, `zrh-gw90`), which needs a TI radio running Z-Stack.
+- The TI ROM loader path. The hub's radio-firmware update cannot be tested; the proxy's NCP is flashed through the H2-Zero's own USB.
+- RMII Ethernet, unless a LAN8720 board is added (see §15.1 of the first revision: oscillator off, REF_CLK from GPIO17).
+- The GW90-TI's GPIO16 PSRAM chip-select path.
+- The 16 MB layout.
+
+**Host firmware.** The released `zrh-lite` with the HMG-01 Plus profile. Wiring the proxy on the profile's host pins leaves one setting to override: the rate. The commands go to the hub's console on UART0, the DevKitC's USB:
+```
+board set baud=460800 reset_od=1
+restart
+```
+- `baud=460800`: the H2 NCP's rate without RTS/CTS; the profile's is the CC2652P7 NCP's 115 200.
+- `reset_od=1`: the H2-Zero's EN has its own pull-up and capacitor, so the ESP32 only pulls it low.
+
+`apply()` checks the result against the ESP32's pins and refuses a bad one. Holding the button (GPIO35) at boot ignores the overrides, and `board clear` removes them. The firmware logs the board as the HMG-01 Plus, so evidence from the proxy is recorded as proxy evidence (below).
+
+**NCP firmware.** The zigbee-rs ESP32-H2 NCP with UART transport on the H2's UART0 (TX GPIO24, RX GPIO23) and no RTS/CTS:
+```
+cargo build --release --no-default-features --features esp32h2,transport-uart,thread-br-h2
+```
+Run it in `examples/esp32-ncp` of zigbee-rs, without `rtscts-reserved-lines`. The image then starts at 460 800 with no flow control (`zigbee-rs:products/esp32-zigbee-ncp/src/transport.rs:46-59`). It reports the Thread BR board's name. The lite image does not check that name: `crates/hub-ncp/src/coord/status.rs:65` only reports it. Flash it through the H2-Zero's USB-C port. The released `thread-br-h2-ncp` image is the wrong one, because it expects RTS/CTS on H2 GPIO4/5.
+
+**Wiring** (DevKitC ↔ H2-Zero, 3.3 V logic, common GND):
+
+| ESP32 (DevKitC) | ESP32-H2-Zero | Function | Notes |
+|---|---|---|---|
+| GPIO4 | GPIO23 (U0RXD) | UART host TX → NCP RX | the HMG-01 Plus profile's TX |
+| GPIO36 (SENSOR_VP) | GPIO24 (U0TXD) | UART host RX ← NCP TX | input only, no internal pull: add **10 kΩ to 3.3 V** so the line idles high while the H2 is in reset |
+| GPIO16 | EN (CHIP_PU) | NCP reset, active low | driven open-drain (`reset_od=1`) |
+| GPIO32 | — | the profile's TI bootloader line | **leave unconnected**. Wired to the H2's GPIO9 it would start the ESP ROM loader, which the hub's TI loader cannot talk to. |
+| GPIO33 | — | the profile's UART-switch output | leave unconnected |
+| GPIO35 | button → GND, 10 kΩ to 3.3 V | user button (setup page, link, override escape) | input only, no internal pull |
+| GPIO14 | LED → 330 Ω → GND | status LED, active high | optional |
+| GND | GND | | |
+| (USB) | (USB-C) | power and flashing | power each board from its own USB. Alternatively feed the H2-Zero from the DevKitC's 3V3 pin; [U] whether that regulator also carries the H2's TX peaks is not measured. |
+
+**Pins to avoid.** On the ESP32, the strapping pins 0, 2, 5, 12 and 15, and the flash pins 6–11. On the H2, the strapping pins GPIO8, GPIO9 and GPIO25, and the USB pins GPIO26/27.
+
+If the DevKitC carries a **WROVER** (PSRAM), GPIO16 and GPIO17 belong to its PSRAM, and `zrh-lite` (a no-PSRAM build) must not drive them. Use other free pins and override them too, for example `board set reset=27 baud=460800 reset_od=1`; `apply()` refuses PSRAM and flash pins it knows. [U] Which module this DevKitC carries is not known; check the module's marking (WROOM-32/32E: no PSRAM).
+
+[U] The H2-Zero's header must expose GPIO23, GPIO24 and EN. If EN is not broken out, the NCP reset cannot be wired. `apply()` refuses `reset=none` (the loader needs a reset line), so the proxy then runs the profile's GPIO16 into nothing. ZRHP still recovers an NCP by resync without a hardware reset, but reset tests are skipped.
+
+**Registry.** The proxy gets a board file, `boards/boards/diy/lite-proxy-h2.toml`: `status = "bring-up"`, `ncp.chip = "esp32h2"`, the wiring above and a link at 460 800. It also gets a test: `HMG01_PLUS` with the documented overrides applied equals the proxy's lowered host side (UART pins, rate, reset line), so the instructions above cannot drift from the file. Evidence from the proxy is recorded in the passport as proxy evidence for the lite class with the ZRHP backend. It never makes the HMG-01 Plus or the GW90-TI `hil-qualified`.
 
 **Checklist.**
-1. Boot and pins at reset (`pins` console).
-2. ZRHP and ZNP sessions.
-3. Radio firmware write through the ROM loader, then restore.
-4. Form, join, rejoin and network restore.
-5. Ethernet ↔ Wi-Fi fallback.
+1. Boot, and pins at reset (`pins`).
+2. Overrides applied, and the escape hatch.
+3. ZRHP session at 460 800.
+4. NCP reset by the hub (`ncp reset`) and session recovery.
+5. Form, join, interview, rejoin, network backup and restore.
 6. Updater install and rollback.
-7. Heap at the device cap (`Platform::heap`, #194).
-
+7. Heap at the device cap (`Platform::heap`, #194) and the joining guard.
+8. Setup access point and link button.
 
 ## 16. Open questions and non-goals
 
