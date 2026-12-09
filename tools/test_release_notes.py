@@ -195,6 +195,22 @@ class NotesTests(unittest.TestCase):
             self.assertIn(name, part)
         self.assertNotIn("zrh-pr2", text[:text.index("## SONOFF ZBBridge-PR2")])
 
+    def test_zrh_pr2_matter_gets_its_own_part_as_an_experimental_channel(self):
+        matter = {"id": "sonoff-zbbridge-pr2-matter", "firmware": "zrh-pr2-matter", "edition": "matter",
+                  "web_install": True, "usb_erase": True, "files": {
+                      "full": entry("zrh-pr2-matter-0.6.0-full.bin", 0),
+                      "app": entry("zrh-pr2-matter-0.6.0-app.bin", 0x200000)}}
+        text = release_notes.notes({**MANIFEST, "boards": MANIFEST["boards"] + [matter]}, CHANGELOG, require=True)
+        part = text[text.index("## SONOFF ZBBridge-PR2 with the Matter bridge"):]
+        part = part[:part.find("\n`tbr-bridge")]
+        self.assertIn("(experimental, opt-in)", part.splitlines()[0])
+        for want in ("docs/matter-bridge.md", "test certificates", "test-net DCL", "Google Home Developer Console",
+                     "Its own update channel", "zrh-pr2-matter-0.6.0-app.bin", "zrh-pr2-matter-0.6.0-full.bin",
+                     "Settings › Apps › Matter Server › Configuration", "*Last good*",
+                     "previous channel's last good release"):
+            self.assertIn(want, part)
+        self.assertNotIn("zrh-pr2-matter", text[:text.index("## SONOFF ZBBridge-PR2 with the Matter bridge")])
+
     def test_a_development_build_says_it_is_unsigned_before_its_changelog(self):
         text = release_notes.notes({**MANIFEST, "signature": "unsigned", "channel": "dev"}, CHANGELOG, require=True)
         self.assertIn("**Development build, unsigned:**", text)

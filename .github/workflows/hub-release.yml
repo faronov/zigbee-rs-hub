@@ -38,7 +38,12 @@ name: Hub release
 # installed by the web flasher with an erase, docs/sonoff-zbbridge-pr2.md):
 # zrh-pr2's full flash image (padded to 16 MB), app, bootloader, partition
 # table and otadata (zrh-pr2-<version>-*, built into target-pr2/) and its
-# updater (zrh-safeboot-<version>-pr2.bin, target-safeboot-pr2/); the ELFs of the hub
+# updater (zrh-safeboot-<version>-pr2.bin, target-safeboot-pr2/); and the
+# PR2's experimental, opt-in Matter image (zrh-pr2 with the Matter bridge,
+# test certificates, docs/matter-bridge.md; its own board id, so its own
+# update channel): zrh-pr2-matter's full flash image and app
+# (zrh-pr2-matter-<version>-*, built into target-pr2-matter/) on zrh-pr2's
+# bootloader, table, otadata and updater; the ELFs of the hub
 # images (zigbee-rs-hub-<version>-elf.tar.zst with ELF-SHA256SUMS: a crash
 # report's ELF SHA-256 names the file that decodes its backtrace and core
 # dump; a tagged run builds with ZRH_RELEASE=1, so the images' crash
@@ -230,7 +235,7 @@ jobs:
                   # zrh-pr2 is tbr-hub with its own app version (firmware/hub/sdkconfig.pr2).
                   grep -qx "CONFIG_APP_PROJECT_VER=\"zrh-pr2-$version\"" firmware/hub/sdkconfig.pr2 \
                     || { echo "::error::firmware/hub/sdkconfig.pr2 CONFIG_APP_PROJECT_VER is not zrh-pr2-$version"; exit 1; }
-                  # Its Matter bridge's (development, not released: firmware/hub/sdkconfig.matter).
+                  # zrh-pr2-matter, zrh-pr2 with the Matter bridge (experimental: firmware/hub/sdkconfig.matter).
                   grep -qx "CONFIG_APP_PROJECT_VER=\"zrh-pr2-matter-$version\"" firmware/hub/sdkconfig.matter \
                     || { echo "::error::firmware/hub/sdkconfig.matter CONFIG_APP_PROJECT_VER is not zrh-pr2-matter-$version"; exit 1; }
                   # Channel (docs/release-signing.md): -dev.N is a development build, never signed; any
@@ -394,6 +399,16 @@ jobs:
                   set -euo pipefail
                   tools/ci-retry-download.sh tools/build-hub-firmware.sh --layout pr2 --locked
                   tools/ci-retry-download.sh tools/build-hub-firmware.sh --layout safeboot-pr2 --locked
+            # zrh-pr2-matter (experimental): zrh-pr2 with the feature matter-bridge (firmware/hub/sdkconfig.matter after
+            # sdkconfig.pr2: IPv6, app version zrh-pr2-matter-<version>) in target-pr2-matter/, on zrh-pr2's updater.
+            - name: Build zrh-pr2-matter (ZBBridge-PR2 with the Matter bridge, experimental)
+              env:
+                  SOURCE_DATE_EPOCH: ${{ steps.meta.outputs.epoch }}
+                  CMAKE_C_COMPILER_LAUNCHER: ccache
+                  CMAKE_CXX_COMPILER_LAUNCHER: ccache
+              run: |
+                  set -euo pipefail
+                  tools/ci-retry-download.sh tools/build-hub-firmware.sh --layout pr2-matter --locked
             - name: No S32C1I compare-and-set in the released hub images' Rust code
               env:
                   BOARDS: ${{ steps.meta.outputs.boards }}
@@ -404,7 +419,7 @@ jobs:
                   # crashes). Fails closed: a missing ELF or objdump fails the run. Then, per chip, the
                   # positive control of ci.yml: Rust atomics built with S32C1I must fail the check, each
                   # of the control's six found.
-                  python3 tools/release-images.py --list-elfs --boards "$BOARDS" --zbbp --pr2 >target/hub-elfs.txt
+                  python3 tools/release-images.py --list-elfs --boards "$BOARDS" --zbbp --pr2 --pr2-matter >target/hub-elfs.txt
                   cat target/hub-elfs.txt
                   [ -s target/hub-elfs.txt ]
                   find_od() { find .embuild/espressif/tools -name "xtensa-$1-elf-objdump" -type f | head -1; }
@@ -437,7 +452,7 @@ jobs:
                   [ "${{ steps.meta.outputs.signed }}" = true ] || unsigned=(--unsigned)
                   python3 tools/release-images.py --version "${{ steps.meta.outputs.version }}" --tag "${{ steps.meta.outputs.tag }}" \
                     --commit "$GITHUB_SHA" --date "${{ steps.meta.outputs.date }}" --toolchain "$toolchain" \
-                    --boards "${{ steps.meta.outputs.boards }}" --lite --zbbp --gw90 --pr2 --elf-archive "${unsigned[@]}" --out dist
+                    --boards "${{ steps.meta.outputs.boards }}" --lite --zbbp --gw90 --pr2 --pr2-matter --elf-archive "${unsigned[@]}" --out dist
                   ls -l dist
             # What ran for this commit (the ZRHP version-skew check, the last
             # nightly fuzz status: clean, crashed or did not run), and the

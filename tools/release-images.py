@@ -32,7 +32,10 @@ Plus's (`usb_erase`, after the backup; then Improv). With --pr2, the SONOFF Zigb
 (docs/sonoff-zbbridge-pr2.md): `zrh-pr2`, tbr-hub built for its ESP32-S3 (feature board-pr2: its pins, octal
 PSRAM) on the 16 MB safeboot table with its own bootloader and updater (`zrh-pr2-` images only); a full flash
 image padded to 16 MB and its parts, installed by the web flasher over the S3's USB-Serial-JTAG with an erase,
-after the backup. With --elf-archive, the ELFs the app images
+after the backup. With --pr2-matter (and the PR2), the PR2's experimental Matter image (docs/matter-bridge.md):
+`zrh-pr2-matter`, zrh-pr2 with the Matter bridge (test certificates), its own board id and so its own update
+channel; its app and full flash image on zrh-pr2's bootloader, partition table, otadata and updater. Only it
+carries the Matter bridge. With --elf-archive, the ELFs the app images
 were made from (`zigbee-rs-hub-<version>-elf.tar.zst`: a crash report's
 ELF SHA-256 names its file in ELF-SHA256SUMS, to decode its backtrace and
 core dump). Then `release-manifest.json` and `SHA256SUMS` for the GitHub
@@ -59,6 +62,7 @@ Web Tools (whose erase option would wipe the dongle's stock firmware).
     tools/release-images.py ... --boards gw90     # the AVATTO GW90-TI only (CI's dry run)
     tools/release-images.py ... --pr2             # also the ZBBridge-PR2 (built into target-pr2/, its updater into target-safeboot-pr2/)
     tools/release-images.py ... --boards pr2      # the ZBBridge-PR2 only (CI's dry run)
+    tools/release-images.py ... --pr2-matter      # also zrh-pr2-matter (built into target-pr2-matter/; with the PR2)
     tools/release-images.py ... --unsigned        # a release without a signature (a -dev.N development build, dry runs)
     tools/release-images.py --add-linux linux --version 0.6.0 --out dist  # the Linux binaries into the set (hub-release.yml assemble)
 """
@@ -326,6 +330,23 @@ PR2 = {"id": "sonoff-zbbridge-pr2", "firmware": "zrh-pr2", "layout": "safeboot-1
 PR2_HARDWARE_STATUS = ("experimental: one unit runs the hub (pins read from the stock firmware's registers); the "
                        "LED's active level and the button are not confirmed")
 
+# The ZBBridge-PR2 with the Matter bridge (docs/matter-bridge.md): `zrh-pr2-matter`, zrh-pr2 with the feature
+# matter-bridge (firmware/hub/sdkconfig.matter after sdkconfig.pr2: IPv6; app version `zrh-pr2-matter-<version>`),
+# built by tools/build-hub-firmware.sh --layout pr2-matter into target-pr2-matter/. Experimental and opt-in, with
+# rs-matter's test attestation (vendor 0xFFF1, the Matter SDK's development DAC): not certified. Its own board id
+# is its update channel: the hub's update check and Home Assistant's update entity look up the running image's
+# board id, so a zrh-pr2 hub is never offered it and it is never offered zrh-pr2; switching is an explicit upload
+# of the other image's app file (the updater takes `zrh-pr2-` images, both) or a USB install. It shares zrh-pr2's
+# bootloader, partition table, otadata and updater (the same files), with its own app and full flash image.
+PR2_MATTER_TARGET = "target-pr2-matter"
+PR2_MATTER = {**PR2, "id": "sonoff-zbbridge-pr2-matter", "firmware": "zrh-pr2-matter", "edition": "matter",
+              "features": sorted(PR2["features"] + ["matter-bridge"]),
+              "title": PR2["title"].replace(" (experimental)", " with the Matter bridge (experimental: Matter, test "
+                                            "certificates; HA needs test-net DCL)")}
+PR2_MATTER_HARDWARE_STATUS = (PR2_HARDWARE_STATUS + "; Matter with test certificates (development attestation, "
+                              "vendor 0xFFF1): not certified, for trying out only; tried with Home Assistant (its "
+                              "Matter Server with test-net DCL on)")
+
 
 # esp_app_desc_t.version in an app image: after the 24-byte image header and the first segment's
 # 8-byte header (the app description is the first segment's start), at offset 16 of the description.
@@ -527,28 +548,33 @@ ELF_SUMS = "ELF-SHA256SUMS"
 ELF_KEY = "_elf"
 
 
-# The Matter bridge (tbr-hub's feature matter-bridge: test attestation, a development image)
-# in an ELF: its thread (tbr_hub::matter::matter_thread) and its crates' symbols (hub_matter,
-# rs-matter's crates, whose test device holds the test DAC).
+# The Matter bridge (tbr-hub's feature matter-bridge, with the test attestation) in an ELF: its
+# thread (tbr_hub::matter::matter_thread) and its crates' symbols (hub_matter, rs-matter's crates,
+# whose test device holds the test DAC).
 MATTER_SYMBOLS = (b"matter_thread", b"hub_matter", b"rs_matter")
 
 
-def check_no_matter(board: str, elf: Path) -> None:
-    """A released image never has the Matter bridge (`--layout pr2-matter` is not released)."""
+def check_matter(board: str, elf: Path, matter: bool) -> None:
+    """The Matter bridge in `zrh-pr2-matter` (`matter`), all of it; in no other released image."""
     data = elf.read_bytes()
     found = [s.decode() for s in MATTER_SYMBOLS if s in data]
-    if found:
-        raise ReleaseError(f"{board}: {elf} has the Matter bridge ({', '.join(found)}); "
-                           "its development image is not released")
+    if matter and len(found) != len(MATTER_SYMBOLS):
+        missing = [s.decode() for s in MATTER_SYMBOLS if s.decode() not in found]
+        raise ReleaseError(f"{board}: {elf} lacks the Matter bridge ({', '.join(missing)}): build it with "
+                           "tools/build-hub-firmware.sh --layout pr2-matter")
+    if not matter and found:
+        raise ReleaseError(f"{board}: {elf} has the Matter bridge ({', '.join(found)}); only zrh-pr2-matter "
+                           "is released with it")
 
 
-def check_elf(board: str, image: bytes, elf: Path) -> str:
+def check_elf(board: str, image: bytes, elf: Path, matter: bool = False) -> str:
     """The SHA-256 of `elf`, the ELF the app `image` was made from (the image carries it: a
-    crash record names its firmware by it); no released ELF has the Matter bridge."""
+    crash record names its firmware by it); the Matter bridge in it exactly when `matter`
+    (zrh-pr2-matter)."""
     want = sha256(elf)
     if image[APP_ELF_SHA256:APP_ELF_SHA256 + 32].hex() != want:
         raise ReleaseError(f"{board}: the app image was not made from {elf} (ELF SHA-256)")
-    check_no_matter(board, elf)
+    check_matter(board, elf, matter)
     return want
 
 
@@ -1430,6 +1456,22 @@ def pr2_bootloader(target: str = PR2_TARGET) -> Path:
     raise ReleaseError(f"no zrh-pr2 ESP-IDF bootloader in {target}/ (tools/build-hub-firmware.sh --layout pr2)")
 
 
+def check_pr2_matter_sdkconfig(text: str) -> None:
+    """zrh-pr2-matter's ESP-IDF build: zrh-pr2's (check_pr2_sdkconfig) and IPv6 (Matter's transport)."""
+    check_pr2_sdkconfig(text)
+    if "CONFIG_LWIP_IPV6=y" not in set(text.splitlines()):
+        raise ReleaseError("the zrh-pr2-matter build's sdkconfig lacks CONFIG_LWIP_IPV6=y")
+
+
+def pr2_matter_sdkconfig(target: str = PR2_MATTER_TARGET) -> str:
+    """The sdkconfig of zrh-pr2-matter's ESP-IDF build (its bootloader is not released: zrh-pr2's is)."""
+    for out in glob.glob(str(ROOT / target / "xtensa-esp32s3-espidf/release/build/esp-idf-sys-*/out")):
+        sdkconfig = Path(out, "sdkconfig")
+        if sdkconfig.is_file() and 'CONFIG_APP_PROJECT_VER="zrh-pr2-matter-' in sdkconfig.read_text():
+            return sdkconfig.read_text()
+    raise ReleaseError(f"no zrh-pr2-matter ESP-IDF build in {target}/ (tools/build-hub-firmware.sh --layout pr2-matter)")
+
+
 def pr2_install_steps(full: str, parts: list[tuple[int, str]]) -> list[str]:
     """Shown by the web flasher with its erase-only install (docs/sonoff-zbbridge-pr2.md has the whole procedure)."""
     return [
@@ -1447,15 +1489,42 @@ def pr2_install_steps(full: str, parts: list[tuple[int, str]]) -> list[str]:
     ]
 
 
-def pr2_entry(version: str, full: dict, parts: dict[str, dict], app: dict, safeboot_version: str) -> dict:
-    """`parts`: the bootloader, partition_table, otadata and safeboot files."""
-    spec = PR2
+def pr2_matter_steps() -> list[str]:
+    """zrh-pr2-matter's steps after zrh-pr2's (docs/matter-bridge.md)."""
+    return [
+        "Matter (experimental, test certificates: not certified, for trying out only; docs/matter-bridge.md): the "
+        "hub's Zigbee devices as bridged devices in Matter controllers over Wi-Fi. Settings › Matter shows the setup "
+        "code and its QR code; controllers commission the hub on the network. Home Assistant: first turn on the "
+        "Matter Server app's test-net DCL option (Settings › Apps › Matter Server › Configuration: "
+        "enable_test_net_dcl; an add-on before Home Assistant 2026.2), or the Matter integration refuses the test "
+        "certificate. Apple Home warns about an uncertified accessory (\"Add Anyway\"); Google Home needs the test "
+        "vendor 0xFFF1 and product 0x8001 in a Google Home Developer Console project.",
+        "Its own update channel: the hub's update check and Home Assistant's update entity offer zrh-pr2-matter "
+        "releases only, never zrh-pr2 (nor zrh-pr2-matter to a zrh-pr2 hub). To switch either way, upload the other "
+        "image's app file (Settings › Firmware): Wi-Fi, the network and the devices stay; remove the hub from "
+        "the Matter controllers (or Settings › Matter › Reset Matter) before leaving zrh-pr2-matter. Then wait "
+        "until Settings › Firmware shows the new image as \"Last good\" (its version and board id, about a "
+        "minute after it started healthy) before uploading anything else: until then the updater's recovery "
+        "puts the previous channel's last good release back.",
+    ]
+
+
+def pr2_entry(version: str, full: dict, parts: dict[str, dict], app: dict, safeboot_version: str,
+              matter: bool = False) -> dict:
+    """`parts`: the bootloader, partition_table, otadata and safeboot files; `matter`: zrh-pr2-matter's entry."""
+    spec = PR2_MATTER if matter else PR2
     offsets = sorted((f["offset"], f["name"]) for f in [*parts.values(), app])
+    note = ("zrh-pr2 with the Matter bridge (docs/matter-bridge.md): the hub's Zigbee devices as bridged devices "
+            "in Matter controllers, over Wi-Fi, commissioned on the network with the setup code (Settings › "
+            "Matter). Test certificates (vendor 0xFFF1, product 0x8001): not certified. Its own update channel: "
+            "updates offer zrh-pr2-matter only; switching to or from zrh-pr2 is an upload of the other app file. "
+            if matter else "")
     return {
         "id": spec["id"],
         "title": spec["title"],
         "product": "zigbee-rs-hub",
         "firmware": spec["firmware"],
+        **({"edition": spec["edition"]} if matter else {}),
         "chip": "esp32s3",
         "chip_family": "ESP32-S3",
         "flash_size": PR2_HEADER["flash_size"],
@@ -1463,12 +1532,12 @@ def pr2_entry(version: str, full: dict, parts: dict[str, dict], app: dict, safeb
         "psram": spec["psram"],
         "features": spec["features"],
         "experimental": True,
-        "hardware_status": PR2_HARDWARE_STATUS,
+        "hardware_status": PR2_MATTER_HARDWARE_STATUS if matter else PR2_HARDWARE_STATUS,
         # As the GW90-TI's: the full image with an erase only (the stock table, nvs, certificates and LittleFS
         # must not stay), after the backup its page asks for. No Improv: the hub opens its setup access point.
         "web_install": True,
         "usb_erase": True,
-        "note": "tbr-hub for the SONOFF ZBBridge-PR2 (docs/sonoff-zbbridge-pr2.md): ESP32-S3 with 16 MB flash and "
+        "note": note + "tbr-hub for the SONOFF ZBBridge-PR2 (docs/sonoff-zbbridge-pr2.md): ESP32-S3 with 16 MB flash and "
         "8 MB octal PSRAM, Wi-Fi only, an ESP32-H2 radio. 16 MB safeboot layout: the updater (1 984 KiB), one "
         "6 MiB app slot, 8 MiB hubdata (the full catalog, downloaded by the hub; the Zigbee OTA image store); "
         "the 8 MB images' features (MQTT, the advanced console). "
@@ -1476,7 +1545,7 @@ def pr2_entry(version: str, full: dict, parts: dict[str, dict], app: dict, safeb
         "connect": "The PR2's USB-C port: the ESP32-S3's USB-Serial-JTAG under SONOFF's firmware (esptool's "
         "DTR/RTS reset starts its ROM loader); under the hub, the hub's two serial ports (the H2 bridge and "
         "the console) instead.",
-        "install_steps": pr2_install_steps(full["name"], offsets),
+        "install_steps": pr2_install_steps(full["name"], offsets) + (pr2_matter_steps() if matter else []),
         "radio": spec["radio"],
         "app_version": f"{spec['firmware']}-{version}",
         "safeboot_version": f"zrh-safeboot-{safeboot_version}",
@@ -1565,6 +1634,58 @@ def build_pr2(version: str, out: Path, target: str = PR2_TARGET,
     return entry, (f"zrh-safeboot-{sb_version}-pr2.elf", sb_elf)
 
 
+# zrh-pr2's files that zrh-pr2-matter's entry lists as its own (the same files).
+PR2_SHARED = ("bootloader", "partition_table", "otadata", "safeboot")
+
+
+def build_pr2_matter(version: str, out: Path, pr2: dict, target: str = PR2_MATTER_TARGET) -> dict:
+    """zrh-pr2-matter's entry: zrh-pr2 with the Matter bridge, built into `target` (target-pr2-matter/ by
+    default); its app and its full flash image on the bootloader, partition table, otadata and updater of
+    `pr2`, zrh-pr2's entry, whose files are in `out` (build_pr2)."""
+    spec = PR2_MATTER
+    size = PR2_HEADER["flash_size"]
+    parts = partitions(ROOT / PR2_CSV)
+    app_off, slot = parts[PR2_APP_PARTITION]
+    fw = spec["firmware"]
+    stem = f"{fw}-{version}"
+    check_pr2_matter_sdkconfig(pr2_matter_sdkconfig(target))
+    shared = {role: {k: pr2["files"][role][k] for k in ("name", "size", "sha256", "offset")} for role in PR2_SHARED}
+    app = out / f"{stem}-app.bin"
+    full = out / f"{stem}-full.bin"
+    elf = ROOT / target / "xtensa-esp32s3-espidf/release/tbr-hub"
+    run("tools/make-app-image.sh", "release", str(app), "tbr-hub",
+        env={"FLASH_SIZE": size, "MAX_APP_BYTES": str(slot), "TARGET_DIR": str(ROOT / target)})
+    reported = app_version(app.read_bytes())
+    if reported != f"{fw}-{version}":
+        raise ReleaseError(f"{fw} reports {reported!r}, the release is {version} (firmware/hub/sdkconfig.matter)")
+    check_build(spec, *build_marker(app.read_bytes()))
+    pieces = [(f["offset"], out / f["name"]) for f in shared.values()] + [(app_off, app)]
+    for (off, piece), f in zip(pieces, shared.values()):
+        if sha256(piece) != f["sha256"]:
+            raise ReleaseError(f"{fw}: {piece.name} is not zrh-pr2's")
+    run("esptool", "--chip", "esp32s3", "merge-bin", "-o", str(full), "--flash-mode", "keep", "--flash-freq", "keep",
+        "--flash-size", "keep", "--pad-to-size", size,
+        *[x for off, piece in sorted(pieces) for x in (hex(off), str(piece))])
+    data = full.read_bytes()
+    if len(data) != 16 * 1024 * 1024:
+        raise ReleaseError(f"{full.name}: {len(data)} B, not the 16 MB flash")
+    for off, piece in pieces:
+        if data[off:off + piece.stat().st_size] != piece.read_bytes():
+            raise ReleaseError(f"{fw}: {piece.name} differs inside {full.name}")
+    entry = pr2_entry(version, file_entry(full, 0), shared, file_entry(app, app_off),
+                      cargo_version("firmware/safeboot/Cargo.toml"), matter=True)
+    entry["elf_sha256"] = check_elf(spec["id"], app.read_bytes(), elf, matter=True)
+    entry["safeboot_elf_sha256"] = pr2["safeboot_elf_sha256"]
+    entry[ELF_KEY] = (f"{fw}-{version}.elf", elf)
+    return entry
+
+
+def lock_version(crate: str) -> str | None:
+    """`crate`'s version in Cargo.lock (the first entry)."""
+    m = re.search(rf'name = "{re.escape(crate)}"\nversion = "([^"]+)"', (ROOT / "Cargo.lock").read_text())
+    return m.group(1) if m else None
+
+
 def zigbee_rs_rev() -> str:
     lock = (ROOT / "Cargo.lock").read_text()
     m = re.search(r'name = "zigbee-zrhp"\nversion = "[^"]+"\nsource = "git\+[^#]+#([0-9a-f]{40})"', lock)
@@ -1584,10 +1705,10 @@ def zrhp_protocol(rev: str) -> str | None:
 
 
 def hub_elfs(tbr: bool, donglem: bool, zbbp_target: str | None = None,
-             pr2_target: str | None = None) -> list[tuple[str, Path]]:
+             pr2_target: str | None = None, pr2_matter_target: str | None = None) -> list[tuple[str, Path]]:
     """(chip, ELF) of every hub image the selected boards release: the tbr-hub, zrh-donglem,
-    zrh-zbbp and zrh-pr2 builds (`zbbp_target`, `pr2_target`: their target dirs, when released), whose Rust
-    heap is in PSRAM, so
+    zrh-zbbp, zrh-pr2 and zrh-pr2-matter builds (`zbbp_target`, `pr2_target`, `pr2_matter_target`: their
+    target dirs, when released), whose Rust heap is in PSRAM, so
     their Rust code must not use S32C1I (tools/check-s32c1i.sh). tbr-bridge keeps no Rust data in
     PSRAM and is not listed, nor the lite images (no PSRAM support: S32C1I is atomic there)."""
     out = []
@@ -1602,6 +1723,8 @@ def hub_elfs(tbr: bool, donglem: bool, zbbp_target: str | None = None,
         out.append(("esp32", ROOT / zbbp_target / "xtensa-esp32-espidf/release/zrh-zbbp"))
     if pr2_target is not None:
         out.append(("esp32s3", ROOT / pr2_target / "xtensa-esp32s3-espidf/release/tbr-hub"))
+    if pr2_matter_target is not None:
+        out.append(("esp32s3", ROOT / pr2_matter_target / "xtensa-esp32s3-espidf/release/tbr-hub"))
     return out
 
 
@@ -1644,6 +1767,11 @@ def main() -> None:
                         help=f"the cargo target dir of the zrh-pr2 build (default {PR2_TARGET}/)")
     parser.add_argument("--pr2-safeboot-target", default=PR2_SAFEBOOT_TARGET,
                         help=f"the cargo target dir of its updater (default {PR2_SAFEBOOT_TARGET}/)")
+    parser.add_argument("--pr2-matter", action="store_true",
+                        help="also the ZBBridge-PR2's experimental Matter image (zrh-pr2-matter, tools/build-hub-"
+                        "firmware.sh --layout pr2-matter into target-pr2-matter/; with the PR2: it shares its parts)")
+    parser.add_argument("--pr2-matter-target", default=PR2_MATTER_TARGET,
+                        help=f"the cargo target dir of the zrh-pr2-matter build (default {PR2_MATTER_TARGET}/)")
     parser.add_argument("--add-linux", metavar="DIR",
                         help="only add the Linux binaries of DIR to the release set in --out (manifest, SHA256SUMS)")
     parser.add_argument("--unsigned", action="store_true",
@@ -1655,8 +1783,11 @@ def main() -> None:
     zbbp = args.zbbp or args.boards == "zbbp"
     gw90 = args.gw90 or args.boards == "gw90"
     pr2 = args.pr2 or args.boards == "pr2"
+    if args.pr2_matter and not pr2:
+        parser.error("--pr2-matter needs the ZBBridge-PR2 (--pr2 or --boards pr2): it shares its parts")
     if args.list_elfs:
-        for chip, elf in hub_elfs(tbr, donglem, args.zbbp_target if zbbp else None, args.pr2_target if pr2 else None):
+        for chip, elf in hub_elfs(tbr, donglem, args.zbbp_target if zbbp else None, args.pr2_target if pr2 else None,
+                                  args.pr2_matter_target if args.pr2_matter else None):
             print(chip, elf.relative_to(ROOT))
         return
     if args.add_linux:
@@ -1716,6 +1847,9 @@ def main() -> None:
             boards.append(pr2_board)
             lite_elfs.append(pr2_updater)
             components["zrh-safeboot (updater)"] = cargo_version("firmware/safeboot/Cargo.toml")
+            if args.pr2_matter:
+                boards.append(build_pr2_matter(args.version, out, pr2_board, args.pr2_matter_target))
+                components["rs-matter (zrh-pr2-matter)"] = lock_version("rs-matter") or "?"
         elfs = [b.pop(ELF_KEY) for b in boards if ELF_KEY in b] + lite_elfs
         if tbr:
             # The updater's ELF once (every S3 board's image is made from it).

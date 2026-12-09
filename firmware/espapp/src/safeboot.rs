@@ -434,6 +434,7 @@ pub fn status() -> J {
         "board": board(),
         "safeboot": safeboot_version(),
         "trust": trust(),
+        "last_good_board": good.as_ref().map(|g| g.board.clone()),
         "last_good": good.map(|g| g.version),
         "last_update": last,
         "upload_url": handoff::http::UPLOAD,

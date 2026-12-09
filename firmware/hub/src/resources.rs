@@ -40,14 +40,17 @@ pub fn psram_mode() -> &'static str {
 }
 
 /// The release manifest's board id of this image on `layout`
-/// (tools/release-images.py `BOARDS`).
+/// (tools/release-images.py `BOARDS`). It is the image's update channel:
+/// the update check and Home Assistant look it up, so zrh-pr2-matter (its
+/// own id) and zrh-pr2 are never offered each other.
 #[cfg(feature = "app")]
 pub fn board_id(layout: hub_core::layout::Layout) -> Option<&'static str> {
     use hub_core::layout::Layout;
     let dev = cfg!(feature = "dev");
     let octal = psram_mode() == "octal";
     if cfg!(feature = "board-pr2") {
-        return (layout == Layout::Safeboot16 && !dev && octal).then_some("sonoff-zbbridge-pr2");
+        let id = if cfg!(feature = "matter-bridge") { "sonoff-zbbridge-pr2-matter" } else { "sonoff-zbbridge-pr2" };
+        return (layout == Layout::Safeboot16 && !dev && octal).then_some(id);
     }
     Some(match (layout, dev, octal) {
         (Layout::Safeboot8, false, false) => "thread-br-s3-hub-8mb",

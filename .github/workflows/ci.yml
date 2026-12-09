@@ -1225,19 +1225,11 @@ jobs:
             echo "| Its updater (zrh-safeboot, board-pr2) | $sb ($((2031616 - sb)) left in 1 984 KiB) |"
           } | tee -a "$GITHUB_STEP_SUMMARY"
           echo "== zrh-pr2: size by owner (top 60)"; cat target/zrh-pr2-size.txt
-      # hub-release.yml's assembly: the full flash image (its own bootloader, the 16 MB table, otadata, its
-      # updater, the app; padded to 16 MB), the parts, its manifest entry (the web flasher's erase-only install).
-      - name: Release images of the ZBBridge-PR2 (dry run)
-        run: |
-          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' firmware/hub/Cargo.toml | head -1)
-          python3 tools/release-images.py --version "$version" --tag "hub-v$version" --commit "$GITHUB_SHA" --boards pr2 --out target/release-dryrun-pr2
-          ls -l target/release-dryrun-pr2
-          jq -e --arg v "$version" '.boards[0] | .id == "sonoff-zbbridge-pr2" and .chip == "esp32s3" and .psram == "octal" and .web_install == true and .usb_erase == true and .flash == ["full"] and .files.full.size == 16777216 and .layout == "safeboot-16mb" and .app_version == "zrh-pr2-" + $v' target/release-dryrun-pr2/release-manifest.json
-      # The Matter bridge's development image (feature matter-bridge, firmware/hub/sdkconfig.matter: IPv6; test
-      # attestation, not released; app version zrh-pr2-matter-<version>): it builds, fits the 6 MiB slot, and its Matter thread's deepest path, its
-      # recursions bounded (tools/stack-recursion.txt), fits the thread's stack (MATTER_STACK,
-      # firmware/hub/src/matter.rs); the main task, the app thread and the HTTP server's as zrh-pr2's.
-      - name: zrh-pr2 with the Matter bridge (development)
+      # zrh-pr2-matter, the experimental Matter image (feature matter-bridge, firmware/hub/sdkconfig.matter: IPv6;
+      # test attestation; app version zrh-pr2-matter-<version>): it builds, fits the 6 MiB slot, and its Matter
+      # thread's deepest path, its recursions bounded (tools/stack-recursion.txt), fits the thread's stack
+      # (MATTER_STACK, firmware/hub/src/matter.rs); the main task, the app thread and the HTTP server's as zrh-pr2's.
+      - name: zrh-pr2-matter (zrh-pr2 with the Matter bridge, experimental)
         run: |
           tools/ci-retry-download.sh tools/build-hub-firmware.sh --layout pr2-matter
           cfg="$(ls -t target-pr2-matter/xtensa-esp32s3-espidf/release/build/esp-idf-sys-*/out/sdkconfig | head -1)"
@@ -1250,7 +1242,20 @@ jobs:
           tools/check-s32c1i.sh "$od" "$elf"
           TARGET_DIR=target-pr2-matter FLASH_SIZE=16MB MAX_APP_BYTES=6291456 tools/make-app-image.sh release target/zrh-pr2-matter-app.bin tbr-hub
           base=$(stat -c %s target/zrh-pr2-app.bin) app=$(stat -c %s target/zrh-pr2-matter-app.bin)
-          echo "| With the Matter bridge (development) | $app (+$((app - base)); $((6291456 - app)) left) |" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "| zrh-pr2-matter (with the Matter bridge) | $app (+$((app - base)); $((6291456 - app)) left) |" | tee -a "$GITHUB_STEP_SUMMARY"
+      # hub-release.yml's assembly: the full flash image (its own bootloader, the 16 MB table, otadata, its
+      # updater, the app; padded to 16 MB), the parts, its manifest entry (the web flasher's erase-only install);
+      # zrh-pr2-matter's app and full image on the same parts, its own board id (update channel), the Matter
+      # bridge in its ELF only (release-images.py check_matter).
+      - name: Release images of the ZBBridge-PR2 and zrh-pr2-matter (dry run)
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' firmware/hub/Cargo.toml | head -1)
+          python3 tools/release-images.py --version "$version" --tag "hub-v$version" --commit "$GITHUB_SHA" --boards pr2 --pr2-matter --out target/release-dryrun-pr2
+          ls -l target/release-dryrun-pr2
+          m=target/release-dryrun-pr2/release-manifest.json
+          jq -e '.boards | length == 2' "$m"
+          jq -e --arg v "$version" '.boards[0] | .id == "sonoff-zbbridge-pr2" and .chip == "esp32s3" and .psram == "octal" and .web_install == true and .usb_erase == true and .flash == ["full"] and .files.full.size == 16777216 and .layout == "safeboot-16mb" and .app_version == "zrh-pr2-" + $v and (.features | index("matter-bridge") | not) and (has("edition") | not)' "$m"
+          jq -e --arg v "$version" '.boards[0] as $p | .boards[1] | .id == "sonoff-zbbridge-pr2-matter" and .firmware == "zrh-pr2-matter" and .edition == "matter" and .experimental == true and .app_version == "zrh-pr2-matter-" + $v and (.features | index("matter-bridge")) and .files.full.size == 16777216 and .files.app.name != $p.files.app.name and ([.files.bootloader, .files.partition_table, .files.otadata, .files.safeboot] | map(.sha256)) == ([$p.files.bootloader, $p.files.partition_table, $p.files.otadata, $p.files.safeboot] | map(.sha256))' "$m"
       - uses: actions/upload-artifact@v4
         with:
           name: pr2-firmware

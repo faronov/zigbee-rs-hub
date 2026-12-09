@@ -328,7 +328,9 @@ without it (unplug and plug in again).
 The updater (`zrh-safeboot` with `board-pr2`) installs `zrh-pr2-` images
 for 16 MB built for octal PSRAM only: an upload (Settings › Firmware, or
 `firmware/safeboot {"for": "upload"}` then `POST /upload`) or the signed
-release of the board `sonoff-zbbridge-pr2`. A Thread BR board's `tbr-hub`
+release of the board `sonoff-zbbridge-pr2` (`sonoff-zbbridge-pr2-matter`
+for the experimental Matter image, whose own channel it is; an upload of
+either image's app switches between them). A Thread BR board's `tbr-hub`
 image is refused (its UART pins are the PR2's swapped), and the Thread BR
 board's updater refuses `zrh-pr2`. The lab unit's round trip: the updater
 up 8 s after the hand-over, a 3.2 MB upload in 45 s, the hub back 8 s
@@ -417,14 +419,18 @@ traffic):
   5 s each, naming each on the console first, then puts each back. Only
   these two pins.
 
-## Matter bridge (development)
+## Matter bridge (experimental image)
 
 SONOFF's own firmware for this board is a Matter bridge (esp-matter); the
-hub's development image `--layout pr2-matter` (feature `matter-bridge`)
-is one too: the hub's Zigbee devices as bridged devices of a Matter
-Aggregator over the PR2's Wi-Fi, on rs-matter, commissioned on the
-network with the pairing code (Settings › Matter, console `matter`).
-Test attestation, not released: [matter-bridge.md](matter-bridge.md).
+hub's experimental image **`zrh-pr2-matter`** (`--layout pr2-matter`,
+feature `matter-bridge`) is one too: the hub's Zigbee devices as bridged
+devices of a Matter Aggregator over the PR2's Wi-Fi, on rs-matter,
+commissioned on the network with the pairing code (Settings › Matter,
+console `matter`). Matter test certificates, not certified: Home
+Assistant needs its Matter Server's test-net DCL option. It is released
+next to `zrh-pr2` as its own update channel (board id
+`sonoff-zbbridge-pr2-matter`); switching either way is an upload of the
+other image's app file: [matter-bridge.md](matter-bridge.md#installing-zrh-pr2-matter).
 
 ## Known limitations and open questions
 

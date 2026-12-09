@@ -1,4 +1,4 @@
-# Matter bridge (development prototype)
+# Matter bridge (experimental)
 
 The hub's Zigbee devices in Matter controllers (Home Assistant's Matter
 integration, Apple Home, Google Home, …) as **bridged devices**: the hub
@@ -7,24 +7,101 @@ bridged endpoint (Bridged Node + Bridged Device Basic Information) per
 Zigbee device. No Thread: the board's only 802.15.4 radio, the H2, is the
 Zigbee NCP.
 
-**Status: prototype, development only.** It is in no release image. It
-runs with the **test attestation** of rs-matter (vendor 0xFFF1, product
-0x8001, the Matter SDK's development DAC): controllers say the device is
-uncertified (Apple Home: "Add Anyway"; Home Assistant accepts it; Google
-Home needs the test VID/PID in a Google Home Developer Console project).
-A product needs its own vendor ID, a DAC chain from a PAA, a certification
-declaration and CSA certification.
+**Status: experimental, opt-in.** Released as its own image,
+**`zrh-pr2-matter`** (the SONOFF ZBBridge-PR2 only; [installing and
+switching](#installing-zrh-pr2-matter)), next to `zrh-pr2`, which has no
+Matter. It runs with the **test attestation** of rs-matter (vendor
+0xFFF1, product 0x8001, the Matter SDK's development DAC): **not
+certified, and no certification is planned**. Controllers say so: Home
+Assistant needs its Matter Server's test-net DCL option, Apple Home warns
+about an uncertified accessory, Google Home needs the test vendor and
+product in a Google Home Developer Console project
+([controllers](#controllers)). A certified product would need its own
+vendor ID, a DAC chain from a PAA, a certification declaration and CSA
+certification.
 
 | | |
 |---|---|
 | Board | SONOFF ZBBridge-PR2 (ESP32-S3, 16 MB flash, 8 MB octal PSRAM) |
-| Image | `tools/build-hub-firmware.sh --layout pr2-matter` → `target-pr2-matter/` (feature `matter-bridge`, `firmware/hub/sdkconfig.matter`) |
+| Image | `zrh-pr2-matter` (app version `zrh-pr2-matter-<version>`, release board id `sonoff-zbbridge-pr2-matter`): `tools/build-hub-firmware.sh --layout pr2-matter` → `target-pr2-matter/` (feature `matter-bridge`, `firmware/hub/sdkconfig.matter`) |
 | Stack | [rs-matter](https://github.com/project-chip/rs-matter) 0.5.1 (its stack, rs-matter-stack 0.5.1, as `rs_matter::stack`) + rs-matter-espidf 0.2.0 (the NVS store) (Rust, Apache-2.0), Matter 1.6 data model revisions |
 | Crate | `crates/hub-matter` (host-testable), firmware glue `firmware/hub/src/matter.rs` |
 | Commissioning | on the network (mDNS `_matterc._udp`), setup code + QR; BLE not in the prototype (below) |
 | API | `matter/status`, `matter/pairing`, `matter/commissioning/open`, `matter/reset`, `matter/config/set` ([device-support.md 14.13](device-support.md#1413-matter-bridge-development)) |
 | Console | `matter` (state, manual code, QR payload), `matter open` |
 | Web UI | Settings › Matter: state, controllers, pairing code, QR code, "Open pairing", "Reset Matter" |
+
+## Installing zrh-pr2-matter
+
+Each hub release (`hub-v*`) carries, next to zrh-pr2's files,
+`zrh-pr2-matter-<version>-app.bin` and `zrh-pr2-matter-<version>-full.bin`
+(the same bootloader, partition table, otadata and updater as zrh-pr2's:
+only the app differs) and their manifest entry
+`sonoff-zbbridge-pr2-matter`, marked experimental (`"edition": "matter"`).
+
+- **New install:** the web flasher's entry "SONOFF Zigbee Bridge Pro Gen2
+  … with the Matter bridge (experimental: Matter, test certificates; HA
+  needs test-net DCL)", as zrh-pr2's ([sonoff-zbbridge-pr2.md](sonoff-zbbridge-pr2.md):
+  the backups first, then the full image with an erase).
+- **From zrh-pr2:** upload `zrh-pr2-matter-<version>-app.bin` in the hub's
+  web UI (Settings › Firmware: "Upload firmware file", Update; the updater installs it).
+  Wi-Fi, the API token, the Zigbee network and the devices stay. Then
+  Settings › Matter shows the setup code.
+- **Back to zrh-pr2:** remove the hub from every Matter controller (or
+  Settings › Matter › Reset Matter), then upload `zrh-pr2-<version>-app.bin`
+  the same way. The bridge's NVS data (`matter/*`, `matter_stack`) stays
+  unused; a later zrh-pr2-matter finds its setup code again.
+
+**Either way, wait until the new image is the last good release**
+before uploading anything else: Settings › Firmware shows it under "Last
+good" (its version and board id, e.g. `0.6.0
+(sonoff-zbbridge-pr2-matter)`; `firmware/status` `last_good`,
+`last_good_board`) once it has confirmed itself, about a minute after it
+started healthy (the "Rollback" row's trial gone). Until then the
+updater's recovery (a failed trial, quick resets, crashes) puts the
+previous channel's last good release back.
+
+**Its own update channel.** The hub's update check (Settings ›
+Firmware, `firmware/status`) and Home Assistant's update entity look up
+the running image's board id (`firmware/status` `board`) in the release
+manifest, and the updater installs the release of the board id it was
+asked for or last ran (`sb/good`). zrh-pr2-matter reports
+`sonoff-zbbridge-pr2-matter`, zrh-pr2 `sonoff-zbbridge-pr2`: a zrh-pr2 hub
+is never offered zrh-pr2-matter, and zrh-pr2-matter is offered only newer
+zrh-pr2-matter releases, never zrh-pr2. Switching is always the explicit
+upload above (or a USB install); the PR2's updater takes either image
+(`zrh-pr2-` images). Only the zrh-pr2-matter image carries the Matter
+bridge: `tools/release-images.py` refuses a release whose other ELFs
+contain it, or whose zrh-pr2-matter ELF lacks it.
+
+## Controllers
+
+The bridge is commissioned on the network with the setup code (manual
+code or QR code: Settings › Matter, console `matter`); the hub opens its
+commissioning window at start while no controller has it, and for 15 min
+after "Open pairing". Because of the test attestation:
+
+- **Home Assistant** (Matter integration with the Matter Server app,
+  called an add-on before Home Assistant 2026.2): first turn on its
+  test-net DCL option: Settings › Apps › Matter Server › Configuration,
+  option `enable_test_net_dcl` on, Save, then restart the app (not Home
+  Assistant). Without it commissioning fails with "This device uses a
+  test/development certificate". Then Settings › Devices & services › Add
+  integration › Matter › "No, it's new" and the setup code (or the
+  companion app's QR scan). A Matter Server run outside the app needs
+  its own test-net DCL setting. This is the controller the bridge was
+  tested with ([On the board](#on-the-board)).
+- **Apple Home:** the QR code or setup code in the Home app; iOS warns
+  "Uncertified Accessory" and continues with "Add Anyway". Not tried in
+  this lab.
+- **Google Home:** a project in the Google Home Developer Console
+  (console.home.google.com) with a Matter integration for vendor 0xFFF1
+  and product 0x8001, in the Google account the phone's Google Home app
+  uses; without it Google Home refuses the test device. Not tried in this
+  lab.
+
+Several controllers can share the bridge (Matter multi-admin): "Open
+pairing" in Settings › Matter, then commission from the next controller.
 
 ## Why rs-matter
 
@@ -339,10 +416,10 @@ parent of unknown IEEE address).
 
 ## Limitations, open questions
 
-- Test attestation only; DCL test VID/PID (0xFFF1/0x8001). Home
-  Assistant's Matter Server refuses test certificates unless its
-  "test-net DCL" option is on ("This device uses a test/development
-  certificate").
+- Test attestation only, no certification planned; DCL test VID/PID
+  (0xFFF1/0x8001). Home Assistant's Matter Server refuses test
+  certificates unless its "test-net DCL" option is on ("This device uses
+  a test/development certificate"); see [Controllers](#controllers).
 - The H2 UART lost a few bytes (RX FIFO overflows) around Matter's
   start-up and CASE at 460 800 baud without flow control; none with the
   PR2's RTS/CTS at 2 Mbaud.

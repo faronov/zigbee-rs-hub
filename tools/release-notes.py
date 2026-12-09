@@ -71,11 +71,12 @@ def changelog_section(text: str, version: str) -> str | None:
     return None
 
 
-# Board ids of the release manifest (tools/release-images.py LITE, ZBBP, GW90, PR2).
+# Board ids of the release manifest (tools/release-images.py LITE, ZBBP, GW90, PR2, PR2_MATTER).
 HMG01_IDS = ("hmg01-plus", "hmg01-plus-znp")
 ZBBP_ID = "zbbridge-pro"
 GW90_ID = "avatto-gw90"
 PR2_ID = "sonoff-zbbridge-pr2"
+PR2_MATTER_ID = "sonoff-zbbridge-pr2-matter"
 
 
 def install_notes(m: dict) -> list[str]:
@@ -113,7 +114,7 @@ def install_notes(m: dict) -> list[str]:
                    "S3FH4R2) or none. A wrong choice boots without PSRAM.")
         out.append("From a release before 0.5.0 (another table): back the network up (Settings › Backup), install the "
                    "merged image (erases), set Wi-Fi again and restore the backup. Between safeboot releases, the "
-                   "hub updates itself (Settings › Hub firmware), or over USB keeping `nvs` and `hubdata` (4 MB; on "
+                   "hub updates itself (Settings › Firmware), or over USB keeping `nvs` and `hubdata` (4 MB; on "
                    "8 MB the offsets are 0xF000, 0x20000 and 0x120000):")
         out.append("```\nesptool --chip esp32s3 --port <PORT> write-flash 0x0 <...-bootloader.bin> 0x8000 "
                    "<...-partition-table.bin> 0xE000 <...-otadata.bin> 0x10000 <zrh-safeboot-...-4mb.bin> 0xE0000 "
@@ -178,7 +179,7 @@ def install_notes(m: dict) -> list[str]:
         out.append("\nShared parts: " + ", ".join(f"`{f['name']}` (0x{f['offset']:X})" for f in shared) + ".")
         if "safeboot" in lite[0]["files"]:
             out.append("The full image holds the safeboot layout with its updater: after the USB install the hub "
-                       "updates through it (the web UI's Settings › Hub firmware, Home Assistant's update entity), "
+                       "updates through it (the web UI's Settings › Firmware, Home Assistant's update entity), "
                        "keeping its settings and data.")
         out.append("```\n"
                    "esptool --chip esp32 -p <PORT> -b 460800 read-flash 0 ALL hmg01-esp32-a.bin   # keep it private\n"
@@ -242,6 +243,25 @@ def install_notes(m: dict) -> list[str]:
                    "esptool --chip esp32s3 -p <PORT> erase-flash\n"
                    f"esptool --chip esp32s3 -p <PORT> -b 921600 write-flash 0x0 {files['full']['name']}\n"
                    "```")
+    for b in (b for b in m["boards"] if b["id"] == PR2_MATTER_ID):
+        doc = f"https://github.com/{m['repository']}/blob/{m['tag']}/docs/matter-bridge.md"
+        files = b["files"]
+        out.append("\n## SONOFF ZBBridge-PR2 with the Matter bridge (experimental, opt-in)\n")
+        out.append(f"`{b['firmware']}`: zrh-pr2 with the Matter bridge ([docs/matter-bridge.md]({doc})), the hub's "
+                   "Zigbee devices as bridged devices in Matter controllers over Wi-Fi, commissioned on the network "
+                   "with the setup code (Settings › Matter). **Matter test certificates** (development attestation, "
+                   "vendor 0xFFF1): not certified, for trying out only. Home Assistant: turn on the Matter Server "
+                   "app's test-net DCL option first (Settings › Apps › Matter Server › Configuration: "
+                   "`enable_test_net_dcl`); Apple Home warns about an uncertified accessory; "
+                   "Google Home needs the test vendor and product in a Google Home Developer Console project.\n")
+        out.append("Its own update channel: a hub running it is offered `zrh-pr2-matter` releases only, a zrh-pr2 "
+                   "hub never is. Switch either way by uploading the other image's app file (Settings › "
+                   f"Firmware; Wi-Fi, the network and the devices stay): `{files['app']['name']}`, then wait until "
+                   "Settings › Firmware shows it as *Last good* (version and board id, about a minute after it "
+                   "started healthy) before uploading anything else: until then the updater's recovery puts the "
+                   "previous channel's last good release back. A new install: "
+                   f"the full image `{files['full']['name']}` as zrh-pr2's above (the same bootloader, table, "
+                   "otadata and updater).")
     for f in m.get("extra_files", []):
         out.append(f"\n`{f['name']}`: {f['role']}.")
     v = m["version"]
