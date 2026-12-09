@@ -572,11 +572,26 @@ enum Input {
     Shutdown,
 }
 
+/// Where a call's result goes, and whom to wake once it is there.
+struct Reply {
+    tx: SyncSender<Result<Outcome, Error>>,
+    bell: Option<Bell>,
+}
+
+impl Reply {
+    fn send(self, r: Result<Outcome, Error>) {
+        let _ = self.tx.send(r);
+        if let Some(ring) = self.bell {
+            ring();
+        }
+    }
+}
+
 struct Call {
     msg_id: u16,
     payload: Vec<u8>,
     opts: CallOpts,
-    reply: SyncSender<Result<Outcome, Error>>,
+    reply: Reply,
     tid: SyncSender<u16>,
     accepted: Arc<AtomicBool>,
 }
@@ -736,7 +751,18 @@ impl Client {
 
     /// Start a request; returns at once. `payload` is the encoded body.
     pub fn start(&self, msg_id: u16, payload: Vec<u8>, opts: CallOpts) -> Result<Ticket, Error> {
-        let (reply, rx) = mpsc::sync_channel(1);
+        self.start_with(msg_id, payload, opts, None)
+    }
+
+    /// [`start`](Self::start), ringing `bell` once the outcome is there
+    /// (on the driver's thread): a loop that polls its tickets
+    /// ([`Ticket::try_wait`]) sleeps until then instead of polling.
+    pub fn start_rung(&self, msg_id: u16, payload: Vec<u8>, opts: CallOpts, bell: Bell) -> Result<Ticket, Error> {
+        self.start_with(msg_id, payload, opts, Some(bell))
+    }
+
+    fn start_with(&self, msg_id: u16, payload: Vec<u8>, opts: CallOpts, bell: Option<Bell>) -> Result<Ticket, Error> {
+        let (tx, rx) = mpsc::sync_channel(1);
         let (tid_tx, tid_rx) = mpsc::sync_channel(1);
         let accepted = Arc::new(AtomicBool::new(false));
         self.input
@@ -744,7 +770,7 @@ impl Client {
                 msg_id,
                 payload,
                 opts,
-                reply,
+                reply: Reply { tx, bell },
                 tid: tid_tx,
                 accepted: accepted.clone(),
             })))
@@ -1102,7 +1128,7 @@ struct Pending {
     in_doubt: bool,
     retry: bool,
     reply_msg: Option<Message>,
-    reply: Option<SyncSender<Result<Outcome, Error>>>,
+    reply: Option<Reply>,
     accepted: Option<Arc<AtomicBool>>,
 }
 
@@ -1741,7 +1767,7 @@ impl<T: PortTx> Driver<T> {
             l.wire_max_us = l.wire_max_us.max(wire);
         }
         if let Some(reply) = p.reply {
-            let _ = reply.send(Ok(Outcome {
+            reply.send(Ok(Outcome {
                 reply: m,
                 confirm: None,
             }));
@@ -1759,7 +1785,7 @@ impl<T: PortTx> Driver<T> {
         if let Some(tid) = hit {
             let p = self.pending.remove(&tid).unwrap();
             if let (Some(reply), Some(msg)) = (p.reply, p.reply_msg) {
-                let _ = reply.send(Ok(Outcome {
+                reply.send(Ok(Outcome {
                     reply: msg,
                     confirm: Some(m.clone()),
                 }));
@@ -1988,14 +2014,12 @@ impl<T: PortTx> Driver<T> {
     fn submit(&mut self, call: Call) {
         let Some(endpoint) = msg::home_endpoint(call.msg_id) else {
             let _ = call.tid.send(0);
-            let _ = call
-                .reply
-                .send(Err(Error::Status(Status::UnsupportedCommand)));
+            call.reply.send(Err(Error::Status(Status::UnsupportedCommand)));
             return;
         };
         if call.payload.len() > msg::MAX_MESSAGE_PAYLOAD {
             let _ = call.tid.send(0);
-            let _ = call.reply.send(Err(Error::Status(Status::TooLarge)));
+            call.reply.send(Err(Error::Status(Status::TooLarge)));
             return;
         }
         let tid = self.alloc_tid();
@@ -2071,7 +2095,7 @@ impl<T: PortTx> Driver<T> {
         if let Some(p) = self.pending.remove(&tid)
             && let Some(reply) = p.reply
         {
-            let _ = reply.send(Err(error));
+            reply.send(Err(error));
         }
         self.held.retain(|t| *t != tid);
     }

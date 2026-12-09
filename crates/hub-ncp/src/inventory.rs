@@ -12,7 +12,7 @@ use zigbee_zrhp::msg::ids;
 use zigbee_zrhp::msg::tables::{TblRead, TblReadRsp};
 use zigbee_zrhp::records::{Record, device_flags, record_type};
 
-use crate::driver::{CallOpts, Client, Error};
+use crate::driver::{CallOpts, Client, Error, Message, encode_body};
 use crate::lifecycle::Hub;
 use crate::store::state::device_flags as store_flags;
 
@@ -81,63 +81,120 @@ fn supported<T>(r: Result<T, Error>, id: u16, out: &mut Inventory) -> Result<Opt
     }
 }
 
+/// The NCP's three sources, read one request at a time: the caller sends
+/// [`request`](Self::request) and hands its outcome to
+/// [`answer`](Self::answer) until there is none left ([`read`] blocking on
+/// each answer, the coordinator's pump polling a ticket).
+pub struct Reader {
+    out: Inventory,
+    map: VecMap<[u8; 8], NcpDevice>,
+    stage: Stage,
+    /// Pages read of the current source.
+    pages: usize,
+}
+
+#[derive(Clone, Copy)]
+enum Stage {
+    Table { cursor: u16 },
+    Children { start: u8 },
+    Neighbors { start: u8 },
+    Done,
+}
+
+impl Default for Reader {
+    fn default() -> Self {
+        Self { out: Inventory::default(), map: VecMap::new(), stage: Stage::Table { cursor: 0 }, pages: 0 }
+    }
+}
+
+impl Reader {
+    /// The next request (message ID, payload), `None` once every source is
+    /// read.
+    pub fn request(&self) -> Option<(u16, Vec<u8>)> {
+        let r = match self.stage {
+            Stage::Table { cursor } => (ids::TBL_READ, encode_body(&TblRead { table: record_type::DEVICE, cursor, max: 16 })),
+            Stage::Children { start } => (ids::DIAG_GET_CHILDREN, encode_body(&DiagGetChildren { start })),
+            Stage::Neighbors { start } => (ids::DIAG_GET_NEIGHBORS, encode_body(&DiagGetNeighbors { start })),
+            Stage::Done => return None,
+        };
+        // These bodies always encode.
+        Some((r.0, r.1.ok()?))
+    }
+
+    /// The outcome of the last [`request`](Self::request): a link failure
+    /// or an undecodable answer ends the read with that error.
+    pub fn answer(&mut self, r: Result<Message, Error>) -> Result<(), Error> {
+        let (id, next) = match self.stage {
+            Stage::Table { .. } => (ids::TBL_READ, Stage::Children { start: 0 }),
+            Stage::Children { .. } => (ids::DIAG_GET_CHILDREN, Stage::Neighbors { start: 0 }),
+            Stage::Neighbors { .. } => (ids::DIAG_GET_NEIGHBORS, Stage::Done),
+            Stage::Done => return Ok(()),
+        };
+        let Some(rsp) = supported(r, id, &mut self.out)? else {
+            self.next_source(next);
+            return Ok(());
+        };
+        let more = match self.stage {
+            Stage::Table { .. } => {
+                let body: TblReadRsp = rsp.body()?;
+                for e in body.entries.iter() {
+                    if let Record::Device(d) = e.record {
+                        let nwk = if d.flags & device_flags::NWK_VALID != 0 { d.nwk } else { NO_NWK };
+                        let dev = add(&mut self.map, d.ieee.0, nwk, source::TABLE);
+                        if let Some(c) = d.child {
+                            dev.capability = Some(c.capability);
+                        }
+                    }
+                }
+                (body.next_cursor != 0xFFFF && !body.entries.is_empty()).then_some(Stage::Table { cursor: body.next_cursor })
+            }
+            Stage::Children { start } => {
+                let body: DiagGetChildrenRsp = rsp.body()?;
+                let n = body.entries.len();
+                for c in body.entries.iter() {
+                    add(&mut self.map, c.ieee.0, c.nwk, source::CHILD).capability = Some(c.capability);
+                }
+                let start = start.saturating_add(n as u8);
+                (n != 0 && start < body.total).then_some(Stage::Children { start })
+            }
+            Stage::Neighbors { start } => {
+                let body: DiagGetNeighborsRsp = rsp.body()?;
+                let n = body.entries.len();
+                for nb in body.entries.iter().filter(|nb| nb.relationship != PREVIOUS_CHILD) {
+                    add(&mut self.map, nb.ieee.0, nb.nwk, source::NEIGHBOR).device_type = Some(nb.device_type);
+                }
+                let start = start.saturating_add(n as u8);
+                (n != 0 && start < body.total).then_some(Stage::Neighbors { start })
+            }
+            Stage::Done => None,
+        };
+        self.pages += 1;
+        match more {
+            Some(stage) if self.pages < MAX_PAGES => self.stage = stage,
+            _ => self.next_source(next),
+        }
+        Ok(())
+    }
+
+    fn next_source(&mut self, next: Stage) {
+        self.stage = next;
+        self.pages = 0;
+    }
+
+    /// The NCP's devices read.
+    pub fn finish(mut self) -> Inventory {
+        self.out.devices = self.map.into_values().collect();
+        self.out
+    }
+}
+
 /// Reads the three NCP sources.
 pub fn read(client: &Client, opts: CallOpts) -> Result<Inventory, Error> {
-    let mut out = Inventory::default();
-    let mut map = VecMap::new();
-
-    let mut cursor = 0u16;
-    for _ in 0..MAX_PAGES {
-        let req = TblRead { table: record_type::DEVICE, cursor, max: 16 };
-        let Some(rsp) = supported(client.call(&req, opts), ids::TBL_READ, &mut out)? else { break };
-        let body: TblReadRsp = rsp.body()?;
-        for e in body.entries.iter() {
-            if let Record::Device(d) = e.record {
-                let nwk = if d.flags & device_flags::NWK_VALID != 0 { d.nwk } else { NO_NWK };
-                let dev = add(&mut map, d.ieee.0, nwk, source::TABLE);
-                if let Some(c) = d.child {
-                    dev.capability = Some(c.capability);
-                }
-            }
-        }
-        if body.next_cursor == 0xFFFF || body.entries.is_empty() {
-            break;
-        }
-        cursor = body.next_cursor;
+    let mut reader = Reader::default();
+    while let Some((id, payload)) = reader.request() {
+        reader.answer(client.call_raw(id, &payload, opts).map(|o| o.reply))?;
     }
-
-    let mut start = 0u8;
-    for _ in 0..MAX_PAGES {
-        let r = client.call(&DiagGetChildren { start }, opts);
-        let Some(rsp) = supported(r, ids::DIAG_GET_CHILDREN, &mut out)? else { break };
-        let body: DiagGetChildrenRsp = rsp.body()?;
-        let n = body.entries.len();
-        for c in body.entries.iter() {
-            add(&mut map, c.ieee.0, c.nwk, source::CHILD).capability = Some(c.capability);
-        }
-        start = start.saturating_add(n as u8);
-        if n == 0 || start >= body.total {
-            break;
-        }
-    }
-
-    let mut start = 0u8;
-    for _ in 0..MAX_PAGES {
-        let r = client.call(&DiagGetNeighbors { start }, opts);
-        let Some(rsp) = supported(r, ids::DIAG_GET_NEIGHBORS, &mut out)? else { break };
-        let body: DiagGetNeighborsRsp = rsp.body()?;
-        let n = body.entries.len();
-        for nb in body.entries.iter().filter(|nb| nb.relationship != PREVIOUS_CHILD) {
-            add(&mut map, nb.ieee.0, nb.nwk, source::NEIGHBOR).device_type = Some(nb.device_type);
-        }
-        start = start.saturating_add(n as u8);
-        if n == 0 || start >= body.total {
-            break;
-        }
-    }
-
-    out.devices = map.into_values().collect();
-    Ok(out)
+    Ok(reader.finish())
 }
 
 impl Hub {
@@ -145,8 +202,12 @@ impl Hub {
     /// coordinator and devices without a usable IEEE address. Sources the
     /// NCP does not implement are listed in [`Inventory::unsupported`].
     pub fn ncp_devices(&self) -> Result<Inventory, Error> {
-        let opts = CallOpts::timeout(Duration::from_secs(5));
-        let mut inv = read(self.client(), opts)?;
+        Ok(self.inventory_finish(read(self.client(), inventory_opts())?))
+    }
+
+    /// The NCP's devices ([`Reader::finish`]) with the store's, the
+    /// coordinator and devices without a usable address left out.
+    pub(crate) fn inventory_finish(&self, mut inv: Inventory) -> Inventory {
         // Inserted, not collected: collecting sorts with code of its own.
         let mut map: VecMap<[u8; 8], NcpDevice> = VecMap::new();
         for d in inv.devices.drain(..) {
@@ -161,6 +222,11 @@ impl Hub {
             .into_values()
             .filter(|d| Some(d.ieee) != own && d.ieee != [0; 8] && d.ieee != [0xFF; 8])
             .collect();
-        Ok(inv)
+        inv
     }
+}
+
+/// The options of the inventory's requests.
+pub(crate) fn inventory_opts() -> CallOpts {
+    CallOpts::timeout(Duration::from_secs(5))
 }

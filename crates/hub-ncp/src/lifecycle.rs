@@ -971,16 +971,8 @@ impl Hub {
     }
 
     fn send_endpoint(&self, ep: &EndpointRecord, during_resume: bool) -> Result<(), Error> {
-        let body = NwkAddEndpoint {
-            ep: ep.ep,
-            profile: ep.profile,
-            device_id: ep.device_id,
-            version: ep.version,
-            in_clusters: List::new(&ep.in_clusters),
-            out_clusters: List::new(&ep.out_clusters),
-        };
-        let opts = CallOpts { during_resume, ..CallOpts::timeout(Duration::from_secs(5)) };
-        self.inner.client.call(&body, opts).map(|_| ())
+        let opts = CallOpts { during_resume, ..endpoint_opts() };
+        self.inner.client.call_raw(NwkAddEndpoint::ID, &endpoint_request(ep)?, opts).map(|_| ())
     }
 
     fn check_firmware(&self, may_confirm: bool) -> Result<(), Error> {
@@ -1413,19 +1405,31 @@ impl Hub {
     /// would open joining to every device): without it nothing is sent
     /// and the answer is `UNSUPPORTED_COMMAND`.
     pub fn permit_join_with(&self, secs: u8, target: Option<u16>, codes_only: bool) -> Result<(), Error> {
+        let (payload, only) = self.permit_join_request(secs, target, codes_only)?;
+        self.inner.client.call_raw(NwkPermitJoin::ID, &payload, CallOpts::default())?;
+        self.permit_join_applied(secs, target, only);
+        Ok(())
+    }
+
+    /// The `NWK_PERMIT_JOIN` payload of [`permit_join_with`](Self::permit_join_with)
+    /// and whether it opens to install codes only.
+    pub(crate) fn permit_join_request(&self, secs: u8, target: Option<u16>, codes_only: bool) -> Result<(Vec<u8>, bool), Error> {
         let only = codes_only && secs > 0;
         if only && !self.ncp_has(INSTALL_KEYS) {
             return Err(Error::Status(Status::UnsupportedCommand));
         }
         let body = NwkPermitJoin { duration_s: secs, target: target.unwrap_or(0xFFFC), flags: permit_flags(only) };
-        self.inner.client.call(&body, CallOpts::default())?;
+        Ok((driver::encode_body(&body)?, only))
+    }
+
+    /// The NCP accepted the [`permit_join_request`](Self::permit_join_request).
+    pub(crate) fn permit_join_applied(&self, secs: u8, target: Option<u16>, only: bool) {
         // The trust center's policy is the last accepted request's.
         self.set_window_only(only);
         if target.is_none() {
             *self.inner.permit_until.lock().unwrap() =
                 (secs > 0).then(|| Instant::now() + Duration::from_secs(secs.into()));
         }
-        Ok(())
     }
 
     /// `NWK_GROUP_MEMBERSHIP` (`op` 1 add, 2 remove, 3 clear) of a host
@@ -1453,20 +1457,22 @@ impl Hub {
     /// status of either request is logged, not an error: a link failure
     /// is.
     pub fn purge_device(&self, nwk: u16, ieee: [u8; 8]) -> Result<(), Error> {
-        let tolerated = |what: &str, r: Result<(), Error>| match r {
-            Ok(()) => Ok(()),
-            Err(Error::Status(s)) => {
-                if !matches!(s, Status::UnsupportedCommand | Status::NotFound) {
-                    warn!("hub: {what} of {ieee:02X?}: {s:?}");
-                }
-                Ok(())
-            }
-            Err(e) => Err(e),
-        };
+        for (msg_id, payload) in self.purge_requests(nwk, ieee)? {
+            purge_tolerated(msg_id, &ieee, self.inner.client.call_raw(msg_id, &payload, CallOpts::default()).map(|_| ()))?;
+        }
+        Ok(())
+    }
+
+    /// [`purge_device`](Self::purge_device): the store's record goes, then
+    /// these requests, in order, each [`purge_tolerated`].
+    pub(crate) fn purge_requests(&self, nwk: u16, ieee: [u8; 8]) -> Result<[(u16, Vec<u8>); 2], Error> {
         self.commit(Change::DeviceDel(ieee));
-        tolerated("NWK_REMOVE_DEVICE", self.remove_device(nwk, ieee, 0x04))?;
-        let body = TblInvalidate { table: record_type::DEVICE, key: TableKey::Ieee(zigbee_zrhp::types::Ieee(ieee)) };
-        tolerated("TBL_INVALIDATE", self.inner.client.call(&body, CallOpts::default()).map(|_| ()))
+        let remove = zigbee_zrhp::msg::network::NwkRemoveDevice { nwk, ieee: zigbee_zrhp::types::Ieee(ieee), flags: 0x04 };
+        let invalidate = TblInvalidate { table: record_type::DEVICE, key: TableKey::Ieee(zigbee_zrhp::types::Ieee(ieee)) };
+        Ok([
+            (zigbee_zrhp::msg::network::NwkRemoveDevice::ID, driver::encode_body(&remove)?),
+            (TblInvalidate::ID, driver::encode_body(&invalidate)?),
+        ])
     }
 
     /// PTA coexistence (`coex_enable`, spec 11.5 / decision N7): the hub
@@ -1498,8 +1504,14 @@ impl Hub {
     /// Register a host endpoint now and on every resume.
     pub fn add_endpoint(&self, ep: EndpointRecord) -> Result<(), Error> {
         self.send_endpoint(&ep, false)?;
-        self.commit(Change::Endpoint(ep));
+        self.endpoint_added(ep);
         Ok(())
+    }
+
+    /// The NCP took an endpoint ([`endpoint_request`]): replayed on every
+    /// resume from now on.
+    pub(crate) fn endpoint_added(&self, ep: EndpointRecord) {
+        self.commit(Change::Endpoint(ep));
     }
 
     /// `APS_DATA_REQUEST` and its `EVT_APS_DATA_CONFIRM`.
@@ -1618,5 +1630,40 @@ impl hub_store::KvStore for Hub {
     }
     fn stats(&self) -> JournalStats {
         self.inner.status.lock().unwrap().journal
+    }
+}
+
+
+/// The `NWK_ADD_ENDPOINT` payload of a host endpoint.
+pub(crate) fn endpoint_request(ep: &EndpointRecord) -> Result<Vec<u8>, Error> {
+    driver::encode_body(&NwkAddEndpoint {
+        ep: ep.ep,
+        profile: ep.profile,
+        device_id: ep.device_id,
+        version: ep.version,
+        in_clusters: List::new(&ep.in_clusters),
+        out_clusters: List::new(&ep.out_clusters),
+    })
+}
+
+/// The options of an endpoint's registration.
+pub(crate) fn endpoint_opts() -> CallOpts {
+    CallOpts::timeout(Duration::from_secs(5))
+}
+
+/// A [`Hub::purge_device`] request's outcome: a status is logged, not an
+/// error (the NCP may not implement it, or not know the device); a link
+/// failure is.
+pub(crate) fn purge_tolerated(msg_id: u16, ieee: &[u8; 8], r: Result<(), Error>) -> Result<(), Error> {
+    match r {
+        Ok(()) => Ok(()),
+        Err(Error::Status(s)) => {
+            if !matches!(s, Status::UnsupportedCommand | Status::NotFound) {
+                let what = if msg_id == TblInvalidate::ID { "TBL_INVALIDATE" } else { "NWK_REMOVE_DEVICE" };
+                warn!("hub: {what} of {ieee:02X?}: {s:?}");
+            }
+            Ok(())
+        }
+        Err(e) => Err(e),
     }
 }
