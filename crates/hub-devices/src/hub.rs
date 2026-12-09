@@ -2524,6 +2524,9 @@ impl<T: ZigbeeTransport> Hub<T> {
                 return;
             }
             (FrameType::Cluster, cmd) => {
+                if h.direction == Direction::ServerToClient {
+                    self.cluster_response(id, ind.cluster, h.tsn, cmd, &frame.payload, now);
+                }
                 let handled = match ind.cluster {
                     cl::TUYA => {
                         needs_default_rsp = false;
@@ -2813,6 +2816,36 @@ impl<T: ZigbeeTransport> Hub<T> {
             self.pending.insert((false, tsn), p);
             None
         }
+    }
+
+    /// A cluster-specific response to one of the hub's commands (a lock's
+    /// Lock Door Response, which comes instead of a Default Response) ends
+    /// it as a Default Response would. Tuya's answers have their own flow.
+    fn cluster_response(
+        &mut self,
+        id: &str,
+        cluster: u16,
+        tsn: u8,
+        cmd: u8,
+        p: &[u8],
+        now: Millis,
+    ) {
+        let answers = cluster != cl::TUYA
+            && self.pending.get(&(false, tsn)).is_some_and(|q| {
+                q.device == id
+                    && q.req.cluster == cluster
+                    && matches!(q.purpose, Purpose::Command(_))
+            });
+        if !answers {
+            return;
+        }
+        // The door lock's responses to Lock, Unlock, Toggle and Unlock with
+        // Timeout are a status.
+        let st = match (cluster, cmd) {
+            (cl::DOOR_LOCK, 0x00..=0x03) => p.first().map_or(Status::SUCCESS, |s| Status(*s)),
+            _ => Status::SUCCESS,
+        };
+        self.complete_tsn(id, tsn, st, now);
     }
 
     fn complete_tsn(&mut self, id: &str, tsn: u8, st: Status, now: Millis) {

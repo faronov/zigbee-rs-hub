@@ -491,6 +491,11 @@ impl SimDevice {
                     let mut r = rsp(FrameType::Cluster, cmd, p);
                     r.header.disable_default_response = true;
                     Some(r)
+                } else if req.cluster == 0x0101 && cmd <= 0x03 {
+                    // Lock, Unlock, Toggle, Unlock with Timeout: a lock
+                    // answers with their response (its status), no Default
+                    // Response.
+                    Some(rsp(FrameType::Cluster, cmd, vec![self.cmd_status.0]))
                 } else {
                     if req.cluster == 0x0006 && cmd <= 0x02 {
                         let cur = matches!(

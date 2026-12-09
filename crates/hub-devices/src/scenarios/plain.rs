@@ -1203,10 +1203,16 @@ fn generic_cover_lock_thermostat_and_polling() {
     let lock = format!("{id}:2:lock");
     assert_eq!(state(&hub, &lock), "locked");
     sim.log.clear();
-    hub.entity_command(&lock, "unlock", &json!({}), T0 + 2000)
+    let ack = hub
+        .entity_command(&lock, "unlock", &json!({}), T0 + 2000)
         .unwrap();
     sim.run(&mut hub, T0 + 2000);
     assert_eq!(&sim.aps()[0].payload[2..], &[0x01, 0x00]);
+    // Its Unlock Door Response (no Default Response) ends the command.
+    assert_eq!(
+        result_of(&hub.drain_events(), ack.ticket),
+        Some(Ok("ok".into()))
+    );
     assert!(keys(&hub, id).contains(&"2:lock_event".to_string()));
     // Thermostat: hvac modes from ControlSequenceOfOperation, limits.
     let th = format!("{id}:3:thermostat");
