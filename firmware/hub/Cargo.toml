@@ -135,10 +135,11 @@ board-pr2 = ["tbr-bridge/board-pr2"]
 # The Matter bridge (docs/matter-bridge.md, crates/hub-matter): the hub's
 # devices as bridged endpoints of a Matter Aggregator over its Wi-Fi,
 # commissioned on the network with the setup code (console, web UI). Test
-# attestation (VID 0xFFF1): development only. The PR2's images with PSRAM
-# only (the stack and its state are on the heap): `tools/build-hub-firmware.sh
+# attestation (VID 0xFFF1): not certified. The PR2's images with PSRAM only
+# (the stack and its state are on the heap): `tools/build-hub-firmware.sh
 # --layout pr2-matter` (firmware/hub/sdkconfig.matter: IPv6, which Matter
-# needs).
+# needs), released as the experimental `zrh-pr2-matter` (its own board id
+# and update channel, tools/release-images.py `PR2_MATTER`).
 matter-bridge = [
     "app",
     "board-pr2",

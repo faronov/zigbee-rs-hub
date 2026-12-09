@@ -434,7 +434,10 @@ updater is the S3's (`src/board/s3.rs`) with the feature `board-pr2`
 (`tools/build-hub-firmware.sh --layout safeboot-pr2`, its own target dir
 `target-safeboot-pr2/`, released as `zrh-safeboot-<version>-pr2.bin`):
 `zrh-pr2-` images for 16 MB built for octal PSRAM only, the board id
-`sonoff-zbbridge-pr2`; the Thread BR board's updater installs `tbr-hub-`
+`sonoff-zbbridge-pr2` (or, for the experimental `zrh-pr2-matter`, which
+it takes too, `sonoff-zbbridge-pr2-matter`: the board id the hub asked
+for or last ran, so each image updates within its own channel); the
+Thread BR board's updater installs `tbr-hub-`
 images only, so neither takes the other's (their UART pins differ). The
 hub maps the catalog's 1 920 KiB of its 8 MiB `hubdata`; the OTA image store
 after it is read through `esp_partition`. No `coredump` partition: the image

@@ -163,7 +163,7 @@ pub trait RequestHook: Send {
 /// `invalid_format`.
 const OPTIONAL_SERVICES: &[(&str, &str)] = &[
     ("mqtt/", "the MQTT bridge is not enabled in this firmware build"),
-    ("matter/", "the Matter bridge is not in this firmware build (the ZBBridge-PR2's development image zrh-pr2 with matter-bridge)"),
+    ("matter/", "the Matter bridge is not in this firmware build (the ZBBridge-PR2's experimental image zrh-pr2-matter has it)"),
     (
         "firmware/",
         "this hub cannot update its own firmware: that needs two app slots (the Thread BR board's 8 MB layout, the SONOFF Dongle \

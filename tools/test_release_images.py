@@ -484,6 +484,54 @@ class Pr2ImageTests(unittest.TestCase):
     def test_its_elf_is_scanned_for_s32c1i(self):
         listed = release_images.hub_elfs(False, False, pr2_target=release_images.PR2_TARGET)
         self.assertEqual(listed, [("esp32s3", release_images.ROOT / "target-pr2/xtensa-esp32s3-espidf/release/tbr-hub")])
+        listed = release_images.hub_elfs(False, False, pr2_target=release_images.PR2_TARGET,
+                                         pr2_matter_target=release_images.PR2_MATTER_TARGET)
+        self.assertEqual(listed[1], ("esp32s3", release_images.ROOT / "target-pr2-matter/xtensa-esp32s3-espidf/release/tbr-hub"))
+
+
+class Pr2MatterImageTests(unittest.TestCase):
+    def test_sdkconfig_is_zrh_pr2s_with_ipv6(self):
+        good = Pr2ImageTests.GOOD + "CONFIG_LWIP_IPV6=y\n"
+        release_images.check_pr2_matter_sdkconfig(good)
+        for bad in (Pr2ImageTests.GOOD, good.replace("MODE_OCT=y", "MODE_QUAD=y")):
+            with self.subTest(bad=bad), self.assertRaises(release_images.ReleaseError):
+                release_images.check_pr2_matter_sdkconfig(bad)
+
+    def test_its_build_check_wants_the_matter_bridge_on_zrh_pr2s_features(self):
+        spec = release_images.PR2_MATTER
+        self.assertEqual(sorted(spec["features"]), sorted(release_images.PR2["features"] + ["matter-bridge"]))
+        release_images.check_build(spec, list(spec["features"]), "octal", "none")
+        for spec, features in ((spec, release_images.PR2["features"]), (release_images.PR2, spec["features"])):
+            with self.subTest(board=spec["id"]), self.assertRaises(release_images.ReleaseError):
+                release_images.check_build(spec, list(features), "octal", "none")
+
+    def test_entry_is_its_own_channel_on_zrh_pr2s_parts(self):
+        app_off, _ = release_images.partitions(release_images.ROOT / release_images.PR2_CSV)[release_images.PR2_APP_PARTITION]
+        f = lambda name, off, size=4096: {"name": name, "size": size, "sha256": "0" * 64, "offset": off}
+        files = {"bootloader": f("zrh-pr2-0.6.0-bootloader.bin", 0, 20_000),
+                 "partition_table": f("zrh-pr2-0.6.0-partitions.bin", 0x8000, 3072),
+                 "otadata": f("zrh-pr2-0.6.0-otadata.bin", 0xE000, 0x2000),
+                 "safeboot": f("zrh-safeboot-0.1.1-pr2.bin", 0x10000, 811_000)}
+        plain = release_images.pr2_entry("0.6.0", f("zrh-pr2-0.6.0-full.bin", 0, 16 << 20), files,
+                                         f("zrh-pr2-0.6.0-app.bin", app_off, 3_231_000), "0.1.1")
+        e = release_images.pr2_entry("0.6.0", f("zrh-pr2-matter-0.6.0-full.bin", 0, 16 << 20), files,
+                                     f("zrh-pr2-matter-0.6.0-app.bin", app_off, 3_984_000), "0.1.1", matter=True)
+        self.assertEqual((e["id"], e["firmware"], e["app_version"], e["edition"]),
+                         ("sonoff-zbbridge-pr2-matter", "zrh-pr2-matter", "zrh-pr2-matter-0.6.0", "matter"))
+        self.assertNotIn("edition", plain)
+        self.assertIn("matter-bridge", e["features"])
+        self.assertIs(e["experimental"], True)
+        self.assertIn("(experimental: Matter, test certificates; HA needs test-net DCL)", e["title"])
+        for role in release_images.PR2_SHARED:
+            self.assertEqual(e["files"][role], plain["files"][role])
+        self.assertEqual((e["flash"], e["files"]["full"]["name"], e["files"]["app"]["name"]),
+                         (["full"], "zrh-pr2-matter-0.6.0-full.bin", "zrh-pr2-matter-0.6.0-app.bin"))
+        for key in ("chip", "chip_family", "layout", "psram", "flash_size", "web_install", "usb_erase", "radio"):
+            self.assertEqual(e[key], plain[key], key)
+        text = " ".join(e["install_steps"]) + e["note"] + e["hardware_status"]
+        for want in ("test-net DCL", "Add Anyway", "Google Home Developer Console", "0xFFF1", "own update channel",
+                     "upload the other image's app file", "not certified", "zrh-pr2-matter-0.6.0-full.bin"):
+            self.assertIn(want, text)
 
 
 class ElfTests(unittest.TestCase):
@@ -498,17 +546,26 @@ class ElfTests(unittest.TestCase):
             with self.assertRaises(release_images.ReleaseError):
                 release_images.check_elf("b", bytes(image), elf)
 
-    def test_no_released_elf_has_the_matter_bridge(self):
+    def test_the_matter_bridge_only_in_zrh_pr2_matter_and_all_of_it_there(self):
+        bridge = (b"_ZN7tbr_hub6matter13matter_thread17h0", b"_ZN10hub_matter2dm2Dm3new",
+                  b"_ZN19rs_matter_node_core11test_device")
         with tempfile.TemporaryDirectory() as tmp:
             elf = Path(tmp, "tbr-hub")
-            for symbols in (b"_ZN7tbr_hub6matter13matter_thread17h0", b"_ZN10hub_matter2dm2Dm3new",
-                            b"_ZN19rs_matter_node_core11test_device"):
-                elf.write_bytes(b"\x7fELF " + symbols)
-                image = bytearray(0x100)
-                image[release_images.APP_ELF_SHA256:release_images.APP_ELF_SHA256 + 32] = bytes.fromhex(
+
+            def image(body: bytes) -> bytes:
+                elf.write_bytes(b"\x7fELF " + body)
+                out = bytearray(0x100)
+                out[release_images.APP_ELF_SHA256:release_images.APP_ELF_SHA256 + 32] = bytes.fromhex(
                     release_images.sha256(elf))
-                with self.assertRaisesRegex(release_images.ReleaseError, "Matter bridge"):
-                    release_images.check_elf("zrh-pr2", bytes(image), elf)
+                return bytes(out)
+
+            for symbols in bridge:
+                with self.subTest(symbols=symbols), self.assertRaisesRegex(release_images.ReleaseError, "has the Matter bridge"):
+                    release_images.check_elf("zrh-pr2", image(symbols), elf)
+            for symbols in (b"", bridge[0], bridge[1] + bridge[2]):
+                with self.subTest(symbols=symbols), self.assertRaisesRegex(release_images.ReleaseError, "lacks the Matter bridge"):
+                    release_images.check_elf("zrh-pr2-matter", image(symbols), elf, matter=True)
+            release_images.check_elf("zrh-pr2-matter", image(b" ".join(bridge)), elf, matter=True)
 
     @unittest.skipUnless(shutil.which("zstd"), "zstd not installed")
     def test_elf_archive_holds_every_elf_and_their_sums_reproducibly(self):

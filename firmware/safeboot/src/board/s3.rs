@@ -1,6 +1,8 @@
 //! The Thread BR board's ESP32-S3; with the feature `board-pr2` the SONOFF
-//! ZBBridge-PR2's (`zrh-pr2-` images for 16 MB with octal PSRAM, board id
-//! `sonoff-zbbridge-pr2`). The updater drives none of either board's pins.
+//! ZBBridge-PR2's (`zrh-pr2-` images for 16 MB with octal PSRAM: zrh-pr2,
+//! board id `sonoff-zbbridge-pr2`, and the experimental zrh-pr2-matter,
+//! `sonoff-zbbridge-pr2-matter`). The updater drives none of either board's
+//! pins.
 
 use esp_idf_svc::eventloop::EspSystemEventLoop;
 use esp_idf_svc::hal::modem::Modem;
@@ -44,8 +46,9 @@ pub fn psram() -> Option<&'static str> {
 }
 
 /// The release manifest's board id of the hub's image here: `known` (the
-/// hub's request or last good release, e.g. a devtools edition), else from
-/// the flash size and the PSRAM.
+/// hub's request or last good release, e.g. a devtools edition or
+/// zrh-pr2-matter), else from the flash size and the PSRAM (on the PR2,
+/// zrh-pr2's).
 pub fn board(known: Option<&str>) -> String {
     if let Some(b) = known.filter(|b| !b.is_empty()) {
         return b.into();

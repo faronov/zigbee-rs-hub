@@ -19,15 +19,16 @@
 # `--layout safeboot-gw90` the AVATTO GW90-TI's (feature board-gw90), kept
 # as target-safeboot-gw90/xtensa-esp32-espidf/release/zrh-safeboot (build
 # both before safeboot-lite: all three leave their ELF in target-safeboot).
-# `--layout pr2-matter` (not in `all`) builds the same with the Matter bridge
-# (feature matter-bridge, firmware/hub/sdkconfig.matter: IPv6) into
-# target-pr2-matter/: a development image (test attestation), not released.
 # `--layout pr2` (not in `all`) builds `zrh-pr2` for the SONOFF ZBBridge-PR2
 # (tbr-hub with the feature board-pr2 and the 8 MB images' features, octal
 # PSRAM, firmware/hub/sdkconfig.pr2: its app version, 16 MB, no core dump
 # writer) into target-pr2/, `--layout safeboot-pr2` its updater (feature
 # board-pr2) into target-safeboot-pr2/ (its own target dir: the Thread BR
-# board's updater stays in target-safeboot/).
+# board's updater stays in target-safeboot/). `--layout pr2-matter` (not in
+# `all`) builds `zrh-pr2-matter`, the same with the Matter bridge (feature
+# matter-bridge, firmware/hub/sdkconfig.matter: IPv6, its app version), into
+# target-pr2-matter/: the PR2's experimental Matter image (test
+# certificates), released with zrh-pr2's updater.
 # One cargo target dir per PSRAM mode; the 8 MB
 # ELFs are kept as target-8mb[-devtools][-opi]/xtensa-esp32s3-espidf/release/tbr-hub,
 # where make-app-image.sh (TARGET_DIR) and release-images.py read them; the
