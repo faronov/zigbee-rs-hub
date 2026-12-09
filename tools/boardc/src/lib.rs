@@ -279,20 +279,22 @@ impl Defs {
             .layouts
             .get(id)
             .ok_or_else(|| format!("unknown layout {id:?}"))?;
-        Ok(match l.profile_layout.as_str() {
-            "Safeboot4" => hp::FlashLayout::Safeboot4,
-            "Safeboot8" => hp::FlashLayout::Safeboot8,
-            "DongleStock16" => hp::FlashLayout::DongleStock16,
-            "Gateway16" => hp::FlashLayout::Gateway16,
-            "Lite4" => hp::FlashLayout::Lite4,
-            "Safeboot16" => hp::FlashLayout::Safeboot16,
-            o => return Err(format!("layout {id:?}: unknown FlashLayout {o:?}")),
+        Ok(match l.profile_layout {
+            ProfileLayout::Safeboot4 => hp::FlashLayout::Safeboot4,
+            ProfileLayout::Safeboot8 => hp::FlashLayout::Safeboot8,
+            ProfileLayout::DongleStock16 => hp::FlashLayout::DongleStock16,
+            ProfileLayout::Gateway16 => hp::FlashLayout::Gateway16,
+            ProfileLayout::Lite4 => hp::FlashLayout::Lite4,
+            ProfileLayout::Safeboot16 => hp::FlashLayout::Safeboot16,
         })
     }
 
     /// Every finding over every definition, sorted (errors last).
     pub fn validate(&self) -> Vec<Finding> {
         let mut f = Vec::new();
+        for c in self.chips.values() {
+            check_chip(c, &mut f);
+        }
         for b in self.boards.values() {
             self.check_board(b, &mut f);
         }
@@ -345,15 +347,49 @@ impl Defs {
                 ),
             );
         }
+        match &b.link.ncp {
+            None => push(Severity::Info, "NCP side of the link not described".into()),
+            Some(n) => {
+                let h = &b.link.host;
+                if h.rts.is_some() != n.cts.is_some() || h.cts.is_some() != n.rts.is_some() {
+                    push(
+                        Severity::Error,
+                        "flow-control lines described on one side of the link only".into(),
+                    );
+                }
+            }
+        }
+        // The wiring, on the default module and on every variant: a
+        // variant's PSRAM (octal: GPIO33-37 on the S3; an external chip's
+        // CS/CLK) takes pins the default's does not.
+        self.check_pins(b, host, "", f);
+        for v in &b.variants {
+            self.check_pins(&with_variant(b, v), host, &format!("variant {}: ", v.id), f);
+        }
+        self.check_memory(b, host, f);
+    }
+
+    /// The board's wiring (`at`: "" for the default module, "variant x: "
+    /// for a variant): hub-core's check on the lowered profile, then the PTA
+    /// lines and undriven hardware against the chip and the driven lines.
+    fn check_pins(&self, b: &Board, host: &Chip, at: &str, f: &mut Vec<Finding>) {
+        let mut push = |severity, message: String| {
+            f.push(Finding {
+                severity,
+                subject: b.id.clone(),
+                message,
+            })
+        };
         // The hub's own wiring check, on the value the firmware would get.
         let p = match self.lower(b) {
             Ok(p) => p,
-            Err(e) => return push(Severity::Error, e),
+            Err(e) => return push(Severity::Error, format!("{at}{e}")),
         };
         if let Err(i) = p.check() {
-            push(Severity::Error, format!("BoardProfile::check: {i}"));
+            push(Severity::Error, format!("{at}BoardProfile::check: {i}"));
         }
-        for s in p.straps() {
+        // Straps and the info lines once, for the default module.
+        for s in p.straps().filter(|_| at.is_empty()) {
             let (sev, what) = match s {
                 hp::Strap::FlashVoltage(g) => (
                     Severity::Warning,
@@ -387,17 +423,17 @@ impl Defs {
                 if let Some(other) = extra.insert(g, format!("PTA {what}")) {
                     push(
                         Severity::Error,
-                        format!("GPIO{g} is both PTA {what} and {other}"),
+                        format!("{at}GPIO{g} is both PTA {what} and {other}"),
                     );
                 }
                 if driven.contains(&g) {
                     push(
                         Severity::Error,
-                        format!("PTA line GPIO{g} is also a driven line"),
+                        format!("{at}PTA line GPIO{g} is also a driven line"),
                     );
                 }
                 if let Some(why) = unusable_pin(host, b, g) {
-                    push(Severity::Error, format!("PTA {what} on GPIO{g}: {why}"));
+                    push(Severity::Error, format!("{at}PTA {what} on GPIO{g}: {why}"));
                 }
             }
         }
@@ -406,14 +442,14 @@ impl Defs {
                 if let Some(why) = unusable_pin(host, b, *g) {
                     push(
                         Severity::Error,
-                        format!("GPIO{g} of the {} (present, not driven): {why}", x.kind),
+                        format!("{at}GPIO{g} of the {} (present, not driven): {why}", x.kind),
                     );
                 }
                 if let Some(other) = extra.insert(*g, x.kind.clone()) {
                     push(
                         Severity::Error,
                         format!(
-                            "GPIO{g} of the {} (present, not driven) is also {other}",
+                            "{at}GPIO{g} of the {} (present, not driven) is also {other}",
                             x.kind
                         ),
                     );
@@ -422,34 +458,23 @@ impl Defs {
                     push(
                         Severity::Error,
                         format!(
-                            "GPIO{g} of the {} (present, not driven) is also a driven line",
+                            "{at}GPIO{g} of the {} (present, not driven) is also a driven line",
                             x.kind
                         ),
                     );
                 }
             }
-            push(
-                Severity::Info,
-                format!(
-                    "{}{} present, not driven",
-                    x.kind,
-                    x.part.as_ref().map(|p| format!(" {p}")).unwrap_or_default()
-                ),
-            );
-        }
-        match &b.link.ncp {
-            None => push(Severity::Info, "NCP side of the link not described".into()),
-            Some(n) => {
-                let h = &b.link.host;
-                if h.rts.is_some() != n.cts.is_some() || h.cts.is_some() != n.rts.is_some() {
-                    push(
-                        Severity::Error,
-                        "flow-control lines described on one side of the link only".into(),
-                    );
-                }
+            if at.is_empty() {
+                push(
+                    Severity::Info,
+                    format!(
+                        "{}{} present, not driven",
+                        x.kind,
+                        x.part.as_ref().map(|p| format!(" {p}")).unwrap_or_default()
+                    ),
+                );
             }
         }
-        self.check_memory(b, host, f);
     }
 
     fn check_memory(&self, b: &Board, host: &Chip, f: &mut Vec<Finding>) {
@@ -607,23 +632,46 @@ pub fn collect_pins(p: &hp::BoardProfile, s: &mut BTreeSet<u8>) {
     s.extend(p.buzzer.map(|o| o.gpio));
 }
 
+/// The board as fitted with module variant `v`: its flash, PSRAM and layout.
+fn with_variant(b: &Board, v: &Variant) -> Board {
+    let mut x = b.clone();
+    x.host.flash.size_mb = v.flash_mb;
+    x.host.psram = v.psram.clone();
+    x.host.layout = v.layout.clone();
+    x
+}
+
 /// Why `gpio` cannot carry a line on board `b` (host chip `chip`): missing,
 /// flash, PSRAM in use, or the console's pins. `None`: usable. Direction is
 /// not checked (PTA lines and undriven hardware have none the hub drives).
 fn unusable_pin(chip: &Chip, b: &Board, gpio: u8) -> Option<String> {
     let g = chip.gpio.as_ref()?;
-    let set = |s: &str| ranges(s).unwrap_or_default();
+    let sets = (|| {
+        Ok::<_, String>((
+            ranges(&g.output)?,
+            ranges(&g.input_only)?,
+            ranges(&g.flash)?,
+            g.octal_psram.as_deref().map(ranges).transpose()?,
+        ))
+    })();
+    let (output, input_only, flash, octal) = match sets {
+        Ok(x) => x,
+        Err(e) => {
+            return Some(format!(
+                "the {} chip file's GPIO sets do not parse ({e})",
+                chip.id
+            ));
+        }
+    };
     let psram = b.host.psram.as_ref().filter(|p| p.usable);
-    if set(&g.flash).contains(&gpio) {
+    if flash.contains(&gpio) {
         Some("a flash pin".into())
-    } else if !set(&g.output).contains(&gpio) && !set(&g.input_only).contains(&gpio) {
+    } else if !output.contains(&gpio) && !input_only.contains(&gpio) {
         Some(format!("no such GPIO on the {}", chip.id))
     } else if psram.is_some_and(|p| p.in_package) && g.in_package_psram_cs == Some(gpio) {
         Some("the in-package PSRAM's chip select".into())
     } else if psram.is_some_and(|p| p.mode == PsramMode::Octal)
-        && g.octal_psram
-            .as_deref()
-            .is_some_and(|o| set(o).contains(&gpio))
+        && octal.is_some_and(|o| o.contains(&gpio))
     {
         Some("an octal PSRAM pin".into())
     } else if psram
@@ -640,6 +688,39 @@ fn unusable_pin(chip: &Chip, b: &Board, gpio: u8) -> Option<String> {
     }
 }
 
+fn check_chip(c: &Chip, f: &mut Vec<Finding>) {
+    let mut push = |message: String| {
+        f.push(Finding {
+            severity: Severity::Error,
+            subject: format!("chip {}", c.id),
+            message,
+        })
+    };
+    if c.schema != 1 {
+        push(format!("schema {} (this compiler reads 1)", c.schema));
+    }
+    if c.roles.is_empty() {
+        push("no roles (host, ncp)".into());
+    }
+    if c.roles.contains(&ChipRole::Host)
+        && (c.gpio.is_none() || c.idf_target.is_none() || c.rust_target.is_none())
+    {
+        push("a host chip needs gpio, idf_target and rust_target".into());
+    }
+    if let Some(g) = &c.gpio {
+        for (what, s) in [
+            ("output", Some(&g.output)),
+            ("input_only", Some(&g.input_only)),
+            ("flash", Some(&g.flash)),
+            ("octal_psram", g.octal_psram.as_ref()),
+        ] {
+            if let Some(Err(e)) = s.map(|s| ranges(s)) {
+                push(format!("gpio.{what}: {e}"));
+            }
+        }
+    }
+}
+
 fn check_layout(l: &Layout, f: &mut Vec<Finding>) {
     let mut push = |message: String| {
         f.push(Finding {
@@ -648,6 +729,9 @@ fn check_layout(l: &Layout, f: &mut Vec<Finding>) {
             message,
         })
     };
+    if l.schema != 1 {
+        push(format!("schema {} (this compiler reads 1)", l.schema));
+    }
     // u64: offsets and sizes from a file may not add up within u32.
     let mut end = 0x9000u64; // the partition table at 0x8000 takes 4 KiB
     for p in &l.partitions {
@@ -680,6 +764,9 @@ pub fn ranges(s: &str) -> Result<BTreeSet<u8>, String> {
             a.parse().map_err(|_| format!("bad range {part:?}"))?,
             b.parse().map_err(|_| format!("bad range {part:?}"))?,
         );
+        if a > b {
+            return Err(format!("bad range {part:?}"));
+        }
         out.extend(a..=b);
     }
     Ok(out)

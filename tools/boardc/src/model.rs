@@ -483,11 +483,22 @@ pub struct Layout {
     pub title: String,
     pub flash_mb: u32,
     /// `hub_core::profile::FlashLayout` variant this is.
-    pub profile_layout: String,
+    pub profile_layout: ProfileLayout,
     /// The CSV files in the tree that must hold exactly this table.
     #[serde(default)]
     pub csv: Vec<String>,
     pub partitions: Vec<Partition>,
+}
+
+/// `hub_core::profile::FlashLayout`'s variants, by name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+pub enum ProfileLayout {
+    Safeboot4,
+    Safeboot8,
+    DongleStock16,
+    Gateway16,
+    Lite4,
+    Safeboot16,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]

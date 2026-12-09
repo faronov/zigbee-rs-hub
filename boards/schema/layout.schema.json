@@ -37,7 +37,11 @@
     },
     "profile_layout": {
       "description": "`hub_core::profile::FlashLayout` variant this is.",
-      "type": "string"
+      "allOf": [
+        {
+          "$ref": "#/definitions/ProfileLayout"
+        }
+      ]
     },
     "schema": {
       "type": "integer",
@@ -81,6 +85,18 @@
         }
       },
       "additionalProperties": false
+    },
+    "ProfileLayout": {
+      "description": "`hub_core::profile::FlashLayout`'s variants, by name.",
+      "type": "string",
+      "enum": [
+        "Safeboot4",
+        "Safeboot8",
+        "DongleStock16",
+        "Gateway16",
+        "Lite4",
+        "Safeboot16"
+      ]
     }
   }
 }
