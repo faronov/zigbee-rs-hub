@@ -28,7 +28,10 @@ bridge on the board, an adapter on its header). With --gw90, the AVATTO GW90-TI 
 untested on hardware): `zrh-gw90`, the lite edition's ZNP image with the full catalog's bank slots and the
 Zigbee OTA image store, on the classic ESP32 gateways' 16 MB safeboot table with its own bootloader (16 MB)
 and updater; a full flash image padded to 16 MB and its parts, installed by the web flasher like the HMG-01
-Plus's (`usb_erase`, after the backup; then Improv). With --pr2, the SONOFF Zigbee Bridge Pro Gen2
+Plus's (`usb_erase`, after the backup; then Improv). With --gw03, the eWeLink ZB-GW03 (docs/zb-gw03.md;
+untested on hardware): `zrh-gw03`, the lite edition's EZSP image, on the lite safeboot table with its own
+bootloader and updater, listed by the web flasher with its manual steps (`web_install: false`: no USB
+bridge on the board, an adapter on its debug pads). With --pr2, the SONOFF Zigbee Bridge Pro Gen2
 (docs/sonoff-zbbridge-pr2.md): `zrh-pr2`, tbr-hub built for its ESP32-S3 (feature board-pr2: its pins, octal
 PSRAM) on the 16 MB safeboot table with its own bootloader and updater (`zrh-pr2-` images only); a full flash
 image padded to 16 MB and its parts, installed by the web flasher over the S3's USB-Serial-JTAG with an erase,
@@ -60,6 +63,8 @@ Web Tools (whose erase option would wipe the dongle's stock firmware).
     tools/release-images.py ... --boards zbbp     # the Zigbee Bridge Pro only (CI's dry run)
     tools/release-images.py ... --gw90            # also the AVATTO GW90-TI (built into target-gw90/, its updater into target-safeboot-gw90/)
     tools/release-images.py ... --boards gw90     # the AVATTO GW90-TI only (CI's dry run)
+    tools/release-images.py ... --gw03            # also the eWeLink ZB-GW03 (built into target-gw03/, its updater into target-safeboot-gw03/)
+    tools/release-images.py ... --boards gw03     # the eWeLink ZB-GW03 only (CI's dry run)
     tools/release-images.py ... --pr2             # also the ZBBridge-PR2 (built into target-pr2/, its updater into target-safeboot-pr2/)
     tools/release-images.py ... --boards pr2      # the ZBBridge-PR2 only (CI's dry run)
     tools/release-images.py ... --pr2-matter      # also zrh-pr2-matter (built into target-pr2-matter/; with the PR2)
@@ -303,6 +308,24 @@ GW90 = {"id": "avatto-gw90", "firmware": "zrh-gw90", "crate": "firmware/gw90",
         "radio": "the Z-Stack 3.x.0 ZNP coordinator the gateway ships on its CC2652P (a 20240710 build), kept as "
         "it is; the hub's radio update writes builds whose bootloader pin is DIO_15, active low"}
 GW90_HARDWARE_STATUS = "untested: no unit has run the hub; pins from the vendor's open firmware"
+
+
+# The eWeLink ZB-GW03 (docs/zb-gw03.md): `zrh-gw03`, the lite edition's EZSP image (the EZSP backend alone,
+# `Resources::LITE_EZSP`) for its EFR32MG21 with EmberZNet ≥ 7.4, an untested board profile, on the lite
+# safeboot table with a bootloader of its own build (the lite settings: no PSRAM, app rollback) and its own
+# updater (its LAN8720's address and power line: tools/build-hub-firmware.sh --layout safeboot-gw03). No
+# USB-serial chip (UART0 on debug pads), so listed by the web flasher with its manual steps, as the Zigbee
+# Bridge Pro. hub-release.yml builds it into target-gw03/ (another sdkconfig than target-lite/'s).
+GW03_TARGET = "target-gw03"
+GW03_SAFEBOOT_TARGET = "target-safeboot-gw03"
+GW03 = {"id": "eachen-zb-gw03", "firmware": "zrh-gw03", "crate": "firmware/gw03", "features": ["lite", "ezsp"],
+        "title": "eWeLink ZB-GW03 (EACHEN ZbBridge Pro Ethernet, 4 MB ESP32, EFR32MG21): zigbee-rs hub lite edition "
+        "on EmberZNet (untested on hardware)",
+        "radio": "an EmberZNet NCP 7.4 or newer (EZSP 13 or newer) on the SM-011's EFR32MG21: its Gecko bootloader "
+        "takes CoolKit's signed and encrypted images only, such as ncp-uart-sw-7.4.5.0_115200.ota from "
+        "xsp1989/zigbeeFirmware (ZigbeeBridge_SM-011-signed/EZSP), flashed through Tasmota before this install "
+        "(docs/zb-gw03.md); EmberZNet 6.x (EZSP 8, Tasmota's ncp-uart-sw_6.7.8) is refused"}
+GW03_HARDWARE_STATUS = "untested: no unit has run the hub; pins from Tasmota's template and a unit's Tasmota settings"
 
 
 # The SONOFF Zigbee Bridge Pro Gen2 (ZBBridge-PR2, docs/sonoff-zbbridge-pr2.md): `zrh-pr2`, tbr-hub with the
@@ -1442,6 +1465,152 @@ def build_gw90(version: str, out: Path, target: str | None = None) -> tuple[dict
     return entry, (f"zrh-safeboot-{sb_version}-gw90.elf", sb_elf)
 
 
+def gw03_bootloader(target: str = GW03_TARGET) -> Path:
+    """The bootloader of the ZB-GW03's ESP-IDF build (the lite settings: `check_lite_sdkconfig`)."""
+    for out in glob.glob(str(ROOT / target / "xtensa-esp32-espidf/release/build/esp-idf-sys-*/out")):
+        sdkconfig = Path(out, "sdkconfig")
+        boot = Path(out, "build/bootloader/bootloader.bin")
+        if boot.is_file() and sdkconfig.is_file() and 'CONFIG_APP_PROJECT_VER="zrh-gw03-' in sdkconfig.read_text():
+            check_lite_sdkconfig(sdkconfig.read_text())
+            return boot
+    raise ReleaseError(f"no zrh-gw03 ESP-IDF bootloader in {target}/ (build firmware/gw03 first, see hub-release.yml)")
+
+
+def gw03_install_steps(full: str, parts: list[tuple[int, str]]) -> list[str]:
+    """Shown by the web flasher instead of an install button (docs/zb-gw03.md has the whole procedure)."""
+    return [
+        "Untested on hardware: no ZB-GW03 has run the hub yet. Follow docs/zb-gw03.md (the radio's firmware "
+        "first, the wiring, the first boot). esptool 5; esptool 4.x spells the commands with underscores "
+        "(read_flash, erase_flash, write_flash).",
+        "The radio first, while Tasmota still runs: EmberZNet 7.4 or newer (ncp-uart-sw-7.4.5.0_115200.ota, "
+        "CoolKit-signed, from xsp1989/zigbeeFirmware) through Tasmota's Firmware Upgrade page; the hub refuses "
+        "EmberZNet 6.x (EZSP 8).",
+        "The board has no USB-serial chip (its USB-C is power only): open it and wire a 3.3 V USB-UART adapter "
+        "to the ESP32's debug pads (GND to GND, the adapter's TX to RX, RX to TX, 3V3 to 3V3), and hold GPIO0 to "
+        "GND while it powers up (the ROM loader); repeat that for every esptool command below.",
+        "First: back up the whole flash twice and compare the copies (esptool --chip esp32 -p PORT -b 460800 "
+        "read-flash 0 0x400000 gw03-esp32-a.bin, then -b.bin; cmp, or fc /b on Windows); the backup holds "
+        "Tasmota or the stock firmware with its settings (keep it private) and is the way back.",
+        f"Install: esptool --chip esp32 -p PORT erase-flash, then esptool --chip esp32 -p PORT -b 460800 "
+        f"write-flash 0x0 {full} (the whole 4 MB: bootloader, partition table, otadata, the updater and the "
+        "hub; or the parts: write-flash " + " ".join(f"0x{off:X} {name}" for off, name in parts) + ").",
+        "First boot on Ethernet (DHCP): the web UI at http://zrh-eachen-zb-gw03-xxxx.local/ or the address your "
+        "router shows; for the API token click Get the token with the hub's button and hold the pinhole button "
+        "3-10 s (token on the adapter's console at 115200 8N1 works too). Updates then come from the web UI or "
+        "Home Assistant, without the adapter.",
+    ]
+
+
+def gw03_entry(version: str, full: dict, parts: dict[str, dict], app: dict, safeboot_version: str) -> dict:
+    """`parts`: the bootloader, partition_table, otadata and safeboot files."""
+    spec = GW03
+    offsets = sorted((f["offset"], f["name"]) for f in [*parts.values(), app])
+    return {
+        "id": spec["id"],
+        "title": spec["title"],
+        "product": "zigbee-rs-hub",
+        "firmware": spec["firmware"],
+        "edition": "lite",
+        "chip": "esp32",
+        "chip_family": "ESP32",
+        "flash_size": LITE_HEADER["flash_size"],
+        "layout": "safeboot-lite-4mb",
+        "psram": None,
+        "features": spec["features"],
+        "experimental": True,
+        # RFC 0001 decision Q2: an untested board's images are gated as experimental in the web flasher.
+        "hardware_tested": False,
+        "hardware_status": GW03_HARDWARE_STATUS,
+        # Listed with its manual steps: no USB-serial chip on the board (an adapter on its debug pads,
+        # GPIO0 held low by hand), so no install button; no `usb_erase`.
+        "web_install": False,
+        "note": "Lite edition (docs/lite-edition.md, docs/zb-gw03.md) for the eWeLink ZB-GW03: classic "
+        "ESP32-D0WDQ6-V3 without PSRAM, 4 MB flash, LAN8720 Ethernet or Wi-Fi, EFR32MG21 radio (CoolKit SM-011) "
+        "on the EZSP backend. Untested on hardware. Safeboot layout: the updater (896 KiB), one 2 880 KiB app "
+        f"slot, 256 KiB hubdata; updates through the updater. No MQTT. Radio: {spec['radio']}.",
+        "connect": "A 3.3 V USB-UART adapter on the ESP32's debug pads inside the case (GND, GPIO0, RX, TX, "
+        "3V3); GPIO0 held to GND at power-up starts the ROM loader. The USB-C socket is power only.",
+        "install_steps": gw03_install_steps(full["name"], offsets),
+        "radio": spec["radio"],
+        "app_version": f"{spec['firmware']}-{version}",
+        "safeboot_version": f"zrh-safeboot-{safeboot_version}",
+        "files": {
+            "full": {**full, "use": "after erase-flash, at 0x0: the whole 4 MB (bootloader, partition table, "
+                     "otadata, the updater, the app)"},
+            "bootloader": {**parts["bootloader"], "use": "the lite build's (app rollback)"},
+            "partition_table": {**parts["partition_table"], "use": "the lite safeboot table"},
+            "otadata": {**parts["otadata"], "partition": "otadata",
+                        "use": "a USB install: selects the hub's slot (ota_0), no trial"},
+            "safeboot": {**parts["safeboot"], "partition": SAFEBOOT_PARTITION,
+                         "use": "the updater for this board (factory slot)"},
+            "app": {**app, "partition": LITE_APP_PARTITION,
+                    "use": "ota_0; also the file the updater installs (an upload, or the online install)"},
+        },
+        "flash": ["full"],
+        "preserved": [],
+        "fw_update": None,
+    }
+
+
+def build_gw03(version: str, out: Path, target: str = GW03_TARGET) -> tuple[dict, tuple[str, Path]]:
+    """The ZB-GW03's entry (`zrh-gw03`, built into `target`, target-gw03/ by default; its updater in
+    target-safeboot-gw03/) and the updater's ELF for the archive."""
+    spec = GW03
+    if cargo_version(f"{spec['crate']}/Cargo.toml") != version:
+        raise ReleaseError(f"{spec['crate']}/Cargo.toml is at {cargo_version(spec['crate'] + '/Cargo.toml')}, "
+                           f"the release is {version} (the hub images of one release share its version)")
+    parts = partitions(ROOT / LITE_CSV)
+    app_off, slot = parts[LITE_APP_PARTITION]
+    otadata_off, otadata_size = parts["otadata"]
+    sb_off, sb_slot = parts[SAFEBOOT_PARTITION]
+    fw = spec["firmware"]
+    stem = f"{fw}-{version}"
+    boot = out / f"{stem}-bootloader.bin"
+    boot.write_bytes(gw03_bootloader(target).read_bytes())
+    if {k: v for k, v in image_header(boot.read_bytes()).items() if k in LITE_HEADER} != LITE_HEADER:
+        raise ReleaseError(f"the zrh-gw03 bootloader's header {image_header(boot.read_bytes())}, expected {LITE_HEADER}")
+    table = out / f"{stem}-partitions.bin"
+    run("tools/make-partition-table.sh", LITE_CSV, str(table), LITE_HEADER["flash_size"])
+    otadata = out / f"{stem}-otadata.bin"
+    otadata.write_bytes(otadata_ota0(otadata_size))
+    sb_version = cargo_version("firmware/safeboot/Cargo.toml")
+    safeboot = out / f"zrh-safeboot-{sb_version}-gw03.bin"
+    sb_elf = ROOT / GW03_SAFEBOOT_TARGET / LITE_SAFEBOOT_ELF
+    if not sb_elf.is_file():
+        raise ReleaseError(f"{sb_elf.relative_to(ROOT)} missing (tools/build-hub-firmware.sh --layout safeboot-gw03)")
+    image_env = {"CHIP": "esp32", "FLASH_SIZE": LITE_HEADER["flash_size"], "FLASH_FREQ": LITE_HEADER["flash_freq"]}
+    run("tools/make-app-image.sh", "release", str(safeboot), "zrh-safeboot",
+        env={**image_env, "MAX_APP_BYTES": str(sb_slot), "TARGET_DIR": str(ROOT / GW03_SAFEBOOT_TARGET)})
+    check_lite_app(safeboot.read_bytes(), "zrh-safeboot", sb_version)
+    check_trust(safeboot.name, safeboot.read_bytes(), release_keys())
+    if app_build_time(safeboot.read_bytes()):
+        raise ReleaseError("zrh-safeboot (gw03) carries a build time: CONFIG_APP_COMPILE_TIME_DATE must stay off")
+    app = out / f"{stem}-app.bin"
+    full = out / f"{stem}-full.bin"
+    run("tools/make-app-image.sh", "release", str(app), fw,
+        env={**image_env, "MAX_APP_BYTES": str(slot), "TARGET_DIR": str(ROOT / target)})
+    check_lite_app(app.read_bytes(), fw, version)
+    # Padded to the flash size, as the lite images: nothing of Tasmota's table, nvs or file system left.
+    pieces = [(0x1000, boot), (0x8000, table), (otadata_off, otadata), (sb_off, safeboot), (app_off, app)]
+    run("esptool", "--chip", "esp32", "merge-bin", "-o", str(full), "--flash-mode", "keep", "--flash-freq", "keep",
+        "--flash-size", "keep", "--pad-to-size", LITE_HEADER["flash_size"],
+        *[x for off, piece in pieces for x in (hex(off), str(piece))])
+    data = full.read_bytes()
+    if len(data) != 4 * 1024 * 1024:
+        raise ReleaseError(f"{full.name}: {len(data)} B, not the 4 MB flash")
+    for off, piece in pieces:
+        if data[off:off + piece.stat().st_size] != piece.read_bytes():
+            raise ReleaseError(f"{fw}: {piece.name} differs inside {full.name}")
+    files = {"bootloader": file_entry(boot, 0x1000), "partition_table": file_entry(table, 0x8000),
+             "otadata": file_entry(otadata, otadata_off), "safeboot": file_entry(safeboot, sb_off)}
+    entry = gw03_entry(version, file_entry(full, 0), files, file_entry(app, app_off), sb_version)
+    elf = ROOT / target / "xtensa-esp32-espidf/release" / fw
+    entry["elf_sha256"] = check_elf(spec["id"], app.read_bytes(), elf)
+    entry["safeboot_elf_sha256"] = check_elf(spec["id"] + " updater", safeboot.read_bytes(), sb_elf)
+    entry[ELF_KEY] = (f"{fw}-{version}.elf", elf)
+    return entry, (f"zrh-safeboot-{sb_version}-gw03.elf", sb_elf)
+
+
 def check_pr2_sdkconfig(text: str) -> None:
     """The ZBBridge-PR2's ESP-IDF build: octal PSRAM, 16 MB, no core dump writer (its table has no partition
     for one), a bootloader with app rollback (the updater's trial)."""
@@ -1896,10 +2065,11 @@ def main() -> None:
     parser.add_argument("--date")
     parser.add_argument("--repository", default=os.environ.get("GITHUB_REPOSITORY", "faronov/zigbee-rs-hub"))
     parser.add_argument("--toolchain", default="{}")
-    parser.add_argument("--boards", choices=["all", "tbr", "donglem", "lite", "zbbp", "gw90", "pr2"], default="all",
+    parser.add_argument("--boards", choices=["all", "tbr", "donglem", "lite", "zbbp", "gw90", "gw03", "pr2"],
+                        default="all",
                         help="tbr: the S3 images and tbr-bridge; donglem: the SONOFF Dongle Max; lite: the lite "
-                        "edition only; zbbp: the Zigbee Bridge Pro only; gw90: the AVATTO GW90-TI only; pr2: the "
-                        "SONOFF ZBBridge-PR2 only (default: all)")
+                        "edition only; zbbp: the Zigbee Bridge Pro only; gw90: the AVATTO GW90-TI only; gw03: the "
+                        "eWeLink ZB-GW03 only; pr2: the SONOFF ZBBridge-PR2 only (default: all)")
     parser.add_argument("--elf-archive", action="store_true",
                         help="also zigbee-rs-hub-<version>-elf.tar.zst with the hub ELFs (zstd; mtime SOURCE_DATE_EPOCH)")
     parser.add_argument("--lite", action="store_true",
@@ -1917,6 +2087,11 @@ def main() -> None:
                         "tools/build-hub-firmware.sh --layout safeboot-gw90)")
     parser.add_argument("--gw90-target", default=GW90_TARGET,
                         help=f"the cargo target dir of the zrh-gw90 build (default {GW90_TARGET}/; ci.yml: target/)")
+    parser.add_argument("--gw03", action="store_true",
+                        help="also the eWeLink ZB-GW03 (zrh-gw03, built into target-gw03/; its updater, "
+                        "tools/build-hub-firmware.sh --layout safeboot-gw03)")
+    parser.add_argument("--gw03-target", default=GW03_TARGET,
+                        help=f"the cargo target dir of the zrh-gw03 build (default {GW03_TARGET}/; ci.yml: target/)")
     parser.add_argument("--pr2", action="store_true",
                         help="also the SONOFF ZBBridge-PR2 (zrh-pr2, tools/build-hub-firmware.sh --layout pr2 into "
                         "target-pr2/; its updater, --layout safeboot-pr2 into target-safeboot-pr2/)")
@@ -1939,6 +2114,7 @@ def main() -> None:
     lite = args.lite or args.boards == "lite"
     zbbp = args.zbbp or args.boards == "zbbp"
     gw90 = args.gw90 or args.boards == "gw90"
+    gw03 = args.gw03 or args.boards == "gw03"
     pr2 = args.pr2 or args.boards == "pr2"
     if args.pr2_matter and not pr2:
         parser.error("--pr2-matter needs the ZBBridge-PR2 (--pr2 or --boards pr2): it shares its parts")
@@ -1998,6 +2174,11 @@ def main() -> None:
             gw90_board, gw90_updater = build_gw90(args.version, out, args.gw90_target)
             boards.append(gw90_board)
             lite_elfs.append(gw90_updater)
+            components["zrh-safeboot (updater)"] = cargo_version("firmware/safeboot/Cargo.toml")
+        if gw03:
+            gw03_board, gw03_updater = build_gw03(args.version, out, args.gw03_target)
+            boards.append(gw03_board)
+            lite_elfs.append(gw03_updater)
             components["zrh-safeboot (updater)"] = cargo_version("firmware/safeboot/Cargo.toml")
         if pr2:
             pr2_board, pr2_updater = build_pr2(args.version, out, args.pr2_target, args.pr2_safeboot_target)

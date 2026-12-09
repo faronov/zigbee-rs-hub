@@ -366,9 +366,11 @@ a phone (it offers to sign in to the network and opens the page; else
 open `http://192.168.71.1/`), pick the network, and hold the button (S1)
 for 3–10 s when the page asks, until the blue LED blinks fast, then
 release it; a short press opens joining instead. The page then shows the
-hub's address and `http://zrh-zbbridge-pro-xxxx.local/`. Open it, enter
-the token (`token` on the console, or **Get the token with the hub's
-button** there: S1 held 3–10 s), and add the hub to Home Assistant.
+hub's address and `http://zrh-zbbridge-pro-xxxx.local/`. Open it and get
+the API token with the hub's button: click **Get the token with the hub's
+button** on the token prompt and hold S1 3–10 s within a minute; the page
+takes the token by itself (from a browser on the hub's subnet; one on another VLAN gets `forbidden`). `token` on the
+console prints it too. Then add the hub to Home Assistant.
 
 **What to check first**, in this order:
 

@@ -23,7 +23,7 @@ pub fn features() -> String {
         None
     };
     [
-        cfg!(feature = "ezsp").then_some("ezsp"),
+        cfg!(feature = "ezsp-backend").then_some("ezsp"),
         cfg!(feature = "zrhp").then_some("zrhp"),
         cfg!(feature = "znp").then_some("znp"),
         cfg!(feature = "advanced").then_some("advanced"),

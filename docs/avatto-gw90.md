@@ -295,9 +295,10 @@ and the setup network closes two minutes later. The access point is
 open: do it close to the gateway and briefly. The API token is never
 shown there.
 
-Open `http://<address>/` and enter the token: `token` on the console, or
-**Get the token with the hub's button** on that page (the button held
-3–10 s within a minute). The network Z-Stack already has
+Open `http://<address>/` and get the API token with the hub's button:
+click **Get the token with the hub's button** on the token prompt and hold
+the button 3–10 s within a minute; the page takes the token by itself
+(from a browser on the hub's subnet; one on another VLAN gets `forbidden`). `token` on the console prints it too. The network Z-Stack already has
 comes up on its own. Settings › Migration imports a Z2M/ZHA backup (names
 and settings of the devices); add the hub to Home Assistant (the
 zigbee-rs-hub integration, same address and token).

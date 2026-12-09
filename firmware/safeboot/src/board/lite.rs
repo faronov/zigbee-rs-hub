@@ -2,16 +2,19 @@
 //! edition's HamGeek HMG-01 Plus (`zrh-lite`, `zrh-lite-znp`; 4 MB flash,
 //! no PSRAM; docs/lite-edition.md) and, with the feature `board-gw90`, the
 //! AVATTO GW90-TI (`zrh-gw90`; 16 MB flash, its PSRAM unused;
-//! docs/avatto-gw90.md), their pins from the hub's own board profiles
-//! (`hub_core::profile::HMG01_PLUS`, `AVATTO_GW90`: the same wiring). An
-//! updater each: they take their own images only (name and flash size)
-//! and report their own board id.
+//! docs/avatto-gw90.md), with the feature `board-gw03` the eWeLink ZB-GW03
+//! (`zrh-gw03`; 4 MB flash, no PSRAM; docs/zb-gw03.md), their pins from the
+//! hub's own board profiles (`hub_core::profile::HMG01_PLUS`,
+//! `AVATTO_GW90`: the same wiring; `ZB_GW03`: the LAN8720 at address 1,
+//! powered by GPIO16, no reset line). An updater each: they take their own
+//! images only (name and flash size) and report their own board id.
 //!
 //! Its wired network is the LAN8720 on the internal EMAC (RMII; data pins
 //! fixed: TXD0 19, TX_EN 21, TXD1 22, RXD0 25, RXD1 26, CRS_DV 27) with the
-//! profile's MDC, MDIO, PHY address, PHY reset (GPIO5, the LAN8720's nRST:
-//! pulsed right before the EMAC starts, and again by ESP-IDF once the
-//! EMAC drives the clock) and 50 MHz reference clock (the ESP32's APLL out
+//! profile's MDC, MDIO, PHY address, PHY power (the ZB-GW03's GPIO16:
+//! switched off and on), PHY reset (GPIO5, the LAN8720's nRST: pulsed right
+//! before the EMAC starts, and again by ESP-IDF once the EMAC drives the
+//! clock) and 50 MHz reference clock (the ESP32's APLL out
 //! on GPIO17; the LAN8720A has no oscillator of its own), as the hub's
 //! `firmware/gateway` `eth.rs` sets it up. The UART switch
 //! (GPIO33) is driven as the hub drives it, so the updater's log reaches
@@ -32,15 +35,17 @@ use hub_update::image::Rules;
 use log::{info, warn};
 
 /// The board.
-#[cfg(not(feature = "board-gw90"))]
+#[cfg(not(any(feature = "board-gw90", feature = "board-gw03")))]
 const PROFILE: &BoardProfile = &hub_core::profile::HMG01_PLUS;
 #[cfg(feature = "board-gw90")]
 const PROFILE: &BoardProfile = &hub_core::profile::AVATTO_GW90;
+#[cfg(feature = "board-gw03")]
+const PROFILE: &BoardProfile = &hub_core::profile::ZB_GW03;
 
 /// The lite hub's settings in NVS (Wi-Fi, the API token).
 pub const SETTINGS_NS: &str = "zrh";
 
-/// The release manifest's board id (`zrh-lite`, `zrh-gw90`;
+/// The release manifest's board id (`zrh-lite`, `zrh-gw90`, `zrh-gw03`;
 /// `hmg01-plus-znp` comes from the hub's request or last good release).
 pub const BOARD: &str = PROFILE.id;
 
@@ -70,12 +75,14 @@ pub fn board(known: Option<&str>) -> String {
 /// What a hub image for this board is: a classic ESP32 `zrh-lite` or
 /// `zrh-lite-znp` image for 4 MB flash (no PSRAM build marker: the lite
 /// edition has one build per backend); on the GW90-TI a `zrh-gw90` image
-/// for 16 MB (header code 4).
+/// for 16 MB (header code 4), on the ZB-GW03 a `zrh-gw03` image for 4 MB.
 pub fn rules() -> Rules {
-    #[cfg(not(feature = "board-gw90"))]
+    #[cfg(not(any(feature = "board-gw90", feature = "board-gw03")))]
     let (image, flash_size) = ("zrh-lite-", 2);
     #[cfg(feature = "board-gw90")]
     let (image, flash_size) = ("zrh-gw90-", 4);
+    #[cfg(feature = "board-gw03")]
+    let (image, flash_size) = ("zrh-gw03-", 2);
     Rules { image, chip: chip::ESP32, flash_size: Some(flash_size), needle: None }
 }
 

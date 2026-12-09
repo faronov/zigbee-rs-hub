@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
-description = "zigbee-rs-hub gateway firmware library for boards described by a hub-core board profile (SONOFF Dongle-M, SMLIGHT SLZB-06, and the lite edition's HamGeek HMG-01 Plus and AVATTO GW90-TI): the hub application on the EZSP or ZRHP backend over the NCP UART, the MG24 firmware replaced through its Gecko bootloader, data on SONOFF's files partition after a claim (or a hubdata partition), Ethernet/Wi-Fi, web UI and WebSocket API, MQTT, Zigbee device OTA, self-update, LED, button, console"
+description = "zigbee-rs-hub gateway firmware library for boards described by a hub-core board profile (SONOFF Dongle-M, SMLIGHT SLZB-06, and the lite edition's HamGeek HMG-01 Plus, AVATTO GW90-TI and eWeLink ZB-GW03): the hub application on the EZSP or ZRHP backend over the NCP UART, the MG24 firmware replaced through its Gecko bootloader, data on SONOFF's files partition after a claim (or a hubdata partition), Ethernet/Wi-Fi, web UI and WebSocket API, MQTT, Zigbee device OTA, self-update, LED, button, console"
 publish = false
 
 [lib]
@@ -20,8 +20,8 @@ esp-idf-svc = "=0.54.2"
 embedded-svc = "0.29"
 hub-core = { workspace = true }
 hub-store = { workspace = true }
-# Feature `ezsp`: EmberZNet NCPs (and the MG24's backend detection and
-# Gecko bootloader updater).
+# Feature `ezsp-backend`: EmberZNet NCPs (`ezsp` adds the MG24's backend
+# detection and Gecko bootloader updater).
 hub-ezsp = { workspace = true, optional = true }
 # Feature `znp`: the ZNP backend (a TI Z-Stack coordinator on the NCP UART).
 hub-znp = { workspace = true, optional = true }
@@ -62,8 +62,14 @@ health-extras = ["hub-app/health-extras", "hub-web/health-extras"]
 zrhp = ["dep:hub-ncp", "hub-app/zrhp"]
 # EmberZNet NCPs: the EZSP backend, the boot's backend detection between
 # EZSP and ZRHP with its crash guard, the MG24's firmware replaced through
-# its Gecko bootloader (`ncp/update/*`), the bring-up probes.
-ezsp = ["zrhp", "dep:hub-ezsp", "hub-app/ezsp"]
+# its Gecko bootloader (`ncp/update/*`, the image in the `files` region),
+# the bring-up probes.
+ezsp = ["zrhp", "ezsp-backend"]
+# The EZSP backend alone on the NCP UART (`hub-ezsp`): the transport, the
+# reset line for its watchdog, the bring-up probes (`ncp ezsp info`,
+# `ncp bootloader`). With `ezsp` the MG24's tools on top; alone the
+# backend of the image, chosen without asking the NCP (`lite-ezsp`).
+ezsp-backend = ["dep:hub-ezsp", "hub-app/ezsp"]
 # The hub's data on a `files` region (SONOFF's partition, claimed; the
 # SLZB-06's blank one): journal, catalog, Zigbee OTA image store, the NCP
 # image; `storage/*`, the way back to SONOFF's firmware (`stock`).
@@ -107,15 +113,22 @@ ota-store = ["ota", "hub-app/ota-store", "hub-web/ota-store"]
 ti-bsl = ["hub-web/ti-update"]
 # The lite edition (`docs/lite-edition.md`, `firmware/lite`,
 # `firmware/lite-znp`; `firmware/zbbp` with PSRAM, `firmware/gw90` on
-# 16 MB): 4 MB, no PSRAM; one backend (with `zrhp` or
-# `znp`), data on `hubdata`, no MQTT, updates through the updater
+# 16 MB, `firmware/gw03` with EZSP): 4 MB, no PSRAM; one backend (with
+# `zrhp`, `znp` or `ezsp-backend`), data on `hubdata`, no MQTT, updates through the updater
 # (`safeboot`), Ethernet or Wi-Fi one at a time, its own limits; the
 # Zigbee OTA server streams images from a client; with `zrhp` the minimal
 # host's ZRHP link (`minimal-link`).
-lite = ["hubdata", "ti-bsl", "ota", "safeboot", "health-extras", "cold-data", "minimal-link", "zrh-espapp/lite"]
+# The TI radio's ROM bootloader (`ti-bsl`) comes with the images whose
+# radio is a CC2652 (`zrh-lite` adds it, `lite-znp` has it).
+lite = ["hubdata", "ota", "safeboot", "health-extras", "cold-data", "minimal-link", "zrh-espapp/lite"]
 # The lite edition's ZNP image (`zrh-lite-znp`): ZNP alone, with its own
 # device limit (`Resources::LITE_ZNP`: no ZRHP host core in RAM).
-lite-znp = ["lite", "znp", "zrh-espapp/lite-znp"]
+lite-znp = ["lite", "znp", "ti-bsl", "zrh-espapp/lite-znp"]
+# The lite edition's EZSP image (`zrh-gw03`, the eWeLink ZB-GW03's
+# EFR32MG21 with EmberZNet ≥ 7.4): the EZSP backend alone, without the
+# ZRHP host core, the MG24's tools or a `files` region, with its own device
+# limit (`Resources::LITE_EZSP`).
+lite-ezsp = ["lite", "ezsp-backend", "zrh-espapp/lite-ezsp"]
 # Measurement only (firmware/lite `proxy-dongle-m`): `hubdata` is a
 # 256 KiB window of the Dongle Max's claimed `files` region (its Zigbee OTA
 # image store's area), so the proxy keeps its journal in flash as the

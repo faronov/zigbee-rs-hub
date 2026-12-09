@@ -283,6 +283,19 @@ impl Resources {
         ..Self::LITE
     };
 
+    /// The lite edition's EZSP image (`zrh-gw03`, an EFR32MG21 with
+    /// EmberZNet): [`Self::LITE`] with the ZNP image's device limit. The
+    /// EZSP backend's heap is the ZNP backend's within 0.7 KB at the start
+    /// and the same per device (`crates/hub-app/tests/backend_heap.rs`,
+    /// `HUB_HEAP_BACKENDS=ezsp`), its worker 1 KiB larger
+    /// (docs/lite-edition.md, "Device caps").
+    pub const LITE_EZSP: Resources = Resources {
+        max_devices: Some(LITE_EZSP_MAX_DEVICES),
+        passive_paths: LITE_EZSP_MAX_DEVICES + 8,
+        health_devices: LITE_EZSP_MAX_DEVICES + 8,
+        ..Self::LITE
+    };
+
     /// The Linux daemon and `hubctl serve` (`hub_host::server`,
     /// `hub_app::AppConfig::default`): the PSRAM profile with the
     /// WebSocket budgets of a general-purpose OS. Requests up to
@@ -386,6 +399,16 @@ pub const LITE_MAX_DEVICES: usize = 25;
 /// (docs/lite-edition.md, "Device caps").
 pub const LITE_ZNP_MAX_DEVICES: usize = 33;
 
+/// Devices of the lite edition's EZSP image on Ethernet (see
+/// [`Resources::max_devices`]; on Wi-Fi the joining guard stops at about
+/// 23): the ZNP image's room at peak (~95 KB on Ethernet, ~73 KB on Wi-Fi)
+/// less the EZSP worker's 1 KiB more stack (13 KiB against 12) and the
+/// 0.7 KB more heap the EZSP backend took on the host, at ~2.57 KB per
+/// catalog device: 34 on Ethernet (generic: 41), 25 on Wi-Fi. Held at the
+/// ZNP image's 33 until measured on a unit (docs/lite-edition.md, "Device
+/// caps").
+pub const LITE_EZSP_MAX_DEVICES: usize = 33;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -473,11 +496,21 @@ mod tests {
         };
         assert_eq!(same, lite);
         assert!(znp.max_devices > lite.max_devices);
+        // The EZSP image: the same, with its own device limit.
+        let ezsp = Resources::LITE_EZSP;
+        let same = Resources {
+            max_devices: lite.max_devices,
+            passive_paths: lite.passive_paths,
+            health_devices: lite.health_devices,
+            ..ezsp
+        };
+        assert_eq!(same, lite);
+        assert!(ezsp.max_devices > lite.max_devices && ezsp.max_devices <= znp.max_devices);
     }
 
     #[test]
     fn every_client_may_send_its_largest_frame() {
-        let esp = [Resources::NO_PSRAM, Resources::PSRAM, Resources::LITE, Resources::LITE_ZNP].map(|r| (r, WS_MAX_FRAME));
+        let esp = [Resources::NO_PSRAM, Resources::PSRAM, Resources::LITE, Resources::LITE_ZNP, Resources::LITE_EZSP].map(|r| (r, WS_MAX_FRAME));
         for (r, frame) in esp.into_iter().chain([(Resources::HOST, HOST_MAX_MESSAGE)]) {
             assert!(r.ws_in_client_bytes >= frame + WS_IN_OVERHEAD, "{r:?}");
             assert!(r.ws_in_total_bytes >= r.ws_in_client_bytes, "{r:?}");
@@ -520,7 +553,7 @@ mod tests {
         assert_eq!((p.health_devices, p.health_hours), (256, 24));
         assert_eq!((n.health_devices, n.health_hours), (NO_PSRAM_MAX_DEVICES + 8, 6));
         // Every profile with a device limit: its devices and 8 more.
-        for r in [n, Resources::LITE, Resources::LITE_ZNP] {
+        for r in [n, Resources::LITE, Resources::LITE_ZNP, Resources::LITE_EZSP] {
             let max = r.max_devices.unwrap();
             assert_eq!((r.health_devices, r.health_hours, r.passive_paths), (max + 8, 6, max + 8));
         }

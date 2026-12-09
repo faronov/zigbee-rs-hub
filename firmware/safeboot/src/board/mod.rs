@@ -12,7 +12,9 @@
 //!   pins of `hub_core::profile::HMG01_PLUS` and Wi-Fi, the console on
 //!   UART0. Released with the lite images; not yet run on a board. With
 //!   the feature `board-gw90` the same for the AVATTO GW90-TI (`zrh-gw90`
-//!   images, 16 MB; `hub_core::profile::AVATTO_GW90`, the same wiring).
+//!   images, 16 MB; `hub_core::profile::AVATTO_GW90`, the same wiring);
+//!   with `board-gw03` for the eWeLink ZB-GW03 (`zrh-gw03` images, 4 MB;
+//!   `hub_core::profile::ZB_GW03`: its LAN8720's address and power line).
 //! - `zbbp` (feature `board-zbbp`): the SONOFF Zigbee Bridge Pro
 //!   (`zrh-zbbp`; 4 MB, 2 MB PSRAM): Wi-Fi only, the console on UART0, no
 //!   pin driven but the PSRAM's (deselected) and the buzzer's (silent). An
@@ -37,9 +39,13 @@ mod zbbp;
 #[cfg(all(esp32, feature = "board-zbbp"))]
 pub use zbbp::*;
 
-#[cfg(all(feature = "board-zbbp", feature = "board-gw90"))]
-compile_error!("one board per updater build: board-zbbp or board-gw90");
-#[cfg(all(feature = "board-pr2", any(feature = "board-zbbp", feature = "board-gw90")))]
-compile_error!("board-pr2 is an ESP32-S3 board: no board-zbbp or board-gw90 with it");
+#[cfg(any(
+    all(feature = "board-zbbp", feature = "board-gw90"),
+    all(feature = "board-zbbp", feature = "board-gw03"),
+    all(feature = "board-gw90", feature = "board-gw03")
+))]
+compile_error!("one board per updater build: board-zbbp, board-gw90 or board-gw03");
+#[cfg(all(feature = "board-pr2", any(feature = "board-zbbp", feature = "board-gw90", feature = "board-gw03")))]
+compile_error!("board-pr2 is an ESP32-S3 board: no board-zbbp, board-gw90 or board-gw03 with it");
 #[cfg(all(feature = "board-pr2", esp32))]
 compile_error!("board-pr2 is an ESP32-S3 board: build it for xtensa-esp32s3-espidf");

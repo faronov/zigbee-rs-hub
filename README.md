@@ -268,7 +268,10 @@ limits (`docs/zbbridge-pro.md`). The AVATTO GW90-TI (16 MB flash, PoE
 Ethernet, CC2652P, its in-package PSRAM unusable; untested) gets the lite
 edition's ZNP image on a 16 MB safeboot table, `zrh-gw90`, with the full
 catalog's bank slots and the Zigbee OTA image store in its 8 MiB
-`hubdata` (`docs/avatto-gw90.md`). The SONOFF Zigbee Bridge Pro Gen2
+`hubdata` (`docs/avatto-gw90.md`). The eWeLink ZB-GW03 (EACHEN ZbBridge
+Pro Ethernet: 4 MB flash, no PSRAM, LAN8720, an EFR32MG21 with EmberZNet
+7.4 or newer; untested) gets the lite edition's EZSP image, `zrh-gw03`,
+with the EZSP backend alone (`docs/zb-gw03.md`). The SONOFF Zigbee Bridge Pro Gen2
 (ZBBridge-PR2: ESP32-S3 with 16 MB flash and 8 MB octal PSRAM, an ESP32-H2,
 Wi-Fi only; experimental) gets `tbr-hub` built for its pins, `zrh-pr2`, on
 the same 16 MB table, with the zigbee-rs NCP on its H2
@@ -301,6 +304,7 @@ The application runs on a coordinator backend chosen at build time
 | `zrh-pr2` (SONOFF ZBBridge-PR2) | `tbr-hub`'s (`zrhp`, `remote-radio`) with `board-pr2` and the 8 MB images' features (`mqtt`, `advanced`, `ota-store`, `catalog-fetch`) | the Thread BR board's hub on the PR2's ESP32-S3: its UART pins (swapped; RTS/CTS on GPIO15/16, 2 Mbaud), two LEDs and buzzer; the 16 MB safeboot table; app version `zrh-pr2-<version>` (`firmware/hub/sdkconfig.pr2`) |
 | `zrh-pr2-matter` (SONOFF ZBBridge-PR2, experimental) | `zrh-pr2`'s with `matter-bridge` | `zrh-pr2` with the Matter bridge (rs-matter, test certificates, `docs/matter-bridge.md`); IPv6 (`firmware/hub/sdkconfig.matter`); app version `zrh-pr2-matter-<version>`, release board id `sonoff-zbbridge-pr2-matter` (its own update channel); the only image with Matter (the release script checks every ELF) |
 | `zrh-gw90` (lite edition on 16 MB, AVATTO GW90-TI) | `znp` only (gateway features `lite-znp`, `catalog-full`, `ota-store`) | `zrh-lite-znp`'s app with the full catalog's bank code and the Zigbee OTA image store, for the Z-Stack 3.x.0 coordinator on the CC2652P (`docs/avatto-gw90.md`); the same symbol checks |
+| `zrh-gw03` (lite edition with EZSP, eWeLink ZB-GW03) | `ezsp` only (gateway feature `lite-ezsp` = `lite`, `ezsp-backend`: hub-app `ezsp`, `ota`) | the hub app on an EmberZNet 7.4+ NCP on the EFR32MG21 (`docs/zb-gw03.md`); no ZRHP (hub-ncp, zigbee-zrhp), ZNP, MG24 tools (`ncp`, `files`), TI ROM loader, MQTT, TLS or remote-radio code (CI checks the symbols) |
 
 ```sh
 cargo test -p hub-app                                                       # ZRHP, OTA store, remote radio (defaults)
@@ -1594,7 +1598,7 @@ browser (the GitHub Pages mirror); the hub itself downloads nothing.
   Over USB: the web flasher, or `tools/safeboot-upload.py` on the
   updater's USB console. The first install of 0.5.0 is an erase install
   (new partition table).
-- **The lite edition (HMG-01 Plus, Zigbee Bridge Pro, AVATTO GW90-TI; its updater has not run on hardware yet)** updates the
+- **The lite edition (HMG-01 Plus, Zigbee Bridge Pro, AVATTO GW90-TI, eWeLink ZB-GW03; its updater has not run on hardware yet)** updates the
   same way through the same updater built for its classic ESP32 (one build per board)
   (`docs/lite-edition.md`, "Updates"): Ethernet or Wi-Fi in the updater,
   the trial confirmed once an interface has an address and the app

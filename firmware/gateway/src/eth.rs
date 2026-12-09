@@ -5,7 +5,8 @@
 //! RXD1 26, CRS_DV 27; SLZB-06: LAN8720 at address 1, its oscillator
 //! powered by GPIO16; HMG-01 Plus and AVATTO GW90-TI: LAN8720 at address
 //! 0, its nRST on GPIO5, its 50 MHz clock from the ESP32's APLL out on
-//! GPIO17).
+//! GPIO17; eWeLink ZB-GW03: LAN8720 at address 1 powered by GPIO16, its
+//! clock out on GPIO17, as Tasmota and ESPHome power it before the EMAC).
 //!
 //! A power line is switched off and on right before the EMAC starts. A
 //! reset line is pulsed there too (the GW90-TI's vendor firmware does so
@@ -15,7 +16,8 @@
 //! (esp-idf-svc creates the MAC, which starts the clock on GPIO17, before
 //! it installs the driver), so a PHY clocked from the ESP32 never leaves
 //! reset without its clock. Power lines (the Dongle Max's GPIO5, the
-//! SLZB-06's GPIO16: the PHY's oscillator) never go to ESP-IDF; our own
+//! SLZB-06's GPIO16: the PHY's oscillator; the ZB-GW03's GPIO16) never go
+//! to ESP-IDF; our own
 //! writes go through `lines::set_level` (a power line on an unused
 //! in-package PSRAM's chip select falls only with the flash bus idle), and
 //! a reset line there is refused by the profile check (ESP-IDF's pulse is

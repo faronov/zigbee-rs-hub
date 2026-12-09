@@ -1,0 +1,31 @@
+[build]
+target = "xtensa-esp32-espidf"
+
+[target.xtensa-esp32-espidf]
+linker = "ldproxy"
+# No `-s32c1i` (as firmware/lite): without PSRAM every atomic is in
+# internal RAM, where the S32C1I compare-and-set is atomic between the
+# cores (firmware/espapp/src/alloc.rs).
+# Legacy symbol mangling (`-Csymbol-mangling-version=legacy`, unstable:
+# `-Zunstable-options`): the Xtensa toolchain is a nightly build, whose
+# default is v0 mangling; the stack checks (tools/stack-check.py, stack-edges.txt)
+# and the size reports name functions as legacy demangling shows them.
+rustflags = ["--cfg", "espidf_time64", "-Zunstable-options", "-Csymbol-mangling-version=legacy"]
+
+[unstable]
+build-std = ["std", "panic_abort"]
+# No backtrace symbolisation (gimli/addr2line); panic messages stay.
+build-std-features = []
+# Source paths without the build machine's prefixes (firmware/hub).
+trim-paths = true
+
+[profile.release]
+trim-paths = "all"
+
+[env]
+MCU = "esp32"
+# Pinned so local and CI builds use the same ESP-IDF (as firmware/hub).
+ESP_IDF_VERSION = "v5.5.6"
+# The workspace root has no [package]; tell esp-idf-sys whose metadata
+# (sdkconfig.defaults) to use.
+ESP_IDF_SYS_ROOT_CRATE = "zrh-gw03"

@@ -27,8 +27,9 @@
 #   ZNP worker's task) on the AVATTO GW90-TI: after a catalog commit, the
 #   device's definition was decoded 33 KB deep as it was resolved again;
 # - the ZNP backend's worker thread (`hub::ZNP_WORKER_STACK`) and the
-#   EZSP backend's (its `worker_stack` default, crates/hub-ezsp), when the
-#   image links them;
+#   EZSP backend's (its `worker_stack` default, crates/hub-ezsp; in the
+#   lite edition, whose only EZSP image is zrh-gw03,
+#   `hub::LITE_EZSP_WORKER_STACK`), when the image links them;
 # - the HTTP server's task (`httpd`, the profile's `http_stack`): the web
 #   UI, the WebSocket API's frames, the setup access point's page and its
 #   POSTs, which any host on the LAN may send without a token;
@@ -61,6 +62,9 @@ start=$(sed -n 's/^pub const START_STACK: usize = \([0-9]*\) \* 1024;$/\1/p' "$h
 net=$(sed -n 's/^pub const NET_STACK: usize = \([0-9]*\) \* 1024;$/\1/p' "$here/../firmware/gateway/src/net.rs")
 znp=$(sed -n 's/^pub const ZNP_WORKER_STACK: usize = \([0-9]*\) \* 1024;$/\1/p' "$here/../firmware/gateway/src/hub.rs")
 ezsp=$(sed -n 's/^ *worker_stack: \([0-9]*\) \* 1024,$/\1/p' "$here/../crates/hub-ezsp/src/coord/mod.rs")
+if [ "$profile" = lite ]; then
+  ezsp=$(sed -n 's/^pub const LITE_EZSP_WORKER_STACK: usize = \([0-9]*\) \* 1024;$/\1/p' "$here/../firmware/gateway/src/hub.rs")
+fi
 # The profile's `app_stack` and `http_stack` (a profile without one has its
 # base's: `..Self::X`).
 stacks=$(python3 - "$here/../crates/hub-core/src/resources.rs" "$profile" <<'PY'

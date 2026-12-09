@@ -1,0 +1,377 @@
+# eWeLink ZB-GW03: installing the hub
+
+**Status: untested on hardware.** No ZB-GW03 has run the hub yet. The
+image (`zrh-gw03`) and its updater build in CI with size and stack gates,
+and the board profile is host-tested against Tasmota's template. The pins
+come from Tasmota's template and from a unit's Tasmota 9.5.0.8 settings
+(sources below). The release lists the image as experimental and
+untested. Keep the backup this page makes: it is the way back.
+
+The ZB-GW03 is also sold as the EACHEN eWeLink ZbBridge Pro (Ethernet) and
+the SmartWise Zigbee Bridge Pro; this page was written for board
+ZB-GW03-V1.2. It has:
+
+- an **ESP32-D0WDQ6-V3** (revision 3) with **4 MB** of flash (Zbit) and
+  **no PSRAM** (none in the package, none on the board);
+- a **LAN8720** Ethernet PHY;
+- a CoolKit **SM-011** radio module: an **EFR32MG21A020F768IM32** with
+  Silicon Labs' Gecko Bootloader 1.9.1, running an EmberZNet NCP;
+- a T24C512A I²C EEPROM (Tasmota keeps its Zigbee devices there; the hub
+  does not use it);
+- two LEDs and a pinhole button;
+- USB-C for power only: the ESP32's UART0 is on debug pads, there is no
+  USB-serial chip.
+
+The hub's image for it is **`zrh-gw03`** (`firmware/gw03`): the lite
+edition ([lite-edition.md](lite-edition.md)) with the **EZSP backend
+alone** (gateway feature `lite-ezsp`):
+
+- no ZRHP host core, no ZNP;
+- none of the Dongle Max's MG24 tools, no `files` region;
+- no MQTT and no TLS;
+- Ethernet or Wi-Fi, one at a time;
+- data on the 256 KiB `hubdata` partition;
+- updates through its updater on the lite safeboot table.
+
+## The radio first: EmberZNet 7.4 or newer
+
+The hub's EZSP backend speaks **EZSP 13 and newer** (EmberZNet 7.4 and
+newer; `hub_ezsp::ezsp::version`, docs/ezsp-backend.md). Many ZB-GW03s run
+**EmberZNet 6.7.8 (EZSP 8)**: Tasmota's `ncp-uart-sw_6.7.8_115200.ota`,
+which Tasmota's Zigbee needs. The hub refuses EZSP 8. The console's `hub`
+and the web UI's Network card then say `NCP speaks EZSP 8, at least 13 is
+required`, and the hub does nothing on the radio.
+
+You cannot build your own image for this radio: its Gecko bootloader
+takes only images that CoolKit signed and encrypted (every published
+`.ota` file for the SM-011 has an encrypted and signed GBL header). Use
+CoolKit's own builds from
+[xsp1989/zigbeeFirmware](https://github.com/xsp1989/zigbeeFirmware/tree/master/firmware/ZigbeeBridge_SM-011-signed/EZSP),
+folder `ZigbeeBridge_SM-011-signed/EZSP`:
+
+| File | EmberZNet | EZSP | With the hub |
+|---|---|---|---|
+| `ncp-uart-sw-7.4.5.0_115200.ota` | 7.4.5 | 13 | **use this one**: the version the hub's EZSP backend is verified with (the Dongle Max's) |
+| `ncp-uart-sw_7.4.3.0_115200.ota` | 7.4.3 | 13 | works too |
+| `ncp_uart_sw-9.1.2.0_115200.ota` | 9.1.2 | newer than the hub verifies | refused (`not among the verified versions`) |
+| `ncp-uart-sw_6.x`, `ncp-uart-nsw_6.5.5` | 6.x | 8 or older | refused |
+
+All of these use software flow control (XON/XOFF) at 115 200 Bd. That is
+what this board needs: the module's RTS/CTS pins are not wired to the
+ESP32. The hub's ASH link handles XON/XOFF.
+
+**Flash it through Tasmota, before the hub, without opening the case:**
+
+1. In Tasmota's web UI open **Firmware Upgrade**. Under *Upgrade by file
+   upload*, choose `ncp-uart-sw-7.4.5.0_115200.ota` and start the upgrade.
+2. Tasmota recognises a radio image by its first byte. It resets the radio
+   into its bootloader with its "Zigbee Rst 2" line (GPIO12) held low
+   across a "Zigbee Rst 1" pulse (GPIO13), then sends the file over
+   XMODEM. Expect a few minutes. Keep the power on.
+3. Tasmota restarts. Its Zigbee (a v8 host) no longer talks to the radio:
+   that is expected, the hub takes over next.
+
+Tasmota 9.5 is known to flash the module. Blakadder's page warns that
+newer Tasmota builds fail (Tasmota issue #23001). If the upload is cut
+short, the radio stays in its bootloader: upload the file again. A
+network that Tasmota formed usually survives the update in the radio's
+NVM3. The hub starts on it if it does, but it does not read Tasmota's
+device list (in the EEPROM): devices then show up as they talk, or pair
+them again.
+
+The hub can flash the radio from its own web UI too, once installed
+(Settings › Zigbee radio firmware; a separate change, see its notes).
+
+## Board profile
+
+`hub_core::profile::ZB_GW03` (console `board`, id `eachen-zb-gw03`).
+Tasmota's template, in Tasmota's GPIO order (positions 0–5 are GPIO0–5,
+then GPIO9, 10, 12–27, 6–8, 11 and 32–39; a component is its Tasmota
+index × 32 plus the instance):
+
+```json
+{"NAME":"ZB-GW03-V1.2","GPIO":[0,0,3552,0,3584,0,0,0,5793,5792,320,544,5536,0,5600,0,0,0,0,5568,0,0,0,0,0,0,0,0,608,640,32,0,0,0,0,0],"FLAG":0,"BASE":1}
+```
+
+The host test `the_zb_gw03_has_tasmotas_pins` decodes it.
+
+| Function | ESP32 | Source |
+|---|---|---|
+| Radio UART | ESP32 TX GPIO2 → the module's PB00, PB01 → ESP32 RX GPIO4; 115 200 Bd 8N1; XON/XOFF from the NCP, no RTS/CTS | template: Zigbee Tx (3552) / Zigbee Rx (3584); xsp1989's EZSP README: TX PB01, RX PB00, "CTS / RTS PD03 / PD04 (not used by the images in this folder)" |
+| Radio reset (nRST) | GPIO13, active low, 100 ms | template: Zigbee Rst 1 (5792); Tasmota's `ZigbeeUploadSetBootloader` (100 ms); ESPHome (syssi): "SM-011 V1.0 nRST", inverted |
+| Gecko bootloader entry (PA00) | GPIO12, active low, held across a reset; high otherwise | template: Zigbee Rst 2 (5793); Tasmota: `digitalWrite(bootloader pin, 0)`, then the reset; ESPHome: "SM-011 V1.0 PA00", inverted, off at boot |
+| Ethernet | LAN8720 at address **1**; MDC GPIO23, MDIO GPIO18; the 50 MHz clock **out on GPIO17**; the PHY's power GPIO16 (high = on); RMII data on the fixed pins 19/21/22/25/26/27 | template: ETH MDC (5568), ETH MDIO (5600), ETH POWER (5536); the unit's settings: `eth_type` 0 (LAN8720), `eth_address` 1, `eth_clk_mode` 3 (`ETH_CLOCK_GPIO17_OUT`); ESPHome `ethernet.yaml` |
+| LED (driven) | GPIO14, green, on when low: the hub's state patterns ([lite-edition.md](lite-edition.md#led-and-button)) | template: Led_i 1 (320); ESPHome `green_led.yaml`, inverted |
+| LED, not driven | GPIO15, red (the MTDO strap) | template: LedLink (544, active high); ESPHome `status_led.yaml`: inverted. The two disagree, so it is left alone |
+| Button | GPIO34, the pinhole on the case; pressed = low; the board's pull-up (GPIO34 has none) | template: Button 1 (32); ESPHome: inverted |
+| EEPROM, not driven | I²C SCL GPIO32, SDA GPIO33 (T24C512A) | template: I2C SCL (608) / SDA (640); blakadder: `USE_ZIGBEE_EEPROM // T24C512A` |
+| Console | UART0 (GPIO1/GPIO3) on debug pads, 115 200 Bd | |
+
+**GPIO12 is the ESP32's MTDI strap:** high at a reset would select 1.8 V
+for the flash. The hub drives it high (the bootloader line released) only
+once it runs, as Tasmota and ESPHome do. At any ESP32 reset the pin falls
+back to its internal pull-down, so the flash keeps 3.3 V. The radio may
+then see its entry line low at power-up and stay in its bootloader. For
+that case `zrh-gw03` resets it into its firmware before it starts the EZSP
+backend: the bootloader line released, then a reset pulse.
+
+Sources:
+
+- [templates.blakadder.com/ewelink_ZB-GW03](https://templates.blakadder.com/ewelink_ZB-GW03),
+  the same template as in a unit's Tasmota 9.5.0.8 settings (decoded with
+  tasmota/decode-config), with that unit's Ethernet settings;
+- Tasmota 9.5.0 `tasmota/xdrv_23_zigbee_9a_upload.ino` and
+  `xdrv_23_zigbee_9_serial.ino` (the radio's reset and bootloader lines);
+- [syssi/esphome-zb-gw03](https://github.com/syssi/esphome-zb-gw03)
+  (`packages/*.yaml`; `docs/flashing.md`: the Gecko Bootloader v1.9.1.04
+  menu);
+- [xsp1989/zigbeeFirmware](https://github.com/xsp1989/zigbeeFirmware)
+  `firmware/ZigbeeBridge_SM-011-signed` (the module, its UART pins, the
+  signed and encrypted images);
+- the owner's esptool report: ESP32-D0WDQ6-V3 rev v3.0, 40 MHz crystal,
+  4 MB flash.
+
+## Size and memory
+
+Measured with a local build (ESP-IDF v5.5.6; CI prints its own numbers in
+the `gw03` job):
+
+| | `zrh-gw03` (EZSP) | `zrh-lite-znp` (ZNP, CI) |
+|---|---:|---:|
+| App image | 2 746 976 B | 2 733 072 B |
+| Left in the 2 880 KiB slot | 202 144 B | 216 048 B |
+| Static internal DRAM (`.dram0.data` + `.bss`) | 34 300 B | 34 580 B |
+| IRAM (`.iram0.text`) | 95 339 B | 95 339 B |
+| Its updater (`zrh-safeboot`, `board-gw03`) | 868 368 B of 896 KiB | |
+
+CI fails the build when less than 128 KiB of the app slot is left.
+
+An image with both ZRHP and EZSP (the Dongle Max's backend detection)
+does not fit the 4 MB table: 3 115 312 B measured, 166 KB over the slot.
+Hence the EZSP-only image.
+
+**Devices** (`Resources::LITE_EZSP`, an estimate until measured on a
+unit; [lite-edition.md](lite-edition.md#device-caps)):
+
+| | EZSP | ZNP |
+|---|---:|---:|
+| Heap at the start, a session up (the host's measurement, `crates/hub-app/tests/backend_heap.rs`, `HUB_HEAP_BACKENDS=ezsp`) | 21 762 B | 21 107 B |
+| Heap per device (12 devices) | 4 544 B | 4 555 B |
+| The backend's own share at the start | 991 B | 395 B |
+| Worker thread stack | 13 KiB (`hub::LITE_EZSP_WORKER_STACK`; deepest path 7.7 KB) | 12 KiB |
+
+From `zrh-lite-znp`'s room at peak (~95 KB on Ethernet, ~73 KB on Wi-Fi),
+take away the worker's 1 KiB more and the 0.7 KB more heap. That leaves
+about 93 KB and 71 KB. At 2.57 KB per catalog device (2.14 KB per
+generic one) after the 5.0 KB fixed, that is about **34 catalog / 41
+generic devices on Ethernet** and **25 / 31 on Wi-Fi**. The cap is held
+at `zrh-lite-znp`'s **33** until a unit is measured. On Wi-Fi the
+joining guard (48 KiB free) stops at about 23 catalog devices.
+
+## What you need
+
+- A **3.3 V USB-UART adapter**: CH340, CP210x, FTDI or similar.
+- Wires soldered (or pogo pins) to the ESP32's **debug pads**: GND, 3V3,
+  TX, RX and GPIO0. The pads are on the board under the bottom lid, which
+  pries off. syssi's [flashing.md](https://github.com/syssi/esphome-zb-gw03/blob/main/docs/flashing.md)
+  has photos.
+- Python 3 and esptool 5 (`pip install "esptool>=5,<6"`). With
+  **esptool 4.x**, write the commands with underscores: `read_flash`,
+  `erase_flash`, `write_flash`.
+- The hub's files, from the release (or a CI run's artifact
+  `gw03-firmware`). The web flasher lists them, without an install
+  button.
+  - `zrh-gw03-<version>-full.bin` is the whole 4 MB, written at 0x0.
+  - Or the parts:
+
+    | File | Offset |
+    |---|---|
+    | `zrh-gw03-<version>-bootloader.bin` | 0x1000 |
+    | `zrh-gw03-<version>-partitions.bin` | 0x8000 |
+    | `zrh-gw03-<version>-otadata.bin` | 0xE000 |
+    | `zrh-safeboot-<version>-gw03.bin` (the updater) | 0x10000 |
+    | `zrh-gw03-<version>-app.bin` (also the file for updates) | 0xF0000 |
+
+  Neither the bootloader nor the updater is the HMG-01 Plus's. This
+  board's updater knows its LAN8720's address and power line and takes
+  `zrh-gw03-` images only.
+
+Wiring:
+
+- adapter GND to GND;
+- adapter TX to the board's RX, adapter RX to the board's TX;
+- adapter 3V3 to 3V3, for esptool only, with the USB-C unplugged;
+- GPIO0 to GND **while the board powers up**: that starts the ESP32's ROM
+  loader. Release it afterwards.
+
+There is no DTR/RTS reset: every esptool command below needs a power-up
+with GPIO0 low.
+
+## 1. Back up (nothing is written)
+
+```sh
+esptool --chip esp32 -p PORT chip-id     # ESP32-D0WDQ6-V3 (revision v3.0)
+esptool --chip esp32 -p PORT flash-id    # Detected flash size: 4MB
+esptool --chip esp32 -p PORT -b 460800 read-flash 0 0x400000 gw03-esp32-a.bin
+esptool --chip esp32 -p PORT -b 460800 read-flash 0 0x400000 gw03-esp32-b.bin
+cmp gw03-esp32-a.bin gw03-esp32-b.bin    # Windows: fc /b gw03-esp32-a.bin gw03-esp32-b.bin
+```
+
+Keep `gw03-esp32-a.bin`. It holds Tasmota (or the stock firmware) with
+its settings, including the Wi-Fi password and the MQTT credentials. It
+is private, so never share it. It is the way back for the ESP32.
+
+## 2. The radio
+
+EmberZNet 7.4.5 through Tasmota, as in
+[the radio first](#the-radio-first-emberznet-74-or-newer).
+
+## 3. Install
+
+```sh
+esptool --chip esp32 -p PORT erase-flash
+esptool --chip esp32 -p PORT -b 460800 write-flash 0x0 zrh-gw03-<version>-full.bin
+```
+
+The erase removes Tasmota's table, settings and file system. The hub
+starts with blank `nvs` and `hubdata` and makes its API token and its
+data at the first boot.
+
+**Flash layout:** the lite safeboot table, as on the HMG-01 Plus
+([hmg01-plus.md](hmg01-plus.md#flash-layout)):
+
+| Partition | Offset | Size |
+|---|---|---|
+| bootloader | 0x1000 | |
+| partition table | 0x8000 | 4 KiB |
+| `nvs` | 0x9000 | 20 KiB |
+| `otadata` | 0xE000 | 8 KiB |
+| `safeboot` (the updater) | 0x10000 | 896 KiB |
+| `app` (`ota_0`) | 0xF0000 | 2 880 KiB |
+| `hubdata` | 0x3C0000 | 256 KiB |
+
+## 4. First boot and the API token
+
+Remove the GPIO0 wire and the adapter's 3V3, but keep its RX/TX/GND for
+the log. Plug in Ethernet and power the board from its USB-C. On the
+adapter's port at 115 200 Bd, expect:
+
+```text
+zrh-gateway … on eWeLink ZB-GW03 (untested), reset: power-on
+eWeLink ZB-GW03 (untested): untested board profile (pins from vendor sources, not run on a unit)
+app zrh-gw03-<version> (ESP-IDF v5.5.6), chip model 1 package … rev v3.0, 2 cores, …
+memory mode no-psram (0 KiB PSRAM; the board has 0 KiB)
+flash 4096 KiB, table Ok(Lite), running app @0x0F0000, boot app @0x0F0000
+NCP UART1: tx 2 rx 4 at 115200 Bd, no flow control
+hub: application started on the EZSP backend (115200 Bd)
+ethernet: up 192.168.x.y
+```
+
+**The API token, without the console.**
+
+1. Open `http://zrh-eachen-zb-gw03-xxxx.local/`, or the address your
+   router lists for the hub.
+2. On the token prompt click **Get the token with the hub's button**.
+3. Within a minute, hold the **pinhole button** with a paperclip for
+   3–10 s, until the green LED blinks fast, then release it.
+
+The page takes the token by itself (`hub/link/start`, API 1.12). It works
+from a browser on the hub's own subnet: a browser on another VLAN gets
+`forbidden`, and then `token` on the console is the way. Home Assistant
+on the same subnet gets the token with the same button hold
+(README, "The API token without the console").
+
+**Without Ethernet**, 30 s after boot the hub opens the setup access
+point `zrh-eachen-zb-gw03-XXXX`:
+
+1. Join it from a phone. It offers to sign in and opens the page; else
+   open `http://192.168.71.1/`.
+2. Pick the network.
+3. Hold the pinhole button 3–10 s when the page asks.
+
+The page then shows the hub's address. The API token never crosses the
+access point: get it as above once the hub is on your network. Or set
+the Wi-Fi on the console: `wifi set <ssid> <password>`.
+
+Then form a network (Settings › Zigbee network), or keep the one the
+radio has, and add the hub to Home Assistant (the zigbee-rs-hub
+integration, same address and token). A short press of the button opens
+joining for 3 minutes.
+
+**What to check first**, in this order:
+
+1. **Boot log.** The board is named, no panic, the reset reason is
+   `power-on`, and `table Ok(Lite)`.
+2. **Ethernet.** `net` shows an address. If not, send the log: the
+   LAN8720 at address 1, clocked from GPIO17 and powered by GPIO16, is
+   this page's assumption from Tasmota's settings.
+3. **The radio.** `hub` shows an EZSP session (`ezsp: 1 session(s)`) and
+   EmberZNet 7.4.
+   - `NCP speaks EZSP 8` means the radio still has 6.x: flash 7.4.5 first.
+   - No answer at all (ASH resets that time out): in a bring-up boot
+     (`restart bringup`), `ncp bootloader` should print the Gecko
+     bootloader's menu (`Gecko Bootloader v1.9.1…`, `BL >`). That proves
+     the UART and the reset and bootloader lines; `ncp ezsp info` then
+     probes the firmware.
+4. **LED and button.** The green LED shows the hub's state, and the red
+   one stays as the board leaves it. A short press opens joining
+   (`button: pressed …` in the log).
+5. **Updater.** `safeboot` on the console. The updater comes up with its
+   page at `http://<address>/` (Ethernet with the same pins), then boots
+   the hub again.
+
+## Updates
+
+As the lite edition's ([lite-edition.md](lite-edition.md#updates)):
+
+- the web UI's Settings › Firmware: the updater downloads the signed
+  release, or you upload `zrh-gw03-<version>-app.bin`;
+- Home Assistant's **Hub firmware** entity;
+- `safeboot` on the console.
+
+The updater takes `zrh-gw03-` images for 4 MB only. Recovery without the
+network: six quick resets in a row, or four crashes in a row, boot the
+updater. Over the adapter, `write-flash 0xF0000 zrh-gw03-<version>-app.bin`
+(no erase) replaces the app and keeps the settings and data.
+
+## Back to Tasmota
+
+```sh
+esptool --chip esp32 -p PORT -b 460800 write-flash 0x0 gw03-esp32-a.bin
+```
+
+Do this over the debug pads, with GPIO0 low at power-up. Tasmota's
+Zigbee needs EmberZNet 6.7.x (EZSP 8). Flash Tasmota's
+`ncp-uart-sw_6.7.8_115200.ota` back through Tasmota's Firmware Upgrade
+page, or keep 7.4.5 for ZHA or Zigbee2MQTT over Tasmota's TCP bridge.
+
+## Known limitations
+
+- **Untested**: the pins and levels come from Tasmota's template and the
+  ESPHome configuration, not from a unit running the hub.
+- **The radio's firmware comes from CoolKit only** (signed and
+  encrypted). EmberZNet 6.x (EZSP 8) is refused, and no zigbee-rs NCP can
+  run on this module without an SWD probe.
+- **No PSRAM**: the lite limits (33 devices; joining stops below 48 KiB
+  free). Ethernet or Wi-Fi one at a time, no MQTT bridge, no TLS in the
+  hub.
+- The red LED (GPIO15) and the EEPROM are not used.
+- The board has no USB-serial chip, so a USB recovery needs the debug
+  pads. Installing from Tasmota's OTA page without opening the case is
+  not supported yet: Tasmota's app slot holds at most 1.85 MB, the
+  updater would fit but the hub would not, and the move to the hub's
+  partition table is a separate, riskier step.
+
+## Questions for the first run
+
+Please send these back as text, with MAC addresses, IEEE addresses,
+network names and the like removed:
+
+1. The console from reset to `ethernet: up`, then `info`, `board`, `net`
+   and `hub`.
+2. `ncp bootloader` and `ncp ezsp info` in a bring-up boot
+   (`restart bringup`): the bootloader's banner, and EmberZNet's version
+   and the EUI-64 line without the address.
+3. `mem` after a minute with the web UI open, and again with Home
+   Assistant connected.
+4. Does the green LED follow the patterns, and is the red one on or off?

@@ -426,6 +426,20 @@ updater is `src/board/lite.rs` with the feature `board-gw90`
 board id `avatto-gw90`. Its bootloader is its own image's (16 MB, app
 rollback on); the updater gets the flash size from it.
 
+**The eWeLink ZB-GW03** (`zrh-gw03`: the lite edition's EZSP image,
+untested on hardware, docs/zb-gw03.md) uses the lite table
+(`firmware/lite/partitions-safeboot.csv`). Its updater is
+`src/board/lite.rs` with the feature `board-gw03`
+(`tools/build-hub-firmware.sh --layout safeboot-gw03`, released as
+`zrh-safeboot-<version>-gw03.bin`): the LAN8720 at address 1 with its
+power line GPIO16 (switched off and on before the EMAC starts, no reset
+line) and the clock out on GPIO17, the pins of
+`hub_core::profile::ZB_GW03`, the Wi-Fi station, `zrh-gw03-` images for
+4 MB only, the board id `eachen-zb-gw03`. Its bootloader comes from its
+own image's build (the lite settings: 4 MB, app rollback on). The
+HMG-01 Plus's updater would bring the PHY up at address 0 and not
+power it.
+
 **The SONOFF ZBBridge-PR2** (`zrh-pr2`: `tbr-hub` for its ESP32-S3,
 experimental, docs/sonoff-zbbridge-pr2.md) uses the same 16 MB table on
 the S3 (`firmware/hub/partitions-16mb.csv`, the same rows as the GW90-TI's;

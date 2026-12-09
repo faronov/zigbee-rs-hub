@@ -17,8 +17,10 @@
 # `--layout safeboot-zbbp` the Zigbee Bridge Pro's (feature board-zbbp),
 # kept as target-safeboot-zbbp/xtensa-esp32-espidf/release/zrh-safeboot,
 # `--layout safeboot-gw90` the AVATTO GW90-TI's (feature board-gw90), kept
-# as target-safeboot-gw90/xtensa-esp32-espidf/release/zrh-safeboot (build
-# both before safeboot-lite: all three leave their ELF in target-safeboot).
+# as target-safeboot-gw90/xtensa-esp32-espidf/release/zrh-safeboot,
+# `--layout safeboot-gw03` the eWeLink ZB-GW03's (feature board-gw03), kept
+# as target-safeboot-gw03/xtensa-esp32-espidf/release/zrh-safeboot (build
+# them before safeboot-lite: all of them leave their ELF in target-safeboot).
 # `--layout pr2` (not in `all`) builds `zrh-pr2` for the SONOFF ZBBridge-PR2
 # (tbr-hub with the feature board-pr2 and the 8 MB images' features, octal
 # PSRAM, firmware/hub/sdkconfig.pr2: its app version, 16 MB, no core dump
@@ -37,7 +39,7 @@
 # has no `coredump` partition: no core dump writer), so ESP-IDF is built
 # twice per target dir: for the 8 MB images, then again (in place, the
 # Rust crates that do not use it kept) for the 4 MB ones.
-#   tools/build-hub-firmware.sh [--layout all|4mb|8mb|devtools|safeboot|safeboot-lite|safeboot-zbbp|safeboot-gw90|pr2|pr2-matter|safeboot-pr2] [--psram all|quad|octal] [cargo args]
+#   tools/build-hub-firmware.sh [--layout all|4mb|8mb|devtools|safeboot|safeboot-lite|safeboot-zbbp|safeboot-gw90|safeboot-gw03|pr2|pr2-matter|safeboot-pr2] [--psram all|quad|octal] [cargo args]
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 layout=all
@@ -54,14 +56,14 @@ while [ "$#" -gt 0 ]; do
       shift 2
       ;;
     --help)
-      echo "usage: $0 [--layout all|4mb|8mb|devtools|safeboot|safeboot-lite|safeboot-zbbp|safeboot-gw90|pr2|pr2-matter|safeboot-pr2] [--psram all|quad|octal] [cargo args]"
+      echo "usage: $0 [--layout all|4mb|8mb|devtools|safeboot|safeboot-lite|safeboot-zbbp|safeboot-gw90|safeboot-gw03|pr2|pr2-matter|safeboot-pr2] [--psram all|quad|octal] [cargo args]"
       exit 0
       ;;
     --) shift; cargo_args+=("$@"); break ;;
     *) cargo_args+=("$1"); shift ;;
   esac
 done
-case "$layout" in all|4mb|8mb|devtools|safeboot|safeboot-lite|safeboot-zbbp|safeboot-gw90|pr2|pr2-matter|safeboot-pr2) ;; *) echo "error: unknown layout: $layout" >&2; exit 2 ;; esac
+case "$layout" in all|4mb|8mb|devtools|safeboot|safeboot-lite|safeboot-zbbp|safeboot-gw90|safeboot-gw03|pr2|pr2-matter|safeboot-pr2) ;; *) echo "error: unknown layout: $layout" >&2; exit 2 ;; esac
 case "$psram_mode" in all|quad|octal) ;; *) echo "error: unknown PSRAM mode: $psram_mode" >&2; exit 2 ;; esac
 cd "$root/firmware/hub"
 elf=xtensa-esp32s3-espidf/release/tbr-hub
@@ -78,7 +80,7 @@ stash() {  # target dir to copy the ELF into
 }
 for psram in quad octal; do
   if [ "$psram_mode" != all ] && [ "$psram_mode" != "$psram" ]; then continue; fi
-  case "$layout" in safeboot-lite|safeboot-zbbp|safeboot-gw90|pr2|pr2-matter|safeboot-pr2) break ;; esac
+  case "$layout" in safeboot-lite|safeboot-zbbp|safeboot-gw90|safeboot-gw03|pr2|pr2-matter|safeboot-pr2) break ;; esac
   sdk="firmware/bridge/sdkconfig.defaults;firmware/hub/sdkconfig.defaults"
   if [ "$psram" = octal ]; then
     sdk="$sdk;firmware/hub/sdkconfig.octal"
@@ -123,6 +125,12 @@ if [ "$layout" = safeboot-gw90 ]; then
   env -u ESP_IDF_SDKCONFIG_DEFAULTS MCU=esp32 CARGO_TARGET_DIR="$root/target-safeboot" cargo build --release --target xtensa-esp32-espidf --features board-gw90 ${cargo_args[@]+"${cargo_args[@]}"}
   target="$root/target-safeboot" elf=xtensa-esp32-espidf/release/zrh-safeboot
   stash "$root/target-safeboot-gw90"
+fi
+if [ "$layout" = safeboot-gw03 ]; then
+  cd "$root/firmware/safeboot"
+  env -u ESP_IDF_SDKCONFIG_DEFAULTS MCU=esp32 CARGO_TARGET_DIR="$root/target-safeboot" cargo build --release --target xtensa-esp32-espidf --features board-gw03 ${cargo_args[@]+"${cargo_args[@]}"}
+  target="$root/target-safeboot" elf=xtensa-esp32-espidf/release/zrh-safeboot
+  stash "$root/target-safeboot-gw03"
 fi
 if [ "$layout" = pr2 ]; then
   if [ "$psram_mode" = quad ]; then

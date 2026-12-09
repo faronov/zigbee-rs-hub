@@ -1,6 +1,7 @@
 //! The heap of the app on each backend of the lite edition, side by side:
-//! ZRHP (the hub's own host core, `hub-ncp`, on its simulated NCP) and ZNP
-//! (`hub-znp` on its simulated Z-Stack), the no-PSRAM limits, a formed
+//! ZRHP (the hub's own host core, `hub-ncp`, on its simulated NCP), ZNP
+//! (`hub-znp` on its simulated Z-Stack) and EZSP (`hub-ezsp` on its
+//! simulated EmberZNet 7.4 NCP, `zrh-gw03`), the no-PSRAM limits, a formed
 //! network, an API session, then `n` simulated plugs, lights and sensors
 //! joined and interviewed. Counted with this test binary's own allocator
 //! on the host (64-bit: pointers and `usize` take twice the bytes of the
@@ -16,10 +17,10 @@
 //!
 //! ```text
 //! RUSTFLAGS="--cfg fuzzing" CARGO_TARGET_DIR=target/heap HUB_HEAP_DEVICES=12 HUB_HEAP_BACKENDS=zrhp \
-//!   cargo test -p hub-app --features znp,cold-data[,hub-ncp/minimal-link] --test backend_heap -- --ignored --nocapture
+//!   cargo test -p hub-app --features znp,ezsp,cold-data[,hub-ncp/minimal-link] --test backend_heap -- --ignored --nocapture
 //! ```
 
-#![cfg(all(feature = "zrhp", feature = "znp"))]
+#![cfg(all(feature = "zrhp", feature = "znp", feature = "ezsp"))]
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::backtrace::Backtrace;
@@ -381,6 +382,88 @@ impl Radio for ZnpRadio {
     }
 }
 
+struct EzspRadio {
+    sim: hub_ezsp::sim::Sim,
+    seen: Mutex<usize>,
+}
+
+impl Radio for EzspRadio {
+    fn join(&self, d: &SimDevice) {
+        use hub_ezsp::ezsp::command::Callback;
+        use hub_ezsp::ezsp::{DeviceUpdate, Eui64, JoinDecision};
+        self.sim.ncp(|n| {
+            n.callback(Callback::TrustCenterJoin {
+                new_node_id: d.nwk,
+                new_node_eui64: Eui64::from_u64(d.ieee),
+                status: DeviceUpdate::STANDARD_SECURITY_UNSECURED_JOIN,
+                policy_decision: JoinDecision::USE_PRECONFIGURED_KEY,
+                parent_of_new_node_id: 0,
+            })
+        });
+        let annce = hub_devices::zdo::device_annce(1, d.nwk, d.ieee, 0x8E);
+        self.indicate(&hub_coord::ApsIndication {
+            src_nwk: d.nwk,
+            src_ieee: Some(d.ieee),
+            src_ep: 0,
+            dst_ep: 0,
+            group: None,
+            profile: 0,
+            cluster: 0x0013,
+            payload: annce,
+            lqi: 255,
+            rssi: -40,
+            last_hop: None,
+            broadcast: false,
+        });
+    }
+    fn requests(&self) -> Vec<ApsRequest> {
+        use hub_ezsp::ezsp::OutgoingMessageType;
+        use hub_ezsp::ezsp::command::Command;
+        let mut seen = self.seen.lock().unwrap();
+        self.sim.ncp(|n| {
+            let sent = n.sent();
+            let new = sent.get(*seen..).unwrap_or_default();
+            *seen = sent.len();
+            new.iter()
+                .filter_map(|m| match &m.command {
+                    Command::SendUnicast { kind, index_or_destination, aps, message, .. } if *kind == OutgoingMessageType::DIRECT => {
+                        Some(ApsRequest {
+                            dst: ApsDst::Nwk(*index_or_destination),
+                            dst_ep: aps.destination_endpoint,
+                            src_ep: aps.source_endpoint,
+                            profile: aps.profile_id,
+                            cluster: aps.cluster_id,
+                            payload: message.clone(),
+                            options: TxOptions::default(),
+                        })
+                    }
+                    _ => None,
+                })
+                .collect()
+        })
+    }
+    fn indicate(&self, i: &hub_coord::ApsIndication) {
+        use hub_ezsp::ezsp::command::Callback;
+        use hub_ezsp::ezsp::{ApsFrame, ApsOptions, IncomingMessageType};
+        let aps = ApsFrame {
+            profile_id: i.profile,
+            cluster_id: i.cluster,
+            source_endpoint: i.src_ep,
+            destination_endpoint: i.dst_ep,
+            options: ApsOptions::NONE,
+            group_id: 0,
+            sequence: 0,
+        };
+        self.sim.ncp(|n| {
+            let mut cb = n.incoming_message(IncomingMessageType::UNICAST, aps, i.src_nwk, &i.payload);
+            if let Callback::IncomingMessage { info, .. } = &mut cb {
+                (info.last_hop_lqi, info.last_hop_rssi) = (i.lqi, i.rssi);
+            }
+            n.callback(cb);
+        });
+    }
+}
+
 fn pump(radio: Arc<dyn Radio>, devs: Arc<Mutex<Vec<SimDevice>>>, stop: Arc<AtomicBool>) -> thread::JoinHandle<()> {
     thread::spawn(move || {
         while !stop.load(Ordering::SeqCst) {
@@ -409,6 +492,7 @@ fn interviewed(app: &App, sid: u64, rx: &Receiver<String>) -> usize {
 enum Kind {
     Zrhp,
     Znp,
+    Ezsp,
 }
 
 struct Measured {
@@ -437,6 +521,16 @@ fn measure(kind: Kind, n: u16) -> Measured {
             assert!(ncp.wait_ready(T));
             ncp.form(FormRequest { channel_mask: 1 << 15, ..FormRequest::default() }).unwrap();
             (Backend::zrhp(ncp.clone()), Arc::new(ZrhpRadio(sim.clone())), Some((ncp, sim)))
+        }
+        Kind::Ezsp => {
+            ON.store(true, Ordering::SeqCst);
+            // EmberZNet 7.4 (EZSP 13), the version zrh-gw03's radio runs.
+            let mut c = hub_ezsp::sim::SimConfig { ezsp_version: 13, network_formed: true, ..Default::default() };
+            c.network.extended_pan_id = [0xDD; 8];
+            let (sim, transport, clock) = hub_ezsp::sim::Sim::new(c, hub_ezsp::sim::Faults::none());
+            sim.set_pace(Some(1));
+            let backend = Backend::ezsp(transport, clock, hub_ezsp::coord::EzspOptions::default(), ncp_store);
+            (backend, Arc::new(EzspRadio { sim, seen: Mutex::new(0) }), None)
         }
         Kind::Znp => {
             ON.store(true, Ordering::SeqCst);
@@ -533,7 +627,7 @@ fn report(kind: Kind, n: u16, m: &Measured) {
 fn backend_heap_breakdown() {
     reset();
     let n = std::env::var("HUB_HEAP_DEVICES").ok().and_then(|v| v.parse().ok()).unwrap_or(12u16);
-    // One backend a process (`zrhp` or `znp`) leaves the other's interned
+    // One backend a process (`zrhp`, `znp` or `ezsp`) leaves the other's interned
     // names out of its figures (the interner is the process's).
     let which = std::env::var("HUB_HEAP_BACKENDS").unwrap_or_else(|_| "zrhp,znp".into());
     let kinds: Vec<Kind> = which
@@ -541,6 +635,7 @@ fn backend_heap_breakdown() {
         .map(|k| match k.trim() {
             "zrhp" => Kind::Zrhp,
             "znp" => Kind::Znp,
+            "ezsp" => Kind::Ezsp,
             other => panic!("HUB_HEAP_BACKENDS: {other}"),
         })
         .collect();

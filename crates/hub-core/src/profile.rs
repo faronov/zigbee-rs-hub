@@ -14,6 +14,7 @@
 //! | [`ZBBRIDGE_PRO`] (untested) | ESP32-D0WD-V3 | CC2652P1F (SM-031, Z-Stack ZNP) | Wi-Fi | UART0 (header J3, no USB bridge) | 4 MB / 2 MB on GPIO18/GPIO5 (lite edition's `zrh-zbbp`) |
 //! | [`AVATTO_GW90`] (untested) | ESP32-D0WDR2-V3 | CC2652P (Z-Stack ZNP) | LAN8720 RMII Ethernet (PoE), Wi-Fi | UART0 (USB bridge) | 16 MB / none usable (its in-package 2 MB PSRAM's chip select is the radio's reset line; `zrh-gw90`) |
 //! | [`ZBBRIDGE_PR2`] | ESP32-S3 | ESP32-H2 | Wi-Fi | TinyUSB CDC (the USB-C port) | 16 MB / 8 MB octal (`zrh-pr2`) |
+//! | [`ZB_GW03`] (untested) | ESP32-D0WDQ6-V3 | EFR32MG21 (CoolKit SM-011, EmberZNet ≥ 7.4 NCP) | LAN8720 RMII Ethernet, Wi-Fi | UART0 (debug pads, no USB bridge) | 4 MB / none (lite edition's `zrh-gw03`) |
 //!
 //! Sources: [`board`](crate::board) for the Thread BR board (`firmware/hub`
 //! still uses those constants directly). SONOFF Dongle Max (Dongle-M): the
@@ -71,6 +72,22 @@
 //! run on a unit. SONOFF Zigbee Bridge Pro Gen2 (ZBBridge-PR2): the
 //! registers of a unit running the stock firmware (`board::pr2`, read
 //! through its USB-Serial-JTAG), its flash and eFuses read the same way.
+//! eWeLink ZB-GW03 (EACHEN ZbBridge Pro Ethernet, board ZB-GW03-V1.2):
+//! Tasmota's template "ZB-GW03-V1.2" (templates.blakadder.com/ewelink_ZB-GW03,
+//! byte for byte the template of a unit's Tasmota 9.5.0.8 settings: Zigbee
+//! Tx GPIO2, Rx GPIO4, Rst 1 GPIO13, Rst 2 GPIO12, Led_i 1 GPIO14, LedLink
+//! GPIO15, ETH POWER GPIO16, ETH MDIO GPIO18, ETH MDC GPIO23, I2C SCL
+//! GPIO32 / SDA GPIO33, Button 1 GPIO34) with its Ethernet settings (LAN8720,
+//! address 1, `ETH_CLOCK_GPIO17_OUT`); Tasmota 9.5.0's EFR32 flasher
+//! (`xdrv_23_zigbee_9a_upload.ino`: Rst 2 low across a 100 ms Rst 1 pulse
+//! enters the Gecko bootloader, both idle high); syssi/esphome-zb-gw03
+//! (`packages/core.yaml`: GPIO13 the SM-011's nRST, GPIO12 its PA00, both
+//! inverted; `green_led.yaml`: GPIO14 inverted); the module from
+//! xsp1989/zigbeeFirmware (`ZigbeeBridge_SM-011-signed`: EFR32MG21A020F768IM32,
+//! TX PB01, RX PB00, CTS/RTS PD03/PD04 unused, Gecko Bootloader 1.9.1 that
+//! takes signed and encrypted images only, `ncp-uart-sw` at 115 200 with
+//! XON/XOFF); the owner's esptool report (ESP32-D0WDQ6-V3 rev v3.0, 4 MB
+//! Zbit flash, no PSRAM). Not run on a unit.
 
 use core::fmt;
 
@@ -616,8 +633,72 @@ const MIB: u32 = 1024 * 1024;
 // the reasons behind its pins.
 include!("generated/profiles.rs");
 
+/// eWeLink ZB-GW03 (EACHEN ZbBridge Pro Ethernet, SmartWise Zigbee Bridge
+/// Pro; board ZB-GW03-V1.2): ESP32-D0WDQ6-V3 (4 MB flash, no PSRAM),
+/// LAN8720 Ethernet, a CoolKit SM-011 module (EFR32MG21A020F768IM32) with an
+/// EmberZNet NCP, UART0 on debug pads only. The lite edition's EZSP image
+/// `zrh-gw03` (`docs/zb-gw03.md`). The radio must run EmberZNet 7.4 or
+/// newer (EZSP ≥ 13): its Gecko bootloader takes CoolKit's signed and
+/// encrypted images only (xsp1989/zigbeeFirmware). **Untested**: the pins
+/// of Tasmota's template and the owner's Tasmota settings (module docs), no
+/// unit has run the hub.
+pub const ZB_GW03: BoardProfile = BoardProfile {
+    id: "eachen-zb-gw03",
+    name: "eWeLink ZB-GW03 (untested)",
+    host: HostChip::Esp32,
+    ncp: NcpChip::Efr32Mg21,
+    uart: NcpUart {
+        port: 1,
+        // "Zigbee Tx" GPIO2 → PB00 (the module's RX), PB01 → "Zigbee Rx"
+        // GPIO4; `ncp-uart-sw` at 115 200 8N1. No RTS/CTS to the ESP32: the
+        // NCP's XON/XOFF is handled by ASH (`hub_ezsp::ash`).
+        tx: 2,
+        rx: 4,
+        rts: None,
+        cts: None,
+        line: LineSpec { baud: 115_200, flow: false },
+        fallback: None,
+        boost: None,
+    },
+    control: NcpControl {
+        // "Zigbee Rst 1": the SM-011's nRST (Tasmota pulses it 100 ms).
+        reset: Some(Output::low(13)),
+        reset_ms: 100,
+        // "Zigbee Rst 2": PA00, the Gecko bootloader's entry, low across a
+        // reset; high otherwise (as Tasmota and ESPHome keep it). GPIO12 is
+        // the MTDI strap: at an ESP32 reset it falls back to its pull-down,
+        // the 3.3 V flash voltage, so the radio may enter its bootloader at
+        // power-up: the EZSP-only image resets it into its firmware first.
+        loader: NcpLoader::GeckoUart { boot: Output::low(12), baud: 115_200, setup_ms: 100, release_ms: 500 },
+    },
+    ethernet: Ethernet::Rmii {
+        phy: Phy::Lan8720,
+        mdc: 23,
+        mdio: 18,
+        // Tasmota's `eth_clk_mode` 3: the ESP32's APLL out on GPIO17.
+        clock: RmiiClock::OutGpio17,
+        // "ETH POWER": the PHY's supply (and its oscillator's), high = on.
+        power: Some(Output::high(16)),
+        reset: None,
+        phy_addr: 1,
+    },
+    // "Led_i 1": the green LED, on when low. "LedLink" on GPIO15 (red; the
+    // MTDO strap) is not driven: Tasmota's template has it active high,
+    // ESPHome's configuration active low.
+    led: Led::Single { led: Output::low(14) },
+    // "Button 1": the pinhole button, pressed low, the board's pull-up
+    // (GPIO34 is input only, without pulls).
+    button: Some(Input { gpio: 34, active_low: true, pull_up: false }),
+    console: Console::Uart0,
+    memory: Memory { flash: 4 * MIB, psram: 0, psram_pins: None, layout: FlashLayout::Lite4 },
+    pta: false,
+    uart_mux: None,
+    buzzer: None,
+    untested: true,
+};
+
 /// All profiles.
-pub const ALL: [&BoardProfile; 10] = [
+pub const ALL: [&BoardProfile; 11] = [
     &THREAD_BR,
     &DONGLE_M,
     &SLZB_06M,
@@ -628,6 +709,7 @@ pub const ALL: [&BoardProfile; 10] = [
     &ZBBRIDGE_PRO,
     &AVATTO_GW90,
     &ZBBRIDGE_PR2,
+    &ZB_GW03,
 ];
 
 /// Look a profile up by [`BoardProfile::id`].
@@ -1104,6 +1186,54 @@ mod tests {
         let mut o = p;
         assert_eq!(o.apply("tx=18"), Err(OverrideError::Wiring(Issue::Reserved(18))));
         assert_eq!(o, p);
+    }
+
+    /// Tasmota's template "ZB-GW03-V1.2" (blakadder's, the same as a
+    /// unit's Tasmota 9.5.0.8 settings), in Tasmota's GPIO order as the
+    /// Zigbee Bridge Pro's.
+    #[test]
+    fn the_zb_gw03_has_tasmotas_pins() {
+        const TEMPLATE: [u16; 36] =
+            [0, 0, 3552, 0, 3584, 0, 0, 0, 5793, 5792, 320, 544, 5536, 0, 5600, 0, 0, 0, 0, 5568, 0, 0, 0, 0, 0, 0, 0, 0, 608, 640, 32, 0, 0, 0, 0, 0];
+        const GPIO: [u8; 36] =
+            [0, 1, 2, 3, 4, 5, 9, 10, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 6, 7, 8, 11, 32, 33, 34, 35, 36, 37, 38, 39];
+        let at = |code: u16| GPIO[TEMPLATE.iter().position(|&c| c == code).expect("in the template")];
+        let p = ZB_GW03;
+        assert_eq!(p.check(), Ok(()));
+        // Zigbee Tx / Rx (111, 112), Rst 1 / Rst 2 (181, two instances).
+        assert_eq!((p.uart.tx, p.uart.rx), (at(111 * 32), at(112 * 32)));
+        assert_eq!((p.control.reset.unwrap(), p.control.boot()), (Output::low(at(181 * 32)), Output::low(at(181 * 32 + 1))));
+        assert!(matches!(p.control.loader, NcpLoader::GeckoUart { baud: 115_200, .. }));
+        // ETH POWER (173), MDC (174), MDIO (175); Tasmota's `eth_type` 0
+        // (LAN8720), `eth_address` 1, `eth_clk_mode` 3 (GPIO17 out).
+        assert_eq!(
+            p.ethernet,
+            Ethernet::Rmii {
+                phy: Phy::Lan8720,
+                mdc: at(174 * 32),
+                mdio: at(175 * 32),
+                clock: RmiiClock::OutGpio17,
+                power: Some(Output::high(at(173 * 32))),
+                reset: None,
+                phy_addr: 1,
+            }
+        );
+        // Led_i 1 (10): low is on. Button 1 (1).
+        assert_eq!(p.led, Led::Single { led: Output::low(at(10 * 32)) });
+        assert_eq!(p.button.map(|b| (b.gpio, b.active_low, b.pull_up)), Some((at(32), true, false)));
+        // LedLink (17, the red LED on the MTDO strap) and the EEPROM's I2C
+        // SCL / SDA (19, 20) stay undriven.
+        let mut used = 0u64;
+        p.pins(|g, _| used |= 1 << g);
+        for free in [at(17 * 32), at(19 * 32), at(20 * 32)] {
+            assert_eq!(used & 1 << free, 0, "GPIO{free}");
+        }
+        // GPIO16 (the PHY's power) is free on a chip without PSRAM; GPIO12
+        // (the bootloader line) is the flash-voltage strap.
+        assert!(!p.is_reserved(16) && p.is_reserved(6) && p.is_reserved(11));
+        assert!(p.straps().any(|s| s == Strap::FlashVoltage(12)));
+        assert!(!p.uart.flow_wired());
+        assert_eq!(by_id("eachen-zb-gw03"), Some(&ZB_GW03));
     }
 
     /// The updater holds the first of `psram_pins` high (deselected) and

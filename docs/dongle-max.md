@@ -188,14 +188,15 @@ stock slots first (SONOFF Dongle Flasher, or the backup's `otadata`).
 
 The first boot claims SONOFF's `files` partition for the hub's data
 (SONOFF's files are copied into it first; next section) and generates the
-API token. The console (CP2102N, 115 200 8N1) prints the token (`token`);
-the web UI is at `http://<address>/` once Ethernet or Wi-Fi has an address
-(`net` prints it, with `http://zrh-dongle-m-xxxx.local/`; `wifi set <ssid>
-<password>`, the UI, or the setup access point `zrh-dongle-m-XXXX`, a
-captive portal the phone opens itself: [README](../README.md#setup-without-a-network)).
-Without the console, the web UI's token prompt gets the token with the
-dongle's button (**Get the token with the hub's button**, then the button
-held 3–10 s within a minute, until the LED blinks white fast). If the claim was refused,
+API token. The web UI is at `http://<address>/` once Ethernet or Wi-Fi has
+an address (`http://zrh-dongle-m-xxxx.local/`; Wi-Fi from the UI, the
+setup access point `zrh-dongle-m-XXXX`, a captive portal the phone opens
+itself: [README](../README.md#setup-without-a-network), or `wifi set <ssid>
+<password>` on the console). Its token prompt gets the API token with the
+dongle's button: click **Get the token with the hub's button** and hold the
+button 3–10 s within a minute, until the LED blinks white fast; the page
+takes the token by itself (from a browser on the hub's subnet; one on another VLAN gets `forbidden`). The console (CP2102N, 115 200 8N1) prints it too
+(`token`; `net` prints the address). If the claim was refused,
 the log, `files` and a banner in the web UI say why: the hub then keeps its
 data in RAM only.
 

@@ -697,6 +697,41 @@ class TablesTests(unittest.TestCase):
         self.assertNotEqual(run("--tables", "bogus", "--list-elfs").returncode, 0)
 
 
+class Gw03ImageTests(unittest.TestCase):
+    def test_entry_is_listed_with_manual_steps_and_gated_as_untested(self):
+        parts = release_images.partitions(release_images.ROOT / release_images.LITE_CSV)
+        app_off, _ = parts[release_images.LITE_APP_PARTITION]
+        f = lambda name, off, size=4096: {"name": name, "size": size, "sha256": "0" * 64, "offset": off}
+        files = {"bootloader": f("zrh-gw03-0.6.0-bootloader.bin", 0x1000, 26_000),
+                 "partition_table": f("zrh-gw03-0.6.0-partitions.bin", 0x8000, 3072),
+                 "otadata": f("zrh-gw03-0.6.0-otadata.bin", 0xE000, 0x2000),
+                 "safeboot": f("zrh-safeboot-0.1.2-gw03.bin", 0x10000, 870_000)}
+        e = release_images.gw03_entry("0.6.0", f("zrh-gw03-0.6.0-full.bin", 0, 4 << 20), files,
+                                      f("zrh-gw03-0.6.0-app.bin", app_off, 2_780_000), "0.1.2")
+        self.assertEqual((e["id"], e["firmware"], e["app_version"]), ("eachen-zb-gw03", "zrh-gw03", "zrh-gw03-0.6.0"))
+        self.assertEqual((e["edition"], e["layout"], e["psram"], e["flash_size"]), ("lite", "safeboot-lite-4mb", None, "4MB"))
+        self.assertEqual(e["features"], ["lite", "ezsp"])
+        self.assertIn("untested", e["hardware_status"])
+        self.assertIs(e["experimental"], True)
+        self.assertIs(e["hardware_tested"], False)
+        # No USB bridge: listed with its steps, never installed by the page.
+        self.assertIs(e["web_install"], False)
+        self.assertNotIn("usb_erase", e)
+        self.assertNotIn("improv", e)
+        self.assertEqual(e["flash"], ["full"])
+        steps = " ".join(e["install_steps"])
+        for want in ("GPIO0", "read-flash 0 0x400000 gw03-esp32-a.bin", "-b.bin", "cmp", "erase-flash",
+                     "write-flash 0x0 zrh-gw03-0.6.0-full.bin",
+                     "0x10000 zrh-safeboot-0.1.2-gw03.bin 0xF0000 zrh-gw03-0.6.0-app.bin",
+                     "ncp-uart-sw-7.4.5.0_115200.ota", "EZSP 8", "pinhole button", "docs/zb-gw03.md"):
+            self.assertIn(want, steps)
+        self.assertIn("EZSP 13", e["radio"])
+
+    def test_its_bootloader_comes_from_its_own_lite_build(self):
+        with self.assertRaises(release_images.ReleaseError):
+            release_images.gw03_bootloader("target-does-not-exist")
+
+
 class Pr2ImageTests(unittest.TestCase):
     GOOD = ('CONFIG_SPIRAM_MODE_OCT=y\nCONFIG_ESPTOOLPY_FLASHSIZE="16MB"\nCONFIG_ESP_COREDUMP_ENABLE_TO_NONE=y\n'
             "CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y\n")
