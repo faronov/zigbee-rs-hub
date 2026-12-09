@@ -259,6 +259,10 @@ pub enum Loader {
         baud: u32,
         setup_ms: u32,
         release_ms: u32,
+        /// The bootloader takes only images its vendor signed and encrypted
+        /// (the ZB-GW03's CoolKit SM-011); absent: plain GBLs.
+        #[serde(default)]
+        sealed: bool,
     },
     /// TI CC13xx/CC26xx ROM bootloader backdoor on `dio`.
     TiRom { boot: Out, dio: u8, hold_ms: u32 },

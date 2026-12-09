@@ -96,7 +96,7 @@ pub const ZB_GW03: BoardProfile = BoardProfile {
         protocol: Protocol::Ezsp,
         other: None,
     },
-    control: NcpControl { reset: Some(Output::low(13)), reset_ms: 100, loader: NcpLoader::GeckoUart { boot: Output::low(12), baud: 115200, setup_ms: 100, release_ms: 500, sealed: false } },
+    control: NcpControl { reset: Some(Output::low(13)), reset_ms: 100, loader: NcpLoader::GeckoUart { boot: Output::low(12), baud: 115200, setup_ms: 100, release_ms: 500, sealed: true } },
     ethernet: Ethernet::Rmii {
         phy: Phy::Lan8720,
         mdc: 23,

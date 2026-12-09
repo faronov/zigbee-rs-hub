@@ -37,7 +37,9 @@ reset = { gpio = 13, active = "low", pulse_ms = 100 }
 # it). GPIO12 is the MTDI strap: at an ESP32 reset it falls back to its
 # pull-down (the 3.3 V flash voltage), so the radio may enter its bootloader
 # at power-up: the EZSP-only image resets it into its firmware first.
-loader = { kind = "gecko-uart", boot = { gpio = 12, active = "low" }, baud = 115200, setup_ms = 100, release_ms = 500 }
+# sealed: CoolKit's Gecko Bootloader 1.9.1 takes CoolKit-signed, encrypted
+# images only (every published SM-011 image is one).
+loader = { kind = "gecko-uart", boot = { gpio = 12, active = "low" }, baud = 115200, setup_ms = 100, release_ms = 500, sealed = true }
 
 [link]
 host_uart = 1
