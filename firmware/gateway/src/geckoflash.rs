@@ -63,7 +63,7 @@ const STALL: Duration = Duration::from_secs(60);
 /// Checked blocks queued between the client and the transfer.
 const QUEUE: usize = 2;
 /// The job thread's stack (only while a flash runs; its deepest path,
-/// 7.3 KB, checked in CI by `tools/check-gateway-stacks.sh` with 4 KiB
+/// about 7 KB, checked in CI by `tools/check-gateway-stacks.sh` with 4 KiB
 /// kept for the calls through trait objects: the transfer's source, the
 /// API session).
 pub const JOB_STACK: usize = 14 * 1024;
@@ -105,6 +105,11 @@ struct Writing {
 static WRITE: Mutex<Option<Writing>> = Mutex::new(None);
 /// Why the second pass was given up (the job ends its transfer).
 static ABORT: Mutex<Option<String>> = Mutex::new(None);
+
+/// The second pass was given up (`ncp/update/abort`, a block that differs).
+fn aborted() -> Option<String> {
+    ABORT.lock().unwrap().clone()
+}
 
 fn give_up(why: String) {
     ABORT.lock().unwrap().get_or_insert(why);
@@ -172,6 +177,8 @@ fn begin(req: &J) -> Result<J, ApiError> {
     }
     *ABORT.lock().unwrap() = None;
     *WRITE.lock().unwrap() = None;
+    // A first pass left open does not take this pass's chunks.
+    *CHECK.lock().unwrap() = None;
     info!("radio: writing the checked image of {size} B (CRC-32 0x{crc:08X})");
     let spawned = hub_coord::thread::spawn("radio-flash", JOB_STACK, move || job_thread(verified, o));
     if let Err(e) = spawned {
@@ -279,6 +286,9 @@ fn job(verified: Verified, o: Opts) -> Result<String, String> {
             }
         }
     }
+    if let Some(why) = aborted() {
+        return Err(format!("{why} before the radio was touched"));
+    }
     let lease = uart::lease().map_err(|u| format!("the radio's UART is in use ({u:?})"))?;
     let restore = select::restore_at_start(o.restore, backup_epid.is_some(), false);
     let info = &verified.info;
@@ -292,7 +302,14 @@ fn job(verified: Verified, o: Opts) -> Result<String, String> {
     uart::set_baud(loader_baud);
     uart::flush_input();
     let mut port = GeckoPort::default();
-    let menu = lines::enter_bootloader().map_err(str::to_string).and_then(|()| core_gecko::await_menu(&mut port).map_err(|e| e.to_string()));
+    let menu = lines::enter_bootloader()
+        .map_err(str::to_string)
+        .and_then(|()| core_gecko::await_menu(&mut port).map_err(|e| e.to_string()))
+        // Given up meanwhile: out of the bootloader as if it had not come.
+        .and_then(|m| match aborted() {
+            Some(why) => Err(why),
+            None => Ok(m),
+        });
     let menu = match menu {
         Ok(m) => m,
         Err(e) => {
@@ -311,7 +328,14 @@ fn job(verified: Verified, o: Opts) -> Result<String, String> {
     st["in_bootloader"] = true.into();
     save_state(&st);
     let (tx, rx) = sync_channel::<Vec<u8>>(QUEUE);
-    *WRITE.lock().unwrap() = Some(Writing { replay: Box::new(Replay::new(verified.clone())), tx });
+    {
+        // An abort between the menu and here: no pass is opened (the
+        // transfer's source then finds no sender and cancels).
+        let mut write = WRITE.lock().unwrap();
+        if ABORT.lock().unwrap().is_none() {
+            *write = Some(Writing { replay: Box::new(Replay::new(verified.clone())), tx });
+        }
+    }
     {
         let mut j = JOB.lock().unwrap();
         j.sent = 0;

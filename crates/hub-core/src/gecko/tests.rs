@@ -346,18 +346,23 @@ struct SimBl {
     f: Faults,
 }
 
-/// The end tag is complete in `image` (the bootloader's parser is done).
-fn gbl_done(image: &[u8]) -> bool {
+/// Where the end tag ends in `image`, once it is complete.
+fn gbl_end(image: &[u8]) -> Option<usize> {
     let mut at = 0usize;
     while at + 8 <= image.len() {
         let id = u32::from_le_bytes(image[at..at + 4].try_into().unwrap());
         let len = u32::from_le_bytes(image[at + 4..at + 8].try_into().unwrap()) as usize;
         if id == TAG_END {
-            return at + 8 + len <= image.len();
+            return (at + 8 + len <= image.len()).then_some(at + 8 + len);
         }
         at += 8 + len;
     }
-    false
+    None
+}
+
+/// The end tag is complete in `image` (the bootloader's parser is done).
+fn gbl_done(image: &[u8]) -> bool {
+    gbl_end(image).is_some()
 }
 
 impl SimBl {
@@ -493,7 +498,14 @@ impl SimBl {
                 }
             }
             EOT => {
-                self.verified = parse(&self.image, self.policy).is_ok();
+                // Its parser stops at the end tag: the last packet's XMODEM
+                // padding is not part of the image.
+                let image = if self.policy.sealed {
+                    &self.image[..gbl_end(&self.image).unwrap_or(self.image.len())]
+                } else {
+                    &self.image[..]
+                };
+                self.verified = parse(image, self.policy).is_ok();
                 if self.verified {
                     self.emit(&[ACK]);
                     self.complete(true, b"");
@@ -972,6 +984,11 @@ fn a_sealed_image_outside_the_sealed_layout_is_refused() {
             "0x{id:08X}"
         );
     }
+    // No padding after the end tag: the file goes whole to the bootloader,
+    // which refuses a packet after the end tag's.
+    let mut padded = sealed_image(100);
+    padded.extend_from_slice(&[0xFF; 4]);
+    assert_eq!(parse(&padded, SEALED), Err(GblError::TrailingData));
     // A wrong CRC still fails at the end.
     let mut image = sealed_image(100);
     let n = image.len();

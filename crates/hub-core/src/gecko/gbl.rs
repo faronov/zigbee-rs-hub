@@ -45,9 +45,9 @@
 //! encrypted and signed (`0x0101`), one encryption init (16 bytes: the
 //! encrypted length and the nonce), one or more encrypted data records
 //! whose lengths add up to the init's, one ECDSA P-256 signature
-//! (64 bytes), the end tag with its CRC-32. Any other tag (a plain
-//! program record, a bootloader upgrade, metadata, a certificate) or
-//! order refuses it. The bootloader decrypts the image and verifies its
+//! (64 bytes), the end tag with its CRC-32, nothing after it (no padding:
+//! the file is sent whole). Any other tag (a plain program record, a
+//! bootloader upgrade, metadata, a certificate) or order refuses it. The bootloader decrypts the image and verifies its
 //! signature itself.
 
 use core::fmt;
@@ -639,6 +639,9 @@ impl GblParser {
                         self.tag_end(tag, len)?;
                     }
                 }
+                // A sealed image goes whole to the bootloader, which refuses a
+                // packet after the end tag's: nothing may follow it.
+                Stage::Padding if self.policy.sealed => return Err(GblError::TrailingData),
                 Stage::Padding => {
                     for &b in data {
                         self.padding += 1;

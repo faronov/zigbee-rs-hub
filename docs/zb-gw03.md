@@ -95,7 +95,8 @@ room to store the file, so it goes up twice:
 1. **Checked, nothing written.** The hub reads the whole file through its
    GBL validator. It must be a sealed image: the header says encrypted
    and signed, then one encryption init, encrypted data whose lengths add
-   up to the init's, one signature, the end tag with the file's CRC-32.
+   up to the init's, one signature, the end tag with the file's CRC-32,
+   nothing after it.
    That is exactly the layout of CoolKit's files and of Tasmota's
    `ncp-uart-sw_6.7.8`. Anything else is refused before the radio is
    touched: a plain GBL, a zigbee-rs NCP, a bootloader upgrade, a
