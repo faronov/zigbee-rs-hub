@@ -458,11 +458,17 @@ admin job threads ─► NetworkAdmin (blocking allowed)
   subscriber `Hub::subscribe_into` (no extra thread).
   - **Commands:** `Client::start` with the moved `convert.rs` encoders
     (verbatim, same `Confirm::aps(60 s)`).
-  - **Control requests** call today's blocking `Hub` methods **inline**:
-    `call_raw` for GP, `group_membership`, `remove_device`,
-    `permit_join_on`, the `add_endpoint` rule, `ncp_devices`. Later commands
-    wait in a hold buffer, and events wait in the queue. This is exactly
-    what the blocked app thread does today, minus the stalled API.
+  - **Control requests** are **tickets the pump polls**, never calls it
+    waits in: GP (`call_raw`'s request), group membership, the removal
+    (`NWK_REMOVE_DEVICE` then `TBL_INVALIDATE`), permit join, the
+    inventory (`inventory::Reader`: one `TBL_READ` / `DIAG_GET_*` page at
+    a time) and the hub endpoints' registration. Each step goes out with
+    `Client::start_rung`; the driver rings the pump's inbox once its
+    outcome is there, and the pump then sends the next step or emits the
+    outcome (the `Hub`'s request and apply halves, shared with its
+    blocking methods). While one is out, the pump takes no later message:
+    later commands and the NCP's events wait in the queue, the same
+    barrier as when it blocked in the call.
   - **Ordering:** the driver completes a ticket in `match_confirm` before it
     emits the event (`driver.rs:1156-1157`), but the event reaches the pump
     only after lifecycle processing. So APS terminals are emitted at the
@@ -471,8 +477,9 @@ admin job threads ─► NetworkAdmin (blocking allowed)
     message; the driver completes replies before it reads later frames.
     Deadlines are checked on `recv_timeout(100 ms)`.
 - **Two threads, `zrhp-pump` and `hub-lifecycle`.** The pump is not the
-  lifecycle's thread, and must not become it while control requests are
-  blocking calls. Tests in `coord::pump` hold these invariants:
+  lifecycle's thread yet. It could not become it while control requests
+  were blocking calls; with them tickets it can (next step). Tests in
+  `coord::pump` hold these invariants:
   - `a_control_request_across_a_session_loss_completes_after_the_resume`:
     a control call in flight when the session drops waits for the resume,
     and the lifecycle runs the resume on its own thread meanwhile. The call
@@ -490,12 +497,12 @@ admin job threads ─► NetworkAdmin (blocking allowed)
     and `a_resync_holds_requests_and_their_outcomes_follow_up`: APS
     outcomes keep their place among the events.
 
-  Merging the two threads would save a stack (7 KiB without PSRAM) and a
-  task. It needs the control requests (GP, group membership, removal,
-  permit join, the inventory, the endpoint registrations) turned into
-  tickets the loop polls instead of calls it waits in, with the same
-  barriers. It also needs the store's commit to stay ahead of the
-  application's events.
+  Merging the two threads saves a stack (7 KiB) and a task. Its first
+  half is done: the control requests are tickets the loop polls (above),
+  with the same barriers, and a pump whose coordinator is dropped stops at
+  once even with one out (`a_dropped_coordinator_stops_the_pump_during_a_control_request`).
+  Left: running the pump's step on the lifecycle's thread, with the
+  store's commit still ahead of the application's events.
 - **Readiness checks unchanged.** Control requests return `LinkDown` at
   once unless `Ready` (`transport.rs:73-78`); APS is refused only when
   `Stopped` or `Incompatible` (140-142).
