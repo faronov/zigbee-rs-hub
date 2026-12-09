@@ -1,0 +1,12 @@
+#:schema ../../schema/edition.schema.json
+# The lite edition (docs/lite-edition.md): ZRHP or ZNP, no MQTT, no TLS,
+# one network interface at a time.
+schema = 1
+id = "lite"
+title = "Lite edition"
+features = ["lite"]
+
+[requires]
+host_chips = ["esp32"]
+psram = "any"
+min_flash_mb = 4

@@ -1,0 +1,10 @@
+#:schema ../schema/chip.schema.json
+# ESP32-H2 as an NCP (zigbee-rs `products/esp32-zigbee-ncp`). Its GPIO
+# facts live with zigbee-rs (esp-hal metadata); the hub only names it.
+schema = 1
+id = "esp32h2"
+name = "ESP32-H2"
+vendor = "espressif"
+roles = ["ncp"]
+arch = "riscv32imac"
+sources = ["ESP32-H2 datasheet v1.3 (strapping GPIO8, GPIO9, GPIO25)"]

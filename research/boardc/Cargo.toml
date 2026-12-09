@@ -1,0 +1,25 @@
+# RFC 0001 proof of concept (docs/rfc/0001-declarative-board-definitions.md):
+# a host-side board compiler over declarative board definitions. Research
+# only: its own workspace (the `[workspace]` table below), not a member of
+# the repository's workspace, built by no CI job and by no firmware build.
+# It reads hub-core (path dependency) to prove that the definitions in
+# `defs/` reproduce the shipped `hub_core::profile` values exactly.
+#
+#   cd research/boardc && cargo test
+#   cargo run -- list | validate | inspect <board> | gen-rust | plan <image> | schema
+[package]
+name = "boardc-poc"
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "RFC 0001 proof of concept: declarative board definitions validated and lowered to hub_core::profile::BoardProfile (host only, research)"
+
+[workspace]
+
+[dependencies]
+hub-core = { path = "../../crates/hub-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+schemars = "0.8"

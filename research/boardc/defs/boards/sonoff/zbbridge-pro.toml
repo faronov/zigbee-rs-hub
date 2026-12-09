@@ -1,0 +1,66 @@
+#:schema ../../schema/board.schema.json
+# SONOFF Zigbee Bridge Pro (ZBBridge-P, board V1.1): ESP32-D0WD-V3 with an
+# ESP-PSRAM16H on GPIO18 (CS) / GPIO5 (CLK), CC2652P1F (SM-031) with
+# Z-Stack. hub_core::profile::ZBBRIDGE_PRO.
+schema = 1
+id = "zbbridge-pro"
+name = "SONOFF Zigbee Bridge Pro"
+vendor = "sonoff"
+model = "ZBBridge-P"
+revisions = ["V1.1"]
+status = "untested"
+sources = [
+  "Tasmota template 'Sonoff Zigbee Pro' (Sonoff_ZBPro.autoconf; templates.blakadder.com/sonoff_ZBBridge-P.html)",
+  "Tasmota cc2652_flasher.be (Rx=23 Tx=19 Rst-1=15 Rst-2=22; ROM bootloader by DIO_8 low)",
+  "Tasmota platformio_tasmota_env32.ini env tasmota32-zbbrdgpro: CONFIG_D0WD_PSRAM_CLK_IO=5, CONFIG_D0WD_PSRAM_CS_IO=18",
+  "Tasmota discussion #14419 (LED colours, the DS1302-type RTC); not run on a unit",
+]
+
+[host]
+chip = "esp32"
+package = "ESP32-D0WD-V3"
+console = "uart0"
+flash = { size_mb = 4, mode = "dio", freq_mhz = 40 }
+# Its own image's sdkconfig must name these pins (firmware/zbbp/sdkconfig.defaults):
+# a generated fragment in the RFC's phase 7.
+psram = { size_mb = 2, mode = "quad", pins = { cs = 18, clk = 5 }, usable = true }
+layout = "safeboot-lite-4mb"
+
+[ncp]
+chip = "cc2652"
+part = "SM-031 (CC2652P1F)"
+reset = { gpio = 15, active = "low", pulse_ms = 100 }
+loader = { kind = "ti-rom", boot = { gpio = 22, active = "low" }, dio = 8, hold_ms = 200 }
+
+[link]
+host_uart = 1
+host = { tx = 19, rx = 23 }
+line = { baud = 115200, flow = false }
+
+[[leds]]
+role = "status"
+gpio = 2
+active = "low"
+colour = "blue"
+
+[button]
+gpio = 27
+active = "low"
+pull = "internal-up"
+
+# Passive: sounds only when driven with a tone; held low.
+[buzzer]
+gpio = 4
+active = "high"
+
+[[present]]
+kind = "led"
+part = "green Zigbee LED"
+pins = [21]
+
+[[present]]
+kind = "rtc"
+part = "DS1302-type"
+bus = "3-wire"
+pins = [14, 25, 26]
+note = "not I2C (Tasmota's 'I2C' SDA/SCL)"

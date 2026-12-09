@@ -1,0 +1,11 @@
+#:schema ../../schema/edition.schema.json
+# The full hub (tbr-hub 8 MB, zrh-pr2, zrh-donglem): MQTT, advanced console,
+# Zigbee OTA with its store, the hub's own catalog download.
+schema = 1
+id = "full"
+title = "Full edition"
+features = ["mqtt", "advanced", "ota-store", "catalog-fetch"]
+
+[requires]
+psram = "required"
+min_flash_mb = 8

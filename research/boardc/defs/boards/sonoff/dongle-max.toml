@@ -1,0 +1,73 @@
+#:schema ../../schema/board.schema.json
+# SONOFF Dongle Max (Dongle-M): ESP32-D0WDR2-V3 + EFR32MG24, IP101 Ethernet
+# (PoE). hub_core::profile::DONGLE_M.
+schema = 1
+id = "dongle-m"
+name = "SONOFF Dongle Max (Dongle-M)"
+vendor = "sonoff"
+model = "Dongle Max (Dongle-M)"
+status = "bring-up"
+sources = [
+  "SONOFF guide 'Running ESPHome firmware on Dongle-M' (dongle.sonoff.tech): MG24 UART/reset/bootloader, RGB LED, button, Ethernet MDC/MDIO/REF_CLK",
+  "SONOFF's ESPHome configuration: IP101 at PHY address 1, CLK_EXT_IN on GPIO0, PHY power GPIO5, MG24 UART 115 200, bootloader = GPIO12 high across a 100 ms GPIO15 reset",
+  "ESP-IDF v5.5.1 esp_psram_impl_quad.c (D0WDR2-V3 PSRAM CS GPIO16); the unit's eFuses read with hwlab esprom",
+  "zigbee-rs boards/sonoff-dongle-m (MG24 TX PC01, RX PC02, no flow control)",
+]
+
+[host]
+chip = "esp32"
+package = "ESP32-D0WDR2-V3"
+console = "uart0"
+flash = { size_mb = 16, mode = "dio", freq_mhz = 40 }
+psram = { size_mb = 2, mode = "quad", in_package = true, usable = true }
+# SONOFF's stock table, never rewritten: the hub lives in ota_1.
+layout = "sonoff-dongle-m-stock"
+
+[ncp]
+chip = "efr32mg24"
+part = "EFR32MG24A420F1536IM48"
+# The hub's Gecko updater takes the zigbee-rs release images
+# `sonoff-dongle-m-mg24-ncp` and `efr32mg24-nv-clear` (firmware/gateway/src/ncp.rs).
+firmware_targets = ["sonoff-dongle-m-mg24-ncp"]
+# GPIO15 (MTDO strap) has its internal pull-up at an ESP32 reset: the MG24
+# stays out of reset while the ESP32 boots.
+reset = { gpio = 15, active = "low", pulse_ms = 100 }
+# GPIO12 is the MTDI (flash voltage) strap: low at every ESP32 reset, high
+# only around a bootloader entry.
+loader = { kind = "gecko-uart", boot = { gpio = 12, active = "high" }, baud = 115200, setup_ms = 100, release_ms = 500 }
+
+[link]
+host_uart = 1
+host = { tx = 17, rx = 13 }
+ncp = { uart = 0, tx = "PC01", rx = "PC02" }
+# The stock EmberZNet NCP runs at 115 200; other rates need other MG24 firmware.
+line = { baud = 115200, flow = false }
+
+[ethernet]
+kind = "rmii"
+phy = "ip101"
+mdc = 23
+mdio = 18
+clock = "in-gpio0"
+power = { gpio = 5, active = "high" }
+phy_addr = 1
+
+[[leds]]
+role = "red"
+gpio = 4
+active = "high"
+
+[[leds]]
+role = "green"
+gpio = 14
+active = "high"
+
+[[leds]]
+role = "blue"
+gpio = 2
+active = "high"
+
+[button]
+gpio = 34
+active = "low"
+pull = "board"

@@ -1,0 +1,17 @@
+#:schema ../schema/image.schema.json
+# zrh-pr2: what tools/build-hub-firmware.sh --layout pr2 / safeboot-pr2 and
+# tools/release-images.py `PR2` say today, as one record.
+schema = 1
+id = "sonoff-zbbridge-pr2"
+firmware = "zrh-pr2"
+board = "sonoff-zbbridge-pr2"
+edition = "full"
+resources = "psram"
+layout = "safeboot-16mb"
+crate = "firmware/hub"
+cargo_features = ["board-pr2", "mqtt", "advanced", "ota-store", "catalog-fetch"]
+features = ["advanced", "board-pr2", "catalog-fetch", "mqtt", "ota", "ota-store"]
+sdkconfig = ["firmware/bridge/sdkconfig.defaults", "firmware/hub/sdkconfig.defaults", "firmware/hub/sdkconfig.octal", "firmware/hub/sdkconfig.pr2"]
+target_dir = "target-pr2"
+updater = { crate = "firmware/safeboot", features = ["board-pr2"], target_dir = "target-safeboot-pr2" }
+status = "experimental"

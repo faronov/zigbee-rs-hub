@@ -1,0 +1,17 @@
+#:schema ../schema/image.schema.json
+# zrh-gw90: the lite edition's ZNP image on the 16 MB safeboot table,
+# without PSRAM (the board's PSRAM is not usable).
+schema = 1
+id = "avatto-gw90"
+firmware = "zrh-gw90"
+board = "avatto-gw90"
+edition = "lite"
+resources = "lite-znp"
+layout = "safeboot-16mb"
+crate = "firmware/gw90"
+cargo_features = []
+features = ["lite", "znp", "ota-store", "catalog-full"]
+sdkconfig = ["firmware/gateway/sdkconfig.defaults", "firmware/gateway/sdkconfig.no-psram", "firmware/lite/sdkconfig.defaults", "firmware/gw90/sdkconfig.defaults"]
+target_dir = "target-gw90"
+updater = { crate = "firmware/safeboot", features = ["board-gw90"], target_dir = "target-safeboot-gw90" }
+status = "untested"

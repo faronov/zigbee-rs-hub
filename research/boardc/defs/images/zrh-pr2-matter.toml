@@ -1,0 +1,17 @@
+#:schema ../schema/image.schema.json
+# zrh-pr2-matter: the same board, the Matter edition; its own release board
+# id, hence its own update channel (zrh-pr2 is never offered it).
+schema = 1
+id = "sonoff-zbbridge-pr2-matter"
+firmware = "zrh-pr2-matter"
+board = "sonoff-zbbridge-pr2"
+edition = "matter"
+resources = "psram"
+layout = "safeboot-16mb"
+crate = "firmware/hub"
+cargo_features = ["board-pr2", "mqtt", "advanced", "ota-store", "catalog-fetch", "matter-bridge"]
+features = ["advanced", "board-pr2", "catalog-fetch", "matter-bridge", "mqtt", "ota", "ota-store"]
+sdkconfig = ["firmware/bridge/sdkconfig.defaults", "firmware/hub/sdkconfig.defaults", "firmware/hub/sdkconfig.octal", "firmware/hub/sdkconfig.pr2", "firmware/hub/sdkconfig.matter"]
+target_dir = "target-pr2-matter"
+updater = { crate = "firmware/safeboot", features = ["board-pr2"], target_dir = "target-safeboot-pr2" }
+status = "experimental"

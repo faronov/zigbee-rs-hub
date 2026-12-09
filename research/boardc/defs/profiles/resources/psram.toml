@@ -1,0 +1,9 @@
+#:schema ../../schema/resource-profile.schema.json
+# A name for hub_core::resources::Resources::PSRAM (crates/hub-core/src/resources.rs):
+# the values stay there, measured (docs/no-psram.md, docs/lite-edition.md).
+schema = 1
+id = "psram"
+rust = "PSRAM"
+stack_gate = "psram"
+no_psram_build = false
+note = "Images with PSRAM (any size): limits from the PSRAM detected at boot (Resources::for_psram)."
