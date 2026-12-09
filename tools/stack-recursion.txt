@@ -37,6 +37,15 @@
 # deeper is dropped; and the leaf.
 9 hub_devices::templates::params_from_cbor::item
 
+# core's unstable sort (`slice::sort_unstable*`). The ZRHP link sorts at
+# most TXW (≤ 16 on these images) slot indices when a NAK reports lost
+# frames (zigbee-zrhp `process_nbad`, reached from `Driver::feed`): core
+# sorts up to 20 elements by insertion and never calls ipnsort, whose
+# quicksort and recursive pivot choice (from 64 elements) are only linked.
+# Stated as one level more than ipnsort's first call.
+2 core::slice::sort::unstable::quicksort::quicksort alone
+1 core::slice::sort::shared::pivot::median3_rec alone
+
 # Device records (record::wire::DEPTH): values nest 8 deep, and the leaf.
 9 hub_devices::record::wire::R::value_in
 9 hub_devices::record::wire::R::json_in
