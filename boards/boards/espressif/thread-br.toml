@@ -1,0 +1,105 @@
+#:schema ../../schema/board.schema.json
+# Espressif Thread Border Router / Zigbee Gateway board (ESP32-S3 + ESP32-H2):
+# hub_core::profile::THREAD_BR (crates/hub-core/src/board.rs pins). The
+# module comes as N4R2, N4R8, N8R2, N8R8 or N16R8: `host` describes the
+# profile's nominal one, `variants` the others.
+schema = 1
+id = "thread-br"
+name = "Espressif Thread BR / Zigbee Gateway"
+vendor = "espressif"
+model = "ESP Thread Border Router / Zigbee Gateway"
+revisions = ["v1.3"]
+status = "field-tested"
+sources = [
+  "Espressif esp-thread-br docs, Hardware Platforms, 1.2.1 GPIO allocation",
+  "Board schematic v1.3 (esp_thread_br_zigbee_gw_schematics_v1.3.pdf), Interface block, 0 ohm links R14-R24",
+]
+
+[host]
+chip = "esp32s3"
+package = "ESP32-S3-WROOM-1"
+console = "tinyusb-cdc"
+flash = { size_mb = 8, mode = "dio", freq_mhz = 80 }
+psram = { size_mb = 2, mode = "quad", usable = true }
+layout = "safeboot-8mb"
+
+[ncp]
+chip = "esp32h2"
+part = "ESP32-H2-MINI-1 (H4S, 4 MB)"
+flash_mb = 4
+firmware_targets = ["thread-br-h2-ncp"]
+reset = { gpio = 7, active = "low", drive = "open-drain", pulse_ms = 20 }
+loader = { kind = "esp-rom", boot = { gpio = 8, active = "low", drive = "open-drain" }, hold_ms = 100 }
+
+[link]
+host_uart = 1
+# RTS/CTS on the "reserved" 0 ohm links R20 (S3 GPIO4 -> H2 GPIO5) and
+# R19 (H2 GPIO4 -> S3 GPIO5), fitted on the lab board.
+host = { tx = 18, rx = 17, rts = 4, cts = 5 }
+ncp = { uart = 0, tx = "GPIO24", rx = "GPIO23", rts = "GPIO4", cts = "GPIO5" }
+line = { baud = 921600, flow = true }
+fallback = { baud = 460800, flow = false }
+
+# The optional W5500 Sub-Ethernet daughter board on SPI2 (J4): its pins are
+# checked, no firmware drives it.
+[ethernet]
+kind = "w5500-spi"
+sclk = 21
+mosi = 45
+miso = 38
+cs = 41
+int = 39
+reset = 40
+
+[pta]
+host = { request = 12, grant = 13, priority = 10, tx_line = 11 }
+ncp = ["GPIO0", "GPIO1", "GPIO2", "GPIO3"]
+state = "declared"
+
+[[present]]
+kind = "button"
+part = "S3 BOOT"
+pins = [0]
+note = "firmware/hub/src/net.rs reads GPIO0 directly (const BUTTON), not through the profile, which has no button"
+
+[[present]]
+kind = "spare-links"
+pins = [6]
+note = "reserved 0 ohm link R18: S3 GPIO6 <-> H2 GPIO12"
+
+[[variants]]
+id = "n4r2"
+title = "ESP32-S3-WROOM-1 N4R2 (4 MB flash, 2 MB quad PSRAM)"
+flash_mb = 4
+psram = { size_mb = 2, mode = "quad", usable = true }
+layout = "safeboot-4mb"
+
+[[variants]]
+id = "n4r8"
+title = "N4R8 (4 MB flash, 8 MB octal PSRAM)"
+flash_mb = 4
+psram = { size_mb = 8, mode = "octal", usable = true }
+layout = "safeboot-4mb"
+
+[[variants]]
+id = "n8r2"
+title = "N8R2 (8 MB flash, 2 MB quad PSRAM)"
+flash_mb = 8
+psram = { size_mb = 2, mode = "quad", usable = true }
+layout = "safeboot-8mb"
+
+[[variants]]
+id = "n8r8"
+title = "N8R8 (8 MB flash, 8 MB octal PSRAM)"
+flash_mb = 8
+psram = { size_mb = 8, mode = "octal", usable = true }
+layout = "safeboot-8mb"
+
+# The 8 MB images run on 16 MB modules (hub_core::layout: Safeboot8 "8 MB
+# (N8R8, N16R8)"); the 8 MB table leaves the upper 8 MB unused.
+[[variants]]
+id = "n16r8"
+title = "N16R8 (16 MB flash, 8 MB octal PSRAM), on the 8 MB layout"
+flash_mb = 16
+psram = { size_mb = 8, mode = "octal", usable = true }
+layout = "safeboot-8mb"

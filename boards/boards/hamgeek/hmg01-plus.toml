@@ -1,0 +1,69 @@
+#:schema ../../schema/board.schema.json
+# HamGeek HMG-01 Plus (the ZigStar UZG-01 design) with the RF-BM-2652P4I
+# (CC2652P7) running the zigbee-rs ZRHP NCP or Z-Stack: the lite edition's
+# board. hub_core::profile::HMG01_PLUS.
+schema = 1
+id = "hmg01-plus"
+name = "HamGeek HMG-01 Plus"
+vendor = "hamgeek"
+model = "HMG-01 Plus"
+revisions = ["HMG01 PLUS CC2652P7 V1.5"]
+status = "untested"
+sources = [
+  "XZG boards 'HG POE Plus' / 'UZG-01': Ethernet config 2 (LAN8720 at 0, power GPIO5, MDC 23, MDIO 18, ETH_CLOCK_GPIO17_OUT); radio config 0 (TX 4, RX 36, reset 16, BSL 32); button 35, UART switch 33 low, LEDs 12/14",
+  "zigbee-rs products/cc26x2-ncp variant rf-bm-2652p4i: UART DIO12/13 at 115 200, BSL DIO15 active low",
+  "A unit's PCB marking and chip (ESP32-D0WD-V3 rev v3.1, no PSRAM); pins not checked on a unit",
+]
+
+[host]
+chip = "esp32"
+package = "ESP32-WROOM-32 (D0WD-V3)"
+console = "uart0"
+flash = { size_mb = 4, mode = "dio", freq_mhz = 40 }
+layout = "safeboot-lite-4mb"
+
+[ncp]
+chip = "cc2652"
+part = "RF-BM-2652P4I (CC2652P7)"
+firmware_targets = ["cc2652p7-rf-bm-2652p4i-ncp"]
+# nRESET has its own pull-up: released while the ESP32 resets.
+reset = { gpio = 16, active = "low", pulse_ms = 100 }
+loader = { kind = "ti-rom", boot = { gpio = 32, active = "low" }, dio = 15, hold_ms = 200 }
+
+[link]
+host_uart = 1
+# GPIO36 is input only, pulled on the board.
+host = { tx = 4, rx = 36 }
+ncp = { uart = 0, tx = "DIO13", rx = "DIO12" }
+line = { baud = 115200, flow = false }
+
+[ethernet]
+kind = "rmii"
+phy = "lan8720"
+mdc = 23
+mdio = 18
+clock = "out-gpio17"
+# XZG's "power" pin is the LAN8720's nRST.
+reset = { gpio = 5, active = "low" }
+phy_addr = 0
+
+[[leds]]
+role = "status"
+gpio = 14
+active = "high"
+colour = "power"
+
+[button]
+gpio = 35
+active = "low"
+pull = "board"
+
+[uart_mux]
+gpio = 33
+active = "low"
+
+[[present]]
+kind = "led"
+part = "mode LED"
+pins = [12]
+note = "on the MTDI strap: not driven"

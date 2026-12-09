@@ -1,0 +1,179 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Chip",
+  "description": "What a chip can do as a board's host or radio (`boards/chips/*.toml`): facts of the silicon and package, never of a board.",
+  "type": "object",
+  "required": [
+    "arch",
+    "id",
+    "name",
+    "roles",
+    "schema",
+    "sources",
+    "vendor"
+  ],
+  "properties": {
+    "arch": {
+      "type": "string"
+    },
+    "gpio": {
+      "description": "GPIO capabilities (host chips: the hub checks every pin against them).",
+      "anyOf": [
+        {
+          "$ref": "#/definitions/GpioSpec"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "id": {
+      "description": "Chip id (`esp32`, `esp32s3`, `esp32h2`, `efr32mg24`, `cc2652`).",
+      "type": "string"
+    },
+    "idf_target": {
+      "description": "ESP-IDF target (host chips).",
+      "default": null,
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "name": {
+      "type": "string"
+    },
+    "roles": {
+      "description": "`host`, `ncp` or both.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/ChipRole"
+      }
+    },
+    "rust_target": {
+      "description": "Rust target triple of the hub's images (host chips).",
+      "default": null,
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "schema": {
+      "description": "Schema version of this file (1).",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0.0
+    },
+    "sources": {
+      "description": "Where the facts come from (datasheet, TRM, ESP-IDF source).",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "vendor": {
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "definitions": {
+    "ChipRole": {
+      "type": "string",
+      "enum": [
+        "host",
+        "ncp"
+      ]
+    },
+    "GpioSpec": {
+      "description": "GPIO facts of a host chip. Pin sets are range lists (`\"0-21,33-48\"`).",
+      "type": "object",
+      "required": [
+        "flash",
+        "output",
+        "strapping",
+        "uart0"
+      ],
+      "properties": {
+        "flash": {
+          "description": "SPI flash pins: never usable.",
+          "type": "string"
+        },
+        "in_package_psram_cs": {
+          "description": "The chip select of an in-package PSRAM some packages have (ESP32 D0WDR2-V3: GPIO16); reserved while that PSRAM is in use.",
+          "default": null,
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "minimum": 0.0
+        },
+        "input_only": {
+          "description": "Pins that are inputs only (no output driver, no internal pulls).",
+          "default": "",
+          "type": "string"
+        },
+        "octal_psram": {
+          "description": "Pins an octal PSRAM takes (ESP32-S3 with 8 MB or more embedded).",
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "output": {
+          "description": "Pins that can drive an output (and are inputs).",
+          "type": "string"
+        },
+        "rmii_data": {
+          "description": "The EMAC's fixed RMII data pins.",
+          "default": null,
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "integer",
+            "format": "uint8",
+            "minimum": 0.0
+          }
+        },
+        "strapping": {
+          "description": "Strapping pins sampled at reset.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint8",
+            "minimum": 0.0
+          }
+        },
+        "uart0": {
+          "description": "UART0 TX and RX (the ROM loader's port, a UART0 console).",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint8",
+            "minimum": 0.0
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "usb": {
+          "description": "USB D-/D+ (a USB console takes them).",
+          "default": null,
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "integer",
+            "format": "uint8",
+            "minimum": 0.0
+          },
+          "maxItems": 2,
+          "minItems": 2
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

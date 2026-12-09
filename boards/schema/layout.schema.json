@@ -1,0 +1,86 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Layout",
+  "description": "A partition table (`boards/layouts/*.toml`).",
+  "type": "object",
+  "required": [
+    "flash_mb",
+    "id",
+    "partitions",
+    "profile_layout",
+    "schema",
+    "title"
+  ],
+  "properties": {
+    "csv": {
+      "description": "The CSV files in the tree that must hold exactly this table.",
+      "default": [],
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "flash_mb": {
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0.0
+    },
+    "id": {
+      "description": "The release manifest's `layout` (`safeboot-16mb`).",
+      "type": "string"
+    },
+    "partitions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/Partition"
+      }
+    },
+    "profile_layout": {
+      "description": "`hub_core::profile::FlashLayout` variant this is.",
+      "type": "string"
+    },
+    "schema": {
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0.0
+    },
+    "title": {
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "definitions": {
+    "Partition": {
+      "type": "object",
+      "required": [
+        "name",
+        "offset",
+        "size",
+        "subtype",
+        "type"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "offset": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        },
+        "size": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        },
+        "subtype": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

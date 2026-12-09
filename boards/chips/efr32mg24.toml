@@ -1,0 +1,8 @@
+#:schema ../schema/chip.schema.json
+schema = 1
+id = "efr32mg24"
+name = "Silicon Labs EFR32MG24"
+vendor = "silabs"
+roles = ["ncp"]
+arch = "thumbv8m.main"
+sources = ["EFR32MG24 datasheet"]

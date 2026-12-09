@@ -1,0 +1,9 @@
+#:schema ../schema/chip.schema.json
+# 64 KB RAM: EmberZNet only (no zigbee-rs NCP).
+schema = 1
+id = "efr32mg21"
+name = "Silicon Labs EFR32MG21"
+vendor = "silabs"
+roles = ["ncp"]
+arch = "thumbv8m.main"
+sources = ["EFR32MG21 datasheet"]

@@ -1,0 +1,42 @@
+#:schema ../schema/layout.schema.json
+schema = 1
+id = "safeboot-16mb"
+title = "16 MB safeboot layout (classic ESP32 gateways and the ZBBridge-PR2's S3): updater 1 984 KiB, app 6 MiB, hubdata 8 MiB"
+flash_mb = 16
+profile_layout = "Safeboot16"
+csv = ["firmware/hub/partitions-16mb.csv", "firmware/gw90/partitions.csv"]
+
+[[partitions]]
+name = "nvs"
+type = "data"
+subtype = "nvs"
+offset = 0x9000
+size = 0x5000
+
+[[partitions]]
+name = "otadata"
+type = "data"
+subtype = "ota"
+offset = 0xE000
+size = 0x2000
+
+[[partitions]]
+name = "safeboot"
+type = "app"
+subtype = "factory"
+offset = 0x10000
+size = 0x1F0000
+
+[[partitions]]
+name = "app"
+type = "app"
+subtype = "ota_0"
+offset = 0x200000
+size = 0x600000
+
+[[partitions]]
+name = "hubdata"
+type = "data"
+subtype = "0x40"
+offset = 0x800000
+size = 0x800000
