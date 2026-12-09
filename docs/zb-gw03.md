@@ -84,7 +84,9 @@ The hub can flash the radio from its own web UI too, once installed
 
 ## Board profile
 
-`hub_core::profile::ZB_GW03` (console `board`, id `eachen-zb-gw03`).
+`hub_core::profile::ZB_GW03` (console `board`, id `eachen-zb-gw03`); the
+board registry's [`boards/boards/eachen/zb-gw03.toml`](../boards/boards/eachen/zb-gw03.toml)
+lowers to it field for field (`cargo run --bin boardc -- inspect eachen-zb-gw03`).
 Tasmota's template, in Tasmota's GPIO order (positions 0–5 are GPIO0–5,
 then GPIO9, 10, 12–27, 6–8, 11 and 32–39; a component is its Tasmota
 index × 32 plus the instance):
