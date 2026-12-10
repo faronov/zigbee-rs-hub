@@ -78,6 +78,11 @@ stash() {  # target dir to copy the ELF into
   mkdir -p "$1/$(dirname "$elf")"
   cp "$target/$elf" "$1/$elf"
 }
+# The effective sdkconfig of the build just done, as target/sdkconfig/NAME.sdkconfig
+# (tools/firmware-artifact-diff.py compares them between CI runs).
+save_sdkconfig() {  # target dir, app-version prefix, name
+  "$root/tools/save-sdkconfig.sh" "$1" "$2" "$3"
+}
 for psram in quad octal; do
   if [ "$psram_mode" != all ] && [ "$psram_mode" != "$psram" ]; then continue; fi
   case "$layout" in safeboot-lite|safeboot-zbbp|safeboot-gw90|safeboot-gw03|pr2|pr2-matter|safeboot-pr2) break ;; esac
@@ -85,52 +90,60 @@ for psram in quad octal; do
   if [ "$psram" = octal ]; then
     sdk="$sdk;firmware/hub/sdkconfig.octal"
     export ESP_IDF_SDKCONFIG_DEFAULTS="$sdk"
-    target="$root/target-opi" stash="$root/target-8mb-opi" devstash="$root/target-8mb-devtools-opi"
+    target="$root/target-opi" stash="$root/target-8mb-opi" devstash="$root/target-8mb-devtools-opi" suffix=-opi
   else
     unset ESP_IDF_SDKCONFIG_DEFAULTS
-    target="$root/target" stash="$root/target-8mb" devstash="$root/target-8mb-devtools"
+    target="$root/target" stash="$root/target-8mb" devstash="$root/target-8mb-devtools" suffix=
   fi
   if [ "$layout" = all ] || [ "$layout" = 8mb ]; then
     CARGO_TARGET_DIR="$target" cargo build --release --features mqtt,advanced,ota-store,json-migration,catalog-fetch ${cargo_args[@]+"${cargo_args[@]}"}
     stash "$stash"
+    save_sdkconfig "$target" tbr-hub "tbr-hub-8mb$suffix"
   fi
   if [ "$devtools" = true ] && { [ "$layout" = all ] || [ "$layout" = devtools ]; }; then
     CARGO_TARGET_DIR="$target" cargo build --release --features mqtt,dev,ota-store,json-migration,catalog-fetch ${cargo_args[@]+"${cargo_args[@]}"}
     stash "$devstash"
+    save_sdkconfig "$target" tbr-hub "tbr-hub-8mb-devtools$suffix"
   fi
   # Last, so that target[-opi] holds the 4 MB ELF (and the ESP-IDF build of
   # its sdkconfig).
   if [ "$layout" = all ] || [ "$layout" = 4mb ]; then
     ESP_IDF_SDKCONFIG_DEFAULTS="$sdk;firmware/hub/sdkconfig.4mb" CARGO_TARGET_DIR="$target" \
       cargo build --release --no-default-features --features zrhp,app,mqtt-lite,log-warn,ota ${cargo_args[@]+"${cargo_args[@]}"}
+    save_sdkconfig "$target" tbr-hub "tbr-hub-4mb$suffix"
   fi
 done
 # The updater: its own sdkconfig (firmware/safeboot/sdkconfig.defaults) and target dir.
 if [ "$layout" = all ] || [ "$layout" = safeboot ]; then
   cd "$root/firmware/safeboot"
   env -u ESP_IDF_SDKCONFIG_DEFAULTS CARGO_TARGET_DIR="$root/target-safeboot" cargo build --release ${cargo_args[@]+"${cargo_args[@]}"}
+  save_sdkconfig "$root/target-safeboot" zrh-safeboot zrh-safeboot
 fi
 if [ "$layout" = safeboot-lite ]; then
   cd "$root/firmware/safeboot"
   env -u ESP_IDF_SDKCONFIG_DEFAULTS MCU=esp32 CARGO_TARGET_DIR="$root/target-safeboot" cargo build --release --target xtensa-esp32-espidf ${cargo_args[@]+"${cargo_args[@]}"}
+  save_sdkconfig "$root/target-safeboot" zrh-safeboot zrh-safeboot-lite
 fi
 if [ "$layout" = safeboot-zbbp ]; then
   cd "$root/firmware/safeboot"
   env -u ESP_IDF_SDKCONFIG_DEFAULTS MCU=esp32 CARGO_TARGET_DIR="$root/target-safeboot" cargo build --release --target xtensa-esp32-espidf --features board-zbbp ${cargo_args[@]+"${cargo_args[@]}"}
   target="$root/target-safeboot" elf=xtensa-esp32-espidf/release/zrh-safeboot
   stash "$root/target-safeboot-zbbp"
+  save_sdkconfig "$root/target-safeboot" zrh-safeboot zrh-safeboot-zbbp
 fi
 if [ "$layout" = safeboot-gw90 ]; then
   cd "$root/firmware/safeboot"
   env -u ESP_IDF_SDKCONFIG_DEFAULTS MCU=esp32 CARGO_TARGET_DIR="$root/target-safeboot" cargo build --release --target xtensa-esp32-espidf --features board-gw90 ${cargo_args[@]+"${cargo_args[@]}"}
   target="$root/target-safeboot" elf=xtensa-esp32-espidf/release/zrh-safeboot
   stash "$root/target-safeboot-gw90"
+  save_sdkconfig "$root/target-safeboot" zrh-safeboot zrh-safeboot-gw90
 fi
 if [ "$layout" = safeboot-gw03 ]; then
   cd "$root/firmware/safeboot"
   env -u ESP_IDF_SDKCONFIG_DEFAULTS MCU=esp32 CARGO_TARGET_DIR="$root/target-safeboot" cargo build --release --target xtensa-esp32-espidf --features board-gw03 ${cargo_args[@]+"${cargo_args[@]}"}
   target="$root/target-safeboot" elf=xtensa-esp32-espidf/release/zrh-safeboot
   stash "$root/target-safeboot-gw03"
+  save_sdkconfig "$root/target-safeboot" zrh-safeboot zrh-safeboot-gw03
 fi
 if [ "$layout" = pr2 ]; then
   if [ "$psram_mode" = quad ]; then
@@ -139,12 +152,15 @@ if [ "$layout" = pr2 ]; then
   fi
   ESP_IDF_SDKCONFIG_DEFAULTS="firmware/bridge/sdkconfig.defaults;firmware/hub/sdkconfig.defaults;firmware/hub/sdkconfig.octal;firmware/hub/sdkconfig.pr2" \
     CARGO_TARGET_DIR="$root/target-pr2" cargo build --release --features board-pr2,mqtt,advanced,ota-store,catalog-fetch ${cargo_args[@]+"${cargo_args[@]}"}
+  save_sdkconfig "$root/target-pr2" zrh-pr2 zrh-pr2
 fi
 if [ "$layout" = pr2-matter ]; then
   ESP_IDF_SDKCONFIG_DEFAULTS="firmware/bridge/sdkconfig.defaults;firmware/hub/sdkconfig.defaults;firmware/hub/sdkconfig.octal;firmware/hub/sdkconfig.pr2;firmware/hub/sdkconfig.matter" \
     CARGO_TARGET_DIR="$root/target-pr2-matter" cargo build --release --features board-pr2,mqtt,advanced,ota-store,catalog-fetch,matter-bridge ${cargo_args[@]+"${cargo_args[@]}"}
+  save_sdkconfig "$root/target-pr2-matter" zrh-pr2-matter zrh-pr2-matter
 fi
 if [ "$layout" = safeboot-pr2 ]; then
   cd "$root/firmware/safeboot"
   env -u ESP_IDF_SDKCONFIG_DEFAULTS CARGO_TARGET_DIR="$root/target-safeboot-pr2" cargo build --release --features board-pr2 ${cargo_args[@]+"${cargo_args[@]}"}
+  save_sdkconfig "$root/target-safeboot-pr2" zrh-safeboot zrh-safeboot-pr2
 fi

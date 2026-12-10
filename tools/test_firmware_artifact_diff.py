@@ -123,6 +123,35 @@ class FirmwareArtifactDiffTests(unittest.TestCase):
         self.assertEqual(self.run_dirs({"a/x-app.bin": b"\xe9" * 64}, {"a/x-app.bin": b"\xe9" * 60 + b"\x00" * 4}), 0)
         self.assertEqual(self.run_dirs({"a/x-app.bin": b"\xe9" * 64}, {"a/x-app.bin": b"\xe9" * 68}), 1)
 
+    def test_image_header_settings_are_compared_in_apps_updaters_and_bootloaders(self):
+        def header(mode=2, size_freq=0x40, chip=0, min_rev=b"\x00\x2c\x01"):
+            h = bytearray(24)
+            h[0], h[1], h[2], h[3] = 0xE9, 5, mode, size_freq
+            h[12:14] = struct.pack("<H", chip)
+            h[14:17] = min_rev
+            return bytes(h)
+
+        body = b"\x11" * 40
+        for name in ("a/x-app.bin", "a/zrh-safeboot-0.2.0-gw90.bin", "a/x-bootloader.bin"):
+            with self.subTest(name=name):
+                base = {name: header() + body}
+                # Other bytes (stamps, checksums; a bootloader's build time) are no change.
+                self.assertEqual(self.run_dirs(base, {name: header() + b"\x22" * 40}), 0)
+                self.assertEqual(self.run_dirs(base, {name: header(mode=3) + body}), 1)  # QIO, not DIO
+                self.assertEqual(self.run_dirs(base, {name: header(size_freq=0x20) + body}), 1)  # 4 MB, not 16 MB
+                self.assertEqual(self.run_dirs(base, {name: header(min_rev=b"\x00\x00\x00") + body}), 1)
+        self.assertEqual(diff.compare_image_header(header(), header(chip=9)), ["header chip id: 0000 -> 0900"])
+
+    def test_effective_sdkconfigs_must_have_the_same_options(self):
+        cfg = "#\n# Automatically generated file. DO NOT EDIT.\n#\nCONFIG_ESPTOOLPY_FLASHSIZE_16MB=y\nCONFIG_ESPTOOLPY_FLASHSIZE=\"16MB\"\n# CONFIG_SPIRAM is not set\n"
+        self.assertEqual(self.run_dirs({"s/zrh-gw90.sdkconfig": cfg.encode()}, {"s/zrh-gw90.sdkconfig": cfg.encode()}), 0)
+        spiram = cfg.replace("# CONFIG_SPIRAM is not set", "CONFIG_SPIRAM=y")
+        self.assertEqual(self.run_dirs({"s/zrh-gw90.sdkconfig": cfg.encode()}, {"s/zrh-gw90.sdkconfig": spiram.encode()}), 1)
+        self.assertEqual(diff.compare_sdkconfig(cfg, spiram), ["CONFIG_SPIRAM: n -> y"])
+        self.assertEqual(diff.compare_sdkconfig(cfg, cfg + "CONFIG_X=1\n"), ["CONFIG_X: (absent) -> 1"])
+        # Text that differs only outside the options is still a change, named as such.
+        self.assertEqual(diff.compare_sdkconfig(cfg, cfg + "# comment\n"), ["the text differs (comments or order), the options do not"])
+
     def test_nothing_to_compare_is_an_error(self):
         self.assertEqual(self.run_dirs({"a/readme.txt": b"x"}, {"a/readme.txt": b"y"}), 2)
 
