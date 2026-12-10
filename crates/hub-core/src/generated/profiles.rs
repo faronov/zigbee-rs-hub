@@ -58,7 +58,7 @@ pub const DONGLE_M: BoardProfile = BoardProfile {
         protocol: Protocol::Ezsp,
         other: Some(NcpLink { protocol: Protocol::Zrhp, line: LineSpec { baud: 460800, flow: false }, fallback: Some(LineSpec { baud: 115200, flow: false }), boost: None }),
     },
-    control: NcpControl { reset: Some(Output::low(15)), reset_ms: 100, loader: NcpLoader::GeckoUart { boot: Output::high(12), baud: 115200, setup_ms: 100, release_ms: 500 } },
+    control: NcpControl { reset: Some(Output::low(15)), reset_ms: 100, loader: NcpLoader::GeckoUart { boot: Output::high(12), baud: 115200, setup_ms: 100, release_ms: 500, sealed: false } },
     ethernet: Ethernet::Rmii {
         phy: Phy::Ip101,
         mdc: 23,
@@ -96,7 +96,7 @@ pub const ZB_GW03: BoardProfile = BoardProfile {
         protocol: Protocol::Ezsp,
         other: None,
     },
-    control: NcpControl { reset: Some(Output::low(13)), reset_ms: 100, loader: NcpLoader::GeckoUart { boot: Output::low(12), baud: 115200, setup_ms: 100, release_ms: 500 } },
+    control: NcpControl { reset: Some(Output::low(13)), reset_ms: 100, loader: NcpLoader::GeckoUart { boot: Output::low(12), baud: 115200, setup_ms: 100, release_ms: 500, sealed: true } },
     ethernet: Ethernet::Rmii {
         phy: Phy::Lan8720,
         mdc: 23,
@@ -210,7 +210,7 @@ pub const SLZB_06M: BoardProfile = BoardProfile {
         protocol: Protocol::Ezsp,
         other: None,
     },
-    control: NcpControl { reset: Some(Output::low(33)), reset_ms: 100, loader: NcpLoader::GeckoUart { boot: Output::low(32), baud: 115200, setup_ms: 100, release_ms: 500 } },
+    control: NcpControl { reset: Some(Output::low(33)), reset_ms: 100, loader: NcpLoader::GeckoUart { boot: Output::low(32), baud: 115200, setup_ms: 100, release_ms: 500, sealed: false } },
     ethernet: Ethernet::Rmii {
         phy: Phy::Lan8720,
         mdc: 23,
@@ -248,7 +248,7 @@ pub const SLZB_06MG24: BoardProfile = BoardProfile {
         protocol: Protocol::Ezsp,
         other: None,
     },
-    control: NcpControl { reset: Some(Output::low(33)), reset_ms: 100, loader: NcpLoader::GeckoUart { boot: Output::low(32), baud: 115200, setup_ms: 100, release_ms: 500 } },
+    control: NcpControl { reset: Some(Output::low(33)), reset_ms: 100, loader: NcpLoader::GeckoUart { boot: Output::low(32), baud: 115200, setup_ms: 100, release_ms: 500, sealed: false } },
     ethernet: Ethernet::Rmii {
         phy: Phy::Lan8720,
         mdc: 23,

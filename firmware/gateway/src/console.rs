@@ -128,6 +128,8 @@ const HELP_EZSP: &str = "\
   ncp ezsp info [init] ASH reset + EZSP version, stack, EUI-64, mfg tokens,\r
                        network state; `init` resumes a stored network (bring-up\r
                        boot)\r
+  ncp update           the radio's last firmware update (Settings › Zigbee\r
+                       radio firmware; ncp/update/*)\r
 ";
 #[cfg(not(all(feature = "ezsp-backend", not(feature = "ezsp"))))]
 const HELP_EZSP: &str = "";
@@ -355,6 +357,8 @@ fn command(words: &[&str]) -> String {
         ["ncp", "bsl"] => crate::bsl::probe(),
         #[cfg(all(feature = "ti-bsl", not(feature = "ezsp")))]
         ["ncp", "update"] => crate::tiflash::status_text(),
+        #[cfg(feature = "gecko-stream")]
+        ["ncp", "update"] => crate::geckoflash::status_text(),
         #[cfg(all(feature = "ezsp-backend", not(feature = "ezsp")))]
         ["ncp", "bootloader"] => gecko::banner(board()),
         #[cfg(all(feature = "ezsp-backend", not(feature = "ezsp")))]

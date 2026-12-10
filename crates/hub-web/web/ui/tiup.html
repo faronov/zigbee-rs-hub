@@ -1,6 +1,6 @@
 <script>
-// The TI radio of the lite edition's boards (ncp/update/status mode "stream"): the image goes onto it through its ROM
-// bootloader while it uploads, nothing staged on the hub. An Intel HEX file or a whole-flash .bin as long as the
+// The radio's streamed update (ncp/update/status mode "stream"), nothing staged on the hub. The TI radio of the lite
+// edition's boards: the image goes onto it through its ROM bootloader while it uploads. An Intel HEX file or a whole-flash .bin as long as the
 // radio's flash, its CCFG in the last 88 bytes (the hub refuses one that would lock its bootloader out before anything).
 // tiHex: the HEX file's image, 0xFF between its records, up to its last 8 KiB sector; its checksums and end record checked.
 function tiHex(t){const r=[];let hi=0,top=0,end=0;
@@ -10,16 +10,28 @@ function tiHex(t){const r=[];let hi=0,top=0,end=0;
  if(!end)throw Error("Intel HEX: no end record (a file cut short)");if(top>1<<20)throw Error("Intel HEX: data above 1 MiB");
  const u=new Uint8Array(top+8191&~8191).fill(255);for(const[a,d]of r)u.set(d,a);return u}
 const tiCrc=u=>{let c=-1;for(const x of u){c^=x;for(let k=8;k--;)c=c>>>1^(c&1?0xEDB88320:0)}return~c>>>0};
-// begin (its plan: size, CRC-32, first 8 bytes, CCFG), the job's preparation (the network backed up, the radio into its
-// bootloader, its flash erased) followed until "receiving", then the chunks in order and end; a failure aborts. A radio
-// whose network cannot be backed up (one that does not answer, such as a vendor's firmware the hub refuses) only with force.
-async function tiUp(f){const b=new Uint8Array(await f.arrayBuffer()),u=b[0]==58?tiHex(new TextDecoder().decode(b)):b;
- if(confirm("Write this image ("+u.length+" B) onto the "+gnChip()+" through its ROM bootloader? The network is backed up first, then the radio's flash is erased and written while the file uploads: keep this page open. The hub then restarts on the new firmware and puts the network back."))return tiGo(u)}
-async function tiGo(u,force){const p=$("#gnp"),n=u.length,h=x=>Array.from(x,v=>(v<16?"0":"")+v.toString(16)).join("");
- await call("ncp/update/begin",{confirm:true,force,size:n,crc32:tiCrc(u),head:h(u.subarray(0,8)),ccfg:h(u.subarray(n-88))});
+// The image's chunks in order, then end (ncp/update/chunk, ncp/update/end): its answer.
+async function tiSend(u){const p=$("#gnp"),n=u.length;
+ for(let at=0;at<n;at+=4096){await call("ncp/update/chunk",{offset:at,data:b64(u.subarray(at,at+4096))});p.textContent=Math.round(Math.min(at+4096,n)*100/n)+" %"}
+ return call("ncp/update/end")}
+// begin (its plan: size, CRC-32 and, for the TI radio, first 8 bytes and CCFG), the job's preparation (the network backed
+// up, the radio into its bootloader, its flash erased) followed until "receiving", then the chunks in order and end; a
+// failure aborts. A radio whose network cannot be backed up (one that does not answer, such as a vendor's firmware the
+// hub refuses) only with force.
+async function tiUp(f){if(gnc.kind=="gecko")return gkUp(f);const b=new Uint8Array(await f.arrayBuffer()),u=b[0]==58?tiHex(new TextDecoder().decode(b)):b,n=u.length,h=x=>Array.from(x,v=>(v<16?"0":"")+v.toString(16)).join("");
+ if(confirm("Write this image ("+n+" B) onto the "+gnChip()+" through its ROM bootloader? The network is backed up first, then the radio's flash is erased and written while the file uploads: keep this page open. The hub then restarts on the new firmware and puts the network back."))return tiGo(u,0,{crc32:tiCrc(u),head:h(u.subarray(0,8)),ccfg:h(u.subarray(n-88))})}
+async function tiGo(u,force,plan){const p=$("#gnp");
+ await call("ncp/update/begin",Object.assign({confirm:true,force,size:u.length},plan));
  for(let j;;await new Promise(r=>setTimeout(r,1500))){j=(await call("ncp/update/status")).job||{};if(j.phase=="receiving")break;
-  if(!j.running){const m=j.message||"the update did not start";if(!force&&/send force/.test(m)&&confirm(m.split("; send force")[0]+". Write the image anyway?"))return tiGo(u,true);throw Error(m)}p.textContent=j.phase}
- try{for(let at=0;at<n;at+=4096){await call("ncp/update/chunk",{offset:at,data:b64(u.subarray(at,at+4096))});p.textContent=Math.round(Math.min(at+4096,n)*100/n)+" %"}
- await call("ncp/update/end")}catch(x){call("ncp/update/abort").catch(()=>{});throw x}
+  if(!j.running){const m=j.message||"the update did not start";if(!force&&/send force/.test(m)&&confirm(m.split("; send force")[0]+". Write the image anyway?"))return tiGo(u,true,plan);throw Error(m)}p.textContent=j.phase}
+ try{await tiSend(u)}catch(x){call("ncp/update/abort").catch(()=>{});throw x}
  p.textContent="";loadNcp();return{note:"Uploaded: the radio is checked and started, then the hub restarts"}}
+// An EFR32 radio behind a Gecko bootloader (ncp/update/status kind "gecko"; the ZB-GW03's takes its vendor's signed,
+// encrypted images only): a GBL file (.gbl, .ota) the hub checks in full first, nothing written, then writes while it
+// uploads again, each 4 KiB block only once it matches the checked file.
+async function gkUp(f){const u=new Uint8Array(await f.arrayBuffer()),n=u.length,c=tiCrc(u),p=$("#gnp");
+ if(n<16||u[0]!=0xEB||u[1]!=0x17||u[2]!=0xA6||u[3]!=3)throw Error("not a GBL file (.gbl, .ota)");
+ p.textContent="checking";await call("ncp/update/begin",{verify:true,size:n,crc32:c});let v;
+ try{v=await tiSend(u)}catch(x){call("ncp/update/abort").catch(()=>{});throw x}p.textContent="";
+ if(confirm("The hub checked this image ("+n+" B"+(v.sealed?", signed and encrypted":"")+"). Write it onto the "+gnChip()+" through its Gecko bootloader? The network is backed up first, then the radio's firmware is replaced while the file uploads again: keep this page open. The hub then restarts on the new firmware."))return tiGo(u,0,{crc32:c})}
 </script>

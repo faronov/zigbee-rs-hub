@@ -193,11 +193,13 @@ impl Defs {
                     baud,
                     setup_ms,
                     release_ms,
+                    sealed,
                 } => hp::NcpLoader::GeckoUart {
                     boot: out(boot),
                     baud: *baud,
                     setup_ms: *setup_ms,
                     release_ms: *release_ms,
+                    sealed: *sealed,
                 },
                 Loader::TiRom { boot, dio, hold_ms } => hp::NcpLoader::TiRom {
                     boot: out(boot),
@@ -975,8 +977,9 @@ pub fn gen_profiles(defs: &Defs) -> Result<String, String> {
                 baud,
                 setup_ms,
                 release_ms,
+                sealed,
             } => format!(
-                "NcpLoader::GeckoUart {{ boot: {}, baud: {baud}, setup_ms: {setup_ms}, release_ms: {release_ms} }}",
+                "NcpLoader::GeckoUart {{ boot: {}, baud: {baud}, setup_ms: {setup_ms}, release_ms: {release_ms}, sealed: {sealed} }}",
                 rs_out(&boot)
             ),
             hp::NcpLoader::TiRom { boot, dio, hold_ms } => {

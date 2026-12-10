@@ -47,7 +47,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use base64::Engine;
-use hub_app::backend::select::{self, AfterSwitch, BeforeFlash};
+use hub_app::backend::select::{self, BeforeFlash};
 use hub_app::provenance::{self, Authenticity};
 use hub_app::selfupdate::{LOCK, NCP_UPDATE};
 use hub_core::tibsl::{self, Bsl, CCFG_LEN, Plan, SECTOR, Writer};
@@ -55,22 +55,15 @@ use hub_devices::hub::ApiError;
 use log::{error, info, warn};
 use serde_json::{Value as J, json};
 use sha2::{Digest, Sha256};
-use zrh_espapp::local::Local;
 
 use crate::bsl::{self, UartPort};
-use crate::{lines, settings, uart};
+use crate::radio_update::{api, local, restart_hub_with, save_state, state};
+use crate::{lines, uart};
 
-/// The update record (NVS).
-const STATE_KEY: &str = "ti_update";
-const NVS_MAX: usize = 2048;
 /// Image bytes per `ncp/update/chunk`.
 pub const CHUNK: usize = 4096;
 /// A stream without a chunk this long is given up.
 const STALL: Duration = Duration::from_secs(60);
-
-fn api(code: &str, msg: impl Into<String>) -> ApiError {
-    ApiError::new(code, msg)
-}
 
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
@@ -86,21 +79,6 @@ fn unhex<const N: usize>(v: &J, what: &str) -> Result<[u8; N], ApiError> {
         *o = u8::from_str_radix(&s[2 * i..2 * i + 2], 16).map_err(|_| api("invalid_value", format!("{what}: hex digits")))?;
     }
     Ok(out)
-}
-
-fn state() -> J {
-    settings::get_long(STATE_KEY, NVS_MAX).map_or(J::Null, |s| select::stored_json(&s))
-}
-
-fn save_state(v: &J) {
-    let text = v.to_string();
-    if let Err(e) = settings::set(STATE_KEY, if v.is_null() { None } else { Some(&text) }) {
-        warn!("radio: {STATE_KEY} not stored: {e}");
-    }
-}
-
-fn local() -> Result<Local, String> {
-    Local::open(crate::hub::APP.get().ok_or("the hub is not running")?)
 }
 
 // ---- the job ----
@@ -440,134 +418,16 @@ fn abort() -> J {
     json!({})
 }
 
-/// Restarts the hub (the app saves its registry first).
-fn restart_hub() {
-    restart_hub_with(local().ok())
-}
-
-fn restart_hub_with(session: Option<Local>) {
-    if let Some(mut l) = session {
-        match l.call("hub/reboot", json!({}), Duration::from_secs(5)) {
-            Ok(_) => {
-                std::thread::sleep(Duration::from_secs(8));
-                warn!("radio: hub/reboot did not restart the hub");
-            }
-            Err(e) => warn!("radio: hub/reboot: {e}"),
-        }
-    }
-    crate::restart()
-}
-
-// ---- after the restart: the kept network onto the radio ----
-
-static RESTORING: Mutex<bool> = Mutex::new(false);
-
 /// Why the NCP watchdog leaves the radio alone now (besides
 /// [`bsl::hold`]): the kept network goes onto the new firmware.
 pub fn hold() -> Option<&'static str> {
-    if *RESTORING.lock().unwrap() { Some("restore") } else { None }
+    crate::radio_update::hold()
 }
 
 /// At boot: an update cut short is reported; a kept network the update
 /// asked to restore goes onto the radio once its session is up.
 pub fn after_start() {
-    let mut st = state();
-    if select::update_interrupted(&mut st) {
-        st["in_bootloader"] = true.into();
-        st["message"] = "the hub restarted during the radio's update (a power cut or a reset): the radio waits in its ROM \
-                         bootloader; upload the image again"
-            .into();
-        save_state(&st);
-        warn!("radio: the last update was interrupted");
-    }
-    if st["restore"] == "pending" {
-        spawn_restore();
-    }
-}
-
-fn spawn_restore() -> bool {
-    {
-        let mut r = RESTORING.lock().unwrap();
-        if *r {
-            return false;
-        }
-        *r = true;
-    }
-    let spawned = hub_coord::thread::spawn("radio-restore", 10 * 1024, || {
-        let r = restore_kept();
-        let mut st = state();
-        match &r {
-            Ok(m) => {
-                warn!("radio: {m}");
-                st["restore"] = "done".into();
-                st["restore_message"] = m.clone().into();
-            }
-            Err(m) => {
-                warn!("radio: the kept network was not restored: {m}");
-                st["restore"] = "failed".into();
-                st["restore_message"] = m.clone().into();
-            }
-        }
-        if st["phase"] == "flashed" {
-            st["phase"] = "done".into();
-        }
-        save_state(&st);
-        *RESTORING.lock().unwrap() = false;
-    });
-    if spawned.is_err() {
-        *RESTORING.lock().unwrap() = false;
-    }
-    spawned.is_ok()
-}
-
-fn restore_kept() -> Result<String, String> {
-    let epid = state()["backup_epid"].as_str().ok_or("no network was kept before the update")?.to_string();
-    let app = crate::hub::APP.get().cloned().ok_or("the hub is not running")?;
-    if !app.wait(Duration::from_secs(120), |s| s.session_up) {
-        return Err("the radio's session did not come up within 2 minutes".into());
-    }
-    std::thread::sleep(Duration::from_secs(3));
-    let mut l = local()?;
-    let info = l.call("network/info", json!({}), Duration::from_secs(10))?;
-    let mut kept = l.call("network/backup/replaced", json!({"ext_pan_id": epid}), Duration::from_secs(30))?;
-    let backup = kept["backup"].take();
-    match select::after_switch(&info, &backup) {
-        AfterSwitch::Done => Ok("the radio runs the kept network already".into()),
-        AfterSwitch::Refuse(why) => Err(why),
-        AfterSwitch::Restore => {
-            warn!("radio: restoring network {epid} onto the new firmware");
-            let r = l.call("network/restore", json!({"backup": backup, "confirm": true}), Duration::from_secs(240))?;
-            Ok(format!(
-                "network {epid} restored onto the radio: PAN 0x{:04X}, channel {}, {} devices, NWK frame counter from {}",
-                r["pan_id"].as_u64().unwrap_or(0),
-                r["channel"],
-                r["devices"],
-                r["nwk_fc_start"]
-            ))
-        }
-    }
-}
-
-fn restore_request() -> Result<(), ApiError> {
-    let st = state();
-    if st["backup_epid"].as_str().is_none() {
-        return Err(api("not_found", "no network was kept before a radio update"));
-    }
-    if JOB.lock().unwrap().running {
-        return Err(api("busy", "the radio is being flashed"));
-    }
-    if !select::restore_offered(&st) {
-        return Err(api("invalid_state", format!("the kept network's restore is {}", st["restore"].as_str().unwrap_or("?"))));
-    }
-    if spawn_restore() { Ok(()) } else { Err(api("busy", "a restore is running")) }
-}
-
-fn reset_request() -> Result<(), ApiError> {
-    if JOB.lock().unwrap().running {
-        return Err(api("busy", "the radio is being flashed"));
-    }
-    lines::reset_to_app();
-    hub_coord::thread::spawn("hub-restart", 8192, restart_hub).map(drop).map_err(|e| api("failed", format!("thread: {e}")))
+    crate::radio_update::after_start("ROM bootloader")
 }
 
 // ---- status, requests ----
@@ -589,7 +449,7 @@ pub fn status_json() -> J {
         "store": {"available": false},
         "job": {"running": j.running, "phase": j.phase, "attempt": u32::from(j.running), "sent": j.sent, "total": j.total, "message": j.message},
         "update": st,
-        "restoring": *RESTORING.lock().unwrap(),
+        "restoring": crate::radio_update::hold().is_some(),
         "restore_offered": !j.running && select::restore_offered(&st),
         "chunk": CHUNK,
     })
@@ -624,11 +484,11 @@ impl hub_app::RequestHook for TiHook {
             )),
             "ncp/update/restore" => {
                 confirmed("The network kept before the radio update goes onto the radio (only onto one without a network).")?;
-                restore_request().map(|()| json!({"state": "restoring"}))
+                crate::radio_update::restore_request(JOB.lock().unwrap().running).map(|()| json!({"state": "restoring"}))
             }
             "ncp/update/reset" => {
                 confirmed("The radio is reset into its firmware and the hub restarts.")?;
-                reset_request().map(|()| json!({"state": "restarting"}))
+                crate::radio_update::reset_request(JOB.lock().unwrap().running).map(|()| json!({"state": "restarting"}))
             }
             _ => Err(api("invalid_format", format!("unknown request {ty}"))),
         }

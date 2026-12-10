@@ -184,7 +184,7 @@
       "boards": ["eachen-zb-gw03"],
       "backends": {
         "ezsp": {
-          "radio": "an EmberZNet NCP 7.4 or newer (EZSP 13 or newer, ncp-uart-sw with XON/XOFF at 115200) on the SM-011's EFR32MG21: CoolKit's signed and encrypted images only (its Gecko bootloader), such as ncp-uart-sw-7.4.5.0_115200.ota, flashed through Tasmota",
+          "radio": "an EmberZNet NCP 7.4 or newer (EZSP 13 or newer, ncp-uart-sw with XON/XOFF at 115200) on the SM-011's EFR32MG21: CoolKit's signed and encrypted images only (its Gecko bootloader), such as ncp-uart-sw-7.4.5.0_115200.ota, flashed through Tasmota or from the hub (ncp/update/*, untested)",
           "level": "built",
           "evidence": "new, untested: no unit has run it; pins from Tasmota's template and a unit's Tasmota 9.5.0.8 settings",
           "source": "docs/zb-gw03.md"

@@ -111,6 +111,11 @@ ota-store = ["ota", "hub-app/ota-store", "hub-web/ota-store"]
 # console), and the radio's firmware streamed onto it (`ncp/update/*`, the
 # web UI's module for it).
 ti-bsl = ["hub-web/ti-update"]
+# An EFR32 radio's firmware streamed onto it through its Gecko bootloader
+# with nothing stored on the hub: checked in full first, then written while
+# it is uploaded again (`ncp/update/*`, the web UI's streamed-update
+# module; `geckoflash`). In the EZSP-only lite image (`lite-ezsp`).
+gecko-stream = ["ezsp-backend", "hub-web/ti-update"]
 # The lite edition (`docs/lite-edition.md`, `firmware/lite`,
 # `firmware/lite-znp`; `firmware/zbbp` with PSRAM, `firmware/gw90` on
 # 16 MB, `firmware/gw03` with EZSP): 4 MB, no PSRAM; one backend (with
@@ -128,7 +133,7 @@ lite-znp = ["lite", "znp", "ti-bsl", "zrh-espapp/lite-znp"]
 # EFR32MG21 with EmberZNet ≥ 7.4): the EZSP backend alone, without the
 # ZRHP host core, the MG24's tools or a `files` region, with its own device
 # limit (`Resources::LITE_EZSP`).
-lite-ezsp = ["lite", "ezsp-backend", "zrh-espapp/lite-ezsp"]
+lite-ezsp = ["lite", "ezsp-backend", "gecko-stream", "zrh-espapp/lite-ezsp"]
 # Measurement only (firmware/lite `proxy-dongle-m`): `hubdata` is a
 # 256 KiB window of the Dongle Max's claimed `files` region (its Zigbee OTA
 # image store's area), so the proxy keeps its journal in flash as the

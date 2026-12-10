@@ -105,6 +105,18 @@
 4 core::ptr::drop_glue<serde_json::value::Value> @main,hub-start,net,znp-worker,ezsp-worker
 4 <serde_json::value::Value as core::clone::Clone>::clone @main,hub-start,net,znp-worker,ezsp-worker,hub-main
 2 <alloc::collections::btree::map::BTreeMap<K,V,A> as core::clone::Clone>::clone::clone_subtree in=<serde_json::value::Value as core::clone::Clone>::clone @main,hub-start,net,znp-worker,ezsp-worker,hub-main
+# The EFR32 radio's streamed flasher (zrh-gw03's `radio-flash`) reads its
+# own stored state (2 deep, as above) and the app's answers to its API
+# calls: `network/info` and `network/backup` (the backup: its devices'
+# objects and their keys and lists, 5 deep), and the leaf: 6. What it
+# builds (the update's state, its requests) nests 3 deep, and the leaf: 4.
+6 serde_json::value::de::<impl serde_core::de::Deserialize for serde_json::value::Value>::deserialize @radio-flash
+6 <&mut serde_json::de::Deserializer<R> as serde_core::de::Deserializer>::deserialize_any @radio-flash
+6 serde_json::value::ser::<impl serde_core::ser::Serialize for serde_json::value::Value>::serialize @radio-flash
+4 serde_core::ser::impls::<impl serde_core::ser::Serialize for &T>::serialize in=serde_json::value::to_value @radio-flash
+6 core::ptr::drop_glue<serde_json::value::Value> @radio-flash
+4 <serde_json::value::Value as core::clone::Clone>::clone @radio-flash
+2 <alloc::collections::btree::map::BTreeMap<K,V,A> as core::clone::Clone>::clone::clone_subtree in=<serde_json::value::Value as core::clone::Clone>::clone @radio-flash
 # The Thread BR board's main task also reads a radio update's state as
 # 0.6.0 stored it (hub_app::backend::select::stored_state_0_6: 4 deep at
 # most), and the leaf: 5.

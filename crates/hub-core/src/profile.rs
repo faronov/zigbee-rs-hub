@@ -341,6 +341,10 @@ pub enum NcpLoader {
         setup_ms: u32,
         /// `boot` released this long after the reset release.
         release_ms: u32,
+        /// The bootloader takes only images its vendor signed and
+        /// encrypted (`hub_core::gecko::gbl::Policy::sealed`: the
+        /// ZB-GW03's CoolKit SM-011); `false`: plain GBLs (the MG24's).
+        sealed: bool,
     },
     /// TI CC13xx/CC26xx ROM serial bootloader: `boot` (the pin the
     /// radio's CCFG names as the bootloader backdoor: `dio`, DIO15 on the
@@ -1139,7 +1143,7 @@ mod tests {
         // Zigbee Tx / Rx (111, 112), Rst 1 / Rst 2 (181, two instances).
         assert_eq!((p.uart.tx, p.uart.rx), (at(111 * 32), at(112 * 32)));
         assert_eq!((p.control.reset.unwrap(), p.control.boot()), (Output::low(at(181 * 32)), Output::low(at(181 * 32 + 1))));
-        assert!(matches!(p.control.loader, NcpLoader::GeckoUart { baud: 115_200, .. }));
+        assert!(matches!(p.control.loader, NcpLoader::GeckoUart { baud: 115_200, sealed: true, .. }));
         // ETH POWER (173), MDC (174), MDIO (175); Tasmota's `eth_type` 0
         // (LAN8720), `eth_address` 1, `eth_clk_mode` 3 (GPIO17 out).
         assert_eq!(

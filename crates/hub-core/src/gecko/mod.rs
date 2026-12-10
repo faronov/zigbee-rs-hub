@@ -1,7 +1,9 @@
 //! The Silicon Labs Gecko bootloader's UART XMODEM interface, as the hub
 //! drives it to replace an EFR32 NCP's application (the SONOFF Dongle-M's
-//! EFR32MG24): image validation ([`gbl`]), the XMODEM-CRC transfer
-//! ([`xmodem`]) and the bootloader's menu around it (this module). Portable
+//! EFR32MG24, the eWeLink ZB-GW03's EFR32MG21): image validation ([`gbl`]),
+//! the XMODEM-CRC transfer ([`xmodem`]), a file streamed in two passes
+//! without a store on the hub ([`stream`]) and the bootloader's menu around
+//! it (this module). Portable
 //! and `no_std`: the firmware supplies the UART as a [`Port`]; the tests
 //! drive a simulated bootloader.
 //!
@@ -21,6 +23,7 @@
 //! `2` boots the uploaded image (`\r\nFailed to boot\r\n` if it cannot).
 
 pub mod gbl;
+pub mod stream;
 pub mod xmodem;
 
 /// Rate of the bootloader's UART.

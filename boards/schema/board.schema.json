@@ -603,6 +603,11 @@
               "format": "uint32",
               "minimum": 0.0
             },
+            "sealed": {
+              "description": "The bootloader takes only images its vendor signed and encrypted (the ZB-GW03's CoolKit SM-011); absent: plain GBLs.",
+              "default": false,
+              "type": "boolean"
+            },
             "setup_ms": {
               "type": "integer",
               "format": "uint32",

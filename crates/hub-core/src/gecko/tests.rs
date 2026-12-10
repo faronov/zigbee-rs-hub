@@ -4,7 +4,9 @@
 //! `btl_comm_xmodem_common.c` / `btl_xmodem.c` byte for byte, on a virtual
 //! clock.
 
+use std::cell::Cell;
 use std::collections::VecDeque;
+use std::rc::Rc;
 use std::vec;
 use std::vec::Vec;
 
@@ -319,6 +321,9 @@ struct Faults {
     no_start: bool,
     /// Starts in an XMODEM receive (an upload left waiting).
     receiving: bool,
+    /// Once a packet's first byte came, a `NAK` every 3 s without input
+    /// (GSDK `receivePacket`: 3 s, then `NAK`, without a retry limit).
+    idle_nak: bool,
 }
 
 #[derive(PartialEq, Debug)]
@@ -341,21 +346,35 @@ struct SimBl {
     c_left: u32,
     arrivals: u32,
     verified: bool,
+    /// What its parser takes (a sealed bootloader: [`Policy::sealed`]).
+    policy: Policy,
+    /// The last input byte's time (its idle NAKs count from it).
+    last_in: u64,
+    /// Idle NAKs sent.
+    idle_naks: u32,
+    /// Time the sender spends away from the port before its next call (an
+    /// image source that stalls), taken by that call.
+    stall: Rc<Cell<u64>>,
     f: Faults,
 }
 
-/// The end tag is complete in `image` (the bootloader's parser is done).
-fn gbl_done(image: &[u8]) -> bool {
+/// Where the end tag ends in `image`, once it is complete.
+fn gbl_end(image: &[u8]) -> Option<usize> {
     let mut at = 0usize;
     while at + 8 <= image.len() {
         let id = u32::from_le_bytes(image[at..at + 4].try_into().unwrap());
         let len = u32::from_le_bytes(image[at + 4..at + 8].try_into().unwrap()) as usize;
         if id == TAG_END {
-            return at + 8 + len <= image.len();
+            return (at + 8 + len <= image.len()).then_some(at + 8 + len);
         }
         at += 8 + len;
     }
-    false
+    None
+}
+
+/// The end tag is complete in `image` (the bootloader's parser is done).
+fn gbl_done(image: &[u8]) -> bool {
+    gbl_end(image).is_some()
 }
 
 impl SimBl {
@@ -372,6 +391,10 @@ impl SimBl {
             c_left: 0,
             arrivals: 0,
             verified: false,
+            policy: POLICY,
+            last_in: 0,
+            idle_naks: 0,
+            stall: Rc::new(Cell::new(0)),
             f,
         };
         if s.f.receiving {
@@ -408,7 +431,33 @@ impl SimBl {
         self.emit(MENU);
     }
 
+    /// When the next idle NAK is due.
+    fn idle_due(&self) -> Option<u64> {
+        (self.f.idle_nak && self.st == St::Receive).then_some(self.last_in + 3000)
+    }
+
+    /// The time a stalled sender spent elsewhere, with what the bootloader
+    /// sent meanwhile.
+    fn catch_up(&mut self) {
+        let until = self.now + self.stall.replace(0);
+        while self.now < until {
+            self.tick();
+            let next = self.idle_due().unwrap_or(until).min(until);
+            self.now = next.max(self.now + 1).min(until);
+        }
+        self.tick();
+    }
+
     fn tick(&mut self) {
+        if let Some(due) = self.idle_due()
+            && self.now >= due
+        {
+            // A packet cut short is dropped with it.
+            self.rx.clear();
+            self.emit(&[NAK]);
+            self.idle_naks += 1;
+            self.last_in = due;
+        }
         if self.st == St::Wait && !self.f.no_start && self.now >= self.next_c && self.c_left > 0 {
             self.emit(b"C");
             self.c_left -= 1;
@@ -438,6 +487,7 @@ impl SimBl {
             },
             St::Wait | St::Receive => {
                 self.st = St::Receive;
+                self.last_in = self.now;
                 self.rx.push(b);
                 self.packet();
             }
@@ -490,7 +540,14 @@ impl SimBl {
                 }
             }
             EOT => {
-                self.verified = parse(&self.image, POLICY).is_ok();
+                // Its parser stops at the end tag: the last packet's XMODEM
+                // padding is not part of the image.
+                let image = if self.policy.sealed {
+                    &self.image[..gbl_end(&self.image).unwrap_or(self.image.len())]
+                } else {
+                    &self.image[..]
+                };
+                self.verified = parse(image, self.policy).is_ok();
                 if self.verified {
                     self.emit(&[ACK]);
                     self.complete(true, b"");
@@ -513,6 +570,7 @@ impl SimBl {
 
 impl Port for SimBl {
     fn write(&mut self, data: &[u8]) -> Result<(), PortError> {
+        self.catch_up();
         for &b in data {
             self.input(b);
         }
@@ -520,6 +578,7 @@ impl Port for SimBl {
     }
 
     fn read_byte(&mut self, timeout_ms: u32) -> Result<Option<u8>, PortError> {
+        self.catch_up();
         let deadline = self.now + u64::from(timeout_ms);
         loop {
             self.tick();
@@ -536,6 +595,9 @@ impl Port for SimBl {
             if self.st == St::Wait && self.c_left > 0 && !self.f.no_start {
                 next = next.min(self.next_c);
             }
+            if let Some(due) = self.idle_due() {
+                next = next.min(due);
+            }
             if self.now >= deadline {
                 return Ok(None);
             }
@@ -544,6 +606,7 @@ impl Port for SimBl {
     }
 
     fn discard_input(&mut self) {
+        self.catch_up();
         let now = self.now;
         self.out.retain(|&(t, _)| t > now);
     }
@@ -776,6 +839,72 @@ fn a_source_failure_cancels() {
     );
 }
 
+/// An upload whose source stalls for `stall_ms` before block `at` (a
+/// browser that streams the image), against a bootloader that NAKs every
+/// 3 s while it waits.
+fn stalled_upload(stall_ms: u64, at: u32) -> (SimBl, Result<Upload, SessionError>, Vec<u8>) {
+    let image = zrhp_image(6_000);
+    let mut bl = SimBl::new(Faults {
+        idle_nak: true,
+        ..Faults::default()
+    });
+    await_menu(&mut bl).unwrap();
+    let stall = bl.stall.clone();
+    let mut src = |off: u32, buf: &mut [u8]| {
+        if off == at * 128 {
+            stall.set(stall_ms);
+        }
+        buf.copy_from_slice(&image[off as usize..off as usize + buf.len()]);
+        true
+    };
+    let r = upload(
+        &mut bl,
+        image.len() as u32,
+        &mut src,
+        &mut |_, _| {},
+        &xmodem::Config::default(),
+    );
+    (bl, r, image)
+}
+
+#[test]
+fn the_bootloaders_idle_naks_during_a_stalled_source_are_not_answers() {
+    // 20 s: six idle NAKs queued in front of block 11's answer.
+    let (bl, r, image) = stalled_upload(20_000, 10);
+    let up = r.unwrap();
+    assert_eq!(bl.idle_naks, 6);
+    assert_eq!(up.xmodem.resent, 0, "no stale NAK sends a duplicate");
+    assert_eq!(bl.image, padded(&image));
+    assert!(bl.verified);
+}
+
+#[test]
+fn more_idle_naks_than_retries_do_not_cancel_the_transfer() {
+    // 35 s: eleven idle NAKs, more than `Config::retries`.
+    let (bl, r, image) = stalled_upload(35_000, 3);
+    let up = r.unwrap();
+    assert!(bl.idle_naks > xmodem::Config::default().retries);
+    assert_eq!(up.xmodem.resent, 0);
+    assert_eq!(bl.image, padded(&image));
+    assert!(bl.verified);
+}
+
+#[test]
+fn an_idle_nak_while_waiting_for_an_answer_is_a_resend() {
+    // The packet's ACK is lost: the bootloader's idle NAK 3 s later asks
+    // for it again (a duplicate, acknowledged and not stored twice).
+    let image = zrhp_image(2_000);
+    let mut bl = SimBl::new(Faults {
+        idle_nak: true,
+        lose_ack: vec![4],
+        ..Faults::default()
+    });
+    let up = flash(&mut bl, &image).unwrap();
+    assert_eq!(up.xmodem.resent, 1);
+    assert_eq!(bl.idle_naks, 1);
+    assert_eq!(bl.image, padded(&image));
+}
+
 /// Real images, kept out of the repository (SONOFF's stock GBL and
 /// Nerivec's NVM3 clear for the Dongle-M, `docs/dongle-max.md`), validated
 /// and uploaded to the simulated bootloader:
@@ -820,4 +949,296 @@ fn padding_past_the_end_tags_block_is_not_sent() {
     let up = flash(&mut bl, &g[..info.gbl_len as usize]).unwrap();
     assert_eq!(up.xmodem.blocks, 5);
     assert!(bl.verified);
+}
+
+// ---- sealed images (a vendor-signed, encrypted GBL: CoolKit's SM-011) ----
+
+const SEALED: Policy = Policy::sealed(stream::MAX_FILE);
+
+/// A sealed GBL as CoolKit publishes them: header (encrypted + signed),
+/// encryption init (the data's length, a nonce), encrypted data records,
+/// signature, end. `tags` replaces the records after the header.
+fn sealed_with(ty: u32, tags: &[(u32, Vec<u8>)]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut h = 0x0300_0000u32.to_le_bytes().to_vec();
+    h.extend_from_slice(&ty.to_le_bytes());
+    tag(&mut out, TAG_HEADER, &h);
+    for (id, body) in tags {
+        tag(&mut out, *id, body);
+    }
+    out.extend_from_slice(&TAG_END.to_le_bytes());
+    out.extend_from_slice(&4u32.to_le_bytes());
+    let crc = crc32(&out);
+    out.extend_from_slice(&crc.to_le_bytes());
+    out
+}
+
+fn enc_init(len: u32) -> (u32, Vec<u8>) {
+    let mut b = len.to_le_bytes().to_vec();
+    b.extend_from_slice(&[0x5A; 12]);
+    (TAG_ENC_INIT, b)
+}
+
+fn enc_data(len: usize, seed: u8) -> (u32, Vec<u8>) {
+    (
+        TAG_ENC_GBL_DATA,
+        (0..len)
+            .map(|i| (i as u8).wrapping_mul(31).wrapping_add(seed))
+            .collect(),
+    )
+}
+
+fn signature() -> (u32, Vec<u8>) {
+    (TAG_SIGNATURE_ECDSA_P256, vec![0xA5; 64])
+}
+
+/// CoolKit's layout: a 36-byte record (the encrypted application tag),
+/// then the program data in one.
+fn sealed_image(len: usize) -> Vec<u8> {
+    sealed_with(
+        TYPE_ENCRYPTED | TYPE_SIGNED,
+        &[
+            enc_init(36 + len as u32),
+            enc_data(36, 1),
+            enc_data(len, 2),
+            signature(),
+        ],
+    )
+}
+
+#[test]
+fn a_sealed_image_is_taken_only_where_the_bootloader_wants_one() {
+    let image = sealed_image(20_000);
+    let info = parse(&image, SEALED).unwrap();
+    assert!(info.encrypted && info.signed);
+    assert_eq!(
+        (info.enc_bytes, info.size, info.gbl_len),
+        (20_036, image.len() as u32, image.len() as u32)
+    );
+    assert_eq!(info.gbl_type, TYPE_ENCRYPTED | TYPE_SIGNED);
+    assert_eq!(
+        info.kind(),
+        ImageKind::Maintenance,
+        "no application tag the hub can read"
+    );
+    // The MG24's policy still refuses it, as before.
+    assert_eq!(parse(&image, POLICY), Err(GblError::Encrypted));
+    // And the sealed policy refuses a plain image, a ZRHP NCP's too.
+    assert_eq!(parse(&zrhp_image(512), SEALED), Err(GblError::NotSealed));
+    assert_eq!(GblError::NotSealed.code(), "not_sealed");
+}
+
+#[test]
+fn a_sealed_image_outside_the_sealed_layout_is_refused() {
+    let t = TYPE_ENCRYPTED | TYPE_SIGNED;
+    let cases: [(Vec<u8>, GblError); 8] = [
+        // Encrypted but not signed, or signed but not encrypted.
+        (
+            sealed_with(TYPE_ENCRYPTED, &[enc_init(8), enc_data(8, 0), signature()]),
+            GblError::NotSealed,
+        ),
+        (
+            sealed_with(TYPE_SIGNED, &[enc_init(8), enc_data(8, 0), signature()]),
+            GblError::NotSealed,
+        ),
+        // No signature: the end right after the data.
+        (
+            sealed_with(t, &[enc_init(8), enc_data(8, 0)]),
+            GblError::SealedLayout(TAG_END),
+        ),
+        // Data before the init, or no data at all.
+        (
+            sealed_with(t, &[enc_data(8, 0), enc_init(8), signature()]),
+            GblError::SealedLayout(TAG_ENC_GBL_DATA),
+        ),
+        (
+            sealed_with(t, &[enc_init(0), signature()]),
+            GblError::SealedLayout(TAG_SIGNATURE_ECDSA_P256),
+        ),
+        // The data do not add up to the init's length.
+        (
+            sealed_with(t, &[enc_init(9), enc_data(8, 0), signature()]),
+            GblError::SealedLayout(0),
+        ),
+        (
+            sealed_with(t, &[enc_init(7), enc_data(8, 0), signature()]),
+            GblError::SealedLayout(0),
+        ),
+        // A plain program record slipped in: never written unseen.
+        (
+            sealed_with(
+                t,
+                &[
+                    enc_init(8),
+                    enc_data(8, 0),
+                    prog(TAG_PROG, 0x0800_6000, 8),
+                    signature(),
+                ],
+            ),
+            GblError::SealedLayout(TAG_PROG),
+        ),
+    ];
+    for (image, want) in cases {
+        assert_eq!(parse(&image, SEALED), Err(want));
+    }
+    // A bootloader upgrade, metadata or a certificate: not in the layout.
+    for id in [
+        TAG_BOOTLOADER,
+        TAG_METADATA,
+        TAG_CERTIFICATE_ECDSA_P256,
+        TAG_SE_UPGRADE,
+    ] {
+        let image = sealed_with(
+            t,
+            &[enc_init(8), enc_data(8, 0), (id, vec![0; 8]), signature()],
+        );
+        assert_eq!(
+            parse(&image, SEALED),
+            Err(GblError::SealedLayout(id)),
+            "0x{id:08X}"
+        );
+    }
+    // No padding after the end tag: the file goes whole to the bootloader,
+    // which refuses a packet after the end tag's.
+    let mut padded = sealed_image(100);
+    padded.extend_from_slice(&[0xFF; 4]);
+    assert_eq!(parse(&padded, SEALED), Err(GblError::TrailingData));
+    // A wrong CRC still fails at the end.
+    let mut image = sealed_image(100);
+    let n = image.len();
+    image[n - 1] ^= 1;
+    assert!(matches!(parse(&image, SEALED), Err(GblError::Crc { .. })));
+}
+
+fn ledger(image: &[u8], piece: usize) -> Result<stream::Verified, stream::StreamError> {
+    let mut l = stream::Ledger::new(SEALED, image.len() as u32)?;
+    for (i, c) in image.chunks(piece).enumerate() {
+        l.feed((i * piece) as u32, c)?;
+    }
+    l.finish()
+}
+
+#[test]
+fn the_first_pass_checks_the_whole_file_before_anything_is_written() {
+    let image = sealed_image(10_000);
+    let v = ledger(&image, 1000).unwrap();
+    assert_eq!(
+        (v.size, v.crc32, v.block_count()),
+        (image.len() as u32, crc32(&image), 3)
+    );
+    assert!(v.info.encrypted);
+    // A plain image, a file cut short, bytes out of order, more than announced.
+    assert_eq!(
+        ledger(&zrhp_image(512), 4096).unwrap_err(),
+        stream::StreamError::Gbl(GblError::NotSealed)
+    );
+    let mut l = stream::Ledger::new(SEALED, image.len() as u32).unwrap();
+    l.feed(0, &image[..5000]).unwrap();
+    assert_eq!(
+        l.finish().unwrap_err(),
+        stream::StreamError::Short {
+            got: 5000,
+            size: image.len() as u32
+        }
+    );
+    assert_eq!(
+        l.feed(4000, &image[4000..4100]).unwrap_err(),
+        stream::StreamError::Offset {
+            expected: 5000,
+            got: 4000
+        }
+    );
+    let mut l = stream::Ledger::new(SEALED, 100).unwrap();
+    assert_eq!(
+        l.feed(0, &image[..101]).unwrap_err(),
+        stream::StreamError::TooLong { size: 100 }
+    );
+    assert!(stream::Ledger::new(SEALED, stream::MAX_FILE + 1).is_err());
+}
+
+/// The second pass: blocks released only once complete and checked.
+fn replay(
+    v: stream::Verified,
+    image: &[u8],
+    piece: usize,
+) -> (Result<(), stream::StreamError>, Vec<u8>) {
+    let mut r = stream::Replay::new(v);
+    let mut out = Vec::new();
+    for (i, c) in image.chunks(piece).enumerate() {
+        let fed = r.feed((i * piece) as u32, c, &mut |b: &[u8]| {
+            assert!(b.len() == stream::BLOCK || out.len() + b.len() == image.len());
+            out.extend_from_slice(b);
+            true
+        });
+        if let Err(e) = fed {
+            return (Err(e), out);
+        }
+    }
+    (r.finish(), out)
+}
+
+#[test]
+fn the_second_pass_releases_only_blocks_of_the_checked_file() {
+    let image = sealed_image(10_000);
+    let v = ledger(&image, 4096).unwrap();
+    let (r, out) = replay(v.clone(), &image, 1500);
+    assert_eq!(r, Ok(()));
+    assert_eq!(out, image);
+    // A byte changed in the second block: the first block went, nothing of
+    // the second.
+    let mut other = image.clone();
+    other[5000] ^= 0x40;
+    let (r, out) = replay(v.clone(), &other, 4096);
+    assert_eq!(r, Err(stream::StreamError::Block { index: 1 }));
+    assert_eq!(out.len(), stream::BLOCK);
+    // The last (partial) block changed: everything but it went.
+    let mut other = image.clone();
+    let n = other.len();
+    other[n - 2] ^= 1;
+    let (r, out) = replay(v.clone(), &other, 999);
+    assert_eq!(r, Err(stream::StreamError::Block { index: 2 }));
+    assert_eq!(out.len(), 2 * stream::BLOCK);
+    // A transfer that is gone stops the pass.
+    let mut r = stream::Replay::new(v);
+    assert_eq!(r.feed(0, &image[..4096], &mut |_| false), Ok(false));
+}
+
+#[test]
+fn a_sealed_image_streams_into_the_bootloader_block_by_block() {
+    let image = sealed_image(30_000);
+    let v = ledger(&image, 4096).unwrap();
+    let mut r = stream::Replay::new(v);
+    // The client's chunks, replayed into a queue the XMODEM source reads.
+    let mut queue: VecDeque<u8> = VecDeque::new();
+    for (i, c) in image.chunks(4096).enumerate() {
+        r.feed((i * 4096) as u32, c, &mut |b: &[u8]| {
+            queue.extend(b);
+            true
+        })
+        .unwrap();
+    }
+    r.finish().unwrap();
+    let mut bl = SimBl::new(Faults::default());
+    bl.policy = SEALED;
+    await_menu(&mut bl).unwrap();
+    let mut src = |_: u32, buf: &mut [u8]| {
+        for b in buf.iter_mut() {
+            match queue.pop_front() {
+                Some(x) => *b = x,
+                None => return false,
+            }
+        }
+        true
+    };
+    let up = upload(
+        &mut bl,
+        image.len() as u32,
+        &mut src,
+        &mut |_, _| {},
+        &xmodem::Config::default(),
+    )
+    .unwrap();
+    assert!(up.text.has(b"Serial upload complete"));
+    assert_eq!(bl.image, padded(&image));
+    run(&mut bl).unwrap();
 }

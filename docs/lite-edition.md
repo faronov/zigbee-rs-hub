@@ -641,6 +641,14 @@ without a warning), which XZG gateways usually run already. Either image
 started on the other radio firmware finds no NCP it speaks and says so
 (`hub`, `ncp`). Steps: [hmg01-plus.md](hmg01-plus.md#2-the-radio).
 
+`zrh-gw03` (the ZB-GW03's EFR32MG21) needs EmberZNet 7.4 or newer, and
+its bootloader takes CoolKit's signed and encrypted images only. The hub
+writes such an image through the radio's Gecko bootloader: it checks the
+whole file first, then writes it while the file uploads again
+(`firmware/gateway/src/geckoflash.rs`, `hub_core::gecko::stream`;
+untested on hardware; [zb-gw03.md](zb-gw03.md#the-radios-firmware-from-the-hub)).
+The rest of this section is the TI radio's.
+
 In the hub: `ncp bsl` on the console resets the radio with its backdoor
 (GPIO32 → DIO15) held, syncs with the TI ROM bootloader over the NCP UART,
 reads the chip ID, flash size, wafer ID and IEEE address, and resets the
