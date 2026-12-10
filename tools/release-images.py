@@ -936,8 +936,9 @@ def check_lite_sdkconfig(text: str) -> None:
             raise ReleaseError(f"the lite build's sdkconfig lacks {want}")
 
 
-def lite_bootloader(target: str = LITE_TARGET) -> Path:
+def lite_bootloader(target: str | None = None) -> Path:
     """The bootloader of the lite ESP-IDF build (zrh-lite and zrh-lite-znp share it)."""
+    target = target if target is not None else LITE_TARGET  # at call time: --tables may replace it
     found = []
     for out in glob.glob(str(ROOT / target / "xtensa-esp32-espidf/release/build/esp-idf-sys-*/out")):
         sdkconfig = Path(out, "sdkconfig")
@@ -953,10 +954,11 @@ def lite_bootloader(target: str = LITE_TARGET) -> Path:
 
 
 def check_lite_app(image: bytes, firmware: str, version: str, min_rev_full: int = 0,
-                   flash: dict = LITE_HEADER) -> None:
+                   flash: dict | None = None) -> None:
     """A lite app image (or `zrh-safeboot`, the lite updater): its version, no tbr-hub marker, the
     HMG-01 Plus's flash settings (`min_rev_full`: `zrh-zbbp`'s chip revision 3; `flash`: the GW90-TI's
     16 MB)."""
+    flash = flash if flash is not None else LITE_HEADER  # at call time: --tables may replace it
     reported = app_version(image)
     if reported != f"{firmware}-{version}":
         raise ReleaseError(f"{firmware} reports {reported!r}, the release is {version}")
@@ -1064,9 +1066,10 @@ def build_lite_safeboot(out: Path, slot: int) -> tuple[Path, str, Path]:
     return image, version, elf
 
 
-def build_lite(version: str, out: Path, target: str = LITE_TARGET) -> tuple[list[dict], list[tuple[str, Path]]]:
+def build_lite(version: str, out: Path, target: str | None = None) -> tuple[list[dict], list[tuple[str, Path]]]:
     """The HMG-01 Plus entries (`zrh-lite` and `zrh-lite-znp`, built into `target`, target-lite/ by
     default; their updater in target-safeboot/) and the updater's ELF for the archive."""
+    target = target if target is not None else LITE_TARGET  # at call time: --tables may replace it
     for spec in LITE:
         if cargo_version(f"{spec['crate']}/Cargo.toml") != version:
             raise ReleaseError(f"{spec['crate']}/Cargo.toml is at {cargo_version(spec['crate'] + '/Cargo.toml')}, "
@@ -1129,8 +1132,9 @@ def check_zbbp_sdkconfig(text: str) -> None:
             raise ReleaseError(f"the zrh-zbbp build's sdkconfig lacks {want}")
 
 
-def zbbp_bootloader(target: str = ZBBP_TARGET) -> Path:
+def zbbp_bootloader(target: str | None = None) -> Path:
     """The bootloader of the Zigbee Bridge Pro's ESP-IDF build."""
+    target = target if target is not None else ZBBP_TARGET  # at call time: --tables may replace it
     for out in glob.glob(str(ROOT / target / "xtensa-esp32-espidf/release/build/esp-idf-sys-*/out")):
         sdkconfig = Path(out, "sdkconfig")
         boot = Path(out, "build/bootloader/bootloader.bin")
@@ -1216,9 +1220,10 @@ def zbbp_entry(version: str, full: dict, parts: dict[str, dict], app: dict, safe
     }
 
 
-def build_zbbp(version: str, out: Path, target: str = ZBBP_TARGET) -> tuple[dict, tuple[str, Path]]:
+def build_zbbp(version: str, out: Path, target: str | None = None) -> tuple[dict, tuple[str, Path]]:
     """The Zigbee Bridge Pro's entry (`zrh-zbbp`, built into `target`, target-zbbp/ by default; its
     updater in target-safeboot-zbbp/) and the updater's ELF for the archive."""
+    target = target if target is not None else ZBBP_TARGET  # at call time: --tables may replace it
     spec = ZBBP
     if cargo_version(f"{spec['crate']}/Cargo.toml") != version:
         raise ReleaseError(f"{spec['crate']}/Cargo.toml is at {cargo_version(spec['crate'] + '/Cargo.toml')}, "
@@ -1288,8 +1293,9 @@ def check_gw90_sdkconfig(text: str) -> None:
             raise ReleaseError(f"the zrh-gw90 build's sdkconfig lacks {want}")
 
 
-def gw90_bootloader(target: str = GW90_TARGET) -> Path:
+def gw90_bootloader(target: str | None = None) -> Path:
     """The bootloader of the GW90-TI's ESP-IDF build."""
+    target = target if target is not None else GW90_TARGET  # at call time: --tables may replace it
     for out in glob.glob(str(ROOT / target / "xtensa-esp32-espidf/release/build/esp-idf-sys-*/out")):
         sdkconfig = Path(out, "sdkconfig")
         boot = Path(out, "build/bootloader/bootloader.bin")
@@ -1374,9 +1380,10 @@ def gw90_entry(version: str, full: dict, parts: dict[str, dict], app: dict, safe
     }
 
 
-def build_gw90(version: str, out: Path, target: str = GW90_TARGET) -> tuple[dict, tuple[str, Path]]:
+def build_gw90(version: str, out: Path, target: str | None = None) -> tuple[dict, tuple[str, Path]]:
     """The GW90-TI's entry (`zrh-gw90`, built into `target`, target-gw90/ by default; its updater in
     target-safeboot-gw90/) and the updater's ELF for the archive."""
+    target = target if target is not None else GW90_TARGET  # at call time: --tables may replace it
     spec = GW90
     if cargo_version(f"{spec['crate']}/Cargo.toml") != version:
         raise ReleaseError(f"{spec['crate']}/Cargo.toml is at {cargo_version(spec['crate'] + '/Cargo.toml')}, "
@@ -1445,8 +1452,9 @@ def check_pr2_sdkconfig(text: str) -> None:
             raise ReleaseError(f"the zrh-pr2 build's sdkconfig lacks {want}")
 
 
-def pr2_bootloader(target: str = PR2_TARGET) -> Path:
+def pr2_bootloader(target: str | None = None) -> Path:
     """The bootloader of the ZBBridge-PR2's ESP-IDF build."""
+    target = target if target is not None else PR2_TARGET  # at call time: --tables may replace it
     for out in glob.glob(str(ROOT / target / "xtensa-esp32s3-espidf/release/build/esp-idf-sys-*/out")):
         sdkconfig = Path(out, "sdkconfig")
         boot = Path(out, "build/bootloader/bootloader.bin")
@@ -1463,8 +1471,9 @@ def check_pr2_matter_sdkconfig(text: str) -> None:
         raise ReleaseError("the zrh-pr2-matter build's sdkconfig lacks CONFIG_LWIP_IPV6=y")
 
 
-def pr2_matter_sdkconfig(target: str = PR2_MATTER_TARGET) -> str:
+def pr2_matter_sdkconfig(target: str | None = None) -> str:
     """The sdkconfig of zrh-pr2-matter's ESP-IDF build (its bootloader is not released: zrh-pr2's is)."""
+    target = target if target is not None else PR2_MATTER_TARGET  # at call time: --tables may replace it
     for out in glob.glob(str(ROOT / target / "xtensa-esp32s3-espidf/release/build/esp-idf-sys-*/out")):
         sdkconfig = Path(out, "sdkconfig")
         if sdkconfig.is_file() and 'CONFIG_APP_PROJECT_VER="zrh-pr2-matter-' in sdkconfig.read_text():
@@ -1567,10 +1576,12 @@ def pr2_entry(version: str, full: dict, parts: dict[str, dict], app: dict, safeb
     }
 
 
-def build_pr2(version: str, out: Path, target: str = PR2_TARGET,
-              safeboot_target: str = PR2_SAFEBOOT_TARGET) -> tuple[dict, tuple[str, Path]]:
+def build_pr2(version: str, out: Path, target: str | None = None,
+              safeboot_target: str | None = None) -> tuple[dict, tuple[str, Path]]:
     """The ZBBridge-PR2's entry (`zrh-pr2`: tbr-hub built into `target`, target-pr2/ by default; its updater in
     `safeboot_target`) and the updater's ELF for the archive."""
+    safeboot_target = safeboot_target if safeboot_target is not None else PR2_SAFEBOOT_TARGET  # at call time: --tables may replace it
+    target = target if target is not None else PR2_TARGET  # at call time: --tables may replace it
     spec = PR2
     size = PR2_HEADER["flash_size"]
     parts = partitions(ROOT / PR2_CSV)
@@ -1638,10 +1649,11 @@ def build_pr2(version: str, out: Path, target: str = PR2_TARGET,
 PR2_SHARED = ("bootloader", "partition_table", "otadata", "safeboot")
 
 
-def build_pr2_matter(version: str, out: Path, pr2: dict, target: str = PR2_MATTER_TARGET) -> dict:
+def build_pr2_matter(version: str, out: Path, pr2: dict, target: str | None = None) -> dict:
     """zrh-pr2-matter's entry: zrh-pr2 with the Matter bridge, built into `target` (target-pr2-matter/ by
     default); its app and its full flash image on the bootloader, partition table, otadata and updater of
     `pr2`, zrh-pr2's entry, whose files are in `out` (build_pr2)."""
+    target = target if target is not None else PR2_MATTER_TARGET  # at call time: --tables may replace it
     spec = PR2_MATTER
     size = PR2_HEADER["flash_size"]
     parts = partitions(ROOT / PR2_CSV)
