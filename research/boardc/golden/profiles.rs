@@ -39,25 +39,6 @@ pub const GEN_DONGLE_M: BoardProfile = BoardProfile {
     untested: false,
 };
 
-/// eWeLink ZB-GW03 (untested) (`defs/boards/eachen/zb-gw03.toml`).
-pub const GEN_EACHEN_ZB_GW03: BoardProfile = BoardProfile {
-    id: "eachen-zb-gw03",
-    name: "eWeLink ZB-GW03 (untested)",
-    host: HostChip::Esp32,
-    ncp: NcpChip::Efr32Mg21,
-    uart: NcpUart { port: 1, tx: 2, rx: 4, rts: None, cts: None, line: LineSpec { baud: 115200, flow: false }, fallback: None, boost: None },
-    control: NcpControl { reset: Some(Output { gpio: 13, active_high: false, open_drain: false }), reset_ms: 100, loader: NcpLoader::GeckoUart { boot: Output { gpio: 12, active_high: false, open_drain: false }, baud: 115200, setup_ms: 100, release_ms: 500 } },
-    ethernet: Ethernet::Rmii { phy: Phy::Lan8720, mdc: 23, mdio: 18, clock: RmiiClock::OutGpio17, power: Some(Output { gpio: 16, active_high: true, open_drain: false }), reset: None, phy_addr: 1 },
-    led: Led::Single { led: Output { gpio: 14, active_high: false, open_drain: false } },
-    button: Some(Input { gpio: 34, active_low: true, pull_up: false }),
-    console: Console::Uart0,
-    memory: Memory { flash: 4194304, psram: 0, psram_pins: None, layout: FlashLayout::Lite4 },
-    pta: false,
-    uart_mux: None,
-    buzzer: None,
-    untested: true,
-};
-
 /// HamGeek HMG-01 Plus (untested) (`defs/boards/hamgeek/hmg01-plus.toml`).
 pub const GEN_HMG01_PLUS: BoardProfile = BoardProfile {
     id: "hmg01-plus",
@@ -154,4 +135,4 @@ pub const GEN_ZBBRIDGE_PRO: BoardProfile = BoardProfile {
 };
 
 /// Every generated profile, sorted by id.
-pub const GEN_ALL: [&BoardProfile; 8] = [&GEN_AVATTO_GW90, &GEN_DONGLE_M, &GEN_EACHEN_ZB_GW03, &GEN_HMG01_PLUS, &GEN_SLZB_06, &GEN_SONOFF_ZBBRIDGE_PR2, &GEN_THREAD_BR, &GEN_ZBBRIDGE_PRO];
+pub const GEN_ALL: [&BoardProfile; 7] = [&GEN_AVATTO_GW90, &GEN_DONGLE_M, &GEN_HMG01_PLUS, &GEN_SLZB_06, &GEN_SONOFF_ZBBRIDGE_PR2, &GEN_THREAD_BR, &GEN_ZBBRIDGE_PRO];

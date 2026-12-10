@@ -626,76 +626,12 @@ pub struct BoardProfile {
 const MIB: u32 = 1024 * 1024;
 
 // The board constants (THREAD_BR, DONGLE_M, SLZB_06M, SLZB_06MG24,
-// SLZB_06P7, SLZB_06_CC2652P, HMG01_PLUS,
-// ZBBRIDGE_PRO, AVATTO_GW90, ZBBRIDGE_PR2), generated from the board
+// SLZB_06P7, SLZB_06_CC2652P, HMG01_PLUS, ZBBRIDGE_PRO, AVATTO_GW90,
+// ZBBRIDGE_PR2, ZB_GW03), generated from the board
 // registry: boards/boards/*.toml, `cargo run --bin boardc -- gen` (RFC 0001;
 // CI fails when the file is stale). Each board file carries the sources and
 // the reasons behind its pins.
 include!("generated/profiles.rs");
-
-/// eWeLink ZB-GW03 (EACHEN ZbBridge Pro Ethernet, SmartWise Zigbee Bridge
-/// Pro; board ZB-GW03-V1.2): ESP32-D0WDQ6-V3 (4 MB flash, no PSRAM),
-/// LAN8720 Ethernet, a CoolKit SM-011 module (EFR32MG21A020F768IM32) with an
-/// EmberZNet NCP, UART0 on debug pads only. The lite edition's EZSP image
-/// `zrh-gw03` (`docs/zb-gw03.md`). The radio must run EmberZNet 7.4 or
-/// newer (EZSP ≥ 13): its Gecko bootloader takes CoolKit's signed and
-/// encrypted images only (xsp1989/zigbeeFirmware). **Untested**: the pins
-/// of Tasmota's template and the owner's Tasmota settings (module docs), no
-/// unit has run the hub.
-pub const ZB_GW03: BoardProfile = BoardProfile {
-    id: "eachen-zb-gw03",
-    name: "eWeLink ZB-GW03 (untested)",
-    host: HostChip::Esp32,
-    ncp: NcpChip::Efr32Mg21,
-    uart: NcpUart {
-        port: 1,
-        // "Zigbee Tx" GPIO2 → PB00 (the module's RX), PB01 → "Zigbee Rx"
-        // GPIO4; `ncp-uart-sw` at 115 200 8N1. No RTS/CTS to the ESP32: the
-        // NCP's XON/XOFF is handled by ASH (`hub_ezsp::ash`).
-        tx: 2,
-        rx: 4,
-        rts: None,
-        cts: None,
-        line: LineSpec { baud: 115_200, flow: false },
-        fallback: None,
-        boost: None,
-    },
-    control: NcpControl {
-        // "Zigbee Rst 1": the SM-011's nRST (Tasmota pulses it 100 ms).
-        reset: Some(Output::low(13)),
-        reset_ms: 100,
-        // "Zigbee Rst 2": PA00, the Gecko bootloader's entry, low across a
-        // reset; high otherwise (as Tasmota and ESPHome keep it). GPIO12 is
-        // the MTDI strap: at an ESP32 reset it falls back to its pull-down,
-        // the 3.3 V flash voltage, so the radio may enter its bootloader at
-        // power-up: the EZSP-only image resets it into its firmware first.
-        loader: NcpLoader::GeckoUart { boot: Output::low(12), baud: 115_200, setup_ms: 100, release_ms: 500 },
-    },
-    ethernet: Ethernet::Rmii {
-        phy: Phy::Lan8720,
-        mdc: 23,
-        mdio: 18,
-        // Tasmota's `eth_clk_mode` 3: the ESP32's APLL out on GPIO17.
-        clock: RmiiClock::OutGpio17,
-        // "ETH POWER": the PHY's supply (and its oscillator's), high = on.
-        power: Some(Output::high(16)),
-        reset: None,
-        phy_addr: 1,
-    },
-    // "Led_i 1": the green LED, on when low. "LedLink" on GPIO15 (red; the
-    // MTDO strap) is not driven: Tasmota's template has it active high,
-    // ESPHome's configuration active low.
-    led: Led::Single { led: Output::low(14) },
-    // "Button 1": the pinhole button, pressed low, the board's pull-up
-    // (GPIO34 is input only, without pulls).
-    button: Some(Input { gpio: 34, active_low: true, pull_up: false }),
-    console: Console::Uart0,
-    memory: Memory { flash: 4 * MIB, psram: 0, psram_pins: None, layout: FlashLayout::Lite4 },
-    pta: false,
-    uart_mux: None,
-    buzzer: None,
-    untested: true,
-};
 
 /// All profiles.
 pub const ALL: [&BoardProfile; 11] = [
