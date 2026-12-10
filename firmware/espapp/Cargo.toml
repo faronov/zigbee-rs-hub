@@ -69,7 +69,7 @@ lite = []
 lite-znp = ["lite"]
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(esp32)", "cfg(esp32s3)", "cfg(esp_idf_spiram)", "cfg(esp_idf_esp_coredump_enable_to_flash)", "cfg(esp_idf_mbedtls_custom_mem_alloc)", "cfg(esp_idf_esp_wifi_softap_support)", "cfg(esp_idf_lwip_dhcps_add_dns)", "cfg(esp_idf_httpd_ws_post_handshake_cb_support)"] }
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(esp32)", "cfg(esp32s3)", "cfg(esp_idf_spiram)", "cfg(esp_idf_esp_coredump_enable_to_flash)", "cfg(esp_idf_mbedtls_custom_mem_alloc)", "cfg(esp_idf_esp_wifi_softap_support)", "cfg(esp_idf_lwip_dhcps_add_dns)", "cfg(esp_idf_httpd_ws_post_handshake_cb_support)", "cfg(esp_idf_esp_console_usb_serial_jtag)", "cfg(esp_idf_version_at_least_6_0_0)"] }
 
 [build-dependencies]
 embuild = "0.33"

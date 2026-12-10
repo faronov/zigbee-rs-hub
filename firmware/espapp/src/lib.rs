@@ -89,3 +89,11 @@ pub fn new_token() -> String {
     fill_random(&mut b);
     hex(&b)
 }
+
+// At the end of the file: the lines above (and their panic locations)
+// stay where the images measured them.
+/// (feature `app`) The line console of the images on a USB-Serial-JTAG
+/// console (the ESP32-S31) and the commands every hub console has
+/// (`token`, `link confirm`).
+#[cfg(feature = "app")]
+pub mod console;
