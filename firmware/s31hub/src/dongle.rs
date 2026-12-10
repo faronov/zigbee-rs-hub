@@ -124,10 +124,12 @@ pub fn set_backend(s: &str) -> Result<String, String> {
 enum State {
     Starting,
     /// A backend runs; the dongle it was chosen for (`None`: none was
-    /// attached, the backend from the setting or `usb_seen`).
+    /// attached, the backend from the setting or `usb_seen`) and the lines
+    /// it was configured for ([`lines_for`]).
     Running {
         backend: BackendKind,
         for_device: Option<(u16, u16)>,
+        lines: Vec<Line>,
     },
     /// The absent-radio stub; `restart_on_attach`: no dongle was attached.
     Absent {
@@ -161,12 +163,33 @@ fn ezsp_line(d: &Device) -> Line {
     Line { baud: EZSP_BAUD, flow: d.flow() }
 }
 
+/// The EZSP line set on the port: RTS/CTS wanted, so that every device
+/// opened gets it where it wires it (`usb::apply_line` decides per device
+/// at each open: a ZBT-1 plugged in after the boot too).
+const EZSP_PORT_LINE: Line = Line { baud: EZSP_BAUD, flow: true };
+
+/// The no-dongle default of the ZRHP lines (a native CDC-ACM NCP's).
+const ZRHP_NO_DEVICE: Line = Line { baud: 115_200, flow: false };
+
+/// The lines `kind` is configured for with `d` (`None`: no dongle at its
+/// start): EZSP's one (its RTS/CTS is what the backend reports), ZRHP's
+/// list. A dongle attached later that needs other lines restarts the hub
+/// ([`attached`]): the backends take their lines at their start.
+fn lines_for(kind: BackendKind, d: Option<&Device>) -> Vec<Line> {
+    match (kind, d) {
+        (BackendKind::Ezsp, Some(d)) => vec![ezsp_line(d)],
+        (BackendKind::Ezsp, None) => vec![Line { baud: EZSP_BAUD, flow: false }],
+        (_, Some(d)) => zrhp_lines(d),
+        (_, None) => vec![ZRHP_NO_DEVICE],
+    }
+}
+
 /// The ZRHP host lines for `d`: one for a native CDC-ACM NCP (no UART:
 /// its rate is ignored); behind a USB-UART bridge, the ZRHP defaults
 /// (921 600 with RTS/CTS where wired, 460 800 without) and 115 200.
 fn zrhp_lines(d: &Device) -> Vec<Line> {
     if !d.bridge() {
-        return vec![Line { baud: 115_200, flow: false }];
+        return vec![ZRHP_NO_DEVICE];
     }
     let mut v = Vec::new();
     if d.flow() {
@@ -200,7 +223,7 @@ impl Prober for UsbProber {
                 r
             }
             Probe::Ezsp => {
-                if let Err(e) = usb::set_line(ezsp_line(&self.dev)) {
+                if let Err(e) = usb::set_line(EZSP_PORT_LINE) {
                     warn!("radio: USB line for EZSP: {e}");
                 }
                 let port: hub_ezsp::host::DynTransport = Box::<UsbSerial>::default();
@@ -276,13 +299,18 @@ fn attached(d: &Device) {
         State::Running { for_device: Some(id), .. } if id != (d.vid, d.pid) && backend_setting() == Setting::Auto => {
             Some(format!("another USB dongle ({}) attached than the backend was started for", d.id()))
         }
-        State::Running { for_device: None, backend } if backend_setting() == Setting::Auto => {
-            // Started from `usb_seen` without a dongle: the same dongle connects.
-            match seen() {
-                Some((_, id)) if id == d.id() => None,
-                _ => Some(format!("USB dongle {} is not the one the {backend} backend was started for", d.id())),
-            }
+        State::Running { for_device: None, backend, .. }
+            if backend_setting() == Setting::Auto && seen().is_none_or(|(_, id)| id != d.id()) =>
+        {
+            Some(format!("USB dongle {} is not the one the {backend} backend was started for", d.id()))
         }
+        // Its lines (a ZBT-1's RTS/CTS, a bridge's UART rates) are not the
+        // ones the backend was started with.
+        State::Running { backend, lines, .. } if lines_for(backend, Some(d)) != lines => Some(format!(
+            "USB dongle {} needs other lines ({:?}) than the {backend} backend was started with ({lines:?})",
+            d.id(),
+            lines_for(backend, Some(d))
+        )),
         _ => None,
     };
     if let Some(why) = why {
@@ -352,8 +380,8 @@ pub fn backend(store: hub_store::Store) -> hub_app::Backend {
     let dev = usb::device();
     let backend = match kind {
         BackendKind::Ezsp => {
-            let line = dev.as_ref().map_or(Line { baud: EZSP_BAUD, flow: false }, ezsp_line);
-            if let Err(e) = usb::set_line(line) {
+            let line = lines_for(kind, dev.as_ref())[0];
+            if let Err(e) = usb::set_line(EZSP_PORT_LINE) {
                 warn!("radio: USB line for EZSP: {e}");
             }
             let opts = hub_ezsp::coord::EzspOptions { baud: line.baud, flow_control: line.flow, ..Default::default() };
@@ -362,9 +390,9 @@ pub fn backend(store: hub_store::Store) -> hub_app::Backend {
         }
         _ => zrhp(store, dev.as_ref()),
     };
-    set_state(State::Running { backend: kind, for_device });
+    set_state(State::Running { backend: kind, for_device, lines: lines_for(kind, dev.as_ref()) });
     // A dongle opened between the wait and now: the restart decision.
-    if let Some(d) = usb::device().filter(|_| for_device.is_none()) {
+    if let Some(d) = usb::device().filter(|_| dev.is_none()) {
         attached(&d);
     }
     backend
@@ -375,7 +403,7 @@ fn zrhp(store: hub_store::Store, dev: Option<&Device>) -> hub_app::Backend {
     let r = zrh_espapp::resources::get();
     let mut cfg = hub_ncp::lifecycle::HubConfig::default();
     cfg.driver.host_name = format!("zigbee-rs-hub {}", env!("CARGO_PKG_VERSION"));
-    let mut lines = dev.map_or_else(|| vec![Line { baud: 115_200, flow: false }], zrhp_lines);
+    let mut lines = lines_for(BackendKind::Zrhp, dev);
     // The line that answered first.
     if let Some(Found::Zrhp { baud, .. }) = DETECTION.get().and_then(|d| d.found.as_ref())
         && let Some(i) = lines.iter().position(|l| l.baud == *baud)

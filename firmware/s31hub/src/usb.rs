@@ -444,6 +444,7 @@ fn request(hdl: sys::cdc_acm_dev_hdl_t, what: &str, req: u8, value: u16, data: &
 fn apply_line(o: &Open, line: Line) -> Result<(), String> {
     match o.dev.driver {
         Driver::Cp210x => {
+            // RTS/CTS wanted, and wired on this device (decided per open).
             let flow = line.flow && o.dev.flow();
             request(o.hdl, "CP210x SET_BAUDRATE", cp210x::SET_BAUDRATE, 0, &mut line.baud.to_le_bytes())?;
             request(o.hdl, "CP210x SET_LINE_CTL", cp210x::SET_LINE_CTL, cp210x::LINE_8N1, &mut [])?;
