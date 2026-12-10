@@ -1,0 +1,171 @@
+{
+ "schema": 1,
+ "product": "zigbee-rs-hub",
+ "name": "zigbee-rs hub",
+ "repository": "faronov/zigbee-rs-hub",
+ "tag": "hub-v<version>",
+ "version": "<version>",
+ "prerelease": false,
+ "channel": "stable",
+ "extra_files": [],
+ "boards": [
+  {
+   "id": "hmg01-plus",
+   "title": "HamGeek HMG-01 Plus (4 MB ESP32, CC2652P7): zigbee-rs hub lite edition on the zigbee-rs NCP (untested on hardware)",
+   "product": "zigbee-rs-hub",
+   "firmware": "zrh-lite",
+   "edition": "lite",
+   "chip": "esp32",
+   "chip_family": "ESP32",
+   "flash_size": "4MB",
+   "layout": "safeboot-lite-4mb",
+   "psram": null,
+   "features": [
+    "lite",
+    "zrhp"
+   ],
+   "experimental": true,
+   "hardware_status": "experimental: a first unit ran zrh-lite-znp 0.5.0 (boot, ZNP, Ethernet, web UI); the rest is untested",
+   "web_install": true,
+   "usb_erase": true,
+   "improv": {
+    "firmware": "zrh-lite",
+    "wait_time": 20
+   },
+   "note": "Lite edition (docs/lite-edition.md) for the HamGeek HMG-01 Plus: 4 MB classic ESP32 without PSRAM, LAN8720 Ethernet or Wi-Fi, CC2652P7 radio. Experimental. Safeboot layout: the updater (896 KiB), one 2 880 KiB app slot, 256 KiB hubdata; updates through the updater (it downloads the release; no TLS in the hub). No MQTT; one backend per image. Radio: the zigbee-rs NCP 0.1.7 or later on the CC2652P7 (flash it first, docs/hmg01-plus.md).",
+   "connect": "The HMG-01 Plus's USB-C port (CH340C, UART0 of the ESP32); esptool's DTR/RTS reset starts its ROM loader.",
+   "install_steps": [
+    "Experimental: a first HMG-01 Plus ran zrh-lite-znp 0.5.0; the rest is untested. Follow docs/hmg01-plus.md (which image for which radio firmware, the radio, the first boot). esptool 5; esptool 4.x spells the commands with underscores (read_flash, erase_flash, write_flash).",
+    "First, over USB (the CH340C's port; esptool resets the ESP32 into its ROM loader by itself): back up the whole flash twice and compare the copies (esptool --chip esp32 -p PORT -b 460800 read-flash 0 ALL hmg01-esp32-a.bin, then -b.bin); the backup holds the gateway's firmware and settings (XZG's) and is the way back.",
+    "Install: esptool --chip esp32 -p PORT erase-flash, then esptool --chip esp32 -p PORT -b 460800 write-flash 0x0 zrh-lite-<version>-full.bin (the whole 4 MB: bootloader, partition table, otadata, the updater and the hub; or the parts: write-flash 0x1000 zrh-lite-<version>-bootloader.bin 0x8000 zrh-lite-<version>-partitions.bin 0xE000 zrh-lite-<version>-otadata.bin 0x10000 zrh-safeboot-<safeboot>-lite.bin 0xF0000 zrh-lite-<version>-app.bin).",
+    "Updates keep the settings and the data: Settings › Firmware in the hub's web UI, or Home Assistant's update entity (the hub reboots into its updater, which installs the release from GitHub or the uploaded app file). The other lite image is the same upload of its app file (zrh-lite-<version>-app.bin names this one; the radio's firmware has to match).",
+    "First boot: console on the same port at 115200 8N1 (token prints the API token); the web UI is at http://<address>/ once Ethernet (DHCP) or Wi-Fi (wifi set <ssid> <password>) is up."
+   ],
+   "radio": "the zigbee-rs NCP 0.1.7 or later on the CC2652P7 (flash it first, docs/hmg01-plus.md)",
+   "app_version": "zrh-lite-<version>",
+   "safeboot_version": "zrh-safeboot-<safeboot>",
+   "files": {
+    "full": {
+     "name": "zrh-lite-<version>-full.bin",
+     "offset": 0,
+     "use": "after erase-flash, at 0x0: the whole 4 MB (bootloader, partition table, otadata, the updater, the app)"
+    },
+    "bootloader": {
+     "name": "zrh-lite-<version>-bootloader.bin",
+     "offset": 4096,
+     "use": "shared by zrh-lite and zrh-lite-znp (app rollback)"
+    },
+    "partition_table": {
+     "name": "zrh-lite-<version>-partitions.bin",
+     "offset": 32768,
+     "use": "shared by zrh-lite and zrh-lite-znp"
+    },
+    "otadata": {
+     "name": "zrh-lite-<version>-otadata.bin",
+     "offset": 57344,
+     "partition": "otadata",
+     "use": "a USB install: selects the hub's slot (ota_0), no trial"
+    },
+    "safeboot": {
+     "name": "zrh-safeboot-<safeboot>-lite.bin",
+     "offset": 65536,
+     "partition": "safeboot",
+     "use": "the updater (factory slot), shared by zrh-lite and zrh-lite-znp"
+    },
+    "app": {
+     "name": "zrh-lite-<version>-app.bin",
+     "offset": 983040,
+     "partition": "app",
+     "use": "ota_0; also the file the updater installs (an upload, or the online install)"
+    }
+   },
+   "flash": [
+    "full"
+   ],
+   "preserved": [],
+   "fw_update": null
+  },
+  {
+   "id": "hmg01-plus-znp",
+   "title": "HamGeek HMG-01 Plus (4 MB ESP32, CC2652P7): zigbee-rs hub lite edition on Koenkk's Z-Stack 3.x.0 (untested on hardware)",
+   "product": "zigbee-rs-hub",
+   "firmware": "zrh-lite-znp",
+   "edition": "lite",
+   "chip": "esp32",
+   "chip_family": "ESP32",
+   "flash_size": "4MB",
+   "layout": "safeboot-lite-4mb",
+   "psram": null,
+   "features": [
+    "lite",
+    "znp"
+   ],
+   "experimental": true,
+   "hardware_status": "experimental: a first unit ran zrh-lite-znp 0.5.0 (boot, ZNP, Ethernet, web UI); the rest is untested",
+   "web_install": true,
+   "usb_erase": true,
+   "improv": {
+    "firmware": "zrh-lite-znp",
+    "wait_time": 20
+   },
+   "note": "Lite edition (docs/lite-edition.md) for the HamGeek HMG-01 Plus: 4 MB classic ESP32 without PSRAM, LAN8720 Ethernet or Wi-Fi, CC2652P7 radio. Experimental. Safeboot layout: the updater (896 KiB), one 2 880 KiB app slot, 256 KiB hubdata; updates through the updater (it downloads the release; no TLS in the hub). No MQTT; one backend per image. Radio: Koenkk's Z-Stack 3.x.0 coordinator on the CC2652P7, as XZG leaves it.",
+   "connect": "The HMG-01 Plus's USB-C port (CH340C, UART0 of the ESP32); esptool's DTR/RTS reset starts its ROM loader.",
+   "install_steps": [
+    "Experimental: a first HMG-01 Plus ran zrh-lite-znp 0.5.0; the rest is untested. Follow docs/hmg01-plus.md (which image for which radio firmware, the radio, the first boot). esptool 5; esptool 4.x spells the commands with underscores (read_flash, erase_flash, write_flash).",
+    "First, over USB (the CH340C's port; esptool resets the ESP32 into its ROM loader by itself): back up the whole flash twice and compare the copies (esptool --chip esp32 -p PORT -b 460800 read-flash 0 ALL hmg01-esp32-a.bin, then -b.bin); the backup holds the gateway's firmware and settings (XZG's) and is the way back.",
+    "Install: esptool --chip esp32 -p PORT erase-flash, then esptool --chip esp32 -p PORT -b 460800 write-flash 0x0 zrh-lite-znp-<version>-full.bin (the whole 4 MB: bootloader, partition table, otadata, the updater and the hub; or the parts: write-flash 0x1000 zrh-lite-<version>-bootloader.bin 0x8000 zrh-lite-<version>-partitions.bin 0xE000 zrh-lite-<version>-otadata.bin 0x10000 zrh-safeboot-<safeboot>-lite.bin 0xF0000 zrh-lite-znp-<version>-app.bin).",
+    "Updates keep the settings and the data: Settings › Firmware in the hub's web UI, or Home Assistant's update entity (the hub reboots into its updater, which installs the release from GitHub or the uploaded app file). The other lite image is the same upload of its app file (zrh-lite-znp-<version>-app.bin names this one; the radio's firmware has to match).",
+    "First boot: console on the same port at 115200 8N1 (token prints the API token); the web UI is at http://<address>/ once Ethernet (DHCP) or Wi-Fi (wifi set <ssid> <password>) is up."
+   ],
+   "radio": "Koenkk's Z-Stack 3.x.0 coordinator on the CC2652P7, as XZG leaves it",
+   "app_version": "zrh-lite-znp-<version>",
+   "safeboot_version": "zrh-safeboot-<safeboot>",
+   "files": {
+    "full": {
+     "name": "zrh-lite-znp-<version>-full.bin",
+     "offset": 0,
+     "use": "after erase-flash, at 0x0: the whole 4 MB (bootloader, partition table, otadata, the updater, the app)"
+    },
+    "bootloader": {
+     "name": "zrh-lite-<version>-bootloader.bin",
+     "offset": 4096,
+     "use": "shared by zrh-lite and zrh-lite-znp (app rollback)"
+    },
+    "partition_table": {
+     "name": "zrh-lite-<version>-partitions.bin",
+     "offset": 32768,
+     "use": "shared by zrh-lite and zrh-lite-znp"
+    },
+    "otadata": {
+     "name": "zrh-lite-<version>-otadata.bin",
+     "offset": 57344,
+     "partition": "otadata",
+     "use": "a USB install: selects the hub's slot (ota_0), no trial"
+    },
+    "safeboot": {
+     "name": "zrh-safeboot-<safeboot>-lite.bin",
+     "offset": 65536,
+     "partition": "safeboot",
+     "use": "the updater (factory slot), shared by zrh-lite and zrh-lite-znp"
+    },
+    "app": {
+     "name": "zrh-lite-znp-<version>-app.bin",
+     "offset": 983040,
+     "partition": "app",
+     "use": "ota_0; also the file the updater installs (an upload, or the online install)"
+    }
+   },
+   "flash": [
+    "full"
+   ],
+   "preserved": [],
+   "fw_update": null
+  }
+ ],
+ "trust": {
+  "release_keys": [
+   "9f5af66f6b888699",
+   "67bc87d9f9844409"
+  ]
+ }
+}

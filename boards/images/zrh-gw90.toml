@@ -6,9 +6,8 @@
 # Its own bootloader (16 MB in its header) and its own updater
 # (firmware/safeboot with board-gw90). docs/avatto-gw90.md.
 #
-# tools/release-images.py's GW90 table holds the same values until it reads
-# boards/generated/images.json (RFC 0001, PR 6); tools/test_release_images.py
-# checks that both agree.
+# tools/release-images.py takes its release values from
+# boards/generated/images.json (RFC 0001, PR 7).
 schema = 1
 id = "avatto-gw90"
 firmware = "zrh-gw90"
@@ -21,6 +20,8 @@ experimental = true
 hardware_status = "untested: no unit has run the hub; pins from the vendor's open firmware"
 web_install = true
 usb_erase = true
+connect = "The GW90-TI's USB port (the USB-serial bridge on UART0 of the ESP32); esptool's DTR/RTS reset starts its ROM loader. PoE or USB power."
+note = "The lite edition's ZNP image (docs/lite-edition.md, docs/avatto-gw90.md) for the AVATTO GW90-TI: classic ESP32-D0WDR2-V3 (its in-package PSRAM unused: the no-PSRAM profile), 16 MB flash, LAN8720 Ethernet with PoE or Wi-Fi, CC2652P radio. Untested on hardware. 16 MB safeboot layout: the updater (1 984 KiB), one 6 MiB app slot, 8 MiB hubdata (the full catalog's bank slots and the web tools, the Zigbee OTA image store); updates through the updater (it downloads the release; no TLS in the hub). No MQTT. Radio: the Z-Stack 3.x.0 ZNP coordinator the gateway ships on its CC2652P (a 20240710 build), kept as it is; the hub's radio update writes builds whose bootloader pin is DIO_15, active low."
 
 [flasher]
 improv_wait_s = 20

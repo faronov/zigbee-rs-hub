@@ -1,0 +1,215 @@
+{
+ "schema": 1,
+ "product": "zigbee-rs-hub",
+ "name": "zigbee-rs hub",
+ "repository": "faronov/zigbee-rs-hub",
+ "tag": "hub-v<version>",
+ "version": "<version>",
+ "prerelease": false,
+ "channel": "stable",
+ "extra_files": [],
+ "boards": [
+  {
+   "id": "sonoff-dongle-max",
+   "title": "SONOFF Dongle Max (Dongle-M, MG24): zigbee-rs hub on SONOFF's EmberZNet NCP (experimental)",
+   "product": "zigbee-rs-hub",
+   "firmware": "zrh-donglem",
+   "chip": "esp32",
+   "chip_family": "ESP32",
+   "flash_size": "16MB",
+   "layout": "sonoff-dongle-m-stock",
+   "psram": "quad",
+   "features": [
+    "ezsp",
+    "zrhp",
+    "mqtt",
+    "advanced",
+    "ota",
+    "ota-store",
+    "catalog-fetch"
+   ],
+   "experimental": true,
+   "hardware_status": "bring-up tested; the hub runs on one lab unit; full hub HIL pending",
+   "web_install": false,
+   "note": "Experimental: the hub application on SONOFF's stock EmberZNet NCP (EZSP backend), with SONOFF's partition table, bootloader and application (ota_0) kept. The image also runs on the zigbee-rs ZRHP NCP and can replace the MG24's firmware through its Gecko bootloader (run on the lab unit in both directions). The hub runs on one lab unit (network formed, a sleepy device joined, interviewed and reporting; a network backup, a same-network restore and a Zigbee2MQTT-format import of its own network ran on it); the rest of its hardware checklist is pending. No Green Power; at most 8 groups on the hub's endpoint with SONOFF's NCP. Not installable through the web flasher: ESP Web Tools could erase the whole chip, which destroys SONOFF's firmware and factory data.",
+   "connect": "Plug the dongle into USB (CP2102N, \"SONOFF Dongle Max MG24\"); its DTR/RTS reset the ESP32 into the ROM loader, as esptool expects.",
+   "install_steps": [
+    "First, for either route, over USB: back up the whole flash (esptool read-flash 0 ALL; it holds the dongle's credentials, keep it private) and check otadata and the start of ota_1: esptool --chip esp32 --port <PORT> read-flash 0x5C000 0x2000 otadata.bin; then esptool --chip esp32 --port <PORT> read-flash 0x660000 0x100 ota1.bin; then python3 -c \"d=open('otadata.bin','rb').read(); s=open('zrh-donglem-<version>-otadata-ota1.bin','rb').read(); a=open('ota1.bin','rb').read(); print('OK' if d[:4]==bytes([1,0,0,0]) and (d[4096:]==bytes([255])*4096 or (d[4096:]==s and a[0x30:0x3c]==b'zrh-donglem-')) else 'STOP: not the stock otadata or no hub in ota_1, see docs/dongle-max.md')\". Continue only on OK (sector 0: SONOFF's seq 1, its application in ota_0; sector 1 blank, or this release's otadata sector with a zrh-donglem image in ota_1 after a USB install). Anything else (SONOFF's own updater moved its application to ota_1, stock confirm, a hub self-update): stop, see docs/dongle-max.md.",
+    "Recommended: SONOFF's web console of the dongle (http://<dongle address>/), Firmware > ESP32-D0WDR2-V3 > Upload & Flash Firmware, with the app file. SONOFF's firmware writes it into the other slot, ota_1, and selects it (not yet verified on hardware).",
+    "Or over USB with esptool (below): write the app first, then the otadata sector. Never erase the chip and never write a merged image: SONOFF's bootloader, partition table, nvs and files must stay.",
+    "SONOFF's firmware comes back with the console command stock confirm, or by writing the backup's otadata sector 1 (0x5D000, 4 KiB) back. A hub already running is updated through Settings > Hub firmware in its web UI.",
+    "First boot: console on the same port at 115200 8N1 (token prints the API token); the web UI is at http://<address>/ once Ethernet (DHCP) or Wi-Fi (wifi set <ssid> <password>) is up."
+   ],
+   "precheck": [
+    "esptool --chip esp32 --port <PORT> read-flash 0x5C000 0x2000 otadata.bin",
+    "esptool --chip esp32 --port <PORT> read-flash 0x660000 0x100 ota1.bin",
+    "python3 -c \"d=open('otadata.bin','rb').read(); s=open('zrh-donglem-<version>-otadata-ota1.bin','rb').read(); a=open('ota1.bin','rb').read(); print('OK' if d[:4]==bytes([1,0,0,0]) and (d[4096:]==bytes([255])*4096 or (d[4096:]==s and a[0x30:0x3c]==b'zrh-donglem-')) else 'STOP: not the stock otadata or no hub in ota_1, see docs/dongle-max.md')\""
+   ],
+   "app_version": "zrh-donglem-<version>",
+   "files": {
+    "app": {
+     "name": "zrh-donglem-<version>-app.bin",
+     "offset": 6684672,
+     "partition": "ota_1",
+     "use": "SONOFF's web console (Upload & Flash Firmware) or USB"
+    },
+    "otadata_ota1": {
+     "name": "zrh-donglem-<version>-otadata-ota1.bin",
+     "offset": 380928,
+     "partition": "otadata",
+     "use": "USB only: otadata sector 1, seq 2, selects ota_1"
+    }
+   },
+   "flash": [
+    "app",
+    "otadata_ota1"
+   ],
+   "stock_partition_table": {
+    "offset": 32768
+   },
+   "preserved": [
+    {
+     "name": "bootloader",
+     "offset": 4096,
+     "what": "SONOFF's ESP-IDF v5.2.1 second-stage bootloader"
+    },
+    {
+     "name": "partition_table",
+     "offset": 32768,
+     "what": "SONOFF's stock table, unchanged"
+    },
+    {
+     "name": "nvs",
+     "offset": 114688,
+     "what": "SONOFF's settings and credentials; the hub adds its own namespace zrh"
+    },
+    {
+     "name": "otadata sector 0",
+     "offset": 376832,
+     "what": "SONOFF's entry selecting ota_0"
+    },
+    {
+     "name": "phy_init",
+     "offset": 385024,
+     "what": "RF calibration data"
+    },
+    {
+     "name": "ota_0",
+     "offset": 393216,
+     "what": "SONOFF's application, kept until the hub's first self-update"
+    },
+    {
+     "name": "files",
+     "offset": 12976128,
+     "what": "SONOFF's LittleFS (config, device info, MG24 factory data); at its first boot the hub copies SONOFF's blocks into a reserved area of it and keeps its own data there (stock confirm writes them back)"
+    }
+   ],
+   "fw_update": null
+  },
+  {
+   "id": "sonoff-dongle-max-devtools",
+   "title": "SONOFF Dongle Max (Dongle-M, MG24): zigbee-rs hub on SONOFF's EmberZNet NCP, Developer edition (devtools) (experimental)",
+   "product": "zigbee-rs-hub",
+   "firmware": "zrh-donglem",
+   "chip": "esp32",
+   "chip_family": "ESP32",
+   "flash_size": "16MB",
+   "layout": "sonoff-dongle-m-stock",
+   "psram": "quad",
+   "features": [
+    "advanced",
+    "catalog-fetch",
+    "dev",
+    "ezsp",
+    "mqtt",
+    "ota",
+    "ota-store",
+    "zrhp"
+   ],
+   "edition": "devtools",
+   "experimental": true,
+   "hardware_status": "bring-up tested; the hub runs on one lab unit; full hub HIL pending",
+   "web_install": false,
+   "note": "Experimental: the hub application on SONOFF's stock EmberZNet NCP (EZSP backend), with SONOFF's partition table, bootloader and application (ota_0) kept. The image also runs on the zigbee-rs ZRHP NCP and can replace the MG24's firmware through its Gecko bootloader (run on the lab unit in both directions). The hub runs on one lab unit (network formed, a sleepy device joined, interviewed and reporting; a network backup, a same-network restore and a Zigbee2MQTT-format import of its own network ran on it); the rest of its hardware checklist is pending. No Green Power; at most 8 groups on the hub's endpoint with SONOFF's NCP. Not installable through the web flasher: ESP Web Tools could erase the whole chip, which destroys SONOFF's firmware and factory data.",
+   "connect": "Plug the dongle into USB (CP2102N, \"SONOFF Dongle Max MG24\"); its DTR/RTS reset the ESP32 into the ROM loader, as esptool expects.",
+   "install_steps": [
+    "First, for either route, over USB: back up the whole flash (esptool read-flash 0 ALL; it holds the dongle's credentials, keep it private) and check otadata and the start of ota_1: esptool --chip esp32 --port <PORT> read-flash 0x5C000 0x2000 otadata.bin; then esptool --chip esp32 --port <PORT> read-flash 0x660000 0x100 ota1.bin; then python3 -c \"d=open('otadata.bin','rb').read(); s=open('zrh-donglem-<version>-otadata-ota1.bin','rb').read(); a=open('ota1.bin','rb').read(); print('OK' if d[:4]==bytes([1,0,0,0]) and (d[4096:]==bytes([255])*4096 or (d[4096:]==s and a[0x30:0x3c]==b'zrh-donglem-')) else 'STOP: not the stock otadata or no hub in ota_1, see docs/dongle-max.md')\". Continue only on OK (sector 0: SONOFF's seq 1, its application in ota_0; sector 1 blank, or this release's otadata sector with a zrh-donglem image in ota_1 after a USB install). Anything else (SONOFF's own updater moved its application to ota_1, stock confirm, a hub self-update): stop, see docs/dongle-max.md.",
+    "Recommended: SONOFF's web console of the dongle (http://<dongle address>/), Firmware > ESP32-D0WDR2-V3 > Upload & Flash Firmware, with the app file. SONOFF's firmware writes it into the other slot, ota_1, and selects it (not yet verified on hardware).",
+    "Or over USB with esptool (below): write the app first, then the otadata sector. Never erase the chip and never write a merged image: SONOFF's bootloader, partition table, nvs and files must stay.",
+    "SONOFF's firmware comes back with the console command stock confirm, or by writing the backup's otadata sector 1 (0x5D000, 4 KiB) back. A hub already running is updated through Settings > Hub firmware in its web UI.",
+    "First boot: console on the same port at 115200 8N1 (token prints the API token); the web UI is at http://<address>/ once Ethernet (DHCP) or Wi-Fi (wifi set <ssid> <password>) is up."
+   ],
+   "precheck": [
+    "esptool --chip esp32 --port <PORT> read-flash 0x5C000 0x2000 otadata.bin",
+    "esptool --chip esp32 --port <PORT> read-flash 0x660000 0x100 ota1.bin",
+    "python3 -c \"d=open('otadata.bin','rb').read(); s=open('zrh-donglem-<version>-otadata-ota1.bin','rb').read(); a=open('ota1.bin','rb').read(); print('OK' if d[:4]==bytes([1,0,0,0]) and (d[4096:]==bytes([255])*4096 or (d[4096:]==s and a[0x30:0x3c]==b'zrh-donglem-')) else 'STOP: not the stock otadata or no hub in ota_1, see docs/dongle-max.md')\""
+   ],
+   "app_version": "zrh-donglem-<version>",
+   "files": {
+    "app": {
+     "name": "zrh-donglem-<version>-devtools-app.bin",
+     "offset": 6684672,
+     "partition": "ota_1",
+     "use": "SONOFF's web console (Upload & Flash Firmware) or USB"
+    },
+    "otadata_ota1": {
+     "name": "zrh-donglem-<version>-otadata-ota1.bin",
+     "offset": 380928,
+     "partition": "otadata",
+     "use": "USB only: otadata sector 1, seq 2, selects ota_1"
+    }
+   },
+   "flash": [
+    "app",
+    "otadata_ota1"
+   ],
+   "stock_partition_table": {
+    "offset": 32768
+   },
+   "preserved": [
+    {
+     "name": "bootloader",
+     "offset": 4096,
+     "what": "SONOFF's ESP-IDF v5.2.1 second-stage bootloader"
+    },
+    {
+     "name": "partition_table",
+     "offset": 32768,
+     "what": "SONOFF's stock table, unchanged"
+    },
+    {
+     "name": "nvs",
+     "offset": 114688,
+     "what": "SONOFF's settings and credentials; the hub adds its own namespace zrh"
+    },
+    {
+     "name": "otadata sector 0",
+     "offset": 376832,
+     "what": "SONOFF's entry selecting ota_0"
+    },
+    {
+     "name": "phy_init",
+     "offset": 385024,
+     "what": "RF calibration data"
+    },
+    {
+     "name": "ota_0",
+     "offset": 393216,
+     "what": "SONOFF's application, kept until the hub's first self-update"
+    },
+    {
+     "name": "files",
+     "offset": 12976128,
+     "what": "SONOFF's LittleFS (config, device info, MG24 factory data); at its first boot the hub copies SONOFF's blocks into a reserved area of it and keeps its own data there (stock confirm writes them back)"
+    }
+   ],
+   "fw_update": null
+  }
+ ],
+ "trust": {
+  "release_keys": [
+   "9f5af66f6b888699",
+   "67bc87d9f9844409"
+  ]
+ }
+}

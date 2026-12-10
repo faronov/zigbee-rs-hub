@@ -28,6 +28,10 @@ pub struct ImagePlan {
     pub radio: Option<String>,
     pub features: Vec<String>,
     pub experimental: bool,
+    /// The board's status says a unit ran the hub (`hil-qualified` or
+    /// `field-tested`): the web flasher asks before installing otherwise
+    /// (RFC 0001 decision Q2).
+    pub hardware_tested: bool,
     pub hardware_status: Option<String>,
     pub web_install: bool,
     pub usb_erase: bool,
@@ -231,6 +235,7 @@ impl Defs {
             radio: img.radio.clone(),
             features: img.features.clone(),
             experimental: img.experimental,
+            hardware_tested: matches!(board.status, Status::HilQualified | Status::FieldTested),
             hardware_status: img.hardware_status.clone(),
             web_install: img.web_install,
             usb_erase: img.usb_erase,

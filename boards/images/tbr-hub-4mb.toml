@@ -3,9 +3,8 @@
 # 4MB flash, quad (or no) PSRAM (safeboot-4mb), built by
 # tools/build-hub-firmware.sh --layout 4mb --psram quad into target/.
 #
-# tools/release-images.py's tables hold the same values until it reads
-# boards/generated/images.json (RFC 0001, PR 6); tools/test_release_images.py
-# checks that both agree.
+# tools/release-images.py takes its release values from
+# boards/generated/images.json (RFC 0001, PR 7).
 schema = 1
 id = "thread-br-s3-hub-4mb"
 firmware = "tbr-hub"

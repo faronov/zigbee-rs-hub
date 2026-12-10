@@ -535,7 +535,8 @@ class ImagesJsonTests(unittest.TestCase):
                     const = re.search(r"target = target if target is not None else (\w+)", src).group(1)
                     self.assertEqual(getattr(m, const), i["target_dir"])
                 elif id_.startswith("sonoff-dongle-max"):
-                    self.assertIn(f'ROOT / "{i["target_dir"]}/xtensa-esp32-espidf/release/{i["package"]}"', src)
+                    table = m.DONGLE_DEVTOOLS if i["edition"] == "devtools" else m.DONGLE
+                    self.assertEqual(table["target_dir"], i["target_dir"])
                 self.assertEqual(i["package"], k.get("package", i["firmware"]))
                 # The manifest entry's fields that come from the image.
                 for key in ("id", "title", "firmware", "chip", "chip_family", "layout", "psram", "features",
@@ -553,7 +554,9 @@ class ImagesJsonTests(unittest.TestCase):
                 # The Dongle Max's developer edition: built only while firmware/donglem has `dev` (main(), hub_elfs).
                 if id_.startswith("sonoff-dongle-max"):
                     self.assertEqual(i["requires_feature"], "dev" if i["edition"] == "devtools" else None)
-                    self.assertIn('has_feature("firmware/donglem/Cargo.toml", "dev")', inspect.getsource(m.main))
+                    self.assertIn("dongle_devtools()", inspect.getsource(m.main))
+                    self.assertEqual((m.DONGLE_DEVTOOLS["crate"], m.DONGLE_DEVTOOLS["requires_feature"]),
+                                     ("firmware/donglem", "dev"))
                 else:
                     self.assertIsNone(i["requires_feature"])
                 self.assertEqual(e.get("usb_erase", False), i["usb_erase"])
@@ -570,16 +573,17 @@ class ImagesJsonTests(unittest.TestCase):
                 # zrh-pr2-matter: PR2_SHARED of zrh-pr2's entry).
                 if id_ == "hmg01-plus-znp":
                     self.assertEqual(i["shares"], m.LITE[0]["id"])
-                    self.assertIn('stem = f"zrh-lite-{version}"', inspect.getsource(m.build_lite))
+                    self.assertIn("stem = f\"{LITE[0]['firmware']}-{version}\"", inspect.getsource(m.build_lite))
+                    self.assertEqual(m.LITE[0]["firmware"], "zrh-lite")
                 elif id_ == "sonoff-zbbridge-pr2-matter":
                     self.assertEqual(i["shares"], m.PR2["id"])
                     self.assertEqual(m.PR2_SHARED, ("bootloader", "partition_table", "otadata", "safeboot"))
                 else:
                     self.assertIsNone(i["shares"])
                 self.assertIsNone(i["bootloader_from"])
-                # The updater's asset: zrh-safeboot-<version>-<suffix>.bin.
+                # The updater's asset: zrh-safeboot-<version>-<suffix>.bin, the suffix the image's.
                 src = inspect.getsource(k.get("updater_build", k["build"]))
-                self.assertRegex(src, r'out / f"zrh-safeboot-\{(sb_)?version\}-' + re.escape(u["suffix"]) + r'\.bin"')
+                self.assertRegex(src, r'out / f"zrh-safeboot-\{(sb_)?version\}-\{[A-Za-z_]*(\[0\])?\[\'updater_suffix\'\]\}\.bin"')
                 # tools/build-hub-firmware.sh builds the updater with exactly its features.
                 script = (release_images.ROOT / "tools/build-hub-firmware.sh").read_text()
                 block = script.split(f'if [ "$layout" = {u["build"]} ]; then\n', 1)[1].split("\nfi\n", 1)[0]
@@ -607,8 +611,8 @@ class ImagesJsonTests(unittest.TestCase):
                 # build_board's constants.
                 self.assertEqual((i["firmware"], i["package"], i["chip"], i["chip_family"]),
                                  ("tbr-hub", "tbr-hub", "esp32s3", "ESP32-S3"))
-                for want in ('"firmware": "tbr-hub"', '"chip": "esp32s3"', '"chip_family": "ESP32-S3"',
-                             '"connect": CONNECT', '"connect_steps": CONNECT_STEPS'):
+                for want in ('"firmware": spec["firmware"]', '"chip": spec["chip"]', '"chip_family": spec["chip_family"]',
+                             '"connect": spec["connect"]', '"connect_steps": CONNECT_STEPS'):
                     self.assertIn(want, src)
                 self.assertEqual((i["connect"], i["connect_steps"]), (m.CONNECT, m.CONNECT_STEPS))
                 # One bootloader for every image: idf_bootloader()'s, from TARGET (target/), the 4 MB quad build's.
@@ -616,92 +620,140 @@ class ImagesJsonTests(unittest.TestCase):
                 own = next(x for x in m.BOARDS if x["target"] == "target")
                 self.assertEqual(i["bootloader_from"], None if b is own else own["id"])
                 self.assertIsNone(i["shares"])
-                self.assertNotIn("improv", src)
+                self.assertNotIn("improv_field", src)
                 self.assertEqual((i["experimental"], i["hardware_status"], i["web_install"], i["usb_erase"]),
                                  (False, None, True, False))
                 # The updater: target-safeboot's S3 build, an image per flash size (build_safeboot).
                 u = i["updater"]
                 self.assertEqual((u["build"], u["target_dir"], u["features"]), ("safeboot", m.SAFEBOOT_TARGET, []))
                 self.assertEqual(u["suffix"], b["flash_size"].lower())
-                self.assertIn('out / f"zrh-safeboot-{version}-{flash_size.lower()}.bin"',
-                              inspect.getsource(m.build_safeboot))
+                self.assertIn('out / f"zrh-safeboot-{version}-{suffix}.bin"', inspect.getsource(m.build_safeboot))
+                self.assertIn('build_safeboot(out, size, sb_slot, spec["updater_suffix"])', src)
                 parts = m.partitions(m.ROOT / i["csv"])
                 self.assertEqual(parts[i["app_partition"]][0], i["app_offset"])
                 self.assertEqual(parts[u["partition"]], (u["offset"], u["max_app"]))
 
 
 class TablesTests(unittest.TestCase):
-    """--tables (RFC 0001 PR 6): the release tables from boards/generated/images.json."""
+    """The release tables are boards/generated/images.json's (RFC 0001 PR 7)."""
 
     def setUp(self):
         self.saved = {name: getattr(release_images, name) for name in release_images.TABLES}
         self.addCleanup(lambda: [setattr(release_images, k, v) for k, v in self.saved.items()])
 
-    def test_images_json_gives_exactly_this_tools_tables(self):
+    def use(self, images):
+        for name, value in release_images.tables_from_images(images).items():
+            setattr(release_images, name, value)
+
+    def test_the_tables_are_the_registrys(self):
         tables = release_images.tables_from_images(release_images.load_images())
         self.assertEqual(set(tables), set(release_images.TABLES))
         for name in release_images.TABLES:
             with self.subTest(table=name):
-                self.assertEqual(tables[name], getattr(release_images, name))
-        # In order too: the manifest lists the boards in BOARDS' order.
-        self.assertEqual([b["id"] for b in tables["BOARDS"]], [b["id"] for b in release_images.BOARDS])
-        self.assertEqual(release_images.table_differences(tables), [])
+                self.assertEqual(getattr(release_images, name), tables[name])
+        # The manifest's order of the S3 images: full before devtools, 8 MB before 4 MB, quad before octal.
+        self.assertEqual([b["id"] for b in release_images.BOARDS],
+                         ["thread-br-s3-hub-8mb", "thread-br-s3-hub-8mb-opi", "thread-br-s3-hub-4mb",
+                          "thread-br-s3-hub-4mb-opi", "thread-br-s3-hub-8mb-devtools",
+                          "thread-br-s3-hub-8mb-devtools-opi"])
+        self.assertEqual([x["id"] for x in release_images.LITE], ["hmg01-plus", "hmg01-plus-znp"])
 
-    def test_check_names_every_difference_and_images_replaces_the_tables(self):
+    def test_a_missing_image_or_another_schema_is_refused(self):
         images = release_images.load_images()
-        changed = [dict(i, title=i["title"] + "!") if i["id"] == "avatto-gw90" else i for i in images]
-        changed = [dict(i, target_dir="target-x") if i["id"] == "zbbridge-pro" else i for i in changed]
+        with self.assertRaisesRegex(release_images.ReleaseError, "no image of board zbbridge-pro"):
+            release_images.tables_from_images([i for i in images if i["board"] != "zbbridge-pro"])
+        twice = images + [dict(i, id=i["id"] + "-x") for i in images if i["board"] == "avatto-gw90"]
+        with self.assertRaisesRegex(release_images.ReleaseError, "2 images of board avatto-gw90"):
+            release_images.tables_from_images(twice)
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp, "images.json")
-            path.write_text(json.dumps({"schema": 1, "images": changed}))
-            with self.assertRaises(release_images.ReleaseError) as caught:
-                release_images.use_tables("check", path)
-            self.assertIn("GW90:", str(caught.exception))
-            self.assertIn("ZBBP_TARGET:", str(caught.exception))
-            self.assertEqual(release_images.GW90, self.saved["GW90"])
-            release_images.use_tables("images", path)
-            self.assertTrue(release_images.GW90["title"].endswith("!"))
-            self.assertEqual(release_images.ZBBP_TARGET, "target-x")
             path.write_text(json.dumps({"schema": 2, "images": images}))
-            with self.assertRaises(release_images.ReleaseError):
-                release_images.use_tables("images", path)
-            # An image the tables need is missing.
-            path.write_text(json.dumps({"schema": 1, "images": [i for i in images if i["board"] != "zbbridge-pro"]}))
-            with self.assertRaisesRegex(release_images.ReleaseError, "no image of board zbbridge-pro"):
-                release_images.use_tables("check", path)
+            with self.assertRaisesRegex(release_images.ReleaseError, "schema 2"):
+                release_images.load_images(path)
 
-    def test_images_values_reach_the_functions_that_had_them_as_defaults(self):
-        """Defaults naming a table (a target dir, the lite header) are resolved at call time: --tables images
-        replaces what they use, not only the module's globals."""
-        images = release_images.load_images()
-        changed = [dict(i, flash={**i["flash"], "freq": "80m"}, target_dir="target-lite-x")
-                   if i["board"] == "hmg01-plus" else i for i in images]
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp, "images.json")
-            path.write_text(json.dumps({"schema": 1, "images": changed}))
-            release_images.use_tables("images", path)
+    def test_an_images_values_reach_the_functions_that_use_them(self):
+        """Defaults naming a table (a target dir, the lite header) are resolved at call time."""
+        self.use([dict(i, flash={**i["flash"], "freq": "80m"}, target_dir="target-lite-x")
+                  if i["board"] == "hmg01-plus" else i for i in release_images.load_images()])
         self.assertEqual(release_images.LITE_HEADER["flash_freq"], "80m")
-        image = esp_image(size_freq=0x2F, min_rev=0, version=b"zrh-lite-0.5.0")    # 4 MB, 80 MHz
-        release_images.check_lite_app(image, "zrh-lite", "0.5.0")
+        release_images.check_lite_app(esp_image(size_freq=0x2F, min_rev=0, version=b"zrh-lite-0.5.0"),
+                                      "zrh-lite", "0.5.0")    # 4 MB, 80 MHz
         with self.assertRaises(release_images.ReleaseError):
             release_images.check_lite_app(esp_image(size_freq=0x20, min_rev=0, version=b"zrh-lite-0.5.0"),
                                           "zrh-lite", "0.5.0")
         with self.assertRaisesRegex(release_images.ReleaseError, "target-lite-x/"):
             release_images.lite_bootloader()
-        # No default of a function names a table any more.
+        # No default of a function is a table object.
         for name, fn in inspect.getmembers(release_images, inspect.isfunction):
             for p in inspect.signature(fn).parameters.values():
                 if isinstance(p.default, (str, dict, list)) and p.default:
                     self.assertFalse(any(p.default is self.saved[t] for t in release_images.TABLES), f"{name}({p.name})")
 
-    def test_the_command_line_takes_the_tables_before_its_defaults(self):
+    def test_no_release_value_of_an_image_is_written_into_this_tool(self):
+        """The registry is the one place: none of an image's target dirs, layouts, titles, connect texts or
+        hardware status is spelled in tools/release-images.py (RFC 0001 PR 7)."""
+        src = (release_images.ROOT / "tools/release-images.py").read_text()
+        # OTA_STORE_LAYOUTS: a policy check of the images' features (the OTA image store only where the
+        # layout has room for it), not a value an image says.
+        policy = release_images.OTA_STORE_LAYOUTS
+        for i in release_images.load_images():
+            values = [i["target_dir"], i["layout"], i["title"], i["connect"], i["hardware_status"], i["radio"],
+                      i["note"], i["firmware"], i["package"], i["rust_target"]]
+            if i["updater"]:
+                values += [i["updater"]["target_dir"], f'-{i["updater"]["suffix"]}.bin']
+            for v in values:
+                if v and v != "target" and v not in policy:
+                    with self.subTest(image=i["id"], value=v[:40]):
+                        self.assertNotIn(f'"{v}"' if not v.startswith("-") else v, src)
+        # An S3 entry has no field for a value its image may say: the image must keep the implied ones.
+        spec = dict(release_images.BOARDS[0], usb_erase=True)
+        with self.assertRaisesRegex(release_images.ReleaseError, "no field for usb_erase=True"):
+            release_images.build_board(spec, "0.5.0", Path("/nonexistent"), Path("/nonexistent"))
+
+    def test_the_released_images_are_pinned(self):
+        """An independent record of what the registry releases: an image added, removed or renamed in
+        boards/images must be acknowledged here too (with tools/golden, the manifests)."""
+        self.assertEqual([i["id"] for i in release_images.load_images()], [
+            "avatto-gw90", "eachen-zb-gw03", "hmg01-plus", "hmg01-plus-znp", "sonoff-dongle-max", "sonoff-dongle-max-devtools",
+            "sonoff-zbbridge-pr2", "sonoff-zbbridge-pr2-matter", "thread-br-s3-hub-4mb", "thread-br-s3-hub-4mb-opi",
+            "thread-br-s3-hub-8mb", "thread-br-s3-hub-8mb-devtools", "thread-br-s3-hub-8mb-devtools-opi",
+            "thread-br-s3-hub-8mb-opi", "zbbridge-pro"])
+        self.assertEqual((release_images.DONGLE["id"], release_images.DONGLE_DEVTOOLS["id"]),
+                         ("sonoff-dongle-max", "sonoff-dongle-max-devtools"))
+        self.assertEqual((release_images.PR2["id"], release_images.PR2_MATTER["id"]),
+                         ("sonoff-zbbridge-pr2", "sonoff-zbbridge-pr2-matter"))
+
+    def test_a_broken_registry_is_one_line_naming_it(self):
+        """Run as a tool, a missing, malformed or incomplete images.json exits with `release-images: …`, no
+        traceback; imported, it is a ReleaseError."""
+        images = release_images.load_images()
+        no_bootloader = [dict(i, bootloader_from=None) for i in images]
+        cases = {"missing": None, "malformed": "{", "schema": json.dumps({"schema": 2, "images": images}),
+                 "no zbbp": json.dumps({"schema": 1, "images": [i for i in images if i["board"] != "zbbridge-pro"]}),
+                 "no bootloader_from": json.dumps({"schema": 1, "images": no_bootloader}),
+                 "no field": json.dumps({"schema": 1, "images": [{k: v for k, v in i.items() if k != "flash"}
+                                                                  for i in images]})}
+        for case, text in cases.items():
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "tools").mkdir()
+                shutil.copyfile(release_images.ROOT / "tools/release-images.py", root / "tools/release-images.py")
+                if text is not None:
+                    (root / "boards/generated").mkdir(parents=True)
+                    (root / "boards/generated/images.json").write_text(text)
+                out = subprocess.run([sys.executable, str(root / "tools/release-images.py"), "--list-elfs"],
+                                     capture_output=True, text=True)
+                self.assertNotEqual(out.returncode, 0)
+                self.assertTrue(out.stderr.startswith("release-images: boards/generated/images.json: "), out.stderr)
+                self.assertNotIn("Traceback", out.stderr)
+                self.assertEqual(len(out.stderr.strip().splitlines()), 1, out.stderr)
+
+    def test_the_command_line_lists_every_hub_elf(self):
         script = release_images.ROOT / "tools/release-images.py"
-        run = lambda *a: subprocess.run([sys.executable, str(script), *a], capture_output=True, text=True)
-        outs = [run("--tables", mode, "--list-elfs", "--boards", "all", "--zbbp", "--pr2", "--pr2-matter")
-                for mode in ("builtin", "check", "images")]
-        self.assertTrue(all(o.returncode == 0 for o in outs), [o.stderr for o in outs])
-        self.assertEqual(len({o.stdout for o in outs}), 1)
-        self.assertNotEqual(run("--tables", "bogus", "--list-elfs").returncode, 0)
+        out = subprocess.run([sys.executable, str(script), "--list-elfs", "--boards", "all", "--zbbp", "--pr2",
+                              "--pr2-matter"], capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("target-pr2/xtensa-esp32s3-espidf/release/tbr-hub", out.stdout)
 
 
 class Gw03ImageTests(unittest.TestCase):

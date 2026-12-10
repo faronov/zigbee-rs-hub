@@ -3,9 +3,8 @@
 # HMG-01 Plus; the same table, bootloader and updater as zrh-lite.
 # docs/lite-edition.md, docs/hmg01-plus.md.
 #
-# tools/release-images.py's tables hold the same values until it reads
-# boards/generated/images.json (RFC 0001, PR 6); tools/test_release_images.py
-# checks that both agree.
+# tools/release-images.py takes its release values from
+# boards/generated/images.json (RFC 0001, PR 7).
 schema = 1
 id = "hmg01-plus-znp"
 firmware = "zrh-lite-znp"
@@ -18,6 +17,8 @@ experimental = true
 hardware_status = "experimental: a first unit ran zrh-lite-znp 0.5.0 (boot, ZNP, Ethernet, web UI); the rest is untested"
 web_install = true
 usb_erase = true
+connect = "The HMG-01 Plus's USB-C port (CH340C, UART0 of the ESP32); esptool's DTR/RTS reset starts its ROM loader."
+note = "Lite edition (docs/lite-edition.md) for the HamGeek HMG-01 Plus: 4 MB classic ESP32 without PSRAM, LAN8720 Ethernet or Wi-Fi, CC2652P7 radio. Experimental. Safeboot layout: the updater (896 KiB), one 2 880 KiB app slot, 256 KiB hubdata; updates through the updater (it downloads the release; no TLS in the hub). No MQTT; one backend per image. Radio: Koenkk's Z-Stack 3.x.0 coordinator on the CC2652P7, as XZG leaves it."
 
 [flasher]
 improv_wait_s = 20

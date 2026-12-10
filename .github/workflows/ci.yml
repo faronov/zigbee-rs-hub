@@ -116,7 +116,7 @@ jobs:
         # The signing round trips (tools/test_sign_manifest.py) must run here, never be skipped.
         env:
           ZRH_REQUIRE_ED25519: "1"
-        run: python3 -m unittest tools/test_hub_build.py tools/test_release_images.py tools/test_release_notes.py tools/test_size_report.py tools/test_make_otadata.py tools/test_ci_retry_download.py tools/test_xtensa_install.py tools/test_sign_manifest.py tools/test_stack_check.py tools/test_check_iram_fn.py tools/test_firmware_artifact_diff.py
+        run: python3 -m unittest tools/test_hub_build.py tools/test_release_images.py tools/test_release_notes.py tools/test_size_report.py tools/test_make_otadata.py tools/test_ci_retry_download.py tools/test_xtensa_install.py tools/test_sign_manifest.py tools/test_stack_check.py tools/test_check_iram_fn.py tools/test_firmware_artifact_diff.py tools/test_manifest_golden.py
       - name: Compatibility passport (docs/compatibility.md up to date), release gates, version-skew and fuzz status tools
         run: python3 -m unittest tools/test_passport.py
 
@@ -565,11 +565,8 @@ jobs:
         run: |
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' firmware/hub/Cargo.toml | head -1)
           python3 tools/release-images.py --version "$version" --tag "hub-v$version" --commit "$GITHUB_SHA" --boards tbr --out target/release-dryrun
-          # The same assembly from boards/generated/images.json's tables (RFC 0001 PR 6): byte for byte.
-          python3 tools/release-images.py --tables images --version "$version" --tag "hub-v$version" --commit "$GITHUB_SHA" --boards tbr --out target/release-dryrun-tables --date "$(jq -r .date target/release-dryrun/release-manifest.json)"
-          diff target/release-dryrun/release-manifest.json target/release-dryrun-tables/release-manifest.json
-          diff target/release-dryrun/SHA256SUMS target/release-dryrun-tables/SHA256SUMS
-          rm -r target/release-dryrun-tables
+          # The manifest against its committed snapshot (stamps normalized; RFC 0001): an unintended change fails here.
+          python3 tools/manifest-golden.py --check target/release-dryrun/release-manifest.json tools/golden/release-manifest-tbr.json
       - uses: actions/upload-artifact@v4
         with:
           name: firmware
@@ -816,11 +813,8 @@ jobs:
         run: |
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' firmware/hub/Cargo.toml | head -1)
           python3 tools/release-images.py --version "$version" --tag "hub-v$version" --commit "$GITHUB_SHA" --boards donglem --out target/release-dryrun
-          # The same assembly from boards/generated/images.json's tables (RFC 0001 PR 6): byte for byte.
-          python3 tools/release-images.py --tables images --version "$version" --tag "hub-v$version" --commit "$GITHUB_SHA" --boards donglem --out target/release-dryrun-tables --date "$(jq -r .date target/release-dryrun/release-manifest.json)"
-          diff target/release-dryrun/release-manifest.json target/release-dryrun-tables/release-manifest.json
-          diff target/release-dryrun/SHA256SUMS target/release-dryrun-tables/SHA256SUMS
-          rm -r target/release-dryrun-tables
+          # The manifest against its committed snapshot (stamps normalized; RFC 0001): an unintended change fails here.
+          python3 tools/manifest-golden.py --check target/release-dryrun/release-manifest.json tools/golden/release-manifest-donglem.json
       - name: Static RAM (internal DRAM/IRAM)
         run: |
           size="$(find .embuild/espressif/tools -name xtensa-esp32-elf-size -type f | head -1)"
@@ -1029,12 +1023,11 @@ jobs:
       - name: Release images of the lite edition (dry run)
         run: |
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' firmware/hub/Cargo.toml | head -1)
-          python3 tools/release-images.py --version "$version" --tag "hub-v$version" --commit "$GITHUB_SHA" --boards lite --lite-target target --out target/release-dryrun-lite
-          # The same assembly from boards/generated/images.json's tables (RFC 0001 PR 6): byte for byte.
-          python3 tools/release-images.py --tables images --version "$version" --tag "hub-v$version" --commit "$GITHUB_SHA" --boards lite --lite-target target --out target/release-dryrun-lite-tables --date "$(jq -r .date target/release-dryrun-lite/release-manifest.json)"
-          diff target/release-dryrun-lite/release-manifest.json target/release-dryrun-lite-tables/release-manifest.json
-          diff target/release-dryrun-lite/SHA256SUMS target/release-dryrun-lite-tables/SHA256SUMS
-          rm -r target/release-dryrun-lite-tables
+          # The registry's target dir (target-lite/, boards/images): this job builds into target/.
+          rm -rf target-lite && ln -s target target-lite
+          python3 tools/release-images.py --version "$version" --tag "hub-v$version" --commit "$GITHUB_SHA" --boards lite --out target/release-dryrun-lite
+          # The manifest against its committed snapshot (stamps normalized; RFC 0001): an unintended change fails here.
+          python3 tools/manifest-golden.py --check target/release-dryrun-lite/release-manifest.json tools/golden/release-manifest-lite.json
           ls -l target/release-dryrun-lite
       - name: zrh-lite (ZRHP) and zrh-lite-znp (ZNP) side by side
         run: |
@@ -1171,12 +1164,11 @@ jobs:
       - name: Release images of the Zigbee Bridge Pro (dry run)
         run: |
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' firmware/hub/Cargo.toml | head -1)
-          python3 tools/release-images.py --version "$version" --tag "hub-v$version" --commit "$GITHUB_SHA" --boards zbbp --zbbp-target target --out target/release-dryrun-zbbp
-          # The same assembly from boards/generated/images.json's tables (RFC 0001 PR 6): byte for byte.
-          python3 tools/release-images.py --tables images --version "$version" --tag "hub-v$version" --commit "$GITHUB_SHA" --boards zbbp --zbbp-target target --out target/release-dryrun-zbbp-tables --date "$(jq -r .date target/release-dryrun-zbbp/release-manifest.json)"
-          diff target/release-dryrun-zbbp/release-manifest.json target/release-dryrun-zbbp-tables/release-manifest.json
-          diff target/release-dryrun-zbbp/SHA256SUMS target/release-dryrun-zbbp-tables/SHA256SUMS
-          rm -r target/release-dryrun-zbbp-tables
+          # The registry's target dir (target-zbbp/, boards/images): this job builds into target/.
+          rm -rf target-zbbp && ln -s target target-zbbp
+          python3 tools/release-images.py --version "$version" --tag "hub-v$version" --commit "$GITHUB_SHA" --boards zbbp --out target/release-dryrun-zbbp
+          # The manifest against its committed snapshot (stamps normalized; RFC 0001): an unintended change fails here.
+          python3 tools/manifest-golden.py --check target/release-dryrun-zbbp/release-manifest.json tools/golden/release-manifest-zbbp.json
           ls -l target/release-dryrun-zbbp
           jq -e '.boards[0] | .id == "zbbridge-pro" and .web_install == false and (has("usb_erase") | not)' target/release-dryrun-zbbp/release-manifest.json
       - uses: actions/upload-artifact@v4
@@ -1290,12 +1282,11 @@ jobs:
       - name: Release images of the AVATTO GW90-TI (dry run)
         run: |
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' firmware/hub/Cargo.toml | head -1)
-          python3 tools/release-images.py --version "$version" --tag "hub-v$version" --commit "$GITHUB_SHA" --boards gw90 --gw90-target target --out target/release-dryrun-gw90
-          # The same assembly from boards/generated/images.json's tables (RFC 0001 PR 6): byte for byte.
-          python3 tools/release-images.py --tables images --version "$version" --tag "hub-v$version" --commit "$GITHUB_SHA" --boards gw90 --gw90-target target --out target/release-dryrun-gw90-tables --date "$(jq -r .date target/release-dryrun-gw90/release-manifest.json)"
-          diff target/release-dryrun-gw90/release-manifest.json target/release-dryrun-gw90-tables/release-manifest.json
-          diff target/release-dryrun-gw90/SHA256SUMS target/release-dryrun-gw90-tables/SHA256SUMS
-          rm -r target/release-dryrun-gw90-tables
+          # The registry's target dir (target-gw90/, boards/images): this job builds into target/.
+          rm -rf target-gw90 && ln -s target target-gw90
+          python3 tools/release-images.py --version "$version" --tag "hub-v$version" --commit "$GITHUB_SHA" --boards gw90 --out target/release-dryrun-gw90
+          # The manifest against its committed snapshot (stamps normalized; RFC 0001): an unintended change fails here.
+          python3 tools/manifest-golden.py --check target/release-dryrun-gw90/release-manifest.json tools/golden/release-manifest-gw90.json
           ls -l target/release-dryrun-gw90
           jq -e '.boards[0] | .id == "avatto-gw90" and .web_install == true and .usb_erase == true and .flash == ["full"] and .files.full.size == 16777216 and .layout == "safeboot-16mb"' target/release-dryrun-gw90/release-manifest.json
       - uses: actions/upload-artifact@v4
@@ -1399,12 +1390,11 @@ jobs:
       - name: Release images of the eWeLink ZB-GW03 (dry run)
         run: |
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' firmware/hub/Cargo.toml | head -1)
-          python3 tools/release-images.py --version "$version" --tag "hub-v$version" --commit "$GITHUB_SHA" --boards gw03 --gw03-target target --out target/release-dryrun-gw03
-          # The same assembly from boards/generated/images.json's tables (RFC 0001 PR 6): byte for byte.
-          python3 tools/release-images.py --tables images --version "$version" --tag "hub-v$version" --commit "$GITHUB_SHA" --boards gw03 --gw03-target target --out target/release-dryrun-gw03-tables --date "$(jq -r .date target/release-dryrun-gw03/release-manifest.json)"
-          diff target/release-dryrun-gw03/release-manifest.json target/release-dryrun-gw03-tables/release-manifest.json
-          diff target/release-dryrun-gw03/SHA256SUMS target/release-dryrun-gw03-tables/SHA256SUMS
-          rm -r target/release-dryrun-gw03-tables
+          # The registry's target dir (target-gw03/, boards/images): this job builds into target/.
+          rm -rf target-gw03 && ln -s target target-gw03
+          python3 tools/release-images.py --version "$version" --tag "hub-v$version" --commit "$GITHUB_SHA" --boards gw03 --out target/release-dryrun-gw03
+          # The manifest against its committed snapshot (stamps normalized; RFC 0001): an unintended change fails here.
+          python3 tools/manifest-golden.py --check target/release-dryrun-gw03/release-manifest.json tools/golden/release-manifest-gw03.json
           ls -l target/release-dryrun-gw03
           jq -e '.boards[0] | .id == "eachen-zb-gw03" and .web_install == false and .experimental == true and .hardware_tested == false and .flash == ["full"] and .files.full.size == 4194304 and .layout == "safeboot-lite-4mb"' target/release-dryrun-gw03/release-manifest.json
       - uses: actions/upload-artifact@v4
@@ -1529,11 +1519,8 @@ jobs:
         run: |
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' firmware/hub/Cargo.toml | head -1)
           python3 tools/release-images.py --version "$version" --tag "hub-v$version" --commit "$GITHUB_SHA" --boards pr2 --pr2-matter --out target/release-dryrun-pr2
-          # The same assembly from boards/generated/images.json's tables (RFC 0001 PR 6): byte for byte.
-          python3 tools/release-images.py --tables images --version "$version" --tag "hub-v$version" --commit "$GITHUB_SHA" --boards pr2 --pr2-matter --out target/release-dryrun-pr2-tables --date "$(jq -r .date target/release-dryrun-pr2/release-manifest.json)"
-          diff target/release-dryrun-pr2/release-manifest.json target/release-dryrun-pr2-tables/release-manifest.json
-          diff target/release-dryrun-pr2/SHA256SUMS target/release-dryrun-pr2-tables/SHA256SUMS
-          rm -r target/release-dryrun-pr2-tables
+          # The manifest against its committed snapshot (stamps normalized; RFC 0001): an unintended change fails here.
+          python3 tools/manifest-golden.py --check target/release-dryrun-pr2/release-manifest.json tools/golden/release-manifest-pr2.json
           ls -l target/release-dryrun-pr2
           m=target/release-dryrun-pr2/release-manifest.json
           jq -e '.boards | length == 2' "$m"
