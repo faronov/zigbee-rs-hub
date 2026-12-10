@@ -20,7 +20,11 @@
 //! afterwards it prints `\r\nSerial upload complete\r\n`, or
 //! `\r\nSerial upload aborted\r\n` followed by `\r\nblock error 0x` or
 //! `\r\nfile error 0x` and two hex digits ([`upload_error`]), then the menu.
-//! `2` boots the uploaded image (`\r\nFailed to boot\r\n` if it cannot).
+//! `2` boots the application. GSDK 4.x's XMODEM loop does not print
+//! `Failed to boot` after a failed upload: it resets (BADIMAGE) and its
+//! reset either enters the bootloader again (banner and menu) or, when
+//! `bootload_verifyApplication` assumes the application valid (no
+//! application properties, no signature), jumps into what is there.
 
 pub mod gbl;
 pub mod stream;
@@ -219,6 +223,21 @@ impl SessionError {
             }
         )
     }
+
+    /// The failure is known to come before the bootloader wrote any
+    /// program data: a key error (0x50, `BL_ERR_INV_KEY`, raised at the
+    /// encryption init tag). A signature failure (0x45) comes at the end,
+    /// after the application area was rewritten; any other failure may come
+    /// after the first program data too.
+    pub fn nothing_written(&self) -> bool {
+        matches!(
+            self,
+            SessionError::Upload {
+                code: Some(0x50),
+                ..
+            }
+        )
+    }
 }
 
 /// Which image a board's bootloader takes, after it refused one's key
@@ -387,17 +406,45 @@ pub fn upload<P: Port + ?Sized>(
     }
 }
 
-/// At the menu: `2`, boot the application.
+/// At the menu: `2`, boot the application. `BootFailed` when the
+/// bootloader says so or comes back (its banner or menu within 1.5 s: it
+/// reset into itself). `Ok` does not prove an application runs (a
+/// bootloader that assumes it valid jumps into whatever is there):
+/// [`ash_answers`] asks it.
 pub fn run<P: Port + ?Sized>(p: &mut P) -> Result<(), SessionError> {
     p.discard_input();
     p.write(b"2")?;
     let mut text = Text::default();
-    collect(p, &mut text, 0, Some(b"Failed to boot"), 300, 800)?;
-    if text.has(b"Failed to boot") {
+    collect(p, &mut text, 0, Some(PROMPT), 1500, 1500)?;
+    if text.has(b"Failed to boot") || text.has(PROMPT) || text.has(b"Bootloader v") {
         Err(SessionError::BootFailed)
     } else {
         Ok(())
     }
+}
+
+/// ASH Cancel and RST (UG101 §3: control byte 0xC0, CRC 0x38BC, Flag).
+const ASH_RST: [u8; 5] = [0x1A, 0xC0, 0x38, 0xBC, 0x7E];
+
+/// Whether an EmberZNet NCP application answers an ASH reset with an
+/// RSTACK (control 0xC1, ASH version 2; UG101 §3), at the port's current
+/// rate. RST goes twice, each given half of `max_ms` (an NCP ignores the
+/// UART while it boots).
+pub fn ash_answers<P: Port + ?Sized>(p: &mut P, max_ms: u32) -> Result<bool, PortError> {
+    for _ in 0..2 {
+        p.discard_input();
+        p.write(&ASH_RST)?;
+        let t0 = p.now_ms();
+        let mut last = 0u8;
+        while p.now_ms().wrapping_sub(t0) < max_ms / 2 {
+            match p.read_byte(100)? {
+                Some(0x02) if last == 0xC1 => return Ok(true),
+                Some(b) => last = b,
+                None => {}
+            }
+        }
+    }
+    Ok(false)
 }
 
 #[cfg(test)]

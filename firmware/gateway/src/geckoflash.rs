@@ -31,18 +31,22 @@
 //!    goes back onto the radio only if the new firmware has none
 //!    (`select::after_switch`: an EmberZNet update keeps its NVM3).
 //!
-//! Anything that fails once the transfer began (a block that differs, the
-//! client gone for 60 s, `ncp/update/abort`, an image the bootloader
-//! refuses) brings the bootloader back to its menu: `2` (run) then starts
-//! the application it still has, and the hub restarts on it. An image
-//! refused for its key (GBL error 0x50, or 0x45 for its signature) is signed
-//! for another bootloader, i.e. another board revision: the message names
-//! the bootloader's version and the board's image
-//! (`hub_core::gecko::key_hint`). When the bootloader cannot start an
-//! application (`Failed to boot`: it was partly overwritten), and after a
-//! power cut, the radio waits in its Gecko bootloader: upload an image
-//! again. The next attempt enters the bootloader the same way and cancels
-//! one still receiving.
+//! An image refused for its key (GBL error 0x50, `BL_ERR_INV_KEY`) is
+//! signed for another bootloader, i.e. another board revision, and the
+//! bootloader refuses it at the encryption init tag, before any program
+//! data: the old application is whole. Then `2` (run) starts it, and only
+//! once it answers an ASH reset (RSTACK) does the hub record it running and
+//! restart on it. The message names the bootloader's version and the
+//! board's image (`hub_core::gecko::key_hint`; also for 0x45, a signature
+//! refused at the end).
+//!
+//! Anything else that fails once the transfer began (a block that differs,
+//! the client gone for 60 s, `ncp/update/abort`, a signature or CRC the
+//! bootloader refuses, a power cut) may have overwritten part of the
+//! application: `2` is not sent (GSDK 4.x's bootloader may jump into a
+//! half-written application it assumes valid) and the radio waits in its
+//! Gecko bootloader: upload an image again. The next attempt enters the
+//! bootloader the same way and cancels one still receiving.
 
 use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
@@ -224,14 +228,29 @@ fn job_thread(verified: Verified, o: Opts) {
     }
 }
 
-/// After a failed transfer (the bootloader at its menu): `2` starts the
-/// application the bootloader still has, and the hub restarts on it; else
-/// [`stuck`].
-fn previous_firmware(st: &mut J, lease: uart::Lease, port: &mut GeckoPort, before: u32, why: String, session: Option<zrh_espapp::local::Local>) -> Result<String, String> {
-    if core_gecko::run(port).is_err() {
+/// After a transfer refused before any program data (`intact`; the
+/// bootloader at its menu): `2` starts the application the bootloader
+/// still has; once it answers an ASH reset the hub restarts on it. Else, and
+/// for every other failure, [`stuck`].
+fn previous_firmware(
+    st: &mut J,
+    lease: uart::Lease,
+    port: &mut GeckoPort,
+    before: u32,
+    why: String,
+    intact: bool,
+    session: Option<zrh_espapp::local::Local>,
+) -> Result<String, String> {
+    if !intact {
         return stuck(st, lease, why);
     }
+    if core_gecko::run(port).is_err() {
+        return stuck(st, lease, format!("{why}; the bootloader started no application"));
+    }
     uart::set_baud(before);
+    if !core_gecko::ash_answers(port, 6000).unwrap_or(false) {
+        return stuck(st, lease, format!("{why}; the previous firmware did not answer after `run`"));
+    }
     lease.give_back();
     st["phase"] = "failed".into();
     st["in_bootloader"] = false.into();
@@ -380,21 +399,25 @@ fn job(verified: Verified, o: Opts) -> Result<String, String> {
     let mut src = |_: u32, buf: &mut [u8]| source.fill(buf);
     let mut progress = |sent: u32, _: u32| JOB.lock().unwrap().sent = sent;
     let up = core_gecko::upload(&mut port, verified.size, &mut src, &mut progress, &xmodem::Config::default());
+    let mut intact = false;
     let failed = match (ABORT.lock().unwrap().take(), up) {
         (Some(why), _) => Some(why),
         (None, Ok(u)) => {
             info!("radio: {} blocks sent, {} again", u.xmodem.blocks, u.xmodem.resent);
             None
         }
-        (None, Err(e)) if e.wrong_key() => Some(format!(
-            "{e}: the image is signed for another bootloader or board revision (this radio's Gecko bootloader: {}); {}",
-            bootloader.as_deref().map_or("version unknown".to_string(), |v| format!("v{v}")),
-            core_gecko::key_hint(crate::board().id, menu.version)
-        )),
+        (None, Err(e)) if e.wrong_key() => Some({
+            intact = e.nothing_written();
+            format!(
+                "{e}: the image is signed for another bootloader or board revision (this radio's Gecko bootloader: {}); {}",
+                bootloader.as_deref().map_or("version unknown".to_string(), |v| format!("v{v}")),
+                core_gecko::key_hint(crate::board().id, menu.version)
+            )
+        }),
         (None, Err(e)) => Some(e.to_string()),
     };
     if let Some(why) = failed {
-        return previous_firmware(&mut st, lease, &mut port, before, why, session);
+        return previous_firmware(&mut st, lease, &mut port, before, why, intact, session);
     }
     phase("starting the new firmware");
     if let Err(e) = core_gecko::run(&mut port) {

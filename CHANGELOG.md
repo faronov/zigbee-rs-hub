@@ -26,9 +26,10 @@ install instructions and the list of merged pull requests. A pre-release
   first (a sealed GBL only: encrypted, signed, nothing else in it) without
   touching the radio. Then it writes it through the radio's Gecko
   bootloader while the file uploads again, each 4 KiB block only once it
-  matches the checked file. The hub backs up the network first. After a
-  failed write the bootloader starts the old firmware if it still has it;
-  else the radio waits in its bootloader, ready for the next upload.
+  matches the checked file. The hub backs up the network first. After an
+  image refused for its key the old firmware is started again; any other
+  failed write leaves the radio in its bootloader, ready for the next
+  upload.
   This also works when the radio still runs EmberZNet 6.x, which the hub
   cannot talk to (there is then no backup to make).
 - **Board pages lead with the button for the API token.** Click
@@ -312,12 +313,14 @@ install instructions and the list of merged pull requests. A pre-release
 
 ### Fixed
 
-- **A radio image the Gecko bootloader refuses no longer leaves the radio
-  in its bootloader when its old firmware is whole.** After a failed
-  write the hub asks the bootloader to start the application it still has
-  (`2. run`) and restarts on it; only a radio whose bootloader cannot start
-  one waits for another upload. An image refused for its key (`GBL: key
-  error` 0x50, or 0x45) is now explained: it is signed for another
+- **A radio image the Gecko bootloader refuses for its key no longer
+  leaves the radio in its bootloader.** A key error (`GBL: key error`,
+  0x50) comes before any program data: the hub asks the bootloader to
+  start the old firmware (`2. run`), checks that it answers an ASH reset
+  and restarts on it. Any other failed write still leaves the radio in its
+  bootloader for another upload (the old firmware may be partly
+  overwritten). An image refused for its key or signature (0x50, 0x45) is
+  now explained: it is signed for another
   bootloader or board revision, with the radio's bootloader version and,
   on the ZB-GW03, the image for its revision (V1.2, bootloader 1.3.x:
   Tasmota's `ncp-uart-sw_6.7.8`; V1.4, 1.9.x: CoolKit's 7.4.5)

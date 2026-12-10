@@ -482,7 +482,9 @@ impl SimBl {
                     self.begin();
                 }
                 b'2' if self.verified => self.st = St::Booted,
-                b'2' => self.emit(b"\r\nFailed to boot\r\n\0"),
+                // GSDK 4.x: no message, a reset (BADIMAGE) into the
+                // bootloader again, which prints its banner and menu.
+                b'2' => self.emit(MENU),
                 _ => self.emit(MENU),
             },
             St::Wait | St::Receive => {
@@ -797,13 +799,13 @@ fn a_key_refusal_names_the_boards_image() {
         code: Some(0x50),
     };
     assert!(key.wrong_key());
-    assert!(
-        SessionError::Upload {
-            xmodem: None,
-            code: Some(0x45)
-        }
-        .wrong_key()
-    );
+    let sig = SessionError::Upload {
+        xmodem: None,
+        code: Some(0x45),
+    };
+    // Both explained; only the key error comes before program data.
+    assert!(sig.wrong_key() && !sig.nothing_written());
+    assert!(key.nothing_written());
     assert!(
         !SessionError::Upload {
             xmodem: None,
@@ -817,6 +819,62 @@ fn a_key_refusal_names_the_boards_image() {
     assert!(key_hint(gw03, Some((1, 9, 1))).contains("ncp-uart-sw-7.4.5.0"));
     assert!(key_hint(gw03, Some((2, 4, 2))).contains("V1.4"));
     assert!(!key_hint("sonoff-dongle-m", Some((2, 4, 2))).contains("GW03"));
+}
+
+/// A UART that answers every write with `answer` (once per write).
+struct Echo {
+    now: u32,
+    out: VecDeque<u8>,
+    answer: Vec<u8>,
+    writes: usize,
+}
+
+impl Port for Echo {
+    fn write(&mut self, _: &[u8]) -> Result<(), PortError> {
+        self.writes += 1;
+        self.out.extend(self.answer.iter().copied());
+        Ok(())
+    }
+    fn read_byte(&mut self, timeout_ms: u32) -> Result<Option<u8>, PortError> {
+        match self.out.pop_front() {
+            Some(b) => {
+                self.now += 1;
+                Ok(Some(b))
+            }
+            None => {
+                self.now += timeout_ms;
+                Ok(None)
+            }
+        }
+    }
+    fn discard_input(&mut self) {
+        self.out.clear();
+    }
+    fn now_ms(&self) -> u32 {
+        self.now
+    }
+}
+
+#[test]
+fn only_an_rstack_proves_an_application_runs() {
+    let port = |answer: &[u8]| Echo {
+        now: 0,
+        out: VecDeque::new(),
+        answer: answer.to_vec(),
+        writes: 0,
+    };
+    // RSTACK, ASH version 2, software reset (UG101 §3).
+    let mut ncp = port(&[0x1A, 0xC1, 0x02, 0x0B, 0x0A, 0x52, 0x7E]);
+    assert!(ash_answers(&mut ncp, 4000).unwrap());
+    assert_eq!(ncp.writes, 1);
+    let mut silent = port(&[]);
+    assert!(!ash_answers(&mut silent, 4000).unwrap());
+    assert_eq!(silent.writes, 2, "asked twice");
+    let mut bootloader = port(MENU);
+    assert!(!ash_answers(&mut bootloader, 4000).unwrap());
+    // The bootloader back after `2`: a failed boot, not an application.
+    assert_eq!(run(&mut port(MENU)), Err(SessionError::BootFailed));
+    assert_eq!(run(&mut port(&[])), Ok(()));
 }
 
 #[test]
