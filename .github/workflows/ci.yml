@@ -330,7 +330,9 @@ jobs:
 
   linux-cross:
     name: zigbee-rs-hub for Linux ${{ matrix.arch }} (static binary, run under QEMU)
-    runs-on: ubuntu-latest
+    # Pinned: the ubuntu-26.04 image (ubuntu-latest's rollout) has no
+    # Ubuntu archive in its apt sources, so `qemu-user` (MIPS smoke) is missing.
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
