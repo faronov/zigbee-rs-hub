@@ -203,14 +203,18 @@ elf.write_text(" ".join(sys.argv[1:]))
         self.assertEqual((Path(c["target"]).name, c["args"], c["mcu"], c["sdkconfig"]),
                          ("target-safeboot", ["build", "--release", "--target", "xtensa-esp32-espidf"], "esp32", None))
 
-    def test_safeboot_gw90_layout_builds_its_updater_and_keeps_its_elf(self):
-        calls = self.run_build("--layout", "safeboot-gw90", "--locked")
-        self.assertEqual(len(calls), 1)
-        c = calls[0]
-        self.assertEqual((Path(c["target"]).name, c["mcu"], c["sdkconfig"], self.features(c)),
-                         ("target-safeboot", "esp32", None, "board-gw90"))
-        kept = self.root / "target-safeboot-gw90/xtensa-esp32-espidf/release/zrh-safeboot"
-        self.assertIn("board-gw90", kept.read_text())
+    def test_safeboot_board_layouts_build_their_updater_and_keep_its_elf(self):
+        for board in ("gw90", "gw03"):
+            with self.subTest(board=board):
+                if self.log.exists():
+                    self.log.unlink()
+                calls = self.run_build("--layout", f"safeboot-{board}", "--locked")
+                self.assertEqual(len(calls), 1)
+                c = calls[0]
+                self.assertEqual((Path(c["target"]).name, c["mcu"], c["sdkconfig"], self.features(c)),
+                                 ("target-safeboot", "esp32", None, f"board-{board}"))
+                kept = self.root / f"target-safeboot-{board}/xtensa-esp32-espidf/release/zrh-safeboot"
+                self.assertIn(f"board-{board}", kept.read_text())
 
     def test_pr2_layout_builds_zrh_pr2_alone_with_its_sdkconfig(self):
         calls = self.run_build("--layout", "pr2", "--locked")

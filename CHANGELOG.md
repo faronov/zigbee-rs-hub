@@ -10,6 +10,19 @@ install instructions and the list of merged pull requests. A pre-release
 
 ### New
 
+- **eWeLink ZB-GW03 (EACHEN ZbBridge Pro Ethernet), untested on hardware:
+  `zrh-gw03`, the lite edition's EZSP image**
+  ([docs/zb-gw03.md](docs/zb-gw03.md)). It is for the 4 MB ESP32 gateway
+  with a LAN8720 and an EFR32MG21 (CoolKit SM-011) running EmberZNet 7.4
+  or newer. The image runs the EZSP backend alone (gateway feature
+  `lite-ezsp`): no ZRHP host core, no Dongle Max tools. It has 33 devices,
+  estimated from the EZSP backend's measured heap, and its own updater.
+  The release lists it with manual steps (no USB bridge: an adapter on the
+  debug pads) and as untested. The radio needs CoolKit's signed EmberZNet
+  7.4.5 first, flashed through Tasmota; EmberZNet 6.x (EZSP 8) is refused.
+- **Board pages lead with the button for the API token.** Click
+  *Get the token with the hub's button*, then hold the hub's button
+  3–10 s. The serial console's `token` is the fallback.
 - **Signed releases, checked against keys the hub already has**
   ([docs/release-signing.md](docs/release-signing.md)). A production tag
   (`hub-vX.Y.Z`, `-rc.N`) now fails without the release key; the signing

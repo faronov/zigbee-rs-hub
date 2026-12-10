@@ -20,7 +20,9 @@ use zrh_espapp::{cpanic, cpu};
 use crate::{files, slots};
 use crate::{board, esp, hub, led, lines, net, settings, uart};
 #[cfg(feature = "ezsp")]
-use crate::{ezsp, gecko, ncp};
+use crate::ncp;
+#[cfg(feature = "ezsp-backend")]
+use crate::{ezsp, gecko};
 
 const HELP_HEAD: &str = "\
 zigbee-rs-hub gateway console:\r
@@ -118,6 +120,17 @@ const HELP_BSL: &str = "\
 ";
 #[cfg(not(feature = "ti-bsl"))]
 const HELP_BSL: &str = "";
+// The EZSP-only image (`lite-ezsp`): the probes of the radio, by name.
+#[cfg(all(feature = "ezsp-backend", not(feature = "ezsp")))]
+const HELP_EZSP: &str = "\
+  ncp bootloader       enter the radio's Gecko bootloader, print its banner and\r
+                       menu, reset it back into its firmware (bring-up boot)\r
+  ncp ezsp info [init] ASH reset + EZSP version, stack, EUI-64, mfg tokens,\r
+                       network state; `init` resumes a stored network (bring-up\r
+                       boot)\r
+";
+#[cfg(not(all(feature = "ezsp-backend", not(feature = "ezsp"))))]
+const HELP_EZSP: &str = "";
 #[cfg(feature = "files")]
 const HELP_STOCK: &str = "\
   stock                SONOFF's application in ota_0, and how to return to it\r
@@ -149,7 +162,7 @@ const HELP_TAIL: &str = "\
 ";
 
 fn help() -> String {
-    [HELP_HEAD, HELP_FILES, HELP_BOARD, HELP_NET, HELP_LED, HELP_NCP, HELP_BSL, HELP_STOCK, HELP_SAFEBOOT, HELP_TAIL].concat()
+    [HELP_HEAD, HELP_FILES, HELP_BOARD, HELP_NET, HELP_LED, HELP_NCP, HELP_BSL, HELP_EZSP, HELP_STOCK, HELP_SAFEBOOT, HELP_TAIL].concat()
 }
 
 static PORT: OnceLock<Console> = OnceLock::new();
@@ -342,6 +355,12 @@ fn command(words: &[&str]) -> String {
         ["ncp", "bsl"] => crate::bsl::probe(),
         #[cfg(all(feature = "ti-bsl", not(feature = "ezsp")))]
         ["ncp", "update"] => crate::tiflash::status_text(),
+        #[cfg(all(feature = "ezsp-backend", not(feature = "ezsp")))]
+        ["ncp", "bootloader"] => gecko::banner(board()),
+        #[cfg(all(feature = "ezsp-backend", not(feature = "ezsp")))]
+        ["ncp", "ezsp", "info"] => ezsp::info(false),
+        #[cfg(all(feature = "ezsp-backend", not(feature = "ezsp")))]
+        ["ncp", "ezsp", "info", "init"] => ezsp::info(true),
         #[cfg(not(esp_idf_spiram))]
         ["wifi", v @ ("on" | "off")] => stored(net::set_wifi_enabled(*v == "on"), &format!("Wi-Fi {v}")),
         #[cfg(not(esp_idf_spiram))]

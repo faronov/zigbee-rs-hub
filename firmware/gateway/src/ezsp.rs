@@ -108,12 +108,12 @@ impl Transport for BackendPort {
 }
 
 /// The NCP's reset line (the board profile's: the Dongle Max's GPIO15,
-/// the SLZB-06's GPIO33) for the EZSP backend's NCP health watchdog; held
-/// while the NCP updater has the UART ([`crate::ncp::watchdog_hold`]).
+/// the SLZB-06's GPIO33, the ZB-GW03's GPIO13) for the EZSP backend's NCP health watchdog; held
+/// while the NCP updater has the UART ([`crate::hub::ncp_hold`]).
 #[derive(Debug)]
-pub struct Mg24Line;
+pub struct ResetLine;
 
-impl hub_coord::watchdog::NcpLine for Mg24Line {
+impl hub_coord::watchdog::NcpLine for ResetLine {
     fn reset(&self) -> io::Result<()> {
         if !uart::parked() {
             lines::reset_to_app();
@@ -122,7 +122,7 @@ impl hub_coord::watchdog::NcpLine for Mg24Line {
     }
 
     fn busy(&self) -> Option<&'static str> {
-        crate::ncp::watchdog_hold()
+        crate::hub::ncp_hold()
     }
 }
 

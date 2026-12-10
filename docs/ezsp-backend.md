@@ -83,8 +83,9 @@ yet this backend) confirmed:
 
 | SDK | EmberZNet | EZSP | |
 |---|---|---|---|
+| EmberZNet 6.7–6.10 | 6.7.x–6.10.x | 8 | refused (`TooOld`): Tasmota's `ncp-uart-sw_6.7.8` on SONOFF's ZBBridge and the ZB-GW03 |
 | Gecko SDK 4.3.x | 7.3 | 12 | refused (`TooOld`) |
-| Gecko SDK 4.4.0–4.4.6, 4.5.0 | 7.4.0–7.5.1 | **13** | Dongle Max |
+| Gecko SDK 4.4.0–4.4.6, 4.5.0 | 7.4.0–7.5.1 | **13** | Dongle Max; the ZB-GW03 with CoolKit's `ncp-uart-sw-7.4.5.0` (docs/zb-gw03.md) |
 | Simplicity SDK 2024.6.0–.2 | 8.0.0–8.0.2 | 14 | |
 | Simplicity SDK 2024.6.3, 2024.12.x | 8.0.3, 8.1.x | 16 | |
 | Simplicity SDK 2025.6.0–.1 | 8.2.0–8.2.1 | 17 | |
@@ -333,6 +334,14 @@ hub-app decides: it compares the observed identity with the `hub/owner`
 tag (§2.7) and turns it into owned or foreign ("In the hub app").
 
 ## In the hub app
+
+Two gateway images carry this backend on the board's NCP UART. The 16 MB
+gateways' (`zrh-donglem`, `zrh-slzb06`: gateway feature `ezsp`) ask the
+NCP which backend it runs and keep the MG24's tools. The lite edition's
+EZSP image `zrh-gw03` (gateway feature `lite-ezsp`, the EZSP backend
+alone, docs/zb-gw03.md) starts it without asking, after a reset into the
+radio's firmware. Its worker has 13 KiB of stack
+(`hub::LITE_EZSP_WORKER_STACK`).
 
 `hub_app::Backend::ezsp(transport, clock, opts, store)` starts this
 backend when the app starts (`App::start_backend`): the coordinator and

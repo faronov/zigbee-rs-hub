@@ -176,6 +176,10 @@ def boards_from_source() -> list[dict]:
     out.append({"id": g["id"], "title": g["title"], "firmware": g["firmware"], "layout": "safeboot-16mb",
                 "flash_size": ri.GW90_HEADER["flash_size"], "psram": None, "features": g["features"],
                 "web_install": True, "usb_erase": True, "updater": "safeboot"})
+    w = ri.GW03
+    out.append({"id": w["id"], "title": w["title"], "firmware": w["firmware"], "layout": "safeboot-lite-4mb",
+                "flash_size": ri.LITE_HEADER["flash_size"], "psram": None, "features": w["features"],
+                "web_install": False, "usb_erase": False, "updater": "safeboot"})
     for r in (ri.PR2, ri.PR2_MATTER):
         out.append({"id": r["id"], "title": r["title"], "firmware": r["firmware"], "layout": r["layout"],
                     "flash_size": ri.PR2_HEADER["flash_size"], "psram": r["psram"], "features": r["features"],

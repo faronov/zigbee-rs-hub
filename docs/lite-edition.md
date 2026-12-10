@@ -42,6 +42,19 @@ features with this page's limits, on a 16 MB safeboot table of its own
 (`ota-store`). Its app image is 60 KB larger than `zrh-lite-znp`'s, its
 static RAM the same.
 
+**With EmberZNet: `zrh-gw03`.** The eWeLink ZB-GW03 (EACHEN ZbBridge Pro
+Ethernet: 4 MB flash, no PSRAM, LAN8720, an EFR32MG21 with an EmberZNet
+NCP; untested, [zb-gw03.md](zb-gw03.md)) runs this page's layout with
+the **EZSP backend alone** (gateway feature `lite-ezsp`: `lite` and
+`ezsp-backend`, without the ZRHP host core, the ZNP backend, the Dongle
+Max's MG24 tools or a `files` region) and its own limits
+(`Resources::LITE_EZSP`, [Device caps](#device-caps)), with its own
+bootloader build and updater. The radio must run EmberZNet 7.4 or newer
+(EZSP 13). Its app image is 14 KB larger than `zrh-lite-znp`'s, its
+static RAM 0.3 KB smaller. An image with both EZSP and ZRHP (the Dongle
+Max's backend detection) would not fit the 2 880 KiB slot (3.12 MB
+measured).
+
 ## Two images: ZRHP or ZNP
 
 The two lite images differ only in the coordinator backend, i.e. in what
@@ -77,7 +90,7 @@ layout, safeboot) is the same in both.
 | Images | `zrh-lite-<version>` (`firmware/lite`, binary `zrh-lite`), `zrh-lite-znp-<version>` (`firmware/lite-znp`, binary `zrh-lite-znp`) |
 | Firmware | `firmware/gateway` with the feature `lite` and one backend (the 16 MB gateways' firmware with fewer parts) |
 | Board profile | `hub_core::profile::HMG01_PLUS` (untested) |
-| Limits | `hub_core::resources::Resources::LITE`, `Resources::LITE_ZNP` (`zrh-lite-znp`: more devices) |
+| Limits | `hub_core::resources::Resources::LITE`, `Resources::LITE_ZNP` (`zrh-lite-znp`: more devices), `Resources::LITE_EZSP` (`zrh-gw03`) |
 | Layout | the safeboot table `firmware/lite/partitions-safeboot.csv` (its updater in `factory`), `hub_core::layout::lite` (both images) |
 | Updater | `firmware/safeboot` for the classic ESP32 (`zrh-safeboot`, LAN8720 with the board profile's pins and the Wi-Fi station; [Updates](#updates)) |
 | Release assets (the web flasher installs the full image at 0x0 with an erase, after the backup it asks for; then Improv Serial's Wi-Fi setup) | per image: `<image>-<version>-full.bin` (the whole 4 MB, written at 0x0) and `<image>-<version>-app.bin` (`ota_0` at 0xF0000; also the update file); shared: `zrh-lite-<version>-bootloader.bin` (0x1000, app rollback), `zrh-lite-<version>-partitions.bin` (0x8000), `zrh-lite-<version>-otadata.bin` (0xE000: selects the hub), `zrh-safeboot-<version>-lite.bin` (the updater, 0x10000). CI artifact `lite-firmware`: the same files (`release-dryrun-lite/`), the ELFs and the size reports |
@@ -554,6 +567,25 @@ shared entity definitions (one copy per model, ~0.2 KB per entity of a
 catalog model) (no-psram.md, "What is missing"). Raising a cap then is a
 change of `LITE_MAX_DEVICES` / `LITE_ZNP_MAX_DEVICES` with a new
 measurement.
+
+`zrh-gw03` (EZSP, `Resources::LITE_EZSP`; [zb-gw03.md](zb-gw03.md)) by the
+same method, from `zrh-lite-znp`'s room. `tests/backend_heap.rs` with
+`HUB_HEAP_BACKENDS=ezsp` (the EZSP backend on its simulated EmberZNet 7.4
+NCP, a network up, 12 devices) measured on the host:
+
+| | EZSP | ZNP |
+|---|---:|---:|
+| The app with its backend at the start | 21 762 B | 21 107 B |
+| The backend's own heap at the start | 991 B | 395 B |
+| Per device, all of it | 4 544 B | 4 555 B |
+
+So EZSP takes 0.7 KB more at the start and the same per device. Its
+worker thread takes 1 KiB more stack: 13 KiB (`hub::LITE_EZSP_WORKER_STACK`,
+deepest path 7.7 KB, checked in CI) against the ZNP worker's 12 KiB. The
+room at peak is then ~93 KB on Ethernet: **34** catalog / 41 generic
+devices. On Wi-Fi it is ~71 KB, 25 / 31; the joining guard stops at about
+23. `max_devices` is held at `zrh-lite-znp`'s **33** until a ZB-GW03 is
+measured (`LITE_EZSP_MAX_DEVICES`).
 
 Not measured: Ethernet with a link (the proxy has no cable; estimated
 from `wifi off`), the HMG-01 Plus itself (its LAN8720 with the clock out

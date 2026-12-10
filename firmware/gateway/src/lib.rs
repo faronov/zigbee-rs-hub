@@ -51,14 +51,18 @@
 //! an image without `zrhp` always (`zrh-lite-znp`), else with the setting
 //! `ncp backend znp`.
 //!
+//! With `ezsp-backend` and without `ezsp` (`lite-ezsp`, `zrh-gw03`) the
+//! hub runs on the EZSP backend, also without asking the NCP.
+//!
 //! Cargo features pick the parts: `zrhp` ([`zrhp`]), `znp` ([`znp`]),
-//! `ezsp` ([`ezsp`], [`gecko`], [`ncp`]),
+//! `ezsp-backend` ([`ezsp`], [`gecko`]), `ezsp` (also [`ncp`]),
 //! `files` ([`files`], [`slots`]), `self-update` ([`update`]), `mqtt`,
 //! `hubdata` ([`hubdata`]), `safeboot` ([`safeboot`]: updates through the
 //! updater of the lite edition's safeboot table) and `ti-bsl` ([`bsl`]);
 //! the 16 MB gateways' images have the default set, the lite edition
-//! `lite` with `zrhp` (`zrh-lite`) or `lite-znp` (`lite` with `znp` and its
-//! device limit: `zrh-lite-znp`).
+//! `lite` with `zrhp` and `ti-bsl` (`zrh-lite`), `lite-znp` (`lite` with
+//! `znp`, `ti-bsl` and its device limit: `zrh-lite-znp`) or `lite-ezsp`
+//! (`lite` with `ezsp-backend` and its device limit: `zrh-gw03`).
 //!
 //! `restart bringup` boots once without the hub: the bring-up console
 //! with the MG24 probes ([`ezsp`], [`gecko`]). An image built for PSRAM
@@ -80,11 +84,11 @@ pub mod entropy;
 pub mod esp;
 #[cfg(esp32)]
 pub mod eth;
-#[cfg(feature = "ezsp")]
+#[cfg(feature = "ezsp-backend")]
 pub mod ezsp;
 #[cfg(feature = "files")]
 pub mod files;
-#[cfg(feature = "ezsp")]
+#[cfg(feature = "ezsp-backend")]
 pub mod gecko;
 pub mod hub;
 #[cfg(feature = "hubdata")]
@@ -123,8 +127,12 @@ pub fn protocol(kind: hub_coord::BackendKind) -> hub_core::profile::Protocol {
     }
 }
 
-#[cfg(not(any(feature = "zrhp", feature = "znp")))]
-compile_error!("the gateway firmware needs a coordinator backend: feature zrhp (also with ezsp) or znp");
+#[cfg(not(any(feature = "zrhp", feature = "znp", feature = "ezsp-backend")))]
+compile_error!("the gateway firmware needs a coordinator backend: feature zrhp (also with ezsp), znp or ezsp-backend");
+// Without `ezsp` (the MG24's backend detection) nothing chooses between
+// the EZSP backend and another one: `ezsp-backend` is the image's only.
+#[cfg(all(feature = "ezsp-backend", not(feature = "ezsp"), any(feature = "zrhp", feature = "znp")))]
+compile_error!("feature ezsp-backend without ezsp is the EZSP-only image (lite-ezsp): without zrhp or znp");
 // `Resources::LITE_ZNP` leaves no room for the ZRHP host core.
 #[cfg(all(feature = "lite-znp", feature = "zrhp"))]
 compile_error!("feature lite-znp is the ZNP-only lite image: without zrhp");

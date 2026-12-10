@@ -15,7 +15,8 @@
 //!
 //! The lite edition (features `lite`: no `ezsp`, `files`, `self-update`
 //! or `mqtt`) starts the ZRHP backend without asking the NCP (`ncp
-//! backend znp` with the feature `znp`), keeps its data on the `hubdata`
+//! backend znp` with the feature `znp`; the EZSP backend in the EZSP-only
+//! image, `lite-ezsp`), keeps its data on the `hubdata`
 //! partition ([`hubdata`](crate::hubdata); on the AVATTO GW90-TI's 16 MB
 //! table with the Zigbee OTA image store) and hands `firmware/*` to its
 //! updater on the safeboot table ([`safeboot`](crate::safeboot),
@@ -35,11 +36,11 @@ use hub_app::{App, AppConfig, Backend, SessionSink};
 use hub_link::{TcpConfig, TcpLink};
 use hub_coord::BackendKind;
 use hub_core::profile::{BoardProfile, Protocol};
-#[cfg(feature = "ezsp")]
+#[cfg(feature = "ezsp-backend")]
 use hub_ezsp::SystemClock;
-#[cfg(feature = "ezsp")]
+#[cfg(feature = "ezsp-backend")]
 use hub_ezsp::coord::{EzspOptions, LinkReport};
-#[cfg(feature = "ezsp")]
+#[cfg(feature = "ezsp-backend")]
 use hub_ezsp::host::DynTransport;
 #[cfg(feature = "zrhp")]
 use hub_ncp::lifecycle::{Hub, HubConfig, Rng};
@@ -58,8 +59,10 @@ use crate::update;
 #[cfg(feature = "zrhp")]
 use crate::zrhp;
 use crate::{platform, radio, settings, uart};
+#[cfg(feature = "ezsp-backend")]
+use crate::ezsp;
 #[cfg(feature = "ezsp")]
-use crate::{ezsp, ncp};
+use crate::ncp;
 #[cfg(feature = "files")]
 use crate::files;
 
@@ -71,7 +74,7 @@ static ZRHP: OnceLock<Hub> = OnceLock::new();
 #[cfg(feature = "mqtt")]
 static MQTT: OnceLock<hub_mqtt::MqttService> = OnceLock::new();
 /// What the EZSP worker reports of the link (`hub` on the console).
-#[cfg(feature = "ezsp")]
+#[cfg(feature = "ezsp-backend")]
 static LINK: OnceLock<Arc<Mutex<LinkReport>>> = OnceLock::new();
 
 /// Permit join of a short button press.
@@ -118,6 +121,12 @@ pub const START_STACK: usize = 12 * 1024;
 /// 4 KiB kept for the calls through trait objects: the UART, the reset
 /// line); the rest went to the application thread's.
 pub const ZNP_WORKER_STACK: usize = 12 * 1024;
+
+/// Stack of the EZSP backend's worker thread in the EZSP-only lite image
+/// (`lite-ezsp`; the backend's default, 16 KiB, elsewhere): its deepest
+/// path takes 7.7 KB (`tools/check-gateway-stacks.sh`, with 4 KiB kept for
+/// the calls through trait objects); the rest goes to the devices.
+pub const LITE_EZSP_WORKER_STACK: usize = 13 * 1024;
 
 /// Starts the application on a thread of its own and waits for it: not on
 /// the ESP-IDF main task, whose 8 KiB (`CONFIG_ESP_MAIN_TASK_STACK_SIZE`)
@@ -401,7 +410,14 @@ fn volatile_store(error: Option<&std::io::Error>) -> Store {
 fn local_backend(board: &BoardProfile) -> BackendKind {
     #[cfg(feature = "ezsp")]
     return ncp::boot_detect(board).backend;
-    #[cfg(not(feature = "ezsp"))]
+    // The EZSP-only image: its backend whatever the NCP runs (an EmberZNet
+    // too old for the host says so in its session's error).
+    #[cfg(all(feature = "ezsp-backend", not(feature = "ezsp")))]
+    {
+        let _ = board;
+        BackendKind::Ezsp
+    }
+    #[cfg(not(feature = "ezsp-backend"))]
     {
         let _ = board;
         let znp = cfg!(feature = "znp") && (cfg!(not(feature = "zrhp")) || settings::get("ncp_backend").as_deref() == Some("znp"));
@@ -456,8 +472,14 @@ fn start_local(board: &BoardProfile, kind: BackendKind, claim: uart::Claim, stor
             };
             Backend::znp(port, hub_znp::SystemClock::default(), opts, store)
         }
-        #[cfg(feature = "ezsp")]
+        #[cfg(feature = "ezsp-backend")]
         BackendKind::Ezsp => {
+            // The EZSP-only image asks nothing first (`ncp::boot_detect`
+            // resets the NCP in the others): out of a bootloader the radio
+            // may have sampled its entry line in at power-up (the ZB-GW03's
+            // PA00 on GPIO12, low at an ESP32 reset), into its firmware.
+            #[cfg(not(feature = "ezsp"))]
+            crate::lines::reset_to_app();
             let port = ezsp::BackendPort::from_claim(claim);
             let link = LINK.get_or_init(Arc::default).clone();
             // EmberZNet's rate, not another firmware's (`NcpUart::link`).
@@ -466,7 +488,9 @@ fn start_local(board: &BoardProfile, kind: BackendKind, claim: uart::Claim, stor
                 baud: line.baud,
                 flow_control: line.flow,
                 link: Some(link),
-                line: Some(Arc::new(ezsp::Mg24Line)),
+                line: Some(Arc::new(ezsp::ResetLine)),
+                #[cfg(not(feature = "ezsp"))]
+                worker_stack: LITE_EZSP_WORKER_STACK,
                 ..Default::default()
             };
             let port: DynTransport = Box::new(port);
@@ -723,7 +747,9 @@ fn backend_kind() -> Option<BackendKind> {
     return ncp::running();
     #[cfg(all(not(feature = "ezsp"), feature = "zrhp"))]
     return APP.get().map(|_| if ZRHP.get().is_some() { BackendKind::Zrhp } else { BackendKind::Znp });
-    #[cfg(not(any(feature = "ezsp", feature = "zrhp")))]
+    #[cfg(all(feature = "ezsp-backend", not(feature = "ezsp")))]
+    return APP.get().map(|_| BackendKind::Ezsp);
+    #[cfg(not(any(feature = "ezsp-backend", feature = "zrhp")))]
     APP.get().map(|_| BackendKind::Znp)
 }
 
@@ -752,14 +778,14 @@ fn zrhp_text() -> String {
 
 /// The EZSP link: sessions, the last start's phases, counters, and the
 /// configuration values that did not fit the NCP.
-#[cfg(not(feature = "ezsp"))]
+#[cfg(not(feature = "ezsp-backend"))]
 fn link_text() -> String {
     String::new()
 }
 
 /// The EZSP link: sessions, the last start's phases, counters, and the
 /// configuration values that did not fit the NCP.
-#[cfg(feature = "ezsp")]
+#[cfg(feature = "ezsp-backend")]
 fn link_text() -> String {
     let Some(r) = LINK.get().map(|l| l.lock().unwrap_or_else(|p| p.into_inner()).clone()) else {
         return String::new();

@@ -312,9 +312,10 @@ a confirmation: hold the pinhole button 3–10 s, until the blue LED blinks
 fast, then release it (or `setup confirm` on the console). The page then
 shows the hub's address and `http://zrh-sonoff-zbbridge-pr2-xxxx.local/`.
 Or set the Wi-Fi on the console directly: `wifi set <ssid> <password>`.
-The API token: `token` on the console, or **Get the token with the hub's
-button** on the web UI's token prompt and the pinhole button held 3–10 s
-(or `link confirm` on the console). Then the H2's firmware (above), then
+The API token: click **Get the token with the hub's button** on the web
+UI's token prompt and hold the pinhole button 3–10 s within a minute; the
+page takes the token by itself (from a browser on the hub's subnet; one on another VLAN gets `forbidden`). `token` on the console prints it too (or `link
+confirm` there answers the request). Then the H2's firmware (above), then
 form a network; a short press of the pinhole button opens joining for
 3 minutes, as the web UI's *Permit join*.
 

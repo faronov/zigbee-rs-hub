@@ -5,8 +5,8 @@ The notes are the release's section of CHANGELOG.md (`## X.Y.Z`; a
 pre-release X.Y.Z-rc.N uses its own section if there is one, else X.Y.Z's),
 then the install part generated from release-manifest.json: the asset table,
 the esptool commands, when the release has them, the SONOFF Dongle Max,
-the HMG-01 Plus (lite edition), Zigbee Bridge Pro, AVATTO GW90-TI and
-SONOFF ZBBridge-PR2 parts, and the Home Assistant
+the HMG-01 Plus (lite edition), Zigbee Bridge Pro, AVATTO GW90-TI,
+eWeLink ZB-GW03 and SONOFF ZBBridge-PR2 parts, and the Home Assistant
 integration to use with it. GitHub's
 generated list of merged pull requests follows them
 (`gh release create --generate-notes`).
@@ -71,10 +71,11 @@ def changelog_section(text: str, version: str) -> str | None:
     return None
 
 
-# Board ids of the release manifest (tools/release-images.py LITE, ZBBP, GW90, PR2, PR2_MATTER).
+# Board ids of the release manifest (tools/release-images.py LITE, ZBBP, GW90, GW03, PR2, PR2_MATTER).
 HMG01_IDS = ("hmg01-plus", "hmg01-plus-znp")
 ZBBP_ID = "zbbridge-pro"
 GW90_ID = "avatto-gw90"
+GW03_ID = "eachen-zb-gw03"
 PR2_ID = "sonoff-zbbridge-pr2"
 PR2_MATTER_ID = "sonoff-zbbridge-pr2-matter"
 
@@ -221,6 +222,25 @@ def install_notes(m: dict) -> list[str]:
                    + ", ".join(f"`{f['name']}` (0x{f['offset']:X})" for f in parts) + ".")
         out.append("```\n"
                    "esptool --chip esp32 -p <PORT> -b 460800 read-flash 0 ALL gw90-esp32-a.bin   # twice, compare; keep it private\n"
+                   "esptool --chip esp32 -p <PORT> erase-flash\n"
+                   f"esptool --chip esp32 -p <PORT> -b 460800 write-flash 0x0 {files['full']['name']}\n"
+                   "```")
+    for b in (b for b in m["boards"] if b["id"] == GW03_ID):
+        doc = f"https://github.com/{m['repository']}/blob/{m['tag']}/docs/zb-gw03.md"
+        files = b["files"]
+        parts = [files[r] for r in ("bootloader", "partition_table", "otadata", "safeboot", "app") if r in files]
+        out.append("\n## eWeLink ZB-GW03: the lite edition's EZSP image (untested on hardware)\n")
+        out.append(f"`{b['firmware']}` for the ZB-GW03 (EACHEN ZbBridge Pro Ethernet: ESP32-D0WDQ6-V3 without PSRAM, "
+                   "4 MB flash, LAN8720 Ethernet or Wi-Fi, an EFR32MG21 on the EZSP backend). **Untested on "
+                   "hardware**: no unit has run it yet. Listed by the web flasher without an install button: the "
+                   "board has no USB-serial chip, so it is installed with a 3.3 V USB-UART adapter on its debug "
+                   f"pads (GPIO0 held low at power-up), as [docs/zb-gw03.md]({doc}) describes, after a backup of "
+                   "the whole flash. The radio needs EmberZNet 7.4 or newer first (CoolKit's signed image, flashed "
+                   f"through Tasmota). Radio: {b['radio']}.\n")
+        out.append(f"Full flash image (0x0, after erase-flash): `{files['full']['name']}`; or the parts: "
+                   + ", ".join(f"`{f['name']}` (0x{f['offset']:X})" for f in parts) + ".")
+        out.append("```\n"
+                   "esptool --chip esp32 -p <PORT> -b 460800 read-flash 0 0x400000 gw03-esp32-a.bin   # twice, compare; keep it private\n"
                    "esptool --chip esp32 -p <PORT> erase-flash\n"
                    f"esptool --chip esp32 -p <PORT> -b 460800 write-flash 0x0 {files['full']['name']}\n"
                    "```")

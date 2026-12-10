@@ -1,0 +1,42 @@
+#:schema ../schema/image.schema.json
+# zrh-gw03: the lite edition's EZSP image for the eWeLink ZB-GW03 (4 MB
+# classic ESP32 without PSRAM, CoolKit SM-011 EFR32MG21 with an EmberZNet
+# NCP), the EZSP backend alone, on the lite safeboot table with its own
+# bootloader (40 MHz flash in its header) and its own updater
+# (firmware/safeboot with board-gw03). docs/zb-gw03.md.
+#
+# tools/release-images.py's GW03 table holds the same values until it reads
+# boards/generated/images.json (RFC 0001, PR 6); tools/test_release_images.py
+# checks that both agree.
+schema = 1
+id = "eachen-zb-gw03"
+firmware = "zrh-gw03"
+board = "eachen-zb-gw03"
+edition = "lite"
+title = "eWeLink ZB-GW03 (EACHEN ZbBridge Pro Ethernet, 4 MB ESP32, EFR32MG21): zigbee-rs hub lite edition on EmberZNet (untested on hardware)"
+radio = "an EmberZNet NCP 7.4 or newer (EZSP 13 or newer) on the SM-011's EFR32MG21: its Gecko bootloader takes CoolKit's signed and encrypted images only, such as ncp-uart-sw-7.4.5.0_115200.ota from xsp1989/zigbeeFirmware (ZigbeeBridge_SM-011-signed/EZSP), flashed through Tasmota before this install (docs/zb-gw03.md); EmberZNet 6.x (EZSP 8, Tasmota's ncp-uart-sw_6.7.8) is refused"
+features = ["lite", "ezsp"]
+experimental = true
+hardware_status = "untested: no unit has run the hub; pins from Tasmota's template and a unit's Tasmota settings"
+web_install = false
+usb_erase = false
+
+[build]
+crate = "firmware/gw03"
+target_dir = "target-gw03"
+sdkconfig = [
+  "firmware/gateway/sdkconfig.defaults",
+  "firmware/gateway/sdkconfig.no-psram",
+  "firmware/lite/sdkconfig.defaults",
+  "firmware/gw03/sdkconfig.defaults",
+]
+csv = "firmware/lite/partitions-safeboot.csv"
+app_partition = "app"
+
+[updater]
+crate = "firmware/safeboot"
+build = "safeboot-gw03"
+features = ["board-gw03"]
+target_dir = "target-safeboot-gw03"
+partition = "safeboot"
+suffix = "gw03"

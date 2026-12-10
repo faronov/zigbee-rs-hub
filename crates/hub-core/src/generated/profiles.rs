@@ -78,6 +78,44 @@ pub const DONGLE_M: BoardProfile = BoardProfile {
     untested: false,
 };
 
+/// eWeLink ZB-GW03: `boards/boards/eachen/zb-gw03.toml` (untested).
+pub const ZB_GW03: BoardProfile = BoardProfile {
+    id: "eachen-zb-gw03",
+    name: "eWeLink ZB-GW03 (untested)",
+    host: HostChip::Esp32,
+    ncp: NcpChip::Efr32Mg21,
+    uart: NcpUart {
+        port: 1,
+        tx: 2,
+        rx: 4,
+        rts: None,
+        cts: None,
+        line: LineSpec { baud: 115200, flow: false },
+        fallback: None,
+        boost: None,
+        protocol: Protocol::Ezsp,
+        other: None,
+    },
+    control: NcpControl { reset: Some(Output::low(13)), reset_ms: 100, loader: NcpLoader::GeckoUart { boot: Output::low(12), baud: 115200, setup_ms: 100, release_ms: 500 } },
+    ethernet: Ethernet::Rmii {
+        phy: Phy::Lan8720,
+        mdc: 23,
+        mdio: 18,
+        clock: RmiiClock::OutGpio17,
+        power: Some(Output::high(16)),
+        reset: None,
+        phy_addr: 1,
+    },
+    led: Led::Single { led: Output::low(14) },
+    button: Some(Input { gpio: 34, active_low: true, pull_up: false }),
+    console: Console::Uart0,
+    memory: Memory { flash: 4 * MIB, psram: 0, psram_pins: None, layout: FlashLayout::Lite4 },
+    pta: Pta::NONE,
+    uart_mux: None,
+    buzzer: None,
+    untested: true,
+};
+
 /// HamGeek HMG-01 Plus: `boards/boards/hamgeek/hmg01-plus.toml` (untested).
 pub const HMG01_PLUS: BoardProfile = BoardProfile {
     id: "hmg01-plus",

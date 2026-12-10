@@ -181,6 +181,18 @@
       "recovery": "The way back to the stock firmware is the full-flash backup made before the install (esptool write-flash 0x0, docs/avatto-gw90.md); the stock firmware is open source, nothing on the ESP32 side is factory data."
     },
     {
+      "boards": ["eachen-zb-gw03"],
+      "backends": {
+        "ezsp": {
+          "radio": "an EmberZNet NCP 7.4 or newer (EZSP 13 or newer, ncp-uart-sw with XON/XOFF at 115200) on the SM-011's EFR32MG21: CoolKit's signed and encrypted images only (its Gecko bootloader), such as ncp-uart-sw-7.4.5.0_115200.ota, flashed through Tasmota",
+          "level": "built",
+          "evidence": "new, untested: no unit has run it; pins from Tasmota's template and a unit's Tasmota 9.5.0.8 settings",
+          "source": "docs/zb-gw03.md"
+        }
+      },
+      "recovery": "No USB bridge on the board: USB recovery needs a serial adapter on the ESP32's debug pads; the way back is the full-flash backup made before the install (Tasmota or the stock firmware, esptool write-flash 0x0, docs/zb-gw03.md)."
+    },
+    {
       "boards": ["sonoff-zbbridge-pr2"],
       "backends": {
         "zrhp": {

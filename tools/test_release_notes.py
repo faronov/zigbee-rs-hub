@@ -153,6 +153,26 @@ class NotesTests(unittest.TestCase):
             else:
                 self.assertNotIn("## HamGeek HMG-01 Plus", text)
 
+    def test_the_gw03_gets_its_own_part_with_its_radio_prerequisite(self):
+        gw03 = {"id": "eachen-zb-gw03", "firmware": "zrh-gw03", "edition": "lite", "web_install": False,
+                "radio": "EmberZNet 7.4 or newer (EZSP 13)", "files": {
+                    "full": entry("zrh-gw03-0.6.0-full.bin", 0), "app": entry("zrh-gw03-0.6.0-app.bin", 0xF0000),
+                    "bootloader": entry("zrh-gw03-0.6.0-bootloader.bin", 0x1000),
+                    "partition_table": entry("zrh-gw03-0.6.0-partitions.bin", 0x8000),
+                    "otadata": entry("zrh-gw03-0.6.0-otadata.bin", 0xE000),
+                    "safeboot": entry("zrh-safeboot-0.1.2-gw03.bin", 0x10000)}}
+        text = release_notes.notes({**MANIFEST, "boards": MANIFEST["boards"] + [gw03]}, CHANGELOG, require=True)
+        part = text[text.index("## eWeLink ZB-GW03"):]
+        part = part[:part.find("\n`tbr-bridge")]
+        self.assertIn("untested on hardware", part.splitlines()[0])
+        for name in ("docs/zb-gw03.md", "EmberZNet 7.4", "debug pads", "zrh-gw03-0.6.0-bootloader.bin` (0x1000)",
+                     "zrh-safeboot-0.1.2-gw03.bin` (0x10000)", "zrh-gw03-0.6.0-app.bin` (0xF0000)",
+                     "read-flash 0 0x400000 gw03-esp32-a.bin", "write-flash 0x0 zrh-gw03-0.6.0-full.bin"):
+            self.assertIn(name, part)
+        # Neither in the S3 table nor in the HMG-01 Plus's part.
+        self.assertNotIn("zrh-gw03", text[:text.index("## eWeLink ZB-GW03")])
+        self.assertNotIn("## HamGeek HMG-01 Plus", text)
+
     def test_the_gw90_gets_its_own_part_with_its_16_mb_files(self):
         hmg = {"id": "hmg01-plus-znp", "firmware": "zrh-lite-znp", "edition": "lite", "radio": "z-stack", "files": {
             "full": entry("zrh-lite-znp-0.5.0-full.bin", 0), "app": entry("zrh-lite-znp-0.5.0-app.bin", 0xF0000),

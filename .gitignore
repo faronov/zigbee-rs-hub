@@ -27,6 +27,9 @@ __pycache__/
 # The AVATTO GW90-TI's build and its updater (hub-release.yml, tools/release-images.py --gw90)
 /target-gw90
 /target-safeboot-gw90
+# The eWeLink ZB-GW03's build and its updater (hub-release.yml, tools/release-images.py --gw03)
+/target-gw03
+/target-safeboot-gw03
 # The SONOFF ZBBridge-PR2's build and its updater (hub-release.yml, tools/release-images.py --pr2)
 /target-pr2
 /target-safeboot-pr2

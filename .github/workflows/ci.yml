@@ -211,6 +211,9 @@ jobs:
       - run: cargo test -p hub-app --no-default-features --features ezsp
       # The Dongle-M image's app: EZSP, the advanced console, the OTA store, the health extras, the full catalog.
       - run: cargo test -p hub-app --no-default-features --features ezsp,advanced,ota-store,health-extras,catalog-full
+      # zrh-gw03's app (eWeLink ZB-GW03, the lite edition's EZSP image): EZSP, streamed OTA, the health
+      # extras, the devices' interview knowledge from their records (no PSRAM).
+      - run: cargo test -p hub-app --no-default-features --features ezsp,ota,cold-data,health-extras
       - name: hub-app with EZSP only links no hub-ncp or zigbee-zrhp
         run: |
           deps=$(cargo tree -p hub-app --no-default-features --features ezsp -e normal --prefix none)
@@ -1302,6 +1305,113 @@ jobs:
             target/release-dryrun-gw90/
             target/zrh-gw90-size.txt
             target/zrh-gw90.elf
+
+  gw03:
+    name: zrh-gw03 and its updater (the lite edition's EZSP image, 4 MB classic ESP32 without PSRAM; eWeLink ZB-GW03, untested board profile)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/xtensa-toolchain
+        with:
+          default: true
+          version: "1.97.0.0"
+      - name: Restore ESP-IDF and its tools
+        uses: ./.github/actions/esp-idf-cache
+        with:
+          mode: restore
+      - name: Restore crate sources (saved by the tbr-bridge + tbr-hub job)
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
+      # No PSRAM: every atomic is in internal RAM, where S32C1I is atomic (as zrh-lite).
+      - name: Rust atomics keep S32C1I (no PSRAM)
+        run: |
+          if grep -q 'target-feature=-s32c1i' firmware/gw03/.cargo/config.toml; then echo "-s32c1i needs PSRAM's __atomic_* functions"; exit 1; fi
+      - name: Build zrh-gw03
+        working-directory: firmware/gw03
+        run: ../../tools/ci-retry-download.sh cargo build --release
+      # firmware/safeboot for xtensa-esp32-espidf with the feature board-gw03: its LAN8720's address and power
+      # line, zrh-gw03- images for 4 MB only, kept in target-safeboot-gw03/ (release-images.py reads it there).
+      - name: Build its updater (zrh-safeboot for the ZB-GW03, the lite table's factory slot)
+        run: tools/ci-retry-download.sh tools/build-hub-firmware.sh --layout safeboot-gw03
+      # The EZSP worker's stack is hub::LITE_EZSP_WORKER_STACK in the lite profile.
+      - name: Stacks (the main task, the hub's start thread with the EZSP coordinator's start, the app thread, the EZSP worker, the network thread, the HTTP server)
+        run: tools/check-gateway-stacks.sh "$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)" target/xtensa-esp32-espidf/release/zrh-gw03 lite
+      # The lite settings (no PSRAM, no TLS, 4 MB, a bootloader with app rollback); the EZSP backend alone (no
+      # ZRHP host core, no ZNP, no MG24 tools or files region, no TI ROM loader), no MQTT or remote radio; the
+      # app image (DIO 40 MHz, 4 MB) within the 2 880 KiB app slot with at least 128 KiB left, the updater
+      # within its 896 KiB factory slot (size gates); size by owner.
+      - name: Check and size zrh-gw03 and its updater
+        run: |
+          pip install --quiet "esptool>=5,<6"
+          cfg="$(ls -t target/xtensa-esp32-espidf/release/build/esp-idf-sys-*/out/sdkconfig | head -1)"
+          grep -q 'CONFIG_APP_PROJECT_VER="zrh-gw03-' "$cfg"
+          python3 -c 'import importlib.util,sys; s=importlib.util.spec_from_file_location("r","tools/release-images.py"); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); m.check_lite_sdkconfig(open(sys.argv[1]).read())' "$cfg"
+          if (cd firmware/gw03 && cargo tree -e features -i hub-app) | grep -q 'hub-app feature "json-migration"'; then
+            echo "json-migration in firmware/gw03"; exit 1
+          fi
+          nm="$(find .embuild/espressif/tools -name xtensa-esp32-elf-nm -type f | head -1)"
+          tools="$(dirname "$nm")"
+          elf=target/xtensa-esp32-espidf/release/zrh-gw03
+          syms=$("$nm" -C "$elf")
+          for s in mbedtls_ssl_handshake esp_mqtt_client_init esp_psram_init 'hub_mqtt::' 'hub_link::' 'hub_ncp::' 'zigbee_zrhp::' \
+                   'hub_znp::' 'zrh_gateway::ncp::' 'zrh_gateway::files::' 'zrh_gateway::bsl::' 'zrh_gateway::tiflash::'; do
+            if grep -q "$s" <<<"$syms"; then echo "$s linked into zrh-gw03"; exit 1; fi
+          done
+          for s in 'hub_ezsp::' 'EzspCoordinator as hub_coord::coord::Coordinator'; do
+            grep -q "$s" <<<"$syms" || { echo "zrh-gw03 has no $s"; exit 1; }
+          done
+          tools/make-partition-table.sh firmware/lite/partitions-safeboot.csv target/partitions-gw03.bin 4MB
+          CHIP=esp32 FLASH_SIZE=4MB FLASH_FREQ=40m MAX_APP_BYTES=2949120 tools/make-app-image.sh release target/zrh-gw03-app.bin zrh-gw03
+          esptool --chip esp32 image-info target/zrh-gw03-app.bin | grep -q "App version: zrh-gw03-[0-9]"
+          app=$(stat -c %s target/zrh-gw03-app.bin)
+          if [ $((2949120 - app)) -lt 131072 ]; then echo "zrh-gw03: $app B leaves less than 128 KiB of the 2 880 KiB slot"; exit 1; fi
+          TARGET_DIR=target-safeboot-gw03 CHIP=esp32 FLASH_SIZE=4MB FLASH_FREQ=40m MAX_APP_BYTES=917504 tools/make-app-image.sh release target/zrh-safeboot-gw03.bin zrh-safeboot
+          PATH="$tools:$PATH" NM=xtensa-esp32-elf-nm CPPFILT=xtensa-esp32-elf-c++filt \
+            python3 tools/size-report.py --top 60 "$elf" > target/zrh-gw03-size.txt
+          "$tools/xtensa-esp32-elf-size" -A "$elf" > target/zrh-gw03-sections.txt
+          cp "$elf" target/zrh-gw03.elf
+          sec() { awk -v s="$1" '$1==s {print $2}' target/zrh-gw03-sections.txt; }
+          sb=$(stat -c %s target/zrh-safeboot-gw03.bin)
+          {
+            echo "### zrh-gw03 (eWeLink ZB-GW03)"
+            echo
+            echo "| Bytes | zrh-gw03 |"
+            echo "|---|---:|"
+            echo "| App image | $app |"
+            echo "| Left in the 2 880 KiB slot | $((2949120 - app)) |"
+            echo "| Static internal DRAM (.dram0.data + .bss) | $(( $(sec .dram0.data) + $(sec .dram0.bss) )) |"
+            echo "| IRAM (.iram0.text) | $(sec .iram0.text) |"
+            echo "| Its updater (zrh-safeboot, board-gw03) | $sb ($((917504 - sb)) left in 896 KiB) |"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "== zrh-gw03: size by owner (top 60)"; cat target/zrh-gw03-size.txt
+          grep -E "^\.(iram0\.text|dram0\.(data|bss)|flash\.(text|rodata)) " target/zrh-gw03-sections.txt
+      # hub-release.yml's assembly: the full flash image (its own bootloader, the lite table, otadata, its
+      # updater, the app; padded to 4 MB), the parts, its manifest entry (listed with manual steps, gated as
+      # untested).
+      - name: Release images of the eWeLink ZB-GW03 (dry run)
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' firmware/hub/Cargo.toml | head -1)
+          python3 tools/release-images.py --version "$version" --tag "hub-v$version" --commit "$GITHUB_SHA" --boards gw03 --gw03-target target --out target/release-dryrun-gw03
+          # The same assembly from boards/generated/images.json's tables (RFC 0001 PR 6): byte for byte.
+          python3 tools/release-images.py --tables images --version "$version" --tag "hub-v$version" --commit "$GITHUB_SHA" --boards gw03 --gw03-target target --out target/release-dryrun-gw03-tables --date "$(jq -r .date target/release-dryrun-gw03/release-manifest.json)"
+          diff target/release-dryrun-gw03/release-manifest.json target/release-dryrun-gw03-tables/release-manifest.json
+          diff target/release-dryrun-gw03/SHA256SUMS target/release-dryrun-gw03-tables/SHA256SUMS
+          rm -r target/release-dryrun-gw03-tables
+          ls -l target/release-dryrun-gw03
+          jq -e '.boards[0] | .id == "eachen-zb-gw03" and .web_install == false and .experimental == true and .hardware_tested == false and .flash == ["full"] and .files.full.size == 4194304 and .layout == "safeboot-lite-4mb"' target/release-dryrun-gw03/release-manifest.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gw03-firmware
+          path: |
+            target/release-dryrun-gw03/
+            target/zrh-gw03-size.txt
+            target/zrh-gw03.elf
 
   pr2:
     name: zrh-pr2 and its updater (tbr-hub for the SONOFF ZBBridge-PR2's ESP32-S3, 16 MB, octal PSRAM, on the 16 MB safeboot table)

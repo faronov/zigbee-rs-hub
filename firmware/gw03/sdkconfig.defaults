@@ -1,0 +1,8 @@
+# zigbee-rs-hub for the eWeLink ZB-GW03 (docs/zb-gw03.md): the lite
+# edition's EZSP image. zrh-lite's settings (firmware/lite/sdkconfig.defaults,
+# applied before this file: 4 MB, DIO 40 MHz, app rollback, no TLS, the
+# setup access point, LAN8720 on the EMAC with the clock out on GPIO17),
+# its partition tables (firmware/lite/partitions*.csv) and bootloader;
+# only the image's name differs. The console is UART0 on the board's debug
+# pads (no USB bridge).
+CONFIG_APP_PROJECT_VER="zrh-gw03-0.6.0"

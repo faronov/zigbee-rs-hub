@@ -33,7 +33,11 @@ name: Hub release
 # with an erase, docs/avatto-gw90.md): zrh-gw90's full flash image (padded
 # to 16 MB), app, bootloader, partition table and otadata
 # (zrh-gw90-<version>-*, built into target-gw90/) and its updater
-# (zrh-safeboot-<version>-gw90.bin); for the SONOFF ZBBridge-PR2 (tbr-hub
+# (zrh-safeboot-<version>-gw90.bin); for the eWeLink ZB-GW03 (the lite
+# edition's EZSP image, untested on hardware, listed with manual steps,
+# docs/zb-gw03.md): zrh-gw03's full flash image, app, bootloader, partition
+# table and otadata (zrh-gw03-<version>-*, built into target-gw03/) and its
+# updater (zrh-safeboot-<version>-gw03.bin); for the SONOFF ZBBridge-PR2 (tbr-hub
 # built for its ESP32-S3, feature board-pr2, on the 16 MB safeboot table,
 # installed by the web flasher with an erase, docs/sonoff-zbbridge-pr2.md):
 # zrh-pr2's full flash image (padded to 16 MB), app, bootloader, partition
@@ -374,6 +378,16 @@ jobs:
                   set -euo pipefail
                   (cd firmware/gw90 && CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target-gw90" ../../tools/ci-retry-download.sh cargo build --release --locked)
                   tools/ci-retry-download.sh tools/build-hub-firmware.sh --layout safeboot-gw90 --locked
+            # The eWeLink ZB-GW03 (untested on hardware): the lite edition's EZSP image, in target-gw03/ (another
+            # sdkconfig), and its updater (feature board-gw03), built in target-safeboot/ and stashed in
+            # target-safeboot-gw03/; the next step builds the lite updater again last.
+            - name: Build zrh-gw03 and its updater (eWeLink ZB-GW03, 4 MB classic ESP32 without PSRAM)
+              env:
+                  SOURCE_DATE_EPOCH: ${{ steps.meta.outputs.epoch }}
+              run: |
+                  set -euo pipefail
+                  (cd firmware/gw03 && CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target-gw03" ../../tools/ci-retry-download.sh cargo build --release --locked)
+                  tools/ci-retry-download.sh tools/build-hub-firmware.sh --layout safeboot-gw03 --locked
             # The SONOFF Zigbee Bridge Pro (untested on hardware): the lite edition's ZNP image with PSRAM
             # support, in target-zbbp/ (another sdkconfig), and its updater (Wi-Fi only, feature
             # board-zbbp), built in target-safeboot/ and stashed in target-safeboot-zbbp/; the lite
@@ -452,7 +466,7 @@ jobs:
                   [ "${{ steps.meta.outputs.signed }}" = true ] || unsigned=(--unsigned)
                   python3 tools/release-images.py --version "${{ steps.meta.outputs.version }}" --tag "${{ steps.meta.outputs.tag }}" \
                     --commit "$GITHUB_SHA" --date "${{ steps.meta.outputs.date }}" --toolchain "$toolchain" \
-                    --boards "${{ steps.meta.outputs.boards }}" --lite --zbbp --gw90 --pr2 --pr2-matter --elf-archive "${unsigned[@]}" --out dist
+                    --boards "${{ steps.meta.outputs.boards }}" --lite --zbbp --gw90 --gw03 --pr2 --pr2-matter --elf-archive "${unsigned[@]}" --out dist
                   ls -l dist
             # What ran for this commit (the ZRHP version-skew check, the last
             # nightly fuzz status: clean, crashed or did not run), and the

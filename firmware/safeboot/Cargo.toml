@@ -38,6 +38,10 @@ board-zbbp = []
 # HMG-01 Plus's wiring, src/board/lite.rs with that board's profile, image
 # name and flash size).
 board-gw90 = []
+# The classic ESP32 build for the eWeLink ZB-GW03 (`zrh-gw03`, 4 MB:
+# src/board/lite.rs with that board's profile, its LAN8720 at address 1
+# powered by GPIO16, and image name).
+board-gw03 = []
 # The ESP32-S3 build for the SONOFF Zigbee Bridge Pro Gen2 (`zrh-pr2`, 16 MB,
 # octal PSRAM: src/board/s3.rs with that board's image family and board id;
 # tools/build-hub-firmware.sh --layout safeboot-pr2).

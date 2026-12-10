@@ -292,9 +292,10 @@ minutes later; the console prints the address too. The access point is
 open: the Wi-Fi password crosses it unencrypted, so do it close to the
 hub and briefly. The API token is never shown there.
 
-Open `http://<address>/` and enter the token: the console's `token`, or
-**Get the token with the hub's button** on that page (hold the button
-3–10 s within a minute). Then form a network
+Open `http://<address>/` and get the API token with the hub's button:
+click **Get the token with the hub's button** on the token prompt and hold
+the button 3–10 s within a minute; the page takes the token by itself
+(from a browser on the hub's subnet; one on another VLAN gets `forbidden`). The console's `token` prints it too. Then form a network
 (Settings › Zigbee network) or import the old one (Settings › Migration),
 and add the hub to Home Assistant (the zigbee-rs-hub integration, same
 address and token). With `zrh-lite-znp` the network Z-Stack already has

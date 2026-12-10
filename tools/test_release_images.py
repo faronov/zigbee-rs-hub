@@ -475,6 +475,13 @@ class ImagesJsonTests(unittest.TestCase):
                                       "build": m.build_lite_safeboot},
                                m.lite_entry(spec, "0.5.0", f("full.bin", 0), self.safeboot_parts(li),
                                             f("app.bin", li["app_offset"]), "0.1.0"))
+        g3 = i["eachen-zb-gw03"]
+        out["eachen-zb-gw03"] = (m.GW03, {"target_dir": m.GW03_TARGET, "updater_target": m.GW03_SAFEBOOT_TARGET,
+                                          "csv": m.LITE_CSV, "app_partition": m.LITE_APP_PARTITION, "header": m.LITE_HEADER,
+                                          "hardware_status": m.GW03_HARDWARE_STATUS, "min_rev_full": 0,
+                                          "build": m.build_gw03},
+                                 m.gw03_entry("0.5.0", f("full.bin", 0), self.safeboot_parts(g3),
+                                              f("app.bin", g3["app_offset"]), "0.1.0"))
         zb = i["zbbridge-pro"]
         out["zbbridge-pro"] = (m.ZBBP, {"target_dir": m.ZBBP_TARGET, "updater_target": m.ZBBP_SAFEBOOT_TARGET,
                                         "csv": m.LITE_CSV, "app_partition": m.LITE_APP_PARTITION, "header": m.LITE_HEADER,
@@ -695,6 +702,41 @@ class TablesTests(unittest.TestCase):
         self.assertTrue(all(o.returncode == 0 for o in outs), [o.stderr for o in outs])
         self.assertEqual(len({o.stdout for o in outs}), 1)
         self.assertNotEqual(run("--tables", "bogus", "--list-elfs").returncode, 0)
+
+
+class Gw03ImageTests(unittest.TestCase):
+    def test_entry_is_listed_with_manual_steps_and_gated_as_untested(self):
+        parts = release_images.partitions(release_images.ROOT / release_images.LITE_CSV)
+        app_off, _ = parts[release_images.LITE_APP_PARTITION]
+        f = lambda name, off, size=4096: {"name": name, "size": size, "sha256": "0" * 64, "offset": off}
+        files = {"bootloader": f("zrh-gw03-0.6.0-bootloader.bin", 0x1000, 26_000),
+                 "partition_table": f("zrh-gw03-0.6.0-partitions.bin", 0x8000, 3072),
+                 "otadata": f("zrh-gw03-0.6.0-otadata.bin", 0xE000, 0x2000),
+                 "safeboot": f("zrh-safeboot-0.1.2-gw03.bin", 0x10000, 870_000)}
+        e = release_images.gw03_entry("0.6.0", f("zrh-gw03-0.6.0-full.bin", 0, 4 << 20), files,
+                                      f("zrh-gw03-0.6.0-app.bin", app_off, 2_780_000), "0.1.2")
+        self.assertEqual((e["id"], e["firmware"], e["app_version"]), ("eachen-zb-gw03", "zrh-gw03", "zrh-gw03-0.6.0"))
+        self.assertEqual((e["edition"], e["layout"], e["psram"], e["flash_size"]), ("lite", "safeboot-lite-4mb", None, "4MB"))
+        self.assertEqual(e["features"], ["lite", "ezsp"])
+        self.assertIn("untested", e["hardware_status"])
+        self.assertIs(e["experimental"], True)
+        self.assertIs(e["hardware_tested"], False)
+        # No USB bridge: listed with its steps, never installed by the page.
+        self.assertIs(e["web_install"], False)
+        self.assertNotIn("usb_erase", e)
+        self.assertNotIn("improv", e)
+        self.assertEqual(e["flash"], ["full"])
+        steps = " ".join(e["install_steps"])
+        for want in ("GPIO0", "read-flash 0 0x400000 gw03-esp32-a.bin", "-b.bin", "cmp", "erase-flash",
+                     "write-flash 0x0 zrh-gw03-0.6.0-full.bin",
+                     "0x10000 zrh-safeboot-0.1.2-gw03.bin 0xF0000 zrh-gw03-0.6.0-app.bin",
+                     "ncp-uart-sw-7.4.5.0_115200.ota", "EZSP 8", "pinhole button", "docs/zb-gw03.md"):
+            self.assertIn(want, steps)
+        self.assertIn("EZSP 13", e["radio"])
+
+    def test_its_bootloader_comes_from_its_own_lite_build(self):
+        with self.assertRaises(release_images.ReleaseError):
+            release_images.gw03_bootloader("target-does-not-exist")
 
 
 class Pr2ImageTests(unittest.TestCase):
