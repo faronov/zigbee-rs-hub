@@ -562,6 +562,11 @@ jobs:
         run: |
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' firmware/hub/Cargo.toml | head -1)
           python3 tools/release-images.py --version "$version" --tag "hub-v$version" --commit "$GITHUB_SHA" --boards tbr --out target/release-dryrun
+          # The same assembly from boards/generated/images.json's tables (RFC 0001 PR 6): byte for byte.
+          python3 tools/release-images.py --tables images --version "$version" --tag "hub-v$version" --commit "$GITHUB_SHA" --boards tbr --out target/release-dryrun-tables --date "$(jq -r .date target/release-dryrun/release-manifest.json)"
+          diff target/release-dryrun/release-manifest.json target/release-dryrun-tables/release-manifest.json
+          diff target/release-dryrun/SHA256SUMS target/release-dryrun-tables/SHA256SUMS
+          rm -r target/release-dryrun-tables
       - uses: actions/upload-artifact@v4
         with:
           name: firmware
@@ -808,6 +813,11 @@ jobs:
         run: |
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' firmware/hub/Cargo.toml | head -1)
           python3 tools/release-images.py --version "$version" --tag "hub-v$version" --commit "$GITHUB_SHA" --boards donglem --out target/release-dryrun
+          # The same assembly from boards/generated/images.json's tables (RFC 0001 PR 6): byte for byte.
+          python3 tools/release-images.py --tables images --version "$version" --tag "hub-v$version" --commit "$GITHUB_SHA" --boards donglem --out target/release-dryrun-tables --date "$(jq -r .date target/release-dryrun/release-manifest.json)"
+          diff target/release-dryrun/release-manifest.json target/release-dryrun-tables/release-manifest.json
+          diff target/release-dryrun/SHA256SUMS target/release-dryrun-tables/SHA256SUMS
+          rm -r target/release-dryrun-tables
       - name: Static RAM (internal DRAM/IRAM)
         run: |
           size="$(find .embuild/espressif/tools -name xtensa-esp32-elf-size -type f | head -1)"
@@ -1017,6 +1027,11 @@ jobs:
         run: |
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' firmware/hub/Cargo.toml | head -1)
           python3 tools/release-images.py --version "$version" --tag "hub-v$version" --commit "$GITHUB_SHA" --boards lite --lite-target target --out target/release-dryrun-lite
+          # The same assembly from boards/generated/images.json's tables (RFC 0001 PR 6): byte for byte.
+          python3 tools/release-images.py --tables images --version "$version" --tag "hub-v$version" --commit "$GITHUB_SHA" --boards lite --lite-target target --out target/release-dryrun-lite-tables --date "$(jq -r .date target/release-dryrun-lite/release-manifest.json)"
+          diff target/release-dryrun-lite/release-manifest.json target/release-dryrun-lite-tables/release-manifest.json
+          diff target/release-dryrun-lite/SHA256SUMS target/release-dryrun-lite-tables/SHA256SUMS
+          rm -r target/release-dryrun-lite-tables
           ls -l target/release-dryrun-lite
       - name: zrh-lite (ZRHP) and zrh-lite-znp (ZNP) side by side
         run: |
@@ -1154,6 +1169,11 @@ jobs:
         run: |
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' firmware/hub/Cargo.toml | head -1)
           python3 tools/release-images.py --version "$version" --tag "hub-v$version" --commit "$GITHUB_SHA" --boards zbbp --zbbp-target target --out target/release-dryrun-zbbp
+          # The same assembly from boards/generated/images.json's tables (RFC 0001 PR 6): byte for byte.
+          python3 tools/release-images.py --tables images --version "$version" --tag "hub-v$version" --commit "$GITHUB_SHA" --boards zbbp --zbbp-target target --out target/release-dryrun-zbbp-tables --date "$(jq -r .date target/release-dryrun-zbbp/release-manifest.json)"
+          diff target/release-dryrun-zbbp/release-manifest.json target/release-dryrun-zbbp-tables/release-manifest.json
+          diff target/release-dryrun-zbbp/SHA256SUMS target/release-dryrun-zbbp-tables/SHA256SUMS
+          rm -r target/release-dryrun-zbbp-tables
           ls -l target/release-dryrun-zbbp
           jq -e '.boards[0] | .id == "zbbridge-pro" and .web_install == false and (has("usb_erase") | not)' target/release-dryrun-zbbp/release-manifest.json
       - uses: actions/upload-artifact@v4
@@ -1268,6 +1288,11 @@ jobs:
         run: |
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' firmware/hub/Cargo.toml | head -1)
           python3 tools/release-images.py --version "$version" --tag "hub-v$version" --commit "$GITHUB_SHA" --boards gw90 --gw90-target target --out target/release-dryrun-gw90
+          # The same assembly from boards/generated/images.json's tables (RFC 0001 PR 6): byte for byte.
+          python3 tools/release-images.py --tables images --version "$version" --tag "hub-v$version" --commit "$GITHUB_SHA" --boards gw90 --gw90-target target --out target/release-dryrun-gw90-tables --date "$(jq -r .date target/release-dryrun-gw90/release-manifest.json)"
+          diff target/release-dryrun-gw90/release-manifest.json target/release-dryrun-gw90-tables/release-manifest.json
+          diff target/release-dryrun-gw90/SHA256SUMS target/release-dryrun-gw90-tables/SHA256SUMS
+          rm -r target/release-dryrun-gw90-tables
           ls -l target/release-dryrun-gw90
           jq -e '.boards[0] | .id == "avatto-gw90" and .web_install == true and .usb_erase == true and .flash == ["full"] and .files.full.size == 16777216 and .layout == "safeboot-16mb"' target/release-dryrun-gw90/release-manifest.json
       - uses: actions/upload-artifact@v4
@@ -1392,6 +1417,11 @@ jobs:
         run: |
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' firmware/hub/Cargo.toml | head -1)
           python3 tools/release-images.py --version "$version" --tag "hub-v$version" --commit "$GITHUB_SHA" --boards pr2 --pr2-matter --out target/release-dryrun-pr2
+          # The same assembly from boards/generated/images.json's tables (RFC 0001 PR 6): byte for byte.
+          python3 tools/release-images.py --tables images --version "$version" --tag "hub-v$version" --commit "$GITHUB_SHA" --boards pr2 --pr2-matter --out target/release-dryrun-pr2-tables --date "$(jq -r .date target/release-dryrun-pr2/release-manifest.json)"
+          diff target/release-dryrun-pr2/release-manifest.json target/release-dryrun-pr2-tables/release-manifest.json
+          diff target/release-dryrun-pr2/SHA256SUMS target/release-dryrun-pr2-tables/SHA256SUMS
+          rm -r target/release-dryrun-pr2-tables
           ls -l target/release-dryrun-pr2
           m=target/release-dryrun-pr2/release-manifest.json
           jq -e '.boards | length == 2' "$m"

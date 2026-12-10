@@ -524,7 +524,9 @@ class ImagesJsonTests(unittest.TestCase):
                 # The ELF the tool reads is the package's binary, in the image's target dir (crate builds).
                 src = inspect.getsource(k["build"])
                 if "target" in inspect.signature(k["build"]).parameters:
-                    self.assertEqual(inspect.signature(k["build"]).parameters["target"].default, i["target_dir"])
+                    # Its default, resolved at call time (--tables): the table constant naming the image's dir.
+                    const = re.search(r"target = target if target is not None else (\w+)", src).group(1)
+                    self.assertEqual(getattr(m, const), i["target_dir"])
                 elif id_.startswith("sonoff-dongle-max"):
                     self.assertIn(f'ROOT / "{i["target_dir"]}/xtensa-esp32-espidf/release/{i["package"]}"', src)
                 self.assertEqual(i["package"], k.get("package", i["firmware"]))
@@ -619,6 +621,80 @@ class ImagesJsonTests(unittest.TestCase):
                 parts = m.partitions(m.ROOT / i["csv"])
                 self.assertEqual(parts[i["app_partition"]][0], i["app_offset"])
                 self.assertEqual(parts[u["partition"]], (u["offset"], u["max_app"]))
+
+
+class TablesTests(unittest.TestCase):
+    """--tables (RFC 0001 PR 6): the release tables from boards/generated/images.json."""
+
+    def setUp(self):
+        self.saved = {name: getattr(release_images, name) for name in release_images.TABLES}
+        self.addCleanup(lambda: [setattr(release_images, k, v) for k, v in self.saved.items()])
+
+    def test_images_json_gives_exactly_this_tools_tables(self):
+        tables = release_images.tables_from_images(release_images.load_images())
+        self.assertEqual(set(tables), set(release_images.TABLES))
+        for name in release_images.TABLES:
+            with self.subTest(table=name):
+                self.assertEqual(tables[name], getattr(release_images, name))
+        # In order too: the manifest lists the boards in BOARDS' order.
+        self.assertEqual([b["id"] for b in tables["BOARDS"]], [b["id"] for b in release_images.BOARDS])
+        self.assertEqual(release_images.table_differences(tables), [])
+
+    def test_check_names_every_difference_and_images_replaces_the_tables(self):
+        images = release_images.load_images()
+        changed = [dict(i, title=i["title"] + "!") if i["id"] == "avatto-gw90" else i for i in images]
+        changed = [dict(i, target_dir="target-x") if i["id"] == "zbbridge-pro" else i for i in changed]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, "images.json")
+            path.write_text(json.dumps({"schema": 1, "images": changed}))
+            with self.assertRaises(release_images.ReleaseError) as caught:
+                release_images.use_tables("check", path)
+            self.assertIn("GW90:", str(caught.exception))
+            self.assertIn("ZBBP_TARGET:", str(caught.exception))
+            self.assertEqual(release_images.GW90, self.saved["GW90"])
+            release_images.use_tables("images", path)
+            self.assertTrue(release_images.GW90["title"].endswith("!"))
+            self.assertEqual(release_images.ZBBP_TARGET, "target-x")
+            path.write_text(json.dumps({"schema": 2, "images": images}))
+            with self.assertRaises(release_images.ReleaseError):
+                release_images.use_tables("images", path)
+            # An image the tables need is missing.
+            path.write_text(json.dumps({"schema": 1, "images": [i for i in images if i["board"] != "zbbridge-pro"]}))
+            with self.assertRaisesRegex(release_images.ReleaseError, "no image of board zbbridge-pro"):
+                release_images.use_tables("check", path)
+
+    def test_images_values_reach_the_functions_that_had_them_as_defaults(self):
+        """Defaults naming a table (a target dir, the lite header) are resolved at call time: --tables images
+        replaces what they use, not only the module's globals."""
+        images = release_images.load_images()
+        changed = [dict(i, flash={**i["flash"], "freq": "80m"}, target_dir="target-lite-x")
+                   if i["board"] == "hmg01-plus" else i for i in images]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, "images.json")
+            path.write_text(json.dumps({"schema": 1, "images": changed}))
+            release_images.use_tables("images", path)
+        self.assertEqual(release_images.LITE_HEADER["flash_freq"], "80m")
+        image = esp_image(size_freq=0x2F, min_rev=0, version=b"zrh-lite-0.5.0")    # 4 MB, 80 MHz
+        release_images.check_lite_app(image, "zrh-lite", "0.5.0")
+        with self.assertRaises(release_images.ReleaseError):
+            release_images.check_lite_app(esp_image(size_freq=0x20, min_rev=0, version=b"zrh-lite-0.5.0"),
+                                          "zrh-lite", "0.5.0")
+        with self.assertRaisesRegex(release_images.ReleaseError, "target-lite-x/"):
+            release_images.lite_bootloader()
+        # No default of a function names a table any more.
+        for name, fn in inspect.getmembers(release_images, inspect.isfunction):
+            for p in inspect.signature(fn).parameters.values():
+                if isinstance(p.default, (str, dict, list)) and p.default:
+                    self.assertFalse(any(p.default is self.saved[t] for t in release_images.TABLES), f"{name}({p.name})")
+
+    def test_the_command_line_takes_the_tables_before_its_defaults(self):
+        script = release_images.ROOT / "tools/release-images.py"
+        run = lambda *a: subprocess.run([sys.executable, str(script), *a], capture_output=True, text=True)
+        outs = [run("--tables", mode, "--list-elfs", "--boards", "all", "--zbbp", "--pr2", "--pr2-matter")
+                for mode in ("builtin", "check", "images")]
+        self.assertTrue(all(o.returncode == 0 for o in outs), [o.stderr for o in outs])
+        self.assertEqual(len({o.stdout for o in outs}), 1)
+        self.assertNotEqual(run("--tables", "bogus", "--list-elfs").returncode, 0)
 
 
 class Pr2ImageTests(unittest.TestCase):
