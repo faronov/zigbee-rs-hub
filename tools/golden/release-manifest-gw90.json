@@ -27,6 +27,7 @@
     "catalog-full"
    ],
    "experimental": true,
+   "hardware_tested": false,
    "hardware_status": "untested: no unit has run the hub; pins from the vendor's open firmware",
    "web_install": true,
    "usb_erase": true,

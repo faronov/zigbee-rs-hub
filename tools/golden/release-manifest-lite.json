@@ -25,6 +25,7 @@
     "zrhp"
    ],
    "experimental": true,
+   "hardware_tested": false,
    "hardware_status": "experimental: a first unit ran zrh-lite-znp 0.5.0 (boot, ZNP, Ethernet, web UI); the rest is untested",
    "web_install": true,
    "usb_erase": true,
@@ -101,6 +102,7 @@
     "znp"
    ],
    "experimental": true,
+   "hardware_tested": false,
    "hardware_status": "experimental: a first unit ran zrh-lite-znp 0.5.0 (boot, ZNP, Ethernet, web UI); the rest is untested",
    "web_install": true,
    "usb_erase": true,

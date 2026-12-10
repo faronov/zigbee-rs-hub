@@ -25,6 +25,7 @@
     "znp"
    ],
    "experimental": true,
+   "hardware_tested": false,
    "hardware_status": "untested: no unit has run the hub; pins from Tasmota's template and flasher",
    "web_install": false,
    "note": "Lite edition (docs/lite-edition.md, docs/zbbridge-pro.md) for the SONOFF Zigbee Bridge Pro (ZBBridge-P): classic ESP32-D0WD-V3 with 2 MB PSRAM (the hub's PSRAM profile: no device cap), 4 MB flash, Wi-Fi only, CC2652P1F radio. Untested on hardware. Safeboot layout: the updater (896 KiB, Wi-Fi only), one 2 880 KiB app slot, 256 KiB hubdata; updates through the updater. No MQTT. Radio: a Z-Stack 3.x.0 ZNP coordinator on the CC2652P1F: Koenkk's 20240710 build with the bootloader pin moved to DIO_8 (Tasmota's SonoffZBPro_coord_20240710.hex, flashed from the hub's web UI or through Tasmota, docs/zbbridge-pro.md); SONOFF's own radio firmware is refused (it reports no build revision).",

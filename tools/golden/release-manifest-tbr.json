@@ -39,6 +39,7 @@
      4
     ]
    },
+   "hardware_tested": true,
    "note": "Safeboot layout: the updater (1 MiB), one 4 MiB app slot, 2 944 KiB hubdata; with the Zigbee2MQTT-compatible MQTT bridge, the advanced ZCL/Tuya console, the Zigbee device OTA server with its 1 MiB image store, and the full device catalog, which the hub downloads and updates itself. Not yet run on an 8 MB board. Quad PSRAM (WROOM-1 N4R2/N8R2, S3FH4R2) or none.",
    "connect": "Connect the S3's USB port: USB2 on the board (USB1 is the H2's). A board running Espressif's firmware shows the S3's USB-Serial-JTAG port directly.",
    "connect_steps": [
@@ -117,6 +118,7 @@
      16
     ]
    },
+   "hardware_tested": true,
    "note": "Safeboot layout: the updater (1 MiB), one 4 MiB app slot, 2 944 KiB hubdata; with the Zigbee2MQTT-compatible MQTT bridge, the advanced ZCL/Tuya console, the Zigbee device OTA server with its 1 MiB image store, and the full device catalog, which the hub downloads and updates itself. Not yet run on an 8 MB board. Octal PSRAM (WROOM-1 N4R8/N8R8/N16R8, ESP32-S3R8/R16V die).",
    "connect": "Connect the S3's USB port: USB2 on the board (USB1 is the H2's). A board running Espressif's firmware shows the S3's USB-Serial-JTAG port directly.",
    "connect_steps": [
@@ -194,6 +196,7 @@
      4
     ]
    },
+   "hardware_tested": true,
    "note": "Safeboot layout: the updater (832 KiB), one 2 944 KiB app slot, 256 KiB hubdata (host store journal 128 KiB, the device catalog on demand only, no core dump partition); the MQTT bridge on its own client, no TLS in the hub (updates and their check through the updater, the web UI and Home Assistant, which also fetch the definitions the hub's devices need); the Zigbee device OTA server for images a client streams (the web UI's Updates tab, Home Assistant), no image store; no advanced console, no remote radio; the Health tab without the counters, energy scans and a device's hours. Device records of 0.4.x are not read: to keep a 0.4.x board's devices with tools/flow/s3_relayout.py, start 0.5.0's app first. Quad PSRAM (WROOM-1 N4R2/N8R2, S3FH4R2) or none.",
    "connect": "Connect the S3's USB port: USB2 on the board (USB1 is the H2's). A board running Espressif's firmware shows the S3's USB-Serial-JTAG port directly.",
    "connect_steps": [
@@ -270,6 +273,7 @@
      16
     ]
    },
+   "hardware_tested": true,
    "note": "Safeboot layout: the updater (832 KiB), one 2 944 KiB app slot, 256 KiB hubdata (host store journal 128 KiB, the device catalog on demand only, no core dump partition); the MQTT bridge on its own client, no TLS in the hub (updates and their check through the updater, the web UI and Home Assistant, which also fetch the definitions the hub's devices need); the Zigbee device OTA server for images a client streams (the web UI's Updates tab, Home Assistant), no image store; no advanced console, no remote radio; the Health tab without the counters, energy scans and a device's hours. Device records of 0.4.x are not read: to keep a 0.4.x board's devices with tools/flow/s3_relayout.py, start 0.5.0's app first. Octal PSRAM (WROOM-1 N4R8/N8R8/N16R8, ESP32-S3R8/R16V die).",
    "connect": "Connect the S3's USB port: USB2 on the board (USB1 is the H2's). A board running Espressif's firmware shows the S3's USB-Serial-JTAG port directly.",
    "connect_steps": [
@@ -353,6 +357,7 @@
      4
     ]
    },
+   "hardware_tested": true,
    "note": "Developer edition of the 8 MB image, for developers: the web UI's developer tools (the ZCL/Tuya console) always on, without the developer mode switch; otherwise the 8 MB image (MQTT, Zigbee device OTA with its store). Same layout: switching between the two keeps nvs and hubdata. Quad PSRAM (WROOM-1 N4R2/N8R2, S3FH4R2) or none.",
    "connect": "Connect the S3's USB port: USB2 on the board (USB1 is the H2's). A board running Espressif's firmware shows the S3's USB-Serial-JTAG port directly.",
    "connect_steps": [
@@ -435,6 +440,7 @@
      16
     ]
    },
+   "hardware_tested": true,
    "note": "Developer edition of the 8 MB image, for developers: the web UI's developer tools (the ZCL/Tuya console) always on, without the developer mode switch; otherwise the 8 MB image (MQTT, Zigbee device OTA with its store). Same layout: switching between the two keeps nvs and hubdata. Octal PSRAM (WROOM-1 N4R8/N8R8/N16R8, ESP32-S3R8/R16V die).",
    "connect": "Connect the S3's USB port: USB2 on the board (USB1 is the H2's). A board running Espressif's firmware shows the S3's USB-Serial-JTAG port directly.",
    "connect_steps": [

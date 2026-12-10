@@ -28,6 +28,7 @@
     "ota-store"
    ],
    "experimental": true,
+   "hardware_tested": true,
    "hardware_status": "experimental: one unit runs the hub (pins read from the stock firmware's registers); the LED's active level and the button are not confirmed",
    "web_install": true,
    "usb_erase": true,
@@ -102,6 +103,7 @@
     "ota-store"
    ],
    "experimental": true,
+   "hardware_tested": true,
    "hardware_status": "experimental: one unit runs the hub (pins read from the stock firmware's registers); the LED's active level and the button are not confirmed; Matter with test certificates (development attestation, vendor 0xFFF1): not certified, for trying out only; tried with Home Assistant (its Matter Server with test-net DCL on)",
    "web_install": true,
    "usb_erase": true,
