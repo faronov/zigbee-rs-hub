@@ -1,0 +1,9 @@
+[toolchain]
+# Upstream nightly, not espup's `esp` channel of the Xtensa images: the
+# ESP32-S31 is RISC-V (riscv32imafc-esp-espidf, a tier 3 target of upstream
+# rustc: std built here with -Zbuild-std from rust-src). Pinned, so local
+# and CI builds use the same compiler (docs/esp32-s31.md, "Toolchain": a
+# Xtensa-only `esp` build cannot target RISC-V; nightly-2026-08-01's std
+# does not build for ESP-IDF).
+channel = "nightly-2026-07-27"
+components = ["rust-src", "clippy", "rustfmt"]

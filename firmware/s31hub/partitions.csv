@@ -1,0 +1,23 @@
+# zigbee-rs-hub on the ESP32-S31-Function-CoreBoard-1 (16 MB flash), step
+# H0 (docs/esp32-s31.md). The second stage bootloader is at 0x2000 on the
+# S31, the table at ESP-IDF's default 0x8000.
+#
+# - ota_0/ota_1: two 6 MiB app slots (the H0 image is about 3 MB; room for
+#   the in-process NCP of the later steps), otadata selecting one.
+# - zbnv: 192 KiB reserved for the in-process zigbee-rs NCP's Zigbee
+#   persistence, as the NCP's own `zbnv` (data, undefined, 0x30000:
+#   zigbee-rs products/esp32-zigbee-ncp/partitions). Erased and unused
+#   in H0.
+# - coredump: 64 KiB (CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH).
+# - hubdata: 3 712 KiB, the gateways' map (hub_core::layout::HubdataMap:
+#   journal and its 192 KiB extension, catalog, converter banks, web
+#   tools) and the Zigbee OTA image store in the 1 792 KiB after it.
+#
+# Name,   Type, SubType,   Offset,   Size
+nvs,      data, nvs,       0x9000,   0x6000
+otadata,  data, ota,       0xF000,   0x2000
+ota_0,    app,  ota_0,     0x20000,  0x600000
+ota_1,    app,  ota_1,     0x620000, 0x600000
+zbnv,     data, undefined, 0xC20000, 0x30000
+coredump, data, coredump,  0xC50000, 0x10000
+hubdata,  data, 0x40,      0xC60000, 0x3A0000

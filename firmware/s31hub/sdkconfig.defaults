@@ -1,0 +1,83 @@
+# zigbee-rs-hub on the ESP32-S31 (ESP32-S31-Function-CoreBoard-1: the
+# ESP32-S31-WROOM-3 module, 16 MB flash, 16 MB in-package PSRAM, YT8531
+# RGMII gigabit PHY), step H0: ESP-IDF v6.1.1, no Zigbee radio.
+# docs/esp32-s31.md. The partition table (partitions.csv) is flashed on its
+# own, as for every image (tools/make-partition-table.sh).
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+
+CONFIG_APP_PROJECT_VER_FROM_CONFIG=y
+CONFIG_APP_PROJECT_VER="zrh-s31hub-0.6.0"
+# No build time/date in the app description: the same source gives the
+# same image.
+CONFIG_APP_COMPILE_TIME_DATE=n
+
+CONFIG_FREERTOS_HZ=1000
+# The main task starts the hub (the records' first writes with their log
+# lines), then runs the network loop: as firmware/hub.
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=12288
+CONFIG_PTHREAD_TASK_STACK_SIZE_DEFAULT=6144
+# A write to the last 32 bytes of the running task's stack panics at once,
+# naming the task (as every hub image).
+CONFIG_FREERTOS_WATCHPOINT_END_OF_STACK=y
+# uxTaskGetSystemState() and per-task CPU use (zrh_espapp::cpu).
+CONFIG_FREERTOS_USE_TRACE_FACILITY=y
+CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
+
+# The console and logs on the USB-Serial-JTAG port (the board's "USB
+# Serial/JTAG" Type-C); the UART bridge's port stays free.
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
+
+# WebSocket JSON API (esp_http_server).
+CONFIG_HTTPD_WS_SUPPORT=y
+# The handshake reaches the /api handler through the post-handshake
+# callback (ESP-IDF v5.5.5+ no longer calls the URI handler for it).
+CONFIG_HTTPD_WS_POST_HANDSHAKE_CB_SUPPORT=y
+
+# The in-package PSRAM (16 MB, octal: the only mode ESP-IDF has for the
+# S31) for the heap. Not found: the boot goes on without it and the hub
+# says why (zrh_espapp::resources::app_allowed, the HTTP server's page).
+# Rust allocations prefer PSRAM (zrh_espapp::alloc); C mallocs above 1 KiB
+# and the Wi-Fi/lwIP buffers too. Thread stacks stay internal.
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
+CONFIG_SPIRAM_IGNORE_NOTFOUND=y
+CONFIG_SPIRAM_USE_MALLOC=y
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=1024
+CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=32768
+CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
+
+# The internal EMAC in RGMII mode (ESP-IDF's ESP32-S31 defaults are this
+# board's pins, src/board.rs) with the YT8531 driver (managed component
+# espressif/yt8531, Cargo.toml).
+CONFIG_ETH_USE_ESP32_EMAC=y
+
+# Size, no feature lost (as firmware/hub): no IPv6, silent asserts.
+CONFIG_LWIP_IPV6=n
+CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_SILENT=y
+# Sockets: the HTTP server's 7 and its 3 internal ones, and headroom.
+CONFIG_LWIP_MAX_SOCKETS=16
+# SNTP: up to three servers (hub/time/set).
+CONFIG_LWIP_SNTP_MAX_SERVERS=3
+CONFIG_LWIP_TCPIP_TASK_STACK_SIZE=4096
+
+# The Wi-Fi station joins with a passphrase: no Enterprise, no SoftAP SAE
+# (no setup access point on this chip).
+CONFIG_ESP_WIFI_ENTERPRISE_SUPPORT=n
+CONFIG_ESP_WIFI_SOFTAP_SAE_SUPPORT=n
+# mbedTLS allocates from PSRAM first (zrh_espapp::alloc::init).
+CONFIG_MBEDTLS_CUSTOM_MEM_ALLOC=y
+
+# Log levels are the build's.
+CONFIG_LOG_DYNAMIC_LEVEL_CONTROL=n
+CONFIG_LOG_TAG_LEVEL_IMPL_NONE=y
+
+# Core dumps to the `coredump` partition (partitions.csv): the crashed
+# task first, then a few more.
+CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH=y
+CONFIG_ESP_COREDUMP_DATA_FORMAT_ELF=y
+CONFIG_ESP_COREDUMP_MAX_TASKS_NUM=4
+
+# The two app slots (partitions.csv): an image selected by a later
+# self-update boots on trial; this image confirms itself at boot.
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
