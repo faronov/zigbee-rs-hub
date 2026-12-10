@@ -8,9 +8,9 @@
 //! at MDIO address 0); the Ethernet link is not proven yet.
 //!
 //! Kept in the shape of RFC 0001's board file (`docs/rfc/0001-*.md` §6.3)
-//! for a board without host/NCP separation: `host`, `ethernet`, `leds`,
-//! `button`, and no `ncp`/`link` (the radio is the host chip's own,
-//! integrated 802.15.4: not driven in H0). It is not in `boards/` yet:
+//! for a board without host/NCP separation: `host`, `ethernet`, `usb_host`,
+//! `leds`, `button`, and no `ncp`/`link` (the radio is the host chip's own,
+//! integrated 802.15.4, or a dongle on the USB host port). It is not in `boards/` yet:
 //! `tools/boardc` has neither an `esp32s31` chip file nor boards without an
 //! NCP, and `hub_core::profile::BoardProfile` needs a link.
 
@@ -65,6 +65,29 @@ pub mod ethernet {
     pub const RXD: [i32; 4] = [19, 18, 17, 16];
 }
 
+/// `usb_host`: the USB 2.0 Type-A port J4 ("USB High Speed Host") on the
+/// module's USB_DP/USB_DM (module pins 40/41: the S31's high-speed USB OTG
+/// with its UTMI PHY; GPIO33/34 are USB1P1, the USB-Serial-JTAG). VBUS
+/// (VBUS_OUT) comes from a TI TPS2051CDBVR power switch (U5, 500 mA current
+/// limit) whose EN (VBUS_EN) is pulled up to VCC_5V by R25 (10 kΩ; R29 to
+/// GND not fitted): **always on, no GPIO** drives it. Its FLG (over-current)
+/// goes only to test point TP1 (pull-up R23): no GPIO reads it. Schematic
+/// V1.0 page 2 ("02_ESP32-S31"); the user guide: "the ESP32-S31 acts as a
+/// USB host, providing up to 500 mA". The hub drives it as a Zigbee
+/// dongle's serial port (`crate::usb`, `radio` = `usb`).
+pub mod usb_host {
+    /// The connector.
+    pub const CONNECTOR: &str = "J4, USB 2.0 Type-A";
+    /// The controller and PHY.
+    pub const PHY: &str = "USB OTG high speed, UTMI";
+    /// The VBUS switch.
+    pub const VBUS_SWITCH: &str = "TPS2051CDBVR (U5), 500 mA";
+    /// The switch's EN: none (pulled up, VBUS always on).
+    pub const VBUS_ENABLE_GPIO: Option<i32> = None;
+    /// The switch's FLG: none (test point TP1 only).
+    pub const OVERCURRENT_GPIO: Option<i32> = None;
+}
+
 /// `leds`: the addressable RGB LED (WS2812-type) on GPIO60. Not driven in
 /// H0 (an RMT driver for it is a later step); declared like RFC 0001's
 /// `[[present]]`.
@@ -95,7 +118,14 @@ pub fn facts() -> J {
             "reset": ethernet::RESET,
             "int": ethernet::INT,
         },
-        "radio": "integrated 802.15.4, not driven",
+        "radio": "integrated 802.15.4 (the in-process NCP), or a dongle on the USB host port",
+        "usb_host": {
+            "connector": usb_host::CONNECTOR,
+            "phy": usb_host::PHY,
+            "vbus_switch": usb_host::VBUS_SWITCH,
+            "vbus_enable_gpio": usb_host::VBUS_ENABLE_GPIO,
+            "overcurrent_gpio": usb_host::OVERCURRENT_GPIO,
+        },
         "button": {"gpio": BOOT_BUTTON, "role": "link"},
         "not_driven": {"rgb_led": RGB_LED},
     })

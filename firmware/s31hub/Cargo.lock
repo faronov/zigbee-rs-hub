@@ -913,6 +913,7 @@ dependencies = [
  "hub-coord",
  "hub-core",
  "hub-devices",
+ "hub-ezsp",
  "hub-link",
  "hub-ncp",
  "hub-store",
@@ -954,10 +955,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-ezsp"
+version = "0.1.0"
+dependencies = [
+ "hub-coord",
+ "log",
+]
+
+[[package]]
 name = "hub-link"
 version = "0.1.0"
 dependencies = [
  "hub-coord",
+ "hub-ezsp",
  "hub-ncp",
  "libc",
  "log",
@@ -2236,6 +2246,7 @@ dependencies = [
  "hub-app",
  "hub-coord",
  "hub-core",
+ "hub-ezsp",
  "hub-ncp",
  "hub-store",
  "log",

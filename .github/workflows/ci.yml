@@ -629,7 +629,7 @@ jobs:
         run: |
           # `cargo metadata` of firmware/s31hub: the path crates it links.
           paths=(firmware/s31hub firmware/espapp firmware/espupdate
-                 crates/hub-app crates/hub-coord crates/hub-core crates/hub-devices crates/hub-ncp crates/hub-store
+                 crates/hub-app crates/hub-coord crates/hub-core crates/hub-devices crates/hub-ezsp crates/hub-ncp crates/hub-store
                  crates/hub-update crates/hub-vecmap crates/hub-web crates/zdef
                  Cargo.toml tools/make-app-image.sh tools/make-partition-table.sh tools/ci-retry-download.sh
                  tools/check-s31-placement.py .github/workflows/ci.yml .github/actions)
@@ -695,7 +695,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: firmware/s31hub/target
-          key: s31hub-target-${{ hashFiles('firmware/s31hub/Cargo.lock', 'firmware/s31hub/sdkconfig.defaults', 'firmware/s31hub/partitions.csv', 'firmware/s31hub/rust-toolchain.toml', 'firmware/s31hub/.cargo/config.toml') }}
+          key: s31hub-target-${{ hashFiles('firmware/s31hub/Cargo.lock', 'firmware/s31hub/components_esp32s31.lock', 'firmware/s31hub/sdkconfig.defaults', 'firmware/s31hub/partitions.csv', 'firmware/s31hub/rust-toolchain.toml', 'firmware/s31hub/.cargo/config.toml') }}
           restore-keys: s31hub-target-
       - name: Build zrh-s31hub (its own workspace and Cargo.lock)
         working-directory: firmware/s31hub

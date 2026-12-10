@@ -123,3 +123,10 @@ CONFIG_ESP_COREDUMP_MAX_TASKS_NUM=4
 # The two app slots (partitions.csv): an image selected by a later
 # self-update boots on trial; this image confirms itself at boot.
 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+
+# The USB host port (src/usb.rs: esp-usb's USB Host Library and CDC-ACM
+# driver, a Zigbee dongle as the radio with `radio` = `usb`): the
+# controller's DMA buffers in internal RAM (the default; the S31's DWC DMA
+# can reach PSRAM, slower), no external hubs (one dongle).
+CONFIG_USB_HOST_DWC_DMA_CAP_MEMORY_IN_PSRAM=n
+CONFIG_USB_HOST_HUBS_SUPPORTED=n
