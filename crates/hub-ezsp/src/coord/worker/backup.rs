@@ -853,6 +853,9 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         if !status.is_success() {
             return Err(ezsp_error(id::FORM_NETWORK, status));
         }
+        // The NCP's NVM holds the restored network now: the next resets
+        // bring it up.
+        self.stored_held = false;
         self.emit(CoordEvent::NetworkState(NetChange::Forming));
         let deadline = self.now() + self.opts.network_up_timeout.as_millis() as u64;
         if !self.wait(deadline, |w| w.net == NetState::Up) {

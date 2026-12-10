@@ -376,8 +376,12 @@ pub struct EzspOptions {
 /// with its ownership `Unknown`, so `form` is refused until the operator's
 /// `leave_reset` (a restore leaves first itself). Only reads come before
 /// the decision: the version
-/// exchange, configuration, policies, endpoints and `getEui64`. A restore
-/// in progress (its own NCP resets) is never held.
+/// exchange, configuration, policies, endpoints and `getEui64`. The gate
+/// is not asked in a restore's own NCP resets; a held network stays held
+/// (no `networkInit`) until a form overwrites it (a `leaveNetwork` of a
+/// network that is not up clears nothing), so the reset after a restore's
+/// IEEE rewrite does not bring it up either: only the restored network
+/// comes up, after the restore's form.
 pub trait NetworkGate: Send + Sync + std::fmt::Debug {
     /// `Ok(())`: `networkInit`; `Err(why)`: held in this session.
     fn may_init(&self, ncp_eui64: [u8; 8]) -> Result<(), String>;

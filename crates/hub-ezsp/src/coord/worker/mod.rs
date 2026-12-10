@@ -501,6 +501,12 @@ struct Worker<T: Transport, C: Clock> {
     refresh_pending: bool,
     /// A restore waiting for the session after its NCP reset.
     restoring: Option<Box<backup::Restoring>>,
+    /// The NCP may store a network the [`super::NetworkGate`] held (no
+    /// `networkInit` since): until a form overwrites it (`form`, a
+    /// restore's `formNetwork`) or the gate lets it up, no session brings
+    /// it up, also not the session after a restore's IEEE reset (a
+    /// `leaveNetwork` of a network that is not up clears nothing).
+    stored_held: bool,
     /// The frame counters of the network [`Self::leave_reset`] left, until
     /// a network is formed or restored: a restore right after the leave
     /// (hub-app leaves first) starts above them.
@@ -637,6 +643,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             channel_changed: false,
             refresh_pending: false,
             restoring: None,
+            stored_held: false,
             left: None,
             stats: Stats::default(),
             times: SessionTimes::default(),
@@ -1454,8 +1461,14 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 self.eui64 = self.host.get_eui64()?;
                 gate.may_init(self.eui64.0).err()
             }
+            // A restore's reset before its form: the held network is still
+            // in the NCP's NVM; the restore's form replaces it.
+            _ if self.stored_held => {
+                Some("a restore replaces it (formNetwork after the reset)".to_string())
+            }
             _ => None,
         };
+        self.stored_held = held.is_some();
         self.network = None;
         if let Some(why) = held {
             warn!("ezsp: the NCP's stored network is not brought up (no networkInit): {why}");
