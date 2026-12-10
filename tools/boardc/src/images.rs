@@ -401,3 +401,51 @@ pub fn gen_images(defs: &Defs) -> Result<String, String> {
     };
     Ok(serde_json::to_string_pretty(&out).map_err(|e| e.to_string())? + "\n")
 }
+
+/// Where the resource profiles' stacks go, relative to the registry.
+pub const RESOURCES_JSON: &str = "generated/resources.json";
+
+/// The resource profiles' (`hub_core::resources::Resources`) task stacks,
+/// as JSON ([`RESOURCES_JSON`]): what the stack gates
+/// (`tools/check-gateway-stacks.sh`, `tools/check-hub-stacks.sh`) check an
+/// image's threads against, read from hub-core itself (RFC 0001, PR 8).
+pub fn gen_resources() -> String {
+    use hub_core::resources::Resources as R;
+    #[derive(Serialize)]
+    struct Profile {
+        name: &'static str,
+        app_stack: usize,
+        admin_stack: usize,
+        http_stack: usize,
+        zrhp_driver_stack: Option<usize>,
+        zrhp_lifecycle_stack: Option<usize>,
+    }
+    #[derive(Serialize)]
+    struct Out {
+        #[serde(rename = "@generated")]
+        generated: &'static str,
+        schema: u32,
+        profiles: Vec<Profile>,
+    }
+    let profile = |name, r: R| Profile {
+        name,
+        app_stack: r.app_stack,
+        admin_stack: r.admin_stack,
+        http_stack: r.http_stack,
+        zrhp_driver_stack: r.zrhp_driver_stack,
+        zrhp_lifecycle_stack: r.zrhp_lifecycle_stack,
+    };
+    let out = Out {
+        generated: "by tools/boardc (`cargo run --bin boardc -- gen`) from crates/hub-core/src/resources.rs; do not edit",
+        schema: 1,
+        profiles: vec![
+            profile("psram", R::PSRAM),
+            profile("no-psram", R::NO_PSRAM),
+            profile("lite", R::LITE),
+            profile("lite-znp", R::LITE_ZNP),
+            profile("lite-ezsp", R::LITE_EZSP),
+            profile("host", R::HOST),
+        ],
+    };
+    serde_json::to_string_pretty(&out).expect("plain data") + "\n"
+}
