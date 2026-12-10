@@ -18,11 +18,12 @@
         "catalog-full"
       ],
       "experimental": true,
+      "hardware_tested": false,
       "hardware_status": "untested: no unit has run the hub; pins from the vendor's open firmware",
       "web_install": true,
       "usb_erase": true,
-      "note": null,
-      "connect": null,
+      "note": "The lite edition's ZNP image (docs/lite-edition.md, docs/avatto-gw90.md) for the AVATTO GW90-TI: classic ESP32-D0WDR2-V3 (its in-package PSRAM unused: the no-PSRAM profile), 16 MB flash, LAN8720 Ethernet with PoE or Wi-Fi, CC2652P radio. Untested on hardware. 16 MB safeboot layout: the updater (1 984 KiB), one 6 MiB app slot, 8 MiB hubdata (the full catalog's bank slots and the web tools, the Zigbee OTA image store); updates through the updater (it downloads the release; no TLS in the hub). No MQTT. Radio: the Z-Stack 3.x.0 ZNP coordinator the gateway ships on its CC2652P (a 20240710 build), kept as it is; the hub's radio update writes builds whose bootloader pin is DIO_15, active low.",
+      "connect": "The GW90-TI's USB port (the USB-serial bridge on UART0 of the ESP32); esptool's DTR/RTS reset starts its ROM loader. PoE or USB power.",
       "connect_steps": [],
       "requires_feature": null,
       "flasher": {
@@ -88,11 +89,12 @@
         "ezsp"
       ],
       "experimental": true,
+      "hardware_tested": false,
       "hardware_status": "untested: no unit has run the hub; pins from Tasmota's template and a unit's Tasmota settings",
       "web_install": false,
       "usb_erase": false,
-      "note": null,
-      "connect": null,
+      "note": "Lite edition (docs/lite-edition.md, docs/zb-gw03.md) for the eWeLink ZB-GW03: classic ESP32-D0WDQ6-V3 without PSRAM, 4 MB flash, LAN8720 Ethernet or Wi-Fi, EFR32MG21 radio (CoolKit SM-011) on the EZSP backend. Untested on hardware. Safeboot layout: the updater (896 KiB), one 2 880 KiB app slot, 256 KiB hubdata; updates through the updater. No MQTT. Radio: an EmberZNet NCP 7.4 or newer (EZSP 13 or newer) on the SM-011's EFR32MG21: its Gecko bootloader takes CoolKit's signed and encrypted images only, such as ncp-uart-sw-7.4.5.0_115200.ota from xsp1989/zigbeeFirmware (ZigbeeBridge_SM-011-signed/EZSP), flashed through Tasmota before this install (docs/zb-gw03.md); EmberZNet 6.x (EZSP 8, Tasmota's ncp-uart-sw_6.7.8) is refused.",
+      "connect": "A 3.3 V USB-UART adapter on the ESP32's debug pads inside the case (GND, GPIO0, RX, TX, 3V3); GPIO0 held to GND at power-up starts the ROM loader. The USB-C socket is power only.",
       "connect_steps": [],
       "requires_feature": null,
       "flasher": null,
@@ -153,11 +155,12 @@
         "zrhp"
       ],
       "experimental": true,
+      "hardware_tested": false,
       "hardware_status": "experimental: a first unit ran zrh-lite-znp 0.5.0 (boot, ZNP, Ethernet, web UI); the rest is untested",
       "web_install": true,
       "usb_erase": true,
-      "note": null,
-      "connect": null,
+      "note": "Lite edition (docs/lite-edition.md) for the HamGeek HMG-01 Plus: 4 MB classic ESP32 without PSRAM, LAN8720 Ethernet or Wi-Fi, CC2652P7 radio. Experimental. Safeboot layout: the updater (896 KiB), one 2 880 KiB app slot, 256 KiB hubdata; updates through the updater (it downloads the release; no TLS in the hub). No MQTT; one backend per image. Radio: the zigbee-rs NCP 0.1.7 or later on the CC2652P7 (flash it first, docs/hmg01-plus.md).",
+      "connect": "The HMG-01 Plus's USB-C port (CH340C, UART0 of the ESP32); esptool's DTR/RTS reset starts its ROM loader.",
       "connect_steps": [],
       "requires_feature": null,
       "flasher": {
@@ -220,11 +223,12 @@
         "znp"
       ],
       "experimental": true,
+      "hardware_tested": false,
       "hardware_status": "experimental: a first unit ran zrh-lite-znp 0.5.0 (boot, ZNP, Ethernet, web UI); the rest is untested",
       "web_install": true,
       "usb_erase": true,
-      "note": null,
-      "connect": null,
+      "note": "Lite edition (docs/lite-edition.md) for the HamGeek HMG-01 Plus: 4 MB classic ESP32 without PSRAM, LAN8720 Ethernet or Wi-Fi, CC2652P7 radio. Experimental. Safeboot layout: the updater (896 KiB), one 2 880 KiB app slot, 256 KiB hubdata; updates through the updater (it downloads the release; no TLS in the hub). No MQTT; one backend per image. Radio: Koenkk's Z-Stack 3.x.0 coordinator on the CC2652P7, as XZG leaves it.",
+      "connect": "The HMG-01 Plus's USB-C port (CH340C, UART0 of the ESP32); esptool's DTR/RTS reset starts its ROM loader.",
       "connect_steps": [],
       "requires_feature": null,
       "flasher": {
@@ -293,6 +297,7 @@
         "catalog-fetch"
       ],
       "experimental": true,
+      "hardware_tested": false,
       "hardware_status": "bring-up tested; the hub runs on one lab unit; full hub HIL pending",
       "web_install": false,
       "usb_erase": false,
@@ -351,6 +356,7 @@
         "zrhp"
       ],
       "experimental": true,
+      "hardware_tested": false,
       "hardware_status": "bring-up tested; the hub runs on one lab unit; full hub HIL pending",
       "web_install": false,
       "usb_erase": false,
@@ -409,11 +415,12 @@
         "ota-store"
       ],
       "experimental": true,
+      "hardware_tested": true,
       "hardware_status": "experimental: one unit runs the hub (pins read from the stock firmware's registers); the LED's active level and the button are not confirmed",
       "web_install": true,
       "usb_erase": true,
-      "note": null,
-      "connect": null,
+      "note": "tbr-hub for the SONOFF ZBBridge-PR2 (docs/sonoff-zbbridge-pr2.md): ESP32-S3 with 16 MB flash and 8 MB octal PSRAM, Wi-Fi only, an ESP32-H2 radio. 16 MB safeboot layout: the updater (1 984 KiB), one 6 MiB app slot, 8 MiB hubdata (the full catalog, downloaded by the hub; the Zigbee OTA image store); the 8 MB images' features (MQTT, the advanced console). Radio: the zigbee-rs ZRHP NCP built for its H2 (release board `sonoff-zbbridge-pr2-h2-ncp`: the Thread BR board's UART0, EN and boot strap, the 2 MB layout, no flow control, the ESP32-H2 v1.2 RNG fix), which the hub writes through the H2's ROM loader (Settings › Zigbee radio firmware); SONOFF's RCP firmware does not speak ZRHP, the Thread BR board's 4 MB image does not run on this 2 MB H2.",
+      "connect": "The PR2's USB-C port: the ESP32-S3's USB-Serial-JTAG under SONOFF's firmware (esptool's DTR/RTS reset starts its ROM loader); under the hub, the hub's two serial ports (the H2 bridge and the console) instead.",
       "connect_steps": [],
       "requires_feature": null,
       "flasher": null,
@@ -485,11 +492,12 @@
         "ota-store"
       ],
       "experimental": true,
+      "hardware_tested": true,
       "hardware_status": "experimental: one unit runs the hub (pins read from the stock firmware's registers); the LED's active level and the button are not confirmed; Matter with test certificates (development attestation, vendor 0xFFF1): not certified, for trying out only; tried with Home Assistant (its Matter Server with test-net DCL on)",
       "web_install": true,
       "usb_erase": true,
-      "note": null,
-      "connect": null,
+      "note": "zrh-pr2 with the Matter bridge (docs/matter-bridge.md): the hub's Zigbee devices as bridged devices in Matter controllers, over Wi-Fi, commissioned on the network with the setup code (Settings › Matter). Test certificates (vendor 0xFFF1, product 0x8001): not certified. Its own update channel: updates offer zrh-pr2-matter only; switching to or from zrh-pr2 is an upload of the other app file. tbr-hub for the SONOFF ZBBridge-PR2 (docs/sonoff-zbbridge-pr2.md): ESP32-S3 with 16 MB flash and 8 MB octal PSRAM, Wi-Fi only, an ESP32-H2 radio. 16 MB safeboot layout: the updater (1 984 KiB), one 6 MiB app slot, 8 MiB hubdata (the full catalog, downloaded by the hub; the Zigbee OTA image store); the 8 MB images' features (MQTT, the advanced console). Radio: the zigbee-rs ZRHP NCP built for its H2 (release board `sonoff-zbbridge-pr2-h2-ncp`: the Thread BR board's UART0, EN and boot strap, the 2 MB layout, no flow control, the ESP32-H2 v1.2 RNG fix), which the hub writes through the H2's ROM loader (Settings › Zigbee radio firmware); SONOFF's RCP firmware does not speak ZRHP, the Thread BR board's 4 MB image does not run on this 2 MB H2.",
+      "connect": "The PR2's USB-C port: the ESP32-S3's USB-Serial-JTAG under SONOFF's firmware (esptool's DTR/RTS reset starts its ROM loader); under the hub, the hub's two serial ports (the H2 bridge and the console) instead.",
       "connect_steps": [],
       "requires_feature": null,
       "flasher": null,
@@ -560,6 +568,7 @@
         "ota"
       ],
       "experimental": false,
+      "hardware_tested": true,
       "hardware_status": null,
       "web_install": true,
       "usb_erase": false,
@@ -641,6 +650,7 @@
         "ota"
       ],
       "experimental": false,
+      "hardware_tested": true,
       "hardware_status": null,
       "web_install": true,
       "usb_erase": false,
@@ -724,6 +734,7 @@
         "ota-store"
       ],
       "experimental": false,
+      "hardware_tested": true,
       "hardware_status": null,
       "web_install": true,
       "usb_erase": false,
@@ -807,6 +818,7 @@
         "ota-store"
       ],
       "experimental": false,
+      "hardware_tested": true,
       "hardware_status": null,
       "web_install": true,
       "usb_erase": false,
@@ -890,6 +902,7 @@
         "ota-store"
       ],
       "experimental": false,
+      "hardware_tested": true,
       "hardware_status": null,
       "web_install": true,
       "usb_erase": false,
@@ -972,6 +985,7 @@
         "ota-store"
       ],
       "experimental": false,
+      "hardware_tested": true,
       "hardware_status": null,
       "web_install": true,
       "usb_erase": false,
@@ -1050,11 +1064,12 @@
         "znp"
       ],
       "experimental": true,
+      "hardware_tested": false,
       "hardware_status": "untested: no unit has run the hub; pins from Tasmota's template and flasher",
       "web_install": false,
       "usb_erase": false,
-      "note": null,
-      "connect": null,
+      "note": "Lite edition (docs/lite-edition.md, docs/zbbridge-pro.md) for the SONOFF Zigbee Bridge Pro (ZBBridge-P): classic ESP32-D0WD-V3 with 2 MB PSRAM (the hub's PSRAM profile: no device cap), 4 MB flash, Wi-Fi only, CC2652P1F radio. Untested on hardware. Safeboot layout: the updater (896 KiB, Wi-Fi only), one 2 880 KiB app slot, 256 KiB hubdata; updates through the updater. No MQTT. Radio: a Z-Stack 3.x.0 ZNP coordinator on the CC2652P1F: Koenkk's 20240710 build with the bootloader pin moved to DIO_8 (Tasmota's SonoffZBPro_coord_20240710.hex, flashed from the hub's web UI or through Tasmota, docs/zbbridge-pro.md); SONOFF's own radio firmware is refused (it reports no build revision).",
+      "connect": "A 3.3 V USB-UART adapter on header J3 inside the case (GND, GPIO0, RXD0, TXD0, 3V3); GPIO0 held to GND at power-up starts the ROM loader. The micro-USB socket is power only.",
       "connect_steps": [],
       "requires_feature": null,
       "flasher": null,

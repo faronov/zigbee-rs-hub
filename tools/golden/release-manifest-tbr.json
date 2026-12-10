@@ -1,0 +1,499 @@
+{
+ "schema": 1,
+ "product": "zigbee-rs-hub",
+ "name": "zigbee-rs hub",
+ "repository": "faronov/zigbee-rs-hub",
+ "tag": "hub-v<version>",
+ "version": "<version>",
+ "prerelease": false,
+ "channel": "stable",
+ "extra_files": [
+  {
+   "role": "tbr-bridge app (stock Espressif layout, ota_0 at 0x20000)",
+   "name": "tbr-bridge-<bridge>-app.bin"
+  }
+ ],
+ "boards": [
+  {
+   "id": "thread-br-s3-hub-8mb",
+   "title": "Espressif Thread Border Router board, S3 (8 MB): zigbee-rs hub",
+   "product": "zigbee-rs-hub",
+   "firmware": "tbr-hub",
+   "chip": "esp32s3",
+   "chip_family": "ESP32-S3",
+   "flash_size": "8MB",
+   "layout": "safeboot-8mb",
+   "psram": "quad",
+   "features": [
+    "mqtt",
+    "advanced",
+    "catalog-fetch",
+    "json-migration",
+    "ota",
+    "ota-store"
+   ],
+   "match": {
+    "embedded_psram_mb": [
+     0,
+     2,
+     4
+    ]
+   },
+   "note": "Safeboot layout: the updater (1 MiB), one 4 MiB app slot, 2 944 KiB hubdata; with the Zigbee2MQTT-compatible MQTT bridge, the advanced ZCL/Tuya console, the Zigbee device OTA server with its 1 MiB image store, and the full device catalog, which the hub downloads and updates itself. Not yet run on an 8 MB board. Quad PSRAM (WROOM-1 N4R2/N8R2, S3FH4R2) or none.",
+   "connect": "Connect the S3's USB port: USB2 on the board (USB1 is the H2's). A board running Espressif's firmware shows the S3's USB-Serial-JTAG port directly.",
+   "connect_steps": [
+    "After the install the S3 boots tbr-hub in bridge mode (the default without a stored mode); the console commands mode hub and wifi set <ssid> <password> (second serial port) make it a hub."
+   ],
+   "app_version": "tbr-hub-<version>",
+   "safeboot_version": "zrh-safeboot-<safeboot>",
+   "files": {
+    "merged": {
+     "name": "tbr-hub-<version>-8mb-merged.bin",
+     "offset": 0
+    },
+    "bootloader": {
+     "name": "tbr-hub-<version>-8mb-bootloader.bin",
+     "offset": 0
+    },
+    "partition_table": {
+     "name": "tbr-hub-<version>-8mb-partition-table.bin",
+     "offset": 32768
+    },
+    "otadata": {
+     "name": "tbr-hub-<version>-8mb-otadata.bin",
+     "offset": 61440
+    },
+    "safeboot": {
+     "name": "zrh-safeboot-<safeboot>-8mb.bin",
+     "offset": 131072
+    },
+    "app": {
+     "name": "tbr-hub-<version>-8mb-app.bin",
+     "offset": 1179648
+    }
+   },
+   "flash": [
+    "bootloader",
+    "partition_table",
+    "otadata",
+    "safeboot",
+    "app"
+   ],
+   "preserved": [
+    {
+     "name": "nvs",
+     "offset": 36864,
+     "what": "Wi-Fi credentials, boot mode, API token"
+    },
+    {
+     "name": "hubdata",
+     "offset": 5373952,
+     "what": "device registry, settings, ZRHP host store (network backup)"
+    }
+   ],
+   "fw_update": null
+  },
+  {
+   "id": "thread-br-s3-hub-8mb-opi",
+   "title": "Espressif Thread Border Router board, S3 (8 MB): zigbee-rs hub, octal PSRAM",
+   "product": "zigbee-rs-hub",
+   "firmware": "tbr-hub",
+   "chip": "esp32s3",
+   "chip_family": "ESP32-S3",
+   "flash_size": "8MB",
+   "layout": "safeboot-8mb",
+   "psram": "octal",
+   "features": [
+    "mqtt",
+    "advanced",
+    "catalog-fetch",
+    "json-migration",
+    "ota",
+    "ota-store"
+   ],
+   "match": {
+    "embedded_psram_mb": [
+     8,
+     16
+    ]
+   },
+   "note": "Safeboot layout: the updater (1 MiB), one 4 MiB app slot, 2 944 KiB hubdata; with the Zigbee2MQTT-compatible MQTT bridge, the advanced ZCL/Tuya console, the Zigbee device OTA server with its 1 MiB image store, and the full device catalog, which the hub downloads and updates itself. Not yet run on an 8 MB board. Octal PSRAM (WROOM-1 N4R8/N8R8/N16R8, ESP32-S3R8/R16V die).",
+   "connect": "Connect the S3's USB port: USB2 on the board (USB1 is the H2's). A board running Espressif's firmware shows the S3's USB-Serial-JTAG port directly.",
+   "connect_steps": [
+    "After the install the S3 boots tbr-hub in bridge mode (the default without a stored mode); the console commands mode hub and wifi set <ssid> <password> (second serial port) make it a hub."
+   ],
+   "app_version": "tbr-hub-<version>",
+   "safeboot_version": "zrh-safeboot-<safeboot>",
+   "files": {
+    "merged": {
+     "name": "tbr-hub-<version>-8mb-opi-merged.bin",
+     "offset": 0
+    },
+    "bootloader": {
+     "name": "tbr-hub-<version>-8mb-opi-bootloader.bin",
+     "offset": 0
+    },
+    "partition_table": {
+     "name": "tbr-hub-<version>-8mb-opi-partition-table.bin",
+     "offset": 32768
+    },
+    "otadata": {
+     "name": "tbr-hub-<version>-8mb-opi-otadata.bin",
+     "offset": 61440
+    },
+    "safeboot": {
+     "name": "zrh-safeboot-<safeboot>-8mb.bin",
+     "offset": 131072
+    },
+    "app": {
+     "name": "tbr-hub-<version>-8mb-opi-app.bin",
+     "offset": 1179648
+    }
+   },
+   "flash": [
+    "bootloader",
+    "partition_table",
+    "otadata",
+    "safeboot",
+    "app"
+   ],
+   "preserved": [
+    {
+     "name": "nvs",
+     "offset": 36864,
+     "what": "Wi-Fi credentials, boot mode, API token"
+    },
+    {
+     "name": "hubdata",
+     "offset": 5373952,
+     "what": "device registry, settings, ZRHP host store (network backup)"
+    }
+   ],
+   "fw_update": null
+  },
+  {
+   "id": "thread-br-s3-hub-4mb",
+   "title": "Espressif Thread Border Router board, S3 (4 MB): zigbee-rs hub",
+   "product": "zigbee-rs-hub",
+   "firmware": "tbr-hub",
+   "chip": "esp32s3",
+   "chip_family": "ESP32-S3",
+   "flash_size": "4MB",
+   "layout": "safeboot-4mb",
+   "psram": "quad",
+   "features": [
+    "log-warn",
+    "mqtt",
+    "mqtt-lite",
+    "ota"
+   ],
+   "match": {
+    "embedded_psram_mb": [
+     0,
+     2,
+     4
+    ]
+   },
+   "note": "Safeboot layout: the updater (832 KiB), one 2 944 KiB app slot, 256 KiB hubdata (host store journal 128 KiB, the device catalog on demand only, no core dump partition); the MQTT bridge on its own client, no TLS in the hub (updates and their check through the updater, the web UI and Home Assistant, which also fetch the definitions the hub's devices need); the Zigbee device OTA server for images a client streams (the web UI's Updates tab, Home Assistant), no image store; no advanced console, no remote radio; the Health tab without the counters, energy scans and a device's hours. Device records of 0.4.x are not read: to keep a 0.4.x board's devices with tools/flow/s3_relayout.py, start 0.5.0's app first. Quad PSRAM (WROOM-1 N4R2/N8R2, S3FH4R2) or none.",
+   "connect": "Connect the S3's USB port: USB2 on the board (USB1 is the H2's). A board running Espressif's firmware shows the S3's USB-Serial-JTAG port directly.",
+   "connect_steps": [
+    "After the install the S3 boots tbr-hub in bridge mode (the default without a stored mode); the console commands mode hub and wifi set <ssid> <password> (second serial port) make it a hub."
+   ],
+   "app_version": "tbr-hub-<version>",
+   "safeboot_version": "zrh-safeboot-<safeboot>",
+   "files": {
+    "merged": {
+     "name": "tbr-hub-<version>-4mb-merged.bin",
+     "offset": 0
+    },
+    "bootloader": {
+     "name": "tbr-hub-<version>-4mb-bootloader.bin",
+     "offset": 0
+    },
+    "partition_table": {
+     "name": "tbr-hub-<version>-4mb-partition-table.bin",
+     "offset": 32768
+    },
+    "otadata": {
+     "name": "tbr-hub-<version>-4mb-otadata.bin",
+     "offset": 57344
+    },
+    "safeboot": {
+     "name": "zrh-safeboot-<safeboot>-4mb.bin",
+     "offset": 65536
+    },
+    "app": {
+     "name": "tbr-hub-<version>-4mb-app.bin",
+     "offset": 917504
+    }
+   },
+   "flash": [
+    "bootloader",
+    "partition_table",
+    "otadata",
+    "safeboot",
+    "app"
+   ],
+   "preserved": [
+    {
+     "name": "nvs",
+     "offset": 36864,
+     "what": "Wi-Fi credentials, boot mode, API token"
+    },
+    {
+     "name": "hubdata",
+     "offset": 3932160,
+     "what": "device registry, settings, ZRHP host store (network backup)"
+    }
+   ],
+   "fw_update": null
+  },
+  {
+   "id": "thread-br-s3-hub-4mb-opi",
+   "title": "Espressif Thread Border Router board, S3 (4 MB): zigbee-rs hub, octal PSRAM",
+   "product": "zigbee-rs-hub",
+   "firmware": "tbr-hub",
+   "chip": "esp32s3",
+   "chip_family": "ESP32-S3",
+   "flash_size": "4MB",
+   "layout": "safeboot-4mb",
+   "psram": "octal",
+   "features": [
+    "log-warn",
+    "mqtt",
+    "mqtt-lite",
+    "ota"
+   ],
+   "match": {
+    "embedded_psram_mb": [
+     8,
+     16
+    ]
+   },
+   "note": "Safeboot layout: the updater (832 KiB), one 2 944 KiB app slot, 256 KiB hubdata (host store journal 128 KiB, the device catalog on demand only, no core dump partition); the MQTT bridge on its own client, no TLS in the hub (updates and their check through the updater, the web UI and Home Assistant, which also fetch the definitions the hub's devices need); the Zigbee device OTA server for images a client streams (the web UI's Updates tab, Home Assistant), no image store; no advanced console, no remote radio; the Health tab without the counters, energy scans and a device's hours. Device records of 0.4.x are not read: to keep a 0.4.x board's devices with tools/flow/s3_relayout.py, start 0.5.0's app first. Octal PSRAM (WROOM-1 N4R8/N8R8/N16R8, ESP32-S3R8/R16V die).",
+   "connect": "Connect the S3's USB port: USB2 on the board (USB1 is the H2's). A board running Espressif's firmware shows the S3's USB-Serial-JTAG port directly.",
+   "connect_steps": [
+    "After the install the S3 boots tbr-hub in bridge mode (the default without a stored mode); the console commands mode hub and wifi set <ssid> <password> (second serial port) make it a hub."
+   ],
+   "app_version": "tbr-hub-<version>",
+   "safeboot_version": "zrh-safeboot-<safeboot>",
+   "files": {
+    "merged": {
+     "name": "tbr-hub-<version>-4mb-opi-merged.bin",
+     "offset": 0
+    },
+    "bootloader": {
+     "name": "tbr-hub-<version>-4mb-opi-bootloader.bin",
+     "offset": 0
+    },
+    "partition_table": {
+     "name": "tbr-hub-<version>-4mb-opi-partition-table.bin",
+     "offset": 32768
+    },
+    "otadata": {
+     "name": "tbr-hub-<version>-4mb-opi-otadata.bin",
+     "offset": 57344
+    },
+    "safeboot": {
+     "name": "zrh-safeboot-<safeboot>-4mb.bin",
+     "offset": 65536
+    },
+    "app": {
+     "name": "tbr-hub-<version>-4mb-opi-app.bin",
+     "offset": 917504
+    }
+   },
+   "flash": [
+    "bootloader",
+    "partition_table",
+    "otadata",
+    "safeboot",
+    "app"
+   ],
+   "preserved": [
+    {
+     "name": "nvs",
+     "offset": 36864,
+     "what": "Wi-Fi credentials, boot mode, API token"
+    },
+    {
+     "name": "hubdata",
+     "offset": 3932160,
+     "what": "device registry, settings, ZRHP host store (network backup)"
+    }
+   ],
+   "fw_update": null
+  },
+  {
+   "id": "thread-br-s3-hub-8mb-devtools",
+   "title": "Espressif Thread Border Router board, S3 (8 MB): zigbee-rs hub, Developer edition (devtools)",
+   "product": "zigbee-rs-hub",
+   "firmware": "tbr-hub",
+   "chip": "esp32s3",
+   "chip_family": "ESP32-S3",
+   "flash_size": "8MB",
+   "layout": "safeboot-8mb",
+   "psram": "quad",
+   "features": [
+    "mqtt",
+    "advanced",
+    "catalog-fetch",
+    "dev",
+    "json-migration",
+    "ota",
+    "ota-store"
+   ],
+   "edition": "devtools",
+   "size_group": "thread-br-s3-hub-devtools",
+   "size_group_title": "Espressif Thread Border Router board, S3 (8 MB, octal/quad PSRAM, detected): zigbee-rs hub, Developer edition (devtools)",
+   "match": {
+    "embedded_psram_mb": [
+     0,
+     2,
+     4
+    ]
+   },
+   "note": "Developer edition of the 8 MB image, for developers: the web UI's developer tools (the ZCL/Tuya console) always on, without the developer mode switch; otherwise the 8 MB image (MQTT, Zigbee device OTA with its store). Same layout: switching between the two keeps nvs and hubdata. Quad PSRAM (WROOM-1 N4R2/N8R2, S3FH4R2) or none.",
+   "connect": "Connect the S3's USB port: USB2 on the board (USB1 is the H2's). A board running Espressif's firmware shows the S3's USB-Serial-JTAG port directly.",
+   "connect_steps": [
+    "After the install the S3 boots tbr-hub in bridge mode (the default without a stored mode); the console commands mode hub and wifi set <ssid> <password> (second serial port) make it a hub."
+   ],
+   "app_version": "tbr-hub-<version>",
+   "safeboot_version": "zrh-safeboot-<safeboot>",
+   "files": {
+    "merged": {
+     "name": "tbr-hub-<version>-8mb-devtools-merged.bin",
+     "offset": 0
+    },
+    "bootloader": {
+     "name": "tbr-hub-<version>-8mb-devtools-bootloader.bin",
+     "offset": 0
+    },
+    "partition_table": {
+     "name": "tbr-hub-<version>-8mb-devtools-partition-table.bin",
+     "offset": 32768
+    },
+    "otadata": {
+     "name": "tbr-hub-<version>-8mb-devtools-otadata.bin",
+     "offset": 61440
+    },
+    "safeboot": {
+     "name": "zrh-safeboot-<safeboot>-8mb.bin",
+     "offset": 131072
+    },
+    "app": {
+     "name": "tbr-hub-<version>-8mb-devtools-app.bin",
+     "offset": 1179648
+    }
+   },
+   "flash": [
+    "bootloader",
+    "partition_table",
+    "otadata",
+    "safeboot",
+    "app"
+   ],
+   "preserved": [
+    {
+     "name": "nvs",
+     "offset": 36864,
+     "what": "Wi-Fi credentials, boot mode, API token"
+    },
+    {
+     "name": "hubdata",
+     "offset": 5373952,
+     "what": "device registry, settings, ZRHP host store (network backup)"
+    }
+   ],
+   "fw_update": null
+  },
+  {
+   "id": "thread-br-s3-hub-8mb-devtools-opi",
+   "title": "Espressif Thread Border Router board, S3 (8 MB): zigbee-rs hub, Developer edition (devtools), octal PSRAM",
+   "product": "zigbee-rs-hub",
+   "firmware": "tbr-hub",
+   "chip": "esp32s3",
+   "chip_family": "ESP32-S3",
+   "flash_size": "8MB",
+   "layout": "safeboot-8mb",
+   "psram": "octal",
+   "features": [
+    "mqtt",
+    "advanced",
+    "catalog-fetch",
+    "dev",
+    "json-migration",
+    "ota",
+    "ota-store"
+   ],
+   "edition": "devtools",
+   "size_group": "thread-br-s3-hub-devtools",
+   "size_group_title": "Espressif Thread Border Router board, S3 (8 MB, octal/quad PSRAM, detected): zigbee-rs hub, Developer edition (devtools)",
+   "match": {
+    "embedded_psram_mb": [
+     8,
+     16
+    ]
+   },
+   "note": "Developer edition of the 8 MB image, for developers: the web UI's developer tools (the ZCL/Tuya console) always on, without the developer mode switch; otherwise the 8 MB image (MQTT, Zigbee device OTA with its store). Same layout: switching between the two keeps nvs and hubdata. Octal PSRAM (WROOM-1 N4R8/N8R8/N16R8, ESP32-S3R8/R16V die).",
+   "connect": "Connect the S3's USB port: USB2 on the board (USB1 is the H2's). A board running Espressif's firmware shows the S3's USB-Serial-JTAG port directly.",
+   "connect_steps": [
+    "After the install the S3 boots tbr-hub in bridge mode (the default without a stored mode); the console commands mode hub and wifi set <ssid> <password> (second serial port) make it a hub."
+   ],
+   "app_version": "tbr-hub-<version>",
+   "safeboot_version": "zrh-safeboot-<safeboot>",
+   "files": {
+    "merged": {
+     "name": "tbr-hub-<version>-8mb-devtools-opi-merged.bin",
+     "offset": 0
+    },
+    "bootloader": {
+     "name": "tbr-hub-<version>-8mb-devtools-opi-bootloader.bin",
+     "offset": 0
+    },
+    "partition_table": {
+     "name": "tbr-hub-<version>-8mb-devtools-opi-partition-table.bin",
+     "offset": 32768
+    },
+    "otadata": {
+     "name": "tbr-hub-<version>-8mb-devtools-opi-otadata.bin",
+     "offset": 61440
+    },
+    "safeboot": {
+     "name": "zrh-safeboot-<safeboot>-8mb.bin",
+     "offset": 131072
+    },
+    "app": {
+     "name": "tbr-hub-<version>-8mb-devtools-opi-app.bin",
+     "offset": 1179648
+    }
+   },
+   "flash": [
+    "bootloader",
+    "partition_table",
+    "otadata",
+    "safeboot",
+    "app"
+   ],
+   "preserved": [
+    {
+     "name": "nvs",
+     "offset": 36864,
+     "what": "Wi-Fi credentials, boot mode, API token"
+    },
+    {
+     "name": "hubdata",
+     "offset": 5373952,
+     "what": "device registry, settings, ZRHP host store (network backup)"
+    }
+   ],
+   "fw_update": null
+  }
+ ],
+ "trust": {
+  "release_keys": [
+   "9f5af66f6b888699",
+   "67bc87d9f9844409"
+  ]
+ }
+}

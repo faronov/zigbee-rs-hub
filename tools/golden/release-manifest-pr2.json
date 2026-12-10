@@ -1,0 +1,167 @@
+{
+ "schema": 1,
+ "product": "zigbee-rs-hub",
+ "name": "zigbee-rs hub",
+ "repository": "faronov/zigbee-rs-hub",
+ "tag": "hub-v<version>",
+ "version": "<version>",
+ "prerelease": false,
+ "channel": "stable",
+ "extra_files": [],
+ "boards": [
+  {
+   "id": "sonoff-zbbridge-pr2",
+   "title": "SONOFF Zigbee Bridge Pro Gen2 (ZBBridge-PR2: ESP32-S3 with 16 MB flash and 8 MB octal PSRAM, ESP32-H2): zigbee-rs hub (experimental)",
+   "product": "zigbee-rs-hub",
+   "firmware": "zrh-pr2",
+   "chip": "esp32s3",
+   "chip_family": "ESP32-S3",
+   "flash_size": "16MB",
+   "layout": "safeboot-16mb",
+   "psram": "octal",
+   "features": [
+    "advanced",
+    "board-pr2",
+    "catalog-fetch",
+    "mqtt",
+    "ota",
+    "ota-store"
+   ],
+   "experimental": true,
+   "hardware_status": "experimental: one unit runs the hub (pins read from the stock firmware's registers); the LED's active level and the button are not confirmed",
+   "web_install": true,
+   "usb_erase": true,
+   "note": "tbr-hub for the SONOFF ZBBridge-PR2 (docs/sonoff-zbbridge-pr2.md): ESP32-S3 with 16 MB flash and 8 MB octal PSRAM, Wi-Fi only, an ESP32-H2 radio. 16 MB safeboot layout: the updater (1 984 KiB), one 6 MiB app slot, 8 MiB hubdata (the full catalog, downloaded by the hub; the Zigbee OTA image store); the 8 MB images' features (MQTT, the advanced console). Radio: the zigbee-rs ZRHP NCP built for its H2 (release board `sonoff-zbbridge-pr2-h2-ncp`: the Thread BR board's UART0, EN and boot strap, the 2 MB layout, no flow control, the ESP32-H2 v1.2 RNG fix), which the hub writes through the H2's ROM loader (Settings › Zigbee radio firmware); SONOFF's RCP firmware does not speak ZRHP, the Thread BR board's 4 MB image does not run on this 2 MB H2.",
+   "connect": "The PR2's USB-C port: the ESP32-S3's USB-Serial-JTAG under SONOFF's firmware (esptool's DTR/RTS reset starts its ROM loader); under the hub, the hub's two serial ports (the H2 bridge and the console) instead.",
+   "install_steps": [
+    "Experimental: follow docs/sonoff-zbbridge-pr2.md. First a backup of the whole 16 MB flash: it holds SONOFF's firmware, its eWeLink and Matter credentials and the device's factory data, the only way back (esptool --chip esp32s3 -p <PORT> -b 921600 read-flash 0 ALL pr2-a.bin, then -b.bin; compare; keep them private). The install erases the flash and writes the full image zrh-pr2-<version>-full.bin at 0x0; the parts: zrh-pr2-<version>-bootloader.bin at 0x0, zrh-pr2-<version>-partitions.bin at 0x8000, zrh-pr2-<version>-otadata.bin at 0xE000, zrh-safeboot-<safeboot>-pr2.bin at 0x10000, zrh-pr2-<version>-app.bin at 0x200000.",
+    "The PR2 then boots the hub (hub mode). Without Wi-Fi settings it opens the setup access point zrh-sonoff-zbbridge-pr2-XXXX after 30 s (Wi-Fi from a phone; confirm each change there by holding the pinhole button 3-10 s until the blue LED blinks fast, or setup confirm on the console, the second serial port), or use the console: wifi set <ssid> <password>, token. The pinhole button is the S3's BOOT strap: do not hold it while the PR2 powers up. Then flash the H2's zigbee-rs NCP from the web UI (Settings › Zigbee radio firmware): SONOFF's RCP firmware on the H2 does not speak ZRHP."
+   ],
+   "radio": "the zigbee-rs ZRHP NCP built for its H2 (release board `sonoff-zbbridge-pr2-h2-ncp`: the Thread BR board's UART0, EN and boot strap, the 2 MB layout, no flow control, the ESP32-H2 v1.2 RNG fix), which the hub writes through the H2's ROM loader (Settings › Zigbee radio firmware); SONOFF's RCP firmware does not speak ZRHP, the Thread BR board's 4 MB image does not run on this 2 MB H2",
+   "app_version": "zrh-pr2-<version>",
+   "safeboot_version": "zrh-safeboot-<safeboot>",
+   "files": {
+    "full": {
+     "name": "zrh-pr2-<version>-full.bin",
+     "offset": 0,
+     "use": "after erase-flash, at 0x0: the whole 16 MB (bootloader, partition table, otadata, the updater, the app)"
+    },
+    "bootloader": {
+     "name": "zrh-pr2-<version>-bootloader.bin",
+     "offset": 0,
+     "use": "the 16 MB build's (app rollback)"
+    },
+    "partition_table": {
+     "name": "zrh-pr2-<version>-partitions.bin",
+     "offset": 32768,
+     "use": "the 16 MB safeboot table"
+    },
+    "otadata": {
+     "name": "zrh-pr2-<version>-otadata.bin",
+     "offset": 57344,
+     "partition": "otadata",
+     "use": "a USB install: selects the hub's slot (ota_0), no trial"
+    },
+    "safeboot": {
+     "name": "zrh-safeboot-<safeboot>-pr2.bin",
+     "offset": 65536,
+     "partition": "safeboot",
+     "use": "the updater for this board (factory slot)"
+    },
+    "app": {
+     "name": "zrh-pr2-<version>-app.bin",
+     "offset": 2097152,
+     "partition": "app",
+     "use": "ota_0; also the file the updater installs (an upload, or the online install)"
+    }
+   },
+   "flash": [
+    "full"
+   ],
+   "preserved": [],
+   "fw_update": null
+  },
+  {
+   "id": "sonoff-zbbridge-pr2-matter",
+   "title": "SONOFF Zigbee Bridge Pro Gen2 (ZBBridge-PR2: ESP32-S3 with 16 MB flash and 8 MB octal PSRAM, ESP32-H2): zigbee-rs hub with the Matter bridge (experimental: Matter, test certificates; HA needs test-net DCL)",
+   "product": "zigbee-rs-hub",
+   "firmware": "zrh-pr2-matter",
+   "edition": "matter",
+   "chip": "esp32s3",
+   "chip_family": "ESP32-S3",
+   "flash_size": "16MB",
+   "layout": "safeboot-16mb",
+   "psram": "octal",
+   "features": [
+    "advanced",
+    "board-pr2",
+    "catalog-fetch",
+    "matter-bridge",
+    "mqtt",
+    "ota",
+    "ota-store"
+   ],
+   "experimental": true,
+   "hardware_status": "experimental: one unit runs the hub (pins read from the stock firmware's registers); the LED's active level and the button are not confirmed; Matter with test certificates (development attestation, vendor 0xFFF1): not certified, for trying out only; tried with Home Assistant (its Matter Server with test-net DCL on)",
+   "web_install": true,
+   "usb_erase": true,
+   "note": "zrh-pr2 with the Matter bridge (docs/matter-bridge.md): the hub's Zigbee devices as bridged devices in Matter controllers, over Wi-Fi, commissioned on the network with the setup code (Settings › Matter). Test certificates (vendor 0xFFF1, product 0x8001): not certified. Its own update channel: updates offer zrh-pr2-matter only; switching to or from zrh-pr2 is an upload of the other app file. tbr-hub for the SONOFF ZBBridge-PR2 (docs/sonoff-zbbridge-pr2.md): ESP32-S3 with 16 MB flash and 8 MB octal PSRAM, Wi-Fi only, an ESP32-H2 radio. 16 MB safeboot layout: the updater (1 984 KiB), one 6 MiB app slot, 8 MiB hubdata (the full catalog, downloaded by the hub; the Zigbee OTA image store); the 8 MB images' features (MQTT, the advanced console). Radio: the zigbee-rs ZRHP NCP built for its H2 (release board `sonoff-zbbridge-pr2-h2-ncp`: the Thread BR board's UART0, EN and boot strap, the 2 MB layout, no flow control, the ESP32-H2 v1.2 RNG fix), which the hub writes through the H2's ROM loader (Settings › Zigbee radio firmware); SONOFF's RCP firmware does not speak ZRHP, the Thread BR board's 4 MB image does not run on this 2 MB H2.",
+   "connect": "The PR2's USB-C port: the ESP32-S3's USB-Serial-JTAG under SONOFF's firmware (esptool's DTR/RTS reset starts its ROM loader); under the hub, the hub's two serial ports (the H2 bridge and the console) instead.",
+   "install_steps": [
+    "Experimental: follow docs/sonoff-zbbridge-pr2.md. First a backup of the whole 16 MB flash: it holds SONOFF's firmware, its eWeLink and Matter credentials and the device's factory data, the only way back (esptool --chip esp32s3 -p <PORT> -b 921600 read-flash 0 ALL pr2-a.bin, then -b.bin; compare; keep them private). The install erases the flash and writes the full image zrh-pr2-matter-<version>-full.bin at 0x0; the parts: zrh-pr2-<version>-bootloader.bin at 0x0, zrh-pr2-<version>-partitions.bin at 0x8000, zrh-pr2-<version>-otadata.bin at 0xE000, zrh-safeboot-<safeboot>-pr2.bin at 0x10000, zrh-pr2-matter-<version>-app.bin at 0x200000.",
+    "The PR2 then boots the hub (hub mode). Without Wi-Fi settings it opens the setup access point zrh-sonoff-zbbridge-pr2-XXXX after 30 s (Wi-Fi from a phone; confirm each change there by holding the pinhole button 3-10 s until the blue LED blinks fast, or setup confirm on the console, the second serial port), or use the console: wifi set <ssid> <password>, token. The pinhole button is the S3's BOOT strap: do not hold it while the PR2 powers up. Then flash the H2's zigbee-rs NCP from the web UI (Settings › Zigbee radio firmware): SONOFF's RCP firmware on the H2 does not speak ZRHP.",
+    "Matter (experimental, test certificates: not certified, for trying out only; docs/matter-bridge.md): the hub's Zigbee devices as bridged devices in Matter controllers over Wi-Fi. Settings › Matter shows the setup code and its QR code; controllers commission the hub on the network. Home Assistant: first turn on the Matter Server app's test-net DCL option (Settings › Apps › Matter Server › Configuration: enable_test_net_dcl; an add-on before Home Assistant 2026.2), or the Matter integration refuses the test certificate. Apple Home warns about an uncertified accessory (\"Add Anyway\"); Google Home needs the test vendor 0xFFF1 and product 0x8001 in a Google Home Developer Console project.",
+    "Its own update channel: the hub's update check and Home Assistant's update entity offer zrh-pr2-matter releases only, never zrh-pr2 (nor zrh-pr2-matter to a zrh-pr2 hub). To switch either way, upload the other image's app file (Settings › Firmware): Wi-Fi, the network and the devices stay; remove the hub from the Matter controllers (or Settings › Matter › Reset Matter) before leaving zrh-pr2-matter. Then wait until Settings › Firmware shows the new image as \"Last good\" (its version and board id, about a minute after it started healthy) before uploading anything else: until then the updater's recovery puts the previous channel's last good release back."
+   ],
+   "radio": "the zigbee-rs ZRHP NCP built for its H2 (release board `sonoff-zbbridge-pr2-h2-ncp`: the Thread BR board's UART0, EN and boot strap, the 2 MB layout, no flow control, the ESP32-H2 v1.2 RNG fix), which the hub writes through the H2's ROM loader (Settings › Zigbee radio firmware); SONOFF's RCP firmware does not speak ZRHP, the Thread BR board's 4 MB image does not run on this 2 MB H2",
+   "app_version": "zrh-pr2-matter-<version>",
+   "safeboot_version": "zrh-safeboot-<safeboot>",
+   "files": {
+    "full": {
+     "name": "zrh-pr2-matter-<version>-full.bin",
+     "offset": 0,
+     "use": "after erase-flash, at 0x0: the whole 16 MB (bootloader, partition table, otadata, the updater, the app)"
+    },
+    "bootloader": {
+     "name": "zrh-pr2-<version>-bootloader.bin",
+     "offset": 0,
+     "use": "the 16 MB build's (app rollback)"
+    },
+    "partition_table": {
+     "name": "zrh-pr2-<version>-partitions.bin",
+     "offset": 32768,
+     "use": "the 16 MB safeboot table"
+    },
+    "otadata": {
+     "name": "zrh-pr2-<version>-otadata.bin",
+     "offset": 57344,
+     "partition": "otadata",
+     "use": "a USB install: selects the hub's slot (ota_0), no trial"
+    },
+    "safeboot": {
+     "name": "zrh-safeboot-<safeboot>-pr2.bin",
+     "offset": 65536,
+     "partition": "safeboot",
+     "use": "the updater for this board (factory slot)"
+    },
+    "app": {
+     "name": "zrh-pr2-matter-<version>-app.bin",
+     "offset": 2097152,
+     "partition": "app",
+     "use": "ota_0; also the file the updater installs (an upload, or the online install)"
+    }
+   },
+   "flash": [
+    "full"
+   ],
+   "preserved": [],
+   "fw_update": null
+  }
+ ],
+ "trust": {
+  "release_keys": [
+   "9f5af66f6b888699",
+   "67bc87d9f9844409"
+  ]
+ }
+}

@@ -3,9 +3,8 @@
 # release board id and so its own update channel; zrh-pr2's bootloader, table and
 # updater. tools/build-hub-firmware.sh --layout pr2-matter. docs/matter-bridge.md.
 #
-# tools/release-images.py's tables hold the same values until it reads
-# boards/generated/images.json (RFC 0001, PR 6); tools/test_release_images.py
-# checks that both agree.
+# tools/release-images.py takes its release values from
+# boards/generated/images.json (RFC 0001, PR 7).
 schema = 1
 id = "sonoff-zbbridge-pr2-matter"
 firmware = "zrh-pr2-matter"
@@ -18,6 +17,8 @@ experimental = true
 hardware_status = "experimental: one unit runs the hub (pins read from the stock firmware's registers); the LED's active level and the button are not confirmed; Matter with test certificates (development attestation, vendor 0xFFF1): not certified, for trying out only; tried with Home Assistant (its Matter Server with test-net DCL on)"
 web_install = true
 usb_erase = true
+connect = "The PR2's USB-C port: the ESP32-S3's USB-Serial-JTAG under SONOFF's firmware (esptool's DTR/RTS reset starts its ROM loader); under the hub, the hub's two serial ports (the H2 bridge and the console) instead."
+note = "zrh-pr2 with the Matter bridge (docs/matter-bridge.md): the hub's Zigbee devices as bridged devices in Matter controllers, over Wi-Fi, commissioned on the network with the setup code (Settings › Matter). Test certificates (vendor 0xFFF1, product 0x8001): not certified. Its own update channel: updates offer zrh-pr2-matter only; switching to or from zrh-pr2 is an upload of the other app file. tbr-hub for the SONOFF ZBBridge-PR2 (docs/sonoff-zbbridge-pr2.md): ESP32-S3 with 16 MB flash and 8 MB octal PSRAM, Wi-Fi only, an ESP32-H2 radio. 16 MB safeboot layout: the updater (1 984 KiB), one 6 MiB app slot, 8 MiB hubdata (the full catalog, downloaded by the hub; the Zigbee OTA image store); the 8 MB images' features (MQTT, the advanced console). Radio: the zigbee-rs ZRHP NCP built for its H2 (release board `sonoff-zbbridge-pr2-h2-ncp`: the Thread BR board's UART0, EN and boot strap, the 2 MB layout, no flow control, the ESP32-H2 v1.2 RNG fix), which the hub writes through the H2's ROM loader (Settings › Zigbee radio firmware); SONOFF's RCP firmware does not speak ZRHP, the Thread BR board's 4 MB image does not run on this 2 MB H2."
 
 [build]
 crate = "firmware/hub"

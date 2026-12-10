@@ -135,6 +135,7 @@ on:
             - .github/workflows/hub-release.yml
             - CHANGELOG.md
             - tools/release-images.py
+            - boards/generated/images.json
             - tools/release-notes.py
             - tools/release-gates.py
             - tools/passport.py
@@ -309,6 +310,17 @@ jobs:
                   default: true
                   version: ${{ env.XTENSA_RUST }}
                   save: false
+            # The release tables are boards/generated/images.json (tools/release-images.py): it must be the board
+            # files' (tools/boardc, RFC 0001), as the profile constants must. A tag fails on a stale file; a dry run
+            # warns (ci.yml's host job fails it).
+            - name: Board registry's generated files up to date (boardc gen --check)
+              env:
+                  DRY_RUN: ${{ steps.meta.outputs.dry_run }}
+              run: |
+                  if ! cargo run -q --locked --bin boardc -- gen --check; then
+                    msg="boards/generated/images.json or the profile constants are stale: run cargo run -q --bin boardc -- gen"
+                    if [ "$DRY_RUN" = true ]; then echo "::warning::$msg"; else echo "::error::$msg"; exit 1; fi
+                  fi
             - name: Restore ESP-IDF and its tools
               uses: ./.github/actions/esp-idf-cache
               with:
