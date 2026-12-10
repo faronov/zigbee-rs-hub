@@ -1,0 +1,179 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Image",
+  "description": "A release image (`boards/images/*.toml`): one firmware build for one board, the unit the release manifest lists. Policy, not wiring: the board file says what is on the board, the image what is built for it and how it is released (RFC 0001, §5.2).",
+  "type": "object",
+  "required": [
+    "board",
+    "build",
+    "edition",
+    "experimental",
+    "features",
+    "firmware",
+    "hardware_status",
+    "id",
+    "radio",
+    "schema",
+    "title",
+    "usb_erase",
+    "web_install"
+  ],
+  "properties": {
+    "board": {
+      "description": "The board (`boards/boards`) the image is built for.",
+      "type": "string"
+    },
+    "build": {
+      "$ref": "#/definitions/Build"
+    },
+    "edition": {
+      "$ref": "#/definitions/Edition"
+    },
+    "experimental": {
+      "description": "Marked experimental in the release manifest.",
+      "type": "boolean"
+    },
+    "features": {
+      "description": "The hub features in the image (the manifest's `features`).",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "firmware": {
+      "description": "The firmware name: `CONFIG_APP_PROJECT_VER`'s prefix (`<firmware>-<version>`), the binary's name and the release assets' prefix. Never renamed.",
+      "type": "string"
+    },
+    "hardware_status": {
+      "description": "What has run on hardware (the manifest's `hardware_status`).",
+      "type": "string"
+    },
+    "id": {
+      "description": "The release manifest's board id: the image's update channel (the hub's update check and the updater look it up). Never renamed.",
+      "type": "string"
+    },
+    "radio": {
+      "description": "The radio firmware the image runs with (the manifest's `radio`).",
+      "type": "string"
+    },
+    "schema": {
+      "description": "Schema version of this file (1).",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0.0
+    },
+    "title": {
+      "description": "The release manifest's `title`.",
+      "type": "string"
+    },
+    "updater": {
+      "description": "The image's updater (the safeboot layouts' `factory` slot).",
+      "anyOf": [
+        {
+          "$ref": "#/definitions/Updater"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "usb_erase": {
+      "description": "The web flasher erases the whole flash before it writes the image.",
+      "type": "boolean"
+    },
+    "web_install": {
+      "description": "Installable through the web flasher.",
+      "type": "boolean"
+    }
+  },
+  "additionalProperties": false,
+  "definitions": {
+    "Build": {
+      "description": "How the image's app is built.",
+      "type": "object",
+      "required": [
+        "app_partition",
+        "crate",
+        "csv",
+        "sdkconfig",
+        "target_dir"
+      ],
+      "properties": {
+        "app_partition": {
+          "description": "The layout's partition the app is written to.",
+          "type": "string"
+        },
+        "crate": {
+          "description": "The firmware crate (`firmware/gw90`): its package and binary are named after the image's `firmware`.",
+          "type": "string"
+        },
+        "csv": {
+          "description": "The partition table's CSV: one of the layout's `csv`.",
+          "type": "string"
+        },
+        "sdkconfig": {
+          "description": "The crate's `esp_idf_sdkconfig_defaults`, in order.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "target_dir": {
+          "description": "The Cargo target directory of the release build (another sdkconfig, another directory).",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Edition": {
+      "description": "The hub editions (`docs/lite-edition.md`, `docs/matter-bridge.md`).",
+      "type": "string",
+      "enum": [
+        "full",
+        "lite",
+        "matter"
+      ]
+    },
+    "Updater": {
+      "description": "How the image's updater (`firmware/safeboot`) is built.",
+      "type": "object",
+      "required": [
+        "build",
+        "crate",
+        "partition",
+        "suffix",
+        "target_dir"
+      ],
+      "properties": {
+        "build": {
+          "description": "`tools/build-hub-firmware.sh --layout` value that builds it.",
+          "type": "string"
+        },
+        "crate": {
+          "type": "string"
+        },
+        "features": {
+          "description": "The crate's features for this board.",
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "partition": {
+          "description": "The layout's partition the updater is written to.",
+          "type": "string"
+        },
+        "suffix": {
+          "description": "Its release asset: `zrh-safeboot-<version>-<suffix>.bin`.",
+          "type": "string"
+        },
+        "target_dir": {
+          "description": "Where `tools/build-hub-firmware.sh` keeps the build.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

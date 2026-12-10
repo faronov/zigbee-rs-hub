@@ -509,3 +509,91 @@ pub struct Partition {
     pub offset: u32,
     pub size: u32,
 }
+
+// ---------------------------------------------------------------- images
+
+/// A release image (`boards/images/*.toml`): one firmware build for one
+/// board, the unit the release manifest lists. Policy, not wiring: the
+/// board file says what is on the board, the image what is built for it
+/// and how it is released (RFC 0001, §5.2).
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Image {
+    /// Schema version of this file (1).
+    pub schema: u32,
+    /// The release manifest's board id: the image's update channel (the
+    /// hub's update check and the updater look it up). Never renamed.
+    pub id: String,
+    /// The firmware name: `CONFIG_APP_PROJECT_VER`'s prefix
+    /// (`<firmware>-<version>`), the binary's name and the release assets'
+    /// prefix. Never renamed.
+    pub firmware: String,
+    /// The board (`boards/boards`) the image is built for.
+    pub board: String,
+    pub edition: Edition,
+    /// The release manifest's `title`.
+    pub title: String,
+    /// The radio firmware the image runs with (the manifest's `radio`).
+    pub radio: String,
+    /// The hub features in the image (the manifest's `features`).
+    pub features: Vec<String>,
+    /// Marked experimental in the release manifest.
+    pub experimental: bool,
+    /// What has run on hardware (the manifest's `hardware_status`).
+    pub hardware_status: String,
+    /// Installable through the web flasher.
+    pub web_install: bool,
+    /// The web flasher erases the whole flash before it writes the image.
+    pub usb_erase: bool,
+    pub build: Build,
+    /// The image's updater (the safeboot layouts' `factory` slot).
+    #[serde(default)]
+    pub updater: Option<Updater>,
+}
+
+/// The hub editions (`docs/lite-edition.md`, `docs/matter-bridge.md`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum Edition {
+    Full,
+    Lite,
+    Matter,
+}
+
+/// How the image's app is built.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Build {
+    /// The firmware crate (`firmware/gw90`): its package and binary are
+    /// named after the image's `firmware`.
+    #[serde(rename = "crate")]
+    pub krate: String,
+    /// The Cargo target directory of the release build (another sdkconfig,
+    /// another directory).
+    pub target_dir: String,
+    /// The crate's `esp_idf_sdkconfig_defaults`, in order.
+    pub sdkconfig: Vec<String>,
+    /// The partition table's CSV: one of the layout's `csv`.
+    pub csv: String,
+    /// The layout's partition the app is written to.
+    pub app_partition: String,
+}
+
+/// How the image's updater (`firmware/safeboot`) is built.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Updater {
+    #[serde(rename = "crate")]
+    pub krate: String,
+    /// `tools/build-hub-firmware.sh --layout` value that builds it.
+    pub build: String,
+    /// The crate's features for this board.
+    #[serde(default)]
+    pub features: Vec<String>,
+    /// Where `tools/build-hub-firmware.sh` keeps the build.
+    pub target_dir: String,
+    /// The layout's partition the updater is written to.
+    pub partition: String,
+    /// Its release asset: `zrh-safeboot-<version>-<suffix>.bin`.
+    pub suffix: String,
+}

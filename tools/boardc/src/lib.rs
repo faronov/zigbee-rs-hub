@@ -1,14 +1,19 @@
 //! The board compiler (RFC 0001, `docs/rfc/0001-declarative-board-definitions.md`).
 //!
 //! `boards/` holds the board registry as TOML: chips (silicon facts),
-//! boards (one physical board each) and partition layouts. [`Defs::load`]
+//! boards (one physical board each), partition layouts and release images.
+//! [`Defs::load`]
 //! reads it, [`Defs::validate`] checks it (the hub's own
 //! `BoardProfile::check` on the value a board lowers to, plus what only a
 //! full description allows) and [`Defs::lower`] turns a board into the
-//! `hub_core::profile::BoardProfile` the firmware uses. Host only: nothing
+//! `hub_core::profile::BoardProfile` the firmware uses; [`Defs::plan`]
+//! resolves an image (`images` module). Host only: nothing
 //! here runs on a device, and no firmware build needs it.
 
+pub mod images;
 pub mod model;
+
+pub use images::{IMAGES_JSON, ImagePlan, gen_images};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -23,6 +28,8 @@ pub struct Defs {
     pub chips: BTreeMap<String, Chip>,
     pub boards: BTreeMap<String, Board>,
     pub layouts: BTreeMap<String, Layout>,
+    /// Release images, by release board id.
+    pub images: BTreeMap<String, Image>,
     /// The file each board came from.
     pub board_files: BTreeMap<String, PathBuf>,
     /// The registry's directory ([`Defs::load`]'s `root`).
@@ -106,6 +113,10 @@ impl Defs {
         for p in files(&root.join("layouts"))? {
             let l: Layout = read(&p)?;
             insert(&mut d.layouts, l.id.clone(), l, &p)?;
+        }
+        for p in files(&root.join("images"))? {
+            let i: Image = read(&p)?;
+            insert(&mut d.images, i.id.clone(), i, &p)?;
         }
         Ok(d)
     }
@@ -325,6 +336,9 @@ impl Defs {
         }
         for l in self.layouts.values() {
             check_layout(l, &mut f);
+        }
+        for i in self.images.values() {
+            self.check_image(i, &mut f);
         }
         f.sort_by(|a, b| (a.severity, &a.subject).cmp(&(b.severity, &b.subject)));
         f
@@ -1036,6 +1050,7 @@ pub fn schemas() -> Vec<(&'static str, String)> {
     vec![
         ("board.schema.json", one(schemars::schema_for!(Board))),
         ("chip.schema.json", one(schemars::schema_for!(Chip))),
+        ("image.schema.json", one(schemars::schema_for!(Image))),
         ("layout.schema.json", one(schemars::schema_for!(Layout))),
     ]
 }

@@ -1,0 +1,267 @@
+//! The image layer (RFC 0001, §5.2, PR 5): `boards/images/*.toml` resolved
+//! against their board, chip and layout into what the release tools and the
+//! builds need ([`ImagePlan`]), written to [`IMAGES_JSON`] for the Python
+//! tools and CI.
+
+use serde::Serialize;
+
+use crate::model::*;
+use crate::{Defs, Finding, Severity, const_name};
+
+/// Where the resolved images go, relative to the repository root.
+pub const IMAGES_JSON: &str = "boards/generated/images.json";
+
+/// An image resolved against its board, host chip and layout: every fact a
+/// release tool or a build needs, none to look up elsewhere.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ImagePlan {
+    /// The release manifest's board id (the update channel).
+    pub id: String,
+    pub firmware: String,
+    pub board: String,
+    /// The board's `hub_core::profile` constant.
+    pub profile: String,
+    pub edition: &'static str,
+    pub title: String,
+    pub radio: String,
+    pub features: Vec<String>,
+    pub experimental: bool,
+    pub hardware_status: String,
+    pub web_install: bool,
+    pub usb_erase: bool,
+    /// ESP-IDF target (`esp32`).
+    pub chip: String,
+    /// ESP Web Tools' `chipFamily` (`ESP32`, `ESP32-S3`).
+    pub chip_family: String,
+    pub rust_target: String,
+    /// The image header's flash settings, as esptool spells them.
+    pub flash: FlashPlan,
+    /// The PSRAM mode the image is built for; `None`: none, or none usable.
+    pub psram: Option<&'static str>,
+    pub layout: String,
+    pub csv: String,
+    pub app_partition: String,
+    pub app_offset: u32,
+    /// The app partition's size: the largest app image.
+    pub max_app: u32,
+    #[serde(rename = "crate")]
+    pub krate: String,
+    pub target_dir: String,
+    pub sdkconfig: Vec<String>,
+    pub updater: Option<UpdaterPlan>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FlashPlan {
+    /// `16MB`.
+    pub size: String,
+    /// `dio`.
+    pub mode: &'static str,
+    /// `40m`.
+    pub freq: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct UpdaterPlan {
+    #[serde(rename = "crate")]
+    pub krate: String,
+    pub build: String,
+    pub features: Vec<String>,
+    pub target_dir: String,
+    pub partition: String,
+    pub offset: u32,
+    pub max_app: u32,
+    pub suffix: String,
+}
+
+fn edition(e: Edition) -> &'static str {
+    match e {
+        Edition::Full => "full",
+        Edition::Lite => "lite",
+        Edition::Matter => "matter",
+    }
+}
+
+fn flash_mode(m: FlashMode) -> &'static str {
+    match m {
+        FlashMode::Qio => "qio",
+        FlashMode::Qout => "qout",
+        FlashMode::Dio => "dio",
+        FlashMode::Dout => "dout",
+    }
+}
+
+/// ESP Web Tools' `chipFamily` of an ESP-IDF target: `esp32` → `ESP32`,
+/// `esp32s3` → `ESP32-S3`.
+pub fn chip_family(idf_target: &str) -> String {
+    let up = idf_target.to_uppercase();
+    match up.strip_prefix("ESP32") {
+        Some(rest) if !rest.is_empty() => format!("ESP32-{rest}"),
+        _ => up,
+    }
+}
+
+impl Defs {
+    /// The image resolved against its board, host chip and layout.
+    pub fn plan(&self, img: &Image) -> Result<ImagePlan, String> {
+        let b = self
+            .boards
+            .get(&img.board)
+            .ok_or_else(|| format!("unknown board {:?}", img.board))?;
+        let chip = self
+            .chips
+            .get(&b.host.chip)
+            .ok_or_else(|| format!("unknown host chip {:?}", b.host.chip))?;
+        let (Some(idf), Some(rust)) = (&chip.idf_target, &chip.rust_target) else {
+            return Err(format!(
+                "host chip {:?} has no idf_target or rust_target",
+                chip.id
+            ));
+        };
+        let layout = self
+            .layouts
+            .get(&b.host.layout)
+            .ok_or_else(|| format!("unknown layout {:?}", b.host.layout))?;
+        let part = |name: &str, what: &str| {
+            layout
+                .partitions
+                .iter()
+                .find(|p| p.name == name && p.kind == "app")
+                .ok_or_else(|| {
+                    format!(
+                        "{what} partition {name:?} is not an app partition of layout {:?}",
+                        layout.id
+                    )
+                })
+        };
+        if !layout.csv.contains(&img.build.csv) {
+            return Err(format!(
+                "csv {:?} is not one of layout {:?}'s ({:?})",
+                img.build.csv, layout.id, layout.csv
+            ));
+        }
+        let app = part(&img.build.app_partition, "app")?;
+        let updater = match &img.updater {
+            None => None,
+            Some(u) => {
+                let p = part(&u.partition, "updater")?;
+                Some(UpdaterPlan {
+                    krate: u.krate.clone(),
+                    build: u.build.clone(),
+                    features: u.features.clone(),
+                    target_dir: u.target_dir.clone(),
+                    partition: u.partition.clone(),
+                    offset: p.offset,
+                    max_app: p.size,
+                    suffix: u.suffix.clone(),
+                })
+            }
+        };
+        let f = &b.host.flash;
+        Ok(ImagePlan {
+            id: img.id.clone(),
+            firmware: img.firmware.clone(),
+            board: b.id.clone(),
+            profile: const_name(b),
+            edition: edition(img.edition),
+            title: img.title.clone(),
+            radio: img.radio.clone(),
+            features: img.features.clone(),
+            experimental: img.experimental,
+            hardware_status: img.hardware_status.clone(),
+            web_install: img.web_install,
+            usb_erase: img.usb_erase,
+            chip: idf.clone(),
+            chip_family: chip_family(idf),
+            rust_target: rust.clone(),
+            flash: FlashPlan {
+                size: format!("{}MB", f.size_mb),
+                mode: flash_mode(f.mode),
+                freq: format!("{}m", f.freq_mhz),
+            },
+            psram: b
+                .host
+                .psram
+                .as_ref()
+                .filter(|p| p.usable)
+                .map(|p| match p.mode {
+                    PsramMode::Quad => "quad",
+                    PsramMode::Octal => "octal",
+                }),
+            layout: layout.id.clone(),
+            csv: img.build.csv.clone(),
+            app_partition: img.build.app_partition.clone(),
+            app_offset: app.offset,
+            max_app: app.size,
+            krate: img.build.krate.clone(),
+            target_dir: img.build.target_dir.clone(),
+            sdkconfig: img.build.sdkconfig.clone(),
+            updater,
+        })
+    }
+
+    pub(crate) fn check_image(&self, img: &Image, f: &mut Vec<Finding>) {
+        let mut push = |message: String| {
+            f.push(Finding {
+                severity: Severity::Error,
+                subject: format!("image {}", img.id),
+                message,
+            })
+        };
+        if img.schema != 1 {
+            push(format!("schema {} (this compiler reads 1)", img.schema));
+        }
+        if let Err(e) = self.plan(img) {
+            push(e);
+        }
+        if let Some(b) = self.boards.get(&img.board)
+            && b.status != Status::HilQualified
+            && b.status != Status::FieldTested
+            && !img.experimental
+        {
+            push(format!(
+                "board {:?} is {:?}: its image must be experimental",
+                b.id, b.status
+            ));
+        }
+        if let Some(other) = self
+            .images
+            .values()
+            .find(|o| o.id != img.id && o.firmware == img.firmware)
+        {
+            push(format!(
+                "firmware {:?} is also image {:?}'s: one firmware name per image",
+                img.firmware, other.id
+            ));
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for x in &img.features {
+            if !seen.insert(x) {
+                push(format!("feature {x:?} listed twice"));
+            }
+        }
+    }
+}
+
+/// Every image resolved, sorted by id, as JSON ([`IMAGES_JSON`]).
+/// Deterministic: the same registry gives the same bytes.
+pub fn gen_images(defs: &Defs) -> Result<String, String> {
+    #[derive(Serialize)]
+    struct Out<'a> {
+        #[serde(rename = "@generated")]
+        generated: &'static str,
+        schema: u32,
+        images: &'a [ImagePlan],
+    }
+    let images = defs
+        .images
+        .values()
+        .map(|i| defs.plan(i).map_err(|e| format!("image {}: {e}", i.id)))
+        .collect::<Result<Vec<_>, _>>()?;
+    let out = Out {
+        generated: "by tools/boardc (`cargo run --bin boardc -- gen`) from boards/images/*.toml; do not edit",
+        schema: 1,
+        images: &images,
+    };
+    Ok(serde_json::to_string_pretty(&out).map_err(|e| e.to_string())? + "\n")
+}
