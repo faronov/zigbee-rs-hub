@@ -1,7 +1,7 @@
 # zigbee-rs-hub on the ESP32-S31 (ESP32-S31-Function-CoreBoard-1: the
 # ESP32-S31-WROOM-3 module, 16 MB flash, 16 MB in-package PSRAM, YT8531
-# RGMII gigabit PHY), step H0: ESP-IDF v6.1.1, no Zigbee radio.
-# docs/esp32-s31.md.
+# RGMII gigabit PHY), step H4: ESP-IDF v6.1.1, the zigbee-rs NCP in process
+# on the S31's own 802.15.4 radio. docs/esp32-s31.md.
 CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
 # The build's partition-table.bin is partitions.csv's (copied next to
 # esp-idf-sys's CMake project: .cargo/config.toml ESP_IDF_GLOB_S31HUB_*),
@@ -39,8 +39,7 @@ CONFIG_HTTPD_WS_SUPPORT=y
 CONFIG_HTTPD_WS_POST_HANDSHAKE_CB_SUPPORT=y
 
 # The in-package PSRAM (16 MB, octal: the only mode ESP-IDF has for the
-# S31) for the heap. Not found: the boot goes on without it and the hub
-# says why (zrh_espapp::resources::app_allowed, the HTTP server's page).
+# S31) for the heap and the in-process NCP's state (`.ext_ram.bss`, below).
 # Rust allocations prefer PSRAM (zrh_espapp::alloc); C mallocs above 1 KiB
 # and the Wi-Fi/lwIP buffers too. Thread stacks stay internal.
 CONFIG_SPIRAM=y
@@ -51,7 +50,13 @@ CONFIG_SPIRAM_MODE_OCT=y
 # be used ... 133333333 Hz", esp_eth_mac_new_esp32 fails; seen on the board).
 # At 250 MHz the MPLL is 500 MHz: 125, 25 and 2.5 MHz divide exactly.
 CONFIG_SPIRAM_SPEED_250M=y
-CONFIG_SPIRAM_IGNORE_NOTFOUND=y
+# The in-process NCP's composed stack (src/ncp: device, app, journals,
+# dispatcher; `#[link_section = ".ext_ram.bss.zrs_ncp_*"]`) in PSRAM. ESP-IDF
+# then also places lwIP's and the Wi-Fi libraries' .bss there, and requires
+# the PSRAM: CONFIG_SPIRAM_IGNORE_NOTFOUND (H0's boot without PSRAM, with
+# the `psram_missing` page) depends on this being off, so a module whose
+# PSRAM is not found now stops in ESP-IDF's start-up instead.
+CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
 CONFIG_SPIRAM_USE_MALLOC=y
 CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=1024
 CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=32768
@@ -77,6 +82,33 @@ CONFIG_ESP_WIFI_ENTERPRISE_SUPPORT=n
 CONFIG_ESP_WIFI_SOFTAP_SAE_SUPPORT=n
 # mbedTLS allocates from PSRAM first (zrh_espapp::alloc::init).
 CONFIG_MBEDTLS_CUSTOM_MEM_ALLOC=y
+
+# IEEE 802.15.4 for the in-process NCP (zigbee-rs esp-idf-radio; its ESP32
+# platform guide, "sdkconfig the application must set"):
+CONFIG_IEEE802154_ENABLED=y
+# zigbee-mac's parent Frame Pending table (esp_idf_radio::ACK_PENDING_SOURCES):
+# the default 20 fails the 21st sleepy child with queued data.
+CONFIG_IEEE802154_PENDING_TABLE_SIZE=64
+# Each frame is copied out and its buffer returned in the callback.
+CONFIG_IEEE802154_RX_BUFFER_SIZE=20
+# The driver's TX/RX/stop paths in IRAM.
+CONFIG_IEEE802154_TIMING_OPTIMIZATION=y
+# The PHY programs interface 0 only.
+CONFIG_IEEE802154_MULTI_PAN_ENABLE=n
+# The CCA before every transmission: energy above -75 dBm.
+CONFIG_IEEE802154_CCA_ED=y
+CONFIG_IEEE802154_CCA_THRESHOLD=-75
+# A coordinator keeps its receiver on.
+CONFIG_IEEE802154_SLEEP_ENABLE=n
+# AES for CCM*/MMO on the accelerator, single blocks without DMA bounce
+# buffers (shared with mbedTLS under the driver's lock).
+CONFIG_MBEDTLS_HARDWARE_AES=y
+CONFIG_MBEDTLS_AES_HW_SMALL_DATA_LEN_OPTIM=y
+# esp-idf-radio is the radio's only owner.
+CONFIG_OPENTHREAD_ENABLED=n
+# Wi-Fi and 802.15.4 share the RF: ESP-IDF's software coexistence
+# arbitrates (its default with both enabled; the S31 has no PTA lines).
+CONFIG_ESP_COEX_SW_COEXIST_ENABLE=y
 
 # Log levels are the build's.
 CONFIG_LOG_DYNAMIC_LEVEL_CONTROL=n

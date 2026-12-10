@@ -116,7 +116,7 @@ jobs:
         # The signing round trips (tools/test_sign_manifest.py) must run here, never be skipped.
         env:
           ZRH_REQUIRE_ED25519: "1"
-        run: python3 -m unittest tools/test_hub_build.py tools/test_release_images.py tools/test_release_notes.py tools/test_size_report.py tools/test_make_otadata.py tools/test_ci_retry_download.py tools/test_xtensa_install.py tools/test_sign_manifest.py tools/test_stack_check.py tools/test_check_iram_fn.py tools/test_firmware_artifact_diff.py tools/test_manifest_golden.py
+        run: python3 -m unittest tools/test_hub_build.py tools/test_release_images.py tools/test_release_notes.py tools/test_size_report.py tools/test_make_otadata.py tools/test_ci_retry_download.py tools/test_xtensa_install.py tools/test_sign_manifest.py tools/test_stack_check.py tools/test_check_iram_fn.py tools/test_check_s31_placement.py tools/test_firmware_artifact_diff.py tools/test_manifest_golden.py
       - name: Compatibility passport (docs/compatibility.md up to date), release gates, version-skew and fuzz status tools
         run: python3 -m unittest tools/test_passport.py
 
@@ -330,7 +330,9 @@ jobs:
 
   linux-cross:
     name: zigbee-rs-hub for Linux ${{ matrix.arch }} (static binary, run under QEMU)
-    runs-on: ubuntu-latest
+    # Pinned: the ubuntu-26.04 image (ubuntu-latest's rollout) has no
+    # Ubuntu archive in its apt sources, so `qemu-user` (MIPS smoke) is missing.
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
@@ -629,10 +631,10 @@ jobs:
         run: |
           # `cargo metadata` of firmware/s31hub: the path crates it links.
           paths=(firmware/s31hub firmware/espapp firmware/espupdate
-                 crates/hub-app crates/hub-coord crates/hub-core crates/hub-devices crates/hub-store
+                 crates/hub-app crates/hub-coord crates/hub-core crates/hub-devices crates/hub-ncp crates/hub-store
                  crates/hub-update crates/hub-vecmap crates/hub-web crates/zdef
                  Cargo.toml tools/make-app-image.sh tools/make-partition-table.sh tools/ci-retry-download.sh
-                 .github/workflows/ci.yml .github/actions)
+                 tools/check-s31-placement.py .github/workflows/ci.yml .github/actions)
           case "$EVENT" in
             pull_request) range="$BASE...HEAD" ;;
             push) range="$BEFORE..HEAD" ;;
@@ -645,7 +647,7 @@ jobs:
           if [ -n "$changed" ]; then echo "build=true" >>"$GITHUB_OUTPUT"; else echo "build=false" >>"$GITHUB_OUTPUT"; fi
 
   s31hub:
-    name: zrh-s31hub firmware (ESP32-S31, ESP-IDF v6.1.1, no radio; docs/esp32-s31.md)
+    name: zrh-s31hub firmware (ESP32-S31, ESP-IDF v6.1.1, in-process zigbee-rs NCP; docs/esp32-s31.md)
     needs: s31hub-changes
     if: needs.s31hub-changes.outputs.build == 'true'
     runs-on: ubuntu-latest
@@ -728,7 +730,16 @@ jobs:
           # The ESP-IDF build's table is partitions.csv's (CONFIG_PARTITION_TABLE_CUSTOM), byte for byte.
           cmp target/partitions-s31-16mb.bin firmware/s31hub/target/riscv32imafc-esp-espidf/release/build/esp-idf-sys-*/out/build/partition_table/partition-table.bin
           size="$(find firmware/s31hub/.embuild/espressif/tools -name riscv32-esp-elf-size -type f | head -1)"
-          "$size" -A firmware/s31hub/target/riscv32imafc-esp-espidf/release/zrh-s31hub | grep -E "^\.(iram0\.text|dram0\.(data|bss)|flash\.(text|rodata)|rtc_noinit) "
+          "$size" -A firmware/s31hub/target/riscv32imafc-esp-espidf/release/zrh-s31hub | grep -E "^\.(iram0\.text|dram0\.(data|bss)|flash\.(text|rodata)|rtc_noinit|ext_ram\.bss) "
+      # The in-process NCP's memory placement in the linked image: the
+      # 802.15.4 driver callbacks in IRAM touching only internal data, their
+      # state in internal SRAM, the NCP's composed objects in PSRAM
+      # (zigbee-rs's tools/check-idf-radio-iram.sh checks the crate's object
+      # code; this the image).
+      - name: zrh-s31hub memory placement (radio ISR path internal, NCP state in PSRAM)
+        run: |
+          tools="$(dirname "$(find firmware/s31hub/.embuild/espressif/tools -name riscv32-esp-elf-nm -type f | head -1)")"
+          tools/check-s31-placement.py "$tools" firmware/s31hub/target/riscv32imafc-esp-espidf/release/zrh-s31hub | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: s31hub-firmware

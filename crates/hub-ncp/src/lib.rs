@@ -15,11 +15,13 @@
 //! | [`inventory`] | devices the NCP knows (`TBL_READ`, `DIAG_GET_CHILDREN`/`NEIGHBORS`) for import | 8.5, 10 |
 //! | [`coord`] | the ZRHP coordinator backend (`hub-coord`): the non-blocking coordinator and its pump on the `hub-lifecycle` thread ([`coord::ZrhpCoordinator`]), coexistence ([`coord::ZrhpRadio`]), network administration ([`coord::ZrhpAdmin`]), ZRHP ⇄ neutral events and requests, errors, backups as record streams | 7, 9 |
 //! | [`store`] | re-export of `hub-store`: log-structured journal on raw flash (`hubdata`), file or RAM | 3.4, 8.8 |
+//! | [`inproc`] | the reset guard of an NCP that runs in process (zrh-s31hub): end the session or watch the composition, restart the chip at the deadline | — |
 //! | `sim` (feature `sim`) | simulated NCP for tests and `hubctl --sim` | — |
 
 pub mod coord;
 pub mod driver;
 pub mod fw;
+pub mod inproc;
 pub mod install_key;
 pub mod inventory;
 pub mod lifecycle;

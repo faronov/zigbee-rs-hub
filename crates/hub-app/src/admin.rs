@@ -864,10 +864,14 @@ impl Admin {
     }
 
     /// `hub/info` `maintenance`: what this hub and its NCP (`caps`)
-    /// support.
-    pub fn features(&self, caps: Option<&Capabilities>) -> Vec<&'static str> {
-        let mut f = vec!["diagnostics", "topology", "paths", "health", "change_channel", "reset"];
-        if let Some(c) = caps {
+    /// support. Before the NCP session is first up (`ncp_up` false) only
+    /// what works without it: the platform's (the caller adds the hooks').
+    pub fn features(&self, ncp_up: bool, caps: Option<&Capabilities>) -> Vec<&'static str> {
+        let mut f = Vec::new();
+        if ncp_up {
+            f.extend(["diagnostics", "topology", "paths", "health", "change_channel", "reset"]);
+        }
+        if let Some(c) = caps.filter(|_| ncp_up) {
             for (has, name) in [
                 (c.radio.energy_scan, "energy_scan"),
                 // API 1.11: the web UI shows only what this NCP runs.

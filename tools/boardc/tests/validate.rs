@@ -967,3 +967,23 @@ fn hardware_tested_is_the_boards_status() {
     );
     assert!(!d.plan(&d.images["avatto-gw90"]).unwrap().hardware_tested);
 }
+
+#[test]
+fn resources_json_is_hub_cores() {
+    // The stack gates' inputs (RFC 0001 PR 8): hub-core's own values.
+    let text = gen_resources();
+    assert_eq!(
+        text,
+        std::fs::read_to_string(root().join("generated/resources.json")).unwrap()
+    );
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let lite = v["profiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "lite")
+        .unwrap();
+    let r = hub_core::resources::Resources::LITE;
+    assert_eq!(lite["app_stack"], r.app_stack);
+    assert_eq!(lite["http_stack"], r.http_stack);
+}

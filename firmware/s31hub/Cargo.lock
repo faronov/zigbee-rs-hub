@@ -427,6 +427,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "document-features"
+version = "0.2.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d4b8a88685455ed29a21542a33abd9cb6510b6b129abadabdcef0f4c55bc8f61"
+dependencies = [
+ "litrs",
+]
+
+[[package]]
 name = "ed25519-compact"
 version = "2.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -456,6 +465,31 @@ dependencies = [
  "futures-core",
  "futures-sink",
  "heapless",
+]
+
+[[package]]
+name = "embassy-time"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f820157f198ada183ad62e0a66f554c610cdcd1a9f27d4b316358103ced7a1f8"
+dependencies = [
+ "cfg-if",
+ "critical-section",
+ "document-features",
+ "embassy-time-driver",
+ "embedded-hal 0.2.7",
+ "embedded-hal 1.0.0",
+ "embedded-hal-async",
+ "futures-util",
+]
+
+[[package]]
+name = "embassy-time-driver"
+version = "0.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8e63151c2a3f1f2a4e632de8e96430681b4cac6c4ed45dfcc47a2329a8829916"
+dependencies = [
+ "document-features",
 ]
 
 [[package]]
@@ -516,6 +550,12 @@ checksum = "2564b9f813c544241430e147d8bc454815ef9ac998878d30cc3055449f7fd4c0"
 dependencies = [
  "embedded-io",
 ]
+
+[[package]]
+name = "embedded-storage"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c815b3ed4213d85d6cfd274b871f430c0681084e28dfd4a537877f47f844ec83"
 
 [[package]]
 name = "embedded-svc"
@@ -614,6 +654,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d5995e088a0fa48da266680c05cfdb2ce4893816a0cb9c8b5823fbef77f23407"
 dependencies = [
  "atomic-waker",
+ "critical-section",
  "embassy-sync",
  "embedded-can",
  "embedded-hal 0.2.7",
@@ -628,6 +669,20 @@ dependencies = [
  "heapless",
  "log",
  "nb 1.1.0",
+]
+
+[[package]]
+name = "esp-idf-radio"
+version = "0.1.0"
+source = "git+https://github.com/faronov/zigbee-rs//?rev=45122c431d4b2bdd82bd946764efe1ef7f9bae88#45122c431d4b2bdd82bd946764efe1ef7f9bae88"
+dependencies = [
+ "critical-section",
+ "embassy-time",
+ "embassy-time-driver",
+ "log",
+ "zigbee-crypto",
+ "zigbee-mac",
+ "zigbee-types",
 ]
 
 [[package]]
@@ -858,6 +913,8 @@ dependencies = [
  "hub-coord",
  "hub-core",
  "hub-devices",
+ "hub-link",
+ "hub-ncp",
  "hub-store",
  "hub-update",
  "hub-vecmap",
@@ -894,6 +951,28 @@ dependencies = [
  "typed-arena",
  "zdef",
  "zigbee-gp",
+]
+
+[[package]]
+name = "hub-link"
+version = "0.1.0"
+dependencies = [
+ "hub-coord",
+ "hub-ncp",
+ "libc",
+ "log",
+]
+
+[[package]]
+name = "hub-ncp"
+version = "0.1.0"
+dependencies = [
+ "hub-coord",
+ "hub-store",
+ "hub-vecmap",
+ "log",
+ "sha2",
+ "zigbee-zrhp",
 ]
 
 [[package]]
@@ -1083,6 +1162,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
+name = "litrs"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "02b614978e47ce529faee66579f2b2fe19c94aa96d910a6a9a8043b2b02d8175"
+
+[[package]]
 name = "log"
 version = "0.4.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1123,6 +1208,26 @@ name = "nb"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8d5439c4ad607c3c23abf66de8c8bf57ba8adcd1f129e699851a6e43935d339d"
+
+[[package]]
+name = "ncp-coordinator-app"
+version = "0.1.0"
+source = "git+https://github.com/faronov/zigbee-rs//?rev=45122c431d4b2bdd82bd946764efe1ef7f9bae88#45122c431d4b2bdd82bd946764efe1ef7f9bae88"
+dependencies = [
+ "critical-section",
+ "heapless",
+ "log",
+ "router-app",
+ "zigbee-aps",
+ "zigbee-bdb",
+ "zigbee-gp",
+ "zigbee-mac",
+ "zigbee-nwk",
+ "zigbee-runtime",
+ "zigbee-types",
+ "zigbee-zcl",
+ "zigbee-zrhp",
+]
 
 [[package]]
 name = "nix"
@@ -1297,6 +1402,17 @@ dependencies = [
  "libc",
  "normpath",
  "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "router-app"
+version = "0.1.0"
+source = "git+https://github.com/faronov/zigbee-rs//?rev=45122c431d4b2bdd82bd946764efe1ef7f9bae88#45122c431d4b2bdd82bd946764efe1ef7f9bae88"
+dependencies = [
+ "zigbee-aps",
+ "zigbee-mac",
+ "zigbee-nwk",
+ "zigbee-runtime",
 ]
 
 [[package]]
@@ -1942,9 +2058,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "zigbee-aps"
+version = "0.1.0"
+source = "git+https://github.com/faronov/zigbee-rs//?rev=45122c431d4b2bdd82bd946764efe1ef7f9bae88#45122c431d4b2bdd82bd946764efe1ef7f9bae88"
+dependencies = [
+ "heapless",
+ "log",
+ "zigbee-crypto",
+ "zigbee-mac",
+ "zigbee-nwk",
+ "zigbee-types",
+]
+
+[[package]]
+name = "zigbee-bdb"
+version = "0.1.0"
+source = "git+https://github.com/faronov/zigbee-rs//?rev=45122c431d4b2bdd82bd946764efe1ef7f9bae88#45122c431d4b2bdd82bd946764efe1ef7f9bae88"
+dependencies = [
+ "heapless",
+ "log",
+ "zigbee-aps",
+ "zigbee-crypto",
+ "zigbee-mac",
+ "zigbee-nwk",
+ "zigbee-types",
+ "zigbee-zcl",
+ "zigbee-zdo",
+]
+
+[[package]]
 name = "zigbee-crypto"
 version = "0.1.0"
-source = "git+https://github.com/faronov/zigbee-rs?rev=c8bda31fa8fb2bf8d7ff69c5be5a1cb1bd067302#c8bda31fa8fb2bf8d7ff69c5be5a1cb1bd067302"
+source = "git+https://github.com/faronov/zigbee-rs//?rev=45122c431d4b2bdd82bd946764efe1ef7f9bae88#45122c431d4b2bdd82bd946764efe1ef7f9bae88"
 dependencies = [
  "aes",
  "heapless",
@@ -1953,7 +2098,7 @@ dependencies = [
 [[package]]
 name = "zigbee-gp"
 version = "0.1.0"
-source = "git+https://github.com/faronov/zigbee-rs?rev=c8bda31fa8fb2bf8d7ff69c5be5a1cb1bd067302#c8bda31fa8fb2bf8d7ff69c5be5a1cb1bd067302"
+source = "git+https://github.com/faronov/zigbee-rs//?rev=45122c431d4b2bdd82bd946764efe1ef7f9bae88#45122c431d4b2bdd82bd946764efe1ef7f9bae88"
 dependencies = [
  "heapless",
  "zigbee-crypto",
@@ -1961,9 +2106,79 @@ dependencies = [
 ]
 
 [[package]]
+name = "zigbee-mac"
+version = "0.1.0"
+source = "git+https://github.com/faronov/zigbee-rs//?rev=45122c431d4b2bdd82bd946764efe1ef7f9bae88#45122c431d4b2bdd82bd946764efe1ef7f9bae88"
+dependencies = [
+ "heapless",
+ "log",
+ "zigbee-crypto",
+ "zigbee-types",
+]
+
+[[package]]
+name = "zigbee-nwk"
+version = "0.1.0"
+source = "git+https://github.com/faronov/zigbee-rs//?rev=45122c431d4b2bdd82bd946764efe1ef7f9bae88#45122c431d4b2bdd82bd946764efe1ef7f9bae88"
+dependencies = [
+ "heapless",
+ "log",
+ "zigbee-crypto",
+ "zigbee-mac",
+ "zigbee-types",
+]
+
+[[package]]
+name = "zigbee-runtime"
+version = "0.1.0"
+source = "git+https://github.com/faronov/zigbee-rs//?rev=45122c431d4b2bdd82bd946764efe1ef7f9bae88#45122c431d4b2bdd82bd946764efe1ef7f9bae88"
+dependencies = [
+ "critical-section",
+ "embedded-storage",
+ "heapless",
+ "log",
+ "zigbee-aps",
+ "zigbee-bdb",
+ "zigbee-gp",
+ "zigbee-mac",
+ "zigbee-nwk",
+ "zigbee-types",
+ "zigbee-zcl",
+ "zigbee-zdo",
+]
+
+[[package]]
 name = "zigbee-types"
 version = "0.1.0"
-source = "git+https://github.com/faronov/zigbee-rs?rev=c8bda31fa8fb2bf8d7ff69c5be5a1cb1bd067302#c8bda31fa8fb2bf8d7ff69c5be5a1cb1bd067302"
+source = "git+https://github.com/faronov/zigbee-rs//?rev=45122c431d4b2bdd82bd946764efe1ef7f9bae88#45122c431d4b2bdd82bd946764efe1ef7f9bae88"
+
+[[package]]
+name = "zigbee-zcl"
+version = "0.1.0"
+source = "git+https://github.com/faronov/zigbee-rs//?rev=45122c431d4b2bdd82bd946764efe1ef7f9bae88#45122c431d4b2bdd82bd946764efe1ef7f9bae88"
+dependencies = [
+ "heapless",
+ "log",
+ "zigbee-types",
+]
+
+[[package]]
+name = "zigbee-zdo"
+version = "0.1.0"
+source = "git+https://github.com/faronov/zigbee-rs//?rev=45122c431d4b2bdd82bd946764efe1ef7f9bae88#45122c431d4b2bdd82bd946764efe1ef7f9bae88"
+dependencies = [
+ "heapless",
+ "log",
+ "zigbee-aps",
+ "zigbee-mac",
+ "zigbee-nwk",
+ "zigbee-types",
+]
+
+[[package]]
+name = "zigbee-zrhp"
+version = "0.1.0"
+source = "git+https://github.com/faronov/zigbee-rs//?rev=45122c431d4b2bdd82bd946764efe1ef7f9bae88#45122c431d4b2bdd82bd946764efe1ef7f9bae88"
 
 [[package]]
 name = "zmij"
@@ -2013,13 +2228,21 @@ dependencies = [
 name = "zrh-s31hub"
 version = "0.6.0"
 dependencies = [
+ "embassy-time",
+ "embedded-storage",
  "embuild",
+ "esp-idf-radio",
  "esp-idf-svc",
  "hub-app",
  "hub-coord",
  "hub-core",
+ "hub-ncp",
  "hub-store",
  "log",
+ "ncp-coordinator-app",
+ "router-app",
  "serde_json",
+ "zigbee-mac",
+ "zigbee-runtime",
  "zrh-espapp",
 ]

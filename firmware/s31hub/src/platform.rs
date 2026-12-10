@@ -1,5 +1,6 @@
 //! The board's side of the maintenance API ([`hub_app::Platform`]): system
-//! facts (the radio absent, Ethernet, Wi-Fi, PSRAM, `hubdata`), the API
+//! facts (the in-process NCP and its radio, Ethernet, Wi-Fi, PSRAM,
+//! `hubdata`), the API
 //! token and Wi-Fi credentials in NVS, reboot, the hardware RNG, the log
 //! tail, time.
 
@@ -10,7 +11,7 @@ use log::warn;
 use serde_json::{Value as J, json};
 use zrh_espapp::logs;
 
-use crate::{board, hubdata, net, radio, settings};
+use crate::{board, hubdata, ncp, net, settings};
 
 /// The S31 platform.
 pub struct S31;
@@ -37,7 +38,7 @@ impl hub_app::Platform for S31 {
             "idf": crate::idf_version(),
             "uptime_s": logs::uptime_s(),
             "heap": logs::heap_json(),
-            "radio": radio::status_json(),
+            "radio": ncp::status_json(),
             "ethernet": net::eth_info(),
             "wifi": net::wifi_info(),
             "reset_reason": unsafe { sys::esp_reset_reason() },

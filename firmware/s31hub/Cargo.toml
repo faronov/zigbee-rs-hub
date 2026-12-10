@@ -5,7 +5,7 @@ edition = "2024"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/faronov/zigbee-rs-hub"
 rust-version = "1.97"
-description = "zigbee-rs-hub on the ESP32-S31 (Espressif ESP32-S31-Function-CoreBoard-1), step H0 of the hosted S31 track: the hub application (web UI, WebSocket API, catalog, registry) on ESP-IDF v6.1.1 without a Zigbee radio (reported absent), gigabit Ethernet (RGMII, Motorcomm YT8531) first, optional Wi-Fi station, in-package PSRAM at 250 MHz, a USB-Serial-JTAG console and the BOOT button as the link button. Bring-up: boots on the board; the Ethernet link and the web UI not run yet"
+description = "zigbee-rs-hub on the ESP32-S31 (Espressif ESP32-S31-Function-CoreBoard-1), step H4 of the hosted S31 track: the hub application (web UI, WebSocket API, catalog, registry) on ESP-IDF v6.1.1 with the zigbee-rs ZRHP NCP in process on the S31's own 802.15.4 radio (core 1, its state in PSRAM, its journals in zbnv; the hub's ZRHP host over an in-memory pipe), gigabit Ethernet (RGMII, Motorcomm YT8531) first, optional Wi-Fi station, in-package PSRAM at 250 MHz, a USB-Serial-JTAG console and the BOOT button as the link button. Bring-up: H0 boots on the board; H4 built, not run yet"
 publish = false
 
 # A workspace of its own: the ESP32-S31 needs ESP-IDF v6.1 (every other
@@ -21,14 +21,38 @@ harness = false
 test = false
 
 [dependencies]
-# Exact, as in every firmware crate (firmware/espapp).
-esp-idf-svc = "=0.54.2"
+# Exact, as in every firmware crate (firmware/espapp). `critical-section`:
+# esp-idf-hal's implementation, for zigbee-rs's `critical-section` users
+# (esp-idf-radio's time driver, the NCP crates).
+esp-idf-svc = { version = "=0.54.2", features = ["critical-section"] }
 hub-core = { path = "../../crates/hub-core" }
 hub-coord = { path = "../../crates/hub-coord" }
 hub-store = { path = "../../crates/hub-store" }
-# No coordinator backend (no `zrhp`, `ezsp`, `znp`): the radio is absent in
-# H0 (src/radio.rs). The full catalog: `hubdata` has the gateways' map.
-hub-app = { path = "../../crates/hub-app", default-features = false, features = ["catalog-full"] }
+# The ZRHP host core: the in-process NCP's host end (src/ncp, an in-memory
+# pipe instead of a UART).
+hub-ncp = { path = "../../crates/hub-ncp" }
+# The ZRHP backend (`zrhp`, no EZSP/ZNP, no remote radio): the hub's normal
+# ZRHP host talks to the in-process NCP. The full catalog: `hubdata` has
+# the gateways' map.
+hub-app = { path = "../../crates/hub-app", default-features = false, features = ["zrhp", "catalog-full"] }
+# The in-process zigbee-rs NCP (src/ncp): every zigbee-rs crate at one
+# revision, zigbee-rs master 45122c43 (with #91, the NCP setup/serve, and
+# #92, esp-idf-radio). The hub crates' zigbee-zrhp and zigbee-gp (the root
+# workspace's revision) are moved to the same revision by `[patch]` below,
+# so the image has one copy of each zigbee-rs type.
+esp-idf-radio = { git = "https://github.com/faronov/zigbee-rs//", rev = "45122c431d4b2bdd82bd946764efe1ef7f9bae88", features = ["time-driver"] }
+ncp-coordinator-app = { git = "https://github.com/faronov/zigbee-rs//", rev = "45122c431d4b2bdd82bd946764efe1ef7f9bae88" }
+# The coordinator app's APS-table lifecycle (`PersistentApsTables`), as the
+# ESP32 NCP image (TempMaster off: the ESP-IDF radio has no timed TX).
+router-app = { git = "https://github.com/faronov/zigbee-rs//", rev = "45122c431d4b2bdd82bd946764efe1ef7f9bae88", default-features = false, features = ["centralized-tclk", "global-aps-counter", "ncp-capacity", "green-power-sink"] }
+# The NV journals (the features are ncp-coordinator-app's).
+zigbee-runtime = { git = "https://github.com/faronov/zigbee-rs//", rev = "45122c431d4b2bdd82bd946764efe1ef7f9bae88", default-features = false }
+# The coordinator's MAC role: PAN coordinator, the NCP capacity.
+zigbee-mac = { git = "https://github.com/faronov/zigbee-rs//", rev = "45122c431d4b2bdd82bd946764efe1ef7f9bae88", features = ["pan-coordinator", "ncp-capacity"] }
+embedded-storage = "0.3"
+# The NCP's idle wait (esp-idf-radio's `time-driver` is the image's only
+# embassy-time driver: esp-idf-svc's `embassy-time-driver` stays off).
+embassy-time = { version = "0.4", default-features = false }
 zrh-espapp = { path = "../espapp", features = ["app", "catalog-full"] }
 serde_json = "1"
 log = "0.4"
@@ -39,6 +63,15 @@ default = ["wifi"]
 # is the product's network): joins the network stored in NVS, if any. No
 # setup access point (not claimed on this chip).
 wifi = []
+
+# One zigbee-rs revision in the image (see esp-idf-radio above): the hub
+# crates' zigbee-rs dependencies (root workspace: master c8bda31f) at the
+# in-process NCP's revision. Its ZRHP crate differs from c8bda31f in the
+# link engine's anti-starvation accounting only (zigbee-rs #77, no API
+# change). The root workspace and every other image keep c8bda31f.
+[patch."https://github.com/faronov/zigbee-rs"]
+zigbee-zrhp = { git = "https://github.com/faronov/zigbee-rs//", rev = "45122c431d4b2bdd82bd946764efe1ef7f9bae88" }
+zigbee-gp = { git = "https://github.com/faronov/zigbee-rs//", rev = "45122c431d4b2bdd82bd946764efe1ef7f9bae88" }
 
 [build-dependencies]
 embuild = "0.33"
