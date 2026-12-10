@@ -362,6 +362,11 @@ fn sized(ci: &str, elf: &str) -> Vec<(String, BTreeMap<String, String>)> {
         .collect()
 }
 
+/// Partition tables no `make-partition-table.sh` line of CI makes (the
+/// lite edition's safeboot table, of the HMG-01 Plus and the Zigbee Bridge
+/// Pro: CI's release-images.py dry runs make it).
+const NO_CI_TABLE: [&str; 1] = ["firmware/lite/partitions-safeboot.csv"];
+
 #[test]
 fn every_image_is_built_and_sized_as_the_workflows_do() {
     let release = text(".github/workflows/hub-release.yml");
@@ -420,10 +425,18 @@ fn every_image_is_built_and_sized_as_the_workflows_do() {
                 p.target_dir
             );
         }
-        // Where CI makes the image's partition table, for the image's flash
-        // (the CSVs themselves are the layouts': tests/equality.rs).
+        // CI makes the image's partition table, for the image's flash (the
+        // CSVs themselves are the layouts': tests/equality.rs); but for the
+        // tables only the release's dry run makes.
         let table = format!("tools/make-partition-table.sh {} ", p.csv);
-        for l in ci.lines().filter(|l| l.contains(&table)) {
+        let lines: Vec<&str> = ci.lines().filter(|l| l.contains(&table)).collect();
+        assert!(
+            !lines.is_empty() || NO_CI_TABLE.contains(&p.csv.as_str()),
+            "{}: ci.yml never makes {}'s table",
+            p.id,
+            p.csv
+        );
+        for l in lines {
             assert!(
                 l.trim_end().ends_with(&format!(" {}", p.flash.size)),
                 "{}: {l:?} is not for {}",
