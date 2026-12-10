@@ -33,9 +33,16 @@
 //!
 //! Anything that fails once the transfer began (a block that differs, the
 //! client gone for 60 s, `ncp/update/abort`, an image the bootloader
-//! refuses, a power cut) leaves the radio in its Gecko bootloader without
-//! an application: upload an image again. The next attempt enters the
-//! bootloader the same way and cancels one still receiving.
+//! refuses) brings the bootloader back to its menu: `2` (run) then starts
+//! the application it still has, and the hub restarts on it. An image
+//! refused for its key (GBL error 0x50, or 0x45 for its signature) is signed
+//! for another bootloader, i.e. another board revision: the message names
+//! the bootloader's version and the board's image
+//! (`hub_core::gecko::key_hint`). When the bootloader cannot start an
+//! application (`Failed to boot`: it was partly overwritten), and after a
+//! power cut, the radio waits in its Gecko bootloader: upload an image
+//! again. The next attempt enters the bootloader the same way and cancels
+//! one still receiving.
 
 use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
@@ -217,6 +224,26 @@ fn job_thread(verified: Verified, o: Opts) {
     }
 }
 
+/// After a failed transfer (the bootloader at its menu): `2` starts the
+/// application the bootloader still has, and the hub restarts on it; else
+/// [`stuck`].
+fn previous_firmware(st: &mut J, lease: uart::Lease, port: &mut GeckoPort, before: u32, why: String, session: Option<zrh_espapp::local::Local>) -> Result<String, String> {
+    if core_gecko::run(port).is_err() {
+        return stuck(st, lease, why);
+    }
+    uart::set_baud(before);
+    lease.give_back();
+    st["phase"] = "failed".into();
+    st["in_bootloader"] = false.into();
+    st["message"] = format!("{why}; the radio's previous firmware was started again: the hub restarts on it").into();
+    save_state(st);
+    let m = st["message"].as_str().unwrap_or_default().to_string();
+    error!("radio: the update failed: {m}");
+    phase("restarting the hub on the previous firmware");
+    restart_hub_with(session);
+    Err(m)
+}
+
 /// Ends the job with the radio in its bootloader (the UART stays parked:
 /// nothing of the backend's reaches it).
 fn stuck(st: &mut J, lease: uart::Lease, why: String) -> Result<String, String> {
@@ -330,6 +357,8 @@ fn job(verified: Verified, o: Opts) -> Result<String, String> {
         }
     };
     info!("radio: Gecko bootloader {:?}{}", menu.version, if menu.was_receiving { " (an upload left waiting, cancelled)" } else { "" });
+    let bootloader = menu.version.map(|(a, b, c)| format!("{a}.{b}.{c}"));
+    st["bootloader"] = bootloader.clone().into();
     st["in_bootloader"] = true.into();
     save_state(&st);
     let (tx, rx) = sync_channel::<Vec<u8>>(QUEUE);
@@ -351,12 +380,21 @@ fn job(verified: Verified, o: Opts) -> Result<String, String> {
     let mut src = |_: u32, buf: &mut [u8]| source.fill(buf);
     let mut progress = |sent: u32, _: u32| JOB.lock().unwrap().sent = sent;
     let up = core_gecko::upload(&mut port, verified.size, &mut src, &mut progress, &xmodem::Config::default());
-    if let Some(why) = ABORT.lock().unwrap().take() {
-        return stuck(&mut st, lease, why);
-    }
-    match up {
-        Ok(u) => info!("radio: {} blocks sent, {} again", u.xmodem.blocks, u.xmodem.resent),
-        Err(e) => return stuck(&mut st, lease, e.to_string()),
+    let failed = match (ABORT.lock().unwrap().take(), up) {
+        (Some(why), _) => Some(why),
+        (None, Ok(u)) => {
+            info!("radio: {} blocks sent, {} again", u.xmodem.blocks, u.xmodem.resent);
+            None
+        }
+        (None, Err(e)) if e.wrong_key() => Some(format!(
+            "{e}: the image is signed for another bootloader or board revision (this radio's Gecko bootloader: {}); {}",
+            bootloader.as_deref().map_or("version unknown".to_string(), |v| format!("v{v}")),
+            core_gecko::key_hint(crate::board().id, menu.version)
+        )),
+        (None, Err(e)) => Some(e.to_string()),
+    };
+    if let Some(why) = failed {
+        return previous_firmware(&mut st, lease, &mut port, before, why, session);
     }
     phase("starting the new firmware");
     if let Err(e) = core_gecko::run(&mut port) {
@@ -561,6 +599,9 @@ pub fn status_text() -> String {
     }
     if let Some(m) = u["message"].as_str() {
         s += &format!("last: {} ({})\r\n", m, u["phase"].as_str().unwrap_or("?"));
+    }
+    if let Some(b) = u["bootloader"].as_str() {
+        s += &format!("Gecko bootloader: v{b}\r\n");
     }
     if let Some(r) = u["restore"].as_str().filter(|r| *r != "none") {
         s += &format!(

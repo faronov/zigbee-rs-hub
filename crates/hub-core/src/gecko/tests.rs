@@ -791,6 +791,35 @@ fn the_bootloader_refusing_the_image_is_reported_with_its_code() {
 }
 
 #[test]
+fn a_key_refusal_names_the_boards_image() {
+    let key = SessionError::Upload {
+        xmodem: Some(xmodem::XmodemError::Cancelled { block: 1 }),
+        code: Some(0x50),
+    };
+    assert!(key.wrong_key());
+    assert!(
+        SessionError::Upload {
+            xmodem: None,
+            code: Some(0x45)
+        }
+        .wrong_key()
+    );
+    assert!(
+        !SessionError::Upload {
+            xmodem: None,
+            code: Some(0x43)
+        }
+        .wrong_key()
+    );
+    assert!(std::format!("{key}").contains("key error"));
+    let gw03 = "eachen-zb-gw03";
+    assert!(key_hint(gw03, Some((1, 3, 1))).contains("ncp-uart-sw_6.7.8"));
+    assert!(key_hint(gw03, Some((1, 9, 1))).contains("ncp-uart-sw-7.4.5.0"));
+    assert!(key_hint(gw03, Some((2, 4, 2))).contains("V1.4"));
+    assert!(!key_hint("sonoff-dongle-m", Some((2, 4, 2))).contains("GW03"));
+}
+
+#[test]
 fn no_start_times_out() {
     let image = zrhp_image(500);
     let mut bl = SimBl::new(Faults {

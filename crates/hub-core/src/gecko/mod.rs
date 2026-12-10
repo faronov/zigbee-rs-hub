@@ -206,6 +206,41 @@ impl From<PortError> for SessionError {
     }
 }
 
+impl SessionError {
+    /// The bootloader refused the image's key or signature (0x50, 0x45):
+    /// it is signed for another bootloader, i.e. another board revision
+    /// ([`key_hint`]).
+    pub fn wrong_key(&self) -> bool {
+        matches!(
+            self,
+            SessionError::Upload {
+                code: Some(0x45 | 0x50),
+                ..
+            }
+        )
+    }
+}
+
+/// Which image a board's bootloader takes, after it refused one's key
+/// ([`SessionError::wrong_key`]): `board` is the board profile's id,
+/// `bootloader` the version its menu printed. The ZB-GW03's SM-011 has two
+/// keys: V1.2 boards carry Gecko bootloader 1.3.x and take Tasmota's
+/// EmberZNet 6.7.8 images (SONOFF ZBBridge's key), V1.4 boards 1.9.x and
+/// CoolKit's 7.4.x builds (xsp1989/zigbeeFirmware).
+pub fn key_hint(board: &str, bootloader: Option<(u8, u8, u8)>) -> &'static str {
+    match (board, bootloader) {
+        ("eachen-zb-gw03", Some((1, minor, _))) if minor < 9 => {
+            "it is a ZB-GW03 V1.2's (1.3.x): flash Tasmota's ncp-uart-sw_6.7.8_115200.ota (EmberZNet 6.7.8); \
+             CoolKit's 7.4.x images are signed for the V1.4's bootloader 1.9.x"
+        }
+        ("eachen-zb-gw03", Some(_)) => {
+            "it is a ZB-GW03 V1.4's (1.9.x): flash CoolKit's ncp-uart-sw-7.4.5.0_115200.ota (xsp1989/zigbeeFirmware); \
+             Tasmota's 6.7.8 is signed for the V1.2's bootloader 1.3.x"
+        }
+        _ => "flash an image signed for this board's radio",
+    }
+}
+
 impl core::fmt::Display for SessionError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
