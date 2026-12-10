@@ -326,8 +326,9 @@ install instructions and the list of merged pull requests. A pre-release
 ### Fixed
 
 - **Settings › Zigbee radio firmware stayed hidden while the radio was not
-  running**, for example on a ZB-GW03 whose radio still runs EmberZNet 6.x
-  (EZSP 8), which the hub refuses: exactly when the card is needed. The
+  running**, for example on a ZB-GW03 whose radio runs an EmberZNet the
+  hub refuses (older than 6.7, EZSP 7 or older): exactly when the card is
+  needed. The
   hub listed its maintenance features only once the radio's session was
   up. It now lists what works without the radio from the start (the radio
   firmware update, the hub's own firmware, storage, Wi-Fi, the remote
