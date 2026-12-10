@@ -455,7 +455,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: ccache
-        run: sudo apt-get install -y --no-install-recommends ccache || { sudo apt-get update && sudo apt-get install -y --no-install-recommends ccache; }
+        # ccache from the runner's archive; a runner image whose archive lacks it (seen on ubuntu 26.04 images) builds
+        # without it: a pass-through ccache, so CMAKE_*_COMPILER_LAUNCHER keeps working (slower, same output).
+        run: |
+          sudo apt-get install -y --no-install-recommends ccache || { sudo apt-get update && sudo apt-get install -y --no-install-recommends ccache; } || {
+            echo "::warning::ccache is not installable on this runner: building without it"
+            printf '#!/bin/sh\ncase "$1" in -*) echo "ccache: not installed (pass-through)"; exit 0;; esac\nexec "$@"\n' | sudo tee /usr/local/bin/ccache >/dev/null
+            sudo chmod +x /usr/local/bin/ccache
+          }
       # espup's toolchain as esp-rs/xtensa-toolchain installs it, from the cache
       # (one entry for every job), retried downloads on a miss.
       - uses: ./.github/actions/xtensa-toolchain
@@ -1414,7 +1421,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: ccache
-        run: sudo apt-get install -y --no-install-recommends ccache || { sudo apt-get update && sudo apt-get install -y --no-install-recommends ccache; }
+        # ccache from the runner's archive; a runner image whose archive lacks it (seen on ubuntu 26.04 images) builds
+        # without it: a pass-through ccache, so CMAKE_*_COMPILER_LAUNCHER keeps working (slower, same output).
+        run: |
+          sudo apt-get install -y --no-install-recommends ccache || { sudo apt-get update && sudo apt-get install -y --no-install-recommends ccache; } || {
+            echo "::warning::ccache is not installable on this runner: building without it"
+            printf '#!/bin/sh\ncase "$1" in -*) echo "ccache: not installed (pass-through)"; exit 0;; esac\nexec "$@"\n' | sudo tee /usr/local/bin/ccache >/dev/null
+            sudo chmod +x /usr/local/bin/ccache
+          }
       - uses: ./.github/actions/xtensa-toolchain
         with:
           default: true

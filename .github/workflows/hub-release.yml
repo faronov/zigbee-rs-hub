@@ -337,7 +337,14 @@ jobs:
             # ESP-IDF's C sources through ccache, as in ci.yml: each target dir builds ESP-IDF again for
             # the 4 MB images (firmware/hub/sdkconfig.4mb). The same objects, sooner.
             - name: ccache
-              run: sudo apt-get install -y --no-install-recommends ccache || { sudo apt-get update && sudo apt-get install -y --no-install-recommends ccache; }
+              # ccache from the runner's archive; a runner image whose archive lacks it (seen on ubuntu 26.04 images) builds
+              # without it: a pass-through ccache, so CMAKE_*_COMPILER_LAUNCHER keeps working (slower, same output).
+              run: |
+                sudo apt-get install -y --no-install-recommends ccache || { sudo apt-get update && sudo apt-get install -y --no-install-recommends ccache; } || {
+                  echo "::warning::ccache is not installable on this runner: building without it"
+                  printf '#!/bin/sh\ncase "$1" in -*) echo "ccache: not installed (pass-through)"; exit 0;; esac\nexec "$@"\n' | sudo tee /usr/local/bin/ccache >/dev/null
+                  sudo chmod +x /usr/local/bin/ccache
+                }
             - name: Build tbr-bridge, tbr-hub and the updater (zrh-safeboot)
               env:
                   SOURCE_DATE_EPOCH: ${{ steps.meta.outputs.epoch }}
