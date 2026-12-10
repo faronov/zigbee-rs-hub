@@ -571,8 +571,10 @@ pub struct Image {
     pub edition: Edition,
     /// The release manifest's `title`.
     pub title: String,
-    /// The radio firmware the image runs with (the manifest's `radio`).
-    pub radio: String,
+    /// The radio firmware the image runs with (the manifest's `radio`),
+    /// where the release table says it.
+    #[serde(default)]
+    pub radio: Option<String>,
     /// The hub features in the image (the manifest's `features`).
     pub features: Vec<String>,
     /// Marked experimental in the release manifest.
@@ -583,6 +585,14 @@ pub struct Image {
     pub web_install: bool,
     /// The web flasher erases the whole flash before it writes the image.
     pub usb_erase: bool,
+    /// The manifest's `note`, where the release table holds it (otherwise
+    /// the release tool writes it).
+    #[serde(default)]
+    pub note: Option<String>,
+    /// The manifest's `connect` (how the board's USB reaches the ROM
+    /// loader), where the release table holds it.
+    #[serde(default)]
+    pub connect: Option<String>,
     pub build: Build,
     /// The image's updater (the safeboot layouts' `factory` slot).
     #[serde(default)]
@@ -596,6 +606,8 @@ pub enum Edition {
     Full,
     Lite,
     Matter,
+    /// The developer edition: a full or gateway image with the feature `dev`.
+    Devtools,
 }
 
 /// How the image's app is built.
@@ -610,6 +622,10 @@ pub struct Build {
     /// `firmware`).
     #[serde(default)]
     pub package: Option<String>,
+    /// `--features` of the release build (`cargo build --release --locked
+    /// --features …` in the crate); empty: its default features.
+    #[serde(default)]
+    pub cargo_features: Vec<String>,
     /// The Cargo target directory of the release build (another sdkconfig,
     /// another directory).
     pub target_dir: String,

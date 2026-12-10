@@ -25,12 +25,14 @@ pub struct ImagePlan {
     pub profile: String,
     pub edition: &'static str,
     pub title: String,
-    pub radio: String,
+    pub radio: Option<String>,
     pub features: Vec<String>,
     pub experimental: bool,
     pub hardware_status: String,
     pub web_install: bool,
     pub usb_erase: bool,
+    pub note: Option<String>,
+    pub connect: Option<String>,
     /// ESP-IDF target (`esp32`).
     pub chip: String,
     /// ESP Web Tools' `chipFamily` (`ESP32`, `ESP32-S3`).
@@ -51,6 +53,7 @@ pub struct ImagePlan {
     pub krate: String,
     /// The Cargo package and binary.
     pub package: String,
+    pub cargo_features: Vec<String>,
     pub target_dir: String,
     pub sdkconfig: Vec<String>,
     pub updater: Option<UpdaterPlan>,
@@ -84,6 +87,7 @@ fn edition(e: Edition) -> &'static str {
         Edition::Full => "full",
         Edition::Lite => "lite",
         Edition::Matter => "matter",
+        Edition::Devtools => "devtools",
     }
 }
 
@@ -209,6 +213,8 @@ impl Defs {
             hardware_status: img.hardware_status.clone(),
             web_install: img.web_install,
             usb_erase: img.usb_erase,
+            note: img.note.clone(),
+            connect: img.connect.clone(),
             chip: idf.clone(),
             chip_family: chip_family(idf),
             rust_target: rust.clone(),
@@ -238,6 +244,7 @@ impl Defs {
                 .package
                 .clone()
                 .unwrap_or_else(|| img.firmware.clone()),
+            cargo_features: img.build.cargo_features.clone(),
             target_dir: img.build.target_dir.clone(),
             sdkconfig: img.build.sdkconfig.clone(),
             updater,
@@ -268,14 +275,17 @@ impl Defs {
                 b.id, b.status
             ));
         }
+        // A firmware name is what an updater and the hub's update check
+        // accept (`<firmware>-<version>`): images of one board may share it
+        // (an edition, a PSRAM mode), another board's never.
         if let Some(other) = self
             .images
             .values()
-            .find(|o| o.id != img.id && o.firmware == img.firmware)
+            .find(|o| o.board != img.board && o.firmware == img.firmware)
         {
             push(format!(
-                "firmware {:?} is also image {:?}'s: one firmware name per image",
-                img.firmware, other.id
+                "firmware {:?} is also image {:?}'s, for board {:?}: a firmware name belongs to one board",
+                img.firmware, other.id, other.board
             ));
         }
         let mut seen = std::collections::BTreeSet::new();

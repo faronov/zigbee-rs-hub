@@ -118,9 +118,27 @@ fn tokens_are_whole_words() {
 
 /// The `KEY=value` assignments before `tools/make-app-image.sh release <out>
 /// <elf>` on the line of `ci` that writes `out`.
+///
+/// Or, for a firmware CI sizes in a loop (`for v in zrh-lite zrh-lite-znp;
+/// do … tools/make-app-image.sh release "target/$v-app.bin" "$v"`), the line
+/// of the loop over `elf`.
 fn make_app_image(ci: &str, out: &str, elf: &str) -> Option<BTreeMap<String, String>> {
     let tail = format!("tools/make-app-image.sh release {out} {elf}");
-    let line = ci.lines().find(|l| l.trim_end().ends_with(&tail))?;
+    let lines: Vec<&str> = ci.lines().collect();
+    let line = lines
+        .iter()
+        .find(|l| l.trim_end().ends_with(&tail))
+        .or_else(|| {
+            let start = lines.iter().position(|l| {
+                let l = l.trim_start();
+                l.starts_with("for v in ")
+                    && l.split_whitespace().any(|w| w.trim_end_matches(';') == elf)
+            })?;
+            lines[start..].iter().find(|l| {
+                l.trim_end()
+                    .ends_with("tools/make-app-image.sh release \"target/$v-app.bin\" \"$v\"")
+            })
+        })?;
     let head = &line[..line.find("tools/make-app-image.sh").unwrap()];
     Some(
         head.split_whitespace()
@@ -168,6 +186,14 @@ fn every_image_is_its_crates_build() {
             "{}: the crate's sdkconfig list",
             p.id
         );
+        for x in &p.cargo_features {
+            assert!(
+                manifest["features"].get(x).is_some(),
+                "{}: {} has no feature {x}",
+                p.id,
+                p.krate
+            );
+        }
         let main = text(&format!("{}/src/main.rs", p.krate));
         let path = format!("hub_core::profile::{}", p.profile);
         assert!(
@@ -249,7 +275,8 @@ fn every_updater_is_what_build_hub_firmware_builds() {
             format!("cd \"$root/{}\"", u.krate),
             format!("MCU={}", p.chip),
             format!("--target {}", p.rust_target),
-            format!("stash \"$root/{}\"", u.target_dir),
+            // Built there (CARGO_TARGET_DIR=…), or stashed there.
+            format!("\"$root/{}\"", u.target_dir),
         ] {
             assert!(
                 has_token(block, &want),
@@ -291,24 +318,50 @@ fn every_image_is_built_and_sized_as_the_workflows_do() {
     let release = text(".github/workflows/hub-release.yml");
     let ci = text(".github/workflows/ci.yml");
     for p in plans() {
-        let build = format!("(cd {} && ", p.krate);
+        // The release build: `(cd <crate> && … cargo build --release --locked
+        // [--features …])`, with exactly the image's features.
+        let open = format!("(cd {} && ", p.krate);
+        let builds: Vec<&str> = release
+            .lines()
+            .filter(|l| l.contains(&open) && l.contains("cargo build --release"))
+            .collect();
+        let want = match p.cargo_features.as_slice() {
+            [] => None,
+            f => Some(format!("--features {}", f.join(","))),
+        };
         assert!(
-            release.contains(&build),
-            "{}: hub-release.yml lacks {build:?}",
-            p.id
+            builds.iter().any(|l| match &want {
+                None => !l.contains("--features"),
+                Some(w) => has_token(l, w),
+            }),
+            "{}: hub-release.yml never builds {} with {want:?}: {builds:?}",
+            p.id,
+            p.krate
         );
+        // Into its target dir: the default `target`, CARGO_TARGET_DIR, or a
+        // copy of the ELF there (the Dongle Max's developer edition).
         let target = [
             format!("$GITHUB_WORKSPACE/{}", p.target_dir),
             format!("${{{{ github.workspace }}}}/{}", p.target_dir),
+            format!("\"{}/$elf\"", p.target_dir),
         ];
         assert!(
-            target.iter().any(|t| has_token(&release, t)),
+            p.target_dir == "target" || target.iter().any(|t| has_token(&release, t)),
             "{}: hub-release.yml never builds into {}",
             p.id,
             p.target_dir
         );
+        // Where CI makes the image's partition table, for the image's flash
+        // (the CSVs themselves are the layouts': tests/equality.rs).
         let table = format!("tools/make-partition-table.sh {} ", p.csv);
-        assert!(ci.contains(&table), "{}: ci.yml lacks {table:?}", p.id);
+        for l in ci.lines().filter(|l| l.contains(&table)) {
+            assert!(
+                l.trim_end().ends_with(&format!(" {}", p.flash.size)),
+                "{}: {l:?} is not for {}",
+                p.id,
+                p.flash.size
+            );
+        }
         // CI's size check: the app's slot, flash header and chip revision.
         let out = format!("target/{}-app.bin", p.firmware);
         let env = make_app_image(&ci, &out, &p.package)
@@ -351,39 +404,47 @@ fn every_image_is_built_and_sized_as_the_workflows_do() {
                 "{}: hub-release.yml lacks {layout:?}",
                 p.id
             );
-            let line = ci
+            // CI's size check of the updater built there for this chip (one
+            // target dir may hold another chip's updater too: target-safeboot
+            // has the S3's and the classic ESP32's).
+            let sized: Vec<BTreeMap<String, String>> = ci
                 .lines()
-                .find(|l| {
+                .filter(|l| {
                     l.contains(&format!("TARGET_DIR={} ", u.target_dir))
                         && l.trim_end().ends_with(" zrh-safeboot")
                 })
-                .unwrap_or_else(|| {
-                    panic!(
-                        "{}: ci.yml never sizes the updater in {}",
-                        p.id, u.target_dir
+                .map(|l| {
+                    make_app_image(
+                        &ci,
+                        l.split_whitespace().rev().nth(1).unwrap(),
+                        "zrh-safeboot",
                     )
-                });
-            let out = line.split_whitespace().rev().nth(1).unwrap();
-            let env = make_app_image(&ci, out, "zrh-safeboot").unwrap();
-            let get = |k: &str| env.get(k).map(String::as_str);
-            assert_eq!(
-                get("MAX_APP_BYTES"),
-                Some(u.max_app.to_string().as_str()),
-                "{}: updater MAX_APP_BYTES",
-                p.id
-            );
-            assert_eq!(
-                get("FLASH_SIZE").unwrap_or("4MB"),
-                p.flash.size,
-                "{}: updater FLASH_SIZE",
-                p.id
-            );
-            assert_eq!(
-                get("CHIP").unwrap_or("esp32s3"),
+                    .unwrap()
+                })
+                .filter(|env| env.get("CHIP").map_or("esp32s3", String::as_str) == p.chip)
+                .collect();
+            assert!(
+                !sized.is_empty(),
+                "{}: ci.yml never sizes the {} updater in {}",
+                p.id,
                 p.chip,
-                "{}: updater CHIP",
-                p.id
+                u.target_dir
             );
+            for env in sized {
+                let get = |k: &str| env.get(k).map(String::as_str);
+                assert_eq!(
+                    get("MAX_APP_BYTES"),
+                    Some(u.max_app.to_string().as_str()),
+                    "{}: updater MAX_APP_BYTES",
+                    p.id
+                );
+                assert_eq!(
+                    get("FLASH_SIZE").unwrap_or("4MB"),
+                    p.flash.size,
+                    "{}: updater FLASH_SIZE",
+                    p.id
+                );
+            }
         }
     }
 }

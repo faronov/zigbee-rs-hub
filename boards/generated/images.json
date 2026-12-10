@@ -21,6 +21,8 @@
       "hardware_status": "untested: no unit has run the hub; pins from the vendor's open firmware",
       "web_install": true,
       "usb_erase": true,
+      "note": null,
+      "connect": null,
       "chip": "esp32",
       "chip_family": "ESP32",
       "rust_target": "xtensa-esp32-espidf",
@@ -38,6 +40,7 @@
       "min_rev_full": 0,
       "crate": "firmware/gw90",
       "package": "zrh-gw90",
+      "cargo_features": [],
       "target_dir": "target-gw90",
       "sdkconfig": [
         "firmware/gateway/sdkconfig.defaults",
@@ -56,6 +59,272 @@
         "offset": 65536,
         "max_app": 2031616,
         "suffix": "gw90"
+      }
+    },
+    {
+      "id": "hmg01-plus",
+      "firmware": "zrh-lite",
+      "board": "hmg01-plus",
+      "variant": null,
+      "profile": "HMG01_PLUS",
+      "edition": "lite",
+      "title": "HamGeek HMG-01 Plus (4 MB ESP32, CC2652P7): zigbee-rs hub lite edition on the zigbee-rs NCP (untested on hardware)",
+      "radio": "the zigbee-rs NCP 0.1.7 or later on the CC2652P7 (flash it first, docs/hmg01-plus.md)",
+      "features": [
+        "lite",
+        "zrhp"
+      ],
+      "experimental": true,
+      "hardware_status": "experimental: a first unit ran zrh-lite-znp 0.5.0 (boot, ZNP, Ethernet, web UI); the rest is untested",
+      "web_install": true,
+      "usb_erase": true,
+      "note": null,
+      "connect": null,
+      "chip": "esp32",
+      "chip_family": "ESP32",
+      "rust_target": "xtensa-esp32-espidf",
+      "flash": {
+        "size": "4MB",
+        "mode": "dio",
+        "freq": "40m"
+      },
+      "psram": null,
+      "layout": "safeboot-lite-4mb",
+      "csv": "firmware/lite/partitions-safeboot.csv",
+      "app_partition": "app",
+      "app_offset": 983040,
+      "max_app": 2949120,
+      "min_rev_full": 0,
+      "crate": "firmware/lite",
+      "package": "zrh-lite",
+      "cargo_features": [],
+      "target_dir": "target-lite",
+      "sdkconfig": [
+        "firmware/gateway/sdkconfig.defaults",
+        "firmware/gateway/sdkconfig.no-psram",
+        "firmware/lite/sdkconfig.defaults"
+      ],
+      "updater": {
+        "crate": "firmware/safeboot",
+        "build": "safeboot-lite",
+        "features": [],
+        "target_dir": "target-safeboot",
+        "partition": "safeboot",
+        "offset": 65536,
+        "max_app": 917504,
+        "suffix": "lite"
+      }
+    },
+    {
+      "id": "hmg01-plus-znp",
+      "firmware": "zrh-lite-znp",
+      "board": "hmg01-plus",
+      "variant": null,
+      "profile": "HMG01_PLUS",
+      "edition": "lite",
+      "title": "HamGeek HMG-01 Plus (4 MB ESP32, CC2652P7): zigbee-rs hub lite edition on Koenkk's Z-Stack 3.x.0 (untested on hardware)",
+      "radio": "Koenkk's Z-Stack 3.x.0 coordinator on the CC2652P7, as XZG leaves it",
+      "features": [
+        "lite",
+        "znp"
+      ],
+      "experimental": true,
+      "hardware_status": "experimental: a first unit ran zrh-lite-znp 0.5.0 (boot, ZNP, Ethernet, web UI); the rest is untested",
+      "web_install": true,
+      "usb_erase": true,
+      "note": null,
+      "connect": null,
+      "chip": "esp32",
+      "chip_family": "ESP32",
+      "rust_target": "xtensa-esp32-espidf",
+      "flash": {
+        "size": "4MB",
+        "mode": "dio",
+        "freq": "40m"
+      },
+      "psram": null,
+      "layout": "safeboot-lite-4mb",
+      "csv": "firmware/lite/partitions-safeboot.csv",
+      "app_partition": "app",
+      "app_offset": 983040,
+      "max_app": 2949120,
+      "min_rev_full": 0,
+      "crate": "firmware/lite-znp",
+      "package": "zrh-lite-znp",
+      "cargo_features": [],
+      "target_dir": "target-lite",
+      "sdkconfig": [
+        "firmware/gateway/sdkconfig.defaults",
+        "firmware/gateway/sdkconfig.no-psram",
+        "firmware/lite/sdkconfig.defaults",
+        "firmware/lite-znp/sdkconfig.defaults"
+      ],
+      "updater": {
+        "crate": "firmware/safeboot",
+        "build": "safeboot-lite",
+        "features": [],
+        "target_dir": "target-safeboot",
+        "partition": "safeboot",
+        "offset": 65536,
+        "max_app": 917504,
+        "suffix": "lite"
+      }
+    },
+    {
+      "id": "sonoff-dongle-max",
+      "firmware": "zrh-donglem",
+      "board": "dongle-m",
+      "variant": null,
+      "profile": "DONGLE_M",
+      "edition": "full",
+      "title": "SONOFF Dongle Max (Dongle-M, MG24): zigbee-rs hub on SONOFF's EmberZNet NCP (experimental)",
+      "radio": null,
+      "features": [
+        "ezsp",
+        "zrhp",
+        "mqtt",
+        "advanced",
+        "ota",
+        "ota-store",
+        "catalog-fetch"
+      ],
+      "experimental": true,
+      "hardware_status": "bring-up tested; the hub runs on one lab unit; full hub HIL pending",
+      "web_install": false,
+      "usb_erase": false,
+      "note": "Experimental: the hub application on SONOFF's stock EmberZNet NCP (EZSP backend), with SONOFF's partition table, bootloader and application (ota_0) kept. The image also runs on the zigbee-rs ZRHP NCP and can replace the MG24's firmware through its Gecko bootloader (run on the lab unit in both directions). The hub runs on one lab unit (network formed, a sleepy device joined, interviewed and reporting; a network backup, a same-network restore and a Zigbee2MQTT-format import of its own network ran on it); the rest of its hardware checklist is pending. No Green Power; at most 8 groups on the hub's endpoint with SONOFF's NCP. Not installable through the web flasher: ESP Web Tools could erase the whole chip, which destroys SONOFF's firmware and factory data.",
+      "connect": "Plug the dongle into USB (CP2102N, \"SONOFF Dongle Max MG24\"); its DTR/RTS reset the ESP32 into the ROM loader, as esptool expects.",
+      "chip": "esp32",
+      "chip_family": "ESP32",
+      "rust_target": "xtensa-esp32-espidf",
+      "flash": {
+        "size": "16MB",
+        "mode": "dio",
+        "freq": "40m"
+      },
+      "psram": "quad",
+      "layout": "sonoff-dongle-m-stock",
+      "csv": "firmware/donglem/partitions.csv",
+      "app_partition": "ota_1",
+      "app_offset": 6684672,
+      "max_app": 6291456,
+      "min_rev_full": 300,
+      "crate": "firmware/donglem",
+      "package": "zrh-donglem",
+      "cargo_features": [],
+      "target_dir": "target",
+      "sdkconfig": [
+        "firmware/gateway/sdkconfig.defaults",
+        "firmware/donglem/sdkconfig.defaults"
+      ],
+      "updater": null
+    },
+    {
+      "id": "sonoff-dongle-max-devtools",
+      "firmware": "zrh-donglem",
+      "board": "dongle-m",
+      "variant": null,
+      "profile": "DONGLE_M",
+      "edition": "devtools",
+      "title": "SONOFF Dongle Max (Dongle-M, MG24): zigbee-rs hub on SONOFF's EmberZNet NCP, Developer edition (devtools) (experimental)",
+      "radio": null,
+      "features": [
+        "advanced",
+        "catalog-fetch",
+        "dev",
+        "ezsp",
+        "mqtt",
+        "ota",
+        "ota-store",
+        "zrhp"
+      ],
+      "experimental": true,
+      "hardware_status": "bring-up tested; the hub runs on one lab unit; full hub HIL pending",
+      "web_install": false,
+      "usb_erase": false,
+      "note": "Experimental: the hub application on SONOFF's stock EmberZNet NCP (EZSP backend), with SONOFF's partition table, bootloader and application (ota_0) kept. The image also runs on the zigbee-rs ZRHP NCP and can replace the MG24's firmware through its Gecko bootloader (run on the lab unit in both directions). The hub runs on one lab unit (network formed, a sleepy device joined, interviewed and reporting; a network backup, a same-network restore and a Zigbee2MQTT-format import of its own network ran on it); the rest of its hardware checklist is pending. No Green Power; at most 8 groups on the hub's endpoint with SONOFF's NCP. Not installable through the web flasher: ESP Web Tools could erase the whole chip, which destroys SONOFF's firmware and factory data.",
+      "connect": "Plug the dongle into USB (CP2102N, \"SONOFF Dongle Max MG24\"); its DTR/RTS reset the ESP32 into the ROM loader, as esptool expects.",
+      "chip": "esp32",
+      "chip_family": "ESP32",
+      "rust_target": "xtensa-esp32-espidf",
+      "flash": {
+        "size": "16MB",
+        "mode": "dio",
+        "freq": "40m"
+      },
+      "psram": "quad",
+      "layout": "sonoff-dongle-m-stock",
+      "csv": "firmware/donglem/partitions.csv",
+      "app_partition": "ota_1",
+      "app_offset": 6684672,
+      "max_app": 6291456,
+      "min_rev_full": 300,
+      "crate": "firmware/donglem",
+      "package": "zrh-donglem",
+      "cargo_features": [
+        "dev"
+      ],
+      "target_dir": "target-devtools",
+      "sdkconfig": [
+        "firmware/gateway/sdkconfig.defaults",
+        "firmware/donglem/sdkconfig.defaults"
+      ],
+      "updater": null
+    },
+    {
+      "id": "zbbridge-pro",
+      "firmware": "zrh-zbbp",
+      "board": "zbbridge-pro",
+      "variant": null,
+      "profile": "ZBBRIDGE_PRO",
+      "edition": "lite",
+      "title": "SONOFF Zigbee Bridge Pro (ZBBridge-P, 4 MB ESP32 + 2 MB PSRAM, CC2652P1F): zigbee-rs hub lite edition on Z-Stack 3.x.0 (untested on hardware)",
+      "radio": "a Z-Stack 3.x.0 ZNP coordinator on the CC2652P1F: Koenkk's 20240710 build with the bootloader pin moved to DIO_8 (Tasmota's SonoffZBPro_coord_20240710.hex, flashed from the hub's web UI or through Tasmota, docs/zbbridge-pro.md); SONOFF's own radio firmware is refused (it reports no build revision)",
+      "features": [
+        "lite",
+        "znp"
+      ],
+      "experimental": true,
+      "hardware_status": "untested: no unit has run the hub; pins from Tasmota's template and flasher",
+      "web_install": false,
+      "usb_erase": false,
+      "note": null,
+      "connect": null,
+      "chip": "esp32",
+      "chip_family": "ESP32",
+      "rust_target": "xtensa-esp32-espidf",
+      "flash": {
+        "size": "4MB",
+        "mode": "dio",
+        "freq": "40m"
+      },
+      "psram": "quad",
+      "layout": "safeboot-lite-4mb",
+      "csv": "firmware/lite/partitions-safeboot.csv",
+      "app_partition": "app",
+      "app_offset": 983040,
+      "max_app": 2949120,
+      "min_rev_full": 300,
+      "crate": "firmware/zbbp",
+      "package": "zrh-zbbp",
+      "cargo_features": [],
+      "target_dir": "target-zbbp",
+      "sdkconfig": [
+        "firmware/gateway/sdkconfig.defaults",
+        "firmware/lite/sdkconfig.defaults",
+        "firmware/zbbp/sdkconfig.defaults"
+      ],
+      "updater": {
+        "crate": "firmware/safeboot",
+        "build": "safeboot-zbbp",
+        "features": [
+          "board-zbbp"
+        ],
+        "target_dir": "target-safeboot-zbbp",
+        "partition": "safeboot",
+        "offset": 65536,
+        "max_app": 917504,
+        "suffix": "zbbp"
       }
     }
   ]

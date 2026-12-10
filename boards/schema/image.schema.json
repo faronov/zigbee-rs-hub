@@ -12,7 +12,6 @@
     "firmware",
     "hardware_status",
     "id",
-    "radio",
     "schema",
     "title",
     "usb_erase",
@@ -25,6 +24,14 @@
     },
     "build": {
       "$ref": "#/definitions/Build"
+    },
+    "connect": {
+      "description": "The manifest's `connect` (how the board's USB reaches the ROM loader), where the release table holds it.",
+      "default": null,
+      "type": [
+        "string",
+        "null"
+      ]
     },
     "edition": {
       "$ref": "#/definitions/Edition"
@@ -52,9 +59,21 @@
       "description": "The release manifest's board id: the image's update channel (the hub's update check and the updater look it up). Never renamed.",
       "type": "string"
     },
+    "note": {
+      "description": "The manifest's `note`, where the release table holds it (otherwise the release tool writes it).",
+      "default": null,
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "radio": {
-      "description": "The radio firmware the image runs with (the manifest's `radio`).",
-      "type": "string"
+      "description": "The radio firmware the image runs with (the manifest's `radio`), where the release table says it.",
+      "default": null,
+      "type": [
+        "string",
+        "null"
+      ]
     },
     "schema": {
       "description": "Schema version of this file (1).",
@@ -111,6 +130,14 @@
           "description": "The layout's partition the app is written to.",
           "type": "string"
         },
+        "cargo_features": {
+          "description": "`--features` of the release build (`cargo build --release --locked --features …` in the crate); empty: its default features.",
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "crate": {
           "description": "The firmware crate (`firmware/gw90`): its package and binary are named after the image's `firmware`.",
           "type": "string"
@@ -150,11 +177,22 @@
     },
     "Edition": {
       "description": "The hub editions (`docs/lite-edition.md`, `docs/matter-bridge.md`).",
-      "type": "string",
-      "enum": [
-        "full",
-        "lite",
-        "matter"
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "full",
+            "lite",
+            "matter"
+          ]
+        },
+        {
+          "description": "The developer edition: a full or gateway image with the feature `dev`.",
+          "type": "string",
+          "enum": [
+            "devtools"
+          ]
+        }
       ]
     },
     "Updater": {
