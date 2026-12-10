@@ -1447,22 +1447,37 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             }
         }
         self.times.setup_ms = lap(self);
-        let init = self.host.network_init(NetworkInitBitmask::NO_OPTIONS)?;
+        // A network the application may not own stays down: only reads
+        // before the decision ([`super::NetworkGate`]).
+        let held = match &self.opts.network_gate {
+            Some(gate) if self.restoring.is_none() => {
+                self.eui64 = self.host.get_eui64()?;
+                gate.may_init(self.eui64.0).err()
+            }
+            _ => None,
+        };
         self.network = None;
-        // Only NOT_JOINED says the NCP stores no network: forming is
-        // allowed then alone. Any other failure may hide a stored network
-        // (NcpNv): unknown, and not overwritten.
-        if init.kind() == StatusKind::NotJoined {
+        if let Some(why) = held {
+            warn!("ezsp: the NCP's stored network is not brought up (no networkInit): {why}");
             self.net = NetState::None;
-            self.ownership = NetworkOwnership::NoNetwork;
-        } else {
-            self.net = NetState::FormedDown;
             self.ownership = NetworkOwnership::Unknown;
-            if init.is_success() {
-                let deadline = self.now() + self.opts.network_up_timeout.as_millis() as u64;
-                self.wait(deadline, |w| w.net == NetState::Up);
+        } else {
+            let init = self.host.network_init(NetworkInitBitmask::NO_OPTIONS)?;
+            // Only NOT_JOINED says the NCP stores no network: forming is
+            // allowed then alone. Any other failure may hide a stored
+            // network (NcpNv): unknown, and not overwritten.
+            if init.kind() == StatusKind::NotJoined {
+                self.net = NetState::None;
+                self.ownership = NetworkOwnership::NoNetwork;
             } else {
-                warn!("ezsp: networkInit: {init:?}; the NCP's network is unknown");
+                self.net = NetState::FormedDown;
+                self.ownership = NetworkOwnership::Unknown;
+                if init.is_success() {
+                    let deadline = self.now() + self.opts.network_up_timeout.as_millis() as u64;
+                    self.wait(deadline, |w| w.net == NetState::Up);
+                } else {
+                    warn!("ezsp: networkInit: {init:?}; the NCP's network is unknown");
+                }
             }
         }
         self.times.network_ms = lap(self);

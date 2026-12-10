@@ -2154,6 +2154,10 @@ impl Admin {
         self.spawn(if form_only { "form" } else { "network reset" }, ctx.out.clone(), sid, id, move |out| {
             let mut backup = None;
             let state = if form_only { NetState::None } else { network_state(&*net) };
+            // An NCP whose stored network is unknown (an EZSP session that
+            // held it down, `Backend::ezsp_owned_only`) is left too: the
+            // reset replaces whatever it stores.
+            let stored = !form_only && net.status().is_some_and(|s| s.ownership == NetworkOwnership::Unknown);
             if state == NetState::Up && !skip_backup {
                 let mut b = take_backup(&*net, &*records, true, &known, &source, now_s, id).map_err(|e| {
                     ApiError::new(&e.code, format!("automatic backup failed ({}); nothing was changed; set skip_backup to reset anyway", e.message))
@@ -2163,7 +2167,7 @@ impl Admin {
                 backup = Some(b);
             }
             let formed = replace(&*net, &*records, || {
-                if state != NetState::None {
+                if state != NetState::None || stored {
                     net.leave_reset(announce).map_err(|e| ncp_error("leave/reset", e))?;
                 }
                 let req = FormParams {

@@ -66,6 +66,9 @@ struct State {
     /// Waiting since then for the ownership report of the backend's next
     /// session (the app started, or the session ended).
     pending: Option<Instant>,
+    /// Why the backend's last session left the NCP's stored network down
+    /// ([`NcpNvRecords::may_bring_up`]); `None`: it was allowed up.
+    held: Option<String>,
 }
 
 /// How long device traffic waits, after the app starts or the NCP's
@@ -245,6 +248,38 @@ impl NcpNvRecords {
         {
             info!("hub: the NCP's session {e} is over: its network decides nothing");
         }
+    }
+
+    /// Whether a session may bring up the network stored on the NCP whose
+    /// IEEE address is `ncp_ieee` (EZSP `networkInit`): only when these
+    /// records own a network of this backend whose coordinator is that NCP
+    /// (the tag's `coordinator_ieee`, written at the first match). Anything
+    /// else (no tag, a tag naming no network, another backend's, another
+    /// NCP's network, records of unknown origin) holds it: an NCP that comes
+    /// from another host (a USB stick moved from another coordinator) never
+    /// comes up as this hub's coordinator of its stored network by itself.
+    /// The operator's `network/reset` (a new network) or `network/restore`
+    /// makes a network the hub's. Remembered for
+    /// `hub/system` (`ncp.network_held`).
+    pub fn may_bring_up(&self, ncp_ieee: [u8; 8]) -> Result<(), String> {
+        let store = self.store();
+        let mut st = self.state();
+        let tag = store.kv_get(OWNER_KEY).map(|t| OwnerTag::decode(&t));
+        let r = match tag {
+            _ if st.hold => Err("the hub's network records are of unknown origin (network/registry/adopt or clear)".to_string()),
+            None | Some(Some(OwnerTag { identity: None, .. })) => Err("the hub owns no network on this NCP".to_string()),
+            Some(None) => Err("the hub's ownership tag is unreadable".to_string()),
+            Some(Some(t)) if t.backend != self.backend.as_str() => {
+                Err(format!("the hub's network records are the {} backend's", t.backend))
+            }
+            Some(Some(OwnerTag { identity: Some(n), .. })) if n.coordinator_ieee == ncp_ieee && ncp_ieee != [0; 8] => Ok(()),
+            Some(Some(_)) => Err("the hub's network has another coordinator (another NCP)".to_string()),
+        };
+        let r = r.map_err(|why| {
+            format!("{why}: the network stored on the NCP, if any, is left down; network/reset (a new network) or network/restore replaces it")
+        });
+        st.held = r.as_ref().err().cloned();
+        r
     }
 
     /// Closes device traffic; the backend's session stays as it is.
@@ -562,10 +597,13 @@ impl Records for NcpNvRecords {
             (s.is_volatile(), s.stats())
         };
         let store = super::store_facts(volatile, &j);
-        let ncp = json!({
+        let mut ncp = json!({
             "backend": self.backend.as_str(),
             "fw": st.ncp.as_ref().map(|n| n.fw.clone()),
         });
+        if let Some(why) = self.state().held.clone() {
+            ncp["network_held"] = why.into();
+        }
         (store, ncp)
     }
 }
@@ -622,6 +660,36 @@ mod tests {
             s.kv_put(k, &st.kv_get(k).unwrap()).unwrap();
         }
         open(s)
+    }
+
+    #[test]
+    fn only_the_ncp_of_the_hubs_own_network_may_bring_its_stored_network_up() {
+        let stick = [0x11; 8];
+        // A fresh hub owns no network: a stick's stored network stays down.
+        let r = open(Store::volatile());
+        assert!(r.may_bring_up(stick).is_err());
+        assert!(r.system(&status(&NetworkOwnership::Unknown, 1)).1["network_held"].is_string());
+        // Records of unknown origin, a ZRHP image's, a network being formed
+        // whose coordinator is not known yet: held.
+        let mut s = Store::volatile();
+        s.kv_put("dev/zb:1", b"{}").unwrap();
+        assert!(open(s).may_bring_up(stick).is_err());
+        let mut s = Store::volatile();
+        s.kv_put(OWNER_KEY, OwnerTag::new(BackendKind::Zrhp, Some(id(4, Some(1)))).encode().as_bytes()).unwrap();
+        assert!(open(s).may_bring_up(stick).is_err());
+        let r = open(Store::volatile());
+        r.forming(None);
+        assert!(r.may_bring_up(stick).is_err());
+        // The hub's network, its coordinator that stick: up, also after a
+        // restart; another stick: held.
+        let r = open(Store::volatile());
+        see(&r, observed(id(4, Some(1))));
+        assert_eq!(r.registry(), RegistryState::Owned);
+        assert_eq!(r.may_bring_up(stick), Ok(()));
+        assert!(r.system(&status(&NetworkOwnership::Unknown, 1)).1.get("network_held").is_none());
+        let r = reopen(&r);
+        assert_eq!(r.may_bring_up(stick), Ok(()));
+        assert!(r.may_bring_up([0x22; 8]).is_err());
     }
 
     #[test]
