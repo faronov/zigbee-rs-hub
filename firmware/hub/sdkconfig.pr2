@@ -1,14 +1,14 @@
 # The SONOFF Zigbee Bridge Pro Gen2 (ZBBridge-PR2, docs/sonoff-zbbridge-pr2.md):
 # tbr-hub with the feature board-pr2, applied after
-# firmware/bridge/sdkconfig.defaults, firmware/hub/sdkconfig.defaults and
-# firmware/hub/sdkconfig.octal (its ESP32-S3 has 8 MB of octal PSRAM) by
+# firmware/bridge/sdkconfig.defaults and firmware/hub/sdkconfig.defaults, and
+# before its board fragment (16 MB GigaDevice flash, JEDEC c84018, DIO
+# 80 MHz as SONOFF's images; 8 MB of octal PSRAM: boards/generated/sdkconfig/
+# from boards/boards/sonoff/zbbridge-pr2.toml) by
 # tools/build-hub-firmware.sh --layout pr2, in its own target dir
 # (target-pr2). Its own image family: the PR2's updater installs only
 # `zrh-pr2-` images, the Thread BR board's only `tbr-hub-` ones (the UART
 # pins differ). Same version as firmware/hub/Cargo.toml (hub-release.yml).
 CONFIG_APP_PROJECT_VER="zrh-pr2-0.6.0"
-# 16 MB GigaDevice flash (JEDEC c84018), DIO 80 MHz as SONOFF's images.
-CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
 # The 16 MB safeboot table (firmware/hub/partitions-16mb.csv) has no
 # `coredump` partition: no core dump writer, as in the 4 MB images
 # (firmware/hub/sdkconfig.4mb); crash reports keep the panic handler's

@@ -910,6 +910,7 @@
         },
         "pins": {
           "description": "A separate PSRAM chip's chip select and clock, where not ESP-IDF's defaults (`CONFIG_D0WD_PSRAM_CS_IO`, `CONFIG_D0WD_PSRAM_CLK_IO`).",
+          "default": null,
           "anyOf": [
             {
               "$ref": "#/definitions/PsramPins"

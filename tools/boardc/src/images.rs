@@ -3,6 +3,8 @@
 //! builds need ([`ImagePlan`]), written to [`IMAGES_JSON`] for the Python
 //! tools and CI.
 
+use std::collections::BTreeMap;
+
 use serde::Serialize;
 
 use crate::model::*;
@@ -72,7 +74,12 @@ pub struct ImagePlan {
     /// The image whose ESP-IDF bootloader this one ships.
     pub bootloader_from: Option<String>,
     pub target_dir: String,
+    /// The sdkconfig defaults files in order: the image's, then its board
+    /// fragment ([`board_sdkconfig`], last: the hardware settings win).
     pub sdkconfig: Vec<String>,
+    /// A separate PSRAM chip's pins, where not ESP-IDF's defaults.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub psram_pins: Option<PsramPins>,
     pub updater: Option<UpdaterPlan>,
 }
 
@@ -286,7 +293,18 @@ impl Defs {
             bootloader_from: img.build.bootloader_from.clone(),
             target_dir: img.build.target_dir.clone(),
             sdkconfig: img.build.sdkconfig.clone(),
+            psram_pins: b
+                .host
+                .psram
+                .as_ref()
+                .filter(|p| p.usable)
+                .and_then(|p| p.pins),
             updater,
+        })
+        .and_then(|mut p| {
+            let (name, _) = board_sdkconfig(&p)?;
+            p.sdkconfig.push(format!("boards/{SDKCONFIG_DIR}/{name}"));
+            Ok(p)
         })
     }
 
@@ -400,6 +418,97 @@ pub fn gen_images(defs: &Defs) -> Result<String, String> {
         images: &images,
     };
     Ok(serde_json::to_string_pretty(&out).map_err(|e| e.to_string())? + "\n")
+}
+
+/// Where the board fragments go ([`board_sdkconfig`]), relative to the
+/// registry.
+pub const SDKCONFIG_DIR: &str = "generated/sdkconfig";
+
+/// An image's board fragment: the sdkconfig settings its hardware fixes,
+/// as (file name, settings). The flash chip's size (the ESP-IDF build's:
+/// `idf_flash` where the header's is written at packaging), mode and
+/// frequency; PSRAM support, the S3's PSRAM mode, the classic ESP32's PSRAM
+/// clock (its flash clock: esp_psram_impl_quad.c sets both) and a separate
+/// PSRAM chip's pins; the minimum chip revision. The file is named after
+/// these settings, so images with the same hardware share it; it comes
+/// last in the image's sdkconfig list (RFC 0001 PR 9).
+pub fn board_sdkconfig(p: &ImagePlan) -> Result<(String, Vec<String>), String> {
+    let size = p.idf_flash.as_ref().unwrap_or(&p.flash.size).to_uppercase();
+    let (mode, freq) = (p.flash.mode.to_uppercase(), p.flash.freq.to_uppercase());
+    let mut name = format!("{}-{size}-{mode}-{freq}", p.chip).to_lowercase();
+    let mut lines = vec![
+        format!("CONFIG_ESPTOOLPY_FLASHSIZE_{size}=y"),
+        format!("CONFIG_ESPTOOLPY_FLASHMODE_{mode}=y"),
+        format!("CONFIG_ESPTOOLPY_FLASHFREQ_{freq}=y"),
+    ];
+    match (p.psram, p.chip.as_str()) {
+        (None, _) => {
+            name += "-no-psram";
+            lines.push("CONFIG_SPIRAM=n".into());
+        }
+        (Some(m @ ("quad" | "octal")), "esp32s3") => {
+            name += &format!("-{m}");
+            lines.push("CONFIG_SPIRAM=y".into());
+            if m == "octal" {
+                lines.push("# CONFIG_SPIRAM_MODE_QUAD is not set".into());
+                lines.push("CONFIG_SPIRAM_MODE_OCT=y".into());
+            } else {
+                lines.push("CONFIG_SPIRAM_MODE_QUAD=y".into());
+            }
+        }
+        (Some("quad"), "esp32") => {
+            name += "-quad";
+            lines.push("CONFIG_SPIRAM=y".into());
+            lines.push(format!("CONFIG_SPIRAM_SPEED_{freq}=y"));
+            if let Some(pins) = p.psram_pins {
+                name += &format!("-cs{}-clk{}", pins.cs, pins.clk);
+                lines.push(format!("CONFIG_D0WD_PSRAM_CS_IO={}", pins.cs));
+                lines.push(format!("CONFIG_D0WD_PSRAM_CLK_IO={}", pins.clk));
+            }
+        }
+        (Some(m), chip) => return Err(format!("no sdkconfig for {m} PSRAM on {chip}")),
+    }
+    if p.psram_pins.is_some() && p.chip != "esp32" {
+        return Err(format!(
+            "PSRAM pins on {}: only the classic ESP32's are set",
+            p.chip
+        ));
+    }
+    if p.min_rev_full > 0 {
+        let (major, minor) = (p.min_rev_full / 100, p.min_rev_full % 100);
+        let rev = if minor == 0 {
+            format!("{major}")
+        } else {
+            format!("{major}_{minor}")
+        };
+        name += &format!("-rev{rev}");
+        lines.push(format!("CONFIG_{}_REV_MIN_{rev}=y", p.chip.to_uppercase()));
+    }
+    Ok((name + ".defaults", lines))
+}
+
+/// Every board fragment ([`board_sdkconfig`]) as (file name, text), sorted
+/// by name; each names the images built with it.
+pub fn gen_sdkconfigs(defs: &Defs) -> Result<Vec<(String, String)>, String> {
+    let mut out: BTreeMap<String, (Vec<String>, Vec<String>)> = BTreeMap::new();
+    for i in defs.images.values() {
+        let p = defs.plan(i).map_err(|e| format!("image {}: {e}", i.id))?;
+        let (name, lines) = board_sdkconfig(&p).map_err(|e| format!("image {}: {e}", i.id))?;
+        out.entry(name).or_insert((Vec::new(), lines)).0.push(p.id);
+    }
+    Ok(out
+        .into_iter()
+        .map(|(name, (images, lines))| {
+            let text = format!(
+                "# @generated by tools/boardc (`cargo run --bin boardc -- gen`) from boards/: the\n\
+                 # hardware settings of {}. Do not edit: change the\n\
+                 # board or image file and regenerate. Last in each image's sdkconfig list.\n{}\n",
+                images.join(", "),
+                lines.join("\n")
+            );
+            (name, text)
+        })
+        .collect())
 }
 
 /// Where the resource profiles' stacks go, relative to the registry.

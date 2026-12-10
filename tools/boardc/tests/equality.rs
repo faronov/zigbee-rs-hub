@@ -223,9 +223,24 @@ fn the_zigbee_bridge_pro_psram_pins_are_its_images_sdkconfig() {
         .unwrap()
         .pins
         .unwrap();
-    let sdk = text("firmware/zbbp/sdkconfig.defaults");
+    // The image's board fragment (RFC 0001 PR 9) sets them, last in the
+    // crate's sdkconfig list; no hand-written file does any more.
+    let manifest: toml::Value = text("firmware/zbbp/Cargo.toml").parse().unwrap();
+    let list: Vec<&str> =
+        manifest["package"]["metadata"]["esp-idf-sys"]["esp_idf_sdkconfig_defaults"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+    let (fragment, hand) = list.split_last().unwrap();
+    assert!(fragment.starts_with("boards/generated/sdkconfig/"));
+    let sdk = text(fragment);
     assert!(sdk.contains(&format!("CONFIG_D0WD_PSRAM_CS_IO={}\n", pins.cs)));
     assert!(sdk.contains(&format!("CONFIG_D0WD_PSRAM_CLK_IO={}\n", pins.clk)));
+    for f in hand {
+        assert!(!text(f).contains("CONFIG_D0WD_PSRAM_"), "{f}");
+    }
 }
 
 #[test]

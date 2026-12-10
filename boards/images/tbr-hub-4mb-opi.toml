@@ -34,7 +34,6 @@ target_dir = "target-opi"
 sdkconfig = [
   "firmware/bridge/sdkconfig.defaults",
   "firmware/hub/sdkconfig.defaults",
-  "firmware/hub/sdkconfig.octal",
   "firmware/hub/sdkconfig.4mb",
 ]
 csv = "firmware/hub/partitions-4mb.csv"

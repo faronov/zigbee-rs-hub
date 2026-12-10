@@ -27,4 +27,4 @@ embuild = "0.33"
 [package.metadata.esp-idf-sys]
 # zrh-lite's settings (the gateway's, the no-PSRAM profile's, the lite
 # edition's), then this image's name.
-esp_idf_sdkconfig_defaults = ["firmware/gateway/sdkconfig.defaults", "firmware/gateway/sdkconfig.no-psram", "firmware/lite/sdkconfig.defaults", "firmware/gw03/sdkconfig.defaults"]
+esp_idf_sdkconfig_defaults = ["firmware/gateway/sdkconfig.defaults", "firmware/gateway/sdkconfig.no-psram", "firmware/lite/sdkconfig.defaults", "firmware/gw03/sdkconfig.defaults", "boards/generated/sdkconfig/esp32-4mb-dio-40m-no-psram.defaults"]

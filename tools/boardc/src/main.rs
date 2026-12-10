@@ -6,7 +6,8 @@
 //!   boardc plan <image> [--json] how the image is built and released (--json: its images.json entry)
 //!   boardc schema [--check]      write boards/schema/*.schema.json (--check: fail if stale)
 //!   boardc gen [--check]         write the generated files (hub-core's profile constants,
-//!                                boards/generated/images.json; --check: fail if one is stale)
+//!                                boards/generated/images.json, resources.json, the images'
+//!                                board sdkconfig fragments; --check: fail if one is stale)
 //!
 //! (`cargo run -q --bin boardc -- <command>` from the repository root.)
 //!
@@ -18,8 +19,8 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use hub_boardc::{
-    Defs, IMAGES_JSON, ImagePlan, PROFILES_RS, RESOURCES_JSON, Severity, collect_pins, gen_images,
-    gen_profiles, gen_resources, schemas,
+    Defs, IMAGES_JSON, ImagePlan, PROFILES_RS, RESOURCES_JSON, SDKCONFIG_DIR, Severity,
+    collect_pins, gen_images, gen_profiles, gen_resources, gen_sdkconfigs, schemas,
 };
 
 const USAGE: &str = "usage: cargo run -q --bin boardc -- [--defs <dir>] list | validate [--strict] | inspect <board> | plan <image> [--json] | schema [--check] | gen [--check]";
@@ -136,8 +137,10 @@ fn main() -> ExitCode {
         ("gen", check @ ("" | "--check")) => {
             // Both generated before either is written: a failing one leaves
             // neither half updated.
-            let outputs = match gen_profiles(&defs).and_then(|p| Ok((p, gen_images(&defs)?))) {
-                Ok((profiles, images)) => [
+            let generated = gen_profiles(&defs)
+                .and_then(|p| Ok((p, gen_images(&defs)?, gen_sdkconfigs(&defs)?)));
+            let outputs = match generated {
+                Ok((profiles, images, fragments)) => [
                     (
                         PROFILES_RS.to_string(),
                         root.join("..").join(PROFILES_RS),
@@ -153,13 +156,48 @@ fn main() -> ExitCode {
                         root.join(RESOURCES_JSON),
                         gen_resources(),
                     ),
-                ],
+                ]
+                .into_iter()
+                .chain(fragments.into_iter().map(|(name, text)| {
+                    (
+                        format!("boards/{SDKCONFIG_DIR}/{name}"),
+                        root.join(SDKCONFIG_DIR).join(&name),
+                        text,
+                    )
+                }))
+                .collect::<Vec<_>>(),
                 Err(e) => {
                     eprintln!("error: {e}");
                     return ExitCode::FAILURE;
                 }
             };
             let mut stale = false;
+            // A board fragment no image uses any more goes too.
+            let fragments = root.join(SDKCONFIG_DIR);
+            let wanted: Vec<_> = outputs.iter().map(|(_, path, _)| path.clone()).collect();
+            for old in std::fs::read_dir(&fragments)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| !wanted.contains(p))
+            {
+                let name = format!(
+                    "boards/{SDKCONFIG_DIR}/{}",
+                    old.file_name().unwrap().to_string_lossy()
+                );
+                if check == "--check" {
+                    eprintln!(
+                        "error: {name} is no image's board fragment: run `cargo run -q --bin boardc -- gen`"
+                    );
+                    stale = true;
+                } else if let Err(e) = std::fs::remove_file(&old) {
+                    eprintln!("error: {}: {e}", old.display());
+                    return ExitCode::FAILURE;
+                } else {
+                    println!("removed {name}");
+                }
+            }
             for (name, path, text) in outputs {
                 if check == "--check" {
                     if std::fs::read_to_string(&path).ok().as_deref() != Some(text.as_str()) {
