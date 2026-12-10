@@ -20,6 +20,9 @@ hardware_status = "experimental: a first unit ran zrh-lite-znp 0.5.0 (boot, ZNP,
 web_install = true
 usb_erase = true
 
+[flasher]
+improv_wait_s = 20
+
 [build]
 crate = "firmware/lite"
 target_dir = "target-lite"

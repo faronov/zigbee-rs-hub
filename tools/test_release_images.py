@@ -482,6 +482,17 @@ class ImagesJsonTests(unittest.TestCase):
                                         "build": m.build_zbbp},
                                m.zbbp_entry("0.5.0", f("full.bin", 0), self.safeboot_parts(zb),
                                             f("app.bin", zb["app_offset"]), "0.1.0"))
+        for matter, spec, target, hw, build in (
+                (False, m.PR2, m.PR2_TARGET, m.PR2_HARDWARE_STATUS, m.build_pr2),
+                (True, m.PR2_MATTER, m.PR2_MATTER_TARGET, m.PR2_MATTER_HARDWARE_STATUS, m.build_pr2_matter)):
+            pi = i[spec["id"]]
+            out[spec["id"]] = (spec, {"target_dir": target, "updater_target": m.PR2_SAFEBOOT_TARGET, "csv": m.PR2_CSV,
+                                      "app_partition": m.PR2_APP_PARTITION, "header": m.PR2_HEADER,
+                                      "hardware_status": hw, "min_rev_full": 0, "build": build,
+                                      # Both run tbr-hub; zrh-pr2's build makes the updater both use.
+                                      "package": "tbr-hub", "updater_build": m.build_pr2},
+                               m.pr2_entry("0.5.0", f("full.bin", 0), self.safeboot_parts(pi),
+                                           f("app.bin", pi["app_offset"]), "0.1.0", matter))
         d = m.DONGLE
         parts = m.partitions(m.ROOT / d["csv"])
         for devtools, target in ((False, "target"), (True, "target-devtools")):
@@ -494,9 +505,9 @@ class ImagesJsonTests(unittest.TestCase):
         return out
 
     def test_every_image_is_this_tools_table_and_entry(self):
-        images, tables = self.images(), self.tables()
-        # Every image of the gateway family is in the registry (the S3 images follow, RFC 0001 PR 5b).
-        self.assertEqual(set(images), set(tables))
+        m, images, tables = release_images, self.images(), self.tables()
+        # Every image of the release is in the registry: these, and the Thread BR board's (below).
+        self.assertEqual(set(images), set(tables) | {b["id"] for b in release_images.BOARDS})
         for id_, (spec, k, e) in tables.items():
             i = images[id_]
             with self.subTest(image=id_):
@@ -516,7 +527,7 @@ class ImagesJsonTests(unittest.TestCase):
                     self.assertEqual(inspect.signature(k["build"]).parameters["target"].default, i["target_dir"])
                 elif id_.startswith("sonoff-dongle-max"):
                     self.assertIn(f'ROOT / "{i["target_dir"]}/xtensa-esp32-espidf/release/{i["package"]}"', src)
-                self.assertEqual(i["package"], i["firmware"])
+                self.assertEqual(i["package"], k.get("package", i["firmware"]))
                 # The manifest entry's fields that come from the image.
                 for key in ("id", "title", "firmware", "chip", "chip_family", "layout", "psram", "features",
                             "experimental", "hardware_status", "web_install"):
@@ -527,6 +538,15 @@ class ImagesJsonTests(unittest.TestCase):
                     if i[key] is not None:
                         self.assertIn(key, e)
                 self.assertEqual(e.get("edition", "full"), i["edition"])
+                # Improv Serial after the install (lite_entry, gw90_entry).
+                improv = (i["flasher"] or {}).get("improv_wait_s")
+                self.assertEqual(e.get("improv"), improv and {"firmware": i["firmware"], "wait_time": improv})
+                # The Dongle Max's developer edition: built only while firmware/donglem has `dev` (main(), hub_elfs).
+                if id_.startswith("sonoff-dongle-max"):
+                    self.assertEqual(i["requires_feature"], "dev" if i["edition"] == "devtools" else None)
+                    self.assertIn('has_feature("firmware/donglem/Cargo.toml", "dev")', inspect.getsource(m.main))
+                else:
+                    self.assertIsNone(i["requires_feature"])
                 self.assertEqual(e.get("usb_erase", False), i["usb_erase"])
                 self.assertEqual(e["flash_size"], i["flash"]["size"])
                 self.assertEqual(e["app_version"], f"{i['firmware']}-0.5.0")
@@ -537,12 +557,68 @@ class ImagesJsonTests(unittest.TestCase):
                 self.assertEqual(u["target_dir"], k["updater_target"])
                 self.assertEqual(u["partition"], release_images.SAFEBOOT_PARTITION)
                 self.assertEqual(parts[u["partition"]], (u["offset"], u["max_app"]))
+                # Boot files and updater of another image (lite: zrh-lite's, named after it, for both images;
+                # zrh-pr2-matter: PR2_SHARED of zrh-pr2's entry).
+                if id_ == "hmg01-plus-znp":
+                    self.assertEqual(i["shares"], m.LITE[0]["id"])
+                    self.assertIn('stem = f"zrh-lite-{version}"', inspect.getsource(m.build_lite))
+                elif id_ == "sonoff-zbbridge-pr2-matter":
+                    self.assertEqual(i["shares"], m.PR2["id"])
+                    self.assertEqual(m.PR2_SHARED, ("bootloader", "partition_table", "otadata", "safeboot"))
+                else:
+                    self.assertIsNone(i["shares"])
+                self.assertIsNone(i["bootloader_from"])
                 # The updater's asset: zrh-safeboot-<version>-<suffix>.bin.
+                src = inspect.getsource(k.get("updater_build", k["build"]))
                 self.assertRegex(src, r'out / f"zrh-safeboot-\{(sb_)?version\}-' + re.escape(u["suffix"]) + r'\.bin"')
                 # tools/build-hub-firmware.sh builds the updater with exactly its features.
                 script = (release_images.ROOT / "tools/build-hub-firmware.sh").read_text()
                 block = script.split(f'if [ "$layout" = {u["build"]} ]; then\n', 1)[1].split("\nfi\n", 1)[0]
                 self.assertEqual(re.findall(r"--features (\S+)", block), [",".join(u["features"])] if u["features"] else [])
+
+
+    def test_every_thread_br_image_is_this_tools_s3_table(self):
+        """The Thread BR board's images (BOARDS: layout × PSRAM variant), as build_board writes their entries."""
+        m, images = release_images, self.images()
+        src = inspect.getsource(m.build_board)
+        for b in m.BOARDS:
+            i = images[b["id"]]
+            with self.subTest(image=b["id"]):
+                for key in ("title", "layout", "csv", "app_partition", "features", "psram", "note"):
+                    self.assertEqual(i[key], b[key], key)
+                self.assertEqual(i["target_dir"], b["target"])
+                self.assertEqual(i["flash"]["size"], b["flash_size"])
+                self.assertEqual(i["max_app"], b["max_app"])
+                self.assertEqual(i["edition"], b.get("edition", "full"))
+                self.assertEqual(i["requires_feature"], b.get("requires_feature"))
+                self.assertEqual(i["flasher"], {"embedded_psram_mb": b["match"]["embedded_psram_mb"],
+                                                "size_group": b.get("size_group"),
+                                                "size_group_title": b.get("size_group_title"),
+                                                "improv_wait_s": None})
+                # build_board's constants.
+                self.assertEqual((i["firmware"], i["package"], i["chip"], i["chip_family"]),
+                                 ("tbr-hub", "tbr-hub", "esp32s3", "ESP32-S3"))
+                for want in ('"firmware": "tbr-hub"', '"chip": "esp32s3"', '"chip_family": "ESP32-S3"',
+                             '"connect": CONNECT', '"connect_steps": CONNECT_STEPS'):
+                    self.assertIn(want, src)
+                self.assertEqual((i["connect"], i["connect_steps"]), (m.CONNECT, m.CONNECT_STEPS))
+                # One bootloader for every image: idf_bootloader()'s, from TARGET (target/), the 4 MB quad build's.
+                self.assertEqual(m.TARGET, m.ROOT / "target/xtensa-esp32s3-espidf/release")
+                own = next(x for x in m.BOARDS if x["target"] == "target")
+                self.assertEqual(i["bootloader_from"], None if b is own else own["id"])
+                self.assertIsNone(i["shares"])
+                self.assertNotIn("improv", src)
+                self.assertEqual((i["experimental"], i["hardware_status"], i["web_install"], i["usb_erase"]),
+                                 (False, None, True, False))
+                # The updater: target-safeboot's S3 build, an image per flash size (build_safeboot).
+                u = i["updater"]
+                self.assertEqual((u["build"], u["target_dir"], u["features"]), ("safeboot", m.SAFEBOOT_TARGET, []))
+                self.assertEqual(u["suffix"], b["flash_size"].lower())
+                self.assertIn('out / f"zrh-safeboot-{version}-{flash_size.lower()}.bin"',
+                              inspect.getsource(m.build_safeboot))
+                parts = m.partitions(m.ROOT / i["csv"])
+                self.assertEqual(parts[i["app_partition"]][0], i["app_offset"])
+                self.assertEqual(parts[u["partition"]], (u["offset"], u["max_app"]))
 
 
 class Pr2ImageTests(unittest.TestCase):

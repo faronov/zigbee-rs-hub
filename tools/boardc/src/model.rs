@@ -579,8 +579,10 @@ pub struct Image {
     pub features: Vec<String>,
     /// Marked experimental in the release manifest.
     pub experimental: bool,
-    /// What has run on hardware (the manifest's `hardware_status`).
-    pub hardware_status: String,
+    /// What has run on hardware (the manifest's `hardware_status`), where
+    /// the release lists one.
+    #[serde(default)]
+    pub hardware_status: Option<String>,
     /// Installable through the web flasher.
     pub web_install: bool,
     /// The web flasher erases the whole flash before it writes the image.
@@ -593,10 +595,40 @@ pub struct Image {
     /// loader), where the release table holds it.
     #[serde(default)]
     pub connect: Option<String>,
+    /// The manifest's `connect_steps`.
+    #[serde(default)]
+    pub connect_steps: Vec<String>,
+    /// A feature of the crate the image needs: the release skips the image
+    /// while the crate lacks it (the S3's developer edition and `dev`).
+    #[serde(default)]
+    pub requires_feature: Option<String>,
+    /// How the web flasher tells the image from its siblings.
+    #[serde(default)]
+    pub flasher: Option<Flasher>,
     pub build: Build,
     /// The image's updater (the safeboot layouts' `factory` slot).
     #[serde(default)]
     pub updater: Option<Updater>,
+}
+
+/// The web flasher's choice among the images of one board.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Flasher {
+    /// The chip's embedded PSRAM sizes (MB, from its eFuses) this image is
+    /// offered for (the manifest's `match.embedded_psram_mb`); empty: any.
+    #[serde(default)]
+    pub embedded_psram_mb: Vec<u32>,
+    /// Images offered as one entry (the manifest's `size_group`), and its
+    /// title.
+    #[serde(default)]
+    pub size_group: Option<String>,
+    #[serde(default)]
+    pub size_group_title: Option<String>,
+    /// Seconds the flasher waits for Improv Serial's Wi-Fi setup after the
+    /// install (the manifest's `improv`); none: no Improv.
+    #[serde(default)]
+    pub improv_wait_s: Option<u32>,
 }
 
 /// The hub editions (`docs/lite-edition.md`, `docs/matter-bridge.md`).
@@ -626,6 +658,31 @@ pub struct Build {
     /// --features …` in the crate); empty: its default features.
     #[serde(default)]
     pub cargo_features: Vec<String>,
+    /// Built with the crate's default features (`false`:
+    /// `--no-default-features`).
+    #[serde(default = "yes")]
+    pub default_features: bool,
+    /// `tools/build-hub-firmware.sh --layout` value that builds the app (its
+    /// sdkconfig list in `ESP_IDF_SDKCONFIG_DEFAULTS`, `--psram` from the
+    /// image's PSRAM); none: `cargo build` in the crate with its
+    /// `esp_idf_sdkconfig_defaults`.
+    #[serde(default)]
+    pub script: Option<String>,
+    /// Another image (its id) whose boot files (bootloader, partition table,
+    /// otadata) and updater this image ships: that image's files, by name
+    /// (zrh-lite-znp: zrh-lite's; zrh-pr2-matter: zrh-pr2's).
+    #[serde(default)]
+    pub shares: Option<String>,
+    /// Another image (its id) whose ESP-IDF build's bootloader this image
+    /// ships, under its own name (the Thread BR board's images: the one built
+    /// into `target/`).
+    #[serde(default)]
+    pub bootloader_from: Option<String>,
+    /// The ESP-IDF build's flash size (MB) where the packaging writes the
+    /// image header's (`tools/make-app-image.sh FLASH_SIZE`): the S3's 8 MB
+    /// images are built with the 4 MB sdkconfig.
+    #[serde(default)]
+    pub idf_flash_mb: Option<u32>,
     /// The Cargo target directory of the release build (another sdkconfig,
     /// another directory).
     pub target_dir: String,
@@ -658,4 +715,8 @@ pub struct Updater {
     pub partition: String,
     /// Its release asset: `zrh-safeboot-<version>-<suffix>.bin`.
     pub suffix: String,
+}
+
+fn yes() -> bool {
+    true
 }

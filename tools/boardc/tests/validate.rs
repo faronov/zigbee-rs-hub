@@ -892,3 +892,55 @@ fn other_radio_firmware_links_are_checked() {
             .contains("missing field `protocol`")
     );
 }
+
+#[test]
+fn shared_files_come_from_another_image_of_the_board() {
+    // zrh-lite-znp ships zrh-lite's boot files and updater.
+    assert_eq!(
+        defs().images["hmg01-plus-znp"].build.shares.as_deref(),
+        Some("hmg01-plus")
+    );
+    let with = |edit: &dyn Fn(&mut Image)| {
+        let mut d = defs();
+        edit(d.images.get_mut("hmg01-plus-znp").unwrap());
+        errors_of(&d, "image hmg01-plus-znp")
+    };
+    type Edit<'a> = (&'a dyn Fn(&mut Image), &'a str);
+    let cases: [Edit; 5] = [
+        (
+            &|i| i.build.shares = Some("nope".into()),
+            "shares \"nope\": no such other image",
+        ),
+        (
+            &|i| i.build.shares = Some("hmg01-plus-znp".into()),
+            "no such other image",
+        ),
+        (
+            &|i| i.build.shares = Some("zbbridge-pro".into()),
+            "an image of board \"zbbridge-pro\"",
+        ),
+        (
+            &|i| i.updater.as_mut().unwrap().suffix = "other".into(),
+            "another partition table or updater",
+        ),
+        (
+            &|i| i.build.bootloader_from = Some("sonoff-zbbridge-pr2-matter".into()),
+            "ships another's files itself",
+        ),
+    ];
+    for (edit, want) in cases {
+        let e = with(edit);
+        assert!(e.iter().any(|m| m.contains(want)), "want {want:?} in {e:?}");
+    }
+}
+
+#[test]
+fn a_developer_edition_names_the_feature_it_needs() {
+    let mut d = defs();
+    d.images
+        .get_mut("sonoff-dongle-max-devtools")
+        .unwrap()
+        .requires_feature = None;
+    let e = errors_of(&d, "image sonoff-dongle-max-devtools");
+    assert!(e.iter().any(|m| m.contains("requires_feature")), "{e:?}");
+}

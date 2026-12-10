@@ -22,6 +22,9 @@ hardware_status = "untested: no unit has run the hub; pins from the vendor's ope
 web_install = true
 usb_erase = true
 
+[flasher]
+improv_wait_s = 20
+
 [build]
 crate = "firmware/gw90"
 target_dir = "target-gw90"

@@ -23,6 +23,14 @@
       "usb_erase": true,
       "note": null,
       "connect": null,
+      "connect_steps": [],
+      "requires_feature": null,
+      "flasher": {
+        "embedded_psram_mb": [],
+        "size_group": null,
+        "size_group_title": null,
+        "improv_wait_s": 20
+      },
       "chip": "esp32",
       "chip_family": "ESP32",
       "rust_target": "xtensa-esp32-espidf",
@@ -41,6 +49,11 @@
       "crate": "firmware/gw90",
       "package": "zrh-gw90",
       "cargo_features": [],
+      "default_features": true,
+      "script": null,
+      "idf_flash": null,
+      "shares": null,
+      "bootloader_from": null,
       "target_dir": "target-gw90",
       "sdkconfig": [
         "firmware/gateway/sdkconfig.defaults",
@@ -80,6 +93,14 @@
       "usb_erase": true,
       "note": null,
       "connect": null,
+      "connect_steps": [],
+      "requires_feature": null,
+      "flasher": {
+        "embedded_psram_mb": [],
+        "size_group": null,
+        "size_group_title": null,
+        "improv_wait_s": 20
+      },
       "chip": "esp32",
       "chip_family": "ESP32",
       "rust_target": "xtensa-esp32-espidf",
@@ -98,6 +119,11 @@
       "crate": "firmware/lite",
       "package": "zrh-lite",
       "cargo_features": [],
+      "default_features": true,
+      "script": null,
+      "idf_flash": null,
+      "shares": null,
+      "bootloader_from": null,
       "target_dir": "target-lite",
       "sdkconfig": [
         "firmware/gateway/sdkconfig.defaults",
@@ -134,6 +160,14 @@
       "usb_erase": true,
       "note": null,
       "connect": null,
+      "connect_steps": [],
+      "requires_feature": null,
+      "flasher": {
+        "embedded_psram_mb": [],
+        "size_group": null,
+        "size_group_title": null,
+        "improv_wait_s": 20
+      },
       "chip": "esp32",
       "chip_family": "ESP32",
       "rust_target": "xtensa-esp32-espidf",
@@ -152,6 +186,11 @@
       "crate": "firmware/lite-znp",
       "package": "zrh-lite-znp",
       "cargo_features": [],
+      "default_features": true,
+      "script": null,
+      "idf_flash": null,
+      "shares": "hmg01-plus",
+      "bootloader_from": null,
       "target_dir": "target-lite",
       "sdkconfig": [
         "firmware/gateway/sdkconfig.defaults",
@@ -194,6 +233,9 @@
       "usb_erase": false,
       "note": "Experimental: the hub application on SONOFF's stock EmberZNet NCP (EZSP backend), with SONOFF's partition table, bootloader and application (ota_0) kept. The image also runs on the zigbee-rs ZRHP NCP and can replace the MG24's firmware through its Gecko bootloader (run on the lab unit in both directions). The hub runs on one lab unit (network formed, a sleepy device joined, interviewed and reporting; a network backup, a same-network restore and a Zigbee2MQTT-format import of its own network ran on it); the rest of its hardware checklist is pending. No Green Power; at most 8 groups on the hub's endpoint with SONOFF's NCP. Not installable through the web flasher: ESP Web Tools could erase the whole chip, which destroys SONOFF's firmware and factory data.",
       "connect": "Plug the dongle into USB (CP2102N, \"SONOFF Dongle Max MG24\"); its DTR/RTS reset the ESP32 into the ROM loader, as esptool expects.",
+      "connect_steps": [],
+      "requires_feature": null,
+      "flasher": null,
       "chip": "esp32",
       "chip_family": "ESP32",
       "rust_target": "xtensa-esp32-espidf",
@@ -212,6 +254,11 @@
       "crate": "firmware/donglem",
       "package": "zrh-donglem",
       "cargo_features": [],
+      "default_features": true,
+      "script": null,
+      "idf_flash": null,
+      "shares": null,
+      "bootloader_from": null,
       "target_dir": "target",
       "sdkconfig": [
         "firmware/gateway/sdkconfig.defaults",
@@ -244,6 +291,9 @@
       "usb_erase": false,
       "note": "Experimental: the hub application on SONOFF's stock EmberZNet NCP (EZSP backend), with SONOFF's partition table, bootloader and application (ota_0) kept. The image also runs on the zigbee-rs ZRHP NCP and can replace the MG24's firmware through its Gecko bootloader (run on the lab unit in both directions). The hub runs on one lab unit (network formed, a sleepy device joined, interviewed and reporting; a network backup, a same-network restore and a Zigbee2MQTT-format import of its own network ran on it); the rest of its hardware checklist is pending. No Green Power; at most 8 groups on the hub's endpoint with SONOFF's NCP. Not installable through the web flasher: ESP Web Tools could erase the whole chip, which destroys SONOFF's firmware and factory data.",
       "connect": "Plug the dongle into USB (CP2102N, \"SONOFF Dongle Max MG24\"); its DTR/RTS reset the ESP32 into the ROM loader, as esptool expects.",
+      "connect_steps": [],
+      "requires_feature": "dev",
+      "flasher": null,
       "chip": "esp32",
       "chip_family": "ESP32",
       "rust_target": "xtensa-esp32-espidf",
@@ -264,12 +314,662 @@
       "cargo_features": [
         "dev"
       ],
+      "default_features": true,
+      "script": null,
+      "idf_flash": null,
+      "shares": null,
+      "bootloader_from": null,
       "target_dir": "target-devtools",
       "sdkconfig": [
         "firmware/gateway/sdkconfig.defaults",
         "firmware/donglem/sdkconfig.defaults"
       ],
       "updater": null
+    },
+    {
+      "id": "sonoff-zbbridge-pr2",
+      "firmware": "zrh-pr2",
+      "board": "sonoff-zbbridge-pr2",
+      "variant": null,
+      "profile": "ZBBRIDGE_PR2",
+      "edition": "full",
+      "title": "SONOFF Zigbee Bridge Pro Gen2 (ZBBridge-PR2: ESP32-S3 with 16 MB flash and 8 MB octal PSRAM, ESP32-H2): zigbee-rs hub (experimental)",
+      "radio": "the zigbee-rs ZRHP NCP built for its H2 (release board `sonoff-zbbridge-pr2-h2-ncp`: the Thread BR board's UART0, EN and boot strap, the 2 MB layout, no flow control, the ESP32-H2 v1.2 RNG fix), which the hub writes through the H2's ROM loader (Settings › Zigbee radio firmware); SONOFF's RCP firmware does not speak ZRHP, the Thread BR board's 4 MB image does not run on this 2 MB H2",
+      "features": [
+        "advanced",
+        "board-pr2",
+        "catalog-fetch",
+        "mqtt",
+        "ota",
+        "ota-store"
+      ],
+      "experimental": true,
+      "hardware_status": "experimental: one unit runs the hub (pins read from the stock firmware's registers); the LED's active level and the button are not confirmed",
+      "web_install": true,
+      "usb_erase": true,
+      "note": null,
+      "connect": null,
+      "connect_steps": [],
+      "requires_feature": null,
+      "flasher": null,
+      "chip": "esp32s3",
+      "chip_family": "ESP32-S3",
+      "rust_target": "xtensa-esp32s3-espidf",
+      "flash": {
+        "size": "16MB",
+        "mode": "dio",
+        "freq": "80m"
+      },
+      "psram": "octal",
+      "layout": "safeboot-16mb",
+      "csv": "firmware/hub/partitions-16mb.csv",
+      "app_partition": "app",
+      "app_offset": 2097152,
+      "max_app": 6291456,
+      "min_rev_full": 0,
+      "crate": "firmware/hub",
+      "package": "tbr-hub",
+      "cargo_features": [
+        "board-pr2",
+        "mqtt",
+        "advanced",
+        "ota-store",
+        "catalog-fetch"
+      ],
+      "default_features": true,
+      "script": "pr2",
+      "idf_flash": null,
+      "shares": null,
+      "bootloader_from": null,
+      "target_dir": "target-pr2",
+      "sdkconfig": [
+        "firmware/bridge/sdkconfig.defaults",
+        "firmware/hub/sdkconfig.defaults",
+        "firmware/hub/sdkconfig.octal",
+        "firmware/hub/sdkconfig.pr2"
+      ],
+      "updater": {
+        "crate": "firmware/safeboot",
+        "build": "safeboot-pr2",
+        "features": [
+          "board-pr2"
+        ],
+        "target_dir": "target-safeboot-pr2",
+        "partition": "safeboot",
+        "offset": 65536,
+        "max_app": 2031616,
+        "suffix": "pr2"
+      }
+    },
+    {
+      "id": "sonoff-zbbridge-pr2-matter",
+      "firmware": "zrh-pr2-matter",
+      "board": "sonoff-zbbridge-pr2",
+      "variant": null,
+      "profile": "ZBBRIDGE_PR2",
+      "edition": "matter",
+      "title": "SONOFF Zigbee Bridge Pro Gen2 (ZBBridge-PR2: ESP32-S3 with 16 MB flash and 8 MB octal PSRAM, ESP32-H2): zigbee-rs hub with the Matter bridge (experimental: Matter, test certificates; HA needs test-net DCL)",
+      "radio": "the zigbee-rs ZRHP NCP built for its H2 (release board `sonoff-zbbridge-pr2-h2-ncp`: the Thread BR board's UART0, EN and boot strap, the 2 MB layout, no flow control, the ESP32-H2 v1.2 RNG fix), which the hub writes through the H2's ROM loader (Settings › Zigbee radio firmware); SONOFF's RCP firmware does not speak ZRHP, the Thread BR board's 4 MB image does not run on this 2 MB H2",
+      "features": [
+        "advanced",
+        "board-pr2",
+        "catalog-fetch",
+        "matter-bridge",
+        "mqtt",
+        "ota",
+        "ota-store"
+      ],
+      "experimental": true,
+      "hardware_status": "experimental: one unit runs the hub (pins read from the stock firmware's registers); the LED's active level and the button are not confirmed; Matter with test certificates (development attestation, vendor 0xFFF1): not certified, for trying out only; tried with Home Assistant (its Matter Server with test-net DCL on)",
+      "web_install": true,
+      "usb_erase": true,
+      "note": null,
+      "connect": null,
+      "connect_steps": [],
+      "requires_feature": null,
+      "flasher": null,
+      "chip": "esp32s3",
+      "chip_family": "ESP32-S3",
+      "rust_target": "xtensa-esp32s3-espidf",
+      "flash": {
+        "size": "16MB",
+        "mode": "dio",
+        "freq": "80m"
+      },
+      "psram": "octal",
+      "layout": "safeboot-16mb",
+      "csv": "firmware/hub/partitions-16mb.csv",
+      "app_partition": "app",
+      "app_offset": 2097152,
+      "max_app": 6291456,
+      "min_rev_full": 0,
+      "crate": "firmware/hub",
+      "package": "tbr-hub",
+      "cargo_features": [
+        "board-pr2",
+        "mqtt",
+        "advanced",
+        "ota-store",
+        "catalog-fetch",
+        "matter-bridge"
+      ],
+      "default_features": true,
+      "script": "pr2-matter",
+      "idf_flash": null,
+      "shares": "sonoff-zbbridge-pr2",
+      "bootloader_from": null,
+      "target_dir": "target-pr2-matter",
+      "sdkconfig": [
+        "firmware/bridge/sdkconfig.defaults",
+        "firmware/hub/sdkconfig.defaults",
+        "firmware/hub/sdkconfig.octal",
+        "firmware/hub/sdkconfig.pr2",
+        "firmware/hub/sdkconfig.matter"
+      ],
+      "updater": {
+        "crate": "firmware/safeboot",
+        "build": "safeboot-pr2",
+        "features": [
+          "board-pr2"
+        ],
+        "target_dir": "target-safeboot-pr2",
+        "partition": "safeboot",
+        "offset": 65536,
+        "max_app": 2031616,
+        "suffix": "pr2"
+      }
+    },
+    {
+      "id": "thread-br-s3-hub-4mb",
+      "firmware": "tbr-hub",
+      "board": "thread-br",
+      "variant": "n4r2",
+      "profile": "THREAD_BR",
+      "edition": "full",
+      "title": "Espressif Thread Border Router board, S3 (4 MB): zigbee-rs hub",
+      "radio": null,
+      "features": [
+        "log-warn",
+        "mqtt",
+        "mqtt-lite",
+        "ota"
+      ],
+      "experimental": false,
+      "hardware_status": null,
+      "web_install": true,
+      "usb_erase": false,
+      "note": "Safeboot layout: the updater (832 KiB), one 2 944 KiB app slot, 256 KiB hubdata (host store journal 128 KiB, the device catalog on demand only, no core dump partition); the MQTT bridge on its own client, no TLS in the hub (updates and their check through the updater, the web UI and Home Assistant, which also fetch the definitions the hub's devices need); the Zigbee device OTA server for images a client streams (the web UI's Updates tab, Home Assistant), no image store; no advanced console, no remote radio; the Health tab without the counters, energy scans and a device's hours. Device records of 0.4.x are not read: to keep a 0.4.x board's devices with tools/flow/s3_relayout.py, start 0.5.0's app first. Quad PSRAM (WROOM-1 N4R2/N8R2, S3FH4R2) or none.",
+      "connect": "Connect the S3's USB port: USB2 on the board (USB1 is the H2's). A board running Espressif's firmware shows the S3's USB-Serial-JTAG port directly.",
+      "connect_steps": [
+        "After the install the S3 boots tbr-hub in bridge mode (the default without a stored mode); the console commands mode hub and wifi set <ssid> <password> (second serial port) make it a hub."
+      ],
+      "requires_feature": null,
+      "flasher": {
+        "embedded_psram_mb": [
+          0,
+          2,
+          4
+        ],
+        "size_group": null,
+        "size_group_title": null,
+        "improv_wait_s": null
+      },
+      "chip": "esp32s3",
+      "chip_family": "ESP32-S3",
+      "rust_target": "xtensa-esp32s3-espidf",
+      "flash": {
+        "size": "4MB",
+        "mode": "dio",
+        "freq": "80m"
+      },
+      "psram": "quad",
+      "layout": "safeboot-4mb",
+      "csv": "firmware/hub/partitions-4mb.csv",
+      "app_partition": "app",
+      "app_offset": 917504,
+      "max_app": 3014656,
+      "min_rev_full": 0,
+      "crate": "firmware/hub",
+      "package": "tbr-hub",
+      "cargo_features": [
+        "zrhp",
+        "app",
+        "mqtt-lite",
+        "log-warn",
+        "ota"
+      ],
+      "default_features": false,
+      "script": "4mb",
+      "idf_flash": null,
+      "shares": null,
+      "bootloader_from": null,
+      "target_dir": "target",
+      "sdkconfig": [
+        "firmware/bridge/sdkconfig.defaults",
+        "firmware/hub/sdkconfig.defaults",
+        "firmware/hub/sdkconfig.4mb"
+      ],
+      "updater": {
+        "crate": "firmware/safeboot",
+        "build": "safeboot",
+        "features": [],
+        "target_dir": "target-safeboot",
+        "partition": "safeboot",
+        "offset": 65536,
+        "max_app": 851968,
+        "suffix": "4mb"
+      }
+    },
+    {
+      "id": "thread-br-s3-hub-4mb-opi",
+      "firmware": "tbr-hub",
+      "board": "thread-br",
+      "variant": "n4r8",
+      "profile": "THREAD_BR",
+      "edition": "full",
+      "title": "Espressif Thread Border Router board, S3 (4 MB): zigbee-rs hub, octal PSRAM",
+      "radio": null,
+      "features": [
+        "log-warn",
+        "mqtt",
+        "mqtt-lite",
+        "ota"
+      ],
+      "experimental": false,
+      "hardware_status": null,
+      "web_install": true,
+      "usb_erase": false,
+      "note": "Safeboot layout: the updater (832 KiB), one 2 944 KiB app slot, 256 KiB hubdata (host store journal 128 KiB, the device catalog on demand only, no core dump partition); the MQTT bridge on its own client, no TLS in the hub (updates and their check through the updater, the web UI and Home Assistant, which also fetch the definitions the hub's devices need); the Zigbee device OTA server for images a client streams (the web UI's Updates tab, Home Assistant), no image store; no advanced console, no remote radio; the Health tab without the counters, energy scans and a device's hours. Device records of 0.4.x are not read: to keep a 0.4.x board's devices with tools/flow/s3_relayout.py, start 0.5.0's app first. Octal PSRAM (WROOM-1 N4R8/N8R8/N16R8, ESP32-S3R8/R16V die).",
+      "connect": "Connect the S3's USB port: USB2 on the board (USB1 is the H2's). A board running Espressif's firmware shows the S3's USB-Serial-JTAG port directly.",
+      "connect_steps": [
+        "After the install the S3 boots tbr-hub in bridge mode (the default without a stored mode); the console commands mode hub and wifi set <ssid> <password> (second serial port) make it a hub."
+      ],
+      "requires_feature": null,
+      "flasher": {
+        "embedded_psram_mb": [
+          8,
+          16
+        ],
+        "size_group": null,
+        "size_group_title": null,
+        "improv_wait_s": null
+      },
+      "chip": "esp32s3",
+      "chip_family": "ESP32-S3",
+      "rust_target": "xtensa-esp32s3-espidf",
+      "flash": {
+        "size": "4MB",
+        "mode": "dio",
+        "freq": "80m"
+      },
+      "psram": "octal",
+      "layout": "safeboot-4mb",
+      "csv": "firmware/hub/partitions-4mb.csv",
+      "app_partition": "app",
+      "app_offset": 917504,
+      "max_app": 3014656,
+      "min_rev_full": 0,
+      "crate": "firmware/hub",
+      "package": "tbr-hub",
+      "cargo_features": [
+        "zrhp",
+        "app",
+        "mqtt-lite",
+        "log-warn",
+        "ota"
+      ],
+      "default_features": false,
+      "script": "4mb",
+      "idf_flash": null,
+      "shares": null,
+      "bootloader_from": "thread-br-s3-hub-4mb",
+      "target_dir": "target-opi",
+      "sdkconfig": [
+        "firmware/bridge/sdkconfig.defaults",
+        "firmware/hub/sdkconfig.defaults",
+        "firmware/hub/sdkconfig.octal",
+        "firmware/hub/sdkconfig.4mb"
+      ],
+      "updater": {
+        "crate": "firmware/safeboot",
+        "build": "safeboot",
+        "features": [],
+        "target_dir": "target-safeboot",
+        "partition": "safeboot",
+        "offset": 65536,
+        "max_app": 851968,
+        "suffix": "4mb"
+      }
+    },
+    {
+      "id": "thread-br-s3-hub-8mb",
+      "firmware": "tbr-hub",
+      "board": "thread-br",
+      "variant": "n8r2",
+      "profile": "THREAD_BR",
+      "edition": "full",
+      "title": "Espressif Thread Border Router board, S3 (8 MB): zigbee-rs hub",
+      "radio": null,
+      "features": [
+        "mqtt",
+        "advanced",
+        "catalog-fetch",
+        "json-migration",
+        "ota",
+        "ota-store"
+      ],
+      "experimental": false,
+      "hardware_status": null,
+      "web_install": true,
+      "usb_erase": false,
+      "note": "Safeboot layout: the updater (1 MiB), one 4 MiB app slot, 2 944 KiB hubdata; with the Zigbee2MQTT-compatible MQTT bridge, the advanced ZCL/Tuya console, the Zigbee device OTA server with its 1 MiB image store, and the full device catalog, which the hub downloads and updates itself. Not yet run on an 8 MB board. Quad PSRAM (WROOM-1 N4R2/N8R2, S3FH4R2) or none.",
+      "connect": "Connect the S3's USB port: USB2 on the board (USB1 is the H2's). A board running Espressif's firmware shows the S3's USB-Serial-JTAG port directly.",
+      "connect_steps": [
+        "After the install the S3 boots tbr-hub in bridge mode (the default without a stored mode); the console commands mode hub and wifi set <ssid> <password> (second serial port) make it a hub."
+      ],
+      "requires_feature": null,
+      "flasher": {
+        "embedded_psram_mb": [
+          0,
+          2,
+          4
+        ],
+        "size_group": null,
+        "size_group_title": null,
+        "improv_wait_s": null
+      },
+      "chip": "esp32s3",
+      "chip_family": "ESP32-S3",
+      "rust_target": "xtensa-esp32s3-espidf",
+      "flash": {
+        "size": "8MB",
+        "mode": "dio",
+        "freq": "80m"
+      },
+      "psram": "quad",
+      "layout": "safeboot-8mb",
+      "csv": "firmware/hub/partitions-8mb.csv",
+      "app_partition": "app",
+      "app_offset": 1179648,
+      "max_app": 4194304,
+      "min_rev_full": 0,
+      "crate": "firmware/hub",
+      "package": "tbr-hub",
+      "cargo_features": [
+        "mqtt",
+        "advanced",
+        "ota-store",
+        "json-migration",
+        "catalog-fetch"
+      ],
+      "default_features": true,
+      "script": "8mb",
+      "idf_flash": "4MB",
+      "shares": null,
+      "bootloader_from": "thread-br-s3-hub-4mb",
+      "target_dir": "target-8mb",
+      "sdkconfig": [
+        "firmware/bridge/sdkconfig.defaults",
+        "firmware/hub/sdkconfig.defaults"
+      ],
+      "updater": {
+        "crate": "firmware/safeboot",
+        "build": "safeboot",
+        "features": [],
+        "target_dir": "target-safeboot",
+        "partition": "safeboot",
+        "offset": 131072,
+        "max_app": 1048576,
+        "suffix": "8mb"
+      }
+    },
+    {
+      "id": "thread-br-s3-hub-8mb-devtools",
+      "firmware": "tbr-hub",
+      "board": "thread-br",
+      "variant": "n8r2",
+      "profile": "THREAD_BR",
+      "edition": "devtools",
+      "title": "Espressif Thread Border Router board, S3 (8 MB): zigbee-rs hub, Developer edition (devtools)",
+      "radio": null,
+      "features": [
+        "mqtt",
+        "advanced",
+        "catalog-fetch",
+        "dev",
+        "json-migration",
+        "ota",
+        "ota-store"
+      ],
+      "experimental": false,
+      "hardware_status": null,
+      "web_install": true,
+      "usb_erase": false,
+      "note": "Developer edition of the 8 MB image, for developers: the web UI's developer tools (the ZCL/Tuya console) always on, without the developer mode switch; otherwise the 8 MB image (MQTT, Zigbee device OTA with its store). Same layout: switching between the two keeps nvs and hubdata. Quad PSRAM (WROOM-1 N4R2/N8R2, S3FH4R2) or none.",
+      "connect": "Connect the S3's USB port: USB2 on the board (USB1 is the H2's). A board running Espressif's firmware shows the S3's USB-Serial-JTAG port directly.",
+      "connect_steps": [
+        "After the install the S3 boots tbr-hub in bridge mode (the default without a stored mode); the console commands mode hub and wifi set <ssid> <password> (second serial port) make it a hub."
+      ],
+      "requires_feature": "dev",
+      "flasher": {
+        "embedded_psram_mb": [
+          0,
+          2,
+          4
+        ],
+        "size_group": "thread-br-s3-hub-devtools",
+        "size_group_title": "Espressif Thread Border Router board, S3 (8 MB, octal/quad PSRAM, detected): zigbee-rs hub, Developer edition (devtools)",
+        "improv_wait_s": null
+      },
+      "chip": "esp32s3",
+      "chip_family": "ESP32-S3",
+      "rust_target": "xtensa-esp32s3-espidf",
+      "flash": {
+        "size": "8MB",
+        "mode": "dio",
+        "freq": "80m"
+      },
+      "psram": "quad",
+      "layout": "safeboot-8mb",
+      "csv": "firmware/hub/partitions-8mb.csv",
+      "app_partition": "app",
+      "app_offset": 1179648,
+      "max_app": 4194304,
+      "min_rev_full": 0,
+      "crate": "firmware/hub",
+      "package": "tbr-hub",
+      "cargo_features": [
+        "mqtt",
+        "dev",
+        "ota-store",
+        "json-migration",
+        "catalog-fetch"
+      ],
+      "default_features": true,
+      "script": "devtools",
+      "idf_flash": "4MB",
+      "shares": null,
+      "bootloader_from": "thread-br-s3-hub-4mb",
+      "target_dir": "target-8mb-devtools",
+      "sdkconfig": [
+        "firmware/bridge/sdkconfig.defaults",
+        "firmware/hub/sdkconfig.defaults"
+      ],
+      "updater": {
+        "crate": "firmware/safeboot",
+        "build": "safeboot",
+        "features": [],
+        "target_dir": "target-safeboot",
+        "partition": "safeboot",
+        "offset": 131072,
+        "max_app": 1048576,
+        "suffix": "8mb"
+      }
+    },
+    {
+      "id": "thread-br-s3-hub-8mb-devtools-opi",
+      "firmware": "tbr-hub",
+      "board": "thread-br",
+      "variant": "n8r8",
+      "profile": "THREAD_BR",
+      "edition": "devtools",
+      "title": "Espressif Thread Border Router board, S3 (8 MB): zigbee-rs hub, Developer edition (devtools), octal PSRAM",
+      "radio": null,
+      "features": [
+        "mqtt",
+        "advanced",
+        "catalog-fetch",
+        "dev",
+        "json-migration",
+        "ota",
+        "ota-store"
+      ],
+      "experimental": false,
+      "hardware_status": null,
+      "web_install": true,
+      "usb_erase": false,
+      "note": "Developer edition of the 8 MB image, for developers: the web UI's developer tools (the ZCL/Tuya console) always on, without the developer mode switch; otherwise the 8 MB image (MQTT, Zigbee device OTA with its store). Same layout: switching between the two keeps nvs and hubdata. Octal PSRAM (WROOM-1 N4R8/N8R8/N16R8, ESP32-S3R8/R16V die).",
+      "connect": "Connect the S3's USB port: USB2 on the board (USB1 is the H2's). A board running Espressif's firmware shows the S3's USB-Serial-JTAG port directly.",
+      "connect_steps": [
+        "After the install the S3 boots tbr-hub in bridge mode (the default without a stored mode); the console commands mode hub and wifi set <ssid> <password> (second serial port) make it a hub."
+      ],
+      "requires_feature": "dev",
+      "flasher": {
+        "embedded_psram_mb": [
+          8,
+          16
+        ],
+        "size_group": "thread-br-s3-hub-devtools",
+        "size_group_title": "Espressif Thread Border Router board, S3 (8 MB, octal/quad PSRAM, detected): zigbee-rs hub, Developer edition (devtools)",
+        "improv_wait_s": null
+      },
+      "chip": "esp32s3",
+      "chip_family": "ESP32-S3",
+      "rust_target": "xtensa-esp32s3-espidf",
+      "flash": {
+        "size": "8MB",
+        "mode": "dio",
+        "freq": "80m"
+      },
+      "psram": "octal",
+      "layout": "safeboot-8mb",
+      "csv": "firmware/hub/partitions-8mb.csv",
+      "app_partition": "app",
+      "app_offset": 1179648,
+      "max_app": 4194304,
+      "min_rev_full": 0,
+      "crate": "firmware/hub",
+      "package": "tbr-hub",
+      "cargo_features": [
+        "mqtt",
+        "dev",
+        "ota-store",
+        "json-migration",
+        "catalog-fetch"
+      ],
+      "default_features": true,
+      "script": "devtools",
+      "idf_flash": "4MB",
+      "shares": null,
+      "bootloader_from": "thread-br-s3-hub-4mb",
+      "target_dir": "target-8mb-devtools-opi",
+      "sdkconfig": [
+        "firmware/bridge/sdkconfig.defaults",
+        "firmware/hub/sdkconfig.defaults",
+        "firmware/hub/sdkconfig.octal"
+      ],
+      "updater": {
+        "crate": "firmware/safeboot",
+        "build": "safeboot",
+        "features": [],
+        "target_dir": "target-safeboot",
+        "partition": "safeboot",
+        "offset": 131072,
+        "max_app": 1048576,
+        "suffix": "8mb"
+      }
+    },
+    {
+      "id": "thread-br-s3-hub-8mb-opi",
+      "firmware": "tbr-hub",
+      "board": "thread-br",
+      "variant": "n8r8",
+      "profile": "THREAD_BR",
+      "edition": "full",
+      "title": "Espressif Thread Border Router board, S3 (8 MB): zigbee-rs hub, octal PSRAM",
+      "radio": null,
+      "features": [
+        "mqtt",
+        "advanced",
+        "catalog-fetch",
+        "json-migration",
+        "ota",
+        "ota-store"
+      ],
+      "experimental": false,
+      "hardware_status": null,
+      "web_install": true,
+      "usb_erase": false,
+      "note": "Safeboot layout: the updater (1 MiB), one 4 MiB app slot, 2 944 KiB hubdata; with the Zigbee2MQTT-compatible MQTT bridge, the advanced ZCL/Tuya console, the Zigbee device OTA server with its 1 MiB image store, and the full device catalog, which the hub downloads and updates itself. Not yet run on an 8 MB board. Octal PSRAM (WROOM-1 N4R8/N8R8/N16R8, ESP32-S3R8/R16V die).",
+      "connect": "Connect the S3's USB port: USB2 on the board (USB1 is the H2's). A board running Espressif's firmware shows the S3's USB-Serial-JTAG port directly.",
+      "connect_steps": [
+        "After the install the S3 boots tbr-hub in bridge mode (the default without a stored mode); the console commands mode hub and wifi set <ssid> <password> (second serial port) make it a hub."
+      ],
+      "requires_feature": null,
+      "flasher": {
+        "embedded_psram_mb": [
+          8,
+          16
+        ],
+        "size_group": null,
+        "size_group_title": null,
+        "improv_wait_s": null
+      },
+      "chip": "esp32s3",
+      "chip_family": "ESP32-S3",
+      "rust_target": "xtensa-esp32s3-espidf",
+      "flash": {
+        "size": "8MB",
+        "mode": "dio",
+        "freq": "80m"
+      },
+      "psram": "octal",
+      "layout": "safeboot-8mb",
+      "csv": "firmware/hub/partitions-8mb.csv",
+      "app_partition": "app",
+      "app_offset": 1179648,
+      "max_app": 4194304,
+      "min_rev_full": 0,
+      "crate": "firmware/hub",
+      "package": "tbr-hub",
+      "cargo_features": [
+        "mqtt",
+        "advanced",
+        "ota-store",
+        "json-migration",
+        "catalog-fetch"
+      ],
+      "default_features": true,
+      "script": "8mb",
+      "idf_flash": "4MB",
+      "shares": null,
+      "bootloader_from": "thread-br-s3-hub-4mb",
+      "target_dir": "target-8mb-opi",
+      "sdkconfig": [
+        "firmware/bridge/sdkconfig.defaults",
+        "firmware/hub/sdkconfig.defaults",
+        "firmware/hub/sdkconfig.octal"
+      ],
+      "updater": {
+        "crate": "firmware/safeboot",
+        "build": "safeboot",
+        "features": [],
+        "target_dir": "target-safeboot",
+        "partition": "safeboot",
+        "offset": 131072,
+        "max_app": 1048576,
+        "suffix": "8mb"
+      }
     },
     {
       "id": "zbbridge-pro",
@@ -290,6 +990,9 @@
       "usb_erase": false,
       "note": null,
       "connect": null,
+      "connect_steps": [],
+      "requires_feature": null,
+      "flasher": null,
       "chip": "esp32",
       "chip_family": "ESP32",
       "rust_target": "xtensa-esp32-espidf",
@@ -308,6 +1011,11 @@
       "crate": "firmware/zbbp",
       "package": "zrh-zbbp",
       "cargo_features": [],
+      "default_features": true,
+      "script": null,
+      "idf_flash": null,
+      "shares": null,
+      "bootloader_from": null,
       "target_dir": "target-zbbp",
       "sdkconfig": [
         "firmware/gateway/sdkconfig.defaults",

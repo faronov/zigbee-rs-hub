@@ -1,0 +1,52 @@
+#:schema ../schema/image.schema.json
+# thread-br-s3-hub-8mb-devtools-opi: tbr-hub for the Espressif Thread Border Router board's ESP32-S3,
+# 8MB flash, octal PSRAM (safeboot-8mb), built by
+# tools/build-hub-firmware.sh --layout devtools --psram octal into target-8mb-devtools-opi/.
+#
+# tools/release-images.py's tables hold the same values until it reads
+# boards/generated/images.json (RFC 0001, PR 6); tools/test_release_images.py
+# checks that both agree.
+schema = 1
+id = "thread-br-s3-hub-8mb-devtools-opi"
+firmware = "tbr-hub"
+board = "thread-br"
+variant = "n8r8"
+edition = "devtools"
+title = "Espressif Thread Border Router board, S3 (8 MB): zigbee-rs hub, Developer edition (devtools), octal PSRAM"
+features = ["mqtt", "advanced", "catalog-fetch", "dev", "json-migration", "ota", "ota-store"]
+experimental = false
+web_install = true
+usb_erase = false
+note = "Developer edition of the 8 MB image, for developers: the web UI's developer tools (the ZCL/Tuya console) always on, without the developer mode switch; otherwise the 8 MB image (MQTT, Zigbee device OTA with its store). Same layout: switching between the two keeps nvs and hubdata. Octal PSRAM (WROOM-1 N4R8/N8R8/N16R8, ESP32-S3R8/R16V die)."
+connect = "Connect the S3's USB port: USB2 on the board (USB1 is the H2's). A board running Espressif's firmware shows the S3's USB-Serial-JTAG port directly."
+connect_steps = [
+  "After the install the S3 boots tbr-hub in bridge mode (the default without a stored mode); the console commands mode hub and wifi set <ssid> <password> (second serial port) make it a hub.",
+]
+requires_feature = "dev"
+
+[flasher]
+embedded_psram_mb = [8, 16]
+size_group = "thread-br-s3-hub-devtools"
+size_group_title = "Espressif Thread Border Router board, S3 (8 MB, octal/quad PSRAM, detected): zigbee-rs hub, Developer edition (devtools)"
+
+[build]
+crate = "firmware/hub"
+script = "devtools"
+cargo_features = ["mqtt", "dev", "ota-store", "json-migration", "catalog-fetch"]
+target_dir = "target-8mb-devtools-opi"
+sdkconfig = [
+  "firmware/bridge/sdkconfig.defaults",
+  "firmware/hub/sdkconfig.defaults",
+  "firmware/hub/sdkconfig.octal",
+]
+idf_flash_mb = 4
+csv = "firmware/hub/partitions-8mb.csv"
+app_partition = "app"
+bootloader_from = "thread-br-s3-hub-4mb"
+
+[updater]
+crate = "firmware/safeboot"
+build = "safeboot"
+target_dir = "target-safeboot"
+partition = "safeboot"
+suffix = "8mb"
