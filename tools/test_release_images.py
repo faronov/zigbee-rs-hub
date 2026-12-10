@@ -548,6 +548,8 @@ class ImagesJsonTests(unittest.TestCase):
                     if i[key] is not None:
                         self.assertIn(key, e)
                 self.assertEqual(e.get("edition", "full"), i["edition"])
+                # RFC 0001 decision Q2: every entry says whether a unit ran the hub (the board's status).
+                self.assertIs(e["hardware_tested"], i["hardware_tested"])
                 # Improv Serial after the install (lite_entry, gw90_entry).
                 improv = (i["flasher"] or {}).get("improv_wait_s")
                 self.assertEqual(e.get("improv"), improv and {"firmware": i["firmware"], "wait_time": improv})
@@ -615,6 +617,8 @@ class ImagesJsonTests(unittest.TestCase):
                              '"connect": spec["connect"]', '"connect_steps": CONNECT_STEPS'):
                     self.assertIn(want, src)
                 self.assertEqual((i["connect"], i["connect_steps"]), (m.CONNECT, m.CONNECT_STEPS))
+                self.assertIn('"hardware_tested": spec["hardware_tested"]', src)
+                self.assertIs(b["hardware_tested"], i["hardware_tested"])
                 # One bootloader for every image: idf_bootloader()'s, from TARGET (target/), the 4 MB quad build's.
                 self.assertEqual(m.TARGET, m.ROOT / "target/xtensa-esp32s3-espidf/release")
                 own = next(x for x in m.BOARDS if x["target"] == "target")

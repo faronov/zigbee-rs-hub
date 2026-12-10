@@ -944,3 +944,26 @@ fn a_developer_edition_names_the_feature_it_needs() {
     let e = errors_of(&d, "image sonoff-dongle-max-devtools");
     assert!(e.iter().any(|m| m.contains("requires_feature")), "{e:?}");
 }
+
+#[test]
+fn hardware_tested_is_the_boards_status() {
+    // RFC 0001 decision Q2: an image is hardware-tested when a unit of its
+    // board ran the hub (`hil-qualified` or `field-tested`).
+    let d = defs();
+    for i in d.images.values() {
+        let p = d.plan(i).unwrap();
+        let status = d.boards[&i.board].status;
+        assert_eq!(
+            p.hardware_tested,
+            matches!(status, Status::HilQualified | Status::FieldTested),
+            "{}",
+            i.id
+        );
+    }
+    assert!(
+        d.plan(&d.images["thread-br-s3-hub-8mb"])
+            .unwrap()
+            .hardware_tested
+    );
+    assert!(!d.plan(&d.images["avatto-gw90"]).unwrap().hardware_tested);
+}

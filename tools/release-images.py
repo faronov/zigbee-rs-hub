@@ -644,6 +644,8 @@ def build_board(spec: dict, version: str, out: Path, boot_src: Path) -> dict:
         "features": spec["features"],
         **{k: spec[k] for k in ("edition", "size_group", "size_group_title") if k in spec},
         "match": spec["match"],
+        # RFC 0001 decision Q2 (from the board's status: a unit ran the hub).
+        "hardware_tested": spec["hardware_tested"],
         "note": spec["note"],
         "connect": spec["connect"],
         "connect_steps": CONNECT_STEPS,
@@ -767,6 +769,8 @@ def dongle_entry(version: str, parts: dict[str, tuple[int, int]], app: dict, ota
         "features": own["features"],
         **edition_field(own),
         "experimental": spec["experimental"],
+        # RFC 0001 decision Q2: the web flasher asks before installing an image no unit has run.
+        "hardware_tested": spec["hardware_tested"],
         "hardware_status": spec["hardware_status"],
         # Never through ESP Web Tools: its "Erase device" (and the erase manifest) wipes the
         # whole chip, SONOFF's bootloader, table, nvs and factory data with it.
@@ -878,6 +882,8 @@ def lite_entry(spec: dict, version: str, full: dict, shared: dict[str, dict], ap
         "psram": spec["psram"],
         "features": spec["features"],
         "experimental": spec["experimental"],
+        # RFC 0001 decision Q2: the web flasher asks before installing an image no unit has run.
+        "hardware_tested": spec["hardware_tested"],
         "hardware_status": LITE_HARDWARE_STATUS,
         # Installed by the web flasher: the full image with an erase only (`usb_erase`: XZG's table,
         # nvs and data must not stay), after the backup its page asks for; the same over USB.
@@ -1050,6 +1056,8 @@ def zbbp_entry(version: str, full: dict, parts: dict[str, dict], app: dict, safe
         "psram": spec["psram"],
         "features": spec["features"],
         "experimental": spec["experimental"],
+        # RFC 0001 decision Q2: the web flasher asks before installing an image no unit has run.
+        "hardware_tested": spec["hardware_tested"],
         "hardware_status": ZBBP_HARDWARE_STATUS,
         # Listed with its manual steps: no USB-serial chip on the board (an adapter on J3, GPIO0 held
         # low by hand), so no install button; no `usb_erase` (it would make it the flasher's erase-only
@@ -1205,6 +1213,8 @@ def gw90_entry(version: str, full: dict, parts: dict[str, dict], app: dict, safe
         "psram": spec["psram"],
         "features": spec["features"],
         "experimental": spec["experimental"],
+        # RFC 0001 decision Q2: the web flasher asks before installing an image no unit has run.
+        "hardware_tested": spec["hardware_tested"],
         "hardware_status": GW90_HARDWARE_STATUS,
         # As the HMG-01 Plus's: the full image with an erase only (the stock table, nvs and LittleFS must not
         # stay), after the backup its page asks for; then Improv Serial's Wi-Fi setup.
@@ -1537,6 +1547,8 @@ def pr2_entry(version: str, full: dict, parts: dict[str, dict], app: dict, safeb
         "psram": spec["psram"],
         "features": spec["features"],
         "experimental": spec["experimental"],
+        # RFC 0001 decision Q2: the web flasher asks before installing an image no unit has run.
+        "hardware_tested": spec["hardware_tested"],
         "hardware_status": PR2_MATTER_HARDWARE_STATUS if matter else PR2_HARDWARE_STATUS,
         # As the GW90-TI's: the full image with an erase only (the stock table, nvs, certificates and LittleFS
         # must not stay), after the backup its page asks for. No Improv: the hub opens its setup access point.
