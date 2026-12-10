@@ -587,25 +587,6 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         Ok(refused)
     }
 
-    pub(super) fn import_transient_key(
-        &mut self,
-        eui64: Eui64,
-        key: KeyData,
-    ) -> Result<(), HostError> {
-        match self.host.call(&Command::ImportTransientKey {
-            eui64,
-            key,
-            flags: 0,
-        })? {
-            Response::ImportTransientKey { status } if status.is_success() => Ok(()),
-            Response::ImportTransientKey { status } => Err(HostError::Status {
-                frame_id: id::IMPORT_TRANSIENT_KEY,
-                status,
-            }),
-            other => Err(HostError::UnexpectedResponse(other)),
-        }
-    }
-
     /// Drops the install codes that expired; while joining is open their
     /// transient keys go too.
     #[inline(never)]

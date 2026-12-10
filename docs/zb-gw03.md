@@ -9,13 +9,15 @@ untested. Keep the backup this page makes: it is the way back.
 
 The ZB-GW03 is also sold as the EACHEN eWeLink ZbBridge Pro (Ethernet) and
 the SmartWise Zigbee Bridge Pro; this page was written for board
-ZB-GW03-V1.2. It has:
+ZB-GW03-V1.2 (the radio's firmware differs on V1.4: [board
+revisions](#board-revisions-and-the-radios-firmware)). It has:
 
 - an **ESP32-D0WDQ6-V3** (revision 3) with **4 MB** of flash (Zbit) and
   **no PSRAM** (none in the package, none on the board);
 - a **LAN8720** Ethernet PHY;
 - a CoolKit **SM-011** radio module: an **EFR32MG21A020F768IM32** with
-  Silicon Labs' Gecko Bootloader 1.9.1, running an EmberZNet NCP;
+  Silicon Labs' Gecko Bootloader (1.3.x on V1.2, 1.9.x on V1.4), running
+  an EmberZNet NCP;
 - a T24C512A I²C EEPROM (Tasmota keeps its Zigbee devices there; the hub
   does not use it);
 - two LEDs and a pinhole button;
@@ -33,43 +35,57 @@ alone** (gateway feature `lite-ezsp`):
 - data on the 256 KiB `hubdata` partition;
 - updates through its updater on the lite safeboot table.
 
-## The radio first: EmberZNet 7.4 or newer
+## The radio first: EmberZNet 6.7 or newer
 
-The hub's EZSP backend speaks **EZSP 13 and newer** (EmberZNet 7.4 and
-newer; `hub_ezsp::ezsp::version`, docs/ezsp-backend.md). Many ZB-GW03s run
-**EmberZNet 6.7.8 (EZSP 8)**: Tasmota's `ncp-uart-sw_6.7.8_115200.ota`,
-which Tasmota's Zigbee needs. The hub refuses EZSP 8. The console's `hub`
-and the web UI's Network card then say `NCP speaks EZSP 8, at least 13 is
+The hub's EZSP backend speaks **EZSP 8 and newer** (EmberZNet 6.7 and
+newer; `hub_ezsp::ezsp::version`, docs/ezsp-backend.md). EZSP 13
+(EmberZNet 7.4) is the version it was verified with on hardware; EZSP 8
+(EmberZNet 6.7.8, Tasmota's image) is supported from the SDK sources and
+the simulator, **not yet verified on a unit**: the hub's log then says
+`EZSP 8 is supported from the SDK sources and the simulator, not yet
+verified on hardware`. Older radios (EZSP 7 and below, EmberZNet ≤ 6.6)
+are refused with `NCP speaks EZSP 7, at least 8 (EmberZNet 6.7) is
 required`, and the hub does nothing on the radio.
 
-You cannot build your own image for this radio: its Gecko bootloader
-takes only images that CoolKit signed and encrypted (every published
-`.ota` file for the SM-011 has an encrypted and signed GBL header). Use
-CoolKit's own builds from
-[xsp1989/zigbeeFirmware](https://github.com/xsp1989/zigbeeFirmware/tree/master/firmware/ZigbeeBridge_SM-011-signed/EZSP),
-folder `ZigbeeBridge_SM-011-signed/EZSP`:
+You cannot build your own image for this radio: its Gecko bootloader takes
+only images signed (and encrypted) with the key of its board revision.
+
+### Board revisions and the radio's firmware
+
+| Board | SM-011 bootloader | Images it takes | With the hub |
+|---|---|---|---|
+| **ZB-GW03 V1.2** | Gecko Bootloader 1.3.x, SONOFF ZBBridge's key | Tasmota's `ncp-uart-sw_6.7.8_115200.ota` (EmberZNet 6.7.8, EZSP 8) and `ncp-uart-nsw_6.7.9`; nothing newer is signed for it | **`ncp-uart-sw_6.7.8`**: supported, not yet verified on hardware. CoolKit's 7.4.x images are refused by this bootloader (GBL error 0x50, a key mismatch) |
+| **ZB-GW03 V1.4** | Gecko Bootloader 1.9.x, CoolKit's key | CoolKit's builds from [xsp1989/zigbeeFirmware](https://github.com/xsp1989/zigbeeFirmware/tree/master/firmware/ZigbeeBridge_SM-011-signed/EZSP), folder `ZigbeeBridge_SM-011-signed/EZSP` | **`ncp-uart-sw-7.4.5.0_115200.ota`** (EZSP 13, the version the hub's backend is verified with) |
+
+The bootloader's menu names its version (console `ncp bootloader` in a
+bring-up boot: `Gecko Bootloader v1.3.1` or `v1.9.1`); the board's print
+names the revision. The V1.4 images (CoolKit, xsp1989):
 
 | File | EmberZNet | EZSP | With the hub |
 |---|---|---|---|
-| `ncp-uart-sw-7.4.5.0_115200.ota` | 7.4.5 | 13 | **use this one**: the version the hub's EZSP backend is verified with (the Dongle Max's) |
+| `ncp-uart-sw-7.4.5.0_115200.ota` | 7.4.5 | 13 | **use this one** (V1.4): the version the hub's EZSP backend is verified with (the Dongle Max's) |
 | `ncp-uart-sw_7.4.3.0_115200.ota` | 7.4.3 | 13 | works too |
 | `ncp_uart_sw-9.1.2.0_115200.ota` | 9.1.2 | newer than the hub verifies | refused (`not among the verified versions`) |
-| `ncp-uart-sw_6.x`, `ncp-uart-nsw_6.5.5` | 6.x | 8 or older | refused |
+| `ncp-uart-sw_6.x`, `ncp-uart-nsw_6.5.5` | 6.x | 8 or older | 6.7 and newer: supported (EZSP 8); 6.5.5: refused |
 
-All of these use software flow control (XON/XOFF) at 115 200 Bd. That is
-what this board needs: the module's RTS/CTS pins are not wired to the
-ESP32. The hub's ASH link handles XON/XOFF.
+The `ncp-uart-sw` images use software flow control (XON/XOFF) at 115 200
+Bd. That is what this board needs: the module's RTS/CTS pins are not wired
+to the ESP32. The hub's ASH link handles XON/XOFF. An `nsw` image has no
+flow control at all: prefer the `sw` one.
 
 **Flash it through Tasmota, before the hub, without opening the case:**
 
-1. In Tasmota's web UI open **Firmware Upgrade**. Under *Upgrade by file
-   upload*, choose `ncp-uart-sw-7.4.5.0_115200.ota` and start the upgrade.
+1. A V1.2 that runs Tasmota's Zigbee already has `ncp-uart-sw_6.7.8`:
+   nothing to flash. Otherwise, in Tasmota's web UI open **Firmware
+   Upgrade**. Under *Upgrade by file upload*, choose the board's image
+   (V1.2: `ncp-uart-sw_6.7.8_115200.ota`; V1.4:
+   `ncp-uart-sw-7.4.5.0_115200.ota`) and start the upgrade.
 2. Tasmota recognises a radio image by its first byte. It resets the radio
    into its bootloader with its "Zigbee Rst 2" line (GPIO12) held low
    across a "Zigbee Rst 1" pulse (GPIO13), then sends the file over
    XMODEM. Expect a few minutes. Keep the power on.
-3. Tasmota restarts. Its Zigbee (a v8 host) no longer talks to the radio:
-   that is expected, the hub takes over next.
+3. Tasmota restarts. After 7.4.5 its Zigbee (a v8 host) no longer talks
+   to the radio: that is expected, the hub takes over next.
 
 Tasmota 9.5 is known to flash the module. Blakadder's page warns that
 newer Tasmota builds fail (Tasmota issue #23001). If the upload is cut
@@ -274,8 +290,9 @@ is private, so never share it. It is the way back for the ESP32.
 
 ## 2. The radio
 
-EmberZNet 7.4.5 through Tasmota, as in
-[the radio first](#the-radio-first-emberznet-74-or-newer). Or install the
+The board's image through Tasmota (V1.2: Tasmota's 6.7.8, usually there
+already; V1.4: CoolKit's 7.4.5), as in
+[the radio first](#the-radio-first-emberznet-67-or-newer). Or install the
 hub first and flash it from the hub's web UI:
 [the radio's firmware from the hub](#the-radios-firmware-from-the-hub).
 
@@ -359,11 +376,13 @@ joining for 3 minutes.
    LAN8720 at address 1, clocked from GPIO17 and powered by GPIO16, is
    this page's assumption from Tasmota's settings.
 3. **The radio.** `hub` shows an EZSP session (`ezsp: 1 session(s)`) and
-   EmberZNet 7.4.
-   - `NCP speaks EZSP 8` means the radio still has 6.x: flash 7.4.5 first.
+   EmberZNet 6.7.8 (V1.2, EZSP 8) or 7.4.5 (V1.4, EZSP 13).
+   - `NCP speaks EZSP 7, at least 8` (or older) means a radio older than
+     EmberZNet 6.7: flash the board's image first.
    - No answer at all (ASH resets that time out): in a bring-up boot
      (`restart bringup`), `ncp bootloader` should print the Gecko
-     bootloader's menu (`Gecko Bootloader v1.9.1…`, `BL >`). That proves
+     bootloader's menu (`Gecko Bootloader v1.3.1…` on V1.2, `v1.9.1…` on
+     V1.4, `BL >`). That proves
      the UART and the reset and bootloader lines; `ncp ezsp info` then
      probes the firmware.
 4. **LED and button.** The green LED shows the hub's state, and the red
@@ -394,17 +413,19 @@ esptool --chip esp32 -p PORT -b 460800 write-flash 0x0 gw03-esp32-a.bin
 ```
 
 Do this over the debug pads, with GPIO0 low at power-up. Tasmota's
-Zigbee needs EmberZNet 6.7.x (EZSP 8). Flash Tasmota's
-`ncp-uart-sw_6.7.8_115200.ota` back through Tasmota's Firmware Upgrade
-page, or keep 7.4.5 for ZHA or Zigbee2MQTT over Tasmota's TCP bridge.
+Zigbee needs EmberZNet 6.7.x (EZSP 8). A V1.2 keeps it (the hub runs on
+the same image). On a V1.4 flash Tasmota's `ncp-uart-sw_6.7.8_115200.ota`
+back through Tasmota's Firmware Upgrade page if its bootloader takes it,
+or keep 7.4.5 for ZHA or Zigbee2MQTT over Tasmota's TCP bridge.
 
 ## Known limitations
 
 - **Untested**: the pins and levels come from Tasmota's template and the
   ESPHome configuration, not from a unit running the hub.
-- **The radio's firmware comes from CoolKit only** (signed and
-  encrypted). EmberZNet 6.x (EZSP 8) is refused, and no zigbee-rs NCP can
-  run on this module without an SWD probe. Flashing it from the hub is
+- **The radio's firmware must be signed for the board's bootloader**
+  (V1.2: Tasmota's 6.7.8 / 6.7.9; V1.4: CoolKit's builds). No zigbee-rs
+  NCP can run on this module without an SWD probe. EZSP 8 (V1.2) is
+  supported but not yet verified on hardware. Flashing it from the hub is
   untested on hardware.
 - **No PSRAM**: the lite limits (33 devices; joining stops below 48 KiB
   free). Ethernet or Wi-Fi one at a time, no MQTT bridge, no TLS in the
@@ -425,7 +446,8 @@ network names and the like removed:
    and `hub`.
 2. `ncp bootloader` and `ncp ezsp info` in a bring-up boot
    (`restart bringup`): the bootloader's banner, and EmberZNet's version
-   and the EUI-64 line without the address.
+   and the EUI-64 line without the address; the board revision (V1.2 or
+   V1.4, printed on the board).
 3. `mem` after a minute with the web UI open, and again with Home
    Assistant connected.
 4. Does the green LED follow the patterns, and is the red one on or off?

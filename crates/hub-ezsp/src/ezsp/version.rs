@@ -5,7 +5,12 @@
 //!
 //! | SDK tag | EmberZNet | EZSP |
 //! |---|---|---|
-//! | Gecko SDK 4.3.0 | 7.3 | 12 (refused) |
+//! | (EmberZNet 6.7–6.10, not on GitHub) | 6.7.x–6.10.x | 8 |
+//! | Gecko SDK 4.0.0 – 4.0.2 | 7.0.x | 8 |
+//! | Gecko SDK 4.1.0 – 4.1.x, 4.2.0 | 7.1.x, 7.2.0 | 9 |
+//! | Gecko SDK 4.2.1 | 7.2.1 | 10 |
+//! | Gecko SDK 4.2.2 – 4.2.4 | 7.2.2 – 7.2.4 | 11 |
+//! | Gecko SDK 4.3.0 – 4.3.3 | 7.3.x | 12 |
 //! | Gecko SDK 4.4.0 – 4.4.6, 4.5.0 | 7.4.0 – 7.5.1 | 13 |
 //! | Simplicity SDK 2024.6.0 – 2024.6.2 | 8.0.0 – 8.0.2 | 14 |
 //! | Simplicity SDK 2024.6.3, 2024.12.0 – 2024.12.3 | 8.0.3, 8.1.x | 16 |
@@ -13,19 +18,31 @@
 //! | Simplicity SDK 2025.6.2 – 2025.6.3 | 8.2.2 – 8.2.3 | 18 |
 //!
 //! No public tag ships EZSP 15. The frame layouts used by this crate were
-//! compared in the generated `command-functions.h` and
-//! `ezsp-frame-utilities.c` of Gecko SDK 4.4.6 (13) and Simplicity SDK
-//! 2024.6.0 (14), 2024.12.0 (16), 2025.6.0 (17) and 2025.6.3 (18): they
-//! change between 13 and 14 and are identical from 14 to 18.
+//! compared in the generated `command-functions.h`,
+//! `ezsp-frame-utilities.{c,h}` and `ezsp-enum.h` of Gecko SDK 4.0.2 (8),
+//! 4.1.0 / 4.1.3 (9), 4.2.1 (10), 4.2.4 (11), 4.3.1 (12), 4.4.6 (13) and
+//! Simplicity SDK 2024.6.0 (14), 2024.12.0 (16), 2025.6.0 (17) and 2025.6.3
+//! (18). 8–13 frame the typed commands alike except for the key frames
+//! ([`EzspVersion::legacy_keys`]), the token interface
+//! ([`EzspVersion::token_interface`]), `startScan`'s status
+//! ([`EzspVersion::scan_sl_status`]) and `EmberChildData`
+//! ([`EzspVersion::child_remaining_timeout`]); they change between 13 and
+//! 14 and are identical from 14 to 18. EmberZNet 6.7–6.10 speak EZSP 8 as
+//! Gecko SDK 4.0 does (the version number fixes the frame set); that the
+//! 6.x images frame them identically is UNVERIFIED until one ran.
 
-/// Oldest accepted version: EmberZNet 7.4 (task baseline: MG24 is only
-/// supported from EmberZNet 7.x, and EZSP 13 is the first version this
-/// crate implements).
-pub const MIN_VERSION: u8 = 13;
+/// Oldest accepted version: EZSP 8 (EmberZNet 6.7) introduced the extended
+/// frame format (16-bit frame IDs) this crate speaks; older NCPs answer
+/// only the legacy first `version`.
+pub const MIN_VERSION: u8 = 8;
 /// Newest version whose layouts were checked.
 pub const MAX_VERIFIED_VERSION: u8 = 18;
 /// Versions whose layouts were checked against the SDK sources.
-pub const VERIFIED_VERSIONS: &[u8] = &[13, 14, 16, 17, 18];
+pub const VERIFIED_VERSIONS: &[u8] = &[8, 9, 10, 11, 12, 13, 14, 16, 17, 18];
+/// Versions a hub session ran on a real NCP (EZSP 13: SONOFF's EmberZNet
+/// 7.4.5 on the Dongle Max). The others are supported from the SDK
+/// sources and the simulator only; a session logs that.
+pub const HARDWARE_VERIFIED_VERSIONS: &[u8] = &[13];
 /// Stack type reported by the version command for EmberZNet PRO (UG100
 /// successor §2 "EZSP Protocol Version": stack type 2, mesh).
 pub const STACK_TYPE_MESH: u8 = 2;
@@ -44,7 +61,7 @@ impl EzspVersion {
         self.0
     }
 
-    /// EZSP ≥ 14 returns `sl_status_t` (u32) where 13 returned
+    /// EZSP ≥ 14 returns `sl_status_t` (u32) where 8–13 returned
     /// `EzspStatus`/`EmberStatus` (u8).
     pub fn uses_sl_status(self) -> bool {
         self.0 >= 14
@@ -70,8 +87,45 @@ impl EzspVersion {
         self.0 >= 14
     }
 
+    /// EZSP 8–12: the key frames before the security manager ones of 13
+    /// (`getKey`, `getKeyTableEntry`, `setKeyTableEntry`,
+    /// `addTransientLinkKey`; removed in 13). 12 has both sets; the old
+    /// one is used, as bellows does up to 12.
+    pub fn legacy_keys(self) -> bool {
+        self.0 < 13
+    }
+
+    /// EZSP ≥ 9: the token interface (`getTokenData`, `setTokenData`).
+    pub fn token_interface(self) -> bool {
+        self.0 >= 9
+    }
+
+    /// EZSP ≥ 9: `startScan` returns `sl_status_t` (8: `EmberStatus`).
+    pub fn scan_sl_status(self) -> bool {
+        self.0 >= 9
+    }
+
+    /// EZSP ≥ 10: `EmberChildData` ends with `remainingTimeout` (u32), and
+    /// `EmberKeyStruct` carries a PSA key ID instead of the key when
+    /// `EMBER_KEY_HAS_PSA_ID` is set.
+    pub fn child_remaining_timeout(self) -> bool {
+        self.0 >= 10
+    }
+
+    /// EZSP 8–11: `PACKET_BUFFER_COUNT` is set at run time (0xFF: what is
+    /// left of the configuration RAM, set last); from 12 the image fixes it.
+    pub fn runtime_packet_buffers(self) -> bool {
+        self.0 <= 11
+    }
+
     pub fn is_verified(self) -> bool {
         VERIFIED_VERSIONS.contains(&self.0)
+    }
+
+    /// A hub session ran this version on a real NCP
+    /// ([`HARDWARE_VERIFIED_VERSIONS`]).
+    pub fn is_hardware_verified(self) -> bool {
+        HARDWARE_VERIFIED_VERSIONS.contains(&self.0)
     }
 }
 
@@ -124,8 +178,8 @@ impl std::fmt::Display for StackVersion {
 /// Which NCP versions the host accepts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct VersionPolicy {
-    /// Also accept versions ≥ 13 that are not in [`VERIFIED_VERSIONS`],
-    /// using the EZSP ≥ 14 layout. Off by default.
+    /// Also accept versions ≥ 8 that are not in [`VERIFIED_VERSIONS`]
+    /// (15, above 18), using the EZSP ≥ 14 layout. Off by default.
     pub accept_unverified: bool,
 }
 
@@ -147,7 +201,7 @@ impl std::fmt::Display for VersionError {
         match self {
             VersionError::TooOld { ncp } => write!(
                 f,
-                "NCP speaks EZSP {ncp}, at least {MIN_VERSION} is required"
+                "NCP speaks EZSP {ncp}, at least {MIN_VERSION} (EmberZNet 6.7) is required: older NCPs use the legacy frame format"
             ),
             VersionError::Unverified { ncp } => {
                 write!(

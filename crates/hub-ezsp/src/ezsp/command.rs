@@ -20,6 +20,15 @@
 //! manager frames already return `sl_status_t` in EZSP 13
 //! ([`StatusFamily::Sl`]).
 //!
+//! EZSP 8–12 (Gecko SDK 4.0.2, 4.1.0, 4.2.1, 4.2.4, 4.3.1
+//! `command-functions.h`) frame the typed commands as 13 does, but have no
+//! security manager frames before 12 and no token interface before 9; their
+//! key frames are `getKey`, `getKeyTableEntry`, `setKeyTableEntry` and
+//! `addTransientLinkKey` (removed in 13). [`id::available`] tells which
+//! version has which frame; a command outside its version does not encode
+//! ([`EncodeError::NotInVersion`]) and the simulator answers it
+//! `invalidCommand`.
+//!
 //! Every type encodes and decodes in both directions so the simulator can
 //! play the NCP and tests can round-trip.
 
@@ -101,6 +110,36 @@ pub mod id {
     pub const IMPORT_TRANSIENT_KEY: u16 = 0x0111;
     pub const EXPORT_KEY: u16 = 0x0114;
     pub const GET_NETWORK_KEY_INFO: u16 = 0x0116;
+    /// EZSP 8–12 only (`ezsp-enum.h` of Gecko SDK 4.0.2 – 4.3.1).
+    pub const GET_KEY: u16 = 0x006A;
+    pub const GET_KEY_TABLE_ENTRY: u16 = 0x0071;
+    pub const SET_KEY_TABLE_ENTRY: u16 = 0x0072;
+    pub const ADD_TRANSIENT_LINK_KEY: u16 = 0x00AF;
+
+    /// The typed frames that not every version 8–18 has: frame, first and
+    /// last version (`ezsp-enum.h` of each SDK tag, `ezsp::version`).
+    const SPANS: &[(u16, u8, u8)] = &[
+        (GET_KEY, 8, 12),
+        (GET_KEY_TABLE_ENTRY, 8, 12),
+        (SET_KEY_TABLE_ENTRY, 8, 12),
+        (ADD_TRANSIENT_LINK_KEY, 8, 12),
+        (GET_TOKEN_DATA, 9, u8::MAX),
+        (SET_TOKEN_DATA, 9, u8::MAX),
+        (IMPORT_LINK_KEY, 12, u8::MAX),
+        (EXPORT_LINK_KEY_BY_INDEX, 12, u8::MAX),
+        (IMPORT_TRANSIENT_KEY, 12, u8::MAX),
+        (EXPORT_KEY, 12, u8::MAX),
+        (GET_NETWORK_KEY_INFO, 12, u8::MAX),
+    ];
+
+    /// Whether EZSP `v` has the frame `frame_id` (the frames not listed
+    /// above are in every version this crate accepts).
+    pub fn available(frame_id: u16, v: super::EzspVersion) -> bool {
+        SPANS
+            .iter()
+            .find(|(f, ..)| *f == frame_id)
+            .is_none_or(|&(_, lo, hi)| (lo..=hi).contains(&v.get()))
+    }
 
     // Not typed yet (Green Power follow-up); the IDs are the same in EZSP
     // 13–18 (`ezsp-enum.h` of Gecko SDK 4.4.6 and Simplicity SDK 2024.6.0
@@ -134,6 +173,8 @@ pub enum EncodeError {
     WrongLayout(&'static str),
     /// A status variant of another version (NCP side).
     StatusWidth,
+    /// The negotiated version has no such frame ([`id::available`]).
+    NotInVersion(u16),
 }
 
 impl std::fmt::Display for EncodeError {
@@ -149,6 +190,12 @@ impl std::fmt::Display for EncodeError {
             }
             EncodeError::StatusWidth => {
                 write!(f, "status type does not match the negotiated EZSP version")
+            }
+            EncodeError::NotInVersion(id) => {
+                write!(
+                    f,
+                    "frame 0x{id:04X} does not exist in the negotiated EZSP version"
+                )
             }
         }
     }
@@ -416,6 +463,27 @@ pub enum Command {
         index: u8,
         data: ChildData,
     },
+    /// `getKey` (EZSP 8–12): the network key or the trust center link key
+    /// ([`ember_key_type`]) with its counters and sequence.
+    GetKey {
+        key_type: u8,
+    },
+    /// `getKeyTableEntry` (EZSP 8–12).
+    GetKeyTableEntry {
+        index: u8,
+    },
+    /// `setKeyTableEntry` (EZSP 8–12): `link_key` false sets a master key.
+    SetKeyTableEntry {
+        index: u8,
+        eui64: Eui64,
+        link_key: bool,
+        key: KeyData,
+    },
+    /// `addTransientLinkKey` (EZSP 8–12).
+    AddTransientLinkKey {
+        eui64: Eui64,
+        key: KeyData,
+    },
     /// Any other frame; parameters are passed through.
     Raw {
         frame_id: u16,
@@ -521,12 +589,20 @@ impl Command {
             Command::GetTokenData { .. } => id::GET_TOKEN_DATA,
             Command::SetTokenData { .. } => id::SET_TOKEN_DATA,
             Command::SetChildData { .. } => id::SET_CHILD_DATA,
+            Command::GetKey { .. } => id::GET_KEY,
+            Command::GetKeyTableEntry { .. } => id::GET_KEY_TABLE_ENTRY,
+            Command::SetKeyTableEntry { .. } => id::SET_KEY_TABLE_ENTRY,
+            Command::AddTransientLinkKey { .. } => id::ADD_TRANSIENT_LINK_KEY,
             Command::Raw { frame_id, .. } => *frame_id,
         }
     }
 
     /// Encodes the parameters for `v`.
     pub fn encode_params(&self, v: EzspVersion) -> Result<Vec<u8>, EncodeError> {
+        let frame_id = self.frame_id();
+        if !matches!(self, Command::Raw { .. }) && !id::available(frame_id, v) {
+            return Err(EncodeError::NotInVersion(frame_id));
+        }
         let mut w = Writer::new();
         match self {
             Command::Version { desired } => w.u8(*desired),
@@ -673,7 +749,24 @@ impl Command {
             }
             Command::SetChildData { index, data } => {
                 w.u8(*index);
-                data.write(&mut w);
+                data.write(&mut w, v);
+            }
+            Command::GetKey { key_type } => w.u8(*key_type),
+            Command::GetKeyTableEntry { index } => w.u8(*index),
+            Command::SetKeyTableEntry {
+                index,
+                eui64,
+                link_key,
+                key,
+            } => {
+                w.u8(*index);
+                w.bytes(&eui64.0);
+                w.bool(*link_key);
+                w.bytes(key);
+            }
+            Command::AddTransientLinkKey { eui64, key } => {
+                w.bytes(&eui64.0);
+                w.bytes(key);
             }
             Command::PermitJoining { duration } => w.u8(*duration),
             Command::SendUnicast {
@@ -762,6 +855,9 @@ impl Command {
         v: EzspVersion,
         params: &[u8],
     ) -> Result<Option<Command>, DecodeError> {
+        if !id::available(frame_id, v) {
+            return Ok(None);
+        }
         let mut r = Reader::new(params);
         let cmd = match frame_id {
             id::VERSION => Command::Version { desired: r.u8()? },
@@ -954,7 +1050,19 @@ impl Command {
             },
             id::SET_CHILD_DATA => Command::SetChildData {
                 index: r.u8()?,
-                data: ChildData::read(&mut r)?,
+                data: ChildData::read(&mut r, v)?,
+            },
+            id::GET_KEY => Command::GetKey { key_type: r.u8()? },
+            id::GET_KEY_TABLE_ENTRY => Command::GetKeyTableEntry { index: r.u8()? },
+            id::SET_KEY_TABLE_ENTRY => Command::SetKeyTableEntry {
+                index: r.u8()?,
+                eui64: Eui64(r.array()?),
+                link_key: r.bool()?,
+                key: r.array()?,
+            },
+            id::ADD_TRANSIENT_LINK_KEY => Command::AddTransientLinkKey {
+                eui64: Eui64(r.array()?),
+                key: r.array()?,
             },
             _ => return Ok(None),
         };
@@ -1160,6 +1268,21 @@ pub enum Response {
     SetChildData {
         status: Status,
     },
+    /// `EmberStatus` (EZSP 8–12, like the three below).
+    GetKey {
+        status: Status,
+        key: KeyStruct,
+    },
+    GetKeyTableEntry {
+        status: Status,
+        key: KeyStruct,
+    },
+    SetKeyTableEntry {
+        status: Status,
+    },
+    AddTransientLinkKey {
+        status: Status,
+    },
     /// `invalidCommand` (0x0058): the NCP rejected the command.
     InvalidCommand {
         reason: EzspStatus,
@@ -1228,6 +1351,10 @@ impl Response {
             Response::GetTokenData { .. } => id::GET_TOKEN_DATA,
             Response::SetTokenData { .. } => id::SET_TOKEN_DATA,
             Response::SetChildData { .. } => id::SET_CHILD_DATA,
+            Response::GetKey { .. } => id::GET_KEY,
+            Response::GetKeyTableEntry { .. } => id::GET_KEY_TABLE_ENTRY,
+            Response::SetKeyTableEntry { .. } => id::SET_KEY_TABLE_ENTRY,
+            Response::AddTransientLinkKey { .. } => id::ADD_TRANSIENT_LINK_KEY,
             Response::InvalidCommand { .. } => id::INVALID_COMMAND,
             Response::Raw { frame_id, .. } => *frame_id,
         }
@@ -1274,7 +1401,11 @@ impl Response {
             | Response::RemoveDevice { status }
             | Response::GetTokenData { status, .. }
             | Response::SetTokenData { status }
-            | Response::SetChildData { status } => Some(*status),
+            | Response::SetChildData { status }
+            | Response::GetKey { status, .. }
+            | Response::GetKeyTableEntry { status, .. }
+            | Response::SetKeyTableEntry { status }
+            | Response::AddTransientLinkKey { status } => Some(*status),
             Response::LookupNodeIdByEui64 { status, .. } => *status,
             _ => None,
         }
@@ -1285,7 +1416,10 @@ impl Response {
     pub fn has_secret(&self) -> bool {
         matches!(
             self,
-            Response::ExportKey { .. } | Response::ExportLinkKeyByIndex { .. }
+            Response::ExportKey { .. }
+                | Response::ExportLinkKeyByIndex { .. }
+                | Response::GetKey { .. }
+                | Response::GetKeyTableEntry { .. }
         )
     }
 
@@ -1371,7 +1505,7 @@ impl Response {
                 status: st(&mut r, Ember)?,
             },
             id::START_SCAN => Response::StartScan {
-                status: st(&mut r, Sl)?,
+                status: st(&mut r, if v.scan_sl_status() { Sl } else { Ember })?,
             },
             id::STOP_SCAN => Response::StopScan {
                 status: st(&mut r, Ember)?,
@@ -1390,7 +1524,7 @@ impl Response {
             },
             id::GET_CHILD_DATA => Response::GetChildData {
                 status: st(&mut r, Ember)?,
-                data: ChildData::read(&mut r)?,
+                data: ChildData::read(&mut r, v)?,
             },
             id::READ_COUNTERS | id::READ_AND_CLEAR_COUNTERS => {
                 let mut values = Vec::with_capacity(params.len() / 2);
@@ -1501,6 +1635,20 @@ impl Response {
             id::SET_CHILD_DATA => Response::SetChildData {
                 status: st(&mut r, Ember)?,
             },
+            id::GET_KEY => Response::GetKey {
+                status: st(&mut r, Ember)?,
+                key: KeyStruct::read(&mut r, v)?,
+            },
+            id::GET_KEY_TABLE_ENTRY => Response::GetKeyTableEntry {
+                status: st(&mut r, Ember)?,
+                key: KeyStruct::read(&mut r, v)?,
+            },
+            id::SET_KEY_TABLE_ENTRY => Response::SetKeyTableEntry {
+                status: st(&mut r, Ember)?,
+            },
+            id::ADD_TRANSIENT_LINK_KEY => Response::AddTransientLinkKey {
+                status: st(&mut r, Ember)?,
+            },
             id::INVALID_COMMAND => Response::InvalidCommand {
                 reason: EzspStatus(r.u8()?),
             },
@@ -1583,6 +1731,7 @@ impl Response {
             | Response::SetRadioPower { status }
             | Response::SetConcentrator { status }
             | Response::EnergyScanRequest { status } => st(&mut w, status, Ember)?,
+            Response::StartScan { status } if !v.scan_sl_status() => st(&mut w, status, Ember)?,
             Response::StartScan { status } | Response::ImportTransientKey { status } => {
                 st(&mut w, status, Sl)?
             }
@@ -1597,7 +1746,11 @@ impl Response {
             }
             Response::GetChildData { status, data } => {
                 st(&mut w, status, Ember)?;
-                data.write(&mut w);
+                data.write(&mut w, v);
+            }
+            Response::GetKey { status, key } | Response::GetKeyTableEntry { status, key } => {
+                st(&mut w, status, Ember)?;
+                key.write(&mut w, v);
             }
             Response::ReadCounters { values } | Response::ReadAndClearCounters { values } => {
                 for value in values {
@@ -1642,7 +1795,9 @@ impl Response {
             | Response::EraseKeyTableEntry { status }
             | Response::RemoveDevice { status }
             | Response::SetTokenData { status }
-            | Response::SetChildData { status } => st(&mut w, status, Ember)?,
+            | Response::SetChildData { status }
+            | Response::SetKeyTableEntry { status }
+            | Response::AddTransientLinkKey { status } => st(&mut w, status, Ember)?,
             Response::GetCurrentSecurityState { status, state } => {
                 st(&mut w, status, Ember)?;
                 state.write(&mut w);

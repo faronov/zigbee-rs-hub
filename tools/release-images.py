@@ -1325,9 +1325,10 @@ def gw03_install_steps(full: str, parts: list[tuple[int, str]]) -> list[str]:
         "Untested on hardware: no ZB-GW03 has run the hub yet. Follow docs/zb-gw03.md (the radio's firmware "
         "first, the wiring, the first boot). esptool 5; esptool 4.x spells the commands with underscores "
         "(read_flash, erase_flash, write_flash).",
-        "The radio first, while Tasmota still runs: EmberZNet 7.4 or newer (ncp-uart-sw-7.4.5.0_115200.ota, "
-        "CoolKit-signed, from xsp1989/zigbeeFirmware) through Tasmota's Firmware Upgrade page; the hub refuses "
-        "EmberZNet 6.x (EZSP 8).",
+        "The radio first, while Tasmota still runs: an image signed for the board's bootloader, through "
+        "Tasmota's Firmware Upgrade page. V1.2 (bootloader 1.3.x): Tasmota's ncp-uart-sw_6.7.8 (EmberZNet 6.7.8, "
+        "EZSP 8, usually there already; supported, not yet verified on hardware); V1.4 (bootloader 1.9.x): "
+        "ncp-uart-sw-7.4.5.0_115200.ota, CoolKit-signed, from xsp1989/zigbeeFirmware.",
         "The board has no USB-serial chip (its USB-C is power only): open it and wire a 3.3 V USB-UART adapter "
         "to the ESP32's debug pads (GND to GND, the adapter's TX to RX, RX to TX, 3V3 to 3V3), and hold GPIO0 to "
         "GND while it powers up (the ROM loader); repeat that for every esptool command below.",

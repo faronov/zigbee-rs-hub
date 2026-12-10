@@ -175,7 +175,12 @@ fn devices(items: &[BackupItem]) -> Vec<hub_coord::BackupDevice> {
 #[test]
 fn a_backup_restores_onto_another_ncp_in_every_verified_version() {
     capture_logs();
-    for version in [13, 14, 16, 17, 18] {
+    for version in [8, 9, 10, 11, 12, 13, 14, 16, 17, 18] {
+        // EZSP 8 has no token interface: the IEEE goes to the one-time
+        // custom EUI64 token (confirmed), the NWK update ID stays as
+        // `formNetwork` sets it, the child table flags as `setChildData`
+        // left them.
+        let tokens = version >= 9;
         let mut a = Rig::new(source(version));
         a.next_up();
         let items = export(&mut a, true);
@@ -239,8 +244,12 @@ fn a_backup_restores_onto_another_ncp_in_every_verified_version() {
         b.next_up();
         let before = ups(&b.log);
         let blob = blob(&items);
-        b.admin.restore_check(&blob, margins(10_000)).unwrap();
-        let report = b.admin.backup_restore(blob, margins(10_000)).unwrap();
+        let o = RestoreOptions {
+            ieee_write_once: !tokens,
+            ..margins(10_000)
+        };
+        b.admin.restore_check(&blob, o).unwrap();
+        let report = b.admin.backup_restore(blob, o).unwrap();
         // The backup's counters plus the margins (60 000, 10 700), on the
         // NCP's 4096 boundaries (61 440, 12 288); the second reset resumes
         // 4096 above.
@@ -250,15 +259,30 @@ fn a_backup_restores_onto_another_ncp_in_every_verified_version() {
             "EZSP {version}: the margins"
         );
         assert_eq!((report.link_keys_on_ncp, report.children), (1, 1));
-        assert_eq!(
-            report.notes,
-            [(0, restore_note::IEEE_REWRITTEN)],
-            "EZSP {version}"
-        );
         let n = b.sim.ncp(|n| n.config().clone());
         assert!(n.network_formed);
-        assert_eq!(n.restored_eui64, Some(Eui64::from_u64(A_IEEE)));
-        assert_eq!(n.custom_eui64, None, "the one-time token is untouched");
+        let update_id = if tokens {
+            assert_eq!(
+                report.notes,
+                [(0, restore_note::IEEE_REWRITTEN)],
+                "EZSP {version}"
+            );
+            assert_eq!(n.restored_eui64, Some(Eui64::from_u64(A_IEEE)));
+            assert_eq!(n.custom_eui64, None, "the one-time token is untouched");
+            3
+        } else {
+            assert_eq!(
+                report.notes,
+                [
+                    (0, restore_note::IEEE_WRITTEN_ONCE),
+                    (0, restore_note::UPDATE_ID_NOT_RESTORED)
+                ],
+                "EZSP {version}"
+            );
+            assert_eq!(n.restored_eui64, None);
+            assert_eq!(n.custom_eui64, Some(Eui64::from_u64(A_IEEE)));
+            0
+        };
         assert_eq!(
             (
                 n.network.pan_id,
@@ -269,7 +293,7 @@ fn a_backup_restores_onto_another_ncp_in_every_verified_version() {
         );
         assert_eq!(
             (n.network.channels, n.network.nwk_update_id),
-            (1 << 15 | 1 << 20, 3)
+            (1 << 15 | 1 << 20, update_id)
         );
         assert_eq!((n.network_key, n.network_key_sequence), (NKEY, 2));
         assert_eq!((n.tc_link_key, n.tclk_hashed), (ROOT, true));
@@ -287,7 +311,8 @@ fn a_backup_restores_onto_another_ncp_in_every_verified_version() {
         );
         // setChildData left the entry's flags 0x00 (the SDK bug bellows
         // works around): rewritten with 0x80 through the token interface.
-        assert_eq!(n.child_table_flags, [0x80], "EZSP {version}");
+        let flags = if tokens { 0x80 } else { 0x00 };
+        assert_eq!(n.child_table_flags, [flags], "EZSP {version}");
         let sec = b.sim.ncp(|n| n.security_state()).unwrap();
         assert_eq!(
             sec.bitmask, 0x1B84,
@@ -321,7 +346,18 @@ fn a_backup_restores_onto_another_ncp_in_every_verified_version() {
         // The restored network exports as the backup, its counters moved
         // on by the margins.
         let again = export(&mut b, true);
-        assert_eq!(again[..2], items[..2], "EZSP {version}");
+        if tokens {
+            assert_eq!(again[..2], items[..2], "EZSP {version}");
+        } else {
+            assert_eq!(again[0], items[0]);
+            assert!(matches!(
+                again[1],
+                BackupItem::Network {
+                    nwk_update_id: 0,
+                    ..
+                }
+            ));
+        }
         assert!(again.contains(&BackupItem::NetworkKey {
             key: NKEY,
             seq: 2,

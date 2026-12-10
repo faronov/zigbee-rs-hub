@@ -3,7 +3,7 @@ use super::frame::{self, CallbackType, HeaderError, ResponseFlags};
 use super::version::{MAX_VERIFIED_VERSION, StackVersion};
 use super::*;
 
-const VERIFIED: [u8; 5] = [13, 14, 16, 17, 18];
+const VERIFIED: [u8; 10] = [8, 9, 10, 11, 12, 13, 14, 16, 17, 18];
 
 fn v(n: u8) -> EzspVersion {
     EzspVersion::new(n)
@@ -507,6 +507,20 @@ fn coordinator_commands() -> Vec<Command> {
                 ..ChildData::default()
             },
         },
+        Command::GetKey {
+            key_type: ember_key_type::CURRENT_NETWORK_KEY,
+        },
+        Command::GetKeyTableEntry { index: 1 },
+        Command::SetKeyTableEntry {
+            index: 1,
+            eui64: Eui64::from_u64(6),
+            link_key: true,
+            key: [7; 16],
+        },
+        Command::AddTransientLinkKey {
+            eui64: Eui64([0xFF; 8]),
+            key: *b"ZigBeeAlliance09",
+        },
     ]
 }
 
@@ -516,6 +530,13 @@ fn coordinator_frames_round_trip_for_every_verified_version() {
     for n in VERIFIED {
         let ver = v(n);
         for cmd in coordinator_commands() {
+            if !id::available(cmd.frame_id(), ver) {
+                assert_eq!(
+                    cmd.encode_params(ver),
+                    Err(EncodeError::NotInVersion(cmd.frame_id()))
+                );
+                continue;
+            }
             let params = cmd.encode_params(ver).unwrap();
             assert_eq!(
                 Command::decode(cmd.frame_id(), ver, &params),
@@ -538,7 +559,9 @@ fn coordinator_frames_round_trip_for_every_verified_version() {
             Response::LeaveNetwork {
                 status: ok(ver, Ember),
             },
-            Response::StartScan { status: sl_ok },
+            Response::StartScan {
+                status: if n >= 9 { sl_ok } else { ok(ver, Ember) },
+            },
             Response::StopScan {
                 status: ok(ver, Ember),
             },
@@ -577,7 +600,7 @@ fn coordinator_frames_round_trip_for_every_verified_version() {
                     phy: 0,
                     power: 0,
                     timeout: 8,
-                    remaining_timeout: 1000,
+                    remaining_timeout: if n >= 10 { 1000 } else { 0 },
                 },
             },
             Response::ReadCounters {
@@ -669,8 +692,41 @@ fn coordinator_frames_round_trip_for_every_verified_version() {
             Response::SetChildData {
                 status: ok(ver, Ember),
             },
+            Response::GetKey {
+                status: ok(ver, Ember),
+                key: KeyStruct {
+                    bitmask: 0x0003,
+                    key_type: ember_key_type::CURRENT_NETWORK_KEY,
+                    key: Some([0x5A; 16]),
+                    outgoing_frame_counter: 77,
+                    incoming_frame_counter: 0,
+                    sequence_number: 1,
+                    partner_eui64: Eui64::default(),
+                },
+            },
+            Response::GetKeyTableEntry {
+                status: ok(ver, Ember),
+                key: KeyStruct {
+                    bitmask: 0x001A,
+                    key_type: 5,
+                    key: Some([7; 16]),
+                    outgoing_frame_counter: 10,
+                    incoming_frame_counter: 11,
+                    sequence_number: 0,
+                    partner_eui64: Eui64::from_u64(6),
+                },
+            },
+            Response::SetKeyTableEntry {
+                status: ok(ver, Ember),
+            },
+            Response::AddTransientLinkKey {
+                status: ok(ver, Ember),
+            },
         ];
         for r in responses {
+            if !id::available(r.frame_id(), ver) {
+                continue;
+            }
             let bytes = r.encode_params(ver).unwrap();
             assert_eq!(
                 Response::decode(r.frame_id(), ver, &bytes),
@@ -947,6 +1003,175 @@ fn coordinator_frames_match_the_sdk_byte_order() {
     }
 }
 
+/// Byte order of the frames that differ in EZSP 8–12, from the generated
+/// `command-functions.h` and `ezsp-frame-utilities.{c,h}` of Gecko SDK
+/// 4.0.2 (8), 4.1.0 (9), 4.2.1 (10), 4.2.4 (11) and 4.3.1 (12).
+#[test]
+fn legacy_frames_match_the_sdk_byte_order() {
+    let key = "5A 5A 5A 5A 5A 5A 5A 5A 5A 5A 5A 5A 5A 5A 5A 5A";
+    let eui = "08 07 06 05 04 03 02 01";
+    // getKey: keyType; EmberStatus, then `fetchEmberKeyStruct`: bitmask
+    // u16, type, key (16), outgoing and incoming frame counters u32,
+    // sequence, partner EUI64.
+    let get = Command::GetKey {
+        key_type: ember_key_type::CURRENT_NETWORK_KEY,
+    };
+    assert_eq!(get.frame_id(), 0x006A);
+    assert_eq!(get.encode_params(v(8)).unwrap(), vec![0x03]);
+    let net = |ver: u8| {
+        Response::decode(
+            id::GET_KEY,
+            v(ver),
+            &hex(&format!(
+                "00 03 00 03 {key} 50 C3 00 00 00 00 00 00 02 00 00 00 00 00 00 00 00"
+            )),
+        )
+        .unwrap()
+    };
+    for ver in [8, 9, 10, 11, 12] {
+        let Response::GetKey { status, key: k } = net(ver) else {
+            panic!("EZSP {ver}")
+        };
+        assert_eq!(status, Status::Ember(EmberStatus::SUCCESS));
+        assert_eq!(
+            (k.key, k.outgoing_frame_counter, k.sequence_number),
+            (Some([0x5A; 16]), 50_000, 2)
+        );
+    }
+    // From EZSP 10 a key in secure storage is a 4-byte PSA key ID
+    // (`EMBER_KEY_HAS_PSA_ID` 0x0080); before, the same bit is no switch.
+    let psa = hex("00 83 00 03 01 00 08 00 50 C3 00 00 00 00 00 00 02 00 00 00 00 00 00 00 00");
+    match Response::decode(id::GET_KEY, v(10), &psa).unwrap() {
+        Response::GetKey { key, .. } => {
+            assert_eq!((key.key, key.outgoing_frame_counter), (None, 50_000))
+        }
+        r => panic!("{r:?}"),
+    }
+    assert!(Response::decode(id::GET_KEY, v(9), &psa).is_err());
+    // The key is never shown.
+    let shown = format!("{:?}", net(8));
+    assert!(!shown.contains("90") && net(8).has_secret(), "{shown}");
+    // getKeyTableEntry: index; the same EmberKeyStruct.
+    assert_eq!(
+        Command::GetKeyTableEntry { index: 2 }
+            .encode_params(v(8))
+            .unwrap(),
+        vec![0x02]
+    );
+    match Response::decode(
+        id::GET_KEY_TABLE_ENTRY,
+        v(12),
+        &hex(&format!(
+            "00 1E 00 05 {key} 0A 00 00 00 0B 00 00 00 00 {eui}"
+        )),
+    )
+    .unwrap()
+    {
+        Response::GetKeyTableEntry { status, key: k } => {
+            assert!(status.is_success());
+            assert_eq!(k.partner_eui64, Eui64::from_u64(0x0102_0304_0506_0708));
+            assert_eq!((k.incoming_frame_counter, k.bitmask), (11, 0x001E));
+        }
+        r => panic!("{r:?}"),
+    }
+    // setKeyTableEntry: index, address, linkKey, key; EmberStatus.
+    assert_eq!(
+        Command::SetKeyTableEntry {
+            index: 1,
+            eui64: Eui64::from_u64(0x0102_0304_0506_0708),
+            link_key: true,
+            key: [0x5A; 16],
+        }
+        .encode_params(v(11))
+        .unwrap(),
+        hex(&format!("01 {eui} 01 {key}"))
+    );
+    // addTransientLinkKey: partner, key; EmberStatus.
+    assert_eq!(
+        Command::AddTransientLinkKey {
+            eui64: Eui64::from_u64(0x0102_0304_0506_0708),
+            key: [0x5A; 16],
+        }
+        .encode_params(v(8))
+        .unwrap(),
+        hex(&format!("{eui} {key}"))
+    );
+    assert_eq!(
+        Response::decode(id::ADD_TRANSIENT_LINK_KEY, v(8), &[0x00]),
+        Ok(Response::AddTransientLinkKey {
+            status: Status::Ember(EmberStatus::SUCCESS)
+        })
+    );
+    // startScan: EmberStatus in 8, sl_status_t from 9.
+    assert_eq!(
+        Response::decode(id::START_SCAN, v(8), &[0x00]),
+        Ok(Response::StartScan {
+            status: Status::Ember(EmberStatus::SUCCESS)
+        })
+    );
+    assert_eq!(
+        Response::decode(id::START_SCAN, v(9), &hex("00 00 00 00")),
+        Ok(Response::StartScan {
+            status: Status::Sl(SlStatus::OK)
+        })
+    );
+    // EmberChildData: 14 bytes in 8–9, `remainingTimeout` (u32) from 10.
+    let child = format!("{eui} 04 21 43 00 00 08");
+    match Response::decode(id::GET_CHILD_DATA, v(9), &hex(&format!("00 {child}"))).unwrap() {
+        Response::GetChildData { data, .. } => {
+            assert_eq!(
+                (data.id, data.timeout, data.remaining_timeout),
+                (0x4321, 8, 0)
+            )
+        }
+        r => panic!("{r:?}"),
+    }
+    assert!(Response::decode(id::GET_CHILD_DATA, v(10), &hex(&format!("00 {child}"))).is_err());
+    let set = Command::SetChildData {
+        index: 0,
+        data: ChildData {
+            eui64: Eui64::from_u64(0x0102_0304_0506_0708),
+            node_type: NodeType::SLEEPY_END_DEVICE,
+            id: 0x4321,
+            timeout: 8,
+            remaining_timeout: 5,
+            ..ChildData::default()
+        },
+    };
+    assert_eq!(
+        set.encode_params(v(8)).unwrap(),
+        hex(&format!("00 {child}"))
+    );
+    assert_eq!(
+        set.encode_params(v(10)).unwrap(),
+        hex(&format!("00 {child} 05 00 00 00"))
+    );
+    // Which version has which frame (`ezsp-enum.h`).
+    let has = |f: u16, ver: u8| id::available(f, v(ver));
+    for ver in 8..=12 {
+        assert!(has(id::GET_KEY, ver) && has(id::ADD_TRANSIENT_LINK_KEY, ver));
+    }
+    assert!(!has(id::GET_KEY, 13) && !has(id::GET_KEY_TABLE_ENTRY, 18));
+    assert!(!has(id::GET_TOKEN_DATA, 8) && has(id::GET_TOKEN_DATA, 9));
+    assert!(!has(id::EXPORT_KEY, 11) && has(id::EXPORT_KEY, 12) && has(id::EXPORT_KEY, 18));
+    assert!(has(id::SET_CHILD_DATA, 8) && has(id::NETWORK_INIT, 8));
+    assert_eq!(
+        Command::GetNetworkKeyInfo.encode_params(v(11)),
+        Err(EncodeError::NotInVersion(id::GET_NETWORK_KEY_INFO))
+    );
+    assert_eq!(Command::decode(id::GET_KEY, v(13), &[3]), Ok(None));
+    // The other frames are framed in 8–12 as in 13.
+    for cmd in coordinator_commands().into_iter().chain(commands(v(13))) {
+        let (f, b13) = (cmd.frame_id(), cmd.encode_params(v(13)));
+        for ver in 8..=12 {
+            let same = f == id::SET_CHILD_DATA && ver < 10;
+            if id::available(f, v(ver)) && b13.is_ok() && !same {
+                assert_eq!(cmd.encode_params(v(ver)), b13, "EZSP {ver} {cmd:?}");
+            }
+        }
+    }
+}
+
 #[test]
 fn encode_and_decode_errors() {
     let unicast = Command::SendUnicast {
@@ -1054,8 +1279,8 @@ fn status_kinds_are_version_independent() {
 #[test]
 fn version_policy() {
     let p = VersionPolicy::default();
-    assert_eq!(p.check(12), Err(VersionError::TooOld { ncp: 12 }));
-    assert_eq!(p.check(8), Err(VersionError::TooOld { ncp: 8 }));
+    assert_eq!(p.check(7), Err(VersionError::TooOld { ncp: 7 }));
+    assert_eq!(p.check(4), Err(VersionError::TooOld { ncp: 4 }));
     for n in VERIFIED {
         assert_eq!(p.check(n), Ok(v(n)));
     }
@@ -1068,8 +1293,18 @@ fn version_policy() {
         accept_unverified: true,
     };
     assert_eq!(open.check(19), Ok(v(19)));
-    assert_eq!(open.check(12), Err(VersionError::TooOld { ncp: 12 }));
+    assert_eq!(open.check(7), Err(VersionError::TooOld { ncp: 7 }));
     assert!(!v(13).uses_sl_status() && !v(13).wide_message_tag() && !v(13).alias_fields());
+    assert!(v(12).legacy_keys() && !v(13).legacy_keys());
+    assert!(!v(8).token_interface() && v(9).token_interface());
+    assert!(!v(8).scan_sl_status() && v(9).scan_sl_status());
+    assert!(!v(9).child_remaining_timeout() && v(10).child_remaining_timeout());
+    assert!(v(11).runtime_packet_buffers() && !v(12).runtime_packet_buffers());
+    assert!(
+        v(13).is_hardware_verified()
+            && !v(8).is_hardware_verified()
+            && !v(9).is_hardware_verified()
+    );
     assert!(v(14).uses_sl_status() && v(14).wide_message_tag() && v(14).alias_fields());
     assert_eq!(StackVersion(0x7450).to_string(), "7.4.5.0");
     assert_eq!(StackVersion(0x8231).to_string(), "8.2.3.1");
