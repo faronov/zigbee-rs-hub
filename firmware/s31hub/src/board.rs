@@ -3,7 +3,9 @@
 //! PSRAM). Sources: the board's user guide and schematic V1.0
 //! (dl.espressif.com/schematics/esp32-s31-function-coreboard-1-schematics.pdf,
 //! 2026-05-13), ESP-IDF v6.1.1's `ETH_ESP32_EMAC_DEFAULT_CONFIG()` for the
-//! ESP32-S31 (the same pins). Status: **untested** (build level only).
+//! ESP32-S31 (the same pins). Status: **bring-up** (RFC 0001's term): it
+//! boots on one board (ESP32-S31NRV16 v0.0: PSRAM, the EMAC and the YT8531
+//! at MDIO address 0); the Ethernet link is not proven yet.
 //!
 //! Kept in the shape of RFC 0001's board file (`docs/rfc/0001-*.md` §6.3)
 //! for a board without host/NCP separation: `host`, `ethernet`, `leds`,
@@ -69,14 +71,14 @@ pub mod ethernet {
 pub const RGB_LED: i32 = 60;
 
 /// `button`: BOOT (GPIO61, a strapping pin: held low at reset enters the
-/// ROM loader), active low. Not driven in H0.
+/// ROM loader), active low: the link button (`crate::button`).
 pub const BOOT_BUTTON: i32 = 61;
 
 /// `hub/system` `board_facts`: what this image takes the board to be.
 pub fn facts() -> J {
     json!({
         "id": ID,
-        "status": "untested",
+        "status": "bring-up",
         "host": {
             "idf_target": host::IDF_TARGET,
             "rust_target": host::RUST_TARGET,
@@ -94,6 +96,7 @@ pub fn facts() -> J {
             "int": ethernet::INT,
         },
         "radio": "integrated 802.15.4, not driven",
-        "not_driven": {"rgb_led": RGB_LED, "boot_button": BOOT_BUTTON},
+        "button": {"gpio": BOOT_BUTTON, "role": "link"},
+        "not_driven": {"rgb_led": RGB_LED},
     })
 }

@@ -2,7 +2,8 @@
 //! step H0 of the hosted S31 track (docs/esp32-s31.md): the hub
 //! application on ESP-IDF v6.1.1 **without a Zigbee radio** (the radio is
 //! reported absent, [`radio`]), gigabit Ethernet first, the Wi-Fi station
-//! optional. Build level only: not run on a board yet.
+//! optional. Bring-up: it boots on the board (docs/esp32-s31.md, hardware
+//! gates); the Ethernet link and the web UI have not run yet.
 //!
 //! Boot order ([`main`]):
 //!
@@ -12,15 +13,20 @@
 //!    application on the absent radio, its data in the `hubdata` journal
 //!    ([`hubdata`]), the catalog there too, the API token from an entropy
 //!    source ([`entropy`]);
-//! 3. the network on the main task for the rest of the boot ([`net`]):
+//! 3. the console on the USB-Serial-JTAG port ([`console`]: `token`,
+//!    `link confirm`, …);
+//! 4. the network on the main task for the rest of the boot ([`net`]):
 //!    Ethernet (RGMII, YT8531, DHCP), the Wi-Fi station when one is stored,
 //!    mDNS (`zrh-s31-fcb1-xxxx.local`), the HTTP server (web UI, `/api`)
-//!    at the first address.
+//!    at the first address, and the BOOT button ([`button`]: held 3–10 s,
+//!    the link button that gives a waiting client the API token).
 //!
 //! An image built for PSRAM that finds none does not start the hub (its
 //! page says why), as every PSRAM image.
 
 mod board;
+mod button;
+mod console;
 mod entropy;
 mod eth;
 mod hubdata;
@@ -107,6 +113,7 @@ fn main() {
         error!("{}", no_psram());
     }
     info!("{}", memory_report());
+    console::start();
     // Lost updates between the two HP cores on PSRAM would corrupt the Rust
     // heap's reference counts: measured once per boot (a hardware gate).
     let _ = hub_coord::thread::spawn("atomics", 4096, || info!("atomics check:\r\n{}", cpu::atomics()));
@@ -144,7 +151,7 @@ fn boot_report() {
 }
 
 /// Internal RAM and PSRAM free now and at their lowest.
-fn memory_report() -> String {
+pub fn memory_report() -> String {
     let (free, min) = zrh_espapp::logs::dram_heap();
     let ps = |f: fn(u32) -> usize| f(sys::MALLOC_CAP_SPIRAM) / 1024;
     format!(
@@ -194,6 +201,7 @@ fn start_hub() {
         inbound: hub_app::InboundLimits::of(r),
         job_worker: r.job_worker,
         platform: Some(Arc::new(platform::S31)),
+        link: Some(link_button()),
         ..Default::default()
     };
     let catalog = match hubdata::catalog() {
@@ -211,6 +219,14 @@ fn start_hub() {
     let app = cpu::named(c"hub-app", || App::start_backend(radio::backend(store), cfg, catalog));
     let _ = APP.set(app);
     warn!("hub: application started without a Zigbee radio: {}", radio::WHY);
+}
+
+/// The link button (`hub/link/start`): the BOOT button held 3–10 s
+/// (`button`) or the console's `link confirm`.
+fn link_button() -> Arc<hub_app::LinkButton> {
+    let link = Arc::new(hub_app::LinkButton::new(button::LINK_PRESS));
+    zrh_espapp::setup::set_link(link.clone());
+    link
 }
 
 /// The HTTP server (web UI, API), once per boot, at the first address.

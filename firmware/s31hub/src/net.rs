@@ -1,9 +1,9 @@
 //! The network, on the main task after the start: Ethernet first (RGMII,
 //! DHCP), the Wi-Fi station when one is stored (feature `wifi`). Each turn
 //! (500 ms) the state is read, the mDNS interfaces follow it
-//! (`zrh_espapp::names`, answered between the turns), and at the first
-//! address the HTTP server starts (web UI, `/api`) for the rest of the
-//! boot.
+//! (`zrh_espapp::names`, answered between the turns, with the BOOT button
+//! read every 50 ms: `button`), and at the first address the HTTP server
+//! starts (web UI, `/api`) for the rest of the boot.
 
 use std::sync::Mutex;
 #[cfg(feature = "wifi")]
@@ -94,6 +94,14 @@ pub fn configure(ssid: &str, pass: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Forgets the station's network (`wifi clear`); the station stops at the
+/// next boot.
+#[cfg(feature = "wifi")]
+pub fn clear() -> Result<(), String> {
+    crate::settings::set("wifi_ssid", None)?;
+    crate::settings::set("wifi_pass", None)
+}
+
 /// The network loop's parts.
 pub struct Parts {
     /// The default event loop: Ethernet's and Wi-Fi's events (it lives as
@@ -123,6 +131,7 @@ pub fn run(parts: Parts) -> ! {
     #[cfg(feature = "wifi")]
     let mut last_retry = Instant::now();
     let mut was_up = false;
+    let mut button = crate::button::Button::new();
     loop {
         let e = eth.as_ref().map(|e| {
             let link = e.link();
@@ -174,7 +183,11 @@ pub fn run(parts: Parts) -> ! {
                 crate::start_server();
             }
         }
-        names::wait(Duration::from_millis(500));
+        // The BOOT button every 50 ms; DNS meanwhile.
+        for _ in 0..10 {
+            button.poll();
+            names::wait(Duration::from_millis(50));
+        }
     }
 }
 
