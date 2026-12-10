@@ -41,6 +41,12 @@ CONFIG_HTTPD_WS_POST_HANDSHAKE_CB_SUPPORT=y
 # and the Wi-Fi/lwIP buffers too. Thread stacks stay internal.
 CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_OCT=y
+# 250 MHz, not IDF's 200 MHz default: the PSRAM and the EMAC share the MPLL.
+# At 200 MHz the MPLL runs at 400 MHz and the RGMII TX clock (125 MHz at
+# 1000 Mbit/s) cannot be divided from it (IDF: "EMAC out frequency cannot
+# be used ... 133333333 Hz", esp_eth_mac_new_esp32 fails; seen on the board).
+# At 250 MHz the MPLL is 500 MHz: 125, 25 and 2.5 MHz divide exactly.
+CONFIG_SPIRAM_SPEED_250M=y
 CONFIG_SPIRAM_IGNORE_NOTFOUND=y
 CONFIG_SPIRAM_USE_MALLOC=y
 CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=1024
