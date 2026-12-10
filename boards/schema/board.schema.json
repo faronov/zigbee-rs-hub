@@ -468,7 +468,8 @@
       "required": [
         "host",
         "host_uart",
-        "line"
+        "line",
+        "protocol"
       ],
       "properties": {
         "boost": {
@@ -507,7 +508,7 @@
           "minimum": 0.0
         },
         "line": {
-          "description": "First line setting (depends on the NCP firmware; see the RFC, §5.3).",
+          "description": "First line setting.",
           "allOf": [
             {
               "$ref": "#/definitions/Line"
@@ -522,6 +523,21 @@
             },
             {
               "type": "null"
+            }
+          ]
+        },
+        "other": {
+          "description": "Another radio firmware the board runs, at its own rates (at most one, of another protocol).",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/OtherLink"
+          }
+        },
+        "protocol": {
+          "description": "The protocol of the radio firmware the rates below are for: the board's stock firmware, or the one its images expect.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Protocol"
             }
           ]
         }
@@ -711,6 +727,51 @@
       },
       "additionalProperties": false
     },
+    "OtherLink": {
+      "description": "Another radio firmware's line settings.",
+      "type": "object",
+      "required": [
+        "line",
+        "protocol"
+      ],
+      "properties": {
+        "boost": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Line"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fallback": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Line"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "line": {
+          "$ref": "#/definitions/Line"
+        },
+        "protocol": {
+          "$ref": "#/definitions/Protocol"
+        },
+        "target": {
+          "description": "The zigbee-rs NCP release image id, for a ZRHP firmware.",
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
     "Out": {
       "description": "A host output.",
       "type": "object",
@@ -791,6 +852,32 @@
         }
       },
       "additionalProperties": false
+    },
+    "Protocol": {
+      "description": "A host protocol of radio firmware.",
+      "oneOf": [
+        {
+          "description": "EmberZNet NCP (EZSP over ASH).",
+          "type": "string",
+          "enum": [
+            "ezsp"
+          ]
+        },
+        {
+          "description": "The zigbee-rs NCP.",
+          "type": "string",
+          "enum": [
+            "zrhp"
+          ]
+        },
+        {
+          "description": "Z-Stack ZNP.",
+          "type": "string",
+          "enum": [
+            "znp"
+          ]
+        }
+      ]
     },
     "Psram": {
       "description": "PSRAM physically present. `usable = false` records PSRAM the firmware must not enable (its chip select is wired to something else).",

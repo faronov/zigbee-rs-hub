@@ -167,6 +167,13 @@ impl Defs {
             line: line(&b.link.line),
             fallback: b.link.fallback.as_ref().map(line),
             boost: b.link.boost.as_ref().map(line),
+            protocol: protocol(b.link.protocol),
+            other: b.link.other.first().map(|o| hp::NcpLink {
+                protocol: protocol(o.protocol),
+                line: line(&o.line),
+                fallback: o.fallback.as_ref().map(line),
+                boost: o.boost.as_ref().map(line),
+            }),
         };
         let r = &b.ncp.reset;
         let control = hp::NcpControl {
@@ -384,6 +391,39 @@ impl Defs {
                     "NCP chip {:?} is not an NCP chip of boards/chips",
                     b.ncp.chip
                 ),
+            );
+        }
+        if b.link.other.len() > 1 {
+            push(
+                Severity::Error,
+                "more than one other radio firmware in [[link.other]] (hub-core holds one)".into(),
+            );
+        }
+        for o in &b.link.other {
+            if o.protocol == b.link.protocol {
+                push(
+                    Severity::Error,
+                    format!(
+                        "[[link.other]] repeats the link's own protocol {:?}",
+                        o.protocol
+                    ),
+                );
+            }
+            if o.protocol == Protocol::Zrhp && o.target.is_none() {
+                push(
+                    Severity::Error,
+                    "a ZRHP firmware in [[link.other]] needs its zigbee-rs release `target`".into(),
+                );
+            }
+        }
+        // The zigbee-rs NCP does not run on the EFR32MG21 (64 KB of RAM).
+        if b.ncp.chip == "efr32mg21"
+            && (b.link.protocol == Protocol::Zrhp
+                || b.link.other.iter().any(|o| o.protocol == Protocol::Zrhp))
+        {
+            push(
+                Severity::Error,
+                "ZRHP on an EFR32MG21: the zigbee-rs NCP does not run on it".into(),
             );
         }
         match &b.link.ncp {
@@ -626,6 +666,14 @@ const MIB: u32 = 1024 * 1024;
 fn mib(mb: u32) -> Result<u32, String> {
     mb.checked_mul(MIB)
         .ok_or_else(|| format!("{mb} MB does not fit the profile's u32 byte count"))
+}
+
+fn protocol(p: Protocol) -> hp::Protocol {
+    match p {
+        Protocol::Ezsp => hp::Protocol::Ezsp,
+        Protocol::Zrhp => hp::Protocol::Zrhp,
+        Protocol::Znp => hp::Protocol::Znp,
+    }
 }
 
 fn leak(s: &str) -> &'static str {
@@ -980,7 +1028,7 @@ pub fn gen_profiles(defs: &Defs) -> Result<String, String> {
              host: HostChip::{host:?},\n    \
              ncp: NcpChip::{ncp:?},\n    \
              uart: NcpUart {{\n        port: {port},\n        tx: {tx},\n        rx: {rx},\n        rts: {rts:?},\n        cts: {cts:?},\n        \
-             line: {line},\n        fallback: {fallback},\n        boost: {boost},\n    }},\n    \
+             line: {line},\n        fallback: {fallback},\n        boost: {boost},\n        protocol: Protocol::{proto:?},\n        other: {other},\n    }},\n    \
              control: NcpControl {{ reset: {reset}, reset_ms: {reset_ms}, loader: {loader} }},\n    \
              ethernet: {ethernet},\n    \
              led: {led},\n    \
@@ -1012,6 +1060,14 @@ pub fn gen_profiles(defs: &Defs) -> Result<String, String> {
             line = rs_line(&u.line),
             fallback = rs_opt(&u.fallback, rs_line),
             boost = rs_opt(&u.boost, rs_line),
+            proto = u.protocol,
+            other = rs_opt(&u.other, |o| format!(
+                "NcpLink {{ protocol: Protocol::{:?}, line: {}, fallback: {}, boost: {} }}",
+                o.protocol,
+                rs_line(&o.line),
+                rs_opt(&o.fallback, rs_line),
+                rs_opt(&o.boost, rs_line)
+            )),
             reset = rs_opt(&c.reset, rs_out),
             reset_ms = c.reset_ms,
             button = rs_opt(&p.button, |x| format!(

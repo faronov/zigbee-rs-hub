@@ -40,8 +40,18 @@ loader = { kind = "gecko-uart", boot = { gpio = 12, active = "high" }, baud = 11
 host_uart = 1
 host = { tx = 17, rx = 13 }
 ncp = { uart = 0, tx = "PC01", rx = "PC02" }
-# The stock EmberZNet NCP runs at 115 200; other rates need other MG24 firmware.
+# SONOFF's stock EmberZNet NCP (EZSP) runs at 115 200.
+protocol = "ezsp"
 line = { baud = 115200, flow = false }
+
+# The zigbee-rs ZRHP NCP built for this board's MG24: its product rate,
+# then the host's fallback (until this entry, a constant keyed on the MG24
+# in firmware/gateway/src/zrhp.rs).
+[[link.other]]
+protocol = "zrhp"
+target = "sonoff-dongle-m-mg24-ncp"
+line = { baud = 460800, flow = false }
+fallback = { baud = 115200, flow = false }
 
 [ethernet]
 kind = "rmii"

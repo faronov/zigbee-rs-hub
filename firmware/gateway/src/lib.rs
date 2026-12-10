@@ -111,6 +111,18 @@ pub mod zrhp;
 #[cfg(feature = "znp")]
 pub mod znp;
 
+/// The host protocol of the radio firmware a backend talks to: its line
+/// settings are [`hub_core::profile::NcpUart::link`]`(protocol(kind))`.
+pub fn protocol(kind: hub_coord::BackendKind) -> hub_core::profile::Protocol {
+    use hub_coord::BackendKind as K;
+    use hub_core::profile::Protocol as P;
+    match kind {
+        K::Zrhp => P::Zrhp,
+        K::Ezsp => P::Ezsp,
+        K::Znp => P::Znp,
+    }
+}
+
 #[cfg(not(any(feature = "zrhp", feature = "znp")))]
 compile_error!("the gateway firmware needs a coordinator backend: feature zrhp (also with ezsp) or znp");
 // `Resources::LITE_ZNP` leaves no room for the ZRHP host core.

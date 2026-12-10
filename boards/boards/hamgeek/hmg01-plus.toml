@@ -35,6 +35,8 @@ host_uart = 1
 # GPIO36 is input only, pulled on the board.
 host = { tx = 4, rx = 36 }
 ncp = { uart = 0, tx = "DIO13", rx = "DIO12" }
+# zrh-lite (ZRHP) and zrh-lite-znp (Z-Stack) both at 115 200: one entry.
+protocol = "zrhp"
 line = { baud = 115200, flow = false }
 
 [ethernet]

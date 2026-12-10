@@ -31,6 +31,7 @@ loader = { kind = "gecko-uart", boot = { gpio = 32, active = "low" }, baud = 115
 [link]
 host_uart = 1
 host = { tx = 17, rx = 5 }
+protocol = "ezsp"
 line = { baud = 115200, flow = false }
 
 [ethernet]

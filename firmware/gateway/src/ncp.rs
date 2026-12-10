@@ -98,7 +98,7 @@ use hub_coord::BackendKind;
 use hub_core::gecko::gbl::{GblInfo, GblParser, ImageKind, Policy};
 use hub_core::gecko::{self, xmodem};
 use hub_core::layout::dongle_files as layout;
-use hub_core::profile::BoardProfile;
+use hub_core::profile::{BoardProfile, Protocol};
 use hub_devices::hub::ApiError;
 use hub_store::{Flash, Gated};
 use log::{error, info, warn};
@@ -301,6 +301,8 @@ fn cookie() -> u32 {
 /// Asks the MG24 over the UART (the caller has it).
 struct UartProber {
     ezsp_baud: u32,
+    /// The board's ZRHP firmware's lines (`zrhp::lines`).
+    zrhp_lines: Vec<hub_ncp::transport::Line>,
 }
 
 impl Prober for UartProber {
@@ -321,7 +323,7 @@ impl Prober for UartProber {
                 // Boxed, as the backend's: the driver's code once.
                 let (rx, tx): (hub_ncp::transport::DynRx, hub_ncp::transport::DynTx) =
                     (Box::new(zrhp::Rx::new(zrhp::Gate::Probe)), Box::new(zrhp::Tx(zrhp::Gate::Probe)));
-                select::probe_zrhp(rx, tx, zrhp::LINES.to_vec(), cookie(), ProbeTimes::default())
+                select::probe_zrhp(rx, tx, self.zrhp_lines.clone(), cookie(), ProbeTimes::default())
             }
             Probe::Bootloader => {
                 uart::set_baud(gecko::BAUD);
@@ -396,7 +398,7 @@ fn detect_now(board: &BoardProfile) -> Detection {
     let (crashed, fw) = (crash_reset(), firmware_id());
     let (d, skip) = match uart::claim(uart::User::Updater) {
         Ok(_claim) => {
-            select::detect_guarded(setting, hint, suspect, check, &mut UartProber { ezsp_baud: board.uart.line.baud }, &NvsGuard, crashed, &fw)
+            select::detect_guarded(setting, hint, suspect, check, &mut UartProber { ezsp_baud: board.uart.line_for(Protocol::Ezsp).baud, zrhp_lines: zrhp::lines(board) }, &NvsGuard, crashed, &fw)
         }
         Err(u) => select::detect_guarded(setting, hint, suspect, check, &mut Busy(u), &NvsGuard, crashed, &fw),
     };
@@ -408,7 +410,9 @@ fn detect_now(board: &BoardProfile) -> Detection {
         error!("ncp: {}", select::ZRHP_GUARD_WHY);
         guard_retry_later();
     }
-    uart::set_baud(board.uart.line.baud);
+    // The rate of the firmware the backend talks to (ZRHP sets each line it
+    // tries itself).
+    uart::set_baud(board.uart.line_for(crate::protocol(d.backend)).baud);
     if let Some(b) = d.found.as_ref().and_then(Found::backend)
         && hint != Some(b)
         && let Err(e) = settings::set(SEEN_KEY, Some(b.as_str()))

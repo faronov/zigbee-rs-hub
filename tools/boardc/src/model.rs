@@ -300,11 +300,45 @@ pub struct Link {
     /// The NCP side of the same lines (pin names of the NCP chip).
     #[serde(default)]
     pub ncp: Option<NcpUartPins>,
-    /// First line setting (depends on the NCP firmware; see the RFC, §5.3).
+    /// The protocol of the radio firmware the rates below are for: the
+    /// board's stock firmware, or the one its images expect.
+    pub protocol: Protocol,
+    /// First line setting.
     pub line: Line,
     #[serde(default)]
     pub fallback: Option<Line>,
     /// Rate `SYS_SET_UART` moves a session to.
+    #[serde(default)]
+    pub boost: Option<Line>,
+    /// Another radio firmware the board runs, at its own rates (at most
+    /// one, of another protocol).
+    #[serde(default)]
+    pub other: Vec<OtherLink>,
+}
+
+/// A host protocol of radio firmware.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum Protocol {
+    /// EmberZNet NCP (EZSP over ASH).
+    Ezsp,
+    /// The zigbee-rs NCP.
+    Zrhp,
+    /// Z-Stack ZNP.
+    Znp,
+}
+
+/// Another radio firmware's line settings.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OtherLink {
+    pub protocol: Protocol,
+    /// The zigbee-rs NCP release image id, for a ZRHP firmware.
+    #[serde(default)]
+    pub target: Option<String>,
+    pub line: Line,
+    #[serde(default)]
+    pub fallback: Option<Line>,
     #[serde(default)]
     pub boost: Option<Line>,
 }

@@ -235,12 +235,66 @@ pub struct NcpUart {
     /// NCP reports RTS/CTS on (ZRHP 7.1: both sides revert when the new
     /// rate does not work; the NCP restarts at its own default).
     pub boost: Option<LineSpec>,
+    /// The protocol of the radio firmware `line`, `fallback` and `boost`
+    /// are for (the board's stock firmware, or the one its images expect).
+    pub protocol: Protocol,
+    /// Another radio firmware the board runs at other rates: the Dongle
+    /// Max's MG24 with the zigbee-rs ZRHP NCP (460 800, then 115 200)
+    /// instead of SONOFF's EmberZNet (115 200). Runtime overrides
+    /// ([`BoardProfile::apply`]) change the board's own rates only.
+    pub other: Option<NcpLink>,
+}
+
+/// The host protocol a radio firmware speaks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Protocol {
+    /// EmberZNet NCP (EZSP over ASH).
+    Ezsp,
+    /// The zigbee-rs NCP (ZRHP).
+    Zrhp,
+    /// Z-Stack ZNP (MT).
+    Znp,
+}
+
+/// One radio firmware's line settings ([`NcpUart::other`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NcpLink {
+    /// The firmware's protocol.
+    pub protocol: Protocol,
+    /// First line setting.
+    pub line: LineSpec,
+    /// Tried after `line`.
+    pub fallback: Option<LineSpec>,
+    /// Switched to with `SYS_SET_UART` (ZRHP).
+    pub boost: Option<LineSpec>,
 }
 
 impl NcpUart {
     /// The line settings to try, in order.
     pub fn lines(&self) -> impl Iterator<Item = LineSpec> + '_ {
         core::iter::once(self.line).chain(self.fallback)
+    }
+
+    /// The line settings of the radio firmware speaking `protocol`: the
+    /// other firmware's ([`NcpUart::other`]) when it is that one, else the
+    /// board's own.
+    pub fn link(&self, protocol: Protocol) -> NcpLink {
+        match self.other {
+            Some(o) if o.protocol == protocol => o,
+            _ => NcpLink { protocol, line: self.line, fallback: self.fallback, boost: self.boost },
+        }
+    }
+
+    /// The first line setting of the radio firmware speaking `protocol`
+    /// (the rate its backend starts at).
+    pub fn line_for(&self, protocol: Protocol) -> LineSpec {
+        self.link(protocol).line
+    }
+
+    /// [`NcpUart::lines`] for the radio firmware speaking `protocol`.
+    pub fn lines_for(&self, protocol: Protocol) -> impl Iterator<Item = LineSpec> {
+        let l = self.link(protocol);
+        core::iter::once(l.line).chain(l.fallback)
     }
     /// Whether RTS/CTS can be used at all.
     pub const fn flow_wired(&self) -> bool {
@@ -818,7 +872,8 @@ impl BoardProfile {
         if let Some(i) = issue {
             return Err(i);
         }
-        if self.uart.lines().chain(self.uart.boost).any(|l| l.flow) && !self.uart.flow_wired() {
+        let other = self.uart.other.iter().flat_map(|o| core::iter::once(o.line).chain(o.fallback).chain(o.boost));
+        if self.uart.lines().chain(self.uart.boost).chain(other).any(|l| l.flow) && !self.uart.flow_wired() {
             return Err(Issue::FlowWithoutPins);
         }
         if self.console == Console::Uart0 && self.uart.port == 0 {
@@ -1199,7 +1254,10 @@ mod tests {
         assert_eq!((p.memory.flash, p.memory.psram, p.memory.layout), (16 * MIB, 0, FlashLayout::Safeboot16));
         assert!(!p.is_reserved(16) && !p.is_reserved(17) && DONGLE_M.is_reserved(16));
         // The UZG-01 design: the HMG-01 Plus's wiring on another module.
-        assert_eq!((p.uart, p.control, p.ethernet, p.led, p.button, p.uart_mux), (
+        // (Its radio's stock Z-Stack speaks ZNP; the HMG-01 Plus's profile is
+        // for the zigbee-rs NCP: the same rates.)
+        assert_eq!((p.uart.protocol, HMG01_PLUS.uart.protocol), (Protocol::Znp, Protocol::Zrhp));
+        assert_eq!((NcpUart { protocol: Protocol::Zrhp, ..p.uart }, p.control, p.ethernet, p.led, p.button, p.uart_mux), (
             HMG01_PLUS.uart,
             HMG01_PLUS.control,
             HMG01_PLUS.ethernet,
@@ -1294,17 +1352,58 @@ mod tests {
     fn the_slzb_06_family_differs_only_in_its_radio() {
         let family = [SLZB_06M, SLZB_06MG24, SLZB_06P7, SLZB_06_CC2652P];
         for p in family {
-            let same = BoardProfile { id: SLZB_06M.id, name: SLZB_06M.name, ncp: SLZB_06M.ncp, control: SLZB_06M.control, ..p };
+            let uart = NcpUart { protocol: SLZB_06M.uart.protocol, ..p.uart };
+            let same = BoardProfile { id: SLZB_06M.id, name: SLZB_06M.name, ncp: SLZB_06M.ncp, control: SLZB_06M.control, uart, ..p };
             assert_eq!(same, SLZB_06M, "{}", p.id);
             assert!(p.untested && p.check().is_ok(), "{}", p.id);
             assert_eq!(by_id(p.id).copied(), Some(p));
         }
         assert_eq!(family.map(|p| p.ncp), [NcpChip::Efr32Mg21, NcpChip::Efr32Mg24, NcpChip::Cc2652, NcpChip::Cc2652]);
+        assert_eq!(family.map(|p| p.uart.protocol), [Protocol::Ezsp, Protocol::Ezsp, Protocol::Znp, Protocol::Znp]);
         assert!(matches!(SLZB_06MG24.control.loader, NcpLoader::GeckoUart { .. }));
         assert_eq!(SLZB_06P7.control.ti_backdoor(), SLZB_06_CC2652P.control.ti_backdoor());
         assert!(SLZB_06P7.control.ti_backdoor().is_some() && SLZB_06M.control.ti_backdoor().is_none());
         // The family's old single id is gone (a different radio may not reuse it).
         assert_eq!(by_id("slzb-06"), None);
+    }
+
+    /// Line settings per radio firmware: the Dongle Max's MG24 runs
+    /// SONOFF's EmberZNet at 115 200 or the zigbee-rs ZRHP NCP at 460 800
+    /// with a 115 200 fallback; every other board one set for all.
+    /// Overrides change the board's own set only.
+    #[test]
+    fn line_settings_follow_the_radio_firmware() {
+        let ezsp: std::vec::Vec<_> = DONGLE_M.uart.lines_for(Protocol::Ezsp).collect();
+        let zrhp: std::vec::Vec<_> = DONGLE_M.uart.lines_for(Protocol::Zrhp).collect();
+        assert_eq!(ezsp, [LineSpec { baud: 115_200, flow: false }]);
+        assert_eq!(zrhp, [LineSpec { baud: 460_800, flow: false }, LineSpec { baud: 115_200, flow: false }]);
+        assert_eq!(DONGLE_M.uart.link(Protocol::Zrhp).boost, None);
+        for p in ALL.into_iter().filter(|p| p.id != DONGLE_M.id) {
+            assert_eq!(p.uart.other, None, "{}", p.id);
+            for proto in [Protocol::Ezsp, Protocol::Zrhp, Protocol::Znp] {
+                assert!(p.uart.lines_for(proto).eq(p.uart.lines()), "{}", p.id);
+                assert_eq!(p.uart.link(proto).boost, p.uart.boost, "{}", p.id);
+            }
+        }
+        let mut d = DONGLE_M;
+        d.apply("baud=230400").unwrap();
+        assert_eq!(d.uart.lines_for(Protocol::Ezsp).next(), Some(LineSpec { baud: 230_400, flow: false }));
+        assert_eq!(d.uart.link(Protocol::Zrhp), DONGLE_M.uart.link(Protocol::Zrhp));
+        assert_eq!(DONGLE_M.uart.line_for(Protocol::Ezsp), LineSpec { baud: 115_200, flow: false });
+        assert_eq!(DONGLE_M.uart.line_for(Protocol::Zrhp), LineSpec { baud: 460_800, flow: false });
+        // A board whose own firmware is the zigbee-rs NCP, with EmberZNet as
+        // the other one: EZSP starts at EmberZNet's rate, never at ZRHP's.
+        let mut z = DONGLE_M;
+        z.uart.protocol = Protocol::Zrhp;
+        (z.uart.line, z.uart.fallback) = (LineSpec { baud: 460_800, flow: false }, Some(LineSpec { baud: 115_200, flow: false }));
+        z.uart.other = Some(NcpLink { protocol: Protocol::Ezsp, line: LineSpec { baud: 57_600, flow: false }, fallback: None, boost: None });
+        assert_eq!(z.uart.line_for(Protocol::Ezsp).baud, 57_600);
+        assert!(z.uart.lines_for(Protocol::Ezsp).map(|l| l.baud).eq([57_600]));
+        assert_eq!(z.uart.line_for(Protocol::Zrhp).baud, 460_800);
+        // Flow control in the other firmware's settings needs RTS/CTS too.
+        let mut f = DONGLE_M;
+        f.uart.other = Some(NcpLink { boost: Some(LineSpec { baud: 2_000_000, flow: true }), ..DONGLE_M.uart.other.unwrap() });
+        assert_eq!(f.check(), Err(Issue::FlowWithoutPins));
     }
 
     #[test]
