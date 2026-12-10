@@ -1728,8 +1728,153 @@ def hub_elfs(tbr: bool, donglem: bool, zbbp_target: str | None = None,
     return out
 
 
+# The board registry's images (RFC 0001: boards/images/*.toml, resolved by tools/boardc into
+# boards/generated/images.json). `--tables images` takes the tables above from it, `--tables check` fails
+# where it differs from them; the default (`builtin`) uses the tables above. RFC 0001 PR 7 removes them.
+IMAGES_JSON = ROOT / "boards/generated/images.json"
+TABLES = ("BOARDS", "CONNECT", "CONNECT_STEPS", "SAFEBOOT_TARGET",
+          "DONGLE",
+          "LITE", "LITE_TARGET", "LITE_CSV", "LITE_APP_PARTITION", "LITE_HEADER", "LITE_HARDWARE_STATUS",
+          "ZBBP", "ZBBP_TARGET", "ZBBP_SAFEBOOT_TARGET", "ZBBP_MIN_REV_FULL", "ZBBP_HARDWARE_STATUS",
+          "GW90", "GW90_TARGET", "GW90_SAFEBOOT_TARGET", "GW90_CSV", "GW90_APP_PARTITION", "GW90_HEADER",
+          "GW90_HARDWARE_STATUS",
+          "PR2", "PR2_TARGET", "PR2_SAFEBOOT_TARGET", "PR2_CSV", "PR2_APP_PARTITION", "PR2_HEADER", "PR2_HARDWARE_STATUS",
+          "PR2_MATTER", "PR2_MATTER_TARGET", "PR2_MATTER_HARDWARE_STATUS")
+
+
+def tables_from_images(images: list[dict]) -> dict:
+    """The tables named in TABLES, as boards/generated/images.json's images say them: an image is picked by its
+    board and edition, and every value comes from it (no default here)."""
+    def pick(board: str, edition: str | None = None) -> list[dict]:
+        found = [i for i in images if i["board"] == board and (edition is None or i["edition"] == edition)]
+        if not found:
+            raise ReleaseError(f"{IMAGES_JSON.relative_to(ROOT)} has no image of board {board}"
+                               + (f" ({edition} edition)" if edition else ""))
+        return found
+
+    def one(board: str, edition: str | None = None) -> dict:
+        found = pick(board, edition)
+        if len(found) != 1:
+            raise ReleaseError(f"{len(found)} images of board {board}, expected one")
+        return found[0]
+
+    def header(i: dict) -> dict:
+        return {"chip": i["chip"], "flash_mode": i["flash"]["mode"], "flash_size": i["flash"]["size"],
+                "flash_freq": i["flash"]["freq"]}
+
+    def gateway(i: dict) -> dict:
+        return {"id": i["id"], "firmware": i["firmware"], "crate": i["crate"], "features": i["features"],
+                "title": i["title"], "radio": i["radio"]}
+
+    # The Thread BR board's: the full images before the developer edition, 8 MB before 4 MB, quad before octal
+    # (BOARDS: LAYOUTS × PSRAM_VARIANTS).
+    s3 = sorted(pick("thread-br"), key=lambda i: (i["edition"] == "devtools", -int(i["flash"]["size"][:-2]),
+                                                   i["psram"] == "octal"))
+    boards = []
+    for i in s3:
+        b = {"id": i["id"], "title": i["title"], "flash_size": i["flash"]["size"], "layout": i["layout"],
+             "csv": i["csv"], "app_partition": i["app_partition"], "max_app": i["max_app"], "target": i["target_dir"],
+             "features": i["features"], "note": i["note"]}
+        if i["edition"] != "full":
+            b["edition"] = i["edition"]
+        if i["requires_feature"]:
+            b["requires_feature"] = i["requires_feature"]
+        for k in ("size_group", "size_group_title"):
+            if i["flasher"][k]:
+                b[k] = i["flasher"][k]
+        b["psram"] = i["psram"]
+        b["match"] = {"embedded_psram_mb": i["flasher"]["embedded_psram_mb"]}
+        boards.append(b)
+    dongle = one("dongle-m", "full")
+    # The lite images: the one whose files the other ships first.
+    lite = sorted(pick("hmg01-plus"), key=lambda i: i["shares"] is not None)
+    zbbp, gw90 = one("zbbridge-pro"), one("avatto-gw90")
+    pr2, pr2m = one("sonoff-zbbridge-pr2", "full"), one("sonoff-zbbridge-pr2", "matter")
+    pr2_spec = {"id": pr2["id"], "firmware": pr2["firmware"], "layout": pr2["layout"], "csv": pr2["csv"],
+                "psram": pr2["psram"], "features": pr2["features"], "title": pr2["title"], "radio": pr2["radio"]}
+    return {
+        "BOARDS": boards,
+        "CONNECT": s3[0]["connect"],
+        "CONNECT_STEPS": s3[0]["connect_steps"],
+        "SAFEBOOT_TARGET": s3[0]["updater"]["target_dir"],
+        "DONGLE": {"id": dongle["id"], "title": dongle["title"], "csv": dongle["csv"],
+                   "app_partition": dongle["app_partition"], "flash_size": dongle["flash"]["size"],
+                   "flash_freq": dongle["flash"]["freq"], "min_rev_full": dongle["min_rev_full"],
+                   "layout": dongle["layout"], "psram": dongle["psram"], "features": dongle["features"],
+                   "hardware_status": dongle["hardware_status"], "note": dongle["note"], "connect": dongle["connect"]},
+        "LITE": [gateway(i) for i in lite],
+        "LITE_TARGET": lite[0]["target_dir"],
+        "LITE_CSV": lite[0]["csv"],
+        "LITE_APP_PARTITION": lite[0]["app_partition"],
+        "LITE_HEADER": header(lite[0]),
+        "LITE_HARDWARE_STATUS": lite[0]["hardware_status"],
+        "ZBBP": gateway(zbbp),
+        "ZBBP_TARGET": zbbp["target_dir"],
+        "ZBBP_SAFEBOOT_TARGET": zbbp["updater"]["target_dir"],
+        "ZBBP_MIN_REV_FULL": zbbp["min_rev_full"],
+        "ZBBP_HARDWARE_STATUS": zbbp["hardware_status"],
+        "GW90": gateway(gw90),
+        "GW90_TARGET": gw90["target_dir"],
+        "GW90_SAFEBOOT_TARGET": gw90["updater"]["target_dir"],
+        "GW90_CSV": gw90["csv"],
+        "GW90_APP_PARTITION": gw90["app_partition"],
+        "GW90_HEADER": header(gw90),
+        "GW90_HARDWARE_STATUS": gw90["hardware_status"],
+        "PR2": pr2_spec,
+        "PR2_TARGET": pr2["target_dir"],
+        "PR2_SAFEBOOT_TARGET": pr2["updater"]["target_dir"],
+        "PR2_CSV": pr2["csv"],
+        "PR2_APP_PARTITION": pr2["app_partition"],
+        "PR2_HEADER": header(pr2),
+        "PR2_HARDWARE_STATUS": pr2["hardware_status"],
+        "PR2_MATTER": {**pr2_spec, "id": pr2m["id"], "firmware": pr2m["firmware"], "edition": pr2m["edition"],
+                       "features": pr2m["features"], "title": pr2m["title"]},
+        "PR2_MATTER_TARGET": pr2m["target_dir"],
+        "PR2_MATTER_HARDWARE_STATUS": pr2m["hardware_status"],
+    }
+
+
+def load_images(path: Path = IMAGES_JSON) -> list[dict]:
+    data = json.loads(path.read_text())
+    if data.get("schema") != 1:
+        raise ReleaseError(f"{path}: schema {data.get('schema')!r}, this tool reads 1")
+    return data["images"]
+
+
+def table_differences(tables: dict) -> list[str]:
+    """Where `tables` (tables_from_images) differ from this tool's own."""
+    return [f"{name}: images.json {tables[name]!r}, this tool {globals()[name]!r}"
+            for name in TABLES if tables[name] != globals()[name]]
+
+
+def use_tables(mode: str, path: Path = IMAGES_JSON) -> None:
+    """`--tables`: `builtin` keeps the tables above; `check` fails where images.json differs from them; `images`
+    replaces them with images.json's."""
+    if mode == "builtin":
+        return
+    tables = tables_from_images(load_images(path))
+    if mode == "check":
+        diff = table_differences(tables)
+        if diff:
+            raise ReleaseError("boards/generated/images.json differs from this tool's tables:\n  " + "\n  ".join(diff))
+    elif mode == "images":
+        globals().update(tables)
+    else:
+        raise ReleaseError(f"--tables {mode}: builtin, check or images")
+
+
 def main() -> None:
+    # Before the parser: its defaults name the tables' target dirs.
+    early = argparse.ArgumentParser(add_help=False)
+    early.add_argument("--tables", choices=["builtin", "check", "images"], default="builtin")
+    try:
+        use_tables(early.parse_known_args()[0].tables)
+    except (ReleaseError, OSError, ValueError, KeyError) as error:
+        sys.exit(f"release-images: --tables: {error}")
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--tables", choices=["builtin", "check", "images"], default="builtin",
+                        help="the release tables: this tool's (builtin, the default), this tool's after a check "
+                        "that boards/generated/images.json says the same (check), or images.json's (images)")
     parser.add_argument("--list-elfs", action="store_true",
                         help="print `chip path` of every hub ELF the selected boards release, then exit")
     parser.add_argument("--version")

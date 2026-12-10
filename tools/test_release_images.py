@@ -621,6 +621,56 @@ class ImagesJsonTests(unittest.TestCase):
                 self.assertEqual(parts[u["partition"]], (u["offset"], u["max_app"]))
 
 
+class TablesTests(unittest.TestCase):
+    """--tables (RFC 0001 PR 6): the release tables from boards/generated/images.json."""
+
+    def setUp(self):
+        self.saved = {name: getattr(release_images, name) for name in release_images.TABLES}
+        self.addCleanup(lambda: [setattr(release_images, k, v) for k, v in self.saved.items()])
+
+    def test_images_json_gives_exactly_this_tools_tables(self):
+        tables = release_images.tables_from_images(release_images.load_images())
+        self.assertEqual(set(tables), set(release_images.TABLES))
+        for name in release_images.TABLES:
+            with self.subTest(table=name):
+                self.assertEqual(tables[name], getattr(release_images, name))
+        # In order too: the manifest lists the boards in BOARDS' order.
+        self.assertEqual([b["id"] for b in tables["BOARDS"]], [b["id"] for b in release_images.BOARDS])
+        self.assertEqual(release_images.table_differences(tables), [])
+
+    def test_check_names_every_difference_and_images_replaces_the_tables(self):
+        images = release_images.load_images()
+        changed = [dict(i, title=i["title"] + "!") if i["id"] == "avatto-gw90" else i for i in images]
+        changed = [dict(i, target_dir="target-x") if i["id"] == "zbbridge-pro" else i for i in changed]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, "images.json")
+            path.write_text(json.dumps({"schema": 1, "images": changed}))
+            with self.assertRaises(release_images.ReleaseError) as caught:
+                release_images.use_tables("check", path)
+            self.assertIn("GW90:", str(caught.exception))
+            self.assertIn("ZBBP_TARGET:", str(caught.exception))
+            self.assertEqual(release_images.GW90, self.saved["GW90"])
+            release_images.use_tables("images", path)
+            self.assertTrue(release_images.GW90["title"].endswith("!"))
+            self.assertEqual(release_images.ZBBP_TARGET, "target-x")
+            path.write_text(json.dumps({"schema": 2, "images": images}))
+            with self.assertRaises(release_images.ReleaseError):
+                release_images.use_tables("images", path)
+            # An image the tables need is missing.
+            path.write_text(json.dumps({"schema": 1, "images": [i for i in images if i["board"] != "zbbridge-pro"]}))
+            with self.assertRaisesRegex(release_images.ReleaseError, "no image of board zbbridge-pro"):
+                release_images.use_tables("check", path)
+
+    def test_the_command_line_takes_the_tables_before_its_defaults(self):
+        script = release_images.ROOT / "tools/release-images.py"
+        run = lambda *a: subprocess.run([sys.executable, str(script), *a], capture_output=True, text=True)
+        outs = [run("--tables", mode, "--list-elfs", "--boards", "all", "--zbbp", "--pr2", "--pr2-matter")
+                for mode in ("builtin", "check", "images")]
+        self.assertTrue(all(o.returncode == 0 for o in outs), [o.stderr for o in outs])
+        self.assertEqual(len({o.stdout for o in outs}), 1)
+        self.assertNotEqual(run("--tables", "bogus", "--list-elfs").returncode, 0)
+
+
 class Pr2ImageTests(unittest.TestCase):
     GOOD = ('CONFIG_SPIRAM_MODE_OCT=y\nCONFIG_ESPTOOLPY_FLASHSIZE="16MB"\nCONFIG_ESP_COREDUMP_ENABLE_TO_NONE=y\n'
             "CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y\n")
