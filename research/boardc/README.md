@@ -1,7 +1,7 @@
 # boardc: RFC 0001 proof of concept
 
 Research code for [RFC 0001: declarative board definitions](../../docs/rfc/0001-declarative-board-definitions.md).
-**Not production code.** This is its own Cargo workspace (`[workspace]` in its
+**Not production code, and frozen:** `tools/boardc` and `boards/` are the maintained board compiler and registry (RFC 0001, PR 2 onwards). The PoC links hub-core as it was when the RFC was written (git rev `99fde27d`), so it keeps building as hub-core's types change. Its tests also read today's tree (build script, partition CSVs, release tables), so they may fail once those change. This is its own Cargo workspace (`[workspace]` in its
 `Cargo.toml`), not a member of the repository's workspace. No firmware build and
 no CI job uses it, and it does not change any firmware image.
 

@@ -2,8 +2,10 @@
 # a host-side board compiler over declarative board definitions. Research
 # only: its own workspace (the `[workspace]` table below), not a member of
 # the repository's workspace, built by no CI job and by no firmware build.
-# It reads hub-core (path dependency) to prove that the definitions in
-# `defs/` reproduce the shipped `hub_core::profile` values exactly.
+# It reads hub-core as it was when the RFC was written (git, 99fde27d) to
+# prove that the definitions in `defs/` reproduced the shipped
+# `hub_core::profile` values exactly. Frozen: tools/boardc and boards/ are
+# the maintained form (RFC 0001, PR 2 onwards).
 #
 #   cd research/boardc && cargo test
 #   cargo run -- list | validate | inspect <board> | gen-rust | plan <image> | schema
@@ -18,7 +20,7 @@ description = "RFC 0001 proof of concept: declarative board definitions validate
 [workspace]
 
 [dependencies]
-hub-core = { path = "../../crates/hub-core" }
+hub-core = { git = "https://github.com/faronov/zigbee-rs-hub", rev = "99fde27db0c7d1afd0376ecba0a6d27f9c5ea563" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.8"

@@ -866,12 +866,17 @@
       "additionalProperties": false
     },
     "Pta": {
+      "description": "The 4-wire PTA link between host Wi-Fi and the NCP radio: present means wired (a hardware fact); `enabled` is the firmware's decision.",
       "type": "object",
       "required": [
-        "host",
-        "state"
+        "enabled",
+        "host"
       ],
       "properties": {
+        "enabled": {
+          "description": "The firmware may drive the lines (no shipped board enables PTA yet).",
+          "type": "boolean"
+        },
         "host": {
           "$ref": "#/definitions/PtaPins"
         },
@@ -887,9 +892,6 @@
           },
           "maxItems": 4,
           "minItems": 4
-        },
-        "state": {
-          "$ref": "#/definitions/PtaState"
         }
       },
       "additionalProperties": false
@@ -925,24 +927,6 @@
         }
       },
       "additionalProperties": false
-    },
-    "PtaState": {
-      "oneOf": [
-        {
-          "description": "Declared usable (`BoardProfile::pta`); no firmware enables PTA yet.",
-          "type": "string",
-          "enum": [
-            "declared"
-          ]
-        },
-        {
-          "description": "Wired, never tried.",
-          "type": "string",
-          "enum": [
-            "untried"
-          ]
-        }
-      ]
     },
     "Pull": {
       "oneOf": [
