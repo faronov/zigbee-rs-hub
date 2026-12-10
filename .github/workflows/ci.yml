@@ -116,7 +116,7 @@ jobs:
         # The signing round trips (tools/test_sign_manifest.py) must run here, never be skipped.
         env:
           ZRH_REQUIRE_ED25519: "1"
-        run: python3 -m unittest tools/test_hub_build.py tools/test_release_images.py tools/test_release_notes.py tools/test_size_report.py tools/test_make_otadata.py tools/test_ci_retry_download.py tools/test_xtensa_install.py tools/test_sign_manifest.py tools/test_stack_check.py tools/test_check_iram_fn.py
+        run: python3 -m unittest tools/test_hub_build.py tools/test_release_images.py tools/test_release_notes.py tools/test_size_report.py tools/test_make_otadata.py tools/test_ci_retry_download.py tools/test_xtensa_install.py tools/test_sign_manifest.py tools/test_stack_check.py tools/test_check_iram_fn.py tools/test_firmware_artifact_diff.py
       - name: Compatibility passport (docs/compatibility.md up to date), release gates, version-skew and fuzz status tools
         run: python3 -m unittest tools/test_passport.py
 
