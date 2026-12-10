@@ -41,7 +41,7 @@ pub const COMMON_HELP: &str = "\
 ";
 
 /// Writes `s` to the console (stdout: the USB-Serial-JTAG driver once
-/// [`run`] installed it).
+/// [`run`] installed it on the Xtensa images; the default VFS on the S31).
 pub fn reply(s: &str) {
     use std::io::Write;
     let mut out = std::io::stdout();
@@ -75,10 +75,52 @@ fn key(line: &mut Vec<u8>, c: u8, command: &mut dyn FnMut(&[&str]) -> String) {
     }
 }
 
+/// ESP32-S31 (the only RISC-V image): reads lines for `command` for good by
+/// polling the USB-Serial-JTAG RX FIFO, without the driver and without an
+/// interrupt.
+///
+/// - **Why no driver.** Installing it (`usb_serial_jtag_driver_install`, as
+///   the Xtensa images do below) put CPU0 into an interrupt storm on the S31
+///   (ESP-IDF v6.1.1, chip revision v0.0): the interrupt watchdog reset the
+///   board on every boot, in `_interrupt_handler`, right after the console
+///   thread's `esp_intr_alloc`.
+/// - **Why not the VFS.** Without the driver, ESP-IDF v6.1.1's VFS cannot
+///   read in non-blocking mode (`usb_serial_jtag_get_read_bytes_available`
+///   only counts the driver's ring buffer, so every read returns nothing),
+///   and its blocking read busy-waits.
+/// - **What it does instead.** Like the VFS's own no-driver path
+///   (`usb_serial_jtag_ll_read_rxfifo`), it reads `EP1` while
+///   `EP1_CONF.SERIAL_OUT_EP_DATA_AVAIL` is set (ESP-IDF v6.1.1
+///   `soc/esp32s31/register/soc/usb_serial_jtag_reg.h`, base
+///   `DR_REG_USB_SERIAL_JTAG_BASE` from `reg_base.h`), sleeping 20 ms when the
+///   FIFO is empty. Output keeps going through the default VFS.
+#[cfg(all(esp_idf_esp_console_usb_serial_jtag, target_arch = "riscv32"))]
+pub fn run(banner: &str, mut command: impl FnMut(&[&str]) -> String) {
+    const USB_SERIAL_JTAG_BASE: usize = 0x2039_1000;
+    const EP1: *const u32 = USB_SERIAL_JTAG_BASE as *const u32;
+    const EP1_CONF: *const u32 = (USB_SERIAL_JTAG_BASE + 0x4) as *const u32;
+    const SERIAL_OUT_EP_DATA_AVAIL: u32 = 1 << 2;
+    reply(&format!("\r\n{banner} (`help`)\r\n> "));
+    let mut line = Vec::new();
+    loop {
+        // SAFETY: word registers of the S31's USB-Serial-JTAG block, read
+        // volatile; reading EP1 pops one received byte. This thread is the
+        // only reader (no driver is installed).
+        let byte = unsafe {
+            (EP1_CONF.read_volatile() & SERIAL_OUT_EP_DATA_AVAIL != 0)
+                .then(|| (EP1.read_volatile() & 0xff) as u8)
+        };
+        match byte {
+            Some(c) => key(&mut line, c, &mut command),
+            None => std::thread::sleep(std::time::Duration::from_millis(20)),
+        }
+    }
+}
+
 /// Installs the USB-Serial-JTAG driver (stdout and the log through it),
 /// then reads lines for `command` for good (on the calling thread). Without
 /// the driver: logs why and returns.
-#[cfg(esp_idf_esp_console_usb_serial_jtag)]
+#[cfg(all(esp_idf_esp_console_usb_serial_jtag, not(target_arch = "riscv32")))]
 pub fn run(banner: &str, mut command: impl FnMut(&[&str]) -> String) {
     use esp_idf_svc::sys;
     let mut cfg = sys::usb_serial_jtag_driver_config_t { tx_buffer_size: 1024, rx_buffer_size: 512 };
