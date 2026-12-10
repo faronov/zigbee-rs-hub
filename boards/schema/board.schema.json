@@ -104,6 +104,14 @@
         "type": "string"
       }
     },
+    "rust_const": {
+      "description": "The name of the board's `hub_core::profile` constant (default: the id in upper case, `-` as `_`).",
+      "default": null,
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "schema": {
       "description": "Schema version of this file (1).",
       "type": "integer",
