@@ -74,6 +74,7 @@ runs:
       env:
         PREFIX: ${{ steps.version.outputs.prefix }}
         DIR: ${{ steps.version.outputs.dir }}
+        CRATE: ${{ inputs.crate }}
       run: |
         tools_json=$(find "$DIR/esp-idf" -maxdepth 3 -path '*/tools/tools.json' 2>/dev/null | head -1)
         if [ -z "$tools_json" ]; then
@@ -90,6 +91,10 @@ runs:
         fi
         # Partial downloads (idf_tools.py's *.tmp) stay out.
         find "$DIR" -name '*.tmp' -type f -print -delete
+        # A crate's own entry (the S31's) leaves out the tools' download
+        # archives too (dist/: the tools are installed; idf_tools.py
+        # downloads an archive again only for a tool it must install).
+        if [ -n "$CRATE" ]; then rm -rf "$DIR/dist"; fi
         du -sh "$DIR"/*
         echo "save=true" >>"$GITHUB_OUTPUT"
     # Another firmware job of the run may have saved it meanwhile.
