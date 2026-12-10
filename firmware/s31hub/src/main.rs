@@ -28,6 +28,7 @@
 //! The NCP's state is in PSRAM's `.ext_ram.bss`, so ESP-IDF does not
 //! start without the PSRAM (sdkconfig.defaults).
 
+mod api;
 mod board;
 mod button;
 mod console;

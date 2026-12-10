@@ -9,7 +9,7 @@ use std::time::Duration;
 use log::warn;
 use zrh_espapp::{console, cpu};
 
-use crate::{flashtest, ncp, net, settings};
+use crate::{api, flashtest, ncp, net, settings};
 
 /// The console thread's stack (internal RAM): the commands' formatting and
 /// `atomics` (whose own threads have their stacks).
@@ -26,6 +26,10 @@ zrh-s31hub console:\r
   ncp restart-probe [n]\r
                        n restarts with the heaps after each step (Break,\r
                        teardown, radio new/drop, compose, the hub's resume)\r
+  api <json>           one hub API request (owner session; nothing logged),\r
+                       e.g. api {\"type\": \"network/info\"}\r
+  api-listen <secs> [topics...]\r
+                       print the API events of those topics (default all)\r
   flashtest <n> scratch [gap_ms]\r
                        n erase + program cycles of a 4 KiB sector of the\r
                        `scratch` partition, each timed, with the radio's\r
@@ -69,6 +73,8 @@ fn command(words: &[&str]) -> String {
             let n = rest.first().and_then(|s| s.parse().ok()).unwrap_or(2u32).clamp(1, 20);
             ncp::restart_probe(n)
         }
+        ["api", rest @ ..] if !rest.is_empty() => api::api(rest),
+        ["api-listen", secs, topics @ ..] => api::listen(secs, topics),
         ["ncp", "restart", rest @ ..] => {
             let n = rest.first().and_then(|s| s.parse().ok()).unwrap_or(1u32).clamp(1, 100);
             ncp::restart_test(n)
