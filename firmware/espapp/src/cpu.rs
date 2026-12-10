@@ -200,7 +200,7 @@ pub fn bench() -> String {
     s
 }
 
-#[cfg(esp_idf_spiram)]
+#[cfg(all(esp_idf_spiram, not(target_arch = "riscv32")))]
 unsafe extern "C" {
     /// ESP-IDF's plain S32C1I fetch-add (newlib; its `__atomic_*` functions
     /// use it for internal RAM only).
@@ -225,17 +225,16 @@ fn on_core(
     h
 }
 
-/// `hub atomics`: a thread on each core adds 1 to one word `N` times, with
-/// Rust's atomics and with the bare S32C1I instruction, in PSRAM and in
-/// internal RAM. Lost updates mean the add is not atomic between the cores
-/// (S32C1I on PSRAM; Rust atomics must stay exact, see `alloc.rs`). An
-/// image without PSRAM support has internal RAM only, where Rust's atomics
-/// are the S32C1I instruction itself.
+/// `hub atomics`: a thread on each core adds 1 to one word `N` times, with Rust's atomics
+/// and with the bare S32C1I instruction, in PSRAM and in internal RAM. Lost updates mean the
+/// add is not atomic between the cores (S32C1I on PSRAM; Rust atomics must stay exact, see
+/// `alloc.rs`). An image without PSRAM support has internal RAM only, where Rust's atomics
+/// are the S32C1I instruction itself; on RISC-V (the ESP32-S31) they are AMO instructions.
 pub fn atomics() -> String {
     use core::sync::atomic::{AtomicU32, Ordering};
     const N: u32 = 100_000;
     let mut s = String::new();
-    #[cfg(esp_idf_spiram)]
+    #[cfg(all(esp_idf_spiram, not(target_arch = "riscv32")))]
     let words = [
         ("Rust AtomicU32, PSRAM", sys::MALLOC_CAP_SPIRAM, false),
         ("Rust AtomicU32, internal", sys::MALLOC_CAP_INTERNAL, false),
@@ -244,6 +243,7 @@ pub fn atomics() -> String {
     ];
     #[cfg(not(esp_idf_spiram))]
     let words = [("Rust AtomicU32 (S32C1I), internal", sys::MALLOC_CAP_INTERNAL, false)];
+    #[cfg(all(esp_idf_spiram, target_arch = "riscv32"))] let words = RISCV_WORDS;
     for (label, caps, bare) in words {
         let word = unsafe { sys::heap_caps_calloc(1, 4, caps | sys::MALLOC_CAP_8BIT) } as usize;
         if word == 0 {
@@ -256,7 +256,7 @@ pub fn atomics() -> String {
                 on_core(core, move || {
                     for i in 0..N {
                         if bare {
-                            #[cfg(esp_idf_spiram)]
+                            #[cfg(all(esp_idf_spiram, not(target_arch = "riscv32")))]
                             unsafe {
                                 __atomic_s32c1i_fetch_add_4(word as *mut u32, 1, 0)
                             };
@@ -290,3 +290,12 @@ pub fn atomics() -> String {
     }
     s
 }
+
+/// The words of [`atomics`] on RISC-V (the ESP32-S31): Rust's atomics (AMO
+/// instructions), in PSRAM and in internal RAM. At the end of the file: the
+/// Xtensa images' panic locations keep their line numbers.
+#[cfg(all(esp_idf_spiram, target_arch = "riscv32"))]
+const RISCV_WORDS: [(&str, u32, bool); 2] = [
+    ("Rust AtomicU32 (AMO), PSRAM", sys::MALLOC_CAP_SPIRAM, false),
+    ("Rust AtomicU32 (AMO), internal", sys::MALLOC_CAP_INTERNAL, false),
+];

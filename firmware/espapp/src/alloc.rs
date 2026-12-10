@@ -193,9 +193,9 @@ unsafe impl GlobalAlloc for PreferPsram {
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         unsafe {
             if layout.align() <= MIN_ALIGN {
-                // Grows in place or moves within the caps it has.
-                let a = ptr as usize as u32;
-                let external = (sys::SOC_EXTRAM_DATA_LOW..sys::SOC_EXTRAM_DATA_HIGH).contains(&a);
+                let a = ptr as usize as u32; // Grows in place or moves within the caps it has.
+                #[cfg(not(target_arch = "riscv32"))] let external = (sys::SOC_EXTRAM_DATA_LOW..sys::SOC_EXTRAM_DATA_HIGH).contains(&a);
+                #[cfg(target_arch = "riscv32")] let external = (sys::SOC_EXTRAM_LOW..sys::SOC_EXTRAM_HIGH).contains(&a); // ESP32-S31: PSRAM
                 let caps =
                     if external { sys::MALLOC_CAP_SPIRAM | sys::MALLOC_CAP_8BIT } else { sys::MALLOC_CAP_DEFAULT };
                 let p = sys::heap_caps_realloc(ptr.cast(), new_size, caps).cast::<u8>();
