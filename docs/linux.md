@@ -26,7 +26,7 @@ them).
 | Radio | Chip, firmware | `radio` | `backend` | `baud`, `flow`, `reset` |
 |---|---|---|---|---|
 | SONOFF ZBDongle-E | EFR32MG21, EmberZNet 6.7+ (EZSP 8+; 7.4+, EZSP 13, verified on hardware) | `/dev/serial/by-id/usb-ITead_Sonoff_Zigbee_3.0_USB_Dongle_Plus_V2_…` | `ezsp` (or `auto`) | 115200, `xonxoff`, optional `dtr-rts` |
-| SMLIGHT SLZB-06M, SLZB-06MG24 (and other EmberZNet bridges: XZG/ZigStar, ESPHome `stream_server`) | EFR32, EmberZNet 7.4+ | `tcp://192.168.1.30:6638` (the bridge's IP address; a `.local` name: below) | `ezsp` (or `auto`) | the bridge's own rate |
+| SMLIGHT SLZB-06M, SLZB-06MG24 (and other EmberZNet bridges: XZG/ZigStar, ESPHome `stream_server`) | EFR32, EmberZNet 6.7+ (EZSP 8+; 7.4+ verified on hardware) | `tcp://192.168.1.30:6638` (the bridge's IP address; a `.local` name: below) | `ezsp` (or `auto`) | the bridge's own rate |
 | zigbee-rs NCP (EFR32MG24 boards, Silicon Labs BRD4187 through the WSTK VCOM) | ZRHP | `/dev/ttyACM0` | `zrhp` (or `auto`) | 115200, `none` |
 | zigbee-rs NCP on the nRF52840 DK (through its J-Link OB's virtual COM port) | nRF52840, ZRHP | `/dev/serial/by-id/usb-SEGGER_J-Link_<serial>-if00` | `zrhp` (or `auto`) | 1000000, `none`; `write_chunk` `auto`: 64-byte writes (below) |
 | SONOFF ZBDongle-P (and other TI sticks) | TI CC2652P/P7, CC1352P, Z-Stack 3.x.0 coordinator (ZNP) | `/dev/serial/by-id/usb-ITead_Sonoff_Zigbee_3.0_USB_Dongle_Plus_…` | `znp` (or `auto`) | 115200, `none`, `dtr-rts` recommended; **experimental** ([docs/znp-backend.md](znp-backend.md): run on one ZBDongle-P) |
@@ -39,8 +39,10 @@ configured rate: 115200 for Z-Stack); none writes anything to the radio,
 and none touches DTR or RTS (with `reset = "dtr-rts"` the radio is reset
 once before them; Z-Stack is then given the 4 s it takes to boot). The
 backend that answered is kept in `ncp.json` and asked first the next time.
-EmberZNet older than 7.4 (EZSP before 13) is refused: update the radio
-with the vendor's flasher. A Z-Stack radio is reported with its
+EmberZNet older than 6.7 (EZSP before 8, the legacy frame format) is
+refused: update the radio with the vendor's flasher. EZSP 8–12 (EmberZNet
+6.7–7.3) run from the SDK sources and the simulator, not yet verified on
+hardware (the log says so; docs/ezsp-backend.md "Versions"). A Z-Stack radio is reported with its
 `SYS_VERSION` (product, build, MT version and transport: `hub/info`
 `ncp_fw`, `hub/system` `radio.detection.identity`); the ZNP backend runs
 Z-Stack 3.x.0 only (Z-Stack 1.2 and 3.0.x of CC2530/CC2531 sticks are

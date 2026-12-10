@@ -235,8 +235,9 @@ def install_notes(m: dict) -> list[str]:
                    "hardware**: no unit has run it yet. Listed by the web flasher without an install button: the "
                    "board has no USB-serial chip, so it is installed with a 3.3 V USB-UART adapter on its debug "
                    f"pads (GPIO0 held low at power-up), as [docs/zb-gw03.md]({doc}) describes, after a backup of "
-                   "the whole flash. The radio needs EmberZNet 7.4 or newer first (CoolKit's signed image, flashed "
-                   f"through Tasmota). Radio: {b['radio']}.\n")
+                   "the whole flash. The radio needs an EmberZNet image signed for the board's bootloader first (V1.2: "
+                   "Tasmota's 6.7.8, EZSP 8; V1.4: CoolKit's 7.4.5), flashed through Tasmota. "
+                   f"Radio: {b['radio']}.\n")
         out.append(f"Full flash image (0x0, after erase-flash): `{files['full']['name']}`; or the parts: "
                    + ", ".join(f"`{f['name']}` (0x{f['offset']:X})" for f in parts) + ".")
         out.append("```\n"
