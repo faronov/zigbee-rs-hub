@@ -682,7 +682,7 @@ pub fn collect_pins(p: &hp::BoardProfile, s: &mut BTreeSet<u8>) {
 }
 
 /// The board as fitted with module variant `v`: its flash, PSRAM and layout.
-fn with_variant(b: &Board, v: &Variant) -> Board {
+pub(crate) fn with_variant(b: &Board, v: &Variant) -> Board {
     let mut x = b.clone();
     x.host.flash.size_mb = v.flash_mb;
     x.host.psram = v.psram.clone();

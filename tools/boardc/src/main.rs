@@ -136,20 +136,28 @@ fn main() -> ExitCode {
             }
         }
         ("gen", check @ ("" | "--check")) => {
-            let outputs = [
-                (PROFILES_RS, gen_profiles(&defs)),
-                (IMAGES_JSON, gen_images(&defs)),
-            ];
+            // Both generated before either is written: a failing one leaves
+            // neither half updated.
+            let outputs = match gen_profiles(&defs).and_then(|p| Ok((p, gen_images(&defs)?))) {
+                Ok((profiles, images)) => [
+                    (
+                        PROFILES_RS.to_string(),
+                        root.join("..").join(PROFILES_RS),
+                        profiles,
+                    ),
+                    (
+                        format!("boards/{IMAGES_JSON}"),
+                        root.join(IMAGES_JSON),
+                        images,
+                    ),
+                ],
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    return ExitCode::FAILURE;
+                }
+            };
             let mut stale = false;
-            for (name, text) in outputs {
-                let text = match text {
-                    Ok(t) => t,
-                    Err(e) => {
-                        eprintln!("error: {e}");
-                        return ExitCode::FAILURE;
-                    }
-                };
-                let path = root.join("..").join(name);
+            for (name, path, text) in outputs {
                 if check == "--check" {
                     if std::fs::read_to_string(&path).ok().as_deref() != Some(text.as_str()) {
                         eprintln!("error: {name} is stale: run `cargo run -q --bin boardc -- gen`");
@@ -181,13 +189,25 @@ fn main() -> ExitCode {
 /// release workflow (`.github/workflows/hub-release.yml`) runs them.
 fn print_plan(p: &ImagePlan) {
     println!(
-        "image   {} ({}-<version>): board {} (hub_core::profile::{}), {} edition",
-        p.id, p.firmware, p.board, p.profile, p.edition
+        "image   {} ({}-<version>): board {}{} (hub_core::profile::{}), {} edition",
+        p.id,
+        p.firmware,
+        p.board,
+        p.variant
+            .as_deref()
+            .map(|v| format!(", variant {v}"))
+            .unwrap_or_default(),
+        p.profile,
+        p.edition
     );
     println!(
-        "chip    {} ({}), flash {} {} {}, PSRAM {}",
+        "chip    {} ({}), {}, flash {} {} {}, PSRAM {}",
         p.chip,
         p.rust_target,
+        match p.min_rev_full {
+            0 => "any revision".to_string(),
+            r => format!("revision v{}.{} or later", r / 100, r % 100),
+        },
         p.flash.size,
         p.flash.mode,
         p.flash.freq,
@@ -198,6 +218,7 @@ fn print_plan(p: &ImagePlan) {
         p.layout, p.csv, p.app_partition, p.app_offset, p.max_app
     );
     println!("sdkconfig {}", p.sdkconfig.join(" "));
+    println!("package {} (its binary: {})", p.package, p.package);
     println!(
         "app     (export CARGO_TARGET_DIR=\"$PWD/{}\"; cd {} && cargo build --release --locked)",
         p.target_dir, p.krate

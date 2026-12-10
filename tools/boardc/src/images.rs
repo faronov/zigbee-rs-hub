@@ -6,10 +6,10 @@
 use serde::Serialize;
 
 use crate::model::*;
-use crate::{Defs, Finding, Severity, const_name};
+use crate::{Defs, Finding, Severity, const_name, with_variant};
 
-/// Where the resolved images go, relative to the repository root.
-pub const IMAGES_JSON: &str = "boards/generated/images.json";
+/// Where the resolved images go, relative to the registry (`boards/`).
+pub const IMAGES_JSON: &str = "generated/images.json";
 
 /// An image resolved against its board, host chip and layout: every fact a
 /// release tool or a build needs, none to look up elsewhere.
@@ -19,6 +19,8 @@ pub struct ImagePlan {
     pub id: String,
     pub firmware: String,
     pub board: String,
+    /// The board's module variant, if not its `host`.
+    pub variant: Option<String>,
     /// The board's `hub_core::profile` constant.
     pub profile: String,
     pub edition: &'static str,
@@ -44,8 +46,11 @@ pub struct ImagePlan {
     pub app_offset: u32,
     /// The app partition's size: the largest app image.
     pub max_app: u32,
+    pub min_rev_full: u32,
     #[serde(rename = "crate")]
     pub krate: String,
+    /// The Cargo package and binary.
+    pub package: String,
     pub target_dir: String,
     pub sdkconfig: Vec<String>,
     pub updater: Option<UpdaterPlan>,
@@ -104,10 +109,23 @@ pub fn chip_family(idf_target: &str) -> String {
 impl Defs {
     /// The image resolved against its board, host chip and layout.
     pub fn plan(&self, img: &Image) -> Result<ImagePlan, String> {
-        let b = self
+        let board = self
             .boards
             .get(&img.board)
             .ok_or_else(|| format!("unknown board {:?}", img.board))?;
+        let fitted;
+        let b = match &img.variant {
+            None => board,
+            Some(v) => {
+                let v = board
+                    .variants
+                    .iter()
+                    .find(|x| &x.id == v)
+                    .ok_or_else(|| format!("board {:?} has no variant {v:?}", board.id))?;
+                fitted = with_variant(board, v);
+                &fitted
+            }
+        };
         let chip = self
             .chips
             .get(&b.host.chip)
@@ -141,8 +159,27 @@ impl Defs {
             ));
         }
         let app = part(&img.build.app_partition, "app")?;
+        // A factory slot is the updater's (the safeboot layouts): an image
+        // on such a layout without one could never be updated.
+        let factory = layout
+            .partitions
+            .iter()
+            .find(|p| p.kind == "app" && p.subtype == "factory");
         let updater = match &img.updater {
+            None if factory.is_some() => {
+                return Err(format!(
+                    "layout {:?} has an updater slot ({:?}) but the image no updater",
+                    layout.id,
+                    factory.unwrap().name
+                ));
+            }
             None => None,
+            Some(u) if u.partition == img.build.app_partition => {
+                return Err(format!(
+                    "the app and the updater share partition {:?}",
+                    u.partition
+                ));
+            }
             Some(u) => {
                 let p = part(&u.partition, "updater")?;
                 Some(UpdaterPlan {
@@ -162,6 +199,7 @@ impl Defs {
             id: img.id.clone(),
             firmware: img.firmware.clone(),
             board: b.id.clone(),
+            variant: img.variant.clone(),
             profile: const_name(b),
             edition: edition(img.edition),
             title: img.title.clone(),
@@ -193,7 +231,13 @@ impl Defs {
             app_partition: img.build.app_partition.clone(),
             app_offset: app.offset,
             max_app: app.size,
+            min_rev_full: img.build.min_rev_full,
             krate: img.build.krate.clone(),
+            package: img
+                .build
+                .package
+                .clone()
+                .unwrap_or_else(|| img.firmware.clone()),
             target_dir: img.build.target_dir.clone(),
             sdkconfig: img.build.sdkconfig.clone(),
             updater,
@@ -243,7 +287,8 @@ impl Defs {
     }
 }
 
-/// Every image resolved, sorted by id, as JSON ([`IMAGES_JSON`]).
+/// Every image resolved, sorted by id, as JSON ([`IMAGES_JSON`] under the
+/// registry).
 /// Deterministic: the same registry gives the same bytes.
 pub fn gen_images(defs: &Defs) -> Result<String, String> {
     #[derive(Serialize)]

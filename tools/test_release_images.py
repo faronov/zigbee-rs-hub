@@ -456,6 +456,8 @@ class ImagesJsonTests(unittest.TestCase):
         self.assertEqual(i["updater"]["target_dir"], release_images.GW90_SAFEBOOT_TARGET)
         self.assertEqual(i["csv"], release_images.GW90_CSV)
         self.assertEqual(i["app_partition"], release_images.GW90_APP_PARTITION)
+        # build_gw90 reads the ELF named after the firmware; check_lite_app is called without a minimum revision.
+        self.assertEqual((i["package"], i["min_rev_full"], i["variant"]), (g["firmware"], 0, None))
         self.assertEqual(i["updater"]["partition"], release_images.SAFEBOOT_PARTITION)
         self.assertEqual({"chip": i["chip"], "flash_mode": i["flash"]["mode"], "flash_size": i["flash"]["size"],
                           "flash_freq": i["flash"]["freq"]}, release_images.GW90_HEADER)

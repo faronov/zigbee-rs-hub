@@ -530,6 +530,10 @@ pub struct Image {
     pub firmware: String,
     /// The board (`boards/boards`) the image is built for.
     pub board: String,
+    /// One of the board's module `variants` (flash, PSRAM, layout); none:
+    /// the board's `host`.
+    #[serde(default)]
+    pub variant: Option<String>,
     pub edition: Edition,
     /// The release manifest's `title`.
     pub title: String,
@@ -568,6 +572,10 @@ pub struct Build {
     /// named after the image's `firmware`.
     #[serde(rename = "crate")]
     pub krate: String,
+    /// The crate's Cargo package and binary (default: the image's
+    /// `firmware`).
+    #[serde(default)]
+    pub package: Option<String>,
     /// The Cargo target directory of the release build (another sdkconfig,
     /// another directory).
     pub target_dir: String,
@@ -577,6 +585,10 @@ pub struct Build {
     pub csv: String,
     /// The layout's partition the app is written to.
     pub app_partition: String,
+    /// The lowest chip revision the image runs on (`CONFIG_ESP32_REV_MIN`,
+    /// esptool's `min_rev_full`: 300 = v3.0); 0: any.
+    #[serde(default)]
+    pub min_rev_full: u32,
 }
 
 /// How the image's updater (`firmware/safeboot`) is built.

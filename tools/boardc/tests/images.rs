@@ -24,25 +24,77 @@ fn plans() -> Vec<ImagePlan> {
     d.images.values().map(|i| d.plan(i).unwrap()).collect()
 }
 
-/// The sdkconfig ESP-IDF starts from: the files in order, a later line
-/// overriding an earlier one; each key with the index of its last line (a
-/// Kconfig choice is the option set to `y` last).
-fn effective_sdkconfig(files: &[String]) -> BTreeMap<String, (usize, String)> {
+/// The sdkconfig ESP-IDF starts from: the files in order, each followed by
+/// its target-specific file (`<file>.<idf target>`) if there is one, a later
+/// line overriding an earlier one (`# CONFIG_X is not set` sets `n`); each
+/// key with the index of its last line (a Kconfig choice is the option set
+/// to `y` last).
+fn effective_sdkconfig(files: &[String], target: &str) -> BTreeMap<String, (usize, String)> {
     let mut out = BTreeMap::new();
     let mut n = 0;
     for f in files {
-        for line in text(f).lines() {
+        let specific = format!("{f}.{target}");
+        let texts = [
+            Some(text(f)),
+            std::fs::read_to_string(repo().join(&specific)).ok(),
+        ];
+        for line in texts.iter().flatten().flat_map(|t| t.lines()) {
             let line = line.trim();
-            if line.starts_with('#') {
-                continue;
-            }
-            if let Some((k, v)) = line.split_once('=') {
+            let kv = match line.strip_prefix("# ") {
+                Some(rest) => rest
+                    .strip_suffix(" is not set")
+                    .filter(|k| k.starts_with("CONFIG_"))
+                    .map(|k| (k, "n")),
+                None if line.starts_with('#') => None,
+                None => line.split_once('='),
+            };
+            if let Some((k, v)) = kv {
                 n += 1;
                 out.insert(k.to_string(), (n, v.to_string()));
             }
         }
     }
     out
+}
+
+#[test]
+fn the_sdkconfig_reader_follows_kconfig() {
+    let dir = std::env::temp_dir().join(format!("boardc-sdkconfig-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let rel = |n: &str| dir.join(n).to_str().unwrap().to_string();
+    std::fs::write(
+        dir.join("a"),
+        "CONFIG_SPIRAM=y\nCONFIG_X_4MB=y\n# a comment\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("a.esp32"), "CONFIG_FREQ=\"80m\"\n").unwrap();
+    std::fs::write(
+        dir.join("b"),
+        "# CONFIG_SPIRAM is not set\nCONFIG_X_16MB=y\n",
+    )
+    .unwrap();
+    // Absolute paths: repo().join() keeps them.
+    let cfg = effective_sdkconfig(&[rel("a"), rel("b")], "esp32");
+    assert_eq!(cfg["CONFIG_SPIRAM"].1, "n");
+    assert_eq!(cfg["CONFIG_FREQ"].1, "\"80m\"");
+    assert_eq!(choice(&cfg, "CONFIG_X_"), Some("16MB"));
+    let cfg = effective_sdkconfig(&[rel("a")], "esp32s3");
+    assert!(!cfg.contains_key("CONFIG_FREQ"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The `KEY=value` assignments before `tools/make-app-image.sh release <out>
+/// <elf>` on the line of `ci` that writes `out`.
+fn make_app_image(ci: &str, out: &str, elf: &str) -> Option<BTreeMap<String, String>> {
+    let tail = format!("tools/make-app-image.sh release {out} {elf}");
+    let line = ci.lines().find(|l| l.trim_end().ends_with(&tail))?;
+    let head = &line[..line.find("tools/make-app-image.sh").unwrap()];
+    Some(
+        head.split_whitespace()
+            .filter_map(|w| w.split_once('='))
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
+    )
 }
 
 /// The option of a Kconfig choice (`CONFIG_ESPTOOLPY_FLASHSIZE_`) set last.
@@ -99,7 +151,7 @@ fn every_images_sdkconfig_says_its_name_flash_and_psram() {
     for p in plans() {
         let manifest: toml::Value = text(&format!("{}/Cargo.toml", p.krate)).parse().unwrap();
         let version = manifest["package"]["version"].as_str().unwrap();
-        let cfg = effective_sdkconfig(&p.sdkconfig);
+        let cfg = effective_sdkconfig(&p.sdkconfig, &p.chip);
         assert_eq!(
             cfg.get("CONFIG_APP_PROJECT_VER").map(|(_, v)| v.as_str()),
             Some(format!("\"{}-{version}\"", p.firmware).as_str()),
@@ -126,6 +178,23 @@ fn every_images_sdkconfig_says_its_name_flash_and_psram() {
         );
         let spiram = cfg.get("CONFIG_SPIRAM").is_some_and(|(_, v)| v == "y");
         assert_eq!(spiram, p.psram.is_some(), "{}: CONFIG_SPIRAM", p.id);
+        // The S3's PSRAM mode is a choice (quad by default); the classic
+        // ESP32's PSRAM is quad only.
+        if p.chip == "esp32s3"
+            && let Some(mode) = p.psram
+        {
+            let got = choice(&cfg, "CONFIG_SPIRAM_MODE_").unwrap_or("QUAD");
+            let want = if mode == "octal" { "OCT" } else { "QUAD" };
+            assert_eq!(got, want, "{}: CONFIG_SPIRAM_MODE_", p.id);
+        }
+        // The minimum chip revision: a choice, `CONFIG_ESP32_REV_MIN_3`
+        // (v3.0, 300), `_3_1` (v3.1, 301); none set: 0.
+        let prefix = format!("CONFIG_{}_REV_MIN_", p.chip.to_uppercase());
+        let rev = choice(&cfg, &prefix).map_or(0, |r| {
+            let (major, minor) = r.split_once('_').unwrap_or((r, "0"));
+            major.parse::<u32>().unwrap() * 100 + minor.parse::<u32>().unwrap()
+        });
+        assert_eq!(rev, p.min_rev_full, "{}: {prefix}", p.id);
     }
 }
 
@@ -171,22 +240,59 @@ fn every_image_is_built_and_sized_as_the_workflows_do() {
     let release = text(".github/workflows/hub-release.yml");
     let ci = text(".github/workflows/ci.yml");
     for p in plans() {
-        let app = format!(
-            "(cd {} && CARGO_TARGET_DIR=\"$GITHUB_WORKSPACE/{}\"",
-            p.krate, p.target_dir
-        );
+        let build = format!("(cd {} && ", p.krate);
         assert!(
-            release.contains(&app),
-            "{}: hub-release.yml lacks {app:?}",
+            release.contains(&build),
+            "{}: hub-release.yml lacks {build:?}",
             p.id
         );
-        let image = format!(
-            "CHIP={} FLASH_SIZE={} FLASH_FREQ={} MAX_APP_BYTES={} tools/make-app-image.sh release target/{}-app.bin {}",
-            p.chip, p.flash.size, p.flash.freq, p.max_app, p.firmware, p.firmware
+        let target = [
+            format!("$GITHUB_WORKSPACE/{}", p.target_dir),
+            format!("${{{{ github.workspace }}}}/{}", p.target_dir),
+        ];
+        assert!(
+            target.iter().any(|t| release.contains(t)),
+            "{}: hub-release.yml never builds into {}",
+            p.id,
+            p.target_dir
         );
-        assert!(ci.contains(&image), "{}: ci.yml lacks {image:?}", p.id);
         let table = format!("tools/make-partition-table.sh {} ", p.csv);
         assert!(ci.contains(&table), "{}: ci.yml lacks {table:?}", p.id);
+        // CI's size check: the app's slot, flash header and chip revision.
+        let out = format!("target/{}-app.bin", p.firmware);
+        let env = make_app_image(&ci, &out, &p.package)
+            .unwrap_or_else(|| panic!("{}: ci.yml never makes {out}", p.id));
+        let get = |k: &str| env.get(k).map(String::as_str);
+        assert_eq!(
+            get("MAX_APP_BYTES"),
+            Some(p.max_app.to_string().as_str()),
+            "{}: app MAX_APP_BYTES",
+            p.id
+        );
+        assert_eq!(
+            get("FLASH_SIZE").unwrap_or("4MB"),
+            p.flash.size,
+            "{}: app FLASH_SIZE",
+            p.id
+        );
+        assert_eq!(
+            get("CHIP").unwrap_or("esp32s3"),
+            p.chip,
+            "{}: app CHIP",
+            p.id
+        );
+        assert_eq!(
+            get("FLASH_FREQ").unwrap_or("80m"),
+            p.flash.freq,
+            "{}: app FLASH_FREQ",
+            p.id
+        );
+        assert_eq!(
+            get("MIN_REV_FULL").unwrap_or("0"),
+            p.min_rev_full.to_string(),
+            "{}: app MIN_REV_FULL",
+            p.id
+        );
         if let Some(u) = &p.updater {
             let layout = format!("tools/build-hub-firmware.sh --layout {} --locked", u.build);
             assert!(
@@ -194,11 +300,39 @@ fn every_image_is_built_and_sized_as_the_workflows_do() {
                 "{}: hub-release.yml lacks {layout:?}",
                 p.id
             );
-            let image = format!(
-                "TARGET_DIR={} CHIP={} FLASH_SIZE={} FLASH_FREQ={} MAX_APP_BYTES={} tools/make-app-image.sh release",
-                u.target_dir, p.chip, p.flash.size, p.flash.freq, u.max_app
+            let line = ci
+                .lines()
+                .find(|l| {
+                    l.contains(&format!("TARGET_DIR={} ", u.target_dir))
+                        && l.trim_end().ends_with(" zrh-safeboot")
+                })
+                .unwrap_or_else(|| {
+                    panic!(
+                        "{}: ci.yml never sizes the updater in {}",
+                        p.id, u.target_dir
+                    )
+                });
+            let out = line.split_whitespace().rev().nth(1).unwrap();
+            let env = make_app_image(&ci, out, "zrh-safeboot").unwrap();
+            let get = |k: &str| env.get(k).map(String::as_str);
+            assert_eq!(
+                get("MAX_APP_BYTES"),
+                Some(u.max_app.to_string().as_str()),
+                "{}: updater MAX_APP_BYTES",
+                p.id
             );
-            assert!(ci.contains(&image), "{}: ci.yml lacks {image:?}", p.id);
+            assert_eq!(
+                get("FLASH_SIZE").unwrap_or("4MB"),
+                p.flash.size,
+                "{}: updater FLASH_SIZE",
+                p.id
+            );
+            assert_eq!(
+                get("CHIP").unwrap_or("esp32s3"),
+                p.chip,
+                "{}: updater CHIP",
+                p.id
+            );
         }
     }
 }

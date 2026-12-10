@@ -41,14 +41,14 @@ CI runs `validate`, `schema --check`, `gen --check` and the compiler's tests.
 
 ## Status
 
-The firmware does not read these files yet. `hub_core::profile` still holds the shipped constants. `tools/boardc/tests/equality.rs` checks that the registry and the shipped data agree:
+No firmware reads these files, at build time or at runtime: `boardc gen` writes what the firmware uses from them, and the generated files are committed. `tools/boardc/tests/equality.rs` checks that the registry and the shipped data agree:
 - every board lowers to exactly its `hub_core::profile` constant;
 - the chip files hold `HostChip`'s facts;
 - the layouts are the tree's partition CSVs and hub-core's layout constants.
 
 `hub_core::profile`'s constants are generated from the board files (`crates/hub-core/src/generated/profiles.rs`).
 
-The images (only the AVATTO GW90-TI's so far) are not read by the release tools yet: `tools/release-images.py` keeps its tables. `tools/boardc/tests/images.rs` checks each image against its crate (package, binary, sdkconfig list, profile), its effective sdkconfig (app version, flash size, mode and frequency, PSRAM), `tools/build-hub-firmware.sh` (the updater) and the workflows (target dirs, slot sizes); `tools/test_release_images.py` checks `generated/images.json` against `release-images.py`'s tables and manifest entry.
+The images (only the AVATTO GW90-TI's so far) are not read by the release tools yet: `tools/release-images.py` keeps its tables. `tools/boardc/tests/images.rs` checks each image against its crate (package, binary, sdkconfig list, profile), its effective sdkconfig (app version, flash size, mode and frequency, PSRAM and its mode, minimum chip revision), `tools/build-hub-firmware.sh` (the updater) and the workflows (target dirs, slot sizes); `tools/test_release_images.py` checks `generated/images.json` against `release-images.py`'s tables and manifest entry.
 
 When you change a profile, a partition CSV, a board or image file, or a release table, change its counterpart in the same PR. RFC 0001 §17 lists the next steps.
 

@@ -6,6 +6,7 @@
       "id": "avatto-gw90",
       "firmware": "zrh-gw90",
       "board": "avatto-gw90",
+      "variant": null,
       "profile": "AVATTO_GW90",
       "edition": "lite",
       "title": "AVATTO GW90-TI (16 MB ESP32, CC2652P, PoE Ethernet): zigbee-rs hub on Z-Stack 3.x.0 (untested on hardware)",
@@ -34,7 +35,9 @@
       "app_partition": "app",
       "app_offset": 2097152,
       "max_app": 6291456,
+      "min_rev_full": 0,
       "crate": "firmware/gw90",
+      "package": "zrh-gw90",
       "target_dir": "target-gw90",
       "sdkconfig": [
         "firmware/gateway/sdkconfig.defaults",

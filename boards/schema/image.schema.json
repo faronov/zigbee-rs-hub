@@ -81,6 +81,14 @@
       "description": "The web flasher erases the whole flash before it writes the image.",
       "type": "boolean"
     },
+    "variant": {
+      "description": "One of the board's module `variants` (flash, PSRAM, layout); none: the board's `host`.",
+      "default": null,
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "web_install": {
       "description": "Installable through the web flasher.",
       "type": "boolean"
@@ -110,6 +118,21 @@
         "csv": {
           "description": "The partition table's CSV: one of the layout's `csv`.",
           "type": "string"
+        },
+        "min_rev_full": {
+          "description": "The lowest chip revision the image runs on (`CONFIG_ESP32_REV_MIN`, esptool's `min_rev_full`: 300 = v3.0); 0: any.",
+          "default": 0,
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        },
+        "package": {
+          "description": "The crate's Cargo package and binary (default: the image's `firmware`).",
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "sdkconfig": {
           "description": "The crate's `esp_idf_sdkconfig_defaults`, in order.",
