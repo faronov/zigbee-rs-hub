@@ -1,4 +1,5 @@
 import importlib.util
+import json
 from pathlib import Path
 import unittest
 
@@ -45,6 +46,17 @@ MANIFEST = {
                    "otadata_ota1": entry("zrh-donglem-0.3.0-otadata-ota1.bin", 0x5D000)}},
     ],
 }
+
+
+class BoardIdTests(unittest.TestCase):
+    def test_the_board_ids_it_writes_notes_for_are_the_registrys_images(self):
+        """The release ids are the images' (boards/images, RFC 0001): a renamed image must not drop its notes."""
+        data = json.loads((Path(__file__).resolve().parent.parent / "boards/generated/images.json").read_text())
+        ids = {i["id"] for i in data["images"]}
+        for name in ("ZBBP_ID", "GW90_ID", "GW03_ID", "PR2_ID", "PR2_MATTER_ID"):
+            self.assertIn(getattr(release_notes, name), ids, name)
+        self.assertLessEqual(set(release_notes.HMG01_IDS), ids)
+        self.assertLessEqual({"sonoff-dongle-max", "sonoff-dongle-max-devtools"}, ids)
 
 
 class ChangelogTests(unittest.TestCase):

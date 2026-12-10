@@ -172,6 +172,30 @@ NOW = datetime.datetime(2026, 12, 4, tzinfo=datetime.timezone.utc)
 RUN = {"id": 7, "event": "schedule", "created_at": "2026-12-03T02:17:00Z", "html_url": "u", "head_sha": "s"}
 
 
+class BoardsFromSource(unittest.TestCase):
+    """passport.boards_from_source: the registry's images (RFC 0001), in the release manifest's order."""
+
+    def test_every_image_in_the_release_order_with_its_registry_values(self):
+        ri = passport.release_images()
+        images = {i["id"]: i for i in ri.load_images()}
+        boards = passport.boards_from_source()
+        ids = [b["id"] for b in boards]
+        # The manifest's order: the S3 images in BOARDS' order first, then by RELEASE_ORDER.
+        self.assertEqual(ids[:len(ri.s3_boards())], [b["id"] for b in ri.s3_boards()])
+        self.assertEqual([passport.RELEASE_ORDER.index(images[i]["board"]) for i in ids],
+                         sorted(passport.RELEASE_ORDER.index(images[i]["board"]) for i in ids))
+        self.assertEqual(ids[-2:], [ri.PR2["id"], ri.PR2_MATTER["id"]])
+        for b in boards:
+            i = images[b["id"]]
+            self.assertEqual((b["layout"], b["flash_size"], b["psram"], b["web_install"], b["usb_erase"]),
+                             (i["layout"], i["flash"]["size"], i["psram"], i["web_install"], i["usb_erase"]))
+            self.assertEqual(b["updater"], "safeboot" if i["updater"] else "app")
+        # Every image but a developer edition whose crate lacks its feature.
+        skipped = {i for i, x in images.items() if x["requires_feature"]
+                   and not ri.has_feature(f"{x['crate']}/Cargo.toml", x["requires_feature"])}
+        self.assertEqual(set(ids), set(images) - skipped)
+
+
 class ReleaseGates(unittest.TestCase):
     def fuzz(self, status=None, runs=(RUN,), artifacts=None):
         responses = {"repos/r/actions/workflows/": {"workflow_runs": list(runs)}}
