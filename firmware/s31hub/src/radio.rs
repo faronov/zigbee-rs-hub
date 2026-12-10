@@ -1,20 +1,17 @@
-//! The Zigbee radio of this image: **absent** (step H0). The ESP32-S31 has
-//! an IEEE 802.15.4 radio; the zigbee-rs NCP running in process on it is a
-//! later step of the hosted S31 track. Until then the hub runs its
-//! application (web UI, API, catalog, registry) on a coordinator that
-//! says so instead of pretending:
+//! The fallback when the in-process NCP did not start ([`crate::ncp`]:
+//! the radio, its RNG test, `zbnv` or the composition failed): the hub runs
+//! its application (web UI, API, catalog, registry) on a coordinator that
+//! says so instead of pretending, with the NCP's error as the reason:
 //!
 //! - its session is `stopped` (`network/info` `session`), no NCP, no
 //!   network, permit join 0;
 //! - every request to it and every network administration request
-//!   (form, scans, backup, restore, ...) fails `unsupported` with
-//!   [`WHY`];
-//! - `hub/system` `ncp` and `radio` say `absent` with the reason.
+//!   (form, scans, backup, restore, ...) fails `unsupported` with the
+//!   reason;
+//! - `hub/system` `radio` says `error` with the reason ([`crate::ncp`]).
 //!
 //! `hub_app::Backend` names a backend kind (ZRHP, EZSP, ZNP) and has no
-//! "none": it is ZRHP here, the protocol the in-process NCP is planned to
-//! speak; nothing of ZRHP is linked (no `hub-ncp`, hub-app without its
-//! backend features).
+//! "none": it is ZRHP here, the in-process NCP's protocol.
 
 use std::io;
 use std::sync::{Arc, Mutex};
@@ -29,25 +26,12 @@ use hub_coord::{
 use hub_store::{JournalStats, Kv, KvStore, Store};
 use serde_json::{Value as J, json};
 
-/// Why nothing reaches a radio.
-pub const WHY: &str =
-    "no Zigbee radio in this image: the ESP32-S31 hub's in-process NCP is a later step (docs/esp32-s31.md)";
-
-/// `hub/system` `radio`.
-pub fn status_json() -> J {
-    json!({"state": "absent", "reason": WHY})
-}
-
-fn refused() -> CoordError {
-    CoordError::described(CoordError::Unsupported, WHY)
-}
-
-/// The coordinator without a radio.
-struct Absent;
+/// The coordinator without a radio, and why.
+struct Absent(&'static str);
 
 impl Coordinator for Absent {
     fn submit(&mut self, _req: Request, _deadline: Option<Duration>) -> Result<RequestId, CoordError> {
-        Err(refused())
+        Err(refused(self.0))
     }
 
     fn cancel(&mut self, _id: RequestId) {}
@@ -66,34 +50,38 @@ impl Coordinator for Absent {
     }
 }
 
+fn refused(why: &'static str) -> CoordError {
+    CoordError::described(CoordError::Unsupported, why)
+}
+
 /// Network administration without a radio: every request refused (the
 /// trait's defaults are `Unsupported`; these say why).
-struct NoAdmin;
+struct NoAdmin(&'static str);
 
 impl NetworkAdmin for NoAdmin {
     fn form(&self, _p: hub_coord::FormParams) -> Result<hub_coord::NetworkParams, CoordError> {
-        Err(refused())
+        Err(refused(self.0))
     }
     fn leave_reset(&self, _announce: bool) -> Result<(), CoordError> {
-        Err(refused())
+        Err(refused(self.0))
     }
     fn energy_scan(&self, _mask: u32, _exp: u8) -> Result<Vec<hub_coord::EnergyChannel>, CoordError> {
-        Err(refused())
+        Err(refused(self.0))
     }
     fn active_scan(&self, _mask: u32, _exp: u8) -> Result<Vec<hub_coord::Beacon>, CoordError> {
-        Err(refused())
+        Err(refused(self.0))
     }
     fn change_channel(&self, _ch: u8) -> Result<hub_coord::ChannelChange, CoordError> {
-        Err(refused())
+        Err(refused(self.0))
     }
     fn set_tx_power(&self, _dbm: i8) -> Result<i8, CoordError> {
-        Err(refused())
+        Err(refused(self.0))
     }
 }
 
 /// The hub's records (registry, user definitions) in the `hubdata`
 /// journal, of no network: untagged, never adopted.
-struct NoRadioRecords(Mutex<Store>);
+struct NoRadioRecords(Mutex<Store>, &'static str);
 
 impl KvStore for NoRadioRecords {
     fn with_kv(&self, f: &mut dyn FnMut(&mut dyn Kv)) {
@@ -109,10 +97,10 @@ impl Records for NoRadioRecords {
         RegistryState::Untagged
     }
     fn adopt(&self, _now: Report<'_>) -> io::Result<RegistryState> {
-        Err(io::Error::other(WHY))
+        Err(io::Error::other(self.1))
     }
     fn clear(&self, _now: Report<'_>) -> io::Result<usize> {
-        Err(io::Error::other(WHY))
+        Err(io::Error::other(self.1))
     }
     fn may_form(&self) -> bool {
         false
@@ -121,7 +109,7 @@ impl Records for NoRadioRecords {
         false
     }
     fn adopt_refused(&self) -> Option<&'static str> {
-        Some(WHY)
+        Some(self.1)
     }
     fn system(&self, _st: &CoordStatus) -> (J, J) {
         let s = self.0.stats();
@@ -132,15 +120,18 @@ impl Records for NoRadioRecords {
             "capacity_bytes": s.capacity_bytes,
             "refused": s.refused,
         });
-        (store, json!({"state": "absent", "reason": WHY}))
+        (store, json!({"state": "absent", "reason": self.1}))
     }
 }
 
-/// The backend of this image: the absent radio over the hub's `store`.
-pub fn backend(store: Store) -> Backend {
-    let coordinator: StartCoordinator = Box::new(|_cfg, _events| {
-        let admin: Arc<dyn NetworkAdmin> = Arc::new(NoAdmin);
-        (Box::new(Absent) as Box<dyn Coordinator>, admin)
+/// The fallback backend over the hub's `store`: no radio, because `why`.
+pub fn backend(store: Store, why: String) -> Backend {
+    // Once per boot (the hub's backend lives for the boot).
+    let why: &'static str =
+        Box::leak(format!("no Zigbee radio: the in-process NCP did not start: {why}").into_boxed_str());
+    let coordinator: StartCoordinator = Box::new(move |_cfg, _events| {
+        let admin: Arc<dyn NetworkAdmin> = Arc::new(NoAdmin(why));
+        (Box::new(Absent(why)) as Box<dyn Coordinator>, admin)
     });
-    Backend { coordinator, kv: Arc::new(NoRadioRecords(Mutex::new(store))), radio: None, kind: BackendKind::Zrhp }
+    Backend { coordinator, kv: Arc::new(NoRadioRecords(Mutex::new(store), why)), radio: None, kind: BackendKind::Zrhp }
 }

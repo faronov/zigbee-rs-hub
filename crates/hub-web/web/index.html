@@ -725,10 +725,12 @@ function renderEnt(e){const o=document.getElementById("e-"+e.uid),n=document.get
  if(n){const x=netLine(e.device);if(x.textContent!=n.textContent)n.replaceWith(x)}}
 setInterval(()=>{if(authed)for(const id in devs){const c=document.getElementById("d-"+id);if(c&&!c.contains(document.activeElement))renderDev(id)}},30000);
 // ── Views: map and settings (API 1.2, device-support 14.6) ──
+// `diagnostics`: listed once the NCP session has been up (before it, only
+// what works without the NCP: the radio's firmware update, the platform's).
 const has=f=>(hub.maintenance||[]).includes(f);
 onTab.map=()=>{if(!authed)return;if(!mapData)call("network/topology",{refresh:false}).then(drawMap).catch(()=>{});if(rtOn())rtGet()};
 onTab.settings=()=>{if(authed){renderSNet();loadTime();loadMqtt();loadMatter();loadRep();for(const k of["energy_scan","active_scan"])if(has(k)&&!(k=="energy_scan"?Object.keys(esAgg).length:asNets))call("network/job/result",{kind:k}).then(jobRes).catch(()=>{})}};
-function gate(){$("#esno").classList.toggle("hide",!hub.maintenance||has("energy_scan"));for(const e of document.querySelectorAll("[class*=f-]")){const f=[...e.classList].find(c=>c.startsWith("f-"));if(f)e.classList.toggle("hide",!has(f.slice(2)))}}
+function gate(){$("#esno").classList.toggle("hide",!has("diagnostics")||has("energy_scan"));for(const e of document.querySelectorAll("[class*=f-]")){const f=[...e.classList].find(c=>c.startsWith("f-"));if(f)e.classList.toggle("hide",!has(f.slice(2)))}}
 const kv=(box,rows)=>{box.textContent="";for(const[k,v]of rows)if(v!=null&&v!==""&&v!==false)box.append(el("dt",{},k),el("dd",{},String(v)))};
 const dur=s=>s<3600?Math.round(s/60)+" min":s<86400?(s/3600).toFixed(1)+" h":(s/86400).toFixed(1)+" d";
 const busy=(b,p)=>{b.disabled=true;return p.finally(()=>b.disabled=false)};

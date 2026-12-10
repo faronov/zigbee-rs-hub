@@ -1,18 +1,22 @@
 //! zigbee-rs-hub on the ESP32-S31 (Espressif ESP32-S31-Function-CoreBoard-1),
-//! step H0 of the hosted S31 track (docs/esp32-s31.md): the hub
-//! application on ESP-IDF v6.1.1 **without a Zigbee radio** (the radio is
-//! reported absent, [`radio`]), gigabit Ethernet first, the Wi-Fi station
-//! optional. Bring-up: it boots on the board (docs/esp32-s31.md, hardware
-//! gates); the Ethernet link and the web UI have not run yet.
+//! step H4 of the hosted S31 track (docs/esp32-s31.md): the hub
+//! application on ESP-IDF v6.1.1 with the **zigbee-rs ZRHP NCP in process**
+//! on the S31's own 802.15.4 radio ([`ncp`]: core 1, its state in PSRAM,
+//! its journals in `zbnv`), connected to the hub's normal ZRHP host through
+//! an in-memory pipe; gigabit Ethernet first, the Wi-Fi station optional.
+//! Bring-up: H0 boots on the board; H4 is built, not run (docs/esp32-s31.md,
+//! hardware gates).
 //!
 //! Boot order ([`main`]):
 //!
 //! 1. the Rust heap in PSRAM, the panic recorders, the logger with the log
 //!    ring, NVS settings, a boot report (chip, memory, partitions);
 //! 2. the hub ([`start_hub`] on a thread of its own, joined): the
-//!    application on the absent radio, its data in the `hubdata` journal
-//!    ([`hubdata`]), the catalog there too, the API token from an entropy
-//!    source ([`entropy`]);
+//!    in-process NCP started and waited for ([`ncp::start`]), then the
+//!    application on the ZRHP backend over it (or, when the NCP did not
+//!    start, on the absent-radio stub with the reason, [`radio`]), its
+//!    data in the `hubdata` journal ([`hubdata`]), the catalog there too,
+//!    the API token from an entropy source ([`entropy`]);
 //! 3. the console on the USB-Serial-JTAG port ([`console`]: `token`,
 //!    `link confirm`, …);
 //! 4. the network on the main task for the rest of the boot ([`net`]):
@@ -21,15 +25,18 @@
 //!    at the first address, and the BOOT button ([`button`]: held 3–10 s,
 //!    the link button that gives a waiting client the API token).
 //!
-//! An image built for PSRAM that finds none does not start the hub (its
-//! page says why), as every PSRAM image.
+//! The NCP's state is in PSRAM's `.ext_ram.bss`, so ESP-IDF does not
+//! start without the PSRAM (sdkconfig.defaults).
 
+mod api;
 mod board;
 mod button;
 mod console;
 mod entropy;
 mod eth;
+mod flashtest;
 mod hubdata;
+mod ncp;
 mod net;
 mod platform;
 mod radio;
@@ -138,7 +145,7 @@ fn boot_report() {
         psram / 1024,
         board::host::PSRAM_MB
     );
-    for label in [c"zbnv", c"hubdata", c"coredump", c"otadata"] {
+    for label in [c"zbnv", c"hubdata", c"coredump", c"otadata", c"scratch"] {
         match zrh_espapp::flash::partition(label) {
             Some(p) => {
                 let p = unsafe { &*p };
@@ -177,11 +184,44 @@ fn token() -> String {
     })
 }
 
-/// Starts the application on the absent radio (the start thread).
+/// The hub's backend: its ZRHP host on the in-process NCP, or (the NCP did
+/// not start) the absent-radio stub with the reason.
+fn backend(store: hub_store::Store) -> hub_app::Backend {
+    let (rx, tx) = match ncp::start() {
+        Ok(ends) => ends,
+        Err(why) => {
+            error!("hub: no Zigbee radio: {why}");
+            return radio::backend(store, why);
+        }
+    };
+    let r = zrh_espapp::resources::get();
+    let mut cfg = hub_ncp::lifecycle::HubConfig::default();
+    cfg.driver.host_name = format!("zigbee-rs-hub {}", env!("CARGO_PKG_VERSION"));
+    // The pipe has no line: one entry, never switched.
+    cfg.driver.lines = vec![hub_ncp::transport::Line::BR_DEFAULT];
+    if let Some(stack) = r.zrhp_driver_stack {
+        cfg.driver.stack_size = stack;
+    }
+    if let Some(stack) = r.zrhp_lifecycle_stack {
+        cfg.lifecycle_stack = stack;
+    }
+    let rng: hub_ncp::Rng = Arc::new(entropy::fill);
+    let control: Box<dyn hub_ncp::transport::NcpControl> = Box::new(ncp::Control);
+    let hub = cpu::named(c"zrhp", || hub_ncp::Hub::start(cfg, rx, tx, Some(control), store, rng));
+    ncp::set_hub(hub.clone());
+    let mut backend = hub_app::Backend::zrhp(hub);
+    // No PTA: Wi-Fi and 802.15.4 share the S31's RF under ESP-IDF's own
+    // coexistence (sdkconfig.defaults), not the NCP's `coex_enable`.
+    backend.radio = None;
+    backend
+}
+
+/// Starts the application on the in-process NCP (the start thread).
 #[inline(never)]
 fn start_hub() {
     let api_token = token();
     let store = hubdata::open_store();
+    let backend = backend(store);
     let r = zrh_espapp::resources::get();
     let mut cfg = AppConfig {
         hub_name: format!("zigbee-rs-hub {} ({})", app_version(), board::NAME),
@@ -216,9 +256,9 @@ fn start_hub() {
         }
     };
     zrh_espapp::init_lwip();
-    let app = cpu::named(c"hub-app", || App::start_backend(radio::backend(store), cfg, catalog));
+    let app = cpu::named(c"hub-app", || App::start_backend(backend, cfg, catalog));
     let _ = APP.set(app);
-    warn!("hub: application started without a Zigbee radio: {}", radio::WHY);
+    info!("hub: application started; radio: {}", ncp::summary());
 }
 
 /// The link button (`hub/link/start`): the BOOT button held 3–10 s

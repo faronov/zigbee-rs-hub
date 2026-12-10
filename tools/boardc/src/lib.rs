@@ -13,7 +13,7 @@
 pub mod images;
 pub mod model;
 
-pub use images::{IMAGES_JSON, ImagePlan, gen_images};
+pub use images::{IMAGES_JSON, ImagePlan, RESOURCES_JSON, gen_images, gen_resources};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;

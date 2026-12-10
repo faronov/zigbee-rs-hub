@@ -1807,6 +1807,64 @@ fn hub_info_changes_are_announced() {
     app.shutdown();
 }
 
+/// Before the NCP session is up (a radio firmware its backend refuses)
+/// `hub/info` `maintenance` has what works without it: the hooks' (the
+/// radio's firmware update, its way out) and the platform's, none of the
+/// NCP's. Once the session is up the list is made again with the NCP's
+/// and announced (`hub_updated`).
+#[test]
+fn hook_features_are_listed_before_the_ncp_is_ready() {
+    struct Flash;
+    impl crate::RequestHook for Flash {
+        fn prefix(&self) -> &'static str {
+            "ncp/"
+        }
+        fn feature(&self) -> Option<&'static str> {
+            Some("ncp_update")
+        }
+        fn request(&mut self, _: &str, _: &J) -> Result<J, hub_devices::hub::ApiError> {
+            Ok(json!({}))
+        }
+    }
+    // Nothing answers on the NCP's line yet.
+    let (host, ncp_end) = pipe::pair();
+    let (rx, tx) = host.split();
+    let mut hc = HubConfig::default();
+    hc.driver.lines = vec![Line::BR_DEFAULT];
+    let ncp = Ncp::start(hc, rx, tx, None, Store::volatile(), rng());
+    let mut c = cfg();
+    c.platform = Some(Arc::new(TestPlatform::default()));
+    let app = App::start(ncp.clone(), c);
+    app.add_hook(Box::new(Flash));
+    let (sid, rx) = session(&app);
+    ok(&call(&app, sid, &rx, 1, json!({"type": "subscribe", "topics": ["network"]})));
+    let maint = |id| ok(&call(&app, sid, &rx, id, json!({"type": "hub/info"})))["maintenance"].clone();
+    let m = maint(2);
+    for f in ["ncp_update", "wifi", "reboot"] {
+        assert!(m.as_array().unwrap().contains(&json!(f)), "{f} in {m}");
+    }
+    for f in ["diagnostics", "reset", "change_channel", "tx_power", "energy_scan", "backup"] {
+        assert!(!m.as_array().unwrap().contains(&json!(f)), "{f} without the NCP: {m}");
+    }
+    assert!(!app.status().session_up);
+    // The NCP answers.
+    let sim = SimNcp::start(ncp_end);
+    let ev = loop {
+        let f: J = serde_json::from_str(&rx.recv_timeout(T).unwrap()).unwrap();
+        if f["event"]["topic"] == "hub_updated" && f["event"].get("maintenance").is_some() {
+            break f["event"].clone();
+        }
+    };
+    let m = ev["maintenance"].as_array().unwrap();
+    for f in ["ncp_update", "wifi", "diagnostics", "reset", "tx_power", "energy_scan", "backup"] {
+        assert!(m.contains(&json!(f)), "{f} once the NCP is up: {ev}");
+    }
+    assert_eq!(maint(3), ev["maintenance"]);
+    app.shutdown();
+    ncp.shutdown();
+    sim.stop();
+}
+
 #[test]
 fn crash_reports_and_the_core_dump_in_chunks() {
     use base64::Engine;

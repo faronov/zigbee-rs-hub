@@ -325,6 +325,14 @@ install instructions and the list of merged pull requests. A pre-release
   on the ZB-GW03, the image for its revision (V1.2, bootloader 1.3.x:
   Tasmota's `ncp-uart-sw_6.7.8`; V1.4, 1.9.x: CoolKit's 7.4.5)
   ([docs/zb-gw03.md](docs/zb-gw03.md#the-radios-firmware-from-the-hub)).
+- **Settings › Zigbee radio firmware stayed hidden while the radio was not
+  running**, for example on a ZB-GW03 whose radio still runs EmberZNet 6.x
+  (EZSP 8), which the hub refuses: exactly when the card is needed. The
+  hub listed its maintenance features only once the radio's session was
+  up. It now lists what works without the radio from the start (the radio
+  firmware update, the hub's own firmware, storage, Wi-Fi, the remote
+  radio setting); the radio's own features follow once its session is up,
+  and the page shows them without a reload.
 - **MQTT bridge: the coordinator could be missing from `bridge/devices`**
   for a minute after the hub started, when the radio's session came up
   after the bridge had asked for the hub's information and the network's

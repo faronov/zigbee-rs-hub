@@ -18,8 +18,8 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use hub_boardc::{
-    Defs, IMAGES_JSON, ImagePlan, PROFILES_RS, Severity, collect_pins, gen_images, gen_profiles,
-    schemas,
+    Defs, IMAGES_JSON, ImagePlan, PROFILES_RS, RESOURCES_JSON, Severity, collect_pins, gen_images,
+    gen_profiles, gen_resources, schemas,
 };
 
 const USAGE: &str = "usage: cargo run -q --bin boardc -- [--defs <dir>] list | validate [--strict] | inspect <board> | plan <image> [--json] | schema [--check] | gen [--check]";
@@ -147,6 +147,11 @@ fn main() -> ExitCode {
                         format!("boards/{IMAGES_JSON}"),
                         root.join(IMAGES_JSON),
                         images,
+                    ),
+                    (
+                        format!("boards/{RESOURCES_JSON}"),
+                        root.join(RESOURCES_JSON),
+                        gen_resources(),
                     ),
                 ],
                 Err(e) => {
