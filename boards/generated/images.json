@@ -1,0 +1,62 @@
+{
+  "@generated": "by tools/boardc (`cargo run --bin boardc -- gen`) from boards/images/*.toml; do not edit",
+  "schema": 1,
+  "images": [
+    {
+      "id": "avatto-gw90",
+      "firmware": "zrh-gw90",
+      "board": "avatto-gw90",
+      "variant": null,
+      "profile": "AVATTO_GW90",
+      "edition": "lite",
+      "title": "AVATTO GW90-TI (16 MB ESP32, CC2652P, PoE Ethernet): zigbee-rs hub on Z-Stack 3.x.0 (untested on hardware)",
+      "radio": "the Z-Stack 3.x.0 ZNP coordinator the gateway ships on its CC2652P (a 20240710 build), kept as it is; the hub's radio update writes builds whose bootloader pin is DIO_15, active low",
+      "features": [
+        "lite",
+        "znp",
+        "ota-store",
+        "catalog-full"
+      ],
+      "experimental": true,
+      "hardware_status": "untested: no unit has run the hub; pins from the vendor's open firmware",
+      "web_install": true,
+      "usb_erase": true,
+      "chip": "esp32",
+      "chip_family": "ESP32",
+      "rust_target": "xtensa-esp32-espidf",
+      "flash": {
+        "size": "16MB",
+        "mode": "dio",
+        "freq": "40m"
+      },
+      "psram": null,
+      "layout": "safeboot-16mb",
+      "csv": "firmware/gw90/partitions.csv",
+      "app_partition": "app",
+      "app_offset": 2097152,
+      "max_app": 6291456,
+      "min_rev_full": 0,
+      "crate": "firmware/gw90",
+      "package": "zrh-gw90",
+      "target_dir": "target-gw90",
+      "sdkconfig": [
+        "firmware/gateway/sdkconfig.defaults",
+        "firmware/gateway/sdkconfig.no-psram",
+        "firmware/lite/sdkconfig.defaults",
+        "firmware/gw90/sdkconfig.defaults"
+      ],
+      "updater": {
+        "crate": "firmware/safeboot",
+        "build": "safeboot-gw90",
+        "features": [
+          "board-gw90"
+        ],
+        "target_dir": "target-safeboot-gw90",
+        "partition": "safeboot",
+        "offset": 65536,
+        "max_app": 2031616,
+        "suffix": "gw90"
+      }
+    }
+  ]
+}

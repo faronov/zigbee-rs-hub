@@ -1,5 +1,8 @@
 import importlib.util
+import inspect
 import io
+import re
+import json
 from pathlib import Path
 import shutil
 import subprocess
@@ -433,6 +436,52 @@ class Gw90ImageTests(unittest.TestCase):
                      "0x10000 zrh-safeboot-0.1.0-gw90.bin 0x200000 zrh-gw90-0.5.0-app.bin", "docs/avatto-gw90.md",
                      "zrh-avatto-gw90-XXXX"):
             self.assertIn(want, steps)
+
+
+class ImagesJsonTests(unittest.TestCase):
+    """boards/generated/images.json (RFC 0001's image layer, tools/boardc) against this tool's own tables: the
+    same release entries until release-images.py reads it (RFC 0001, PR 6)."""
+
+    @staticmethod
+    def images():
+        data = json.loads((release_images.ROOT / "boards/generated/images.json").read_text())
+        return {i["id"]: i for i in data["images"]}
+
+    def test_gw90_is_this_tools_gw90_table(self):
+        i = self.images()["avatto-gw90"]
+        g = release_images.GW90
+        for key in ("id", "firmware", "crate", "features", "title", "radio"):
+            self.assertEqual(i[key], g[key], key)
+        self.assertEqual(i["hardware_status"], release_images.GW90_HARDWARE_STATUS)
+        self.assertEqual(i["target_dir"], release_images.GW90_TARGET)
+        self.assertEqual(i["updater"]["target_dir"], release_images.GW90_SAFEBOOT_TARGET)
+        self.assertEqual(i["csv"], release_images.GW90_CSV)
+        self.assertEqual(i["app_partition"], release_images.GW90_APP_PARTITION)
+        # build_gw90 reads the ELF named after the firmware; check_lite_app is called without a minimum revision.
+        self.assertEqual((i["package"], i["min_rev_full"], i["variant"]), (g["firmware"], 0, None))
+        self.assertEqual(i["updater"]["partition"], release_images.SAFEBOOT_PARTITION)
+        # tools/build-hub-firmware.sh --layout safeboot-gw90 builds the updater with exactly these features.
+        script = (release_images.ROOT / "tools/build-hub-firmware.sh").read_text()
+        block = script.split(f'if [ "$layout" = {i["updater"]["build"]} ]; then\n', 1)[1].split("\nfi\n", 1)[0]
+        self.assertEqual(re.findall(r"--features (\S+)", block), [",".join(i["updater"]["features"])])
+        self.assertEqual({"chip": i["chip"], "flash_mode": i["flash"]["mode"], "flash_size": i["flash"]["size"],
+                          "flash_freq": i["flash"]["freq"]}, release_images.GW90_HEADER)
+        parts = release_images.partitions(release_images.ROOT / i["csv"])
+        self.assertEqual(parts[i["app_partition"]], (i["app_offset"], i["max_app"]))
+        self.assertEqual(parts[i["updater"]["partition"]], (i["updater"]["offset"], i["updater"]["max_app"]))
+        # The manifest entry's fields that come from the image, as gw90_entry writes them.
+        f = lambda name, off: {"name": name, "size": 4096, "sha256": "0" * 64, "offset": off}
+        files = {r: f(f"{r}.bin", off) for r, off in (("bootloader", 0x1000), ("partition_table", 0x8000),
+                                                       ("otadata", 0xE000), ("safeboot", 0x10000))}
+        e = release_images.gw90_entry("0.5.0", f("full.bin", 0), files, f("app.bin", i["app_offset"]), "0.1.0")
+        for key in ("id", "title", "firmware", "edition", "chip", "chip_family", "layout", "psram", "features",
+                    "experimental", "hardware_status", "web_install", "usb_erase", "radio"):
+            self.assertEqual(e[key], i[key], key)
+        self.assertEqual(e["flash_size"], i["flash"]["size"])
+        # build_gw90 names the updater's asset zrh-safeboot-<version>-<suffix>.bin.
+        self.assertIn(f'out / f"zrh-safeboot-{{sb_version}}-{i["updater"]["suffix"]}.bin"',
+                      inspect.getsource(release_images.build_gw90))
+        self.assertEqual(e["app_version"], f"{i['firmware']}-0.5.0")
 
 
 class Pr2ImageTests(unittest.TestCase):

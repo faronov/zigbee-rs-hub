@@ -1,0 +1,43 @@
+#:schema ../schema/image.schema.json
+# zrh-gw90: the lite edition's ZNP image for the AVATTO GW90-TI, with the
+# full catalog's bank slots and the Zigbee OTA image store, on the classic
+# ESP32 gateways' 16 MB safeboot table, without PSRAM (the board's in-package
+# PSRAM's chip select is the radio's reset: boards/boards/avatto/gw90-ti.toml).
+# Its own bootloader (16 MB in its header) and its own updater
+# (firmware/safeboot with board-gw90). docs/avatto-gw90.md.
+#
+# tools/release-images.py's GW90 table holds the same values until it reads
+# boards/generated/images.json (RFC 0001, PR 6); tools/test_release_images.py
+# checks that both agree.
+schema = 1
+id = "avatto-gw90"
+firmware = "zrh-gw90"
+board = "avatto-gw90"
+edition = "lite"
+title = "AVATTO GW90-TI (16 MB ESP32, CC2652P, PoE Ethernet): zigbee-rs hub on Z-Stack 3.x.0 (untested on hardware)"
+radio = "the Z-Stack 3.x.0 ZNP coordinator the gateway ships on its CC2652P (a 20240710 build), kept as it is; the hub's radio update writes builds whose bootloader pin is DIO_15, active low"
+features = ["lite", "znp", "ota-store", "catalog-full"]
+experimental = true
+hardware_status = "untested: no unit has run the hub; pins from the vendor's open firmware"
+web_install = true
+usb_erase = true
+
+[build]
+crate = "firmware/gw90"
+target_dir = "target-gw90"
+sdkconfig = [
+  "firmware/gateway/sdkconfig.defaults",
+  "firmware/gateway/sdkconfig.no-psram",
+  "firmware/lite/sdkconfig.defaults",
+  "firmware/gw90/sdkconfig.defaults",
+]
+csv = "firmware/gw90/partitions.csv"
+app_partition = "app"
+
+[updater]
+crate = "firmware/safeboot"
+build = "safeboot-gw90"
+features = ["board-gw90"]
+target_dir = "target-safeboot-gw90"
+partition = "safeboot"
+suffix = "gw90"

@@ -1,11 +1,12 @@
 //! `cargo run --bin boardc`: the board compiler's command line (RFC 0001).
 //!
-//!   boardc list                  boards and layouts
+//!   boardc list                  boards, layouts and images
 //!   boardc validate [--strict]   every finding; exit 1 on an error (on a warning with --strict)
 //!   boardc inspect <board>       the lowered BoardProfile, its pins and its check
+//!   boardc plan <image> [--json] how the image is built and released (--json: its images.json entry)
 //!   boardc schema [--check]      write boards/schema/*.schema.json (--check: fail if stale)
-//!   boardc gen [--check]         write the generated sources (hub-core's profile constants;
-//!                                --check: fail if one is stale)
+//!   boardc gen [--check]         write the generated files (hub-core's profile constants,
+//!                                boards/generated/images.json; --check: fail if one is stale)
 //!
 //! (`cargo run -q --bin boardc -- <command>` from the repository root.)
 //!
@@ -16,9 +17,12 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use hub_boardc::{Defs, PROFILES_RS, Severity, collect_pins, gen_profiles, schemas};
+use hub_boardc::{
+    Defs, IMAGES_JSON, ImagePlan, PROFILES_RS, Severity, collect_pins, gen_images, gen_profiles,
+    schemas,
+};
 
-const USAGE: &str = "usage: cargo run -q --bin boardc -- [--defs <dir>] list | validate [--strict] | inspect <board> | schema [--check] | gen [--check]";
+const USAGE: &str = "usage: cargo run -q --bin boardc -- [--defs <dir>] list | validate [--strict] | inspect <board> | plan <image> [--json] | schema [--check] | gen [--check]";
 
 fn main() -> ExitCode {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
@@ -50,6 +54,9 @@ fn main() -> ExitCode {
             for l in defs.layouts.values() {
                 println!("layout {:24} {} MB", l.id, l.flash_mb);
             }
+            for i in defs.images.values() {
+                println!("image  {:24} {} on {}", i.id, i.firmware, i.board);
+            }
         }
         ("validate", strict @ ("" | "--strict")) => {
             let findings = defs.validate();
@@ -59,10 +66,11 @@ fn main() -> ExitCode {
             let count = |s| findings.iter().filter(|x| x.severity == s).count();
             let (errors, warnings) = (count(Severity::Error), count(Severity::Warning));
             println!(
-                "{} boards, {} layouts, {} chips: {errors} errors, {warnings} warnings",
+                "{} boards, {} layouts, {} chips, {} images: {errors} errors, {warnings} warnings",
                 defs.boards.len(),
                 defs.layouts.len(),
-                defs.chips.len()
+                defs.chips.len(),
+                defs.images.len()
             );
             if errors > 0 || (strict == "--strict" && warnings > 0) {
                 return ExitCode::FAILURE;
@@ -85,6 +93,22 @@ fn main() -> ExitCode {
                 }
             }
         }
+        ("plan", id) if !id.is_empty() && matches!(arg(2), "" | "--json") && args.len() <= 3 => {
+            let Some(img) = defs.images.get(id) else {
+                eprintln!("error: unknown image {id:?}");
+                return ExitCode::FAILURE;
+            };
+            match defs.plan(img) {
+                Ok(p) if arg(2) == "--json" => {
+                    println!("{}", serde_json::to_string_pretty(&p).unwrap())
+                }
+                Ok(p) => print_plan(&p),
+                Err(e) => {
+                    eprintln!("error: image {id}: {e}");
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
         ("schema", check @ ("" | "--check")) => {
             let dir = root.join("schema");
             let mut stale = false;
@@ -98,9 +122,7 @@ fn main() -> ExitCode {
                         stale = true;
                     }
                 } else {
-                    if let Err(e) =
-                        std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, text))
-                    {
+                    if let Err(e) = write_atomic(&path, &text) {
                         eprintln!("error: {}: {e}", path.display());
                         return ExitCode::FAILURE;
                     }
@@ -112,29 +134,43 @@ fn main() -> ExitCode {
             }
         }
         ("gen", check @ ("" | "--check")) => {
-            let text = match gen_profiles(&defs) {
-                Ok(t) => t,
+            // Both generated before either is written: a failing one leaves
+            // neither half updated.
+            let outputs = match gen_profiles(&defs).and_then(|p| Ok((p, gen_images(&defs)?))) {
+                Ok((profiles, images)) => [
+                    (
+                        PROFILES_RS.to_string(),
+                        root.join("..").join(PROFILES_RS),
+                        profiles,
+                    ),
+                    (
+                        format!("boards/{IMAGES_JSON}"),
+                        root.join(IMAGES_JSON),
+                        images,
+                    ),
+                ],
                 Err(e) => {
                     eprintln!("error: {e}");
                     return ExitCode::FAILURE;
                 }
             };
-            let path = root.join("..").join(PROFILES_RS);
-            if check == "--check" {
-                if std::fs::read_to_string(&path).ok().as_deref() != Some(text.as_str()) {
-                    eprintln!(
-                        "error: {PROFILES_RS} is stale: run `cargo run -q --bin boardc -- gen`"
-                    );
-                    return ExitCode::FAILURE;
+            let mut stale = false;
+            for (name, path, text) in outputs {
+                if check == "--check" {
+                    if std::fs::read_to_string(&path).ok().as_deref() != Some(text.as_str()) {
+                        eprintln!("error: {name} is stale: run `cargo run -q --bin boardc -- gen`");
+                        stale = true;
+                    }
+                } else {
+                    if let Err(e) = write_atomic(&path, &text) {
+                        eprintln!("error: {}: {e}", path.display());
+                        return ExitCode::FAILURE;
+                    }
+                    println!("wrote {name}");
                 }
-            } else {
-                if let Err(e) = std::fs::create_dir_all(path.parent().unwrap())
-                    .and_then(|()| std::fs::write(&path, text))
-                {
-                    eprintln!("error: {}: {e}", path.display());
-                    return ExitCode::FAILURE;
-                }
-                println!("wrote {PROFILES_RS}");
+            }
+            if stale {
+                return ExitCode::FAILURE;
             }
         }
         _ => {
@@ -143,4 +179,74 @@ fn main() -> ExitCode {
         }
     }
     ExitCode::SUCCESS
+}
+
+/// `boardc plan <image>`: the image and the commands that build it, as the
+/// release workflow (`.github/workflows/hub-release.yml`) runs them.
+fn print_plan(p: &ImagePlan) {
+    println!(
+        "image   {} ({}-<version>): board {}{} (hub_core::profile::{}), {} edition",
+        p.id,
+        p.firmware,
+        p.board,
+        p.variant
+            .as_deref()
+            .map(|v| format!(", variant {v}"))
+            .unwrap_or_default(),
+        p.profile,
+        p.edition
+    );
+    println!(
+        "chip    {} ({}), {}, flash {} {} {}, PSRAM {}",
+        p.chip,
+        p.rust_target,
+        match p.min_rev_full {
+            0 => "any revision".to_string(),
+            r => format!("revision v{}.{} or later", r / 100, r % 100),
+        },
+        p.flash.size,
+        p.flash.mode,
+        p.flash.freq,
+        p.psram.unwrap_or("none")
+    );
+    println!(
+        "layout  {} ({}): app in `{}` at 0x{:X}, at most {} B",
+        p.layout, p.csv, p.app_partition, p.app_offset, p.max_app
+    );
+    println!("sdkconfig {}", p.sdkconfig.join(" "));
+    println!("package {} (its binary: {})", p.package, p.package);
+    println!(
+        "app     (export CARGO_TARGET_DIR=\"$PWD/{}\"; cd {} && cargo build --release --locked)",
+        p.target_dir, p.krate
+    );
+    if let Some(u) = &p.updater {
+        println!(
+            "updater tools/build-hub-firmware.sh --layout {} --locked  ({} with {}, kept in {}/; `{}` at 0x{:X}, at most {} B; zrh-safeboot-<version>-{}.bin)",
+            u.build,
+            u.krate,
+            if u.features.is_empty() {
+                "no features".to_string()
+            } else {
+                u.features.join(",")
+            },
+            u.target_dir,
+            u.partition,
+            u.offset,
+            u.max_app,
+            u.suffix
+        );
+    }
+}
+
+/// Writes `text` to `path` through a temporary file beside it and a rename:
+/// an interrupted run leaves the old file or the new one, never half of one.
+fn write_atomic(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    let dir = path.parent().expect("a file path");
+    std::fs::create_dir_all(dir)?;
+    let name = path.file_name().expect("a file name").to_string_lossy();
+    let tmp = dir.join(format!(".{name}.{}.tmp", std::process::id()));
+    std::fs::write(&tmp, text)?;
+    std::fs::rename(&tmp, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
 }

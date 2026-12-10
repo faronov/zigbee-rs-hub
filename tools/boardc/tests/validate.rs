@@ -598,3 +598,244 @@ fn the_command_line_exit_codes() {
     assert_eq!(run(&["--defs", d, "schema", "--check"]), Some(1));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+// ---------------------------------------------------------------- images
+
+fn image_errors(d: &Defs) -> Vec<String> {
+    errors_of(d, "image avatto-gw90")
+}
+
+/// The shipped registry with the GW90-TI's image changed by `edit`.
+fn gw90_image(edit: impl Fn(&mut Image)) -> Defs {
+    let mut d = defs();
+    edit(
+        d.images
+            .get_mut("avatto-gw90")
+            .expect("the GW90-TI's image"),
+    );
+    d
+}
+
+#[test]
+fn the_shipped_images_resolve() {
+    let d = defs();
+    assert!(!d.images.is_empty());
+    assert!(image_errors(&d).is_empty(), "{:?}", image_errors(&d));
+    assert_eq!(
+        gen_images(&d).unwrap(),
+        std::fs::read_to_string(root().join("generated/images.json")).unwrap()
+    );
+}
+
+#[test]
+fn an_image_must_resolve_against_its_board_and_layout() {
+    for (edit, want) in [
+        (
+            Box::new(|i: &mut Image| i.schema = 2) as Box<dyn Fn(&mut Image)>,
+            "schema 2",
+        ),
+        (
+            Box::new(|i| i.board = "no-such-board".into()),
+            "unknown board \"no-such-board\"",
+        ),
+        (
+            Box::new(|i| i.build.csv = "firmware/lite/partitions-safeboot.csv".into()),
+            "is not one of layout \"safeboot-16mb\"'s",
+        ),
+        (
+            Box::new(|i| i.build.app_partition = "hubdata".into()),
+            "app partition \"hubdata\" is not an app partition",
+        ),
+        (
+            Box::new(|i| i.updater.as_mut().unwrap().partition = "nvs".into()),
+            "updater partition \"nvs\" is not an app partition",
+        ),
+        (
+            Box::new(|i| i.experimental = false),
+            "board \"avatto-gw90\" is Untested: its image must be experimental",
+        ),
+        (
+            Box::new(|i| i.features.push("znp".into())),
+            "feature \"znp\" listed twice",
+        ),
+    ] {
+        let d = gw90_image(edit);
+        let e = image_errors(&d);
+        assert!(e.iter().any(|m| m.contains(want)), "want {want:?} in {e:?}");
+        if !want.starts_with("schema") && !want.starts_with("board") && !want.starts_with("feature")
+        {
+            assert!(gen_images(&d).is_err(), "gen_images must refuse {want:?}");
+        }
+    }
+}
+
+#[test]
+fn two_images_cannot_share_a_firmware_name() {
+    let mut d = defs();
+    let mut other = d.images["avatto-gw90"].clone();
+    other.id = "avatto-gw90-copy".into();
+    d.images.insert(other.id.clone(), other);
+    let e = image_errors(&d);
+    assert!(
+        e.iter()
+            .any(|m| m.contains("firmware \"zrh-gw90\" is also image \"avatto-gw90-copy\"'s")),
+        "{e:?}"
+    );
+}
+
+#[test]
+fn an_image_file_is_strict_and_the_images_directory_required() {
+    let t = std::fs::read_to_string(root().join("images/zrh-gw90.toml")).unwrap();
+    assert!(toml::from_str::<Image>(&t).is_ok());
+    let e = toml::from_str::<Image>(
+        &t.replace("usb_erase = true", "usb_erase = true\nusb_eras = true"),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(e.contains("unknown field `usb_eras`"), "{e}");
+    let e = toml::from_str::<Image>(&t.replace("edition = \"lite\"", "edition = \"mini\""))
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("unknown variant `mini`"), "{e}");
+    let dir = scratch("noimages", |d| {
+        std::fs::remove_dir_all(d.join("images")).unwrap()
+    });
+    let e = Defs::load(&dir).unwrap_err();
+    assert!(e.contains("images"), "{e}");
+    let dir2 = scratch("dupimage", |d| {
+        std::fs::copy(
+            d.join("images/zrh-gw90.toml"),
+            d.join("images/zz-copy.toml"),
+        )
+        .unwrap();
+    });
+    let e = Defs::load(&dir2).unwrap_err();
+    assert!(
+        e.contains("duplicate id \"avatto-gw90\"") && e.contains("zz-copy.toml"),
+        "{e}"
+    );
+    let _ = (std::fs::remove_dir_all(dir), std::fs::remove_dir_all(dir2));
+}
+
+#[test]
+fn chip_families_are_esp_web_tools_names() {
+    assert_eq!(images::chip_family("esp32"), "ESP32");
+    assert_eq!(images::chip_family("esp32s3"), "ESP32-S3");
+    assert_eq!(images::chip_family("esp32h2"), "ESP32-H2");
+}
+
+#[test]
+fn plan_and_gen_on_the_command_line() {
+    let run = |args: &[&str]| {
+        let o = std::process::Command::new(env!("CARGO_BIN_EXE_boardc"))
+            .args(args)
+            .output()
+            .unwrap();
+        (o.status.code(), String::from_utf8(o.stdout).unwrap())
+    };
+    let (code, out) = run(&["plan", "avatto-gw90"]);
+    assert_eq!(code, Some(0));
+    assert!(
+        out.contains("tools/build-hub-firmware.sh --layout safeboot-gw90"),
+        "{out}"
+    );
+    let (code, out) = run(&["plan", "avatto-gw90", "--json"]);
+    assert_eq!(code, Some(0));
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["max_app"], 0x60_0000);
+    assert_eq!(run(&["plan", "no-such-image"]).0, Some(1));
+    assert_eq!(run(&["plan", "avatto-gw90", "--yaml"]).0, Some(1));
+    assert_eq!(run(&["gen", "--check"]).0, Some(0));
+}
+
+#[test]
+fn an_image_on_an_updater_layout_needs_its_updater_in_another_slot() {
+    let d = gw90_image(|i| i.updater = None);
+    let e = image_errors(&d);
+    assert!(
+        e.iter()
+            .any(|m| m.contains("has an updater slot (\"safeboot\") but the image no updater")),
+        "{e:?}"
+    );
+    let d = gw90_image(|i| i.updater.as_mut().unwrap().partition = "app".into());
+    let e = image_errors(&d);
+    assert!(
+        e.iter().any(|m| m.contains("share partition \"app\"")),
+        "{e:?}"
+    );
+}
+
+#[test]
+fn an_images_variant_is_one_of_its_boards() {
+    // The Thread BR board's N8R8: 8 MB flash, octal PSRAM, the 8 MB layout.
+    let mut d = defs();
+    let mut i = d.images["avatto-gw90"].clone();
+    i.id = "thread-br-8mb-opi".into();
+    i.firmware = "tbr-hub-test".into();
+    i.board = "thread-br".into();
+    i.variant = Some("n8r8".into());
+    i.build.csv = d.layouts["safeboot-8mb"].csv[0].clone();
+    let u = i.updater.as_mut().unwrap();
+    u.partition = "safeboot".into();
+    let p = d.plan(&i).unwrap();
+    assert_eq!(
+        (
+            p.flash.size.as_str(),
+            p.psram,
+            p.layout.as_str(),
+            p.chip_family.as_str()
+        ),
+        ("8MB", Some("octal"), "safeboot-8mb", "ESP32-S3")
+    );
+    i.variant = Some("n99r99".into());
+    d.images.insert(i.id.clone(), i);
+    let e = errors_of(&d, "image thread-br-8mb-opi");
+    assert!(
+        e.iter()
+            .any(|m| m.contains("board \"thread-br\" has no variant \"n99r99\"")),
+        "{e:?}"
+    );
+}
+
+#[test]
+fn gen_writes_images_json_into_the_registry_and_nothing_on_an_error() {
+    let run = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_boardc"))
+            .args(args)
+            .output()
+            .unwrap()
+            .status
+            .code()
+    };
+    // A registry not called `boards`: images.json goes under it, the
+    // profiles beside it (`<registry>/../crates/...`).
+    let tmp = std::env::temp_dir().join(format!("boardc-genroot-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let reg = tmp.join("registry");
+    let copied = scratch("genpath", |_| {});
+    std::fs::create_dir_all(&tmp).unwrap();
+    std::fs::rename(&copied, &reg).unwrap();
+    let r = reg.to_str().unwrap();
+    assert_eq!(run(&["--defs", r, "gen"]), Some(0));
+    assert_eq!(
+        std::fs::read_to_string(reg.join("generated/images.json")).unwrap(),
+        std::fs::read_to_string(root().join("generated/images.json")).unwrap()
+    );
+    assert!(
+        tmp.join("crates/hub-core/src/generated/profiles.rs")
+            .is_file()
+    );
+    assert!(!tmp.join("boards").exists());
+    assert_eq!(run(&["--defs", r, "gen", "--check"]), Some(0));
+    // An image that does not resolve: neither file is written.
+    let _ = std::fs::remove_dir_all(tmp.join("crates"));
+    let _ = std::fs::remove_file(reg.join("generated/images.json"));
+    let p = reg.join("images/zrh-gw90.toml");
+    let t = std::fs::read_to_string(&p)
+        .unwrap()
+        .replace("board = \"avatto-gw90\"", "board = \"nope\"");
+    std::fs::write(&p, t).unwrap();
+    assert_eq!(run(&["--defs", r, "gen"]), Some(1));
+    assert!(!tmp.join("crates").exists() && !reg.join("generated/images.json").exists());
+    let _ = std::fs::remove_dir_all(tmp);
+}
