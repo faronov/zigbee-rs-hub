@@ -207,6 +207,7 @@ fn backend(store: hub_store::Store) -> hub_app::Backend {
     let rng: hub_ncp::Rng = Arc::new(entropy::fill);
     let control: Box<dyn hub_ncp::transport::NcpControl> = Box::new(ncp::Control);
     let hub = cpu::named(c"zrhp", || hub_ncp::Hub::start(cfg, rx, tx, Some(control), store, rng));
+    ncp::set_hub(hub.clone());
     let mut backend = hub_app::Backend::zrhp(hub);
     // No PTA: Wi-Fi and 802.15.4 share the S31's RF under ESP-IDF's own
     // coexistence (sdkconfig.defaults), not the NCP's `coex_enable`.

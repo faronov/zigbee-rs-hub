@@ -72,6 +72,8 @@ const READY_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long a reset of the hub's may take (teardown and a new composition)
 /// before the chip restarts instead ([`Control::reset`]).
 const RESET_TIMEOUT: Duration = Duration::from_secs(10);
+/// The reset guard's stack ([`guard`]).
+const GUARD_STACK: usize = 3 * 1024;
 
 /// Where the NCP is.
 #[derive(Debug, Clone)]
@@ -205,25 +207,48 @@ impl NcpControl for Control {
     }
 }
 
+/// A reset waiting for its new session: the sessions before it and the
+/// deadline (µs since boot) of the chip-restart fallback ([`guard`]).
+static WATCH: Mutex<Option<(u32, u64)>> = Mutex::new(None);
+/// The reset guard's thread ([`guard`]), started with the NCP.
+static GUARD: OnceLock<Thread> = OnceLock::new();
+
 /// Restarts the NCP in process (`why`), with the chip restart as the
-/// fallback ([`Control::reset`]).
+/// fallback ([`Control::reset`], [`guard`]).
 pub fn reset(why: &str) -> io::Result<()> {
     if !matches!(state(), State::Running) {
         return Err(io::Error::other(format!("the in-process NCP is not running ({})", summary())));
     }
-    let before = sessions();
-    request_reset(why.into());
-    hub_coord::thread::spawn("ncp-reset", 3072, move || {
-        let deadline = std::time::Instant::now() + RESET_TIMEOUT;
-        while sessions() == before {
-            if std::time::Instant::now() >= deadline {
-                restart_chip(&format!("no new NCP session within {} s of a reset", RESET_TIMEOUT.as_secs()));
-            }
-            std::thread::sleep(Duration::from_millis(50));
+    let guard = GUARD.get().ok_or_else(|| io::Error::other("the NCP's reset guard is not running"))?;
+    {
+        let mut watch = WATCH.lock().unwrap_or_else(|p| p.into_inner());
+        if watch.is_none() {
+            *watch = Some((sessions(), now_us() + RESET_TIMEOUT.as_micros() as u64));
         }
-    })
-    .map(drop)
-    .map_err(|e| io::Error::other(format!("ncp reset: {e}")))
+    }
+    request_reset(why.into());
+    guard.unpark();
+    Ok(())
+}
+
+/// The reset guard: one thread for the boot (a thread per reset would cost
+/// a thread's creation and teardown every time). Parked until a reset
+/// waits; then the chip restarts if no new session serves by its deadline
+/// (an NCP stuck inside a pass cannot end its session).
+fn guard() {
+    loop {
+        let watch = *WATCH.lock().unwrap_or_else(|p| p.into_inner());
+        match watch {
+            None => std::thread::park(),
+            Some((before, _)) if sessions() != before => {
+                *WATCH.lock().unwrap_or_else(|p| p.into_inner()) = None;
+            }
+            Some((_, deadline)) if now_us() >= deadline => {
+                restart_chip(&format!("no new NCP session within {} s of a reset", RESET_TIMEOUT.as_secs()))
+            }
+            Some(_) => std::thread::park_timeout(Duration::from_millis(50)),
+        }
+    }
 }
 
 /// Starts the NCP thread (core 1) and waits until the NCP serves (radio
@@ -261,6 +286,13 @@ fn spawn() -> Result<(Rx, Tx), String> {
         warn!("ncp: the previous thread configuration was not restored: {e}");
     }
     spawned.map_err(|e| format!("NCP thread: {e}"))?;
+    match hub_coord::thread::spawn("ncp-guard", GUARD_STACK, guard) {
+        Ok(handle) => {
+            let _ = GUARD.set(handle.thread().clone());
+        }
+        // Resets are refused then (`reset`); the NCP itself runs.
+        Err(e) => error!("ncp: no reset guard thread ({e}): the hub cannot reset the NCP"),
+    }
     match wait.recv_timeout(READY_TIMEOUT) {
         Ok(Ok(())) => {
             info!("ncp: in-process NCP ready on core {}", running_core());
@@ -357,39 +389,206 @@ pub fn radio_text() -> String {
     s
 }
 
-/// The console's `ncp restart [n]`: `n` in-process restarts one after the
-/// other, each waited for (a new session), timed, with the heaps before
-/// and after (a teardown that leaked would show). The on-target test of the
-/// restart loop (docs/esp32-s31.md, hardware gates).
-pub fn restart_test(n: u32) -> String {
-    let heaps = || unsafe {
-        (
-            sys::heap_caps_get_free_size(sys::MALLOC_CAP_INTERNAL) / 1024,
-            sys::heap_caps_get_free_size(sys::MALLOC_CAP_SPIRAM) / 1024,
-        )
-    };
-    let (internal0, psram0) = heaps();
-    let mut s = String::new();
-    for i in 1..=n {
-        let before = sessions();
-        let t0 = now_us();
-        if let Err(e) = reset("console `ncp restart`") {
-            s += &format!("restart {i}: {e}\r\n");
-            return s;
+/// The hub's ZRHP host on the pipe (for the restart tests: when the hub
+/// has resumed after an NCP restart).
+static HUB: OnceLock<hub_ncp::Hub> = OnceLock::new();
+
+/// Remembers the hub's ZRHP host ([`restart_test`], [`restart_probe`]).
+pub fn set_hub(hub: hub_ncp::Hub) {
+    let _ = HUB.set(hub);
+}
+
+/// Completed resumes of the hub's ZRHP host (0 without one).
+fn hub_resumes() -> u32 {
+    HUB.get().map_or(0, |h| h.status().resumes)
+}
+
+/// Waits until a new session serves (`before`: the sessions before the
+/// reset) and then until the hub resumed on it (`resumes`: its resumes
+/// before); the ms of each, or why not.
+fn wait_restart(before: u32, resumes: u32, t0: u64) -> Result<(u64, u64), String> {
+    let limit = RESET_TIMEOUT.as_micros() as u64;
+    while sessions() == before {
+        if now_us() - t0 > limit {
+            return Err(format!("no new NCP session within {} s", RESET_TIMEOUT.as_secs()));
         }
-        while sessions() == before {
-            if now_us() - t0 > RESET_TIMEOUT.as_micros() as u64 {
-                s += &format!("restart {i}: no new session within {} s\r\n", RESET_TIMEOUT.as_secs());
-                return s;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        s += &format!("restart {i}: session {} serving after {} ms\r\n", sessions(), (now_us() - t0) / 1000);
+        std::thread::sleep(Duration::from_millis(5));
     }
-    let (internal1, psram1) = heaps();
+    let ncp = (now_us() - t0) / 1000;
+    if HUB.get().is_none() {
+        return Ok((ncp, 0));
+    }
+    while hub_resumes() == resumes {
+        if now_us() - t0 > 2 * limit {
+            return Err(format!(
+                "the NCP serves (after {ncp} ms) but the hub did not resume within {} s",
+                2 * RESET_TIMEOUT.as_secs()
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    Ok((ncp, (now_us() - t0) / 1000))
+}
+
+/// Internal RAM and PSRAM: free and largest free block (bytes).
+#[derive(Debug, Clone, Copy)]
+pub struct Heaps {
+    internal: usize,
+    internal_block: usize,
+    psram: usize,
+    psram_block: usize,
+}
+
+impl Heaps {
+    pub fn now() -> Self {
+        unsafe {
+            Self {
+                internal: sys::heap_caps_get_free_size(sys::MALLOC_CAP_INTERNAL),
+                internal_block: sys::heap_caps_get_largest_free_block(sys::MALLOC_CAP_INTERNAL),
+                psram: sys::heap_caps_get_free_size(sys::MALLOC_CAP_SPIRAM),
+                psram_block: sys::heap_caps_get_largest_free_block(sys::MALLOC_CAP_SPIRAM),
+            }
+        }
+    }
+
+    /// `self` against `before`: what the step between them took (negative:
+    /// gave back).
+    fn delta(&self, before: &Heaps) -> String {
+        let d = |a: usize, b: usize| a as i64 - b as i64;
+        format!(
+            "internal {:+} B (block {:+}), PSRAM {:+} B (block {:+})",
+            d(before.internal, self.internal),
+            d(before.internal_block, self.internal_block),
+            d(before.psram, self.psram),
+            d(before.psram_block, self.psram_block)
+        )
+    }
+}
+
+/// One step of a restart probe.
+struct Mark {
+    label: &'static str,
+    heaps: Heaps,
+    at_us: u64,
+}
+
+/// Marks most of a probe has (room reserved before it runs, so recording
+/// one allocates nothing).
+const PROBE_MARKS: usize = 16;
+/// The running restart probe's marks ([`restart_probe`], [`mark`]).
+static PROBE: Mutex<Option<Vec<Mark>>> = Mutex::new(None);
+
+/// Records the heaps after a step of a restart, when a probe runs.
+fn mark(label: &'static str) {
+    let mut probe = PROBE.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(marks) = probe.as_mut().filter(|m| m.len() < m.capacity()) {
+        marks.push(Mark { label, heaps: Heaps::now(), at_us: now_us() });
+    }
+}
+
+/// A probe runs: the NCP thread adds its steps ([`stack::run`]).
+fn probing() -> bool {
+    PROBE.lock().unwrap_or_else(|p| p.into_inner()).is_some()
+}
+
+/// The console's `ncp restart [n]`: `n` in-process restarts one after the
+/// other, each waited for (a new session, then the hub's resume on it),
+/// timed, with the heaps before and after (a teardown that leaked would
+/// show). The on-target test of the restart loop (docs/esp32-s31.md,
+/// hardware gates). The timings go into room reserved before the first
+/// heap reading and the report is written after the last, so the test's
+/// own output is not counted as a leak (the first version's growing report
+/// was: about 70 B of PSRAM per restart).
+pub fn restart_test(n: u32) -> String {
+    let mut times: Vec<(u32, u64, u64)> = Vec::with_capacity(n as usize);
+    let mut failure = None;
+    let start = Heaps::now();
+    for _ in 0..n {
+        let (before, resumes, t0) = (sessions(), hub_resumes(), now_us());
+        let waited =
+            reset("console `ncp restart`").map_err(|e| e.to_string()).and_then(|()| wait_restart(before, resumes, t0));
+        match waited {
+            Ok((ncp, hub)) => times.push((sessions(), ncp, hub)),
+            Err(e) => {
+                failure = Some(e);
+                break;
+            }
+        }
+    }
+    let end = Heaps::now();
+    let mut s = String::new();
+    for (i, (session, ncp, hub)) in times.iter().enumerate() {
+        s += &format!("restart {}: session {session} serving after {ncp} ms, hub resumed after {hub} ms\r\n", i + 1);
+    }
+    if let Some(e) = failure {
+        s += &format!("restart {}: {e}\r\n", times.len() + 1);
+    }
     s += &format!(
-        "heap free: internal {internal0} -> {internal1} KiB, PSRAM {psram0} -> {psram1} KiB; radio: {}\r\n",
+        "heaps: internal {} -> {} B (block {} -> {}), PSRAM {} -> {} B (block {} -> {}); over the {}: {}\r\nradio: {}\r\n",
+        start.internal,
+        end.internal,
+        start.internal_block,
+        end.internal_block,
+        start.psram,
+        end.psram,
+        start.psram_block,
+        end.psram_block,
+        times.len(),
+        end.delta(&start),
         summary()
     );
+    s
+}
+
+/// The console's `ncp restart-probe [n]`: `n` restarts (default 2; the
+/// first may include one-time allocations), each with the heaps after every
+/// step, so a leak can be localised on the board:
+///
+/// 1. the hook's `Break` (the loop stopped, the session future done);
+/// 2. `compose_scoped`'s teardown (port, app with its stores, GP store,
+///    security journal, device with the MAC and the `IdfRadioPhy`:
+///    `esp_ieee802154_disable`, callbacks unregistered; profile);
+/// 3. an extra `IdfRadioPhy::new` (`esp_ieee802154_enable`: interrupt,
+///    PHY, baseband; the AES KATs; the RNG test) and
+/// 4. its drop, both isolated from the composition;
+/// 5. the session's `IdfRadioPhy::new`;
+/// 6. the composition (profile, device and MAC, journals, app, port);
+/// 7. the new dispatcher (`new_ncp`), the session serving;
+/// 8. the hub's ZRHP host resumed on the new session (driver, pipe,
+///    session state).
+///
+/// Each line is what that step took (negative: gave back) from internal
+/// RAM and PSRAM, and its largest free blocks; the total is the sum. Steps
+/// on other threads (the hub's) overlap 1–7.
+pub fn restart_probe(n: u32) -> String {
+    let mut s = String::new();
+    for run in 1..=n {
+        {
+            let mut probe = PROBE.lock().unwrap_or_else(|p| p.into_inner());
+            let mut marks = Vec::with_capacity(PROBE_MARKS);
+            marks.push(Mark { label: "before the reset", heaps: Heaps::now(), at_us: now_us() });
+            *probe = Some(marks);
+        }
+        let (before, resumes, t0) = (sessions(), hub_resumes(), now_us());
+        let waited = reset("console `ncp restart-probe`")
+            .map_err(|e| e.to_string())
+            .and_then(|()| wait_restart(before, resumes, t0));
+        if waited.is_ok() {
+            mark("hub ZRHP host resumed on the new session (driver, pipe, session state)");
+        }
+        let marks = PROBE.lock().unwrap_or_else(|p| p.into_inner()).take().unwrap_or_default();
+        s += &format!("probe {run}:\r\n");
+        for pair in marks.windows(2) {
+            let (a, b) = (&pair[0], &pair[1]);
+            s += &format!("  {:>6} ms  {}: {}\r\n", (b.at_us - a.at_us) / 1000, b.label, b.heaps.delta(&a.heaps));
+        }
+        if let (Some(first), Some(last)) = (marks.first(), marks.last()) {
+            s += &format!("  total: {}\r\n", last.heaps.delta(&first.heaps));
+        }
+        if let Err(e) = waited {
+            s += &format!("  stopped: {e}\r\n");
+            break;
+        }
+    }
     s
 }

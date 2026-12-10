@@ -21,7 +21,11 @@ zrh-s31hub console:\r
   radio                802.15.4 counters (esp-idf-radio), the in-process NCP's\r
                        thread and its zbnv flash operations\r
   ncp restart [n]      restart the in-process NCP n times (teardown and a new\r
-                       composition each), timed, with the heaps before/after\r
+                       composition each, the hub's resume), timed, with the\r
+                       heaps before/after\r
+  ncp restart-probe [n]\r
+                       n restarts with the heaps after each step (Break,\r
+                       teardown, radio new/drop, compose, the hub's resume)\r
   flashtest <n> scratch [gap_ms]\r
                        n erase + program cycles of a 4 KiB sector of the\r
                        `scratch` partition, each timed, with the radio's\r
@@ -61,6 +65,10 @@ fn command(words: &[&str]) -> String {
         ["help"] => [HELP_HEAD, console::COMMON_HELP, HELP_WIFI, HELP_TAIL].concat(),
         ["hub"] => status_text(),
         ["radio"] => ncp::radio_text(),
+        ["ncp", "restart-probe", rest @ ..] => {
+            let n = rest.first().and_then(|s| s.parse().ok()).unwrap_or(2u32).clamp(1, 20);
+            ncp::restart_probe(n)
+        }
         ["ncp", "restart", rest @ ..] => {
             let n = rest.first().and_then(|s| s.parse().ok()).unwrap_or(1u32).clamp(1, 100);
             ncp::restart_test(n)

@@ -241,9 +241,15 @@ pub fn run(end: End) {
     for number in 1u32.. {
         let started = super::now_us();
         let result = session(&mut slots, &mut link, number);
+        super::mark(
+            "teardown: port, app with its stores, GP store, security journal, device with MAC and PHY, profile",
+        );
         // The radio went with the teardown (or never started).
         crate::entropy::ieee802154_stopped();
         super::session_ended();
+        if result.is_ok() && super::probing() {
+            radio_cycle();
+        }
         match result {
             Ok(why) => info!(
                 "ncp: session {number} ended ({why}) after {} s: torn down; composing the next one",
@@ -262,14 +268,30 @@ pub fn run(end: End) {
     }
 }
 
+/// The restart probe's isolated radio cycle ([`super::restart_probe`]):
+/// an `IdfRadioPhy` started and dropped with nothing composed around it.
+fn radio_cycle() {
+    match crate::entropy::ieee802154_start(IdfRadioPhy::new) {
+        Ok(phy) => {
+            super::mark("extra IdfRadioPhy::new (esp_ieee802154_enable, AES KATs, RNG test), nothing composed");
+            drop(phy);
+            crate::entropy::ieee802154_stopped();
+            super::mark("its drop (esp_ieee802154_disable, callbacks unregistered)");
+        }
+        Err(e) => warn!("ncp: restart probe: the extra radio did not start: {e:?}"),
+    }
+}
+
 /// One session: start the radio, compose the coordinator in the slots,
 /// serve the host until a reset (`Ok(why)`), tear down. `Err`: why it
 /// could not start (nothing left built).
 fn session(slots: &mut Slots, link: &mut PipeLink, number: u32) -> Result<String, String> {
     let (phy, ieee) = start_radio()?;
+    super::mark("IdfRadioPhy::new for the session (esp_ieee802154_enable, AES KATs, RNG test)");
     let mut parts = Parts { phy: Some(phy), ieee };
     let ncp: &mut MaybeUninit<Ncp<LOG_RECORDS>> = slots.ncp;
     let composed = setup::compose_scoped(&mut slots.coordinator, &mut parts, &CONFIG, Clock::now_ms, async |port| {
+        super::mark("composition: profile, device and MAC, journals opened, app, port");
         let mut platform = InProcPlatform { factory_ieee: ieee, base: [0; 2] };
         let identity = NcpIdentity {
             flash_size: flash_size(),
@@ -292,7 +314,10 @@ fn session(slots: &mut Slots, link: &mut PipeLink, number: u32) -> Result<String
         );
         super::session_started();
         super::report(Ok(()));
-        NcpLoop::<_, _, _, _, Clock>::new(ncp, link, port, &mut platform, &LOG).run(&mut Hooks).await
+        super::mark("new_ncp: the dispatcher in its slot; the session serves");
+        let stop = NcpLoop::<_, _, _, _, Clock>::new(ncp, link, port, &mut platform, &LOG).run(&mut Hooks).await;
+        super::mark("the hook's Break: the loop stopped");
+        stop
     });
     link::block_on(composed).map_err(|e| format!("NCP composition failed: {e:?}"))
 }
