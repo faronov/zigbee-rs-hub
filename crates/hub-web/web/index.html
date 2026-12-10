@@ -203,6 +203,7 @@ progress{width:12em}
 <i data-mod="tiup"></i>
 <!-- tiup:end -->
 <div class="row acts"><input id="gnf" type="file" accept=".gbl,.ota,.bin,.hex"><button id="gnu">Upload</button><button class="d" id="gnb">Flash…</button><button id="gnr" class="hide">Restore network</button><span id="gnp" class="mut"></span></div>
+<div class="row acts"><span id="gnv" class="mut"></span><button class="p hide" id="gnn">Install</button></div>
 <div class="row acts"><span id="gno" class="mut"></span><button class="hide" id="gni">Install from GitHub</button></div></section>
 <section class="card"><h2>Hub</h2><dl class="kv" id="ssys"></dl>
 <div class="row acts f-wifi"><input id="wss" placeholder="Wi-Fi SSID" maxlength="32"><input id="wpw" type="password" placeholder="Wi-Fi password"><button id="wb">Save Wi-Fi</button></div>
@@ -888,8 +889,13 @@ function loadFw(){$("#gfn").textContent="";$("#gfc").classList.toggle("hide",!ha
  $("#gfl").classList.toggle("hide",!f.replaces_stock);
 // gateway:end
  }).catch(()=>{})}
+// The board's pinned radio image (online[0]) is offered when the radio runs another EmberZNet, or does not answer;
+// gnSame: the running firmware's text names version v (7.4.5 also matches 7.4.5.0).
+const gnSame=(fw,v)=>fw.split(" ").some(w=>(w+".").startsWith(v+"."));
 function loadNcp(){if(has("ncp_update"))call("ncp/update/status").then(n=>{gnc=n;const b=n.backend||{},u=n.update||{},i=n.image,j=n.job||{};$("#gnt").textContent="Zigbee radio firmware ("+gnChip()+")";
- kv($("#gnc"),[["Backend",b.running&&b.running+" ("+b.why+")"],["NCP",b.found],["Stored image",i&&(i.kind=="zrhp"?"zigbee-rs "+i.fw:i.kind+(i.app_version?" "+i.app_version:""))+", "+i.size+" B"+(i.known?" ("+i.known+")":"")+", "+(i.authenticity||"unauthenticated")],["Flashing",j.running&&j.phase+", "+Math.round(j.sent*100/(j.total||1))+" %"],["Last update",u.message],["Network",u.restore&&u.restore!="none"&&u.restore+(u.restore_message?": "+u.restore_message:"")]]);
+ const o=(n.online||[])[0],fw=net.ncp&&net.ncp.fw||hub.ncp_fw||"",same=o&&gnSame(fw,o.version),off=!o||same||/zigbee-rs/.test(fw);
+ $("#gnv").textContent=o?same?"Up to date: "+o.label:off?"":"Available online: "+o.label:"";$("#gnn").classList.toggle("hide",off||!!j.running);
+ kv($("#gnc"),[["Backend",b.running&&b.running+" ("+b.why+")"],["NCP",b.found],["Running",o&&(fw||"unknown (the radio does not answer the hub)")],["Stored image",i&&(i.kind=="zrhp"?"zigbee-rs "+i.fw:i.kind+(i.app_version?" "+i.app_version:""))+", "+i.size+" B"+(i.known?" ("+i.known+")":"")+", "+(i.authenticity||"unauthenticated")],["Flashing",j.running&&j.phase+", "+Math.round(j.sent*100/(j.total||1))+" %"],["Last update",u.message],["Network",u.restore&&u.restore!="none"&&u.restore+(u.restore_message?": "+u.restore_message:"")]]);
  $("#gnr").classList.toggle("hide",!n.restore_offered);$("#gnb").classList.toggle("hide",n.mode=="stream");if(j.running)setTimeout(loadNcp,2000)}).catch(()=>{})}
 // A release's whole-flash (merged) image: its partition table at 0x8000 (magic AA 50) and an ESP image (E9) at 0
 // (the S3, the H2) or 0x1000 (the classic ESP32), not an app (its description's magic ABCD5432 at 0x20). Taken apart:
@@ -902,7 +908,7 @@ function unmerge(u){if(u.length<0x9000||u[0x8000]!=0xAA||u[0x8001]!=0x50||u[0]!=
  const h=a==0x10000&&od==0x9000;a=a??f;
  if(a==null||u[a]!=0xE9)throw Error("a whole-flash image without an app: choose the release's …-app.bin file");
  const app=u.subarray(a,a+len(a));return{app,bootloader:u[0]==0xE9?u.subarray(0,len(0)):null,table:u.subarray(0x8000,0x8C00),h2:h&&z>=app.length}}
-async function gnUp(u,sha256,part,release){const p=$("#gnp");await call("ncp/update/begin",{size:u.length,sha256,part,release});
+async function gnUp(u,sha256,part,release,online){const p=$("#gnp");await call("ncp/update/begin",{size:u.length,sha256,part,release,online});
  for(let at=0;at<u.length;at+=4096){await call("ncp/update/chunk",{offset:at,data:b64(u.subarray(at,at+4096))});p.textContent=Math.round(Math.min(at+4096,u.length)*100/u.length)+" %"}
  const r=await call("ncp/update/end");p.textContent="";loadNcp();return r}
 // A merged image goes up as its parts, its layout checked first: the app (it starts a new set), then the bootloader
@@ -921,6 +927,16 @@ if(f)busy(e.target,f.arrayBuffer().then(async b=>{const u=new Uint8Array(b),m=un
  catch(x){call("ncp/update/abort").then(loadNcp,()=>{});throw x}}).then(r=>toast(r.note))).catch(x=>{$("#gnp").textContent="";toast(x.message)})};
 $("#gnb").onclick=e=>{const i=gnc.image;if(!i)return toast("Upload an image first");const z=i.kind=="zrhp";
  if(confirm("Flash "+(z?"zigbee-rs "+i.fw:"this "+i.kind+" image (not a zigbee-rs NCP)")+" onto the "+gnChip()+"? The network is backed up first; the hub restarts on the new firmware."))busy(e.target,act("ncp/update/start",{confirm:true,foreign:!z}).then(()=>{toast("Flashing…");loadNcp()})).catch(()=>{})};
+// Install the pinned image: this browser downloads it once (raw.githubusercontent.com at a fixed commit, CORS open; the
+// hub has no TLS) and uploads it as a file with "online": the hub takes only the pinned length and SHA-256.
+const gnOn=(u,o)=>
+// tiup:start
+gnc.mode=="stream"?ui("tiup").then(()=>gkUp(u,o.id)):
+// tiup:end
+gnUp(u,o.sha256,void 0,void 0,o.id).then(()=>act("ncp/update/start",{confirm:true,foreign:true})).then(()=>({note:"Flashing…"}));
+$("#gnn").onclick=e=>{const o=gnc.online[0],p=$("#gnp");if(confirm("Download "+o.label+" ("+o.file+") from "+new URL(o.url).host+" and write it onto the "+gnChip()+"? The network is backed up first; the hub restarts on the new firmware. Keep this page open."))
+ busy(e.target,(p.textContent="downloading",fetch(o.url)).then(r=>{if(!r.ok)throw Error(o.file+": HTTP "+r.status);return r.arrayBuffer()}).then(b=>{const u=new Uint8Array(b);if(u.length!=o.size)throw Error(o.file+": "+u.length+" B, pinned "+o.size);return gnOn(u,o)})
+  .then(r=>{r&&toast(r.note);loadNcp()})).catch(x=>{p.textContent="";toast(x.message)})};
 $("#gnr").onclick=e=>{if(confirm("Put the network kept before the update onto the NCP?"))busy(e.target,act("ncp/update/restore",{confirm:true}).then(()=>setTimeout(loadNcp,3000))).catch(()=>{})};
 async function gfUp(u,sha256,release){const p=$("#gfp");await call("firmware/begin",Object.assign(gfB(u.length),{sha256,release}));
  for(let at=0;at<u.length;at+=4096){await call("firmware/chunk",{offset:at,data:b64(u.subarray(at,at+4096))});p.textContent=Math.round(Math.min(at+4096,u.length)*100/u.length)+" %"}

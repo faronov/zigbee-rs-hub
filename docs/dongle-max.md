@@ -722,6 +722,37 @@ before it ended), the kept network is restored onto it at that boot, as
 after a completed flash; when that application is the stored ZRHP image
 (its build ID and version), the update is `done`, not `interrupted`.
 
+### Online install of SONOFF's EmberZNet
+
+**Untested on hardware**: the download and the pinned check. The flash
+after it is the one above, which ran on the lab unit with the same file.
+
+Settings › **Zigbee radio firmware** shows the firmware the MG24 runs
+(`Running`) and, while it runs another EmberZNet or does not answer,
+**Available online** with **Install**. The image is pinned in the hub
+(`hub_core::gecko::pinned`):
+
+| Image | EmberZNet | EZSP | From | Size | SHA-256 |
+|---|---|---|---|---|---|
+| `donglem_mg24_zigbee_stable_1.0.0_115200_7.4.5.gbl` (SONOFF's stock NCP, the same bytes as `zigbee_ncp_uart_hw_donglem_v7.4.5.gbl`) | 7.4.5 | 13 | [iHost flasher add-on](https://github.com/iHost-Open-Source-Project/hassio-ihost-sonoff-dongle-flasher/tree/136ab2fe736a1e5e9c880c2334d2c95adf1e2f25/firmware-build) at commit `136ab2fe736a`, through `raw.githubusercontent.com` | 251 808 B | `44b81c1ecf81032b98d625388ae44c10d7c8a6abd1dcea10b2e2d934d7a311fa` |
+
+Your browser downloads the file (the URL names a commit; the host allows
+the page to read it). The page uploads it into the `radio` area with
+`online`: the hub takes the upload only if its length and SHA-256 are the
+pinned ones, then flashes it as above (`foreign`, the network backed up and
+kept first). The GBL's application version says only `1`; the version
+comes from the pin. The offer is hidden while the zigbee-rs NCP runs:
+going back from it needs the NV clear first
+([the way back](#the-way-back-to-sonoffs-firmware)).
+
+No other image is offered. The zigbee-rs ZRHP NCP
+(`efr32mg24-ncp-sonoff-dongle-m.gbl`) is not online yet: its release
+assets download from `github.com` through a redirect without CORS, so a
+page cannot read them, and the release mirror the page reads has no GBL.
+Upload it as a file (with its release statement it is `verified`).
+The add-on has no newer EmberZNet for the Dongle Max's MG24 (its 7.5
+and 8.0 images are for the Dongle Plus MG24, another board).
+
 ### Which backend runs
 
 `ncp_backend` (NVS, `ncp/backend/set`, console `ncp backend`): `auto`
@@ -847,8 +878,8 @@ the MG24 runs EmberZNet again.
 
 | Request | Fields | Result |
 |---|---|---|
-| `ncp/update/status` | | `backend` (`setting`, `running`, `found`, `why`, `bootloader`, `probes`, `seen`, `next_boot`, `uart_parked`), `zrhp_guard` (`crashes`, `armed`, `skipped`, `retry_next_boot`), `image` (the stored image: `size`, `sha256`, `crc32`, `kind` `zrhp`/`other`/`maintenance`, `fw`, `build_id`, `app_type`, `app_version`, `program`, `signed`, `known`), `store`, `upload`, `job` (`running`, `phase`, `attempt`, `sent`, `total`, `message`), `update` (the stored state: `phase` `flashing`/`failed`/`interrupted`/`done`, `message`, `in_bootloader`, `found`, `verified`, `from`, `backup_epid`, `restore` `wanted`/`pending`/`held`/`done`/`failed`/`none`, `restore_message`, `attempts`), `restoring`, `restore_offered`; also in `hub/system` `ncp_update` |
-| `ncp/update/begin` | `size`, `sha256` (hex, optional) | `chunk` (4096), `store`; refused while the hub's data are in RAM (the area is SONOFF's until the claim) |
+| `ncp/update/status` | | `online` (the pinned images the web UI installs online: `id`, `label`, `version`, `url`, `file`, `size`, `sha256`), `backend` (`setting`, `running`, `found`, `why`, `bootloader`, `probes`, `seen`, `next_boot`, `uart_parked`), `zrhp_guard` (`crashes`, `armed`, `skipped`, `retry_next_boot`), `image` (the stored image: `size`, `sha256`, `crc32`, `kind` `zrhp`/`other`/`maintenance`, `fw`, `build_id`, `app_type`, `app_version`, `program`, `signed`, `known`), `store`, `upload`, `job` (`running`, `phase`, `attempt`, `sent`, `total`, `message`), `update` (the stored state: `phase` `flashing`/`failed`/`interrupted`/`done`, `message`, `in_bootloader`, `found`, `verified`, `from`, `backup_epid`, `restore` `wanted`/`pending`/`held`/`done`/`failed`/`none`, `restore_message`, `attempts`), `restoring`, `restore_offered`; also in `hub/system` `ncp_update` |
+| `ncp/update/begin` | `size`, `sha256` (hex, optional), `online` (optional: a pinned image's `id`; the size must be its, and `end` refuses another SHA-256: `verification_failed`) | `chunk` (4096), `store`; refused while the hub's data are in RAM (the area is SONOFF's until the claim) |
 | `ncp/update/chunk` | `offset`, `data` (base64, at most 4096 bytes) | `written`; an invalid image is refused (and the upload aborted) as soon as its bytes show it |
 | `ncp/update/end` | | the image (as `image` above) and a `note` |
 | `ncp/update/abort` | | |

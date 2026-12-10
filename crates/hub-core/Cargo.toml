@@ -21,3 +21,5 @@ std = ["zigbee-zrhp?/std"]
 [dev-dependencies]
 # The simulated ROM loader's SPI_FLASH_MD5 (the firmware uses the chip's ROM MD5).
 md-5 = "0.10"
+# The pinned radio images' SHA-256 (`gecko::pinned`, an ignored test of the files).
+sha2 = "0.10"

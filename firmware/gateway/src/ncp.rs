@@ -18,7 +18,10 @@
 //! for the Dongle-M or the NV clear) it is checked against the release keys
 //! compiled in before anything is written and its SHA-256 at the end; the
 //! description says `authenticity` (`verified`, or `unauthenticated` for a
-//! local upload without one, which stays possible).
+//! local upload without one, which stays possible). With `online` (an
+//! image of the pinned allow-list, `hub_core::gecko::pinned`: SONOFF's
+//! stock EmberZNet, which the web UI downloads) its SHA-256 must be the
+//! pinned one.
 //!
 //! **Flash** (`ncp/update/start`, `"confirm": true`; `foreign` for any
 //! image but a ZRHP NCP application: SONOFF's EmberZNet, an NV clear for
@@ -498,12 +501,20 @@ fn begin(req: &J) -> Result<J, ApiError> {
         return Err(api("busy", "the MG24 is being flashed"));
     }
     let size = req["size"].as_u64().ok_or_else(|| api("invalid_format", "size missing"))?;
-    let expect = match req["sha256"].as_str() {
+    let mut expect = match req["sha256"].as_str() {
         Some(h) => Some(unhex32(h).ok_or_else(|| api("invalid_value", "sha256: 64 hex digits"))?),
         None => None,
     };
     if size < 64 || size > u64::from(layout::RADIO.size) {
         return Err(api("too_large", format!("size {size}: the MG24 image store holds {} bytes", layout::RADIO.size)));
+    }
+    // An image of the pinned allow-list (the web UI's online install):
+    // its SHA-256, checked at the end, is the pinned one.
+    if let Some(p) = crate::gecko::pinned(req, size as u32)? {
+        if expect.is_some_and(|e| !p.digest_is(&e)) {
+            return Err(api("invalid_value", "sha256: not the pinned image's"));
+        }
+        expect = unhex32(p.sha256);
     }
     let region = files::radio().ok_or_else(|| api("unsupported", "no radio area in the files region"))?;
     let provenance = hub_app::provenance::from_request(req, &hub_app::provenance::ncp(&RELEASE_IMAGES, &["file"]), size as u32, expect)?;
@@ -993,6 +1004,7 @@ pub fn status_json() -> J {
         "restore_offered": !flashing() && select::restore_offered(&state()),
         "zrhp_guard": {"crashes": g.crashes, "armed": g.armed, "skipped": ZRHP_SKIPPED.load(Ordering::Relaxed), "retry_next_boot": g.retry},
         "chunk": CHUNK_MAX,
+        "online": crate::gecko::online(),
     })
 }
 

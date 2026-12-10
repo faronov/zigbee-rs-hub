@@ -13,8 +13,10 @@
 //!    (`profile::NcpLoader::GeckoUart` `sealed`: header encrypted and
 //!    signed, encryption init, encrypted data adding up to it, signature,
 //!    end with its CRC-32; nothing else), and the CRC-32 of every 4 KiB
-//!    block is kept. Nothing reaches the radio. A file refused here is
-//!    never written.
+//!    block is kept, and its SHA-256: with `online` (an image of the
+//!    board's pinned allow-list, `hub_core::gecko::pinned`, which the web
+//!    UI downloads) it must be the pinned one. Nothing reaches the radio. A
+//!    file refused here is never written.
 //! 2. **Write**: `ncp/update/begin` with `confirm: true` and the checked
 //!    file's size and CRC-32. The job (a thread) backs up and keeps the
 //!    network the radio holds (as the TI flasher; refused without one
@@ -56,12 +58,14 @@ use base64::Engine;
 use hub_app::backend::select::{self, BeforeFlash};
 use hub_app::selfupdate::{LOCK, NCP_UPDATE};
 use hub_core::gecko::gbl::Policy;
+use hub_core::gecko::pinned::{self, Pinned};
 use hub_core::gecko::stream::{self, Ledger, Replay, Verified};
 use hub_core::gecko::{self as core_gecko, xmodem};
 use hub_core::profile::NcpLoader;
 use hub_devices::hub::ApiError;
 use log::{error, info, warn};
 use serde_json::{Value as J, json};
+use sha2::{Digest, Sha256};
 
 use crate::gecko::GeckoPort;
 use crate::radio_update::{api, local, restart_hub_with, save_state, state};
@@ -106,10 +110,18 @@ fn flashing() -> bool {
     JOB.lock().unwrap().running
 }
 
-/// The first pass under way.
-static CHECK: Mutex<Option<Box<Ledger>>> = Mutex::new(None);
-/// The file the first pass checked (until the second pass takes it).
-static CHECKED: Mutex<Option<Box<Verified>>> = Mutex::new(None);
+/// The first pass under way: the validator, the file's SHA-256 and the
+/// pinned image it must be (`online`).
+struct Check {
+    ledger: Ledger,
+    sha: Sha256,
+    pin: Option<&'static Pinned>,
+}
+
+static CHECK: Mutex<Option<Box<Check>>> = Mutex::new(None);
+/// The file the first pass checked (until the second pass takes it) and
+/// the pinned image it is.
+static CHECKED: Mutex<Option<(Box<Verified>, Option<&'static Pinned>)>> = Mutex::new(None);
 
 /// The second pass under way (`receiving`): its blocks go to the job's
 /// transfer through `tx`.
@@ -146,6 +158,7 @@ fn policy() -> Result<Policy, ApiError> {
 struct Opts {
     force: bool,
     restore: bool,
+    known: Option<&'static str>,
 }
 
 fn size_and_crc(req: &J) -> Result<(u32, u32), ApiError> {
@@ -161,9 +174,10 @@ fn begin(req: &J) -> Result<J, ApiError> {
     }
     let (size, crc) = size_and_crc(req)?;
     if req["verify"] == true {
+        let pin = crate::gecko::pinned(req, size)?;
         let ledger = Ledger::new(policy, size).map_err(|e| api(e.code(), e.to_string()))?;
         *CHECKED.lock().unwrap() = None;
-        *CHECK.lock().unwrap() = Some(Box::new(ledger));
+        *CHECK.lock().unwrap() = Some(Box::new(Check { ledger, sha: Sha256::new(), pin }));
         info!("radio: checking an image of {size} B");
         return Ok(json!({"state": "checking", "chunk": CHUNK}));
     }
@@ -174,15 +188,15 @@ fn begin(req: &J) -> Result<J, ApiError> {
              radio's firmware is replaced, the hub restarts on the new firmware. Send again with \"confirm\": true.",
         ));
     }
-    let verified = {
+    let (verified, pin) = {
         let checked = CHECKED.lock().unwrap();
-        match checked.as_deref() {
-            Some(v) if v.size == size && v.crc32 == crc => v.clone(),
+        match checked.as_ref() {
+            Some((v, pin)) if v.size == size && v.crc32 == crc => ((**v).clone(), *pin),
             Some(_) => return Err(api("invalid_value", "another file than the one checked: check it first (\"verify\": true)")),
             None => return Err(api("invalid_state", "check the file first: ncp/update/begin with \"verify\": true, the chunks, end")),
         }
     };
-    let o = Opts { force: req["force"] == true, restore: req["restore"].as_bool().unwrap_or(true) };
+    let o = Opts { force: req["force"] == true, restore: req["restore"].as_bool().unwrap_or(true), known: pin.map(|p| p.label) };
     {
         let mut j = JOB.lock().unwrap();
         if j.running {
@@ -344,7 +358,7 @@ fn job(verified: Verified, o: Opts) -> Result<String, String> {
     let restore = select::restore_at_start(o.restore, backup_epid.is_some(), false);
     let info = &verified.info;
     let image = json!({"size": verified.size, "digest": format!("CRC-32 {:08x}", verified.crc32), "sealed": info.encrypted,
-                       "signed": info.signed, "authenticity": "unauthenticated"});
+                       "signed": info.signed, "authenticity": "unauthenticated", "known": o.known});
     let mut st = select::flashing_state(&image, backup_epid, restore);
     save_state(&st);
 
@@ -444,9 +458,12 @@ fn chunk(req: &J) -> Result<J, ApiError> {
     }
     {
         let mut check = CHECK.lock().unwrap();
-        if let Some(l) = check.as_mut() {
-            return match l.feed(offset, &bytes) {
-                Ok(()) => Ok(json!({"received": l.received()})),
+        if let Some(c) = check.as_mut() {
+            return match c.ledger.feed(offset, &bytes) {
+                Ok(()) => {
+                    c.sha.update(&bytes);
+                    Ok(json!({"received": c.ledger.received()}))
+                }
                 Err(e) => {
                     *check = None;
                     Err(api(e.code(), format!("{e} (nothing was written)")))
@@ -497,12 +514,18 @@ fn chunk(req: &J) -> Result<J, ApiError> {
 fn end() -> Result<J, ApiError> {
     {
         let mut check = CHECK.lock().unwrap();
-        if let Some(l) = check.take() {
-            let v = l.finish().map_err(|e| api(e.code(), format!("{e} (nothing was written)")))?;
-            let r = json!({"checked": true, "size": v.size, "crc32": v.crc32, "sealed": v.info.encrypted, "signed": v.info.signed,
-                           "encrypted_bytes": v.info.enc_bytes});
+        if let Some(c) = check.take() {
+            let v = c.ledger.finish().map_err(|e| api(e.code(), format!("{e} (nothing was written)")))?;
+            let digest: [u8; 32] = c.sha.finalize().into();
+            if let Some(p) = c.pin {
+                p.check(v.size, &digest).map_err(|e| api(e.code(), format!("{e} (nothing was written)")))?;
+            }
+            let pin = c.pin.or_else(|| pinned::by_digest(crate::board().id, &digest));
+            let sha256: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+            let r = json!({"checked": true, "size": v.size, "crc32": v.crc32, "sha256": sha256, "sealed": v.info.encrypted,
+                           "signed": v.info.signed, "encrypted_bytes": v.info.enc_bytes, "known": pin.map(|p| p.label)});
             info!("radio: image checked ({} B, CRC-32 0x{:08X}, sealed {})", v.size, v.crc32, v.info.encrypted);
-            *CHECKED.lock().unwrap() = Some(Box::new(v));
+            *CHECKED.lock().unwrap() = Some((Box::new(v), pin));
             return Ok(r);
         }
     }
@@ -545,7 +568,11 @@ pub fn after_start() {
 pub fn status_json() -> J {
     let j = JOB.lock().unwrap().clone();
     let st = state();
-    let checked = CHECKED.lock().unwrap().as_deref().map(|v| json!({"size": v.size, "crc32": v.crc32, "sealed": v.info.encrypted}));
+    let checked = CHECKED
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|(v, pin)| json!({"size": v.size, "crc32": v.crc32, "sealed": v.info.encrypted, "known": pin.map(|p| p.label)}));
     let sealed = matches!(crate::board().control.loader, NcpLoader::GeckoUart { sealed: true, .. });
     json!({
         "chip": format!("{:?}", crate::board().ncp).replace("Efr32Mg", "EFR32MG"),
@@ -564,6 +591,7 @@ pub fn status_json() -> J {
         "restoring": crate::radio_update::hold().is_some(),
         "restore_offered": !j.running && select::restore_offered(&st),
         "chunk": CHUNK,
+        "online": crate::gecko::online(),
     })
 }
 

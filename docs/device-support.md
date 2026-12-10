@@ -3956,7 +3956,7 @@ Differences of the Thread BR board's H2:
 | | Dongle Max (MG24) | Thread BR board (H2) |
 |---|---|---|
 | File | the release's GBL (`gecko_images`, e.g. `efr32mg24-ncp-sonoff-dongle-m.gbl`) | the release board `thread-br-h2-ncp`'s `files.app` (`zrhp-ncp-h2-br-<ver>-app.bin`, an ESP app image; on the ZBBridge-PR2 the board `sonoff-zbbridge-pr2-h2-ncp`, its 2 MB H2's build: `ncp/update/status` `release_board` names it); optionally `bootloader`, `partition_table`, `otadata` as further parts |
-| `ncp/update/begin` | `size`, `sha256` | also `part` (`app` default, `bootloader`, `partition_table`, `otadata`; the app first: it starts a new set; a refused part, or `ncp/update/abort`, drops the whole set, so the flash never writes part of one) and optionally `offset` (must be the layout's: 0x0, 0x8000, 0x9000, 0x10000) |
+| `ncp/update/begin` | `size`, `sha256`; optional `online` (added within 1.12: a pinned image's `id` from `ncp/update/status` `online`, SONOFF's stock EmberZNet; the size must be its and the upload's SHA-256 the pinned one) | also `part` (`app` default, `bootloader`, `partition_table`, `otadata`; the app first: it starts a new set; a refused part, or `ncp/update/abort`, drops the whole set, so the flash never writes part of one) and optionally `offset` (must be the layout's: 0x0, 0x8000, 0x9000, 0x10000) |
 | Kept until the flash | the claimed `files` region (survives a reboot) | RAM (PSRAM): a reboot drops it |
 | Checks while it arrives | GBL tags (no bootloader or SE upgrade, the application base, the end tag's CRC) | an ESP32-H2 image (header chip id 16); a zigbee-rs NCP (`esp32-ncp`, `zigbee-rs-ncp`) must be the Thread BR board's build (`esp-thread-br-zigbee-gw`: the H2 DevKit's build talks over USB) else it is refused; any other app is `kind: other` (needs `foreign`); at most the H2's `ota_0` (1 920 KiB with 4 MB flash, 896 KiB with 2 MB); a partition table must keep `otadata` at 0x9000 and `ota_0` at 0x10000 |
 | Flash | XMODEM through the Gecko bootloader, 3 attempts | the ROM loader (BOOT low across an EN pulse; `SYNC`, chip check by `GET_SECURITY_INFO`, `SPI_ATTACH`, 460 800 Bd), bootloader and partition table only when uploaded and different from the H2's flash (MD5), then the app at 0x10000 and `otadata` (blank unless uploaded: the H2 boots `ota_0`), each verified by MD5, 3 attempts; the H2's `zbnv` (network, keys, identity) is never written |
@@ -3997,14 +3997,17 @@ restore. `ncp update` on the console prints the last update.
 untested on hardware, docs/zb-gw03.md; additive): `ncp/update/status`
 says `mode: "stream"`, `kind: "gecko"`, `chip` (`EFR32MG21`), `sealed`
 (its Gecko bootloader takes only its vendor's signed and encrypted
-images) and `checked` (the file the first pass checked: `size`, `crc32`).
+images), `checked` (the file the first pass checked: `size`, `crc32`,
+`known`) and `online` (added within 1.12, as on the Dongle Max: the
+pinned images the web UI downloads and installs, `hub_core::gecko::pinned`:
+`id`, `label`, `version`, `url`, `file`, `size`, `sha256`).
 Nothing is staged: the file goes up **twice** (`hub_core::gecko::stream`).
 
 | Request | Fields | What happens |
 |---|---|---|
-| `ncp/update/begin` | `verify: true`, `size` (at most 768 KiB), `crc32` (number; zlib's, of the whole file) | the first pass: nothing reaches the radio |
+| `ncp/update/begin` | `verify: true`, `size` (at most 768 KiB), `crc32` (number; zlib's, of the whole file); optional `online` (a pinned image's `id`: the size must be its) | the first pass: nothing reaches the radio |
 | `ncp/update/chunk` | `offset` (in order from 0), `data` (base64, at most `chunk`, 4 096 B) | first pass: through the GBL validator (`sealed`: header encrypted and signed, encryption init, encrypted data adding up to it, signature, end with its CRC-32 and nothing after it; any other tag or order refused, `not_sealed`), each 4 KiB block's CRC-32 kept. Second pass: each block sent to the bootloader once complete and equal to the checked one (else `verification_failed`, the transfer cancelled) |
-| `ncp/update/end` | | first pass: the file's verdict (`checked`, `size`, `crc32`, `sealed`, `signed`, `encrypted_bytes`); second pass: the whole file's length and CRC-32 |
+| `ncp/update/end` | | first pass: the file's verdict (`checked`, `size`, `crc32`, `sha256`, `sealed`, `signed`, `encrypted_bytes`, `known`: the pinned image's label when the file is one); with `online` another SHA-256 is refused (`verification_failed`); second pass: the whole file's length and CRC-32 |
 | `ncp/update/begin` | `confirm: true`, the checked file's `size` and `crc32`; optional `force`, `restore` (as for the TI radio) | the second pass: a job backs up and keeps the network, borrows the UART, resets the radio into its Gecko bootloader (`ncp bootloader`'s entry), takes its menu (a failure here resets the radio into its old firmware: nothing written), `1`; `job.phase` becomes `receiving`. After the last block the bootloader's verdict (its own signature check), `2` (run), the hub restarted; the kept network restored only onto a firmware without one |
 | `ncp/update/abort` | | either pass given up; during the second the radio waits in its bootloader |
 | `ncp/update/start` | | `unsupported` (stream mode) |

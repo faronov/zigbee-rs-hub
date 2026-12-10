@@ -28,10 +28,11 @@ async function tiGo(u,force,plan){const p=$("#gnp");
  p.textContent="";loadNcp();return{note:"Uploaded: the radio is checked and started, then the hub restarts"}}
 // An EFR32 radio behind a Gecko bootloader (ncp/update/status kind "gecko"; the ZB-GW03's takes its vendor's signed,
 // encrypted images only): a GBL file (.gbl, .ota) the hub checks in full first, nothing written, then writes while it
-// uploads again, each 4 KiB block only once it matches the checked file.
-async function gkUp(f){const u=new Uint8Array(await f.arrayBuffer()),n=u.length,c=tiCrc(u),p=$("#gnp");
+// uploads again, each 4 KiB block only once it matches the checked file. online: a pinned image's id (the bytes the
+// page downloaded, confirmed before): the hub checks its SHA-256 in the first pass.
+async function gkUp(f,online){const u=f.subarray?f:new Uint8Array(await f.arrayBuffer()),n=u.length,c=tiCrc(u),p=$("#gnp");
  if(n<16||u[0]!=0xEB||u[1]!=0x17||u[2]!=0xA6||u[3]!=3)throw Error("not a GBL file (.gbl, .ota)");
- p.textContent="checking";await call("ncp/update/begin",{verify:true,size:n,crc32:c});let v;
+ p.textContent="checking";await call("ncp/update/begin",{verify:true,size:n,crc32:c,online});let v;
  try{v=await tiSend(u)}catch(x){call("ncp/update/abort").catch(()=>{});throw x}p.textContent="";
- if(confirm("The hub checked this image ("+n+" B"+(v.sealed?", signed and encrypted":"")+"). Write it onto the "+gnChip()+" through its Gecko bootloader? The network is backed up first, then the radio's firmware is replaced while the file uploads again: keep this page open. The hub then restarts on the new firmware."))return tiGo(u,0,{crc32:c})}
+ if(online||confirm("The hub checked this image ("+n+" B"+(v.sealed?", signed and encrypted":"")+"). Write it onto the "+gnChip()+" through its Gecko bootloader? The network is backed up first, then the radio's firmware is replaced while the file uploads again: keep this page open. The hub then restarts on the new firmware."))return tiGo(u,0,{crc32:c})}
 </script>

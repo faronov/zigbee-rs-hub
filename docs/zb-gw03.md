@@ -80,8 +80,10 @@ device list (in the EEPROM): devices then show up as they talk, or pair
 them again.
 
 The hub can flash the radio from its own web UI too, once installed:
-[the radio's firmware from the hub](#the-radios-firmware-from-the-hub).
-That is also the way when Tasmota is already gone.
+[the radio's firmware from the hub](#the-radios-firmware-from-the-hub),
+with the file from your computer or
+[online](#online-install-the-pinned-image), without looking for the
+file. That is also the way when Tasmota is already gone.
 
 ## The radio's firmware from the hub
 
@@ -143,6 +145,36 @@ of a ZB-GW03 V1.2 has Gecko bootloader 1.3.x and takes only Tasmota's
 `ncp-uart-sw_6.7.8_115200.ota`. A V1.4 has 1.9.x and takes CoolKit's
 `ncp-uart-sw-7.4.5.0_115200.ota`. The hub's message names the radio's
 bootloader version and the image to use.
+
+### Online install: the pinned image
+
+**Untested on hardware**, as the upload above.
+
+Settings › **Zigbee radio firmware** shows the firmware the radio runs
+(`Running`, from the radio's EZSP version answer; `unknown` while the
+radio does not answer the hub, for example on EmberZNet 6.x) and the image
+the hub recommends. When they differ, it says **Available online** and
+offers **Install**:
+
+| Image | EmberZNet | EZSP | From | Size | SHA-256 |
+|---|---|---|---|---|---|
+| `ncp-uart-sw-7.4.5.0_115200.ota` | 7.4.5.0 | 13 | [xsp1989/zigbeeFirmware](https://github.com/xsp1989/zigbeeFirmware/tree/f0cac398c30dacc60277a761ea1cba9089d78e11/firmware/ZigbeeBridge_SM-011-signed/EZSP) at commit `f0cac398c30d`, through `raw.githubusercontent.com` | 235 580 B | `4b0f74cd01c61c9c402a0c14bfc490dbc7101615258d63a5027a636ebc697848` |
+
+1. Your browser downloads the file once and keeps it in memory. The hub
+   itself has no TLS and no room for the file. The URL names a commit,
+   not a branch, so the bytes cannot change behind the pin.
+2. The page runs the same two passes as an upload. In the first pass the
+   hub also computes the file's SHA-256 and takes the file only if its
+   length and SHA-256 are the ones compiled into the hub
+   (`hub_core::gecko::pinned`; `ncp/update/begin` with `online`). Any
+   other bytes are refused before the radio is touched.
+3. The second pass writes the file from the same copy in memory. Each
+   block must equal the checked one, as for an upload.
+
+Progress shows as for an upload: `downloading`, `checking` with a
+percentage, then the job's phases and the write's percentage. Uploading
+a file of your own still works as before. When that file is the pinned
+one, the check names it (`known`).
 
 ## Board profile
 

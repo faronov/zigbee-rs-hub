@@ -119,3 +119,31 @@ pub fn banner(board: &BoardProfile) -> String {
     out += "MG24 reset into its application\r\n";
     out
 }
+
+// ---- the images the web UI installs online ----
+
+/// The pinned images of this board's radio (`ncp/update/status` `online`,
+/// `hub_core::gecko::pinned`): the browser downloads one and uploads it with
+/// `online` (its id).
+#[cfg(any(feature = "ezsp", feature = "gecko-stream"))]
+pub fn online() -> serde_json::Value {
+    hub_core::gecko::pinned::for_board(crate::board().id)
+        .map(|p| {
+            serde_json::json!({"id": p.id, "label": p.label, "version": p.version, "url": p.url, "file": p.file(), "size": p.size,
+                               "sha256": p.sha256})
+        })
+        .collect()
+}
+
+/// `online` of `ncp/update/begin`: the pinned image a file of `size` bytes
+/// must be (`None`: any file).
+#[cfg(any(feature = "ezsp", feature = "gecko-stream"))]
+pub fn pinned(req: &serde_json::Value, size: u32) -> Result<Option<&'static hub_core::gecko::pinned::Pinned>, hub_devices::hub::ApiError> {
+    let Some(id) = req["online"].as_str() else {
+        return Ok(None);
+    };
+    let err = |e: hub_core::gecko::pinned::PinError| hub_devices::hub::ApiError::new(e.code(), e.to_string());
+    let p = hub_core::gecko::pinned::find(crate::board().id, id).map_err(err)?;
+    p.check_size(size).map_err(err)?;
+    Ok(Some(p))
+}

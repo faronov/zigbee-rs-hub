@@ -31,6 +31,14 @@ install instructions and the list of merged pull requests. A pre-release
   failed write leaves the radio in its bootloader, ready for the next
   upload. This also works when the radio runs a firmware the hub cannot
   talk to (there is then no backup to make).
+- **EZSP radios: online firmware install from a pinned list (ZB-GW03 and
+  Dongle Max; untested on hardware).** Settings › Zigbee radio firmware
+  shows the firmware the radio runs and, when it differs, the recommended
+  EmberZNet with **Install**: CoolKit's 7.4.5.0 for the ZB-GW03's SM-011,
+  SONOFF's stock 7.4.5 for the Dongle Max's MG24. The browser downloads
+  the file from GitHub at a fixed commit. The hub takes it only if its
+  size and SHA-256 match the ones compiled into the hub, then flashes it
+  as an uploaded file. Uploading your own file still works.
 - **Board pages lead with the button for the API token.** Click
   *Get the token with the hub's button*, then hold the hub's button
   3–10 s. The serial console's `token` is the fallback.
