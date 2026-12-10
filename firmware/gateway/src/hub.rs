@@ -34,7 +34,7 @@ use hub_app::{App, AppConfig, Backend, SessionSink};
 #[cfg(feature = "remote-radio")]
 use hub_link::{TcpConfig, TcpLink};
 use hub_coord::BackendKind;
-use hub_core::profile::BoardProfile;
+use hub_core::profile::{BoardProfile, Protocol};
 #[cfg(feature = "ezsp")]
 use hub_ezsp::SystemClock;
 #[cfg(feature = "ezsp")]
@@ -294,8 +294,8 @@ fn start(board: &BoardProfile) -> Option<App> {
         (Some(l), k) => info!("hub: application started on the {k} backend on the remote radio {}", l.url()),
         (None, BackendKind::Zrhp) => info!("hub: application started on the ZRHP backend (zigbee-rs NCP)"),
         #[cfg(feature = "znp")]
-        (None, BackendKind::Znp) => info!("hub: application started on the ZNP backend ({} Bd)", board.uart.line.baud),
-        (None, _) => info!("hub: application started on the EZSP backend ({} Bd)", board.uart.line.baud),
+        (None, BackendKind::Znp) => info!("hub: application started on the ZNP backend ({} Bd)", board.uart.line_for(Protocol::Znp).baud),
+        (None, _) => info!("hub: application started on the EZSP backend ({} Bd)", board.uart.line_for(Protocol::Ezsp).baud),
     }
     #[cfg(feature = "ezsp")]
     if radio::link().is_none() {
@@ -445,9 +445,11 @@ fn start_local(board: &BoardProfile, kind: BackendKind, claim: uart::Claim, stor
         BackendKind::Znp => {
             // Boxed, as the remote radio's: the backend's code once.
             let port: hub_znp::host::DynTransport = Box::new(crate::znp::BackendPort::from_claim(claim));
+            // Z-Stack's rate, not another firmware's (`NcpUart::link`).
+            let line = board.uart.line_for(Protocol::Znp);
             let opts = hub_znp::coord::ZnpOptions {
-                baud: board.uart.line.baud,
-                flow_control: board.uart.line.flow,
+                baud: line.baud,
+                flow_control: line.flow,
                 line: Some(Arc::new(crate::znp::BoardLine)),
                 worker_stack: ZNP_WORKER_STACK,
                 ..Default::default()
@@ -458,9 +460,11 @@ fn start_local(board: &BoardProfile, kind: BackendKind, claim: uart::Claim, stor
         BackendKind::Ezsp => {
             let port = ezsp::BackendPort::from_claim(claim);
             let link = LINK.get_or_init(Arc::default).clone();
+            // EmberZNet's rate, not another firmware's (`NcpUart::link`).
+            let line = board.uart.line_for(Protocol::Ezsp);
             let opts = EzspOptions {
-                baud: board.uart.line.baud,
-                flow_control: board.uart.line.flow,
+                baud: line.baud,
+                flow_control: line.flow,
                 link: Some(link),
                 line: Some(Arc::new(ezsp::Mg24Line)),
                 ..Default::default()

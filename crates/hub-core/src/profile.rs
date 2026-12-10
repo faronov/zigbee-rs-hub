@@ -285,6 +285,12 @@ impl NcpUart {
         }
     }
 
+    /// The first line setting of the radio firmware speaking `protocol`
+    /// (the rate its backend starts at).
+    pub fn line_for(&self, protocol: Protocol) -> LineSpec {
+        self.link(protocol).line
+    }
+
     /// [`NcpUart::lines`] for the radio firmware speaking `protocol`.
     pub fn lines_for(&self, protocol: Protocol) -> impl Iterator<Item = LineSpec> {
         let l = self.link(protocol);
@@ -1383,6 +1389,17 @@ mod tests {
         d.apply("baud=230400").unwrap();
         assert_eq!(d.uart.lines_for(Protocol::Ezsp).next(), Some(LineSpec { baud: 230_400, flow: false }));
         assert_eq!(d.uart.link(Protocol::Zrhp), DONGLE_M.uart.link(Protocol::Zrhp));
+        assert_eq!(DONGLE_M.uart.line_for(Protocol::Ezsp), LineSpec { baud: 115_200, flow: false });
+        assert_eq!(DONGLE_M.uart.line_for(Protocol::Zrhp), LineSpec { baud: 460_800, flow: false });
+        // A board whose own firmware is the zigbee-rs NCP, with EmberZNet as
+        // the other one: EZSP starts at EmberZNet's rate, never at ZRHP's.
+        let mut z = DONGLE_M;
+        z.uart.protocol = Protocol::Zrhp;
+        (z.uart.line, z.uart.fallback) = (LineSpec { baud: 460_800, flow: false }, Some(LineSpec { baud: 115_200, flow: false }));
+        z.uart.other = Some(NcpLink { protocol: Protocol::Ezsp, line: LineSpec { baud: 57_600, flow: false }, fallback: None, boost: None });
+        assert_eq!(z.uart.line_for(Protocol::Ezsp).baud, 57_600);
+        assert!(z.uart.lines_for(Protocol::Ezsp).map(|l| l.baud).eq([57_600]));
+        assert_eq!(z.uart.line_for(Protocol::Zrhp).baud, 460_800);
         // Flow control in the other firmware's settings needs RTS/CTS too.
         let mut f = DONGLE_M;
         f.uart.other = Some(NcpLink { boost: Some(LineSpec { baud: 2_000_000, flow: true }), ..DONGLE_M.uart.other.unwrap() });
