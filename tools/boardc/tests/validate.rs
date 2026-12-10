@@ -839,3 +839,48 @@ fn gen_writes_images_json_into_the_registry_and_nothing_on_an_error() {
     assert!(!tmp.join("crates").exists() && !reg.join("generated/images.json").exists());
     let _ = std::fs::remove_dir_all(tmp);
 }
+
+#[test]
+fn other_radio_firmware_links_are_checked() {
+    let dm = |edit: &dyn Fn(String) -> String| {
+        errors_of(&with_board("sonoff/dongle-max.toml", edit), "dongle-m")
+    };
+    assert!(dm(&|t| t).is_empty());
+    // The link's own protocol again.
+    assert!(has(
+        &dm(&|t| t.replacen("protocol = \"zrhp\"", "protocol = \"ezsp\"", 1)),
+        "repeats the link's own protocol"
+    ));
+    // A ZRHP firmware without its zigbee-rs release target.
+    assert!(has(
+        &dm(&|t| t.replace("target = \"sonoff-dongle-m-mg24-ncp\"\n", "")),
+        "needs its zigbee-rs release `target`"
+    ));
+    // Two other firmwares.
+    assert!(has(
+        &dm(&|t| t
+            + "\n[[link.other]]\nprotocol = \"znp\"\nline = { baud = 115200, flow = false }\n"),
+        "more than one other radio firmware"
+    ));
+    // Flow control in the other firmware's settings without RTS/CTS (hub-core's check).
+    assert!(has(
+        &dm(&|t| t.replace(
+            "line = { baud = 460800, flow = false }",
+            "line = { baud = 460800, flow = true }"
+        )),
+        "flow control needs both RTS and CTS"
+    ));
+    // ZRHP on an EFR32MG21.
+    let d = with_board("smlight/slzb-06m.toml", |t| {
+        t.replace("protocol = \"ezsp\"", "protocol = \"zrhp\"")
+    });
+    assert!(has(&errors_of(&d, "slzb-06m"), "ZRHP on an EFR32MG21"));
+    // A missing protocol does not parse.
+    let t = board("sonoff/dongle-max.toml").replacen("protocol = \"ezsp\"\n", "", 1);
+    assert!(
+        toml::from_str::<Board>(&t)
+            .unwrap_err()
+            .to_string()
+            .contains("missing field `protocol`")
+    );
+}

@@ -35,6 +35,7 @@ loader = { kind = "ti-rom", boot = { gpio = 22, active = "low" }, dio = 8, hold_
 [link]
 host_uart = 1
 host = { tx = 19, rx = 23 }
+protocol = "znp"
 line = { baud = 115200, flow = false }
 
 [[leds]]

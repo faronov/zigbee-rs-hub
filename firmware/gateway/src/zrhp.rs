@@ -13,21 +13,17 @@
 use std::io;
 use std::time::Duration;
 
-use hub_core::profile::{BoardProfile, NcpChip};
+use hub_core::profile::{BoardProfile, Protocol};
 use hub_ncp::transport::{Line, NcpControl, PortRx, PortTx};
 
 use crate::{lines, uart};
 
-/// The MG24 ZRHP NCP's product rate, then the host's fallback.
-pub const LINES: [Line; 2] = [Line { baud: 460_800, flow: false }, Line { baud: 115_200, flow: false }];
-
-/// The line settings the host core tries: the MG24's ([`LINES`]), else
-/// the board's (the CC2652P7 NCP runs at 115 200 only).
+/// The line settings the host core tries: the board's for its ZRHP radio
+/// firmware (`hub_core::profile::NcpUart::lines_for`; the Dongle Max's
+/// zigbee-rs MG24 NCP at 460 800, then 115 200, besides SONOFF's EmberZNet
+/// at 115 200; the CC2652P7 NCP at 115 200 only).
 pub fn lines(board: &BoardProfile) -> Vec<Line> {
-    match board.ncp {
-        NcpChip::Efr32Mg24 => LINES.to_vec(),
-        _ => board.uart.lines().map(|l| Line { baud: l.baud, flow: l.flow }).collect(),
-    }
+    board.uart.lines_for(Protocol::Zrhp).map(|l| Line { baud: l.baud, flow: l.flow }).collect()
 }
 
 /// Whose port.

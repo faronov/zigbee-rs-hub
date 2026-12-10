@@ -301,6 +301,8 @@ fn cookie() -> u32 {
 /// Asks the MG24 over the UART (the caller has it).
 struct UartProber {
     ezsp_baud: u32,
+    /// The board's ZRHP firmware's lines (`zrhp::lines`).
+    zrhp_lines: Vec<hub_ncp::transport::Line>,
 }
 
 impl Prober for UartProber {
@@ -321,7 +323,7 @@ impl Prober for UartProber {
                 // Boxed, as the backend's: the driver's code once.
                 let (rx, tx): (hub_ncp::transport::DynRx, hub_ncp::transport::DynTx) =
                     (Box::new(zrhp::Rx::new(zrhp::Gate::Probe)), Box::new(zrhp::Tx(zrhp::Gate::Probe)));
-                select::probe_zrhp(rx, tx, zrhp::LINES.to_vec(), cookie(), ProbeTimes::default())
+                select::probe_zrhp(rx, tx, self.zrhp_lines.clone(), cookie(), ProbeTimes::default())
             }
             Probe::Bootloader => {
                 uart::set_baud(gecko::BAUD);
@@ -396,7 +398,7 @@ fn detect_now(board: &BoardProfile) -> Detection {
     let (crashed, fw) = (crash_reset(), firmware_id());
     let (d, skip) = match uart::claim(uart::User::Updater) {
         Ok(_claim) => {
-            select::detect_guarded(setting, hint, suspect, check, &mut UartProber { ezsp_baud: board.uart.line.baud }, &NvsGuard, crashed, &fw)
+            select::detect_guarded(setting, hint, suspect, check, &mut UartProber { ezsp_baud: board.uart.line.baud, zrhp_lines: zrhp::lines(board) }, &NvsGuard, crashed, &fw)
         }
         Err(u) => select::detect_guarded(setting, hint, suspect, check, &mut Busy(u), &NvsGuard, crashed, &fw),
     };

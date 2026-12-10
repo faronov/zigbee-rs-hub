@@ -37,6 +37,7 @@ host_uart = 1
 # R19 (H2 GPIO4 -> S3 GPIO5), fitted on the lab board.
 host = { tx = 18, rx = 17, rts = 4, cts = 5 }
 ncp = { uart = 0, tx = "GPIO24", rx = "GPIO23", rts = "GPIO4", cts = "GPIO5" }
+protocol = "zrhp"
 line = { baud = 921600, flow = true }
 fallback = { baud = 460800, flow = false }
 

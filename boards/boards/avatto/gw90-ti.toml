@@ -33,6 +33,7 @@ loader = { kind = "ti-rom", boot = { gpio = 32, active = "low" }, dio = 15, hold
 [link]
 host_uart = 1
 host = { tx = 4, rx = 36 }
+protocol = "znp"
 line = { baud = 115200, flow = false }
 
 [ethernet]

@@ -38,6 +38,7 @@ ncp = { uart = 0, tx = "GPIO24", rx = "GPIO23", rts = "GPIO11", cts = "GPIO12" }
 # The zigbee-rs NCP built for this board starts at 921 600 with RTS/CTS;
 # NCP images from before the flow-control lines at 460 800 without; the
 # hub then moves a session to 2 Mbaud with SYS_SET_UART.
+protocol = "zrhp"
 line = { baud = 921600, flow = true }
 fallback = { baud = 460800, flow = false }
 boost = { baud = 2000000, flow = true }
