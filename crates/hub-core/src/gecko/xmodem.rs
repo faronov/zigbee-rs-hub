@@ -13,6 +13,14 @@
 //!
 //! The last block is padded with `0xFF` (the bootloader's parser stops at
 //! the GBL end tag).
+//!
+//! Once the first packet is in, the receiver answers every 3 s without a
+//! packet with a `NAK`, for as long as it waits (`receivePacket`'s 3 s, no
+//! retry limit). A sender whose image source stalls finds those `NAK`s
+//! queued in front of its next packet's answer: [`send`] drops them before
+//! each packet's first send, so a stale `NAK` neither sends a duplicate
+//! (whose spare `ACK` would answer the packet after it) nor counts as a
+//! retry.
 
 use super::Port;
 use super::PortError;
@@ -207,6 +215,8 @@ fn answer<P: Port + ?Sized>(port: &mut P, timeout_ms: u32) -> Result<Answer, Por
 /// Sends `len` bytes of an image: `source(offset, buf)` fills `buf` from
 /// the image (false: it could not be read), `progress(sent, len)` follows
 /// each acknowledged packet. The receiver must be waiting (it sends `C`).
+/// The input is discarded before each packet's first send (the receiver's
+/// idle `NAK`s while `source` stalled).
 pub fn send<P: Port + ?Sized>(
     port: &mut P,
     len: u32,
@@ -249,6 +259,8 @@ pub fn send<P: Port + ?Sized>(
             return Err(XmodemError::Source { offset });
         }
         let p = packet(i + 1, &data);
+        // What the receiver sent while the source was read: its idle NAKs.
+        port.discard_input();
         let mut tries = 0;
         loop {
             if tries == cfg.retries {

@@ -58,8 +58,13 @@ use crate::{lines, uart};
 
 /// Image bytes per `ncp/update/chunk`.
 pub const CHUNK: usize = 4096;
-/// A transfer without a block from the client this long is given up.
+/// A block that waits this long for room in the queue (the transfer
+/// stopped taking them) ends the client's request.
 const STALL: Duration = Duration::from_secs(60);
+/// A transfer without a block from the client this long is given up. Below
+/// the Gecko receiver's ten idle NAKs (one per 3 s while it waits for a
+/// packet), as a margin: `xmodem::send` drops those NAKs before each packet.
+const SOURCE_STALL: Duration = Duration::from_secs(25);
 /// Checked blocks queued between the client and the transfer.
 const QUEUE: usize = 2;
 /// The job thread's stack (only while a flash runs; its deepest path,
@@ -235,13 +240,13 @@ impl Source {
         let mut done = 0;
         while done < buf.len() {
             if self.at == self.block.len() {
-                match self.rx.recv_timeout(STALL) {
+                match self.rx.recv_timeout(SOURCE_STALL) {
                     Ok(b) => {
                         self.block = b;
                         self.at = 0;
                     }
                     Err(RecvTimeoutError::Timeout) => {
-                        give_up(format!("no image bytes for {} s", STALL.as_secs()));
+                        give_up(format!("no image bytes for {} s", SOURCE_STALL.as_secs()));
                         return false;
                     }
                     Err(RecvTimeoutError::Disconnected) => return false,

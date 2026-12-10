@@ -4,7 +4,9 @@
 //! `btl_comm_xmodem_common.c` / `btl_xmodem.c` byte for byte, on a virtual
 //! clock.
 
+use std::cell::Cell;
 use std::collections::VecDeque;
+use std::rc::Rc;
 use std::vec;
 use std::vec::Vec;
 
@@ -319,6 +321,9 @@ struct Faults {
     no_start: bool,
     /// Starts in an XMODEM receive (an upload left waiting).
     receiving: bool,
+    /// Once a packet's first byte came, a `NAK` every 3 s without input
+    /// (GSDK `receivePacket`: 3 s, then `NAK`, without a retry limit).
+    idle_nak: bool,
 }
 
 #[derive(PartialEq, Debug)]
@@ -343,6 +348,13 @@ struct SimBl {
     verified: bool,
     /// What its parser takes (a sealed bootloader: [`Policy::sealed`]).
     policy: Policy,
+    /// The last input byte's time (its idle NAKs count from it).
+    last_in: u64,
+    /// Idle NAKs sent.
+    idle_naks: u32,
+    /// Time the sender spends away from the port before its next call (an
+    /// image source that stalls), taken by that call.
+    stall: Rc<Cell<u64>>,
     f: Faults,
 }
 
@@ -380,6 +392,9 @@ impl SimBl {
             arrivals: 0,
             verified: false,
             policy: POLICY,
+            last_in: 0,
+            idle_naks: 0,
+            stall: Rc::new(Cell::new(0)),
             f,
         };
         if s.f.receiving {
@@ -416,7 +431,33 @@ impl SimBl {
         self.emit(MENU);
     }
 
+    /// When the next idle NAK is due.
+    fn idle_due(&self) -> Option<u64> {
+        (self.f.idle_nak && self.st == St::Receive).then_some(self.last_in + 3000)
+    }
+
+    /// The time a stalled sender spent elsewhere, with what the bootloader
+    /// sent meanwhile.
+    fn catch_up(&mut self) {
+        let until = self.now + self.stall.replace(0);
+        while self.now < until {
+            self.tick();
+            let next = self.idle_due().unwrap_or(until).min(until);
+            self.now = next.max(self.now + 1).min(until);
+        }
+        self.tick();
+    }
+
     fn tick(&mut self) {
+        if let Some(due) = self.idle_due()
+            && self.now >= due
+        {
+            // A packet cut short is dropped with it.
+            self.rx.clear();
+            self.emit(&[NAK]);
+            self.idle_naks += 1;
+            self.last_in = due;
+        }
         if self.st == St::Wait && !self.f.no_start && self.now >= self.next_c && self.c_left > 0 {
             self.emit(b"C");
             self.c_left -= 1;
@@ -446,6 +487,7 @@ impl SimBl {
             },
             St::Wait | St::Receive => {
                 self.st = St::Receive;
+                self.last_in = self.now;
                 self.rx.push(b);
                 self.packet();
             }
@@ -528,6 +570,7 @@ impl SimBl {
 
 impl Port for SimBl {
     fn write(&mut self, data: &[u8]) -> Result<(), PortError> {
+        self.catch_up();
         for &b in data {
             self.input(b);
         }
@@ -535,6 +578,7 @@ impl Port for SimBl {
     }
 
     fn read_byte(&mut self, timeout_ms: u32) -> Result<Option<u8>, PortError> {
+        self.catch_up();
         let deadline = self.now + u64::from(timeout_ms);
         loop {
             self.tick();
@@ -551,6 +595,9 @@ impl Port for SimBl {
             if self.st == St::Wait && self.c_left > 0 && !self.f.no_start {
                 next = next.min(self.next_c);
             }
+            if let Some(due) = self.idle_due() {
+                next = next.min(due);
+            }
             if self.now >= deadline {
                 return Ok(None);
             }
@@ -559,6 +606,7 @@ impl Port for SimBl {
     }
 
     fn discard_input(&mut self) {
+        self.catch_up();
         let now = self.now;
         self.out.retain(|&(t, _)| t > now);
     }
@@ -789,6 +837,72 @@ fn a_source_failure_cancels() {
             code: Some(0x21)
         }
     );
+}
+
+/// An upload whose source stalls for `stall_ms` before block `at` (a
+/// browser that streams the image), against a bootloader that NAKs every
+/// 3 s while it waits.
+fn stalled_upload(stall_ms: u64, at: u32) -> (SimBl, Result<Upload, SessionError>, Vec<u8>) {
+    let image = zrhp_image(6_000);
+    let mut bl = SimBl::new(Faults {
+        idle_nak: true,
+        ..Faults::default()
+    });
+    await_menu(&mut bl).unwrap();
+    let stall = bl.stall.clone();
+    let mut src = |off: u32, buf: &mut [u8]| {
+        if off == at * 128 {
+            stall.set(stall_ms);
+        }
+        buf.copy_from_slice(&image[off as usize..off as usize + buf.len()]);
+        true
+    };
+    let r = upload(
+        &mut bl,
+        image.len() as u32,
+        &mut src,
+        &mut |_, _| {},
+        &xmodem::Config::default(),
+    );
+    (bl, r, image)
+}
+
+#[test]
+fn the_bootloaders_idle_naks_during_a_stalled_source_are_not_answers() {
+    // 20 s: six idle NAKs queued in front of block 11's answer.
+    let (bl, r, image) = stalled_upload(20_000, 10);
+    let up = r.unwrap();
+    assert_eq!(bl.idle_naks, 6);
+    assert_eq!(up.xmodem.resent, 0, "no stale NAK sends a duplicate");
+    assert_eq!(bl.image, padded(&image));
+    assert!(bl.verified);
+}
+
+#[test]
+fn more_idle_naks_than_retries_do_not_cancel_the_transfer() {
+    // 35 s: eleven idle NAKs, more than `Config::retries`.
+    let (bl, r, image) = stalled_upload(35_000, 3);
+    let up = r.unwrap();
+    assert!(bl.idle_naks > xmodem::Config::default().retries);
+    assert_eq!(up.xmodem.resent, 0);
+    assert_eq!(bl.image, padded(&image));
+    assert!(bl.verified);
+}
+
+#[test]
+fn an_idle_nak_while_waiting_for_an_answer_is_a_resend() {
+    // The packet's ACK is lost: the bootloader's idle NAK 3 s later asks
+    // for it again (a duplicate, acknowledged and not stored twice).
+    let image = zrhp_image(2_000);
+    let mut bl = SimBl::new(Faults {
+        idle_nak: true,
+        lose_ack: vec![4],
+        ..Faults::default()
+    });
+    let up = flash(&mut bl, &image).unwrap();
+    assert_eq!(up.xmodem.resent, 1);
+    assert_eq!(bl.idle_naks, 1);
+    assert_eq!(bl.image, padded(&image));
 }
 
 /// Real images, kept out of the repository (SONOFF's stock GBL and

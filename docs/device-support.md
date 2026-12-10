@@ -4006,7 +4006,7 @@ Nothing is staged: the file goes up **twice** (`hub_core::gecko::stream`).
 | `ncp/update/restore`, `ncp/update/reset` | `confirm: true` | as on the Dongle Max |
 
 A second pass that fails once the transfer began (a block that differs, no
-chunk for 60 s, `abort`, an image the bootloader refuses, a power cut)
+chunk for 25 s, `abort`, an image the bootloader refuses, a power cut)
 leaves the radio in its Gecko bootloader without an application: `begin`
 again (both passes). The web UI's radio card does both passes from the
 chosen file. Uploads are `unauthenticated` (no release statement: the
