@@ -292,7 +292,9 @@ The hubs never need a persistent connection to each other. Only in the "B's web 
 | EZSP | `importTransientKey(eui64, ZigBeeAlliance09 or IC key)` per device, no wildcard key, policy `JOINS_USE_INSTALL_CODE_KEY` | [I] primitives, [U] this use |
 | ZNP | `APP_CNF_BDB_ADD_INSTALLCODE` format 2 (key) per device + `BDB_SET_JOINUSESINSTALLCODEKEY` | [I] primitives, [U] this use |
 
-The window opens on all routers by default (the device may be anywhere in B's mesh), at most 254 s per `Mgmt_Permit_Joining_req`, refreshed by B until every listed device is admitted or the job deadline passes, and closed once every listed device has been authorized (`EVT_DEVICE_AUTHORIZED` result 0 or 1: it used the key it was given, which an impostor without the right key cannot do). Entries expire by TTL even if the hub dies (RAM-only on the NCP, ZRHP §7.5). The ZRHP backend sets the allow-list flag only when the NCP announces capability 28: older firmware ignores unknown permit-join flags and would open an unrestricted window (companion §3.5).
+The window opens on all routers by default (the device may be anywhere in B's mesh), at most 254 s per `Mgmt_Permit_Joining_req`, refreshed by B until every listed device is admitted or the job deadline passes, and closed once every listed device has been authorized (`EVT_DEVICE_AUTHORIZED` result 0 or 1). That authorization proves the right device only for **install-code entries**: an impostor without the install-code key cannot decrypt its Transport-Key. For **well-known-key entries** it proves nothing: the Transport-Key under the well-known key is decryptable by anyone and the IEEE is visible on air, so an attacker who associates first is authorized, uses up the entry (the real device is then refused) and would close the window. Hence the hub never asks the NCP to auto-close a window holding a well-known-key entry (companion Z3 forbids it); it closes the window itself after checking the admitted device (§11.5), and re-arms the entry when the check fails. Entries expire by TTL even if the hub dies (RAM-only on the NCP, ZRHP §7.5).
+
+Old firmware and the new flag (companion §3.5): an NCP with capability 27 but not 28 treats the new encoding (flags bit1 + bit2) as an install-codes-only window, so it fails closed; firmware without capability 27 ignores bit1 as well (ZRHP §7.2, `NWK_PERMIT_JOIN`) and would open an **unrestricted** window. The safety rule is therefore on the host: the ZRHP backend **never sets bit2 or bit3 unless the NCP announced capability 28** (the next free capability bit; bit 27 `INSTALL_KEYS` is the highest one used today).
 
 ### 7.4 Move sequence (one device, M1) [P]
 
@@ -343,7 +345,7 @@ Default timeouts [P]: router leave answer 15 s (as `devices/remove`); join on B 
 
 The plan lists, from A's tables and maps:
 
-- **Children** of the router (DIAG children, the passive map's parent links, `docs/network-map.md:13-32`): they lose their parent at the leave and rejoin A through another router ([BDB3.1] §10.1). A child with no other A router in range becomes unavailable on A; the plan flags children whose only known path is this router.
+- **Children** of the router (DIAG children, the passive map's parent links, `docs/network-map.md:13-32`): they lose their parent at the leave. A BDB end device that loses its parent runs the rejoin procedure ([BDB3.1] §10.1) and **may** come back through another A router, but whether and when it does is product behaviour, triggered for a sleepy device only by its own polls failing [U, measured by MV6]. The plan therefore assumes that each sleepy child of a moved router may need a user action (a button press or a power cycle near another A router) and lists those children with the router's prompt; children whose only known path is this router are flagged as likely to need it. A child with no other A router in range becomes unavailable on A.
 - **Routes through it**: the mesh repairs; flagged as a coverage risk when the passive map shows devices whose only path crosses it.
 - **Bindings into it** from devices that stay on A (a remote bound to the light): they cannot cross networks. Options shown: move the source too (the plan computes the closure of bindings and offers to add it), or accept the loss. Group bindings work only if the members stay on the same network as the remote.
 - `Mgmt_Leave_req` keeps children (the hub's `RemoveChildren` false, `crates/hub-devices/src/zdo.rs:232`) [I]: children are never dragged along.
@@ -442,13 +444,14 @@ Normative drafts, message layouts, capability bits, error codes, memory estimate
 |---|---|---|---|
 | Z1 | **Allow-list admission** (`JOIN_ALLOW_LIST` capability, `SEC_SET_ADMISSION`, `SEC_GET_ADMISSIONS`, `NWK_PERMIT_JOIN` flags bit2, deny reason appended to `EVT_DEVICE_JOINED`, capacity `admission_table`) modelled on `IEEELIST_JOIN` | Accepted | Emulated with per-device install/transient keys and the codes-only policy (§7.3) [U] |
 | Z2 | **Deny entries** (quarantine a moved IEEE on A: refuse association and Trust Center rejoin, Remove-Device on a parent's Update-Device) | Accepted | EZSP/ZNP: association only (no per-EUI rejoin deny) [U] |
-| Z3 | Auto-close the window when every listed device was authorized | Accepted (optional) | Host-side emulation |
+| Z3 | Auto-close the window when every listed device was authorized; only for windows whose entries are all install-code entries | Accepted (optional) | Host-side emulation |
 | Z4 | **Touchlink initiator subset**: scan and identify on any NCP; reset to factory new only while the NCP has no network ([BDB3.0.1] §8.6 step 10); no Touchlink join | Accepted (P3, low priority) | Both have inter-PAN [U for our backends] |
 | Z5 | zigbee-rs **device-side** ZCL Commissioning cluster subset (not a ZRHP message) | Accepted | n/a (device feature) |
+| Z6 | Volatile config `0x000E tc_admit_secured_rejoins` (the existing zigbee-rs Trust Center setting, made switchable by the host for a key rotation) | Accepted | no equivalent exposed [U] |
 | — | Leave hints, per-device channel moves, beacon-based "seen elsewhere" events, key/identity merge, device TCLK export for moves, Touchlink steal, Zigbee Direct now | Rejected | — |
 | — | Joining-list distribution to routers; R23 TC swap-out | Deferred | — |
 
-Host changes for Z1–Z4 are small: the ZRHP backend maps `allow` entries to Z1 when capability 28 is present; without it, only install-code devices can be moved with a restricted window (§7.3).
+Host changes for Z1–Z6 are small: the ZRHP backend maps `allow` entries to Z1 when capability 28 is present; without it, only install-code devices can be moved with a restricted window (§7.3).
 
 ---
 
@@ -478,8 +481,12 @@ Only GPD keys that do not derive from A's network key are moved: individual out-
 
 ### 11.5 Admission abuse [P]
 
-- Spoofed IEEE: an attacker in radio range who knows the moved device's IEEE (it is visible on air) can associate first and be admitted under the well-known key during the window; it then holds B's network key. This is the exposure of any open window today, reduced to one IEEE and seconds-to-minutes. **Removing it does not undo the admission**: a Remove-Device or Leave is not a secure removal ([R22] §4.7.3.5; ZRHP §7.5), only a network-key rotation is. Mitigations: install-code keys wherever known (the Transport-Key is then useless to an impostor); short windows that close once the listed device is authorized; a fingerprint comparison (manufacturer, model, node descriptor against the transfer document) as a **heuristic** only, since an attacker controls those answers. On a mismatch B removes the device, keeps the entry for the real device and **rotates its network key** (`SEC_ROTATE_NETWORK_KEY`, ZRHP §7.5), after the user confirms.
-- Denial of service: an attacker associating with the listed IEEE but unable to decrypt the key is removed at the delivery deadline (ZRHP §7.5) and the entry stays for the real device's retry.
+- Spoofed IEEE: an attacker in radio range who knows the moved device's IEEE (it is visible on air) can associate first and be admitted under the well-known key during the window; it then holds B's network key. This is the exposure of any open window today, reduced to one IEEE and seconds-to-minutes. **Removing it does not undo the admission**: a Remove-Device or Leave is not a secure removal ([R22] §4.7.3.5; ZRHP §7.5), only a network-key rotation is. Mitigations: install-code keys wherever known (the Transport-Key is then useless to an impostor, and only then does "authorized" identify the real device); short windows; a fingerprint comparison (manufacturer, model, node descriptor against the transfer document) as a **heuristic** only, since an attacker controls those answers. On a mismatch, after the user confirms, B:
+  1. re-arms the entry (replacing it clears its used state, companion §3.3) so the real device can still join, and keeps the window open;
+  2. removes the impostor (`NWK_REMOVE_DEVICE`), knowing this alone excludes nothing;
+  3. turns off the admission of secured rejoins by unknown devices for the rotation (zigbee-rs `trust_center_admit_secured_rejoins`, on by default, `zigbee-rs:zigbee-bdb/src/attributes.rs:207,297`; a ZRHP setting for it is proposed as companion Z6), so the removed impostor, which still holds the current network key, cannot come back by a secured rejoin before the switch;
+  4. rotates the network key by **unicast only** (`SEC_ROTATE_NETWORK_KEY` mode 1). Broadcast rotation (mode 0) sends the new key under the current network key, which the impostor holds (ZRHP §7.5, "No unicast network key"). Unicast rotation sends each member the new key under that member's link key; for a member still on the default global link key (a legacy device, allowed by the default `tc_require_key_exchange` 0, ZRHP §7.1 config 0x000C) that is the well-known key again, so **the rotation does not exclude a listening impostor while any member holds the global link key**. The hub reports such members; excluding the impostor then needs those devices paired again with install codes or replaced.
+- Denial of service: for an **install-code entry**, an attacker associating with the listed IEEE cannot decrypt its Transport-Key; it is removed at the delivery deadline (ZRHP §7.5) and the entry stays for the real device's retry. For a **well-known-key entry** the attacker can decrypt it, is authorized and uses up the entry; the real device's association is then refused (companion `deny_reason` 7, "entry already used"). The hub treats a refusal of a listed IEEE whose entry is used as an alarm: it raises the mismatch flow above (re-arm, remove, rotate) instead of waiting for a fingerprint check. NCP-side auto-close (companion Z3) is not used with such entries, so the attacker cannot also close the window.
 - A rogue "target hub" needs A's grant or token; a grant only allows releasing the listed devices.
 
 ### 11.6 Touchlink reset abuse [P]
@@ -501,7 +508,7 @@ The DNS-SD TXT record carries a random hub ID and API version only. The transfer
 | A restarts after the leave was queued | A's persisted job mark | a sleepy device's queued leave is lost: today's removal state is runtime-only ("this run, not stored", `docs/device-support.md:547`) [I] | A persists `migrating`/`released` marks and re-queues the leave on start [P] |
 | Device leaves but steers into a neighbour network | not on B by deadline | device off both networks | §5.11 prompt; return to A possible only after the user removes it elsewhere |
 | Device rejoins A (A was open) | A's `EVT_DEVICE_JOINED` | stays on A | job `returned`; Z2 deny entries prevent it |
-| Wrong device admitted (spoof) | fingerprint mismatch (heuristic) | foreign device holds B's network key | remove it, keep the entry, rotate B's network key after user confirmation (§11.5) |
+| Wrong device admitted (spoof) | fingerprint mismatch (heuristic); or the real device refused with `deny_reason` 7 | foreign device holds B's network key; with a well-known-key entry the real device is locked out | re-arm the entry, remove the impostor, disable unknown secured rejoins, unicast key rotation after user confirmation; ineffective while a member holds the global link key (§11.5) |
 | Definition differs on B (other catalog version) | resolution diff | some uids change | plan shows the diff; user definitions travel; HA re-parent covers unchanged uids only |
 | Group ID conflict on B | prepare | — | remap (§8.3) |
 | B's store full | prepare | — | refuse before release (`storage full`) |
@@ -518,14 +525,14 @@ Each PR is independently reviewable; docs and tests in the same PR. "H" = hub, "
 |---|---|---|---|---|
 | 1 | H | `hub/info.hub_id` (persisted), `device_removed.reason` (`removed`/`left`), API minor bump | — | unit tests |
 | 2 | HA | Do not delete registry entries on `device_removed {reason: moved}`; re-parent on `device_added` (§9.2); repair issue for double claims | 1 | HA test harness with two config entries |
-| 3 | H | Targeted admission over existing primitives: `network/permit_join.allow` on ZRHP cap 27, EZSP, ZNP (§7.3); auto-close on admission | — | simulated NCPs (ZRHP sim, EZSP/ZNP mocks) |
+| 3 | H | Targeted admission over existing primitives: `network/permit_join.allow` on EZSP and ZNP, and on ZRHP capability 27 for install-code devices only (§7.3); host-side close after the admitted device is checked | — | simulated NCPs (ZRHP sim, EZSP/ZNP mocks) |
 | 4 | H | Transfer document v1 (export of `DeviceSnapshot` user parts, groups, bindings, rules, OTA policy) + `migration/plan` + `migration/export` (read-only) | 1 | golden documents |
 | 5 | H | Target side: `migration/prepare`, `migration/admit`, staged records, join adoption, restore order (§8.2), late adoption | 3, 4 | scenario tests on the simulated backends |
 | 6 | H | Source side: `migration/release` (leave / await user), tombstones, `migration/finish`, `migration/abort`, `device_removed {reason: moved, to}` | 4 | scenario tests |
 | 7 | HA | Orchestrator: options flow, `move_devices` service, progress and prompts | 2, 5, 6 | HA harness + simulated hubs |
 | 8 | H | Group ID remap, binding rewrite, automation split (§8.3–8.5) | 5 | unit + scenario |
-| 9 | Z | ZRHP Z1 + Z2 (+ Z3) in the spec, `zigbee-zrhp` codec and vectors, NCP implementation | — | vectors, NCP over mock MAC |
-| 10 | H | ZRHP backend uses Z1/Z2 when capability 28 is present | 3, 9 | simulated NCP |
+| 9 | Z | ZRHP Z1 + Z2 (+ Z3, Z6) in the spec, `zigbee-zrhp` codec and vectors, NCP implementation | — | vectors, NCP over mock MAC |
+| 10 | H | ZRHP backend uses Z1/Z2 when capability 28 is present (never bit2/bit3 without it), Z6 for the spoof response, `deny_reason` 7 alarm | 3, 9 | simulated NCP, impostor scenario |
 | 11 | H | Hub identity key, transfer grants (challenge-response), link-button grant, DNS-SD service, signed-ephemeral sealing, install-code key retention | 6 | unit, fuzz of the grant parser, seal tests with a substituted key |
 | 12 | H | GP sink transfer (ZRHP) | 5 | simulated NCP |
 | 13 | Z | Z4 Touchlink initiator subset (spec, codec, NCP; reset only without a network) | — | mock MAC, then hardware |
@@ -542,7 +549,7 @@ Phases: **P1** (1–7): moves of ordinary devices with HA identity, no secrets t
 ### 14.1 Host and simulation [P]
 
 - Transfer document round trips (A export → B prepare) with golden files; schema evolution tests.
-- Scenario tests on the simulated backends: allow-list admits only the listed IEEE, refuses others; window refresh and auto-close; leave → join → restore; deadline → limbo → return to A; restarts of A and B at every state.
+- Scenario tests on the simulated backends: allow-list admits only the listed IEEE, refuses others; window refresh and close (host-side close for well-known-key entries, NCP auto-close only for install-code entries); a consumed entry refusing the real device and its re-arm; never bit2/bit3 without capability 28; leave → join → restore; deadline → limbo → return to A; restarts of A and B at every state.
 - HA harness: two config entries, re-parent preserves entity IDs, device ID, area, customisations; both event orders; grace deletion.
 - Security: grant scope enforcement; sealed-secret AEAD failure handling; no key material in logs (grep in tests).
 
@@ -562,6 +569,7 @@ Hubs: Thread BR S3 hub (ZRHP), SONOFF ZBBridge-PR2 hub (ZRHP), SONOFF Dongle Max
 | MV8 | Merge: two small networks (≥ 2 routers, ≥ 2 end devices each) | waves complete; groups remapped; lost bindings reported |
 | MV9 | Touchlink fallback (after Z4): an auxiliary ESP32-H2-Zero NCP with no network next to a Touchlink-capable bulb on A | scan and identify from B's NCP; reset only from the off-network NCP; whether the bulb accepts it while on A's network is recorded, not assumed |
 | MV10 | GP sink transfer on the same channel (a GPD with an individual key) | GPD frames accepted by B, refused by A |
+| MV11 | Impostor: a zigbee-rs router given the moved device's IEEE associates first, with a well-known-key entry and then with an install-code entry | well-known key: impostor admitted, real device refused with `deny_reason` 7, hub alarm, re-arm/remove/unicast rotation, impostor excluded only when no member is on the global link key (sniffer); install code: impostor removed at the delivery deadline, real device admitted |
 
 Not covered by the lab today: R23 devices with DLK, Zigbee Direct, EZSP/ZNP Touchlink [U].
 
