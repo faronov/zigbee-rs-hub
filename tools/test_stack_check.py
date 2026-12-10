@@ -451,3 +451,56 @@ class StackCheckTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StackGateInputsTests(unittest.TestCase):
+    """tools/check-gateway-stacks.sh and tools/check-hub-stacks.sh take the resource profiles' stacks from
+    boards/generated/resources.json (tools/boardc writes it from hub-core's Resources; RFC 0001 PR 8), not from
+    a regex over crates/hub-core/src/resources.rs."""
+
+    ROOT = Path(__file__).resolve().parent.parent
+
+    def gate(self, script, *profile):
+        """The stack-check.py arguments `script` passes, with a stand-in nm (the ZRHP host core linked) and a
+        stand-in stack-check.py."""
+        import json
+        import shutil
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            shutil.copytree(self.ROOT / "tools", tmp / "tools")
+            (tmp / "tools/stack-check.py").write_text("import sys\nprint(' '.join(sys.argv[3:]))\n")
+            for d in ("crates/hub-ncp", "crates/hub-ezsp", "firmware/gateway", "firmware/hub", "firmware/bridge",
+                      "boards/generated"):
+                shutil.copytree(self.ROOT / d, tmp / d, ignore=shutil.ignore_patterns("target"))
+            nm = tmp / "fake-nm"
+            nm.write_text("#!/bin/sh\necho '00000000 T hub_ncp::driver::link_thread'\n")
+            nm.chmod(0o755)
+            out = subprocess.run(["bash", str(tmp / "tools" / script), str(tmp / "fake-objdump"), "/dev/null", *profile],
+                                 capture_output=True, text=True)
+            self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+            profiles = {p["name"]: p for p in json.loads((self.ROOT / "boards/generated/resources.json").read_text())["profiles"]}
+            return out.stdout.splitlines()[-1], profiles
+
+    def test_the_gateway_gate_checks_each_profiles_stacks(self):
+        for profile in ("psram", "no-psram", "lite"):
+            with self.subTest(profile=profile):
+                args, profiles = self.gate("check-gateway-stacks.sh", profile)
+                p = profiles[profile]
+                self.assertIn(f"--task hub-app={p['app_stack']}/4096:hub_app::app::app_thread", args)
+                self.assertIn(f"--task httpd={p['http_stack']}:httpd_thread", args)
+                self.assertIn(f"--task zrhp-link={p['zrhp_driver_stack']}:hub_ncp::driver::link_thread", args)
+                self.assertIn(f"--task hub-lifecycle={p['zrhp_lifecycle_stack']}/", args)
+
+    def test_the_hub_gate_checks_the_psram_profiles_stacks(self):
+        args, profiles = self.gate("check-hub-stacks.sh")
+        p = profiles["psram"]
+        self.assertIn(f"--task httpd={p['http_stack']}:httpd_thread", args)
+        self.assertIn(f"--task zrhp-link={p['zrhp_driver_stack']}:hub_ncp::driver::link_thread", args)
+
+    def test_no_gate_reads_resources_rs(self):
+        for script in ("check-gateway-stacks.sh", "check-hub-stacks.sh"):
+            src = (self.ROOT / "tools" / script).read_text()
+            self.assertNotIn("Resources = Resources", src)
+            self.assertNotIn('"$here/../crates/hub-core/src/resources.rs"', src)

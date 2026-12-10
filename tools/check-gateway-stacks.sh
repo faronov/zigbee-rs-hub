@@ -70,44 +70,18 @@ gecko=$(sed -n 's/^pub const JOB_STACK: usize = \([0-9]*\) \* 1024;$/\1/p' "$her
 if [ "$profile" = lite ]; then
   ezsp=$(sed -n 's/^pub const LITE_EZSP_WORKER_STACK: usize = \([0-9]*\) \* 1024;$/\1/p' "$here/../firmware/gateway/src/hub.rs")
 fi
-# The profile's `app_stack` and `http_stack` (a profile without one has its
-# base's: `..Self::X`).
-stacks=$(python3 - "$here/../crates/hub-core/src/resources.rs" "$profile" <<'PY'
-import re
+# The profile's `app_stack`, `http_stack` and ZRHP host core stacks, as
+# tools/boardc writes them from hub-core's Resources constants
+# (boards/generated/resources.json; `boardc gen --check` keeps it current).
+stacks=$(python3 - "$here/../boards/generated/resources.json" "$profile" <<'PY'
+import json
 import sys
 
-src = open(sys.argv[1]).read()
-const = {"psram": "PSRAM", "no-psram": "NO_PSRAM", "lite": "LITE"}.get(sys.argv[2])
-
-
-def field(name, key):
-    m = re.search(r"pub const %s: Resources = Resources \{(.*?)\n    \};" % name, src, re.S)
-    if not m:
-        return None
-    f = re.search(r"\n\s*%s: (\d+) \* 1024," % key, m.group(1))
-    if f:
-        return int(f.group(1)) * 1024
-    base = re.search(r"\.\.Self::(\w+)", m.group(1))
-    return field(base.group(1), key) if base else None
-
-
-print(*((field(const, k) or "-" if const else "-") for k in ("app_stack", "http_stack")))
-
-
-# The ZRHP host core's thread stacks: the profile's `Some(N * 1024)`, its
-# base's, or (`None`) the core's default.
-def zrhp(name, key):
-    m = re.search(r"pub const %s: Resources = Resources \{(.*?)\n    \};" % name, src, re.S)
-    if not m:
-        return None
-    f = re.search(r"\n\s*%s: (?:Some\((\d+) \* 1024\)|None)," % key, m.group(1))
-    if f:
-        return int(f.group(1)) * 1024 if f.group(1) else None
-    base = re.search(r"\.\.Self::(\w+)", m.group(1))
-    return zrhp(base.group(1), key) if base else None
-
-
-print(*((zrhp(const, k) or "-" if const else "-") for k in ("zrhp_driver_stack", "zrhp_lifecycle_stack")))
+profiles = {p["name"]: p for p in json.load(open(sys.argv[1]))["profiles"]}
+p = profiles.get(sys.argv[2]) if sys.argv[2] in ("psram", "no-psram", "lite") else None
+dash = lambda v: "-" if v is None else v
+print(dash(p and p["app_stack"]), dash(p and p["http_stack"]))
+print(dash(p and p["zrhp_driver_stack"]), dash(p and p["zrhp_lifecycle_stack"]))
 PY
 )
 { read -r app http; read -r zdriver zlifecycle; } <<<"$stacks"

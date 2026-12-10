@@ -24,25 +24,26 @@ here=$(cd "$(dirname "$0")" && pwd)
 # The hub's own (firmware/hub/sdkconfig.defaults, applied after the bridge's), else the bridge's.
 main=$(sed -n 's/^CONFIG_ESP_MAIN_TASK_STACK_SIZE=\([0-9]*\)$/\1/p' "$here/../firmware/hub/sdkconfig.defaults" "$here/../firmware/bridge/sdkconfig.defaults" | head -1)
 app=$(sed -n 's/^const APP_STACK: usize = \([0-9]*\) \* 1024;$/\1/p' "$here/../firmware/hub/src/main.rs")
-# The PSRAM profile's: its first `http_stack` (crates/hub-core/src/resources.rs).
-http=$(sed -n 's/^ *http_stack: \([0-9]*\) \* 1024,$/\1/p' "$here/../crates/hub-core/src/resources.rs" | head -1)
+# The PSRAM profile's (boards/generated/resources.json: tools/boardc writes it from hub-core's
+# Resources::PSRAM), in KiB as APP_STACK.
+psram_field() {
+  python3 - "$here/../boards/generated/resources.json" "$1" <<'PY'
+import json
+import sys
+
+p = {x["name"]: x for x in json.load(open(sys.argv[1]))["profiles"]}["psram"]
+v = p[sys.argv[2]]
+print("-" if v is None else v)
+PY
+}
+http=$(( $(psram_field http_stack) / 1024 ))
 if [ -z "$main" ] || [ -z "$app" ] || [ -z "$http" ]; then
   echo "main task stack ($main), APP_STACK ($app) or the HTTP server's ($http) not found"
   exit 2
 fi
-# The ZRHP host core's stacks: the PSRAM profile's `Some(N * 1024)` (the
-# fallback without PSRAM has the same), else the core's defaults.
-zrhp_field() {
-  python3 - "$here/../crates/hub-core/src/resources.rs" "$1" <<'PY'
-import re
-import sys
-
-src = open(sys.argv[1]).read()
-m = re.search(r"pub const PSRAM: Resources = Resources \{(.*?)\n    \};", src, re.S)
-f = m and re.search(r"\n\s*%s: Some\((\d+) \* 1024\)," % sys.argv[2], m.group(1))
-print(int(f.group(1)) * 1024 if f else "-")
-PY
-}
+# The ZRHP host core's stacks: the PSRAM profile's (the fallback without
+# PSRAM has the same), else (`-`) the core's defaults.
+zrhp_field() { psram_field "$1"; }
 . "$here/zrhp-stacks.sh"
 zrhp_stack_args "$1" "$2" "$(zrhp_field zrhp_driver_stack)" "$(zrhp_field zrhp_lifecycle_stack)"
 python3 "$here/stack-check.py" "$1" "$2" "${@:3}" ${zrhp_args[@]+"${zrhp_args[@]}"} \
