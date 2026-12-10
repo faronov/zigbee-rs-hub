@@ -39,4 +39,4 @@ znp = ["zrh-gateway/znp"]
 embuild = "0.33"
 
 [package.metadata.esp-idf-sys]
-esp_idf_sdkconfig_defaults = ["firmware/gateway/sdkconfig.defaults", "firmware/donglem/sdkconfig.defaults"]
+esp_idf_sdkconfig_defaults = ["firmware/gateway/sdkconfig.defaults", "firmware/donglem/sdkconfig.defaults", "boards/generated/sdkconfig/esp32-16mb-dio-40m-quad-rev3.defaults"]

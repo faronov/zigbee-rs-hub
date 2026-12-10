@@ -13,7 +13,10 @@ boards/
   images/       release images: one firmware build for one board (release id = update channel,
                 firmware name, edition, manifest texts, crate, target dir, sdkconfig list, updater)
   generated/    images.json: every image resolved against its board, chip and layout, for the
-                release tools and CI (generated: `cargo run -q --bin boardc -- gen`; never edit)
+                release tools and CI; resources.json: hub-core's resource profiles' task stacks, for
+                the stack gates; sdkconfig/*.defaults: each image's board fragment, the flash, PSRAM
+                and chip revision settings, last in its sdkconfig list (generated:
+                `cargo run -q --bin boardc -- gen`; never edit)
 ```
 
 ## Commands

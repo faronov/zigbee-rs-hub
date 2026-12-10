@@ -153,6 +153,7 @@ on:
             - tools/build-linux.sh
             - firmware/*/.cargo/config.toml
             - firmware/*/sdkconfig.*
+            - boards/generated/sdkconfig/**
             - firmware/*/partitions*.csv
             - firmware/safeboot/**
             - tools/check-s32c1i.sh

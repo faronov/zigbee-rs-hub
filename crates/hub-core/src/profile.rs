@@ -1180,7 +1180,14 @@ mod tests {
     /// the second low: they must be the image's chip select and clock.
     #[test]
     fn the_zigbee_bridge_pro_psram_pins_are_its_images_chip_select_and_clock() {
-        let sdkconfig = include_str!("../../../firmware/zbbp/sdkconfig.defaults");
+        // The image's board fragment (generated from boards/ by tools/boardc: RFC 0001 PR 9), last in
+        // firmware/zbbp's sdkconfig list.
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let manifest = std::fs::read_to_string(root.join("firmware/zbbp/Cargo.toml")).unwrap();
+        let list = manifest.lines().find_map(|l| l.strip_prefix("esp_idf_sdkconfig_defaults = ")).unwrap();
+        let fragment = list.trim_end_matches(['"', ']']).rsplit('"').next().unwrap();
+        assert!(fragment.starts_with("boards/generated/sdkconfig/"), "{fragment}");
+        let sdkconfig = std::fs::read_to_string(root.join(fragment)).unwrap();
         let pin = |key: &str| -> u8 {
             let line = sdkconfig.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix('=')).expect(key);
             line.trim().parse().expect(key)

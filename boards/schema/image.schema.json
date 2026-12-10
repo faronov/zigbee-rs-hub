@@ -223,7 +223,7 @@
           ]
         },
         "sdkconfig": {
-          "description": "The crate's `esp_idf_sdkconfig_defaults`, in order.",
+          "description": "The image's own sdkconfig defaults files, in order. Its board fragment (the flash, PSRAM and chip revision settings, generated under `boards/generated/sdkconfig/`) follows them: the crate's `esp_idf_sdkconfig_defaults` or the build's `ESP_IDF_SDKCONFIG_DEFAULTS` is this list and then the fragment.",
           "type": "array",
           "items": {
             "type": "string"

@@ -521,7 +521,7 @@ jobs:
           elf=target/xtensa-esp32s3-espidf/release/tbr-hub
           cp "$elf" target/tbr-hub-4mb.elf
           # tbr-hub's defaults but the full catalog (catalog-full, measured below on its own).
-          (cd firmware/hub && ESP_IDF_SDKCONFIG_DEFAULTS="firmware/bridge/sdkconfig.defaults;firmware/hub/sdkconfig.defaults;firmware/hub/sdkconfig.4mb" \
+          (cd firmware/hub && ESP_IDF_SDKCONFIG_DEFAULTS="firmware/bridge/sdkconfig.defaults;firmware/hub/sdkconfig.defaults;firmware/hub/sdkconfig.4mb;boards/generated/sdkconfig/esp32s3-4mb-dio-80m-quad.defaults" \
             ../../tools/ci-retry-download.sh cargo build --release --no-default-features --features zrhp,app,remote-radio,health-extras,mqtt-lite,log-warn,ota)
           mkdir -p target-4mb-rr/xtensa-esp32s3-espidf/release
           cp "$elf" target-4mb-rr/xtensa-esp32s3-espidf/release/

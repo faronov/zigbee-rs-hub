@@ -27,7 +27,7 @@ embuild = "0.33"
 # lite edition's (4 MB, the safeboot table's bootloader with app rollback,
 # no TLS, the setup access point), then this board's: not the no-PSRAM
 # profile (firmware/gateway/sdkconfig.no-psram) of zrh-lite-znp.
-esp_idf_sdkconfig_defaults = ["firmware/gateway/sdkconfig.defaults", "firmware/lite/sdkconfig.defaults", "firmware/zbbp/sdkconfig.defaults"]
+esp_idf_sdkconfig_defaults = ["firmware/gateway/sdkconfig.defaults", "firmware/lite/sdkconfig.defaults", "firmware/zbbp/sdkconfig.defaults", "boards/generated/sdkconfig/esp32-4mb-dio-40m-quad-cs18-clk5-rev3.defaults"]
 
 # The PSRAM brought up from a known state at every boot, not only after a
 # power-on (components/zbbp_psram; docs/zbbridge-pro.md, Known issues).

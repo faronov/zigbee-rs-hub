@@ -18,14 +18,14 @@ case "$image" in
   tbr-hub-4mb-quad|tbr-hub-4mb-octal)
     chip=esp32s3 app=tbr-hub crate=firmware/hub
     # tools/build-hub-firmware.sh's 4 MB sdkconfig (its ESP-IDF build is in the target dir already).
-    sdk="firmware/bridge/sdkconfig.defaults;firmware/hub/sdkconfig.defaults"
+    sdk="firmware/bridge/sdkconfig.defaults;firmware/hub/sdkconfig.defaults;firmware/hub/sdkconfig.4mb"
     if [ "$image" = tbr-hub-4mb-octal ]; then
-      sdk="$sdk;firmware/hub/sdkconfig.octal"
-      target="$root/target-opi" bin=target/tbr-hub-4mb-opi-app.bin
+      board=octal target="$root/target-opi" bin=target/tbr-hub-4mb-opi-app.bin
     else
-      target="$root/target" bin=target/tbr-hub-4mb-app.bin
+      board=quad target="$root/target" bin=target/tbr-hub-4mb-app.bin
     fi
-    export ESP_IDF_SDKCONFIG_DEFAULTS="$sdk;firmware/hub/sdkconfig.4mb"
+    # Last, the board fragment (boards/generated/sdkconfig/, RFC 0001).
+    export ESP_IDF_SDKCONFIG_DEFAULTS="$sdk;boards/generated/sdkconfig/esp32s3-4mb-dio-80m-$board.defaults"
     # tools/build-hub-firmware.sh's 4 MB features.
     build=(cargo build --release --no-default-features --features zrhp,app,mqtt-lite,log-warn,ota,catalog-full)
     image_env=(FLASH_SIZE=4MB)

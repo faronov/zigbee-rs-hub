@@ -29,7 +29,6 @@ target_dir = "target-pr2-matter"
 sdkconfig = [
   "firmware/bridge/sdkconfig.defaults",
   "firmware/hub/sdkconfig.defaults",
-  "firmware/hub/sdkconfig.octal",
   "firmware/hub/sdkconfig.pr2",
   "firmware/hub/sdkconfig.matter",
 ]

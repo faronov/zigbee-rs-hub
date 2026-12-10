@@ -835,6 +835,31 @@ fn gen_writes_images_json_into_the_registry_and_nothing_on_an_error() {
     );
     assert!(!tmp.join("boards").exists());
     assert_eq!(run(&["--defs", r, "gen", "--check"]), Some(0));
+    // The board fragments: each one the images use, the same bytes; one no
+    // image uses any more fails --check, and gen removes it.
+    let fragments = |dir: &std::path::Path| {
+        let mut v: Vec<_> = std::fs::read_dir(dir.join(SDKCONFIG_DIR))
+            .unwrap()
+            .map(|e| {
+                let p = e.unwrap().path();
+                (
+                    p.file_name().unwrap().to_owned(),
+                    std::fs::read(&p).unwrap(),
+                )
+            })
+            .collect();
+        v.sort();
+        v
+    };
+    assert_eq!(fragments(&reg), fragments(&root()));
+    let old = reg
+        .join(SDKCONFIG_DIR)
+        .join("esp32-2mb-qio-80m-no-psram.defaults");
+    std::fs::write(&old, "CONFIG_ESPTOOLPY_FLASHSIZE_2MB=y\n").unwrap();
+    assert_eq!(run(&["--defs", r, "gen", "--check"]), Some(1));
+    assert_eq!(run(&["--defs", r, "gen"]), Some(0));
+    assert!(!old.exists());
+    assert_eq!(run(&["--defs", r, "gen", "--check"]), Some(0));
     // An image that does not resolve: neither file is written.
     let _ = std::fs::remove_dir_all(tmp.join("crates"));
     let _ = std::fs::remove_file(reg.join("generated/images.json"));
@@ -966,4 +991,24 @@ fn hardware_tested_is_the_boards_status() {
             .hardware_tested
     );
     assert!(!d.plan(&d.images["avatto-gw90"]).unwrap().hardware_tested);
+}
+
+#[test]
+fn resources_json_is_hub_cores() {
+    // The stack gates' inputs (RFC 0001 PR 8): hub-core's own values.
+    let text = gen_resources();
+    assert_eq!(
+        text,
+        std::fs::read_to_string(root().join("generated/resources.json")).unwrap()
+    );
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let lite = v["profiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "lite")
+        .unwrap();
+    let r = hub_core::resources::Resources::LITE;
+    assert_eq!(lite["app_stack"], r.app_stack);
+    assert_eq!(lite["http_stack"], r.http_stack);
 }

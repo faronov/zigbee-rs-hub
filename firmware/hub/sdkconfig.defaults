@@ -33,15 +33,16 @@ CONFIG_ESP_COREDUMP_DATA_FORMAT_ELF=y
 # the 64 KiB partition.
 CONFIG_ESP_COREDUMP_MAX_TASKS_NUM=4
 
-# PSRAM for the heap. ESP-IDF fixes the PSRAM mode at build time: this
-# file builds the quad variant (N4R2/N8R2 modules, S3FH4R2); sdkconfig.octal
-# adds the octal one (N4R8/N8R8/N16R8, e.g. the lab BR board). The other
+# PSRAM for the heap. ESP-IDF fixes the PSRAM mode at build time: each
+# image's board fragment (boards/generated/sdkconfig/, from the Thread BR
+# board's module variants and the PR2's board file; RFC 0001) sets
+# CONFIG_SPIRAM and the mode: quad (N4R2/N8R2 modules, S3FH4R2) or octal
+# (N4R8/N8R8/N16R8, e.g. the lab BR board; it takes GPIO33-37, of which only
+# GPIO35-37 reach the BR board's J4 header and the hub uses none). The other
 # variant, or a module without PSRAM, boots without PSRAM (IGNORE_NOTFOUND).
 # Rust allocations prefer PSRAM (firmware/hub/src/alloc.rs); C mallocs above
 # 1 KiB and the Wi-Fi/lwIP buffers too. Thread stacks stay internal (flash
 # writes from those threads).
-CONFIG_SPIRAM=y
-CONFIG_SPIRAM_MODE_QUAD=y
 CONFIG_SPIRAM_IGNORE_NOTFOUND=y
 CONFIG_SPIRAM_USE_MALLOC=y
 CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=1024
