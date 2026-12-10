@@ -9,7 +9,7 @@ use std::time::Duration;
 use log::warn;
 use zrh_espapp::{console, cpu};
 
-use crate::{net, radio, settings};
+use crate::{flashtest, ncp, net, settings};
 
 /// The console thread's stack (internal RAM): the commands' formatting and
 /// `atomics` (whose own threads have their stacks).
@@ -18,6 +18,14 @@ const STACK: usize = 8 * 1024;
 const HELP_HEAD: &str = "\
 zrh-s31hub console:\r
   hub                  firmware, ESP-IDF, radio, memory, network, application\r
+  radio                802.15.4 counters (esp-idf-radio), the in-process NCP's\r
+                       thread and its zbnv flash operations\r
+  ncp restart [n]      restart the in-process NCP n times (teardown and a new\r
+                       composition each), timed, with the heaps before/after\r
+  flashtest <n> scratch [gap_ms]\r
+                       n erase + program cycles of a 4 KiB sector of the\r
+                       `scratch` partition, each timed, with the radio's\r
+                       counters before and after (docs/esp32-s31.md)\r
 ";
 const HELP_WIFI: &str = if cfg!(feature = "wifi") {
     "\
@@ -52,6 +60,13 @@ fn command(words: &[&str]) -> String {
         [] => String::new(),
         ["help"] => [HELP_HEAD, console::COMMON_HELP, HELP_WIFI, HELP_TAIL].concat(),
         ["hub"] => status_text(),
+        ["radio"] => ncp::radio_text(),
+        ["ncp", "restart", rest @ ..] => {
+            let n = rest.first().and_then(|s| s.parse().ok()).unwrap_or(1u32).clamp(1, 100);
+            ncp::restart_test(n)
+        }
+        ["flashtest", n, area, rest @ ..] => flashtest::command(n, area, rest.first().copied()),
+        ["flashtest", ..] => "usage: flashtest <n> scratch [gap_ms]\r\n".into(),
         #[cfg(feature = "wifi")]
         ["wifi", "set", ssid, rest @ ..] => match net::configure(ssid, &rest.join(" ")) {
             Ok(()) => "stored; joining now\r\n".into(),
@@ -81,7 +96,7 @@ fn command(words: &[&str]) -> String {
 /// `hub`: what the hub is and how it runs.
 fn status_text() -> String {
     let mut s = format!("{} on ESP-IDF {}\r\n", crate::app_version(), crate::idf_version());
-    s += &format!("radio: absent ({})\r\n", radio::WHY);
+    s += &format!("radio: {}\r\n", ncp::summary());
     s += &format!("{}\r\n", crate::memory_report());
     s += &format!("ethernet: {}\r\nwifi: {}\r\n", net::eth_info(), net::wifi_info());
     s += &match crate::APP.get().map(|a| a.status()) {
