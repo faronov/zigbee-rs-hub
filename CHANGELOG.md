@@ -29,9 +29,8 @@ install instructions and the list of merged pull requests. A pre-release
   matches the checked file. The hub backs up the network first. After an
   image refused for its key the old firmware is started again; any other
   failed write leaves the radio in its bootloader, ready for the next
-  upload.
-  This also works when the radio still runs EmberZNet 6.x, which the hub
-  cannot talk to (there is then no backup to make).
+  upload. This also works when the radio runs a firmware the hub cannot
+  talk to (there is then no backup to make).
 - **Board pages lead with the button for the API token.** Click
   *Get the token with the hub's button*, then hold the hub's button
   3–10 s. The serial console's `token` is the fallback.
