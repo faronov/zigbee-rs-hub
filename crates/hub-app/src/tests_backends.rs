@@ -1203,7 +1203,7 @@ fn maintenance_lists_what_the_backend_runs() {
         wait(&format!("{kind:?}: maintenance in hub/info"), || {
             let hub = call(&rig.app, sid, &rx, 1, json!({"type": "hub/info"}));
             maintenance = ok(&hub)["maintenance"].as_array().cloned().unwrap_or_default();
-            !maintenance.is_empty()
+            maintenance.contains(&json!("diagnostics"))
         });
         assert_eq!(maintenance.contains(&json!("green_power")), kind == Kind::Zrhp, "{kind:?}: {maintenance:?}");
         assert_eq!(maintenance.contains(&json!("active_scan")), matches!(kind, Kind::Zrhp | Kind::Ezsp), "{kind:?}: {maintenance:?}");
@@ -1263,13 +1263,14 @@ fn ic_only() -> J {
     json!({"type": "network/permit_join", "duration_s": 60, "install_code_only": true})
 }
 
-/// `hub/info` `maintenance` once the session has made it.
+/// `hub/info` `maintenance` once the session has made it (with the NCP's
+/// features: `diagnostics` and the rest).
 fn maintenance(app: &App, sid: u64, rx: &Receiver<String>) -> Vec<J> {
     let mut m = Vec::new();
     wait("maintenance in hub/info", || {
         let hub = call(app, sid, rx, 1, json!({"type": "hub/info"}));
         m = ok(&hub)["maintenance"].as_array().cloned().unwrap_or_default();
-        !m.is_empty()
+        m.contains(&json!("diagnostics"))
     });
     m
 }
