@@ -83,6 +83,39 @@ fn the_sdkconfig_reader_follows_kconfig() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// Whether `needle` is in `hay` as whole words: what precedes it is the
+/// start, white space, `(`, `=` or a quote, what follows it the end, white space, a quote,
+/// `;` or `)` (`--features board-gw90` is not in `--features board-gw90x`,
+/// `$GITHUB_WORKSPACE/target-gw9` not in `$GITHUB_WORKSPACE/target-gw90`).
+fn has_token(hay: &str, needle: &str) -> bool {
+    hay.match_indices(needle).any(|(at, _)| {
+        let before = hay[..at].chars().next_back();
+        let after = hay[at + needle.len()..].chars().next();
+        before.is_none_or(|c| c.is_whitespace() || matches!(c, '(' | '=' | '"' | '\''))
+            && after.is_none_or(|c| c.is_whitespace() || matches!(c, '"' | '\'' | ';' | ')'))
+    })
+}
+
+#[test]
+fn tokens_are_whole_words() {
+    let block = "  cargo build --features board-gw90 ${cargo_args}\n  stash \"$root/target-safeboot-gw90\"\n";
+    assert!(has_token(block, "--features board-gw90"));
+    assert!(!has_token(block, "--features board-gw9"));
+    assert!(!has_token(
+        "--features board-gw90,x",
+        "--features board-gw90"
+    ));
+    assert!(has_token(block, "stash \"$root/target-safeboot-gw90\""));
+    let release = "(cd firmware/gw90 && CARGO_TARGET_DIR=\"$GITHUB_WORKSPACE/target-gw90\" cargo";
+    assert!(has_token(release, "$GITHUB_WORKSPACE/target-gw90"));
+    assert!(!has_token(release, "$GITHUB_WORKSPACE/target-gw9"));
+    assert!(has_token(
+        "CARGO_TARGET_DIR: ${{ github.workspace }}/target-lite\n",
+        "${{ github.workspace }}/target-lite"
+    ));
+    assert!(!has_token("MCU=esp32s3 cargo", "MCU=esp32"));
+}
+
 /// The `KEY=value` assignments before `tools/make-app-image.sh release <out>
 /// <elf>` on the line of `ci` that writes `out`.
 fn make_app_image(ci: &str, out: &str, elf: &str) -> Option<BTreeMap<String, String>> {
@@ -112,17 +145,17 @@ fn every_image_is_its_crates_build() {
         let pkg = &manifest["package"];
         assert_eq!(
             pkg["name"].as_str(),
-            Some(p.firmware.as_str()),
+            Some(p.package.as_str()),
             "{}: package name",
             p.id
         );
         let bins = manifest["bin"].as_array().expect("[[bin]]");
         assert!(
             bins.iter()
-                .any(|b| b["name"].as_str() == Some(p.firmware.as_str())),
+                .any(|b| b["name"].as_str() == Some(p.package.as_str())),
             "{}: no binary {}",
             p.id,
-            p.firmware
+            p.package
         );
         let defaults: Vec<&str> = pkg["metadata"]["esp-idf-sys"]["esp_idf_sdkconfig_defaults"]
             .as_array()
@@ -136,8 +169,11 @@ fn every_image_is_its_crates_build() {
             p.id
         );
         let main = text(&format!("{}/src/main.rs", p.krate));
+        let path = format!("hub_core::profile::{}", p.profile);
         assert!(
-            main.contains(&format!("hub_core::profile::{}", p.profile)),
+            main.match_indices(&path).any(|(at, _)| {
+                !main[at + path.len()..].starts_with(|c: char| c.is_alphanumeric() || c == '_')
+            }),
             "{}: {}/src/main.rs does not run hub_core::profile::{}",
             p.id,
             p.krate,
@@ -213,11 +249,26 @@ fn every_updater_is_what_build_hub_firmware_builds() {
             format!("cd \"$root/{}\"", u.krate),
             format!("MCU={}", p.chip),
             format!("--target {}", p.rust_target),
-            format!("--features {}", u.features.join(",")),
             format!("stash \"$root/{}\"", u.target_dir),
         ] {
             assert!(
-                block.contains(&want),
+                has_token(block, &want),
+                "{}: --layout {} lacks {want:?}",
+                p.id,
+                u.build
+            );
+        }
+        if u.features.is_empty() {
+            assert!(
+                !block.contains("--features"),
+                "{}: --layout {} builds with features, the image lists none",
+                p.id,
+                u.build
+            );
+        } else {
+            let want = format!("--features {}", u.features.join(","));
+            assert!(
+                has_token(block, &want),
                 "{}: --layout {} lacks {want:?}",
                 p.id,
                 u.build
@@ -251,7 +302,7 @@ fn every_image_is_built_and_sized_as_the_workflows_do() {
             format!("${{{{ github.workspace }}}}/{}", p.target_dir),
         ];
         assert!(
-            target.iter().any(|t| release.contains(t)),
+            target.iter().any(|t| has_token(&release, t)),
             "{}: hub-release.yml never builds into {}",
             p.id,
             p.target_dir

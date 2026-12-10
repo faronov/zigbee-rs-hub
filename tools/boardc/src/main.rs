@@ -122,9 +122,7 @@ fn main() -> ExitCode {
                         stale = true;
                     }
                 } else {
-                    if let Err(e) =
-                        std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, text))
-                    {
+                    if let Err(e) = write_atomic(&path, &text) {
                         eprintln!("error: {}: {e}", path.display());
                         return ExitCode::FAILURE;
                     }
@@ -164,9 +162,7 @@ fn main() -> ExitCode {
                         stale = true;
                     }
                 } else {
-                    if let Err(e) = std::fs::create_dir_all(path.parent().unwrap())
-                        .and_then(|()| std::fs::write(&path, text))
-                    {
+                    if let Err(e) = write_atomic(&path, &text) {
                         eprintln!("error: {}: {e}", path.display());
                         return ExitCode::FAILURE;
                     }
@@ -240,4 +236,17 @@ fn print_plan(p: &ImagePlan) {
             u.suffix
         );
     }
+}
+
+/// Writes `text` to `path` through a temporary file beside it and a rename:
+/// an interrupted run leaves the old file or the new one, never half of one.
+fn write_atomic(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    let dir = path.parent().expect("a file path");
+    std::fs::create_dir_all(dir)?;
+    let name = path.file_name().expect("a file name").to_string_lossy();
+    let tmp = dir.join(format!(".{name}.{}.tmp", std::process::id()));
+    std::fs::write(&tmp, text)?;
+    std::fs::rename(&tmp, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
 }

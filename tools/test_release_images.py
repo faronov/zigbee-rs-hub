@@ -1,6 +1,7 @@
 import importlib.util
 import inspect
 import io
+import re
 import json
 from pathlib import Path
 import shutil
@@ -459,6 +460,10 @@ class ImagesJsonTests(unittest.TestCase):
         # build_gw90 reads the ELF named after the firmware; check_lite_app is called without a minimum revision.
         self.assertEqual((i["package"], i["min_rev_full"], i["variant"]), (g["firmware"], 0, None))
         self.assertEqual(i["updater"]["partition"], release_images.SAFEBOOT_PARTITION)
+        # tools/build-hub-firmware.sh --layout safeboot-gw90 builds the updater with exactly these features.
+        script = (release_images.ROOT / "tools/build-hub-firmware.sh").read_text()
+        block = script.split(f'if [ "$layout" = {i["updater"]["build"]} ]; then\n', 1)[1].split("\nfi\n", 1)[0]
+        self.assertEqual(re.findall(r"--features (\S+)", block), [",".join(i["updater"]["features"])])
         self.assertEqual({"chip": i["chip"], "flash_mode": i["flash"]["mode"], "flash_size": i["flash"]["size"],
                           "flash_freq": i["flash"]["freq"]}, release_images.GW90_HEADER)
         parts = release_images.partitions(release_images.ROOT / i["csv"])
