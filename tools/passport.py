@@ -150,40 +150,35 @@ def boards_from_manifest(manifest: dict) -> list[dict]:
     } for b in manifest["boards"]]
 
 
+# The boards' order in a release manifest (tools/release-images.py main()): the S3 images (BOARDS' order), the
+# Dongle Max, the lite edition, the Zigbee Bridge Pro, the GW90-TI, the ZB-GW03, the ZBBridge-PR2.
+RELEASE_ORDER = ("thread-br", "dongle-m", "hmg01-plus", "zbbridge-pro", "avatto-gw90", "eachen-zb-gw03",
+                 "sonoff-zbbridge-pr2")
+
+
 def boards_from_source() -> list[dict]:
-    """The boards this tree releases (tools/release-images.py), as release-images.py would list them."""
+    """The boards this tree releases: the registry's images (boards/generated/images.json, RFC 0001), in the
+    release manifest's order, without a developer edition whose crate lacks its feature."""
     ri = release_images()
+    images = ri.load_images()
+    s3_order = [b["id"] for b in ri.BOARDS]
+    unknown = sorted({i["board"] for i in images} - set(RELEASE_ORDER))
+    if unknown:
+        raise PassportError(f"images of boards {unknown} not in passport.py's RELEASE_ORDER")
+
+    def rank(i: dict) -> tuple:
+        within = s3_order.index(i["id"]) if i["board"] == "thread-br" else (i["edition"] != "full", bool(i["shares"]))
+        return RELEASE_ORDER.index(i["board"]), within
+
     out = []
-    for spec in ri.s3_boards():
-        out.append({"id": spec["id"], "title": spec["title"], "firmware": "tbr-hub", "layout": spec["layout"],
-                    "flash_size": spec["flash_size"], "psram": spec["psram"], "features": spec["features"],
-                    "web_install": True, "usb_erase": False, "updater": "safeboot"})
-    dongles = [False, True] if ri.has_feature("firmware/donglem/Cargo.toml", "dev") else [False]
-    for devtools in dongles:
-        d = ri.DONGLE
-        out.append({"id": d["id"] + ("-devtools" if devtools else ""), "title": d["title"], "firmware": "zrh-donglem",
-                    "layout": d["layout"], "flash_size": d["flash_size"], "psram": d["psram"],
-                    "features": d["features"], "web_install": False, "usb_erase": False, "updater": "app"})
-    for spec in ri.LITE:
-        out.append({"id": spec["id"], "title": spec["title"], "firmware": spec["firmware"],
-                    "layout": "safeboot-lite-4mb", "flash_size": ri.LITE_HEADER["flash_size"], "psram": None,
-                    "features": spec["features"], "web_install": True, "usb_erase": True, "updater": "safeboot"})
-    z = ri.ZBBP
-    out.append({"id": z["id"], "title": z["title"], "firmware": z["firmware"], "layout": "safeboot-lite-4mb",
-                "flash_size": "4MB", "psram": "quad", "features": z["features"], "web_install": False,
-                "usb_erase": False, "updater": "safeboot"})
-    g = ri.GW90
-    out.append({"id": g["id"], "title": g["title"], "firmware": g["firmware"], "layout": "safeboot-16mb",
-                "flash_size": ri.GW90_HEADER["flash_size"], "psram": None, "features": g["features"],
-                "web_install": True, "usb_erase": True, "updater": "safeboot"})
-    w = ri.GW03
-    out.append({"id": w["id"], "title": w["title"], "firmware": w["firmware"], "layout": "safeboot-lite-4mb",
-                "flash_size": ri.LITE_HEADER["flash_size"], "psram": None, "features": w["features"],
-                "web_install": False, "usb_erase": False, "updater": "safeboot"})
-    for r in (ri.PR2, ri.PR2_MATTER):
-        out.append({"id": r["id"], "title": r["title"], "firmware": r["firmware"], "layout": r["layout"],
-                    "flash_size": ri.PR2_HEADER["flash_size"], "psram": r["psram"], "features": r["features"],
-                    "web_install": True, "usb_erase": True, "updater": "safeboot"})
+    for i in sorted(images, key=rank):
+        need = i["requires_feature"]
+        if need and not ri.has_feature(f"{i['crate']}/Cargo.toml", need):
+            continue
+        out.append({"id": i["id"], "title": i["title"], "firmware": i["firmware"], "layout": i["layout"],
+                    "flash_size": i["flash"]["size"], "psram": i["psram"], "features": i["features"],
+                    "web_install": i["web_install"], "usb_erase": i["usb_erase"],
+                    "updater": "safeboot" if i["updater"] else "app"})
     return out
 
 
