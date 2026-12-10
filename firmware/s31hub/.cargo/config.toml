@@ -28,3 +28,9 @@ MCU = "esp32s31"
 # The ESP32-S31 needs ESP-IDF >= 6.1 (esp-idf-sys refuses older). Only this
 # image is on 6.1: every other one stays on v5.5.6.
 ESP_IDF_VERSION = "v6.1.1"
+# partitions.csv into esp-idf-sys's CMake project (its OUT_DIR, where
+# ESP-IDF resolves CONFIG_PARTITION_TABLE_CUSTOM_FILENAME): the build's
+# partition-table.bin is this image's table, not ESP-IDF's default one
+# (esp-idf-sys's ESP_IDF_GLOB_*: BUILD-OPTIONS.md).
+ESP_IDF_GLOB_S31HUB_BASE = { value = ".", relative = true }
+ESP_IDF_GLOB_S31HUB_PARTITIONS = "partitions.csv"

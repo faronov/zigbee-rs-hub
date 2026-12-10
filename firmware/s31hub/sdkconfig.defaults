@@ -1,9 +1,13 @@
 # zigbee-rs-hub on the ESP32-S31 (ESP32-S31-Function-CoreBoard-1: the
 # ESP32-S31-WROOM-3 module, 16 MB flash, 16 MB in-package PSRAM, YT8531
 # RGMII gigabit PHY), step H0: ESP-IDF v6.1.1, no Zigbee radio.
-# docs/esp32-s31.md. The partition table (partitions.csv) is flashed on its
-# own, as for every image (tools/make-partition-table.sh).
+# docs/esp32-s31.md.
 CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+# The build's partition-table.bin is partitions.csv's (copied next to
+# esp-idf-sys's CMake project: .cargo/config.toml ESP_IDF_GLOB_S31HUB_*),
+# the same bytes as tools/make-partition-table.sh makes.
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 
 CONFIG_APP_PROJECT_VER_FROM_CONFIG=y
 CONFIG_APP_PROJECT_VER="zrh-s31hub-0.6.0"
