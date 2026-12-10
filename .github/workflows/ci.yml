@@ -1398,6 +1398,11 @@ jobs:
         run: |
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' firmware/hub/Cargo.toml | head -1)
           python3 tools/release-images.py --version "$version" --tag "hub-v$version" --commit "$GITHUB_SHA" --boards gw03 --gw03-target target --out target/release-dryrun-gw03
+          # The same assembly from boards/generated/images.json's tables (RFC 0001 PR 6): byte for byte.
+          python3 tools/release-images.py --tables images --version "$version" --tag "hub-v$version" --commit "$GITHUB_SHA" --boards gw03 --gw03-target target --out target/release-dryrun-gw03-tables --date "$(jq -r .date target/release-dryrun-gw03/release-manifest.json)"
+          diff target/release-dryrun-gw03/release-manifest.json target/release-dryrun-gw03-tables/release-manifest.json
+          diff target/release-dryrun-gw03/SHA256SUMS target/release-dryrun-gw03-tables/SHA256SUMS
+          rm -r target/release-dryrun-gw03-tables
           ls -l target/release-dryrun-gw03
           jq -e '.boards[0] | .id == "eachen-zb-gw03" and .web_install == false and .experimental == true and .hardware_tested == false and .flash == ["full"] and .files.full.size == 4194304 and .layout == "safeboot-lite-4mb"' target/release-dryrun-gw03/release-manifest.json
       - uses: actions/upload-artifact@v4

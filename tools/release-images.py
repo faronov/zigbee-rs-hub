@@ -1465,8 +1465,9 @@ def build_gw90(version: str, out: Path, target: str | None = None) -> tuple[dict
     return entry, (f"zrh-safeboot-{sb_version}-gw90.elf", sb_elf)
 
 
-def gw03_bootloader(target: str = GW03_TARGET) -> Path:
+def gw03_bootloader(target: str | None = None) -> Path:
     """The bootloader of the ZB-GW03's ESP-IDF build (the lite settings: `check_lite_sdkconfig`)."""
+    target = target if target is not None else GW03_TARGET  # at call time: --tables may replace it
     for out in glob.glob(str(ROOT / target / "xtensa-esp32-espidf/release/build/esp-idf-sys-*/out")):
         sdkconfig = Path(out, "sdkconfig")
         boot = Path(out, "build/bootloader/bootloader.bin")
@@ -1552,9 +1553,10 @@ def gw03_entry(version: str, full: dict, parts: dict[str, dict], app: dict, safe
     }
 
 
-def build_gw03(version: str, out: Path, target: str = GW03_TARGET) -> tuple[dict, tuple[str, Path]]:
+def build_gw03(version: str, out: Path, target: str | None = None) -> tuple[dict, tuple[str, Path]]:
     """The ZB-GW03's entry (`zrh-gw03`, built into `target`, target-gw03/ by default; its updater in
     target-safeboot-gw03/) and the updater's ELF for the archive."""
+    target = target if target is not None else GW03_TARGET  # at call time: --tables may replace it
     spec = GW03
     if cargo_version(f"{spec['crate']}/Cargo.toml") != version:
         raise ReleaseError(f"{spec['crate']}/Cargo.toml is at {cargo_version(spec['crate'] + '/Cargo.toml')}, "
@@ -1919,6 +1921,7 @@ TABLES = ("BOARDS", "CONNECT", "CONNECT_STEPS", "SAFEBOOT_TARGET",
           "ZBBP", "ZBBP_TARGET", "ZBBP_SAFEBOOT_TARGET", "ZBBP_MIN_REV_FULL", "ZBBP_HARDWARE_STATUS",
           "GW90", "GW90_TARGET", "GW90_SAFEBOOT_TARGET", "GW90_CSV", "GW90_APP_PARTITION", "GW90_HEADER",
           "GW90_HARDWARE_STATUS",
+          "GW03", "GW03_TARGET", "GW03_SAFEBOOT_TARGET", "GW03_HARDWARE_STATUS",
           "PR2", "PR2_TARGET", "PR2_SAFEBOOT_TARGET", "PR2_CSV", "PR2_APP_PARTITION", "PR2_HEADER", "PR2_HARDWARE_STATUS",
           "PR2_MATTER", "PR2_MATTER_TARGET", "PR2_MATTER_HARDWARE_STATUS")
 
@@ -1969,7 +1972,7 @@ def tables_from_images(images: list[dict]) -> dict:
     dongle = one("dongle-m", "full")
     # The lite images: the one whose files the other ships first.
     lite = sorted(pick("hmg01-plus"), key=lambda i: i["shares"] is not None)
-    zbbp, gw90 = one("zbbridge-pro"), one("avatto-gw90")
+    zbbp, gw90, gw03 = one("zbbridge-pro"), one("avatto-gw90"), one("eachen-zb-gw03")
     pr2, pr2m = one("sonoff-zbbridge-pr2", "full"), one("sonoff-zbbridge-pr2", "matter")
     pr2_spec = {"id": pr2["id"], "firmware": pr2["firmware"], "layout": pr2["layout"], "csv": pr2["csv"],
                 "psram": pr2["psram"], "features": pr2["features"], "title": pr2["title"], "radio": pr2["radio"]}
@@ -2001,6 +2004,10 @@ def tables_from_images(images: list[dict]) -> dict:
         "GW90_APP_PARTITION": gw90["app_partition"],
         "GW90_HEADER": header(gw90),
         "GW90_HARDWARE_STATUS": gw90["hardware_status"],
+        "GW03": gateway(gw03),
+        "GW03_TARGET": gw03["target_dir"],
+        "GW03_SAFEBOOT_TARGET": gw03["updater"]["target_dir"],
+        "GW03_HARDWARE_STATUS": gw03["hardware_status"],
         "PR2": pr2_spec,
         "PR2_TARGET": pr2["target_dir"],
         "PR2_SAFEBOOT_TARGET": pr2["updater"]["target_dir"],
