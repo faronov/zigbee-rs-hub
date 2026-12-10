@@ -1,0 +1,39 @@
+#:schema ../schema/image.schema.json
+# zrh-lite: the lite edition on the zigbee-rs ZRHP NCP for the HamGeek HMG-01 Plus
+# (4 MB classic ESP32 without PSRAM, CC2652P7), on the lite safeboot table with
+# the bootloader, table, otadata and updater it shares with zrh-lite-znp.
+# docs/lite-edition.md, docs/hmg01-plus.md.
+#
+# tools/release-images.py's tables hold the same values until it reads
+# boards/generated/images.json (RFC 0001, PR 6); tools/test_release_images.py
+# checks that both agree.
+schema = 1
+id = "hmg01-plus"
+firmware = "zrh-lite"
+board = "hmg01-plus"
+edition = "lite"
+title = "HamGeek HMG-01 Plus (4 MB ESP32, CC2652P7): zigbee-rs hub lite edition on the zigbee-rs NCP (untested on hardware)"
+radio = "the zigbee-rs NCP 0.1.7 or later on the CC2652P7 (flash it first, docs/hmg01-plus.md)"
+features = ["lite", "zrhp"]
+experimental = true
+hardware_status = "experimental: a first unit ran zrh-lite-znp 0.5.0 (boot, ZNP, Ethernet, web UI); the rest is untested"
+web_install = true
+usb_erase = true
+
+[build]
+crate = "firmware/lite"
+target_dir = "target-lite"
+sdkconfig = [
+  "firmware/gateway/sdkconfig.defaults",
+  "firmware/gateway/sdkconfig.no-psram",
+  "firmware/lite/sdkconfig.defaults",
+]
+csv = "firmware/lite/partitions-safeboot.csv"
+app_partition = "app"
+
+[updater]
+crate = "firmware/safeboot"
+build = "safeboot-lite"
+target_dir = "target-safeboot"
+partition = "safeboot"
+suffix = "lite"

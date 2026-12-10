@@ -216,8 +216,14 @@ fn print_plan(p: &ImagePlan) {
     println!("sdkconfig {}", p.sdkconfig.join(" "));
     println!("package {} (its binary: {})", p.package, p.package);
     println!(
-        "app     (export CARGO_TARGET_DIR=\"$PWD/{}\"; cd {} && cargo build --release --locked)",
-        p.target_dir, p.krate
+        "app     (export CARGO_TARGET_DIR=\"$PWD/{}\"; cd {} && cargo build --release --locked{})",
+        p.target_dir,
+        p.krate,
+        if p.cargo_features.is_empty() {
+            String::new()
+        } else {
+            format!(" --features {}", p.cargo_features.join(","))
+        }
     );
     if let Some(u) = &p.updater {
         println!(

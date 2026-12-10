@@ -439,49 +439,110 @@ class Gw90ImageTests(unittest.TestCase):
 
 
 class ImagesJsonTests(unittest.TestCase):
-    """boards/generated/images.json (RFC 0001's image layer, tools/boardc) against this tool's own tables: the
-    same release entries until release-images.py reads it (RFC 0001, PR 6)."""
+    """boards/generated/images.json (RFC 0001's image layer, tools/boardc) against this tool's own tables and the
+    entries it writes from them: the same values until release-images.py reads it (RFC 0001, PR 6)."""
 
     @staticmethod
     def images():
         data = json.loads((release_images.ROOT / "boards/generated/images.json").read_text())
         return {i["id"]: i for i in data["images"]}
 
-    def test_gw90_is_this_tools_gw90_table(self):
-        i = self.images()["avatto-gw90"]
-        g = release_images.GW90
-        for key in ("id", "firmware", "crate", "features", "title", "radio"):
-            self.assertEqual(i[key], g[key], key)
-        self.assertEqual(i["hardware_status"], release_images.GW90_HARDWARE_STATUS)
-        self.assertEqual(i["target_dir"], release_images.GW90_TARGET)
-        self.assertEqual(i["updater"]["target_dir"], release_images.GW90_SAFEBOOT_TARGET)
-        self.assertEqual(i["csv"], release_images.GW90_CSV)
-        self.assertEqual(i["app_partition"], release_images.GW90_APP_PARTITION)
-        # build_gw90 reads the ELF named after the firmware; check_lite_app is called without a minimum revision.
-        self.assertEqual((i["package"], i["min_rev_full"], i["variant"]), (g["firmware"], 0, None))
-        self.assertEqual(i["updater"]["partition"], release_images.SAFEBOOT_PARTITION)
-        # tools/build-hub-firmware.sh --layout safeboot-gw90 builds the updater with exactly these features.
-        script = (release_images.ROOT / "tools/build-hub-firmware.sh").read_text()
-        block = script.split(f'if [ "$layout" = {i["updater"]["build"]} ]; then\n', 1)[1].split("\nfi\n", 1)[0]
-        self.assertEqual(re.findall(r"--features (\S+)", block), [",".join(i["updater"]["features"])])
-        self.assertEqual({"chip": i["chip"], "flash_mode": i["flash"]["mode"], "flash_size": i["flash"]["size"],
-                          "flash_freq": i["flash"]["freq"]}, release_images.GW90_HEADER)
-        parts = release_images.partitions(release_images.ROOT / i["csv"])
-        self.assertEqual(parts[i["app_partition"]], (i["app_offset"], i["max_app"]))
-        self.assertEqual(parts[i["updater"]["partition"]], (i["updater"]["offset"], i["updater"]["max_app"]))
-        # The manifest entry's fields that come from the image, as gw90_entry writes them.
-        f = lambda name, off: {"name": name, "size": 4096, "sha256": "0" * 64, "offset": off}
-        files = {r: f(f"{r}.bin", off) for r, off in (("bootloader", 0x1000), ("partition_table", 0x8000),
-                                                       ("otadata", 0xE000), ("safeboot", 0x10000))}
-        e = release_images.gw90_entry("0.5.0", f("full.bin", 0), files, f("app.bin", i["app_offset"]), "0.1.0")
-        for key in ("id", "title", "firmware", "edition", "chip", "chip_family", "layout", "psram", "features",
-                    "experimental", "hardware_status", "web_install", "usb_erase", "radio"):
-            self.assertEqual(e[key], i[key], key)
-        self.assertEqual(e["flash_size"], i["flash"]["size"])
-        # build_gw90 names the updater's asset zrh-safeboot-<version>-<suffix>.bin.
-        self.assertIn(f'out / f"zrh-safeboot-{{sb_version}}-{i["updater"]["suffix"]}.bin"',
-                      inspect.getsource(release_images.build_gw90))
-        self.assertEqual(e["app_version"], f"{i['firmware']}-0.5.0")
+    @staticmethod
+    def f(name, off):
+        return {"name": name, "size": 4096, "sha256": "0" * 64, "offset": off}
+
+    def safeboot_parts(self, i):
+        f = self.f
+        return {r: f(f"{r}.bin", off) for r, off in (("bootloader", 0x1000), ("partition_table", 0x8000),
+                                                       ("otadata", 0xE000), ("safeboot", i["updater"]["offset"]))}
+
+    def tables(self):
+        """Per image id: (this tool's table entry, its build constants, the manifest entry it writes)."""
+        m, f = release_images, self.f
+        out = {}
+        i = self.images()
+        gw = i["avatto-gw90"]
+        out["avatto-gw90"] = (m.GW90, {"target_dir": m.GW90_TARGET, "updater_target": m.GW90_SAFEBOOT_TARGET,
+                                       "csv": m.GW90_CSV, "app_partition": m.GW90_APP_PARTITION, "header": m.GW90_HEADER,
+                                       "hardware_status": m.GW90_HARDWARE_STATUS, "min_rev_full": 0, "build": m.build_gw90},
+                              m.gw90_entry("0.5.0", f("full.bin", 0), self.safeboot_parts(gw),
+                                           f("app.bin", gw["app_offset"]), "0.1.0"))
+        for spec in m.LITE:
+            li = i[spec["id"]]
+            out[spec["id"]] = (spec, {"target_dir": m.LITE_TARGET, "updater_target": m.SAFEBOOT_TARGET, "csv": m.LITE_CSV,
+                                      "app_partition": m.LITE_APP_PARTITION, "header": m.LITE_HEADER,
+                                      "hardware_status": m.LITE_HARDWARE_STATUS, "min_rev_full": 0,
+                                      "build": m.build_lite_safeboot},
+                               m.lite_entry(spec, "0.5.0", f("full.bin", 0), self.safeboot_parts(li),
+                                            f("app.bin", li["app_offset"]), "0.1.0"))
+        zb = i["zbbridge-pro"]
+        out["zbbridge-pro"] = (m.ZBBP, {"target_dir": m.ZBBP_TARGET, "updater_target": m.ZBBP_SAFEBOOT_TARGET,
+                                        "csv": m.LITE_CSV, "app_partition": m.LITE_APP_PARTITION, "header": m.LITE_HEADER,
+                                        "hardware_status": m.ZBBP_HARDWARE_STATUS, "min_rev_full": m.ZBBP_MIN_REV_FULL,
+                                        "build": m.build_zbbp},
+                               m.zbbp_entry("0.5.0", f("full.bin", 0), self.safeboot_parts(zb),
+                                            f("app.bin", zb["app_offset"]), "0.1.0"))
+        d = m.DONGLE
+        parts = m.partitions(m.ROOT / d["csv"])
+        for devtools, target in ((False, "target"), (True, "target-devtools")):
+            e = m.dongle_entry("0.5.0", parts, f("app.bin", parts[d["app_partition"]][0]),
+                               f("otadata.bin", parts["otadata"][0] + m.OTADATA_SECTOR), devtools)
+            out[e["id"]] = (d, {"target_dir": target, "csv": d["csv"], "app_partition": d["app_partition"],
+                                "header": {"chip": "esp32", "flash_size": d["flash_size"], "flash_freq": d["flash_freq"]},
+                                "hardware_status": d["hardware_status"], "min_rev_full": d["min_rev_full"],
+                                "build": m.build_dongle}, e)
+        return out
+
+    def test_every_image_is_this_tools_table_and_entry(self):
+        images, tables = self.images(), self.tables()
+        # Every image of the gateway family is in the registry (the S3 images follow, RFC 0001 PR 5b).
+        self.assertEqual(set(images), set(tables))
+        for id_, (spec, k, e) in tables.items():
+            i = images[id_]
+            with self.subTest(image=id_):
+                for key in ("firmware", "features", "radio", "note", "connect"):
+                    if key in spec and not (key == "features" and i["edition"] == "devtools"):
+                        self.assertEqual(i[key], spec[key], key)
+                for key in ("target_dir", "csv", "app_partition", "hardware_status", "min_rev_full"):
+                    self.assertEqual(i[key], k[key], key)
+                header = {"chip": i["chip"], "flash_mode": i["flash"]["mode"], "flash_size": i["flash"]["size"],
+                          "flash_freq": i["flash"]["freq"]}
+                self.assertEqual({x: header[x] for x in k["header"]}, k["header"])
+                parts = release_images.partitions(release_images.ROOT / i["csv"])
+                self.assertEqual(parts[i["app_partition"]], (i["app_offset"], i["max_app"]))
+                # The ELF the tool reads is the package's binary, in the image's target dir (crate builds).
+                src = inspect.getsource(k["build"])
+                if "target" in inspect.signature(k["build"]).parameters:
+                    self.assertEqual(inspect.signature(k["build"]).parameters["target"].default, i["target_dir"])
+                elif id_.startswith("sonoff-dongle-max"):
+                    self.assertIn(f'ROOT / "{i["target_dir"]}/xtensa-esp32-espidf/release/{i["package"]}"', src)
+                self.assertEqual(i["package"], i["firmware"])
+                # The manifest entry's fields that come from the image.
+                for key in ("id", "title", "firmware", "chip", "chip_family", "layout", "psram", "features",
+                            "experimental", "hardware_status", "web_install"):
+                    self.assertEqual(e[key], i[key], key)
+                for key in ("radio", "note", "connect"):
+                    if key in e and i[key] is not None:
+                        self.assertEqual(e[key], i[key], key)
+                    if i[key] is not None:
+                        self.assertIn(key, e)
+                self.assertEqual(e.get("edition", "full"), i["edition"])
+                self.assertEqual(e.get("usb_erase", False), i["usb_erase"])
+                self.assertEqual(e["flash_size"], i["flash"]["size"])
+                self.assertEqual(e["app_version"], f"{i['firmware']}-0.5.0")
+                u = i["updater"]
+                if u is None:
+                    self.assertNotIn("safeboot", e["files"])
+                    continue
+                self.assertEqual(u["target_dir"], k["updater_target"])
+                self.assertEqual(u["partition"], release_images.SAFEBOOT_PARTITION)
+                self.assertEqual(parts[u["partition"]], (u["offset"], u["max_app"]))
+                # The updater's asset: zrh-safeboot-<version>-<suffix>.bin.
+                self.assertRegex(src, r'out / f"zrh-safeboot-\{(sb_)?version\}-' + re.escape(u["suffix"]) + r'\.bin"')
+                # tools/build-hub-firmware.sh builds the updater with exactly its features.
+                script = (release_images.ROOT / "tools/build-hub-firmware.sh").read_text()
+                block = script.split(f'if [ "$layout" = {u["build"]} ]; then\n', 1)[1].split("\nfi\n", 1)[0]
+                self.assertEqual(re.findall(r"--features (\S+)", block), [",".join(u["features"])] if u["features"] else [])
 
 
 class Pr2ImageTests(unittest.TestCase):

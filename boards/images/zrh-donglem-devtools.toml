@@ -1,0 +1,33 @@
+#:schema ../schema/image.schema.json
+# zrh-donglem-devtools: the Dongle Max's developer edition (feature `dev`),
+# built into target/ and kept in target-devtools/ (hub-release.yml);
+# otherwise zrh-donglem. docs/dongle-max.md.
+#
+# tools/release-images.py's tables hold the same values until it reads
+# boards/generated/images.json (RFC 0001, PR 6); tools/test_release_images.py
+# checks that both agree.
+schema = 1
+id = "sonoff-dongle-max-devtools"
+firmware = "zrh-donglem"
+board = "dongle-m"
+edition = "devtools"
+title = "SONOFF Dongle Max (Dongle-M, MG24): zigbee-rs hub on SONOFF's EmberZNet NCP, Developer edition (devtools) (experimental)"
+features = ["advanced", "catalog-fetch", "dev", "ezsp", "mqtt", "ota", "ota-store", "zrhp"]
+experimental = true
+hardware_status = "bring-up tested; the hub runs on one lab unit; full hub HIL pending"
+web_install = false
+usb_erase = false
+note = "Experimental: the hub application on SONOFF's stock EmberZNet NCP (EZSP backend), with SONOFF's partition table, bootloader and application (ota_0) kept. The image also runs on the zigbee-rs ZRHP NCP and can replace the MG24's firmware through its Gecko bootloader (run on the lab unit in both directions). The hub runs on one lab unit (network formed, a sleepy device joined, interviewed and reporting; a network backup, a same-network restore and a Zigbee2MQTT-format import of its own network ran on it); the rest of its hardware checklist is pending. No Green Power; at most 8 groups on the hub's endpoint with SONOFF's NCP. Not installable through the web flasher: ESP Web Tools could erase the whole chip, which destroys SONOFF's firmware and factory data."
+connect = "Plug the dongle into USB (CP2102N, \"SONOFF Dongle Max MG24\"); its DTR/RTS reset the ESP32 into the ROM loader, as esptool expects."
+
+[build]
+crate = "firmware/donglem"
+target_dir = "target-devtools"
+cargo_features = ["dev"]
+sdkconfig = [
+  "firmware/gateway/sdkconfig.defaults",
+  "firmware/donglem/sdkconfig.defaults",
+]
+csv = "firmware/donglem/partitions.csv"
+app_partition = "ota_1"
+min_rev_full = 300

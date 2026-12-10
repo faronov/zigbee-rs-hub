@@ -1,0 +1,42 @@
+#:schema ../schema/image.schema.json
+# zrh-zbbp: the lite edition's ZNP image with PSRAM support for the SONOFF
+# Zigbee Bridge Pro (ZBBridge-P: ESP32-D0WD-V3 with 2 MB PSRAM on GPIO18/GPIO5,
+# CC2652P1F), on the lite safeboot table with a bootloader of its own (chip
+# revision 3, the PSRAM build) and its own updater (Wi-Fi only).
+# docs/zbbridge-pro.md.
+#
+# tools/release-images.py's tables hold the same values until it reads
+# boards/generated/images.json (RFC 0001, PR 6); tools/test_release_images.py
+# checks that both agree.
+schema = 1
+id = "zbbridge-pro"
+firmware = "zrh-zbbp"
+board = "zbbridge-pro"
+edition = "lite"
+title = "SONOFF Zigbee Bridge Pro (ZBBridge-P, 4 MB ESP32 + 2 MB PSRAM, CC2652P1F): zigbee-rs hub lite edition on Z-Stack 3.x.0 (untested on hardware)"
+radio = "a Z-Stack 3.x.0 ZNP coordinator on the CC2652P1F: Koenkk's 20240710 build with the bootloader pin moved to DIO_8 (Tasmota's SonoffZBPro_coord_20240710.hex, flashed from the hub's web UI or through Tasmota, docs/zbbridge-pro.md); SONOFF's own radio firmware is refused (it reports no build revision)"
+features = ["lite", "znp"]
+experimental = true
+hardware_status = "untested: no unit has run the hub; pins from Tasmota's template and flasher"
+web_install = false
+usb_erase = false
+
+[build]
+crate = "firmware/zbbp"
+target_dir = "target-zbbp"
+sdkconfig = [
+  "firmware/gateway/sdkconfig.defaults",
+  "firmware/lite/sdkconfig.defaults",
+  "firmware/zbbp/sdkconfig.defaults",
+]
+csv = "firmware/lite/partitions-safeboot.csv"
+app_partition = "app"
+min_rev_full = 300
+
+[updater]
+crate = "firmware/safeboot"
+build = "safeboot-zbbp"
+features = ["board-zbbp"]
+target_dir = "target-safeboot-zbbp"
+partition = "safeboot"
+suffix = "zbbp"

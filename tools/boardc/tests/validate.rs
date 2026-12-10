@@ -670,15 +670,23 @@ fn an_image_must_resolve_against_its_board_and_layout() {
 }
 
 #[test]
-fn two_images_cannot_share_a_firmware_name() {
+fn a_firmware_name_belongs_to_one_board() {
+    // Another image of the same board (an edition) may share it.
     let mut d = defs();
+    let mut same = d.images["avatto-gw90"].clone();
+    same.id = "avatto-gw90-devtools".into();
+    d.images.insert(same.id.clone(), same);
+    assert!(image_errors(&d).is_empty(), "{:?}", image_errors(&d));
+    // Another board's may not.
     let mut other = d.images["avatto-gw90"].clone();
-    other.id = "avatto-gw90-copy".into();
+    other.id = "zbbridge-pro-copy".into();
+    other.board = "zbbridge-pro".into();
     d.images.insert(other.id.clone(), other);
     let e = image_errors(&d);
     assert!(
-        e.iter()
-            .any(|m| m.contains("firmware \"zrh-gw90\" is also image \"avatto-gw90-copy\"'s")),
+        e.iter().any(|m| m.contains(
+            "firmware \"zrh-gw90\" is also image \"zbbridge-pro-copy\"'s, for board \"zbbridge-pro\""
+        )),
         "{e:?}"
     );
 }

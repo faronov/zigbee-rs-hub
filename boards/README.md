@@ -36,7 +36,7 @@ CI runs `validate`, `schema --check`, `gen --check` and the compiler's tests.
 - **Ids are permanent.** A board's `id` is its hardware id. The hub derives its host name and setup access point from it (`zrh-<id>-xxxx`), so a released board's id is never renamed. A board whose wiring changes in a new PCB revision gets a new file with a new id.
 - **Every pin has a source** (`sources`): a schematic, register reads of a unit, or the vendor's firmware. `status` says how far that is proven: `hil-qualified`, `field-tested`, `bring-up` or `untested`.
 - **Undriven hardware is declared, not omitted.** Put an RTC, an extra LED or a test pad that no firmware drives under `[[present]]`. The validator then checks its pins against the driven ones.
-- **Release ids and firmware names are permanent too.** An image's `id` is its update channel (the hub's update check and its updater look it up); its `firmware` is the app version's prefix (`zrh-gw90-<version>`) and the release assets'. An image of a board that is not `hil-qualified` or `field-tested` must be `experimental`.
+- **Release ids and firmware names are permanent too.** An image's `id` is its update channel (the hub's update check and its updater look it up); its `firmware` is the app version's prefix (`zrh-gw90-<version>`) and the release assets'. Images of one board may share a firmware name (an edition, a PSRAM mode); another board's images never do. An image of a board that is not `hil-qualified` or `field-tested` must be `experimental`.
 - **Unknown keys are errors.** Editors that read the `#:schema` line (Taplo / Even Better TOML) show the schema while you type.
 
 ## Status
@@ -48,7 +48,7 @@ No firmware reads these files, at build time or at runtime: `boardc gen` writes 
 
 `hub_core::profile`'s constants are generated from the board files (`crates/hub-core/src/generated/profiles.rs`).
 
-The images (only the AVATTO GW90-TI's so far) are not read by the release tools yet: `tools/release-images.py` keeps its tables. `tools/boardc/tests/images.rs` checks each image against its crate (package, binary, sdkconfig list, profile), its effective sdkconfig (app version, flash size, mode and frequency, PSRAM and its mode, minimum chip revision), `tools/build-hub-firmware.sh` (the updater) and the workflows (target dirs, slot sizes); `tools/test_release_images.py` checks `generated/images.json` against `release-images.py`'s tables and manifest entry.
+The images (the gateway family so far: the AVATTO GW90-TI, the HMG-01 Plus's two, the Zigbee Bridge Pro and the Dongle Max with its developer edition; the S3 images follow) are not read by the release tools yet: `tools/release-images.py` keeps its tables. `tools/boardc/tests/images.rs` checks each image against its crate (package, binary, sdkconfig list, profile), its effective sdkconfig (app version, flash size, mode and frequency, PSRAM and its mode, minimum chip revision), `tools/build-hub-firmware.sh` (the updater) and the workflows (release builds and their features, target dirs, slot sizes); `tools/test_release_images.py` checks `generated/images.json` against `release-images.py`'s tables and the manifest entries it writes from them.
 
 When you change a profile, a partition CSV, a board or image file, or a release table, change its counterpart in the same PR. RFC 0001 §17 lists the next steps.
 
