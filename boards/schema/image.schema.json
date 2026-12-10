@@ -10,7 +10,6 @@
     "experimental",
     "features",
     "firmware",
-    "hardware_status",
     "id",
     "schema",
     "title",
@@ -33,6 +32,14 @@
         "null"
       ]
     },
+    "connect_steps": {
+      "description": "The manifest's `connect_steps`.",
+      "default": [],
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
     "edition": {
       "$ref": "#/definitions/Edition"
     },
@@ -51,9 +58,24 @@
       "description": "The firmware name: `CONFIG_APP_PROJECT_VER`'s prefix (`<firmware>-<version>`), the binary's name and the release assets' prefix. Never renamed.",
       "type": "string"
     },
+    "flasher": {
+      "description": "How the web flasher tells the image from its siblings.",
+      "anyOf": [
+        {
+          "$ref": "#/definitions/Flasher"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "hardware_status": {
-      "description": "What has run on hardware (the manifest's `hardware_status`).",
-      "type": "string"
+      "description": "What has run on hardware (the manifest's `hardware_status`), where the release lists one.",
+      "default": null,
+      "type": [
+        "string",
+        "null"
+      ]
     },
     "id": {
       "description": "The release manifest's board id: the image's update channel (the hub's update check and the updater look it up). Never renamed.",
@@ -69,6 +91,14 @@
     },
     "radio": {
       "description": "The radio firmware the image runs with (the manifest's `radio`), where the release table says it.",
+      "default": null,
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "requires_feature": {
+      "description": "A feature of the crate the image needs: the release skips the image while the crate lacks it (the S3's developer edition and `dev`).",
       "default": null,
       "type": [
         "string",
@@ -146,6 +176,21 @@
           "description": "The partition table's CSV: one of the layout's `csv`.",
           "type": "string"
         },
+        "default_features": {
+          "description": "Built with the crate's default features (`false`: `--no-default-features`).",
+          "default": true,
+          "type": "boolean"
+        },
+        "idf_flash_mb": {
+          "description": "The ESP-IDF build's flash size (MB) where the packaging writes the image header's (`tools/make-app-image.sh FLASH_SIZE`): the S3's 8 MB images are built with the 4 MB sdkconfig.",
+          "default": null,
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0.0
+        },
         "min_rev_full": {
           "description": "The lowest chip revision the image runs on (`CONFIG_ESP32_REV_MIN`, esptool's `min_rev_full`: 300 = v3.0); 0: any.",
           "default": 0,
@@ -155,6 +200,14 @@
         },
         "package": {
           "description": "The crate's Cargo package and binary (default: the image's `firmware`).",
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "script": {
+          "description": "`tools/build-hub-firmware.sh --layout` value that builds the app (its sdkconfig list in `ESP_IDF_SDKCONFIG_DEFAULTS`, `--psram` from the image's PSRAM); none: `cargo build` in the crate with its `esp_idf_sdkconfig_defaults`.",
           "default": null,
           "type": [
             "string",
@@ -194,6 +247,40 @@
           ]
         }
       ]
+    },
+    "Flasher": {
+      "description": "The web flasher's choice among the images of one board.",
+      "type": "object",
+      "required": [
+        "embedded_psram_mb"
+      ],
+      "properties": {
+        "embedded_psram_mb": {
+          "description": "The chip's embedded PSRAM sizes (MB, from its eFuses) this image is offered for (the manifest's `match.embedded_psram_mb`).",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0.0
+          }
+        },
+        "size_group": {
+          "description": "Images offered as one entry (the manifest's `size_group`), and its title.",
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "size_group_title": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
     },
     "Updater": {
       "description": "How the image's updater (`firmware/safeboot`) is built.",

@@ -28,11 +28,14 @@ pub struct ImagePlan {
     pub radio: Option<String>,
     pub features: Vec<String>,
     pub experimental: bool,
-    pub hardware_status: String,
+    pub hardware_status: Option<String>,
     pub web_install: bool,
     pub usb_erase: bool,
     pub note: Option<String>,
     pub connect: Option<String>,
+    pub connect_steps: Vec<String>,
+    pub requires_feature: Option<String>,
+    pub flasher: Option<FlasherPlan>,
     /// ESP-IDF target (`esp32`).
     pub chip: String,
     /// ESP Web Tools' `chipFamily` (`ESP32`, `ESP32-S3`).
@@ -54,6 +57,12 @@ pub struct ImagePlan {
     /// The Cargo package and binary.
     pub package: String,
     pub cargo_features: Vec<String>,
+    pub default_features: bool,
+    /// `tools/build-hub-firmware.sh --layout` that builds the app.
+    pub script: Option<String>,
+    /// The ESP-IDF build's flash size where the header's is written at
+    /// packaging (`4MB`).
+    pub idf_flash: Option<String>,
     pub target_dir: String,
     pub sdkconfig: Vec<String>,
     pub updater: Option<UpdaterPlan>,
@@ -67,6 +76,13 @@ pub struct FlashPlan {
     pub mode: &'static str,
     /// `40m`.
     pub freq: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FlasherPlan {
+    pub embedded_psram_mb: Vec<u32>,
+    pub size_group: Option<String>,
+    pub size_group_title: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -215,6 +231,13 @@ impl Defs {
             usb_erase: img.usb_erase,
             note: img.note.clone(),
             connect: img.connect.clone(),
+            connect_steps: img.connect_steps.clone(),
+            requires_feature: img.requires_feature.clone(),
+            flasher: img.flasher.as_ref().map(|x| FlasherPlan {
+                embedded_psram_mb: x.embedded_psram_mb.clone(),
+                size_group: x.size_group.clone(),
+                size_group_title: x.size_group_title.clone(),
+            }),
             chip: idf.clone(),
             chip_family: chip_family(idf),
             rust_target: rust.clone(),
@@ -245,6 +268,9 @@ impl Defs {
                 .clone()
                 .unwrap_or_else(|| img.firmware.clone()),
             cargo_features: img.build.cargo_features.clone(),
+            default_features: img.build.default_features,
+            script: img.build.script.clone(),
+            idf_flash: img.build.idf_flash_mb.map(|m| format!("{m}MB")),
             target_dir: img.build.target_dir.clone(),
             sdkconfig: img.build.sdkconfig.clone(),
             updater,

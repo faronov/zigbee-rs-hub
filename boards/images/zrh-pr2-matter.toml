@@ -1,0 +1,44 @@
+#:schema ../schema/image.schema.json
+# zrh-pr2-matter: zrh-pr2 with the Matter bridge (feature matter-bridge), its own
+# release board id and so its own update channel; zrh-pr2's bootloader, table and
+# updater. tools/build-hub-firmware.sh --layout pr2-matter. docs/matter-bridge.md.
+#
+# tools/release-images.py's tables hold the same values until it reads
+# boards/generated/images.json (RFC 0001, PR 6); tools/test_release_images.py
+# checks that both agree.
+schema = 1
+id = "sonoff-zbbridge-pr2-matter"
+firmware = "zrh-pr2-matter"
+board = "sonoff-zbbridge-pr2"
+edition = "matter"
+title = "SONOFF Zigbee Bridge Pro Gen2 (ZBBridge-PR2: ESP32-S3 with 16 MB flash and 8 MB octal PSRAM, ESP32-H2): zigbee-rs hub with the Matter bridge (experimental: Matter, test certificates; HA needs test-net DCL)"
+radio = "the zigbee-rs ZRHP NCP built for its H2 (release board `sonoff-zbbridge-pr2-h2-ncp`: the Thread BR board's UART0, EN and boot strap, the 2 MB layout, no flow control, the ESP32-H2 v1.2 RNG fix), which the hub writes through the H2's ROM loader (Settings › Zigbee radio firmware); SONOFF's RCP firmware does not speak ZRHP, the Thread BR board's 4 MB image does not run on this 2 MB H2"
+features = ["advanced", "board-pr2", "catalog-fetch", "matter-bridge", "mqtt", "ota", "ota-store"]
+experimental = true
+hardware_status = "experimental: one unit runs the hub (pins read from the stock firmware's registers); the LED's active level and the button are not confirmed; Matter with test certificates (development attestation, vendor 0xFFF1): not certified, for trying out only; tried with Home Assistant (its Matter Server with test-net DCL on)"
+web_install = true
+usb_erase = true
+
+[build]
+crate = "firmware/hub"
+package = "tbr-hub"
+script = "pr2-matter"
+cargo_features = ["board-pr2", "mqtt", "advanced", "ota-store", "catalog-fetch", "matter-bridge"]
+target_dir = "target-pr2-matter"
+sdkconfig = [
+  "firmware/bridge/sdkconfig.defaults",
+  "firmware/hub/sdkconfig.defaults",
+  "firmware/hub/sdkconfig.octal",
+  "firmware/hub/sdkconfig.pr2",
+  "firmware/hub/sdkconfig.matter",
+]
+csv = "firmware/hub/partitions-16mb.csv"
+app_partition = "app"
+
+[updater]
+crate = "firmware/safeboot"
+build = "safeboot-pr2"
+features = ["board-pr2"]
+target_dir = "target-safeboot-pr2"
+partition = "safeboot"
+suffix = "pr2"

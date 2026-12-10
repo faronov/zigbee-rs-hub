@@ -86,6 +86,41 @@ elf.write_text(" ".join(sys.argv[1:]))
         """The tbr-hub builds (the last call of a full build is the updater's)."""
         return [c for c in calls if Path(c["target"]).name != "target-safeboot"]
 
+    def test_every_script_built_image_is_what_the_script_builds(self):
+        """boards/generated/images.json (RFC 0001): each image built by this script (`build.script`) comes out of
+        `--layout <script> --psram <its PSRAM>` with its features, default features and sdkconfig list (the crate's
+        own when the script sets none), in its target dir; every image's updater `--layout` builds into the updater's."""
+        images = json.loads((ROOT / "boards/generated/images.json").read_text())["images"]
+        crate_sdk = lambda crate: ";".join(tomllib.loads((ROOT / crate / "Cargo.toml").read_text())
+                                           ["package"]["metadata"]["esp-idf-sys"]["esp_idf_sdkconfig_defaults"])
+        (self.root / "firmware/hub/Cargo.toml").write_text("[features]\ndev = []\n")
+        scripted = [i for i in images if i["script"]]
+        self.assertTrue(scripted)
+        for i in scripted:
+            with self.subTest(image=i["id"]):
+                for old in self.root.glob("target*"):
+                    shutil.rmtree(old)
+                self.log.unlink(missing_ok=True)
+                calls = self.run_build("--layout", i["script"], "--psram", i["psram"] or "quad", "--locked")
+                elf = self.root / i["target_dir"] / i["rust_target"] / "release" / i["package"]
+                self.assertTrue(elf.is_file(), f"{elf} not built")
+                args = elf.read_text().split()
+                self.assertEqual(self.features({"args": args}), ",".join(i["cargo_features"]))
+                self.assertEqual("--no-default-features" in args, not i["default_features"])
+                call = next(c for c in calls if c["args"] == args)
+                self.assertEqual(call["sdkconfig"] or crate_sdk(i["crate"]), ";".join(i["sdkconfig"]))
+        # Every image's updater (script-built or not): its --layout builds it, for the image's chip, into its dir.
+        for i in [i for i in images if i["updater"]]:
+            u = i["updater"]
+            with self.subTest(image=i["id"], updater=u["build"]):
+                for old in self.root.glob("target*"):
+                    shutil.rmtree(old)
+                self.log.unlink(missing_ok=True)
+                self.run_build("--layout", u["build"], "--locked")
+                sb = self.root / u["target_dir"] / i["rust_target"] / "release/zrh-safeboot"
+                self.assertTrue(sb.is_file(), f"{sb} not built")
+                self.assertEqual(self.features({"args": sb.read_text().split()}), ",".join(u["features"]))
+
     def test_four_mb_builds_only_basic_quad_and_octal(self):
         calls = self.run_build("--layout", "4mb", "--locked", "--offline")
         self.assertEqual([self.features(c) for c in calls], ["zrhp,app,mqtt-lite,log-warn,ota", "zrhp,app,mqtt-lite,log-warn,ota"])

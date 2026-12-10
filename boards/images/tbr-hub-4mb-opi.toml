@@ -1,0 +1,49 @@
+#:schema ../schema/image.schema.json
+# thread-br-s3-hub-4mb-opi: tbr-hub for the Espressif Thread Border Router board's ESP32-S3,
+# 4MB flash, octal PSRAM (safeboot-4mb), built by
+# tools/build-hub-firmware.sh --layout 4mb --psram octal into target-opi/.
+#
+# tools/release-images.py's tables hold the same values until it reads
+# boards/generated/images.json (RFC 0001, PR 6); tools/test_release_images.py
+# checks that both agree.
+schema = 1
+id = "thread-br-s3-hub-4mb-opi"
+firmware = "tbr-hub"
+board = "thread-br"
+variant = "n4r8"
+edition = "full"
+title = "Espressif Thread Border Router board, S3 (4 MB): zigbee-rs hub, octal PSRAM"
+features = ["log-warn", "mqtt", "mqtt-lite", "ota"]
+experimental = false
+web_install = true
+usb_erase = false
+note = "Safeboot layout: the updater (832 KiB), one 2 944 KiB app slot, 256 KiB hubdata (host store journal 128 KiB, the device catalog on demand only, no core dump partition); the MQTT bridge on its own client, no TLS in the hub (updates and their check through the updater, the web UI and Home Assistant, which also fetch the definitions the hub's devices need); the Zigbee device OTA server for images a client streams (the web UI's Updates tab, Home Assistant), no image store; no advanced console, no remote radio; the Health tab without the counters, energy scans and a device's hours. Device records of 0.4.x are not read: to keep a 0.4.x board's devices with tools/flow/s3_relayout.py, start 0.5.0's app first. Octal PSRAM (WROOM-1 N4R8/N8R8/N16R8, ESP32-S3R8/R16V die)."
+connect = "Connect the S3's USB port: USB2 on the board (USB1 is the H2's). A board running Espressif's firmware shows the S3's USB-Serial-JTAG port directly."
+connect_steps = [
+  "After the install the S3 boots tbr-hub in bridge mode (the default without a stored mode); the console commands mode hub and wifi set <ssid> <password> (second serial port) make it a hub.",
+]
+
+[flasher]
+embedded_psram_mb = [8, 16]
+
+[build]
+crate = "firmware/hub"
+script = "4mb"
+cargo_features = ["zrhp", "app", "mqtt-lite", "log-warn", "ota"]
+default_features = false
+target_dir = "target-opi"
+sdkconfig = [
+  "firmware/bridge/sdkconfig.defaults",
+  "firmware/hub/sdkconfig.defaults",
+  "firmware/hub/sdkconfig.octal",
+  "firmware/hub/sdkconfig.4mb",
+]
+csv = "firmware/hub/partitions-4mb.csv"
+app_partition = "app"
+
+[updater]
+crate = "firmware/safeboot"
+build = "safeboot"
+target_dir = "target-safeboot"
+partition = "safeboot"
+suffix = "4mb"
