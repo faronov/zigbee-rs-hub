@@ -1229,6 +1229,9 @@ impl Runner {
             "automations",
             serde_json::json!({"format": automations::rule::FORMAT, "max_rules": automations::rule::MAX_RULES}),
         );
+        // What works without the NCP, until its session is up (the
+        // platform's; the hooks' as they come).
+        self.set_maintenance(false, None);
         // Restored devices produce added events; nobody is subscribed yet,
         // and their snapshots are what the store holds.
         let _ = self.engine.drain_events();
@@ -1659,9 +1662,10 @@ impl Runner {
             }
             Input::Hook(h) => {
                 self.hooks.push(h);
-                if self.maintenance_for.is_some() {
-                    self.set_maintenance(self.engine.transport.status().caps.as_deref());
-                }
+                // Listed before the NCP is up too: a radio its backend
+                // refuses needs `ncp_update` most.
+                let st = self.maintenance_for.is_some().then(|| self.engine.transport.status());
+                self.set_maintenance(st.is_some(), st.as_ref().and_then(|s| s.caps.as_deref()));
             }
             // `room` is given back once the request has been handled.
             Input::Text(room, text) => {
@@ -1934,9 +1938,10 @@ impl Runner {
         self.set_infos([("radio", v)]);
     }
 
-    /// `hub/info` `maintenance`: the admin features and the hooks'.
-    fn set_maintenance(&mut self, caps: Option<&hub_coord::Capabilities>) {
-        let mut f = self.admin.features(caps);
+    /// `hub/info` `maintenance`: the admin features and the hooks'
+    /// (`ncp_up`: the NCP session has been up, with `caps`).
+    fn set_maintenance(&mut self, ncp_up: bool, caps: Option<&hub_coord::Capabilities>) {
+        let mut f = self.admin.features(ncp_up, caps);
         f.extend(self.hooks.iter().filter_map(|h| h.feature()));
         self.set_infos([("maintenance", f.into())]);
     }
@@ -2340,7 +2345,7 @@ impl Runner {
             self.maintenance_for = cookie;
             #[cfg(feature = "ota")]
             self.ota.set_asdu(st.caps.as_ref().map(|c| u32::from(c.max_asdu)));
-            self.set_maintenance(st.caps.as_deref());
+            self.set_maintenance(true, st.caps.as_deref());
             // The hub endpoint's groups: as many as the NCP's group table holds.
             self.engine.cfg.hub_groups_max = st.caps.as_ref().and_then(|c| c.tables.multicast);
         }
