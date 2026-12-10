@@ -411,9 +411,10 @@ watchdog's (`znp::BoardLine`; held while an NCP updater has the UART:
 in its ROM bootloader). With the remote radio (`zrh-donglem`'s default)
 it also runs a Z-Stack radio over TCP (Settings › Zigbee radio,
 `backend` `znp` or `auto`, "Over TCP"). The images of the other boards
-with a TI radio will turn it on: the SLZB-06 family's profile exists
-(`hub_core::profile::SLZB_06`, untested; its image `zrh-slzb06` runs EZSP
-for the EFR32 models), an image for its TI models (SLZB-06, -06p7) and a
+with a TI radio will turn it on: the SLZB-06 family's profiles exist, one
+per radio (`hub_core::profile::SLZB_06M`, `SLZB_06MG24`, `SLZB_06P7`,
+`SLZB_06_CC2652P`; untested; its image `zrh-slzb06` runs EZSP on the
+SLZB-06M's), an image for its TI models (SLZB-06, -06p7) and a
 Dongle-MP10 profile are follow-ups; the Dongle-M has an MG24 and keeps
 EZSP/ZRHP. `tbr-hub` (Thread BR board) does not link hub-znp.
 

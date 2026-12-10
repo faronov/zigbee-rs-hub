@@ -1,4 +1,4 @@
-# SMLIGHT SLZB-06 family (untested board profile, hub_core::profile::SLZB_06):
+# SMLIGHT SLZB-06M (untested board profile, hub_core::profile::SLZB_06M):
 # classic ESP32 without PSRAM, 16 MB flash, LAN8720 Ethernet. Applied after
 # firmware/gateway/sdkconfig.defaults and firmware/gateway/sdkconfig.no-psram.
 #

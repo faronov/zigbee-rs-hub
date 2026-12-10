@@ -110,10 +110,46 @@ pub const HMG01_PLUS: BoardProfile = BoardProfile {
     untested: true,
 };
 
-/// SMLIGHT SLZB-06: `boards/boards/smlight/slzb-06.toml` (untested).
-pub const SLZB_06: BoardProfile = BoardProfile {
-    id: "slzb-06",
+/// SMLIGHT SLZB-06: `boards/boards/smlight/slzb-06-cc2652p.toml` (untested).
+pub const SLZB_06_CC2652P: BoardProfile = BoardProfile {
+    id: "slzb-06-cc2652p",
     name: "SMLIGHT SLZB-06 (untested)",
+    host: HostChip::Esp32,
+    ncp: NcpChip::Cc2652,
+    uart: NcpUart {
+        port: 1,
+        tx: 17,
+        rx: 5,
+        rts: None,
+        cts: None,
+        line: LineSpec { baud: 115200, flow: false },
+        fallback: None,
+        boost: None,
+    },
+    control: NcpControl { reset: Some(Output::low(33)), reset_ms: 100, loader: NcpLoader::TiRom { boot: Output::low(32), dio: 15, hold_ms: 200 } },
+    ethernet: Ethernet::Rmii {
+        phy: Phy::Lan8720,
+        mdc: 23,
+        mdio: 18,
+        clock: RmiiClock::InGpio0,
+        power: Some(Output::high(16)),
+        reset: None,
+        phy_addr: 1,
+    },
+    led: Led::None,
+    button: Some(Input { gpio: 35, active_low: true, pull_up: false }),
+    console: Console::Uart0,
+    memory: Memory { flash: 16 * MIB, psram: 0, psram_pins: None, layout: FlashLayout::Gateway16 },
+    pta: Pta::NONE,
+    uart_mux: Some(Output::low(4)),
+    buzzer: None,
+    untested: true,
+};
+
+/// SMLIGHT SLZB-06M: `boards/boards/smlight/slzb-06m.toml` (untested).
+pub const SLZB_06M: BoardProfile = BoardProfile {
+    id: "slzb-06m",
+    name: "SMLIGHT SLZB-06M (untested)",
     host: HostChip::Esp32,
     ncp: NcpChip::Efr32Mg21,
     uart: NcpUart {
@@ -127,6 +163,78 @@ pub const SLZB_06: BoardProfile = BoardProfile {
         boost: None,
     },
     control: NcpControl { reset: Some(Output::low(33)), reset_ms: 100, loader: NcpLoader::GeckoUart { boot: Output::low(32), baud: 115200, setup_ms: 100, release_ms: 500 } },
+    ethernet: Ethernet::Rmii {
+        phy: Phy::Lan8720,
+        mdc: 23,
+        mdio: 18,
+        clock: RmiiClock::InGpio0,
+        power: Some(Output::high(16)),
+        reset: None,
+        phy_addr: 1,
+    },
+    led: Led::None,
+    button: Some(Input { gpio: 35, active_low: true, pull_up: false }),
+    console: Console::Uart0,
+    memory: Memory { flash: 16 * MIB, psram: 0, psram_pins: None, layout: FlashLayout::Gateway16 },
+    pta: Pta::NONE,
+    uart_mux: Some(Output::low(4)),
+    buzzer: None,
+    untested: true,
+};
+
+/// SMLIGHT SLZB-06Mg24: `boards/boards/smlight/slzb-06mg24.toml` (untested).
+pub const SLZB_06MG24: BoardProfile = BoardProfile {
+    id: "slzb-06mg24",
+    name: "SMLIGHT SLZB-06Mg24 (untested)",
+    host: HostChip::Esp32,
+    ncp: NcpChip::Efr32Mg24,
+    uart: NcpUart {
+        port: 1,
+        tx: 17,
+        rx: 5,
+        rts: None,
+        cts: None,
+        line: LineSpec { baud: 115200, flow: false },
+        fallback: None,
+        boost: None,
+    },
+    control: NcpControl { reset: Some(Output::low(33)), reset_ms: 100, loader: NcpLoader::GeckoUart { boot: Output::low(32), baud: 115200, setup_ms: 100, release_ms: 500 } },
+    ethernet: Ethernet::Rmii {
+        phy: Phy::Lan8720,
+        mdc: 23,
+        mdio: 18,
+        clock: RmiiClock::InGpio0,
+        power: Some(Output::high(16)),
+        reset: None,
+        phy_addr: 1,
+    },
+    led: Led::None,
+    button: Some(Input { gpio: 35, active_low: true, pull_up: false }),
+    console: Console::Uart0,
+    memory: Memory { flash: 16 * MIB, psram: 0, psram_pins: None, layout: FlashLayout::Gateway16 },
+    pta: Pta::NONE,
+    uart_mux: Some(Output::low(4)),
+    buzzer: None,
+    untested: true,
+};
+
+/// SMLIGHT SLZB-06p7: `boards/boards/smlight/slzb-06p7.toml` (untested).
+pub const SLZB_06P7: BoardProfile = BoardProfile {
+    id: "slzb-06p7",
+    name: "SMLIGHT SLZB-06p7 (untested)",
+    host: HostChip::Esp32,
+    ncp: NcpChip::Cc2652,
+    uart: NcpUart {
+        port: 1,
+        tx: 17,
+        rx: 5,
+        rts: None,
+        cts: None,
+        line: LineSpec { baud: 115200, flow: false },
+        fallback: None,
+        boost: None,
+    },
+    control: NcpControl { reset: Some(Output::low(33)), reset_ms: 100, loader: NcpLoader::TiRom { boot: Output::low(32), dio: 15, hold_ms: 200 } },
     ethernet: Ethernet::Rmii {
         phy: Phy::Lan8720,
         mdc: 23,

@@ -8,7 +8,8 @@
 //! |---|---|---|---|---|---|
 //! | [`THREAD_BR`] | ESP32-S3 | ESP32-H2 | Wi-Fi (W5500 optional) | TinyUSB CDC | 8 MB (4 MB samples) / 2–8 MB |
 //! | [`DONGLE_M`] | ESP32-D0WDR2-V3 | EFR32MG24 | IP101 RMII Ethernet, Wi-Fi | UART0 (CP2102N) | 16 MB / 2 MB |
-//! | [`SLZB_06`] (untested) | classic ESP32 | EFR32MG21/MG24 (EZSP), CC2652P/P7 (ZNP, later) | LAN8720 RMII Ethernet, Wi-Fi | UART0 (USB bridge) | 16 MB / none |
+//! | [`SLZB_06M`], [`SLZB_06MG24`] (untested) | classic ESP32 | EFR32MG21, EFR32MG24 (EZSP; `zrh-slzb06` is the SLZB-06M's) | LAN8720 RMII Ethernet, Wi-Fi | UART0 (USB bridge) | 16 MB / none |
+//! | [`SLZB_06P7`], [`SLZB_06_CC2652P`] (untested, no image) | classic ESP32 | CC2652P7, CC2652P (ZNP) | LAN8720 RMII Ethernet, Wi-Fi | UART0 (USB bridge) | 16 MB / none |
 //! | [`HMG01_PLUS`] (untested) | ESP32-WROOM-32 (D0WD-V3) | CC2652P7 (RF-BM-2652P4I, zigbee-rs ZRHP NCP) | LAN8720 RMII Ethernet, Wi-Fi | UART0 (CH340C) | 4 MB / none (lite edition) |
 //! | [`ZBBRIDGE_PRO`] (untested) | ESP32-D0WD-V3 | CC2652P1F (SM-031, Z-Stack ZNP) | Wi-Fi | UART0 (header J3, no USB bridge) | 4 MB / 2 MB on GPIO18/GPIO5 (lite edition's `zrh-zbbp`) |
 //! | [`AVATTO_GW90`] (untested) | ESP32-D0WDR2-V3 | CC2652P (Z-Stack ZNP) | LAN8720 RMII Ethernet (PoE), Wi-Fi | UART0 (USB bridge) | 16 MB / none usable (its in-package 2 MB PSRAM's chip select is the radio's reset line; `zrh-gw90`) |
@@ -553,7 +554,8 @@ pub struct BoardProfile {
 
 const MIB: u32 = 1024 * 1024;
 
-// The board constants (THREAD_BR, DONGLE_M, SLZB_06, HMG01_PLUS,
+// The board constants (THREAD_BR, DONGLE_M, SLZB_06M, SLZB_06MG24,
+// SLZB_06P7, SLZB_06_CC2652P, HMG01_PLUS,
 // ZBBRIDGE_PRO, AVATTO_GW90, ZBBRIDGE_PR2), generated from the board
 // registry: boards/boards/*.toml, `cargo run --bin boardc -- gen` (RFC 0001;
 // CI fails when the file is stale). Each board file carries the sources and
@@ -561,7 +563,18 @@ const MIB: u32 = 1024 * 1024;
 include!("generated/profiles.rs");
 
 /// All profiles.
-pub const ALL: [&BoardProfile; 7] = [&THREAD_BR, &DONGLE_M, &SLZB_06, &HMG01_PLUS, &ZBBRIDGE_PRO, &AVATTO_GW90, &ZBBRIDGE_PR2];
+pub const ALL: [&BoardProfile; 10] = [
+    &THREAD_BR,
+    &DONGLE_M,
+    &SLZB_06M,
+    &SLZB_06MG24,
+    &SLZB_06P7,
+    &SLZB_06_CC2652P,
+    &HMG01_PLUS,
+    &ZBBRIDGE_PRO,
+    &AVATTO_GW90,
+    &ZBBRIDGE_PR2,
+];
 
 /// Look a profile up by [`BoardProfile::id`].
 pub fn by_id(id: &str) -> Option<&'static BoardProfile> {
@@ -1079,7 +1092,7 @@ mod tests {
 
     #[test]
     fn slzb_06_is_an_untested_gateway_without_psram() {
-        let p = SLZB_06;
+        let p = SLZB_06M;
         assert!(p.untested && !DONGLE_M.untested && !THREAD_BR.untested);
         assert_eq!(p.memory.psram, 0);
         assert_eq!(p.memory.layout, FlashLayout::Gateway16);
@@ -1198,7 +1211,7 @@ mod tests {
         // GPIO5 is the LAN8720's nRST (ESP-IDF pulses it again with the clock
         // running); the Dongle Max's GPIO5 and the SLZB-06's GPIO16 power
         // their PHY's oscillator and are never reset lines.
-        for b in [DONGLE_M, SLZB_06] {
+        for b in [DONGLE_M, SLZB_06M] {
             assert!(matches!(b.ethernet, Ethernet::Rmii { power: Some(_), reset: None, .. }), "{}", b.id);
         }
     }
@@ -1261,7 +1274,7 @@ mod tests {
         assert_eq!(AVATTO_GW90.psram_cs_line(other), None);
         assert_eq!(HMG01_PLUS.psram_cs_line(PKG_ESP32_D0WDR2_V3), Some(16));
         assert_eq!(HMG01_PLUS.psram_cs_line(other), None);
-        assert_eq!(SLZB_06.psram_cs_line(PKG_ESP32_D0WDR2_V3), Some(16));
+        assert_eq!(SLZB_06M.psram_cs_line(PKG_ESP32_D0WDR2_V3), Some(16));
         for p in [&DONGLE_M, &ZBBRIDGE_PRO, &THREAD_BR] {
             assert_eq!(p.psram_cs_line(PKG_ESP32_D0WDR2_V3), None, "{}", p.id);
         }
@@ -1272,7 +1285,26 @@ mod tests {
         let Ethernet::Rmii { phy, mdc, mdio, clock, phy_addr, .. } = moved.ethernet else { unreachable!() };
         moved.ethernet = Ethernet::Rmii { phy, mdc, mdio, clock, power: None, reset: Some(Output::low(16)), phy_addr };
         assert_eq!(moved.check(), Err(Issue::PhyResetOnPsramCs(16)));
-        assert_eq!(SLZB_06.check(), Ok(()));
+        assert_eq!(SLZB_06M.check(), Ok(()));
+    }
+
+    /// The SLZB-06 family, one profile per radio (RFC 0001, decision Q3):
+    /// the same ESP32 side, each its radio and loader.
+    #[test]
+    fn the_slzb_06_family_differs_only_in_its_radio() {
+        let family = [SLZB_06M, SLZB_06MG24, SLZB_06P7, SLZB_06_CC2652P];
+        for p in family {
+            let same = BoardProfile { id: SLZB_06M.id, name: SLZB_06M.name, ncp: SLZB_06M.ncp, control: SLZB_06M.control, ..p };
+            assert_eq!(same, SLZB_06M, "{}", p.id);
+            assert!(p.untested && p.check().is_ok(), "{}", p.id);
+            assert_eq!(by_id(p.id).copied(), Some(p));
+        }
+        assert_eq!(family.map(|p| p.ncp), [NcpChip::Efr32Mg21, NcpChip::Efr32Mg24, NcpChip::Cc2652, NcpChip::Cc2652]);
+        assert!(matches!(SLZB_06MG24.control.loader, NcpLoader::GeckoUart { .. }));
+        assert_eq!(SLZB_06P7.control.ti_backdoor(), SLZB_06_CC2652P.control.ti_backdoor());
+        assert!(SLZB_06P7.control.ti_backdoor().is_some() && SLZB_06M.control.ti_backdoor().is_none());
+        // The family's old single id is gone (a different radio may not reuse it).
+        assert_eq!(by_id("slzb-06"), None);
     }
 
     #[test]
