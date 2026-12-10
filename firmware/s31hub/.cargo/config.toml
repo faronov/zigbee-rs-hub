@@ -1,0 +1,36 @@
+[build]
+target = "riscv32imafc-esp-espidf"
+
+[target.riscv32imafc-esp-espidf]
+linker = "ldproxy"
+# `espidf_picolibc`: ESP-IDF 6 links picolibc, not newlib; the libc crate
+# (std's, built here) needs its `O_*` values (esp-idf-sys checks it).
+# RISC-V atomics are the A extension's AMO/LR-SC instructions (no S32C1I
+# question as on the S3); whether they are atomic between the two HP cores
+# on PSRAM is a hardware gate (docs/esp32-s31.md).
+# Legacy symbol mangling as in every image (tools/stack-check.py, size
+# reports): `-Zunstable-options`.
+rustflags = ["--cfg", "espidf_time64", "--cfg", "espidf_picolibc", "-Zunstable-options", "-Csymbol-mangling-version=legacy"]
+
+[unstable]
+# riscv32imafc-esp-espidf is a tier 3 target: std built here.
+build-std = ["std", "panic_abort"]
+# No backtrace symbolisation (gimli/addr2line); panic messages stay.
+build-std-features = []
+# Source paths without the build machine's prefixes (firmware/hub).
+trim-paths = true
+
+[profile.release]
+trim-paths = "all"
+
+[env]
+MCU = "esp32s31"
+# The ESP32-S31 needs ESP-IDF >= 6.1 (esp-idf-sys refuses older). Only this
+# image is on 6.1: every other one stays on v5.5.6.
+ESP_IDF_VERSION = "v6.1.1"
+# partitions.csv into esp-idf-sys's CMake project (its OUT_DIR, where
+# ESP-IDF resolves CONFIG_PARTITION_TABLE_CUSTOM_FILENAME): the build's
+# partition-table.bin is this image's table, not ESP-IDF's default one
+# (esp-idf-sys's ESP_IDF_GLOB_*: BUILD-OPTIONS.md).
+ESP_IDF_GLOB_S31HUB_BASE = { value = ".", relative = true }
+ESP_IDF_GLOB_S31HUB_PARTITIONS = "partitions.csv"

@@ -1,0 +1,72 @@
+[package]
+name = "zrh-s31hub"
+version = "0.6.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/faronov/zigbee-rs-hub"
+rust-version = "1.97"
+description = "zigbee-rs-hub on the ESP32-S31 (Espressif ESP32-S31-Function-CoreBoard-1), step H0 of the hosted S31 track: the hub application (web UI, WebSocket API, catalog, registry) on ESP-IDF v6.1.1 without a Zigbee radio (reported absent), gigabit Ethernet (RGMII, Motorcomm YT8531) first, optional Wi-Fi station, in-package PSRAM at 250 MHz, a USB-Serial-JTAG console and the BOOT button as the link button. Bring-up: boots on the board; the Ethernet link and the web UI not run yet"
+publish = false
+
+# A workspace of its own: the ESP32-S31 needs ESP-IDF v6.1 (every other
+# image stays on v5.5.6 and the root workspace's Cargo.lock is untouched)
+# and a RISC-V target (riscv32imafc-esp-espidf). The hub's crates are path
+# dependencies; their `workspace = true` keys resolve in the root
+# workspace, which excludes this directory.
+[workspace]
+
+[[bin]]
+name = "zrh-s31hub"
+harness = false
+test = false
+
+[dependencies]
+# Exact, as in every firmware crate (firmware/espapp).
+esp-idf-svc = "=0.54.2"
+hub-core = { path = "../../crates/hub-core" }
+hub-coord = { path = "../../crates/hub-coord" }
+hub-store = { path = "../../crates/hub-store" }
+# No coordinator backend (no `zrhp`, `ezsp`, `znp`): the radio is absent in
+# H0 (src/radio.rs). The full catalog: `hubdata` has the gateways' map.
+hub-app = { path = "../../crates/hub-app", default-features = false, features = ["catalog-full"] }
+zrh-espapp = { path = "../espapp", features = ["app", "catalog-full"] }
+serde_json = "1"
+log = "0.4"
+
+[features]
+default = ["wifi"]
+# The Wi-Fi 6 station (ESP-IDF's ESP32-S31 Wi-Fi is experimental; Ethernet
+# is the product's network): joins the network stored in NVS, if any. No
+# setup access point (not claimed on this chip).
+wifi = []
+
+[build-dependencies]
+embuild = "0.33"
+# build.rs: the RGMII clock check against the PSRAM speed (hub_core::rgmii).
+hub-core = { path = "../../crates/hub-core" }
+
+[package.metadata.esp-idf-sys]
+# Relative to this workspace (firmware/s31hub).
+esp_idf_sdkconfig_defaults = ["sdkconfig.defaults"]
+
+# ESP-IDF 6 keeps only the generic PHY driver: the board's Motorcomm
+# YT8531 comes from esp-eth-drivers (it needs ESP-IDF >= 6.1).
+[[package.metadata.esp-idf-sys.extra_components]]
+remote_component = { name = "espressif/yt8531", version = "0.2.0" }
+bindings_header = "src/bindings.h"
+
+# The root workspace's profiles (a workspace of its own has its own).
+[profile.release]
+opt-level = "z"
+codegen-units = 1
+debug = true
+lto = "fat"
+
+[profile.dev]
+opt-level = "z"
+debug = true
+
+[profile.dev.package.zopfli]
+opt-level = 3
+[profile.release.package.zopfli]
+opt-level = 3

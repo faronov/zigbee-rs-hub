@@ -47,7 +47,7 @@ struct PanicInfo {
 }
 
 #[repr(C)]
-struct CacheErr {
+#[cfg_attr(target_arch = "riscv32", allow(dead_code))] struct CacheErr {
     err_str: *const c_char,
     vaddr: u32,
     size: u32,
@@ -55,7 +55,7 @@ struct CacheErr {
 
 unsafe extern "C" {
     fn __real_esp_panic_handler(info: *mut PanicInfo);
-    fn esp_cache_err_get_panic_info(err: *mut CacheErr);
+    #[cfg_attr(target_arch = "riscv32", allow(dead_code))] fn esp_cache_err_get_panic_info(err: *mut CacheErr);
     static g_panic_abort: bool;
     static g_panic_abort_details: *const c_char;
 }
@@ -170,13 +170,13 @@ fn copy_str(dst: &mut [u8], src: &str) {
 
 /// A return address as ESP-IDF's backtrace prints it (`esp_cpu_process_stack_pc`):
 /// the window bits replaced by the code region's, minus 3 (the call).
-fn stack_pc(pc: u32) -> u32 {
+#[cfg(not(target_arch = "riscv32"))] fn stack_pc(pc: u32) -> u32 {
     let pc = if pc & 0x8000_0000 != 0 { (pc & 0x3fff_ffff) | 0x4000_0000 } else { pc };
     pc.wrapping_sub(3)
 }
 
 /// A stack pointer the walk may read below (`esp_stack_ptr_is_sane`).
-fn sane_sp(sp: u32) -> bool {
+#[cfg(not(target_arch = "riscv32"))] fn sane_sp(sp: u32) -> bool {
     sp & 0xF == 0 && ((sys::SOC_DRAM_LOW..sys::SOC_DRAM_HIGH).contains(&sp) || (sys::SOC_EXTRAM_DATA_LOW..sys::SOC_EXTRAM_DATA_HIGH).contains(&sp))
 }
 
@@ -212,19 +212,19 @@ unsafe extern "C" fn __wrap_esp_panic_handler(info: *mut PanicInfo) {
         r.core = i.core as u32;
         r.exception = if g_panic_abort { 3 } else { i.exception };
         // XtExcFrame: exit, pc, ps, a0, a1, …, sar (19), exccause (20), excvaddr (21).
-        r.pc = word(1);
-        r.a0 = word(3);
-        r.a1 = word(4);
-        r.exccause = word(20);
-        r.excvaddr = word(21);
+        #[cfg(not(target_arch = "riscv32"))] { r.pc = word(1); r.a0 = word(3); }
+        #[cfg(not(target_arch = "riscv32"))] { r.a1 = word(4); r.exccause = word(20); }
+        #[cfg(not(target_arch = "riscv32"))] { r.excvaddr = word(21); }
+        // RvExcFrame (RISC-V, the ESP32-S31): `rv_frame` at the end of the file.
+        #[cfg(target_arch = "riscv32")] rv_frame(r, &word);
         // No task yet early in start-up: pcTaskGetName(NULL) would assert.
         let task = sys::xTaskGetCurrentTaskHandle();
         let name = if task.is_null() { c"-".as_ptr() } else { sys::pcTaskGetName(task) };
         copy_c(&mut r.task, name);
-        let mut text = if g_panic_abort && !g_panic_abort_details.is_null() { g_panic_abort_details } else { i.reason };
+        #[cfg_attr(target_arch = "riscv32", allow(unused_mut))] let mut text = if g_panic_abort && !g_panic_abort_details.is_null() { g_panic_abort_details } else { i.reason };
         (r.cache_vaddr, r.cache_size) = (0, 0);
-        // EXCCAUSE 7 with the pseudo cause: the cache error interrupt.
-        if i.pseudo_excause && r.exccause == 7 {
+        // EXCCAUSE 7 with the pseudo cause: the cache error interrupt (Xtensa; RISC-V: ESP-IDF's reason).
+        #[cfg(not(target_arch = "riscv32"))] if i.pseudo_excause && r.exccause == 7 {
             let mut e = CacheErr { err_str: core::ptr::null(), vaddr: 0, size: 0 };
             esp_cache_err_get_panic_info(&mut e);
             text = if e.err_str.is_null() { c"Cache disabled but cached memory region accessed".as_ptr() } else { e.err_str };
@@ -246,7 +246,7 @@ unsafe extern "C" fn __wrap_esp_panic_handler(info: *mut PanicInfo) {
 }
 
 /// ESP-IDF's backtrace (`esp_backtrace_print_from_frame`) into the record.
-unsafe fn backtrace(r: &mut Record, frame: *const u32) {
+#[cfg(not(target_arch = "riscv32"))] unsafe fn backtrace(r: &mut Record, frame: *const u32) {
     let mut f = sys::esp_backtrace_frame_t { pc: r.pc, sp: r.a1, next_pc: r.a0, exc_frame: frame.cast() };
     r.backtrace[0] = stack_pc(f.pc);
     r.depth = 1;
@@ -570,4 +570,28 @@ pub fn take_report() -> Option<hub_app::crash::Report> {
         rep.backtrace_corrupted = r.corrupted != 0;
     }
     Some(rep)
+}
+
+// RISC-V (the ESP32-S31), at the end of the file: the Xtensa images' panic
+// locations keep their line numbers.
+
+/// The registers of an RvExcFrame: mepc (0), ra (1), sp (2), …, mcause
+/// (34), mtval (35); RA stands for A0 (the caller), mcause and mtval for
+/// EXCCAUSE and EXCVADDR.
+#[cfg(target_arch = "riscv32")]
+fn rv_frame(r: &mut Record, word: &dyn Fn(usize) -> u32) {
+    r.pc = word(0);
+    r.a0 = word(1);
+    r.a1 = word(2);
+    r.exccause = word(34);
+    r.excvaddr = word(35);
+}
+
+/// No stack walk on RISC-V without ESP-IDF's eh_frame unwinder: the PC and
+/// the return address.
+#[cfg(target_arch = "riscv32")]
+unsafe fn backtrace(r: &mut Record, _frame: *const u32) {
+    r.backtrace[0] = r.pc;
+    r.backtrace[1] = r.a0;
+    (r.depth, r.corrupted) = (2, 0);
 }

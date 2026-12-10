@@ -1,0 +1,4 @@
+# The firmware crates' style (long lines, small items on one line), checked
+# for this crate: `cargo fmt --check` (docs/esp32-s31.md).
+max_width = 120
+use_small_heuristics = "Max"

@@ -593,6 +593,136 @@ jobs:
             echo "$octal"
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
+  # zrh-s31hub only when something it is built from changed (its own crate,
+  # the hub crates it links, the scripts and actions it runs): a skipped job
+  # passes. Every push to main builds it when its inputs changed since the
+  # previous push (an unknown range builds it).
+  s31hub-changes:
+    name: zrh-s31hub inputs changed?
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.diff.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          # `cargo metadata` of firmware/s31hub: the path crates it links.
+          paths=(firmware/s31hub firmware/espapp firmware/espupdate
+                 crates/hub-app crates/hub-coord crates/hub-core crates/hub-devices crates/hub-store
+                 crates/hub-update crates/hub-vecmap crates/hub-web crates/zdef
+                 Cargo.toml tools/make-app-image.sh tools/make-partition-table.sh tools/ci-retry-download.sh
+                 .github/workflows/ci.yml .github/actions)
+          case "$EVENT" in
+            pull_request) range="$BASE...HEAD" ;;
+            push) range="$BEFORE..HEAD" ;;
+            *) range="" ;;
+          esac
+          if [ -z "$range" ] || ! changed=$(git diff --name-only "$range" -- "${paths[@]}" 2>/dev/null); then
+            echo "build=true" >>"$GITHUB_OUTPUT"; echo "no diff range ($EVENT): build"; exit 0
+          fi
+          echo "$changed"
+          if [ -n "$changed" ]; then echo "build=true" >>"$GITHUB_OUTPUT"; else echo "build=false" >>"$GITHUB_OUTPUT"; fi
+
+  s31hub:
+    name: zrh-s31hub firmware (ESP32-S31, ESP-IDF v6.1.1, no radio; docs/esp32-s31.md)
+    needs: s31hub-changes
+    if: needs.s31hub-changes.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    env:
+      # Bindings with espup's libclang (~/.espup/esp-clang, restored with the
+      # toolchain below), not ESP-IDF's esp-clang: 1.7 GB less in the cache.
+      ESP_IDF_INSTALL_CLANG: "false"
+    # The Actions cache is shared by every job and holds about 10 GB (about
+    # 9.9 GB used before this job). This job adds two entries, saved from
+    # main only (pull requests restore them, save nothing):
+    # - ESP-IDF v6.1.1 and its RISC-V tools without esp-clang and without
+    #   the download archives: about 1.0 GB compressed (measured), replaced
+    #   when ESP-IDF's tools.json changes;
+    # - the build tree (firmware/s31hub/target, without clippy's): about
+    #   0.35 GB compressed, replaced when the lock, sdkconfig, partition
+    #   table, toolchain or cargo config change.
+    steps:
+      - uses: actions/checkout@v4
+      # ldproxy and espup's libclang (pinned, with espup's toolchain from the
+      # cache, as every firmware job); the S31 itself builds with the nightly below.
+      - uses: ./.github/actions/xtensa-toolchain
+        with:
+          version: "1.97.0.0"
+      # firmware/s31hub/rust-toolchain.toml: the pinned nightly with rust-src
+      # (riscv32imafc-esp-espidf is a tier 3 target: -Zbuild-std).
+      - name: Rust toolchain of firmware/s31hub
+        working-directory: firmware/s31hub
+        run: rustup toolchain install && rustc --version
+      # ESP-IDF v6.1.1 in firmware/s31hub/.embuild: an entry of its own (the
+      # other images stay on v5.5.6).
+      - name: Restore ESP-IDF v6.1.1 and its tools
+        uses: ./.github/actions/esp-idf-cache
+        with:
+          mode: restore
+          crate: s31hub
+      - name: Restore crate sources (saved by the tbr-bridge + tbr-hub job)
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
+      - name: Restore the build tree
+        id: target
+        uses: actions/cache/restore@v4
+        with:
+          path: firmware/s31hub/target
+          key: s31hub-target-${{ hashFiles('firmware/s31hub/Cargo.lock', 'firmware/s31hub/sdkconfig.defaults', 'firmware/s31hub/partitions.csv', 'firmware/s31hub/rust-toolchain.toml', 'firmware/s31hub/.cargo/config.toml') }}
+          restore-keys: s31hub-target-
+      - name: Build zrh-s31hub (its own workspace and Cargo.lock)
+        working-directory: firmware/s31hub
+        run: ../../tools/ci-retry-download.sh cargo build --release
+      - name: Save ESP-IDF v6.1.1 and its tools (main only)
+        if: github.ref == 'refs/heads/main'
+        uses: ./.github/actions/esp-idf-cache
+        with:
+          mode: save
+          crate: s31hub
+      - name: Save the build tree (main only, before clippy adds its own)
+        if: github.ref == 'refs/heads/main' && steps.target.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: firmware/s31hub/target
+          key: ${{ steps.target.outputs.cache-primary-key }}
+      - name: zrh-s31hub fmt and clippy (with and without the Wi-Fi station)
+        working-directory: firmware/s31hub
+        run: |
+          cargo fmt --check
+          cargo clippy --release -- -D warnings
+          cargo clippy --release --no-default-features -- -D warnings
+      - name: App image (must fit the 6 MiB app slot), partition table (16 MB, the build's own), static RAM
+        run: |
+          mkdir -p target
+          py=$(ls -d "$PWD"/firmware/s31hub/.embuild/espressif/python_env/*/bin/python | head -1)
+          CHIP=esp32s31 TARGET_DIR=firmware/s31hub/target FLASH_SIZE=16MB MAX_APP_BYTES=6291456 ESPTOOL="$py -m esptool" \
+            tools/make-app-image.sh release target/zrh-s31hub-app.bin zrh-s31hub
+          EMBUILD=firmware/s31hub/.embuild tools/make-partition-table.sh firmware/s31hub/partitions.csv target/partitions-s31-16mb.bin 16MB
+          # The ESP-IDF build's table is partitions.csv's (CONFIG_PARTITION_TABLE_CUSTOM), byte for byte.
+          cmp target/partitions-s31-16mb.bin firmware/s31hub/target/riscv32imafc-esp-espidf/release/build/esp-idf-sys-*/out/build/partition_table/partition-table.bin
+          size="$(find firmware/s31hub/.embuild/espressif/tools -name riscv32-esp-elf-size -type f | head -1)"
+          "$size" -A firmware/s31hub/target/riscv32imafc-esp-espidf/release/zrh-s31hub | grep -E "^\.(iram0\.text|dram0\.(data|bss)|flash\.(text|rodata)|rtc_noinit) "
+      - uses: actions/upload-artifact@v4
+        with:
+          name: s31hub-firmware
+          path: |
+            target/zrh-s31hub-app.bin
+            target/partitions-s31-16mb.bin
+            firmware/s31hub/target/riscv32imafc-esp-espidf/release/build/esp-idf-sys-*/out/build/bootloader/bootloader.bin
+            firmware/s31hub/target/riscv32imafc-esp-espidf/release/zrh-s31hub
+
   donglem:
     name: zrh-donglem firmware (SONOFF Dongle Max, classic ESP32, hub on EZSP)
     runs-on: ubuntu-latest

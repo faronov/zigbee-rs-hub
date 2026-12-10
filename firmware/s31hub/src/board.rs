@@ -1,0 +1,102 @@
+//! The board: Espressif ESP32-S31-Function-CoreBoard-1 (V1.0), the
+//! ESP32-S31-WROOM-3 module (ESP32-S31, 16 MB flash, 16 MB in-package
+//! PSRAM). Sources: the board's user guide and schematic V1.0
+//! (dl.espressif.com/schematics/esp32-s31-function-coreboard-1-schematics.pdf,
+//! 2026-05-13), ESP-IDF v6.1.1's `ETH_ESP32_EMAC_DEFAULT_CONFIG()` for the
+//! ESP32-S31 (the same pins). Status: **bring-up** (RFC 0001's term): it
+//! boots on one board (ESP32-S31NRV16 v0.0: PSRAM, the EMAC and the YT8531
+//! at MDIO address 0); the Ethernet link is not proven yet.
+//!
+//! Kept in the shape of RFC 0001's board file (`docs/rfc/0001-*.md` §6.3)
+//! for a board without host/NCP separation: `host`, `ethernet`, `leds`,
+//! `button`, and no `ncp`/`link` (the radio is the host chip's own,
+//! integrated 802.15.4: not driven in H0). It is not in `boards/` yet:
+//! `tools/boardc` has neither an `esp32s31` chip file nor boards without an
+//! NCP, and `hub_core::profile::BoardProfile` needs a link.
+
+use serde_json::{Value as J, json};
+
+/// Hardware id (`board.id`): the host name and mDNS name derive from it
+/// (`zrh-<id>-xxxx`); never renamed once released.
+pub const ID: &str = "s31-fcb1";
+/// Display name.
+pub const NAME: &str = "ESP32-S31-Function-CoreBoard-1";
+
+/// `host`: chip, flash, PSRAM, console.
+pub mod host {
+    /// ESP-IDF target.
+    pub const IDF_TARGET: &str = "esp32s31";
+    /// Rust target.
+    pub const RUST_TARGET: &str = "riscv32imafc-esp-espidf";
+    /// Flash (MB).
+    pub const FLASH_MB: u32 = 16;
+    /// In-package PSRAM (MB), octal (the only mode ESP-IDF has for the S31).
+    pub const PSRAM_MB: u32 = 16;
+    /// The console: USB-Serial-JTAG (the "USB Serial/JTAG" Type-C).
+    pub const CONSOLE: &str = "usb-serial-jtag";
+}
+
+/// `ethernet`: kind `rgmii`, the internal EMAC to a Motorcomm YT8531DC-CA
+/// (U8). Straps (schematic page 3, "Default"): PHYAD0..2 pulled down
+/// (their pull-ups R53/R54/R57 not fitted): PHY address 0; RXDLY pulled up
+/// (R60 to GND not fitted): the PHY's ~2 ns RX clock delay on; TXDLY and
+/// PLLOFF pulled down. 25 MHz crystal on the PHY (no reference clock from
+/// the ESP32-S31). MDIO pulled up (R66, 4.7 kΩ).
+pub mod ethernet {
+    /// The PHY part.
+    pub const PHY: &str = "YT8531DC";
+    /// Its MDIO address (straps).
+    pub const PHY_ADDR: i32 = 0;
+    /// MDC (GPIO5) and MDIO (GPIO6).
+    pub const MDC: i32 = 5;
+    pub const MDIO: i32 = 6;
+    /// ETH_PHY_RST (RESET_N, active low).
+    pub const RESET: i32 = 7;
+    /// ETH_INTN (INT_N/PME_N through R83, 0 Ω): not used (the driver polls
+    /// the link).
+    pub const INT: i32 = 4;
+    /// RGMII: TXD0..3, TX_CTL, TX_CLK.
+    pub const TXD: [i32; 4] = [8, 9, 10, 11];
+    pub const TX_CTL: i32 = 12;
+    pub const TX_CLK: i32 = 13;
+    /// RGMII: RX_CLK, RX_CTL, RXD0..3.
+    pub const RX_CLK: i32 = 14;
+    pub const RX_CTL: i32 = 15;
+    pub const RXD: [i32; 4] = [19, 18, 17, 16];
+}
+
+/// `leds`: the addressable RGB LED (WS2812-type) on GPIO60. Not driven in
+/// H0 (an RMT driver for it is a later step); declared like RFC 0001's
+/// `[[present]]`.
+pub const RGB_LED: i32 = 60;
+
+/// `button`: BOOT (GPIO61, a strapping pin: held low at reset enters the
+/// ROM loader), active low: the link button (`crate::button`).
+pub const BOOT_BUTTON: i32 = 61;
+
+/// `hub/system` `board_facts`: what this image takes the board to be.
+pub fn facts() -> J {
+    json!({
+        "id": ID,
+        "status": "bring-up",
+        "host": {
+            "idf_target": host::IDF_TARGET,
+            "rust_target": host::RUST_TARGET,
+            "flash_mb": host::FLASH_MB,
+            "psram_mb": host::PSRAM_MB,
+            "console": host::CONSOLE,
+        },
+        "ethernet": {
+            "kind": "rgmii",
+            "phy": ethernet::PHY,
+            "phy_addr": ethernet::PHY_ADDR,
+            "mdc": ethernet::MDC,
+            "mdio": ethernet::MDIO,
+            "reset": ethernet::RESET,
+            "int": ethernet::INT,
+        },
+        "radio": "integrated 802.15.4, not driven",
+        "button": {"gpio": BOOT_BUTTON, "role": "link"},
+        "not_driven": {"rgb_led": RGB_LED},
+    })
+}

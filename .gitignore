@@ -31,3 +31,6 @@ __pycache__/
 /target-pr2
 /target-safeboot-pr2
 /target-4mb-rr
+# The ESP32-S31 image: its own workspace, ESP-IDF v6.1.1 (docs/esp32-s31.md)
+/firmware/s31hub/target
+/firmware/s31hub/.embuild

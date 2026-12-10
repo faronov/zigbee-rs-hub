@@ -145,7 +145,9 @@ fn layout_files_hold_the_partition_tables() {
         }
     }
     // Every partition CSV of the tree is described, but for 0.5.0's interim
-    // lite table (read only by hub-core's layout check).
+    // lite table (read only by hub-core's layout check) and the ESP32-S31's
+    // H0 table (no `FlashLayout` and no board file for it yet:
+    // docs/esp32-s31.md).
     let mut all: Vec<String> = std::fs::read_dir(repo().join("firmware"))
         .unwrap()
         .flatten()
@@ -158,7 +160,7 @@ fn layout_files_hold_the_partition_tables() {
                 .to_string_lossy()
                 .into_owned()
         })
-        .filter(|p| p != "firmware/lite/partitions.csv")
+        .filter(|p| p != "firmware/lite/partitions.csv" && p != "firmware/s31hub/partitions.csv")
         .collect();
     all.sort();
     described.sort();

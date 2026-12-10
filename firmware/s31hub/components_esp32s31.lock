@@ -1,0 +1,20 @@
+dependencies:
+  espressif/yt8531:
+    component_hash: a2e016544df0567a98c87537abb5ec164e07d4de41a679067ba0f39eadffe903
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=6.1'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 0.2.0
+  idf:
+    source:
+      type: idf
+    version: 6.1.1
+direct_dependencies:
+- espressif/yt8531
+manifest_hash: 7648528266f9b7d730d4ac56f0e8d6d5e7c27f8c3e75949e30ccaa2333a491b4
+target: esp32s31
+version: 3.0.0
