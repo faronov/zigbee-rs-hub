@@ -83,8 +83,11 @@ regions` show the internal heap in bytes.
 ## SMLIGHT SLZB-06 (untested)
 
 `firmware/slzb06` (`zrh-slzb06-<version>`) runs the gateway firmware with
-`hub_core::profile::SLZB_06`: pins from xyzroe/XZG (`src/const/hw.cpp`,
-board "SLZB-06"), **not checked on a unit**.
+`hub_core::profile::SLZB_06M` (the SLZB-06M's: EFR32MG21, EZSP; the
+family's other radios have profiles of their own, `boards/boards/smlight/`):
+pins from SMLIGHT's open ESP32 firmware (smlight-dev/slzb-06-firmware
+`src/config.h`) and xyzroe/XZG (`src/const/hw.cpp`, board "SLZB-06"),
+**not checked on a unit**.
 
 | Function | Pins |
 |---|---|
