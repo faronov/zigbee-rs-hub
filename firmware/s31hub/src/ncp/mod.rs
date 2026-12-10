@@ -25,7 +25,7 @@ mod stack;
 
 use std::ffi::c_void;
 use std::io;
-use std::sync::atomic::{AtomicI32, AtomicPtr, AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU32, Ordering::Relaxed};
 use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Mutex, OnceLock};
 use std::thread::Thread;
@@ -34,6 +34,7 @@ use std::time::Duration;
 use esp_idf_svc::hal::cpu::Core;
 use esp_idf_svc::hal::task::thread::{MallocCap, ThreadSpawnConfiguration};
 use esp_idf_svc::sys;
+use hub_ncp::inproc::{Phase, ResetPlan, ResetWatch, Verdict};
 use hub_ncp::transport::NcpControl;
 use hub_ncp::transport::pipe::{self, Rx, Tx};
 use log::{error, info, warn};
@@ -115,10 +116,33 @@ fn session_ended() {
     set_state(State::Starting);
 }
 
-/// A session serves the host.
+/// A session serves the host. The count and the state change under the
+/// state's lock, so [`reset`] reads them as one ([`phase`]).
 fn session_started() {
+    let mut state = STATE.lock().unwrap_or_else(|p| p.into_inner());
     SESSIONS.fetch_add(1, Relaxed);
-    set_state(State::Running);
+    *state = State::Running;
+}
+
+/// The phase and the sessions started so far, read together.
+fn phase() -> (Phase, u32) {
+    let state = STATE.lock().unwrap_or_else(|p| p.into_inner());
+    let phase = match *state {
+        State::Running => Phase::Running,
+        State::Starting => Phase::Starting,
+        State::Failed(_) => Phase::Failed,
+    };
+    (phase, SESSIONS.load(Relaxed))
+}
+
+/// The session's loop stopped (the hub's reset or a host `SYS_RESET`):
+/// the guard watches the teardown and the next composition from here, so
+/// one that hangs restarts the chip ([`guard`]).
+fn session_ending() {
+    WATCH.lock().unwrap_or_else(|p| p.into_inner()).arm(sessions(), now_us());
+    if let Some(guard) = GUARD.get() {
+        guard.unpark();
+    }
 }
 
 /// Tells the hub's start how the first session started (once).
@@ -192,7 +216,8 @@ impl NcpControl for Control {
     /// composed again (a new session, `EVT_NCP_READY` with reset reason 7).
     /// An NCP stuck inside a pass (the NCP watchdog's case) cannot see
     /// that: without a new session within [`RESET_TIMEOUT`] the chip
-    /// restarts.
+    /// restarts. Between sessions (after a `SYS_RESET`, a composition that
+    /// may hang) the reset is accepted and only watched ([`reset`]).
     fn reset(&mut self) -> io::Result<()> {
         reset("the hub reset the NCP")
     }
@@ -208,25 +233,31 @@ impl NcpControl for Control {
 }
 
 /// A reset waiting for its new session: the sessions before it and the
-/// deadline (µs since boot) of the chip-restart fallback ([`guard`]).
-static WATCH: Mutex<Option<(u32, u64)>> = Mutex::new(None);
+/// deadline of the chip-restart fallback ([`guard`]). Armed at the end of
+/// every session ([`session_ending`]) and by the hub's reset ([`reset`]).
+static WATCH: Mutex<ResetWatch> = Mutex::new(ResetWatch::new(RESET_TIMEOUT.as_micros() as u64));
 /// The reset guard's thread ([`guard`]), started with the NCP.
 static GUARD: OnceLock<Thread> = OnceLock::new();
 
 /// Restarts the NCP in process (`why`), with the chip restart as the
-/// fallback ([`Control::reset`], [`guard`]).
+/// fallback ([`Control::reset`], [`guard`]). A running session is asked to
+/// end. Between sessions (torn down after a `SYS_RESET`, the next one being
+/// composed) there is nothing to end: the reset is accepted and the guard
+/// restarts the chip if that composition never serves (the hub's NCP
+/// watchdog has only this line). `Err` when the NCP did not start this
+/// boot, or without the guard.
 pub fn reset(why: &str) -> io::Result<()> {
-    if !matches!(state(), State::Running) {
-        return Err(io::Error::other(format!("the in-process NCP is not running ({})", summary())));
-    }
     let guard = GUARD.get().ok_or_else(|| io::Error::other("the NCP's reset guard is not running"))?;
-    {
-        let mut watch = WATCH.lock().unwrap_or_else(|p| p.into_inner());
-        if watch.is_none() {
-            *watch = Some((sessions(), now_us() + RESET_TIMEOUT.as_micros() as u64));
-        }
+    let (phase, sessions) = phase();
+    let plan = WATCH
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .on_reset(phase, sessions, now_us())
+        .map_err(|e| io::Error::other(format!("{e} ({})", summary())))?;
+    match plan {
+        ResetPlan::EndSession => request_reset(why.into()),
+        ResetPlan::Watch => warn!("ncp: {why} between sessions: watching the composition"),
     }
-    request_reset(why.into());
     guard.unpark();
     Ok(())
 }
@@ -237,16 +268,14 @@ pub fn reset(why: &str) -> io::Result<()> {
 /// (an NCP stuck inside a pass cannot end its session).
 fn guard() {
     loop {
-        let watch = *WATCH.lock().unwrap_or_else(|p| p.into_inner());
-        match watch {
-            None => std::thread::park(),
-            Some((before, _)) if sessions() != before => {
-                *WATCH.lock().unwrap_or_else(|p| p.into_inner()) = None;
-            }
-            Some((_, deadline)) if now_us() >= deadline => {
+        let verdict = WATCH.lock().unwrap_or_else(|p| p.into_inner()).poll(sessions(), now_us());
+        match verdict {
+            Verdict::Idle => std::thread::park(),
+            Verdict::Served => {}
+            Verdict::Restart => {
                 restart_chip(&format!("no new NCP session within {} s of a reset", RESET_TIMEOUT.as_secs()))
             }
-            Some(_) => std::thread::park_timeout(Duration::from_millis(50)),
+            Verdict::Wait(_) => std::thread::park_timeout(Duration::from_millis(50)),
         }
     }
 }
@@ -590,5 +619,61 @@ pub fn restart_probe(n: u32) -> String {
             break;
         }
     }
+    s
+}
+
+/// The next composition hangs ([`hang_test`]).
+static HANG_NEXT: AtomicBool = AtomicBool::new(false);
+
+/// Whether the session being started must hang ([`hang_test`]; once).
+fn take_hang() -> bool {
+    HANG_NEXT.swap(false, Relaxed)
+}
+
+/// The console's `ncp hang-test`: the on-target test of the reset guard
+/// with a composition that hangs (hub-ncp `inproc`'s host tests model it).
+///
+/// 1. The next composition is set to hang (the NCP thread parks before its
+///    radio starts).
+/// 2. The hub sends a host `SYS_RESET` (`reset_ncp(false)`): the session
+///    ends (the guard is armed at its `Break`), the next one hangs.
+/// 3. The hub's reset line ([`reset`], what its NCP watchdog uses) is
+///    called between sessions: it must be accepted, not refused.
+///
+/// The chip then restarts about [`RESET_TIMEOUT`] after the `Break` ("no
+/// new NCP session within …"), and the network resumes after the boot.
+pub fn hang_test() -> String {
+    let Some(hub) = HUB.get() else {
+        return "error: the hub's ZRHP host is not running\r\n".into();
+    };
+    if !matches!(phase().0, Phase::Running) {
+        return format!("error: the NCP is not serving ({})\r\n", summary());
+    }
+    let before = sessions();
+    HANG_NEXT.store(true, Relaxed);
+    let t0 = now_us();
+    let mut s = match hub.reset_ncp(false) {
+        Ok(()) => format!("SYS_RESET: answered after {} ms\r\n", (now_us() - t0) / 1000),
+        // The session may end before the response is read.
+        Err(e) => format!("SYS_RESET: {e} (after {} ms)\r\n", (now_us() - t0) / 1000),
+    };
+    while !matches!(phase().0, Phase::Starting) && now_us() - t0 < 2_000_000 {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let (phase, now) = phase();
+    s += &format!(
+        "session {before} ended: {:?} after {} ms; guard armed: {}\r\n",
+        phase,
+        (now_us() - t0) / 1000,
+        WATCH.lock().unwrap_or_else(|p| p.into_inner()).armed()
+    );
+    s += &match reset("console `ncp hang-test`: the hub's reset line") {
+        Ok(()) => "reset line between sessions: accepted (watching the composition)\r\n".into(),
+        Err(e) => format!("reset line between sessions: REFUSED: {e}\r\n"),
+    };
+    s += &format!(
+        "sessions {now}; the composition hangs: the chip restarts {} s after the session's end\r\n",
+        RESET_TIMEOUT.as_secs()
+    );
     s
 }

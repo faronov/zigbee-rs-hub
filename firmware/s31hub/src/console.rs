@@ -26,6 +26,10 @@ zrh-s31hub console:\r
   ncp restart-probe [n]\r
                        n restarts with the heaps after each step (Break,\r
                        teardown, radio new/drop, compose, the hub's resume)\r
+  ncp hang-test        the reset guard's test: the next composition hangs,\r
+                       a host SYS_RESET ends the session, the hub's reset\r
+                       line between sessions must be accepted; the chip\r
+                       restarts 10 s later (docs/esp32-s31.md)\r
   api <json>           one hub API request (owner session; nothing logged),\r
                        e.g. api {\"type\": \"network/info\"}\r
   api-listen <secs> [topics...]\r
@@ -73,6 +77,7 @@ fn command(words: &[&str]) -> String {
             let n = rest.first().and_then(|s| s.parse().ok()).unwrap_or(2u32).clamp(1, 20);
             ncp::restart_probe(n)
         }
+        ["ncp", "hang-test"] => ncp::hang_test(),
         ["api", rest @ ..] if !rest.is_empty() => api::api(rest),
         ["api-listen", secs, topics @ ..] => api::listen(secs, topics),
         ["ncp", "restart", rest @ ..] => {

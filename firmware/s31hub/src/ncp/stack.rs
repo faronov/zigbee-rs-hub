@@ -286,6 +286,12 @@ fn radio_cycle() {
 /// serve the host until a reset (`Ok(why)`), tear down. `Err`: why it
 /// could not start (nothing left built).
 fn session(slots: &mut Slots, link: &mut PipeLink, number: u32) -> Result<String, String> {
+    if super::take_hang() {
+        warn!("ncp: hang test: session {number}'s composition hangs (the reset guard restarts the chip)");
+        loop {
+            std::thread::park();
+        }
+    }
     let (phy, ieee) = start_radio()?;
     super::mark("IdfRadioPhy::new for the session (esp_ieee802154_enable, AES KATs, RNG test)");
     let mut parts = Parts { phy: Some(phy), ieee };
@@ -316,6 +322,9 @@ fn session(slots: &mut Slots, link: &mut PipeLink, number: u32) -> Result<String
         super::report(Ok(()));
         super::mark("new_ncp: the dispatcher in its slot; the session serves");
         let stop = NcpLoop::<_, _, _, _, Clock>::new(ncp, link, port, &mut platform, &LOG).run(&mut Hooks).await;
+        // Every session end (the hub's reset or a host SYS_RESET) is
+        // watched from here: the teardown and the next composition.
+        super::session_ending();
         super::mark("the hook's Break: the loop stopped");
         stop
     });
