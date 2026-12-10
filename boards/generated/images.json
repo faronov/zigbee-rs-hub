@@ -75,6 +75,71 @@
       }
     },
     {
+      "id": "eachen-zb-gw03",
+      "firmware": "zrh-gw03",
+      "board": "eachen-zb-gw03",
+      "variant": null,
+      "profile": "ZB_GW03",
+      "edition": "lite",
+      "title": "eWeLink ZB-GW03 (EACHEN ZbBridge Pro Ethernet, 4 MB ESP32, EFR32MG21): zigbee-rs hub lite edition on EmberZNet (untested on hardware)",
+      "radio": "an EmberZNet NCP 7.4 or newer (EZSP 13 or newer) on the SM-011's EFR32MG21: its Gecko bootloader takes CoolKit's signed and encrypted images only, such as ncp-uart-sw-7.4.5.0_115200.ota from xsp1989/zigbeeFirmware (ZigbeeBridge_SM-011-signed/EZSP), flashed through Tasmota before this install (docs/zb-gw03.md); EmberZNet 6.x (EZSP 8, Tasmota's ncp-uart-sw_6.7.8) is refused",
+      "features": [
+        "lite",
+        "ezsp"
+      ],
+      "experimental": true,
+      "hardware_status": "untested: no unit has run the hub; pins from Tasmota's template and a unit's Tasmota settings",
+      "web_install": false,
+      "usb_erase": false,
+      "note": null,
+      "connect": null,
+      "connect_steps": [],
+      "requires_feature": null,
+      "flasher": null,
+      "chip": "esp32",
+      "chip_family": "ESP32",
+      "rust_target": "xtensa-esp32-espidf",
+      "flash": {
+        "size": "4MB",
+        "mode": "dio",
+        "freq": "40m"
+      },
+      "psram": null,
+      "layout": "safeboot-lite-4mb",
+      "csv": "firmware/lite/partitions-safeboot.csv",
+      "app_partition": "app",
+      "app_offset": 983040,
+      "max_app": 2949120,
+      "min_rev_full": 0,
+      "crate": "firmware/gw03",
+      "package": "zrh-gw03",
+      "cargo_features": [],
+      "default_features": true,
+      "script": null,
+      "idf_flash": null,
+      "shares": null,
+      "bootloader_from": null,
+      "target_dir": "target-gw03",
+      "sdkconfig": [
+        "firmware/gateway/sdkconfig.defaults",
+        "firmware/gateway/sdkconfig.no-psram",
+        "firmware/lite/sdkconfig.defaults",
+        "firmware/gw03/sdkconfig.defaults"
+      ],
+      "updater": {
+        "crate": "firmware/safeboot",
+        "build": "safeboot-gw03",
+        "features": [
+          "board-gw03"
+        ],
+        "target_dir": "target-safeboot-gw03",
+        "partition": "safeboot",
+        "offset": 65536,
+        "max_app": 917504,
+        "suffix": "gw03"
+      }
+    },
+    {
       "id": "hmg01-plus",
       "firmware": "zrh-lite",
       "board": "hmg01-plus",

@@ -93,6 +93,8 @@ pub const ZB_GW03: BoardProfile = BoardProfile {
         line: LineSpec { baud: 115200, flow: false },
         fallback: None,
         boost: None,
+        protocol: Protocol::Ezsp,
+        other: None,
     },
     control: NcpControl { reset: Some(Output::low(13)), reset_ms: 100, loader: NcpLoader::GeckoUart { boot: Output::low(12), baud: 115200, setup_ms: 100, release_ms: 500 } },
     ethernet: Ethernet::Rmii {

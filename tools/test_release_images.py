@@ -475,6 +475,13 @@ class ImagesJsonTests(unittest.TestCase):
                                       "build": m.build_lite_safeboot},
                                m.lite_entry(spec, "0.5.0", f("full.bin", 0), self.safeboot_parts(li),
                                             f("app.bin", li["app_offset"]), "0.1.0"))
+        g3 = i["eachen-zb-gw03"]
+        out["eachen-zb-gw03"] = (m.GW03, {"target_dir": m.GW03_TARGET, "updater_target": m.GW03_SAFEBOOT_TARGET,
+                                          "csv": m.LITE_CSV, "app_partition": m.LITE_APP_PARTITION, "header": m.LITE_HEADER,
+                                          "hardware_status": m.GW03_HARDWARE_STATUS, "min_rev_full": 0,
+                                          "build": m.build_gw03},
+                                 m.gw03_entry("0.5.0", f("full.bin", 0), self.safeboot_parts(g3),
+                                              f("app.bin", g3["app_offset"]), "0.1.0"))
         zb = i["zbbridge-pro"]
         out["zbbridge-pro"] = (m.ZBBP, {"target_dir": m.ZBBP_TARGET, "updater_target": m.ZBBP_SAFEBOOT_TARGET,
                                         "csv": m.LITE_CSV, "app_partition": m.LITE_APP_PARTITION, "header": m.LITE_HEADER,

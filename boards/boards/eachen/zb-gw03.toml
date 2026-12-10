@@ -42,6 +42,7 @@ loader = { kind = "gecko-uart", boot = { gpio = 12, active = "low" }, baud = 115
 [link]
 host_uart = 1
 host = { tx = 2, rx = 4 }
+protocol = "ezsp"
 # "Zigbee Tx" GPIO2 -> PB00 (the module's RX), PB01 -> "Zigbee Rx" GPIO4.
 # ncp-uart-sw: XON/XOFF from the NCP (ASH, hub_ezsp::ash), no RTS/CTS to
 # the ESP32.
