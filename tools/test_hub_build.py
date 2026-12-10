@@ -41,6 +41,7 @@ class HubBuildTests(unittest.TestCase):
         (self.root / "firmware/safeboot").mkdir(parents=True)
         self.script = self.root / "tools/build-hub-firmware.sh"
         shutil.copyfile(ROOT / "tools/build-hub-firmware.sh", self.script)
+        shutil.copy(ROOT / "tools/save-sdkconfig.sh", self.root / "tools/save-sdkconfig.sh")
         bindir = self.root / "bin"
         bindir.mkdir()
         cargo = bindir / "cargo"
@@ -55,6 +56,12 @@ triple = sys.argv[sys.argv.index("--target") + 1] if "--target" in sys.argv else
 elf = pathlib.Path(os.environ["CARGO_TARGET_DIR"]) / triple / "release" / name
 elf.parent.mkdir(parents=True, exist_ok=True)
 elf.write_text(" ".join(sys.argv[1:]))
+# ESP-IDF's effective sdkconfig in esp-idf-sys's out dir (tools/save-sdkconfig.sh picks it up).
+features = sys.argv[sys.argv.index("--features") + 1] if "--features" in sys.argv else ""
+fw = name if name == "zrh-safeboot" else "zrh-pr2-matter" if "matter-bridge" in features else "zrh-pr2" if "board-pr2" in features else name
+cfg = elf.parent / "build" / "esp-idf-sys-0" / "out" / "sdkconfig"
+cfg.parent.mkdir(parents=True, exist_ok=True)
+cfg.write_text(f'CONFIG_APP_PROJECT_VER="{fw}-0.0.0"\\n# {os.environ.get("ESP_IDF_SDKCONFIG_DEFAULTS")} {features}\\n')
 """)
         cargo.chmod(0o755)
         self.log = self.root / "calls.jsonl"
@@ -120,6 +127,50 @@ elf.write_text(" ".join(sys.argv[1:]))
                 sb = self.root / u["target_dir"] / i["rust_target"] / "release/zrh-safeboot"
                 self.assertTrue(sb.is_file(), f"{sb} not built")
                 self.assertEqual(self.features({"args": sb.read_text().split()}), ",".join(u["features"]))
+
+    def saved_sdkconfigs(self):
+        """target/sdkconfig/NAME.sdkconfig: NAME -> (app version, defaults, features)."""
+        out = {}
+        for f in sorted((self.root / "target/sdkconfig").glob("*.sdkconfig")):
+            version, comment = f.read_text().splitlines()
+            defaults, _, features = comment[2:].partition(" ")
+            out[f.stem] = (version.split('"')[1], defaults, features)
+        return out
+
+    def test_each_build_saves_its_effective_sdkconfig(self):
+        # tools/firmware-artifact-diff.py compares them between CI runs: each image's own, saved
+        # right after its build (the next build in the same target dir replaces ESP-IDF's).
+        (self.root / "firmware/hub/Cargo.toml").write_text('[features]\ndev = ["advanced"]\n')
+        self.run_build("--locked")
+        saved = self.saved_sdkconfigs()
+        self.assertEqual(
+            sorted(saved),
+            sorted(f"tbr-hub-{s}{p}" for s in ("8mb", "8mb-devtools", "4mb") for p in ("", "-opi")) + ["zrh-safeboot"],
+        )
+        self.assertTrue(saved["tbr-hub-4mb-opi"][1].endswith("sdkconfig.octal;firmware/hub/sdkconfig.4mb"))
+        self.assertEqual(saved["tbr-hub-8mb"][1], "None")  # Cargo.toml's list
+        self.assertIn("dev", saved["tbr-hub-8mb-devtools"][2].split(","))
+        self.assertEqual(saved["zrh-safeboot"][0], "zrh-safeboot-0.0.0")
+        for layout, name, version in (
+            ("pr2", "zrh-pr2", "zrh-pr2-0.0.0"),
+            ("pr2-matter", "zrh-pr2-matter", "zrh-pr2-matter-0.0.0"),
+            ("safeboot-pr2", "zrh-safeboot-pr2", "zrh-safeboot-0.0.0"),
+            ("safeboot-lite", "zrh-safeboot-lite", "zrh-safeboot-0.0.0"),
+            ("safeboot-zbbp", "zrh-safeboot-zbbp", "zrh-safeboot-0.0.0"),
+            ("safeboot-gw90", "zrh-safeboot-gw90", "zrh-safeboot-0.0.0"),
+            ("safeboot-gw03", "zrh-safeboot-gw03", "zrh-safeboot-0.0.0"),
+        ):
+            with self.subTest(layout=layout):
+                self.run_build("--layout", layout, "--locked")
+                self.assertEqual(self.saved_sdkconfigs()[name][0], version)
+
+    def test_a_build_without_its_sdkconfig_fails(self):
+        # No out dir with the image's app version: the evidence would be missing, so the build fails.
+        cargo = self.root / "bin/cargo"
+        cargo.write_text(cargo.read_text().replace('CONFIG_APP_PROJECT_VER="{fw}', 'CONFIG_APP_PROJECT_VER="other'))
+        result = subprocess.run(["bash", str(self.script), "--layout", "pr2", "--locked"], env=self.env, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("no effective sdkconfig of zrh-pr2", result.stderr)
 
     def test_four_mb_builds_only_basic_quad_and_octal(self):
         calls = self.run_build("--layout", "4mb", "--locked", "--offline")

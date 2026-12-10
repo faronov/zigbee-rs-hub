@@ -482,7 +482,9 @@ jobs:
       # tools/ci-retry-download.sh: a build that failed on a download (not on the code) runs again.
       - name: Build tbr-bridge
         working-directory: firmware/bridge
-        run: ../../tools/ci-retry-download.sh cargo build --release
+        run: |
+          ../../tools/ci-retry-download.sh cargo build --release
+          ../../tools/save-sdkconfig.sh target tbr-bridge tbr-bridge
       - name: Save ESP-IDF and its tools (installed by the build above)
         uses: ./.github/actions/esp-idf-cache
         with:
@@ -571,6 +573,7 @@ jobs:
         with:
           name: firmware
           path: |
+            target/sdkconfig/
             target/tbr-bridge-app.bin
             target/tbr-hub-8mb-app.bin
             target/tbr-hub-8mb-opi-app.bin
@@ -764,6 +767,7 @@ jobs:
       - name: Build zrh-donglem developer edition (devtools, feature dev; kept in target-devtools/, where release-images.py reads it)
         run: |
           (cd firmware/donglem && ../../tools/ci-retry-download.sh cargo build --release --features dev)
+          tools/save-sdkconfig.sh target zrh-donglem zrh-donglem-devtools
           mkdir -p target-devtools/xtensa-esp32-espidf/release
           cp target/xtensa-esp32-espidf/release/zrh-donglem target-devtools/xtensa-esp32-espidf/release/
       - name: Save ESP-IDF and its tools (installed by the build above)
@@ -778,7 +782,9 @@ jobs:
         run: tools/check-gateway-stacks.sh "$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)" target/xtensa-esp32-espidf/release/zrh-donglem psram
       - name: Build zrh-donglem
         working-directory: firmware/donglem
-        run: ../../tools/ci-retry-download.sh cargo build --release
+        run: |
+          ../../tools/ci-retry-download.sh cargo build --release
+          ../../tools/save-sdkconfig.sh target zrh-donglem zrh-donglem
       - name: No S32C1I compare-and-set in Rust code (attributed through the line table and the symbol name)
         run: tools/check-s32c1i.sh "$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)" target/xtensa-esp32-espidf/release/zrh-donglem
       - name: Stacks (the main task, the hub's start thread with the backends' coordinator start, the app thread, the backends' workers, the network thread, the HTTP server)
@@ -823,6 +829,7 @@ jobs:
         with:
           name: donglem-firmware
           path: |
+            target/sdkconfig/
             target/zrh-donglem-app.bin
             target/partitions-donglem.bin
             target/otadata-donglem-ota1.bin
@@ -871,7 +878,9 @@ jobs:
           restore-keys: cargo-${{ runner.os }}-
       - name: Build zrh-slzb06 (the no-PSRAM profile)
         working-directory: firmware/slzb06
-        run: ../../tools/ci-retry-download.sh cargo build --release
+        run: |
+          ../../tools/ci-retry-download.sh cargo build --release
+          ../../tools/save-sdkconfig.sh target zrh-slzb06 zrh-slzb06
       - name: Save ESP-IDF and its tools (installed by the build above)
         uses: ./.github/actions/esp-idf-cache
         with:
@@ -903,6 +912,7 @@ jobs:
         with:
           name: slzb06-firmware
           path: |
+            target/sdkconfig/
             target/zrh-slzb06-app.bin
             target/zrh-slzb06-full.bin
             target/partitions-slzb06.bin
@@ -952,10 +962,14 @@ jobs:
       # Z-Stack on the radio).
       - name: Build zrh-lite (ZRHP)
         working-directory: firmware/lite
-        run: ../../tools/ci-retry-download.sh cargo build --release
+        run: |
+          ../../tools/ci-retry-download.sh cargo build --release
+          ../../tools/save-sdkconfig.sh target zrh-lite zrh-lite
       - name: Build zrh-lite-znp (ZNP)
         working-directory: firmware/lite-znp
-        run: ../../tools/ci-retry-download.sh cargo build --release
+        run: |
+          ../../tools/ci-retry-download.sh cargo build --release
+          ../../tools/save-sdkconfig.sh target zrh-lite-znp zrh-lite-znp
       - name: Stacks of zrh-lite and zrh-lite-znp (the main task, the hub's start thread with the backend's coordinator start, the app thread, the backend's worker, the network thread, the HTTP server)
         run: |
           od="$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)"
@@ -1061,6 +1075,7 @@ jobs:
         with:
           name: lite-firmware
           path: |
+            target/sdkconfig/
             target/release-dryrun-lite/
             target/zrh-lite-size.txt
             target/zrh-lite-znp-size.txt
@@ -1109,7 +1124,9 @@ jobs:
         run: grep -q '"target-feature=-s32c1i"' firmware/zbbp/.cargo/config.toml
       - name: Build zrh-zbbp
         working-directory: firmware/zbbp
-        run: ../../tools/ci-retry-download.sh cargo build --release
+        run: |
+          ../../tools/ci-retry-download.sh cargo build --release
+          ../../tools/save-sdkconfig.sh target zrh-zbbp zrh-zbbp
       # firmware/safeboot for xtensa-esp32-espidf with the feature board-zbbp: Wi-Fi only, kept in
       # target-safeboot-zbbp/ (release-images.py reads it there).
       - name: Build its updater (zrh-safeboot for the Zigbee Bridge Pro, the lite safeboot table's factory slot)
@@ -1175,6 +1192,7 @@ jobs:
         with:
           name: zbbp-firmware
           path: |
+            target/sdkconfig/
             target/release-dryrun-zbbp/
             target/zrh-zbbp-size.txt
             target/zrh-zbbp.elf
@@ -1220,7 +1238,9 @@ jobs:
           if grep -q 'target-feature=-s32c1i' firmware/gw90/.cargo/config.toml; then echo "-s32c1i needs PSRAM's __atomic_* functions"; exit 1; fi
       - name: Build zrh-gw90
         working-directory: firmware/gw90
-        run: ../../tools/ci-retry-download.sh cargo build --release
+        run: |
+          ../../tools/ci-retry-download.sh cargo build --release
+          ../../tools/save-sdkconfig.sh target zrh-gw90 zrh-gw90
       # firmware/safeboot for xtensa-esp32-espidf with the feature board-gw90: LAN8720 with the GW90-TI's pins,
       # zrh-gw90- images for 16 MB only, kept in target-safeboot-gw90/ (release-images.py reads it there).
       - name: Build its updater (zrh-safeboot for the GW90-TI, the 16 MB table's factory slot)
@@ -1293,6 +1313,7 @@ jobs:
         with:
           name: gw90-firmware
           path: |
+            target/sdkconfig/
             target/release-dryrun-gw90/
             target/zrh-gw90-size.txt
             target/zrh-gw90.elf
@@ -1325,7 +1346,9 @@ jobs:
           if grep -q 'target-feature=-s32c1i' firmware/gw03/.cargo/config.toml; then echo "-s32c1i needs PSRAM's __atomic_* functions"; exit 1; fi
       - name: Build zrh-gw03
         working-directory: firmware/gw03
-        run: ../../tools/ci-retry-download.sh cargo build --release
+        run: |
+          ../../tools/ci-retry-download.sh cargo build --release
+          ../../tools/save-sdkconfig.sh target zrh-gw03 zrh-gw03
       # firmware/safeboot for xtensa-esp32-espidf with the feature board-gw03: its LAN8720's address and power
       # line, zrh-gw03- images for 4 MB only, kept in target-safeboot-gw03/ (release-images.py reads it there).
       - name: Build its updater (zrh-safeboot for the ZB-GW03, the lite table's factory slot)
@@ -1401,6 +1424,7 @@ jobs:
         with:
           name: gw03-firmware
           path: |
+            target/sdkconfig/
             target/release-dryrun-gw03/
             target/zrh-gw03-size.txt
             target/zrh-gw03.elf
@@ -1530,6 +1554,7 @@ jobs:
         with:
           name: pr2-firmware
           path: |
+            target/sdkconfig/
             target/release-dryrun-pr2/
             target/zrh-pr2-size.txt
             target/zrh-pr2.elf
