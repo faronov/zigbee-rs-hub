@@ -40,6 +40,7 @@ sdkconfig = [
 ]
 csv = "firmware/hub/partitions-4mb.csv"
 app_partition = "app"
+bootloader_from = "thread-br-s3-hub-4mb"
 
 [updater]
 crate = "firmware/safeboot"

@@ -34,6 +34,7 @@ sdkconfig = [
 ]
 csv = "firmware/hub/partitions-16mb.csv"
 app_partition = "app"
+shares = "sonoff-zbbridge-pr2"
 
 [updater]
 crate = "firmware/safeboot"

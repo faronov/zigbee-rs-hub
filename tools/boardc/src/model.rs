@@ -616,7 +616,8 @@ pub struct Image {
 #[serde(deny_unknown_fields)]
 pub struct Flasher {
     /// The chip's embedded PSRAM sizes (MB, from its eFuses) this image is
-    /// offered for (the manifest's `match.embedded_psram_mb`).
+    /// offered for (the manifest's `match.embedded_psram_mb`); empty: any.
+    #[serde(default)]
     pub embedded_psram_mb: Vec<u32>,
     /// Images offered as one entry (the manifest's `size_group`), and its
     /// title.
@@ -624,6 +625,10 @@ pub struct Flasher {
     pub size_group: Option<String>,
     #[serde(default)]
     pub size_group_title: Option<String>,
+    /// Seconds the flasher waits for Improv Serial's Wi-Fi setup after the
+    /// install (the manifest's `improv`); none: no Improv.
+    #[serde(default)]
+    pub improv_wait_s: Option<u32>,
 }
 
 /// The hub editions (`docs/lite-edition.md`, `docs/matter-bridge.md`).
@@ -663,6 +668,16 @@ pub struct Build {
     /// `esp_idf_sdkconfig_defaults`.
     #[serde(default)]
     pub script: Option<String>,
+    /// Another image (its id) whose boot files (bootloader, partition table,
+    /// otadata) and updater this image ships: that image's files, by name
+    /// (zrh-lite-znp: zrh-lite's; zrh-pr2-matter: zrh-pr2's).
+    #[serde(default)]
+    pub shares: Option<String>,
+    /// Another image (its id) whose ESP-IDF build's bootloader this image
+    /// ships, under its own name (the Thread BR board's images: the one built
+    /// into `target/`).
+    #[serde(default)]
+    pub bootloader_from: Option<String>,
     /// The ESP-IDF build's flash size (MB) where the packaging writes the
     /// image header's (`tools/make-app-image.sh FLASH_SIZE`): the S3's 8 MB
     /// images are built with the 4 MB sdkconfig.

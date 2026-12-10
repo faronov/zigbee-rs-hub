@@ -518,16 +518,28 @@ fn every_image_is_built_and_sized_as_the_workflows_do() {
                 p.chip,
                 u.target_dir
             );
-            for e in mine
+            // The check for this flash size's slot; or, for the same ELF (one
+            // updater build for every flash size: the S3's), a check at a
+            // slot no larger (ci.yml sizes it in the 4 MB layout's 832 KiB,
+            // the 8 MB layout's slot is 1 MiB).
+            let slot = |e: &BTreeMap<String, String>| {
+                e.get("MAX_APP_BYTES").and_then(|v| v.parse::<u32>().ok())
+            };
+            let same: Vec<_> = mine
                 .iter()
                 .filter(|e| e.get("FLASH_SIZE").map_or("4MB", String::as_str) == p.flash.size)
-            {
-                assert_eq!(
-                    e.get("MAX_APP_BYTES").map(String::as_str),
-                    Some(u.max_app.to_string().as_str()),
-                    "{}: updater MAX_APP_BYTES",
-                    p.id
+                .collect();
+            if same.is_empty() {
+                assert!(
+                    mine.iter().any(|e| slot(e).is_some_and(|m| m <= u.max_app)),
+                    "{}: ci.yml sizes the updater in {} at no slot of {} B or less",
+                    p.id,
+                    u.target_dir,
+                    u.max_app
                 );
+            }
+            for e in same {
+                assert_eq!(slot(e), Some(u.max_app), "{}: updater MAX_APP_BYTES", p.id);
             }
         }
     }

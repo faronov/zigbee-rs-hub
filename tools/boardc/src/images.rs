@@ -63,6 +63,10 @@ pub struct ImagePlan {
     /// The ESP-IDF build's flash size where the header's is written at
     /// packaging (`4MB`).
     pub idf_flash: Option<String>,
+    /// The image whose boot files and updater this one ships.
+    pub shares: Option<String>,
+    /// The image whose ESP-IDF bootloader this one ships.
+    pub bootloader_from: Option<String>,
     pub target_dir: String,
     pub sdkconfig: Vec<String>,
     pub updater: Option<UpdaterPlan>,
@@ -83,6 +87,7 @@ pub struct FlasherPlan {
     pub embedded_psram_mb: Vec<u32>,
     pub size_group: Option<String>,
     pub size_group_title: Option<String>,
+    pub improv_wait_s: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -237,6 +242,7 @@ impl Defs {
                 embedded_psram_mb: x.embedded_psram_mb.clone(),
                 size_group: x.size_group.clone(),
                 size_group_title: x.size_group_title.clone(),
+                improv_wait_s: x.improv_wait_s,
             }),
             chip: idf.clone(),
             chip_family: chip_family(idf),
@@ -271,6 +277,8 @@ impl Defs {
             default_features: img.build.default_features,
             script: img.build.script.clone(),
             idf_flash: img.build.idf_flash_mb.map(|m| format!("{m}MB")),
+            shares: img.build.shares.clone(),
+            bootloader_from: img.build.bootloader_from.clone(),
             target_dir: img.build.target_dir.clone(),
             sdkconfig: img.build.sdkconfig.clone(),
             updater,
@@ -313,6 +321,48 @@ impl Defs {
                 "firmware {:?} is also image {:?}'s, for board {:?}: a firmware name belongs to one board",
                 img.firmware, other.id, other.board
             ));
+        }
+        if img.edition == Edition::Devtools && img.requires_feature.is_none() {
+            push(
+                "a developer edition image names the crate feature it needs (requires_feature)"
+                    .into(),
+            );
+        }
+        // The images whose files this one ships: of the same board, not
+        // sharing in turn.
+        for (what, other) in [
+            ("shares", &img.build.shares),
+            ("bootloader_from", &img.build.bootloader_from),
+        ] {
+            let Some(id) = other else { continue };
+            let Some(o) = self.images.get(id).filter(|o| o.id != img.id) else {
+                push(format!("{what} {id:?}: no such other image"));
+                continue;
+            };
+            if o.board != img.board {
+                push(format!(
+                    "{what} {id:?}: an image of board {:?}, not {:?}",
+                    o.board, img.board
+                ));
+            }
+            if o.build.shares.is_some() || o.build.bootloader_from.is_some() {
+                push(format!(
+                    "{what} {id:?}: that image ships another's files itself"
+                ));
+            }
+            // Shared boot files: the same table and the same updater.
+            if what == "shares"
+                && (o.build.csv != img.build.csv
+                    || o.updater
+                        .as_ref()
+                        .map(|u| (&u.build, &u.target_dir, &u.suffix))
+                        != img
+                            .updater
+                            .as_ref()
+                            .map(|u| (&u.build, &u.target_dir, &u.suffix)))
+            {
+                push(format!("shares {id:?}: another partition table or updater"));
+            }
         }
         let mut seen = std::collections::BTreeSet::new();
         for x in &img.features {

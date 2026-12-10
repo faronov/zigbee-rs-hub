@@ -25,7 +25,12 @@
       "connect": null,
       "connect_steps": [],
       "requires_feature": null,
-      "flasher": null,
+      "flasher": {
+        "embedded_psram_mb": [],
+        "size_group": null,
+        "size_group_title": null,
+        "improv_wait_s": 20
+      },
       "chip": "esp32",
       "chip_family": "ESP32",
       "rust_target": "xtensa-esp32-espidf",
@@ -47,6 +52,8 @@
       "default_features": true,
       "script": null,
       "idf_flash": null,
+      "shares": null,
+      "bootloader_from": null,
       "target_dir": "target-gw90",
       "sdkconfig": [
         "firmware/gateway/sdkconfig.defaults",
@@ -88,7 +95,12 @@
       "connect": null,
       "connect_steps": [],
       "requires_feature": null,
-      "flasher": null,
+      "flasher": {
+        "embedded_psram_mb": [],
+        "size_group": null,
+        "size_group_title": null,
+        "improv_wait_s": 20
+      },
       "chip": "esp32",
       "chip_family": "ESP32",
       "rust_target": "xtensa-esp32-espidf",
@@ -110,6 +122,8 @@
       "default_features": true,
       "script": null,
       "idf_flash": null,
+      "shares": null,
+      "bootloader_from": null,
       "target_dir": "target-lite",
       "sdkconfig": [
         "firmware/gateway/sdkconfig.defaults",
@@ -148,7 +162,12 @@
       "connect": null,
       "connect_steps": [],
       "requires_feature": null,
-      "flasher": null,
+      "flasher": {
+        "embedded_psram_mb": [],
+        "size_group": null,
+        "size_group_title": null,
+        "improv_wait_s": 20
+      },
       "chip": "esp32",
       "chip_family": "ESP32",
       "rust_target": "xtensa-esp32-espidf",
@@ -170,6 +189,8 @@
       "default_features": true,
       "script": null,
       "idf_flash": null,
+      "shares": "hmg01-plus",
+      "bootloader_from": null,
       "target_dir": "target-lite",
       "sdkconfig": [
         "firmware/gateway/sdkconfig.defaults",
@@ -236,6 +257,8 @@
       "default_features": true,
       "script": null,
       "idf_flash": null,
+      "shares": null,
+      "bootloader_from": null,
       "target_dir": "target",
       "sdkconfig": [
         "firmware/gateway/sdkconfig.defaults",
@@ -269,7 +292,7 @@
       "note": "Experimental: the hub application on SONOFF's stock EmberZNet NCP (EZSP backend), with SONOFF's partition table, bootloader and application (ota_0) kept. The image also runs on the zigbee-rs ZRHP NCP and can replace the MG24's firmware through its Gecko bootloader (run on the lab unit in both directions). The hub runs on one lab unit (network formed, a sleepy device joined, interviewed and reporting; a network backup, a same-network restore and a Zigbee2MQTT-format import of its own network ran on it); the rest of its hardware checklist is pending. No Green Power; at most 8 groups on the hub's endpoint with SONOFF's NCP. Not installable through the web flasher: ESP Web Tools could erase the whole chip, which destroys SONOFF's firmware and factory data.",
       "connect": "Plug the dongle into USB (CP2102N, \"SONOFF Dongle Max MG24\"); its DTR/RTS reset the ESP32 into the ROM loader, as esptool expects.",
       "connect_steps": [],
-      "requires_feature": null,
+      "requires_feature": "dev",
       "flasher": null,
       "chip": "esp32",
       "chip_family": "ESP32",
@@ -294,6 +317,8 @@
       "default_features": true,
       "script": null,
       "idf_flash": null,
+      "shares": null,
+      "bootloader_from": null,
       "target_dir": "target-devtools",
       "sdkconfig": [
         "firmware/gateway/sdkconfig.defaults",
@@ -354,6 +379,8 @@
       "default_features": true,
       "script": "pr2",
       "idf_flash": null,
+      "shares": null,
+      "bootloader_from": null,
       "target_dir": "target-pr2",
       "sdkconfig": [
         "firmware/bridge/sdkconfig.defaults",
@@ -429,6 +456,8 @@
       "default_features": true,
       "script": "pr2-matter",
       "idf_flash": null,
+      "shares": "sonoff-zbbridge-pr2",
+      "bootloader_from": null,
       "target_dir": "target-pr2-matter",
       "sdkconfig": [
         "firmware/bridge/sdkconfig.defaults",
@@ -482,7 +511,8 @@
           4
         ],
         "size_group": null,
-        "size_group_title": null
+        "size_group_title": null,
+        "improv_wait_s": null
       },
       "chip": "esp32s3",
       "chip_family": "ESP32-S3",
@@ -511,6 +541,8 @@
       "default_features": false,
       "script": "4mb",
       "idf_flash": null,
+      "shares": null,
+      "bootloader_from": null,
       "target_dir": "target",
       "sdkconfig": [
         "firmware/bridge/sdkconfig.defaults",
@@ -559,7 +591,8 @@
           16
         ],
         "size_group": null,
-        "size_group_title": null
+        "size_group_title": null,
+        "improv_wait_s": null
       },
       "chip": "esp32s3",
       "chip_family": "ESP32-S3",
@@ -588,6 +621,8 @@
       "default_features": false,
       "script": "4mb",
       "idf_flash": null,
+      "shares": null,
+      "bootloader_from": "thread-br-s3-hub-4mb",
       "target_dir": "target-opi",
       "sdkconfig": [
         "firmware/bridge/sdkconfig.defaults",
@@ -640,7 +675,8 @@
           4
         ],
         "size_group": null,
-        "size_group_title": null
+        "size_group_title": null,
+        "improv_wait_s": null
       },
       "chip": "esp32s3",
       "chip_family": "ESP32-S3",
@@ -669,6 +705,8 @@
       "default_features": true,
       "script": "8mb",
       "idf_flash": "4MB",
+      "shares": null,
+      "bootloader_from": "thread-br-s3-hub-4mb",
       "target_dir": "target-8mb",
       "sdkconfig": [
         "firmware/bridge/sdkconfig.defaults",
@@ -720,7 +758,8 @@
           4
         ],
         "size_group": "thread-br-s3-hub-devtools",
-        "size_group_title": "Espressif Thread Border Router board, S3 (8 MB, octal/quad PSRAM, detected): zigbee-rs hub, Developer edition (devtools)"
+        "size_group_title": "Espressif Thread Border Router board, S3 (8 MB, octal/quad PSRAM, detected): zigbee-rs hub, Developer edition (devtools)",
+        "improv_wait_s": null
       },
       "chip": "esp32s3",
       "chip_family": "ESP32-S3",
@@ -749,6 +788,8 @@
       "default_features": true,
       "script": "devtools",
       "idf_flash": "4MB",
+      "shares": null,
+      "bootloader_from": "thread-br-s3-hub-4mb",
       "target_dir": "target-8mb-devtools",
       "sdkconfig": [
         "firmware/bridge/sdkconfig.defaults",
@@ -799,7 +840,8 @@
           16
         ],
         "size_group": "thread-br-s3-hub-devtools",
-        "size_group_title": "Espressif Thread Border Router board, S3 (8 MB, octal/quad PSRAM, detected): zigbee-rs hub, Developer edition (devtools)"
+        "size_group_title": "Espressif Thread Border Router board, S3 (8 MB, octal/quad PSRAM, detected): zigbee-rs hub, Developer edition (devtools)",
+        "improv_wait_s": null
       },
       "chip": "esp32s3",
       "chip_family": "ESP32-S3",
@@ -828,6 +870,8 @@
       "default_features": true,
       "script": "devtools",
       "idf_flash": "4MB",
+      "shares": null,
+      "bootloader_from": "thread-br-s3-hub-4mb",
       "target_dir": "target-8mb-devtools-opi",
       "sdkconfig": [
         "firmware/bridge/sdkconfig.defaults",
@@ -878,7 +922,8 @@
           16
         ],
         "size_group": null,
-        "size_group_title": null
+        "size_group_title": null,
+        "improv_wait_s": null
       },
       "chip": "esp32s3",
       "chip_family": "ESP32-S3",
@@ -907,6 +952,8 @@
       "default_features": true,
       "script": "8mb",
       "idf_flash": "4MB",
+      "shares": null,
+      "bootloader_from": "thread-br-s3-hub-4mb",
       "target_dir": "target-8mb-opi",
       "sdkconfig": [
         "firmware/bridge/sdkconfig.defaults",
@@ -967,6 +1014,8 @@
       "default_features": true,
       "script": null,
       "idf_flash": null,
+      "shares": null,
+      "bootloader_from": null,
       "target_dir": "target-zbbp",
       "sdkconfig": [
         "firmware/gateway/sdkconfig.defaults",

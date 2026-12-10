@@ -19,6 +19,9 @@ hardware_status = "experimental: a first unit ran zrh-lite-znp 0.5.0 (boot, ZNP,
 web_install = true
 usb_erase = true
 
+[flasher]
+improv_wait_s = 20
+
 [build]
 crate = "firmware/lite-znp"
 target_dir = "target-lite"
@@ -30,6 +33,7 @@ sdkconfig = [
 ]
 csv = "firmware/lite/partitions-safeboot.csv"
 app_partition = "app"
+shares = "hmg01-plus"
 
 [updater]
 crate = "firmware/safeboot"

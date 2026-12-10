@@ -215,16 +215,36 @@ fn print_plan(p: &ImagePlan) {
     );
     println!("sdkconfig {}", p.sdkconfig.join(" "));
     println!("package {} (its binary: {})", p.package, p.package);
-    println!(
-        "app     (export CARGO_TARGET_DIR=\"$PWD/{}\"; cd {} && cargo build --release --locked{})",
-        p.target_dir,
-        p.krate,
-        if p.cargo_features.is_empty() {
-            String::new()
-        } else {
-            format!(" --features {}", p.cargo_features.join(","))
-        }
-    );
+    match &p.script {
+        // The script picks the sdkconfig list, features and target dir
+        // (`target_dir` may be where it keeps the ELF, not where cargo builds).
+        Some(script) => println!(
+            "app     tools/build-hub-firmware.sh --layout {script} --psram {} --locked  (the ELF in {}/)",
+            p.psram.unwrap_or("quad"),
+            p.target_dir
+        ),
+        None => println!(
+            "app     (export CARGO_TARGET_DIR=\"$PWD/{}\"; cd {} && cargo build --release --locked{}{})",
+            p.target_dir,
+            p.krate,
+            if p.default_features {
+                ""
+            } else {
+                " --no-default-features"
+            },
+            if p.cargo_features.is_empty() {
+                String::new()
+            } else {
+                format!(" --features {}", p.cargo_features.join(","))
+            }
+        ),
+    }
+    if let Some(s) = &p.shares {
+        println!("shares  the bootloader, partition table, otadata and updater files of image {s}");
+    }
+    if let Some(s) = &p.bootloader_from {
+        println!("boot    the bootloader of image {s}'s ESP-IDF build");
+    }
     if let Some(u) = &p.updater {
         println!(
             "updater tools/build-hub-firmware.sh --layout {} --locked  ({} with {}, kept in {}/; `{}` at 0x{:X}, at most {} B; zrh-safeboot-<version>-{}.bin)",

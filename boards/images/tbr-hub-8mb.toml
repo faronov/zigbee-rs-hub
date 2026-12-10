@@ -35,6 +35,7 @@ sdkconfig = ["firmware/bridge/sdkconfig.defaults", "firmware/hub/sdkconfig.defau
 idf_flash_mb = 4
 csv = "firmware/hub/partitions-8mb.csv"
 app_partition = "app"
+bootloader_from = "thread-br-s3-hub-4mb"
 
 [updater]
 crate = "firmware/safeboot"
