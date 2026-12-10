@@ -32,6 +32,8 @@
 //! - [`tibsl`]: the TI CC13xx/CC26xx ROM serial bootloader: packets, a
 //!   session, the radio's flash written from a stream with its CCFG
 //!   checked first and written last (the lite edition's CC2652 radios).
+//! - [`rgmii`]: the ESP32-S31's RGMII TX clock against its PSRAM speed
+//!   (both on the MPLL): the check firmware/s31hub's build runs.
 //! - `zrhp` (feature `zrhp`): re-export of the `zigbee-zrhp` protocol crate.
 
 #![no_std]
@@ -54,5 +56,6 @@ pub mod lines;
 pub mod link;
 pub mod profile;
 pub mod resources;
+pub mod rgmii;
 pub mod setup;
 pub mod tibsl;

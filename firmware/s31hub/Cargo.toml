@@ -5,7 +5,7 @@ edition = "2024"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/faronov/zigbee-rs-hub"
 rust-version = "1.97"
-description = "zigbee-rs-hub on the ESP32-S31 (Espressif ESP32-S31-Function-CoreBoard-1), step H0 of the hosted S31 track: the hub application (web UI, WebSocket API, catalog, registry) on ESP-IDF v6.1.1 without a Zigbee radio (reported absent), gigabit Ethernet (RGMII, Motorcomm YT8531) first, optional Wi-Fi station, in-package PSRAM. Build-level only: not run on hardware"
+description = "zigbee-rs-hub on the ESP32-S31 (Espressif ESP32-S31-Function-CoreBoard-1), step H0 of the hosted S31 track: the hub application (web UI, WebSocket API, catalog, registry) on ESP-IDF v6.1.1 without a Zigbee radio (reported absent), gigabit Ethernet (RGMII, Motorcomm YT8531) first, optional Wi-Fi station, in-package PSRAM at 250 MHz, a USB-Serial-JTAG console and the BOOT button as the link button. Bring-up: boots on the board; the Ethernet link and the web UI not run yet"
 publish = false
 
 # A workspace of its own: the ESP32-S31 needs ESP-IDF v6.1 (every other
@@ -42,6 +42,8 @@ wifi = []
 
 [build-dependencies]
 embuild = "0.33"
+# build.rs: the RGMII clock check against the PSRAM speed (hub_core::rgmii).
+hub-core = { path = "../../crates/hub-core" }
 
 [package.metadata.esp-idf-sys]
 # Relative to this workspace (firmware/s31hub).
