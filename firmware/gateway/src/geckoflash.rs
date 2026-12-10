@@ -119,9 +119,8 @@ struct Check {
 }
 
 static CHECK: Mutex<Option<Box<Check>>> = Mutex::new(None);
-/// The file the first pass checked (until the second pass takes it) and
-/// the pinned image it is.
-static CHECKED: Mutex<Option<(Box<Verified>, Option<&'static Pinned>)>> = Mutex::new(None);
+/// The file the first pass checked (until the second pass takes it).
+static CHECKED: Mutex<Option<Box<Verified>>> = Mutex::new(None);
 
 /// The second pass under way (`receiving`): its blocks go to the job's
 /// transfer through `tx`.
@@ -158,7 +157,6 @@ fn policy() -> Result<Policy, ApiError> {
 struct Opts {
     force: bool,
     restore: bool,
-    known: Option<&'static str>,
 }
 
 fn size_and_crc(req: &J) -> Result<(u32, u32), ApiError> {
@@ -188,15 +186,15 @@ fn begin(req: &J) -> Result<J, ApiError> {
              radio's firmware is replaced, the hub restarts on the new firmware. Send again with \"confirm\": true.",
         ));
     }
-    let (verified, pin) = {
+    let verified = {
         let checked = CHECKED.lock().unwrap();
-        match checked.as_ref() {
-            Some((v, pin)) if v.size == size && v.crc32 == crc => ((**v).clone(), *pin),
+        match checked.as_deref() {
+            Some(v) if v.size == size && v.crc32 == crc => v.clone(),
             Some(_) => return Err(api("invalid_value", "another file than the one checked: check it first (\"verify\": true)")),
             None => return Err(api("invalid_state", "check the file first: ncp/update/begin with \"verify\": true, the chunks, end")),
         }
     };
-    let o = Opts { force: req["force"] == true, restore: req["restore"].as_bool().unwrap_or(true), known: pin.map(|p| p.label) };
+    let o = Opts { force: req["force"] == true, restore: req["restore"].as_bool().unwrap_or(true) };
     {
         let mut j = JOB.lock().unwrap();
         if j.running {
@@ -358,7 +356,7 @@ fn job(verified: Verified, o: Opts) -> Result<String, String> {
     let restore = select::restore_at_start(o.restore, backup_epid.is_some(), false);
     let info = &verified.info;
     let image = json!({"size": verified.size, "digest": format!("CRC-32 {:08x}", verified.crc32), "sealed": info.encrypted,
-                       "signed": info.signed, "authenticity": "unauthenticated", "known": o.known});
+                       "signed": info.signed, "authenticity": "unauthenticated"});
     let mut st = select::flashing_state(&image, backup_epid, restore);
     save_state(&st);
 
@@ -521,11 +519,10 @@ fn end() -> Result<J, ApiError> {
                 p.check(v.size, &digest).map_err(|e| api(e.code(), format!("{e} (nothing was written)")))?;
             }
             let pin = c.pin.or_else(|| pinned::by_digest(crate::board().id, &digest));
-            let sha256: String = digest.iter().map(|b| format!("{b:02x}")).collect();
-            let r = json!({"checked": true, "size": v.size, "crc32": v.crc32, "sha256": sha256, "sealed": v.info.encrypted,
-                           "signed": v.info.signed, "encrypted_bytes": v.info.enc_bytes, "known": pin.map(|p| p.label)});
+            let r = json!({"checked": true, "size": v.size, "crc32": v.crc32, "sealed": v.info.encrypted, "signed": v.info.signed,
+                           "encrypted_bytes": v.info.enc_bytes, "known": pin.map(|p| p.label)});
             info!("radio: image checked ({} B, CRC-32 0x{:08X}, sealed {})", v.size, v.crc32, v.info.encrypted);
-            *CHECKED.lock().unwrap() = Some((Box::new(v), pin));
+            *CHECKED.lock().unwrap() = Some(Box::new(v));
             return Ok(r);
         }
     }
@@ -568,11 +565,7 @@ pub fn after_start() {
 pub fn status_json() -> J {
     let j = JOB.lock().unwrap().clone();
     let st = state();
-    let checked = CHECKED
-        .lock()
-        .unwrap()
-        .as_ref()
-        .map(|(v, pin)| json!({"size": v.size, "crc32": v.crc32, "sealed": v.info.encrypted, "known": pin.map(|p| p.label)}));
+    let checked = CHECKED.lock().unwrap().as_deref().map(|v| json!({"size": v.size, "crc32": v.crc32, "sealed": v.info.encrypted}));
     let sealed = matches!(crate::board().control.loader, NcpLoader::GeckoUart { sealed: true, .. });
     json!({
         "chip": format!("{:?}", crate::board().ncp).replace("Efr32Mg", "EFR32MG"),

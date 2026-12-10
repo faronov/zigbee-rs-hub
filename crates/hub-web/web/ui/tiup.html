@@ -34,5 +34,5 @@ async function gkUp(f,online){const u=f.subarray?f:new Uint8Array(await f.arrayB
  if(n<16||u[0]!=0xEB||u[1]!=0x17||u[2]!=0xA6||u[3]!=3)throw Error("not a GBL file (.gbl, .ota)");
  p.textContent="checking";await call("ncp/update/begin",{verify:true,size:n,crc32:c,online});let v;
  try{v=await tiSend(u)}catch(x){call("ncp/update/abort").catch(()=>{});throw x}p.textContent="";
- if(online||confirm("The hub checked this image ("+n+" B"+(v.sealed?", signed and encrypted":"")+"). Write it onto the "+gnChip()+" through its Gecko bootloader? The network is backed up first, then the radio's firmware is replaced while the file uploads again: keep this page open. The hub then restarts on the new firmware."))return tiGo(u,0,{crc32:c})}
+ if(online||confirm("The hub checked this image ("+n+" B"+(v.sealed?", signed and encrypted":"")+(v.known?", "+v.known:"")+"). Write it onto the "+gnChip()+" through its Gecko bootloader? The network is backed up first, then the radio's firmware is replaced while the file uploads again: keep this page open. The hub then restarts on the new firmware."))return tiGo(u,0,{crc32:c})}
 </script>

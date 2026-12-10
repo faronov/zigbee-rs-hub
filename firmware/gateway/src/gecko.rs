@@ -128,10 +128,7 @@ pub fn banner(board: &BoardProfile) -> String {
 #[cfg(any(feature = "ezsp", feature = "gecko-stream"))]
 pub fn online() -> serde_json::Value {
     hub_core::gecko::pinned::for_board(crate::board().id)
-        .map(|p| {
-            serde_json::json!({"id": p.id, "label": p.label, "version": p.version, "url": p.url, "file": p.file(), "size": p.size,
-                               "sha256": p.sha256})
-        })
+        .map(|p| serde_json::json!({"id": p.id, "label": p.label, "version": p.version, "url": p.url, "size": p.size}))
         .collect()
 }
 

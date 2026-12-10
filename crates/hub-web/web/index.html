@@ -933,9 +933,9 @@ const gnOn=(u,o)=>
 // tiup:start
 gnc.mode=="stream"?ui("tiup").then(()=>gkUp(u,o.id)):
 // tiup:end
-gnUp(u,o.sha256,void 0,void 0,o.id).then(()=>act("ncp/update/start",{confirm:true,foreign:true})).then(()=>({note:"Flashing…"}));
-$("#gnn").onclick=e=>{const o=gnc.online[0],p=$("#gnp");if(confirm("Download "+o.label+" ("+o.file+") from "+new URL(o.url).host+" and write it onto the "+gnChip()+"? The network is backed up first; the hub restarts on the new firmware. Keep this page open."))
- busy(e.target,(p.textContent="downloading",fetch(o.url)).then(r=>{if(!r.ok)throw Error(o.file+": HTTP "+r.status);return r.arrayBuffer()}).then(b=>{const u=new Uint8Array(b);if(u.length!=o.size)throw Error(o.file+": "+u.length+" B, pinned "+o.size);return gnOn(u,o)})
+gnUp(u,void 0,void 0,void 0,o.id).then(()=>act("ncp/update/start",{confirm:true,foreign:true})).then(()=>({note:"Flashing…"}));
+$("#gnn").onclick=e=>{const o=gnc.online[0],p=$("#gnp"),f=o.url.split("/").pop();if(confirm("Download "+o.label+" ("+f+") from "+new URL(o.url).host+" and write it onto the "+gnChip()+"? The network is backed up first; the hub restarts on the new firmware. Keep this page open."))
+ busy(e.target,(p.textContent="downloading",fetch(o.url)).then(r=>{if(!r.ok)throw Error(f+": HTTP "+r.status);return r.arrayBuffer()}).then(b=>{const u=new Uint8Array(b);if(u.length!=o.size)throw Error(f+": "+u.length+" B, pinned "+o.size);return gnOn(u,o)})
   .then(r=>{r&&toast(r.note);loadNcp()})).catch(x=>{p.textContent="";toast(x.message)})};
 $("#gnr").onclick=e=>{if(confirm("Put the network kept before the update onto the NCP?"))busy(e.target,act("ncp/update/restore",{confirm:true}).then(()=>setTimeout(loadNcp,3000))).catch(()=>{})};
 async function gfUp(u,sha256,release){const p=$("#gfp");await call("firmware/begin",Object.assign(gfB(u.length),{sha256,release}));
