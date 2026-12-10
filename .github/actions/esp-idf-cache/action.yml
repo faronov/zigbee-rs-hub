@@ -7,12 +7,19 @@ description: >-
   firmware/*/.cargo/config.toml) and the SHA-256 of its tools/tools.json.
   `restore` before the first firmware build restores the newest entry of the
   version (tools.json is not there yet); `save` after that build stores it when
-  its key is not the restored one, without partial downloads.
+  its key is not the restored one, without partial downloads. A firmware
+  crate that is a workspace of its own on another ESP-IDF (`crate`: the
+  ESP32-S31's firmware/s31hub on v6.1) has its own .embuild and entry.
 
 inputs:
   mode:
     description: restore or save
     required: true
+  crate:
+    description: >-
+      A firmware crate with a workspace and an ESP-IDF of its own (firmware/<crate>,
+      its .embuild/espressif); empty: the root workspace's images
+    default: ""
 
 runs:
   using: composite
@@ -22,20 +29,33 @@ runs:
       shell: bash
       env:
         MODE: ${{ inputs.mode }}
+        CRATE: ${{ inputs.crate }}
       run: |
         case "$MODE" in restore|save) ;; *) echo "::error::mode $MODE: restore or save"; exit 1 ;; esac
-        v=$(sed -n 's/^ESP_IDF_VERSION = "\(.*\)"$/\1/p' firmware/*/.cargo/config.toml | sort -u)
+        if [ -n "$CRATE" ]; then
+          configs=("firmware/$CRATE/.cargo/config.toml")
+          dir="firmware/$CRATE/.embuild/espressif"
+        else
+          # The root workspace's images; the crates with an ESP-IDF of their own (a [workspace]) apart.
+          configs=()
+          for c in firmware/*/.cargo/config.toml; do
+            grep -q '^\[workspace\]' "${c%/.cargo/config.toml}/Cargo.toml" || configs+=("$c")
+          done
+          dir=.embuild/espressif
+        fi
+        v=$(sed -n 's/^ESP_IDF_VERSION = "\(.*\)"$/\1/p' "${configs[@]}" | sort -u)
         if [ -z "$v" ] || [ "$(wc -l <<<"$v")" -ne 1 ]; then
-          echo "::error::firmware/*/.cargo/config.toml: one ESP_IDF_VERSION expected, found: ${v:-none}"
+          echo "::error::${configs[*]}: one ESP_IDF_VERSION expected, found: ${v:-none}"
           exit 1
         fi
         echo "prefix=esp-idf-$RUNNER_OS-$RUNNER_ARCH-${v//\//_}-" >>"$GITHUB_OUTPUT"
+        echo "dir=$dir" >>"$GITHUB_OUTPUT"
     - name: Restore ESP-IDF and its tools
       id: restore
       if: inputs.mode == 'restore'
       uses: actions/cache/restore@v4
       with:
-        path: .embuild/espressif
+        path: ${{ steps.version.outputs.dir }}
         key: ${{ steps.version.outputs.prefix }}
         restore-keys: ${{ steps.version.outputs.prefix }}
     - name: Restored entry
@@ -43,19 +63,21 @@ runs:
       shell: bash
       env:
         MATCHED: ${{ steps.restore.outputs.cache-matched-key }}
+        DIR: ${{ steps.version.outputs.dir }}
       run: |
         echo "ESP_IDF_CACHE_RESTORED=$MATCHED" >>"$GITHUB_ENV"
-        if [ -n "$MATCHED" ]; then du -sh .embuild/espressif/*; else echo "no ESP-IDF cache entry: esp-idf-sys installs it"; fi
+        if [ -n "$MATCHED" ]; then du -sh "$DIR"/*; else echo "no ESP-IDF cache entry: esp-idf-sys installs it"; fi
     - name: ESP-IDF cache key
       id: key
       if: inputs.mode == 'save'
       shell: bash
       env:
         PREFIX: ${{ steps.version.outputs.prefix }}
+        DIR: ${{ steps.version.outputs.dir }}
       run: |
-        tools_json=$(find .embuild/espressif/esp-idf -maxdepth 3 -path '*/tools/tools.json' 2>/dev/null | head -1)
+        tools_json=$(find "$DIR/esp-idf" -maxdepth 3 -path '*/tools/tools.json' 2>/dev/null | head -1)
         if [ -z "$tools_json" ]; then
-          echo "::warning::no ESP-IDF checkout in .embuild/espressif: nothing to save"
+          echo "::warning::no ESP-IDF checkout in $DIR: nothing to save"
           echo "save=false" >>"$GITHUB_OUTPUT"
           exit 0
         fi
@@ -67,8 +89,8 @@ runs:
           exit 0
         fi
         # Partial downloads (idf_tools.py's *.tmp) stay out.
-        find .embuild/espressif -name '*.tmp' -type f -print -delete
-        du -sh .embuild/espressif/*
+        find "$DIR" -name '*.tmp' -type f -print -delete
+        du -sh "$DIR"/*
         echo "save=true" >>"$GITHUB_OUTPUT"
     # Another firmware job of the run may have saved it meanwhile.
     - name: Saved already?
@@ -76,12 +98,12 @@ runs:
       if: inputs.mode == 'save' && steps.key.outputs.save == 'true'
       uses: actions/cache/restore@v4
       with:
-        path: .embuild/espressif
+        path: ${{ steps.version.outputs.dir }}
         key: ${{ steps.key.outputs.key }}
         lookup-only: true
     - name: Save ESP-IDF and its tools
       if: inputs.mode == 'save' && steps.key.outputs.save == 'true' && steps.lookup.outputs.cache-hit != 'true'
       uses: actions/cache/save@v4
       with:
-        path: .embuild/espressif
+        path: ${{ steps.version.outputs.dir }}
         key: ${{ steps.key.outputs.key }}

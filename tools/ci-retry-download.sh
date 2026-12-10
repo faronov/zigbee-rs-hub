@@ -38,7 +38,10 @@ while :; do
   fi
   attempt=$((attempt + 1))
   echo "::warning::$*: failed on a download ($match): retry $attempt of $retries in ${delay}s, ESP-IDF's tools from Espressif's mirror"
-  if [ -d "$root/.embuild" ]; then find "$root/.embuild" -name '*.tmp' -type f -print -delete; fi
+  # The root workspace's ESP-IDF and a firmware crate's own (firmware/s31hub).
+  for d in "$root/.embuild" "$root"/firmware/*/.embuild; do
+    if [ -d "$d" ]; then find "$d" -name '*.tmp' -type f -print -delete; fi
+  done
   export IDF_GITHUB_ASSETS=dl.espressif.com/github_assets
   sleep "$delay"
   delay=$((delay * 2))

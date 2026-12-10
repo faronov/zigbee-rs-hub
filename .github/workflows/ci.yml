@@ -593,6 +593,68 @@ jobs:
             echo "$octal"
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
+  s31hub:
+    name: zrh-s31hub firmware (ESP32-S31, ESP-IDF v6.1.1, no radio; build only, docs/esp32-s31.md)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # ldproxy (pinned, with espup's toolchain from the cache, as every firmware
+      # job); the S31 itself builds with the nightly below.
+      - uses: ./.github/actions/xtensa-toolchain
+        with:
+          version: "1.97.0.0"
+      # firmware/s31hub/rust-toolchain.toml: the pinned nightly with rust-src
+      # (riscv32imafc-esp-espidf is a tier 3 target: -Zbuild-std).
+      - name: Rust toolchain of firmware/s31hub
+        working-directory: firmware/s31hub
+        run: rustup toolchain install && rustc --version
+      # ESP-IDF v6.1.1 in firmware/s31hub/.embuild: an entry of its own (the
+      # other images stay on v5.5.6); saved after the first build.
+      - name: Restore ESP-IDF v6.1.1 and its tools
+        uses: ./.github/actions/esp-idf-cache
+        with:
+          mode: restore
+          crate: s31hub
+      - name: Restore crate sources (saved by the tbr-bridge + tbr-hub job)
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
+      - name: Build zrh-s31hub (its own workspace and Cargo.lock)
+        working-directory: firmware/s31hub
+        run: ../../tools/ci-retry-download.sh cargo build --release
+      - name: Save ESP-IDF v6.1.1 and its tools (installed by the build above)
+        uses: ./.github/actions/esp-idf-cache
+        with:
+          mode: save
+          crate: s31hub
+      - name: zrh-s31hub fmt and clippy (with and without the Wi-Fi station)
+        working-directory: firmware/s31hub
+        run: |
+          cargo fmt --check
+          cargo clippy --release -- -D warnings
+          cargo clippy --release --no-default-features -- -D warnings
+      - name: App image (must fit the 6 MiB app slot), partition table (16 MB), static RAM
+        run: |
+          mkdir -p target
+          py=$(ls -d "$PWD"/firmware/s31hub/.embuild/espressif/python_env/*/bin/python | head -1)
+          CHIP=esp32s31 TARGET_DIR=firmware/s31hub/target FLASH_SIZE=16MB MAX_APP_BYTES=6291456 ESPTOOL="$py -m esptool" \
+            tools/make-app-image.sh release target/zrh-s31hub-app.bin zrh-s31hub
+          EMBUILD=firmware/s31hub/.embuild tools/make-partition-table.sh firmware/s31hub/partitions.csv target/partitions-s31-16mb.bin 16MB
+          size="$(find firmware/s31hub/.embuild/espressif/tools -name riscv32-esp-elf-size -type f | head -1)"
+          "$size" -A firmware/s31hub/target/riscv32imafc-esp-espidf/release/zrh-s31hub | grep -E "^\.(iram0\.text|dram0\.(data|bss)|flash\.(text|rodata)|rtc_noinit) "
+      - uses: actions/upload-artifact@v4
+        with:
+          name: s31hub-firmware
+          path: |
+            target/zrh-s31hub-app.bin
+            target/partitions-s31-16mb.bin
+            firmware/s31hub/target/riscv32imafc-esp-espidf/release/zrh-s31hub
+
   donglem:
     name: zrh-donglem firmware (SONOFF Dongle Max, classic ESP32, hub on EZSP)
     runs-on: ubuntu-latest
