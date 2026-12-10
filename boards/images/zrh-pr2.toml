@@ -30,7 +30,6 @@ target_dir = "target-pr2"
 sdkconfig = [
   "firmware/bridge/sdkconfig.defaults",
   "firmware/hub/sdkconfig.defaults",
-  "firmware/hub/sdkconfig.octal",
   "firmware/hub/sdkconfig.pr2",
 ]
 csv = "firmware/hub/partitions-16mb.csv"

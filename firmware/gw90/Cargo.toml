@@ -29,4 +29,4 @@ embuild = "0.33"
 [package.metadata.esp-idf-sys]
 # zrh-lite-znp's settings (the gateway's, the no-PSRAM profile's, the lite
 # edition's), then this board's: 16 MB flash and the image's name.
-esp_idf_sdkconfig_defaults = ["firmware/gateway/sdkconfig.defaults", "firmware/gateway/sdkconfig.no-psram", "firmware/lite/sdkconfig.defaults", "firmware/gw90/sdkconfig.defaults"]
+esp_idf_sdkconfig_defaults = ["firmware/gateway/sdkconfig.defaults", "firmware/gateway/sdkconfig.no-psram", "firmware/lite/sdkconfig.defaults", "firmware/gw90/sdkconfig.defaults", "boards/generated/sdkconfig/esp32-16mb-dio-40m-no-psram.defaults"]

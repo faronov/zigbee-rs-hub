@@ -60,7 +60,8 @@
         "firmware/gateway/sdkconfig.defaults",
         "firmware/gateway/sdkconfig.no-psram",
         "firmware/lite/sdkconfig.defaults",
-        "firmware/gw90/sdkconfig.defaults"
+        "firmware/gw90/sdkconfig.defaults",
+        "boards/generated/sdkconfig/esp32-16mb-dio-40m-no-psram.defaults"
       ],
       "updater": {
         "crate": "firmware/safeboot",
@@ -126,7 +127,8 @@
         "firmware/gateway/sdkconfig.defaults",
         "firmware/gateway/sdkconfig.no-psram",
         "firmware/lite/sdkconfig.defaults",
-        "firmware/gw03/sdkconfig.defaults"
+        "firmware/gw03/sdkconfig.defaults",
+        "boards/generated/sdkconfig/esp32-4mb-dio-40m-no-psram.defaults"
       ],
       "updater": {
         "crate": "firmware/safeboot",
@@ -196,7 +198,8 @@
       "sdkconfig": [
         "firmware/gateway/sdkconfig.defaults",
         "firmware/gateway/sdkconfig.no-psram",
-        "firmware/lite/sdkconfig.defaults"
+        "firmware/lite/sdkconfig.defaults",
+        "boards/generated/sdkconfig/esp32-4mb-dio-40m-no-psram.defaults"
       ],
       "updater": {
         "crate": "firmware/safeboot",
@@ -265,7 +268,8 @@
         "firmware/gateway/sdkconfig.defaults",
         "firmware/gateway/sdkconfig.no-psram",
         "firmware/lite/sdkconfig.defaults",
-        "firmware/lite-znp/sdkconfig.defaults"
+        "firmware/lite-znp/sdkconfig.defaults",
+        "boards/generated/sdkconfig/esp32-4mb-dio-40m-no-psram.defaults"
       ],
       "updater": {
         "crate": "firmware/safeboot",
@@ -332,7 +336,8 @@
       "target_dir": "target",
       "sdkconfig": [
         "firmware/gateway/sdkconfig.defaults",
-        "firmware/donglem/sdkconfig.defaults"
+        "firmware/donglem/sdkconfig.defaults",
+        "boards/generated/sdkconfig/esp32-16mb-dio-40m-quad-rev3.defaults"
       ],
       "updater": null
     },
@@ -393,7 +398,8 @@
       "target_dir": "target-devtools",
       "sdkconfig": [
         "firmware/gateway/sdkconfig.defaults",
-        "firmware/donglem/sdkconfig.defaults"
+        "firmware/donglem/sdkconfig.defaults",
+        "boards/generated/sdkconfig/esp32-16mb-dio-40m-quad-rev3.defaults"
       ],
       "updater": null
     },
@@ -457,8 +463,8 @@
       "sdkconfig": [
         "firmware/bridge/sdkconfig.defaults",
         "firmware/hub/sdkconfig.defaults",
-        "firmware/hub/sdkconfig.octal",
-        "firmware/hub/sdkconfig.pr2"
+        "firmware/hub/sdkconfig.pr2",
+        "boards/generated/sdkconfig/esp32s3-16mb-dio-80m-octal.defaults"
       ],
       "updater": {
         "crate": "firmware/safeboot",
@@ -535,9 +541,9 @@
       "sdkconfig": [
         "firmware/bridge/sdkconfig.defaults",
         "firmware/hub/sdkconfig.defaults",
-        "firmware/hub/sdkconfig.octal",
         "firmware/hub/sdkconfig.pr2",
-        "firmware/hub/sdkconfig.matter"
+        "firmware/hub/sdkconfig.matter",
+        "boards/generated/sdkconfig/esp32s3-16mb-dio-80m-octal.defaults"
       ],
       "updater": {
         "crate": "firmware/safeboot",
@@ -621,7 +627,8 @@
       "sdkconfig": [
         "firmware/bridge/sdkconfig.defaults",
         "firmware/hub/sdkconfig.defaults",
-        "firmware/hub/sdkconfig.4mb"
+        "firmware/hub/sdkconfig.4mb",
+        "boards/generated/sdkconfig/esp32s3-4mb-dio-80m-quad.defaults"
       ],
       "updater": {
         "crate": "firmware/safeboot",
@@ -702,8 +709,8 @@
       "sdkconfig": [
         "firmware/bridge/sdkconfig.defaults",
         "firmware/hub/sdkconfig.defaults",
-        "firmware/hub/sdkconfig.octal",
-        "firmware/hub/sdkconfig.4mb"
+        "firmware/hub/sdkconfig.4mb",
+        "boards/generated/sdkconfig/esp32s3-4mb-dio-80m-octal.defaults"
       ],
       "updater": {
         "crate": "firmware/safeboot",
@@ -786,7 +793,8 @@
       "target_dir": "target-8mb",
       "sdkconfig": [
         "firmware/bridge/sdkconfig.defaults",
-        "firmware/hub/sdkconfig.defaults"
+        "firmware/hub/sdkconfig.defaults",
+        "boards/generated/sdkconfig/esp32s3-4mb-dio-80m-quad.defaults"
       ],
       "updater": {
         "crate": "firmware/safeboot",
@@ -870,7 +878,8 @@
       "target_dir": "target-8mb-devtools",
       "sdkconfig": [
         "firmware/bridge/sdkconfig.defaults",
-        "firmware/hub/sdkconfig.defaults"
+        "firmware/hub/sdkconfig.defaults",
+        "boards/generated/sdkconfig/esp32s3-4mb-dio-80m-quad.defaults"
       ],
       "updater": {
         "crate": "firmware/safeboot",
@@ -954,7 +963,7 @@
       "sdkconfig": [
         "firmware/bridge/sdkconfig.defaults",
         "firmware/hub/sdkconfig.defaults",
-        "firmware/hub/sdkconfig.octal"
+        "boards/generated/sdkconfig/esp32s3-4mb-dio-80m-octal.defaults"
       ],
       "updater": {
         "crate": "firmware/safeboot",
@@ -1037,7 +1046,7 @@
       "sdkconfig": [
         "firmware/bridge/sdkconfig.defaults",
         "firmware/hub/sdkconfig.defaults",
-        "firmware/hub/sdkconfig.octal"
+        "boards/generated/sdkconfig/esp32s3-4mb-dio-80m-octal.defaults"
       ],
       "updater": {
         "crate": "firmware/safeboot",
@@ -1100,8 +1109,13 @@
       "sdkconfig": [
         "firmware/gateway/sdkconfig.defaults",
         "firmware/lite/sdkconfig.defaults",
-        "firmware/zbbp/sdkconfig.defaults"
+        "firmware/zbbp/sdkconfig.defaults",
+        "boards/generated/sdkconfig/esp32-4mb-dio-40m-quad-cs18-clk5-rev3.defaults"
       ],
+      "psram_pins": {
+        "cs": 18,
+        "clk": 5
+      },
       "updater": {
         "crate": "firmware/safeboot",
         "build": "safeboot-zbbp",

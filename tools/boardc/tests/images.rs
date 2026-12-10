@@ -288,6 +288,97 @@ fn every_images_sdkconfig_says_its_name_flash_and_psram() {
 }
 
 #[test]
+fn every_images_hardware_settings_are_its_board_fragment_alone() {
+    // RFC 0001 PR 9: the flash, PSRAM and chip revision settings come from
+    // the generated board fragment, last in the list; no hand-written file
+    // of the image repeats one. Two files still do, for builds that have no
+    // image in the registry: the Thread BR bridge's (tbr-bridge) and the
+    // no-PSRAM profile (zrh-slzb06).
+    const OTHER_BUILDS: [&str; 2] = [
+        "firmware/bridge/sdkconfig.defaults",
+        "firmware/gateway/sdkconfig.no-psram",
+    ];
+    let key = |line: &str| {
+        let line = line.trim();
+        line.strip_prefix("# ")
+            .and_then(|l| l.strip_suffix(" is not set"))
+            .or_else(|| line.split_once('=').map(|(k, _)| k))
+            .filter(|k| k.starts_with("CONFIG_"))
+            .map(str::to_string)
+    };
+    for p in plans() {
+        let (fragment, hand) = p.sdkconfig.split_last().unwrap();
+        let (name, lines) = board_sdkconfig(&p).unwrap();
+        assert_eq!(
+            fragment,
+            &format!("boards/{SDKCONFIG_DIR}/{name}"),
+            "{}",
+            p.id
+        );
+        let generated = text(fragment);
+        for l in &lines {
+            assert!(
+                generated.lines().any(|g| g == l),
+                "{}: {fragment} lacks {l}",
+                p.id
+            );
+        }
+        // A choice's other options count as the same setting.
+        let setting = |k: &str| {
+            [
+                "CONFIG_ESPTOOLPY_FLASHSIZE_",
+                "CONFIG_ESPTOOLPY_FLASHMODE_",
+                "CONFIG_ESPTOOLPY_FLASHFREQ_",
+                "CONFIG_SPIRAM_MODE_",
+                "CONFIG_SPIRAM_SPEED_",
+                "CONFIG_ESP32_REV_MIN_",
+                "CONFIG_ESP32S3_REV_MIN_",
+            ]
+            .into_iter()
+            .find(|c| k.starts_with(c))
+            .map_or(k.to_string(), str::to_string)
+        };
+        let fixed: Vec<String> = lines
+            .iter()
+            .filter_map(|l| key(l))
+            .map(|k| setting(&k))
+            .collect();
+        for f in hand.iter().filter(|f| !OTHER_BUILDS.contains(&f.as_str())) {
+            for l in text(f).lines() {
+                if let Some(k) = key(l) {
+                    assert!(
+                        !fixed.contains(&setting(&k)),
+                        "{}: {f} sets {k}, a hardware setting of the board fragment",
+                        p.id
+                    );
+                }
+            }
+        }
+        // The classic ESP32's PSRAM: its clock is the flash's, its pins the board's.
+        let cfg = effective_sdkconfig(&p.sdkconfig, &p.chip);
+        if p.chip == "esp32" && p.psram.is_some() {
+            assert_eq!(
+                choice(&cfg, "CONFIG_SPIRAM_SPEED_"),
+                Some(p.flash.freq.to_uppercase().as_str()),
+                "{}",
+                p.id
+            );
+        }
+        for (k, pin) in [
+            ("CONFIG_D0WD_PSRAM_CS_IO", p.psram_pins.map(|x| x.cs)),
+            ("CONFIG_D0WD_PSRAM_CLK_IO", p.psram_pins.map(|x| x.clk)),
+        ] {
+            assert_eq!(
+                cfg.get(k).map(|(_, v)| v.clone()),
+                pin.map(|n| n.to_string()),
+                "{}: {k}",
+                p.id
+            );
+        }
+    }
+}
+
+#[test]
 fn every_updater_is_what_build_hub_firmware_builds() {
     let script = text("tools/build-hub-firmware.sh");
     for p in plans() {

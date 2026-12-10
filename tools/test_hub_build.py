@@ -86,7 +86,7 @@ cfg.write_text(f'CONFIG_APP_PROJECT_VER="{fw}-0.0.0"\\n# {os.environ.get("ESP_ID
     @staticmethod
     def coredump(call):
         """The core dump writer the build's sdkconfig gives (the marker's `coredump=`)."""
-        return "none" if (call["sdkconfig"] or "").endswith("firmware/hub/sdkconfig.4mb") else "flash"
+        return "none" if "firmware/hub/sdkconfig.4mb" in (call["sdkconfig"] or "").split(";") else "flash"
 
     @staticmethod
     def hub(calls):
@@ -147,7 +147,7 @@ cfg.write_text(f'CONFIG_APP_PROJECT_VER="{fw}-0.0.0"\\n# {os.environ.get("ESP_ID
             sorted(saved),
             sorted(f"tbr-hub-{s}{p}" for s in ("8mb", "8mb-devtools", "4mb") for p in ("", "-opi")) + ["zrh-safeboot"],
         )
-        self.assertTrue(saved["tbr-hub-4mb-opi"][1].endswith("sdkconfig.octal;firmware/hub/sdkconfig.4mb"))
+        self.assertTrue(saved["tbr-hub-4mb-opi"][1].endswith("firmware/hub/sdkconfig.4mb;boards/generated/sdkconfig/esp32s3-4mb-dio-80m-octal.defaults"))
         self.assertEqual(saved["tbr-hub-8mb"][1], "None")  # Cargo.toml's list
         self.assertIn("dev", saved["tbr-hub-8mb-devtools"][2].split(","))
         self.assertEqual(saved["zrh-safeboot"][0], "zrh-safeboot-0.0.0")
@@ -177,10 +177,12 @@ cfg.write_text(f'CONFIG_APP_PROJECT_VER="{fw}-0.0.0"\\n# {os.environ.get("ESP_ID
         self.assertEqual([self.features(c) for c in calls], ["zrhp,app,mqtt-lite,log-warn,ota", "zrhp,app,mqtt-lite,log-warn,ota"])
         self.assertTrue(all("--no-default-features" in c["args"] for c in calls), "no remote radio on 4 MB")
         self.assertEqual([Path(c["target"]).name for c in calls], ["target", "target-opi"])
-        # The 4 MB table has no `coredump` partition: sdkconfig.4mb last (no writer).
-        self.assertEqual(calls[0]["sdkconfig"], "firmware/bridge/sdkconfig.defaults;firmware/hub/sdkconfig.defaults;firmware/hub/sdkconfig.4mb")
+        # The 4 MB table has no `coredump` partition: sdkconfig.4mb (no writer), then the board
+        # fragment (flash and PSRAM settings, generated from the registry: RFC 0001).
+        self.assertEqual(calls[0]["sdkconfig"], "firmware/bridge/sdkconfig.defaults;firmware/hub/sdkconfig.defaults;"
+                         "firmware/hub/sdkconfig.4mb;boards/generated/sdkconfig/esp32s3-4mb-dio-80m-quad.defaults")
         self.assertEqual(calls[1]["sdkconfig"], "firmware/bridge/sdkconfig.defaults;firmware/hub/sdkconfig.defaults;"
-                         "firmware/hub/sdkconfig.octal;firmware/hub/sdkconfig.4mb")
+                         "firmware/hub/sdkconfig.4mb;boards/generated/sdkconfig/esp32s3-4mb-dio-80m-octal.defaults")
         self.assertTrue(all(c["args"][-2:] == ["--locked", "--offline"] for c in calls))
         self.assertFalse((self.root / "target-8mb").exists())
 
@@ -193,7 +195,7 @@ cfg.write_text(f'CONFIG_APP_PROJECT_VER="{fw}-0.0.0"\\n# {os.environ.get("ESP_ID
         # The 8 MB images with the hub's sdkconfig (the core dump writer), the 4 MB ones with sdkconfig.4mb.
         self.assertEqual([self.coredump(c) for c in calls[:-1]], ["flash", "none", "flash", "none"])
         self.assertIsNone(calls[0]["sdkconfig"])
-        self.assertTrue(calls[2]["sdkconfig"].endswith("firmware/hub/sdkconfig.octal"))
+        self.assertEqual(calls[2]["sdkconfig"], "firmware/bridge/sdkconfig.defaults;firmware/hub/sdkconfig.defaults;boards/generated/sdkconfig/esp32s3-4mb-dio-80m-octal.defaults")
         # The updater last, once, with its own sdkconfig and target dir.
         self.assertEqual(Path(calls[-1]["target"]).name, "target-safeboot")
         self.assertIsNone(calls[-1]["sdkconfig"])
@@ -273,7 +275,7 @@ cfg.write_text(f'CONFIG_APP_PROJECT_VER="{fw}-0.0.0"\\n# {os.environ.get("ESP_ID
         c = calls[0]
         self.assertEqual(Path(c["target"]).name, "target-pr2")
         self.assertEqual(c["sdkconfig"], "firmware/bridge/sdkconfig.defaults;firmware/hub/sdkconfig.defaults;"
-                         "firmware/hub/sdkconfig.octal;firmware/hub/sdkconfig.pr2")
+                         "firmware/hub/sdkconfig.pr2;boards/generated/sdkconfig/esp32s3-16mb-dio-80m-octal.defaults")
         self.assertNotIn("--no-default-features", c["args"])
         # The marked features are the release entry's (release-images.py checks them in the image).
         shutil.copyfile(ROOT / "firmware/hub/Cargo.toml", self.root / "firmware/hub/Cargo.toml")
@@ -307,7 +309,7 @@ cfg.write_text(f'CONFIG_APP_PROJECT_VER="{fw}-0.0.0"\\n# {os.environ.get("ESP_ID
         self.assertEqual(len(calls), 1)
         self.assertEqual(self.features(calls[0]), "zrhp,app,mqtt-lite,log-warn,ota")
         self.assertEqual(calls[0]["args"][-2:], ["--features", "advanced"])
-        self.assertTrue(calls[0]["sdkconfig"].endswith("sdkconfig.octal;firmware/hub/sdkconfig.4mb"))
+        self.assertTrue(calls[0]["sdkconfig"].endswith("firmware/hub/sdkconfig.4mb;boards/generated/sdkconfig/esp32s3-4mb-dio-80m-octal.defaults"))
 
     def test_selection_after_cargo_args_is_still_a_selection(self):
         calls = self.run_build("--locked", "--layout", "4mb", "--psram", "quad")
