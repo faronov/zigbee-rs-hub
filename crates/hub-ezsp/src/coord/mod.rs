@@ -379,7 +379,9 @@ pub struct EzspOptions {
 /// with its ownership `Unknown`, so `form` is refused until the operator's
 /// `leave_reset` (a restore leaves first itself), or
 /// [`bring_up_stored`](hub_coord::NetworkAdmin::bring_up_stored) brings it
-/// up (the operator adopts it). Only reads come before the decision: the
+/// up (the operator adopts it: [`adopted`](Self::adopted) saves the
+/// ownership that lets later sessions bring it up; nothing in the worker
+/// remembers the adoption). Only reads come before the decision: the
 /// version exchange, configuration, policies, endpoints, `getEui64` and
 /// `getValue(TOKEN_STACK_NODE_DATA)` ([`StoredNetwork`]). The gate is not
 /// asked in a restore's own NCP resets; a held network stays held (no
@@ -396,6 +398,18 @@ pub trait NetworkGate: Send + Sync + std::fmt::Debug {
     /// decision (its children: [`StoredNode::children`]).
     fn held(&self, stored: &StoredNetwork) {
         let _ = stored;
+    }
+
+    /// The operator adopted the held network: it is up in this session as
+    /// `network` (this NCP its coordinator), not reported yet. `Ok(())`
+    /// once the ownership that makes [`may_init`](Self::may_init) bring it
+    /// up in later sessions is saved; `Err(why)`: not saved, the adopt
+    /// fails and the session ends (an NCP reset takes the network down),
+    /// the next one asks `may_init` again. The default saves nothing: the
+    /// next session asks as before.
+    fn adopted(&self, network: &hub_coord::NetworkIdentity) -> Result<(), String> {
+        let _ = network;
+        Ok(())
     }
 }
 

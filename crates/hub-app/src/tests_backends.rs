@@ -1808,6 +1808,8 @@ fn network_adopt_takes_a_held_sticks_network() {
     let i = info(&rig.app, sid, &rx);
     assert_eq!((i["state"].as_str(), i["ownership"].as_str()), (Some("up"), Some("owned")), "{i}");
     assert!(i.get("held").is_none(), "{i}");
+    let sys = call(&rig.app, sid, &rx, 12, json!({"type": "hub/system"}));
+    assert!(ok(&sys)["ncp"].get("network_held").is_none() && ok(&sys)["ncp"].get("held_network").is_none(), "{sys}");
     let tag = rig.tag().unwrap();
     assert_eq!((tag.ext_pan_id, tag.coordinator_ieee), ([0xDD; 8], sim.ncp(|n| n.config().effective_eui64().0)));
     wait("the plug imported", || devices_list(&rig.app, sid, &rx).len() == 1);
@@ -1820,6 +1822,113 @@ fn network_adopt_takes_a_held_sticks_network() {
     let (sid, rx) = session(&rig.app);
     wait("owned after a restart", || info(&rig.app, sid, &rx)["ownership"] == "owned");
     assert!(rig.ezsp.as_ref().unwrap().ncp(|n| n.commands().contains(&id::NETWORK_INIT)));
+    rig.finish();
+}
+
+fn network_inits(sim: &hub_ezsp::sim::Sim) -> usize {
+    sim.ncp(|n| n.commands().iter().filter(|c| **c == hub_ezsp::ezsp::command::id::NETWORK_INIT).count())
+}
+
+/// The held notice of `hub/system` (`ncp.network_held`).
+fn network_held(app: &App, sid: u64, rx: &Receiver<String>) -> Option<String> {
+    let sys = call(app, sid, rx, 70, json!({"type": "hub/system"}));
+    ok(&sys)["ncp"]["network_held"].as_str().map(str::to_string)
+}
+
+/// An adopted stick on which another network is stored later (another
+/// tool formed it), then reset: the records' tag names the adopted
+/// network, so its next session holds the other one; it never comes up,
+/// the records stay the adopted network's and the held notice is back.
+#[test]
+fn an_adopted_stick_that_stores_another_network_stays_held() {
+    let rig = Rig::ezsp_fresh(ezsp_sim(true, 0xDD), Store::volatile());
+    let sim = rig.ezsp.clone().unwrap();
+    let (sid, rx) = session(&rig.app);
+    wait("held", || info(&rig.app, sid, &rx)["held"].is_object());
+    ok(&call(&rig.app, sid, &rx, 1, json!({"type": "network/adopt", "confirm": "ADOPT"})));
+    wait("owned", || info(&rig.app, sid, &rx)["ownership"] == "owned");
+    assert_eq!(network_inits(&sim), 1);
+    sim.ncp(|n| {
+        n.config_mut().network.extended_pan_id = [0xEE; 8];
+        n.config_mut().network.pan_id = 0x2B3C;
+        n.spontaneous_reset(hub_ezsp::ResetCode::WATCHDOG);
+    });
+    wait("held again", || info(&rig.app, sid, &rx)["held"].is_object());
+    let i = info(&rig.app, sid, &rx);
+    assert_eq!((i["state"].as_str(), i["ownership"].as_str()), (Some("none"), Some("unknown")), "{i}");
+    assert_eq!(i["held"]["pan_id"].as_u64(), Some(0x2B3C), "{i}");
+    assert!(i["held"]["reason"].as_str().is_some_and(|r| r.contains("another network")), "{i}");
+    assert_eq!(i["registry"]["state"], "owned", "{i}");
+    assert!(network_held(&rig.app, sid, &rx).is_some_and(|w| w.contains("another network")));
+    assert!(!sim.ncp(|n| n.network_up()), "the other network never up");
+    assert_eq!(network_inits(&sim), 1, "no networkInit after the reset");
+    assert_eq!(rig.tag().map(|t| t.ext_pan_id), Some([0xDD; 8]), "the tag kept");
+    rig.finish();
+}
+
+/// `network/adopt` whose NETWORK_UP never comes: an error, the stick's
+/// session restarts with its network held (taken down, no `networkInit`),
+/// nothing tagged; the retry brings it up and makes it the hub's.
+#[test]
+fn an_adopt_without_network_up_fails_and_may_be_retried() {
+    let mut c = ezsp_sim(true, 0xDD);
+    c.network_up_lost = true;
+    let opts = hub_ezsp::coord::EzspOptions { network_up_timeout: Duration::from_millis(500), ..Default::default() };
+    let rig = Rig::ezsp_start(c, Store::volatile(), opts);
+    let sim = rig.ezsp.clone().unwrap();
+    let (sid, rx) = session(&rig.app);
+    wait("held", || info(&rig.app, sid, &rx)["held"].is_object());
+    let r = call(&rig.app, sid, &rx, 1, json!({"type": "network/adopt", "confirm": "ADOPT"}));
+    assert_eq!(r["success"], false, "{r}");
+    assert_eq!(r["error"]["code"], "timeout", "{r}");
+    wait("held after the restart", || {
+        let i = info(&rig.app, sid, &rx);
+        i["held"].is_object() && i["session"] == "ready" && !sim.ncp(|n| n.network_up())
+    });
+    assert_eq!(network_inits(&sim), 1, "only the adopt's networkInit");
+    assert_eq!(rig.tag(), None, "nothing adopted");
+    assert!(network_held(&rig.app, sid, &rx).is_some());
+    sim.ncp(|n| n.config_mut().network_up_lost = false);
+    ok(&call(&rig.app, sid, &rx, 2, json!({"type": "network/adopt", "confirm": "ADOPT"})));
+    wait("owned", || info(&rig.app, sid, &rx)["ownership"] == "owned");
+    assert!(sim.ncp(|n| n.network_up()));
+    assert_eq!(rig.tag().map(|t| t.ext_pan_id), Some([0xDD; 8]));
+    assert!(network_held(&rig.app, sid, &rx).is_none());
+    rig.finish();
+}
+
+/// `network/adopt` whose ownership record cannot be saved (the store
+/// refuses writes): an error, the network taken down (the session
+/// restarts with it held), and held again after a hub restart; once the
+/// store writes again, the adopt works.
+#[test]
+fn an_adopt_whose_record_is_not_saved_fails_and_stays_held() {
+    let flash = SharedFlash::new();
+    let rig = Rig::ezsp_fresh(ezsp_sim(true, 0xDD), flash.store());
+    let sim = rig.ezsp.clone().unwrap();
+    let (sid, rx) = session(&rig.app);
+    wait("held", || info(&rig.app, sid, &rx)["held"].is_object());
+    flash.0.lock().unwrap().budget = Some(0);
+    let r = call(&rig.app, sid, &rx, 1, json!({"type": "network/adopt", "confirm": "ADOPT"}));
+    assert_eq!(r["success"], false, "{r}");
+    assert!(r["error"]["message"].as_str().is_some_and(|m| m.contains("not saved")), "{r}");
+    wait("held after the restart", || {
+        let i = info(&rig.app, sid, &rx);
+        i["held"].is_object() && i["session"] == "ready" && !sim.ncp(|n| n.network_up())
+    });
+    assert_eq!(network_inits(&sim), 1, "only the adopt's networkInit");
+    assert_eq!(rig.tag(), None);
+    flash.0.lock().unwrap().budget = None;
+    let stick = sim.ncp(|n| n.config().clone());
+    rig.finish();
+
+    let rig = Rig::ezsp_fresh(stick, flash.store());
+    let sim = rig.ezsp.clone().unwrap();
+    let (sid, rx) = session(&rig.app);
+    wait("held after a hub restart", || info(&rig.app, sid, &rx)["held"].is_object());
+    assert_eq!(network_inits(&sim), 0);
+    ok(&call(&rig.app, sid, &rx, 2, json!({"type": "network/adopt", "confirm": "ADOPT"})));
+    wait("owned", || info(&rig.app, sid, &rx)["ownership"] == "owned");
     rig.finish();
 }
 
@@ -1849,6 +1958,8 @@ fn a_restore_onto_a_held_stick_replaces_its_network() {
         let i = info(&rig.app, sid, &rx);
         i["ext_pan_id"] == "dddddddddddddddd" && i["ownership"] == "owned" && i.get("held").is_none()
     });
+    let sys = call(&rig.app, sid, &rx, 3, json!({"type": "hub/system"}));
+    assert!(ok(&sys)["ncp"].get("network_held").is_none() && ok(&sys)["ncp"].get("held_network").is_none(), "{sys}");
     let commands = sim.ncp(|n| n.commands().to_vec());
     let form = commands.iter().position(|c| *c == id::FORM_NETWORK).expect("formNetwork");
     assert!(!commands[..form].contains(&id::NETWORK_INIT), "the stick's network never brought up");

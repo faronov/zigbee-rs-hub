@@ -2278,13 +2278,17 @@ fn current_channel(net: &dyn NetworkAdmin) -> Option<u8> {
 }
 
 /// `f` replaces the NCP's network: meanwhile the records decide nothing
-/// on what the NCP reports, then the new network becomes theirs.
+/// on what the NCP reports, then the new network becomes theirs. Fails when
+/// its ownership could not be saved (the next session would not bring it
+/// up as the hub's).
 fn replace<T>(net: &dyn NetworkAdmin, records: &dyn Records, f: impl FnOnce() -> Result<T, ApiError>) -> Result<T, ApiError> {
     records.replacing();
     let r = f();
     let now = r.as_ref().ok().and_then(|_| net.status()).and_then(|s| Some((s.ownership, s.epoch?)));
-    records.replaced(now.as_ref().map(|(o, e)| (o, *e)));
-    r
+    let saved = records.replaced(now.as_ref().map(|(o, e)| (o, *e)));
+    let v = r?;
+    saved.map_err(|e| ApiError::new("failed", format!("the hub's ownership record of the network could not be saved: {e}")))?;
+    Ok(v)
 }
 
 /// Between two channels of the light scan: the radio back on the

@@ -72,6 +72,10 @@ impl hub_ezsp::coord::NetworkGate for NcpNvRecords {
     fn held(&self, stored: &StoredNetwork) {
         self.held_stored(&stored_of(stored));
     }
+
+    fn adopted(&self, network: &hub_coord::NetworkIdentity) -> Result<(), String> {
+        self.adopted_network(network).map_err(|e| e.to_string())
+    }
 }
 
 fn stored_of(s: &StoredNetwork) -> Stored {

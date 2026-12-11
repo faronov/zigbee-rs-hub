@@ -474,15 +474,19 @@ fn an_ncp_without_a_network_reports_none_and_forming_reports_it() {
     rig.finish();
 }
 
-/// A gate that holds the stored network unless the NCP is `owner`; the
-/// EUI-64s and stored networks it was asked with, and what it was told
-/// about the networks it held.
+/// A gate that holds the stored network unless the NCP is `owner` or the
+/// network one it saved as adopted (the NCP and the EPID, as the hub's tag
+/// names them); the EUI-64s and stored networks it was asked with, what it
+/// was told about the networks it held, and the adoptions it saved
+/// (`refuse_adopt`: none saved).
 #[derive(Debug, Default)]
 struct OwnerGate {
     owner: [u8; 8],
     asked: std::sync::Mutex<Vec<[u8; 8]>>,
     stored: std::sync::Mutex<Vec<StoredNetwork>>,
     held: std::sync::Mutex<Vec<StoredNetwork>>,
+    adopted: std::sync::Mutex<Vec<NetworkIdentity>>,
+    refuse_adopt: std::sync::atomic::AtomicBool,
 }
 
 impl OwnerGate {
@@ -498,7 +502,11 @@ impl NetworkGate for OwnerGate {
     fn may_init(&self, ncp_eui64: [u8; 8], stored: &StoredNetwork) -> Result<(), &'static str> {
         self.asked.lock().unwrap().push(ncp_eui64);
         self.stored.lock().unwrap().push(*stored);
-        if ncp_eui64 == self.owner {
+        let adopted = self.adopted.lock().unwrap().iter().any(|n| {
+            n.coordinator_ieee == ncp_eui64
+                && matches!(stored, StoredNetwork::Network(s) if s.ext_pan_id == n.ext_pan_id)
+        });
+        if ncp_eui64 == self.owner || adopted {
             Ok(())
         } else {
             Err("not the hub's")
@@ -507,6 +515,14 @@ impl NetworkGate for OwnerGate {
 
     fn held(&self, stored: &StoredNetwork) {
         self.held.lock().unwrap().push(*stored);
+    }
+
+    fn adopted(&self, network: &NetworkIdentity) -> Result<(), String> {
+        if self.refuse_adopt.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err("the store is full".into());
+        }
+        self.adopted.lock().unwrap().push(*network);
+        Ok(())
     }
 }
 
@@ -606,15 +622,17 @@ fn the_gate_learns_the_stored_network_in_every_ezsp_version() {
 }
 
 /// The operator adopts a held network (`bring_up_stored`): `networkInit`
-/// in the same session, the network reported up; the NCP's later sessions
-/// bring it up although the gate still holds it. Without a held network
-/// (or on a blank NCP) it is refused.
+/// in the same session, the network reported up once the gate saved its
+/// ownership (`NetworkGate::adopted`, before the report); the NCP's later
+/// sessions bring it up because the gate then owns it. Without a held
+/// network (or on a blank NCP) it is refused.
 #[test]
 fn the_operator_brings_a_held_network_up() {
     let cfg = SimConfig {
         network_formed: true,
         ..sim(9)
     };
+    let stick = cfg.effective_eui64().0;
     let gate = OwnerGate::owner([0xEE; 8]);
     let mut o = opts();
     o.network_gate = Some(gate.clone());
@@ -631,6 +649,14 @@ fn the_operator_brings_a_held_network_up() {
         "{:?}",
         st.ownership
     );
+    let saved: Vec<_> = gate
+        .adopted
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|n| (n.ext_pan_id, n.coordinator_ieee))
+        .collect();
+    assert_eq!(saved, [([0xDD; 8], stick)]);
     let e = rig.admin.bring_up_stored().unwrap_err();
     assert!(
         matches!(
@@ -642,7 +668,7 @@ fn the_operator_brings_a_held_network_up() {
         ),
         "{e:?}"
     );
-    // An NCP reset: up again although the gate still holds it.
+    // An NCP reset: up again, the gate owning it now.
     rig.sim.ncp(|n| n.spontaneous_reset(ResetCode::WATCHDOG));
     rig.next_up();
     assert!(rig.sim.ncp(|n| n.network_up()), "adopted: brought up");
@@ -662,6 +688,92 @@ fn the_operator_brings_a_held_network_up() {
     assert_eq!(rig.coord().status().ownership, NetworkOwnership::Unknown);
     assert!(rig.admin.bring_up_stored().is_err());
     rig.finish();
+}
+
+fn network_inits(rig: &Rig) -> usize {
+    rig.commands()
+        .iter()
+        .filter(|c| **c == id::NETWORK_INIT)
+        .count()
+}
+
+/// Nothing in the worker outlives an adoption: once the stick stores
+/// another network (another tool formed one on it), its next session asks
+/// the gate, which holds it; it never comes up.
+#[test]
+fn an_adopted_stick_that_stores_another_network_is_held_again() {
+    let cfg = SimConfig {
+        network_formed: true,
+        ..sim(13)
+    };
+    let gate = OwnerGate::owner([0xEE; 8]);
+    let mut o = opts();
+    o.network_gate = Some(gate.clone());
+    let mut rig = Rig::with(cfg, o, Faults::none(), EVENT_SLOTS);
+    rig.next_up();
+    rig.admin.bring_up_stored().unwrap();
+    assert!(rig.sim.ncp(|n| n.network_up()));
+    rig.sim.ncp(|n| {
+        n.config_mut().network.extended_pan_id = [0xAB; 8];
+        n.config_mut().network.pan_id = 0x2B3C;
+        n.spontaneous_reset(ResetCode::WATCHDOG);
+    });
+    rig.next_up();
+    assert!(!rig.sim.ncp(|n| n.network_up()), "another network: held");
+    assert_eq!(network_inits(&rig), 1, "only the adopt's networkInit");
+    let st = rig.coord().status();
+    assert_eq!(
+        (st.network_state, st.ownership),
+        (NetState::None, NetworkOwnership::Unknown)
+    );
+    assert!(matches!(
+        gate.held.lock().unwrap().last(),
+        Some(StoredNetwork::Network(n)) if n.ext_pan_id == [0xAB; 8] && n.pan_id == 0x2B3C
+    ));
+    rig.finish();
+}
+
+/// An adopt that fails once `networkInit` went out (no NETWORK_UP, the
+/// ownership not saved) answers an error and ends the session: the NCP's
+/// reset takes the network down, the next session asks the gate, which
+/// holds it (no `networkInit`); the operator's retry works.
+#[test]
+fn a_failed_adoption_stays_held_and_may_be_retried() {
+    for lost_up in [true, false] {
+        let cfg = SimConfig {
+            network_formed: true,
+            network_up_lost: lost_up,
+            ..sim(13)
+        };
+        let gate = OwnerGate::owner([0xEE; 8]);
+        gate.refuse_adopt
+            .store(!lost_up, std::sync::atomic::Ordering::SeqCst);
+        let mut o = opts();
+        o.network_gate = Some(gate.clone());
+        let mut rig = Rig::with(cfg, o, Faults::none(), EVENT_SLOTS);
+        let epoch = rig.next_up();
+        let e = rig.admin.bring_up_stored().unwrap_err();
+        if lost_up {
+            assert_eq!(e.meaning(), &CoordError::Timeout, "{e:?}");
+        } else {
+            assert!(e.to_string().contains("not saved"), "{e}");
+        }
+        assert_ne!(rig.next_up(), epoch, "a new session");
+        assert!(!rig.sim.ncp(|n| n.network_up()), "taken down: {lost_up}");
+        assert_eq!(network_inits(&rig), 1, "held again: {lost_up}");
+        assert_eq!(gate.held.lock().unwrap().len(), 2);
+        assert!(gate.adopted.lock().unwrap().is_empty());
+        assert_eq!(rig.coord().status().network_state, NetState::None);
+
+        rig.sim.ncp(|n| n.config_mut().network_up_lost = false);
+        gate.refuse_adopt
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        rig.admin.bring_up_stored().unwrap();
+        assert!(rig.sim.ncp(|n| n.network_up()));
+        assert_eq!(rig.coord().status().network_state, NetState::Up);
+        assert_eq!(gate.adopted.lock().unwrap().len(), 1);
+        rig.finish();
+    }
 }
 
 #[test]

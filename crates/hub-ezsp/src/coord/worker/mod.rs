@@ -510,10 +510,6 @@ struct Worker<T: Transport, C: Clock> {
     /// it up, also not the session after a restore's IEEE reset (a
     /// `leaveNetwork` of a network that is not up clears nothing).
     stored_held: bool,
-    /// The NCP (EUI-64) whose held network the operator brought up
-    /// ([`Self::bring_up_stored`]): its later sessions bring it up without
-    /// asking the gate again.
-    adopted: Option<[u8; 8]>,
     /// The frame counters of the network [`Self::leave_reset`] left, until
     /// a network is formed or restored: a restore right after the leave
     /// (hub-app leaves first) starts above them.
@@ -651,7 +647,6 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             refresh_pending: false,
             restoring: None,
             stored_held: false,
-            adopted: None,
             left: None,
             stats: Stats::default(),
             times: SessionTimes::default(),
@@ -1656,8 +1651,6 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 self.eui64 = self.host.get_eui64()?;
                 let mut stored = self.read_stored_network()?;
                 match gate.may_init(self.eui64.0, &stored) {
-                    // The operator adopted this NCP's network in this run.
-                    Err(_) if self.adopted == Some(self.eui64.0) => None,
                     Err(why) => {
                         if let StoredNetwork::Network(n) = &mut stored {
                             n.children = self.stored_children()?;
@@ -1863,17 +1856,21 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             return;
         }
         match self.after_network_up() {
-            Ok(()) => {
-                self.caps = Some(Arc::new(capabilities(&self.config, self.max_payload)));
-                self.publish();
-                let o = self.ownership.clone();
-                self.emit(CoordEvent::Ownership(Box::new(o)));
-            }
+            Ok(()) => self.report_network(),
             Err(e) => {
                 warn!("ezsp: reading the network: {e}");
                 self.link_error(&e);
             }
         }
+    }
+
+    /// The network read ([`Self::after_network_up`]) published, its
+    /// ownership reported.
+    fn report_network(&mut self) {
+        self.caps = Some(Arc::new(capabilities(&self.config, self.max_payload)));
+        self.publish();
+        let o = self.ownership.clone();
+        self.emit(CoordEvent::Ownership(Box::new(o)));
     }
 
     /// The session is ready: ownership, `Up`, the network state, then the

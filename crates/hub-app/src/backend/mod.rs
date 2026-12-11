@@ -135,8 +135,11 @@ pub trait Records: KvStore {
 
     /// The replacement is over; `now` is what the backend reports then
     /// (`None`: it failed). The NCP's new network becomes the records'.
-    fn replaced(&self, now: Report<'_>) {
+    /// `Err`: its ownership could not be saved (the operator's request
+    /// fails: the next session may not bring the network up).
+    fn replaced(&self, now: Report<'_>) -> io::Result<()> {
         let _ = now;
+        Ok(())
     }
 
     /// The operator set the TX power (`network/set_tx_power`): backends

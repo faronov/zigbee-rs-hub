@@ -453,12 +453,24 @@ Network card explains them):
 - `network/adopt` (`confirm` `"ADOPT"`): the legitimate migration (a
   stick moved from another coordinator, which must not run the network
   any more). `networkInit` in the same session
-  (`NetworkAdmin::bring_up_stored`), then the records take the network as
-  a form's (`replacing`/`replaced`: the tag rewritten with the stick as
-  coordinator; records of unknown origin or another backend's become the
-  hub's), the NCP's devices are imported as for any network the hub owns.
-  The worker remembers the adopted NCP for its later sessions; the tag
-  lets the next starts bring it up.
+  (`NetworkAdmin::bring_up_stored`); once NETWORK_UP came and the network
+  is read, and before it is reported, the gate saves its ownership
+  (`NetworkGate::adopted`: the tag rewritten with the stick as coordinator
+  and the adopted EPID; records of unknown origin or another backend's
+  become the hub's), then the records take the network as a form's
+  (`replacing`/`replaced`), the NCP's devices are imported as for any
+  network the hub owns. Nothing in the worker remembers the adoption:
+  later sessions (an NCP reset, a hub restart) ask the records as always,
+  and the tag brings the adopted network up; another network stored on
+  the stick later (another EPID) is held as any other. An adopt that
+  fails answers an error and leaves the network held: a refused
+  `networkInit` changes nothing; no answer, no NETWORK_UP, the network
+  not readable or its tag not saved end the session (the NCP's reset
+  takes down whatever came up), and the next session, asking the records,
+  holds it again (no `networkInit`); the operator may adopt again. A tag
+  that `replaced` cannot write fails the operator's request too
+  (`network/adopt`, `reset`, `form`, `restore`), instead of a success the
+  next start would not honour.
 - `network/reset` (`confirm` `"RESET"`): leaves (`leaveNetwork` of a
   network that is not up clears nothing) and forms a new network over it.
   The held network is not backed up (it is not the hub's; reading its keys
@@ -485,12 +497,17 @@ NCP) brings it up and writes the stick into the tag. Host tests:
 `hub-ezsp` `the_gate_learns_the_stored_network_in_every_ezsp_version`
 (EZSP 8, 9, 12, 13, 14, 16, 18), `the_node_data_token_says_which_network_is_stored`,
 `the_operator_brings_a_held_network_up`,
+`an_adopted_stick_that_stores_another_network_is_held_again`,
+`a_failed_adoption_stays_held_and_may_be_retried`,
 `a_held_stored_network_is_never_brought_up_and_waits_for_the_operator`,
 `a_restore_onto_a_held_stick_never_brings_its_stored_network_up`;
 `hub-app` `only_the_hubs_own_stored_network_is_brought_up`,
 `a_tag_without_the_stick_matches_the_stored_network`,
 `a_stick_with_a_foreign_network_stays_down_until_the_operator_decides`,
 `network_adopt_takes_a_held_sticks_network`,
+`an_adopted_stick_that_stores_another_network_stays_held`,
+`an_adopt_without_network_up_fails_and_may_be_retried`,
+`an_adopt_whose_record_is_not_saved_fails_and_stays_held`,
 `a_restore_onto_a_held_stick_replaces_its_network`,
 `an_older_tag_brings_its_own_network_up_and_learns_the_stick`.
 

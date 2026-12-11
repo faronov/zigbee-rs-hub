@@ -345,6 +345,22 @@ impl NcpNvRecords {
         r
     }
 
+    /// The operator adopted the network the backend's session held
+    /// (`network/adopt`; EZSP: in the backend's job, once the network is up
+    /// and before it is reported): the tag names it, this NCP its
+    /// coordinator, so that later sessions bring it up
+    /// ([`Self::may_bring_up`]), and the records are the hub's.
+    /// [`Records::replaced`] then confirms them. `Err`: nothing saved, the
+    /// adopt fails and the network stays held.
+    pub fn adopted_network(&self, network: &NetworkIdentity) -> io::Result<()> {
+        let mut store = self.store();
+        self.put_tag(&mut store, Some(*network))?;
+        let mut st = self.state();
+        st.registry = RegistryState::Owned;
+        st.hold = false;
+        Ok(())
+    }
+
     /// What was read about the network a session held after the decision
     /// ([`Self::may_bring_up`]): its children.
     pub fn held_stored(&self, stored: &Stored) {
@@ -427,13 +443,14 @@ impl NcpNvRecords {
     }
 
     /// The NCP runs `network`: the records' state against the tag (`force`:
-    /// the operator made it, it becomes the records' network).
-    fn decide(&self, store: &mut Store, st: &mut State, network: NetworkIdentity, epoch: Option<u32>, force: bool) {
+    /// the operator made it, it becomes the records' network). `Err`: the
+    /// tag could not be written (traffic closed).
+    fn decide(&self, store: &mut Store, st: &mut State, network: NetworkIdentity, epoch: Option<u32>, force: bool) -> io::Result<()> {
         st.observed = Some(network);
         st.epoch = epoch;
         if st.hold && !force {
             self.close_traffic();
-            return;
+            return Ok(());
         }
         let tag = store.kv_get(OWNER_KEY);
         let state = match tag {
@@ -454,6 +471,7 @@ impl NcpNvRecords {
                 Err(e) => {
                     warn!("hub: writing the ownership tag: {e}");
                     self.close_traffic();
+                    return Err(e);
                 }
             },
             foreign @ RegistryState::Foreign { backend, why } => {
@@ -465,6 +483,7 @@ impl NcpNvRecords {
             }
             RegistryState::Untagged | RegistryState::Unverified => self.close_traffic(),
         }
+        Ok(())
     }
 }
 
@@ -570,7 +589,8 @@ impl Records for NcpNvRecords {
         }
         match report {
             Some((NetworkOwnership::Observed(n) | NetworkOwnership::Owned(n), e)) if !st.replacing => {
-                self.decide(&mut store, &mut st, *n, Some(e), false)
+                // Logged; the next report tries again.
+                let _ = self.decide(&mut store, &mut st, *n, Some(e), false);
             }
             Some((NetworkOwnership::Observed(n) | NetworkOwnership::Owned(n), e)) => {
                 (st.observed, st.epoch) = (Some(*n), Some(e));
@@ -664,7 +684,7 @@ impl Records for NcpNvRecords {
         Some(epid)
     }
 
-    fn replaced(&self, now: Report<'_>) {
+    fn replaced(&self, now: Report<'_>) -> io::Result<()> {
         let mut store = self.store();
         let mut st = self.state();
         st.replacing = false;
@@ -673,13 +693,17 @@ impl Records for NcpNvRecords {
                 st.held = None;
                 self.decide(&mut store, &mut st, *n, Some(e), true)
             }
-            Some((NetworkOwnership::NoNetwork, e)) => (st.observed, st.epoch) = (None, Some(e)),
+            Some((NetworkOwnership::NoNetwork, e)) => {
+                (st.observed, st.epoch) = (None, Some(e));
+                Ok(())
+            }
             // Failed: what the NCP reported meanwhile decides as usual.
             _ => {
                 if let Some(n) = st.observed {
                     let e = st.epoch;
-                    self.decide(&mut store, &mut st, n, e, false);
+                    let _ = self.decide(&mut store, &mut st, n, e, false);
                 }
+                Ok(())
             }
         }
     }
@@ -1023,7 +1047,7 @@ mod tests {
         see(&r, observed(id(4, Some(1))));
         assert_eq!((r.registry(), r.verified(), tag(&r)), (RegistryState::Unverified, false, None));
         r.replacing();
-        r.replaced(None);
+        r.replaced(None).unwrap();
         assert_eq!((r.registry(), r.verified()), (RegistryState::Unverified, false), "a failed replacement decides nothing");
         assert_eq!(r.adopt(now(&observed(id(4, Some(1))))).unwrap(), RegistryState::Owned);
         assert!(r.verified());
@@ -1038,7 +1062,7 @@ mod tests {
         // A network formed over them takes them, as with ZRHP.
         let r = fresh();
         r.replacing();
-        r.replaced(now(&observed(id(6, Some(3)))));
+        r.replaced(now(&observed(id(6, Some(3))))).unwrap();
         assert_eq!((r.registry(), r.verified()), (RegistryState::Owned, true));
         assert!(kv::with(&r, |s| s.get("auto/r1").is_some()));
     }
@@ -1060,7 +1084,7 @@ mod tests {
         assert_eq!(r.forming(Some([7; 8])), Some([7; 8]), "the operator's EPID is kept");
         let epid = [7; 8];
         // The form job timed out.
-        r.replaced(None);
+        r.replaced(None).unwrap();
         let new = NetworkIdentity { ext_pan_id: epid, ..id(0, Some(9)) };
         // The network comes up later.
         see(&r, observed(new));
@@ -1203,7 +1227,7 @@ mod tests {
         r.observe(None);
         r.replacing();
         assert!(!r.deciding(), "the operator replaces the network");
-        r.replaced(None);
+        r.replaced(None).unwrap();
         see(&r, observed(id(5, Some(1))));
         assert_eq!(r.registry().as_str(), "foreign");
         r.observe(None);
@@ -1227,13 +1251,13 @@ mod tests {
         see(&r, observed(id(6, Some(3))));
         assert_eq!(r.registry(), RegistryState::Owned, "undecided while replacing");
         assert!(!r.verified());
-        r.replaced(now(&observed(id(6, Some(3)))));
+        r.replaced(now(&observed(id(6, Some(3))))).unwrap();
         assert_eq!((r.registry(), r.verified()), (RegistryState::Owned, true));
         assert_eq!(tag(&r).unwrap().identity, Some(id(6, Some(3))));
         // A failed replacement: the reports decide as usual.
         r.replacing();
         see(&r, observed(id(7, Some(3))));
-        r.replaced(None);
+        r.replaced(None).unwrap();
         assert_eq!(r.registry().as_str(), "foreign");
     }
 }

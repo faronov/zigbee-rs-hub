@@ -85,6 +85,9 @@ pub struct SimConfig {
     /// `networkInit` fails with ERR_FATAL (`SL_STATUS_FAIL` from EZSP 14)
     /// whether or not a network is stored.
     pub network_init_fails: bool,
+    /// `networkInit` of a stored network succeeds and the network comes
+    /// up, but its NETWORK_UP never reaches the host.
+    pub network_up_lost: bool,
     pub eui64: Eui64,
     pub node_id: NodeId,
     pub node_type: NodeType,
@@ -200,6 +203,7 @@ impl Default for SimConfig {
             boot_ms: 0,
             network_formed: true,
             network_init_fails: false,
+            network_up_lost: false,
             eui64: Eui64::from_u64(0x00_0B_57_FF_FE_12_34_56),
             node_id: 0x0000,
             node_type: NodeType::COORDINATOR,
@@ -988,9 +992,11 @@ impl SimNcp {
                 } else if self.cfg.network_formed {
                     self.network_up = true;
                     self.init_frame_counters();
-                    callbacks.push(Callback::StackStatus {
-                        status: Self::st(v, Ember, K::NetworkUp),
-                    });
+                    if !self.cfg.network_up_lost {
+                        callbacks.push(Callback::StackStatus {
+                            status: Self::st(v, Ember, K::NetworkUp),
+                        });
+                    }
                     Response::NetworkInit { status: ok_ember }
                 } else {
                     Response::NetworkInit {

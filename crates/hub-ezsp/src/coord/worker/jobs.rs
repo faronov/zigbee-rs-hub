@@ -314,31 +314,66 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     /// The operator adopts the network the session held
     /// ([`super::super::NetworkGate`]): `networkInit` now, in this session
     /// (the endpoints are registered already), then what a session does
-    /// with a network up; its ownership reported. The NCP's later sessions
-    /// bring it up without asking the gate ([`Worker::adopted`]).
+    /// with a network up; the gate saves its ownership
+    /// ([`NetworkGate::adopted`](super::super::NetworkGate::adopted))
+    /// before it is reported. Nothing here outlives the session: later
+    /// sessions bring it up because the gate, asked as always, then owns
+    /// it.
+    ///
+    /// Held until it succeeds: a refused `networkInit` changes nothing; any
+    /// other failure once `networkInit` went out (no answer, no NETWORK_UP,
+    /// the network unreadable, its ownership not saved) ends the session,
+    /// so that the NCP's reset takes down whatever came up and the next
+    /// session asks the gate again (which holds it unless the ownership was
+    /// saved). The operator may adopt again then.
     pub(super) fn bring_up_stored(&mut self) -> Result<(), CoordError> {
         if !self.stored_held || self.net != NetState::None {
             return Err(invalid_state("no stored network is held"));
         }
-        let init = self
-            .host
-            .network_init(NetworkInitBitmask::NO_OPTIONS)
-            .map_err(|e| self.admin_error(e))?;
+        let init = match self.host.network_init(NetworkInitBitmask::NO_OPTIONS) {
+            Ok(s) => s,
+            Err(e) => {
+                let e = self.admin_error(e);
+                return Err(self.not_adopted(e));
+            }
+        };
         if !init.is_success() {
             return Err(ezsp_error(id::NETWORK_INIT, init));
         }
-        self.stored_held = false;
-        self.adopted = Some(self.eui64.0);
         self.net = NetState::FormedDown;
         let deadline = self.now() + self.opts.network_up_timeout.as_millis() as u64;
         if !self.wait(deadline, |w| w.net == NetState::Up) {
-            return Err(CoordError::described(
-                CoordError::Timeout,
-                "networkInit: no NETWORK_UP",
-            ));
+            let e = if self.lost {
+                CoordError::LinkDown
+            } else {
+                CoordError::described(CoordError::Timeout, "networkInit: no NETWORK_UP")
+            };
+            return Err(self.not_adopted(e));
         }
-        self.refresh_network();
+        self.refresh_pending = false;
+        if let Err(e) = self.after_network_up() {
+            let e = self.admin_error(e);
+            return Err(self.not_adopted(e));
+        }
+        if let (Some(gate), NetworkOwnership::Observed(n)) =
+            (self.opts.network_gate.clone(), &self.ownership)
+            && let Err(why) = gate.adopted(n)
+        {
+            let e =
+                CoordError::Other(format!("the network's ownership was not saved: {why}").into());
+            return Err(self.not_adopted(e));
+        }
+        self.stored_held = false;
+        self.report_network();
         Ok(())
+    }
+
+    /// An adopt that failed after `networkInit` went out: the session ends
+    /// (the NCP's reset takes its network down); still held.
+    fn not_adopted(&mut self, e: CoordError) -> CoordError {
+        warn!("ezsp: adopting the stored network failed ({e}); the session restarts with it held");
+        self.lost = true;
+        e
     }
 
     /// Leaves the network; the NCP clears it from its NVM. The multicast
