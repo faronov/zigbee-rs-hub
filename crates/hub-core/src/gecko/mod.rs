@@ -2,8 +2,8 @@
 //! drives it to replace an EFR32 NCP's application (the SONOFF Dongle-M's
 //! EFR32MG24, the eWeLink ZB-GW03's EFR32MG21): image validation ([`gbl`]),
 //! the XMODEM-CRC transfer ([`xmodem`]), a file streamed in two passes
-//! without a store on the hub ([`stream`]) and the bootloader's menu around
-//! it (this module). Portable
+//! without a store on the hub ([`stream`]), the images the web UI installs
+//! online ([`pinned`]) and the bootloader's menu around it (this module). Portable
 //! and `no_std`: the firmware supplies the UART as a [`Port`]; the tests
 //! drive a simulated bootloader.
 //!
@@ -27,6 +27,7 @@
 //! application properties, no signature), jumps into what is there.
 
 pub mod gbl;
+pub mod pinned;
 pub mod stream;
 pub mod xmodem;
 

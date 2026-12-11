@@ -80,8 +80,10 @@ device list (in the EEPROM): devices then show up as they talk, or pair
 them again.
 
 The hub can flash the radio from its own web UI too, once installed:
-[the radio's firmware from the hub](#the-radios-firmware-from-the-hub).
-That is also the way when Tasmota is already gone.
+[the radio's firmware from the hub](#the-radios-firmware-from-the-hub),
+with the file from your computer or
+[online](#online-install-the-pinned-image), without looking for the
+file. That is also the way when Tasmota is already gone.
 
 ## The radio's firmware from the hub
 
@@ -143,6 +145,56 @@ of a ZB-GW03 V1.2 has Gecko bootloader 1.3.x and takes only Tasmota's
 `ncp-uart-sw_6.7.8_115200.ota`. A V1.4 has 1.9.x and takes CoolKit's
 `ncp-uart-sw-7.4.5.0_115200.ota`. The hub's message names the radio's
 bootloader version and the image to use.
+
+### Online install: the pinned image
+
+**Untested on hardware**, as the upload above.
+
+Settings › **Zigbee radio firmware** shows the firmware the radio runs
+(`Running`, from the radio's EZSP version answer; `unknown` while the
+radio does not answer the hub) and the image the hub recommends. When
+they differ, it says **Available online** and offers **Install**.
+
+The ZB-GW03's SM-011 comes in two revisions whose Gecko bootloaders take
+images signed with different keys:
+
+| Board | Gecko bootloader | Takes | Pinned image |
+|---|---|---|---|
+| V1.4 | 1.9.x | CoolKit's builds (xsp1989/zigbeeFirmware) | `ncp-uart-sw-7.4.5.0_115200.ota`, EmberZNet 7.4.5.0 (EZSP 13), from [xsp1989/zigbeeFirmware](https://github.com/xsp1989/zigbeeFirmware/tree/f0cac398c30dacc60277a761ea1cba9089d78e11/firmware/ZigbeeBridge_SM-011-signed/EZSP) at commit `f0cac398c30d`; 235 580 B, SHA-256 `4b0f74cd01c61c9c402a0c14bfc490dbc7101615258d63a5027a636ebc697848` |
+| V1.2 | 1.3.x (SONOFF ZBBridge's key) | Tasmota's 6.7.x only; CoolKit's images fail with `GBL: key error` (0x50) at the first block | `ncp-uart-sw_6.7.8_115200.ota`, EmberZNet 6.7.8 (EZSP 8), from [arendst/Tasmota](https://github.com/arendst/Tasmota/tree/f607152aa17cd5aa2e472b35239edc160b6474da/tools/fw_SonoffZigbeeBridge_ezsp) at commit `f607152aa17c`; 190 756 B, SHA-256 `b665638e4b0850b1bf3ff51b2edfeabefeae1040911904a2438253e875611b41` |
+
+Both files come through `raw.githubusercontent.com`. The hub learns the
+bootloader's version when an update enters the bootloader (its menu
+prints it). It keeps that version in the update record (`ncp/update/status`
+`update.bootloader`; the console's `ncp update`):
+
+- **Version unknown** (no update yet): the page offers CoolKit's 7.4.5.0
+  and says it needs a V1.4 (Gecko bootloader 1.9.x). On a V1.2 the
+  bootloader refuses it at the first block, and it now knows the version.
+- **1.9.x (V1.4)**: CoolKit's 7.4.5.0.
+- **1.3.x (V1.2)**: the page says that this bootloader does not take
+  CoolKit's image, and it offers Tasmota's 6.7.8 as the V1.2's
+  **repair image** (for example for a radio left in its bootloader). It
+  is not an upgrade: the hub runs on EmberZNet 6.7.8 (EZSP 8) only if its
+  EZSP backend speaks EZSP 8 ([ezsp-backend.md](ezsp-backend.md)). The
+  hub also refuses an online install whose image a known bootloader does
+  not take (`ncp/update/begin` with `online`: `unsupported`).
+
+1. Your browser downloads the file once and keeps it in memory. The hub
+   itself has no TLS and no room for the file. The URL names a commit,
+   not a branch, so the bytes cannot change behind the pin.
+2. The page runs the same two passes as an upload. In the first pass the
+   hub also computes the file's SHA-256 and takes the file only if its
+   length and SHA-256 are the ones compiled into the hub
+   (`hub_core::gecko::pinned`; `ncp/update/begin` with `online`). Any
+   other bytes are refused before the radio is touched.
+3. The second pass writes the file from the same copy in memory. Each
+   block must equal the checked one, as for an upload.
+
+Progress shows as for an upload: `downloading`, `checking` with a
+percentage, then the job's phases and the write's percentage. Uploading
+a file of your own still works as before, whatever the bootloader. When
+that file is a pinned one, the check names it (`known`).
 
 ## Board profile
 

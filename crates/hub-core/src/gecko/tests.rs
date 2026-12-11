@@ -1329,3 +1329,98 @@ fn a_sealed_image_streams_into_the_bootloader_block_by_block() {
     assert_eq!(bl.image, padded(&image));
     run(&mut bl).unwrap();
 }
+
+fn unhex(s: &str) -> [u8; 32] {
+    let mut d = [0u8; 32];
+    for (i, b) in d.iter_mut().enumerate() {
+        *b = u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap();
+    }
+    d
+}
+
+/// The allow-list: each entry for a board that exists, at a commit of a
+/// CORS-open host, its digest well-formed; an install is taken only with
+/// the pinned length and SHA-256, and only for the board's own images.
+#[test]
+fn pinned_images_are_taken_only_as_pinned() {
+    use super::pinned::{self, PinError};
+    for p in pinned::PINNED {
+        assert!(crate::profile::by_id(p.board).is_some(), "{}: board {}", p.id, p.board);
+        let commit = p.url.strip_prefix("https://raw.githubusercontent.com/").unwrap_or_else(|| panic!("{}", p.url)).split('/').nth(2);
+        assert!(commit.is_some_and(|c| c.len() == 40 && c.bytes().all(|b| b.is_ascii_hexdigit())), "{}: not at a commit", p.url);
+        assert!(p.sha256.len() == 64 && p.sha256.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')), "{}", p.id);
+        assert!(p.size <= p.policy.max_file, "{}", p.id);
+        assert_eq!(pinned::find(p.board, p.id), Ok(p));
+
+        let mut d = unhex(p.sha256);
+        assert_eq!(p.check(p.size, &d), Ok(()));
+        assert_eq!(pinned::by_digest(p.board, &d), Some(p));
+        assert_eq!(p.check(p.size + 1, &d), Err(PinError::Size { got: p.size + 1, pinned: p.size }));
+        d[31] ^= 1;
+        assert_eq!(p.check(p.size, &d), Err(PinError::Digest));
+        assert_eq!(pinned::by_digest(p.board, &d), None);
+        assert_eq!(pinned::find("thread-br", p.id), Err(PinError::Unknown));
+    }
+    let gw03 = pinned::find("eachen-zb-gw03", "sm011-ezsp-7.4.5.0").unwrap();
+    assert!(gw03.policy.sealed);
+    assert_eq!(gw03.file(), "ncp-uart-sw-7.4.5.0_115200.ota");
+    assert_eq!(pinned::find("eachen-zb-gw03", "donglem-ezsp-7.4.5"), Err(PinError::Unknown));
+    assert_eq!(pinned::find("dongle-m", "nope"), Err(PinError::Unknown));
+    assert_eq!(pinned::for_board("slzb-06mg24").count(), 0);
+}
+
+/// The ZB-GW03's two radio revisions: V1.2's Gecko bootloader 1.3.x takes
+/// only Tasmota's 6.7.8, V1.4's 1.9.x only CoolKit's 7.4.5; an unknown
+/// version leaves both possible, a known one refuses the other's image.
+#[test]
+fn pinned_images_follow_the_radios_bootloader() {
+    use super::pinned::{self, ANY, PinError};
+    let coolkit = pinned::find("eachen-zb-gw03", "sm011-ezsp-7.4.5.0").unwrap();
+    let tasmota = pinned::find("eachen-zb-gw03", "sm011-tasmota-6.7.8").unwrap();
+    let v12 = pinned::parse_version("1.3.1");
+    let v14 = pinned::parse_version("1.9.2");
+    assert_eq!(v12, Some((1, 3, 1)));
+    for bad in ["", "1.3", "1.3.1.0", "1.x.1", "1.300.1"] {
+        assert_eq!(pinned::parse_version(bad), None, "{bad}");
+    }
+    assert_eq!([coolkit.fits(None), coolkit.fits(v12), coolkit.fits(v14)], [None, Some(false), Some(true)]);
+    assert_eq!([tasmota.fits(None), tasmota.fits(v12), tasmota.fits(v14)], [None, Some(true), Some(false)]);
+    assert_eq!(coolkit.fits(Some((2, 0, 0))), Some(true));
+    assert_eq!(coolkit.check_bootloader(v12), Err(PinError::Bootloader { needs: coolkit.needs }));
+    assert_eq!(coolkit.check_bootloader(None), Ok(()));
+    assert_eq!(tasmota.check_bootloader(v12), Ok(()));
+    // The first entry is the one offered while the version is unknown.
+    assert_eq!(pinned::for_board("eachen-zb-gw03").next(), Some(coolkit));
+    let dongle = pinned::find("dongle-m", "donglem-ezsp-7.4.5").unwrap();
+    assert_eq!((dongle.bootloader, dongle.fits(None), dongle.fits(v12)), (ANY, Some(true), Some(true)));
+    for p in pinned::PINNED {
+        assert_eq!(p.bootloader == ANY, p.needs.is_empty(), "{}", p.id);
+    }
+}
+
+/// The pinned files themselves, kept out of the repository (no licence to
+/// copy them): length, SHA-256 and the board's validator, then uploaded to
+/// the simulated bootloader. Download each entry's URL into a directory,
+/// files named as the URL's last part:
+/// `HUB_PINNED_DIR=dir cargo test -p hub-core -- --ignored pinned_files --nocapture`.
+#[test]
+#[ignore]
+fn pinned_files() {
+    use sha2::{Digest, Sha256};
+    let Ok(dir) = std::env::var("HUB_PINNED_DIR") else {
+        return;
+    };
+    for p in super::pinned::PINNED {
+        let path = std::format!("{dir}/{}", p.file());
+        let g = std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+        let d: [u8; 32] = Sha256::digest(&g).into();
+        p.check(g.len() as u32, &d).unwrap_or_else(|e| panic!("{path}: {e}"));
+        let info = parse(&g, p.policy).unwrap_or_else(|e| panic!("{path}: {e}"));
+        assert_eq!(info.encrypted, p.policy.sealed, "{path}");
+        let mut bl = SimBl::new(Faults::default());
+        bl.policy = p.policy;
+        flash(&mut bl, &g[..info.gbl_len as usize]).unwrap();
+        assert!(bl.verified, "{path}");
+        std::println!("{path}: {} B, {:?}, sealed {}", g.len(), info.kind(), info.encrypted);
+    }
+}

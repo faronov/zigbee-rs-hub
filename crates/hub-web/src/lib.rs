@@ -470,15 +470,19 @@ mod tests {
     /// factory is the updater) its ota_0 app and no bootloader; an app file
     /// stays as it is; a table without an app is refused. The NCP firmware
     /// line names its protocol by backend (none for Z-Stack, whose MT
-    /// version is in its text).
+    /// version is in its text). The pinned radio image's version is matched
+    /// in the running firmware's text; the image offered is the first the
+    /// radio's bootloader takes.
     #[test]
     fn merged_images_and_ncp_protocols() {
         let page = include_str!("../web/index.html");
         let a = page.find("function unmerge(u){").expect("unmerge()");
         let unmerge = &page[a..a + page[a..].find("\nasync function gnUp").expect("its end")];
         let ncp = page.lines().find(|l| l.starts_with("const ncpFw=")).expect("ncpFw");
+        let same = page.lines().find(|l| l.starts_with("const gnSame=")).expect("gnSame");
+        let pick = page.lines().find(|l| l.starts_with("const gnPick=")).expect("gnPick");
         let js = format!(
-            "{unmerge}\n{ncp}\n{}",
+            "{unmerge}\n{ncp}\n{same}\n{pick}\n{}",
             r#"
 const eq=(a,b)=>{a=JSON.stringify(a);b=JSON.stringify(b);if(a!==b)throw new Error(a+" != "+b)};
 // An ESP image at o: n segments of the given lengths, the hash appended or not; its length.
@@ -501,6 +505,12 @@ eq(ncpFw({fw:"zigbee-rs NCP 0.1.7",protocol:"2.7",backend:"zrhp"}),"zigbee-rs NC
 eq(ncpFw({fw:"EmberZNet 7.4.4",protocol:"13.0",backend:"ezsp"}),"EmberZNet 7.4.4 · EZSP 13");
 eq(ncpFw({fw:"Z-Stack 3.x.0 20250321 (MT 2.7.1, transport 2)",protocol:"2.7",backend:"znp"}),"Z-Stack 3.x.0 20250321 (MT 2.7.1, transport 2)");
 eq(ncpFw({fw:"x",protocol:"2.7"}),"x");
+// The pinned radio image's version against the running firmware's text (network/info ncp.fw).
+eq([gnSame("EmberZNet 7.4.5.0 build 397","7.4.5.0"),gnSame("EmberZNet 7.4.5.0 build 397","7.4.5"),gnSame("EmberZNet 7.4.3.0 build 1","7.4.5.0"),
+ gnSame("EmberZNet 7.4.50.0 build 1","7.4.5"),gnSame("","7.4.5"),gnSame("zigbee-rs NCP 0.1.7","7.4.5")],[true,true,false,false,false,false]);
+// The entry the radio's bootloader takes (ZB-GW03: CoolKit's for V1.4, Tasmota's for V1.2, CoolKit's while unknown).
+const a={id:"coolkit"},b={id:"tasmota"},pick=(fa,fb)=>gnPick([{...a,fits:fa},{...b,fits:fb}]).map(e=>e&&e.id);
+eq([pick(null,null),pick(true,false),pick(false,true),pick(false,false),gnPick([])],[["coolkit",false],["coolkit",false],["tasmota","coolkit"],[null,"coolkit"],[null,void 0]]);
 "#
         );
         assert!(node(&js, ""), "merged images and the NCP firmware line");
