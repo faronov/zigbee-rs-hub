@@ -121,7 +121,7 @@ Layouts that change between 8 and 13, from `command-functions.h`,
 
 | Frame | EZSP 8 | 9 | 10–11 | 12 | 13 |
 |---|---|---|---|---|---|
-| keys | `getKey`, `getKeyTableEntry`, `setKeyTableEntry`, `addTransientLinkKey` | ″ | ″ (`EmberKeyStruct` carries a PSA key ID instead of the key when `EMBER_KEY_HAS_PSA_ID` 0x0080 is set) | ″ and the security manager frames (used from 13, as bellows does) | `exportKey`, `getNetworkKeyInfo`, `exportLinkKeyByIndex`, `importLinkKey`, `importTransientKey` |
+| keys | `getKey`, `getKeyTableEntry`, `setKeyTableEntry`, `addTransientLinkKey` | ″ (from Gecko SDK 4.2.0, EmberZNet 7.2.0, `EmberKeyStruct` carries a PSA key ID instead of the key when `EMBER_KEY_HAS_PSA_ID` 0x0080 is set; checked in every version, the bit is unused before) | ″ | ″ and the security manager frames (used from 13, as bellows does) | `exportKey`, `getNetworkKeyInfo`, `exportLinkKeyByIndex`, `importLinkKey`, `importTransientKey` |
 | `getTokenData`, `setTokenData` | none | yes | yes | yes | yes |
 | `startScan` status | `EmberStatus` (u8) | `sl_status_t` | ″ | ″ | ″ |
 | `EmberChildData` (`getChildData`, `setChildData`) | 14 bytes | 14 | 18 (`remainingTimeout` u32) | 18 | 18 |
@@ -132,8 +132,8 @@ counter with `getKey(CURRENT_NETWORK_KEY)`, the trust center link key (the
 root key with hashed link keys) with `getKey(TRUST_CENTER_LINK_KEY)`, the
 key table with `getKeyTableEntry`; a restore writes the key table with
 `setKeyTableEntry` and install codes go in with `addTransientLinkKey`
-(`EzspVersion::legacy_keys`). A key in secure storage (EZSP 10–12, PSA key
-ID) is not exportable: the identity is then EPID-only and a backup has no
+(`EzspVersion::legacy_keys`). A key in secure storage (a PSA key ID, from
+EmberZNet 7.2.0: EZSP 9 on 7.2.0, 10–12) is not exportable: the identity is then EPID-only and a backup has no
 keys, as with a security manager that refuses the export. Up to EZSP 11 the
 session sets `PACKET_BUFFER_COUNT` to 0xFF after the tables: the NCP gives
 the rest of its configuration RAM to packet buffers (`ezsp-enum.h`). A

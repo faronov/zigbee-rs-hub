@@ -1637,11 +1637,11 @@ impl Response {
             },
             id::GET_KEY => Response::GetKey {
                 status: st(&mut r, Ember)?,
-                key: KeyStruct::read(&mut r, v)?,
+                key: KeyStruct::read(&mut r)?,
             },
             id::GET_KEY_TABLE_ENTRY => Response::GetKeyTableEntry {
                 status: st(&mut r, Ember)?,
-                key: KeyStruct::read(&mut r, v)?,
+                key: KeyStruct::read(&mut r)?,
             },
             id::SET_KEY_TABLE_ENTRY => Response::SetKeyTableEntry {
                 status: st(&mut r, Ember)?,
@@ -1750,7 +1750,7 @@ impl Response {
             }
             Response::GetKey { status, key } | Response::GetKeyTableEntry { status, key } => {
                 st(&mut w, status, Ember)?;
-                key.write(&mut w, v);
+                key.write(&mut w);
             }
             Response::ReadCounters { values } | Response::ReadAndClearCounters { values } => {
                 for value in values {

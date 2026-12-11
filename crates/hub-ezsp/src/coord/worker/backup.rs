@@ -189,7 +189,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     }
 
     /// An exported key (`None`: the security manager does not export it,
-    /// or in EZSP 10–12 it is in secure storage).
+    /// or in EZSP 9 (EmberZNet 7.2.0) to 12 it is in secure storage).
     pub(super) fn export_key(
         &mut self,
         context: SecManContext,

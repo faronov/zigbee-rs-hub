@@ -1060,12 +1060,14 @@ pub mod ember_key_type {
     pub const CURRENT_NETWORK_KEY: u8 = 3;
 }
 
-/// `EMBER_KEY_HAS_PSA_ID` of [`KeyStruct::bitmask`] (EZSP ≥ 10).
+/// `EMBER_KEY_HAS_PSA_ID` of [`KeyStruct::bitmask`]: from Gecko SDK 4.2.0
+/// (EmberZNet 7.2.0, still EZSP 9); the bit is unused before.
 pub const KEY_HAS_PSA_ID: u16 = 0x0080;
 
 /// `EmberKeyStruct` of `getKey` and `getKeyTableEntry` (EZSP 8–12): 36
-/// bytes; from EZSP 10 the key is replaced by a 4-byte PSA key ID when
-/// [`KEY_HAS_PSA_ID`] is set (Gecko SDK 4.2.1 `fetchEmberKeyStruct`).
+/// bytes; the key is replaced by a 4-byte PSA key ID when
+/// [`KEY_HAS_PSA_ID`] is set (`fetchEmberKeyStruct` from Gecko SDK 4.2.0,
+/// EZSP 9; checked in every version, as the bit is unused before).
 /// The key is not shown by `Debug`.
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub struct KeyStruct {
@@ -1094,11 +1096,10 @@ impl std::fmt::Debug for KeyStruct {
 }
 
 impl KeyStruct {
-    pub(crate) fn write(&self, w: &mut Writer, v: EzspVersion) {
-        let psa = v.child_remaining_timeout() && self.bitmask & KEY_HAS_PSA_ID != 0;
+    pub(crate) fn write(&self, w: &mut Writer) {
         w.u16(self.bitmask);
         w.u8(self.key_type);
-        if psa {
+        if self.bitmask & KEY_HAS_PSA_ID != 0 {
             // The PSA key ID is not kept.
             w.u32(0);
         } else {
@@ -1110,10 +1111,10 @@ impl KeyStruct {
         w.bytes(&self.partner_eui64.0);
     }
 
-    pub(crate) fn read(r: &mut Reader<'_>, v: EzspVersion) -> Result<KeyStruct, DecodeError> {
+    pub(crate) fn read(r: &mut Reader<'_>) -> Result<KeyStruct, DecodeError> {
         let bitmask = r.u16()?;
         let key_type = r.u8()?;
-        let key = if v.child_remaining_timeout() && bitmask & KEY_HAS_PSA_ID != 0 {
+        let key = if bitmask & KEY_HAS_PSA_ID != 0 {
             r.u32()?;
             None
         } else {

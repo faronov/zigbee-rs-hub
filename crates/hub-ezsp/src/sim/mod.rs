@@ -1593,7 +1593,8 @@ impl SimNcp {
                     _ => ([0; 16], 0, 0),
                 };
                 let found = self.cfg.network_formed && key_type != 0 && key != [0; 16];
-                let psa = !self.cfg.key_exportable && v.child_remaining_timeout();
+                // A key in secure storage: its PSA key ID instead.
+                let psa = !self.cfg.key_exportable;
                 let status = if found && (self.cfg.key_exportable || psa) {
                     ok
                 } else {

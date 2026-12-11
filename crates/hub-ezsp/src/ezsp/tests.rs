@@ -1038,16 +1038,18 @@ fn legacy_frames_match_the_sdk_byte_order() {
             (Some([0x5A; 16]), 50_000, 2)
         );
     }
-    // From EZSP 10 a key in secure storage is a 4-byte PSA key ID
-    // (`EMBER_KEY_HAS_PSA_ID` 0x0080); before, the same bit is no switch.
+    // A key in secure storage is a 4-byte PSA key ID
+    // (`EMBER_KEY_HAS_PSA_ID` 0x0080), from Gecko SDK 4.2.0 (EmberZNet
+    // 7.2.0), which is still EZSP 9; the bit is unused before.
     let psa = hex("00 83 00 03 01 00 08 00 50 C3 00 00 00 00 00 00 02 00 00 00 00 00 00 00 00");
-    match Response::decode(id::GET_KEY, v(10), &psa).unwrap() {
-        Response::GetKey { key, .. } => {
-            assert_eq!((key.key, key.outgoing_frame_counter), (None, 50_000))
+    for ver in [8, 9, 10, 12] {
+        match Response::decode(id::GET_KEY, v(ver), &psa).unwrap() {
+            Response::GetKey { key, .. } => {
+                assert_eq!((key.key, key.outgoing_frame_counter), (None, 50_000))
+            }
+            r => panic!("{r:?}"),
         }
-        r => panic!("{r:?}"),
     }
-    assert!(Response::decode(id::GET_KEY, v(9), &psa).is_err());
     // The key is never shown.
     let shown = format!("{:?}", net(8));
     assert!(!shown.contains("90") && net(8).has_secret(), "{shown}");

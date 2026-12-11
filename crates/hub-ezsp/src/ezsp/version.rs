@@ -105,9 +105,7 @@ impl EzspVersion {
         self.0 >= 9
     }
 
-    /// EZSP ≥ 10: `EmberChildData` ends with `remainingTimeout` (u32), and
-    /// `EmberKeyStruct` carries a PSA key ID instead of the key when
-    /// `EMBER_KEY_HAS_PSA_ID` is set.
+    /// EZSP ≥ 10: `EmberChildData` ends with `remainingTimeout` (u32).
     pub fn child_remaining_timeout(self) -> bool {
         self.0 >= 10
     }
