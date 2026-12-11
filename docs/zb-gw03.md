@@ -272,9 +272,9 @@ the `gw03` job):
 
 | | `zrh-gw03` (EZSP) | `zrh-lite-znp` (ZNP, CI) |
 |---|---:|---:|
-| App image | 2 746 976 B | 2 733 072 B |
-| Left in the 2 880 KiB slot | 202 144 B | 216 048 B |
-| Static internal DRAM (`.dram0.data` + `.bss`) | 34 300 B | 34 580 B |
+| App image | 2 803 264 B | 2 733 072 B |
+| Left in the 2 880 KiB slot | 145 856 B | 216 048 B |
+| Static internal DRAM (`.dram0.data` + `.bss`) | 34 444 B | 34 580 B |
 | IRAM (`.iram0.text`) | 95 339 B | 95 339 B |
 | Its updater (`zrh-safeboot`, `board-gw03`) | 868 368 B of 896 KiB | |
 

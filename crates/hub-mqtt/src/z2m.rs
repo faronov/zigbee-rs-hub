@@ -1201,7 +1201,9 @@ fn switch_value(v: &J) -> Result<Option<bool>, String> {
 fn number(v: &J) -> Result<f64, String> {
     match v {
         J::Number(n) => n.as_f64().ok_or_else(|| format!("{v} is not a number")),
-        J::String(s) => s.trim().parse().map_err(|_| format!("{v} is not a number")),
+        J::String(s) => {
+            hub_devices::num::parse_f64(s.trim()).ok_or_else(|| format!("{v} is not a number"))
+        }
         _ => Err(format!("{v} is not a number")),
     }
 }

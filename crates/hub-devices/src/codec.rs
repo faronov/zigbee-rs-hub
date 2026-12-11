@@ -187,7 +187,7 @@ fn transition(it: &str, fields: usize) -> Result<(u32, u32, f64, Option<u32>), C
     let (h, m) = f[0].split_once(':').ok_or_else(bad)?;
     let h: u32 = h.parse().map_err(|_| bad())?;
     let m: u32 = m.parse().map_err(|_| bad())?;
-    let t: f64 = f[1].trim_end_matches("°C").parse().map_err(|_| bad())?;
+    let t = crate::num::parse_f64(f[1].trim_end_matches("°C")).ok_or_else(bad)?;
     let p = f
         .get(2)
         .map(|p| p.parse::<u32>().map_err(|_| bad()))

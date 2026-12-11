@@ -320,6 +320,13 @@ the 0.4.x JSON reader (`json-migration`) for the Zigbee OTA server
 (`ota`, streamed images): 16,896 B more than with the reader; with the
 setup access point 2,994,448 B quad (CI; 20,208 B left; octal about 1.2 KB
 less).
+The few texts read as numbers (a thermostat schedule's temperatures, a
+stored reportable change, an automation's or an MQTT command's number
+given as text) go through serde_json's float reader, which every image
+has for JSON, instead of core's `f64::from_str`
+(`hub_devices::num::parse_f64`): local builds, 17,184 B less in
+`zrh-gw03`, 17,264 B in `zrh-lite`, 17,248 B in `zrh-lite-znp` and
+`zrh-zbbp`, 17,680 B in `zrh-donglem`.
 
 Every image detects PSRAM at boot. An image built for PSRAM that finds
 none does not start the application (hardware run on the N4R8 lab board
