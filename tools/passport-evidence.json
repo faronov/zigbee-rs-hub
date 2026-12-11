@@ -21,7 +21,7 @@
     },
     "ezsp": {
       "name": "EZSP (EmberZNet NCP)",
-      "protocol": "EZSP 13 to 18 over ASH",
+      "protocol": "EZSP 8 to 18 over ASH (on hardware: EZSP 13)",
       "simulated": "the hub's EZSP simulator (hub-ezsp), not EmberZNet",
       "capabilities": [
         {"name": "green_power", "use": "none with SONOFF's NCP"},
@@ -184,7 +184,7 @@
       "boards": ["eachen-zb-gw03"],
       "backends": {
         "ezsp": {
-          "radio": "an EmberZNet NCP 7.4 or newer (EZSP 13 or newer, ncp-uart-sw with XON/XOFF at 115200) on the SM-011's EFR32MG21: CoolKit's signed and encrypted images only (its Gecko bootloader), such as ncp-uart-sw-7.4.5.0_115200.ota, flashed through Tasmota or from the hub (ncp/update/*, untested)",
+          "radio": "an EmberZNet NCP 6.7 or newer (EZSP 8 or newer, ncp-uart-sw with XON/XOFF at 115200) on the SM-011's EFR32MG21, signed for the board's Gecko bootloader: V1.2 Tasmota's ncp-uart-sw_6.7.8 (EZSP 8, not yet verified on hardware), V1.4 CoolKit's ncp-uart-sw-7.4.5.0_115200.ota; flashed through Tasmota or from the hub (ncp/update/*, untested)",
           "level": "built",
           "evidence": "new, untested: no unit has run it; pins from Tasmota's template and a unit's Tasmota 9.5.0.8 settings",
           "source": "docs/zb-gw03.md"

@@ -786,9 +786,10 @@ class Gw03ImageTests(unittest.TestCase):
         for want in ("GPIO0", "read-flash 0 0x400000 gw03-esp32-a.bin", "-b.bin", "cmp", "erase-flash",
                      "write-flash 0x0 zrh-gw03-0.6.0-full.bin",
                      "0x10000 zrh-safeboot-0.1.2-gw03.bin 0xF0000 zrh-gw03-0.6.0-app.bin",
-                     "ncp-uart-sw-7.4.5.0_115200.ota", "EZSP 8", "pinhole button", "docs/zb-gw03.md"):
+                     "ncp-uart-sw-7.4.5.0_115200.ota", "ncp-uart-sw_6.7.8", "EZSP 8", "V1.2", "V1.4",
+                     "pinhole button", "docs/zb-gw03.md"):
             self.assertIn(want, steps)
-        self.assertIn("EZSP 13", e["radio"])
+        self.assertIn("EZSP 8 or newer", e["radio"])
 
     def test_its_bootloader_comes_from_its_own_lite_build(self):
         with self.assertRaises(release_images.ReleaseError):

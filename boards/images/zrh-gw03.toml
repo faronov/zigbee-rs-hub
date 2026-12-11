@@ -13,14 +13,14 @@ firmware = "zrh-gw03"
 board = "eachen-zb-gw03"
 edition = "lite"
 title = "eWeLink ZB-GW03 (EACHEN ZbBridge Pro Ethernet, 4 MB ESP32, EFR32MG21): zigbee-rs hub lite edition on EmberZNet (untested on hardware)"
-radio = "an EmberZNet NCP 7.4 or newer (EZSP 13 or newer) on the SM-011's EFR32MG21: its Gecko bootloader takes CoolKit's signed and encrypted images only, such as ncp-uart-sw-7.4.5.0_115200.ota from xsp1989/zigbeeFirmware (ZigbeeBridge_SM-011-signed/EZSP), flashed through Tasmota before this install (docs/zb-gw03.md); EmberZNet 6.x (EZSP 8, Tasmota's ncp-uart-sw_6.7.8) is refused"
+radio = "an EmberZNet NCP 6.7 or newer (EZSP 8 or newer) on the SM-011's EFR32MG21, signed for the board's Gecko bootloader: on V1.2 (bootloader 1.3.x) Tasmota's ncp-uart-sw_6.7.8 (EZSP 8; supported, not yet verified on hardware), on V1.4 (bootloader 1.9.x) CoolKit's ncp-uart-sw-7.4.5.0_115200.ota from xsp1989/zigbeeFirmware (ZigbeeBridge_SM-011-signed/EZSP), flashed through Tasmota before this install (docs/zb-gw03.md)"
 features = ["lite", "ezsp"]
 experimental = true
 hardware_status = "untested: no unit has run the hub; pins from Tasmota's template and a unit's Tasmota settings"
 web_install = false
 usb_erase = false
 connect = "A 3.3 V USB-UART adapter on the ESP32's debug pads inside the case (GND, GPIO0, RX, TX, 3V3); GPIO0 held to GND at power-up starts the ROM loader. The USB-C socket is power only."
-note = "Lite edition (docs/lite-edition.md, docs/zb-gw03.md) for the eWeLink ZB-GW03: classic ESP32-D0WDQ6-V3 without PSRAM, 4 MB flash, LAN8720 Ethernet or Wi-Fi, EFR32MG21 radio (CoolKit SM-011) on the EZSP backend. Untested on hardware. Safeboot layout: the updater (896 KiB), one 2 880 KiB app slot, 256 KiB hubdata; updates through the updater. No MQTT. Radio: an EmberZNet NCP 7.4 or newer (EZSP 13 or newer) on the SM-011's EFR32MG21: its Gecko bootloader takes CoolKit's signed and encrypted images only, such as ncp-uart-sw-7.4.5.0_115200.ota from xsp1989/zigbeeFirmware (ZigbeeBridge_SM-011-signed/EZSP), flashed through Tasmota before this install (docs/zb-gw03.md); EmberZNet 6.x (EZSP 8, Tasmota's ncp-uart-sw_6.7.8) is refused."
+note = "Lite edition (docs/lite-edition.md, docs/zb-gw03.md) for the eWeLink ZB-GW03: classic ESP32-D0WDQ6-V3 without PSRAM, 4 MB flash, LAN8720 Ethernet or Wi-Fi, EFR32MG21 radio (CoolKit SM-011) on the EZSP backend. Untested on hardware. Safeboot layout: the updater (896 KiB), one 2 880 KiB app slot, 256 KiB hubdata; updates through the updater. No MQTT. Radio: an EmberZNet NCP 6.7 or newer (EZSP 8 or newer) on the SM-011's EFR32MG21, signed for the board's Gecko bootloader: on V1.2 (bootloader 1.3.x) Tasmota's ncp-uart-sw_6.7.8 (EZSP 8; supported, not yet verified on hardware), on V1.4 (bootloader 1.9.x) CoolKit's ncp-uart-sw-7.4.5.0_115200.ota from xsp1989/zigbeeFirmware (ZigbeeBridge_SM-011-signed/EZSP), flashed through Tasmota before this install (docs/zb-gw03.md)."
 
 [build]
 crate = "firmware/gw03"

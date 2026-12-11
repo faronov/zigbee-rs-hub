@@ -49,8 +49,8 @@ the **EZSP backend alone** (gateway feature `lite-ezsp`: `lite` and
 `ezsp-backend`, without the ZRHP host core, the ZNP backend, the Dongle
 Max's MG24 tools or a `files` region) and its own limits
 (`Resources::LITE_EZSP`, [Device caps](#device-caps)), with its own
-bootloader build and updater. The radio must run EmberZNet 7.4 or newer
-(EZSP 13). Its app image is 14 KB larger than `zrh-lite-znp`'s, its
+bootloader build and updater. The radio must run EmberZNet 6.7 or newer
+(EZSP 8; verified on hardware: EZSP 13). Its app image is 14 KB larger than `zrh-lite-znp`'s, its
 static RAM 0.3 KB smaller. An image with both EZSP and ZRHP (the Dongle
 Max's backend detection) would not fit the 2 880 KiB slot (3.12 MB
 measured).
@@ -641,8 +641,9 @@ without a warning), which XZG gateways usually run already. Either image
 started on the other radio firmware finds no NCP it speaks and says so
 (`hub`, `ncp`). Steps: [hmg01-plus.md](hmg01-plus.md#2-the-radio).
 
-`zrh-gw03` (the ZB-GW03's EFR32MG21) needs EmberZNet 7.4 or newer, and
-its bootloader takes CoolKit's signed and encrypted images only. The hub
+`zrh-gw03` (the ZB-GW03's EFR32MG21) needs EmberZNet 6.7 or newer, and
+its bootloader takes only images signed for the board revision (V1.2:
+Tasmota's 6.7.8; V1.4: CoolKit's 7.4.5). The hub
 writes such an image through the radio's Gecko bootloader: it checks the
 whole file first, then writes it while the file uploads again
 (`firmware/gateway/src/geckoflash.rs`, `hub_core::gecko::stream`;

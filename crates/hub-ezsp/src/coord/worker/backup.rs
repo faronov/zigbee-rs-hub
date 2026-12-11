@@ -172,11 +172,128 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         }
     }
 
-    /// An exported key (`None`: the security manager does not export it).
-    fn export_key(&mut self, context: SecManContext) -> Result<Option<KeyData>, HostError> {
+    // The key frames of the negotiated version: the security manager's
+    // from EZSP 13, `getKey`, `getKeyTableEntry`, `setKeyTableEntry` and
+    // `addTransientLinkKey` in 8–12 ([`EzspVersion::legacy_keys`]).
+
+    fn legacy_keys(&self) -> bool {
+        self.version.is_some_and(EzspVersion::legacy_keys)
+    }
+
+    /// `getKey` (EZSP 8–12) of `key_type` when it succeeds.
+    fn get_key(&mut self, key_type: u8) -> Result<Option<KeyStruct>, HostError> {
+        Ok(match self.try_call(&Command::GetKey { key_type })? {
+            Some(Response::GetKey { status, key }) if status.is_success() => Some(key),
+            _ => None,
+        })
+    }
+
+    /// An exported key (`None`: the security manager does not export it,
+    /// or in EZSP 9 (EmberZNet 7.2.0) to 12 it is in secure storage).
+    pub(super) fn export_key(
+        &mut self,
+        context: SecManContext,
+    ) -> Result<Option<KeyData>, HostError> {
+        if self.legacy_keys() {
+            let key_type = match context.core_key_type {
+                key_type::NETWORK => ember_key_type::CURRENT_NETWORK_KEY,
+                key_type::TC_LINK => ember_key_type::TRUST_CENTER_LINK_KEY,
+                _ => return Ok(None),
+            };
+            return Ok(self.get_key(key_type)?.and_then(|k| k.key));
+        }
         Ok(match self.try_call(&Command::ExportKey(context))? {
             Some(Response::ExportKey { status, key, .. }) if status.is_success() => Some(key),
             _ => None,
+        })
+    }
+
+    /// The network key's sequence and outgoing frame counter when the NCP
+    /// answers (`getNetworkKeyInfo`; `getKey` of the current network key in
+    /// EZSP 8–12, which reports it set).
+    pub(super) fn key_info(&mut self) -> Result<Option<NetworkKeyInfo>, HostError> {
+        if self.legacy_keys() {
+            return Ok(self.get_key(ember_key_type::CURRENT_NETWORK_KEY)?.map(|k| {
+                NetworkKeyInfo {
+                    network_key_set: true,
+                    network_key_sequence_number: k.sequence_number,
+                    network_key_frame_counter: k.outgoing_frame_counter,
+                    ..NetworkKeyInfo::default()
+                }
+            }));
+        }
+        Ok(match self.try_call(&Command::GetNetworkKeyInfo)? {
+            Some(Response::GetNetworkKeyInfo { status, info }) if status.is_success() => Some(info),
+            _ => None,
+        })
+    }
+
+    /// Key table entry `index` when it holds a key: partner, key, metadata
+    /// (`exportLinkKeyByIndex`; `getKeyTableEntry` in EZSP 8–12).
+    fn link_key_at(
+        &mut self,
+        index: u8,
+    ) -> Result<Option<(Eui64, KeyData, ApsKeyMetadata)>, HostError> {
+        if self.legacy_keys() {
+            return Ok(match self.try_call(&Command::GetKeyTableEntry { index })? {
+                Some(Response::GetKeyTableEntry { status, key }) if status.is_success() => {
+                    key.key.map(|k| {
+                        let m = ApsKeyMetadata {
+                            bitmask: key.bitmask,
+                            outgoing_frame_counter: key.outgoing_frame_counter,
+                            incoming_frame_counter: key.incoming_frame_counter,
+                            ttl_in_seconds: 0,
+                        };
+                        (key.partner_eui64, k, m)
+                    })
+                }
+                _ => None,
+            });
+        }
+        Ok(
+            match self.try_call(&Command::ExportLinkKeyByIndex { index })? {
+                Some(Response::ExportLinkKeyByIndex {
+                    status,
+                    eui64,
+                    key,
+                    metadata,
+                    ..
+                }) if status.is_success() => Some((eui64, key, metadata)),
+                _ => None,
+            },
+        )
+    }
+
+    /// Writes a device's link key to key table entry `index`
+    /// (`importLinkKey`; `setKeyTableEntry` in EZSP 8–12).
+    fn import_link_key(&mut self, index: u8, eui64: Eui64, key: KeyData) -> Result<(), HostError> {
+        self.expect_ok(&if self.legacy_keys() {
+            Command::SetKeyTableEntry {
+                index,
+                eui64,
+                link_key: true,
+                key,
+            }
+        } else {
+            Command::ImportLinkKey { index, eui64, key }
+        })
+    }
+
+    /// A transient link key for a joining device (`importTransientKey`;
+    /// `addTransientLinkKey` in EZSP 8–12).
+    pub(super) fn import_transient_key(
+        &mut self,
+        eui64: Eui64,
+        key: KeyData,
+    ) -> Result<(), HostError> {
+        self.expect_ok(&if self.legacy_keys() {
+            Command::AddTransientLinkKey { eui64, key }
+        } else {
+            Command::ImportTransientKey {
+                eui64,
+                key,
+                flags: 0,
+            }
         })
     }
 
@@ -264,16 +381,9 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     }
 
     fn read_keys(&mut self, ieee: [u8; 8], items: &mut Vec<BackupItem>) -> Result<(), HostError> {
-        let info = match self.try_call(&Command::GetNetworkKeyInfo)? {
-            Some(Response::GetNetworkKeyInfo { status, info })
-                if status.is_success() && info.network_key_set =>
-            {
-                info
-            }
-            _ => {
-                warn!("ezsp: backup without keys: no network key info");
-                return Ok(());
-            }
+        let Some(info) = self.key_info()?.filter(|i| i.network_key_set) else {
+            warn!("ezsp: backup without keys: no network key info");
+            return Ok(());
         };
         let Some(key) = self.export_key(SecManContext::network_key())? else {
             warn!("ezsp: backup without keys: the network key is not exportable");
@@ -315,7 +425,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         Ok(())
     }
 
-    /// Key table entries (`exportLinkKeyByIndex`) as the devices' link
+    /// Key table entries ([`Self::link_key_at`]) as the devices' link
     /// keys.
     fn read_key_table(
         &mut self,
@@ -324,18 +434,10 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     ) -> Result<(), HostError> {
         let size = self.cfg(ConfigId::KEY_TABLE_SIZE).unwrap_or(0).min(255) as u8;
         for index in 0..size {
-            let Some(Response::ExportLinkKeyByIndex {
-                status,
-                eui64,
-                key,
-                metadata,
-                ..
-            }) = self.try_call(&Command::ExportLinkKeyByIndex { index })?
-            else {
+            let Some((eui64, key, metadata)) = self.link_key_at(index)? else {
                 continue;
             };
-            if !status.is_success() || eui64.0 == [0; 8] || eui64.0 == [0xFF; 8] || eui64.0 == ieee
-            {
+            if eui64.0 == [0; 8] || eui64.0 == [0xFF; 8] || eui64.0 == ieee {
                 continue;
             }
             let link = BackupLinkKey {
@@ -448,14 +550,10 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     pub(super) fn read_live(&mut self) -> Result<Live, HostError> {
         let up = self.net == NetState::Up;
         let known = |v: Option<u32>| v.filter(|&c| up || c != 0);
-        let info = match self.try_call(&Command::GetNetworkKeyInfo)? {
-            Some(Response::GetNetworkKeyInfo { status, info })
-                if status.is_success() && info.network_key_set =>
-            {
-                Some(info.network_key_frame_counter)
-            }
-            _ => None,
-        };
+        let info = self
+            .key_info()?
+            .filter(|i| i.network_key_set)
+            .map(|i| i.network_key_frame_counter);
         let nwk = match known(info) {
             Some(n) => Some(n),
             None => known(self.value_u32(ValueId::NWK_FRAME_COUNTER)?),
@@ -800,12 +898,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 report.notes.push((*i, restore_note::IGNORED));
                 continue;
             }
-            let cmd = Command::ImportLinkKey {
-                index: slot as u8,
-                eui64: Eui64(d.ieee),
-                key: l.key,
-            };
-            match self.expect_ok(&cmd) {
+            match self.import_link_key(slot as u8, Eui64(d.ieee), l.key) {
                 Ok(()) => {
                     slot += 1;
                     report.link_keys_on_ncp += 1;

@@ -59,8 +59,8 @@ fn wait_callback(
 }
 
 #[test]
-fn negotiation_accepts_13_through_18_with_one_or_two_exchanges() {
-    for n in [13, 14, 16, 17, 18] {
+fn negotiation_accepts_8_through_18_with_one_or_two_exchanges() {
+    for n in [8, 9, 10, 11, 12, 13, 14, 16, 17, 18] {
         let (sim, mut host, _) = setup(sim_version(n), Faults::none(), HostConfig::default());
         let info = host.start().unwrap();
         assert_eq!(info.ezsp_version, EzspVersion::new(n));
@@ -80,17 +80,22 @@ fn negotiation_accepts_13_through_18_with_one_or_two_exchanges() {
 
 #[test]
 fn negotiation_refuses_old_and_unverified_versions() {
-    let (sim, mut host, _) = setup(sim_version(12), Faults::none(), HostConfig::default());
-    match host.start() {
-        Err(HostError::Version(VersionError::TooOld { ncp: 12 })) => {}
-        other => panic!("{other:?}"),
+    // EZSP 4–7 NCPs (EmberZNet ≤ 6.6) answer only the legacy frame.
+    for n in [4, 7] {
+        let (sim, mut host, _) = setup(sim_version(n), Faults::none(), HostConfig::default());
+        match host.start() {
+            Err(HostError::Version(e @ VersionError::TooOld { ncp })) if ncp == n => {
+                assert!(e.to_string().contains("at least 8"), "{e}");
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(
+            sim.ncp(|ncp| ncp.commands().to_vec()),
+            vec![id::VERSION],
+            "no second exchange"
+        );
+        assert!(matches!(host.network_state(), Err(HostError::NotStarted)));
     }
-    assert_eq!(
-        sim.ncp(|ncp| ncp.commands().to_vec()),
-        vec![id::VERSION],
-        "no second exchange"
-    );
-    assert!(matches!(host.network_state(), Err(HostError::NotStarted)));
 
     let (_, mut host, _) = setup(sim_version(15), Faults::none(), HostConfig::default());
     assert!(matches!(

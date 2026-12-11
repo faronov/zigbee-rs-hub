@@ -167,7 +167,7 @@ class NotesTests(unittest.TestCase):
 
     def test_the_gw03_gets_its_own_part_with_its_radio_prerequisite(self):
         gw03 = {"id": "eachen-zb-gw03", "firmware": "zrh-gw03", "edition": "lite", "web_install": False,
-                "radio": "EmberZNet 7.4 or newer (EZSP 13)", "files": {
+                "radio": "EmberZNet 6.7 or newer (EZSP 8)", "files": {
                     "full": entry("zrh-gw03-0.6.0-full.bin", 0), "app": entry("zrh-gw03-0.6.0-app.bin", 0xF0000),
                     "bootloader": entry("zrh-gw03-0.6.0-bootloader.bin", 0x1000),
                     "partition_table": entry("zrh-gw03-0.6.0-partitions.bin", 0x8000),
@@ -177,7 +177,7 @@ class NotesTests(unittest.TestCase):
         part = text[text.index("## eWeLink ZB-GW03"):]
         part = part[:part.find("\n`tbr-bridge")]
         self.assertIn("untested on hardware", part.splitlines()[0])
-        for name in ("docs/zb-gw03.md", "EmberZNet 7.4", "debug pads", "zrh-gw03-0.6.0-bootloader.bin` (0x1000)",
+        for name in ("docs/zb-gw03.md", "Tasmota's 6.7.8, EZSP 8", "CoolKit's 7.4.5", "debug pads", "zrh-gw03-0.6.0-bootloader.bin` (0x1000)",
                      "zrh-safeboot-0.1.2-gw03.bin` (0x10000)", "zrh-gw03-0.6.0-app.bin` (0xF0000)",
                      "read-flash 0 0x400000 gw03-esp32-a.bin", "write-flash 0x0 zrh-gw03-0.6.0-full.bin"):
             self.assertIn(name, part)

@@ -1009,7 +1009,8 @@ impl RouteTableEntry {
     }
 }
 
-/// `EmberChildData`: 18 bytes, same layout in EZSP 13–18.
+/// `EmberChildData`: 18 bytes in EZSP 10–18, 14 in 8–9 (no
+/// `remainingTimeout`; Gecko SDK 4.0.2 / 4.1.0 `ezsp-frame-utilities`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ChildData {
     pub eui64: Eui64,
@@ -1019,21 +1020,24 @@ pub struct ChildData {
     pub power: u8,
     /// End device timeout index.
     pub timeout: u8,
+    /// 0 in EZSP 8–9 (not on the wire).
     pub remaining_timeout: u32,
 }
 
 impl ChildData {
-    pub(crate) fn write(&self, w: &mut Writer) {
+    pub(crate) fn write(&self, w: &mut Writer, v: EzspVersion) {
         w.bytes(&self.eui64.0);
         w.u8(self.node_type.0);
         w.u16(self.id);
         w.u8(self.phy);
         w.u8(self.power);
         w.u8(self.timeout);
-        w.u32(self.remaining_timeout);
+        if v.child_remaining_timeout() {
+            w.u32(self.remaining_timeout);
+        }
     }
 
-    pub(crate) fn read(r: &mut Reader<'_>) -> Result<ChildData, DecodeError> {
+    pub(crate) fn read(r: &mut Reader<'_>, v: EzspVersion) -> Result<ChildData, DecodeError> {
         Ok(ChildData {
             eui64: Eui64(r.array()?),
             node_type: NodeType(r.u8()?),
@@ -1041,7 +1045,89 @@ impl ChildData {
             phy: r.u8()?,
             power: r.u8()?,
             timeout: r.u8()?,
-            remaining_timeout: r.u32()?,
+            remaining_timeout: if v.child_remaining_timeout() {
+                r.u32()?
+            } else {
+                0
+            },
+        })
+    }
+}
+
+/// `EmberKeyType` of `getKey` (EZSP 8–12, `ember-types.h`).
+pub mod ember_key_type {
+    pub const TRUST_CENTER_LINK_KEY: u8 = 1;
+    pub const CURRENT_NETWORK_KEY: u8 = 3;
+}
+
+/// `EMBER_KEY_HAS_PSA_ID` of [`KeyStruct::bitmask`]: from Gecko SDK 4.2.0
+/// (EmberZNet 7.2.0, still EZSP 9); the bit is unused before.
+pub const KEY_HAS_PSA_ID: u16 = 0x0080;
+
+/// `EmberKeyStruct` of `getKey` and `getKeyTableEntry` (EZSP 8–12): 36
+/// bytes; the key is replaced by a 4-byte PSA key ID when
+/// [`KEY_HAS_PSA_ID`] is set (`fetchEmberKeyStruct` from Gecko SDK 4.2.0,
+/// EZSP 9; checked in every version, as the bit is unused before).
+/// The key is not shown by `Debug`.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub struct KeyStruct {
+    /// [`key_bitmask`] bits (the same `EmberKeyStructBitmask`).
+    pub bitmask: u16,
+    /// `EmberKeyType` ([`ember_key_type`]).
+    pub key_type: u8,
+    /// `None` when the NCP keeps the key in secure storage (PSA key ID).
+    pub key: Option<KeyData>,
+    pub outgoing_frame_counter: u32,
+    pub incoming_frame_counter: u32,
+    pub sequence_number: u8,
+    pub partner_eui64: Eui64,
+}
+
+impl std::fmt::Debug for KeyStruct {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("KeyStruct")
+            .field("bitmask", &self.bitmask)
+            .field("key_type", &self.key_type)
+            .field("outgoing_frame_counter", &self.outgoing_frame_counter)
+            .field("sequence_number", &self.sequence_number)
+            .field("partner_eui64", &self.partner_eui64)
+            .finish_non_exhaustive()
+    }
+}
+
+impl KeyStruct {
+    pub(crate) fn write(&self, w: &mut Writer) {
+        w.u16(self.bitmask);
+        w.u8(self.key_type);
+        if self.bitmask & KEY_HAS_PSA_ID != 0 {
+            // The PSA key ID is not kept.
+            w.u32(0);
+        } else {
+            w.bytes(&self.key.unwrap_or_default());
+        }
+        w.u32(self.outgoing_frame_counter);
+        w.u32(self.incoming_frame_counter);
+        w.u8(self.sequence_number);
+        w.bytes(&self.partner_eui64.0);
+    }
+
+    pub(crate) fn read(r: &mut Reader<'_>) -> Result<KeyStruct, DecodeError> {
+        let bitmask = r.u16()?;
+        let key_type = r.u8()?;
+        let key = if bitmask & KEY_HAS_PSA_ID != 0 {
+            r.u32()?;
+            None
+        } else {
+            Some(r.array()?)
+        };
+        Ok(KeyStruct {
+            bitmask,
+            key_type,
+            key,
+            outgoing_frame_counter: r.u32()?,
+            incoming_frame_counter: r.u32()?,
+            sequence_number: r.u8()?,
+            partner_eui64: Eui64(r.array()?),
         })
     }
 }

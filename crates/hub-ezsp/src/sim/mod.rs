@@ -834,6 +834,9 @@ impl SimNcp {
                     .is_some_and(|limit| table_bytes(id).is_some() && over(&self.config, limit))
                 {
                     Self::st(v, Ezsp, K::OutOfMemory)
+                } else if id == ConfigId::PACKET_BUFFER_COUNT && v.runtime_packet_buffers() {
+                    self.config.insert(id.0, value);
+                    Self::st(v, Ezsp, K::Success)
                 } else if let Some(slot) = self.config.get_mut(&id.0) {
                     *slot = value;
                     if id == ConfigId::MULTICAST_TABLE_SIZE {
@@ -1159,7 +1162,11 @@ impl SimNcp {
                     status: ok,
                 });
                 Response::StartScan {
-                    status: Self::sl(SlStatus::OK),
+                    status: if v.scan_sl_status() {
+                        Self::sl(SlStatus::OK)
+                    } else {
+                        ok
+                    },
                 }
             }
             Command::StopScan => Response::StopScan { status: ok },
@@ -1572,6 +1579,99 @@ impl SimNcp {
                     }),
                     node_id: id.unwrap_or(0xFFFE),
                 }
+            }
+            Command::GetKey { key_type } => {
+                let (key, seq, fc) = match key_type {
+                    ember_key_type::CURRENT_NETWORK_KEY => (
+                        self.cfg.network_key,
+                        self.cfg.network_key_sequence,
+                        self.cfg.nwk_frame_counter,
+                    ),
+                    ember_key_type::TRUST_CENTER_LINK_KEY => {
+                        (self.cfg.tc_link_key, 0, self.cfg.aps_frame_counter)
+                    }
+                    _ => ([0; 16], 0, 0),
+                };
+                let found = self.cfg.network_formed && key_type != 0 && key != [0; 16];
+                // A key in secure storage: its PSA key ID instead.
+                let psa = !self.cfg.key_exportable;
+                let status = if found && (self.cfg.key_exportable || psa) {
+                    ok
+                } else {
+                    Self::ember(v, E::NOT_FOUND)
+                };
+                Response::GetKey {
+                    status,
+                    key: KeyStruct {
+                        bitmask: 0x0001
+                            | key_bitmask::HAS_OUTGOING_FRAME_COUNTER
+                            | if psa { KEY_HAS_PSA_ID } else { 0 },
+                        key_type,
+                        key: (found && !psa).then_some(key),
+                        outgoing_frame_counter: fc,
+                        incoming_frame_counter: 0,
+                        sequence_number: seq,
+                        partner_eui64: Eui64::default(),
+                    },
+                }
+            }
+            Command::GetKeyTableEntry { index } => {
+                let size = self.configuration(ConfigId::KEY_TABLE_SIZE).unwrap_or(0);
+                let entry = self
+                    .cfg
+                    .key_table
+                    .get(usize::from(index))
+                    .copied()
+                    .flatten();
+                let (status, (eui64, key, m)) = match entry {
+                    _ if u16::from(index) >= size => {
+                        (Self::ember(v, E::INDEX_OUT_OF_RANGE), Default::default())
+                    }
+                    Some(e) => (ok, e),
+                    None => (Self::ember(v, E::NOT_FOUND), Default::default()),
+                };
+                Response::GetKeyTableEntry {
+                    status,
+                    key: KeyStruct {
+                        bitmask: m.bitmask,
+                        key_type: 5,
+                        key: Some(key),
+                        outgoing_frame_counter: m.outgoing_frame_counter,
+                        incoming_frame_counter: m.incoming_frame_counter,
+                        sequence_number: 0,
+                        partner_eui64: eui64,
+                    },
+                }
+            }
+            Command::SetKeyTableEntry {
+                index,
+                eui64,
+                link_key,
+                key,
+            } => {
+                let size = self.configuration(ConfigId::KEY_TABLE_SIZE).unwrap_or(0);
+                let status = if u16::from(index) < size && link_key {
+                    let i = usize::from(index);
+                    if self.cfg.key_table.len() <= i {
+                        self.cfg.key_table.resize(i + 1, None);
+                    }
+                    let metadata = ApsKeyMetadata {
+                        bitmask: key_bitmask::HAS_PARTNER_EUI64
+                            | key_bitmask::HAS_OUTGOING_FRAME_COUNTER
+                            | key_bitmask::HAS_INCOMING_FRAME_COUNTER,
+                        ..ApsKeyMetadata::default()
+                    };
+                    self.cfg.key_table[i] = Some((eui64, key, metadata));
+                    ok
+                } else {
+                    Self::ember(v, E::INDEX_OUT_OF_RANGE)
+                };
+                Response::SetKeyTableEntry { status }
+            }
+            Command::AddTransientLinkKey { eui64, key } => {
+                self.transient_keys.retain(|(e, _)| *e != eui64);
+                self.transient_keys.push((eui64, key));
+                Response::AddTransientLinkKey { status: ok }
             }
             _ => unreachable!("core frames are executed by `execute`"),
         };

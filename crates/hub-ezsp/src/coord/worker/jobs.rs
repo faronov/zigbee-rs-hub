@@ -553,10 +553,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 self.link_error(&e);
             }
         }
-        if let Ok(Response::GetNetworkKeyInfo { status, info }) =
-            self.host.call(&Command::GetNetworkKeyInfo)
-            && status.is_success()
-        {
+        if let Ok(Some(info)) = self.key_info() {
             d.counters.push(DiagCounter {
                 id: 0x0300,
                 group: "security",

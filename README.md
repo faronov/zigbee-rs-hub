@@ -31,7 +31,7 @@ TCP).
 |---|---|---|---|---|---|
 | Espressif Thread BR / Zigbee Gateway board, 8 MB S3 | ESP32-S3, PSRAM quad or octal | ESP32-H2, zigbee-rs NCP / ZRHP | `tbr-hub` 8 MB (MQTT, advanced console, Zigbee OTA with the image store) | web flasher | released |
 | same board, 4 MB S3 sample | ESP32-S3, 4 MB flash | same | `tbr-hub` 4 MB dev (MQTT) | web flasher | released |
-| Linux host (x86_64, aarch64, armv7, mips, mipsel) | PC, Raspberry Pi, NAS, OpenWrt router, Home Assistant OS | a USB adapter or a TCP radio: EmberZNet (EZSP 13+), zigbee-rs NCP (ZRHP) or TI Z-Stack 3.x.0 (ZNP, experimental) | `zigbee-rs-hub` (MQTT, advanced console, Zigbee OTA with the image store) | static binary + systemd, container image, Home Assistant add-on ([docs/linux.md](docs/linux.md)) | new in hub 0.5.0 (mips, mipsel best effort); tested on the simulated radios (CI, the integration's end-to-end suite) |
+| Linux host (x86_64, aarch64, armv7, mips, mipsel) | PC, Raspberry Pi, NAS, OpenWrt router, Home Assistant OS | a USB adapter or a TCP radio: EmberZNet (EZSP 8+, 6.7 or newer; verified on hardware: EZSP 13), zigbee-rs NCP (ZRHP) or TI Z-Stack 3.x.0 (ZNP, experimental) | `zigbee-rs-hub` (MQTT, advanced console, Zigbee OTA with the image store) | static binary + systemd, container image, Home Assistant add-on ([docs/linux.md](docs/linux.md)) | new in hub 0.5.0 (mips, mipsel best effort); tested on the simulated radios (CI, the integration's end-to-end suite) |
 | Espressif ESP32-S31-Function-CoreBoard-1 | ESP32-S31 (RISC-V), 16 MB flash, 16 MB PSRAM, gigabit Ethernet (RGMII, YT8531) + Wi-Fi 6 station | the S31's own 802.15.4 radio: the zigbee-rs ZRHP NCP in process (core 1, state in PSRAM), the hub's ZRHP host over an in-memory pipe | `zrh-s31hub` (ESP-IDF v6.1.1, its own workspace) | USB (build artifact of CI) | **bring-up (H4)**: H0 boots on one board (PSRAM, the Ethernet driver); the in-process NCP is built, not run yet; the Ethernet link, web UI and API not run yet ([docs/esp32-s31.md](docs/esp32-s31.md)) |
 | SONOFF Dongle Max (Dongle-M) | ESP32-D0WDR2-V3, 16 MB flash, 2 MB PSRAM, Ethernet (PoE) + Wi-Fi | EFR32MG24, SONOFF's EmberZNet 7.4.5 NCP / EZSP 13 | `zrh-donglem` (MQTT, advanced console, Zigbee OTA with the image store in SONOFF's `files` partition once claimed, self-update) | SONOFF's web console (into `ota_1`; SONOFF's table, bootloader and application stay), or USB | runs on one lab unit (EZSP session in 2.6 s, a sleepy end device joined and interviewed); HIL checklist in `docs/dongle-max.md` |
 
@@ -270,7 +270,7 @@ edition's ZNP image on a 16 MB safeboot table, `zrh-gw90`, with the full
 catalog's bank slots and the Zigbee OTA image store in its 8 MiB
 `hubdata` (`docs/avatto-gw90.md`). The eWeLink ZB-GW03 (EACHEN ZbBridge
 Pro Ethernet: 4 MB flash, no PSRAM, LAN8720, an EFR32MG21 with EmberZNet
-7.4 or newer; untested) gets the lite edition's EZSP image, `zrh-gw03`,
+6.7.8 on V1.2 or 7.4.5 on V1.4; untested) gets the lite edition's EZSP image, `zrh-gw03`,
 with the EZSP backend alone (`docs/zb-gw03.md`). The SONOFF Zigbee Bridge Pro Gen2
 (ZBBridge-PR2: ESP32-S3 with 16 MB flash and 8 MB octal PSRAM, an ESP32-H2,
 Wi-Fi only; experimental) gets `tbr-hub` built for its pins, `zrh-pr2`, on
@@ -304,7 +304,7 @@ The application runs on a coordinator backend chosen at build time
 | `zrh-pr2` (SONOFF ZBBridge-PR2) | `tbr-hub`'s (`zrhp`, `remote-radio`) with `board-pr2` and the 8 MB images' features (`mqtt`, `advanced`, `ota-store`, `catalog-fetch`) | the Thread BR board's hub on the PR2's ESP32-S3: its UART pins (swapped; RTS/CTS on GPIO15/16, 2 Mbaud), two LEDs and buzzer; the 16 MB safeboot table; app version `zrh-pr2-<version>` (`firmware/hub/sdkconfig.pr2`) |
 | `zrh-pr2-matter` (SONOFF ZBBridge-PR2, experimental) | `zrh-pr2`'s with `matter-bridge` | `zrh-pr2` with the Matter bridge (rs-matter, test certificates, `docs/matter-bridge.md`); IPv6 (`firmware/hub/sdkconfig.matter`); app version `zrh-pr2-matter-<version>`, release board id `sonoff-zbbridge-pr2-matter` (its own update channel); the only image with Matter (the release script checks every ELF) |
 | `zrh-gw90` (lite edition on 16 MB, AVATTO GW90-TI) | `znp` only (gateway features `lite-znp`, `catalog-full`, `ota-store`) | `zrh-lite-znp`'s app with the full catalog's bank code and the Zigbee OTA image store, for the Z-Stack 3.x.0 coordinator on the CC2652P (`docs/avatto-gw90.md`); the same symbol checks |
-| `zrh-gw03` (lite edition with EZSP, eWeLink ZB-GW03) | `ezsp` only (gateway feature `lite-ezsp` = `lite`, `ezsp-backend`, `gecko-stream`: hub-app `ezsp`, `ota`) | the hub app on an EmberZNet 7.4+ NCP on the EFR32MG21, whose CoolKit-signed firmware it streams through the Gecko bootloader (`docs/zb-gw03.md`); no ZRHP (hub-ncp, zigbee-zrhp), ZNP, MG24 tools (`ncp`, `files`), TI ROM loader, MQTT, TLS or remote-radio code (CI checks the symbols) |
+| `zrh-gw03` (lite edition with EZSP, eWeLink ZB-GW03) | `ezsp` only (gateway feature `lite-ezsp` = `lite`, `ezsp-backend`, `gecko-stream`: hub-app `ezsp`, `ota`) | the hub app on an EmberZNet 6.7+ NCP on the EFR32MG21, whose signed firmware it streams through the Gecko bootloader (`docs/zb-gw03.md`); no ZRHP (hub-ncp, zigbee-zrhp), ZNP, MG24 tools (`ncp`, `files`), TI ROM loader, MQTT, TLS or remote-radio code (CI checks the symbols) |
 
 ```sh
 cargo test -p hub-app                                                       # ZRHP, OTA store, remote radio (defaults)
@@ -388,7 +388,7 @@ compiler prototype: [`tools/zdefc-proto/`](tools/zdefc-proto/).
 | `crates/hub-web` | The embedded web UI: a static page (`web/index.html`) and the tabs it loads on demand (`web/ui/*.html`), gzip-compressed by `build.rs` |
 | `crates/hub-ota` | Zigbee OTA Upgrade server (cluster 0x0019): OTA file format, streamed images, image store (inactive app slot, 8 MB), server state machine, simulated OTA client ([`docs/ota.md`](docs/ota.md)) |
 | `crates/hub-app` | Stage 2: the engine on a coordinator backend (`Backend`: ZRHP with feature `zrhp`, EZSP with `ezsp`), transport, device registry in the host store and its ownership (`NcpNv` decision for EZSP), app thread with the API sessions, catalog verifier (trusted keys) |
-| `crates/hub-ezsp` | ASH + EZSP host for EmberZNet NCPs (EZSP 13–18), simulated NCP, the EZSP coordinator backend ([`docs/ezsp-backend.md`](docs/ezsp-backend.md)) |
+| `crates/hub-ezsp` | ASH + EZSP host for EmberZNet NCPs (EZSP 8–18), simulated NCP, the EZSP coordinator backend ([`docs/ezsp-backend.md`](docs/ezsp-backend.md)) |
 | `crates/hub-znp` | TI MT (ZNP) host for Z-Stack 3.x.0 coordinator firmware (CC2652P/P7, CC1352P, CC2674P10), simulated Z-Stack NCP, the ZNP coordinator backend ([`docs/znp-backend.md`](docs/znp-backend.md)) |
 | `crates/hub-mqtt` | Zigbee2MQTT-compatible MQTT bridge: topics, payloads and exposes from the hub's entities, HA MQTT discovery, the bridge thread with reconnects; a desktop MQTT client and a test broker |
 | `crates/hub-ncp` | Phase 1: portable ZRHP host core (`std`): link driver, sessions/resume, client API, NCP lifecycle, `FW_*` streaming, host store journal, simulated NCP (`sim`) |

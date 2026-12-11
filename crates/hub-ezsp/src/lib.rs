@@ -40,8 +40,9 @@
 //!   interfaces (flow control, nRESET), §5 power-on and reset, §6
 //!   bootloading.
 //! - Numeric facts only (frame IDs, enum values, field order and widths
-//!   per version) from the public SDK sources on GitHub: Gecko SDK 4.4.6
-//!   (EZSP 13) and Simplicity SDK 2024.6.0 (14), 2024.12.0 (16), 2025.6.0
+//!   per version) from the public SDK sources on GitHub: Gecko SDK 4.0.2
+//!   (EZSP 8), 4.1.0 (9), 4.2.1 (10), 4.2.4 (11), 4.3.1 (12), 4.4.6 (13)
+//!   and Simplicity SDK 2024.6.0 (14), 2024.12.0 (16), 2025.6.0
 //!   (17), 2025.6.3 (18): `ezsp-protocol.h`, `ezsp-enum.h`,
 //!   `command-functions.h`, `ezsp-frame-utilities.c`, `ash-protocol.h`,
 //!   `ember-types.h`, `error-def.h`, `sl_zigbee_types.h`, `sl_status.h`.
@@ -108,14 +109,22 @@
 //!
 //! # Version policy
 //!
-//! EZSP < 13 is refused with [`VersionError::TooOld`]. Verified: 13
-//! (EmberZNet 7.4–7.5), 14 (8.0.0–8.0.2), 16 (8.0.3, 8.1), 17 (8.2.0–8.2.1),
-//! 18 (8.2.2–8.2.3); see [`ezsp::version`]. 15 (no public SDK tag) and
-//! versions above 18 are refused with [`VersionError::Unverified`] unless
-//! [`VersionPolicy::accept_unverified`] is set, in which case they use
-//! the ≥ 14 layout. Layout switches (all verified in the SDK sources):
+//! EZSP < 8 (legacy frame format) is refused with [`VersionError::TooOld`].
+//! Verified in the SDK sources: 8 (EmberZNet 6.7–7.0), 9 (7.1, 7.2.0), 10
+//! (7.2.1), 11 (7.2.2–7.2.4), 12 (7.3), 13 (7.4–7.5), 14 (8.0.0–8.0.2), 16
+//! (8.0.3, 8.1), 17 (8.2.0–8.2.1), 18 (8.2.2–8.2.3); see
+//! [`ezsp::version`]. On hardware: 13 only
+//! ([`ezsp::version::HARDWARE_VERIFIED_VERSIONS`]). 15 (no public SDK tag)
+//! and versions above 18 are refused with [`VersionError::Unverified`]
+//! unless [`VersionPolicy::accept_unverified`] is set, in which case they
+//! use the ≥ 14 layout. EZSP 8–12 frame everything as 13 except the key
+//! frames (`getKey`, `getKeyTableEntry`, `setKeyTableEntry`,
+//! `addTransientLinkKey`), the token interface (from 9), `startScan`'s
+//! status (u8 in 8) and `EmberChildData` (14 bytes in 8–9); frames outside
+//! a version do not encode ([`ezsp::command::id::available`]). Layout
+//! switches between 13 and 14+ (all verified in the SDK sources):
 //!
-//! | Item | EZSP 13 | EZSP 14–18 |
+//! | Item | EZSP 8–13 | EZSP 14–18 |
 //! |---|---|---|
 //! | Status | `EzspStatus`/`EmberStatus` u8 | `sl_status_t` u32 |
 //! | Message tag | u8 | u16 |
@@ -127,14 +136,14 @@
 //!
 //! Frame IDs, `EzspStatus` values, config/value IDs and the APS frame
 //! (11 bytes), network parameters (20 bytes) and multicast entry (3
-//! bytes) layouts are the same in 13–18.
+//! bytes) layouts are the same in 8–18.
 //!
 //! # Bounds
 //!
 //! | Buffer | Bound |
 //! |---|---|
 //! | Deframer | [`ash::codec::MAX_FRAME`] = 223 bytes |
-//! | DATA field | 3..=220 bytes ([`ash::codec::MAX_DATA_FIELD`]; UG101 says 128, the EZSP ≥ 13 SDKs use 220) |
+//! | DATA field | 3..=220 bytes ([`ash::codec::MAX_DATA_FIELD`]; UG101 says 128, the EZSP 8–18 SDKs use 220) |
 //! | Unacknowledged frames | [`AshConfig::tx_window`], 1..=7 (default 3) |
 //! | Frames waiting for the window | [`AshConfig::tx_queue_frames`] (default 4) |
 //! | Delivered, unread DATA | [`AshConfig::rx_queue_frames`] (default 8; nRdy from 4) |

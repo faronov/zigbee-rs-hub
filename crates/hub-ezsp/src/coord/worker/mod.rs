@@ -1411,6 +1411,11 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             _ => None,
         };
         self.set_config()?;
+        // EZSP 8–11: the rest of the configuration RAM to packet buffers,
+        // last (`ezsp-enum.h`: "must be set as part of stack init").
+        if v.runtime_packet_buffers() && !self.try_set(ConfigId::PACKET_BUFFER_COUNT, 0xFF)? {
+            warn!("ezsp: PACKET_BUFFER_COUNT not set; the image's own count stays");
+        }
         self.config.clear();
         for id in CAPS_CONFIG {
             match self.host.get_configuration_value(*id) {
@@ -1704,25 +1709,17 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     /// matching, design §8.5).
     fn read_network(&mut self) -> Result<(), HostError> {
         let (_, p) = self.host.get_network_parameters()?;
-        let key_seq = match self.try_call(&Command::GetNetworkKeyInfo)? {
-            Some(Response::GetNetworkKeyInfo { status, info }) if status.is_success() => {
-                info.network_key_sequence_number
-            }
-            _ => 0,
-        };
-        let key_id = match self.try_call(&Command::ExportKey(SecManContext::network_key()))? {
-            Some(Response::ExportKey {
-                status, mut key, ..
-            }) if status.is_success() => {
+        let key_seq = self
+            .key_info()?
+            .map_or(0, |i| i.network_key_sequence_number);
+        let key_id = match self.export_key(SecManContext::network_key())? {
+            Some(mut key) => {
                 let id = NetworkIdentity::key_id_for(&key);
                 key.fill(0);
                 Some(id)
             }
-            r => {
-                debug!(
-                    "ezsp: network key not exportable: {:?}",
-                    r.as_ref().and_then(Response::status)
-                );
+            None => {
+                debug!("ezsp: network key not exportable");
                 None
             }
         };
@@ -1791,6 +1788,12 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             "ezsp: session {} up ({}, EZSP {}, network {:?}) in {}",
             self.epoch, info.fw, info.protocol.0, self.net, self.times
         );
+        if self.version.is_some_and(|v| !v.is_hardware_verified()) {
+            warn!(
+                "ezsp: EZSP {} is supported from the SDK sources and the simulator, not yet verified on hardware",
+                info.protocol.0
+            );
+        }
         let o = self.ownership.clone();
         self.emit(CoordEvent::Ownership(Box::new(o)));
         self.emit(CoordEvent::Session(Box::new(SessionEvent::Up {

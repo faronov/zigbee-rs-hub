@@ -81,20 +81,74 @@ yet this backend) confirmed:
 
 ## Versions
 
-| SDK | EmberZNet | EZSP | |
-|---|---|---|---|
-| EmberZNet 6.7–6.10 | 6.7.x–6.10.x | 8 | refused (`TooOld`): Tasmota's `ncp-uart-sw_6.7.8` on SONOFF's ZBBridge and the ZB-GW03 |
-| Gecko SDK 4.3.x | 7.3 | 12 | refused (`TooOld`) |
-| Gecko SDK 4.4.0–4.4.6, 4.5.0 | 7.4.0–7.5.1 | **13** | Dongle Max; the ZB-GW03 with CoolKit's `ncp-uart-sw-7.4.5.0` (docs/zb-gw03.md) |
-| Simplicity SDK 2024.6.0–.2 | 8.0.0–8.0.2 | 14 | |
-| Simplicity SDK 2024.6.3, 2024.12.x | 8.0.3, 8.1.x | 16 | |
-| Simplicity SDK 2025.6.0–.1 | 8.2.0–8.2.1 | 17 | |
-| Simplicity SDK 2025.6.2–.3 | 8.2.2–8.2.3 | 18 | |
+| SDK | EmberZNet | EZSP | Hub | Verified on hardware |
+|---|---|---|---|---|
+| EmberZNet 6.7–6.10 | 6.7.x–6.10.x | 8 | supported | no: Tasmota's `ncp-uart-sw_6.7.8` on the ZB-GW03 V1.2 and SONOFF's ZBBridge |
+| Gecko SDK 4.0.x | 7.0.x | 8 | supported | no |
+| Gecko SDK 4.1.x, 4.2.0 | 7.1.x, 7.2.0 | 9 | supported | no: first target a ZBT-1 on 7.1.1 |
+| Gecko SDK 4.2.1 | 7.2.1 | 10 | supported | no |
+| Gecko SDK 4.2.2–4.2.4 | 7.2.2–7.2.4 | 11 | supported | no |
+| Gecko SDK 4.3.x | 7.3.x | 12 | supported | no |
+| Gecko SDK 4.4.0–4.4.6, 4.5.0 | 7.4.0–7.5.1 | **13** | supported | **yes**: Dongle Max (7.4.5); the ZB-GW03 V1.4 with CoolKit's `ncp-uart-sw-7.4.5.0` (docs/zb-gw03.md) not yet |
+| Simplicity SDK 2024.6.0–.2 | 8.0.0–8.0.2 | 14 | supported | no |
+| Simplicity SDK 2024.6.3, 2024.12.x | 8.0.3, 8.1.x | 16 | supported | no |
+| Simplicity SDK 2025.6.0–.1 | 8.2.0–8.2.1 | 17 | supported | no |
+| Simplicity SDK 2025.6.2–.3 | 8.2.2–8.2.3 | 18 | supported | no |
 
-15 (no public SDK tag) and versions above 18 are refused unless
-`VersionPolicy::accept_unverified`. The host asks for 18 in the first
-(legacy-format) `version` command and confirms the NCP's own version with a
-second one.
+"Supported": the frames were compared in the SDK sources of that version
+(EZSP 8: Gecko SDK 4.0.2; 9: 4.1.0 and 4.1.3; 10: 4.2.1; 11: 4.2.4; 12:
+4.3.1) and the simulator runs every version through the session, the
+requests, backup and restore. A session on a version not verified on
+hardware logs `EZSP n is supported from the SDK sources and the
+simulator, not yet verified on hardware` (`HARDWARE_VERIFIED_VERSIONS`);
+`hub/system` reports the version as `ncp.protocol` (`"8.0"`) next to the
+firmware (`ncp.fw`, `EmberZNet 6.7.8.0 build …`). EmberZNet 6.7–6.10 speak
+EZSP 8 as Gecko SDK 4.0 does, but no 6.x source was compared.
+
+EZSP 4–7 (EmberZNet ≤ 6.6) are refused (`TooOld`: `NCP speaks EZSP 7, at
+least 8 (EmberZNet 6.7) is required: older NCPs use the legacy frame
+format`). 15 (no public SDK tag) and versions above 18 are refused unless
+`VersionPolicy::accept_unverified` (the hub's images set it; they then use
+the 14+ layout). The host asks for 18 in the first, legacy-format `version`
+command (EZSP 4–7 framing: sequence, one frame control byte, frame ID 0);
+the NCP answers with its own version, which a second, extended-format
+`version` confirms. bellows asks for 4 first; any number gets the NCP's
+own back.
+
+Layouts that change between 8 and 13, from `command-functions.h`,
+`ezsp-frame-utilities.{c,h}` and `ezsp-enum.h` of the Gecko SDK tags above
+(every other frame the hub uses is the same in 8–13):
+
+| Frame | EZSP 8 | 9 | 10–11 | 12 | 13 |
+|---|---|---|---|---|---|
+| keys | `getKey`, `getKeyTableEntry`, `setKeyTableEntry`, `addTransientLinkKey` | ″ (from Gecko SDK 4.2.0, EmberZNet 7.2.0, `EmberKeyStruct` carries a PSA key ID instead of the key when `EMBER_KEY_HAS_PSA_ID` 0x0080 is set; checked in every version, the bit is unused before) | ″ | ″ and the security manager frames (used from 13, as bellows does) | `exportKey`, `getNetworkKeyInfo`, `exportLinkKeyByIndex`, `importLinkKey`, `importTransientKey` |
+| `getTokenData`, `setTokenData` | none | yes | yes | yes | yes |
+| `startScan` status | `EmberStatus` (u8) | `sl_status_t` | ″ | ″ | ″ |
+| `EmberChildData` (`getChildData`, `setChildData`) | 14 bytes | 14 | 18 (`remainingTimeout` u32) | 18 | 18 |
+| `PACKET_BUFFER_COUNT` | set at run time | ″ | ″ | fixed by the image | ″ |
+
+In EZSP 8–12 the backend reads the network key, its sequence and frame
+counter with `getKey(CURRENT_NETWORK_KEY)`, the trust center link key (the
+root key with hashed link keys) with `getKey(TRUST_CENTER_LINK_KEY)`, the
+key table with `getKeyTableEntry`; a restore writes the key table with
+`setKeyTableEntry` and install codes go in with `addTransientLinkKey`
+(`EzspVersion::legacy_keys`). A key in secure storage (a PSA key ID, from
+EmberZNet 7.2.0: EZSP 9 on 7.2.0, 10–12) is not exportable: the identity is then EPID-only and a backup has no
+keys, as with a security manager that refuses the export. Up to EZSP 11 the
+session sets `PACKET_BUFFER_COUNT` to 0xFF after the tables: the NCP gives
+the rest of its configuration RAM to packet buffers (`ezsp-enum.h`). A
+frame outside its version does not go out (`EncodeError::NotInVersion`,
+`id::available`).
+
+EZSP 8 has no token interface, so a restore onto an EZSP 8 NCP cannot
+rewrite the coordinator IEEE (only the one-time custom EUI-64 token, with
+`confirm_ieee_write_once`, or `allow_ieee_change: false`), cannot write the
+NWK update ID (note `UPDATE_ID_NOT_RESTORED`; `formNetwork` sets 0) and
+leaves the child table flags as `setChildData` wrote them. The frame
+counters go in as for 13: `setValue(NWK_FRAME_COUNTER, APS_FRAME_COUNTER)`
+without a network, then `setInitialSecurityState` with
+`NO_FRAME_COUNTER_RESET`, with the same margins and the same two NCP
+resets.
 
 Layouts that change between 13 and 14+ (all others are identical in 13–18),
 from `command-functions.h` / `ezsp-frame-utilities.{c,h}` of Gecko SDK 4.4.6
@@ -273,11 +327,11 @@ key) is erased (`findKeyTableEntry` + `eraseKeyTableEntry`; with hashed
 link keys there is usually none). The router keeps its entry: the
 Remove-Device is encrypted with it. The engine's ZDO Mgmt_Leave_req stays
 the primary path for reachable devices. A child entry stays until the
-child leaves or ages out: EZSP 13 has no `removeChild` (EZSP ≥ 14), and
+child leaves or ages out: EZSP 8–13 have no `removeChild` (EZSP ≥ 14), and
 dropping a sleepy child before it polled would lose the Mgmt_Leave_req
 queued for it (it would rejoin); the app does not import a removed device
 again (`hub_app::removed`). Statuses of these frames are logged, not
-errors. Same layouts in EZSP 13–18 (Gecko SDK 4.4.6, zigbee-herdsman's
+errors. Same layouts in EZSP 8–18 (Gecko SDK 4.0.2–4.4.6, zigbee-herdsman's
 `ezsp.ts`); not run on a Dongle Max yet.
 
 `incomingRouteRecordHandler` (the coordinator runs as a high-RAM
@@ -451,7 +505,8 @@ ZHA and the hub (with the devices' records too: `network/import`,
 [`docs/migration.md`](migration.md), restores through the same path).
 Frames and structs: Gecko SDK 4.4.6 (EZSP 13) and
 Simplicity SDK 2024.6.0, 2024.12.0, 2025.6.0, 2025.6.3 (EZSP 14–18,
-identical there), table "Versions" above.
+identical there); EZSP 8–12 with their own key frames and without the
+token interface in 8, table "Versions" above.
 
 **Export** (admin job, the network up):
 
@@ -460,8 +515,8 @@ identical there), table "Versions" above.
 | `coordinator_ieee` | `getEui64` |
 | `pan_id`, `extended_pan_id`, `channel`, `channel_mask`, `nwk_update_id`, `nwk_manager`, `tx_power` | `getNetworkParameters` (the TX power the operator set, else the NCP's) |
 | `security_level` | `getConfigurationValue(SECURITY_LEVEL)` |
-| `network_key` {`key`, `sequence_number`, `frame_counter`} | `exportKey` (network key context) and `getNetworkKeyInfo` |
-| `stack_specific.ezsp.hashed_tclk` | `exportKey` (TC link key context): the root key the trust center hashes per device, when `getCurrentSecurityState` reports `TRUST_CENTER_USES_HASHED_LINK_KEY` |
+| `network_key` {`key`, `sequence_number`, `frame_counter`} | `exportKey` (network key context) and `getNetworkKeyInfo`; EZSP 8–12: `getKey(CURRENT_NETWORK_KEY)` |
+| `stack_specific.ezsp.hashed_tclk` | `exportKey` (TC link key context; EZSP 8–12: `getKey(TRUST_CENTER_LINK_KEY)`): the root key the trust center hashes per device, when `getCurrentSecurityState` reports `TRUST_CENTER_USES_HASHED_LINK_KEY` |
 | `metadata.internal.network.tc_link_key` {`key`, `frame_counter`}, `tc_address` | `ZigBeeAlliance09` (hashed link keys, as bellows writes it; else the exported key), `getValue(APS_FRAME_COUNTER)`, the coordinator. Without a readable APS counter the section is left out: a restore then adds 2²⁰ |
 | `metadata.internal.ezspVersion` | the negotiated EZSP version (Z2M's ember adapter loads no EmberZNet backup without it and `stack_specific.ezsp`) |
 | `devices[]` with `is_child` | the child table (`getChildData` up to `MAX_END_DEVICE_CHILDREN`) |
@@ -478,7 +533,7 @@ checks of step 0 alone, without changing anything):
    11–26) and network key; both frame counters plus their margins below
    2³²; the coordinator IEEE (below). A refusal leaves the NCP as it is.
    The counters start from the NCP's own NWK and APS frame counters
-   (`getNetworkKeyInfo`, `getValue`) where they are higher than the
+   (`getNetworkKeyInfo` or, EZSP 8–12, `getKey`; `getValue`) where they are higher than the
    backup's, whatever network they belong to (a higher counter is always
    safe; an older backup of the running network would otherwise go back
    below what its devices have seen): of the network the NCP stores, up
@@ -528,7 +583,8 @@ checks of step 0 alone, without changing anything):
    and the hashed TCLK root (a random one for another stack's backup: note
    `tclk_root_generated`; the devices' own link keys go to the key table);
    the extended security bitmask as forming.
-5. `importLinkKey` for the devices' link keys, up to `KEY_TABLE_SIZE`
+5. `importLinkKey` (EZSP 8–12: `setKeyTableEntry`) for the devices' link
+   keys, up to `KEY_TABLE_SIZE`
    (12 on the Dongle Max's stock NCP, `network/info` `capacity.link_keys`;
    the rest: note `ignored`). Their frame counters cannot be set.
 6. `formNetwork` with the backup's PAN ID, EPID, channel, mask, NWK
@@ -679,12 +735,15 @@ firmware console: `hub` on the Dongle Max.
   `network-creator-security` and `concentrator` plugins.
 - Simplicity SDK 2024.6.0, 2024.12.0, 2025.6.0, 2025.6.3 (EZSP 14–18): the
   same generated files and `sl_zigbee_types.h`.
+- Gecko SDK 4.0.2 (EZSP 8), 4.1.0 and 4.1.3 (9), 4.2.1 (10), 4.2.4 (11),
+  4.3.1 (12): `ezsp-protocol.h`, `ezsp-enum.h`, `command-functions.h`,
+  `ezsp-frame-utilities.{c,h}`, `ember-types.h`.
 - EmberZNet 7.4.5 API reference, `token-stack.h` (docs.silabs.com): the
   creator codes and NVM3 keys of `STACK_RESTORED_EUI64` and
   `STACK_NETWORK_MANAGEMENT`, `tokTypeStackNetworkManagement`.
 - Behaviour, not code: bellows (`zigbee/application.py`
   `write_network_info`, `ezsp/__init__.py` `write_custom_eui64`,
-  `ezsp/v13`), zigpy (`backups.py`: `counter_increment` 10 000, the OCB
+  `ezsp/v4`–`v13`: which key frames each version uses), zigpy (`backups.py`: `counter_increment` 10 000, the OCB
   conversion), zigbee-herdsman (`adapter/ember/adapter/emberAdapter.ts`,
   `utils/backup.ts`); GitHub `dev`/`master`, November 2026.
 

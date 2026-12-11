@@ -10,6 +10,19 @@ install instructions and the list of merged pull requests. A pre-release
 
 ### New
 
+- **EmberZNet 6.7 – 7.3 radios (EZSP 8–12) on the EZSP backend, not yet
+  verified on hardware.** The hub no longer refuses `NCP speaks EZSP 8, at
+  least 13 is required`: Tasmota's `ncp-uart-sw_6.7.8` (the ZB-GW03 V1.2,
+  SONOFF's ZBBridge), EmberZNet 7.0–7.3 sticks such as a ZBT-1 on 7.1.1
+  (EZSP 9) run a session, joining with install codes, backup and restore,
+  with their own key frames (`getKey`, `getKeyTableEntry`,
+  `setKeyTableEntry`, `addTransientLinkKey`) instead of the security
+  manager's of EZSP 13, from the Gecko SDK 4.0.2–4.3.1 sources and the
+  simulator. A session on a version not run on hardware yet says so in
+  the log; `hub/system` shows the version (`ncp.protocol`). On EZSP 8 a
+  restore cannot rewrite the coordinator IEEE (only the one-time token)
+  or the NWK update ID (no token interface). EZSP 7 and older are still
+  refused ([docs/ezsp-backend.md](docs/ezsp-backend.md#versions)).
 - **eWeLink ZB-GW03 (EACHEN ZbBridge Pro Ethernet), untested on hardware:
   `zrh-gw03`, the lite edition's EZSP image**
   ([docs/zb-gw03.md](docs/zb-gw03.md)). It is for the 4 MB ESP32 gateway
@@ -18,8 +31,9 @@ install instructions and the list of merged pull requests. A pre-release
   `lite-ezsp`): no ZRHP host core, no Dongle Max tools. It has 33 devices,
   estimated from the EZSP backend's measured heap, and its own updater.
   The release lists it with manual steps (no USB bridge: an adapter on the
-  debug pads) and as untested. The radio needs CoolKit's signed EmberZNet
-  7.4.5 first, flashed through Tasmota; EmberZNet 6.x (EZSP 8) is refused.
+  debug pads) and as untested. The radio needs an image signed for the
+  board's bootloader: Tasmota's EmberZNet 6.7.8 on V1.2 (EZSP 8), CoolKit's
+  7.4.5 on V1.4, flashed through Tasmota.
 - **The ZB-GW03's radio flashed from the hub (untested on hardware).** In
   Settings › Zigbee radio firmware, choose CoolKit's signed `.ota` file
   (EmberZNet 7.4.5). The file goes up twice: the hub checks it whole
@@ -337,8 +351,9 @@ install instructions and the list of merged pull requests. A pre-release
   Tasmota's `ncp-uart-sw_6.7.8`; V1.4, 1.9.x: CoolKit's 7.4.5)
   ([docs/zb-gw03.md](docs/zb-gw03.md#the-radios-firmware-from-the-hub)).
 - **Settings › Zigbee radio firmware stayed hidden while the radio was not
-  running**, for example on a ZB-GW03 whose radio still runs EmberZNet 6.x
-  (EZSP 8), which the hub refuses: exactly when the card is needed. The
+  running**, for example on a ZB-GW03 whose radio runs an EmberZNet the
+  hub refuses (older than 6.7, EZSP 7 or older): exactly when the card is
+  needed. The
   hub listed its maintenance features only once the radio's session was
   up. It now lists what works without the radio from the start (the radio
   firmware update, the hub's own firmware, storage, Wi-Fi, the remote

@@ -319,11 +319,65 @@ fn ezsp_13_session_starts_in_order_and_reports_identity_and_capabilities() {
 
 #[test]
 fn every_verified_version_comes_up_and_delivers() {
-    for v in [13, 14, 16, 17, 18] {
+    for v in [8, 9, 10, 11, 12, 13, 14, 16, 17, 18] {
         let mut rig = Rig::new(sim(v));
         rig.next_up();
         let id = rig.submit(unicast(0x1234));
         assert_eq!(rig.outcome(id), Terminal::Delivered, "EZSP {v}");
+        rig.finish();
+    }
+}
+
+/// EZSP 8–12: the key frames before the security manager's (`getKey`,
+/// `addTransientLinkKey`), packet buffers set last up to 11; the identity
+/// and permit join work as in 13.
+#[test]
+fn legacy_versions_use_their_own_key_frames() {
+    for v in [8, 9, 12, 13] {
+        let cfg = sim(v);
+        let key = cfg.network_key;
+        let mut rig = Rig::new(cfg);
+        rig.next_up();
+        match rig.coord().status().ownership {
+            NetworkOwnership::Observed(id) => {
+                assert_eq!(
+                    id.key_id,
+                    Some(NetworkIdentity::key_id_for(&key)),
+                    "EZSP {v}"
+                )
+            }
+            o => panic!("EZSP {v}: {o:?}"),
+        }
+        assert_eq!(rig.coord().status().ncp.unwrap().protocol, (v, 0));
+        let open = rig.submit(Request::PermitJoin {
+            duration_s: 60,
+            target: None,
+            install_codes_only: false,
+        });
+        assert_eq!(rig.outcome(open), Terminal::Done(Reply::None));
+        rig.sim.ncp(|n| {
+            assert_eq!(n.transient_keys(), &[(Eui64([0xFF; 8]), ZA09)], "EZSP {v}");
+            assert_eq!(
+                n.configuration(ConfigId::PACKET_BUFFER_COUNT),
+                (v <= 11).then_some(0xFF),
+                "EZSP {v}"
+            );
+        });
+        let c = rig.commands();
+        let sent = |f: u16| c.contains(&f);
+        let legacy = [id::GET_KEY, id::ADD_TRANSIENT_LINK_KEY];
+        let sec_man = [
+            id::GET_NETWORK_KEY_INFO,
+            id::EXPORT_KEY,
+            id::IMPORT_TRANSIENT_KEY,
+        ];
+        if v < 13 {
+            assert!(legacy.iter().all(|f| sent(*f)), "EZSP {v}: {c:04X?}");
+            assert!(!sec_man.iter().any(|f| sent(*f)), "EZSP {v}: {c:04X?}");
+        } else {
+            assert!(sec_man.iter().all(|f| sent(*f)), "EZSP {v}: {c:04X?}");
+            assert!(!legacy.iter().any(|f| sent(*f)), "EZSP {v}: {c:04X?}");
+        }
         rig.finish();
     }
 }
@@ -426,7 +480,7 @@ fn an_ncp_without_a_network_reports_none_and_forming_reports_it() {
 fn an_incompatible_ncp_is_reported_once_and_aps_refused() {
     let mut o = opts();
     o.retry_max = Duration::from_secs(1);
-    let mut rig = Rig::with(sim(12), o, Faults::none(), EVENT_SLOTS);
+    let mut rig = Rig::with(sim(7), o, Faults::none(), EVENT_SLOTS);
     let incompatible =
         |e: &CoordEvent| matches!(e, CoordEvent::Session(s) if **s == SessionEvent::Incompatible);
     rig.until("incompatible", |l| l.iter().any(incompatible));

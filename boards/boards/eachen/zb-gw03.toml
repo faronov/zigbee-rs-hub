@@ -1,9 +1,10 @@
 #:schema ../../schema/board.schema.json
 # eWeLink ZB-GW03 (EACHEN ZbBridge Pro Ethernet, SmartWise Zigbee Bridge
 # Pro): ESP32-D0WDQ6-V3 (4 MB, no PSRAM), LAN8720, a CoolKit SM-011
-# (EFR32MG21) with an EmberZNet NCP whose Gecko bootloader takes CoolKit's
-# signed and encrypted images only; the radio must run EmberZNet 7.4 or
-# newer (EZSP >= 13, docs/zb-gw03.md). Lowered, this file is
+# (EFR32MG21) with an EmberZNet NCP whose Gecko bootloader takes signed and
+# encrypted images only (V1.2: bootloader 1.3.x, Tasmota's EmberZNet 6.7.8;
+# V1.4: 1.9.x, CoolKit's 7.4.5); the radio must run EmberZNet 6.7 or newer
+# (EZSP >= 8, docs/zb-gw03.md). Lowered, this file is
 # hub_core::profile::ZB_GW03 (generated); the image is zrh-gw03.
 schema = 1
 id = "eachen-zb-gw03"
@@ -37,8 +38,9 @@ reset = { gpio = 13, active = "low", pulse_ms = 100 }
 # it). GPIO12 is the MTDI strap: at an ESP32 reset it falls back to its
 # pull-down (the 3.3 V flash voltage), so the radio may enter its bootloader
 # at power-up: the EZSP-only image resets it into its firmware first.
-# sealed: CoolKit's Gecko Bootloader 1.9.1 takes CoolKit-signed, encrypted
-# images only (every published SM-011 image is one).
+# sealed: the SM-011's Gecko bootloader (1.3.x on V1.2, 1.9.x on V1.4) takes
+# signed, encrypted images only, signed for its board revision (every
+# published SM-011 image is one).
 loader = { kind = "gecko-uart", boot = { gpio = 12, active = "low" }, baud = 115200, setup_ms = 100, release_ms = 500, sealed = true }
 
 [link]
