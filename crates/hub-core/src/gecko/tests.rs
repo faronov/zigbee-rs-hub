@@ -1369,6 +1369,35 @@ fn pinned_images_are_taken_only_as_pinned() {
     assert_eq!(pinned::for_board("slzb-06mg24").count(), 0);
 }
 
+/// The ZB-GW03's two radio revisions: V1.2's Gecko bootloader 1.3.x takes
+/// only Tasmota's 6.7.8, V1.4's 1.9.x only CoolKit's 7.4.5; an unknown
+/// version leaves both possible, a known one refuses the other's image.
+#[test]
+fn pinned_images_follow_the_radios_bootloader() {
+    use super::pinned::{self, ANY, PinError};
+    let coolkit = pinned::find("eachen-zb-gw03", "sm011-ezsp-7.4.5.0").unwrap();
+    let tasmota = pinned::find("eachen-zb-gw03", "sm011-tasmota-6.7.8").unwrap();
+    let v12 = pinned::parse_version("1.3.1");
+    let v14 = pinned::parse_version("1.9.2");
+    assert_eq!(v12, Some((1, 3, 1)));
+    for bad in ["", "1.3", "1.3.1.0", "1.x.1", "1.300.1"] {
+        assert_eq!(pinned::parse_version(bad), None, "{bad}");
+    }
+    assert_eq!([coolkit.fits(None), coolkit.fits(v12), coolkit.fits(v14)], [None, Some(false), Some(true)]);
+    assert_eq!([tasmota.fits(None), tasmota.fits(v12), tasmota.fits(v14)], [None, Some(true), Some(false)]);
+    assert_eq!(coolkit.fits(Some((2, 0, 0))), Some(true));
+    assert_eq!(coolkit.check_bootloader(v12), Err(PinError::Bootloader { needs: coolkit.needs }));
+    assert_eq!(coolkit.check_bootloader(None), Ok(()));
+    assert_eq!(tasmota.check_bootloader(v12), Ok(()));
+    // The first entry is the one offered while the version is unknown.
+    assert_eq!(pinned::for_board("eachen-zb-gw03").next(), Some(coolkit));
+    let dongle = pinned::find("dongle-m", "donglem-ezsp-7.4.5").unwrap();
+    assert_eq!((dongle.bootloader, dongle.fits(None), dongle.fits(v12)), (ANY, Some(true), Some(true)));
+    for p in pinned::PINNED {
+        assert_eq!(p.bootloader == ANY, p.needs.is_empty(), "{}", p.id);
+    }
+}
+
 /// The pinned files themselves, kept out of the repository (no licence to
 /// copy them): length, SHA-256 and the board's validator, then uploaded to
 /// the simulated bootloader. Download each entry's URL into a directory,

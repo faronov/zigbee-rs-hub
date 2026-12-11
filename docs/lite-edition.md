@@ -647,9 +647,11 @@ writes such an image through the radio's Gecko bootloader: it checks the
 whole file first, then writes it while the file uploads again
 (`firmware/gateway/src/geckoflash.rs`, `hub_core::gecko::stream`;
 untested on hardware; [zb-gw03.md](zb-gw03.md#the-radios-firmware-from-the-hub)).
-The web UI also offers CoolKit's EmberZNet 7.4.5.0 online: the browser
-downloads it and the hub takes it only with the SHA-256 pinned in its
-image ([zb-gw03.md](zb-gw03.md#online-install-the-pinned-image)).
+The web UI also offers the image for the radio's bootloader online
+(CoolKit's EmberZNet 7.4.5.0 for a V1.4, Tasmota's 6.7.8 as a V1.2's
+repair image): the browser downloads it and the hub takes it only with
+the SHA-256 pinned in its image
+([zb-gw03.md](zb-gw03.md#online-install-the-pinned-image)).
 The rest of this section is the TI radio's.
 
 In the hub: `ncp bsl` on the console resets the radio with its backdoor

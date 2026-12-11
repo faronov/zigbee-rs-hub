@@ -889,12 +889,16 @@ function loadFw(){$("#gfn").textContent="";$("#gfc").classList.toggle("hide",!ha
  $("#gfl").classList.toggle("hide",!f.replaces_stock);
 // gateway:end
  }).catch(()=>{})}
-// The board's pinned radio image (online[0]) is offered when the radio runs another EmberZNet, or does not answer;
+// The board's pinned radio image (ncp/update/status online): the first the radio's Gecko bootloader takes (fits; null:
+// its version unknown, what the image needs said), offered when the radio runs another EmberZNet or does not answer. A
+// first entry the bootloader does not take is named (a ZB-GW03 V1.2's bootloader 1.3.x and CoolKit's 7.4.5).
 // gnSame: the running firmware's text names version v (7.4.5 also matches 7.4.5.0).
 const gnSame=(fw,v)=>fw.split(" ").some(w=>(w+".").startsWith(v+"."));
+// gnPick: [the entry offered, a first entry the bootloader does not take].
+const gnPick=os=>[os.find(x=>x.fits!==false),os[0]&&os[0].fits===false&&os[0]];
 function loadNcp(){if(has("ncp_update"))call("ncp/update/status").then(n=>{gnc=n;const b=n.backend||{},u=n.update||{},i=n.image,j=n.job||{};$("#gnt").textContent="Zigbee radio firmware ("+gnChip()+")";
- const o=(n.online||[])[0],fw=net.ncp&&net.ncp.fw||hub.ncp_fw||"",same=o&&gnSame(fw,o.version),off=!o||same||/zigbee-rs/.test(fw);
- $("#gnv").textContent=o?same?"Up to date: "+o.label:off?"":"Available online: "+o.label:"";$("#gnn").classList.toggle("hide",off||!!j.running);
+ const[o,x]=gnPick(n.online||[]),fw=net.ncp&&net.ncp.fw||hub.ncp_fw||"",same=o&&gnSame(fw,o.version),off=!o||same||/zigbee-rs/.test(fw);
+ $("#gnv").textContent=(x?"This radio's Gecko bootloader (v"+u.bootloader+") does not take "+x.label+": it needs "+x.needs+". ":"")+(o?same?"Up to date: "+o.label:off?"":"Available online: "+o.label+(o.fits==null?" (needs "+o.needs+")":""):"");$("#gnn").classList.toggle("hide",off||!!j.running);
  kv($("#gnc"),[["Backend",b.running&&b.running+" ("+b.why+")"],["NCP",b.found],["Running",o&&(fw||"unknown (the radio does not answer the hub)")],["Stored image",i&&(i.kind=="zrhp"?"zigbee-rs "+i.fw:i.kind+(i.app_version?" "+i.app_version:""))+", "+i.size+" B"+(i.known?" ("+i.known+")":"")+", "+(i.authenticity||"unauthenticated")],["Flashing",j.running&&j.phase+", "+Math.round(j.sent*100/(j.total||1))+" %"],["Last update",u.message],["Network",u.restore&&u.restore!="none"&&u.restore+(u.restore_message?": "+u.restore_message:"")]]);
  $("#gnr").classList.toggle("hide",!n.restore_offered);$("#gnb").classList.toggle("hide",n.mode=="stream");if(j.running)setTimeout(loadNcp,2000)}).catch(()=>{})}
 // A release's whole-flash (merged) image: its partition table at 0x8000 (magic AA 50) and an ESP image (E9) at 0
@@ -934,7 +938,7 @@ const gnOn=(u,o)=>
 gnc.mode=="stream"?ui("tiup").then(()=>gkUp(u,o.id)):
 // tiup:end
 gnUp(u,void 0,void 0,void 0,o.id).then(()=>act("ncp/update/start",{confirm:true,foreign:true})).then(()=>({note:"Flashing…"}));
-$("#gnn").onclick=e=>{const o=gnc.online[0],p=$("#gnp"),f=o.url.split("/").pop();if(confirm("Download "+o.label+" ("+f+") from "+new URL(o.url).host+" and write it onto the "+gnChip()+"? The network is backed up first; the hub restarts on the new firmware. Keep this page open."))
+$("#gnn").onclick=e=>{const o=gnPick(gnc.online)[0],p=$("#gnp"),f=o.url.split("/").pop();if(confirm("Download "+o.label+" ("+f+") from "+new URL(o.url).host+" and write it onto the "+gnChip()+"?"+(o.fits==null?" It needs "+o.needs+": another bootloader refuses it.":"")+" The network is backed up first; the hub restarts on the new firmware. Keep this page open."))
  busy(e.target,(p.textContent="downloading",fetch(o.url)).then(r=>{if(!r.ok)throw Error(f+": HTTP "+r.status);return r.arrayBuffer()}).then(b=>{const u=new Uint8Array(b);if(u.length!=o.size)throw Error(f+": "+u.length+" B, pinned "+o.size);return gnOn(u,o)})
   .then(r=>{r&&toast(r.note);loadNcp()})).catch(x=>{p.textContent="";toast(x.message)})};
 $("#gnr").onclick=e=>{if(confirm("Put the network kept before the update onto the NCP?"))busy(e.target,act("ncp/update/restore",{confirm:true}).then(()=>setTimeout(loadNcp,3000))).catch(()=>{})};

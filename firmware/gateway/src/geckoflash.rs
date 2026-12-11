@@ -144,6 +144,12 @@ fn give_up(why: String) {
     *WRITE.lock().unwrap() = None;
 }
 
+/// The radio's Gecko bootloader version, as the last update's menu showed
+/// it (update record `bootloader`; `None`: never seen).
+fn bootloader() -> Option<(u8, u8, u8)> {
+    state()["bootloader"].as_str().and_then(pinned::parse_version)
+}
+
 /// What the board's bootloader takes.
 fn policy() -> Result<Policy, ApiError> {
     match crate::board().control.loader {
@@ -172,7 +178,7 @@ fn begin(req: &J) -> Result<J, ApiError> {
     }
     let (size, crc) = size_and_crc(req)?;
     if req["verify"] == true {
-        let pin = crate::gecko::pinned(req, size)?;
+        let pin = crate::gecko::pinned(req, size, bootloader())?;
         let ledger = Ledger::new(policy, size).map_err(|e| api(e.code(), e.to_string()))?;
         *CHECKED.lock().unwrap() = None;
         *CHECK.lock().unwrap() = Some(Box::new(Check { ledger, sha: Sha256::new(), pin }));
@@ -358,6 +364,8 @@ fn job(verified: Verified, o: Opts) -> Result<String, String> {
     let image = json!({"size": verified.size, "digest": format!("CRC-32 {:08x}", verified.crc32), "sealed": info.encrypted,
                        "signed": info.signed, "authenticity": "unauthenticated"});
     let mut st = select::flashing_state(&image, backup_epid, restore);
+    // The bootloader's version stays known across updates (the online images' keys).
+    st["bootloader"] = state()["bootloader"].take();
     save_state(&st);
 
     phase("entering the bootloader");
@@ -584,7 +592,7 @@ pub fn status_json() -> J {
         "restoring": crate::radio_update::hold().is_some(),
         "restore_offered": !j.running && select::restore_offered(&st),
         "chunk": CHUNK,
-        "online": crate::gecko::online(),
+        "online": crate::gecko::online(bootloader()),
     })
 }
 

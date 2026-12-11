@@ -124,23 +124,33 @@ pub fn banner(board: &BoardProfile) -> String {
 
 /// The pinned images of this board's radio (`ncp/update/status` `online`,
 /// `hub_core::gecko::pinned`): the browser downloads one and uploads it with
-/// `online` (its id).
+/// `online` (its id). `fits`: whether the radio's Gecko bootloader
+/// (`bootloader`, as the last update saw it) takes it, null when unknown.
 #[cfg(any(feature = "ezsp", feature = "gecko-stream"))]
-pub fn online() -> serde_json::Value {
+pub fn online(bootloader: Option<(u8, u8, u8)>) -> serde_json::Value {
     hub_core::gecko::pinned::for_board(crate::board().id)
-        .map(|p| serde_json::json!({"id": p.id, "label": p.label, "version": p.version, "url": p.url, "size": p.size}))
+        .map(|p| {
+            serde_json::json!({"id": p.id, "label": p.label, "version": p.version, "url": p.url, "size": p.size,
+                               "fits": p.fits(bootloader), "needs": p.needs})
+        })
         .collect()
 }
 
 /// `online` of `ncp/update/begin`: the pinned image a file of `size` bytes
-/// must be (`None`: any file).
+/// must be (`None`: any file), refused when the radio's known `bootloader`
+/// does not take it.
 #[cfg(any(feature = "ezsp", feature = "gecko-stream"))]
-pub fn pinned(req: &serde_json::Value, size: u32) -> Result<Option<&'static hub_core::gecko::pinned::Pinned>, hub_devices::hub::ApiError> {
+pub fn pinned(
+    req: &serde_json::Value,
+    size: u32,
+    bootloader: Option<(u8, u8, u8)>,
+) -> Result<Option<&'static hub_core::gecko::pinned::Pinned>, hub_devices::hub::ApiError> {
     let Some(id) = req["online"].as_str() else {
         return Ok(None);
     };
     let err = |e: hub_core::gecko::pinned::PinError| hub_devices::hub::ApiError::new(e.code(), e.to_string());
     let p = hub_core::gecko::pinned::find(crate::board().id, id).map_err(err)?;
     p.check_size(size).map_err(err)?;
+    p.check_bootloader(bootloader).map_err(err)?;
     Ok(Some(p))
 }

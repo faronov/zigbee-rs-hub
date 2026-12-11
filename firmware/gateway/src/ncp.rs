@@ -510,7 +510,7 @@ fn begin(req: &J) -> Result<J, ApiError> {
     }
     // An image of the pinned allow-list (the web UI's online install):
     // its SHA-256, checked at the end, is the pinned one.
-    if let Some(p) = crate::gecko::pinned(req, size as u32)? {
+    if let Some(p) = crate::gecko::pinned(req, size as u32, None)? {
         if expect.is_some_and(|e| !p.digest_is(&e)) {
             return Err(api("invalid_value", "sha256: not the pinned image's"));
         }
@@ -1004,7 +1004,7 @@ pub fn status_json() -> J {
         "restore_offered": !flashing() && select::restore_offered(&state()),
         "zrhp_guard": {"crashes": g.crashes, "armed": g.armed, "skipped": ZRHP_SKIPPED.load(Ordering::Relaxed), "retry_next_boot": g.retry},
         "chunk": CHUNK_MAX,
-        "online": crate::gecko::online(),
+        "online": crate::gecko::online(None),
     })
 }
 
