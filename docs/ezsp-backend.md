@@ -196,17 +196,23 @@ state (configuration, endpoints, policies, multicast table) in RAM:
 4. Policies (below).
 5. `addEndpoint` for each hub endpoint (`BackendConfig`); only possible
    before `networkInit`.
-6. `networkInit`: the NCP resumes the network from its NVM, or answers
+6. The stored-network guard (`EzspOptions::network_gate`, set by every
+   hub image: "Stored networks" below): `getEui64` and
+   `getValue(TOKEN_STACK_NODE_DATA)` (the network the NCP stores, read
+   without bringing it up), then the hub's records decide; a held network
+   gets its child count read (token interface, EZSP 13+) and `networkInit`
+   is skipped.
+7. `networkInit`: the NCP resumes the network from its NVM, or answers
    `NOT_JOINED`; NETWORK_UP is awaited (`network_up_timeout`, 10 s).
-7. EUI64 and the manufacturing tokens `BOARD_NAME` / `STRING`.
-8. The multicast table, written again.
-9. With the network up: network parameters, network key info and key ID,
+8. EUI64 and the manufacturing tokens `BOARD_NAME` / `STRING`.
+9. The multicast table, written again.
+10. With the network up: network parameters, network key info and key ID,
    `maximumPayloadLength`, the extended security bitmask, the concentrator
    (`setConcentrator`, then `setSourceRouteDiscoveryMode(RESCHEDULE)`: the
    first many-to-one route request goes out at once, not `min_time` later,
    so routers have source routes right after a hub or NCP restart; a
    failure is only logged), the operator's TX power.
-10. `Ownership`, `Session::Up` (new epoch), `NetworkState(Up)`; then the
+11. `Ownership`, `Session::Up` (new epoch), `NetworkState(Up)`; then the
     callbacks that came meanwhile.
 
 The first session starts at once, and so does the next one after a session
@@ -387,6 +393,107 @@ when `networkInit` answers `NOT_JOINED`, and `Unknown` before a session.
 hub-app decides: it compares the observed identity with the `hub/owner`
 tag (§2.7) and turns it into owned or foreign ("In the hub app").
 
+### Stored networks
+
+`networkInit` brings the network in the NCP's NVM up on air as its
+coordinator. A radio may come from another host: a USB stick moved from
+ZHA, Zigbee2MQTT or another hub, a radio that ran other firmware. Without
+a guard, a fresh hub (no ownership tag) brought such a stick's network up
+and took it as its own ("network records owned", its devices imported),
+while the other coordinator might still run it. So every hub image (the
+Linux and macOS `zigbee-rs-hub`, the Dongle Max, the ZB-GW03, the
+ESP32-S31's USB host radio, `hubctl`) starts the backend with the guard:
+`hub_app::Backend::ezsp` sets `EzspOptions::network_gate` to its records
+(`NcpNvRecords::may_bring_up`), asked in every session before
+`networkInit` with the NCP's EUI-64 and the network it stores
+(`coord::StoredNetwork`).
+
+The stored network is read without bringing it up:
+`getValue(TOKEN_STACK_NODE_DATA)` (value ID 0x00) answers the stack's
+node data token, `tokTypeStackNodeData`: PAN ID u16, TX power i8,
+channel u8, stack profile u8, node type u8, node ID u16, extended PAN ID
+(8 bytes), 16 bytes little endian. The value ID and the struct are the
+same in the Gecko SDK 4.x headers (EZSP 12, 13) and the Simplicity SDK's
+(EZSP 16, 18) (`ezsp-enum.h`, `token-stack.h`); the getValue response
+(status, length, bytes) is version-independent apart from the status
+encoding the host already handles; read on hardware on EmberZNet 7.1.1
+(EZSP 9). Node type `UNKNOWN_DEVICE` (0, the token's default `{0xFFFF,
+-1, 0, 0, 0, 0}`) is no network: the SDK uses it so itself
+(`zll-commissioning-common.c`: "We use the node type token to indicate if
+we have joined a network"). A refused value or another length is
+"unknown". For a held network the child count is read from the NCP's
+child table token (`getTokenData`, the NVM3 key or the creator code, as
+the restore's flag fix; EZSP 13+ with the token interface; an entry is
+used when its EUI-64 is neither all zeros nor all ones; at most 64), else
+"unknown". Nothing is written; no network comes up.
+
+The records' decision (`NcpNvRecords::may_bring_up`):
+
+| Records (tag) | The NCP stores | Read | Session |
+|---|---|---|---|
+| any | no network | yes | `networkInit` (`NOT_JOINED`: `no_network`, `network/form` as before) |
+| none (a fresh hub), `epid: null`, unknown origin, another backend's, unreadable | a network, or unknown | | held |
+| EZSP tag, coordinator = this NCP | the tag's EPID (PAN ID and channel may have moved) | yes | `networkInit` |
+| EZSP tag, coordinator = this NCP | another EPID | yes | held |
+| EZSP tag, coordinator = this NCP | unknown | no | `networkInit` (the stick is the hub's: as before the read) |
+| EZSP tag, coordinator unknown (0: a form interrupted before its network was seen) or another NCP | the tag's EPID, PAN ID and channel (the EPID alone for a network being formed: channel 0) | yes | `networkInit`; the first match writes this NCP into the tag |
+| EZSP tag, coordinator unknown or another NCP | another network | yes | held |
+| EZSP tag, coordinator unknown or another NCP | unknown | no | held (`network/adopt` brings it up) |
+
+Held, the session skips `networkInit`: the stored network stays down and
+untouched, `network/info` shows `state` `none`, `ownership` `unknown`
+and `held` {`reason`, `stored` (`network`, `unknown`), `channel`,
+`pan_id`, `children` (null: unknown)}; `hub/system`
+`ncp.network_held` (the reason) and `ncp.held_network` (the same
+object). No key is read. The log names the reason, the channel and the
+child count only. Device traffic is refused, `network/form` too. The
+operator decides (each with its confirmation, the web UI's Settings ›
+Network card explains them):
+
+- `network/adopt` (`confirm` `"ADOPT"`): the legitimate migration (a
+  stick moved from another coordinator, which must not run the network
+  any more). `networkInit` in the same session
+  (`NetworkAdmin::bring_up_stored`), then the records take the network as
+  a form's (`replacing`/`replaced`: the tag rewritten with the stick as
+  coordinator; records of unknown origin or another backend's become the
+  hub's), the NCP's devices are imported as for any network the hub owns.
+  The worker remembers the adopted NCP for its later sessions; the tag
+  lets the next starts bring it up.
+- `network/reset` (`confirm` `"RESET"`): leaves (`leaveNetwork` of a
+  network that is not up clears nothing) and forms a new network over it.
+  The held network is not backed up (it is not the hub's; reading its keys
+  would need it up).
+- `network/restore`: as over any stored network; the held network stays
+  down through the restore's IEEE-rewrite reset (the worker keeps it held
+  until a form overwrites it) and only the restored network comes up.
+
+**Upgrades.** The tag's format did not change (`v` 1, `OwnerTag`), and
+every EZSP tag written since the backend's first release names the
+coordinator, from `getEui64` at the first match: existing installs (the
+Dongle Max, the ZB-GW03, the Linux hub) whose stick is unchanged come up
+as before, with no migration. Tags whose coordinator is unknown (a form
+interrupted before its network was seen) or another NCP (the hub's
+network moved onto this stick by another tool, without rewriting the
+IEEE) are matched against the stored network (EPID, PAN ID and channel)
+and up, the stick written into the tag at the first match. Only when the
+stored network cannot be read (the NCP refuses the value, which no
+EmberZNet 6.7–8.x image is known to do) and the tag does not name this
+stick is the network held: running it unseen could put another
+coordinator's network on air, the very case the guard exists for, and
+one confirmed `network/adopt` (no data lost, nothing rewritten on the
+NCP) brings it up and writes the stick into the tag. Host tests:
+`hub-ezsp` `the_gate_learns_the_stored_network_in_every_ezsp_version`
+(EZSP 8, 9, 12, 13, 14, 16, 18), `the_node_data_token_says_which_network_is_stored`,
+`the_operator_brings_a_held_network_up`,
+`a_held_stored_network_is_never_brought_up_and_waits_for_the_operator`,
+`a_restore_onto_a_held_stick_never_brings_its_stored_network_up`;
+`hub-app` `only_the_hubs_own_stored_network_is_brought_up`,
+`a_tag_without_the_stick_matches_the_stored_network`,
+`a_stick_with_a_foreign_network_stays_down_until_the_operator_decides`,
+`network_adopt_takes_a_held_sticks_network`,
+`a_restore_onto_a_held_stick_replaces_its_network`,
+`an_older_tag_brings_its_own_network_up_and_learns_the_stick`.
+
 ## In the hub app
 
 Two gateway images carry this backend on the board's NCP UART. The 16 MB
@@ -401,11 +508,14 @@ radio's firmware. Its worker has 13 KiB of stack
 backend when the app starts (`App::start_backend`): the coordinator and
 `EzspAdmin` on the app's event queue, with the hub endpoint, and the hub's
 records in `store` (`hub_app::NcpNvRecords`: the hub's own `hubdata`
-journal, not the NCP's). `hubctl --backend ezsp --sim [--sim-devices]
+journal, not the NCP's), which are also its stored-network guard
+("Stored networks"). `hubctl --backend ezsp --sim [--sim-devices]
 [--store FILE] serve` runs the whole app on the simulated NCP (EZSP 13,
 EmberZNet 7.4.5, a network formed; the devices in its neighbor table).
 
-**Ownership flow** (design §2.5, §2.7; `NcpNvRecords`):
+**Ownership flow** (design §2.5, §2.7; `NcpNvRecords`; before it, each
+session's stored-network guard: a network the records do not own is not
+brought up at all, "Stored networks"):
 
 1. Start: this backend's tag of a formed network makes the records
    `unverified` (loaded, read-only); its tag naming no formed network

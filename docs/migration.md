@@ -109,6 +109,17 @@ ZHA's database schemas v12 to v17 are read (zigpy 0.5x to 2.5, November
 `reconfigure`: `auto` (default: only when the coordinator IEEE changed),
 `always`, `never`.
 
+**The same EmberZNet stick plugged into the hub** (a ZBT-1 or SONOFF
+ZBDongle-E taken from ZHA or Zigbee2MQTT, on the Linux hub or the
+ESP32-S31's USB port): the hub never brings a network up that its records
+do not own. The stick's network stays off the air (`network/info` `held`
+shows its channel and child count; Settings › Network says so) until you
+decide: the import above restores it with its devices (and replaces it,
+as a restore does); `network/adopt` (`confirm` `"ADOPT"`, the web UI's
+*Adopt network*) brings it up as it is and imports the devices the stick
+knows (its children and neighbors: without the source's names and device
+records); `network/reset` forms a new network over it instead.
+
 ## What carries over
 
 | | Z2M | ZHA | Notes |

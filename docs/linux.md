@@ -115,6 +115,11 @@ EZSP and ZNP keep the records closed (`registry` `foreign` or
 the hub's network onto it (`network/restore`), take its network over
 (`network/import`) or, on EmberZNet and Z-Stack, adopt or clear the
 records (remote-radio.md, "Your network and the hub's records").
+EmberZNet goes further: a network the hub's records do not own is not
+even started (a fresh hub included). It stays off the air, `network/info`
+`held` shows its channel and child count, and `network/adopt` (`confirm`
+`"ADOPT"`, Settings › Network › *Adopt network*) starts it as the hub's,
+`network/reset` replaces it (docs/ezsp-backend.md "Stored networks").
 
 Name a bridge by its IP address (give it a DHCP reservation). A
 `….local` name (`tcp://slzb-06m.local:6638`) works where something answers

@@ -79,16 +79,18 @@ checks as a radio swap**:
   NCP) is the hub's: it resumes;
 - a remote radio with **another network** (one Zigbee2MQTT formed, a test
   network) leaves the records alone: ZRHP reports `ownership: mismatch`
-  (the records belong to another NCP), EZSP keeps them closed (`registry`
-  `foreign` or `unverified`). Nothing is written until you decide, in
-  Settings › Network or the API:
+  (the records belong to another NCP), EZSP does not even start the
+  radio's network (`network/info` `held`: its channel and child count;
+  `registry` `foreign` or `unverified`). Nothing is written until you
+  decide, in Settings › Network or the API:
   - `network/restore` with the backup of step 1 puts the hub's network
     onto the remote radio (the devices stay paired; the frame counters
     jump ahead);
   - `network/import` (Settings › Migrate) takes the remote radio's network
     and devices over from Zigbee2MQTT or ZHA (`docs/migration.md`);
-  - an EmberZNet radio: `network/registry/adopt` or `clear` (with
-    confirmation) make the records that network's, as after a radio swap.
+  - an EmberZNet radio: `network/adopt` (`confirm` `"ADOPT"`) starts its
+    network and makes the records that network's, as after a radio swap
+    (`network/registry/adopt` or `clear` decide the records alone).
     A zigbee-rs radio refuses them (`registry_read_only`): the hub's store
     holds the network a zigbee-rs NCP runs (its keys and frame counters),
     so only `network/restore` or `network/reset` replaces it, and nothing

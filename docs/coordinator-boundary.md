@@ -325,7 +325,9 @@ registry sweep delete every `dev/` key (registry.rs:213-221).
 - Operator actions `network/registry/adopt` and `network/registry/clear`
   (both require `confirm`) rewrite the tag or purge network-scoped keys and
   engine state. `network/reset` and `network/restore` are already explicit
-  and rewrite the tag.
+  and rewrite the tag, and so does `network/adopt` (`confirm` `"ADOPT"`),
+  which brings up a stored network an EZSP session held down (§ `NcpNv`
+  in hub-app).
 
 **Tag upkeep.** For ZRHP the adapter mirrors the tag from the stored
 `NetworkRecord` on every `Owned`: after auto-adopt (`lifecycle.rs:535`),
@@ -778,6 +780,21 @@ zrhp = ["dep:hub-ncp"]
   | another backend's tag, unreadable tag | `foreign` | closed |
 
   An untagged store is never taken silently.
+
+  Before any report, the EZSP session asks the records whether to bring
+  the NCP's stored network up at all (`EzspOptions::network_gate`,
+  `NcpNvRecords::may_bring_up`, in every image): with the NCP's EUI-64 and
+  the network it stores, read without `networkInit`
+  (`getValue(TOKEN_STACK_NODE_DATA)`). Only the records' own network comes
+  up (their EZSP tag naming this NCP as coordinator and the stored EPID,
+  or naming no NCP but the stored EPID, PAN ID and channel); an NCP that
+  stores none comes up as before (`NOT_JOINED`). Anything else is held:
+  no `networkInit`, `network/info` `held` and `hub/system`
+  `ncp.network_held` say what the radio stores (channel, child count; no
+  keys), and the operator's `network/adopt` (`confirm` `"ADOPT"`: the
+  network becomes the records', as a form's), `network/reset` or
+  `network/restore` decides. A fresh hub never adopts a radio's network
+  by itself. `docs/ezsp-backend.md` "Stored networks" has the table.
 
   | The NCP reports | Records | Device traffic |
   |---|---|---|

@@ -578,7 +578,7 @@ for that boot.
 | yellow, blinking | joining open |
 | red, blinking | the MG24 does not answer (no EZSP session for 30 s), or the hub did not start |
 | blue, blinking | no network (Ethernet and Wi-Fi without an address) |
-| cyan | network up, no Zigbee network (none formed yet: Settings › New network, or `network/form`) |
+| cyan | network up, no Zigbee network up (none formed yet: Settings › New network, or `network/form`; or the MG24 holds a network the hub does not own, kept off the air: Settings › Network, *Adopt network* or New network; docs/ezsp-backend.md "Stored networks") |
 | green | network and Zigbee network up |
 
 ## Replacing the MG24 firmware (zigbee-rs ZRHP)
