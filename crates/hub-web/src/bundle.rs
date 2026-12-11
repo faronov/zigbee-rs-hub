@@ -23,19 +23,20 @@ pub const BUILD_PLACEHOLDER: &str = "__UI_BUILD__";
 
 /// Every module source, `web/ui/<name>.html`.
 #[allow(dead_code)]
-pub const SOURCES: [&str; 10] = ["defs", "catalog", "zcl", "ota", "mig", "diag", "radio", "icode", "health", "tiup"];
+pub const SOURCES: [&str; 11] = ["defs", "catalog", "zcl", "ota", "mig", "diag", "radio", "icode", "health", "tiup", "held"];
 
 /// The modules of a build: name (the `data-mod` of its tab, or of its place
 /// in another module: `defs` in the Catalog's) and whether the hub's
 /// developer mode gates it. The ZCL console: with `advanced`,
 /// always in the developer edition (`dev`); Updates with `ota`; the
 /// migration wizard and the Zigbee radio card (Settings), the device
-/// page's diagnostics, the install codes (Network) and the Health tab
+/// page's diagnostics, the install codes (Network), a radio's stored
+/// network the hub does not own (`held`, Network) and the Health tab
 /// always; the TI radio's streamed update (`tiup`, script only: the
 /// radio card's) where the firmware has it (`ti_update`: not on the
 /// Dongle Max, whose radio is an MG24).
 pub fn modules(f: Features) -> Vec<(&'static str, bool)> {
-    let mut m = std::vec![("defs", false), ("catalog", false), ("mig", false), ("diag", false), ("radio", false), ("icode", false), ("health", false)];
+    let mut m = std::vec![("defs", false), ("catalog", false), ("mig", false), ("diag", false), ("radio", false), ("icode", false), ("health", false), ("held", false)];
     if f.advanced || f.dev {
         m.push(("zcl", !f.dev));
     }
