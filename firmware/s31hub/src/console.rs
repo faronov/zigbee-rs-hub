@@ -9,7 +9,7 @@ use std::time::Duration;
 use log::warn;
 use zrh_espapp::{console, cpu};
 
-use crate::{api, flashtest, ncp, net, settings};
+use crate::{api, dongle, flashtest, ncp, net, settings};
 
 /// The console thread's stack (internal RAM): the commands' formatting and
 /// `atomics` (whose own threads have their stacks).
@@ -18,8 +18,13 @@ const STACK: usize = 8 * 1024;
 const HELP_HEAD: &str = "\
 zrh-s31hub console:\r
   hub                  firmware, ESP-IDF, radio, memory, network, application\r
-  radio                802.15.4 counters (esp-idf-radio), the in-process NCP's\r
-                       thread and its zbnv flash operations\r
+  radio                the radio source (inproc, usb) and its state: the\r
+                       802.15.4 counters, the in-process NCP's thread and its\r
+                       zbnv flash operations; or the USB dongle and its port\r
+  radio use inproc|usb the radio source from the next `restart` (usb: a dongle\r
+                       on the USB-A port; the S31's 802.15.4 radio stays off)\r
+  radio usb-backend auto|zrhp|ezsp\r
+                       the USB dongle's backend from the next `restart`\r
   ncp restart [n]      restart the in-process NCP n times (teardown and a new\r
                        composition each, the hub's resume), timed, with the\r
                        heaps before/after\r
@@ -72,7 +77,17 @@ fn command(words: &[&str]) -> String {
         [] => String::new(),
         ["help"] => [HELP_HEAD, console::COMMON_HELP, HELP_WIFI, HELP_TAIL].concat(),
         ["hub"] => status_text(),
-        ["radio"] => ncp::radio_text(),
+        ["radio"] => match dongle::source() {
+            dongle::Source::Inproc => {
+                format!("radio: source inproc (setting {})\r\n{}", dongle::setting().as_str(), ncp::radio_text())
+            }
+            dongle::Source::Usb => dongle::text(),
+        },
+        ["radio", "use", s] => dongle::set_source(s).map_or_else(|e| format!("error: {e}\r\n"), |m| m + "\r\n"),
+        ["radio", "usb-backend", s] => {
+            dongle::set_backend(s).map_or_else(|e| format!("error: {e}\r\n"), |m| m + "\r\n")
+        }
+        ["radio", ..] => "usage: radio | radio use inproc|usb | radio usb-backend auto|zrhp|ezsp\r\n".into(),
         ["ncp", "restart-probe", rest @ ..] => {
             let n = rest.first().and_then(|s| s.parse().ok()).unwrap_or(2u32).clamp(1, 20);
             ncp::restart_probe(n)
@@ -115,7 +130,7 @@ fn command(words: &[&str]) -> String {
 /// `hub`: what the hub is and how it runs.
 fn status_text() -> String {
     let mut s = format!("{} on ESP-IDF {}\r\n", crate::app_version(), crate::idf_version());
-    s += &format!("radio: {}\r\n", ncp::summary());
+    s += &format!("radio: {}\r\n", crate::radio_summary());
     s += &format!("{}\r\n", crate::memory_report());
     s += &format!("ethernet: {}\r\nwifi: {}\r\n", net::eth_info(), net::wifi_info());
     s += &match crate::APP.get().map(|a| a.status()) {

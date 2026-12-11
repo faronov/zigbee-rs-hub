@@ -5,6 +5,7 @@
 //! |---|---|
 //! | `wifi_ssid`, `wifi_pass` | Wi-Fi station credentials (feature `wifi`) |
 //! | `api_token` | the API token (generated at the first boot) |
+//! | `radio`, `usb_backend`, `usb_seen` | the radio source and the USB dongle's backend (`crate::dongle`) |
 
 use std::sync::{Mutex, OnceLock};
 

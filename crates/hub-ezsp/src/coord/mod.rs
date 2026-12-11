@@ -25,7 +25,8 @@
 //! ([`EzspOptions::config`], which the NCP accepts only before the
 //! network is initialized), policies, the hub endpoints (`addEndpoint`
 //! only before `networkInit`), `networkInit` (the NCP resumes the network
-//! in its NVM, or answers `NOT_JOINED`) and, with a network up, the
+//! in its NVM, or answers `NOT_JOINED`; skipped, the stored network left
+//! down, when [`EzspOptions::network_gate`] holds it) and, with a network up, the
 //! concentrator, the TX power the operator set and the multicast table
 //! (RAM on the NCP) are applied again. Then [`CoordEvent::Ownership`]
 //! (the NCP's [`NetworkIdentity`], with the key ID when the network key
@@ -359,6 +360,31 @@ pub struct EzspOptions {
     /// A remote radio's link: the watchdog holds while it is down.
     /// `None`: the NCP is the board's.
     pub remote: Option<Arc<dyn hub_coord::watchdog::RemoteLink>>,
+    /// Whether a session may bring up the network the NCP keeps in its
+    /// NVM ([`NetworkGate`]): asked before `networkInit` with the NCP's
+    /// EUI-64. `None` (the default): every session calls `networkInit`.
+    pub network_gate: Option<Arc<dyn NetworkGate>>,
+}
+
+/// Whether a session brings up the network stored on the NCP
+/// ([`EzspOptions::network_gate`]): for an NCP that may come from another
+/// host (a USB stick moved from another coordinator), whose stored network
+/// must not come up as this hub's coordinator unless the hub owns it.
+///
+/// Held, the session skips `networkInit`: the NCP's stored network stays
+/// down and untouched, the session reports no network up (`NetState::None`)
+/// with its ownership `Unknown`, so `form` is refused until the operator's
+/// `leave_reset` (a restore leaves first itself). Only reads come before
+/// the decision: the version
+/// exchange, configuration, policies, endpoints and `getEui64`. The gate
+/// is not asked in a restore's own NCP resets; a held network stays held
+/// (no `networkInit`) until a form overwrites it (a `leaveNetwork` of a
+/// network that is not up clears nothing), so the reset after a restore's
+/// IEEE rewrite does not bring it up either: only the restored network
+/// comes up, after the restore's form.
+pub trait NetworkGate: Send + Sync + std::fmt::Debug {
+    /// `Ok(())`: `networkInit`; `Err(why)`: held in this session.
+    fn may_init(&self, ncp_eui64: [u8; 8]) -> Result<(), String>;
 }
 
 impl Default for EzspOptions {
@@ -384,6 +410,7 @@ impl Default for EzspOptions {
             line: None,
             watchdog_store: None,
             remote: None,
+            network_gate: None,
         }
     }
 }

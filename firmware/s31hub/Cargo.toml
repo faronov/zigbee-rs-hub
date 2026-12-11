@@ -5,7 +5,7 @@ edition = "2024"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/faronov/zigbee-rs-hub"
 rust-version = "1.97"
-description = "zigbee-rs-hub on the ESP32-S31 (Espressif ESP32-S31-Function-CoreBoard-1), step H4 of the hosted S31 track: the hub application (web UI, WebSocket API, catalog, registry) on ESP-IDF v6.1.1 with the zigbee-rs ZRHP NCP in process on the S31's own 802.15.4 radio (core 1, its state in PSRAM, its journals in zbnv; the hub's ZRHP host over an in-memory pipe), gigabit Ethernet (RGMII, Motorcomm YT8531) first, optional Wi-Fi station, in-package PSRAM at 250 MHz, a USB-Serial-JTAG console and the BOOT button as the link button. Bring-up: H0 boots on the board; H4 built, not run yet"
+description = "zigbee-rs-hub on the ESP32-S31 (Espressif ESP32-S31-Function-CoreBoard-1), step H4 of the hosted S31 track: the hub application (web UI, WebSocket API, catalog, registry) on ESP-IDF v6.1.1 with the zigbee-rs ZRHP NCP in process on the S31's own 802.15.4 radio (core 1, its state in PSRAM, its journals in zbnv; the hub's ZRHP host over an in-memory pipe), gigabit Ethernet (RGMII, Motorcomm YT8531) first, optional Wi-Fi station, in-package PSRAM at 250 MHz, a USB-Serial-JTAG console and the BOOT button as the link button; optionally (setting radio = usb) a Zigbee dongle on the USB host port as the radio instead (ZRHP or EZSP: CDC-ACM, CP210x). Bring-up: H0 and H4 run on the board; the USB host radio is built, not run yet"
 publish = false
 
 # A workspace of its own: the ESP32-S31 needs ESP-IDF v6.1 (every other
@@ -31,10 +31,13 @@ hub-store = { path = "../../crates/hub-store" }
 # The ZRHP host core: the in-process NCP's host end (src/ncp, an in-memory
 # pipe instead of a UART).
 hub-ncp = { path = "../../crates/hub-ncp" }
-# The ZRHP backend (`zrhp`, no EZSP/ZNP, no remote radio): the hub's normal
-# ZRHP host talks to the in-process NCP. The full catalog: `hubdata` has
-# the gateways' map.
-hub-app = { path = "../../crates/hub-app", default-features = false, features = ["zrhp", "catalog-full"] }
+# The ZRHP backend (`zrhp`): the hub's normal ZRHP host talks to the
+# in-process NCP, or to a zigbee-rs NCP on a USB dongle; the EZSP backend
+# (`ezsp`): an EmberZNet stick on the USB host port (src/usb). No ZNP, no
+# remote radio. The full catalog: `hubdata` has the gateways' map.
+hub-app = { path = "../../crates/hub-app", default-features = false, features = ["zrhp", "ezsp", "catalog-full"] }
+# The EZSP host's port trait and options (the USB dongle's backend).
+hub-ezsp = { path = "../../crates/hub-ezsp" }
 # The in-process zigbee-rs NCP (src/ncp): every zigbee-rs crate at one
 # revision, zigbee-rs master 45122c43 (with #91, the NCP setup/serve, and
 # #92, esp-idf-radio). The hub crates' zigbee-zrhp and zigbee-gp (the root
@@ -87,6 +90,13 @@ esp_idf_sdkconfig_defaults = ["sdkconfig.defaults"]
 [[package.metadata.esp-idf-sys.extra_components]]
 remote_component = { name = "espressif/yt8531", version = "0.2.0" }
 bindings_header = "src/bindings.h"
+
+# The USB host port (USB 2.0 HS OTG, Type-A): esp-usb's CDC-ACM host driver
+# (it brings the USB Host Library, `espressif/usb`, which ESP-IDF 6 no
+# longer ships). Its bindings are in src/bindings.h; the CP210x vendor
+# requests are Rust (src/usb.rs).
+[[package.metadata.esp-idf-sys.extra_components]]
+remote_component = { name = "espressif/usb_host_cdc_acm", version = "2.4.1" }
 
 # The root workspace's profiles (a workspace of its own has its own).
 [profile.release]

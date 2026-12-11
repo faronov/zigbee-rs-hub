@@ -1,5 +1,7 @@
-//! The fallback when the in-process NCP did not start ([`crate::ncp`]:
-//! the radio, its RNG test, `zbnv` or the composition failed): the hub runs
+//! The fallback when there is no Zigbee radio: the in-process NCP did not
+//! start ([`crate::ncp`]: the radio, its RNG test, `zbnv` or the
+//! composition failed), or (`radio` = `usb`) no USB dongle is attached or
+//! none answered ([`crate::dongle`]): the hub runs
 //! its application (web UI, API, catalog, registry) on a coordinator that
 //! says so instead of pretending, with the NCP's error as the reason:
 //!
@@ -127,8 +129,7 @@ impl Records for NoRadioRecords {
 /// The fallback backend over the hub's `store`: no radio, because `why`.
 pub fn backend(store: Store, why: String) -> Backend {
     // Once per boot (the hub's backend lives for the boot).
-    let why: &'static str =
-        Box::leak(format!("no Zigbee radio: the in-process NCP did not start: {why}").into_boxed_str());
+    let why: &'static str = Box::leak(format!("no Zigbee radio: {why}").into_boxed_str());
     let coordinator: StartCoordinator = Box::new(move |_cfg, _events| {
         let admin: Arc<dyn NetworkAdmin> = Arc::new(NoAdmin(why));
         (Box::new(Absent(why)) as Box<dyn Coordinator>, admin)

@@ -1,5 +1,5 @@
 //! The board's side of the maintenance API ([`hub_app::Platform`]): system
-//! facts (the in-process NCP and its radio, Ethernet, Wi-Fi, PSRAM,
+//! facts (the radio: the in-process NCP or the USB dongle; Ethernet, Wi-Fi, PSRAM,
 //! `hubdata`), the API
 //! token and Wi-Fi credentials in NVS, reboot, the hardware RNG, the log
 //! tail, time.
@@ -11,7 +11,7 @@ use log::warn;
 use serde_json::{Value as J, json};
 use zrh_espapp::logs;
 
-use crate::{board, hubdata, ncp, net, settings};
+use crate::{board, dongle, hubdata, ncp, net, settings};
 
 /// The S31 platform.
 pub struct S31;
@@ -28,6 +28,19 @@ fn reboot_soon(why: &'static str) -> Result<(), String> {
     .map_err(|e| format!("the restart could not start: {e}"))
 }
 
+/// `hub/system` `radio`: the source this boot runs and its state.
+fn radio_json() -> J {
+    match dongle::source() {
+        dongle::Source::Usb => dongle::status_json(),
+        dongle::Source::Inproc => {
+            let mut j = ncp::status_json();
+            j["source"] = "inproc".into();
+            j["setting"] = dongle::setting().as_str().into();
+            j
+        }
+    }
+}
+
 impl hub_app::Platform for S31 {
     fn system(&self) -> J {
         let r = zrh_espapp::resources::get();
@@ -38,7 +51,7 @@ impl hub_app::Platform for S31 {
             "idf": crate::idf_version(),
             "uptime_s": logs::uptime_s(),
             "heap": logs::heap_json(),
-            "radio": ncp::status_json(),
+            "radio": radio_json(),
             "ethernet": net::eth_info(),
             "wifi": net::wifi_info(),
             "reset_reason": unsafe { sys::esp_reset_reason() },

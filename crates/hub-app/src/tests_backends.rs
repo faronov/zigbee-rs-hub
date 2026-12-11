@@ -500,6 +500,17 @@ impl Rig {
         rig
     }
 
+    /// [`Backend::ezsp_owned_only`]: a stick that may come from another
+    /// coordinator.
+    fn ezsp_owned_only(sim_cfg: hub_ezsp::sim::SimConfig, store: Store) -> Rig {
+        let (sim, transport, clock) = hub_ezsp::sim::Sim::new(sim_cfg, hub_ezsp::sim::Faults::none());
+        sim.set_pace(Some(1));
+        let backend = Backend::ezsp_owned_only(transport, clock, hub_ezsp::coord::EzspOptions::default(), store);
+        let mut rig = Rig::start(backend, Arc::new(Ezsp { sim: sim.clone(), seen: Mutex::new(0) }), None);
+        rig.ezsp = Some(sim);
+        rig
+    }
+
     fn start(backend: Backend, link: Arc<dyn SimLink>, zrhp: Option<hub_ncp::Hub>) -> Rig {
         let kv: Arc<dyn KvStore> = backend.kv.clone();
         let app = App::start_backend(backend, cfg(), None);
@@ -1651,6 +1662,66 @@ fn form_needs_records_that_are_the_hubs() {
     s.kv_put("dev/zb:1", b"{}").unwrap();
     let rig = Rig::zrhp_with(s, false);
     refused(&rig, "EZSP records, blank ZRHP NCP");
+    rig.finish();
+}
+
+/// A stick moved from another coordinator, on a fresh hub
+/// (`Backend::ezsp_owned_only`): its stored network is neither brought up
+/// (no `networkInit`) nor adopted, nothing is formed over it; the
+/// operator's `network/reset` makes a network the hub's,
+/// which the next start brings up. Without the gate (`Backend::ezsp`) the
+/// same stick's network comes up and is taken.
+#[test]
+fn a_stick_with_a_foreign_network_stays_down_until_the_operator_forms() {
+    use hub_ezsp::ezsp::command::id;
+    let flash = SharedFlash::new();
+    let rig = Rig::ezsp_owned_only(ezsp_sim(true, 0xDD), flash.store());
+    let sim = rig.ezsp.clone().unwrap();
+    let (sid, rx) = session(&rig.app);
+    thread::sleep(Duration::from_millis(300));
+    let i = info(&rig.app, sid, &rx);
+    assert_eq!((i["state"].as_str(), i["ownership"].as_str()), (Some("none"), Some("unknown")), "{i}");
+    assert!(!sim.ncp(|n| n.commands().contains(&id::NETWORK_INIT)), "no networkInit");
+    assert!(!sim.ncp(|n| n.network_up()));
+    assert_eq!(rig.tag(), None, "not adopted");
+    let f = call(&rig.app, sid, &rx, 1, json!({"type": "network/form"}));
+    assert_eq!(f["success"], false, "{f}");
+    assert!(sim.ncp(|n| n.config().network_formed && n.config().network.extended_pan_id == [0xDD; 8]), "untouched");
+    let sys = call(&rig.app, sid, &rx, 2, json!({"type": "hub/system"}));
+    let sys = ok(&sys);
+    assert!(sys["ncp"]["network_held"].is_string(), "{sys}");
+    // The operator's reset leaves (nothing up: nothing on air) and forms.
+    let r = call(&rig.app, sid, &rx, 3, json!({"type": "network/reset", "confirm": "RESET", "skip_backup": true}));
+    let formed = ok(&r)["network"].clone();
+    assert!(sim.ncp(|n| n.commands().contains(&id::LEAVE_NETWORK)));
+    wait("the formed network owned", || {
+        let i = info(&rig.app, sid, &rx);
+        i["ext_pan_id"] == formed["ext_pan_id"] && i["ownership"] == "owned"
+    });
+    let stick = sim.ncp(|n| n.config().clone());
+    rig.finish();
+
+    // The hub restarts on the same stick: its own network comes up.
+    let rig = Rig::ezsp_owned_only(stick.clone(), flash.store());
+    let (sid, rx) = session(&rig.app);
+    wait("owned again", || info(&rig.app, sid, &rx)["ownership"] == "owned");
+    assert!(rig.ezsp.as_ref().unwrap().ncp(|n| n.commands().contains(&id::NETWORK_INIT)));
+    rig.finish();
+
+    // Another hub's records (its network on another stick): held.
+    let mut other = stick;
+    other.eui64 = hub_ezsp::ezsp::types::Eui64([0x77; 8]);
+    let rig = Rig::ezsp_owned_only(other.clone(), flash.store());
+    let (sid, rx) = session(&rig.app);
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(info(&rig.app, sid, &rx)["ownership"], "unknown");
+    assert!(!rig.ezsp.as_ref().unwrap().ncp(|n| n.network_up()));
+    rig.finish();
+
+    // Without the gate, a fresh hub brings the stick's network up and takes it.
+    let rig = Rig::ezsp(ezsp_sim(true, 0xDD), Store::volatile());
+    let (sid, rx) = session(&rig.app);
+    wait("adopted", || info(&rig.app, sid, &rx)["ownership"] == "owned");
     rig.finish();
 }
 

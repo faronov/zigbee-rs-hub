@@ -14,7 +14,9 @@
 //! 2. the hub ([`start_hub`] on a thread of its own, joined): the
 //!    in-process NCP started and waited for ([`ncp::start`]), then the
 //!    application on the ZRHP backend over it (or, when the NCP did not
-//!    start, on the absent-radio stub with the reason, [`radio`]), its
+//!    start, on the absent-radio stub with the reason, [`radio`]); with
+//!    the setting `radio` = `usb`, on a Zigbee dongle at the USB host port
+//!    instead ([`dongle`], [`usb`]: ZRHP or EZSP, detected), its
 //!    data in the `hubdata` journal ([`hubdata`]), the catalog there too,
 //!    the API token from an entropy source ([`entropy`]);
 //! 3. the console on the USB-Serial-JTAG port ([`console`]: `token`,
@@ -32,6 +34,7 @@ mod api;
 mod board;
 mod button;
 mod console;
+mod dongle;
 mod entropy;
 mod eth;
 mod flashtest;
@@ -41,6 +44,7 @@ mod net;
 mod platform;
 mod radio;
 mod settings;
+mod usb;
 #[cfg(feature = "wifi")]
 mod wifi;
 
@@ -185,13 +189,18 @@ fn token() -> String {
 }
 
 /// The hub's backend: its ZRHP host on the in-process NCP, or (the NCP did
-/// not start) the absent-radio stub with the reason.
+/// not start) the absent-radio stub with the reason; with `radio` = `usb`,
+/// the backend on the USB dongle ([`dongle`]: the in-process NCP and the
+/// S31's 802.15.4 radio stay off).
 fn backend(store: hub_store::Store) -> hub_app::Backend {
+    if dongle::source() == dongle::Source::Usb {
+        return dongle::backend(store);
+    }
     let (rx, tx) = match ncp::start() {
         Ok(ends) => ends,
         Err(why) => {
             error!("hub: no Zigbee radio: {why}");
-            return radio::backend(store, why);
+            return radio::backend(store, format!("the in-process NCP did not start: {why}"));
         }
     };
     let r = zrh_espapp::resources::get();
@@ -258,7 +267,15 @@ fn start_hub() {
     zrh_espapp::init_lwip();
     let app = cpu::named(c"hub-app", || App::start_backend(backend, cfg, catalog));
     let _ = APP.set(app);
-    info!("hub: application started; radio: {}", ncp::summary());
+    info!("hub: application started; radio: {}", radio_summary());
+}
+
+/// The radio in one line (the console's `hub`, the start's log).
+pub fn radio_summary() -> String {
+    match dongle::source() {
+        dongle::Source::Inproc => ncp::summary(),
+        dongle::Source::Usb => dongle::summary(),
+    }
 }
 
 /// The link button (`hub/link/start`): the BOOT button held 3–10 s

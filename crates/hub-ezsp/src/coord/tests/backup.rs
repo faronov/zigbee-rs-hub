@@ -765,3 +765,67 @@ fn a_tx_power_the_ncp_refuses_forms_at_the_default() {
         b.finish();
     }
 }
+
+/// A stick moved from another coordinator, held by the network gate (its
+/// network stored, not brought up), restored from a backup of another
+/// IEEE: the IEEE rewrite's reset must not bring the stick's old network
+/// up (its `leaveNetwork` cleared nothing: the network was not up); the
+/// restore's form replaces it, and only the restored network comes up.
+#[test]
+fn a_restore_onto_a_held_stick_never_brings_its_stored_network_up() {
+    let mut a = Rig::new(source(13));
+    a.next_up();
+    let items = export(&mut a, true);
+    a.finish();
+    let mut stick = SimConfig {
+        token_interface: true,
+        ..target(13)
+    };
+    stick.network_formed = true;
+    stick.network.extended_pan_id = [0x0F; 8];
+    stick.network.pan_id = 0x0F0F;
+    let gate = Arc::new(OwnerGate {
+        owner: [0xEE; 8],
+        asked: Default::default(),
+    });
+    let mut o = opts();
+    o.network_gate = Some(gate.clone());
+    let mut b = Rig::with(stick, o, Faults::none(), EVENT_SLOTS);
+    b.next_up();
+    assert!(!b.commands().contains(&id::NETWORK_INIT), "held");
+    let report = b
+        .admin
+        .backup_restore(blob(&items), margins(10_000))
+        .unwrap();
+    assert!(report.notes.contains(&(0, restore_note::IEEE_REWRITTEN)));
+    let commands = b.commands();
+    let form = index_of(&commands, id::FORM_NETWORK);
+    assert!(
+        commands[..form].iter().all(|c| *c != id::NETWORK_INIT),
+        "no networkInit before the restore's form"
+    );
+    assert!(
+        commands[form..].contains(&id::NETWORK_INIT),
+        "the restored network comes back"
+    );
+    assert_eq!(
+        *gate.asked.lock().unwrap(),
+        [B_IEEE.to_le_bytes()],
+        "asked once, before the restore"
+    );
+    let n = b.sim.ncp(|n| n.config().clone());
+    assert_eq!(n.restored_eui64, Some(Eui64::from_u64(A_IEEE)));
+    assert_eq!(
+        (n.network.extended_pan_id, n.network.pan_id),
+        ([0xDD; 8], 0x1A62)
+    );
+    assert!(b.sim.ncp(|n| n.network_up()));
+    let log = b.finish();
+    assert!(
+        !log.iter().any(|e| matches!(
+            e,
+            CoordEvent::Ownership(o) if matches!(**o, NetworkOwnership::Observed(n) if n.ext_pan_id == [0x0F; 8])
+        )),
+        "the stick's old network never reported up"
+    );
+}

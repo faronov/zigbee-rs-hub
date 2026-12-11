@@ -19,12 +19,41 @@ impl Backend {
     /// # Panics
     ///
     /// When the app starts it, for an invalid host configuration in `opts`.
-    pub fn ezsp<T, C>(transport: T, clock: C, mut opts: EzspOptions, store: Store) -> Backend
+    pub fn ezsp<T, C>(transport: T, clock: C, opts: EzspOptions, store: Store) -> Backend
+    where
+        T: Transport + 'static,
+        C: Clock + 'static,
+    {
+        Self::ezsp_gated(transport, clock, opts, store, false)
+    }
+
+    /// [`Backend::ezsp`] for an NCP that may come from another host (a USB
+    /// stick moved from another coordinator): a session brings up the
+    /// network stored on the NCP only when the hub's records own it with
+    /// that NCP as its coordinator ([`NcpNvRecords::may_bring_up`]);
+    /// otherwise it stays down, untouched, until the operator's
+    /// `network/reset` (a new network) or `network/restore` replaces it.
+    ///
+    /// # Panics
+    ///
+    /// As [`Backend::ezsp`].
+    pub fn ezsp_owned_only<T, C>(transport: T, clock: C, opts: EzspOptions, store: Store) -> Backend
+    where
+        T: Transport + 'static,
+        C: Clock + 'static,
+    {
+        Self::ezsp_gated(transport, clock, opts, store, true)
+    }
+
+    fn ezsp_gated<T, C>(transport: T, clock: C, mut opts: EzspOptions, store: Store, owned_only: bool) -> Backend
     where
         T: Transport + 'static,
         C: Clock + 'static,
     {
         let records = Arc::new(NcpNvRecords::open(BackendKind::Ezsp, store));
+        if owned_only {
+            opts.network_gate = Some(records.clone());
+        }
         if opts.tx_power.is_none() {
             opts.tx_power = records.tx_power();
         }
@@ -50,5 +79,13 @@ impl Backend {
             #[cfg(feature = "remote-radio")]
             remote: None,
         }
+    }
+}
+
+/// The records decide whether a session brings up the NCP's stored network
+/// ([`Backend::ezsp_owned_only`]).
+impl hub_ezsp::coord::NetworkGate for NcpNvRecords {
+    fn may_init(&self, ncp_eui64: [u8; 8]) -> Result<(), String> {
+        self.may_bring_up(ncp_eui64)
     }
 }

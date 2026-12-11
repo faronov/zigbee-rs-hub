@@ -1,4 +1,45 @@
 dependencies:
+  espressif/usb:
+    component_hash: 5bcbf1bde509faef0750bbae5595b38e91cbbbd9aa0e3d308be64f9279b78aa0
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.5.3'
+    source:
+      registry_url: https://components.espressif.com
+      type: service
+    targets:
+    - esp32s2
+    - esp32s3
+    - esp32s31
+    - esp32p4
+    - esp32h4
+    - linux
+    version: 1.6.1
+  espressif/usb_host_cdc_acm:
+    component_hash: 5bc1372b46de79ccae1dd17de48e30dfa1e8ab75269c2ebf54da01370f9e42fb
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.0'
+    - name: espressif/usb
+      registry_url: https://components.espressif.com
+      require: public
+      rules:
+      - if: idf_version >=6.0
+      - if: target not in ["linux"]
+      version: ^1.0.0
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    targets:
+    - esp32s2
+    - esp32s3
+    - esp32p4
+    - esp32h4
+    - esp32s31
+    - linux
+    version: 2.4.1
   espressif/yt8531:
     component_hash: a2e016544df0567a98c87537abb5ec164e07d4de41a679067ba0f39eadffe903
     dependencies:
@@ -14,7 +55,8 @@ dependencies:
       type: idf
     version: 6.1.1
 direct_dependencies:
+- espressif/usb_host_cdc_acm
 - espressif/yt8531
-manifest_hash: 7648528266f9b7d730d4ac56f0e8d6d5e7c27f8c3e75949e30ccaa2333a491b4
+manifest_hash: b4f8d5d8e9046977cfccca446b731c66397d70b888aa64ddb8df17b47277871d
 target: esp32s31
 version: 3.0.0

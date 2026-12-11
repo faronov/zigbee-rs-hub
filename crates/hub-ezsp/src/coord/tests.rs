@@ -474,6 +474,94 @@ fn an_ncp_without_a_network_reports_none_and_forming_reports_it() {
     rig.finish();
 }
 
+/// A gate that holds the stored network unless the NCP is `owner`; the
+/// EUI-64s it was asked with.
+#[derive(Debug)]
+struct OwnerGate {
+    owner: [u8; 8],
+    asked: std::sync::Mutex<Vec<[u8; 8]>>,
+}
+
+impl NetworkGate for OwnerGate {
+    fn may_init(&self, ncp_eui64: [u8; 8]) -> Result<(), String> {
+        self.asked.lock().unwrap().push(ncp_eui64);
+        if ncp_eui64 == self.owner {
+            Ok(())
+        } else {
+            Err("not the hub's".into())
+        }
+    }
+}
+
+#[test]
+fn a_held_stored_network_is_never_brought_up_and_waits_for_the_operator() {
+    let cfg = SimConfig {
+        network_formed: true,
+        ..sim(13)
+    };
+    let stick = cfg.eui64.0;
+    let gate = Arc::new(OwnerGate {
+        owner: [0xEE; 8],
+        asked: Default::default(),
+    });
+    let mut o = opts();
+    o.network_gate = Some(gate.clone());
+    let mut rig = Rig::with(cfg.clone(), o, Faults::none(), EVENT_SLOTS);
+    rig.next_up();
+    assert_eq!(*gate.asked.lock().unwrap(), [stick]);
+    assert!(
+        !rig.commands().contains(&id::NETWORK_INIT),
+        "no networkInit"
+    );
+    assert!(!rig.sim.ncp(|n| n.network_up()));
+    let st = rig.coord().status();
+    assert_eq!(
+        (st.network_state, st.ownership),
+        (NetState::None, NetworkOwnership::Unknown)
+    );
+    // Nothing is formed over it, nor restored, without the operator.
+    let e = rig.admin.form(FormParams::default()).unwrap_err();
+    assert!(
+        matches!(
+            e.meaning(),
+            CoordError::Backend {
+                kind: Kind::InvalidState,
+                ..
+            }
+        ),
+        "{e:?}"
+    );
+    assert!(!rig.commands().contains(&id::FORM_NETWORK));
+    assert!(
+        rig.sim.ncp(|n| n.config().network_formed),
+        "stored network untouched"
+    );
+    // The operator's leave/reset, then form: a new network of the hub's.
+    rig.admin.leave_reset(false).unwrap();
+    assert_eq!(rig.coord().status().ownership, NetworkOwnership::NoNetwork);
+    rig.admin
+        .form(FormParams {
+            channel_mask: 1 << 15,
+            ..FormParams::default()
+        })
+        .unwrap();
+    assert!(rig.sim.ncp(|n| n.network_up()));
+    rig.finish();
+
+    // The NCP the hub owns comes up as before.
+    let gate = Arc::new(OwnerGate {
+        owner: stick,
+        asked: Default::default(),
+    });
+    let mut o = opts();
+    o.network_gate = Some(gate);
+    let mut rig = Rig::with(cfg, o, Faults::none(), EVENT_SLOTS);
+    rig.next_up();
+    assert!(rig.commands().contains(&id::NETWORK_INIT));
+    assert_eq!(rig.coord().status().network_state, NetState::Up);
+    rig.finish();
+}
+
 /// Reported once, and the state stays `Incompatible` while the worker
 /// tries again (every `retry_max`).
 #[test]
