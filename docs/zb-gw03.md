@@ -121,13 +121,28 @@ only if the new firmware has no network (Settings › Zigbee radio firmware
 shows the restore). Keep the page open and the power on: about 30 s for
 the check, about a minute for the write.
 
-**If it fails during the write** (the page closed, a block that differs,
-an image the bootloader refuses, a power cut), the radio waits in its
-bootloader without an application, and the hub says so. Upload the file
-again: the next attempt enters the bootloader the same way and cancels a
-transfer still waiting. The bootloader itself is never written. The
-console's `ncp update` prints the last update, and in a bring-up boot
-`ncp bootloader` prints the bootloader's menu.
+**If it fails during the write** because the bootloader refused the
+image's key (`GBL: key error`, 0x50), nothing was written: the bootloader
+checks the key at the image's start, before any program data. The hub then
+asks it to start the old firmware (menu `2. run`), checks that it answers
+(an ASH reset), and restarts on it. Every other failure (the page closed, a
+block that differs, a signature or CRC the bootloader refuses at the end, a
+power cut) may have overwritten part of the old firmware, so the hub does
+not start it: Silicon Labs' bootloader may jump into a half-written
+application. The radio waits in its bootloader, and the hub says so. Upload
+the file again: the next attempt enters the bootloader the same way and
+cancels a transfer still waiting. The bootloader itself is never written.
+The console's `ncp update` prints the last update and the bootloader's
+version, and in a bring-up boot `ncp bootloader` prints the bootloader's
+menu.
+
+**`GBL: key error` (0x50) or `signature check failed` (0x45)**: the image
+is signed for another bootloader, i.e. another board revision (after 0x45
+the radio stays in its bootloader: upload the right image). The SM-011
+of a ZB-GW03 V1.2 has Gecko bootloader 1.3.x and takes only Tasmota's
+`ncp-uart-sw_6.7.8_115200.ota`. A V1.4 has 1.9.x and takes CoolKit's
+`ncp-uart-sw-7.4.5.0_115200.ota`. The hub's message names the radio's
+bootloader version and the image to use.
 
 ## Board profile
 
