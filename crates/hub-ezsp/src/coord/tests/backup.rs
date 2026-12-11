@@ -784,10 +784,7 @@ fn a_restore_onto_a_held_stick_never_brings_its_stored_network_up() {
     stick.network_formed = true;
     stick.network.extended_pan_id = [0x0F; 8];
     stick.network.pan_id = 0x0F0F;
-    let gate = Arc::new(OwnerGate {
-        owner: [0xEE; 8],
-        asked: Default::default(),
-    });
+    let gate = OwnerGate::owner([0xEE; 8]);
     let mut o = opts();
     o.network_gate = Some(gate.clone());
     let mut b = Rig::with(stick, o, Faults::none(), EVENT_SLOTS);

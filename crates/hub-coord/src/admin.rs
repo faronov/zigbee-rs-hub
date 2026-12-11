@@ -555,6 +555,15 @@ pub trait NetworkAdmin: Send + Sync {
         Err(CoordError::Unsupported)
     }
 
+    /// Brings up the network stored on the NCP that the backend's session
+    /// held down (EZSP: no `networkInit` for a network the hub's records do
+    /// not own), the operator's decision to adopt it (`network/adopt`).
+    /// Done when the network is up and reported; an NCP that stores no
+    /// network, or none held, is refused.
+    fn bring_up_stored(&self) -> Result<(), CoordError> {
+        Err(CoordError::Unsupported)
+    }
+
     /// Energy scan: `exp` per channel is 15.36 ms × (2ⁿ + 1).
     fn energy_scan(&self, mask: u32, exp: u8) -> Result<Vec<EnergyChannel>, CoordError> {
         let _ = (mask, exp);

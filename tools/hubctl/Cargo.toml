@@ -16,6 +16,8 @@ hub-ezsp = { workspace = true, features = ["sim"] }
 # `--backend znp`: the MT transport, and with --sim the simulated Z-Stack NCP.
 hub-znp = { workspace = true, features = ["sim"] }
 hub-ota = { workspace = true, features = ["store"] }
+# `--backend ezsp --sim`: the simulated NCP's network tagged as the hub's.
+hub-coord = { workspace = true }
 # `--tcp`: a remote radio behind a serial-over-TCP bridge.
 hub-link = { workspace = true, features = ["zrhp", "ezsp", "znp"] }
 sha2 = "0.10"
@@ -41,8 +43,6 @@ yaml-rust2 = { version = "0.10", default-features = false }
 serialport = { version = "4.7", default-features = false }
 
 [dev-dependencies]
-# The import tests restore a converted backup.
-hub-coord = { workspace = true }
 # A loopback bridge to the simulated Z-Stack NCP (`probe`, `--backend znp --tcp`).
 hub-link = { workspace = true, features = ["bridge", "znp"] }
 

@@ -406,8 +406,13 @@ code_type! {
     /// the core stage (same values in EZSP 13–18). `NWK_FRAME_COUNTER` and
     /// `APS_FRAME_COUNTER` (u32) are set only without a network, for a
     /// restore: "users should not set these unless doing backup and
-    /// restore" (`ezsp-enum.h`).
+    /// restore" (`ezsp-enum.h`). `TOKEN_STACK_NODE_DATA` (read-only) is
+    /// `tokTypeStackNodeData` as stored: PAN ID u16, TX power i8, channel
+    /// u8, stack profile u8, node type u8, node ID u16, extended PAN ID
+    /// (16 bytes, the same in EZSP 8–18: `token-stack.h`), node type
+    /// `UNKNOWN_DEVICE` without a network.
     ValueId(u8) {
+        TOKEN_STACK_NODE_DATA = 0x00,
         FREE_BUFFERS = 0x03,
         UART_SYNCH_CALLBACKS = 0x04,
         MAXIMUM_INCOMING_TRANSFER_SIZE = 0x05,

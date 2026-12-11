@@ -12,6 +12,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         self.wd_hold = match op {
             Op::Form(_) => Some("form"),
             Op::LeaveReset => Some("network reset"),
+            Op::BringUpStored => Some("network adopt"),
             Op::EnergyScan { .. } | Op::ActiveScan { .. } => Some("scan"),
             Op::ChangeChannel(_) => Some("channel change"),
             Op::Backup { .. } => Some("backup"),
@@ -21,6 +22,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         let answer = match op {
             Op::Form(p) => Answer::Form(self.form(p)),
             Op::LeaveReset => Answer::Unit(self.leave_reset()),
+            Op::BringUpStored => Answer::Unit(self.bring_up_stored()),
             Op::EnergyScan { mask, exp } => Answer::Energy(
                 self.scan(ScanType::ENERGY_SCAN, mask, exp)
                     .map(|s| s.energy),
@@ -207,17 +209,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             } else {
                 "the NCP may still store a network (leave_reset first)"
             };
-            return Err(CoordError::described(
-                CoordError::Backend {
-                    code: Code {
-                        backend: hub_coord::BackendKind::Ezsp,
-                        value: u16::from(EmberStatus::INVALID_CALL.0),
-                        text: None,
-                    },
-                    kind: Kind::InvalidState,
-                },
-                why,
-            ));
+            return Err(invalid_state(why));
         }
         let mask = p.channel_mask & 0x07FF_F800;
         let channel = if mask.count_ones() == 1 {
@@ -317,6 +309,36 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 "network not readable after forming",
             )
         })
+    }
+
+    /// The operator adopts the network the session held
+    /// ([`super::super::NetworkGate`]): `networkInit` now, in this session
+    /// (the endpoints are registered already), then what a session does
+    /// with a network up; its ownership reported. The NCP's later sessions
+    /// bring it up without asking the gate ([`Worker::adopted`]).
+    pub(super) fn bring_up_stored(&mut self) -> Result<(), CoordError> {
+        if !self.stored_held || self.net != NetState::None {
+            return Err(invalid_state("no stored network is held"));
+        }
+        let init = self
+            .host
+            .network_init(NetworkInitBitmask::NO_OPTIONS)
+            .map_err(|e| self.admin_error(e))?;
+        if !init.is_success() {
+            return Err(ezsp_error(id::NETWORK_INIT, init));
+        }
+        self.stored_held = false;
+        self.adopted = Some(self.eui64.0);
+        self.net = NetState::FormedDown;
+        let deadline = self.now() + self.opts.network_up_timeout.as_millis() as u64;
+        if !self.wait(deadline, |w| w.net == NetState::Up) {
+            return Err(CoordError::described(
+                CoordError::Timeout,
+                "networkInit: no NETWORK_UP",
+            ));
+        }
+        self.refresh_network();
+        Ok(())
     }
 
     /// Leaves the network; the NCP clears it from its NVM. The multicast
@@ -653,4 +675,20 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             .collect();
         d
     }
+}
+
+/// The NCP's network is not in a state for the job.
+#[inline(never)]
+fn invalid_state(why: &'static str) -> CoordError {
+    CoordError::described(
+        CoordError::Backend {
+            code: Code {
+                backend: hub_coord::BackendKind::Ezsp,
+                value: u16::from(EmberStatus::INVALID_CALL.0),
+                text: None,
+            },
+            kind: Kind::InvalidState,
+        },
+        why,
+    )
 }

@@ -527,6 +527,17 @@ fn measure(kind: Kind, n: u16) -> Measured {
             // EmberZNet 7.4 (EZSP 13), the version zrh-gw03's radio runs.
             let mut c = hub_ezsp::sim::SimConfig { ezsp_version: 13, network_formed: true, ..Default::default() };
             c.network.extended_pan_id = [0xDD; 8];
+            // The hub's own network (a stick's foreign one stays down).
+            let mut ncp_store = ncp_store;
+            let own = hub_coord::NetworkIdentity {
+                ext_pan_id: c.network.extended_pan_id,
+                key_id: None,
+                pan_id: c.network.pan_id,
+                channel: c.network.radio_channel,
+                key_seq: 0,
+                coordinator_ieee: c.effective_eui64().0,
+            };
+            hub_app::NcpNvRecords::own_simulated(&mut ncp_store, hub_coord::BackendKind::Ezsp, own).unwrap();
             let (sim, transport, clock) = hub_ezsp::sim::Sim::new(c, hub_ezsp::sim::Faults::none());
             sim.set_pace(Some(1));
             let backend = Backend::ezsp(transport, clock, hub_ezsp::coord::EzspOptions::default(), ncp_store);

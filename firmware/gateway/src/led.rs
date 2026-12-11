@@ -8,7 +8,7 @@
 //! | yellow, blinking | joining open (permit join) |
 //! | red, blinking | the MG24 does not answer (no EZSP session for [`ERROR_AFTER`]), or the hub did not start |
 //! | blue, blinking | no network (Ethernet and Wi-Fi without an address) |
-//! | cyan | network up, no Zigbee network (none formed yet) |
+//! | cyan | network up, no Zigbee network up (none formed yet, or the radio's network held: not the hub's, `network/info` `held`) |
 //! | green | network and Zigbee network up (bring-up boot: network up) |
 //!
 //! One single-colour LED (HMG-01 Plus) shows the same states as patterns:

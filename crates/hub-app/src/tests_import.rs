@@ -730,9 +730,9 @@ fn force_and_confirm_are_each_required() {
     rig.finish();
 }
 
-/// The NCP runs the imported network, but the records are another
-/// backend's: the import refuses (its devices could not be stored) until
-/// the operator adopts or clears them.
+/// The NCP runs the imported network, but the records are foreign (theirs
+/// has another key): the import refuses (its devices could not be stored)
+/// until the operator adopts or clears them.
 #[test]
 fn foreign_records_on_the_imported_network_are_adopted_first() {
     let flash = SharedFlash::new();
@@ -756,11 +756,8 @@ fn foreign_records_on_the_imported_network_are_adopted_first() {
     let ncp = rig.ezsp.as_ref().unwrap().ncp(|n| n.config().clone());
     rig.finish();
     let mut s = flash.store();
-    s.kv_put(
-        OWNER_KEY,
-        OwnerTag::new(BackendKind::Zrhp, None).encode().as_bytes(),
-    )
-    .unwrap();
+    let tag = rekeyed_tag(&ncp);
+    s.kv_put(OWNER_KEY, &tag).unwrap();
     drop(s);
 
     let rig = Rig::ezsp(ncp, flash.store());
@@ -791,10 +788,8 @@ fn foreign_records_on_the_imported_network_are_adopted_first() {
     );
     assert_eq!(device(&rig.app, sid, &rx)["error"]["code"], "not_found");
     assert_eq!(
-        kv::with(&*rig.kv, |s| s.get(OWNER_KEY).and_then(|t| OwnerTag::decode(&t)))
-            .unwrap()
-            .backend,
-        "zrhp",
+        kv::with(&*rig.kv, |s| s.get(OWNER_KEY)),
+        Some(tag),
         "the tag kept"
     );
     let a = call(

@@ -475,22 +475,193 @@ fn an_ncp_without_a_network_reports_none_and_forming_reports_it() {
 }
 
 /// A gate that holds the stored network unless the NCP is `owner`; the
-/// EUI-64s it was asked with.
-#[derive(Debug)]
+/// EUI-64s and stored networks it was asked with, and what it was told
+/// about the networks it held.
+#[derive(Debug, Default)]
 struct OwnerGate {
     owner: [u8; 8],
     asked: std::sync::Mutex<Vec<[u8; 8]>>,
+    stored: std::sync::Mutex<Vec<StoredNetwork>>,
+    held: std::sync::Mutex<Vec<StoredNetwork>>,
+}
+
+impl OwnerGate {
+    fn owner(owner: [u8; 8]) -> Arc<OwnerGate> {
+        Arc::new(OwnerGate {
+            owner,
+            ..OwnerGate::default()
+        })
+    }
 }
 
 impl NetworkGate for OwnerGate {
-    fn may_init(&self, ncp_eui64: [u8; 8]) -> Result<(), String> {
+    fn may_init(&self, ncp_eui64: [u8; 8], stored: &StoredNetwork) -> Result<(), &'static str> {
         self.asked.lock().unwrap().push(ncp_eui64);
+        self.stored.lock().unwrap().push(*stored);
         if ncp_eui64 == self.owner {
             Ok(())
         } else {
-            Err("not the hub's".into())
+            Err("not the hub's")
         }
     }
+
+    fn held(&self, stored: &StoredNetwork) {
+        self.held.lock().unwrap().push(*stored);
+    }
+}
+
+/// The node data token as EmberZNet stores it (`tokTypeStackNodeData`):
+/// a network, and none (the token's default).
+#[test]
+fn the_node_data_token_says_which_network_is_stored() {
+    let mut v = vec![0x62, 0x1A, 0x08, 15, 2, 1, 0x00, 0x00];
+    v.extend_from_slice(&[0xDD; 8]);
+    assert_eq!(
+        StoredNetwork::parse(&v),
+        StoredNetwork::Network(StoredNode {
+            pan_id: 0x1A62,
+            ext_pan_id: [0xDD; 8],
+            channel: 15,
+            node_type: NodeType::COORDINATOR,
+            node_id: 0,
+            children: None,
+        })
+    );
+    let mut none = vec![0xFF, 0xFF, 0xFF, 0, 0, 0, 0, 0];
+    none.extend_from_slice(&[0; 8]);
+    assert_eq!(StoredNetwork::parse(&none), StoredNetwork::None);
+    assert_eq!(StoredNetwork::parse(&v[..15]), StoredNetwork::Unreadable);
+    assert_eq!(StoredNetwork::parse(&[]), StoredNetwork::Unreadable);
+}
+
+/// Before `networkInit` the gate learns what the NCP stores
+/// (`getValue(TOKEN_STACK_NODE_DATA)`) in each EZSP version's encoding,
+/// and for a held network its children where the token interface reads
+/// them (EZSP 13+); a blank NCP and one that refuses the value too.
+#[test]
+fn the_gate_learns_the_stored_network_in_every_ezsp_version() {
+    for v in [8, 9, 12, 13, 14, 16, 18] {
+        let mut cfg = SimConfig {
+            network_formed: true,
+            token_interface: v >= 13,
+            ..sim(v)
+        };
+        cfg.network.pan_id = 0x2B3C;
+        cfg.network.radio_channel = 20;
+        cfg.network.extended_pan_id = [0xAB; 8];
+        cfg.children = (1..=3)
+            .map(|i| ChildData {
+                eui64: Eui64::from_u64(0x10 + i),
+                node_type: NodeType::SLEEPY_END_DEVICE,
+                id: 0x1000 + i as u16,
+                ..ChildData::default()
+            })
+            .collect();
+        let gate = OwnerGate::owner([0xEE; 8]);
+        let mut o = opts();
+        o.network_gate = Some(gate.clone());
+        let mut rig = Rig::with(cfg.clone(), o, Faults::none(), EVENT_SLOTS);
+        rig.next_up();
+        let stored = StoredNode {
+            pan_id: 0x2B3C,
+            ext_pan_id: [0xAB; 8],
+            channel: 20,
+            node_type: NodeType::COORDINATOR,
+            node_id: 0,
+            children: None,
+        };
+        assert_eq!(
+            *gate.stored.lock().unwrap(),
+            [StoredNetwork::Network(stored)],
+            "EZSP {v}"
+        );
+        let children = (v >= 13).then_some(3);
+        assert_eq!(
+            *gate.held.lock().unwrap(),
+            [StoredNetwork::Network(StoredNode { children, ..stored })],
+            "EZSP {v}"
+        );
+        assert!(!rig.commands().contains(&id::NETWORK_INIT), "EZSP {v}");
+        rig.finish();
+
+        // A blank NCP: nothing stored; refused: not known.
+        for (formed, readable, want) in [
+            (false, true, StoredNetwork::None),
+            (true, false, StoredNetwork::Unreadable),
+        ] {
+            let cfg = SimConfig {
+                network_formed: formed,
+                node_data_readable: readable,
+                ..sim(v)
+            };
+            let gate = OwnerGate::owner([0xEE; 8]);
+            let mut o = opts();
+            o.network_gate = Some(gate.clone());
+            let mut rig = Rig::with(cfg, o, Faults::none(), EVENT_SLOTS);
+            rig.next_up();
+            assert_eq!(*gate.stored.lock().unwrap(), [want], "EZSP {v}");
+            rig.finish();
+        }
+    }
+}
+
+/// The operator adopts a held network (`bring_up_stored`): `networkInit`
+/// in the same session, the network reported up; the NCP's later sessions
+/// bring it up although the gate still holds it. Without a held network
+/// (or on a blank NCP) it is refused.
+#[test]
+fn the_operator_brings_a_held_network_up() {
+    let cfg = SimConfig {
+        network_formed: true,
+        ..sim(9)
+    };
+    let gate = OwnerGate::owner([0xEE; 8]);
+    let mut o = opts();
+    o.network_gate = Some(gate.clone());
+    let mut rig = Rig::with(cfg, o, Faults::none(), EVENT_SLOTS);
+    let epoch = rig.next_up();
+    assert!(!rig.commands().contains(&id::NETWORK_INIT));
+    rig.admin.bring_up_stored().unwrap();
+    assert!(rig.sim.ncp(|n| n.network_up()));
+    let st = rig.coord().status();
+    assert_eq!(st.network_state, NetState::Up);
+    assert_eq!(st.epoch, Some(epoch), "the same session");
+    assert!(
+        matches!(st.ownership, NetworkOwnership::Observed(n) if n.ext_pan_id == [0xDD; 8]),
+        "{:?}",
+        st.ownership
+    );
+    let e = rig.admin.bring_up_stored().unwrap_err();
+    assert!(
+        matches!(
+            e.meaning(),
+            CoordError::Backend {
+                kind: Kind::InvalidState,
+                ..
+            }
+        ),
+        "{e:?}"
+    );
+    // An NCP reset: up again although the gate still holds it.
+    rig.sim.ncp(|n| n.spontaneous_reset(ResetCode::WATCHDOG));
+    rig.next_up();
+    assert!(rig.sim.ncp(|n| n.network_up()), "adopted: brought up");
+    assert_eq!(gate.asked.lock().unwrap().len(), 2);
+    rig.finish();
+
+    // A blank NCP: nothing held, nothing to bring up.
+    let cfg = SimConfig {
+        network_formed: false,
+        ..sim(13)
+    };
+    let gate = OwnerGate::owner([0xEE; 8]);
+    let mut o = opts();
+    o.network_gate = Some(gate.clone());
+    let mut rig = Rig::with(cfg, o, Faults::none(), EVENT_SLOTS);
+    rig.next_up();
+    assert_eq!(rig.coord().status().ownership, NetworkOwnership::Unknown);
+    assert!(rig.admin.bring_up_stored().is_err());
+    rig.finish();
 }
 
 #[test]
@@ -500,10 +671,7 @@ fn a_held_stored_network_is_never_brought_up_and_waits_for_the_operator() {
         ..sim(13)
     };
     let stick = cfg.eui64.0;
-    let gate = Arc::new(OwnerGate {
-        owner: [0xEE; 8],
-        asked: Default::default(),
-    });
+    let gate = OwnerGate::owner([0xEE; 8]);
     let mut o = opts();
     o.network_gate = Some(gate.clone());
     let mut rig = Rig::with(cfg.clone(), o, Faults::none(), EVENT_SLOTS);
@@ -549,10 +717,7 @@ fn a_held_stored_network_is_never_brought_up_and_waits_for_the_operator() {
     rig.finish();
 
     // The NCP the hub owns comes up as before.
-    let gate = Arc::new(OwnerGate {
-        owner: stick,
-        asked: Default::default(),
-    });
+    let gate = OwnerGate::owner(stick);
     let mut o = opts();
     o.network_gate = Some(gate);
     let mut rig = Rig::with(cfg, o, Faults::none(), EVENT_SLOTS);

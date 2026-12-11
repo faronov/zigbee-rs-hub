@@ -29,7 +29,7 @@ use super::convert::{
     CAPS_CONFIG, COUNTERS, capabilities, child_capability, energy_of_rssi, ezsp_error, host_error,
     indication, is_link_error, sent_terminal,
 };
-use super::{EzspOptions, Fitted, LinkReport, SessionTimes};
+use super::{EzspOptions, Fitted, LinkReport, SessionTimes, StoredNetwork};
 use crate::ezsp::command::{
     BroadcastExtra, Callback, Command, Endpoint, MulticastExtra, Response, id,
 };
@@ -48,6 +48,9 @@ pub const COMMAND_CAP: usize = 2048;
 const OUT_LIMIT: usize = 16;
 /// IEEE → short address entries kept for IEEE-addressed requests.
 const NWK_CACHE: usize = 256;
+/// Child table entries read at most for a held network's child count
+/// ([`Worker::stored_children`]).
+const STORED_CHILDREN_MAX: u32 = 64;
 /// A request that timed out keeps its message tag this long for its late
 /// `messageSentHandler`.
 const EXPIRED_GRACE_MS: u64 = 300_000;
@@ -507,6 +510,10 @@ struct Worker<T: Transport, C: Clock> {
     /// it up, also not the session after a restore's IEEE reset (a
     /// `leaveNetwork` of a network that is not up clears nothing).
     stored_held: bool,
+    /// The NCP (EUI-64) whose held network the operator brought up
+    /// ([`Self::bring_up_stored`]): its later sessions bring it up without
+    /// asking the gate again.
+    adopted: Option<[u8; 8]>,
     /// The frame counters of the network [`Self::leave_reset`] left, until
     /// a network is formed or restored: a restore right after the leave
     /// (hub-app leaves first) starts above them.
@@ -644,6 +651,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             refresh_pending: false,
             restoring: None,
             stored_held: false,
+            adopted: None,
             left: None,
             stats: Stats::default(),
             times: SessionTimes::default(),
@@ -1461,18 +1469,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         self.times.setup_ms = lap(self);
         // A network the application may not own stays down: only reads
         // before the decision ([`super::NetworkGate`]).
-        let held = match &self.opts.network_gate {
-            Some(gate) if self.restoring.is_none() => {
-                self.eui64 = self.host.get_eui64()?;
-                gate.may_init(self.eui64.0).err()
-            }
-            // A restore's reset before its form: the held network is still
-            // in the NCP's NVM; the restore's form replaces it.
-            _ if self.stored_held => {
-                Some("a restore replaces it (formNetwork after the reset)".to_string())
-            }
-            _ => None,
-        };
+        let held = self.gate()?;
         self.stored_held = held.is_some();
         self.network = None;
         if let Some(why) = held {
@@ -1645,6 +1642,90 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             }
             _ => String::new(),
         })
+    }
+
+    /// Why the session leaves the NCP's stored network down (no
+    /// `networkInit`), `None` to bring it up: the [`super::NetworkGate`]
+    /// asked with the NCP's EUI-64 and the network it stores, or a
+    /// restore's reset of a held NCP. Not inlined: the session start runs
+    /// on the worker's stack, the lite edition's 13 KiB.
+    #[inline(never)]
+    fn gate(&mut self) -> Result<Option<&'static str>, HostError> {
+        Ok(match self.opts.network_gate.clone() {
+            Some(gate) if self.restoring.is_none() => {
+                self.eui64 = self.host.get_eui64()?;
+                let mut stored = self.read_stored_network()?;
+                match gate.may_init(self.eui64.0, &stored) {
+                    // The operator adopted this NCP's network in this run.
+                    Err(_) if self.adopted == Some(self.eui64.0) => None,
+                    Err(why) => {
+                        if let StoredNetwork::Network(n) = &mut stored {
+                            n.children = self.stored_children()?;
+                        }
+                        gate.held(&stored);
+                        Some(why)
+                    }
+                    Ok(()) => None,
+                }
+            }
+            // A restore's reset before its form: the held network is still
+            // in the NCP's NVM; the restore's form replaces it.
+            _ if self.stored_held => Some("a restore replaces it (formNetwork after the reset)"),
+            _ => None,
+        })
+    }
+
+    /// The network the NCP stores, read without bringing it up
+    /// (`getValue(TOKEN_STACK_NODE_DATA)`).
+    fn read_stored_network(&mut self) -> Result<StoredNetwork, HostError> {
+        Ok(
+            match self.try_call(&Command::GetValue {
+                id: ValueId::TOKEN_STACK_NODE_DATA,
+            })? {
+                Some(Response::GetValue { status, value }) if status.is_success() => {
+                    StoredNetwork::parse(&value)
+                }
+                _ => {
+                    warn!("ezsp: the NCP's stored network is not readable (TOKEN_STACK_NODE_DATA)");
+                    StoredNetwork::Unreadable
+                }
+            },
+        )
+    }
+
+    /// Used entries of the child table in the NCP's NVM, read without
+    /// bringing its network up: the token interface (EZSP 13+), the NVM3
+    /// key or the creator code as [`Self::fix_child_flags`] reads them, an
+    /// entry used when its EUI-64 is neither all zeros nor all ones; at
+    /// most [`STORED_CHILDREN_MAX`] entries. `None`: not readable (no token
+    /// interface, neither key answers).
+    fn stored_children(&mut self) -> Result<Option<u16>, HostError> {
+        for key in [
+            token::NVM3KEY_STACK_CHILD_TABLE,
+            token::CREATOR_STACK_CHILD_TABLE,
+        ] {
+            let (mut used, mut index) = (0u16, 0u32);
+            loop {
+                if index == STORED_CHILDREN_MAX {
+                    return Ok(Some(used));
+                }
+                match self.try_call(&Command::GetTokenData { token: key, index })? {
+                    // invalidCommand: no token interface.
+                    None => return Ok(None),
+                    Some(Response::GetTokenData { status, data }) if status.is_success() => {
+                        if data.get(..8).is_some_and(|e| e != [0; 8] && e != [0xFF; 8]) {
+                            used += 1;
+                        }
+                        index += 1;
+                    }
+                    // Not even the first entry: not this key.
+                    Some(_) if index == 0 => break,
+                    // The end of the table.
+                    Some(_) => return Ok(Some(used)),
+                }
+            }
+        }
+        Ok(None)
     }
 
     /// The multicast table is RAM on the NCP: written again in every
