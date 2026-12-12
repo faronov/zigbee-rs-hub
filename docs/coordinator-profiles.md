@@ -1,13 +1,19 @@
 # Firmware profiles, coordinator backends and feature matrix
 
-**Status: implementation plan and support matrix, not a release announcement.**
-The only implemented coordinator backend is ZRHP (zigbee-rs on the Thread
-BR's ESP32-H2). EZSP and ZNP images do not exist yet; their rows below are
-requirements, not support claims.
+**Status: support matrix and the plan it started from, not a release
+announcement.** The plan was written when ZRHP (zigbee-rs on the Thread
+BR's ESP32-H2) was the only coordinator backend. All three exist now:
+ZRHP, EZSP (since 0.3.0, [ezsp-backend.md](ezsp-backend.md)) and ZNP
+(since 0.5.0, [znp-backend.md](znp-backend.md)). Where a section keeps
+the plan's wording, a note says what became of it. What has run on which
+released image is in [compatibility.md](compatibility.md).
 
-Published **hub-v0.2.0** predates the image variants described here: its
-4 MB images have no MQTT and include the ZCL console. Do not infer the
-contents of that release from the next-release defaults below.
+Contents: [1. Goals and boundaries](#1-goals-and-boundaries) ·
+[2. Target hardware](#2-target-hardware-and-readiness) ·
+[3. Features](#3-features-and-first-stage-acceptance) ·
+[4. Architecture, builds and budgets](#4-architecture-builds-and-budgets) ·
+[5. Delivery and qualification](#5-delivery-and-qualification) ·
+[6. Quick answers](#6-quick-answers)
 
 ## 1. Goals and boundaries
 
@@ -37,13 +43,19 @@ speaks EZSP; an MG24 with a future zigbee-rs NCP speaks ZRHP. Its update
 method can remain Gecko in both cases. The onboard H2 cannot run TI's or
 Silicon Labs' NCP firmware.
 
-Every image, at every flash size, compiles **one backend**. There is no
-automatic protocol probing that resets an unknown coordinator. A remote
+Every image compiles only the backends it needs, and most compile
+**one**. The exceptions choose at boot or by a setting: the 16 MB
+gateways (`zrh-donglem`, `zrh-slzb06`) carry ZRHP and EZSP and ask the
+NCP which one it runs (`auto`: the backend seen last first, then the
+other, then the Gecko bootloader's menu; `docs/dongle-max.md`), and the
+Linux daemon (`backend = auto`) asks EmberZNet, zigbee-rs and Z-Stack in
+turn (`hub_app::backend::select`; [linux.md](linux.md),
+[znp-backend.md](znp-backend.md)). A remote
 radio over TCP (`docs/remote-radio.md`) is another transport, not another
 backend: the S3 images run ZRHP radios behind a serial-over-TCP bridge
 too, the Dongle-M image ZRHP and EZSP ones. The S3's EZSP backend (feature
 `ezsp`) is in no image: the 8 MB image with it measured 3,196,064 B, more
-than its 3 MiB slot. The remote radio costs the 8 MB image about
+than the 3 MiB slot it had then. The remote radio costs the 8 MB image about
 44 KB and the Dongle-M image about 47 KB (CI). Do not fork
 the device engine or scatter vendor checks through the UI.
 
@@ -96,29 +108,31 @@ not a compatibility range.
 
 ## 3. Features and first-stage acceptance
 
-Legend: **existing** is implemented in the ZRHP path; **partial** exists
-with the stated gap; **required** is a first-stage requirement for a new
-backend; **later** is intentionally not part of its first stage. Required
-does not mean implemented.
+The plan listed, per feature, what a new backend needed in its first
+stage. The columns now give the state on `main`: **existing** is
+implemented (with the test level where it matters; hardware runs are in
+the backend documents and [compatibility.md](compatibility.md));
+**outside the backend** is done by the gateway firmware, not through the
+coordinator boundary; **later** is not implemented.
 
-| Feature | ZRHP | EZSP first stage | ZNP first stage |
+| Feature | ZRHP | EZSP | ZNP |
 |---|---|---|---|
-| Identify NCP, query network and report capabilities | Existing | Required | Required |
-| Create a network on an explicit request | Existing | Required | Required |
-| Resume/adopt a compatible existing network without erasing it (below) | Existing | Required | Required |
-| Permit join, interview, endpoint registration | Existing | Required | Required |
-| ZCL reads/writes, normal commands, reports and Tuya definitions | Existing | Required | Required |
-| Request outcome: accepted / delivered or unknown / ZCL response | Partial: failures and ZCL responses, no positive delivery | Required | Required |
-| Groups, bindings and normal scene commands | Existing | Required | Required |
-| NCP restart, request cancellation and unknown delivery outcomes | Existing | Required | Required |
-| Read-only network backup export (Open Coordinator Backup) | Existing | Required, before the updater | Required, before the updater |
-| Built-in NCP firmware updater | Existing H2 path | **Required in first stage** | **Required in first stage**; blocked on wiring |
-| Backup restore within the same backend | Existing | Later, after the core stage | Later, after the core stage |
+| Identify NCP, query network and report capabilities | Existing | Existing | Existing |
+| Create a network on an explicit request | Existing | Existing | Existing |
+| Resume/adopt a compatible existing network without erasing it (below) | Existing | Existing (a network the hub's records do not own is held until the operator decides: [ezsp-backend.md](ezsp-backend.md#stored-networks)) | Existing |
+| Permit join, interview, endpoint registration | Existing | Existing | Existing |
+| ZCL reads/writes, normal commands, reports and Tuya definitions | Existing | Existing | Existing |
+| Request outcome: accepted / delivered or unknown / ZCL response | Existing (`Delivered` when the confirm says the APS ACK came) | Existing | Existing |
+| Groups, bindings and normal scene commands | Existing | Existing (hub groups limited by the multicast table) | Existing |
+| NCP restart, request cancellation and unknown delivery outcomes | Existing | Existing | Existing |
+| Read-only network backup export (Open Coordinator Backup) | Existing | Existing | Existing |
+| Built-in NCP firmware updater | Existing H2 path (`FW_*` and the H2's ROM loader) | Outside the backend: Gecko bootloader, XMODEM (Dongle Max, ZB-GW03) | Outside the backend: TI ROM bootloader (the lite edition's boards) |
+| Backup restore within the same backend | Existing | Existing | Existing |
 | Migration of an existing network between different stacks | No general claim | Separate project | Separate project |
-| Import of a Zigbee2MQTT or ZHA network with its device records (`network/import`, [migration.md](migration.md)) | Existing (host-tested; IEEE override by the NCP) | Existing (host-tested; IEEE through the token rules of the restore) | — |
+| Import of a Zigbee2MQTT or ZHA network with its device records (`network/import`, [migration.md](migration.md)) | Existing (host-tested; IEEE override by the NCP) | Existing (host-tested; IEEE through the token rules of the restore) | Existing (host-tested; a Zigbee2MQTT Z-Stack backup with its TCLK seed) |
 | Install-code joining and the install-codes-only policy ([install-codes.md](install-codes.md)) | Existing for a zigbee-rs NCP with capability bit 27 (`SEC_SET_INSTALL_KEY`, `NWK_PERMIT_JOIN` flags bit 1; simulator-tested, lab-tested with an nRF52840 NCP image and a zigbee-rs router; not yet with a commercial device's printed code) | Existing (simulator-tested; `importTransientKey`, `JOINS_USE_INSTALL_CODE_KEY`) | Existing (simulator-tested; `APP_CNF_BDB_ADD_INSTALLCODE`, `BDB_SET_JOINUSESINSTALLCODEKEY`) |
 | Green Power sink/proxy operations | Existing ZRHP capabilities | Later / capability-gated | Later / capability-gated |
-| Vendor-specific tables, diagnostics and tuning | Existing where exposed | Capability-gated | Capability-gated |
+| Vendor-specific tables, diagnostics and tuning | Existing where exposed | Existing: counters, capacities, NCP health watchdog | Existing: counters, NCP health watchdog |
 
 **Capacity** is part of each backend's capabilities and is shown before a
 user picks an image: child table, address table, source routes, multicast
@@ -149,8 +163,8 @@ explicit error and are not advertised by the API/UI.
 | Normal ZCL/Tuya/GP device support | Kept | Kept | Shared engine; radio capabilities still apply |
 | Local automations, groups/scenes/bindings | Kept | Kept | Kept (shared engine) |
 | Signed catalog and user definitions | Compact catalog/storage areas: on demand only, no bank code after 0.5.x (`catalog-full` off). A board left on the 0.4.x table with an installed bank: `catalog/mode/set` `on_demand` before updating, or its devices are generic until their shards are fetched (`docs/safeboot.md`, migration) | Larger areas | The 8 MB areas, in SONOFF's `files` region once claimed |
-| Hub application A/B slots | No: existing single-slot layout | Yes | Yes: `ota_0`/`ota_1` of SONOFF's table (6 MiB each); the first self-update replaces SONOFF's application |
-| Zigbee device OTA server (`ota`) | Included after 0.5.0: streamed images only (`ota`, about 77 KB; the web UI's Updates tab or Home Assistant holds the file), no image store. Up to 0.5.0 not included | Included: streamed images and the image store in the inactive app slot (`ota-store`) | Yes: 1 MiB store in the claimed `files` region, larger images streamed; separate OTA qualification |
+| Hub application A/B slots | No: one app slot and the updater in `factory` (safeboot, since 0.5.0; `docs/safeboot.md`) | No: as 4 MB, with a 4 MiB app slot | Yes: `ota_0`/`ota_1` of SONOFF's table (6 MiB each); the first self-update replaces SONOFF's application |
+| Zigbee device OTA server (`ota`) | Included after 0.5.0: streamed images only (`ota`, about 77 KB; the web UI's Updates tab or Home Assistant holds the file), no image store. Up to 0.5.0 not included | Included: streamed images and the image store, a 1 MiB area of `hubdata` (`ota-store`) | Yes: 1 MiB store in the claimed `files` region, larger images streamed; separate OTA qualification |
 | Reader of 0.4.x's JSON device records (`json-migration`) | Up to 0.5.0 only (about 60 KB; its room went to the OTA server): the erase install from 0.4.x brings no such record; **to keep a 0.4.x board's devices with `tools/flow/s3_relayout.py`, start 0.5.0's app first**; a JSON record left is kept unread and listed in `hub/system` | Included | Included |
 | Wi-Fi | Open and WPA2/WPA3-Personal (WPA3: SAE with H2E; no SAE-PK check of the access point, no OWE / Enhanced Open) | same | same, as the fallback of Ethernet; no Bluetooth |
 
@@ -199,21 +213,33 @@ bootloader. Requirements:
 - bounded attempts, verification of the written image and of the running
   NCP's identity/version, and qualification of power loss in every phase.
 
-EZSP can enter the bootloader with `launchStandaloneBootloader`; recovery
-after a partial write depends on the installed Gecko bootloader's
-configuration, which is recorded per supported firmware. The TI ROM
-bootloader needs reset and backdoor lines and a check of the image's CCFG;
-until they are specified the ZNP updater stays blocked. Radio-firmware
-conversion that cannot preserve the current network is a separate,
-explicit operator action, not an ordinary update.
+As implemented (outside the coordinator backends, in the gateway
+firmware): EFR32 radios (the Dongle Max's MG24, the ZB-GW03's MG21) are
+reset into the Gecko bootloader through the board's lines, not with
+`launchStandaloneBootloader`, and get the GBL over XMODEM-CRC
+(`hub_core::gecko`): the network is backed up and kept first, the update
+state is persisted in NVS, a bootloader found at boot is reported and the
+image can be flashed again; a pinned allow-list names the images the web
+UI installs online (`hub_core::gecko::pinned`). TI radios of the lite
+edition's boards are written through the ROM bootloader with the board's
+reset and backdoor lines (`hub_core::tibsl`): the image's CCFG is checked
+against the board's backdoor pin and level before anything is written,
+and the image streams onto the radio. Uploads with a release statement
+are checked against the release keys ([release-signing.md](release-signing.md)).
+Recovery after a partial write still depends on the installed Gecko
+bootloader's configuration. Radio-firmware conversion that cannot
+preserve the current network is a separate, explicit operator action, not
+an ordinary update.
 
 ## 4. Architecture, builds and budgets
 
-The current `ZigbeeTransport` abstraction is useful but insufficient:
-`hub-app` administration, registry, last values and catalog settings also
-depend on `hub_ncp::Hub` and its `with_store` operations, and `hub-app`
-depends on `hub-ncp`/`zigbee-zrhp` unconditionally (about 109 KB an
-EZSP/ZNP image must not carry).
+The plan found the `ZigbeeTransport` abstraction useful but
+insufficient: `hub-app` administration, registry, last values and catalog
+settings also depended on `hub_ncp::Hub` and its `with_store` operations,
+and `hub-app` depended on `hub-ncp`/`zigbee-zrhp` unconditionally (about
+109 KB an EZSP/ZNP image must not carry). The extraction below is done
+([coordinator-boundary.md](coordinator-boundary.md)): `hub-app` links
+`hub-ncp` only with its feature `zrhp`.
 
 The extraction separates:
 
@@ -236,25 +262,41 @@ Errors are normalized (`unsupported`, `busy`, `link_down`, `no_ack`,
 
 ### Commands available now
 
-These commands build only the existing Thread BR/ZRHP implementation:
+The Thread BR images (ZRHP) and their updaters:
 
 ```sh
 RUSTUP_TOOLCHAIN=esp tools/build-hub-firmware.sh --layout 4mb --locked
 RUSTUP_TOOLCHAIN=esp tools/build-hub-firmware.sh --layout 4mb --psram octal --locked
-RUSTUP_TOOLCHAIN=esp tools/build-hub-firmware.sh --layout 4mb --locked -- --features advanced
+RUSTUP_TOOLCHAIN=esp tools/build-hub-firmware.sh --layout 8mb --locked
+RUSTUP_TOOLCHAIN=esp tools/build-hub-firmware.sh --layout safeboot --locked
 ```
 
-There are no EZSP/ZNP build commands yet. Add them only with actual
-implementations and validated board mappings; a profile that merely
-returns `unsupported` for its core operations is not a backend.
+`--layout pr2` builds the ZBBridge-PR2's image, `--layout safeboot-lite`,
+`safeboot-zbbp`, `safeboot-gw90` and `safeboot-gw03` the classic ESP32
+boards' updaters (the script's header lists them all). The gateway images
+(EZSP, ZNP and ZRHP on a classic ESP32) are built in their crates, as the
+release workflow does:
 
-The 4 MB variant keeps `partitions-4mb-dev.csv`: application limit
-**3,014,656 bytes**, 1 MiB `hubdata`. With esp-mqtt and without the
-advanced console it measures 2,754,560 B (Quad) / 2,755,728 B (Octal),
+```sh
+(cd firmware/donglem && cargo build --release --locked)   # EZSP + ZRHP, Dongle Max
+(cd firmware/gw03 && cargo build --release --locked)      # EZSP, lite edition
+(cd firmware/lite-znp && cargo build --release --locked)  # ZNP, lite edition
+(cd firmware/lite && cargo build --release --locked)      # ZRHP, lite edition
+```
+
+`firmware/gw90`, `firmware/zbbp` and `firmware/slzb06` build the same way
+(the release workflow gives each its own `CARGO_TARGET_DIR`). Since RFC
+0001 the board registry (`boards/`, `tools/boardc`) lists every image and
+its build plan ([rfc/0001-declarative-board-definitions.md](rfc/0001-declarative-board-definitions.md)).
+
+Before 0.5.0 the 4 MB variant used `partitions-4mb-dev.csv`: application
+limit **3,014,656 bytes**, 1 MiB `hubdata`. With esp-mqtt and without the
+advanced console it measured 2,754,560 B (Quad) / 2,755,728 B (Octal),
 about 259 KB of headroom (the hand-written API request parser saved
-93,760 B against the derived one). An EZSP or ZNP image replaces `hub-ncp`
-and `zigbee-zrhp` (about 109 KB), so size is not on the backends' critical
-path. These are build results, not hardware results.
+93,760 B against the derived one). Since 0.5.0 the 4 MB safeboot table
+gives the app 2 944 KiB (`docs/safeboot.md`). An EZSP or ZNP image
+replaces `hub-ncp` and `zigbee-zrhp` (about 109 KB), so size is not on the
+backends' critical path. These are build results, not hardware results.
 
 Release 0.4.2 (CI dry run, quad / octal): 4 MB 2,966,656 / 2,967,824 B
 (98.4 % of the 2,944 KiB slot, ~46 KiB left); 8 MB 3,117,344 /
@@ -362,15 +404,23 @@ Enterprise (7 KB).
    conformance tests. Design and PR sequence: `coordinator-boundary.md`.
 3. Implement and host-test ASH/EZSP: core stage, read-only backup export,
    then the updater against explicitly supported firmware versions.
-   Core stage: `crates/hub-ezsp`, host-tested; not wired, not hardware-tested.
+   Done: `crates/hub-ezsp`, in `zrh-donglem` since 0.3.0 (run on a lab
+   Dongle Max) and in `zrh-gw03`; the Gecko updater in the gateway
+   firmware.
 4. ZNP/MT core may follow in parallel; its updater waits for the wiring.
+   Done: `crates/hub-znp` (run on a CC2652P stick and, in `zrh-lite-znp`,
+   on testers' HMG-01 Plus units); the TI ROM updater in the lite
+   edition's firmware.
 5. Supply the external-board wiring and integrate actual ESP image targets,
-   one backend per image.
+   one backend per image. Done for the boards of §2; the wiring of each is
+   a board file of the registry (`boards/`, RFC 0001).
 6. Qualify join/interview/reporting/commands, groups, reboot/resume,
    existing-network preservation, reconnect storms and update recovery
    (power loss in every phase) on each physical combination.
-7. Publish only qualified combinations. Keep MG24/ZRHP marked blocked until
-   the zigbee-rs radio bring-up is complete.
+7. Publish only qualified combinations; untested board profiles ship as
+   experimental assets, marked so in the release manifest
+   (`hardware_tested: false`) and in the web flasher. MG24/ZRHP on the
+   Dongle-M ran on the lab unit with zigbee-rs `ncp-v0.1.3`'s image (§2).
 
 Feature reports and release manifests distinguish **planned**,
 **host-tested**, **build-tested**, **hardware-tested**, and **released**.
@@ -380,11 +430,12 @@ A passed image-size check is not a hardware or Zigbee conformance claim.
 
 - *Which image fits an unmodified Thread BR?* A retail board (8 MB flash):
   the 8 MB image for its PSRAM interface. An early sample with 4 MB flash:
-  the `4mb-dev` image. `esptool chip-id` shows flash size and embedded PSRAM.
+  the `…-4mb` image (the safeboot layout since 0.5.0; `…-4mb-dev` before).
+  `esptool chip-id` shows flash size and embedded PSRAM.
 - *Does MG24 mean EZSP?* No: stock EmberZNet speaks EZSP, a future
   zigbee-rs NCP speaks ZRHP; the Gecko bootloader updates both.
-- *Can a 4 MB image include MQTT and omit the console?* Yes, that is the
-  next standard 4 MB image.
+- *Can a 4 MB image include MQTT and omit the console?* Yes: the standard
+  4 MB image has MQTT (`mqtt-lite`) and no ZCL console.
 - *What happens to an existing network at startup or update?* It is kept;
   an unknown network is reported, never cleared automatically, and an
   update first exports a backup.
@@ -393,7 +444,9 @@ A passed image-size check is not a hardware or Zigbee conformance claim.
   0.5.x ignore it. Switch to on demand (`catalog/mode/set` `on_demand`)
   before the update to keep the devices' definitions, or fetch their
   shards after it (`docs/safeboot.md`, migration).
-- *What blocks the external TI/SL images?* The board wiring, pinned
-  firmware versions and the backends themselves.
-- *What blocks Dongle-M with ZRHP?* The zigbee-rs MG24 radio, independently
-  of the classic-ESP32 host port.
+- *What blocks the external TI/SL images?* Nothing in the backends: the
+  gateway images exist (§2). Most of their boards are untested profiles;
+  what blocks a support claim is hardware evidence
+  ([compatibility.md](compatibility.md)).
+- *What blocks Dongle-M with ZRHP?* Nothing on the hub side: `zrh-donglem`
+  runs ZRHP on zigbee-rs's MG24 NCP image (§2, `docs/dongle-max.md`).

@@ -14,7 +14,23 @@ Dongle Max" below). The hub app runs on it (hub-app feature `ezsp`,
 and restore"): a backup export and a restore onto the same network ran on
 the lab Dongle Max (hub 0.3.0; the joined sensor kept working), and so did
 a Zigbee2MQTT-format import of its own network (main 21354727); a restore
-or import onto another radio or IEEE is host-tested only.
+or import onto another radio or IEEE is host-tested only. EZSP 8–12
+(EmberZNet 6.7–7.3) are supported from the SDK sources and the simulator;
+an EmberZNet 7.1.1 stick (EZSP 9) ran the stored-network read and the
+sleepy-device poll reports ("Stored networks", "Sleepy devices"), but only
+EZSP 13 counts as verified on hardware ("Versions"). The ZB-GW03 image
+(`zrh-gw03`) runs this backend alone and has not run on hardware yet.
+
+Contents: [Target](#target) · [Versions](#versions) ·
+[Threading](#threading) · [Session start](#session-start) ·
+[Configuration values](#configuration-values) · [Policies](#policies) ·
+[Security when forming](#security-when-forming) · [Requests](#requests) ·
+[Flow control](#flow-control) · [Capabilities](#capabilities) ·
+[Identity and ownership](#identity-and-ownership) ·
+[In the hub app](#in-the-hub-app) · [Backup and restore](#backup-and-restore) ·
+[Diagnostics](#diagnostics) · [Sleepy devices](#sleepy-devices) ·
+[Not verified, known gaps](#not-verified-known-gaps) ·
+[Follow-ups](#follow-ups) · [Sources](#sources)
 
 ## Target
 
@@ -85,7 +101,7 @@ yet this backend) confirmed:
 |---|---|---|---|---|
 | EmberZNet 6.7–6.10 | 6.7.x–6.10.x | 8 | supported | no: Tasmota's `ncp-uart-sw_6.7.8` on the ZB-GW03 V1.2 and SONOFF's ZBBridge |
 | Gecko SDK 4.0.x | 7.0.x | 8 | supported | no |
-| Gecko SDK 4.1.x, 4.2.0 | 7.1.x, 7.2.0 | 9 | supported | no: first target a ZBT-1 on 7.1.1 |
+| Gecko SDK 4.1.x, 4.2.0 | 7.1.x, 7.2.0 | 9 | supported | partly: a 7.1.1 stick ran the stored-network read and `pollHandler` ("Sleepy devices"); not in `HARDWARE_VERIFIED_VERSIONS` |
 | Gecko SDK 4.2.1 | 7.2.1 | 10 | supported | no |
 | Gecko SDK 4.2.2–4.2.4 | 7.2.2–7.2.4 | 11 | supported | no |
 | Gecko SDK 4.3.x | 7.3.x | 12 | supported | no |
@@ -370,8 +386,12 @@ is `None`.
 `APS_UNICAST_MESSAGE_COUNT`, `max_asdu` = `maximumPayloadLength`, table
 sizes from the configuration values the NCP took, group membership,
 energy/active scan, channel change and TX power, diagnostics, backup (with
-keys) and restore. No fragmentation, Green Power, coexistence or firmware
-update yet.
+keys) and restore. No fragmentation, Green Power or coexistence yet. The
+backend reports no firmware update method (`fw_update: None`): the EFR32's
+firmware is written outside it, by the gateway firmware through the Gecko
+bootloader's XMODEM menu (`hub_core::gecko`, `firmware/gateway/src/ncp.rs`;
+the Dongle Max and the ZB-GW03, [dongle-max.md](dongle-max.md),
+[zb-gw03.md](zb-gw03.md)).
 
 The application shows the capacities in `network/info` (`capacity`:
 `in_flight`, `asdu`, `hub_groups`, `address_table`, `children`,
@@ -701,7 +721,8 @@ checks of step 0 alone, without changing anything):
    truncated, `formNetwork` does not advance it, and each initialization
    (`networkInit`) resumes from the stored value and stores it plus 0x1000
    for the next one (Silicon Labs, host-NCP to RCP migration notes; lab
-   unit, 7.4.5: NWK 96 058 set, 94 208 after the restore's reset). On the
+   unit, 7.4.5: a NWK counter set 1 850 above a 0x1000 boundary came back
+   at that boundary after the restore's reset). On the
    boundary the stored value is the start itself (the APS counter is
    assumed to behave alike: 7.4.5 does not report it). Refused → the
    restore fails (forming with counters from 0 would make the devices drop
@@ -853,8 +874,10 @@ next wake-up, up to the engine's tries.
 
 ## Not verified, known gaps
 
-- Beyond the session start above, everything behavioural is checked
-  against the simulator only: callback
+- Beyond what ran on the Dongle Max (the session start, capacities,
+  permit join, joins and interviews, a backup and a same-network restore:
+  above and Follow-ups 6), everything behavioural is checked against the
+  simulator only: callback
   ordering and timing, error statuses of a real NCP (table index past the
   end, key not exportable, no network), whether NETWORK_OPENED/CLOSED
   follow `permitJoining`, CHANNEL_CHANGED after a channel change of the
@@ -880,8 +903,8 @@ next wake-up, up to the engine's tries.
 - Child table entries have no time since the last poll (0).
 - Backup and restore (an export and a same-network restore ran on the
   lab unit, not checked frame by frame; with 0.4.1 a same-network restore
-  wrote the start 110 592 and the NCP resumed at 118 785 after the second
-  reset, one 0x1000 step above the model, the safe side; its counter was
+  wrote a start on a 0x1000 boundary and the NCP resumed 0x2001 above it
+  after the second reset, one 0x1000 step above the model, the safe side; its counter was
   at or above the start 1 and 5 min later, a sleepy end device reported
   and answered reads after it, a normal reboot resumed ahead; the rest
   from the simulator):
@@ -914,8 +937,11 @@ next wake-up, up to the engine's tries.
    `gpSinkCommission`), proxy table, `dGpSend` / `dGpSentHandler` for GP
    requests and remote provisioning (`Accepted.zcl_tsn` chosen by the
    host).
-3. NCP firmware update: `launchStandaloneBootloader` + XMODEM GBL
-   (`FwUpdateMethod::GeckoXmodem`).
+3. NCP firmware update: done outside the backend. The gateway firmware
+   parks the backend, resets the EFR32 into its Gecko bootloader through
+   the board's lines and sends the GBL over XMODEM-CRC (`hub_core::gecko`;
+   `launchStandaloneBootloader` is not used). Still open: reporting it as
+   the backend's capability (`FwUpdateMethod::GeckoXmodem`).
 4. Force removal: done for routers of the neighbor table
    (`removeDevice` to the router itself) and key table entries; an APS
    Remove-Device to the parent of another router's sleepy child (the

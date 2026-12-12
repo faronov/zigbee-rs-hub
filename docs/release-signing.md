@@ -284,8 +284,8 @@ application update alone cannot give it an anchor. The keyless updaters:
 
 The first signed release (`zrh-safeboot` 0.2.0, with the keys of
 `9f5af66f6b888699` and `67bc87d9f9844409`) is the first keyed updater. A
-GW90-TI or ZBBridge-PR2 first installed from that release (their first
-release) is keyed already. Every unit installed before needs **one USB
+GW90-TI, ZBBridge-PR2 or ZB-GW03 first installed from that release (their
+first release) is keyed already. Every unit installed before needs **one USB
 reflash of the updater** from the signed release; it keeps `nvs` and
 `hubdata` (settings, network, devices), and the app slot is untouched:
 
@@ -400,8 +400,11 @@ Assistant's `ncp_update` action with a URL or a path is such an upload.
       `ncp-v…`; approve its `sign` job (environment `release-signing`);
       check the release has `release-manifest.json.sig` (its `key_id`
       `9f5af66f6b888699`), `image-signatures.json` and signed `FW_*`
-      files, and its notes say **Signed**;
-   2. merge this repository's; tag `hub-v0.7.0`; approve `sign`; check
+      files, and its notes say **Signed**. Done for the pre-release
+      `ncp-v0.1.9-rc.1` (2026-12-10: all of the above); the stable
+      `ncp-v0.1.9` is still to come;
+   2. merge this repository's; tag `hub-v0.7.0` (being prepared in #263);
+      approve `sign`; check
       `release-manifest.json.sig` names `9f5af66f6b888699`, the notes say
       **Signed** and the passport says "release key" for every updater
       (`release-images.py` refuses an updater whose trust marker is not

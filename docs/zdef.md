@@ -18,8 +18,14 @@ The `zdef` API (the contract with the hub entity engine) is described in
 
 ## Validation level
 
-Host-tested only; nothing here runs on the hub yet (no hardware gate is
-claimed).
+`zdef` is linked into every hub image: the device engine
+(`crates/hub-devices`) loads, matches and evaluates definitions with it,
+and the app (`crates/hub-app`) reads the signed catalog (banks where the
+image has them, fetched shards) and local definitions with it. `zdefc`
+runs on hosts and, as WebAssembly, in the web UI. The validation below is
+host-side (CI jobs *zdef + zdefc* and *zdef no_std*); what ran on which
+hub is recorded in the board pages and [compatibility.md](compatibility.md),
+not here.
 
 - **Golden tests**: every `definitions/examples/*.yaml` compiles; the CBOR is
   committed under `crates/zdefc/tests/golden/` and must not change silently.
@@ -202,5 +208,7 @@ examples is 3 898 B: 17 shared strings, 54 index keys, 2 blocks.
   for simple fields (~5–8 KB); merging `resolve`'s generic-tier logic with
   the engine's (the engine does not use `zdef::resolve`, so a hub image need
   not link it: −17 KB today).
-- `cargo fuzz` targets are not set up; the fuzz-style tests are
-  deterministic and run in CI.
+- Fuzzing: the deterministic fuzz-style tests above run in CI; the
+  cargo-fuzz target `zdef_bank` (banks, the manifest, shards, single
+  definitions as uploaded) runs in the fuzz workflow
+  ([`fuzz/README.md`](../fuzz/README.md)).
