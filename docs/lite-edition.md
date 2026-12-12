@@ -1,3 +1,5 @@
+**English** | [Русский](lite-edition.ru.md)
+
 # Lite edition (4 MB classic ESP32 without PSRAM)
 
 **Status: experimental.** Both images and their updater build in CI

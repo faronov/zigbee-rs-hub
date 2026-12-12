@@ -1,3 +1,5 @@
+**English** | [Русский](dongle-max.ru.md)
+
 # SONOFF Dongle Max (Dongle-M)
 
 **Status: the hub image (`zrh-donglem`; published as an experimental

@@ -1,0 +1,34 @@
+# English documents that must have a Russian translation next to them
+# (X.md -> X.ru.md). Checked by tools/docs_i18n_check.py; see docs/TRANSLATING.md.
+# Glob patterns relative to the repository root; `#` starts a comment.
+#
+# Other English files that already have an X.ru.md (or the language switch)
+# are checked as pairs too, without being listed here.
+
+README.md
+boards/README.md
+keys/README.md
+docs/TRANSLATING.md
+
+# User guides: boards and gateways
+docs/avatto-gw90.md
+docs/dongle-max.md
+docs/esp32-s31.md
+docs/hmg01-plus.md
+docs/lite-edition.md
+docs/linux.md
+docs/no-psram.md
+docs/sonoff-zbbridge-pr2.md
+docs/zb-gw03.md
+docs/zbbridge-pro.md
+
+# User guides: features
+docs/crash-reports.md
+docs/install-codes.md
+docs/matter-bridge.md
+docs/migration.md
+docs/network-health.md
+docs/network-map.md
+docs/ota.md
+docs/remote-radio.md
+docs/safeboot.md

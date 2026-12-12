@@ -1,3 +1,5 @@
+**English** | [Русский](sonoff-zbbridge-pr2.ru.md)
+
 # SONOFF Zigbee Bridge Pro Gen2 (ZBBridge-PR2): installing the hub
 
 **Status: experimental.** One lab unit runs the hub (`zrh-pr2`) with the

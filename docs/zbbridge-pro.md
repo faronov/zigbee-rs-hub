@@ -1,3 +1,5 @@
+**English** | [Русский](zbbridge-pro.ru.md)
+
 # SONOFF Zigbee Bridge Pro: installing the lite edition
 
 **Status: untested.** One tester's unit has run `zrh-zbbp` 0.6.0 and its

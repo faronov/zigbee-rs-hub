@@ -1,6 +1,7 @@
-# zigbee-rs-hub
+[English](README.md) | **Русский**
+<!-- source: README.md sha256:c4f458c99f49 -->
 
-[English version](README.md)
+# zigbee-rs-hub
 
 Самостоятельный Zigbee-хаб на Rust для платы **Espressif Thread Border Router /
 Zigbee Gateway** (хост ESP32-S3 + радио ESP32-H2). На H2 работает NCP
@@ -11,17 +12,44 @@ Zigbee Gateway** (хост ESP32-S3 + радио ESP32-H2). На H2 работа
 ZRHP остаётся протоколом для USB/UART (сетевого транспорта нет). Внешний
 интерфейс самого хаба — WebSocket JSON API.
 
-Тот же хаб работает и **на Linux** (`zigbee-rs-hub`: демон с USB- или
-TCP-радио, образ контейнера и дополнение Home Assistant, начиная с хаба
-0.5.0; [docs/linux.md](docs/linux.md), на английском).
+То же приложение хаба работает и на **SONOFF Dongle Max** (классический
+ESP32 + EFR32MG24 со стоковым NCP EmberZNet от SONOFF) через бэкенд EZSP
+([docs/dongle-max.md](docs/dongle-max.ru.md)), и **на Linux**
+(`zigbee-rs-hub`: демон с USB- или TCP-радио, образ контейнера и дополнение
+Home Assistant, начиная с хаба 0.5.0; [docs/linux.md](docs/linux.ru.md)).
 
-Хаб может работать и на **удалённом радио**: Zigbee-радио за мостом
+Обе платы могут работать и на **удалённом радио**: Zigbee-радио за мостом
 serial-over-TCP в локальной сети (ESPHome `stream_server`, XZG/ZigStar,
-Tasmota; как `tcp://host:6638` у Zigbee2MQTT), например радио старого
-шлюза на ESP32, которому хаб не по размеру
-([docs/remote-radio.md](docs/remote-radio.md); Настройки › Zigbee radio,
-радио ZRHP на обеих платах, EmberZNet (EZSP) на Dongle Max; лучше Ethernet;
-мосты — открытый TCP без аутентификации).
+Tasmota; как `tcp://host:6638` у Zigbee2MQTT), например радио старого шлюза
+на ESP32, которому хаб не по размеру
+([docs/remote-radio.md](docs/remote-radio.ru.md); **Settings › Zigbee
+radio**; радио ZRHP на обеих платах, EmberZNet (EZSP) на Dongle Max; лучше
+Ethernet, мосты — открытый TCP без аутентификации).
+
+## Оборудование
+
+| Оборудование | Хост | Радио / бэкенд | Образ | Установка | Состояние |
+|---|---|---|---|---|---|
+| Плата Espressif Thread BR / Zigbee Gateway, S3 на 8 MB | ESP32-S3, PSRAM quad или octal | ESP32-H2, NCP zigbee-rs / ZRHP | `tbr-hub` 8 MB (MQTT, расширенная консоль, Zigbee OTA с хранилищем образов) | веб-прошивальщик | выпущен |
+| та же плата, образец S3 на 4 MB | ESP32-S3, 4 MB flash | то же | `tbr-hub` 4 MB (MQTT, Zigbee OTA для потоковых образов) | веб-прошивальщик | выпущен |
+| Хост Linux (x86_64, aarch64, armv7, mips, mipsel) | ПК, Raspberry Pi, NAS, роутер с OpenWrt, Home Assistant OS | USB-адаптер или TCP-радио: EmberZNet (EZSP 8–18, 6.7 или новее; на оборудовании работали EZSP 9 и 13), NCP zigbee-rs (ZRHP) или TI Z-Stack 3.x.0 (ZNP, экспериментально) | `zigbee-rs-hub` (MQTT, расширенная консоль, Zigbee OTA с хранилищем образов) | статический бинарник + systemd, образ контейнера, дополнение Home Assistant ([docs/linux.md](docs/linux.ru.md)) | новое в хабе 0.5.0 (mips, mipsel — по возможности); проверено на симулированных радио (CI, сквозные тесты интеграции) |
+| Espressif ESP32-S31-Function-CoreBoard-1 | ESP32-S31 (RISC-V), 16 MB flash, 16 MB PSRAM, гигабитный Ethernet (RGMII, YT8531) + станция Wi-Fi 6 | собственное радио 802.15.4 в S31: NCP ZRHP zigbee-rs внутри процесса (ядро 1, состояние в PSRAM), хост ZRHP хаба через канал в памяти; или донгл в порту USB-A (NCP zigbee-rs на nRF52840 по CDC-ACM, стик EmberZNet ZBT-1/CP210x с RTS/CTS) | `zrh-s31hub` (ESP-IDF v6.1.1, свой workspace) | USB (артефакт сборки CI) | **bring-up**: на одной плате NCP внутри процесса создал сеть, а роутер подключился, прошёл интервью и был удалён через API консоли; донгл zigbee-rs на nRF52840 в USB-порту вёл спящее конечное устройство; связь Ethernet, веб-интерфейс и API ещё не запускались ([docs/esp32-s31.md](docs/esp32-s31.ru.md)) |
+| SONOFF Dongle Max (Dongle-M) | ESP32-D0WDR2-V3, 16 MB flash, 2 MB PSRAM, Ethernet (PoE) + Wi-Fi | EFR32MG24, NCP EmberZNet 7.4.5 от SONOFF / EZSP 13 или NCP zigbee-rs (ZRHP), который может прошить хаб | `zrh-donglem` (MQTT, расширенная консоль, Zigbee OTA с хранилищем образов в разделе `files` SONOFF после занятия, самообновление) | веб-консоль SONOFF (в `ota_1`; таблица, загрузчик и приложение SONOFF остаются) или USB | работает на одном лабораторном экземпляре (сессия EZSP за 2,6 с, спящее конечное устройство подключено и прошло интервью); чек-лист HIL — в `docs/dongle-max.md` |
+| SONOFF Zigbee Bridge Pro Gen2 (ZBBridge-PR2) | ESP32-S3, 16 MB flash, 8 MB octal PSRAM, Wi-Fi | ESP32-H2, NCP zigbee-rs / ZRHP | `zrh-pr2`; `zrh-pr2-matter` с мостом Matter (экспериментально) | USB (веб-прошивальщик), после бэкапа | проверено в поле на одном лабораторном экземпляре ([docs/sonoff-zbbridge-pr2.md](docs/sonoff-zbbridge-pr2.ru.md), [docs/matter-bridge.md](docs/matter-bridge.ru.md)) |
+| HamGeek HMG-01 Plus, SONOFF Zigbee Bridge Pro, AVATTO GW90-TI | классический ESP32 (4 или 16 MB flash) | TI CC2652P/P7: Z-Stack 3.x.0 (ZNP) или NCP zigbee-rs (ZRHP, HMG-01 Plus) | lite-редакция: `zrh-lite`, `zrh-lite-znp`, `zrh-zbbp`, `zrh-gw90` | USB: esptool или веб-прошивальщик, если так сказано на странице платы | экспериментально: HMG-01 Plus запускал `zrh-lite-znp`, Bridge Pro — `zrh-zbbp` 0.6.0; GW90-TI не проверен ([docs/lite-edition.md](docs/lite-edition.ru.md)) |
+| eWeLink ZB-GW03 (V1.2, V1.4) | ESP32, 4 MB flash, Ethernet | EFR32MG21: EmberZNet 6.7.8 (V1.2, Gecko bootloader 1.3.x) или 7.4.x (V1.4, 1.9.x) | `zrh-gw03` (lite-редакция с бэкендом EZSP) | USB (отладочные площадки) | на оборудовании не проверен ([docs/zb-gw03.md](docs/zb-gw03.ru.md)) |
+
+**Радио EmberZNet (EZSP).** Каждый хост EZSP (Linux, Dongle Max, ZB-GW03,
+USB-порт S31, `hubctl`) принимает EmberZNet 6.7 или новее, EZSP от 8 до 18;
+EZSP 13 (EmberZNet 7.4.5) проверен на оборудовании, EZSP 9 (7.1.1) там тоже
+работал, остальное поддержано по исходникам SDK и на симуляторе. Сеть,
+сохранённая на стике, которой не владеют записи хаба, **удерживается**:
+остаётся вне эфира, пока вы не решите (**Settings › Network**: *Adopt
+network* с вводом `ADOPT` или новая сеть; `network/adopt`, `network/reset`).
+Команды, поставленные в очередь для спящего устройства, уходят при его
+следующем poll, если оно опрашивает родителя не реже примерно раза в 31 с;
+устройства, опрашивающие реже, получают их после своего следующего отчёта
+([docs/ezsp-backend.md](docs/ezsp-backend.md)).
 
 ## Этапы
 
@@ -41,7 +69,7 @@ Tasmota; как `tcp://host:6638` у Zigbee2MQTT), например радио �
 
 | Пункт в прошивальщике | Порт | Образ |
 |---|---|---|
-| Thread Border Router board, S3 (4 MB / 8 MB, определяется) | S3, USB2 | `tbr-hub`: рабочая разметка (A/B OTA) на 8 MB, dev-разметка (без OTA) на 4 MB |
+| Thread Border Router board, S3 (4 MB / 8 MB, определяется) | S3, USB2 | `tbr-hub` на разметке safeboot своего размера flash: updater в `factory`, хаб в своём слоте приложения ([docs/safeboot.md](docs/safeboot.ru.md)) |
 | Thread Border Router board, H2 | H2, USB1 | ZRHP NCP, UART 921 600 с RTS/CTS |
 
 - **Размер флеша:** для S3 прошивальщик сначала читает ID флеша и таблицу
@@ -53,7 +81,7 @@ Tasmota; как `tcp://host:6638` у Zigbee2MQTT), например радио �
 - **Обновление (по умолчанию)** пишет загрузчик, таблицу разделов, пустой
   `otadata` (8 MB) и приложение; `nvs` (Wi-Fi, режим загрузки, токен API) и
   `hubdata` (реестр устройств, хранилище ZRHP-хоста) остаются. В диалоге
-  ESP Web Tools галочку *Erase device* не ставить.
+  ESP Web Tools галочку *Erase device* не ставьте.
 - **Стирание** (галочка на странице) — для первой установки поверх прошивки
   Espressif или tbr-bridge со стандартной разметкой, либо чтобы сбросить хаб.
   H2 и его сеть не затрагиваются.
@@ -176,27 +204,35 @@ Dongle Max он показывает без кнопки установки (`"w
 
 ### Варианты образов и память (после релиза 0.2.0)
 
-Требования к платам и backend'ам, матрица функций и готовности:
-[Firmware profiles and coordinator backends](docs/coordinator-profiles.md).
-Переезд с Zigbee2MQTT или ZHA без повторного сопряжения устройств:
-[Migrating from Zigbee2MQTT or ZHA](docs/migration.md) (на английском).
+Требования к оборудованию и бэкендам, матрица возможностей и готовности:
+[Firmware profiles and coordinator backends](docs/coordinator-profiles.md);
+что на каком образе запускалось, доверие к его updater и пути назад:
+[Compatibility and recovery](docs/compatibility.md). Переезд с Zigbee2MQTT
+или ZHA без повторного подключения устройств:
+[Переход с Zigbee2MQTT или ZHA](docs/migration.ru.md). Устройства, которые
+подключаются по install code (или его QR-коду):
+[Install code](docs/install-codes.ru.md) (бэкенды EZSP и ZNP).
 
-Образы S3 используют разметку safeboot ([docs/safeboot.md](docs/safeboot.md)).
-Обычные сборки — фичи `mqtt-lite,log-warn,ota` без удалённого радио
-(4 МБ) и `mqtt,advanced,ota-store,json-migration,catalog-fetch` (8 МБ): в
-обеих остаются устройства ZCL, Tuya и Green Power, группы/сцены/привязки,
+Образы S3 используют разметки safeboot ([docs/safeboot.md](docs/safeboot.ru.md)).
+Обычные сборки — фичи `mqtt-lite,log-warn,ota` без удалённого радио (4 МБ) и
+`mqtt,advanced,ota-store,json-migration,catalog-fetch` (8 МБ): в обеих есть
+обычные устройства ZCL, Tuya и Green Power, группы/сцены/привязки, локальные
 автоматизации, каталог, WebSocket/HA и MQTT-мост (на 4 МБ — собственный
-клиент `mqtt-lite`, на 8 МБ — ESP-IDF esp-mqtt), OTA-сервер Zigbee для
-устройств, а на 8 МБ ещё и чтение JSON-записей устройств 0.4.x и
-собственная загрузка каталога. Ручная ZCL/Tuya-консоль и просмотр живых
-кадров вынесены в фичу `advanced`; без неё соответствующий API отвечает `unsupported`. Наличие
-консоли сообщает `hub/info.advanced`. OTA-сервер Zigbee для устройств
-(`ota`; `ota-store` добавляет хранилище образов во втором слоте
-приложения разметки 8 МБ и включает `ota`) есть во всех образах: в
-образах 4 МБ — для потоковой передачи образа (файл отдаёт вкладка Updates
-или Home Assistant), а чтобы он поместился, в них нет чтения JSON-записей
-устройств 0.4.x (чтобы сохранить устройства платы с 0.4.x через
-`tools/flow/s3_relayout.py`, сначала запускают приложение 0.5.0).
+клиент, на 8 МБ — esp-mqtt из ESP-IDF), OTA-сервер Zigbee для устройств в
+обеих, а на 8 МБ ещё и чтение JSON-записей устройств 0.4.x и собственная
+загрузка каталога. Ручная ZCL/Tuya-консоль и просмотр живых кадров вынесены в
+необязательную фичу `advanced`; образ без неё отвечает на соответствующие
+запросы API `unsupported`. Есть ли они, сообщает `hub/info.advanced`.
+OTA-сервер Zigbee для устройств (`ota`; `ota-store` добавляет хранилище
+образов в `hubdata` разметки 8 МБ и включает `ota`) есть в каждом образе: в
+образах 4 МБ — для потоковых образов (файл отдаёт вкладка Updates или Home
+Assistant), а чтобы он поместился, в них нет чтения JSON-записей устройств
+0.4.x (чтобы сохранить устройства платы с 0.4.x через
+`tools/flow/s3_relayout.py`, сначала запустите приложение 0.5.0).
+Расширения здоровья сети (`health-extras`: счётчики и таблицы NCP,
+сканирования энергии и лёгкое сканирование, часы устройства) есть в каждом
+образе, кроме образов S3 на 4 МБ, чья вкладка Health показывает связи
+устройств и оценку ([docs/network-health.md](docs/network-health.ru.md)).
 
 ```sh
 RUSTUP_TOOLCHAIN=esp tools/build-hub-firmware.sh --layout 4mb --locked
@@ -210,7 +246,7 @@ RUSTUP_TOOLCHAIN=esp tools/build-hub-firmware.sh --layout 4mb --locked -- --feat
 описанием платы (например, сборку 8 МБ, оставшуюся в каталоге 4 МБ).
 
 Quad/Octal — интерфейс установленной PSRAM, а не её объём; для 2, 4, 8 и
-16 МБ лимиты одинаковы: семь HTTP-сокетов, 128 КиБ в очереди на
+16 МБ PSRAM пределы одинаковы: семь HTTP-сокетов, 128 КиБ в очереди на
 WebSocket-клиента (384 КиБ всего). Снимок подписки уходит фрагментами
 одного WebSocket-сообщения, каждый создаётся после отправки предыдущих, так
 что большой непрерывный буфер не нужен. `hub/system` сообщает
@@ -222,12 +258,72 @@ WebSocket-клиента (384 КиБ всего). Снимок подписки 
 как только подключались клиенты, — данные приложения и буферы Wi-Fi/lwIP
 иначе лежат в PSRAM. Ядро хаба сохраняет сеть Zigbee (сессия NCP, хранилище
 хоста); веб-страница, `/api` (HTTP 503, `psram_missing`) и `info` в консоли
-говорят, какой образ прошить. Режим приложения только на внутренней RAM
-требует примерно на 100 КБ меньше памяти и остаётся на будущее.
+говорят, какой образ прошить. Классические шлюзы на ESP32 без PSRAM (SMLIGHT
+SLZB-06, не проверен) получают образы, собранные без поддержки PSRAM, чьё
+приложение работает из внутренней RAM в экспериментальном профиле без PSRAM
+(`docs/no-psram.md`: пределы, измерения, чего не хватает). Шлюзы только с
+4 МБ flash и без PSRAM (HamGeek HMG-01 Plus, экспериментально: первый
+экземпляр запускал `zrh-lite-znp`) получают **lite-редакцию** (`zrh-lite` на
+NCP zigbee-rs, `zrh-lite-znp` на Z-Stack от TI; `docs/lite-edition.md`):
+один бэкенд, без MQTT и TLS, Ethernet или Wi-Fi по одному за раз,
+собственные пределы, обновления через updater S3, собранный для
+классического ESP32 (разметка safeboot). SONOFF Zigbee Bridge Pro (4 МБ flash,
+2 МБ PSRAM, только Wi-Fi; экземпляр одного тестировщика запускал 0.6.0)
+получает ZNP-образ lite-редакции, собранный с поддержкой PSRAM, `zrh-zbbp`, с
+пределами профиля с PSRAM (`docs/zbbridge-pro.md`). AVATTO GW90-TI (16 МБ
+flash, Ethernet с PoE, CC2652P, встроенная PSRAM непригодна; не проверен)
+получает ZNP-образ lite-редакции на таблице safeboot 16 МБ, `zrh-gw90`, со
+слотами банков полного каталога и хранилищем OTA-образов Zigbee в своих
+8 МиБ `hubdata` (`docs/avatto-gw90.md`). eWeLink ZB-GW03 (EACHEN ZbBridge Pro
+Ethernet: 4 МБ flash, без PSRAM, LAN8720, EFR32MG21 с EmberZNet 6.7.8 на V1.2
+или 7.4.5 на V1.4; не проверен) получает EZSP-образ lite-редакции,
+`zrh-gw03`, только с бэкендом EZSP (`docs/zb-gw03.md`). SONOFF Zigbee Bridge
+Pro Gen2 (ZBBridge-PR2: ESP32-S3 с 16 МБ flash и 8 МБ octal PSRAM, ESP32-H2,
+только Wi-Fi; экспериментально) получает `tbr-hub`, собранный под его пины,
+`zrh-pr2`, на той же таблице 16 МБ, с NCP zigbee-rs на H2
+(`docs/sonoff-zbbridge-pr2.md`); и, по желанию, `zrh-pr2-matter` — то же с
+мостом Matter (экспериментально, тестовые сертификаты Matter: Home Assistant
+нужен параметр test-net DCL его Matter Server; собственный канал обновлений;
+`docs/matter-bridge.md`).
 
-Слот приложения 4 МБ остаётся 2 944 КиБ, A/B-обновления самого хаба нет.
-SoftAP и Zigbee OTA этим изменением не добавляются. В уже опубликованном
-**0.2.0** варианты прежние: на 4 МБ MQTT отсутствует, консоль включена.
+Релиз **0.2.0** старше этих вариантов: в его образах 4 МБ нет MQTT, а
+консоль включена.
+
+### Бэкенды координатора (cargo features)
+
+Приложение работает на бэкенде координатора, выбранном при сборке
+(`docs/coordinator-boundary.md` §6, `docs/ezsp-backend.md`,
+`docs/znp-backend.md`):
+
+| Сборка | Features бэкенда | Примечания |
+|---|---|---|
+| `tbr-hub` (плата Thread BR) | `zrhp` (по умолчанию, обязательна: H2 говорит на ZRHP; в образе не помечается), `remote-radio` (по умолчанию: удалённое радио по TCP, `docs/remote-radio.md`; не помечается), необязательная `ezsp` (EZSP на удалённом радио; помечается; ни в одном образе: не помещается в слоты) | NCP на H2 или удалённое радио по TCP (ZRHP; EZSP с `ezsp`); `app`, `mqtt`, `advanced`, `ota`, `ota-store`, `ezsp` помечаются в образе |
+| `hub-app` | `zrhp` (по умолчанию), `ezsp`, `znp`, любые вместе или ни одной; `remote-radio` (по умолчанию) | `App::start_backend(Backend::zrhp(hub) / Backend::ezsp(…) / Backend::znp(…))`, `.remote(link)` на удалённом радио (`remote-radio`); `App::start`/`start_with` требуют `zrhp` |
+| `hub-mqtt`, `hub-ota` | нет | не линкуют hub-ncp и zigbee-zrhp (CI проверяет дерево) |
+| `zigbee-rs-hub` (Linux) | `zrhp` + `ezsp` + `znp` + `remote-radio` (hub-app `advanced`, `ota-store`) | выбирается при старте: `--backend auto` опрашивает радио (EZSP, ZRHP, Z-Stack) на последовательном порту или удалённом радио; `--probe` печатает, что ответило (JSON), и завершается (`docs/linux.md`) |
+| `hubctl` | `zrhp` + `ezsp` + `znp` + `remote-radio` | `--sim` / `--serial` / `--tcp` (ZRHP); `--backend ezsp --sim` (симулированный NCP EZSP, `serve`) или `--tcp` (удалённый NCP EmberZNet); `--backend znp --sim`, `--serial PATH` (стик-координатор TI Z-Stack 3.x.0) или `--tcp` (удалённый; `serve`); `probe` (что работает на радио на `--serial` или `--tcp`, в JSON) |
+| `zrh-donglem` (Dongle Max) | `ezsp` + `zrhp` (hub-app `ezsp`, `zrhp`, `advanced`, `ota-store`), `remote-radio` (по умолчанию; `--no-default-features`: сборка без неё); `zrh-slzb06` — то же без `remote-radio` (`--features remote-radio` добавляет) | приложение хаба на стоковом NCP EmberZNet от SONOFF или на NCP zigbee-rs на MG24, определяется при загрузке (`ncp_backend`; `docs/dongle-max.md`) |
+| `zrh-s31hub` (ESP32-S31) | `zrhp` + `ezsp` (свой workspace) | NCP zigbee-rs внутри процесса или донгл в USB-порту хоста (ZRHP, затем EZSP, определяется; `docs/esp32-s31.md`) |
+| `zrh-lite` (lite-редакция, HMG-01 Plus) | только `zrhp` (features шлюза `lite`, `zrhp`: hub-app `zrhp`, `ota`) | приложение хаба на NCP ZRHP zigbee-rs на CC2652P7 (`docs/lite-edition.md`); без кода EZSP, ZNP, MQTT, TLS и удалённого радио (CI проверяет символы) |
+| `zrh-lite-znp` (lite-редакция, HMG-01 Plus) | только `znp` (features шлюза `lite`, `znp`: hub-app `znp`, `ota`) | приложение хаба на координаторе Z-Stack 3.x.0 от Koenkk на CC2652P7; без кода ZRHP (hub-ncp, zigbee-zrhp), EZSP, MQTT, TLS и удалённого радио (CI проверяет символы) |
+| `zrh-zbbp` (lite-редакция с поддержкой PSRAM, Zigbee Bridge Pro) | только `znp` (feature шлюза `lite-znp`, как у `zrh-lite-znp`) | то же приложение, собранное с поддержкой PSRAM на пинах платы (профиль с PSRAM, атомики Rust без S32C1I), для сборки Z-Stack 3.x.0 от Tasmota на CC2652P1F (`docs/zbbridge-pro.md`); те же проверки символов |
+| `zrh-pr2` (SONOFF ZBBridge-PR2) | как у `tbr-hub` (`zrhp`, `remote-radio`) с `board-pr2` и features образов 8 МБ (`mqtt`, `advanced`, `ota-store`, `catalog-fetch`) | хаб платы Thread BR на ESP32-S3 в PR2: его пины UART (переставлены; RTS/CTS на GPIO15/16, 2 Мбод), два светодиода и зуммер; таблица safeboot 16 МБ; версия приложения `zrh-pr2-<version>` (`firmware/hub/sdkconfig.pr2`) |
+| `zrh-pr2-matter` (SONOFF ZBBridge-PR2, экспериментально) | как у `zrh-pr2` с `matter-bridge` | `zrh-pr2` с мостом Matter (rs-matter, тестовые сертификаты, `docs/matter-bridge.md`); IPv6 (`firmware/hub/sdkconfig.matter`); версия приложения `zrh-pr2-matter-<version>`, id релизной платы `sonoff-zbbridge-pr2-matter` (собственный канал обновлений); единственный образ с Matter (релизный скрипт проверяет каждый ELF) |
+| `zrh-gw90` (lite-редакция на 16 МБ, AVATTO GW90-TI) | только `znp` (features шлюза `lite-znp`, `catalog-full`, `ota-store`) | приложение `zrh-lite-znp` с кодом банков полного каталога и хранилищем OTA-образов Zigbee, для координатора Z-Stack 3.x.0 на CC2652P (`docs/avatto-gw90.md`); те же проверки символов |
+| `zrh-gw03` (lite-редакция с EZSP, eWeLink ZB-GW03) | только `ezsp` (feature шлюза `lite-ezsp` = `lite`, `ezsp-backend`, `gecko-stream`: hub-app `ezsp`, `ota`) | приложение хаба на NCP EmberZNet 6.7+ на EFR32MG21, подписанную прошивку которого он передаёт потоком через Gecko bootloader (`docs/zb-gw03.md`); без кода ZRHP (hub-ncp, zigbee-zrhp), ZNP, инструментов MG24 (`ncp`, `files`), ROM-загрузчика TI, MQTT, TLS и удалённого радио (CI проверяет символы) |
+
+```sh
+cargo test -p hub-app                                                       # ZRHP, OTA store, remote radio (defaults)
+cargo test -p hub-app --no-default-features --features zrhp,remote-radio    # the 4 MB images' app
+cargo test -p hub-app --no-default-features --features zrhp,ezsp,ota-store  # without the remote radio (SLZB-06)
+cargo test -p hub-app --no-default-features --features zrhp,ota             # the lite edition's app (zrh-lite)
+cargo build -p hub-app --no-default-features --features znp,ota             # zrh-lite-znp's app
+cargo test -p hub-app --features ezsp                                       # + EZSP: one suite on both backends
+cargo test -p hub-app --features ezsp,znp                                   # + ZNP: the suite on all three
+cargo build -p hub-app --no-default-features                                # an app without a backend
+hubctl --backend ezsp --sim --sim-devices serve                             # the app on the EZSP simulated NCP
+hubctl --backend znp --serial /dev/ttyUSB0 serve                            # the app on a Z-Stack coordinator stick
+```
 
 ## Поддержка устройств
 
@@ -292,18 +388,29 @@ SoftAP и Zigbee OTA этим изменением не добавляются. 
 | Путь | Что |
 |---|---|
 | `crates/hub-devices` | Движок устройств и сущностей (`std`, sans-IO): кодек ZCL/ZDO, опрос, generic-уровень, разрешение слоёв, рантайм сущностей, Tuya EF00, Green Power и GP-привязки, модель WebSocket API; golden-сценарии и property-тесты |
-| `crates/hub-core` | Переносимое ядро `no_std`: разводка платы (`board`), логика esptool DTR/RTS → EN/BOOT (`lines`), реэкспорт `zigbee-zrhp` за фичей `zrhp` (git-зависимость от faronov/zigbee-rs, зафиксированная ревизия) |
+| `crates/hub-coord` | Граница бэкенда координатора (`std`, без крейтов протоколов бэкендов): запросы и результаты, события, ошибки, возможности, идентичность сети, трейты администрирования и типы APS/Green Power, которыми обменивается движок (реэкспортируются `hub-devices`); см. `docs/coordinator-boundary.md` |
+| `crates/hub-core` | Переносимое ядро `no_std`: разводка платы (`board`) и профили плат (`profile`: Thread BR, SONOFF Dongle-M), разметки флеша (`layout`), пределы буферов (`resources`), логика esptool DTR/RTS → EN/BOOT (`lines`), реэкспорт `zigbee-zrhp` за фичей `zrhp` (git-зависимость от faronov/zigbee-rs, зафиксированная ревизия) |
 | `crates/hub-web` | Встроенный веб-интерфейс: статическая страница (`web/index.html`) и вкладки, которые она загружает по требованию (`web/ui/*.html`), сжатые gzip в `build.rs` |
-| `crates/hub-ota` | OTA-сервер Zigbee (кластер 0x0019): формат OTA-файла, потоковые образы, хранилище образов (неактивный слот приложения, 8 МБ), автомат сервера, симулированный OTA-клиент ([`docs/ota.md`](docs/ota.md), на английском) |
-| `crates/hub-app` | Этап 2: движок на ядре хоста: преобразование событий и запросов, транспорт, реестр устройств в хранилище хоста, поток приложения с сессиями API, проверка каталога (доверенные ключи) |
+| `crates/hub-ota` | OTA-сервер Zigbee (кластер 0x0019): формат OTA-файла, потоковые образы, хранилище образов (область флеша в `hubdata` или `files`), автомат сервера, симулированный OTA-клиент ([`docs/ota.md`](docs/ota.ru.md)) |
+| `crates/hub-app` | Этап 2: движок на бэкенде координатора (`Backend`: ZRHP с фичей `zrhp`, EZSP с `ezsp`), транспорт, реестр устройств в хранилище хоста и владение им (решение `NcpNv` для EZSP), поток приложения с сессиями API, проверка каталога (доверенные ключи) |
+| `crates/hub-ezsp` | Хост ASH + EZSP для NCP EmberZNet (EZSP 8–18), симулированный NCP, бэкенд координатора EZSP ([`docs/ezsp-backend.md`](docs/ezsp-backend.md)) |
+| `crates/hub-znp` | Хост TI MT (ZNP) для прошивки координатора Z-Stack 3.x.0 (CC2652P/P7, CC1352P, CC2674P10), симулированный NCP Z-Stack, бэкенд координатора ZNP ([`docs/znp-backend.md`](docs/znp-backend.md)) |
 | `crates/hub-mqtt` | MQTT-мост, совместимый с Zigbee2MQTT: топики, сообщения и exposes из сущностей хаба, MQTT discovery HA, поток моста с переподключениями; MQTT-клиент для компьютера и тестовый брокер |
 | `crates/hub-ncp` | Этап 1: переносимое ядро ZRHP-хоста (`std`): драйвер линка, сессии и восстановление, клиентский API, жизненный цикл NCP, потоковая передача `FW_*`, журнал хранилища хоста, симулированный NCP (`sim`) |
-| `tools/hubctl` | Этап 1: `hub-ncp` на компьютере: настоящий NCP через мост или `--sim` |
+| `crates/hub-host` | Хаб на ОС общего назначения (`hubctl`, демон Linux): HTTP-сервер с веб-интерфейсом и WebSocket API, NCP на последовательном порту (управление потоком, сброс DTR/RTS) или удалённое радио по TCP, симулированные устройства |
+| `firmware/linux` | `zigbee-rs-hub`, демон для Linux: конфигурация, каталог данных, радио и бэкенд (автоопределение), юнит systemd, правила udev, Dockerfile ([docs/linux.md](docs/linux.ru.md)) |
+| `tools/hubctl` | Этап 1: `hub-ncp` на компьютере: настоящий NCP через мост или `--sim`; приложение хаба на симулированном NCP EZSP (`--backend ezsp --sim`) |
+| `fuzz/` | Цели cargo-fuzz (libFuzzer, nightly) для парсеров: кадры NCP (ASH/EZSP, MT, ZRHP), ZCL/ZDO от устройств через движок, WebSocket API, ответы mDNS, OTA-файлы, бэкапы и файлы миграции, журнал хранилища, банки определений; отдельный workspace, workflow CI `fuzz.yml` ([fuzz/README.md](fuzz/README.md)) |
 | `firmware/bridge` | Прошивка S3 этапа 0 (`tbr-bridge`, esp-idf-svc + esp_tinyusb); заодно библиотека — режим `tbr-hub` по умолчанию |
 | `firmware/hub` | Прошивка S3 этапа 1 (`tbr-hub`): режим моста (по умолчанию) и режим хаба; таблицы разделов 4 МБ / 8 МБ для подготовки плат |
-| `tools/make-app-image.sh` | ELF → образ приложения ESP (те же аргументы `elf2image`, что в ESP-IDF), необязательный предел размера |
+| `firmware/espapp` | Общий для прошивок хаба слой ESP-IDF (`zrh-espapp`): куча в PSRAM, регистраторы паник, окна флеша, HTTP-сервер, WebSocket API, кольцо логов и SNTP, флеш каталога, транспорт MQTT |
+| `firmware/gateway`, `firmware/donglem` | Прошивка SONOFF Dongle Max (классический ESP32 + EFR32MG24): приложение хаба на бэкенде EZSP или ZRHP (выбирается при загрузке), его данные в разделе `files` SONOFF после занятия, Ethernet/Wi-Fi, самообновление, замена прошивки MG24 через его Gecko bootloader (EmberZNet ⇄ NCP zigbee-rs; на оборудовании ещё нет), светодиод, кнопка (permit join), линии и проверки MG24, возврат к прошивке SONOFF; работает на неизменённой таблице разделов SONOFF (`docs/dongle-max.md`) |
+| `firmware/s31hub` | Хаб на ESP32-S31 (`zrh-s31hub`, шаг H4 трека хоста на S31): приложение хаба на `zrh-espapp` с NCP ZRHP zigbee-rs внутри процесса на радио 802.15.4 в S31 (`esp-idf-radio`, `ncp-coordinator-app`; бэкенд ZRHP хаба через канал в памяти), Ethernet RGMII (YT8531), необязательная станция Wi-Fi; отдельный workspace на ESP-IDF v6.1.1 и upstream nightly для `riscv32imafc-esp-espidf`, а все остальные образы остаются на v5.5.6 ([docs/esp32-s31.md](docs/esp32-s31.ru.md)) |
+| `tools/make-app-image.sh` | ELF → образ приложения ESP (те же аргументы `elf2image`, что в ESP-IDF; `CHIP=esp32` для Dongle-M, `CHIP=esp32s31` для S31), необязательный предел размера |
+| `tools/make-otadata.py` | Один сектор `otadata`, выбирающий OTA-слот (первая прошивка Dongle-M) |
+| `tools/check-s32c1i.sh` | Падает, если в Rust-коде ELF прошивки есть compare-and-set на S32C1I (запись SCOMPARE1, затем S32C1I в пределах 4 инструкций одного прямого участка; в собственных байтах каждой функции, по адресу и размеру её символа; не на литеральных словах; Rust — по таблице строк или искажённому имени). Данные, декодированные как инструкции (одиночные S32C1I/SCOMPARE1), перечисляются, но не считаются. CI запускает его на каждом ELF S3 и Dongle-M и на положительном контроле (`tools/s32c1i-control`, собран с S32C1I: каждый из шести его атомиков должен найтись) |
 | `tools/size-report.py` | Разбор размера прошивки по ELF: байты по компонентам / библиотекам ESP-IDF и по крейтам Rust (код и rodata во флеше, IRAM, DRAM), крупнейшие символы |
-| `tools/flow/` | Проверка резервных линий, тестовая программа UART для H2 (только в RAM) и замеры управления потоком (`reserved_lines.py`, `h2-uart-test/`, `flow_test.py`); перепрошивка S3 без кнопок `S3_MAC=<MAC> s3_reflash.sh IMAGE TAG [4mb-dev или 8mb]` (смещение приложения берётся из таблицы разделов на устройстве через `s3_partition.py`; другая разметка отклоняется) |
+| `tools/flow/` | Проверка резервных линий, тестовая программа UART для H2 (только в RAM) и замеры управления потоком (`reserved_lines.py`, `h2-uart-test/`, `flow_test.py`); перепрошивка S3 без кнопок `S3_MAC=<MAC> s3_reflash.sh IMAGE TAG [4mb-dev or 8mb]` (смещение приложения берётся из таблицы разделов на устройстве через `s3_partition.py`; другая разметка отклоняется) |
 | `docs/device-support.md` | Дизайн поддержки устройств: уровни, формат определений, язык выражений, самоописание, Green Power, модель сущностей, бюджеты |
 | `docs/ota.md` | OTA-сервер Zigbee: поведение, хранилище образов, клиенты и онлайн-индекс, выводы по NCP, OTA-файлы для устройств zigbee-rs |
 | `definitions/examples/` | Примеры определений устройств (исходная форма YAML) |
@@ -372,7 +479,9 @@ esp-idf-svc закреплён точно на `=0.54.2` во всех крей�
 
 S3 **не хранит образы NCP**: откат NCP живёт на H2 (A/B-слоты приложения,
 `FW_*` в неактивный слот, пробная загрузка, `FW_CONFIRM`, откат загрузчиком
-H2; решение ZRHP N6 с поправкой от 2026-11-18).
+H2; решение ZRHP N6 с поправкой от 2026-11-18). Updater H2 через его
+ROM-загрузчик (`ncp/update/*`, «Обновление хаба и его радио» ниже) держит
+прошиваемый образ только в RAM.
 
 **Продукт — платы с 8 МБ** (решение от 2026-11-20): два слота приложения по
 3 МиБ с A/B OTA и один раздел данных. **Ранние образцы с 4 МБ** (плата
@@ -885,7 +994,8 @@ CI собирает обе прошивки и проверяет `tbr-hub` на
 | `admin` | Обслуживание сети и хаба (API 1.2, device-support 14.6): энергосканирование с рекомендацией канала в стороне от собственного канала Wi-Fi хаба, смена канала, мощность передатчика, диагностика NCP, карта сети, экспорт/восстановление Open Coordinator Backup, сброс + формирование сети; через платформу — учётные данные Wi-Fi, смена API-токена, перезагрузка, режим загрузки, сведения о системе и хвост журнала. Работа с NCP идёт в фоновых потоках задач по двум полосам, по одной задаче в каждой (тяжёлая: сканирования, карта, смена канала, бэкап/восстановление/сброс; лёгкая: диагностика, мощность; иначе `busy`), так что поток приложения продолжает обслуживание |
 | `jobs` | Доска задач: запущенные задачи по полосам, прогресс (оценка по времени, измеренные проходы, необязательное `EVT_SCAN_PROGRESS` от NCP), отмена, последний результат каждого вида для клиентов, подключившихся позже |
 | `ocb` | `zigpy/open-coordinator-backup` v1 ⇄ потоки записей ZRHP (порядок байтов и особенности Z2M/zigpy из ZRHP 9.1); экспорт пишется сразу текстом, без дерева JSON (ради RAM) |
-| `topology` | Карта сети: `DIAG_GET_NEIGHBORS`/`ROUTES`/`CHILDREN` координатора, затем Mgmt_Lqi_req/Mgmt_Rtg_req к каждому найденному роутеру, в ширину |
+| `topology` | Карта сети: `DIAG_GET_NEIGHBORS`/`ROUTES`/`CHILDREN` координатора, затем Mgmt_Lqi_req/Mgmt_Rtg_req к каждому найденному роутеру, в ширину; к ней добавляется пассивная карта |
+| `paths` | Пассивная карта сети ([docs/network-map.md](docs/network-map.ru.md)): путь каждого устройства к координатору по Route Record и последнему переходу его кадров, без эфирного времени; ограничена (`Resources::passive_paths`), только в RAM, устаревает через 24 ч |
 | `automations` | Локальные автоматизации (API 1.3, device-support 14.8): правила из триггеров (состояние сущности равно/не равно/выше/ниже/изменилось (на значение)/получено (каждый отчёт, для кнопок, повторяющих значение), события сущностей, в том числе пультов и команд GP, доступность устройства, расписание cron, старт хаба), условий (состояние, окно местного времени, день недели, and/or/not) и действий (команда сущности, любой разрешённый запрос API для групп/сцен, задержка, уведомление, включить/выключить правило) в потоке приложения, sans-IO через `World`; всё ограничено (правила, запуски, трассы, запуски в минуту), петли самозапуска останавливаются по причинной цепочке; задержки по монотонным часам, расписания ждут синхронизированных настенных часов; правила в журнале как `auto/<id>` (компактный JSON, формат `v` 1 или 2 для `reported` и `changed` на значение) |
 | `platform` | `Platform` (что приложению нужно от S3 или компьютера) и `LogRing` (кольцо последних строк журнала фиксированного размера) |
 
@@ -918,10 +1028,11 @@ NVS, и станция сразу переподключается с ними �
 загрузился без них (консольная `wifi set` в режиме хаба делает то же);
 `hub/token/rotate` сохраняет новый токен в NVS; `hub/reboot`;
 `hub/mode/set`; `hub/system` (свободная внутренняя куча, её минимум и
-наибольший блок, время работы, SSID/IP/RSSI/канал Wi-Fi, причина сброса);
+наибольший блок, время работы, SSID/IP/RSSI/канал Wi-Fi, причина и вид сброса);
 `hub/logs` из кольца в 3 КиБ RAM со строками журнала Rust до уровня Info
-(C-журналы ESP-IDF туда не попадают), с местным временем, когда часы
-установлены. **Время:** SNTP (`esp_sntp`, по умолчанию `pool.ntp.org`, до
+(Warn в образе, собранном с фичей `log-warn`; C-журналы ESP-IDF туда не
+попадают), с местным временем, когда SNTP установил часы и применён
+часовой пояс, иначе со временем работы (`+S.mmm`). **Время:** SNTP (`esp_sntp`, по умолчанию `pool.ntp.org`, до
 трёх серверов) запускается с первым подключением Wi-Fi; S3 сохраняет часы
 при программной перезагрузке, поэтому после первой синхронизации время
 известно уже при загрузке (`source` `rtc`). Часы движка остаются
@@ -931,7 +1042,12 @@ NVS, и станция сразу переподключается с ними �
 Time (0x000A: Time, TimeStatus Master|Synchronized|MasterZoneDst, TimeZone,
 DstStart/End/Shift, StandardTime, LocalTime, LastSetTime) для термостатов и
 часов, а запросы времени устройств Tuya (EF00 0x24) получают местное время
-заданного пояса. Рекомендация канала по
+заданного пояса. **Отчёты о сбоях** (API 1.7,
+[`docs/crash-reports.md`](docs/crash-reports.ru.md)): сбой оставляет отчёт
+с упавшей прошивкой (версия, коммит, SHA-256 ELF), загрузкой, в которой
+случился сбой, причиной, backtrace, журналом перед сбоем и, на S3, её
+core dump (`hub/crash*`; Settings › Diagnostics › Crashes); в каждом
+релизе есть ELF, которые их расшифровывают. Рекомендация канала по
 энергосканированию обходит канал точки доступа. Задачи обслуживания
 выполняются в одном долгоживущем рабочем потоке со стеком 12 КиБ, который
 запускается вместе с приложением; задача, начатая, пока идёт другая
@@ -958,13 +1074,19 @@ DstStart/End/Shift, StandardTime, LocalTime, LastSetTime) для термост�
 27,5 КБ, 22 КБ при сканировании карты из веб-интерфейса и трёх сессиях.
 
 **Каталог определений.** Хаб хранит подписанный каталог
-`faronov/zigbee-rs-definitions` в `hubdata`, но сам ничего не скачивает
-(TLS в прошивке нет): релиз зеркалируется на GitHub Pages
+`faronov/zigbee-rs-definitions` в `hubdata` в одном из двух режимов (API
+1.11, device-support 9.6): `full` (весь каталог банком: по умолчанию на S3
+с 8 МБ, Dongle Max и хабе для Linux) или `on demand` (только определения
+имеющихся устройств: без PSRAM, и единственный режим на S3 с 4 МБ и в
+lite-редакции). Образы с TLS (S3 с 8 МБ, Dongle Max, хаб для Linux) сами
+скачивают и обновляют его, с закреплёнными корневыми сертификатами; для
+остальных релиз зеркалируется на GitHub Pages
 (`faronov.github.io/zigbee-rs-definitions/latest/`), а клиенты с выходом в
 интернет — веб-интерфейс, интеграция Home Assistant, `hubctl
 catalog-push` — скачивают файлы и загружают их в хаб частями с
 продолжением после обрыва (`catalog/upload_chunk` + `catalog/commit`, цели
-`manifest`, `bank`, `web`, `shard`). Хаб пишет каждую загрузку потоком во
+`manifest`, `bank`, `web`, `shard`; интеграция Home Assistant делает это в
+фоне для хабов без TLS). Хаб пишет каждую загрузку потоком во
 флеш (в ОЗУ — один фрагмент), проверяет её на месте (подпись Ed25519 COSE
 манифеста встроенным ключом и его версия; SHA-256 из манифеста для
 остальных файлов; банк — ещё и своей подписью и хешем тела, а его
@@ -1146,7 +1268,13 @@ WebSocket (device-support 14.6): `network/energy_scan` (энергия по ка
 перезапуска NCP), `network/diagnostics` (состояние NCP вместе с PTA,
 счётчики DIAG, счётчики кадров, счётчики линка на стороне хоста),
 `network/topology` (карта из таблиц координатора и Mgmt_Lqi/Mgmt_Rtg по
-эфиру), `network/backup` / `network/backup/last` / `network/restore` (Open
+эфиру), `network/paths` (пассивная карта: путь каждого устройства по
+трафику, без эфирного времени; [docs/network-map.md](docs/network-map.ru.md)),
+`network/health` и `devices/health` (почасовые LQI/RSSI каждого
+устройства, смены маршрута, повторные подключения и неудачные доставки,
+флаг слабой связи, оценка с причинами, а вне образа 4 МБ — счётчики,
+таблицы и энергосканирования NCP; вкладка Health веб-интерфейса;
+[docs/network-health.md](docs/network-health.ru.md)), `network/backup` / `network/backup/last` / `network/restore` (Open
 ZigBee Coordinator Backup в том виде, как его пишут zigpy/ZHA и Z2M;
 восстановление пачками устройств на чистый NCP), `network/reset` (подтверждение
 `RESET`: автоматический бэкап, выход из сети, формирование с выбранными
@@ -1236,7 +1364,25 @@ PSRAM. В 0.1.3 плате *с* PSRAM не хватало внутренней �
 внутренней памяти, а данные хаба — множество мелких выделений Rust, при
 этом 2 МБ PSRAM оставались пустыми. С 0.1.4 выделения Rust идут в PSRAM
 (`firmware/espapp/src/alloc.rs`; C-выделения больше 1 КиБ и буферы Wi-Fi/lwIP
-тоже; стеки потоков остаются во внутренней памяти). Замер на ESP32-S3
+тоже; стеки потоков остаются во внутренней памяти).
+В PSRAM инструкция S32C1I, на которой стоит каждое атомарное
+чтение-изменение-запись, не атомарна между двумя ядрами (ESP-IDF собирает
+свой C-код без неё, `CONFIG_STDATOMIC_S32C1I_SPIRAM_WORKAROUND`). Код Rust
+использовал её для каждого счётчика `Arc`, слота канала и лениво созданного
+`Mutex` в этой куче; гонки между ядрами там портят память, что сходится со
+сбоями после 40–80 `network/diagnostics` подряд (обнулённый `Sender`
+канала, неудачные разблокировки мьютекса, ошибки кэша и MMU). Теперь хаб
+собирается с `-C target-feature=-s32c1i` (`firmware/hub/.cargo/config.toml`):
+атомики Rust вызывают функции ESP-IDF `__atomic_*`, которые берут блокировку
+для адресов в PSRAM (+2,6 КБ образа, +1 КБ IRAM). `hub atomics` в консоли
+считает потерянные обновления при сложениях с обоих ядер. Оборудование
+(2026-11-24, лабораторная плата Thread BR, ESP32-S3 N4R8 с 8 МБ octal PSRAM,
+разметка 4 МБ dev, образ af13d65 с исправлением): 1 000 вызовов
+`network/diagnostics` подряд по WebSocket и USB без сбоя, тогда как образ
+0.2.0 падал после 40–80; `hub atomics` на той же плате: `AtomicU32` Rust в
+PSRAM — 200 000 из 200 000 инкрементов, голый цикл S32C1I в PSRAM потерял
+15 562 из 200 000 (в другом прогоне 3 268), во внутренней RAM — ни одного.
+Замер на ESP32-S3
 SuperMini (S3FH4R2, 2 МБ quad) в режиме хаба без NCP, Wi-Fi включён: 0.1.3 —
 8,4 КБ свободной внутренней памяти; 0.1.4 — 120 КБ (минимум 119 КБ при
 установке всего каталога), занято 160 КБ PSRAM. На случай следующего сбоя `info` показывает стадию запуска
@@ -1364,8 +1510,9 @@ openHAB, MQTT discovery Home Assistant, скрипты. `crates/hub-mqtt` —
 клиент собственного WebSocket API хаба (сессия внутри процесса), поэтому
 видит то же, что веб-интерфейс и интеграция HA.
 
-- **Обычный MQTT 3.1.1 поверх TCP, без TLS** (хаб не делает TLS;
-  транспорты SSL и WebSocket в esp-mqtt выключены при сборке): брокер в
+- **Обычный MQTT 3.1.1 поверх TCP, без TLS** (транспорты SSL и WebSocket
+  в esp-mqtt выключены при сборке; единственный TLS хаба — загрузка
+  каталога): брокер в
   локальной сети (mosquitto, аддон HA …), по желанию с логином и паролем.
 - **Настройки**: веб-интерфейс → Settings → MQTT или API
   (`mqtt/config/get`, `mqtt/config/set`, `mqtt/status`; device-support
@@ -1386,7 +1533,9 @@ openHAB, MQTT discovery Home Assistant, скрипты. `crates/hub-mqtt` —
   bad user name or password` (CONNACK 4), `the broker closed the
   connection after CONNECT (it may require a user name and password)`
   (закрыл без CONNACK); веб-интерфейс тогда показывает подсказку для
-  анонимного клиента.
+  анонимного клиента. Проверено на лабораторном S3 (main 21354727):
+  анонимное подключение к аддону Home Assistant показывает `connection
+  refused: not authorized`.
 - **Топики**: `<base>/<friendly_name>` (состояние JSON, ключи — имена
   exposes Zigbee2MQTT: `temperature`, `humidity`, `battery`, `voltage` (мВ),
   `state` `ON`/`OFF`, `brightness` 0–254, `color_temp` (майред), `color`,
@@ -1434,67 +1583,80 @@ openHAB, MQTT discovery Home Assistant, скрипты. `crates/hub-mqtt` —
 
 ## Обновление прошивок устройств (Zigbee OTA)
 
-Черновик (ветка `zigbee-ota-v2`, [docs/ota.md](docs/ota.md), API — раздел
-14.11 device-support): хаб — OTA-сервер (кластер 0x0019) своей сети и сам
-ничего не скачивает. Два источника образов: **потоковая отдача**:
-подключённый клиент — Home Assistant (предпочтительно), вкладка браузера
-(**Updates** в сборке без хранилища, «не закрывайте вкладку»), `hubctl
-ota-stream` — предлагает файл, который держит у себя, и отвечает на
-`ota/block_needed` сообщением `ota/block_data`; хаб держит окно 4 КиБ на
-поток (не больше 4 потоков с PSRAM, `Resources::ota_streams`), пока кусок
-в пути, отвечает устройству WAIT_FOR_DATA и аккуратно завершает передачу,
-если клиент пропал (устройство повторит позже). **Хранилище образов**
-(только образы 8 МБ, фича `ota-store`): загрузки (веб-интерфейс, Home
-Assistant, `hubctl ota-upload`; с докачкой, `replace` в begin, проверка по
-флешу: заголовок, подэлементы, SHA-256) пишутся в **неактивный слот
-приложения** (3 МиБ) — взаимоисключение с самообновлением хаба в обе
-стороны, образы теряются при обновлении хаба, при загрузке
-перепроверяются. **Zigbee OTA есть во всех образах** (фича `ota`, её
-включает `ota-store`): образы 4 МБ (после 0.5.0) раздают только
+[docs/ota.md](docs/ota.ru.md), API — раздел 14.11 device-support: хаб —
+OTA-сервер (кластер 0x0019) своей сети и сам ничего не скачивает. Два
+источника образов: **потоковая отдача**: подключённый клиент — Home
+Assistant (предпочтительно), вкладка браузера (**Updates** в сборке без
+хранилища, «не закрывайте вкладку»), `hubctl ota-stream` — предлагает
+файл, который держит у себя, и отвечает на `ota/block_needed` сообщением
+`ota/block_data`; хаб держит окно 4 КиБ на поток (не больше 4 потоков с
+PSRAM, `Resources::ota_streams`), пока кусок в пути, отвечает устройству
+WAIT_FOR_DATA и аккуратно завершает передачу, если клиент пропал
+(устройство повторит позже). **Хранилище образов** (фича `ota-store`: S3
+на 8 МБ, GW90-TI и ZBBridge-PR2 на 16 МБ, Dongle Max, Linux): загрузки
+(веб-интерфейс, Home Assistant, `hubctl ota-upload`; с докачкой, `replace`
+в begin, проверка по флешу: заголовок, подэлементы, SHA-256) пишутся в
+собственную область флеша (1 МиБ в `hubdata` на S3 с 8 МБ, 6 272 КиБ на
+таблицах 16 МБ, 1 МиБ в `files` на Dongle Max), переживают обновления хаба
+и перепроверяются при загрузке. **Zigbee OTA есть во всех образах** (фича
+`ota`, её включает `ota-store`): образы 4 МБ (после 0.5.0) раздают только
 потоковые образы; до 0.5.0 сервера в них не было (`ota/*` отвечал
 `unsupported`; сохранённый старым образом эндпоинт регистрируется заново
-при старте). Индекс Koenkk/zigbee-OTA
-скачивает Home Assistant (у веб-страницы поиска по индексу нет; бюджет
-страницы 36 КиБ gzip, модуля Updates — 3 КиБ). Для каждого устройства: политика `manual`
-(по умолчанию), `auto` (окно расписания) или `off` (никогда: `ota/start`
-отклоняется, идущая задача прерывается; решено);
-Image Notify (спящим — через очередь); блоки min(устройство, 48 Б,
-`max_asdu` NCP − 17); запросы страниц — по одному блоку за раз (не больше
-128, решено; в общей очереди темпа с другими устройствами); темп; не больше 2
-загрузок одновременно; отмена (прерванный или не одобренный Upgrade End
-получает ABORT, а не «ставь сейчас»); события прогресса; продолжение
-после перезапуска хаба. Home Assistant: сущность `update` на устройство
-(загрузка в хранилище или поток). Тесты на хосте: симулированный
-OTA-клиент за симулированным NCP, Home Assistant сквозняком с `hubctl
---sim --sim-ota`. Железо (octal-плата 4 МБ,
-лабораторная сборка этой ветки 6efb7ab с `ota`): C6 на zigbee-rs
+при старте). Индекс Koenkk/zigbee-OTA скачивает Home Assistant (у
+веб-страницы поиска по индексу нет; бюджет страницы 36 КиБ gzip, модуля
+Updates — 3 КиБ). Для каждого устройства: политика `manual` (по
+умолчанию), `auto` (окно расписания) или `off` (никогда: `ota/start`
+отклоняется, идущая задача прерывается; решено); Image Notify (спящим —
+через очередь); блоки min(устройство, 48 Б, `max_asdu` NCP − 17); запросы
+страниц — по одному блоку за раз (не больше 128, решено; в общей очереди
+темпа с другими устройствами); темп; не больше 2 загрузок одновременно;
+отмена (прерванный или не одобренный Upgrade End получает ABORT, а не
+«ставь сейчас»); события прогресса; продолжение после перезапуска хаба.
+Home Assistant: сущность `update` на устройство (загрузка в хранилище или
+поток). Тесты на хосте: симулированный OTA-клиент за симулированным NCP,
+Home Assistant сквозняком с `hubctl --sim --sim-ota`. Железо (octal-плата
+4 МБ, лабораторная сборка этой ветки 6efb7ab с `ota`): C6 на zigbee-rs
 обновлён потоком дважды, с уходом клиента и перезапуском хаба посреди
 загрузки, без паник, внутренняя куча ровная (результаты в
-[docs/ota.md](docs/ota.md#hardware-results)); ещё не на железе:
-хранилище на 8 МБ. Образ приложения
-относительно main (3c777d2, quad PSRAM, CI): 8 МБ
-(`mqtt,advanced,ota-store`) 2 933 504 Б, +131 232 Б, 93,3 % слота 3 МиБ;
-4 МБ (`mqtt`, без Zigbee OTA) 2 785 520 Б, +3 632 Б (общая обвязка во
-всех образах: кластеры приложения и их исходы, события сериализуются
-один раз), 92,4 % слота 2 944 КиБ;
-статическая RAM не растёт. Открыто: самообновление хаба должно
-брать блокировку слота. Устройства zigbee-rs
-объявляют код производителя OTA 0x6D6B (устройствам на старой прошивке —
-один переходный файл с 0x1234).
+[docs/ota.md](docs/ota.ru.md#результаты-на-оборудовании)); ещё не на
+железе: хранилище на 8 МБ. Образ приложения относительно main (3c777d2,
+quad PSRAM, CI): 8 МБ (`mqtt,advanced,ota-store`) 2 933 504 Б,
++131 232 Б, 93,3 % слота 3 МиБ; 4 МБ (`mqtt`, без Zigbee OTA)
+2 785 520 Б, +3 632 Б (общая обвязка во всех образах: кластеры приложения
+и их исходы, события сериализуются один раз), 92,4 % слота 2 944 КиБ;
+статическая RAM не растёт. Устройства zigbee-rs объявляют код
+производителя OTA 0x6D6B (устройствам на старой прошивке — один переходный
+файл с 0x1234).
 
 ## Обновление хаба и его радио
 
-Настройки › **Hub firmware** и **Zigbee radio firmware** в веб-интерфейсе
-или любой клиент API (device-support 14.12): сущности обновления Home
-Assistant, `hubctl`, скрипт. Хаб сам ничего не скачивает: клиент загружает
-файл релиза, хаб проверяет и записывает его.
+Настройки › **Firmware** и **Zigbee radio firmware** в веб-интерфейсе или
+любой клиент API (device-support 14.12): сущности обновления Home
+Assistant, `hubctl`, скрипт. *Check for update* читает релизы в браузере
+(зеркало на GitHub Pages); сам хаб ничего не скачивает.
 
-- **Хаб (S3)**: пока по USB (веб-прошивальщик); собственный `firmware/*`
-  появится с раскладкой safeboot. Загрузчик уже умеет **откат
-  приложения** (релизные образы после 0.4.4): образ, выбранный
-  обновлением, загружается на пробу и подтверждает себя через минуту
-  работы с доступным API.
-- **NCP на H2 (`ncp/update/*`, обе раскладки)**: файл приложения из релиза
+- **Хаб (S3): его updater** ([docs/safeboot.md](docs/safeboot.ru.md)).
+  Разметка safeboot держит небольшой updater в `factory` рядом с
+  единственным слотом приложения хаба. *Update* с файлом или *Install*
+  релиза: хаб перезагружается в updater (`firmware/safeboot`), который
+  принимает файл по тому же адресу или сам скачивает подписанный релиз,
+  проверяет его, записывает и загружает на пробу; страница следит за этим
+  и возвращается. Новый образ подтверждает себя через минуту работы с
+  доступным API; образ, который так и не подтвердился, возвращает updater,
+  и тот переустанавливает последний рабочий релиз. Сеть, устройства и
+  настройки сохраняются. Через curl: `firmware/safeboot {"for": "upload"}`,
+  затем
+  `curl --data-binary @app.bin -H "Authorization: Bearer $TOKEN" http://<hub>/upload`.
+  По USB: веб-прошивальщик или `tools/safeboot-upload.py` на USB-консоли
+  updater. Первая установка 0.5.0 — установка со стиранием (новая таблица
+  разделов).
+- **Lite-редакция (HMG-01 Plus, Zigbee Bridge Pro, AVATTO GW90-TI, eWeLink
+  ZB-GW03; её updater работал на экземпляре Bridge Pro)** обновляется так
+  же, через тот же updater, собранный для её классического ESP32 (по сборке
+  на плату) ([docs/lite-edition.md](docs/lite-edition.ru.md#обновления)):
+  Ethernet или Wi-Fi в updater, проба подтверждается, когда у интерфейса
+  есть адрес и приложение отвечает.
+- **NCP на H2 (`ncp/update/*`, обе разметки)**: файл приложения из релиза
   NCP zigbee-rs для этой платы (`zrhp-ncp-h2-br-<ver>-app.bin`; по желанию
   загрузчик, таблица разделов и otadata) хранится в RAM и проверяется
   (образ ESP32-H2; NCP zigbee-rs должен быть сборкой для платы Thread BR,
@@ -1511,6 +1673,23 @@ Assistant, `hubctl`, скрипт. Хаб сам ничего не скачив�
   Загрузка хаба сбрасывает и молчащий H2 (прошивка, прерванная потерей
   питания), после чего файл загружают и прошивают снова. Около полуминуты
   на приложение 740 КиБ.
+- **Радио EmberZNet через их Gecko bootloader** (MG24 в Dongle Max,
+  [docs/dongle-max.md](docs/dongle-max.ru.md); EFR32MG21 в ZB-GW03,
+  [docs/zb-gw03.md](docs/zb-gw03.ru.md)): загруженный GBL или **онлайн**
+  образ из закреплённого списка, вкомпилированного в хаб
+  (`hub_core::gecko::pinned`: EmberZNet 7.4.5 от SONOFF для Dongle Max;
+  7.4.5.0 от CoolKit для ZB-GW03 V1.4, 6.7.8 от Tasmota как образ для
+  восстановления V1.2): браузер скачивает его, а хаб принимает только с
+  закреплёнными размером и SHA-256. Сеть сначала сохраняется в бэкап и
+  остаётся.
+- **Радио TI через их ROM-загрузчик** (CC2652P/P7 lite-редакции,
+  [docs/lite-edition.md](docs/lite-edition.ru.md)): `.hex` от Koenkk или
+  `.bin` на весь флеш; отклоняется, если его CCFG называет другой пин
+  загрузчика.
+
+Карточка *Zigbee radio firmware* есть с момента старта хаба, в том числе
+пока радио не даёт хабу сессию (прошивка, которую бэкенд отклоняет, радио,
+оставшееся в загрузчике): тогда это путь наружу.
 
 ## Интеграция с Home Assistant
 

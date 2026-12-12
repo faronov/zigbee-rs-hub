@@ -1,3 +1,5 @@
+**English** | [Русский](README.ru.md)
+
 # Catalog signing keys
 
 `zdef-catalog-ed25519.pub.pem` is the public half of the Ed25519 key that signs

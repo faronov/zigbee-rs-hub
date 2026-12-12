@@ -1,3 +1,5 @@
+**English** | [Русский](README.ru.md)
+
 # Board registry
 
 This directory holds declarative definitions of the hardware the hub runs on ([RFC 0001](../docs/rfc/0001-declarative-board-definitions.md)). It is plain TOML, read on the host by the board compiler (`tools/boardc`). No firmware reads it at runtime.

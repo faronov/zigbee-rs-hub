@@ -1,3 +1,5 @@
+**English** | [Русский](hmg01-plus.ru.md)
+
 # HamGeek HMG-01 Plus: installing the lite edition
 
 **Status: experimental.** A first unit has run `zrh-lite-znp` 0.5.0
