@@ -79,7 +79,7 @@ in a vector that grows with the devices heard and never past the bound:
 |---|---|---|
 | With PSRAM (S3 8 MB / quad, Dongle Max, Linux) | 256 | 10 KiB (PSRAM) |
 | No PSRAM (SLZB-06, `docs/no-psram.md`) | 32 (its 24 devices and 8 it has not met) | 1.3 KiB internal |
-| Lite edition | 33 (its 25 devices and 8 more), ZNP 41 (33 and 8) | 1.2 KiB, ZNP 1.6 KiB |
+| Lite edition | 33 (its 25 devices and 8 more), ZNP and EZSP 41 (33 and 8) | 1.2 KiB, ZNP and EZSP 1.6 KiB |
 
 - Full: the least recently heard device makes room (`evicted` counts
   them).
@@ -174,7 +174,7 @@ module.
 `EVT_ROUTE_RECORD` (0x0185: `u16 src_nwk, [8] src_ieee (0 if unknown),
 u8 n, n×u16 relays`, Route Record order) comes from a zigbee-rs NCP that
 advertises capability bit 26 `ROUTE_RECORD_EVENTS` (zigbee-rs spec 7.2,
-zigbee-rs PR #58, on top of the concentrator PR #44). The hub opts in:
+zigbee-rs PR #58, on top of the concentrator PR #44; NCP 0.1.8 and newer). The hub opts in:
 `hub_ncp::driver::host_caps_for` sets `host_caps` bit5 when the NCP has
 bit 26 (an older NCP never gets the bit), and `hub_ncp::coord::convert`
 turns each event into `CoordEvent::RouteRecord`. The NCP sends one per

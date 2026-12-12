@@ -5,10 +5,10 @@ its devices again: the hub restores the network (its key, PAN, channel and
 frame counters) from the source's backup and takes the devices from the
 source's records, so they appear at once with their entities and names. The
 same radio or another radio, the same chip family or another
-(Z-Stack/EmberZNet/deCONZ/ZBOSS → the hub's EZSP or ZRHP backend): the
+(Z-Stack/EmberZNet/deCONZ/ZBOSS → the hub's EZSP, ZNP or ZRHP backend): the
 devices only ever see the same network.
 
-**Status:** host-tested on both simulated backends (ZRHP and EZSP) with
+**Status:** host-tested on the simulated backends (ZRHP, EZSP and ZNP) with
 Zigbee2MQTT and ZHA files. On hardware (main 21354727, the lab SONOFF Dongle
 Max): a Zigbee2MQTT-format import of the dongle's own network — preview
 `action: same`, apply `stored: true`, the names from `devices.yaml`
@@ -29,7 +29,7 @@ Contents: [What you need](#what-you-need) · [From Zigbee2MQTT](#from-zigbee2mqt
 
 - A hub with an **API token** (the import restores network keys; a hub
   without a token refuses, `unauthorized`) and a backend with network
-  restore (`restore` in `hub/info` `maintenance`: ZRHP and EZSP both).
+  restore (`restore` in `hub/info` `maintenance`: ZRHP, EZSP and ZNP).
 - The source's **network backup** with its network key (`coordinator_backup.json`
   of Z2M, the newest backup in ZHA's `zigbee.db` or ZHA's *Download
   backup*). An import without the network part is refused

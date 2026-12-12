@@ -8,10 +8,12 @@ as Zigbee2MQTT does with `serial.port: tcp://host:6638` and ZHA with
 (`--radio tcp://…`, ZRHP, EZSP and Z-Stack; set in its configuration, not
 with `hub/radio/set`: `docs/linux.md`).
 
-The case it was made for: old ESP32 Zigbee gateways whose ESP32 is too
-small for the hub (4 MB of flash, no PSRAM), such as the HMG-01 Plus
-(CC2652P) or the Tuya ZB-GW03 (EFR32MG21). Their ESP32 keeps running its
-bridge firmware; the hub runs on a supported board and uses their radio.
+The case it was made for: old ESP32 Zigbee gateways such as the HMG-01
+Plus (CC2652P) or the eWeLink ZB-GW03 (EFR32MG21), whose ESP32 keeps
+running its bridge firmware while the hub runs on a supported board and
+uses their radio. Many of them can now run the hub themselves instead
+(the lite edition, [lite-edition.md](lite-edition.md)); a remote radio
+remains the way to keep a gateway's own firmware.
 
 ## What works
 
@@ -19,7 +21,7 @@ bridge firmware; the hub runs on a supported board and uses their radio.
 |---|---|---|
 | zigbee-rs NCP (ZRHP) | `zrhp` | the Thread BR and Dongle Max images (feature `remote-radio`, below); not the SLZB-06's |
 | EmberZNet NCP (EZSP, ASH) | `ezsp` | the Dongle Max image (`zrh-donglem`); not the Thread BR images (below) |
-| Z-Stack ZNP (CC2652P/P7, CC1352P: SLZB-06/-06P7, UZG-01, HMG-01 Plus, XZG with Z-Stack firmware) | `znp` | **experimental**: the Linux daemon and `hubctl`; the ESP images only with the build feature `znp` (in no image yet: the ZNP backend, `docs/znp-backend.md`) |
+| Z-Stack ZNP (CC2652P/P7, CC1352P: SLZB-06/-06P7, UZG-01, HMG-01 Plus, XZG with Z-Stack firmware) | `znp` | **experimental**: the Linux daemon and `hubctl`; no ESP image runs a Z-Stack radio over TCP (the lite edition's ZNP images drive their own board's radio only; the ZNP backend, `docs/znp-backend.md`) |
 
 The bridges: anything that passes the radio's UART bytes through one TCP
 port unchanged.
@@ -216,7 +218,7 @@ commands, or disturb the hub's session. So:
   offers (XZG/ZigStar's web page, a USB cable).
 - **No hardware reset** (above) and no change of the bridge's UART rate.
 - **Z-Stack (ZNP)** radios: the Linux daemon and `hubctl`; no ESP image
-  has the ZNP backend yet (`zrh-donglem --features znp` builds it with
+  runs one over TCP (`zrh-donglem --features znp` builds it with
   the remote radio: a Z-Stack radio over TCP adds 11.7 KB to that build;
   `docs/znp-backend.md`, "In the firmware").
   As on a serial port: Z-Stack 3.x.0 only, no Green Power, experimental.
@@ -224,8 +226,8 @@ commands, or disturb the hub's session. So:
   them exists (`firmware/hub` feature `ezsp`, built by CI) but is in no
   image: it adds about 190 KB, and the 8 MB image with it measured
   3,196,064 B, 50 KiB more than its 3 MiB slot (the 4 MB image has less
-  room still). Use the Dongle Max for an EmberZNet radio such as the
-  ZB-GW03's.
+  room still). Use the Dongle Max or the Linux daemon for a remote
+  EmberZNet radio.
 - One remote radio per hub, one hub per bridge.
 - **Cost** (CI app images, with and without the build feature
   `remote-radio`): about 42 KB of the Thread BR images (112 KiB still

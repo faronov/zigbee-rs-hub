@@ -29,7 +29,7 @@ PSRAM that finds none still does not start the application.
 | Joining (`join_min_free`) | always | only with 56 KiB of internal RAM free | a 40 KiB margin plus one more device; checked when joining opens and at every device added while it is open (it then closes) |
 | Diagnostics frames (`diag_frames`, `diag_frames_bytes`) | 50 per device | 8 per device, 3 KiB for all (the lite edition: 2 KiB) | 12 B each plus the payload; over the budget the device holding the most loses its oldest |
 | Network map kept for every client | ≤ 96 KiB | none | the requester gets its map; `network/topology` with `refresh: false` answers `null` |
-| Passive network map (`passive_paths`) | 256 devices | 32 devices (the device limit and 8; the lite edition 28, ZNP 41) | 40 B each, RAM only ([network-map.md](network-map.md)) |
+| Passive network map (`passive_paths`) | 256 devices | 32 devices (the device limit and 8; the lite edition 33, ZNP and EZSP 41) | 40 B each, RAM only ([network-map.md](network-map.md)) |
 | Network health (`health_devices`, `health_hours`) | 256 devices, 24 h | 32 devices (as the map), 6 h | 440 / 152 B each, RAM only ([network-health.md](network-health.md)) |
 | HTTP sockets | 7, LRU purge | 3, no purge | one browser, one integration, one short request |
 | WebSocket queue per client / all | 128 / 384 KiB | 16 / 32 KiB | |
@@ -100,9 +100,11 @@ pins from SMLIGHT's open ESP32 firmware (smlight-dev/slzb-06-firmware
 | Button | GPIO35, active low, no internal pull-up |
 | LEDs | GPIO12 (the MTDI strap) and GPIO14: not driven |
 
-Backend: EZSP for SLZB-06M (EFR32MG21, EmberZNet ≥ 7.4) and SLZB-06Mg24;
-the TI models (SLZB-06, -06p7) need the ZNP backend (in progress). The
-NCP update path (Gecko bootloader through GPIO32/33) is unverified.
+Backend: EZSP for SLZB-06M (EFR32MG21, EmberZNet 6.7 or newer: EZSP 8+)
+and SLZB-06Mg24; the TI models (SLZB-06, -06p7) need the ZNP backend,
+which `zrh-slzb06` does not include (it runs ZRHP and EZSP;
+[znp-backend.md](znp-backend.md)). The NCP update path (Gecko bootloader
+through GPIO32/33) is unverified.
 
 Flash layout (`firmware/slzb06/partitions.csv`, written over USB with the
 bootloader; CI builds `zrh-slzb06-full.bin` for 0x0):
@@ -202,7 +204,8 @@ holds its record unchanged (compared by length and hash, no read); when
 it needs it again it reads the record (one flash read of ~150–400 B and
 its decoding; nothing is kept on the heap beyond the decoded knowledge).
 Only the images without PSRAM are built with this (cargo feature
-`cold-data` of hub-app and hub-devices: `zrh-lite`, `zrh-lite-znp`,
+`cold-data` of hub-app and hub-devices: the lite edition's images
+(`zrh-lite`, `zrh-lite-znp`, `zrh-zbbp`, `zrh-gw90`, `zrh-gw03`) and
 `zrh-slzb06`; about 18 KB of code). The images with PSRAM (the S3 hubs,
 the Dongle Max) and the Linux hub are built without it: every device's
 knowledge stays in RAM and none of that code is in them (they stay

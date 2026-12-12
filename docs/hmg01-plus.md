@@ -88,8 +88,9 @@ ignores them for that boot.
 - The USB-C cable; the CH340C's port (`/dev/ttyUSB0` on Linux,
   `/dev/cu.usbserial-*` or `/dev/cu.wchusbserial*` on macOS, `COMx` on
   Windows).
-- The hub's files from the release (the web flasher lists them without
-  an install button) or a CI run (artifact `lite-firmware`, the same
+- The hub's files from the release (the web flasher's HMG-01 Plus
+  entries install the full image, step 3; or the release assets) or a CI
+  run (artifact `lite-firmware`, the same
   names): `<image>-<version>-full.bin`, the whole 4 MB flash image
   (bootloader, partition table, otadata, the updater and the hub; written
   at 0x0), or its parts: `zrh-lite-<version>-bootloader.bin` (0x1000),
@@ -256,7 +257,7 @@ PORT`, PuTTY) and press reset (or replug). Expect lines like:
 
 ```text
 zrh-gateway 0.2.0 on HamGeek HMG-01 Plus (untested), reset: power-on
-app zrh-lite-<version> (ESP-IDF v5.5.1), chip model 1 package … rev v3.1, 2 cores, …   (zrh-lite-znp-<version>)
+app zrh-lite-<version> (ESP-IDF v5.5.6), chip model 1 package … rev v3.1, 2 cores, …   (zrh-lite-znp-<version>)
 memory mode no-psram (0 KiB PSRAM; the board has 0 KiB)
 flash 4096 KiB, table Ok(Lite), running app @0x0F0000, boot app @0x0F0000
 hubdata (256 KiB): …
