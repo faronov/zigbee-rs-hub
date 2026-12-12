@@ -40,9 +40,10 @@ pub const MAX_VERIFIED_VERSION: u8 = 18;
 /// Versions whose layouts were checked against the SDK sources.
 pub const VERIFIED_VERSIONS: &[u8] = &[8, 9, 10, 11, 12, 13, 14, 16, 17, 18];
 /// Versions a hub session ran on a real NCP (EZSP 13: SONOFF's EmberZNet
-/// 7.4.5 on the Dongle Max). The others are supported from the SDK
-/// sources and the simulator only; a session logs that.
-pub const HARDWARE_VERIFIED_VERSIONS: &[u8] = &[13];
+/// 7.4.5 on the Dongle Max; EZSP 9: EmberZNet 7.1.1 on a Home Assistant
+/// Connect ZBT-1). The others are supported from the SDK sources and the
+/// simulator only; a session logs that.
+pub const HARDWARE_VERIFIED_VERSIONS: &[u8] = &[9, 13];
 /// Stack type reported by the version command for EmberZNet PRO (UG100
 /// successor §2 "EZSP Protocol Version": stack type 2, mesh).
 pub const STACK_TYPE_MESH: u8 = 2;
