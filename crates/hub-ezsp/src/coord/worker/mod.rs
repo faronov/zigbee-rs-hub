@@ -76,11 +76,17 @@ const POLL_EVENT_MIN_MS: u32 = 1000;
 /// burst (a retried Data Request, the polls that fetch frames after Frame
 /// Pending): it does not count as the child's poll interval.
 const POLL_BURST_MS: u32 = 100;
-/// Children whose polls are tracked (the coordinator's children asked for,
-/// `MAX_END_DEVICE_CHILDREN`); grown as children poll, at most this many
-/// (no allocation per poll); with more, the one that polled least recently
-/// is forgotten (its next poll only measures its interval again).
-const POLL_SLOTS: usize = 32;
+/// Children whose polls are tracked at most: as many as the NCP's child
+/// table holds (`MAX_END_DEVICE_CHILDREN` read back at the session start,
+/// [`Worker::poll_slots`]), up to this (12 B each: 768 B). Only the NCP's
+/// own children send `pollHandler`, so a table that holds them all keeps
+/// every child's interval; with fewer slots than children polling, the one
+/// that polled least recently would be forgotten and its next poll would
+/// only measure again (with many, none would be reported).
+const POLL_SLOTS_MAX: usize = 64;
+/// Tracked children when the NCP did not report its child table (the hub
+/// asks for 32, `DEFAULT_CONFIG`).
+const POLL_SLOTS_DEFAULT: u16 = 32;
 
 /// A child's polls ([`POLL_REPORT_DELAY_MS`], [`POLL_EVENT_MIN_MS`],
 /// [`POLL_BURST_MS`]). Times in ms, wrapping: only compared over spans far
@@ -1273,7 +1279,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 at: now.wrapping_sub(POLL_EVENT_MIN_MS),
                 pending: false,
             };
-            if self.polls.len() < POLL_SLOTS {
+            if self.polls.len() < self.poll_slots() {
                 self.polls.push(slot);
             } else if let Some(j) = (0..self.polls.len())
                 .filter(|j| !self.polls[*j].pending)
@@ -1300,6 +1306,14 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         }
         self.polls[i].at = now.wrapping_add(POLL_REPORT_DELAY_MS);
         self.polls[i].pending = true;
+    }
+
+    /// Children whose polls are tracked ([`POLL_SLOTS_MAX`]).
+    fn poll_slots(&self) -> usize {
+        let table = self
+            .cfg(ConfigId::MAX_END_DEVICE_CHILDREN)
+            .unwrap_or(POLL_SLOTS_DEFAULT);
+        usize::from(table).clamp(1, POLL_SLOTS_MAX)
     }
 
     /// Reports the polls whose [`POLL_REPORT_DELAY_MS`] passed.

@@ -803,9 +803,12 @@ four times a second. It is reported **only for a child whose polls come
 within the hold**: its previous poll came at most the hold plus the 2 s
 less a second before (31 s with a 30 s hold; polls under 100 ms apart, a
 retried Data Request or the polls that fetch pending frames, count as one).
-A child's first poll only measures. Up to 32 children are tracked (as
-many as the coordinator's children; no allocation per poll; with more,
-the one that polled least recently is forgotten and measured again).
+A child's first poll only measures. As many children are tracked as the
+stick's child table holds (`MAX_END_DEVICE_CHILDREN` as read back, 32 if
+it does not say), up to 64 (12 B each, 768 B at most, grown as children
+poll; no allocation per poll): only the stick's own children send
+`pollHandler`, so every one keeps its interval. Were more to poll, the one
+that polled least recently would be forgotten and measured again.
 
 `pollHandler` comes after the NCP answered the poll, so what the engine
 sends then waits in the NCP for the child's next poll, at most
