@@ -56,16 +56,42 @@ const STORED_CHILDREN_MAX: u32 = 64;
 const EXPIRED_GRACE_MS: u64 = 300_000;
 /// Slots the queue keeps once drained.
 const QUEUE_KEEP: usize = 64;
-/// A child's polls ([`CoordEvent::ChildPoll`]) are reported at most once
-/// in this time: a child in fast poll (EmberZNet sends `pollHandler` for
-/// every poll, four a second at 250 ms) must not flood the event queue.
-/// The hub keeps a polling device awake for 5 s, so a coalesced poll
-/// delays nothing it waits for.
+/// A child's poll without a frame for it is reported
+/// ([`CoordEvent::ChildPoll`]) this long after it came. `pollHandler`
+/// comes after the NCP answered the poll, so what the hub sends then waits
+/// in the NCP for the child's next poll, held for at most
+/// `INDIRECT_TRANSMISSION_TIMEOUT` (30 s, EmberZNet's longest) from the
+/// send: sent at the poll, it misses a next poll 30 s later (on hardware,
+/// EmberZNet 7.1.1 and a device polling every 30.00–30.01 s: the hold
+/// ended before it, an APS retry delivered it a poll later). Sent this
+/// much later, the hold covers a next poll up to about 32 s after.
+const POLL_REPORT_DELAY_MS: u32 = 2000;
+/// A child's polls are reported at most once in this time after a report:
+/// a child in fast poll (EmberZNet sends `pollHandler` for every poll, four
+/// a second at 250 ms) must not flood the event queue. The hub keeps a
+/// polling device awake for 5 s, so a coalesced poll delays nothing it
+/// waits for.
 const POLL_EVENT_MIN_MS: u32 = 1000;
-/// Children whose last reported poll is remembered for
-/// [`POLL_EVENT_MIN_MS`] (fixed: no allocation per child); with more
-/// polling at once, the oldest is forgotten (its next poll is reported).
+/// Children whose poll is due or was last reported (fixed: no allocation
+/// per child); with more polling at once, the oldest report is forgotten
+/// (its next poll is reported).
 const POLL_SLOTS: usize = 8;
+
+/// A child's poll report ([`POLL_REPORT_DELAY_MS`], [`POLL_EVENT_MIN_MS`]).
+#[derive(Debug, Clone, Copy)]
+struct PollSlot {
+    nwk: u16,
+    /// Due (pending) or reported (ms, wrapping: only compared over short
+    /// spans).
+    at: u32,
+    pending: bool,
+}
+
+const NO_POLL: PollSlot = PollSlot {
+    nwk: 0xFFFF,
+    at: 0,
+    pending: false,
+};
 /// Added to `confirm_timeout` for a request to a sleepy device: up to four
 /// APS tries, each held for the child's poll for
 /// [`INDIRECT_TIMEOUT_MS`](crate::coord::INDIRECT_TIMEOUT_MS) (the first is
@@ -522,9 +548,8 @@ struct Worker<T: Transport, C: Clock> {
     zdo: Vec<ZdoWait>,
     nwk_cache: VecDeque<(u64, u16)>,
     zdo_tsn: u8,
-    /// The children's last reported polls: (short address, ms; wrapping:
-    /// only compared over [`POLL_EVENT_MIN_MS`]).
-    polls: [(u16, u32); POLL_SLOTS],
+    /// The children's polls due or last reported.
+    polls: [PollSlot; POLL_SLOTS],
     /// The NCP refused `POLL_HANDLER_CALLBACK` (logged once).
     poll_policy_refused: bool,
     out: VecDeque<CoordEvent>,
@@ -670,7 +695,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             zdo: Vec::new(),
             nwk_cache: VecDeque::new(),
             zdo_tsn: 0,
-            polls: [(0xFFFF, 0); POLL_SLOTS],
+            polls: [NO_POLL; POLL_SLOTS],
             poll_policy_refused: false,
             out: VecDeque::new(),
             tx_power,
@@ -724,6 +749,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             if self.rx.is_empty() {
                 self.expire();
             }
+            self.due_polls();
             if self.refresh_pending {
                 self.refresh_network();
                 continue;
@@ -1215,27 +1241,59 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     }
 
     /// `pollHandler` → [`CoordEvent::ChildPoll`], a hint as ZRHP's
-    /// `EVT_CHILD_POLL`: the IEEE when the address cache names one device
-    /// for the short address; `frame_pending` from `transmitExpected`
-    /// (EZSP 8–10 do not say: false, the hub sends what waits). A poll
-    /// without a frame for the child is reported at most once per child in
-    /// [`POLL_EVENT_MIN_MS`]; one with a frame always (at most one per
-    /// frame), and it does not count against the next (the hub sends what
-    /// waits at the poll after).
+    /// `EVT_CHILD_POLL`: `frame_pending` from `transmitExpected` (EZSP
+    /// 8–10 do not say: false, the hub sends what waits). A poll with a
+    /// frame for the child is reported at once (the hub sends nothing
+    /// then); one without [`POLL_REPORT_DELAY_MS`] later
+    /// ([`Self::due_polls`]), and at most once per child in
+    /// [`POLL_EVENT_MIN_MS`] after a report.
     fn on_poll(&mut self, nwk: u16, transmit_expected: Option<bool>) {
-        let now = self.now() as u32;
-        let frame_pending = transmit_expected.unwrap_or(false);
-        if !frame_pending {
-            let age = |t: u32| now.wrapping_sub(t);
-            let slot = match self.polls.iter().position(|(n, _)| *n == nwk) {
-                Some(i) if age(self.polls[i].1) < POLL_EVENT_MIN_MS => return,
-                Some(i) => i,
-                None => (0..POLL_SLOTS)
-                    .max_by_key(|i| age(self.polls[*i].1))
-                    .unwrap_or(0),
-            };
-            self.polls[slot] = (nwk, now);
+        if transmit_expected == Some(true) {
+            self.emit_poll(nwk, true);
+            return;
         }
+        let now = self.now() as u32;
+        let age = |t: u32| now.wrapping_sub(t);
+        let slot = match self.polls.iter().position(|p| p.nwk == nwk) {
+            Some(i) if self.polls[i].pending => return,
+            Some(i) if age(self.polls[i].at) < POLL_EVENT_MIN_MS => return,
+            Some(i) => i,
+            None => match (0..POLL_SLOTS)
+                .filter(|i| !self.polls[*i].pending)
+                .max_by_key(|i| age(self.polls[*i].at))
+            {
+                Some(i) => i,
+                // Every slot waits: reported now.
+                None => return self.emit_poll(nwk, false),
+            },
+        };
+        self.polls[slot] = PollSlot {
+            nwk,
+            at: now.wrapping_add(POLL_REPORT_DELAY_MS),
+            pending: true,
+        };
+    }
+
+    /// Reports the polls whose [`POLL_REPORT_DELAY_MS`] passed.
+    fn due_polls(&mut self) {
+        let now = self.now() as u32;
+        for i in 0..POLL_SLOTS {
+            let p = self.polls[i];
+            // Due: `at` is not ahead of now (wrapping).
+            if p.pending && now.wrapping_sub(p.at) < u32::MAX / 2 {
+                self.polls[i] = PollSlot {
+                    at: now,
+                    pending: false,
+                    ..p
+                };
+                self.emit_poll(p.nwk, false);
+            }
+        }
+    }
+
+    /// The IEEE when the address cache names one device for the short
+    /// address (else the hub finds the device by it).
+    fn emit_poll(&mut self, nwk: u16, frame_pending: bool) {
         let mut known = self.nwk_cache.iter().filter(|(_, n)| *n == nwk);
         let ieee = match (known.next(), known.next()) {
             (Some((i, _)), None) => Some(*i),

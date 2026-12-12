@@ -371,7 +371,8 @@ fn polls(log: &[CoordEvent]) -> Vec<(Option<u64>, u16, bool)> {
 /// `POLL_HANDLER_POLICY` = `POLL_HANDLER_CALLBACK` and the longest
 /// indirect hold (30 s); a sleepy child's poll becomes `ChildPoll` (its
 /// IEEE once the backend knows it, `frame_pending` from `transmitExpected`
-/// from EZSP 11), at most one per second for polls without a frame; a
+/// from EZSP 11): without a frame for the child 2 s after the poll, polls
+/// meanwhile and in the second after coalesced; with one at once. A
 /// unicast to the child waits in the NCP until it polls and is delivered
 /// then.
 #[test]
@@ -387,8 +388,14 @@ fn a_sleepy_child_s_polls_are_reported_and_release_its_frames_in_every_version()
             );
         });
         // Known by its short address only: the IEEE is the hub's to find.
-        rig.sim.ncp(|n| n.child_poll(SLEEPY_NWK));
+        // Reported 2 s (virtual) after the poll.
+        let t0 = rig.sim.ncp(|n| {
+            n.child_poll(SLEEPY_NWK);
+            n.now()
+        });
         rig.until("a poll", |l| !polls(l).is_empty());
+        let late = rig.sim.ncp(|n| n.now()) - t0;
+        assert!(late >= 2000, "EZSP {v}: reported {late} ms after the poll");
         assert_eq!(polls(&rig.log), [(None, SLEEPY_NWK, false)], "EZSP {v}");
         rig.inject(|_| Callback::ChildJoin {
             index: 0,
@@ -397,16 +404,16 @@ fn a_sleepy_child_s_polls_are_reported_and_release_its_frames_in_every_version()
             child_eui64: Eui64::from_u64(SLEEPY),
             child_type: NodeType::SLEEPY_END_DEVICE,
         });
-        // Polls within a second: one report (the clock runs 10x).
+        // Polls while one waits to be reported: one report (the clock
+        // runs 10x).
         thread::sleep(Duration::from_millis(150));
         rig.sim.ncp(|n| {
             n.child_poll(SLEEPY_NWK);
             n.child_poll(SLEEPY_NWK);
         });
-        rig.inject(|n| incoming(n, SLEEPY_NWK, 0x0104, 6, &[0xEE]));
-        rig.until("the frame after the polls", |l| {
-            l.iter().any(|e| matches!(e, CoordEvent::Indication(_)))
-        });
+        rig.until("the second report", |l| polls(l).len() == 2);
+        thread::sleep(Duration::from_millis(400));
+        rig.drain();
         assert_eq!(
             polls(&rig.log)[1..],
             [(Some(SLEEPY), SLEEPY_NWK, false)],

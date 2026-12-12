@@ -795,15 +795,15 @@ It becomes `ChildPoll { nwk: childId, ieee, frame_pending:
 transmitExpected }`, a hint as ZRHP's `EVT_CHILD_POLL`: `ieee` when the
 backend's address cache knows the child (from its join or a frame; else
 the engine finds the device by its short address), `frame_pending` false
-on EZSP 8–10. With `frame_pending` the NCP is delivering a frame already
-and the engine sends nothing; else it sends what waits. A child in fast
-poll polls four times a second: a poll without a frame for it is
-reported at most once a second per child (8 children remembered; no
-allocation per poll); a poll with a frame always.
+on EZSP 8–10. With `frame_pending` the NCP is delivering a frame already:
+reported at once, and the engine sends nothing. A poll without a frame
+for the child is reported **2 s after it came**, and polls meanwhile and
+in the second after a report are coalesced: a child in fast poll polls
+four times a second (8 children tracked; no allocation per poll).
 
-The poll is reported after the NCP answered it, so what the engine sends
-then waits in the NCP for the child's next poll, at most
-`INDIRECT_TRANSMISSION_TIMEOUT`. The hub asks for 30 000 ms, EmberZNet's
+`pollHandler` comes after the NCP answered the poll, so what the engine
+sends then waits in the NCP for the child's next poll, at most
+`INDIRECT_TRANSMISSION_TIMEOUT` from the send. The hub asks for 30 000 ms, EmberZNet's
 maximum (`EMBER_MAX_INDIRECT_TRANSMISSION_TIMEOUT`, "larger values will
 cause rollover confusion"; the ZigBee PRO default 7680 ms is shorter than
 a typical long poll; an NCP that refuses 30 000 keeps the longest of the
@@ -818,12 +818,25 @@ is therefore `confirm_timeout` plus three holds (60 + 90 s): the
 would end `Unknown` and could send it twice). The engine's own response
 timeout does not run while the request is in flight.
 
-What this means for a device: one that polls at most every 30 s gets a
-queued command at the poll after the one that released it; one that
-polls less often may still get it from an APS retry's hold (not
-modelled by the simulator, not checked on hardware); a frame not
-delivered goes back to the device's queue for its next wake-up, up to
-the engine's tries.
+Why the 2 s: on hardware (EmberZNet 7.1.1, EZSP 9, and a zigbee-rs sleepy
+end device whose long poll came every 30.00–30.01 s), an Identify released
+right at a poll was not pending at the next poll (the hold had ended just
+before it) and went one poll later, 60 s after the release, from
+EmberZNet's APS retry (the hub sent it once; the NCP counted one MAC
+failure and one APS success). Released 2 s after the poll, the hold
+covers a next poll up to about 32 s later: with the delay, the same device
+got an Identify queued while it slept at the poll after the releasing one
+(sniffer: Frame Pending set, the Identify ahead of the APS ACKs of reports
+the device sent just before that poll, so it was held already).
+
+What this means for a device: one that long-polls at most every ~32 s
+gets a command queued while it sleeps at the poll after the one that
+released it. A release by a frame from the device (a report) is not
+delayed: right after its report the device polls, so its next poll may
+come just after the hold, and the command goes a poll later from the APS
+retry. One that polls less often may still get it from an APS retry's
+hold; a frame not delivered goes back to the device's queue for its next
+wake-up, up to the engine's tries.
 
 ## Not verified, known gaps
 
@@ -846,9 +859,10 @@ the engine's tries.
   ("Sleepy devices"); `setExtendedTimeout` is not sent (EmberZNet extends
   the retries for its own sleepy children by itself, not for another
   router's).
-- `pollHandler`: whether a real NCP sends it for every poll and how its
-  APS retries to a sleepy child are spaced are from the SDK sources and
-  documentation, not yet checked on hardware.
+- `pollHandler` and the 30 s hold ran on one EmberZNet 7.1.1 (EZSP 9)
+  stick only ("Sleepy devices"); EZSP 11+ (`transmitExpected`) and the
+  spacing of APS retries to a sleepy child beyond the one observed are
+  from the SDK sources.
 - Beacons of an active scan carry no sender address (0xFFFF).
 - Child table entries have no time since the last poll (0).
 - Backup and restore (an export and a same-network restore ran on the

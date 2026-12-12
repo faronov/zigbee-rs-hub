@@ -1108,7 +1108,12 @@ fn a_sleepy_devices_poll_sends_its_queued_identify() {
         if kind == Kind::Ezsp {
             // Released by the poll; the stick holds it for the next one.
             let sim = rig.ezsp.clone().unwrap();
-            wait("held by the stick", || sim.ncp(|n| n.indirect() == 1));
+            let to_sensor = |c: &Command| {
+                matches!(c, Command::SendUnicast { index_or_destination, aps, .. } if *index_or_destination == SENSOR_NWK && aps.cluster_id == 0x0003)
+            };
+            wait("held by the stick", || {
+                sim.ncp(|n| n.sent().iter().any(|m| to_sensor(&m.command)) && !n.delivered().iter().any(|m| to_sensor(&m.command)))
+            });
             assert!(!answered.lock().unwrap().iter().any(identify), "not on the air before the next poll");
             rig.link.poll(SENSOR_NWK, SENSOR);
         }
