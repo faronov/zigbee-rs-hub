@@ -1174,6 +1174,46 @@ fn legacy_frames_match_the_sdk_byte_order() {
     }
 }
 
+/// `pollHandler` (0x0044): the child ID only in EZSP 8–10 (Gecko SDK
+/// 4.0.2 – 4.2.1 `command-functions.h`), then `transmitExpected` (4.2.2,
+/// EZSP 11, through Simplicity SDK 2025.6.3, EZSP 18).
+#[test]
+fn poll_handler_layouts_match_the_sdk_byte_order() {
+    for n in VERIFIED {
+        let ver = v(n);
+        let (bytes, transmit_expected) = if n >= 11 {
+            (hex("21 4F 01"), Some(true))
+        } else {
+            (hex("21 4F"), None)
+        };
+        let cb = Callback::Poll {
+            child_id: 0x4F21,
+            transmit_expected,
+        };
+        assert_eq!(cb.frame_id(), 0x0044);
+        assert_eq!(
+            Callback::decode(id::POLL_HANDLER, ver, &bytes),
+            Ok(cb.clone()),
+            "EZSP {n}"
+        );
+        assert_eq!(cb.encode_params(ver).unwrap(), bytes, "EZSP {n}");
+        // A layout of the other kind is not encoded.
+        let other = Callback::Poll {
+            child_id: 0x4F21,
+            transmit_expected: if n >= 11 { None } else { Some(false) },
+        };
+        assert!(other.encode_params(ver).is_err(), "EZSP {n}");
+    }
+    assert_eq!(
+        Callback::decode(id::POLL_HANDLER, v(13), &hex("21 4F 00")),
+        Ok(Callback::Poll {
+            child_id: 0x4F21,
+            transmit_expected: Some(false)
+        })
+    );
+    assert!(Callback::decode(id::POLL_HANDLER, v(13), &hex("21 4F")).is_err());
+}
+
 #[test]
 fn encode_and_decode_errors() {
     let unicast = Command::SendUnicast {

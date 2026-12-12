@@ -62,7 +62,9 @@
 //! `Refused(Busy)`); `messageSentHandler` is the terminal: `Delivered`
 //! only for a unicast that asked for an APS ACK, `Sent` otherwise,
 //! `NotDelivered` on failure. A request whose `messageSentHandler` does not
-//! come in time ([`EzspOptions::confirm_timeout`]) ends `Unknown(Timeout)`;
+//! come in time ([`EzspOptions::confirm_timeout`]; three indirect holds
+//! more for a request with `extended_timeout`, a sleepy device's) ends
+//! `Unknown(Timeout)`;
 //! its tag stays reserved for the late callback. Acknowledged unicasts in
 //! flight are limited to the NCP's `APS_UNICAST_MESSAGE_COUNT`
 //! ([`Capabilities::max_in_flight`]); more wait in the queue, in order.
@@ -165,9 +167,16 @@ pub const DEFAULT_CONFIG: &[(ConfigId, u16)] = &[
         ConfigId::APPLICATION_ZDO_FLAGS,
         zdo_flags::APP_RECEIVES_SUPPORTED_ZDO_REQUESTS,
     ),
-    // Spec defaults for sleepy children: 7.68 s indirect hold, 2^8 min
-    // poll timeout for end devices that do not negotiate one.
-    (ConfigId::INDIRECT_TRANSMISSION_TIMEOUT, 7680),
+    // Sleepy children: the NCP holds a frame for a child until its next
+    // poll for at most this long. The hub sends what waits for a child when
+    // it polls (`pollHandler`), so the frame waits for the poll after:
+    // the most EmberZNet takes (`EMBER_MAX_INDIRECT_TRANSMISSION_TIMEOUT`
+    // 30000 ms, "larger values will cause rollover confusion": Gecko SDK
+    // 4.0.2 – 4.4.6 `ember-configuration-defaults.h`, Simplicity SDK
+    // 2025.6.3 `sl_zigbee_configuration_defaults.h`; the ZigBee PRO
+    // profile's default is 7680), fitted down when refused. 2^8 min poll
+    // timeout for end devices that do not negotiate one.
+    (ConfigId::INDIRECT_TRANSMISSION_TIMEOUT, INDIRECT_TIMEOUT_MS),
     (ConfigId::END_DEVICE_POLL_TIMEOUT, 8),
     (ConfigId::MAX_HOPS, 30),
     (ConfigId::TRANSIENT_KEY_TIMEOUT_S, 300),
@@ -185,6 +194,9 @@ pub const DEFAULT_CONFIG: &[(ConfigId, u16)] = &[
     // records); the host keeps none.
     (ConfigId::SOURCE_ROUTE_TABLE_SIZE, 200),
 ];
+
+/// `INDIRECT_TRANSMISSION_TIMEOUT` asked for ([`DEFAULT_CONFIG`]), ms.
+pub const INDIRECT_TIMEOUT_MS: u16 = 30_000;
 
 /// Policies set at the start of every session (`setPolicy`). The trust
 /// center policy is the closed one: joins are allowed only while joining
@@ -214,6 +226,14 @@ pub const DEFAULT_POLICIES: &[(PolicyId, u8)] = &[
     (
         PolicyId::MESSAGE_CONTENTS_IN_CALLBACK_POLICY,
         DecisionId::MESSAGE_TAG_ONLY_IN_CALLBACK.0,
+    ),
+    // A child's poll reaches the host (`pollHandler`): what the hub queued
+    // for a sleepy device goes out when it polls (`CoordEvent::ChildPoll`).
+    // Same IDs in EZSP 8–18 (`ezsp-enum.h`, Gecko SDK 4.0.2 – 4.4.6,
+    // Simplicity SDK 2024.6.0 – 2025.6.3); the default is IGNORE.
+    (
+        PolicyId::POLL_HANDLER_POLICY,
+        DecisionId::POLL_HANDLER_CALLBACK.0,
     ),
 ];
 
@@ -254,7 +274,8 @@ impl std::fmt::Display for SessionTimes {
 }
 
 /// A configuration value the NCP took less of than asked
-/// ([`EzspOptions::config`]).
+/// ([`EzspOptions::config`]): a capacity its memory does not hold, or
+/// an `INDIRECT_TRANSMISSION_TIMEOUT` it refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Fitted {
     pub id: ConfigId,
@@ -276,7 +297,7 @@ pub struct LinkReport {
     pub up: bool,
     /// The last announced session's start.
     pub start: Option<SessionTimes>,
-    /// Configuration values that did not fit the NCP's memory.
+    /// Configuration values the NCP took less of than asked ([`Fitted`]).
     pub fitted: Vec<Fitted>,
     /// ASH, host and UART counters (since the worker started).
     pub counters: LinkCounters,

@@ -69,6 +69,9 @@ pub mod id {
     pub const SEND_BROADCAST: u16 = 0x0036;
     pub const SEND_MULTICAST: u16 = 0x0038;
     pub const MESSAGE_SENT_HANDLER: u16 = 0x003F;
+    /// `pollHandler`: a child polled (only with `POLL_HANDLER_POLICY` =
+    /// `POLL_HANDLER_CALLBACK`).
+    pub const POLL_HANDLER: u16 = 0x0044;
     pub const INCOMING_MESSAGE_HANDLER: u16 = 0x0045;
     pub const ENERGY_SCAN_RESULT_HANDLER: u16 = 0x0048;
     pub const GET_RANDOM_NUMBER: u16 = 0x0049;
@@ -1897,6 +1900,15 @@ pub enum Callback {
         last_hop_rssi: i8,
         relays: Vec<NodeId>,
     },
+    /// `pollHandler`: a child of the NCP polled it (sent only with
+    /// `POLL_HANDLER_POLICY` = `POLL_HANDLER_CALLBACK`). `transmit_expected`
+    /// (EZSP ≥ 11, [`EzspVersion::poll_transmit_expected`]): the NCP holds
+    /// a frame for the child and transmits it; `None` in EZSP 8–10, whose
+    /// callback carries the child ID only.
+    Poll {
+        child_id: NodeId,
+        transmit_expected: Option<bool>,
+    },
     /// Any other callback.
     Unknown { frame_id: u16, params: Vec<u8> },
 }
@@ -1913,6 +1925,7 @@ impl Callback {
             Callback::NetworkFound { .. } => id::NETWORK_FOUND_HANDLER,
             Callback::ScanComplete { .. } => id::SCAN_COMPLETE_HANDLER,
             Callback::IncomingRouteRecord { .. } => id::INCOMING_ROUTE_RECORD_HANDLER,
+            Callback::Poll { .. } => id::POLL_HANDLER,
             Callback::Unknown { frame_id, .. } => *frame_id,
         }
     }
@@ -2040,6 +2053,14 @@ impl Callback {
                     relays,
                 }
             }
+            id::POLL_HANDLER => Callback::Poll {
+                child_id: r.u16()?,
+                transmit_expected: if v.poll_transmit_expected() {
+                    Some(r.bool()?)
+                } else {
+                    None
+                },
+            },
             _ => {
                 return Ok((
                     Callback::Unknown {
@@ -2179,6 +2200,17 @@ impl Callback {
                 w.u8(n);
                 for relay in relays {
                     w.u16(*relay);
+                }
+            }
+            Callback::Poll {
+                child_id,
+                transmit_expected,
+            } => {
+                w.u16(*child_id);
+                match (transmit_expected, v.poll_transmit_expected()) {
+                    (Some(t), true) => w.bool(*t),
+                    (None, false) => {}
+                    _ => return Err(EncodeError::WrongLayout("pollHandler transmitExpected")),
                 }
             }
             Callback::Unknown { params, .. } => w.bytes(params),

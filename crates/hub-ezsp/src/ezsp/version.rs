@@ -110,6 +110,14 @@ impl EzspVersion {
         self.0 >= 10
     }
 
+    /// EZSP ≥ 11: `pollHandler` carries `transmitExpected` after the child
+    /// ID (Gecko SDK 4.2.2 `command-functions.h`; 4.0.2, 4.1.0, 4.2.0 and
+    /// 4.2.1, EZSP 8–10, decode the child ID only; Simplicity SDK 2024.6.0
+    /// – 2025.6.3 as 4.2.2).
+    pub fn poll_transmit_expected(self) -> bool {
+        self.0 >= 11
+    }
+
     /// EZSP 8–11: `PACKET_BUFFER_COUNT` is set at run time (0xFF: what is
     /// left of the configuration RAM, set last); from 12 the image fixes it.
     pub fn runtime_packet_buffers(self) -> bool {
