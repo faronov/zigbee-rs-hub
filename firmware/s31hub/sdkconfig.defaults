@@ -10,7 +10,7 @@ CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 
 CONFIG_APP_PROJECT_VER_FROM_CONFIG=y
-CONFIG_APP_PROJECT_VER="zrh-s31hub-0.6.0"
+CONFIG_APP_PROJECT_VER="zrh-s31hub-0.7.0"
 # No build time/date in the app description: the same source gives the
 # same image.
 CONFIG_APP_COMPILE_TIME_DATE=n

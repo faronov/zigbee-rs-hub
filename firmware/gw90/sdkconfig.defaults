@@ -15,4 +15,4 @@ CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
 # the updater (firmware/safeboot, feature board-gw90) in `factory`, the hub
 # in `ota_0` at 0x200000, hubdata of 8 MiB at 0x800000.
 
-CONFIG_APP_PROJECT_VER="zrh-gw90-0.6.0"
+CONFIG_APP_PROJECT_VER="zrh-gw90-0.7.0"

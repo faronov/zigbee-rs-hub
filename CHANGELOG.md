@@ -6,503 +6,299 @@ section at the top of its GitHub release notes, above the generated
 install instructions and the list of merged pull requests. A pre-release
 `X.Y.Z-rc.N` uses its own section if there is one, else `X.Y.Z`'s.
 
-## Unreleased
+## 0.7.0 (2026-12-12)
+
+The first signed release: every image and updater checks the release key
+from here on. New boards: the SONOFF ZBBridge-PR2 (experimental, with an
+opt-in Matter bridge image), the AVATTO GW90-TI and the eWeLink ZB-GW03
+(both untested on hardware). The EZSP backend takes EmberZNet 6.7 – 8.2
+(EZSP 8–18), never brings up a network it does not own, delivers queued
+commands to sleepy devices at their poll, and installs a radio firmware
+from a pinned list. Setup gets a captive portal and the API token with the
+hub's button. `zrh-lite` holds 25 devices (18 in 0.6.0). Board facts now
+come from one registry (`boards/`). API 1.12. zigbee-rs NCP 0.1.9 is
+recommended. An update keeps all data; units installed before 0.7.0 keep
+a keyless updater until one USB reflash (see Upgrading from 0.6.0).
+
+### Highlights
+
+- **Signed releases** (#189, [docs/release-signing.md](docs/release-signing.md)):
+  the manifest, every image and the Linux binaries are signed; the hub,
+  its updaters and the web UI check the signature against keys compiled
+  into the image.
+- **SONOFF ZBBridge-PR2** (#202, #206, experimental): `zrh-pr2` on the
+  PR2's ESP32-S3, its H2 moved to the zigbee-rs NCP from the hub, RTS/CTS
+  at 2 Mbaud. **`zrh-pr2-matter`** (#204, #216): the same image with a
+  Matter bridge, on its own update channel.
+- **AVATTO GW90-TI** (#197) and **eWeLink ZB-GW03** (#225, #227) images,
+  both untested on hardware.
+- **EZSP backend:** EmberZNet 6.7 and newer (#254), stored networks the
+  hub does not own held down with `network/adopt` and `network/reset`
+  (#250, #258), sleepy devices' queued commands sent at their poll (#260,
+  #262), online radio firmware install from a pinned list (#252), clear
+  Gecko bootloader key errors (#255).
+- **Setup:** a captive portal, the hub's address and `.local` name on the
+  setup page, and the API token with the hub's button (#200).
+- **Less RAM on the ZRHP images** (#207, #209, #210, #213, #215, #217,
+  #218, #220): `zrh-lite` 25 devices; 31 KiB more internal RAM on the
+  PSRAM images.
+- **App stack overflow on the images without PSRAM fixed** (#203; seen
+  on the GW90-TI).
+- **Xtensa Rust 1.97 and ESP-IDF v5.5.6** (#205, #208): every ESP image
+  90–133 KB smaller with the new compiler, 10–17 KB of it back for
+  ESP-IDF's fixes.
 
 ### New
 
-- **EmberZNet 6.7 – 7.3 radios (EZSP 8–12) on the EZSP backend, not yet
-  verified on hardware.** The hub no longer refuses `NCP speaks EZSP 8, at
-  least 13 is required`: Tasmota's `ncp-uart-sw_6.7.8` (the ZB-GW03 V1.2,
-  SONOFF's ZBBridge), EmberZNet 7.0–7.3 sticks such as a ZBT-1 on 7.1.1
-  (EZSP 9) run a session, joining with install codes, backup and restore,
-  with their own key frames (`getKey`, `getKeyTableEntry`,
-  `setKeyTableEntry`, `addTransientLinkKey`) instead of the security
-  manager's of EZSP 13, from the Gecko SDK 4.0.2–4.3.1 sources and the
-  simulator. A session on a version not run on hardware yet says so in
-  the log; `hub/system` shows the version (`ncp.protocol`). On EZSP 8 a
-  restore cannot rewrite the coordinator IEEE (only the one-time token)
-  or the NWK update ID (no token interface). EZSP 7 and older are still
-  refused ([docs/ezsp-backend.md](docs/ezsp-backend.md#versions)).
-- **eWeLink ZB-GW03 (EACHEN ZbBridge Pro Ethernet), untested on hardware:
-  `zrh-gw03`, the lite edition's EZSP image**
-  ([docs/zb-gw03.md](docs/zb-gw03.md)). It is for the 4 MB ESP32 gateway
-  with a LAN8720 and an EFR32MG21 (CoolKit SM-011) running EmberZNet 7.4
-  or newer. The image runs the EZSP backend alone (gateway feature
-  `lite-ezsp`): no ZRHP host core, no Dongle Max tools. It has 33 devices,
-  estimated from the EZSP backend's measured heap, and its own updater.
-  The release lists it with manual steps (no USB bridge: an adapter on the
-  debug pads) and as untested. The radio needs an image signed for the
-  board's bootloader: Tasmota's EmberZNet 6.7.8 on V1.2 (EZSP 8), CoolKit's
-  7.4.5 on V1.4, flashed through Tasmota.
-- **The ZB-GW03's radio flashed from the hub (untested on hardware).** In
-  Settings › Zigbee radio firmware, choose CoolKit's signed `.ota` file
-  (EmberZNet 7.4.5). The file goes up twice: the hub checks it whole
-  first (a sealed GBL only: encrypted, signed, nothing else in it) without
-  touching the radio. Then it writes it through the radio's Gecko
-  bootloader while the file uploads again, each 4 KiB block only once it
-  matches the checked file. The hub backs up the network first. After an
-  image refused for its key the old firmware is started again; any other
-  failed write leaves the radio in its bootloader, ready for the next
-  upload. This also works when the radio runs a firmware the hub cannot
-  talk to (there is then no backup to make).
-- **EZSP radios: online firmware install from a pinned list (ZB-GW03 and
-  Dongle Max; untested on hardware).** Settings › Zigbee radio firmware
-  shows the firmware the radio runs and, when it differs, the recommended
-  EmberZNet with **Install**: CoolKit's 7.4.5.0 for the ZB-GW03's SM-011,
-  SONOFF's stock 7.4.5 for the Dongle Max's MG24. The browser downloads
-  the file from GitHub at a fixed commit. The hub takes it only if its
-  size and SHA-256 match the ones compiled into the hub, then flashes it
-  as an uploaded file. Uploading your own file still works. The ZB-GW03
-  comes in two radio revisions: the hub remembers the radio's Gecko
-  bootloader version from the last update. It offers CoolKit's 7.4.5.0 only
-  to a V1.4 (bootloader 1.9.x, or with a note while unknown), and offers
-  Tasmota's EmberZNet 6.7.8 as the V1.2's repair image (bootloader 1.3.x).
-- **Board pages lead with the button for the API token.** Click
-  *Get the token with the hub's button*, then hold the hub's button
-  3–10 s. The serial console's `token` is the fallback.
-- **Signed releases, checked against keys the hub already has**
+- **Signed releases, checked by keys the hub already has**
   ([docs/release-signing.md](docs/release-signing.md)). A production tag
-  (`hub-vX.Y.Z`, `-rc.N`) now fails without the release key; the signing
-  runs in the protected environment `release-signing` with a required
-  reviewer, and the result is verified with the committed public keys
-  before anything is published. Only a `-dev.N` tag publishes an unsigned
-  build, titled and marked as a development build; nothing offers it as an
-  update. The manifest's signature covers the Linux binaries and the
-  compatibility passport too. The release key is `9f5af66f6b888699`
-  (`keys/release-manifest-ed25519.pub.pem`); every image and updater also
-  trusts the next key, `67bc87d9f9844409`, kept offline for a rotation.
-  - **Uploads say where they came from.** `firmware/begin` (Dongle Max,
-    SLZB-06) and `ncp/update/begin` (the H2, the MG24, the lite edition's TI
-    radio) take the file's signed release statement (`release`, from the
-    release's new `image-signatures.json`). The hub checks it against the
-    release keys compiled in before it writes anything. Answers and stored
-    images say `authenticity`: `verified`, `unchecked` (no key in this
-    image) or `unauthenticated` (a local upload: still accepted). The web
-    UI passes the statements from the web flasher's `releases.json` and
-    shows the verdict.
-  - **The updater names its keys.** `zrh-safeboot` 0.2.0 carries a trust
-    marker the hub reads; `firmware/status` `trust` says whether the
-    updater checks signatures (`keyed`) or not (`keyless`: the 0.1.x
-    updaters of 0.5.0 and 0.6.0, which only a USB reflash replaces; the
-    web flasher's Update or esptool at the updater's offset keeps settings
-    and the network, [docs/release-signing.md](docs/release-signing.md#hubs-installed-before-signing-keyless-updaters)).
-    The web UI and the updater's page say so; uploads are labelled
-    `unauthenticated`.
-  - **No rollback through "newest".** The updater refuses a newest
-    release older than the version that asked for it, the last good one or
-    the installed one (an old signed release marked as GitHub's latest
-    again); a release asked for by its tag may still be older.
-  - **The container image is pushed only after the signing**: a production
-    tag whose signature fails pushes no `ghcr.io` image, so the Home
-    Assistant add-on never gets one.
-  - API 1.12, additive: `release` in `firmware/begin` and
-    `ncp/update/begin`; `authenticity`, `release`, `key_id` in their
-    answers and in `ncp/update/status` `image`; `firmware/status` `trust`,
-    `ready_authenticity`; the updater's `/status` `keys`.
+  fails without the release key; signing runs in a protected environment
+  with a required reviewer. Only a `-dev.N` tag publishes an unsigned
+  development build, which nothing offers as an update. The public keys
+  (current and next) are in [keys/](keys/README.md).
+  - **Uploads say where they came from:** `firmware/begin` and
+    `ncp/update/begin` take the file's signed release statement and check
+    it before anything is written. Answers say `authenticity`:
+    `verified`, `unchecked` (no key in the image) or `unauthenticated` (a
+    local upload, still accepted).
+  - **The updater names its keys:** `zrh-safeboot` 0.2.0 carries a trust
+    marker; `firmware/status` `trust` says `keyed` or `keyless`, and the
+    web UI and the updater's page show it.
+  - **No rollback through "newest":** the updater refuses a newest
+    release older than the one asking, the last good or the installed
+    one. A release asked for by its tag may still be older.
+  - **The container image is pushed only after the signing.**
+- **SONOFF ZBBridge-PR2** (experimental,
+  [docs/sonoff-zbbridge-pr2.md](docs/sonoff-zbbridge-pr2.md)): `zrh-pr2`,
+  the hub on the PR2's ESP32-S3 (16 MB flash, 8 MB octal PSRAM, Wi-Fi) with
+  the 8 MB images' features (MQTT, the advanced console, the catalog's own
+  download, the Zigbee OTA image store), on a 16 MB safeboot table with
+  its own updater. The hub replaces SONOFF's RCP firmware on the H2 with
+  the zigbee-rs NCP built for the PR2's 2 MB H2. Link: RTS/CTS on two
+  spare lines and 2 Mbaud (`SYS_SET_UART`) with an NCP built for the PR2;
+  an older NCP still runs at 460 800 without flow control. The pinhole
+  button opens joining (short press) or confirms setup and the link
+  button (held 3–10 s). Its buzzer answers **`hub/identify`** ("find my
+  hub"). Back up the S3 and the H2 before the install: the backups are the
+  only way back to SONOFF's firmware.
+- **AVATTO GW90-TI** (untested on hardware,
+  [docs/avatto-gw90.md](docs/avatto-gw90.md)): `zrh-gw90`, the lite
+  edition's ZNP image on a 16 MB safeboot table (6 MiB app slot, 8 MiB of
+  `hubdata` with the full catalog and a Zigbee OTA image store), its own
+  updater, the radio flashed from the hub. Installed by the web flasher
+  with an erase, after a full-flash backup.
+- **eWeLink ZB-GW03** (EACHEN ZbBridge Pro Ethernet; untested on hardware,
+  [docs/zb-gw03.md](docs/zb-gw03.md)): `zrh-gw03`, the lite edition's
+  EZSP image (33 devices) on the lite safeboot table with its own updater.
+  No USB bridge: installed with an adapter on the debug pads. The radio
+  needs EmberZNet 6.7 or newer signed for the board's Gecko bootloader:
+  Tasmota's 6.7.8 on V1.2, CoolKit's 7.4.5 on V1.4.
+- **The ZB-GW03's radio flashed from the hub** (untested on hardware).
+  Settings › Zigbee radio firmware checks a sealed GBL whole before it
+  touches the radio, backs the network up, then streams it through the
+  Gecko bootloader. It works also when the radio runs a firmware the hub
+  cannot talk to.
+- **EZSP radios: online firmware install from a pinned list** (ZB-GW03,
+  Dongle Max; untested on hardware). Settings › Zigbee radio firmware
+  offers the recommended EmberZNet (CoolKit's 7.4.5.0 for a ZB-GW03 V1.4,
+  Tasmota's 6.7.8 as the V1.2's repair image, SONOFF's 7.4.5 for the
+  Dongle Max). The browser downloads it from GitHub at a fixed commit; the
+  hub takes it only if its size and SHA-256 match the ones compiled in.
+- **EmberZNet 6.7 – 7.3 (EZSP 8–12) on the EZSP backend**
+  ([docs/ezsp-backend.md](docs/ezsp-backend.md#versions)): ZB-GW03 V1.2,
+  older SONOFF ZBBridges and EmberZNet 7.0–7.3 sticks run a session,
+  install-code joining, backup and restore. `network/info` shows the
+  version (`ncp.protocol`), and the log says when a version has not run
+  on hardware yet. On EZSP 8 a restore cannot rewrite the coordinator
+  IEEE or the NWK update ID. EZSP 7 and older stay refused.
+- **The setup access point is a captive portal:** a phone that joins
+  `zrh-<board>-XXXX` opens the setup page itself. Once the hub is on the
+  Wi-Fi it was given, the page shows its new address and its
+  `zrh-<board>-xxxx.local` name (multicast DNS, also the DHCP host name).
+- **The API token with the hub's button** (API 1.12): the web UI's token
+  prompt has *Get the token with the hub's button*; hold the hub's button
+  3–10 s within a minute (`link confirm` on the console). Only a client
+  on the hub's own subnet may ask, a browser only from the hub's own page;
+  the console's `token` stays the fallback. The Linux hub answers `unsupported`.
+- **Board registry** ([boards/README.md](boards/README.md), RFC 0001):
+  every board, chip, partition layout and release image is described once
+  in `boards/` and checked by `tools/boardc`. The hub's board profiles, the
+  release tables and the compatibility passport are generated from it.
+  Every release manifest entry now says `hardware_tested` (a unit of that
+  board has run the hub); the web flasher asks before it installs an
+  image no unit has run.
 
-- **Matter bridge (experimental image `zrh-pr2-matter`, opt-in)**: the
-  ZBBridge-PR2's image with the feature `matter-bridge`
-  (`tools/build-hub-firmware.sh --layout pr2-matter`) shows the hub's
-  Zigbee devices to Matter controllers (Home Assistant, Apple Home, Google
-  Home) as bridged devices over its Wi-Fi: lights (on/off, level, colour
-  temperature, xy), plugs, temperature, humidity, illuminance, pressure,
-  occupancy, contact and leak sensors, batteries, window coverings (lift,
-  tilt), thermostats, door locks, fans, valves, power and energy meters
-  (Electrical Sensor), air quality (CO2, PM, TVOC, …), smoke and CO
-  alarms, and remotes' buttons (Generic Switch, each named by its event
-  type: a TagList and a FixedLabel); devices come and go at
-  run time with stable endpoints. Commissioned on the network with the
-  pairing code or QR code (Settings › Matter, console `matter`, API
-  `matter/*`); the Matter side resets alone (`matter/reset`). rs-matter
-  0.5.1 with test attestation (VID 0xFFF1): not certified, controllers
-  call it uncertified (Home Assistant: turn on the Matter Server app's
-  test-net DCL option, `enable_test_net_dcl`). About 736 KiB of the app slot; idle, under 1 % of
-  a core. Released next to `zrh-pr2` as `zrh-pr2-matter-<version>`
-  (app and full image, the web flasher's "experimental (Matter, test
-  certificates; HA needs test-net DCL)" entry) with its own board id
-  `sonoff-zbbridge-pr2-matter`: its own update channel, so neither image
-  is ever offered the other; switching either way is an upload of the
-  other image's app file (Settings › Firmware), then waiting until the
-  new image shows as "Last good" there (now with its board id,
-  `firmware/status` `last_good_board`) before uploading anything else.
-  The release refuses the Matter bridge in any other image.
-  docs/matter-bridge.md.
-- **The setup access point is a captive portal** (every image with one:
-  the lite edition, the AVATTO GW90-TI, the Zigbee Bridge Pro, the Dongle
-  Max, the Thread BR board): a phone that joins `zrh-<board>-XXXX` shows
-  "sign in to network" and opens the setup page itself, instead of
-  "connected, no internet". While it runs every DNS name is the access
-  point's address (a responder on its address only, answered by the
-  network thread between its turns: no task, one UDP socket), and the
-  phones' connectivity checks (Android's `generate_204`, Apple's
-  `hotspot-detect.html`, Windows' `connecttest.txt`, Firefox's, Network
-  Manager's) get a `302` to the page; the log names each system once.
-  The access point's DHCP names the access point itself as the DNS server
-  (esp-idf-svc's default router netif offered 8.8.8.8, so phones never
-  asked it; checked and repaired when the access point opens). A flood
-  of queries is answered a few datagrams per turn, mDNS records multicast
-  at most once a second. Never on the LAN. No DHCP option 114: its API
-  must be HTTPS.
-- **The setup page shows where the hub is afterwards**: once the Wi-Fi it
-  was given is up, `http://<address>/` with a copy button and
-  `http://zrh-<board>-xxxx.local/`, kept on the page after the setup
-  network has gone; the access point stays two minutes after that address
-  (a minute otherwise), the console prints it (`setup: the hub is on
-  Wi-Fi "…" at http://…/`), `net` lists the web UI's addresses. A Wi-Fi
-  change that does not come up within 45 s says so (check the password).
-- **The hub's name on the LAN**: multicast DNS `zrh-<board>-xxxx.local`
-  (the setup network's SSID in lower case) with the web UI as an
-  `_http._tcp` service, and the same host name in DHCP (routers list it).
-  Answered by the network thread, no ESP-IDF mDNS component.
-- **The API token without the USB console: the hub's link button** (API
-  1.12). The web UI's token prompt on the LAN has *Get the token with the
-  hub's button*: the page asks (`hub/link/start`, before `auth`), someone
-  at the hub holds the button 3–10 s within a minute (until the LED blinks
-  fast; the Thread BR board's BOOT button; `link confirm` on the console),
-  and the page gets the token. One request at a time, one token per hold;
-  a second client asking meanwhile voids both for a minute, a request made
-  during the hold or next to a setup page's change waiting is voided;
-  never through the open setup access point. Only a client on the hub's
-  own subnet may ask, and a browser there only from the hub's own page
-  (its WebSocket `Origin` is the hub's address or `.local` name: no other
-  site's page, no DNS rebinding); `forbidden` otherwise, so a client on
-  another subnet or VLAN (Home Assistant or a browser) reads the token on
-  the console; the page says to hold the button only once the hub answers
-  that its request is the one waiting (`link_waiting`). `auth_required`
-  announces it (`link`); the Linux hub answers `unsupported`.
+### Experimental
 
-- **SONOFF Zigbee Bridge Pro Gen2 (ZBBridge-PR2)** (experimental,
-  `docs/sonoff-zbbridge-pr2.md`): the hub on its ESP32-S3 (16 MB flash,
-  8 MB octal PSRAM), released as `zrh-pr2`. The PR2 is the Thread BR
-  board's design with the S3 ↔ H2 UART swapped and no RTS/CTS, two LEDs
-  (blue "Wi-Fi", green "Zigbee"), a buzzer and an RTC; its pins were read
-  from the stock firmware's registers on a lab unit, the LEDs named at the
-  unit. `zrh-pr2` is `tbr-hub` with the 8 MB images' features (MQTT, the
-  advanced console, the catalog's own download, the Zigbee OTA image store)
-  on the GW90-TI's 16 MB safeboot table (a 6 MiB app slot, 8 MiB of
-  `hubdata`), its own updater (`zrh-pr2-` images only; the Thread BR
-  board's updater refuses them, and the PR2's refuses `tbr-hub`), hub mode
-  without a stored mode, the LEDs showing the network's and the Zigbee
-  network's state (`Led::Pair`) and the buzzer
-  silent unless asked. The hub replaces SONOFF's radio firmware on the H2 with the
-  zigbee-rs NCP through the H2's ROM loader; the PR2's H2 (v1.2, 2 MB) needs
-  the NCP's 2 MB build with zigbee-rs #68, which the web UI asks the NCP
-  releases for (`ncp/update/status` `release_board`, never the Thread BR
-  board's 4 MB image). Installed by the web flasher with an erase, after
-  a backup of the whole flash; back up the H2 too before its first update
-  (SONOFF's firmware cannot restore its radio firmware itself). The
-  pinhole button is GPIO0 (the BOOT strap): a short press opens joining
-  for 3 minutes, held 3–10 s (until the blue LED blinks fast) it confirms
-  the setup access point's change or the link button's request for the
-  API token; not held at power-up (the ROM loader). Bring-up console
-  commands found it and the green LED at the unit: `pins` (read only;
-  `pins watch`, `pins ie`) and `led test` (the two LEDs only). The web UI
-  downloads the H2's NCP from the web flasher's site (`site` of its file
-  entry: zigbee-rs's `host_install`). Its buzzer sounds on request: `beep
-  [ms] [hz]` on the console and **`hub/identify`** (API, added within
-  1.12: "find my hub", `unsupported` on hubs without a buzzer; the hook
-  for a Home Assistant identify entity). The S3 ↔ H2 lines, found with a
-  throwaway H2 image: the Thread BR board's four PTA lines and two spare
-  ones (S3 GPIO15/16 ↔ H2 GPIO12/11) that could carry RTS/CTS; no
-  RTS/CTS on the Thread BR board's lines.
-- **AVATTO GW90-TI** (untested on hardware, `docs/avatto-gw90.md`): a board
-  profile and an image of its own, `zrh-gw90`. The gateway (PoE, LAN8720
-  Ethernet, a CC2652P on Z-Stack 3.x.0, 16 MB flash) has the HMG-01 Plus's
-  wiring on an ESP32-D0WDR2-V3 whose in-package PSRAM cannot be used (its
-  chip select is the radio's reset line), so `zrh-gw90` is the lite
-  edition's ZNP image (no PSRAM, Ethernet or Wi-Fi with the setup access
-  point and Improv, its updater, the radio flashed from the hub) on a 16 MB
-  safeboot table: a 6 MiB app slot and 8 MiB of `hubdata` with the full
-  catalog's bank slots, the web tools and a 6 272 KiB Zigbee OTA image
-  store. Installed by the web flasher with an erase, after a backup of the
-  whole flash (the way back to the stock firmware); listed as untested
-  until a unit has run it. On its ESP32-D0WDR2-V3 the radio's reset
-  (GPIO16) is also the unused in-package PSRAM's chip select: the hub
-  drives it low only between two flash transfers (inside ESP-IDF's flash
-  guard), so the PSRAM is never selected in the middle of one.
-- **SONOFF ZBBridge-PR2: RTS/CTS and 2 Mbaud to the H2**
-  ([docs/sonoff-zbbridge-pr2.md](docs/sonoff-zbbridge-pr2.md#the-h2-link)).
-  The S3's UART1 drives RTS on GPIO15 and reads CTS on GPIO16, the two
-  spare lines to the H2's GPIO12/GPIO11, where the zigbee-rs NCP built for
-  the PR2 (`zbbridge-pr2`, its release board `sonoff-zbbridge-pr2-h2-ncp`)
-  puts its CTS and RTS. The hub finds that NCP at 921 600 with RTS/CTS and
-  moves the line to 2 000 000 with `SYS_SET_UART` (both sides go back on
-  their own if the new rate carries nothing); an H2 still on an older
-  image is found at 460 800 without flow control, as before, and the H2
-  updater's path is unchanged. The PR2's hub installs only images named for
-  the PR2 (`sonoff-zbbridge-pr2`, or the older PR2 builds'), and the Thread
-  BR board's hub refuses the PR2's. Console: `hub line`, `hub flood`,
-  `hub stall` to measure the link.
+- **Matter bridge, `zrh-pr2-matter`** (opt-in,
+  [docs/matter-bridge.md](docs/matter-bridge.md)): the ZBBridge-PR2's image
+  that shows the hub's Zigbee devices to Matter controllers (Home
+  Assistant, Apple Home, Google Home) as bridged devices over Wi-Fi:
+  lights, plugs, sensors, covers, thermostats, locks, fans, valves,
+  meters, air quality, smoke and CO alarms, remotes' buttons. rs-matter
+  0.5.1 with **test certificates**: not certified (Home Assistant needs
+  the Matter Server's test-net DCL option). Released as its own update
+  channel (`sonoff-zbbridge-pr2-matter`): switch either way by uploading
+  the other image's app file, then wait until it shows as last good.
+- **ESP32-S31 hub, development only (no release asset)**
+  ([docs/esp32-s31.md](docs/esp32-s31.md)): `zrh-s31hub` on ESP-IDF 6.1.1.
+  The zigbee-rs NCP runs in process on the S31's own 802.15.4 radio (#244),
+  or a Zigbee dongle on its USB-A host port is the radio (#250: CDC-ACM
+  and CP210x, ZRHP or EZSP, unplug and re-plug without a restart).
 
-### Changed
+### Changes
 
-- **EZSP radios: a network the hub does not own is never brought up by
-  itself.** Before, a fresh hub on an EmberZNet radio that still held a
-  network (a stick holding another hub's network, one moved from ZHA or
-  Zigbee2MQTT) brought that network up on air as its coordinator and took
-  it, devices and all. Now every EZSP image (the Linux and macOS hub, the
-  Dongle Max, the ZB-GW03, the ESP32-S31's USB radio) first reads what the
-  radio stores, without starting it, and starts only the hub's own
-  network. Anything else stays off the air: Settings › Network shows the
-  stored network's channel, PAN ID and child count, and you choose
-  **Adopt network** (type ADOPT; `network/adopt`: it becomes the hub's,
-  its devices stay paired, for a stick moved from another coordinator
-  that no longer runs it), **New network** (`network/reset`) or a
-  restore. `network/form` is refused meanwhile, and so is a radio
-  firmware flash unless forced (the held network cannot be backed up).
-  Existing installs need nothing: the hub's own network on its radio is
-  recognised as before (the ownership tag names the radio), and an older
-  tag that does not name it is matched against the stored network
-  (extended PAN ID, PAN ID, channel) and updated. API: `network/adopt`,
-  `network/info` `held`, `hub/system` `ncp.network_held` and
-  `ncp.held_network`
-  ([docs/ezsp-backend.md](docs/ezsp-backend.md#stored-networks)).
-- **ESP32-S31 USB radio: `hub/system` `radio.usb.line` is the line applied
-  to the open dongle** (RTS/CTS only where the dongle wires it and it was
-  set; null while none is open); `line_requested` is the backend's.
-- **The ZRHP coordinator's pump runs on the host core's lifecycle thread:
-  `zrh-lite` holds 25 devices (was 23).** Its control requests are
-  tickets the loop polls, and it pushes the application's events without
-  waiting (what the application has no room for waits in order), so it
-  shares `hub-lifecycle` with the NCP's events: no `zrhp-pump` thread
-  (7 KiB of internal RAM for its stack and its task block, on every
-  ESP32 image). The
-  store still has every event before the application, and the merged
-  thread's deepest path is checked in CI. Measured on the SONOFF Dongle
-  Max's lite proxy: 7–9 KiB more free after the API load, 8–10 KiB at
-  idle; `zrh-lite`'s cap recomputed from the smaller figure.
-- **The PSRAM images keep 31 KiB more internal RAM free.** The ZRHP host
-  core's threads take their stacks from internal RAM on every ESP32 image
-  (ESP-IDF's pthread default), PSRAM or not, and the PSRAM images still
-  gave them the desktop defaults: 32 KiB for the driver, 12 for the
-  lifecycle, 8 for the pump. They now get the stacks the gate checks
-  without PSRAM, 7 KiB each (deepest paths 5.2 / 3.8 / 3.6 KB on
-  zrh-donglem, the S3 hub and zrh-pr2), also with a remote radio and on
-  the Thread BR board's hub. Measured on a Dongle Max (zrh-donglem):
-  135 KiB internal free at idle instead of 104 (minimum 108 instead of
-  86), the same after an API load.
-- **The ZRHP link keeps its frames in byte arenas: `zrh-lite` holds 23
-  devices (was 20).** With zigbee-rs #76 (the pinned zigbee-rs crates move
-  from ncp-v0.1.5 to it), frames the hub keeps for retransmission share
-  1 280 B (2 560 B on the images with 8 slots) instead of a 640-byte
-  region each, frames from the NCP that arrive in order are delivered
-  straight from the receive buffer (no copy), and 640 B (1 280 B) hold
-  the ones that arrive ahead of a lost one. The link takes 3 360 B instead
-  of 6 536 B on `zrh-lite` and 5 472 B instead of 11 832 B on the other
-  ZRHP images; measured 3 KiB more free heap on the lite proxy, every
-  ZRHP image's app 3 KB smaller. With the 5 KiB the driver reading the
-  UART itself left free (measured on the same proxy), `zrh-lite`'s cap is
-  recomputed from measured numbers only: 23 catalog devices on Ethernet. A remote radio's driver no longer needs
-  20 KiB of stack: 7 KiB, checked in CI. The wire protocol is unchanged.
-- **The gateways' ZRHP driver reads the UART itself.** The UART driver's
-  event task now rings the ZRHP link driver when bytes arrive, and the
-  driver reads them on its own thread: no `zrhp-rx` reader thread (3 KiB
-  of stack), no reader buffer (1 KiB), no copy of each read into a queue
-  message, and a queue that shrinks back after a burst instead of a
-  channel's 31-input blocks. Echo round trips and the driver's CPU time
-  are the same or lower (host benchmark in `crates/hub-ncp/src/tests.rs`).
-  A remote radio's TCP link and the Thread BR board's UART keep the
-  reader thread.
-- **The ZRHP host core's four threads are checked in CI and take less
-  RAM on the images without PSRAM.** Their deepest call paths are now
-  gated like the application thread's (`tools/zrhp-stacks.sh`, from
-  `tools/check-gateway-stacks.sh` and `tools/check-hub-stacks.sh`), and
-  their stacks are sized to them: `zrh-lite` 24 KiB instead of 27
-  (reader 3, driver 7, lifecycle 7, pump 7), `zrh-slzb06` 24 KiB instead
-  of 36. A remote radio's ZRHP driver (it builds its link on the stack)
-  gets at least 20 KiB, checked in CI.
-- **`zrh-lite` holds 20 devices (was 17): the ZRHP host core takes
-  7.7 KB less RAM.** A breakdown of the heap on both backends
-  ([docs/lite-edition.md](docs/lite-edition.md#where-the-zrhp-host-cores-heap-goes))
-  showed the difference to ZNP is the reliable link's buffers and the
-  host core's threads, not mirrored network tables: the NCP keeps those.
-  `zrh-lite`'s link now has the 4 transmit and 4 receive slots of the
-  ZRHP spec's minimal host (5.3 KB; plenty at 115 200 Bd), and every ZRHP
-  image keeps a queued request boxed in the driver's input channel
-  (2.4 KB) and gives back the room a burst of requests (a network's
-  interviews, a backup) grew. On Wi-Fi joining now stops at about 9
-  devices instead of 6.
-- **The setup page's confirmation step says what to do**: while the
-  change waits, a box says which button to hold, for how long, what the
-  LED does meanwhile (it blinks fast once held long enough: release it
-  then; it lights for a second when the hub takes the change), why (the
-  setup network is open), and counts the two minutes down.
-- **Board docs: what the LED says** (the AVATTO GW90-TI's blue `LED_PWR`
-  is the hub's state, not a power light: a short flash every 2 s is "no
-  network", a fast blink "the radio does not answer").
-- CI checks the gateway's network thread's stack (with the DNS answered
-  on it) as it does the main task's and the hub's start.
-- **SONOFF Zigbee Bridge Pro docs:** power the board from its micro-USB
-  for its first boot and after; a USB-UART adapter's 3.3 V output only
-  carries esptool, and the board resets (`POWERON_RESET` right after
-  `phy_init`) as soon as Wi-Fi starts on it. Field report: the hub ran on a
-  unit with Tasmota's Z-Stack 20220219 coordinator, network and devices
-  kept.
-- **HamGeek HMG-01 Plus (and the GW90-TI): the LAN8720 is reset again
-  once its clock runs.** GPIO5 is the PHY's nRST on this design (XZG calls
-  it "power"). The hub and its updater still pulse it right before the
-  EMAC starts, and now also hand it to ESP-IDF as the PHY's reset pin, which
-  pulses it (150 µs) after the ESP32 has started the 50 MHz clock on GPIO17:
-  before, the PHY left reset without its clock, which can leave it in an
-  undefined state (reported on the GW90-TI after a software restart). The
-  Dongle Max and the SLZB-06 are unchanged: their line powers the PHY's
-  oscillator and is never pulsed by ESP-IDF.
-- **ESP-IDF v5.5.6** (from v5.5.1: Wi-Fi, mbedTLS 3.6.6, lwIP, HTTP
-  server and other fixes; images 10–17 KB larger). The WebSocket API's
-  handshake now reaches the hub through ESP-IDF's post-handshake callback
-  (v5.5.5 stopped calling the handler for it), with the same result.
-  `hub/system` `heap.min_free` on boards with PSRAM reads up to 32 KB lower
-  for the same memory: ESP-IDF no longer counts its reserved internal DMA
-  pool in the minimum (`heap.free` is unchanged).
-- **Built with Xtensa Rust 1.97.0.0 and esp-idf-svc 0.54.2** (from
-  1.90.0.0 and 0.53.0; measured on ESP-IDF v5.5.1). Every ESP image is
-  90–133 KB smaller (the 4 MB Thread BR images now leave 140 KB of their
-  slot free, 43 KB before), the updaters 10 KB, and every checked stack
-  path is shorter. No change in behaviour.
+- **EZSP radios never bring up a network the hub does not own** (#250,
+  #258, [docs/ezsp-backend.md](docs/ezsp-backend.md#stored-networks)).
+  Every EZSP image (Linux and macOS, Dongle Max, ZB-GW03, the S31's USB
+  radio) reads what the radio stores without starting it. A network that
+  is not the hub's stays off the air until you choose in Settings ›
+  Network: **Adopt network** (`network/adopt`), **New network**
+  (`network/reset`) or a restore. Existing installs need nothing: the
+  hub's own network is recognised as before.
+- **ZRHP host: less RAM, same wire protocol.** The link keeps its frames
+  in byte arenas (#215), the gateways' driver reads the UART itself
+  (#210), the coordinator's pump runs on the lifecycle thread (#218,
+  #220), and the host core's threads are sized to their checked stack
+  depth (#209, #217). `zrh-lite` holds 25 devices (18 in 0.6.0); the
+  PSRAM images keep about 31 KiB more internal RAM free.
+- **Xtensa Rust 1.97.0.0 with esp-idf-svc 0.54.2** (#205): every ESP
+  image 90–133 KB smaller, the updaters about 10 KB, every checked stack
+  path shorter. **ESP-IDF v5.5.6** (#208; from v5.5.1: Wi-Fi, mbedTLS,
+  lwIP and HTTP server fixes) adds 10–17 KB back. `hub/system` `heap.min_free` reads up to 32 KB
+  lower on PSRAM boards for the same memory (ESP-IDF no longer counts its
+  DMA reserve).
+- **The setup page's confirmation step** says which button to hold, how
+  long, and what the LED does meanwhile.
+- **HMG-01 Plus and GW90-TI: the LAN8720 is reset again once its clock
+  runs**, so the PHY never leaves reset without its clock.
+- Board docs say what the LED means; the Zigbee Bridge Pro docs say to
+  power the board from micro-USB, not the adapter's 3.3 V.
 
-### Fixed
+### Fixes
 
-- **EZSP radios: commands for a sleepy device that sends nothing were never
-  delivered** (#259). The hub queues a command for a sleeping device and
-  sends it when the device is heard from, but EmberZNet does not tell the
-  host about a child's polls unless asked, so a sleepy device without
-  reports (a sensor with nothing to report) never got its queued commands,
-  and they failed. The hub now asks every EmberZNet radio (EZSP 8–18) for
-  its children's polls and sends what waits shortly after a poll; the radio
-  then holds it for the device's next poll for up to 30 s (was 7.68 s), the
-  longest EmberZNet allows. A device that polls every 30 s gets it at its
-  next poll. A device that polls more rarely (every few minutes) still gets
-  it after its next report, as before
-  ([docs/ezsp-backend.md](docs/ezsp-backend.md#sleepy-devices)).
-- **A radio image the Gecko bootloader refuses for its key no longer
-  leaves the radio in its bootloader.** A key error (`GBL: key error`,
-  0x50) comes before any program data: the hub asks the bootloader to
-  start the old firmware (`2. run`), checks that it answers an ASH reset
-  and restarts on it. Any other failed write still leaves the radio in its
-  bootloader for another upload (the old firmware may be partly
-  overwritten). An image refused for its key or signature (0x50, 0x45) is
-  now explained: it is signed for another
-  bootloader or board revision, with the radio's bootloader version and,
-  on the ZB-GW03, the image for its revision (V1.2, bootloader 1.3.x:
-  Tasmota's `ncp-uart-sw_6.7.8`; V1.4, 1.9.x: CoolKit's 7.4.5)
-  ([docs/zb-gw03.md](docs/zb-gw03.md#the-radios-firmware-from-the-hub)).
-- **Settings › Zigbee radio firmware stayed hidden while the radio was not
-  running**, for example on a ZB-GW03 whose radio runs an EmberZNet the
-  hub refuses (older than 6.7, EZSP 7 or older): exactly when the card is
-  needed. The
-  hub listed its maintenance features only once the radio's session was
-  up. It now lists what works without the radio from the start (the radio
-  firmware update, the hub's own firmware, storage, Wi-Fi, the remote
-  radio setting); the radio's own features follow once its session is up,
-  and the page shows them without a reload.
-- **MQTT bridge: the coordinator could be missing from `bridge/devices`**
-  for a minute after the hub started, when the radio's session came up
-  after the bridge had asked for the hub's information and the network's
-  last event had passed. The bridge now also asks again on the hub's
-  `hub_updated` event that brings the coordinator's address.
-- **IAS zones without a definition lost their entities at every restart**
-  (a smoke, CO, contact or motion sensor the generic tier handles): the
-  device record kept only whether ZoneType was supported, not its value,
-  and the generic tier names the zone's entities by it. Records now keep
-  it; a zone saved before gets its entities back when it is interviewed
-  again.
-- **TVOC and formaldehyde read 0 ppm** (generic tier): their readings are
-  fractions of a ppm, shown in whole ppm. They are in ppb now.
-- **Every door lock command failed after 30 s** ("no response from the
-  device") although the lock obeyed: the hub waited for a Default
-  Response, and a lock answers Lock Door, Unlock Door, Toggle and Unlock
-  with Timeout with their own responses instead. A cluster-specific
-  response with the TSN of the hub's command now ends it (a lock's with
-  its status).
+- **EZSP: commands queued for a sleepy device are delivered at its poll**
+  (#259, #260, #262,
+  [docs/ezsp-backend.md](docs/ezsp-backend.md#sleepy-devices)). EmberZNet
+  only reports a child's polls when asked, so a sleepy device that sends
+  no reports never got its queued commands. The hub now asks for poll
+  reports (EZSP 8–18), releases what waits at a poll, and the radio holds
+  it up to 30 s (was 7.68 s) for the next poll. Polls are tracked for as
+  many children as the radio's child table holds (up to 64; was 32). A
+  device that polls more rarely still gets it after its next report.
+- **A radio image refused for its key no longer leaves the radio in its
+  bootloader** (#255): the hub starts the old firmware again and says why
+  (signed for another bootloader or board revision; on the ZB-GW03, which
+  image fits its revision).
+- **Settings › Zigbee radio firmware is shown while the radio is not
+  running** (#253), e.g. a ZB-GW03 radio on an EmberZNet the hub refuses:
+  features that need no radio are listed from the start.
 - **A ZRHP NCP that reboots with the same session cookie gets its network
-  back.** An NCP whose per-boot cookie is not random (the zigbee-rs MG24 NCP
-  0.1.7, e.g. after `ncp reset`) looked like a resync of the same instance,
-  so the hub replayed nothing: it reported the network up while the NCP's
-  stayed formed-down, and `network/backup` failed until the hub restarted.
-  A resync whose `EVT_NCP_READY` network state differs from the one the hub
-  last saw now counts as an NCP restart and resumes in full (`NWK_INIT`,
-  endpoints, install codes, join window).
-- **Memory corruption on the ESP32 images without PSRAM: the application
-  thread ran past the end of its stack** (seen on the GW90-TI: a
-  `LoadProhibited` in the ZNP coordinator while the web UI installed
-  catalog shards, then, the next boot, `assert failed` in the UART
-  receive interrupt). After a catalog commit the device was resolved
-  again and its new definition decoded 33 KB deep in the lite edition's
-  28 KiB, and what went past the end overwrote the heap below the stack
-  (the coordinator, the ZNP worker's task, which the UART interrupt then
-  woke). The thread had built the app on its own stack and kept those
-  11.4 KB there for good, and a device whose requests the radio refused
-  at once (no session, a full queue, the network not yet the records')
-  took a level of stack per refused configure op or interview step.
-  Now: the app is built out of line, the runner lives on the heap and its
-  request handling is off the frames under every input; what follows a
-  request the radio refused at once (the next op, a resolution and its
-  catalog decoding, a configure) runs after the input, not on top of the
-  call that sent it, one refusal after the other; entity capabilities are
-  typed, so resolving a device copies no JSON; a request whose JSON nests
-  more than 16 deep is refused before it is parsed (`invalid_format`; a
-  parser level each); a definition's part with parts of its own is
-  refused (the decoder recursed per level); the CBOR skip and the sorts
-  on that thread no longer recurse. The no-PSRAM images' application
-  thread has 32 KiB (28 KiB in the lite edition's 0.6.0): CI's stack
-  check, which now counts every recursion by its stated depth and
-  verifies that the depth stated covers every cycle of it
-  (`tools/stack-recursion.txt`), and follows the catalog's decoding inside
-  a resolution, puts its deepest path at 24.9 KB on `zrh-gw90`, with
-  4 KiB kept for the calls through trait objects. The ZNP worker gives up
-  8 of its 20 KiB (its deepest path is 6 KB). `zrh-lite` has 4 KiB less
-  free heap than 0.6.0: its device limit is 17 (18); `zrh-lite-znp` and
-  `zrh-gw90` have 4 KiB more (the limit stays 33). A write to the last 32
-  bytes of any task's stack now panics at once, naming the task (the
-  gateways' images, the Thread BR board's and `zrh-pr2`), and the app
-  warns in the log when less than 2 KiB of its stack was ever left. The
-  OTA image store's 4 KiB upload buffer (on the stack) is now there only
-  while a chunk is written, not under every request.
-- **The setup access point's POSTs parsed any host's JSON on the HTTP
-  server's stack** (API 1.12's `/setup/confirm` and `/setup/scan`, on
-  every ESP image's server without a token): a body nesting a few dozen
-  levels deep, from any host on the LAN, overflowed the HTTP task's 5 KiB
-  (lite) or 8 KiB. Now nothing of the body is read unless the request came
-  through the open access point, and a body nesting deeper than the
-  page's (2) is refused unparsed. CI's stack check covers the HTTP
-  server's task (its handlers, the WebSocket API, the setup page).
-- **Only the app installed, without the board's table** (seen on the
-  GW90-TI: `-app.bin` uploaded through the stock firmware's update page,
-  so the hub ran from the stock table's `app1`): the hub ran with its data
-  in RAM and no catalog, and the only sign was a broken Catalog tab
-  (`Cannot read properties of undefined (reading 'base_url')` on Update
-  now). The lite edition's images (and `zrh-zbbp`, `zrh-gw90`) now show a
-  red banner in the web UI, "The hub's data … are in RAM only and lost at
-  every restart: the partition table is not this board's … do the erase
-  install" (`hub/system` `storage.warning`, added within API 1.11), and
-  the Settings › System store row says why. The Thread BR (S3) image on a
-  table that is not a hub layout, or without a usable `hubdata`, shows the
-  same banner.
-- **A hub without its catalog store says why**: `catalog/status` then has
-  `unavailable` with the reason (the data region not in use; the flash
-  mapping failed, with the ESP-IDF error and the largest free mapping; the
-  store did not open), the other `catalog/` requests and
-  `definitions/fetch` are refused with it, `hub/system` has it
-  (`app.catalog_unavailable`; both added within API 1.11), the console's
-  `hub` a `catalog:` line, and the Catalog tab shows the reason with its
-  controls (and Find definition) off instead of a TypeError.
-- **SONOFF Zigbee Bridge Pro: the PSRAM after a software reset.** On a
-  unit, 0.6.0 passed ESP-IDF's PSRAM memory test after every power-on but
-  failed it (`65536/65536 writes failed`, then `abort()`) when its updater
-  started it with a software reset, which does not power the chip off, so
-  the updater took the image back as failed. ESP-IDF's PSRAM driver for the
-  classic ESP32 never resets the chip. `zrh-zbbp` now resets it at every
-  boot (0xF5 in quad mode, then 0x66 and 0x99) between two runs of
-  ESP-IDF's bring-up, and logs a quad write and read back before and after
-  (`zbbp_psram:`). If the memory test still fails, the boot right after it
-  leaves the PSRAM off (the console and the no-PSRAM page) instead of
-  failing again at every restart until a power-cycle. The updater 0.1.2
-  (`zrh-safeboot`) holds the ZBBridge-Pro's PSRAM lines in a safe state:
-  the chip select high and the clock low from its first instructions (0.1.1
-  left the chip select floating while it ran; the other boards' updaters
-  are unchanged but for the version). Until a unit runs the fix:
-  `docs/zbbridge-pro.md`, Known issues (the hub's slot selected over J3,
-  then a power-cycle).
+  back** (#213): the hub resumes in full (`NWK_INIT`, endpoints, install
+  codes, join window) instead of reporting a network the NCP no longer
+  runs.
+- **Memory corruption on the images without PSRAM** (#203; seen on the
+  GW90-TI): the application thread ran past its stack while it resolved a
+  device after a catalog commit. The app is built off that stack, refused
+  requests no longer nest, deep JSON is refused unparsed, and CI checks
+  the thread's deepest path, recursion included. A stack overflow now
+  panics at once, naming the task.
+- **The setup access point's POSTs** no longer parse a body from any host
+  on the LAN: only through the open access point, at most two levels
+  deep.
+- **Only the app installed without the board's table** (#198): the web UI
+  shows a red "data in RAM only" banner (`hub/system`
+  `storage.warning`), and the Catalog tab says why it is unavailable
+  (`catalog/status` `unavailable`) instead of a TypeError.
+- **SONOFF Zigbee Bridge Pro: PSRAM after a software reset** (#201): on a
+  unit, 0.6.0 failed ESP-IDF's PSRAM test whenever the updater started it
+  with a software reset. `zrh-zbbp` now resets the PSRAM at every boot, and
+  the updater holds its lines in a safe state. Not yet run on a unit.
+- **MQTT bridge:** the coordinator is no longer missing from
+  `bridge/devices` for a minute after a start.
+- **IAS zones without a definition** keep their entities across restarts.
+- **TVOC and formaldehyde** are in ppb (they read 0 ppm).
+- **Door lock commands** no longer fail after 30 s although the lock
+  obeyed (its own response now ends the request).
+
+### Upgrading from 0.6.0
+
+- **Data:** an update keeps the network, the devices and the settings,
+  through the updater (Thread BR board, lite edition, Zigbee Bridge Pro),
+  the self-update (Dongle Max) or the package, image or add-on (Linux).
+- **Updaters installed before 0.7.0 are keyless** (`zrh-safeboot` 0.1.0
+  from 0.5.0, 0.1.1 from 0.6.0, and 0.1.2 builds from main): they install
+  0.7.0 and later releases `unchecked` (SHA-256 only), and an online update
+  never replaces them. One USB write of this release's updater
+  (`zrh-safeboot` 0.2.0) at its offset keeps settings, network and devices
+  and makes the unit check signatures
+  ([docs/release-signing.md](docs/release-signing.md#hubs-installed-before-signing-keyless-updaters)).
+  The Dongle Max and SLZB-06 need nothing.
+- **A Zigbee Bridge Pro on 0.6.0:** 0.7.0's image resets the PSRAM itself
+  at every boot, which should let it start after the updater's software
+  reset; if it does not, follow the recovery in
+  [docs/zbbridge-pro.md](docs/zbbridge-pro.md#known-issues).
+- **EZSP radios:** a hub on its own network starts as before. A radio that
+  holds a network the hub does not own is held down until you adopt it,
+  reset it or restore a backup.
+- **zigbee-rs NCP 0.1.9** (`ncp-v0.1.9`, released separately) is
+  recommended on the zigbee-rs NCP: the host link's byte pool, a new
+  session cookie at every boot, RTS/CTS at 2 Mbaud on the ZBBridge-PR2,
+  and signed `FW_*` update files. 0.1.8 keeps working; on the PR2 it runs
+  at 460 800 without flow control. Update the NCP as before (Settings ›
+  Zigbee radio firmware).
+- **Home Assistant:** integration 0.11.0 keeps working. A release that
+  checks the hub's release signatures follows this one.
+- **API clients:** API 1.12 adds `hub/link/start` (before `auth`) and
+  `link` in `auth_required`; `hub/identify`; `network/adopt`,
+  `network/info` `held`, `hub/system` `ncp.network_held` and
+  `ncp.held_network`; the release statements (`release`, `authenticity`,
+  `firmware/status` `trust`); `ncp/update/begin` `online`. What a client
+  may see change: `network/form` is refused while an EZSP radio's network
+  is held.
+
+### Tested on hardware
+
+On development builds of this release (no hardware run of the tagged
+build yet):
+
+- **SONOFF ZBBridge-PR2** (one lab unit): the H2 moved from SONOFF's RCP to
+  the zigbee-rs NCP from the hub, a network formed, backup and restore,
+  an update through its updater, a soak; NCP at 2 Mbaud with RTS/CTS.
+  `zrh-pr2-matter`: commissioned from Home Assistant, Zigbee test devices
+  through the bridge (covers, thermostats, locks, fans, plugs, alarms,
+  air quality, buttons), updates and restarts while commissioned.
+- **ESP32-S31 development board** (no release): the in-process NCP formed
+  a network, a router joined and was interviewed, chip resets resumed,
+  hundreds of in-process NCP restarts without heap drift. As USB radios:
+  a zigbee-rs nRF52840 dongle (network formed, unplug and re-plug, a sleepy
+  end device joined and got a queued command at its poll), and a stick on
+  EmberZNet 7.1.1 (EZSP 9: the held-network guard, `network/reset`,
+  backup, scans, restart and re-plug; a sleepy device's queued Identify
+  delivered at its poll after #260).
+- **EZSP 9 on the macOS hub:** the same stick: session, backup and
+  restore onto it, restart.
+- **SONOFF Dongle Max:** the ZRHP stack changes measured (31 KiB more
+  internal RAM free).
+- **Not run:** the ZB-GW03 (no unit; its radio flashing and the online
+  install), the GW90-TI, the Zigbee Bridge Pro's PSRAM fix, `zrh-lite` on
+  the HMG-01 Plus, the 8 MB images, install-code joining on EZSP.
+
+### Known limitations
+
+- **Untested boards:** the ZB-GW03 and the GW90-TI (no unit has run them),
+  the Zigbee Bridge Pro's PSRAM fix, `zrh-lite` on the HMG-01 Plus. Their
+  release entries say `hardware_tested: false`; back up the whole flash
+  before installing. The SLZB-06 has no release asset.
+- **EZSP versions other than 13** are supported from the SDK sources and
+  the simulator; the hub logs that they are not yet verified on hardware
+  (an EZSP 9 stick ran during development, see above).
+- **`zrh-pr2-matter`** uses Matter test certificates: controllers call it
+  uncertified.
+- The ESP32-S31 hub is not released.
+- The 8 MB Thread BR images have not run on an 8 MB board, and the 4 MB
+  quad image has not run with a radio.
+- The Linux hub does not update itself or its radio's firmware.
 
 ## 0.6.0 (2026-12-05)
 
