@@ -1,14 +1,24 @@
 # Device support: generic ZCL, declarative definitions, self-description, Green Power
 
-Design specification of 2026-11-19, with the user's decisions D1–D23 of the
-same day. All open questions of the drafts are decided.
-The definition format (sections 3.2–3.3, 6–9, 12.1, 13.3, 14.4) is
-implemented in `crates/zdef` and `crates/zdefc` (host-tested; see
-[`zdef.md`](zdef.md)); the rest is design only. Code fragments are
-illustrations, not APIs, except where they name those crates.
+Design specification of 2026-11-19, with the user's decisions D1–D25
+(D24 and D25 added later). All open questions of the drafts are decided.
+Most of it is implemented and the text is kept up to date with the code:
+the definition format (sections 3.2–3.3, 6–9, 12.1, 13.3, 14.4) in
+`crates/zdef` and `crates/zdefc` ([`zdef.md`](zdef.md)); the device and
+entity engine (3–5, 10–13) in `crates/hub-devices`
+([README](../crates/hub-devices/README.md)); the catalog, storage and the
+WebSocket API (9, 14, 16) in `crates/hub-app` and `crates/hub-web` (API
+version 1.12; each addition names the version that brought it). Not
+implemented: the WASM hook (6.9, reserved only). Sections 17 and 18 mix
+measurements with the test plan. Code fragments are illustrations, not
+APIs, except where they name those crates.
 
-Scope: how the hub (ESP32-S3, ZRHP host) turns joined Zigbee and Green Power
-devices into entities, without reflashing the hub for new devices. It covers
+Scope: how the hub turns joined Zigbee and Green Power devices into
+entities, without reflashing the hub for new devices. The spec was written
+for the ESP32-S3 hub with its ZRHP NCP; the same engine runs on every
+image and coordinator backend (ZRHP, EZSP, ZNP:
+[coordinator-boundary.md](coordinator-boundary.md)), so "NCP" and ZRHP
+event names below stand for the backend's equivalent events. It covers
 the three support tiers, the definition format (YAML source, CBOR on the hub),
 the expression language, Tuya EF00, the zigbee-rs self-description protocol,
 Green Power, the entity model and its 1:1 mapping onto Home Assistant, the
@@ -118,7 +128,9 @@ Design goals derived from these:
 Non-goals (v1): arbitrary JavaScript, porting herdsman's custom converters
 one by one, Zigbee Light Link touchlink, hub-side automations beyond what
 event entities need (GP bindings, D23, are a bounded binding table, not a
-rule engine), an HA integration itself (only its boundary, 15).
+rule engine), an HA integration itself (only its boundary, 15). Two of
+them came later outside this spec's v1: local automations (14.8) and the
+Home Assistant integration (its own repository, 15).
 
 ## 2. Architecture
 
@@ -1775,8 +1787,11 @@ GET {base}/bank-8m.zdb            bank for 8 MB hubs
 - **Hosting** (D9): every catalog release of `faronov/zigbee-rs-definitions`
   is a GitHub Release (tag `catalog-YYYY.MM.DD[.n]`). GitHub's
   `releases/latest/download/<asset>` redirect gives stable URLs; a hub can pin
-  a tag instead. HTTPS with the ESP-IDF certificate bundle (the redirect goes
-  to `objects.githubusercontent.com`).
+  a tag instead. HTTPS (the redirect goes to
+  `release-assets.githubusercontent.com` or `objects.githubusercontent.com`);
+  the hub's own download trusts only the pinned roots of
+  `hub_update::roots`, not ESP-IDF's certificate bundle
+  ([crates/hub-update/certs/README.md](../crates/hub-update/certs/README.md)).
 - **Shards hold the definitions themselves**, not pointers: a release may
   carry at most 1 000 assets, so one asset per definition is impossible.
   `shard-{hh}.cbor` is a CBOR array of `[index key hashes, requires
@@ -4062,13 +4077,15 @@ either changes):
 
 ## 15. Boundary to a Home Assistant integration
 
-A later HA custom integration (far future, not part of this work) should be a
-thin bridge: no Zigbee logic, no device knowledge, only mapping. The API above
-is designed so that it can be:
+The Home Assistant custom integration
+([faronov/ha-zigbee-rs-hub](https://github.com/faronov/ha-zigbee-rs-hub))
+is this thin bridge: no Zigbee logic, no device knowledge, only mapping.
+The API above was designed so that it can be, and the table is the
+contract between the two:
 
 | HA concept | Comes from | Integration does |
 |---|---|---|
-| Config entry | hub address, token; discovery via mDNS `_zigbee-rs-hub._tcp` (to be specified with the network part) | connect, `auth`, `subscribe` |
+| Config entry | hub address, token (or the link button, `hub/link/start`, 14.6); the ESP hubs answer mDNS as `<host>.local` and `<host>._http._tcp.local` (hub-core `dns`) | connect, `auth`, `subscribe` |
 | Hub device | `auth_ok` + `hub/info` | one device, parent of all others (`via_device`) |
 | Device registry | device records (4.1) | `identifiers`, `connections`, manufacturer, model, `model_id`, versions, name |
 | Entities | entity records (4.2, 4.3): `uid` → `unique_id`, platform, device class, unit, state class, entity category, `enabled_default`, `translation_key`/`name`, capabilities | instantiate one generic entity class per platform; no per-device code |
@@ -4586,7 +4603,10 @@ For every generated definition the generator also emits test vectors:
   random inputs; results equal.
 - Fuzzing (`cargo fuzz`): the CBOR decoder, the definition verifier and the
   bytecode verifier/interpreter with arbitrary bytes. Invariants: no panic, no
-  allocation above the limits, the step bound holds.
+  allocation above the limits, the step bound holds. Implemented as the
+  targets `zdef_bank`, `zcl_frame` and `zcl_engine` of `fuzz/`
+  ([fuzz/README.md](../fuzz/README.md)), next to `zdef`'s deterministic
+  fuzz-style tests in CI.
 - Tuya EF00 codec vectors from zhc's `LIST_TUYA_DATAPOINT_VALUES` encoding;
   GP decoders reuse zigbee-rs' zigpy golden vectors.
 
@@ -4631,7 +4651,8 @@ in `crates/hub-web/src/lib.rs`): the image's slot is the hard limit.
 
 ### 18.6 Hardware
 
-On the Thread BR board with the H2 NCP: one device per class (plug with
+The plan (what has run is recorded in [compatibility.md](compatibility.md)
+and the CHANGELOG). On the Thread BR board with the H2 NCP: one device per class (plug with
 metering, bulb with color, Aqara sensor, Tuya TRV, Philips remote, IKEA
 remote, IAS contact sensor, a zigbee-rs self-describing device, EnOcean or
 Hue GP switch, zigbee-rs MG22 GPD sensor), interview to entities to commands,

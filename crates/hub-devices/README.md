@@ -6,7 +6,8 @@ fingerprint → resolution through the definition layers → entities with
 stable uids → state updates, commands, configure, availability and events,
 for Zigbee devices (generic ZCL tier, definitions, Tuya EF00,
 self-description) and Green Power devices (generic GP tier, GP definitions,
-GP bindings). `std`, sans-IO, host-tested without hardware.
+GP bindings). `std`, sans-IO: it runs in every hub image, and its tests
+run on the host without hardware.
 
 ## Modules
 
@@ -30,8 +31,16 @@ GP bindings). `std`, sans-IO, host-tested without hardware.
 | `api` | WebSocket JSON message model and a transport-free `ApiServer` (auth, subscriptions with snapshot + `seq`, handlers) | 14 |
 | `transport` | `ZigbeeTransport` trait (the boundary to the coordinator backend: ticketed requests, outcomes) and `MockTransport`; `ApsRequest`, `ApsIndication`, `ApsDst`, `TxOptions`, `Request`, `RequestId`, `Progress`, `Terminal`, `CoordError` are re-exported from `hub-coord` | 2 |
 | `persist` | `DeviceSnapshot`: what of a device survives a restart (no measured values), `Hub::snapshot_device` / `restore_device`; stored by `hub-app`'s registry | 3, 16.1 |
+| `record` | compact stored form of a `DeviceSnapshot` (about 8× smaller than its JSON, lossless) | 16.1 |
+| `last_values` | a device's last known values (states, `last_seen`, LQI, RSSI) for the app's store; restored states marked `restored` | 4.5 |
+| `device`, `cold`, `know`, `intern` | per-device runtime; rarely used data behind one pointer; device knowledge read back from the stored record when needed (no-PSRAM images); one shared copy of equal entity definitions | 4, `docs/no-psram.md` |
+| `reporting` | reporting defaults per attribute class, per-entity overrides, readback of what a device applied | 5.2, 5.3 |
+| `console` | ZCL console (raw requests to one endpoint, decoded answers) and the live frame tap | 14.7 |
+| `bankcat`, `held` | catalog lookups in a signed bank read in place from `hubdata` (feature `bank`); bytes that stay unchanged while held | 9.1 |
+| `templates` | vendor templates a definition turns on by name (`tuya`, `lumi`, …) | 17.4 |
+| `vecmap`, `num` | small-code maps and sets (`hub-vecmap`); decimal text to `f64` without core's parser | — |
 
-## Boundary to the ZRHP host core (`hub-ncp`; adapter: `crates/hub-app`)
+## Boundary to the coordinator backend (`hub-coord`; adapter: `crates/hub-app`)
 
 The engine never blocks. Outgoing traffic goes through
 `ZigbeeTransport::submit(Request)`, which returns a `RequestId` at once (or
@@ -62,7 +71,12 @@ incoming is a method call with the current time.
 - `MockTransport` completes control requests at once (`completed()`), or
   nothing with `manual`, for tests that pass outcomes themselves.
 
-| Engine | `hub-ncp` (phase1, 5af686b) |
+The engine knows no backend: hub-app's `CoordTransport` submits its
+requests to a `hub_coord::Coordinator` (ZRHP, EZSP or ZNP,
+`docs/coordinator-boundary.md`). On ZRHP they map to the host core
+(`hub-ncp`, translated by `hub_ncp::coord`) as follows:
+
+| Engine | ZRHP host core (`hub-ncp`) |
 |---|---|
 | `Request::Aps` | `APS_DATA_REQUEST` through `Client::start` (non-blocking); `Hub::send_aps` blocks on the confirm, so an adapter must run it off the engine thread or use `start` |
 | `Request::Gp`, `Accepted { zcl_tsn }` | `Client::call(&GpPairingConfiguration / GpTranslationUpdate / GpTranslationRequest / GpRemoteSinkTableRequest / GpRemoteProxyTableRequest / GpSinkCommissioning / GpSinkRemove / GpSinkConfig)`, `zcl_tsn` from `GpRemoteRsp` (0x0A08–0x0A0D are in the pinned `zigbee-zrhp`) |
