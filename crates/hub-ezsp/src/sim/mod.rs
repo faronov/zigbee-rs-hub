@@ -85,6 +85,9 @@ pub struct SimConfig {
     /// `networkInit` fails with ERR_FATAL (`SL_STATUS_FAIL` from EZSP 14)
     /// whether or not a network is stored.
     pub network_init_fails: bool,
+    /// `networkInit` of a stored network succeeds and the network comes
+    /// up, but its NETWORK_UP never reaches the host.
+    pub network_up_lost: bool,
     pub eui64: Eui64,
     pub node_id: NodeId,
     pub node_type: NodeType,
@@ -167,6 +170,9 @@ pub struct SimConfig {
     /// 0x80). `setChildData` leaves it 0x00, the SDK bug bellows works
     /// around.
     pub child_table_flags: Vec<u8>,
+    /// `getValue(TOKEN_STACK_NODE_DATA)` answers (the stored network's
+    /// node data token, also before `networkInit`); else `ERROR_INVALID_ID`.
+    pub node_data_readable: bool,
 }
 
 /// Bytes per entry of the tables the simulated NCP sizes from
@@ -197,6 +203,7 @@ impl Default for SimConfig {
             boot_ms: 0,
             network_formed: true,
             network_init_fails: false,
+            network_up_lost: false,
             eui64: Eui64::from_u64(0x00_0B_57_FF_FE_12_34_56),
             node_id: 0x0000,
             node_type: NodeType::COORDINATOR,
@@ -248,6 +255,7 @@ impl Default for SimConfig {
             restored_eui64: None,
             max_tx_power: None,
             child_table_flags: Vec::new(),
+            node_data_readable: true,
         }
     }
 }
@@ -262,6 +270,10 @@ impl SimConfig {
             .unwrap_or(self.eui64)
     }
 }
+
+/// Entries of the simulated NCP's child table token (indexed): the used
+/// ones are [`SimConfig::children`], the rest unused.
+pub const CHILD_TABLE_TOKEN_SIZE: usize = 32;
 
 /// A message the NCP was asked to send.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -557,6 +569,28 @@ impl SimNcp {
     /// before its last reset: every counter its frames may have used then.
     pub fn nwk_counter_high_at_reset(&self) -> Option<u32> {
         self.nwk_high_at_reset
+    }
+
+    /// The stack's node data token (`tokTypeStackNodeData`): the stored
+    /// network, or the token's default without one (`token-stack.h`:
+    /// PAN ID 0xFFFF, TX power -1, node type `UNKNOWN_DEVICE`).
+    fn node_data_token(&self) -> Vec<u8> {
+        let mut t = Vec::with_capacity(16);
+        if self.cfg.network_formed {
+            let n = &self.cfg.network;
+            t.extend_from_slice(&n.pan_id.to_le_bytes());
+            t.push(n.radio_tx_power as u8);
+            t.push(n.radio_channel);
+            // Stack profile 2 (Zigbee PRO).
+            t.push(2);
+            t.push(self.cfg.node_type.0);
+            t.extend_from_slice(&self.cfg.node_id.to_le_bytes());
+            t.extend_from_slice(&n.extended_pan_id);
+        } else {
+            t.extend_from_slice(&[0xFF, 0xFF, 0xFF, 0, 0, 0, 0, 0]);
+            t.extend_from_slice(&[0; 8]);
+        }
+        t
     }
 
     /// `networkInit` brings the network up: the frame counters resume from
@@ -873,6 +907,19 @@ impl SimNcp {
                 status: Self::st(v, Ezsp, K::InvalidId),
                 value: vec![],
             },
+            Command::GetValue { id } if id == ValueId::TOKEN_STACK_NODE_DATA => {
+                if self.cfg.node_data_readable {
+                    Response::GetValue {
+                        status: Self::st(v, Ezsp, K::Success),
+                        value: self.node_data_token(),
+                    }
+                } else {
+                    Response::GetValue {
+                        status: Self::st(v, Ezsp, K::InvalidId),
+                        value: vec![],
+                    }
+                }
+            }
             Command::GetValue { id } => match self.values.get(&id.0) {
                 Some(value) => Response::GetValue {
                     status: Self::st(v, Ezsp, K::Success),
@@ -945,9 +992,11 @@ impl SimNcp {
                 } else if self.cfg.network_formed {
                     self.network_up = true;
                     self.init_frame_counters();
-                    callbacks.push(Callback::StackStatus {
-                        status: Self::st(v, Ember, K::NetworkUp),
-                    });
+                    if !self.cfg.network_up_lost {
+                        callbacks.push(Callback::StackStatus {
+                            status: Self::st(v, Ember, K::NetworkUp),
+                        });
+                    }
                     Response::NetworkInit { status: ok_ember }
                 } else {
                     Response::NetworkInit {
@@ -1486,6 +1535,14 @@ impl SimNcp {
                         .copied()
                         .unwrap_or(token::CHILD_TABLE_FLAGS),
                 );
+                Response::GetTokenData { status: ok, data }
+            }
+            // UNVERIFIED: an unused entry of the indexed token as all ones.
+            Command::GetTokenData { token: t, index }
+                if is_child_table(t) && (index as usize) < CHILD_TABLE_TOKEN_SIZE =>
+            {
+                let mut data = vec![0xFF; 10];
+                data.push(0);
                 Response::GetTokenData { status: ok, data }
             }
             Command::GetTokenData { .. } => Response::GetTokenData {

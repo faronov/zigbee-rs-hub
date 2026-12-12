@@ -362,29 +362,109 @@ pub struct EzspOptions {
     pub remote: Option<Arc<dyn hub_coord::watchdog::RemoteLink>>,
     /// Whether a session may bring up the network the NCP keeps in its
     /// NVM ([`NetworkGate`]): asked before `networkInit` with the NCP's
-    /// EUI-64. `None` (the default): every session calls `networkInit`.
+    /// EUI-64 and the network it stores ([`StoredNetwork`], read without
+    /// bringing it up). `None`: every session calls `networkInit` (the
+    /// hub's backends always set one: `hub_app::Backend::ezsp`).
     pub network_gate: Option<Arc<dyn NetworkGate>>,
 }
 
 /// Whether a session brings up the network stored on the NCP
-/// ([`EzspOptions::network_gate`]): for an NCP that may come from another
-/// host (a USB stick moved from another coordinator), whose stored network
-/// must not come up as this hub's coordinator unless the hub owns it.
+/// ([`EzspOptions::network_gate`]): an NCP may come from another host (a
+/// USB stick moved from another coordinator, a radio that ran other
+/// firmware), and its stored network must not come up as this hub's
+/// coordinator unless the hub owns it.
 ///
 /// Held, the session skips `networkInit`: the NCP's stored network stays
 /// down and untouched, the session reports no network up (`NetState::None`)
 /// with its ownership `Unknown`, so `form` is refused until the operator's
-/// `leave_reset` (a restore leaves first itself). Only reads come before
-/// the decision: the version
-/// exchange, configuration, policies, endpoints and `getEui64`. The gate
-/// is not asked in a restore's own NCP resets; a held network stays held
-/// (no `networkInit`) until a form overwrites it (a `leaveNetwork` of a
+/// `leave_reset` (a restore leaves first itself), or
+/// [`bring_up_stored`](hub_coord::NetworkAdmin::bring_up_stored) brings it
+/// up (the operator adopts it: [`adopted`](Self::adopted) saves the
+/// ownership that lets later sessions bring it up; nothing in the worker
+/// remembers the adoption). Only reads come before the decision: the
+/// version exchange, configuration, policies, endpoints, `getEui64` and
+/// `getValue(TOKEN_STACK_NODE_DATA)` ([`StoredNetwork`]). The gate is not
+/// asked in a restore's own NCP resets; a held network stays held (no
+/// `networkInit`) until a form overwrites it (a `leaveNetwork` of a
 /// network that is not up clears nothing), so the reset after a restore's
 /// IEEE rewrite does not bring it up either: only the restored network
 /// comes up, after the restore's form.
 pub trait NetworkGate: Send + Sync + std::fmt::Debug {
-    /// `Ok(())`: `networkInit`; `Err(why)`: held in this session.
-    fn may_init(&self, ncp_eui64: [u8; 8]) -> Result<(), String>;
+    /// `Ok(())`: `networkInit`; `Err(why)`: held in this session. `why`
+    /// goes to the log: no network identifiers in it.
+    fn may_init(&self, ncp_eui64: [u8; 8], stored: &StoredNetwork) -> Result<(), &'static str>;
+
+    /// The network a session held, with what was read about it after the
+    /// decision (its children: [`StoredNode::children`]).
+    fn held(&self, stored: &StoredNetwork) {
+        let _ = stored;
+    }
+
+    /// The operator adopted the held network: it is up in this session as
+    /// `network` (this NCP its coordinator), not reported yet. `Ok(())`
+    /// once the ownership that makes [`may_init`](Self::may_init) bring it
+    /// up in later sessions is saved; `Err(why)`: not saved, the adopt
+    /// fails and the session ends (an NCP reset takes the network down),
+    /// the next one asks `may_init` again. The default saves nothing: the
+    /// next session asks as before.
+    fn adopted(&self, network: &hub_coord::NetworkIdentity) -> Result<(), String> {
+        let _ = network;
+        Ok(())
+    }
+}
+
+/// The network an NCP stores in its NVM, read before `networkInit`
+/// (`getValue(TOKEN_STACK_NODE_DATA)`: the stack's node data token, the
+/// same 16 bytes in EZSP 8–18).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StoredNetwork {
+    /// None: the token's node type is `UNKNOWN_DEVICE` (factory new, or
+    /// left); `networkInit` answers `NOT_JOINED`.
+    None,
+    /// A network, as stored.
+    Network(StoredNode),
+    /// Not known: the NCP refused the value or answered another length.
+    Unreadable,
+}
+
+/// The stack's node data token of a stored network.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StoredNode {
+    pub pan_id: u16,
+    /// Wire order.
+    pub ext_pan_id: [u8; 8],
+    pub channel: u8,
+    pub node_type: NodeType,
+    pub node_id: u16,
+    /// Entries of the child table in the NCP's NVM (token interface,
+    /// EZSP 13+), read only for a held network; `None`: not known.
+    pub children: Option<u16>,
+}
+
+impl StoredNetwork {
+    /// The `TOKEN_STACK_NODE_DATA` value: `tokTypeStackNodeData`, little
+    /// endian (`panId` u16, `radioTxPower` i8, `radioFreqChannel` u8,
+    /// `stackProfile` u8, `nodeType` u8, `zigbeeNodeId` u16,
+    /// `extendedPanId` 8 bytes).
+    pub fn parse(value: &[u8]) -> StoredNetwork {
+        let Some(v) = value.get(..16) else {
+            return StoredNetwork::Unreadable;
+        };
+        let node_type = NodeType(v[5]);
+        if node_type == NodeType::UNKNOWN_DEVICE {
+            return StoredNetwork::None;
+        }
+        let mut ext_pan_id = [0; 8];
+        ext_pan_id.copy_from_slice(&v[8..16]);
+        StoredNetwork::Network(StoredNode {
+            pan_id: u16::from_le_bytes([v[0], v[1]]),
+            ext_pan_id,
+            channel: v[3],
+            node_type,
+            node_id: u16::from_le_bytes([v[6], v[7]]),
+            children: None,
+        })
+    }
 }
 
 impl Default for EzspOptions {

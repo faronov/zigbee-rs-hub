@@ -443,9 +443,15 @@ fn foreign(backend: &str, sim: &dyn Fn(u8) -> Box<dyn Ncp>) {
     let data = data_dir(&format!("tcp-foreign-{backend}"));
     let rule = json!({"type": "automations/create", "rule": {"id": "r1", "triggers": [], "actions": [{"type": "notify", "message": "x"}]}});
 
-    // The hub's network: its records, a rule.
+    // The hub's network: its records, a rule. EmberZNet: a fresh hub
+    // leaves the radio's stored network down until the operator adopts it.
     let d = Daemon::start(bridge(sim(0xDD)), &data, &["--backend", backend]);
     let mut c = d.client();
+    if backend == "ezsp" {
+        c.until("network/info", "held", |i| i["held"]["channel"] == 15);
+        let a = c.call(json!({"type": "network/adopt", "confirm": "ADOPT"}));
+        assert_eq!(a["success"], true, "{a}");
+    }
     c.until("network/info", "owned", |i| {
         i["registry"]["state"] == "owned"
     });
@@ -453,13 +459,23 @@ fn foreign(backend: &str, sim: &dyn Fn(u8) -> Box<dyn Ncp>) {
     drop(c);
     d.stop();
 
-    // A radio with another network: read-only, nothing changed.
+    // A radio with another network: read-only, nothing changed (EmberZNet:
+    // not even brought up).
     let d = Daemon::start(bridge(sim(0xEE)), &data, &["--backend", backend]);
     let mut c = d.client();
-    let i = c.until("network/info", "foreign", |i| {
-        i["registry"]["state"] == "foreign"
-    });
-    assert_eq!(i["ownership"], "mismatch", "{i}");
+    if backend == "ezsp" {
+        let i = c.until("network/info", "held", |i| i["held"].is_object());
+        assert_eq!(
+            (&i["state"], &i["ownership"], &i["registry"]["state"]),
+            (&json!("none"), &json!("unknown"), &json!("unverified")),
+            "{i}"
+        );
+    } else {
+        let i = c.until("network/info", "foreign", |i| {
+            i["registry"]["state"] == "foreign"
+        });
+        assert_eq!(i["ownership"], "mismatch", "{i}");
+    }
     let mut other = rule.clone();
     other["rule"]["id"] = "r2".into();
     let refused = c.call(other);

@@ -72,6 +72,7 @@ pub const TYPES: &[&str] = &[
     "network/import",
     "network/reset",
     "network/form",
+    "network/adopt",
     "network/registry/adopt",
     "network/registry/clear",
     "network/install_code/add",
@@ -422,6 +423,14 @@ struct Staged {
     force: bool,
     confirm: bool,
     skip_backup: bool,
+}
+
+/// What `network/reset`, `network/form` and `network/adopt` do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Replace {
+    Reset,
+    Form,
+    Adopt,
 }
 
 struct ResetReq {
@@ -1731,8 +1740,9 @@ impl Admin {
                     Ok(Reply::Frame(b.frame))
                 })
             }
-            "network/reset" => self.reset(ctx, sid, id, v, false),
-            "network/form" => self.reset(ctx, sid, id, v, true),
+            "network/reset" => self.reset(ctx, sid, id, v, Replace::Reset),
+            "network/form" => self.reset(ctx, sid, id, v, Replace::Form),
+            "network/adopt" => self.reset(ctx, sid, id, v, Replace::Adopt),
             other => fail(ApiError::new("unsupported", other.to_string())),
         }
     }
@@ -2084,14 +2094,28 @@ impl Admin {
     }
 
     /// `network/reset` (leave the network, backed up first unless
-    /// `skip_backup`, then form a new one) and `network/form` (`form_only`:
-    /// only where the backend reports no network; nothing to confirm).
-    fn reset(&mut self, ctx: Ctx<'_>, sid: SessionId, id: u64, v: &J, form_only: bool) -> Vec<String> {
+    /// `skip_backup`, then form a new one), `network/form` (only where the
+    /// backend reports no network; nothing to confirm) and `network/adopt`
+    /// (`confirm` = `"ADOPT"`: the network stored on the NCP that the
+    /// session held down because the records do not own it, EZSP's stick
+    /// moved from another coordinator, is brought up and becomes the
+    /// records', as a formed one; nothing on the NCP changes).
+    fn reset(&mut self, ctx: Ctx<'_>, sid: SessionId, id: u64, v: &J, mode: Replace) -> Vec<String> {
         let fail = |e: ApiError| vec![frame(id, Err(e))];
         let q = match ResetReq::from(v) {
             Ok(q) => q,
             Err(e) => return fail(e),
         };
+        let form_only = mode == Replace::Form;
+        let adopt = mode == Replace::Adopt;
+        if adopt {
+            if q.confirm != "ADOPT" {
+                return fail(bad("confirm must be \"ADOPT\""));
+            }
+            if ctx.records.held().is_none() {
+                return fail(ApiError::new("invalid_state", "no stored network is held (network/info held)"));
+            }
+        }
         if form_only && ctx.status.ownership != NetworkOwnership::NoNetwork {
             return fail(bad(format!(
                 "the NCP reports {} network ownership, not no_network: network/reset replaces a network",
@@ -2113,7 +2137,7 @@ impl Admin {
             };
             return fail(ApiError::new("registry_read_only", hint));
         }
-        if !form_only && q.confirm != "RESET" {
+        if mode == Replace::Reset && q.confirm != "RESET" {
             return fail(bad("confirm must be \"RESET\""));
         }
         let channels = match (q.channel, &q.channels) {
@@ -2155,13 +2179,18 @@ impl Admin {
         // network stays restorable from its kept backup, its routers still
         // knowing the coordinator.
         let announce = q.leave;
-        self.spawn(if form_only { "form" } else { "network reset" }, ctx.out.clone(), sid, id, move |out| {
+        let name = match mode {
+            Replace::Reset => "network reset",
+            Replace::Form => "form",
+            Replace::Adopt => "network adopt",
+        };
+        self.spawn(name, ctx.out.clone(), sid, id, move |out| {
             let mut backup = None;
-            let state = if form_only { NetState::None } else { network_state(&*net) };
+            let state = if mode == Replace::Reset { network_state(&*net) } else { NetState::None };
             // An NCP whose stored network is unknown (an EZSP session that
-            // held it down, `Backend::ezsp_owned_only`) is left too: the
+            // held it down: the records do not own it) is left too: the
             // reset replaces whatever it stores.
-            let stored = !form_only && net.status().is_some_and(|s| s.ownership == NetworkOwnership::Unknown);
+            let stored = mode == Replace::Reset && net.status().is_some_and(|s| s.ownership == NetworkOwnership::Unknown);
             if state == NetState::Up && !skip_backup {
                 let mut b = take_backup(&*net, &*records, true, &known, &source, now_s, id).map_err(|e| {
                     ApiError::new(&e.code, format!("automatic backup failed ({}); nothing was changed; set skip_backup to reset anyway", e.message))
@@ -2171,6 +2200,10 @@ impl Admin {
                 backup = Some(b);
             }
             let formed = replace(&*net, &*records, || {
+                if adopt {
+                    net.bring_up_stored().map_err(|e| ncp_error("adopt", e))?;
+                    return net.status().and_then(|s| s.network).ok_or_else(|| ApiError::new("failed", "adopt: no network"));
+                }
                 if state != NetState::None || stored {
                     net.leave_reset(announce).map_err(|e| ncp_error("leave/reset", e))?;
                 }
@@ -2194,7 +2227,7 @@ impl Admin {
                 }
             }
             out(JobOut::Reimport);
-            out(JobOut::Event(json!({"topic": "network_updated", "reason": "formed"})));
+            out(JobOut::Event(json!({"topic": "network_updated", "reason": if adopt { "adopted" } else { "formed" }})));
             let prev = previous_backup(backup.as_ref())?;
             let mut w = Jw::result(id, prev.len() + 160)?;
             w.obj().key("network").obj().key("pan_id").num(formed.pan_id).key("ext_pan_id").str(&be_hex(&formed.ext_pan_id));
@@ -2245,13 +2278,17 @@ fn current_channel(net: &dyn NetworkAdmin) -> Option<u8> {
 }
 
 /// `f` replaces the NCP's network: meanwhile the records decide nothing
-/// on what the NCP reports, then the new network becomes theirs.
+/// on what the NCP reports, then the new network becomes theirs. Fails when
+/// its ownership could not be saved (the next session would not bring it
+/// up as the hub's).
 fn replace<T>(net: &dyn NetworkAdmin, records: &dyn Records, f: impl FnOnce() -> Result<T, ApiError>) -> Result<T, ApiError> {
     records.replacing();
     let r = f();
     let now = r.as_ref().ok().and_then(|_| net.status()).and_then(|s| Some((s.ownership, s.epoch?)));
-    records.replaced(now.as_ref().map(|(o, e)| (o, *e)));
-    r
+    let saved = records.replaced(now.as_ref().map(|(o, e)| (o, *e)));
+    let v = r?;
+    saved.map_err(|e| ApiError::new("failed", format!("the hub's ownership record of the network could not be saved: {e}")))?;
+    Ok(v)
 }
 
 /// Between two channels of the light scan: the radio back on the

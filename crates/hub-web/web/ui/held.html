@@ -1,0 +1,13 @@
+<p class="warn" id="hdt"></p>
+<p class="mut">The radio keeps a network this hub does not own (a stick from another coordinator), off the air until you decide. <b>Adopt</b> makes it this hub's network: its devices stay paired; only once its old coordinator is gone for good. <b>New network</b> (below) replaces it: its devices must pair again.</p>
+<div class="row acts"><input id="hdc" placeholder="type ADOPT" size="11"><button class="d" id="hdb">Adopt network</button></div>
+<script>
+// ---- Settings › Network: a stored network the hub does not own ----
+// A module in the page's scope (index.html ui()), loaded while
+// network/info has `held` (EZSP: the radio's network left down;
+// docs/ezsp-backend.md "Stored networks"): what it stores, network/adopt.
+function hdShow(h){$("#hdt").textContent=h.stored=="network"?"The radio holds a network it does not run: channel "+h.channel+", PAN ID "+hex(h.pan_id,4)+", "+(h.children==null?"children unknown":h.children+" children")+".":"The radio may hold a network it does not run (not readable)."}
+$("#hdb").onclick=e=>{if($("#hdc").value!="ADOPT")return toast("Type ADOPT to confirm");
+ if(!confirm("Bring the radio's network up as this hub's? Never while its old coordinator still runs it."))return;
+ busy(e.target,act("network/adopt",{confirm:"ADOPT"}).then(r=>{$("#hdc").value="";toast("Adopted: PAN "+hex(r.network.pan_id,4)+", channel "+r.network.channel)})).catch(()=>{})};
+</script>

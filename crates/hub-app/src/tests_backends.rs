@@ -487,25 +487,40 @@ impl Rig {
         rig
     }
 
+    /// EZSP on a stick whose stored network (if any) the hub formed before:
+    /// a store without a tag nor network records gets the tag of the sim's
+    /// network with the stick as its coordinator, as the hub's own install
+    /// has it ([`Rig::ezsp_fresh`]: a fresh hub).
     fn ezsp(sim_cfg: hub_ezsp::sim::SimConfig, store: Store) -> Rig {
         Rig::ezsp_with(sim_cfg, store, hub_ezsp::coord::EzspOptions::default())
     }
 
-    fn ezsp_with(sim_cfg: hub_ezsp::sim::SimConfig, store: Store, opts: hub_ezsp::coord::EzspOptions) -> Rig {
+    /// EZSP on a fresh hub's store as it is: a stick's stored network is
+    /// not the hub's (held until the operator decides).
+    fn ezsp_fresh(sim_cfg: hub_ezsp::sim::SimConfig, store: Store) -> Rig {
+        Rig::ezsp_start(sim_cfg, store, hub_ezsp::coord::EzspOptions::default())
+    }
+
+    fn ezsp_with(sim_cfg: hub_ezsp::sim::SimConfig, mut store: Store, opts: hub_ezsp::coord::EzspOptions) -> Rig {
+        if sim_cfg.network_formed {
+            let n = &sim_cfg.network;
+            let id = NetworkIdentity {
+                ext_pan_id: n.extended_pan_id,
+                key_id: None,
+                pan_id: n.pan_id,
+                channel: n.radio_channel,
+                key_seq: 0,
+                coordinator_ieee: sim_cfg.effective_eui64().0,
+            };
+            crate::NcpNvRecords::own_simulated(&mut store, BackendKind::Ezsp, id).unwrap();
+        }
+        Rig::ezsp_start(sim_cfg, store, opts)
+    }
+
+    fn ezsp_start(sim_cfg: hub_ezsp::sim::SimConfig, store: Store, opts: hub_ezsp::coord::EzspOptions) -> Rig {
         let (sim, transport, clock) = hub_ezsp::sim::Sim::new(sim_cfg, hub_ezsp::sim::Faults::none());
         sim.set_pace(Some(1));
         let backend = Backend::ezsp(transport, clock, opts, store);
-        let mut rig = Rig::start(backend, Arc::new(Ezsp { sim: sim.clone(), seen: Mutex::new(0) }), None);
-        rig.ezsp = Some(sim);
-        rig
-    }
-
-    /// [`Backend::ezsp_owned_only`]: a stick that may come from another
-    /// coordinator.
-    fn ezsp_owned_only(sim_cfg: hub_ezsp::sim::SimConfig, store: Store) -> Rig {
-        let (sim, transport, clock) = hub_ezsp::sim::Sim::new(sim_cfg, hub_ezsp::sim::Faults::none());
-        sim.set_pace(Some(1));
-        let backend = Backend::ezsp_owned_only(transport, clock, hub_ezsp::coord::EzspOptions::default(), store);
         let mut rig = Rig::start(backend, Arc::new(Ezsp { sim: sim.clone(), seen: Mutex::new(0) }), None);
         rig.ezsp = Some(sim);
         rig
@@ -1468,28 +1483,30 @@ fn ncp_held_networks_are_verified_against_the_records() {
     assert_eq!(info(&rig.app, sid, &rx)["ownership"], "owned");
     rig.finish();
 
-    // Another network (the NCP was replaced or reset elsewhere): foreign.
+    // Another network on the hub's stick (reset elsewhere): held down, the
+    // records unverified, no device traffic.
     let mut rig = Rig::ezsp(ezsp_sim(true, 0xEE), flash.store());
     let answered = Arc::new(Mutex::new(Vec::new()));
     rig.devices(vec![plug()], answered.clone());
     let (sid, rx) = session(&rig.app);
-    wait("foreign", || info(&rig.app, sid, &rx)["registry"]["state"] == "foreign");
+    wait("held", || info(&rig.app, sid, &rx)["held"]["channel"] == 15);
     let i = info(&rig.app, sid, &rx);
-    assert_eq!((&i["ownership"], &i["registry"]["why"]), (&json!("mismatch"), &json!("another extended PAN ID")), "{i}");
+    assert_eq!((&i["state"], &i["ownership"], &i["registry"]["state"]), (&json!("none"), &json!("unknown"), &json!("unverified")), "{i}");
+    assert!(!rig.ezsp.as_ref().unwrap().ncp(|n| n.network_up()), "not on air");
     let pj = call(&rig.app, sid, &rx, 2, json!({"type": "network/permit_join", "duration_s": 30}));
     assert_eq!(pj["success"], false, "device traffic is held: {pj}");
     let refused = call(&rig.app, sid, &rx, 3, rule.clone());
     assert_eq!(refused["error"]["code"], "registry_read_only", "{refused}");
-    // A device of the NCP's network joins: the hub sends it nothing.
     rig.link.join(PLUG, PLUG_NWK);
     thread::sleep(Duration::from_millis(500));
-    assert!(answered.lock().unwrap().is_empty(), "no device traffic while foreign");
-    assert!(!rig.link.permit_open());
-    // Cleared: the records are the NCP network's, traffic flows.
+    assert!(answered.lock().unwrap().is_empty(), "no device traffic while held");
+    // Cleared, then adopted: the records are the NCP network's, traffic flows.
     let c = call(&rig.app, sid, &rx, 4, json!({"type": "network/registry/clear", "confirm": true}));
     assert_eq!(ok(&c)["registry"]["state"], "owned", "{c}");
-    assert_eq!(rig.tag().map(|t| t.ext_pan_id), Some([0xEE; 8]));
     assert!(rules(&rig.app, sid, &rx).is_empty());
+    assert_eq!(info(&rig.app, sid, &rx)["state"], "none", "the records' clear brings nothing up");
+    ok(&call(&rig.app, sid, &rx, 41, json!({"type": "network/adopt", "confirm": "ADOPT"})));
+    assert_eq!(rig.tag().map(|t| t.ext_pan_id), Some([0xEE; 8]));
     assert_eq!(info(&rig.app, sid, &rx)["ownership"], "owned");
     ok(&call(&rig.app, sid, &rx, 5, json!({"type": "network/permit_join", "duration_s": 30})));
     wait("joining open", || rig.link.permit_open());
@@ -1497,14 +1514,25 @@ fn ncp_held_networks_are_verified_against_the_records() {
     wait("the plug interviewed", || state(&rig.app, sid, &rx, SWITCH) == json!(false));
     rig.finish();
 
-    // Back on the first network: foreign now, adopted by the operator.
+    // Back on the first network: held, adopted by the operator.
     let rig = Rig::ezsp(ezsp_sim(true, 0xDD), flash.store());
     let (sid, rx) = session(&rig.app);
-    wait("foreign", || info(&rig.app, sid, &rx)["registry"]["state"] == "foreign");
-    let a = call(&rig.app, sid, &rx, 6, json!({"type": "network/registry/adopt", "confirm": true}));
-    assert_eq!(ok(&a)["registry"]["state"], "owned", "{a}");
+    wait("held", || info(&rig.app, sid, &rx)["held"].is_object());
+    let a = call(&rig.app, sid, &rx, 6, json!({"type": "network/adopt", "confirm": "ADOPT"}));
+    assert_eq!(ok(&a)["network"]["ext_pan_id"], "dddddddddddddddd", "{a}");
+    assert_eq!(info(&rig.app, sid, &rx)["registry"]["state"], "owned");
     assert_eq!(rig.tag().map(|t| (t.ext_pan_id, t.key_id.is_some())), Some(([0xDD; 8], true)));
     assert!(rig.app.wait(T, |s| s.devices == 1), "the plug's record kept");
+    rig.finish();
+
+    // The same network with another key (the stick formed again with the
+    // same EPID): up, and foreign.
+    let mut rekeyed = ezsp_sim(true, 0xDD);
+    rekeyed.network_key = [0x5E; 16];
+    let rig = Rig::ezsp(rekeyed, flash.store());
+    let (sid, rx) = session(&rig.app);
+    wait("foreign", || info(&rig.app, sid, &rx)["registry"]["state"] == "foreign");
+    assert_eq!(info(&rig.app, sid, &rx)["registry"]["why"], "another network key");
     rig.finish();
 
     // Records of another backend (a ZRHP image's tag): foreign whatever the network.
@@ -1555,10 +1583,15 @@ fn untagged_records_wait_for_the_operator() {
     let pj = call(&rig.app, sid, &rx, 3, json!({"type": "network/permit_join", "duration_s": 30}));
     assert_eq!(pj["success"], false, "no device traffic: {pj}");
     assert!(rig.tag().is_none(), "nothing written");
+    assert_eq!(info(&rig.app, sid, &rx)["state"], "none", "the stick's network held down");
     let a = call(&rig.app, sid, &rx, 4, json!({"type": "network/registry/adopt", "confirm": true}));
     assert_eq!(ok(&a)["registry"]["state"], "owned", "{a}");
     assert_eq!(rules(&rig.app, sid, &rx), 1, "loaded once adopted");
+    // The records are the hub's; the stick's network is the operator's decision.
+    assert_eq!(info(&rig.app, sid, &rx)["state"], "none");
+    ok(&call(&rig.app, sid, &rx, 41, json!({"type": "network/adopt", "confirm": "ADOPT"})));
     assert_eq!(rig.tag().map(|t| t.ext_pan_id), Some([0xDD; 8]));
+    assert_eq!(rules(&rig.app, sid, &rx), 1);
     ok(&call(&rig.app, sid, &rx, 5, json!({"type": "network/permit_join", "duration_s": 30})));
     rig.finish();
 
@@ -1584,9 +1617,10 @@ fn untagged_records_wait_for_the_operator() {
     assert_eq!((&i["registry"]["state"], &i["registry"]["backend"]), (&json!("foreign"), &json!("zrhp")), "{i}");
     assert_eq!(kv::with(&*rig.kv, |s| s.get(OWNER_KEY).and_then(|t| OwnerTag::decode(&t))).unwrap().backend, "zrhp");
     assert_eq!(rules(&rig.app, sid, &rx), 0);
-    let a = call(&rig.app, sid, &rx, 6, json!({"type": "network/registry/adopt", "confirm": true}));
-    assert_eq!(ok(&a)["registry"]["state"], "owned", "{a}");
-    assert_eq!(rules(&rig.app, sid, &rx), 1);
+    assert_eq!(info(&rig.app, sid, &rx)["state"], "none", "held");
+    ok(&call(&rig.app, sid, &rx, 6, json!({"type": "network/adopt", "confirm": "ADOPT"})));
+    assert_eq!(info(&rig.app, sid, &rx)["registry"]["state"], "owned");
+    wait("the rules loaded", || rules(&rig.app, sid, &rx) == 1);
     assert_eq!(info(&rig.app, sid, &rx)["ownership"], "owned");
     rig.finish();
 }
@@ -1665,63 +1699,307 @@ fn form_needs_records_that_are_the_hubs() {
     rig.finish();
 }
 
-/// A stick moved from another coordinator, on a fresh hub
-/// (`Backend::ezsp_owned_only`): its stored network is neither brought up
-/// (no `networkInit`) nor adopted, nothing is formed over it; the
-/// operator's `network/reset` makes a network the hub's,
-/// which the next start brings up. Without the gate (`Backend::ezsp`) the
-/// same stick's network comes up and is taken.
+/// A stick moved from another coordinator (here: holding another hub's
+/// network with two children), on a fresh hub: its stored network is
+/// neither brought up (no `networkInit`) nor adopted, nothing is formed
+/// over it, `hub/system` and `network/info` say what it holds (channel,
+/// children; no keys); the operator's `network/reset` makes a network the
+/// hub's, which the next start brings up.
 #[test]
-fn a_stick_with_a_foreign_network_stays_down_until_the_operator_forms() {
+fn a_stick_with_a_foreign_network_stays_down_until_the_operator_decides() {
     use hub_ezsp::ezsp::command::id;
     let flash = SharedFlash::new();
-    let rig = Rig::ezsp_owned_only(ezsp_sim(true, 0xDD), flash.store());
+    let mut c = ezsp_sim(true, 0xDD);
+    c.token_interface = true;
+    c.children = (1..=2u16)
+        .map(|i| hub_ezsp::ezsp::types::ChildData {
+            eui64: hub_ezsp::ezsp::types::Eui64::from_u64(0x1000 + u64::from(i)),
+            node_type: hub_ezsp::ezsp::types::NodeType::SLEEPY_END_DEVICE,
+            id: 0x100 + i,
+            ..Default::default()
+        })
+        .collect();
+    let rig = Rig::ezsp_fresh(c, flash.store());
     let sim = rig.ezsp.clone().unwrap();
     let (sid, rx) = session(&rig.app);
-    thread::sleep(Duration::from_millis(300));
+    wait("held", || info(&rig.app, sid, &rx)["held"].is_object());
     let i = info(&rig.app, sid, &rx);
     assert_eq!((i["state"].as_str(), i["ownership"].as_str()), (Some("none"), Some("unknown")), "{i}");
+    let h = &i["held"];
+    assert_eq!((h["stored"].as_str(), h["channel"].as_u64(), h["children"].as_u64()), (Some("network"), Some(15), Some(2)), "{i}");
+    assert_eq!(h["pan_id"].as_u64(), Some(0x1A62), "{i}");
+    assert!(h["reason"].as_str().is_some_and(|r| r.contains("owns no network")), "{i}");
     assert!(!sim.ncp(|n| n.commands().contains(&id::NETWORK_INIT)), "no networkInit");
     assert!(!sim.ncp(|n| n.network_up()));
     assert_eq!(rig.tag(), None, "not adopted");
+    no_keys(&i, [0x4B; 16]);
     let f = call(&rig.app, sid, &rx, 1, json!({"type": "network/form"}));
     assert_eq!(f["success"], false, "{f}");
     assert!(sim.ncp(|n| n.config().network_formed && n.config().network.extended_pan_id == [0xDD; 8]), "untouched");
     let sys = call(&rig.app, sid, &rx, 2, json!({"type": "hub/system"}));
     let sys = ok(&sys);
-    assert!(sys["ncp"]["network_held"].is_string(), "{sys}");
-    // The operator's reset leaves (nothing up: nothing on air) and forms.
-    let r = call(&rig.app, sid, &rx, 3, json!({"type": "network/reset", "confirm": "RESET", "skip_backup": true}));
+    assert!(sys["ncp"]["network_held"].as_str().is_some_and(|w| w.contains("network/adopt")), "{sys}");
+    assert_eq!(sys["ncp"]["held_network"], *h, "{sys}");
+    // The operator's reset leaves (nothing up: nothing on air, no backup of
+    // a network that is not the hub's) and forms.
+    let r = call(&rig.app, sid, &rx, 3, json!({"type": "network/reset", "confirm": "RESET"}));
     let formed = ok(&r)["network"].clone();
+    assert!(ok(&r)["previous_backup"].is_null(), "{r}");
     assert!(sim.ncp(|n| n.commands().contains(&id::LEAVE_NETWORK)));
     wait("the formed network owned", || {
         let i = info(&rig.app, sid, &rx);
-        i["ext_pan_id"] == formed["ext_pan_id"] && i["ownership"] == "owned"
+        i["ext_pan_id"] == formed["ext_pan_id"] && i["ownership"] == "owned" && i.get("held").is_none()
     });
+    assert!(ok(&call(&rig.app, sid, &rx, 4, json!({"type": "hub/system"})))["ncp"].get("network_held").is_none());
     let stick = sim.ncp(|n| n.config().clone());
     rig.finish();
 
     // The hub restarts on the same stick: its own network comes up.
-    let rig = Rig::ezsp_owned_only(stick.clone(), flash.store());
+    let rig = Rig::ezsp_fresh(stick.clone(), flash.store());
     let (sid, rx) = session(&rig.app);
     wait("owned again", || info(&rig.app, sid, &rx)["ownership"] == "owned");
     assert!(rig.ezsp.as_ref().unwrap().ncp(|n| n.commands().contains(&id::NETWORK_INIT)));
     rig.finish();
 
-    // Another hub's records (its network on another stick): held.
-    let mut other = stick;
+    // Another stick with another network: held.
+    let mut other = ezsp_sim(true, 0xEE);
     other.eui64 = hub_ezsp::ezsp::types::Eui64([0x77; 8]);
-    let rig = Rig::ezsp_owned_only(other.clone(), flash.store());
+    let rig = Rig::ezsp_fresh(other, flash.store());
     let (sid, rx) = session(&rig.app);
-    thread::sleep(Duration::from_millis(300));
-    assert_eq!(info(&rig.app, sid, &rx)["ownership"], "unknown");
+    wait("held", || info(&rig.app, sid, &rx)["held"].is_object());
     assert!(!rig.ezsp.as_ref().unwrap().ncp(|n| n.network_up()));
     rig.finish();
 
-    // Without the gate, a fresh hub brings the stick's network up and takes it.
-    let rig = Rig::ezsp(ezsp_sim(true, 0xDD), Store::volatile());
+    // A blank stick on a fresh hub: nothing held, `network/form` forms.
+    let rig = Rig::ezsp_fresh(ezsp_sim(false, 0xDD), Store::volatile());
     let (sid, rx) = session(&rig.app);
-    wait("adopted", || info(&rig.app, sid, &rx)["ownership"] == "owned");
+    wait("no network", || info(&rig.app, sid, &rx)["ownership"] == "no_network");
+    assert!(info(&rig.app, sid, &rx).get("held").is_none());
+    ok(&call(&rig.app, sid, &rx, 5, json!({"type": "network/form", "channel": 15})));
+    rig.finish();
+}
+
+/// The operator adopts a held stick's network (`network/adopt`, confirm
+/// "ADOPT"): brought up in the same session, the records the hub's with
+/// the stick as coordinator, its devices imported; a restart brings it up
+/// without asking. Refused without the confirm, or with nothing held.
+#[test]
+fn network_adopt_takes_a_held_sticks_network() {
+    use hub_ezsp::ezsp::command::id;
+    let flash = SharedFlash::new();
+    let rig = Rig::ezsp_fresh(ezsp_with_plug(), flash.store());
+    let sim = rig.ezsp.clone().unwrap();
+    let (sid, rx) = session(&rig.app);
+    wait("held", || info(&rig.app, sid, &rx)["held"].is_object());
+    for (n, bad) in [json!({"type": "network/adopt"}), json!({"type": "network/adopt", "confirm": "yes"}), json!({"type": "network/adopt", "confirm": true})]
+        .into_iter()
+        .enumerate()
+    {
+        let r = call(&rig.app, sid, &rx, 1 + n as u64, bad);
+        assert_eq!(r["error"]["code"], "invalid_value", "{r}");
+    }
+    assert!(!sim.ncp(|n| n.network_up()), "nothing without the confirm");
+    let r = call(&rig.app, sid, &rx, 10, json!({"type": "network/adopt", "confirm": "ADOPT"}));
+    let a = ok(&r);
+    assert_eq!((a["network"]["ext_pan_id"].as_str(), a["network"]["channel"].as_u64()), (Some("dddddddddddddddd"), Some(15)), "{a}");
+    assert!(a["previous_backup"].is_null(), "{a}");
+    no_keys(&r, [0x4B; 16]);
+    assert!(sim.ncp(|n| n.network_up()));
+    let i = info(&rig.app, sid, &rx);
+    assert_eq!((i["state"].as_str(), i["ownership"].as_str()), (Some("up"), Some("owned")), "{i}");
+    assert!(i.get("held").is_none(), "{i}");
+    let sys = call(&rig.app, sid, &rx, 12, json!({"type": "hub/system"}));
+    assert!(ok(&sys)["ncp"].get("network_held").is_none() && ok(&sys)["ncp"].get("held_network").is_none(), "{sys}");
+    let tag = rig.tag().unwrap();
+    assert_eq!((tag.ext_pan_id, tag.coordinator_ieee), ([0xDD; 8], sim.ncp(|n| n.config().effective_eui64().0)));
+    wait("the plug imported", || devices_list(&rig.app, sid, &rx).len() == 1);
+    let again = call(&rig.app, sid, &rx, 11, json!({"type": "network/adopt", "confirm": "ADOPT"}));
+    assert_eq!(again["error"]["code"], "invalid_state", "nothing held now: {again}");
+    let stick = sim.ncp(|n| n.config().clone());
+    rig.finish();
+
+    let rig = Rig::ezsp_fresh(stick, flash.store());
+    let (sid, rx) = session(&rig.app);
+    wait("owned after a restart", || info(&rig.app, sid, &rx)["ownership"] == "owned");
+    assert!(rig.ezsp.as_ref().unwrap().ncp(|n| n.commands().contains(&id::NETWORK_INIT)));
+    rig.finish();
+}
+
+fn network_inits(sim: &hub_ezsp::sim::Sim) -> usize {
+    sim.ncp(|n| n.commands().iter().filter(|c| **c == hub_ezsp::ezsp::command::id::NETWORK_INIT).count())
+}
+
+/// The held notice of `hub/system` (`ncp.network_held`).
+fn network_held(app: &App, sid: u64, rx: &Receiver<String>) -> Option<String> {
+    let sys = call(app, sid, rx, 70, json!({"type": "hub/system"}));
+    ok(&sys)["ncp"]["network_held"].as_str().map(str::to_string)
+}
+
+/// An adopted stick on which another network is stored later (another
+/// tool formed it), then reset: the records' tag names the adopted
+/// network, so its next session holds the other one; it never comes up,
+/// the records stay the adopted network's and the held notice is back.
+#[test]
+fn an_adopted_stick_that_stores_another_network_stays_held() {
+    let rig = Rig::ezsp_fresh(ezsp_sim(true, 0xDD), Store::volatile());
+    let sim = rig.ezsp.clone().unwrap();
+    let (sid, rx) = session(&rig.app);
+    wait("held", || info(&rig.app, sid, &rx)["held"].is_object());
+    ok(&call(&rig.app, sid, &rx, 1, json!({"type": "network/adopt", "confirm": "ADOPT"})));
+    wait("owned", || info(&rig.app, sid, &rx)["ownership"] == "owned");
+    assert_eq!(network_inits(&sim), 1);
+    sim.ncp(|n| {
+        n.config_mut().network.extended_pan_id = [0xEE; 8];
+        n.config_mut().network.pan_id = 0x2B3C;
+        n.spontaneous_reset(hub_ezsp::ResetCode::WATCHDOG);
+    });
+    wait("held again", || info(&rig.app, sid, &rx)["held"].is_object());
+    let i = info(&rig.app, sid, &rx);
+    assert_eq!((i["state"].as_str(), i["ownership"].as_str()), (Some("none"), Some("unknown")), "{i}");
+    assert_eq!(i["held"]["pan_id"].as_u64(), Some(0x2B3C), "{i}");
+    assert!(i["held"]["reason"].as_str().is_some_and(|r| r.contains("another network")), "{i}");
+    assert_eq!(i["registry"]["state"], "owned", "{i}");
+    assert!(network_held(&rig.app, sid, &rx).is_some_and(|w| w.contains("another network")));
+    assert!(!sim.ncp(|n| n.network_up()), "the other network never up");
+    assert_eq!(network_inits(&sim), 1, "no networkInit after the reset");
+    assert_eq!(rig.tag().map(|t| t.ext_pan_id), Some([0xDD; 8]), "the tag kept");
+    rig.finish();
+}
+
+/// `network/adopt` whose NETWORK_UP never comes: an error, the stick's
+/// session restarts with its network held (taken down, no `networkInit`),
+/// nothing tagged; the retry brings it up and makes it the hub's.
+#[test]
+fn an_adopt_without_network_up_fails_and_may_be_retried() {
+    let mut c = ezsp_sim(true, 0xDD);
+    c.network_up_lost = true;
+    let opts = hub_ezsp::coord::EzspOptions { network_up_timeout: Duration::from_millis(500), ..Default::default() };
+    let rig = Rig::ezsp_start(c, Store::volatile(), opts);
+    let sim = rig.ezsp.clone().unwrap();
+    let (sid, rx) = session(&rig.app);
+    wait("held", || info(&rig.app, sid, &rx)["held"].is_object());
+    let r = call(&rig.app, sid, &rx, 1, json!({"type": "network/adopt", "confirm": "ADOPT"}));
+    assert_eq!(r["success"], false, "{r}");
+    assert_eq!(r["error"]["code"], "timeout", "{r}");
+    wait("held after the restart", || {
+        let i = info(&rig.app, sid, &rx);
+        i["held"].is_object() && i["session"] == "ready" && !sim.ncp(|n| n.network_up())
+    });
+    assert_eq!(network_inits(&sim), 1, "only the adopt's networkInit");
+    assert_eq!(rig.tag(), None, "nothing adopted");
+    assert!(network_held(&rig.app, sid, &rx).is_some());
+    sim.ncp(|n| n.config_mut().network_up_lost = false);
+    ok(&call(&rig.app, sid, &rx, 2, json!({"type": "network/adopt", "confirm": "ADOPT"})));
+    wait("owned", || info(&rig.app, sid, &rx)["ownership"] == "owned");
+    assert!(sim.ncp(|n| n.network_up()));
+    assert_eq!(rig.tag().map(|t| t.ext_pan_id), Some([0xDD; 8]));
+    assert!(network_held(&rig.app, sid, &rx).is_none());
+    rig.finish();
+}
+
+/// `network/adopt` whose ownership record cannot be saved (the store
+/// refuses writes): an error, the network taken down (the session
+/// restarts with it held), and held again after a hub restart; once the
+/// store writes again, the adopt works.
+#[test]
+fn an_adopt_whose_record_is_not_saved_fails_and_stays_held() {
+    let flash = SharedFlash::new();
+    let rig = Rig::ezsp_fresh(ezsp_sim(true, 0xDD), flash.store());
+    let sim = rig.ezsp.clone().unwrap();
+    let (sid, rx) = session(&rig.app);
+    wait("held", || info(&rig.app, sid, &rx)["held"].is_object());
+    flash.0.lock().unwrap().budget = Some(0);
+    let r = call(&rig.app, sid, &rx, 1, json!({"type": "network/adopt", "confirm": "ADOPT"}));
+    assert_eq!(r["success"], false, "{r}");
+    assert!(r["error"]["message"].as_str().is_some_and(|m| m.contains("not saved")), "{r}");
+    wait("held after the restart", || {
+        let i = info(&rig.app, sid, &rx);
+        i["held"].is_object() && i["session"] == "ready" && !sim.ncp(|n| n.network_up())
+    });
+    assert_eq!(network_inits(&sim), 1, "only the adopt's networkInit");
+    assert_eq!(rig.tag(), None);
+    flash.0.lock().unwrap().budget = None;
+    let stick = sim.ncp(|n| n.config().clone());
+    rig.finish();
+
+    let rig = Rig::ezsp_fresh(stick, flash.store());
+    let sim = rig.ezsp.clone().unwrap();
+    let (sid, rx) = session(&rig.app);
+    wait("held after a hub restart", || info(&rig.app, sid, &rx)["held"].is_object());
+    assert_eq!(network_inits(&sim), 0);
+    ok(&call(&rig.app, sid, &rx, 2, json!({"type": "network/adopt", "confirm": "ADOPT"})));
+    wait("owned", || info(&rig.app, sid, &rx)["ownership"] == "owned");
+    rig.finish();
+}
+
+/// `network/restore` onto a held stick (a fresh hub): the stick's network
+/// is never brought up nor backed up (it is not the hub's), the backup's
+/// network is restored, owned, and up after a restart.
+#[test]
+fn a_restore_onto_a_held_stick_replaces_its_network() {
+    use hub_ezsp::ezsp::command::id;
+    let src = Rig::ezsp(ezsp_sim(true, 0xDD), Store::volatile());
+    let (sid, rx) = session(&src.app);
+    wait("owned", || info(&src.app, sid, &rx)["ownership"] == "owned");
+    let backup = ok(&call(&src.app, sid, &rx, 1, json!({"type": "network/backup"}))).clone();
+    src.finish();
+
+    let flash = SharedFlash::new();
+    let mut ee = ezsp_sim(true, 0xEE);
+    ee.token_interface = true;
+    ee.eui64 = hub_ezsp::ezsp::types::Eui64([0x77; 8]);
+    let rig = Rig::ezsp_fresh(ee, flash.store());
+    let sim = rig.ezsp.clone().unwrap();
+    let (sid, rx) = session(&rig.app);
+    wait("held", || info(&rig.app, sid, &rx)["held"].is_object());
+    let r = call(&rig.app, sid, &rx, 2, json!({"type": "network/restore", "backup": backup, "allow_ieee_change": true}));
+    assert!(ok(&r)["previous_backup"].is_null(), "{r}");
+    wait("the restored network owned", || {
+        let i = info(&rig.app, sid, &rx);
+        i["ext_pan_id"] == "dddddddddddddddd" && i["ownership"] == "owned" && i.get("held").is_none()
+    });
+    let sys = call(&rig.app, sid, &rx, 3, json!({"type": "hub/system"}));
+    assert!(ok(&sys)["ncp"].get("network_held").is_none() && ok(&sys)["ncp"].get("held_network").is_none(), "{sys}");
+    let commands = sim.ncp(|n| n.commands().to_vec());
+    let form = commands.iter().position(|c| *c == id::FORM_NETWORK).expect("formNetwork");
+    assert!(!commands[..form].contains(&id::NETWORK_INIT), "the stick's network never brought up");
+    let stick = sim.ncp(|n| n.config().clone());
+    rig.finish();
+    let rig = Rig::ezsp_fresh(stick, flash.store());
+    let (sid, rx) = session(&rig.app);
+    wait("owned after a restart", || info(&rig.app, sid, &rx)["ownership"] == "owned");
+    rig.finish();
+}
+
+/// An install from before the guard whose ownership tag does not name the
+/// stick (`coordinator` unknown, in the persisted `v` 1 format): the
+/// stick's matching network comes up and the stick is written into the
+/// tag; a stick with another network is held.
+#[test]
+fn an_older_tag_brings_its_own_network_up_and_learns_the_stick() {
+    let old = br#"{"v":1,"backend":"ezsp","epid":"dddddddddddddddd","key_id":null,"pan_id":6754,"channel":15,"key_seq":0,"coordinator":"0000000000000000"}"#;
+    let with_old_tag = |flash: &SharedFlash| {
+        let mut s = flash.store();
+        s.kv_put(OWNER_KEY, old).unwrap();
+        s.kv_put("auto/r1", br#"{"id":"r1","triggers":[],"actions":[{"type":"notify","message":"x"}]}"#).unwrap();
+    };
+    let flash = SharedFlash::new();
+    with_old_tag(&flash);
+    let rig = Rig::ezsp_fresh(ezsp_sim(true, 0xDD), flash.store());
+    let (sid, rx) = session(&rig.app);
+    wait("owned", || info(&rig.app, sid, &rx)["ownership"] == "owned");
+    let stick = rig.ezsp.as_ref().unwrap().ncp(|n| n.config().effective_eui64().0);
+    assert_eq!(rig.tag().map(|t| (t.coordinator_ieee, t.key_id.is_some())), Some((stick, true)), "backfilled");
+    rig.finish();
+
+    let flash = SharedFlash::new();
+    with_old_tag(&flash);
+    let rig = Rig::ezsp_fresh(ezsp_sim(true, 0xEE), flash.store());
+    let (sid, rx) = session(&rig.app);
+    wait("held", || info(&rig.app, sid, &rx)["held"].is_object());
+    assert!(info(&rig.app, sid, &rx)["held"]["reason"].as_str().is_some_and(|r| r.contains("another network")));
+    assert!(!rig.ezsp.as_ref().unwrap().ncp(|n| n.network_up()));
+    assert_eq!(kv::with(&*rig.kv, |s| s.get(OWNER_KEY)).as_deref(), Some(&old[..]), "the tag kept");
     rig.finish();
 }
 
@@ -1883,10 +2161,11 @@ fn queued_requests_do_not_reach_the_network_after_an_ncp_reset() {
     text(json!({"id": 2, "type": "entities/command", "uid": SWITCH, "command": "turn_off"}));
     thread::sleep(Duration::from_millis(300));
     assert_eq!(on_off(0), 0, "Off waits behind the barrier");
-    // The NCP restarts into another network.
+    // The NCP restarts into another network (the same EPID with another
+    // key: brought up, then foreign; another EPID is held down).
     sim.ncp(|n| {
         n.stall(None);
-        n.config_mut().network.extended_pan_id = [0xEE; 8];
+        n.config_mut().network_key = [0x5E; 16];
         n.spontaneous_reset(hub_ezsp::ResetCode::WATCHDOG);
     });
     wait("foreign", || info(&rig.app, sid, &rx)["registry"]["state"] == "foreign");
@@ -2225,9 +2504,10 @@ fn ezsp_restore_over_another_network_needs_force() {
 }
 
 /// EZSP: the network a restore replaces is backed up first; when the
-/// records are another backend's (foreign, closed) it is not the last
-/// backup, but it is kept as the replaced network's (hub-scoped), and the
-/// answer only summarises it: no key leaves with it.
+/// records are foreign (closed: the stick's network has another key than
+/// theirs) it is not the last backup, but it is kept as the replaced
+/// network's (hub-scoped), and the answer only summarises it: no key
+/// leaves with it.
 #[test]
 fn ezsp_restore_over_foreign_records_returns_the_replaced_networks_backup() {
     let src = Rig::ezsp(ezsp_sim(true, 0xDD), Store::volatile());
@@ -2236,11 +2516,9 @@ fn ezsp_restore_over_foreign_records_returns_the_replaced_networks_backup() {
     let backup = ok(&call(&src.app, sid, &rx, 1, json!({"type": "network/backup"}))).clone();
     src.finish();
 
-    let mut s = Store::volatile();
-    s.kv_put(OWNER_KEY, OwnerTag::new(BackendKind::Zrhp, None).encode().as_bytes()).unwrap();
     let mut ee = ezsp_sim(true, 0xEE);
     ee.network_key = [0x5E; 16];
-    let rig = Rig::ezsp(ee, s);
+    let rig = Rig::ezsp(ee.clone(), rekeyed(&ee));
     let (sid, rx) = session(&rig.app);
     wait("foreign", || info(&rig.app, sid, &rx)["registry"]["state"] == "foreign");
     let r = call(&rig.app, sid, &rx, 2, json!({"type": "network/restore", "backup": backup, "force": true, "confirm": true}));
@@ -2258,6 +2536,29 @@ fn ezsp_restore_over_foreign_records_returns_the_replaced_networks_backup() {
     rig.finish();
 }
 
+/// A store whose records are foreign to `sim`'s network although it comes
+/// up: the hub's tag of that network (its EPID, PAN ID, channel, the stick
+/// as coordinator) with another network key.
+fn rekeyed(sim: &hub_ezsp::sim::SimConfig) -> Store {
+    let mut s = Store::volatile();
+    s.kv_put(OWNER_KEY, &rekeyed_tag(sim)).unwrap();
+    s
+}
+
+/// [`rekeyed`]'s tag.
+fn rekeyed_tag(sim: &hub_ezsp::sim::SimConfig) -> Vec<u8> {
+    let n = &sim.network;
+    let id = NetworkIdentity {
+        ext_pan_id: n.extended_pan_id,
+        key_id: Some(NetworkIdentity::key_id_for(&[0x11; 16])),
+        pan_id: n.pan_id,
+        channel: n.radio_channel,
+        key_seq: 0,
+        coordinator_ieee: sim.effective_eui64().0,
+    };
+    OwnerTag::new(BackendKind::Ezsp, Some(id)).encode().into_bytes()
+}
+
 /// No key in an answer: not the network key `key`, nor any `"key"` field.
 fn no_keys(frame: &J, key: [u8; 16]) {
     let t = frame.to_string();
@@ -2265,20 +2566,18 @@ fn no_keys(frame: &J, key: [u8; 16]) {
     assert!(!t.contains(&hex) && !t.contains("\"key\""), "keys in an answer: {t}");
 }
 
-/// The network of EE over another backend's (foreign, closed) records, and
-/// the backup of network DD (the sims' IEEE).
+/// The network of EE up over foreign, closed records (theirs with another
+/// key), and the backup of network DD (the sims' IEEE).
 fn foreign_ee(max_tx_power: Option<i8>) -> (Rig, J) {
     let src = Rig::ezsp(ezsp_sim(true, 0xDD), Store::volatile());
     let (sid, rx) = session(&src.app);
     wait("owned", || info(&src.app, sid, &rx)["ownership"] == "owned");
     let backup = ok(&call(&src.app, sid, &rx, 1, json!({"type": "network/backup"}))).clone();
     src.finish();
-    let mut s = Store::volatile();
-    s.kv_put(OWNER_KEY, OwnerTag::new(BackendKind::Zrhp, None).encode().as_bytes()).unwrap();
     let mut ee = ezsp_sim(true, 0xEE);
     ee.network_key = [0x5E; 16];
     ee.max_tx_power = max_tx_power;
-    let rig = Rig::ezsp(ee, s);
+    let rig = Rig::ezsp(ee.clone(), rekeyed(&ee));
     (rig, backup)
 }
 
@@ -2405,21 +2704,18 @@ fn ezsp_replaced_networks_keep_their_backups() {
 }
 
 /// The NCP runs network DD with another key than the backup of DD
-/// (`[0x5E; 16]`), over the hub's own records or another backend's
-/// (closed); `key_exportable` as the NCP's.
+/// (`[0x5E; 16]`), over the hub's own records or foreign ones (closed:
+/// theirs with a third key); `key_exportable` as the NCP's.
 fn dd_rekeyed(foreign: bool, key_exportable: bool) -> (Rig, J) {
     let src = Rig::ezsp(ezsp_sim(true, 0xDD), Store::volatile());
     let (sid, rx) = session(&src.app);
     wait("owned", || info(&src.app, sid, &rx)["ownership"] == "owned");
     let backup = ok(&call(&src.app, sid, &rx, 1, json!({"type": "network/backup"}))).clone();
     src.finish();
-    let mut s = Store::volatile();
-    if foreign {
-        s.kv_put(OWNER_KEY, OwnerTag::new(BackendKind::Zrhp, None).encode().as_bytes()).unwrap();
-    }
     let mut dd = ezsp_sim(true, 0xDD);
     dd.network_key = [0x5E; 16];
     dd.key_exportable = key_exportable;
+    let s = if foreign { rekeyed(&dd) } else { Store::volatile() };
     (Rig::ezsp(dd, s), backup)
 }
 
@@ -2443,15 +2739,16 @@ fn ezsp_the_same_extended_pan_id_with_another_key_is_kept() {
     }
 }
 
-/// The same network DD, its key not exportable, over closed records: the
-/// automatic backup is incomplete and refused, also when the backup to
-/// restore has the same extended PAN ID.
+/// The same network DD, its key not exportable (closed records cannot
+/// arise then: without the key only the EPID decides, and another EPID is
+/// held down): the automatic backup is incomplete and refused, also when
+/// the backup to restore has the same extended PAN ID.
 #[test]
 fn ezsp_an_incomplete_backup_of_the_same_extended_pan_id_is_refused() {
-    let (rig, backup) = dd_rekeyed(true, false);
+    let (rig, backup) = dd_rekeyed(false, false);
     let sim = rig.ezsp.clone().unwrap();
     let (sid, rx) = session(&rig.app);
-    wait("foreign", || info(&rig.app, sid, &rx)["registry"]["state"] == "foreign");
+    wait("owned", || info(&rig.app, sid, &rx)["registry"]["state"] == "owned");
     let r = call(&rig.app, sid, &rx, 2, json!({"type": "network/restore", "backup": backup, "force": true, "confirm": true}));
     assert_eq!(r["error"]["code"], "backup_incomplete", "{r}");
     assert!(sim.ncp(|n| n.config().network_formed && n.config().network_key == [0x5E; 16]), "nothing changed");

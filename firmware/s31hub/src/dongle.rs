@@ -17,11 +17,11 @@
 //! reset into the application (a USB-UART bridge has no reset line), no
 //! Gecko bootloader probe and no Z-Stack (this image has no ZNP backend).
 //! The ZRHP backend runs the hub's normal ZRHP host on the port (no reset
-//! line: its watchdog uses `SYS_RESET`); EZSP runs
-//! `hub_app::Backend::ezsp_owned_only`: a stick holding a network the hub
-//! does not own (moved from another coordinator) is never brought up
-//! (`networkInit`), adopted or formed over; the operator's `network/reset`
-//! or `network/restore` replaces it.
+//! line: its watchdog uses `SYS_RESET`); EZSP runs `hub_app::Backend::ezsp`,
+//! as every EZSP image: a stick holding a network the hub does not own
+//! (moved from another coordinator) is never brought up (`networkInit`),
+//! adopted or formed over by itself; the operator's `network/adopt`,
+//! `network/reset` or `network/restore` decides.
 //!
 //! **No dongle at boot.** With a backend known for the port (the setting,
 //! or `usb_seen`), that backend starts and connects when the dongle is
@@ -386,7 +386,7 @@ pub fn backend(store: hub_store::Store) -> hub_app::Backend {
             }
             let opts = hub_ezsp::coord::EzspOptions { baud: line.baud, flow_control: line.flow, ..Default::default() };
             let port: hub_ezsp::host::DynTransport = Box::<UsbSerial>::default();
-            hub_app::Backend::ezsp_owned_only(port, hub_ezsp::SystemClock::default(), opts, store)
+            hub_app::Backend::ezsp(port, hub_ezsp::SystemClock::default(), opts, store)
         }
         _ => zrhp(store, dev.as_ref()),
     };

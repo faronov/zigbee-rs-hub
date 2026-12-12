@@ -66,10 +66,39 @@ struct State {
     /// Waiting since then for the ownership report of the backend's next
     /// session (the app started, or the session ended).
     pending: Option<Instant>,
-    /// Why the backend's last session left the NCP's stored network down
-    /// ([`NcpNvRecords::may_bring_up`]); `None`: it was allowed up.
-    held: Option<String>,
+    /// The network the backend's last session left down on the NCP, and
+    /// why ([`NcpNvRecords::may_bring_up`]); `None`: none was held.
+    held: Option<Held>,
 }
+
+/// A network an NCP stores, as its backend read it without bringing it up
+/// (EZSP: the stack's node data token, before `networkInit`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stored {
+    /// The NCP stores no network.
+    None,
+    /// A stored network.
+    Network {
+        pan_id: u16,
+        /// Wire order.
+        ext_pan_id: [u8; 8],
+        channel: u8,
+        /// Used child table entries, when known.
+        children: Option<u16>,
+    },
+    /// Not known (the NCP did not answer the read).
+    Unknown,
+}
+
+/// A stored network a session held down ([`NcpNvRecords::may_bring_up`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Held {
+    why: &'static str,
+    stored: Stored,
+}
+
+/// What follows why a stored network is held (`network/info` `held.reason`).
+const HELD_CHOICE: &str = ": kept off the air; network/adopt, network/reset or network/restore decides";
 
 /// How long device traffic waits, after the app starts or the NCP's
 /// session ends, for the next session's ownership report (instead of being
@@ -214,6 +243,18 @@ impl NcpNvRecords {
         }
     }
 
+    /// A simulated NCP's network as the hub's own (`--sim`: the demo runs
+    /// it at once): an empty store (no tag, no network-scoped records) is
+    /// tagged with `network` as a hub that formed it has it. Whether it
+    /// was tagged. A real radio's network is never taken this way.
+    pub fn own_simulated(store: &mut Store, backend: BackendKind, network: NetworkIdentity) -> io::Result<bool> {
+        if store.kv_get(OWNER_KEY).is_some() || kv::has_network_records(store) {
+            return Ok(false);
+        }
+        store.kv_put(OWNER_KEY, OwnerTag::new(backend, Some(network)).encode().as_bytes())?;
+        Ok(true)
+    }
+
     /// How long device traffic waits for a new session's decision
     /// ([`TRAFFIC_HOLD`]; `EzspOptions::traffic_hold`).
     pub fn traffic_hold(&self) -> Duration {
@@ -250,36 +291,106 @@ impl NcpNvRecords {
         }
     }
 
-    /// Whether a session may bring up the network stored on the NCP whose
-    /// IEEE address is `ncp_ieee` (EZSP `networkInit`): only when these
-    /// records own a network of this backend whose coordinator is that NCP
-    /// (the tag's `coordinator_ieee`, written at the first match). Anything
-    /// else (no tag, a tag naming no network, another backend's, another
-    /// NCP's network, records of unknown origin) holds it: an NCP that comes
-    /// from another host (a USB stick moved from another coordinator) never
-    /// comes up as this hub's coordinator of its stored network by itself.
-    /// The operator's `network/reset` (a new network) or `network/restore`
-    /// makes a network the hub's. Remembered for
-    /// `hub/system` (`ncp.network_held`).
-    pub fn may_bring_up(&self, ncp_ieee: [u8; 8]) -> Result<(), String> {
+    /// Whether a session may bring up the network `stored` on the NCP
+    /// whose IEEE address is `ncp_ieee` (EZSP `networkInit`), read without
+    /// bringing it up. Only these records' own network comes up: an NCP
+    /// that comes from another host (a USB stick moved from another
+    /// coordinator, a radio that ran other firmware) never comes up as this
+    /// hub's coordinator of its stored network by itself.
+    ///
+    /// | Records | Stored network | Read | Decision |
+    /// |---|---|---|---|
+    /// | any | none | yes | up (`networkInit` answers `NOT_JOINED`) |
+    /// | of unknown origin, no tag, a tag naming no network, unreadable, another backend's | a network, or unknown | | held |
+    /// | this backend's tag, its coordinator this NCP | the tag's EPID | yes | up |
+    /// | this backend's tag, its coordinator this NCP | another EPID | yes | held |
+    /// | this backend's tag, its coordinator this NCP | unknown | no | up (as before the read existed) |
+    /// | this backend's tag, coordinator unknown (0) or another NCP | the tag's EPID, PAN ID and channel (EPID alone for a network being formed: channel 0) | yes | up; the first match writes this NCP into the tag |
+    /// | this backend's tag, coordinator unknown or another NCP | another network | yes | held |
+    /// | this backend's tag, coordinator unknown or another NCP | unknown | no | held: `network/adopt` brings it up |
+    ///
+    /// Held, the operator decides: `network/adopt` (the stick's network
+    /// becomes the hub's), `network/reset` (a new network) or
+    /// `network/restore`. Remembered for `hub/system` (`ncp.network_held`,
+    /// `ncp.held_network`) and `network/info` (`held`).
+    pub fn may_bring_up(&self, ncp_ieee: [u8; 8], stored: &Stored) -> Result<(), &'static str> {
         let store = self.store();
         let mut st = self.state();
         let tag = store.kv_get(OWNER_KEY).map(|t| OwnerTag::decode(&t));
-        let r = match tag {
-            _ if st.hold => Err("the hub's network records are of unknown origin (network/registry/adopt or clear)".to_string()),
-            None | Some(Some(OwnerTag { identity: None, .. })) => Err("the hub owns no network on this NCP".to_string()),
-            Some(None) => Err("the hub's ownership tag is unreadable".to_string()),
-            Some(Some(t)) if t.backend != self.backend.as_str() => {
-                Err(format!("the hub's network records are the {} backend's", t.backend))
+        let r = match (stored, tag) {
+            (Stored::None, _) => Ok(()),
+            _ if st.hold => Err("the hub's records are of unknown origin"),
+            (_, None | Some(Some(OwnerTag { identity: None, .. }))) => Err("the hub owns no network"),
+            (_, Some(None)) => Err("the hub's ownership tag is unreadable"),
+            (_, Some(Some(t))) if t.backend != self.backend.as_str() => Err("the hub's records are another backend's"),
+            (_, Some(Some(OwnerTag { identity: Some(n), .. }))) => {
+                let ours = n.coordinator_ieee == ncp_ieee && ncp_ieee != [0; 8];
+                match *stored {
+                    // The tag's NCP: its EPID (the PAN ID and channel may
+                    // have moved); another NCP or none named: the whole
+                    // network (the EPID alone while it is being formed).
+                    Stored::Network { ext_pan_id, pan_id, channel, .. }
+                        if ext_pan_id == n.ext_pan_id
+                            && (ours || n.channel == 0 || (pan_id == n.pan_id && channel == n.channel)) =>
+                    {
+                        Ok(())
+                    }
+                    Stored::Network { .. } => Err("another network than the hub's"),
+                    _ if ours => Ok(()),
+                    _ => Err("not readable, and the hub's network names another NCP"),
+                }
             }
-            Some(Some(OwnerTag { identity: Some(n), .. })) if n.coordinator_ieee == ncp_ieee && ncp_ieee != [0; 8] => Ok(()),
-            Some(Some(_)) => Err("the hub's network has another coordinator (another NCP)".to_string()),
         };
-        let r = r.map_err(|why| {
-            format!("{why}: the network stored on the NCP, if any, is left down; network/reset (a new network) or network/restore replaces it")
-        });
-        st.held = r.as_ref().err().cloned();
+        st.held = r.err().map(|why| Held { why, stored: *stored });
         r
+    }
+
+    /// The operator adopted the network the backend's session held
+    /// (`network/adopt`; EZSP: in the backend's job, once the network is up
+    /// and before it is reported): the tag names it, this NCP its
+    /// coordinator, so that later sessions bring it up
+    /// ([`Self::may_bring_up`]), and the records are the hub's.
+    /// [`Records::replaced`] then confirms them. `Err`: nothing saved, the
+    /// adopt fails and the network stays held.
+    pub fn adopted_network(&self, network: &NetworkIdentity) -> io::Result<()> {
+        let mut store = self.store();
+        self.put_tag(&mut store, Some(*network))?;
+        let mut st = self.state();
+        st.registry = RegistryState::Owned;
+        st.hold = false;
+        Ok(())
+    }
+
+    /// What was read about the network a session held after the decision
+    /// ([`Self::may_bring_up`]): its children.
+    pub fn held_stored(&self, stored: &Stored) {
+        if let Some(h) = &mut self.state().held {
+            h.stored = *stored;
+        }
+    }
+
+    /// The held network for `hub/system` and `network/info`: `reason`,
+    /// `stored` (`network`, `unknown`), and for a network its `channel`,
+    /// `pan_id` and `children` (null: not known). No keys. Written as text
+    /// (the reasons are this file's, plain ASCII without quotes): the
+    /// lite images' flash.
+    fn held_json(&self) -> Option<J> {
+        use std::fmt::Write as _;
+        let h = self.state().held?;
+        let mut t = format!(r#"{{"reason":"{}{HELD_CHOICE}","stored":"#, h.why);
+        match h.stored {
+            Stored::Network { pan_id, channel, children, .. } => {
+                let _ = write!(t, r#""network","channel":{channel},"pan_id":{pan_id},"children":"#);
+                match children {
+                    Some(c) => {
+                        let _ = write!(t, "{c}}}");
+                    }
+                    None => t.push_str("null}"),
+                }
+            }
+            _ => t.push_str(r#""unknown"}"#),
+        }
+        serde_json::from_slice(t.as_bytes()).ok()
     }
 
     /// Closes device traffic; the backend's session stays as it is.
@@ -332,13 +443,14 @@ impl NcpNvRecords {
     }
 
     /// The NCP runs `network`: the records' state against the tag (`force`:
-    /// the operator made it, it becomes the records' network).
-    fn decide(&self, store: &mut Store, st: &mut State, network: NetworkIdentity, epoch: Option<u32>, force: bool) {
+    /// the operator made it, it becomes the records' network). `Err`: the
+    /// tag could not be written (traffic closed).
+    fn decide(&self, store: &mut Store, st: &mut State, network: NetworkIdentity, epoch: Option<u32>, force: bool) -> io::Result<()> {
         st.observed = Some(network);
         st.epoch = epoch;
         if st.hold && !force {
             self.close_traffic();
-            return;
+            return Ok(());
         }
         let tag = store.kv_get(OWNER_KEY);
         let state = match tag {
@@ -359,6 +471,7 @@ impl NcpNvRecords {
                 Err(e) => {
                     warn!("hub: writing the ownership tag: {e}");
                     self.close_traffic();
+                    return Err(e);
                 }
             },
             foreign @ RegistryState::Foreign { backend, why } => {
@@ -370,6 +483,7 @@ impl NcpNvRecords {
             }
             RegistryState::Untagged | RegistryState::Unverified => self.close_traffic(),
         }
+        Ok(())
     }
 }
 
@@ -469,9 +583,14 @@ impl Records for NcpNvRecords {
         let mut st = self.state();
         // A report decides; the end of a session waits for the next one.
         st.pending = report.is_none().then(Instant::now);
+        if matches!(report, Some((NetworkOwnership::Observed(_) | NetworkOwnership::Owned(_), _))) {
+            // A network up: nothing is held.
+            st.held = None;
+        }
         match report {
             Some((NetworkOwnership::Observed(n) | NetworkOwnership::Owned(n), e)) if !st.replacing => {
-                self.decide(&mut store, &mut st, *n, Some(e), false)
+                // Logged; the next report tries again.
+                let _ = self.decide(&mut store, &mut st, *n, Some(e), false);
             }
             Some((NetworkOwnership::Observed(n) | NetworkOwnership::Owned(n), e)) => {
                 (st.observed, st.epoch) = (Some(*n), Some(e));
@@ -565,21 +684,26 @@ impl Records for NcpNvRecords {
         Some(epid)
     }
 
-    fn replaced(&self, now: Report<'_>) {
+    fn replaced(&self, now: Report<'_>) -> io::Result<()> {
         let mut store = self.store();
         let mut st = self.state();
         st.replacing = false;
         match now {
             Some((NetworkOwnership::Observed(n) | NetworkOwnership::Owned(n), e)) => {
+                st.held = None;
                 self.decide(&mut store, &mut st, *n, Some(e), true)
             }
-            Some((NetworkOwnership::NoNetwork, e)) => (st.observed, st.epoch) = (None, Some(e)),
+            Some((NetworkOwnership::NoNetwork, e)) => {
+                (st.observed, st.epoch) = (None, Some(e));
+                Ok(())
+            }
             // Failed: what the NCP reported meanwhile decides as usual.
             _ => {
                 if let Some(n) = st.observed {
                     let e = st.epoch;
-                    self.decide(&mut store, &mut st, n, e, false);
+                    let _ = self.decide(&mut store, &mut st, n, e, false);
                 }
+                Ok(())
             }
         }
     }
@@ -601,10 +725,15 @@ impl Records for NcpNvRecords {
             "backend": self.backend.as_str(),
             "fw": st.ncp.as_ref().map(|n| n.fw.clone()),
         });
-        if let Some(why) = self.state().held.clone() {
-            ncp["network_held"] = why.into();
+        if let Some(h) = self.held_json() {
+            ncp["network_held"] = h["reason"].clone();
+            ncp["held_network"] = h;
         }
         (store, ncp)
+    }
+
+    fn held(&self) -> Option<J> {
+        self.held_json()
     }
 }
 
@@ -662,34 +791,109 @@ mod tests {
         open(s)
     }
 
+    /// A stored network of `epid` (the first byte of [`id`]'s), PAN ID and
+    /// channel, with two children.
+    fn stored(epid: u8, pan_id: u16, channel: u8) -> Stored {
+        Stored::Network { pan_id, ext_pan_id: [epid, 2, 3, 4, 5, 6, 7, 8], channel, children: Some(2) }
+    }
+
+    fn held(r: &NcpNvRecords) -> J {
+        r.system(&status(&NetworkOwnership::Unknown, 1)).1
+    }
+
+    /// [`NcpNvRecords::may_bring_up`]'s table: only the hub's own network
+    /// comes up; what is held is reported (channel, children; no keys).
     #[test]
-    fn only_the_ncp_of_the_hubs_own_network_may_bring_its_stored_network_up() {
+    fn only_the_hubs_own_stored_network_is_brought_up() {
         let stick = [0x11; 8];
-        // A fresh hub owns no network: a stick's stored network stays down.
+        let mine = stored(4, 0x1A62, 15);
+        // A fresh hub owns no network: a stick's stored network stays down,
+        // also one it cannot read; a blank stick comes up (NOT_JOINED).
         let r = open(Store::volatile());
-        assert!(r.may_bring_up(stick).is_err());
-        assert!(r.system(&status(&NetworkOwnership::Unknown, 1)).1["network_held"].is_string());
-        // Records of unknown origin, a ZRHP image's, a network being formed
-        // whose coordinator is not known yet: held.
+        assert!(r.may_bring_up(stick, &mine).is_err());
+        let h = held(&r);
+        assert!(h["network_held"].as_str().is_some_and(|w| w.contains("network/adopt")), "{h}");
+        let n = &h["held_network"];
+        assert_eq!((n["stored"].as_str(), n["channel"].as_u64(), n["children"].as_u64()), (Some("network"), Some(15), Some(2)), "{h}");
+        assert_eq!(n["pan_id"].as_u64(), Some(0x1A62), "{h}");
+        assert_eq!(r.held().as_ref(), Some(n));
+        assert!(r.may_bring_up(stick, &Stored::Unknown).is_err());
+        assert_eq!(held(&r)["held_network"]["stored"], "unknown");
+        assert_eq!(r.may_bring_up(stick, &Stored::None), Ok(()));
+        assert!(held(&r).get("network_held").is_none() && r.held().is_none());
+        // The children read after the decision.
+        assert!(r.may_bring_up(stick, &stored(4, 0x1A62, 15)).is_err());
+        r.held_stored(&Stored::Network { pan_id: 0x1A62, ext_pan_id: [4, 2, 3, 4, 5, 6, 7, 8], channel: 15, children: None });
+        assert!(held(&r)["held_network"]["children"].is_null());
+        // Records of unknown origin, a ZRHP image's, an unreadable tag:
+        // held, whatever the stick stores.
         let mut s = Store::volatile();
         s.kv_put("dev/zb:1", b"{}").unwrap();
-        assert!(open(s).may_bring_up(stick).is_err());
+        assert!(open(s).may_bring_up(stick, &mine).is_err());
         let mut s = Store::volatile();
         s.kv_put(OWNER_KEY, OwnerTag::new(BackendKind::Zrhp, Some(id(4, Some(1)))).encode().as_bytes()).unwrap();
-        assert!(open(s).may_bring_up(stick).is_err());
+        assert!(open(s).may_bring_up(stick, &mine).is_err());
+        let mut s = Store::volatile();
+        s.kv_put(OWNER_KEY, b"\xff").unwrap();
+        assert!(open(s).may_bring_up(stick, &mine).is_err());
+        // A network being formed (its coordinator not known yet): its EPID.
         let r = open(Store::volatile());
-        r.forming(None);
-        assert!(r.may_bring_up(stick).is_err());
-        // The hub's network, its coordinator that stick: up, also after a
-        // restart; another stick: held.
+        r.forming(Some([4, 2, 3, 4, 5, 6, 7, 8]));
+        assert_eq!(r.may_bring_up(stick, &stored(4, 0x7777, 25)), Ok(()));
+        assert!(r.may_bring_up(stick, &stored(5, 0x1A62, 15)).is_err());
+        assert!(r.may_bring_up(stick, &Stored::Unknown).is_err());
+        // The hub's network, its coordinator this stick: up (the PAN ID or
+        // channel may have moved), also unread and after a restart; another
+        // network on it: held.
         let r = open(Store::volatile());
         see(&r, observed(id(4, Some(1))));
         assert_eq!(r.registry(), RegistryState::Owned);
-        assert_eq!(r.may_bring_up(stick), Ok(()));
-        assert!(r.system(&status(&NetworkOwnership::Unknown, 1)).1.get("network_held").is_none());
+        assert_eq!(r.may_bring_up(stick, &mine), Ok(()));
+        assert!(r.held().is_none());
+        assert_eq!(r.may_bring_up(stick, &stored(4, 0x2B3C, 20)), Ok(()));
+        assert_eq!(r.may_bring_up(stick, &Stored::Unknown), Ok(()));
+        assert!(r.may_bring_up(stick, &stored(5, 0x1A62, 15)).is_err());
         let r = reopen(&r);
-        assert_eq!(r.may_bring_up(stick), Ok(()));
-        assert!(r.may_bring_up([0x22; 8]).is_err());
+        assert_eq!(r.may_bring_up(stick, &mine), Ok(()));
+        // Another stick: only with the hub's network (EPID, PAN ID and
+        // channel) on it; unread: held for the operator.
+        let other = [0x22; 8];
+        assert!(r.may_bring_up(other, &stored(5, 0x1A62, 15)).is_err());
+        assert!(r.may_bring_up(other, &stored(4, 0x2B3C, 15)).is_err(), "another PAN ID");
+        assert!(r.may_bring_up(other, &stored(4, 0x1A62, 20)).is_err(), "another channel");
+        assert!(r.may_bring_up(other, &Stored::Unknown).is_err());
+        assert_eq!(r.may_bring_up(other, &mine), Ok(()));
+        // Its first report writes it into the tag: unread, it comes up then.
+        see(&r, observed(NetworkIdentity { coordinator_ieee: other, ..id(4, Some(1)) }));
+        assert_eq!(tag(&r).and_then(|t| t.identity).map(|n| n.coordinator_ieee), Some(other));
+        assert_eq!(r.may_bring_up(other, &Stored::Unknown), Ok(()));
+        // A network up clears what was held.
+        assert!(r.may_bring_up(other, &stored(5, 0x1A62, 15)).is_err());
+        see(&r, observed(NetworkIdentity { coordinator_ieee: other, ..id(4, Some(1)) }));
+        assert!(r.held().is_none());
+    }
+
+    /// An ownership tag written before the guard (the same `v` 1 format,
+    /// stored as text) whose coordinator is unknown: the stick's matching
+    /// network comes up and the stick is written into the tag; another
+    /// network stays down.
+    #[test]
+    fn a_tag_without_the_stick_matches_the_stored_network() {
+        let old = br#"{"v":1,"backend":"ezsp","epid":"0807060504030204","key_id":null,"pan_id":6754,"channel":15,"key_seq":0,"coordinator":"0000000000000000"}"#;
+        let mut s = Store::volatile();
+        s.kv_put(OWNER_KEY, old).unwrap();
+        s.kv_put("dev/zb:1", b"{}").unwrap();
+        let r = open(s);
+        assert_eq!(r.registry(), RegistryState::Unverified);
+        let stick = [0x11; 8];
+        assert!(r.may_bring_up(stick, &stored(5, 0x1A62, 15)).is_err());
+        assert!(r.may_bring_up(stick, &Stored::Unknown).is_err());
+        assert_eq!(r.may_bring_up(stick, &stored(4, 0x1A62, 15)), Ok(()));
+        see(&r, observed(id(4, Some(1))));
+        assert_eq!(r.registry(), RegistryState::Owned);
+        assert!(r.verified());
+        assert_eq!(tag(&r).and_then(|t| t.identity).map(|n| n.coordinator_ieee), Some(stick));
+        assert_eq!(reopen(&r).may_bring_up(stick, &Stored::Unknown), Ok(()));
     }
 
     #[test]
@@ -843,7 +1047,7 @@ mod tests {
         see(&r, observed(id(4, Some(1))));
         assert_eq!((r.registry(), r.verified(), tag(&r)), (RegistryState::Unverified, false, None));
         r.replacing();
-        r.replaced(None);
+        r.replaced(None).unwrap();
         assert_eq!((r.registry(), r.verified()), (RegistryState::Unverified, false), "a failed replacement decides nothing");
         assert_eq!(r.adopt(now(&observed(id(4, Some(1))))).unwrap(), RegistryState::Owned);
         assert!(r.verified());
@@ -858,7 +1062,7 @@ mod tests {
         // A network formed over them takes them, as with ZRHP.
         let r = fresh();
         r.replacing();
-        r.replaced(now(&observed(id(6, Some(3)))));
+        r.replaced(now(&observed(id(6, Some(3))))).unwrap();
         assert_eq!((r.registry(), r.verified()), (RegistryState::Owned, true));
         assert!(kv::with(&r, |s| s.get("auto/r1").is_some()));
     }
@@ -880,7 +1084,7 @@ mod tests {
         assert_eq!(r.forming(Some([7; 8])), Some([7; 8]), "the operator's EPID is kept");
         let epid = [7; 8];
         // The form job timed out.
-        r.replaced(None);
+        r.replaced(None).unwrap();
         let new = NetworkIdentity { ext_pan_id: epid, ..id(0, Some(9)) };
         // The network comes up later.
         see(&r, observed(new));
@@ -1023,7 +1227,7 @@ mod tests {
         r.observe(None);
         r.replacing();
         assert!(!r.deciding(), "the operator replaces the network");
-        r.replaced(None);
+        r.replaced(None).unwrap();
         see(&r, observed(id(5, Some(1))));
         assert_eq!(r.registry().as_str(), "foreign");
         r.observe(None);
@@ -1047,13 +1251,13 @@ mod tests {
         see(&r, observed(id(6, Some(3))));
         assert_eq!(r.registry(), RegistryState::Owned, "undecided while replacing");
         assert!(!r.verified());
-        r.replaced(now(&observed(id(6, Some(3)))));
+        r.replaced(now(&observed(id(6, Some(3))))).unwrap();
         assert_eq!((r.registry(), r.verified()), (RegistryState::Owned, true));
         assert_eq!(tag(&r).unwrap().identity, Some(id(6, Some(3))));
         // A failed replacement: the reports decide as usual.
         r.replacing();
         see(&r, observed(id(7, Some(3))));
-        r.replaced(None);
+        r.replaced(None).unwrap();
         assert_eq!(r.registry().as_str(), "foreign");
     }
 }

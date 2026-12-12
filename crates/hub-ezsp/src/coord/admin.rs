@@ -26,6 +26,7 @@ use super::worker::{Msg, Shared};
 pub(crate) enum Op {
     Form(FormParams),
     LeaveReset,
+    BringUpStored,
     EnergyScan {
         mask: u32,
         exp: u8,
@@ -123,9 +124,10 @@ impl Job {
     pub(crate) fn fail(self, e: CoordError) {
         let a = match self.op {
             Op::Form(_) => Answer::Form(Err(e)),
-            Op::LeaveReset | Op::RestoreCheck(..) | Op::InstallCodeAdd { .. } => {
-                Answer::Unit(Err(e))
-            }
+            Op::LeaveReset
+            | Op::BringUpStored
+            | Op::RestoreCheck(..)
+            | Op::InstallCodeAdd { .. } => Answer::Unit(Err(e)),
             Op::InstallCodeRemove(_) => Answer::Removed(Err(e)),
             // The worker's table is gone with it.
             Op::InstallCodes => Answer::Codes(Vec::new()),
@@ -195,6 +197,16 @@ impl NetworkAdmin for EzspAdmin {
     /// no local variant here).
     fn leave_reset(&self, _announce: bool) -> Result<(), CoordError> {
         match self.run(Op::LeaveReset) {
+            Some(Answer::Unit(r)) => r,
+            _ => stopped(),
+        }
+    }
+
+    /// `networkInit` of the network a session held
+    /// ([`NetworkGate`](super::NetworkGate)), in the session: done once it
+    /// is up and reported.
+    fn bring_up_stored(&self) -> Result<(), CoordError> {
+        match self.run(Op::BringUpStored) {
             Some(Answer::Unit(r)) => r,
             _ => stopped(),
         }

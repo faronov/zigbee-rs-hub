@@ -166,6 +166,7 @@ progress{width:12em}
 <!-- ota:end -->
 <div data-tab="settings" data-title="Settings" class="tab">
 <section class="card"><h2>Network</h2><dl class="kv" id="snet"></dl>
+<div data-mod="held" class="hide"></div>
 <div class="row acts"><label>Channel <select id="ch"></select></label><button id="chb">Change channel</button></div>
 <div class="row acts f-tx_power"><label>TX power <input id="txp" type="number" class="num" step="1"> dBm</label><button id="txb">Apply</button><span id="txi" class="mut"></span></div>
 <p class="mut f-tx_power" id="txh"></p>
@@ -744,6 +745,7 @@ for(let c=11;c<=26;c++){$("#ch").append(el("option",{value:c},c));$("#nch").appe
 function renderSNet(){
  const n=net,c=n.ncp||{};
  kv($("#snet"),[["State",n.state&&n.state+(n.ownership&&n.ownership!="owned"?" ("+n.ownership+")":"")],["Channel",n.channel],["PAN ID",n.pan_id!=null&&hex(n.pan_id,4)],["Extended PAN ID",n.ext_pan_id],["NWK update ID",n.nwk_update_id],["TX power",n.tx_power!=null?n.tx_power+" dBm"+(n.tx_power_requested!=null&&n.tx_power_requested!=n.tx_power?" (requested "+n.tx_power_requested+")":""):n.tx_power_requested!=null&&"requested "+n.tx_power_requested+" dBm"],["NCP firmware",c.fw],["NCP",[c.board,c.product,c.flash_kib&&c.flash_kib+" KiB flash"].filter(Boolean).join(" · ")]]);
+ $("[data-mod=held]").classList.toggle("hide",!n.held);if(n.held)ui("held",1).then(()=>hdShow(n.held)).catch(()=>{});
  if(n.channel&&document.activeElement!=$("#ch"))$("#ch").value=n.channel;
  if(n.tx_power!=null&&document.activeElement!=$("#txp"))$("#txp").value=n.tx_power;txHint();
 }

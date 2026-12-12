@@ -236,6 +236,30 @@ install instructions and the list of merged pull requests. A pre-release
 
 ### Changed
 
+- **EZSP radios: a network the hub does not own is never brought up by
+  itself.** Before, a fresh hub on an EmberZNet radio that still held a
+  network (a stick holding another hub's network, one moved from ZHA or
+  Zigbee2MQTT) brought that network up on air as its coordinator and took
+  it, devices and all. Now every EZSP image (the Linux and macOS hub, the
+  Dongle Max, the ZB-GW03, the ESP32-S31's USB radio) first reads what the
+  radio stores, without starting it, and starts only the hub's own
+  network. Anything else stays off the air: Settings › Network shows the
+  stored network's channel, PAN ID and child count, and you choose
+  **Adopt network** (type ADOPT; `network/adopt`: it becomes the hub's,
+  its devices stay paired, for a stick moved from another coordinator
+  that no longer runs it), **New network** (`network/reset`) or a
+  restore. `network/form` is refused meanwhile, and so is a radio
+  firmware flash unless forced (the held network cannot be backed up).
+  Existing installs need nothing: the hub's own network on its radio is
+  recognised as before (the ownership tag names the radio), and an older
+  tag that does not name it is matched against the stored network
+  (extended PAN ID, PAN ID, channel) and updated. API: `network/adopt`,
+  `network/info` `held`, `hub/system` `ncp.network_held` and
+  `ncp.held_network`
+  ([docs/ezsp-backend.md](docs/ezsp-backend.md#stored-networks)).
+- **ESP32-S31 USB radio: `hub/system` `radio.usb.line` is the line applied
+  to the open dongle** (RTS/CTS only where the dongle wires it and it was
+  set; null while none is open); `line_requested` is the backend's.
 - **The ZRHP coordinator's pump runs on the host core's lifecycle thread:
   `zrh-lite` holds 25 devices (was 23).** Its control requests are
   tickets the loop polls, and it pushes the application's events without

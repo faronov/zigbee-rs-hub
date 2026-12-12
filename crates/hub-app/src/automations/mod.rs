@@ -214,7 +214,7 @@ fn value_of(msg: &J, attribute: &Option<String>) -> J {
 fn num(v: &J) -> Option<f64> {
     match v {
         J::Number(n) => n.as_f64(),
-        J::String(s) => s.trim().parse().ok(),
+        J::String(s) => hub_devices::num::parse_f64(s.trim()),
         _ => None,
     }
 }

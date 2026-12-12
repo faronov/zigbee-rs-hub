@@ -462,6 +462,21 @@ fn start_sim(cfg: &Config, store: Store, rng: Rng) -> Result<Started, String> {
             version_info: [0, 0, 7, 4, 5, 0, 0xAA],
             ..SimConfig::default()
         };
+        // The simulated NCP runs the hub's network (a real radio's network
+        // the records do not own stays down: docs/ezsp-backend.md "Stored
+        // networks").
+        let mut store = store;
+        let n = &sc.network;
+        let own = hub_coord::NetworkIdentity {
+            ext_pan_id: n.extended_pan_id,
+            key_id: None,
+            pan_id: n.pan_id,
+            channel: n.radio_channel,
+            key_seq: 0,
+            coordinator_ieee: sc.effective_eui64().0,
+        };
+        hub_app::NcpNvRecords::own_simulated(&mut store, BackendKind::Ezsp, own)
+            .map_err(|e| format!("store: {e}"))?;
         let (sim, transport, clock) = Sim::new(sc, Faults::none());
         // Virtual time follows real time (the app's ticks and timeouts are real).
         sim.set_pace(Some(1));

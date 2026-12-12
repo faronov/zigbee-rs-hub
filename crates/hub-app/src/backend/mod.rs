@@ -30,7 +30,7 @@ pub mod znp;
 #[cfg(feature = "zrhp")]
 mod zrhp;
 
-pub use ncpnv::NcpNvRecords;
+pub use ncpnv::{NcpNvRecords, Stored};
 
 /// What the backend reports about the NCP's network now: its ownership
 /// and the epoch of the session it holds for. `None`: no session.
@@ -135,14 +135,26 @@ pub trait Records: KvStore {
 
     /// The replacement is over; `now` is what the backend reports then
     /// (`None`: it failed). The NCP's new network becomes the records'.
-    fn replaced(&self, now: Report<'_>) {
+    /// `Err`: its ownership could not be saved (the operator's request
+    /// fails: the next session may not bring the network up).
+    fn replaced(&self, now: Report<'_>) -> io::Result<()> {
         let _ = now;
+        Ok(())
     }
 
     /// The operator set the TX power (`network/set_tx_power`): backends
     /// that do not keep it themselves (EZSP) have it stored here.
     fn tx_power_set(&self, dbm: i8) {
         let _ = dbm;
+    }
+
+    /// The network stored on the NCP that the backend's session left down
+    /// because these records do not own it (`NcpNv`, EZSP), for
+    /// `network/info` `held` and `network/adopt`: `reason`, `stored`
+    /// (`network`, `unknown`) and for a network its `channel`, `pan_id`
+    /// and `children`. `None`: nothing held.
+    fn held(&self) -> Option<serde_json::Value> {
+        None
     }
 
     /// `hub/system`'s `store` and `ncp` objects.

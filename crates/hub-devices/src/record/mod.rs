@@ -254,7 +254,9 @@ fn rec_of(s: &str) -> Option<Rec> {
     let max = f.next()?.parse().ok()?;
     let change = match f.next()? {
         "None" => None,
-        c => Some(c.strip_prefix("Some(")?.strip_suffix(')')?.parse().ok()?),
+        c => Some(crate::num::parse_f64(
+            c.strip_prefix("Some(")?.strip_suffix(')')?,
+        )?),
     };
     f.next().is_none().then_some(Rec {
         attr,

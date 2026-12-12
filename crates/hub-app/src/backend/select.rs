@@ -870,7 +870,9 @@ pub enum BeforeFlash {
 /// not up (EZSP: `networkInit` succeeded and the network did not come up,
 /// or failed otherwise than `NOT_JOINED`; ZRHP: formed, not started): a new
 /// firmware starts without it (the zigbee-rs NCP wipes EmberZNet's NVM3 at
-/// its first boot).
+/// its first boot). A stored network an EZSP session held down (not the
+/// hub's, `network/info` `held`) cannot be backed up: refused unless
+/// `force` or `carried`.
 pub fn before_flash(info: Option<&J>, carried: bool, force: bool) -> BeforeFlash {
     let Some(i) = info else {
         return if force || carried {
@@ -890,6 +892,14 @@ pub fn before_flash(info: Option<&J>, carried: bool, force: bool) -> BeforeFlash
                     .into(),
             )
         };
+    }
+    // A stored network the session held down (EZSP: not the records'):
+    // not up, so not backed up; the flash would lose it unseen.
+    if i["held"].is_object() && !force && !carried {
+        return BeforeFlash::Refuse(
+            "the NCP stores a network the hub does not own, held down (network/info held): network/adopt it first to back it up, or send force to flash anyway (it is lost)"
+                .into(),
+        );
     }
     if i["state"].as_str() == Some("none") { BeforeFlash::Skip } else { BeforeFlash::Backup { required: !force } }
 }
@@ -1371,6 +1381,12 @@ mod tests {
         assert_eq!(before_flash(Some(&json!({"session": "ready"})), false, false), BeforeFlash::Backup { required: true }, "state unknown");
         // No network on an NCP that answers: nothing to lose.
         assert_eq!(before_flash(Some(&held("none", "ready")), false, false), BeforeFlash::Skip);
+        // A stored network held down (not the hub's): refused unless force
+        // or a network kept earlier.
+        let stored = json!({"state": "none", "session": "ready", "held": {"stored": "network", "channel": 15}});
+        assert!(matches!(before_flash(Some(&stored), false, false), BeforeFlash::Refuse(w) if w.contains("network/adopt")));
+        assert_eq!(before_flash(Some(&stored), false, true), BeforeFlash::Skip);
+        assert_eq!(before_flash(Some(&stored), true, false), BeforeFlash::Skip);
         // An NCP that does not answer, the bring-up boot: only with a kept
         // network or force.
         assert!(matches!(before_flash(Some(&held("none", "down")), false, false), BeforeFlash::Refuse(w) if w.contains("force")));

@@ -223,6 +223,17 @@ static GEN: AtomicU32 = AtomicU32::new(0);
 static LAST: Mutex<Option<(Device, bool, Option<String>)>> = Mutex::new(None);
 /// The line to apply (set by the backend; applied again at every open).
 static LINE: Mutex<Line> = Mutex::new(Line { baud: 115_200, flow: false });
+/// The line applied to the open device (`None`: none open, or not applied).
+static APPLIED: Mutex<Option<Applied>> = Mutex::new(None);
+
+/// What [`apply_line`] set on the open device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Applied {
+    /// The rate (`None`: a CDC-ACM device without line coding).
+    baud: Option<u32>,
+    /// RTS/CTS: asked for and wired on the device.
+    rts_cts: bool,
+}
 static BELL: BellSlot = BellSlot::new();
 static EVENTS: OnceLock<SyncSender<Event>> = OnceLock::new();
 static STARTED: OnceLock<Result<(), String>> = OnceLock::new();
@@ -442,25 +453,30 @@ fn request(hdl: sys::cdc_acm_dev_hdl_t, what: &str, req: u8, value: u16, data: &
 }
 
 fn apply_line(o: &Open, line: Line) -> Result<(), String> {
-    match o.dev.driver {
+    *lock(&APPLIED) = None;
+    let applied = match o.dev.driver {
         Driver::Cp210x => {
             // RTS/CTS wanted, and wired on this device (decided per open).
             let flow = line.flow && o.dev.flow();
             request(o.hdl, "CP210x SET_BAUDRATE", cp210x::SET_BAUDRATE, 0, &mut line.baud.to_le_bytes())?;
             request(o.hdl, "CP210x SET_LINE_CTL", cp210x::SET_LINE_CTL, cp210x::LINE_8N1, &mut [])?;
             request(o.hdl, "CP210x SET_FLOW", cp210x::SET_FLOW, 0, &mut cp210x::flow(flow))?;
-            request(o.hdl, "CP210x SET_MHS", cp210x::SET_MHS, cp210x::mhs(flow), &mut [])
+            request(o.hdl, "CP210x SET_MHS", cp210x::SET_MHS, cp210x::mhs(flow), &mut [])?;
+            Applied { baud: Some(line.baud), rts_cts: flow }
         }
         Driver::CdcAcm => {
             let coding =
                 sys::cdc_acm_line_coding_t { dwDTERate: line.baud, bCharFormat: 0, bParityType: 0, bDataBits: 8 };
             match unsafe { sys::cdc_acm_host_line_coding_set(o.hdl, &coding) } {
+                sys::ESP_OK => Applied { baud: Some(line.baud), rts_cts: false },
                 // A CDC device without line coding (no functional descriptors).
-                sys::ESP_OK | sys::ESP_ERR_NOT_SUPPORTED => Ok(()),
-                e => esp("SET_LINE_CODING", e),
+                sys::ESP_ERR_NOT_SUPPORTED => Applied { baud: None, rts_cts: false },
+                e => return esp("SET_LINE_CODING", e),
             }
         }
-    }
+    };
+    *lock(&APPLIED) = Some(applied);
+    Ok(())
 }
 
 /// After the open: enable the interface (CP210x), the line, DTR/RTS.
@@ -535,6 +551,7 @@ fn attach(d: Device) {
             if !o.hdl.is_null() {
                 unsafe { sys::cdc_acm_host_close(o.hdl) };
             }
+            *lock(&APPLIED) = None;
             GEN.store(epoch.wrapping_add(1), SeqCst);
             *lock(&LAST) = Some((d, false, Some(why)));
             return;
@@ -552,6 +569,7 @@ fn detach(epoch: u32) {
     let mut dev = lock(&DEV);
     let Some(o) = dev.take_if(|o| o.epoch == epoch) else { return };
     unsafe { sys::cdc_acm_host_close(o.hdl) };
+    *lock(&APPLIED) = None;
     GEN.store(epoch.wrapping_add(1), SeqCst);
     STATS.detaches.fetch_add(1, Relaxed);
     if let Some(last) = lock(&LAST).as_mut() {
@@ -780,9 +798,11 @@ impl hub_ezsp::Transport for UsbSerial {
     }
 }
 
-/// `hub/system` `radio.usb`.
+/// `hub/system` `radio.usb`: `line` as applied to the open device (null:
+/// none open), `line_requested` as the backend set it.
 pub fn status_json() -> J {
     let line = *lock(&LINE);
+    let applied = *lock(&APPLIED);
     let last = lock(&LAST).clone();
     let s = &STATS;
     json!({
@@ -797,7 +817,8 @@ pub fn status_json() -> J {
             j["error"] = err.clone().into();
             j
         }),
-        "line": {"baud": line.baud, "rts_cts": line.flow},
+        "line": applied.map(|a| json!({"baud": a.baud, "rts_cts": a.rts_cts})),
+        "line_requested": {"baud": line.baud, "rts_cts": line.flow},
         "stats": {
             "rx_bytes": s.rx_bytes.load(Relaxed),
             "rx_dropped": s.rx_dropped.load(Relaxed),
@@ -823,11 +844,14 @@ pub fn text() -> String {
         None if INSTALLED.load(SeqCst) => "  usb: no device attached\r\n".into(),
         None => format!("  usb: host {}\r\n", status_json()["host"].as_str().unwrap_or_default()),
     };
-    let line = *lock(&LINE);
+    let line = match *lock(&APPLIED) {
+        Some(Applied { baud: Some(b), rts_cts }) => format!("{b} Bd{}", if rts_cts { " RTS/CTS" } else { "" }),
+        Some(Applied { baud: None, .. }) => "no line coding".into(),
+        None => "not applied".into(),
+    };
     t += &format!(
-        "  line {} Bd{}; rx {} B (dropped {}), tx {} B (errors {}, dropped while detached {}); attaches {} detaches {} open errors {}\r\n",
-        line.baud,
-        if line.flow { " RTS/CTS" } else { "" },
+        "  line {}; rx {} B (dropped {}), tx {} B (errors {}, dropped while detached {}); attaches {} detaches {} open errors {}\r\n",
+        line,
         s.rx_bytes.load(Relaxed),
         s.rx_dropped.load(Relaxed),
         s.tx_bytes.load(Relaxed),
