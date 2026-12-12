@@ -1,5 +1,5 @@
 [English](lite-edition.md) | **Русский**
-<!-- source: lite-edition.md sha256:e1ebe4102176 -->
+<!-- source: lite-edition.md sha256:d769286c44ef -->
 
 # Lite-редакция (классический ESP32 с 4 MB без PSRAM)
 
@@ -98,7 +98,7 @@ Z-Stack от TI: без прошивки радио, способ запусти
 | Пределы | `hub_core::resources::Resources::LITE`, `Resources::LITE_ZNP` (`zrh-lite-znp`: больше устройств), `Resources::LITE_EZSP` (`zrh-gw03`) |
 | Раскладка | таблица safeboot `firmware/lite/partitions-safeboot.csv` (её updater в `factory`), `hub_core::layout::lite` (оба образа) |
 | Updater | `firmware/safeboot` для классического ESP32 (`zrh-safeboot`, LAN8720 с пинами профиля платы и Wi-Fi-станция; [Обновления](#обновления)) |
-| Релизные файлы (веб-прошивальщик устанавливает полный образ по 0x0 со стиранием после бэкапа, о котором спрашивает; затем настройка Wi-Fi через Improv Serial) | на образ: `<image>-<version>-full.bin` (все 4 MB, пишется по 0x0) и `<image>-<version>-app.bin` (`ota_0` по 0xF0000; также файл обновления); общие: `zrh-lite-<version>-bootloader.bin` (0x1000, откат приложения), `zrh-lite-<version>-partitions.bin` (0x8000), `zrh-lite-<version>-otadata.bin` (0xE000: выбирает хаб), `zrh-safeboot-<version>-lite.bin` (updater, 0x10000). Артефакт CI `lite-firmware`: те же файлы (`release-dryrun-lite/`), ELF и отчёты о размере |
+| Релизные файлы (веб-прошивальщик устанавливает полный образ HMG-01 Plus и GW90-TI по 0x0 со стиранием после бэкапа, о котором спрашивает, затем предлагает настройку Wi-Fi через Improv Serial; Bridge Pro и ZB-GW03 он показывает без кнопки установки: esptool через UART-адаптер) | на образ: `<image>-<version>-full.bin` (все 4 MB, пишется по 0x0) и `<image>-<version>-app.bin` (`ota_0` по 0xF0000; также файл обновления); общие: `zrh-lite-<version>-bootloader.bin` (0x1000, откат приложения), `zrh-lite-<version>-partitions.bin` (0x8000), `zrh-lite-<version>-otadata.bin` (0xE000: выбирает хаб), `zrh-safeboot-<version>-lite.bin` (updater, 0x10000). Артефакт CI `lite-firmware`: те же файлы (`release-dryrun-lite/`), ELF и отчёты о размере |
 
 ## Что есть и чего нет
 

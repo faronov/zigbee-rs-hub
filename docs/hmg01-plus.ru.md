@@ -1,5 +1,5 @@
 [English](hmg01-plus.md) | **Русский**
-<!-- source: hmg01-plus.md sha256:8a224dae9683 -->
+<!-- source: hmg01-plus.md sha256:c0174fccf0da -->
 
 # HamGeek HMG-01 Plus: установка lite-редакции
 
@@ -89,8 +89,8 @@ Serial ([Первая загрузка](#4-первая-загрузка)).
   (параметры те же).
 - Кабель USB-C; порт CH340C (`/dev/ttyUSB0` в Linux, `/dev/cu.usbserial-*`
   или `/dev/cu.wchusbserial*` в macOS, `COMx` в Windows).
-- Файлы хаба из релиза (веб-прошивальщик перечисляет их без кнопки
-  установки) или из запуска CI (артефакт `lite-firmware`, те же имена):
+- Файлы хаба из релиза (пункты HMG-01 Plus в веб-прошивальщике
+  устанавливают полный образ, шаг 3; или файлы релиза) или из запуска CI (артефакт `lite-firmware`, те же имена):
   `<image>-<version>-full.bin` — весь образ flash на 4 MB (загрузчик,
   таблица разделов, otadata, updater и хаб; пишется по 0x0), или его части:
   `zrh-lite-<version>-bootloader.bin` (0x1000),
