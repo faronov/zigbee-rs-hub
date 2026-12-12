@@ -442,6 +442,65 @@ fn a_sleepy_child_s_polls_are_reported_and_release_its_frames_in_every_version()
     }
 }
 
+/// As many children are tracked as the NCP's child table holds (up to
+/// 64): 40 sleepy children of a 48-child table, polling every 7.5 s, all
+/// have their polls reported from their second on. With fewer slots than
+/// children polling, each poll would find its child forgotten and only
+/// measure (32 slots: none reported).
+#[test]
+fn forty_children_polling_every_7_5_s_are_all_reported() {
+    let mut cfg = sim(13);
+    cfg.config_values = vec![(ConfigId::MAX_END_DEVICE_CHILDREN, 48)];
+    let ids: Vec<u16> = (0..40).map(|i| 0x3000 + i).collect();
+    cfg.children = ids
+        .iter()
+        .map(|id| ChildData {
+            eui64: Eui64::from_u64(0x0015_8D00_0000_0000 | u64::from(*id)),
+            node_type: NodeType::SLEEPY_END_DEVICE,
+            id: *id,
+            timeout: 8,
+            ..ChildData::default()
+        })
+        .collect();
+    let mut rig = Rig::new(cfg);
+    rig.next_up();
+    assert_eq!(rig.coord().status().caps.unwrap().tables.children, Some(48));
+    // Virtual time in steps of at most 200 ms (the host keeps up), the
+    // events drained meanwhile (a full queue would hold the callbacks back).
+    let after = |rig: &mut Rig, ms: u64| {
+        let mut left = ms;
+        while left > 0 {
+            let step = left.min(200);
+            rig.sim.advance(step);
+            left -= step;
+            thread::sleep(Duration::from_micros(500));
+            rig.drain();
+        }
+    };
+    for round in 0..3 {
+        if round > 0 {
+            // Each child's next poll 7.5 s after its last (40 x 100 ms).
+            after(&mut rig, 3_500);
+        }
+        for id in &ids {
+            rig.sim.ncp(|n| n.child_poll(*id));
+            after(&mut rig, 100);
+        }
+    }
+    after(&mut rig, 3_000);
+    rig.until("every child's polls", |l| polls(l).len() >= 2 * ids.len());
+    thread::sleep(Duration::from_millis(100));
+    rig.drain();
+    for id in &ids {
+        let n = polls(&rig.log)
+            .iter()
+            .filter(|(_, nwk, _)| nwk == id)
+            .count();
+        assert_eq!(n, 2, "0x{id:04X}: its 2nd and 3rd polls");
+    }
+    rig.finish();
+}
+
 /// Review of #260: a child whose polls come further apart than the NCP's
 /// hold (30 s) plus the 2 s report delay is not reported: what the hub
 /// would release at such a poll would be dropped before the next one and
