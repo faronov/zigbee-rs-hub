@@ -68,10 +68,11 @@ RTC memory, and a dump that changed since the boot before was written by
 that boot's crash. `hub/crash` marks a dump no kept report claims (`mismatch`: an older
 crash's, or its report was cleared). Clearing the report that owns it, or
 all reports, erases the dump. The classic ESP32 gateways (Dongle Max,
-SLZB-06) and the 4 MB S3 (the safeboot layout, docs/safeboot.md: the
-partition gave its room to the updater) have no `coredump` partition in
-their tables, and their images no core dump writer (the 4 MB S3 images
-are built with `firmware/hub/sdkconfig.4mb`): their reports have the panic
+SLZB-06 and the lite edition's boards), the ZBBridge-PR2 and the 4 MB S3
+(the safeboot layout, docs/safeboot.md: the partition gave its room to
+the updater) have no `coredump` partition in their tables, and their
+images no core dump writer (the 4 MB S3 images are built with
+`firmware/hub/sdkconfig.4mb`, the PR2's with `firmware/hub/sdkconfig.pr2`): their reports have the panic
 handler's backtrace and the log before the crash, `hub/crash` says
 `coredump_kept: false` and `hub/crash/coredump` answers `not_found`.
 

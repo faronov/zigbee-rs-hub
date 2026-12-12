@@ -39,7 +39,8 @@ alone** (gateway feature `lite-ezsp`):
 
 The hub's EZSP backend speaks **EZSP 8 and newer** (EmberZNet 6.7 and
 newer; `hub_ezsp::ezsp::version`, docs/ezsp-backend.md). EZSP 13
-(EmberZNet 7.4) is the version it was verified with on hardware; EZSP 8
+(EmberZNet 7.4) is the version it was verified with on hardware, and
+EZSP 9 (EmberZNet 7.1.1 on another stick) has run there too; EZSP 8
 (EmberZNet 6.7.8, Tasmota's image) is supported from the SDK sources and
 the simulator, **not yet verified on a unit**: the hub's log then says
 `EZSP 8 is supported from the SDK sources and the simulator, not yet
@@ -91,7 +92,12 @@ Tasmota 9.5 is known to flash the module. Blakadder's page warns that
 newer Tasmota builds fail (Tasmota issue #23001). If the upload is cut
 short, the radio stays in its bootloader: upload the file again. A
 network that Tasmota formed usually survives the update in the radio's
-NVM3. The hub starts on it if it does, but it does not read Tasmota's
+NVM3. The hub does not bring up a stored network its records do not own:
+it stays off the air, and Settings › Network shows it as held (its
+channel, PAN ID and child count) with two choices: **Adopt network**
+(type `ADOPT`; `network/adopt`) brings it up as the hub's and imports the
+devices the radio knows, **New network** forms another one over it
+(docs/ezsp-backend.md "Stored networks"). The hub does not read Tasmota's
 device list (in the EEPROM): devices then show up as they talk, or pair
 them again.
 
@@ -107,8 +113,11 @@ file. That is also the way when Tasmota is already gone.
 `hub_core::gecko`'s simulated Gecko bootloader only.
 
 In the web UI open Settings › **Zigbee radio firmware** (EFR32MG21),
-choose the `.ota` (or `.gbl`) file and click **Upload**. The hub has no
-room to store the file, so it goes up twice:
+choose the `.ota` (or `.gbl`) file and click **Upload**. The card is
+there from the hub's start, also while the radio gives the hub no EZSP
+session (a radio left in its bootloader, or one older than EmberZNet
+6.7): it is the way out then. The hub has no room to store the file, so
+it goes up twice:
 
 1. **Checked, nothing written.** The hub reads the whole file through its
    GBL validator. It must be a sealed image: the header says encrypted
@@ -134,7 +143,8 @@ room to store the file, so it goes up twice:
    hub starts the new firmware and restarts on it.
 
 EmberZNet keeps its network in the radio's NVM3 across such an update, so
-the hub normally finds it running. The kept backup goes onto the radio
+the hub normally finds its own network there again and brings it up (a
+network the hub did not own before stays held, as above). The kept backup goes onto the radio
 only if the new firmware has no network (Settings › Zigbee radio firmware
 shows the restore). Keep the page open and the power on: about 30 s for
 the check, about a minute for the write.
@@ -431,7 +441,8 @@ access point: get it as above once the hub is on your network. Or set
 the Wi-Fi on the console: `wifi set <ssid> <password>`.
 
 Then form a network (Settings › Zigbee network), or keep the one the
-radio has, and add the hub to Home Assistant (the zigbee-rs-hub
+radio has (a network the hub does not own yet is held until you adopt it:
+**Adopt network**, above), and add the hub to Home Assistant (the zigbee-rs-hub
 integration, same address and token). A short press of the button opens
 joining for 3 minutes.
 

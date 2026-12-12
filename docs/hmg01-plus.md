@@ -256,7 +256,7 @@ PORT`, PuTTY) and press reset (or replug). Expect lines like:
 
 ```text
 zrh-gateway 0.2.0 on HamGeek HMG-01 Plus (untested), reset: power-on
-app zrh-lite-<version> (ESP-IDF v5.5.1), chip model 1 package … rev v3.1, 2 cores, …   (zrh-lite-znp-<version>)
+app zrh-lite-<version> (ESP-IDF v5.5.6), chip model 1 package … rev v3.1, 2 cores, …   (zrh-lite-znp-<version>)
 memory mode no-psram (0 KiB PSRAM; the board has 0 KiB)
 flash 4096 KiB, table Ok(Lite), running app @0x0F0000, boot app @0x0F0000
 hubdata (256 KiB): …

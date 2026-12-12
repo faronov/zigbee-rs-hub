@@ -30,10 +30,24 @@ TCP).
 | Hardware | Host | Radio / backend | Image | Install | State |
 |---|---|---|---|---|---|
 | Espressif Thread BR / Zigbee Gateway board, 8 MB S3 | ESP32-S3, PSRAM quad or octal | ESP32-H2, zigbee-rs NCP / ZRHP | `tbr-hub` 8 MB (MQTT, advanced console, Zigbee OTA with the image store) | web flasher | released |
-| same board, 4 MB S3 sample | ESP32-S3, 4 MB flash | same | `tbr-hub` 4 MB dev (MQTT) | web flasher | released |
-| Linux host (x86_64, aarch64, armv7, mips, mipsel) | PC, Raspberry Pi, NAS, OpenWrt router, Home Assistant OS | a USB adapter or a TCP radio: EmberZNet (EZSP 8+, 6.7 or newer; verified on hardware: EZSP 13), zigbee-rs NCP (ZRHP) or TI Z-Stack 3.x.0 (ZNP, experimental) | `zigbee-rs-hub` (MQTT, advanced console, Zigbee OTA with the image store) | static binary + systemd, container image, Home Assistant add-on ([docs/linux.md](docs/linux.md)) | new in hub 0.5.0 (mips, mipsel best effort); tested on the simulated radios (CI, the integration's end-to-end suite) |
-| Espressif ESP32-S31-Function-CoreBoard-1 | ESP32-S31 (RISC-V), 16 MB flash, 16 MB PSRAM, gigabit Ethernet (RGMII, YT8531) + Wi-Fi 6 station | the S31's own 802.15.4 radio: the zigbee-rs ZRHP NCP in process (core 1, state in PSRAM), the hub's ZRHP host over an in-memory pipe | `zrh-s31hub` (ESP-IDF v6.1.1, its own workspace) | USB (build artifact of CI) | **bring-up (H4)**: H0 boots on one board (PSRAM, the Ethernet driver); the in-process NCP is built, not run yet; the Ethernet link, web UI and API not run yet ([docs/esp32-s31.md](docs/esp32-s31.md)) |
-| SONOFF Dongle Max (Dongle-M) | ESP32-D0WDR2-V3, 16 MB flash, 2 MB PSRAM, Ethernet (PoE) + Wi-Fi | EFR32MG24, SONOFF's EmberZNet 7.4.5 NCP / EZSP 13 | `zrh-donglem` (MQTT, advanced console, Zigbee OTA with the image store in SONOFF's `files` partition once claimed, self-update) | SONOFF's web console (into `ota_1`; SONOFF's table, bootloader and application stay), or USB | runs on one lab unit (EZSP session in 2.6 s, a sleepy end device joined and interviewed); HIL checklist in `docs/dongle-max.md` |
+| same board, 4 MB S3 sample | ESP32-S3, 4 MB flash | same | `tbr-hub` 4 MB (MQTT, Zigbee OTA for streamed images) | web flasher | released |
+| Linux host (x86_64, aarch64, armv7, mips, mipsel) | PC, Raspberry Pi, NAS, OpenWrt router, Home Assistant OS | a USB adapter or a TCP radio: EmberZNet (EZSP 8–18, 6.7 or newer; run on hardware: EZSP 9 and 13), zigbee-rs NCP (ZRHP) or TI Z-Stack 3.x.0 (ZNP, experimental) | `zigbee-rs-hub` (MQTT, advanced console, Zigbee OTA with the image store) | static binary + systemd, container image, Home Assistant add-on ([docs/linux.md](docs/linux.md)) | new in hub 0.5.0 (mips, mipsel best effort); tested on the simulated radios (CI, the integration's end-to-end suite) |
+| Espressif ESP32-S31-Function-CoreBoard-1 | ESP32-S31 (RISC-V), 16 MB flash, 16 MB PSRAM, gigabit Ethernet (RGMII, YT8531) + Wi-Fi 6 station | the S31's own 802.15.4 radio: the zigbee-rs ZRHP NCP in process (core 1, state in PSRAM), the hub's ZRHP host over an in-memory pipe; or a dongle on its USB-A host port (a zigbee-rs nRF52840 NCP over CDC-ACM, a ZBT-1/CP210x EmberZNet stick with RTS/CTS) | `zrh-s31hub` (ESP-IDF v6.1.1, its own workspace) | USB (build artifact of CI) | **bring-up**: on one board, the in-process NCP formed a network and a router joined, was interviewed and removed through the console API; a zigbee-rs nRF52840 dongle on the USB port ran a sleepy end device; the Ethernet link, web UI and API not run yet ([docs/esp32-s31.md](docs/esp32-s31.md)) |
+| SONOFF Dongle Max (Dongle-M) | ESP32-D0WDR2-V3, 16 MB flash, 2 MB PSRAM, Ethernet (PoE) + Wi-Fi | EFR32MG24, SONOFF's EmberZNet 7.4.5 NCP / EZSP 13, or the zigbee-rs NCP (ZRHP) the hub can flash | `zrh-donglem` (MQTT, advanced console, Zigbee OTA with the image store in SONOFF's `files` partition once claimed, self-update) | SONOFF's web console (into `ota_1`; SONOFF's table, bootloader and application stay), or USB | runs on one lab unit (EZSP session in 2.6 s, a sleepy end device joined and interviewed); HIL checklist in `docs/dongle-max.md` |
+| SONOFF Zigbee Bridge Pro Gen2 (ZBBridge-PR2) | ESP32-S3, 16 MB flash, 8 MB octal PSRAM, Wi-Fi | ESP32-H2, zigbee-rs NCP / ZRHP | `zrh-pr2`; `zrh-pr2-matter` with a Matter bridge (experimental) | USB (web flasher), after a backup | field-tested on one lab unit ([docs/sonoff-zbbridge-pr2.md](docs/sonoff-zbbridge-pr2.md), [docs/matter-bridge.md](docs/matter-bridge.md)) |
+| HamGeek HMG-01 Plus, SONOFF Zigbee Bridge Pro, AVATTO GW90-TI | classic ESP32 (4 or 16 MB flash) | TI CC2652P/P7: Z-Stack 3.x.0 (ZNP) or the zigbee-rs NCP (ZRHP, HMG-01 Plus) | the lite edition: `zrh-lite`, `zrh-lite-znp`, `zrh-zbbp`, `zrh-gw90` | USB: esptool, or the web flasher where the board's page says so | experimental: an HMG-01 Plus ran `zrh-lite-znp`, a Bridge Pro ran `zrh-zbbp` 0.6.0; the GW90-TI untested ([docs/lite-edition.md](docs/lite-edition.md)) |
+| eWeLink ZB-GW03 (V1.2, V1.4) | ESP32, 4 MB flash, Ethernet | EFR32MG21: EmberZNet 6.7.8 (V1.2, Gecko bootloader 1.3.x) or 7.4.x (V1.4, 1.9.x) | `zrh-gw03` (the lite edition with the EZSP backend) | USB (debug pads) | untested on hardware ([docs/zb-gw03.md](docs/zb-gw03.md)) |
+
+**EmberZNet radios (EZSP).** Every EZSP host (Linux, the Dongle Max, the
+ZB-GW03, the S31's USB port, `hubctl`) takes EmberZNet 6.7 or newer, EZSP
+8 to 18; EZSP 13 (EmberZNet 7.4.5) is verified on hardware and EZSP 9
+(7.1.1) has run there too, the rest is supported from the SDK sources and
+the simulator. A network stored on a stick that the hub's records do not
+own is **held**: kept off the air until you decide (Settings › Network:
+*Adopt network*, typing `ADOPT`, or a new network; `network/adopt`,
+`network/reset`). A sleepy device's queued commands go out at its next
+poll when it polls at least every ~31 s; slower pollers get them after
+their next report ([docs/ezsp-backend.md](docs/ezsp-backend.md)).
 
 ## Phases
 
@@ -53,7 +67,7 @@ details in the zigbee-rs book, "Web Flasher").
 
 | Flasher entry | Port | Image |
 |---|---|---|
-| Thread Border Router board, S3 (4 MB / 8 MB, detected) | S3, USB2 | `tbr-hub`: production layout (A/B OTA) on 8 MB, dev layout (no OTA) on 4 MB |
+| Thread Border Router board, S3 (4 MB / 8 MB, detected) | S3, USB2 | `tbr-hub` on the safeboot layout of its flash size: the updater in `factory`, the hub in its app slot ([docs/safeboot.md](docs/safeboot.md)) |
 | Thread Border Router board, H2 | H2, USB1 | ZRHP NCP, UART 921 600 with RTS/CTS |
 
 - **Flash size:** the S3 entry first reads the chip's flash ID and partition
@@ -217,7 +231,7 @@ own download. The manual ZCL/Tuya console and live frame tap are the
 optional `advanced` feature; an image without it answers those API
 requests with `unsupported`. `hub/info.advanced` reports whether they are
 present. The Zigbee device OTA server (`ota`; `ota-store` adds the image
-store in the 8 MB layout's second app slot and implies it) is in every
+store in the 8 MB layout's `hubdata` and implies it) is in every
 image: the 4 MB images have it for streamed images (the Updates tab or
 Home Assistant serves the file) and, to make room, no reader of 0.4.x's
 JSON device records (to keep a 0.4.x board's devices with
@@ -262,7 +276,7 @@ PSRAM (HamGeek HMG-01 Plus, experimental: a first unit ran `zrh-lite-znp`) get t
 `docs/lite-edition.md`): one backend, no MQTT or TLS, Ethernet or Wi-Fi
 one at a time, its own limits, updates through the S3's updater built
 for the classic ESP32 (safeboot layout). The SONOFF Zigbee Bridge Pro
-(4 MB flash, 2 MB PSRAM, Wi-Fi only; untested) gets the lite edition's
+(4 MB flash, 2 MB PSRAM, Wi-Fi only; one tester's unit ran 0.6.0) gets the lite edition's
 ZNP image built with PSRAM support, `zrh-zbbp`, with the PSRAM profile's
 limits (`docs/zbbridge-pro.md`). The AVATTO GW90-TI (16 MB flash, PoE
 Ethernet, CC2652P, its in-package PSRAM unusable; untested) gets the lite
@@ -280,9 +294,8 @@ with a Matter bridge (experimental, Matter test certificates: Home
 Assistant needs its Matter Server's test-net DCL option; its own update
 channel; `docs/matter-bridge.md`).
 
-The 4 MB app still has a 2,944 KiB slot and no hub A/B update; this change
-adds neither SoftAP nor Zigbee OTA. Release **0.2.0** predates these
-variants: its 4 MB images omit MQTT and include the console.
+Release **0.2.0** predates these variants: its 4 MB images omit MQTT and
+include the console.
 
 ### Coordinator backends (cargo features)
 
@@ -297,7 +310,8 @@ The application runs on a coordinator backend chosen at build time
 | `hub-mqtt`, `hub-ota` | none | link no hub-ncp or zigbee-zrhp (CI checks the tree) |
 | `zigbee-rs-hub` (Linux) | `zrhp` + `ezsp` + `znp` + `remote-radio` (hub-app `advanced`, `ota-store`) | chosen at start: `--backend auto` asks the radio (EZSP, ZRHP, Z-Stack), on a serial port or a remote radio; `--probe` prints what answered (JSON) and exits (`docs/linux.md`) |
 | `hubctl` | `zrhp` + `ezsp` + `znp` + `remote-radio` | `--sim` / `--serial` / `--tcp` (ZRHP); `--backend ezsp --sim` (the EZSP simulated NCP, `serve`) or `--tcp` (a remote EmberZNet NCP); `--backend znp --sim`, `--serial PATH` (a TI Z-Stack 3.x.0 coordinator stick) or `--tcp` (a remote one; `serve`); `probe` (what the radio on `--serial` or `--tcp` runs, as JSON) |
-| `zrh-donglem` (Dongle Max) | `ezsp` (hub-app `ezsp`, `advanced`, `ota-store`), `remote-radio` (default; `--no-default-features`: a build without it); `zrh-slzb06` the same without `remote-radio` (`--features remote-radio` adds it) | the hub app on SONOFF's stock EmberZNet NCP (`docs/dongle-max.md`); no ZRHP code |
+| `zrh-donglem` (Dongle Max) | `ezsp` + `zrhp` (hub-app `ezsp`, `zrhp`, `advanced`, `ota-store`), `remote-radio` (default; `--no-default-features`: a build without it); `zrh-slzb06` the same without `remote-radio` (`--features remote-radio` adds it) | the hub app on SONOFF's stock EmberZNet NCP or the zigbee-rs NCP on the MG24, detected at boot (`ncp_backend`; `docs/dongle-max.md`) |
+| `zrh-s31hub` (ESP32-S31) | `zrhp` + `ezsp` (its own workspace) | the in-process zigbee-rs NCP, or a dongle on the USB host port (ZRHP, then EZSP, detected; `docs/esp32-s31.md`) |
 | `zrh-lite` (lite edition, HMG-01 Plus) | `zrhp` only (gateway features `lite`, `zrhp`: hub-app `zrhp`, `ota`) | the hub app on the zigbee-rs ZRHP NCP of the CC2652P7 (`docs/lite-edition.md`); no EZSP, ZNP, MQTT, TLS or remote-radio code (CI checks the symbols) |
 | `zrh-lite-znp` (lite edition, HMG-01 Plus) | `znp` only (gateway features `lite`, `znp`: hub-app `znp`, `ota`) | the hub app on Koenkk's Z-Stack 3.x.0 coordinator on the CC2652P7; no ZRHP (hub-ncp, zigbee-zrhp), EZSP, MQTT, TLS or remote-radio code (CI checks the symbols) |
 | `zrh-zbbp` (lite edition with PSRAM support, Zigbee Bridge Pro) | `znp` only (gateway feature `lite-znp`, as `zrh-lite-znp`) | the same app built with PSRAM support on the board's pins (the PSRAM profile, Rust atomics without S32C1I) for Tasmota's Z-Stack 3.x.0 build on the CC2652P1F (`docs/zbbridge-pro.md`); the same symbol checks |
@@ -386,7 +400,7 @@ compiler prototype: [`tools/zdefc-proto/`](tools/zdefc-proto/).
 | `crates/hub-coord` | Coordinator backend boundary (`std`, no backend protocol crate): requests and outcomes, events, errors, capabilities, network identity, the administration traits, and the APS/Green Power types the engine exchanges (re-exported by `hub-devices`); see `docs/coordinator-boundary.md` |
 | `crates/hub-core` | Portable `no_std` core: board wiring (`board`) and board profiles (`profile`: Thread BR, SONOFF Dongle-M), flash layouts (`layout`), buffer limits (`resources`), esptool DTR/RTS → EN/BOOT logic (`lines`), re-export of `zigbee-zrhp` behind feature `zrhp` (git dependency on faronov/zigbee-rs, pinned rev) |
 | `crates/hub-web` | The embedded web UI: a static page (`web/index.html`) and the tabs it loads on demand (`web/ui/*.html`), gzip-compressed by `build.rs` |
-| `crates/hub-ota` | Zigbee OTA Upgrade server (cluster 0x0019): OTA file format, streamed images, image store (inactive app slot, 8 MB), server state machine, simulated OTA client ([`docs/ota.md`](docs/ota.md)) |
+| `crates/hub-ota` | Zigbee OTA Upgrade server (cluster 0x0019): OTA file format, streamed images, image store (a flash region of `hubdata` or `files`), server state machine, simulated OTA client ([`docs/ota.md`](docs/ota.md)) |
 | `crates/hub-app` | Stage 2: the engine on a coordinator backend (`Backend`: ZRHP with feature `zrhp`, EZSP with `ezsp`), transport, device registry in the host store and its ownership (`NcpNv` decision for EZSP), app thread with the API sessions, catalog verifier (trusted keys) |
 | `crates/hub-ezsp` | ASH + EZSP host for EmberZNet NCPs (EZSP 8–18), simulated NCP, the EZSP coordinator backend ([`docs/ezsp-backend.md`](docs/ezsp-backend.md)) |
 | `crates/hub-znp` | TI MT (ZNP) host for Z-Stack 3.x.0 coordinator firmware (CC2652P/P7, CC1352P, CC2674P10), simulated Z-Stack NCP, the ZNP coordinator backend ([`docs/znp-backend.md`](docs/znp-backend.md)) |
@@ -1534,8 +1548,8 @@ UI and the HA integration see.
 
 ## Device firmware updates (Zigbee OTA)
 
-Draft (branch `zigbee-ota-v2`, [docs/ota.md](docs/ota.md), API in
-device-support 14.11): the hub is the OTA Upgrade server (cluster 0x0019)
+[docs/ota.md](docs/ota.md), API in device-support 14.11: the hub is the
+OTA Upgrade server (cluster 0x0019)
 of its network and downloads nothing itself. Two image sources:
 **streaming**: a connected client — Home Assistant (preferred), a browser
 tab (**Updates** on a build without the store, "keep this tab open"),
@@ -1544,11 +1558,13 @@ tab (**Updates** on a build without the store, "keep this tab open"),
 stream (at most 4 streams with PSRAM, `Resources::ota_streams`), answers
 the device WAIT_FOR_DATA while a chunk is on its way and ends the transfer
 cleanly when the client goes away (the device retries later). **Image
-store** (8 MB images only, feature `ota-store`): uploads (web UI, Home
-Assistant, `hubctl ota-upload`; resumable, `replace` at begin, checked in
-flash: header, sub-elements, SHA-256) go to the **inactive app slot**
-(3 MiB) — locked against hub self-updates both ways, lost when the hub
-updates itself, re-checked at boot. **Zigbee OTA is in every image**
+store** (feature `ota-store`: the 8 MB S3, the 16 MB GW90-TI and
+ZBBridge-PR2, the Dongle Max, Linux): uploads (web UI, Home Assistant,
+`hubctl ota-upload`; resumable, `replace` at begin, checked in flash:
+header, sub-elements, SHA-256) go to a flash region of their own (1 MiB
+of `hubdata` on the 8 MB S3, 6 272 KiB on the 16 MB tables, 1 MiB of
+`files` on the Dongle Max), kept through hub updates and re-checked at
+boot. **Zigbee OTA is in every image**
 (feature `ota`, implied by `ota-store`): the 4 MB images (after 0.5.0)
 serve streamed images only; up to 0.5.0 they had no server (`ota/*`
 answered `unsupported`; an endpoint stored by an older image is
@@ -1573,8 +1589,8 @@ hardware: the 8 MB store. App image vs main (3c777d2, quad PSRAM, CI):
 8 MB (`mqtt,advanced,ota-store`) 2 933 504 B, +131 232 B, 93.3 % of the
 3 MiB slot; 4 MB (`mqtt`, no Zigbee OTA) 2 785 520 B, +3 632 B (generic
 plumbing kept in every image: app clusters and their outcomes, events
-serialized once), 92.4 % of the 2 944 KiB slot; no static RAM. Open: hub self-OTA must take the
-app-slot lock. zigbee-rs devices advertise OTA manufacturer code 0x6D6B
+serialized once), 92.4 % of the 2 944 KiB slot; no static RAM.
+zigbee-rs devices advertise OTA manufacturer code 0x6D6B
 (devices on older firmware: one transition file with 0x1234).
 
 ## Updating the hub and its radio
@@ -1598,7 +1614,7 @@ browser (the GitHub Pages mirror); the hub itself downloads nothing.
   Over USB: the web flasher, or `tools/safeboot-upload.py` on the
   updater's USB console. The first install of 0.5.0 is an erase install
   (new partition table).
-- **The lite edition (HMG-01 Plus, Zigbee Bridge Pro, AVATTO GW90-TI, eWeLink ZB-GW03; its updater has not run on hardware yet)** updates the
+- **The lite edition (HMG-01 Plus, Zigbee Bridge Pro, AVATTO GW90-TI, eWeLink ZB-GW03; its updater has run on a Bridge Pro's unit)** updates the
   same way through the same updater built for its classic ESP32 (one build per board)
   (`docs/lite-edition.md`, "Updates"): Ethernet or Wi-Fi in the updater,
   the trial confirmed once an interface has an address and the app
@@ -1621,6 +1637,21 @@ browser (the GitHub Pages mirror); the hub itself downloads nothing.
   The hub's boot also resets an H2 that does not answer (a flash cut by a
   power loss), and the file is uploaded and flashed again. About half a
   minute for a 740 KiB app.
+- **EmberZNet radios through their Gecko bootloader** (the Dongle Max's
+  MG24, [docs/dongle-max.md](docs/dongle-max.md); the ZB-GW03's
+  EFR32MG21, [docs/zb-gw03.md](docs/zb-gw03.md)): an uploaded GBL, or
+  **online** an image from a pinned allow-list compiled into the hub
+  (`hub_core::gecko::pinned`: SONOFF's EmberZNet 7.4.5 for the Dongle Max;
+  CoolKit's 7.4.5.0 for a ZB-GW03 V1.4, Tasmota's 6.7.8 as a V1.2's repair
+  image): the browser downloads it, the hub takes it only with the pinned
+  size and SHA-256. The network is backed up and kept first.
+- **TI radios through their ROM bootloader** (the lite edition's CC2652P/P7,
+  [docs/lite-edition.md](docs/lite-edition.md)): Koenkk's `.hex` or a
+  whole-flash `.bin`, refused when its CCFG names another bootloader pin.
+
+The *Zigbee radio firmware* card is there from the hub's start, also while
+the radio gives the hub no session (a firmware the backend refuses, a
+radio left in its bootloader): it is the way out then.
 
 ## Home Assistant integration
 

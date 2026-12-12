@@ -1,6 +1,9 @@
 # SONOFF Zigbee Bridge Pro: installing the lite edition
 
-**Status: untested.** No Zigbee Bridge Pro has run the hub. The image
+**Status: untested.** One tester's unit has run `zrh-zbbp` 0.6.0 and its
+updater, which showed the PSRAM problem described under
+[Known issues](#known-issues); nothing else about this board has been
+confirmed on hardware, and its board profile stays `untested`. The image
 (`zrh-zbbp`) and its updater build in CI with size gates, and the board
 profile is host-tested against Tasmota's template. The pins come from
 Tasmota's template, Tasmota's radio flasher and Tasmota discussion #14419
@@ -342,7 +345,7 @@ its PSRAM test: see [Known issues](#known-issues) for the way back. Expect:
 ```text
 zrh-gateway … on SONOFF Zigbee Bridge Pro (untested), reset: power-on
 SONOFF Zigbee Bridge Pro (untested): untested board profile (pins from vendor sources, not run on a unit)
-app zrh-zbbp-<version> (ESP-IDF v5.5.1), chip model 1 package … rev v3.x, 2 cores, …
+app zrh-zbbp-<version> (ESP-IDF v5.5.6), chip model 1 package … rev v3.x, 2 cores, …
 memory mode psram (… KiB PSRAM; the board has 2048 KiB)
 flash 4096 KiB, table Ok(Lite), running app @0x0F0000, boot app @0x0F0000
 NCP UART1: tx 19 rx 23 at 115200 Bd, no flow control

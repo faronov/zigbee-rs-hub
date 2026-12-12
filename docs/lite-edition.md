@@ -16,7 +16,7 @@ HamGeek HMG-01 Plus v1.5 (ESP32-WROOM-32, LAN8720 Ethernet, CH340C USB,
 RF-BM-2652P4I = CC2652P7; the ZigStar UZG-01 design).
 
 **With PSRAM: `zrh-zbbp`.** The SONOFF Zigbee Bridge Pro (4 MB flash,
-2 MB PSRAM, Wi-Fi only, CC2652P1F; untested,
+2 MB PSRAM, Wi-Fi only, CC2652P1F; one tester's unit ran 0.6.0,
 [zbbridge-pro.md](zbbridge-pro.md)) runs `zrh-lite-znp`'s features built
 with PSRAM support:
 
@@ -50,7 +50,9 @@ the **EZSP backend alone** (gateway feature `lite-ezsp`: `lite` and
 Max's MG24 tools or a `files` region) and its own limits
 (`Resources::LITE_EZSP`, [Device caps](#device-caps)), with its own
 bootloader build and updater. The radio must run EmberZNet 6.7 or newer
-(EZSP 8; verified on hardware: EZSP 13). Its app image is 14 KB larger than `zrh-lite-znp`'s, its
+(EZSP 8 or newer; run on hardware: EZSP 9 and 13), and a network stored on
+it that the hub does not own stays off the air until adopted
+([zb-gw03.md](zb-gw03.md)). Its app image is 14 KB larger than `zrh-lite-znp`'s, its
 static RAM 0.3 KB smaller. An image with both EZSP and ZRHP (the Dongle
 Max's backend detection) would not fit the 2 880 KiB slot (3.12 MB
 measured).
@@ -111,7 +113,8 @@ layout, safeboot) is the same in both.
 | Firmware updates (`firmware/*`) | through its **updater** in `factory` ([Updates](#updates)): an upload or the signed release, on trial | A/B slots |
 | NCP firmware update | the TI radio through its ROM bootloader, streamed from the web UI (an Intel HEX or whole-flash `.bin`, its CCFG checked against the board's bootloader pin first; [Radio firmware](#radio-firmware)) | MG24 through its Gecko bootloader |
 | Network | Ethernet **or** Wi-Fi, one at a time | Ethernet, Wi-Fi fallback, both kept |
-| Remote radio, EZSP, developer console | no | features |
+| Remote radio, developer console | no | features |
+| EZSP | only `zrh-gw03` (the EZSP backend alone) | yes |
 
 For Home Assistant nothing changes: the integration uses the WebSocket
 API, and the features the hub lists (`hub/info` `maintenance`) leave out
@@ -666,7 +669,9 @@ Read only.
 Settings › **Zigbee radio firmware** writes a new radio firmware through
 the same ROM bootloader (`ncp/update/*` in stream mode,
 `firmware/gateway/src/tiflash.rs`, `hub_core::tibsl`; untested on
-hardware). Choose the file and **Upload**:
+hardware). The card is there from the hub's start, also while the radio
+gives the hub no session (a vendor's firmware the backend refuses, a
+radio left in its bootloader). Choose the file and **Upload**:
 
 - **The file**: an Intel HEX file (`.hex`, as Koenkk's Z-Stack builds come)
   or a whole-flash `.bin`. It must cover the radio's whole flash up to its

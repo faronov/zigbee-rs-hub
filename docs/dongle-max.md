@@ -77,7 +77,7 @@ Decided 2026-11-24; `zrh-donglem` 0.2.0 (0.3.0: the version of the hub release):
 | Zigbee device OTA | yes: the 1 MiB image store in the claimed `files` region (`ota_store`), larger images streamed from a client; streamed only until the claim |
 | ESP32 self-update | yes: `firmware/*` requests, Settings › Firmware; into the other app slot (the first one replaces SONOFF's application, after a confirmation) |
 | Ethernet (also PoE-powered) and Wi-Fi | yes: Ethernet first, the Wi-Fi station after 10 s without an Ethernet address |
-| Network backup/restore (Open Coordinator Backup) | yes: `network/backup` and `network/restore` on the EZSP backend, in the format zigpy/ZHA and Zigbee2MQTT use (`docs/ezsp-backend.md`, "Backup and restore"); host-tested against the simulated NCP (EZSP 13–18); an export and a restore onto the same network ran on the lab unit (0.3.0, the joined sensor kept working) |
+| Network backup/restore (Open Coordinator Backup) | yes: `network/backup` and `network/restore` on the EZSP backend, in the format zigpy/ZHA and Zigbee2MQTT use (`docs/ezsp-backend.md`, "Backup and restore"); host-tested against the simulated NCP (EZSP 8–18); an export and a restore onto the same network ran on the lab unit (0.3.0, the joined sensor kept working) |
 | Green Power through EZSP | later |
 | MG24 firmware update through the Gecko bootloader | yes, run on the lab unit in both directions (0.4.2, zigbee-rs NCP 0.1.3): a GBL uploaded into the `radio` area, validated, flashed over XMODEM after a kept network backup; SONOFF's EmberZNet ⇄ the zigbee-rs ZRHP NCP ("Replacing the MG24 firmware") |
 | Coordinator backend | EZSP (SONOFF's EmberZNet NCP) or ZRHP (the zigbee-rs NCP): both in the image, the boot picks one (`ncp_backend`: `auto` asks the MG24) |
@@ -650,7 +650,9 @@ the flash (`hub_core::gecko::gbl`):
 
 Settings › Zigbee radio firmware (MG24): choose the `.gbl`, Upload, then
 Flash…; or the API (`ncp/update/*`), or the console (`ncp flash confirm`,
-the image uploaded through the API). What happens, on a thread of its own:
+the image uploaded through the API). The card is there from the hub's
+start, also while the MG24 gives the hub no session (a firmware no backend
+speaks, the Gecko bootloader). What happens, on a thread of its own:
 
 1. The stored image is read back and checked again (and its SHA-256).
 2. **Any network the NCP holds is backed up with its keys and kept on
@@ -890,7 +892,7 @@ the MG24 runs EmberZNet again.
 
 ## Image and sdkconfig
 
-Target `xtensa-esp32-espidf`, ESP-IDF v5.5.1, Xtensa Rust 1.90 (`esp`).
+Target `xtensa-esp32-espidf`, ESP-IDF v5.5.6, Xtensa Rust 1.97 (`esp`).
 
 | Setting | Value | Why |
 |---|---|---|
@@ -1068,9 +1070,10 @@ stored network (the hub's backend calls it at every session start).
 - **MG24 firmware updates** ("Replacing the MG24 firmware"): run on the
   lab unit in both directions (not yet: a power cut during an upload, item
   12); one image at a time (640 KiB), so the way back takes two
-  flashes; images are checked by their structure and write ranges, and
-  named when known by their SHA-256, not checked against a per-version
-  allow-list manifest (`coordinator-profiles.md`); the zigbee-rs MG24 NCP
+  flashes; uploaded images are checked by their structure and write
+  ranges and named when known by their SHA-256; only the online install
+  takes a pinned image (`hub_core::gecko::pinned`: SONOFF's 7.4.5), not a
+  per-version allow-list manifest (`coordinator-profiles.md`); the zigbee-rs MG24 NCP
   needs its 38.4 MHz radio (zigbee-rs PR #21) and keeps the IEEE EmberZNet
   used (the custom token, else DEVINFO), with no IEEE override from the
   host.
@@ -1079,8 +1082,10 @@ stored network (the hub's backend calls it at every session start).
   refused either way (RAM only, the reason in the banner).
 - No app rollback (SONOFF's bootloader): a hub image that does not start
   needs USB.
-- No SoftAP setup: the first network access is Ethernet (DHCP) or Wi-Fi
-  credentials from the console.
+- Sleepy devices on EZSP: a command queued for a sleeping device goes out
+  at its next poll when the device polls at least every ~31 s (EmberZNet
+  holds a frame for a child 30 s); a device that polls less often gets it
+  after its next report (`docs/ezsp-backend.md`, "Sleepy devices").
 - The ESP32-S3 SuperMini + MG24 bench profile of the `donglem` branch.
 
 ## HIL checklist (with the user's confirmation, after a fresh backup check)

@@ -171,8 +171,8 @@ coordinator's pump):
 Codes and keys appear in no log line (the hub logs the device and the
 time), no answer and no `Debug` output of the request.
 
-Firmware: a zigbee-rs NCP image with capability bit 27 (not yet in an
-NCP release). Validation: simulator-tested (the `hub-ncp` simulated NCP
+Firmware: a zigbee-rs NCP image with capability bit 27: NCP 0.1.8 or
+newer. Validation: simulator-tested (the `hub-ncp` simulated NCP
 models the capability, the statuses, the trust center's choice of key,
 the install-codes-only refusal and the table's loss at a restart) and
 lab-tested with an nRF52840 NCP image that has the command (see

@@ -460,5 +460,5 @@ parent of unknown IEEE address).
 
 ## HIL plan
 
-See the PR description (steps, expected logs, the Home Assistant
-on-network commissioning call).
+See the description of the prototype's pull request, #204 (steps,
+expected logs, the Home Assistant on-network commissioning call).

@@ -214,10 +214,11 @@ PR2's H2 needs:
   before its ZRHP session (it draws a non-zero link cookie in a loop).
 
 The zigbee-rs release asset for it is the board `sonoff-zbbridge-pr2-h2-ncp`
-(`zrhp-ncp-h2-pr2-<version>-*.bin`, from the first NCP release with #68);
-the PR2's hub asks the web UI for that board (`ncp/update/status`
-`release_board`), never for the Thread BR board's. Until such a release
-exists, build it from zigbee-rs (`examples/esp32-ncp`, features
+(`zrhp-ncp-h2-pr2-<version>-*.bin`, first published with NCP 0.1.9:
+`ncp-v0.1.9-rc.1` is a pre-release with it, 0.1.8 has none); the PR2's hub
+asks the web UI for that board (`ncp/update/status` `release_board`),
+never for the Thread BR board's. Without such a release, upload the
+release candidate's files or build it from zigbee-rs (`examples/esp32-ncp`, features
 `esp32h2,transport-uart,zbbridge-pr2,flash-2mb`; `espflash save-image
 --chip esp32h2 --flash-size 2mb --partition-table
 products/esp32-zigbee-ncp/partitions/esp32h2-ncp-2mb.csv

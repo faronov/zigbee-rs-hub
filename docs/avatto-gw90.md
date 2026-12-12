@@ -18,7 +18,7 @@ application as `zrh-lite-znp`) on a 16 MB table of its own, with what the
 | | `zrh-lite-znp` (HMG-01 Plus, 4 MB) | `zrh-gw90` (GW90-TI, 16 MB) |
 |---|---|---|
 | Backend | ZNP (TI's Z-Stack on the radio) | the same |
-| Limits | `Resources::LITE_ZNP`: 33 devices on Ethernet, about 22 on Wi-Fi | the same (the same ESP32 without PSRAM) |
+| Limits | `Resources::LITE_ZNP`: 33 devices on Ethernet, about 24 on Wi-Fi | the same (the same ESP32 without PSRAM) |
 | Network | Ethernet **or** Wi-Fi (one at a time), the setup access point, Improv Serial | the same |
 | MQTT, TLS | no | no |
 | Updates | its updater (`firmware/safeboot`) in `factory` | the same updater built for this board (`zrh-gw90-` images, 16 MB) |
@@ -150,8 +150,7 @@ objects the check does not see), the HTTP server 3 520 B of 4 096 B (5
 KiB: a setup page's POST, its JSON 2 deep at most), the ZNP worker
 6 000 B of 8 192 B (12 KiB). The first test build's application thread (28 KiB) ran past the end
 of its stack on a unit: after a catalog commit, resolving the device
-again decoded its new definition 33 KB deep (CHANGELOG, Unreleased,
-Fixed).
+again decoded its new definition 33 KB deep (CHANGELOG, Fixed).
 
 Memory was not measured on a GW90-TI. The ESP32 is the HMG-01 Plus's
 (no PSRAM), and so are the limits (`Resources::LITE_ZNP`, measured on the
@@ -260,7 +259,7 @@ PORT`, PuTTY) and press reset (or replug). Expect lines like:
 
 ```text
 zrh-gateway 0.2.0 on AVATTO GW90-TI (untested), reset: power-on
-app zrh-gw90-<version> (ESP-IDF v5.5.1), chip model 1 package … rev v3.1, 2 cores, …
+app zrh-gw90-<version> (ESP-IDF v5.5.6), chip model 1 package … rev v3.1, 2 cores, …
 memory mode no-psram (0 KiB PSRAM; the board has 0 KiB)
 flash 16384 KiB, table Ok(Safeboot16), running app @0x200000, boot app @0x200000
 hubdata (8192 KiB): …
@@ -379,7 +378,7 @@ the network moved.
 
 - **Untested**: the pins and levels come from the vendor's source, not
   from a unit running the hub.
-- **No PSRAM**: the no-PSRAM limits (33 devices on Ethernet, about 22 on
+- **No PSRAM**: the no-PSRAM limits (33 devices on Ethernet, about 24 on
   Wi-Fi; joining stops below 48 KiB free), Ethernet or Wi-Fi one at a
   time, no MQTT bridge, no TLS in the hub (the updater, the web UI and
   Home Assistant fetch releases and catalog shards).

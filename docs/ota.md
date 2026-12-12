@@ -50,7 +50,7 @@ the devices in one of two ways:
 | | 8 MB images (`ota-store`) | 4 MB images and the lite edition (`ota`) |
 |---|---|---|
 | **Stream** (a connected client serves the image on demand) | yes | yes (the only way) |
-| **Store** (uploaded, kept on the hub) | yes: the inactive app slot (3 MiB) | no |
+| **Store** (uploaded, kept on the hub) | yes: 1 MiB of `hubdata` ([Image store](#image-store)) | no |
 
 The 4 MB images released up to 0.5.0 have no Zigbee OTA. The AVATTO
 GW90-TI's image (`zrh-gw90`: the lite edition's ZNP image with
@@ -168,32 +168,28 @@ deleted when the job is done.
   when the records load takes the device's stored policy (`off` ends it).
   `ota/cfg` is the hub's: always written.
 
-## Image store (8 MB layout)
+## Image store
 
-The store lives in the **inactive app slot** (`ota_1` while `ota_0` runs,
-or the other way round; 3 MiB, at most 16 images). No `hubdata` is used,
-so the catalog store's `hubdata` map is untouched.
+The store is a raw flash region of its own, kept through hub updates
+(at most 16 images):
 
-- **Shared with the hub's own update**, arbitrated by
-  `hub_app::ota_store::APP_SLOT`: a hub firmware update must call
-  `begin_hub_update()` first, which fails with a clear error while a
-  device downloads from the slot or an image is being uploaded; once it
-  succeeded, the store drops its images and answers `busy` until the hub
-  restarts. **Device images are lost with every hub update** (re-upload,
-  or let Home Assistant fetch them again). The hub's own OTA does not
-  exist yet; whoever adds it must take the lock.
-- The slot is used only while the running app is **confirmed**: during a
-  trial boot (`PENDING_VERIFY`) the slot holds the previous app for a
-  rollback and the store is off (streaming still works). Before the first
-  write the slot's otadata entry is invalidated
-  (`esp_ota_invalidate_inactive_ota_data_slot`), so the bootloader never
-  falls back to it — the price: no fallback to the previous app if the
-  running one is ever corrupted.
+| Image | Region | Size |
+|---|---|---|
+| S3, 8 MB (`tbr-hub` 8 MB) | the end of `hubdata` (`HubdataMap::ota_store`, at 0x1E0000 in it) | 1 MiB |
+| AVATTO GW90-TI, SONOFF ZBBridge-PR2 (16 MB tables) | the end of `hubdata`, after the catalog's areas | 6 272 KiB |
+| SONOFF Dongle Max, SLZB-06 | the `ota_store` area of `files` (`layout::OTA_STORE`) | 1 MiB |
+| Linux daemon | `ota.bin` in the data directory (`ota_store_mb`) | 4 MiB by default |
+
+The catalog's areas are untouched. Before the safeboot layouts the 8 MB
+image kept the store in its inactive app slot, shared with the hub's own
+update; `hub_app::ota_store::APP_SLOT` still arbitrates such a region
+(`OtaFlash::app_slot`), but no image uses one now.
+
 - **On boot** the store reads its index (two A/B sectors, checksums) and
-  then every image's OTA header back from the slot; an image whose header
-  does not match its entry is dropped and never served. A slot holding
-  anything else (the previous app after a hub update) is taken over:
-  the store starts empty.
+  then every image's OTA header back from the region; an image whose
+  header does not match its entry is dropped and never served. A region
+  holding anything else (foreign data) is taken over: the store starts
+  empty.
 
 ```text
 sector 0, 1   index slots A/B: "ZOTA", format, n, generation, checksum + n × 112-B entries
@@ -213,7 +209,7 @@ sector 2..    images, one contiguous run of 4 KiB sectors each
   flash: SHA-256 (compared with the client's, when given), the
   sub-element chain (an element past the end is refused; trailing bytes
   and a missing upgrade image are warnings).
-- Quota: the slot; an image needs a contiguous run of sectors (`no_space`
+- Quota: the region; an image needs a contiguous run of sectors (`no_space`
   tells the largest free run).
 - Applicability (stored and streamed): manufacturer code, image type,
   newer file version, hardware version range (only when the header and
@@ -224,8 +220,8 @@ sector 2..    images, one contiguous run of 4 KiB sectors each
 **Sizes of real images** (Koenkk/zigbee-OTA `index.json`, 1 034 images,
 2026-11-21): median 251 KB, 75 % ≤ 304 KB, 90 % ≤ 446 KB, largest 2.1 MB;
 192 KiB holds 27 %, 256 KiB 56 %, 448 KiB 91 %, 512 KiB 92 %. The zigbee-rs
-ESP32-C6/H2 images are 353–368 KB, BL702 299 KB: all fit the 3 MiB slot;
-streaming needs no space at all.
+ESP32-C6/H2 images are 353–368 KB, BL702 299 KB: two or three fit the
+1 MiB store, a dozen the 6 272 KiB one; streaming needs no space at all.
 
 ## Clients and the online index
 
@@ -422,16 +418,12 @@ newer than the running one; the image inside is what the product's
 - By hand: `hubctl --sim --sim-ota serve` with `hubctl ota-stream` and the
   web UI's Updates tab.
 
-**Hardware:** streaming works on the lab board's octal-PSRAM 4 MB build
-of the first branch (`zigbee-ota`, 2026-11-23: two complete downloads to
-the C6, steps 3–10 pass, internal heap flat) with one unexplained hub
-panic during the first run; the first test without the memory fixes
-failed (heap). Results below. Still to do on hardware for this branch
-(`zigbee-ota-v2`, on main after PR #51–#53, with the page and Upgrade End
-fixes): the panic output in TinyUSB mode plus a 40-minute baseline soak of
-main on the same octal build (to tell whether OTA causes it), a store run
-on an 8 MB board (host tests only so far), and a device OTA end to end
-with this branch's 8 MB image (or the 4 MB lab build with `ota`).
+**Hardware:** streaming to a zigbee-rs ESP32-C6 passed on the lab
+board's 4 MB octal build (rounds 3 and 4 under "Hardware results":
+complete downloads, the client away and back, a hub restart mid-download);
+round 4, with PSRAM-safe atomics, had no panic. Still to do on hardware: a
+store run (an 8 MB S3, a GW90-TI or a ZBBridge-PR2; host tests only so
+far) and a download through the EZSP and ZNP backends.
 
 ## Hardware test
 

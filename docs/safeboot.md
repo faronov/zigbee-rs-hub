@@ -8,8 +8,10 @@ boots it on trial. The bootloader returns to the updater when a new image
 never confirms itself.
 
 The lite edition's classic ESP32 (HamGeek HMG-01 Plus, `zrh-lite`,
-`zrh-lite-znp`) uses the same updater and handoff on its own table
-([The classic ESP32](#the-classic-esp32-lite-edition)). The 16 MB gateways
+`zrh-lite-znp`; also the Zigbee Bridge Pro, the AVATTO GW90-TI and the
+eWeLink ZB-GW03) uses the same updater and handoff on its own table
+([The classic ESP32](#the-classic-esp32-lite-edition)); so does the
+ZBBridge-PR2's S3 on a 16 MB table. The 16 MB gateways
 (Dongle Max, SLZB-06) keep their A/B slots and update themselves
 (`firmware/*`, docs/device-support.md 14.12). The S3 boards with the 0.4.x
 tables (one `factory` app) update over USB only, until they move to this
@@ -56,8 +58,8 @@ What the 4 MB layout leaves out, to fit the updater:
 - **`remote-radio` off** (the board has its own H2), as are EZSP and ZNP.
 - **Zigbee device OTA for streamed images** (`ota`, about 77 KB): the web
   UI's Updates tab or Home Assistant holds the file and serves it while a
-  device downloads; no image store (that is the 8 MB layout's second
-  slot). In the 4 MB images after 0.5.0.
+  device downloads; no image store (the 8 MB layout keeps one in
+  `hubdata`). In the 4 MB images after 0.5.0.
 - **The JSON device records of 0.4.x are not read** after 0.5.0 (no
   `json-migration`, about 60 KB: the room for the OTA server). 0.5.0's
   4 MB images read them and stored them compact at their first registry
@@ -348,8 +350,9 @@ never set them.
 ## The classic ESP32 (lite edition)
 
 The lite edition (HamGeek HMG-01 Plus, `zrh-lite` and `zrh-lite-znp`, 4 MB
-classic ESP32 without PSRAM; the updater has not run on the board yet,
-[compatibility.md](compatibility.md)) installs with the same
+classic ESP32 without PSRAM; the lite updater has run on a Zigbee Bridge
+Pro's unit, not yet on an HMG-01 Plus, [compatibility.md](compatibility.md))
+installs with the same
 updater built for `xtensa-esp32-espidf` (`tools/build-hub-firmware.sh
 --layout safeboot-lite`; released as `zrh-safeboot-<version>-lite.bin`,
 inside the lite images' full flash image) and this table,
@@ -400,7 +403,8 @@ ESP-IDF once the clock runs, the 50 MHz clock out on GPIO17: the first
 unit's LAN8720A has no oscillator of its own) and the Wi-Fi station at the same time.
 
 **The SONOFF Zigbee Bridge Pro** (`zrh-zbbp`: the lite edition's ZNP
-image with PSRAM support, untested on hardware, docs/zbbridge-pro.md)
+image with PSRAM support; one tester's unit ran 0.6.0 and its updater
+0.1.1, docs/zbbridge-pro.md)
 uses the same table with an updater of its own: the feature `board-zbbp`
 (`src/board/zbbp.rs`, `tools/build-hub-firmware.sh --layout
 safeboot-zbbp`, released as `zrh-safeboot-<version>-zbbp.bin`). It has no
