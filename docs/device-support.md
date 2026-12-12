@@ -1787,8 +1787,11 @@ GET {base}/bank-8m.zdb            bank for 8 MB hubs
 - **Hosting** (D9): every catalog release of `faronov/zigbee-rs-definitions`
   is a GitHub Release (tag `catalog-YYYY.MM.DD[.n]`). GitHub's
   `releases/latest/download/<asset>` redirect gives stable URLs; a hub can pin
-  a tag instead. HTTPS with the ESP-IDF certificate bundle (the redirect goes
-  to `objects.githubusercontent.com`).
+  a tag instead. HTTPS (the redirect goes to
+  `release-assets.githubusercontent.com` or `objects.githubusercontent.com`);
+  the hub's own download trusts only the pinned roots of
+  `hub_update::roots`, not ESP-IDF's certificate bundle
+  ([crates/hub-update/certs/README.md](../crates/hub-update/certs/README.md)).
 - **Shards hold the definitions themselves**, not pointers: a release may
   carry at most 1 000 assets, so one asset per definition is impossible.
   `shard-{hh}.cbor` is a CBOR array of `[index key hashes, requires
