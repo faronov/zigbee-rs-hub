@@ -3,7 +3,7 @@
 //! contract (outcomes, ordering, barriers, busy, session loss), events and
 //! administration. Contract checks are backend-neutral ([`super::contract`]).
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -326,6 +326,230 @@ fn every_verified_version_comes_up_and_delivers() {
         assert_eq!(rig.outcome(id), Terminal::Delivered, "EZSP {v}");
         rig.finish();
     }
+}
+
+const SLEEPY: u64 = 0x0015_8D00_00C5_0001;
+const SLEEPY_NWK: u16 = 0x2222;
+
+/// An NCP with one sleepy child, [`SLEEPY`] at [`SLEEPY_NWK`].
+fn with_sleepy_child(v: u8) -> SimConfig {
+    SimConfig {
+        children: vec![ChildData {
+            eui64: Eui64::from_u64(SLEEPY),
+            node_type: NodeType::SLEEPY_END_DEVICE,
+            id: SLEEPY_NWK,
+            timeout: 8,
+            ..ChildData::default()
+        }],
+        ..sim(v)
+    }
+}
+
+/// An acknowledged unicast to a sleepy device, as the hub sends it.
+fn to_sleepy() -> Request {
+    let Request::Aps(mut a) = unicast(SLEEPY_NWK) else {
+        unreachable!()
+    };
+    a.options.extended_timeout = true;
+    Request::Aps(a)
+}
+
+fn polls(log: &[CoordEvent]) -> Vec<(Option<u64>, u16, bool)> {
+    log.iter()
+        .filter_map(|e| match e {
+            CoordEvent::ChildPoll {
+                ieee,
+                nwk,
+                frame_pending,
+            } => Some((*ieee, *nwk, *frame_pending)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Issue #259: in every EZSP version the session sets
+/// `POLL_HANDLER_POLICY` = `POLL_HANDLER_CALLBACK` and the longest
+/// indirect hold (30 s); a sleepy child's poll becomes `ChildPoll` (its
+/// IEEE once the backend knows it, `frame_pending` from `transmitExpected`
+/// from EZSP 11): without a frame for the child 2 s after the poll (the
+/// child's first poll only measures its interval), polls meanwhile and in
+/// the second after coalesced; with one at once. A unicast to the child
+/// waits in the NCP until it polls and is delivered then.
+#[test]
+fn a_sleepy_child_s_polls_are_reported_and_release_its_frames_in_every_version() {
+    for v in [8, 9, 10, 11, 12, 13, 14, 16, 17, 18] {
+        let mut rig = Rig::new(with_sleepy_child(v));
+        rig.next_up();
+        rig.sim.ncp(|n| {
+            assert_eq!(n.policy(PolicyId::POLL_HANDLER_POLICY), Some(0x31));
+            assert_eq!(
+                n.configuration(ConfigId::INDIRECT_TRANSMISSION_TIMEOUT),
+                Some(30_000)
+            );
+        });
+        // Known by its short address only: the IEEE is the hub's to find.
+        // The first poll measures; the next (1.5 s later) is reported 2 s
+        // (virtual) after it.
+        rig.sim.ncp(|n| n.child_poll(SLEEPY_NWK));
+        thread::sleep(Duration::from_millis(150));
+        let t0 = rig.sim.ncp(|n| {
+            n.child_poll(SLEEPY_NWK);
+            n.now()
+        });
+        rig.until("a poll", |l| !polls(l).is_empty());
+        let late = rig.sim.ncp(|n| n.now()) - t0;
+        assert!(late >= 2000, "EZSP {v}: reported {late} ms after the poll");
+        assert_eq!(polls(&rig.log), [(None, SLEEPY_NWK, false)], "EZSP {v}");
+        rig.inject(|_| Callback::ChildJoin {
+            index: 0,
+            joining: true,
+            child_id: SLEEPY_NWK,
+            child_eui64: Eui64::from_u64(SLEEPY),
+            child_type: NodeType::SLEEPY_END_DEVICE,
+        });
+        // Polls while one waits to be reported: one report (the clock
+        // runs 10x).
+        thread::sleep(Duration::from_millis(150));
+        rig.sim.ncp(|n| {
+            n.child_poll(SLEEPY_NWK);
+            n.child_poll(SLEEPY_NWK);
+        });
+        rig.until("the second report", |l| polls(l).len() == 2);
+        thread::sleep(Duration::from_millis(400));
+        rig.drain();
+        assert_eq!(
+            polls(&rig.log)[1..],
+            [(Some(SLEEPY), SLEEPY_NWK, false)],
+            "EZSP {v}"
+        );
+
+        let id = rig.submit(to_sleepy());
+        rig.sim_until("held for the child", |n| n.indirect() == 1);
+        assert!(terminal(&rig.log, id).is_none(), "EZSP {v}");
+        assert!(rig.sim.ncp(|n| n.delivered().is_empty()), "EZSP {v}");
+        rig.sim.ncp(|n| n.child_poll(SLEEPY_NWK));
+        assert_eq!(rig.outcome(id), Terminal::Delivered, "EZSP {v}");
+        assert_eq!(rig.sim.ncp(|n| n.delivered().len()), 1, "EZSP {v}");
+        if v >= 11 {
+            // Reported though within a second: the NCP sends the frame.
+            assert_eq!(
+                polls(&rig.log).last(),
+                Some(&(Some(SLEEPY), SLEEPY_NWK, true)),
+                "EZSP {v}"
+            );
+        }
+        rig.finish();
+    }
+}
+
+/// Review of #260: a child whose polls come further apart than the NCP's
+/// hold (30 s) plus the 2 s report delay is not reported: what the hub
+/// would release at such a poll would be dropped before the next one and
+/// count as one of the request's tries, so it waits for a frame from the
+/// child instead. A poll right after another (a burst: a retried Data
+/// Request) does not count as its interval; a child polling within the
+/// hold is reported again.
+#[test]
+fn a_child_polling_slower_than_the_hold_is_not_reported() {
+    let mut rig = Rig::new(with_sleepy_child(13));
+    rig.next_up();
+    // Virtual time in 200 ms steps (the NCP side runs, the host keeps up:
+    // its commands time out after 2 s).
+    let after = |rig: &Rig, ms: u64| {
+        for _ in 0..ms / 200 {
+            rig.sim.advance(200);
+            thread::sleep(Duration::from_micros(500));
+        }
+        thread::sleep(Duration::from_millis(20));
+    };
+    rig.sim.ncp(|n| n.child_poll(SLEEPY_NWK));
+    for _ in 0..3 {
+        after(&rig, 300_000);
+        rig.sim.ncp(|n| {
+            n.child_poll(SLEEPY_NWK);
+            n.child_poll(SLEEPY_NWK);
+        });
+    }
+    // Beyond the window by a second: still not.
+    after(&rig, 32_000);
+    rig.sim.ncp(|n| n.child_poll(SLEEPY_NWK));
+    after(&rig, 5_000);
+    rig.drain();
+    assert!(polls(&rig.log).is_empty(), "{:?}", polls(&rig.log));
+    // Within it: reported.
+    after(&rig, 20_000);
+    rig.sim.ncp(|n| n.child_poll(SLEEPY_NWK));
+    rig.until("a poll within the hold", |l| !polls(l).is_empty());
+    assert_eq!(polls(&rig.log), [(None, SLEEPY_NWK, false)]);
+    assert_eq!(
+        rig.log.iter().filter(|e| up(e).is_some()).count(),
+        1,
+        "one session throughout"
+    );
+    rig.finish();
+}
+
+/// A sleepy child that does not poll: its frame fails once the NCP's
+/// indirect hold (30 s) ends, `NotDelivered`, the `messageSentHandler`
+/// deciding, not the backend's deadline (60 s by default, 20 s here: a
+/// request to a sleepy device has 3 more holds). Without
+/// `extended_timeout`, the deadline comes first.
+#[test]
+fn a_frame_for_a_sleepy_child_that_does_not_poll_fails_at_the_end_of_the_hold() {
+    for v in [9, 13] {
+        let mut rig = Rig::new(with_sleepy_child(v));
+        rig.next_up();
+        let id = rig.submit(to_sleepy());
+        rig.sim_until("held for the child", |n| n.indirect() == 1);
+        let t = rig.sim.ncp(|n| n.now());
+        match rig.outcome(id) {
+            Terminal::NotDelivered(CoordError::NoAck(_)) => {}
+            t => panic!("EZSP {v}: {t:?}"),
+        }
+        let held = rig.sim.ncp(|n| n.now()) - t;
+        assert!((30_000..40_000).contains(&held), "EZSP {v}: {held} ms");
+        assert!(
+            rig.sim
+                .ncp(|n| n.delivered().is_empty() && n.indirect() == 0)
+        );
+
+        let plain = rig.submit(unicast(SLEEPY_NWK));
+        assert_eq!(
+            rig.outcome(plain),
+            Terminal::Unknown(CoordError::Timeout),
+            "EZSP {v}"
+        );
+        rig.finish();
+    }
+}
+
+/// An NCP that takes no 30 s indirect hold keeps the longest it takes
+/// (fitted as a capacity: listed in the link report).
+#[test]
+fn a_shorter_indirect_hold_is_fitted() {
+    let mut cfg = with_sleepy_child(13);
+    cfg.indirect_timeout_max = 20_000;
+    let link = Arc::new(Mutex::new(LinkReport::default()));
+    let mut o = opts();
+    o.link = Some(link.clone());
+    let mut rig = Rig::with(cfg, o, Faults::none(), EVENT_SLOTS);
+    rig.next_up();
+    let took = rig
+        .sim
+        .ncp(|n| n.configuration(ConfigId::INDIRECT_TRANSMISSION_TIMEOUT))
+        .unwrap();
+    // 30000 down in 8 steps from the NCP's own 7680: 18840 the first <= 20000.
+    assert_eq!(took, 18_840);
+    let report = || link.lock().unwrap().fitted.clone();
+    let t = Instant::now();
+    while !report()
+        .iter()
+        .any(|f| f.id == ConfigId::INDIRECT_TRANSMISSION_TIMEOUT && f.took == took)
+    {
+        assert!(t.elapsed() < T, "{:?}", report());
+        thread::sleep(Duration::from_millis(5));
+    }
+    rig.finish();
 }
 
 /// EZSP 8–12: the key frames before the security manager's (`getKey`,

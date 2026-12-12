@@ -35,6 +35,18 @@
 //! ([`SimNcp::stall`]) and raw XON/XOFF bytes ([`Sim::to_host_raw`]).
 //! [`Sim::set_pace`] ties the virtual clock to real time for hosts that
 //! run on their own thread.
+//!
+//! Sleepy children (a [`SimConfig::children`] entry of type
+//! `SLEEPY_END_DEVICE`): a unicast to one is held "indirect" until the
+//! child polls ([`SimNcp::child_poll`]), then delivered with its
+//! `messageSentHandler`; unpolled for `INDIRECT_TRANSMISSION_TIMEOUT` it
+//! fails (`DELIVERY_FAILED`; UNVERIFIED: the status, and the APS retries a
+//! real NCP may add for an acknowledged unicast). A poll sends
+//! `pollHandler` while `POLL_HANDLER_POLICY` is `POLL_HANDLER_CALLBACK`,
+//! with `transmitExpected` (EZSP ≥ 11) true when a frame is held.
+//! `INDIRECT_TRANSMISSION_TIMEOUT` above
+//! [`SimConfig::indirect_timeout_max`] is refused (`ERROR_INVALID_VALUE`;
+//! UNVERIFIED for a real NCP).
 
 pub mod pipe;
 
@@ -173,6 +185,9 @@ pub struct SimConfig {
     /// `getValue(TOKEN_STACK_NODE_DATA)` answers (the stored network's
     /// node data token, also before `networkInit`); else `ERROR_INVALID_ID`.
     pub node_data_readable: bool,
+    /// The largest `INDIRECT_TRANSMISSION_TIMEOUT` taken (EmberZNet's
+    /// `EMBER_MAX_INDIRECT_TRANSMISSION_TIMEOUT`, 30000 ms).
+    pub indirect_timeout_max: u16,
 }
 
 /// Bytes per entry of the tables the simulated NCP sizes from
@@ -256,6 +271,7 @@ impl Default for SimConfig {
             max_tx_power: None,
             child_table_flags: Vec::new(),
             node_data_readable: true,
+            indirect_timeout_max: 30_000,
         }
     }
 }
@@ -280,6 +296,15 @@ pub const CHILD_TABLE_TOKEN_SIZE: usize = 32;
 pub struct SentMessage {
     pub command: Command,
     pub aps_sequence: u8,
+}
+
+/// A unicast held for a sleepy child until it polls.
+#[derive(Debug)]
+struct Indirect {
+    dest: NodeId,
+    deadline: u64,
+    message: SentMessage,
+    sent: Callback,
 }
 
 /// The NCP model.
@@ -334,6 +359,13 @@ pub struct SimNcp {
     permit: u8,
     /// `removeDevice` calls: `(dest_short, dest_long, target_long)`.
     removals: Vec<(NodeId, Eui64, Eui64)>,
+    /// The virtual time of the last input or timeout.
+    now: u64,
+    /// Unicasts held for sleepy children.
+    indirect: Vec<Indirect>,
+    /// Messages that went on the air (unicasts to a sleepy child when it
+    /// polled).
+    delivered: Vec<SentMessage>,
 }
 
 fn default_config(key_table_size: u16) -> BTreeMap<u8, u16> {
@@ -407,6 +439,9 @@ impl SimNcp {
             early: Vec::new(),
             permit: 0,
             removals: Vec::new(),
+            now: 0,
+            indirect: Vec::new(),
+            delivered: Vec::new(),
         };
         n.reset_ezsp();
         n
@@ -437,6 +472,92 @@ impl SimNcp {
 
     pub fn sent(&self) -> &[SentMessage] {
         &self.sent
+    }
+
+    /// Messages that went on the air: [`sent`](Self::sent) but a sleepy
+    /// child's unicasts until it polled for them (those that expired never).
+    pub fn delivered(&self) -> &[SentMessage] {
+        &self.delivered
+    }
+
+    /// The virtual time of the last input or timeout (ms).
+    pub fn now(&self) -> u64 {
+        self.now
+    }
+
+    /// Unicasts held for sleepy children now.
+    pub fn indirect(&self) -> usize {
+        self.indirect.len()
+    }
+
+    /// Sleepy child `child` polls: `pollHandler` (with the callback policy),
+    /// then what is held for it goes on the air with its
+    /// `messageSentHandler`.
+    pub fn child_poll(&mut self, child: NodeId) {
+        let pending = self.indirect.iter().any(|m| m.dest == child);
+        if let Some(v) = self.version
+            && self.policy(PolicyId::POLL_HANDLER_POLICY)
+                == Some(DecisionId::POLL_HANDLER_CALLBACK.0)
+        {
+            self.callback(Callback::Poll {
+                child_id: child,
+                transmit_expected: v.poll_transmit_expected().then_some(pending),
+            });
+        }
+        let (due, keep) = std::mem::take(&mut self.indirect)
+            .into_iter()
+            .partition(|m| m.dest == child);
+        self.indirect = keep;
+        for m in due {
+            self.delivered.push(m.message);
+            self.message_sent(m.sent);
+        }
+    }
+
+    fn sleepy_child(&self, nwk: NodeId) -> bool {
+        self.cfg
+            .children
+            .iter()
+            .any(|c| c.id == nwk && c.node_type == NodeType::SLEEPY_END_DEVICE)
+    }
+
+    /// A `messageSentHandler` now, or held back.
+    fn message_sent(&mut self, cb: Callback) {
+        if self.holding {
+            self.held.push(cb);
+        } else {
+            self.callback(cb);
+        }
+    }
+
+    /// Held unicasts whose child did not poll in time fail.
+    fn expire_indirect(&mut self, now: u64) {
+        let Some(v) = self.version else { return };
+        let (gone, keep) = std::mem::take(&mut self.indirect)
+            .into_iter()
+            .partition(|m| now >= m.deadline);
+        self.indirect = keep;
+        for m in gone {
+            let Callback::MessageSent {
+                kind,
+                index_or_destination,
+                aps,
+                tag,
+                message,
+                ..
+            } = m.sent
+            else {
+                continue;
+            };
+            self.message_sent(Callback::MessageSent {
+                status: Self::st(v, StatusFamily::Ember, StatusKind::DeliveryFailed),
+                kind,
+                index_or_destination,
+                aps,
+                tag,
+                message,
+            });
+        }
     }
 
     pub fn endpoints(&self) -> &[Endpoint] {
@@ -629,9 +750,11 @@ impl SimNcp {
         self.discovery_mode = None;
         self.held.clear();
         self.permit = 0;
+        self.indirect.clear();
     }
 
     fn handle_rx(&mut self, bytes: &[u8], now: u64) {
+        self.now = now;
         if self.booting.is_some() {
             return;
         }
@@ -657,6 +780,8 @@ impl SimNcp {
     }
 
     fn handle_timeout(&mut self, now: u64) {
+        self.now = now;
+        self.expire_indirect(now);
         if let Some((t, code)) = self.booting
             && now >= t
         {
@@ -667,10 +792,14 @@ impl SimNcp {
     }
 
     fn next_timeout(&self) -> Option<u64> {
-        [self.link.next_timeout(), self.booting.map(|(t, _)| t)]
-            .into_iter()
-            .flatten()
-            .min()
+        [
+            self.link.next_timeout(),
+            self.booting.map(|(t, _)| t),
+            self.indirect.iter().map(|m| m.deadline).min(),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 
     /// Applies a fault armed with [`fail_after_next_response`](Self::fail_after_next_response)
@@ -862,6 +991,10 @@ impl SimNcp {
                 };
                 let status = if self.network_up {
                     Self::st(v, Ezsp, K::InvalidCall)
+                } else if id == ConfigId::INDIRECT_TRANSMISSION_TIMEOUT
+                    && value > self.cfg.indirect_timeout_max
+                {
+                    Self::st(v, Ezsp, K::InvalidValue)
                 } else if self
                     .cfg
                     .table_memory
@@ -1833,6 +1966,7 @@ impl SimNcp {
         let waiting = self
             .held
             .iter()
+            .chain(self.indirect.iter().map(|m| &m.sent))
             .filter(|c| {
                 matches!(c, Callback::MessageSent { kind, aps, .. }
                     if *kind == OutgoingMessageType::DIRECT && aps.options.contains(ApsOptions::RETRY))
@@ -1856,10 +1990,11 @@ impl SimNcp {
                 K::DeliveryFailed
             },
         );
-        self.sent.push(SentMessage {
+        let message = SentMessage {
             command: cmd,
             aps_sequence: sequence,
-        });
+        };
+        self.sent.push(message.clone());
         let cb = Callback::MessageSent {
             status,
             kind,
@@ -1868,6 +2003,19 @@ impl SimNcp {
             tag,
             message: vec![],
         };
+        if unicast && self.sleepy_child(dest) {
+            let hold = self
+                .configuration(ConfigId::INDIRECT_TRANSMISSION_TIMEOUT)
+                .unwrap_or(7680);
+            self.indirect.push(Indirect {
+                dest,
+                deadline: self.now + u64::from(hold),
+                message,
+                sent: cb,
+            });
+            return (resp, vec![]);
+        }
+        self.delivered.push(message);
         if self.holding {
             self.held.push(cb);
             return (resp, vec![]);

@@ -486,7 +486,8 @@ pub trait SchemaDecoder {
 /// Timeouts.
 const TX_TIMEOUT_MS: Millis = 8_000;
 /// A frame of the application without an outcome this long is reported
-/// [`Terminal::Unknown`] (backends report every request within a minute).
+/// [`Terminal::Unknown`] (backends report every request within a few
+/// minutes; EZSP waits up to 150 s for a sleepy device's).
 const APP_OUTCOME_MS: Millis = 10 * 60_000;
 const TX_TIMEOUT_SLEEPY_MS: Millis = 20_000;
 const AWAKE_AFTER_RX_MS: Millis = 5_000;

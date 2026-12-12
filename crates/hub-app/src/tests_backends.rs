@@ -78,6 +78,10 @@ trait SimLink: Send + Sync {
     /// Record order; empty: a neighbour): its Route Record, and its frames
     /// come from the last relay where the NCP names the last hop.
     fn route(&self, src: u16, ieee: u64, relays: &[u16]);
+    /// Sleepy child `nwk` (`ieee`) polls the coordinator.
+    fn poll(&self, _nwk: u16, _ieee: u64) {
+        unimplemented!("child polls on this backend")
+    }
     /// Install-code keys the trust center holds now (EZSP: its transient
     /// keys but the wildcard; ZNP: its install code entries; ZRHP: its
     /// install-key table).
@@ -176,6 +180,11 @@ impl SimLink for Zrhp {
     fn route(&self, src: u16, ieee: u64, relays: &[u16]) {
         self.sim.route(src, ieee, relays);
     }
+    fn poll(&self, nwk: u16, ieee: u64) {
+        use zigbee_zrhp::msg::network::{AckFramePending, EvtChildPoll};
+        let ev = EvtChildPoll::new(nwk, Some(zigbee_zrhp::types::Ieee::from_u64(ieee)), AckFramePending::Clear, 0);
+        self.sim.inject_event(zigbee_zrhp::msg::ids::EVT_CHILD_POLL, hub_ncp::driver::encode_body(&ev).unwrap());
+    }
 }
 
 struct Ezsp {
@@ -187,7 +196,8 @@ impl SimLink for Ezsp {
     fn requests(&self) -> Vec<ApsRequest> {
         let mut seen = self.seen.lock().unwrap();
         self.sim.ncp(|n| {
-            let sent = n.sent();
+            // On the air: a sleepy child's once it polled for them.
+            let sent = n.delivered();
             let new = sent.get(*seen..).unwrap_or_default();
             *seen = sent.len();
             new.iter()
@@ -277,6 +287,9 @@ impl SimLink for Ezsp {
     }
     fn route(&self, src: u16, ieee: u64, relays: &[u16]) {
         self.sim.ncp(|n| n.route_record(src, Eui64::from_u64(ieee), relays));
+    }
+    fn poll(&self, nwk: u16, _ieee: u64) {
+        self.sim.ncp(|n| n.child_poll(nwk));
     }
 }
 
@@ -1031,6 +1044,134 @@ fn a_sleepy_devices_announcement_sends_what_waits_for_it() {
     let list = call(&rig.app, sid, &rx, 5, json!({"type": "bindings/list", "device": ID}));
     assert_eq!(ok(&list)[0].get("queued"), None, "{list}");
     assert!(answered.lock().unwrap().iter().any(|r| r.profile == 0 && r.cluster == 0x0033));
+    rig.finish();
+}
+
+const SLEEPY_SENSOR: u64 = 0x5A52_5300_0000_0003;
+const SLEEPY_SENSOR_NWK: u16 = 0x5A03;
+const SLEEPY_SENSOR_ID: &str = "zb:5a52530000000003";
+
+fn sleepy_sensor() -> SimDevice {
+    SimDevice::new(SLEEPY_SENSOR, SLEEPY_SENSOR_NWK, LogicalType::EndDevice, false, 0x1234)
+        .endpoint(1, 0x0104, 0x0302, &[0x0000, 0x0003, 0x0402], &[])
+        .basic("zigbee-rs", "SIM-TH", 3)
+        .attr(1, 0x0402, 0x0000, TypedValue::int(ZclType::I16, 2137))
+}
+
+/// An Identify to the sleepy sensor, as the device simulator saw it.
+fn identify_to_sensor(r: &ApsRequest) -> bool {
+    r.profile == 0x0104 && r.cluster == 0x0003 && r.dst == ApsDst::Nwk(SLEEPY_SENSOR_NWK)
+}
+
+/// The stick's `sendUnicast` of an Identify to the sleepy sensor.
+fn identify_command(c: &Command) -> bool {
+    matches!(c, Command::SendUnicast { index_or_destination, aps, .. } if *index_or_destination == SLEEPY_SENSOR_NWK && aps.cluster_id == 0x0003)
+}
+
+/// The sleepy sensor joined and interviewed, then the hub restarted (on
+/// EZSP the stick knows the sensor as its sleepy child): asleep, it answers
+/// nothing unasked (not the identity re-read its announcement would bring),
+/// and an Identify pressed for it is `queued`, not sent.
+fn queued_identify_for_a_sleeping_sensor(kind: Kind) -> (Rig, Arc<Mutex<Vec<ApsRequest>>>) {
+    let flash = SharedFlash::new();
+    let mut rig = match kind {
+        Kind::Zrhp => Rig::zrhp_prepared(Store::volatile(), true, |n| n.with(|s| s.child_polls = true)),
+        _ => Rig::ezsp(ezsp_sim(true, 0xDD), flash.store()),
+    };
+    let answered = Arc::new(Mutex::new(Vec::new()));
+    let devs = Arc::new(Mutex::new(vec![sleepy_sensor()]));
+    rig.devices_shared(devs.clone(), answered.clone());
+    let (sid, rx) = session(&rig.app);
+    rig.link.join(SLEEPY_SENSOR, SLEEPY_SENSOR_NWK);
+    wait("interviewed", || state(&rig.app, sid, &rx, &format!("{SLEEPY_SENSOR_ID}:1:temperature")) == json!(21.37));
+
+    devs.lock().unwrap()[0].silent_attrs.insert((0x0000, 0x0006));
+    let mut rig = match kind {
+        Kind::Zrhp => rig.restart_zrhp(),
+        _ => {
+            let mut stick = rig.ezsp.as_ref().unwrap().ncp(|n| n.config().clone());
+            rig.finish();
+            stick.children = vec![hub_ezsp::ezsp::types::ChildData {
+                eui64: Eui64::from_u64(SLEEPY_SENSOR),
+                node_type: hub_ezsp::ezsp::types::NodeType::SLEEPY_END_DEVICE,
+                id: SLEEPY_SENSOR_NWK,
+                timeout: 8,
+                ..Default::default()
+            }];
+            Rig::ezsp_fresh(stick, flash.store())
+        }
+    };
+    rig.devices_shared(devs, answered.clone());
+    let (sid, rx) = session(&rig.app);
+    wait(&format!("{kind:?}: restored"), || rig.app.status().restored == 1);
+    answered.lock().unwrap().clear();
+    let c = call(&rig.app, sid, &rx, 3, json!({"type": "entities/command", "uid": format!("{SLEEPY_SENSOR_ID}:1:identify"), "command": "press"}));
+    assert_eq!(ok(&c)["status"], "queued", "{kind:?}: {c}");
+    thread::sleep(Duration::from_millis(300));
+    assert!(!answered.lock().unwrap().iter().any(identify_to_sensor), "{kind:?}: queued while it sleeps");
+    (rig, answered)
+}
+
+/// Issue #259: a command for a sleepy device that sends nothing (no
+/// reports) waits in the hub until the device polls: on ZRHP the NCP's
+/// `EVT_CHILD_POLL`, on EZSP its `pollHandler` (`POLL_HANDLER_CALLBACK`)
+/// once its polls come within the stick's hold (the first one measures),
+/// where the stick then holds the frame for the device's next poll.
+#[test]
+fn a_sleepy_devices_poll_sends_its_queued_identify() {
+    for kind in [Kind::Zrhp, Kind::Ezsp] {
+        let (rig, answered) = queued_identify_for_a_sleeping_sensor(kind);
+        rig.link.poll(SLEEPY_SENSOR_NWK, SLEEPY_SENSOR);
+        if kind == Kind::Ezsp {
+            thread::sleep(Duration::from_millis(300));
+            rig.link.poll(SLEEPY_SENSOR_NWK, SLEEPY_SENSOR);
+            // Released by the poll; the stick holds it for the next one.
+            let sim = rig.ezsp.clone().unwrap();
+            wait("held by the stick", || {
+                sim.ncp(|n| n.sent().iter().any(|m| identify_command(&m.command)) && !n.delivered().iter().any(|m| identify_command(&m.command)))
+            });
+            assert!(!answered.lock().unwrap().iter().any(identify_to_sensor), "not on the air before the next poll");
+            rig.link.poll(SLEEPY_SENSOR_NWK, SLEEPY_SENSOR);
+        }
+        wait(&format!("{kind:?}: Identify delivered"), || answered.lock().unwrap().iter().any(identify_to_sensor));
+        let sent = answered.lock().unwrap().iter().filter(|r| identify_to_sensor(r)).count();
+        assert_eq!(sent, 1, "{kind:?}: once");
+        rig.finish();
+    }
+}
+
+/// Review of #260: a sleepy device that polls every 5 minutes on EZSP. What
+/// the hub released at such a poll would be dropped by the stick after its
+/// 30 s hold and count as one of the command's tries (it failed after 3
+/// polls). Its polls are not reported: the queued Identify waits, and goes
+/// out after the device's next report, at the poll that follows it.
+#[test]
+fn a_slow_pollers_queued_identify_goes_out_after_its_next_report() {
+    let (rig, answered) = queued_identify_for_a_sleeping_sensor(Kind::Ezsp);
+    let sim = rig.ezsp.clone().unwrap();
+    // Virtual time in 200 ms steps (the hub's EZSP host keeps up).
+    let minutes = |m: u64| {
+        for _ in 0..m * 300 {
+            sim.advance(200);
+            thread::sleep(Duration::from_micros(500));
+        }
+    };
+    rig.link.poll(SLEEPY_SENSOR_NWK, SLEEPY_SENSOR);
+    for _ in 0..4 {
+        minutes(5);
+        rig.link.poll(SLEEPY_SENSOR_NWK, SLEEPY_SENSOR);
+    }
+    // A reported poll would have released it 2 s later.
+    thread::sleep(Duration::from_secs(3));
+    assert!(!sim.ncp(|n| n.sent().iter().any(|m| identify_command(&m.command))), "nothing released at its polls");
+
+    // Its report: awake, the Identify goes to the stick, out at its poll.
+    let report = sleepy_sensor().report(1, 0x0402, None, &[(0x0000, TypedValue::int(ZclType::I16, 2140))]);
+    rig.link.indicate(&report);
+    wait("released by the report", || sim.ncp(|n| n.sent().iter().any(|m| identify_command(&m.command))));
+    rig.link.poll(SLEEPY_SENSOR_NWK, SLEEPY_SENSOR);
+    wait("Identify delivered", || answered.lock().unwrap().iter().any(identify_to_sensor));
+    assert_eq!(answered.lock().unwrap().iter().filter(|r| identify_to_sensor(r)).count(), 1, "once");
     rig.finish();
 }
 

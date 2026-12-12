@@ -56,6 +56,52 @@ const STORED_CHILDREN_MAX: u32 = 64;
 const EXPIRED_GRACE_MS: u64 = 300_000;
 /// Slots the queue keeps once drained.
 const QUEUE_KEEP: usize = 64;
+/// A child's poll without a frame for it is reported
+/// ([`CoordEvent::ChildPoll`]) this long after it came. `pollHandler`
+/// comes after the NCP answered the poll, so what the hub sends then waits
+/// in the NCP for the child's next poll, held for at most
+/// `INDIRECT_TRANSMISSION_TIMEOUT` (30 s, EmberZNet's longest) from the
+/// send: sent at the poll, it misses a next poll 30 s later (on hardware,
+/// EmberZNet 7.1.1 and a device polling every 30.00–30.01 s: the hold
+/// ended before it, an APS retry delivered it a poll later). Sent this
+/// much later, the hold covers a next poll up to about 32 s after.
+const POLL_REPORT_DELAY_MS: u32 = 2000;
+/// A child's polls are reported at most once in this time after a report:
+/// a child in fast poll (EmberZNet sends `pollHandler` for every poll, four
+/// a second at 250 ms) must not flood the event queue. The hub keeps a
+/// polling device awake for 5 s, so a coalesced poll delays nothing it
+/// waits for.
+const POLL_EVENT_MIN_MS: u32 = 1000;
+/// A poll this soon after the child's previous one belongs to the same
+/// burst (a retried Data Request, the polls that fetch frames after Frame
+/// Pending): it does not count as the child's poll interval.
+const POLL_BURST_MS: u32 = 100;
+/// Children whose polls are tracked (the coordinator's children asked for,
+/// `MAX_END_DEVICE_CHILDREN`); grown as children poll, at most this many
+/// (no allocation per poll); with more, the one that polled least recently
+/// is forgotten (its next poll only measures its interval again).
+const POLL_SLOTS: usize = 32;
+
+/// A child's polls ([`POLL_REPORT_DELAY_MS`], [`POLL_EVENT_MIN_MS`],
+/// [`POLL_BURST_MS`]). Times in ms, wrapping: only compared over spans far
+/// below 2^31 ms.
+#[derive(Debug, Clone, Copy)]
+struct PollSlot {
+    nwk: u16,
+    /// The child's last poll that started a burst.
+    last: u32,
+    /// Due (pending) or last reported.
+    at: u32,
+    pending: bool,
+}
+
+/// Added to `confirm_timeout` for a request to a sleepy device: up to four
+/// APS tries, each held for the child's poll for
+/// [`INDIRECT_TIMEOUT_MS`](crate::coord::INDIRECT_TIMEOUT_MS) (the first is
+/// in `confirm_timeout`), so that the `messageSentHandler` of the last one
+/// decides, not a deadline while the NCP still holds the frame.
+const SLEEPY_CONFIRM_EXTRA: Duration =
+    Duration::from_millis(3 * crate::coord::INDIRECT_TIMEOUT_MS as u64);
 
 /// The well-known link key "ZigBeeAlliance09" (Zigbee 3.0 centralized
 /// security): the transient key of joining devices while the network is
@@ -298,7 +344,15 @@ impl EzspCoordinator {
                     ),
                 ));
             }
-            let timeout = deadline.unwrap_or(self.confirm_timeout);
+            // A frame for a sleepy device (`extended_timeout`) waits in the
+            // NCP for the child's poll, for each APS try: EmberZNet extends
+            // the retry interval of its own sleepy children by
+            // `INDIRECT_TRANSMISSION_TIMEOUT` (`emberSetExtendedTimeout`).
+            let timeout = deadline.unwrap_or(if req.options.extended_timeout {
+                self.confirm_timeout + SLEEPY_CONFIRM_EXTRA
+            } else {
+                self.confirm_timeout
+            });
             return Ok(Cmd::Aps { req, timeout });
         }
         if let Request::Gp(_) = req {
@@ -497,6 +551,10 @@ struct Worker<T: Transport, C: Clock> {
     zdo: Vec<ZdoWait>,
     nwk_cache: VecDeque<(u64, u16)>,
     zdo_tsn: u8,
+    /// The children's polls: interval, report due or last reported.
+    polls: Vec<PollSlot>,
+    /// The NCP refused `POLL_HANDLER_CALLBACK` (logged once).
+    poll_policy_refused: bool,
     out: VecDeque<CoordEvent>,
     tx_power: Option<i8>,
     scan: Option<Scan>,
@@ -640,6 +698,8 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             zdo: Vec::new(),
             nwk_cache: VecDeque::new(),
             zdo_tsn: 0,
+            polls: Vec::new(),
+            poll_policy_refused: false,
             out: VecDeque::new(),
             tx_power,
             scan: None,
@@ -692,6 +752,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             if self.rx.is_empty() {
                 self.expire();
             }
+            self.due_polls();
             if self.refresh_pending {
                 self.refresh_network();
                 continue;
@@ -1101,10 +1162,19 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 child_id,
                 child_eui64,
                 ..
-            } => debug!(
-                "ezsp: child {child_eui64} 0x{child_id:04X} {}",
-                if joining { "joined" } else { "left" }
-            ),
+            } => {
+                debug!(
+                    "ezsp: child {child_eui64} 0x{child_id:04X} {}",
+                    if joining { "joined" } else { "left" }
+                );
+                if joining {
+                    self.learn(child_eui64.to_u64(), child_id);
+                }
+            }
+            Callback::Poll {
+                child_id,
+                transmit_expected,
+            } => self.on_poll(child_id, transmit_expected),
             Callback::EnergyScanResult { channel, max_rssi } => {
                 if let Some(scan) = &mut self.scan {
                     scan.energy.push(EnergyChannel {
@@ -1171,6 +1241,94 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 _ => debug!("ezsp: callback 0x{frame_id:04X} ignored"),
             },
         }
+    }
+
+    /// `pollHandler` → [`CoordEvent::ChildPoll`], a hint as ZRHP's
+    /// `EVT_CHILD_POLL`: `frame_pending` from `transmitExpected` (EZSP
+    /// 8–10 do not say: false). A poll with a frame for the child is
+    /// reported at once (the hub sends nothing then). One without is
+    /// reported only for a child that polls often enough for the NCP to
+    /// hold what the hub sends then until its next poll: its previous poll
+    /// ([`POLL_BURST_MS`] apart) came within the hold plus
+    /// [`POLL_REPORT_DELAY_MS`] (less a second). The hub releases its queue
+    /// at a reported poll, and a frame the NCP drops after the hold counts
+    /// as one of the request's tries: a child that polls every few minutes
+    /// would have its commands fail at its polls; unreported, they wait for
+    /// a frame from it as before. Reported [`POLL_REPORT_DELAY_MS`] after
+    /// the poll ([`Self::due_polls`]), at most once in [`POLL_EVENT_MIN_MS`]
+    /// after a report. The first poll of a child only measures.
+    fn on_poll(&mut self, nwk: u16, transmit_expected: Option<bool>) {
+        let now = self.now() as u32;
+        // What the NCP took (fitted at the session start).
+        let hold = self
+            .fits
+            .get(&ConfigId::INDIRECT_TRANSMISSION_TIMEOUT.0)
+            .map_or(7680, |f| u32::from(f.took));
+        let window = (hold + POLL_REPORT_DELAY_MS).saturating_sub(1000);
+        let age = |t: u32| now.wrapping_sub(t);
+        let Some(i) = self.polls.iter().position(|p| p.nwk == nwk) else {
+            let slot = PollSlot {
+                nwk,
+                last: now,
+                at: now.wrapping_sub(POLL_EVENT_MIN_MS),
+                pending: false,
+            };
+            if self.polls.len() < POLL_SLOTS {
+                self.polls.push(slot);
+            } else if let Some(j) = (0..self.polls.len())
+                .filter(|j| !self.polls[*j].pending)
+                .max_by_key(|j| age(self.polls[*j].last))
+            {
+                self.polls[j] = slot;
+            }
+            if transmit_expected == Some(true) {
+                self.emit_poll(nwk, true);
+            }
+            return;
+        };
+        let gap = age(self.polls[i].last);
+        if gap >= POLL_BURST_MS {
+            self.polls[i].last = now;
+        }
+        if transmit_expected == Some(true) {
+            self.emit_poll(nwk, true);
+            return;
+        }
+        let p = self.polls[i];
+        if gap < POLL_BURST_MS || gap > window || p.pending || age(p.at) < POLL_EVENT_MIN_MS {
+            return;
+        }
+        self.polls[i].at = now.wrapping_add(POLL_REPORT_DELAY_MS);
+        self.polls[i].pending = true;
+    }
+
+    /// Reports the polls whose [`POLL_REPORT_DELAY_MS`] passed.
+    fn due_polls(&mut self) {
+        let now = self.now() as u32;
+        for i in 0..self.polls.len() {
+            let p = self.polls[i];
+            // Due: `at` is not ahead of now (wrapping).
+            if p.pending && now.wrapping_sub(p.at) < u32::MAX / 2 {
+                self.polls[i].at = now;
+                self.polls[i].pending = false;
+                self.emit_poll(p.nwk, false);
+            }
+        }
+    }
+
+    /// The IEEE when the address cache names one device for the short
+    /// address (else the hub finds the device by it).
+    fn emit_poll(&mut self, nwk: u16, frame_pending: bool) {
+        let mut known = self.nwk_cache.iter().filter(|(_, n)| *n == nwk);
+        let ieee = match (known.next(), known.next()) {
+            (Some((i, _)), None) => Some(*i),
+            _ => None,
+        };
+        self.emit(CoordEvent::ChildPoll {
+            ieee,
+            nwk,
+            frame_pending,
+        });
     }
 
     /// The Green Power path (GP follow-up): `gpepIncomingMessageHandler`
@@ -1439,7 +1597,16 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         self.times.config_ms = lap(self);
         for (policy, decision) in self.opts.policies.clone() {
             match self.set_policy(policy, decision) {
-                Ok(()) | Err(HostError::Status { .. }) => {}
+                Ok(()) => {}
+                Err(HostError::Status { status, .. }) => {
+                    if policy == PolicyId::POLL_HANDLER_POLICY
+                        && !std::mem::replace(&mut self.poll_policy_refused, true)
+                    {
+                        warn!(
+                            "ezsp: the NCP refused poll callbacks ({status:?}): commands queued for sleepy devices wait for their next frame"
+                        );
+                    }
+                }
                 Err(e) if is_link_error(&e) => return Err(e),
                 Err(e) => warn!("ezsp: policy {policy:?}: {e}"),
             }
@@ -1524,7 +1691,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     #[inline(never)]
     fn set_config(&mut self) -> Result<(), HostError> {
         for (id, value) in self.opts.config.clone() {
-            if is_capacity(id) {
+            if is_capacity(id) || id == ConfigId::INDIRECT_TRANSMISSION_TIMEOUT {
                 self.fit(id, value)?;
                 continue;
             }
@@ -1551,7 +1718,8 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         }
     }
 
-    /// A capacity: at least the NCP's own value (never lowered: SONOFF's
+    /// A capacity (or the indirect transmission timeout, the longest the
+    /// NCP accepts): at least the NCP's own value (never lowered: SONOFF's
     /// image has 26 neighbors, the hub asks for 16), `asked` if the NCP
     /// takes it, else the largest of [`fit_candidates`] it accepts. The
     /// outcome is kept: after an NCP reset the next session sets it with
@@ -1581,11 +1749,16 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                         break;
                     }
                 }
+                let why = if is_capacity(id) {
+                    "does not fit the NCP's memory"
+                } else {
+                    "refused"
+                };
                 match own {
-                    Some(o) if took == o => info!(
-                        "ezsp: {id:?}: {asked} does not fit the NCP's memory; its own {o} kept"
-                    ),
-                    _ => info!("ezsp: {id:?}: {asked} does not fit the NCP's memory; {took} set"),
+                    Some(o) if took == o => {
+                        info!("ezsp: {id:?}: {asked} {why}; its own {o} kept")
+                    }
+                    _ => info!("ezsp: {id:?}: {asked} {why}; {took} set"),
                 }
                 took
             }
@@ -1615,7 +1788,10 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         match self.host.call(&Command::SetPolicy { policy, decision })? {
             Response::SetPolicy { status } if status.is_success() => Ok(()),
             Response::SetPolicy { status } => {
-                warn!("ezsp: policy {policy:?} = 0x{decision:02X} refused: {status:?}");
+                // The session start logs a refused poll policy once.
+                if policy != PolicyId::POLL_HANDLER_POLICY {
+                    warn!("ezsp: policy {policy:?} = 0x{decision:02X} refused: {status:?}");
+                }
                 Err(HostError::Status {
                     frame_id: id::SET_POLICY,
                     status,

@@ -248,7 +248,7 @@ fit.
 | `STACK_PROFILE` | 2 | ZigBee PRO (explicit) | 0 → 2 |
 | `SECURITY_LEVEL` | 5 | NWK encryption + MIC (default, explicit) | 5 |
 | `APPLICATION_ZDO_FLAGS` | 0x01 | supported ZDO requests (device announcements) reach the host; the NCP still answers them | 0 → 0x01 |
-| `INDIRECT_TRANSMISSION_TIMEOUT` | 7680 ms | spec default for sleepy children | 3000 → 7680 |
+| `INDIRECT_TRANSMISSION_TIMEOUT` | 30000 ms, fitted down when refused | the longest a frame for a sleepy child waits for its poll (EmberZNet's maximum): "Sleepy devices" below | 3000 → 30000 (not run on it yet) |
 | `END_DEVICE_POLL_TIMEOUT` | 8 (2⁸ min) | end devices that negotiate no timeout | 8 |
 | `MAX_HOPS` | 30 | default | 30 |
 | `TRANSIENT_KEY_TIMEOUT_S` | 300 s | longer than the longest permit-join window (254 s) | 300 |
@@ -273,6 +273,7 @@ at runtime", Gecko SDK 4.4.6 `ezsp-enum.h`).
 | `TC_KEY_REQUEST_POLICY` | `ALLOW_TC_KEY_REQUESTS_AND_SEND_CURRENT_KEY` (0x51) | Zigbee 3.0 devices request a TC link key after joining; with hashed link keys the "current key" is unique per device |
 | `APP_KEY_REQUEST_POLICY` | `DENY_APP_KEY_REQUESTS` (0x60) | the hub brokers no application link keys |
 | `MESSAGE_CONTENTS_IN_CALLBACK_POLICY` | `MESSAGE_TAG_ONLY_IN_CALLBACK` (0x40) | less UART traffic; outcomes go by tag |
+| `POLL_HANDLER_POLICY` (0x03) | `POLL_HANDLER_CALLBACK` (0x31) | a child's poll reaches the host (`pollHandler`): what waits for a sleepy device goes out when it polls ("Sleepy devices"); the default is `POLL_HANDLER_IGNORE`. A refusal is logged once and the session goes on |
 
 The trust center choices follow Silabs' `network-creator-security` plugin
 (Gecko SDK 4.4.6). Both lists are `EzspOptions` fields.
@@ -317,7 +318,8 @@ See the `hub_ezsp::coord` module docs. In short: tag ↔ `RequestId`;
 `Accepted` on the send response; `messageSentHandler` decides `Delivered`
 (acknowledged unicast) / `Sent` / `NotDelivered(NoAck)`; buffer and slot
 exhaustion is `Refused(Busy)`; no `messageSentHandler` within the deadline
-(60 s default; checked only after the callbacks received before it) is
+(60 s default, 150 s for a sleepy device's: "Sleepy devices"; checked
+only after the callbacks received before it) is
 `Unknown(Timeout)`; an NCP reset ends the requests on the
 NCP with `Unknown(DeliveryUnknown)` after `Session::Down` and keeps the
 queued ones for the next session (with `EzspOptions::traffic`, as the
@@ -774,6 +776,78 @@ The same, with the configuration values that did not fit, is in
 `EzspOptions::link` (`LinkReport`, refreshed about once a second) for a
 firmware console: `hub` on the Dongle Max.
 
+## Sleepy devices
+
+The engine queues a command for a sleepy end device that is not awake
+(nothing heard from it in the last 5 s) and sends it when the device is
+heard from: any frame, or the coordinator's report of its poll,
+`CoordEvent::ChildPoll` (issue #259: until then the EZSP backend never
+reported polls, so a sleepy device that sends no reports never got its
+queued commands). With `POLL_HANDLER_CALLBACK` (above) the NCP sends
+`pollHandler` (0x0044) for every data poll of one of its children:
+
+| EZSP | `pollHandler` parameters |
+|---|---|
+| 8–10 (Gecko SDK 4.0.2 – 4.2.1) | `childId` (u16) |
+| 11–18 (Gecko SDK 4.2.2 – Simplicity SDK 2025.6.3) | `childId` (u16), `transmitExpected` (bool) |
+
+It becomes `ChildPoll { nwk: childId, ieee, frame_pending:
+transmitExpected }`, a hint as ZRHP's `EVT_CHILD_POLL`: `ieee` when the
+backend's address cache knows the child (from its join or a frame; else
+the engine finds the device by its short address), `frame_pending` false
+on EZSP 8–10. With `frame_pending` the NCP is delivering a frame already:
+reported at once, and the engine sends nothing. A poll without a frame
+for the child is reported **2 s after it came**, and polls meanwhile and
+in the second after a report are coalesced: a child in fast poll polls
+four times a second. It is reported **only for a child whose polls come
+within the hold**: its previous poll came at most the hold plus the 2 s
+less a second before (31 s with a 30 s hold; polls under 100 ms apart, a
+retried Data Request or the polls that fetch pending frames, count as one).
+A child's first poll only measures. Up to 32 children are tracked (as
+many as the coordinator's children; no allocation per poll; with more,
+the one that polled least recently is forgotten and measured again).
+
+`pollHandler` comes after the NCP answered the poll, so what the engine
+sends then waits in the NCP for the child's next poll, at most
+`INDIRECT_TRANSMISSION_TIMEOUT` from the send. The hub asks for 30 000 ms, EmberZNet's
+maximum (`EMBER_MAX_INDIRECT_TRANSMISSION_TIMEOUT`, "larger values will
+cause rollover confusion"; the ZigBee PRO default 7680 ms is shorter than
+a typical long poll; an NCP that refuses 30 000 keeps the longest of the
+fitted values it takes, listed with the fitted capacities). For its own
+sleepy children EmberZNet also extends the interval between APS retries
+of an acknowledged unicast by that hold (`emberSetExtendedTimeout`,
+`message.h`), so each try waits for a poll again. The backend's deadline
+for a request the engine marks for a sleepy device (`extended_timeout`)
+is therefore `confirm_timeout` plus three holds (60 + 90 s): the
+`messageSentHandler` of the last try decides `Delivered` or
+`NotDelivered`, not a deadline while the NCP still holds the frame (which
+would end `Unknown` and could send it twice). The engine's own response
+timeout does not run while the request is in flight.
+
+Why the 2 s: on hardware (EmberZNet 7.1.1, EZSP 9, and a zigbee-rs sleepy
+end device whose long poll came every 30.00–30.01 s), an Identify released
+right at a poll was not pending at the next poll (the hold had ended just
+before it) and went one poll later, 60 s after the release, from
+EmberZNet's APS retry (the hub sent it once; the NCP counted one MAC
+failure and one APS success). Released 2 s after the poll, the hold
+covers a next poll up to about 32 s later: with the delay, the same device
+got an Identify queued while it slept at the poll after the releasing one
+(sniffer: Frame Pending set, the Identify ahead of the APS ACKs of reports
+the device sent just before that poll, so it was held already).
+
+What this means for a device: one that long-polls at most every ~31 s
+gets a command queued while it sleeps at the poll after the one that
+released it. One that polls less often (a keep-alive every few minutes)
+is not reported: the engine releases its queue at a reported poll and
+counts a frame the stick drops after the hold as one of the request's
+tries, so such a device's commands would fail after a few polls (2–3
+tries). Its commands wait for a frame from it instead (its report or
+announcement), as before #259, and go out at the poll after that. A release by a frame from the device (a report) is not
+delayed: right after its report the device polls, so its next poll may
+come just after the hold, and the command goes a poll later from the APS
+retry. A frame not delivered goes back to the device's queue for its
+next wake-up, up to the engine's tries.
+
 ## Not verified, known gaps
 
 - Beyond the session start above, everything behavioural is checked
@@ -791,8 +865,14 @@ firmware console: `hub` on the Dongle Max.
   `EVT_DEVICE_LEFT` with `rejoin` from its flags and `aged_out` for reason
   4 (a child timeout, which EZSP's DEVICE_LEFT never reports). A DENY_JOIN decision
   becomes `CoordEvent::JoinDenied` (the network log's refused joins).
-- `TxOptions::extended_timeout` is not applied (EmberZNet sets it per
-  destination with `setExtendedTimeout`).
+- `TxOptions::extended_timeout` only lengthens the backend's deadline
+  ("Sleepy devices"); `setExtendedTimeout` is not sent (EmberZNet extends
+  the retries for its own sleepy children by itself, not for another
+  router's).
+- `pollHandler` and the 30 s hold ran on one EmberZNet 7.1.1 (EZSP 9)
+  stick only ("Sleepy devices"); EZSP 11+ (`transmitExpected`) and the
+  spacing of APS retries to a sleepy child beyond the one observed are
+  from the SDK sources.
 - Beacons of an active scan carry no sender address (0xFFFF).
 - Child table entries have no time since the last poll (0).
 - Backup and restore (an export and a same-network restore ran on the
@@ -864,7 +944,10 @@ firmware console: `hub` on the Dongle Max.
   same generated files and `sl_zigbee_types.h`.
 - Gecko SDK 4.0.2 (EZSP 8), 4.1.0 and 4.1.3 (9), 4.2.1 (10), 4.2.4 (11),
   4.3.1 (12): `ezsp-protocol.h`, `ezsp-enum.h`, `command-functions.h`,
-  `ezsp-frame-utilities.{c,h}`, `ember-types.h`.
+  `ezsp-frame-utilities.{c,h}`, `ember-types.h`; 4.1.1, 4.2.0, 4.2.2 and
+  4.2.3 `command-functions.h` for `pollHandler`; 4.4.2
+  `ember-configuration-defaults.h` and `message.h` for the indirect hold
+  and the extended retry timeout.
 - EmberZNet 7.4.5 API reference, `token-stack.h` (docs.silabs.com): the
   creator codes and NVM3 keys of `STACK_RESTORED_EUI64` and
   `STACK_NETWORK_MANAGEMENT`, `tokTypeStackNetworkManagement`.
