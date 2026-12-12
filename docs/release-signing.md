@@ -1,3 +1,5 @@
+**English** | [Русский](release-signing.ru.md)
+
 # Release signing
 
 How hub and NCP releases are signed, who checks the signatures and with

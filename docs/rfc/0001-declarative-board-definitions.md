@@ -1,3 +1,5 @@
+**English** | [Русский](0001-declarative-board-definitions.ru.md)
+
 # RFC 0001: Declarative board definitions and data-driven firmware builds
 
 | | |

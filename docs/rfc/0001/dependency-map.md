@@ -1,3 +1,5 @@
+**English** | [Русский](dependency-map.ru.md)
+
 # RFC 0001, Appendix A: board-parameter dependency map
 
 Citations are to `faronov/zigbee-rs-hub` at `99fde27db0c7d1afd0376ecba0a6d27f9c5ea563` unless prefixed:

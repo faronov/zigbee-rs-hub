@@ -1,3 +1,5 @@
+**English** | [Русский](README.ru.md)
+
 # The pinned TLS roots
 
 The updater (safeboot) and the hubs' own catalog download

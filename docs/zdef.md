@@ -1,3 +1,5 @@
+**English** | [Русский](zdef.ru.md)
+
 # zdef and zdefc: implementation notes
 
 Status of the definition format implementation of

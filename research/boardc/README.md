@@ -1,3 +1,5 @@
+**English** | [Русский](README.ru.md)
+
 # boardc: RFC 0001 proof of concept
 
 Research code for [RFC 0001: declarative board definitions](../../docs/rfc/0001-declarative-board-definitions.md).
