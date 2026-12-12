@@ -18,6 +18,9 @@ use zrh_espapp::console;
 
 /// How long `api` waits for a result (formation and removals take seconds).
 const TIMEOUT: Duration = Duration::from_secs(60);
+/// How long `api` waits for the result of a job it started (scans and the
+/// topology take up to minutes).
+const JOB_TIMEOUT: Duration = Duration::from_secs(300);
 /// The longest `api-listen`.
 const MAX_LISTEN_S: u64 = 3600;
 /// What `api-listen` subscribes to without topics (all but the raw frames).
@@ -105,7 +108,11 @@ fn crlf(text: &str) -> String {
 }
 
 /// `api <json>`: the words joined again with single spaces (the console
-/// splits at whitespace), parsed, sent, its result frame printed.
+/// splits at whitespace), parsed, sent, its result frame printed. A
+/// request answered with a job (`{"job": …}`: the scans, the topology)
+/// then waits for the job's `job_result` frames on the same session and
+/// prints each as it comes, partial ones included, until the last one or
+/// [`JOB_TIMEOUT`].
 pub fn api(words: &[&str]) -> String {
     let text = words.join(" ");
     let body: J = match serde_json::from_str(&text) {
@@ -116,11 +123,36 @@ pub fn api(words: &[&str]) -> String {
     if !body["type"].is_string() {
         return "api: the request needs a \"type\" (docs/esp32-s31.md, \"The API on the console\")\r\n".into();
     }
-    let result = Session::open().and_then(|s| s.call(body, 1));
-    match result {
-        Ok(frame) => crlf(&serde_json::to_string_pretty(&frame).unwrap_or_default()),
-        Err(e) => format!("api: {e}\r\n"),
+    let session = match Session::open() {
+        Ok(s) => s,
+        Err(e) => return format!("api: {e}\r\n"),
+    };
+    let frame = match session.call(body, 1) {
+        Ok(f) => f,
+        Err(e) => return format!("api: {e}\r\n"),
+    };
+    let pretty = |f: &J| crlf(&serde_json::to_string_pretty(f).unwrap_or_default());
+    let Some(job) = frame["result"]["job"].as_u64().filter(|_| frame["success"] == true) else {
+        return pretty(&frame);
+    };
+    console::reply(&pretty(&frame));
+    console::reply(&format!("api: waiting up to {} s for job {job}\r\n", JOB_TIMEOUT.as_secs()));
+    let until = Instant::now() + JOB_TIMEOUT;
+    while let Some(text) = session.recv(until) {
+        let Ok(f) = serde_json::from_str::<J>(&text) else { continue };
+        if f["type"] != "job_result" || f["job"] != job {
+            continue;
+        }
+        if f["partial"] == true {
+            console::reply(&pretty(&f));
+            continue;
+        }
+        return pretty(&f);
     }
+    format!(
+        "api: job {job}: no result within {} s (`api {{\"type\": \"network/job/result\", \"job\": {job}}}` asks again)\r\n",
+        JOB_TIMEOUT.as_secs()
+    )
 }
 
 /// `api-listen <secs> [topics…]`: subscribes (all topics but the raw
