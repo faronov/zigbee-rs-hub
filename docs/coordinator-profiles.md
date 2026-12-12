@@ -1,3 +1,5 @@
+**English** | [Русский](coordinator-profiles.ru.md)
+
 # Firmware profiles, coordinator backends and feature matrix
 
 **Status: support matrix and the plan it started from, not a release

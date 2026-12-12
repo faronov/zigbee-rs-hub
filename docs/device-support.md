@@ -1,3 +1,5 @@
+**English** | [Русский](device-support.ru.md)
+
 # Device support: generic ZCL, declarative definitions, self-description, Green Power
 
 Design specification of 2026-11-19, with the user's decisions D1–D25
