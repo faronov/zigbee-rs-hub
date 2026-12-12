@@ -371,8 +371,8 @@ install instructions and the list of merged pull requests. A pre-release
   its children's polls and sends what waits shortly after a poll; the radio
   then holds it for the device's next poll for up to 30 s (was 7.68 s), the
   longest EmberZNet allows. A device that polls every 30 s gets it at its
-  next poll; one that polls more rarely may get it a poll later or at its
-  next wake-up
+  next poll. A device that polls more rarely (every few minutes) still gets
+  it after its next report, as before
   ([docs/ezsp-backend.md](docs/ezsp-backend.md#sleepy-devices)).
 - **A radio image the Gecko bootloader refuses for its key no longer
   leaves the radio in its bootloader.** A key error (`GBL: key error`,

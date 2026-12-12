@@ -72,26 +72,29 @@ const POLL_REPORT_DELAY_MS: u32 = 2000;
 /// polling device awake for 5 s, so a coalesced poll delays nothing it
 /// waits for.
 const POLL_EVENT_MIN_MS: u32 = 1000;
-/// Children whose poll is due or was last reported (fixed: no allocation
-/// per child); with more polling at once, the oldest report is forgotten
-/// (its next poll is reported).
-const POLL_SLOTS: usize = 8;
+/// A poll this soon after the child's previous one belongs to the same
+/// burst (a retried Data Request, the polls that fetch frames after Frame
+/// Pending): it does not count as the child's poll interval.
+const POLL_BURST_MS: u32 = 100;
+/// Children whose polls are tracked (the coordinator's children asked for,
+/// `MAX_END_DEVICE_CHILDREN`); grown as children poll, at most this many
+/// (no allocation per poll); with more, the one that polled least recently
+/// is forgotten (its next poll only measures its interval again).
+const POLL_SLOTS: usize = 32;
 
-/// A child's poll report ([`POLL_REPORT_DELAY_MS`], [`POLL_EVENT_MIN_MS`]).
+/// A child's polls ([`POLL_REPORT_DELAY_MS`], [`POLL_EVENT_MIN_MS`],
+/// [`POLL_BURST_MS`]). Times in ms, wrapping: only compared over spans far
+/// below 2^31 ms.
 #[derive(Debug, Clone, Copy)]
 struct PollSlot {
     nwk: u16,
-    /// Due (pending) or reported (ms, wrapping: only compared over short
-    /// spans).
+    /// The child's last poll that started a burst.
+    last: u32,
+    /// Due (pending) or last reported.
     at: u32,
     pending: bool,
 }
 
-const NO_POLL: PollSlot = PollSlot {
-    nwk: 0xFFFF,
-    at: 0,
-    pending: false,
-};
 /// Added to `confirm_timeout` for a request to a sleepy device: up to four
 /// APS tries, each held for the child's poll for
 /// [`INDIRECT_TIMEOUT_MS`](crate::coord::INDIRECT_TIMEOUT_MS) (the first is
@@ -548,8 +551,8 @@ struct Worker<T: Transport, C: Clock> {
     zdo: Vec<ZdoWait>,
     nwk_cache: VecDeque<(u64, u16)>,
     zdo_tsn: u8,
-    /// The children's polls due or last reported.
-    polls: [PollSlot; POLL_SLOTS],
+    /// The children's polls: interval, report due or last reported.
+    polls: Vec<PollSlot>,
     /// The NCP refused `POLL_HANDLER_CALLBACK` (logged once).
     poll_policy_refused: bool,
     out: VecDeque<CoordEvent>,
@@ -695,7 +698,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             zdo: Vec::new(),
             nwk_cache: VecDeque::new(),
             zdo_tsn: 0,
-            polls: [NO_POLL; POLL_SLOTS],
+            polls: Vec::new(),
             poll_policy_refused: false,
             out: VecDeque::new(),
             tx_power,
@@ -1242,50 +1245,72 @@ impl<T: Transport, C: Clock> Worker<T, C> {
 
     /// `pollHandler` → [`CoordEvent::ChildPoll`], a hint as ZRHP's
     /// `EVT_CHILD_POLL`: `frame_pending` from `transmitExpected` (EZSP
-    /// 8–10 do not say: false, the hub sends what waits). A poll with a
-    /// frame for the child is reported at once (the hub sends nothing
-    /// then); one without [`POLL_REPORT_DELAY_MS`] later
-    /// ([`Self::due_polls`]), and at most once per child in
-    /// [`POLL_EVENT_MIN_MS`] after a report.
+    /// 8–10 do not say: false). A poll with a frame for the child is
+    /// reported at once (the hub sends nothing then). One without is
+    /// reported only for a child that polls often enough for the NCP to
+    /// hold what the hub sends then until its next poll: its previous poll
+    /// ([`POLL_BURST_MS`] apart) came within the hold plus
+    /// [`POLL_REPORT_DELAY_MS`] (less a second). The hub releases its queue
+    /// at a reported poll, and a frame the NCP drops after the hold counts
+    /// as one of the request's tries: a child that polls every few minutes
+    /// would have its commands fail at its polls; unreported, they wait for
+    /// a frame from it as before. Reported [`POLL_REPORT_DELAY_MS`] after
+    /// the poll ([`Self::due_polls`]), at most once in [`POLL_EVENT_MIN_MS`]
+    /// after a report. The first poll of a child only measures.
     fn on_poll(&mut self, nwk: u16, transmit_expected: Option<bool>) {
+        let now = self.now() as u32;
+        // What the NCP took (fitted at the session start).
+        let hold = self
+            .fits
+            .get(&ConfigId::INDIRECT_TRANSMISSION_TIMEOUT.0)
+            .map_or(7680, |f| u32::from(f.took));
+        let window = (hold + POLL_REPORT_DELAY_MS).saturating_sub(1000);
+        let age = |t: u32| now.wrapping_sub(t);
+        let Some(i) = self.polls.iter().position(|p| p.nwk == nwk) else {
+            let slot = PollSlot {
+                nwk,
+                last: now,
+                at: now.wrapping_sub(POLL_EVENT_MIN_MS),
+                pending: false,
+            };
+            if self.polls.len() < POLL_SLOTS {
+                self.polls.push(slot);
+            } else if let Some(j) = (0..self.polls.len())
+                .filter(|j| !self.polls[*j].pending)
+                .max_by_key(|j| age(self.polls[*j].last))
+            {
+                self.polls[j] = slot;
+            }
+            if transmit_expected == Some(true) {
+                self.emit_poll(nwk, true);
+            }
+            return;
+        };
+        let gap = age(self.polls[i].last);
+        if gap >= POLL_BURST_MS {
+            self.polls[i].last = now;
+        }
         if transmit_expected == Some(true) {
             self.emit_poll(nwk, true);
             return;
         }
-        let now = self.now() as u32;
-        let age = |t: u32| now.wrapping_sub(t);
-        let slot = match self.polls.iter().position(|p| p.nwk == nwk) {
-            Some(i) if self.polls[i].pending => return,
-            Some(i) if age(self.polls[i].at) < POLL_EVENT_MIN_MS => return,
-            Some(i) => i,
-            None => match (0..POLL_SLOTS)
-                .filter(|i| !self.polls[*i].pending)
-                .max_by_key(|i| age(self.polls[*i].at))
-            {
-                Some(i) => i,
-                // Every slot waits: reported now.
-                None => return self.emit_poll(nwk, false),
-            },
-        };
-        self.polls[slot] = PollSlot {
-            nwk,
-            at: now.wrapping_add(POLL_REPORT_DELAY_MS),
-            pending: true,
-        };
+        let p = self.polls[i];
+        if gap < POLL_BURST_MS || gap > window || p.pending || age(p.at) < POLL_EVENT_MIN_MS {
+            return;
+        }
+        self.polls[i].at = now.wrapping_add(POLL_REPORT_DELAY_MS);
+        self.polls[i].pending = true;
     }
 
     /// Reports the polls whose [`POLL_REPORT_DELAY_MS`] passed.
     fn due_polls(&mut self) {
         let now = self.now() as u32;
-        for i in 0..POLL_SLOTS {
+        for i in 0..self.polls.len() {
             let p = self.polls[i];
             // Due: `at` is not ahead of now (wrapping).
             if p.pending && now.wrapping_sub(p.at) < u32::MAX / 2 {
-                self.polls[i] = PollSlot {
-                    at: now,
-                    pending: false,
-                    ..p
-                };
+                self.polls[i].at = now;
+                self.polls[i].pending = false;
                 self.emit_poll(p.nwk, false);
             }
         }

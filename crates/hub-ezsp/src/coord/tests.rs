@@ -371,10 +371,10 @@ fn polls(log: &[CoordEvent]) -> Vec<(Option<u64>, u16, bool)> {
 /// `POLL_HANDLER_POLICY` = `POLL_HANDLER_CALLBACK` and the longest
 /// indirect hold (30 s); a sleepy child's poll becomes `ChildPoll` (its
 /// IEEE once the backend knows it, `frame_pending` from `transmitExpected`
-/// from EZSP 11): without a frame for the child 2 s after the poll, polls
-/// meanwhile and in the second after coalesced; with one at once. A
-/// unicast to the child waits in the NCP until it polls and is delivered
-/// then.
+/// from EZSP 11): without a frame for the child 2 s after the poll (the
+/// child's first poll only measures its interval), polls meanwhile and in
+/// the second after coalesced; with one at once. A unicast to the child
+/// waits in the NCP until it polls and is delivered then.
 #[test]
 fn a_sleepy_child_s_polls_are_reported_and_release_its_frames_in_every_version() {
     for v in [8, 9, 10, 11, 12, 13, 14, 16, 17, 18] {
@@ -388,7 +388,10 @@ fn a_sleepy_child_s_polls_are_reported_and_release_its_frames_in_every_version()
             );
         });
         // Known by its short address only: the IEEE is the hub's to find.
-        // Reported 2 s (virtual) after the poll.
+        // The first poll measures; the next (1.5 s later) is reported 2 s
+        // (virtual) after it.
+        rig.sim.ncp(|n| n.child_poll(SLEEPY_NWK));
+        thread::sleep(Duration::from_millis(150));
         let t0 = rig.sim.ncp(|n| {
             n.child_poll(SLEEPY_NWK);
             n.now()
@@ -437,6 +440,53 @@ fn a_sleepy_child_s_polls_are_reported_and_release_its_frames_in_every_version()
         }
         rig.finish();
     }
+}
+
+/// Review of #260: a child whose polls come further apart than the NCP's
+/// hold (30 s) plus the 2 s report delay is not reported: what the hub
+/// would release at such a poll would be dropped before the next one and
+/// count as one of the request's tries, so it waits for a frame from the
+/// child instead. A poll right after another (a burst: a retried Data
+/// Request) does not count as its interval; a child polling within the
+/// hold is reported again.
+#[test]
+fn a_child_polling_slower_than_the_hold_is_not_reported() {
+    let mut rig = Rig::new(with_sleepy_child(13));
+    rig.next_up();
+    // Virtual time in 200 ms steps (the NCP side runs, the host keeps up:
+    // its commands time out after 2 s).
+    let after = |rig: &Rig, ms: u64| {
+        for _ in 0..ms / 200 {
+            rig.sim.advance(200);
+            thread::sleep(Duration::from_micros(500));
+        }
+        thread::sleep(Duration::from_millis(20));
+    };
+    rig.sim.ncp(|n| n.child_poll(SLEEPY_NWK));
+    for _ in 0..3 {
+        after(&rig, 300_000);
+        rig.sim.ncp(|n| {
+            n.child_poll(SLEEPY_NWK);
+            n.child_poll(SLEEPY_NWK);
+        });
+    }
+    // Beyond the window by a second: still not.
+    after(&rig, 32_000);
+    rig.sim.ncp(|n| n.child_poll(SLEEPY_NWK));
+    after(&rig, 5_000);
+    rig.drain();
+    assert!(polls(&rig.log).is_empty(), "{:?}", polls(&rig.log));
+    // Within it: reported.
+    after(&rig, 20_000);
+    rig.sim.ncp(|n| n.child_poll(SLEEPY_NWK));
+    rig.until("a poll within the hold", |l| !polls(l).is_empty());
+    assert_eq!(polls(&rig.log), [(None, SLEEPY_NWK, false)]);
+    assert_eq!(
+        rig.log.iter().filter(|e| up(e).is_some()).count(),
+        1,
+        "one session throughout"
+    );
+    rig.finish();
 }
 
 /// A sleepy child that does not poll: its frame fails once the NCP's

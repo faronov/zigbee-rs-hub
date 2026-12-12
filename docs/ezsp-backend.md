@@ -799,7 +799,13 @@ on EZSP 8–10. With `frame_pending` the NCP is delivering a frame already:
 reported at once, and the engine sends nothing. A poll without a frame
 for the child is reported **2 s after it came**, and polls meanwhile and
 in the second after a report are coalesced: a child in fast poll polls
-four times a second (8 children tracked; no allocation per poll).
+four times a second. It is reported **only for a child whose polls come
+within the hold**: its previous poll came at most the hold plus the 2 s
+less a second before (31 s with a 30 s hold; polls under 100 ms apart, a
+retried Data Request or the polls that fetch pending frames, count as one).
+A child's first poll only measures. Up to 32 children are tracked (as
+many as the coordinator's children; no allocation per poll; with more,
+the one that polled least recently is forgotten and measured again).
 
 `pollHandler` comes after the NCP answered the poll, so what the engine
 sends then waits in the NCP for the child's next poll, at most
@@ -829,14 +835,18 @@ got an Identify queued while it slept at the poll after the releasing one
 (sniffer: Frame Pending set, the Identify ahead of the APS ACKs of reports
 the device sent just before that poll, so it was held already).
 
-What this means for a device: one that long-polls at most every ~32 s
+What this means for a device: one that long-polls at most every ~31 s
 gets a command queued while it sleeps at the poll after the one that
-released it. A release by a frame from the device (a report) is not
+released it. One that polls less often (a keep-alive every few minutes)
+is not reported: the engine releases its queue at a reported poll and
+counts a frame the stick drops after the hold as one of the request's
+tries, so such a device's commands would fail after a few polls (2–3
+tries). Its commands wait for a frame from it instead (its report or
+announcement), as before #259, and go out at the poll after that. A release by a frame from the device (a report) is not
 delayed: right after its report the device polls, so its next poll may
 come just after the hold, and the command goes a poll later from the APS
-retry. One that polls less often may still get it from an APS retry's
-hold; a frame not delivered goes back to the device's queue for its next
-wake-up, up to the engine's tries.
+retry. A frame not delivered goes back to the device's queue for its
+next wake-up, up to the engine's tries.
 
 ## Not verified, known gaps
 
