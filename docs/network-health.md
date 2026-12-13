@@ -1,3 +1,5 @@
+**English** | [Русский](network-health.ru.md)
+
 # Network health
 
 The **Health** tab of the web UI and the `network/health` API (1.11) say

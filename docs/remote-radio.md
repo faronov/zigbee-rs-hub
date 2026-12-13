@@ -1,3 +1,5 @@
+**English** | [Русский](remote-radio.ru.md)
+
 # Remote radio over TCP
 
 The hub can run on a Zigbee coordinator radio behind a **serial-over-TCP

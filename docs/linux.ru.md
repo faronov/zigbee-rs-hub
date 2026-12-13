@@ -1,0 +1,393 @@
+[English](linux.md) | **Русский**
+<!-- source: linux.md sha256:3032b8c5a63c -->
+
+# zigbee-rs-hub в Linux
+
+`zigbee-rs-hub` — это приложение хаба из ESP-хабов в виде демона для Linux:
+тот же движок устройств, веб-интерфейс, WebSocket API (тот, что использует
+интеграция Home Assistant), мост MQTT, автоматизации, каталог и бэкапы, а
+радио подключено к локальному последовательному порту или стоит за мостом
+serial-over-TCP в локальной сети. Это один статический бинарник
+(`firmware/linux`), образ контейнера и дополнение (add-on) Home Assistant;
+доступны начиная с хаба 0.5.0 (первый релиз с ними).
+
+| Пакет | Где |
+|---|---|
+| Статические бинарники (musl, без зависимостей) | файлы релиза хаба: `zigbee-rs-hub-<version>-linux-<arch>`, проверяются по `SHA256SUMS` |
+| Образ контейнера (linux/amd64, linux/arm64, linux/arm/v7) | `ghcr.io/faronov/zigbee-rs-hub:<version>`, `:latest` |
+| Дополнение Home Assistant | [faronov/ha-addons](https://github.com/faronov/ha-addons) |
+
+| Архитектура | Бинарник | Образ | Типичный хост |
+|---|---|---|---|
+| `x86_64` | да | `linux/amd64` | ПК, NAS, ВМ |
+| `aarch64` | да | `linux/arm64` | Raspberry Pi 3/4/5 (64-битная ОС), Home Assistant Green/Yellow |
+| `armv7` | да | `linux/arm/v7` | Raspberry Pi 2/3 (32-битная ОС) |
+| `mips`, `mipsel` | да, по возможности (soft-float, без `--radio sim`; попадают в релиз, если их nightly-сборка прошла) | нет | роутеры с OpenWrt и RAM от 64 MB (ниже) |
+
+## Радио
+
+| Радио | Чип, прошивка | `radio` | `backend` | `baud`, `flow`, `reset` |
+|---|---|---|---|---|
+| SONOFF ZBDongle-E | EFR32MG21, EmberZNet 6.7+ (EZSP 8+) | `/dev/serial/by-id/usb-ITead_Sonoff_Zigbee_3.0_USB_Dongle_Plus_V2_…` | `ezsp` (или `auto`) | 115200, `xonxoff`, по желанию `dtr-rts` |
+| Home Assistant Connect ZBT-1 (SkyConnect) | EFR32MG21, EmberZNet 6.7+ (EZSP 8+) | `/dev/serial/by-id/usb-Nabu_Casa_…` | `ezsp` (или `auto`) | 115200, `rtscts` |
+| SMLIGHT SLZB-06M, SLZB-06MG24 (и другие мосты EmberZNet: XZG/ZigStar, ESPHome `stream_server`) | EFR32, EmberZNet 6.7+ (EZSP 8+) | `tcp://192.168.1.30:6638` (IP-адрес моста; имя `.local` — ниже) | `ezsp` (или `auto`) | собственная скорость моста |
+| NCP zigbee-rs (платы EFR32MG24, Silicon Labs BRD4187 через VCOM WSTK) | ZRHP | `/dev/ttyACM0` | `zrhp` (или `auto`) | 115200, `none` |
+| NCP zigbee-rs на nRF52840 DK (через виртуальный COM-порт его J-Link OB) | nRF52840, ZRHP | `/dev/serial/by-id/usb-SEGGER_J-Link_<serial>-if00` | `zrhp` (или `auto`) | 1000000, `none`; `write_chunk` `auto`: запись по 64 байта (ниже) |
+| SONOFF ZBDongle-P (и другие стики TI) | TI CC2652P/P7, CC1352P, координатор Z-Stack 3.x.0 (ZNP) | `/dev/serial/by-id/usb-ITead_Sonoff_Zigbee_3.0_USB_Dongle_Plus_…` | `znp` (или `auto`) | 115200, `none`, рекомендуется `dtr-rts`; **экспериментально** ([docs/znp-backend.md](znp-backend.md): проверено на одном ZBDongle-P) |
+| SMLIGHT SLZB-06, -06P7, UZG-01, HamGeek HMG-01 Plus (радио TI за TCP-мостом) | TI CC2652P/P7, Z-Stack 3.x.0 | `tcp://…:6638` | `znp` (или `auto`) | собственная скорость моста; **экспериментально** (хостовые тесты и стик CC2652P за локальным мостом; на этих платах ещё не запускалось) |
+
+`auto` опрашивает радио при каждом старте: проба EmberZNet (сброс ASH и
+версия), проба zigbee-rs (рукопожатие связи ZRHP), затем проба Z-Stack (MT
+`SYS_PING`, `SYS_VERSION`, `SYS_GET_EXTADDR` на заданной скорости: 115200 для
+Z-Stack); ни одна ничего не записывает в радио и не трогает DTR и RTS (с
+`reset = "dtr-rts"` радио один раз сбрасывается перед ними; Z-Stack тогда
+даётся 4 с на загрузку). Ответивший бэкенд сохраняется в `ncp.json` и в
+следующий раз опрашивается первым. EmberZNet старше 6.7 (EZSP до 8, старый
+формат кадров) отвергается: обновите радио прошивальщиком производителя.
+EZSP 13 (EmberZNet 7.4.x) проверен на оборудовании, EZSP 9 (EmberZNet 7.1.1 на
+ZBT-1) там тоже работал, на macOS и в USB-порту ESP32-S31 (удерживаемая
+сеть, бэкап и восстановление, poll спящих устройств);
+остальные версии работают по исходникам SDK и на симуляторе, и сессия на
+любой версии, кроме 13, пишет в лог, что версия ещё не проверена на
+оборудовании (docs/ezsp-backend.md, «Versions»). Радио Z-Stack сообщается со
+своим `SYS_VERSION` (продукт, сборка, версия MT и транспорт: `hub/info`
+`ncp_fw`, `hub/system` `radio.detection.identity`); бэкенд ZNP работает
+только с Z-Stack 3.x.0 (Z-Stack 1.2 и 3.0.x стиков CC2530/CC2531
+обнаруживаются и отвергаются). Для стика Z-Stack рекомендуется
+`reset = "dtr-rts"`: его RTS даёт импульс на RESET при отпущенном DTR (пине
+ROM-загрузчика), как делают zigpy-znp и Zigbee2MQTT.
+
+`--probe` опрашивает радио так же, печатает ответившее в JSON и завершается
+(код 0 или 1, если никто не ответил); в радио и каталог данных ничего не
+записывается, хаб не запускается (сначала остановите работающий демон: у
+радио один клиент):
+
+```sh
+$ zigbee-rs-hub --radio tcp://192.168.1.31:6638 --probe
+{
+  "backend": "znp",
+  "firmware": "Z-Stack 3.x.0 20250321 (MT 2.7.1, transport 2)",
+  "found": "TI Z-Stack NCP, Z-Stack 3.x.0 20250321 (MT 2.7.1, transport 2), IEEE 00124b00xxxxxxxx",
+  "ieee": "00124b00xxxxxxxx",
+  "probes": [{"error": "no EZSP answer: …", "probe": "ezsp"}, {"error": "no ZRHP session", "probe": "zrhp"}, {"error": null, "probe": "znp"}],
+  "radio": "tcp://192.168.1.31:6638",
+  "version": {"maint": 1, "major": 2, "minor": 7, "product": 1, "product_name": "Z-Stack 3.x.0", "revision": 20250321, "transport": 2}
+}
+```
+
+`hubctl (--serial PATH | --tcp HOST[:PORT]) probe` делает то же самое с
+компьютера.
+
+**nRF52840 DK (SEGGER J-Link VCOM).** Встроенный J-Link OB платы DK передаёт
+UART NCP zigbee-rs (1 000 000 Бд, без управления потоком, `backend =
+"zrhp"`) как виртуальный USB COM-порт. Пока включён интерфейс накопителя
+J-Link (его диск `JLINK`), он портит или теряет USB-передачи от хоста к
+устройству длиннее одного 64-байтового пакета, поэтому кадр к радио длиннее
+64 байт (данные APS с большой нагрузкой, восстановление бэкапа, install code)
+может потеряться. `write_chunk = "auto"`, значение по умолчанию, находит
+J-Link VCOM по имени `/dev/serial/by-id/usb-SEGGER_J-Link_…` или по USB vendor
+ID 0x1366 в sysfs (в том числе в контейнере без `/dev/serial`) и пишет кадры
+по 64 байта, каждый отдельной записью (Linux отправляет каждую запись
+отдельной USB-передачей); стартовый лог об этом сообщает (`radio: … write
+chunk 64 B (SEGGER J-Link VCOM, auto)`), а `--check-config` показывает, что
+выбрал `auto`. Либо один раз отключите интерфейс накопителя через J-Link
+Commander и задайте `write_chunk = 0` для записи кадров целиком:
+`JLinkExe -device NRF52840_XXAA -if SWD -speed 4000 -autoconnect 1 -SelectEmuBySN <serial>`,
+затем `MSDDisable`, затем отключите и включите питание платы (`MSDEnable`
+включает интерфейс обратно).
+
+Удалённое радио (`tcp://…`) — это удалённое радио ESP-хабов
+([docs/remote-radio.md](remote-radio.ru.md), крейт `hub-link`): те же
+переподключения (сразу после соединения, продержавшегося 30 с с
+корректными кадрами, иначе через 0,5, 1, 2 … 10 с), TCP keepalive (5 с, 3
+пробы с интервалом 2 с), то же состояние (`hub/info` `radio`, `network/info`
+`radio`, `network/diagnostics`, `hub/system` `radio`) и предупреждения:
+ошибки протокола в потоке или мост, который сразу закрывает пять соединений
+подряд (его единственный слот занят другим клиентом). Мост serial-over-TCP
+принимает одного клиента: сначала остановите на нём Zigbee2MQTT или ZHA.
+Аппаратного сброса по TCP нет (бэкенды сбрасывают радио программно: Z-Stack —
+через `SYS_RESET_REQ`), а мосты по Wi-Fi надёжны меньше, чем по Ethernet. У
+Z-Stack нет своего канального уровня: после каждого нового подключения хаб
+проверяет, что радио сохранило сессию (Z-Stack, перезапустившийся, пока моста
+не было, получает новую). Радио задаётся этой конфигурацией: в
+веб-интерфейсе здесь нет карточки Zigbee radio, а `hub/radio/set`
+отклоняется (`hub/radio` сообщает, что работает).
+
+**Ваша сеть и записи хаба:** как и на ESP-хабах, радио, которое ведёт другую
+сеть (созданную Zigbee2MQTT на этом мосту, другой стик), не получает записи
+хаба: ZRHP сообщает `ownership: mismatch`, EZSP и ZNP держат записи закрытыми
+(`registry` `foreign` или `unverified`), автоматизации и изменения устройств
+отклоняются (`registry_read_only`), трафик к устройствам не уходит, пока вы
+не восстановите на нём сеть хаба (`network/restore`), не заберёте его сеть
+(`network/import`) или, на EmberZNet и Z-Stack, не примете или не очистите
+записи (remote-radio.md, «Your network and the hub's records»). EmberZNet идёт
+дальше: сеть, которой не владеют записи хаба, даже не запускается (в том
+числе на новом хабе). Она остаётся вне эфира, `network/info` `held`
+показывает её канал и число дочерних устройств, а `network/adopt` (`confirm`
+`"ADOPT"`, **Settings › Network ›** *Adopt network*) запускает её как сеть
+хаба, `network/reset` заменяет её (docs/ezsp-backend.md, «Stored networks»).
+
+Называйте мост по IP-адресу (зарезервируйте его в DHCP). Имя `….local`
+(`tcp://slzb-06m.local:6638`) работает там, где на него кто-то отвечает: у
+статического бинарника нет NSS (нет nss-mdns, нет Avahi), поэтому демон
+спрашивает системный резолвер (`/etc/resolv.conf`), а затем само имя
+запросом multicast DNS на каждом интерфейсе. В сети хоста это находит мост; в
+дополнении Home Assistant имена `.local` разрешает DNS Supervisor (через
+systemd-resolved хоста в Home Assistant OS); в контейнере в сети bridge (по
+умолчанию в Docker) ни то ни другое до локальной сети не доходит:
+используйте адрес или `--network host`.
+
+## Установка бинарника (systemd)
+
+```sh
+v=0.5.0 arch=aarch64   # hub 0.5.0 or later; x86_64, aarch64, armv7, mips, mipsel
+base=https://github.com/faronov/zigbee-rs-hub/releases/download/hub-v$v
+curl -LO $base/zigbee-rs-hub-$v-linux-$arch -LO $base/SHA256SUMS
+sha256sum --ignore-missing -c SHA256SUMS
+sudo install -m 755 zigbee-rs-hub-$v-linux-$arch /usr/local/bin/zigbee-rs-hub
+```
+
+Из `firmware/linux/dist/` в исходниках: unit, конфигурация для правки и
+правила udev:
+
+```sh
+sudo install -m 644 zigbee-rs-hub.service /etc/systemd/system/
+sudo install -d /etc/zigbee-rs-hub
+sudo install -m 644 config.example.toml /etc/zigbee-rs-hub/config.toml
+sudoedit /etc/zigbee-rs-hub/config.toml        # radio, backend, flow
+sudo systemctl daemon-reload
+sudo systemctl enable --now zigbee-rs-hub
+journalctl -u zigbee-rs-hub -f                  # the API token is printed at the first start
+```
+
+Unit запускает демон от динамического пользователя в группе `dialout`
+(группа последовательных портов в Debian, Ubuntu и Raspberry Pi OS; в Arch —
+`uucp`: поменяйте `SupplementaryGroups`), с данными в
+`/var/lib/zigbee-rs-hub` и остальной системой только для чтения. При ручном
+запуске пользователю тоже нужна эта группа: `sudo usermod -aG dialout $USER`,
+затем войдите в систему заново.
+
+### Последовательные порты
+
+Называйте радио через `/dev/serial/by-id/…`, а не `/dev/ttyUSB0`: номер
+зависит от порядка, в котором найдены адаптеры. `ls -l /dev/serial/by-id/`
+их перечисляет. `firmware/linux/dist/99-zigbee-rs-hub.rules` (в
+`/etc/udev/rules.d/`) даёт распространённым адаптерам группу `dialout` и
+короткое имя `/dev/zigbee`; `udevadm info -q property /dev/ttyUSB0`
+показывает vendor и product ID адаптера.
+
+ModemManager опрашивает новые последовательные порты и может занять
+Zigbee-адаптер на несколько секунд; отключите его (`systemctl disable --now
+ModemManager`) или исключите адаптер (`ENV{ID_MM_DEVICE_IGNORE}="1"` в
+правиле udev).
+
+### OpenWrt (mips, mipsel)
+
+Цели MIPS в Rust — tier 3 (нет готовой стандартной библиотеки): релиз
+собирает их по возможности (неудачная сборка лишь выкидывает их из этого
+релиза), закреплённым nightly с `-Zbuild-std`, soft-float, статически с musl
+(не position-independent), как и userland OpenWrt (MIPS32r2: `ath79`,
+`ramips`; CI запускает их под QEMU, на роутере ещё нет). С несколькими
+устройствами демон занимает около 12 MB RAM, так что нужен роутер с 64 MB и
+больше; бинарник — около 4,6 MB, каталог данных — 1,2 MB плюс хранилище OTA
+(`ota_store_mb = 0` его отключает). В сборках MIPS нет `--radio sim`. Держите
+каталог данных на постоянном хранилище (`/etc/zigbee-rs-hub` или USB-флешка,
+не `/tmp`) и используйте USB-адаптер последовательного порта, для которого у
+ядра есть драйвер (`kmod-usb-serial-cp210x`, `kmod-usb-serial-ch341`,
+`kmod-usb-acm`), или TCP-радио. Скрипт init для procd:
+
+```sh
+#!/bin/sh /etc/rc.common
+START=99
+USE_PROCD=1
+start_service() {
+    procd_open_instance
+    procd_set_param command /usr/bin/zigbee-rs-hub --config /etc/zigbee-rs-hub/config.toml --data-dir /etc/zigbee-rs-hub/data
+    procd_set_param respawn
+    procd_set_param stderr 1
+    procd_close_instance
+}
+```
+
+## Docker
+
+```sh
+radio=/dev/serial/by-id/usb-ITead_Sonoff_Zigbee_3.0_USB_Dongle_Plus_V2_…
+docker run -d --name zigbee-rs-hub --restart unless-stopped \
+  --user 1000:1000 --group-add "$(stat -Lc %g "$radio")" \
+  -p 8080:8080 -v zigbee-rs-hub:/data \
+  --device "$radio":/dev/zigbee \
+  ghcr.io/faronov/zigbee-rs-hub --radio /dev/zigbee --backend ezsp --flow xonxoff
+docker logs zigbee-rs-hub 2>&1 | grep "API token"
+```
+
+TCP-радио устройство не нужно: `--radio tcp://192.168.1.30:6638`. Параметры
+можно передавать и переменными окружения (`-e ZRH_RADIO=…`). Данные лежат в
+томе (`/data`).
+
+**Пользователь и права на устройство.** Без `--user` контейнер работает от
+root (как и дополнение Home Assistant); `--user 1000:1000` запускает хаб от
+непривилегированного пользователя. Узел устройства, который создаёт
+`--device`, сохраняет владельца, группу и права хоста (`root:dialout 0660` в
+большинстве дистрибутивов), поэтому пользователю нужна группа узла:
+`--group-add` с её номером (`stat -Lc %g` выше; `--group-add dialout` называет
+группу образа, 20, которая совпадает только в Debian, Ubuntu и Raspberry Pi
+OS). Новый именованный том получает `/data` образа (владелец 1000, права
+0700); bind mount (`-v /srv/zigbee-rs-hub:/data`) сначала требует `chown
+1000:1000`. Выберите пользователя до первого запуска: файлы, записанные
+контейнером от root, принадлежат root.
+
+**Адаптер отключён:** хаб снова открывает устройство, когда оно вернётся;
+узел устройства в контейнере после повторного подключения может устареть
+(другой номер устройства), поэтому хаб завершается через
+`exit_on_radio_loss` (60 с), и Docker запускает его снова
+(`--restart unless-stopped`), заново находя устройство.
+
+## Home Assistant
+
+- **Дополнение** ([faronov/ha-addons](https://github.com/faronov/ha-addons);
+  amd64 и aarch64, как Home Assistant с 2025.12): **Settings › Add-ons ›
+  Add-on store › ⋮ › Repositories**, добавьте
+  `https://github.com/faronov/ha-addons`, установите *zigbee-rs hub*,
+  выберите радио в его конфигурации. Веб-интерфейс открывается в боковой
+  панели Home Assistant (ingress: токен там не нужен), а дополнение
+  объявляет хаб Home Assistant через Supervisor (discovery: служба
+  `zigbee_rs_hub` с адресом, портом и токеном), когда радио поднято и
+  известен IEEE-адрес координатора (уникальный ID интеграции; не позже
+  чем через 90 с после старта): интеграция с поддержкой discovery
+  (faronov/ha-zigbee-rs-hub#7) добавляет его после одного подтверждения.
+- **Интеграция** ([ha-zigbee-rs-hub](https://github.com/faronov/ha-zigbee-rs-hub)):
+  хост, порт 8080 и токен, как для ESP-хабов.
+
+## Конфигурация
+
+Каждый ключ можно задать в файле конфигурации (TOML; `.json` — JSON-объект,
+как `/data/options.json` у дополнения), переменной окружения `ZRH_<KEY>` и
+параметром `--<key>` (`_` → `-`). Командная строка важнее окружения,
+окружение — файла; пустое значение оставляет ключ как был. Файл задаётся
+`--config FILE` (или `ZRH_CONFIG`), иначе берётся
+`/etc/zigbee-rs-hub/config.toml`, если он есть. `--check-config` печатает
+итог, `--help` — все параметры.
+
+| Ключ | По умолчанию | |
+|---|---|---|
+| `radio` | (обязателен) | последовательное устройство, `tcp://HOST[:PORT]` (порт по умолчанию 6638; IPv6 в квадратных скобках) или `sim` |
+| `serial_port` | | последовательное устройство, используется, когда `radio` пуст (список устройств дополнения) |
+| `backend` | `auto` | `auto` (EmberZNet, zigbee-rs, затем Z-Stack), `zrhp`, `ezsp`, `znp` (Z-Stack 3.x.0 на последовательном порту или по TCP; экспериментально) |
+| `baud` | 115200 | скорость порта; для TCP-радио — скорость UART моста, если известна (по ней ZRHP распределяет кадры своей связи) |
+| `flow` | `none` | `none`, `rtscts`, `xonxoff` (только EZSP) |
+| `write_chunk` | `auto` | сколько байт кадра пишется в последовательное радио за раз, каждый кусок отдельной записью: от `0` (кадры целиком) до 4096; `auto` пишет по 64 в SEGGER J-Link VCOM (у nRF52840 DK, см. «Радио») и кадры целиком в любой другой порт. Заданное значение, включая `0`, перекрывает `auto`; на TCP-радио не влияет |
+| `reset` | `none` | `dtr-rts`: сбрасывать радио через DTR/RTS (цепь автосброса SONOFF ZBDongle-E/-P и плат ESP; не с `rtscts`, не по TCP): радио EmberZNet — при каждом старте перед пробами автоопределения, NCP zigbee-rs — если не отвечает; стик Z-Stack — когда его сбрасывает хост (RTS на RESET, DTR отпущен) |
+| `serial_reopen` | `true` | снова открывать последовательное радио после сбоя (отключение) с его скоростью и управлением потоком; `false`: сразу завершаться (см. «Поведение») |
+| `exit_on_radio_loss` | 60 | сколько секунд последовательное радио может отсутствовать, прежде чем демон завершится с кодом 1, чтобы systemd, Docker или Supervisor запустили его снова; `0` (или `false`) — никогда |
+| `data_dir` | `/var/lib/zigbee-rs-hub` | каталог данных (`/data` в образе) |
+| `listen` | `0.0.0.0` | адрес HTTP, `HOST` или `HOST:PORT` |
+| `port` | 8080 | HTTP-порт: веб-интерфейс на `/`, WebSocket API на `/api` |
+| `token` | генерируется | API-токен; если задан, веб-интерфейс не может его сменить |
+| `name` | `zigbee-rs-hub <version> (Linux)` | имя хаба (`auth_ok`, `hub/info`) |
+| `log_level` | `info` | от `error` до `trace` (`-v`, `-vv`) |
+| `ota_store_mb` | 4 | хранилище OTA-образов устройств Zigbee, MiB (0: только потоковые образы) |
+| `wifi_channel` | | канал Wi-Fi поблизости (1–14), который обходят советы по каналу после сканирования энергии |
+| `trusted_proxy` | | ingress-прокси Home Assistant (`172.30.32.2`): его WebSocket-соединениям с `X-Ingress-Path` токен не нужен |
+| `ha_discovery` | `true` | объявлять хаб Home Assistant через Supervisor (только когда демон запускает он) |
+| `catalog_key` | | дополнительный доверенный ключ подписи каталога (Ed25519, 64 hex-цифры; для тестов) |
+
+`--probe` (только командная строка) опрашивает радио и печатает ответившее
+(см. «Радио»); `--check-config` печатает конфигурацию; оба завершаются.
+
+`--radio sim` запускает симулированное радио (ZRHP, или `--backend ezsp`, или
+`--backend znp`), чтобы попробовать хаб без оборудования; `--sim-devices`
+добавляет две розетки и датчик, `--sim-z2m-devices` — датчик, лампу, розетку
+и пульт (ZRHP).
+
+## Каталог данных
+
+| Файл | Что | На ESP-хабах |
+|---|---|---|
+| `journal.bin` | хранилище хоста: сеть и её ключи, реестр устройств, настройки (128 KiB) | журнал `hubdata` |
+| `catalog.bin` | каталог определений и веб-инструменты (1 MiB): по умолчанию полный каталог, который хаб сам скачивает по HTTPS (закреплённые корневые сертификаты; не в сборках MIPS, где каталог загружают веб-интерфейс или Home Assistant); **Catalog › Mode** `on demand` хранит только определения ваших устройств | область каталога в `hubdata` |
+| `ota.bin` | OTA-образы устройств Zigbee (`ota_store_mb`) | неактивный слот приложения |
+| `mqtt.json` | настройки моста MQTT | NVS |
+| `token` | API-токен (0600) | NVS |
+| `ncp.json` | бэкенд, ответивший последним | NVS |
+| `crash.json` | последняя паника, пока следующий запуск не сохранит её в журнал (`hub/crash`) | запись о панике в RTC |
+
+Журнал и хранилище OTA — это образы flash в файлах (каждая запись
+синхронизируется), поэтому журнал сохраняет защиту от отключения питания;
+небольшие файлы заменяются атомарно. Файлы создаются с правами 0600 в
+каталоге 0700: журнал содержит сетевой ключ. Блокировка не пускает в каталог
+второй демон. Делайте бэкап сети из веб-интерфейса или Home Assistant
+(`network/backup`), а не копированием файлов работающего хаба.
+
+## Поведение
+
+- **Сигналы:** SIGTERM и SIGINT останавливают демон после сохранения реестра
+  и закрытия сессии радио; SIGHUP перезапускает его на месте (конфигурация
+  читается заново), как `hub/reboot` (кнопка **Restart** в веб-интерфейсе).
+- **Логи:** stderr; под systemd — с приоритетами journald, иначе со временем
+  UTC. `hub/logs` (лог в веб-интерфейсе) содержит последние 64 KiB, но не
+  сгенерированный API-токен: он печатается только в stderr.
+- **Последовательное радио потеряно** (адаптер отключён: обрыв, EIO или ENXIO
+  либо ошибки чтения 5 с): порт закрывается, и его путь открывается заново
+  каждые 0,25–5 с со скоростью и управлением потоком линии; тем временем для
+  бэкенда радио молчит, и его канальный уровень восстанавливается, как после
+  сброса NCP, когда порт вернётся. Если радио нет `exit_on_radio_loss` (60 с),
+  демон завершается с кодом 1: его снова запускают `Restart=on-failure`
+  unit, политика перезапуска контейнера или сторожевой механизм дополнения
+  (узел устройства в контейнере после повторного подключения может
+  устареть). `hub/system` `radio.serial` сообщает о порте (`connected`,
+  `reopens`, `lost_s`, `write_chunk`: байт за запись, 0 — кадры целиком).
+- **TCP-радио** ведёт себя как на ESP-хабах (см. «Радио»): переподключается
+  сразу после соединения, продержавшегося 30 с с корректными кадрами, иначе
+  через 0,5, 1, 2 … 10 с, и предупреждает о занятом мосте; TCP keepalive (5 с
+  простоя, 3 пробы с интервалом 2 с) обрывает замолчавший мост. Из-за
+  потерянного TCP-радио демон никогда не завершается.
+- **Отчёты о сбоях** (API 1.7, `hub/crash`): паника Rust оставляет
+  `crash.json` (сообщение и его поток, сборка: версия, коммит, SHA-256
+  бинарника, `boot_id` и время работы этого запуска, последние строки лога —
+  без API-токена и всего, похожего на токен: значений `token`, `password`,
+  `secret` или `key`, hex-строк от 24 цифр); следующий запуск сохраняет его,
+  как ESP-хабы сохраняют свои (последние 3, `hub/crash/ack`,
+  `hub/crash/clear`; `hub/system` `crash` {`crashed`, `records`, `unacked`};
+  `maintenance` перечисляет `crash`), и удаляет файл, когда он сохранён.
+  Процесс, убитый сигналом или OOM killer, отчёта не оставляет, и дампов
+  ядра нет (`hub/crash/coredump` отвечает `not_found`); это есть в логе
+  менеджера служб.
+- **HTTP-клиенты:** заголовок запроса должен прийти целиком за 5 с, а один
+  адрес держит не больше 16 соединений (ingress-прокси не считается) из 64
+  одновременно обслуживаемых, 8 из которых может занять только
+  ingress-прокси Home Assistant (в дополнении); остальные получают 503
+  (`Retry-After: 1`). WebSocket-сессия, не прошедшая аутентификацию за 10 с,
+  закрывается (1008), а сообщение или кадр больше 64 KiB закрывает свою
+  сессию (1009) до чтения (клиенты отправляют запросы по несколько килобайт;
+  ESP-хабы принимают кадры по 16 KiB). Запросы ждут приложения в пределах
+  256 KiB на клиента и 4 MiB на всех: следующий читается, когда появляется
+  место. Кадры клиенту тоже ограничены (16 MiB, 64 MiB на всех клиентов;
+  снимок идёт фрагментами по 64 KiB по мере того, как клиент их забирает):
+  клиент, отставший сильнее, закрывается (1013 `too far behind`) и
+  подписывается снова (`Resources::HOST`,
+  [device-support.md](device-support.md) 14.1 «Flow control»).
+- **`hub/info` `maintenance`:** `logs`, `reboot`, `crash`, `token_rotate`
+  (если токен не задан в конфигурации), возможности бэкенда и `mqtt`. Нет в
+  Linux: `firmware` (хаб обновляет пакет, образ или дополнение: `firmware/*`
+  отвечает `unsupported`, Home Assistant не показывает сущность обновления),
+  `ncp_update` (`ncp/status` сообщает о радио, бэкенде и `link` удалённого
+  радио; обновляйте радио прошивальщиком производителя), `radio` (радио
+  задаётся конфигурацией), `wifi`, `mode` (нет режимов загрузки, режима
+  моста, ROM-загрузчика, сброса через GPIO и PTA-сосуществования: это всё
+  для плат ESP).
+- **mDNS:** хаб себя не объявляет, как и на ESP-хабах: интеграция
+  настраивается по адресу (или через discovery дополнения). Он только
+  запрашивает имя `….local` TCP-радио (см. «Радио»).
+
+## Сборка
+
+```sh
+cargo build -p zigbee-rs-hub                       # this machine (macOS works too)
+cargo run -p zigbee-rs-hub -- --radio sim --sim-devices --data-dir target/hub-data --listen 127.0.0.1:8080
+# Release binaries: static musl through cargo-zigbuild (pip install ziglang cargo-zigbuild)
+cargo zigbuild -p zigbee-rs-hub --profile linux --locked --target aarch64-unknown-linux-musl
+# MIPS (tier 3): nightly, the standard library built, no simulator
+cargo +nightly zigbuild -p zigbee-rs-hub --profile linux --locked --no-default-features \
+  --target mipsel-unknown-linux-musl -Zbuild-std=std,panic_abort
+```

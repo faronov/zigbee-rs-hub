@@ -1,3 +1,5 @@
+**English** | [Русский](network-map.ru.md)
+
 # Network map
 
 The hub draws the Zigbee network two ways (web UI › Map; API

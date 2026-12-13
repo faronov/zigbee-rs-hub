@@ -1,3 +1,5 @@
+**English** | [Русский](no-psram.ru.md)
+
 # No-PSRAM profile (classic ESP32 gateways)
 
 **Status: experimental.** The profile and the SMLIGHT SLZB-06 board

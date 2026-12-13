@@ -1,6 +1,6 @@
-# zigbee-rs-hub
+**English** | [Русский](README.ru.md)
 
-[Русская версия](README.ru.md)
+# zigbee-rs-hub
 
 A standalone Zigbee hub in Rust for the **Espressif Thread Border Router /
 Zigbee Gateway board** (ESP32-S3 host + ESP32-H2 radio). The H2 runs the

@@ -1,3 +1,5 @@
+**English** | [Русский](install-codes.ru.md)
+
 # Install codes
 
 Some devices join a network only with the link key derived from their

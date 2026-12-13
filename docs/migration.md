@@ -1,3 +1,5 @@
+**English** | [Русский](migration.ru.md)
+
 # Migrating from Zigbee2MQTT or ZHA
 
 A Zigbee2MQTT (Z2M) or ZHA (zigpy) network moves to the hub without pairing

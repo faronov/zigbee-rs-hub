@@ -1,3 +1,5 @@
+**English** | [Русский](ota.ru.md)
+
 # Zigbee OTA Upgrade on the hub
 
 The hub is the **OTA Upgrade server** (cluster 0x0019, ZCL r8 chapter 11) of

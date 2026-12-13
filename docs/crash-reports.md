@@ -1,3 +1,5 @@
+**English** | [Русский](crash-reports.ru.md)
+
 # Crash reports
 
 When the hub crashes it restarts by itself (the S3 falls back to its safe

@@ -1,3 +1,5 @@
+**English** | [Русский](safeboot.ru.md)
+
 # Safeboot: the S3 hub's updater
 
 The Thread BR board's ESP32-S3 has one app slot for the hub. Its update

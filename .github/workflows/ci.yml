@@ -120,6 +120,16 @@ jobs:
       - name: Compatibility passport (docs/compatibility.md up to date), release gates, version-skew and fuzz status tools
         run: python3 -m unittest tools/test_passport.py
 
+  docs:
+    name: Documentation (English/Russian pairs, links)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest tools/test_docs_i18n_check.py
+      # Errors fail (a missing pair, header lines, broken links); a stale
+      # translation is a warning annotation (docs/TRANSLATING.md).
+      - run: python3 tools/docs_i18n_check.py
+
   hub-devices:
     name: hub-devices (engine host tests, clippy, fmt)
     runs-on: ubuntu-latest
