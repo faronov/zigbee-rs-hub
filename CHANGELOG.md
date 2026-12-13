@@ -6,7 +6,7 @@ section at the top of its GitHub release notes, above the generated
 install instructions and the list of merged pull requests. A pre-release
 `X.Y.Z-rc.N` uses its own section if there is one, else `X.Y.Z`'s.
 
-## 0.7.0 (2026-12-12)
+## 0.7.0 (2026-12-13)
 
 The first signed release: every image and updater checks the release key
 from here on. New boards: the SONOFF ZBBridge-PR2 (experimental, with an
