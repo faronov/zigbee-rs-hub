@@ -824,7 +824,9 @@ fn run(hub: &Hub, mut args: Args) -> Result<(), String> {
             let done = hub.wait_status(Duration::from_secs(120), |s| {
                 !matches!(
                     s.fw,
-                    hub_ncp::FwState::Activated { .. } | hub_ncp::FwState::Staging { .. }
+                    hub_ncp::FwState::Activated { .. }
+                        | hub_ncp::FwState::Staging { .. }
+                        | hub_ncp::FwState::Verifying { .. }
                 )
             });
             println!(
@@ -900,7 +902,16 @@ fn serve_app(args: &mut Args, backend: hub_app::Backend) -> Result<(), String> {
     };
     let catalog = catalog_setup(args)?;
     let mqtt_store = mqtt_settings(args)?;
+    let zrhp = backend.kind == hub_coord::BackendKind::Zrhp;
+    // NCP releases downloaded by `ncp/update/online` (always: a desktop
+    // has TLS).
+    let ncp_fetch = hub_host::https::Https::setup(concat!("hubctl/", env!("CARGO_PKG_VERSION")));
     let app = hub_app::App::start_backend(backend, hub_app::AppConfig { ota_flash: ota_area(), ..cfg }, Some(catalog));
+    // A zigbee-rs NCP is updated over its own link (`FW_*`): the web UI's
+    // Settings › Zigbee radio firmware, `ncp/update/*`.
+    if zrhp {
+        app.add_hook(Box::new(hub_app::ncpfw::Hook::new(&app, None, Some(ncp_fetch), None)));
+    }
     let transport: hub_mqtt::TransportFactory =
         Arc::new(|| Box::new(hub_mqtt::tcp::TcpTransport::new()) as Box<dyn hub_mqtt::Transport>);
     let mqtt = hub_mqtt::MqttService::start(&app, mqtt_store, transport, hub_mqtt::ServiceConfig::default());

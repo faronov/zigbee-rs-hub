@@ -661,11 +661,18 @@ fn start_app(backend: hub_app::Backend, verdict: Verdict) {
     // image store after them is read through `esp_partition`.
     let hubdata_size = zrh_espapp::flash::partition(c"hubdata").map_or(0, |p| unsafe { (*p).size });
     let window = (hubdata_size > hub_core::layout::HUBDATA_8MB).then_some(hub_core::layout::GATEWAY_HUBDATA);
+    // The same HTTPS client downloads NCP releases (`ncp/update/online`).
+    #[cfg(feature = "catalog-fetch")]
+    let fetch = zrh_espapp::catalog::fetcher(concat!("zigbee-rs-hub/", env!("CARGO_PKG_VERSION")));
+    #[cfg(feature = "catalog-fetch")]
+    if let Some(f) = &fetch {
+        ncpflash::set_fetch(f.fetch.clone());
+    }
     let catalog = match zrh_espapp::catalog::HubData::window(c"hubdata", 0, window) {
         Ok(f) => Some(hub_app::CatalogSetup {
             full_default: resources::get().psram_bytes > 0,
             #[cfg(feature = "catalog-fetch")]
-            fetch: zrh_espapp::catalog::fetcher(concat!("zigbee-rs-hub/", env!("CARGO_PKG_VERSION"))),
+            fetch,
             ..hub_app::CatalogSetup::new(std::sync::Arc::new(std::sync::Mutex::new(
                 Box::new(f) as Box<dyn hub_app::catalog::data::DataFlash>
             )))

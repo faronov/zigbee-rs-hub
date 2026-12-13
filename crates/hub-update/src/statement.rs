@@ -279,6 +279,16 @@ impl Provenance {
         })
     }
 
+    /// A file whose size and SHA-256 `s` names, from a release manifest
+    /// that verified with the release key `key_id` (`None`: this firmware
+    /// has no release key, [`Authenticity::Unchecked`]): the updater's own
+    /// download, where the manifest is the statement.
+    pub fn vouched(s: Statement, key_id: Option<[u8; 8]>) -> Provenance {
+        Provenance {
+            claim: Some((s, key_id)),
+        }
+    }
+
     /// The statement, if any.
     pub fn statement(&self) -> Option<&Statement> {
         self.claim.as_ref().map(|(s, _)| s)

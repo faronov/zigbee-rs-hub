@@ -371,8 +371,10 @@ directory. Back up the network from the web UI or Home Assistant
   (unless the token is configured), the backend's features and `mqtt`. Not on Linux:
   `firmware` (the package, image or add-on updates the hub: `firmware/*`
   answers `unsupported`, Home Assistant shows no update entity), `ncp_update`
-  (`ncp/status` reports the radio, the backend and a remote radio's
-  `link`; update the radio with the vendor's flasher), `radio` (the
+  for a radio that is not a zigbee-rs NCP (`ncp/status` reports the radio,
+  the backend and a remote radio's `link`; update the radio with the
+  vendor's flasher; a zigbee-rs NCP on USB is updated over its own link:
+  [ncp-update.md](ncp-update.md)), `radio` (the
   radio is the configuration's), `wifi`, `mode` (no boot modes, bridge
   mode, ROM loader, GPIO resets or PTA coexistence: those are the ESP
   boards').

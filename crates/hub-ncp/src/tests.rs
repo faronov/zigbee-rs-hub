@@ -319,6 +319,48 @@ fn rolled_back_update_is_reported() {
     sim.stop();
 }
 
+/// The trial image runs the network with an NWK frame counter below the
+/// one before the activation: not confirmed (it rolls back at its next
+/// reset), and the update says why.
+#[test]
+fn trial_with_a_lower_frame_counter_is_not_confirmed() {
+    let (hub, sim) = start(Store::volatile());
+    assert!(hub.wait_ready(T));
+    hub.form(FormRequest::default()).unwrap();
+    let (img, data) = image(0x0001_0100, 3000);
+    hub.fw_update(&img, &mut SliceSource(data)).unwrap();
+    sim.with(|s| s.fc_back = 3 * 0x1000);
+    assert!(hub.wait_status(T, |s| matches!(&s.fw, FwState::Failed(w) if w.contains("frame counter"))), "{:?}", hub.status().fw);
+    assert!(sim.state().trial, "left unconfirmed");
+    assert!(!sim.state().requests.iter().any(|(id, _)| *id == ids::FW_CONFIRM));
+    // A reset rolls it back.
+    sim.with(|s| s.fc_back = 0);
+    reboot(&hub, &sim);
+    assert!(hub.wait_status(T, |s| matches!(s.fw, FwState::RolledBack { .. })), "{:?}", hub.status().fw);
+    assert_eq!(sim.state().running, 0);
+    hub.shutdown();
+    sim.stop();
+}
+
+/// A refused image (`FW_FINISH`: a bad signature) fails the update, the
+/// transaction is aborted and nothing is activated; the timings are kept.
+#[test]
+fn refused_image_is_aborted_and_not_activated() {
+    let (hub, sim) = start(Store::volatile());
+    assert!(hub.wait_ready(T));
+    sim.with(|s| s.finish_refusal = Some(Status::SecurityError));
+    let (img, data) = image(0x0001_0100, 3000);
+    assert_eq!(hub.fw_update(&img, &mut SliceSource(data)), Err(Error::Status(Status::SecurityError)));
+    assert!(matches!(&hub.status().fw, FwState::Failed(w) if w.starts_with("FW_FINISH")), "{:?}", hub.status().fw);
+    let st = sim.state();
+    assert!(st.requests.iter().any(|(id, _)| *id == ids::FW_ABORT));
+    assert!(!st.requests.iter().any(|(id, _)| *id == ids::FW_ACTIVATE));
+    assert!(hub.store_state().fw_pending.is_none());
+    assert!(hub.fw_timings().transfer_ms > 0 || st.requests.iter().any(|(id, _)| *id == ids::FW_WRITE));
+    hub.shutdown();
+    sim.stop();
+}
+
 #[test]
 fn held_trial_rolls_back_on_reset() {
     let mut cfg = HubConfig::default();

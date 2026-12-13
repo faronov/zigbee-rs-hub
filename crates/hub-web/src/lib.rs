@@ -54,8 +54,10 @@ pub const SETUP_BUDGET: usize = 3584;
 /// since then the rare tabs are [`MODULES`]; from 36 KiB for the entity
 /// icons, some 5.3 KiB; from 40 KiB for the automation editor's rows, some
 /// 1.3 KiB; from 42 KiB to restore the headroom above; lowered from 46 KiB
-/// with Zopfli); it counts in the firmware image.
-pub const PAGE_BUDGET: usize = 44 * 1024;
+/// with Zopfli; from 44 KiB, where the largest variant, 44 826 B, went to
+/// 45 078 B with the NCP's update over its own link (`FW_*`), +252 B, to
+/// restore the headroom); it counts in the firmware image.
+pub const PAGE_BUDGET: usize = 46 * 1024;
 
 /// Budgets of the compressed modules (in any variant): the device
 /// definitions (`defs`, in the Catalog tab), Catalog, the ZCL console, Updates, the migration wizard, the device

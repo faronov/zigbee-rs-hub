@@ -127,6 +127,16 @@ pub struct SimState {
     pub prev: u8,
     /// The trial image crashes at once (the bootloader rolls back).
     pub crash_trial: bool,
+    /// `SYS_GET_INFO.board` and `.product`.
+    pub board: Vec<u8>,
+    /// See [`SimState::board`].
+    pub product: Vec<u8>,
+    /// `SEC_GET_FRAME_COUNTERS` reports the NWK counter this much lower
+    /// (an NCP whose counter went back).
+    pub fc_back: u32,
+    /// `FW_FINISH` refuses the image with this status (a bad signature:
+    /// `SECURITY_ERROR`, a downgrade: `ACCESS_DENIED`).
+    pub finish_refusal: Option<Status>,
     /// Swallow requests with this ID (no response) while set.
     pub stall: Option<u16>,
     /// A stuck stack: every request swallowed (no response), a reboot
@@ -447,6 +457,10 @@ impl SimNcp {
             activate: None,
             prev: 0,
             crash_trial: false,
+            board: b"sim".to_vec(),
+            product: b"sim-ncp".to_vec(),
+            fc_back: 0,
+            finish_refusal: None,
             stall: None,
             stuck: false,
             retries_served: 0,
@@ -869,6 +883,8 @@ impl SimNcp {
                 if s.install_codes {
                     capacities.push(Capacity { id: crate::install_key::INSTALL_KEY_TABLE, value: SIM_INSTALL_KEY_TABLE as u32 });
                 }
+                let v = s.slots[usize::from(s.running)].0;
+                let fw = format!("sim-ncp {}.{}.{}", v >> 24, (v >> 16) & 0xFF, v & 0xFFFF);
                 ok(encode!(SysNegotiateRsp {
                     major: 1,
                     minor: 0,
@@ -882,7 +898,7 @@ impl SimNcp {
                         | if s.route_records { crate::driver::NCP_ROUTE_RECORD_EVENTS } else { 0 }
                         | if s.install_codes { crate::install_key::INSTALL_KEYS } else { 0 },
                     capacities: List::new(&capacities),
-                    fw: Bytes8(b"sim-ncp 0.1.0"),
+                    fw: Bytes8(fw.as_bytes()),
                     build_id: [0x51; 8],
                     chip: 1,
                 }))
@@ -896,8 +912,8 @@ impl SimNcp {
                 transport: 2,
                 uart_baud: s.line.ncp.load(Ordering::SeqCst),
                 uart_flow: s.uart_flow,
-                board: Bytes8(b"sim"),
-                product: Bytes8(b"sim-ncp"),
+                board: Bytes8(&s.board),
+                product: Bytes8(&s.product),
             })),
             ids::SYS_ECHO => ok(m.payload.to_vec()),
             ids::SYS_SET_UART => {
@@ -1265,7 +1281,7 @@ impl SimNcp {
             }
             ids::SEC_GET_NETWORK_KEY => ok(encode!(SecGetNetworkKeyRsp { key: s.key, seq: 0, nwk_fc_limit: s.nwk_limit })),
             ids::SEC_GET_FRAME_COUNTERS => ok(encode!(SecGetFrameCountersRsp {
-                nwk_current: s.nwk_limit - STRIDE,
+                nwk_current: (s.nwk_limit - STRIDE).saturating_sub(s.fc_back),
                 nwk_limit: s.nwk_limit,
                 aps_current: s.aps_limit - STRIDE,
                 aps_limit: s.aps_limit,
@@ -1452,6 +1468,7 @@ impl SimNcp {
                 }
             }
             ids::FW_FINISH => match s.staging.take() {
+                Some(_) if s.finish_refusal.is_some() => status(s.finish_refusal.unwrap_or(Status::SecurityError)),
                 Some((version, sha, size, data)) if data.len() == size as usize && sha256(&data) == sha => {
                     let slot = (s.running ^ 1) as usize;
                     s.slots[slot] = (version, sha);

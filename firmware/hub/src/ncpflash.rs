@@ -41,6 +41,21 @@
 //! boots whatever is valid (the old application if `otadata` still selects
 //! it); upload and flash again.
 //!
+//! **Over the H2's own link** (`hub_app::ncpfw`, the same job as the Linux
+//! hub's): when the staged file is the release's in-band update file
+//! (`part` `fw_update`, `…-fw-signed.bin`) and the H2 runs a zigbee-rs NCP
+//! for this board with `NCP_FW_UPDATE`, `ncp/update/start` sends it over
+//! ZRHP `FW_*` into the H2's other slot instead: the network backed up and
+//! kept, the H2 rebooted onto it as a trial and confirmed once the network
+//! is back (or rolled back by the H2 itself), no hub restart, the UART
+//! never parked. `method` (`auto`, `zrhp`, `rom`) chooses; `auto` takes
+//! `FW_*` when it can and the ROM loader otherwise (an H2 that does not
+//! answer, an older or foreign firmware, another board's build), which
+//! writes the envelope's ESP image as the app. `ncp/update/online`: the hub
+//! downloads the release's in-band update file itself (the 8 MB images
+//! with TLS: the manifest and its signature checked against the release
+//! keys compiled in, the file against the manifest) and starts.
+//!
 //! After the restart ([`after_start`]) the kept network goes onto the NCP
 //! when it has none (the H2's `zbnv` normally keeps it: `restore` then
 //! reports that the NCP runs it already).
@@ -51,6 +66,7 @@ use std::time::{Duration, Instant};
 use base64::Engine;
 use hub_app::backend::select::{self, AfterSwitch, BeforeFlash};
 use hub_app::espncp::{self, Kind, Part, Staging};
+use hub_app::ncpfw::{self, JobCell, Method, Opts};
 use hub_app::selfupdate::{LOCK, NCP_UPDATE};
 use hub_core::espimage::chip;
 use hub_core::esprom::{self, Outcome, Plan, Region, Step};
@@ -80,6 +96,17 @@ const SESSION_WAIT: Duration = Duration::from_secs(90);
 const H2_MAGIC: u32 = 0xD7B7_3E80;
 
 static STAGING: Mutex<Option<Box<Staging>>> = Mutex::new(None);
+/// The update over the H2's own link (`FW_*`), or the last one.
+static ZJOB: JobCell = JobCell::new();
+/// The hub's own download (the images with TLS).
+static FETCH: std::sync::OnceLock<hub_app::catalog::Fetcher> = std::sync::OnceLock::new();
+
+/// The hub downloads NCP releases itself with `fetch` (the catalog's
+/// HTTPS client with the pinned roots).
+#[cfg(feature = "catalog-fetch")]
+pub fn set_fetch(fetch: hub_app::catalog::Fetcher) {
+    let _ = FETCH.set(fetch);
+}
 static RESTORING: Mutex<bool> = Mutex::new(false);
 /// The UART borrowed from the host core (kept parked after a failed flash).
 static PARKED: Mutex<Option<esp::Parked>> = Mutex::new(None);
@@ -142,7 +169,7 @@ fn save_state(v: &J) {
 }
 
 fn flashing() -> bool {
-    JOB.lock().unwrap().running
+    JOB.lock().unwrap().running || ZJOB.running()
 }
 
 fn hub() -> Option<&'static hub_ncp::lifecycle::Hub> {
@@ -222,6 +249,9 @@ fn end() -> Result<J, ApiError> {
     let (part, mut image) = staging(|s| s.end().map(|p| (p, s.image_json()))).map_err(|e| api(e.code, e.message))?;
     warn!("ncp: H2 {} staged: {image}", part.as_str());
     let note = match (part, image["kind"].as_str()) {
+        (Part::FwUpdate, _) => {
+            "the in-band update file: ncp/update/start sends it over FW_* when the H2 takes it, through the ROM loader otherwise"
+        }
         (Part::App, Some("zrhp")) => {
             "a zigbee-rs ZRHP NCP for this board: ncp/update/start flashes it"
         }
@@ -299,9 +329,145 @@ struct StartOpts {
     foreign: bool,
     force: bool,
     restore: bool,
+    /// `auto`, `zrhp` or `rom`.
+    method: &'static str,
+    zrhp: Opts,
+}
+
+impl StartOpts {
+    fn from_request(req: &J) -> Result<Self, ApiError> {
+        let flag = |k: &str, d: bool| req[k].as_bool().unwrap_or(d);
+        let method = match req["method"].as_str() {
+            None | Some("auto") => "auto",
+            Some("zrhp") => "zrhp",
+            Some("rom") => "rom",
+            Some(m) => return Err(api("invalid_value", format!("method {m:?}: auto, zrhp or rom"))),
+        };
+        Ok(StartOpts {
+            foreign: flag("foreign", false),
+            force: flag("force", false),
+            restore: flag("restore", true),
+            method,
+            zrhp: Opts::from_request(req),
+        })
+    }
+}
+
+/// How `ncp/update/start` installs the staged set: `Some(why not FW_*)` for
+/// the ROM loader, `None` for `FW_*`.
+fn method(o: &StartOpts) -> Result<Option<String>, ApiError> {
+    let has_fw = staging(|s| s.fw_update().is_some());
+    if o.method == "rom" || !has_fw {
+        if o.method == "zrhp" {
+            return Err(api("unsupported", "FW_* takes the in-band update file (…-fw-signed.bin, part fw_update): none is staged"));
+        }
+        return Ok(Some(if has_fw { "the ROM loader was asked for".into() } else { "the staged file is the app".into() }));
+    }
+    let app = crate::APP.get().ok_or_else(|| api("invalid_state", "the hub is not running"))?;
+    let net = app.network_admin();
+    match staging(|s| ncpfw::choose(&*net, s)) {
+        Method::Zrhp(_) => Ok(None),
+        Method::Recovery(why) if o.method == "zrhp" => Err(api("unsupported", format!("not over FW_*: {why}"))),
+        Method::Recovery(why) => {
+            warn!("ncp: not over FW_* ({why}): through the ROM loader");
+            Ok(Some(why))
+        }
+    }
+}
+
+/// The update over the H2's own link, on a thread (the staged set is the
+/// job's meanwhile; given back after a failure).
+fn start_zrhp(o: StartOpts) -> Result<J, ApiError> {
+    let app = crate::APP.get().cloned().ok_or_else(|| api("invalid_state", "the hub is not running"))?;
+    let (version, total, running) = staging(|s| {
+        let (st, e) = s.fw_update()?;
+        Some((e.version_text(), st.data.len() as u32, e.version_word()))
+    })
+    .ok_or_else(|| api("not_found", "no in-band update file staged"))?;
+    let net = app.network_admin();
+    let now = staging(|s| ncpfw::zrhp_ready(&*net, s.target())).ok().and_then(|r| r.version);
+    ncpfw::version_check(now, running, &o.zrhp)?;
+    if JOB.lock().unwrap().running || !ZJOB.start(version, total) {
+        return Err(api("busy", "the H2 is being updated"));
+    }
+    let spawned = crate::update::spawn("ncp-fw", 16 * 1024, Box::new(move || {
+        let set = STAGING.lock().unwrap().take().unwrap_or_default();
+        let r = ncpfw::run(&app, &set, &o.zrhp, &ZJOB);
+        if r.is_err() {
+            let mut g = STAGING.lock().unwrap();
+            if g.as_ref().is_none_or(|s| s.app().is_none()) {
+                *g = Some(set);
+            }
+        }
+    }));
+    if let Err(e) = spawned {
+        ZJOB.end(&Err(format!("thread: {e}")), Default::default());
+        return Err(api("failed", format!("thread: {e}")));
+    }
+    Ok(json!({"state": "started", "method": "zrhp"}))
+}
+
+/// `ncp/update/online`: the release's in-band update file downloaded by the
+/// hub, then installed as `ncp/update/start` would (on a thread).
+fn online(req: &J, o: StartOpts) -> Result<J, ApiError> {
+    let fetch = FETCH.get().cloned().ok_or_else(|| {
+        api("unsupported", "this image downloads no releases itself (no TLS): the web UI or Home Assistant downloads and uploads the file")
+    })?;
+    if flashing() {
+        return Err(api("busy", "the H2 is being updated"));
+    }
+    let tag = req["tag"].as_str().map(str::to_string);
+    let running = hub().and_then(|h| h.status().ncp.map(|n| n.negotiated.fw.clone()));
+    let running = running.as_deref().and_then(ncpfw::version_word).map(ncpfw::version_text);
+    if !ZJOB.start(tag.clone().unwrap_or_else(|| "newest".into()), 0) {
+        return Err(api("busy", "the H2 is being updated"));
+    }
+    let spawned = crate::update::spawn("ncp-dl", 16 * 1024, Box::new(move || {
+        ZJOB.phase("downloading");
+        let mut set = Box::new(Staging::new(crate::board::NCP_TARGET));
+        let app_max = espncp::app_slot(h2_flash_size());
+        match ncpfw::download(&*fetch, &mut set, tag.as_deref(), running.as_deref(), app_max) {
+            Ok(d) => {
+                warn!("ncp: {} of {} downloaded and checked", d.name, d.tag);
+                *STAGING.lock().unwrap() = Some(set);
+                // The job slot is this request's: free it for the start.
+                ZJOB.pause("downloaded", format!("{} of {} downloaded and checked", d.name, d.tag));
+                if let Err(e) = start_checked(o) {
+                    ZJOB.end(&Err(e.message.clone()), Default::default());
+                }
+            }
+            Err(e) => ZJOB.end(&Err(format!("download: {e}")), Default::default()),
+        }
+    }));
+    if let Err(e) = spawned {
+        ZJOB.end(&Err(format!("thread: {e}")), Default::default());
+        return Err(api("failed", format!("thread: {e}")));
+    }
+    Ok(json!({"state": "downloading"}))
 }
 
 fn start(o: StartOpts) -> Result<J, ApiError> {
+    if ZJOB.running() {
+        return Err(api("busy", "the H2 is being updated"));
+    }
+    start_checked(o)
+}
+
+fn start_checked(o: StartOpts) -> Result<J, ApiError> {
+    if staging(|s| s.uploading().is_some()) {
+        return Err(api("busy", "an upload is in progress"));
+    }
+    if staging(|s| s.app().is_none()) {
+        return Err(api("not_found", "no H2 image staged: upload one first (ncp/update/begin, chunk, end)"));
+    }
+    let why_not = method(&o)?;
+    if why_not.is_none() {
+        return start_zrhp(o);
+    }
+    start_rom(o)
+}
+
+fn start_rom(o: StartOpts) -> Result<J, ApiError> {
     let (image, kind) = staging(|s| (s.image_json(), s.app().map(|a| a.kind)));
     let kind = kind.ok_or_else(|| api("not_found", "no H2 image staged: upload one first (ncp/update/begin, chunk, end)"))?;
     if staging(|s| s.uploading().is_some()) {
@@ -650,7 +816,18 @@ pub fn status_json() -> J {
         "restoring": *RESTORING.lock().unwrap(),
         "restore_offered": !flashing() && select::restore_offered(&state()),
         "chunk": CHUNK_MAX,
+        "zrhp": zrhp_json(),
+        "online": FETCH.get().is_some(),
     })
+}
+
+/// `ncp/update/status` `zrhp`: whether the H2 takes `FW_*` now and the
+/// update over its link.
+fn zrhp_json() -> J {
+    match crate::APP.get() {
+        Some(app) => ncpfw::zrhp_json(&*app.network_admin(), crate::board::NCP_TARGET, &ZJOB),
+        None => json!({"supported": false, "why_not": "the hub is not running", "job": ZJOB.json(None)}),
+    }
 }
 
 /// The kept network back onto the NCP (on a thread).
@@ -717,11 +894,19 @@ impl hub_app::RequestHook for NcpHook {
             "ncp/update/start" => {
                 confirmed(
                     req,
-                    "Flashing replaces the H2's firmware through its ROM loader: the running network is backed up and kept first, \
-                     the hub restarts on the new firmware.",
+                    "The H2's firmware is replaced: over its own link (FW_*) when it takes the staged file, the hub staying up; \
+                     through its ROM loader otherwise, the hub restarting on the new firmware. The running network is backed up \
+                     and kept first.",
                 )?;
-                let flag = |k: &str, d: bool| req[k].as_bool().unwrap_or(d);
-                start(StartOpts { foreign: flag("foreign", false), force: flag("force", false), restore: flag("restore", true) })
+                start(StartOpts::from_request(req)?)
+            }
+            "ncp/update/online" => {
+                confirmed(
+                    req,
+                    "The hub downloads the release's signed in-band update file for this board, checks it against its release keys \
+                     and installs it (over FW_* when the H2 takes it).",
+                )?;
+                online(req, StartOpts::from_request(req)?)
             }
             "ncp/update/restore" => {
                 confirmed(req, "The network kept before the NCP update goes onto the NCP (only onto one without a network).")?;
@@ -751,6 +936,11 @@ pub fn status_text() -> String {
     }
     if v["update"].is_object() {
         s += &format!("last update: {}\r\n", v["update"]);
+    }
+    let z = &v["zrhp"];
+    s += &format!("FW_*: {}\r\n", if z["supported"] == true { "offered".to_string() } else { format!("not offered ({})", z["why_not"].as_str().unwrap_or("")) });
+    if z["job"].is_object() {
+        s += &format!("FW_* update: {}\r\n", z["job"]);
     }
     s
 }

@@ -1,5 +1,5 @@
 [English](sonoff-zbbridge-pr2.md) | **Русский**
-<!-- source: sonoff-zbbridge-pr2.md sha256:5d9d740c4739 -->
+<!-- source: sonoff-zbbridge-pr2.md sha256:2e50e2612927 -->
 
 # SONOFF Zigbee Bridge Pro Gen2 (ZBBridge-PR2): установка хаба
 
@@ -205,8 +205,11 @@ GPIO9 и GPIO25; ESP32-S3: GPIO0, 3, 45, 46); у GPIO11/12 H2 нет подтя�
 
 Хаб говорит ZRHP с NCP zigbee-rs; RCP от SONOFF говорит на spinel. Updater H2
 хаба (`ncp/update/*`, **Settings › Zigbee radio firmware** в
-веб-интерфейсе) заменяет его через ROM-загрузчик H2 по тому же UART. H2 в
-PR2 нужно:
+веб-интерфейсе) заменяет его через ROM-загрузчик H2 по тому же UART. Когда
+на H2 уже работает NCP zigbee-rs, обновления идут по его собственному каналу
+(`FW_*`, файл релиза `…-fw-signed.bin`: H2 продолжает работать, хаб не
+перезапускается; [ncp-update.md](ncp-update.ru.md)), а ROM-загрузчик
+остаётся путём восстановления. H2 в PR2 нужно:
 
 - **раскладка 2 MB** (feature zigbee-rs `flash-2mb`: два слота по 896 KiB,
   `zbnv` по 0x1D0000). Релизный образ платы Thread BR (`h2-br`) собран для

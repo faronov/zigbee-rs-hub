@@ -6,6 +6,35 @@ section at the top of its GitHub release notes, above the generated
 install instructions and the list of merged pull requests. A pre-release
 `X.Y.Z-rc.N` uses its own section if there is one, else `X.Y.Z`'s.
 
+## Unreleased
+
+- **zigbee-rs radios update over their own link** ([docs/ncp-update.md](docs/ncp-update.md)):
+  - A radio running a zigbee-rs NCP with `NCP_FW_UPDATE` (the Thread BR
+    board's and the ZBBridge-PR2's H2, an ESP32-H2 or ESP32-C6 DevKit on
+    the Linux hub) takes a signed release (`…-fw-signed.bin`) over ZRHP
+    `FW_*` into its other slot while it keeps running the network.
+  - It restarts on it as a trial, and the hub confirms it only when the
+    network it owns is back and the radio's NWK frame counter has not gone
+    back. Otherwise the radio returns to its previous image by itself.
+  - Before anything is sent, the hub checks the file against the release
+    keys (its own download: the signed manifest; an upload: its signed
+    statement), checks that it is an NCP for this board and chip, and
+    refuses an older version unless asked (`allow_downgrade`) and the
+    running one unless asked (`reinstall`).
+  - The network is backed up and kept first, and the hub does not
+    restart.
+  - Settings › Zigbee radio firmware installs the offered release this
+    way, and takes such a file as an upload. The hubs with TLS download it
+    themselves (`ncp/update/online`).
+  - `ncp/update/status` `zrhp` reports the job's progress, its result and
+    how long the radio verified.
+  - The ROM-loader path stays as the recovery path (`method`: `auto`,
+    `zrhp`, `rom`).
+  - The Linux hub and `hubctl serve` have the same `ncp/update/*` for a
+    zigbee-rs radio.
+- The hub confirms a trial NCP image only if its NWK frame counter is not
+  below the one before the activation.
+
 ## 0.7.0 (2026-12-13)
 
 The first signed release: every image and updater checks the release key

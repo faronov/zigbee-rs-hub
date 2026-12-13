@@ -187,6 +187,11 @@ pub enum FwState {
         /// Image size.
         total: u32,
     },
+    /// The whole image is in; the NCP verifies it (`FW_FINISH`).
+    Verifying {
+        /// Image size.
+        total: u32,
+    },
     /// `FW_ACTIVATE` sent; waiting for the trial image's session.
     Activated {
         /// Expected version.
@@ -348,6 +353,28 @@ struct Inner {
     pump: Mutex<PumpSlot>,
     /// Install codes waiting for their devices (`icodes`).
     icodes: Mutex<icodes::InstallCodes>,
+    /// The update under way: timings and the NWK frame counter before
+    /// the activation ([`Hub::fw_update`]).
+    fw_run: Mutex<FwRun>,
+}
+
+/// The link's losses and the NCP's restarts so far (an NCP that does not
+/// service its link while it verifies loses it: the host resynchronises).
+fn link_losses(c: &zigbee_zrhp::link::LinkCounters) -> u32 {
+    c.link_down_events + c.peer_resync + c.peer_restarted
+}
+
+/// What [`Hub::fw_update`] measured, and what the trial image's
+/// confirmation checks against.
+#[derive(Debug, Default)]
+struct FwRun {
+    timings: hub_coord::FwTimings,
+    /// The NCP's NWK frame counter just before `FW_ACTIVATE`: the trial
+    /// image must not run the network below it.
+    nwk_fc_before: Option<u32>,
+    activated_at: Option<Instant>,
+    /// Link resynchronisations and restarts at the start.
+    resyncs_at_start: u32,
 }
 
 /// The running hub core. Cheap to clone.
@@ -421,6 +448,7 @@ impl Hub {
             remote: cfg.remote,
             pump: Mutex::new(PumpSlot::default()),
             icodes: Mutex::default(),
+            fw_run: Mutex::default(),
         });
         let hub = Hub { inner };
         let worker = hub.clone();
@@ -745,7 +773,7 @@ impl Hub {
         }
         {
             let s = self.inner.status.lock().unwrap();
-            if matches!(s.fw, FwState::Staging { .. } | FwState::Activated { .. }) {
+            if matches!(s.fw, FwState::Staging { .. } | FwState::Verifying { .. } | FwState::Activated { .. }) {
                 return Some("ncp update");
             }
             if fw::running(&s.slots).is_some_and(|r| r.state == slot_state::RUNNING_TRIAL) {
@@ -997,13 +1025,17 @@ impl Hub {
             self.sync_owner(false);
         }
 
-        // 6. NCP firmware.
-        if negotiated.has(caps::NCP_FW_UPDATE) {
-            self.check_firmware(ownership == Ownership::Owned || network_state == 0)?;
-        }
+        // 6. Frame counters, then the NCP firmware (a trial image is
+        // confirmed only when its NWK frame counter did not go back).
+        let mut fc = None;
         if let Ok(rsp) = c.call_empty(ids::SEC_GET_FRAME_COUNTERS, self.opts(Duration::from_secs(5))) {
-            let fc = rsp.body::<SecGetFrameCountersRsp>().ok();
-            self.update(|s| s.counters = fc);
+            let read = rsp.body::<SecGetFrameCountersRsp>().ok();
+            fc = read.as_ref().map(|f| f.nwk_current);
+            self.update(|s| s.counters = read);
+        }
+        if negotiated.has(caps::NCP_FW_UPDATE) {
+            let networked = ownership == Ownership::Owned;
+            self.check_firmware(networked || network_state == 0, networked.then_some(fc))?;
         }
         Ok(())
     }
@@ -1069,7 +1101,31 @@ impl Hub {
         self.inner.client.call_raw(NwkAddEndpoint::ID, &endpoint_request(ep)?, opts).map(|_| ())
     }
 
-    fn check_firmware(&self, may_confirm: bool) -> Result<(), Error> {
+    /// The NWK frame counter a trial image must have reached: the one
+    /// before its activation and the last checkpoint the store holds.
+    fn fc_floor(&self) -> u32 {
+        let before = self.inner.fw_run.lock().unwrap().nwk_fc_before.unwrap_or(0);
+        let logged = self.inner.store.lock().unwrap().state().fc[0].map_or(0, |f| f.limit);
+        before.max(logged)
+    }
+
+    /// Why a trial image must not be confirmed for its frame counter:
+    /// `nwk_fc` is `None` without a network, `Some(None)` when it could
+    /// not be read.
+    fn fc_refusal(&self, nwk_fc: Option<Option<u32>>) -> Option<String> {
+        match nwk_fc {
+            None => None,
+            Some(None) => Some("its NWK frame counter could not be read".into()),
+            Some(Some(now)) => {
+                let floor = self.fc_floor();
+                (now < floor).then(|| format!("its NWK frame counter {now} is below {floor} (before the update)"))
+            }
+        }
+    }
+
+    /// `nwk_fc`: `None` without a network the hub owns; else the NCP's
+    /// NWK frame counter now (`None`: not read).
+    fn check_firmware(&self, may_confirm: bool, nwk_fc: Option<Option<u32>>) -> Result<(), Error> {
         let c = &self.inner.client;
         let slots = match fw::slots(c, self.opts(Duration::from_secs(5))) {
             Ok(s) => s,
@@ -1088,6 +1144,12 @@ impl Hub {
         // the status finds no pending update left.
         match pending {
             Some(p) if p.activated => {
+                {
+                    let mut run = self.inner.fw_run.lock().unwrap();
+                    if let Some(at) = run.activated_at.take() {
+                        run.timings.restart_ms = u32::try_from(at.elapsed().as_millis()).unwrap_or(u32::MAX);
+                    }
+                }
                 // By slot, not by SHA-256: the NCP reports the digest of the
                 // staged ESP image, which for a signed envelope is not the
                 // digest of the transferred file.
@@ -1107,6 +1169,15 @@ impl Hub {
                         self.note_error("trial image running but the network did not resume; not confirming".into());
                         return Ok(());
                     }
+                    if let Some(why) = self.fc_refusal(nwk_fc) {
+                        let why = format!(
+                            "trial image 0x{:08X} not confirmed: {why}; it rolls back at its next reset or when its trial window ends",
+                            run.version
+                        );
+                        self.note_error(why.clone());
+                        self.update(|s| s.fw = FwState::Failed(why));
+                        return Ok(());
+                    }
                     c.call_empty(ids::FW_CONFIRM, self.opts(Duration::from_secs(10)))?;
                     warn!("hub: FW_CONFIRM 0x{:08X} (slot {})", run.version, run.slot);
                     self.commit(Change::FwClear);
@@ -1120,7 +1191,7 @@ impl Hub {
                 }
             }
             _ if run.state == slot_state::RUNNING_TRIAL => {
-                if self.inner.policy.confirm_foreign_trial && may_confirm {
+                if self.inner.policy.confirm_foreign_trial && may_confirm && self.fc_refusal(nwk_fc).is_none() {
                     c.call_empty(ids::FW_CONFIRM, self.opts(Duration::from_secs(10)))?;
                     warn!("hub: FW_CONFIRM of a trial image the hub did not start (policy)");
                 } else {
@@ -1624,7 +1695,8 @@ impl Hub {
 
     /// Stream `image` into the NCP's inactive slot, verify it and activate
     /// it as a trial boot. The next session confirms it (or reports the
-    /// rollback).
+    /// rollback): only with the network the hub owns up again and its NWK
+    /// frame counter not below the one before the activation.
     pub fn fw_update(&self, image: &FwImage, src: &mut dyn FwSource) -> Result<u8, Error> {
         let session = self.inner.client.session().ok_or(Error::Status(Status::InvalidState))?;
         if !session.negotiated.has(caps::NCP_FW_UPDATE) {
@@ -1634,26 +1706,100 @@ impl Hub {
         if slot_size.is_some_and(|max| image.size > max) {
             return Err(Error::Status(Status::TooLarge));
         }
+        let c = &self.inner.client;
+        {
+            let counters = c.counters();
+            *self.inner.fw_run.lock().unwrap() = FwRun { resyncs_at_start: link_losses(&counters), ..FwRun::default() };
+        }
         self.update(|s| s.fw = FwState::Staging { written: 0, total: image.size });
+        let fail = |e: Error, what: &str| {
+            let text = if what.is_empty() { e.to_string() } else { format!("{what}: {e}") };
+            self.note_resyncs();
+            self.update(|s| s.fw = FwState::Failed(text));
+            e
+        };
+        let t0 = Instant::now();
+        let (slot, chunk) = fw::begin(c, image).map_err(|e| fail(e, "FW_BEGIN"))?;
         let this = self.clone();
         let mut progress = move |written: u32, total: u32| this.update(|s| s.fw = FwState::Staging { written, total });
-        let slot = match fw::stage(&self.inner.client, image, src, 2, &mut progress) {
-            Ok(slot) => slot,
+        if let Err(e) = fw::write_all(c, image.size, src, chunk, 2, &mut progress) {
+            let _ = c.call_empty(ids::FW_ABORT, CallOpts::default());
+            return Err(fail(e, "FW_WRITE"));
+        }
+        let transfer_ms = u32::try_from(t0.elapsed().as_millis()).unwrap_or(u32::MAX);
+        self.inner.fw_run.lock().unwrap().timings.transfer_ms = transfer_ms;
+        self.update(|s| s.fw = FwState::Verifying { total: image.size });
+        let report = match fw::finish(c) {
+            Ok(r) => r,
             Err(e) => {
-                self.update(|s| s.fw = FwState::Failed(e.to_string()));
-                return Err(e);
+                // A refused image is discarded by the NCP; one that did
+                // not answer in time may still be verifying.
+                let _ = c.call_empty(ids::FW_ABORT, CallOpts::default());
+                return Err(fail(e, "FW_FINISH"));
             }
         };
-        self.commit(Change::FwPending(FwPending { version: image.version, sha256: image.sha256, slot, activated: true }));
-        let body = zigbee_zrhp::msg::firmware::FwActivate { delay_ms: 200 };
-        if let Err(e) = self.inner.client.call(&body, CallOpts::default()) {
-            self.commit(Change::FwClear);
-            self.update(|s| s.fw = FwState::Failed(format!("FW_ACTIVATE: {e}")));
-            return Err(e);
+        {
+            let mut run = self.inner.fw_run.lock().unwrap();
+            run.timings.verify_ms = report.verify_ms;
+            run.timings.verify_silence_ms = report.silence_ms;
         }
+        warn!(
+            "hub: NCP image of {} B sent in {} ms, verified in {} ms (link silent {} ms at most)",
+            image.size, transfer_ms, report.verify_ms, report.silence_ms
+        );
+        // The trial image must not run the network below this.
+        let fc = c
+            .call_empty(ids::SEC_GET_FRAME_COUNTERS, CallOpts::timeout(Duration::from_secs(5)))
+            .ok()
+            .and_then(|r| r.body::<SecGetFrameCountersRsp>().ok());
+        self.inner.fw_run.lock().unwrap().nwk_fc_before = fc.map(|f| f.nwk_current);
+        self.commit(Change::FwPending(FwPending { version: image.version, sha256: image.sha256, slot, activated: true }));
+        // An NCP before 0.1.10 checks the image again before it answers.
+        match fw::activate(c, 200) {
+            Ok(r) => {
+                let mut run = self.inner.fw_run.lock().unwrap();
+                run.timings.activate_ms = r.verify_ms;
+                run.timings.activate_silence_ms = r.silence_ms;
+            }
+            Err(e @ Error::Status(_)) => {
+                self.commit(Change::FwClear);
+                return Err(fail(e, "FW_ACTIVATE"));
+            }
+            // No answer: it may have activated and rebooted; its next
+            // session tells (the record stays).
+            Err(e) => warn!("hub: FW_ACTIVATE: {e}; the NCP's next session tells whether it took it"),
+        }
+        self.inner.fw_run.lock().unwrap().activated_at = Some(Instant::now());
         self.update(|s| s.fw = FwState::Activated { version: image.version });
         warn!("hub: NCP image 0x{:08X} staged in slot {slot}, trial boot", image.version);
         Ok(slot)
+    }
+
+    /// Counts the link resynchronisations and NCP restarts since the
+    /// update started into its timings.
+    fn note_resyncs(&self) {
+        let counters = self.inner.client.counters();
+        let mut run = self.inner.fw_run.lock().unwrap();
+        run.timings.link_resyncs = link_losses(&counters).saturating_sub(run.resyncs_at_start);
+    }
+
+    /// What the last [`Self::fw_update`] measured.
+    pub fn fw_timings(&self) -> hub_coord::FwTimings {
+        self.note_resyncs();
+        self.inner.fw_run.lock().unwrap().timings
+    }
+
+    /// `FW_ABORT`: drops a transfer, or an activation the NCP has not
+    /// rebooted into yet (it selects its running image again). A trial
+    /// image already running is not affected.
+    pub fn fw_abort(&self) -> Result<(), Error> {
+        let r = self.inner.client.call_empty(ids::FW_ABORT, CallOpts::timeout(Duration::from_secs(10))).map(|_| ());
+        let activated = matches!(self.inner.status.lock().unwrap().fw, FwState::Activated { .. });
+        if r.is_ok() && activated {
+            self.commit(Change::FwClear);
+            self.update(|s| s.fw = FwState::Failed("aborted: the NCP keeps its running image".into()));
+        }
+        r
     }
 
     /// `FW_CONFIRM` (manual; the resume confirms the hub's own updates).

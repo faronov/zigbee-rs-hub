@@ -36,6 +36,15 @@
 //! (`verified`, `unchecked`, `unauthenticated` without a statement) and the
 //! set is as authentic as its weakest part.
 //!
+//! **The in-band update file** (`part` `fw_update`, the release's
+//! `…-fw-signed.bin`, manifest `fw_update.file`): the app in its signed
+//! MCUboot envelope (imgtool header, the ESP image, TLVs), which a running
+//! zigbee-rs NCP with `NCP_FW_UPDATE` takes over ZRHP `FW_*` into its
+//! inactive slot and verifies with its own trusted key ([`crate::ncpfw`]).
+//! It is staged alone (it starts a new set); its ESP image is checked as an
+//! app's, and is what the ROM loader writes when the NCP cannot take
+//! `FW_*` (the recovery path: [`Staging::regions`]).
+//!
 //! The flash writes the bootloader and the partition table only when they
 //! were uploaded and the H2's flash holds something else (MD5), then the
 //! app, then otadata (the uploaded one, or blank: the H2 boots `ota_0`).
@@ -70,7 +79,7 @@ pub const NCP_BOARD: &[u8] = b"esp-thread-br-zigbee-gw";
 /// The zigbee-rs NCP release's board id of the Thread BR board's H2.
 pub const RELEASE_BOARD: &str = "thread-br-h2-ncp";
 
-/// The H2 NCP image a board takes.
+/// The NCP image a board takes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Target {
     /// The zigbee-rs NCP release's board id (release statements, the web
@@ -81,10 +90,13 @@ pub struct Target {
     pub boards: &'static [&'static [u8]],
     /// The board, as refusals name it.
     pub name: &'static str,
+    /// The NCP's chip ([`chip`] id of its ESP images).
+    pub chip: u16,
 }
 
 /// The Thread BR board's H2 (4 MB, RTS/CTS on GPIO4/5).
-pub const THREAD_BR: Target = Target { release_board: RELEASE_BOARD, boards: &[NCP_BOARD], name: "the Thread BR board's H2" };
+pub const THREAD_BR: Target =
+    Target { release_board: RELEASE_BOARD, boards: &[NCP_BOARD], name: "the Thread BR board's H2", chip: chip::ESP32H2 };
 
 /// The ZBBridge-PR2's H2 (2 MB, RTS/CTS on GPIO11/12; zigbee-rs feature
 /// `zbbridge-pr2`). The builds from before its flow-control lines carried
@@ -94,7 +106,32 @@ pub const ZBBRIDGE_PR2: Target = Target {
     release_board: "sonoff-zbbridge-pr2-h2-ncp",
     boards: &[b"sonoff-zbbridge-pr2", NCP_BOARD],
     name: "the ZBBridge-PR2's H2",
+    chip: chip::ESP32H2,
 };
+
+/// The ESP32-H2 DevKit's NCP (USB-Serial-JTAG: the Linux hub's or a
+/// desktop's USB radio).
+pub const H2_DEVKIT: Target = Target {
+    release_board: "esp32h2-devkit-ncp",
+    boards: &[b"esp32-h2-devkitm-1"],
+    name: "the ESP32-H2 DevKit",
+    chip: chip::ESP32H2,
+};
+
+/// The ESP32-C6 DevKit's NCP (USB-Serial-JTAG).
+pub const C6_DEVKIT: Target =
+    Target { release_board: "esp32c6-devkit-ncp", boards: &[b"esp32-c6-devkit"], name: "the ESP32-C6 DevKit", chip: chip::ESP32C6 };
+
+/// Every board whose NCP release this hub knows, for a hub that finds out
+/// from the NCP ([`target_for`]).
+pub const TARGETS: [&Target; 4] = [&THREAD_BR, &ZBBRIDGE_PR2, &H2_DEVKIT, &C6_DEVKIT];
+
+/// The board an NCP reporting `SYS_GET_INFO.board` `board` is built for
+/// (its current name; the older PR2 builds' Thread BR name is the Thread
+/// BR board's).
+pub fn target_for(board: &str) -> Option<&'static Target> {
+    TARGETS.into_iter().find(|t| t.boards[0] == board.as_bytes())
+}
 
 /// What a release statement of the Thread BR board's H2 file must name.
 pub fn expect() -> Expect<'static> {
@@ -103,7 +140,7 @@ pub fn expect() -> Expect<'static> {
 
 /// What a release statement of `target`'s H2 file must name.
 pub fn expect_for(target: &'static Target) -> Expect<'static> {
-    crate::provenance::ncp(core::slice::from_ref(&target.release_board), &["app", "bootloader", "partition_table", "otadata"])
+    crate::provenance::ncp(core::slice::from_ref(&target.release_board), &["app", "bootloader", "partition_table", "otadata", "fw_update"])
 }
 
 /// Said when an app upload looks like a release's whole-flash image.
@@ -114,6 +151,90 @@ pub const MERGED_HINT: &str = ": a whole-flash (merged) image? Choose the releas
 /// 4 MB, 896 KiB on 2 MB.
 pub fn app_slot(flash_size: u32) -> u32 {
     if flash_size >= 4 * 1024 * 1024 { 0x1E_0000 } else { 0xE_0000 }
+}
+
+/// The magic of an MCUboot image header (imgtool's envelope).
+pub const ENVELOPE_MAGIC: u32 = 0x96F3_B83D;
+/// The MCUboot header's size.
+pub const ENVELOPE_HEADER: usize = 32;
+/// The magic of the (unprotected) TLV area after an MCUboot image.
+const TLV_INFO_MAGIC: u16 = 0x6907;
+/// The magic of the protected TLV area.
+const TLV_PROT_INFO_MAGIC: u16 = 0x6908;
+/// Largest TLV area taken (a hash, a key hash and an ECDSA signature need
+/// about 150 B; the NCP keeps at most 1 KiB of TLVs).
+pub const TLV_MAX: u32 = 1024;
+
+/// The header of an MCUboot (imgtool) envelope: what the hub reads of an
+/// in-band update file before it sends it. Its signature is the NCP's to
+/// check (its trusted key); the hub checks the file's release statement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Envelope {
+    /// Header size (the ESP image starts there).
+    pub hdr_size: u32,
+    /// The ESP image's size.
+    pub img_size: u32,
+    /// Protected TLVs after the image.
+    pub protect_tlv_size: u32,
+    /// `major.minor.revision`.
+    pub version: (u8, u8, u16),
+    /// Build number.
+    pub build: u32,
+}
+
+impl Envelope {
+    /// The header at the start of `b` (`None`: not an MCUboot header, or one
+    /// the NCP would not take: flags set, a header shorter than 32 bytes).
+    pub fn parse(b: &[u8]) -> Option<Envelope> {
+        let u32_at = |o: usize| u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]);
+        let u16_at = |o: usize| u16::from_le_bytes([b[o], b[o + 1]]);
+        if b.len() < ENVELOPE_HEADER || u32_at(0) != ENVELOPE_MAGIC {
+            return None;
+        }
+        let e = Envelope {
+            hdr_size: u32::from(u16_at(8)),
+            protect_tlv_size: u32::from(u16_at(10)),
+            img_size: u32_at(12),
+            version: (b[20], b[21], u16_at(22)),
+            build: u32_at(24),
+        };
+        (e.hdr_size as usize >= ENVELOPE_HEADER && u32_at(16) == 0).then_some(e)
+    }
+
+    /// The version word of `FW_BEGIN` (`0xMMmmrrrr`).
+    pub fn version_word(&self) -> u32 {
+        u32::from(self.version.0) << 24 | u32::from(self.version.1) << 16 | u32::from(self.version.2)
+    }
+
+    /// `major.minor.revision`.
+    pub fn version_text(&self) -> String {
+        format!("{}.{}.{}", self.version.0, self.version.1, self.version.2)
+    }
+
+    /// Where the ESP image ends (the protected TLVs follow).
+    pub fn image_end(&self) -> u32 {
+        self.hdr_size.saturating_add(self.img_size)
+    }
+
+    /// Whether `file` (the whole envelope) ends where its TLV areas say.
+    pub fn check_tlvs(&self, file: &[u8]) -> Result<(), String> {
+        let u16_at = |o: usize| file.get(o..o + 2).map(|b| u16::from_le_bytes([b[0], b[1]]));
+        let prot = self.image_end() as usize;
+        if self.protect_tlv_size != 0
+            && (u16_at(prot) != Some(TLV_PROT_INFO_MAGIC) || u16_at(prot + 2) != Some(self.protect_tlv_size as u16))
+        {
+            return Err("its protected TLV area is malformed".into());
+        }
+        let info = prot + self.protect_tlv_size as usize;
+        if u16_at(info) != Some(TLV_INFO_MAGIC) {
+            return Err("no TLV area after the image (not signed?)".into());
+        }
+        let total = u16_at(info + 2).unwrap_or(0) as usize;
+        if info + total != file.len() {
+            return Err(format!("its TLV area ends at {} of {} B", info + total, file.len()));
+        }
+        Ok(())
+    }
 }
 
 /// A file of the set.
@@ -127,10 +248,12 @@ pub enum Part {
     PartitionTable,
     /// `otadata`.
     Otadata,
+    /// The in-band update file: the app in its signed envelope.
+    FwUpdate,
 }
 
 impl Part {
-    /// All, in the order the flash writes them.
+    /// The ROM loader's parts, in the order the flash writes them.
     pub const ALL: [Part; 4] = [Part::Bootloader, Part::PartitionTable, Part::App, Part::Otadata];
 
     /// From the API's name (the release manifest's `files` key).
@@ -140,6 +263,7 @@ impl Part {
             "bootloader" => Part::Bootloader,
             "partition_table" => Part::PartitionTable,
             "otadata" => Part::Otadata,
+            "fw_update" => Part::FwUpdate,
             _ => return None,
         })
     }
@@ -151,13 +275,14 @@ impl Part {
             Part::Bootloader => "bootloader",
             Part::PartitionTable => "partition_table",
             Part::Otadata => "otadata",
+            Part::FwUpdate => "fw_update",
         }
     }
 
     /// Flash offset.
     pub fn offset(self) -> u32 {
         match self {
-            Part::App => APP_OFFSET,
+            Part::App | Part::FwUpdate => APP_OFFSET,
             Part::Bootloader => BOOTLOADER_OFFSET,
             Part::PartitionTable => TABLE_OFFSET,
             Part::Otadata => OTADATA_OFFSET,
@@ -165,7 +290,13 @@ impl Part {
     }
 
     fn index(self) -> usize {
-        Part::ALL.iter().position(|p| *p == self).unwrap_or(0)
+        Part::ALL.iter().position(|p| *p == self).unwrap_or(Part::ALL.len())
+    }
+
+    /// The app, or the in-band update file that carries one: either starts
+    /// a new set.
+    fn starts_set(self) -> bool {
+        matches!(self, Part::App | Part::FwUpdate)
     }
 }
 
@@ -235,6 +366,8 @@ struct Upload {
     provenance: Provenance,
     head: HeadBuf,
     app: Option<AppInfo>,
+    /// The in-band update file's envelope header, once in.
+    envelope: Option<Envelope>,
     product: Finder<'static>,
     /// One per [`Target::boards`] name.
     boards: Vec<Finder<'static>>,
@@ -242,8 +375,9 @@ struct Upload {
 
 /// The staged set and the upload under way, for one board's H2.
 pub struct Staging {
-    parts: [Option<Staged>; 4],
+    parts: [Option<Staged>; 5],
     app: Option<AppInfo>,
+    envelope: Option<Envelope>,
     upload: Option<Upload>,
     target: &'static Target,
 }
@@ -259,17 +393,18 @@ fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
-/// The start of an H2 image: its header, for the ESP32-H2.
-fn h2_header(part: Part, head: &[u8]) -> Result<Header, StageError> {
+/// The start of an NCP image: its header, for the NCP's chip `want`.
+fn chip_header(part: Part, head: &[u8], want: u16) -> Result<Header, StageError> {
     let h = Header::parse(head).map_err(|e| refuse("unsupported", format!("{}: {e}", part.as_str())))?;
-    if h.chip != chip::ESP32H2 {
+    if h.chip != want {
         return Err(refuse(
             "unsupported",
             format!(
-                "{}: an image for {} (chip id {}), the NCP is an ESP32-H2",
+                "{}: an image for {} (chip id {}), the NCP is an {}",
                 part.as_str(),
                 espimage::chip::name(h.chip),
-                h.chip
+                h.chip,
+                espimage::chip::name(want)
             ),
         ));
     }
@@ -279,7 +414,7 @@ fn h2_header(part: Part, head: &[u8]) -> Result<Header, StageError> {
 impl Staging {
     /// Nothing staged, for `target`'s H2.
     pub fn new(target: &'static Target) -> Self {
-        Self { parts: Default::default(), app: None, upload: None, target }
+        Self { parts: Default::default(), app: None, envelope: None, upload: None, target }
     }
 
     /// The board this staging is for.
@@ -331,6 +466,7 @@ impl Staging {
         }
         let (min, max) = match part {
             Part::App => (espimage::HEAD_LEN as u32, app_max),
+            Part::FwUpdate => ((ENVELOPE_HEADER + espimage::HEAD_LEN) as u32, app_max + ENVELOPE_HEADER as u32 + TLV_MAX),
             Part::Bootloader => (24, TABLE_OFFSET),
             Part::PartitionTable => (32, TABLE_SIZE),
             Part::Otadata => (OTADATA_SIZE, OTADATA_SIZE),
@@ -338,16 +474,17 @@ impl Staging {
         if size < min || size > max {
             // A file larger than the H2's whole app slot is most likely a
             // release's whole-flash image (`…-merged.bin`, 4 MiB).
-            let hint = if part == Part::App && size > max { MERGED_HINT } else { "" };
+            let hint = if part.starts_set() && size > max { MERGED_HINT } else { "" };
             return Err(refuse(
                 if size > max { "too_large" } else { "invalid_value" },
                 format!("{} of {size} B: {min} to {max} bytes{hint}", part.as_str()),
             ));
         }
         self.upload = None;
-        if part == Part::App {
+        if part.starts_set() {
             self.parts = Default::default();
             self.app = None;
+            self.envelope = None;
         } else if self.parts[Part::App.index()].is_none() {
             return Err(refuse("invalid_state", "upload the app first: it starts a new set of files"));
         }
@@ -363,6 +500,7 @@ impl Staging {
             provenance,
             head: HeadBuf::default(),
             app: None,
+            envelope: None,
             product: Finder::new(NCP_PRODUCT),
             boards: self.target.boards.iter().map(|b| Finder::new(b)).collect(),
         });
@@ -383,7 +521,8 @@ impl Staging {
         if bytes.is_empty() || up.data.len() + bytes.len() > up.size as usize {
             return Err(refuse("invalid_value", format!("chunk of {} B at {offset} of {}", bytes.len(), up.size)));
         }
-        if let Err(e) = Self::check_start(up, bytes) {
+        let chip = self.target.chip;
+        if let Err(e) = Self::check_start(up, bytes, chip) {
             self.upload = None;
             return Err(StageError { message: format!("{} (upload aborted)", e.message), ..e });
         }
@@ -393,11 +532,17 @@ impl Staging {
         }
         up.sha.update(bytes);
         up.data.extend_from_slice(bytes);
+        if up.part == Part::FwUpdate
+            && let Err(e) = Self::check_envelope(up, chip)
+        {
+            self.upload = None;
+            return Err(StageError { message: format!("{} (upload aborted)", e.message), ..e });
+        }
         Ok(up.data.len() as u32)
     }
 
     /// An image's start, once its header is in.
-    fn check_start(up: &mut Upload, bytes: &[u8]) -> Result<(), StageError> {
+    fn check_start(up: &mut Upload, bytes: &[u8], chip: u16) -> Result<(), StageError> {
         let was = up.head.bytes().len();
         let needs = match up.part {
             Part::App => espimage::HEAD_LEN,
@@ -412,7 +557,7 @@ impl Staging {
         if have < needs && have < up.size as usize {
             return Ok(());
         }
-        let h = h2_header(up.part, up.head.bytes())?;
+        let h = chip_header(up.part, up.head.bytes(), chip)?;
         match (up.part, h.app) {
             (Part::App, Some(app)) => {
                 let project = app.project.as_str().to_string();
@@ -430,6 +575,43 @@ impl Staging {
             )),
             (_, None) => Ok(()),
         }
+    }
+
+    /// The in-band update file's start, once its bytes are in: its envelope
+    /// header, then its ESP image's (as an app's).
+    fn check_envelope(up: &mut Upload, chip: u16) -> Result<(), StageError> {
+        let not = || {
+            refuse(
+                "unsupported",
+                "fw_update: not a signed MCUboot envelope (choose the release's …-fw-signed.bin file; an …-app.bin goes up as the app)",
+            )
+        };
+        if up.envelope.is_none() {
+            if up.data.len() < ENVELOPE_HEADER {
+                return Ok(());
+            }
+            let e = Envelope::parse(&up.data).ok_or_else(not)?;
+            if e.image_end().saturating_add(e.protect_tlv_size).saturating_add(4) > up.size {
+                return Err(refuse("invalid_value", format!("fw_update: its header says {} B of image, the file has {} B", e.img_size, up.size)));
+            }
+            up.envelope = Some(e);
+        }
+        let Some(e) = up.envelope else { return Ok(()) };
+        if up.app.is_some() {
+            return Ok(());
+        }
+        let start = e.hdr_size as usize;
+        let have = up.data.len().saturating_sub(start);
+        if have < espimage::HEAD_LEN && have < e.img_size as usize {
+            return Ok(());
+        }
+        let head = &up.data[start..start + have.min(espimage::HEAD_LEN)];
+        let h = chip_header(Part::FwUpdate, head, chip)?;
+        let app = h.app.ok_or_else(|| refuse("unsupported", "fw_update: its ESP image has no application description"))?;
+        let project = app.project.as_str().to_string();
+        let kind = if project == NCP_PROJECT { Kind::Zrhp } else { Kind::Other };
+        up.app = Some(AppInfo { kind, version: app.version.as_str().to_string(), project, board: None });
+        Ok(())
     }
 
     /// Ends the upload: the whole file checked and staged; the part.
@@ -453,8 +635,8 @@ impl Staging {
             .finish(up.size, &sha256)
             .map_err(|e| refuse("verification_failed", format!("{e} (upload aborted)")))?;
         match part {
-            Part::App => {
-                let mut app = up.app.ok_or_else(|| refuse("unsupported", "app: not an ESP image"))?;
+            Part::App | Part::FwUpdate => {
+                let mut app = up.app.ok_or_else(|| refuse("unsupported", format!("{}: not an ESP image", part.as_str())))?;
                 if app.kind == Kind::Zrhp && !up.product.found() {
                     app.kind = Kind::Other;
                 }
@@ -463,13 +645,34 @@ impl Staging {
                     return Err(refuse(
                         "unsupported",
                         format!(
-                            "a zigbee-rs NCP {} for another board, not {} ({}): it would not talk to the S3 over its UART \
-                             (upload aborted)",
+                            "a zigbee-rs NCP {} for another board, not {} ({}): it would not talk to its host over this board's \
+                             link (upload aborted)",
                             app.version,
                             self.target.name,
                             String::from_utf8_lossy(self.target.boards[0])
                         ),
                     ));
+                }
+                if part == Part::FwUpdate {
+                    let e = up.envelope.ok_or_else(|| refuse("unsupported", "fw_update: not a signed MCUboot envelope"))?;
+                    if app.kind != Kind::Zrhp {
+                        return Err(refuse(
+                            "unsupported",
+                            format!("fw_update: {} {} is not a zigbee-rs NCP: only one takes FW_* (upload aborted)", app.project, app.version),
+                        ));
+                    }
+                    e.check_tlvs(&up.data).map_err(|m| refuse("unsupported", format!("fw_update: {m} (upload aborted)")))?;
+                    if !app.version.starts_with(&e.version_text()) {
+                        return Err(refuse(
+                            "unsupported",
+                            format!(
+                                "fw_update: the envelope says {} and its image {}: not one release (upload aborted)",
+                                e.version_text(),
+                                app.version
+                            ),
+                        ));
+                    }
+                    self.envelope = Some(e);
                 }
                 self.app = Some(app);
             }
@@ -517,48 +720,70 @@ impl Staging {
         self.parts[part.index()].as_ref()
     }
 
-    /// The staged app's description.
+    /// The staged app's description (the app's, or the in-band update
+    /// file's image).
     pub fn app(&self) -> Option<&AppInfo> {
-        self.app.as_ref().filter(|_| self.get(Part::App).is_some())
+        self.app.as_ref().filter(|_| self.get(Part::App).is_some() || self.get(Part::FwUpdate).is_some())
+    }
+
+    /// The staged in-band update file and its envelope header.
+    pub fn fw_update(&self) -> Option<(&Staged, Envelope)> {
+        Some((self.get(Part::FwUpdate)?, self.envelope?))
+    }
+
+    /// The staged parts, the in-band update file last.
+    fn staged(&self) -> impl Iterator<Item = &Staged> {
+        Part::ALL.iter().chain([Part::FwUpdate].iter()).filter_map(|p| self.get(*p))
     }
 
     /// The staged set for the API (`None`: no app staged).
     pub fn image_json(&self) -> J {
-        let (Some(app), Some(s)) = (self.app(), self.get(Part::App)) else { return J::Null };
+        let Some(app) = self.app() else { return J::Null };
+        let Some(s) = self.get(Part::App).or_else(|| self.get(Part::FwUpdate)) else { return J::Null };
         let mut parts = serde_json::Map::new();
-        for p in Part::ALL {
-            if let Some(s) = self.get(p) {
+        for p in Part::ALL.iter().chain([Part::FwUpdate].iter()) {
+            if let Some(s) = self.get(*p) {
                 let mut j = json!({"size": s.data.len(), "sha256": hex(&s.sha256), "offset": p.offset()});
                 crate::provenance::add(&mut j, &s.authenticity);
                 parts.insert(p.as_str().into(), j);
             }
         }
-        let set = crate::provenance::weakest(Part::ALL.iter().filter_map(|p| self.get(*p)).map(|s| &s.authenticity));
+        let set = crate::provenance::weakest(self.staged().map(|s| &s.authenticity));
         let mut out = json!({
             "kind": app.kind.as_str(),
             "fw": (app.kind == Kind::Zrhp).then_some(&app.version),
             "app_version": app.version,
             "project": app.project,
-            "chip": "ESP32-H2",
+            "chip": espimage::chip::name(self.target.chip),
             "board": app.board.filter(|_| app.kind == Kind::Zrhp).map(|b| String::from_utf8_lossy(b).into_owned()),
             "size": s.data.len(),
             "sha256": hex(&s.sha256),
             "parts": parts,
         });
+        if let Some((_, e)) = self.fw_update() {
+            out["format"] = "fw_update".into();
+            out["version_word"] = format!("0x{:08X}", e.version_word()).into();
+        }
         crate::provenance::add(&mut out, &set);
         out
     }
 
     /// The staged set's authenticity (its weakest part's).
     pub fn authenticity(&self) -> Option<Authenticity> {
-        self.get(Part::App)?;
-        Some(crate::provenance::weakest(Part::ALL.iter().filter_map(|p| self.get(*p)).map(|s| &s.authenticity)))
+        self.app()?;
+        Some(crate::provenance::weakest(self.staged().map(|s| &s.authenticity)))
     }
 
     /// The regions the flash writes, in order: `(part, offset, bytes,
     /// only when changed)`; otadata blank unless uploaded. Empty without an
     /// app.
     pub fn regions<'a>(&'a self, blank_otadata: &'a [u8]) -> Vec<(Part, u32, &'a [u8], bool)> {
+        // The in-band update file through the ROM loader (recovery): its
+        // ESP image is the app.
+        if let Some((s, e)) = self.fw_update() {
+            let image = &s.data[e.hdr_size as usize..e.image_end() as usize];
+            return vec![(Part::App, APP_OFFSET, image, false), (Part::Otadata, OTADATA_OFFSET, blank_otadata, false)];
+        }
         if self.get(Part::App).is_none() {
             return Vec::new();
         }

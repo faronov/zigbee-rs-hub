@@ -176,10 +176,11 @@ fn serves_the_api_keeps_its_data_and_stops_on_sigterm() {
         .iter()
         .filter_map(J::as_str)
         .collect();
-    for f in ["logs", "reboot", "token_rotate", "backup"] {
+    // A ZRHP radio is updated over its own link (`ncp_update`).
+    for f in ["logs", "reboot", "token_rotate", "backup", "ncp_update"] {
         assert!(maint.contains(&f), "{f} in {maint:?}");
     }
-    for f in ["firmware", "ncp_update", "wifi", "mode"] {
+    for f in ["firmware", "wifi", "mode"] {
         assert!(!maint.contains(&f), "{f} in {maint:?}");
     }
     // The generated token went to stderr only, not into `hub/logs`.
@@ -189,14 +190,19 @@ fn serves_the_api_keeps_its_data_and_stops_on_sigterm() {
     let sys = call(&mut ws, 2, json!({"type": "hub/system"}));
     assert_eq!(sys["result"]["mode"], "linux", "{sys}");
     assert_eq!(sys["result"]["radio"]["backend"], "zrhp", "{sys}");
-    for (id, ty) in [
-        (3, "firmware/status"),
-        (4, "ncp/update/begin"),
-        (5, "storage/status"),
-    ] {
+    for (id, ty) in [(3, "firmware/status"), (5, "storage/status")] {
         let r = call(&mut ws, id, json!({"type": ty}));
         assert_eq!(r["error"]["code"], "unsupported", "{ty}: {r}");
     }
+    // The simulated NCP is no zigbee-rs NCP of a known board: no FW_*.
+    let r = call(&mut ws, 4, json!({"type": "ncp/update/status"}));
+    assert_eq!(r["result"]["zrhp"]["supported"], false, "{r}");
+    let r = call(
+        &mut ws,
+        7,
+        json!({"type": "ncp/update/begin", "size": 1000}),
+    );
+    assert_eq!(r["error"]["code"], "unsupported", "{r}");
     assert_eq!(
         call(&mut ws, 6, json!({"type": "ncp/status"}))["result"]["backend"],
         "zrhp"
