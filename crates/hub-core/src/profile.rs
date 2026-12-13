@@ -15,6 +15,7 @@
 //! | [`AVATTO_GW90`] (untested) | ESP32-D0WDR2-V3 | CC2652P (Z-Stack ZNP) | LAN8720 RMII Ethernet (PoE), Wi-Fi | UART0 (USB bridge) | 16 MB / none usable (its in-package 2 MB PSRAM's chip select is the radio's reset line; `zrh-gw90`) |
 //! | [`ZBBRIDGE_PR2`] | ESP32-S3 | ESP32-H2 | Wi-Fi | TinyUSB CDC (the USB-C port) | 16 MB / 8 MB octal (`zrh-pr2`) |
 //! | [`ZB_GW03`] (untested) | ESP32-D0WDQ6-V3 | EFR32MG21 (CoolKit SM-011, EmberZNet ≥ 7.4 NCP) | LAN8720 RMII Ethernet, Wi-Fi | UART0 (debug pads, no USB bridge) | 4 MB / none (lite edition's `zrh-gw03`) |
+//! | [`S3_MG21`] (bring-up, no image) | ESP32-S3 | EFR32MG21 (Ebyte E104, EZSP) | Wi-Fi | UART0 (CH340C) | 4 MB / 2 MB quad |
 //!
 //! Sources: [`board`](crate::board) for the Thread BR board (`firmware/hub`
 //! still uses those constants directly). SONOFF Dongle Max (Dongle-M): the
@@ -631,14 +632,14 @@ const MIB: u32 = 1024 * 1024;
 
 // The board constants (THREAD_BR, DONGLE_M, SLZB_06M, SLZB_06MG24,
 // SLZB_06P7, SLZB_06_CC2652P, HMG01_PLUS, ZBBRIDGE_PRO, AVATTO_GW90,
-// ZBBRIDGE_PR2, ZB_GW03), generated from the board
+// ZBBRIDGE_PR2, ZB_GW03, S3_MG21), generated from the board
 // registry: boards/boards/*.toml, `cargo run --bin boardc -- gen` (RFC 0001;
 // CI fails when the file is stale). Each board file carries the sources and
 // the reasons behind its pins.
 include!("generated/profiles.rs");
 
 /// All profiles.
-pub const ALL: [&BoardProfile; 11] = [
+pub const ALL: [&BoardProfile; 12] = [
     &THREAD_BR,
     &DONGLE_M,
     &SLZB_06M,
@@ -650,6 +651,7 @@ pub const ALL: [&BoardProfile; 11] = [
     &AVATTO_GW90,
     &ZBBRIDGE_PR2,
     &ZB_GW03,
+    &S3_MG21,
 ];
 
 /// Look a profile up by [`BoardProfile::id`].

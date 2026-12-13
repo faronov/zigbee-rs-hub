@@ -154,6 +154,36 @@ pub const HMG01_PLUS: BoardProfile = BoardProfile {
     untested: true,
 };
 
+/// Egony S3-MG21 coordinator (ESP32-S3FH4R2 Super Mini + EFR32MG21): `boards/boards/egony/s3-mg21.toml` (bring-up).
+pub const S3_MG21: BoardProfile = BoardProfile {
+    id: "s3-mg21",
+    name: "Egony S3-MG21 coordinator (ESP32-S3FH4R2 Super Mini + EFR32MG21)",
+    host: HostChip::Esp32S3,
+    ncp: NcpChip::Efr32Mg21,
+    uart: NcpUart {
+        port: 1,
+        tx: 1,
+        rx: 2,
+        rts: Some(4),
+        cts: Some(5),
+        line: LineSpec { baud: 115200, flow: true },
+        fallback: None,
+        boost: None,
+        protocol: Protocol::Ezsp,
+        other: None,
+    },
+    control: NcpControl { reset: Some(Output::low(6)), reset_ms: 100, loader: NcpLoader::GeckoUart { boot: Output::low(7), baud: 115200, setup_ms: 100, release_ms: 500, sealed: false } },
+    ethernet: Ethernet::None,
+    led: Led::None,
+    button: Some(Input { gpio: 0, active_low: true, pull_up: true }),
+    console: Console::Uart0,
+    memory: Memory { flash: 4 * MIB, psram: 2 * MIB, psram_pins: None, layout: FlashLayout::Safeboot4 },
+    pta: Pta::NONE,
+    uart_mux: None,
+    buzzer: None,
+    untested: false,
+};
+
 /// SMLIGHT SLZB-06: `boards/boards/smlight/slzb-06-cc2652p.toml` (untested).
 pub const SLZB_06_CC2652P: BoardProfile = BoardProfile {
     id: "slzb-06-cc2652p",
