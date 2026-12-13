@@ -1756,6 +1756,28 @@ fn a_kept_tx_power_is_applied_from_the_first_session() {
     rig.finish();
 }
 
+/// `setManufacturerCode` in both layouts (no status up to EZSP 13,
+/// `sl_status_t` from 14): the node descriptor's code until the NCP's next
+/// reset, which gives the image's back (the hub sets it again).
+#[test]
+fn the_manufacturer_code_is_set_until_the_next_reset() {
+    for v in [13, 18] {
+        let mut rig = Rig::new(sim(v));
+        rig.next_up();
+        assert!(rig.coord().status().caps.unwrap().manufacturer_code);
+        let id = rig.submit(Request::ManufacturerCode { code: 0x115F });
+        assert_eq!(rig.outcome(id), Terminal::Done(Reply::None), "EZSP {v}");
+        assert_eq!(rig.sim.ncp(|n| n.manufacturer_code()), 0x115F);
+        rig.sim.ncp(|n| n.spontaneous_reset(ResetCode::WATCHDOG));
+        rig.next_up();
+        assert_eq!(
+            rig.sim.ncp(|n| n.manufacturer_code()),
+            crate::sim::SIM_IMAGE_MANUFACTURER_CODE
+        );
+        rig.finish();
+    }
+}
+
 /// The multicast table and the endpoints are RAM on the NCP: written again
 /// in the next session; so is the operator's TX power.
 #[test]

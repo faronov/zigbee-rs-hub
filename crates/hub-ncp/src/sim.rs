@@ -242,6 +242,10 @@ pub struct SimState {
     /// `NWK_PERMIT_JOIN` flags bit 1; `false`: an NCP before them, which
     /// answers the command `UNSUPPORTED_COMMAND` and ignores the flag.
     pub install_codes: bool,
+    /// The manufacturer code of the node descriptor (`NWK_SET_MANUFACTURER_CODE`;
+    /// the image's `0x0000` again at a reboot); `None`: an NCP before it,
+    /// which answers the command `UNSUPPORTED_COMMAND`.
+    pub manufacturer_code: Option<u16>,
     /// The trust center's install-key table (RAM: a reboot,
     /// `NWK_LEAVE_RESET`, `NWK_FORM` and a restore drop it).
     pub install_keys: Vec<SimInstallKey>,
@@ -508,6 +512,7 @@ impl SimNcp {
             route_records: false,
             concentrator_mode: 2,
             install_codes: true,
+            manufacturer_code: Some(0x0000),
             install_keys: Vec::new(),
             codes_only: false,
             install_key_refusals: 0,
@@ -698,6 +703,9 @@ impl SimNcp {
         }
         s.endpoints.clear();
         s.drop_install_keys();
+        if s.manufacturer_code.is_some() {
+            s.manufacturer_code = Some(0x0000);
+        }
         s.staging = None;
         s.line.ncp.store(SIM_UART_BAUD, Ordering::SeqCst);
         s.nwk_limit += STRIDE;
@@ -1408,6 +1416,17 @@ impl SimNcp {
             ids::NWK_GROUP_MEMBERSHIP | ids::NWK_REMOVE_DEVICE | ids::GP_SINK_CONFIG | ids::GP_SINK_COMMISSIONING | ids::GP_SINK_REMOVE => {
                 s.log.push((m.header.msg_id, m.payload.to_vec()));
                 status(Status::Success)
+            }
+            ids::NWK_SET_MANUFACTURER_CODE => {
+                s.log.push((m.header.msg_id, m.payload.to_vec()));
+                match (s.manufacturer_code, m.payload.get(..2)) {
+                    (None, _) => status(Status::UnsupportedCommand),
+                    (Some(_), Some(b)) => {
+                        s.manufacturer_code = Some(u16::from_le_bytes([b[0], b[1]]));
+                        status(Status::Success)
+                    }
+                    (Some(_), None) => status(Status::InvalidParameter),
+                }
             }
             // As the zigbee-rs NCP: the Trust Center record and key go; a
             // child (an entry with a capability) stays in the table, as do

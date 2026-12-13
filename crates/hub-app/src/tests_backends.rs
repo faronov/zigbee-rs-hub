@@ -88,6 +88,15 @@ trait SimLink: Send + Sync {
     fn install_keys(&self) -> Vec<(u64, [u8; 16])> {
         Vec::new()
     }
+    /// The manufacturer code the NCP answers a `Node_Desc_req` with;
+    /// `None` where the hub cannot set it (ZNP).
+    fn manufacturer_code(&self) -> Option<u16> {
+        None
+    }
+    /// The NCP resets (its RAM state goes).
+    fn reset_ncp(&self) {
+        unimplemented!("NCP reset on this backend")
+    }
 }
 
 struct Zrhp {
@@ -179,6 +188,12 @@ impl SimLink for Zrhp {
     }
     fn route(&self, src: u16, ieee: u64, relays: &[u16]) {
         self.sim.route(src, ieee, relays);
+    }
+    fn manufacturer_code(&self) -> Option<u16> {
+        self.sim.with(|s| s.manufacturer_code)
+    }
+    fn reset_ncp(&self) {
+        self.sim.reboot();
     }
     fn poll(&self, nwk: u16, ieee: u64) {
         use zigbee_zrhp::msg::network::{AckFramePending, EvtChildPoll};
@@ -290,6 +305,12 @@ impl SimLink for Ezsp {
     }
     fn poll(&self, nwk: u16, _ieee: u64) {
         self.sim.ncp(|n| n.child_poll(nwk));
+    }
+    fn manufacturer_code(&self) -> Option<u16> {
+        Some(self.sim.ncp(|n| n.manufacturer_code()))
+    }
+    fn reset_ncp(&self) {
+        self.sim.ncp(|n| n.spontaneous_reset(hub_ezsp::ResetCode::WATCHDOG));
     }
 }
 
@@ -4040,4 +4061,104 @@ fn link_health_on_every_backend() {
         assert_eq!(bad["error"]["code"], "not_found");
         rig.finish();
     }
+}
+
+const AQARA: u64 = 0x54EF_4410_0000_0001;
+const AQARA_NWK: u16 = 0x5A0B;
+
+fn aqara_plug() -> SimDevice {
+    SimDevice::new(AQARA, AQARA_NWK, LogicalType::Router, true, 0x115F)
+        .endpoint(1, 0x0104, 0x0051, &[0x0000, 0x0003, 0x0006], &[])
+        .basic("LUMI", "lumi.plug.maeu01", 1)
+}
+
+fn mfr_code(app: &App, sid: u64, rx: &Receiver<String>) -> J {
+    ok(&call(app, sid, rx, 70, json!({"type": "network/manufacturer_code"}))).clone()
+}
+
+fn set_mfr_mode(app: &App, sid: u64, rx: &Receiver<String>, mode: &str) -> J {
+    ok(&call(app, sid, rx, 71, json!({"type": "network/manufacturer_code/set", "mode": mode}))).clone()
+}
+
+/// LUMI joins (`docs/coordinator-boundary.md` §2.8): the coordinator
+/// answers its normal code from the start, `0x115F` from a LUMI device's
+/// join through its interview; `always` keeps `0x115F` across an NCP
+/// reset, `off` gives the normal code back, and the mode is kept. ZNP
+/// cannot set it and says so.
+#[test]
+fn a_lumi_join_holds_the_coordinator_manufacturer_code() {
+    for &kind in ALL {
+        let mut rig = Rig::new(kind, true);
+        rig.devices(vec![aqara_plug()], Arc::new(Mutex::new(Vec::new())));
+        let (sid, rx) = session(&rig.app);
+        let get = || call(&rig.app, sid, &rx, 72, json!({"type": "devices/get", "device": "zb:54ef441000000001"}))["result"].clone();
+        ok(&call(&rig.app, sid, &rx, 2, json!({"type": "network/permit_join", "duration_s": 60})));
+        if rig.link.manufacturer_code().is_none() {
+            wait(&format!("{kind:?}: unsupported"), || mfr_code(&rig.app, sid, &rx)["supported"] == false);
+            rig.link.join(AQARA, AQARA_NWK);
+            wait(&format!("{kind:?}: interviewed all the same"), || get()["interview"] == "complete");
+            assert_eq!(mfr_code(&rig.app, sid, &rx)["code"], J::Null);
+            rig.finish();
+            continue;
+        }
+        let normal = if kind == Kind::Ezsp { 0x1049 } else { 0x0000 };
+        let hex = |c: u16| json!(format!("0x{c:04X}"));
+        wait(&format!("{kind:?}: the normal code at the start"), || {
+            rig.link.manufacturer_code() == Some(normal) && mfr_code(&rig.app, sid, &rx)["code"] == hex(normal)
+        });
+        rig.link.join(AQARA, AQARA_NWK);
+        wait(&format!("{kind:?}: 0x115F for the LUMI join"), || rig.link.manufacturer_code() == Some(0x115F));
+        wait(&format!("{kind:?}: interviewed"), || get()["interview"] == "complete");
+        wait(&format!("{kind:?}: the hold waits for the margin"), || {
+            mfr_code(&rig.app, sid, &rx)["held_by"][0]["interviewed"] == true
+        });
+        let m = mfr_code(&rig.app, sid, &rx);
+        assert_eq!((&m["code"], &m["normal"], &m["mode"]), (&hex(0x115F), &hex(normal), &json!("lumi_join")), "{kind:?}: {m}");
+        assert_eq!(m["held_by"][0]["device"], "zb:54ef441000000001");
+        assert!(m["held_by"][0]["remaining_s"].as_u64().unwrap() <= 30, "{m}");
+        let sys = ok(&call(&rig.app, sid, &rx, 73, json!({"type": "hub/system"}))).clone();
+        assert_eq!(sys["app"]["manufacturer_code"]["code"], hex(0x115F), "{kind:?}");
+        let info = ok(&call(&rig.app, sid, &rx, 74, json!({"type": "hub/info"}))).clone();
+        assert!(info["maintenance"].as_array().unwrap().contains(&json!("manufacturer_code")), "{kind:?}");
+
+        // Always: set again in the NCP's next session.
+        set_mfr_mode(&rig.app, sid, &rx, "always");
+        let switches = mfr_code(&rig.app, sid, &rx)["switches"].as_u64().unwrap();
+        rig.link.reset_ncp();
+        wait(&format!("{kind:?}: 0x115F again after the NCP reset"), || {
+            mfr_code(&rig.app, sid, &rx)["switches"].as_u64().unwrap() > switches && rig.link.manufacturer_code() == Some(0x115F)
+        });
+        // Off: the normal code, kept in the store.
+        let m = set_mfr_mode(&rig.app, sid, &rx, "off");
+        assert_eq!(m["held_by"], json!([]));
+        wait(&format!("{kind:?}: the normal code again"), || rig.link.manufacturer_code() == Some(normal));
+        assert_eq!(kv::get(&*rig.kv, crate::mfrcode::KEY).as_deref(), Some(br#"{"mode":"off"}"#.as_slice()));
+        let e = call(&rig.app, sid, &rx, 75, json!({"type": "network/manufacturer_code/set", "mode": "lumi"}));
+        assert_eq!(e["error"]["code"], "invalid_value");
+        rig.finish();
+    }
+}
+
+/// A hub restart while a LUMI device held `0x115F` (the zigbee-rs NCP keeps
+/// it, ZRHP resumes its session): the normal code again. An older NCP
+/// refuses the request: reported unsupported.
+#[test]
+fn zrhp_a_hub_restart_restores_the_normal_code_and_an_older_ncp_says_unsupported() {
+    let rig = Rig::new(Kind::Zrhp, true);
+    let (sid, rx) = session(&rig.app);
+    ok(&call(&rig.app, sid, &rx, 2, json!({"type": "network/permit_join", "duration_s": 60})));
+    rig.link.join(AQARA, AQARA_NWK);
+    wait("0x115F", || rig.link.manufacturer_code() == Some(0x115F));
+    let rig = rig.restart_zrhp();
+    wait("the normal code after the restart", || rig.link.manufacturer_code() == Some(0x0000));
+    rig.finish();
+
+    let rig = Rig::zrhp_prepared(Store::volatile(), true, |s| s.with(|s| s.manufacturer_code = None));
+    let (sid, rx) = session(&rig.app);
+    wait("an older NCP", || mfr_code(&rig.app, sid, &rx)["supported"] == false);
+    let m = mfr_code(&rig.app, sid, &rx);
+    assert!(m["last_error"].as_str().unwrap().starts_with("unsupported by the NCP"), "{m}");
+    let info = ok(&call(&rig.app, sid, &rx, 3, json!({"type": "hub/info"}))).clone();
+    assert!(info["maintenance"].as_array().unwrap().contains(&json!("manufacturer_code")), "the capability is the backend's");
+    rig.finish();
 }

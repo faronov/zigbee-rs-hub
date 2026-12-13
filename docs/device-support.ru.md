@@ -1,5 +1,5 @@
 [English](device-support.md) | **Русский**
-<!-- source: device-support.md sha256:2cbb12bb6b06 -->
+<!-- source: device-support.md sha256:1d1a43c8da4f -->
 
 > **Сокращённый перевод; полный текст — в английской версии.** Исходный
 > документ — спецификация на ~370 КБ. Здесь сохранены все разделы,
@@ -725,7 +725,10 @@ commit|abort|config|mode/get|mode/set|missing|update|keys`.
 `paths`, `health`, `devices/health`, `network/health/set`, `jobs`,
 `job/result`, `job/cancel`, `backup`, `backup/last`, `backup/replaced`,
 `restore`, `import/preview`, `import`, `reset`, `adopt`,
-`registry/adopt`, `registry/clear`, `install_code/add|remove|list`;
+`registry/adopt`, `registry/clear`, `install_code/add|remove|list`,
+`manufacturer_code` и `manufacturer_code/set` (код производителя
+координатора при подключении устройств LUMI: режимы `lumi_join` по
+умолчанию, `always`, `off`; [coordinator-boundary.md §2.8](coordinator-boundary.ru.md#28-код-производителя-координатора-при-подключении-устройств-lumi));
 `hub/system`, `hub/logs`, `hub/crash*`, `hub/time*`, `hub/developer/set`,
 `hub/wifi/set`, `hub/token/rotate`, `hub/link/start` (кнопка привязки,
 API 1.12), `hub/reboot`, `hub/identify`, `hub/mode/set`, `hub/radio*`.

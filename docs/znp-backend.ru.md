@@ -1,5 +1,5 @@
 [English](znp-backend.md) | **Русский**
-<!-- source: znp-backend.md sha256:ec9700b18e08 -->
+<!-- source: znp-backend.md sha256:011604c42d9e -->
 
 # Бэкенд координатора ZNP
 
@@ -258,6 +258,7 @@ UART занят программой обновления NCP). Его keepalive
 | удаление устройства | адрес забывается; `ZDO_EXT_SEC_APS_REMOVE_REQ` через родителя, если родитель — роутер, `ZDO_REMOVE_LINK_KEY`; Mgmt_Leave_req движок отправляет сам | |
 | перечень устройств | менеджер адресов (расширенный NV `ADDRMGR`, одно чтение на запись: 285 записей в сборках Koenkk) | |
 | Green Power | отказ (`CoordError::Unsupported`) | |
+| код производителя координатора ([coordinator-boundary.md §2.8](coordinator-boundary.ru.md#28-код-производителя-координатора-при-подключении-устройств-lumi)) | отказ (`CoordError::Unsupported`): node descriptor Z-Stack вкомпилирован (`ZDConfig.c`), ни команда MT, ни элемент NV его не задают. Прошивка координатора Koenkk сама отвечает устройствам LUMI `0x115F` | `manufacturer_code` false |
 
 В полёте: не более 16 unicast ждут своего `AF_DATA_CONFIRM`
 (`ZnpOptions::max_in_flight`, значение zigpy-znp для выровненных сборок),
@@ -347,6 +348,7 @@ Z-Stack сообщает каждый ответ ZDO дважды: `ZDP_Incoming
 | фрагментация | нет |
 | членство в группах | да; размер таблицы неизвестен (`APS_MAX_GROUPS` не сообщается): `tables.multicast` отсутствует |
 | Green Power | нет (`gp` пуст) |
+| код производителя | нет (`manufacturer_code` false) |
 | сосуществование (PTA) | нет |
 | радио | сканирование энергии, смена канала, мощность передатчика (диапазон неизвестен); без активного сканирования |
 | бэкап | экспорт (с ключами), восстановление |

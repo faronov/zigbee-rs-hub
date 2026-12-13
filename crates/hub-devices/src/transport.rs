@@ -181,7 +181,9 @@ impl ZigbeeTransport for MockTransport {
             Request::PermitJoin {
                 duration_s, target, ..
             } => Sent::PermitJoin(*duration_s, *target),
-            Request::DeviceInventory => return Err(CoordError::Unsupported),
+            Request::DeviceInventory | Request::ManufacturerCode { .. } => {
+                return Err(CoordError::Unsupported);
+            }
         });
         if self.manual {
             self.open.push((id, req));

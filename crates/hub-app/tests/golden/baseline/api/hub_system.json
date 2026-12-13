@@ -21,6 +21,17 @@
       "<volatile>",
       0
     ],
+    "manufacturer_code": {
+      "code": "0x0000",
+      "desired": "0x0000",
+      "held_by": [],
+      "last_error": null,
+      "lumi": "0x115F",
+      "mode": "lumi_join",
+      "normal": "0x0000",
+      "supported": true,
+      "switches": 1
+    },
     "registry_errors": 0,
     "registry_pending": 0,
     "registry_unreadable": 0,

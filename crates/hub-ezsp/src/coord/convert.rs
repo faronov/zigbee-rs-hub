@@ -283,6 +283,8 @@ pub fn capabilities(config: &BTreeMap<u8, u16>, max_payload: Option<u8>) -> Capa
             only_policy: true,
         },
         route_records: true,
+        // `setManufacturerCode`: the node descriptor EmberZNet answers with.
+        manufacturer_code: true,
     }
 }
 
