@@ -91,14 +91,16 @@ pub const MODULE_BUDGETS: [(&str, usize); 12] = [
 /// largest variant, 60 631 B, went to 62 074 B with the updates through the
 /// S3's updater (+1 443 B), to restore it again; from 68 KiB, where the
 /// largest variant, 68 676 B, went to 69 973 B with the TI radio's
-/// streamed update in the gateway's, +1 297 B).
-pub const TOTAL_BUDGET: usize = 72 * 1024;
+/// streamed update in the gateway's, +1 297 B; from 72 KiB, where the
+/// largest variant went to 74 127 B with the join workarounds' card (module
+/// `mfr`, about +1.1 KB), to restore the headroom).
+pub const TOTAL_BUDGET: usize = 76 * 1024;
 
 /// [`TOTAL_BUDGET`] of the developer edition ("devtools": feature `dev`,
 /// the `tbr-hub-<ver>-8mb-devtools` and Dongle-M devtools images), with
 /// room for its developer tools (raised from 64 and 68 KiB, lowered from
-/// 76 KiB, with [`TOTAL_BUDGET`]).
-pub const DEV_TOTAL_BUDGET: usize = 74 * 1024;
+/// 76 KiB, raised from 74 KiB, with [`TOTAL_BUDGET`]).
+pub const DEV_TOTAL_BUDGET: usize = 78 * 1024;
 
 /// Strong ETag of [`INDEX_HTML_GZ`], with its quotes.
 pub const ETAG: &str = include_str!(concat!(env!("OUT_DIR"), "/etag"));

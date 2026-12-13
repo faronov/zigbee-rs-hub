@@ -1,5 +1,5 @@
 <dl class="kv" id="mfk"></dl>
-<p class="mut">Some devices read the coordinator's manufacturer code while they join and leave again unless it names their vendor (Aqara/Xiaomi: 0x115F). The hub answers the joiner's code by its IEEE prefix (built-in, catalog and your rules; the longest prefix wins) until its interview ends.</p>
+<p class="mut">Devices that check the coordinator's manufacturer code while they join (Aqara: 0x115F) get it by their IEEE prefix; the longest prefix wins.</p>
 <div class="row"><label><input type="checkbox" id="mfe"> Join workarounds</label><label>Always use <input id="mff" placeholder="no (e.g. 0x115F)" size="10"></label><button id="mfs">Save</button></div>
 <table><thead><tr><th>IEEE prefix</th><th>Code</th><th>From</th><th></th></tr></thead><tbody id="mfl"></tbody></table>
 <div class="row"><input id="mfm" placeholder="54:ef:44 or an address" size="20"><input id="mfc" placeholder="0x115F" size="7"><label><input type="checkbox" id="mfo" checked> on</label><button class="p" id="mfa">Add / change</button></div>
