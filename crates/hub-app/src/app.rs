@@ -792,7 +792,7 @@ struct Runner {
     /// When joining last closed (or expired).
     permit_closed_at: Option<Millis>,
     /// The coordinator's manufacturer code while LUMI devices join.
-    mfr: crate::mfrcode::MfrCode,
+    mfr: Box<crate::mfrcode::MfrCode>,
     /// Maintenance requests and their jobs.
     admin: Admin,
     /// Network administration for the maintenance jobs.

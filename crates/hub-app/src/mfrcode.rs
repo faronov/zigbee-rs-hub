@@ -26,16 +26,17 @@
 
 use hub_coord::{BackendKind, Capabilities, CoordError, RequestId, Terminal};
 use hub_devices::device::Millis;
-use serde_json::{Value as J, json};
+use serde_json::Value as J;
+
+use crate::jw::Jw;
 pub use zdef::joinrule::IeeePrefix;
 use zdef::joinrule::JoinRule;
 
 /// LUMI United Technology's manufacturer code.
 pub const LUMI: u16 = 0x115F;
 
-/// Host store key of the operator's settings, hub-scoped:
-/// `{"enabled": bool, "fixed": code | null, "rules": [{"match", "code",
-/// "enabled"}]}`.
+/// Host store key of the operator's settings ([`Settings::record`]),
+/// hub-scoped.
 pub const KEY: &str = "cfg/mfr_code";
 
 /// The operator's rules at most (a few hundred bytes in the store).
@@ -61,7 +62,7 @@ pub enum Source {
     Builtin,
     /// The installed catalog's record.
     Catalog,
-    /// The operator's (`network/manufacturer_code/rule/set`).
+    /// The operator's (`network/manufacturer_code/set` `rules`).
     User,
     /// The joiner's resolved definition (`x-join-mfr-code`).
     Definition,
@@ -93,13 +94,18 @@ pub struct Rule {
 }
 
 impl Rule {
-    fn json(&self) -> J {
-        json!({"match": self.prefix.text(), "code": hex(self.code), "enabled": self.enabled, "source": self.source.as_str()})
+    fn write(&self, w: &mut Jw) {
+        w.obj().key("match").str(&self.prefix.text()).key("code").str(&hex(self.code));
+        w.key("enabled").num(self.enabled).key("source").str(self.source.as_str()).end_obj();
     }
 }
 
 fn hex(c: u16) -> String {
-    format!("0x{c:04X}")
+    let mut s = String::from("0x");
+    for i in (0..4).rev() {
+        s.push(char::from(b"0123456789ABCDEF"[usize::from(c >> (i * 4)) & 15]));
+    }
+    s
 }
 
 /// The built-in rules: zigbee-herdsman's
@@ -172,38 +178,41 @@ impl Default for Settings {
 
 impl Settings {
     /// The stored record (defaults where unreadable; at most
-    /// [`MAX_USER_RULES`] rules).
+    /// [`MAX_USER_RULES`] rules): `[1, enabled, fixed?, fixed (u16 LE),
+    /// n, n × {prefix length, prefix (8 bytes, big-endian), code (u16 LE),
+    /// enabled}]`.
+    #[inline(never)]
     pub fn from_record(v: &[u8]) -> Settings {
-        let Ok(v) = serde_json::from_slice::<J>(v) else { return Settings::default() };
-        let rules = v["rules"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|r| {
-                Some(Rule {
-                    prefix: IeeePrefix::parse(r["match"].as_str()?)?,
-                    code: parse_code(&r["code"])?,
-                    enabled: r["enabled"].as_bool().unwrap_or(true),
+        let mut s = Settings::default();
+        let Some(&[1, enabled, has_fixed, lo, hi, n]) = v.get(..6) else { return s };
+        s.enabled = enabled != 0;
+        s.fixed = (has_fixed != 0).then_some(u16::from_le_bytes([lo, hi]));
+        for r in v[6..].chunks_exact(12).take(usize::from(n).min(MAX_USER_RULES)) {
+            let len = r[0];
+            let value = u64::from_be_bytes(r[1..9].try_into().unwrap_or_default());
+            if (3..=8).contains(&len) {
+                s.rules.push(Rule {
+                    prefix: IeeePrefix { value, len },
+                    code: u16::from_le_bytes([r[9], r[10]]),
+                    enabled: r[11] != 0,
                     source: Source::User,
-                })
-            })
-            .take(MAX_USER_RULES)
-            .collect();
-        Settings {
-            enabled: v["enabled"].as_bool().unwrap_or(true),
-            fixed: parse_code(&v["fixed"]),
-            rules,
+                });
+            }
         }
+        s
     }
 
-    /// The record.
-    pub fn record(&self) -> String {
-        let rules: Vec<J> = self
-            .rules
-            .iter()
-            .map(|r| json!({"match": r.prefix.text(), "code": r.code, "enabled": r.enabled}))
-            .collect();
-        json!({"enabled": self.enabled, "fixed": self.fixed, "rules": rules}).to_string()
+    /// The record ([`Self::from_record`]).
+    pub fn record(&self) -> Vec<u8> {
+        let f = self.fixed.unwrap_or(0).to_le_bytes();
+        let mut v = vec![1, self.enabled.into(), self.fixed.is_some().into(), f[0], f[1], self.rules.len() as u8];
+        for r in &self.rules {
+            v.push(r.prefix.len);
+            v.extend_from_slice(&r.prefix.value.to_be_bytes());
+            v.extend_from_slice(&r.code.to_le_bytes());
+            v.push(r.enabled.into());
+        }
+        v
     }
 }
 
@@ -249,20 +258,33 @@ pub enum Reason {
 }
 
 impl Reason {
-    fn json(&self) -> J {
-        let (name, dev, rule) = match self {
-            Reason::Disabled => ("disabled", None, None),
-            Reason::Fixed => ("fixed", None, None),
-            Reason::Join(d, r) => ("join", Some(*d), Some(r)),
-            Reason::JoinUnmatched(d) => ("join_unmatched", Some(*d), None),
-            Reason::Interview(d, r) => ("interview", Some(*d), Some(r)),
-            Reason::Default => ("default", None, None),
+    /// The API's name.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Reason::Disabled => "disabled",
+            Reason::Fixed => "fixed",
+            Reason::Join(..) => "join",
+            Reason::JoinUnmatched(_) => "join_unmatched",
+            Reason::Interview(..) => "interview",
+            Reason::Default => "default",
+        }
+    }
+
+    fn write(&self, w: &mut Jw) {
+        let (dev, rule) = match self {
+            Reason::Join(d, r) | Reason::Interview(d, r) => (Some(*d), Some(r)),
+            Reason::JoinUnmatched(d) => (Some(*d), None),
+            _ => (None, None),
         };
-        json!({
-            "reason": name,
-            "device": dev.map(hub_devices::hub::zigbee_id),
-            "rule": rule.map(Rule::json),
-        })
+        w.obj().key("reason").str(self.name());
+        w.opt_str("device", dev.map(hub_devices::hub::zigbee_id).as_deref()).key("rule");
+        match rule {
+            Some(r) => r.write(w),
+            None => {
+                w.null();
+            }
+        }
+        w.end_obj();
     }
 }
 
@@ -311,35 +333,14 @@ impl MfrCode {
         self.retry_at = 0;
     }
 
-    /// Adds or replaces the operator's rule of `prefix`.
-    pub fn set_rule(&mut self, prefix: IeeePrefix, code: u16, enabled: bool) -> Result<(), String> {
-        let mut s = self.settings.clone();
-        let r = Rule {
-            prefix,
-            code,
-            enabled,
-            source: Source::User,
-        };
-        match s.rules.iter().position(|x| x.prefix == prefix) {
-            Some(i) => s.rules[i] = r,
-            None if s.rules.len() >= MAX_USER_RULES => {
-                return Err(format!("at most {MAX_USER_RULES} rules: remove one first"));
-            }
-            None => s.rules.push(r),
-        }
+    /// `enabled`, `fixed` (`Some(None)`: none) and the operator's rules
+    /// (replacing them), where given.
+    pub fn configure(&mut self, enabled: Option<bool>, fixed: Option<Option<u16>>, rules: Option<Vec<Rule>>) {
+        let mut s = std::mem::take(&mut self.settings);
+        s.enabled = enabled.unwrap_or(s.enabled);
+        s.fixed = fixed.unwrap_or(s.fixed);
+        s.rules = rules.unwrap_or(s.rules);
         self.set_settings(s);
-        Ok(())
-    }
-
-    /// Removes the operator's rule of `prefix` (a lower source's applies
-    /// again); `false` when there is none.
-    pub fn remove_rule(&mut self, prefix: IeeePrefix) -> bool {
-        let mut s = self.settings.clone();
-        let n = s.rules.len();
-        s.rules.retain(|r| r.prefix != prefix);
-        let removed = s.rules.len() != n;
-        self.set_settings(s);
-        removed
     }
 
     /// The installed catalog's rules (at most [`MAX_CATALOG_RULES`]);
@@ -384,6 +385,7 @@ impl MfrCode {
     /// The rule for a joiner: its longest prefix's (a disabled one: none),
     /// else `definition`'s code (its resolved definition's
     /// `x-join-mfr-code`).
+    #[inline(never)]
     pub fn rule_for(&self, ieee: u64, definition: Option<u16>) -> Option<Rule> {
         match lookup(&self.merged(), ieee) {
             Some(r) => r.enabled.then_some(*r),
@@ -429,6 +431,7 @@ impl MfrCode {
     /// The backend's session now (`epoch`, `caps` of
     /// [`hub_coord::CoordStatus`]): a new one has the image's code again,
     /// set again.
+    #[inline(never)]
     pub fn session(&mut self, epoch: Option<u32>, caps: Option<&Capabilities>) {
         let Some(caps) = caps else { return };
         if epoch.is_none() || epoch == self.epoch {
@@ -454,6 +457,7 @@ impl MfrCode {
     /// joining is open). `definition`: its resolved definition's
     /// `x-join-mfr-code`. Its rule, if it has one: the device holds the
     /// code while it is interviewed.
+    #[inline(never)]
     pub fn joined(&mut self, ieee: u64, definition: Option<u16>, open: bool, now: Millis) -> Option<Rule> {
         if !self.settings.enabled {
             return None;
@@ -513,6 +517,7 @@ impl MfrCode {
 
     /// The code to send now, if the NCP's differs from the wanted one and
     /// nothing is in flight; `ready`: the session takes requests.
+    #[inline(never)]
     pub fn next(&self, ready: bool, now: Millis) -> Option<u16> {
         if !ready || self.supported == Some(false) || self.inflight.is_some() || now < self.retry_at {
             return None;
@@ -531,6 +536,7 @@ impl MfrCode {
     }
 
     /// The terminal of the request in flight; `None`: not its request.
+    #[inline(never)]
     pub fn outcome(&mut self, id: RequestId, t: &Terminal, now: Millis) -> Option<Applied> {
         let (_, code) = self.inflight.filter(|(i, _)| *i == id)?;
         self.inflight = None;
@@ -561,30 +567,40 @@ impl MfrCode {
     }
 
     /// `network/manufacturer_code` (also `hub/system`
-    /// `app.manufacturer_code`).
+    /// `app.manufacturer_code`), into `w`.
+    pub fn write(&self, w: &mut Jw, now: Millis) {
+        let h = |c: Option<u16>| c.map(hex);
+        w.obj().key("enabled").num(self.settings.enabled);
+        w.opt_str("fixed", h(self.settings.fixed).as_deref());
+        w.key("supported");
+        match self.supported {
+            Some(b) => w.num(b),
+            None => w.null(),
+        };
+        w.opt_str("code", h(self.applied).as_deref());
+        w.opt_str("desired", h(self.desired()).as_deref());
+        w.opt_str("normal", h(self.backend.map(normal_code)).as_deref());
+        w.key("active");
+        self.reason().write(w);
+        w.key("held_by").arr();
+        for x in &self.holds {
+            w.obj().key("device").str(&hub_devices::hub::zigbee_id(x.ieee)).key("code").str(&hex(x.rule.code));
+            w.key("source").str(x.rule.source.as_str()).key("interviewed").num(x.interviewed);
+            w.key("remaining_s").num(x.until.saturating_sub(now).div_ceil(1000)).end_obj();
+        }
+        w.end_arr().key("rules").arr();
+        for r in self.merged().iter() {
+            r.write(w);
+        }
+        w.end_arr().key("switches").num(self.switches);
+        w.opt_str("last_error", self.last_error.as_deref()).end_obj();
+    }
+
+    /// [`Self::write`] as a JSON value (`hub/system`, tests).
     pub fn json(&self, now: Millis) -> J {
-        let user = self.settings.rules.len();
-        json!({
-            "enabled": self.settings.enabled,
-            "fixed": self.settings.fixed.map(hex),
-            "supported": self.supported,
-            "code": self.applied.map(hex),
-            "desired": self.desired().map(hex),
-            "normal": self.backend.map(|b| hex(normal_code(b))),
-            "active": self.reason().json(),
-            "held_by": self.holds.iter().map(|h| json!({
-                "device": hub_devices::hub::zigbee_id(h.ieee),
-                "code": hex(h.rule.code),
-                "source": h.rule.source.as_str(),
-                "interviewed": h.interviewed,
-                "remaining_s": h.until.saturating_sub(now).div_ceil(1000),
-            })).collect::<Vec<_>>(),
-            "rules": self.merged().iter().map(Rule::json).collect::<Vec<_>>(),
-            "user_rules": user,
-            "max_user_rules": MAX_USER_RULES,
-            "switches": self.switches,
-            "last_error": self.last_error,
-        })
+        let Ok(mut w) = Jw::value(1024) else { return J::Null };
+        self.write(&mut w, now);
+        w.finish_value().ok().and_then(|t| serde_json::from_slice(t.as_bytes()).ok()).unwrap_or(J::Null)
     }
 }
 
@@ -603,6 +619,7 @@ pub fn normal_code(backend: BackendKind) -> u16 {
 mod tests {
     use super::*;
     use hub_coord::{OwnershipModel, Reply};
+    use serde_json::json;
 
     const AQARA: u64 = 0x54EF_4410_0000_0001;
     const XIAOMI: u64 = 0x04CF_8C00_0000_0001;
@@ -670,40 +687,37 @@ mod tests {
         assert_eq!(m.rule_for(XIAOMI, None).map(|r| (r.code, r.source)), Some((0x1234, Source::Catalog)));
         assert_eq!(m.rule_for(OTHER, None).map(|r| r.code), Some(0x1141));
         // The operator disables the catalog's, and one Aqara device only.
-        m.set_rule(p("a4:c1:38"), 0x1141, false).unwrap();
-        m.set_rule(IeeePrefix::address(AQARA), LUMI, false).unwrap();
+        let user = |pr: IeeePrefix, code, enabled| Rule { prefix: pr, code, enabled, source: Source::User };
+        m.configure(None, None, Some(vec![user(p("a4:c1:38"), 0x1141, false), user(IeeePrefix::address(AQARA), LUMI, false)]));
         assert_eq!(m.rule_for(OTHER, Some(0x1141)), None, "disabled: no code, not the definition's");
         assert_eq!(m.rule_for(AQARA, None), None, "the longer prefix");
         assert_eq!(m.rule_for(0x54EF_4410_0000_0002, None).map(|r| r.source), Some(Source::Builtin));
         // Removing it gives the catalog's back.
-        assert!(m.remove_rule(p("a4:c1:38")));
-        assert!(!m.remove_rule(p("a4:c1:38")));
+        m.configure(None, None, Some(vec![user(IeeePrefix::address(AQARA), LUMI, false)]));
         assert_eq!(m.rule_for(OTHER, None).map(|r| r.source), Some(Source::Catalog));
         // A definition's code where nothing matches.
         let r = m.rule_for(0x0017_8801_0000_0001, Some(0x100B)).unwrap();
         assert_eq!((r.code, r.source, r.prefix.len), (0x100B, Source::Definition, 8));
         let j = m.json(0);
         assert_eq!(j["rules"].as_array().unwrap().len(), 5, "{j}");
-        assert_eq!(j["user_rules"], 1);
     }
 
-    /// At most [`MAX_USER_RULES`]; a stored record round-trips.
+    /// A stored record round-trips (at most [`MAX_USER_RULES`] rules).
     #[test]
-    fn user_rules_are_bounded_and_stored() {
-        let mut m = MfrCode::default();
-        for i in 0..MAX_USER_RULES as u64 {
-            m.set_rule(IeeePrefix::address(0x0011_2233_4455_0000 + i), 0x1000, true).unwrap();
-        }
-        assert!(m.set_rule(p("11:22:33"), 1, true).is_err());
-        m.set_rule(IeeePrefix::address(0x0011_2233_4455_0000), 0x2000, false).unwrap();
-        let s = Settings { fixed: Some(LUMI), ..m.settings().clone() };
-        let back = Settings::from_record(s.record().as_bytes());
-        assert_eq!(back, s);
+    fn records_round_trip() {
+        let rules = (0..MAX_USER_RULES as u64 + 2)
+            .map(|i| Rule { prefix: IeeePrefix::address(0x0011_2233_4455_0000 + i), code: 0x1000, enabled: i % 2 == 0, source: Source::User })
+            .collect();
+        let s = Settings { enabled: false, fixed: Some(LUMI), rules };
+        let back = Settings::from_record(&s.record());
+        assert_eq!((back.enabled, back.fixed, back.rules.len()), (false, Some(LUMI), MAX_USER_RULES));
+        assert_eq!(back.rules[..], s.rules[..MAX_USER_RULES]);
         assert_eq!(Settings::from_record(b"junk"), Settings::default());
         assert_eq!(parse_code(&json!("0x115F")), Some(LUMI));
         assert_eq!(parse_code(&json!(4447)), Some(LUMI));
         assert_eq!(parse_code(&json!("0x1_0000")), None);
         assert_eq!(parse_code(&json!(70000)), None);
+        assert_eq!(hex(LUMI), "0x115F");
     }
 
     /// As herdsman: each join while joining is open sets the joiner's code,

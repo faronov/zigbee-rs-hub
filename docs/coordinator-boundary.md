@@ -457,14 +457,14 @@ Sources, merged per prefix, a later one replacing an earlier one's:
    zdefc knows the key), whose
    `x-join-workarounds` (optional extension key 66) lists `{match, code}`,
    at most 32. A catalog update adds a vendor without a firmware update;
-   hubs before it skip the key. The hub finds it by its match clause
-   (`zigbee-rs-hub` / `join-workarounds`, one index lookup) once a minute.
-   It is read from the catalog bank and the fetched definitions: a hub
-   that fetches definitions on demand only (4 MB S3, lite) has it once it
-   was fetched; the built-in and user rules work without it.
-3. **User**: at most 16, in the host store (`cfg/mfr_code`, hub-scoped),
-   added, changed, disabled and removed with the API or Settings › Join
-   workarounds. A user rule with a built-in or catalog rule's prefix
+   hubs before it skip the key. The hub finds it in its catalog bank by
+   its match clause (`zigbee-rs-hub` / `join-workarounds`, one index
+   lookup) once a minute: hubs with the full catalog (feature
+   `catalog-full`); those that fetch definitions on demand only (4 MB S3,
+   lite) have the built-in and user rules.
+3. **User**: at most 16, in the host store (`cfg/mfr_code`, hub-scoped,
+   a compact binary record), added, changed, disabled and removed with the
+   API or Settings › Join workarounds. A user rule with a built-in or catalog rule's prefix
    replaces it (`enabled: false` disables it).
 
 A joiner takes the rule of its longest matching prefix (a whole address
@@ -501,8 +501,11 @@ topmost layer's; `Resolution::join_mfr_code`, source `definition`).
   `CoordTransport::submit_own`, also while the records are being
   verified: it is no device traffic); `Capabilities::manufacturer_code`.
 - Size: at most 51 rules of 16 B (3 built-in, 32 catalog, 16 user) and
-  one hold per joining device; the settings record is a few hundred
-  bytes; the web UI's card is a module loaded when Settings opens.
+  one hold per joining device; the settings record is at most 198 bytes;
+  the web UI's card is a module loaded when Settings opens. Flash, on the
+  lite EZSP image (`zrh-gw03`): about 14 KB (10.7 KB the rules, the joins'
+  code and the state, 2.9 KB the settings, 1.2 KB the card); its CI
+  headroom gate went from 128 to 120 KiB (`docs/zb-gw03.md`).
 
 **Backends:**
 
@@ -512,15 +515,13 @@ topmost layer's; `Resolution::join_mfr_code`, source `definition`).
 | EZSP | `setManufacturerCode` (frame 0x0015, `uint16_t code`) in EZSP 8–18: no response parameters up to 13, `sl_status_t` from 14; EmberZNet answers `Node_Desc_req` with it. Lost at an NCP reset | yes |
 | ZNP | no run-time setter in Z-Stack 3.x (MT_SYS/MT_APP_CNF/MT_ZDO, NV items). Koenkk's coordinator firmware answers LUMI devices `0x115F` by itself | no: refused at once, `supported: false` |
 
-**API** (maintenance requests, admin types; all answer the state):
+**API** (maintenance requests, admin types; both answer the state):
 - `network/manufacturer_code`: the state.
-- `network/manufacturer_code/set` {`enabled`, `fixed` (a code or null)}.
-- `network/manufacturer_code/rule/set` {`match`, `code` (a number or
-  `"0x115F"`), `enabled` (default true)}: adds or replaces the user rule
-  of that prefix (`no_space` beyond 16).
-- `network/manufacturer_code/rule/remove` {`match`}: removes a user rule
-  (`not_found` for another prefix: a built-in or catalog rule is disabled
-  with a user rule instead).
+- `network/manufacturer_code/set` {`enabled`, `fixed` (a code or null),
+  `rules` (the user rules, replacing them: [{`match`, `code` (a number or
+  `"0x115F"`), `enabled` (default true)}], at most 16, else `no_space`)},
+  each where given. A built-in or catalog rule is changed or disabled by a
+  user rule with its prefix; removing that user rule gives it back.
 
 State: {`enabled`, `fixed`, `supported` (null until the NCP was asked),
 `code` (what the NCP answers now, null until the hub set it in this
@@ -529,7 +530,7 @@ session), `desired`, `normal`, `active` {`reason` (`join`,
 `rule` {`match`, `code`, `enabled`, `source` (`builtin`, `catalog`,
 `user`, `definition`)}}, `held_by` [{`device`, `code`, `source`,
 `interviewed`, `remaining_s`}], `rules` (the merged rules in force, with
-their sources), `user_rules`, `max_user_rules`, `switches`, `last_error`};
+their sources), `switches`, `last_error`};
 also `hub/system` `app.manufacturer_code`. `hub/info` `maintenance` lists
 `manufacturer_code` when the backend can set it (the web UI shows the
 card then). The log says which rule a joiner took and which code the NCP

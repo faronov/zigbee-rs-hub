@@ -59,7 +59,7 @@ install instructions and the list of merged pull requests. A pre-release
   (`setManufacturerCode`) and on ZRHP with a zigbee-rs NCP that has
   `NWK_SET_MANUFACTURER_CODE` (faronov/zigbee-rs#106); Z-Stack cannot set
   it (Koenkk's coordinator firmware answers Aqara devices itself). New
-  `network/manufacturer_code`, `…/set`, `…/rule/set`, `…/rule/remove`,
+  `network/manufacturer_code` and `network/manufacturer_code/set`,
   `hub/system` `app.manufacturer_code`, maintenance feature
   `manufacturer_code`
   ([docs/coordinator-boundary.md §2.8](docs/coordinator-boundary.md#28-coordinator-manufacturer-code-while-lumi-devices-join)).

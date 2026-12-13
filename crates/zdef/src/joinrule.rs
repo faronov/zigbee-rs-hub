@@ -51,16 +51,18 @@ impl IeeePrefix {
             .or_else(|| s.strip_prefix("0X"))
             .unwrap_or(s);
         let (mut value, mut digits) = (0u64, 0u32);
-        for c in s.chars() {
-            match c {
-                ':' | '-' | '.' | ' ' if digits % 2 == 0 => {}
-                c => {
-                    value = (value << 4) | u64::from(c.to_digit(16)?);
-                    digits += 1;
-                    if digits > 16 {
-                        return None;
-                    }
-                }
+        for c in s.bytes() {
+            let d = match c {
+                b':' | b'-' | b'.' | b' ' if digits % 2 == 0 => continue,
+                b'0'..=b'9' => c - b'0',
+                b'a'..=b'f' => c - b'a' + 10,
+                b'A'..=b'F' => c - b'A' + 10,
+                _ => return None,
+            };
+            value = (value << 4) | u64::from(d);
+            digits += 1;
+            if digits > 16 {
+                return None;
             }
         }
         if digits % 2 != 0 || !(6..=16).contains(&digits) {

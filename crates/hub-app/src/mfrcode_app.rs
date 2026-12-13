@@ -15,10 +15,12 @@ use crate::admin::{self, Head};
 use crate::mfrcode::{self, Applied, IeeePrefix, Settings};
 
 /// The catalog's rules are read again this often (one index lookup).
+#[cfg(feature = "catalog-full")]
 const CATALOG_CHECK_MS: Millis = 60_000;
 
 impl Runner {
     /// The stored settings (at the start).
+    #[inline(never)]
     pub(super) fn mfr_load(&mut self) {
         let s = kv::get(&*self.records, mfrcode::KEY).map(|v| Settings::from_record(&v)).unwrap_or_default();
         self.mfr.set_settings(s);
@@ -27,19 +29,13 @@ impl Runner {
     /// A device joined, or announced itself while joining was open: its
     /// rule (by its IEEE prefix, else its definition's code) decides the
     /// code, at once (it may read the coordinator's node descriptor next).
+    #[inline(never)]
     pub(super) fn mfr_joined(&mut self, ieee: u64, now: Millis) {
         let id = hub_devices::hub::zigbee_id(ieee);
         let definition = self.engine.device(&id).and_then(|d| d.resolution.join_mfr_code);
         let open = self.joining_open(now);
         let before = self.mfr.desired();
-        if let Some(r) = self.mfr.joined(ieee, definition, open, now) {
-            info!(
-                "app: {id} joining: coordinator manufacturer code 0x{:04X} ({} rule {}) until its interview completes",
-                r.code,
-                r.source.as_str(),
-                r.prefix.text()
-            );
-        }
+        self.mfr.joined(ieee, definition, open, now);
         if self.mfr.desired() != before {
             self.mfr_pump(now);
         }
@@ -71,11 +67,11 @@ impl Runner {
     /// that are over; then the code the hub wants when the NCP's differs
     /// (a new session, a join, a hold that ended, joining closed).
     pub(super) fn mfr_pump(&mut self, now: Millis) {
+        // The record is in the catalog bank: hubs with the full catalog.
+        #[cfg(feature = "catalog-full")]
         if self.mfr.catalog_due(now, CATALOG_CHECK_MS) {
             let rules = self.engine.catalog_join_workarounds();
-            if self.mfr.set_catalog(&rules) {
-                info!("app: the catalog's join workarounds: {} rules", rules.len());
-            }
+            self.mfr.set_catalog(&rules);
         }
         let st = self.engine.transport.status();
         self.mfr.session(st.epoch, st.caps.as_deref());
@@ -86,9 +82,7 @@ impl Runner {
                 self.mfr.interviewed(ieee, now);
             }
         }
-        for ieee in self.mfr.expire(now) {
-            info!("app: {} no longer holds the coordinator manufacturer code", hub_devices::hub::zigbee_id(ieee));
-        }
+        self.mfr.expire(now);
         // Once the first session's start was handled: in the tick, after
         // that session's NCP device import (a fixed order of requests).
         let ready = st.session == CoordSession::Ready && self.registered;
@@ -115,7 +109,7 @@ impl Runner {
 
     fn mfr_log(&self, a: Applied) {
         match a {
-            Applied::Set(code) => info!("app: coordinator manufacturer code 0x{code:04X}"),
+            Applied::Set(code) => info!("app: coordinator manufacturer code 0x{code:04X} ({})", self.mfr.reason().name()),
             Applied::Unsupported(e) => {
                 warn!("app: the NCP cannot set the coordinator manufacturer code ({e}): join workarounds off")
             }
@@ -123,61 +117,68 @@ impl Runner {
         }
     }
 
-    /// `network/manufacturer_code` (the state, the rules in force);
-    /// `…/set` {`enabled`, `fixed`}; `…/rule/set` {`match`, `code`,
-    /// `enabled`}; `…/rule/remove` {`match`}. Changes are stored and
-    /// applied at once.
+    /// `network/manufacturer_code` (the state, the rules in force) and
+    /// `…/set` {`enabled`, `fixed`, `rules` (the operator's, replaced)}:
+    /// stored and applied at once.
+    #[inline(never)]
     pub(super) fn mfr_request(&mut self, head: &Head, now: Millis) -> String {
-        let bad = |m: &str| ApiError::new("invalid_value", m);
-        let v = &head.v;
-        let prefix = || {
-            v.get("match")
-                .and_then(J::as_str)
-                .and_then(IeeePrefix::parse)
-                .ok_or_else(|| bad("match: an IEEE prefix of 3 to 8 bytes in hex (54:ef:44) or an address"))
-        };
-        let r: Result<(), ApiError> = match head.ty.as_str() {
-            "network/manufacturer_code" => Ok(()),
-            "network/manufacturer_code/set" => (|| {
-                let mut s = self.mfr.settings().clone();
-                if let Some(e) = v.get("enabled") {
-                    s.enabled = e.as_bool().ok_or_else(|| bad("enabled: true or false"))?;
-                }
-                match v.get("fixed") {
-                    None => {}
-                    Some(J::Null) => s.fixed = None,
-                    Some(c) => s.fixed = Some(mfrcode::parse_code(c).ok_or_else(|| bad("fixed: a code (0x115F) or null"))?),
-                }
-                self.mfr.set_settings(s);
-                Ok(())
-            })(),
-            "network/manufacturer_code/rule/set" => (|| {
-                let p = prefix()?;
-                let code = v.get("code").and_then(mfrcode::parse_code).ok_or_else(|| bad("code: 0x0000 to 0xFFFF"))?;
-                let enabled = match v.get("enabled") {
-                    None => true,
-                    Some(e) => e.as_bool().ok_or_else(|| bad("enabled: true or false"))?,
-                };
-                self.mfr.set_rule(p, code, enabled).map_err(|e| ApiError::new("no_space", e))
-            })(),
-            "network/manufacturer_code/rule/remove" => {
-                prefix().and_then(|p| self.mfr.remove_rule(p).then_some(()).ok_or_else(|| ApiError::new("not_found", "no rule of the operator's for this match")))
+        if head.ty.ends_with("/set") {
+            if let Err(e) = self.mfr_set(&head.v) {
+                return admin::frame(head.id, Err(e));
             }
-            _ => Err(ApiError::new("unknown_command", "unknown request type")),
-        };
-        if let Err(e) = r {
-            return admin::frame(head.id, Err(e));
-        }
-        if head.ty != "network/manufacturer_code" {
             let record = self.mfr.settings().record();
-            if let Err(e) = kv::with(&*self.records, |s| s.put(mfrcode::KEY, record.as_bytes())) {
+            if let Err(e) = kv::with(&*self.records, |s| s.put(mfrcode::KEY, &record)) {
                 // Applied for this run all the same.
-                warn!("app: join workarounds not stored: {e}");
                 return admin::frame(head.id, Err(ApiError::new("failed", format!("not stored: {e}"))));
             }
-            info!("app: join workarounds changed ({})", head.ty);
             self.mfr_pump(now);
         }
-        admin::frame(head.id, Ok(self.mfr.json(now)))
+        let r = crate::jw::Jw::result(head.id, 1024).and_then(|mut w| {
+            self.mfr.write(&mut w, now);
+            w.finish()
+        });
+        r.unwrap_or_else(|e| admin::frame(head.id, Err(e)))
     }
+
+    /// `…/set` {`enabled`, `fixed`, `rules`}: what is given.
+    #[inline(never)]
+    fn mfr_set(&mut self, v: &J) -> Result<(), ApiError> {
+        let enabled = match v.get("enabled") {
+            None => None,
+            Some(e) => Some(e.as_bool().ok_or_else(|| bad("enabled: true or false"))?),
+        };
+        let fixed = match v.get("fixed") {
+            None => None,
+            Some(J::Null) => Some(None),
+            Some(c) => Some(Some(mfrcode::parse_code(c).ok_or_else(|| bad("fixed: a code (0x115F) or null"))?)),
+        };
+        let rules = match v.get("rules") {
+            None => None,
+            Some(r) => {
+                let r = r.as_array().ok_or_else(|| bad("rules: a list of {match, code, enabled}"))?;
+                if r.len() > mfrcode::MAX_USER_RULES {
+                    return Err(ApiError::new("no_space", "at most 16 rules"));
+                }
+                let mut out = Vec::with_capacity(r.len());
+                for x in r {
+                    out.push(mfrcode::Rule {
+                        prefix: x["match"]
+                            .as_str()
+                            .and_then(IeeePrefix::parse)
+                            .ok_or_else(|| bad("match: an IEEE prefix of 3 to 8 bytes (54:ef:44) or an address"))?,
+                        code: mfrcode::parse_code(&x["code"]).ok_or_else(|| bad("code: 0x0000 to 0xFFFF"))?,
+                        enabled: x["enabled"].as_bool().unwrap_or(true),
+                        source: mfrcode::Source::User,
+                    });
+                }
+                Some(out)
+            }
+        };
+        self.mfr.configure(enabled, fixed, rules);
+        Ok(())
+    }
+}
+
+fn bad(m: &str) -> ApiError {
+    ApiError::new("invalid_value", m)
 }

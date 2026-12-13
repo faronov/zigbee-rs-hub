@@ -80,8 +80,6 @@ pub const TYPES: &[&str] = &[
     "network/install_code/list",
     "network/manufacturer_code",
     "network/manufacturer_code/set",
-    "network/manufacturer_code/rule/set",
-    "network/manufacturer_code/rule/remove",
     "hub/system",
     "hub/logs",
     "hub/wifi/set",

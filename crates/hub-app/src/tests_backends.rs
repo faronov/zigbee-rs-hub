@@ -4127,13 +4127,15 @@ fn join_workarounds_set_the_coordinator_manufacturer_code() {
         assert!(info["maintenance"].as_array().unwrap().contains(&json!("manufacturer_code")), "{kind:?}");
 
         // An operator's rule for another vendor; the next join decides.
-        let m = mfr_set(&rig.app, sid, &rx, "/rule/set", json!({"match": "5a:52:53", "code": "0x1234"}));
-        assert_eq!(m["user_rules"], 1);
+        let plug_rule = json!({"match": "5a:52:53", "code": "0x1234"});
+        let m = mfr_set(&rig.app, sid, &rx, "/set", json!({"rules": [plug_rule]}));
+        assert_eq!(m["rules"].as_array().unwrap().iter().filter(|r| r["source"] == "user").count(), 1);
         rig.link.join(PLUG, PLUG_NWK);
         wait(&format!("{kind:?}: the operator's code for the plug"), || code(0x1234));
         assert_eq!(state()["active"]["rule"]["source"], "user");
         // A rule the operator disabled: the normal code for that joiner.
-        mfr_set(&rig.app, sid, &rx, "/rule/set", json!({"match": "zb:54ef441000000001", "code": 4447, "enabled": false}));
+        let off = json!({"match": "zb:54ef441000000001", "code": 4447, "enabled": false});
+        mfr_set(&rig.app, sid, &rx, "/set", json!({"rules": [plug_rule, off]}));
         rig.link.join_as(AQARA, AQARA_NWK, 1, false);
         wait(&format!("{kind:?}: no code for a disabled rule"), || code(normal) && state()["active"]["reason"] == "join_unmatched");
         // Joining closes while the plug is interviewed: its code again.
@@ -4153,13 +4155,15 @@ fn join_workarounds_set_the_coordinator_manufacturer_code() {
         let m = mfr_set(&rig.app, sid, &rx, "/set", json!({"enabled": false, "fixed": null}));
         assert_eq!(m["held_by"], json!([]));
         wait(&format!("{kind:?}: the normal code again"), || code(normal));
-        let stored: J = serde_json::from_slice(&kv::get(&*rig.kv, crate::mfrcode::KEY).unwrap()).unwrap();
-        assert_eq!((&stored["enabled"], &stored["fixed"], stored["rules"].as_array().map(Vec::len)), (&json!(false), &J::Null, Some(2)));
-        let e = call(&rig.app, sid, &rx, 75, json!({"type": "network/manufacturer_code/rule/set", "match": "54:ef", "code": 1}));
+        let stored = crate::mfrcode::Settings::from_record(&kv::get(&*rig.kv, crate::mfrcode::KEY).unwrap());
+        assert_eq!((stored.enabled, stored.fixed, stored.rules.len()), (false, None, 2));
+        let e = call(&rig.app, sid, &rx, 75, json!({"type": "network/manufacturer_code/set", "rules": [{"match": "54:ef", "code": 1}]}));
         assert_eq!(e["error"]["code"], "invalid_value");
-        let e = call(&rig.app, sid, &rx, 76, json!({"type": "network/manufacturer_code/rule/remove", "match": "54:ef:44"}));
-        assert_eq!(e["error"]["code"], "not_found", "a built-in rule is disabled, not removed");
-        mfr_set(&rig.app, sid, &rx, "/rule/remove", json!({"match": "5a:52:53"}));
+        let many: Vec<J> = (0..17).map(|i| json!({"match": format!("00:11:22:{i:02x}"), "code": 1})).collect();
+        let e = call(&rig.app, sid, &rx, 76, json!({"type": "network/manufacturer_code/set", "rules": many}));
+        assert_eq!(e["error"]["code"], "no_space");
+        let m = mfr_set(&rig.app, sid, &rx, "/set", json!({"rules": []}));
+        assert_eq!(m["rules"].as_array().unwrap().len(), 3, "the built-in ones again");
         rig.finish();
     }
 }

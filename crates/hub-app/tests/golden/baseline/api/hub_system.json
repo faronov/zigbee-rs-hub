@@ -33,7 +33,6 @@
       "fixed": null,
       "held_by": [],
       "last_error": null,
-      "max_user_rules": 16,
       "normal": "0x0000",
       "rules": [
         {
@@ -56,8 +55,7 @@
         }
       ],
       "supported": true,
-      "switches": 1,
-      "user_rules": 0
+      "switches": 1
     },
     "registry_errors": 0,
     "registry_pending": 0,

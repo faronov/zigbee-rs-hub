@@ -1,5 +1,5 @@
 [English](device-support.md) | **Русский**
-<!-- source: device-support.md sha256:b6e7a45c0894 -->
+<!-- source: device-support.md sha256:e82d30eb2d76 -->
 
 > **Сокращённый перевод; полный текст — в английской версии.** Исходный
 > документ — спецификация на ~370 КБ. Здесь сохранены все разделы,
@@ -730,9 +730,8 @@ commit|abort|config|mode/get|mode/set|missing|update|keys`.
 `job/result`, `job/cancel`, `backup`, `backup/last`, `backup/replaced`,
 `restore`, `import/preview`, `import`, `reset`, `adopt`,
 `registry/adopt`, `registry/clear`, `install_code/add|remove|list`,
-`manufacturer_code`, `manufacturer_code/set` {`enabled`, `fixed`},
-`manufacturer_code/rule/set` {`match`, `code`, `enabled`} и
-`manufacturer_code/rule/remove` {`match`} (обходы при подключении: код
+`manufacturer_code` и `manufacturer_code/set` {`enabled`, `fixed`,
+`rules`} (обходы при подключении: код
 производителя координатора по правилам «префикс IEEE → код» — встроенным,
 из каталога и пользовательским, не больше 16;
 [coordinator-boundary.md §2.8](coordinator-boundary.ru.md#28-код-производителя-координатора-при-подключении-устройств-lumi));
