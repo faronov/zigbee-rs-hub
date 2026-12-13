@@ -68,7 +68,10 @@ impl Runner {
         for ieee in self.mfr.expire(now) {
             info!("app: LUMI device {ieee:016x} no longer holds the coordinator manufacturer code");
         }
-        let Some(code) = self.mfr.next(st.session == CoordSession::Ready, now) else { return };
+        // Once the first session's start was handled: in the tick, after
+        // that session's NCP device import (a fixed order of requests).
+        let ready = st.session == CoordSession::Ready && self.registered;
+        let Some(code) = self.mfr.next(ready, now) else { return };
         match self.engine.transport.submit_own(Request::ManufacturerCode { code }) {
             Ok(id) => self.mfr.submitted(id, code),
             Err(e) => {
