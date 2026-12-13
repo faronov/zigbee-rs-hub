@@ -4076,65 +4076,90 @@ fn mfr_code(app: &App, sid: u64, rx: &Receiver<String>) -> J {
     ok(&call(app, sid, rx, 70, json!({"type": "network/manufacturer_code"}))).clone()
 }
 
-fn set_mfr_mode(app: &App, sid: u64, rx: &Receiver<String>, mode: &str) -> J {
-    ok(&call(app, sid, rx, 71, json!({"type": "network/manufacturer_code/set", "mode": mode}))).clone()
+fn mfr_set(app: &App, sid: u64, rx: &Receiver<String>, ty: &str, body: J) -> J {
+    let mut b = body;
+    b["type"] = format!("network/manufacturer_code{ty}").into();
+    ok(&call(app, sid, rx, 71, b)).clone()
 }
 
-/// LUMI joins (`docs/coordinator-boundary.md` §2.8): the coordinator
-/// answers its normal code from the start, `0x115F` from a LUMI device's
-/// join through its interview; `always` keeps `0x115F` across an NCP
-/// reset, `off` gives the normal code back, and the mode is kept. ZNP
-/// cannot set it and says so.
+/// The join workarounds (`docs/coordinator-boundary.md` §2.8) on every
+/// backend: the normal code from the start; while joining is open each
+/// join sets the joiner's code (a built-in rule for the Aqara plug, an
+/// operator's rule for another vendor) or the normal one (a rule the
+/// operator disabled); after joining closed a device still interviewed
+/// holds its code; `fixed` is set again after an NCP reset; disabled, the
+/// normal code; the settings are stored. ZNP cannot set it and says so.
 #[test]
-fn a_lumi_join_holds_the_coordinator_manufacturer_code() {
+fn join_workarounds_set_the_coordinator_manufacturer_code() {
     for &kind in ALL {
         let mut rig = Rig::new(kind, true);
-        rig.devices(vec![aqara_plug()], Arc::new(Mutex::new(Vec::new())));
+        rig.devices(vec![aqara_plug(), plug()], Arc::new(Mutex::new(Vec::new())));
         let (sid, rx) = session(&rig.app);
-        let get = || call(&rig.app, sid, &rx, 72, json!({"type": "devices/get", "device": "zb:54ef441000000001"}))["result"].clone();
+        let get = |d: &str| call(&rig.app, sid, &rx, 72, json!({"type": "devices/get", "device": d}))["result"].clone();
+        let state = || mfr_code(&rig.app, sid, &rx);
         ok(&call(&rig.app, sid, &rx, 2, json!({"type": "network/permit_join", "duration_s": 60})));
         if rig.link.manufacturer_code().is_none() {
-            wait(&format!("{kind:?}: unsupported"), || mfr_code(&rig.app, sid, &rx)["supported"] == false);
+            wait(&format!("{kind:?}: unsupported"), || state()["supported"] == false);
             rig.link.join(AQARA, AQARA_NWK);
-            wait(&format!("{kind:?}: interviewed all the same"), || get()["interview"] == "complete");
-            assert_eq!(mfr_code(&rig.app, sid, &rx)["code"], J::Null);
+            wait(&format!("{kind:?}: interviewed all the same"), || get("zb:54ef441000000001")["interview"] == "complete");
+            assert_eq!(state()["code"], J::Null);
             rig.finish();
             continue;
         }
         let normal = if kind == Kind::Ezsp { 0x1049 } else { 0x0000 };
         let hex = |c: u16| json!(format!("0x{c:04X}"));
-        wait(&format!("{kind:?}: the normal code at the start"), || {
-            rig.link.manufacturer_code() == Some(normal) && mfr_code(&rig.app, sid, &rx)["code"] == hex(normal)
-        });
+        let code = |c: u16| rig.link.manufacturer_code() == Some(c);
+        wait(&format!("{kind:?}: the normal code at the start"), || code(normal) && state()["code"] == hex(normal));
+        assert_eq!(state()["rules"].as_array().unwrap().len(), 3, "the built-in rules");
+
+        // A built-in rule: LUMI's code for the Aqara plug's join.
         rig.link.join(AQARA, AQARA_NWK);
-        wait(&format!("{kind:?}: 0x115F for the LUMI join"), || rig.link.manufacturer_code() == Some(0x115F));
-        wait(&format!("{kind:?}: interviewed"), || get()["interview"] == "complete");
-        wait(&format!("{kind:?}: the hold waits for the margin"), || {
-            mfr_code(&rig.app, sid, &rx)["held_by"][0]["interviewed"] == true
-        });
-        let m = mfr_code(&rig.app, sid, &rx);
-        assert_eq!((&m["code"], &m["normal"], &m["mode"]), (&hex(0x115F), &hex(normal), &json!("lumi_join")), "{kind:?}: {m}");
-        assert_eq!(m["held_by"][0]["device"], "zb:54ef441000000001");
-        assert!(m["held_by"][0]["remaining_s"].as_u64().unwrap() <= 30, "{m}");
+        wait(&format!("{kind:?}: 0x115F for the LUMI join"), || code(0x115F));
+        wait(&format!("{kind:?}: interviewed"), || get("zb:54ef441000000001")["interview"] == "complete");
+        wait(&format!("{kind:?}: interviewed, held"), || state()["held_by"][0]["interviewed"] == true);
+        let m = state();
+        assert_eq!((&m["code"], &m["normal"], &m["enabled"]), (&hex(0x115F), &hex(normal), &json!(true)), "{kind:?}: {m}");
+        assert_eq!((&m["active"]["reason"], &m["active"]["device"]), (&json!("join"), &json!("zb:54ef441000000001")), "{m}");
+        assert_eq!(m["active"]["rule"]["source"], "builtin");
         let sys = ok(&call(&rig.app, sid, &rx, 73, json!({"type": "hub/system"}))).clone();
         assert_eq!(sys["app"]["manufacturer_code"]["code"], hex(0x115F), "{kind:?}");
         let info = ok(&call(&rig.app, sid, &rx, 74, json!({"type": "hub/info"}))).clone();
         assert!(info["maintenance"].as_array().unwrap().contains(&json!("manufacturer_code")), "{kind:?}");
 
-        // Always: set again in the NCP's next session.
-        set_mfr_mode(&rig.app, sid, &rx, "always");
-        let switches = mfr_code(&rig.app, sid, &rx)["switches"].as_u64().unwrap();
+        // An operator's rule for another vendor; the next join decides.
+        let m = mfr_set(&rig.app, sid, &rx, "/rule/set", json!({"match": "5a:52:53", "code": "0x1234"}));
+        assert_eq!(m["user_rules"], 1);
+        rig.link.join(PLUG, PLUG_NWK);
+        wait(&format!("{kind:?}: the operator's code for the plug"), || code(0x1234));
+        assert_eq!(state()["active"]["rule"]["source"], "user");
+        // A rule the operator disabled: the normal code for that joiner.
+        mfr_set(&rig.app, sid, &rx, "/rule/set", json!({"match": "zb:54ef441000000001", "code": 4447, "enabled": false}));
+        rig.link.join_as(AQARA, AQARA_NWK, 1, false);
+        wait(&format!("{kind:?}: no code for a disabled rule"), || code(normal) && state()["active"]["reason"] == "join_unmatched");
+        // Joining closes while the plug is interviewed: its code again.
+        ok(&call(&rig.app, sid, &rx, 3, json!({"type": "network/permit_join", "duration_s": 0})));
+        let p = state();
+        assert!(p["held_by"].as_array().unwrap().iter().any(|h| h["device"] == "zb:5a52530000000001"), "{p}");
+
+        // Fixed: set again in the NCP's next session.
+        mfr_set(&rig.app, sid, &rx, "/set", json!({"fixed": "0x115F"}));
+        wait(&format!("{kind:?}: fixed"), || code(0x115F) && state()["active"]["reason"] == "fixed");
+        let switches = state()["switches"].as_u64().unwrap();
         rig.link.reset_ncp();
         wait(&format!("{kind:?}: 0x115F again after the NCP reset"), || {
-            mfr_code(&rig.app, sid, &rx)["switches"].as_u64().unwrap() > switches && rig.link.manufacturer_code() == Some(0x115F)
+            state()["switches"].as_u64().unwrap() > switches && code(0x115F)
         });
-        // Off: the normal code, kept in the store.
-        let m = set_mfr_mode(&rig.app, sid, &rx, "off");
+        // Off: the normal code, no holds; kept in the store.
+        let m = mfr_set(&rig.app, sid, &rx, "/set", json!({"enabled": false, "fixed": null}));
         assert_eq!(m["held_by"], json!([]));
-        wait(&format!("{kind:?}: the normal code again"), || rig.link.manufacturer_code() == Some(normal));
-        assert_eq!(kv::get(&*rig.kv, crate::mfrcode::KEY).as_deref(), Some(br#"{"mode":"off"}"#.as_slice()));
-        let e = call(&rig.app, sid, &rx, 75, json!({"type": "network/manufacturer_code/set", "mode": "lumi"}));
+        wait(&format!("{kind:?}: the normal code again"), || code(normal));
+        let stored: J = serde_json::from_slice(&kv::get(&*rig.kv, crate::mfrcode::KEY).unwrap()).unwrap();
+        assert_eq!((&stored["enabled"], &stored["fixed"], stored["rules"].as_array().map(Vec::len)), (&json!(false), &J::Null, Some(2)));
+        let e = call(&rig.app, sid, &rx, 75, json!({"type": "network/manufacturer_code/rule/set", "match": "54:ef", "code": 1}));
         assert_eq!(e["error"]["code"], "invalid_value");
+        let e = call(&rig.app, sid, &rx, 76, json!({"type": "network/manufacturer_code/rule/remove", "match": "54:ef:44"}));
+        assert_eq!(e["error"]["code"], "not_found", "a built-in rule is disabled, not removed");
+        mfr_set(&rig.app, sid, &rx, "/rule/remove", json!({"match": "5a:52:53"}));
         rig.finish();
     }
 }

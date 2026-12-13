@@ -486,6 +486,9 @@ pub struct Resolution {
     /// zhc `electricityMeasurementPoll` (template `tuya`,
     /// [`crate::templates::Expansion::poll`]).
     pub electrical_poll: u8,
+    /// The coordinator manufacturer code the device wants while it joins
+    /// again (`x-join-mfr-code` of the topmost layer that has one).
+    pub join_mfr_code: Option<u16>,
 }
 
 impl Resolution {
@@ -826,6 +829,9 @@ pub fn resolve(input: &ResolveInput<'_>) -> Resolution {
         res.configure.extend(x.configure.iter().cloned());
         res.lumi |= x.lumi;
         res.electrical_poll |= x.poll;
+        if let Some(c) = d.join_mfr_code() {
+            res.join_mfr_code = Some(c);
+        }
         res.ignore.extend(d.ignore.iter().copied());
         if let Some(t) = &d.tuya {
             res.tuya = Some(Box::new(t.clone()));

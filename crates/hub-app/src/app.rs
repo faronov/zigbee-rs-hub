@@ -1401,10 +1401,10 @@ impl Runner {
                 }
                 if paired {
                     self.paired_again(ieee);
-                    // First: the device may read the coordinator's node
-                    // descriptor at once.
-                    self.mfr_joined(ieee, now);
                 }
+                // First: the device may read the coordinator's node
+                // descriptor at once.
+                self.mfr_joined(ieee, now);
                 self.new_address(Some(ieee), nwk, Some(ieee));
                 self.admin.paths.lock().unwrap().rejoined(nwk);
                 if matches!(kind, JoinKind::SecuredRejoin | JoinKind::TcRejoin) {

@@ -1,0 +1,21 @@
+<dl class="kv" id="mfk"></dl>
+<p class="mut">Some devices read the coordinator's manufacturer code while they join and leave again unless it names their vendor (Aqara/Xiaomi: 0x115F). The hub answers the joiner's code by its IEEE prefix (built-in, catalog and your rules; the longest prefix wins) until its interview ends.</p>
+<div class="row"><label><input type="checkbox" id="mfe"> Join workarounds</label><label>Always use <input id="mff" placeholder="no (e.g. 0x115F)" size="10"></label><button id="mfs">Save</button></div>
+<table><thead><tr><th>IEEE prefix</th><th>Code</th><th>From</th><th></th></tr></thead><tbody id="mfl"></tbody></table>
+<div class="row"><input id="mfm" placeholder="54:ef:44 or an address" size="20"><input id="mfc" placeholder="0x115F" size="7"><label><input type="checkbox" id="mfo" checked> on</label><button class="p" id="mfa">Add / change</button></div>
+<script>
+// ---- Settings › Join workarounds (docs/coordinator-boundary.md §2.8) ----
+// A module in the page's scope (index.html ui()), with `manufacturer_code`
+// only: network/manufacturer_code, …/set {enabled, fixed}, …/rule/set
+// {match, code, enabled}, …/rule/remove {match}.
+function mfLoad(){return call("network/manufacturer_code").then(mfShow).catch(()=>{})}
+function mfShow(r){const a=r.active||{},u=a.rule;
+ kv($("#mfk"),[["Coordinator code",(r.code||"not set")+(r.supported===false?" (this radio cannot change it)":"")],["Why",a.reason+(a.device?" ("+a.device+")":"")+(u?": "+u.match+" → "+u.code+", "+u.source:"")],["Held by",r.held_by.map(h=>h.device+" "+h.code).join(", ")],["Last error",r.last_error]]);
+ $("#mfe").checked=r.enabled;$("#mff").value=r.fixed||"";
+ const l=$("#mfl");l.textContent="";
+ for(const x of r.rules){const o=x.source=="user",m=x.match,f=p=>e=>busy(e.target,act("network/manufacturer_code/rule/"+(p?"set":"remove"),p||{match:m}).then(mfShow)).catch(()=>{});
+  l.append(el("tr",{class:x.enabled?null:"mut"},el("td",{},m),el("td",{},x.code+(x.enabled?"":" (off)")),el("td",{},x.source),el("td",{},
+   el("button",{onclick:f({match:m,code:x.code,enabled:!x.enabled})},x.enabled?"Disable":"Enable"),o?el("button",{onclick:f()},"Remove"):null)))}}
+$("#mfs").onclick=e=>{const f=$("#mff").value.trim();busy(e.target,act("network/manufacturer_code/set",{enabled:$("#mfe").checked,fixed:f||null}).then(mfShow)).catch(()=>{})};
+$("#mfa").onclick=e=>busy(e.target,act("network/manufacturer_code/rule/set",{match:$("#mfm").value.trim(),code:$("#mfc").value.trim(),enabled:$("#mfo").checked}).then(r=>{$("#mfm").value="";$("#mfc").value="";mfShow(r)})).catch(()=>{});
+</script>

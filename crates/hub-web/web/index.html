@@ -186,6 +186,7 @@ progress{width:12em}
 <div class="row"><label>Channel <select id="nch"><option value="">quietest</option></select></label><label>PAN ID <input id="npan" placeholder="random" size="6"></label><label>Ext. PAN ID <input id="nepid" placeholder="random" size="17"></label><label>TX power <input id="ntx" type="number" class="num" placeholder="keep"></label><label><input id="nlv" type="checkbox"> announce the leave on air</label></div>
 <div class="row acts"><input id="nconf" placeholder="type RESET" size="11"><button class="d" id="nrb">Back up and reset</button></div></section>
 <section class="card f-radio"><h2>Zigbee radio</h2><div data-mod="radio"></div></section>
+<section class="card f-manufacturer_code"><h2>Join workarounds</h2><div data-mod="mfr"></div></section>
 <!-- gateway:start -->
 <section class="card f-storage"><h2>Storage</h2><dl class="kv" id="gst"></dl>
 <p class="mut">The hub keeps its data on SONOFF's files partition (claimed at the first boot, SONOFF's files saved in it; <code>stock confirm</code> on the console gives them back). Unclaimed: RAM only, lost at every restart.</p>
@@ -1002,7 +1003,7 @@ const stOn=onTab.settings;onTab.settings=()=>{stOn();if(authed)loadGw()};
 $("#gsb").onclick=e=>{const r=!!e.target.r;if(confirm(r?"Claim SONOFF's files partition again? The copy of SONOFF's original files is kept. The hub restarts empty: restore a backup then.":"Claim SONOFF's files partition for the hub's data? SONOFF's files are copied into it first. The hub restarts; what it kept in RAM (devices, names, automations) is lost."))busy(e.target,act("storage/claim",{confirm:true,recover:r}).then(()=>{toast("Claiming; the hub restarts when it is done");setTimeout(loadGw,2000)})).catch(()=>{})};
 // gateway:end
 // The Zigbee radio card (module radio): the board's own or a remote one.
-const rdOn=onTab.settings;onTab.settings=()=>{rdOn();if(authed&&has("radio"))ui("radio",1).then(rdLoad).catch(()=>{})};
+const rdOn=onTab.settings;onTab.settings=()=>{rdOn();if(authed&&has("radio"))ui("radio",1).then(rdLoad).catch(()=>{});if(authed&&has("manufacturer_code"))ui("mfr",1).then(mfLoad).catch(()=>{})};
 // devmode:start
 // Developer mode (a hub setting, hub/info developer_mode): the developer
 // tools of this image (the ZCL console); the hub serves their modules only then.

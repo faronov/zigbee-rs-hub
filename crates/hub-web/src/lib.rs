@@ -64,8 +64,9 @@ pub const PAGE_BUDGET: usize = 46 * 1024;
 /// page's diagnostics (each raised by 1 KiB for the headroom above; the
 /// diagnostics again from 3 KiB for the crash reports' text, some 1 KiB),
 /// the Zigbee radio card, the install codes (Network), the Health tab, the
-/// TI radio's streamed update (feature `ti-update`).
-pub const MODULE_BUDGETS: [(&str, usize); 11] = [
+/// TI radio's streamed update (feature `ti-update`), the join workarounds
+/// (Settings).
+pub const MODULE_BUDGETS: [(&str, usize); 12] = [
     ("defs", 4 * 1024),
     ("catalog", 5 * 1024),
     ("zcl", 5 * 1024),
@@ -77,6 +78,7 @@ pub const MODULE_BUDGETS: [(&str, usize); 11] = [
     ("health", 6 * 1024),
     ("tiup", 2 * 1024),
     ("held", 1024),
+    ("mfr", 2 * 1024),
 ];
 
 /// Budget of the page and all its modules, compressed, in every variant
@@ -207,6 +209,7 @@ mod tests {
             "ui/health.html" => include_str!("../web/ui/health.html"),
             "ui/tiup.html" => include_str!("../web/ui/tiup.html"),
             "ui/held.html" => include_str!("../web/ui/held.html"),
+            "ui/mfr.html" => include_str!("../web/ui/mfr.html"),
             _ => panic!("no web/{name}"),
         }
         .to_string()
@@ -763,6 +766,7 @@ for(const order of [S.modules,S.modules.slice().reverse()]){
                     "health" => "hhEv",
                     "tiup" => "tiUp",
                     "held" => "hdShow",
+                    "mfr" => "mfLoad",
                     _ => "otEv",
                 });
             }

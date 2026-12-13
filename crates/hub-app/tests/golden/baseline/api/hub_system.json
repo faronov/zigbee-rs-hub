@@ -22,15 +22,42 @@
       0
     ],
     "manufacturer_code": {
+      "active": {
+        "device": null,
+        "reason": "default",
+        "rule": null
+      },
       "code": "0x0000",
       "desired": "0x0000",
+      "enabled": true,
+      "fixed": null,
       "held_by": [],
       "last_error": null,
-      "lumi": "0x115F",
-      "mode": "lumi_join",
+      "max_user_rules": 16,
       "normal": "0x0000",
+      "rules": [
+        {
+          "code": "0x115F",
+          "enabled": true,
+          "match": "54:ef:44",
+          "source": "builtin"
+        },
+        {
+          "code": "0x115F",
+          "enabled": true,
+          "match": "04:cf:8c",
+          "source": "builtin"
+        },
+        {
+          "code": "0x115F",
+          "enabled": true,
+          "match": "18:c2:3c",
+          "source": "builtin"
+        }
+      ],
       "supported": true,
-      "switches": 1
+      "switches": 1,
+      "user_rules": 0
     },
     "registry_errors": 0,
     "registry_pending": 0,
