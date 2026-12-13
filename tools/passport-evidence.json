@@ -21,7 +21,7 @@
     },
     "ezsp": {
       "name": "EZSP (EmberZNet NCP)",
-      "protocol": "EZSP 8 to 18 over ASH (on hardware: EZSP 13)",
+      "protocol": "EZSP 8 to 18 over ASH (on hardware: EZSP 9 and 13)",
       "simulated": "the hub's EZSP simulator (hub-ezsp), not EmberZNet",
       "capabilities": [
         {"name": "green_power", "use": "none with SONOFF's NCP"},
@@ -162,7 +162,7 @@
         "znp": {
           "radio": "a Z-Stack 3.x.0 coordinator with the bootloader on DIO_8 (Tasmota's build) on the CC2652P1F",
           "level": "built",
-          "evidence": "new in 0.6.0, untested: no unit has run it; pins from Tasmota's template",
+          "evidence": "untested: one tester's unit ran 0.6.0 and failed its PSRAM test after a software reset (fixed in #201, not yet run on a unit); nothing else confirmed; pins from Tasmota's template",
           "source": "docs/zbbridge-pro.md"
         }
       },

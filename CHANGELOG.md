@@ -290,9 +290,9 @@ build yet):
   the Zigbee Bridge Pro's PSRAM fix, `zrh-lite` on the HMG-01 Plus. Their
   release entries say `hardware_tested: false`; back up the whole flash
   before installing. The SLZB-06 has no release asset.
-- **EZSP versions other than 13** are supported from the SDK sources and
-  the simulator; the hub logs that they are not yet verified on hardware
-  (an EZSP 9 stick ran during development, see above).
+- **EZSP versions other than 9 and 13** are supported from the SDK
+  sources and the simulator; the hub logs that they are not yet verified
+  on hardware (#268 marked EZSP 9 verified).
 - **`zrh-pr2-matter`** uses Matter test certificates: controllers call it
   uncertified.
 - The ESP32-S31 hub is not released.
