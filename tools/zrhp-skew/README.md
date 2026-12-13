@@ -51,7 +51,7 @@ hardware qualification.
 
 ## Pins
 
-[`pins.json`](pins.json): the previous NCP release (`ncp-v0.1.7`) and the
+[`pins.json`](pins.json): the previous NCP release (`ncp-v0.1.9`) and the
 current candidate (`master`), each a full commit SHA. A pin naming a tag
 must still resolve to its SHA (`build-ncps.py` fails otherwise); a branch
 pin that has moved on is a note, and the suite keeps running the pinned
