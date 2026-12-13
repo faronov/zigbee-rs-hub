@@ -893,14 +893,15 @@ function loadFw(){$("#gfn").textContent="";$("#gfc").classList.toggle("hide",!ha
  }).catch(()=>{})}
 // The board's pinned radio image (ncp/update/status online): the first the radio's Gecko bootloader takes (fits; null:
 // its version unknown, what the image needs said), offered when the radio runs another EmberZNet or does not answer. A
-// first entry the bootloader does not take is named (a ZB-GW03 V1.2's bootloader 1.3.x and CoolKit's 7.4.5).
-// gnSame: the running firmware's text names version v (7.4.5 also matches 7.4.5.0).
-const gnSame=(fw,v)=>fw.split(" ").some(w=>(w+".").startsWith(v+"."));
+// first entry the bootloader does not take is named (a ZB-GW03 V1.2's bootloader 1.3.x and CoolKit's 7.4.5). An entry
+// not online (a GitHub release asset: no CORS) is linked for the owner to download and upload.
+// gnAhead: the running firmware's text names version v or a newer one (7.4.5 also matches 7.4.5.0): no downgrade offered.
+const gnAhead=(fw,v)=>{const w=fw.split(" ").find(w=>/^\d+\.\d/.test(w)),a=w?w.split("."):[],b=v.split(".");if(!w)return!1;for(let i=0;i<4;i++){const d=(+a[i]||0)-(+b[i]||0);if(d)return d>0}return!0};
 // gnPick: [the entry offered, a first entry the bootloader does not take].
 const gnPick=os=>[os.find(x=>x.fits!==false),os[0]&&os[0].fits===false&&os[0]];
 function loadNcp(){if(has("ncp_update"))call("ncp/update/status").then(n=>{gnc=n;const b=n.backend||{},u=n.update||{},i=n.image,j=n.job||{};$("#gnt").textContent="Zigbee radio firmware ("+gnChip()+")";
- const[o,x]=gnPick(n.online||[]),fw=net.ncp&&net.ncp.fw||hub.ncp_fw||"",same=o&&gnSame(fw,o.version),off=!o||same||/zigbee-rs/.test(fw);
- $("#gnv").textContent=(x?"This radio's Gecko bootloader (v"+u.bootloader+") does not take "+x.label+": it needs "+x.needs+". ":"")+(o?same?"Up to date: "+o.label:off?"":"Available online: "+o.label+(o.fits==null?" (needs "+o.needs+")":""):"");$("#gnn").classList.toggle("hide",off||!!j.running);
+ const[o,x]=gnPick(n.online||[]),fw=net.ncp&&net.ncp.fw||hub.ncp_fw||"",same=o&&gnAhead(fw,o.version),off=!o||same||/zigbee-rs/.test(fw);
+ $("#gnv").textContent=(x?"This radio's Gecko bootloader (v"+u.bootloader+") does not take "+x.label+": it needs "+x.needs+". ":"")+(o?same?"Up to date: "+o.label:off?"":"Available"+(o.online?" online: ":": ")+o.label+(o.fits==null?" (needs "+o.needs+")":"")+(o.online?"":". Download "+o.url+" and upload it here (its host lets no page download it)"):"");$("#gnn").classList.toggle("hide",off||!o.online||!!j.running);
  kv($("#gnc"),[["Backend",b.running&&b.running+" ("+b.why+")"],["NCP",b.found],["Running",o&&(fw||"unknown (the radio does not answer the hub)")],["Stored image",i&&(i.kind=="zrhp"?"zigbee-rs "+i.fw:i.kind+(i.app_version?" "+i.app_version:""))+", "+i.size+" B"+(i.known?" ("+i.known+")":"")+", "+(i.authenticity||"unauthenticated")],["Flashing",j.running&&j.phase+", "+Math.round(j.sent*100/(j.total||1))+" %"],["Last update",u.message],["Network",u.restore&&u.restore!="none"&&u.restore+(u.restore_message?": "+u.restore_message:"")]]);
  $("#gnr").classList.toggle("hide",!n.restore_offered);$("#gnb").classList.toggle("hide",n.mode=="stream");if(j.running)setTimeout(loadNcp,2000)}).catch(()=>{})}
 // A release's whole-flash (merged) image: its partition table at 0x8000 (magic AA 50) and an ESP image (E9) at 0

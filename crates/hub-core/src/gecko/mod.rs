@@ -249,6 +249,10 @@ impl SessionError {
 /// CoolKit's 7.4.x builds (xsp1989/zigbeeFirmware).
 pub fn key_hint(board: &str, bootloader: Option<(u8, u8, u8)>) -> &'static str {
     match (board, bootloader) {
+        ("eachen-zb-gw03", Some((major, _, _))) if (major, 0) >= OPEN_BOOTLOADER => {
+            "it is an open Gecko bootloader (2.0 or newer, reflashed over SWD): flash a plain EmberZNet NCP for the \
+             EFR32MG21 (Nerivec's easyiot_zb-gw04-1v1 zigbee_ncp ..._115200_sw_flow.gbl); the sealed images need a key it may not hold"
+        }
         ("eachen-zb-gw03", Some((1, minor, _))) if minor < 9 => {
             "it is a ZB-GW03 V1.2's (1.3.x): flash Tasmota's ncp-uart-sw_6.7.8_115200.ota (EmberZNet 6.7.8); \
              CoolKit's 7.4.x images are signed for the V1.4's bootloader 1.9.x"
@@ -258,6 +262,77 @@ pub fn key_hint(board: &str, bootloader: Option<(u8, u8, u8)>) -> &'static str {
              Tasmota's 6.7.8 is signed for the V1.2's bootloader 1.3.x"
         }
         _ => "flash an image signed for this board's radio",
+    }
+}
+
+/// The oldest Gecko bootloader (major, minor) taken as open: the SM-011's
+/// keyed ones are 1.x (CoolKit V1.2: 1.3.x, V1.4: 1.9.x); one reflashed
+/// over SWD (Nerivec's zb-gw04 builds: 3.x) takes plain images.
+pub const OPEN_BOOTLOADER: (u8, u8) = (2, 0);
+
+/// Which images a sealed board's radio (the ZB-GW03's SM-011) takes, by the
+/// Gecko bootloader version its menu printed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Takes {
+    /// A keyed bootloader (1.x): sealed images signed for its key only.
+    Sealed,
+    /// An open bootloader (2.0 or newer): plain images for the chip, and
+    /// sealed ones if it holds their key.
+    SealedOrPlain,
+    /// Not seen yet: both pass the check; a plain image is written only
+    /// once the menu shows an open bootloader.
+    Unknown,
+}
+
+impl Takes {
+    /// By the bootloader's version (`None`: unknown).
+    pub fn of(bootloader: Option<(u8, u8, u8)>) -> Takes {
+        match bootloader {
+            Some((a, b, _)) if (a, b) >= OPEN_BOOTLOADER => Takes::SealedOrPlain,
+            Some(_) => Takes::Sealed,
+            None => Takes::Unknown,
+        }
+    }
+
+    /// API name.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Takes::Sealed => "sealed",
+            Takes::SealedOrPlain => "sealed_or_plain",
+            Takes::Unknown => "unknown",
+        }
+    }
+
+    /// The rule, as the hub says it.
+    pub fn rule(self) -> &'static str {
+        match self {
+            Takes::Sealed => {
+                "a keyed Gecko bootloader (1.x): only sealed (signed and encrypted) images signed for its key"
+            }
+            Takes::SealedOrPlain => {
+                "an open Gecko bootloader (2.0 or newer): plain EFR32MG21 application images, and sealed ones if it holds their key"
+            }
+            Takes::Unknown => {
+                "bootloader version not seen yet: sealed or plain images pass the check; a plain one is written only once \
+                 the bootloader's menu shows 2.0 or newer"
+            }
+        }
+    }
+
+    /// Whether this bootloader takes the checked image: a plain one only
+    /// from an open bootloader (a keyed one refuses it: the hub does not
+    /// send it there at all); a sealed one is the bootloader's to judge.
+    pub fn admits(self, info: &gbl::GblInfo) -> Result<(), &'static str> {
+        match self {
+            _ if info.encrypted => Ok(()),
+            Takes::SealedOrPlain => Ok(()),
+            Takes::Sealed => Err(
+                "a plain image, and this radio's Gecko bootloader is a keyed 1.x: it takes sealed images only",
+            ),
+            Takes::Unknown => Err(
+                "a plain image, and the bootloader's menu named no version: only an open bootloader (2.0 or newer) takes one",
+            ),
+        }
     }
 }
 

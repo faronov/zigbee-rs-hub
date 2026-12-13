@@ -49,6 +49,20 @@
 //! the file is sent whole). Any other tag (a plain program record, a
 //! bootloader upgrade, metadata, a certificate) or order refuses it. The bootloader decrypts the image and verifies its
 //! signature itself.
+//!
+//! **Sealed or plain** ([`Policy::sm011`]): an SM-011 reflashed over SWD
+//! with an open Gecko bootloader (2.0 or newer, e.g. Nerivec's
+//! `easyiot_zb-gw04_bootloader` builds) takes plain images as well. The
+//! header's type picks the rules: encrypted and signed, the sealed layout
+//! above; otherwise a plain image for the EFR32MG21: program records inside
+//! its application area only (from `0x4000`, above the 16 KiB bootloader,
+//! below the top 64 KiB of NVM3 and the bootloader's key page), and the
+//! application's vector table at the application base with an initial stack
+//! pointer in the MG21's 64 KiB of RAM and a reset handler inside the area
+//! ([`Policy::vectors`]: an image built for another chip family is
+//! refused). Which of the two the radio's bootloader takes is not the
+//! validator's: the hub reads the bootloader's version from its menu before
+//! it writes a plain image (`gecko::Takes`).
 
 use core::fmt;
 
@@ -123,6 +137,14 @@ pub struct Policy {
     /// docs); no plain image. The address fields are not used then (the
     /// program records are encrypted).
     pub sealed: bool,
+    /// A sealed image (by its header's type) is taken as with `sealed`,
+    /// any other one as a plain image under the address fields.
+    pub or_sealed: bool,
+    /// The RAM `(start, end)` an application's initial stack pointer lies
+    /// in (inclusive): an application image must program its vector table
+    /// at `app_start`, the stack pointer in that range and the reset
+    /// handler (Thumb) inside the application area. `None`: not checked.
+    pub vectors: Option<(u32, u32)>,
 }
 
 impl Policy {
@@ -137,6 +159,8 @@ impl Policy {
             zrhp_app_end: 0x0815_8000,
             max_file,
             sealed: false,
+            or_sealed: false,
+            vectors: None,
         }
     }
 
@@ -150,6 +174,26 @@ impl Policy {
             zrhp_app_end: 0,
             max_file,
             sealed: true,
+            or_sealed: false,
+            vectors: None,
+        }
+    }
+
+    /// The ZB-GW03's SM-011 (EFR32MG21A020F768IM32: 768 KiB of flash from
+    /// 0, 64 KiB of RAM from `0x2000_0000`): a sealed image as
+    /// [`sealed`](Self::sealed), or a plain one for an open bootloader
+    /// (module docs). Plain images program from `0x4000` (the Gecko
+    /// bootloader's 16 KiB below) up to `0xB_0000`: the top 64 KiB hold
+    /// EmberZNet's NVM3 and the bootloader's key page, never written.
+    pub const fn sm011(max_file: u32) -> Policy {
+        Policy {
+            app_start: 0x0000_4000,
+            flash_end: 0x000B_0000,
+            zrhp_app_end: 0x000B_0000,
+            max_file,
+            sealed: false,
+            or_sealed: true,
+            vectors: Some((0x2000_0000, 0x2001_0000)),
         }
     }
 }
@@ -270,6 +314,9 @@ pub struct GblInfo {
     pub metadata: u32,
     /// The ZRHP record.
     pub zrhp: Option<ZrhpRecord>,
+    /// The initial stack pointer and reset handler a program record at the
+    /// application base writes ([`Policy::vectors`]).
+    pub vectors: Option<(u32, u32)>,
 }
 
 impl GblInfo {
@@ -343,6 +390,18 @@ pub enum GblError {
     },
     /// A ZRHP record of another version, or malformed.
     ZrhpRecord,
+    /// An application image without a vector table at the application
+    /// base ([`Policy::vectors`]).
+    NoVectorTable,
+    /// The vector table is another chip's: its initial stack pointer
+    /// outside the chip's RAM, or its reset handler outside the
+    /// application area.
+    OtherChip {
+        /// Initial stack pointer.
+        sp: u32,
+        /// Reset handler.
+        reset: u32,
+    },
     /// The image programs nothing.
     NoProgram,
     /// The end tag's CRC differs.
@@ -382,6 +441,7 @@ impl GblError {
             | GblError::BeyondFlash { .. }
             | GblError::BeyondZrhpWindow { .. } => "address_range",
             GblError::ZrhpRecord => "zrhp_record",
+            GblError::NoVectorTable | GblError::OtherChip { .. } => "wrong_chip",
             GblError::Crc { .. } | GblError::Truncated | GblError::TrailingData => "corrupt",
             GblError::TooLarge { .. } => "too_large",
         }
@@ -397,7 +457,7 @@ impl fmt::Display for GblError {
             }
             GblError::Encrypted => write!(
                 f,
-                "encrypted GBL: the MG24's bootloader holds no decryption key for it"
+                "encrypted GBL: the radio's bootloader holds no decryption key for it"
             ),
             GblError::Compressed => write!(
                 f,
@@ -438,7 +498,7 @@ impl fmt::Display for GblError {
             }
             GblError::BeyondFlash { end } => write!(
                 f,
-                "the image writes up to 0x{end:08X}, past the end of the MG24's flash"
+                "the image writes up to 0x{end:08X}, past the end of the radio's application area"
             ),
             GblError::BeyondZrhpWindow { end } => {
                 write!(
@@ -449,6 +509,14 @@ impl fmt::Display for GblError {
             GblError::ZrhpRecord => {
                 write!(f, "a ZRHP metadata record of another version, or malformed")
             }
+            GblError::NoVectorTable => write!(
+                f,
+                "the application writes no vector table at the application base: not an image for this radio's chip"
+            ),
+            GblError::OtherChip { sp, reset } => write!(
+                f,
+                "the vector table (stack 0x{sp:08X}, reset 0x{reset:08X}) is another chip's: not an image for this radio"
+            ),
             GblError::NoProgram => write!(f, "the image programs nothing"),
             GblError::Crc { stored, computed } => write!(
                 f,
@@ -548,6 +616,8 @@ pub struct GblParser {
     /// and the last tag seen.
     enc_expect: Option<u32>,
     last_tag: u32,
+    /// The sealed layout's rules (by the policy, or the header's type).
+    sealed: bool,
     error: Option<GblError>,
 }
 
@@ -582,9 +652,11 @@ impl GblParser {
                 version_dependency: false,
                 metadata: 0,
                 zrhp: None,
+                vectors: None,
             },
             enc_expect: None,
             last_tag: 0,
+            sealed: policy.sealed,
             error: None,
         }
     }
@@ -641,7 +713,7 @@ impl GblParser {
                 }
                 // A sealed image goes whole to the bootloader, which refuses a
                 // packet after the end tag's: nothing may follow it.
-                Stage::Padding if self.policy.sealed => return Err(GblError::TrailingData),
+                Stage::Padding if self.sealed => return Err(GblError::TrailingData),
                 Stage::Padding => {
                     for &b in data {
                         self.padding += 1;
@@ -671,7 +743,7 @@ impl GblParser {
         if self.tags == 1 && tag != TAG_HEADER {
             return Err(GblError::NotGbl);
         }
-        if self.policy.sealed && tag != TAG_HEADER {
+        if self.sealed && tag != TAG_HEADER {
             return self.sealed_tag_start(tag, len);
         }
         let ok_len = match tag {
@@ -768,7 +840,8 @@ impl GblParser {
                 if version & 0xFF00_0000 != VERSION_MAJOR {
                     return Err(GblError::Version(version));
                 }
-                if self.policy.sealed {
+                self.sealed |= self.policy.or_sealed && ty == TYPE_ENCRYPTED | TYPE_SIGNED;
+                if self.sealed {
                     if ty != TYPE_ENCRYPTED | TYPE_SIGNED {
                         return Err(GblError::NotSealed);
                     }
@@ -807,6 +880,9 @@ impl GblParser {
                     return Err(GblError::BeyondFlash {
                         end: end.min(u64::from(u32::MAX)) as u32,
                     });
+                }
+                if address == self.policy.app_start && b.len() >= 12 {
+                    self.info.vectors = Some((word(4), word(8)));
                 }
                 self.info.prog_tags += 1;
                 self.info.prog_bytes += len - 4;
@@ -854,7 +930,7 @@ impl GblParser {
             });
         }
         let mut info = self.info;
-        if self.policy.sealed {
+        if self.sealed {
             // The end tag came after the signature (`sealed_tag_start`).
             info.size = self.offset;
             return Ok(info);
@@ -866,6 +942,18 @@ impl GblParser {
         {
             return Err(GblError::BeyondZrhpWindow { end: info.prog_end });
         }
+        if let Some((ram, ram_end)) = self.policy.vectors
+            && info.has_application()
+        {
+            let (sp, reset) = info.vectors.ok_or(GblError::NoVectorTable)?;
+            let entry = reset & !1;
+            if !(ram..=ram_end).contains(&sp)
+                || reset & 1 == 0
+                || !(self.policy.app_start..self.policy.flash_end).contains(&entry)
+            {
+                return Err(GblError::OtherChip { sp, reset });
+            }
+        }
         info.size = self.offset;
         Ok(info)
     }
@@ -876,7 +964,10 @@ fn needed(tag: u32, len: u32) -> usize {
     match tag {
         TAG_HEADER => 8,
         TAG_APPLICATION => APP_DATA_LEN,
-        TAG_PROG | TAG_ERASEPROG | TAG_END | TAG_ENC_INIT => 4,
+        // The address, and at the application base the vector table's
+        // stack pointer and reset handler.
+        TAG_PROG | TAG_ERASEPROG => 12,
+        TAG_END | TAG_ENC_INIT => 4,
         TAG_METADATA => len.min(64) as usize,
         _ => 0,
     }
