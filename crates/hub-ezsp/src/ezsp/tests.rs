@@ -1344,8 +1344,9 @@ fn version_policy() {
     assert!(v(11).runtime_packet_buffers() && !v(12).runtime_packet_buffers());
     assert!(
         v(13).is_hardware_verified()
+            && v(9).is_hardware_verified()
             && !v(8).is_hardware_verified()
-            && !v(9).is_hardware_verified()
+            && !v(12).is_hardware_verified()
     );
     assert!(v(14).uses_sl_status() && v(14).wide_message_tag() && v(14).alias_fields());
     assert_eq!(StackVersion(0x7450).to_string(), "7.4.5.0");

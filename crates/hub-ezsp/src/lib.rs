@@ -113,7 +113,7 @@
 //! Verified in the SDK sources: 8 (EmberZNet 6.7–7.0), 9 (7.1, 7.2.0), 10
 //! (7.2.1), 11 (7.2.2–7.2.4), 12 (7.3), 13 (7.4–7.5), 14 (8.0.0–8.0.2), 16
 //! (8.0.3, 8.1), 17 (8.2.0–8.2.1), 18 (8.2.2–8.2.3); see
-//! [`ezsp::version`]. On hardware: 13 only
+//! [`ezsp::version`]. On hardware: 9 and 13
 //! ([`ezsp::version::HARDWARE_VERIFIED_VERSIONS`]). 15 (no public SDK tag)
 //! and versions above 18 are refused with [`VersionError::Unverified`]
 //! unless [`VersionPolicy::accept_unverified`] is set, in which case they
