@@ -329,12 +329,16 @@ impl Prober for UartProber {
                 select::probe_zrhp(rx, tx, self.zrhp_lines.clone(), cookie(), ProbeTimes::default())
             }
             Probe::Bootloader => {
+                let flow = uart::flow();
+                uart::set_flow(false);
                 uart::set_baud(gecko::BAUD);
-                match gecko::probe(&mut GeckoPort::default()) {
+                let r = match gecko::probe(&mut GeckoPort::default()) {
                     Ok(Some(m)) => Ok(Found::Bootloader { version: m.version.map(|(a, b, c)| format!("{a}.{b:02}.{c:02}")) }),
                     Ok(None) => Err("no bootloader menu".into()),
                     Err(e) => Err(e.0.into()),
-                }
+                };
+                uart::set_flow(flow);
+                r
             }
             // The MG24 runs no Z-Stack (`Prober::znp` is false: never asked).
             Probe::Znp => Err("not asked on this board".into()),
@@ -779,6 +783,7 @@ fn job(image: &J, o: StartOpts) -> Result<String, String> {
             j.sent = 0;
         }
         phase("entering the bootloader");
+        uart::set_flow(false);
         uart::set_baud(gecko::BAUD);
         uart::flush_input();
         if let Err(e) = lines::enter_bootloader() {

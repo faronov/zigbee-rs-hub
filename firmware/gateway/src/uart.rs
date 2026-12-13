@@ -13,7 +13,7 @@
 
 use std::io;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 use esp_idf_svc::sys::{self, EspError, esp};
 use hub_core::profile::NcpUart;
@@ -26,6 +26,12 @@ const RX_FULL_THRESHOLD: u16 = 64;
 const RX_TIMEOUT_SYMBOLS: u8 = 2;
 
 static PORT: AtomicU32 = AtomicU32::new(u32::MAX);
+const NO_PIN: u8 = u8::MAX;
+/// UART1's pins (the profile's; NO_PIN when not wired).
+static TX_PIN: AtomicU8 = AtomicU8::new(NO_PIN);
+static RX_PIN: AtomicU8 = AtomicU8::new(NO_PIN);
+static RTS_PIN: AtomicU8 = AtomicU8::new(NO_PIN);
+static CTS_PIN: AtomicU8 = AtomicU8::new(NO_PIN);
 
 /// Rung by the event task when bytes arrive: the ZRHP driver reads the
 /// port then, without a reader thread of its own
@@ -35,6 +41,12 @@ static PORT: AtomicU32 = AtomicU32::new(u32::MAX);
 pub static BELL: hub_ncp::transport::BellSlot = hub_ncp::transport::BellSlot::new();
 /// Current rate.
 pub static BAUD: AtomicU32 = AtomicU32::new(0);
+/// Hardware flow control is on now.
+static FLOW: AtomicBool = AtomicBool::new(false);
+/// The profile's flow setting, restored after a bootloader session.
+static FLOW_DEFAULT: AtomicBool = AtomicBool::new(false);
+/// RX FIFO level that deasserts RTS, bytes (the FIFO is 128).
+const RX_FLOW_THRESH: u8 = 120;
 /// RX FIFO overflows and ring-full events.
 pub static OVERRUNS: AtomicU32 = AtomicU32::new(0);
 /// Frame/parity errors.
@@ -143,6 +155,7 @@ impl Lease {
             if b != 0 {
                 set_baud(b);
             }
+            set_flow(FLOW_DEFAULT.load(Ordering::Relaxed));
             flush_input();
             PARKED.store(false, Ordering::Release);
         }
@@ -185,6 +198,13 @@ pub fn init(c: &NcpUart, baud: u32) -> Result<(), EspError> {
     }
     PORT.store(c.port.into(), Ordering::Relaxed);
     BAUD.store(baud, Ordering::Relaxed);
+    TX_PIN.store(c.tx, Ordering::Relaxed);
+    RX_PIN.store(c.rx, Ordering::Relaxed);
+    RTS_PIN.store(c.rts.unwrap_or(NO_PIN), Ordering::Relaxed);
+    CTS_PIN.store(c.cts.unwrap_or(NO_PIN), Ordering::Relaxed);
+    let flow = c.line.flow && c.flow_wired();
+    FLOW_DEFAULT.store(flow, Ordering::Relaxed);
+    set_flow(flow);
     Ok(())
 }
 
@@ -238,6 +258,43 @@ pub fn set_baud(baud: u32) {
 /// Current rate.
 pub fn baud() -> u32 {
     BAUD.load(Ordering::Relaxed)
+}
+
+/// Hardware flow control is on now.
+pub fn flow() -> bool {
+    FLOW.load(Ordering::Relaxed)
+}
+
+/// Turn ESP-IDF's RTS/CTS flow control on or off (the bootloader's UART
+/// does not use the radio's RTS line: the hub disables flow while it runs).
+pub fn set_flow(on: bool) {
+    let (tx, rx) = (TX_PIN.load(Ordering::Relaxed), RX_PIN.load(Ordering::Relaxed));
+    let (rts, cts) = (RTS_PIN.load(Ordering::Relaxed), CTS_PIN.load(Ordering::Relaxed));
+    if rts == NO_PIN || cts == NO_PIN {
+        FLOW.store(false, Ordering::Relaxed);
+        return;
+    }
+    if let Some(p) = port() {
+        unsafe {
+            if on {
+                sys::uart_set_pin(p, tx.into(), rx.into(), rts.into(), cts.into());
+                sys::gpio_set_pull_mode(cts.into(), sys::gpio_pull_mode_t_GPIO_PULLDOWN_ONLY);
+                sys::uart_set_hw_flow_ctrl(p, sys::uart_hw_flowcontrol_t_UART_HW_FLOWCTRL_CTS_RTS, RX_FLOW_THRESH);
+            } else {
+                // Flow off: RTS is a plain GPIO held low ("ready"), so a
+                // bootloader that does use flow control keeps transmitting;
+                // CTS is ignored and pulled down.
+                sys::uart_set_hw_flow_ctrl(p, sys::uart_hw_flowcontrol_t_UART_HW_FLOWCTRL_DISABLE, 0);
+                sys::gpio_reset_pin(rts.into());
+                sys::gpio_set_direction(rts.into(), sys::gpio_mode_t_GPIO_MODE_INPUT_OUTPUT);
+                sys::gpio_set_level(rts.into(), 0);
+                sys::gpio_reset_pin(cts.into());
+                sys::gpio_set_direction(cts.into(), sys::gpio_mode_t_GPIO_MODE_INPUT);
+                sys::gpio_set_pull_mode(cts.into(), sys::gpio_pull_mode_t_GPIO_PULLDOWN_ONLY);
+            }
+        }
+        FLOW.store(on, Ordering::Relaxed);
+    }
 }
 
 /// Read what is buffered, waiting up to `ms` for the first byte.
