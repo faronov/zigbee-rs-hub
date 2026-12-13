@@ -1,3 +1,5 @@
+**English** | [Русский](README.ru.md)
+
 # Fuzz targets
 
 [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) (libFuzzer) targets of

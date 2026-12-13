@@ -1,10 +1,17 @@
+**English** | [Русский](dependency-map.ru.md)
+
 # RFC 0001, Appendix A: board-parameter dependency map
 
 Citations are to `faronov/zigbee-rs-hub` at `99fde27db0c7d1afd0376ecba0a6d27f9c5ea563` unless prefixed:
 - `zigbee-rs:` means `faronov/zigbee-rs` at `1700f4dc6ccc07bf893bab49594bd732c7a2f0b7`.
 - `zrs-defs:` means `faronov/zigbee-rs-definitions` at `c8650976211c4cd08234d9be0523f6568ad2c65a`.
 
-Every row below is **Implemented** (it describes current code) unless the row's last column says otherwise. "Copies" counts the independent places where the same fact is written by hand. A place that derives the fact from another is not counted.
+This map is a snapshot of the baseline. Since then the registry (`boards/`,
+`tools/boardc`) has replaced several of these copies; the RFC's
+[implementation status](../0001-declarative-board-definitions.md#implementation-status-2026-12-12)
+lists what has landed.
+
+Every row below is **Implemented** (it describes the code at the baseline) unless the row's last column says otherwise. "Copies" counts the independent places where the same fact is written by hand. A place that derives the fact from another is not counted.
 
 ## A.1 Hardware facts
 

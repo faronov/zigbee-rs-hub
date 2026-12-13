@@ -1,3 +1,5 @@
+**English** | [Русский](README.ru.md)
+
 # zdefc-proto
 
 Python prototype of `zdefc`, the definition compiler (YAML → CBOR) specified

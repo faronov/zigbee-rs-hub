@@ -1,3 +1,5 @@
+**English** | [Русский](README.ru.md)
+
 # herdsman-coverage
 
 Measures how much of

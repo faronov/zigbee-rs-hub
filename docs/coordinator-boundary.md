@@ -1,3 +1,5 @@
+**English** | [Русский](coordinator-boundary.ru.md)
+
 # Coordinator backend boundary (plan phase 4)
 
 **Status:** PRs A–G, I, H1 (backend selection, §6 "As implemented") and
@@ -5,7 +7,20 @@ H2 (the Dongle-M firmware on the EZSP backend, `docs/dongle-max.md`) are
 implemented; J is open. Implements step 2 of `docs/coordinator-profiles.md` §5 against
 §3–§4. The design text is the plan made on `main` 1feaac8 (open PRs #54,
 #55, #56 considered); the "As implemented" notes record what the code
-does where it differs.
+does where it differs. All three backends exist since: ZRHP
+(`hub_ncp::coord`), EZSP (`hub_ezsp::coord`, `docs/ezsp-backend.md`) and
+ZNP (`hub_znp::coord`, `docs/znp-backend.md`). NCP firmware updates of
+EZSP and ZNP radios are done by the gateway firmware outside this
+boundary (§5, "Firmware update").
+
+Contents: [1. Coupling inventory](#1-current-coupling-inventory) ·
+[2. Proposed boundary](#2-proposed-boundary) ·
+[3. Threading model](#3-threading-model) ·
+[4. ZRHP mapping](#4-zrhp-mapping-hub_ncpcoord) ·
+[5. EZSP and ZNP mapping](#5-ezsp-and-znp-mapping-validates-the-abstraction) ·
+[6. Cargo features and size](#6-cargo-features-and-size) ·
+[7. Migration plan](#7-migration-plan-small-prs-in-order) ·
+[8. Risks and decisions](#8-risks-and-decisions-needed)
 
 Invariants for every step: ZRHP message IDs, payloads, `CallOpts`/timeouts,
 request ordering and `hubdata` bytes are unchanged; resume, `NWK_INIT`
@@ -231,8 +246,8 @@ and key_seq are informative and are rewritten when they change.
 - `HostStore`: the backend decides (the ZRHP lifecycle, unchanged).
 - `NcpNv`: hub-app compares the NCP's identity with the hubdata tag (§2.7).
 
-`docs/coordinator-profiles.md:111` must drop channel and PAN ID from the
-identity list.
+`docs/coordinator-profiles.md` §3 must drop channel and PAN ID from the
+identity list (done: they are informative there).
 
 ### 2.6 Administration (job threads only; defaults `Err(Unsupported)`)
 
@@ -640,17 +655,17 @@ admin job threads ─► NetworkAdmin (blocking allowed)
 
 The ZNP column is implemented in `hub_znp::coord` for Z-Stack 3.x.0
 (Koenkk's coordinator builds; checked on a CC2652P stick with build
-20250321; details and deviations in `docs/znp-backend.md`). The EZSP column is
+20250321; details and deviations in `docs/znp-backend.md`). The EZSP column was
 **pinned for EZSP 13 (EmberZNet 7.4.x, Gecko SDK 4.4.5/4.4.6, the
 SONOFF Dongle Max NCP)** and checked for 14–18: frame IDs and layouts from
 the SDK headers (Gecko SDK 4.4.6, Simplicity SDK 2024.6.0/2025.6.3
 `ezsp-enum.h`, `command-functions.h`, `ezsp-frame-utilities.{c,h}`), the
-semantics from UG100/UG101. On a Dongle Max (stock 7.4.5 NCP) the ASH
-reset, the EZSP 13 negotiation, `VERSION_INFO`, the EUI64, the
-manufacturing tokens and `networkInit` NOT_JOINED are confirmed (see
-`docs/ezsp-backend.md`); other behaviour against a real NCP is not verified
-yet (host tests against the simulated NCP; HIL on the Dongle Max is a
-follow-up). Implemented in `hub_ezsp::coord` (EZSP backend PR); details and
+semantics from UG100/UG101. EZSP 8–12 (EmberZNet 6.7–7.3) were added
+later with their own key frames (`docs/ezsp-backend.md`, "Versions"). On
+a Dongle Max (stock 7.4.5 NCP) the session start, the capacities, permit
+join, the join and interview of a sleepy end device, a backup export and
+a same-network restore ran; the rest is host-tested against the
+simulated NCP. Implemented in `hub_ezsp::coord` (EZSP backend PR); details and
 choices: `docs/ezsp-backend.md`.
 
 | Boundary | EZSP/ASH (EmberZNet) | ZNP/MT (Z-Stack) |
@@ -665,7 +680,7 @@ choices: `docs/ezsp-backend.md`.
 | Groups | **pinned:** `setMulticastTableEntry` 0x0064; the table is written again in every session (RAM on the NCP; assumed, the replay is harmless either way) | `ZDO_EXT_ADD_GROUP` (NV: duplicates on resync) |
 | Ownership | **pinned:** `NcpNv` (`networkInit`: the NCP resumes its network or answers `NOT_JOINED`); identity = `getNetworkParameters` + `getNetworkKeyInfo` 0x0116 + security manager `exportKey` 0x0114 (key ID; `None` when the key is not exportable: EPID-only match) | `NcpNv` (`ZCD_NV_*`) |
 | Backup | `exportKey` 0x0114 (13: `key, status`; 14+: `status, key, context`) for the network key and the hashed TC link key root, `exportLinkKeyByIndex` 0x010F (13: `eui, key, metadata, status`; 14+: `status, context, key, metadata`), `getNetworkKeyInfo`, `getValue(APS_FRAME_COUNTER)`, child table; restore through the custom/restored EUI64 token, `setValue` NWK/APS frame counters, `setInitialSecurityState` + `NO_FRAME_COUNTER_RESET`, `importLinkKey` 0x010E, `formNetwork`, `setChildData`, NCP resets (`docs/ezsp-backend.md`) | NV reads of the NIB, `NWK_ACTIVE_KEY_INFO`, `NWK_SEC_MATERIAL_TABLE`, `TCLK_SEED`, `TCLK_TABLE` (hashed keys), `APS_KEY_DATA_TABLE` + `APS_LINK_KEY_TABLE`, the address manager; restore as zigpy-znp's `write_network_info` (a temporary network formed, then the NV written) |
-| Firmware update | follow-up: `launchStandaloneBootloader` 0x008F + XMODEM GBL | follow-up: TI ROM BSL (reset + backdoor lines) |
+| Firmware update | done outside the boundary: the gateway firmware resets the EFR32 into its Gecko bootloader through the board's lines and sends the GBL over XMODEM-CRC (`hub_core::gecko`; `launchStandaloneBootloader` 0x008F is not used); the backend reports `fw_update: None` | done outside the boundary: the gateway firmware drives the TI ROM BSL through the reset and backdoor lines (`hub_core::tibsl`, the lite edition's boards); the backend reports `fw_update: None` |
 
 **Conclusions:**
 - Both protocols are serialized command/response with asynchronous
@@ -947,6 +962,7 @@ C and B can land in parallel with #55. F conflicts with #55's `hub.rs` and
 9. **RAM:** approve the internal-RAM budget for the pump stack and the
    preallocated event slots; measure the high-water mark on hardware.
 10. **EZSP/ZNP facts:** the EZSP commands and layouts of §5 are pinned
-    for EZSP 13–18 from the SDK headers; their behaviour on a real NCP
-    (callback timing, capacities, key export under Secure Vault) waits for
-    HIL on the Dongle Max. The ZNP column stays *assumed*.
+    for EZSP 13–18 from the SDK headers (8–12 added later); on a real NCP
+    the Dongle Max ran the core paths (§5), while callback timing under
+    load and key export under Secure Vault are still open. The ZNP column
+    is implemented and ran on a CC2652P stick (`docs/znp-backend.md`).

@@ -1,3 +1,5 @@
+**English** | [Русский](znp-backend.ru.md)
+
 # ZNP coordinator backend
 
 `hub_znp::coord` (feature `coord`, on by default) is the hub's coordinator
@@ -12,13 +14,29 @@ every backend), and **run on one CC2652P USB stick** (SONOFF ZBDongle-P,
 Koenkk's Z-Stack 3.x.0 coordinator 20250321) from `hubctl` on a Mac: the
 session, forming, resuming, permit join, groups, TX power, energy scan,
 channel change, tables, backup, and a restore onto the stick ("On a
-CC2652P stick" below). No device has joined it yet. The Linux daemon runs
-it on a serial port or over TCP (a remote radio, `docs/remote-radio.md`),
-and its `auto` finds a Z-Stack radio ("Auto detection and `--probe`"). In
-one firmware image: `zrh-lite-znp`, the lite edition for the HamGeek
-HMG-01 Plus's CC2652P7 (untested board profile, `docs/lite-edition.md`);
-the other TI-radio boards (SLZB-06, -06p7, SONOFF Dongle-MP10) need an
-image with it ("In the firmware").
+CC2652P stick" below). No device has joined that stick. In a firmware
+image, `zrh-lite-znp` 0.5.0 ran on testers' HamGeek HMG-01 Plus units
+(CC2652P7, Z-Stack 20240710): boot, the ZNP session, Ethernet, the web UI
+and a paired device (`docs/coordinator-profiles.md` §2,
+`docs/hmg01-plus.md`). The Linux daemon runs it on a serial port or over
+TCP (a remote radio, `docs/remote-radio.md`), and its `auto` finds a
+Z-Stack radio ("Auto detection and `--probe`"). Firmware images with it:
+`zrh-lite-znp` (the lite edition for the HMG-01 Plus's CC2652P7,
+`docs/lite-edition.md`), `zrh-zbbp` (SONOFF Zigbee Bridge Pro) and
+`zrh-gw90` (AVATTO GW90-TI), all untested or experimental board
+profiles; the SLZB-06's TI models and the SONOFF Dongle-MP10 still need
+an image ("In the firmware").
+
+Contents: [Targets](#targets) · [Versions](#versions) ·
+[Transport](#transport-and-finding-the-ncp) ·
+[Auto detection](#auto-detection-and---probe) · [Over TCP](#over-tcp) ·
+[Session start](#session-start) · [Watchdog](#ncp-health-watchdog) ·
+[Forming](#forming-and-leaving) · [Requests](#requests) ·
+[Indications](#indications) · [Network operations](#network-operations) ·
+[Capabilities](#capabilities) · [Backup and restore](#backup-and-restore) ·
+[In the hub app](#in-the-hub-app) · [In the firmware](#in-the-firmware) ·
+[On a CC2652P stick](#on-a-cc2652p-stick) ·
+[Known gaps](#not-verified-known-gaps) · [Sources](#sources)
 
 ## Targets
 
@@ -319,7 +337,7 @@ The simulator sends the raw copy 8 ms after the AREQ
 | coexistence (PTA) | no |
 | radio | energy scan, channel change, TX power (range unknown); no active scan |
 | backup | export (keys included), restore |
-| firmware update | none yet (TI ROM serial bootloader: a follow-up) |
+| firmware update | not through the backend (`fw_update: None`): the gateway firmware writes the TI radio through its ROM serial bootloader (`hub_core::tibsl`, `firmware/gateway/src/tiflash.rs`, the lite edition's boards) |
 | diagnostics | yes |
 | ownership | `NcpNv` (the NCP keeps the network; the hub's tag decides) |
 
@@ -410,8 +428,11 @@ watchdog's (`znp::BoardLine`; held while an NCP updater has the UART:
 `ncp::watchdog_hold`, in the lite edition while `ncp bsl` has the radio
 in its ROM bootloader). With the remote radio (`zrh-donglem`'s default)
 it also runs a Z-Stack radio over TCP (Settings › Zigbee radio,
-`backend` `znp` or `auto`, "Over TCP"). The images of the other boards
-with a TI radio will turn it on: the SLZB-06 family's profiles exist, one
+`backend` `znp` or `auto`, "Over TCP"). The lite edition's other ZNP
+images build on `zrh-lite-znp`'s features (gateway feature `lite-znp`):
+`zrh-zbbp` (SONOFF Zigbee Bridge Pro, with PSRAM, `firmware/zbbp`) and
+`zrh-gw90` (AVATTO GW90-TI, its 16 MB table, `firmware/gw90`). The
+SLZB-06 family's profiles exist, one
 per radio (`hub_core::profile::SLZB_06M`, `SLZB_06MG24`, `SLZB_06P7`,
 `SLZB_06_CC2652P`; untested; its image `zrh-slzb06` runs EZSP on the
 SLZB-06M's), an image for its TI models (SLZB-06, -06p7) and a
@@ -480,8 +501,8 @@ backdoor), then driven by `hubctl --backend znp --serial
   another network formed (another channel), then the backup restored with
   `force` and `confirm` in ~35 s: extended PAN ID, PAN ID, channel,
   update ID, key and TCLK seed equal to the backup's; the NWK frame
-  counter started at 12 501 (`floor_raised`: above the replaced
-  network's counters, plus the margin).
+  counter started above the replaced network's counters plus the margin
+  (`floor_raised`).
 - **Auto detection, `--probe`, over TCP** (the Linux daemon built for
   macOS, the same stick and network, 2026-12-01):
   - `zigbee-rs-hub --radio /dev/cu.usbserial-0001 --probe`, without and
@@ -526,10 +547,12 @@ backdoor), then driven by `hubctl --backend znp --serial
 - Energy to dBm is an estimate.
 - The frame counter restore delta behaviour of real Z-Stack builds beyond
   the stick (Z-Stack writes the counter to NV in steps).
-- Active scan, Green Power, fragmentation and firmware update (TI ROM
-  bootloader over the board's BSL line) are follow-ups.
-- Over TCP: not run on an SLZB-06/-06P7 or UZG-01 yet (a CC2652P stick
-  behind a local bridge, below).
+- Active scan, Green Power and fragmentation are follow-ups. The radio's
+  firmware update (TI ROM bootloader over the board's BSL line) exists
+  in the lite edition's firmware, outside the backend; what ran on which
+  board is in the board pages and `docs/compatibility.md`.
+- Over TCP: not run on an SLZB-06/-06P7 or UZG-01 yet (only a CC2652P
+  stick behind a local bridge, above).
 
 ## Sources
 

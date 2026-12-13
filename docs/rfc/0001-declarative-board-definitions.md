@@ -1,8 +1,10 @@
+**English** | [Русский](0001-declarative-board-definitions.ru.md)
+
 # RFC 0001: Declarative board definitions and data-driven firmware builds
 
 | | |
 |---|---|
-| Status | **Accepted** (2026-12-09; decisions in §0). This document: research and architecture only, no production code changes. |
+| Status | **Accepted** (2026-12-09; decisions in §0), **being implemented**: PRs 2–8 merged (2026-12-09 to 2026-12-10), PR 9 in draft; see [Implementation status](#implementation-status-2026-12-12). This document: research and architecture; its citations stay at the baselines below. |
 | Date | 2026-12-09 |
 | Scope | `faronov/zigbee-rs-hub` (primary), `faronov/zigbee-rs`, `faronov/zigbee-rs-definitions` |
 | Baselines | hub `99fde27db0c7d1afd0376ecba0a6d27f9c5ea563` (main, after #220); zigbee-rs `1700f4dc6ccc07bf893bab49594bd732c7a2f0b7` (master, after #78); zigbee-rs-definitions `c8650976211c4cd08234d9be0523f6568ad2c65a` |
@@ -15,6 +17,59 @@
 - **[PoC]**: implemented only in `research/boardc`, outside production.
 
 **Citations.** A bare `path:line` points to zigbee-rs-hub at the baseline above. A `zigbee-rs:` prefix points to zigbee-rs and a `zrs-defs:` prefix to zigbee-rs-definitions, each at its baseline.
+
+**Contents.** [Implementation status](#implementation-status-2026-12-12) ·
+[0. Decisions](#0-decisions-2026-12-09) ·
+[1. Executive summary](#1-executive-summary) ·
+[2. Existing architecture](#2-existing-architecture-and-dependency-map) ·
+[3. Duplication](#3-duplication-and-maintenance-problems) ·
+[4. Alternatives](#4-alternatives) ·
+[5. Recommended architecture](#5-recommended-architecture) ·
+[6. Schema](#6-schema) · [7. Board examples](#7-concrete-board-examples) ·
+[8. Repository structure](#8-repository-and-crate-structure) ·
+[9. Board compiler](#9-board-compiler-and-build-pipeline) ·
+[10. Host/NCP sharing](#10-hostncp-sharing-strategy) ·
+[11. Compile-time vs runtime](#11-compile-time-vs-runtime-configuration) ·
+[12. Backward compatibility](#12-backward-compatibility) ·
+[13. Security and safety](#13-security-and-hardware-safety) ·
+[14. Roadmap](#14-incremental-roadmap) ·
+[15. Testing and HIL](#15-testing-and-hil-qualification) ·
+[16. Open questions](#16-open-questions-and-non-goals) ·
+[17. PR sequence](#17-sequence-of-small-independently-reviewable-prs) ·
+[Final acceptance criterion](#final-acceptance-criterion-achievable)
+
+---
+
+## Implementation status (2026-12-12)
+
+The registry and its compiler are in the tree: `boards/` (chips, boards,
+layouts, images, generated `images.json` and `resources.json`; how to add
+a board: [`boards/README.md`](../../boards/README.md)) and `tools/boardc`.
+`research/boardc` is the frozen proof of concept. Progress against §17:
+
+| PR (§17) | State | Pull requests |
+|---|---|---|
+| 1 RFC + PoC | merged | #222 |
+| 2 `tools/boardc`, schema, validator, `boards/` | merged | #223 |
+| 3 Equivalence gate | merged | #226 |
+| 4 Profiles generated (`crates/hub-core/src/generated/profiles.rs`) | merged | #230 |
+| 4a `pta` → `Pta { lines, enabled }` (decision Q5) | merged | #233 |
+| 4b SLZB-06 split per radio (decision Q3): `slzb-06m`, `slzb-06mg24`, `slzb-06p7`, `slzb-06-cc2652p` | merged | #234 |
+| — Link rates per radio firmware in the board file (decision Q4) | merged | #235 |
+| 5 Image layer: GW90-TI end to end, then the gateway family and the S3 images | merged | #236, #239, #240 |
+| 6 `release-images.py` reads `images.json` behind `--tables` | merged | #241 |
+| 7 Release tables and the passport's board list from the registry | merged | #242, #243 |
+| 7a Manifest field `hardware_tested` | merged | #245 |
+| 7b (zigbee-rs) Flasher confirmation for `hardware_tested: false` | merged | faronov/zigbee-rs#93 |
+| 8 Stack-gate inputs from `boardc` | merged | #247 |
+| 9 sdkconfig board fragments | draft | #249 |
+| 10a (zigbee-rs) `boards.json` UART wiring | merged | faronov/zigbee-rs#94, faronov/zigbee-rs#98 |
+| 10, 11, 12, 13, 14 | not started | — |
+
+§15.1 (the DIY lite proxy) was revised in #228. Its board file
+(`boards/boards/diy/lite-proxy-h2.toml`) does not exist yet. The eWeLink
+ZB-GW03 (#225, image `zrh-gw03`) came after the RFC's baseline; its board
+file is `boards/boards/eachen/zb-gw03.toml`.
 
 ---
 
