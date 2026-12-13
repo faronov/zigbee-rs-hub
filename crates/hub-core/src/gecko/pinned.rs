@@ -15,6 +15,16 @@
 //! the first with a note when its version is unknown; the hub refuses an
 //! entry a known bootloader does not take. The zigbee-rs ZRHP NCP for the Dongle-M is not
 //! here: its release assets have no CORS-open host the browser can read.
+//!
+//! An entry may be **manual** ([`Pinned::online`] `false`): a GitHub
+//! release asset, whose `github.com/.../releases/download/...` URL
+//! redirects without `Access-Control-Allow-Origin`, so the browser cannot
+//! read it. The web UI then links the file for the owner to download and
+//! upload by hand; the hub names it once checked ([`by_digest`]) and still
+//! takes it only where its bootloader fits. The ZB-GW03 with an open
+//! bootloader (an SM-011 reflashed over SWD) has such an entry: Nerivec's
+//! EmberZNet NCP for the EFR32MG21 ZB-GW04, the same chip, UART pins and
+//! bootloader entry pin as the SM-011.
 
 use super::gbl::Policy;
 use super::stream::MAX_FILE;
@@ -44,6 +54,9 @@ pub struct Pinned {
     pub bootloader: ((u8, u8), (u8, u8)),
     /// What it needs, as the web UI says it (with [`ANY`]: nothing).
     pub needs: &'static str,
+    /// The browser can download it (a CORS-open host); `false`: the owner
+    /// downloads it and uploads the file (module docs).
+    pub online: bool,
 }
 
 /// Every bootloader.
@@ -61,8 +74,9 @@ pub const PINNED: &[Pinned] = &[
         size: 235_580,
         sha256: "4b0f74cd01c61c9c402a0c14bfc490dbc7101615258d63a5027a636ebc697848",
         policy: Policy::sealed(MAX_FILE),
-        bootloader: ((1, 9), (255, 255)),
+        bootloader: ((1, 9), (2, 0)),
         needs: "a ZB-GW03 V1.4 (Gecko bootloader 1.9.x)",
+        online: true,
     },
     // The V1.2's repair image: the only key its bootloader takes; EZSP 8,
     // which the hub's EZSP backend may not speak (docs/zb-gw03.md).
@@ -78,6 +92,25 @@ pub const PINNED: &[Pinned] = &[
         policy: Policy::sealed(MAX_FILE),
         bootloader: ((0, 0), (1, 9)),
         needs: "a ZB-GW03 V1.2 (Gecko bootloader 1.3.x)",
+        online: true,
+    },
+    // An SM-011 reflashed over SWD with an open Gecko bootloader (2.0 or
+    // newer; Nerivec's easyiot_zb-gw04_bootloader): Nerivec's stable
+    // release (v2025.6.2-update1), EmberZNet 8.2.2.0 (EZSP 18), XON/XOFF at
+    // 115 200 Bd, plain. A release asset: manual (no CORS).
+    Pinned {
+        board: "eachen-zb-gw03",
+        id: "sm011-open-nerivec-8.2.2.0",
+        label: "EmberZNet 8.2.2.0 (Nerivec's ZB-GW04 build, EZSP 18): for an SM-011 with an open bootloader",
+        version: "8.2.2.0",
+        url: "https://github.com/Nerivec/silabs-firmware-builder/releases/download/v2025.6.2-update1/\
+              easyiot_zb-gw04-1v1_zigbee_ncp_8.2.2.0_115200_sw_flow.gbl",
+        size: 213_908,
+        sha256: "a99fe1a9d967ccebddba0ef3e547f2e7af3d5949b30fe77b1c756a13997fdcc6",
+        policy: Policy::sm011(MAX_FILE),
+        bootloader: ((2, 0), (255, 255)),
+        needs: "an SM-011 reflashed with an open Gecko bootloader (2.0 or newer)",
+        online: false,
     },
     Pinned {
         board: "dongle-m",
@@ -91,6 +124,7 @@ pub const PINNED: &[Pinned] = &[
         policy: Policy::mg24_1536k(RADIO.size),
         bootloader: ANY,
         needs: "",
+        online: true,
     },
 ];
 

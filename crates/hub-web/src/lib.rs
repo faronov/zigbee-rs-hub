@@ -473,15 +473,16 @@ mod tests {
     /// stays as it is; a table without an app is refused. The NCP firmware
     /// line names its protocol by backend (none for Z-Stack, whose MT
     /// version is in its text). The pinned radio image's version is matched
-    /// in the running firmware's text; the image offered is the first the
-    /// radio's bootloader takes.
+    /// in the running firmware's text (that version or a newer one: nothing
+    /// to offer); the image offered is the first the radio's bootloader
+    /// takes.
     #[test]
     fn merged_images_and_ncp_protocols() {
         let page = include_str!("../web/index.html");
         let a = page.find("function unmerge(u){").expect("unmerge()");
         let unmerge = &page[a..a + page[a..].find("\nasync function gnUp").expect("its end")];
         let ncp = page.lines().find(|l| l.starts_with("const ncpFw=")).expect("ncpFw");
-        let same = page.lines().find(|l| l.starts_with("const gnSame=")).expect("gnSame");
+        let same = page.lines().find(|l| l.starts_with("const gnAhead=")).expect("gnAhead");
         let pick = page.lines().find(|l| l.starts_with("const gnPick=")).expect("gnPick");
         let js = format!(
             "{unmerge}\n{ncp}\n{same}\n{pick}\n{}",
@@ -507,9 +508,10 @@ eq(ncpFw({fw:"zigbee-rs NCP 0.1.7",protocol:"2.7",backend:"zrhp"}),"zigbee-rs NC
 eq(ncpFw({fw:"EmberZNet 7.4.4",protocol:"13.0",backend:"ezsp"}),"EmberZNet 7.4.4 · EZSP 13");
 eq(ncpFw({fw:"Z-Stack 3.x.0 20250321 (MT 2.7.1, transport 2)",protocol:"2.7",backend:"znp"}),"Z-Stack 3.x.0 20250321 (MT 2.7.1, transport 2)");
 eq(ncpFw({fw:"x",protocol:"2.7"}),"x");
-// The pinned radio image's version against the running firmware's text (network/info ncp.fw).
-eq([gnSame("EmberZNet 7.4.5.0 build 397","7.4.5.0"),gnSame("EmberZNet 7.4.5.0 build 397","7.4.5"),gnSame("EmberZNet 7.4.3.0 build 1","7.4.5.0"),
- gnSame("EmberZNet 7.4.50.0 build 1","7.4.5"),gnSame("","7.4.5"),gnSame("zigbee-rs NCP 0.1.7","7.4.5")],[true,true,false,false,false,false]);
+// The pinned radio image's version against the running firmware's text (network/info ncp.fw): the same or newer.
+eq([gnAhead("EmberZNet 7.4.5.0 build 397","7.4.5.0"),gnAhead("EmberZNet 7.4.5.0 build 397","7.4.5"),gnAhead("EmberZNet 7.4.3.0 build 1","7.4.5.0"),
+ gnAhead("EmberZNet 7.4.50.0 build 1","7.4.5"),gnAhead("","7.4.5"),gnAhead("zigbee-rs NCP 0.1.7","7.4.5"),
+ gnAhead("EmberZNet 9.0.2.0 build 1","8.2.2.0"),gnAhead("EmberZNet 8.2.1.0 build 1","8.2.2.0")],[true,true,false,true,false,false,true,false]);
 // The entry the radio's bootloader takes (ZB-GW03: CoolKit's for V1.4, Tasmota's for V1.2, CoolKit's while unknown).
 const a={id:"coolkit"},b={id:"tasmota"},pick=(fa,fb)=>gnPick([{...a,fits:fa},{...b,fits:fb}]).map(e=>e&&e.id);
 eq([pick(null,null),pick(true,false),pick(false,true),pick(false,false),gnPick([])],[["coolkit",false],["coolkit",false],["tasmota","coolkit"],[null,"coolkit"],[null,void 0]]);

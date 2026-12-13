@@ -50,8 +50,11 @@ verified on hardware`. Older radios (EZSP 7 and below, EmberZNet ≤ 6.6)
 are refused with `NCP speaks EZSP 7, at least 8 (EmberZNet 6.7) is
 required`, and the hub does nothing on the radio.
 
-You cannot build your own image for this radio: its Gecko bootloader takes
-only images signed (and encrypted) with the key of its board revision.
+You cannot build your own image for this radio: its stock Gecko bootloader
+takes only images signed (and encrypted) with the key of its board
+revision. The one way out is to replace that bootloader over SWD with an
+open one: [a third state](#open-bootloader-reflashed-over-swd), with its
+own risks.
 
 ### Board revisions and the radio's firmware
 
@@ -59,6 +62,7 @@ only images signed (and encrypted) with the key of its board revision.
 |---|---|---|---|
 | **ZB-GW03 V1.2** | Gecko Bootloader 1.3.x, SONOFF ZBBridge's key | Tasmota's `ncp-uart-sw_6.7.8_115200.ota` (EmberZNet 6.7.8, EZSP 8) and `ncp-uart-nsw_6.7.9`; nothing newer is signed for it | **`ncp-uart-sw_6.7.8`**: supported, not yet verified on hardware. CoolKit's 7.4.x images are refused by this bootloader (GBL error 0x50, a key mismatch) |
 | **ZB-GW03 V1.4** | Gecko Bootloader 1.9.x, CoolKit's key | CoolKit's builds from [xsp1989/zigbeeFirmware](https://github.com/xsp1989/zigbeeFirmware/tree/master/firmware/ZigbeeBridge_SM-011-signed/EZSP), folder `ZigbeeBridge_SM-011-signed/EZSP` | **`ncp-uart-sw-7.4.5.0_115200.ota`** (EZSP 13, the version the hub's backend is verified with) |
+| **Either, reflashed over SWD** ([open bootloader](#open-bootloader-reflashed-over-swd)) | Gecko Bootloader 2.0 or newer, open (Nerivec's `easyiot_zb-gw04_bootloader`, 3.x) | plain EFR32MG21 images: Nerivec's `easyiot_zb-gw04-1v1_zigbee_ncp_…_115200_sw_flow.gbl` | **EmberZNet 8.2.2.0** (Nerivec's stable release, EZSP 18) or 9.0.2 (its pre-release, EZSP 18) |
 
 The bootloader's menu names its version (console `ncp bootloader` in a
 bring-up boot: `Gecko Bootloader v1.3.1` or `v1.9.1`); the board's print
@@ -109,6 +113,119 @@ with the file from your computer or
 [online](#online-install-the-pinned-image), without looking for the
 file. That is also the way when Tasmota is already gone.
 
+### Open bootloader (reflashed over SWD)
+
+A third state of the radio: the SM-011's keyed bootloader replaced over
+SWD with an open Gecko bootloader, which takes plain (unencrypted,
+unsigned) images. One unit runs the hub this way. Its owner flashed, with a
+J-Link, the bootloader and then the NCP of
+[Nerivec/silabs-firmware-builder](https://github.com/Nerivec/silabs-firmware-builder)'s
+pre-release `v2025.12.3-pre1`, both built for the ZB-GW04 USB stick (the
+same EFR32MG21A020F768IM32):
+
+- `easyiot_zb-gw04_bootloader_2025.12.3_3.2.1.gbl`: Gecko Bootloader
+  3.2.1, UART XMODEM, not keyed;
+- `easyiot_zb-gw04-1v1_zigbee_ncp_2025.12.3_9.0.2_115200_sw_flow.gbl`:
+  EmberZNet 9.0.2, EZSP 18, XON/XOFF at 115 200 Bd.
+
+The hub's EZSP session comes up on it (EZSP 18). Nerivec's latest stable
+release, `v2025.6.2-update1`, has the same pair as
+`easyiot_zb-gw04_bootloader_3.1.2.gbl` and
+`easyiot_zb-gw04-1v1_zigbee_ncp_8.2.2.0_115200_sw_flow.gbl` (EmberZNet
+8.2.2.0, EZSP 18).
+
+**Why the ZB-GW04's builds fit.** Nerivec's manifests
+(`manifests/easyiot/easyiot_zb-gw04_bootloader.yaml`, `…-1v1_zigbee_ncp.yaml`)
+build the bootloader for USART0 with TX on PB01 and RX on PB00 at
+115 200 Bd without flow control, and its GPIO activation (the
+`bootloader_gpio_activation` component: the pin is read at every reset) on
+**PA00, active low**. That is the SM-011's wiring: ESP32 GPIO2 → PB00,
+PB01 → GPIO4, GPIO12 → PA00, GPIO13 → nRST. So the hub enters this
+bootloader exactly as the keyed one (PA00 low across a reset pulse) and
+needs no EZSP `launchStandaloneBootloader`. Its NCP images are the `1v1`
+`sw_flow` ones: XON/XOFF, as the board needs (RTS/CTS are not wired).
+
+**Risks. Read them before you start.**
+
+- You open the case and solder to or clip onto the module's SWD lines
+  (SWCLK = PA01, SWDIO = PA02, with GND, 3.3 V and nRESET): small pads
+  next to a live board. Find them on your unit with a meter. The probe
+  senses 3.3 V (VTref) and powers nothing; the board runs from its USB-C.
+- **There is no way back to the keyed bootloader** unless you read the
+  whole flash first. Neither CoolKit nor SONOFF publishes it, and the hub
+  never writes a bootloader. After the swap, CoolKit's and Tasmota's
+  sealed images may no longer load: the open bootloader takes them only
+  if it finds their key, and nothing guarantees that.
+- If the module refuses to be read over SWD (debug-locked), unlocking it
+  erases the whole flash: no backup is possible, and the keyed bootloader,
+  its keys and the radio's network are gone for good. Stop there if a
+  backup matters to you.
+- A wrong or interrupted bootloader write leaves a radio that does not
+  start until it is written again over SWD.
+
+**Steps** (a J-Link with SEGGER's J-Link Commander, or Silicon Labs'
+Simplicity Commander, which drives the same probe):
+
+1. Save a network backup first (the web UI's **Download backup**: the
+   network's keys and devices), as for any radio update.
+2. Unplug, open the case, wire the probe: GND, VTref to the module's
+   3.3 V, SWCLK, SWDIO and, if you can, nRESET. Hold the ESP32 in its ROM
+   loader (GPIO0 to GND at power-up) so that nothing resets the radio
+   meanwhile. Power the board from its USB-C.
+3. **Read the whole flash** (768 KiB) and keep the file, twice, and
+   compare the two: `JLinkExe -device EFR32MG21A020F768IM32 -if SWD
+   -speed 4000`, then `connect` and `savebin sm011-full.bin 0x0 0xC0000`
+   (Simplicity Commander: `commander readmem --device
+   EFR32MG21A020F768IM32 --range 0x0:0xC0000 --outfile sm011-full.bin`).
+   This file is the only way back: written whole at 0x0, it restores the
+   keyed bootloader, its keys, the old firmware and its network.
+4. **Write the bootloader** at 0x0 (16 KiB, below the application at
+   0x4000). The `.gbl` holds it as a bootloader-upgrade record whose data
+   follow an 8-byte version and address (address 0). Simplicity Commander
+   writes a `.gbl`'s contents over SWD, or take the bytes out with a few
+   lines of Python and write the binary:
+
+   ```python
+   import struct, sys
+   d = open(sys.argv[1], "rb").read(); o = 0
+   while o + 8 <= len(d):
+       tag, n = struct.unpack_from("<II", d, o)
+       if tag == 0xF50909F5:  # bootloader: version, address, data
+           assert struct.unpack_from("<I", d, o + 12)[0] == 0
+           open("bootloader.bin", "wb").write(d[o + 16:o + 8 + n]); break
+       o += 8 + n
+   ```
+
+   then `loadbin bootloader.bin 0x0` in J-Link Commander (or `commander
+   flash bootloader.bin --address 0x0 --device EFR32MG21A020F768IM32`).
+5. **Write the NCP**: `commander gbl3 parse
+   easyiot_zb-gw04-1v1_zigbee_ncp_8.2.2.0_115200_sw_flow.gbl --app ncp.s37`
+   and `commander flash ncp.s37 --device EFR32MG21A020F768IM32`. Or leave
+   the old application in place and let the hub write the NCP through the
+   new bootloader (below). Do not mass-erase: the radio's network in NVM3
+   stays.
+6. Reset the radio, release GPIO0, power-cycle the board and start the
+   hub. Its log shows the EZSP session (EZSP 18 for 8.2.2.0 and 9.0.2); in
+   a bring-up boot `ncp bootloader` prints the new bootloader's menu
+   (version 3.x).
+
+**Updates afterwards** go through the hub, as below. Settings › Zigbee
+radio firmware takes a plain `easyiot_zb-gw04-1v1_zigbee_ncp_…_115200_sw_flow.gbl`
+from your computer. The first pass checks it for this chip (next section);
+the write enters the bootloader with PA00, reads its version from the menu
+and sends a plain image only to an open bootloader (2.0 or newer).
+`ncp/update/status` (and `hub/system` `ncp_update`) says what this radio
+takes: `takes` is `sealed` (a keyed 1.x), `sealed_or_plain` (an open
+bootloader) or `unknown` (no update has seen its menu yet), and
+`takes_rule` says it in words. The version comes from the last update's
+menu, so on a radio reflashed after an earlier update the record may
+still name 1.9.x: the check then passes a plain image anyway and says so
+(`refused`), and the write reads the menu again before it sends
+anything. The online list has Nerivec's stable 8.2.2.0 for this state, as a
+link to download ([online install](#online-install-the-pinned-image)).
+A bootloader is never written by the hub: a newer bootloader goes over
+SWD again.
+
 ## The radio's firmware from the hub
 
 **Untested on hardware**: the two passes and the transfer run against
@@ -127,10 +244,19 @@ it goes up twice:
    up to the init's, one signature, the end tag with the file's CRC-32,
    nothing after it.
    That is exactly the layout of CoolKit's files and of Tasmota's
-   `ncp-uart-sw_6.7.8`. Anything else is refused before the radio is
-   touched: a plain GBL, a zigbee-rs NCP, a bootloader upgrade, a
-   truncated file or a file with extra records. The hub keeps the CRC-32 of
-   every 4 KiB block. The page then asks whether to write it.
+   `ncp-uart-sw_6.7.8`. Or a plain image for an
+   [open bootloader](#open-bootloader-reflashed-over-swd): a Zigbee
+   application whose program records stay inside the MG21's application
+   area (from 0x4000, above the 16 KiB bootloader, up to 0xB0000: the top
+   64 KiB hold NVM3 and the bootloader's key page), whose vector table at
+   0x4000 is an MG21's (the stack pointer in its 64 KiB of RAM, the reset
+   handler inside the area), the end tag's CRC-32, at most 768 KiB.
+   Anything else is refused before the radio is touched: a bootloader
+   upgrade (always, whatever the bootloader), an image for another chip
+   (the Dongle Max's MG24, a zigbee-rs NCP), an OpenThread RCP, a
+   compressed or encrypted-only file, a truncated file or a file with
+   extra records. The hub keeps the CRC-32 of every 4 KiB block. The page
+   then asks whether to write it.
 2. **Written while it uploads again.** The hub first backs up the network
    the radio holds and keeps it, as a TI radio's update does. A radio
    that does not answer the hub (one left in its bootloader, or one older
@@ -138,11 +264,16 @@ it goes up twice:
    backup: the page then asks to go on without one. The hub then
    resets the radio into its Gecko bootloader (GPIO12 low across a GPIO13
    pulse) and takes its menu. If that fails, the radio is reset into its
-   old firmware and nothing was written. Then the page uploads the file
+   old firmware and nothing was written. The menu's version decides
+   whether the bootloader gets the file: a plain image only an open
+   bootloader (2.0 or newer), a pinned image only the bootloaders its
+   entry names. Otherwise the hub starts the old firmware (`2. run`),
+   nothing written, and restarts on it. Then the page uploads the file
    again, and each 4 KiB block goes to the bootloader over XMODEM only once
    it is complete and equal to the checked one. A different file stops
    before its first different block reaches the radio. The bootloader
-   decrypts the image and checks CoolKit's signature itself. Then the
+   decrypts a sealed image and checks CoolKit's signature itself; a plain
+   image goes up to its end tag (padding after it is not sent). Then the
    hub starts the new firmware and restarts on it.
 
 EmberZNet keeps its network in the radio's NVM3 across such an update, so
@@ -185,14 +316,20 @@ radio does not answer the hub) and the image the hub recommends. When
 they differ, it says **Available online** and offers **Install**.
 
 The ZB-GW03's SM-011 comes in two revisions whose Gecko bootloaders take
-images signed with different keys:
+images signed with different keys, and a third state after an SWD reflash:
 
 | Board | Gecko bootloader | Takes | Pinned image |
 |---|---|---|---|
 | V1.4 | 1.9.x | CoolKit's builds (xsp1989/zigbeeFirmware) | `ncp-uart-sw-7.4.5.0_115200.ota`, EmberZNet 7.4.5.0 (EZSP 13), from [xsp1989/zigbeeFirmware](https://github.com/xsp1989/zigbeeFirmware/tree/f0cac398c30dacc60277a761ea1cba9089d78e11/firmware/ZigbeeBridge_SM-011-signed/EZSP) at commit `f0cac398c30d`; 235 580 B, SHA-256 `4b0f74cd01c61c9c402a0c14bfc490dbc7101615258d63a5027a636ebc697848` |
 | V1.2 | 1.3.x (SONOFF ZBBridge's key) | Tasmota's 6.7.x only; CoolKit's images fail with `GBL: key error` (0x50) at the first block | `ncp-uart-sw_6.7.8_115200.ota`, EmberZNet 6.7.8 (EZSP 8), from [arendst/Tasmota](https://github.com/arendst/Tasmota/tree/f607152aa17cd5aa2e472b35239edc160b6474da/tools/fw_SonoffZigbeeBridge_ezsp) at commit `f607152aa17c`; 190 756 B, SHA-256 `b665638e4b0850b1bf3ff51b2edfeabefeae1040911904a2438253e875611b41` |
+| Reflashed over SWD | 2.0 or newer (open) | plain EFR32MG21 images | **manual**: `easyiot_zb-gw04-1v1_zigbee_ncp_8.2.2.0_115200_sw_flow.gbl`, EmberZNet 8.2.2.0 (EZSP 18), Nerivec's stable release [`v2025.6.2-update1`](https://github.com/Nerivec/silabs-firmware-builder/releases/tag/v2025.6.2-update1); 213 908 B, SHA-256 `a99fe1a9d967ccebddba0ef3e547f2e7af3d5949b30fe77b1c756a13997fdcc6` |
 
-Both files come through `raw.githubusercontent.com`. The hub learns the
+The first two files come through `raw.githubusercontent.com`. The third is
+a GitHub release asset: `github.com`'s download answers with a redirect
+that carries no `Access-Control-Allow-Origin`, so no web page can fetch
+it. The page shows its link instead of **Install**: download it, then
+upload it as a file; the check names it (`known`) and the hub takes it
+only from an open bootloader. The hub learns the
 bootloader's version when an update enters the bootloader (its menu
 prints it). It keeps that version in the update record (`ncp/update/status`
 `update.bootloader`; the console's `ncp update`):
@@ -201,6 +338,9 @@ prints it). It keeps that version in the update record (`ncp/update/status`
   and says it needs a V1.4 (Gecko bootloader 1.9.x). On a V1.2 the
   bootloader refuses it at the first block, and it now knows the version.
 - **1.9.x (V1.4)**: CoolKit's 7.4.5.0.
+- **2.0 or newer (open)**: Nerivec's 8.2.2.0, as a link (above). A radio
+  that already runs 8.2.2.0 or newer (9.0.2) is not offered it: the page
+  offers no downgrade.
 - **1.3.x (V1.2)**: the page says that this bootloader does not take
   CoolKit's image, and it offers Tasmota's 6.7.8 as the V1.2's
   **repair image** (for example for a radio left in its bootloader). It
@@ -504,8 +644,11 @@ or keep 7.4.5 for ZHA or Zigbee2MQTT over Tasmota's TCP bridge.
 - **Untested**: the pins and levels come from Tasmota's template and the
   ESPHome configuration, not from a unit running the hub.
 - **The radio's firmware must be signed for the board's bootloader**
-  (V1.2: Tasmota's 6.7.8 / 6.7.9; V1.4: CoolKit's builds). No zigbee-rs
-  NCP can run on this module without an SWD probe. EZSP 8 (V1.2) is
+  (V1.2: Tasmota's 6.7.8 / 6.7.9; V1.4: CoolKit's builds), unless the
+  bootloader was replaced over SWD with an open one
+  ([open bootloader](#open-bootloader-reflashed-over-swd): plain
+  EFR32MG21 NCPs, no way back without a flash backup). No zigbee-rs NCP
+  runs on this module yet. EZSP 8 (V1.2) is
   supported but not yet verified on hardware. Flashing it from the hub is
   untested on hardware.
 - **No PSRAM**: the lite limits (33 devices; joining stops below 48 KiB

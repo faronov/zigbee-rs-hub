@@ -4017,13 +4017,19 @@ restore. `ncp update` on the console prints the last update.
 **The ZB-GW03's EFR32MG21** (`zrh-gw03`, gateway feature `gecko-stream`;
 untested on hardware, docs/zb-gw03.md; additive): `ncp/update/status`
 says `mode: "stream"`, `kind: "gecko"`, `chip` (`EFR32MG21`), `sealed`
-(its Gecko bootloader takes only its vendor's signed and encrypted
-images), `checked` (the file the first pass checked: `size`, `crc32`)
+(its stock Gecko bootloader takes only its vendor's signed and encrypted
+images), `takes` and `takes_rule` (what this radio's bootloader takes, by
+the version the last update's menu printed: `sealed`, a keyed 1.x;
+`sealed_or_plain`, an open bootloader of 2.0 or newer after an SWD
+reflash, which takes plain EFR32MG21 images too; `unknown`, no menu seen
+yet; `hub_core::gecko::Takes`), `checked` (the file the first pass checked: `size`, `crc32`)
 and `online` (added within 1.12, as on the Dongle Max: the
 pinned images the web UI downloads and installs, `hub_core::gecko::pinned`:
 `id`, `label`, `version`, `url`, `size`, `fits` (whether the radio's Gecko
 bootloader takes it; null while its version is unknown), `needs` (the
-board revision or bootloader it needs); the SHA-256 stays in the hub).
+board revision or bootloader it needs), `online` (false: a GitHub release
+asset the browser cannot fetch, no CORS; the owner downloads it and uploads
+the file); the SHA-256 stays in the hub).
 `update.bootloader` is the Gecko bootloader's version as the last update's
 menu printed it (`1.3.1`).
 Nothing is staged: the file goes up **twice** (`hub_core::gecko::stream`).
@@ -4031,9 +4037,9 @@ Nothing is staged: the file goes up **twice** (`hub_core::gecko::stream`).
 | Request | Fields | What happens |
 |---|---|---|
 | `ncp/update/begin` | `verify: true`, `size` (at most 768 KiB), `crc32` (number; zlib's, of the whole file); optional `online` (a pinned image's `id`: the size must be its; `unsupported` when the radio's known bootloader does not take it) | the first pass: nothing reaches the radio |
-| `ncp/update/chunk` | `offset` (in order from 0), `data` (base64, at most `chunk`, 4 096 B) | first pass: through the GBL validator (`sealed`: header encrypted and signed, encryption init, encrypted data adding up to it, signature, end with its CRC-32 and nothing after it; any other tag or order refused, `not_sealed`), each 4 KiB block's CRC-32 kept. Second pass: each block sent to the bootloader once complete and equal to the checked one (else `verification_failed`, the transfer cancelled) |
-| `ncp/update/end` | | first pass: the file's verdict (`checked`, `size`, `crc32`, `sealed`, `signed`, `encrypted_bytes`, `known`: the pinned image's label when the file is one); with `online` another SHA-256 is refused (`verification_failed`); second pass: the whole file's length and CRC-32 |
-| `ncp/update/begin` | `confirm: true`, the checked file's `size` and `crc32`; optional `force`, `restore` (as for the TI radio) | the second pass: a job backs up and keeps the network, borrows the UART, resets the radio into its Gecko bootloader (`ncp bootloader`'s entry), takes its menu (a failure here resets the radio into its old firmware: nothing written), `1`; `job.phase` becomes `receiving`. After the last block the bootloader's verdict (its own signature check), `2` (run), the hub restarted; the kept network restored only onto a firmware without one |
+| `ncp/update/chunk` | `offset` (in order from 0), `data` (base64, at most `chunk`, 4 096 B) | first pass: through the GBL validator (`gbl::Policy::sm011`: a sealed image, header encrypted and signed, encryption init, encrypted data adding up to it, signature, end with its CRC-32 and nothing after it, any other tag or order refused, `not_sealed`; or a plain image for the MG21: a Zigbee application programming only 0x4000–0xB0000, its vector table at 0x4000 an MG21's (`wrong_chip`), the end tag's CRC-32; a bootloader upgrade is always refused, `bootloader_upgrade`), each 4 KiB block's CRC-32 kept. Second pass: each block sent to the bootloader once complete and equal to the checked one (else `verification_failed`, the transfer cancelled) |
+| `ncp/update/end` | | first pass: the file's verdict (`checked`, `size`, `crc32`, `sealed`, `signed`, `encrypted_bytes`, `known`: the pinned image's label when the file is one, `refused`: why the bootloader the last update saw would not take a plain image, null otherwise; the second pass asks the menu again); with `online` another SHA-256 is refused (`verification_failed`); second pass: the whole file's length and CRC-32 |
+| `ncp/update/begin` | `confirm: true`, the checked file's `size` and `crc32`; optional `force`, `restore` (as for the TI radio) | the second pass: a job backs up and keeps the network, borrows the UART, resets the radio into its Gecko bootloader (`ncp bootloader`'s entry), takes its menu (a failure here resets the radio into its old firmware: nothing written); a plain image only to an open bootloader (2.0 or newer) and a pinned one only to a bootloader its entry fits, else `2` (run) and the hub restarted on the old firmware, nothing written; `1`, the file up to its end tag; `job.phase` becomes `receiving`. After the last block the bootloader's verdict (its own signature check), `2` (run), the hub restarted; the kept network restored only onto a firmware without one |
 | `ncp/update/abort` | | either pass given up; during the second the radio waits in its bootloader |
 | `ncp/update/start` | | `unsupported` (stream mode) |
 | `ncp/update/restore`, `ncp/update/reset` | `confirm: true` | as on the Dongle Max |

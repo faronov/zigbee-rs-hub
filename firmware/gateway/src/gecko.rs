@@ -125,13 +125,14 @@ pub fn banner(board: &BoardProfile) -> String {
 /// The pinned images of this board's radio (`ncp/update/status` `online`,
 /// `hub_core::gecko::pinned`): the browser downloads one and uploads it with
 /// `online` (its id). `fits`: whether the radio's Gecko bootloader
-/// (`bootloader`, as the last update saw it) takes it, null when unknown.
+/// (`bootloader`, as the last update saw it) takes it, null when unknown;
+/// `online` false: the browser cannot download it (no CORS), the owner does.
 #[cfg(any(feature = "ezsp", feature = "gecko-stream"))]
 pub fn online(bootloader: Option<(u8, u8, u8)>) -> serde_json::Value {
     hub_core::gecko::pinned::for_board(crate::board().id)
         .map(|p| {
             serde_json::json!({"id": p.id, "label": p.label, "version": p.version, "url": p.url, "size": p.size,
-                               "fits": p.fits(bootloader), "needs": p.needs})
+                               "fits": p.fits(bootloader), "needs": p.needs, "online": p.online})
         })
         .collect()
 }

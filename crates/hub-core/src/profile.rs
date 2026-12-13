@@ -341,9 +341,11 @@ pub enum NcpLoader {
         setup_ms: u32,
         /// `boot` released this long after the reset release.
         release_ms: u32,
-        /// The bootloader takes only images its vendor signed and
-        /// encrypted (`hub_core::gecko::gbl::Policy::sealed`: the
-        /// ZB-GW03's CoolKit SM-011); `false`: plain GBLs (the MG24's).
+        /// The stock bootloader takes only images its vendor signed and
+        /// encrypted (the ZB-GW03's CoolKit SM-011; one reflashed over SWD
+        /// with an open bootloader takes plain images too:
+        /// `hub_core::gecko::gbl::Policy::sm011`, `hub_core::gecko::Takes`);
+        /// `false`: plain GBLs (the MG24's).
         sealed: bool,
     },
     /// TI CC13xx/CC26xx ROM serial bootloader: `boot` (the pin the
